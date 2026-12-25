@@ -69,6 +69,9 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
 exceptions (`Unwind`) only when they have to cross C# code. C# code that calls a block must pass the result through `RT.Un`.
 Only at run time is it known whether a block is a lambda, so `return` looks for the nearest call marked `Env.Lambda` around it.
 
+A jump exists only while its target is running on the same stack: `RT.Break` and `RT.Return` raise `LocalJumpError` otherwise.
+Each fiber and thread has a number for this, `RT.Context`.
+
 `rescue` and `ensure` bodies are emitted outside the IL handler, because await is not allowed inside one. The emitter keeps one
 invariant: `E(node)` starts with an empty evaluation stack, so a try block or an await is legal anywhere.
 

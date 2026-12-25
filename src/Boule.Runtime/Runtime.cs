@@ -588,8 +588,10 @@ public abstract class MN : Code
 
 public class Env
 {
-    // where a return to this method can work
-    public readonly int Thread = Environment.CurrentManagedThreadId;
+    /// <summary>Where a return to this call can work.</summary>
+    public readonly int Context = RT.Context;
+
+    /// <summary>The call is over; no return can reach it.</summary>
     public bool Dead;
 
     /// <summary>The call is one of a lambda, so a return in a block inside it ends it.</summary>
@@ -607,8 +609,8 @@ public abstract class Proc : RBasic
     public int Arity,
         MaxArgs = -1;
 
-    // where a break out of this block can work
-    public readonly int Thread = Environment.CurrentManagedThreadId;
+    /// <summary>Where a break out of this block can work.</summary>
+    public readonly int Context = RT.Context;
 
     protected Proc()
         : base(CProc) { }
@@ -1425,6 +1427,7 @@ public sealed class FiberObj : RBasic
     public bool Done,
         Running;
     FiberObj prev;
+    readonly int context = NewContext();
 
     public FiberObj()
         : base(CFiber) { }
@@ -1441,6 +1444,8 @@ public sealed class FiberObj : RBasic
             : new RArray(a);
         prev = CurFiber;
         CurFiber = this;
+        int outerContext = Context;
+        Context = context;
         Running = true;
         try
         {
@@ -1456,13 +1461,14 @@ public sealed class FiberObj : RBasic
             if (t.IsCompleted)
             {
                 Done = true;
-                return Un(t.GetAwaiter().GetResult());
+                return t.GetAwaiter().GetResult();
             }
             return X;
         }
         finally
         {
             CurFiber = prev;
+            Context = outerContext;
             Running = false;
         }
     }
@@ -2812,12 +2818,40 @@ public static partial class RT
     public static bool SuperDef(Value self, Code home) =>
         ClassOf(self).FindAfter(home.Owner, home.Name) != null;
 
+    [ThreadStatic]
+    static int context;
+    static int contexts;
+
+    internal static int NewContext() => Interlocked.Increment(ref contexts);
+
+    /// <summary>
+    /// Identifies the running fiber, or the thread outside of any. Each has a stack of its own, which no jump can leave.
+    /// Numbers are not used again, unlike those of .NET threads.
+    /// </summary>
+    public static int Context
+    {
+        [MethodImpl(256)]
+        get => context != 0 ? context : context = NewContext();
+        internal set => context = value;
+    }
+
     /// <summary>A break in a block: ends the call that the block was given to, or just the block if it is a lambda.</summary>
-    public static Value Break(Proc block, Value v) =>
-        block.Lambda ? v : new(new UnwObj { Tag = block, V = v });
+    public static Value Break(Proc block, Value v)
+    {
+        if (block.Lambda)
+            return v;
+        if (block.Dead || block.Context != Context)
+            throw Err(CLocalJump, "break from proc-closure");
+        return new(new UnwObj { Tag = block, V = v });
+    }
 
     /// <summary>A return in a block, to the method or lambda around it.</summary>
-    public static Value Return(Env target, Value v) => new(new UnwObj { Tag = target, V = v });
+    public static Value Return(Env target, Value v)
+    {
+        if (target.Dead || target.Context != Context)
+            throw Err(CLocalJump, "unexpected return");
+        return new(new UnwObj { Tag = target, V = v });
+    }
 
     [MethodImpl(256)]
     public static bool IsUnw(Value v) => v.O != null && v.O.GetType() == typeof(UnwObj);
@@ -2829,36 +2863,11 @@ public static partial class RT
     [MethodImpl(256)]
     public static Value Un(Value v) => IsUnw(v) ? UnThrow(v) : v;
 
+    // Break and Return made sure that the target is running, further down this stack.
     static Value UnThrow(Value v)
     {
         var u = (UnwObj)v.O;
-        var (dead, thread) = u.Tag switch
-        {
-            Proc b => (b.Dead, b.Thread),
-            Env e => (e.Dead, e.Thread),
-            _ => throw new UnreachableException(),
-        };
-        // On another thread it cannot be reached, even while it is still running.
-        if (dead || thread != Environment.CurrentManagedThreadId)
-            throw StrayJump(u.Tag);
         throw new Unwind(u.Tag, u.V);
-    }
-
-    static RubyError StrayJump(object tag) =>
-        Err(CLocalJump, tag is Env ? "unexpected return" : "break from proc-closure");
-
-    /// <summary>The outermost call of a thread: no jump gets past it.</summary>
-    static Value CallThreadBlock(Proc b, Value[] a)
-    {
-        try
-        {
-            return Un(b.CallN(b.Self, null, a));
-        }
-        // Its target ended without being marked dead, by an exception, on an earlier thread with the same id.
-        catch (Unwind u)
-        {
-            throw StrayJump(u.Tag);
-        }
     }
 
     public static bool UnwindsTo(object e, object tag) => e is Unwind u && u.Tag == tag;

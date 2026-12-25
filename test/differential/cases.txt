@@ -685,3 +685,26 @@ class DJ; define_method(:deep) { |n| [1].each { return 5 if n < 0 }; n == 0 ? ra
 begin; d.deep(1000); rescue => e; p e.message; end
 begin; DJ.define_method(:endless) { [1].each { return 5 if $never }; endless }; d.endless; rescue SystemStackError => e; p e.class; end
 puts "still running"
+### fiber_jumps
+def try; yield; rescue LocalJumpError => e; [e.class, e.message]; end
+def ret; Fiber.new { return 1 }.resume; 2; end
+def nested_ret; Fiber.new { Mutex.new.synchronize { return 1 } }.resume; 2; end
+def later; f = Fiber.new { Fiber.yield 1; return 2 }; [f.resume, try { f.resume }, f.alive?]; end
+def enum; e = Enumerator.new { |y| y << 1; return 2 }; [e.next, e.next]; end
+def in_lambda; lambda { Fiber.new { return 1 }.resume; 2 }.call; end
+p try { ret }, try { nested_ret }, later, try { enum }, try { in_lambda }, try { Fiber.new { break 1 }.resume }
+# a rescue inside the block sees it
+def inside; Fiber.new { begin; return 1; rescue LocalJumpError => e; [:in, e.message]; end }.resume; end
+def yielded; f = Fiber.new { begin; yield; rescue LocalJumpError => e; [:in, e.message]; end }; [:y, f.resume]; end
+def through; yielded { return 3 }; end
+p inside, yielded { break 3 }, through
+stray = proc { begin; break 1; rescue LocalJumpError => e; [:in, e.message]; end }
+p stray.call
+# jumps that stay inside a fiber work, also across Fiber.yield
+f = Fiber.new { a = [1, 2].each { |x| break x }; b = [4].each { |x| Fiber.yield a; break x }; l = lambda { [1].each { Fiber.yield b; return 5 }; 6 }; l.call }
+p f.resume, f.resume, f.resume
+p Fiber.new(&lambda { break 7 }).resume, Fiber.new(&lambda { [1].each { return 9 } }).resume
+# the target still exists, but in a fiber that is suspended
+def keep(&b); $b = b; $r = proc { return 5 }; Fiber.yield 1; 6; end
+f = Fiber.new { keep { break 3 } }; f.resume
+p try { $b.call }, try { $r.call }, f.resume
