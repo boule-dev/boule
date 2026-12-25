@@ -1,0 +1,68 @@
+# Status
+
+Target: Ruby **4.0.10**. Measured on linux-x64 (4 vCPU cloud VM), .NET 11.0.1, against the official Ruby 4.0.10 build.
+
+## Compatibility
+
+ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is what real Ruby passes with the same harness.
+
+| Area | Pass |
+|---|---|
+| language | 2112 / 2679 (78.8%) |
+| core/integer, core/float, core/comparable | 63% - 78% |
+| core/regexp, core/matchdata | 50% - 58% |
+| core/array, core/string, core/hash | 18% - 27% |
+| core/kernel, core/module | 5% - 10% (many files fail while loading, so this understates them) |
+| all selected areas | 5769 / 17556 (32.9%) |
+
+Only `language` was re-run after the move into this repository. `library`, `command_line` and `optional` were never run.
+
+Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
+
+## Known gaps
+
+- Most of String, Array, Hash, Kernel and Module; Rational and Complex; ObjectSpace; refinements; Ractor; Ruby::Box
+- Encodings other than UTF-8. Multi-character case folding (`ß` / `ss`)
+- `redo`, `BEGIN`/`END` ordering, `private_constant`, `Exception#backtrace`, `$~` being local to a method
+- `$~` and friends are per thread, not per frame
+- Files using `eval` or `binding` cannot be saved to a DLL or cached
+- No debug information. No C extensions
+- `sort {}`, `Array.new {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them
+
+## Performance
+
+Prototype numbers, relative to YJIT with equal warm-up; above 1 is faster.
+
+| Faster | | Slower | |
+|---|---|---|---|
+| mandelbrot | 3.7x | fib(30) | 0.75x |
+| integer hash, string interpolation | 2.0x | ordinary code inside a Fiber | 0.43x |
+| nbody | 2.0x | Enumerator#next | 0.34x |
+| break | 1.4x | raise / rescue | 0.28x |
+
+Geometric mean over 20 benchmarks: about 0.9x. Turning dynamic PGO off makes a `times` loop 3.5x slower. Exceptions are slow
+because of .NET itself. Parallel threads work, but the test machine was too noisy to give a scaling factor.
+
+Start-up, best of 15, published build:
+
+| | first run | cached | ruby | ruby --disable-gems |
+|---|---|---|---|---|
+| `puts 1` | 43 ms | 33 ms | 52 ms | 10 ms |
+| small script | 63 ms | 49 ms | 51 ms | 10 ms |
+| 3,200 lines | 159 ms | 83 ms | 75 ms | 32 ms |
+
+An empty .NET program takes 20 ms. Ruby loads RubyGems by default and Boule has no equivalent yet, so the comparison with plain
+`ruby` flatters Boule. Precompiled code needs more calls than JIT-compiled code before it reaches its best tier.
+
+## Things that were tried and rejected
+
+- **DLR CallSite**: about 2.5x slower than an inline cache in emitted IL.
+- **OS threads as fibers**: 650 ns per switch pair in isolation, against 42 ns for runtime async. End to end, Boule's switches
+  cost 110 - 170 ns, about the same as CRuby.
+- **Translating patterns to .NET Regex as the only engine**: cannot express recursion, `\K`, absent operators or byte offsets.
+- **.NET's NonBacktracking regex mode**: .NET 11.0.1 returns wrong matches. `new Regex("_?a", RegexOptions.NonBacktracking)`
+  on `"_bAcab _Ba"` gives index 9; the correct answer is 4.
+- **Exceptions for `break`**: 40x slower than the sentinel.
+- **Avoiding delegates for builtins**: suspected of slowing start-up; registering 1,100 takes under 2 ms.
+
+Unexplained: the first regex use in a process costs about 5 ms.

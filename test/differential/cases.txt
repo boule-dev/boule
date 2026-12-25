@@ -1,0 +1,290 @@
+### int_overflow
+p 2**64, 9223372036854775807+1, -9223372036854775808-1, 4611686018427387904*2, 9223372036854775807*9223372036854775807
+p (2**64)-(2**64)+5, (2**70)/(2**68), -7/2, -7%3, 7.fdiv(2), -7.divmod(2), 1<<70, (1<<70)>>69, 10.pow(20, 7)
+p 3.7 % 1, 1e20, 1e16, 1e15, 1.0e-5, 0.0001, 100.0, 1.23456789012345e+25, 0.1+0.2, 1/3r rescue p :r
+### floats
+p 1.0/0, -1.0/0, (0.0/0).nan?, 2.5.round, 3.5.round, -2.5.round, 1.15.round(1), 1234.567.round(-2), 3.99.to_i, 1e3.to_i
+begin; 1/0; rescue ZeroDivisionError => e; p e.message, e.class; end
+### redefine_plus
+def add(a,b) = a+b
+p add(1,2)
+class Integer; alias old_plus +; def +(o) = old_plus(o).old_plus(100); end
+p add(1,2)
+class Integer; alias + old_plus; end
+p add(1,2)
+### method_redef
+class A; def f = 1; end
+def call(a) = a.f
+a = A.new; 5.times { call(a) }; p call(a)
+class A; def f = 2; end
+p call(a)
+def a.f = 3
+p call(a), call(A.new)
+class B < A; end
+b = B.new; p call(b)
+class B; def f = super + 40; end
+p call(b)
+module M; def f = super * 10; end
+class B; prepend M; end
+p call(b), B.ancestors.first(3)
+### method_missing
+class Ghost
+  def method_missing(n, *a, &b); n.to_s.start_with?("x") ? [n, a, b&.call] : super; end
+  def respond_to_missing?(n, p = false) = n.to_s.start_with?("x") || super
+end
+g = Ghost.new
+p g.xyz(1, 2) { 3 }, g.respond_to?(:xa), g.respond_to?(:ya)
+begin; g.foo; rescue NoMethodError => e; puts e.message; end
+### nomethod_messages
+begin; nil.foo; rescue => e; puts e.message; end
+begin; 1.foo; rescue => e; puts e.message; end
+begin; xyz; rescue NameError => e; puts e.message, e.class; end
+class Foo; private def sec = 1; end
+begin; Foo.new.sec; rescue => e; puts e.message; end
+begin; Foo.bar; rescue => e; puts e.message; end
+begin; UnknownC; rescue NameError => e; puts e.message; end
+### args
+def f(a, b = a * 2, *r, c, k: 1, o:, **kw, &blk) = [a, b, r, c, k, o, kw, blk&.call]
+p f(1, 2, o: 3), f(1, 2, 3, o: 4), f(1, 2, 3, 4, 5, o: 6, z: 7) { 8 }
+h = {o: 1, k: 2}
+p f(*[1, 2, 3], **h)
+begin; f(1, o: 1); rescue ArgumentError => e; puts e.message; end
+begin; f(1, 2); rescue ArgumentError => e; puts e.message; end
+def g(a, b) = [a, b]
+begin; g(1); rescue ArgumentError => e; puts e.message; end
+def h1(o) = o
+p h1(a: 1, b: 2)
+def k(x: 1) = x
+begin; k(y: 2); rescue ArgumentError => e; puts e.message; end
+### blocks_destructure
+p [[1, 2], [3, 4]].map { |a, b| a + b }
+p [[1, [2, 3]], [4, [5, 6]]].map { |a, (b, c)| a + b + c }
+p [[1, 2, 3]].map { |a, *r| [a, r] }, [[1, 2]].each_with_index.map { |(a, b), i| [a, b, i] }
+p [1, 2].map { _1 * 2 }, [3].map { it + 1 }, [[1, 2]].map { _1 + _2 }
+pr = proc { |a, b| [a, b] }; p pr.call(1), pr.call(1, 2, 3), pr.call([4, 5])
+l = ->(a, b) { [a, b] }; begin; l.call(1); rescue ArgumentError => e; puts e.message; end
+p l.arity, pr.arity, proc { |*a| }.arity, l.lambda?
+{a: 1, b: 2}.each { |k, v| p [k, v] }
+{a: 1}.map { |k, v| p k, v }
+### control_flow
+def find_it(a) = a.each { |x| return x if x > 2 } && nil
+p find_it([1, 2, 3, 4]), find_it([1])
+r = [1, 2, 3].each { |x| break x * 10 if x == 2 }; p r
+p (1..10).select { |x| next true if x == 5; x > 8 }
+i = 0; x = while i < 5; i += 1; break i * 100 if i == 3; end; p x
+i = 10; begin; i += 1; end while i < 5; p i
+i = 0; until i == 3; i += 1; next if i == 2; print i, " "; end; puts
+def nest; [1, 2].each { |a| [3, 4].each { |b| return [a, b] if b == 4 } }; end; p nest
+for a, b in [[1, 2], [3, 4]] do p a + b end; p a
+### ensure_order
+def t1; yield; ensure; puts "ens"; end
+def t2; t1 { return 5 }; 6; end; p t2
+def t3; begin; return 1; ensure; puts "a"; end; end; p t3
+def t4; [1, 2, 3].each { |x| begin; next if x == 1; break x; ensure; puts "e#{x}"; end }; end; p t4
+def t5; begin; raise "x"; rescue => e; puts e.message; else; puts "else"; ensure; puts "fin"; end; end; t5
+def t6; n = 0; begin; n += 1; raise ArgumentError, "try#{n}" if n < 3; n; rescue ArgumentError => e; puts e.message; retry; end; end; p t6
+def t7; begin; begin; raise "in"; ensure; puts "e1"; end; rescue => e; "got " + e.message; end; end; p t7
+def t8; while true; begin; break 7; ensure; puts "w"; end; end; end; p t8
+p((raise "a" rescue "b"))
+### exceptions
+class MyE < StandardError; def initialize(m = "dflt") = super; end
+begin; raise MyE; rescue MyE => e; p e, e.message; end
+begin; raise MyE, "cust"; rescue StandardError => e; p e; end
+begin; raise "s"; rescue TypeError, RuntimeError => e; p e.class; end
+class E2 < StandardError; attr_reader :code; def initialize(c); @code = c; super("code #{c}"); end; end
+begin; raise E2.new(42); rescue => e; p e.code, e.message; end
+begin; Integer("zz"); rescue => e; p e.message; end
+begin; [1].fetch(9); rescue IndexError => e; puts e.message; end
+begin; {a: 1}.fetch(:b); rescue KeyError => e; puts e.message; end
+begin; "a" + 1; rescue TypeError => e; puts e.message; end
+begin; 1 + "a"; rescue TypeError => e; puts e.message; end
+begin; 1 + nil; rescue TypeError => e; puts e.message; end
+begin; "a".freeze << "b"; rescue FrozenError => e; puts e.message; end
+begin; [1, "a"].sort; rescue ArgumentError => e; puts e.message; end
+p catch(:done) { 10.times { |i| throw :done, i if i == 3 }; :never }
+### stack_overflow
+def rec(n) = rec(n + 1) + 1
+begin; rec(0); rescue SystemStackError => e; puts e.message; end
+puts "alive"
+### classes
+class Pt
+  include Comparable; attr_accessor :x, :y; attr_reader :z
+  def initialize(x, y); @x, @y = x, y; end
+  def <=>(o) = x <=> o.x
+  def +(o) = Pt.new(x + o.x, y + o.y)
+  def -@ = Pt.new(-x, -y)
+  def [](i) = i == 0 ? x : y
+  def []=(i, v); i == 0 ? @x = v : @y = v; end
+  def to_s = "(#{x}, #{y})"
+  def ==(o) = o.is_a?(Pt) && x == o.x && y == o.y
+  def coerce(n) = [Pt.new(n, n), self]
+  def eql?(o) = self == o
+  def hash = [x, y].hash
+  def self.origin = new(0, 0)
+  class << self; def unit = new(1, 1); end
+end
+a = Pt.new(1, 2); b = Pt.new(3, 4)
+puts a + b, -a, a[1], a < b, [b, a].min, Pt.origin, Pt.unit, a.clamp(b, b), a == Pt.new(1, 2), a != b
+a[0] = 9; puts a; a.x += 1; puts a; puts (5 + a)
+h = {Pt.new(1, 1) => :v}; p h[Pt.new(1, 1)]
+p a.z, Pt.instance_methods(false).size, a.instance_variables
+### inheritance_super
+class P1; def hi(a, b = 2, *c, k: 0) = [a, b, c, k]; end
+class C1 < P1; def hi(a, b = 5, *c, k: 1) = super; end
+class C2 < P1; def hi(*) = super; end
+class C3 < P1; def hi(a, **o) = super(a, **o); end
+p C1.new.hi(1), C1.new.hi(1, 2, 3, k: 4), C2.new.hi(7, 8), C3.new.hi(1, k: 9)
+module L; def hi(...) = [:l, super(...)]; end
+class C1; include L; end
+p C1.ancestors.take(3), C1.superclass, C1.new.is_a?(L), C1 < P1, P1 < C1
+### consts_scope
+X = 1
+module Out; X = 2; class In; def x = X; Y = 5; end; def self.x = X; end
+p Out::In.new.x, Out.x, X, Out::In::Y, ::X
+class Cv; @@n = 0; def inc = @@n += 1; def self.n = @@n; @ci = 5; class << self; attr_reader :ci; end; end
+Cv.new.inc; Cv.new.inc; p Cv.n, Cv.ci
+### metaprog
+class Dyn
+  %w[a b].each { |n| define_method("get_#{n}") { |x = 1| [n, x, self.class] } }
+  define_method(:sq) { |x| return x * x if x > 1; 0 }
+end
+d = Dyn.new; p d.get_a, d.get_b(5), d.sq(3), d.sq(1), d.public_send(:sq, 4), d.respond_to?(:get_a)
+d.instance_variable_set(:@q, 3); p d.instance_variable_get(:@q), d.instance_eval { @q + 1 }
+d.define_singleton_method(:zz) { 26 }; p d.zz, d.singleton_methods
+String.class_eval { def shout = upcase + "!" }; p "hi".shout
+K = Class.new(Array) { def second = self[1] } rescue 0
+m = 5.method(:+); p m.call(3), [1, 2].map(&10.method(:+)), %w[a b].map(&:upcase)
+p Class.new.new.class.name, defined?(foo), defined?(p), defined?(String), defined?(@a), defined?(d)
+class Hk; def self.inherited(k); (@subs ||= []) << k.name; super; end; def self.subs = @subs; end
+class Hk2 < Hk; end; p Hk.subs
+module Inc; def self.included(b) = b.extend(CM); module CM; def cm = :cm; end; end
+class UsesInc; include Inc; end; p UsesInc.cm
+### closures
+def counter; n = 0; [-> { n += 1 }, -> { n }]; end
+i, g = counter; i.(); i.(); p g.()
+fs = 3.times.map { |k| -> { k * 10 } }; p fs.map(&:call)
+x = 10; [1, 2].each { |v; x| x = v }; p x
+add = ->(a) { ->(b) { a + b } }; p add[1][2]
+def yielder; yield 1, 2; end; yielder { |a| p a }; yielder { |a, b, c| p [a, b, c] }
+def pass(&b) = b; p pass { |z| z + 1 }.call(1), pass
+def blk_self; yield; end; class Sf; def t = blk { self.class }; def blk = yield; end; p Sf.new.t
+### fibers
+f = Fiber.new { |x| y = Fiber.yield(x * 2); z = Fiber.yield(y + 1); :end }
+p f.resume(5), f.resume(10), f.alive?, f.resume(0), f.alive?
+begin; f.resume; rescue FiberError => e; puts e.class; end
+def deep(n, &b) = n == 0 ? Fiber.yield(:deep) : deep(n - 1, &b)
+g = Fiber.new { deep(50); [1, 2].each { |x| { a: 1 }.each { Fiber.yield x } }; begin; Fiber.yield :in; ensure; puts "ens"; end; raise "boom" }
+p g.resume, g.resume, g.resume, g.resume
+begin; g.resume; rescue => e; p e.message; end
+a = Fiber.new { b = Fiber.new { Fiber.yield 1; 2 }; Fiber.yield b.resume; Fiber.yield b.resume; 3 }; p a.resume, a.resume, a.resume
+### enumerators
+e = [1, 2, 3].each; p e.next, e.peek, e.next, e.next
+begin; e.next; rescue StopIteration => x; puts x.message; end
+fib = Enumerator.new { |y| a, b = 0, 1; loop { y << a; a, b = b, a + b } }
+p fib.take(10), fib.lazy.select(&:even?).map { |x| x * 2 }.first(5), fib.next, fib.next, fib.next
+p (1..Float::INFINITY).lazy.map { |x| x * 2 }.reject { |x| x % 3 == 0 }.first(3)
+p %w[a b c].each_with_index.map { |x, i| x * i }, %w[a b].each.with_index(1).to_a, [4, 5].each_with_index.to_a
+r = loop do break 5 end; p r
+en = [1, 2].each; p loop { en.next }
+### strings
+s = "héllo wörld"; p s.length, s.bytesize, s[1], s[0, 5], s[-5..], s.reverse, s.upcase, s.index("w"), s.chars.first(3)
+p "a,b,,c,,".split(","), " a b ".split, "abc".split(""), "a-b-c".split("-", 2), "abc"[5], "abc"[3], "abc"[3, 1], "abc"[1..], "abc"[-2, 2]
+t = +"ab"; t << "cd" << 101; t[0] = "Z"; p t, t.frozen?, :a.to_proc.call("x") rescue p $!.class
+p "%05.2f|%-5s|%+d|%x|%08b|%s" % [3.14159, "ab", 5, 255, 5, :sym], "abc".tr("a-c", "x-z"), "hello".count("l"), "az".succ, "zz".succ, "a9".succ
+p "abc" <=> "abd", "a" * 3, "Hello World".swapcase, "x".ord, "abc".sum, "ab\n\t\e\"\\#{1}", 'a#{b}', "a".eql?("a"), "a".equal?("a"), "abc".start_with?("ab"), "hello world".capitalize
+p "line1\nline2".lines, "abc".each_char.to_a, "title case".split.map(&:capitalize).join(" "), "abc".center(9, "*"), "5 apples".to_i, "3.7xyz".to_f, "0x1A".hex, "z".to_i(36)
+### heredoc_symbols
+x = <<~T
+  hi
+    there #{1 + 1}
+T
+puts x; p :"foo bar", :a?, :[], :+, :"9a", :A, %i[a b], "a b".to_sym, {"a b": 1, "c" => 2, 3 => nil, nil => 4, if: 1}
+### arrays
+a = [5, 3, 1, 4]; p a.sort, a.sort { |x, y| y <=> x }, a.max, a.min, a.sum, a.sort_by { |x| -x }, a.partition(&:even?), a.each_slice(2).to_a, a.each_cons(2).to_a, a.inject(:+), a.reduce(1) { |x, y| x * y }
+a[6] = 9; p a, a.compact, a[1..2], a[-1], a[10], a[1, 3], a.first(2), a.last(2), a.take_while { |x| x > 2 }, a.index(1)
+p [1, [2, [3, [4]]]].flatten, [1, [2, [3]]].flatten(1), [3, 1, 3].uniq, [1, 2, 3].zip([4, 5, 6], [7, 8]), [1, 2] <=> [1, 3], [[1, 2], [3, 4]].transpose, [1, 2, 3, 4].each_with_object([]) { |x, m| m << x if x.odd? }
+p [1, 2, 3].cycle.first(7), [1, 2, 3].combination(2).to_a, [1, 2, 3].permutation(2).count, %w[x y z].group_by(&:ord), [1, 1, 2].tally, [1, 2, 3].rotate, [nil, 1, false].compact, [1, 2, 3, 4, 5].chunk_while { |a, b| b == a + 1 }.to_a
+b = [1, 2, 3]; b.delete(2); b.insert(1, :i); b.unshift(0); p b, b.pop, b.shift, b; c, *d = b; p c, d; *e, f = [1, 2, 3]; p e, f; g, (h, i), j = 1, [2, 3], 4; p g, h, i, j
+p [1, 2] + [3], [1, 2, 2] - [2], [1, 2] & [2], [1, 2] | [2, 3], [0] * 3, [1, 2] * ",", [3, 5].minmax, [1, 2, 3].filter_map { |x| x * 2 if x > 1 }, (1..3).flat_map { |x| [x] * x }, [1, 2, 3].none? { |x| x > 3 }
+### hashes
+h = {b: 1, a: 2}; h[:c] = 3; h.delete(:b); p h, h.keys, h.to_a, h.min_by { |k, v| v }, h.sort_by { |k, v| -v }, h.map { |k, v| [k, v * 2] }.to_h, h.sum { |k, v| v }, h.select { |k, v| v > 2 }, h.any? { |k, v| v > 5 }
+d = Hash.new { |hh, k| hh[k] = k * 2 }; p d[4], d; e = Hash.new(0); "hello".each_char { |c| e[c] += 1 }; p e, e.max_by { |_, v| v }, e.key(2), e.invert
+p h.merge({a: 9, z: 0}) { |k, o, n| o + n }, h.transform_values(&:to_s), h.find { |k, v| v == 3 }, h.each_with_index.map { |(k, v), i| [k, v, i] }, h.reduce(0) { |s, (k, v)| s + v }, h.dig(:a), {a: {b: [1, 2]}}.dig(:a, :b, 1), h.group_by { |k, v| v.odd? }, h.reject { |k, v| v == 2 }, {1 => 2} == {1 => 2}, h.key?(:a), h.count, h.to_a.flatten
+x = 1; y = 2; p({x:, y:}); h2 = {1 => :int, 1.0 => :flt}; p h2[1], h2[1.0], h2.size
+### ranges_case
+def k(x) = case x when 0 then :zero when 1..9 then :small when Integer then :int when "a", "b" then :ab when nil then :nil when ->(z) { z.is_a?(Float) && z > 5 } then :bigf when *[:q, :r] then :qr else :other end
+p k(0), k(5), k(99), k("b"), k(nil), k(9.5), k(:r), k(1.5), k([])
+p (1..5).to_a, (1...5).sum, ("a".."e").to_a, (1..10).step(3).to_a, (1..), (1..3).include?(2.5), 1.step(10, 4).to_a, (1..3).reverse_each.to_a, ("a".."zz").count rescue p $!.class
+p case when 1 > 2 then :a else :b end, (1..3).each_cons(2).to_a, (1..3).inject { |a, b| a * b }
+### struct_set
+S = Struct.new(:a, :b) do def sum = a + b end
+s = S.new(1, 2); p s, s.sum, s == S.new(1, 2), s.to_a, s.a; s.a = 5; p s[0], s[:b], s.to_h; a, b = *s; p a, b
+K2 = Struct.new(:x, :y, keyword_init: true); p K2.new(x: 1, y: 2).y
+require "set"; st = Set.new([1, 2, 2]); st << 3; p st.size, st.include?(2), (st & Set[2, 9]).to_a, st.map { |x| x + 1 }
+### opassign
+a = nil; a ||= 5; a &&= a + 1; p a; h = {}; h[:x] ||= []; h[:x] << 1; h[:n] = (h[:n] || 0) + 1; p h
+class O; attr_accessor :v; end; o = O.new; o.v ||= 3; o.v += 4; o.v -= 1; p o.v; p o&.v, nil&.v; @z ||= 7; p @z; $g ||= 1; $g += 1; p $g
+a, b = 1, 2; a, b = b, a; p [a, b]; x = y = 5; p x + y; a = [1, 2]; a[0], a[1] = a[1], a[0]; p a; q = (w = 3) + w; p q
+### frozen_dup
+s = "abc".freeze; d = s.dup; d << "d"; p d, s.frozen?, d.frozen?, s.clone.frozen?, :a.frozen?, 1.frozen?
+class Fz; attr_accessor :a; end; f = Fz.new; f.a = 1; g = f.dup; g.a = 2; p f.a; f.freeze; begin; f.a = 3; rescue => e; p e.class; end
+A1 = [1, 2].freeze; begin; A1 << 3; rescue => e; puts e.message; end; begin; A1[0] = 3; rescue => e; puts e.message; end
+### pattern_matching
+case [1, [2, 3]]
+in [a, [b, *c]] then p a, b, c
+end
+case {name: "x", age: 5}
+in {name: String => n, age: 1..9 => g} then p n, g
+end
+r = case 5
+in Integer | Float => z if z > 3 then "big#{z}"
+else 0 end; p r
+### regex
+p "foo bar" =~ /b(a)r/, $1, "a1b22".scan(/\d+/), "x-y".gsub(/-/) { "+" }, "ab"[/b/]
+### flipflop_misc
+p __method__.inspect; def mm = __method__; p mm; puts [1, [2, [nil, 3]]].to_s, nil.to_a.inspect; print "a", 1, nil, "\n"; puts [nil], [], [[], [1]]; p; p 1, 2; $stdout.puts "x"
+BEGIN { puts "begin" }
+p 10.digits, 255.to_s(2), 3.zero?, 5.clamp(1, 3), 5.between?(1, 10), 10.gcd(4), Integer.sqrt(17), 65.chr, 1_000.to_s, -5.abs, 7.pred
+### objspace_misc
+p ObjectSpace.respond_to?(:each_object), 1.object_id, nil.object_id, true & false, true ^ true, !!nil, (not true), 1.eql?(1.0), 1 == 1.0, 1.equal?(1), 1.hash == 1.hash
+p [0.1, 0.5, 1e100, 1e-10, 123456789.123456789, 1e23, 5e-324, 1.7976931348623157e308], 10.0.to_s, 1e2.inspect, 12345678901234567.0
+### thread
+q = []; t = Thread.new { q << 1; :v }; p t.value, q; m = Mutex.new; p m.synchronize { 3 }
+### unwind_paths
+def w1(&b) = [1, 2, 3].each(&b); def w2(&b) = w1(&b); def w3; yield 1; puts "no"; ensure; puts "e3"; end
+p w2 { |x| break x * 5 if x == 2 }, w3 { break :b }
+def r1; w2 { |x| w3 { return [x, :r] } }; :never; end; p r1
+def cl(&b) = b.call(7); p cl { |x| break x + 1 }
+def r2; cl { |x| return x + 2 }; 0; end; p r2
+class Bk; def initialize; yield self; puts "no"; end; end; p Bk.new { break 9 }
+p [3, 1, 2].sort { |a, b| break :sorted }, Array.new(3) { |i| break i if i == 1 }, [1, 2].inject { |a, b| break a + b + 100 }
+def r3 = [1, 2].map { |x| [x].map { |y| begin; return y; ensure; puts "in"; end } }; p r3
+pr = proc { return 1 }; begin; def cc(q) = q.call; cc(pr); rescue LocalJumpError => e; puts e.class; end if false
+p lambda { |x| return x * 2 }.call(4), lambda { break 6 }.call, (-> { [1].each { |x| return x + 50 }; 0 }).call
+z = [1, 2, 3].each { |x| next if x < 2; break }; p z; p (1..3).each { |i| i }, 5.times { |i| break i if i == 9 }
+f = Fiber.new { r = [1, 2, 3].each { |x| Fiber.yield x; break :brk if x == 2 }; Fiber.yield r; w2 { |x| Fiber.yield [:w, x]; break } ; :fin }; p f.resume, f.resume, f.resume, f.resume, f.resume
+p instance_exec(4) { |x| next x + 1 }, [[1, [2, 3]]].each { |a, (b, c)| break [c, b, a] }
+def sup; yield 5; end; class SA; def m = yield(1); end; class SB < SA; def m = super; end; p SB.new.m { |x| break x + 70 }
+### eval_binding
+def m1(x); y = 2; [1].each { |z| eval "y += x + z" }; eval("[x, y]"); end; p m1(10)
+def bnd(a); b = 5; binding; end; bb = bnd(3); p bb.local_variable_get(:a), eval("a + b", bb), bb.local_variables.sort; bb.local_variable_set(:b, 9); p bb.eval("a * b")
+p eval("def zed = 7; zed"), Class.new { class_eval "def q; 3; end" }.new.q, "x".instance_eval("size"); begin; eval("1 +"); rescue SyntaxError; puts "syn"; end
+def fw(...) = fw2(...); def fw2(a, *r, k: 0, &b) = [a, r, k, b&.call]; p fw(1, 2, k: 3) { 4 }
+### patterns2
+def t(v) = case v
+in Integer => n if n > 100 then [:big, n]
+in 0 | 1 then :bit
+in [] then :empty
+in [x] then [:one, x]
+in [Integer => a, String, *r] then [a, r]
+in [*, :needle, y, *post] then [:find, y, post]
+in {type: :circle, r:} then [:c, r]
+in {type: :rect, w:, **rest} then [:r, w, rest]
+in {} then :eh
+in nil then :nil
+in ..5 then :small
+else :other end
+p t(500), t(1), t([]), t([9]), t([1, "s", 2, 3]), t([5, 6, :needle, 7, 8]), t({type: :circle, r: 2}), t({type: :rect, w: 1, h: 2}), t({}), t(nil), t(3), t("s")
+P2 = Struct.new(:x, :y)
+v = 5; case 5
+in ^v then puts "pin" end; p(1 in String); {a: 1} => {a:}; p a; begin; 5 => String; rescue NoMatchingPatternError => e; puts e.message; end

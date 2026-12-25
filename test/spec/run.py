@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""Runs ruby/spec on Boule and on the reference Ruby.
+
+The score is: examples passing on Boule / examples the reference Ruby passes with the same mini harness.
+
+usage: run.py --spec <ruby/spec checkout> [language core/string ...] [-v]
+The numbers in docs/status.md use ruby/spec b53ba1e221b8cfeb047f15ef0e6f2bf58a149364.
+"""
+import argparse, collections, concurrent.futures as cf, os, pathlib, re, shutil, subprocess, sys
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent))
+from common import ARTIFACTS, BOULE, RUBY
+
+ap = argparse.ArgumentParser(); ap.add_argument("--spec", required=True); ap.add_argument("dirs", nargs="*", default=["language"]); ap.add_argument("-v", action="store_true")
+o = ap.parse_args(); tree = ARTIFACTS / "spec"
+if tree.exists(): shutil.rmtree(tree)
+for d in ("language", "core", "shared", "fixtures"): shutil.copytree(pathlib.Path(o.spec) / d, tree / d)
+shutil.copy(HERE / "mini_mspec.rb", tree / "spec_helper.rb"); (tree / "run").mkdir()
+files = sorted(str(p.relative_to(tree)) for d in (o.dirs or ["language"]) for p in (tree / d).rglob("*_spec.rb"))
+env = dict(os.environ, LC_ALL="C.UTF-8", DOTNET_GCHeapHardLimit="0x50000000")
+
+def examples(cmd, script):
+    try: r = subprocess.run(cmd + [script], cwd=tree, env=env, capture_output=True, timeout=15, stdin=subprocess.DEVNULL); text, err = r.stdout, r.stderr
+    except subprocess.TimeoutExpired as e: text, err = e.stdout or b"", b"timeout"
+    res = collections.defaultdict(list)
+    for l in text.decode("utf8", "replace").splitlines():
+        a = l.split("\t")
+        if a[0] in ("PASS", "FAIL") and len(a) > 1: res[a[1]].append((a[0] == "PASS", a[2] if len(a) > 2 else ""))
+    return res, err.decode("utf8", "replace")
+
+def run(f):
+    script = f"run/{f.replace('/', '_')}"
+    (tree / script).write_text(f'require_relative "../spec_helper"\nrequire_relative "../{f}"\n$stdout.print $out\n$stdout.flush\n')
+    return f, examples([os.path.abspath(c) if os.path.exists(c) else c for c in RUBY], script), examples([os.path.abspath(c) if os.path.exists(c) else c for c in BOULE], script)
+
+groups, why, dead = collections.OrderedDict(), collections.Counter(), []
+with cf.ThreadPoolExecutor(4) as pool:
+    for f, (want, _), (got, err) in pool.map(run, files):
+        g = groups.setdefault("/".join(f.split("/")[:2]) if f.startswith("core") else "language", [0, 0])
+        for name, results in want.items():
+            for i, (passed, _) in enumerate(results):
+                if not passed: continue
+                g[1] += 1; mine = got.get(name, [])
+                if i < len(mine) and mine[i][0]: g[0] += 1
+                else: why[re.sub(r"'[^']*'", "'_'", mine[i][1])[:120] if i < len(mine) else "<no result>"] += 1
+        if want and not got: dead.append((f, err.strip()[:160].replace("\n", " / ")))
+for k, (a, b) in groups.items(): print(f"{k:20} {a:5}/{b:5} {100*a/max(b,1):5.1f}%")
+a, b = (sum(g[i] for g in groups.values()) for i in (0, 1)); print(f"{'TOTAL':20} {a:5}/{b:5} {100*a/max(b,1):5.1f}%")
+if o.v:
+    for m, c in why.most_common(30): print(f"{c:5} {m}")
+    for f, e in dead: print("no output:", f, e)

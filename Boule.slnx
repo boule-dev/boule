@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Boule.Cli/Boule.Cli.csproj" />
+    <Project Path="src/Boule.Loupe/Boule.Loupe.csproj" />
+    <Project Path="src/Boule.Runtime/Boule.Runtime.csproj" />
+    <Project Path="src/Boule.Verneuil/Boule.Verneuil.csproj" />
+  </Folder>
+</Solution>

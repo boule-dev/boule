@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PrismLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/libprism.so</PrismLibrary>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Boule.Runtime/Boule.Runtime.csproj" />
+    <None Include="$(PrismLibrary)" CopyToOutputDirectory="PreserveNewest" Link="libprism.so" />
+  </ItemGroup>
+  <Target Name="CheckPrism" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(PrismLibrary)')" Text="libprism.so is missing. Run eng/build-prism.sh first." />
+  </Target>
+</Project>

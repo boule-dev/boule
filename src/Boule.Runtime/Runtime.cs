@@ -1,0 +1,2837 @@
+// Object model. Everything a Value can point to derives from RBasic, so class lookup never needs a cast.
+using System.Numerics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using Boule.Loupe;
+
+namespace Boule.Runtime;
+
+using static RT;
+
+public class RBasic
+{
+    public RClass Class;
+    public Shape Shape;
+    public bool Frozen;
+
+    public RBasic() { }
+
+    public RBasic(RClass c)
+    {
+        Class = c;
+    }
+}
+
+// 16 bytes. O==null means Integer (full 64 bits); O==FloatTag means N holds the double bits. Neither allocates.
+public struct Value
+{
+    public RBasic O;
+    public long N;
+
+    [MethodImpl(256)]
+    public Value(long n)
+    {
+        O = null;
+        N = n;
+    }
+
+    [MethodImpl(256)]
+    public Value(RBasic o)
+    {
+        O = o;
+        N = 0;
+    }
+
+    [MethodImpl(256)]
+    public Value(double d)
+    {
+        O = FloatTag;
+        N = BitConverter.DoubleToInt64Bits(d);
+    }
+
+    public double D => BitConverter.Int64BitsToDouble(N);
+    public bool IsInt => O == null;
+    public bool IsFlo => O == FloatTag;
+    public bool IsNil => O == NilO;
+
+    public static implicit operator Value(RBasic o) => new(o);
+
+    public static implicit operator Value(long n) => new(n);
+
+    public static implicit operator Value(double n) => new(n);
+
+    public static implicit operator Value(bool b) => new(b ? TrueO : FalseO);
+
+    public static implicit operator Value(string s) => new(new RString(s));
+}
+
+public sealed class Shape
+{
+    public readonly Dictionary<string, int> Idx;
+    public readonly string[] Names;
+    readonly Dictionary<string, Shape> next = new();
+
+    public Shape(string[] n)
+    {
+        Names = n;
+        Idx = new();
+        for (int i = 0; i < n.Length; i++)
+            Idx[n[i]] = i;
+    }
+
+    public static readonly Shape Root = new([]);
+
+    public Shape Add(string n)
+    {
+        lock (next)
+        {
+            if (!next.TryGetValue(n, out var s))
+                next[n] = s = new Shape([.. Names, n]);
+            return s;
+        }
+    }
+}
+
+public class RObject : RBasic
+{
+    public Value S0,
+        S1,
+        S2,
+        S3;
+    public Value[] Ext;
+
+    public RObject(RClass c)
+        : base(c)
+    {
+        Shape = Shape.Root;
+    }
+
+    public ref Value Slot(int i)
+    {
+        if (i < 4)
+            return ref Unsafe.Add(ref S0, i);
+        i -= 4;
+        if (Ext == null || i >= Ext.Length)
+            Array.Resize(ref Ext, Math.Max(4, i * 2 + 2));
+        return ref Ext[i];
+    }
+}
+
+public sealed class ThreadObj(RClass c) : RObject(c)
+{
+    public Thread T;
+    public Value V = Nil;
+    public Exception E;
+}
+
+public sealed class RSymbol : RBasic
+{
+    public readonly string Name;
+
+    RSymbol(string n)
+        : base(CSymbol)
+    {
+        Name = n;
+        Frozen = true;
+    }
+
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RSymbol> t = new();
+
+    public static RSymbol Get(string s) => t.GetOrAdd(s, x => new RSymbol(string.Intern(x)));
+}
+
+public sealed class RBig : RBasic
+{
+    public BigInteger V;
+
+    public RBig(BigInteger v)
+        : base(CInteger)
+    {
+        V = v;
+        Frozen = true;
+    }
+}
+
+// Ruby strings are mutable byte buffers, not System.String. ascii: 0 unknown, 1 yes, 2 no
+public sealed class RString : RBasic
+{
+    public byte[] B;
+    public int L;
+    int ascii;
+
+    public RString(byte[] b, int l = -1)
+        : base(CString)
+    {
+        B = b;
+        L = l < 0 ? b.Length : l;
+    }
+
+    public RString(string s)
+        : this(Encoding.UTF8.GetBytes(s)) { }
+
+    public Span<byte> Sp => B.AsSpan(0, L);
+
+    public override string ToString() => Encoding.UTF8.GetString(B, 0, L);
+
+    public bool Ascii
+    {
+        get
+        {
+            if (ascii == 0)
+                ascii = System.Text.Ascii.IsValid(Sp) ? 1 : 2;
+            return ascii == 1;
+        }
+    }
+
+    public void Touch() => ascii = 0;
+
+    public void Append(ReadOnlySpan<byte> s)
+    {
+        if (L + s.Length > B.Length)
+            Array.Resize(ref B, Math.Max(L + s.Length, B.Length * 2));
+        s.CopyTo(B.AsSpan(L));
+        L += s.Length;
+        ascii = 0;
+    }
+
+    public void Set(byte[] b)
+    {
+        B = b;
+        L = b.Length;
+        ascii = 0;
+    }
+
+    public int Chars()
+    {
+        if (Ascii)
+            return L;
+        int n = 0;
+        foreach (var b in Sp)
+            if ((b & 0xC0) != 0x80)
+                n++;
+        return n;
+    }
+
+    public int ByteOff(int ch)
+    {
+        if (Ascii)
+            return ch;
+        int i = 0;
+        while (ch > 0 && i < L)
+        {
+            i++;
+            while (i < L && (B[i] & 0xC0) == 0x80)
+                i++;
+            ch--;
+        }
+        return i;
+    }
+}
+
+public sealed class RArray : RBasic
+{
+    public Value[] A;
+    public int L;
+
+    public RArray(Value[] a, int l = -1)
+        : base(CArray)
+    {
+        A = a;
+        L = l < 0 ? a.Length : l;
+    }
+
+    public RArray()
+        : this([]) { }
+
+    public Span<Value> Sp => A.AsSpan(0, L);
+
+    public void Push(Value v)
+    {
+        if (L == A.Length)
+            Array.Resize(ref A, Math.Max(4, L * 2));
+        A[L++] = v;
+    }
+
+    public Value Get(long i)
+    {
+        if (i < 0)
+            i += L;
+        return (ulong)i < (ulong)L ? A[i] : Nil;
+    }
+
+    public void Set(long i, Value v)
+    {
+        if (i < 0)
+        {
+            i += L;
+            if (i < 0)
+                throw Err(CIndexError, $"index {i - L} too small for array; minimum: -{L}");
+        }
+        if (i >= L)
+        {
+            if (i >= A.Length)
+                Array.Resize(ref A, (int)Math.Max(i + 1, L * 2));
+            for (int k = L; k < i; k++)
+                A[k] = Nil;
+            L = (int)i + 1;
+        }
+        A[i] = v;
+    }
+}
+
+public sealed class VCmp : IEqualityComparer<Value>
+{
+    public static readonly VCmp I = new();
+
+    public bool Equals(Value a, Value b) => Eql(a, b);
+
+    public int GetHashCode(Value v) => HashOf(v);
+}
+
+public sealed class RHash : RBasic
+{
+    public Dictionary<Value, int> M = new(VCmp.I);
+    public List<(Value K, Value V, bool Live)> E = new();
+    public Value Def = Nil;
+    public Proc DefP;
+    public bool IsKw;
+
+    public RHash()
+        : base(CHash) { }
+
+    public int Count => M.Count;
+
+    public bool Try(Value k, out Value v)
+    {
+        if (M.TryGetValue(k, out int i))
+        {
+            v = E[i].V;
+            return true;
+        }
+        v = Nil;
+        return false;
+    }
+
+    public void Set(Value k, Value v)
+    {
+        if (k.O is RString { Frozen: false } s)
+            k = new RString(s.Sp.ToArray()) { Frozen = true };
+        if (M.TryGetValue(k, out int i))
+            E[i] = (E[i].K, v, true);
+        else
+        {
+            M[k] = E.Count;
+            E.Add((k, v, true));
+        }
+    }
+
+    public Value Del(Value k)
+    {
+        if (!M.Remove(k, out int i))
+            return Nil;
+        var v = E[i].V;
+        E[i] = default;
+        if (E.Count > 16 && E.Count > M.Count * 2)
+        {
+            var n = E.Where(x => x.Live).ToList();
+            M.Clear();
+            for (int j = 0; j < n.Count; j++)
+                M[n[j].K] = j;
+            E = n;
+        }
+        return v;
+    }
+
+    public IEnumerable<(Value K, Value V)> Items()
+    {
+        for (int i = 0; i < E.Count; i++)
+            if (E[i].Live)
+                yield return (E[i].K, E[i].V);
+    }
+}
+
+public sealed class RRegexp : RObject
+{
+    public Rx X;
+
+    public RRegexp(Rx x)
+        : base(CRegexp)
+    {
+        X = x;
+        Frozen = true;
+    }
+}
+
+public sealed class RMatch : RObject
+{
+    public RRegexp R;
+    public byte[] B;
+    public int L;
+    public int[] G;
+    public bool Asc;
+
+    public RMatch(RRegexp r, RString s, int[] g)
+        : base(CMatch)
+    {
+        R = r;
+        Asc = s.Ascii;
+        B = s.Frozen ? s.B : s.Sp.ToArray();
+        L = s.L;
+        G = g;
+    }
+
+    public Value Grp(int i) =>
+        i < 0 || i > R.X.NG || G[2 * i] < 0 || G[2 * i + 1] < 0
+            ? Nil
+            : new RString(B[G[2 * i]..G[2 * i + 1]]);
+
+    public int CO(int b) => Asc ? b : new RString(B[..b]).Chars();
+}
+
+public sealed class RRange : RBasic
+{
+    public Value A,
+        B;
+    public bool Ex;
+
+    public RRange(Value a, Value b, bool e)
+        : base(CRange)
+    {
+        A = a;
+        B = b;
+        Ex = e;
+        Frozen = true;
+    }
+}
+
+public sealed class Cref
+{
+    public RClass C;
+    public Cref P;
+
+    public Cref(RClass c, Cref p)
+    {
+        C = c;
+        P = p;
+    }
+}
+
+public class RClass : RObject
+{
+    public string Name;
+    public RClass Super;
+    public bool IsMod,
+        IsSing;
+    public RBasic Attached;
+    public Dictionary<string, Code> M = new();
+    public Dictionary<string, Value> K = new();
+    public List<RClass> Inc = new(),
+        Pre = new();
+    public RClass[] Anc;
+    public int CacheEpoch;
+    public Dictionary<string, Code> Cache = new();
+    public Site InitSite;
+
+    public RClass(string n, RClass s, bool mod = false)
+        : base(null)
+    {
+        Name = n;
+        Super = s;
+        IsMod = mod;
+        Class = mod ? CModule : CClass;
+    }
+
+    public RClass[] Ancestors()
+    {
+        if (Anc != null && CacheEpoch == MethodEpoch)
+            return Anc;
+        Sync();
+        return Anc;
+    }
+
+    void Sync()
+    {
+        var l = new List<RClass>();
+        var sup = Super?.Ancestors() ?? [];
+        void AddMod(RClass m)
+        {
+            foreach (var x in m.Ancestors())
+                if (!l.Contains(x) && !sup.Contains(x))
+                    l.Add(x);
+        }
+        for (int i = Pre.Count - 1; i >= 0; i--)
+            AddMod(Pre[i]);
+        l.Add(this);
+        for (int i = Inc.Count - 1; i >= 0; i--)
+            AddMod(Inc[i]);
+        l.AddRange(sup);
+        Anc = l.ToArray();
+        Cache.Clear();
+        CacheEpoch = MethodEpoch;
+    }
+
+    public Code Find(string n)
+    {
+        lock (M)
+        {
+            if (CacheEpoch != MethodEpoch || Anc == null)
+                Sync();
+            if (Cache.TryGetValue(n, out var c))
+                return c;
+            foreach (var a in Anc)
+                if (a.M.TryGetValue(n, out c))
+                    break;
+            if (c is Undef)
+                c = null;
+            return Cache[n] = c;
+        }
+    }
+
+    public Code FindAfter(RClass owner, string n)
+    {
+        bool on = false;
+        foreach (var a in Ancestors())
+        {
+            if (on && a.M.TryGetValue(n, out var c))
+                return c;
+            if (a == owner)
+                on = true;
+        }
+        return null;
+    }
+
+    public bool Is(RClass c)
+    {
+        if (c == this)
+            return true;
+        foreach (var a in Ancestors())
+            if (a == c)
+                return true;
+        return false;
+    }
+
+    public RClass Real()
+    {
+        var c = this;
+        while (c.IsSing)
+            c = c.Super;
+        return c;
+    }
+}
+
+public enum Vis : byte
+{
+    Public,
+    Private,
+    Protected,
+}
+
+// Every Ruby method/block is a sealed subclass. Virtual slots (not delegates) keep runtime-async calls allocation-free and let dynamic PGO devirtualize.
+public abstract class Code
+{
+    public RClass DefTarget;
+    public Vis DefVis;
+    public bool ModFunc;
+    public string Name;
+    public RClass Owner;
+    public Vis V;
+    public Cref Cref;
+    public int Arity = -1;
+
+    public virtual Value Call0(Value s, Proc b) => CallN(s, b, []);
+
+    public virtual Value Call1(Value s, Proc b, Value x) => CallN(s, b, [x]);
+
+    public virtual Value Call2(Value s, Proc b, Value x, Value y) => CallN(s, b, [x, y]);
+
+    public virtual Value Call3(Value s, Proc b, Value x, Value y, Value z) =>
+        CallN(s, b, [x, y, z]);
+
+    public abstract Value CallN(Value s, Proc b, Value[] a);
+
+    public virtual async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
+
+    public virtual async Task<Value> ACall1(Value s, Proc b, Value x) => Call1(s, b, x);
+
+    public virtual async Task<Value> ACall2(Value s, Proc b, Value x, Value y) => Call2(s, b, x, y);
+
+    public virtual async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
+        Call3(s, b, x, y, z);
+
+    public virtual async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
+
+    public Code Clone() => (Code)MemberwiseClone();
+
+    protected static Value[] Ck(Value[] a, int n)
+    {
+        if (a.Length != n)
+            throw ArgErr(a.Length, n);
+        if (n > 0 && a[n - 1].O is RHash h)
+            h.IsKw = false;
+        return a;
+    }
+}
+
+public sealed class Undef : Code
+{
+    public override Value CallN(Value s, Proc b, Value[] a) => Nil;
+}
+
+public abstract class M0 : Code
+{
+    protected M0()
+    {
+        Arity = 0;
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        Ck(a, 0);
+        return Call0(s, b);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        Ck(a, 0);
+        return await ACall0(s, b);
+    }
+}
+
+public abstract class M1 : Code
+{
+    protected M1()
+    {
+        Arity = 1;
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        Ck(a, 1);
+        return Call1(s, b, a[0]);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        Ck(a, 1);
+        return await ACall1(s, b, a[0]);
+    }
+}
+
+public abstract class M2 : Code
+{
+    protected M2()
+    {
+        Arity = 2;
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        Ck(a, 2);
+        return Call2(s, b, a[0], a[1]);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        Ck(a, 2);
+        return await ACall2(s, b, a[0], a[1]);
+    }
+}
+
+public abstract class M3 : Code
+{
+    protected M3()
+    {
+        Arity = 3;
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        Ck(a, 3);
+        return Call3(s, b, a[0], a[1], a[2]);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        Ck(a, 3);
+        return await ACall3(s, b, a[0], a[1], a[2]);
+    }
+}
+
+public abstract class MN : Code
+{
+    public override async Task<Value> ACall0(Value s, Proc b) => await ACallN(s, b, []);
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x) => await ACallN(s, b, [x]);
+
+    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y) =>
+        await ACallN(s, b, [x, y]);
+
+    public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
+        await ACallN(s, b, [x, y, z]);
+}
+
+public class Env
+{
+    public bool Dead;
+}
+
+// A closure instance is the compiled block object itself: fields = captured env + self.
+public abstract class Proc : RBasic
+{
+    public Value Self;
+    public Code Home;
+    public Proc OuterBlk;
+    public bool Lambda,
+        Dead;
+    public int Arity;
+
+    protected Proc()
+        : base(CProc) { }
+
+    public abstract Value Call0(Value s, Proc b);
+    public abstract Value Call1(Value s, Proc b, Value x);
+    public abstract Value Call2(Value s, Proc b, Value x, Value y);
+    public abstract Value Call3(Value s, Proc b, Value x, Value y, Value z);
+    public abstract Value CallN(Value s, Proc b, Value[] a);
+    public abstract Task<Value> ACall0(Value s, Proc b);
+    public abstract Task<Value> ACall1(Value s, Proc b, Value x);
+    public abstract Task<Value> ACall2(Value s, Proc b, Value x, Value y);
+    public abstract Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z);
+    public abstract Task<Value> ACallN(Value s, Proc b, Value[] a);
+
+    protected void L(int g, int n)
+    {
+        if (Lambda && g != n)
+            throw ArgErr(g, n);
+    }
+
+    protected static Value At(RArray a, int i) => i < a.L ? a.A[i] : Nil;
+
+    protected static Value At(Value[] a, int i) => i < a.Length ? a[i] : Nil;
+
+    public Proc CloneP() => (Proc)MemberwiseClone();
+}
+
+public abstract class B0 : Proc
+{
+    public override Value Call1(Value s, Proc b, Value x)
+    {
+        L(1, 0);
+        return Call0(s, b);
+    }
+
+    public override Value Call2(Value s, Proc b, Value x, Value y)
+    {
+        L(2, 0);
+        return Call0(s, b);
+    }
+
+    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    {
+        L(3, 0);
+        return Call0(s, b);
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        L(a.Length, 0);
+        return Call0(s, b);
+    }
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        L(1, 0);
+        return await ACall0(s, b);
+    }
+
+    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y)
+    {
+        L(2, 0);
+        return await ACall0(s, b);
+    }
+
+    public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z)
+    {
+        L(3, 0);
+        return await ACall0(s, b);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        L(a.Length, 0);
+        return await ACall0(s, b);
+    }
+}
+
+public abstract class B1 : Proc
+{
+    protected B1()
+    {
+        Arity = 1;
+    }
+
+    public override Value Call0(Value s, Proc b)
+    {
+        L(0, 1);
+        return Call1(s, b, Nil);
+    }
+
+    public override Value Call2(Value s, Proc b, Value x, Value y)
+    {
+        L(2, 1);
+        return Call1(s, b, x);
+    }
+
+    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    {
+        L(3, 1);
+        return Call1(s, b, x);
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        L(a.Length, 1);
+        return Call1(s, b, At(a, 0));
+    }
+
+    public override async Task<Value> ACall0(Value s, Proc b)
+    {
+        L(0, 1);
+        return await ACall1(s, b, Nil);
+    }
+
+    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y)
+    {
+        L(2, 1);
+        return await ACall1(s, b, x);
+    }
+
+    public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z)
+    {
+        L(3, 1);
+        return await ACall1(s, b, x);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        L(a.Length, 1);
+        return await ACall1(s, b, At(a, 0));
+    }
+}
+
+public abstract class B2 : Proc
+{
+    protected B2()
+    {
+        Arity = 2;
+    }
+
+    public override Value Call0(Value s, Proc b)
+    {
+        L(0, 2);
+        return Call2(s, b, Nil, Nil);
+    }
+
+    public override Value Call1(Value s, Proc b, Value x)
+    {
+        L(1, 2);
+        return (x.O == null || Lambda ? null : TryAry(x)) is { } a
+            ? Call2(s, b, At(a, 0), At(a, 1))
+            : Call2(s, b, x, Nil);
+    }
+
+    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    {
+        L(3, 2);
+        return Call2(s, b, x, y);
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        if (a.Length == 1)
+            return Call1(s, b, a[0]);
+        L(a.Length, 2);
+        return Call2(s, b, At(a, 0), At(a, 1));
+    }
+
+    public override async Task<Value> ACall0(Value s, Proc b)
+    {
+        L(0, 2);
+        return await ACall2(s, b, Nil, Nil);
+    }
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        L(1, 2);
+        return (x.O == null || Lambda ? null : TryAry(x)) is { } a
+            ? await ACall2(s, b, At(a, 0), At(a, 1))
+            : await ACall2(s, b, x, Nil);
+    }
+
+    public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z)
+    {
+        L(3, 2);
+        return await ACall2(s, b, x, y);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        if (a.Length == 1)
+            return await ACall1(s, b, a[0]);
+        L(a.Length, 2);
+        return await ACall2(s, b, At(a, 0), At(a, 1));
+    }
+}
+
+public abstract class BN : Proc
+{
+    public override Value Call0(Value s, Proc b) => CallN(s, b, []);
+
+    public override Value Call1(Value s, Proc b, Value x) => CallN(s, b, [x]);
+
+    public override Value Call2(Value s, Proc b, Value x, Value y) => CallN(s, b, [x, y]);
+
+    public override Value Call3(Value s, Proc b, Value x, Value y, Value z) =>
+        CallN(s, b, [x, y, z]);
+
+    public override async Task<Value> ACall0(Value s, Proc b) => await ACallN(s, b, []);
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x) => await ACallN(s, b, [x]);
+
+    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y) =>
+        await ACallN(s, b, [x, y]);
+
+    public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
+        await ACallN(s, b, [x, y, z]);
+}
+
+public sealed class CodeProc : BN
+{
+    public Code C;
+    public Value Recv;
+    public bool Sym; // method object / Symbol#to_proc
+    Site site;
+
+    (Value, Value[]) Split(Value[] a)
+    {
+        if (a.Length == 0)
+            throw Err(CArgumentError, "no receiver given");
+        return (a[0], a[1..]);
+    }
+
+    public static CodeProc FromSym(string n) =>
+        new()
+        {
+            Sym = true,
+            Lambda = true,
+            Arity = -2,
+            site = new Site { Name = n },
+        };
+
+    public override Value Call1(Value s, Proc b, Value x) =>
+        Sym ? Look(site, x).Call0(x, b) : C.Call1(Recv, b, x);
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        if (!Sym)
+            return C.CallN(Recv, b, a);
+        var (r, q) = Split(a);
+        return Look(site, r).CallN(r, b, q);
+    }
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x) =>
+        Sym ? await Look(site, x).ACall0(x, b) : await C.ACall1(Recv, b, x);
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        if (!Sym)
+            return await C.ACallN(Recv, b, a);
+        var (r, q) = Split(a);
+        return await Look(site, r).ACallN(r, b, q);
+    }
+}
+
+/// <summary>A method body that is materialised when a call site first resolves to it.</summary>
+public abstract class LazyUnit
+{
+    Code real;
+
+    public Code Get() => real ??= Load();
+
+    protected abstract Code Load();
+}
+
+/// <summary>A method stored in a precompiled assembly, looked up by type name.</summary>
+public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor) : LazyUnit
+{
+    protected override Code Load() =>
+        (Code)
+            RuntimeHelpers.GetUninitializedObject(
+                Type.GetTypeFromHandle(anchor).Assembly.GetType(typeName)
+            );
+}
+
+public sealed class LazyCode(LazyUnit u) : Code
+{
+    public LazyCode(string tn, RuntimeTypeHandle h)
+        : this(new SavedUnit(tn, h)) { }
+
+    Code r;
+
+    public Code Real()
+    {
+        if (r != null)
+            return r;
+        var c = u.Get().Clone();
+        c.Owner = Owner;
+        c.Name = Name;
+        c.V = V;
+        c.Cref = Cref;
+        c.DefTarget = DefTarget;
+        c.Arity = Arity;
+        if (Owner != null && Owner.M.TryGetValue(Name, out var m) && m == this)
+            Owner.M[Name] = c;
+        return r = c;
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a) => Real().CallN(s, b, a);
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+        await Real().ACallN(s, b, a);
+
+    public override async Task<Value> ACall0(Value s, Proc b) => await Real().ACall0(s, b);
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x) =>
+        await Real().ACall1(s, b, x);
+
+    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y) =>
+        await Real().ACall2(s, b, x, y);
+
+    public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
+        await Real().ACall3(s, b, x, y, z);
+}
+
+public sealed class BodyCode : Code
+{
+    public override Value CallN(Value s, Proc b, Value[] a) => Nil;
+}
+
+public sealed class ProcCall : MN
+{
+    public override Value Call0(Value s, Proc b)
+    {
+        var p = (Proc)s.O;
+        return Un(p.Call0(p.Self, b), p);
+    }
+
+    public override Value Call1(Value s, Proc b, Value x)
+    {
+        var p = (Proc)s.O;
+        return Un(p.Call1(p.Self, b, x), p);
+    }
+
+    public override Value Call2(Value s, Proc b, Value x, Value y)
+    {
+        var p = (Proc)s.O;
+        return Un(p.Call2(p.Self, b, x, y), p);
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        var p = (Proc)s.O;
+        return Un(p.CallN(p.Self, b, a), p);
+    }
+
+    public override async Task<Value> ACall0(Value s, Proc b)
+    {
+        var p = (Proc)s.O;
+        return Un(await p.ACall0(p.Self, b), p);
+    }
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        var p = (Proc)s.O;
+        return Un(await p.ACall1(p.Self, b, x), p);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        var p = (Proc)s.O;
+        return Un(await p.ACallN(p.Self, b, a), p);
+    }
+}
+
+public sealed class ProcMethod : MN
+{
+    Proc P;
+
+    public ProcMethod(Proc p)
+    {
+        P = p.CloneP();
+        P.Lambda = true;
+        Arity = p.Arity;
+    }
+
+    public override Value Call0(Value s, Proc b) => P.Call0(s, b);
+
+    public override Value Call1(Value s, Proc b, Value x) => P.Call1(s, b, x);
+
+    public override Value CallN(Value s, Proc b, Value[] a) => P.CallN(s, b, a);
+
+    public override async Task<Value> ACall0(Value s, Proc b) => await P.ACall0(s, b);
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x) => await P.ACall1(s, b, x);
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await P.ACallN(s, b, a);
+}
+
+public sealed class AttrR : M0
+{
+    readonly string iv;
+    Shape sh;
+    int ix;
+
+    public AttrR(string n)
+    {
+        iv = "@" + n;
+    }
+
+    public override Value Call0(Value s, Proc b)
+    {
+        var o = s.O;
+        if (o != null && o.Shape == sh && sh != null)
+            return Unsafe.As<RObject>(o).Slot(ix);
+        if (o is RObject r && r.Shape.Idx.TryGetValue(iv, out int i))
+        {
+            sh = null;
+            ix = i;
+            sh = r.Shape;
+            return r.Slot(i);
+        }
+        return Nil;
+    }
+
+    public override async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
+}
+
+public sealed class AttrW : M1
+{
+    readonly IvSite iv;
+
+    public AttrW(string n)
+    {
+        iv = new IvSite { Name = "@" + n };
+    }
+
+    public override Value Call1(Value s, Proc b, Value x)
+    {
+        IvSet(iv, s, x);
+        return x;
+    }
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x) => Call1(s, b, x);
+}
+
+public sealed class New : MN
+{
+    static Site S(RClass c) => c.InitSite ??= new Site { Name = "initialize", Fcall = true };
+
+    static Value Al(Value s) => Alloc((RClass)s.O);
+
+    public override Value Call0(Value s, Proc b)
+    {
+        var o = Al(s);
+        Un(Look(IS(s), o).Call0(o, b));
+        return o;
+    }
+
+    public override Value Call1(Value s, Proc b, Value x)
+    {
+        var o = Al(s);
+        Un(Look(IS(s), o).Call1(o, b, x));
+        return o;
+    }
+
+    public override Value Call2(Value s, Proc b, Value x, Value y)
+    {
+        var o = Al(s);
+        Un(Look(IS(s), o).Call2(o, b, x, y));
+        return o;
+    }
+
+    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    {
+        var o = Al(s);
+        Un(Look(IS(s), o).Call3(o, b, x, y, z));
+        return o;
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        var o = Al(s);
+        Un(Look(IS(s), o).CallN(o, b, a));
+        return o;
+    }
+
+    static Site IS(Value s) => S((RClass)s.O);
+
+    public override async Task<Value> ACall0(Value s, Proc b)
+    {
+        var o = Al(s);
+        Un(await Look(IS(s), o).ACall0(o, b));
+        return o;
+    }
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        var o = Al(s);
+        Un(await Look(IS(s), o).ACall1(o, b, x));
+        return o;
+    }
+
+    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y)
+    {
+        var o = Al(s);
+        Un(await Look(IS(s), o).ACall2(o, b, x, y));
+        return o;
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        var o = Al(s);
+        Un(await Look(IS(s), o).ACallN(o, b, a));
+        return o;
+    }
+}
+
+public sealed class Missing : MN
+{
+    readonly string n;
+    readonly Code mm;
+
+    public Missing(string n, Code m)
+    {
+        this.n = n;
+        mm = m;
+    }
+
+    Value[] A(Value[] a) => [RSymbol.Get(n), .. a];
+
+    public override Value CallN(Value s, Proc b, Value[] a) => mm.CallN(s, b, A(a));
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+        await mm.ACallN(s, b, A(a));
+}
+
+public sealed class Send : MN
+{
+    (Code, Value[]) R(Value s, Value[] a)
+    {
+        var n = Str(a[0]);
+        return (Resolve(s, n, true, false), a[1..]);
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        var (c, q) = R(s, a);
+        return c.CallN(s, b, q);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        var (c, q) = R(s, a);
+        return await c.ACallN(s, b, q);
+    }
+}
+
+public sealed class InstExec : MN
+{
+    public bool Eval;
+
+    Value[] A(Value s, Value[] a) => Eval ? [s] : a;
+
+    public override Value CallN(Value s, Proc b, Value[] a) =>
+        b == null
+            ? (
+                Eval && a.Length > 0
+                    ? EvalIn(s, s.O is RClass ? Sing(s) : null, a)
+                    : throw Err(
+                        CArgumentError,
+                        "wrong number of arguments (given 0, expected 1..3)"
+                    )
+            )
+            : Un(b.CallN(s, null, A(s, a)));
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+        Un(await b.ACallN(s, null, A(s, a)));
+}
+
+public delegate Value F0(Value s);
+public delegate Value F1(Value s, Value a);
+public delegate Value FN(Value s, Proc b, Value[] a);
+
+public sealed class Bi0(F0 f) : M0
+{
+    public override Value Call0(Value s, Proc b) => f(s);
+}
+
+public sealed class Bi1(F1 f) : M1
+{
+    public override Value Call1(Value s, Proc b, Value x) => f(s, x);
+}
+
+public sealed class BiN(FN f) : Code
+{
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        if (a.Length > 0 && a[^1].O is RHash h)
+            h.IsKw = false;
+        return f(s, b, a);
+    }
+}
+
+// Call-site cache. Entry is immutable so a racing reader sees a consistent (class,target) pair; redefinition resets entries, so the hot path has no epoch check.
+public sealed class Entry
+{
+    public readonly RClass Cls;
+    public readonly Code T;
+    public readonly Entry Next;
+    public readonly int Depth;
+
+    public Entry(RClass c, Code t, Entry n = null)
+    {
+        Cls = c;
+        T = t;
+        if (n != null && n != Invalid && n.Depth < 7)
+        {
+            Next = n;
+            Depth = n.Depth + 1;
+        }
+    }
+
+    public static readonly Entry Invalid = new(null, null);
+}
+
+public sealed class Site
+{
+    public Entry E = Entry.Invalid;
+    public string Name;
+    public bool Fcall,
+        Vcall;
+    public bool Reg;
+}
+
+public sealed class IvSite
+{
+    public string Name;
+    public Shape Sh;
+    public int Ix;
+    public Shape From,
+        To;
+    public int WIx;
+}
+
+public sealed class FlipSite
+{
+    public bool On;
+}
+
+public sealed class Holder(object o) : RBasic
+{
+    public object O2 = o;
+}
+
+/// <summary>What the runtime needs from a compiler: eval, require and lazy methods. Implemented by Boule.Verneuil.</summary>
+public interface ICompilerHost
+{
+    Code CompileFile(byte[] source, string file);
+    Code CompileString(string source, string file, int line);
+    Proc CompileEval(string source, string file, int line, BindObj binding);
+}
+
+public sealed class Scope
+{
+    public bool All;
+    public Scope P;
+    public object N; // AST node, opaque to the runtime
+    public bool Block,
+        Lam,
+        Tag;
+    public HashSet<string> Cap = new();
+    public Type Env;
+    public ConstructorInfo EnvC;
+    public FieldInfo EnvP;
+    public Dictionary<string, FieldInfo> F = new();
+    public string[] Names = [];
+
+    public Scope NextEnv()
+    {
+        var s = this;
+        while (s.Block)
+        {
+            s = s.P;
+            if (s.Env != null)
+                return s;
+        }
+        return null;
+    }
+}
+
+public sealed class BindObj : RObject
+{
+    public Env E;
+    public Scope S;
+    public Value Self;
+    public Code Home;
+    public Proc Blk;
+
+    public BindObj()
+        : base(CBinding) { }
+}
+
+public sealed class RxLitSite
+{
+    public RRegexp R;
+}
+
+public sealed class ConstSite
+{
+    public string Name;
+    public int Epoch = -1;
+    public Value V;
+}
+
+public sealed class RubyError : Exception
+{
+    public RObject Exc;
+
+    public RubyError(RObject e)
+    {
+        Exc = e;
+    }
+
+    public override string Message => $"{Exc.Class.Name}: {ExcMsg(Exc)}";
+}
+
+public sealed class UnwObj : RBasic
+{
+    public object Tag;
+    public Value V;
+}
+
+public sealed class Unwind : Exception
+{
+    public object Tag;
+    public Value V;
+
+    public Unwind(object t, Value v)
+    {
+        Tag = t;
+        V = v;
+    }
+}
+
+public struct FY(FiberObj f) : ICriticalNotifyCompletion
+{
+    public FY GetAwaiter() => this;
+
+    public bool IsCompleted => false;
+
+    public void OnCompleted(Action a) => f.Cont = a;
+
+    public void UnsafeOnCompleted(Action a) => f.Cont = a;
+
+    public Value GetResult() => f.X;
+}
+
+public sealed class FiberObj : RBasic
+{
+    public Proc Body;
+    public Action Cont;
+    public Value X;
+    Task<Value> t;
+    public bool Done,
+        Running;
+    FiberObj prev;
+
+    public FiberObj()
+        : base(CFiber) { }
+
+    public Value Resume(Value[] a)
+    {
+        if (Done)
+            throw Err(CFiberError, "dead fiber called");
+        if (Running)
+            throw Err(CFiberError, "attempt to resume the current fiber");
+        Value v =
+            a.Length == 0 ? Nil
+            : a.Length == 1 ? a[0]
+            : new RArray(a);
+        prev = CurFiber;
+        CurFiber = this;
+        Running = true;
+        try
+        {
+            if (t == null)
+                t = Body.ACallN(Body.Self, null, a);
+            else
+            {
+                X = v;
+                var c = Cont;
+                Cont = null;
+                c();
+            }
+            if (t.IsCompleted)
+            {
+                Done = true;
+                return Un(t.GetAwaiter().GetResult());
+            }
+            return X;
+        }
+        finally
+        {
+            CurFiber = prev;
+            Running = false;
+        }
+    }
+}
+
+public sealed class FiberYield : MN
+{
+    static Value A(Value[] a) =>
+        a.Length == 0 ? Nil
+        : a.Length == 1 ? a[0]
+        : new RArray(a);
+
+    public override Value CallN(Value s, Proc b, Value[] a) =>
+        throw Err(
+            CFiberError,
+            CurFiber == null
+                ? "can't yield from root fiber"
+                : "can't yield across a native (non-async) frame"
+        );
+
+    public override async Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        var f = CurFiber ?? throw Err(CFiberError, "can't yield from root fiber");
+        f.X = x;
+        await new FY(f);
+        return f.X;
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        var f = CurFiber ?? throw Err(CFiberError, "can't yield from root fiber");
+        f.X = A(a);
+        await new FY(f);
+        return f.X;
+    }
+}
+
+public static partial class RT
+{
+    public static RClass CBasic,
+        CObject,
+        CModule,
+        CClass,
+        CKernel,
+        CComparable,
+        CNumeric,
+        CInteger,
+        CFloat,
+        CString,
+        CSymbol,
+        CArray,
+        CHash,
+        CRange,
+        CNil,
+        CTrue,
+        CFalse,
+        CProc,
+        CFiber,
+        CMath,
+        CException,
+        CStandardError,
+        CArgumentError,
+        CTypeError,
+        CNameError,
+        CNoMethodError,
+        CZeroDiv,
+        CIndexError,
+        CKeyError,
+        CRuntimeError,
+        CFrozenError,
+        CLocalJump,
+        CFiberError,
+        CRangeError,
+        CStopIteration,
+        CSystemStackError,
+        CNotImpl,
+        CFloatDomain,
+        CScriptError,
+        CUncaught,
+        CEnumerable,
+        CRegexp,
+        CMatch,
+        CBinding,
+        CSyntaxError,
+        CLoadError,
+        CNoMem,
+        CNoPat,
+        CNoPatKey,
+        CRegexpError;
+
+    [ThreadStatic]
+    static RBasic lastM;
+    public static Value LastMatch
+    {
+        get => lastM == null ? Nil : new(lastM);
+        set => lastM = value.O;
+    }
+    public static readonly RBasic NilO = new() { Frozen = true },
+        TrueO = new() { Frozen = true },
+        FalseO = new() { Frozen = true },
+        FloatTag = new() { Frozen = true };
+    public static Value Nil
+    {
+        [MethodImpl(256)]
+        get => new(NilO);
+    }
+    public static int MethodEpoch = 1,
+        ConstEpoch = 1;
+    public static bool BopRedef,
+        Booted;
+
+    [ThreadStatic]
+    public static FiberObj CurFiber;
+    public static RObject Main;
+    public static readonly Dictionary<string, Value> G = new();
+    static readonly Dictionary<string, List<Site>> sites = new();
+
+    // ---- fast paths, inlined into emitted IL by the JIT
+    [MethodImpl(256)]
+    public static bool Truthy(Value v) => v.O != NilO && v.O != FalseO;
+
+    [MethodImpl(256)]
+    public static Value Bool(bool b) => new(b ? TrueO : FalseO);
+
+    [MethodImpl(256)]
+    public static bool BothFix(Value a, Value b) => a.O == null && b.O == null && !BopRedef;
+
+    [MethodImpl(256)]
+    public static bool IsFix(Value a) => a.O == null && !BopRedef;
+
+    [MethodImpl(256)]
+    public static bool BothNum(Value a, Value b) =>
+        (a.O == FloatTag && (b.O == FloatTag || b.O == null) || a.O == null && b.O == FloatTag)
+        && !BopRedef;
+
+    [MethodImpl(256)]
+    static double Dn(Value a) => a.O == null ? a.N : BitConverter.Int64BitsToDouble(a.N);
+
+    [MethodImpl(256)]
+    public static Value AddFix(Value a, Value b)
+    {
+        long r = a.N + b.N;
+        if (((a.N ^ r) & (b.N ^ r)) < 0)
+            return Big((BigInteger)a.N + b.N);
+        return new(r);
+    }
+
+    [MethodImpl(256)]
+    public static Value SubFix(Value a, Value b)
+    {
+        long r = a.N - b.N;
+        if (((a.N ^ b.N) & (a.N ^ r)) < 0)
+            return Big((BigInteger)a.N - b.N);
+        return new(r);
+    }
+
+    [MethodImpl(256)]
+    public static Value MulFix(Value a, Value b)
+    {
+        long h = Math.BigMul(a.N, b.N, out long l);
+        if (h != (l >> 63))
+            return Big((BigInteger)a.N * b.N);
+        return new(l);
+    }
+
+    [MethodImpl(256)]
+    public static Value DivFix(Value a, Value b)
+    {
+        if ((ulong)(b.N + 1) <= 1)
+            return DivSlow(a, b);
+        long q = a.N / b.N;
+        if ((a.N ^ b.N) < 0 && q * b.N != a.N)
+            q--;
+        return new(q);
+    }
+
+    [MethodImpl(256)]
+    public static Value ModFix(Value a, Value b)
+    {
+        if ((ulong)(b.N + 1) <= 1)
+            return ModSlow(a, b);
+        long r = a.N % b.N;
+        if (r != 0 && (r ^ b.N) < 0)
+            r += b.N;
+        return new(r);
+    }
+
+    [MethodImpl(8)]
+    static Value DivSlow(Value a, Value b) =>
+        b.N == 0 ? throw Err(CZeroDiv, "divided by 0") : Big(-(BigInteger)a.N);
+
+    [MethodImpl(8)]
+    static Value ModSlow(Value a, Value b) =>
+        b.N == 0 ? throw Err(CZeroDiv, "divided by 0") : new Value(0L);
+
+    [MethodImpl(256)]
+    public static Value AndFix(Value a, Value b) => new(a.N & b.N);
+
+    [MethodImpl(256)]
+    public static Value OrFix(Value a, Value b) => new(a.N | b.N);
+
+    [MethodImpl(256)]
+    public static Value XorFix(Value a, Value b) => new(a.N ^ b.N);
+
+    [MethodImpl(256)]
+    public static Value ShrFix(Value a, Value b) =>
+        (ulong)b.N < 64 ? new(a.N >> (int)b.N) : Shift(a, -b.N);
+
+    [MethodImpl(256)]
+    public static Value ShlFix(Value a, Value b)
+    {
+        if ((ulong)b.N < 64)
+        {
+            long r = a.N << (int)b.N;
+            if (r >> (int)b.N == a.N)
+                return new(r);
+        }
+        return Shift(a, b.N);
+    }
+
+    [MethodImpl(256)]
+    public static Value AddFlo(Value a, Value b) => new(Dn(a) + Dn(b));
+
+    [MethodImpl(256)]
+    public static Value SubFlo(Value a, Value b) => new(Dn(a) - Dn(b));
+
+    [MethodImpl(256)]
+    public static Value MulFlo(Value a, Value b) => new(Dn(a) * Dn(b));
+
+    [MethodImpl(256)]
+    public static Value DivFlo(Value a, Value b) => new(Dn(a) / Dn(b));
+
+    [MethodImpl(256)]
+    public static bool LtFix(Value a, Value b) => a.N < b.N;
+
+    [MethodImpl(256)]
+    public static bool LeFix(Value a, Value b) => a.N <= b.N;
+
+    [MethodImpl(256)]
+    public static bool GtFix(Value a, Value b) => a.N > b.N;
+
+    [MethodImpl(256)]
+    public static bool GeFix(Value a, Value b) => a.N >= b.N;
+
+    [MethodImpl(256)]
+    public static bool EqFix(Value a, Value b) => a.N == b.N;
+
+    [MethodImpl(256)]
+    public static bool NeFix(Value a, Value b) => a.N != b.N;
+
+    [MethodImpl(256)]
+    public static bool LtFlo(Value a, Value b) => Dn(a) < Dn(b);
+
+    [MethodImpl(256)]
+    public static bool LeFlo(Value a, Value b) => Dn(a) <= Dn(b);
+
+    [MethodImpl(256)]
+    public static bool GtFlo(Value a, Value b) => Dn(a) > Dn(b);
+
+    [MethodImpl(256)]
+    public static bool GeFlo(Value a, Value b) => Dn(a) >= Dn(b);
+
+    [MethodImpl(256)]
+    public static bool EqFlo(Value a, Value b) => Dn(a) == Dn(b);
+
+    [MethodImpl(256)]
+    public static bool NeFlo(Value a, Value b) => Dn(a) != Dn(b);
+
+    [MethodImpl(256)]
+    public static bool IsAref(Value a, Value i) =>
+        a.O != null && a.O.Class == CArray && i.O == null && !BopRedef;
+
+    [MethodImpl(256)]
+    public static Value ArefFix(Value a, Value i)
+    {
+        var r = Unsafe.As<RArray>(a.O);
+        var A = r.A;
+        long k = i.N;
+        if ((ulong)k < (ulong)r.L && (ulong)k < (ulong)A.Length)
+            return A[k];
+        return r.Get(k);
+    }
+
+    [MethodImpl(256)]
+    public static void AsetFix(Value a, Value i, Value v)
+    {
+        var r = Unsafe.As<RArray>(a.O);
+        long k = i.N;
+        if (!r.Frozen && (ulong)k < (ulong)r.L)
+            r.A[k] = v;
+        else
+        {
+            Fz(r);
+            r.Set(k, v);
+        }
+    }
+
+    [MethodImpl(256)]
+    public static RClass ClassOf(Value v) => v.O == null ? CInteger : v.O.Class;
+
+    [MethodImpl(256)]
+    public static Code Look(Site s, Value r)
+    {
+        var e = s.E;
+        var c = ClassOf(r);
+        if (c == e.Cls)
+            return e.T;
+        return Poly(s, r, c, e);
+    }
+
+    [MethodImpl(8)]
+    static Code Poly(Site s, Value r, RClass c, Entry e)
+    {
+        for (e = e.Next; e != null; e = e.Next)
+            if (e.Cls == c)
+                return e.T;
+        return Miss(s, r);
+    }
+
+    [ThreadStatic]
+    static nint lim;
+
+    [MethodImpl(256)]
+    public static unsafe void Chk()
+    {
+        byte b;
+        if ((nint)(&b) < lim)
+            Deep();
+    }
+
+    static void Deep() => throw Err(CSystemStackError, "stack level too deep");
+
+    public static unsafe void SetStack(long size)
+    {
+        byte b;
+        lim = (nint)(&b) - (nint)(size - (size >> 3) - 65536);
+    }
+
+    [MethodImpl(256)]
+    public static Value IvGet(IvSite s, Value self)
+    {
+        var o = self.O;
+        var sh = s.Sh;
+        if (sh != null && o != null && o.Shape == sh)
+        {
+            int i = s.Ix;
+            if ((uint)i < 4)
+                return Unsafe.Add(ref Unsafe.As<RObject>(o).S0, i);
+        }
+        return IvSlow(s, self);
+    }
+
+    [MethodImpl(8)]
+    static Value IvSlow(IvSite s, Value self)
+    {
+        if (self.O is not RObject o)
+        {
+            return
+                self.O != null
+                && side.TryGetValue(self.O, out var d)
+                && d.TryGetValue(s.Name, out var v)
+                ? v
+                : Nil;
+        }
+        if (!o.Shape.Idx.TryGetValue(s.Name, out int i))
+            return Nil;
+        s.Sh = null;
+        s.Ix = i;
+        Volatile.Write(ref s.Sh, o.Shape);
+        return o.Slot(i);
+    }
+
+    static readonly ConditionalWeakTable<RBasic, Dictionary<string, Value>> side = new();
+
+    [MethodImpl(256)]
+    public static void IvSet(IvSite s, Value self, Value v)
+    {
+        var o = self.O;
+        var sh = s.From;
+        if (sh != null && o != null && o.Shape == sh && !o.Frozen)
+        {
+            int i = s.WIx;
+            if ((uint)i < 4)
+            {
+                Unsafe.Add(ref Unsafe.As<RObject>(o).S0, i) = v;
+                o.Shape = s.To;
+                return;
+            }
+        }
+        IvSetSlow(s, self, v);
+    }
+
+    [MethodImpl(8)]
+    static void IvSetSlow(IvSite s, Value self, Value v)
+    {
+        if (self.O == null || self.O.Frozen)
+            throw Err(
+                CFrozenError,
+                "can't modify frozen " + ClassOf(self).Real().Name + ": " + Inspect(self)
+            );
+        if (self.O is not RObject o)
+        {
+            side.GetOrCreateValue(self.O)[s.Name] = v;
+            return;
+        }
+        var from = o.Shape;
+        if (!from.Idx.TryGetValue(s.Name, out int i))
+        {
+            o.Shape = from.Add(s.Name);
+            i = o.Shape.Names.Length - 1;
+        }
+        o.Slot(i) = v;
+        s.From = null;
+        s.WIx = i;
+        s.To = o.Shape;
+        Volatile.Write(ref s.From, from);
+    }
+
+    [MethodImpl(256)]
+    public static bool IsArr(Value a) => a.O != null && a.O.Class == CArray && !BopRedef;
+
+    [MethodImpl(256)]
+    public static Value ArrPush(Value a, Value v)
+    {
+        var r = Unsafe.As<RArray>(a.O);
+        if (r.Frozen)
+            Fz(r);
+        r.Push(v);
+        return a;
+    }
+
+    public static void SetVis(Code h, string n)
+    {
+        h.ModFunc = n == "module_function";
+        h.DefVis =
+            n == "private" ? Vis.Private
+            : n == "protected" ? Vis.Protected
+            : Vis.Public;
+    }
+
+    public static Value ArrAt(RArray a, int i) => i < a.L ? a.A[i] : Nil;
+
+    public static Value ArrMid(RArray a, int from, int post) =>
+        new RArray(from < a.L - post ? a.A[from..(a.L - post)] : []);
+
+    public static Value ArrPost(RArray a, int lefts, int k, int post) =>
+        ArrAt(a, Math.Max(a.L - post, lefts) + k);
+
+    public static Value RxOnce(RxLitSite s, string x, int f) => s.R ??= MkRx(x, f);
+
+    public static Value EvalIn(Value self, RClass c, Value[] a)
+    {
+        var h = new BodyCode { Cref = c == null ? null : new Cref(c, null), DefTarget = c };
+        if (c == null && self.O is RObject)
+            h.DefTarget = Sing(self);
+        var k = Host.CompileString(
+            Str(a[0]),
+            a.Length > 1 ? Str(a[1]) : "(eval)",
+            a.Length > 2 ? (int)a[2].N : 1
+        );
+        k.Cref = h.Cref;
+        k.DefTarget = h.DefTarget;
+        k.Owner = c;
+        return k.Call0(self, null);
+    }
+
+    public static BindObj MkBind(Env e, Scope s, Value self, Code home, Proc blk) =>
+        new()
+        {
+            E = e,
+            S = s,
+            Self = self,
+            Home = home,
+            Blk = blk,
+        };
+
+    /// <summary>Set once at startup by whoever embeds the runtime.</summary>
+    public static ICompilerHost Host;
+
+    public static List<Scope> Chain(Scope s)
+    {
+        var l = new List<Scope>();
+        for (var q = s; q != null; q = q.Block ? q.P : null)
+            l.Add(q);
+        l.Reverse();
+        return l;
+    }
+
+    public static Value EvalB(string src, BindObj b, string file, int line)
+    {
+        var p = Host.CompileEval(src, file, line, b);
+        return p.Call0(b.Self, null);
+    }
+
+    public static Value EvalCall(Value[] a, BindObj b, string how, string file, int line)
+    {
+        if (how == "binding")
+            return b;
+        if (how == "local_variables")
+            return new RArray(
+                Chain(b.S)
+                    .AsEnumerable()
+                    .Reverse()
+                    .SelectMany(q => q.Names)
+                    .Distinct()
+                    .Select(n => (Value)RSymbol.Get(n))
+                    .ToArray()
+            );
+        if (a.Length > 1 && a[1].O is BindObj o)
+            b = o;
+        return EvalB(
+            Str(a[0]),
+            b,
+            a.Length > 2 && a[2].O is RString f ? f.ToString() : $"(eval at {file}:{line})",
+            a.Length > 3 ? (int)a[3].N : 1
+        );
+    }
+
+    public static (Env, FieldInfo) BLocal(BindObj b, string n)
+    {
+        Env e = b.E;
+        Scope s = b.S;
+        if (s.Env == null)
+            s = s.NextEnv();
+        while (s != null)
+        {
+            if (s.F.TryGetValue(n, out var f))
+                return (e, f);
+            var nx = s.NextEnv();
+            if (nx == null)
+                break;
+            e = (Env)s.EnvP.GetValue(e);
+            s = nx;
+        }
+        return default;
+    }
+
+    static readonly HashSet<string> loaded = new();
+
+    public static Value DirOf(string f) => new RString(Path.GetDirectoryName(Path.GetFullPath(f)));
+
+    public static Value ReqRel(string file, Value n) =>
+        LoadFile(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), Str(n)), true);
+
+    public static Value LoadFile(string p, bool once)
+    {
+        if (!File.Exists(p) && File.Exists(p + ".rb"))
+            p += ".rb";
+        if (!File.Exists(p))
+            throw Err(CLoadError, "cannot load such file -- " + p);
+        p = Path.GetFullPath(p);
+        if (once && !loaded.Add(p))
+            return false;
+        var c = Host.CompileFile(File.ReadAllBytes(p), p);
+        c.Call0(Main, null);
+        return true;
+    }
+
+    public static void NoPat(Value v)
+    {
+        if (v.O is RHash)
+            throw Err(CNoPatKey, Inspect(v));
+        throw Err(CNoPat, Inspect(v));
+    }
+
+    public static RArray PatArr(Value v, int n, bool rest)
+    {
+        RArray a = v.O as RArray;
+        if (a == null)
+        {
+            if (v.O == null || ClassOf(v).Find("deconstruct") == null)
+                return null;
+            a =
+                Send(v, "deconstruct").O as RArray
+                ?? throw Err(CTypeError, "deconstruct must return Array");
+        }
+        return rest
+            ? a.L >= n
+                ? a
+                : null
+            : a.L == n
+                ? a
+                : null;
+    }
+
+    public static Value PatHash(Value v, Value[] keys, bool rest)
+    {
+        if (v.O is RHash)
+            return v;
+        if (v.O == null || ClassOf(v).Find("deconstruct_keys") == null)
+            return Nil;
+        var h = Send(v, "deconstruct_keys", rest ? Nil : new RArray(keys));
+        return h.O is RHash ? h : throw Err(CTypeError, "deconstruct_keys must return Hash");
+    }
+
+    public static bool PatKey(Value h, string k, out Value v) =>
+        ((RHash)h.O).Try(RSymbol.Get(k), out v);
+
+    public static Value PatRest(Value h, Value[] ks)
+    {
+        var o = new RHash();
+        foreach (var (k, v) in ((RHash)h.O).Items())
+            if (!ks.Any(x => x.O == k.O))
+                o.Set(k, v);
+        return o;
+    }
+
+    public static bool PatOnly(Value h, int n) => ((RHash)h.O).Count == n;
+
+    public static Value ConstTry(Value c, string n) =>
+        ((RClass)c.O).K.TryGetValue(n, out var v) ? v : Nil;
+
+    public static Value RatLit(Value n, Value d) => Send(Main, "Rational", n, d);
+
+    public static void KillP(Proc p) => p.Dead = true;
+
+    public static void KillE(Env e) => e.Dead = true;
+
+    public static byte[] LatB(string s) => Encoding.Latin1.GetBytes(s);
+
+    public static RString LatS(string s) => new(LatB(s));
+
+    // ---- slow paths
+    [MethodImpl(8)]
+    static Code Miss(Site s, Value r)
+    {
+        var c = ClassOf(r);
+        var t = Resolve(r, s.Name, s.Fcall, s.Vcall);
+        lock (sites)
+        {
+            if (!s.Reg)
+            {
+                s.Reg = true;
+                if (!sites.TryGetValue(s.Name, out var l))
+                    sites[s.Name] = l = new();
+                l.Add(s);
+            }
+            s.E = new Entry(c, t, s.E);
+        }
+        return t;
+    }
+
+    public static Code Resolve(Value r, string n, bool fcall, bool vcall)
+    {
+        var t = ClassOf(r).Find(n);
+        if (t is LazyCode lz)
+        {
+            t = lz.Real();
+            lock (ClassOf(r).M)
+                ClassOf(r).Cache[n] = t;
+        }
+        if (t != null && (t.V == Vis.Public || fcall || t.V == Vis.Protected))
+            return t;
+        var mm = ClassOf(r).Find("method_missing");
+        if (mm != null && mm.Owner != CBasic)
+            return new Missing(n, mm);
+        throw Err(
+            vcall ? CNameError : CNoMethodError,
+            (
+                t != null ? "private method"
+                : vcall ? "undefined local variable or method"
+                : "undefined method"
+            )
+                + $" '{n}'"
+                + (t != null ? " called" : "")
+                + " for "
+                + Desc(r)
+        );
+    }
+
+    public static string Desc(Value r) =>
+        r.IsNil ? "nil"
+        : r.O == TrueO ? "true"
+        : r.O == FalseO ? "false"
+        : r.O == Main ? "main"
+        : r.O is RClass c ? (c.IsMod ? "module " : "class ") + c.Name
+        : "an instance of " + ClassOf(r).Real().Name;
+
+    public static void Invalidate(string n)
+    {
+        lock (sites)
+        {
+            MethodEpoch++;
+            if (n == null)
+                foreach (var l in sites.Values)
+                foreach (var s in l)
+                    s.E = Entry.Invalid;
+            else if (sites.TryGetValue(n, out var l))
+                foreach (var s in l)
+                    s.E = Entry.Invalid;
+        }
+    }
+
+    public static void Def(RClass c, string n, Code m)
+    {
+        m.Owner = c;
+        m.Name = n;
+        if (n is "initialize" or "initialize_copy" or "respond_to_missing?")
+            m.V = Vis.Private;
+        c.M[n] = m;
+        if (!Booted)
+            return;
+        if (
+            (c == CInteger || c == CFloat || c == CArray || c == CNumeric || c == CComparable)
+            && !char.IsLetter(n[0])
+        )
+            BopRedef = true;
+        Invalidate(n == "method_missing" ? null : n);
+    }
+
+    public static RObject MkExc(RClass c, string m)
+    {
+        var e = new RObject(c);
+        IvPut(e, "@__msg", m);
+        return e;
+    }
+
+    public static RubyError Err(RClass c, string m) => new(MkExc(c, m));
+
+    public static RubyError ArgErr(int g, object n) =>
+        Err(CArgumentError, $"wrong number of arguments (given {g}, expected {n})");
+
+    public static void IvPut(RObject o, string n, Value v) =>
+        IvSetSlow(new IvSite { Name = n }, o, v);
+
+    public static Value IvAt(Value o, string n) => IvSlow(new IvSite { Name = n }, o);
+
+    public static void Fz(RBasic o)
+    {
+        if (o.Frozen)
+            throw Err(CFrozenError, $"can't modify frozen {o.Class.Real().Name}: {Inspect(o)}");
+    }
+
+    public static string ExcMsg(RObject e)
+    {
+        var m = IvAt(e, "@__msg");
+        return m.IsNil ? e.Class.Real().Name : ToS(m);
+    }
+
+    public static RClass Sing(Value v)
+    {
+        if (v.O == null || v.O is RSymbol || v.O == FloatTag)
+            throw Err(CTypeError, "can't define singleton");
+        var o = v.O;
+        if (o.Class.IsSing && o.Class.Attached == o)
+            return o.Class;
+        RClass sup = o.Class;
+        if (o is RClass k && !k.IsMod && k.Super != null)
+            sup = Sing(k.Super);
+        var s = new RClass("#<Class:" + (o is RClass q ? q.Name : Inspect(v)) + ">", sup)
+        {
+            IsSing = true,
+            Attached = o,
+        };
+        o.Class = s;
+        MethodEpoch++;
+        return s;
+    }
+
+    public static Value Alloc(RClass c)
+    {
+        if (c.IsMod || c.IsSing)
+            throw Err(CNoMethodError, "undefined method 'new' for " + Desc(c));
+        return new RObject(c);
+    }
+
+    // ---- helpers for emitted code
+    public static Proc InitProc(Proc p, Value self, Code home, Proc outer)
+    {
+        p.Self = self;
+        p.Home = home;
+        p.OuterBlk = outer;
+        return p;
+    }
+
+    public static Value DefM(Code m, Code from, Proc inBlk, Value self, string n)
+    {
+        RClass t =
+            inBlk != null && self.O is RClass k && self.O != inBlk.Self.O
+                ? k
+                : from.DefTarget ?? from.Owner ?? CObject;
+        m.Cref = from.Cref;
+        if (t == CObject && from.DefTarget == null && from.Cref == null && Booted)
+            m.V = Vis.Private;
+        if (from.DefVis != Vis.Public && t == from.DefTarget)
+            m.V = from.DefVis;
+        Def(t, n, m);
+        if (from.ModFunc)
+            Def(Sing(t), n, m.Clone());
+        return RSymbol.Get(n);
+    }
+
+    public static Value DefS(Code m, Code from, Value recv, string n)
+    {
+        m.Cref = from.Cref;
+        Def(Sing(recv), n, m);
+        return RSymbol.Get(n);
+    }
+
+    public static RClass OpenClass(
+        Value scope,
+        bool hasScope,
+        Code from,
+        string n,
+        Value sup,
+        bool hasSup,
+        bool mod
+    )
+    {
+        var at = hasScope ? (RClass)scope.O : from.Cref?.C ?? CObject;
+        Value ex = default;
+        bool f = at.K.TryGetValue(n, out ex);
+        if (!f && !hasScope && from.Cref == null)
+            f = CObject.K.TryGetValue(n, out ex);
+        if (f)
+        {
+            var q = (RClass)ex.O;
+            if (hasSup && sup.O != q.Super.Real())
+                throw Err(CTypeError, "superclass mismatch for class " + n);
+            return q;
+        }
+        var c = NewClass(
+            at == CObject ? n : at.Name + "::" + n,
+            mod ? null
+                : hasSup
+                    ? (
+                        sup.O as RClass
+                        ?? throw Err(
+                            CTypeError,
+                            "superclass must be an instance of Class (given " + Desc(sup) + ")"
+                        )
+                    )
+                : CObject,
+            mod
+        );
+        at.K[n] = c;
+        ConstEpoch++;
+        if (!mod)
+            Inherited(c);
+        return c;
+    }
+
+    public static RClass NewClass(string n, RClass s, bool mod)
+    {
+        var c = new RClass(n, s, mod);
+        if (!mod && s != null && s.Class.IsSing)
+            Sing(c);
+        return c;
+    }
+
+    public static void Inherited(RClass c)
+    {
+        var h = ClassOf(c).Find("inherited");
+        if (h != null)
+            h.Call1(c.Super, null, c);
+    }
+
+    public static Value RunBody(Code b, RClass c, Code from)
+    {
+        b.Cref = new Cref(c, from.Cref);
+        b.DefTarget = c;
+        b.Owner = c;
+        return b.Call0(c, null);
+    }
+
+    [MethodImpl(256)]
+    public static Value Const(ConstSite s, Code home) =>
+        s.Epoch == ConstEpoch ? s.V : ConstSlow(s, home);
+
+    [MethodImpl(8)]
+    static Value ConstSlow(ConstSite s, Code home)
+    {
+        int e = ConstEpoch;
+        for (var c = home.Cref; c != null; c = c.P)
+            if (c.C.K.TryGetValue(s.Name, out var v))
+            {
+                s.V = v;
+                s.Epoch = e;
+                return v;
+            }
+        s.V = ConstIn(home.Cref?.C ?? CObject, s.Name);
+        s.Epoch = e;
+        return s.V;
+    }
+
+    public static bool TryConst(RClass c, string n, out Value v)
+    {
+        foreach (var a in c.Ancestors())
+            if (a.K.TryGetValue(n, out v))
+                return true;
+        return CObject.K.TryGetValue(n, out v);
+    }
+
+    public static Value ConstIn(Value c, string n)
+    {
+        var k = c.O as RClass ?? throw Err(CTypeError, Inspect(c) + " is not a class/module");
+        if (TryConst(k, n, out var v))
+            return v;
+        var cm = ClassOf(c).Find("const_missing");
+        if (cm != null)
+            return cm.Call1(c, null, RSymbol.Get(n));
+        throw Err(CNameError, "uninitialized constant " + (k == CObject ? "" : k.Name + "::") + n);
+    }
+
+    public static bool ConstDef(Code h, string n)
+    {
+        for (var c = h.Cref; c != null; c = c.P)
+            if (c.C.K.ContainsKey(n))
+                return true;
+        return TryConst(h.Cref?.C ?? CObject, n, out _);
+    }
+
+    public static void ConstSet(Code h, string n, Value v) =>
+        ConstSetIn(h.Cref?.C ?? CObject, n, v);
+
+    public static void ConstSetIn(Value c, string n, Value v)
+    {
+        var k = (RClass)c.O;
+        k.K[n] = v;
+        if (v.O is RClass { Name: null } q)
+            q.Name = k == CObject ? n : k.Name + "::" + n;
+        ConstEpoch++;
+    }
+
+    static RClass CvHolder(Code h, string n)
+    {
+        var c = h.Cref?.C ?? CObject;
+        if (c.IsSing && c.Attached is RClass at)
+            c = at;
+        foreach (var a in c.Ancestors())
+            if (a.K.ContainsKey(n))
+                return a;
+        return null;
+    }
+
+    public static Value CvGet(Code h, string n) =>
+        CvHolder(h, n) is { } c
+            ? c.K[n]
+            : throw Err(
+                CNameError,
+                $"uninitialized class variable {n} in {h.Cref?.C.Name ?? "Object"}"
+            );
+
+    public static void CvSet(Code h, string n, Value v) =>
+        (CvHolder(h, n) ?? h.Cref?.C ?? CObject).K[n] = v;
+
+    public static bool CvDef(Code h, string n) => CvHolder(h, n) != null;
+
+    public static Value GvGet(string n) =>
+        n == "$~" ? LastMatch
+        : G.TryGetValue(n, out var v) ? v
+        : Nil;
+
+    public static void GvSet(string n, Value v) => G[n] = v;
+
+    public static Value StrLit(byte[] b) => new RString(b.AsSpan().ToArray());
+
+    public static Value StrCat(Value[] p)
+    {
+        var s = new RString(new byte[32], 0);
+        foreach (var v in p)
+            if (v.O is RString r)
+                s.Append(r.Sp);
+            else
+                s.Append(Encoding.UTF8.GetBytes(ToS(v)));
+        return s;
+    }
+
+    public static Value ArrLit(Value[] a) => new RArray(a);
+
+    public static Value RangeLit(Value a, Value b, bool e) => new RRange(a, b, e);
+
+    public static Value SymOf(Value s) => RSymbol.Get(s.O.ToString());
+
+    public static Value[] AppArgs(Value[] a, Value v) => [.. a, v];
+
+    public static Value[] SplatArgs(Value[] a, Value v) => [.. a, .. ToA(v).Sp];
+
+    public static RArray ToA(Value v)
+    {
+        if (v.O is RArray r)
+            return r;
+        if (v.IsNil)
+            return new();
+        if (
+            v.O is RHash or RRange
+            || v.O != null
+                && (
+                    ClassOf(v).Find("to_a") != null
+                    || v.O is RObject
+                        && ClassOf(v).Find("respond_to_missing?")?.Owner is { } rm
+                        && rm != CKernel
+                        && Truthy(Send(v, "respond_to?", RSymbol.Get("to_a"), true))
+                )
+        )
+        {
+            var q = Send(v, "to_a");
+            if (q.O is RArray z)
+                return z;
+            if (!q.IsNil)
+                throw Err(
+                    CTypeError,
+                    $"can't convert {Kind(v)} to Array ({Kind(v)}#to_a gives {Kind(q)})"
+                );
+        }
+        return new([v]);
+    }
+
+    public static Value SplatDup(Value v) => new RArray(ToA(v).Sp.ToArray());
+
+    public static RArray Masgn(Value v) => TryAry(v) ?? new([v]);
+
+    public static RArray TryAry(Value v)
+    {
+        if (v.O is RArray r)
+            return r;
+        if (
+            v.O is not RObject
+            || ClassOf(v).Find("to_ary") == null
+                && (
+                    ClassOf(v).Find("method_missing")?.Owner == CBasic
+                    || !Truthy(Send(v, "respond_to?", RSymbol.Get("to_ary"), true))
+                )
+        )
+            return null;
+        var q = Send(v, "to_ary");
+        if (q.O is RArray z)
+            return z;
+        if (q.IsNil)
+            return null;
+        throw Err(
+            CTypeError,
+            $"can't convert {Kind(v)} to Array ({Kind(v)}#to_ary gives {Kind(q)})"
+        );
+    }
+
+    public static Value HashNew() => new RHash();
+
+    public static void HashPut(Value h, Value k, Value v) => ((RHash)h.O).Set(k, v);
+
+    public static void HashMerge(Value h, Value o)
+    {
+        if (o.IsNil)
+            return;
+        foreach (var (k, v) in ((RHash)o.O).Items())
+            ((RHash)h.O).Set(k, v);
+    }
+
+    public static Value KwMark(Value h)
+    {
+        ((RHash)h.O).IsKw = true;
+        return h;
+    }
+
+    public static Value[] KwArgs(Value[] a)
+    {
+        if (a.Length > 0 && a[^1].O is RHash { IsKw: true, Count: 0 })
+            return a[..^1];
+        return a;
+    }
+
+    // general parameter binding
+    public static Value[] Bind(
+        Value[] a,
+        Proc blk,
+        int req,
+        int opt,
+        int post,
+        bool rest,
+        bool kw,
+        ref Value kwh
+    )
+    {
+        int n = req + post;
+        kwh = default;
+        if (
+            blk != null
+            && !blk.Lambda
+            && a.Length == 1
+            && a[0].O != null
+            && (n + opt > 1 || n + opt == 1 && rest)
+            && TryAry(a[0]) is { } ar
+        )
+            a = ar.Sp.ToArray();
+        if (a.Length > 0 && a[^1].O is RHash { IsKw: true } h)
+        {
+            if (kw)
+            {
+                var c = new RHash();
+                foreach (var (k, v) in h.Items())
+                    c.Set(k, v);
+                kwh = c;
+                a = a[..^1];
+            }
+            else
+                h.IsKw = false;
+        }
+        if (kw && kwh.O == null)
+            kwh = new RHash();
+        if (blk != null && !blk.Lambda)
+        {
+            if (!rest && a.Length > n + opt)
+                a = a[..(n + opt)];
+            if (a.Length < n)
+            {
+                int l = a.Length;
+                Array.Resize(ref a, n);
+                for (; l < n; l++)
+                    a[l] = Nil;
+            }
+        }
+        else if (a.Length < n || !rest && a.Length > n + opt)
+            throw ArgErr(
+                a.Length,
+                rest ? $"{n}+"
+                    : opt > 0 ? $"{n}..{n + opt}"
+                    : n
+            );
+        return a;
+    }
+
+    public static Value RestOf(Value[] a, int from, int post) =>
+        new RArray(from < a.Length - post ? a[from..(a.Length - post)] : []);
+
+    public static bool KwTake(Value h, string n, out Value v)
+    {
+        var k = (RHash)h.O;
+        if (k.Try(RSymbol.Get(n), out v))
+        {
+            k.Del(RSymbol.Get(n));
+            return true;
+        }
+        return false;
+    }
+
+    public static void KwMissing(string n) => throw Err(CArgumentError, "missing keyword: :" + n);
+
+    public static void KwEnd(Value h)
+    {
+        var k = (RHash)h.O;
+        if (k.Count > 0)
+            throw Err(
+                CArgumentError,
+                (k.Count > 1 ? "unknown keywords: " : "unknown keyword: ")
+                    + string.Join(", ", k.Items().Select(x => Inspect(x.K)))
+            );
+    }
+
+    public static Proc ToProc(Value v)
+    {
+        if (v.IsNil)
+            return null;
+        if (v.O is Proc p)
+            return p;
+        if (v.O is RSymbol s)
+            return CodeProc.FromSym(s.Name);
+        return Send(v, "to_proc").O as Proc
+            ?? throw Err(CTypeError, "wrong argument type (expected Proc)");
+    }
+
+    [MethodImpl(256)]
+    public static Value ProcVal(Proc p) => p == null ? Nil : new(p);
+
+    [MethodImpl(256)]
+    public static Proc Yb(Proc p) => p ?? NoBlk();
+
+    static Proc NoBlk() => throw Err(CLocalJump, "no block given (yield)");
+
+    public static Code SuperM(Value self, Code home)
+    {
+        var sm = ClassOf(self).FindAfter(home.Owner, home.Name);
+        return sm is LazyCode lz
+            ? lz.Real()
+            : sm
+                ?? throw Err(
+                    CNoMethodError,
+                    $"super: no superclass method '{home.Name}' for {Desc(self)}"
+                );
+    }
+
+    public static bool SuperDef(Value self, Code home) =>
+        ClassOf(self).FindAfter(home.Owner, home.Name) != null;
+
+    public static Value Unw(object tag, Value v) => new(new UnwObj { Tag = tag, V = v });
+
+    [MethodImpl(256)]
+    public static bool IsUnw(Value v) => v.O != null && v.O.GetType() == typeof(UnwObj);
+
+    public static bool UnwFor(Value v, object tag) => ((UnwObj)v.O).Tag == tag;
+
+    public static Value UnwVal(Value v) => ((UnwObj)v.O).V;
+
+    [MethodImpl(256)]
+    public static Value Un(Value v) => IsUnw(v) ? UnThrow(v, null) : v;
+
+    [MethodImpl(256)]
+    public static Value Un(Value v, Proc p) => IsUnw(v) ? UnThrow(v, p) : v;
+
+    static Value UnThrow(Value v, Proc p)
+    {
+        var u = (UnwObj)v.O;
+        if (p != null && p.Lambda && u.Tag == p)
+            return u.V;
+        if (u.Tag is Proc { Dead: true })
+            throw Err(CLocalJump, "break from proc-closure");
+        if (u.Tag is Env { Dead: true })
+            throw Err(CLocalJump, "unexpected return");
+        throw new Unwind(u.Tag, u.V);
+    }
+
+    public static Value Caught(Exception e, object tag)
+    {
+        if (e is Unwind u && u.Tag == tag)
+            return u.V;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
+        return Nil;
+    }
+
+    public static void Rethrow(Exception e)
+    {
+        if (e != null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
+    }
+
+    public static Value ExcVal(Exception e)
+    {
+        var x = e switch
+        {
+            RubyError r => r.Exc,
+            Unwind => null,
+            InvalidCastException or NullReferenceException => MkExc(
+                CTypeError,
+                "no implicit conversion (" + e.Message + ")"
+            ),
+            DivideByZeroException => MkExc(CZeroDiv, "divided by 0"),
+            IndexOutOfRangeException => MkExc(CArgumentError, "wrong number of arguments"),
+            OutOfMemoryException or OverflowException => MkExc(
+                CNoMem ?? CStandardError,
+                "failed to allocate memory"
+            ),
+            _ => MkExc(CStandardError, "[internal] " + e.GetType().Name + ": " + e.Message),
+        };
+        if (x == null)
+            Rethrow(e);
+        G["$!"] = x;
+        return x;
+    }
+
+    public static bool RescueMatch(Value list, Value exc)
+    {
+        if (list.O is RArray a)
+        {
+            foreach (var c in a.Sp)
+                if (RescueMatch(c, exc))
+                    return true;
+            return false;
+        }
+        return list.O is RClass k
+            ? ClassOf(exc).Is(k)
+            : throw Err(CTypeError, "class or module required for rescue clause");
+    }
+
+    public static bool IsStdErr(Value e) => ClassOf(e).Is(CStandardError);
+
+    public static Value Send(Value r, string n, params Value[] a) =>
+        Resolve(r, n, true, false).CallN(r, null, a);
+
+    public static bool CaseEq(Value pat, Value v)
+    {
+        if (pat.O is RRegexp rr)
+        {
+            if (v.O is RSymbol ys)
+                v = new RString(ys.Name);
+            if (v.O is not RString rs)
+            {
+                LastMatch = Nil;
+                return false;
+            }
+            return RxMatch(rr, rs, 0) != null;
+        }
+        if (pat.O is RClass c && !c.Class.IsSing)
+            return ClassOf(v).Is(c);
+        if (pat.O == null || pat.O is RSymbol or RString)
+            return Eq(pat, v);
+        return Truthy(Send(pat, "===", v));
+    }
+
+    public static bool CaseSplat(Value l, Value v)
+    {
+        foreach (var p in ToA(l).Sp)
+            if (CaseEq(p, v))
+                return true;
+        return false;
+    }
+
+    public static bool MethDef(Value r, string n, bool f)
+    {
+        var m = ClassOf(r).Find(n);
+        return m != null && (f || m.V == Vis.Public);
+    }
+
+    public static bool DefdM(Value r, string n, bool f) =>
+        MethDef(r, n, f)
+        || r.O is RObject
+            && ClassOf(r).Find("respond_to_missing?") is { } q
+            && q.Owner != CKernel
+            && Truthy(q.CallN(r, null, [RSymbol.Get(n), f]));
+
+    public static bool ConstInDef(Value c, string n) =>
+        c.O is RClass k
+        && (
+            k == CObject
+                ? k.K.ContainsKey(n)
+                : k.Ancestors().Any(a => a != CObject && a.K.ContainsKey(n))
+        );
+
+    public static Value StrV(string s) => new RString(s) { Frozen = true };
+
+    public static void AliasM(Code from, string n, string o)
+    {
+        var c = from.DefTarget ?? CObject;
+        var m = (
+            c.Find(o) ?? throw Err(CNameError, $"undefined method '{o}' for class '{c.Name}'")
+        ).Clone();
+        var ow = m.Owner;
+        var nm = m.Name;
+        Def(c, n, m);
+        m.Owner = ow;
+        m.Name = nm;
+    }
+
+    public static RClass SingV(Value v) => Sing(v);
+
+    public static void SetLambda(Proc p) => p.Lambda = true;
+
+    public static void UndefM(Code from, string n) =>
+        Def(from.DefTarget ?? CObject, n, new Undef());
+
+    public static Value BigLit(string s) => Big(BigInteger.Parse(s));
+
+    public static void NotSupported(string s) => throw Err(CNotImpl, s);
+}

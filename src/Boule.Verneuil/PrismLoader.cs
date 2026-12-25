@@ -1,0 +1,249 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+using System.Text;
+using Boule.Runtime;
+
+namespace Boule.Verneuil;
+
+public unsafe partial class Loader
+{
+    [StructLayout(LayoutKind.Sequential)]
+    struct Buf
+    {
+        public nuint L,
+            C;
+        public byte* V;
+    }
+
+    [DllImport("prism")]
+    static extern void pm_serialize_parse(Buf* b, byte* src, nuint size, byte* data);
+
+    [DllImport("prism")]
+    static extern void pm_buffer_free(Buf* b);
+
+    byte[] d,
+        src;
+    int p;
+    uint cpool;
+    string[] cc;
+    int[] lines;
+    int l0;
+
+    public static Node Parse(byte[] source, string file, int line = 1, List<string[]> scopes = null)
+    {
+        var ms = new MemoryStream();
+        var bw = new BinaryWriter(ms);
+        var fb = Encoding.UTF8.GetBytes(file);
+        bw.Write(fb.Length);
+        bw.Write(fb);
+        bw.Write(line);
+        bw.Write(0);
+        bw.Write(new byte[7]);
+        bw.Write(scopes?.Count ?? 0);
+        if (scopes != null)
+            foreach (var s in scopes)
+            {
+                bw.Write(s.Length);
+                bw.Write((byte)0);
+                foreach (var l in s)
+                {
+                    var b0 = Encoding.UTF8.GetBytes(l);
+                    bw.Write(b0.Length);
+                    bw.Write(b0);
+                }
+            }
+        bw.Write(0L);
+        var opt = ms.ToArray();
+        fixed (byte* od = opt)
+            return Parse0(source, file, od, line);
+    }
+
+    static Node Parse0(byte[] source, string file, byte* od, int line)
+    {
+        Buf b = default;
+        byte[] o;
+        fixed (byte* s = source.Length == 0 ? new byte[1] : source)
+        {
+            pm_serialize_parse(&b, s, (nuint)source.Length, od);
+            o = new Span<byte>(b.V, (int)b.L).ToArray();
+            pm_buffer_free(&b);
+        }
+        return new Loader
+        {
+            d = o,
+            src = source,
+            l0 = line - 1,
+        }.Header(file);
+    }
+
+    int B() => d[p++];
+
+    uint U()
+    {
+        uint r = 0;
+        int s = 0;
+        for (; ; )
+        {
+            byte b = d[p++];
+            r |= (uint)(b & 127) << s;
+            if (b < 128)
+                return r;
+            s += 7;
+        }
+    }
+
+    uint U4()
+    {
+        var r = BitConverter.ToUInt32(d, p);
+        p += 4;
+        return r;
+    }
+
+    void Skip4() => p += 4;
+
+    void Loc()
+    {
+        U();
+        U();
+    }
+
+    void OLoc()
+    {
+        if (d[p++] != 0)
+            Loc();
+    }
+
+    byte[] FStr()
+    {
+        if (B() == 1)
+        {
+            int o = (int)U(),
+                l = (int)U();
+            return src.AsSpan(o, l).ToArray();
+        }
+        return Str();
+    }
+
+    byte[] Str()
+    {
+        int n = (int)U();
+        var r = d.AsSpan(p, n).ToArray();
+        p += n;
+        return r;
+    }
+
+    double Dbl()
+    {
+        var r = BitConverter.ToDouble(d, p);
+        p += 8;
+        return r;
+    }
+
+    BigInteger Int()
+    {
+        bool neg = B() != 0;
+        int n = (int)U();
+        BigInteger r = 0;
+        for (int i = 0; i < n; i++)
+            r |= (BigInteger)U() << (32 * i);
+        return neg ? -r : r;
+    }
+
+    Node N() => N(B());
+
+    Node ON()
+    {
+        if (d[p] == 0)
+        {
+            p++;
+            return null;
+        }
+        return N(B());
+    }
+
+    Node[] NA()
+    {
+        var r = new Node[U()];
+        for (int i = 0; i < r.Length; i++)
+            r[i] = N();
+        return r;
+    }
+
+    string[] CA()
+    {
+        var r = new string[U()];
+        for (int i = 0; i < r.Length; i++)
+            r[i] = C();
+        return r;
+    }
+
+    string C()
+    {
+        uint i = U();
+        if (i == 0)
+            return null;
+        if (cc[i - 1] != null)
+            return cc[i - 1];
+        int o = (int)(cpool + (i - 1) * 8);
+        uint st = BitConverter.ToUInt32(d, o);
+        int len = (int)BitConverter.ToUInt32(d, o + 4);
+        var s =
+            (st & 0x80000000) != 0
+                ? Encoding.UTF8.GetString(d, (int)(st & 0x7fffffff), len)
+                : Encoding.UTF8.GetString(src, (int)st, len);
+        return cc[i - 1] = string.Intern(s);
+    }
+
+    void Pos(Node n)
+    {
+        U();
+        n.Start = (int)U();
+        n.Len = (int)U();
+        int i = Array.BinarySearch(lines, n.Start);
+        n.Line = (i < 0 ? ~i - 1 : i) + 1 + l0;
+    }
+
+    Node Header(string file)
+    {
+        p = 9;
+        Str();
+        U();
+        lines = new int[U()];
+        for (int i = 0; i < lines.Length; i++)
+            lines[i] = (int)U();
+        for (uint n = U(); n > 0; n--)
+        {
+            U();
+            Loc();
+        }
+        for (uint n = U(); n > 0; n--)
+        {
+            Loc();
+            Loc();
+        }
+        OLoc();
+        string err = null;
+        for (uint n = U(); n > 0; n--)
+        {
+            U();
+            var m = Encoding.UTF8.GetString(Str());
+            int at = (int)U();
+            U();
+            B();
+            int li = Array.BinarySearch(lines, at);
+            err ??= $"{file}:{(li < 0 ? ~li - 1 : li) + 1 + l0}: {m}";
+        }
+        if (err != null)
+            throw RT.Err(RT.CSyntaxError, err);
+        for (uint n = U(); n > 0; n--)
+        {
+            U();
+            Str();
+            Loc();
+            B();
+        }
+        cpool = U4();
+        cc = new string[U()];
+        return N();
+    }
+}

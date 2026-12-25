@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <!-- every async method in this repo must be runtime-async: fibers depend on it -->
+    <Features>runtime-async=on</Features>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <Optimize>true</Optimize>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <Version>0.0.1</Version>
+    <Authors>Boule contributors</Authors>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <RepositoryUrl>https://github.com/boule-dev/boule</RepositoryUrl>
+    <!-- prototype code: these are known and tracked in docs/status.md -->
+    <NoWarn>$(NoWarn);SYSLIB5007;CS1998;CS0659;CS0661;CS0162;CS0169;CS0649;CS0219;CS8981;CS0108;CS1717;CS8321</NoWarn>
+  </PropertyGroup>
+</Project>

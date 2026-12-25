@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>boule</AssemblyName>
+    <UseAppHost Condition="'$(RuntimeIdentifier)'==''">false</UseAppHost>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Boule.Verneuil/Boule.Verneuil.csproj" />
+    <PackageDownload
+      Include="microsoft.netcore.app.crossgen2.linux-x64"
+      Version="[$(BundledNETCoreAppPackageVersion)]"
+    />
+    <BouleAssembly Include="boule.dll;Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;boule.prelude.dll" />
+  </ItemGroup>
+
+  <!-- build: compile prelude.rb to IL with the compiler that was just built -->
+  <Target
+    Name="BuildPrelude"
+    AfterTargets="Build"
+    Inputs="$(OutDir)boule.dll;$(OutDir)Boule.Verneuil.dll;$(OutDir)Boule.Runtime.dll;$(OutDir)Boule.Loupe.dll;$(OutDir)prelude.rb"
+    Outputs="$(OutDir)boule.prelude.dll"
+  >
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec --runtimeconfig &quot;$(MSBuildProjectDirectory)/prelude.runtimeconfig.json&quot; &quot;$(OutDir)boule.dll&quot; build-prelude &quot;$(OutDir)boule.prelude.dll&quot;" />
+  </Target>
+
+  <!--
+    publish (self-contained): native code for our assemblies and the prelude, in one version bubble with the exact
+    framework being shipped. The inputbubbleref option is officially unsupported, hence the self-contained requirement.
+  -->
+  <Target
+    Name="AotPublish"
+    AfterTargets="Publish"
+    Condition="'$(SelfContained)'=='true' and '$(RuntimeIdentifier)'=='linux-x64'"
+  >
+    <PropertyGroup>
+      <P>$([System.IO.Path]::GetFullPath('$(PublishDir)'))</P>
+      <I>$([System.IO.Path]::GetFullPath('$(OutDir)'))</I>
+      <Cg>$(NuGetPackageRoot)/microsoft.netcore.app.crossgen2.linux-x64/$(BundledNETCoreAppPackageVersion)/tools/crossgen2</Cg>
+      <Ours>@(BouleAssembly->'--inputbubbleref "$(I)%(Identity)" -r "$(I)%(Identity)"', ' ')</Ours>
+      <Bubble>--inputbubble --compilebubblegenerics $(Ours) --inputbubbleref "$(P)System*.dll" --inputbubbleref "$(P)Microsoft*.dll" -r "$(P)System*.dll" -r "$(P)Microsoft*.dll" --targetos linux --targetarch x64 -O</Bubble>
+    </PropertyGroup>
+    <Exec
+      Command="&quot;$(Cg)&quot; &quot;$(I)%(BouleAssembly.Identity)&quot; $(Bubble) -o &quot;$(P)%(BouleAssembly.Identity)&quot;"
+      StandardOutputImportance="low"
+    />
+  </Target>
+</Project>

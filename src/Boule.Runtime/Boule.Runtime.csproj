@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <ProjectReference Include="../Boule.Loupe/Boule.Loupe.csproj" />
+    <None Include="prelude.rb" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

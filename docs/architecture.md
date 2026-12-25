@@ -1,0 +1,62 @@
+# Architecture
+
+`source -> Prism (native) -> AST -> Verneuil -> IL -> .NET JIT`
+
+Dependencies go one way: `Cli -> Verneuil -> Runtime -> Loupe`. The runtime reaches the compiler (for `eval`, `require` and lazy
+methods) only through `ICompilerHost`.
+
+## Values
+
+`Value` is a 16-byte struct: an object reference `O` and a 64-bit payload `N`.
+
+- `O == null` means Integer. Integers use the full 64 bits and overflow into `RBig`.
+- `O == FloatTag` means Float, with the bits in `N`. Neither kind allocates.
+- Everything else derives from `RBasic`, so finding a value's class never needs a cast.
+- `default(Value)` is therefore `0`, not `nil`. New `Value` storage must be filled with `Nil`.
+
+Strings are mutable UTF-8 byte buffers, not `System.String`. Objects store instance variables by shape, four of them inline.
+
+## Methods and blocks
+
+Every method and block becomes a sealed class that overrides `Call0..3/CallN` **and** `ACall0..3/ACallN`.
+
+- Virtual methods, not delegates: dynamic PGO devirtualises and inlines them, and runtime-async calls through them do not
+  allocate. The same calls through delegates allocate a `Task` each.
+- A closure *is* the block object: its fields are the captured environment and `self`. Only captured locals live in an `Env`.
+- `Site` is a per-call-site polymorphic inline cache. Redefining a method resets the affected sites, so the hot path carries no
+  version check.
+
+## Fibers
+
+The `ACall*` bodies are .NET runtime-async methods. Code inside a Fiber runs those, so `Fiber.yield` can suspend at any depth. A
+Fiber cannot suspend across an ordinary C# frame. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
+both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose.
+
+## Non-local exits
+
+`break`, and `return` from a block, travel back as a sentinel return value (`UnwObj`) that `yield` sites check. They become
+exceptions (`Unwind`) only when they have to cross C# code. C# code that calls a block must pass the result through `RT.Un`.
+
+`rescue` and `ensure` bodies are emitted outside the IL handler, because await is not allowed inside one. The emitter keeps one
+invariant: `E(node)` starts with an empty evaluation stack, so a try block or an await is legal anywhere.
+
+## eval
+
+A scope that contains `eval`, `binding` or `local_variables` puts all its locals in an `Env`. The evaluated code is compiled as
+a block whose parent is that scope, and links straight to the live `Env`.
+
+## Start-up
+
+- `prelude.rb` is compiled to `boule.prelude.dll` during the build.
+- A `def` is only registered when executed. Its IL is generated (or its type loaded) when a call first resolves to it.
+- Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without
+  `--compilebubblegenerics`, framework generics over `Value` still have to be JIT-compiled. This relies on an option .NET calls
+  unsupported and needs the exact framework version, so it is only done for self-contained publishes.
+- Saved assemblies carry a stamp made of the Verneuil, Runtime and Loupe module ids. A mismatch is reported, or recompiled in
+  the case of the prelude. In published builds the .NET runtime itself refuses a mismatched prelude.
+
+## Regex (Loupe)
+
+Pattern -> AST -> bytecode, interpreted at first and compiled to IL when hot. It works on UTF-8 bytes. Patterns without
+backreferences, lookaround, atomic groups or counters switch to memoisation after too many steps, which stops most ReDoS.
+The .NET engine is generated from the same AST, and only used for ASCII subjects and constructs with equal semantics.

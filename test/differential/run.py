@@ -1,0 +1,32 @@
+#!/usr/bin/env python3
+"""Runs every snippet in cases.txt on Boule and on the reference Ruby and compares output line by line.
+
+usage: run.py [snippet name ...]
+"""
+import concurrent.futures as cf, pathlib, subprocess, sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from common import ARTIFACTS, BOULE, RUBY
+
+cases, name = {}, None
+for line in open(pathlib.Path(__file__).with_name("cases.txt"), encoding="utf8"):
+    if line.startswith("### "):
+        name = line[4:].strip(); cases[name] = ""
+    else:
+        cases[name] += line
+out = ARTIFACTS / "differential"; out.mkdir(parents=True, exist_ok=True)
+selected = sys.argv[1:] or list(cases)
+
+def run(name):
+    path = out / f"{name}.rb"; path.write_text(cases[name], encoding="utf8")
+    return name, *(subprocess.run(c + [str(path)], capture_output=True, text=True, timeout=60) for c in (RUBY, BOULE))
+
+passed = lines_ok = lines = 0
+with cf.ThreadPoolExecutor(4) as pool:
+    for name, want, got in pool.map(run, selected):
+        a, b = want.stdout.splitlines(), got.stdout.splitlines()
+        same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        lines += len(a); lines_ok += same
+        if a == b and want.returncode == got.returncode:
+            passed += 1; continue
+        print(f"FAIL {name} {same}/{len(a)}  want {a[same:same+1]}  got {b[same:same+1]}  {got.stderr.strip()[:200]!r}")
+print(f"{passed}/{len(selected)} snippets, {lines_ok}/{lines} lines")

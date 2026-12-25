@@ -1,0 +1,4007 @@
+// Prism AST -> IL. Invariant: E() starts on an empty evaluation stack, so try-blocks and awaits are legal anywhere.
+using System.Numerics;
+using System.Reflection;
+using System.Reflection.Emit;
+using System.Runtime.CompilerServices;
+using Boule.Runtime;
+
+namespace Boule.Verneuil;
+
+using static OpCodes;
+
+public static class Pool
+{
+    public static object[] Cur;
+
+    public static T Get<T>(int i) => (T)Cur[i];
+}
+
+/// <summary>Verneuil: compiles a Prism AST to IL. One sealed class per method and block, each with a sync and an async body.</summary>
+public sealed class Compiler
+{
+    internal static readonly Type V = typeof(Value),
+        Rt = typeof(RT);
+    static int uid;
+    internal ModuleBuilder M;
+    readonly List<object> pool = new();
+    readonly List<(string, Type)> poolT = new();
+    TypeBuilder K;
+    internal readonly Dictionary<Node, Scope> Sc = new();
+    internal readonly List<TypeBuilder> Types = new();
+    internal readonly Dictionary<Node, (TypeBuilder, ConstructorBuilder, FieldBuilder)> Done =
+        new();
+    public static int Methods;
+    public static readonly HashSet<string> Unsup = new();
+    internal TypeBuilder KT => K;
+
+    internal static MethodInfo R(string n) =>
+        rt.TryGetValue(n, out var m)
+            ? m
+            : rt[n] = Rt.GetMethod(n, BindingFlags.Public | BindingFlags.Static)
+                ?? throw new Exception("RT." + n);
+
+    static readonly Dictionary<string, MethodInfo> rt = new();
+
+    internal FieldBuilder Const(object o)
+    {
+        var f = K.DefineField(
+            "k" + pool.Count,
+            o.GetType(),
+            FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly
+        );
+        poolT.Add(("k" + pool.Count, o.GetType()));
+        pool.Add(o);
+        fields.Add(f);
+        return f;
+    }
+
+    readonly List<FieldBuilder> fields = new();
+
+    internal TypeBuilder NewType(string name, Type b)
+    {
+        name = new string(name.Select(q => char.IsAsciiLetterOrDigit(q) ? q : '_').ToArray());
+        var t = M.DefineType(
+            name == "top" && unit == null ? "top" : name + "$" + n++,
+            TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
+            b
+        );
+        Types.Add(t);
+        return t;
+    }
+
+    public string File;
+    BindObj B;
+    static readonly string cache = Environment.GetEnvironmentVariable("BOULE_CACHE");
+    public static double ParseMs,
+        EmitMs;
+    public static bool Hit;
+    public static bool NoLazy = Environment.GetEnvironmentVariable("BOULE_EAGER") != null;
+
+    // Compile cache: key covers source, path and the exact compiler build. Code using eval/binding embeds compiler scopes and is not cached.
+    public static Code CompileFile(byte[] src, string file)
+    {
+        string p = null;
+        if (cache != null)
+        {
+            ulong h = 14695981039346656037;
+            void Mix(ReadOnlySpan<byte> d)
+            {
+                foreach (var x in d)
+                {
+                    h ^= x;
+                    h *= 1099511628211;
+                }
+            }
+            Mix(System.Text.Encoding.UTF8.GetBytes(file));
+            Mix(System.Text.Encoding.UTF8.GetBytes(Stamp));
+            Mix(src);
+            p = Path.Combine(cache, "boule_" + h.ToString("x16") + ".dll");
+            if (
+                System.IO.File.Exists(p + ".src")
+                && !System.IO.File.ReadAllBytes(p + ".src").AsSpan().SequenceEqual(src)
+            )
+                p = null;
+            else if (System.IO.File.Exists(p) && System.IO.File.Exists(p + ".src"))
+            {
+                Hit = true;
+                var asm = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(p);
+                return (Code)Activator.CreateInstance(asm.GetType("top"));
+            }
+        }
+        var w = System.Diagnostics.Stopwatch.StartNew();
+        var root = Loader.Parse(src, file);
+        ParseMs += w.Elapsed.TotalMilliseconds;
+        w.Restart();
+        Code c;
+        lock (typeof(Compiler))
+            c = Compile(root, file);
+        EmitMs += w.Elapsed.TotalMilliseconds;
+        if (p != null)
+            try
+            {
+                var tmp = p + "." + Environment.ProcessId + ".tmp";
+                lock (typeof(Compiler))
+                    CompileTo(root, file, tmp, Path.GetFileNameWithoutExtension(p));
+                System.IO.File.WriteAllBytes(p + ".src", src);
+                System.IO.File.Move(tmp, p, true);
+            }
+            catch (NotSupportedException) { }
+        return c;
+    }
+
+    // Lazy units: a def is registered as (AST, module) and only turned into IL when a call site first resolves to it.
+    sealed class Mod
+    {
+        public ModuleBuilder M;
+        public int N;
+    }
+
+    Mod mod;
+    Node unit;
+    int n
+    {
+        get => mod.N;
+        set => mod.N = value;
+    }
+    internal bool Lazy => save == null && !NoLazy;
+    internal bool Saving => save != null;
+    internal TypeBuilder TopT;
+
+    internal string SubUnit(DefNode d) =>
+        (string)
+            (
+                (Holder)
+                    new Compiler
+                    {
+                        File = File,
+                        mod = mod,
+                        unit = d,
+                        save = save,
+                    }.Run(d)
+            ).O2;
+
+    public static Code CompileUnit(Compiler from, DefNode d)
+    {
+        lock (typeof(Compiler))
+        {
+            var w = System.Diagnostics.Stopwatch.StartNew();
+            var c = new Compiler
+            {
+                File = from.File,
+                mod = from.mod,
+                unit = d,
+            };
+            var r = (Code)((Holder)c.Run(d)).O2;
+            EmitMs += w.Elapsed.TotalMilliseconds;
+            return r;
+        }
+    }
+
+    public static Code Compile(Node root, string file)
+    {
+        var c = new Compiler { File = file };
+        return (Code)((Holder)c.Run(root)).O2;
+    }
+
+    public static Proc CompileEval(Node root, string file, BindObj b)
+    {
+        var c = new Compiler { File = file, B = b };
+        return (Proc)((Holder)c.Run(root)).O2;
+    }
+
+    static IEnumerable<string> PNames(Node n)
+    {
+        if (n == null)
+            yield break;
+        switch (n)
+        {
+            case RequiredParameterNode x:
+                yield return x.name;
+                break;
+            case OptionalParameterNode x:
+                yield return x.name;
+                break;
+            case RestParameterNode x:
+                yield return x.name;
+                break;
+            case RequiredKeywordParameterNode x:
+                yield return x.name;
+                break;
+            case OptionalKeywordParameterNode x:
+                yield return x.name;
+                break;
+            case KeywordRestParameterNode x:
+                yield return x.name;
+                break;
+            case BlockParameterNode x:
+                yield return x.name;
+                break;
+            case NumberedParametersNode x:
+                for (int i = 1; i <= x.maximum; i++)
+                    yield return "_" + i;
+                break;
+        }
+        if (n is ParametersNode or BlockParametersNode or MultiTargetNode or SplatNode)
+        {
+            var l = new List<Node>();
+            n.Kids(l.Add);
+            foreach (var k in l)
+            foreach (var z in PNames(k))
+                yield return z;
+        }
+    }
+
+    // Ahead-of-time: same compiler, but the assembly is saved and call-site objects are rebuilt by emitted code instead of coming from Pool.
+    // marks which compiler build produced a saved assembly
+    // (compiler, runtime and regex all take part: emitted IL calls straight into them)
+    public static readonly string Stamp =
+        "Built_"
+        + string.Concat(
+            new[] { typeof(Compiler), typeof(RT), typeof(Boule.Loupe.Rx) }.Select(t =>
+                t.Module.ModuleVersionId.ToString("N")
+            )
+        );
+    string save,
+        sname;
+
+    public static void CompileTo(Node root, string file, string dll, string name = null)
+    {
+        var c = new Compiler
+        {
+            File = file,
+            save = dll,
+            sname = name ?? Path.GetFileNameWithoutExtension(dll),
+        };
+        c.Run(root);
+    }
+
+    void Lit(ILGenerator g, object o)
+    {
+        var t = o.GetType();
+        void New(params (string, object)[] fs)
+        {
+            g.Emit(Newobj, t.GetConstructor(Type.EmptyTypes));
+            foreach (var (f, v) in fs)
+            {
+                if (v is null or false)
+                    continue;
+                g.Emit(Dup);
+                if (v is string s)
+                    g.Emit(Ldstr, s);
+                else
+                    g.Emit(Ldc_I4_1);
+                g.Emit(Stfld, t.GetField(f));
+            }
+        }
+        switch (o)
+        {
+            case Site s:
+                New(("Name", s.Name), ("Fcall", s.Fcall), ("Vcall", s.Vcall));
+                break;
+            case IvSite s:
+                New(("Name", s.Name));
+                break;
+            case ConstSite s:
+                New(("Name", s.Name));
+                break;
+            case RxLitSite or FlipSite:
+                New();
+                break;
+            case RSymbol s:
+                g.Emit(Ldstr, s.Name);
+                g.Emit(Call, typeof(RSymbol).GetMethod("Get"));
+                break;
+            case byte[] b:
+                g.Emit(Ldstr, System.Text.Encoding.Latin1.GetString(b));
+                g.Emit(Call, typeof(RT).GetMethod("LatB"));
+                break;
+            case RString s:
+                g.Emit(Ldstr, System.Text.Encoding.Latin1.GetString(s.Sp));
+                g.Emit(Call, typeof(RT).GetMethod("LatS"));
+                break;
+            default:
+                throw new NotSupportedException("cannot persist " + t);
+        }
+    }
+
+    RBasic Run(Node root)
+    {
+        var nm = save != null ? sname : "rb" + uid++;
+        AssemblyBuilder ab = null;
+        if (mod == null)
+        {
+            ab =
+                save != null
+                    ? (AssemblyBuilder)
+                        new PersistedAssemblyBuilder(new AssemblyName(nm), typeof(object).Assembly)
+                    : AssemblyBuilder.DefineDynamicAssembly(
+                        new AssemblyName(nm),
+                        AssemblyBuilderAccess.Run
+                    );
+            mod = new Mod { M = ab.DefineDynamicModule(nm) };
+        }
+        M = mod.M;
+        K = M.DefineType("K$" + n++, TypeAttributes.Public | TypeAttributes.BeforeFieldInit);
+        Walk(root, B?.S);
+        foreach (var s in Sc.Values.ToList())
+        {
+            if (s.All)
+            {
+                var (ls, pr) = s.N switch
+                {
+                    DefNode d => (d.locals, d.parameters),
+                    BlockNode b => (b.locals, b.parameters),
+                    LambdaNode b => (b.locals, b.parameters),
+                    ProgramNode p => (p.locals, (Node)null),
+                    ClassNode q => (q.locals, null),
+                    ModuleNode q => (q.locals, null),
+                    SingletonClassNode q => (q.locals, null),
+                    _ => ([], null),
+                };
+                foreach (
+                    var l in ls.Concat(PNames(pr))
+                        .Where(l => l != null && (char.IsLetter(l[0]) || l[0] == '_' || l[0] > 127))
+                )
+                    s.Cap.Add(l);
+                s.Names = s.Cap.ToArray();
+            }
+            if (s.Cap.Count > 0 || s.Tag || s.All)
+            {
+                var et = M.DefineType(
+                    "Env$" + n++,
+                    TypeAttributes.Public | TypeAttributes.Sealed,
+                    typeof(Env)
+                );
+                s.Env = et;
+                envs.Add((s, et));
+                s.EnvC = et.DefineDefaultConstructor(MethodAttributes.Public);
+                foreach (var v in s.Cap)
+                    s.F[v] = et.DefineField("v_" + v, V, FieldAttributes.Public);
+            }
+        }
+        foreach (var s in Sc.Values)
+            if (s.Env != null && s.NextEnv() is { } p)
+                s.EnvP = ((TypeBuilder)s.Env).DefineField("p", p.Env, FieldAttributes.Public);
+        var top = root is DefNode ud
+            ? Class(root, ud.name, ud.parameters, ud.body).Item1
+            : Class(
+                root,
+                "top",
+                null,
+                ((ProgramNode)root).statements,
+                B == null ? typeof(M0) : typeof(B0)
+            ).Item1;
+        var cc = K.DefineTypeInitializer().GetILGenerator();
+        for (int i = 0; i < fields.Count; i++)
+        {
+            if (save != null)
+            {
+                Lit(cc, pool[i]);
+                cc.Emit(Stsfld, fields[i]);
+                continue;
+            }
+            cc.Emit(Ldc_I4, i);
+            cc.Emit(Call, typeof(Pool).GetMethod("Get").MakeGenericMethod(poolT[i].Item2));
+            cc.Emit(Stsfld, fields[i]);
+        }
+        cc.Emit(Ret);
+        foreach (var (s, et) in envs)
+        {
+            var t = et.CreateType();
+            if (save != null)
+                continue;
+            s.Env = t;
+            s.EnvC = t.GetConstructors()[0];
+            if (s.EnvP != null)
+                s.EnvP = t.GetField("p");
+            foreach (var k in s.F.Keys.ToList())
+                s.F[k] = t.GetField("v_" + k);
+        }
+        Type tt = null;
+        foreach (var t in Types)
+        {
+            var ct = t.CreateType();
+            if (t == top)
+                tt = ct;
+        }
+        var kt = K.CreateType();
+        if (save != null)
+        {
+            if (unit == null)
+            {
+                M.DefineType(Stamp, TypeAttributes.Public).CreateType();
+                ((PersistedAssemblyBuilder)ab).Save(save);
+            }
+            return new Holder(top.Name);
+        }
+        lock (typeof(Pool))
+        {
+            Pool.Cur = pool.ToArray();
+            RuntimeHelpers.RunClassConstructor(kt.TypeHandle);
+        }
+        var ob = (RBasic)null;
+        var inst = Activator.CreateInstance(tt);
+        if (inst is Proc pq)
+        {
+            if (B.E != null && Sc[root].NextEnv() != null)
+                inst.GetType().GetField("e").SetValue(inst, B.E);
+            pq.Self = B.Self;
+            pq.Home = B.Home;
+            pq.OuterBlk = B.Blk;
+        }
+        return new Holder(inst);
+    }
+
+    readonly List<(Scope, TypeBuilder)> envs = new();
+    static readonly Dictionary<Type, (FieldInfo, FieldInfo)> lv = new();
+
+    void Walk(Node x, Scope s)
+    {
+        if (x is DefNode d)
+        {
+            if (d.receiver != null && x != unit)
+                Walk(d.receiver, s);
+            if ((Lazy || save != null) && x != unit)
+                return;
+            var q = New(x, s, false);
+            if (d.parameters != null)
+                Walk(d.parameters, q);
+            if (d.body != null)
+                Walk(d.body, q);
+            return;
+        }
+        if (x is ClassNode or ModuleNode or SingletonClassNode)
+        {
+            var q = New(x, s, false);
+            foreach (
+                var (k, own) in x switch
+                {
+                    ClassNode c => new[]
+                    {
+                        (c.constant_path, false),
+                        (c.superclass, false),
+                        (c.body, true),
+                    },
+                    ModuleNode m => [(m.constant_path, false), (m.body, true)],
+                    SingletonClassNode m => [(m.expression, false), (m.body, true)],
+                    _ => null,
+                }
+            )
+                if (k != null)
+                    Walk(k, own ? q : s);
+            return;
+        }
+        if (x is ProgramNode)
+            s = New(x, s, s != null);
+        if (x is CallNode { receiver: null, name: "eval" or "binding" or "local_variables" })
+            for (var q = s; q != null; q = q.Block ? q.P : null)
+                q.All = true;
+        if (x is ProgramNode) { }
+        else if (x is BlockNode)
+            s = New(x, s, true);
+        else if (x is LambdaNode)
+        {
+            s = New(x, s, true);
+            s.Lam = true;
+        }
+        if (x is ForwardingSuperNode)
+        {
+            var q = s;
+            while (q.Block && q.P != null)
+                q = q.P;
+            if (q != s && q.N is DefNode qd)
+                foreach (var nm in PNames(qd.parameters))
+                    if (nm != null)
+                        q.Cap.Add(nm);
+        }
+        if (x is ReturnNode)
+        {
+            var q = s;
+            while (q.Block && !q.Lam)
+                q = q.P;
+            if (q != s)
+                q.Tag = true;
+        }
+        var t = x.GetType();
+        if (!lv.TryGetValue(t, out var f))
+            lv[t] = f = (t.GetField("depth"), t.GetField("name"));
+        if (f.Item1 != null)
+        {
+            int dp = (int)(uint)f.Item1.GetValue(x);
+            if (dp > 0)
+            {
+                var q = s;
+                while (dp-- > 0)
+                    q = q.P;
+                q.Cap.Add((string)f.Item2.GetValue(x));
+            }
+        }
+        var ss = s;
+        x.Kids(k => Walk(k, ss));
+    }
+
+    Scope New(Node x, Scope p, bool b) =>
+        Sc[x] = new Scope
+        {
+            P = p,
+            N = x,
+            Block = b,
+        };
+
+    static bool Simple(ParametersNode p) =>
+        p == null
+        || p.optionals.Length == 0
+            && p.rest == null
+            && p.posts.Length == 0
+            && p.keywords.Length == 0
+            && p.keyword_rest == null
+            && p.requireds.All(r => r is RequiredParameterNode);
+
+    internal (TypeBuilder, ConstructorBuilder, FieldBuilder) Class(
+        Node node,
+        string name,
+        Node prms,
+        Node body,
+        Type force = null
+    )
+    {
+        if (Done.TryGetValue(node, out var r))
+            return r;
+        var s = Sc[node];
+        Methods++;
+        int np = 0;
+        ParametersNode ps = null;
+        string[] names = null;
+        Type bt;
+        if (prms is ParametersNode q)
+            ps = q;
+        else if (prms is BlockParametersNode bp)
+            ps = (ParametersNode)bp.parameters;
+        else if (prms is NumberedParametersNode nn)
+            names = Enumerable.Range(1, nn.maximum).Select(i => "_" + i).ToArray();
+        else if (prms is ItParametersNode)
+            names = ["it"];
+        bool simple = Simple(ps);
+        if (names == null)
+            names =
+                simple && ps != null
+                    ? ps.requireds.Select(z => ((RequiredParameterNode)z).name).ToArray()
+                    : [];
+        if (names.Length > (s.Block ? 2 : 3))
+        {
+            simple = false;
+            ps ??= new ParametersNode
+            {
+                requireds = names
+                    .Select(z => (Node)new RequiredParameterNode { name = z })
+                    .ToArray(),
+                optionals = [],
+                posts = [],
+                keywords = [],
+            };
+        }
+        np = names.Length;
+        bt = force
+            ?? (
+                s.Block
+                    ? simple
+                        ? new[] { typeof(B0), typeof(B1), typeof(B2) }[np]
+                        : typeof(BN)
+                    : simple
+                        ? new[] { typeof(M0), typeof(M1), typeof(M2), typeof(M3) }[np]
+                        : typeof(MN)
+            );
+        var t = NewType(name, bt);
+        var cb = t.DefineDefaultConstructor(MethodAttributes.Public);
+        if (!simple)
+        { // arity
+            t = t;
+        }
+        FieldBuilder ef =
+            s.Block && s.NextEnv() is { } pe
+                ? t.DefineField("e", pe.Env, FieldAttributes.Public)
+                : null;
+        Done[node] = r = (t, cb, ef);
+        foreach (var asy in new[] { false, true })
+        {
+            var sig = new List<Type> { V, typeof(Proc) };
+            if (simple)
+                for (int i = 0; i < np; i++)
+                    sig.Add(V);
+            else
+                sig.Add(typeof(Value[]));
+            var mb = t.DefineMethod(
+                (asy ? "ACall" : "Call") + (simple ? np.ToString() : "N"),
+                MethodAttributes.Public
+                    | MethodAttributes.Virtual
+                    | MethodAttributes.HideBySig
+                    | MethodAttributes.Final,
+                asy ? typeof(Task<Value>) : V,
+                sig.ToArray()
+            );
+            if (asy)
+                mb.SetImplementationFlags(MethodImplAttributes.IL | MethodImplAttributes.Async);
+            new Fn(this, mb.GetILGenerator(), asy, s, ef).Body(
+                ps,
+                names,
+                simple,
+                body,
+                node is DefNode
+            );
+        }
+        return r;
+    }
+
+    internal static int ArityOf(Node prms)
+    {
+        var ps =
+            prms as ParametersNode ?? (prms as BlockParametersNode)?.parameters as ParametersNode;
+        if (ps == null)
+            return prms is NumberedParametersNode n ? n.maximum
+                : prms is ItParametersNode ? 1
+                : 0;
+        int r = ps.requireds.Length + ps.posts.Length;
+        bool rk = ps.keywords.Any(k => k is RequiredKeywordParameterNode);
+        return ps.optionals.Length > 0 || ps.rest != null && ps.rest is not ImplicitRestNode
+                ? -r - 1 - (rk ? 1 : 0)
+            : rk ? r + 1
+            : r;
+    }
+}
+
+sealed class Fn
+{
+    readonly Compiler C;
+    readonly ILGenerator g;
+    readonly bool A;
+    readonly Scope s;
+    readonly FieldBuilder ef;
+    LocalBuilder env,
+        ret;
+    Label retL;
+    readonly Dictionary<string, LocalBuilder> loc = new();
+    readonly Stack<LocalBuilder> free = new();
+    static readonly Type V = typeof(Value);
+
+    sealed class Ctx
+    {
+        public bool Loop,
+            Ens,
+            Rty;
+        public Label Brk,
+            Nxt,
+            Entry;
+        public LocalBuilder Res,
+            Pend;
+        public List<(int, Label)> J = new();
+    }
+
+    readonly List<Ctx> cx = new();
+    static readonly ConstructorInfo VL = V.GetConstructor([typeof(long)]),
+        VO = V.GetConstructor([typeof(RBasic)]),
+        VD = V.GetConstructor([typeof(double)]);
+    static readonly MethodInfo Aw = typeof(AsyncHelpers)
+        .GetMethods()
+        .First(m =>
+            m.Name == "Await"
+            && m.IsGenericMethod
+            && m.GetParameters()[0].ParameterType.Name == "Task`1"
+        )
+        .MakeGenericMethod(V);
+
+    public Fn(Compiler c, ILGenerator il, bool a, Scope sc, FieldBuilder e)
+    {
+        C = c;
+        g = il;
+        A = a;
+        s = sc;
+        ef = e;
+    }
+
+    // ---- small helpers
+    LocalBuilder T() => free.Count > 0 ? free.Pop() : g.DeclareLocal(V);
+
+    void Fr(params LocalBuilder[] l)
+    {
+        foreach (var x in l)
+            free.Push(x);
+    }
+
+    LocalBuilder ET(Node n)
+    {
+        E(n);
+        var t = T();
+        g.Emit(Stloc, t);
+        return t;
+    }
+
+    void L(LocalBuilder l) => g.Emit(Ldloc, l);
+
+    void St(LocalBuilder l) => g.Emit(Stloc, l);
+
+    void R(string n) => g.Emit(Call, Compiler.R(n));
+
+    void Nl() => R("get_Nil");
+
+    void I(int i) => g.Emit(Ldc_I4, i);
+
+    void Self() => g.Emit(Ldarg_1);
+
+    void Home()
+    {
+        g.Emit(Ldarg_0);
+        if (s.Block)
+            g.Emit(Ldfld, typeof(Proc).GetField("Home"));
+    }
+
+    void Blk()
+    {
+        if (s.Block)
+        {
+            g.Emit(Ldarg_0);
+            g.Emit(Ldfld, typeof(Proc).GetField("OuterBlk"));
+        }
+        else
+            g.Emit(Ldarg_2);
+    }
+
+    void K(object o) => g.Emit(Ldsfld, C.Const(o));
+
+    void Str(string x) => g.Emit(Ldstr, x);
+
+    void Inv(Type t, int n)
+    {
+        g.Emit(Callvirt, t.GetMethod((A ? "ACall" : "Call") + (n < 0 ? "N" : n.ToString())));
+        if (A)
+            g.Emit(Call, Aw);
+    }
+
+    void Sym(string n)
+    {
+        K(RSymbol.Get(n));
+        g.Emit(Newobj, VO);
+    }
+
+    static bool IsConstV(Node n) =>
+        n
+            is NilNode
+                or TrueNode
+                or FalseNode
+                or IntegerNode
+                or SelfNode
+                or LocalVariableReadNode
+                or SymbolNode;
+
+    void LoadEnv(Scope t)
+    {
+        if (t == s)
+        {
+            L(env);
+            return;
+        }
+        var c = s.NextEnv();
+        g.Emit(Ldarg_0);
+        g.Emit(Ldfld, ef);
+        while (c != t)
+        {
+            g.Emit(Ldfld, c.EnvP);
+            c = c.NextEnv();
+        }
+    }
+
+    Scope At(uint d)
+    {
+        var q = s;
+        while (d-- > 0)
+            q = q.P;
+        return q;
+    }
+
+    void LdL(string n, uint d)
+    {
+        var q = At(d);
+        if (q.F.TryGetValue(n, out var f))
+        {
+            LoadEnv(q);
+            g.Emit(Ldfld, f);
+        }
+        else
+            L(Loc(n));
+    }
+
+    LocalBuilder Loc(string n) =>
+        loc.TryGetValue(n, out var l) ? l : throw new Exception("local " + n);
+
+    void StL(string n, uint d, LocalBuilder v)
+    {
+        var q = At(d);
+        if (q.F.TryGetValue(n, out var f))
+        {
+            LoadEnv(q);
+            L(v);
+            g.Emit(Stfld, f);
+        }
+        else
+        {
+            L(v);
+            St(Decl(n));
+        }
+    }
+
+    LocalBuilder Decl(string n) => loc.TryGetValue(n, out var l) ? l : loc[n] = g.DeclareLocal(V);
+
+    void JumpOut(int depth, Label t)
+    {
+        for (int i = cx.Count - 1; i >= depth; i--)
+            if (cx[i].Ens)
+            {
+                cx[i].J.Add((depth, t));
+                I(cx[i].J.Count);
+                St(cx[i].Pend);
+                g.Emit(Leave, cx[i].Entry);
+                return;
+            }
+        g.Emit(Leave, t);
+    }
+
+    // ---- function prologue
+    public void Body(ParametersNode ps, string[] names, bool simple, Node body, bool isDef)
+    {
+        ret = g.DeclareLocal(V);
+        retL = g.DefineLabel();
+        string[] locals = s.N switch
+        {
+            DefNode d => d.locals,
+            BlockNode b => b.locals,
+            LambdaNode b => b.locals,
+            ProgramNode p => p.locals,
+            ClassNode c => c.locals,
+            ModuleNode m => m.locals,
+            SingletonClassNode c => c.locals,
+            _ => [],
+        };
+        if (isDef)
+            R("Chk");
+        if (s.Env != null)
+        {
+            env = g.DeclareLocal(s.Env);
+            g.Emit(Newobj, s.EnvC);
+            St(env);
+            if (s.EnvP != null)
+            {
+                L(env);
+                g.Emit(Ldarg_0);
+                g.Emit(Ldfld, ef);
+                g.Emit(Stfld, s.EnvP);
+            }
+        }
+        foreach (var l in locals.Concat(names).Distinct())
+        {
+            if (simple && names.Contains(l) && !s.F.ContainsKey(l))
+            {
+                Decl(l);
+                continue;
+            }
+            Nl();
+            var t = T();
+            St(t);
+            StL(l, 0, t);
+            Fr(t);
+        }
+        if (simple)
+            for (int i = 0; i < names.Length; i++)
+            {
+                var t = T();
+                g.Emit(Ldarg, i + 3);
+                St(t);
+                StL(names[i], 0, t);
+                Fr(t);
+            }
+        else
+            Params(ps);
+        if (ps?.block is BlockParameterNode { name: { } bn })
+        {
+            g.Emit(Ldarg_2);
+            R("ProcVal");
+            var t = T();
+            St(t);
+            StL(bn, 0, t);
+            Fr(t);
+        }
+        if (s.Tag)
+        {
+            var ex = g.DeclareLocal(typeof(Exception));
+            var h = g.DefineLabel();
+            var ok = g.DefineLabel();
+            cx.Add(new Ctx());
+            var outer = retL;
+            retL = ok;
+            g.BeginExceptionBlock();
+            E(body);
+            St(ret);
+            g.Emit(Leave, ok);
+            g.BeginCatchBlock(typeof(Exception));
+            St(ex);
+            g.Emit(Leave, h);
+            g.EndExceptionBlock();
+            cx.RemoveAt(0);
+            retL = outer;
+            g.Emit(Br, ok);
+            g.MarkLabel(h);
+            L(ex);
+            L(env);
+            R("Caught");
+            St(ret);
+            g.MarkLabel(ok);
+            var dn = g.DefineLabel();
+            L(ret);
+            R("IsUnw");
+            g.Emit(Brfalse, dn);
+            L(ret);
+            L(env);
+            R("UnwFor");
+            g.Emit(Brfalse, dn);
+            L(ret);
+            R("UnwVal");
+            St(ret);
+            g.MarkLabel(dn);
+            L(env);
+            R("KillE");
+        }
+        else
+        {
+            E(body);
+            St(ret);
+        }
+        g.MarkLabel(retL);
+        L(ret);
+        g.Emit(Ret);
+    }
+
+    void Params(ParametersNode p)
+    {
+        int rq = p.requireds.Length,
+            op = p.optionals.Length,
+            po = p.posts.Length;
+        bool fwd = p.keyword_rest is ForwardingParameterNode,
+            rest = p.rest != null || fwd,
+            kw = p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode || fwd;
+        var a = g.DeclareLocal(typeof(Value[]));
+        var kh = g.DeclareLocal(V);
+        g.Emit(Ldarg_3);
+        if (s.Block)
+            g.Emit(Ldarg_0);
+        else
+            g.Emit(Ldnull);
+        I(rq);
+        I(op);
+        I(po);
+        I(rest ? 1 : 0);
+        I(kw ? 1 : 0);
+        g.Emit(Ldloca, kh);
+        R("Bind");
+        St(a);
+        void El(Action ix, Node target)
+        {
+            L(a);
+            ix();
+            g.Emit(Ldelem, V);
+            var t = T();
+            St(t);
+            Assign(target, t);
+            Fr(t);
+        }
+        for (int i = 0; i < rq; i++)
+        {
+            int k = i;
+            El(() => I(k), p.requireds[i]);
+        }
+        for (int i = 0; i < op; i++)
+        {
+            var o = (OptionalParameterNode)p.optionals[i];
+            var no = g.DefineLabel();
+            var end = g.DefineLabel();
+            L(a);
+            g.Emit(Ldlen);
+            g.Emit(Conv_I4);
+            I(rq + po + i);
+            g.Emit(Ble, no);
+            int k = rq + i;
+            L(a);
+            I(k);
+            g.Emit(Ldelem, V);
+            var t = T();
+            St(t);
+            g.Emit(Br, end);
+            g.MarkLabel(no);
+            E(o.value);
+            St(t);
+            g.MarkLabel(end);
+            StL(o.name, 0, t);
+            Fr(t);
+        }
+        if (p.rest is RestParameterNode r)
+        {
+            L(a);
+            I(rq + op);
+            I(po);
+            R("RestOf");
+            var t = T();
+            St(t);
+            StL(r.name ?? "*", 0, t);
+            Fr(t);
+        }
+        for (int i = 0; i < po; i++)
+        {
+            int k = po - i;
+            El(
+                () =>
+                {
+                    L(a);
+                    g.Emit(Ldlen);
+                    g.Emit(Conv_I4);
+                    I(k);
+                    g.Emit(Sub);
+                },
+                p.posts[i]
+            );
+        }
+        if (fwd)
+        {
+            L(a);
+            I(rq + op);
+            I(po);
+            R("RestOf");
+            St(Decl("*fwd"));
+            L(kh);
+            St(Decl("**fwd"));
+        }
+        foreach (var k in p.keywords)
+        {
+            var nm = k is OptionalKeywordParameterNode ok
+                ? ok.name
+                : ((RequiredKeywordParameterNode)k).name;
+            var t = T();
+            var have = g.DefineLabel();
+            L(kh);
+            Str(nm);
+            g.Emit(Ldloca, t);
+            R("KwTake");
+            g.Emit(Brtrue, have);
+            if (k is OptionalKeywordParameterNode o)
+            {
+                E(o.value);
+                St(t);
+            }
+            else
+            {
+                Str(nm);
+                R("KwMissing");
+            }
+            g.MarkLabel(have);
+            StL(nm, 0, t);
+            Fr(t);
+        }
+        if (p.keyword_rest is KeywordRestParameterNode kr)
+            StL(kr.name ?? "**", 0, kh);
+        else if (kw && !fwd)
+        {
+            L(kh);
+            R("KwEnd");
+        }
+    }
+
+    // ---- statements / expressions
+    void S(Node n)
+    {
+        E(n);
+        g.Emit(Pop);
+    }
+
+    void Nope(Node n)
+    {
+        Compiler.Unsup.Add(n.GetType().Name);
+        Str("unsupported syntax: " + n.GetType().Name + " (line " + n.Line + ")");
+        R("NotSupported");
+        Nl();
+    }
+
+    void Stmts(Node[] b)
+    {
+        if (b.Length == 0)
+        {
+            Nl();
+            return;
+        }
+        for (int i = 0; i < b.Length - 1; i++)
+            S(b[i]);
+        E(b[^1]);
+    }
+
+    void E(Node n)
+    {
+        switch (n)
+        {
+            case null:
+            case NilNode:
+                Nl();
+                break;
+            case StatementsNode x:
+                Stmts(x.body);
+                break;
+            case RationalNode x:
+                Str(x.numerator.ToString());
+                R("BigLit");
+                Str(x.denominator.ToString());
+                R("BigLit");
+                R("RatLit");
+                break;
+            case ParenthesesNode x:
+                E(x.body);
+                break;
+            case SelfNode:
+                Self();
+                break;
+            case TrueNode:
+                I(1);
+                R("Bool");
+                break;
+            case FalseNode:
+                I(0);
+                R("Bool");
+                break;
+            case IntegerNode x:
+                if (x.value >= long.MinValue && x.value <= long.MaxValue)
+                {
+                    g.Emit(Ldc_I8, (long)x.value);
+                    g.Emit(Newobj, VL);
+                }
+                else
+                {
+                    Str(x.value.ToString());
+                    R("BigLit");
+                }
+                break;
+            case FloatNode x:
+                g.Emit(Ldc_R8, x.value);
+                g.Emit(Newobj, VD);
+                break;
+            case StringNode x:
+                K(x.unescaped);
+                R("StrLit");
+                break;
+            case SymbolNode x:
+                Sym(System.Text.Encoding.UTF8.GetString(x.unescaped));
+                break;
+            case InterpolatedStringNode x:
+                Interp(x.parts);
+                break;
+            case InterpolatedSymbolNode x:
+                Interp(x.parts);
+                R("SymOf");
+                break;
+            case EmbeddedStatementsNode x:
+                E(x.statements);
+                break;
+            case EmbeddedVariableNode x:
+                E(x.variable);
+                break;
+            case ArrayNode x:
+                Args(x.elements);
+                R("ArrLit");
+                break;
+            case HashNode x:
+                Hash(x.elements, false);
+                break;
+            case KeywordHashNode x:
+                Hash(x.elements, true);
+                break;
+            case RangeNode x:
+            {
+                var a = ET(x.left);
+                var b = ET(x.right);
+                L(a);
+                L(b);
+                I((x.Flags & RangeFlags.EXCLUDE_END) != 0 ? 1 : 0);
+                R("RangeLit");
+                Fr(b, a);
+                break;
+            }
+            case LocalVariableReadNode x:
+                LdL(x.name, x.depth);
+                break;
+            case ItLocalVariableReadNode:
+                LdL("it", 0);
+                break;
+            case InstanceVariableReadNode x:
+                K(new IvSite { Name = x.name });
+                Self();
+                R("IvGet");
+                break;
+            case GlobalVariableReadNode x:
+                Str(x.name);
+                R("GvGet");
+                break;
+            case ClassVariableReadNode x:
+                Home();
+                Str(x.name);
+                R("CvGet");
+                break;
+            case ConstantReadNode x:
+                K(new ConstSite { Name = x.name });
+                Home();
+                R("Const");
+                break;
+            case ConstantPathNode x:
+                if (x.parent == null)
+                {
+                    g.Emit(Ldsfld, typeof(RT).GetField("CObject"));
+                    g.Emit(Newobj, VO);
+                }
+                else
+                    E(x.parent);
+                Str(x.name);
+                R("ConstIn");
+                break;
+            case LocalVariableWriteNode x:
+                W(x, x.value);
+                break;
+            case InstanceVariableWriteNode x:
+                W(x, x.value);
+                break;
+            case GlobalVariableWriteNode x:
+                W(x, x.value);
+                break;
+            case ClassVariableWriteNode x:
+                W(x, x.value);
+                break;
+            case ConstantWriteNode x:
+                W(x, x.value);
+                break;
+            case ConstantPathWriteNode x:
+                W(x.target, x.value);
+                break;
+            case MultiWriteNode x:
+                Multi(x);
+                break;
+            case LocalVariableOperatorWriteNode x:
+                OpW(() => LdL(x.name, x.depth), x, x.binary_operator, x.value);
+                break;
+            case InstanceVariableOperatorWriteNode x:
+                OpW(() => Iv(x.name), x, x.binary_operator, x.value);
+                break;
+            case GlobalVariableOperatorWriteNode x:
+                OpW(
+                    () =>
+                    {
+                        Str(x.name);
+                        R("GvGet");
+                    },
+                    x,
+                    x.binary_operator,
+                    x.value
+                );
+                break;
+            case ClassVariableOperatorWriteNode x:
+                OpW(
+                    () =>
+                    {
+                        Home();
+                        Str(x.name);
+                        R("CvGet");
+                    },
+                    x,
+                    x.binary_operator,
+                    x.value
+                );
+                break;
+            case LocalVariableOrWriteNode x:
+                Lg(() => LdL(x.name, x.depth), x, x.value, true);
+                break;
+            case LocalVariableAndWriteNode x:
+                Lg(() => LdL(x.name, x.depth), x, x.value, false);
+                break;
+            case InstanceVariableOrWriteNode x:
+                Lg(() => Iv(x.name), x, x.value, true);
+                break;
+            case InstanceVariableAndWriteNode x:
+                Lg(() => Iv(x.name), x, x.value, false);
+                break;
+            case GlobalVariableOrWriteNode x:
+                Lg(
+                    () =>
+                    {
+                        Str(x.name);
+                        R("GvGet");
+                    },
+                    x,
+                    x.value,
+                    true
+                );
+                break;
+            case ConstantOrWriteNode x:
+            {
+                var no = g.DefineLabel();
+                var end = g.DefineLabel();
+                Home();
+                Str(x.name);
+                R("ConstDef");
+                g.Emit(Brfalse, no);
+                K(new ConstSite { Name = x.name });
+                Home();
+                R("Const");
+                var t = T();
+                St(t);
+                g.Emit(Br, end);
+                g.MarkLabel(no);
+                E(x.value);
+                St(t);
+                Assign(x, t);
+                g.MarkLabel(end);
+                L(t);
+                Fr(t);
+                break;
+            }
+            case ClassVariableOrWriteNode x:
+            {
+                var no = g.DefineLabel();
+                var end = g.DefineLabel();
+                var t = T();
+                Home();
+                Str(x.name);
+                R("CvDef");
+                g.Emit(Brfalse, no);
+                Home();
+                Str(x.name);
+                R("CvGet");
+                St(t);
+                g.Emit(Br, end);
+                g.MarkLabel(no);
+                E(x.value);
+                St(t);
+                Assign(x, t);
+                g.MarkLabel(end);
+                L(t);
+                Fr(t);
+                break;
+            }
+            case IndexOperatorWriteNode x:
+                IdxW(x.receiver, x.arguments, x.value, x.binary_operator, 0);
+                break;
+            case IndexOrWriteNode x:
+                IdxW(x.receiver, x.arguments, x.value, null, 1);
+                break;
+            case IndexAndWriteNode x:
+                IdxW(x.receiver, x.arguments, x.value, null, 2);
+                break;
+            case CallOperatorWriteNode x:
+                AttW(x.receiver, x.read_name, x.write_name, x.value, x.binary_operator, 0);
+                break;
+            case CallOrWriteNode x:
+                AttW(x.receiver, x.read_name, x.write_name, x.value, null, 1);
+                break;
+            case CallAndWriteNode x:
+                AttW(x.receiver, x.read_name, x.write_name, x.value, null, 2);
+                break;
+            case IfNode x:
+                If(x.predicate, x.statements, x.subsequent, false);
+                break;
+            case UnlessNode x:
+                If(x.predicate, x.statements, x.else_clause, true);
+                break;
+            case ElseNode x:
+                E(x.statements);
+                break;
+            case WhileNode x:
+                Loop(x.predicate, x.statements, false, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
+                break;
+            case UntilNode x:
+                Loop(x.predicate, x.statements, true, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
+                break;
+            case ForNode x:
+                For(x);
+                break;
+            case AndNode or OrNode:
+            {
+                bool or = n is OrNode;
+                var (l, r) = n is AndNode a
+                    ? (a.left, a.right)
+                    : (((OrNode)n).left, ((OrNode)n).right);
+                var end = g.DefineLabel();
+                var t = ET(l);
+                L(t);
+                R("Truthy");
+                g.Emit(or ? Brtrue : Brfalse, end);
+                E(r);
+                St(t);
+                g.MarkLabel(end);
+                L(t);
+                Fr(t);
+                break;
+            }
+            case CaseNode x:
+                Case(x);
+                break;
+            case CallNode x:
+                CallE(x);
+                break;
+            case YieldNode x:
+                Yield(x);
+                break;
+            case SuperNode x:
+                Super(x.arguments, x.block, false);
+                break;
+            case ForwardingSuperNode x:
+                Super(null, x.block, true);
+                break;
+            case ReturnNode x:
+                RetN(x);
+                break;
+            case NextNode x:
+            {
+                if (LoopIx() is >= 0 and var i)
+                {
+                    if (x.arguments != null)
+                        S(x.arguments);
+                    JumpOut(i + 1, cx[i].Nxt);
+                }
+                else
+                {
+                    ArgV(x.arguments);
+                    St(ret);
+                    JumpOut(0, retL);
+                }
+                Dead();
+                break;
+            }
+            case BreakNode x:
+            {
+                if (LoopIx() is >= 0 and var i)
+                {
+                    ArgV(x.arguments);
+                    St(cx[i].Res);
+                    JumpOut(i + 1, cx[i].Brk);
+                    Dead();
+                }
+                else
+                {
+                    var t = T();
+                    ArgV(x.arguments);
+                    St(t);
+                    g.Emit(Ldarg_0);
+                    L(t);
+                    R("Unw");
+                    St(ret);
+                    Fr(t);
+                    JumpOut(0, retL);
+                    Dead();
+                }
+                break;
+            }
+            case ArgumentsNode x:
+                ArgV(x);
+                break;
+            case RetryNode:
+            {
+                int i = cx.FindLastIndex(c => c.Rty);
+                JumpOut(i + 1, cx[i].Entry);
+                Dead();
+                break;
+            }
+            case BeginNode x:
+                Begin(x);
+                break;
+            case RescueModifierNode x:
+                Rescue(() => E(x.expression), null, x.rescue_expression, null);
+                break;
+            case DefNode x when C.Lazy || C.Saving:
+            {
+                var lc = typeof(LazyCode).GetConstructor(
+                    C.Lazy ? [typeof(LazyUnit)] : [typeof(string), typeof(RuntimeTypeHandle)]
+                );
+                LocalBuilder rv = x.receiver != null ? ET(x.receiver) : null;
+                if (C.Lazy)
+                    K(new AstUnit(C, x));
+                else
+                {
+                    Str(C.SubUnit(x));
+                    g.Emit(Ldtoken, C.KT);
+                }
+                g.Emit(Newobj, lc);
+                Ar(x.parameters, typeof(Code));
+                Home();
+                if (rv != null)
+                {
+                    L(rv);
+                    Str(x.name);
+                    R("DefS");
+                    Fr(rv);
+                }
+                else
+                {
+                    if (s.Block)
+                        g.Emit(Ldarg_0);
+                    else
+                        g.Emit(Ldnull);
+                    Self();
+                    Str(x.name);
+                    R("DefM");
+                }
+                break;
+            }
+            case DefNode x:
+            {
+                var (t, c, _) = C.Class(x, x.name, x.parameters, x.body);
+                if (x.receiver != null)
+                {
+                    var rv = ET(x.receiver);
+                    g.Emit(Newobj, c);
+                    Ar(x.parameters, typeof(Code));
+                    Home();
+                    L(rv);
+                    Str(x.name);
+                    R("DefS");
+                    Fr(rv);
+                }
+                else
+                {
+                    g.Emit(Newobj, c);
+                    Ar(x.parameters, typeof(Code));
+                    Home();
+                    if (s.Block)
+                        g.Emit(Ldarg_0);
+                    else
+                        g.Emit(Ldnull);
+                    Self();
+                    Str(x.name);
+                    R("DefM");
+                }
+                break;
+            }
+            case ClassNode x:
+                Open(x, x.constant_path, x.name, x.superclass, x.body, false);
+                break;
+            case ModuleNode x:
+                Open(x, x.constant_path, x.name, null, x.body, true);
+                break;
+            case SingletonClassNode x:
+            {
+                var c = C.Class(x, "sclass", null, x.body, typeof(M0)).Item2;
+                var t = ET(x.expression);
+                g.Emit(Newobj, c);
+                L(t);
+                R("SingV");
+                Home();
+                R("RunBody");
+                Fr(t);
+                break;
+            }
+            case LambdaNode x:
+                MkProc(x);
+                g.Emit(Dup);
+                R("SetLambda");
+                R("ProcVal");
+                break;
+            case AliasMethodNode x:
+                Home();
+                NmE(x.new_name);
+                NmE(x.old_name);
+                R("AliasM");
+                Nl();
+                break;
+            case UndefNode x:
+                foreach (var y in x.names)
+                {
+                    Home();
+                    NmE(y);
+                    R("UndefM");
+                }
+                Nl();
+                break;
+            case DefinedNode x:
+                Defd(x.value);
+                break;
+            case RegularExpressionNode x:
+                K(new RxLitSite());
+                Str(System.Text.Encoding.UTF8.GetString(x.unescaped));
+                I(RxF(x.Flags));
+                R("RxOnce");
+                break;
+            case InterpolatedRegularExpressionNode x:
+                Arr(x.parts.Length, i => E(x.parts[i]));
+                I(RxF(x.Flags));
+                R("RxDyn");
+                break;
+            case NumberedReferenceReadNode x:
+                I((int)x.number);
+                R("NthRef");
+                break;
+            case BackReferenceReadNode x:
+                Str(x.name);
+                R("BackRef");
+                break;
+            case MatchWriteNode x:
+            {
+                E(x.call);
+                var r = T();
+                St(r);
+                foreach (LocalVariableTargetNode t in x.targets)
+                {
+                    Str(t.name);
+                    R("NamedRef");
+                    var v = T();
+                    St(v);
+                    StL(t.name, t.depth, v);
+                    Fr(v);
+                }
+                L(r);
+                Fr(r);
+                break;
+            }
+            case CaseMatchNode x:
+            {
+                var v = ET(x.predicate);
+                var res = T();
+                var end = g.DefineLabel();
+                foreach (InNode i in x.conditions)
+                {
+                    var no = g.DefineLabel();
+                    Pat(i.pattern, v, no);
+                    E(i.statements);
+                    St(res);
+                    g.Emit(Br, end);
+                    g.MarkLabel(no);
+                }
+                if (x.else_clause != null)
+                {
+                    E(x.else_clause);
+                    St(res);
+                }
+                else
+                {
+                    L(v);
+                    R("NoPat");
+                    Nl();
+                    St(res);
+                }
+                g.MarkLabel(end);
+                L(res);
+                Fr(res, v);
+                break;
+            }
+            case MatchPredicateNode x:
+            {
+                var v = ET(x.value);
+                var no = g.DefineLabel();
+                var end = g.DefineLabel();
+                var r = T();
+                Pat(x.pattern, v, no);
+                I(1);
+                R("Bool");
+                St(r);
+                g.Emit(Br, end);
+                g.MarkLabel(no);
+                I(0);
+                R("Bool");
+                St(r);
+                g.MarkLabel(end);
+                L(r);
+                Fr(r, v);
+                break;
+            }
+            case MatchRequiredNode x:
+            {
+                var v = ET(x.value);
+                var no = g.DefineLabel();
+                var end = g.DefineLabel();
+                Pat(x.pattern, v, no);
+                g.Emit(Br, end);
+                g.MarkLabel(no);
+                L(v);
+                R("NoPat");
+                g.MarkLabel(end);
+                Nl();
+                Fr(v);
+                break;
+            }
+            case FlipFlopNode x:
+            {
+                var f = g.DeclareLocal(typeof(FlipSite));
+                K(new FlipSite());
+                St(f);
+                var fd = typeof(FlipSite).GetField("On");
+                var on = g.DefineLabel();
+                var no = g.DefineLabel();
+                var end = g.DefineLabel();
+                var chk = g.DefineLabel();
+                var r = T();
+                L(f);
+                g.Emit(Ldfld, fd);
+                g.Emit(Brtrue, chk);
+                Cond(x.left, no);
+                L(f);
+                I(1);
+                g.Emit(Stfld, fd);
+                if ((x.Flags & RangeFlags.EXCLUDE_END) != 0)
+                    g.Emit(Br, on);
+                g.MarkLabel(chk);
+                Cond(x.right, on);
+                L(f);
+                I(0);
+                g.Emit(Stfld, fd);
+                g.MarkLabel(on);
+                I(1);
+                R("Bool");
+                St(r);
+                g.Emit(Br, end);
+                g.MarkLabel(no);
+                I(0);
+                R("Bool");
+                St(r);
+                g.MarkLabel(end);
+                L(r);
+                Fr(r);
+                break;
+            }
+            case GlobalVariableAndWriteNode x:
+                Lg(
+                    () =>
+                    {
+                        Str(x.name);
+                        R("GvGet");
+                    },
+                    x,
+                    x.value,
+                    false
+                );
+                break;
+            case ClassVariableAndWriteNode x:
+                Lg(
+                    () =>
+                    {
+                        Home();
+                        Str(x.name);
+                        R("CvGet");
+                    },
+                    x,
+                    x.value,
+                    false
+                );
+                break;
+            case ConstantOperatorWriteNode x:
+                OpW(
+                    () =>
+                    {
+                        K(new ConstSite { Name = x.name });
+                        Home();
+                        R("Const");
+                    },
+                    x,
+                    x.binary_operator,
+                    x.value
+                );
+                break;
+            case ConstantAndWriteNode x:
+                Lg(
+                    () =>
+                    {
+                        K(new ConstSite { Name = x.name });
+                        Home();
+                        R("Const");
+                    },
+                    x,
+                    x.value,
+                    false
+                );
+                break;
+            case ForwardingArgumentsNode:
+                L(Loc("*fwd"));
+                break;
+            case ConstantPathOrWriteNode x:
+                CPW((ConstantPathNode)x.target, x.value, null, 1);
+                break;
+            case ConstantPathAndWriteNode x:
+                CPW((ConstantPathNode)x.target, x.value, null, 2);
+                break;
+            case ConstantPathOperatorWriteNode x:
+                CPW((ConstantPathNode)x.target, x.value, x.binary_operator, 0);
+                break;
+            case PostExecutionNode x:
+                Nl();
+                break;
+            case SourceLineNode:
+                g.Emit(Ldc_I8, (long)n.Line);
+                g.Emit(Newobj, VL);
+                break;
+            case SourceEncodingNode:
+                R("SrcEnc");
+                break;
+            case SourceFileNode:
+                Str(C.File);
+                R("StrV");
+                break;
+            case PreExecutionNode x:
+                E(x.statements);
+                break;
+            case ImplicitNode x:
+                E(x.value);
+                break;
+            case BlockArgumentNode x:
+                E(x.expression);
+                break;
+            default:
+                Nope(n);
+                break;
+        }
+    }
+
+    static int RxF(uint f) =>
+        ((f & RegularExpressionFlags.IGNORE_CASE) != 0 ? 1 : 0)
+        | ((f & RegularExpressionFlags.EXTENDED) != 0 ? 2 : 0)
+        | ((f & RegularExpressionFlags.MULTI_LINE) != 0 ? 4 : 0);
+
+    void Dead() => Nl();
+
+    static string Nm(Node n) => System.Text.Encoding.UTF8.GetString(((SymbolNode)n).unescaped);
+
+    void NmE(Node n)
+    {
+        if (n is SymbolNode)
+            Str(Nm(n));
+        else
+        {
+            var t = ET(n);
+            L(t);
+            R("Str");
+            Fr(t);
+        }
+    }
+
+    void Ar(Node p, Type t)
+    {
+        g.Emit(Dup);
+        I(Compiler.ArityOf(p));
+        g.Emit(Stfld, t.GetField("Arity"));
+    }
+
+    void Iv(string n)
+    {
+        K(new IvSite { Name = n });
+        Self();
+        R("IvGet");
+    }
+
+    int LoopIx() => cx.FindLastIndex(c => c.Loop);
+
+    void ArgV(Node a)
+    {
+        var x = (a as ArgumentsNode)?.arguments;
+        if (x == null || x.Length == 0)
+            Nl();
+        else if (x.Length == 1 && x[0] is not SplatNode)
+            E(x[0]);
+        else
+        {
+            Args(x);
+            R("ArrLit");
+        }
+    }
+
+    void RetN(ReturnNode x)
+    {
+        ArgV(x.arguments);
+        if (!s.Block || s.Lam)
+        {
+            St(ret);
+            JumpOut(0, retL);
+            Dead();
+            return;
+        }
+        St(ret);
+        var nl = g.DefineLabel();
+        g.Emit(Ldarg_0);
+        g.Emit(Ldfld, typeof(Proc).GetField("Lambda"));
+        g.Emit(Brfalse, nl);
+        JumpOut(0, retL);
+        g.MarkLabel(nl);
+        var q = s;
+        while (q.Block && !q.Lam)
+            q = q.P;
+        LoadEnv(q);
+        L(ret);
+        R("Unw");
+        St(ret);
+        JumpOut(0, retL);
+        Dead();
+    }
+
+    void W(Node target, Node val)
+    {
+        var t = ET(val);
+        Assign(target, t);
+        L(t);
+        Fr(t);
+    }
+
+    void Assign(Node n, LocalBuilder v)
+    {
+        switch (n)
+        {
+            case LocalVariableWriteNode x:
+                StL(x.name, x.depth, v);
+                break;
+            case LocalVariableTargetNode x:
+                StL(x.name, x.depth, v);
+                break;
+            case LocalVariableOperatorWriteNode x:
+                StL(x.name, x.depth, v);
+                break;
+            case LocalVariableOrWriteNode x:
+                StL(x.name, x.depth, v);
+                break;
+            case LocalVariableAndWriteNode x:
+                StL(x.name, x.depth, v);
+                break;
+            case RequiredParameterNode x:
+                StL(x.name, 0, v);
+                break;
+            case InstanceVariableWriteNode x:
+                IvS(x.name, v);
+                break;
+            case InstanceVariableTargetNode x:
+                IvS(x.name, v);
+                break;
+            case InstanceVariableOperatorWriteNode x:
+                IvS(x.name, v);
+                break;
+            case InstanceVariableOrWriteNode x:
+                IvS(x.name, v);
+                break;
+            case InstanceVariableAndWriteNode x:
+                IvS(x.name, v);
+                break;
+            case GlobalVariableWriteNode x:
+                Gs(x.name, v);
+                break;
+            case GlobalVariableTargetNode x:
+                Gs(x.name, v);
+                break;
+            case GlobalVariableOperatorWriteNode x:
+                Gs(x.name, v);
+                break;
+            case GlobalVariableOrWriteNode x:
+                Gs(x.name, v);
+                break;
+            case ClassVariableWriteNode x:
+                Cs(x.name, v);
+                break;
+            case ClassVariableOperatorWriteNode x:
+                Cs(x.name, v);
+                break;
+            case ClassVariableOrWriteNode x:
+                Cs(x.name, v);
+                break;
+            case ClassVariableTargetNode x:
+                Cs(x.name, v);
+                break;
+            case ConstantWriteNode x:
+                Home();
+                Str(x.name);
+                L(v);
+                R("ConstSet");
+                break;
+            case ConstantOrWriteNode x:
+                Home();
+                Str(x.name);
+                L(v);
+                R("ConstSet");
+                break;
+            case ConstantTargetNode x:
+                Home();
+                Str(x.name);
+                L(v);
+                R("ConstSet");
+                break;
+            case ConstantPathNode x:
+                E(x.parent);
+                Str(x.name);
+                L(v);
+                R("ConstSetIn");
+                break;
+            case GlobalVariableAndWriteNode x:
+                Gs(x.name, v);
+                break;
+            case ClassVariableAndWriteNode x:
+                Cs(x.name, v);
+                break;
+            case ConstantOperatorWriteNode x:
+                Home();
+                Str(x.name);
+                L(v);
+                R("ConstSet");
+                break;
+            case ConstantAndWriteNode x:
+                Home();
+                Str(x.name);
+                L(v);
+                R("ConstSet");
+                break;
+            case ConstantPathTargetNode x:
+                if (x.parent == null)
+                {
+                    g.Emit(Ldsfld, typeof(RT).GetField("CObject"));
+                    g.Emit(Newobj, VO);
+                }
+                else
+                    E(x.parent);
+                Str(x.name);
+                L(v);
+                R("ConstSetIn");
+                break;
+            case MultiTargetNode x:
+            {
+                var a = g.DeclareLocal(typeof(RArray));
+                L(v);
+                R("Masgn");
+                St(a);
+                Destr(a, x.lefts, x.rest, x.rights);
+                break;
+            }
+            case SplatNode x:
+                if (x.expression != null)
+                    Assign(x.expression, v);
+                break;
+            case ImplicitRestNode:
+                break;
+            case IndexTargetNode x:
+            {
+                var r = ET(x.receiver);
+                Args(((ArgumentsNode)x.arguments).arguments);
+                L(v);
+                R("AppArgs");
+                var a = g.DeclareLocal(typeof(Value[]));
+                St(a);
+                Look("[]=", r, false);
+                L(r);
+                g.Emit(Ldnull);
+                L(a);
+                Inv(typeof(Code), -1);
+                g.Emit(Pop);
+                Fr(r);
+                break;
+            }
+            case CallTargetNode x:
+            {
+                var r = ET(x.receiver);
+                Look(x.name, r, x.receiver is SelfNode);
+                L(r);
+                g.Emit(Ldnull);
+                L(v);
+                Inv(typeof(Code), 1);
+                g.Emit(Pop);
+                Fr(r);
+                break;
+            }
+            default:
+                Nope(n);
+                g.Emit(Pop);
+                break;
+        }
+    }
+
+    void IvS(string n, LocalBuilder v)
+    {
+        K(new IvSite { Name = n });
+        Self();
+        L(v);
+        R("IvSet");
+    }
+
+    void Gs(string n, LocalBuilder v)
+    {
+        Str(n);
+        L(v);
+        R("GvSet");
+    }
+
+    void Cs(string n, LocalBuilder v)
+    {
+        Home();
+        Str(n);
+        L(v);
+        R("CvSet");
+    }
+
+    void Destr(LocalBuilder a, Node[] l, Node rest, Node[] r)
+    {
+        var t = T();
+        for (int i = 0; i < l.Length; i++)
+        {
+            L(a);
+            I(i);
+            R("ArrAt");
+            St(t);
+            Assign(l[i], t);
+        }
+        if (rest != null)
+        {
+            L(a);
+            I(l.Length);
+            I(r.Length);
+            R("ArrMid");
+            St(t);
+            Assign(rest, t);
+        }
+        for (int i = 0; i < r.Length; i++)
+        {
+            L(a);
+            I(l.Length);
+            I(i);
+            I(r.Length);
+            R("ArrPost");
+            St(t);
+            Assign(r[i], t);
+        }
+        Fr(t);
+    }
+
+    void Multi(MultiWriteNode x)
+    {
+        if (
+            x.rest == null
+            && x.value is ArrayNode av
+            && av.elements.Length == x.lefts.Length
+            && !av.elements.Any(e => e is SplatNode)
+            && x.lefts.All(l =>
+                l is LocalVariableTargetNode or InstanceVariableTargetNode or IndexTargetNode
+            )
+        )
+        {
+            var ts = av.elements.Select(ET).ToArray();
+            for (int i = 0; i < ts.Length; i++)
+                Assign(x.lefts[i], ts[i]);
+            Fr(ts);
+            Nl();
+            return;
+        }
+        var v = ET(x.value);
+        var a = g.DeclareLocal(typeof(RArray));
+        L(v);
+        R("Masgn");
+        St(a);
+        Destr(a, x.lefts, x.rest, x.rights);
+        L(v);
+        Fr(v);
+    }
+
+    void OpW(Action load, Node target, string op, Node val)
+    {
+        load();
+        var a = T();
+        St(a);
+        var b = ET(val);
+        Bin(op, a, b, false);
+        St(a);
+        Assign(target, a);
+        L(a);
+        Fr(b, a);
+    }
+
+    void Lg(Action load, Node target, Node val, bool or)
+    {
+        var end = g.DefineLabel();
+        load();
+        var t = T();
+        St(t);
+        L(t);
+        R("Truthy");
+        g.Emit(or ? Brtrue : Brfalse, end);
+        E(val);
+        St(t);
+        Assign(target, t);
+        g.MarkLabel(end);
+        L(t);
+        Fr(t);
+    }
+
+    void IdxW(Node rc, Node args, Node val, string op, int m)
+    {
+        var r = ET(rc);
+        var a = ((ArgumentsNode)args).arguments;
+        if (a.Length != 1)
+        {
+            Nope(rc);
+            return;
+        }
+        var i = ET(a[0]);
+        var c = T();
+        Aref(r, i);
+        St(c);
+        var end = g.DefineLabel();
+        if (m != 0)
+        {
+            L(c);
+            R("Truthy");
+            g.Emit(m == 1 ? Brtrue : Brfalse, end);
+        }
+        var b = ET(val);
+        if (op != null)
+            Bin(op, c, b, false);
+        else
+            L(b);
+        St(c);
+        Aset(r, i, c);
+        g.MarkLabel(end);
+        L(c);
+        Fr(b, c, i, r);
+    }
+
+    void AttW(Node rc, string rd, string wr, Node val, string op, int m)
+    {
+        var r = ET(rc);
+        bool fc = rc is SelfNode;
+        Look(rd, r, fc);
+        L(r);
+        g.Emit(Ldnull);
+        Inv(typeof(Code), 0);
+        var c = T();
+        St(c);
+        var end = g.DefineLabel();
+        if (m != 0)
+        {
+            L(c);
+            R("Truthy");
+            g.Emit(m == 1 ? Brtrue : Brfalse, end);
+        }
+        var b = ET(val);
+        if (op != null)
+            Bin(op, c, b, false);
+        else
+            L(b);
+        St(c);
+        Look(wr, r, fc);
+        L(r);
+        g.Emit(Ldnull);
+        L(c);
+        Inv(typeof(Code), 1);
+        g.Emit(Pop);
+        g.MarkLabel(end);
+        L(c);
+        Fr(b, c, r);
+    }
+
+    void Interp(Node[] ps)
+    {
+        Arr(
+            ps.Length,
+            i =>
+            {
+                if (ps[i] is StringNode x)
+                {
+                    K(new RString(x.unescaped));
+                    g.Emit(Newobj, VO);
+                }
+                else
+                    E(ps[i]);
+            },
+            ps.Select(p => p is StringNode).ToArray()
+        );
+        R("StrCat");
+    }
+
+    void Arr(int n, Action<int> el, bool[] direct = null)
+    {
+        var ts = new LocalBuilder[n];
+        for (int i = 0; i < n; i++)
+            if (direct == null || !direct[i])
+            {
+                el(i);
+                ts[i] = T();
+                St(ts[i]);
+            }
+        I(n);
+        g.Emit(Newarr, V);
+        for (int i = 0; i < n; i++)
+        {
+            g.Emit(Dup);
+            I(i);
+            if (ts[i] != null)
+                L(ts[i]);
+            else
+                el(i);
+            g.Emit(Stelem, V);
+        }
+        Fr(ts.Where(t => t != null).ToArray());
+    }
+
+    void Args(Node[] a)
+    {
+        if (a.Length > 0 && a[^1] is ForwardingArgumentsNode)
+            a =
+            [
+                .. a[..^1],
+                new SplatNode { expression = new LocalVariableReadNode { name = "*fwd" } },
+                new KeywordHashNode
+                {
+                    elements =
+                    [
+                        new AssocSplatNode { value = new LocalVariableReadNode { name = "**fwd" } },
+                    ],
+                },
+            ];
+        if (!a.Any(x => x is SplatNode or KeywordHashNode))
+        {
+            Arr(a.Length, i => E(a[i]), a.Select(IsLit).ToArray());
+            return;
+        }
+        var l = g.DeclareLocal(typeof(Value[]));
+        I(0);
+        g.Emit(Newarr, V);
+        St(l);
+        foreach (var x in a)
+        {
+            var t = ET(
+                x is SplatNode sp ? sp.expression ?? new LocalVariableReadNode { name = "*" } : x
+            );
+            L(l);
+            L(t);
+            R(x is SplatNode ? "SplatArgs" : "AppArgs");
+            St(l);
+            Fr(t);
+        }
+        L(l);
+        R("KwArgs");
+    }
+
+    static bool IsLit(Node n) =>
+        n is NilNode or IntegerNode or FloatNode or SymbolNode or TrueNode or FalseNode or SelfNode;
+
+    void Hash(Node[] el, bool kw)
+    {
+        var h = T();
+        R("HashNew");
+        St(h);
+        foreach (var e in el)
+        {
+            if (e is AssocNode a)
+            {
+                var k = ET(a.key);
+                var v = ET(a.value);
+                L(h);
+                L(k);
+                L(v);
+                R("HashPut");
+                Fr(v, k);
+            }
+            else
+            {
+                var v = ET(((AssocSplatNode)e).value ?? new LocalVariableReadNode { name = "**" });
+                L(h);
+                L(v);
+                R("HashMerge");
+                Fr(v);
+            }
+        }
+        L(h);
+        if (kw)
+            R("KwMark");
+        Fr(h);
+    }
+
+    void CPW(ConstantPathNode t, Node val, string op, int m)
+    {
+        var p = T();
+        if (t.parent == null)
+        {
+            g.Emit(Ldsfld, typeof(RT).GetField("CObject"));
+            g.Emit(Newobj, VO);
+        }
+        else
+            E(t.parent);
+        St(p);
+        var cur = T();
+        L(p);
+        Str(t.name);
+        R(m == 1 ? "ConstTry" : "ConstIn");
+        St(cur);
+        var end = g.DefineLabel();
+        if (m != 0)
+        {
+            L(cur);
+            R("Truthy");
+            g.Emit(m == 1 ? Brtrue : Brfalse, end);
+        }
+        var b = ET(val);
+        if (op != null)
+            Bin(op, cur, b, false);
+        else
+            L(b);
+        St(cur);
+        L(p);
+        Str(t.name);
+        L(cur);
+        R("ConstSetIn");
+        g.MarkLabel(end);
+        L(cur);
+        Fr(b, cur, p);
+    }
+
+    void Pat(Node n, LocalBuilder v, Label no)
+    {
+        switch (n)
+        {
+            case ParenthesesNode p:
+                Pat(p.body, v, no);
+                break;
+            case StatementsNode { body.Length: 1 } q:
+                Pat(q.body[0], v, no);
+                break;
+            case IfNode x:
+                Pat(x.statements, v, no);
+                Cond(x.predicate, no);
+                break;
+            case UnlessNode x:
+            {
+                Pat(x.statements, v, no);
+                var ok = g.DefineLabel();
+                Cond(x.predicate, ok);
+                g.Emit(Br, no);
+                g.MarkLabel(ok);
+                break;
+            }
+            case LocalVariableTargetNode or MultiTargetNode:
+                Assign(n, v);
+                break;
+            case ImplicitNode x:
+                Pat(x.value, v, no);
+                break;
+            case CapturePatternNode x:
+                Pat(x.value, v, no);
+                Assign(x.target, v);
+                break;
+            case AlternationPatternNode x:
+            {
+                var alt = g.DefineLabel();
+                var ok = g.DefineLabel();
+                Pat(x.left, v, alt);
+                g.Emit(Br, ok);
+                g.MarkLabel(alt);
+                Pat(x.right, v, no);
+                g.MarkLabel(ok);
+                break;
+            }
+            case PinnedVariableNode x:
+                PEq(x.variable, v, no);
+                break;
+            case PinnedExpressionNode x:
+                PEq(x.expression, v, no);
+                break;
+            case ArrayPatternNode x:
+            {
+                PConst(x.constant, v, no);
+                var a = g.DeclareLocal(typeof(RArray));
+                L(v);
+                I(x.requireds.Length + x.posts.Length);
+                I(x.rest != null ? 1 : 0);
+                R("PatArr");
+                St(a);
+                L(a);
+                g.Emit(Brfalse, no);
+                var t = T();
+                for (int i = 0; i < x.requireds.Length; i++)
+                {
+                    L(a);
+                    I(i);
+                    R("ArrAt");
+                    St(t);
+                    Pat(x.requireds[i], t, no);
+                }
+                if (x.rest is SplatNode { expression: { } e })
+                {
+                    L(a);
+                    I(x.requireds.Length);
+                    I(x.posts.Length);
+                    R("ArrMid");
+                    St(t);
+                    Assign(e, t);
+                }
+                for (int i = 0; i < x.posts.Length; i++)
+                {
+                    L(a);
+                    I(x.requireds.Length);
+                    I(i);
+                    I(x.posts.Length);
+                    R("ArrPost");
+                    St(t);
+                    Pat(x.posts[i], t, no);
+                }
+                Fr(t);
+                break;
+            }
+            case FindPatternNode x:
+            {
+                PConst(x.constant, v, no);
+                var a = g.DeclareLocal(typeof(RArray));
+                var i = g.DeclareLocal(typeof(int));
+                int k = x.requireds.Length;
+                L(v);
+                I(k);
+                I(1);
+                R("PatArr");
+                St(a);
+                L(a);
+                g.Emit(Brfalse, no);
+                I(0);
+                St(i);
+                var top = g.DefineLabel();
+                var nx = g.DefineLabel();
+                var ok = g.DefineLabel();
+                g.MarkLabel(top);
+                L(i);
+                I(k);
+                g.Emit(Add);
+                L(a);
+                g.Emit(Ldfld, typeof(RArray).GetField("L"));
+                g.Emit(Bgt, no);
+                var t = T();
+                for (int j = 0; j < k; j++)
+                {
+                    L(a);
+                    L(i);
+                    I(j);
+                    g.Emit(Add);
+                    R("ArrAt");
+                    St(t);
+                    Pat(x.requireds[j], t, nx);
+                }
+                if (x.left is SplatNode { expression: { } e })
+                {
+                    L(a);
+                    I(0);
+                    L(a);
+                    g.Emit(Ldfld, typeof(RArray).GetField("L"));
+                    L(i);
+                    g.Emit(Sub);
+                    R("ArrMid");
+                    St(t);
+                    Assign(e, t);
+                }
+                if (x.right is SplatNode { expression: { } e2 })
+                {
+                    L(a);
+                    L(i);
+                    I(k);
+                    g.Emit(Add);
+                    I(0);
+                    R("ArrMid");
+                    St(t);
+                    Assign(e2, t);
+                }
+                Fr(t);
+                g.Emit(Br, ok);
+                g.MarkLabel(nx);
+                L(i);
+                I(1);
+                g.Emit(Add);
+                St(i);
+                g.Emit(Br, top);
+                g.MarkLabel(ok);
+                break;
+            }
+            case HashPatternNode x:
+            {
+                PConst(x.constant, v, no);
+                var h = T();
+                var keys = x.elements.OfType<AssocNode>().Select(e => Nm(e.key)).ToArray();
+                L(v);
+                Arr(keys.Length, i => Sym(keys[i]), keys.Select(_ => true).ToArray());
+                I(x.rest is AssocSplatNode ? 1 : 0);
+                R("PatHash");
+                St(h);
+                L(h);
+                R("IsNil");
+                g.Emit(Brtrue, no);
+                var t = T();
+                foreach (var e in x.elements.OfType<AssocNode>())
+                {
+                    L(h);
+                    Str(Nm(e.key));
+                    g.Emit(Ldloca, t);
+                    R("PatKey");
+                    g.Emit(Brfalse, no);
+                    if (e.value is ImplicitNode { value: LocalVariableTargetNode lt })
+                        Assign(lt, t);
+                    else if (e.value != null)
+                        Pat(e.value, t, no);
+                }
+                if (x.rest is AssocSplatNode { value: { } rv })
+                {
+                    L(h);
+                    Arr(keys.Length, i => Sym(keys[i]), keys.Select(_ => true).ToArray());
+                    R("PatRest");
+                    St(t);
+                    Assign(rv, t);
+                }
+                else if (
+                    x.rest is NoKeywordsParameterNode
+                    || x.elements.Length == 0 && x.rest == null
+                )
+                {
+                    L(h);
+                    I(keys.Length);
+                    R("PatOnly");
+                    g.Emit(Brfalse, no);
+                }
+                Fr(t, h);
+                break;
+            }
+            default:
+                PEq(n, v, no);
+                break;
+        }
+    }
+
+    void PConst(Node c, LocalBuilder v, Label no)
+    {
+        if (c != null)
+            PEq(c, v, no);
+    }
+
+    void PEq(Node c, LocalBuilder v, Label no)
+    {
+        var t = ET(c);
+        L(t);
+        L(v);
+        R("CaseEq");
+        g.Emit(Brfalse, no);
+        Fr(t);
+    }
+
+    // ---- control flow
+    static readonly Dictionary<string, string> Cmp = new()
+    {
+        ["<"] = "Lt",
+        ["<="] = "Le",
+        [">"] = "Gt",
+        [">="] = "Ge",
+        ["=="] = "Eq",
+        ["!="] = "Ne",
+    };
+    static readonly Dictionary<string, string> Ari = new()
+    {
+        ["+"] = "Add",
+        ["-"] = "Sub",
+        ["*"] = "Mul",
+        ["/"] = "Div",
+        ["%"] = "Mod",
+        ["&"] = "And",
+        ["|"] = "Or",
+        ["^"] = "Xor",
+        ["<<"] = "Shl",
+        [">>"] = "Shr",
+    };
+
+    void Cond(Node n, Label no)
+    {
+        if (n is ParenthesesNode p && p.body is StatementsNode { body.Length: 1 } q)
+        {
+            Cond(q.body[0], no);
+            return;
+        }
+        if (n is AndNode a)
+        {
+            Cond(a.left, no);
+            Cond(a.right, no);
+            return;
+        }
+        if (n is OrNode o)
+        {
+            var alt = g.DefineLabel();
+            var ok = g.DefineLabel();
+            Cond(o.left, alt);
+            g.Emit(Br, ok);
+            g.MarkLabel(alt);
+            Cond(o.right, no);
+            g.MarkLabel(ok);
+            return;
+        }
+        if (n is TrueNode)
+            return;
+        if (n is CallNode { name: "!", receiver: { } nr })
+        {
+            var ok = g.DefineLabel();
+            Cond(nr, ok);
+            g.Emit(Br, no);
+            g.MarkLabel(ok);
+            return;
+        }
+        if (
+            n
+                is CallNode
+                {
+                    receiver: not null,
+                    block: null,
+                    arguments: ArgumentsNode { arguments.Length: 1 } ar
+                } c
+            && Cmp.TryGetValue(c.name, out var op)
+            && ar.arguments[0] is not (SplatNode or KeywordHashNode)
+            && (c.Flags & CallNodeFlags.SAFE_NAVIGATION) == 0
+        )
+        {
+            var x = ET(c.receiver);
+            var y = ET(ar.arguments[0]);
+            var l1 = g.DefineLabel();
+            var l2 = g.DefineLabel();
+            var ok = g.DefineLabel();
+            L(x);
+            L(y);
+            R("BothFix");
+            g.Emit(Brfalse, l1);
+            L(x);
+            L(y);
+            R(op + "Fix");
+            g.Emit(Brfalse, no);
+            g.Emit(Br, ok);
+            g.MarkLabel(l1);
+            L(x);
+            L(y);
+            R("BothNum");
+            g.Emit(Brfalse, l2);
+            L(x);
+            L(y);
+            R(op + "Flo");
+            g.Emit(Brfalse, no);
+            g.Emit(Br, ok);
+            g.MarkLabel(l2);
+            Look(c.name, x, c.receiver is SelfNode);
+            L(x);
+            g.Emit(Ldnull);
+            L(y);
+            Inv(typeof(Code), 1);
+            R("Truthy");
+            g.Emit(Brfalse, no);
+            g.MarkLabel(ok);
+            Fr(y, x);
+            return;
+        }
+        E(n);
+        R("Truthy");
+        g.Emit(Brfalse, no);
+    }
+
+    void If(Node p, Node a, Node b, bool neg)
+    {
+        var no = g.DefineLabel();
+        var end = g.DefineLabel();
+        var t = T();
+        Cond(p, no);
+        E(neg ? b : a);
+        St(t);
+        g.Emit(Br, end);
+        g.MarkLabel(no);
+        E(neg ? a : b);
+        St(t);
+        g.MarkLabel(end);
+        L(t);
+        Fr(t);
+    }
+
+    void Loop(Node p, Node body, bool until, bool post)
+    {
+        var c = new Ctx
+        {
+            Loop = true,
+            Brk = g.DefineLabel(),
+            Nxt = g.DefineLabel(),
+            Res = T(),
+        };
+        Nl();
+        St(c.Res);
+        cx.Add(c);
+        var top = g.DefineLabel();
+        if (!post)
+            g.Emit(Br, c.Nxt);
+        g.MarkLabel(top);
+        if (body != null)
+            S(body);
+        g.MarkLabel(c.Nxt);
+        var stop = g.DefineLabel();
+        var go = g.DefineLabel();
+        if (until)
+        {
+            Cond(p, top);
+        }
+        else
+        {
+            Cond(p, stop);
+            g.Emit(Br, top);
+            g.MarkLabel(stop);
+        }
+        cx.RemoveAt(cx.Count - 1);
+        g.MarkLabel(c.Brk);
+        L(c.Res);
+        Fr(c.Res);
+    }
+
+    void For(ForNode x)
+    {
+        var a = g.DeclareLocal(typeof(RArray));
+        var i = g.DeclareLocal(typeof(int));
+        var col = ET(x.collection);
+        L(col);
+        R("ToA");
+        St(a);
+        I(0);
+        St(i);
+        var c = new Ctx
+        {
+            Loop = true,
+            Brk = g.DefineLabel(),
+            Nxt = g.DefineLabel(),
+            Res = T(),
+        };
+        L(col);
+        St(c.Res);
+        cx.Add(c);
+        var test = g.DefineLabel();
+        var top = g.DefineLabel();
+        g.Emit(Br, test);
+        g.MarkLabel(top);
+        var t = T();
+        L(a);
+        L(i);
+        R("ArrAt");
+        St(t);
+        Assign(x.index, t);
+        Fr(t);
+        if (x.statements != null)
+            S(x.statements);
+        g.MarkLabel(c.Nxt);
+        L(i);
+        I(1);
+        g.Emit(Add);
+        St(i);
+        g.MarkLabel(test);
+        L(i);
+        L(a);
+        g.Emit(Ldfld, typeof(RArray).GetField("L"));
+        g.Emit(Blt, top);
+        cx.RemoveAt(cx.Count - 1);
+        g.MarkLabel(c.Brk);
+        L(c.Res);
+        Fr(c.Res, col);
+    }
+
+    void Case(CaseNode x)
+    {
+        var end = g.DefineLabel();
+        var res = T();
+        var p = x.predicate != null ? ET(x.predicate) : null;
+        foreach (WhenNode w in x.conditions)
+        {
+            var body = g.DefineLabel();
+            var nx = g.DefineLabel();
+            foreach (var c in w.conditions)
+            {
+                var no = g.DefineLabel();
+                if (p == null)
+                    Cond(c, no);
+                else if (c is SplatNode sp)
+                {
+                    var t = ET(sp.expression);
+                    L(t);
+                    L(p);
+                    R("CaseSplat");
+                    g.Emit(Brfalse, no);
+                    Fr(t);
+                }
+                else
+                {
+                    var t = ET(c);
+                    L(t);
+                    L(p);
+                    R("CaseEq");
+                    g.Emit(Brfalse, no);
+                    Fr(t);
+                }
+                g.Emit(Br, body);
+                g.MarkLabel(no);
+            }
+            g.Emit(Br, nx);
+            g.MarkLabel(body);
+            E(w.statements);
+            St(res);
+            g.Emit(Br, end);
+            g.MarkLabel(nx);
+        }
+        E(x.else_clause);
+        St(res);
+        g.MarkLabel(end);
+        L(res);
+        if (p != null)
+            Fr(p);
+        Fr(res);
+    }
+
+    void Begin(BeginNode x)
+    {
+        if (x.ensure_clause is EnsureNode en)
+        {
+            Ensure(() => Inner(x), en.statements);
+            return;
+        }
+        Inner(x);
+    }
+
+    void Inner(BeginNode x)
+    {
+        if (x.rescue_clause == null)
+        {
+            E(x.statements);
+            return;
+        }
+        Rescue(() => E(x.statements), (RescueNode)x.rescue_clause, null, x.else_clause);
+    }
+
+    void Ensure(Action body, Node ens)
+    {
+        var c = new Ctx
+        {
+            Ens = true,
+            Entry = g.DefineLabel(),
+            Pend = g.DeclareLocal(typeof(int)),
+        };
+        var ex = g.DeclareLocal(typeof(Exception));
+        var res = T();
+        I(0);
+        St(c.Pend);
+        g.Emit(Ldnull);
+        St(ex);
+        cx.Add(c);
+        g.BeginExceptionBlock();
+        body();
+        St(res);
+        g.Emit(Leave, c.Entry);
+        g.BeginCatchBlock(typeof(Exception));
+        St(ex);
+        g.Emit(Leave, c.Entry);
+        g.EndExceptionBlock();
+        cx.RemoveAt(cx.Count - 1);
+        g.MarkLabel(c.Entry);
+        var sv = T();
+        L(ret);
+        St(sv);
+        if (ens != null)
+            S(ens);
+        L(sv);
+        St(ret);
+        Fr(sv);
+        L(ex);
+        R("Rethrow");
+        for (int i = 0; i < c.J.Count; i++)
+        {
+            var nx = g.DefineLabel();
+            L(c.Pend);
+            I(i + 1);
+            g.Emit(Bne_Un, nx);
+            JumpOut(c.J[i].Item1, c.J[i].Item2);
+            g.MarkLabel(nx);
+        }
+        L(res);
+        Fr(res);
+    }
+
+    void Rescue(Action body, RescueNode rn, Node mod, Node els)
+    {
+        var rty = new Ctx { Rty = true, Entry = g.DefineLabel() };
+        var ex = g.DeclareLocal(typeof(Exception));
+        var res = T();
+        var H = g.DefineLabel();
+        var El = g.DefineLabel();
+        var end = g.DefineLabel();
+        g.MarkLabel(rty.Entry);
+        cx.Add(new Ctx());
+        g.BeginExceptionBlock();
+        body();
+        St(res);
+        g.Emit(Leave, El);
+        g.BeginCatchBlock(typeof(Exception));
+        St(ex);
+        g.Emit(Leave, H);
+        g.EndExceptionBlock();
+        cx.RemoveAt(cx.Count - 1);
+        g.MarkLabel(H);
+        cx.Add(rty);
+        var ev = T();
+        L(ex);
+        R("ExcVal");
+        St(ev);
+        if (mod != null)
+        {
+            var no = g.DefineLabel();
+            L(ev);
+            R("IsStdErr");
+            g.Emit(Brfalse, no);
+            E(mod);
+            St(res);
+            g.Emit(Br, end);
+            g.MarkLabel(no);
+        }
+        for (var r = rn; r != null; r = (RescueNode)r.subsequent)
+        {
+            var hit = g.DefineLabel();
+            var no = g.DefineLabel();
+            if (r.exceptions.Length == 0)
+            {
+                L(ev);
+                R("IsStdErr");
+                g.Emit(Brtrue, hit);
+            }
+            foreach (var c in r.exceptions)
+            {
+                var t = ET(c is SplatNode sp ? sp.expression : c);
+                L(t);
+                L(ev);
+                R("RescueMatch");
+                g.Emit(Brtrue, hit);
+                Fr(t);
+            }
+            g.Emit(Br, no);
+            g.MarkLabel(hit);
+            if (r.reference != null)
+                Assign(r.reference, ev);
+            E(r.statements);
+            St(res);
+            g.Emit(Br, end);
+            g.MarkLabel(no);
+        }
+        L(ex);
+        R("Rethrow");
+        g.Emit(Br, end);
+        cx.RemoveAt(cx.Count - 1);
+        g.MarkLabel(El);
+        if (els != null)
+        {
+            E(els);
+            St(res);
+        }
+        g.MarkLabel(end);
+        L(res);
+        Fr(ev, res);
+    }
+
+    void Open(Node x, Node path, string name, Node sup, Node body, bool mod)
+    {
+        var c = C.Class(x, "class_" + name, null, body, typeof(M0)).Item2;
+        var par = (path as ConstantPathNode)?.parent;
+        LocalBuilder p = par != null ? ET(par) : null,
+            sv = sup != null ? ET(sup) : null;
+        g.Emit(Newobj, c);
+        if (p != null)
+            L(p);
+        else
+            Nl();
+        I(p != null ? 1 : 0);
+        Home();
+        Str(name);
+        if (sv != null)
+            L(sv);
+        else
+            Nl();
+        I(sv != null ? 1 : 0);
+        I(mod ? 1 : 0);
+        R("OpenClass");
+        Home();
+        R("RunBody");
+        if (p != null)
+            Fr(p);
+        if (sv != null)
+            Fr(sv);
+    }
+
+    void Defd(Node v)
+    {
+        void O(string x)
+        {
+            Str(x);
+            R("StrV");
+        }
+        void If(Action t, string x)
+        {
+            var no = g.DefineLabel();
+            var end = g.DefineLabel();
+            var r = T();
+            t();
+            g.Emit(Brfalse, no);
+            O(x);
+            St(r);
+            g.Emit(Br, end);
+            g.MarkLabel(no);
+            Nl();
+            St(r);
+            g.MarkLabel(end);
+            L(r);
+            Fr(r);
+        }
+        void Safe(Action a)
+        {
+            var r = T();
+            var ex = g.DeclareLocal(typeof(Exception));
+            var h = g.DefineLabel();
+            var end = g.DefineLabel();
+            cx.Add(new Ctx());
+            g.BeginExceptionBlock();
+            a();
+            St(r);
+            g.Emit(Leave, end);
+            g.BeginCatchBlock(typeof(Exception));
+            St(ex);
+            g.Emit(Leave, h);
+            g.EndExceptionBlock();
+            cx.RemoveAt(cx.Count - 1);
+            g.MarkLabel(h);
+            L(ex);
+            R("ExcVal");
+            g.Emit(Pop);
+            Nl();
+            St(r);
+            g.MarkLabel(end);
+            L(r);
+            Fr(r);
+        }
+        void Need(Node n, Action ok)
+        {
+            var t = T();
+            Defd(n);
+            St(t);
+            var no = g.DefineLabel();
+            var end = g.DefineLabel();
+            L(t);
+            R("Truthy");
+            g.Emit(Brfalse, no);
+            ok();
+            St(t);
+            g.Emit(Br, end);
+            g.MarkLabel(no);
+            Nl();
+            St(t);
+            g.MarkLabel(end);
+            L(t);
+            Fr(t);
+        }
+        void NeedAll(IEnumerable<Node> ns, Action ok)
+        {
+            var l = ns.ToList();
+            if (l.Count == 0)
+                ok();
+            else
+                Need(l[0], () => NeedAll(l.Skip(1), ok));
+        }
+        switch (v)
+        {
+            case null:
+                O("nil");
+                break;
+            case ParenthesesNode { body: StatementsNode { body.Length: 1 } pb }:
+                Defd(pb.body[0]);
+                break;
+            case ParenthesesNode { body: null }:
+                O("nil");
+                break;
+            case TrueNode:
+                O("true");
+                break;
+            case FalseNode:
+                O("false");
+                break;
+            case NilNode:
+                O("nil");
+                break;
+            case ConstantPathNode x when x.parent == null:
+                If(
+                    () =>
+                    {
+                        g.Emit(Ldsfld, typeof(RT).GetField("CObject"));
+                        g.Emit(Newobj, VO);
+                        Str(x.name);
+                        R("ConstInDef");
+                    },
+                    "constant"
+                );
+                break;
+            case ConstantPathNode x:
+                Safe(() =>
+                    Need(x.parent, () =>
+                        If(
+                            () =>
+                            {
+                                E(x.parent);
+                                Str(x.name);
+                                R("ConstInDef");
+                            },
+                            "constant"
+                        )
+                    )
+                );
+                break;
+            case NumberedReferenceReadNode or BackReferenceReadNode:
+                If(
+                    () =>
+                    {
+                        E(v);
+                        R("Truthy");
+                    },
+                    "global-variable"
+                );
+                break;
+            case ClassVariableReadNode x:
+                If(
+                    () =>
+                    {
+                        Home();
+                        Str(x.name);
+                        R("CvDef");
+                    },
+                    "class variable"
+                );
+                break;
+            case ArrayNode x:
+                NeedAll(x.elements, () => O("expression"));
+                break;
+            case CallNode { name: "!", receiver: { } nr }:
+                Need(nr, () => O(v is CallNode { Len: var ln } && false ? "method" : "expression"));
+                break;
+            case CallNode { receiver: null } x when x.arguments != null:
+                Safe(() =>
+                    NeedAll(((ArgumentsNode)x.arguments).arguments, () =>
+                        If(
+                            () =>
+                            {
+                                Self();
+                                Str(x.name);
+                                I(1);
+                                R("DefdM");
+                            },
+                            "method"
+                        )
+                    )
+                );
+                break;
+            case CallNode { receiver: not null } x:
+                Safe(() =>
+                    Need(x.receiver, () =>
+                        NeedAll((x.arguments as ArgumentsNode)?.arguments ?? [], () =>
+                            If(
+                                () =>
+                                {
+                                    E(x.receiver);
+                                    Str(x.name);
+                                    I(x.receiver is SelfNode ? 1 : 0);
+                                    R("DefdM");
+                                },
+                                "method"
+                            )
+                        )
+                    )
+                );
+                break;
+            case LocalVariableReadNode:
+                O("local-variable");
+                break;
+            case InstanceVariableReadNode x:
+                If(
+                    () =>
+                    {
+                        Self();
+                        Str(x.name);
+                        R("IvDef");
+                    },
+                    "instance-variable"
+                );
+                break;
+            case ConstantReadNode x:
+                If(
+                    () =>
+                    {
+                        Home();
+                        Str(x.name);
+                        R("ConstDef");
+                    },
+                    "constant"
+                );
+                break;
+            case CallNode { receiver: null } x:
+                If(
+                    () =>
+                    {
+                        Self();
+                        Str(x.name);
+                        I(1);
+                        R("MethDef");
+                    },
+                    "method"
+                );
+                break;
+            case YieldNode:
+                If(Blk, "yield");
+                break;
+            case SelfNode:
+                O("self");
+                break;
+            case SuperNode or ForwardingSuperNode:
+                If(
+                    () =>
+                    {
+                        Self();
+                        Home();
+                        R("SuperDef");
+                    },
+                    "super"
+                );
+                break;
+            case GlobalVariableReadNode x:
+                If(
+                    () =>
+                    {
+                        Str(x.name);
+                        R("GvDef");
+                    },
+                    "global-variable"
+                );
+                break;
+            default:
+                O(v.GetType().Name.EndsWith("WriteNode") ? "assignment" : "expression");
+                break;
+        }
+    }
+
+    // ---- calls
+    void Look(string n, LocalBuilder r, bool fcall, bool vcall = false)
+    {
+        K(
+            new Site
+            {
+                Name = n,
+                Fcall = fcall,
+                Vcall = vcall,
+            }
+        );
+        L(r);
+        R("Look");
+    }
+
+    void Send1(string n, LocalBuilder r, LocalBuilder a, bool fc)
+    {
+        Look(n, r, fc);
+        L(r);
+        g.Emit(Ldnull);
+        L(a);
+        Inv(typeof(Code), 1);
+    }
+
+    void Bin(string op, LocalBuilder a, LocalBuilder b, bool fc)
+    {
+        if (Cmp.TryGetValue(op, out var cm))
+        {
+            Fast(a, b, cm, true, () => Send1(op, a, b, fc));
+        }
+        else if (Ari.TryGetValue(op, out var ar))
+            Fast(a, b, ar, false, () => Send1(op, a, b, fc));
+        else
+            Send1(op, a, b, fc);
+    }
+
+    void Fast(LocalBuilder a, LocalBuilder b, string op, bool cmp, Action slow)
+    {
+        var l1 = g.DefineLabel();
+        var l2 = g.DefineLabel();
+        var end = g.DefineLabel();
+        var r = T();
+        L(a);
+        L(b);
+        R("BothFix");
+        g.Emit(Brfalse, l1);
+        L(a);
+        L(b);
+        R(op + "Fix");
+        if (cmp)
+            R("Bool");
+        St(r);
+        g.Emit(Br, end);
+        g.MarkLabel(l1);
+        if (cmp || op is "Add" or "Sub" or "Mul" or "Div")
+        {
+            L(a);
+            L(b);
+            R("BothNum");
+            g.Emit(Brfalse, l2);
+            L(a);
+            L(b);
+            R(op + "Flo");
+            if (cmp)
+                R("Bool");
+            St(r);
+            g.Emit(Br, end);
+        }
+        else if (op == "Shl")
+        {
+            L(a);
+            R("IsArr");
+            g.Emit(Brfalse, l2);
+            L(a);
+            L(b);
+            R("ArrPush");
+            St(r);
+            g.Emit(Br, end);
+        }
+        g.MarkLabel(l2);
+        slow();
+        St(r);
+        g.MarkLabel(end);
+        L(r);
+        Fr(r);
+    }
+
+    void Aref(LocalBuilder r, LocalBuilder i)
+    {
+        var sl = g.DefineLabel();
+        var end = g.DefineLabel();
+        var t = T();
+        L(r);
+        L(i);
+        R("IsAref");
+        g.Emit(Brfalse, sl);
+        L(r);
+        L(i);
+        R("ArefFix");
+        St(t);
+        g.Emit(Br, end);
+        g.MarkLabel(sl);
+        Send1("[]", r, i, true);
+        St(t);
+        g.MarkLabel(end);
+        L(t);
+        Fr(t);
+    }
+
+    void Aset(LocalBuilder r, LocalBuilder i, LocalBuilder v)
+    {
+        var sl = g.DefineLabel();
+        var end = g.DefineLabel();
+        L(r);
+        L(i);
+        R("IsAref");
+        g.Emit(Brfalse, sl);
+        L(r);
+        L(i);
+        L(v);
+        R("AsetFix");
+        g.Emit(Br, end);
+        g.MarkLabel(sl);
+        Look("[]=", r, true);
+        L(r);
+        g.Emit(Ldnull);
+        L(i);
+        L(v);
+        Inv(typeof(Code), 2);
+        g.Emit(Pop);
+        g.MarkLabel(end);
+    }
+
+    void MkProc(Node b)
+    {
+        var (pr, body) = b is BlockNode x
+            ? (x.parameters, x.body)
+            : (((LambdaNode)b).parameters, ((LambdaNode)b).body);
+        var (t, c, e) = C.Class(b, "block", pr, body);
+        g.Emit(Newobj, c);
+        if (e != null)
+        {
+            g.Emit(Dup);
+            var pe = C.Sc[b].NextEnv();
+            LoadEnv(pe);
+            g.Emit(Stfld, e);
+        }
+        Ar(pr, typeof(Proc));
+        Self();
+        Home();
+        Blk();
+        R("InitProc");
+    }
+
+    void Prop(LocalBuilder p)
+    {
+        var t = T();
+        St(t);
+        var ok = g.DefineLabel();
+        L(t);
+        R("IsUnw");
+        g.Emit(Brfalse, ok);
+        if (p != null)
+        {
+            var up = g.DefineLabel();
+            L(t);
+            L(p);
+            R("UnwFor");
+            g.Emit(Brfalse, up);
+            L(t);
+            R("UnwVal");
+            St(t);
+            g.Emit(Br, ok);
+            g.MarkLabel(up);
+        }
+        var sv = T();
+        L(t);
+        St(ret);
+        Fr(sv);
+        JumpOut(0, retL);
+        g.MarkLabel(ok);
+        L(t);
+        Fr(t);
+    }
+
+    static bool HasRet(Node n)
+    {
+        if (n is ReturnNode)
+            return true;
+        if (n is LambdaNode or DefNode or ClassNode or ModuleNode)
+            return false;
+        bool r = false;
+        n.Kids(k => r |= HasRet(k));
+        return r;
+    }
+
+    static bool HasBreak(Node n)
+    {
+        if (n is BreakNode)
+            return true;
+        if (
+            n
+            is BlockNode
+                or LambdaNode
+                or DefNode
+                or WhileNode
+                or UntilNode
+                or ForNode
+                or ClassNode
+                or ModuleNode
+        )
+            return false;
+        bool r = false;
+        n.Kids(k => r |= HasBreak(k));
+        return r;
+    }
+
+    bool unw;
+
+    LocalBuilder BlkArg(Node b, out bool brk)
+    {
+        brk = false;
+        unw = b != null;
+        if (b == null)
+            return null;
+        var p = g.DeclareLocal(typeof(Proc));
+        if (b is BlockNode bn)
+        {
+            brk = bn.body != null && HasBreak(bn.body);
+            unw = brk || bn.body != null && HasRet(bn.body);
+            MkProc(b);
+        }
+        else
+        {
+            var ba = (BlockArgumentNode)b;
+            if (ba.expression == null)
+            {
+                Blk();
+            }
+            else
+            {
+                E(ba.expression);
+                R("ToProc");
+            }
+        }
+        St(p);
+        return p;
+    }
+
+    void Guard(LocalBuilder p, bool brk, Action call, bool sup = false)
+    {
+        bool u = unw || sup && p == null;
+        if (!brk)
+        {
+            call();
+            if (u)
+                Prop(null);
+            return;
+        }
+        var r = T();
+        var ex = g.DeclareLocal(typeof(Exception));
+        var H = g.DefineLabel();
+        var end = g.DefineLabel();
+        cx.Add(new Ctx());
+        g.BeginExceptionBlock();
+        call();
+        St(r);
+        g.Emit(Leave, end);
+        g.BeginCatchBlock(typeof(Exception));
+        St(ex);
+        g.Emit(Leave, H);
+        g.EndExceptionBlock();
+        cx.RemoveAt(cx.Count - 1);
+        g.MarkLabel(H);
+        L(ex);
+        L(p);
+        R("Caught");
+        St(r);
+        g.MarkLabel(end);
+        L(p);
+        R("KillP");
+        L(r);
+        Fr(r);
+        Prop(p);
+    }
+
+    void CallE(CallNode c)
+    {
+        var av = (c.arguments as ArgumentsNode)?.arguments ?? [];
+        bool plain = !av.Any(x => x is SplatNode or KeywordHashNode or ForwardingArgumentsNode);
+        if (av.Length > 0 && av[^1] is ForwardingArgumentsNode && c.block == null)
+            c = new CallNode
+            {
+                Line = c.Line,
+                Flags = c.Flags,
+                receiver = c.receiver,
+                name = c.name,
+                arguments = c.arguments,
+                block = new BlockArgumentNode(),
+            };
+        bool safe = (c.Flags & CallNodeFlags.SAFE_NAVIGATION) != 0,
+            attr = (c.Flags & CallNodeFlags.ATTRIBUTE_WRITE) != 0,
+            fc = c.receiver == null || (c.Flags & CallNodeFlags.IGNORE_VISIBILITY) != 0,
+            vc = (c.Flags & CallNodeFlags.VARIABLE_CALL) != 0;
+        if (c.receiver == null && c.block == null && av.Length == 0)
+        {
+            if (c.name == "block_given?")
+            {
+                Blk();
+                g.Emit(Ldnull);
+                g.Emit(Cgt_Un);
+                R("Bool");
+                return;
+            }
+            if (c.name is "private" or "public" or "protected" or "module_function")
+            {
+                Home();
+                Str(c.name);
+                R("SetVis");
+                Nl();
+                return;
+            }
+            if (c.name == "__method__")
+            {
+                Home();
+                R("MethName");
+                return;
+            }
+        }
+        if (c.receiver != null && c.block == null && plain && !safe)
+        {
+            if (c.name == "!" && av.Length == 0)
+            {
+                E(c.receiver);
+                R("Truthy");
+                I(0);
+                g.Emit(Ceq);
+                R("Bool");
+                return;
+            }
+            if (av.Length == 1 && (Cmp.ContainsKey(c.name) || Ari.ContainsKey(c.name)))
+            {
+                var a = ET(c.receiver);
+                var b = ET(av[0]);
+                Bin(c.name, a, b, fc);
+                Fr(b, a);
+                return;
+            }
+            if (av.Length == 1 && c.name == "[]")
+            {
+                var a = ET(c.receiver);
+                var b = ET(av[0]);
+                Aref(a, b);
+                Fr(b, a);
+                return;
+            }
+            if (av.Length == 2 && c.name == "[]=")
+            {
+                var a = ET(c.receiver);
+                var b = ET(av[0]);
+                var v = ET(av[1]);
+                Aset(a, b, v);
+                L(v);
+                Fr(v, b, a);
+                return;
+            }
+        }
+        if (
+            c.receiver == null
+            && c.name is "eval" or "binding" or "local_variables"
+            && c.receiver == null
+            && plain
+        )
+        {
+            Args(av);
+            if (s.Env != null)
+                L(env);
+            else
+            {
+                var q = s.NextEnv();
+                if (q != null)
+                    LoadEnv(q);
+                else
+                    g.Emit(Ldnull);
+            }
+            K(s);
+            Self();
+            Home();
+            Blk();
+            R("MkBind");
+            Str(c.name);
+            Str(C.File);
+            I(c.Line);
+            R("EvalCall");
+            return;
+        }
+        if (c.receiver == null && c.name == "__dir__")
+        {
+            Str(C.File);
+            R("DirOf");
+            return;
+        }
+        if (c.receiver == null && c.name == "require_relative" && av.Length == 1)
+        {
+            var t = ET(av[0]);
+            Str(C.File);
+            L(t);
+            R("ReqRel");
+            Fr(t);
+            return;
+        }
+        var r = T();
+        if (c.receiver == null)
+            Self();
+        else
+            E(c.receiver);
+        St(r);
+        var done = g.DefineLabel();
+        var res = T();
+        if (safe)
+        {
+            var go = g.DefineLabel();
+            L(r);
+            R("IsNil");
+            g.Emit(Brfalse, go);
+            Nl();
+            St(res);
+            g.Emit(Br, done);
+            g.MarkLabel(go);
+        }
+        if (plain && av.Length <= 3)
+        {
+            var ts = av.Select(ET).ToArray();
+            var p = BlkArg(c.block, out bool brk);
+            Guard(p, brk, () =>
+            {
+                Look(c.name, r, fc, vc);
+                L(r);
+                if (p == null)
+                    g.Emit(Ldnull);
+                else
+                    L(p);
+                foreach (var t in ts)
+                    L(t);
+                Inv(typeof(Code), ts.Length);
+            });
+            if (attr)
+            {
+                g.Emit(Pop);
+                L(ts[^1]);
+            }
+            St(res);
+            Fr(ts);
+        }
+        else
+        {
+            Args(av);
+            var a = g.DeclareLocal(typeof(Value[]));
+            St(a);
+            var p = BlkArg(c.block, out bool brk);
+            Guard(p, brk, () =>
+            {
+                Look(c.name, r, fc, vc);
+                L(r);
+                if (p == null)
+                    g.Emit(Ldnull);
+                else
+                    L(p);
+                L(a);
+                Inv(typeof(Code), -1);
+            });
+            St(res);
+        }
+        g.MarkLabel(done);
+        L(res);
+        Fr(res, r);
+    }
+
+    void Yield(YieldNode y)
+    {
+        var av = (y.arguments as ArgumentsNode)?.arguments ?? [];
+        var p = g.DeclareLocal(typeof(Proc));
+        if (av.Length <= 3 && !av.Any(x => x is SplatNode or KeywordHashNode))
+        {
+            var ts = av.Select(ET).ToArray();
+            Blk();
+            R("Yb");
+            St(p);
+            L(p);
+            L(p);
+            g.Emit(Ldfld, typeof(Proc).GetField("Self"));
+            g.Emit(Ldnull);
+            foreach (var t in ts)
+                L(t);
+            Inv(typeof(Proc), ts.Length);
+            Fr(ts);
+            Prop(null);
+        }
+        else
+        {
+            Args(av);
+            var a = g.DeclareLocal(typeof(Value[]));
+            St(a);
+            Blk();
+            R("Yb");
+            St(p);
+            L(p);
+            L(p);
+            g.Emit(Ldfld, typeof(Proc).GetField("Self"));
+            g.Emit(Ldnull);
+            L(a);
+            Inv(typeof(Proc), -1);
+            Prop(null);
+        }
+    }
+
+    void Super(Node args, Node block, bool fwd)
+    {
+        Node[] av;
+        if (!fwd)
+            av = (args as ArgumentsNode)?.arguments ?? [];
+        else
+        {
+            var q = s;
+            uint d = 0;
+            while (q.Block)
+            {
+                q = q.P;
+                d++;
+            }
+            var ps = (q.N as DefNode)?.parameters as ParametersNode;
+            Node Lv(string n) => new LocalVariableReadNode { name = n, depth = d };
+            var l = new List<Node>();
+            if (ps != null)
+            {
+                foreach (var x in ps.requireds)
+                    l.Add(Lv(((RequiredParameterNode)x).name));
+                foreach (OptionalParameterNode x in ps.optionals)
+                    l.Add(Lv(x.name));
+                if (ps.rest is RestParameterNode r)
+                    l.Add(new SplatNode { expression = Lv(r.name ?? "*") });
+                foreach (var x in ps.posts)
+                    l.Add(Lv(((RequiredParameterNode)x).name));
+                var kv = new List<Node>();
+                foreach (var k in ps.keywords)
+                {
+                    var nm = k is OptionalKeywordParameterNode o
+                        ? o.name
+                        : ((RequiredKeywordParameterNode)k).name;
+                    kv.Add(
+                        new AssocNode
+                        {
+                            key = new SymbolNode
+                            {
+                                unescaped = System.Text.Encoding.UTF8.GetBytes(nm),
+                            },
+                            value = Lv(nm),
+                        }
+                    );
+                }
+                if (ps.keyword_rest is KeywordRestParameterNode kr)
+                    kv.Add(new AssocSplatNode { value = Lv(kr.name ?? "**") });
+                if (kv.Count > 0)
+                    l.Add(new KeywordHashNode { elements = kv.ToArray() });
+            }
+            av = l.ToArray();
+        }
+        void B(LocalBuilder p)
+        {
+            if (p != null)
+                L(p);
+            else
+                Blk();
+        }
+        if (
+            av.Length <= 3
+            && !av.Any(x => x is SplatNode or KeywordHashNode or ForwardingArgumentsNode)
+        )
+        {
+            var ts = av.Select(ET).ToArray();
+            var p = BlkArg(block, out bool brk);
+            Guard(
+                p,
+                brk,
+                () =>
+                {
+                    Self();
+                    Home();
+                    R("SuperM");
+                    Self();
+                    B(p);
+                    foreach (var t in ts)
+                        L(t);
+                    Inv(typeof(Code), ts.Length);
+                },
+                true
+            );
+            Fr(ts);
+        }
+        else
+        {
+            Args(av);
+            var a = g.DeclareLocal(typeof(Value[]));
+            St(a);
+            var p = BlkArg(block, out bool brk);
+            Guard(
+                p,
+                brk,
+                () =>
+                {
+                    Self();
+                    Home();
+                    R("SuperM");
+                    Self();
+                    B(p);
+                    L(a);
+                    Inv(typeof(Code), -1);
+                },
+                true
+            );
+        }
+    }
+}
+
+/// <summary>A def that has been parsed but not yet compiled.</summary>
+public sealed class AstUnit(Compiler compiler, DefNode def) : LazyUnit
+{
+    protected override Code Load() => Compiler.CompileUnit(compiler, def);
+}
+
+public sealed class CompilerHost : ICompilerHost
+{
+    public Code CompileFile(byte[] source, string file) => Compiler.CompileFile(source, file);
+
+    public Code CompileString(string source, string file, int line)
+    {
+        var root = Loader.Parse(System.Text.Encoding.UTF8.GetBytes(source), file, line);
+        lock (typeof(Compiler))
+            return Compiler.Compile(root, file);
+    }
+
+    public Proc CompileEval(string source, string file, int line, BindObj binding)
+    {
+        // Prism wants the enclosing scopes outermost first, plus an empty one for the eval itself.
+        var scopes = RT.Chain(binding.S).Select(q => q.Names).Append([]).ToList();
+        var root = Loader.Parse(System.Text.Encoding.UTF8.GetBytes(source), file, line, scopes);
+        lock (typeof(Compiler))
+            return Compiler.CompileEval(root, file, binding);
+    }
+}
