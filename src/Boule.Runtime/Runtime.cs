@@ -486,6 +486,9 @@ public abstract class Code
     public Cref Cref;
     public int Arity = -1;
 
+    /// <summary>The most arguments it takes, if Arity does not tell: -1 no limit or not known, -2 it requires keywords.</summary>
+    public int MaxArgs = -1;
+
     /// <summary>Defined along with the other name of a .NET member; see NetClass.Twin.</summary>
     public bool Linked;
 
@@ -639,7 +642,8 @@ public abstract class Proc : RBasic
     public Proc OuterBlk;
     public bool Lambda,
         Dead;
-    public int Arity;
+    public int Arity,
+        MaxArgs = -1;
 
     protected Proc()
         : base(CProc) { }
@@ -950,6 +954,7 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.Cref = Cref;
         c.DefTarget = DefTarget;
         c.Arity = Arity;
+        c.MaxArgs = MaxArgs;
         c.Linked = Linked;
         if (Owner != null && Owner.M.TryGetValue(Name, out var m) && m == this)
             Owner.M[Name] = c;
@@ -1033,6 +1038,7 @@ public sealed class ProcMethod : MN
         P = p.CloneP();
         P.Lambda = true;
         Arity = p.Arity;
+        MaxArgs = p.MaxArgs;
     }
 
     public override Value Call0(Value s, Proc b) => P.Call0(s, b);

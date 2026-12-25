@@ -22,6 +22,7 @@ public static partial class RT
         {
             null => Nil,
             RubyValue v => v.Inner,
+            RubyProxy p => p.Self,
             Value v => v,
             string s => new RString(s),
             bool b => b,

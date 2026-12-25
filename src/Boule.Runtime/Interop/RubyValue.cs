@@ -37,6 +37,16 @@ public sealed class RubyValue : IEquatable<RubyValue>
                 $"cannot convert {(IsNil ? "nil" : "Ruby " + (ClassName ?? "object"))} to {typeof(T)}"
             );
 
+    /// <summary>
+    /// Implements an interface with this object's public methods. AddItem calls <c>add_item</c>, a
+    /// property reads <c>name</c> and writes <c>name=</c>, and a member returning bool may also be <c>empty?</c>. Use
+    /// <see cref="RubyNameAttribute"/> for other names.
+    /// </summary>
+    /// <exception cref="MissingMethodException">Ruby lacks a method, or it takes a different number of arguments.</exception>
+    /// <exception cref="NotSupportedException">The interface has generic methods, events, ref or out, or returns a Task.</exception>
+    public T Bind<T>()
+        where T : class => RubyProxy.Create<T>(Inner, false);
+
     /// <summary>The result of Ruby's <c>inspect</c>.</summary>
     public string Inspect() => RT.ToS(HostCall.Run(Inner, static v => new RString(RT.Inspect(v))));
 

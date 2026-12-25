@@ -64,6 +64,16 @@ public sealed class RubyEngine
     /// <summary>Calls a top-level method and converts what it returns; see <see cref="RubyValue.As{T}"/>.</summary>
     public T Call<T>(string method, params object[] args) => Call(method, args).As<T>();
 
+    /// <summary>
+    /// Implements an interface with methods defined at the top level. AddItem calls <c>add_item</c>, a
+    /// property reads <c>name</c> and writes <c>name=</c>, and a member returning bool may also be <c>empty?</c>. Use
+    /// <see cref="RubyNameAttribute"/> for other names.
+    /// </summary>
+    /// <exception cref="MissingMethodException">Ruby lacks a method, or it takes a different number of arguments.</exception>
+    /// <exception cref="NotSupportedException">The interface has generic methods, events, ref or out, or returns a Task.</exception>
+    public T Bind<T>()
+        where T : class => RubyProxy.Create<T>(RT.Main, true);
+
     /// <summary>Reads a global variable, named with its <c>$</c>. nil when it was never set.</summary>
     public RubyValue GetGlobal(string name) => new(HostCall.Run(Checked(name), RT.GvGet));
 

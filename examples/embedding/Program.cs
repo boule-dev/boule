@@ -20,6 +20,10 @@ var order = new Order { Customer = "Ada", Total = 200 };
 Console.WriteLine(ruby.Call<string>("discount", order, 10));
 Console.WriteLine(order.Total);
 
+// the same method through a C# interface
+var shop = ruby.Bind<IShop>();
+Console.WriteLine(shop.Discount(order, 50));
+
 // a Ruby exception
 try
 {
@@ -28,6 +32,11 @@ try
 catch (RubyException e) when (e.IsA("ArgumentError"))
 {
     Console.WriteLine($"{e.ClassName}: {e.Message} at {e.RubyBacktrace[0]}");
+}
+
+public interface IShop
+{
+    string Discount(Order order, int percent);
 }
 
 public class Order

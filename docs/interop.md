@@ -26,6 +26,23 @@ catch (RubyException e) when (e.IsA("ArgumentError"))
 }
 ```
 
+An interface gives the calls types and completion:
+
+```csharp
+public interface IShop
+{
+    string Describe(Order order, int width);        // describe
+    bool IsOpen { get; }                            // is_open?, open? or is_open
+    [RubyName("close!")] void Close();
+}
+
+IShop shop = ruby.Bind<IShop>();                    // top-level methods
+IShop other = ruby.Eval("Shop.new").Bind<IShop>();  // methods of an object
+```
+
+`Bind` checks at once that every method exists and takes that number of arguments, and throws `MissingMethodException` if not.
+Types are only checked when a call returns. A method redefined later is picked up.
+
 - Every Ruby error arrives as `RubyException`, also syntax errors and stack overflow.
 - An exception from .NET code that Ruby called arrives as it was thrown, also if Ruby rescued it and raised it again. Its stack
   trace runs from C# through the Ruby methods into C#. .NET shows no line numbers for the Ruby methods;
@@ -89,4 +106,4 @@ and collections, are passed by reference, and the same object is always the same
 ## Not yet
 
 Generic types and methods, blocks as delegates, events, `ref` and `out`, operators, extension methods, inheriting from .NET
-classes, keyword arguments from C#, and awaiting a `Task`: a `Task` is returned as an object and nothing waits for it.
+classes, keyword arguments from C#, interfaces with events, generic or `Task` methods in `Bind`, and awaiting a `Task`: a `Task` is returned as an object and nothing waits for it.
