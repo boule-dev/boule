@@ -9,6 +9,9 @@ namespace Boule.Runtime;
 public sealed class NetObject(NetClass c, object target) : RObject(c)
 {
     public readonly object Target = target;
+
+    /// <summary>The iterations over this dictionary that are running.</summary>
+    internal volatile WeakReference<Walk>[] Walks;
 }
 
 /// <summary>A .NET namespace: a module whose constants are found on demand. The root is the constant DotNet.</summary>
@@ -106,8 +109,18 @@ public sealed class NetClass : RClass
 
     public readonly Type Type;
 
-    /// <summary>What a list holds, for converting what Ruby puts into it.</summary>
-    readonly Type item;
+    /// <summary>What a list or dictionary holds, for converting what Ruby puts into it.</summary>
+    internal readonly Type Item = typeof(object),
+        KeyType = typeof(object),
+        Value = typeof(object);
+
+    /// <summary>Ruby treats it as an Array, or as a Hash. A type that is both, like OrderedDictionary, is a Hash.</summary>
+    internal readonly bool IsList,
+        IsDictionary;
+
+    // for a type that has only the generic interface
+    readonly ConstructorInfo untyped;
+    readonly NetLookup lookup;
 
     // the two names of each member, both ways; one table for instance and one for static members
     readonly Dictionary<string, string> twins = new(),
@@ -117,12 +130,43 @@ public sealed class NetClass : RClass
         : base(RubyName(t.ToString()), super)
     {
         Type = t;
-        item =
-            t.GetInterfaces()
-                .FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IList<>))
-                ?.GetGenericArguments()[0]
-            ?? typeof(object);
+        ConstructorInfo Adapter(Type adapter, Type[] of, Type implements) =>
+            adapter.MakeGenericType(of).GetConstructor([implements.MakeGenericType(of)]);
+        var pair = Generic(t, typeof(IDictionary<,>));
+        if (pair != null || typeof(IDictionary).IsAssignableFrom(t))
+        {
+            IsDictionary = true;
+            if (pair != null)
+            {
+                (KeyType, Value) = (pair[0], pair[1]);
+                lookup = (NetLookup)Activator.CreateInstance(typeof(NetLookup<,>).MakeGenericType(pair));
+            }
+            if (!typeof(IDictionary).IsAssignableFrom(t))
+                untyped = Adapter(typeof(UntypedDictionary<,>), pair, typeof(IDictionary<,>));
+            return;
+        }
+        var one = Generic(t, typeof(IList<>));
+        // int[,] has no single position to go by, and System.Array may be one
+        IsList =
+            t.IsArray ? t.GetArrayRank() == 1
+            : t != typeof(Array) && (one != null || typeof(IList).IsAssignableFrom(t));
+        if (!IsList)
+            return;
+        if (one != null)
+            Item = one[0];
+        if (!typeof(IList).IsAssignableFrom(t))
+            untyped = Adapter(typeof(UntypedList<>), one, typeof(IList<>));
     }
+
+    static Type[] Generic(Type t, Type definition) =>
+        t.GetInterfaces()
+            .FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == definition)
+            ?.GetGenericArguments();
+
+    internal IList List(object target) => target as IList ?? (IList)untyped.Invoke([target]);
+
+    internal IDictionary Dictionary(object target) =>
+        target as IDictionary ?? (IDictionary)untyped.Invoke([target]);
 
     /// <summary>The other name of a .NET member that is about to be redefined in c, or null.</summary>
     internal static string Twin(RClass c, string name)
@@ -137,13 +181,42 @@ public sealed class NetClass : RClass
         return null;
     }
 
-    internal object ToItem(Value v) =>
-        RT.TryToNet(v, item, out var o) >= 0
+    /// <summary>Looks for exactly this key. In one step if possible, since other threads may change the dictionary.</summary>
+    internal bool Find(object target, object key, out object value)
+    {
+        if (lookup != null)
+            return lookup.Try(target, key, out value);
+        var d = Dictionary(target);
+        value = d[key];
+        return value != null || d.Contains(key);
+    }
+
+    /// <summary>Whether the dictionary takes two keys for the same.</summary>
+    internal bool SameKey(object target, object a, object b) =>
+        lookup?.SameKey(target, a, b) ?? Equals(a, b);
+
+    /// <summary>Converts something Ruby puts into a collection, or raises a TypeError.</summary>
+    internal object Fit(Value v, Type into) =>
+        RT.TryToNet(v, into, out var o) >= 0
             ? o
             : throw RT.Err(
                 RT.CTypeError,
-                $"no implicit conversion of {(v.IsNil ? "nil" : RT.ClassOf(v).Real().Name)} into {item}"
+                $"no implicit conversion of {(v.IsNil ? "nil" : RT.ClassOf(v).Real().Name)} into {into}"
             );
+
+    /// <summary>The object for a new key of a dictionary.</summary>
+    internal object Key(Value k) =>
+        Fit(k, KeyType) ?? throw RT.Err(RT.CTypeError, "nil cannot be a key of a .NET dictionary");
+
+    /// <summary>What to look for in a dictionary. Where a key can be anything, an Integer may be there as an int.</summary>
+    internal IEnumerable<object> Keys(Value k)
+    {
+        if (RT.TryToNet(k, KeyType, out var key) < 0 || key == null)
+            yield break;
+        yield return key;
+        if (key is long n && KeyType != typeof(long) && n == (int)n)
+            yield return (int)n;
+    }
 
     internal static string RubyName(string net) =>
         net == "" ? "DotNet" : "DotNet::" + net.Replace(".", "::").Replace("+", "::");
@@ -177,14 +250,18 @@ public sealed class NetClass : RClass
             m.Name = name;
             to.M[name] = m;
         }
-        bool enumerable = typeof(IEnumerable).IsAssignableFrom(Type),
-            list = typeof(IList).IsAssignableFrom(Type);
+        bool enumerable = typeof(IEnumerable).IsAssignableFrom(Type);
+        // a collection that inherits the methods from its base class does not need them again
+        bool list = IsList && Super is not NetClass { IsList: true },
+            dictionary = IsDictionary && Super is not NetClass { IsDictionary: true };
         bool IsRubys(string alias) =>
             enumerable
                 && (RT.CEnumerable.M.ContainsKey(alias) || RT.NetEnumerable.M.ContainsKey(alias))
-            || list && RT.NetList.M.ContainsKey(alias);
+            || (IsList || Type == typeof(Array))
+                && (RT.CArray.M.ContainsKey(alias) || RT.NetList.M.ContainsKey(alias))
+            || IsDictionary && (RT.CHash.M.ContainsKey(alias) || RT.NetDict.M.ContainsKey(alias));
         // ListMethods#[] handles positions like Array and leaves other keys to the type's own indexer
-        var indexerName = list ? "__item" : "[]";
+        var indexerName = IsList || IsDictionary ? "__item" : "[]";
         void Member(bool isStatic, string name, string suffix, MemberInfo[] candidates)
         {
             var to = isStatic ? single : this;
@@ -243,11 +320,13 @@ public sealed class NetClass : RClass
         );
         if (Type.IsArray && Type.GetArrayRank() > 1)
             Add(this, "[]", new NetMethod(typeof(Array).GetMember("GetValue")));
-        // Enumerable and Array methods for collections: see prelude.rb
+        // the last one goes first
         if (enumerable && !typeof(IEnumerable).IsAssignableFrom(Type.BaseType))
             Inc.Add(RT.NetEnumerable);
-        if (list && !typeof(IList).IsAssignableFrom(Type.BaseType))
-            Inc.Add(RT.NetList);
+        if (list)
+            Inc.AddRange([RT.CArray, RT.NetList]);
+        if (dictionary)
+            Inc.AddRange([RT.CHash, RT.NetDict]);
         if (Super is NetClass)
             return;
         static object T(Value v) => ((NetObject)v.O).Target;
@@ -312,7 +391,8 @@ public sealed class NetClass : RClass
 public static partial class RT
 {
     internal static RClass NetEnumerable,
-        NetList;
+        NetList,
+        NetDict;
 
     static void BootInterop()
     {
@@ -326,27 +406,7 @@ public static partial class RT
         }
         NetEnumerable = Module("EnumerableMethods");
         NetList = Module("ListMethods");
-        static IList L(Value s) => (IList)((NetObject)s.O).Target;
-        static object Item(Value s, Value v) => ((NetClass)s.O.Class.Real()).ToItem(v);
-        D0(NetList, "__size", s => (long)L(s).Count);
-        D1(NetList, "__at", (s, i) => NetMethod.Guard(() =>
-            ToRuby(L(s) is Array { Rank: > 1 } a ? a.Cast<object>().ElementAt((int)i.N) : L(s)[(int)i.N])
-        ));
-        DA(NetList, "__put", 2, 2, (s, b, a) => NetMethod.Guard(() =>
-        {
-            L(s)[(int)a[0].N] = Item(s, a[1]);
-            return a[1];
-        }));
-        D1(NetList, "__add", (s, v) => NetMethod.Guard(() =>
-        {
-            L(s).Add(Item(s, v));
-            return s;
-        }));
-        D1(NetList, "__remove_at", (s, i) => NetMethod.Guard(() =>
-        {
-            L(s).RemoveAt((int)i.N);
-            return Nil;
-        }));
+        NetDict = Module("DictionaryMethods");
         D0(NetEnumerable, "to_a", s => NetMethod.Guard(() =>
         {
             var r = new RArray();

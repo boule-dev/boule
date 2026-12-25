@@ -23,6 +23,7 @@ public static partial class RT
             null => Nil,
             RubyValue v => v.Inner,
             RubyProxy p => p.Self,
+            IRubyContainer c => c.Source,
             Value v => v,
             string s => new RString(s),
             bool b => b,
@@ -103,25 +104,25 @@ public static partial class RT
                 return 2;
             case RArray a when ElementType(t) is { } item:
             {
-                var copy = Array.CreateInstance(item, a.L);
+                // an interface gets the Array itself; a type that has its own storage can only get a copy
+                var copy = t.IsInterface ? null : Array.CreateInstance(item, a.L);
                 int worst = 0;
                 for (int i = 0; i < a.L; i++)
                 {
-                    int c = TryToNet(a.A[i], item, out var x);
+                    int c = FitsAs(a.A[i], item, copy, i);
                     if (c < 0)
                         return NoWay;
-                    copy.SetValue(x, i);
                     worst = Math.Max(worst, c);
                 }
                 result =
-                    t.IsArray || t.IsInterface ? copy
+                    copy == null ? RubyContainer.View(a, item)
+                    : t.IsArray ? copy
                     : Activator.CreateInstance(t, copy); // List<T>
                 return 1 + worst;
             }
-            case RHash h when DictionaryType(t) is { } d:
+            case RHash h when DictionaryTypes(t) is { } of:
             {
-                var copy = (IDictionary)Activator.CreateInstance(d);
-                var of = d.GetGenericArguments();
+                var copy = t.IsInterface ? null : (IDictionary)Activator.CreateInstance(t);
                 foreach (var (k, x) in h.Items())
                 {
                     if (
@@ -130,9 +131,10 @@ public static partial class RT
                         || TryToNet(x, of[1], out var item) < 0
                     )
                         return NoWay;
-                    copy[key] = item;
+                    if (copy != null)
+                        copy[key] = item;
                 }
-                result = copy;
+                result = copy ?? RubyContainer.View(h, of[0], of[1]);
                 return 1;
             }
         }
@@ -189,19 +191,40 @@ public static partial class RT
     {
         if (t.IsArray)
             return t.GetArrayRank() == 1 ? t.GetElementType() : null;
+        if (t == typeof(IList) || t == typeof(ICollection) || t == typeof(IEnumerable))
+            return typeof(object);
         if (!t.IsGenericType || t.GetGenericArguments() is not [var item])
             return null;
         return t.GetGenericTypeDefinition() == typeof(List<>)
-            || t.IsInterface && t.IsAssignableFrom(item.MakeArrayType())
+            || t.IsInterface && t.IsAssignableFrom(typeof(IList<>).MakeGenericType(item))
+            || t.GetGenericTypeDefinition() is var g
+                && (g == typeof(IReadOnlyList<>) || g == typeof(IReadOnlyCollection<>))
             ? item
             : null;
     }
 
-    static Type DictionaryType(Type t)
+    /// <summary>The cost of converting one element, which goes into an array if there is one.</summary>
+    static int FitsAs(Value v, Type t, Array into, int i)
     {
+        if (into == null && t == typeof(object))
+            return AsObject;
+        if (into == null && t == typeof(string) && v.O is RString)
+            return 0;
+        int cost = TryToNet(v, t, out var x);
+        if (cost >= 0)
+            into?.SetValue(x, i);
+        return cost;
+    }
+
+    static Type[] DictionaryTypes(Type t)
+    {
+        if (t == typeof(IDictionary))
+            return [typeof(object), typeof(object)];
         if (!t.IsGenericType || t.GetGenericArguments() is not { Length: 2 } of)
             return null;
-        var d = typeof(Dictionary<,>).MakeGenericType(of);
-        return t.IsAssignableFrom(d) ? d : null;
+        var g = t.GetGenericTypeDefinition();
+        return g == typeof(Dictionary<,>) || g == typeof(IDictionary<,>) || g == typeof(IReadOnlyDictionary<,>)
+            ? of
+            : null;
     }
 }

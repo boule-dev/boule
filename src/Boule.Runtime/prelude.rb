@@ -1319,34 +1319,97 @@ module DotNet
     def length; size; end
     def empty?; none? { true }; end
   end
+  # What .NET lists and dictionaries do differently from Array and Hash. NetContainers.cs adds all the other methods.
   module ListMethods
-    def each; return to_enum(:each) { size } unless block_given?; i = 0; while i < __size; yield __at(i); i += 1; end; self; end
-    def each_index; return to_enum(:each_index) { size } unless block_given?; i = 0; while i < __size; yield i; i += 1; end; self; end
-    def size; __size; end
-    def empty?; __size == 0; end
-    def [](i, n = (one = true; nil))
-      return to_a[i, n] unless one
-      return i.is_a?(Range) ? to_a[i] : __item(i) unless i.is_a?(Integer)
-      i += __size if i < 0
-      i >= 0 && i < __size ? __at(i) : nil
+    # nothing changes before the end, so that a list that cannot shrink stays as it is
+    def __keep
+      Primitive.check_frozen(self)
+      kept = __kept
+      i = 0
+      done = changed = false
+      begin
+        while i < size
+          raw = __raw(i)
+          x = self[i]
+          keep = yield(x)
+          i += 1
+          __hold(kept, raw, x) if keep
+        end
+        done = true
+      ensure
+        changed = __settle(kept, i, done)
+      end
+      changed ? self : nil
     end
-    def at(i); self[Primitive.int(i)]; end
-    def []=(i, v)
-      return __send__(:"__item=", i, v) unless i.is_a?(Integer)
-      n = __size
-      k = i < 0 ? i + n : i
-      raise IndexError, "index #{i} out of range for a .NET list of size #{n}" if k < 0 || k > n
-      k == n ? __add(v) : __put(k, v)
+    # keeps the elements the block got, because it may change Strings
+    def sort_by!
+      return to_enum(:sort_by!) { size } unless block_given?
+      Primitive.check_frozen(self)
+      all = []
+      keys = []
+      i = 0
+      while i < size
+        all << (x = self[i])
+        keys << yield(x)
+        i += 1
+      end
+      replace(all.__sort_keys(keys))
     end
-    def <<(v); __add(v); end
-    def push(*a); a.each { |v| __add(v) }; self; end
-    def pop; n = __size; return if n == 0; v = __at(n - 1); __remove_at(n - 1); v; end
-    def last(*n); n.empty? ? self[-1] : to_a.last(*n); end
-    def index(*a, &b); to_a.index(*a, &b); end
-    def join(sep = nil); to_a.join(sep); end
-    def reverse; to_a.reverse; end
-    def to_ary; to_a; end
+    def shuffle!(random: nil); Primitive.check_frozen(self); replace(to_a.shuffle!(random: random)); end
+    def dup; to_a; end
+    def clone(freeze: nil); c = to_a.clone(freeze: freeze); freeze.nil? && frozen? ? c.freeze : c; end
     def inspect; "#<#{self.class} #{to_a.inspect}>"; end
+  end
+  module DictionaryMethods
+    def dup; to_h; end
+    def clone(freeze: nil); c = to_h.clone(freeze: freeze); freeze.nil? && frozen? ? c.freeze : c; end
+    def each(&b); b ? each_pair(&b) : to_enum(:each) { size }; end
+    # one entry at a time, so that find or first need not read them all
+    def each_pair(&b)
+      return to_enum(:each_pair) { size } unless b
+      two = b.arity > 1 && !b.lambda?
+      w = __walk
+      begin
+        while x = __walk_next(w)
+          two ? yield(x[0], x[1]) : yield(x)
+        end
+      ensure
+        __walk_end(w)
+      end
+      self
+    end
+    def each_key; return to_enum(:each_key) { size } unless block_given?; each_pair { |x| yield x[0] }; end
+    def each_value; return to_enum(:each_value) { size } unless block_given?; each_pair { |x| yield x[1] }; end
+    def find(ifnone = nil, &b)
+      return to_enum(:find, ifnone) unless b
+      two = b.arity > 1
+      each_pair { |x| return x if two ? yield(x[0], x[1]) : yield(x) }
+      ifnone&.call
+    end
+    def detect(ifnone = nil, &b); b ? find(ifnone, &b) : to_enum(:detect, ifnone); end
+    def any?(p = (none = true; nil), &b)
+      return size > 0 if none && !b
+      two = b && b.arity > 1 && !b.lambda?
+      each_pair { |x| return true if !none ? p === x : two ? yield(x[0], x[1]) : yield(x) }
+      false
+    end
+    def fetch_values(*ks, &b); ks.map { |k| fetch(k, &b) }; end
+    def merge!(*os)
+      Primitive.check_frozen(self)
+      os.each do |o|
+        new = []
+        done = false
+        begin
+          Primitive.hash(o).each { |x| k, v = x; v = yield(k, self[k], v) if block_given? && key?(k); new << k << v }
+          done = true
+        ensure
+          __put_all(new, done)
+        end
+      end
+      self
+    end
+    def update(*os, &b); merge!(*os, &b); end
+    def inspect; "#<#{self.class} #{to_h.inspect}>"; end
   end
 end
 class Struct

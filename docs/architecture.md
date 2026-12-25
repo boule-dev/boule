@@ -59,6 +59,13 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
 - The runtime's own frames between Ruby methods are `[StackTraceHidden]`.
 - `NetClass` is an `RClass` that is filled by reflection when a type is first needed and published complete, so it never
   resets call sites. `NetNamespace` finds its constants on demand.
+- .NET lists and dictionaries have `Array` and `Hash` among their ancestors, like an included module, because their superclass is the
+  .NET base class. They are still `NetObject`s, not `RArray` or `RHash`, so the fast paths for those are unchanged. `NetContainers.cs`
+  has the common methods; the Array methods in `prelude.rb` work on a list through these. All others are a `Relay`: it runs the
+  method on a Ruby copy (`Borrowed`), compares with the original .NET values, and changes only what differs in the .NET object. An iteration over a dictionary is a
+  `Walk`, which reads one entry at a time and notes the remaining keys only when Ruby is about to change the dictionary. In the other direction
+  `RubyList<T>` and `RubyDictionary<K, V>` are views without storage. Code that needs an `RArray` or `RHash` from any
+  value uses `TryAry`, `ToHash` or `Plain`.
 - Threads of the embedding program have an unknown stack size. `RT.EnterFromHost` makes the depth check ask .NET every 32 KB.
 - Awaiting a `Task` from a Fiber is not there yet. Nothing in the public API waits for a Task, so it can be added in
   `NetMethod.ACallN`. It needs a `FiberObj` that can be suspended by something other than `Fiber.yield`, and somebody to resume it.

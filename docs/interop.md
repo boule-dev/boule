@@ -153,13 +153,64 @@ end
 - Properties and fields read and write like attributes, indexers like `[]`. Enum members and constants are Ruby constants.
 - Overloads are chosen by the arguments, exact types first. A call that fits two equally well raises `ArgumentError`.
 - Arrays, lists and other `IEnumerable`s have `each`, `size`, `empty?` and Ruby's `Enumerable`. They are read one element
-  at a time, so `first(2)` or `break` works on endless ones. Dictionaries give `[key, value]` pairs, like Hash. Those with
-  positions (`IList`) also have `[]` with negative positions and ranges, `[]=`, `<<`, `push`, `pop`, `at`, `last`, `index`,
-  `each_index`, `join` and `reverse`. What Ruby adds must fit the element type. `list.sort` and `list.reverse` return a new
-  Ruby Array, `list.Sort` and `list.Reverse` change the list. They are not Ruby Arrays; `to_a` makes one, a copy.
+  at a time, so `first(2)` or `break` works on endless ones and is fast on large ones. Dictionaries give `[key, value]` pairs, like Hash.
+  Lists are Arrays and dictionaries are Hashes to Ruby, see [Collections](#collections).
 - Types are looked up in loaded assemblies and in those deployed with the program whose name matches the namespace.
   `DotNet.load_assembly("Name")`, or a path ending in `.dll`, loads any other.
 - .NET classes can be reopened to add Ruby methods, but not inherited from.
+
+## Collections
+
+Lists and dictionaries are never copied behind your back: both languages work on the same object.
+
+**A .NET list in Ruby is an Array, a dictionary is a Hash.** This is true for everything that implements `IList`, `IList<T>`,
+`IDictionary` or `IDictionary<K, V>`, including one-dimensional .NET arrays.
+
+```ruby
+# prices is a List<int>, stock a Dictionary<string, int>
+prices.is_a?(Array)                  # true, and `when Array` matches
+prices << 5
+prices.map! { |p| p * 2 }            # changes the List<int>
+prices == [6, 2, 10]                 # compares the elements
+stock.fetch("pen") { 0 }
+stock.reject! { |name, n| n == 0 }   # changes the Dictionary
+```
+
+- They have all methods of Array and Hash, and those you add to these classes. `class` is still the .NET class. .NET's own methods
+  remain: `list.sort` returns a new Array, `list.Sort` sorts the list.
+- Methods that return a new collection return a Ruby Array or Hash. So do `to_a`, `to_h`, `dup` and `clone`, which copy.
+- What Ruby puts in must fit the element type, otherwise it is a `TypeError` and nothing changes, except that
+  `map!` stores one element after the other and stops at the first that does not fit. A `List<int>` cannot be extended past
+  its end with gaps, since there is no nil to fill them: `IndexError`.
+- A .NET array cannot change its size, and some collections are read-only: `NotSupportedException`. Everything else
+  works: `array.sort!`, `array.map!`.
+- `==`, `eql?` and `hash` compare the contents, so as a key of a Hash a list counts by what is in it.
+- A dictionary keeps its own order and its own way of comparing keys. It has no default value. `dictionary[:pen]` finds `"pen"`.
+  All methods that take keys, such as `fetch`, `values_at` or `slice`, look them up this way.
+- A block may change the dictionary it iterates over: deleted entries do not come any more, new ones do not come either.
+  If .NET code changes it during the iteration, the next step raises .NET's `InvalidOperationException`, as in a `foreach`.
+- Methods written for whole collections, such as `insert` or `transform_values!`, take time proportional to the size even if they change one element.
+  They then change only that element, which is what an `ObservableCollection` reports. They write when they are done, so a key that
+  the block of `transform_values!` deletes from the same dictionary comes back.
+- Strings are copies here too. A method that changes the collection, such as `transform_values!`, `map!` or `sort_by!`, stores what its
+  block did to a String with `<<`; `each` does not, and neither does `sort_by!` when `break` or an exception leaves its block.
+- `to_s` shows the elements. For a type with a text form of its own, such as `JsonObject`, call `ToString`.
+
+**A Ruby Array is an `IList<T>` in .NET, a Hash an `IDictionary<K, V>`**, when a parameter, property or `As<T>()` asks for one of the
+interfaces these implement: also `IEnumerable<T>`, `IReadOnlyList<T>`, `IReadOnlyDictionary<K, V>`, `IList` and so on.
+
+```csharp
+IList<string> words = ruby.Eval<IList<string>>("$words = %w[a b]");
+words.Add("c");                      // $words is now ["a", "b", "c"]
+```
+
+- Elements are converted each time they are read. Strings are copies, so changing one with `<<` in Ruby changes the Array, but
+  not a `string` that .NET has already read.
+- All elements are checked when the collection is passed. If Ruby puts in something else later, reading it is an `InvalidCastException`.
+- In a dictionary with string keys, `d["name"]` also finds the key `:name`. New keys become Strings.
+  If a Hash has both `:name` and `"name"`, .NET sees the key twice, and `new Dictionary<string, V>(d)` fails.
+- A frozen Array or Hash is read-only.
+- A parameter of type `T[]`, `List<T>` or `Dictionary<K, V>` can only get a copy, because these types have their own storage.
 
 ## Conversions
 
@@ -169,7 +220,7 @@ end
 | Float | `double`, `float`, `decimal`; never an integer |
 | String, Symbol | `string` (a copy). A String also fits `char` if it has one character, and `byte[]` |
 | true, false, nil | `bool`, `null` |
-| Array, Hash | arrays, `List<T>`, `Dictionary<K, V>` and their interfaces (a copy) |
+| Array, Hash | `IList<T>`, `IDictionary<K, V>` and their interfaces by reference; arrays, `List<T>`, `Dictionary<K, V>` as a copy |
 | anything | `RubyValue`, and `object` when nothing closer fits |
 
 In the other direction numbers, `string`, `char`, `bool` and `null` are converted. All other objects, including `decimal`, enums

@@ -157,6 +157,9 @@ public sealed class RSymbol : RBasic
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RSymbol> t = new();
 
     public static RSymbol Get(string s) => t.GetOrAdd(s, x => new RSymbol(string.Intern(x)));
+
+    /// <summary>The symbol if there is one already. Symbols are never freed, so looking for one should not make it.</summary>
+    public static RSymbol Known(string s) => t.GetValueOrDefault(s);
 }
 
 public sealed class RBig : RBasic
