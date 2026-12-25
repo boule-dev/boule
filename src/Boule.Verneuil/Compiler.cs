@@ -70,6 +70,11 @@ public sealed class Compiler
     }
 
     public string File;
+
+    /// <summary>What the last parsed file declared in its encoding comment; picked up by the next Compiler.</summary>
+    [ThreadStatic]
+    public static string SourceEncoding;
+    internal string enc = SourceEncoding ?? "UTF-8";
     BindObj B;
     static readonly string cache = Environment.GetEnvironmentVariable("BOULE_CACHE");
     public static double ParseMs,
@@ -158,6 +163,7 @@ public sealed class Compiler
                     new Compiler
                     {
                         File = File,
+                        enc = enc,
                         mod = mod,
                         unit = d,
                         unitLabel = label,
@@ -173,6 +179,7 @@ public sealed class Compiler
             var c = new Compiler
             {
                 File = from.File,
+                enc = from.enc,
                 mod = from.mod,
                 unit = d,
                 unitLabel = label,
@@ -1359,7 +1366,18 @@ sealed class Fn
                 break;
             case StringNode x:
                 K(x.unescaped);
-                R("StrLit");
+                // \u forces UTF-8 and \x can force binary, whatever the file's encoding comment says
+                var enc =
+                    (x.Flags & StringFlags.FORCED_UTF8_ENCODING) != 0 ? "UTF-8"
+                    : (x.Flags & StringFlags.FORCED_BINARY_ENCODING) != 0 ? "BINARY"
+                    : C.enc;
+                if (enc == "UTF-8")
+                    R("StrLit");
+                else
+                {
+                    Str(enc);
+                    R("StrLitIn");
+                }
                 break;
             case SymbolNode x:
                 Sym(System.Text.Encoding.UTF8.GetString(x.unescaped));
@@ -2005,6 +2023,7 @@ sealed class Fn
                 g.Emit(Newobj, VL);
                 break;
             case SourceEncodingNode:
+                Str(C.enc);
                 R("SrcEnc");
                 break;
             case SourceFileNode:
@@ -3734,7 +3753,8 @@ sealed class Fn
 
     static bool HasRet(Node n)
     {
-        if (n is ReturnNode)
+        // a yield, or a block handed on, can carry an outer break or return through this one
+        if (n is ReturnNode or YieldNode or SuperNode or ForwardingSuperNode or BlockArgumentNode)
             return true;
         if (n is LambdaNode or DefNode or ClassNode or ModuleNode)
             return false;

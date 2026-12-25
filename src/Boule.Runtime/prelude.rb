@@ -1,4 +1,6 @@
 module Kernel
+  def yield_self; yield self; end
+  def display(o = $stdout); o.write(self); nil; end
   def loop
     return to_enum(:loop) unless block_given?
     begin
@@ -22,8 +24,8 @@ module Kernel
     r
   end
   def throw(tag, value = nil); raise UncaughtThrowError.new(tag, value); end
-  def to_enum(m = :each, *args); Enumerator.new(self, m, args); end
-  def enum_for(m = :each, *args); Enumerator.new(self, m, args); end
+  def to_enum(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
+  def enum_for(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
 end
 class StopIteration; def result; @result; end; def __set(r); @result = r; self; end; end
 class UncaughtThrowError
@@ -31,6 +33,14 @@ class UncaughtThrowError
   def initialize(tag, value); super("uncaught throw #{tag.inspect}"); @tag = tag; @value = value; end
 end
 class KeyError; attr_accessor :key, :receiver; end
+module Warning
+  @on = { deprecated: false, experimental: true, performance: false, strict_unused_block: false }
+  def self.[](c); raise TypeError, "wrong argument type #{c.class} (expected Symbol)" unless c.is_a?(Symbol); @on.fetch(c) { raise ArgumentError, "unknown category: #{c}" }; end
+  def self.[]=(c, v); self[c]; @on[c] = v ? true : false; end
+  def self.categories; @on.keys; end
+  def warn(m, category: nil); $stderr.write(m); nil; end
+  extend self
+end
 module Comparable
   def ==(o); r = (self <=> o); !r.nil? && r == 0; end
   def <(o); __c(o) < 0; end
@@ -94,68 +104,190 @@ class Numeric
   def nonzero?; zero? ? nil : self; end
 end
 module Enumerable
-  def to_a; r = []; each { |*x| r << (x.size > 1 ? x : x[0]) }; r; end
-  def entries; to_a; end
-  def map; return to_enum(:map) unless block_given?; r = []; each { |*x| r << yield(*x) }; r; end
-  def collect(&b); map(&b); end
-  def flat_map; r = []; each { |x| v = yield(x); v.is_a?(Array) ? r.concat(v) : r << v }; r; end
-  def select; return to_enum(:select) unless block_given?; r = []; each { |x| r << x if yield(x) }; r; end
-  def filter(&b); select(&b); end
-  def filter_map; r = []; each { |x| v = yield(x); r << v if v }; r; end
-  def reject; r = []; each { |x| r << x unless yield(x) }; r; end
-  def find; each { |x| return x if yield(x) }; nil; end
-  def detect(&b); find(&b); end
-  def find_index(v = nil); i = 0; each { |x| return i if block_given? ? yield(x) : x == v; i += 1 }; nil; end
-  def each_with_index; return to_enum(:each_with_index) unless block_given?; i = 0; each { |x| yield x, i; i += 1 }; self; end
-  def each_with_object(o); each { |x| yield x, o }; o; end
-  def inject(init = (no = true; nil), op = nil, &b)
-    if init.is_a?(Symbol) && op.nil? && b.nil? then op = init; no = true end
-    acc = no ? nil : init
-    first = no
-    if op
-      each { |x| if first then acc = x; first = false else acc = acc.__send__(op, x) end }
+  # each may yield several values; most methods see them as one array
+  def __each1; each { |*x| yield(x.size > 1 ? x : x[0]) }; end
+  def __esize; respond_to?(:size) ? size : nil; end
+  def to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]) }; r; end
+  def entries(*a); to_a(*a); end
+  def map; return to_enum(:map) { __esize } unless block_given?; r = []; each { |*x| r << yield(*x) }; r; end
+  def collect; return to_enum(:collect) { __esize } unless block_given?; r = []; each { |*x| r << yield(*x) }; r; end
+  def flat_map
+    return to_enum(:flat_map) { __esize } unless block_given?
+    r = []
+    each { |*x| v = yield(*x); a = Primitive.try_ary(v); a ? r.concat(a) : r << v }
+    r
+  end
+  def collect_concat(&b); b ? flat_map(&b) : to_enum(:collect_concat) { __esize }; end
+  def select; return to_enum(:select) { __esize } unless block_given?; r = []; __each1 { |x| r << x if yield(x) }; r; end
+  def filter(&b); b ? select(&b) : to_enum(:filter) { __esize }; end
+  def find_all(&b); b ? select(&b) : to_enum(:find_all) { __esize }; end
+  def filter_map; return to_enum(:filter_map) { __esize } unless block_given?; r = []; each { |*x| v = yield(*x); r << v if v }; r; end
+  def reject; return to_enum(:reject) { __esize } unless block_given?; r = []; __each1 { |x| r << x unless yield(x) }; r; end
+  def find(ifnone = nil); return to_enum(:find, ifnone) unless block_given?; __each1 { |x| return x if yield(x) }; ifnone&.call; end
+  def detect(ifnone = nil, &b); b ? find(ifnone, &b) : to_enum(:detect, ifnone); end
+  def find_index(v = (none = true; nil))
+    return to_enum(:find_index) if none && !block_given?
+    i = 0
+    each { |*x| return i if none ? yield(*x) : (x.size > 1 ? x : x[0]) == v; i += 1 }
+    nil
+  end
+  def each_with_index(*a); return to_enum(:each_with_index, *a) { __esize } unless block_given?; i = 0; each(*a) { |*x| yield((x.size > 1 ? x : x[0]), i); i += 1 }; self; end
+  def each_with_object(o); return to_enum(:each_with_object, o) { __esize } unless block_given?; __each1 { |x| yield x, o }; o; end
+  def each_entry(*a); return to_enum(:each_entry, *a) { __esize } unless block_given?; each(*a) { |*x| yield(x.size > 1 ? x : x[0]) }; self; end
+  def reverse_each(*a); return to_enum(:reverse_each, *a) { __esize } unless block_given?; to_a(*a).reverse_each { |x| yield x }; self; end
+  def inject(init = (none = true; nil), op = (noop = true; nil), &b)
+    raise ArgumentError, "wrong number of arguments (given 0, expected 1..2)" if none && !b
+    if noop && !b && !none then op = init; none = true; noop = false end
+    op = Primitive.name(op) unless noop
+    acc = init
+    first = none
+    if noop
+      __each1 { |x| if first then acc = x; first = false else acc = b.call(acc, x) end }
     else
-      each { |x| if first then acc = x; first = false else acc = b.call(acc, x) end }
+      __each1 { |x| if first then acc = x; first = false else acc = acc.__send__(op, x) end }
     end
     acc
   end
   def reduce(*a, &b); inject(*a, &b); end
-  def sum(init = 0); if block_given? then each { |x| init += yield(x) } else each { |x| init += x } end; init; end
-  def count(*a); n = 0; if a.size > 0 then each { |x| n += 1 if x == a[0] } elsif block_given? then each { |x| n += 1 if yield(x) } else each { n += 1 } end; n; end
-  def all?(*a); each { |x| return false unless a.size > 0 ? a[0] === x : block_given? ? yield(x) : x }; true; end
-  def any?(*a); each { |x| return true if a.size > 0 ? a[0] === x : block_given? ? yield(x) : x }; false; end
-  def none?(*a); each { |x| return false if a.size > 0 ? a[0] === x : block_given? ? yield(x) : x }; true; end
-  def one?; count { |x| block_given? ? yield(x) : x } == 1; end
-  def include?(v); each { |x| return true if x == v }; false; end
-  def first(n = nil); if n then r = []; return r if n == 0; each { |x| r << x; break if r.size >= n }; r else each { |x| return x }; nil end; end
+  def sum(init = 0); block_given? ? map { |*x| yield(*x) }.sum(init) : to_a.sum(init); end
+  def count(v = (none = true; nil)); n = 0; if !none then __each1 { |x| n += 1 if x == v } elsif block_given? then each { |*x| n += 1 if yield(*x) } else each { n += 1 } end; n; end
+  def all?(p = (none = true; nil)); each { |*x| return false unless !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
+  def any?(p = (none = true; nil)); each { |*x| return true if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; false; end
+  def none?(p = (none = true; nil)); each { |*x| return false if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
+  def one?(p = (none = true; nil)); n = 0; each { |*x| if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) then n += 1; return false if n > 1 end }; n == 1; end
+  def include?(v); __each1 { |x| return true if x == v }; false; end
+  def member?(v); __each1 { |x| return true if x == v }; false; end
+  def first(n = (none = true; nil))
+    if none
+      __each1 { |x| return x }
+      return nil
+    end
+    n = Primitive.int(n)
+    raise ArgumentError, "attempt to take negative size" if n < 0
+    r = []
+    return r if n == 0
+    __each1 { |x| r << x; break if r.size >= n }
+    r
+  end
   def take(n); first(n); end
-  def take_while; r = []; each { |x| return r unless yield(x); r << x }; r; end
-  def drop_while; r = []; d = true; each { |x| d = false if d && !yield(x); r << x unless d }; r; end
-  def drop(n); to_a.drop(n); end
-  def reverse_each; return to_a.reverse_each unless block_given?; to_a.reverse_each { |x| yield x }; self; end
-  def group_by; h = {}; each { |x| (h[yield(x)] ||= []) << x }; h; end
-  def partition; a = []; b = []; each { |x| yield(x) ? a << x : b << x }; [a, b]; end
-  def min(n = nil); return sort.first(n) if n; r = nil; f = true; each { |x| if f || (block_given? ? yield(x, r) : x <=> r) < 0 then r = x; f = false end }; r; end
-  def max(n = nil); return sort.reverse.first(n) if n; r = nil; f = true; each { |x| if f || (block_given? ? yield(x, r) : x <=> r) > 0 then r = x; f = false end }; r; end
-  def minmax; [min, max]; end
-  def min_by; r = nil; k = nil; f = true; each { |x| v = yield(x); if f || (v <=> k) < 0 then r = x; k = v; f = false end }; r; end
-  def max_by; r = nil; k = nil; f = true; each { |x| v = yield(x); if f || (v <=> k) > 0 then r = x; k = v; f = false end }; r; end
-  def sort(&b); b ? to_a.__sortb(&b) : to_a.__sort; end
-  def sort_by; map { |x| [yield(x), x] }.__sortb { |a, b| a[0] <=> b[0] }.map { |x| x[1] }; end
-  def uniq; return to_a.__uniq unless block_given?; h = {}; each { |x| k = yield(x); h[k] = x unless h.key?(k) }; h.values; end
-  def tally; h = {}; each { |x| h[x] = (h[x] || 0) + 1 }; h; end
-  def zip(*o); o = o.map(&:to_a); i = -1; map { |x| i += 1; [x, *o.map { |y| y[i] }] }; end
-  def each_slice(n); return to_enum(:each_slice, n) unless block_given?; b = []; each { |x| b << x; if b.size == n then yield b; b = [] end }; yield b unless b.empty?; self; end
-  def each_cons(n); return to_enum(:each_cons, n) unless block_given?; b = []; each { |x| b = b.size == n ? b.drop(1) << x : b + [x]; yield b if b.size == n }; self; end
-  def to_h(&b); h = {}; each { |*x| x = x[0] if x.size == 1; x = b.call(*x) if b; h[x[0]] = x[1] }; h; end
-  def to_set; Set.new(to_a); end
-  def chunk_while; r = []; c = []; each { |x| if c.empty? || yield(c.last, x) then c << x else r << c; c = [x] end }; r << c unless c.empty?; r; end
-  def cycle; return to_enum(:cycle) unless block_given?; a = to_a; loop { a.each { |x| yield x } }; end
+  def take_while; return to_enum(:take_while) unless block_given?; r = []; __each1 { |x| return r unless yield(x); r << x }; r; end
+  def drop(n); n = Primitive.int(n); raise ArgumentError, "attempt to drop negative size" if n < 0; to_a.drop(n); end
+  def drop_while; return to_enum(:drop_while) unless block_given?; r = []; d = true; __each1 { |x| d = false if d && !yield(x); r << x unless d }; r; end
+  def group_by; return to_enum(:group_by) { __esize } unless block_given?; h = {}; __each1 { |x| (h[yield(x)] ||= []) << x }; h; end
+  def partition; return to_enum(:partition) { __esize } unless block_given?; a = []; b = []; __each1 { |x| yield(x) ? a << x : b << x }; [a, b]; end
+  def min(n = nil, &b); to_a.min(n, &b); end
+  def max(n = nil, &b); to_a.max(n, &b); end
+  def minmax(&b); to_a.minmax(&b); end
+  def min_by(n = nil); return to_enum(:min_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.first(n) if n; r = k = nil; f = true; __each1 { |x| v = yield(x); if f || Primitive.cmp(v <=> k, v, k) < 0 then r = x; k = v; f = false end }; r; end
+  def max_by(n = nil); return to_enum(:max_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.reverse.first(n) if n; r = k = nil; f = true; __each1 { |x| v = yield(x); if f || Primitive.cmp(v <=> k, v, k) > 0 then r = x; k = v; f = false end }; r; end
+  def minmax_by(&b); return to_enum(:minmax_by) { __esize } unless b; [min_by(&b), max_by(&b)]; end
+  def sort(&b); to_a.sort(&b); end
+  def sort_by; return to_enum(:sort_by) { __esize } unless block_given?; to_a.sort_by { |x| yield x }; end
+  def uniq(&b); to_a.uniq(&b); end
+  def tally(h = nil)
+    if h
+      h = Primitive.hash(h)
+      Primitive.check_frozen(h)
+      __each1 { |x| n = h.fetch(x, 0); raise TypeError, "wrong argument type #{n.class} (expected Integer)" unless n.is_a?(Integer); h[x] = n + 1 }
+      return h
+    end
+    h = {}
+    __each1 { |x| h[x] = (h[x] || 0) + 1 }
+    h
+  end
+  def zip(*o, &b); to_a.zip(*o, &b); end
+  def each_slice(n)
+    n = Primitive.int(n)
+    raise ArgumentError, "invalid slice size" if n <= 0
+    return to_enum(:each_slice, n) { (s = __esize) && (s + n - 1) / n } unless block_given?
+    b = []
+    __each1 { |x| b << x; if b.size == n then yield b; b = [] end }
+    yield b unless b.empty?
+    self
+  end
+  def each_cons(n)
+    n = Primitive.int(n)
+    raise ArgumentError, "invalid size" if n <= 0
+    return to_enum(:each_cons, n) { (s = __esize) && (s < n ? 0 : s - n + 1) } unless block_given?
+    b = []
+    __each1 { |x| b = b.size == n ? b.drop(1) << x : b + [x]; yield b if b.size == n }
+    self
+  end
+  def to_h(*a, &b); r = []; each(*a) { |*x| r << (x.size > 1 ? x : x[0]) }; b ? r.to_h { |x| b.call(*(x.is_a?(Array) ? x : [x])) } : r.to_h; end
+  def to_set(*a, &b); s = Set.new(to_a); s; end
+  def cycle(n = nil, &b)
+    return to_enum(:cycle, n) { s = __esize; s.nil? ? nil : s == 0 ? 0 : n.nil? ? Float::INFINITY : (n = Primitive.int(n); n <= 0 ? 0 : s * n) } unless b
+    n = Primitive.int(n) unless n.nil?
+    return nil if n && n <= 0
+    a = []
+    __each1 { |x| a << x; yield x }
+    n ? a.cycle(n - 1, &b) : a.cycle(&b)
+    nil
+  end
   def lazy; Enumerator::Lazy.new(self); end
+  def compact; to_a.compact; end
+  def grep(p); r = []; __each1 { |x| r << (block_given? ? yield(x) : x) if p === x }; r; end
+  def grep_v(p); r = []; __each1 { |x| r << (block_given? ? yield(x) : x) unless p === x }; r; end
+  def chunk_while(&b); raise ArgumentError, "tried to create Proc object without a block" unless b; slice_when { |x, y| !b.call(x, y) }; end
+  def slice_when(&b)
+    raise ArgumentError, "wrong number of arguments (given 0, expected 1)" unless b
+    e = self
+    Enumerator.new { |y| c = nil; e.__each1 { |x| if c.nil? then c = [x] elsif b.call(c.last, x) then y << c; c = [x] else c << x end }; y << c if c }
+  end
+  def slice_before(p = (none = true; nil), &b)
+    raise ArgumentError, none ? "wrong number of arguments (given 0, expected 1)" : "both pattern and block are given" if none == !b
+    e = self
+    Enumerator.new { |y| c = nil; e.__each1 { |x| if c.nil? then c = [x] elsif none ? b.call(x) : p === x then y << c; c = [x] else c << x end }; y << c if c }
+  end
+  def slice_after(p = (none = true; nil), &b)
+    raise ArgumentError, none ? "wrong number of arguments (given 0, expected 1)" : "both pattern and block are given" if none == !b
+    e = self
+    Enumerator.new { |y| c = []; e.__each1 { |x| c << x; if none ? b.call(x) : p === x then y << c; c = [] end }; y << c unless c.empty? }
+  end
+  def chunk(&b)
+    return to_enum(:chunk) { __esize } unless b
+    e = self
+    Enumerator.new do |y|
+      key = nil
+      c = nil
+      e.__each1 do |x|
+        k = b.call(x)
+        if k.nil? || k == :_separator
+          y << [key, c] if c
+          c = nil
+        elsif k == :_alone
+          y << [key, c] if c
+          y << [k, [x]]
+          c = nil
+        elsif k.is_a?(Symbol) && k.to_s.start_with?("_")
+          raise RuntimeError, "symbols beginning with an underscore are reserved"
+        elsif c && key == k
+          c << x
+        else
+          y << [key, c] if c
+          key = k
+          c = [x]
+        end
+      end
+      y << [key, c] if c
+    end
+  end
 end
 class Array
+  def initialize(size = (none = true; nil), val = (noval = true; nil))
+    return __init if none
+    return(noval ? __init(size) : __init(size, val)) unless block_given? && !size.is_a?(Array) && (size.is_a?(Integer) || !size.respond_to?(:to_ary))
+    n = __size(size)
+    __init
+    i = 0
+    while i < n
+      self[i] = yield(i)
+      i += 1
+    end
+    self
+  end
   def each
-    return to_enum(:each) unless block_given?
+    return to_enum(:each) { size } unless block_given?
     i = 0
     while i < size
       yield self[i]
@@ -163,11 +295,51 @@ class Array
     end
     self
   end
-  def cycle; return to_enum(:cycle) unless block_given?; loop { i = 0; while i < size; yield self[i]; i += 1; end }; end
-  def each_index; i = 0; while i < size; yield i; i += 1; end; self; end
-  def reverse_each; return to_enum(:reverse_each) unless block_given?; i = size - 1; while i >= 0; yield self[i]; i -= 1; end; self; end
+  def each_index
+    return to_enum(:each_index) { size } unless block_given?
+    i = 0
+    while i < size
+      yield i
+      i += 1
+    end
+    self
+  end
+  def reverse_each
+    return to_enum(:reverse_each) { size } unless block_given?
+    i = size - 1
+    while i >= 0
+      i = size - 1 if i >= size
+      break if i < 0
+      yield self[i]
+      i -= 1
+    end
+    self
+  end
+  def cycle(n = nil)
+    return to_enum(:cycle, n) { n.nil? ? (empty? ? 0 : Float::INFINITY) : (n = Primitive.int(n); n <= 0 ? 0 : size * n) } unless block_given?
+    if n.nil?
+      until empty?
+        i = 0
+        while i < size
+          yield self[i]
+          i += 1
+        end
+      end
+    else
+      n = Primitive.int(n)
+      while n > 0
+        i = 0
+        while i < size
+          yield self[i]
+          i += 1
+        end
+        n -= 1
+      end
+    end
+    nil
+  end
   def map
-    return to_enum(:map) unless block_given?
+    return to_enum(:map) { size } unless block_given?
     r = []
     i = 0
     while i < size
@@ -176,27 +348,385 @@ class Array
     end
     r
   end
-  def map!; i = 0; while i < size; self[i] = yield(self[i]); i += 1; end; self; end
-  def select!; replace(select { |x| yield x }); end
-  def reject!; n = size; replace(reject { |x| yield x }); n == size ? nil : self; end
-  def delete_if; replace(reject { |x| yield x }); end
-  def keep_if; replace(select { |x| yield x }); end
-  def sort!(&b); replace(sort(&b)); end
-  def sort_by!(&b); replace(sort_by(&b)); end
-  def uniq!; n = size; replace(uniq); n == size ? nil : self; end
-  def compact!; n = size; replace(compact); n == size ? nil : self; end
-  def shuffle; dup; end
-  def sample; self[rand(size)]; end
-  def index(v = nil, &b); find_index(v, &b); end
-  def delete(v); n = size; replace(reject { |x| x == v }); n == size ? nil : v; end
-  def fill(v); i = 0; while i < size; self[i] = v; i += 1; end; self; end
-  def values_at(*i); i.map { |x| self[x] }; end
-  def fetch(i, *d); return self[i] if i < size && i >= -size; return yield(i) if block_given?; return d[0] if d.size > 0; raise IndexError, "index #{i} outside of array bounds: #{-size}...#{size}"; end
-  def combination(n, &b); r = __comb(n); b ? r.each(&b) : r.each; end
-  def permutation(n = size, &b); r = __perm(n); b ? r.each(&b) : r.each; end
-  def assoc(k); find { |x| x[0] == k }; end
-  def bsearch; l = 0; h = size; while l < h; m = (l + h) / 2; if yield(self[m]) then h = m else l = m + 1 end; end; self[l]; end
-  def none?(*a, &b); super; end
+  def collect(&b); b ? map(&b) : to_enum(:collect) { size }; end
+  def map!
+    return to_enum(:map!) { size } unless block_given?
+    Primitive.check_frozen(self)
+    i = 0
+    while i < size
+      self[i] = yield(self[i])
+      i += 1
+    end
+    self
+  end
+  def collect!(&b); b ? map!(&b) : to_enum(:collect!) { size }; end
+  def select
+    return to_enum(:select) { size } unless block_given?
+    r = []
+    i = 0
+    while i < size
+      x = self[i]
+      r << x if yield(x)
+      i += 1
+    end
+    r
+  end
+  def filter(&b); b ? select(&b) : to_enum(:filter) { size }; end
+  def reject
+    return to_enum(:reject) { size } unless block_given?
+    r = []
+    i = 0
+    while i < size
+      x = self[i]
+      r << x unless yield(x)
+      i += 1
+    end
+    r
+  end
+  # keeps the elements the block accepts; what has been decided stays decided if the block breaks or raises
+  def __keep
+    Primitive.check_frozen(self)
+    n = size
+    i = j = 0
+    begin
+      while i < size
+        x = self[i]
+        keep = yield(x)
+        i += 1
+        if keep
+          self[j] = x if j != i - 1
+          j += 1
+        end
+      end
+    ensure
+      if i != j
+        while i < size
+          self[j] = self[i]
+          i += 1
+          j += 1
+        end
+        __trunc(j)
+      end
+    end
+    size == n ? nil : self
+  end
+  def select!; return to_enum(:select!) { size } unless block_given?; __keep { |x| yield x }; end
+  def filter!; return to_enum(:filter!) { size } unless block_given?; __keep { |x| yield x }; end
+  def keep_if; return to_enum(:keep_if) { size } unless block_given?; __keep { |x| yield x }; self; end
+  def reject!; return to_enum(:reject!) { size } unless block_given?; __keep { |x| !yield(x) }; end
+  def delete_if; return to_enum(:delete_if) { size } unless block_given?; __keep { |x| !yield(x) }; self; end
+  def delete(v)
+    found = nil
+    hit = false
+    i = 0
+    while i < size
+      if self[i] == v
+        Primitive.check_frozen(self) unless hit
+        found = self[i]
+        hit = true
+        delete_at(i)
+      else
+        i += 1
+      end
+    end
+    return(block_given? ? yield(v) : nil) unless hit
+    found
+  end
+  def sort(&b); b ? __sortb(&b) : __sort; end
+  def sort!(&b); Primitive.check_frozen(self); replace(sort(&b)); end
+  def sort_by; return to_enum(:sort_by) { size } unless block_given?; __sort_keys(map { |x| yield x }); end
+  def sort_by!; return to_enum(:sort_by!) { size } unless block_given?; Primitive.check_frozen(self); replace(sort_by { |x| yield x }); end
+  def uniq
+    return __uniq unless block_given?
+    seen = {}
+    each { |x| k = yield(x); seen[k] = x unless seen.key?(k) }
+    seen.values
+  end
+  def uniq!(&b); Primitive.check_frozen(self); r = uniq(&b); return nil if r.size == size; replace(r); end
+  def find_index(v = (none = true; nil))
+    return to_enum(:find_index) if none && !block_given?
+    i = 0
+    while i < size
+      return i if none ? yield(self[i]) : self[i] == v
+      i += 1
+    end
+    nil
+  end
+  def index(*a, &b); a.empty? && !b ? to_enum(:index) : find_index(*a, &b); end
+  def rindex(v = (none = true; nil))
+    return to_enum(:rindex) if none && !block_given?
+    i = size - 1
+    while i >= 0
+      return i if none ? yield(self[i]) : self[i] == v
+      i = size if i > size
+      i -= 1
+    end
+    nil
+  end
+  def find(ifnone = nil)
+    return to_enum(:find, ifnone) unless block_given?
+    i = 0
+    while i < size
+      x = self[i]
+      return x if yield(x)
+      i += 1
+    end
+    ifnone&.call
+  end
+  def detect(ifnone = nil, &b); b ? find(ifnone, &b) : to_enum(:detect, ifnone); end
+  def rfind(ifnone = nil)
+    return to_enum(:rfind, ifnone) unless block_given?
+    i = size - 1
+    while i >= 0
+      i = size - 1 if i >= size
+      break if i < 0
+      x = self[i]
+      return x if yield(x)
+      i -= 1
+    end
+    ifnone&.call
+  end
+  def count(v = (none = true; nil))
+    return size if none && !block_given?
+    n = 0
+    i = 0
+    while i < size
+      n += 1 if none ? yield(self[i]) : self[i] == v
+      i += 1
+    end
+    n
+  end
+  def fill(*a)
+    Primitive.check_frozen(self)
+    if block_given?
+      raise ArgumentError, "wrong number of arguments (given #{a.size}, expected 0..2)" if a.size > 2
+    else
+      raise ArgumentError, "wrong number of arguments (given #{a.size}, expected 1..3)" if a.empty? || a.size > 3
+      v = a.shift
+    end
+    from, len = a
+    if from.is_a?(Range)
+      raise TypeError, "no implicit conversion of Range into Integer" if len
+      r = from
+      from = r.begin.nil? ? 0 : Primitive.int(r.begin)
+      from += size if from < 0
+      raise RangeError, "#{r.inspect} out of range" if from < 0
+      to = r.end.nil? ? size : Primitive.int(r.end)
+      to += size if to < 0
+      to += 1 unless r.end.nil? || r.exclude_end?
+    else
+      from = from.nil? ? 0 : Primitive.int(from)
+      from += size if from < 0
+      from = 0 if from < 0
+      if len.nil?
+        to = size
+      else
+        len = Primitive.int(len)
+        return self if len <= 0
+        raise ArgumentError, "argument too big" if len > 1 << 59
+        to = from + len
+      end
+    end
+    i = from
+    while i < to
+      self[i] = block_given? ? yield(i) : v
+      i += 1
+    end
+    self
+  end
+  def fetch(i, d = (none = true; nil))
+    n = i.is_a?(Integer) ? i : Primitive.int(i)
+    return self[n] if n < size && n >= -size
+    return yield(i) if block_given?
+    raise IndexError, "index #{n} outside of array bounds: #{-size}...#{size}" if none
+    d
+  end
+  def fetch_values(*is, &b); is.map { |i| fetch(i, &b) }; end
+  def product(*o)
+    return __product(*o) unless block_given?
+    o = o.map { |x| Primitive.ary(x) }
+    __each_product(o, []) { |x| yield x }
+    self
+  end
+  def __each_product(rest, pre, &b)
+    each { |x| rest.empty? ? b.call(pre + [x]) : rest[0].__each_product(rest[1..], pre + [x], &b) }
+  end
+  def self.__choose(n, k); return 0 if k < 0 || k > n; r = 1; k.times { |i| r = r * (n - i) / (i + 1) }; r; end
+  def self.__arrange(n, k); return 0 if k < 0 || k > n; r = 1; k.times { |i| r *= n - i }; r; end
+  def combination(k)
+    k = Primitive.int(k)
+    return to_enum(:combination, k) { Array.__choose(size, k) } unless block_given?
+    (k < 0 || k > size ? [] : __comb(k)).each { |x| yield x }
+    self
+  end
+  def permutation(k = nil)
+    return to_enum(:permutation, *(k.nil? ? [] : [k])) { Array.__arrange(size, k.nil? ? size : Primitive.int(k)) } unless block_given?
+    k = k.nil? ? size : Primitive.int(k)
+    (k < 0 || k > size ? [] : __perm(k)).each { |x| yield x }
+    self
+  end
+  def repeated_combination(k)
+    k = Primitive.int(k)
+    return to_enum(:repeated_combination, k) { k < 0 ? 0 : k == 0 ? 1 : empty? ? 0 : Array.__choose(size + k - 1, k) } unless block_given?
+    __rcomb(k).each { |x| yield x } if k >= 0
+    self
+  end
+  def repeated_permutation(k)
+    k = Primitive.int(k)
+    return to_enum(:repeated_permutation, k) { k < 0 ? 0 : size**k } unless block_given?
+    __rperm(k).each { |x| yield x } if k >= 0
+    self
+  end
+  def __bsearch
+    lo = 0
+    hi = size
+    hit = nil
+    while lo < hi
+      m = lo + (hi - lo) / 2
+      r = yield(self[m])
+      if r == true
+        hit = m
+        hi = m
+      elsif r == false || r.nil?
+        lo = m + 1
+      elsif r.is_a?(Numeric)
+        return m if r == 0
+        r < 0 ? hi = m : lo = m + 1
+      else
+        raise TypeError, "wrong argument type #{r.class} (must be numeric, true, false or nil)"
+      end
+    end
+    hit
+  end
+  def bsearch; return to_enum(:bsearch) unless block_given?; i = __bsearch { |x| yield x }; i && self[i]; end
+  def bsearch_index; return to_enum(:bsearch_index) unless block_given?; __bsearch { |x| yield x }; end
+  def zip(*o)
+    o = o.map { |x| x.is_a?(Array) ? x : x.respond_to?(:to_ary) ? Primitive.ary(x) : x.respond_to?(:each) ? x.to_enum(:each) : raise(TypeError, "wrong argument type #{x.class} (must respond to :each)") }
+    i = -1
+    r = map { |x| i += 1; [x, *o.map { |y| y.is_a?(Array) ? y[i] : begin; y.next; rescue StopIteration; nil; end }] }
+    return r unless block_given?
+    r.each { |x| yield x }
+    nil
+  end
+  def take_while; return to_enum(:take_while) unless block_given?; i = 0; i += 1 while i < size && yield(self[i]); self[0, i]; end
+  def drop_while; return to_enum(:drop_while) unless block_given?; i = 0; i += 1 while i < size && yield(self[i]); self[i..]; end
+  def min(n = nil, &b)
+    return(b ? sort(&b) : sort).first(n) unless n.nil?
+    return __minmax(-1) unless b
+    r = nil
+    i = 0
+    while i < size
+      r = self[i] if i == 0 || Primitive.cmp(yield(self[i], r), self[i], r) < 0
+      i += 1
+    end
+    r
+  end
+  def max(n = nil, &b)
+    return(b ? sort(&b) : sort).reverse.first(n) unless n.nil?
+    return __minmax(1) unless b
+    r = nil
+    i = 0
+    while i < size
+      r = self[i] if i == 0 || Primitive.cmp(yield(self[i], r), self[i], r) > 0
+      i += 1
+    end
+    r
+  end
+  def minmax(&b); [min(&b), max(&b)]; end
+  def sum(init = 0); block_given? ? map { |x| yield x }.__sum(init) : __sum(init); end
+  def any?(p = (none = true; nil))
+    i = 0
+    while i < size
+      return true if none ? (block_given? ? yield(self[i]) : self[i]) : p === self[i]
+      i += 1
+    end
+    false
+  end
+  def all?(p = (none = true; nil))
+    i = 0
+    while i < size
+      return false unless none ? (block_given? ? yield(self[i]) : self[i]) : p === self[i]
+      i += 1
+    end
+    true
+  end
+  def none?(*a, &b); !any?(*a, &b); end
+  def one?(p = (none = true; nil))
+    n = 0
+    i = 0
+    while i < size
+      n += 1 if none ? (block_given? ? yield(self[i]) : self[i]) : p === self[i]
+      return false if n > 1
+      i += 1
+    end
+    n == 1
+  end
+  def to_h
+    h = {}
+    i = 0
+    while i < size
+      x = block_given? ? yield(self[i]) : self[i]
+      a = Primitive.try_ary(x) or raise TypeError, "wrong element type #{x.class} at #{i} (expected array)"
+      raise ArgumentError, "wrong array length at #{i} (expected 2, was #{a.size})" unless a.size == 2
+      h[a[0]] = a[1]
+      i += 1
+    end
+    h
+  end
+  def freeze; super; end
+  def shuffle(random: nil); dup.to_a.shuffle!(random: random); end
+  def shuffle!(random: nil)
+    Primitive.check_frozen(self)
+    i = size
+    while i > 1
+      j = Primitive.random(random, i)
+      i -= 1
+      self[i], self[j] = self[j], self[i]
+    end
+    self
+  end
+  # draws the same numbers in the same order as CRuby, so a seed gives the same sample
+  def sample(n = (none = true; nil), random: nil)
+    len = size
+    return(empty? ? nil : self[Primitive.random(random, len)]) if none
+    n = Primitive.int(n)
+    raise ArgumentError, "negative sample number" if n < 0
+    n = len if n > len
+    if n == 0
+      []
+    elsif n == 1
+      [self[Primitive.random(random, len)]]
+    elsif n == 2
+      i = Primitive.random(random, len)
+      j = Primitive.random(random, len - 1)
+      j += 1 if j >= i
+      [self[i], self[j]]
+    elsif n <= 10
+      picked = []
+      sorted = []
+      while picked.size < n
+        k = Primitive.random(random, len - picked.size)
+        at = 0
+        while at < sorted.size && k >= sorted[at]
+          k += 1
+          at += 1
+        end
+        sorted.insert(at, k)
+        picked << k
+      end
+      picked.map { |x| self[x] }
+    else
+      a = Array.new(self)
+      i = 0
+      while i < n
+        j = Primitive.random(random, len - i) + i
+        a[i], a[j] = a[j], a[i]
+        i += 1
+      end
+      a[0, n]
+    end
+  end
+  def __aref_seq(s); r = []; i = s.begin || 0; self[i..s.end]&.each_with_index { |x, k| r << x if k % s.step == 0 }; r; end
 end
 class Hash
   include Enumerable
@@ -292,7 +822,9 @@ class Regexp
 end
 class MatchData; def deconstruct; captures; end; def deconstruct_keys(k); h = {}; named_captures.each { |a, b| h[a.to_sym] = b }; h; end; end
 class String
-  def match(r, pos = 0, &b); (r.is_a?(String) ? Regexp.new(r) : r).match(self, pos, &b); end
+  def match(r, pos = 0, &b)
+    (r.is_a?(Regexp) ? r : Regexp.new(Primitive.str(r))).match(self, pos, &b)
+  end
   def __each_match(r)
     r = __rx(r)
     p = 0
@@ -304,67 +836,279 @@ class String
       p = m.__e > m.__b ? m.__e : m.__e + __clen(m.__e)
     end
   end
-  def gsub(r, t = (nt = true; nil), &b)
-    return to_enum(:gsub, r) if nt && !b
-    return(__gs(__rx(r), t, true) || dup) if t.is_a?(String)
-    __subb(r, t, false, &b)
+  def gsub(r, t = (none = true; nil), &b)
+    return to_enum(:gsub, r) if none && !b
+    r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
+    return __subb(r, t, false, &b) if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
+    __gs(__rx(r), Primitive.str(t), true) || String.new(self)
   end
-  def sub(r, t = nil, &b)
-    return(__gs(__rx(r), t, false) || dup) if t.is_a?(String)
-    __subb(r, t, true, &b)
+  def sub(r, t = (none = true; nil), &b)
+    raise ArgumentError, "wrong number of arguments (given 1, expected 2)" if none && !b
+    r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
+    return __subb(r, t, true, &b) if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
+    __gs(__rx(r), Primitive.str(t), false) || String.new(self)
   end
   def __subb(r, h, once)
-    o = +""
+    h = Primitive.hash(h) if h
+    o = "".dup.force_encoding(encoding)
     l = 0
     lm = nil
-    __each_match(r) { |m| lm = m; o << __bs(l, m.__b) << (h ? h[m[0]] : yield(m[0])).to_s; l = m.__e; break if once }
+    __each_match(r) do |m|
+      lm = m
+      __setlast(m)
+      o << __bs(l, m.__b) << (h ? h[m[0]] : yield(m[0])).to_s
+      l = m.__e
+      break if once
+    end
     __setlast(lm)
     o << __bs(l, bytesize)
   end
-  def gsub!(*a, &b); o = gsub(*a, &b); return nil if o == self && !$~; replace(o); end
-  def sub!(*a, &b); o = sub(*a, &b); return nil unless $~; replace(o); end
+  def gsub!(r, *a, &b)
+    return to_enum(:gsub!, r) if a.empty? && !b
+    Primitive.check_frozen(self)
+    o = gsub(r, *a, &b)
+    return nil unless $~
+    raise RuntimeError, "string modified" if frozen?
+    replace(o)
+  end
+  def sub!(r, *a, &b)
+    Primitive.check_frozen(self)
+    o = sub(r, *a, &b)
+    return nil unless $~
+    Primitive.check_frozen(self)
+    replace(o)
+  end
   def scan(r)
+    r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
     return __scan(__rx(r)) unless block_given?
     lm = nil
-    __each_match(r) { |m| lm = m; m.size == 1 ? yield(m[0]) : yield(m.captures) }
+    __each_match(r) { |m| lm = m; __setlast(m); m.size == 1 ? yield(m[0]) : yield(m.captures) }
     __setlast(lm)
     self
   end
-  alias __split split
   def split(r = nil, lim = 0)
-    return __split(r, lim) unless r.is_a?(Regexp)
-    return __split("", lim) if r.source == "" && lim == 0
-    a = []; l = 0; p = 0; n = bytesize
-    return a if n == 0
-    return [self] if lim == 1
-    while p <= n && (lim <= 0 || a.size < lim - 1)
-      m = __at(r, p)
-      break unless m
-      if m.__e == m.__b
-        break if m.__b >= n
-        if m.__b == l then p = l + __clen(l); m2 = __at(r, p); break if !m2; if m2.__b >= n && m2.__e == m2.__b then break end; m = m2 end
-      end
-      a << __bs(l, m.__b); a.concat(m.captures.compact) if m.size > 1; l = m.__e; p = m.__e == m.__b ? m.__e : m.__e
+    lim = Primitive.int(lim)
+    r = $; if r.nil?
+    unless r.nil? || r.is_a?(Regexp) || r.is_a?(String)
+      r = r.respond_to?(:to_str) ? Primitive.str(r) : raise(TypeError, "wrong argument type #{r.class} (expected Regexp)")
     end
-    a << __bs(l, n)
-    a.pop while lim == 0 && a.size > 0 && a.last.empty?
+    a = r.is_a?(Regexp) ? __split_rx(r, lim) : __split(r, lim)
+    return a unless block_given?
+    a.each { |x| yield x }
+    self
+  end
+  def __split_rx(r, lim)
+    n = bytesize
+    return [] if n == 0
+    return [String.new(self)] if lim == 1
+    a = []
+    from = at = 0
+    empty = false # the last match was empty, and may cut after the next character
+    while at <= n && (m = __at(r, at))
+      if m.__b == m.__e && m.__b == at
+        if empty
+          a << __bs(from, at)
+          from = at
+        else
+          at += at == n ? 1 : __clen(at)
+          empty = true
+          next
+        end
+      else
+        a << __bs(from, m.__b)
+        from = at = m.__e
+      end
+      empty = false
+      m.captures.each { |c| a << c if c }
+      break if lim > 0 && a.size >= lim - 1
+    end
+    a << __bs(from, n) if lim != 0 || n > from
+    a.pop while lim == 0 && !a.empty? && a.last.empty?
     a
   end
-  alias __aref []
-  def [](i, *r); return __aref(i, *r) unless i.is_a?(Regexp); m = i.match(self); m && m[r.size > 0 ? r[0] : 0]; end
+  def [](i, *r)
+    return __aref(i, *r) unless i.is_a?(Regexp)
+    raise ArgumentError, "wrong number of arguments (given #{r.size + 1}, expected 1..2)" if r.size > 1
+    m = i.match(self)
+    m && m[r.empty? ? 0 : r[0].is_a?(String) || r[0].is_a?(Symbol) ? r[0] : Primitive.int(r[0])]
+  end
   def slice(*a); self[*a]; end
-  def slice!(*a); r = self[*a]; return nil if r.nil?; if a[0].is_a?(Regexp) then m = $~; replace(m.pre_match + m.post_match) else self[*a] = "" end; r; end
-  alias __index index
-  def index(r, pos = 0); pos += size if pos < 0; return nil if pos < 0; return __index(r, pos) unless r.is_a?(Regexp); m = r.match(self, pos); m && m.begin(0); end
-  alias __sw start_with?
-  def start_with?(*a); a.any? { |x| x.is_a?(Regexp) ? (m = x.match(self)) && m.begin(0) == 0 : __sw(x) }; end
-  def partition(r); m = match(__rx(r)); m ? [m.pre_match, m[0], m.post_match] : [dup, "", ""]; end
-  def rpartition(r); i = rindex(r); i ? [self[0, i], self[i, r.size], self[(i + r.size)..]] : ["", "", dup]; end
-  def each_char; return to_enum(:each_char) unless block_given?; chars.each { |c| yield c }; self; end
-  def each_byte; bytes.each { |c| yield c }; self; end
-  def each_line; lines.each { |c| yield c }; self; end
-  def upto(e); i = self; while true; yield i; break if i == e || i.size > e.size; i = i.succ; end; self; end
-  def eql?(o); o.is_a?(String) && self == o; end
+  def []=(i, *r)
+    Primitive.check_frozen(self)
+    return __aset(i, *r) unless i.is_a?(Regexp)
+    v = Primitive.str(r[-1])
+    m = i.match(self) or raise IndexError, "regexp not matched"
+    g = r.size > 1 ? r[0] : 0
+    unless g.is_a?(String) || g.is_a?(Symbol)
+      g = Primitive.int(g)
+      raise IndexError, "index #{g} out of regexp" if g >= m.size || g < -m.size + 1 && g != 0
+      g += m.size if g < 0
+    end
+    b, e = m.byteoffset(g)
+    raise IndexError, "regexp group #{g} not matched" if b.nil?
+    replace(__bs(0, b) << v << __bs(e, bytesize))
+    r[-1]
+  end
+  def slice!(*a)
+    Primitive.check_frozen(self)
+    raise ArgumentError, "wrong number of arguments (given #{a.size}, expected 1..2)" if a.empty? || a.size > 2
+    r = self[*a]
+    return nil if r.nil?
+    if a[0].is_a?(Regexp)
+      m = $~
+      self[*a] = ""
+      Primitive.set_last_match(m)
+    elsif !(r.empty? && !a[0].is_a?(Integer))
+      self[*a] = ""
+    end
+    r
+  end
+  def index(r, pos = 0)
+    return __index(r, pos) unless r.is_a?(Regexp)
+    pos = Primitive.int(pos)
+    pos += size if pos < 0
+    if pos < 0 || pos > size
+      Primitive.set_last_match(nil)
+      return nil
+    end
+    m = r.match(self, pos)
+    m && m.begin(0)
+  end
+  def __last_match(r, p)
+    while p >= 0
+      m = r.__match_at(self, p) and break
+      p = p == 0 ? -1 : __prev(p)
+    end
+    Primitive.set_last_match(m)
+    m
+  end
+  def rindex(r, pos = (none = true; nil))
+    raise TypeError, "no implicit conversion from nil to integer" if pos.nil? && !none
+    return(none ? __rindex(r) : __rindex(r, pos)) unless r.is_a?(Regexp)
+    pos = none ? size : Primitive.int(pos)
+    pos += size if pos < 0
+    if pos < 0
+      Primitive.set_last_match(nil)
+      return nil
+    end
+    m = __last_match(r, __boff(pos > size ? size : pos))
+    m && m.begin(0)
+  end
+  def byteindex(r, pos = 0)
+    return __byteindex(r, pos) unless r.is_a?(Regexp)
+    pos = Primitive.int(pos)
+    pos += bytesize if pos < 0
+    if pos < 0 || pos > bytesize
+      Primitive.set_last_match(nil)
+      return nil
+    end
+    Primitive.need_boundary(self, pos)
+    m = __at(r, pos)
+    m && m.__b
+  end
+  def byterindex(r, pos = (none = true; nil))
+    raise TypeError, "no implicit conversion from nil to integer" if pos.nil? && !none
+    return(none ? __byterindex(r) : __byterindex(r, pos)) unless r.is_a?(Regexp)
+    pos = none ? bytesize : Primitive.int(pos)
+    pos += bytesize if pos < 0
+    if pos < 0
+      Primitive.set_last_match(nil)
+      return nil
+    end
+    pos = bytesize if pos > bytesize
+    Primitive.need_boundary(self, pos)
+    m = __last_match(r, pos)
+    m && m.__b
+  end
+  def start_with?(*a)
+    a.each do |x|
+      if x.is_a?(Regexp)
+        m = x.__match_at(self, 0)
+        Primitive.set_last_match(m)
+        return true if m
+      elsif __start_with?(x)
+        return true
+      end
+    end
+    false
+  end
+  def partition(r)
+    if r.is_a?(Regexp)
+      m = r.match(self)
+      return [String.new(self), "", ""] unless m
+      return [m.pre_match, m[0], m.post_match]
+    end
+    r = r.respond_to?(:to_str) ? Primitive.str(r) : raise(TypeError, "type mismatch: #{r.class} given")
+    i = byteindex(r) or return [String.new(self), "", ""]
+    [__bs(0, i), String.new(r), __bs(i + r.bytesize, bytesize)]
+  end
+  def rpartition(r)
+    if r.is_a?(Regexp)
+      m = __last_match(r, bytesize)
+      return ["", "", String.new(self)] unless m
+      return [m.pre_match, m[0], m.post_match]
+    end
+    r = r.respond_to?(:to_str) ? Primitive.str(r) : raise(TypeError, "type mismatch: #{r.class} given")
+    i = byterindex(r) or return ["", "", String.new(self)]
+    [__bs(0, i), String.new(r), __bs(i + r.bytesize, bytesize)]
+  end
+  def each_char; return to_enum(:each_char) { size } unless block_given?; a = __chars; i = 0; while i < a.size; yield a[i]; i += 1; end; self; end
+  def each_byte; return to_enum(:each_byte) { bytesize } unless block_given?; i = 0; while i < bytesize; yield getbyte(i); i += 1; end; self; end
+  def each_codepoint; return to_enum(:each_codepoint) { size } unless block_given?; __codes.each { |c| yield c }; self; end
+  def chars(&b); b ? each_char(&b) : __chars; end
+  def bytes(&b); b ? each_byte(&b) : __bytes; end
+  def codepoints(&b); b ? each_codepoint(&b) : __codes; end
+  def each_grapheme_cluster; return to_enum(:each_grapheme_cluster) { __graphemes.size } unless block_given?; __graphemes.each { |c| yield c }; self; end
+  def lines(*a, **kw, &b); b ? each_line(*a, **kw, &b) : __lines(*a, **kw); end
+  def each_line(*a, **kw); return to_enum(:each_line, *a, **kw) unless block_given?; __lines(*a, **kw).each { |c| yield c }; self; end
+  def grapheme_clusters(&b); b ? each_grapheme_cluster(&b) : __graphemes; end
+  def scrub(r = nil, &b); __scrub(r, &b) || String.new(self); end
+  def scrub!(r = nil, &b); Primitive.check_frozen(self); s = __scrub(r, &b); s ? replace(s) : self; end
+  def upto(last, exclusive = false)
+    return to_enum(:upto, last, exclusive) unless block_given?
+    last = Primitive.str(last)
+    if size == 1 && last.size == 1 && ascii_only? && last.ascii_only?
+      a = ord
+      b = last.ord
+      while exclusive ? a < b : a <= b
+        yield a.chr.force_encoding(encoding)
+        a += 1
+      end
+    elsif match?(/\A\d+\z/) && last.match?(/\A\d+\z/)
+      w = size
+      a = to_i
+      b = last.to_i
+      while exclusive ? a < b : a <= b
+        yield a.to_s.rjust(w, "0")
+        a += 1
+      end
+    else
+      n = self <=> last
+      return self if n > 0 && size >= last.size || exclusive && n == 0
+      s = String.new(self)
+      stop = last.succ
+      while exclusive ? s != last : true
+        yield s
+        break if !exclusive && s == last
+        s = s.succ
+        break if s.size > last.size || s.empty? || !exclusive && s == stop
+      end
+    end
+    self
+  end
+  def between?(a, b); self >= a && self <= b; end
+  def freeze; super; end
+end
+class Symbol
+  %i[capitalize downcase upcase swapcase].each { |n| define_method(n) { |*a| to_s.__send__(n, *a).to_sym } }
+  %i[succ next].each { |n| define_method(n) { to_s.succ.to_sym } }
+  %i[[] slice =~ match match? start_with? end_with?].each { |n| define_method(n) { |*a, &b| to_s.__send__(n, *a, &b) } }
+  def casecmp(o); o.is_a?(Symbol) ? to_s.casecmp(o.to_s) : nil; end
+  def casecmp?(o); o.is_a?(Symbol) ? to_s.casecmp?(o.to_s) : nil; end
+  def empty?; to_s.empty?; end
+  def encoding; to_s.encoding; end
+  def id2name; to_s; end
+  def ===(o); self == o; end
 end
 class Enumerator
   include Enumerable
@@ -374,12 +1118,19 @@ class Enumerator
     def yield(*x); @b.call(*x); end
     def call(*x); @b.call(*x); end
   end
-  def initialize(o = nil, m = nil, args = [], &b); @o = o; @m = m; @args = args; @b = b; end
-  def each(&b)
-    return self unless b
-    @b ? @b.call(Yielder.new(&b)) : @o.__send__(@m, *@args, &b)
+  def initialize(size = nil, &b)
+    raise ArgumentError, "no block given" unless b
+    @b = b
+    @size = size
   end
-  def with_index(off = 0); return to_enum(:with_index, off) unless block_given?; i = off - 1; each { |x| yield(x, i += 1) }; end
+  def self.__make(o, m, args, kw, size); allocate.__setup(o, m, args, kw, size); end
+  def __setup(o, m, args, kw, size); @o = o; @m = m; @args = args; @kw = kw; @size = size; self; end
+  def each(*a, &b)
+    return a.empty? ? self : Enumerator.__make(@o, @m, @args + a, @kw, @size) unless b
+    return @b.call(Yielder.new(&b), *a) if @b
+    @kw.empty? ? @o.__send__(@m, *@args, *a, &b) : @o.__send__(@m, *@args, *a, **@kw, &b)
+  end
+  def with_index(off = 0); off = off.nil? ? 0 : Primitive.int(off); return to_enum(:with_index, off) { size } unless block_given?; i = off - 1; each { |x| yield(x, i += 1) }; end
   def each_with_index(&b); return to_enum(:with_index, 0) unless b; with_index(0, &b); end
   def with_object(o); each { |x| yield x, o }; o; end
   def __fill
@@ -392,7 +1143,7 @@ class Enumerator
   def next; __fill; v = @buf[0]; @buf = nil; v; end
   def peek; __fill; @buf[0]; end
   def rewind; @f = @buf = @done = nil; self; end
-  def size; nil; end
+  def size; @size.is_a?(Proc) ? (@o ? @o.instance_exec(*@args, &@size) : @size.call) : @size; end
   def inspect; @b ? "#<Enumerator: #<Enumerator::Generator>:each>" : "#<Enumerator: #{@o.inspect}:#{@m}#{@args.empty? ? "" : "(" + @args.map(&:inspect).join(", ") + ")"}>"; end
   class Lazy
     include Enumerable

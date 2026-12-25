@@ -1,0 +1,221 @@
+using System.Numerics;
+
+namespace Boule.Runtime;
+
+/// <summary>Ruby's implicit conversions (to_int, to_str, to_ary...) and argument checks for methods written in C#.</summary>
+public static partial class RT
+{
+    /// <summary>How error messages name a value: its class, or nil, true and false themselves.</summary>
+    static string Named(Value v) => Kind(v);
+
+    static bool Responds(Value v, string n)
+    {
+        var m = ClassOf(v).Find(n);
+        if (m != null)
+            return m.V == Vis.Public;
+        if (v.O is not RObject || ClassOf(v).Find("respond_to?") is not { } r)
+            return false;
+        return (r.Owner != CKernel || ClassOf(v).Find("respond_to_missing?")?.Owner != CKernel)
+            && Truthy(r.CallN(v, null, r.Arity == 1 ? [RSymbol.Get(n)] : [RSymbol.Get(n), true]));
+    }
+
+    /// <summary>Calls a conversion method if the value has it; null result when it does not or answers nil.</summary>
+    static Value? TryConvert<T>(Value v, string method, string type)
+        where T : RBasic
+    {
+        if (v.O is T)
+            return v;
+        if (v.O == null || v.IsFlo)
+            return null;
+        Value r;
+        if (Responds(v, method))
+            r = Send(v, method);
+        else if (
+            v.O is RObject
+            && ClassOf(v).Find("method_missing") is { } mm
+            && mm.Owner != CBasic
+            && (ClassOf(v).Find("respond_to_missing?") is not { } rm || rm.Owner == CKernel)
+        )
+            // no respond_to_missing? to ask, so just try
+            try
+            {
+                r = Send(v, method);
+            }
+            catch (RubyError e) when (e.Exc.Class.Is(CNoMethodError))
+            {
+                return null;
+            }
+        else
+            return null;
+        if (r.IsNil)
+            return null;
+        return r.O is T
+            ? r
+            : throw Err(
+                CTypeError,
+                $"can't convert {Named(v)} to {type} ({Named(v)}#{method} gives {Named(r)})"
+            );
+    }
+
+    static RubyError NoConversion(Value v, string type) =>
+        Err(CTypeError, $"no implicit conversion of {Named(v)} into {type}");
+
+    public static RString ToStr(Value v) =>
+        v.O as RString
+        ?? (RString)
+            (TryConvert<RString>(v, "to_str", "String") ?? throw NoConversion(v, "String")).O;
+
+    public static RArray ToAry(Value v) =>
+        v.O as RArray
+        ?? (RArray)(TryConvert<RArray>(v, "to_ary", "Array") ?? throw NoConversion(v, "Array")).O;
+
+    public static RHash ToHash(Value v) =>
+        v.O as RHash
+        ?? (RHash)(TryConvert<RHash>(v, "to_hash", "Hash") ?? throw NoConversion(v, "Hash")).O;
+
+    /// <summary>An Integer of any size, through to_int.</summary>
+    public static Value ToInteger(Value v)
+    {
+        if (IsI(v))
+            return v;
+        if (v.IsFlo)
+            return double.IsFinite(v.D)
+                ? Big(new BigInteger(v.D))
+                : throw Err(CFloatDomain, FloS(v.D));
+        if (v.IsNil)
+            throw Err(CTypeError, "no implicit conversion from nil to integer");
+        if (
+            v.O is RString or RSymbol or RArray or RHash
+            || v.O == TrueO
+            || v.O == FalseO
+            || !Responds(v, "to_int")
+        )
+            throw NoConversion(v, "Integer");
+        var r = Send(v, "to_int");
+        return IsI(r)
+            ? r
+            : throw Err(
+                CTypeError,
+                $"can't convert {Named(v)} to Integer ({Named(v)}#to_int gives {Named(r)})"
+            );
+    }
+
+    /// <summary>An index or a count: an Integer that fits 64 bits.</summary>
+    public static long ToLong(Value v)
+    {
+        if (v.O == null)
+            return v.N;
+        if (v.IsFlo && double.IsFinite(v.D) && Math.Abs(v.D) >= 9.2233720368547758e18)
+            throw Err(CRangeError, $"float {FloS(v.D)} out of range of integer");
+        var i = ToInteger(v);
+        return i.O == null ? i.N : throw Err(CRangeError, "bignum too big to convert into 'long'");
+    }
+
+    static bool Same(Value a, Value b) => a.O == b.O && a.N == b.N;
+
+    /// <summary>Resolves a range against a length. Null when it starts outside.</summary>
+    static (int Start, int Length)? RangeOf(RRange r, int len)
+    {
+        long s = r.A.IsNil ? 0 : ToLong(r.A),
+            e = r.B.IsNil ? -1 : ToLong(r.B);
+        bool ex = r.Ex && !r.B.IsNil;
+        if (s < 0)
+            s += len;
+        if (s < 0 || s > len)
+            return null;
+        if (e < 0)
+            e += len;
+        if (!ex)
+            e++;
+        return ((int)s, (int)Math.Max(0, Math.Min(e, len) - s));
+    }
+
+    /// <summary>Defines a method with min to max arguments; max -1 means any number.</summary>
+    static void DA(RClass c, string n, int min, int max, FN f) => Def(c, n, new BiA(min, max, f));
+
+    sealed class BiA : Code
+    {
+        readonly int min,
+            max;
+        readonly FN f;
+        public bool wantsHash; // a trailing object with to_hash counts as options
+
+        public BiA(int min, int max, FN f)
+        {
+            (this.min, this.max, this.f) = (min, max, f);
+            Arity = min == max ? min : -min - 1;
+        }
+
+        public override Value CallN(Value s, Proc b, Value[] a)
+        {
+            if (a.Length < min || max >= 0 && a.Length > max)
+            {
+                // an empty **hash does not count
+                if (a.Length > 0 && a[^1].O is RHash { IsKw: true, Count: 0 })
+                    return CallN(s, b, a[..^1]);
+                throw ArgErr(
+                    a.Length,
+                    max < 0 ? $"{min}+"
+                        : min == max ? min
+                        : $"{min}..{max}"
+                );
+            }
+            if (a.Length > 0 && a[^1].O is RHash h)
+                h.IsKw = false;
+            else if (
+                a.Length > 0
+                && a[^1].O is RObject and not RClass
+                && wantsHash
+                && TryHash(a[^1]) is { } o
+            )
+                a = [.. a[..^1], o];
+            return f(s, b, a);
+        }
+    }
+
+    /// <summary>Takes a trailing options hash off the arguments.</summary>
+    static RHash Options(ref Value[] a)
+    {
+        if (a.Length == 0 || a[^1].O is not RHash h)
+            return null;
+        a = a[..^1];
+        return h;
+    }
+
+    // ---- recursion guards for structures that contain themselves
+    [ThreadStatic]
+    static HashSet<(object, object, int)> busy;
+
+    /// <summary>Runs body unless the same operation is already running on the same objects; then returns whenRecursive.</summary>
+    static T Guarded<T>(object a, object b, int op, T whenRecursive, Func<T> body)
+    {
+        busy ??= new(PairCmp.I);
+        if (!busy.Add((a, b, op)))
+            return whenRecursive;
+        try
+        {
+            return body();
+        }
+        finally
+        {
+            busy.Remove((a, b, op));
+        }
+    }
+
+    sealed class PairCmp : IEqualityComparer<(object, object, int)>
+    {
+        public static readonly PairCmp I = new();
+
+        public bool Equals((object, object, int) x, (object, object, int) y) =>
+            ReferenceEquals(x.Item1, y.Item1)
+            && ReferenceEquals(x.Item2, y.Item2)
+            && x.Item3 == y.Item3;
+
+        public int GetHashCode((object, object, int) x) =>
+            HashCode.Combine(
+                System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(x.Item1),
+                System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(x.Item2),
+                x.Item3
+            );
+    }
+}

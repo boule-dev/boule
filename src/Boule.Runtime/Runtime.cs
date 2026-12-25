@@ -169,82 +169,6 @@ public sealed class RBig : RBasic
     }
 }
 
-// Ruby strings are mutable byte buffers, not System.String. ascii: 0 unknown, 1 yes, 2 no
-public sealed class RString : RBasic
-{
-    public byte[] B;
-    public int L;
-    int ascii;
-
-    public RString(byte[] b, int l = -1)
-        : base(CString)
-    {
-        B = b;
-        L = l < 0 ? b.Length : l;
-    }
-
-    public RString(string s)
-        : this(Encoding.UTF8.GetBytes(s)) { }
-
-    public Span<byte> Sp => B.AsSpan(0, L);
-
-    public override string ToString() => Encoding.UTF8.GetString(B, 0, L);
-
-    public bool Ascii
-    {
-        get
-        {
-            if (ascii == 0)
-                ascii = System.Text.Ascii.IsValid(Sp) ? 1 : 2;
-            return ascii == 1;
-        }
-    }
-
-    public void Touch() => ascii = 0;
-
-    public void Append(ReadOnlySpan<byte> s)
-    {
-        if (L + s.Length > B.Length)
-            Array.Resize(ref B, Math.Max(L + s.Length, B.Length * 2));
-        s.CopyTo(B.AsSpan(L));
-        L += s.Length;
-        ascii = 0;
-    }
-
-    public void Set(byte[] b)
-    {
-        B = b;
-        L = b.Length;
-        ascii = 0;
-    }
-
-    public int Chars()
-    {
-        if (Ascii)
-            return L;
-        int n = 0;
-        foreach (var b in Sp)
-            if ((b & 0xC0) != 0x80)
-                n++;
-        return n;
-    }
-
-    public int ByteOff(int ch)
-    {
-        if (Ascii)
-            return ch;
-        int i = 0;
-        while (ch > 0 && i < L)
-        {
-            i++;
-            while (i < L && (B[i] & 0xC0) == 0x80)
-                i++;
-            ch--;
-        }
-        return i;
-    }
-}
-
 public sealed class RArray : RBasic
 {
     public Value[] A;
@@ -386,23 +310,28 @@ public sealed class RMatch : RObject
     public int L;
     public int[] G;
     public bool Asc;
+    public REnc Enc;
+
+    public RString Part(int from, int to) => new(B[from..to]) { Enc = Enc };
 
     public RMatch(RRegexp r, RString s, int[] g)
         : base(CMatch)
     {
         R = r;
         Asc = s.Ascii;
-        B = s.Frozen ? s.B : s.Sp.ToArray();
+        B = s.B; // not copied; see RString.Shared
+        s.Shared = true;
         L = s.L;
+        Enc = s.Enc;
         G = g;
     }
 
     public Value Grp(int i) =>
         i < 0 || i > R.X.NG || G[2 * i] < 0 || G[2 * i + 1] < 0
             ? Nil
-            : new RString(B[G[2 * i]..G[2 * i + 1]]);
+            : Part(G[2 * i], G[2 * i + 1]);
 
-    public int CO(int b) => Asc ? b : new RString(B[..b]).Chars();
+    public int CO(int b) => Asc ? b : Part(0, b).Chars();
 }
 
 public sealed class RRange : RBasic
@@ -2282,7 +2211,10 @@ public static partial class RT
         RClass sup = o.Class;
         if (o is RClass k && !k.IsMod && k.Super != null)
             sup = Sing(k.Super);
-        var s = new RClass("#<Class:" + (o is RClass q ? q.Name : Inspect(v)) + ">", sup)
+        var s = new RClass(
+            "#<Class:" + (o is RClass q ? q.Name : (v.O == Main ? "main" : AnyS(v))) + ">",
+            sup
+        )
         {
             IsSing = true,
             Attached = o,
@@ -2296,6 +2228,28 @@ public static partial class RT
     {
         if (c.IsMod || c.IsSing)
             throw Err(CNoMethodError, "undefined method 'new' for " + Desc(c));
+        for (var k = c; k != null; k = k.Super)
+        {
+            if (k == CObject)
+                break;
+            if (k == CString)
+                return new RString([]) { Class = c };
+            if (k == CArray)
+                return new RArray { Class = c };
+            if (k == CObject.K.GetValueOrDefault("Random").O)
+                return new RandomObj(c);
+            if (k == CHash)
+                return new RHash { Class = c };
+            if (
+                k == CInteger
+                || k == CFloat
+                || k == CSymbol
+                || k == CNil
+                || k == CTrue
+                || k == CFalse
+            )
+                throw Err(CTypeError, $"allocator undefined for {c.Name}");
+        }
         return new RObject(c);
     }
 
@@ -2491,16 +2445,25 @@ public static partial class RT
 
     public static void GvSet(string n, Value v) => G[n] = v;
 
+    public static Value StrLitIn(byte[] b, string enc) =>
+        new RString(b.AsSpan().ToArray()) { Enc = REnc.Find(enc) ?? REnc.Utf8 };
+
     public static Value StrLit(byte[] b) => new RString(b.AsSpan().ToArray());
 
     public static Value StrCat(Value[] p)
     {
         var s = new RString(new byte[32], 0);
+        Span<byte> digits = stackalloc byte[20];
         foreach (var v in p)
             if (v.O is RString r)
-                s.Append(r.Sp);
+                StrAppend(s, r);
+            else if (
+                v.O == null
+                && System.Buffers.Text.Utf8Formatter.TryFormat(v.N, digits, out int n)
+            )
+                s.Append(digits[..n]);
             else
-                s.Append(Encoding.UTF8.GetBytes(ToS(v)));
+                StrAppend(s, StrOf(v));
         return s;
     }
 
@@ -2859,9 +2822,7 @@ public static partial class RT
     public static void AliasM(Code from, string n, string o)
     {
         var c = from.DefTarget ?? CObject;
-        var m = (
-            c.Find(o) ?? throw Err(CNameError, $"undefined method '{o}' for class '{c.Name}'")
-        ).Clone();
+        var m = FindForChange(c, o).Clone();
         var ow = m.Owner;
         var nm = m.Name;
         Def(c, n, m);

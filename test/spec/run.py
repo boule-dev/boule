@@ -3,7 +3,7 @@
 
 The score is: examples passing on Boule / examples the reference Ruby passes with the same mini harness.
 
-usage: run.py --spec <ruby/spec checkout> [language core/string ...] [-v]
+usage: run.py --spec <ruby/spec checkout> [language core/string ...] [-v] [--files] [--match <regex>]
 The numbers in docs/status.md use ruby/spec b53ba1e221b8cfeb047f15ef0e6f2bf58a149364.
 """
 import argparse, collections, concurrent.futures as cf, os, pathlib, re, shutil, subprocess, sys
@@ -12,6 +12,7 @@ sys.path.insert(0, str(HERE.parent))
 from common import ARTIFACTS, BOULE, RUBY
 
 ap = argparse.ArgumentParser(); ap.add_argument("--spec", required=True); ap.add_argument("dirs", nargs="*", default=["language"]); ap.add_argument("-v", action="store_true")
+ap.add_argument("--files", action="store_true", help="failures per file"); ap.add_argument("--match", help="list failing examples in files matching this regex")
 o = ap.parse_args(); tree = ARTIFACTS / "spec"
 if tree.exists(): shutil.rmtree(tree)
 for d in ("language", "core", "shared", "fixtures"): shutil.copytree(pathlib.Path(o.spec) / d, tree / d)
@@ -25,7 +26,7 @@ def examples(cmd, script):
     res = collections.defaultdict(list)
     for l in text.decode("utf8", "replace").splitlines():
         a = l.split("\t")
-        if a[0] in ("PASS", "FAIL") and len(a) > 1: res[a[1]].append((a[0] == "PASS", a[2] if len(a) > 2 else ""))
+        if a[0] in ("PASS", "FAIL") and len(a) > 1: res[re.sub(r"#<(\w+):0x[^>]*>?", r"#<\1>", a[1])].append((a[0] == "PASS", a[2] if len(a) > 2 else ""))
     return res, err.decode("utf8", "replace")
 
 def run(f):
@@ -43,6 +44,14 @@ with cf.ThreadPoolExecutor(4) as pool:
                 g[1] += 1; mine = got.get(name, [])
                 if i < len(mine) and mine[i][0]: g[0] += 1
                 else: why[re.sub(r"'[^']*'", "'_'", mine[i][1])[:120] if i < len(mine) else "<no result>"] += 1
+        if o.files:
+            n = sum(p for r in want.values() for p, _ in r); k = sum(1 for name, r in want.items() for i, (p, _) in enumerate(r) if p and i < len(got.get(name, [])) and got[name][i][0])
+            if k < n: print(f"{n - k:5} of {n:4} fail  {f}")
+        if o.match and re.search(o.match, f):
+            for name, r in want.items():
+                for i, (p, _) in enumerate(r):
+                    mine = got.get(name, [])
+                    if p and not (i < len(mine) and mine[i][0]): print(f"- {name}\n    {mine[i][1] if i < len(mine) else '<no result>'}")
         if want and not got: dead.append((f, err.strip()[:160].replace("\n", " / ")))
 for k, (a, b) in groups.items(): print(f"{k:20} {a:5}/{b:5} {100*a/max(b,1):5.1f}%")
 a, b = (sum(g[i] for g in groups.values()) for i in (0, 1)); print(f"{'TOTAL':20} {a:5}/{b:5} {100*a/max(b,1):5.1f}%")

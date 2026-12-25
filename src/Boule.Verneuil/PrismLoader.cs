@@ -232,7 +232,7 @@ public unsafe partial class Loader
     Node Header(string file)
     {
         p = 9;
-        Str();
+        Compiler.SourceEncoding = Encoding.ASCII.GetString(Str());
         U();
         lines = new int[U()];
         for (int i = 0; i < lines.Length; i++)

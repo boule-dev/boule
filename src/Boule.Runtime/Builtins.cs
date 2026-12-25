@@ -139,24 +139,32 @@ public static partial class RT
             return DD(a) == DD(b);
         }
         if (a.O is RString x)
-            return b.O is RString y && x.Sp.SequenceEqual(y.Sp);
+            return b.O is RString y
+                ? StrEq(x, y)
+                : b.O is RObject && Responds(b, "to_str") && Truthy(Send(b, "==", a));
         if (a.O is RArray p)
         {
-            if (b.O is not RArray q || p.L != q.L)
-                return false;
-            for (int i = 0; i < p.L; i++)
-                if (!Eq(p.A[i], q.A[i]))
-                    return false;
-            return true;
+            if (b.O is not RArray q)
+                return b.O is RObject && Responds(b, "to_ary") && Truthy(Send(b, "==", a));
+            return p.L == q.L && Nested(p, q, 2, true, () =>
+                {
+                    for (int i = 0; i < p.L; i++)
+                        if (i >= q.L || !Same(p.A[i], q.A[i]) && !Eq(p.A[i], q.A[i]))
+                            return false;
+                    return true;
+                });
         }
         if (a.O is RHash h)
         {
             if (b.O is not RHash k || h.Count != k.Count)
                 return false;
-            foreach (var (kk, v) in h.Items())
-                if (!k.Try(kk, out var w) || !Eq(v, w))
-                    return false;
-            return true;
+            return Nested(h, k, 2, true, () =>
+            {
+                foreach (var (kk, v) in h.Items())
+                    if (!k.Try(kk, out var w) || !Eq(v, w))
+                        return false;
+                return true;
+            });
         }
         if (a.O is RRange r)
             return b.O is RRange s && Eq(r.A, s.A) && Eq(r.B, s.B) && r.Ex == s.Ex;
@@ -183,16 +191,23 @@ public static partial class RT
             return m.Owner != CKernel && Truthy(m.Call1(a, null, b));
         }
         if (a.O is RArray p && b.O is RArray q)
-        {
-            if (p.L != q.L)
-                return false;
-            for (int i = 0; i < p.L; i++)
-                if (!Eql(p.A[i], q.A[i]))
-                    return false;
-            return true;
-        }
+            return p.L == q.L && Nested(p, q, 3, true, () =>
+                {
+                    for (int i = 0; i < p.L; i++)
+                        if (i >= q.L || !Eql(p.A[i], q.A[i]))
+                            return false;
+                    return true;
+                });
+        if (a.O is RString s1 && b.O is RString s2)
+            return StrEq(s1, s2);
         return a.O.Class == b.O.Class && Eq(a, b);
     }
+
+    [ThreadStatic]
+    static HashSet<object> hashing;
+
+    [ThreadStatic]
+    static bool hashCycle;
 
     public static int HashOf(Value v)
     {
@@ -208,10 +223,27 @@ public static partial class RT
         }
         if (v.O is RArray a)
         {
-            var h = new HashCode();
-            foreach (var x in a.Sp)
-                h.Add(HashOf(x));
-            return h.ToHashCode();
+            // a structure that contains itself hashes to a constant as a whole, so equal ones hash alike
+            hashing ??= new(ReferenceEqualityComparer.Instance);
+            bool outer = hashing.Count == 0;
+            if (outer)
+                hashCycle = false;
+            if (!hashing.Add(a))
+            {
+                hashCycle = true;
+                return 0;
+            }
+            try
+            {
+                var h = new HashCode();
+                for (int i = 0; i < a.L && !hashCycle; i++)
+                    h.Add(HashOf(a.A[i]));
+                return outer && hashCycle ? 0x5EED : h.ToHashCode();
+            }
+            finally
+            {
+                hashing.Remove(a);
+            }
         }
         if (v.O is RHash hh)
             return hh.Count;
@@ -308,47 +340,15 @@ public static partial class RT
 
     static string AnyS(Value v) => $"#<{ClassOf(v).Real().Name}>";
 
+    /// <summary>A name given as a String or Symbol.</summary>
     public static string Str(Value v) =>
-        v.O is RString or RSymbol
-            ? ToS(v)
-            : throw Err(CTypeError, $"no implicit conversion of {Kind(v)} into String");
+        v.O is RSymbol y ? y.Name
+        : TryStr(v) is { } s ? s.ToString()
+        : throw Err(CTypeError, $"{Inspect(v)} is not a symbol nor a string");
 
-    static RString RS(Value v) =>
-        v.O as RString ?? throw Err(CTypeError, $"no implicit conversion of {Kind(v)} into String");
+    static RString RS(Value v) => ToStr(v);
 
-    static long Int(Value v) =>
-        v.O == null ? v.N
-        : v.IsFlo ? (long)v.D
-        : throw Err(
-            CTypeError,
-            v.IsNil
-                ? "no implicit conversion from nil to integer"
-                : $"no implicit conversion of {Kind(v)} into Integer"
-        );
-
-    static string InsS(string s)
-    {
-        var b = new StringBuilder("\"");
-        for (int i = 0; i < s.Length; i++)
-        {
-            char c = s[i];
-            b.Append(
-                c switch
-                {
-                    '"' => "\\\"",
-                    '\\' => "\\\\",
-                    '\n' => "\\n",
-                    '\t' => "\\t",
-                    '\r' => "\\r",
-                    '\x1b' => "\\e",
-                    '\0' => "\\0",
-                    '#' when i + 1 < s.Length && s[i + 1] is '{' or '$' or '@' => "\\#",
-                    _ => c < 32 ? $"\\x{(int)c:X2}" : c.ToString(),
-                }
-            );
-        }
-        return b.Append('"').ToString();
-    }
+    static long Int(Value v) => ToLong(v);
 
     static bool Ident(string s) =>
         s.Length > 0
@@ -392,9 +392,9 @@ public static partial class RT
         || s.StartsWith('@') && Ident(s.TrimStart('@'))
         || s.StartsWith('$')
             ? ":" + s
-            : ":" + InsS(s);
+            : ":" + InspectStr(new RString(s));
 
-    public static Value SrcEnc() => ((RClass)CObject.K["Encoding"].O).K["UTF_8"];
+    public static Value SrcEnc(string name) => REnc.Find(name) ?? REnc.Utf8;
 
     [ThreadStatic]
     static HashSet<object> insp;
@@ -425,7 +425,7 @@ public static partial class RT
         switch (v.O)
         {
             case RString s:
-                return InsS(s.ToString());
+                return InspectStr(s).ToString();
             case RSymbol y:
                 return InsSym(y.Name);
             case RArray a:
@@ -443,7 +443,7 @@ public static partial class RT
                                             ? (
                                                 Ident(y.Name) && y.Name[^1] != '='
                                                     ? y.Name
-                                                    : InsS(y.Name)
+                                                    : InspectStr(new RString(y.Name)).ToString()
                                             ) + ": "
                                             : Inspect(e.K) + " => "
                                     ) + Inspect(e.V)
@@ -473,22 +473,49 @@ public static partial class RT
             return double.IsNaN(x) || double.IsNaN(y) ? Nil : (long)x.CompareTo(y);
         }
         if (a.O is RString s && b.O is RString t)
-            return (long)Math.Sign(s.Sp.SequenceCompareTo(t.Sp));
+        {
+            int r = Math.Sign(s.Sp.SequenceCompareTo(t.Sp));
+            // same bytes in incomparable encodings are ordered by encoding
+            if (r == 0 && !StrEq(s, t))
+                r = REnc.All.IndexOf(s.Enc) > REnc.All.IndexOf(t.Enc) ? 1 : -1;
+            return (long)r;
+        }
         if (a.O is RSymbol p && b.O is RSymbol q)
             return (long)Math.Sign(string.CompareOrdinal(p.Name, q.Name));
         if (a.O is RArray c && b.O is RArray d)
-        {
-            for (int i = 0; i < c.L && i < d.L; i++)
+            return Nested(c, d, 1, Nil, () =>
             {
-                var r = Cmp(c.A[i], d.A[i]);
-                if (r.O != null || r.N != 0)
-                    return r;
-            }
-            return (long)c.L.CompareTo(d.L);
-        }
+                for (int i = 0; i < c.L && i < d.L; i++)
+                {
+                    var r = Send2(c.A[i], "<=>", d.A[i]);
+                    if (r.O != null || r.N != 0)
+                        return r;
+                }
+                return (long)c.L.CompareTo(d.L);
+            });
         if (a.O is RObject && ClassOf(a).Find("<=>") is { } m && m.Owner != CKernel)
             return m.Call1(a, null, b);
         return Eq(a, b) ? 0L : Nil;
+    }
+
+    /// <summary>a.op(b) with a shortcut for the built-in types.</summary>
+    static Value Send2(Value a, string op, Value b) => a.O is RObject ? Send(a, op, b) : Cmp(a, b);
+
+    [ThreadStatic]
+    static int depth;
+
+    /// <summary>Runs an operation on two containers. Only once it is nested deeply does it start looking for cycles.</summary>
+    static T Nested<T>(object a, object b, int op, T whenRecursive, Func<T> body)
+    {
+        depth++;
+        try
+        {
+            return depth > 4 ? Guarded(a, b, op, whenRecursive, body) : body();
+        }
+        finally
+        {
+            depth--;
+        }
     }
 
     static int CmpI(Value a, Value b)
@@ -532,121 +559,6 @@ public static partial class RT
             Out.WriteByte(10);
     }
 
-    static string Fmt(string f, Span<Value> a)
-    {
-        var o = new StringBuilder();
-        int ai = 0;
-        for (int i = 0; i < f.Length; i++)
-        {
-            if (f[i] != '%')
-            {
-                o.Append(f[i]);
-                continue;
-            }
-            i++;
-            if (f[i] == '%')
-            {
-                o.Append('%');
-                continue;
-            }
-            string fl = "";
-            while ("-+ 0#".Contains(f[i]))
-                fl += f[i++];
-            int w = 0,
-                pr = -1;
-            while (char.IsDigit(f[i]))
-                w = w * 10 + f[i++] - '0';
-            if (f[i] == '.')
-            {
-                i++;
-                pr = 0;
-                while (char.IsDigit(f[i]))
-                    pr = pr * 10 + f[i++] - '0';
-            }
-            var v = a[ai++];
-            string s;
-            switch (f[i])
-            {
-                case 'd':
-                case 'i':
-                case 'u':
-                    s = (v.IsFlo ? new BigInteger(Math.Floor(v.D)) : BI(v)).ToString();
-                    break;
-                case 'f':
-                    s = DD(v).ToString("F" + (pr < 0 ? 6 : pr), CultureInfo.InvariantCulture);
-                    break;
-                case 'e':
-                {
-                    s = DD(v).ToString("e" + (pr < 0 ? 6 : pr), CultureInfo.InvariantCulture);
-                    int k = s.LastIndexOfAny(['+', '-']);
-                    s = s[..(k + 1)] + int.Parse(s[(k + 1)..]).ToString("00");
-                    break;
-                }
-                case 'x':
-                    s = ((long)BI(v)).ToString("x");
-                    break;
-                case 'b':
-                    s = Convert.ToString((long)BI(v), 2);
-                    break;
-                case 'o':
-                    s = Convert.ToString((long)BI(v), 8);
-                    break;
-                case 'p':
-                    s = Inspect(v);
-                    break;
-                default:
-                    s = ToS(v);
-                    if (pr >= 0 && s.Length > pr)
-                        s = s[..pr];
-                    break;
-            }
-            if (fl.Contains('+') && s[0] != '-' && f[i] != 's')
-                s = "+" + s;
-            if (s.Length < w)
-                s =
-                    fl.Contains('-') ? s.PadRight(w)
-                    : fl.Contains('0')
-                        ? (
-                            s[0] is '-' or '+'
-                                ? s[0] + s[1..].PadLeft(w - 1, '0')
-                                : s.PadLeft(w, '0')
-                        )
-                    : s.PadLeft(w);
-            o.Append(s);
-        }
-        return o.ToString();
-    }
-
-    static (int, int)? Rng(RRange r, int len)
-    {
-        long s = r.A.IsNil ? 0 : Int(r.A),
-            e = r.B.IsNil ? len - 1 : Int(r.B);
-        if (s < 0)
-            s += len;
-        if (e < 0)
-            e += len;
-        if (r.Ex && !r.B.IsNil)
-            e--;
-        if (s < 0 || s > len)
-            return null;
-        if (e >= len)
-            e = len - 1;
-        return ((int)s, (int)Math.Max(0, e - s + 1));
-    }
-
-    static Value StrSub(RString s, long i, long n)
-    {
-        int l = s.Chars();
-        if (i < 0)
-            i += l;
-        if (i < 0 || i > l || n < 0)
-            return Nil;
-        n = Math.Min(n, l - i);
-        int a = s.ByteOff((int)i),
-            b = s.ByteOff((int)(i + n));
-        return new RString(s.B[a..b]);
-    }
-
     static RClass Cl(string n, RClass s, bool m = false)
     {
         var c = new RClass(n, s, m);
@@ -662,41 +574,28 @@ public static partial class RT
 
     static Value V(string s) => new RString(s);
 
-    static Value MapS(Value s, Func<string, string> f) => V(f(s.O.ToString()));
-
-    static Value ParseI(string s, int bas, bool strict)
+    static RString Frozen(RString s)
     {
-        var t = s.Trim().Replace("_", "");
-        int i = 0;
-        if (i < t.Length && t[i] is '-' or '+')
-            i++;
-        int st = i;
-        BigInteger r = 0;
-        while (i < t.Length)
-        {
-            int d =
-                char.IsDigit(t[i]) ? t[i] - '0'
-                : char.IsLetter(t[i]) ? char.ToLower(t[i]) - 'a' + 10
-                : 99;
-            if (d >= bas)
-                break;
-            r = r * bas + d;
-            i++;
-        }
-        if (strict && (i == st || i < t.Length))
-            throw Err(CArgumentError, $"invalid value for Integer(): {InsS(s)}");
-        return Big(t.StartsWith('-') ? -r : r);
+        s.Frozen = true;
+        return s;
     }
 
-    static double ParseF(string s, bool strict)
-    {
-        var m = System.Text.RegularExpressions.Regex.Match(
-            s,
-            @"^\s*[-+]?\d[\d_]*(\.\d+)?([eE][-+]?\d+)?"
+    /// <summary>The method that alias, private and the like act on. Modules also see Object's methods.</summary>
+    static Code FindForChange(RClass c, string n) =>
+        c.Find(n)
+        ?? (c.IsMod ? CObject.Find(n) : null)
+        ?? throw Err(
+            CNameError,
+            $"undefined method '{n}' for {(c.IsMod ? "module" : "class")} '{Inspect(c)}'"
         );
-        if (strict && m.Length != s.TrimEnd().Length || strict && !m.Success)
-            throw Err(CArgumentError, $"invalid value for Float(): {InsS(s)}");
-        return m.Success ? double.Parse(m.Value.Replace("_", ""), CultureInfo.InvariantCulture) : 0;
+
+    static Value Copied(Value from, RBasic to)
+    {
+        if (side.TryGetValue(from.O, out var vars))
+            foreach (var (n, x) in vars)
+                side.GetOrCreateValue(to)[n] = x;
+        Send(to, "initialize_copy", from);
+        return to;
     }
 
     static Value DupV(Value v)
@@ -704,9 +603,9 @@ public static partial class RT
         switch (v.O)
         {
             case RString s:
-                return new RString(s.Sp.ToArray());
+                return Copied(v, new RString([]) { Class = s.Class.Real() });
             case RArray a:
-                return new RArray(a.Sp.ToArray());
+                return Copied(v, new RArray { Class = a.Class.Real() });
             case RHash h:
             {
                 var n = new RHash { Def = h.Def, DefP = h.DefP };
@@ -799,6 +698,39 @@ public static partial class RT
         Cl("Interrupt", Cl("SignalException", CException));
         Cl("ThreadError", CStandardError);
         Cl("ClosedQueueError", CStopIteration);
+        BootEncoding();
+        var P0 = Cl("Primitive", null, true); // conversions and checks for prelude.rb
+        var prim = Sing(P0);
+        D1(prim, "int", (s, a) => ToInteger(a));
+        D1(prim, "str", (s, a) => ToStr(a));
+        D1(prim, "ary", (s, a) => ToAry(a));
+        D1(prim, "hash", (s, a) => ToHash(a));
+        D1(prim, "try_ary", (s, a) => TryAry(a) is { } x ? x : Nil);
+        D1(prim, "name", (s, a) => RSymbol.Get(Str(a)));
+        D1(prim, "check_frozen", (s, a) =>
+        {
+            Fz(a.O);
+            return Nil;
+        });
+        D1(prim, "set_last_match", (s, a) => LastMatch = a);
+        DA(prim, "need_boundary", 2, 2, (s, b, a) =>
+        {
+            NeedBoundary(S(a[0]), a[1].N);
+            return Nil;
+        });
+        DA(prim, "cmp", 3, 3, (s, b, a) => (long)SortResult(a[0], a[1], a[2]));
+        DA(prim, "random", 2, 2, (s, b, a) =>
+        {
+            long n = a[1].N;
+            if (a[0].IsNil)
+                return Random.Shared.NextInt64(n);
+            if (!Responds(a[0], "rand"))
+                throw NoConversion(a[0], "Random");
+            long r = ToLong(Send(a[0], "rand", n));
+            return r >= 0 && r < n
+                ? r
+                : throw Err(CRangeError, $"random number too {(r < 0 ? "small" : "big")} {r}");
+        });
         NilO.Class = CNil;
         TrueO.Class = CTrue;
         FalseO.Class = CFalse;
@@ -907,11 +839,30 @@ public static partial class RT
         D0(K, "to_s", s => s.O == Main ? V("main") : V(AnyS(s)));
         D0(K, "itself", s => s);
         DN(K, "dup", (s, b, a) => DupV(s));
-        DN(K, "clone", (s, b, a) =>
+        DA(K, "clone", 0, 1, (s, b, a) =>
         {
+            var opt = Options(ref a);
+            var freeze = opt != null && opt.Try(RSymbol.Get("freeze"), out var f) ? f : Nil;
+            if (!freeze.IsNil && freeze.O != TrueO && freeze.O != FalseO)
+                throw Err(CArgumentError, $"unexpected value for freeze: {Named(freeze)}");
             var d = DupV(s);
-            if (d.O != null && d.O != s.O && !(a.Length > 0))
-                d.O.Frozen = s.O.Frozen;
+            if (d.O == null || d.O == s.O)
+                return freeze.O == FalseO && s.O is not (null or RClass)
+                    ? throw Err(CArgumentError, $"can't unfreeze {Named(s)}")
+                    : d;
+            // singleton methods and extended modules come along
+            if (s.O.Class.IsSing && s.O is not RClass)
+            {
+                var from = s.O.Class;
+                var to = Sing(d);
+                foreach (var (n, m) in from.M)
+                    Def(to, n, m.Clone());
+                to.Inc.AddRange(from.Inc);
+                foreach (var (n, v) in from.K)
+                    to.K[n] = v;
+                Invalidate(null);
+            }
+            d.O.Frozen = freeze.IsNil ? s.O.Frozen : Truthy(freeze);
             return d;
         });
         D0(K, "inspect", s =>
@@ -1057,28 +1008,67 @@ public static partial class RT
             });
             DN(fs, "read", (s, b, a) => new RString(File.ReadAllBytes(Str(a[0]))));
         }
-        DN(K, "format", (s, b, a) => V(Fmt(ToS(a[0]), a.AsSpan(1))));
-        DN(K, "sprintf", (s, b, a) => V(Fmt(ToS(a[0]), a.AsSpan(1))));
-        DN(K, "printf", (s, b, a) =>
+        FN format = (s, b, a) => Format.Run(ToStr(a[0]), a[1..]);
+        DA(K, "format", 1, -1, format);
+        DA(K, "sprintf", 1, -1, format);
+        DA(K, "printf", 0, -1, (s, b, a) =>
         {
-            Out.Write(Encoding.UTF8.GetBytes(Fmt(ToS(a[0]), a.AsSpan(1))));
+            if (a.Length == 0)
+                return Nil;
+            if (a[0].O is RString)
+                Out.Write(((RString)format(s, b, a).O).Sp);
+            else
+                Send(a[0], "write", format(s, b, a[1..]));
             return Nil;
         });
-        DN(K, "Integer", (s, b, a) =>
-            a[0].O is RString
-                ? ParseI(ToS(a[0]), a.Length > 1 && a[1].O == null ? (int)a[1].N : 10, true)
-            : a[0].IsFlo ? Big(new BigInteger(a[0].D))
-            : IsI(a[0]) ? a[0]
-            : throw Err(CTypeError, $"can't convert {Kind(a[0])} into Integer")
-        );
-        DN(K, "Float", (s, b, a) => a[0].O is RString ? ParseF(ToS(a[0]), true) : DD(a[0]));
+        // Integer(x, base = 0, exception: true), Float(x, exception: true)
+        static Value Quietly(RHash opt, Func<Value> f)
+        {
+            if (opt == null || !opt.Try(RSymbol.Get("exception"), out var x) || Truthy(x))
+                return f();
+            try
+            {
+                return f();
+            }
+            catch (RubyError e) when (e.Exc.Class.Is(CStandardError))
+            {
+                return Nil;
+            }
+        }
+        DA(K, "Integer", 1, 3, (s, b, a) =>
+        {
+            var opt = Options(ref a);
+            return Quietly(opt, () =>
+            {
+                if (a.Length < 2 || a[1].IsNil)
+                    return KernelInteger(a[0]);
+                var t = TryStr(a[0])
+                    ?? throw Err(CArgumentError, "base specified for non string value");
+                long radix = ToLong(a[1]);
+                if (radix == 1 || Math.Abs(radix) > 36)
+                    throw Err(CArgumentError, $"invalid radix {radix}");
+                return ParseInteger(t, (int)radix, true)
+                    ?? throw Err(CArgumentError, $"invalid value for Integer(): {InspectStr(t)}");
+            });
+        });
+        DA(K, "Float", 1, 2, (s, b, a) =>
+        {
+            var opt = Options(ref a);
+            return Quietly(opt, () => KernelFloat(a[0]));
+        });
         D1(K, "String", (s, a) => V(ToS(a)));
         D1(K, "Array", (s, a) => ToA(a));
-        var rng = new Random(42);
-        DN(K, "rand", (s, b, a) =>
-            a.Length > 0 && a[0].O == null ? (Value)rng.NextInt64(a[0].N) : rng.NextDouble()
-        );
         D0(K, "gc", s => Nil);
+        DA(K, "exit!", 0, 1, (s, b, a) =>
+        {
+            Out.Flush();
+            Environment.Exit(
+                a.Length == 0 || a[0].O == TrueO ? 0
+                : a[0].O == FalseO ? 1
+                : (int)ToLong(a[0])
+            );
+            return Nil;
+        });
         DN(K, "exit", (s, b, a) =>
         {
             Out.Flush();
@@ -1216,14 +1206,7 @@ public static partial class RT
                 foreach (var x in a)
                 foreach (var y in ToA(x).Sp)
                 {
-                    var m = (
-                        c.Find(Str(y))
-                        ?? (c.IsMod ? CObject.Find(Str(y)) : null)
-                        ?? throw Err(
-                            CNameError,
-                            $"undefined method '{Str(y)}' for class '{Inspect(s)}'"
-                        )
-                    ).Clone();
+                    var m = FindForChange(c, Str(y)).Clone();
                     var o = m.Owner;
                     m.V = v;
                     c.M[Str(y)] = m;
@@ -1270,17 +1253,22 @@ public static partial class RT
             Def(CObject, Str(a[0]), new ProcMethod(b ?? ToProc(a[1])));
             return a[0];
         });
-        DN(M, "alias_method", (s, b, a) =>
+        DA(M, "alias_method", 2, 2, (s, b, a) =>
         {
             var c = (RClass)s.O;
-            var m = c.Find(Str(a[1])).Clone();
-            var o = m.Owner;
-            var nm = m.Name;
-            Def(c, Str(a[0]), m);
-            m.Owner = o;
-            m.Name = nm;
-            return a[0];
+            string to = Str(a[0]),
+                from = Str(a[1]);
+            var m = FindForChange(c, from).Clone();
+            var (owner, name) = (m.Owner, m.Name);
+            Def(c, to, m);
+            m.Owner = owner;
+            m.Name = name;
+            return RSymbol.Get(to);
         });
+        foreach (var n in new[] { "fork", "system", "spawn", "exec", "`" })
+            DN(K, n, (s, b, a) =>
+                throw Err(CNotImpl, $"{n}() function is unimplemented on this machine")
+            );
         DN(M, "remove_method", (s, b, a) =>
         {
             foreach (var x in a)
@@ -1375,13 +1363,13 @@ public static partial class RT
             );
             D0(c, "integer?", s => IsI(s));
             D0(c, "finite?", s => double.IsFinite(DD(s)));
-            D0(c, "inspect", s => V(ToS(s)));
+            D0(c, "inspect", s => AsciiStr(ToS(s)));
         }
         var N = CInteger;
         DN(N, "to_s", (s, b, a) =>
         {
             if (a.Length == 0 || a[0].N == 10)
-                return V(BI(s).ToString());
+                return AsciiStr(BI(s).ToString());
             var x = BigInteger.Abs(BI(s));
             if (x.IsZero)
                 return V("0");
@@ -1403,9 +1391,25 @@ public static partial class RT
             var x = BI(s);
             return Big(FDiv(x + m / 2, m) * m);
         });
-        D0(N, "chr", s =>
-            s.N < 128 ? new RString(new[] { (byte)s.N }) : V(char.ConvertFromUtf32((int)s.N))
-        );
+        DA(N, "chr", 0, 1, (s, b, a) =>
+        {
+            var v = BI(s);
+            if (v.Sign < 0 || v > uint.MaxValue)
+                throw Err(
+                    CRangeError,
+                    v.Sign < 0 || s.O == null
+                        ? $"{v} out of char range"
+                        : "bignum out of char range"
+                );
+            var e =
+                a.Length > 0 ? ToEnc(a[0])
+                : v < 128 ? REnc.Ascii
+                : v < 256 ? REnc.Binary
+                : Send(CEncoding, "default_internal").O as REnc;
+            return e == null
+                ? throw Err(CRangeError, $"{v} out of char range")
+                : CharFor((long)v, e);
+        });
         D0(N, "even?", s => BI(s).IsEven);
         D0(N, "odd?", s => !BI(s).IsEven);
         D0(N, "succ", s => Num("+", s, 1L));
@@ -1441,7 +1445,7 @@ public static partial class RT
             return Big(r);
         });
         var F = CFloat;
-        D0(F, "to_s", s => V(FloS(s.D)));
+        D0(F, "to_s", s => AsciiStr(FloS(s.D)));
         F0 toi = s =>
             double.IsFinite(s.D) ? Big(new BigInteger(s.D)) : throw Err(CFloatDomain, FloS(s.D));
         D0(F, "to_i", toi);
@@ -1500,7 +1504,9 @@ public static partial class RT
         DN(Sing(CMath), "pow", (s, b, a) => Math.Pow(DD(a[0]), DD(a[1])));
         DN(Sing(CMath), "atan2", (s, b, a) => Math.Atan2(DD(a[0]), DD(a[1])));
         DN(Sing(CMath), "hypot", (s, b, a) => Math.Sqrt(DD(a[0]) * DD(a[0]) + DD(a[1]) * DD(a[1])));
-        D0(CNil, "to_s", s => V(""));
+        var nilStr = AsciiStr("");
+        nilStr.Frozen = true;
+        D0(CNil, "to_s", s => nilStr);
         D0(CNil, "to_a", s => new RArray());
         D0(CNil, "to_i", s => 0L);
         D0(CNil, "to_f", s => 0.0);
@@ -1511,7 +1517,11 @@ public static partial class RT
         foreach (var c in new[] { CTrue, CFalse })
         {
             bool t = c == CTrue;
-            D0(c, "to_s", s => V(t ? "true" : "false"));
+            D0(c, "to_s", s => new RString(t ? "true" : "false")
+            {
+                Enc = REnc.Ascii,
+                Frozen = true,
+            });
             D0(c, "inspect", s => V(t ? "true" : "false"));
             D1(c, "&", (s, a) => t && Truthy(a));
             D1(c, "|", (s, a) => t || Truthy(a));
@@ -1748,7 +1758,6 @@ public static partial class RT
             DN(CKernel, "abort", (s, b, a) => throw Err((RClass)CObject.K["SystemExit"].O, "exit"));
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
             DN(CKernel, "at_exit", (s, b, a) => b);
-            DN(CKernel, "srand", (s, b, a) => 0L);
             D1(CKernel, "!~", (s, a) => !Truthy(Send(s, "=~", a)));
             DN(CKernel, "singleton_method", (s, b, a) =>
                 ClassOf(s).IsSing && ClassOf(s).M.TryGetValue(Str(a[0]), out var m)
@@ -1764,60 +1773,10 @@ public static partial class RT
                     )
             );
             D0(CBasic, "__id__", s => Send(s, "object_id"));
-            var enc = Cl("Encoding", CObject);
-            foreach (
-                var n in new[]
-                {
-                    "UTF_8",
-                    "US_ASCII",
-                    "ASCII_8BIT",
-                    "BINARY",
-                    "UTF_16LE",
-                    "UTF_16BE",
-                    "UTF_32LE",
-                    "UTF_32BE",
-                    "EUC_JP",
-                    "Shift_JIS",
-                    "SHIFT_JIS",
-                    "ISO_8859_1",
-                    "Windows_1252",
-                    "EUC_KR",
-                    "UTF_16",
-                    "UTF_32",
-                    "UTF_7",
-                    "ISO_8859_9",
-                    "IBM437",
-                    "Windows_31J",
-                    "ISO_2022_JP",
-                    "EMACS_MULE",
-                    "Big5",
-                }
-            )
-            {
-                var o = new RObject(enc);
-                IvPut(o, "@name", V(n.Replace('_', '-')));
-                enc.K[n] = o;
-            }
-            enc.K["BINARY"] = enc.K["ASCII_8BIT"];
-            D0(enc, "name", s => IvAt(s, "@name"));
-            D0(enc, "to_s", s => IvAt(s, "@name"));
-            DN(Sing(enc), "default_external", (s, b, a) => enc.K["UTF_8"]);
-            DN(Sing(enc), "default_internal", (s, b, a) => Nil);
-            DN(Sing(enc), "default_external=", (s, b, a) => a[0]);
-            DN(Sing(enc), "default_internal=", (s, b, a) => a[0]);
-            foreach (
-                var n in new[]
-                {
-                    "CompatibilityError",
-                    "UndefinedConversionError",
-                    "InvalidByteSequenceError",
-                    "ConverterNotFoundError",
-                }
-            )
-                enc.K[n] = new RClass("Encoding::" + n, CObject.K["EncodingError"].O as RClass);
         }
         RxB();
         BootBacktrace();
+        BootRandom();
         Sym();
         StrB();
         RxS();
@@ -1923,8 +1882,15 @@ public static partial class RT
         return MkRx(b.ToString(), f);
     }
 
+    static void NeedValid(RString s)
+    {
+        if (!s.Valid && s.Enc != REnc.Binary)
+            throw Err(CArgumentError, $"invalid byte sequence in {s.Enc.Name}");
+    }
+
     public static RMatch RxMatch(RRegexp r, RString s, int from, bool set = true)
     {
+        NeedValid(s);
         var g = from < 0 || from > s.L ? null : r.X.Match(s.B, s.L, from, s.Ascii);
         var m = g == null ? null : new RMatch(r, s, g);
         if (set)
@@ -1939,8 +1905,8 @@ public static partial class RT
             ? n switch
             {
                 "$&" => m.Grp(0),
-                "$`" => new RString(m.B[..m.G[0]]),
-                "$'" => new RString(m.B[m.G[1]..m.L]),
+                "$`" => m.Part(0, m.G[0]),
+                "$'" => m.Part(m.G[1], m.L),
                 _ => LastG(m),
             }
             : Nil;
@@ -2017,7 +1983,7 @@ public static partial class RT
 
     static RString Subj(Value v) => v.O is RSymbol y ? new RString(y.Name) : RS(v);
 
-    public static string SubTpl(RMatch m, RString t)
+    public static byte[] SubTpl(RMatch m, RString t)
     {
         var o = new MemoryStream();
         var s = t.Sp;
@@ -2042,6 +2008,8 @@ public static partial class RT
                 o.Write(m.B, 0, m.G[0]);
             else if (c == '\'')
                 o.Write(m.B, m.G[1], m.L - m.G[1]);
+            else if (c == '+')
+                put(LastG(m));
             else if (c == '\\')
                 o.WriteByte(c);
             else if (c == 'k' && i + 1 < s.Length && s[i + 1] == '<')
@@ -2057,7 +2025,7 @@ public static partial class RT
                 o.WriteByte(c);
             }
         }
-        return Encoding.UTF8.GetString(o.ToArray());
+        return o.ToArray();
     }
 
     static void RxB()
@@ -2117,6 +2085,14 @@ public static partial class RT
             var m = RxMatch((RRegexp)s.O, Subj(a), 0);
             return m == null ? Nil : (long)m.CO(m.G[0]);
         });
+        DA(X, "__match_at", 2, 2, (s, b, a) =>
+        {
+            var q = Subj(a[0]);
+            NeedValid(q);
+            var x = ((RRegexp)s.O).X;
+            var g = new int[x.NR];
+            return x.MatchAt(q.B, q.L, (int)a[1].N, g) ? new RMatch((RRegexp)s.O, q, g) : Nil;
+        });
         DN(X, "__match", (s, b, a) =>
         {
             if (a[0].IsNil)
@@ -2125,7 +2101,7 @@ public static partial class RT
                 return Nil;
             }
             var q = Subj(a[0]);
-            long p = a.Length > 1 ? a[1].N : 0;
+            long p = a.Length > 1 ? ToLong(a[1]) : 0;
             int n = q.Chars();
             if (p < 0)
                 p += n;
@@ -2184,9 +2160,9 @@ public static partial class RT
         D0(M, "to_a", s => all(T(s)));
         D0(M, "captures", s => new RArray(all(T(s)).A[1..]));
         D0(M, "to_s", s => T(s).Grp(0));
-        D0(M, "pre_match", s => new RString(T(s).B[..T(s).G[0]]));
-        D0(M, "post_match", s => new RString(T(s).B[T(s).G[1]..T(s).L]));
-        D0(M, "string", s => new RString(T(s).B[..T(s).L]) { Frozen = true });
+        D0(M, "pre_match", s => T(s).Part(0, T(s).G[0]));
+        D0(M, "post_match", s => T(s).Part(T(s).G[1], T(s).L));
+        D0(M, "string", s => Frozen(T(s).Part(0, T(s).L)));
         D0(M, "regexp", s => T(s).R);
         foreach (var n in new[] { "size", "length" })
             D0(M, n, s => (long)T(s).R.X.NG + 1);
@@ -2234,7 +2210,7 @@ public static partial class RT
         });
         D0(M, "__e", s => (long)T(s).G[1]);
         D0(M, "__b", s => (long)T(s).G[0]);
-        D1(M, "__tpl", (s, a) => V(SubTpl(T(s), RS(a))));
+        D1(M, "__tpl", (s, a) => new RString(SubTpl(T(s), RS(a))));
     }
 
     static void RxS()
@@ -2243,8 +2219,10 @@ public static partial class RT
         RString S(Value v) => (RString)v.O;
         D1(T, "__rx", (s, a) => ToRx(a));
         DN(T, "__at", (s, b, a) => RxMatch((RRegexp)a[0].O, S(s), (int)a[1].N) is { } m ? m : Nil);
-        DN(T, "__bs", (s, b, a) => new RString(S(s).B[(int)a[0].N..(int)a[1].N]));
-        D1(T, "__clen", (s, a) => a.N >= S(s).L ? 1L : (long)RxH.Len(S(s).B, (int)a.N, S(s).L));
+        D1(T, "__prev", (s, a) => (long)S(s).PrevChar((int)a.N));
+        D1(T, "__boff", (s, a) => (long)S(s).ByteOff((int)a.N));
+        DN(T, "__bs", (s, b, a) => S(s).Sub((int)a[0].N, (int)a[1].N));
+        D1(T, "__clen", (s, a) => a.N >= S(s).L ? 1L : (long)S(s).CharLen((int)a.N));
         D1(T, "__setlast", (s, a) =>
         {
             LastMatch = a;
@@ -2265,7 +2243,11 @@ public static partial class RT
             var tp = RS(a[1]);
             bool all = Truthy(a[2]);
             bool lit = tp.Sp.IndexOf((byte)'\\') < 0;
-            var o = new RString(new byte[str.L + 16], 0);
+            NeedValid(str);
+            var o = new RString(new byte[str.L + 16], 0)
+            {
+                Enc = REnc.Compatible(str, tp) ?? str.Enc,
+            };
             int p = 0,
                 last = 0;
             RMatch lm = null;
@@ -2279,13 +2261,13 @@ public static partial class RT
                 if (lit)
                     o.Append(tp.Sp);
                 else
-                    o.Append(Encoding.UTF8.GetBytes(SubTpl(lm, tp)));
+                    o.Append(SubTpl(lm, tp));
                 last = g[1];
                 if (g[1] > g[0])
                     p = g[1];
                 else
                 {
-                    int l = g[1] < str.L ? RxH.Len(str.B, g[1], str.L) : 1;
+                    int l = g[1] < str.L ? str.CharLen(g[1]) : 1;
                     if (g[1] < str.L)
                         o.Append(str.B.AsSpan(g[1], l));
                     p = g[1] + l;
@@ -2305,6 +2287,7 @@ public static partial class RT
         {
             var x = (RRegexp)a[0].O;
             var str = S(s);
+            NeedValid(str);
             var r = new RArray();
             int p = 0;
             RMatch lm = null;
@@ -2316,7 +2299,7 @@ public static partial class RT
                     break;
                 lg = g;
                 if (x.X.NG == 0)
-                    r.Push(new RString(str.B[g[0]..g[1]]));
+                    r.Push(str.Sub(g[0], g[1]));
                 else
                 {
                     var c = new Value[x.X.NG];
@@ -2324,10 +2307,10 @@ public static partial class RT
                         c[i] =
                             g[2 * i + 2] < 0 || g[2 * i + 3] < 0
                                 ? Nil
-                                : new RString(str.B[g[2 * i + 2]..g[2 * i + 3]]);
+                                : str.Sub(g[2 * i + 2], g[2 * i + 3]);
                     r.Push(new RArray(c));
                 }
-                p = g[1] > g[0] ? g[1] : g[1] + (g[1] < str.L ? RxH.Len(str.B, g[1], str.L) : 1);
+                p = g[1] > g[0] ? g[1] : g[1] + (g[1] < str.L ? str.CharLen(g[1]) : 1);
             }
             if (lg != null)
                 lm = new RMatch(x, str, lg);
@@ -2339,769 +2322,21 @@ public static partial class RT
     static void Sym()
     {
         var Y = CSymbol;
-        D0(Y, "to_s", s => V(ToS(s)));
-        D0(Y, "name", s => V(ToS(s)));
+        D0(Y, "to_s", s => SymStr((RSymbol)s.O));
+        D0(Y, "name", s =>
+        {
+            var n = SymStr((RSymbol)s.O);
+            n.Frozen = true;
+            return n;
+        });
         D0(Y, "to_sym", s => s);
         D0(Y, "to_proc", s => CodeProc.FromSym(ToS(s)));
         D0(Y, "inspect", s => V(Inspect(s)));
-        D0(Y, "length", s => (long)ToS(s).Length);
-        D0(Y, "size", s => (long)ToS(s).Length);
-        D1(Y, "<=>", (s, a) => Cmp(s, a));
-        D0(Y, "upcase", s => RSymbol.Get(ToS(s).ToUpperInvariant()));
-        D1(Y, "[]", (s, a) => Send(V(ToS(s)), "[]", a));
+        D0(Y, "length", s => (long)SymStr((RSymbol)s.O).Chars());
+        D0(Y, "size", s => (long)SymStr((RSymbol)s.O).Chars());
+        D0(Y, "hash", s => (long)HashOf(s));
+        D1(Y, "<=>", (s, a) => a.O is RSymbol ? Cmp(s, a) : Nil);
         D1(Y, "==", (s, a) => s.O == a.O);
-    }
-
-    static void StrB()
-    {
-        var T = CString;
-        RString S(Value v) => (RString)v.O;
-        DN(Sing(T), "new", (s, b, a) =>
-            a.Length > 0 && a[0].O is RString q ? new RString(q.Sp.ToArray()) : V("")
-        );
-        D1(T, "+", (s, a) =>
-        {
-            var x = S(s);
-            var y = RS(a);
-            var r = new byte[x.L + y.L];
-            x.Sp.CopyTo(r);
-            y.Sp.CopyTo(r.AsSpan(x.L));
-            return new RString(r);
-        });
-        D1(T, "<<", (s, a) =>
-        {
-            Fz(s.O);
-            if (a.O == null)
-                S(s).Append(Encoding.UTF8.GetBytes(char.ConvertFromUtf32((int)a.N)));
-            else
-                S(s).Append(RS(a).Sp);
-            return s;
-        });
-        DN(T, "concat", (s, b, a) =>
-        {
-            Fz(s.O);
-            foreach (var x in a)
-                S(s).Append(RS(x).Sp.ToArray());
-            return s;
-        });
-        D1(T, "*", (s, a) =>
-        {
-            if (Int(a) < 0)
-                throw Err(CArgumentError, "argument must be non-negative");
-            var x = S(s);
-            var r = new byte[x.L * a.N];
-            for (int i = 0; i < a.N; i++)
-                x.Sp.CopyTo(r.AsSpan(i * x.L));
-            return new RString(r);
-        });
-        D1(T, "%", (s, a) => V(Fmt(ToS(s), a.O is RArray q ? q.Sp : new[] { a })));
-        foreach (var n in new[] { "==", "===" })
-            D1(T, n, (s, a) => Eq(s, a));
-        D1(T, "<=>", (s, a) => a.O is RString ? Cmp(s, a) : Nil);
-        F0 len = s => (long)S(s).Chars();
-        D0(T, "length", len);
-        D0(T, "size", len);
-        D0(T, "bytesize", s => (long)S(s).L);
-        D0(T, "to_s", s => s);
-        D0(T, "to_str", s => s);
-        D0(T, "inspect", s => V(Inspect(s)));
-        foreach (var n in new[] { "to_sym", "intern" })
-            D0(T, n, s => RSymbol.Get(ToS(s)));
-        DN(T, "to_i", (s, b, a) => ParseI(ToS(s), a.Length > 0 ? (int)a[0].N : 10, false));
-        D0(T, "to_f", s => ParseF(ToS(s), false));
-        D0(T, "empty?", s => S(s).L == 0);
-        D0(T, "hash", s => (long)HashOf(s));
-        D0(T, "bytes", s => new RArray(S(s).Sp.ToArray().Select(b => (Value)(long)b).ToArray()));
-        D1(T, "getbyte", (s, a) => a.N < S(s).L ? (long)S(s).B[a.N] : Nil);
-        D0(T, "ord", s => (long)char.ConvertToUtf32(ToS(s), 0));
-        D0(T, "b", s => DupV(s));
-        D0(T, "+@", s => s.O.Frozen ? DupV(s) : s);
-        D0(T, "-@", s => s.O.Frozen ? s : new RString(S(s).Sp.ToArray()) { Frozen = true });
-        D0(T, "valid_encoding?", s => System.Text.Unicode.Utf8.IsValid(S(s).Sp));
-        D0(T, "ascii_only?", s => S(s).Ascii);
-        foreach (
-            var (n, f) in new (string, Func<string, string>)[]
-            {
-                ("upcase", x => x.ToUpperInvariant()),
-                ("downcase", x => x.ToLowerInvariant()),
-                ("strip", x => x.Trim(' ', '\n', '\t', '\r', '\0')),
-                ("lstrip", x => x.TrimStart(' ', '\n', '\t', '\r')),
-                ("rstrip", x => x.TrimEnd(' ', '\n', '\t', '\r')),
-                ("chomp", x =>
-                    x.EndsWith("\r\n") ? x[..^2]
-                    : x.EndsWith('\n') ? x[..^1]
-                    : x
-                ),
-                ("chop", x => x.Length > 0 ? x[..^1] : x),
-                ("capitalize", x =>
-                    x.Length > 0 ? char.ToUpperInvariant(x[0]) + x[1..].ToLowerInvariant() : x
-                ),
-                ("swapcase", x => new string(
-                    x.Select(c => char.IsUpper(c) ? char.ToLower(c) : char.ToUpper(c)).ToArray()
-                )),
-                ("reverse", x =>
-                {
-                    var e = x.EnumerateRunes().Reverse();
-                    return string.Concat(e.Select(r => r.ToString()));
-                }),
-            }
-        )
-        {
-            D0(T, n, s => MapS(s, f));
-            D0(T, n + "!", s =>
-            {
-                Fz(s.O);
-                var o = ToS(s);
-                var q = f(o);
-                S(s).Set(Encoding.UTF8.GetBytes(q));
-                return q == o ? Nil : s;
-            });
-        }
-        D0(T, "succ", s => V(Succ(ToS(s))));
-        D0(T, "next", s => V(Succ(ToS(s))));
-        foreach (var n in new[] { "[]", "slice" })
-            DN(T, n, (s, b, a) =>
-            {
-                var x = S(s);
-                if (a.Length == 2)
-                    return StrSub(x, Int(a[0]), Int(a[1]));
-                if (a[0].O == null)
-                {
-                    long i = a[0].N;
-                    int l = x.Chars();
-                    if (i < 0)
-                        i += l;
-                    return i < 0 || i >= l ? Nil : StrSub(x, i, 1);
-                }
-                if (a[0].O is RRange r)
-                    return Rng(r, x.Chars()) is { } q ? StrSub(x, q.Item1, q.Item2) : Nil;
-                return x.Sp.IndexOf(RS(a[0]).Sp) >= 0 ? DupV(a[0]) : Nil;
-            });
-        DN(T, "[]=", (s, b, a) =>
-        {
-            Fz(s.O);
-            var x = S(s);
-            long i,
-                n = 1;
-            if (a[0].O is RString f)
-            {
-                i = ToS(s).IndexOf(f.ToString(), StringComparison.Ordinal);
-                n = f.Chars();
-            }
-            else if (a[0].O is RRange r)
-            {
-                var q = Rng(r, x.Chars()).Value;
-                i = q.Item1;
-                n = q.Item2;
-            }
-            else
-            {
-                i = Int(a[0]);
-                if (i < 0)
-                    i += x.Chars();
-                if (a.Length == 3)
-                    n = Int(a[1]);
-            }
-            int p = x.ByteOff((int)i),
-                e = x.ByteOff((int)Math.Min(i + n, x.Chars()));
-            x.Set([.. x.B[..p], .. RS(a[^1]).Sp, .. x.B[e..x.L]]);
-            return a[^1];
-        });
-        D1(T, "include?", (s, a) => S(s).Sp.IndexOf(RS(a).Sp) >= 0);
-        DN(T, "start_with?", (s, b, a) => a.Any(x => S(s).Sp.StartsWith(RS(x).Sp)));
-        DN(T, "end_with?", (s, b, a) => a.Any(x => S(s).Sp.EndsWith(RS(x).Sp)));
-        DN(T, "index", (s, b, a) =>
-        {
-            var x = S(s);
-            int st = a.Length > 1 ? x.ByteOff((int)a[1].N) : 0;
-            if (st > x.L)
-                return Nil;
-            int i = x.B.AsSpan(st, x.L - st).IndexOf(RS(a[0]).Sp);
-            return i < 0 ? Nil : (long)new RString(x.B[..(st + i)]).Chars();
-        });
-        DN(T, "rindex", (s, b, a) =>
-        {
-            int i = S(s).Sp.LastIndexOf(RS(a[0]).Sp);
-            return i < 0 ? Nil : (long)new RString(S(s).B[..i]).Chars();
-        });
-        DN(T, "split", (s, b, a) =>
-        {
-            var x = ToS(s);
-            var sep = a.Length > 0 && !a[0].IsNil ? ToS(a[0]) : " ";
-            long lim = a.Length > 1 ? a[1].N : 0;
-            IEnumerable<string> r =
-                sep == " " ? x.Split((char[])null, StringSplitOptions.RemoveEmptyEntries)
-                : sep == "" ? x.EnumerateRunes().Select(q => q.ToString())
-                : lim > 0 ? x.Split(sep, (int)lim)
-                : x.Split(sep);
-            var l = r.ToList();
-            if (lim == 0)
-                while (l.Count > 0 && l[^1] == "")
-                    l.RemoveAt(l.Count - 1);
-            return new RArray(l.Select(V).ToArray());
-        });
-        D0(T, "chars", s => new RArray(
-            ToS(s).EnumerateRunes().Select(q => V(q.ToString())).ToArray()
-        ));
-        D0(T, "lines", s =>
-        {
-            var x = ToS(s);
-            var l = new List<Value>();
-            int p = 0;
-            while (p < x.Length)
-            {
-                int e = x.IndexOf('\n', p);
-                if (e < 0)
-                    e = x.Length - 1;
-                l.Add(V(x[p..(e + 1)]));
-                p = e + 1;
-            }
-            return new RArray(l.ToArray());
-        });
-        DN(T, "__gsub", (s, b, a) => V(ToS(s).Replace(ToS(a[0]), ToS(a[1]))));
-        DN(T, "gsub", (s, b, a) => V(ToS(s).Replace(ToS(a[0]), ToS(a[1]))));
-        DN(T, "sub", (s, b, a) =>
-        {
-            var x = ToS(s);
-            var f = ToS(a[0]);
-            int i = x.IndexOf(f, StringComparison.Ordinal);
-            return V(i < 0 ? x : x[..i] + ToS(a[1]) + x[(i + f.Length)..]);
-        });
-        D1(T, "replace", (s, a) =>
-        {
-            Fz(s.O);
-            S(s).Set(RS(a).Sp.ToArray());
-            return s;
-        });
-        D0(T, "clear", s =>
-        {
-            Fz(s.O);
-            S(s).Set([]);
-            return s;
-        });
-        FN pad(int m) =>
-            (s, b, a) =>
-            {
-                var x = ToS(s);
-                int w = (int)a[0].N;
-                var pd = a.Length > 1 ? ToS(a[1]) : " ";
-                int n = w - x.EnumerateRunes().Count();
-                if (n <= 0)
-                    return DupV(s);
-                string rp(int k) => string.Concat(Enumerable.Repeat(pd, k / pd.Length + 1))[..k];
-                return V(
-                    m == 0 ? x + rp(n)
-                    : m == 1 ? rp(n) + x
-                    : rp(n / 2) + x + rp(n - n / 2)
-                );
-            };
-        DN(T, "ljust", pad(0));
-        DN(T, "rjust", pad(1));
-        DN(T, "center", pad(2));
-        HashSet<Rune> set(string p)
-        {
-            bool neg = p.Length > 1 && p[0] == '^';
-            var h = new HashSet<Rune>();
-            for (int i = neg ? 1 : 0; i < p.Length; i++)
-                if (i + 2 < p.Length && p[i + 1] == '-')
-                {
-                    for (char c = p[i]; c <= p[i + 2]; c++)
-                        h.Add(new Rune(c));
-                    i += 2;
-                }
-                else
-                    h.Add(new Rune(p[i]));
-            return h;
-        }
-        bool inS(string p, HashSet<Rune> h, Rune r) =>
-            h.Contains(r) != (p.Length > 1 && p[0] == '^');
-        D1(T, "count", (s, a) =>
-        {
-            var p = ToS(a);
-            var h = set(p);
-            return (long)ToS(s).EnumerateRunes().Count(r => inS(p, h, r));
-        });
-        D1(T, "delete", (s, a) =>
-        {
-            var p = ToS(a);
-            var h = set(p);
-            return V(string.Concat(ToS(s).EnumerateRunes().Where(r => !inS(p, h, r))));
-        });
-        DN(T, "squeeze", (s, b, a) =>
-        {
-            var o = new StringBuilder();
-            foreach (var c in ToS(s))
-                if (o.Length == 0 || o[^1] != c)
-                    o.Append(c);
-            return V(o.ToString());
-        });
-        DN(T, "tr", (s, b, a) =>
-        {
-            string ex(string p)
-            {
-                var o = "";
-                for (int i = 0; i < p.Length; i++)
-                    if (i + 2 < p.Length && p[i + 1] == '-')
-                    {
-                        for (char c = p[i]; c <= p[i + 2]; c++)
-                            o += c;
-                        i += 2;
-                    }
-                    else
-                        o += p[i];
-                return o;
-            }
-            var f = ex(ToS(a[0]));
-            var t = ex(ToS(a[1]));
-            return V(
-                new string(
-                    ToS(s)
-                        .Select(c =>
-                        {
-                            int i = f.IndexOf(c);
-                            return i < 0 ? c : t[Math.Min(i, t.Length - 1)];
-                        })
-                        .ToArray()
-                )
-            );
-        });
-        D0(T, "hex", s =>
-        {
-            var x = ToS(s);
-            return ParseI(x.StartsWith("0x") ? x[2..] : x, 16, false);
-        });
-        D1(T, "delete_prefix", (s, a) =>
-            MapS(s, x => x.StartsWith(ToS(a)) ? x[ToS(a).Length..] : x)
-        );
-        D1(T, "delete_suffix", (s, a) =>
-            MapS(s, x => x.EndsWith(ToS(a)) ? x[..^ToS(a).Length] : x)
-        );
-        DN(T, "encoding", (s, b, a) => ((RClass)CObject.K["Encoding"].O).K["UTF_8"]);
-        DN(T, "encode", (s, b, a) => DupV(s));
-        DN(T, "unicode_normalize", (s, b, a) => V(ToS(s).Normalize()));
-        DN(T, "scrub", (s, b, a) => V(ToS(s)));
-        DN(T, "force_encoding", (s, b, a) => s);
-        D0(T, "upto_", s => s);
-        D0(T, "sum", s =>
-        {
-            long t = 0;
-            foreach (var b in S(s).Sp)
-                t += b;
-            return t & 0xffff;
-        });
-    }
-
-    static string Succ(string s)
-    {
-        if (s == "")
-            return "";
-        var c = s.ToCharArray();
-        int i = c.Length - 1;
-        for (; ; )
-        {
-            if (c[i] == 'z')
-            {
-                c[i] = 'a';
-            }
-            else if (c[i] == 'Z')
-            {
-                c[i] = 'A';
-            }
-            else if (c[i] == '9')
-            {
-                c[i] = '0';
-            }
-            else
-            {
-                c[i]++;
-                return new string(c);
-            }
-            if (i == 0 || !char.IsLetterOrDigit(c[i - 1]))
-            {
-                var f = c[i] == '0' ? '1' : c[i];
-                return new string(c)[..i] + f + new string(c)[i..];
-            }
-            i--;
-        }
-    }
-
-    static void ArrB()
-    {
-        var A = CArray;
-        RArray R(Value v) => (RArray)v.O;
-        RArray W(Value v)
-        {
-            Fz(v.O);
-            return R(v);
-        }
-        Value NA(IEnumerable<Value> e) => new RArray(e.ToArray());
-        FN aref = (s, b, a) =>
-        {
-            var x = R(s);
-            if (a.Length == 2)
-            {
-                long i = Int(a[0]),
-                    n = Int(a[1]);
-                if (i < 0)
-                    i += x.L;
-                if (i < 0 || i > x.L || n < 0)
-                    return Nil;
-                return new RArray(x.A[(int)i..(int)Math.Min(x.L, i + n)]);
-            }
-            if (a[0].O is RRange r)
-                return Rng(r, x.L) is { } q ? new RArray(x.A[q.Item1..(q.Item1 + q.Item2)]) : Nil;
-            return x.Get(Int(a[0]));
-        };
-        DN(A, "[]", aref);
-        DN(A, "slice", aref);
-        D1(A, "at", (s, a) => R(s).Get(Int(a)));
-        DN(A, "[]=", (s, b, a) =>
-        {
-            var x = W(s);
-            if (a.Length == 2 && a[0].O is not RRange)
-            {
-                x.Set(Int(a[0]), a[1]);
-                return a[1];
-            }
-            long i,
-                n;
-            if (a.Length == 3)
-            {
-                i = Int(a[0]);
-                n = Int(a[1]);
-                if (i < 0)
-                    i += x.L;
-            }
-            else
-            {
-                var q = Rng((RRange)a[0].O, x.L).Value;
-                i = q.Item1;
-                n = q.Item2;
-            }
-            while (x.L < i)
-                x.Push(Nil);
-            var l = x.Sp.ToArray().ToList();
-            l.RemoveRange((int)i, (int)Math.Min(n, l.Count - i));
-            l.InsertRange((int)i, a[^1].O is RArray y ? y.Sp.ToArray() : [a[^1]]);
-            x.A = l.ToArray();
-            x.L = l.Count;
-            return a[^1];
-        });
-        DN(Sing(A), "new", (s, b, a) =>
-        {
-            if (a.Length > 0 && a[0].O is RArray q)
-                return DupV(a[0]);
-            var n = a.Length > 0 ? Int(a[0]) : 0;
-            if (n < 0)
-                throw Err(CArgumentError, "negative array size");
-            var v = new Value[n];
-            if (b != null)
-                for (int i = 0; i < n; i++)
-                    v[i] = Un(b.Call1(b.Self, null, (long)i));
-            else
-                Array.Fill(v, a.Length > 1 ? a[1] : Nil);
-            return new RArray(v);
-        });
-        D1(A, "<<", (s, a) =>
-        {
-            W(s).Push(a);
-            return s;
-        });
-        foreach (var n in new[] { "push", "append" })
-            DN(A, n, (s, b, a) =>
-            {
-                var x = W(s);
-                foreach (var v in a)
-                    x.Push(v);
-                return s;
-            });
-        DN(A, "pop", (s, b, a) =>
-        {
-            var x = W(s);
-            if (a.Length > 0)
-            {
-                int n = (int)Math.Min(a[0].N, x.L);
-                var r = new RArray(x.A[(x.L - n)..x.L]);
-                x.L -= n;
-                return r;
-            }
-            if (x.L == 0)
-                return Nil;
-            var v = x.A[--x.L];
-            x.A[x.L] = default;
-            return v;
-        });
-        DN(A, "shift", (s, b, a) =>
-        {
-            var x = W(s);
-            if (a.Length > 0)
-            {
-                int n = (int)Math.Min(a[0].N, x.L);
-                var r = new RArray(x.A[..n]);
-                x.A = x.A[n..x.L];
-                x.L -= n;
-                return r;
-            }
-            if (x.L == 0)
-                return Nil;
-            var v = x.A[0];
-            Array.Copy(x.A, 1, x.A, 0, --x.L);
-            x.A[x.L] = default;
-            return v;
-        });
-        foreach (var n in new[] { "unshift", "prepend" })
-            DN(A, n, (s, b, a) =>
-            {
-                var x = W(s);
-                x.A = [.. a, .. x.Sp];
-                x.L = x.A.Length;
-                return s;
-            });
-        DN(A, "insert", (s, b, a) =>
-        {
-            var x = W(s);
-            var l = x.Sp.ToArray().ToList();
-            int i = (int)a[0].N;
-            if (i < 0)
-                i += x.L + 1;
-            l.InsertRange(i, a[1..]);
-            x.A = l.ToArray();
-            x.L = l.Count;
-            return s;
-        });
-        foreach (var n in new[] { "length", "size" })
-            D0(A, n, s => (long)R(s).L);
-        D0(A, "empty?", s => R(s).L == 0);
-        DN(A, "concat", (s, b, a) =>
-        {
-            var x = W(s);
-            foreach (var y in a)
-            foreach (var v in R(y).Sp.ToArray())
-                x.Push(v);
-            return s;
-        });
-        D1(A, "+", (s, a) =>
-            a.O is RArray y
-                ? new RArray([.. R(s).Sp, .. y.Sp])
-                : throw Err(CTypeError, $"no implicit conversion of {Kind(a)} into Array")
-        );
-        D1(A, "-", (s, a) =>
-        {
-            var h = new HashSet<Value>(R(a).Sp.ToArray(), VCmp.I);
-            return NA(R(s).Sp.ToArray().Where(v => !h.Contains(v)));
-        });
-        D1(A, "*", (s, a) =>
-            a.O is RString
-                ? Send(s, "join", a)
-                : NA(Enumerable.Repeat(R(s).Sp.ToArray(), (int)a.N).SelectMany(x => x))
-        );
-        D1(A, "&", (s, a) => NA(R(s).Sp.ToArray().Intersect(R(a).Sp.ToArray(), VCmp.I)));
-        D1(A, "|", (s, a) => NA(R(s).Sp.ToArray().Union(R(a).Sp.ToArray(), VCmp.I)));
-        D1(A, "==", (s, a) => Eq(s, a));
-        D1(A, "<=>", (s, a) => Cmp(s, a));
-        D0(A, "to_a", s => s);
-        D0(A, "to_ary", s => s);
-        D0(A, "hash", s => (long)HashOf(s));
-        foreach (var n in new[] { "inspect", "to_s" })
-            D0(A, n, s => V(Inspect(s)));
-        DN(A, "join", (s, b, a) =>
-        {
-            var o = new RString(new byte[32], 0);
-            var sep = a.Length > 0 && !a[0].IsNil ? RS(a[0]).Sp.ToArray() : [];
-            bool f = true;
-            void go(RArray x)
-            {
-                foreach (var v in x.Sp)
-                {
-                    if (v.O is RArray y)
-                    {
-                        go(y);
-                        continue;
-                    }
-                    if (!f)
-                        o.Append(sep);
-                    f = false;
-                    if (v.O is RString q)
-                        o.Append(q.Sp);
-                    else
-                        o.Append(Encoding.UTF8.GetBytes(ToS(v)));
-                }
-            }
-            go(R(s));
-            return o;
-        });
-        DN(A, "first", (s, b, a) =>
-            a.Length == 0 ? R(s).Get(0) : new RArray(R(s).A[..(int)Math.Min(a[0].N, R(s).L)])
-        );
-        DN(A, "last", (s, b, a) =>
-            a.Length == 0
-                ? R(s).Get(-1)
-                : new RArray(R(s).A[(int)Math.Max(0, R(s).L - a[0].N)..R(s).L])
-        );
-        D0(A, "reverse", s => NA(R(s).Sp.ToArray().Reverse()));
-        D0(A, "reverse!", s =>
-        {
-            R(s).Sp.Reverse();
-            return s;
-        });
-        foreach (var n in new[] { "include?", "member?" })
-            D1(A, n, (s, a) =>
-            {
-                foreach (var v in R(s).Sp)
-                    if (Eq(v, a))
-                        return true;
-                return false;
-            });
-        D0(A, "compact", s => NA(R(s).Sp.ToArray().Where(v => !v.IsNil)));
-        DN(A, "flatten", (s, b, a) =>
-        {
-            var o = new RArray();
-            void go(RArray x, long d)
-            {
-                foreach (var v in x.Sp)
-                    if (v.O is RArray y && d != 0)
-                        go(y, d - 1);
-                    else
-                        o.Push(v);
-            }
-            go(R(s), a.Length > 0 ? a[0].N : -1);
-            return o;
-        });
-        D0(A, "__uniq", s => NA(R(s).Sp.ToArray().Distinct(VCmp.I)));
-        D0(A, "__sort", s =>
-        {
-            var x = R(s).Sp.ToArray();
-            if (x.All(v => v.O == null))
-                Array.Sort(x, (p, q) => p.N.CompareTo(q.N));
-            else
-                x = Srt(x, CmpI);
-            return new RArray(x);
-        });
-        DN(A, "__sortb", (s, b, a) =>
-            new RArray(Srt(R(s).Sp.ToArray(), (p, q) =>
-                {
-                    var r = Un(b.Call2(b.Self, null, p, q));
-                    return r.O == null
-                        ? Math.Sign(r.N)
-                        : throw Err(
-                            CArgumentError,
-                            $"comparison of {Kind(p)} with {Kind(q)} failed"
-                        );
-                }))
-        );
-        D1(A, "replace", (s, a) =>
-        {
-            var x = W(s);
-            x.A = R(a).Sp.ToArray();
-            x.L = x.A.Length;
-            return s;
-        });
-        D0(A, "clear", s =>
-        {
-            W(s);
-            R(s).A = [];
-            R(s).L = 0;
-            return s;
-        });
-        D1(A, "__trunc", (s, a) =>
-        {
-            R(s).L = (int)a.N;
-            return s;
-        });
-        D1(A, "delete_at", (s, a) =>
-        {
-            var x = W(s);
-            long i = a.N < 0 ? a.N + x.L : a.N;
-            if (i < 0 || i >= x.L)
-                return Nil;
-            var v = x.A[i];
-            Array.Copy(x.A, i + 1, x.A, i, x.L - i - 1);
-            x.L--;
-            return v;
-        });
-        D0(A, "transpose", s =>
-        {
-            var x = R(s);
-            if (x.L == 0)
-                return new RArray();
-            return NA(
-                Enumerable
-                    .Range(0, R(x.A[0]).L)
-                    .Select(i =>
-                        (Value)new RArray(x.Sp.ToArray().Select(r => R(r).Get(i)).ToArray())
-                    )
-            );
-        });
-        DN(A, "product", (s, b, a) =>
-        {
-            IEnumerable<Value[]> r = R(s).Sp.ToArray().Select(v => new[] { v });
-            foreach (var y in a)
-                r = r.SelectMany(p => R(y).Sp.ToArray().Select(v => (Value[])[.. p, v])).ToList();
-            return NA(r.Select(p => (Value)new RArray(p)));
-        });
-        DN(A, "rotate", (s, b, a) =>
-        {
-            var x = R(s);
-            if (x.L == 0)
-                return new RArray();
-            int n = (int)(((a.Length > 0 ? a[0].N : 1) % x.L + x.L) % x.L);
-            return new RArray([.. x.A[n..x.L], .. x.A[..n]]);
-        });
-        DN(A, "dig", (s, b, a) =>
-        {
-            var v = R(s).Get(a[0].N);
-            return a.Length == 1 || v.IsNil ? v : Send(v, "dig", a[1..]);
-        });
-        D1(A, "take", (s, a) => new RArray(R(s).A[..(int)Math.Min(a.N, R(s).L)]));
-        D1(A, "drop", (s, a) => new RArray(R(s).A[(int)Math.Min(a.N, R(s).L)..R(s).L]));
-        D1(A, "__comb", (s, a) =>
-        {
-            var x = R(s).Sp.ToArray();
-            var o = new List<Value>();
-            void go(int i, Value[] c)
-            {
-                if (c.Length == a.N)
-                {
-                    o.Add(new RArray(c));
-                    return;
-                }
-                for (int j = i; j < x.Length; j++)
-                    go(j + 1, [.. c, x[j]]);
-            }
-            go(0, []);
-            return NA(o);
-        });
-        D1(A, "__perm", (s, a) =>
-        {
-            var x = R(s).Sp.ToArray();
-            var o = new List<Value>();
-            void go(int[] c)
-            {
-                if (c.Length == a.N)
-                {
-                    o.Add(new RArray(c.Select(i => x[i]).ToArray()));
-                    return;
-                }
-                for (int j = 0; j < x.Length; j++)
-                    if (!c.Contains(j))
-                        go([.. c, j]);
-            }
-            go([]);
-            return NA(o);
-        });
-    }
-
-    static Value[] Srt(Value[] x, Comparison<Value> c)
-    {
-        try
-        {
-            return x.Order(Comparer<Value>.Create(c)).ToArray();
-        }
-        catch (InvalidOperationException e) when (e.InnerException != null)
-        {
-            Rethrow(e.InnerException);
-            return null;
-        }
     }
 
     static void HashB()
@@ -3164,6 +2399,16 @@ public static partial class RT
         D1(H, "__k", (s, a) => R(s).E[(int)a.N].K);
         D1(H, "__v", (s, a) => R(s).E[(int)a.N].V);
         D1(H, "__live", (s, a) => R(s).E[(int)a.N].Live);
+        D0(H, "default_proc", s => ProcVal(R(s).DefP));
+        D1(H, "default_proc=", (s, a) =>
+        {
+            var h = W(s);
+            if (!a.IsNil && a.O is not Proc)
+                throw Err(CTypeError, $"wrong default_proc type {Named(a)} (expected Proc)");
+            h.DefP = a.O as Proc;
+            h.Def = Nil;
+            return a;
+        });
         D0(H, "compare_by_identity", s => s);
         DN(H, "dig", (s, b, a) =>
         {

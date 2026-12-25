@@ -1,0 +1,1838 @@
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+
+namespace Boule.Runtime;
+
+/// <summary>String methods that take no block. The others are in prelude.rb.</summary>
+public static partial class RT
+{
+    static RString S(Value v) => (RString)v.O;
+
+    /// <summary>The receiver of a method that changes it.</summary>
+    static RString Mut(Value v)
+    {
+        if (v.O.Frozen)
+            Fz(v.O);
+        return (RString)v.O;
+    }
+
+    /// <summary>Defines name and name!. The function returns null when nothing changes.</summary>
+    static void Bang(RClass c, string name, int min, int max, Func<RString, Value[], RString> f)
+    {
+        DA(c, name, min, max, (s, b, a) => f(S(s), a) ?? S(s).Sub(0, S(s).L));
+        DA(c, name + "!", min, max, (s, b, a) =>
+        {
+            var str = Mut(s);
+            var r = f(str, a);
+            if (r == null)
+                return Nil;
+            str.Set(r);
+            return s;
+        });
+    }
+
+    /// <summary>Appends, settling on a common encoding.</summary>
+    public static void StrAppend(RString s, RString t)
+    {
+        if (!ReferenceEquals(s.Enc, t.Enc))
+            s.Enc = REnc.Need(s, t);
+        s.Append(ReferenceEquals(s, t) ? t.Sp.ToArray() : t.Sp);
+    }
+
+    static RString Concat(params ReadOnlySpan<RString> parts)
+    {
+        var r = parts[0].Sub(0, parts[0].L);
+        foreach (var p in parts[1..])
+            StrAppend(r, p);
+        return r;
+    }
+
+    static bool StrEq(RString a, RString b) =>
+        a.Sp.SequenceEqual(b.Sp)
+        && (ReferenceEquals(a.Enc, b.Enc) || a.L == 0 || a.Ascii && b.Ascii);
+
+    static void StrB()
+    {
+        var c = CString;
+        DA(c, "initialize", 0, -1, (s, b, a) =>
+        {
+            if (a.Length == 0)
+                return s;
+            var str = Mut(s);
+            var opt = Options(ref a);
+            if (a.Length > 1)
+                throw ArgErr(a.Length, "0..1");
+            if (a.Length == 1)
+                str.Set(ToStr(a[0]));
+            else if (str.L == 0 && opt == null)
+                str.Enc = REnc.Binary;
+            if (opt != null && opt.Try(RSymbol.Get("encoding"), out var e) && !e.IsNil)
+                str.Enc = ToEnc(e);
+            else if (a.Length == 0)
+                str.Enc =
+                    opt != null && opt.Try(RSymbol.Get("capacity"), out _) ? REnc.Binary : str.Enc;
+            return s;
+        });
+        F1 replace = (s, a) =>
+        {
+            var str = Mut(s);
+            var o = ToStr(a);
+            if (o != str)
+                str.Set(o);
+            return s;
+        };
+        D1(c, "replace", replace);
+        D1(c, "initialize_copy", replace);
+        D1(Sing(c), "try_convert", (s, a) => TryConvert<RString>(a, "to_str", "String") ?? Nil);
+
+        // ---- comparing
+        F1 eq = (s, a) =>
+            a.O is RString o
+                ? StrEq(S(s), o)
+                : a.O is RObject && Responds(a, "to_str") && Truthy(Send(a, "==", s));
+        D1(c, "==", eq);
+        D1(c, "===", eq);
+        D1(c, "eql?", (s, a) => a.O is RString o && StrEq(S(s), o));
+        D0(c, "hash", s => (long)HashOf(s));
+        D1(c, "<=>", (s, a) =>
+        {
+            if (a.O is RString)
+                return Cmp(s, a);
+            if (
+                a.O == null
+                || a.O is not RObject
+                || ClassOf(a).Find("<=>") is not { } m
+                || m.Owner == CKernel && !Responds(a, "to_str")
+            )
+                return Nil;
+            var r = Send(a, "<=>", s);
+            return r.IsNil ? r : Send(0L, "-", r);
+        });
+        D1(c, "casecmp", (s, a) =>
+        {
+            var o = ToStr(a);
+            if (REnc.Compatible(S(s), o) == null)
+                return Nil;
+            return (long)
+                Math.Sign(AsciiCase(S(s), false).Sp.SequenceCompareTo(AsciiCase(o, false).Sp));
+        });
+        D1(c, "casecmp?", (s, a) =>
+        {
+            var o = ToStr(a);
+            if (REnc.Compatible(S(s), o) == null)
+                return Nil;
+            return ChangeCase(S(s), Case.Fold, [])
+                .Sp.SequenceEqual(ChangeCase(o, Case.Fold, []).Sp);
+        });
+
+        // ---- building
+        D1(c, "+", (s, a) => Concat(S(s), ToStr(a)));
+        D1(c, "*", (s, a) =>
+        {
+            long n = ToLong(a);
+            if (n < 0)
+                throw Err(CArgumentError, "argument must be non-negative");
+            var str = S(s);
+            if (n * (double)str.L > int.MaxValue - 100)
+                throw Err(CArgumentError, "argument too big");
+            var r = new byte[str.L * n];
+            for (int i = 0; i < n && str.L > 0; i++)
+                str.Sp.CopyTo(r.AsSpan(i * str.L));
+            return str.New(r);
+        });
+        D1(c, "%", (s, a) =>
+            Format.Run(
+                S(s),
+                a.O is RArray l ? l.Sp.ToArray()
+                    : TryAry(a) is { } l2 ? l2.Sp.ToArray()
+                    : [a]
+            )
+        );
+        F1 push = (s, a) =>
+        {
+            var str = Mut(s);
+            if (IsI(a))
+            {
+                var code = BI(a);
+                if (code < 0 || code > uint.MaxValue)
+                    throw Err(
+                        CRangeError,
+                        code.Sign < 0 ? $"{code} out of char range" : "bignum out of char range"
+                    );
+                if (str.Enc == REnc.Ascii && code >= 128 && code < 256)
+                    str.Enc = REnc.Binary;
+                str.Append(CharFor((long)code, str.Enc).Sp);
+            }
+            else
+                StrAppend(str, ToStr(a));
+            return s;
+        };
+        D1(c, "<<", push);
+        DA(c, "concat", 0, -1, (s, b, a) =>
+        {
+            Mut(s);
+            foreach (
+                var x in a.Select(x => x.O is RString t ? new Value(t.Sub(0, t.L)) : x).ToArray()
+            )
+                push(s, x);
+            return s;
+        });
+        DA(c, "append_as_bytes", 0, -1, (s, b, a) =>
+        {
+            var str = Mut(s);
+            foreach (var x in a)
+                if (!IsI(x) && x.O is not RString)
+                    throw Err(
+                        CTypeError,
+                        $"wrong argument type {Named(x)} (expected String or Integer)"
+                    );
+            foreach (var x in a)
+                str.Append(x.O is RString t ? t.Sp.ToArray() : [(byte)(BI(x) & 0xFF)]);
+            return s;
+        });
+        DA(c, "prepend", 0, -1, (s, b, a) =>
+        {
+            var str = Mut(s);
+            if (a.Length == 0)
+                return s;
+            var r = Concat(a.Select(ToStr).Append(str).ToArray());
+            str.Set(r);
+            return s;
+        });
+        DA(c, "insert", 2, 2, (s, b, a) =>
+        {
+            var str = Mut(s);
+            long i = ToLong(a[0]);
+            var t = ToStr(a[1]);
+            int n = str.Chars();
+            if (i > n || i < -n - 1)
+                throw Err(CIndexError, $"index {i} out of string");
+            Splice(str, str.ByteOff((int)(i < 0 ? i + n + 1 : i)), 0, t);
+            return s;
+        });
+        D0(c, "clear", s =>
+        {
+            Mut(s).Set([]);
+            return s;
+        });
+
+        // ---- size and content
+        F0 length = s => (long)S(s).Chars();
+        D0(c, "length", length);
+        D0(c, "size", length);
+        D0(c, "bytesize", s => (long)S(s).L);
+        D0(c, "empty?", s => S(s).L == 0);
+        D0(c, "ascii_only?", s => S(s).Ascii);
+        D0(c, "valid_encoding?", s => S(s).Valid);
+        D0(c, "to_s", s => s.O.Class.Real() == CString ? s : S(s).Sub(0, S(s).L));
+        D0(c, "to_str", s => s.O.Class.Real() == CString ? s : S(s).Sub(0, S(s).L));
+        D0(c, "inspect", s => InspectStr(S(s)));
+        D0(c, "dump", s => Dump(S(s)));
+        D0(c, "undump", s => Undump(S(s)));
+        foreach (var n in new[] { "to_sym", "intern" })
+            D0(c, n, s =>
+                S(s).Valid
+                    ? RSymbol.Get(S(s).ToString())
+                    : throw Err(
+                        EncErr("CompatibilityError").Super,
+                        $"invalid symbol in encoding {S(s).Enc.Name} :{InspectStr(S(s))}"
+                    )
+            );
+        D0(c, "+@", s => s.O.Frozen ? S(s).Sub(0, S(s).L) : s);
+        foreach (var n in new[] { "-@", "dedup" })
+            D0(c, n, s =>
+            {
+                if (s.O.Frozen)
+                    return s;
+                var r = S(s).Sub(0, S(s).L);
+                r.Frozen = true;
+                return r;
+            });
+        D0(c, "b", s => new RString(S(s).Sp.ToArray()) { Enc = REnc.Binary });
+        D0(c, "__bytes", s => new RArray(S(s).Sp.ToArray().Select(x => (Value)(long)x).ToArray()));
+        D0(c, "__chars", s => new RArray(EachChar(S(s)).ToArray()));
+        D0(c, "__codes", s => new RArray(Codes(S(s)).Select(x => (Value)(long)x).ToArray()));
+        D0(c, "__graphemes", s => new RArray(Graphemes(S(s)).ToArray()));
+        D0(c, "ord", s =>
+            S(s).L == 0 ? throw Err(CArgumentError, "empty string") : (long)Codes(S(s)).First()
+        );
+        D0(c, "chr", s => S(s).Sub(0, S(s).L == 0 ? 0 : S(s).CharLen(0)));
+        DA(c, "sum", 0, 1, (s, b, a) =>
+        {
+            long bits = a.Length > 0 ? ToLong(a[0]) : 16;
+            BigInteger t = 0;
+            foreach (var x in S(s).Sp)
+                t += x;
+            return Big(bits <= 0 ? t : t & ((BigInteger.One << (int)bits) - 1));
+        });
+
+        // ---- encodings
+        D0(c, "encoding", s => S(s).Enc);
+        D1(c, "force_encoding", (s, a) =>
+        {
+            var e = ToEnc(a);
+            var str = Mut(s);
+            str.Enc = e;
+            return s;
+        });
+        DA(c, "encode", 0, -1, (s, b, a) => EncodeStr(S(s), a, b));
+        ((BiA)c.M["encode"]).wantsHash = true;
+        DA(c, "encode!", 0, -1, (s, b, a) =>
+        {
+            var str = Mut(s);
+            str.Set(EncodeStr(str, a, b));
+            return s;
+        });
+        DA(c, "unicode_normalize", 0, 1, (s, b, a) => Normalize(S(s), a) ?? S(s).Sub(0, S(s).L));
+        DA(c, "unicode_normalize!", 0, 1, (s, b, a) =>
+        {
+            if (Normalize(Mut(s), a) is { } r)
+                S(s).Set(r);
+            return s;
+        });
+        DA(c, "unicode_normalized?", 0, 1, (s, b, a) =>
+            Normalize(S(s), a) is not { } r || r.Sp.SequenceEqual(S(s).Sp)
+        );
+
+        // ---- bytes
+        D1(c, "getbyte", (s, a) =>
+        {
+            long i = ToLong(a);
+            if (i < 0)
+                i += S(s).L;
+            return i < 0 || i >= S(s).L ? Nil : (long)S(s).B[i];
+        });
+        DA(c, "setbyte", 2, 2, (s, b, a) =>
+        {
+            var str = Mut(s);
+            long i = ToLong(a[0]);
+            var v = ToInteger(a[1]);
+            if (i < -str.L || i >= str.L)
+                throw Err(CIndexError, $"index {i} out of string");
+            if (str.Shared)
+                str.Set(str.Sp.ToArray());
+            str.B[i < 0 ? i + str.L : i] = (byte)(BI(v) & 0xFF);
+            str.Touch();
+            return a[1];
+        });
+        DA(c, "byteslice", 1, 2, (s, b, a) =>
+        {
+            var str = S(s);
+            long i,
+                n = 1;
+            if (a.Length == 1 && a[0].O is RRange r)
+            {
+                if (RangeOf(r, str.L) is not { } q)
+                    return Nil;
+                (i, n) = q;
+            }
+            else
+            {
+                i = ToLong(a[0]);
+                if (a.Length == 2)
+                    n = ToLong(a[1]);
+                if (i < 0)
+                    i += str.L;
+                if (i < 0 || n < 0 || i > str.L || a.Length == 1 && i >= str.L)
+                    return Nil;
+            }
+            return str.Sub((int)i, (int)Math.Min(str.L, i + n));
+        });
+        DA(c, "bytesplice", 2, 5, (s, b, a) =>
+        {
+            var str = Mut(s);
+            (int, int) At(RString t, Value x, Value? y)
+            {
+                long i,
+                    n;
+                if (y == null)
+                {
+                    if (x.O is not RRange r)
+                        throw Err(CTypeError, $"wrong argument type {Named(x)} (expected Range)");
+                    if (RangeOf(r, t.L) is not { } q)
+                        throw Err(CRangeError, $"{Inspect(x)} out of range");
+                    (i, n) = q;
+                }
+                else
+                {
+                    i = ToLong(x);
+                    n = ToLong(y.Value);
+                    if (n < 0)
+                        throw Err(CIndexError, $"negative length {n}");
+                    if (i < -t.L || i > t.L)
+                        throw Err(CIndexError, $"index {i} out of string");
+                    if (i < 0)
+                        i += t.L;
+                    n = Math.Min(n, t.L - i);
+                }
+                foreach (var p in new[] { i, i + n })
+                    if (!t.OnBoundary((int)p))
+                        throw Err(CIndexError, $"offset {p} does not land on character boundary");
+                return ((int)i, (int)n);
+            }
+            if (
+                a.Length == 4
+                || a.Length == 2 && a[0].O is not RRange
+                || a.Length == 3 && a[0].O is RRange && a[2].O is not RRange
+            )
+                throw a.Length == 4
+                    ? ArgErr(4, "2, 3, or 5")
+                    : Err(
+                        CTypeError,
+                        $"wrong argument type {Named(a[a.Length == 3 ? 2 : 0])} (expected Range)"
+                    );
+            RString src;
+            int from,
+                len,
+                sf = 0,
+                sl;
+            if (a.Length == 2)
+            {
+                src = ToStr(a[1]);
+                (from, len) = At(str, a[0], null);
+                sl = src.L;
+            }
+            else if (a.Length == 3 && a[0].O is RRange)
+            {
+                src = ToStr(a[1]);
+                (from, len) = At(str, a[0], null);
+                (sf, sl) = At(src, a[2], null);
+            }
+            else
+            {
+                src = ToStr(a[2]);
+                (from, len) = At(str, a[0], a[1]);
+                (sf, sl) = a.Length == 5 ? At(src, a[3], a[4]) : (0, src.L);
+            }
+            Splice(str, from, len, src.Sub(sf, sf + sl));
+            return s;
+        });
+
+        // ---- parts
+        foreach (var n in new[] { "__aref", "__slice" })
+            DA(c, n, 1, 2, (s, b, a) =>
+            {
+                var str = S(s);
+                if (a.Length == 2)
+                    return SubChars(str, ToLong(a[0]), ToLong(a[1]));
+                if (a[0].O is RRange r)
+                    return RangeOf(r, str.Chars()) is { } q
+                        ? SubChars(str, q.Start, q.Length)
+                        : Nil;
+                if (a[0].O is RString t)
+                {
+                    REnc.Need(str, t);
+                    return str.Find(t, 0) >= 0 ? t.Sub(0, t.L) : Nil;
+                }
+                long i = ToLong(a[0]);
+                int len = str.Chars();
+                if (i < 0)
+                    i += len;
+                return i < 0 || i >= len ? Nil : SubChars(str, i, 1);
+            });
+        DA(c, "__aset", 2, 3, (s, b, a) =>
+        {
+            var str = Mut(s);
+            var t = ToStr(a[^1]);
+            long i,
+                n = 1;
+            int len = str.Chars();
+            if (a.Length == 3)
+            {
+                i = ToLong(a[0]);
+                n = ToLong(a[1]);
+                if (n < 0)
+                    throw Err(CIndexError, $"negative length {n}");
+                if (i > len || i < -len)
+                    throw Err(CIndexError, $"index {i} out of string");
+            }
+            else if (a[0].O is RString f)
+            {
+                int at = str.Find(f, 0);
+                if (at < 0)
+                    throw Err(CIndexError, "string not matched");
+                Splice(str, at, f.L, t);
+                return a[^1];
+            }
+            else if (a[0].O is RRange r)
+            {
+                if (RangeOf(r, len) is not { } q)
+                    throw Err(CRangeError, $"{Inspect(a[0])} out of range");
+                (i, n) = q;
+            }
+            else
+            {
+                i = ToLong(a[0]);
+                if (i >= len && !(i == 0 && len == 0) || i < -len)
+                    throw Err(CIndexError, $"index {i} out of string");
+            }
+            if (i < 0)
+                i += len;
+            int from = str.ByteOff((int)i),
+                to = str.ByteOff((int)Math.Min(i + n, len));
+            Splice(str, from, to - from, t);
+            return a[^1];
+        });
+        D1(c, "include?", (s, a) => S(s).Find(Joinable(S(s), a), 0) >= 0);
+        DA(c, "__start_with?", 1, 1, (s, b, a) =>
+        {
+            var t = Joinable(S(s), a[0]);
+            return S(s).Sp.StartsWith(t.Sp) && S(s).OnBoundary(t.L);
+        });
+        DA(c, "end_with?", 0, -1, (s, b, a) =>
+        {
+            foreach (var x in a)
+            {
+                var t = Joinable(S(s), x);
+                if (S(s).Sp.EndsWith(t.Sp) && S(s).OnBoundary(S(s).L - t.L))
+                    return true;
+            }
+            return false;
+        });
+        DA(c, "__index", 1, 2, (s, b, a) =>
+        {
+            var str = S(s);
+            var t = Joinable(str, a[0]);
+            long i = a.Length > 1 ? ToLong(a[1]) : 0;
+            int len = str.Chars();
+            if (i < 0)
+                i += len;
+            if (i < 0 || i > len)
+                return Nil;
+            int at = str.Find(t, str.ByteOff((int)i));
+            return at < 0 ? Nil : (long)str.CharIndex(at);
+        });
+        DA(c, "__rindex", 1, 2, (s, b, a) =>
+        {
+            var str = S(s);
+            var t = Joinable(str, a[0]);
+            int len = str.Chars();
+            long i = a.Length > 1 ? ToLong(a[1]) : len;
+            if (i < 0)
+                i += len;
+            if (i < 0)
+                return Nil;
+            int at = str.FindLast(t, str.ByteOff((int)Math.Min(i, len)));
+            return at < 0 ? Nil : (long)str.CharIndex(at);
+        });
+        DA(c, "__byteindex", 1, 2, (s, b, a) =>
+        {
+            var str = S(s);
+            var t = Joinable(str, a[0]);
+            long i = a.Length > 1 ? ToLong(a[1]) : 0;
+            if (i < 0)
+                i += str.L;
+            if (i < 0 || i > str.L)
+                return Nil;
+            NeedBoundary(str, i);
+            int at = str.Find(t, (int)i);
+            return at < 0 ? Nil : (long)at;
+        });
+        DA(c, "__byterindex", 1, 2, (s, b, a) =>
+        {
+            var str = S(s);
+            var t = Joinable(str, a[0]);
+            long i = a.Length > 1 ? ToLong(a[1]) : str.L;
+            if (i < 0)
+                i += str.L;
+            if (i < 0)
+                return Nil;
+            i = Math.Min(i, str.L);
+            NeedBoundary(str, i);
+            int at = str.FindLast(t, (int)i);
+            return at < 0 ? Nil : (long)at;
+        });
+        DA(c, "__split", 2, 2, (s, b, a) =>
+            new RArray(
+                SplitStr(
+                        S(s),
+                        a[0],
+                        ToLong(a[1]) is var lim && lim == (int)lim
+                            ? lim
+                            : throw Err(
+                                CRangeError,
+                                $"integer {lim} too {(lim > 0 ? "big" : "small")} to convert to 'int'"
+                            )
+                    )
+                    .ToArray()
+            )
+        );
+        DA(c, "__lines", 0, -1, (s, b, a) =>
+        {
+            var opt = Options(ref a);
+            if (a.Length > 1)
+                throw ArgErr(a.Length, "0..1");
+            var sep = a.Length > 0 ? a[0] : GvGet("$/");
+            return new RArray(
+                Lines(
+                        S(s),
+                        sep.IsNil ? null : ToStr(sep),
+                        opt != null && opt.Try(RSymbol.Get("chomp"), out var ch) && Truthy(ch)
+                    )
+                    .ToArray()
+            );
+        });
+
+        // ---- changing
+        foreach (
+            var (n, k) in new[]
+            {
+                ("upcase", Case.Up),
+                ("downcase", Case.Down),
+                ("swapcase", Case.Swap),
+                ("capitalize", Case.Capital),
+            }
+        )
+            Bang(c, n, 0, -1, (s, a) =>
+            {
+                var r = ChangeCase(s, k, a);
+                return r.Sp.SequenceEqual(s.Sp) ? null : r;
+            });
+        Bang(c, "reverse", 0, 0, (s, a) =>
+        {
+            var r = new byte[s.L];
+            int o = s.L;
+            for (int i = 0; i < s.L; )
+            {
+                int n = s.CharLen(i);
+                o -= n;
+                s.B.AsSpan(i, n).CopyTo(r.AsSpan(o));
+                i += n;
+            }
+            return s.New(r);
+        });
+        Bang(c, "succ", 0, 0, (s, a) => Succ(s));
+        Bang(c, "next", 0, 0, (s, a) => Succ(s));
+        foreach (
+            var (n, l, r) in new[]
+            {
+                ("strip", true, true),
+                ("lstrip", true, false),
+                ("rstrip", false, true),
+            }
+        )
+            Bang(c, n, 0, -1, (s, a) => Strip(s, a, l, r));
+        Bang(c, "chomp", 0, 1, (s, a) =>
+        {
+            var sep = a.Length > 0 ? a[0] : GvGet("$/");
+            if (sep.IsNil)
+                return null;
+            int n = ChompLen(s, a.Length > 0 ? ToStr(sep) : ToStr(sep));
+            return n == s.L ? null : s.Sub(0, n);
+        });
+        Bang(c, "chop", 0, 0, (s, a) =>
+        {
+            if (s.L == 0)
+                return null;
+            int p = s.PrevChar(s.L);
+            if (s.Enc.AsciiCompatible)
+            {
+                if (s.B[s.L - 1] == '\n' && s.L > 1 && s.B[s.L - 2] == '\r')
+                    p--;
+            }
+            else if (p > 0 && s.Enc.Unicode && One(s, p) == '\n' && One(s, s.PrevChar(p)) == '\r')
+                p = s.PrevChar(p);
+            return s.Sub(0, p);
+        });
+        Bang(c, "delete_prefix", 1, 1, (s, a) =>
+        {
+            var t = Joinable(s, a[0]);
+            return t.L > 0 && s.Sp.StartsWith(t.Sp) && s.OnBoundary(t.L) ? s.Sub(t.L, s.L) : null;
+        });
+        Bang(c, "delete_suffix", 1, 1, (s, a) =>
+        {
+            var t = Joinable(s, a[0]);
+            return t.L > 0 && s.Sp.EndsWith(t.Sp) && s.OnBoundary(s.L - t.L)
+                ? s.Sub(0, s.L - t.L)
+                : null;
+        });
+        DA(c, "count", 1, -1, (s, b, a) =>
+        {
+            var m = CharSet.Of(S(s), a);
+            return (long)Codes(S(s), true).Count(m.Has);
+        });
+        Bang(c, "delete", 1, -1, (s, a) => Squeeze(s, CharSet.Of(s, a), false));
+        Bang(c, "squeeze", 0, -1, (s, a) =>
+            Squeeze(s, a.Length == 0 ? null : CharSet.Of(s, a), true)
+        );
+        Bang(c, "tr", 2, 2, (s, a) => Tr(s, ToStr(a[0]), ToStr(a[1]), false));
+        Bang(c, "tr_s", 2, 2, (s, a) => Tr(s, ToStr(a[0]), ToStr(a[1]), true));
+        foreach (var (n, where) in new[] { ("ljust", 0), ("rjust", 1), ("center", 2) })
+            DA(c, n, 1, 2, (s, b, a) =>
+                Pad(S(s), ToLong(a[0]), a.Length > 1 ? ToStr(a[1]) : null, where)
+            );
+        DA(c, "__scrub", 1, 2, (s, b, a) => Scrub(S(s), a[0], b) ?? Nil);
+
+        // ---- numbers
+        DA(c, "to_i", 0, 1, (s, b, a) =>
+        {
+            long radix = a.Length > 0 ? ToLong(a[0]) : 10;
+            if (radix < 0 || radix == 1 || radix > 36)
+                throw Err(CArgumentError, $"invalid radix {radix}");
+            return ParseInteger(S(s), (int)radix, false) ?? 0L;
+        });
+        D0(c, "hex", s => ParseInteger(S(s), 16, false) ?? 0L);
+        D0(c, "oct", s => ParseInteger(S(s), -8, false) ?? 0L);
+        D0(c, "to_f", s => ParseFloat(S(s), false) ?? 0.0);
+        DA(c, "unpack", 1, 2, (s, b, a) => Unpack(S(s), a, b, false));
+        DA(c, "unpack1", 1, 2, (s, b, a) => Unpack(S(s), a, null, true));
+        D1(c, "crypt", (s, a) =>
+        {
+            ToStr(a);
+            throw Err(CNotImpl, "String#crypt is not available");
+        });
+    }
+
+    // ---- helpers
+
+    static RString Joinable(RString s, Value v)
+    {
+        var t = ToStr(v);
+        REnc.Need(s, t);
+        return t;
+    }
+
+    static void NeedBoundary(RString s, long i)
+    {
+        if (!s.OnBoundary((int)i))
+            throw Err(CIndexError, $"offset {i} does not land on character boundary");
+    }
+
+    static RString CharFor(long code, REnc e)
+    {
+        var b = e.Encode(code);
+        if (b == null)
+            throw Err(
+                CRangeError,
+                e.Unicode && code <= 0x10FFFF || !e.Unicode && code > 0xFF
+                        ? $"invalid codepoint 0x{code:X} in {e.Name}"
+                    : e.Unicode ? $"invalid codepoint 0x{code:X} in {e.Name}"
+                    : $"{code} out of char range"
+            );
+        return new RString(b) { Enc = e };
+    }
+
+    static void Splice(RString s, int at, int n, RString t)
+    {
+        var e = REnc.Need(s, t);
+        var r = new byte[s.L - n + t.L];
+        s.B.AsSpan(0, at).CopyTo(r);
+        t.Sp.CopyTo(r.AsSpan(at));
+        s.B.AsSpan(at + n, s.L - at - n).CopyTo(r.AsSpan(at + t.L));
+        s.Set(r);
+        s.Enc = e;
+    }
+
+    static Value SubChars(RString s, long i, long n)
+    {
+        int len = s.Chars();
+        if (i < 0)
+            i += len;
+        if (n < 0 || i < 0 || i > len)
+            return Nil;
+        int from = s.ByteOff((int)i),
+            to = from;
+        if (s.OneByte)
+            to = (int)Math.Min(s.L, from + n);
+        else
+            while (n-- > 0 && to < s.L)
+                to += s.CharLen(to);
+        return s.Sub(from, to);
+    }
+
+    static IEnumerable<Value> EachChar(RString s)
+    {
+        for (int i = 0; i < s.L; )
+        {
+            int n = s.CharLen(i);
+            yield return s.Sub(i, i + n);
+            i += n;
+        }
+    }
+
+    /// <summary>Character codes. A broken character raises, or counts as 0x110000 + its byte when lenient.</summary>
+    static IEnumerable<int> Codes(RString s, bool lenient = false)
+    {
+        for (int i = 0; i < s.L; )
+        {
+            int n = s.Enc.Len(s.B, i, s.L, out bool ok);
+            if (!ok && !lenient && s.Enc != REnc.Binary)
+                throw Err(CArgumentError, $"invalid byte sequence in {s.Enc.Name}");
+            yield return ok ? s.Enc.Code(s.B, i, n) : 0x110000 + s.B[i];
+            i += n;
+        }
+    }
+
+    static void PutCode(RString s, List<byte> o, int code)
+    {
+        if (code >= 0x110000 && s.Enc.Unicode)
+            o.Add((byte)(code - 0x110000));
+        else
+            o.AddRange(s.Enc.Encode(code) ?? [(byte)code]);
+    }
+
+    static IEnumerable<Value> Graphemes(RString s)
+    {
+        if (!s.Enc.Unicode || !s.Valid)
+        {
+            foreach (var c in EachChar(s))
+                yield return c;
+            yield break;
+        }
+        var u = s.Enc.Net.GetString(s.Sp);
+        for (var e = StringInfo.GetTextElementEnumerator(u); e.MoveNext(); )
+            yield return s.New(s.Enc.Net.GetBytes((string)e.Current));
+    }
+
+    static readonly bool[] space = Enumerable
+        .Range(0, 256)
+        .Select(b => b is 0 or 9 or 10 or 11 or 12 or 13 or 32)
+        .ToArray();
+
+    // split's idea of white space leaves out the null byte
+    static readonly bool[] gap = Enumerable.Range(0, 256).Select(b => b != 0 && space[b]).ToArray();
+
+    static RString Strip(RString s, Value[] sets, bool left, bool right)
+    {
+        int i = 0,
+            j = s.L;
+        if (sets.Length > 0)
+        {
+            var m = CharSet.Of(s, sets);
+            while (left && i < j && m.Has(One(s, i)))
+                i += s.CharLen(i);
+            while (right && j > i && m.Has(One(s, s.PrevChar(j))))
+                j = s.PrevChar(j);
+        }
+        else
+        {
+            if (right && !s.Valid && s.Enc != REnc.Binary)
+                throw Err(CArgumentError, $"invalid byte sequence in {s.Enc.Name}");
+            if (!s.Enc.AsciiCompatible)
+            {
+                bool Sp(int p, int n) => s.Enc.Code(s.B, p, n) is < 256 and var x && space[x];
+                while (left && i < j && Sp(i, s.CharLen(i)))
+                    i += s.CharLen(i);
+                while (right && j > i && s.PrevChar(j) is var p && Sp(p, j - p))
+                    j = p;
+            }
+            else
+            {
+                while (left && i < j && space[s.B[i]])
+                    i++;
+                while (right && j > i && space[s.B[j - 1]])
+                    j--;
+            }
+        }
+        return i == 0 && j == s.L ? null : s.Sub(i, j);
+    }
+
+    static int One(RString s, int i)
+    {
+        int n = s.Enc.Len(s.B, i, s.L, out bool ok);
+        return ok ? s.Enc.Code(s.B, i, n) : 0x110000 + s.B[i];
+    }
+
+    /// <summary>Length left after removing one trailing separator.</summary>
+    static int ChompLen(RString s, RString sep)
+    {
+        if (s.L == 0)
+            return 0;
+        if (!s.Enc.AsciiCompatible)
+        {
+            int p = s.PrevChar(s.L);
+            int Ch(int from, int to) => s.Enc.Code(s.B, from, to - from);
+            if (sep.L == 1 && sep.B[0] == '\n')
+            {
+                int c = Ch(p, s.L);
+                if (c == '\n' && p > 0 && s.PrevChar(p) is var q && Ch(q, p) == '\r')
+                    return q;
+                return c is '\n' or '\r' ? p : s.L;
+            }
+            return sep.L > 0 && s.Sp.EndsWith(sep.Sp) ? s.L - sep.L : s.L;
+        }
+        if (sep.L == 0) // paragraph mode: all trailing newlines
+        {
+            int n = s.L;
+            while (n > 0 && s.B[n - 1] == '\n')
+                n -= n > 1 && s.B[n - 2] == '\r' ? 2 : 1;
+            return n;
+        }
+        if (sep.L == 1 && sep.B[0] == '\n')
+            return s.B[s.L - 1] == '\n' ? s.L - (s.L > 1 && s.B[s.L - 2] == '\r' ? 2 : 1)
+                : s.B[s.L - 1] == '\r' ? s.L - 1
+                : s.L;
+        return s.Sp.EndsWith(sep.Sp) && s.OnBoundary(s.L - sep.L) ? s.L - sep.L : s.L;
+    }
+
+    static IEnumerable<Value> Lines(RString s, RString sep, bool chomp)
+    {
+        if (sep == null)
+        {
+            yield return s.Sub(0, s.L);
+            yield break;
+        }
+        bool para = sep.L == 0;
+        var t = para ? sep.New("\n\n"u8.ToArray()) : sep;
+        if (!s.Enc.AsciiCompatible && t.Ascii)
+            t = Transcode(t, REnc.Utf8, s.Enc, null);
+        for (int i = 0; i < s.L; )
+        {
+            int at = s.Find(t, i),
+                end = at < 0 ? s.L : at + t.L;
+            var line = s.Sub(i, end);
+            if (chomp)
+                line = para
+                    ? at < 0
+                        ? line.Sub(0, line.L)
+                        : s.Sub(i, at)
+                    : line.Sub(0, ChompLen(line, sep));
+            yield return line;
+            i = end;
+            // a paragraph ends with two newlines however many follow
+            while (para && i < s.L && s.B[i] == '\n')
+                i++;
+        }
+    }
+
+    static IEnumerable<Value> SplitStr(RString s, Value pat, long lim)
+    {
+        if (s.L == 0)
+            yield break;
+        if (lim == 1)
+        {
+            yield return s.Sub(0, s.L);
+            yield break;
+        }
+        var parts = new List<Value>();
+        var sep = pat.IsNil ? null : ToStr(pat);
+        if (sep != null && REnc.Compatible(s, sep) == null)
+            REnc.Need(s, sep);
+        if (sep is { Valid: false } && sep.Enc != REnc.Binary)
+            throw Err(CArgumentError, $"invalid byte sequence in {sep.Enc.Name}");
+        int i = 0;
+        if (sep == null || sep.L == 1 && sep.B[0] == ' ')
+        {
+            while (i < s.L && gap[s.B[i]])
+                i++;
+            while (i < s.L)
+            {
+                if (lim > 0 && parts.Count == lim - 1)
+                    break;
+                int j = i;
+                while (j < s.L && !gap[s.B[j]])
+                    j++;
+                parts.Add(s.Sub(i, j));
+                bool trailing = j < s.L;
+                while (j < s.L && gap[s.B[j]])
+                    j++;
+                i = j;
+                if (i == s.L && trailing && lim != 0)
+                {
+                    parts.Add(s.Sub(i, i));
+                    i++;
+                }
+            }
+            if (i < s.L)
+                parts.Add(s.Sub(i, s.L));
+        }
+        else if (sep.L == 0)
+        {
+            for (; i < s.L && !(lim > 0 && parts.Count == lim - 1); i += s.CharLen(i))
+                parts.Add(s.Sub(i, i + s.CharLen(i)));
+            if (i < s.L || lim != 0)
+                parts.Add(s.Sub(i, s.L));
+        }
+        else
+        {
+            int at;
+            while (!(lim > 0 && parts.Count == lim - 1) && (at = s.Find(sep, i)) >= 0)
+            {
+                parts.Add(s.Sub(i, at));
+                i = at + sep.L;
+            }
+            parts.Add(s.Sub(i, s.L));
+        }
+        if (lim == 0)
+            while (parts.Count > 0 && ((RString)parts[^1].O).L == 0)
+                parts.RemoveAt(parts.Count - 1);
+        foreach (var p in parts)
+            yield return p;
+    }
+
+    static Value Pad(RString s, long width, RString pad, int where)
+    {
+        pad ??= AsciiStr(" ");
+        if (pad.L == 0)
+            throw Err(CArgumentError, "zero width padding");
+        var e = REnc.Need(s, pad);
+        long n = width - s.Chars();
+        if (n <= 0)
+            return s.Sub(0, s.L);
+        int pc = pad.Chars();
+        void Fill(RString o, long k)
+        {
+            for (; k >= pc; k -= pc)
+                o.Append(pad.Sp);
+            o.Append(pad.B.AsSpan(0, pad.ByteOff((int)k)));
+        }
+        var r = new RString(new byte[s.L + 16], 0) { Enc = e };
+        if (where == 1)
+            Fill(r, n);
+        else if (where == 2)
+            Fill(r, n / 2);
+        r.Append(s.Sp);
+        if (where == 0)
+            Fill(r, n);
+        else if (where == 2)
+            Fill(r, n - n / 2);
+        r.Enc = e;
+        return r;
+    }
+
+    static RString Scrub(RString s, Value rep, Proc block)
+    {
+        if (s.Valid || s.Enc == REnc.Binary)
+            return null;
+        var r = rep.IsNil ? null : ToStr(rep);
+        if (r is { Valid: false })
+            throw Err(CArgumentError, "replacement must be valid byte sequence '" + r + "'");
+        r ??= s.Enc.Unicode
+            ? new RString(s.Enc.Net.GetBytes("\uFFFD")) { Enc = s.Enc }
+            : AsciiStr("?");
+        var o = new RString(new byte[s.L + 8], 0) { Enc = s.Enc };
+        for (int i = 0; i < s.L; )
+        {
+            int n = s.Enc.Len(s.B, i, s.L, out bool ok);
+            if (ok)
+                o.Append(s.B.AsSpan(i, n));
+            else
+            {
+                if (s.Enc.Kind == REnc.Shape8.Utf8)
+                    n = BadPrefix(s, i);
+                o.Append(
+                    (
+                        block == null
+                            ? r
+                            : ToStr(Un(block.Call1(block.Self, null, s.Sub(i, i + n))))
+                    ).Sp
+                );
+            }
+            i += n;
+        }
+        o.Enc = s.Enc;
+        return o;
+    }
+
+    static RString EncodeStr(RString s, Value[] a, Proc b)
+    {
+        var opt = Options(ref a);
+        if (a.Length > 2)
+            throw ArgErr(a.Length, "0..2");
+        REnc E(Value v)
+        {
+            if (v.O is REnc e)
+                return e;
+            var n = ToStr(v).ToString();
+            return REnc.Find(n);
+        }
+        var to =
+            a.Length > 0 && !a[0].IsNil
+                ? E(a[0])
+                : Send(CEncoding, "default_internal").O as REnc
+                    ?? (a.Length > 0 || opt == null ? null : s.Enc);
+        var from = a.Length > 1 && !a[1].IsNil ? E(a[1]) : s.Enc;
+        if (a.Length > 0 && !a[0].IsNil && to == null || a.Length > 1 && from == null)
+            throw Err(
+                EncErr("ConverterNotFoundError"),
+                $"code converter not found ({(from == null ? ToStr(a[1]).ToString() : from.Name)} to {(to == null ? ToStr(a[0]).ToString() : to.Name)})"
+            );
+        if (to == null)
+            return s.Sub(0, s.L);
+        bool changes =
+            opt != null
+            && opt.Items()
+                .Any(x =>
+                    x.K.O
+                        is RSymbol
+                        {
+                            Name: "invalid"
+                                or "undef"
+                                or "xml"
+                                or "newline"
+                                or "universal_newline"
+                                or "crlf_newline"
+                                or "cr_newline"
+                        }
+                );
+        if (
+            from == to && !changes
+            || !changes && from.AsciiCompatible && to.AsciiCompatible && s.Ascii
+        )
+        {
+            var r = s.Sub(0, s.L);
+            r.Enc = to;
+            return r;
+        }
+        var src = s;
+        if (s.Enc != from)
+            src = new RString(s.Sp.ToArray()) { Enc = from };
+        return Transcode(src, from, to, opt);
+    }
+
+    static RString Normalize(RString s, Value[] a)
+    {
+        var form = a.Length == 0 ? "nfc" : (a[0].O as RSymbol)?.Name;
+        var f = form switch
+        {
+            "nfc" => NormalizationForm.FormC,
+            "nfd" => NormalizationForm.FormD,
+            "nfkc" => NormalizationForm.FormKC,
+            "nfkd" => NormalizationForm.FormKD,
+            _ => throw Err(
+                CArgumentError,
+                $"Invalid normalization form {(a.Length == 0 ? "" : ToS(a[0]))}."
+            ),
+        };
+        if (!s.Enc.Unicode)
+        {
+            if (s.Enc == REnc.Ascii)
+                return null;
+            throw Err(
+                EncErr("CompatibilityError"),
+                $"Unicode Normalization not appropriate for {s.Enc.Name}"
+            );
+        }
+        if (s.Ascii)
+            return null;
+        return s.New(s.Enc.Net.GetBytes(s.Enc.Net.GetString(s.Sp).Normalize(f)));
+    }
+
+    enum Case
+    {
+        Up,
+        Down,
+        Swap,
+        Capital,
+        Fold,
+    }
+
+    static RString AsciiCase(RString s, bool up)
+    {
+        var r = s.Sp.ToArray();
+        for (int i = 0; i < r.Length; i++)
+            if (up ? r[i] is >= (byte)'a' and <= (byte)'z' : r[i] is >= (byte)'A' and <= (byte)'Z')
+                r[i] ^= 0x20;
+        return s.New(r);
+    }
+
+    static RString ChangeCase(RString s, Case how, Value[] opts)
+    {
+        bool ascii = false,
+            turkic = false;
+        foreach (var o in opts)
+            switch (
+                (
+                    o.O as RSymbol
+                    ?? throw Err(CTypeError, $"no implicit conversion of {Named(o)} into Symbol")
+                ).Name
+            )
+            {
+                case "ascii":
+                    ascii = true;
+                    break;
+                case "turkic":
+                    turkic = true;
+                    break;
+                case "lithuanian":
+                    break;
+                case "fold" when how == Case.Down:
+                    how = Case.Fold;
+                    break;
+                case "fold":
+                    throw Err(CArgumentError, "option :fold only allowed for downcasing");
+                default:
+                    throw Err(CArgumentError, "invalid option: " + ToS(o));
+            }
+        if (
+            opts.Length > 1
+            && !(
+                opts.Length == 2
+                && opts.All(o => o.O is RSymbol { Name: "turkic" or "lithuanian" })
+                && !Same(opts[0], opts[1])
+            )
+        )
+            throw Err(
+                CArgumentError,
+                opts.Length > 2 ? "too many options"
+                    : ascii || how == Case.Fold ? "too many options"
+                    : "invalid second argument"
+            );
+        if (!s.Valid && !ascii && s.Enc.Unicode)
+            throw Err(CArgumentError, $"input string invalid");
+        if (s.Ascii && !turkic && how != Case.Swap)
+        {
+            var o = new byte[s.L];
+            int first1 = how == Case.Capital && s.L > 0 ? 1 : 0;
+            if (first1 == 1)
+                Ascii.ToUpper(s.B.AsSpan(0, 1), o, out _);
+            if (how == Case.Up)
+                Ascii.ToUpper(s.Sp, o, out _);
+            else
+                Ascii.ToLower(s.Sp[first1..], o.AsSpan(first1), out _);
+            return s.New(o);
+        }
+        bool wide = !ascii && !s.Ascii && s.Enc.Unicode;
+        var r = new List<byte>(s.L + 8);
+        bool first = true;
+        for (int i = 0; i < s.L; )
+        {
+            int n = s.CharLen(i);
+            bool up = how == Case.Up || how == Case.Capital && first,
+                swap = how == Case.Swap;
+            if (n == 1 && s.B[i] < 0x80 && !turkic)
+            {
+                byte b = s.B[i];
+                bool lower = b is >= (byte)'a' and <= (byte)'z',
+                    upper = b is >= (byte)'A' and <= (byte)'Z';
+                r.Add(lower && (up || swap) || upper && (swap || !up) ? (byte)(b ^ 0x20) : b);
+            }
+            else if (wide || turkic || !s.Enc.AsciiCompatible)
+            {
+                var c = s.Enc.Code(s.B, i, n);
+                foreach (
+                    var x in Cased(
+                        c,
+                        up || swap && !IsUpper(c),
+                        how == Case.Fold,
+                        turkic,
+                        how == Case.Capital && first
+                    )
+                )
+                    r.AddRange(s.Enc.Encode(x) ?? s.B[i..(i + n)]);
+            }
+            else
+                r.AddRange(s.B.AsSpan(i, n));
+            first = false;
+            i += n;
+        }
+        return s.New(r.ToArray());
+    }
+
+    static bool IsUpper(int c) => Rune.IsUpper(new Rune(c));
+
+    static IEnumerable<int> Cased(int c, bool up, bool fold, bool turkic, bool title)
+    {
+        if (turkic)
+            switch (c)
+            {
+                case 'i' when up:
+                    return [0x130];
+                case 'I' when !up:
+                    return [0x131];
+                case 0x130 when !up:
+                    return ['i'];
+            }
+        switch (c)
+        {
+            case 0xDF when up:
+                return title ? ['S', 's'] : ['S', 'S'];
+            case 0xDF or 0x1E9E when fold:
+                return ['s', 's'];
+            case 0x130 when !up:
+                return ['i', 0x307];
+            case 0x149 when up:
+                return [0x2BC, 'N'];
+            case >= 0xFB00 and <= 0xFB06 when up || fold:
+                var t = c switch
+                {
+                    0xFB00 => "ff",
+                    0xFB01 => "fi",
+                    0xFB02 => "fl",
+                    0xFB03 => "ffi",
+                    0xFB04 => "ffl",
+                    _ => "st",
+                };
+                return (
+                    fold ? t
+                    : title ? char.ToUpperInvariant(t[0]) + t[1..]
+                    : t.ToUpperInvariant()
+                ).Select(x => (int)x);
+            case 0x3C2 when fold:
+                return [0x3C3];
+            case >= 0x1C4 and <= 0x1CC when title:
+                return
+                [
+                    c <= 0x1C6 ? 0x1C5
+                    : c <= 0x1C9 ? 0x1C8
+                    : 0x1CB,
+                ];
+            case >= 0x1F1 and <= 0x1F3 when title:
+                return [0x1F2];
+        }
+        var r = new Rune(c);
+        return [(up ? Rune.ToUpperInvariant(r) : Rune.ToLowerInvariant(r)).Value];
+    }
+
+    static RString Succ(RString s)
+    {
+        if (s.L == 0)
+            return null;
+        var r = s.Sp.ToArray();
+        static bool Digit(byte c) => c is >= (byte)'0' and <= (byte)'9';
+        static bool Alpha(byte c) => (c | 0x20) is >= 'a' and <= 'z';
+        int last = -1,
+            i = r.Length - 1;
+        for (; i >= 0; i--)
+        {
+            byte c = r[i];
+            if (!Digit(c) && !Alpha(c))
+                continue;
+            // a gap between a letter and a digit stops the carry: "a-9" -> "a-10"
+            if (last >= 0 && last - i > 1 && (Alpha(r[last]) ? Digit(c) : Alpha(c)))
+                break;
+            last = i;
+            if (c is not ((byte)'9' or (byte)'z' or (byte)'Z'))
+            {
+                r[i]++;
+                return s.New(r);
+            }
+            r[i] =
+                c == '9' ? (byte)'0'
+                : c == 'z' ? (byte)'a'
+                : (byte)'A';
+        }
+        if (last >= 0)
+            return s.New([.. r[..last], r[last] == '0' ? (byte)'1' : r[last], .. r[last..]]);
+        // no letters or digits: count up in character codes
+        if (s.Enc.Unicode && s.Valid)
+        {
+            var codes = Codes(s).ToArray();
+            for (int k = codes.Length - 1; k >= 0; k--)
+            {
+                int n = codes[k] + 1;
+                if (n == 0xD800)
+                    n = 0xE000;
+                if (n <= 0x10FFFF)
+                {
+                    codes[k] = n;
+                    var o = new List<byte>();
+                    foreach (var x in codes)
+                        PutCode(s, o, x);
+                    return s.New(o.ToArray());
+                }
+                codes[k] = 1;
+            }
+        }
+        for (i = r.Length - 1; i >= 0; i--)
+            if (++r[i] != 0)
+                return s.New(r);
+        return s.New([1, .. r]);
+    }
+
+    /// <summary>The character selectors of count, delete, squeeze and tr: "a-z", "^0-9", "\\-".</summary>
+    sealed class CharSet
+    {
+        readonly List<(bool Not, HashSet<int> Set)> all = new();
+
+        public static CharSet Of(RString s, Value[] specs)
+        {
+            var r = new CharSet();
+            foreach (var v in specs)
+            {
+                var t = ToStr(v);
+                REnc.Need(s, t);
+                r.all.Add((Negated(t), Expand(t).ToHashSet()));
+            }
+            return r;
+        }
+
+        public bool Has(int c)
+        {
+            foreach (var (not, set) in all)
+                if (set.Contains(c) == not)
+                    return false;
+            return true;
+        }
+
+        public static bool Negated(RString t) => t.L > 1 && t.B[0] == '^' && t.Chars() > 1;
+
+        public static List<int> Expand(RString t)
+        {
+            var c = Codes(t, true).ToArray();
+            var o = new List<int>();
+            for (int i = Negated(t) ? 1 : 0; i < c.Length; i++)
+            {
+                int x = c[i];
+                if (x == '\\' && i + 1 < c.Length)
+                    x = c[++i];
+                if (i + 2 < c.Length && c[i + 1] == '-')
+                {
+                    int y = c[i + 2],
+                        step = 2;
+                    if (y == '\\' && i + 3 < c.Length)
+                        (y, step) = (c[i + 3], 3);
+                    if (x > y)
+                        throw Err(
+                            CArgumentError,
+                            $"invalid range \"{Show(t, x)}-{Show(t, y)}\" in string transliteration"
+                        );
+                    for (int k = x; k <= y; k++)
+                        o.Add(k);
+                    i += step;
+                }
+                else
+                    o.Add(x);
+            }
+            return o;
+        }
+
+        static string Show(RString t, int c) =>
+            Encoding.UTF8.GetString(t.Enc.Encode(c) ?? [(byte)c]);
+    }
+
+    /// <summary>Deletes the characters in the set, or squeezes runs of them (any character when the set is null).</summary>
+    static RString Squeeze(RString s, CharSet m, bool squeeze)
+    {
+        var o = new List<byte>(s.L);
+        int prev = -1;
+        for (int i = 0; i < s.L; )
+        {
+            int n = s.CharLen(i),
+                c = One(s, i);
+            bool hit = m == null || m.Has(c);
+            if (!(hit && (!squeeze || c == prev)))
+                o.AddRange(s.B.AsSpan(i, n));
+            prev = c;
+            i += n;
+        }
+        return o.Count == s.L ? null : s.New(o.ToArray());
+    }
+
+    static RString Tr(RString s, RString from, RString to, bool squeeze)
+    {
+        REnc.Need(s, from);
+        var e = REnc.Need(s, to);
+        if (to.L == 0)
+            return Squeeze(s, CharSet.Of(s, [from]), false);
+        bool not = CharSet.Negated(from);
+        var f = CharSet.Expand(from);
+        var t =
+            to.L > 1 && to.B[0] == '^'
+                ? CharSet.Expand(to.New([(byte)'\\', .. to.Sp]))
+                : CharSet.Expand(to);
+        var map = new Dictionary<int, int>();
+        if (!not)
+            for (int i = 0; i < f.Count; i++)
+                map.TryAdd(f[i], t[Math.Min(i, t.Count - 1)]);
+        var set = f.ToHashSet();
+        var res = new RString([]) { Enc = e };
+        if (!squeeze && s.Ascii && t.All(x => x < 128))
+        {
+            // one lookup per byte
+            var table = new byte[128];
+            for (int i = 0; i < 128; i++)
+                table[i] = (byte)(
+                    not
+                        ? set.Contains(i)
+                            ? i
+                            : t[^1]
+                        : map.TryGetValue(i, out int x)
+                            ? x
+                            : i
+                );
+            var b = s.Sp.ToArray();
+            bool any = false;
+            for (int i = 0; i < b.Length; i++)
+            {
+                byte x = table[b[i]];
+                any |= x != b[i];
+                b[i] = x;
+            }
+            if (!any)
+                return null;
+            res.Set(b);
+            return res;
+        }
+        var o = new List<byte>(s.L);
+        int last = -1;
+        bool changed = false;
+        for (int i = 0; i < s.L; )
+        {
+            int n = s.CharLen(i),
+                c = One(s, i),
+                r = c;
+            bool hit = not ? !set.Contains(c) : map.TryGetValue(c, out r);
+            if (hit)
+            {
+                if (not)
+                    r = t[^1];
+                if (!(squeeze && last == r))
+                    PutCode(res, o, r);
+                else
+                    changed = true;
+                changed |= r != c;
+                last = r;
+            }
+            else
+            {
+                o.AddRange(s.B.AsSpan(i, n));
+                last = -1;
+            }
+            i += n;
+        }
+        if (!changed)
+            return null;
+        res.Set(o.ToArray());
+        return res;
+    }
+
+    // ---- inspect and dump
+    static bool Printable(int c)
+    {
+        var k = CharUnicodeInfo.GetUnicodeCategory(c);
+        return k
+            is not (
+                UnicodeCategory.Control
+                or UnicodeCategory.OtherNotAssigned
+                or UnicodeCategory.Surrogate
+                or UnicodeCategory.LineSeparator
+                or UnicodeCategory.ParagraphSeparator
+            );
+    }
+
+    static string Escape(int c) =>
+        c switch
+        {
+            '\n' => "\\n",
+            '\r' => "\\r",
+            '\t' => "\\t",
+            '\f' => "\\f",
+            '\v' => "\\v",
+            '\b' => "\\b",
+            '\a' => "\\a",
+            27 => "\\e",
+            '"' => "\\\"",
+            '\\' => "\\\\",
+            _ => null,
+        };
+
+    public static RString InspectStr(RString s)
+    {
+        var o = new RString(new byte[s.L + 2], 0);
+        o.Append("\""u8);
+        var e = s.Enc ?? REnc.Utf8;
+        for (int i = 0; i < s.L; )
+        {
+            int n = e.Len(s.B, i, s.L, out bool ok);
+            var at = i;
+            i += n;
+            if (!ok)
+            {
+                for (int k = at; k < i; k++)
+                    o.Append(Encoding.ASCII.GetBytes($"\\x{s.B[k]:X2}"));
+                continue;
+            }
+            int c = e.Code(s.B, at, n);
+            bool uni = e.Unicode;
+            if (c == '#' && i < s.L && One(s, i) is '{' or '$' or '@' && c == '#')
+                o.Append("\\#"u8);
+            else if ((uni || c < 0x80) && Escape(c) is { } x)
+                o.Append(Encoding.ASCII.GetBytes(x));
+            else if (c is >= 0x20 and < 0x7F)
+                o.Append([(byte)c]);
+            else if (uni && Printable(c) && e.Kind == REnc.Shape8.Utf8)
+                o.Append(s.B.AsSpan(at, n));
+            else if (uni)
+                o.Append(Encoding.ASCII.GetBytes(c > 0xFFFF ? $"\\u{{{c:X}}}" : $"\\u{c:X4}"));
+            else
+                o.Append(Encoding.ASCII.GetBytes(n > 1 ? $"\\x{{{c:X}}}" : $"\\x{c:X2}"));
+        }
+        o.Append("\""u8);
+        return o;
+    }
+
+    static RString Dump(RString s)
+    {
+        var o = new StringBuilder("\"");
+        for (int i = 0; i < s.L; )
+        {
+            int n = s.Enc.AsciiCompatible ? s.Enc.Len(s.B, i, s.L, out bool ok) : 1;
+            byte c = s.B[i];
+            if (n > 1 && s.Enc.Kind == REnc.Shape8.Utf8)
+            {
+                int u = s.Enc.Code(s.B, i, n);
+                o.Append(u > 0xFFFF ? $"\\u{{{u:X}}}" : $"\\u{u:X4}");
+            }
+            else if (n > 1)
+                foreach (var x in s.B.AsSpan(i, n))
+                    o.Append($"\\x{x:X2}");
+            else if (
+                c == '#'
+                && i + 1 < s.L
+                && s.B[i + 1] is (byte)'{' or (byte)'$' or (byte)'@'
+                && c == '#'
+            )
+                o.Append("\\#");
+            else if (Escape(c) is { } x)
+                o.Append(x);
+            else if (c is >= 0x20 and < 0x7F)
+                o.Append((char)c);
+            else
+                o.Append($"\\x{c:X2}");
+            i += n;
+        }
+        o.Append('"');
+        if (!s.Enc.AsciiCompatible)
+            o.Append($".dup.force_encoding(\"{s.Enc.Name}\")");
+        return new RString(o.ToString()) { Enc = s.Enc.AsciiCompatible ? s.Enc : REnc.Binary };
+    }
+
+    static RString Undump(RString s)
+    {
+        RubyError Bad(string m) => Err(CRuntimeError, m);
+        if (!s.Ascii)
+            throw Bad("non-ASCII character detected at the undumped string");
+        var t = Encoding.ASCII.GetString(s.Sp);
+        if (t.Contains('\0'))
+            throw Bad("string contains null byte");
+        if (t.Length < 2 || t[0] != '"')
+            throw Bad(
+                "invalid dumped string; not wrapped with '\"' nor '\"...\".force_encoding(\"...\")' form"
+            );
+        var o = new List<byte>();
+        var enc = s.Enc;
+        bool utf8 = false,
+            binary = false;
+        int i = 1;
+        for (; ; i++)
+        {
+            if (i >= t.Length)
+                throw Bad("unterminated dumped string");
+            char c = t[i];
+            if (c == '"')
+                break;
+            if (c != '\\')
+            {
+                o.Add((byte)c);
+                continue;
+            }
+            if (++i >= t.Length)
+                throw Bad("invalid escape");
+            switch (t[i])
+            {
+                case 'x':
+                    if (utf8)
+                        throw Bad("hex escape and Unicode escape are mixed");
+                    binary = true;
+                    int k = i + 1;
+                    while (k < t.Length && k < i + 3 && Uri.IsHexDigit(t[k]))
+                        k++;
+                    if (k != i + 3)
+                        throw Bad("invalid hex escape");
+                    o.Add(Convert.ToByte(t[(i + 1)..k], 16));
+                    i = k - 1;
+                    break;
+                case 'u':
+                    if (binary)
+                        throw Bad("hex escape and Unicode escape are mixed");
+                    utf8 = true;
+                    enc = REnc.Utf8;
+                    void Uni(string h)
+                    {
+                        if (!int.TryParse(h, NumberStyles.AllowHexSpecifier, null, out int u))
+                            throw Bad("invalid Unicode escape");
+                        if (u > 0x10FFFF)
+                            throw Bad("invalid Unicode codepoint (too large)");
+                        if (!Rune.IsValid(u))
+                            throw Bad("invalid Unicode codepoint");
+                        o.AddRange(Encoding.UTF8.GetBytes(new Rune(u).ToString()));
+                    }
+                    if (i + 1 < t.Length && t[i + 1] == '{')
+                    {
+                        int e = t.IndexOf('}', i);
+                        if (e < 0)
+                            throw Bad("unterminated Unicode escape");
+                        foreach (
+                            var h in t[(i + 2)..e].Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                        )
+                            Uni(h);
+                        i = e;
+                    }
+                    else
+                    {
+                        if (i + 5 > t.Length)
+                            throw Bad("invalid Unicode escape");
+                        Uni(t[(i + 1)..(i + 5)]);
+                        i += 4;
+                    }
+                    break;
+                default:
+                    o.Add(
+                        t[i] switch
+                        {
+                            'n' => 10,
+                            'r' => 13,
+                            't' => 9,
+                            'f' => 12,
+                            'v' => 11,
+                            'b' => 8,
+                            'a' => 7,
+                            'e' => 27,
+                            var x => (byte)x,
+                        }
+                    );
+                    break;
+            }
+        }
+        var rest = t[(i + 1)..];
+        if (rest != "")
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(
+                rest,
+                "^(?:\\.dup)?\\.force_encoding\\(\"([^\"]*)\"?\\)?$"
+            );
+            if (!m.Success)
+                throw Bad(
+                    rest.StartsWith(".force_encoding(") || rest.StartsWith(".dup")
+                        ? "invalid dumped string; not wrapped with '\"' nor '\"...\".force_encoding(\"...\")' form"
+                        : "invalid dumped string; not wrapped with '\"' nor '\"...\".force_encoding(\"...\")' form"
+                );
+            if (!rest.EndsWith("\")"))
+                throw Bad("unterminated dumped string");
+            if (utf8)
+                throw Bad("dumped string contained Unicode escapes but used force_encoding");
+            enc = REnc.Find(m.Groups[1].Value)
+                ?? throw Err(
+                    CArgumentError,
+                    "dumped string has unknown encoding name: " + m.Groups[1].Value
+                );
+        }
+        return new RString(o.ToArray()) { Enc = enc };
+    }
+
+    // ---- numbers
+
+    /// <summary>
+    /// Reads an integer the way String#to_i and Integer() do. Radix 0 follows the prefix, -8 defaults to octal but follows
+    /// the prefix. Strict wants the whole string and returns null otherwise.
+    /// </summary>
+    static Value? ParseInteger(RString str, int radix, bool strict)
+    {
+        var s = Encoding.Latin1.GetString(str.Sp);
+        int i = 0,
+            n = s.Length;
+        while (i < n && s[i] is ' ' or >= '\t' and <= '\r' && i < n)
+            i++;
+        if (strict)
+            while (n > i && s[n - 1] is ' ' or >= '\t' and <= '\r' && n > i)
+                n--;
+        bool neg = false;
+        if (i < n && s[i] is '+' or '-' && i < n)
+            neg = s[i++] == '-';
+        int want = radix < 0 ? -radix : radix;
+        if (i + 1 < n && s[i] == '0')
+        {
+            int p = char.ToLowerInvariant(s[i + 1]) switch
+            {
+                'x' => 16,
+                'b' => 2,
+                'o' => 8,
+                'd' => 10,
+                _ => 0,
+            };
+            if (p != 0 && (radix <= 0 || p == radix))
+            {
+                if (i + 2 < n && s[i + 2] != '_')
+                {
+                    want = p;
+                    i += 2;
+                }
+                else if (strict)
+                    return null;
+            }
+            else if (radix == 0)
+                want = 8;
+        }
+        if (want == 0)
+            want = 10;
+        int start = i;
+        BigInteger v = 0;
+        long small = 0;
+        bool big = false,
+            under = false;
+        for (; i < n; i++)
+        {
+            char c = s[i];
+            if (c == '_')
+            {
+                if (under || i == start)
+                    break;
+                under = true;
+                continue;
+            }
+            int d =
+                c is >= '0' and <= '9' ? c - '0'
+                : char.IsAsciiLetter(c) ? (c | 32) - 'a' + 10
+                : 99;
+            if (d >= want)
+                break;
+            under = false;
+            if (!big && small > (long.MaxValue - 36) / 36)
+            {
+                big = true;
+                v = small;
+            }
+            if (big)
+                v = v * want + d;
+            else
+                small = small * want + d;
+        }
+        if (strict && (i < n || i == start || under))
+            return null;
+        if (!big)
+            return neg ? -small : small;
+        return Big(neg ? -v : v);
+    }
+
+    static Value? ParseFloat(RString str, bool strict)
+    {
+        var s = Encoding.Latin1.GetString(str.Sp);
+        if (strict && s.Contains('\0'))
+            throw Err(CArgumentError, "string for Float contains null byte");
+        var m = System.Text.RegularExpressions.Regex.Match(
+            s,
+            strict
+                ? @"^\s*([-+]?(?:0[xX](?:[0-9a-fA-F]+(?:_[0-9a-fA-F]+)*)?(?:\.[0-9a-fA-F]+)?(?:[pP][-+]?\d+)?|\d+(?:_\d+)*(?:\.(?:\d+(?:_\d+)*)?)?(?:[eE][-+]?\d+(?:_\d+)*)?|\.\d+(?:_\d+)*(?:[eE][-+]?\d+(?:_\d+)*)?))\s*$"
+                : @"^\s*([-+]?(?:\d+(?:_\d+)*(?:\.(?:\d+(?:_\d+)*)?)?|\.\d+(?:_\d+)*)(?:[eE][-+]?\d+(?:_\d+)*)?)"
+        );
+        if (!m.Success)
+            return null;
+        var t = m.Groups[1].Value.Replace("_", "");
+        if (strict && t.TrimStart('-', '+').StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            return HexFloat(t);
+        return double.Parse(t, NumberStyles.Float, CultureInfo.InvariantCulture);
+    }
+
+    static Value? HexFloat(string t)
+    {
+        bool neg = t[0] == '-';
+        t = t.TrimStart('-', '+')[2..];
+        int p = t.IndexOfAny(['p', 'P']);
+        int exp = p < 0 ? 0 : int.Parse(t[(p + 1)..]);
+        if (p >= 0)
+            t = t[..p];
+        int dot = t.IndexOf('.');
+        if (dot >= 0)
+        {
+            exp -= 4 * (t.Length - dot - 1);
+            t = t.Remove(dot, 1);
+        }
+        if (t == "")
+            return null;
+        var v = BigInteger.Parse("0" + t, NumberStyles.AllowHexSpecifier);
+        double d = (double)v * Math.Pow(2, exp);
+        return neg ? -d : d;
+    }
+}

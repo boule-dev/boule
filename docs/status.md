@@ -8,21 +8,28 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2116 / 2679 (79.0%) |
-| core/integer, core/float, core/comparable | 63% - 78% |
-| core/regexp, core/matchdata | 50% - 58% |
-| core/array, core/string, core/hash | 18% - 27% |
-| core/kernel, core/module | 5% - 10% (many files fail while loading, so this understates them) |
-| all selected areas | 5769 / 17556 (32.9%) |
+| language | 2156 / 2679 (80.5%) |
+| **core/array** | 2798 / 2876 (97.3%) |
+| **core/string** | 3764 / 3936 (95.6%) |
+| core/enumerable, core/symbol | 87% - 90% |
+| core/integer, core/float, core/comparable, core/matchdata | 61% - 78% |
+| core/kernel, core/module, core/regexp, core/range | 48% - 53% |
+| core/hash, core/exception, core/enumerator, core/fiber, core/proc, core/struct | 28% - 39% |
+| all selected areas | 13018 / 17556 (74.2%) |
 
-Only `language` is re-run on every change; the `core` figures and the total date from the prototype. `library`, `command_line` and `optional` were never run.
+The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
+float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
+The rest of core, `library`, `command_line` and `optional` were never run as a whole.
 
 Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 
 ## Known gaps
 
-- Most of String, Array, Hash, Kernel and Module; Rational and Complex; ObjectSpace; refinements; Ractor; Ruby::Box
-- Encodings other than UTF-8. Multi-character case folding (`ß` / `ss`)
+- Much of Hash, Kernel, Module, Enumerator and Exception; Rational and Complex (so also `to_r`, `to_c` and `3r`); ObjectSpace; refinements; Ractor; Ruby::Box
+- Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule and UTF-7. Regexes
+  only understand UTF-8 and ASCII-compatible text
+- `unicode_normalize` leaves non-ASCII text unchanged: .NET has no tables for it in invariant globalization mode
+- `ß` / `ss` in case-insensitive regexes; `String#crypt`; pack's `p` and `P`
 - `redo`, `BEGIN`/`END` ordering, `private_constant`, `Exception#cause`
 - `$~` and friends are per thread, not per frame
 - Files using `eval` or `binding` cannot be saved to a DLL or cached
@@ -33,7 +40,7 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   block appear under `captured` or `this.e` with a `v_` prefix, and netcoredbg shows a value's Ruby form in its `Inspect` member
 - `--debug` is ignored for files that use `eval` or `binding`
 - No C extensions
-- `sort {}`, `Array.new {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them
+- `sort {}`, `scrub {}`, `unpack {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them
 
 ## Performance
 
@@ -49,6 +56,9 @@ Prototype numbers, relative to YJIT with equal warm-up; above 1 is faster.
 Geometric mean over 20 benchmarks: about 0.9x. Turning dynamic PGO off makes a `times` loop 3.5x slower. Exceptions are slow
 because of .NET itself: raise and rescue take 4 to 19 us depending on depth, against 0.7 to 2.4 us for YJIT, and roughly
 twice that once a program uses `backtrace`. Parallel threads work, but the test machine was too noisy to give a scaling factor.
+
+Strings and arrays, 23 operations (`bench/collections.rb`): about the same as YJIT overall. Splitting by a regex is 4 times
+slower, sorting strings and joining 2 to 3 times; interpolation, `include?` and `Array.new {}` are 2 to 3 times faster.
 
 Start-up, best of 15, published build:
 

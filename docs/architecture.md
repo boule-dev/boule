@@ -14,7 +14,8 @@ methods) only through `ICompilerHost`.
 - Everything else derives from `RBasic`, so finding a value's class never needs a cast.
 - `default(Value)` is therefore `0`, not `nil`. New `Value` storage must be filled with `Nil`.
 
-Strings are mutable UTF-8 byte buffers, not `System.String`. Objects store instance variables by shape, four of them inline.
+Strings are mutable byte buffers with an encoding, not `System.String`. Matches share a string's buffer instead of copying it, so
+code that changes bytes in place must check `RString.Shared`. Objects store instance variables by shape, four of them inline.
 
 ## Methods and blocks
 
@@ -31,6 +32,14 @@ Every method and block becomes a sealed class that overrides `Call0..3/CallN` **
 The `ACall*` bodies are .NET runtime-async methods. Code inside a Fiber runs those, so `Fiber.yield` can suspend at any depth. A
 Fiber cannot suspend across an ordinary C# frame. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
 both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose.
+
+## Core classes
+
+- Methods without a block are C# (`src/Boule.Runtime/Core`), methods with one are Ruby (`prelude.rb`). Helpers that only the
+  prelude uses start with two underscores, and `Primitive` holds its conversions and checks.
+- Arguments go through `Convert.cs` (`ToLong`, `ToStr`, `ToAry`...), which implements `to_int`, `to_str` and `to_ary` with Ruby's
+  error messages. Use `DA` to define a method with a checked argument count.
+- `Array.allocate` and friends create the right storage for subclasses; literals and results are always plain classes.
 
 ## Non-local exits
 
