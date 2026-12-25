@@ -27,12 +27,16 @@ public sealed class RHash : RBasic
     int bits; // log2 of the number of buckets
     int used; // entries including gaps
     int head; // the entries before this one are gaps
+    int version; // goes up with every change to the set of keys
 
     public Value Def = RT.Nil;
     public Proc DefP;
 
     /// <summary>These are the keyword arguments of the call being made.</summary>
     public bool IsKw;
+
+    /// <summary>These keywords go to a ruby2_keywords method: if they end up in its rest parameter, WasKw is to be set.</summary>
+    public bool KeepKw;
 
     /// <summary>Came from the rest parameter of a ruby2_keywords method: a splat turns it back into keywords.</summary>
     public bool WasKw;
@@ -64,26 +68,38 @@ public sealed class RHash : RBasic
         : ById ? IdHash(k)
         : RT.HashOf(k);
 
-    /// <summary>Consecutive integers get consecutive buckets, for the CPU cache. The high bits spread the rest.</summary>
+    /// <summary>
+    /// Consecutive integers get consecutive buckets, for the CPU cache. The bits above those are multiplied, so that they
+    /// count even if the lower ones are all the same.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     int Bucket(int hash) =>
-        (int)(((uint)hash + ((uint)hash >> bits) * 40503u) & (uint)(buckets.Length - 1));
+        (int)(
+            ((uint)hash + (((uint)hash >> bits) * 2654435769u >> (32 - bits)))
+            & (uint)(buckets.Length - 1)
+        );
 
     int Find(in Value k, int hash)
     {
-        // eql? may run Ruby code that changes this hash, so work on what was there at the start
-        var a = e;
         bool byRef = ById || k.O is null or RSymbol;
+        Again:
+        var a = e;
+        int seen = version;
         if (buckets == null)
         {
             for (int i = head, n = used; i < n; i++)
             {
                 ref var x = ref a[i];
-                if (
-                    x.Hash == hash
-                    && x.Next != Dead
-                    && (Same(x.K, k) || !byRef && RT.Eql(k, x.K))
-                )
+                if (x.Hash != hash || x.Next == Dead)
+                    continue;
+                if (Same(x.K, k))
+                    return i;
+                if (byRef)
+                    continue;
+                bool equal = RT.Eql(k, x.K);
+                if (seen != version)
+                    goto Again; // eql? ran Ruby code that changed this hash
+                if (equal)
                     return i;
             }
             return -1;
@@ -91,7 +107,16 @@ public sealed class RHash : RBasic
         for (int i = buckets[Bucket(hash)] - 1; i >= 0; i = a[i].Next)
         {
             ref var x = ref a[i];
-            if (x.Hash == hash && (Same(x.K, k) || !byRef && RT.Eql(k, x.K)))
+            if (x.Hash != hash)
+                continue;
+            if (Same(x.K, k))
+                return i;
+            if (byRef)
+                continue;
+            bool equal = RT.Eql(k, x.K);
+            if (seen != version)
+                goto Again;
+            if (equal)
                 return i;
         }
         return -1;
@@ -153,6 +178,7 @@ public sealed class RHash : RBasic
         }
         used++;
         Count++;
+        version++;
     }
 
     /// <summary>Copies an entry of another hash with the same kind of keys. This one must not have the key yet.</summary>
@@ -225,6 +251,7 @@ public sealed class RHash : RBasic
         x = default;
         x.Next = Dead;
         Count--;
+        version++;
         if (Count == 0 && Iterating == 0)
             used = head = 0;
         else if (i == head)
@@ -243,6 +270,7 @@ public sealed class RHash : RBasic
         e = [];
         buckets = null;
         used = head = Count = 0;
+        version++;
     }
 
     /// <summary>Takes over the entries of another hash and how it compares keys, but not its default.</summary>
@@ -252,16 +280,17 @@ public sealed class RHash : RBasic
         buckets = from.Count == 0 ? null : (int[])from.buckets?.Clone();
         (bits, Count, ById) = (from.bits, from.Count, from.ById);
         (used, head) = from.Count == 0 ? (0, 0) : (from.used, from.head);
+        version++;
     }
 
     /// <summary>Computes all hash codes again, after keys were changed or are to be compared differently.</summary>
     public void Rehash(bool byId)
     {
-        var old = Items().ToArray();
-        Clear();
-        ById = byId;
-        foreach (var (k, v) in old)
-            Set(k, v);
+        // a hash method may raise, and then nothing must have changed
+        var t = new RHash { ById = byId };
+        foreach (var (k, v) in Items())
+            t.Set(k, v);
+        CopyTable(t);
     }
 
     // ---- iteration

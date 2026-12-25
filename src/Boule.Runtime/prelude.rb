@@ -729,10 +729,14 @@ class Array
   def __aref_seq(s); r = []; i = s.begin || 0; self[i..s.end]&.each_with_index { |x, k| r << x if k % s.step == 0 }; r; end
 end
 class Hash
+  # Methods that share their work do it in one whose name starts with two underscores, so that a subclass can define one of them in
+  # terms of the other.
+  #
   # Blocks see an entry as one [key, value] array, or as two values from the methods that yield two. A block that takes two
-  # parameters cannot tell the difference, so it is spared the array.
-  def each(&b)
-    return to_enum(:each) { size } unless b
+  # parameters cannot tell the difference, so it is spared the array. A block may delete the entry: read it before the yield.
+  def each(&b); b ? __each_pair(&b) : to_enum(:each) { size }; end
+  def each_pair(&b); b ? __each_pair(&b) : to_enum(:each_pair) { size }; end
+  def __each_pair(&b)
     __lock
     begin
       i = -1
@@ -750,7 +754,6 @@ class Hash
     end
     self
   end
-  def each_pair(&b); b ? each(&b) : to_enum(:each_pair) { size }; end
   # yields the index of every entry
   def __each
     __lock
@@ -767,10 +770,14 @@ class Hash
   def each_key; return to_enum(:each_key) { size } unless block_given?; __each { |i| yield __k(i) }; end
   def each_value; return to_enum(:each_value) { size } unless block_given?; __each { |i| yield __v(i) }; end
   # From here to partition, Enumerable has the same methods. These are faster, but do not see an each that a subclass overrides
-  def map(&b)
-    return to_enum(:map) { size } unless b
-    return super unless __own_each?
+  def map(&b); b ? __map(&b) : to_enum(:map) { size }; end
+  def collect(&b); b ? __map(&b) : to_enum(:collect) { size }; end
+  def __map(&b)
     r = []
+    unless __own_each?
+      each { |*x| r << yield(*x) }
+      return r
+    end
     __lock
     begin
       i = -1
@@ -788,13 +795,12 @@ class Hash
     end
     r
   end
-  def collect(&b); b ? map(&b) : to_enum(:collect) { size }; end
-  def sum(init = 0, &b); b ? map(&b).sum(init) : super; end
+  def sum(init = 0, &b); b && !b.lambda? ? __map(&b).sum(init) : super; end
   def find(ifnone = nil, &b)
     return to_enum(:find, ifnone) unless b
     return super unless __own_each?
-    if b.arity > 1 && !b.lambda?
-      __each { |i| return __pair(i) if yield(__k(i), __v(i)) }
+    if b.arity > 1
+      __each { |i| k = __k(i); v = __v(i); return [k, v] if yield(k, v) }
     else
       __each { |i| x = __pair(i); return x if yield(x) }
     end
@@ -803,7 +809,7 @@ class Hash
   def count(v = (none = true; nil), &b)
     return super(v) unless none
     return super(&b) unless __own_each?
-    return size unless b
+    return __size unless b
     n = 0
     if b.arity > 1 && !b.lambda?
       __each { |i| n += 1 if yield(__k(i), __v(i)) }
@@ -822,27 +828,39 @@ class Hash
   end
   def any?(p = (none = true; nil), &b)
     if !none
-      each { |x| return true if p === x }
+      __each { |i| return true if p === __pair(i) }
     elsif !b
-      return !empty?
+      return __size > 0
     elsif b.arity > 1 && !b.lambda?
       __each { |i| return true if yield(__k(i), __v(i)) }
     else
-      each { |x| return true if yield(x) }
+      __each { |i| return true if yield(__pair(i)) }
     end
     false
   end
-  def select; return to_enum(:select) { size } unless block_given?; h = __like; __each { |i| h.__add(self, i, __v(i)) if yield(__k(i), __v(i)) }; h; end
-  def filter(&b); b ? select(&b) : to_enum(:filter) { size }; end
-  def reject; return to_enum(:reject) { size } unless block_given?; h = __like; __each { |i| h.__add(self, i, __v(i)) unless yield(__k(i), __v(i)) }; h; end
-  def select!; return to_enum(:select!) { size } unless block_given?; Primitive.check_frozen(self); n = size; __each { |i| __del_at(i) unless yield(__k(i), __v(i)) }; n == size ? nil : self; end
-  def filter!(&b); b ? select!(&b) : to_enum(:filter!) { size }; end
-  def keep_if; return to_enum(:keep_if) { size } unless block_given?; select! { |k, v| yield k, v }; self; end
-  def reject!; return to_enum(:reject!) { size } unless block_given?; Primitive.check_frozen(self); n = size; __each { |i| __del_at(i) if yield(__k(i), __v(i)) }; n == size ? nil : self; end
-  def delete_if; return to_enum(:delete_if) { size } unless block_given?; reject! { |k, v| yield k, v }; self; end
+  def select(&b); b ? __select(&b) : to_enum(:select) { size }; end
+  def filter(&b); b ? __select(&b) : to_enum(:filter) { size }; end
+  def __select; h = __like; c = __copy; c.__each { |i| h.__add(c, i, c.__v(i)) if yield(c.__k(i), c.__v(i)) }; h; end
+  def reject; return to_enum(:reject) { size } unless block_given?; h = __like; c = __copy; c.__each { |i| h.__add(c, i, c.__v(i)) unless yield(c.__k(i), c.__v(i)) }; h; end
+  # deletes the entries for which the block is not as wanted, and tells if there were any
+  def __retain(wanted)
+    Primitive.check_frozen(self)
+    n = __size
+    if wanted
+      __each { |i| __del_at(i) unless yield(__k(i), __v(i)) }
+    else
+      __each { |i| __del_at(i) if yield(__k(i), __v(i)) }
+    end
+    n != __size
+  end
+  def select!(&b); return to_enum(:select!) { size } unless b; __retain(true, &b) ? self : nil; end
+  def filter!(&b); return to_enum(:filter!) { size } unless b; __retain(true, &b) ? self : nil; end
+  def keep_if(&b); return to_enum(:keep_if) { size } unless b; __retain(true, &b); self; end
+  def reject!(&b); return to_enum(:reject!) { size } unless b; __retain(false, &b) ? self : nil; end
+  def delete_if(&b); return to_enum(:delete_if) { size } unless b; __retain(false, &b); self; end
   def delete(k)
     Primitive.check_frozen(self)
-    return yield(k) if block_given? && !key?(k)
+    return yield(k) if block_given? && !__index(k)
     __del(k)
   end
   def fetch(k, default = (none = true; nil))
@@ -854,18 +872,19 @@ class Hash
     default
   end
   def fetch_values(*ks); ks.map { |k| (i = __index(k)) ? __v(i) : block_given? ? yield(k) : __missing(k) }; end
-  def merge(*os, &b); dup.update(*os, &b); end
-  def update(*os)
+  def merge(*os, &b); dup.__merge(os, &b); end
+  def update(*os, &b); __merge(os, &b); end
+  def merge!(*os, &b); __merge(os, &b); end
+  def __merge(os)
     Primitive.check_frozen(self)
     os.each do |o|
       next __update(o) unless block_given?
       o = Primitive.hash(o)
-      o.__each { |i| k = o.__k(i); v = o.__v(i); j = __index(k); self[k] = j ? yield(k, __v(j), v) : v }
+      o.__each { |i| k = o.__k(i); v = o.__v(i); j = __index(k); __store(k, j ? yield(k, __v(j), v) : v) }
     end
     self
   end
-  def merge!(*os, &b); update(*os, &b); end
-  def transform_values; return to_enum(:transform_values) { size } unless block_given?; h = __like; __each { |i| h.__add(self, i, yield(__v(i))) }; h; end
+  def transform_values; return to_enum(:transform_values) { size } unless block_given?; h = __copy; h.__each { |i| h.__set_at(i, yield(h.__v(i))) }; end
   def transform_values!
     return to_enum(:transform_values!) { size } unless block_given?
     Primitive.check_frozen(self)
@@ -875,7 +894,7 @@ class Hash
     return to_enum(:transform_keys) { size } if none && !block_given?
     map = Primitive.hash(map) unless none
     h = {}
-    __each { |i| k = __k(i); j = map&.__index(k); h[j ? map.__v(j) : block_given? ? yield(k) : k] = __v(i) }
+    __each { |i| k = __k(i); v = __v(i); j = map&.__index(k); h[j ? map.__v(j) : block_given? ? yield(k) : k] = v }
     h
   end
   def transform_keys!(map = (none = true; nil))
@@ -883,11 +902,13 @@ class Hash
     map = Primitive.hash(map) unless none
     Primitive.check_frozen(self)
     done = __like
-    to_a.each do |k, v|
+    old = __copy
+    old.__each do |i|
+      k = old.__k(i)
       j = map&.__index(k)
       n = j ? map.__v(j) : block_given? ? yield(k) : k
       __del(k) unless done.key?(k)
-      self[n] = v
+      __store(n, old.__v(i))
       done[n] = true
     end
     self

@@ -556,3 +556,66 @@ end
 p RUBY_DESCRIPTION.start_with?("#{RUBY_ENGINE} #{RUBY_ENGINE_VERSION} "), RUBY_DESCRIPTION.end_with?("[#{RUBY_PLATFORM}]")
 p RUBY_COPYRIGHT.start_with?("#{RUBY_ENGINE} - Copyright (C) "), RUBY_VERSION.encoding
 begin; RUBY_VERSION << "x"; rescue => e; p e.class, e.message; end
+### hashes_changed_by_blocks
+def t; yield; rescue SystemStackError, StandardError => e; "#{e.class}: #{e.message}"; end
+def hh = { a: 1, b: 2, c: 3 }
+%i[select reject map find count partition any? group_by filter_map to_h min_by].each { |m| h = hh; p [m, h.send(m) { |k, v| h.delete(k); m == :to_h ? [k, v] : m == :reject ? nil : v }, h] }
+h = hh; p h.transform_values { |v| h.delete(:a); h.delete(:b); v * 2 }, h
+h = hh; p h.transform_values { |v| h.clear; v }, h
+h = hh; p h.transform_keys { |k| h.delete(k); k.to_s }, h
+h = hh; p h.select { h.clear; true }, h
+h = hh; p h.select! { |k, v| h.delete(k); true }, h
+h = hh; p h.select { h[:z] = 1 }, h
+class EK; attr_reader :n; def initialize(n, &b) = (@n = n; @b = b); def hash = 7; def eql?(o) = (@b&.call; o.is_a?(EK) && o.n == n); def inspect = "EK#{n}"; end
+[3, 30].each do |z|
+  mk = -> { (0...z).to_h { |i| [EK.new(i), i] } }
+  h = mk.(); p h[EK.new(1) { h.clear }], h
+  h = mk.(); h[EK.new(1) { h.clear }] = 5; p h
+  h = mk.(); p h.fetch(EK.new(1) { h.clear }, :d), h.delete(EK.new(1) { h.clear })
+  h = mk.(); d = false; h[EK.new(z - 1) { d or (d = true; h.shift; 50.times { |i| h[i] = i }) }] = :x; p h.size, h.key(:x)
+end
+class Bad; attr_accessor :r; def hash = (raise "boom" if @r; 1); def inspect = "Bad"; end
+b = Bad.new; h = { a: 1, b => 2, c: 3 }; b.r = true; p t { h.rehash }, h
+class U < Hash; def update(*o) = replace(merge(*o)); end
+class V2 < Hash; def update(o) = merge!(o); def each(&b) = each_pair(&b); def select(&b) = filter(&b); def reject!(&b) = (delete_if(&b); self); def select!(&b) = (keep_if(&b); self); def map(&b) = collect(&b); end
+v = V2[a: 1, b: 2]
+p t { U[a: 1].merge({ b: 2 }) }, t { v.update({ c: 3 }) }, t { v.each { } }, t { v.select { |k, x| x > 1 } }, t { v.reject! { |k, x| x > 2 } }, t { v.select! { true } }, t { v.map { |k, x| x } }
+class SK < Hash; def []=(k, v); super(k.to_s, v); end; end
+p SK[a: 1].update({ b: 2 }), SK[a: 1].update({ b: 2 }) { 1 }, SK[a: 1].transform_keys!(&:to_sym)
+class OE < Hash; def each; yield [:z, 26]; self; end; end
+o = OE[a: 1, b: 2]; p o.map { |k, v| [k, v] }, o.any? { |k, v| k == :z }, o.count, o.sum { |k, v| v }, o.to_a
+l = ->(k, v) { true }; p hh.find(&l), hh.map(&l), t { hh.sum(&l) }, t { hh.count(&l) }, t { hh.partition(&l) }
+### hash_keys
+class KA < Array; def hash = super; end
+class KH < Hash; def hash = super; end
+class W; def initialize(a) = @a = a; def hash = @a.hash; def eql?(o) = true; end
+p (0...200).count { |i| { [i] => 1 }[KA[i]] }, (0...200).count { |i| { { i => 1 } => 1 }[KH[i, 1]] }, (0...200).count { |i| { [i] => 1 }[W.new([i])] }
+module PM; def hash = 5; def eql?(o) = true; end
+class KS < String; def hash = 1; def eql?(o) = true; end
+c = Class.new(String) { include PM }; d = Class.new(String) { prepend PM }
+p({ c.new("a") => 1 }[c.new("b")], { d.new("a") => 1 }[d.new("b")], { KS.new("a") => 1 }[KS.new("b")], { KS.new("a") => 1 }["a"])
+p({ (1..2) => 1 }[1..2], { (1..2) => 1 }[1..2.0], { [1].method(:size) => 1 }.size, { 1.method(:+) => 1 }[1.method(:+)])
+# every key is found again, whichever bits it uses
+[12, 20, 31, 32, 40, 52].each { |s| h = {}; 1000.times { |i| h[i << s] = i; h[(i << s).to_f / 8 + 0.0] = i }; p (0...1000).all? { |i| h[i << s] == i && h[(i << s).to_f / 8 + 0.0] == i } }
+### ruby2_keywords
+$stderr = Class.new { def write(*) = 0 }.new
+class A
+  def target(*a, **k) = [a, k]
+  def pos(*a) = a
+  def kwm(*a, **k) = [a, k]
+  def norest(a) = a
+  ruby2_keywords def d(*a) = target(*a)
+  ruby2_keywords def last(*a) = [Hash.ruby2_keywords_hash?(a.last), a]
+  ruby2_keywords def two(*a) = target(*a, x: 1)
+  ruby2_keywords def three(*a) = target(*a, 1)
+  ruby2_keywords def pp(*a) = pos(*a)
+  ruby2_keywords def m(a, *r) = target(a, *r)
+  ruby2_keywords def o(a, b = 1, *r) = target(a, b, *r)
+  ruby2_keywords def splatonly(*a) = target(a.last, *[])
+  ruby2_keywords(:kwm, :norest)
+end
+a = A.new
+p a.d(1, k: 2), a.d({ k: 1 }), a.d, a.d(1, **{}), a.last(k: 1), a.last({ k: 1 }), a.two(k: 2), a.three(k: 2), a.pp(k: 2)
+p a.m(1, z: 2), a.m(z: 2), a.o(1, z: 2), a.o(1, 2, z: 2), a.splatonly(k: 2), a.kwm(1, k: 1), a.kwm(k: 1), a.norest(k: 1)
+class DM; define_method(:q) { |*a| z(*a) }; ruby2_keywords(:q); def z(*a, **k) = [a, k]; end
+p DM.new.q(1, k: 2); begin; A.class_eval { ruby2_keywords(:nope) }; rescue NameError => e; p e.class; end

@@ -1153,13 +1153,15 @@ public sealed class KeepKw : MN
     {
         this.m = m;
         Arity = m.Arity;
+        MaxArgs = m.MaxArgs;
     }
 
     static Value[] A(Value[] a)
     {
-        if (a.Length == 0 || a[^1].O is not RHash { IsKw: true } h)
+        if (a.Length == 0 || a[^1].O is not RHash { IsKw: true, Count: > 0 } h)
             return a;
-        var kw = new RHash { WasKw = true };
+        // Bind knows which parameter it goes to
+        var kw = new RHash { IsKw = true, KeepKw = true };
         kw.CopyTable(h);
         return [.. a[..^1], kw];
     }
@@ -2537,8 +2539,9 @@ public static partial class RT
 
     public static Value[] SplatArgs(Value[] a, Value v)
     {
-        a = [.. a, .. ToA(v).Sp];
-        if (a.Length > 0 && a[^1].O is RHash { WasKw: true } h)
+        var more = ToA(v);
+        a = [.. a, .. more.Sp];
+        if (more.L > 0 && a[^1].O is RHash { WasKw: true } h)
         {
             var kw = new RHash { IsKw = true };
             kw.CopyTable(h);
@@ -2664,7 +2667,10 @@ public static partial class RT
                 a = a[..^1];
             }
             else
+            {
                 h.IsKw = false;
+                h.WasKw = h.KeepKw && rest && post == 0 && a.Length > n + opt;
+            }
         }
         if (kw && kwh.O == null)
             kwh = new RHash();

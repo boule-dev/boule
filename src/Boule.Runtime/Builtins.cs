@@ -190,6 +190,16 @@ public static partial class RT
             : BuiltinEql(a, b);
     }
 
+    /// <summary>Method objects are equal if they are for the same method, perhaps by another name, and the same receiver.</summary>
+    static bool SameMethod(Value a, Value b) =>
+        Same(a, b)
+        || a.O is CodeProc { C: { } m } x
+            && b.O is CodeProc { C: { } n } y
+            && m.Origin == n.Origin
+            && m.Owner == n.Owner
+            && x.Lambda == y.Lambda // Method or UnboundMethod
+            && Same(x.Recv, y.Recv);
+
     /// <summary>The method with which a subclass or a single object replaces that of String, Array or Hash.</summary>
     static Code Overridden(RBasic o, string n)
     {
@@ -220,6 +230,10 @@ public static partial class RT
             return StrEq(s1, s2);
         if (a.O is RHash h1 && b.O is RHash h2)
             return HashEq(h1, h2, true);
+        if (a.O is RRange r1 && b.O is RRange r2)
+            return Eql(r1.A, r2.A) && Eql(r1.B, r2.B) && r1.Ex == r2.Ex;
+        if (a.O is CodeProc)
+            return SameMethod(a, b);
         return a.O.Class == b.O.Class && Eq(a, b);
     }
 
@@ -237,8 +251,8 @@ public static partial class RT
             return v.D == 0 ? 0 : v.D.GetHashCode(); // 0.0 and -0.0 are the same key
         if (v.O is RSymbol)
             return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v.O);
-        if (v.O is RString s && s.Class == CString)
-            return BytesHash(s);
+        if (v.O is RString s)
+            return BytesHash(s); // also for a subclass with its own hash method, as in CRuby
         return Overridden(v.O, "hash") is { } own
             ? IntHash(own.Call0(v, null))
             : BuiltinHash(v);
@@ -248,7 +262,10 @@ public static partial class RT
     static int IntHash(Value h)
     {
         h = ToInteger(h);
-        return h.O is RBig b ? b.V.GetHashCode() : h.N.GetHashCode();
+        if (h.O is RBig b)
+            return b.V.GetHashCode();
+        // what the built-in methods return is an int already, and has to stay the same
+        return h.N == (int)h.N ? (int)h.N : h.N.GetHashCode();
     }
 
     static int BytesHash(RString s)
@@ -297,6 +314,10 @@ public static partial class RT
         }
         if (v.O is RBig b)
             return b.V.GetHashCode();
+        if (v.O is RRange r)
+            return HashCode.Combine(HashOf(r.A), HashOf(r.B), r.Ex);
+        if (v.O is CodeProc { C: { } method })
+            return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(method.Origin);
         if (v.O is RObject && v.O is not RClass)
         {
             var m = ClassOf(v).Find("hash");
@@ -1287,14 +1308,18 @@ public static partial class RT
         DN(M, "deprecate_constant", (s, b, a) => s);
         DN(M, "ruby2_keywords", (s, b, a) =>
         {
+            var c = (RClass)s.O;
             foreach (var x in a)
-                if (((RClass)s.O).M.TryGetValue(Str(x), out var m) && m is not KeepKw)
-                {
-                    var v = m.V;
-                    var k = new KeepKw(m);
-                    Def((RClass)s.O, Str(x), k);
-                    k.V = v;
-                }
+            {
+                var m = FindForChange(c, Str(x));
+                if (m is KeepKw || m.Owner != c)
+                    continue;
+                var k = new KeepKw(m);
+                k.SameAs(m);
+                var v = m.V;
+                Def(c, Str(x), k);
+                k.V = v;
+            }
             return Nil;
         });
         DN(M, "refine", (s, b, a) => Nil);
@@ -1875,19 +1900,9 @@ public static partial class RT
         DN(Sing(P), "new", (s, b, a) =>
             b ?? throw Err(CArgumentError, "tried to create Proc object without a block")
         );
-        F1 sameMethod = (s, a) =>
-            Same(s, a)
-            || s.O is CodeProc { C: { } m } x
-                && a.O is CodeProc { C: { } n } y
-                && m.Origin == n.Origin
-                && m.Owner == n.Owner
-                && x.Lambda == y.Lambda // Method or UnboundMethod
-                && Same(x.Recv, y.Recv);
-        D1(P, "==", sameMethod);
-        D1(P, "eql?", sameMethod);
-        D0(P, "hash", s => (long)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(
-            s.O is CodeProc { C: { } m } ? m.Origin : s.O
-        ));
+        D1(P, "==", (s, a) => SameMethod(s, a));
+        D1(P, "eql?", (s, a) => SameMethod(s, a));
+        D0(P, "hash", s => (long)BuiltinHash(s));
         D0(P, "unbind", s => new CodeProc { C = ((CodeProc)s.O).C });
         D1(P, "bind", (s, a) =>
             new CodeProc

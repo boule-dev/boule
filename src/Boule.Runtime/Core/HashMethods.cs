@@ -245,7 +245,7 @@ public static partial class RT
         D1(c, "include?", (s, k) => Hs(s).Has(k));
         Also(c, "include?", "key?", "has_key?", "member?");
         D0(c, "size", s => (long)Hs(s).Count);
-        Also(c, "size", "length");
+        Also(c, "size", "length", "__size");
         D0(c, "empty?", s => Hs(s).Count == 0);
         D0(c, "keys", s => List(Hs(s), (h, i) => h.KeyAt(i)));
         D0(c, "values", s => List(Hs(s), (h, i) => h.ValueAt(i)));
@@ -383,7 +383,7 @@ public static partial class RT
 
         // ---- changing
         Def(c, "[]=", new HashAset());
-        Also(c, "[]=", "store");
+        Also(c, "[]=", "store", "__store");
         D0(c, "clear", s =>
         {
             MutH(s).Clear();
@@ -438,6 +438,13 @@ public static partial class RT
             s.O.Class == CHash || s.O.Class.Find("each").Owner == CHash
         );
         D0(c, "__like", s => Hs(s).Like());
+        // the same entries in a plain Hash. Blocks may change the original while this one is iterated
+        D0(c, "__copy", s =>
+        {
+            var r = new RHash();
+            r.CopyTable(Hs(s));
+            return r;
+        });
         // adds entry i of another hash with the same kind of keys, which is not in this one yet
         DA(c, "__add", 3, 3, (s, b, a) =>
         {
