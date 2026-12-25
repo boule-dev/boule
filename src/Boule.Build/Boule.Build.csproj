@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RbsLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/librbs.so</RbsLibrary>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Boule.Hosting/Boule.Hosting.csproj" />
+    <PackageReference Include="System.Reflection.MetadataLoadContext" Version="11.0.*" />
+    <None Include="$(RbsLibrary)" CopyToOutputDirectory="PreserveNewest" Link="librbs.so" />
+  </ItemGroup>
+  <Target Name="CheckRbs" BeforeTargets="BeforeBuild">
+    <Error Condition="!Exists('$(RbsLibrary)')" Text="librbs.so is missing. Run eng/build-rbs.sh first." />
+  </Target>
+</Project>

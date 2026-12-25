@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- the package Boule.Sdk: builds .rbproj projects -->
+  <PropertyGroup>
+    <PackageId>Boule.Sdk</PackageId>
+    <PackageType>MSBuildSdk</PackageType>
+    <Description>Builds Ruby projects (.rbproj) into .NET libraries.</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <NoWarn>$(NoWarn);NU5100;NU5128;NU5129</NoWarn>
+    <Built>$(MSBuildThisFileDirectory)../../../src/Boule.Cli/bin/$(Configuration)/$(TargetFramework)/</Built>
+    <VersionFile>$(MSBuildThisFileDirectory)obj/Boule.Version.props</VersionFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Boule.Cli/Boule.Cli.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="../../../src/Boule.Sdk/Sdk/*" Pack="true" PackagePath="Sdk" />
+    <None Include="$(VersionFile)" Pack="true" PackagePath="Sdk" />
+    <None Include="$(Built)*" Exclude="$(Built)*.pdb;$(Built)*.xml" Pack="true" PackagePath="tools" />
+    <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+  <Target Name="WriteVersion" BeforeTargets="GenerateNuspec">
+    <WriteLinesToFile
+      File="$(VersionFile)"
+      Lines="&lt;Project&gt;&lt;PropertyGroup&gt;&lt;BouleVersion Condition=&quot;'%24(BouleVersion)' == ''&quot;&gt;$(PackageVersion)&lt;/BouleVersion&gt;&lt;/PropertyGroup&gt;&lt;/Project&gt;"
+      Overwrite="true"
+    />
+  </Target>
+</Project>

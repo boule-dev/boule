@@ -2,7 +2,7 @@
 
 `source -> Prism (native) -> AST -> Verneuil -> IL -> .NET JIT`
 
-Dependencies go one way: `Cli -> Verneuil -> Runtime -> Loupe`, with `Hosting` beside `Cli`. The runtime reaches the compiler (for `eval`, `require` and lazy
+Dependencies go one way: `Cli -> Build -> Hosting -> Verneuil -> Runtime -> Loupe`. The runtime reaches the compiler (for `eval`, `require` and lazy
 methods) only through `ICompilerHost`.
 
 ## Values
@@ -108,3 +108,17 @@ a block whose parent is that scope, and links straight to the live `Env`.
 Pattern -> AST -> bytecode, interpreted at first and compiled to IL when hot. It works on UTF-8 bytes. Patterns without
 backreferences, lookaround, atomic groups or counters switch to memoisation after too many steps, which stops most ReDoS.
 The .NET engine is generated from the same AST, and only used for ASCII subjects and constructs with equal semantics.
+
+## Ruby projects
+
+`boule build --library`, which `.rbproj` projects run, writes one DLL with two layers:
+
+- **Public classes**, static, one per exported module, emitted as IL by `PublicTypes`. They reference the framework's reference
+  assemblies through a `MetadataLoadContext`; against the running `System.Private.CoreLib` C# would not accept them. Each method
+  only calls `RubyModule`, whose members must never change, as DLLs built earlier use them.
+- **Resources**: per Ruby file the IL that Verneuil makes, and its source. The IL uses internals of the runtime, so it only runs
+  on the build of Boule that made it (`Compiler.Stamp`). Any other build compiles the source instead.
+
+The first call loads the project: its files are registered in `RT.Packed` under `/_/<assembly>/` and the main one is run, so
+`require_relative` works as on disk. Which comment belongs to which method follows `RBS::InlineParser`; the comments themselves
+are parsed by RBS's own C parser, whose syntax tree `RbsAnnotation` decodes with a table generated from RBS's `config.yml`.

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- the package Boule: everything a program that runs Ruby needs -->
+  <PropertyGroup>
+    <PackageId>Boule</PackageId>
+    <Description>Ruby for .NET: runs Ruby inside a .NET program.</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <NoWarn>$(NoWarn);NU5100;NU5128</NoWarn>
+    <Built>$(MSBuildThisFileDirectory)../../../src/Boule.Cli/bin/$(Configuration)/$(TargetFramework)/</Built>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Boule.Cli/Boule.Cli.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="$(Built)Boule.Hosting.dll;$(Built)Boule.Verneuil.dll;$(Built)Boule.Runtime.dll;$(Built)Boule.Loupe.dll" Pack="true" PackagePath="lib/$(TargetFramework)" />
+    <None Include="$(MSBuildThisFileDirectory)../../../src/Boule.Hosting/bin/$(Configuration)/$(TargetFramework)/Boule.Hosting.xml" Pack="true" PackagePath="lib/$(TargetFramework)" />
+    <None Include="$(Built)libprism.so" Pack="true" PackagePath="runtimes/linux-x64/native" />
+    <None Include="$(Built)prelude.rb;$(Built)boule.prelude.dll" Pack="true" PackagePath="content" />
+    <None Include="build/Boule.targets" Pack="true" PackagePath="buildTransitive;build" />
+    <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,7 @@
+<Project>
+  <Import Project="../../../eng/Ruby.props" />
+  <PropertyGroup>
+    <Version>1.2.3</Version>
+  </PropertyGroup>
+  <Import Project="../../../src/Boule.Sdk/Sdk/Sdk.targets" />
+</Project>

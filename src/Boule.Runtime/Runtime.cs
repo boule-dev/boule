@@ -1,4 +1,5 @@
 // Object model. Everything a Value can point to derives from RBasic, so class lookup never needs a cast.
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
@@ -308,10 +309,12 @@ public class RClass : RObject
     public bool IsMod,
         IsSing;
     public RBasic Attached;
-    public Dictionary<string, Code> M = new();
-    public Dictionary<string, Value> K = new();
+    public readonly MemberTable<Code> M = new();
+    public readonly MemberTable<Value> K = new();
     public List<RClass> Inc = new(),
         Pre = new();
+
+    // these are changed only while M is locked, as are Inc and Pre
     public RClass[] Anc;
     public int CacheEpoch;
     public Dictionary<string, Code> Cache = new();
@@ -328,14 +331,19 @@ public class RClass : RObject
 
     public RClass[] Ancestors()
     {
-        if (Anc != null && CacheEpoch == MethodEpoch)
+        if (Volatile.Read(ref CacheEpoch) == MethodEpoch && Anc != null)
             return Anc;
-        Sync();
-        return Anc;
+        lock (M)
+        {
+            if (CacheEpoch != MethodEpoch || Anc == null)
+                Sync();
+            return Anc;
+        }
     }
 
     void Sync()
     {
+        int epoch = MethodEpoch; // a change from now on makes this stale again
         var l = new List<RClass>();
         var sup = Super?.Ancestors() ?? [];
         void AddMod(RClass m)
@@ -352,7 +360,7 @@ public class RClass : RObject
         l.AddRange(sup);
         Anc = l.ToArray();
         Cache.Clear();
-        CacheEpoch = MethodEpoch;
+        Volatile.Write(ref CacheEpoch, epoch);
     }
 
     public Code Find(string n)
@@ -906,8 +914,10 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.SameAs(this);
         c.MaxArgs = MaxArgs;
         c.Linked = Linked;
-        if (Owner != null && Owner.M.TryGetValue(Name, out var m) && m == this)
-            Owner.M[Name] = c;
+        if (Owner != null)
+            lock (Owner.M)
+                if (Owner.M.TryGetValue(Name, out var m) && m == this)
+                    Owner.M[Name] = c;
         return r = c;
     }
 
@@ -2007,6 +2017,9 @@ public static partial class RT
 
     static readonly HashSet<string> loaded = new();
 
+    /// <summary>Ruby files that came inside a DLL, by the full path they go by. They win over files on disk.</summary>
+    public static readonly ConcurrentDictionary<string, Func<Code>> Packed = new();
+
     public static Value DirOf(string f) => new RString(Path.GetDirectoryName(Path.GetFullPath(f)));
 
     // These three must keep a stack frame of their own: backtraces show them.
@@ -2037,15 +2050,34 @@ public static partial class RT
 
     public static Value LoadFile(string p, bool once)
     {
-        if (!File.Exists(p) && File.Exists(p + ".rb"))
-            p += ".rb";
-        if (!File.Exists(p))
-            throw Err(CLoadError, "cannot load such file -- " + p);
-        p = Path.GetFullPath(p);
-        if (once && !loaded.Add(p))
-            return false;
-        var c = Host.CompileFile(File.ReadAllBytes(p), p);
-        c.Call0(Main, null);
+        var full = Path.GetFullPath(p);
+        if (Packed.TryGetValue(full, out var packed) || Packed.TryGetValue(full + ".rb", out packed))
+        {
+            if (!Packed.ContainsKey(full))
+                full += ".rb";
+        }
+        else
+        {
+            if (!File.Exists(p) && File.Exists(p + ".rb"))
+                p += ".rb";
+            if (!File.Exists(p))
+                throw Err(CLoadError, "cannot load such file -- " + p);
+            full = Path.GetFullPath(p);
+        }
+        lock (loaded)
+            if (once && !loaded.Add(full))
+                return false;
+        try
+        {
+            var code = packed != null ? packed() : Host.CompileFile(File.ReadAllBytes(full), full);
+            code.Call0(Main, null);
+        }
+        catch when (once)
+        {
+            lock (loaded)
+                loaded.Remove(full); // requiring it again tries again
+            throw;
+        }
         return true;
     }
 
@@ -2118,6 +2150,7 @@ public static partial class RT
     static Code Miss(Site s, Value r)
     {
         var c = ClassOf(r);
+        int epoch = MethodEpoch;
         var t = Resolve(r, s.Name, s.Fcall, s.Vcall);
         lock (sites)
         {
@@ -2128,7 +2161,8 @@ public static partial class RT
                     sites[s.Name] = l = new();
                 l.Add(s);
             }
-            s.E = new Entry(c, t, s.E);
+            if (epoch == MethodEpoch) // otherwise t may be out of date already
+                s.E = new Entry(c, t, s.E);
         }
         return t;
     }
@@ -2139,8 +2173,10 @@ public static partial class RT
         if (t is LazyCode lz)
         {
             t = lz.Real();
-            lock (ClassOf(r).M)
-                ClassOf(r).Cache[n] = t;
+            var c = ClassOf(r);
+            lock (c.M)
+                if (c.Cache.GetValueOrDefault(n) == lz) // not redefined meanwhile
+                    c.Cache[n] = t;
         }
         if (t != null && (t.V == Vis.Public || fcall || t.V == Vis.Protected))
             return t;
@@ -2173,7 +2209,7 @@ public static partial class RT
     {
         lock (sites)
         {
-            MethodEpoch++;
+            Interlocked.Increment(ref MethodEpoch);
             if (n == null)
                 foreach (var l in sites.Values)
                 foreach (var s in l)
@@ -2239,6 +2275,8 @@ public static partial class RT
         return m.IsNil ? e.Class.Real().Name : ToS(m);
     }
 
+    static readonly object singletons = new();
+
     public static RClass Sing(Value v)
     {
         if (v.O == null || v.O is RSymbol || v.O == FloatTag)
@@ -2246,20 +2284,25 @@ public static partial class RT
         var o = v.O;
         if (o.Class.IsSing && o.Class.Attached == o)
             return o.Class;
-        RClass sup = o.Class;
-        if (o is RClass k && !k.IsMod && k.Super != null)
-            sup = Sing(k.Super);
-        var s = new RClass(
-            "#<Class:" + (o is RClass q ? q.Name : (v.O == Main ? "main" : AnyS(v))) + ">",
-            sup
-        )
+        lock (singletons)
         {
-            IsSing = true,
-            Attached = o,
-        };
-        o.Class = s;
-        MethodEpoch++;
-        return s;
+            if (o.Class.IsSing && o.Class.Attached == o)
+                return o.Class;
+            RClass sup = o.Class;
+            if (o is RClass k && !k.IsMod && k.Super != null)
+                sup = Sing(k.Super);
+            var s = new RClass(
+                "#<Class:" + (o is RClass q ? q.Name : (v.O == Main ? "main" : AnyS(v))) + ">",
+                sup
+            )
+            {
+                IsSing = true,
+                Attached = o,
+            };
+            o.Class = s;
+            Interlocked.Increment(ref MethodEpoch);
+            return s;
+        }
     }
 
     public static Value Alloc(RClass c)
@@ -2362,8 +2405,9 @@ public static partial class RT
                 : CObject,
             mod
         );
-        at.K[n] = c;
-        ConstEpoch++;
+        if (!at.K.TryAdd(n, c)) // another thread was faster
+            return OpenClass(scope, hasScope, from, n, sup, hasSup, mod);
+        Interlocked.Increment(ref ConstEpoch);
         if (!mod)
             Inherited(c);
         return c;
@@ -2464,32 +2508,32 @@ public static partial class RT
         k.K[n] = v;
         if (v.O is RClass { Name: null } q)
             q.Name = k == CObject ? n : k.Name + "::" + n;
-        ConstEpoch++;
+        Interlocked.Increment(ref ConstEpoch);
     }
 
-    static RClass CvHolder(Code h, string n)
+    static RClass[] CvHolders(Code h)
     {
         var c = h.Cref?.C ?? CObject;
-        if (c.IsSing && c.Attached is RClass at)
-            c = at;
-        foreach (var a in c.Ancestors())
-            if (a.K.ContainsKey(n))
-                return a;
-        return null;
+        return (c.IsSing && c.Attached is RClass at ? at : c).Ancestors();
     }
 
-    public static Value CvGet(Code h, string n) =>
-        CvHolder(h, n) is { } c
-            ? c.K[n]
-            : throw Err(
-                CNameError,
-                $"uninitialized class variable {n} in {h.Cref?.C.Name ?? "Object"}"
-            );
+    public static Value CvGet(Code h, string n)
+    {
+        foreach (var a in CvHolders(h))
+            if (a.K.TryGetValue(n, out var v))
+                return v;
+        throw Err(CNameError, $"uninitialized class variable {n} in {h.Cref?.C.Name ?? "Object"}");
+    }
 
-    public static void CvSet(Code h, string n, Value v) =>
-        (CvHolder(h, n) ?? h.Cref?.C ?? CObject).K[n] = v;
+    public static void CvSet(Code h, string n, Value v)
+    {
+        foreach (var a in CvHolders(h))
+            if (a.K.TryReplace(n, v))
+                return;
+        (h.Cref?.C ?? CObject).K[n] = v;
+    }
 
-    public static bool CvDef(Code h, string n) => CvHolder(h, n) != null;
+    public static bool CvDef(Code h, string n) => CvHolders(h).Any(a => a.K.ContainsKey(n));
 
     public static Value GvGet(string n) =>
         n == "$~" ? LastMatch

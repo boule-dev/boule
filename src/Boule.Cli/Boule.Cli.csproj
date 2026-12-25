@@ -5,7 +5,7 @@
     <UseAppHost Condition="'$(RuntimeIdentifier)'==''">false</UseAppHost>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Boule.Verneuil/Boule.Verneuil.csproj" />
+    <ProjectReference Include="../Boule.Build/Boule.Build.csproj" />
     <PackageDownload
       Include="microsoft.netcore.app.crossgen2.linux-x64"
       Version="[$(BundledNETCoreAppPackageVersion)]"

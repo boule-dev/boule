@@ -59,6 +59,14 @@ namespace Boule.Runtime
         /// <summary>Why a Ruby method cannot take what an interface method passes, or null when it can.</summary>
         static string Misfit(Value self, string name, MethodInfo m)
         {
+            var p = m.GetParameters();
+            return IsVariadic(p)
+                ? Misfit(self, name, p.Length - 1, true)
+                : Misfit(self, name, p.Length, false);
+        }
+
+        internal static string Misfit(Value self, string name, int count, bool orMore)
+        {
             // answered by method_missing, which takes anything
             if (RT.ClassOf(self).Find(name) is not { } code)
                 return null;
@@ -69,8 +77,7 @@ namespace Boule.Runtime
                 max = !open ? min
                     : code.MaxArgs >= 0 ? code.MaxArgs
                     : int.MaxValue;
-            var p = m.GetParameters();
-            bool fits = IsVariadic(p) ? p.Length - 1 <= max : p.Length >= min && p.Length <= max;
+            bool fits = count <= max && (orMore || count >= min);
             return fits ? null : "takes a different number of arguments";
         }
 

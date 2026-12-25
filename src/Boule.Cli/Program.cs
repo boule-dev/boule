@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime;
+using Boule.Build;
 using Boule.Runtime;
 using Boule.Verneuil;
 
@@ -15,7 +16,16 @@ static class Program
         usage:
           boule run [--debug] <file.rb|file.dll> [arguments]
           boule build <file.rb> [-o <file.dll>]
+          boule build --library -o <file.dll> [options] <file.rb>...
           boule version
+
+        options of build --library, which makes a DLL that C# and F# can reference:
+          --main <file.rb>       the file to run first, by default the one named like the DLL
+          --root <directory>     what require_relative and __FILE__ start from, by default the current directory
+          --reference <path>     a .NET reference assembly, or a directory of them
+          --no-source            do not put the Ruby source into the DLL
+          --version <1.2.3.4>    also --file-version, --informational-version, --framework
+          @<file>                read arguments from a file, one per line
         """;
 
     static int Main(string[] args)
@@ -50,6 +60,8 @@ static class Program
                     return Run(args[2], args[3..], true);
                 case "run" when args.Length >= 2:
                     return Run(args[1], args[2..], false);
+                case "build" when args.Length > 2 && args[1] == "--library":
+                    return BuildLibrary(args[2..]);
                 case "build" when args.Length == 2:
                     return Build(args[1], Path.ChangeExtension(args[1], ".dll"));
                 case "build" when args.Length == 4 && args[2] == "-o":
@@ -134,6 +146,67 @@ static class Program
                 $"{source}: code that uses eval, binding or local_variables cannot be saved to a DLL yet"
             );
             return 1;
+        }
+    }
+
+    static int BuildLibrary(string[] args)
+    {
+        var library = new LibraryBuilder();
+        var rest = new Queue<string>(
+            args.SelectMany(a => a.StartsWith('@') ? File.ReadAllLines(a[1..]).Where(l => l != "") : [a])
+        );
+        while (rest.TryDequeue(out var arg))
+        {
+            if (arg == "--no-source")
+                library.EmbedSource = false;
+            else if (!arg.StartsWith('-'))
+                library.Files.Add(arg);
+            else if (!rest.TryDequeue(out var value) || !Set(library, arg, value))
+                return WrongUsage();
+        }
+        if (library.Output == null || library.Files.Count == 0)
+            return WrongUsage();
+        Boot();
+        Bootstrap.LoadPrelude();
+        return library.Build(Console.Error) ? 0 : 1;
+
+        static int WrongUsage()
+        {
+            Console.Error.WriteLine(Usage);
+            return 2;
+        }
+
+        static bool Set(LibraryBuilder library, string option, string value)
+        {
+            switch (option)
+            {
+                case "-o":
+                    library.Output = value;
+                    return true;
+                case "--main":
+                    library.Main = value;
+                    return true;
+                case "--root":
+                    library.Root = value;
+                    return true;
+                case "--reference":
+                    library.References.Add(value);
+                    return true;
+                case "--version":
+                    library.Version = value;
+                    return true;
+                case "--file-version":
+                    library.FileVersion = value;
+                    return true;
+                case "--informational-version":
+                    library.InformationalVersion = value;
+                    return true;
+                case "--framework":
+                    library.TargetFramework = value;
+                    return true;
+                default:
+                    return false;
+            }
         }
     }
 

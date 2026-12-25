@@ -1,0 +1,235 @@
+using System.Collections.Concurrent;
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text;
+using Boule.Runtime;
+using Boule.Verneuil;
+
+namespace Boule.CompilerServices;
+
+/// <summary>The Ruby code inside a DLL built from a Ruby project.</summary>
+sealed class RubyLibrary
+{
+    static readonly ConcurrentDictionary<Assembly, RubyLibrary> all = new();
+
+    // Files go by the name of their DLL, so there can be only one with that name.
+    static readonly ConcurrentDictionary<string, RubyLibrary> byName = new();
+
+    // Guards loader and waiting; held only briefly, never while Ruby code runs.
+    static readonly object gate = new();
+
+    /// <summary>Which library a thread waits for while another thread loads it.</summary>
+    static readonly Dictionary<Thread, RubyLibrary> waiting = new();
+
+    readonly Assembly assembly;
+    volatile bool loaded;
+    Thread loader;
+    LibraryContents contents;
+
+    RubyLibrary(Assembly assembly)
+    {
+        this.assembly = assembly;
+    }
+
+    public bool IsLoaded => loaded;
+
+    public static RubyLibrary Of(Assembly assembly) =>
+        all.GetOrAdd(assembly, static a => new RubyLibrary(a));
+
+    /// <summary>
+    /// Runs the library's main file, once, and checks that it defined what the generated classes call. After a failure the next
+    /// call tries again, like <c>require</c>.
+    /// </summary>
+    public void Load()
+    {
+        if (loaded)
+            return;
+        _ = RubyEngine.Shared;
+        var me = Thread.CurrentThread;
+        lock (gate)
+        {
+            while (loader != null)
+            {
+                // Its own code may call .NET code that comes back here, also by way of a library that another thread is
+                // loading. Waiting would never end, so that call sees what is defined so far, as with static constructors.
+                if (WaitsFor(loader, me))
+                    return;
+                waiting[me] = this;
+                try
+                {
+                    Monitor.Wait(gate);
+                }
+                finally
+                {
+                    waiting.Remove(me);
+                }
+            }
+            if (loaded)
+                return;
+            loader = me;
+        }
+        try
+        {
+            Run();
+            loaded = true;
+        }
+        finally
+        {
+            lock (gate)
+            {
+                loader = null;
+                Monitor.PulseAll(gate);
+            }
+        }
+    }
+
+    /// <summary>Whether a thread cannot go on before another one does, or is that one.</summary>
+    static bool WaitsFor(Thread thread, Thread other)
+    {
+        while (thread != other)
+        {
+            if (!waiting.TryGetValue(thread, out var library) || library.loader == null)
+                return false;
+            thread = library.loader;
+        }
+        return true;
+    }
+
+    void Run()
+    {
+        var name = assembly.GetName().Name;
+        if (byName.GetOrAdd(name, this) != this)
+            throw new InvalidOperationException(
+                $"another {name}.dll built from Ruby is already loaded in this process"
+            );
+        var root = LibraryContents.VirtualRoot(name);
+        if (contents == null)
+        {
+            var read = LibraryContents.Read(Resource(LibraryContents.ResourceName));
+            foreach (var file in read.Files)
+            {
+                // an assembly can only be loaded once, but a file that failed may run again
+                var code = new Lazy<Code>(() => Compiled(root, file), LazyThreadSafetyMode.PublicationOnly);
+                RT.Packed[Path.GetFullPath(root + file)] = () => code.Value;
+            }
+            contents = read;
+        }
+        HostCall.Run(root + contents.Main, static main => RT.LoadFile(main, true));
+        Check();
+    }
+
+    Code Compiled(string root, string file)
+    {
+        if (Resource(LibraryContents.IL + file) is { } il)
+        {
+            var context = AssemblyLoadContext.GetLoadContext(assembly) ?? AssemblyLoadContext.Default;
+            if (Bootstrap.TryLoad(context, new MemoryStream(il)) is { } code)
+                return code;
+        }
+        // built by another version of Boule, or the file uses eval
+        return Resource(LibraryContents.Source + file) is { } source
+            ? RT.Host.CompileFile(source, root + file)
+            : throw RT.Err(
+                RT.CLoadError,
+                $"{assembly.GetName().Name}.dll was built by another version of Boule and does not contain its source; build it again"
+            );
+    }
+
+    byte[] Resource(string name)
+    {
+        using var stream = assembly.GetManifestResourceStream(name);
+        if (stream == null)
+            return null;
+        var bytes = new byte[stream.Length];
+        stream.ReadExactly(bytes);
+        return bytes;
+    }
+
+    /// <summary>The module at a path such as <c>Shop::Tax</c>.</summary>
+    public static RubyValue Find(string path) =>
+        new(
+            HostCall.Run(
+                path,
+                static p => p.Split("::").Aggregate((Value)RT.CObject, RT.ConstIn)
+            )
+        );
+
+    void Check()
+    {
+        var missing = new List<string>();
+        foreach (var module in contents.Exports.GroupBy(e => e.Module))
+        {
+            var self = Find(module.Key).Inner;
+            HostCall.Run(self, self =>
+            {
+                foreach (var (_, method, least, most) in module)
+                    if (!RT.DefdM(self, method, false))
+                        missing.Add($"{module.Key}.{method} is not a public method");
+                    else if (
+                        (RubyProxy.Misfit(self, method, least, false) ?? RubyProxy.Misfit(self, method, most, false))
+                        is { } why
+                    )
+                        missing.Add($"{module.Key}.{method} {why}");
+                return RT.Nil;
+            });
+        }
+        if (missing.Count > 0)
+            throw new MissingMethodException(
+                $"the Ruby code of {assembly.GetName().Name}.dll does not define what its types say: {string.Join("; ", missing)}"
+            );
+    }
+}
+
+/// <summary>What is in a DLL built from a Ruby project, apart from the generated classes. Later versions must read it too.</summary>
+sealed class LibraryContents
+{
+    public const string ResourceName = "boule/library",
+        IL = "boule/il/",
+        Source = "boule/source/";
+    const byte Version = 1;
+
+    /// <summary>Relative to the project, with forward slashes.</summary>
+    public string Main;
+    public List<string> Files = [];
+    public List<(string Module, string Method, int Least, int Most)> Exports = [];
+
+    /// <summary>
+    /// The directory the files seem to be in, for <c>__FILE__</c>, <c>require_relative</c> and backtraces. Starts like the paths
+    /// .NET puts into deterministic builds.
+    /// </summary>
+    public static string VirtualRoot(string assembly) => $"/_/{assembly}/";
+
+    public byte[] Write()
+    {
+        var bytes = new MemoryStream();
+        using (var w = new BinaryWriter(bytes, Encoding.UTF8))
+        {
+            w.Write(Version);
+            w.Write(Main);
+            w.Write(Files.Count);
+            Files.ForEach(w.Write);
+            w.Write(Exports.Count);
+            foreach (var (module, method, least, most) in Exports)
+            {
+                w.Write(module);
+                w.Write(method);
+                w.Write(least);
+                w.Write(most);
+            }
+        }
+        return bytes.ToArray();
+    }
+
+    public static LibraryContents Read(byte[] bytes)
+    {
+        using var r = new BinaryReader(new MemoryStream(bytes), Encoding.UTF8);
+        if (r.ReadByte() != Version)
+            throw new NotSupportedException("this DLL needs a newer version of Boule");
+        var c = new LibraryContents { Main = r.ReadString() };
+        for (int n = r.ReadInt32(); n > 0; n--)
+            c.Files.Add(r.ReadString());
+        for (int n = r.ReadInt32(); n > 0; n--)
+            c.Exports.Add((r.ReadString(), r.ReadString(), r.ReadInt32(), r.ReadInt32()));
+        return c;
+    }
+}

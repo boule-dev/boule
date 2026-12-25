@@ -14,6 +14,7 @@ Needs the .NET 11 SDK, a C compiler and curl. Only linux-x64 has been tried.
 
 ```sh
 eng/build-prism.sh                      # the Ruby parser, once
+eng/build-rbs.sh                        # the parser of RBS types, once
 dotnet build Boule.slnx -c Release
 
 alias boule="dotnet $PWD/src/Boule.Cli/bin/Release/net11.0/boule.dll"
@@ -44,6 +45,19 @@ builder = DotNet::System::Text::StringBuilder.new
 puts builder.append("Hello").append("!").to_s
 ```
 
+A Ruby project (`.rbproj`) builds into a DLL. C# and F# projects reference it like any other project and see typed methods:
+
+```ruby
+module Greeter
+  #: (String) -> String
+  def self.greet(name) = "Hello, #{name}"
+end
+```
+
+```csharp
+string s = Greeter.Greet("Ada");
+```
+
 See [docs/interop.md](docs/interop.md) and [examples](examples).
 
 ## Layout
@@ -54,8 +68,10 @@ See [docs/interop.md](docs/interop.md) and [examples](examples).
 | `src/Boule.Runtime` | object model, method dispatch, fibers, core classes, and `prelude.rb` (the core methods written in Ruby) |
 | `src/Boule.Loupe` | Onigmo-compatible regex engine, with System.Text.RegularExpressions as an optional second engine |
 | `src/Boule.Hosting` | `RubyEngine`, for running Ruby inside a .NET program |
+| `src/Boule.Build` | builds Ruby projects into DLLs for C# and F#: RBS types, public classes |
+| `src/Boule.Sdk` | the MSBuild SDK behind `.rbproj` |
 | `src/Boule.Cli` | the `boule` command |
-| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop |
+| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects |
 | `bench` | benchmarks |
 
 ## Test
@@ -73,6 +89,8 @@ python3 test/spec/run.py --spec /path/to/ruby/spec language
 
 ```sh
 dotnet test test/hosting -c Release
+dotnet test test/library -c Release
+eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally
 ```
 
 Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
