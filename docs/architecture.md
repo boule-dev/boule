@@ -104,7 +104,9 @@ invariant: `E(node)` starts with an empty evaluation stack, so a try block or an
 ## eval
 
 A scope that contains `eval`, `binding` or `local_variables` puts all its locals in an `Env`. The evaluated code is compiled as
-a block whose parent is that scope, and links straight to the live `Env`.
+a block whose parent is that scope, and links straight to the live `Env`. So a `return` in it is one in a block: `EvalCall` gives the
+sentinel to the calling method, which passes it on. With a binding made elsewhere it becomes an exception, because the callers in
+between do not expect a sentinel.
 
 ## Start-up
 

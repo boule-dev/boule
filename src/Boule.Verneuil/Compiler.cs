@@ -451,7 +451,13 @@ public sealed class Compiler
         }
         foreach (var s in Sc.Values)
             if (s.Env != null && s.NextEnv() is { } p)
-                s.EnvP = ((TypeBuilder)s.Env).DefineField("p", p.Env, FieldAttributes.Public);
+                s.EnvP = ((TypeBuilder)s.Env).DefineField(
+                    "p",
+                    // .NET cannot find another dynamic assembly by the name in a field's signature, so an eval inside this
+                    // eval could not use a field of the exact type
+                    p.Env is TypeBuilder ? p.Env : typeof(Env),
+                    FieldAttributes.Public
+                );
         var top = root is DefNode ud
             ? Class(root, ud.name, ud.parameters, ud.body).Item1
             : Class(
@@ -567,7 +573,7 @@ public sealed class Compiler
             s = New(x, s, s != null);
         if (x is CallNode { receiver: null, name: "eval" or "binding" or "local_variables" })
             for (var q = s; q != null; q = q.Block ? q.P : null)
-                q.All = true;
+                (q.All, q.Tag) = (true, true); // the code can also return from here
         if (x is ProgramNode) { }
         else if (x is BlockNode)
             s = New(x, s, true);
@@ -1009,8 +1015,11 @@ sealed class Fn
         g.Emit(Ldfld, ef);
         while (c != t)
         {
-            g.Emit(Ldfld, c.EnvP);
+            var link = c.EnvP;
+            g.Emit(Ldfld, link);
             c = c.NextEnv();
+            if (link.FieldType == typeof(Env))
+                g.Emit(Castclass, c.Env);
         }
     }
 
@@ -2184,6 +2193,11 @@ sealed class Fn
         var target = g.DeclareLocal(typeof(Env));
         var found = g.DefineLabel();
         var q = s.P;
+        // like CRuby, code in a block of the main program can end the program, but not by way of eval
+        bool stray = false;
+        for (Scope at = s; at.Block && !at.Lam; at = at.P)
+            if (at.N is ProgramNode && at.P is { Block: true, N: not ProgramNode })
+                stray = true;
         for (; q.Block && !q.Lam; q = q.P)
         {
             LoadEnv(q);
@@ -2192,6 +2206,8 @@ sealed class Fn
             g.Emit(Ldfld, typeof(Env).GetField("Lambda"));
             g.Emit(Brtrue, found);
         }
+        if (q.N is ClassNode or ModuleNode or SingletonClassNode || stray && q.N is ProgramNode)
+            R("NoReturn");
         LoadEnv(q);
         St(target);
         g.MarkLabel(found);
@@ -3834,6 +3850,8 @@ sealed class Fn
         // a yield, or a block handed on, can carry an outer break or return through this one
         if (n is ReturnNode or YieldNode or SuperNode or ForwardingSuperNode or BlockArgumentNode)
             return true;
+        if (n is CallNode { receiver: null, name: "eval" })
+            return true;
         if (n is LambdaNode or DefNode or ClassNode or ModuleNode)
             return false;
         bool r = false;
@@ -4034,6 +4052,8 @@ sealed class Fn
             Str(C.File);
             I(c.Line);
             R("EvalCall");
+            if (c.name == "eval")
+                Prop(null);
             return;
         }
         if (c.receiver == null && c.name == "__dir__")

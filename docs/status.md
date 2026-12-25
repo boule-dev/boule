@@ -34,6 +34,9 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - `ß` / `ss` in case-insensitive regexes; `String#crypt`; pack's `p` and `P`
 - `redo`, `BEGIN`/`END` ordering, `private_constant`, `Exception#cause`
 - `$~` and friends are per thread, not per frame
+- `eval` works only when called without a receiver or on a Binding, so not as `Kernel.eval`. Strings given to `instance_eval` and
+  `class_eval` see no local variables, and a `return` in them ends only that code
+- `return` in `class << self` inside a method ends only that body instead of the method; in an `eval` there it raises `LocalJumpError`
 - Files using `eval` or `binding` cannot be saved to a DLL or cached
 - Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,
   and a method defined in a block shows without its class. In a resumed Fiber, callers above the rescuing method are missing,
