@@ -29,7 +29,7 @@ static class Program
         if (args[0] is "version" or "--version")
         {
             Console.WriteLine(
-                $"boule {typeof(Program).Assembly.GetName().Version.ToString(3)} (targets Ruby 4.0.10, .NET {Environment.Version})"
+                $"boule {RT.EngineVersion} (targets Ruby {RT.RubyVersion}, .NET {Environment.Version})"
             );
             return 0;
         }
