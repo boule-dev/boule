@@ -387,7 +387,6 @@ class Array
   # keeps the elements the block accepts; what has been decided stays decided if the block breaks or raises
   def __keep
     Primitive.check_frozen(self)
-    n = size
     i = j = 0
     begin
       while i < size
@@ -409,7 +408,7 @@ class Array
         __trunc(j)
       end
     end
-    size == n ? nil : self
+    i == j ? nil : self
   end
   def select!; return to_enum(:select!) { size } unless block_given?; __keep { |x| yield x }; end
   def filter!; return to_enum(:filter!) { size } unless block_given?; __keep { |x| yield x }; end
