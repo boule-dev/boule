@@ -1188,11 +1188,13 @@ sealed class Fn
 
     /// <summary>
     /// Emits code that an Unwind to <paramref name="tag"/> can end, with its value as the result. A filter picks that one, so
-    /// all others pass without being caught and thrown again: a deep stack would make that slow.
+    /// all others pass without being caught and thrown again: a deep stack would make that slow. However the code ends, the
+    /// tag is dead afterwards.
     /// </summary>
     void JumpTarget(Action tag, string kill, LocalBuilder result, Label end, Action code)
     {
         cx.Add(new Ctx());
+        g.BeginExceptionBlock();
         g.BeginExceptionBlock();
         code();
         g.Emit(Leave, end);
@@ -1204,10 +1206,12 @@ sealed class Fn
         St(result);
         g.Emit(Leave, end);
         g.EndExceptionBlock();
-        cx.RemoveAt(cx.Count - 1);
-        g.MarkLabel(end);
+        g.BeginFinallyBlock();
         tag();
         R(kill);
+        g.EndExceptionBlock();
+        cx.RemoveAt(cx.Count - 1);
+        g.MarkLabel(end);
     }
 
     void Params(ParametersNode p)

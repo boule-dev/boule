@@ -726,3 +726,24 @@ p try { catch("a") { throw "a", 1 } }, try { throw :none }
 begin; catch(:a) { raise "x" }; rescue; end
 [1].each { catch(:a) { break } }
 p try { throw :a, 1 }
+### jumps_after_raise
+# the method raised after saving the block, so nothing is left to jump to
+def try; yield; rescue LocalJumpError => e; [e.class, e.message]; end
+def keep(&b); $b = b; $r = proc { return 5 }; raise "boom"; end
+begin; keep { break 5 }; rescue => e; p e.message; end
+p try { $b.call }, try { $r.call }
+def keep_int(&b); $b = b; Integer("z"); end
+n = 0
+begin; n += 1; keep_int { break n }; rescue ArgumentError; retry if n < 3; end
+p try { $b.call }
+begin; lambda { $r = proc { return 5 }; raise "x" }.call; rescue; end
+p try { $r.call }
+def default(a = ($r = proc { return 5 }; raise "x")); end
+begin; default; rescue; end
+p try { $r.call }
+begin; lambda { |a = ($r = proc { return 5 }; raise "x")| 1 }.call; rescue; end
+p try { $r.call }
+def keep_throw(&b); $b = b; throw :q; end
+catch(:q) { keep_throw { break 5 } }
+p try { $b.call }
+puts "still running"
