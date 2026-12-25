@@ -1159,6 +1159,44 @@ class Enumerator
     def lazy; self; end
   end
 end
+module DotNet
+  module EnumerableMethods
+    include Enumerable
+    def each; return to_enum(:each) unless block_given?; e = __items; begin; while __next?(e); yield __item_of(e); end; ensure; __done(e); end; self; end
+    def size; count; end
+    def length; size; end
+    def empty?; none? { true }; end
+  end
+  module ListMethods
+    def each; return to_enum(:each) { size } unless block_given?; i = 0; while i < __size; yield __at(i); i += 1; end; self; end
+    def each_index; return to_enum(:each_index) { size } unless block_given?; i = 0; while i < __size; yield i; i += 1; end; self; end
+    def size; __size; end
+    def empty?; __size == 0; end
+    def [](i, n = (one = true; nil))
+      return to_a[i, n] unless one
+      return i.is_a?(Range) ? to_a[i] : __item(i) unless i.is_a?(Integer)
+      i += __size if i < 0
+      i >= 0 && i < __size ? __at(i) : nil
+    end
+    def at(i); self[Primitive.int(i)]; end
+    def []=(i, v)
+      return __send__(:"__item=", i, v) unless i.is_a?(Integer)
+      n = __size
+      k = i < 0 ? i + n : i
+      raise IndexError, "index #{i} out of range for a .NET list of size #{n}" if k < 0 || k > n
+      k == n ? __add(v) : __put(k, v)
+    end
+    def <<(v); __add(v); end
+    def push(*a); a.each { |v| __add(v) }; self; end
+    def pop; n = __size; return if n == 0; v = __at(n - 1); __remove_at(n - 1); v; end
+    def last(*n); n.empty? ? self[-1] : to_a.last(*n); end
+    def index(*a, &b); to_a.index(*a, &b); end
+    def join(sep = nil); to_a.join(sep); end
+    def reverse; to_a.reverse; end
+    def to_ary; to_a; end
+    def inspect; "#<#{self.class} #{to_a.inspect}>"; end
+  end
+end
 class Struct
   include Enumerable
   def self.new(*names, keyword_init: false, &b)

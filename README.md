@@ -29,6 +29,23 @@ dotnet publish src/Boule.Cli -c Release -r linux-x64 --self-contained -o artifac
 artifacts/dist/boule run app.rb
 ```
 
+## Ruby and .NET together
+
+```csharp
+using Boule;
+
+var ruby = RubyEngine.Shared;
+ruby.Eval("def greet(name) = \"Hello, #{name}\"");
+string s = ruby.Call<string>("greet", "Ada");
+```
+
+```ruby
+builder = DotNet::System::Text::StringBuilder.new
+puts builder.append("Hello").append("!").to_s
+```
+
+See [docs/interop.md](docs/interop.md) and [examples](examples).
+
 ## Layout
 
 | Path | What |
@@ -36,8 +53,9 @@ artifacts/dist/boule run app.rb
 | `src/Boule.Verneuil` | the compiler: Prism AST to IL |
 | `src/Boule.Runtime` | object model, method dispatch, fibers, core classes, and `prelude.rb` (the core methods written in Ruby) |
 | `src/Boule.Loupe` | Onigmo-compatible regex engine, with System.Text.RegularExpressions as an optional second engine |
+| `src/Boule.Hosting` | `RubyEngine`, for running Ruby inside a .NET program |
 | `src/Boule.Cli` | the `boule` command |
-| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby |
+| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop |
 | `bench` | benchmarks |
 
 ## Test
@@ -49,6 +67,12 @@ export RUBY="/path/to/ruby-4.0 --disable-gems"
 python3 test/differential/run.py
 python3 test/fuzz/run.py
 python3 test/spec/run.py --spec /path/to/ruby/spec language
+```
+
+.NET interop has its own tests, which need no reference Ruby:
+
+```sh
+dotnet test test/hosting -c Release
 ```
 
 Set `BOULE="artifacts/dist/boule run"` to test the published build instead.

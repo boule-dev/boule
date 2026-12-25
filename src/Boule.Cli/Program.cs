@@ -63,10 +63,10 @@ static class Program
             }
         }
         // under a debugger, let it see the error as unhandled, at the place it happened
-        catch (RubyError e) when (!Debugger.IsAttached)
+        catch (Exception e) when (!Debugger.IsAttached && RT.ErrorOf(e) != null)
         {
             RT.Out.Flush();
-            Console.Error.Write(Backtrace.Report(e.Exc));
+            Console.Error.Write(Backtrace.Report(RT.ErrorOf(e)));
             if (Environment.GetEnvironmentVariable("BOULE_TRACE") != null)
                 Console.Error.WriteLine(e.StackTrace);
             return 1;
