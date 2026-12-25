@@ -643,3 +643,45 @@ p called(0, 0.05) { break 5 }
 late = called(0.05, 0) { break 5 }
 p late.value
 puts "still running"
+### lambda_jumps
+def y; r = yield; [:y, r]; end
+def nested; f = lambda { [1, 2].each { |x| return x }; :no }; [:after, f.call]; end
+def deep; f = lambda { [1].each { y { return 5 } }; :no }; [:after, f.call]; end
+def inner_most; f = lambda { [lambda { [1].each { return 1 } }.call, -> { [1].each { return 2 } }.call] }; [:after, f.call]; end
+p nested, deep, inner_most
+# the call around the block, not the latest call of the same lambda
+def activation; f = nil; f = lambda { |n, b| if n == 0 then [1].each { b.call }; :inner else [:not, f.call(0, proc { return :outer })] end }; [:after, f.call(1, nil)]; end
+p activation
+def recursive; f = nil; f = lambda { |n| [n].each { |x| return x if x == 0; return f.call(x - 1) + 1 } }; f.call(50); end
+def ensures; l = []; f = lambda { begin; [1].each { begin; return 1; ensure; l << :a; end }; ensure; l << :b; end }; [f.call, l]; end
+p recursive, ensures
+def yielded; [:after, y(&lambda { [1].each { return 6 }; :no }), y(&lambda { break 7 })]; end
+p yielded, [1, 2].map(&lambda { |x| break x * 2 }), [3, 1, 2].sort(&lambda { |a, b| [0].each { return a <=> b } })
+class DJ
+  define_method(:a) { break 15 }
+  define_method(:b) { |x, *r, k: 1| [1].each { [2].each { return [x, r, k] } }; 0 }
+  pr = proc { [1].each { return 21 }; 0 }
+  define_method(:c, &pr); define_method(:d, pr)
+  def self.dsl(n, &b) = define_method(n, &b)
+  dsl(:e) { [1].each { return self.class }; 0 }
+  define_method(:f) { proc { return 3 } }
+  define_method(:g) { |&b| [1].each { return b.call(2) }; 0 }
+end
+d = DJ.new
+p d.a, d.b(1, 2, k: 3), d.c, d.d, d.e, d.g { |x| x + 1 }, d.g { break :out }
+o = Object.new; o.define_singleton_method(:q) { [1].each { return 1 }; 2 }; p o.q
+# a lambda that has ended is still what the return belongs to
+def ended; pr = lambda { proc { return 1 } }.call; pr.call; 2; end
+begin; ended; rescue LocalJumpError => e; p e.message; end
+begin; d.f.call; rescue LocalJumpError => e; p e.message; end
+f = lambda { [1, 2].each { |x| return x }; :no }
+p f.call
+# in the default value of a parameter
+def default(a = proc { return 5 }.call) = 6
+class DJ; define_method(:h) { |a = [1].each { return 5 }| 6 }; end
+p default, d.h, d.h(1), lambda { |a = [1].each { return 5 }| 6 }.call, ->(a: [1].each { return 5 }) { 6 }.call
+# an error from far down passes many calls that a return could end
+class DJ; define_method(:deep) { |n| [1].each { return 5 if n < 0 }; n == 0 ? raise("bottom") : deep(n - 1) }; end
+begin; d.deep(1000); rescue => e; p e.message; end
+begin; DJ.define_method(:endless) { [1].each { return 5 if $never }; endless }; d.endless; rescue SystemStackError => e; p e.class; end
+puts "still running"
