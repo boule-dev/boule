@@ -105,6 +105,9 @@ public sealed class Trace : RBasic
     // extra, and is the only source for callers that a resumed Fiber no longer has on the physical stack.
     public StackTrace Captured;
     public readonly List<Exception> Thrown = new();
+
+    /// <summary>The .NET exception has been caught, so when it is seen again somebody has thrown it anew.</summary>
+    public bool Over;
     RArray result;
 
     public RArray Array =>

@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime;
-using System.Runtime.Loader;
 using Boule.Runtime;
 using Boule.Verneuil;
 
@@ -57,17 +56,17 @@ static class Program
                     return Build(args[1], args[3]);
                 case "build-prelude" when args.Length == 2: // used by Boule.Cli.csproj
                     Boot();
-                    return BuildFile(PreludeSource, FrameInfo.Prelude, args[1], false);
+                    return BuildFile(Bootstrap.PreludeSource, FrameInfo.Prelude, args[1], false);
                 default:
                     Console.Error.WriteLine(Usage);
                     return 2;
             }
         }
         // under a debugger, let it see the error as unhandled, at the place it happened
-        catch (RubyError e) when (!Debugger.IsAttached)
+        catch (Exception e) when (!Debugger.IsAttached && RT.ErrorOf(e) != null)
         {
             RT.Out.Flush();
-            Console.Error.Write(Backtrace.Report(e.Exc));
+            Console.Error.Write(Backtrace.Report(RT.ErrorOf(e)));
             if (Environment.GetEnvironmentVariable("BOULE_TRACE") != null)
                 Console.Error.WriteLine(e.StackTrace);
             return 1;
@@ -85,14 +84,10 @@ static class Program
         }
     }
 
-    static string PreludeSource => Path.Combine(AppContext.BaseDirectory, "prelude.rb");
-
     static void Boot()
     {
         RT.SetStack(StackSize);
-        RT.Host = new CompilerHost();
-        RT.Boot();
-        RT.Booted = true;
+        Bootstrap.Boot();
     }
 
     static int Run(string file, string[] rubyArgs, bool debug)
@@ -101,7 +96,7 @@ static class Program
         var clock = Stopwatch.StartNew();
         Boot();
         var boot = clock.Elapsed.TotalMilliseconds;
-        LoadPrelude();
+        Bootstrap.LoadPrelude();
         Compiler.ForDebugger = debug;
         var prelude = clock.Elapsed.TotalMilliseconds - boot;
         RT.CObject.K["ARGV"] = new RArray(rubyArgs.Select(a => (Value)a).ToArray());
@@ -128,7 +123,7 @@ static class Program
     static int Build(string source, string output)
     {
         Boot();
-        LoadPrelude();
+        Bootstrap.LoadPrelude();
         try
         {
             return BuildFile(source, source, output, true);
@@ -156,37 +151,10 @@ static class Program
         return 0;
     }
 
-    /// <summary>Loads an assembly written by CompileTo, or null when another build of Boule produced it.</summary>
-    static Code TryLoad(string path)
-    {
-        var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path));
-        return assembly.GetType(Compiler.Stamp) == null
-            ? null
-            : (Code)Activator.CreateInstance(assembly.GetType("top"));
-    }
-
     static Code LoadCompiled(string path) =>
-        TryLoad(path)
+        Bootstrap.TryLoad(path)
         ?? throw RT.Err(
             RT.CLoadError,
             "this DLL was not built by this version of Boule; run 'boule build' again"
         );
-
-    static void LoadPrelude()
-    {
-        var compiled = Path.Combine(AppContext.BaseDirectory, "boule.prelude.dll");
-        var code = File.Exists(compiled) ? TryLoad(compiled) : null;
-        if (code == null)
-        {
-            if (File.Exists(compiled))
-                Console.Error.WriteLine(
-                    "warning: boule.prelude.dll is from another build; compiling prelude.rb instead"
-                );
-            code = RT.Host.CompileFile(File.ReadAllBytes(PreludeSource), FrameInfo.Prelude);
-        }
-        code.Call0(RT.Main, null);
-        RT.BopRedef = false;
-        foreach (var method in RT.CObject.M.Values)
-            method.V = Vis.Public;
-    }
 }

@@ -807,11 +807,22 @@ public sealed class Compiler
                 : 0;
         int r = ps.requireds.Length + ps.posts.Length;
         bool rk = ps.keywords.Any(k => k is RequiredKeywordParameterNode);
-        return ps.optionals.Length > 0 || ps.rest != null && ps.rest is not ImplicitRestNode
+        return ps.optionals.Length > 0
+            || ps.rest != null && ps.rest is not ImplicitRestNode
+            || ps.keyword_rest is ForwardingParameterNode
                 ? -r - 1 - (rk ? 1 : 0)
             : rk ? r + 1
             : r;
     }
+
+    /// <summary>See Code.MaxArgs; -1 also when ArityOf says it all.</summary>
+    internal static int MaxArgsOf(Node prms) =>
+        (prms as ParametersNode ?? (prms as BlockParametersNode)?.parameters) is not ParametersNode ps
+            ? -1
+        : ps.keywords.Any(k => k is RequiredKeywordParameterNode) ? -2
+        : ps.rest == null && ps.optionals.Length > 0
+            ? ps.requireds.Length + ps.optionals.Length + ps.posts.Length
+        : -1;
 }
 
 sealed class Fn
@@ -2072,6 +2083,12 @@ sealed class Fn
         g.Emit(Dup);
         I(Compiler.ArityOf(p));
         g.Emit(Stfld, t.GetField("Arity"));
+        if (Compiler.MaxArgsOf(p) is var max and not -1)
+        {
+            g.Emit(Dup);
+            I(max);
+            g.Emit(Stfld, t.GetField("MaxArgs"));
+        }
     }
 
     void Iv(string n)

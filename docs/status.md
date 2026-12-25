@@ -39,6 +39,8 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   block appear under `captured` or `this.e` with a `v_` prefix, and netcoredbg shows a value's Ruby form in its `Inspect` member
 - `--debug` is ignored for files that use `eval` or `binding`
 - No C extensions
+- .NET interop: no generics, blocks as delegates, events, `ref`/`out`, operators, extension methods or subclassing, and no
+  awaiting of Tasks. See [interop.md](interop.md)
 - `sort {}`, `scrub {}`, `unpack {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them
 
 ## Performance

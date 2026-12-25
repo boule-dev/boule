@@ -10,7 +10,10 @@ public static partial class RT
     // unbuffered under a debugger, so output appears as the user steps
     public static readonly Stream Out = System.Diagnostics.Debugger.IsAttached
         ? Console.OpenStandardOutput()
-        : new BufferedStream(Console.OpenStandardOutput(), 65536);
+        : Stream.Synchronized(new BufferedStream(Console.OpenStandardOutput(), 65536));
+
+    /// <summary>Ruby runs inside somebody else's program, which exit must not end.</summary>
+    public static bool Embedded;
 
     public static Value Big(BigInteger v) =>
         v >= long.MinValue && v <= long.MaxValue ? new Value((long)v) : new RBig(v);
@@ -531,7 +534,7 @@ public static partial class RT
 
     public static bool IvDef(Value s, string n) => s.O is RObject o && o.Shape.Idx.ContainsKey(n);
 
-    public static bool GvDef(string n) => G.ContainsKey(n);
+    public static bool GvDef(string n) => n == "$!" || G.ContainsKey(n);
 
     public static Value MethName(Code h) => h.Name == null ? Nil : RSymbol.Get(h.Name);
 
@@ -615,6 +618,8 @@ public static partial class RT
             }
             case RClass:
                 return v;
+            case NetObject:
+                throw Err(CTypeError, $"allocator undefined for {ClassOf(v).Real().Name}");
             case RObject o:
             {
                 var n = new RObject(o.Class.Real()) { Shape = o.Shape };
@@ -796,11 +801,9 @@ public static partial class RT
         DN(K, "raise", (s, b, a) =>
         {
             if (a.Length == 0)
-                throw (
-                    G.TryGetValue("$!", out var cur) && cur.O is RObject co
-                        ? new RubyError(co)
-                        : Err(CRuntimeError, "unhandled exception")
-                );
+                throw CurError is { } co
+                    ? Raise(co)
+                    : Err(CRuntimeError, "unhandled exception");
             var x = a[0];
             RObject e;
             if (x.O is RString)
@@ -817,7 +820,7 @@ public static partial class RT
                 throw Err(CTypeError, "exception class/object expected");
             if (a.Length > 2 && a[2].O is not RHash)
                 Send(e, "set_backtrace", a[2]);
-            throw new RubyError(e);
+            throw Raise(e);
         });
         D0(K, "class", s => ClassOf(s).Real());
         D0(K, "singleton_class", s => Sing(s));
@@ -1070,6 +1073,8 @@ public static partial class RT
         });
         DN(K, "exit", (s, b, a) =>
         {
+            if (Embedded)
+                throw Err((RClass)CObject.K["SystemExit"].O, "exit");
             Out.Flush();
             Environment.Exit(0);
             return Nil;
@@ -1775,6 +1780,7 @@ public static partial class RT
         }
         RxB();
         BootBacktrace();
+        BootInterop();
         BootRandom();
         Sym();
         StrB();

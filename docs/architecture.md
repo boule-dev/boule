@@ -2,7 +2,7 @@
 
 `source -> Prism (native) -> AST -> Verneuil -> IL -> .NET JIT`
 
-Dependencies go one way: `Cli -> Verneuil -> Runtime -> Loupe`. The runtime reaches the compiler (for `eval`, `require` and lazy
+Dependencies go one way: `Cli -> Verneuil -> Runtime -> Loupe`, with `Hosting` beside `Cli`. The runtime reaches the compiler (for `eval`, `require` and lazy
 methods) only through `ICompilerHost`.
 
 ## Values
@@ -42,6 +42,22 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
 - `Normalizer.cs` does Unicode normalization itself, because .NET needs ICU for it and Boule runs without. Its tables are
   generated from CRuby's by `tools/generate-normalization.rb`; run that again when the target Ruby moves to a new Unicode version.
 - `Array.allocate` and friends create the right storage for subclasses; literals and results are always plain classes.
+
+## .NET interop
+
+[interop.md](interop.md) describes what users see. The code is in `src/Boule.Runtime/Interop`.
+
+- `HostCall.Run` is the only way in from .NET. It turns whatever comes out into `RubyException`, except an `Unwind` that a
+  Ruby frame further up the same thread is waiting for, and exceptions of .NET code that Ruby called.
+- `NetMethod.Guard` is the way out to .NET. It unpacks a `RubyException` again, so a Ruby error crosses .NET frames unchanged. Other
+  exceptions are only registered in an exception filter and pass through the Ruby frames, which keeps their stack trace whole.
+  `RT.ExcVal` finds their Ruby object when Ruby rescues them, `RT.ErrorOf` anywhere else.
+- The runtime's own frames between Ruby methods are `[StackTraceHidden]`.
+- `NetClass` is an `RClass` that is filled by reflection when a type is first needed and published complete, so it never
+  resets call sites. `NetNamespace` finds its constants on demand.
+- Threads of the embedding program have an unknown stack size. `RT.EnterFromHost` makes the depth check ask .NET every 32 KB.
+- Awaiting a `Task` from a Fiber is not there yet. Nothing in the public API waits for a Task, so it can be added in
+  `NetMethod.ACallN`. It needs a `FiberObj` that can be suspended by something other than `Fiber.yield`, and somebody to resume it.
 
 ## Non-local exits
 

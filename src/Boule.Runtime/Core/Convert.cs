@@ -144,6 +144,7 @@ public static partial class RT
         {
             (this.min, this.max, this.f) = (min, max, f);
             Arity = min == max ? min : -min - 1;
+            MaxArgs = max;
         }
 
         public override Value CallN(Value s, Proc b, Value[] a)
