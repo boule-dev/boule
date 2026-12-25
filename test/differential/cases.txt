@@ -708,3 +708,21 @@ p Fiber.new(&lambda { break 7 }).resume, Fiber.new(&lambda { [1].each { return 9
 def keep(&b); $b = b; $r = proc { return 5 }; Fiber.yield 1; 6; end
 f = Fiber.new { keep { break 3 } }; f.resume
 p try { $b.call }, try { $r.call }, f.resume
+### throw_contexts
+def try; yield; rescue UncaughtThrowError => e; [e.message, e.tag, e.value]; end
+p try { catch(:a) { Fiber.new { throw :a, 1 }.resume; 2 } }
+p catch(:a) { Fiber.new { try { throw :a, 1 } }.resume }, catch(:a) { Thread.new { try { throw :a, 1 } }.value }
+e = Enumerator.new { |y| throw :a, 1 }; p try { catch(:a) { e.next } }
+f = Fiber.new { catch(:a) { Fiber.yield 1; throw :a, 3 } }
+p f.resume, try { throw :a }, f.resume, try { throw :a }
+f = Fiber.new { catch(:a) { g = Fiber.new { catch(:b) { Fiber.yield 1; throw :b, 2 } }; [g.resume, g.resume, throw(:a, 3)] } }
+p f.resume
+# no rescue on the way sees it
+log = []
+p catch(:a) { begin; throw :a, 1; rescue Exception; 5; ensure; log << :ensure; end }, log
+p catch(:a) { catch(:b) { throw :a, 1 }; 2 }, catch(:a) { [:o, catch(:a) { throw :a, 1 }] }, catch { |t| throw t, 7 }
+p catch(:a) { loop { [1].map { throw :a, [8, 9] } } }, catch(:a) { throw :a }, catch(1.5) { throw 1.5, 2 }
+p try { catch("a") { throw "a", 1 } }, try { throw :none }
+begin; catch(:a) { raise "x" }; rescue; end
+[1].each { catch(:a) { break } }
+p try { throw :a, 1 }

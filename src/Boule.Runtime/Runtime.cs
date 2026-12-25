@@ -1428,6 +1428,7 @@ public sealed class FiberObj : RBasic
         Running;
     FiberObj prev;
     readonly int context = NewContext();
+    CatchFrame catches;
 
     public FiberObj()
         : base(CFiber) { }
@@ -1444,8 +1445,8 @@ public sealed class FiberObj : RBasic
             : new RArray(a);
         prev = CurFiber;
         CurFiber = this;
-        int outerContext = Context;
-        Context = context;
+        var (outerContext, outerCatches) = (Context, Catches);
+        (Context, Catches) = (context, catches);
         Running = true;
         try
         {
@@ -1468,7 +1469,8 @@ public sealed class FiberObj : RBasic
         finally
         {
             CurFiber = prev;
-            Context = outerContext;
+            catches = Catches;
+            (Context, Catches) = (outerContext, outerCatches);
             Running = false;
         }
     }
@@ -2851,6 +2853,21 @@ public static partial class RT
         if (target.Dead || target.Context != Context)
             throw Err(CLocalJump, "unexpected return");
         return new(new UnwObj { Tag = target, V = v });
+    }
+
+    /// <summary>A running call of Kernel#catch. Leave returns from it.</summary>
+    internal sealed record CatchFrame(Value Tag, Proc Leave, CatchFrame Outer);
+
+    /// <summary>The calls of Kernel#catch that a throw can reach, innermost first.</summary>
+    [ThreadStatic]
+    internal static CatchFrame Catches;
+
+    internal static Value FindCatch(Value tag)
+    {
+        for (var c = Catches; c != null; c = c.Outer)
+            if (c.Tag.O == tag.O && c.Tag.N == tag.N)
+                return c.Leave;
+        return Nil;
     }
 
     [MethodImpl(256)]

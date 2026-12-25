@@ -826,6 +826,18 @@ public static partial class RT
                 c.M[Str(a[i])].SameAs(c.M[Str(a[1])]);
             return Nil;
         });
+        // Kernel#catch calls enter_catch and, whatever happens, leave_catch; find_catch gives the block that leaves it
+        DA(prim, "enter_catch", 1, 1, (s, b, a) =>
+        {
+            Catches = new CatchFrame(a[0], b, Catches);
+            return Nil;
+        });
+        DA(prim, "leave_catch", 0, 0, (s, b, a) =>
+        {
+            Catches = Catches.Outer;
+            return Nil;
+        });
+        D1(prim, "find_catch", (s, a) => FindCatch(a));
         DA(prim, "cmp", 3, 3, (s, b, a) => (long)SortResult(a[0], a[1], a[2]));
         DA(prim, "random", 2, 2, (s, b, a) =>
         {
@@ -1195,8 +1207,6 @@ public static partial class RT
             Environment.Exit(0);
             return Nil;
         });
-        D1(K, "__throw_tag", (s, a) => throw new Unwind(a.O, Nil));
-        DN(K, "__throw", (s, b, a) => throw new Unwind(a[0].O, a[1]));
         DN(K, "sleep", (s, b, a) =>
         {
             Thread.Sleep((int)(DD(a[0]) * 1000));

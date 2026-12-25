@@ -14,16 +14,17 @@ module Kernel
   def tap; yield self; self; end
   def then; yield self; end
   def catch(tag = Object.new)
-    r = nil
+    Primitive.enter_catch(tag) { |value| return value }
     begin
-      r = yield tag
-    rescue UncaughtThrowError => e
-      raise unless e.tag.equal?(tag)
-      r = e.value
+      yield tag
+    ensure
+      Primitive.leave_catch
     end
-    r
   end
-  def throw(tag, value = nil); raise UncaughtThrowError.new(tag, value); end
+  def throw(tag, value = nil)
+    leave = Primitive.find_catch(tag) or raise UncaughtThrowError.new(tag, value)
+    leave.call(value)
+  end
   def to_enum(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
   def enum_for(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
 end
