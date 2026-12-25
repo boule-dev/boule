@@ -748,8 +748,7 @@ public static partial class RT
         G["$VERBOSE"] = G["$-v"] = G["$-w"] = false;
         G["$0"] = G["$PROGRAM_NAME"] = V("main");
         G["$$"] = (long)Environment.ProcessId;
-        CObject.K["RUBY_ENGINE"] = V("boule");
-        CObject.K["RUBY_VERSION"] = V("4.0.10");
+        DefineRubyConstants();
         CObject.K["ARGV"] = new RArray();
         var K = CKernel;
         var B = CBasic; // Kernel

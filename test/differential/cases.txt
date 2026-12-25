@@ -496,3 +496,13 @@ s = Name.new("e\u0301"); p s.unicode_normalize.class, s.unicode_normalize!.equal
 p ("a" + "\u0301\u0316" * 20000).unicode_normalize(:nfd) == "a" + "\u0316" * 20000 + "\u0301" * 20000
 p "f\u0323\u0f73 I\u0f75\u0311".unicode_normalize(:nfd).codepoints, "\u1100\u1161\u11a8 \uac00\u11a8 \uac01\u11a8".unicode_normalize.codepoints
 ["\u{1611e 16124}", "\u{113c2 113c7}"].each { |s| p s.unicode_normalize.codepoints, s.unicode_normalized?, s.unicode_normalize(:nfkc).codepoints }
+### ruby_constants
+names = %i[VERSION RELEASE_DATE PLATFORM PATCHLEVEL REVISION COPYRIGHT DESCRIPTION ENGINE ENGINE_VERSION]
+p Ruby.class, RUBY_VERSION, RUBY_PATCHLEVEL, RUBY_RELEASE_DATE, RUBY_PLATFORM
+names.each do |n|
+  a = Ruby.const_get(n); b = Object.const_get("RUBY_#{n}")
+  p [n, a.class, a.frozen?, a.equal?(b)]
+end
+p RUBY_DESCRIPTION.start_with?("#{RUBY_ENGINE} #{RUBY_ENGINE_VERSION} "), RUBY_DESCRIPTION.end_with?("[#{RUBY_PLATFORM}]")
+p RUBY_COPYRIGHT.start_with?("#{RUBY_ENGINE} - Copyright (C) "), RUBY_VERSION.encoding
+begin; RUBY_VERSION << "x"; rescue => e; p e.class, e.message; end
