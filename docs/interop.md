@@ -45,8 +45,10 @@ Types are only checked when a call returns. A method redefined later is picked u
 
 - Every Ruby error arrives as `RubyException`, also syntax errors and stack overflow.
 - An exception from .NET code that Ruby called arrives as it was thrown, also if Ruby rescued it and raised it again. Its stack
-  trace runs from C# through the Ruby methods into C#. .NET shows no line numbers for the Ruby methods;
-  `RubyException.BacktraceOf(e)` gives their files and lines.
+  trace runs from C# through the Ruby methods into C#. `RubyException.BacktraceOf(e)` gives the Ruby files and lines.
+- `ruby.LineNumbersInStackTraces = true` puts files and lines into .NET stack traces too, for Ruby code loaded after it. The
+  code runs as fast, but takes longer to compile: about 0.1 s more at the start, and more for large files, because every
+  method is compiled at once instead of on its first call. Code that uses `eval` or `binding`, or has more than about 8 million characters of strings, stays without lines.
 - `exit` raises `SystemExit` instead of ending the program. `exit!` still ends it.
 - Local variables do not survive from one `Eval` to the next. Methods, classes and globals do.
 - Calls may come from any thread and do not exclude each other. How deep Ruby can recurse depends on the calling thread's stack.
