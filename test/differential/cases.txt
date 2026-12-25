@@ -471,11 +471,13 @@ FORMS.each do |f| # every character, a block at a time so that a difference show
   p [f, sums]
 end
 changing = [*0xa0..0x2ff, *0x340..0x3d6, *0x900..0x9ff, *0xf40..0xfbc, *0x1e00..0x1fff, *0x3040..0x30ff, *0xfb1d..0xfb4f, *0x1d15e..0x1d164]
+indic = [*0x113c2..0x113c8, *0x1611e..0x16129, *0x16d63..0x16d6a]
 marks = [*0x300..0x36f, 0x93c, 0x94d, 0x9be, 0x9d7, *0xf71..0xf84, 0x3099, 0x309a, *0x5b0..0x5bd, 0x1d165, 0x1d16e]
 hangul = [0x1100, 0x1112, 0x1161, 0x1175, 0x11a7, 0x11a8, 0x11c2, 0x11c3, 0xac00, 0xac01, 0xd788, 0xd7a3, 0x3131, 0x314f, 0xffa1, 0xffc2]
 pools = [changing, marks, marks, hangul, [*0x41..0x7a]]
 rnd = Random.new(1)
-strings = Array.new(4000) { Array.new(rnd.rand(1..8)) { pool = pools[rnd.rand(5)]; pool[rnd.rand(pool.size)] }.pack("U*") }
+strings = Array.new(4000) { Array.new(rnd.rand(1..8)) { pool = pools[rnd.rand(pools.size)]; pool[rnd.rand(pool.size)] }.pack("U*") }
+strings.concat(Array.new(2000) { Array.new(rnd.rand(2..5)) { indic[rnd.rand(indic.size)] }.pack("U*") })
 FORMS.each { |f| p strings.each_slice(400).map { |a| a.inject(0) { |h, s| mix(h, s.unicode_normalize(f)) * 2 + (s.unicode_normalized?(f) ? 1 : 0) } } }
 ### unicode_normalize_edges
 def try; p yield; rescue => e; puts "#{e.class}: #{e.message}"; end
@@ -493,3 +495,4 @@ class Name < String; end
 s = Name.new("e\u0301"); p s.unicode_normalize.class, s.unicode_normalize!.equal?(s), s, s.class
 p ("a" + "\u0301\u0316" * 20000).unicode_normalize(:nfd) == "a" + "\u0316" * 20000 + "\u0301" * 20000
 p "f\u0323\u0f73 I\u0f75\u0311".unicode_normalize(:nfd).codepoints, "\u1100\u1161\u11a8 \uac00\u11a8 \uac01\u11a8".unicode_normalize.codepoints
+["\u{1611e 16124}", "\u{113c2 113c7}"].each { |s| p s.unicode_normalize.codepoints, s.unicode_normalized?, s.unicode_normalize(:nfkc).codepoints }

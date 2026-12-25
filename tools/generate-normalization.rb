@@ -28,7 +28,8 @@ canonical, compatibility, props = [], [], []
     compatibility << [cp, nfkd] if nfkd != nfd
   end
   ccc = CLASS_TABLE[s]
-  joins = seconds[cp] || VOWELS_AND_FINALS.any? { it.cover?(cp) }
+  # also when only the first character of its decomposition composes with what precedes it, such as U+16124
+  joins = seconds[cp] || seconds[nfd.ord] || VOWELS_AND_FINALS.any? { it.cover?(cp) }
   # the bits are those of Normalizer.Form
   unsafe = [nfd != s, nfc != s || joins, nfkd != s, nfkc != s || joins].each_with_index.sum { |u, i| u || ccc != 0 ? 1 << i : 0 }
   props << (unsafe << 8 | ccc)
