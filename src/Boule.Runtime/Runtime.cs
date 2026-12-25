@@ -1553,7 +1553,11 @@ public static partial class RT
     [ThreadStatic]
     public static FiberObj CurFiber;
     public static RObject Main;
-    public static readonly Dictionary<string, Value> G = new();
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Value> G = new();
+
+    /// <summary>$!, which every thread has its own of.</summary>
+    [ThreadStatic]
+    internal static RObject CurError;
     static readonly Dictionary<string, List<Site>> sites = new();
 
     // ---- fast paths, inlined into emitted IL by the JIT
@@ -2437,8 +2441,9 @@ public static partial class RT
 
     public static Value GvGet(string n) =>
         n == "$~" ? LastMatch
+        : n == "$!" ? CurError ?? Nil
         : n == "$@"
-            ? G.GetValueOrDefault("$!").O is RObject x && BacktraceOf(x) is { } bt ? bt
+            ? CurError is { } x && BacktraceOf(x) is { } bt ? bt
                 : Nil
         : G.TryGetValue(n, out var v) ? v
         : Nil;
@@ -2745,7 +2750,7 @@ public static partial class RT
             Rethrow(e);
         if (e is not RubyError)
             FromNet(e, x);
-        G["$!"] = x;
+        CurError = x;
         return x;
     }
 

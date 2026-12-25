@@ -10,7 +10,7 @@ public static partial class RT
     // unbuffered under a debugger, so output appears as the user steps
     public static readonly Stream Out = System.Diagnostics.Debugger.IsAttached
         ? Console.OpenStandardOutput()
-        : new BufferedStream(Console.OpenStandardOutput(), 65536);
+        : Stream.Synchronized(new BufferedStream(Console.OpenStandardOutput(), 65536));
 
     public static Value Big(BigInteger v) =>
         v >= long.MinValue && v <= long.MaxValue ? new Value((long)v) : new RBig(v);
@@ -531,7 +531,7 @@ public static partial class RT
 
     public static bool IvDef(Value s, string n) => s.O is RObject o && o.Shape.Idx.ContainsKey(n);
 
-    public static bool GvDef(string n) => G.ContainsKey(n);
+    public static bool GvDef(string n) => n == "$!" || G.ContainsKey(n);
 
     public static Value MethName(Code h) => h.Name == null ? Nil : RSymbol.Get(h.Name);
 
@@ -797,11 +797,9 @@ public static partial class RT
         DN(K, "raise", (s, b, a) =>
         {
             if (a.Length == 0)
-                throw (
-                    G.TryGetValue("$!", out var cur) && cur.O is RObject co
-                        ? new RubyError(co)
-                        : Err(CRuntimeError, "unhandled exception")
-                );
+                throw CurError is { } co
+                    ? new RubyError(co)
+                    : Err(CRuntimeError, "unhandled exception");
             var x = a[0];
             RObject e;
             if (x.O is RString)
