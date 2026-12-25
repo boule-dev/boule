@@ -372,4 +372,60 @@ public class HostingTests
             Ruby.LineNumbersInStackTraces = false;
         }
     }
+
+    [Fact]
+    public void DefinitionsFromSeveralThreadsAreNotLost() =>
+        Assert.Equal(
+            "[]",
+            RubyEngine
+                .Shared.Eval(
+                    """
+                    class Shared; end
+                    lost = []
+                    10.times do |r|
+                      go = false
+                      threads = 4.times.map do |t|
+                        Thread.new do
+                          sleep 0 until go
+                          100.times do |i|
+                            Object.const_set("Def#{r}_#{t}_#{i}", m = Module.new)
+                            Shared.define_method("m#{r}_#{t}_#{i}") { i }
+                            m.define_singleton_method(:v) { i }
+                            Shared.include(m) if i == 0
+                          end
+                        end
+                      end
+                      go = true
+                      threads.each(&:join)
+                      4.times do |t|
+                        lost << [r, t] unless Shared.include?(Object.const_get("Def#{r}_#{t}_0"))
+                        100.times do |i|
+                          id = "#{r}_#{t}_#{i}"
+                          lost << id unless Object.const_get("Def#{id}").v == i && Shared.new.send("m#{id}") == i
+                        end
+                      end
+                    end
+                    lost
+                    """
+                )
+                .Inspect()
+        );
+
+    [Fact]
+    public void VisibilityChangesBeforeAWrongNameStay() =>
+        Assert.Equal(
+            "[NameError, NoMethodError]",
+            Ruby.Eval(
+                    """
+                    class HalfPrivate; def self.a = 1; end
+                    HalfPrivate.a
+                    [-> { HalfPrivate.private_class_method(:a, :missing) }, -> { HalfPrivate.a }].map do |f|
+                      f.call
+                    rescue NameError => e
+                      e.class
+                    end
+                    """
+                )
+                .Inspect()
+        );
 }

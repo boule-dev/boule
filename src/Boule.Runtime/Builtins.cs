@@ -7,6 +7,35 @@ namespace Boule.Runtime;
 
 public static partial class RT
 {
+    static void Mix(RClass into, List<RClass> list, RClass module)
+    {
+        lock (into.M)
+            list.Add(module);
+    }
+
+    static Value SetClassVisibility(Value module, Value[] names, Vis visibility)
+    {
+        var c = Sing(module);
+        try
+        {
+            foreach (var x in names is [{ O: RArray list }] ? list.Sp : names)
+            {
+                var name = Str(x);
+                var m = (
+                    c.Find(name) ?? throw Err(CNameError, $"undefined method '{name}' for class '{Inspect(c)}'")
+                ).Clone();
+                m.V = visibility;
+                m.Owner = c;
+                c.M[name] = m;
+            }
+        }
+        finally // those before a wrong name keep their new visibility
+        {
+            Invalidate(null);
+        }
+        return module;
+    }
+
     // unbuffered under a debugger, so output appears as the user steps
     public static readonly Stream Out = System.Diagnostics.Debugger.IsAttached
         ? Console.OpenStandardOutput()
@@ -938,7 +967,11 @@ public static partial class RT
                 var to = Sing(d);
                 foreach (var (n, m) in from.M)
                     Def(to, n, m.Clone());
-                to.Inc.AddRange(from.Inc);
+                RClass[] included;
+                lock (from.M)
+                    included = [.. from.Inc];
+                foreach (var m in included)
+                    Mix(to, to.Inc, m);
                 foreach (var (n, v) in from.K)
                     to.K[n] = v;
                 Invalidate(null);
@@ -1012,7 +1045,7 @@ public static partial class RT
         {
             foreach (var m in a)
             {
-                Sing(s).Inc.Add((RClass)m.O);
+                Mix(Sing(s), Sing(s).Inc, (RClass)m.O);
                 Invalidate(null);
                 if (ClassOf(m).Find("extended") is { } h)
                     h.Call1(m, null, s);
@@ -1232,9 +1265,9 @@ public static partial class RT
                 var c = (RClass)s.O;
                 if (!c.Is((RClass)m.O))
                 {
-                    c.Inc.Add((RClass)m.O);
+                    Mix(c, c.Inc, (RClass)m.O);
                     Invalidate(null);
-                    ConstEpoch++;
+                    Interlocked.Increment(ref ConstEpoch);
                 }
                 if (ClassOf(m).Find("included") is { } h)
                     h.Call1(m, null, s);
@@ -1245,7 +1278,7 @@ public static partial class RT
         {
             foreach (var m in a)
             {
-                ((RClass)s.O).Pre.Add((RClass)m.O);
+                Mix((RClass)s.O, ((RClass)s.O).Pre, (RClass)m.O);
                 if (s.O == CInteger || s.O == CFloat || s.O == CArray)
                     BopRedef = true;
                 Invalidate(null);
@@ -1327,19 +1360,8 @@ public static partial class RT
         DN(CObject, "private", (s, b, a) => Nil);
         CObject.M["private"].Owner = CObject;
         CObject.M.Remove("private");
-        DN(M, "private_class_method", (s, b, a) =>
-        {
-            foreach (var x in a)
-            {
-                var c = Sing(s);
-                var m = c.Find(Str(x)).Clone();
-                m.V = Vis.Private;
-                m.Owner = c;
-                c.M[Str(x)] = m;
-            }
-            Invalidate(null);
-            return Nil;
-        });
+        DN(M, "private_class_method", (s, b, a) => SetClassVisibility(s, a, Vis.Private));
+        DN(M, "public_class_method", (s, b, a) => SetClassVisibility(s, a, Vis.Public));
         DN(M, "private_constant", (s, b, a) => Nil);
         DN(M, "module_function", (s, b, a) =>
         {
@@ -1757,26 +1779,6 @@ public static partial class RT
                             : c.Find(Str(a[0]));
                     return m != null && m is not Undef && f(m.V);
                 });
-            DN(M, "public_class_method", (s, b, a) =>
-            {
-                foreach (var x in a)
-                foreach (var y in ToA(x).Sp)
-                {
-                    var c = Sing(s);
-                    var m = (
-                        c.Find(Str(y))
-                        ?? throw Err(
-                            CNameError,
-                            $"undefined method '{Str(y)}' for class '{Inspect(s)}'"
-                        )
-                    ).Clone();
-                    m.V = Vis.Public;
-                    m.Owner = c;
-                    c.M[Str(y)] = m;
-                }
-                Invalidate(null);
-                return Nil;
-            });
             DN(M, "autoload", (s, b, a) => Nil);
             DN(M, "autoload?", (s, b, a) => Nil);
             DN(CKernel, "autoload", (s, b, a) => Nil);
@@ -1811,7 +1813,7 @@ public static partial class RT
             {
                 if (!((RClass)s.O).K.Remove(Str(a), out var v))
                     throw Err(CNameError, $"constant {Inspect(s)}::{Str(a)} not defined");
-                ConstEpoch++;
+                Interlocked.Increment(ref ConstEpoch);
                 return v;
             });
             D1(M, ">", (s, a) =>
