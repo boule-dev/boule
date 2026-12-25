@@ -1,0 +1,278 @@
+using System.Reflection;
+using System.Runtime.Loader;
+using System.Text;
+using Boule.Build;
+using Boule.Verneuil;
+using Xunit;
+
+namespace Boule.Tests;
+
+/// <summary>What the build accepts, and what happens when its DLLs load.</summary>
+public sealed class BuilderTests : IDisposable
+{
+    static int count;
+    readonly string directory = Directory.CreateTempSubdirectory("boule-test-").FullName;
+    readonly string name = "Lib" + Interlocked.Increment(ref count);
+
+    public BuilderTests() => _ = RubyEngine.Shared;
+
+    public void Dispose() => Directory.Delete(directory, true);
+
+    string Build(string source, Action<LibraryBuilder> configure = null, params (string Path, string Source)[] others)
+    {
+        var builder = new LibraryBuilder { Root = directory, Output = Path.Combine(directory, name + ".dll") };
+        foreach (var (path, text) in others.Prepend((name.ToLowerInvariant() + ".rb", source)))
+        {
+            var file = Path.Combine(directory, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            File.WriteAllText(file, text);
+            builder.Files.Add(file);
+        }
+        configure?.Invoke(builder);
+        var log = new StringWriter();
+        bool built = builder.Build(log);
+        Assert.Equal(!log.ToString().Contains("error"), built);
+        return log.ToString().Replace(directory + "/", "").Trim();
+    }
+
+    Assembly Load(Func<byte[], byte[]> change = null)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(directory, name + ".dll"));
+        return new AssemblyLoadContext(name).LoadFromStream(new MemoryStream(change?.Invoke(bytes) ?? bytes));
+    }
+
+    static object Call(Assembly assembly, string type, string method, params object[] args)
+    {
+        var target = assembly.GetType(type, true);
+        return target.InvokeMember(
+            method,
+            BindingFlags.InvokeMethod | BindingFlags.Static | BindingFlags.Public | BindingFlags.DoNotWrapExceptions,
+            null,
+            null,
+            args
+        );
+    }
+
+    /// <summary>As if another build of Boule had compiled it.</summary>
+    static byte[] FromAnotherBuild(byte[] dll)
+    {
+        var stamp = Encoding.UTF8.GetBytes(Compiler.Stamp);
+        int found = 0;
+        for (int at; (at = dll.AsSpan().IndexOf(stamp)) >= 0; found++)
+            dll[at] = (byte)'X';
+        Assert.NotEqual(0, found);
+        return dll;
+    }
+
+    [Theory]
+    [InlineData("#: (Strin) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: this type cannot be exported yet: Strin.")]
+    [InlineData("#: (Array[String]) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: this type cannot be exported yet: Array[...]")]
+    [InlineData("#: (String -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: RBS syntax error")]
+    [InlineData("#: () -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: the type does not fit the parameters of a")]
+    [InlineData("# @rbs y: String\n  def self.a(x) = x", "(2,3): error BOULE0001: a has no parameter y")]
+    [InlineData("# @rbs return: String\n  def self.a(x:) = x", "(3,1): error BOULE0001: a requires keyword arguments")]
+    [InlineData("#: (String) { () -> void } -> String\n  def self.a(x) = x", "(2,3): error BOULE0001:")]
+    [InlineData("#: () -> void\n  def self.a = nil\n  #: () -> void\n  def self.a! = nil", "error BOULE0001:")]
+    [InlineData("def self.a(", "error BOULE0001:")]
+    public void ReportsMistakesWithTheirPosition(string method, string expected)
+    {
+        var errors = Build($"module M{name}\n  {method}\nend\n");
+        Assert.StartsWith(name.ToLowerInvariant() + ".rb(", errors);
+        Assert.Contains(expected, errors);
+    }
+
+    [Theory]
+    [InlineData("class << self\n    #: () -> void\n    def a = nil\n  end", 4)]
+    [InlineData("#: () -> void\n  def M.a = nil", 3)]
+    [InlineData("module_function\n  #: () -> void\n  def a = nil", 4)]
+    [InlineData("extend self\n  #: () -> void\n  def a = nil", 4)]
+    [InlineData("#: () -> void\n  module_function def a = nil", 3)]
+    [InlineData("if true\n    #: () -> void\n    def self.a = nil\n  end", 4)]
+    [InlineData("#: () -> void\n\n  def self.a = nil", 2)]
+    public void WarnsAboutTypesThatExportNothing(string method, int line) =>
+        Assert.Matches($"^{name.ToLowerInvariant()}\\.rb\\({line},1\\): warning BOULE0002: [^\n]*$", Build($"module M\n  {method}\nend"));
+
+    [Theory]
+    [InlineData("#: () -> void\n  def a = nil")]
+    [InlineData("class << self\n    private\n    #: () -> void\n    def a = nil\n  end")]
+    [InlineData("#: () -> void\n  private_class_method def self.a = nil")]
+    [InlineData("class << self\n    # @rbs skip\n    def a = nil\n  end")]
+    [InlineData("# A comment.\n\n  def self.a = nil")]
+    public void DoesNotWarnWhenNothingWasMeantToBeExported(string method) =>
+        Assert.Equal("", Build($"module M\n  {method}\nend"));
+
+    [Theory]
+    [InlineData("'a'")]
+    [InlineData(":a, 'b'")]
+    [InlineData("%i[a b]")]
+    public void PrivateMethodsAreNotExported(string names)
+    {
+        Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.a = 1\n  def self.b = 1\n  private_class_method {names}\n  #: () -> Integer\n  def self.c = 3\nend"));
+        var library = Load();
+        Assert.Equal(3L, Call(library, "M" + name, "C"));
+        Assert.Null(library.GetType("M" + name).GetMethod("A"));
+    }
+
+    [Theory]
+    [InlineData("String")]
+    [InlineData("Integer")]
+    [InlineData("bool")]
+    public void NilNeedsANullableType(string type)
+    {
+        Assert.Equal("", Build($"module M{name}\n  #: () -> {type}\n  def self.a = nil\n  #: () -> {type}?\n  def self.b = nil\n  #: () -> untyped\n  def self.c = nil\nend"));
+        var library = Load();
+        Assert.Contains("but returned nil", Assert.Throws<InvalidCastException>(() => Call(library, "M" + name, "A")).Message);
+        Assert.Null(Call(library, "M" + name, "B"));
+        Assert.True(((RubyValue)Call(library, "M" + name, "C")).IsNil);
+    }
+
+    [Fact]
+    public void NeedsToKnowWhichFileRunsFirst()
+    {
+        void Rename(LibraryBuilder b) => b.Output = Path.Combine(directory, "Other.dll");
+        Assert.Contains("which file is to run first?", Build("", Rename, ("b.rb", "")));
+        Assert.Equal("", Build("", b => { Rename(b); b.Main = "b.rb"; }, ("b.rb", "")));
+    }
+
+    [Fact]
+    public void AMethodCannotShareTheNameOfAModule() =>
+        Assert.Contains(
+            "M.tax and M::Tax would have the same name",
+            Build("module M\n  #: () -> void\n  def self.tax = nil\n  module Tax\n    #: () -> void\n    def self.on = nil\n  end\nend")
+        );
+
+    [Fact]
+    public void SourceTakesOverWhenBouleWasUpdated()
+    {
+        Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\nend"));
+        Assert.Equal(1L, Call(Load(FromAnotherBuild), "M" + name, "One"));
+    }
+
+    [Fact]
+    public void WithoutSourceTheDllNeedsTheSameBuild()
+    {
+        Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\nend # secret", b => b.EmbedSource = false));
+        Assert.False(File.ReadAllBytes(Path.Combine(directory, name + ".dll")).AsSpan().IndexOf("# secret"u8) >= 0);
+        var e = Assert.Throws<RubyException>(() => Call(Load(FromAnotherBuild), "M" + name, "One"));
+        Assert.Contains("built by another version of Boule", e.Message);
+    }
+
+    [Fact]
+    public void WithoutSourceTheDllRunsOnTheSameBuild()
+    {
+        Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\nend", b => b.EmbedSource = false));
+        Assert.Equal(1L, Call(Load(), "M" + name, "One"));
+    }
+
+    [Fact]
+    public void EvalNeedsTheSource() =>
+        Assert.Contains("needs its source", Build("eval('1')", b => b.EmbedSource = false));
+
+    [Fact]
+    public void TriesAgainAfterAFailedLoad()
+    {
+        Assert.Equal("", Build($"raise 'not yet' unless $ready\nmodule M{name}\n  #: () -> Integer\n  def self.one = 1\nend"));
+        var library = Load();
+        Assert.Equal("not yet", Assert.Throws<RubyException>(() => Call(library, "M" + name, "One")).Message);
+        RubyEngine.Shared.Eval("$ready = true");
+        Assert.Equal(1L, Call(library, "M" + name, "One"));
+    }
+
+    public static Action CallBack;
+
+    [Fact]
+    public void TriesAgainWhenItWasCalledWhileLoading()
+    {
+        Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\nend\nDotNet::Boule::Tests::BuilderTests.CallBack.Invoke\nraise 'not yet' unless $ready_now\nmodule M{name}\n  #: () -> Integer\n  def self.two = 2\nend"));
+        var library = Load();
+        CallBack = () => Assert.Equal(1L, Call(library, "M" + name, "One"));
+        for (int i = 0; i < 2; i++)
+            Assert.Equal("not yet", Assert.Throws<RubyException>(() => Call(library, "M" + name, "One")).Message);
+        RubyEngine.Shared.Eval("$ready_now = true");
+        Assert.Equal(1L, Call(library, "M" + name, "One"));
+        Assert.Equal(2L, Call(library, "M" + name, "Two"));
+    }
+
+    /// <summary>Fails instead of hanging the test run.</summary>
+    static T Soon<T>(Func<T> f)
+    {
+        var task = Task.Factory.StartNew(f, TaskCreationOptions.LongRunning);
+        Assert.True(task.Wait(TimeSpan.FromSeconds(20)), "deadlock");
+        return task.Result;
+    }
+
+    Func<string, long> Other(string source)
+    {
+        using var other = new BuilderTests();
+        Assert.Equal("", other.Build(source.Replace("NAME", "M" + other.name)));
+        var library = other.Load();
+        return method => (long)Call(library, "M" + other.name, method);
+    }
+
+    public static Func<string, long> First,
+        Second;
+    public static Barrier Meet;
+    const string Tests = "DotNet::Boule::Tests::BuilderTests";
+
+    [Fact]
+    public void AThreadStartedWhileLoadingCanLoadAnotherLibrary()
+    {
+        Second = Other("module NAME\n  #: () -> Integer\n  def self.two = 2\nend");
+        First = Other($"X = Thread.new {{ {Tests}.Second.Invoke('Two') }}.value\nmodule NAME\n  #: () -> Integer\n  def self.one = X\nend");
+        Assert.Equal(2, Soon(() => First("One")));
+    }
+
+    [Fact]
+    public void LibrariesThatUseEachOtherLoadFromTwoThreads()
+    {
+        // each defines its method, waits until the other has too, and then calls it
+        string Source(string other) =>
+            "module NAME\n  #: () -> Integer\n  def self.one = 1\nend\n"
+            + $"{Tests}.Meet.SignalAndWait\n{Tests}.{other}.Invoke('One')";
+        for (int i = 0; i < 10; i++)
+        {
+            Meet = new Barrier(2);
+            First = Other(Source("Second"));
+            Second = Other(Source("First"));
+            var first = Task.Factory.StartNew(() => First("One"), TaskCreationOptions.LongRunning);
+            Assert.Equal(1, Soon(() => Second("One")));
+            Assert.Equal(1, Soon(() => first.Result));
+        }
+    }
+
+    [Fact]
+    public void AWaitingThreadLoadsTheLibraryItselfWhenTheOtherFailed()
+    {
+        Meet = new Barrier(2);
+        First = Other($"$tries = ($tries || 0) + 1\nif $tries == 1\n  {Tests}.Meet.SignalAndWait\n  sleep 0.1\n  raise 'first'\nend\nmodule NAME\n  #: () -> Integer\n  def self.tries = $tries\nend");
+        var failing = Task.Factory.StartNew(() => First("Tries"), TaskCreationOptions.LongRunning);
+        Meet.SignalAndWait();
+        Assert.Equal(2, Soon(() => First("Tries")));
+        Assert.Equal("first", Assert.IsType<RubyException>(Assert.Throws<AggregateException>(() => failing.Result).InnerException).Message);
+    }
+
+    [Fact]
+    public void RefusesASecondDllOfTheSameName()
+    {
+        Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\nend"));
+        Call(Load(), "M" + name, "One");
+        var e = Assert.Throws<InvalidOperationException>(() => Call(Load(), "M" + name, "One"));
+        Assert.Contains("is already loaded", e.Message);
+    }
+
+    [Fact]
+    public void NoticesMethodsThatAreGoneAtRunTime()
+    {
+        Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\n  singleton_class.undef_method(:one)\nend"));
+        var e = Assert.Throws<MissingMethodException>(() => Call(Load(), "M" + name, "One"));
+        Assert.Contains($"M{name}.one is not a public method", e.Message);
+    }
+
+    [Fact]
+    public void LoadsOnceFromManyThreads()
+    {
+        Assert.Equal("", Build($"$loads = ($loads || 0) + 1\nsleep 0.05\nmodule M{name}\n  #: () -> Integer\n  def self.loads = $loads\nend"));
+        var library = Load();
+        Parallel.For(0, 8, _ => Assert.Equal(1L, Call(library, "M" + name, "Loads")));
+    }
+}

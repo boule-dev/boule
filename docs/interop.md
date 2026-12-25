@@ -1,7 +1,7 @@
 # Ruby and .NET
 
 First version; the public API may still change. Runnable examples: [examples/embedding](../examples/embedding/Program.cs) (C#
-running Ruby) and [examples/dotnet.rb](../examples/dotnet.rb) (Ruby using .NET).
+running Ruby), [examples/library](../examples/library) (C# referencing a Ruby project) and [examples/dotnet.rb](../examples/dotnet.rb) (Ruby using .NET).
 
 ## Ruby from C#
 
@@ -54,6 +54,76 @@ Types are only checked when a call returns. A method redefined later is picked u
 - Calls may come from any thread and do not exclude each other. How deep Ruby can recurse depends on the calling thread's stack.
 - Ruby code can do everything the program can. This is not a sandbox.
 - Ruby's output goes to the process's standard output, not to `Console.Out`.
+
+## Ruby projects
+
+Where `RubyEngine` runs code that is only known when the program runs, a Ruby project becomes a DLL that other projects
+reference. The compiler then checks calls into it, and editors complete them.
+
+```xml
+<!-- Greeter/Greeter.rbproj -->
+<Project Sdk="Boule.Sdk/0.0.1">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+  </PropertyGroup>
+</Project>
+```
+
+```ruby
+# Greeter/greeter.rb
+require_relative "phrases"
+
+module Greeter
+  #: (String) -> String
+  def self.greet(name) = "#{Phrases.hello}, #{name}"
+
+  # @rbs hour: Integer
+  # @rbs return: bool
+  def self.open?(hour = 12) = (9...17).cover?(hour)
+end
+```
+
+```csharp
+// App.csproj: <ProjectReference Include="../Greeter/Greeter.rbproj" />
+string s = Greeter.Greet("Bob");
+bool open = Greeter.Open(8) || Greeter.Open();
+```
+
+The packages are not published yet. `eng/pack.sh` builds them into `artifacts/packages`; add that directory as a package source in
+a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usual.
+
+- **Only methods with an RBS type are exported**, written as [inline comments](https://github.com/ruby/rbs/blob/master/docs/inline.md):
+  `#: (String) -> String` or `# @rbs` above the method, or `#: Float` behind it for a return type alone. A type that cannot be
+  exported is a build error. `# @rbs skip` leaves out a method or module on purpose.
+- Exported are `def self.` methods of modules and classes. They become static methods of a static class of the same name, nested
+  like the module. Instance methods are not exported, typed or not. Methods of the module itself that are written in another way
+  (`class << self`, `module_function`, `def Name.x`, inside an `if`) are not either; if they have a type, the build warns.
+- Names follow the rules of `Bind` backwards: `add_item` is `AddItem`, `empty?` is `IsEmpty()`, `close!` is `Close`. A `?` method with
+  parameters gets no `Is`. If two methods end up the same, the build fails.
+- Each optional parameter gives one more overload, and Ruby computes the default. Several RBS signatures give overloads too.
+- All `.rb` files below the project are in the DLL. The one named like the project runs first, on the first call, and
+  requires the others; `<RubyMain>` names a different one. If it raises, the next call tries again.
+- While one thread runs a library's files for the first time, others that call the same library wait. So a file must not, while it
+  loads, wait for a thread that calls its own library: both would wait forever, as in a static constructor in C#. When two threads
+  load libraries that use each other, one of them sees the other library as far as it is defined, instead of waiting forever.
+- A process can only load one Ruby DLL of each name, also with several `AssemblyLoadContext`s.
+- Types say what C# may pass, and what Ruby returns is checked on every call: `InvalidCastException` if it is something else,
+  including nil where the type has no `?`.
+  Errors are the same as with `RubyEngine`, and all Ruby code shares the one `RubyEngine.Shared`.
+
+| RBS | parameter | return value |
+|---|---|---|
+| `Integer`, `Float` | `long`, `double` | the same |
+| `String`, `bool` | `string`, `bool` | the same |
+| `T?` | `T?` | `T?` |
+| `untyped` | `object?` | `RubyValue` |
+| `void`, `nil` | | `void` |
+
+**The Ruby source is in the DLL, readable by anyone who has it.** The compiled code only runs on the exact build of Boule that
+made it; any other compiles the source when the DLL loads. `<EmbedRubySource>false</EmbedRubySource>` leaves it out: after an
+update of Boule the DLL must then be built again. Files that use `eval`, `binding` or `local_variables` always need their source.
+
+Ruby can use such a DLL, and any C# or F# project, through `DotNet::`: `DotNet::Greeter.Greet("Bob")`.
 
 ## .NET from Ruby
 
