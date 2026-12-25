@@ -1681,7 +1681,7 @@ public static partial class RT
                     SetStack(16 << 20);
                     try
                     {
-                        t.V = Un(b.CallN(b.Self, null, a));
+                        t.V = CallThreadBlock(b, a);
                     }
                     catch (Exception e)
                     {

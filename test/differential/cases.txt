@@ -619,3 +619,27 @@ p a.d(1, k: 2), a.d({ k: 1 }), a.d, a.d(1, **{}), a.last(k: 1), a.last({ k: 1 })
 p a.m(1, z: 2), a.m(z: 2), a.o(1, z: 2), a.o(1, 2, z: 2), a.splatonly(k: 2), a.kwm(1, k: 1), a.kwm(k: 1), a.norest(k: 1)
 class DM; define_method(:q) { |*a| z(*a) }; ruby2_keywords(:q); def z(*a, **k) = [a, k]; end
 p DM.new.q(1, k: 2); begin; A.class_eval { ruby2_keywords(:nope) }; rescue NameError => e; p e.class; end
+### thread_jumps
+# the sleep in the caller lets the block finish while the call it wants to leave is still running
+def try; yield; rescue LocalJumpError => e; [e.class, e.message]; end
+def early(&b); t = Thread.new(&b); sleep 0.05; t.value; end
+def early_return; t = Thread.new { return 1 }; sleep 0.05; t.join; 2; end
+def late_return = Thread.new { sleep 0.05; return 1 }
+def nested_return; Thread.new { Mutex.new.synchronize { return 1 } }.join; 2; end
+def yielded; Thread.new { yield }.join; 2; end
+p try { early { break 5 } }
+p try { Thread.new { sleep 0.05; break }.join }
+p try { early_return }, try { late_return.join }, try { nested_return }, try { yielded { break 6 } }
+log = []
+p try { early { begin; break; ensure; log << :ensure; end } }, log
+p early { loop { break 3 } }, early { [1, 2].each { |x| break x } }, early { next 4 }
+p early(&lambda { break 7 }), early(&lambda { return 8 })
+# through a method written in C#, a rescue in the block sees the error, whichever side is first
+def inside; yield; rescue LocalJumpError; :inside; end
+def locked(a, b); t = Thread.new { sleep a; inside { Mutex.new.synchronize { return 1 } } }; sleep b; b > 0 ? t.value : t; end
+def called(a, b, &c); t = Thread.new { sleep a; inside { c.call } }; sleep b; b > 0 ? t.value : t; end
+p locked(0, 0.05), locked(0.05, 0).value
+p called(0, 0.05) { break 5 }
+late = called(0.05, 0) { break 5 }
+p late.value
+puts "still running"

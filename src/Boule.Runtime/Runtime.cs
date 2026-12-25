@@ -588,6 +588,8 @@ public abstract class MN : Code
 
 public class Env
 {
+    // where a return to this method can work
+    public readonly int Thread = Environment.CurrentManagedThreadId;
     public bool Dead;
 }
 
@@ -601,6 +603,9 @@ public abstract class Proc : RBasic
         Dead;
     public int Arity,
         MaxArgs = -1;
+
+    // where a break out of this block can work
+    public readonly int Thread = Environment.CurrentManagedThreadId;
 
     protected Proc()
         : base(CProc) { }
@@ -2822,11 +2827,33 @@ public static partial class RT
         var u = (UnwObj)v.O;
         if (p != null && p.Lambda && u.Tag == p)
             return u.V;
-        if (u.Tag is Proc { Dead: true })
-            throw Err(CLocalJump, "break from proc-closure");
-        if (u.Tag is Env { Dead: true })
-            throw Err(CLocalJump, "unexpected return");
+        var (dead, thread) = u.Tag switch
+        {
+            Proc b => (b.Dead, b.Thread),
+            Env e => (e.Dead, e.Thread),
+            _ => throw new UnreachableException(),
+        };
+        // On another thread it cannot be reached, even while it is still running.
+        if (dead || thread != Environment.CurrentManagedThreadId)
+            throw StrayJump(u.Tag);
         throw new Unwind(u.Tag, u.V);
+    }
+
+    static RubyError StrayJump(object tag) =>
+        Err(CLocalJump, tag is Env ? "unexpected return" : "break from proc-closure");
+
+    /// <summary>The outermost call of a thread: no jump gets past it.</summary>
+    static Value CallThreadBlock(Proc b, Value[] a)
+    {
+        try
+        {
+            return Un(b.CallN(b.Self, null, a), b);
+        }
+        // Its target ended without being marked dead, by an exception, on an earlier thread with the same id.
+        catch (Unwind u)
+        {
+            throw StrayJump(u.Tag);
+        }
     }
 
     [StackTraceHidden]
