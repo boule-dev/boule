@@ -85,8 +85,8 @@ public sealed class Compiler
     // Compile cache: key covers source, path and the exact compiler build. Code using eval/binding embeds compiler scopes and is not cached.
     public static Code CompileFile(byte[] src, string file)
     {
-        if (ForDebugger && CompileForDebugger(src, file) is { } debuggable)
-            return debuggable;
+        if (CompileWithSymbols(src, file) is { } withSymbols)
+            return withSymbols;
         string p = null;
         if (cache != null)
         {
@@ -168,6 +168,7 @@ public sealed class Compiler
                         unit = d,
                         unitLabel = label,
                         save = save,
+                        debug = debug,
                     }.Run(d)
             ).O2;
 
@@ -259,6 +260,7 @@ public sealed class Compiler
     bool pdb,
         debug;
     internal System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc => mod.Doc;
+    internal bool ForStepping => debug;
 
     /// <param name="pdb">embed debug symbols</param>
     /// <param name="debug">also tell the JIT not to optimise, so a debugger can show every step and local</param>
@@ -282,16 +284,35 @@ public sealed class Compiler
     /// <summary>Set by `boule run --debug`; applies to required files too.</summary>
     public static bool ForDebugger;
 
-    /// <summary>Compiles for a debugger: a real in-memory assembly with symbols. Null if the file uses eval or binding.</summary>
-    static Code CompileForDebugger(byte[] src, string file)
+    /// <summary>
+    /// Whether to compile with symbols but optimised, which is how .NET stack traces learn the Ruby lines. Dynamic assemblies
+    /// cannot have symbols, so this gives up compiling methods lazily.
+    /// </summary>
+    public static bool Symbols;
+
+    /// <summary>
+    /// Compiles to a real in-memory assembly with symbols. Null if nobody asked for them or the code cannot be saved.
+    /// </summary>
+    internal static Code CompileWithSymbols(byte[] src, string file, int line = 1)
     {
+        if (!ForDebugger && !Symbols)
+            return null;
         var output = new MemoryStream();
         try
         {
             lock (typeof(Compiler))
-                CompileTo(Loader.Parse(src, file), file, output, "rb" + uid++, debug: true);
+                CompileTo(
+                    Loader.Parse(src, file, line),
+                    file,
+                    output,
+                    "rb" + uid++,
+                    pdb: true,
+                    debug: ForDebugger
+                );
         }
-        catch (NotSupportedException)
+        // or the code has more strings than fit into one assembly
+        catch (Exception e)
+            when (e is NotSupportedException or System.Reflection.Metadata.ImageFormatLimitationException)
         {
             return null;
         }
@@ -379,9 +400,9 @@ public sealed class Compiler
                         ]
                     )
                 );
-            if (pdb)
+            if (pdb && File != "")
                 mod.Doc = mod.M.DefineDocument(
-                    Path.GetFullPath(File),
+                    System.IO.File.Exists(File) ? Path.GetFullPath(File) : File, // code from a string has any name
                     new Guid("4d5b5a3c-0a0d-4a8e-9a54-7c1f2f0a9e01") // "Ruby"; debuggers only use it to pick a highlighter
                 );
         }
@@ -807,11 +828,22 @@ public sealed class Compiler
                 : 0;
         int r = ps.requireds.Length + ps.posts.Length;
         bool rk = ps.keywords.Any(k => k is RequiredKeywordParameterNode);
-        return ps.optionals.Length > 0 || ps.rest != null && ps.rest is not ImplicitRestNode
+        return ps.optionals.Length > 0
+            || ps.rest != null && ps.rest is not ImplicitRestNode
+            || ps.keyword_rest is ForwardingParameterNode
                 ? -r - 1 - (rk ? 1 : 0)
             : rk ? r + 1
             : r;
     }
+
+    /// <summary>See Code.MaxArgs; -1 also when ArityOf says it all.</summary>
+    internal static int MaxArgsOf(Node prms) =>
+        (prms as ParametersNode ?? (prms as BlockParametersNode)?.parameters) is not ParametersNode ps
+            ? -1
+        : ps.keywords.Any(k => k is RequiredKeywordParameterNode) ? -2
+        : ps.rest == null && ps.optionals.Length > 0
+            ? ps.requireds.Length + ps.optionals.Length + ps.posts.Length
+        : -1;
 }
 
 sealed class Fn
@@ -876,8 +908,13 @@ sealed class Fn
             return;
         line = at;
         Lines.Add((g.ILOffset, at));
-        if (C.Doc != null && at == (n?.Line ?? 0))
-            g.MarkSequencePoint(C.Doc, at, n.Col, at, n.EndCol);
+        // a PDB can hold no larger lines or columns
+        if (C.Doc != null && at < 0xfeefee)
+            if (at == (n?.Line ?? 0) && n.EndCol < 0x10000)
+                g.MarkSequencePoint(C.Doc, at, n.Col, at, n.EndCol);
+            // the place of a call in an expression over several lines: right for stack traces, an extra stop for a debugger
+            else if (!C.ForStepping)
+                g.MarkSequencePoint(C.Doc, at, 1, at, 2);
         g.Emit(Nop);
     }
 
@@ -2072,6 +2109,12 @@ sealed class Fn
         g.Emit(Dup);
         I(Compiler.ArityOf(p));
         g.Emit(Stfld, t.GetField("Arity"));
+        if (Compiler.MaxArgsOf(p) is var max and not -1)
+        {
+            g.Emit(Dup);
+            I(max);
+            g.Emit(Stfld, t.GetField("MaxArgs"));
+        }
     }
 
     void Iv(string n)
@@ -4211,7 +4254,10 @@ public sealed class CompilerHost : ICompilerHost
 
     public Code CompileString(string source, string file, int line)
     {
-        var root = Loader.Parse(System.Text.Encoding.UTF8.GetBytes(source), file, line);
+        var src = System.Text.Encoding.UTF8.GetBytes(source);
+        if (Compiler.CompileWithSymbols(src, file, line) is { } withSymbols)
+            return withSymbols;
+        var root = Loader.Parse(src, file, line);
         lock (typeof(Compiler))
             return Compiler.Compile(root, file);
     }

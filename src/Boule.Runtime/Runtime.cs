@@ -1,4 +1,5 @@
 // Object model. Everything a Value can point to derives from RBasic, so class lookup never needs a cast.
+using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -411,6 +412,7 @@ public enum Vis : byte
 }
 
 // Every Ruby method/block is a sealed subclass. Virtual slots (not delegates) keep runtime-async calls allocation-free and let dynamic PGO devirtualize.
+[StackTraceHidden]
 public abstract class Code
 {
     public RClass DefTarget;
@@ -421,6 +423,12 @@ public abstract class Code
     public Vis V;
     public Cref Cref;
     public int Arity = -1;
+
+    /// <summary>The most arguments it takes, if Arity does not tell: -1 no limit or not known, -2 it requires keywords.</summary>
+    public int MaxArgs = -1;
+
+    /// <summary>Defined along with the other name of a .NET member; see NetClass.Twin.</summary>
+    public bool Linked;
 
     public virtual Value Call0(Value s, Proc b) => CallN(s, b, []);
 
@@ -472,6 +480,7 @@ public sealed class Undef : Code
     public override Value CallN(Value s, Proc b, Value[] a) => Nil;
 }
 
+[StackTraceHidden]
 public abstract class M0 : Code
 {
     protected M0()
@@ -492,6 +501,7 @@ public abstract class M0 : Code
     }
 }
 
+[StackTraceHidden]
 public abstract class M1 : Code
 {
     protected M1()
@@ -512,6 +522,7 @@ public abstract class M1 : Code
     }
 }
 
+[StackTraceHidden]
 public abstract class M2 : Code
 {
     protected M2()
@@ -532,6 +543,7 @@ public abstract class M2 : Code
     }
 }
 
+[StackTraceHidden]
 public abstract class M3 : Code
 {
     protected M3()
@@ -552,6 +564,7 @@ public abstract class M3 : Code
     }
 }
 
+[StackTraceHidden]
 public abstract class MN : Code
 {
     public override async Task<Value> ACall0(Value s, Proc b) => await ACallN(s, b, []);
@@ -578,7 +591,8 @@ public abstract class Proc : RBasic
     public Proc OuterBlk;
     public bool Lambda,
         Dead;
-    public int Arity;
+    public int Arity,
+        MaxArgs = -1;
 
     protected Proc()
         : base(CProc) { }
@@ -607,6 +621,7 @@ public abstract class Proc : RBasic
     public Proc CloneP() => (Proc)MemberwiseClone();
 }
 
+[StackTraceHidden]
 public abstract class B0 : Proc
 {
     public override Value Call1(Value s, Proc b, Value x)
@@ -658,6 +673,7 @@ public abstract class B0 : Proc
     }
 }
 
+[StackTraceHidden]
 public abstract class B1 : Proc
 {
     protected B1()
@@ -714,6 +730,7 @@ public abstract class B1 : Proc
     }
 }
 
+[StackTraceHidden]
 public abstract class B2 : Proc
 {
     protected B2()
@@ -778,6 +795,7 @@ public abstract class B2 : Proc
     }
 }
 
+[StackTraceHidden]
 public abstract class BN : Proc
 {
     public override Value Call0(Value s, Proc b) => CallN(s, b, []);
@@ -866,6 +884,7 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor) : LazyU
             );
 }
 
+[StackTraceHidden]
 public sealed class LazyCode(LazyUnit u) : Code
 {
     public LazyCode(string tn, RuntimeTypeHandle h)
@@ -885,6 +904,8 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.DefTarget = DefTarget;
         c.Arity = Arity;
         c.SameAs(this);
+        c.MaxArgs = MaxArgs;
+        c.Linked = Linked;
         if (Owner != null && Owner.M.TryGetValue(Name, out var m) && m == this)
             Owner.M[Name] = c;
         return r = c;
@@ -912,6 +933,7 @@ public sealed class BodyCode : Code
     public override Value CallN(Value s, Proc b, Value[] a) => Nil;
 }
 
+[StackTraceHidden]
 public sealed class ProcCall : MN
 {
     public override Value Call0(Value s, Proc b)
@@ -966,6 +988,7 @@ public sealed class ProcMethod : MN
         P = p.CloneP();
         P.Lambda = true;
         Arity = p.Arity;
+        MaxArgs = p.MaxArgs;
     }
 
     public override Value Call0(Value s, Proc b) => P.Call0(s, b);
@@ -1028,6 +1051,7 @@ public sealed class AttrW : M1
     public override async Task<Value> ACall1(Value s, Proc b, Value x) => Call1(s, b, x);
 }
 
+[StackTraceHidden]
 public sealed class New : MN
 {
     static Site S(RClass c) => c.InitSite ??= new Site { Name = "initialize", Fcall = true };
@@ -1120,6 +1144,7 @@ public sealed class Missing : MN
 }
 
 /// <summary>A method marked by ruby2_keywords: its rest parameter remembers that its last hash was keywords.</summary>
+[StackTraceHidden]
 public sealed class KeepKw : MN
 {
     readonly Code m;
@@ -1145,6 +1170,7 @@ public sealed class KeepKw : MN
         await m.ACallN(s, b, A(a));
 }
 
+[StackTraceHidden]
 public sealed class Send : MN
 {
     (Code, Value[]) R(Value s, Value[] a)
@@ -1529,7 +1555,11 @@ public static partial class RT
     [ThreadStatic]
     public static FiberObj CurFiber;
     public static RObject Main;
-    public static readonly Dictionary<string, Value> G = new();
+    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Value> G = new();
+
+    /// <summary>$!, which every thread has its own of.</summary>
+    [ThreadStatic]
+    internal static RObject CurError;
     static readonly Dictionary<string, List<Site>> sites = new();
 
     // ---- fast paths, inlined into emitted IL by the JIT
@@ -1745,7 +1775,28 @@ public static partial class RT
             Deep();
     }
 
-    static void Deep() => throw Err(CSystemStackError, "stack level too deep");
+    // Set on threads that belong to the embedding program, whose stack size is unknown.
+    [ThreadStatic]
+    static bool measured;
+
+    static unsafe void Deep()
+    {
+        byte b;
+        // .NET knows how much is left, but asking is too slow for every call: ask again each 32 KB
+        if (measured && RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            lim = (nint)(&b) - 32768;
+        else
+            throw Err(CSystemStackError, "stack level too deep");
+    }
+
+    /// <summary>Must run before Ruby code on a thread that was not started by Boule. Cheap when repeated.</summary>
+    internal static void EnterFromHost()
+    {
+        if (lim != 0)
+            return;
+        measured = true;
+        lim = nint.MaxValue;
+    }
 
     public static unsafe void SetStack(long size)
     {
@@ -2140,6 +2191,15 @@ public static partial class RT
         c.M[n] = m;
         if (!Booted)
             return;
+        // AppendLine and append_line are one method, also after Ruby redefines it
+        if (NetClass.Twin(c, n) is { } twin && c.M.GetValueOrDefault(twin) is null or NetMethod or { Linked: true })
+        {
+            var copy = m.Clone();
+            copy.Name = twin;
+            copy.Linked = true;
+            c.M[twin] = copy;
+            Invalidate(twin);
+        }
         if (
             (c == CInteger || c == CFloat || c == CArray || c == CNumeric || c == CComparable)
             && !char.IsLetter(n[0])
@@ -2208,6 +2268,8 @@ public static partial class RT
         {
             if (k == CObject)
                 break;
+            if (k is NetClass)
+                throw Err(CTypeError, $"allocator undefined for {c.Name}");
             if (k == CString)
                 return new RString([]) { Class = c };
             if (k == CArray)
@@ -2274,7 +2336,7 @@ public static partial class RT
     {
         var at = hasScope ? (RClass)scope.O : from.Cref?.C ?? CObject;
         Value ex = default;
-        bool f = at.K.TryGetValue(n, out ex);
+        bool f = at.K.TryGetValue(n, out ex) || TryNetConst(at, n, out ex);
         if (!f && !hasScope && from.Cref == null)
             f = CObject.K.TryGetValue(n, out ex);
         if (f)
@@ -2307,6 +2369,8 @@ public static partial class RT
 
     public static RClass NewClass(string n, RClass s, bool mod)
     {
+        if (s is NetClass)
+            throw Err(CTypeError, $"cannot inherit from the .NET class {s.Name} yet");
         var c = new RClass(n, s, mod);
         if (!mod && s != null && s.Class.IsSing)
             Sing(c);
@@ -2343,15 +2407,29 @@ public static partial class RT
                 s.Epoch = e;
                 return v;
             }
-        s.V = ConstIn(home.Cref?.C ?? CObject, s.Name);
+        // reopening a .NET namespace does not hide Ruby's own constants
+        s.V = ConstIn(home.Cref?.C is { } k and not NetNamespace ? k : CObject, s.Name);
         s.Epoch = e;
         return s.V;
     }
 
+    static bool TryNetConst(RClass c, string n, out Value v)
+    {
+        v = default;
+        return c is NetNamespace s && s.TryResolve(n, out v)
+            || c is NetClass t && t.TryResolve(n, out v);
+    }
+
     public static bool TryConst(RClass c, string n, out Value v)
     {
+        // DotNet::System::String must not find Ruby's String
+        if (TryNetConst(c, n, out v))
+            return true;
+        if (c is NetNamespace)
+            return false;
+        // an included .NET namespace is searched where any other module would be
         foreach (var a in c.Ancestors())
-            if (a.K.TryGetValue(n, out v))
+            if (a.K.TryGetValue(n, out v) || a is NetNamespace && TryNetConst(a, n, out v))
                 return true;
         return CObject.K.TryGetValue(n, out v);
     }
@@ -2413,8 +2491,9 @@ public static partial class RT
 
     public static Value GvGet(string n) =>
         n == "$~" ? LastMatch
+        : n == "$!" ? CurError ?? Nil
         : n == "$@"
-            ? G.GetValueOrDefault("$!").O is RObject x && BacktraceOf(x) is { } bt ? bt
+            ? CurError is { } x && BacktraceOf(x) is { } bt ? bt
                 : Nil
         : G.TryGetValue(n, out var v) ? v
         : Nil;
@@ -2700,6 +2779,7 @@ public static partial class RT
         throw new Unwind(u.Tag, u.V);
     }
 
+    [StackTraceHidden]
     public static Value Caught(Exception e, object tag)
     {
         if (e is Unwind u && u.Tag == tag)
@@ -2708,10 +2788,13 @@ public static partial class RT
         return Nil;
     }
 
+    [StackTraceHidden]
     public static void Rethrow(Exception e)
     {
-        if (e != null)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
+        if (e == null)
+            return;
+        EndThrow(e, false);
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
     }
 
     public static Value ExcVal(Exception e)
@@ -2720,6 +2803,7 @@ public static partial class RT
         {
             RubyError r => r.Exc,
             Unwind => null,
+            _ when ErrorOf(e) is { } known => known,
             InvalidCastException or NullReferenceException => MkExc(
                 CTypeError,
                 "no implicit conversion (" + e.Message + ")"
@@ -2734,9 +2818,10 @@ public static partial class RT
         };
         if (x == null)
             Rethrow(e);
-        if (e is not RubyError)
+        if (e is not RubyError && x is not NetObject)
             FromNet(e, x);
-        G["$!"] = x;
+        CurError = x;
+        EndThrow(e);
         return x;
     }
 
@@ -2805,7 +2890,12 @@ public static partial class RT
         && (
             k == CObject
                 ? k.K.ContainsKey(n)
-                : k.Ancestors().Any(a => a != CObject && a.K.ContainsKey(n))
+                : TryNetConst(k, n, out _)
+                    || k.Ancestors()
+                        .Any(a =>
+                            a != CObject
+                            && (a.K.ContainsKey(n) || a is NetNamespace && TryNetConst(a, n, out _))
+                        )
         );
 
     public static Value StrV(string s) => new RString(s) { Frozen = true };

@@ -1,0 +1,375 @@
+using System.Numerics;
+using Xunit;
+
+[assembly: CollectionBehavior(DisableTestParallelization = true)]
+
+namespace Boule.Tests;
+
+/// <summary>C# calling Ruby.</summary>
+public class HostingTests
+{
+    static readonly RubyEngine Ruby = RubyEngine.Shared;
+
+    [Fact]
+    public void ReturnsValues()
+    {
+        Assert.Equal(3, Ruby.Eval<int>("1 + 2"));
+        Assert.Equal(3L, Ruby.Eval<object>("1 + 2"));
+        Assert.Equal(1.5, Ruby.Eval<double>("3 / 2.0"));
+        Assert.Equal("héllo", Ruby.Eval<string>("'h' + 'éllo'"));
+        Assert.Equal("sym", Ruby.Eval<string>(":sym"));
+        Assert.True(Ruby.Eval<bool>("1 < 2"));
+        Assert.Equal(BigInteger.Pow(2, 100), Ruby.Eval<BigInteger>("2 ** 100"));
+        Assert.Equal([1, 2, 3], Ruby.Eval<int[]>("[1, 2, 3]"));
+        Assert.Equal(["a", "b"], Ruby.Eval<List<string>>("%w[a b]"));
+        Assert.Equal(2, Ruby.Eval<Dictionary<string, int>>("{a: 1, b: 2}")["b"]);
+        Assert.Null(Ruby.Eval<string>("nil"));
+        Assert.Null(Ruby.Eval<int?>("nil"));
+        Assert.True(Ruby.Eval("nil").IsNil);
+        Assert.True(Ruby.Eval("").IsNil);
+    }
+
+    [Theory]
+    [InlineData("nil")]
+    [InlineData("'1'")]
+    [InlineData("1.5")]
+    [InlineData("2 ** 40")]
+    public void RefusesLossyConversions(string code) =>
+        Assert.Throws<InvalidCastException>(() => Ruby.Eval<int>(code));
+
+    [Fact]
+    public void KeepsRubyObjects()
+    {
+        var a = Ruby.Eval("[3, 1, 2]");
+        Assert.Equal("Array", a.ClassName);
+        Assert.Equal("[1, 2, 3]", a.Call("sort").Inspect());
+        Assert.Equal(3, a.Call<int>("size"));
+        a.Call("push", 4);
+        Assert.Equal("[3, 1, 2, 4]", a.ToString());
+        Assert.Equal(Ruby.Eval("[3, 1, 2, 4]"), a);
+        Assert.Equal(Ruby.Eval("[3, 1, 2, 4]").GetHashCode(), a.GetHashCode());
+        Assert.Same(a, a.As<object>());
+    }
+
+    [Fact]
+    public void PassesArguments()
+    {
+        Ruby.Eval("def describe(*a) = a.map { |x| x.class.name }.join(' ')");
+        Assert.Equal(
+            "Integer Integer Integer Float String TrueClass NilClass Array",
+            Ruby.Call<string>("describe", 1, 2L, ulong.MaxValue, 1.5f, "s", true, null, Ruby.Eval("[]"))
+        );
+        Assert.Equal("NilClass", Ruby.Call<string>("describe", null));
+        Assert.Equal("", Ruby.Call<string>("describe"));
+    }
+
+    [Fact]
+    public void SharesGlobals()
+    {
+        var c = new Counter(5);
+        Ruby.SetGlobal("$counter", c);
+        Ruby.Eval("$counter.count += 1");
+        Assert.Equal(6, c.Count);
+        Assert.Same(c, Ruby.GetGlobal("$counter").As<Counter>());
+        Assert.True(Ruby.GetGlobal("$never_set").IsNil);
+        Assert.Throws<ArgumentException>(() => Ruby.SetGlobal("counter", 1));
+    }
+
+    [Fact]
+    public void ReportsRubyErrors()
+    {
+        var e = Assert.Throws<RubyException>(() =>
+            Ruby.Eval("def boom = raise(KeyError, 'gone')\nboom", "shop.rb", 10)
+        );
+        Assert.Equal("KeyError", e.ClassName);
+        Assert.Equal("gone", e.Message);
+        Assert.True(e.IsA("IndexError"));
+        Assert.True(e.IsA("StandardError"));
+        Assert.False(e.IsA("TypeError"));
+        Assert.Null(e.InnerException);
+        Assert.Equal("gone", e.Error.Call<string>("message"));
+        Assert.StartsWith("shop.rb:10:in", e.RubyBacktrace[0]);
+        Assert.StartsWith("shop.rb:11:in", e.RubyBacktrace[1]);
+        Assert.Contains("shop.rb:10", e.ToString());
+    }
+
+    [Theory]
+    [InlineData("def (", "SyntaxError")]
+    [InlineData("no_such_thing", "NameError")]
+    [InlineData("1 / 0", "ZeroDivisionError")]
+    [InlineData("throw :nobody", "UncaughtThrowError")]
+    [InlineData("exit", "SystemExit")]
+    [InlineData("def deep = deep\ndeep", "SystemStackError")]
+    [InlineData("Proc.new { break }.call", "LocalJumpError")]
+    [InlineData("Class.new(StandardError) { def message = raise('no') }.then { raise _1 }", null)]
+    public void OnlyThrowsRubyException(string code, string name) =>
+        Assert.Equal(name, Assert.Throws<RubyException>(() => Ruby.Eval(code)).ClassName);
+
+    [Fact]
+    public void PublicMethodsOnly()
+    {
+        var o = Ruby.Eval("Class.new { private def secret = 1 }.new");
+        Assert.Equal("NoMethodError", Assert.Throws<RubyException>(() => o.Call("secret")).ClassName);
+    }
+
+    [Fact]
+    public void StackOverflowIsCaughtOnAnyThread()
+    {
+        Ruby.Eval("def depth(n) = n == 0 ? 0 : 1 + depth(n - 1)\ndef forever(n) = forever(n + 1)");
+        foreach (var size in new[] { 256 << 10, 1 << 20, 16 << 20 })
+        {
+            Exception error = null;
+            var t = new Thread(
+                () =>
+                {
+                    for (int i = 0; i < 3; i++)
+                        error = Record.Exception(() => Ruby.Call("forever", 0));
+                    Ruby.Call("depth", 100);
+                },
+                size
+            );
+            t.Start();
+            t.Join();
+            Assert.Equal("SystemStackError", Assert.IsType<RubyException>(error).ClassName);
+        }
+    }
+
+    [Fact]
+    public void RunsOnSeveralThreads()
+    {
+        Ruby.Eval("def work(n) = (1..n).map { |i| i.to_s }.join.size");
+        var expected = Ruby.Call<int>("work", 2000);
+        Parallel.For(0, 200, _ => Assert.Equal(expected, Ruby.Call<int>("work", 2000)));
+    }
+
+    [Fact]
+    public void LoadsFiles()
+    {
+        var file = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName() + ".rb");
+        File.WriteAllText(file, "$loads = ($loads || 0) + 1");
+        try
+        {
+            Ruby.Load(file);
+            Ruby.Load(file);
+            Assert.Equal(2, Ruby.Eval<int>("$loads"));
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+        Assert.Equal("LoadError", Assert.Throws<RubyException>(() => Ruby.Load(file)).ClassName);
+    }
+
+    [Fact]
+    public void ThreadsHaveTheirOwnError()
+    {
+        Ruby.Eval("def own_error(n)\n raise n.to_s\nrescue\n raise\nend");
+        Parallel.For(
+            0,
+            8,
+            t =>
+            {
+                for (int i = t; i < 20000; i += 8)
+                    Assert.Equal(
+                        i.ToString(),
+                        Assert.Throws<RubyException>(() => Ruby.Call("own_error", i)).Message
+                    );
+            }
+        );
+        // a rescued error does not outlive the call from C#
+        Ruby.Eval("begin; raise 'old'; rescue; end");
+        Assert.True(Ruby.Eval("$!").IsNil);
+        Assert.Equal("unhandled exception", Assert.Throws<RubyException>(() => Ruby.Eval("raise")).Message);
+        Assert.Equal("a", Ruby.Eval<string>("begin; raise 'a'; rescue; $!.message; end"));
+        Assert.Equal(
+            "[\"a\", \"b\"]",
+            Ruby.Eval(
+                """
+                begin
+                  raise 'a'
+                rescue
+                  t = Thread.new { begin; raise 'b'; rescue; $!.message; end }.value
+                  [$!.message, t]
+                end
+                """
+            ).ToString()
+        );
+    }
+
+    /// <summary>With two calls into Ruby on the stack, a break that has lost its target still comes out as a Ruby error.</summary>
+    [Fact]
+    public void LostBreaksAreRubyErrors()
+    {
+        Ruby.SetGlobal("$back", new Counter());
+        Assert.Equal(
+            "LocalJumpError",
+            Assert
+                .Throws<RubyException>(() =>
+                    Ruby.Eval("$lost = proc { break 1 }; $back.back('$lost.call')")
+                )
+                .ClassName
+        );
+    }
+
+    const string Failing = """
+        def lines_inner(x)
+          y = x + 1
+          DotNet::System::Int32.parse("no") if y > 0
+        end
+
+        def lines_outer
+          [1].each do |x|
+            lines_inner(x)
+          end
+        end
+        """;
+
+    static string TraceOf(Action body)
+    {
+        Ruby.LineNumbersInStackTraces = true;
+        try
+        {
+            return Assert.Throws<FormatException>(body).StackTrace;
+        }
+        finally
+        {
+            Ruby.LineNumbersInStackTraces = false;
+        }
+    }
+
+    static void HasLines(string trace, params string[] expected)
+    {
+        int at = 0;
+        foreach (var e in expected)
+        {
+            int next = trace.IndexOf(e + Environment.NewLine, at);
+            Assert.True(next >= 0, $"{e} is missing in\n{trace}");
+            at = next;
+        }
+    }
+
+    [Fact]
+    public void StackTracesCanHaveRubyLines()
+    {
+        var trace = TraceOf(() =>
+        {
+            Ruby.Eval(Failing, "rules.rb", 10);
+            Ruby.Call("lines_outer");
+        });
+        HasLines(trace, "in rules.rb:line 12", "in rules.rb:line 17", "in rules.rb:line 16");
+        HasLines(
+            TraceOf(() =>
+            {
+                Ruby.Eval(Failing, "rules.rb", 10);
+                Ruby.Eval("Fiber.new {\n lines_outer }.resume", "fiber.rb");
+            }),
+            "in rules.rb:line 12",
+            "in rules.rb:line 17",
+            "in fiber.rb:line 2",
+            "in fiber.rb:line 2"
+        );
+        var plain = Assert.Throws<FormatException>(() =>
+        {
+            Ruby.Eval(Failing, "rules.rb", 10);
+            Ruby.Call("lines_outer");
+        });
+        Assert.DoesNotContain("rules.rb", plain.StackTrace);
+        Assert.Equal("rules.rb:12:in 'Object#lines_inner'", RubyException.BacktraceOf(plain)[0]);
+    }
+
+    [Theory]
+    [InlineData("def self.ml_two(a, b) = DotNet::System::Int32.parse('no')\nml_two(\n 1,\n 2\n)", 2)]
+    [InlineData("def self.ml_boom = DotNet::System::Int32.parse('no')\nself\n .itself\n .ml_boom\n .itself", 4)]
+    [InlineData("def self.ml_kw(a:, b:) = DotNet::System::Int32.parse('no')\n1\nml_kw(\n a: 1,\n b: 2)", 3)]
+    [InlineData("def self.ml_blk = yield\nx = 1\nml_blk do\n x\n DotNet::System::Int32.parse(\n 'no')\nend", 3)]
+    [InlineData("class Plus\n def +(o) = DotNet::System::Int32.parse('no')\nend\nx = Plus.new +\n 1 +\n 2", 4)]
+    public void CallsOverSeveralLinesHaveTheLineRubyGives(string code, int line)
+    {
+        FormatException thrown = null;
+        var trace = TraceOf(() =>
+        {
+            try
+            {
+                Ruby.Eval(code, "multi.rb");
+            }
+            catch (FormatException e)
+            {
+                thrown = e;
+                throw;
+            }
+        });
+        var last = trace.Split(Environment.NewLine).Last(l => l.Contains("multi.rb"));
+        Assert.EndsWith($"in multi.rb:line {line}", last);
+        Assert.StartsWith($"multi.rb:{line}:", RubyException.BacktraceOf(thrown)[^1]);
+    }
+
+    [Fact]
+    public void CodeWithTooManyStringsRunsWithoutLines()
+    {
+        var code = string.Concat(
+            Enumerable.Range(0, 1200).Select(i => $"def big{i} = '{i}{new string('x', 8000)}'\n")
+        );
+        Ruby.LineNumbersInStackTraces = true;
+        try
+        {
+            Assert.Equal(8002, Ruby.Eval<int>(code + "big42.size"));
+        }
+        finally
+        {
+            Ruby.LineNumbersInStackTraces = false;
+        }
+    }
+
+    [Fact]
+    public void StackTracesOfFilesHaveRubyLines()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"boule-{Guid.NewGuid():N}.rb");
+        File.WriteAllText(path, Failing + "\nlines_outer\n");
+        try
+        {
+            HasLines(
+                TraceOf(() => Ruby.Load(path)),
+                $"in {path}:line 3",
+                $"in {path}:line 8",
+                $"in {path}:line 7",
+                $"in {path}:line 11"
+            );
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void LineNumbersDoNotChangeWhatRuns()
+    {
+        Ruby.LineNumbersInStackTraces = true;
+        try
+        {
+            Assert.Equal(3, Ruby.Eval<int>("eval('1 + 2')"));
+            Assert.Equal(3, Ruby.Eval<int>("x = 1; binding.local_variable_get(:x) + 2"));
+            Assert.Equal("SyntaxError", Assert.Throws<RubyException>(() => Ruby.Eval("def")).ClassName);
+            foreach (int line in new[] { -5, 0, 1, 0xfeefee, int.MaxValue - 5 })
+                Assert.Equal(3, Ruby.Eval<int>("1 +\n2", "", line));
+            Assert.Equal(3, Ruby.Eval<int>(new string(' ', 70000) + "1 + 2"));
+            Assert.Equal(
+                "[1, 2, 5]",
+                Ruby.Eval(
+                    """
+                    class LinesEval; X = 5; def initialize = @a = 1; end
+                    LinesEval.class_eval("def b = X")
+                    o = LinesEval.new
+                    [o.instance_eval("@a"), o.instance_eval("def z = 2; z"), o.b]
+                    """
+                ).ToString()
+            );
+            var e = Assert.Throws<RubyException>(() => Ruby.Eval("\nraise 'x'", "own.rb", 3));
+            Assert.Equal("own.rb:4:in '<top (required)>'", e.RubyBacktrace[0]);
+        }
+        finally
+        {
+            Ruby.LineNumbersInStackTraces = false;
+        }
+    }
+}
