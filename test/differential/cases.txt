@@ -885,3 +885,84 @@ puts 1
 begin; proc { eval("return") }.call; rescue LocalJumpError => e; p e.message; end
 begin; eval("return"); ensure; puts 2; end
 puts 3
+### at_exit_order
+while (i = (i || 0) + 1) < 4
+  END { puts "w#{i}" }
+end
+f = Fiber.new { END { puts "fib" }; at_exit { Fiber.new { puts "in fiber" }.resume } }
+f.resume
+END { Fiber.new { puts "z" }.resume }
+at_exit { puts 1; at_exit { puts 1.5 } }
+p at_exit { puts 2 }.class
+begin; at_exit; rescue ArgumentError => e; p e.message; end
+i = 0
+h = -> { i += 1; puts i; at_exit(&h) if i < 5 }
+at_exit(&h)
+def inside(a); [5].each { |c| at_exit { p [a, c, self, __method__] } }; end
+inside(7)
+### end_block
+x = 10
+END { y = x + 1; puts y; z = 3; [1].each { |q| puts q + x + z } }
+x = 20
+p defined?(y), (y rescue 0)
+def m; v = 5; eval("END { puts v }"); end
+m; m
+3.times { |n| END { puts "once #{n}"; p eval("n + x") } }
+if false
+  END { puts "no" }
+end
+END { puts "yes"; END { puts "nested" } }
+p((END { 1 }))
+END { [1].each { eval("puts 1; exit 4") } }
+### uncaught_at_exit_errors
+at_exit { raise "one" }
+at_exit { raise ArgumentError, "two" }
+at_exit { p $! }
+at_exit { puts "a"; break; puts "b" }
+at_exit { puts "z" }
+puts 1
+def m; at_exit { puts "m"; return 3 }; 1; end
+p m
+def n; yield; end
+n { at_exit { puts "n"; break } }
+END { raise "in END" }
+raise "main"
+### uncaught_at_exit_status
+at_exit { p $! }
+at_exit { exit 4 }
+at_exit { raise "k" }
+at_exit { p $!.status; exit 7 }
+raise SystemExit.new(3, "x")
+### uncaught_exit_without_status
+class NoStatus < SystemExit; def initialize; end; end
+raise NoStatus
+### uncaught_exit_over_error
+at_exit { exit 0 }
+raise "main"
+### uncaught_exit
+begin; exit(nil); rescue Exception => e; p e.class, e.message; end
+begin; abort(3); rescue Exception => e; p e.class, e.message; end
+begin; exit(2.7); rescue SystemExit => e; p e.status; end
+begin; exit(2**40); rescue Exception => e; p e.class, e.message; end
+begin; Process.abort("pa"); rescue Exception => e; p e.class, e.message; end
+begin; exit(300); rescue SystemExit => e; p e.status, e.success?; end
+p SystemExit.instance_method(:status).owner, SystemExit.superclass
+p SystemExit.new(nil).message rescue p $!.class
+p SystemExit.new(0).success?, SystemExit.new(1).inspect, SystemExit.new.message
+e = SystemExit.new(5, "five"); begin; raise e; rescue SystemExit; p $!.status; end
+begin; raise SystemExit, "mm"; rescue SystemExit => e; p e.status, e.message; end
+class MyExit < SystemExit; end
+class NoStatus < SystemExit; def initialize; end; end
+p NoStatus.new.status, NoStatus.new.success?
+at_exit { puts "h"; p $! }
+def m; yield; ensure; puts "ensure"; end
+begin; m { raise MyExit.new(8, "k") }; rescue => e; p :no; end
+### uncaught_abort
+at_exit { p $! }
+Fiber.new { abort "bye" }.resume
+### exit_in_thread
+t = Thread.new { begin; exit 3; rescue SystemExit => e; p e.status; end; 5 }
+p t.value
+at_exit { puts "h"; p $! }
+Thread.new { at_exit { puts "from thread" }; exit 5 }.join
+puts "not reached"

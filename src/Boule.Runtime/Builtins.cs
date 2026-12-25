@@ -789,7 +789,6 @@ public static partial class RT
         CNoPatKey = Cl("NoMatchingPatternKeyError", CNoPat);
         CBinding = Cl("Binding", CObject);
         Cl("EncodingError", CStandardError);
-        Cl("SystemExit", CException);
         Cl("SecurityError", CException);
         CNoMem = Cl("NoMemoryError", CException);
         Cl("Interrupt", Cl("SignalException", CException));
@@ -1191,24 +1190,6 @@ public static partial class RT
         D1(K, "String", (s, a) => V(ToS(a)));
         D1(K, "Array", (s, a) => ToA(a));
         D0(K, "gc", s => Nil);
-        DA(K, "exit!", 0, 1, (s, b, a) =>
-        {
-            Out.Flush();
-            Environment.Exit(
-                a.Length == 0 || a[0].O == TrueO ? 0
-                : a[0].O == FalseO ? 1
-                : (int)ToLong(a[0])
-            );
-            return Nil;
-        });
-        DN(K, "exit", (s, b, a) =>
-        {
-            if (Embedded)
-                throw Err((RClass)CObject.K["SystemExit"].O, "exit");
-            Out.Flush();
-            Environment.Exit(0);
-            return Nil;
-        });
         DN(K, "sleep", (s, b, a) =>
         {
             Thread.Sleep((int)(DD(a[0]) * 1000));
@@ -1699,6 +1680,8 @@ public static partial class RT
                     {
                         t.E = e;
                     }
+                    if (t.E is { } error)
+                        EndFromThread(error);
                 },
                 16 << 20
             )
@@ -1871,9 +1854,7 @@ public static partial class RT
                         Send(G["$stderr"], "write", V(ToS(x) + "\n"));
                 return Nil;
             });
-            DN(CKernel, "abort", (s, b, a) => throw Err((RClass)CObject.K["SystemExit"].O, "exit"));
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
-            DN(CKernel, "at_exit", (s, b, a) => b);
             D1(CKernel, "!~", (s, a) => !Truthy(Send(s, "=~", a)));
             DN(CKernel, "singleton_method", (s, b, a) =>
                 ClassOf(s).IsSing && ClassOf(s).M.TryGetValue(Str(a[0]), out var m)
@@ -1892,6 +1873,7 @@ public static partial class RT
         }
         RxB();
         BootBacktrace();
+        BootAtExit();
         BootInterop();
         BootRandom();
         Sym();

@@ -32,10 +32,13 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning for duplicated keys in a Hash literal, nor
   when `ruby2_keywords` does not apply to a method
 - `ß` / `ss` in case-insensitive regexes; `String#crypt`; pack's `p` and `P`
-- `redo`, `BEGIN`/`END` ordering, `private_constant`, `Exception#cause`
+- `redo`, `BEGIN` ordering, `private_constant`, `Exception#cause`
 - `$~` and friends are per thread, not per frame
 - `eval` works only when called without a receiver or on a Binding, so not as `Kernel.eval`. Strings given to `instance_eval` and
   `class_eval` see no local variables, and a `return` in them ends only that code
+- `exit` in a `Thread` ends the program without running the `ensure` blocks of the main thread. A signal such as Ctrl-C ends it without
+  `at_exit` blocks
+- `$stderr` writes to standard output. `$!` keeps its value after a `rescue`, so `abort` without a message does not print it
 - `return` in `class << self` inside a method ends only that body instead of the method; in an `eval` there it raises `LocalJumpError`
 - Files using `eval` or `binding` cannot be saved to a DLL or cached
 - Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,

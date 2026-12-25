@@ -55,6 +55,12 @@ public sealed class Compiler
         return f;
     }
 
+    readonly Dictionary<Node, FieldBuilder> once = new();
+
+    /// <summary>The mark of an END { } that has registered its block; the same for both variants of a body.</summary>
+    internal FieldBuilder Once(Node n) =>
+        once.TryGetValue(n, out var f) ? f : once[n] = Const(new FlipSite());
+
     readonly List<FieldBuilder> fields = new();
 
     internal TypeBuilder NewType(string name, Type b)
@@ -577,6 +583,11 @@ public sealed class Compiler
         if (x is ProgramNode) { }
         else if (x is BlockNode)
             s = New(x, s, true);
+        else if (x is PostExecutionNode)
+        {
+            s = New(x, s, true);
+            s.Shares = true;
+        }
         else if (x is LambdaNode)
         {
             s = New(x, s, true);
@@ -606,17 +617,25 @@ public sealed class Compiler
             lv[t] = f = (t.GetField("depth"), t.GetField("name"));
         if (f.Item1 != null)
         {
-            int dp = (int)(uint)f.Item1.GetValue(x);
-            if (dp > 0)
-            {
-                var q = s;
-                while (dp-- > 0)
-                    q = q.P;
+            var q = VariablesAt(s, (uint)f.Item1.GetValue(x));
+            if (q != s)
                 q.Cap.Add((string)f.Item2.GetValue(x));
-            }
         }
         var ss = s;
         x.Kids(k => Walk(k, ss));
+    }
+
+    /// <summary>The scope whose variables Prism means by a depth.</summary>
+    internal static Scope VariablesAt(Scope s, uint depth)
+    {
+        while (true)
+        {
+            while (s.Shares)
+                s = s.P;
+            if (depth-- == 0)
+                return s;
+            s = s.P;
+        }
     }
 
     // by reference: a TypeBuilder's hash code changes once the type is created
@@ -630,7 +649,7 @@ public sealed class Compiler
         // the program node of an eval is transparent: it reports as the scope it runs in
         for (; s.Block && s.P != null; s = s.P)
             if (s.N is not ProgramNode)
-                blocks++;
+                blocks += s.Shares ? 2 : 1; // CRuby has one more around the body of END
         var name = s.Label
             ?? s.N switch
             {
@@ -1023,13 +1042,7 @@ sealed class Fn
         }
     }
 
-    Scope At(uint d)
-    {
-        var q = s;
-        while (d-- > 0)
-            q = q.P;
-        return q;
-    }
+    Scope At(uint d) => Compiler.VariablesAt(s, d);
 
     void LdL(string n, uint d)
     {
@@ -2085,7 +2098,9 @@ sealed class Fn
                 CPW((ConstantPathNode)x.target, x.value, x.binary_operator, 0);
                 break;
             case PostExecutionNode x:
-                Nl();
+                MkProc(x);
+                g.Emit(Ldsfld, C.Once(x));
+                R("AtExitOnce");
                 break;
             case SourceLineNode:
                 g.Emit(Ldc_I8, (long)n.Line);
@@ -3795,9 +3810,12 @@ sealed class Fn
 
     void MkProc(Node b)
     {
-        var (pr, body) = b is BlockNode x
-            ? (x.parameters, x.body)
-            : (((LambdaNode)b).parameters, ((LambdaNode)b).body);
+        var (pr, body) = b switch
+        {
+            BlockNode x => (x.parameters, x.body),
+            LambdaNode x => (x.parameters, x.body),
+            _ => (null, ((PostExecutionNode)b).statements),
+        };
         var (t, c, e) = C.Class(b, "block", pr, body);
         g.Emit(Newobj, c);
         if (e != null)
@@ -3852,7 +3870,7 @@ sealed class Fn
             return true;
         if (n is CallNode { receiver: null, name: "eval" })
             return true;
-        if (n is LambdaNode or DefNode or ClassNode or ModuleNode)
+        if (n is LambdaNode or PostExecutionNode or DefNode or ClassNode or ModuleNode)
             return false;
         bool r = false;
         n.Kids(k => r |= HasRet(k));
@@ -3867,6 +3885,7 @@ sealed class Fn
             n
             is BlockNode
                 or LambdaNode
+                or PostExecutionNode
                 or DefNode
                 or WhileNode
                 or UntilNode
@@ -4191,8 +4210,9 @@ sealed class Fn
             uint d = 0;
             while (q.Block)
             {
+                if (!q.Shares)
+                    d++;
                 q = q.P;
-                d++;
             }
             var ps = (q.N as DefNode)?.parameters as ParametersNode;
             Node Lv(string n) => new LocalVariableReadNode { name = n, depth = d };

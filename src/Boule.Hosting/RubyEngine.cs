@@ -22,6 +22,7 @@ public sealed class RubyEngine
         RT.Embedded = true;
         Bootstrap.Boot();
         Bootstrap.LoadPrelude();
+        AppDomain.CurrentDomain.ProcessExit += static (_, _) => RT.EndEmbedded();
     }
 
     /// <summary>

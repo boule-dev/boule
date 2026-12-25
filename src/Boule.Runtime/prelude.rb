@@ -33,6 +33,16 @@ class UncaughtThrowError
   attr_reader :tag, :value
   def initialize(tag, value); super("uncaught throw #{tag.inspect}"); @tag = tag; @value = value; end
 end
+class SystemExit
+  def initialize(status = 0, *message)
+    @__status = case status when true then 0 when false then 1 when Integer then status end
+    message.unshift(status) if @__status.nil?
+    @__status ||= 0
+    super(*message)
+  end
+  def status; @__status; end
+  def success?; @__status.nil? || @__status == 0; end
+end
 class KeyError; attr_accessor :key, :receiver; end
 module Warning
   @on = { deprecated: false, experimental: true, performance: false, strict_unused_block: false }

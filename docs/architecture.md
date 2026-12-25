@@ -84,6 +84,15 @@ Each fiber and thread has a number for this, `RT.Context`.
 `rescue` and `ensure` bodies are emitted outside the IL handler, because await is not allowed inside one. The emitter keeps one
 invariant: `E(node)` starts with an empty evaluation stack, so a try block or an await is legal anywhere.
 
+## The end of a program
+
+`exit` and `abort` raise `SystemExit`, so `ensure` runs and everything unwinds first. Then `RT.End` runs the blocks of `at_exit` and
+`END`, the newest first, prints the error that ended the program, and works out the exit status: that of the last error or
+`exit`, also one inside a block. In a `Thread`, an `exit` that nobody rescues does the same from that thread. `RubyEngine` hooks
+`AppDomain.ProcessExit` instead and leaves the exit code alone.
+
+`END { }` is compiled like a block, but has no variables of its own: `Scope.Shares` makes lookups by depth skip it.
+
 ## Line numbers and backtraces
 
 - Each emitted body keeps an IL offset to line table. A nop marks every line change, because the JIT always maps nops back to

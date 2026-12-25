@@ -1342,7 +1342,8 @@ public sealed class Scope
     public object N; // AST node, opaque to the runtime
     public bool Block,
         Lam,
-        Tag;
+        Tag,
+        Shares; // has no variables of its own: the body of END { }
     public HashSet<string> Cap = new();
     public Type Env;
     public ConstructorInfo EnvC;
@@ -1993,7 +1994,8 @@ public static partial class RT
     {
         var l = new List<Scope>();
         for (var q = s; q != null; q = q.Block ? q.P : null)
-            l.Add(q);
+            if (!q.Shares)
+                l.Add(q);
         l.Reverse();
         return l;
     }

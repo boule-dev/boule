@@ -50,6 +50,11 @@ Types are only checked when a call returns. A method redefined later is picked u
   code runs as fast, but takes longer to compile: about 0.1 s more at the start, and more for large files, because every
   method is compiled at once instead of on its first call. Code that uses `eval` or `binding`, or has more than about 8 million characters of strings, stays without lines.
 - `exit` raises `SystemExit` instead of ending the program. `exit!` still ends it.
+- Blocks of `at_exit` and `END` run when the .NET program ends: when `Main` returns or something calls `Environment.Exit`. Errors in
+  them are printed to standard error, and the exit code stays that of the program, also after `exit 3` in a block. They do not run after
+  `exit!` or when an unhandled .NET exception ends the program. The program does not end before the blocks do. A block must not call
+  `Environment.Exit`: .NET would wait for itself forever. `exit!` works there.
+- In a program that `boule run` started, `DotNet::System::Environment.exit` ends the process at once, without `at_exit` blocks. Use `exit`.
 - Local variables do not survive from one `Eval` to the next. Methods, classes and globals do.
 - Calls may come from any thread and do not exclude each other. How deep Ruby can recurse depends on the calling thread's stack.
 - Ruby code can do everything the program can. This is not a sandbox.
