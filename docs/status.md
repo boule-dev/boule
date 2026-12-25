@@ -26,9 +26,8 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 ## Known gaps
 
 - Much of Hash, Kernel, Module, Enumerator and Exception; Rational and Complex (so also `to_r`, `to_c` and `3r`); ObjectSpace; refinements; Ractor; Ruby::Box
-- Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule and UTF-7. Regexes
-  only understand UTF-8 and ASCII-compatible text
-- `unicode_normalize` leaves non-ASCII text unchanged: .NET has no tables for it in invariant globalization mode
+- Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
+  GB18030's four-byte characters. Regexes only understand UTF-8 and ASCII-compatible text
 - `ß` / `ss` in case-insensitive regexes; `String#crypt`; pack's `p` and `P`
 - `redo`, `BEGIN`/`END` ordering, `private_constant`, `Exception#cause`
 - `$~` and friends are per thread, not per frame

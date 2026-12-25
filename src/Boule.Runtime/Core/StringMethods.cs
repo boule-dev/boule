@@ -284,15 +284,17 @@ public static partial class RT
             str.Set(EncodeStr(str, a, b));
             return s;
         });
-        DA(c, "unicode_normalize", 0, 1, (s, b, a) => Normalize(S(s), a) ?? S(s).Sub(0, S(s).L));
+        DA(c, "unicode_normalize", 0, 1, (s, b, a) => Normalize(S(s), a));
         DA(c, "unicode_normalize!", 0, 1, (s, b, a) =>
         {
-            if (Normalize(Mut(s), a) is { } r)
-                S(s).Set(r);
+            var r = Normalize(S(s), a);
+            var str = Mut(s);
+            if (r != str)
+                str.Set(r);
             return s;
         });
         DA(c, "unicode_normalized?", 0, 1, (s, b, a) =>
-            Normalize(S(s), a) is not { } r || r.Sp.SequenceEqual(S(s).Sp)
+            Normalizable(S(s), a, out var form) is not { } u || Normalizer.IsNormalized(u.Sp, form)
         );
 
         // ---- bytes
@@ -1083,30 +1085,40 @@ public static partial class RT
 
     static RString Normalize(RString s, Value[] a)
     {
-        var form = a.Length == 0 ? "nfc" : (a[0].O as RSymbol)?.Name;
-        var f = form switch
-        {
-            "nfc" => NormalizationForm.FormC,
-            "nfd" => NormalizationForm.FormD,
-            "nfkc" => NormalizationForm.FormKC,
-            "nfkd" => NormalizationForm.FormKD,
-            _ => throw Err(
-                CArgumentError,
-                $"Invalid normalization form {(a.Length == 0 ? "" : ToS(a[0]))}."
-            ),
-        };
-        if (!s.Enc.Unicode)
-        {
-            if (s.Enc == REnc.Ascii)
-                return null;
+        if (Normalizable(s, a, out var form) is not { } u)
+            return s;
+        if (Normalizer.Normalize(u.Sp, form) is not { } bytes)
+            return s.Sub(0, s.L);
+        var r = u.New(bytes);
+        return u == s ? r : Transcode(r, REnc.Utf8, s.Enc, null);
+    }
+
+    /// <summary>The string in UTF-8, or null for US-ASCII, where CRuby does not even look at the form.</summary>
+    static RString Normalizable(RString s, Value[] a, out Normalizer.Form form)
+    {
+        form = default;
+        if (s.Enc == REnc.Ascii)
+            return null;
+        if (
+            s.Enc.Name
+            is not ("UTF-8" or "UTF-16LE" or "UTF-16BE" or "UTF-32LE" or "UTF-32BE" or "GB18030")
+        )
             throw Err(
                 EncErr("CompatibilityError"),
                 $"Unicode Normalization not appropriate for {s.Enc.Name}"
             );
-        }
-        if (s.Ascii)
-            return null;
-        return s.New(s.Enc.Net.GetBytes(s.Enc.Net.GetString(s.Sp).Normalize(f)));
+        var u = s.Enc == REnc.Utf8 ? s : Transcode(s, s.Enc, REnc.Utf8, null);
+        form = (a.Length == 0 ? "nfc" : (a[0].O as RSymbol)?.Name) switch
+        {
+            "nfc" => Normalizer.Form.C,
+            "nfd" => Normalizer.Form.D,
+            "nfkc" => Normalizer.Form.KC,
+            "nfkd" => Normalizer.Form.KD,
+            _ => throw Err(CArgumentError, $"Invalid normalization form {ToS(a[0])}."),
+        };
+        if (!u.Valid)
+            throw Err(CArgumentError, $"invalid byte sequence in {u.Enc.Name}");
+        return u;
     }
 
     enum Case

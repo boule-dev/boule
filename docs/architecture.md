@@ -39,6 +39,8 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
   prelude uses start with two underscores, and `Primitive` holds its conversions and checks.
 - Arguments go through `Convert.cs` (`ToLong`, `ToStr`, `ToAry`...), which implements `to_int`, `to_str` and `to_ary` with Ruby's
   error messages. Use `DA` to define a method with a checked argument count.
+- `Normalizer.cs` does Unicode normalization itself, because .NET needs ICU for it and Boule runs without. Its tables are
+  generated from CRuby's by `tools/generate-normalization.rb`; run that again when the target Ruby moves to a new Unicode version.
 - `Array.allocate` and friends create the right storage for subclasses; literals and results are always plain classes.
 
 ## Non-local exits
