@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Runtime.Loader;
 using Boule.Runtime;
 
@@ -34,11 +35,14 @@ public static class Bootstrap
     }
 
     /// <summary>Loads an assembly written by CompileTo, or null when another build of Boule produced it.</summary>
-    public static Code TryLoad(string path)
-    {
-        var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path));
-        return assembly.GetType(Compiler.Stamp) == null
+    public static Code TryLoad(string path) =>
+        Top(AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path)));
+
+    public static Code TryLoad(AssemblyLoadContext context, Stream assembly) =>
+        Top(context.LoadFromStream(assembly));
+
+    static Code Top(Assembly assembly) =>
+        assembly.GetType(Compiler.Stamp) == null
             ? null
             : (Code)Activator.CreateInstance(assembly.GetType("top"));
-    }
 }

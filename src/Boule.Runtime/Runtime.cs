@@ -1,4 +1,5 @@
 // Object model. Everything a Value can point to derives from RBasic, so class lookup never needs a cast.
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Numerics;
 using System.Reflection;
@@ -2016,6 +2017,9 @@ public static partial class RT
 
     static readonly HashSet<string> loaded = new();
 
+    /// <summary>Ruby files that came inside a DLL, by the full path they go by. They win over files on disk.</summary>
+    public static readonly ConcurrentDictionary<string, Func<Code>> Packed = new();
+
     public static Value DirOf(string f) => new RString(Path.GetDirectoryName(Path.GetFullPath(f)));
 
     // These three must keep a stack frame of their own: backtraces show them.
@@ -2046,15 +2050,34 @@ public static partial class RT
 
     public static Value LoadFile(string p, bool once)
     {
-        if (!File.Exists(p) && File.Exists(p + ".rb"))
-            p += ".rb";
-        if (!File.Exists(p))
-            throw Err(CLoadError, "cannot load such file -- " + p);
-        p = Path.GetFullPath(p);
-        if (once && !loaded.Add(p))
-            return false;
-        var c = Host.CompileFile(File.ReadAllBytes(p), p);
-        c.Call0(Main, null);
+        var full = Path.GetFullPath(p);
+        if (Packed.TryGetValue(full, out var packed) || Packed.TryGetValue(full + ".rb", out packed))
+        {
+            if (!Packed.ContainsKey(full))
+                full += ".rb";
+        }
+        else
+        {
+            if (!File.Exists(p) && File.Exists(p + ".rb"))
+                p += ".rb";
+            if (!File.Exists(p))
+                throw Err(CLoadError, "cannot load such file -- " + p);
+            full = Path.GetFullPath(p);
+        }
+        lock (loaded)
+            if (once && !loaded.Add(full))
+                return false;
+        try
+        {
+            var code = packed != null ? packed() : Host.CompileFile(File.ReadAllBytes(full), full);
+            code.Call0(Main, null);
+        }
+        catch when (once)
+        {
+            lock (loaded)
+                loaded.Remove(full); // requiring it again tries again
+            throw;
+        }
         return true;
     }
 

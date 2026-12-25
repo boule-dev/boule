@@ -256,7 +256,8 @@ public sealed class Compiler
             )
         );
     Stream save;
-    string sname;
+    string sname,
+        sourcePath;
     bool pdb,
         debug;
     internal System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc => mod.Doc;
@@ -264,17 +265,20 @@ public sealed class Compiler
 
     /// <param name="pdb">embed debug symbols</param>
     /// <param name="debug">also tell the JIT not to optimise, so a debugger can show every step and local</param>
+    /// <param name="sourcePath">where a debugger finds the source, if not at <paramref name="file"/></param>
     public static void CompileTo(
         Node root,
         string file,
         Stream output,
         string name,
         bool pdb = false,
-        bool debug = false
+        bool debug = false,
+        string sourcePath = null
     ) =>
         new Compiler
         {
             File = file,
+            sourcePath = sourcePath ?? file,
             save = output,
             sname = name,
             pdb = pdb || debug,
@@ -400,9 +404,9 @@ public sealed class Compiler
                         ]
                     )
                 );
-            if (pdb && File != "")
+            if (pdb && sourcePath != "")
                 mod.Doc = mod.M.DefineDocument(
-                    System.IO.File.Exists(File) ? Path.GetFullPath(File) : File, // code from a string has any name
+                    System.IO.File.Exists(sourcePath) ? Path.GetFullPath(sourcePath) : sourcePath, // code from a string has any name
                     new Guid("4d5b5a3c-0a0d-4a8e-9a54-7c1f2f0a9e01") // "Ruby"; debuggers only use it to pick a highlighter
                 );
         }

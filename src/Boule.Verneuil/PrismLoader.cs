@@ -32,8 +32,16 @@ public unsafe partial class Loader
     string[] cc;
     int[] lines;
     int l0;
+    List<(int Start, int Length)> comments;
 
-    public static Node Parse(byte[] source, string file, int line = 1, List<string[]> scopes = null)
+    /// <param name="comments">Receives where the comments are, in bytes.</param>
+    public static Node Parse(
+        byte[] source,
+        string file,
+        int line = 1,
+        List<string[]> scopes = null,
+        List<(int Start, int Length)> comments = null
+    )
     {
         var ms = new MemoryStream();
         var bw = new BinaryWriter(ms);
@@ -59,10 +67,16 @@ public unsafe partial class Loader
         bw.Write(0L);
         var opt = ms.ToArray();
         fixed (byte* od = opt)
-            return Parse0(source, file, od, line);
+            return Parse0(source, file, od, line, comments);
     }
 
-    static Node Parse0(byte[] source, string file, byte* od, int line)
+    static Node Parse0(
+        byte[] source,
+        string file,
+        byte* od,
+        int line,
+        List<(int Start, int Length)> comments
+    )
     {
         Buf b = default;
         byte[] o;
@@ -77,6 +91,7 @@ public unsafe partial class Loader
             d = o,
             src = source,
             l0 = line - 1,
+            comments = comments,
         }.Header(file);
     }
 
@@ -240,7 +255,9 @@ public unsafe partial class Loader
         for (uint n = U(); n > 0; n--)
         {
             U();
-            Loc();
+            int start = (int)U(),
+                length = (int)U();
+            comments?.Add((start, length));
         }
         for (uint n = U(); n > 0; n--)
         {

@@ -1,0 +1,254 @@
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
+using Boule.CompilerServices;
+using Boule.Runtime;
+using Boule.Verneuil;
+
+namespace Boule.Build;
+
+/// <summary>Builds a Ruby project into a DLL that C#, F# and other .NET languages can reference.</summary>
+public sealed class LibraryBuilder
+{
+    public string Output;
+
+    /// <summary>The project's directory. Files keep their path relative to it.</summary>
+    public string Root = ".";
+
+    /// <summary>The file to run first; it requires the others. By default the one named like the DLL.</summary>
+    public string Main;
+    public List<string> Files = [];
+
+    /// <summary>Reference assemblies, or directories of them. By default those of an installed .NET SDK.</summary>
+    public List<string> References = [];
+
+    /// <summary>Whether to put the Ruby source into the DLL, which lets other versions of Boule run it.</summary>
+    public bool EmbedSource = true;
+    public string Version = "1.0.0.0",
+        FileVersion,
+        InformationalVersion,
+        TargetFramework;
+
+    /// <summary>Writes mistakes in the project to <paramref name="log"/>. Needs a started runtime.</summary>
+    /// <returns>Whether the DLL was written.</returns>
+    public bool Build(TextWriter log)
+    {
+        List<BuildError> errors = [],
+            warnings = [];
+        try
+        {
+            var bytes = Build(errors, warnings);
+            warnings.ForEach(w => log.WriteLine(w));
+            if (errors.Count == 0)
+            {
+                File.WriteAllBytes(Output, bytes);
+                return true;
+            }
+        }
+        catch (BuildError e)
+        {
+            errors.Add(e);
+        }
+        errors.ForEach(e => log.WriteLine(e));
+        return false;
+    }
+
+    byte[] Build(List<BuildError> errors, List<BuildError> warnings)
+    {
+        var name = Path.GetFileNameWithoutExtension(Output);
+        var contents = new LibraryContents();
+        var resources = new List<(string Name, byte[] Bytes)>();
+        var exports = new ExportedType("", "");
+        var root = Path.GetFullPath(Root);
+        var paths = Files
+            .Select(f => (Full: Path.GetFullPath(f), Relative: RelativeTo(root, f)))
+            .OrderBy(f => f.Relative, StringComparer.Ordinal)
+            .ToList();
+        contents.Files = [.. paths.Select(f => f.Relative)];
+        contents.Main = FindMain(root, name, contents.Files);
+
+        foreach (var (full, relative) in paths)
+        {
+            var source = File.ReadAllBytes(full);
+            var comments = new List<(int, int)>();
+            Node program;
+            try
+            {
+                program = Loader.Parse(source, full, comments: comments);
+            }
+            catch (RubyError e)
+            {
+                errors.Add(SyntaxError(full, RT.ExcMsg(e.Exc)));
+                continue;
+            }
+            ExportReader.Read(full, source, program, comments, exports, errors, warnings);
+
+            var file = LibraryContents.VirtualRoot(name) + relative;
+            var il = new MemoryStream();
+            try
+            {
+                Compiler.CompileTo(program, file, il, $"{name}/{relative}", pdb: true, sourcePath: full);
+                resources.Add((LibraryContents.IL + relative, il.ToArray()));
+            }
+            catch (Exception e) when (e is NotSupportedException or ImageFormatLimitationException)
+            {
+                if (!EmbedSource)
+                    errors.Add(
+                        new(full, 0, 0, "a file that uses eval, binding or local_variables needs its source in the DLL")
+                    );
+            }
+            if (EmbedSource)
+                resources.Add((LibraryContents.Source + relative, source));
+        }
+        if (errors.Count > 0)
+            return null;
+
+        ListExports(exports, contents, errors);
+        if (errors.Count > 0)
+            return null;
+        resources.Add((LibraryContents.ResourceName, contents.Write()));
+        return Write(name, exports, resources);
+    }
+
+    static string RelativeTo(string root, string file)
+    {
+        var relative = Path.GetRelativePath(root, file).Replace('\\', '/');
+        return relative.StartsWith("../") || Path.IsPathRooted(relative)
+            ? throw new BuildError(file, 0, 0, "the file is outside the project's directory")
+            : relative;
+    }
+
+    string FindMain(string root, string name, List<string> files)
+    {
+        if (Main != null)
+        {
+            var main = RelativeTo(root, Path.Combine(root, Main));
+            return files.Contains(main)
+                ? main
+                : throw new BuildError(null, 0, 0, $"the main file {Main} is not part of the project");
+        }
+        static string Plain(string s) => s.Replace("_", "").Replace("-", "").Replace(".", "").ToLowerInvariant();
+        return files.Count == 1
+            ? files[0]
+            : files.Find(f => !f.Contains('/') && Plain(Path.GetFileNameWithoutExtension(f)) == Plain(name))
+                ?? throw new BuildError(
+                    null,
+                    0,
+                    0,
+                    $"which file is to run first? Name it like the project ({name}), or set RubyMain in the project"
+                );
+    }
+
+    // the parser reports "file:line: message"
+    static BuildError SyntaxError(string file, string message)
+    {
+        var rest = message.StartsWith(file + ":") ? message[(file.Length + 1)..] : message;
+        int colon = rest.IndexOf(": ");
+        return colon > 0 && int.TryParse(rest[..colon], out int line)
+            ? new(file, line, 1, rest[(colon + 2)..])
+            : new(file, 0, 0, message);
+    }
+
+    static void ListExports(ExportedType type, LibraryContents contents, List<BuildError> errors)
+    {
+        foreach (var method in type.Methods.GroupBy(m => m.RubyName))
+            contents.Exports.Add(
+                (
+                    type.Path,
+                    method.Key,
+                    method.Min(m => m.Parameters.Length),
+                    method.Max(m => m.Parameters.Length)
+                )
+            );
+        foreach (var nested in type.Nested.Where(t => !t.IsEmpty))
+        {
+            if (type.Methods.Find(m => m.Name == nested.Name) is { } method)
+                errors.Add(
+                    new(null, 0, 0, $"{type.Path}.{method.RubyName} and {nested.Path} would have the same name in .NET")
+                );
+            ListExports(nested, contents, errors);
+        }
+    }
+
+    byte[] Write(string name, ExportedType exports, List<(string Name, byte[] Bytes)> resources)
+    {
+        using var references = new MetadataLoadContext(new PathAssemblyResolver(FindReferences()), "System.Runtime");
+        var assembly = new PublicTypes(references).Emit(
+            new AssemblyName(name) { Version = System.Version.Parse(Version) },
+            exports
+        );
+        void Describe(string attribute, string value)
+        {
+            if (string.IsNullOrEmpty(value))
+                return;
+            var blob = new BlobBuilder(); // CustomAttributeBuilder does not accept strings from reference assemblies
+            blob.WriteUInt16(1);
+            blob.WriteSerializedString(value);
+            blob.WriteUInt16(0);
+            var core = references.CoreAssembly;
+            assembly.SetCustomAttribute(
+                core.GetType(attribute, true).GetConstructor([core.GetType("System.String")]),
+                blob.ToArray()
+            );
+        }
+        Describe("System.Runtime.Versioning.TargetFrameworkAttribute", TargetFramework);
+        Describe("System.Reflection.AssemblyFileVersionAttribute", FileVersion);
+        Describe("System.Reflection.AssemblyInformationalVersionAttribute", InformationalVersion);
+
+        var metadata = assembly.GenerateMetadata(out var il, out var fieldData);
+        var data = new BlobBuilder();
+        foreach (var (resource, bytes) in resources)
+        {
+            data.Align(8);
+            metadata.AddManifestResource(
+                ManifestResourceAttributes.Public,
+                metadata.GetOrAddString(resource),
+                default,
+                (uint)data.Count
+            );
+            data.WriteInt32(bytes.Length);
+            data.WriteBytes(bytes);
+        }
+        var pe = new BlobBuilder();
+        new ManagedPEBuilder(
+            new PEHeaderBuilder(imageCharacteristics: Characteristics.Dll | Characteristics.ExecutableImage),
+            new MetadataRootBuilder(metadata),
+            il,
+            mappedFieldData: fieldData,
+            managedResources: data
+        ).Serialize(pe);
+        return pe.ToArray();
+    }
+
+    IEnumerable<string> FindReferences()
+    {
+        var given = References.SelectMany(r => Directory.Exists(r) ? Directory.GetFiles(r, "*.dll") : [r]).ToList();
+        bool Has(string assembly) => given.Any(f => Path.GetFileNameWithoutExtension(f) == assembly);
+        if (!Has("System.Runtime"))
+        {
+            // <dotnet>/shared/Microsoft.NETCore.App/<version>/ is where we run
+            var dotnet = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(typeof(object).Assembly.Location), "../../.."));
+            var framework = $"net{Environment.Version.Major}.{Environment.Version.Minor}";
+            var packs = Path.Combine(dotnet, "packs", "Microsoft.NETCore.App.Ref");
+            var pack = Directory.Exists(packs)
+                ? Directory
+                    .GetDirectories(packs)
+                    .Select(d => Path.Combine(d, "ref", framework))
+                    .Where(Directory.Exists)
+                    .OrderBy(d => d, StringComparer.Ordinal)
+                    .LastOrDefault()
+                : null;
+            given.AddRange(
+                pack != null
+                    ? Directory.GetFiles(pack, "*.dll")
+                    : throw new BuildError(null, 0, 0, "no .NET SDK found; pass its reference assemblies with --reference")
+            );
+        }
+        foreach (var ours in new[] { typeof(RubyModule), typeof(RT) })
+            if (!Has(ours.Assembly.GetName().Name))
+                given.Add(ours.Assembly.Location);
+        // the same assembly may come from two places
+        return given.DistinctBy(Path.GetFileName);
+    }
+}
