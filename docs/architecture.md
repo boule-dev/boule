@@ -17,6 +17,10 @@ methods) only through `ICompilerHost`.
 Strings are mutable byte buffers with an encoding, not `System.String`. Matches share a string's buffer instead of copying it, so
 code that changes bytes in place must check `RString.Shared`. Objects store instance variables by shape, four of them inline.
 
+Hashes (`RHash`) keep their entries in insertion order in one array, with a bucket index once there are more than eight. Hash codes
+are stored, so growing never calls a key's `hash` again. `Iterating` counts running iterations: it forbids new keys and keeps
+entries at their index, which is what the loops in `prelude.rb` rely on. They must release it in an `ensure`.
+
 ## Methods and blocks
 
 Every method and block becomes a sealed class that overrides `Call0..3/CallN` **and** `ACall0..3/ACallN`.

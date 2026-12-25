@@ -155,17 +155,9 @@ public static partial class RT
                 });
         }
         if (a.O is RHash h)
-        {
-            if (b.O is not RHash k || h.Count != k.Count)
-                return false;
-            return Nested(h, k, 2, true, () =>
-            {
-                foreach (var (kk, v) in h.Items())
-                    if (!k.Try(kk, out var w) || !Eq(v, w))
-                        return false;
-                return true;
-            });
-        }
+            return b.O is RHash k
+                ? HashEq(h, k, false)
+                : b.O is RObject && Responds(b, "to_hash") && Truthy(Send(b, "==", a));
         if (a.O is RRange r)
             return b.O is RRange s && Eq(r.A, s.A) && Eq(r.B, s.B) && r.Ex == s.Ex;
         if (a.O is RObject o && a.O is not RClass)
@@ -190,6 +182,29 @@ public static partial class RT
             var m = ClassOf(a).Find("eql?");
             return m.Owner != CKernel && Truthy(m.Call1(a, null, b));
         }
+        return Overridden(a.O, "eql?") is { } own
+            ? Truthy(own.Call1(a, null, b))
+            : BuiltinEql(a, b);
+    }
+
+    /// <summary>The method with which a subclass or a single object replaces that of String, Array or Hash.</summary>
+    static Code Overridden(RBasic o, string n)
+    {
+        var plain =
+            o is RString ? CString
+            : o is RArray ? CArray
+            : o is RHash ? CHash
+            : null;
+        if (plain == null || o.Class == plain)
+            return null;
+        var m = o.Class.Find(n);
+        return m.Owner == plain || m.Owner == CKernel ? null : m;
+    }
+
+    static bool BuiltinEql(Value a, Value b)
+    {
+        if (a.O == b.O)
+            return true;
         if (a.O is RArray p && b.O is RArray q)
             return p.L == q.L && Nested(p, q, 3, true, () =>
                 {
@@ -200,6 +215,8 @@ public static partial class RT
                 });
         if (a.O is RString s1 && b.O is RString s2)
             return StrEq(s1, s2);
+        if (a.O is RHash h1 && b.O is RHash h2)
+            return HashEq(h1, h2, true);
         return a.O.Class == b.O.Class && Eq(a, b);
     }
 
@@ -214,21 +231,42 @@ public static partial class RT
         if (v.O == null)
             return v.N.GetHashCode();
         if (v.IsFlo)
-            return v.D.GetHashCode();
+            return v.D == 0 ? 0 : v.D.GetHashCode(); // 0.0 and -0.0 are the same key
+        if (v.O is RSymbol)
+            return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v.O);
+        if (v.O is RString s && s.Class == CString)
+            return BytesHash(s);
+        return Overridden(v.O, "hash") is { } own
+            ? IntHash(own.Call0(v, null))
+            : BuiltinHash(v);
+    }
+
+    /// <summary>The result of a hash method written in Ruby.</summary>
+    static int IntHash(Value h)
+    {
+        h = ToInteger(h);
+        return h.O is RBig b ? b.V.GetHashCode() : h.N.GetHashCode();
+    }
+
+    static int BytesHash(RString s)
+    {
+        var h = new HashCode();
+        h.AddBytes(s.Sp);
+        return h.ToHashCode();
+    }
+
+    static int BuiltinHash(Value v)
+    {
         if (v.O is RString s)
-        {
-            var h = new HashCode();
-            h.AddBytes(s.Sp);
-            return h.ToHashCode();
-        }
-        if (v.O is RArray a)
+            return BytesHash(s);
+        if (v.O is RArray or RHash)
         {
             // a structure that contains itself hashes to a constant as a whole, so equal ones hash alike
             hashing ??= new(ReferenceEqualityComparer.Instance);
             bool outer = hashing.Count == 0;
             if (outer)
                 hashCycle = false;
-            if (!hashing.Add(a))
+            if (!hashing.Add(v.O))
             {
                 hashCycle = true;
                 return 0;
@@ -236,24 +274,31 @@ public static partial class RT
             try
             {
                 var h = new HashCode();
-                for (int i = 0; i < a.L && !hashCycle; i++)
-                    h.Add(HashOf(a.A[i]));
+                if (v.O is RArray a)
+                    for (int i = 0; i < a.L && !hashCycle; i++)
+                        h.Add(HashOf(a.A[i]));
+                else
+                {
+                    int sum = 0; // the order of the entries does not matter
+                    foreach (var (k, x) in ((RHash)v.O).Items())
+                        if (!hashCycle)
+                            sum += HashCode.Combine(HashOf(k), HashOf(x));
+                    h.Add(sum);
+                }
                 return outer && hashCycle ? 0x5EED : h.ToHashCode();
             }
             finally
             {
-                hashing.Remove(a);
+                hashing.Remove(v.O);
             }
         }
-        if (v.O is RHash hh)
-            return hh.Count;
         if (v.O is RBig b)
             return b.V.GetHashCode();
         if (v.O is RObject && v.O is not RClass)
         {
             var m = ClassOf(v).Find("hash");
             if (m.Owner != CKernel)
-                return m.Call0(v, null).N.GetHashCode();
+                return IntHash(m.Call0(v, null));
         }
         return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v.O);
     }
@@ -607,12 +652,7 @@ public static partial class RT
             case RArray a:
                 return Copied(v, new RArray { Class = a.Class.Real() });
             case RHash h:
-            {
-                var n = new RHash { Def = h.Def, DefP = h.DefP };
-                foreach (var (k, x) in h.Items())
-                    n.Set(k, x);
-                return n;
-            }
+                return Copied(v, new RHash { Class = h.Class.Real() });
             case RClass:
                 return v;
             case RObject o:
@@ -716,6 +756,19 @@ public static partial class RT
         DA(prim, "need_boundary", 2, 2, (s, b, a) =>
         {
             NeedBoundary(S(a[0]), a[1].N);
+            return Nil;
+        });
+        D1(prim, "warn", (s, a) =>
+        {
+            Warn(ToS(a));
+            return Nil;
+        });
+        // methods that CRuby implements once compare equal, although their enumerators know the name they were called by
+        DA(prim, "same_methods", 2, -1, (s, b, a) =>
+        {
+            var c = (RClass)a[0].O;
+            for (int i = 2; i < a.Length; i++)
+                c.M[Str(a[i])].SameAs(c.M[Str(a[1])]);
             return Nil;
         });
         DA(prim, "cmp", 3, 3, (s, b, a) => (long)SortResult(a[0], a[1], a[2]));
@@ -830,7 +883,12 @@ public static partial class RT
             return s;
         });
         D0(K, "nil?", s => s.IsNil);
-        D0(K, "hash", s => (long)HashOf(s));
+        // objects that call this through super must not be asked for their own hash again
+        D0(K, "hash", s => (long)(
+            s.O is RObject
+                ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s.O)
+                : HashOf(s)
+        ));
         D0(K, "object_id", s =>
             s.O == null
                 ? s.N * 2 + 1
@@ -884,7 +942,11 @@ public static partial class RT
         });
         D1(K, "===", (s, a) => Eq(s, a));
         D1(K, "=~", (s, a) => Nil);
-        D1(K, "eql?", (s, a) => Eql(s, a));
+        D1(K, "eql?", (s, a) =>
+            s.O is RObject ? Same(s, a)
+            : s.O == null || s.IsFlo || a.O == null || a.IsFlo ? Eql(s, a)
+            : BuiltinEql(s, a)
+        );
         D1(K, "<=>", (s, a) => Eq(s, a) ? 0L : Nil);
         F1 isa = (s, a) => ClassOf(s).Is((RClass)a.O);
         D1(K, "is_a?", isa);
@@ -1219,7 +1281,18 @@ public static partial class RT
         DN(M, "module_exec", (s, b, a) => Un(b.CallN(s, null, a)));
         DN(M, "public_constant", (s, b, a) => Nil);
         DN(M, "deprecate_constant", (s, b, a) => s);
-        DN(M, "ruby2_keywords", (s, b, a) => Nil);
+        DN(M, "ruby2_keywords", (s, b, a) =>
+        {
+            foreach (var x in a)
+                if (((RClass)s.O).M.TryGetValue(Str(x), out var m) && m is not KeepKw)
+                {
+                    var v = m.V;
+                    var k = new KeepKw(m);
+                    Def((RClass)s.O, Str(x), k);
+                    k.V = v;
+                }
+            return Nil;
+        });
         DN(M, "refine", (s, b, a) => Nil);
         DN(CKernel, "using", (s, b, a) => s);
         DN(CObject, "private", (s, b, a) => Nil);
@@ -1797,7 +1870,20 @@ public static partial class RT
         DN(Sing(P), "new", (s, b, a) =>
             b ?? throw Err(CArgumentError, "tried to create Proc object without a block")
         );
-        DN(P, "unbind", (s, b, a) => s);
+        F1 sameMethod = (s, a) =>
+            Same(s, a)
+            || s.O is CodeProc { C: { } m } x
+                && a.O is CodeProc { C: { } n } y
+                && m.Origin == n.Origin
+                && m.Owner == n.Owner
+                && x.Lambda == y.Lambda // Method or UnboundMethod
+                && Same(x.Recv, y.Recv);
+        D1(P, "==", sameMethod);
+        D1(P, "eql?", sameMethod);
+        D0(P, "hash", s => (long)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(
+            s.O is CodeProc { C: { } m } ? m.Origin : s.O
+        ));
+        D0(P, "unbind", s => new CodeProc { C = ((CodeProc)s.O).C });
         D1(P, "bind", (s, a) =>
             new CodeProc
             {
@@ -2337,93 +2423,5 @@ public static partial class RT
         D0(Y, "hash", s => (long)HashOf(s));
         D1(Y, "<=>", (s, a) => a.O is RSymbol ? Cmp(s, a) : Nil);
         D1(Y, "==", (s, a) => s.O == a.O);
-    }
-
-    static void HashB()
-    {
-        var H = CHash;
-        RHash R(Value v) => (RHash)v.O;
-        RHash W(Value v)
-        {
-            Fz(v.O);
-            return R(v);
-        }
-        DN(Sing(H), "new", (s, b, a) =>
-            new RHash
-            {
-                Def = a.Length > 0 && a[0].O is not RHash { Count: 1 } ? a[0] : Nil,
-                DefP = b,
-            }
-        );
-        D1(H, "[]", (s, k) =>
-        {
-            var h = R(s);
-            if (h.M.TryGetValue(k, out int i))
-                return h.E[i].V;
-            return h.DefP != null ? Un(h.DefP.Call2(h.DefP.Self, null, s, k)) : h.Def;
-        });
-        foreach (var n in new[] { "[]=", "store" })
-            DN(H, n, (s, b, a) =>
-            {
-                W(s).Set(a[0], a[1]);
-                return a[1];
-            });
-        foreach (var n in new[] { "key?", "has_key?", "include?", "member?" })
-            D1(H, n, (s, a) => R(s).M.ContainsKey(a));
-        foreach (var n in new[] { "size", "length", "count_" })
-            D0(H, n, s => (long)R(s).Count);
-        D0(H, "empty?", s => R(s).Count == 0);
-        D0(H, "keys", s => new RArray(R(s).Items().Select(e => e.K).ToArray()));
-        D0(H, "values", s => new RArray(R(s).Items().Select(e => e.V).ToArray()));
-        D0(H, "to_a", s => new RArray(
-            R(s).Items().Select(e => (Value)new RArray([e.K, e.V])).ToArray()
-        ));
-        D1(H, "__del", (s, a) => W(s).Del(a));
-        foreach (var n in new[] { "inspect", "to_s" })
-            D0(H, n, s => V(Inspect(s)));
-        D1(H, "==", (s, a) => Eq(s, a));
-        D0(H, "clear", s =>
-        {
-            var h = W(s);
-            h.M.Clear();
-            h.E.Clear();
-            return s;
-        });
-        D1(H, "default=", (s, a) =>
-        {
-            R(s).Def = a;
-            return a;
-        });
-        D0(H, "default", s => R(s).Def);
-        D0(H, "__n", s => (long)R(s).E.Count);
-        D1(H, "__k", (s, a) => R(s).E[(int)a.N].K);
-        D1(H, "__v", (s, a) => R(s).E[(int)a.N].V);
-        D1(H, "__live", (s, a) => R(s).E[(int)a.N].Live);
-        D0(H, "default_proc", s => ProcVal(R(s).DefP));
-        D1(H, "default_proc=", (s, a) =>
-        {
-            var h = W(s);
-            if (!a.IsNil && a.O is not Proc)
-                throw Err(CTypeError, $"wrong default_proc type {Named(a)} (expected Proc)");
-            h.DefP = a.O as Proc;
-            h.Def = Nil;
-            return a;
-        });
-        D0(H, "compare_by_identity", s => s);
-        DN(H, "dig", (s, b, a) =>
-        {
-            var v = Send(s, "[]", a[0]);
-            return a.Length == 1 || v.IsNil ? v : Send(v, "dig", a[1..]);
-        });
-        D0(H, "shift", s =>
-        {
-            foreach (var (k, v) in R(s).Items())
-            {
-                R(s).Del(k);
-                return new RArray([k, v]);
-            }
-            return Nil;
-        });
-        D0(H, "hash", s => (long)R(s).Count);
     }
 }

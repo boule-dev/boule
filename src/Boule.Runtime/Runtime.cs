@@ -229,68 +229,6 @@ public sealed class VCmp : IEqualityComparer<Value>
     public int GetHashCode(Value v) => HashOf(v);
 }
 
-public sealed class RHash : RBasic
-{
-    public Dictionary<Value, int> M = new(VCmp.I);
-    public List<(Value K, Value V, bool Live)> E = new();
-    public Value Def = Nil;
-    public Proc DefP;
-    public bool IsKw;
-
-    public RHash()
-        : base(CHash) { }
-
-    public int Count => M.Count;
-
-    public bool Try(Value k, out Value v)
-    {
-        if (M.TryGetValue(k, out int i))
-        {
-            v = E[i].V;
-            return true;
-        }
-        v = Nil;
-        return false;
-    }
-
-    public void Set(Value k, Value v)
-    {
-        if (k.O is RString { Frozen: false } s)
-            k = new RString(s.Sp.ToArray()) { Frozen = true };
-        if (M.TryGetValue(k, out int i))
-            E[i] = (E[i].K, v, true);
-        else
-        {
-            M[k] = E.Count;
-            E.Add((k, v, true));
-        }
-    }
-
-    public Value Del(Value k)
-    {
-        if (!M.Remove(k, out int i))
-            return Nil;
-        var v = E[i].V;
-        E[i] = default;
-        if (E.Count > 16 && E.Count > M.Count * 2)
-        {
-            var n = E.Where(x => x.Live).ToList();
-            M.Clear();
-            for (int j = 0; j < n.Count; j++)
-                M[n[j].K] = j;
-            E = n;
-        }
-        return v;
-    }
-
-    public IEnumerable<(Value K, Value V)> Items()
-    {
-        for (int i = 0; i < E.Count; i++)
-            if (E[i].Live)
-                yield return (E[i].K, E[i].V);
-    }
-}
-
 public sealed class RRegexp : RObject
 {
     public Rx X;
@@ -506,7 +444,18 @@ public abstract class Code
 
     public virtual async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
 
-    public Code Clone() => (Code)MemberwiseClone();
+    object origin;
+
+    /// <summary>What copies of a method, such as aliases, have in common.</summary>
+    public virtual object Origin => origin ?? this;
+
+    public Code Clone() => ((Code)MemberwiseClone()).SameAs(this);
+
+    public Code SameAs(Code m)
+    {
+        origin = m.Origin;
+        return this;
+    }
 
     protected static Value[] Ck(Value[] a, int n)
     {
@@ -935,6 +884,7 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.Cref = Cref;
         c.DefTarget = DefTarget;
         c.Arity = Arity;
+        c.SameAs(this);
         if (Owner != null && Owner.M.TryGetValue(Name, out var m) && m == this)
             Owner.M[Name] = c;
         return r = c;
@@ -1054,7 +1004,7 @@ public sealed class AttrR : M0
             sh = r.Shape;
             return r.Slot(i);
         }
-        return Nil;
+        return o is null or RObject ? Nil : IvAt(s, iv);
     }
 
     public override async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
@@ -1167,6 +1117,32 @@ public sealed class Missing : MN
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
         await mm.ACallN(s, b, A(a));
+}
+
+/// <summary>A method marked by ruby2_keywords: its rest parameter remembers that its last hash was keywords.</summary>
+public sealed class KeepKw : MN
+{
+    readonly Code m;
+
+    public KeepKw(Code m)
+    {
+        this.m = m;
+        Arity = m.Arity;
+    }
+
+    static Value[] A(Value[] a)
+    {
+        if (a.Length == 0 || a[^1].O is not RHash { IsKw: true } h)
+            return a;
+        var kw = new RHash { WasKw = true };
+        kw.CopyTable(h);
+        return [.. a[..^1], kw];
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a) => m.CallN(s, b, A(a));
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+        await m.ACallN(s, b, A(a));
 }
 
 public sealed class Send : MN
@@ -2473,9 +2449,24 @@ public static partial class RT
 
     public static Value SymOf(Value s) => RSymbol.Get(s.O.ToString());
 
-    public static Value[] AppArgs(Value[] a, Value v) => [.. a, v];
+    public static Value[] AppArgs(Value[] a, Value v)
+    {
+        if (a.Length > 0 && a[^1].O is RHash h)
+            h.IsKw = false; // not the last argument after all
+        return [.. a, v];
+    }
 
-    public static Value[] SplatArgs(Value[] a, Value v) => [.. a, .. ToA(v).Sp];
+    public static Value[] SplatArgs(Value[] a, Value v)
+    {
+        a = [.. a, .. ToA(v).Sp];
+        if (a.Length > 0 && a[^1].O is RHash { WasKw: true } h)
+        {
+            var kw = new RHash { IsKw = true };
+            kw.CopyTable(h);
+            a[^1] = kw;
+        }
+        return a;
+    }
 
     public static RArray ToA(Value v)
     {
@@ -2543,7 +2534,7 @@ public static partial class RT
     {
         if (o.IsNil)
             return;
-        foreach (var (k, v) in ((RHash)o.O).Items())
+        foreach (var (k, v) in ToHash(o).Items())
             ((RHash)h.O).Set(k, v);
     }
 

@@ -94,7 +94,7 @@ public static partial class RT
         D1(c, "==", eq);
         D1(c, "===", eq);
         D1(c, "eql?", (s, a) => a.O is RString o && StrEq(S(s), o));
-        D0(c, "hash", s => (long)HashOf(s));
+        D0(c, "hash", s => (long)BuiltinHash(s));
         D1(c, "<=>", (s, a) =>
         {
             if (a.O is RString)
