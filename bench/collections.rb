@@ -23,3 +23,28 @@ bm("push_pop") { a = []; 200_000.times { |i| a.push(i) }; a.pop while a.size > 0
 bm("include") { n = 0; 300.times { |i| n += 1 if A.include?(-i) }; n }
 bm("flatten") { A.each_slice(4).to_a.flatten.size }
 bm("array_new") { Array.new(200_000) { |i| i }.size }
+H = A.first(20_000).to_h { |x| [x, x + 1] }; S = W.to_h { |w| [w, 1] }; Y = %i[a b c d e f g h]
+bm("hash_int_set") { h = {}; A.each { |x| h[x] = x }; h.size }
+bm("hash_int_get") { n = 0; A.each { |x| n += 1 if H[x] }; n }
+bm("hash_str_get") { n = 0; W.each { |w| n += S[w] }; n }
+bm("hash_small") { x = nil; 50_000.times { |i| x = { a: i, b: 2, c: 3 } }; x[:c] }
+bm("hash_sym_get") { h = { a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8 }; n = 0; 20_000.times { Y.each { |y| n += h[y] } }; n }
+bm("hash_fetch") { n = 0; A.each { |x| n += H.fetch(x, 0) }; n }
+bm("hash_default") { h = Hash.new { |g, k| g[k] = [] }; A.each { |x| h[x % 1000] << x }; h.size }
+bm("hash_delete") { h = H.dup; H.each_key { |k| h.delete(k) }; h.size }
+bm("hash_each") { n = 0; H.each { |k, v| n += v }; n }
+bm("hash_each_pair1") { n = 0; H.each { |x| n += 1 }; n }
+bm("hash_map") { H.map { |k, v| k + v }.size }
+bm("hash_select") { H.select { |k, v| v > 5000 }.size }
+bm("hash_values") { H.transform_values { |v| v + 1 }.size }
+bm("hash_keys") { S.transform_keys { |k| k }.size }
+bm("hash_merge") { H.merge(H).size }
+bm("hash_merge_blk") { H.merge(H) { |k, a, b| a + b }.size }
+bm("hash_sort_by") { H.sort_by { |k, v| v }.size }
+bm("hash_min_by") { H.min_by { |k, v| v } }
+bm("hash_count") { H.count { |k, v| v > 5 } }
+bm("hash_find") { H.find { |k, v| v == -1 } }
+bm("hash_sum") { H.sum { |k, v| v } }
+bm("hash_partition") { H.partition { |k, v| v > 5000 }.size }
+bm("hash_group_by") { H.group_by { |k, v| v % 10 }.size }
+bm("hash_queue") { h = {}; 50_000.times { |i| h[i] = i; h.shift if i > 100 }; h.size }

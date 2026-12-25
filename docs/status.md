@@ -8,14 +8,15 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2156 / 2679 (80.5%) |
-| **core/array** | 2798 / 2876 (97.3%) |
-| **core/string** | 3764 / 3936 (95.6%) |
-| core/enumerable, core/symbol | 87% - 90% |
+| language | 2168 / 2679 (80.9%) |
+| **core/hash** | 552 / 554 (99.6%) |
+| **core/array** | 2799 / 2876 (97.3%) |
+| **core/string** | 3789 / 3936 (96.3%) |
+| core/enumerable, core/symbol | 87% - 91% |
 | core/integer, core/float, core/comparable, core/matchdata | 61% - 78% |
 | core/kernel, core/module, core/regexp, core/range | 48% - 53% |
-| core/hash, core/exception, core/enumerator, core/fiber, core/proc, core/struct | 28% - 39% |
-| all selected areas | 13018 / 17556 (74.2%) |
+| core/exception, core/enumerator, core/fiber, core/proc, core/struct | 28% - 47% |
+| all selected areas | 13434 / 17556 (76.5%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
@@ -25,9 +26,11 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 
 ## Known gaps
 
-- Much of Hash, Kernel, Module, Enumerator and Exception; Rational and Complex (so also `to_r`, `to_c` and `3r`); ObjectSpace; refinements; Ractor; Ruby::Box
+- Much of Kernel, Module, Enumerator and Exception; Rational and Complex (so also `to_r`, `to_c` and `3r`); ObjectSpace; refinements; Ractor; Ruby::Box
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
   GB18030's four-byte characters. Regexes only understand UTF-8 and ASCII-compatible text
+- `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning for duplicated keys in a Hash literal, nor
+  when `ruby2_keywords` does not apply to a method
 - `ß` / `ss` in case-insensitive regexes; `String#crypt`; pack's `p` and `P`
 - `redo`, `BEGIN`/`END` ordering, `private_constant`, `Exception#cause`
 - `$~` and friends are per thread, not per frame
@@ -60,6 +63,9 @@ twice that once a program uses `backtrace`. Parallel threads work, but the test 
 
 Strings and arrays, 23 operations (`bench/collections.rb`): about the same as YJIT overall. Splitting by a regex is 4 times
 slower, sorting strings and joining 2 to 3 times; interpolation, `include?` and `Array.new {}` are 2 to 3 times faster.
+
+Hashes, 25 operations in the same file: integer lookups, `Hash.new {}` and small literals are as fast as or faster than YJIT; lookups
+with String keys, `min_by`, `count` and `find` are about 2 times slower.
 
 Start-up, best of 15, published build:
 

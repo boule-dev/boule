@@ -208,7 +208,7 @@ public static partial class RT
         D0(c, "to_a", s => s.O.Class.Real() == CArray ? s : new RArray(Copy(Ar(s))));
         D0(c, "to_ary", s => s);
         D0(c, "deconstruct", s => s);
-        D0(c, "hash", s => (long)HashOf(s));
+        D0(c, "hash", s => (long)BuiltinHash(s));
         foreach (var n in new[] { "inspect", "to_s" })
             D0(c, n, s => Ar(s).L == 0 ? AsciiStr("[]") : V(Inspect(s)));
 
@@ -407,7 +407,7 @@ public static partial class RT
             return o;
         });
         D1(c, "==", (s, a) => Eq(s, a));
-        D1(c, "eql?", (s, a) => Eql(s, a));
+        D1(c, "eql?", (s, a) => BuiltinEql(s, a));
         D1(c, "<=>", (s, a) => TryAry(a) is { } o ? Cmp(s, o) : Nil);
         DA(c, "pack", 0, -1, (s, b, a) => Pack(Ar(s), a));
 

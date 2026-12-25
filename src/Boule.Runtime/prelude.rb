@@ -120,7 +120,7 @@ module Enumerable
   def collect_concat(&b); b ? flat_map(&b) : to_enum(:collect_concat) { __esize }; end
   def select; return to_enum(:select) { __esize } unless block_given?; r = []; __each1 { |x| r << x if yield(x) }; r; end
   def filter(&b); b ? select(&b) : to_enum(:filter) { __esize }; end
-  def find_all(&b); b ? select(&b) : to_enum(:find_all) { __esize }; end
+  def find_all; return to_enum(:find_all) { __esize } unless block_given?; r = []; __each1 { |x| r << x if yield(x) }; r; end
   def filter_map; return to_enum(:filter_map) { __esize } unless block_given?; r = []; each { |*x| v = yield(*x); r << v if v }; r; end
   def reject; return to_enum(:reject) { __esize } unless block_given?; r = []; __each1 { |x| r << x unless yield(x) }; r; end
   def find(ifnone = nil); return to_enum(:find, ifnone) unless block_given?; __each1 { |x| return x if yield(x) }; ifnone&.call; end
@@ -729,55 +729,207 @@ class Array
   def __aref_seq(s); r = []; i = s.begin || 0; self[i..s.end]&.each_with_index { |x, k| r << x if k % s.step == 0 }; r; end
 end
 class Hash
-  include Enumerable
-  def each
-    return to_enum(:each) unless block_given?
-    i = 0
-    while i < __n
-      yield [__k(i), __v(i)] if __live(i)
-      i += 1
+  # Methods that share their work do it in one whose name starts with two underscores, so that a subclass can define one of them in
+  # terms of the other.
+  #
+  # Blocks see an entry as one [key, value] array, or as two values from the methods that yield two. A block that takes two
+  # parameters cannot tell the difference, so it is spared the array. A block may delete the entry: read it before the yield.
+  def each(&b); b ? __each_pair(&b) : to_enum(:each) { size }; end
+  def each_pair(&b); b ? __each_pair(&b) : to_enum(:each_pair) { size }; end
+  def __each_pair(&b)
+    __lock
+    begin
+      i = -1
+      if b.arity > 1 && !b.lambda?
+        while i = __next(i)
+          yield __k(i), __v(i)
+        end
+      else
+        while i = __next(i)
+          yield __pair(i)
+        end
+      end
+    ensure
+      __unlock
     end
     self
   end
-  def each_pair(&b); each(&b); end
-  def each_key; each { |k, v| yield k }; self; end
-  def each_value; each { |k, v| yield v }; self; end
-  def map; r = []; each { |k, v| r << yield(k, v) }; r; end
-  def any?; return !empty? unless block_given?; each { |k, v| return true if yield(k, v) }; false; end
-  def all?; each { |k, v| return false unless yield(k, v) }; true; end
-  def count; return size unless block_given?; n = 0; each { |k, v| n += 1 if yield(k, v) }; n; end
-  def find; each { |k, v| return [k, v] if yield(k, v) }; nil; end
-  def select; h = {}; each { |k, v| h[k] = v if yield(k, v) }; h; end
-  def filter(&b); select(&b); end
-  def reject; h = {}; each { |k, v| h[k] = v unless yield(k, v) }; h; end
-  def partition; a = []; b = []; each { |k, v| yield(k, v) ? a << [k, v] : b << [k, v] }; [a, b]; end
-  def min_by; super { |x| yield x[0], x[1] }; end
-  def max_by; super { |x| yield x[0], x[1] }; end
-  def sort_by; to_a.sort_by { |x| yield x[0], x[1] }; end
-  def sum(i = 0); each { |k, v| i += yield(k, v) }; i; end
-  def transform_values; h = {}; each { |k, v| h[k] = yield v }; h; end
-  def transform_keys; h = {}; each { |k, v| h[yield k] = v }; h; end
-  def merge(*os); h = dup; os.each { |o| o.each { |k, v| h[k] = block_given? && h.key?(k) ? yield(k, h[k], v) : v } }; h; end
-  def merge!(*os); os.each { |o| o.each { |k, v| self[k] = block_given? && key?(k) ? yield(k, self[k], v) : v } }; self; end
-  def update(o); merge!(o); end
-  def fetch(k, *d)
-    return self[k] if key?(k)
-    return yield(k) if block_given?
-    return d[0] if d.size > 0
-    raise KeyError, "key not found: #{k.inspect}"
+  # yields the index of every entry
+  def __each
+    __lock
+    begin
+      i = -1
+      while i = __next(i)
+        yield i
+      end
+    ensure
+      __unlock
+    end
+    self
   end
-  def delete(k); return yield(k) if block_given? && !key?(k); __del(k); end
-  def delete_if; keys.each { |k| __del(k) if yield(k, self[k]) }; self; end
-  def value?(v); values.include?(v); end
-  def key(v); each { |k, x| return k if x == v }; nil; end
-  def invert; h = {}; each { |k, v| h[v] = k }; h; end
-  def slice(*ks); h = {}; ks.each { |k| h[k] = self[k] if key?(k) }; h; end
-  def except(*ks); reject { |k, v| ks.include?(k) }; end
-  def values_at(*ks); ks.map { |k| self[k] }; end
-  def to_h; return super if block_given?; self; end
-  def sort(&b); to_a.sort(&b); end
-  def compact; reject { |k, v| v.nil? }; end
-  def group_by; h = {}; each { |k, v| (h[yield(k, v)] ||= []) << [k, v] }; h; end
+  def each_key; return to_enum(:each_key) { size } unless block_given?; __each { |i| yield __k(i) }; end
+  def each_value; return to_enum(:each_value) { size } unless block_given?; __each { |i| yield __v(i) }; end
+  # From here to partition, Enumerable has the same methods. These are faster, but do not see an each that a subclass overrides
+  def map(&b); b ? __map(&b) : to_enum(:map) { size }; end
+  def collect(&b); b ? __map(&b) : to_enum(:collect) { size }; end
+  def __map(&b)
+    r = []
+    unless __own_each?
+      each { |*x| r << yield(*x) }
+      return r
+    end
+    __lock
+    begin
+      i = -1
+      if b.arity > 1
+        while i = __next(i)
+          r << yield(__k(i), __v(i))
+        end
+      else
+        while i = __next(i)
+          r << yield(__pair(i))
+        end
+      end
+    ensure
+      __unlock
+    end
+    r
+  end
+  def sum(init = 0, &b); b && !b.lambda? ? __map(&b).sum(init) : super; end
+  def find(ifnone = nil, &b)
+    return to_enum(:find, ifnone) unless b
+    return super unless __own_each?
+    if b.arity > 1
+      __each { |i| k = __k(i); v = __v(i); return [k, v] if yield(k, v) }
+    else
+      __each { |i| x = __pair(i); return x if yield(x) }
+    end
+    ifnone&.call
+  end
+  def count(v = (none = true; nil), &b)
+    return super(v) unless none
+    return super(&b) unless __own_each?
+    return __size unless b
+    n = 0
+    if b.arity > 1 && !b.lambda?
+      __each { |i| n += 1 if yield(__k(i), __v(i)) }
+    else
+      __each { |i| n += 1 if yield(__pair(i)) }
+    end
+    n
+  end
+  def partition
+    return to_enum(:partition) { size } unless block_given?
+    return super { |x| yield x } unless __own_each?
+    a = []
+    b = []
+    __each { |i| x = __pair(i); yield(x) ? a << x : b << x }
+    [a, b]
+  end
+  def any?(p = (none = true; nil), &b)
+    if !none
+      __each { |i| return true if p === __pair(i) }
+    elsif !b
+      return __size > 0
+    elsif b.arity > 1 && !b.lambda?
+      __each { |i| return true if yield(__k(i), __v(i)) }
+    else
+      __each { |i| return true if yield(__pair(i)) }
+    end
+    false
+  end
+  def select(&b); b ? __select(&b) : to_enum(:select) { size }; end
+  def filter(&b); b ? __select(&b) : to_enum(:filter) { size }; end
+  def __select; h = __like; c = __copy; c.__each { |i| h.__add(c, i, c.__v(i)) if yield(c.__k(i), c.__v(i)) }; h; end
+  def reject; return to_enum(:reject) { size } unless block_given?; h = __like; c = __copy; c.__each { |i| h.__add(c, i, c.__v(i)) unless yield(c.__k(i), c.__v(i)) }; h; end
+  # deletes the entries for which the block is not as wanted, and tells if there were any
+  def __retain(wanted)
+    Primitive.check_frozen(self)
+    n = __size
+    if wanted
+      __each { |i| __del_at(i) unless yield(__k(i), __v(i)) }
+    else
+      __each { |i| __del_at(i) if yield(__k(i), __v(i)) }
+    end
+    n != __size
+  end
+  def select!(&b); return to_enum(:select!) { size } unless b; __retain(true, &b) ? self : nil; end
+  def filter!(&b); return to_enum(:filter!) { size } unless b; __retain(true, &b) ? self : nil; end
+  def keep_if(&b); return to_enum(:keep_if) { size } unless b; __retain(true, &b); self; end
+  def reject!(&b); return to_enum(:reject!) { size } unless b; __retain(false, &b) ? self : nil; end
+  def delete_if(&b); return to_enum(:delete_if) { size } unless b; __retain(false, &b); self; end
+  def delete(k)
+    Primitive.check_frozen(self)
+    return yield(k) if block_given? && !__index(k)
+    __del(k)
+  end
+  def fetch(k, default = (none = true; nil))
+    Primitive.warn("block supersedes default value argument") if !none && block_given?
+    i = __index(k)
+    return __v(i) if i
+    return yield(k) if block_given?
+    __missing(k) if none
+    default
+  end
+  def fetch_values(*ks); ks.map { |k| (i = __index(k)) ? __v(i) : block_given? ? yield(k) : __missing(k) }; end
+  def merge(*os, &b); dup.__merge(os, &b); end
+  def update(*os, &b); __merge(os, &b); end
+  def merge!(*os, &b); __merge(os, &b); end
+  def __merge(os)
+    Primitive.check_frozen(self)
+    os.each do |o|
+      next __update(o) unless block_given?
+      o = Primitive.hash(o)
+      o.__each { |i| k = o.__k(i); v = o.__v(i); j = __index(k); __store(k, j ? yield(k, __v(j), v) : v) }
+    end
+    self
+  end
+  def transform_values; return to_enum(:transform_values) { size } unless block_given?; h = __copy; h.__each { |i| h.__set_at(i, yield(h.__v(i))) }; end
+  def transform_values!
+    return to_enum(:transform_values!) { size } unless block_given?
+    Primitive.check_frozen(self)
+    __each { |i| __set_at(i, yield(__v(i))) }
+  end
+  def transform_keys(map = (none = true; nil))
+    return to_enum(:transform_keys) { size } if none && !block_given?
+    map = Primitive.hash(map) unless none
+    h = {}
+    __each { |i| k = __k(i); v = __v(i); j = map&.__index(k); h[j ? map.__v(j) : block_given? ? yield(k) : k] = v }
+    h
+  end
+  def transform_keys!(map = (none = true; nil))
+    return to_enum(:transform_keys!) { size } if none && !block_given?
+    map = Primitive.hash(map) unless none
+    Primitive.check_frozen(self)
+    done = __like
+    old = __copy
+    old.__each do |i|
+      k = old.__k(i)
+      j = map&.__index(k)
+      n = j ? map.__v(j) : block_given? ? yield(k) : k
+      __del(k) unless done.key?(k)
+      __store(n, old.__v(i))
+      done[n] = true
+    end
+    self
+  end
+  def to_h
+    return __to_h unless block_given?
+    h = {}
+    __each do |i|
+      x = yield(__k(i), __v(i))
+      a = Primitive.try_ary(x) or raise TypeError, "wrong element type #{x.class} (expected array)"
+      raise ArgumentError, "element has wrong array length (expected 2, was #{a.size})" unless a.size == 2
+      h[a[0]] = a[1]
+    end
+    h
+  end
+  def to_proc; h = self; ->(k) { h[k] }; end
+  def freeze; super; end
+  Primitive.same_methods(self, :each, :each_pair)
+  Primitive.same_methods(self, :select, :filter)
+  Primitive.same_methods(self, :select!, :filter!)
+  Primitive.same_methods(self, :update, :merge!)
 end
 class Range
   def each
