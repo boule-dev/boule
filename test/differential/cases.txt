@@ -457,3 +457,39 @@ b = [5, 6, 7, 8]; b[1..2] = [:x]; b[5] = 1; p b, b.slice!(1, 2), b, b.insert(-2,
 p [1, 2, 2, 3] - [2], [1, 1, 2] & [1], [1, 2] | [2, 3], [1, 2].intersect?([2]), [1, 2, 3].each_cons(2).to_a, [4, 5].each_with_index.to_a, [1, 2, 3, 4].partition(&:even?), %w[a b].cycle.lazy.map(&:upcase).first(3), [1, 2, 3].inject(:*), [[1, :a]].to_h, [1, 2].to_h { |x| [x, x * 2] }, [1, 2, 3].zip([4, 5], [6])
 [2.665, 2.675, 0.125, 0.45, 99.55, 4.35, 1e-5, 1234567.891].each { |x| puts "%.1f %.2f %.0f %.1e %.3g %g" % [x] * 6 rescue puts [1, 2, 0].map { |n| "%.#{n}f" % x }.join(" "), "%.1e %.3g" % [x, x] }
 p [*1..99].sample(12, random: Random.new(3)), [*1..99].sample(20, random: Random.new(3)), [*1..9].sample(2, random: Random.new(3)), Random.new(5).rand(2**70), Random.new(2**40).rand(1000), Random.new(42).bytes(4).bytes
+### unicode_normalize
+FORMS = %i[nfc nfd nfkc nfkd]
+def mix(h, s) = s.each_codepoint.inject(h) { |x, c| (x * 31 + c) & 0xffffffff }
+FORMS.each do |f| # every character, a block at a time so that a difference shows roughly where it is
+  sums = (0..0x2ffff).step(0x4000).map do |from|
+    (from...from + 0x4000).inject(0) do |h, c|
+      next h if c.between?(0xd800, 0xdfff)
+      s = [c].pack("U")
+      mix(h, s.unicode_normalize(f)) + (s.unicode_normalized?(f) ? 1 : 0)
+    end
+  end
+  p [f, sums]
+end
+changing = [*0xa0..0x2ff, *0x340..0x3d6, *0x900..0x9ff, *0xf40..0xfbc, *0x1e00..0x1fff, *0x3040..0x30ff, *0xfb1d..0xfb4f, *0x1d15e..0x1d164]
+marks = [*0x300..0x36f, 0x93c, 0x94d, 0x9be, 0x9d7, *0xf71..0xf84, 0x3099, 0x309a, *0x5b0..0x5bd, 0x1d165, 0x1d16e]
+hangul = [0x1100, 0x1112, 0x1161, 0x1175, 0x11a7, 0x11a8, 0x11c2, 0x11c3, 0xac00, 0xac01, 0xd788, 0xd7a3, 0x3131, 0x314f, 0xffa1, 0xffc2]
+pools = [changing, marks, marks, hangul, [*0x41..0x7a]]
+rnd = Random.new(1)
+strings = Array.new(4000) { Array.new(rnd.rand(1..8)) { pool = pools[rnd.rand(5)]; pool[rnd.rand(pool.size)] }.pack("U*") }
+FORMS.each { |f| p strings.each_slice(400).map { |a| a.inject(0) { |h, s| mix(h, s.unicode_normalize(f)) * 2 + (s.unicode_normalized?(f) ? 1 : 0) } } }
+### unicode_normalize_edges
+def try; p yield; rescue => e; puts "#{e.class}: #{e.message}"; end
+bad = "a\xFFé"
+%i[nfc nfkd other].each { |f| try { bad.unicode_normalize(f) }; try { bad.unicode_normalized?(f) }; try { "abc".unicode_normalize(f) }; try { "".unicode_normalized?(f) } }
+[nil, "nfd", 3].each { |f| try { "é".unicode_normalize(f) } }; try { "é".unicode_normalize(:nfc, 1) }
+ascii = "abc".encode("US-ASCII"); p ascii.unicode_normalize.equal?(ascii), ascii.unicode_normalize(:other), ascii.unicode_normalized?(:other), "abc".then { |s| s.unicode_normalize.equal?(s) }
+%w[UTF-16LE UTF-16BE UTF-32LE UTF-32BE].each do |e|
+  s = "e\u0301か\u3099".encode(e); r = s.unicode_normalize
+  p r.encoding, r.encode("UTF-8"), s.unicode_normalized?, s.unicode_normalized?(:nfd); try { s.unicode_normalize(:other) }
+end
+%w[UTF8-MAC UTF-16 BINARY Shift_JIS].each { |e| s = "abc".dup.force_encoding(e); try { s.unicode_normalize(:other) }; try { s.unicode_normalized? } }
+["é", "abc".encode("US-ASCII")].each { |s| s.freeze; try { s.unicode_normalize! }; try { s.unicode_normalize!(:other) } }
+class Name < String; end
+s = Name.new("e\u0301"); p s.unicode_normalize.class, s.unicode_normalize!.equal?(s), s, s.class
+p ("a" + "\u0301\u0316" * 20000).unicode_normalize(:nfd) == "a" + "\u0316" * 20000 + "\u0301" * 20000
+p "f\u0323\u0f73 I\u0f75\u0311".unicode_normalize(:nfd).codepoints, "\u1100\u1161\u11a8 \uac00\u11a8 \uac01\u11a8".unicode_normalize.codepoints
