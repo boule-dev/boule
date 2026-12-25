@@ -210,4 +210,166 @@ public class HostingTests
                 .ClassName
         );
     }
+
+    const string Failing = """
+        def lines_inner(x)
+          y = x + 1
+          DotNet::System::Int32.parse("no") if y > 0
+        end
+
+        def lines_outer
+          [1].each do |x|
+            lines_inner(x)
+          end
+        end
+        """;
+
+    static string TraceOf(Action body)
+    {
+        Ruby.LineNumbersInStackTraces = true;
+        try
+        {
+            return Assert.Throws<FormatException>(body).StackTrace;
+        }
+        finally
+        {
+            Ruby.LineNumbersInStackTraces = false;
+        }
+    }
+
+    static void HasLines(string trace, params string[] expected)
+    {
+        int at = 0;
+        foreach (var e in expected)
+        {
+            int next = trace.IndexOf(e + Environment.NewLine, at);
+            Assert.True(next >= 0, $"{e} is missing in\n{trace}");
+            at = next;
+        }
+    }
+
+    [Fact]
+    public void StackTracesCanHaveRubyLines()
+    {
+        var trace = TraceOf(() =>
+        {
+            Ruby.Eval(Failing, "rules.rb", 10);
+            Ruby.Call("lines_outer");
+        });
+        HasLines(trace, "in rules.rb:line 12", "in rules.rb:line 17", "in rules.rb:line 16");
+        HasLines(
+            TraceOf(() =>
+            {
+                Ruby.Eval(Failing, "rules.rb", 10);
+                Ruby.Eval("Fiber.new {\n lines_outer }.resume", "fiber.rb");
+            }),
+            "in rules.rb:line 12",
+            "in rules.rb:line 17",
+            "in fiber.rb:line 2",
+            "in fiber.rb:line 2"
+        );
+        var plain = Assert.Throws<FormatException>(() =>
+        {
+            Ruby.Eval(Failing, "rules.rb", 10);
+            Ruby.Call("lines_outer");
+        });
+        Assert.DoesNotContain("rules.rb", plain.StackTrace);
+        Assert.Equal("rules.rb:12:in 'Object#lines_inner'", RubyException.BacktraceOf(plain)[0]);
+    }
+
+    [Theory]
+    [InlineData("def self.ml_two(a, b) = DotNet::System::Int32.parse('no')\nml_two(\n 1,\n 2\n)", 2)]
+    [InlineData("def self.ml_boom = DotNet::System::Int32.parse('no')\nself\n .itself\n .ml_boom\n .itself", 4)]
+    [InlineData("def self.ml_kw(a:, b:) = DotNet::System::Int32.parse('no')\n1\nml_kw(\n a: 1,\n b: 2)", 3)]
+    [InlineData("def self.ml_blk = yield\nx = 1\nml_blk do\n x\n DotNet::System::Int32.parse(\n 'no')\nend", 3)]
+    [InlineData("class Plus\n def +(o) = DotNet::System::Int32.parse('no')\nend\nx = Plus.new +\n 1 +\n 2", 4)]
+    public void CallsOverSeveralLinesHaveTheLineRubyGives(string code, int line)
+    {
+        FormatException thrown = null;
+        var trace = TraceOf(() =>
+        {
+            try
+            {
+                Ruby.Eval(code, "multi.rb");
+            }
+            catch (FormatException e)
+            {
+                thrown = e;
+                throw;
+            }
+        });
+        var last = trace.Split(Environment.NewLine).Last(l => l.Contains("multi.rb"));
+        Assert.EndsWith($"in multi.rb:line {line}", last);
+        Assert.StartsWith($"multi.rb:{line}:", RubyException.BacktraceOf(thrown)[^1]);
+    }
+
+    [Fact]
+    public void CodeWithTooManyStringsRunsWithoutLines()
+    {
+        var code = string.Concat(
+            Enumerable.Range(0, 1200).Select(i => $"def big{i} = '{i}{new string('x', 8000)}'\n")
+        );
+        Ruby.LineNumbersInStackTraces = true;
+        try
+        {
+            Assert.Equal(8002, Ruby.Eval<int>(code + "big42.size"));
+        }
+        finally
+        {
+            Ruby.LineNumbersInStackTraces = false;
+        }
+    }
+
+    [Fact]
+    public void StackTracesOfFilesHaveRubyLines()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"boule-{Guid.NewGuid():N}.rb");
+        File.WriteAllText(path, Failing + "\nlines_outer\n");
+        try
+        {
+            HasLines(
+                TraceOf(() => Ruby.Load(path)),
+                $"in {path}:line 3",
+                $"in {path}:line 8",
+                $"in {path}:line 7",
+                $"in {path}:line 11"
+            );
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public void LineNumbersDoNotChangeWhatRuns()
+    {
+        Ruby.LineNumbersInStackTraces = true;
+        try
+        {
+            Assert.Equal(3, Ruby.Eval<int>("eval('1 + 2')"));
+            Assert.Equal(3, Ruby.Eval<int>("x = 1; binding.local_variable_get(:x) + 2"));
+            Assert.Equal("SyntaxError", Assert.Throws<RubyException>(() => Ruby.Eval("def")).ClassName);
+            foreach (int line in new[] { -5, 0, 1, 0xfeefee, int.MaxValue - 5 })
+                Assert.Equal(3, Ruby.Eval<int>("1 +\n2", "", line));
+            Assert.Equal(3, Ruby.Eval<int>(new string(' ', 70000) + "1 + 2"));
+            Assert.Equal(
+                "[1, 2, 5]",
+                Ruby.Eval(
+                    """
+                    class LinesEval; X = 5; def initialize = @a = 1; end
+                    LinesEval.class_eval("def b = X")
+                    o = LinesEval.new
+                    [o.instance_eval("@a"), o.instance_eval("def z = 2; z"), o.b]
+                    """
+                ).ToString()
+            );
+            var e = Assert.Throws<RubyException>(() => Ruby.Eval("\nraise 'x'", "own.rb", 3));
+            Assert.Equal("own.rb:4:in '<top (required)>'", e.RubyBacktrace[0]);
+        }
+        finally
+        {
+            Ruby.LineNumbersInStackTraces = false;
+        }
+    }
 }

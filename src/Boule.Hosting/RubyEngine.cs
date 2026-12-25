@@ -25,6 +25,18 @@ public sealed class RubyEngine
     }
 
     /// <summary>
+    /// Whether .NET stack traces show the file and line of Ruby methods. Off by default; applies to code compiled from then on,
+    /// so set it before loading any. The code runs as fast, but takes longer to compile, because every method is compiled at
+    /// once instead of on its first call. Code that uses <c>eval</c> or <c>binding</c> stays without lines,
+    /// and so does code with more strings than one assembly can hold.
+    /// </summary>
+    public bool LineNumbersInStackTraces
+    {
+        get => Compiler.Symbols;
+        set => Compiler.Symbols = value;
+    }
+
+    /// <summary>
     /// Runs Ruby code and returns the value of its last expression. Methods, classes and globals it defines stay; its local
     /// variables do not.
     /// </summary>
