@@ -7,7 +7,10 @@ namespace Boule.Runtime;
 
 public static partial class RT
 {
-    public static readonly Stream Out = new BufferedStream(Console.OpenStandardOutput(), 65536);
+    // unbuffered under a debugger, so output appears as the user steps
+    public static readonly Stream Out = System.Diagnostics.Debugger.IsAttached
+        ? Console.OpenStandardOutput()
+        : new BufferedStream(Console.OpenStandardOutput(), 65536);
 
     public static Value Big(BigInteger v) =>
         v >= long.MinValue && v <= long.MaxValue ? new Value((long)v) : new RBig(v);

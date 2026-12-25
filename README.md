@@ -63,6 +63,25 @@ Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
 | `BOULE_EAGER=1` | compile all methods up front |
 | `BOULE_TIME=1`, `BOULE_TRACE=1` | print start-up timings, .NET stack traces |
 
+## Debug
+
+Any .NET debugger can set breakpoints in `.rb` files, step, inspect values and stop at uncaught errors, also inside Fibers.
+Use a published build and `run --debug`. For VS Code with a debugger of type `coreclr`:
+
+```json
+{
+  "type": "coreclr",
+  "request": "launch",
+  "name": "Ruby (Boule)",
+  "program": "/path/to/artifacts/dist/boule",
+  "args": ["run", "--debug", "${file}"],
+  "cwd": "${workspaceFolder}"
+}
+```
+
+In watches and conditions, a Ruby value's `Inspect` gives its Ruby form: `price.Inspect == "25"`.
+`test/debugger/run.py` runs this against [netcoredbg](https://github.com/Samsung/netcoredbg); the VS Code setup itself is untested.
+
 ## License
 
 [MIT](LICENSE). See also [third-party notices](THIRD-PARTY-NOTICES.md).

@@ -29,7 +29,8 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,
   and a method defined in a block shows without its class. In a resumed Fiber, callers above the rescuing method are missing,
   also from `caller`
-- `--debug` and the PDBs are checked through .NET stack traces only. No interactive debugger has been tried
+- Debugging is tested with netcoredbg only, not with Visual Studio or the C# extension's debugger. Variables captured by a
+  block appear under `captured` or `this.e` with a `v_` prefix, and netcoredbg shows a value's Ruby form in its `Inspect` member
 - `--debug` is ignored for files that use `eval` or `binding`
 - No C extensions
 - `sort {}`, `Array.new {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them

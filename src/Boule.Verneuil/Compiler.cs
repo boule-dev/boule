@@ -80,6 +80,8 @@ public sealed class Compiler
     // Compile cache: key covers source, path and the exact compiler build. Code using eval/binding embeds compiler scopes and is not cached.
     public static Code CompileFile(byte[] src, string file)
     {
+        if (ForDebugger && CompileForDebugger(src, file) is { } debuggable)
+            return debuggable;
         string p = null;
         if (cache != null)
         {
@@ -270,8 +272,11 @@ public sealed class Compiler
             debug = debug,
         }.Run(root);
 
+    /// <summary>Set by `boule run --debug`; applies to required files too.</summary>
+    public static bool ForDebugger;
+
     /// <summary>Compiles for a debugger: a real in-memory assembly with symbols. Null if the file uses eval or binding.</summary>
-    public static Code CompileForDebugger(byte[] src, string file)
+    static Code CompileForDebugger(byte[] src, string file)
     {
         var output = new MemoryStream();
         try
@@ -725,6 +730,7 @@ public sealed class Compiler
                 : null;
         Done[node] = r = (t, cb, ef);
         var tables = new List<(int, int)>[2];
+        var label = Label(s);
         foreach (var asy in new[] { false, true })
         {
             var sig = new List<Type> { V, typeof(Proc) };
@@ -733,15 +739,24 @@ public sealed class Compiler
                     sig.Add(V);
             else
                 sig.Add(typeof(Value[]));
+            // Named after the Ruby method, for debuggers and .NET stack traces; the override is declared explicitly.
+            var slot = (asy ? "ACall" : "Call") + (simple ? np.ToString() : "N");
             var mb = t.DefineMethod(
-                (asy ? "ACall" : "Call") + (simple ? np.ToString() : "N"),
+                label + (asy ? FrameInfo.AsyncSuffix : ""),
                 MethodAttributes.Public
                     | MethodAttributes.Virtual
                     | MethodAttributes.HideBySig
+                    | MethodAttributes.NewSlot
                     | MethodAttributes.Final,
                 asy ? typeof(Task<Value>) : V,
                 sig.ToArray()
             );
+            t.DefineMethodOverride(mb, bt.GetMethod(slot));
+            if (Doc != null)
+            {
+                mb.DefineParameter(1, ParameterAttributes.None, "self");
+                mb.DefineParameter(2, ParameterAttributes.None, "block");
+            }
             // An inlined body has no stack frame, so hot code would report wrong lines. Devirtualisation is what matters for
             // speed, and it survives NoInlining.
             mb.SetImplementationFlags(
@@ -754,7 +769,7 @@ public sealed class Compiler
             fn.Body(ps, names, simple, body, node is DefNode);
         }
         var info = (
-            Label(s),
+            label,
             File == FrameInfo.Prelude
                 ? FrameInfo.Encode([], [])
                 : FrameInfo.Encode(tables[0], tables[1])
@@ -1037,6 +1052,8 @@ sealed class Fn
         if (s.Env != null)
         {
             env = g.DeclareLocal(s.Env);
+            if (C.Doc != null)
+                env.SetLocalSymInfo("captured"); // locals shared with blocks
             g.Emit(Newobj, s.EnvC);
             St(env);
             if (s.EnvP != null)

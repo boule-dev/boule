@@ -44,4 +44,12 @@
       StandardOutputImportance="low"
     />
   </Target>
+
+  <!-- without symbols for our own assemblies, debuggers step through Ruby code only -->
+  <Target Name="DropSymbols" AfterTargets="Publish">
+    <ItemGroup>
+      <OwnSymbols Include="$(PublishDir)*.pdb" />
+    </ItemGroup>
+    <Delete Files="@(OwnSymbols)" />
+  </Target>
 </Project>

@@ -53,7 +53,8 @@ invariant: `E(node)` starts with an empty evaluation stack, so a try block or an
   as the exception passes through each awaiting method.
 - Frames from `prelude.rb` take the position of the Ruby code that called them, like CRuby's C methods.
 - `boule build` embeds a portable PDB. `boule run --debug` compiles the file to an unoptimised assembly with symbols, so .NET
-  debuggers can bind to the Ruby source.
+  debuggers can bind to the Ruby source. Published builds leave out Boule's own symbols, which keeps stepping inside Ruby code.
+- Emitted methods are named after the Ruby method (`Cart#add`) and override their `Call*` slot explicitly.
 
 ## eval
 

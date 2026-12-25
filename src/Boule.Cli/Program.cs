@@ -63,7 +63,8 @@ static class Program
                     return 2;
             }
         }
-        catch (RubyError e)
+        // under a debugger, let it see the error as unhandled, at the place it happened
+        catch (RubyError e) when (!Debugger.IsAttached)
         {
             RT.Out.Flush();
             Console.Error.Write(Backtrace.Report(e.Exc));
@@ -71,7 +72,7 @@ static class Program
                 Console.Error.WriteLine(e.StackTrace);
             return 1;
         }
-        catch (Exception e)
+        catch (Exception e) when (!Debugger.IsAttached)
         {
             RT.Out.Flush();
             Console.Error.WriteLine(e);
@@ -101,13 +102,13 @@ static class Program
         Boot();
         var boot = clock.Elapsed.TotalMilliseconds;
         LoadPrelude();
+        Compiler.ForDebugger = debug;
         var prelude = clock.Elapsed.TotalMilliseconds - boot;
         RT.CObject.K["ARGV"] = new RArray(rubyArgs.Select(a => (Value)a).ToArray());
 
         var code = file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
             ? LoadCompiled(file)
-            : (debug ? Compiler.CompileForDebugger(File.ReadAllBytes(file), file) : null)
-                ?? RT.Host.CompileFile(File.ReadAllBytes(file), file);
+            : RT.Host.CompileFile(File.ReadAllBytes(file), file);
         // a saved program reports the source it was built from
         if (code.GetType().GetCustomAttribute<RubyFrameAttribute>() is { } origin)
             Backtrace.MainFile = origin.Info.File;

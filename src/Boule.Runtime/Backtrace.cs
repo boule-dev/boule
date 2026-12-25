@@ -19,6 +19,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>The name prelude.rb is compiled under. Its frames borrow the caller's position, like CRuby's C methods.</summary>
     public const string Prelude = "prelude";
 
+    /// <summary>Ends the name of a body's async variant, the one Fibers run.</summary>
+    public const string AsyncSuffix = " (fiber)";
+
     public readonly string File = file,
         Label = label;
     (int Offset, int Line)[] sync,
@@ -196,7 +199,7 @@ public static class Backtrace
             {
                 // ensure and unmatched rescue rethrow, which lists the same activation twice
                 if (!(seam && r.Count > 0 && r[^1].Info == info))
-                    r.Add(new(info, m.Name.StartsWith('A'), f.GetILOffset()));
+                    r.Add(new(info, m.Name.EndsWith(FrameInfo.AsyncSuffix), f.GetILOffset()));
                 seam = false;
             }
             if (fromException && canTellRethrows)

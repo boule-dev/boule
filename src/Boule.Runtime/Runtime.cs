@@ -25,10 +25,12 @@ public class RBasic
 }
 
 // 16 bytes. O==null means Integer (full 64 bits); O==FloatTag means N holds the double bits. Neither allocates.
-[System.Diagnostics.DebuggerDisplay("{Boule.Runtime.RT.Inspect(this),nq}")]
+[System.Diagnostics.DebuggerDisplay("{Inspect,nq}")]
 public struct Value
 {
     public RBasic O;
+
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
     public long N;
 
     [MethodImpl(256)]
@@ -52,10 +54,22 @@ public struct Value
         N = BitConverter.DoubleToInt64Bits(d);
     }
 
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
     public double D => BitConverter.Int64BitsToDouble(N);
+
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
     public bool IsInt => O == null;
+
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
     public bool IsFlo => O == FloatTag;
+
+    [System.Diagnostics.DebuggerBrowsable(System.Diagnostics.DebuggerBrowsableState.Never)]
     public bool IsNil => O == NilO;
+
+    /// <summary>What Ruby's inspect returns; also what debuggers show.</summary>
+    public string Inspect => RT.Inspect(this);
+
+    public override string ToString() => Inspect;
 
     public static implicit operator Value(RBasic o) => new(o);
 
