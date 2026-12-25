@@ -1,11 +1,5 @@
 <Project>
-  <!-- Ruby projects inside this repository: like Sdk="Boule.Sdk/<version>", but with the compiler and runtime built here -->
+  <!-- Ruby projects inside this repository: like Sdk="Boule.Sdk/<version>" -->
   <Import Project="../src/Boule.Sdk/Sdk/Sdk.props" />
-  <PropertyGroup>
-    <BouleCompiler>$(MSBuildThisFileDirectory)../src/Boule.Cli/bin/$(Configuration)/$(TargetFramework)/boule.dll</BouleCompiler>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Boule.Hosting/Boule.Hosting.csproj" />
-    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Boule.Cli/Boule.Cli.csproj" ReferenceOutputAssembly="false" Private="false" />
-  </ItemGroup>
+  <Import Project="Boule.props" />
 </Project>

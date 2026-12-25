@@ -1,0 +1,8 @@
+<!-- outside this repository, once the packages exist: <PackageReference Include="Boule.Build" Version="0.0.1" /> and no imports -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <Import Project="../../eng/Boule.props" />
+  <Import Project="../../src/Boule.Sdk/build/Boule.Build.targets" />
+</Project>

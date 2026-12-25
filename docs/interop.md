@@ -1,7 +1,8 @@
 # Ruby and .NET
 
 First version; the public API may still change. Runnable examples: [examples/embedding](../examples/embedding/Program.cs) (C#
-running Ruby), [examples/library](../examples/library) (C# referencing a Ruby project) and [examples/dotnet.rb](../examples/dotnet.rb) (Ruby using .NET).
+running Ruby), [examples/library](../examples/library) (C# referencing a Ruby project), [examples/mixed](../examples/mixed) (both
+in one project) and [examples/dotnet.rb](../examples/dotnet.rb) (Ruby using .NET).
 
 ## Ruby from C#
 
@@ -124,6 +125,39 @@ made it; any other compiles the source when the DLL loads. `<EmbedRubySource>fal
 update of Boule the DLL must then be built again. Files that use `eval`, `binding` or `local_variables` always need their source.
 
 Ruby can use such a DLL, and any C# or F# project, through `DotNet::`: `DotNet::Greeter.Greet("Bob")`.
+
+### Ruby files in a C#, F# or VB project
+
+A .NET project compiles one language. With the package `Boule.Build`, `.rb` files in it are compiled too, into a second DLL named
+`<project>.Ruby.dll` that is built first and that the project references:
+
+```xml
+<PackageReference Include="Boule.Build" Version="0.0.1" />
+```
+
+```ruby
+# discount.rb in Shop.csproj
+module Discount
+  #: (Integer) -> String
+  def self.for(cents) = DotNet::Money.Format(cents * 90 / 100)
+end
+```
+
+```csharp
+Console.WriteLine(Discount.For(12_000));
+public static class Money { public static string Format(long cents) => $"{cents / 100m:0.00}"; }
+```
+
+Everything above applies here too, and:
+
+- The compiler checks calls from C# into Ruby. In the other direction Ruby finds the project's classes with `DotNet::` when it
+  runs, so a mistake there shows only then.
+- Use the full name: VB puts classes into a namespace named like the project (`DotNet::Shop::Money`).
+- `Shop.rb` or `shop.rb` runs first and requires the others; `<RubyMain>` names a different file. A single file needs neither.
+- All `.rb` files below the project are compiled. `<EnableDefaultRubyItems>false</EnableDefaultRubyItems>` turns that off, and
+  `<RubyCompile Include="..." />` adds files.
+- `dotnet publish` and `dotnet pack` include the second DLL. A project that references yours finds it at run time, but does not
+  see the Ruby classes at compile time; from a package it does.
 
 ## .NET from Ruby
 

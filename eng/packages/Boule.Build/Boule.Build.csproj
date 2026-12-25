@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- the package Boule.Build: compiles .rb files in C#, F# and VB projects -->
+  <PropertyGroup>
+    <PackageId>Boule.Build</PackageId>
+    <Description>Compiles Ruby files in C#, F# and Visual Basic projects.</Description>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <NoWarn>$(NoWarn);NU5100;NU5128</NoWarn>
+    <Built>$(MSBuildThisFileDirectory)../../../src/Boule.Cli/bin/$(Configuration)/$(TargetFramework)/</Built>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../../src/Boule.Cli/Boule.Cli.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <!-- a dependency of this package -->
+    <ProjectReference Include="../Boule/Boule.csproj" />
+    <None Include="../../../src/Boule.Sdk/build/Boule.Build.targets" Pack="true" PackagePath="build" />
+    <None Include="../../../src/Boule.Sdk/Sdk/Compile.targets" Pack="true" PackagePath="Sdk" />
+    <None Include="$(Built)*" Exclude="$(Built)*.pdb;$(Built)*.xml" Pack="true" PackagePath="tools" />
+    <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+  </ItemGroup>
+</Project>

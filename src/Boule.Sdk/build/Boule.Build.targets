@@ -1,0 +1,41 @@
+<Project>
+  <!-- .rb files in a C#, F# or VB project: they become a second DLL, built first, which the project references -->
+  <Import Project="$(MSBuildThisFileDirectory)../Sdk/Compile.targets" />
+
+  <Target Name="PrepareRuby" DependsOnTargets="ResolveTargetingPackAssets">
+    <PropertyGroup>
+      <RubyOutput>$(IntermediateOutputPath)$(AssemblyName).Ruby.dll</RubyOutput>
+      <RubyArguments>$(IntermediateOutputPath)$(MSBuildProjectName).boule.rsp</RubyArguments>
+    </PropertyGroup>
+    <ItemGroup>
+      <RubyReference Include="@(Reference->WithMetadataValue('FrameworkReferenceName', 'Microsoft.NETCore.App'))" />
+    </ItemGroup>
+  </Target>
+
+  <Target
+    Name="ReferenceRuby"
+    BeforeTargets="ResolveAssemblyReferences"
+    DependsOnTargets="PrepareRuby;CompileRuby"
+    Condition="'@(RubyCompile)' != ''"
+  >
+    <ItemGroup>
+      <Reference Include="$([System.IO.Path]::GetFullPath('$(RubyOutput)', '$(MSBuildProjectDirectory)'))" Private="true" />
+    </ItemGroup>
+  </Target>
+
+  <!-- MSBuild's own list of files to clean leaves out references -->
+  <Target Name="CleanRuby" BeforeTargets="CoreClean">
+    <ItemGroup>
+      <Clean Include="$(IntermediateOutputPath)$(AssemblyName).Ruby.dll" />
+    </ItemGroup>
+  </Target>
+
+  <PropertyGroup>
+    <TargetsForTfmSpecificBuildOutput>$(TargetsForTfmSpecificBuildOutput);PackRuby</TargetsForTfmSpecificBuildOutput>
+  </PropertyGroup>
+  <Target Name="PackRuby" DependsOnTargets="PrepareRuby" Condition="'@(RubyCompile)' != ''">
+    <ItemGroup>
+      <BuildOutputInPackage Include="$(RubyOutput)" />
+    </ItemGroup>
+  </Target>
+</Project>

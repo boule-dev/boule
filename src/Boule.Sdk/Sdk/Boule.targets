@@ -2,44 +2,20 @@
   <!-- the counterpart of Microsoft.CSharp.targets -->
   <Import Project="$(MSBuildToolsPath)/Microsoft.Common.targets" />
 
-  <PropertyGroup>
-    <BouleCompiler Condition="'$(BouleCompiler)' == ''">$(MSBuildThisFileDirectory)../tools/boule.dll</BouleCompiler>
-    <BouleArguments>$(IntermediateOutputPath)$(MSBuildProjectName).boule.rsp</BouleArguments>
-  </PropertyGroup>
-  <ItemGroup>
-    <FileWrites Include="$(BouleArguments)" />
-  </ItemGroup>
-
   <!-- .resx files and the like are not supported -->
   <Target Name="CreateManifestResourceNames" />
 
-  <!-- only changes when an option or the list of files does, which then makes CoreCompile run -->
-  <Target Name="WriteBouleArguments" DependsOnTargets="GetAssemblyVersion">
+  <Target Name="PrepareRuby" DependsOnTargets="FindReferenceAssembliesForReferences">
     <Error Condition="'@(RubyCompile)' == ''" Text="The project has no .rb files." />
     <Error Condition="'$(OutputType)' != 'Library'" Text="A Ruby project can only be a library so far; remove OutputType." />
-    <ItemGroup>
-      <_BouleArgument Include="-o;@(IntermediateAssembly->'%(FullPath)')" />
-      <_BouleArgument Include="--root;$(MSBuildProjectDirectory)" />
-      <_BouleArgument Include="--main;$(RubyMain)" Condition="'$(RubyMain)' != ''" />
-      <_BouleArgument Include="--no-source" Condition="'$(EmbedRubySource)' != 'true'" />
-      <_BouleArgument Include="--version;$(AssemblyVersion)" Condition="'$(AssemblyVersion)' != ''" />
-      <_BouleArgument Include="--file-version;$(FileVersion)" Condition="'$(FileVersion)' != ''" />
-      <_BouleArgument Include="--informational-version;$(InformationalVersion)" Condition="'$(InformationalVersion)' != ''" />
-      <_BouleArgument Include="--framework;$(TargetFrameworkMoniker)" />
-      <_BouleReference Include="@(ReferencePathWithRefAssemblies)" />
-    </ItemGroup>
     <PropertyGroup>
-      <_BouleLines>@(_BouleArgument, '%0A')%0A@(_BouleReference->'--reference%0A%(FullPath)', '%0A')%0A@(RubyCompile->'%(FullPath)', '%0A')</_BouleLines>
+      <RubyOutput>@(IntermediateAssembly)</RubyOutput>
+      <RubyArguments>$(IntermediateOutputPath)$(MSBuildProjectName).boule.rsp</RubyArguments>
     </PropertyGroup>
-    <WriteLinesToFile File="$(BouleArguments)" Lines="$(_BouleLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+    <ItemGroup>
+      <RubyReference Include="@(ReferencePathWithRefAssemblies)" />
+    </ItemGroup>
   </Target>
 
-  <Target
-    Name="CoreCompile"
-    DependsOnTargets="FindReferenceAssembliesForReferences;WriteBouleArguments"
-    Inputs="@(RubyCompile);$(BouleArguments);$(BouleCompiler);$(MSBuildAllProjects)"
-    Outputs="@(IntermediateAssembly)"
-  >
-    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build --library &quot;@$(BouleArguments)&quot;" />
-  </Target>
+  <Target Name="CoreCompile" DependsOnTargets="PrepareRuby;CompileRuby" />
 </Project>

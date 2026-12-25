@@ -2,10 +2,7 @@
   <PropertyGroup>
     <LanguageTargets>$(MSBuildThisFileDirectory)Boule.targets</LanguageTargets>
   </PropertyGroup>
-  <ItemGroup Condition="'$(EnableDefaultRubyItems)' == 'true'">
-    <RubyCompile Include="**/*.rb" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
-    <None Remove="@(RubyCompile)" />
-  </ItemGroup>
+  <Import Project="$(MSBuildThisFileDirectory)Compile.targets" />
   <!-- the version of Boule this SDK was packed with; inside Boule's repository the projects are referenced instead -->
   <Import Project="$(MSBuildThisFileDirectory)Boule.Version.props" Condition="Exists('$(MSBuildThisFileDirectory)Boule.Version.props')" />
   <ItemGroup Condition="'$(BouleVersion)' != ''">

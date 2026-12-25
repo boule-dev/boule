@@ -128,6 +128,8 @@ public sealed class LibraryBuilder
                 ? main
                 : throw new BuildError(null, 0, 0, $"the main file {Main} is not part of the project");
         }
+        if (name.EndsWith(".Ruby")) // the DLL next to that of a C# or F# project
+            name = name[..^".Ruby".Length];
         static string Plain(string s) => s.Replace("_", "").Replace("-", "").Replace(".", "").ToLowerInvariant();
         return files.Count == 1
             ? files[0]

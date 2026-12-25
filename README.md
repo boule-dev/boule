@@ -58,6 +58,8 @@ end
 string s = Greeter.Greet("Ada");
 ```
 
+`.rb` files can also go straight into a C#, F# or VB project.
+
 See [docs/interop.md](docs/interop.md) and [examples](examples).
 
 ## Layout
@@ -69,7 +71,7 @@ See [docs/interop.md](docs/interop.md) and [examples](examples).
 | `src/Boule.Loupe` | Onigmo-compatible regex engine, with System.Text.RegularExpressions as an optional second engine |
 | `src/Boule.Hosting` | `RubyEngine`, for running Ruby inside a .NET program |
 | `src/Boule.Build` | builds Ruby projects into DLLs for C# and F#: RBS types, public classes |
-| `src/Boule.Sdk` | the MSBuild SDK behind `.rbproj` |
+| `src/Boule.Sdk` | the MSBuild files behind `.rbproj`, and for `.rb` files in other projects |
 | `src/Boule.Cli` | the `boule` command |
 | `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects |
 | `bench` | benchmarks |

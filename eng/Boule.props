@@ -1,0 +1,10 @@
+<Project>
+  <!-- for projects with Ruby code inside this repository: the compiler and runtime built here instead of the packages -->
+  <PropertyGroup>
+    <BouleCompiler>$(MSBuildThisFileDirectory)../src/Boule.Cli/bin/$(Configuration)/$(TargetFramework)/boule.dll</BouleCompiler>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Boule.Hosting/Boule.Hosting.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../src/Boule.Cli/Boule.Cli.csproj" ReferenceOutputAssembly="false" Private="false" />
+  </ItemGroup>
+</Project>

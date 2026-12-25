@@ -1,0 +1,45 @@
+<Project>
+  <!--
+    What .rbproj projects and .rb files in other projects have in common. Set before CompileRuby runs: RubyOutput, the DLL to
+    write, RubyArguments, where to keep the compiler's arguments, and RubyReference, .NET reference assemblies.
+  -->
+  <PropertyGroup>
+    <BouleCompiler Condition="'$(BouleCompiler)' == ''">$(MSBuildThisFileDirectory)../tools/boule.dll</BouleCompiler>
+    <EnableDefaultRubyItems Condition="'$(EnableDefaultRubyItems)' == ''">true</EnableDefaultRubyItems>
+    <EmbedRubySource Condition="'$(EmbedRubySource)' == ''">true</EmbedRubySource>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(EnableDefaultRubyItems)' == 'true'">
+    <RubyCompile Include="**/*.rb" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Remove="@(RubyCompile)" />
+  </ItemGroup>
+
+  <!-- the file only changes when an option or the list of files does, which then makes CompileRuby run -->
+  <Target Name="WriteRubyArguments" DependsOnTargets="GetAssemblyVersion">
+    <ItemGroup>
+      <_RubyArgument Include="-o;$([System.IO.Path]::GetFullPath('$(RubyOutput)', '$(MSBuildProjectDirectory)'))" />
+      <_RubyArgument Include="--root;$(MSBuildProjectDirectory)" />
+      <_RubyArgument Include="--main;$(RubyMain)" Condition="'$(RubyMain)' != ''" />
+      <_RubyArgument Include="--no-source" Condition="'$(EmbedRubySource)' != 'true'" />
+      <_RubyArgument Include="--version;$(AssemblyVersion)" Condition="'$(AssemblyVersion)' != ''" />
+      <_RubyArgument Include="--file-version;$(FileVersion)" Condition="'$(FileVersion)' != ''" />
+      <_RubyArgument Include="--informational-version;$(InformationalVersion)" Condition="'$(InformationalVersion)' != ''" />
+      <_RubyArgument Include="--framework;$(TargetFrameworkMoniker)" />
+      <FileWrites Include="$(RubyArguments);$(RubyOutput)" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_RubyLines>@(_RubyArgument, '%0A')%0A@(RubyReference->'--reference%0A%(FullPath)', '%0A')%0A@(RubyCompile->'%(FullPath)', '%0A')</_RubyLines>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(RubyArguments)" Lines="$(_RubyLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target
+    Name="CompileRuby"
+    DependsOnTargets="WriteRubyArguments"
+    Inputs="@(RubyCompile);$(RubyArguments);$(BouleCompiler);$(MSBuildAllProjects)"
+    Outputs="$(RubyOutput)"
+  >
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build --library &quot;@$(RubyArguments)&quot;" />
+  </Target>
+</Project>
