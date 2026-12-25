@@ -19,6 +19,7 @@ sealed class PublicTypes
         run,
         typeOf;
     readonly ConstructorInfo nullable,
+        nullableParts,
         nullableContext;
 
     /// <param name="references">
@@ -38,6 +39,8 @@ sealed class PublicTypes
         typeOf = Core("System.Type").GetMethod("GetTypeFromHandle");
         const string services = "System.Runtime.CompilerServices.";
         nullable = Core(services + "NullableAttribute").GetConstructor([Core("System.Byte")]);
+        nullableParts = Core(services + "NullableAttribute")
+            .GetConstructor([Core("System.Byte").MakeArrayType()]);
         nullableContext = Core(services + "NullableContextAttribute").GetConstructor([Core("System.Byte")]);
     }
 
@@ -93,13 +96,13 @@ sealed class PublicTypes
             returns,
             [.. method.Parameters.Select(p => Clr(p.Type))]
         );
-        if (IsMarked(method.Returns))
-            m.DefineParameter(0, ParameterAttributes.None, null).SetCustomAttribute(MayBeNull);
+        if (Nullability(method.Returns) is { } result)
+            m.DefineParameter(0, ParameterAttributes.None, null).SetCustomAttribute(result);
         for (int i = 0; i < method.Parameters.Length; i++)
         {
             var p = m.DefineParameter(i + 1, ParameterAttributes.None, method.Parameters[i].Name);
-            if (IsMarked(method.Parameters[i].Type))
-                p.SetCustomAttribute(MayBeNull);
+            if (Nullability(method.Parameters[i].Type) is { } marked)
+                p.SetCustomAttribute(marked);
         }
 
         var g = m.GetILGenerator();
@@ -124,10 +127,19 @@ sealed class PublicTypes
         g.Emit(Ret);
     }
 
-    CustomAttributeBuilder MayBeNull => new(nullable, [(byte)2]);
-
-    static bool IsMarked(NetType t) =>
-        t is { Nullable: true, Kind: NetKind.String or NetKind.Object or NetKind.RubyValue };
+    /// <summary>Says which parts of a type may be null; nothing if none, as the class says already.</summary>
+    CustomAttributeBuilder Nullability(NetType t)
+    {
+        // one byte for each reference type, from the outside in: 1 never null, 2 may be null
+        static IEnumerable<byte> Parts(NetType t) =>
+            t.IsValue || t.Kind == NetKind.Void
+                ? []
+                : (t.Of ?? []).SelectMany(Parts).Prepend((byte)(t.Nullable ? 2 : 1));
+        var parts = Parts(t).ToArray();
+        return !parts.Contains((byte)2) ? null
+            : parts.Length == 1 ? new(nullable, [parts[0]])
+            : new(nullableParts, [parts]);
+    }
 
     Type Clr(NetType t)
     {
@@ -139,6 +151,9 @@ sealed class PublicTypes
             NetKind.Bool => Core("System.Boolean"),
             NetKind.String => Core("System.String"),
             NetKind.Object => Core("System.Object"),
+            NetKind.List => Core("System.Collections.Generic.IList`1").MakeGenericType(Clr(t.Of[0])),
+            NetKind.Dictionary => Core("System.Collections.Generic.IDictionary`2")
+                .MakeGenericType(Clr(t.Of[0]), Clr(t.Of[1])),
             _ => rubyValue,
         };
         return t.Nullable && type.IsValueType

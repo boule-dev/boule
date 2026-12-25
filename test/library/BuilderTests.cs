@@ -66,7 +66,11 @@ public sealed class BuilderTests : IDisposable
 
     [Theory]
     [InlineData("#: (Strin) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: this type cannot be exported yet: Strin.")]
-    [InlineData("#: (Array[String]) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: this type cannot be exported yet: Array[...]")]
+    [InlineData("#: (Set[String]) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: this type cannot be exported yet: Set[...]")]
+    [InlineData("#: (Array) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: say what the Array holds, for example Array[String]")]
+    [InlineData("#: (Array[Symbol]) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: this type cannot be exported yet: Symbol")]
+    [InlineData("#: (Hash[String?, Integer]) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: nil cannot be a key")]
+    [InlineData("#: (Array[String]) -> void\n  #: (Array[String?]) -> void\n  def self.a(x) = x", "two types that look the same to .NET: A(List<String>)")]
     [InlineData("#: (String -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: RBS syntax error")]
     [InlineData("#: () -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: the type does not fit the parameters of a")]
     [InlineData("# @rbs y: String\n  def self.a(x) = x", "(2,3): error BOULE0001: a has no parameter y")]

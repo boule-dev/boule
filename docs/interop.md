@@ -115,9 +115,13 @@ a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usu
 |---|---|---|
 | `Integer`, `Float` | `long`, `double` | the same |
 | `String`, `bool` | `string`, `bool` | the same |
+| `Array[T]` | `IList<T>` | the same |
+| `Hash[K, V]` | `IDictionary<K, V>` | the same |
 | `T?` | `T?` | `T?` |
 | `untyped` | `object?` | `RubyValue` |
 | `void`, `nil` | | `void` |
+
+Collections go by reference in both directions, see [below](#collections). In one, `untyped` is `object?`.
 
 **The Ruby source is in the DLL, readable by anyone who has it.** The compiled code only runs on the exact build of Boule that
 made it; any other compiles the source when the DLL loads. `<EmbedRubySource>false</EmbedRubySource>` leaves it out: after an

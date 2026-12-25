@@ -33,6 +33,40 @@ public class CatalogTests
     }
 
     [Fact]
+    public void PassesCollectionsByReference()
+    {
+        var words = new List<string> { "a" };
+        Assert.Same(words, Catalog.AddWord(words));
+        Assert.Equal(["a", "added"], words);
+        var counts = new Dictionary<string, long> { ["x"] = 1 };
+        Assert.Same(counts, Catalog.CountUp(counts));
+        Assert.Equal(2, counts["x"]);
+        // a Ruby Array, changed from here
+        IList<IDictionary<string, IList<long?>>> nested = Catalog.Nested();
+        Assert.Equal([1, null], nested[0]["a"]);
+        nested[0]["a"].Add(3);
+        nested[0]["b"] = [4];
+        Assert.Equal([1, null, 3], Catalog.Nested()[0]["a"]);
+        Assert.Equal([4], Catalog.Nested()[0]["b"]);
+        Assert.Null(Catalog.Loose());
+        Assert.Equal([1L, "k", null], Catalog.Loose(new Dictionary<object, object> { [1L] = 0, ["k"] = 0 }, [null]));
+        Assert.Throws<InvalidCastException>(() => Catalog.WrongItems());
+    }
+
+    [Fact]
+    public void SaysWhatMayBeNull()
+    {
+        var context = new NullabilityInfoContext();
+        NullabilityInfo Returned(string name) => context.Create(typeof(Catalog).GetMethods().First(m => m.Name == name).ReturnParameter);
+        Assert.Equal(NullabilityState.NotNull, Returned("AddWord").ReadState);
+        Assert.Equal(NullabilityState.NotNull, Returned("AddWord").GenericTypeArguments[0].ReadState);
+        Assert.Equal(NullabilityState.Nullable, Returned("Loose").ReadState);
+        Assert.Equal(NullabilityState.Nullable, Returned("Loose").GenericTypeArguments[0].ReadState);
+        var p = context.Create(typeof(Catalog).GetMethods().First(m => m.Name == "Loose" && m.GetParameters().Length == 2).GetParameters()[1]);
+        Assert.Equal((NullabilityState.NotNull, NullabilityState.Nullable), (p.ReadState, p.GenericTypeArguments[0].ReadState));
+    }
+
+    [Fact]
     public void LoadsEachFileOnceUnderItsOwnPath()
     {
         Assert.Equal(1, Catalog.TaxLoads());

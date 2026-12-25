@@ -12,9 +12,21 @@ enum NetKind
     String,
     Object,
     RubyValue,
+    List,
+    Dictionary,
 }
 
-readonly record struct NetType(NetKind Kind, bool Nullable = false);
+/// <param name="Of">What a list or dictionary holds.</param>
+readonly record struct NetType(NetKind Kind, bool Nullable = false, params NetType[] Of)
+{
+    public bool IsValue => Kind is NetKind.Long or NetKind.Double or NetKind.Bool;
+
+    /// <summary>What C# tells overloads apart by: nullable reference types are no types of their own.</summary>
+    public string Signature =>
+        Kind
+        + (Of is { Length: > 0 } ? $"<{string.Join(", ", Of.Select(t => t.Signature))}>" : "")
+        + (Nullable && IsValue ? "?" : "");
+}
 
 /// <summary>A .NET method to generate. Optional parameters and RBS overloads give several for one Ruby method.</summary>
 sealed record ExportedMethod(
@@ -26,7 +38,7 @@ sealed record ExportedMethod(
 {
     /// <summary>What C# tells overloads apart by.</summary>
     public string Signature =>
-        $"{Name}({string.Join(", ", Parameters.Select(p => p.Type.Kind is NetKind.String or NetKind.Object ? p.Type.Kind.ToString() : p.Type.ToString()))})";
+        $"{Name}({string.Join(", ", Parameters.Select(p => p.Type.Signature))})";
 }
 
 /// <summary>A Ruby module or class that becomes a static class.</summary>
@@ -72,7 +84,7 @@ sealed class BuildError(string file, int line, int column, string message, bool 
 /// </summary>
 sealed class ExportReader
 {
-    const string Supported = "Integer, Float, String, bool, nil, void, untyped and their optional forms (T?)";
+    const string Supported = "Integer, Float, String, bool, nil, void, untyped, Array[T], Hash[K, V] and their optional forms (T?)";
 
     readonly string path;
     readonly byte[] source;
@@ -511,7 +523,24 @@ sealed class ExportReader
             case "Types::ClassInstance":
                 var name = type.Node("name");
                 var path = (object[])name.Node("namespace")["path"];
-                if (path.Length > 0 || type.List("args").Length > 0)
+                var of = type.List("args");
+                if (path.Length > 0)
+                    break;
+                // the same type as parameter and result, so that what one method returns fits another
+                NetType Element(RbsNode t) => Convert(t, line, false);
+                switch ((name["name"], of.Length))
+                {
+                    case ("Array", 1):
+                        return new(NetKind.List, false, Element(of[0]));
+                    case ("Hash", 2):
+                        var key = Element(of[0]);
+                        if (key.Nullable && key.Kind != NetKind.Object)
+                            throw Error(line, "nil cannot be a key of a .NET dictionary");
+                        return new(NetKind.Dictionary, false, key with { Nullable = false }, Element(of[1]));
+                    case ("Array" or "Hash", 0):
+                        throw Error(line, $"say what the {name["name"]} holds, for example {(name["name"] is "Array" ? "Array[String]" : "Hash[String, Integer]")}");
+                }
+                if (of.Length > 0)
                     break;
                 switch (name["name"])
                 {
