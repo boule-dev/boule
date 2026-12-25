@@ -40,6 +40,21 @@ exceptions (`Unwind`) only when they have to cross C# code. C# code that calls a
 `rescue` and `ensure` bodies are emitted outside the IL handler, because await is not allowed inside one. The emitter keeps one
 invariant: `E(node)` starts with an empty evaluation stack, so a try block or an await is legal anywhere.
 
+## Line numbers and backtraces
+
+- Each emitted body keeps an IL offset to line table. A nop marks every line change, because the JIT always maps nops back to
+  IL. Nothing is maintained while the program runs. In-memory code registers its table with `Backtrace`, saved assemblies
+  carry it in `RubyFrameAttribute`.
+- Bodies are `NoInlining`: an inlined body has no stack frame, so hot code would report wrong lines. Devirtualisation is what
+  matters for speed. Of ten benchmarks only a loop around a nearly empty block got slower (11.9 to 16.3 ms).
+- `raise` does not walk the stack unless some loaded source mentions `backtrace`, `backtrace_locations`, `full_message` or `$@`.
+  Otherwise the exception's own .NET trace is used, which is complete for an error nobody rescues.
+- A resumed Fiber's callers are not on the physical stack. Their frames come from the exception's own trace, which .NET extends
+  as the exception passes through each awaiting method.
+- Frames from `prelude.rb` take the position of the Ruby code that called them, like CRuby's C methods.
+- `boule build` embeds a portable PDB. `boule run --debug` compiles the file to an unoptimised assembly with symbols, so .NET
+  debuggers can bind to the Ruby source.
+
 ## eval
 
 A scope that contains `eval`, `binding` or `local_variables` puts all its locals in an `Env`. The evaluated code is compiled as

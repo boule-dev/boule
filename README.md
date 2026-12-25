@@ -5,7 +5,7 @@
 > A *boule* is the single crystal of synthetic ruby grown by the Verneuil process: chemically real ruby, made another way.
 > That is also why the compiler is called **Verneuil**. The regex engine is **Loupe**, after the magnifier used to inspect gems.
 
-Status: working prototype. It runs real programs and passes 78.8% of ruby/spec's `language` examples, but most of the core
+Status: working prototype. It runs real programs and passes 79% of ruby/spec's `language` examples, but most of the core
 library is still missing. See [docs/status.md](docs/status.md).
 
 ## Build and run
@@ -19,6 +19,7 @@ dotnet build Boule.slnx -c Release
 alias boule="dotnet $PWD/src/Boule.Cli/bin/Release/net11.0/boule.dll"
 boule run app.rb
 boule build app.rb -o app.dll && boule run app.dll
+boule run --debug app.rb                # unoptimised, with symbols for a .NET debugger
 ```
 
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:

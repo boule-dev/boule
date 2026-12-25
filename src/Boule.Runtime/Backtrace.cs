@@ -1,0 +1,413 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text;
+
+namespace Boule.Runtime;
+
+/// <summary>Attached by Verneuil to every method and block in a saved assembly. In-memory code registers the same data directly.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class RubyFrameAttribute(string file, string label, byte[] lines) : Attribute
+{
+    public FrameInfo Info => new(file, label, lines);
+}
+
+/// <summary>Where a compiled body came from: file, label and an IL offset to line table for its sync and async variants.</summary>
+public sealed class FrameInfo(string file, string label, byte[] lines)
+{
+    /// <summary>The name prelude.rb is compiled under. Its frames borrow the caller's position, like CRuby's C methods.</summary>
+    public const string Prelude = "prelude";
+
+    public readonly string File = file,
+        Label = label;
+    (int Offset, int Line)[] sync,
+        async;
+
+    public bool Internal => File == Prelude;
+
+    /// <summary>Code given to eval; EvalTop is its outermost body, which the enclosing scope reached through Kernel#eval.</summary>
+    public bool InEval,
+        EvalTop;
+
+    public static byte[] Encode(
+        List<(int Offset, int Line)> sync,
+        List<(int Offset, int Line)> async
+    )
+    {
+        var s = new MemoryStream();
+        var w = new BinaryWriter(s);
+        foreach (var table in new[] { sync, async })
+        {
+            w.Write7BitEncodedInt(table.Count);
+            int o = 0,
+                l = 0;
+            foreach (var (offset, line) in table)
+            {
+                w.Write7BitEncodedInt(offset - o);
+                w.Write7BitEncodedInt((line - l) << 1 ^ (line - l) >> 31);
+                (o, l) = (offset, line);
+            }
+        }
+        return s.ToArray();
+    }
+
+    void Decode()
+    {
+        var r = new BinaryReader(new MemoryStream(lines));
+        (int, int)[] Table()
+        {
+            var t = new (int, int)[r.Read7BitEncodedInt()];
+            int o = 0,
+                l = 0;
+            for (int i = 0; i < t.Length; i++)
+            {
+                o += r.Read7BitEncodedInt();
+                int z = r.Read7BitEncodedInt();
+                l += (int)((uint)z >> 1) ^ -(z & 1);
+                t[i] = (o, l);
+            }
+            return t;
+        }
+        var first = Table();
+        async = Table();
+        Volatile.Write(ref sync, first);
+    }
+
+    public int LineAt(bool isAsync, int offset)
+    {
+        if (Volatile.Read(ref sync) == null)
+            Decode();
+        var t = isAsync ? async : sync;
+        int line = t.Length > 0 ? t[0].Line : 0;
+        foreach (var e in t)
+        {
+            if (e.Offset > offset)
+                break;
+            line = e.Line;
+        }
+        return line;
+    }
+}
+
+public readonly record struct RubyFrame(string File, int Line, string Label)
+{
+    public override string ToString() => $"{File}:{Line}:in '{Label}'";
+}
+
+/// <summary>What is known about where an exception was raised. Turned into Ruby frames only when somebody asks.</summary>
+public sealed class Trace : RBasic
+{
+    // A StackTrace taken at the raise covers every caller. An exception's own trace covers raise to rescue, costs nothing
+    // extra, and is the only source for callers that a resumed Fiber no longer has on the physical stack.
+    public StackTrace Captured;
+    public readonly List<Exception> Thrown = new();
+    RArray result;
+
+    public RArray Array =>
+        result ??= new RArray(Frames().Select(f => (Value)f.ToString()).ToArray());
+    List<RubyFrame> frames;
+
+    public List<RubyFrame> Frames()
+    {
+        if (frames != null)
+            return frames;
+        var raw = Captured == null ? [] : Backtrace.Raw(Captured, false);
+        var own = new List<Backtrace.Entry>();
+        foreach (var e in Thrown)
+        {
+            var part = Backtrace.Raw(new StackTrace(e, false), true);
+            if (own.Count == 0)
+                own = part;
+            else
+            {
+                // re-raised: carry on outwards from the activation that rescued it
+                int at = part.FindIndex(x => x.Info == own[^1].Info);
+                if (at >= 0)
+                    own.AddRange(part.Skip(at + 1));
+            }
+        }
+        return frames = Backtrace.ToRuby(own.Count > raw.Count ? own : raw);
+    }
+}
+
+public sealed class LocationObj : RObject
+{
+    public RubyFrame Frame;
+
+    public LocationObj(RubyFrame f)
+        : base(RT.CLocation)
+    {
+        Frame = f;
+    }
+}
+
+public static class Backtrace
+{
+    public readonly record struct Entry(FrameInfo Info, bool Async, int Offset);
+
+    static readonly ConcurrentDictionary<Type, FrameInfo> infos = new();
+
+    /// <summary>
+    /// Set by compiled code that mentions backtrace, full_message or $@. Until then raise skips the stack walk (7 us and up)
+    /// and relies on the exception's own trace, which is complete for errors nobody rescues.
+    /// </summary>
+    public static bool Wanted;
+
+    public static string MainFile;
+
+    public static void Register(Type t, FrameInfo info) => infos[t] = info;
+
+    static FrameInfo Find(Type t) =>
+        t == null || !t.IsSealed || !(t.IsSubclassOf(typeof(Code)) || t.IsSubclassOf(typeof(Proc)))
+            ? null
+            : infos.GetOrAdd(t, static x => x.GetCustomAttribute<RubyFrameAttribute>()?.Info);
+
+    [UnsafeAccessor(
+        UnsafeAccessorKind.Method,
+        Name = "get_IsLastFrameFromForeignExceptionStackTrace"
+    )]
+    static extern bool Rethrown(StackFrame f);
+
+    // builtins that run other Ruby files, by the name of the C# method in RT
+    static readonly Dictionary<string, FrameInfo> natives = new()
+    {
+        [nameof(RT.Require)] = new(FrameInfo.Prelude, "Kernel#require", null),
+        [nameof(RT.ReqRel)] = new(FrameInfo.Prelude, "Kernel#require_relative", null),
+        [nameof(RT.Load)] = new(FrameInfo.Prelude, "Kernel#load", null),
+    };
+
+    static bool canTellRethrows = true;
+
+    /// <summary>The Ruby activations in a .NET stack trace, innermost first, up to the enclosing Fiber's start.</summary>
+    public static List<Entry> Raw(StackTrace st, bool fromException)
+    {
+        var r = new List<Entry>();
+        bool seam = false;
+        foreach (var f in st.GetFrames())
+        {
+            var m = f.GetMethod();
+            var t = m?.DeclaringType;
+            if (t == typeof(FiberObj) && m.Name == nameof(FiberObj.Resume))
+                break;
+            if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
+                r.Add(new(native, false, 0));
+            else if (Find(t) is { } info)
+            {
+                // ensure and unmatched rescue rethrow, which lists the same activation twice
+                if (!(seam && r.Count > 0 && r[^1].Info == info))
+                    r.Add(new(info, m.Name.StartsWith('A'), f.GetILOffset()));
+                seam = false;
+            }
+            if (fromException && canTellRethrows)
+                try
+                {
+                    seam |= Rethrown(f);
+                }
+                catch (MissingMethodException)
+                {
+                    canTellRethrows = false;
+                }
+        }
+        return r;
+    }
+
+    public static List<RubyFrame> ToRuby(List<Entry> entries)
+    {
+        var r = new List<RubyFrame>();
+        var pending = new List<string>(); // prelude frames waiting for the position of their caller
+        foreach (var e in entries)
+        {
+            if (e.Info.Internal)
+            {
+                var name = e.Info.Label;
+                if (!name.StartsWith("block ") && !name.Contains("__") && name[0] != '<')
+                    pending.Add(name);
+                continue;
+            }
+            int line = e.Info.LineAt(e.Async, e.Offset);
+            foreach (var p in pending)
+                r.Add(new(e.Info.File, line, p));
+            pending.Clear();
+            var label = e.Info.Label;
+            if (label.EndsWith("<main>") && e.Info.File != MainFile && !e.Info.InEval)
+                label = label.Replace("<main>", "<top (required)>");
+            r.Add(new(e.Info.File, line, label));
+            if (e.Info.EvalTop)
+                pending.Add("Kernel#eval");
+        }
+        return r;
+    }
+
+    public static List<RubyFrame> Current(int skip) =>
+        ToRuby(Raw(new StackTrace(1, false), false)).Skip(skip).ToList();
+
+    /// <summary>The report CRuby prints for an exception nobody rescued.</summary>
+    public static string Report(RObject e)
+    {
+        var bt = RT.BacktraceOf(e);
+        var name = e.Class.Real().Name;
+        var msg = RT.ToS(RT.Send(e, "message"));
+        var b = new StringBuilder();
+        b.Append(bt is { L: > 0 } ? RT.ToS(bt.A[0]) : MainFile ?? "boule").Append(": ");
+        int nl = msg.IndexOf('\n');
+        if (msg == "")
+            b.Append(
+                "unhandled exception".Length > 0 && name == "RuntimeError"
+                    ? "unhandled exception"
+                    : name
+            );
+        else if (nl < 0)
+            b.Append(msg).Append(" (").Append(name).Append(')');
+        else
+            b.Append(msg.AsSpan(0, nl))
+                .Append(" (")
+                .Append(name)
+                .Append(')')
+                .Append(msg.AsSpan(nl));
+        b.Append('\n');
+        const int head = 8,
+            tail = 4;
+        int n = bt?.L ?? 0;
+        bool cut = e.Class.Is(RT.CSystemStackError) && n > head + tail + 5;
+        for (int i = 1; i < n; i++)
+        {
+            if (cut && i == head + 1)
+            {
+                b.Append("\t ... ").Append(n - i - tail).Append(" levels...\n");
+                i = n - tail;
+            }
+            b.Append("\tfrom ").Append(RT.ToS(bt.A[i])).Append('\n');
+        }
+        return b.ToString();
+    }
+}
+
+public static partial class RT
+{
+    public static RClass CLocation;
+    const string TraceVar = "@__bt";
+
+    public static void NeedTraces() => Backtrace.Wanted = true;
+
+    internal static void NoteRaise(RObject e, RubyError thrown)
+    {
+        if (e.Frozen)
+            return;
+        var old = IvAt(e, TraceVar).O;
+        if (old is Trace t)
+            t.Thrown.Add(thrown);
+        else if (old == NilO)
+        {
+            t = new Trace();
+            t.Thrown.Add(thrown);
+            // walking a stack that has just overflowed would take seconds
+            if (Backtrace.Wanted && !e.Class.Is(CSystemStackError))
+                t.Captured = new StackTrace(2, false);
+            IvPut(e, TraceVar, t);
+        }
+    }
+
+    static RObject FromNet(Exception e, RObject x)
+    {
+        var t = new Trace();
+        t.Thrown.Add(e);
+        IvPut(x, TraceVar, t);
+        return x;
+    }
+
+    /// <summary>Exception#backtrace: null when the exception was never raised.</summary>
+    public static RArray BacktraceOf(RObject e) =>
+        IvAt(e, TraceVar).O switch
+        {
+            Trace t => t.Array,
+            RArray a => a,
+            _ => null,
+        };
+
+    static void BootBacktrace()
+    {
+        var x = CException;
+        D0(x, "backtrace", s => BacktraceOf((RObject)s.O) is { } a ? a : Nil);
+        D0(x, "backtrace_locations", s =>
+            IvAt(s, TraceVar).O is Trace t ? Locations(t.Frames()) : Nil
+        );
+        D1(x, "set_backtrace", (s, a) =>
+        {
+            Value v = a.O is RString ? new RArray([a]) : a;
+            if (
+                !v.IsNil
+                && (
+                    v.O is not RArray l
+                    || l.Sp.ToArray().Any(i => i.O is not (RString or LocationObj))
+                )
+            )
+                throw Err(
+                    CTypeError,
+                    "backtrace must be an Array of String or an Array of Thread::Backtrace::Location"
+                );
+            IvPut((RObject)s.O, TraceVar, v);
+            return v;
+        });
+        DN(x, "full_message", (s, b, a) => V(Backtrace.Report((RObject)s.O)));
+
+        var bt = new RClass("Thread::Backtrace", CObject);
+        CLocation = new RClass("Thread::Backtrace::Location", CObject);
+        ((RClass)CObject.K["Thread"].O).K["Backtrace"] = bt;
+        bt.K["Location"] = CLocation;
+        RubyFrame F(Value s) => ((LocationObj)s.O).Frame;
+        D0(CLocation, "path", s => V(F(s).File));
+        D0(CLocation, "absolute_path", s => V(Path.GetFullPath(F(s).File)));
+        D0(CLocation, "lineno", s => (long)F(s).Line);
+        D0(CLocation, "label", s => V(F(s).Label));
+        D0(CLocation, "base_label", s =>
+        {
+            var l = F(s).Label;
+            l = l[(l.LastIndexOf(" in ") is >= 0 and var i ? i + 4 : 0)..];
+            return V(l[0] == '<' ? l : l[(l.LastIndexOfAny(['#', '.']) + 1)..]);
+        });
+        D0(CLocation, "to_s", s => V(F(s).ToString()));
+        D0(CLocation, "inspect", s => V(Inspect(V(F(s).ToString()))));
+
+        DN(CKernel, "caller", (s, b, a) =>
+            Slice(Backtrace.Current(0), a, 1) is { } l
+                ? new RArray(l.Select(f => V(f.ToString())).ToArray())
+                : Nil
+        );
+        DN(CKernel, "caller_locations", (s, b, a) =>
+            Slice(Backtrace.Current(0), a, 1) is { } l ? Locations(l) : Nil
+        );
+    }
+
+    static RArray Locations(List<RubyFrame> l) =>
+        new(l.Select(f => (Value)new LocationObj(f)).ToArray());
+
+    static List<RubyFrame> Slice(List<RubyFrame> l, Value[] a, int skip)
+    {
+        long start = skip,
+            length = long.MaxValue;
+        if (a.Length > 0 && a[0].O is RRange r)
+        {
+            start = Int(r.A);
+            if (!r.B.IsNil)
+            {
+                long end = Int(r.B);
+                if (end < 0)
+                    end += l.Count;
+                length = Math.Max(0, end - start + (r.Ex ? 0 : 1));
+            }
+        }
+        else if (a.Length > 0)
+            start = Int(a[0]);
+        if (a.Length > 1 && !a[1].IsNil)
+            length = Int(a[1]);
+        if (start < 0 || length < 0)
+            throw Err(
+                CArgumentError,
+                $"negative {(start < 0 ? "level" : "size")} ({(start < 0 ? start : length)})"
+            );
+        return start > l.Count
+            ? null
+            : l.Skip((int)start).Take((int)Math.Min(length, l.Count)).ToList();
+    }
+}

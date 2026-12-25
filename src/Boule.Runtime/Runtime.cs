@@ -25,6 +25,7 @@ public class RBasic
 }
 
 // 16 bytes. O==null means Integer (full 64 bits); O==FloatTag means N holds the double bits. Neither allocates.
+[System.Diagnostics.DebuggerDisplay("{Boule.Runtime.RT.Inspect(this),nq}")]
 public struct Value
 {
     public RBasic O;
@@ -1365,6 +1366,7 @@ public sealed class Scope
     public FieldInfo EnvP;
     public Dictionary<string, FieldInfo> F = new();
     public string[] Names = [];
+    public string Label; // set for a def: Foo#bar
 
     public Scope NextEnv()
     {
@@ -1410,6 +1412,7 @@ public sealed class RubyError : Exception
     public RubyError(RObject e)
     {
         Exc = e;
+        NoteRaise(e, this);
     }
 
     public override string Message => $"{Exc.Class.Name}: {ExcMsg(Exc)}";
@@ -2034,8 +2037,31 @@ public static partial class RT
 
     public static Value DirOf(string f) => new RString(Path.GetDirectoryName(Path.GetFullPath(f)));
 
-    public static Value ReqRel(string file, Value n) =>
-        LoadFile(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), Str(n)), true);
+    // These three must keep a stack frame of their own: backtraces show them.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value Require(Value s, Proc b, Value[] a)
+    {
+        var p = Str(a[0]);
+        Value loaded = p.StartsWith('/') ? LoadFile(p, true) : false;
+        return loaded;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value Load(Value s, Proc b, Value[] a)
+    {
+        var loaded = LoadFile(Str(a[0]), false);
+        return loaded;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value ReqRel(string file, Value n)
+    {
+        var loaded = LoadFile(
+            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), Str(n)),
+            true
+        );
+        return loaded;
+    }
 
     public static Value LoadFile(string p, bool once)
     {
@@ -2443,6 +2469,9 @@ public static partial class RT
 
     public static Value GvGet(string n) =>
         n == "$~" ? LastMatch
+        : n == "$@"
+            ? G.GetValueOrDefault("$!").O is RObject x && BacktraceOf(x) is { } bt ? bt
+                : Nil
         : G.TryGetValue(n, out var v) ? v
         : Nil;
 
@@ -2737,6 +2766,8 @@ public static partial class RT
         };
         if (x == null)
             Rethrow(e);
+        if (e is not RubyError)
+            FromNet(e, x);
         G["$!"] = x;
         return x;
     }

@@ -288,3 +288,145 @@ p t(500), t(1), t([]), t([9]), t([1, "s", 2, 3]), t([5, 6, :needle, 7, 8]), t({t
 P2 = Struct.new(:x, :y)
 v = 5; case 5
 in ^v then puts "pin" end; p(1 in String); {a: 1} => {a:}; p a; begin; 5 => String; rescue NoMatchingPatternError => e; puts e.message; end
+### backtraces
+def show(t, bt) = puts("#{t}:", (bt || ["nil"]).map { |l| "  " + l.sub(/^.*\//, "") })
+def boom(x) = raise("no #{x}")
+def ens
+  boom 1
+ensure
+  1 + 1
+end
+def unmatched
+  ens
+rescue TypeError
+  nil
+end
+begin
+  unmatched
+rescue => e
+  show "ensure + unmatched rescue", e.backtrace
+end
+begin
+  begin
+    boom 2
+  rescue => a
+    raise a
+  end
+rescue => e
+  show "re-raise keeps origin", e.backtrace
+end
+def chain
+  [3, 1]
+    .map { |x| x + 1 }
+    .each { |x|
+      boom x
+    }
+end
+begin; chain; rescue => e; show "call chain", e.backtrace; end
+def rec(n) = n == 0 ? boom(:deep) : rec(n - 1)
+begin; rec(3); rescue => e; show "recursion", e.backtrace; end
+begin
+  1 +
+    nil
+rescue => e
+  show "builtin", e.backtrace.last(1)
+end
+def hot(x)
+  raise "hot" if x == 60_000
+  x
+end
+def loop_it
+  60_001.times do |i|
+    hot(i)
+  end
+end
+5.times { begin; loop_it; rescue => e; $last = e; end }
+show "hot code", $last.backtrace
+f = Fiber.new do
+  begin
+    [1].each { |x| Fiber.yield x
+      boom :fiber }
+  rescue => e
+    show "fiber after resume", e.backtrace
+  end
+end
+f.resume; f.resume
+def cl = caller_locations(1, 1)[0]
+l = cl; p [l.lineno, l.label, l.base_label, File.basename(l.path)]
+def c0 = caller(0).size
+p c0, caller.size, RuntimeError.new("x").backtrace
+e = RuntimeError.new("y"); e.set_backtrace(["a:1", "b:2"]); p e.backtrace
+begin; raise TypeError, "m", ["z:9"]; rescue => e; p e.backtrace, $@; end
+module Deep; module In; class << self; def go = raise("s"); end; end; class In::K; def initialize = Deep::In.go; end; end
+begin; Deep::In::K.new; rescue => e; show "names", e.backtrace; end
+pr = proc { raise "p" }; begin; pr.call; rescue => e; show "proc", e.backtrace; end
+begin; eval("1\nboom 5", binding, "ev.rb", 10); rescue => e; show "eval", e.backtrace; end
+class Dm; define_method(:dm) { raise "dm" }; end; begin; Dm.new.dm; rescue => e; show "define_method", e.backtrace; end
+puts e.full_message(highlight: false).sub(/^.*\//, "")
+### uncaught
+class Shop
+  class Cart
+    def add(item)
+      check(item)
+    end
+
+    def check(item)
+      raise ArgumentError, "bad item: #{item}" if item == :bad
+    end
+
+    def self.build
+      cart = new
+      yield cart
+    end
+  end
+end
+
+def helper(items)
+  items.each do |i|
+    Shop::Cart.build do |c|
+      c.add(i)
+    end
+  end
+end
+
+helper(
+  [1,
+   :bad]
+)
+### uncaught_ensure
+def a; yield; ensure; $x = 1; end
+def b
+  a do
+    begin
+      Integer(nil.foo)
+    rescue ArgumentError
+      1
+    end
+  end
+end
+Thread.new { 1 }.value
+b
+### uncaught_reraise
+class Oops < StandardError; def message = "first\nsecond"; end
+def inner = raise(Oops)
+def outer
+  inner
+rescue => e
+  raise e
+end
+[1].map { outer }
+### uncaught_fiber
+def deep(n) = n == 0 ? (Fiber.yield; raise "in fiber") : deep(n - 1)
+f = Fiber.new do
+  deep(2)
+end
+f.resume
+f.resume
+### uncaught_overflow
+def r(n) = r(n + 1)
+r(0)
+### uncaught_required
+require "tmpdir" rescue nil
+path = File.join(File.dirname(File.expand_path(__FILE__)), "req_target.rb")
+File.write(path, "def lib = raise('lib')\n\nlib\n")
+require path

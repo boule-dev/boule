@@ -25,6 +25,10 @@ public unsafe partial class Loader
         src;
     int p;
     uint cpool;
+    bool wantsTraces;
+
+    /// <summary>Set on the root node when the source mentions a method that needs complete backtraces.</summary>
+    public const uint WantsTraces = 0x80000000;
     string[] cc;
     int[] lines;
     int l0;
@@ -191,7 +195,25 @@ public unsafe partial class Loader
             (st & 0x80000000) != 0
                 ? Encoding.UTF8.GetString(d, (int)(st & 0x7fffffff), len)
                 : Encoding.UTF8.GetString(src, (int)st, len);
+        if (s is "backtrace" or "backtrace_locations" or "full_message" or "$@")
+            wantsTraces = true;
         return cc[i - 1] = string.Intern(s);
+    }
+
+    int Index(int offset)
+    {
+        int i = Array.BinarySearch(lines, offset);
+        return i < 0 ? ~i - 1 : i;
+    }
+
+    // line of an optional location, or 0
+    int LocLine()
+    {
+        if (d[p++] == 0)
+            return 0;
+        int start = (int)U();
+        U();
+        return Index(start) + 1 + l0;
     }
 
     void Pos(Node n)
@@ -199,8 +221,12 @@ public unsafe partial class Loader
         U();
         n.Start = (int)U();
         n.Len = (int)U();
-        int i = Array.BinarySearch(lines, n.Start);
-        n.Line = (i < 0 ? ~i - 1 : i) + 1 + l0;
+        int i = Index(n.Start);
+        n.Line = i + 1 + l0;
+        n.Col = n.Start - lines[i] + 1;
+        int end = n.Start + n.Len,
+            eol = i + 1 < lines.Length ? lines[i + 1] - 1 : src.Length;
+        n.EndCol = Math.Max(n.Col + 1, Math.Min(end, eol) - lines[i] + 1);
     }
 
     Node Header(string file)
@@ -244,6 +270,9 @@ public unsafe partial class Loader
         }
         cpool = U4();
         cc = new string[U()];
-        return N();
+        var root = N();
+        if (wantsTraces)
+            root.Flags |= WantsTraces;
+        return root;
     }
 }

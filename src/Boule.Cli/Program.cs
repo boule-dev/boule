@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using System.Runtime;
 using System.Runtime.Loader;
 using Boule.Runtime;
@@ -13,7 +14,7 @@ static class Program
         Boule: Ruby 4 for .NET
 
         usage:
-          boule run <file.rb|file.dll> [arguments]
+          boule run [--debug] <file.rb|file.dll> [arguments]
           boule build <file.rb> [-o <file.dll>]
           boule version
         """;
@@ -46,15 +47,17 @@ static class Program
         {
             switch (args[0])
             {
+                case "run" when args.Length >= 3 && args[1] == "--debug":
+                    return Run(args[2], args[3..], true);
                 case "run" when args.Length >= 2:
-                    return Run(args[1], args[2..]);
+                    return Run(args[1], args[2..], false);
                 case "build" when args.Length == 2:
                     return Build(args[1], Path.ChangeExtension(args[1], ".dll"));
                 case "build" when args.Length == 4 && args[2] == "-o":
                     return Build(args[1], args[3]);
                 case "build-prelude" when args.Length == 2: // used by Boule.Cli.csproj
                     Boot();
-                    return BuildFile(PreludeSource, "prelude", args[1]);
+                    return BuildFile(PreludeSource, FrameInfo.Prelude, args[1], false);
                 default:
                     Console.Error.WriteLine(Usage);
                     return 2;
@@ -63,9 +66,7 @@ static class Program
         catch (RubyError e)
         {
             RT.Out.Flush();
-            Console.Error.WriteLine(
-                $"{(args.Length > 1 ? args[1] : "boule")}: {RT.ExcMsg(e.Exc)} ({e.Exc.Class.Real().Name})"
-            );
+            Console.Error.Write(Backtrace.Report(e.Exc));
             if (Environment.GetEnvironmentVariable("BOULE_TRACE") != null)
                 Console.Error.WriteLine(e.StackTrace);
             return 1;
@@ -93,8 +94,9 @@ static class Program
         RT.Booted = true;
     }
 
-    static int Run(string file, string[] rubyArgs)
+    static int Run(string file, string[] rubyArgs, bool debug)
     {
+        Backtrace.MainFile = file;
         var clock = Stopwatch.StartNew();
         Boot();
         var boot = clock.Elapsed.TotalMilliseconds;
@@ -104,7 +106,11 @@ static class Program
 
         var code = file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
             ? LoadCompiled(file)
-            : RT.Host.CompileFile(File.ReadAllBytes(file), file);
+            : (debug ? Compiler.CompileForDebugger(File.ReadAllBytes(file), file) : null)
+                ?? RT.Host.CompileFile(File.ReadAllBytes(file), file);
+        // a saved program reports the source it was built from
+        if (code.GetType().GetCustomAttribute<RubyFrameAttribute>() is { } origin)
+            Backtrace.MainFile = origin.Info.File;
         code.Call0(RT.Main, null);
         RT.Out.Flush();
 
@@ -124,7 +130,7 @@ static class Program
         LoadPrelude();
         try
         {
-            return BuildFile(source, source, output);
+            return BuildFile(source, source, output, true);
         }
         catch (NotSupportedException)
         {
@@ -135,9 +141,17 @@ static class Program
         }
     }
 
-    static int BuildFile(string source, string name, string output)
+    static int BuildFile(string source, string name, string output, bool pdb)
     {
-        Compiler.CompileTo(Loader.Parse(File.ReadAllBytes(source), name), name, output);
+        var bytes = new MemoryStream();
+        Compiler.CompileTo(
+            Loader.Parse(File.ReadAllBytes(source), name),
+            name,
+            bytes,
+            Path.GetFileNameWithoutExtension(output),
+            pdb
+        );
+        File.WriteAllBytes(output, bytes.ToArray());
         return 0;
     }
 
@@ -167,7 +181,7 @@ static class Program
                 Console.Error.WriteLine(
                     "warning: boule.prelude.dll is from another build; compiling prelude.rb instead"
                 );
-            code = RT.Host.CompileFile(File.ReadAllBytes(PreludeSource), "prelude");
+            code = RT.Host.CompileFile(File.ReadAllBytes(PreludeSource), FrameInfo.Prelude);
         }
         code.Call0(RT.Main, null);
         RT.BopRedef = false;

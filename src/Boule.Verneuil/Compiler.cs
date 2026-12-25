@@ -120,8 +120,9 @@ public sealed class Compiler
             try
             {
                 var tmp = p + "." + Environment.ProcessId + ".tmp";
-                lock (typeof(Compiler))
-                    CompileTo(root, file, tmp, Path.GetFileNameWithoutExtension(p));
+                using (var output = System.IO.File.Create(tmp))
+                    lock (typeof(Compiler))
+                        CompileTo(root, file, output, Path.GetFileNameWithoutExtension(p));
                 System.IO.File.WriteAllBytes(p + ".src", src);
                 System.IO.File.Move(tmp, p, true);
             }
@@ -134,6 +135,7 @@ public sealed class Compiler
     {
         public ModuleBuilder M;
         public int N;
+        public System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc; // only when a PDB is wanted
     }
 
     Mod mod;
@@ -147,7 +149,7 @@ public sealed class Compiler
     internal bool Saving => save != null;
     internal TypeBuilder TopT;
 
-    internal string SubUnit(DefNode d) =>
+    internal string SubUnit(DefNode d, string label) =>
         (string)
             (
                 (Holder)
@@ -156,11 +158,12 @@ public sealed class Compiler
                         File = File,
                         mod = mod,
                         unit = d,
+                        unitLabel = label,
                         save = save,
                     }.Run(d)
             ).O2;
 
-    public static Code CompileUnit(Compiler from, DefNode d)
+    public static Code CompileUnit(Compiler from, DefNode d, string label)
     {
         lock (typeof(Compiler))
         {
@@ -170,6 +173,7 @@ public sealed class Compiler
                 File = from.File,
                 mod = from.mod,
                 unit = d,
+                unitLabel = label,
             };
             var r = (Code)((Holder)c.Run(d)).O2;
             EmitMs += w.Elapsed.TotalMilliseconds;
@@ -241,18 +245,46 @@ public sealed class Compiler
                 t.Module.ModuleVersionId.ToString("N")
             )
         );
-    string save,
-        sname;
+    Stream save;
+    string sname;
+    bool pdb,
+        debug;
+    internal System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc => mod.Doc;
 
-    public static void CompileTo(Node root, string file, string dll, string name = null)
-    {
-        var c = new Compiler
+    /// <param name="pdb">embed debug symbols</param>
+    /// <param name="debug">also tell the JIT not to optimise, so a debugger can show every step and local</param>
+    public static void CompileTo(
+        Node root,
+        string file,
+        Stream output,
+        string name,
+        bool pdb = false,
+        bool debug = false
+    ) =>
+        new Compiler
         {
             File = file,
-            save = dll,
-            sname = name ?? Path.GetFileNameWithoutExtension(dll),
-        };
-        c.Run(root);
+            save = output,
+            sname = name,
+            pdb = pdb || debug,
+            debug = debug,
+        }.Run(root);
+
+    /// <summary>Compiles for a debugger: a real in-memory assembly with symbols. Null if the file uses eval or binding.</summary>
+    public static Code CompileForDebugger(byte[] src, string file)
+    {
+        var output = new MemoryStream();
+        try
+        {
+            lock (typeof(Compiler))
+                CompileTo(Loader.Parse(src, file), file, output, "rb" + uid++, debug: true);
+        }
+        catch (NotSupportedException)
+        {
+            return null;
+        }
+        var assembly = System.Reflection.Assembly.Load(output.ToArray());
+        return (Code)Activator.CreateInstance(assembly.GetType("top"));
     }
 
     void Lit(ILGenerator g, object o)
@@ -319,6 +351,27 @@ public sealed class Compiler
                         AssemblyBuilderAccess.Run
                     );
             mod = new Mod { M = ab.DefineDynamicModule(nm) };
+            if (debug)
+                ab.SetCustomAttribute(
+                    new CustomAttributeBuilder(
+                        typeof(System.Diagnostics.DebuggableAttribute).GetConstructor([
+                            typeof(System.Diagnostics.DebuggableAttribute.DebuggingModes),
+                        ]),
+                        [
+                            System.Diagnostics.DebuggableAttribute.DebuggingModes.Default
+                                | System
+                                    .Diagnostics
+                                    .DebuggableAttribute
+                                    .DebuggingModes
+                                    .DisableOptimizations,
+                        ]
+                    )
+                );
+            if (pdb)
+                mod.Doc = mod.M.DefineDocument(
+                    Path.GetFullPath(File),
+                    new Guid("4d5b5a3c-0a0d-4a8e-9a54-7c1f2f0a9e01") // "Ruby"; debuggers only use it to pick a highlighter
+                );
         }
         M = mod.M;
         K = M.DefineType("K$" + n++, TypeAttributes.Public | TypeAttributes.BeforeFieldInit);
@@ -401,6 +454,8 @@ public sealed class Compiler
         foreach (var t in Types)
         {
             var ct = t.CreateType();
+            if (frames.TryGetValue(t, out var info))
+                Backtrace.Register(ct, info);
             if (t == top)
                 tt = ct;
         }
@@ -410,7 +465,7 @@ public sealed class Compiler
             if (unit == null)
             {
                 M.DefineType(Stamp, TypeAttributes.Public).CreateType();
-                ((PersistedAssemblyBuilder)ab).Save(save);
+                AssemblyWriter.Write((PersistedAssemblyBuilder)ab, save, sname, pdb);
             }
             return new Holder(top.Name);
         }
@@ -520,12 +575,79 @@ public sealed class Compiler
         x.Kids(k => Walk(k, ss));
     }
 
+    // by reference: a TypeBuilder's hash code changes once the type is created
+    readonly Dictionary<TypeBuilder, FrameInfo> frames = new(ReferenceEqualityComparer.Instance);
+    string unitLabel;
+
+    /// <summary>The name CRuby shows for a scope in a backtrace.</summary>
+    static string Label(Scope s)
+    {
+        int blocks = 0;
+        // the program node of an eval is transparent: it reports as the scope it runs in
+        for (; s.Block && s.P != null; s = s.P)
+            if (s.N is not ProgramNode)
+                blocks++;
+        var name = s.Label
+            ?? s.N switch
+            {
+                ClassNode c => $"<class:{c.name}>",
+                ModuleNode m => $"<module:{m.name}>",
+                SingletonClassNode => "singleton class",
+                DefNode d => d.name,
+                _ => "<main>",
+            };
+        return blocks switch
+        {
+            0 => name,
+            1 => "block in " + name,
+            _ => $"block ({blocks} levels) in {name}",
+        };
+    }
+
+    /// <summary>"Foo::Bar#baz", as far as the source says. A def inside a block only knows its own name.</summary>
+    internal static string DefLabel(DefNode d, Scope s)
+    {
+        var path = new List<string>();
+        bool single = d.receiver is SelfNode;
+        if (d.receiver is not (null or SelfNode) || s.Block)
+            return d.name;
+        for (var q = s; q != null; q = q.P)
+            switch (q.N)
+            {
+                case ClassNode c:
+                    path.Add(PathName(c.constant_path));
+                    break;
+                case ModuleNode m:
+                    path.Add(PathName(m.constant_path));
+                    break;
+                case SingletonClassNode { expression: SelfNode } when path.Count == 0:
+                    single = true;
+                    break;
+                case SingletonClassNode:
+                case DefNode:
+                    return d.name;
+            }
+        path.Reverse();
+        return (path.Count == 0 ? "Object" : string.Join("::", path))
+            + (single ? "." : "#")
+            + d.name;
+    }
+
+    static string PathName(Node n) =>
+        n is ConstantPathNode p
+            ? (p.parent == null ? "" : PathName(p.parent) + "::") + p.name
+            : (n as ConstantReadNode)?.name ?? "?";
+
     Scope New(Node x, Scope p, bool b) =>
         Sc[x] = new Scope
         {
             P = p,
             N = x,
             Block = b,
+            Label =
+                x == unit ? unitLabel
+                : x is DefNode d ? DefLabel(d, p)
+                : null,
         };
 
     static bool Simple(ParametersNode p) =>
@@ -602,6 +724,7 @@ public sealed class Compiler
                 ? t.DefineField("e", pe.Env, FieldAttributes.Public)
                 : null;
         Done[node] = r = (t, cb, ef);
+        var tables = new List<(int, int)>[2];
         foreach (var asy in new[] { false, true })
         {
             var sig = new List<Type> { V, typeof(Proc) };
@@ -619,16 +742,36 @@ public sealed class Compiler
                 asy ? typeof(Task<Value>) : V,
                 sig.ToArray()
             );
-            if (asy)
-                mb.SetImplementationFlags(MethodImplAttributes.IL | MethodImplAttributes.Async);
-            new Fn(this, mb.GetILGenerator(), asy, s, ef).Body(
-                ps,
-                names,
-                simple,
-                body,
-                node is DefNode
+            // An inlined body has no stack frame, so hot code would report wrong lines. Devirtualisation is what matters for
+            // speed, and it survives NoInlining.
+            mb.SetImplementationFlags(
+                MethodImplAttributes.IL
+                    | MethodImplAttributes.NoInlining
+                    | (asy ? MethodImplAttributes.Async : 0)
             );
+            var fn = new Fn(this, mb.GetILGenerator(), asy, s, ef);
+            tables[asy ? 1 : 0] = fn.Lines;
+            fn.Body(ps, names, simple, body, node is DefNode);
         }
+        var info = (
+            Label(s),
+            File == FrameInfo.Prelude
+                ? FrameInfo.Encode([], [])
+                : FrameInfo.Encode(tables[0], tables[1])
+        );
+        if (save != null)
+            t.SetCustomAttribute(
+                new CustomAttributeBuilder(
+                    typeof(RubyFrameAttribute).GetConstructors()[0],
+                    [File, info.Item1, info.Item2]
+                )
+            );
+        else
+            frames[t] = new FrameInfo(File, info.Item1, info.Item2)
+            {
+                InEval = B != null,
+                EvalTop = B != null && node is ProgramNode,
+            };
         return r;
     }
 
@@ -696,6 +839,24 @@ sealed class Fn
         A = a;
         s = sc;
         ef = e;
+    }
+
+    public readonly List<(int Offset, int Line)> Lines = new();
+    int line;
+
+    /// <summary>
+    /// Everything emitted from here on belongs to this line. The nop gives the JIT a point it always maps back to IL, so a
+    /// stack trace through optimised code still lands on the right entry.
+    /// </summary>
+    void Mark(int at, Node n = null)
+    {
+        if (at <= 0 || at == line)
+            return;
+        line = at;
+        Lines.Add((g.ILOffset, at));
+        if (C.Doc != null && at == (n?.Line ?? 0))
+            g.MarkSequencePoint(C.Doc, at, n.Col, at, n.EndCol);
+        g.Emit(Nop);
     }
 
     // ---- small helpers
@@ -828,7 +989,15 @@ sealed class Fn
         }
     }
 
-    LocalBuilder Decl(string n) => loc.TryGetValue(n, out var l) ? l : loc[n] = g.DeclareLocal(V);
+    LocalBuilder Decl(string n)
+    {
+        if (loc.TryGetValue(n, out var l))
+            return l;
+        l = loc[n] = g.DeclareLocal(V);
+        if (C.Doc != null)
+            l.SetLocalSymInfo(n);
+        return l;
+    }
 
     void JumpOut(int depth, Label t)
     {
@@ -860,6 +1029,9 @@ sealed class Fn
             SingletonClassNode c => c.locals,
             _ => [],
         };
+        Mark((s.N as Node)?.Line ?? 0, s.N as Node);
+        if (s.N is ProgramNode { Flags: var flags } && (flags & Loader.WantsTraces) != 0)
+            R("NeedTraces");
         if (isDef)
             R("Chk");
         if (s.Env != null)
@@ -1120,6 +1292,8 @@ sealed class Fn
 
     void E(Node n)
     {
+        if (n != null)
+            Mark(n.Line, n);
         switch (n)
         {
             case null:
@@ -1501,10 +1675,10 @@ sealed class Fn
                 );
                 LocalBuilder rv = x.receiver != null ? ET(x.receiver) : null;
                 if (C.Lazy)
-                    K(new AstUnit(C, x));
+                    K(new AstUnit(C, x, Compiler.DefLabel(x, s)));
                 else
                 {
-                    Str(C.SubUnit(x));
+                    Str(C.SubUnit(x, Compiler.DefLabel(x, s)));
                     g.Emit(Ldtoken, C.KT);
                 }
                 g.Emit(Newobj, lc);
@@ -2733,6 +2907,7 @@ sealed class Fn
             var l1 = g.DefineLabel();
             var l2 = g.DefineLabel();
             var ok = g.DefineLabel();
+            Mark(c.MsgLine > 0 ? c.MsgLine : c.Line);
             L(x);
             L(y);
             R("BothFix");
@@ -3643,6 +3818,7 @@ sealed class Fn
 
     void CallE(CallNode c)
     {
+        int at = c.MsgLine > 0 ? c.MsgLine : c.Line; // operands may sit on other lines
         var av = (c.arguments as ArgumentsNode)?.arguments ?? [];
         bool plain = !av.Any(x => x is SplatNode or KeywordHashNode or ForwardingArgumentsNode);
         if (av.Length > 0 && av[^1] is ForwardingArgumentsNode && c.block == null)
@@ -3699,6 +3875,7 @@ sealed class Fn
             {
                 var a = ET(c.receiver);
                 var b = ET(av[0]);
+                Mark(at);
                 Bin(c.name, a, b, fc);
                 Fr(b, a);
                 return;
@@ -3707,6 +3884,7 @@ sealed class Fn
             {
                 var a = ET(c.receiver);
                 var b = ET(av[0]);
+                Mark(at);
                 Aref(a, b);
                 Fr(b, a);
                 return;
@@ -3716,6 +3894,7 @@ sealed class Fn
                 var a = ET(c.receiver);
                 var b = ET(av[0]);
                 var v = ET(av[1]);
+                Mark(at);
                 Aset(a, b, v);
                 L(v);
                 Fr(v, b, a);
@@ -3789,6 +3968,7 @@ sealed class Fn
         {
             var ts = av.Select(ET).ToArray();
             var p = BlkArg(c.block, out bool brk);
+            Mark(at);
             Guard(p, brk, () =>
             {
                 Look(c.name, r, fc, vc);
@@ -3815,6 +3995,7 @@ sealed class Fn
             var a = g.DeclareLocal(typeof(Value[]));
             St(a);
             var p = BlkArg(c.block, out bool brk);
+            Mark(at);
             Guard(p, brk, () =>
             {
                 Look(c.name, r, fc, vc);
@@ -3840,6 +4021,7 @@ sealed class Fn
         if (av.Length <= 3 && !av.Any(x => x is SplatNode or KeywordHashNode))
         {
             var ts = av.Select(ET).ToArray();
+            Mark(y.Line);
             Blk();
             R("Yb");
             St(p);
@@ -3858,6 +4040,7 @@ sealed class Fn
             Args(av);
             var a = g.DeclareLocal(typeof(Value[]));
             St(a);
+            Mark(y.Line);
             Blk();
             R("Yb");
             St(p);
@@ -3980,9 +4163,9 @@ sealed class Fn
 }
 
 /// <summary>A def that has been parsed but not yet compiled.</summary>
-public sealed class AstUnit(Compiler compiler, DefNode def) : LazyUnit
+public sealed class AstUnit(Compiler compiler, DefNode def, string label) : LazyUnit
 {
-    protected override Code Load() => Compiler.CompileUnit(compiler, def);
+    protected override Code Load() => Compiler.CompileUnit(compiler, def, label);
 }
 
 public sealed class CompilerHost : ICompilerHost

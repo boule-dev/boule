@@ -881,6 +881,8 @@ public static partial class RT
             }
             if (e == null || !e.Class.Is(CException))
                 throw Err(CTypeError, "exception class/object expected");
+            if (a.Length > 2 && a[2].O is not RHash)
+                Send(e, "set_backtrace", a[2]);
             throw new RubyError(e);
         });
         D0(K, "class", s => ClassOf(s).Real());
@@ -955,7 +957,12 @@ public static partial class RT
         });
         D1(K, "instance_variable_defined?", (s, a) => IvDef(s, Str(a)));
         D0(K, "instance_variables", s => new RArray(
-            s.O is RObject o ? o.Shape.Names.Select(n => (Value)RSymbol.Get(n)).ToArray() : []
+            s.O is RObject o
+                ? o
+                    .Shape.Names.Where(n => !n.StartsWith("@__"))
+                    .Select(n => (Value)RSymbol.Get(n))
+                    .ToArray()
+                : []
         ));
         DN(K, "define_singleton_method", (s, b, a) =>
         {
@@ -997,12 +1004,8 @@ public static partial class RT
             return b;
         });
         DN(K, "proc", (s, b, a) => b);
-        DN(K, "require", (s, b, a) =>
-        {
-            var p = Str(a[0]);
-            return p.StartsWith('/') ? LoadFile(p, true) : false;
-        });
-        DN(K, "load", (s, b, a) => LoadFile(Str(a[0]), false));
+        DN(K, "require", Require);
+        DN(K, "load", Load);
         F1 lvg = (s, a) =>
         {
             var (e, f) = BLocal((BindObj)s.O, Str(a));
@@ -1043,6 +1046,12 @@ public static partial class RT
             );
             D1(fs, "exist?", (s, a) => File.Exists(Str(a)));
             D1(fs, "file?", (s, a) => File.Exists(Str(a)));
+            DN(fs, "write", (s, b, a) =>
+            {
+                var data = RS(a[1]).Sp.ToArray();
+                File.WriteAllBytes(Str(a[0]), data);
+                return (long)data.Length;
+            });
             DN(fs, "read", (s, b, a) => new RString(File.ReadAllBytes(Str(a[0]))));
         }
         DN(K, "format", (s, b, a) => V(Fmt(ToS(a[0]), a.AsSpan(1))));
@@ -1321,8 +1330,6 @@ public static partial class RT
         });
         D0(X, "message", s => V(ToS(Send(s, "to_s"))));
         D0(X, "to_s", s => V(ExcMsg((RObject)s.O)));
-        D0(X, "full_message", s => V(ExcMsg((RObject)s.O)));
-        D0(X, "backtrace", s => new RArray());
         DN(Sing(X), "exception", (s, b, a) => Send(s, "new", a));
         D0(X, "inspect", s =>
         {
@@ -1735,8 +1742,6 @@ public static partial class RT
                         Send(G["$stderr"], "write", V(ToS(x) + "\n"));
                 return Nil;
             });
-            DN(CKernel, "caller", (s, b, a) => new RArray());
-            DN(CKernel, "caller_locations", (s, b, a) => new RArray());
             DN(CKernel, "abort", (s, b, a) => throw Err((RClass)CObject.K["SystemExit"].O, "exit"));
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
             DN(CKernel, "at_exit", (s, b, a) => b);
@@ -1809,6 +1814,7 @@ public static partial class RT
                 enc.K[n] = new RClass("Encoding::" + n, CObject.K["EncodingError"].O as RClass);
         }
         RxB();
+        BootBacktrace();
         Sym();
         StrB();
         RxS();

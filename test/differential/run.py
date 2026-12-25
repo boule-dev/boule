@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Runs every snippet in cases.txt on Boule and on the reference Ruby and compares output line by line.
+Snippets named uncaught* must also print the same error report.
 
 usage: run.py [snippet name ...]
 """
-import concurrent.futures as cf, pathlib, subprocess, sys
+import concurrent.futures as cf, pathlib, re, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import ARTIFACTS, BOULE, RUBY
 
@@ -23,7 +24,8 @@ def run(name):
 passed = lines_ok = lines = 0
 with cf.ThreadPoolExecutor(4) as pool:
     for name, want, got in pool.map(run, selected):
-        a, b = want.stdout.splitlines(), got.stdout.splitlines()
+        report = lambda r: r.stdout + (re.sub(r"\d+ levels", "N levels", r.stderr) if name.startswith("uncaught") else "")
+        a, b = report(want).splitlines(), report(got).splitlines()
         same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         lines += len(a); lines_ok += same
         if a == b and want.returncode == got.returncode:

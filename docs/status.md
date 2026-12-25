@@ -8,14 +8,14 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2112 / 2679 (78.8%) |
+| language | 2116 / 2679 (79.0%) |
 | core/integer, core/float, core/comparable | 63% - 78% |
 | core/regexp, core/matchdata | 50% - 58% |
 | core/array, core/string, core/hash | 18% - 27% |
 | core/kernel, core/module | 5% - 10% (many files fail while loading, so this understates them) |
 | all selected areas | 5769 / 17556 (32.9%) |
 
-Only `language` was re-run after the move into this repository. `library`, `command_line` and `optional` were never run.
+Only `language` is re-run on every change; the `core` figures and the total date from the prototype. `library`, `command_line` and `optional` were never run.
 
 Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 
@@ -23,10 +23,15 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 
 - Most of String, Array, Hash, Kernel and Module; Rational and Complex; ObjectSpace; refinements; Ractor; Ruby::Box
 - Encodings other than UTF-8. Multi-character case folding (`ß` / `ss`)
-- `redo`, `BEGIN`/`END` ordering, `private_constant`, `Exception#backtrace`, `$~` being local to a method
+- `redo`, `BEGIN`/`END` ordering, `private_constant`, `Exception#cause`
 - `$~` and friends are per thread, not per frame
 - Files using `eval` or `binding` cannot be saved to a DLL or cached
-- No debug information. No C extensions
+- Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,
+  and a method defined in a block shows without its class. In a resumed Fiber, callers above the rescuing method are missing,
+  also from `caller`
+- `--debug` and the PDBs are checked through .NET stack traces only. No interactive debugger has been tried
+- `--debug` is ignored for files that use `eval` or `binding`
+- No C extensions
 - `sort {}`, `Array.new {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them
 
 ## Performance
@@ -41,7 +46,8 @@ Prototype numbers, relative to YJIT with equal warm-up; above 1 is faster.
 | break | 1.4x | raise / rescue | 0.28x |
 
 Geometric mean over 20 benchmarks: about 0.9x. Turning dynamic PGO off makes a `times` loop 3.5x slower. Exceptions are slow
-because of .NET itself. Parallel threads work, but the test machine was too noisy to give a scaling factor.
+because of .NET itself: raise and rescue take 4 to 19 us depending on depth, against 0.7 to 2.4 us for YJIT, and roughly
+twice that once a program uses `backtrace`. Parallel threads work, but the test machine was too noisy to give a scaling factor.
 
 Start-up, best of 15, published build:
 
