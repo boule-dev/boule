@@ -1,4 +1,4 @@
-# Fractions, complex numbers, commands and patterns: boule run examples/literals.rb
+# Fractions, complex numbers, commands, patterns and causes of errors: boule run examples/literals.rb
 price = 19.99r                 # exact, unlike the Float 19.99
 puts price, price * 3, 0.1r + 0.2r == 0.3r
 puts Rational("2/6") + 1, (7/2r).round
@@ -29,3 +29,19 @@ for item in items
   totals[item[:name]], last = item[:count], item[:name]
 end
 p totals, last
+
+# an error raised while handling another one knows its cause
+begin
+  begin
+    Integer("12x")
+  rescue ArgumentError
+    raise "bad quantity"
+  end
+rescue => e
+  puts "#{e.message}, because of #{e.cause.message}"
+end
+p $!                           # nil again: it has been handled
+
+alias $prices $list            # two names for one global variable
+$list = [1, 2]
+p $prices

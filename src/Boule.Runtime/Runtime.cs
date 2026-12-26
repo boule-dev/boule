@@ -343,7 +343,36 @@ public class RClass : RObject
         Name = n;
         Super = s;
         IsMod = mod;
-        Class = mod ? CModule : CClass;
+        // until it gets a singleton class of its own, that of the superclass
+        Class = mod ? CModule
+            : CClass;
+        if (!mod && s != null)
+            lock (sharing)
+            {
+                if (s.Class is { IsSing: true } inherited)
+                    Class = inherited;
+                if (s.subclasses.Count == s.subclasses.Capacity)
+                    s.subclasses.RemoveAll(c => !c.TryGetTarget(out _));
+                s.subclasses.Add(new(this));
+            }
+    }
+
+    static readonly Lock sharing = new();
+    readonly List<WeakReference<RClass>> subclasses = [];
+
+    /// <summary>Gives this class its own singleton class, which its subclasses without one share.</summary>
+    internal void SetSingleton(RClass singleton)
+    {
+        lock (sharing)
+            Share(singleton);
+    }
+
+    void Share(RClass singleton)
+    {
+        Class = singleton;
+        foreach (var known in subclasses)
+            if (known.TryGetTarget(out var c) && !(c.Class.IsSing && c.Class.Attached == c))
+                c.Share(singleton);
     }
 
     public RClass[] Ancestors()
@@ -1645,8 +1674,14 @@ public sealed class RubyError : Exception
     public RObject Exc;
 
     public RubyError(RObject e)
+        : this(e, true) { }
+
+    /// <param name="setCause">Whether $! becomes the cause.</param>
+    internal RubyError(RObject e, bool setCause)
     {
         Exc = e;
+        if (setCause)
+            SetCause(e);
         NoteRaise(e, this);
     }
 
@@ -1695,6 +1730,7 @@ public sealed class FiberObj : RBasic
     FiberObj prev;
     readonly int context = NewContext();
     CatchFrame catches;
+    RObject error;
 
     public FiberObj()
         : base(CFiber) { }
@@ -1711,9 +1747,10 @@ public sealed class FiberObj : RBasic
             : new RArray(a);
         prev = CurFiber;
         CurFiber = this;
-        var (outerContext, outerCatches) = (Context, Catches);
-        (Context, Catches) = (context, catches);
+        var (outerContext, outerCatches, outerError) = (Context, Catches, CurError);
+        (Context, Catches, CurError) = (context, catches, error);
         Running = true;
+        RObject raised = null;
         try
         {
             if (t == null)
@@ -1732,12 +1769,19 @@ public sealed class FiberObj : RBasic
             }
             return X;
         }
+        catch (RubyError e)
+        {
+            raised = e.Exc;
+            throw;
+        }
         finally
         {
             CurFiber = prev;
-            catches = Catches;
-            (Context, Catches) = (outerContext, outerCatches);
+            (catches, error) = (Catches, CurError);
+            (Context, Catches, CurError) = (outerContext, outerCatches, outerError);
             Running = false;
+            if (raised != null) // here it goes on as an error of the caller
+                SetCause(raised);
         }
     }
 }
@@ -1852,8 +1896,6 @@ public static partial class RT
     [ThreadStatic]
     public static FiberObj CurFiber;
     public static RObject Main;
-    public static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Value> G = new();
-
     /// <summary>$!, which every thread has its own of.</summary>
     [ThreadStatic]
     internal static RObject CurError;
@@ -2785,7 +2827,10 @@ public static partial class RT
                 IsSing = true,
                 Attached = o,
             };
-            o.Class = s;
+            if (o is RClass owner)
+                owner.SetSingleton(s);
+            else
+                o.Class = s;
             Interlocked.Increment(ref MethodEpoch);
             return s;
         }
@@ -3078,24 +3123,10 @@ public static partial class RT
     public static bool CvDef(Code h, string n) => CvHolders(h).Any(a => a.K.ContainsKey(n));
 
     [CompiledCode(1)]
-    public static Value GvGet(string n) =>
-        n == "$~" ? LastMatch
-        : n == "$?" ? lastStatus ?? Nil
-        : n == "$!" ? CurError ?? Nil
-        : n == "$@"
-            ? CurError is { } x && BacktraceOf(x) is { } bt ? bt
-                : Nil
-        : G.TryGetValue(n, out var v) ? v
-        : Nil;
+    public static Value GvGet(string n) => G.TryGetValue(n, out var variable) ? variable.Read() : NoGlobal(n);
 
     [CompiledCode(1)]
-    public static void GvSet(string n, Value v)
-    {
-        if (n is "$stdout" or "$>" or "$stderr")
-            SetOutput(n, v);
-        else
-            G[n] = v;
-    }
+    public static void GvSet(string n, Value v) => Global(n).Write(n, v);
 
     [CompiledCode(1)]
     public static Value StrLitIn(byte[] b, string enc) =>
@@ -3509,6 +3540,15 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value ExcVal(Exception e)
     {
+        var x = ErrorFrom(e);
+        CurError = x;
+        EndThrow(e);
+        return x;
+    }
+
+    /// <summary>The Ruby object for an exception. Throws Unwind again, which is not an error.</summary>
+    static RObject ErrorFrom(Exception e)
+    {
         var x = e switch
         {
             RubyError r => r.Exc,
@@ -3529,9 +3569,10 @@ public static partial class RT
         if (x == null)
             Rethrow(e);
         if (e is not RubyError && x is not NetObject)
+        {
             FromNet(e, x);
-        CurError = x;
-        EndThrow(e);
+            SetCause(x);
+        }
         return x;
     }
 

@@ -8,15 +8,15 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2362 / 2679 (88.2%) |
+| language | 2445 / 2679 (91.3%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/array** | 2806 / 2876 (97.6%) |
 | **core/string** | 3835 / 3936 (97.4%) |
 | core/enumerable, core/symbol, core/rational | 84% - 93% |
 | core/integer, core/float, core/complex, core/comparable, core/matchdata | 60% - 78% |
-| core/kernel, core/module, core/regexp, core/range | 48% - 60% |
-| core/exception, core/enumerator, core/fiber, core/proc, core/struct | 28% - 48% |
-| all selected areas | 13992 / 17556 (79.7%) |
+| core/kernel, core/module, core/regexp, core/range | 48% - 61% |
+| core/exception, core/enumerator, core/fiber, core/proc, core/struct | 28% - 51% |
+| all selected areas | 14135 / 17556 (80.5%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
@@ -37,14 +37,14 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning for duplicated keys in a Hash literal, nor
   when `ruby2_keywords` does not apply to a method
 - `ß` / `ss` in case-insensitive regexes; `String#crypt`; pack's `p` and `P`
-- `BEGIN` ordering, `private_constant`, `Exception#cause`
+- `BEGIN` ordering, `private_constant`
+- `$.` is not set by reading, and `ARGF` (`$<`) does not exist
 - Writing to a closed pipe (`| head -1`) is not an `Errno::EPIPE`, because .NET ignores it: the program runs on
 - `$~` and friends are per thread, not per frame
 - `eval` works only when called without a receiver or on a Binding, so not as `Kernel.eval`. Strings given to `instance_eval` and
   `class_eval` see no local variables, and a `return` in them ends only that code
 - `exit` in a `Thread` ends the program without running the `ensure` blocks of the main thread. A signal such as Ctrl-C ends it without
   `at_exit` blocks
-- `$!` keeps its value after a `rescue`, so `abort` without a message does not print it
 - `return` in `class << self` inside a method ends only that body instead of the method; in an `eval` there it raises `LocalJumpError`
 - Files using `eval` or `binding` cannot be saved to a DLL or cached
 - Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,

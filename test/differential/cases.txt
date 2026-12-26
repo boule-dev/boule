@@ -2346,3 +2346,136 @@ end
 begin; 5 => 6; rescue NoMatchingPatternError => e; p e.message; end
 a, (b, *c) = 1, [2, 3]
 p a, b, c, 3r, "x#{a}"
+### current_error
+def info = p($!)
+begin; raise "a"; rescue; info; end; info
+begin
+  raise "outer"
+rescue
+  begin; raise "inner"; rescue; info; end
+  info
+  p (Integer("z") rescue $!.class)
+  info
+  [1].each { begin; raise "blk"; rescue; next; end }
+  info
+  while true; begin; raise "w"; rescue; break; end; end
+  info
+end
+info
+def m; begin; raise "m"; rescue; return $!; end; end
+p m, $!
+def m2; begin; raise "m2"; rescue; [1].each { return 5 }; end; end
+p m2, $!
+def m3; yield; ensure; p [:ens, $!]; end
+p m3 { 3 }
+begin; m3 { raise "x3" }; rescue; info; end; info
+begin; m3 { [][1].foo }; rescue; p $!.class; end; info
+p [1].each { m3 { break 7 } }, $!
+def m4; raise "gone"; ensure; return 4; end
+p m4, $!
+n = 0
+begin; n += 1; raise "r#{n}" if n < 3; p $!; rescue; retry; end; info
+catch(:t) { begin; raise "c"; rescue; throw :t; end }; info
+p((raise "mod" rescue 1)); info
+defined?(raise("zz").foo); info
+f = Fiber.new { info; begin; raise "in"; rescue; Fiber.yield 1; info; end; info }
+begin; raise "f"; rescue; f.resume; info; f.resume; end; info
+Thread.new { info }.join
+begin; begin; raise "a"; rescue; raise "b"; end; rescue => e; p e, e.cause, e.cause.cause; end
+begin; begin; raise "a"; rescue; Integer("q"); end; rescue => e; p e, e.cause; end
+begin; begin; raise "a"; ensure; raise "b"; end; rescue => e; p e, e.cause; end
+begin; begin; raise "a"; rescue; raise "b", cause: nil; end; rescue => e; p e, e.cause; end
+x = IOError.new("x"); p x.cause
+begin; raise ArgumentError, "with", cause: x; rescue => e; p e, e.cause; end
+begin; raise "s", cause: x; rescue => e; p e, e.cause; end
+begin; raise "s", cause: 5; rescue => e; p e; end
+begin; raise cause: x; rescue => e; p e; end
+begin; begin; raise "a"; rescue => a; raise a; end; rescue => e; p e, e.cause; end
+begin; begin; raise "a"; rescue => a; begin; raise "b"; rescue => b; raise a; end; end; rescue => e; p e, e.cause; end
+begin; a = RuntimeError.new("a"); b = RuntimeError.new("b"); begin; raise a, cause: b; rescue; raise b, cause: a; end; rescue => e; p e, e.cause; end
+begin; raise a; rescue => e; p e.cause; end
+class Kw < StandardError; def initialize(m = "d", k: 0) = (super(m); @k = k); attr_reader :k; end
+begin; raise Kw; rescue => e; p e.message, e.k; end
+begin; raise Kw, k: 3 ; rescue TypeError, Kw => e; p e.message, e.class; end
+begin; raise Kw.new("i", k: 4), "other"; rescue => e; p e.message, e.k; end
+class Ex; def exception(*a) = RuntimeError.new("made #{a}"); end
+begin; raise Ex.new; rescue => e; p e; end
+begin; raise Ex.new, "m"; rescue => e; p e; end
+begin; raise Object.new; rescue => e; p e; end
+begin; raise 5; rescue => e; p e; end
+begin; raise "m", "n"; rescue => e; p e; end
+begin; raise RuntimeError, "m", ["a:1", "b:2"]; rescue => e; p e.backtrace, $@; end
+begin; raise "a"; rescue; $@ = ["q"]; p $!.backtrace; end
+begin; $@ = ["q"]; rescue ArgumentError => e; p e.message; end
+begin; raise; rescue => e; p e; end
+begin; begin; raise "re"; rescue; raise; end; rescue => e; p e, e.cause; end
+b1 = RuntimeError.new("one"); b2 = b1.exception; b3 = b1.exception("two"); p b1.equal?(b2), b3, b1.equal?(b3), b1.exception(b1).equal?(b1)
+p b1 == RuntimeError.new("one"), b1 == b3, RuntimeError.new.message, RuntimeError.new(nil).message, RuntimeError.new([1]).message
+p defined?($!), defined?($~), defined?($&), defined?($nope), defined?($stdout), defined?($1)
+at_exit { p $! }
+### global_variables
+$old = 1; alias $new $old; $new = 5; p $old, $new; $old = 7; p $new
+alias $match $~; alias $whole $&
+"abc" =~ /b/; p $match, $whole, $~, $`, $', $+
+m = $~; "xyz" =~ /(y)(z)?/; p $1, $2, $+; $~ = m; p $&, $1; $~ = nil; p $&
+def e; yield; rescue NameError, TypeError, ArgumentError, SyntaxError => x; puts x.class, x.message; end
+e { $~ = 5 }; e { $whole = 1 }
+e { $! = 1 }; e { $$ = 1 }; e { $? = 1 }; e { $-p = 1 }; e { $-a = 1 }; e { $-l = 1 }; e { $< = 1 }; e { $FILENAME = 1 }; e { $* = 1 }
+e { $/ = 5 }; e { $-0 = 5 }; e { $, = 5 }; e { $; = 5 }; e { $\ = 5 }; e { $. = "a" }; e { $stdout = 5 }; e { $> = 5 }; e { $0 = 5 }
+$VERBOSE = 1; p $VERBOSE, $-v, $-w; $-w = nil; p $VERBOSE; $-v = false; p $VERBOSE
+$-d = true; p $DEBUG; $DEBUG = false
+$. = 12.7; p $.
+$/ = "abc"; p $/, $/.frozen?, $-0, $/.equal?($-0); $/ = "\n"; $; = "x"; p "axb".split; $; = nil
+p $-F, $-i, $-I.equal?($:), $LOAD_PATH.equal?($:), $LOADED_FEATURES.equal?($"), $-W, $-a, $-l, $-p
+$_ = "x"; p $_; Thread.new { p $_ }.join
+p global_variables.include?(:$old), global_variables.include?(:$new), global_variables.include?(:$~), global_variables.include?(:$1), global_variables.include?(:$undefined_one)
+p defined?($new), defined?($zip), $zip
+alias $zap $zip; $zap = 3; p $zip, defined?($zip)
+$x1 ||= 4; $x1 += 1; $x1 &&= 9; p $x1
+$stderr = $stdout; $VERBOSE = true; p $never_set; $VERBOSE = false
+p $PROGRAM_NAME == $0; $PROGRAM_NAME = "pp"; p $0, $0.frozen?
+p [1, 2, 3].join
+### uncaught_cause
+def a = raise("first\nline")
+def b
+  a
+rescue
+  begin
+    raise ArgumentError
+  rescue
+    raise TypeError, "last"
+  end
+end
+b
+### globals_threads
+# two threads assign it at the same time; a reader never sees a mix of two values
+$shared = 7
+done = false
+values = [7, 1.5, :sym, nil, "s"]
+writers = values.map { |v| Thread.new { $shared = v until done } }
+mixed = 0
+300_000.times { x = $shared; mixed += 1 unless values.include?(x) }
+done = true
+writers.each(&:join)
+p mixed
+### globals_more
+class Out; def write(*a) = STDOUT.write("<", *a.map(&:to_s), ">"); end
+alias $my_errors $stderr
+$my_errors = Out.new
+$stderr.write("x"); p $stdout.equal?(STDOUT)
+$stderr = STDERR
+i = 0
+begin; raise "g#{i}"; rescue; i += 1; begin; retry if i < 3; ensure; p $!; end; p $!; end
+p $!
+d = RuntimeError.new("d")
+def d.try(**options) = begin; raise self, **options; rescue => e; p e.cause; end
+d.try(cause: TypeError.new("n")); d.try(cause: nil); d.try(cause: IOError.new("n2"))
+d = RuntimeError.new("d2")
+begin; raise d, cause: nil; rescue; p d.cause; end
+begin; begin; raise "2"; rescue; raise d; end; rescue; p d.cause; end
+begin; begin; raise "a"; rescue; Fiber.new { raise "f" }.resume; end; rescue => e; p e.cause; end
+begin; raise "a"; rescue; Fiber.new { begin; raise "f"; rescue => e; p e.cause; end }.resume; end
+def StandardError.zork = 1
+p RuntimeError.zork, ArgumentError.zork, Exception.respond_to?(:zork)
+module Extra; def extra = 4; end
+Numeric.extend(Extra); p Integer.extra, Float.extra, Object.respond_to?(:extra)

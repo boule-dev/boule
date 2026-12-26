@@ -34,9 +34,13 @@ public static partial class RT
         DA(CKernel, "abort", 0, 1, (s, b, a) =>
         {
             if (a.Length == 0)
+            {
+                if (CurError is { } error)
+                    WriteError(new RubyError(error));
                 throw Exit(1, "exit");
+            }
             var message = ToStr(a[0]);
-            Send(G["$stderr"], "write", V(message + "\n"));
+            Send(stderr, "write", V(message + "\n"));
             throw Exit(1, message);
         });
     }
@@ -157,7 +161,7 @@ public static partial class RT
             lock (atExit)
                 if (!atExit.TryPop(out block))
                     return last;
-            CurError = last == null ? null : ErrorOf(last);
+            CurError = endedWith = last == null ? null : ErrorOf(last);
             try
             {
                 Un(block.CallN(block.Self, null, []));

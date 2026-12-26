@@ -52,7 +52,8 @@ public sealed class RubyException : Exception
     {
         try
         {
-            return RT.ToS(RT.Send(e, "message"));
+            var message = RT.ToS(RT.Send(e, "message"));
+            return message == "" && e.Class == RT.CRuntimeError ? "unhandled exception" : message; // from a bare raise
         }
         catch (Exception x) when (x is RubyError or Unwind) // a message method that itself fails
         {

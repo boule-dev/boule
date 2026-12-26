@@ -1071,8 +1071,9 @@ sealed class Fn
             Redo,
             Entry;
         public LocalBuilder Res,
-            Pend;
-        public List<(int, Label)> J = new();
+            Pend,
+            Outer; // $! to restore when leaving, in the code that handles an error
+        public List<(int, Label, LocalBuilder)> J = new();
     }
 
     readonly List<Ctx> cx = new();
@@ -1294,18 +1295,42 @@ sealed class Fn
         return l;
     }
 
-    void JumpOut(int depth, Label t)
+    /// <param name="error">What $! becomes at the target, for one inside of the code that handles an error.</param>
+    void JumpOut(int depth, Label t, LocalBuilder error = null)
     {
+        LocalBuilder outer = null;
         for (int i = cx.Count - 1; i >= depth; i--)
+        {
+            outer = cx[i].Outer ?? outer;
             if (cx[i].Ens)
             {
-                cx[i].J.Add((depth, t));
+                if (outer != null)
+                    RestoreError(outer);
+                cx[i].J.Add((depth, t, error));
                 I(cx[i].J.Count);
                 St(cx[i].Pend);
                 g.Emit(Leave, cx[i].Entry);
                 return;
             }
+        }
+        if ((error ?? outer) is { } last)
+            RestoreError(last);
         g.Emit(Leave, t);
+    }
+
+    /// <summary>Remembers $!, which has its old value again once an error is handled.</summary>
+    LocalBuilder SaveError()
+    {
+        var outer = T();
+        R("SaveError");
+        St(outer);
+        return outer;
+    }
+
+    void RestoreError(LocalBuilder outer)
+    {
+        L(outer);
+        R("RestoreError");
     }
 
     // ---- function prologue
@@ -1451,6 +1476,7 @@ sealed class Fn
     /// </summary>
     void JumpTarget(Action tag, string kill, LocalBuilder result, Label end, Action code)
     {
+        var outer = SaveError();
         cx.Add(new Ctx());
         g.BeginExceptionBlock();
         g.BeginExceptionBlock();
@@ -1462,6 +1488,7 @@ sealed class Fn
         g.BeginCatchBlock(null);
         R("Unwound");
         St(result);
+        RestoreError(outer);
         g.Emit(Leave, end);
         g.EndExceptionBlock();
         g.BeginFinallyBlock();
@@ -1469,6 +1496,7 @@ sealed class Fn
         R(kill);
         g.EndExceptionBlock();
         cx.RemoveAt(cx.Count - 1);
+        Fr(outer);
         g.MarkLabel(end);
     }
 
@@ -1917,7 +1945,7 @@ sealed class Fn
                     () =>
                     {
                         Str(x.name);
-                        R("GvGet");
+                        R("GvPeek");
                     },
                     x,
                     x.value,
@@ -2100,7 +2128,7 @@ sealed class Fn
             case RetryNode:
             {
                 int i = cx.FindLastIndex(c => c.Rty);
-                JumpOut(i + 1, cx[i].Entry);
+                JumpOut(i + 1, cx[i].Entry, cx[i].Outer);
                 Dead();
                 break;
             }
@@ -2297,6 +2325,12 @@ sealed class Fn
             case NumberedReferenceReadNode x:
                 I((int)x.number);
                 R("NthRef");
+                break;
+            case AliasGlobalVariableNode x:
+                Str(x.new_name is GlobalVariableReadNode alias ? alias.name : ((BackReferenceReadNode)x.new_name).name);
+                Str(x.old_name is GlobalVariableReadNode known ? known.name : ((BackReferenceReadNode)x.old_name).name);
+                R("GvAlias");
+                Nl();
                 break;
             case BackReferenceReadNode x:
                 Str(x.name);
@@ -4003,6 +4037,7 @@ sealed class Fn
         };
         var ex = g.DeclareLocal(typeof(Exception));
         var res = T();
+        var outer = SaveError();
         I(0);
         St(c.Pend);
         g.Emit(Ldnull);
@@ -4022,7 +4057,17 @@ sealed class Fn
         L(ret);
         St(sv);
         if (ens != null)
+        {
+            var failed = g.DefineLabel();
+            L(ex);
+            g.Emit(Brfalse, failed);
+            L(ex);
+            R("SetError");
+            g.MarkLabel(failed);
+            cx.Add(new Ctx { Outer = outer });
             S(ens);
+            cx.RemoveAt(cx.Count - 1);
+        }
         L(sv);
         St(ret);
         Fr(sv);
@@ -4034,18 +4079,20 @@ sealed class Fn
             L(c.Pend);
             I(i + 1);
             g.Emit(Bne_Un, nx);
-            JumpOut(c.J[i].Item1, c.J[i].Item2);
+            JumpOut(c.J[i].Item1, c.J[i].Item2, c.J[i].Item3);
             g.MarkLabel(nx);
         }
         L(res);
-        Fr(res);
+        Fr(res, outer);
     }
 
     void Rescue(Action body, RescueNode rn, Node mod, Node els)
     {
-        var rty = new Ctx { Rty = true, Entry = g.DefineLabel() };
+        var outer = SaveError();
+        var rty = new Ctx { Rty = true, Entry = g.DefineLabel(), Outer = outer };
         var ex = g.DeclareLocal(typeof(Exception));
         var res = T();
+        var handled = g.DefineLabel();
         var H = g.DefineLabel();
         var El = g.DefineLabel();
         var end = g.DefineLabel();
@@ -4074,7 +4121,7 @@ sealed class Fn
             g.Emit(Brfalse, no);
             E(mod);
             St(res);
-            g.Emit(Br, end);
+            g.Emit(Br, handled);
             g.MarkLabel(no);
         }
         for (var r = rn; r != null; r = (RescueNode)r.subsequent)
@@ -4109,11 +4156,13 @@ sealed class Fn
                 Assign(r.reference, ev);
             E(r.statements);
             St(res);
-            g.Emit(Br, end);
+            g.Emit(Br, handled);
             g.MarkLabel(no);
         }
         L(ex);
         R("Rethrow");
+        g.MarkLabel(handled);
+        RestoreError(outer);
         g.Emit(Br, end);
         cx.RemoveAt(cx.Count - 1);
         g.MarkLabel(El);
@@ -4124,7 +4173,7 @@ sealed class Fn
         }
         g.MarkLabel(end);
         L(res);
-        Fr(ev, res);
+        Fr(ev, res, outer);
     }
 
     void Open(Node x, Node path, string name, Node sup, Node body, bool mod)
@@ -4183,6 +4232,7 @@ sealed class Fn
         void Safe(Action a)
         {
             var r = T();
+            var outer = SaveError();
             var ex = g.DeclareLocal(typeof(Exception));
             var h = g.DefineLabel();
             var end = g.DefineLabel();
@@ -4200,11 +4250,12 @@ sealed class Fn
             L(ex);
             R("ExcVal");
             g.Emit(Pop);
+            RestoreError(outer);
             Nl();
             St(r);
             g.MarkLabel(end);
             L(r);
-            Fr(r);
+            Fr(r, outer);
         }
         void Need(Node n, Action ok)
         {

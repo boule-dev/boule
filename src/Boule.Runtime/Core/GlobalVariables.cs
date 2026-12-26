@@ -1,0 +1,277 @@
+using System.Collections.Concurrent;
+
+namespace Boule.Runtime;
+
+/// <summary>Global variables, and $! in particular.</summary>
+public static partial class RT
+{
+    /// <summary>
+    /// A variable that several threads can use. A Value is two words, which another thread could read between the writes of
+    /// the first and the second. This holds one reference, and numbers are in a box that never changes.
+    /// </summary>
+    sealed class SharedValue
+    {
+        sealed class Number(Value value) : RBasic
+        {
+            public readonly Value Value = value;
+        }
+
+        volatile RBasic content = NilO;
+
+        public SharedValue() { }
+
+        public SharedValue(Value value) => Value = value;
+
+        public Value Value
+        {
+            get
+            {
+                var now = content; // read once: another thread may change it
+                return now is Number number ? number.Value : new Value(now);
+            }
+            set => content = value.IsInt || value.IsFlo ? new Number(value) : value.O;
+        }
+    }
+
+    /// <summary>A global variable. After `alias $new $old`, both names lead to the same one.</summary>
+    class GlobalVariable
+    {
+        readonly SharedValue value = new();
+
+        public virtual bool Defined { get; private set; }
+
+        public virtual Value Read() => value.Value;
+
+        /// <param name="name">The name that the program used, for messages.</param>
+        public virtual void Write(string name, Value v)
+        {
+            value.Value = v;
+            Defined = true;
+        }
+    }
+
+    /// <summary>One that the runtime computes or checks. Without a setter it is read-only.</summary>
+    sealed class SpecialVariable(Func<Value> get, Action<string, Value> set, Func<bool> defined) : GlobalVariable
+    {
+        public override bool Defined => defined == null || defined();
+
+        public override Value Read() => get();
+
+        public override void Write(string name, Value v)
+        {
+            if (set == null)
+                throw Err(CNameError, $"{name} is a read-only variable");
+            set(name, v);
+        }
+    }
+
+    static readonly ConcurrentDictionary<string, GlobalVariable> G = new();
+
+    static GlobalVariable Global(string name) =>
+        G.TryGetValue(name, out var known) ? known : G.GetOrAdd(name, static _ => new GlobalVariable());
+
+    static Value NoGlobal(string name)
+    {
+        if (Verbose.O == TrueO)
+            Warn($"global variable '{name}' not initialized");
+        return Nil;
+    }
+
+    /// <summary>The value of a variable for $name ||= value, where one without a value is expected.</summary>
+    [CompiledCode(3)]
+    public static Value GvPeek(string name) => G.TryGetValue(name, out var variable) ? variable.Read() : Nil;
+
+    /// <summary>alias $name $old</summary>
+    [CompiledCode(3)]
+    public static void GvAlias(string name, string old) => G[name] = Global(old);
+
+    static void Define(string[] names, Func<Value> get, Action<string, Value> set = null, Func<bool> defined = null)
+    {
+        var variable = new SpecialVariable(get, set, defined);
+        foreach (var name in names)
+            G[name] = variable;
+    }
+
+    /// <summary>Defines a variable that anything can be assigned to.</summary>
+    static void Define(string[] names, Value value)
+    {
+        var variable = new GlobalVariable();
+        variable.Write(null, value);
+        foreach (var name in names)
+            G[name] = variable;
+    }
+
+    /// <summary>$VERBOSE</summary>
+    static Value Verbose
+    {
+        get => verbose.Value;
+        set => verbose.Value = value;
+    }
+
+    static readonly SharedValue verbose = new();
+
+    [ThreadStatic]
+    static GlobalVariable lastLine; // $_
+
+    static void BootGlobals()
+    {
+        Verbose = false;
+        Value newline = new RString("\n") { Frozen = true };
+        SharedValue recordSeparator = new(newline),
+            fieldSeparator = new(),
+            outputSeparator = new(),
+            outputField = new(),
+            program = new(V("main")),
+            debug = new(false),
+            line = new(0L);
+        Define(["$/", "$-0"], () => recordSeparator.Value, (name, v) =>
+        {
+            StringOnly(name, v);
+            if (v.O is RString s && (!s.Frozen || s.ToString() == "\n"))
+                v = s.ToString() == "\n" ? newline : new RString(s.Sp.ToArray()) { Enc = s.Enc, Frozen = true };
+            recordSeparator.Value = v;
+        });
+        Define(["$\\"], () => outputSeparator.Value, (name, v) => outputSeparator.Value = StringOnly(name, v));
+        Define(["$,"], () => outputField.Value, (name, v) => outputField.Value = StringOnly(name, v));
+        Define(["$;", "$-F"], () => fieldSeparator.Value, (name, v) =>
+            fieldSeparator.Value =
+                v.IsNil || v.O is RString or RRegexp
+                    ? v
+                    : throw Err(CTypeError, $"value of {name} must be String or Regexp")
+        );
+        Define(["$."], () => line.Value, (_, v) => line.Value = ToLong(v));
+        Define(["$DEBUG", "$-d"], () => debug.Value, (_, v) => debug.Value = v);
+        Define(["$VERBOSE", "$-v", "$-w"], () => Verbose, (_, v) => Verbose = v.IsNil ? v : Truthy(v));
+        Define(["$-W"], () => Verbose.IsNil ? 0L : Truthy(Verbose) ? 2L : 1L);
+        Define(["$0", "$PROGRAM_NAME"], () => program.Value, (_, v) =>
+        {
+            var s = ToStr(v);
+            program.Value = s.Frozen ? s : new RString(s.Sp.ToArray()) { Enc = s.Enc, Frozen = true };
+        });
+        Define(["$:", "$LOAD_PATH", "$-I"], new RArray());
+        Define(["$\"", "$LOADED_FEATURES"], new RArray());
+        Define(["$-i"], Nil);
+        Define(["$$"], () => (long)Environment.ProcessId);
+        foreach (var name in new[] { "$-a", "$-l", "$-p" })
+            Define([name], () => false);
+        Define(["$*"], () => CObject.K.TryGetValue("ARGV", out var arguments) ? arguments : Nil);
+        Define(["$<"], () => CObject.K.TryGetValue("ARGF", out var files) ? files : Nil);
+        Define(["$FILENAME"], () => V("-"));
+        Define(["$_"], () => lastLine?.Read() ?? Nil, (name, v) => (lastLine ??= new()).Write(name, v));
+        Define(["$?"], () => lastStatus ?? Nil);
+        Define(["$~"], () => LastMatch, (_, v) =>
+            LastMatch =
+                v.IsNil || v.O is RMatch
+                    ? v
+                    : throw Err(CTypeError, $"wrong argument type {Kind(v)} (expected MatchData)")
+        );
+        foreach (var name in new[] { "$&", "$`", "$'", "$+" })
+            Define([name], () => BackRef(name), null, () => !BackRef(name).IsNil);
+        Define(["$!"], () => CurError ?? Nil);
+        Define(
+            ["$@"],
+            () => CurError is { } error && BacktraceOf(error) is { } trace ? trace : Nil,
+            (_, v) => Send(CurError ?? throw Err(CArgumentError, "$! not set"), "set_backtrace", v)
+        );
+        DA(CKernel, "global_variables", 0, 0, (s, b, a) =>
+            new RArray([.. G.Keys.Concat(Enumerable.Range(1, (lastM as RMatch)?.R.X.NG ?? 0).Select(i => $"${i}")).Select(x => (Value)RSymbol.Get(x))])
+        );
+    }
+
+    static Value StringOnly(string name, Value v) =>
+        v.IsNil || v.O is RString ? v : throw Err(CTypeError, $"value of {name} must be String");
+
+    // ---- $! and the cause of an exception
+
+    const string CauseVar = "@__cause";
+
+    /// <summary>The error that ended the program. It is $! in at_exit blocks, but does not cause their errors.</summary>
+    static RObject endedWith;
+
+    [CompiledCode(3)]
+    public static Value SaveError() => CurError ?? Nil;
+
+    /// <summary>Gives $! the value from SaveError, after a rescue or an ensure.</summary>
+    [CompiledCode(3)]
+    public static void RestoreError(Value outer) => CurError = outer.O as RObject;
+
+    /// <summary>Sets $! for an ensure that runs because of an error, unless that is a break or throw on its way.</summary>
+    [CompiledCode(3)]
+    public static void SetError(Exception e)
+    {
+        if (e is not Unwind)
+            CurError = ErrorFrom(e);
+    }
+
+    /// <summary>Makes $! the cause of an exception that is being raised, if it has none.</summary>
+    internal static void SetCause(RObject e)
+    {
+        if (CurError is not { } cause || cause == e || cause == endedWith || e.Frozen || !IvAt(e, CauseVar).IsNil)
+            return;
+        if (!IsCauseOf(e, cause))
+            IvPut(e, CauseVar, cause);
+    }
+
+    internal static RObject CauseOf(RObject e) => IvAt(e, CauseVar).O as RObject;
+
+    /// <summary>Whether x is e, its cause, the cause of that and so on.</summary>
+    static bool IsCauseOf(RObject x, RObject e)
+    {
+        for (; e != null; e = CauseOf(e))
+            if (e == x)
+                return true;
+        return false;
+    }
+
+    // not one of the usual delegates, because it has to know keywords from a Hash
+    sealed class RaiseMethod : MN
+    {
+        public override Value CallN(Value s, Proc b, Value[] a) => throw ToRaise(a);
+    }
+
+    /// <summary>What Kernel#raise throws for its arguments.</summary>
+    static Exception ToRaise(Value[] a)
+    {
+        bool noCause = false;
+        Value? cause = null;
+        if (a is [.., { O: RHash { IsKw: true } options }] && options.Try(RSymbol.Get("cause"), out var given))
+        {
+            cause = given;
+            var others = new RHash { IsKw = true };
+            foreach (var (k, v) in options.Items())
+                if (k.O != RSymbol.Get("cause"))
+                    others.Set(k, v);
+            a = others.Count > 0 ? [.. a[..^1], others] : a[..^1];
+            if (a.Length == 0)
+                return Err(CArgumentError, "only cause is given with no arguments");
+        }
+        if (a.Length == 0)
+            return CurError is { } current ? Raise(current) : Err(CRuntimeError, "");
+        if (a.Length > 3)
+            return ArgErr(a.Length, "0..3");
+        RObject e;
+        if (a is [{ O: RString }])
+            e = (RObject)Send(CRuntimeError, "new", a[0]).O;
+        else if (a[0].O is RString || !Responds(a[0], "exception"))
+            return Err(CTypeError, "exception class/object expected");
+        else
+            e = Send(a[0], "exception", a.Length > 1 ? [a[1]] : []).O as RObject;
+        if (e == null || !ClassOf(e).Is(CException))
+            return Err(CTypeError, "exception object expected");
+        if (a.Length > 2 && !a[2].IsNil)
+            Send(e, "set_backtrace", a[2]);
+        if (cause is { } c)
+        {
+            if (!c.IsNil && (c.O is not RObject o || !ClassOf(o).Is(CException)))
+                return Err(CTypeError, "exception object expected");
+            noCause = c.IsNil; // what it has stays, but $! does not become one
+            if (c.O is RObject && c.O != e)
+            {
+                if (c.O is RObject chain && IsCauseOf(e, chain))
+                    return Err(CArgumentError, "circular causes");
+                IvPut(e, CauseVar, c);
+            }
+        }
+        return noCause ? new RubyError(e, false) : Raise(e);
+    }
+}

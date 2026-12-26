@@ -1,4 +1,4 @@
-interface 2, oldest 1
+interface 3, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
@@ -226,6 +226,11 @@ interface 2, oldest 1
 2 static Boule.Runtime.RT.RxKeep(Boule.Runtime.RxLitSite, Boule.Runtime.Value) : Boule.Runtime.Value
 2 static Boule.Runtime.RT.RxKept(Boule.Runtime.RxLitSite) : Boule.Runtime.Value
 2 static Boule.Runtime.RT.Shareable(Boule.Runtime.Value, System.String, System.Int32) : Boule.Runtime.Value
+3 static Boule.Runtime.RT.GvAlias(System.String, System.String) : System.Void
+3 static Boule.Runtime.RT.GvPeek(System.String) : Boule.Runtime.Value
+3 static Boule.Runtime.RT.RestoreError(Boule.Runtime.Value) : System.Void
+3 static Boule.Runtime.RT.SaveError() : Boule.Runtime.Value
+3 static Boule.Runtime.RT.SetError(System.Exception) : System.Void
 abstract in Boule.Runtime.B0: ACall0
 abstract in Boule.Runtime.B0: Call0
 abstract in Boule.Runtime.B1: ACall1
