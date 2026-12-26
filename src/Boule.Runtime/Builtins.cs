@@ -749,6 +749,7 @@ public static partial class RT
                 {
                     IoObj io => new IoObj(c, io.Stream),
                     StringIOObj => new StringIOObj(c),
+                    TimeObj => new TimeObj(c),
                     _ => new RObject(c),
                 };
                 n.Shape = o.Shape;
@@ -1122,6 +1123,7 @@ public static partial class RT
         BootErrno();
         BootFile();
         BootDir();
+        BootTime();
         FN format = (s, b, a) => Format.Run(ToStr(a[0]), a[1..]);
         DA(K, "format", 1, -1, format);
         DA(K, "sprintf", 1, -1, format);
@@ -1168,12 +1170,8 @@ public static partial class RT
             Thread.Sleep((int)(DD(a[0]) * 1000));
             return 0L;
         });
-        var pr = Cl("Process", null, true);
-        pr.K["CLOCK_MONOTONIC"] = 1L;
-        DN(Sing(pr), "clock_gettime", (s, b, a) =>
-            System.Diagnostics.Stopwatch.GetTimestamp()
-            / (double)System.Diagnostics.Stopwatch.Frequency
-        );
+        Cl("Process", null, true);
+        BootClocks();
         var gc = Cl("GC", null, true);
         D0(Sing(gc), "start", s =>
         {

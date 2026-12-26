@@ -87,6 +87,16 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
 - `Glob.cs` is a port of what CRuby's `dir.c` does, including the order of the results, because .NET's own search has other rules.
 - `Dir.mkdir` calls the C library: .NET's version does not fail if the directory exists, and programs use that as a lock.
 
+## Time
+
+`TimeObj` is a moment (`Instant`) and a way to show it: UTC, local, a fixed offset or a time zone object. .NET's own types were not enough:
+
+- `DateTime` counts tenths of a microsecond, from year 1 to 9999. Ruby keeps any fraction. `Instant` is seconds and nanoseconds, plus an exact fraction
+  below that, which is nearly always absent.
+- `TimeZoneInfo` has no abbreviations, rounds old offsets to minutes and does not know rules such as `TZ=JST-9`. `TimeZones.cs` reads the
+  system's zone files itself and uses `TimeZoneInfo` only where there are none.
+- `ENV["TZ"]` may change at any time, so every local time looks at it. A time reads its zone when it is first asked for a part of it, as in CRuby.
+
 ## .NET interop
 
 [interop.md](interop.md) describes what users see. The code is in `src/Boule.Runtime/Interop`.

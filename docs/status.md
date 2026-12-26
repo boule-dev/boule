@@ -12,6 +12,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/array** | 2814 / 2884 (97.6%) |
 | **core/string** | 3843 / 3944 (97.4%) |
+| **core/time** | 626 / 643 (97.4%) |
 | **core/env**, **core/dir** | 97.5%, 93.5% |
 | **library/stringio** | 681 / 694 (98.1%) |
 | core/enumerable, core/symbol, core/rational | 86% - 93% |
@@ -22,7 +23,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
-core/rational, core/complex, core/env, core/dir and core/file are not among them.
+core/rational, core/complex, core/time, core/env, core/dir and core/file are not among them.
 The rest of `library`, `command_line` and `optional` were never run as a whole.
 
 Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
@@ -62,12 +63,13 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
 - The standard library: `require` finds only `stringio`, and `set`, `rational` and the like, which are always there. Everything else is a
-  LoadError, such as `json`, `date` and `time`. No RubyGems, and no C extensions
+  LoadError, such as `json`, `date` and `time` (with `Time.parse`). No RubyGems, and no C extensions
 - `File` works on names and whole files (`File.read`, `File.write`); there are no `File` objects, so no `File.open`, `File.stat` or
   `flock`. `IO` cannot read: no `gets`. `Dir` lacks `chroot`, `fchdir` and `for_fd`
 - File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
 - Windows: tests have never run there. The messages of `Errno` exceptions are wrong, because .NET gives those of Windows' own error numbers
-- `Time` is missing
+- `Time`: no Marshal, no leap seconds, and nothing beyond about 70 billion years. A time zone comes from the system's zone files or a
+  POSIX rule in `TZ`; where there are neither, as on Windows, from .NET, with its names instead of abbreviations such as `EST`
 - .NET interop: no creating of generic types, type arguments, expression trees, events, `ref`/`out`, operators or subclassing, and no
   awaiting of Tasks. See [interop.md](interop.md)
 - Ruby projects (`.rbproj`): only `def self.` methods with Integer, Float, String, RubyString, Symbol, bool, Array, Hash, untyped and .NET types can be exported;

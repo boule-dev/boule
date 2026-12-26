@@ -65,8 +65,8 @@ the Unicode Character Database 17.0.0. The data files are distributed under this
 
 ## Ruby
 
-`src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0, and `StringIO.cs` there
-its `stringio.c`. Ruby is distributed under its own
+`src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0; there
+`StringIO.cs` follows `stringio.c`, and `Strftime.cs` and `Time.cs` follow `strftime.c` and `time.c`. Ruby is distributed under its own
 license and this one:
 
 > Copyright (C) 1993-2013 Yukihiro Matsumoto. All rights reserved.
