@@ -1902,61 +1902,6 @@ public static partial class RT
         return Un(AsBody(b, c).CallN(c, null, a));
     }
 
-    static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, int), Rx> rxc =
-        new();
-
-    public static RRegexp MkRx(string s, int f)
-    {
-        try
-        {
-            return new RRegexp(rxc.GetOrAdd((s, f & 7), k => new Rx(k.Item1, k.Item2)));
-        }
-        catch (RxError e)
-        {
-            throw Err(CRegexpError, $"{e.Message}: /{s}/");
-        }
-        catch (Exception e)
-            when (e is IndexOutOfRangeException or ArgumentException or FormatException)
-        {
-            throw Err(CRegexpError, "invalid regexp: /" + s + "/");
-        }
-    }
-
-    public static Value RxLit(string s, int f) => MkRx(s, f);
-
-    [CompiledCode(1)]
-    public static Value RxDyn(Value[] parts, int f)
-    {
-        var b = new StringBuilder();
-        foreach (var p in parts)
-            b.Append(ToS(p));
-        return MkRx(b.ToString(), f);
-    }
-
-    static void NeedValid(RString s)
-    {
-        if (!s.Valid && s.Enc != REnc.Binary)
-            throw Err(CArgumentError, $"invalid byte sequence in {s.Enc.Name}");
-    }
-
-    public static RMatch RxMatch(RRegexp r, RString s, int from, bool set = true)
-    {
-        NeedValid(s);
-        var g = from < 0 || from > s.L ? null : r.X.Match(s.B, s.L, from, s.Ascii);
-        var m = g == null ? null : new RMatch(r, s, g);
-        if (set)
-            lastM = m;
-        return m;
-    }
-
-    /// <summary>A match that starts exactly there.</summary>
-    static RMatch MatchAt(RRegexp r, RString s, int at)
-    {
-        NeedValid(s);
-        var g = new int[r.X.NR];
-        return r.X.MatchAt(s.B, s.L, at, g) ? new RMatch(r, s, g) : null;
-    }
-
     [CompiledCode(1)]
     public static Value NthRef(int n) => lastM is RMatch m ? m.Grp(n) : Nil;
 
@@ -1993,43 +1938,6 @@ public static partial class RT
         return Nil;
     }
 
-    static RRegexp ToRx(Value v) =>
-        v.O as RRegexp
-        ?? (
-            v.O is RString s
-                ? MkRx(EscRx(s.ToString()), 0)
-                : throw Err(CTypeError, $"wrong argument type {Kind(v)} (expected Regexp)")
-        );
-
-    static string EscRx(string s)
-    {
-        var b = new StringBuilder();
-        foreach (char c in s)
-            b.Append(
-                c switch
-                {
-                    '\n' => "\\n",
-                    '\t' => "\\t",
-                    '\r' => "\\r",
-                    '\f' => "\\f",
-                    '\v' => "\\v",
-                    ' ' => "\\ ",
-                    _ => ".*?+^$|\\()[]{}-#".Contains(c) ? "\\" + c : c.ToString(),
-                }
-            );
-        return b.ToString();
-    }
-
-    static string RxOpt(int f) =>
-        ((f & 4) != 0 ? "m" : "") + ((f & 1) != 0 ? "i" : "") + ((f & 2) != 0 ? "x" : "");
-
-    static string RxToS(Rx x)
-    {
-        var on = RxOpt(x.Fl);
-        var off = string.Concat("mix".Where(c => !on.Contains(c)));
-        return $"(?{on}{(off == "" ? "" : "-" + off)}:{x.Src})";
-    }
-
     static int GIdx(RMatch m, Value v)
     {
         if (v.O == null)
@@ -2042,7 +1950,11 @@ public static partial class RT
         var n = Str(v);
         if (!m.R.X.Names.TryGetValue(n, out var l))
             throw Err(CIndexError, "undefined group name reference: " + n);
-        return l[^1];
+        // of several groups with the name the last that matched
+        for (int i = l.Count - 1; i > 0; i--)
+            if (m.G[2 * l[i] + 1] >= 0)
+                return l[i];
+        return l[0];
     }
 
     static RString Subj(Value v) => v.O is RSymbol y ? new RString(y.Name) : RS(v);
@@ -2094,120 +2006,7 @@ public static partial class RT
 
     static void RxB()
     {
-        CRegexp = Cl("Regexp", CObject);
-        CMatch = Cl("MatchData", CObject);
-        CRegexpError = Cl("RegexpError", CStandardError);
-        CRegexp.K["IGNORECASE"] = 1L;
-        CRegexp.K["EXTENDED"] = 2L;
-        CRegexp.K["MULTILINE"] = 4L;
-        var X = CRegexp;
-        Rx R(Value v) => ((RRegexp)v.O).X;
-        FN nw = (s, b, a) =>
-        {
-            if (a[0].O is RRegexp q)
-                return q;
-            int f = 0;
-            if (a.Length > 1)
-                f =
-                    a[1].O == null ? (int)a[1].N
-                    : a[1].O is RString o
-                        ? (ToS(o).Contains('i') ? 1 : 0)
-                            | (ToS(o).Contains('x') ? 2 : 0)
-                            | (ToS(o).Contains('m') ? 4 : 0)
-                    : Truthy(a[1]) ? 1
-                    : 0;
-            return MkRx(Str(a[0]), f);
-        };
-        DN(Sing(X), "new", nw);
-        DN(Sing(X), "compile", nw);
-        FN esc = (s, b, a) => V(EscRx(Str(a[0])));
-        DN(Sing(X), "escape", esc);
-        DN(Sing(X), "quote", esc);
-        DN(Sing(X), "union", (s, b, a) =>
-        {
-            if (a.Length == 1 && TryAry(a[0]) is { } z)
-                a = z.Sp.ToArray();
-            return a.Length == 0 ? MkRx("(?!)", 0)
-                : a.Length == 1 && a[0].O is RRegexp ? a[0]
-                : MkRx(
-                    string.Join("|", a.Select(v => v.O is RRegexp q ? RxToS(q.X) : EscRx(Str(v)))),
-                    0
-                );
-        });
-        DN(Sing(X), "last_match", (s, b, a) =>
-            a.Length == 0 ? LastMatch
-            : LastMatch.IsNil ? Nil
-            : ((RMatch)lastM).Grp(GIdx((RMatch)lastM, a[0]))
-        );
-        D1(X, "=~", (s, a) =>
-        {
-            if (a.IsNil)
-            {
-                lastM = null;
-                return Nil;
-            }
-            var m = RxMatch((RRegexp)s.O, Subj(a), 0);
-            return m == null ? Nil : (long)m.CO(m.G[0]);
-        });
-        DA(X, "__match_at", 2, 2, (s, b, a) =>
-            MatchAt((RRegexp)s.O, Subj(a[0]), (int)a[1].N) is { } m ? m : Nil
-        );
-        DN(X, "__match", (s, b, a) =>
-        {
-            if (a[0].IsNil)
-            {
-                lastM = null;
-                return Nil;
-            }
-            var q = Subj(a[0]);
-            long p = a.Length > 1 ? ToLong(a[1]) : 0;
-            int n = q.Chars();
-            if (p < 0)
-                p += n;
-            var m = p < 0 || p > n ? null : RxMatch((RRegexp)s.O, q, q.ByteOff((int)p));
-            if (m == null)
-            {
-                lastM = null;
-                return Nil;
-            }
-            return m;
-        });
-        DN(X, "match?", (s, b, a) =>
-        {
-            if (a[0].IsNil)
-                return false;
-            var q = Subj(a[0]);
-            return RxMatch((RRegexp)s.O, q, a.Length > 1 ? q.ByteOff((int)a[1].N) : 0, false)
-                != null;
-        });
-        D1(X, "===", (s, a) => CaseEq(s, a));
-        D0(X, "source", s => V(R(s).Src));
-        D0(X, "options", s => (long)R(s).Fl);
-        D0(X, "casefold?", s => (R(s).Fl & 1) != 0);
-        D0(X, "to_s", s => V(RxToS(R(s))));
-        D0(X, "inspect", s =>
-            V(
-                "/"
-                    + System.Text.RegularExpressions.Regex.Replace(R(s).Src, @"\\.|/", m =>
-                        m.Value == "/" ? "\\/" : m.Value
-                    )
-                    + "/"
-                    + RxOpt(R(s).Fl)
-            )
-        );
-        F1 eq = (s, a) => a.O is RRegexp q && q.X.Src == R(s).Src && q.X.Fl == R(s).Fl;
-        D1(X, "==", eq);
-        D1(X, "eql?", eq);
-        D0(X, "hash", s => (long)R(s).Src.GetHashCode());
-        D0(X, "names", s => new RArray(R(s).Names.Keys.Select(V).ToArray()));
-        D0(X, "named_captures", s =>
-        {
-            var h = new RHash();
-            foreach (var (k, l) in R(s).Names)
-                h.Set(V(k), new RArray(l.Select(i => (Value)(long)i).ToArray()));
-            return h;
-        });
-        D0(X, "__net?", s => R(s).NetOK);
+        DefineRegexp();
         var M = CMatch;
         RMatch T(Value v) => (RMatch)v.O;
         RArray all(RMatch m) => new(Enumerable.Range(0, m.R.X.NG + 1).Select(m.Grp).ToArray());
@@ -2293,7 +2092,7 @@ public static partial class RT
             : Nil
         );
         DN(T, "match?", (s, b, a) =>
-            Send(a[0].O is RString q ? MkRx(q.ToString(), 0) : a[0], "match?", [s, .. a[1..]])
+            Send(a[0].O is RString q ? Warned(NewRegexp(q, 0)) : a[0], "match?", [s, .. a[1..]])
         );
         DN(T, "__gs", (s, b, a) =>
         {
@@ -2302,7 +2101,7 @@ public static partial class RT
             var tp = RS(a[1]);
             bool all = Truthy(a[2]);
             bool lit = tp.Sp.IndexOf((byte)'\\') < 0;
-            NeedValid(str);
+            var text = TextFor(x, str);
             var o = new RString(new byte[str.L + 16], 0)
             {
                 Enc = REnc.Compatible(str, tp) ?? str.Enc,
@@ -2312,7 +2111,7 @@ public static partial class RT
             RMatch lm = null;
             while (p <= str.L)
             {
-                var g = x.X.Match(str.B, str.L, p, str.Ascii);
+                var g = text.Match(x.X, p);
                 if (g == null)
                     break;
                 o.Append(str.B.AsSpan(last, g[0] - last));
@@ -2346,14 +2145,14 @@ public static partial class RT
         {
             var x = (RRegexp)a[0].O;
             var str = S(s);
-            NeedValid(str);
+            var text = TextFor(x, str);
             var r = new RArray();
             int p = 0;
             RMatch lm = null;
             int[] lg = null;
             while (p <= str.L)
             {
-                var g = x.X.Match(str.B, str.L, p, str.Ascii);
+                var g = text.Match(x.X, p);
                 if (g == null)
                     break;
                 lg = g;

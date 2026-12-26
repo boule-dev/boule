@@ -3290,3 +3290,92 @@ p good, o.instance_variable_get(:@keep), (0...6).map { o.instance_variable_get("
 30.times { |i| o.set("@n#{i}", -i); o.set("@m#{39 - i}", i) }
 p o.instance_variables.size, (0...30).all? { |i| o.instance_variable_get("@n#{i}") == -i && o.instance_variable_get("@m#{39 - i}") == i }
 p o.instance_variable_get(:@m0), o.instance_variable_defined?(:@m0), o.instance_variable_get(:@k5), o.dup.instance_variables == o.instance_variables
+### regexp_syntax
+L=<<'E1'
+\k<0> (?<a>a)(?(a)a|b) (a)(?(<-1>)a|b) (a)(?('-1')a|b) (a)(?(01)a|b) (?<a>a)\1 (?<a>a)\k<1> (a)(?<a>a)\1 (a)(?<a>a)\k<1> (?<a+>a)\k<a+> (?<a+1>a)\k<a+1> (?<a-1>a)\k<a-1> (?<a+>a)(?(<a+>)a|b) (?<1a>a) (?<-a>a) (?<a>a)(?(1)a|b) (?<a>a)\g<1> (?<a (?<> \k<> \k<a \k<b> \g<b> \g<3> (a)\k<-2> (a)\k<2> (?<a>a)\k<a+0> (?(<x>)a|b) (?(1)a|b|c) (?(0)a) (?z) (?a-u) (?-a)  [[:foo:]] [[:alpha:] [[:al [[:foo] \p{Foo} \p{^Foo} \p \pL \xZ \x \u12 \u{110000} \ud800 \u{61 62} [\u{61 62}]+ [] [^] [a a{2}{3} a**  a+? \c \C- \M- a{100001} (?=a)* ?a *a +a (a (a)) \400 [b-a] [a-\d] [\d-a] \R \X \z \K \g \k (?<n>a)(?<n>b)\k<n> (?<n>a)(?<n>b)\g<n> (?<=a+) (?<=a|bc) (?<!a|bc)d (?<=(a|bc))d (?~a (?#a (?#a)b a|*  (?i-mx:a)B (?i)a|b \h+ \H [[:^alpha:]] [[:word:]] [[:punct:]] (?<a>.)\g<a> ((?i)a)b 
+E1
+$stderr = $stdout
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end; puts "#{n}: #{r.inspect}"; end
+def m(src, s, o = 0); t("#{src.inspect} #{s.inspect}") { (r = Regexp.new(src, o).match(s)) && [r.to_a, r.begin(0), r.end(0)] }; end
+L.split.each { |x| t(x) { r = Regexp.new(x); [r, r.names, r.match("aA1 bBab-")&.to_a] } }
+m '(a\1?){2}', "aaaa"; m '(?:(\2)|(.))+', "aa"; m '(a|\2b|())*', "aaabbb"; m '^(?<mirror>(?:(?<f>.)\g<mirror>\k<f-0>)?)$', "abccba"; m '\A(?<p>|.|(?:(?<c>.)\g<p>\k<c+0>))\z', "reviver"
+m '(ab\1?c?){3}', "abababcabc"; m '(?<x>a)(?<x>b)\k<x>', "abab"; m '(?<a>x(?<b>.)\g<a>?\k<b+0>)', "x1x22 1"
+m '(?a)[[:alpha:]]+', "aあ"; m '(?u)\w+\s\d', "aあ\u3000３"; m '(?d)\w+', "aあ"; m '(?a)\b.', "あa"; m '(?a:\w)\W(?u:\w)', "aああ"; m '(?a)[^[:^digit:]]', "３3"; m '(?u)[\w]+[\S]', "あい う"; m '(?u)\W', "あ "; m '(?a)\Bあ', 'aあ'
+%w[Arabic Hangul Han Greek L Lu Emoji InBasicLatin In_CJK_Unified_Ideographs Age=5.0 Letter Punct Alnum Word Graph Print Cn Script=Han Grapheme_Cluster_Break=Extend XPosixPunct Any Assigned ASCII].each { |x| m "\\p{#{x}}+", "aé$ あ한字Ωى😀\u0301\u{e0fff}" }
+["e\u0301x", "\r\n", "🏳️‍🌈a", "👨‍👩‍👧‍👦", "🇹🇼🇯🇵", "한국", "각", "क्षि", "\u0600a", "\n", "\u0301"].each { |x| m '\X', x; t(x) { x.scan(/\X/) } }
+m "[é-ü]+", "aéü"; m '\xE3\x81\x82', "あ"; m '[\xE3\x81\x82-\xE3\x81\x86]+', "いう"; m '\xE3', "あ"; m '[\xff]', "あ"; m '\M-a', "a"; m '\cA\C-b', "\x01\x02"; m '\101\1', 'A'; m '\0', "\0"; m '\08', "\x008"
+m 'a # あ
+b', "ab", 2
+### regexp_warnings
+$VERBOSE=true; $stderr=$stdout
+["[a-[b]]","[a-[b]c]","[-a]","[a-]","[a&&-b]","[a-&&b]","[0-9-a]","[--z]","[]a]","[a[b-]c]","[\\w-a]","[a-\\w]","[[:alpha:]-a]","[aa]","[a-ca]","[\\d1]","[1\\d]","[1[:digit:]]","[[:digit:]1]","[éé]","[a[a]]","a]","[a[b]","[+--]","[!--x]","a**","a*+","a+*","a??","(?:a?)?","(?:a*)*","(?:a?)+","(?:a+)?","(?:a+)+","(?:a*?)+","(?:a??)*","(?:a+?)*","a?*","a{2}+","a{0,1}+","a{2}*","a{,3}?+","a*?+","(a*)*","(?:ab)**","a{0,}*","a?+?","a++*","\\y","\\é","[\\y]","a{1}{2}","\\8","\\-","\\_","(?<a>.)(.)"].each { |x| p((Regexp.new(x) rescue $!.message)) }
+p "aba".scan(/[a-[b]c]/)
+x = "]"; p(/a#{x}/)
+### regexp_encodings
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+[/a/, /a/n, /a/u, /a/e, /a/s, /é/, /\xff/n, /\u3042/, /\p{L}/, Regexp.new("a".encode("EUC-JP")), Regexp.new("う".encode("EUC-JP")), Regexp.new("a", Regexp::FIXEDENCODING), Regexp.new("a", Regexp::NOENCODING), Regexp.new("a", "mix")].each { |r| p [r.encoding, r.fixed_encoding?, r.options, r.source.encoding, r.inspect, r.to_s] }
+a = "\u3042い".encode("EUC-JP"); s = "\u3042い".encode("Shift_JIS")
+t { Regexp.new("い".encode("EUC-JP")).match(a).begin(0) }; t { Regexp.new("[ぁ-ん]+".encode("Windows-31J")).match(s)[0].encode("UTF-8") }
+t { a =~ /い/ }; t { a =~ /./ }; t { a.scan(/./).map(&:bytes) }; t { "a".encode("UTF-16LE") =~ /a/ }; t { "é" =~ /\xff/n }; t { "\xff".b =~ /\xff/n }; t { "\xff" =~ /a/ }
+t { Regexp.new("\xff") }; t { Regexp.new("\xff\\u3042".b) }; t { /a#{"é"}/ == /aé/ }; t { /a/ == /a/u }; t { /a/.eql?(/a/n) }; t { /a/.hash == /a/.hash }
+t { Regexp.union("é", /b/i, "c.d", :e) }; t { Regexp.union(/é/, Regexp.new("い".encode("EUC-JP"))) }; t { Regexp.union }; t { Regexp.union("a b") }; t { Regexp.escape("a\n é-#").encoding }; t { Regexp.escape("a\t b-") }
+t { /(?i-mx:a)/.to_s }; t { /(?i)a/.to_s }; t { Regexp.new("a/b\n\e").inspect }; t { /#{/a/i}b/ }; t { Regexp.new(/a/i).options }
+t { Regexp.allocate.source }; t { eval("/[a-\\d]/") }
+### regexp_file_eucjp
+# encoding: euc-jp
+r = /\xA4\xA2/
+p r.encoding, r.source.encoding, r =~ "x\xA4\xA2", "a".encoding, "a#{1}".encoding
+p "\xA4\xA2\xA4\xA4".scan(/./).map(&:bytes), "\xA4\xA2"[/[\xA4\xA1-\xA4\xF3]/].bytes, (r =~ "a")
+### regexp_same_name
+m = /%(?<w>\d+)|%x(?<w>\d+)/.match("%6d")
+p m["w"], m[:w], m.named_captures, m.begin(:w), m.values_at(:w), "%6d"[/%(?<w>\d+)|%x(?<w>\d+)/, "w"], "%x7".sub(/%(?<w>\d+)|%x(?<w>\d+)/, '<\k<w>>')
+p " ".b.encode("UTF-16LE").encoding, "é1".match(/\u{e9 31}?/)[0], "abc"[/(?=a+\Kb)?/]
+### autoload_private
+D = __dir__ + "/autoload_private_"
+{priv: "class Holder; Priv = 1; class Inner; X = 2; end; end", in2: "class Holder; class In2; Y = 3; end; end", top: "Top = :top", mo: "module Mo; end", non: "$x = 1"}.each { |n, s| File.write("#{D}#{n}.rb", s) }
+class Holder
+  autoload :Priv, "#{D}priv.rb"; private_constant :Priv
+  autoload :In2, "#{D}in2.rb"
+  autoload :Non, "#{D}non.rb"
+  autoload :Never, "#{D}never.rb"
+end
+p defined?(Holder::Priv), defined?(Holder::In2), Holder.constants.sort
+begin; Holder::Priv; rescue NameError => e; puts e.message; end
+p Holder.autoload?(:Priv) == "#{D}priv.rb"
+class Holder; class In2; p Y; Z = 1; end; end
+p Holder::In2::Z, Holder.const_defined?(:Priv), Holder.const_get(:Priv), Holder::Inner::X
+begin; Holder::Non; rescue NameError => e; puts e.message; end
+p defined?(Holder::Never); Holder.const_set(:Never, 5); p Holder::Never
+begin; Holder.send(:remove_const, :In2); Holder::In2; rescue NameError => e; puts e.message; end
+autoload :Top, "#{D}top.rb"
+class << Holder; def t = Top; end
+p Holder.t, Holder.t, Object.const_get(:Top, false), Holder.const_get("Inner::X")
+autoload :Mo, "#{D}mo.rb"
+begin; class Mo; end; rescue TypeError => e; puts e.message.lines[0]; end
+Object.autoload(:Zed, "#{D}zed.rb"); p Object.send(:remove_const, :Zed); p Object.const_defined?(:Zed)
+### regexp_loops
+# each of these takes a moment, or years
+[[/\A(a*|b)*c\z/, "ab" * 1000 + "cx"], [/\A(a*)*c\z/, "a" * 2000 + "x"], [/\A(a*b?)*c\z/, "ab" * 1000 + "x"], [/\A(\w*\s*)*!\z/, "ab " * 700 + "x"], [/\A((\w*),?)*!\z/, "ab," * 700 + "x"], [/\A(?:(a*|b){2,8})*c/, "ab" * 100], [/\A(?:(?:a?){20}b?)*c/, "a" * 300]].each { |r, s| p r.match?(s), s.sub("x", "c!").match(r)&.end(0) }
+p "aabab".match(/(a*|b)*/).to_a, "abab".match(/((a*)|(b))*/).to_a, "aabbb".match(/((a?)(b?))*?$/).to_a
+[/\A(?<x>a*|b)*c(?=y)/, /\A(?>(a*|b)*c)a/, /\A(?:(?>a*)b?|b)*c/, /\A(?:(?=a)(a*)|b(?<=b))*c/, /\A(?:(a*|b){0,3}|b)*c/].each { |r| p r.match("ab" * 1000 + "dx")&.end(0), r.match("ab" * 9 + "cy")&.to_a }
+p "a" * 600 =~ /\A(a?){500,}c/, ("a" * 600)[/\A(a?){500,}/].size, "abc"[/\A(?:(?>b*)ab)*c/], "abc"[/(?:(?>b*)ab)*c/]
+p "x" * 10 =~ /((?~ab){0,2}?)*?1/, "x" * 2000 =~ /(x|x\K)*1/, ("x" * 30 + "1").match(/(x|x\K)*1/).to_a, ("x" * 30 + "1").match(/(x\K|x)*1/).to_a, ("x" * 10 + "1").match(/((?~ab){0,2}?)*?1/).to_a
+# finding the next match in a binary string again and again
+s = ("ab 1\xff" * 4000).b; i = n = 0
+(i = $~.end(0); n += i) while s.index(/1/n, i)
+p i, n; s[-2] = "2"; p s.index(/1/n, s.size - 5), s.index(/2/n)
+e = "\u3042い1".encode("EUC-JP") * 40; p e.index(/1/, 4), e.index(/1/, 100); e.force_encoding("BINARY"); p e.index(/1/n, 100)
+# the first way fails so slowly that from then on no state is tried twice, which must not change what the second one finds
+['(([ab]|a*)+|(?:b)*){1,3}ab', '((a*)b|(b*|(a*))*)(?:b)*a*$', '(?:(a|b*)*)*(?:(b?)|(a*))+aa', '(?:((a)?|b*a*))*$', '(?:(^|b)*(ab)?)*c', '(((b)*|a?(a))+)+?$'].each do |x|
+  %w[aabbaab ba bb bbaab abab abc aabbaa].each { |s| p Regexp.new("\\A(?:(?:q*)*!|q*(?:#{x}))").match("q" * 3000 + s)&.then { |m| [m.end(0), *m.captures] } }
+end
+### regexp_mistakes
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+['(?<a>\g<a>)', '(?<a>|\g<a>a)', '(?<a>a|\g<a>a)', '(?<a>a|b\g<a>a)', '(?<a>b\g<a>?)', '(?<a>b\g<a>*c)', '(?<a>\g<b>)(?<b>\g<a>)', '(?<a>x?\g<a>|b)', '(?<a>(?=\g<a>)b)', '(?<a>b\g<a>)', '(?<a>\g<a>?b)', 'a{2,1}', 'a{2,1}?', '(?:ab){4,2}', '(?<!(a))b', '(?<=(a))b', '(?<!(?:a))b', '(?<!(?<x>a))b', '(?<!(?i:a))b', '(?<!(?=a))b', '(?<!^a)b', '(?<!a*)b', '(?<!(?>a))b', '(?<=(?=a))a', '(?<=(?!a))b', '(?<!\b)b', '(?~)', '(?~a)', '\g<0>', '(?:b\g<0>|a)', '(?<!a|(b))c', '(?<=\1)(a)', '(?<!(?:a|bc))d', '(?<=a|bc)d', '(?<=(?<!a)b)c', '(?<!(?<!a)b)c'].each { |x| t { r = Regexp.new(x); [r, "xaabbab".match(r)&.to_a, "xx"[r]] } }
+t { /a\/b/.to_s }; t { %r{a/b}.to_s }; t { Regexp.new("a/b").to_s }; t { /\xff/n.to_s.bytes }; t { Regexp.new("\xff".b).to_s }; t { /(?i:a\/b)/.to_s }
+$VERBOSE = true; $stderr = $stdout
+t { Regexp.new("]") }; t { Regexp.new("a]") }; t { Regexp.new("]]") }; t { Regexp.new("(])") }
+class RS < Regexp; attr_reader :z; def initialize(a, *r) = (@z = 1; super("x" + a, *r)); end
+t { RS.new("b") }; t { RS.new("b").z }; t { RS.new("b", 1).class }; t { RS.new("b") =~ "axb" }; t { RS.compile("a") }
+t { [Regexp.new("a"), /a/, /a#{1}/, RS.new("b"), Regexp.compile("a"), Regexp.union("a"), Regexp.union(/a/), /a/.dup, /a/.clone].map(&:frozen?) }
+t { Regexp.new("a").send(:initialize, "b") }; t { /a/.send(:initialize, "b") }; t { RS.allocate =~ "a" }; t { Regexp.new }; t { Regexp.new("a", 1, 2, 3) }

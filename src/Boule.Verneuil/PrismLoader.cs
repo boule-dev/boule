@@ -36,14 +36,17 @@ public unsafe partial class Loader
     int[] lines;
     int l0;
     List<(int Start, int Length)> comments;
+    List<Node> regexps; // the literals to check, or null
 
     /// <param name="comments">Receives where the comments are, in bytes.</param>
+    /// <param name="known">The source was compiled before, so there is no need to check it.</param>
     public static Node Parse(
         byte[] source,
         string file,
         int line = 1,
         List<string[]> scopes = null,
-        List<(int Start, int Length)> comments = null
+        List<(int Start, int Length)> comments = null,
+        bool known = false
     )
     {
         var ms = new MemoryStream();
@@ -70,7 +73,7 @@ public unsafe partial class Loader
         bw.Write(0L);
         var opt = ms.ToArray();
         fixed (byte* od = opt)
-            return Parse0(source, file, od, line, comments);
+            return Parse0(source, file, od, line, comments, known);
     }
 
     static Node Parse0(
@@ -78,7 +81,8 @@ public unsafe partial class Loader
         string file,
         byte* od,
         int line,
-        List<(int Start, int Length)> comments
+        List<(int Start, int Length)> comments,
+        bool known
     )
     {
         Buf b = default;
@@ -95,6 +99,7 @@ public unsafe partial class Loader
             src = source,
             l0 = line - 1,
             comments = comments,
+            regexps = known ? null : [],
         }.Header(file);
     }
 
@@ -244,6 +249,8 @@ public unsafe partial class Loader
         n.Col = n.Start - lines[i] + 1;
         int end = n.Start + n.Len,
             eol = i + 1 < lines.Length ? lines[i + 1] - 1 : src.Length;
+        if (n is RegularExpressionNode or MatchLastLineNode)
+            regexps?.Add(n);
         n.EndCol = Math.Max(n.Col + 1, Math.Min(end, eol) - lines[i] + 1);
     }
 
@@ -293,6 +300,13 @@ public unsafe partial class Loader
         var root = N();
         if (wantsTraces)
             root.Flags |= WantsTraces;
+        foreach (var n in regexps ?? [])
+            RT.CheckLiteral(
+                (n as RegularExpressionNode)?.unescaped ?? ((MatchLastLineNode)n).unescaped,
+                Compiler.SourceEncoding,
+                Fn.RxF(n.Flags),
+                $"{file}:{n.Line}"
+            );
         // the names alone are cheap to look for, and most files have none
         if ((Contains("using"u8) || Contains("refine"u8) || Contains("import_methods"u8)) && CallsRefinements(root))
             root.Flags |= Refines;

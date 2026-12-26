@@ -1,0 +1,14 @@
+12/2026
+["寶石"]
+["🇹🇼", "👨", "👩", "👧"]
+["🇹🇼", " ", "👨‍👩‍👧", " ", "é"]
+"na"
+"naïve"
+"(a(b)c)"
+["reviver", "racecar"]
+["pr", "gr", "mm"]
+0
+3
+#<Encoding:Big5>
+incompatible encoding regexp match (UTF-8 regexp with Big5 string)
+empty range in char class: /[z-a]/

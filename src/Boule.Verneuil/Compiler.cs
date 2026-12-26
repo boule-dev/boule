@@ -2295,9 +2295,19 @@ sealed class Fn
                 break;
             case RegularExpressionNode x:
                 K(new RxLitSite());
-                Str(System.Text.Encoding.UTF8.GetString(x.unescaped));
-                I(RxF(x.Flags));
-                R("RxOnce");
+                if (C.enc == "UTF-8" || System.Text.Ascii.IsValid(x.unescaped) && !x.unescaped.AsSpan().Contains((byte)'\\'))
+                {
+                    Str(System.Text.Encoding.UTF8.GetString(x.unescaped));
+                    I(RxF(x.Flags));
+                    R("RxOnce");
+                }
+                else
+                {
+                    Str(System.Text.Encoding.Latin1.GetString(x.unescaped));
+                    Str(C.enc);
+                    I(RxF(x.Flags));
+                    R("RxOnceIn");
+                }
                 break;
             case InterpolatedRegularExpressionNode x when (x.Flags & RegularExpressionFlags.ONCE) != 0:
             {
@@ -2712,10 +2722,15 @@ sealed class Fn
             }
         );
 
-    static int RxF(uint f) =>
+    internal static int RxF(uint f) =>
         ((f & RegularExpressionFlags.IGNORE_CASE) != 0 ? 1 : 0)
         | ((f & RegularExpressionFlags.EXTENDED) != 0 ? 2 : 0)
-        | ((f & RegularExpressionFlags.MULTI_LINE) != 0 ? 4 : 0);
+        | ((f & RegularExpressionFlags.MULTI_LINE) != 0 ? 4 : 0)
+        | ((f & RegularExpressionFlags.ASCII_8BIT) != 0 ? 32 : 0)
+        // Regexp::FIXEDENCODING, and which one
+        | ((f & RegularExpressionFlags.EUC_JP) != 0 ? 16 | 1 << 8 : 0)
+        | ((f & RegularExpressionFlags.WINDOWS_31J) != 0 ? 16 | 2 << 8 : 0)
+        | ((f & RegularExpressionFlags.UTF_8) != 0 ? 16 | 3 << 8 : 0);
 
     void Dead() => Nl();
 
@@ -3308,6 +3323,15 @@ sealed class Fn
 
     void Interp(Node[] ps)
     {
+        if (C.enc != "UTF-8")
+        {
+            // literal parts are in the encoding of the file, and one that is empty gives it to a value that is alone
+            if (ps is [not StringNode])
+                ps = [new StringNode { Line = ps[0].Line, unescaped = [] }, .. ps];
+            Arr(ps.Length, i => Part(ps[i]));
+            R("StrCat");
+            return;
+        }
         Arr(
             ps.Length,
             i =>
@@ -5285,7 +5309,7 @@ public sealed class CompilerHost : ICompilerHost
             if (found == null)
                 n.Kids(Search);
         }
-        Search(Loader.Parse(source, file, line));
+        Search(Loader.Parse(source, file, line, known: true));
         return new AstUnit(new Compiler { File = file }, found, label, true);
     }
 

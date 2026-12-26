@@ -8,7 +8,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2596 / 2692 (96.4%) |
+| language | 2644 / 2692 (98.2%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
 | **core/array** | 2815 / 2884 (97.6%) |
@@ -16,18 +16,18 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/time** | 626 / 643 (97.4%) |
 | **core/env**, **core/dir** | 97.5%, 93.5% |
 | **library/stringio** | 681 / 694 (98.1%) |
-| core/enumerable, core/symbol, core/rational | 86% - 93% |
+| core/enumerable, core/regexp, core/symbol, core/rational | 86% - 93% |
 | core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 60% - 84% |
-| core/regexp, core/range | 51% - 53% |
+| core/range | 53% |
 | core/enumerator, core/fiber, core/proc, core/file | 28% - 39% |
-| all selected areas | 15257 / 17624 (86.6%) |
+| all selected areas | 15299 / 17624 (86.8%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
 core/rational, core/complex, core/time, core/env, core/dir and core/file are not among them.
 The rest of `library`, `command_line` and `optional` were never run as a whole.
 
-Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
+Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 
 ## Known gaps
 
@@ -37,10 +37,11 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - Commands in backticks work and set `$?`, but `system`, `spawn`, `exec`, `fork` and most of `Process::Status` do not exist. On Windows
   they run in `cmd`, which is untested
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
-  GB18030's four-byte characters. Regexes only understand UTF-8 and ASCII-compatible text
+  GB18030's four-byte characters
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning for duplicated keys in a Hash literal, nor
   when `ruby2_keywords` does not apply to a method
-- `ß` / `ss` in case-insensitive regexes; `String#crypt`; pack's `p` and `P`
+- Regexes: `ß` / `ss` where case is ignored, `Regexp.timeout` and `Regexp.linear_time?`, and a match against text in an encoding other
+  than UTF-8 converts all of it each time; `String#crypt`; pack's `p` and `P`
 - `$.` is not set by reading, and `ARGF` (`$<`) does not exist
 - Writing to a closed pipe (`| head -1`) is not an `Errno::EPIPE`, because .NET ignores it: the program runs on
 - `$~` and friends are per thread, not per frame

@@ -324,13 +324,24 @@ public sealed class VCmp : IEqualityComparer<Value>
 
 public sealed class RRegexp : RObject
 {
-    public Rx X;
+    public Rx X; // null after Regexp.allocate
+
+    public RString Source;
+
+    /// <summary>US-ASCII if it can be applied to any text that is compatible with ASCII</summary>
+    public REnc Enc;
+
+    /// <summary>As Ruby has them, with Regexp::FIXEDENCODING and Regexp::NOENCODING</summary>
+    public int Options;
+
+    /// <summary>Whether it can only be applied to text in Enc, or to ASCII</summary>
+    public bool IsFixed;
 
     public RRegexp(Rx x)
         : base(CRegexp)
     {
         X = x;
-        Frozen = true;
+        Frozen = true; // like a literal; Regexp.new changes that
     }
 }
 
@@ -2521,9 +2532,6 @@ public static partial class RT
     public static Value ArrPost(RArray a, int lefts, int k, int post) =>
         ArrAt(a, Math.Max(a.L - post, lefts) + k);
 
-    [CompiledCode(1)]
-    public static Value RxOnce(RxLitSite s, string x, int f) => s.R ??= MkRx(x, f);
-
     public static Value EvalIn(Value self, RClass c, Value[] a, Refinements active = null)
     {
         var h = new BodyCode { Cref = c == null ? null : new Cref(c, null), DefTarget = c };
@@ -3294,18 +3302,28 @@ public static partial class RT
     public static Value StrCat(Value[] p)
     {
         var s = new RString(new byte[32], 0);
+        // the first part decides about the encoding, unless it could be in any; a part alone is a literal in the file's encoding
+        if (p.Length > 1)
+            s.Enc = p[0].O is RString first ? first.Enc : REnc.Ascii;
         Span<byte> digits = stackalloc byte[20];
         foreach (var v in p)
             if (v.O is RString r)
-                StrAppend(s, r);
+                Part(s, r);
             else if (
                 v.O == null
                 && System.Buffers.Text.Utf8Formatter.TryFormat(v.N, digits, out int n)
             )
                 s.Append(digits[..n]);
             else
-                StrAppend(s, StrOf(v));
+                Part(s, StrOf(v));
         return s;
+
+        static void Part(RString s, RString part)
+        {
+            if (s.Enc == REnc.Ascii && part.Enc.AsciiCompatible)
+                s.Enc = part.Enc;
+            StrAppend(s, part);
+        }
     }
 
     [CompiledCode(1)]

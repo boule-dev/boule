@@ -426,7 +426,7 @@ public static partial class RT
                     m.V = Vis.Private;
                 }
         var process = (RClass)CObject.K["Process"].O;
-        foreach (var name in new[] { "abort", "exit", "exit!" })
+        foreach (var name in new[] { "abort", "exit", "exit!", "fork", "spawn", "exec" })
             if (!Sing(process).M.ContainsKey(name))
                 Def(Sing(process), name, own.M[name].Clone());
         foreach (var name in new[] { "initialize_dup", "initialize_clone" })

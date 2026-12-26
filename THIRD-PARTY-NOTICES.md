@@ -44,8 +44,8 @@ Boule uses:
 
 ## Unicode data
 
-`src/Boule.Runtime/Core/NormalizationData.g.cs` is generated from the normalization tables of Ruby 4.0.10, which are derived from
-the Unicode Character Database 17.0.0. The data files are distributed under this license:
+`src/Boule.Runtime/Core/NormalizationData.g.cs` is generated from the normalization tables of Ruby 4.0.10, and
+`src/Boule.Loupe/UnicodeProperties.bin` from its table of character properties. Both are derived from the Unicode Character Database 17.0.0. The data files are distributed under this license:
 
 > UNICODE LICENSE V3
 >
@@ -62,6 +62,36 @@ the Unicode Character Database 17.0.0. The data files are distributed under this
 > IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES, OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA FILES OR SOFTWARE.
 >
 > Except as contained in this notice, the name of a copyright holder shall not be used in advertising or otherwise to promote the sale, use or other dealings in these Data Files or Software without prior written authorization of the copyright holder.
+
+## Onigmo
+
+The parser in `src/Boule.Loupe/Loupe.cs` follows `regparse.c` of [Onigmo](https://github.com/k-takata/Onigmo), as Ruby 4.0.10 has it, for character
+classes, nested repeat operators and warnings, and its loops follow `regexec.c`. Onigmo is distributed under this license:
+
+> Copyright (c) 2002-2008  K.Kosako  <sndgk393 AT ybb DOT ne DOT jp>
+> Copyright (c) 2011-2016  K.Takata  <kentkt AT csc DOT jp>
+> All rights reserved.
+>
+> Redistribution and use in source and binary forms, with or without
+> modification, are permitted provided that the following conditions
+> are met:
+> 1. Redistributions of source code must retain the above copyright
+> notice, this list of conditions and the following disclaimer.
+> 2. Redistributions in binary form must reproduce the above copyright
+> notice, this list of conditions and the following disclaimer in the
+> documentation and/or other materials provided with the distribution.
+>
+> THIS SOFTWARE IS PROVIDED BY THE AUTHOR AND CONTRIBUTORS ``AS IS'' AND
+> ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+> IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+> ARE DISCLAIMED.  IN NO EVENT SHALL THE AUTHOR OR CONTRIBUTORS BE LIABLE
+> FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+> DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS
+> OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+> HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT
+> LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
+> OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
+> SUCH DAMAGE.
 
 ## Ruby
 
