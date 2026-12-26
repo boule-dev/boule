@@ -217,6 +217,130 @@ public class DotNetTests
         Assert.Throws<FileNotFoundException>(() => Ruby.Eval("DotNet.load_assembly('No.Such')"));
     }
 
+    class Outer<T>
+    {
+        public class Inner<U>;
+
+        public class Plain;
+    }
+
+    [Fact]
+    public void GenericClassesShowTheirArguments()
+    {
+        void Named(string name, object x)
+        {
+            Ruby.SetGlobal("$x", x);
+            Assert.Equal(name, Ruby.Eval<string>("$x.class.name"));
+        }
+        const string generic = "DotNet::System::Collections::Generic::";
+        Named(generic + "List[Int32]", new List<int>());
+        Named(generic + "Dictionary[String, List[Int32[]]]", new Dictionary<string, List<int[]>>());
+        Named(generic + "List[Nullable[Int32]]", new List<int?>());
+        Named(generic + "List[Int32][]", new List<int>[1]);
+        Named("DotNet::System::Int32[]", new int[1]);
+        Named("DotNet::System::Int32[,]", new int[1, 1]);
+        Named("DotNet::System::Int32[,][]", new int[1][,]);
+        Named("DotNet::Boule::Tests::DotNetTests::Outer::Inner[Int32, String]", new Outer<int>.Inner<string>());
+        Named("DotNet::Boule::Tests::DotNetTests::Outer::Plain[Int32]", new Outer<int>.Plain());
+        Named("DotNet::Boule::Tests::DotNetTests::Outer::Plain[DotNetTests::Outer::Plain[Int32]]", new Outer<Outer<int>.Plain>.Plain());
+    }
+
+    [Fact]
+    public void CollectionsShowWhereTheirMethodsComeFrom()
+    {
+        Ruby.SetGlobal("$l", new List<int>());
+        Check(
+            "[Boule::Interop::ArrayLike, Array, Boule::Interop::EnumerableLike, Enumerable, DotNet::System::Object]",
+            "$l.class.ancestors.drop_while { |c| c != Boule::Interop::ArrayLike }.first(5)"
+        );
+        Ruby.SetGlobal("$d", new Dictionary<int, int>());
+        Check("[Boule::Interop::HashLike, Hash]", "$d.class.ancestors & [Boule::Interop::HashLike, Hash]");
+        Check("[]", "[DotNet, DotNet::Boule].flat_map { |m| m.constants.grep(/Like|Methods/) }");
+    }
+
+    public interface IBase
+    {
+        static int One => 1;
+    }
+
+    public interface IDerived : IBase;
+
+    interface IHidden : IBase;
+
+    public class Implements : IDerived, IHidden;
+
+    public class AlsoComparable : Implements, IBase, IComparable
+    {
+        public int CompareTo(object o) => 0;
+    }
+
+    [Fact]
+    public void InterfacesAreModules()
+    {
+        Ruby.SetGlobal("$x", new AlsoComparable());
+        const string tests = "DotNet::Boule::Tests::DotNetTests::";
+        Check(
+            $"[{tests}AlsoComparable, DotNet::System::IComparable, {tests}Implements, {tests}IDerived, {tests}IBase, DotNet::System::Object]",
+            "$x.class.ancestors.first(6)"
+        );
+        Check("[Module, Module, 1, []]", $"[{tests}IBase.class, {tests}IDerived.class, {tests}IBase.one, {tests}IDerived.instance_methods]");
+        Check("[true, true, false]", $"[$x.is_a?({tests}IBase), {tests}IDerived === $x, $x.is_a?(DotNet::System::IDisposable)]");
+        Check(":yes", "case DotNet::System::IO::MemoryStream.new when DotNet::System::IDisposable then :yes end");
+        Assert.Equal("NoMethodError", Fails($"{tests}IBase.new").ClassName);
+        // methods added to one reach all that implement it, the most derived first
+        Ruby.Eval($"module {tests}IBase; def level; [:base]; end; end");
+        Check("[:base]", "$x.level");
+        Ruby.Eval($"module {tests}IDerived; def level; [:derived] + super; end; end");
+        Check("[:derived, :base]", "$x.level");
+    }
+
+    [Fact]
+    public void ListsAndNumbersHaveTheirInterfaces()
+    {
+        Ruby.SetGlobal("$l", new List<int> { 1 });
+        const string c = "DotNet::System::Collections::";
+        Check(
+            $"[{c}Generic::List[Int32], {c}Generic::IList[Int32], {c}Generic::ICollection[Int32], {c}IList, {c}ICollection]",
+            "$l.class.ancestors.first(5)"
+        );
+        Check("[true, true]", $"[$l.is_a?({c}IList), $l.is_a?({c}IEnumerable)]");
+        // Ruby's method, not IList.Insert or ICollection.Clear
+        Check("[[1, 2], 1, []]", "[$l.insert(1, 2).to_a, $l.index(2), $l.clear.to_a]");
+        // not INumber and the like, which are about types
+        foreach (var n in new object[] { 1m, (UInt128)1, (Half)1, default(System.Numerics.Complex), Guid.Empty })
+        {
+            Ruby.SetGlobal("$n", n);
+            Check("[]", "$n.class.ancestors.map(&:name).grep(/Numerics::I|Parsable/)");
+            Check("true", "$n.is_a?(DotNet::System::IFormattable)");
+        }
+    }
+
+    public interface IEntity
+    {
+        int Id { get; }
+        static abstract string Table { get; }
+    }
+
+    public interface IShape : IParsable<Entity>;
+
+    public class Entity : IEntity, IShape
+    {
+        public int Id => 7;
+        public static string Table => "entities";
+
+        public static Entity Parse(string s, IFormatProvider p) => new();
+
+        public static bool TryParse(string s, IFormatProvider p, out Entity e) => (e = new()) != null;
+    }
+
+    [Fact]
+    public void OwnInterfacesWithStaticMembersAreAncestorsToo()
+    {
+        Ruby.SetGlobal("$x", new Entity());
+        const string tests = "DotNet::Boule::Tests::DotNetTests::";
+        Check("[true, true, 7]", $"[$x.is_a?({tests}IEntity), $x.is_a?({tests}IShape), $x.id]");
+    }
+
     [Fact]
     public void ListsHaveArrayMethods()
     {
@@ -228,7 +352,7 @@ public class DotNetTests
         Check("[\"3-1-2\", [2, 1, 3], 1]", "[$l.join('-'), $l.reverse, $l.index(1)]");
         Check("[3, [1, 2]]", "a, *b = $l; [a, b]");
         Check("[0, 3, 1, 2]", "[0] + $l");
-        Check("#<DotNet::System::Collections::Generic::List`1[System::Int32] [3, 1, 2]>", "$l");
+        Check("#<DotNet::System::Collections::Generic::List[Int32] [3, 1, 2]>", "$l");
         // Ruby's sort returns an Array, .NET's works in place
         Check("[1, 2, 3]", "$l.sort");
         Assert.Equal([3, 1, 2], list);

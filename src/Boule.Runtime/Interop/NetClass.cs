@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Boule.Runtime;
 
@@ -87,7 +88,10 @@ public sealed class NetNamespace(string path) : RClass(NetClass.RubyName(path), 
         );
 }
 
-/// <summary>A .NET type: a class whose methods are the type's public members, under their own and their snake_case names.</summary>
+/// <summary>
+/// A .NET type: a class whose methods are the type's public members, under their own and their snake_case names. An interface is
+/// a module without methods: the classes that implement it have them, and Ruby can add more.
+/// </summary>
 public sealed class NetClass : RClass
 {
     internal static readonly Lock Lock = new();
@@ -127,9 +131,11 @@ public sealed class NetClass : RClass
         staticTwins = new();
 
     NetClass(Type t, RClass super)
-        : base(RubyName(t.ToString()), super)
+        : base(RubyName(t), super, t.IsInterface)
     {
         Type = t;
+        if (t.IsInterface)
+            return;
         ConstructorInfo Adapter(Type adapter, Type[] of, Type implements) =>
             adapter.MakeGenericType(of).GetConstructor([implements.MakeGenericType(of)]);
         var pair = Generic(t, typeof(IDictionary<,>));
@@ -218,6 +224,27 @@ public sealed class NetClass : RClass
             yield return (int)n;
     }
 
+    /// <summary>With the type arguments in short: DotNet::System::Collections::Generic::List[Int32].</summary>
+    static string RubyName(Type t)
+    {
+        return RubyName(t.IsGenericParameter || t.Namespace is not { } n ? "" : n) + "::" + Short(t);
+
+        static string Short(Type t)
+        {
+            if (t.HasElementType)
+                return Short(t.GetElementType()) + t.Name[t.GetElementType().Name.Length..];
+            var name = t.Name;
+            if (!t.IsGenericParameter)
+                for (var o = t.DeclaringType; o != null; o = o.DeclaringType)
+                    name = o.Name + "::" + name;
+            // the arguments of the types around it are among those of a nested type
+            name = Regex.Replace(name, "`[0-9]+", "");
+            return t.IsGenericType
+                ? $"{name}[{string.Join(", ", t.GetGenericArguments().Select(Short))}]"
+                : name;
+        }
+    }
+
     internal static string RubyName(string net) =>
         net == "" ? "DotNet" : "DotNet::" + net.Replace(".", "::").Replace("+", "::");
 
@@ -231,7 +258,8 @@ public sealed class NetClass : RClass
                 return c;
             c = new NetClass(
                 t,
-                t == typeof(Exception) ? RT.CStandardError
+                t.IsInterface ? null
+                    : t == typeof(Exception) ? RT.CStandardError
                     : t.BaseType == null ? RT.CObject
                     : For(t.BaseType)
             );
@@ -240,6 +268,19 @@ public sealed class NetClass : RClass
             return all[t] = c;
         }
     }
+
+    /// <summary>
+    /// The interfaces that are ancestors, without those the base class has. Not .NET's own ones for generic math and parsing, such
+    /// as INumber: they are about types, not objects, and numbers have dozens of them.
+    /// </summary>
+    IEnumerable<Type> Interfaces() =>
+        Type.GetInterfaces()
+            .Except(Type.BaseType?.GetInterfaces() ?? [])
+            .Where(i =>
+                i.IsVisible
+                && i.Namespace != "System.Numerics"
+                && !(i.Namespace == "System" && i.Name.EndsWith("Parsable`1"))
+            );
 
     void Fill()
     {
@@ -260,7 +301,7 @@ public sealed class NetClass : RClass
             || (IsList || Type == typeof(Array))
                 && (RT.CArray.M.ContainsKey(alias) || RT.NetList.M.ContainsKey(alias))
             || IsDictionary && (RT.CHash.M.ContainsKey(alias) || RT.NetDict.M.ContainsKey(alias));
-        // ListMethods#[] handles positions like Array and leaves other keys to the type's own indexer
+        // ArrayLike#[] handles positions like Array and leaves other keys to the type's own indexer
         var indexerName = IsList || IsDictionary ? "__item" : "[]";
         void Member(bool isStatic, string name, string suffix, MemberInfo[] candidates)
         {
@@ -280,7 +321,7 @@ public sealed class NetClass : RClass
             }
         }
 
-        foreach (var flags in new[] { Inst, Stat })
+        foreach (var flags in IsMod ? new[] { Stat } : [Inst, Stat])
         {
             bool isStatic = flags == Stat;
             // Inherited overloads belong to the set as soon as this type adds one of its own.
@@ -321,13 +362,14 @@ public sealed class NetClass : RClass
         if (Type.IsArray && Type.GetArrayRank() > 1)
             Add(this, "[]", new NetMethod(typeof(Array).GetMember("GetValue")));
         // the last one goes first
-        if (enumerable && !typeof(IEnumerable).IsAssignableFrom(Type.BaseType))
+        if (enumerable && !IsMod && !typeof(IEnumerable).IsAssignableFrom(Type.BaseType))
             Inc.Add(RT.NetEnumerable);
         if (list)
             Inc.AddRange([RT.CArray, RT.NetList]);
         if (dictionary)
             Inc.AddRange([RT.CHash, RT.NetDict]);
-        if (Super is NetClass)
+        Inc.AddRange(Interfaces().Reverse().Select(For));
+        if (Super is NetClass || IsMod)
             return;
         static object T(Value v) => ((NetObject)v.O).Target;
         F1 equal = (s, a) =>
@@ -398,15 +440,17 @@ public static partial class RT
     {
         var root = new NetNamespace("");
         CObject.K["DotNet"] = root;
-        RClass Module(string n)
+        // not under DotNet, where everything is .NET's
+        var interop = Module(Module(CObject, "Boule"), "Interop");
+        NetEnumerable = Module(interop, "EnumerableLike");
+        NetList = Module(interop, "ArrayLike");
+        NetDict = Module(interop, "HashLike");
+        static RClass Module(RClass outer, string n)
         {
-            var m = new RClass("DotNet::" + n, null, true);
-            root.K[n] = m;
+            var m = new RClass(outer == CObject ? n : outer.Name + "::" + n, null, true);
+            outer.K[n] = m;
             return m;
         }
-        NetEnumerable = Module("EnumerableMethods");
-        NetList = Module("ListMethods");
-        NetDict = Module("DictionaryMethods");
         D0(NetEnumerable, "to_a", s => NetMethod.Guard(() =>
         {
             var r = new RArray();

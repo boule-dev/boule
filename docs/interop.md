@@ -162,6 +162,11 @@ end
 - Types are looked up in loaded assemblies and in those deployed with the program whose name matches the namespace.
   `DotNet.load_assembly("Name")`, or a path ending in `.dll`, loads any other.
 - .NET classes can be reopened to add Ruby methods, but not inherited from.
+- Interfaces are modules: `stream.is_a?(DotNet::System::IDisposable)`, `when DotNet::System::Collections::IList`. Ruby methods added to
+  one reach every object that implements it. `ancestors` has them all, except those that are not public and two groups of .NET's
+  own that are about types, not objects: `System.Numerics`, such as `INumber<T>`, and `IParsable<T>` and its variants. A method with the
+  name of an Array method, such as `first`, on `IList` changes a `List<int>`, but not an `int[]`: there `IList` belongs to
+  `System.Array`, which comes after Ruby's Array. A Ruby class that includes one does not implement it for .NET.
 
 ## Collections
 
@@ -180,7 +185,8 @@ stock.fetch("pen") { 0 }
 stock.reject! { |name, n| n == 0 }   # changes the Dictionary
 ```
 
-- They have all methods of Array and Hash, and those you add to these classes. `class` is still the .NET class. .NET's own methods
+- They have all methods of Array and Hash, and those you add to these classes. `class` is still the .NET class, for example
+  `DotNet::System::Collections::Generic::List[Int32]`; this is how it is shown, not something you can write. .NET's own methods
   remain: `list.sort` returns a new Array, `list.Sort` sorts the list.
 - Methods that return a new collection return a Ruby Array or Hash. So do `to_a`, `to_h`, `dup` and `clone`, which copy.
 - What Ruby puts in must fit the element type, otherwise it is a `TypeError` and nothing changes, except that

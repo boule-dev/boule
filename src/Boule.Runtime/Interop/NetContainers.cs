@@ -734,7 +734,7 @@ public static partial class RT
                 Relayed(NetDict, n, m);
         static void Relayed(RClass to, string n, Code m)
         {
-            // what prelude.rb defines in ListMethods and DictionaryMethods goes first
+            // what prelude.rb defines in ArrayLike and HashLike goes first
             if (!to.M.ContainsKey(n))
                 Def(to, n, new Relay(m) { V = m.V });
         }
@@ -789,7 +789,7 @@ public static partial class RT
                     return true;
             return false;
         });
-        // for ListMethods#__keep: elements as the .NET objects they are
+        // for ArrayLike#__keep: elements as the .NET objects they are
         D0(l, "__kept", s => new Holder(new List<object>()));
         D1(l, "__raw", (s, i) => NetMethod.Guard(() => new Holder(NetL(s)[(int)i.N])));
         DA(l, "__hold", 3, 3, (s, b, a) =>
@@ -939,7 +939,7 @@ public static partial class RT
                 return r;
             })
         );
-        // for DictionaryMethods
+        // for HashLike
         DA(h, "__put_all", 2, 2, (s, b, a) =>
         {
             try
