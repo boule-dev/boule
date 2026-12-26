@@ -60,8 +60,10 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - Ruby projects (`.rbproj`): only `def self.` methods with Integer, Float, String, RubyString, Symbol, bool, Array, Hash, untyped and .NET types can be exported;
   no instances, keyword arguments, blocks or XML documentation; no `.rb`
   files inside a `.csproj`. Two builds of the same source differ in a few identifying bytes. Not tried in Visual Studio, Rider or VS Code
-- **Before a stable release**: a DLL built from Ruby runs on another version of Boule only by compiling its embedded source when
-  it loads. That needs a runtime interface for compiled code that stays compatible
+- **For the first stable release**: from then on, DLLs built from Ruby must run on all later versions with the same major number
+  ([how](architecture.md#compatibility-of-compiled-code)). Save DLLs with `test/compat/save.py`, and make `EmbedRubySource` false by
+  default, because the source is then no longer needed. Not known: whether later versions of .NET run code compiled for the
+  runtime-async of .NET 11
 - `require` of a file that another thread is just loading returns false at once; CRuby waits for it, and loads the file itself if
   the other thread failed
 - `sort {}`, `scrub {}`, `unpack {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them

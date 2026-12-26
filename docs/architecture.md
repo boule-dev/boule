@@ -144,8 +144,30 @@ between do not expect a sentinel.
 - Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without
   `--compilebubblegenerics`, framework generics over `Value` still have to be JIT-compiled. This relies on an option .NET calls
   unsupported and needs the exact framework version, so it is only done for self-contained publishes.
-- Saved assemblies carry a stamp made of the Verneuil, Runtime and Loupe module ids. A mismatch is reported, or recompiled in
-  the case of the prelude. In published builds the .NET runtime itself refuses a mismatched prelude.
+- The prelude carries a stamp made of the Verneuil, Runtime and Loupe module ids, and is recompiled if it does not match. In
+  published builds the .NET runtime itself refuses a mismatched prelude. For all other saved code see the next section.
+
+## Compatibility of compiled code
+
+A DLL made from Ruby runs on later versions of Boule without being compiled again. From version 1.0 on this holds within a major
+version; until then the interface may still change.
+
+- `[CompiledCode(n)]` marks every member of the runtime that emitted IL may use, about 200. The compiler refuses to emit a call to
+  any other. IL uses methods and constructors only, never fields, so the data structures behind them can change.
+- Members may be added. An existing one keeps its signature **and its meaning**, for example what `IsUnw` says about a returned
+  value. To replace one, add another and move the old one to a file `Compat.cs`, written in terms of the new. The base classes
+  of methods and blocks must not get new abstract members, which the classes in a DLL would lack. A virtual one that calls the
+  old one is fine.
+- `CompiledCodeAttribute.Current` goes up when members are added. A DLL notes that number (`CompiledFor`). If it is higher than
+  `Current` or lower than `Oldest`, the IL does not run; the source is compiled instead, if it is in the DLL.
+- IL refers to the `System.Runtime` that Boule itself was compiled for, not to `System.Private.CoreLib`, whose contents .NET may move.
+- A fix in the runtime reaches old DLLs at once. One in the compiler needs the DLL to be built again.
+
+Two tests guard this. `InterfaceTests` compares the marked members with `test/compat/interface.txt`; after an addition, run it with
+`UPDATE_INTERFACE=1`. Every member has to be used by a saved DLL, and a new one by a snippet in `test/differential/cases.txt`, so that
+the next DLLs have it. `test/compat/run.py` runs DLLs saved by earlier versions, also inside a Fiber, and compares what they print.
+Save new ones with `test/compat/save.py` for each stable release. Before 1.0, a change that breaks the interface raises `Oldest`
+and replaces the saved DLLs.
 
 ## Regex (Loupe)
 
@@ -159,9 +181,9 @@ The .NET engine is generated from the same AST, and only used for ASCII subjects
 
 - **Public classes**, static, one per exported module, emitted as IL by `PublicTypes`. They reference the framework's reference
   assemblies through a `MetadataLoadContext`; against the running `System.Private.CoreLib` C# would not accept them. Each method
-  only calls `RubyModule`, whose members must never change, as DLLs built earlier use them.
-- **Resources**: per Ruby file the IL that Verneuil makes, and its source. The IL uses internals of the runtime, so it only runs
-  on the build of Boule that made it (`Compiler.Stamp`). Any other build compiles the source instead.
+  only calls `RubyModule`, whose members are part of the interface that [stays compatible](#compatibility-of-compiled-code).
+- **Resources**: per Ruby file the IL that Verneuil makes, and its source. The source is compiled when there is no IL, because the
+  file uses `eval`, or when the IL does not fit this version of Boule.
 
 The first call loads the project: its files are registered in `RT.Packed` under `/_/<assembly>/` and the main one is run, so
 `require_relative` works as on disk. Which comment belongs to which method follows `RBS::InlineParser`; the comments themselves

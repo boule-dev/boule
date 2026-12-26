@@ -292,10 +292,12 @@ public sealed class Refinements
     public static void ForgetOperators() => operators = 0;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool NoOperators() => operators == 0;
 
     /// <summary>Whether compiled code may add numbers and read arrays without calling a method.</summary>
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool PlainOperators(Refinements active) =>
         active == null ? !BopRedef : active.HasPlainOperators();
 
@@ -562,6 +564,7 @@ public static partial class RT
     // ---- for code in files that deal with refinements, where the other methods here are not enough
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Code LookIn(Site s, Value r, Code home)
     {
         var e = s.E;
@@ -581,13 +584,15 @@ public static partial class RT
         return Miss(s, r, active, caller);
     }
 
-    public static Proc InitProcIn(Proc p, Value self, Code home, Proc outer)
+    [CompiledCode(1)]
+    public static Proc InitProcIn(Proc p, int arity, int maxArgs, Value self, Code home, Proc outer)
     {
         p.Scoped = true;
-        return InitProc(p, self, home, outer);
+        return InitProc(p, arity, maxArgs, self, home, outer);
     }
 
     /// <summary>For a block argument that Module#refine must be able to tell from a block.</summary>
+    [CompiledCode(1)]
     public static Proc NotLiteral(Proc p)
     {
         if (p is not { Scoped: true })
@@ -597,6 +602,7 @@ public static partial class RT
         return p;
     }
 
+    [CompiledCode(1)]
     public static Proc ToProcIn(Value v, Refinements active)
     {
         if (active == null || v.IsNil || v.O is Proc)
@@ -609,6 +615,7 @@ public static partial class RT
     }
 
     /// <summary>Part of an interpolated string.</summary>
+    [CompiledCode(1)]
     public static Value PartIn(Value v, Refinements active) =>
         active != null
         && v.O is not RString
@@ -617,12 +624,15 @@ public static partial class RT
             ? s
             : v;
 
+    [CompiledCode(1)]
     public static Value NotIn(Value v, Refinements active) =>
         active?.FindRefined(ClassOf(v), "!") is { } m ? m.Call0(v, null) : Bool(!Truthy(v));
 
+    [CompiledCode(1)]
     public static bool CaseEqIn(Value pat, Value v, Refinements active) =>
         active?.FindRefined(ClassOf(pat), "===") is { } m ? Truthy(m.Call1(pat, null, v)) : CaseEq(pat, v);
 
+    [CompiledCode(1)]
     public static bool CaseSplatIn(Value l, Value v, Refinements active)
     {
         foreach (var p in ToA(l).Sp)
@@ -631,6 +641,7 @@ public static partial class RT
         return false;
     }
 
+    [CompiledCode(1)]
     public static bool RescueMatchIn(Value list, Value exc, Refinements active)
     {
         if (list.O is not RArray a)
@@ -643,6 +654,7 @@ public static partial class RT
         return false;
     }
 
+    [CompiledCode(1)]
     public static RArray PatArrIn(Value v, int n, bool rest, Refinements active)
     {
         if (active?.FindRefined(ClassOf(v), "deconstruct") is { } m)
@@ -650,6 +662,7 @@ public static partial class RT
         return PatArr(v, n, rest);
     }
 
+    [CompiledCode(1)]
     public static Value PatHashIn(Value v, Value[] keys, bool rest, Refinements active)
     {
         if (active?.FindRefined(ClassOf(v), "deconstruct_keys") is { } m)
@@ -660,6 +673,7 @@ public static partial class RT
     }
 
     /// <summary>What a for loop assigns for a yield with these arguments.</summary>
+    [CompiledCode(1)]
     public static Value ForItem(Value[] a, bool several) =>
         a.Length == 1 ? a[0]
         : several ? new RArray(a)
@@ -674,6 +688,7 @@ public static partial class RT
 
     static bool IsBuiltInInject(Code m) => m.Name is "inject" or "reduce" && injects.Contains(m.Source);
 
+    [CompiledCode(1)]
     public static bool MethDefIn(Value r, string n, bool f, Refinements active)
     {
         if (active == null)
@@ -682,6 +697,7 @@ public static partial class RT
         return m != null && (f || m.V == Vis.Public);
     }
 
+    [CompiledCode(1)]
     public static bool DefdMIn(Value r, string n, bool f, Refinements active) =>
         MethDefIn(r, n, f, active) || DefdM(r, n, f);
 }

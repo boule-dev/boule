@@ -34,13 +34,29 @@ public sealed class Compiler
     public static readonly HashSet<string> Unsup = new();
     internal TypeBuilder KT => K;
 
-    internal static MethodInfo R(string n) =>
-        rt.TryGetValue(n, out var m)
-            ? m
-            : rt[n] = Rt.GetMethod(n, BindingFlags.Public | BindingFlags.Static)
-                ?? throw new Exception("RT." + n);
+    internal static MethodInfo R(string n) => Method(Rt, n);
 
-    static readonly Dictionary<string, MethodInfo> rt = new();
+    /// <summary>A method of the runtime for the code to call. Later versions of Boule must keep it; see CompiledCodeAttribute.</summary>
+    internal static MethodInfo Method(Type type, string name)
+    {
+        if (methods.TryGetValue((type, name), out var m))
+            return m;
+        m = type.GetMethod(name) ?? throw new MissingMethodException(type.Name, name);
+        return methods[(type, name)] = Kept(m);
+    }
+
+    internal static ConstructorInfo Constructor(Type type, params Type[] parameters) =>
+        Kept(type.GetConstructor(parameters) ?? throw new MissingMethodException(type.Name, ".ctor"));
+
+    static T Kept<T>(T member)
+        where T : MethodBase =>
+        CompiledCodeAttribute.Of(member) != null
+            ? member
+            : throw new InvalidOperationException(
+                $"compiled code may not use {member.DeclaringType.Name}.{member.Name}, which has no [CompiledCode]"
+            );
+
+    static readonly Dictionary<(Type, string), MethodInfo> methods = new();
 
     internal FieldBuilder Const(object o)
     {
@@ -326,8 +342,8 @@ public sealed class Compiler
     }
 
     // Ahead-of-time: same compiler, but the assembly is saved and call-site objects are rebuilt by emitted code instead of coming from Pool.
-    // marks which compiler build produced a saved assembly
-    // (compiler, runtime and regex all take part: emitted IL calls straight into them)
+    // marks which build produced a prelude or a cached file
+    // (compiler, runtime and regex all take part)
     public static readonly string Stamp =
         "Built_"
         + string.Concat(
@@ -410,46 +426,36 @@ public sealed class Compiler
     void Lit(ILGenerator g, object o)
     {
         var t = o.GetType();
-        void New(params (string, object)[] fs)
-        {
-            g.Emit(Newobj, t.GetConstructor(Type.EmptyTypes));
-            foreach (var (f, v) in fs)
-            {
-                if (v is null or false)
-                    continue;
-                g.Emit(Dup);
-                if (v is string s)
-                    g.Emit(Ldstr, s);
-                else
-                    g.Emit(Ldc_I4_1);
-                g.Emit(Stfld, t.GetField(f));
-            }
-        }
         switch (o)
         {
             case Site s:
-                New(("Name", s.Name), ("Fcall", s.Fcall), ("Vcall", s.Vcall), ("Fresh", s.Fresh));
+                g.Emit(Ldstr, s.Name);
+                foreach (var flag in new[] { s.Fcall, s.Vcall, s.Fresh })
+                    g.Emit(flag ? Ldc_I4_1 : Ldc_I4_0);
+                g.Emit(Newobj, Constructor(t, typeof(string), typeof(bool), typeof(bool), typeof(bool)));
                 break;
             case IvSite s:
-                New(("Name", s.Name));
+                g.Emit(Ldstr, s.Name);
+                g.Emit(Newobj, Constructor(t, typeof(string)));
                 break;
             case ConstSite s:
-                New(("Name", s.Name));
+                g.Emit(Ldstr, s.Name);
+                g.Emit(Newobj, Constructor(t, typeof(string)));
                 break;
             case RxLitSite or FlipSite:
-                New();
+                g.Emit(Newobj, Constructor(t));
                 break;
             case RSymbol s:
                 g.Emit(Ldstr, s.Name);
-                g.Emit(Call, typeof(RSymbol).GetMethod("Get"));
+                g.Emit(Call, Method(typeof(RSymbol), "Get"));
                 break;
             case byte[] b:
                 g.Emit(Ldstr, System.Text.Encoding.Latin1.GetString(b));
-                g.Emit(Call, typeof(RT).GetMethod("LatB"));
+                g.Emit(Call, R("LatB"));
                 break;
             case RString s:
                 g.Emit(Ldstr, System.Text.Encoding.Latin1.GetString(s.Sp));
-                g.Emit(Call, typeof(RT).GetMethod("LatS"));
+                g.Emit(Call, R("LatS"));
                 break;
             default:
                 throw new NotSupportedException("cannot persist " + t);
@@ -601,8 +607,17 @@ public sealed class Compiler
         {
             if (unit == null)
             {
-                M.DefineType(Stamp, TypeAttributes.Public).CreateType();
-                AssemblyWriter.Write((PersistedAssemblyBuilder)ab, save, sname, pdb);
+                bool prelude = File == FrameInfo.Prelude;
+                if (prelude)
+                    M.DefineType(Stamp, TypeAttributes.Public).CreateType();
+                else
+                    ab.SetCustomAttribute(
+                        new CustomAttributeBuilder(
+                            Constructor(typeof(CompiledForAttribute), typeof(int)),
+                            [CompiledCodeAttribute.Current]
+                        )
+                    );
+                AssemblyWriter.Write((PersistedAssemblyBuilder)ab, save, sname, pdb, publicReferences: !prelude);
             }
             return new Holder(top.Name);
         }
@@ -941,7 +956,7 @@ public sealed class Compiler
         if (save != null)
             t.SetCustomAttribute(
                 new CustomAttributeBuilder(
-                    typeof(RubyFrameAttribute).GetConstructors()[0],
+                    Constructor(typeof(RubyFrameAttribute), typeof(string), typeof(string), typeof(byte[])),
                     [File, info.Item1, info.Item2]
                 )
             );
@@ -1013,9 +1028,9 @@ sealed class Fn
     readonly List<Ctx> cx = new();
     Label redoL; // start of the body, after the parameters
     int redoAt = -1;
-    static readonly ConstructorInfo VL = V.GetConstructor([typeof(long)]),
-        VO = V.GetConstructor([typeof(RBasic)]),
-        VD = V.GetConstructor([typeof(double)]);
+    static readonly ConstructorInfo VL = Compiler.Constructor(V, typeof(long)),
+        VO = Compiler.Constructor(V, typeof(RBasic)),
+        VD = Compiler.Constructor(V, typeof(double));
     static readonly MethodInfo Aw = typeof(AsyncHelpers)
         .GetMethods()
         .First(m =>
@@ -1090,13 +1105,13 @@ sealed class Fn
     {
         g.Emit(Ldarg_0);
         if (s.Block)
-            g.Emit(Ldfld, typeof(Proc).GetField("Home"));
+            R("BlockHome");
     }
 
     void Refs()
     {
         Home();
-        g.Emit(Call, typeof(Code).GetProperty("Refs").GetMethod);
+        g.Emit(Call, Compiler.Method(typeof(Code), "get_Refs"));
     }
 
     /// <summary>Calls a method of RT, or its variant that also takes the active refinements.</summary>
@@ -1120,10 +1135,10 @@ sealed class Fn
         if (!s.Refined)
             return;
         var fast = g.DefineLabel();
-        g.Emit(Call, typeof(Refinements).GetMethod("NoOperators"));
+        g.Emit(Call, Compiler.Method(typeof(Refinements), "NoOperators"));
         g.Emit(Brtrue, fast);
         Refs();
-        g.Emit(Call, typeof(Refinements).GetMethod("PlainOperators"));
+        g.Emit(Call, Compiler.Method(typeof(Refinements), "PlainOperators"));
         g.Emit(Brfalse, slow);
         g.MarkLabel(fast);
     }
@@ -1133,7 +1148,7 @@ sealed class Fn
         if (s.Block)
         {
             g.Emit(Ldarg_0);
-            g.Emit(Ldfld, typeof(Proc).GetField("OuterBlk"));
+            R("BlockOuter");
         }
         else
             g.Emit(Ldarg_2);
@@ -1145,7 +1160,7 @@ sealed class Fn
 
     void Inv(Type t, int n)
     {
-        g.Emit(Callvirt, t.GetMethod((A ? "ACall" : "Call") + (n < 0 ? "N" : n.ToString())));
+        g.Emit(Callvirt, Compiler.Method(t, (A ? "ACall" : "Call") + (n < 0 ? "N" : n.ToString())));
         if (A)
             g.Emit(Call, Aw);
     }
@@ -1282,8 +1297,7 @@ sealed class Fn
             {
                 L(env);
                 g.Emit(Ldarg_0);
-                g.Emit(Ldfld, typeof(Proc).GetField("Lambda"));
-                g.Emit(Stfld, typeof(Env).GetField("Lambda"));
+                R("SetEnvLambda");
             }
         }
         foreach (var l in locals.Concat(names).Distinct())
@@ -1684,7 +1698,7 @@ sealed class Fn
                 LdL("it", 0);
                 break;
             case InstanceVariableReadNode x:
-                K(new IvSite { Name = x.name });
+                K(new IvSite(x.name));
                 Self();
                 R("IvGet");
                 break;
@@ -1698,15 +1712,14 @@ sealed class Fn
                 R("CvGet");
                 break;
             case ConstantReadNode x:
-                K(new ConstSite { Name = x.name });
+                K(new ConstSite(x.name));
                 Home();
                 R("Const");
                 break;
             case ConstantPathNode x:
                 if (x.parent == null)
                 {
-                    g.Emit(Ldsfld, typeof(RT).GetField("CObject"));
-                    g.Emit(Newobj, VO);
+                    R("TopConsts");
                 }
                 else
                     E(x.parent);
@@ -1797,7 +1810,7 @@ sealed class Fn
                 Str(x.name);
                 R("ConstDef");
                 g.Emit(Brfalse, no);
-                K(new ConstSite { Name = x.name });
+                K(new ConstSite(x.name));
                 Home();
                 R("Const");
                 var t = T();
@@ -1982,11 +1995,6 @@ sealed class Fn
             {
                 // import_methods can take it from a module, and then its calls must see refinements
                 bool importable = C.Saving && x.receiver == null && C.File != FrameInfo.Prelude && (s.Block || s.N is ModuleNode);
-                var lc = typeof(LazyCode).GetConstructor(
-                    C.Lazy ? [typeof(LazyUnit)]
-                    : importable ? [typeof(string), typeof(RuntimeTypeHandle), typeof(int)]
-                    : [typeof(string), typeof(RuntimeTypeHandle)]
-                );
                 LocalBuilder rv = x.receiver != null ? ET(x.receiver) : null;
                 if (C.Lazy)
                     K(new AstUnit(C, x, Compiler.DefLabel(x, s), C.IsRefined(x)));
@@ -1994,11 +2002,27 @@ sealed class Fn
                 {
                     Str(C.SubUnit(x, Compiler.DefLabel(x, s)));
                     g.Emit(Ldtoken, C.KT);
-                    if (importable)
-                        I(C.IsRefined(x) ? SavedUnit.SeesRefinements : x.Start);
+                    I(
+                        !importable ? SavedUnit.NotImportable
+                        : C.IsRefined(x) ? SavedUnit.SeesRefinements
+                        : x.Start
+                    );
                 }
-                g.Emit(Newobj, lc);
-                Ar(x.parameters, typeof(Code));
+                I(Compiler.ArityOf(x.parameters));
+                I(Compiler.MaxArgsOf(x.parameters));
+                g.Emit(
+                    Newobj,
+                    C.Lazy
+                        ? typeof(LazyCode).GetConstructor([typeof(LazyUnit), typeof(int), typeof(int)])
+                        : Compiler.Constructor(
+                            typeof(LazyCode),
+                            typeof(string),
+                            typeof(RuntimeTypeHandle),
+                            typeof(int),
+                            typeof(int),
+                            typeof(int)
+                        )
+                );
                 Home();
                 if (rv != null)
                 {
@@ -2026,7 +2050,7 @@ sealed class Fn
                 {
                     var rv = ET(x.receiver);
                     g.Emit(Newobj, c);
-                    Ar(x.parameters, typeof(Code));
+                    Ar(x.parameters);
                     Home();
                     L(rv);
                     Str(x.name);
@@ -2036,7 +2060,7 @@ sealed class Fn
                 else
                 {
                     g.Emit(Newobj, c);
-                    Ar(x.parameters, typeof(Code));
+                    Ar(x.parameters);
                     Home();
                     if (s.Block)
                         g.Emit(Ldarg_0);
@@ -2199,26 +2223,25 @@ sealed class Fn
                 var f = g.DeclareLocal(typeof(FlipSite));
                 K(new FlipSite());
                 St(f);
-                var fd = typeof(FlipSite).GetField("On");
                 var on = g.DefineLabel();
                 var no = g.DefineLabel();
                 var end = g.DefineLabel();
                 var chk = g.DefineLabel();
                 var r = T();
                 L(f);
-                g.Emit(Ldfld, fd);
+                R("FlipIsOn");
                 g.Emit(Brtrue, chk);
                 Cond(x.left, no);
                 L(f);
                 I(1);
-                g.Emit(Stfld, fd);
+                R("FlipSet");
                 if ((x.Flags & RangeFlags.EXCLUDE_END) != 0)
                     g.Emit(Br, on);
                 g.MarkLabel(chk);
                 Cond(x.right, on);
                 L(f);
                 I(0);
-                g.Emit(Stfld, fd);
+                R("FlipSet");
                 g.MarkLabel(on);
                 I(1);
                 R("Bool");
@@ -2262,7 +2285,7 @@ sealed class Fn
                 OpW(
                     () =>
                     {
-                        K(new ConstSite { Name = x.name });
+                        K(new ConstSite(x.name));
                         Home();
                         R("Const");
                     },
@@ -2275,7 +2298,7 @@ sealed class Fn
                 Lg(
                     () =>
                     {
-                        K(new ConstSite { Name = x.name });
+                        K(new ConstSite(x.name));
                         Home();
                         R("Const");
                     },
@@ -2350,22 +2373,22 @@ sealed class Fn
         }
     }
 
-    void Ar(Node p, Type t)
+    void Ar(Node p)
     {
         g.Emit(Dup);
         I(Compiler.ArityOf(p));
-        g.Emit(Stfld, t.GetField("Arity"));
+        g.Emit(Stfld, typeof(Code).GetField("Arity"));
         if (Compiler.MaxArgsOf(p) is var max and not -1)
         {
             g.Emit(Dup);
             I(max);
-            g.Emit(Stfld, t.GetField("MaxArgs"));
+            g.Emit(Stfld, typeof(Code).GetField("MaxArgs"));
         }
     }
 
     void Iv(string n)
     {
-        K(new IvSite { Name = n });
+        K(new IvSite(n));
         Self();
         R("IvGet");
     }
@@ -2399,7 +2422,7 @@ sealed class Fn
         St(ret);
         var nl = g.DefineLabel();
         g.Emit(Ldarg_0);
-        g.Emit(Ldfld, typeof(Proc).GetField("Lambda"));
+        R("BlockIsLambda");
         g.Emit(Brfalse, nl);
         JumpOut(0, retL);
         g.MarkLabel(nl);
@@ -2417,7 +2440,7 @@ sealed class Fn
             LoadEnv(q);
             St(target);
             L(target);
-            g.Emit(Ldfld, typeof(Env).GetField("Lambda"));
+            R("EnvIsLambda");
             g.Emit(Brtrue, found);
         }
         if (q.N is ClassNode or ModuleNode or SingletonClassNode || stray && q.N is ProgramNode)
@@ -2547,8 +2570,7 @@ sealed class Fn
             case ConstantPathTargetNode x:
                 if (x.parent == null)
                 {
-                    g.Emit(Ldsfld, typeof(RT).GetField("CObject"));
-                    g.Emit(Newobj, VO);
+                    R("TopConsts");
                 }
                 else
                     E(x.parent);
@@ -2609,7 +2631,7 @@ sealed class Fn
 
     void IvS(string n, LocalBuilder v)
     {
-        K(new IvSite { Name = n });
+        K(new IvSite(n));
         Self();
         L(v);
         R("IvSet");
@@ -2934,8 +2956,7 @@ sealed class Fn
         var p = T();
         if (t.parent == null)
         {
-            g.Emit(Ldsfld, typeof(RT).GetField("CObject"));
-            g.Emit(Newobj, VO);
+            R("TopConsts");
         }
         else
             E(t.parent);
@@ -3082,7 +3103,7 @@ sealed class Fn
                 I(k);
                 g.Emit(Add);
                 L(a);
-                g.Emit(Ldfld, typeof(RArray).GetField("L"));
+                R("ArrLen");
                 g.Emit(Bgt, no);
                 var t = T();
                 for (int j = 0; j < k; j++)
@@ -3100,7 +3121,7 @@ sealed class Fn
                     L(a);
                     I(0);
                     L(a);
-                    g.Emit(Ldfld, typeof(RArray).GetField("L"));
+                    R("ArrLen");
                     L(i);
                     g.Emit(Sub);
                     R("ArrMid");
@@ -3411,7 +3432,7 @@ sealed class Fn
         g.MarkLabel(test);
         L(i);
         L(a);
-        g.Emit(Ldfld, typeof(RArray).GetField("L"));
+        R("ArrLen");
         g.Emit(Blt, top);
         cx.RemoveAt(cx.Count - 1);
         g.MarkLabel(c.Brk);
@@ -3748,8 +3769,7 @@ sealed class Fn
                 If(
                     () =>
                     {
-                        g.Emit(Ldsfld, typeof(RT).GetField("CObject"));
-                        g.Emit(Newobj, VO);
+                        R("TopConsts");
                         Str(x.name);
                         R("ConstInDef");
                     },
@@ -3905,15 +3925,7 @@ sealed class Fn
     // ---- calls
     void Look(string n, LocalBuilder r, bool fcall, bool vcall = false, bool fresh = false)
     {
-        K(
-            new Site
-            {
-                Name = n,
-                Fcall = fcall,
-                Vcall = vcall,
-                Fresh = fresh,
-            }
-        );
+        K(new Site(n, fcall, vcall, fresh));
         L(r);
         if (s.Refined)
         {
@@ -4065,12 +4077,14 @@ sealed class Fn
         }
         if (b is ForNode loop)
         {
-            g.Emit(Dup);
             I(loop.index is MultiTargetNode or SplatNode ? 2 : 1);
-            g.Emit(Stfld, typeof(Proc).GetField("Arity"));
+            I(-1);
         }
         else
-            Ar(pr, typeof(Proc));
+        {
+            I(Compiler.ArityOf(pr));
+            I(Compiler.MaxArgsOf(pr));
+        }
         Self();
         Home();
         Blk();
@@ -4319,11 +4333,11 @@ sealed class Fn
             Self();
             Home();
             Blk();
-            R("MkBind");
+            g.Emit(Call, typeof(RT).GetMethod("MkBind"));
             Str(c.name);
             Str(C.File);
             I(c.Line);
-            R("EvalCall");
+            g.Emit(Call, typeof(RT).GetMethod("EvalCall"));
             if (c.name == "eval")
                 Prop(null);
             return;
@@ -4427,7 +4441,7 @@ sealed class Fn
             St(p);
             L(p);
             L(p);
-            g.Emit(Ldfld, typeof(Proc).GetField("Self"));
+            R("BlockSelf");
             g.Emit(Ldnull);
             foreach (var t in ts)
                 L(t);
@@ -4446,7 +4460,7 @@ sealed class Fn
             St(p);
             L(p);
             L(p);
-            g.Emit(Ldfld, typeof(Proc).GetField("Self"));
+            R("BlockSelf");
             g.Emit(Ldnull);
             L(a);
             Inv(typeof(Proc), -1);

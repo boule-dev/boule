@@ -8,6 +8,7 @@ namespace Boule.Runtime;
 
 /// <summary>Attached by Verneuil to every method and block in a saved assembly. In-memory code registers the same data directly.</summary>
 [AttributeUsage(AttributeTargets.Class)]
+[method: CompiledCode(1)]
 public sealed class RubyFrameAttribute(string file, string label, byte[] lines) : Attribute
 {
     public FrameInfo Info => new(file, label, lines);
@@ -294,6 +295,7 @@ public static partial class RT
     public static RClass CLocation;
     const string TraceVar = "@__bt";
 
+    [CompiledCode(1)]
     public static void NeedTraces() => Backtrace.Wanted = true;
 
     internal static void NoteRaise(RObject e, RubyError thrown)

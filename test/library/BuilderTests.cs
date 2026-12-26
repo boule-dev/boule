@@ -1,8 +1,11 @@
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Reflection.PortableExecutable;
 using System.Runtime.Loader;
 using System.Text;
 using Boule.Build;
-using Boule.Verneuil;
+using Boule.Runtime;
 using Xunit;
 
 namespace Boule.Tests;
@@ -53,16 +56,40 @@ public sealed class BuilderTests : IDisposable
         );
     }
 
-    /// <summary>As if another build of Boule had compiled it.</summary>
-    static byte[] FromAnotherBuild(byte[] dll)
-    {
-        var stamp = Encoding.UTF8.GetBytes(Compiler.Stamp);
-        int found = 0;
-        for (int at; (at = dll.AsSpan().IndexOf(stamp)) >= 0; found++)
-            dll[at] = (byte)'X';
-        Assert.NotEqual(0, found);
-        return dll;
-    }
+    /// <summary>As if a version of Boule with another interface had compiled it.</summary>
+    static Func<byte[], byte[]> ForInterface(int version) =>
+        dll =>
+        {
+            using var library = new PEReader(new MemoryStream(dll));
+            var metadata = library.GetMetadataReader();
+            var resources = library.PEHeaders.CorHeader.ResourcesDirectory;
+            Assert.True(library.PEHeaders.TryGetDirectoryOffset(resources, out int start));
+            int changed = 0;
+            foreach (var handle in metadata.ManifestResources)
+            {
+                var resource = metadata.GetManifestResource(handle);
+                if (!metadata.GetString(resource.Name).StartsWith("boule/il/"))
+                    continue;
+                int at = start + (int)resource.Offset + 4;
+                using var code = new PEReader(new MemoryStream(dll, at, BitConverter.ToInt32(dll, at - 4)));
+                var inner = code.GetMetadataReader();
+                foreach (var attribute in inner.GetAssemblyDefinition().GetCustomAttributes())
+                {
+                    var blob = inner.GetCustomAttribute(attribute).Value;
+                    int offset =
+                        at
+                        + code.PEHeaders.MetadataStartOffset
+                        + inner.GetHeapMetadataOffset(HeapIndex.Blob)
+                        + inner.GetHeapOffset(blob);
+                    // the length, the prolog 01 00, and the only argument
+                    Assert.Equal(CompiledCodeAttribute.Current, BitConverter.ToInt32(dll, offset + 3));
+                    BitConverter.TryWriteBytes(dll.AsSpan(offset + 3), version);
+                    changed++;
+                }
+            }
+            Assert.NotEqual(0, changed);
+            return dll;
+        };
 
     [Theory]
     [InlineData("#: (Strin) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: this type cannot be exported yet: Strin.")]
@@ -540,27 +567,40 @@ public sealed class BuilderTests : IDisposable
             Build("module M\n  #: () -> void\n  def self.tax = nil\n  module Tax\n    #: () -> void\n    def self.on = nil\n  end\nend")
         );
 
-    [Fact]
-    public void SourceTakesOverWhenBouleWasUpdated()
+    [Theory]
+    [InlineData(CompiledCodeAttribute.Current + 1)]
+    [InlineData(CompiledCodeAttribute.Oldest - 1)]
+    public void SourceTakesOverWhenTheInterfaceDoesNotFit(int version)
     {
         Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\nend"));
-        Assert.Equal(1L, Call(Load(FromAnotherBuild), "M" + name, "One"));
+        Assert.Equal(1L, Call(Load(ForInterface(version)), "M" + name, "One"));
     }
 
-    [Fact]
-    public void WithoutSourceTheDllNeedsTheSameBuild()
+    [Theory]
+    [InlineData(CompiledCodeAttribute.Current + 1, "needs a newer version of Boule, and does not contain its source")]
+    [InlineData(CompiledCodeAttribute.Oldest - 1, "too old for this one, and does not contain its source")]
+    public void WithoutSourceTheInterfaceHasToFit(int version, string problem)
     {
         Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\nend # secret", b => b.EmbedSource = false));
         Assert.False(File.ReadAllBytes(Path.Combine(directory, name + ".dll")).AsSpan().IndexOf("# secret"u8) >= 0);
-        var e = Assert.Throws<RubyException>(() => Call(Load(FromAnotherBuild), "M" + name, "One"));
-        Assert.Contains("built by another version of Boule", e.Message);
+        var e = Assert.Throws<RubyException>(() => Call(Load(ForInterface(version)), "M" + name, "One"));
+        Assert.Contains(problem, e.Message);
     }
 
     [Fact]
-    public void WithoutSourceTheDllRunsOnTheSameBuild()
+    public void RunsWithoutItsSource()
     {
         Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\nend", b => b.EmbedSource = false));
         Assert.Equal(1L, Call(Load(), "M" + name, "One"));
+    }
+
+    [Fact]
+    public void IsNoProgram()
+    {
+        Assert.Equal("", Build($"module M{name}\n  #: () -> Integer\n  def self.one = 1\nend"));
+        using var dll = File.OpenRead(Path.Combine(directory, name + ".dll"));
+        Assert.Null(Boule.Verneuil.Bootstrap.TryLoad(new AssemblyLoadContext(name), dll, out var problem));
+        Assert.Equal("is a library for .NET programs, not a program", problem);
     }
 
     [Fact]

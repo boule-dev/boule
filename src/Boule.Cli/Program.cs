@@ -230,9 +230,5 @@ static class Program
     }
 
     static Code LoadCompiled(string path) =>
-        Bootstrap.TryLoad(path)
-        ?? throw RT.Err(
-            RT.CLoadError,
-            "this DLL was not built by this version of Boule; run 'boule build' again"
-        );
+        Bootstrap.TryLoad(path, out var problem) ?? throw RT.Err(RT.CLoadError, $"{Path.GetFileName(path)} {problem}");
 }

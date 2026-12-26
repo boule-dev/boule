@@ -24,7 +24,7 @@ public sealed class LibraryBuilder
     /// <summary>Reference assemblies, or directories of them. By default those of an installed .NET SDK.</summary>
     public List<string> References = [];
 
-    /// <summary>Whether to put the Ruby source into the DLL, which lets other versions of Boule run it.</summary>
+    /// <summary>Whether to put the Ruby source into the DLL, which lets versions of Boule run it that do not support its IL.</summary>
     public bool EmbedSource = true;
 
     /// <summary>

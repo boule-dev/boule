@@ -23,17 +23,18 @@ public sealed class RubyModule
     /// <summary>The Ruby module behind a generated class. Runs no Ruby yet.</summary>
     /// <param name="generated">Any class of the DLL.</param>
     /// <param name="path">Such as <c>Shop::Tax</c>.</param>
+    [CompiledCode(1)]
     public static RubyModule Of(Type generated, string path) =>
         new(RubyLibrary.Of(generated.Assembly), path);
 
     /// <summary>Calls a method, after loading the library's Ruby code if this is the first call into it.</summary>
     /// <exception cref="RubyException">Loading or the method raised an exception it did not rescue.</exception>
     /// <exception cref="InvalidCastException">Ruby returned something else than its type says.</exception>
-    [StackTraceHidden]
+    [CompiledCode(1), StackTraceHidden]
     public T Call<T>(string method, object[] args) => Convert<T>(method, Invoke(method, args), false);
 
     /// <summary>Like <see cref="Call{T}"/>, for types such as <c>String?</c>: nil becomes null.</summary>
-    [StackTraceHidden]
+    [CompiledCode(1), StackTraceHidden]
     public T CallOrNull<T>(string method, object[] args) => Convert<T>(method, Invoke(method, args), true);
 
     [StackTraceHidden]
@@ -49,10 +50,11 @@ public sealed class RubyModule
     }
 
     /// <summary>Calls a method and ignores what it returns.</summary>
-    [StackTraceHidden]
+    [CompiledCode(1), StackTraceHidden]
     public void Run(string method, object[] args) => Invoke(method, args);
 
     /// <summary>What to pass for a parameter of type Symbol.</summary>
+    [CompiledCode(1)]
     public static object Symbol(string name)
     {
         _ = RubyEngine.Shared; // symbols need their class

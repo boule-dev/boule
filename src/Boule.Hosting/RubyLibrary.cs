@@ -120,20 +120,21 @@ sealed class RubyLibrary
 
     Code Compiled(string root, string file)
     {
+        string problem = null;
         if (Resource(LibraryContents.IL + file) is { } il)
         {
             var context = AssemblyLoadContext.GetLoadContext(assembly) ?? AssemblyLoadContext.Default;
-            if (Bootstrap.TryLoad(context, new MemoryStream(il)) is { } code)
+            if (Bootstrap.TryLoad(context, new MemoryStream(il), out problem) is { } code)
                 return Resource(LibraryContents.Source + file) == null
                     ? code
                     : SavedUnit.WithSource(code, () => (Resource(LibraryContents.Source + file), 1));
         }
-        // built by another version of Boule, or the file uses eval
+        // it does not fit this version of Boule, or the file uses eval
         return Resource(LibraryContents.Source + file) is { } source
             ? RT.Host.CompileFile(source, root + file)
             : throw RT.Err(
                 RT.CLoadError,
-                $"{assembly.GetName().Name}.dll was built by another version of Boule and does not contain its source; build it again"
+                $"{assembly.GetName().Name}.dll {problem}, and does not contain its source"
             );
     }
 

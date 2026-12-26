@@ -145,9 +145,11 @@ a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usu
 Collections go by reference in both directions, see [below](#collections). In one, `untyped` is `object?`, and a `Symbol` is not
 possible yet.
 
-**The Ruby source is in the DLL, readable by anyone who has it.** The compiled code only runs on the exact build of Boule that
-made it; any other compiles the source when the DLL loads. `<EmbedRubySource>false</EmbedRubySource>` leaves it out: after an
-update of Boule the DLL must then be built again. Files that use `eval`, `binding` or `local_variables` always need their source.
+**The Ruby source is in the DLL, readable by anyone who has it.** `<EmbedRubySource>false</EmbedRubySource>` leaves it out.
+The compiled code also runs on later versions of Boule. Only if one no longer supports it, which can happen until version 1.0 and
+with a new major version, is the source compiled when the DLL loads; without source the DLL must then be built again. The same goes
+for a Boule older than the one that built the DLL. Files that use `eval`, `binding` or `local_variables` always need their source, and
+so does a module whose methods another file takes with `import_methods`.
 
 ### .NET types in RBS
 
