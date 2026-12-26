@@ -180,7 +180,8 @@ stock.fetch("pen") { 0 }
 stock.reject! { |name, n| n == 0 }   # changes the Dictionary
 ```
 
-- They have all methods of Array and Hash, and those you add to these classes. `class` is still the .NET class. .NET's own methods
+- They have all methods of Array and Hash, and those you add to these classes. `class` is still the .NET class, for example
+  `DotNet::System::Collections::Generic::List[Int32]`; this is how it is shown, not something you can write. .NET's own methods
   remain: `list.sort` returns a new Array, `list.Sort` sorts the list.
 - Methods that return a new collection return a Ruby Array or Hash. So do `to_a`, `to_h`, `dup` and `clone`, which copy.
 - What Ruby puts in must fit the element type, otherwise it is a `TypeError` and nothing changes, except that

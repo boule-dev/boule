@@ -1311,8 +1311,8 @@ class Enumerator
     def lazy; self; end
   end
 end
-module DotNet
-  module EnumerableMethods
+module Boule::Interop
+  module EnumerableLike
     include Enumerable
     def each; return to_enum(:each) unless block_given?; e = __items; begin; while __next?(e); yield __item_of(e); end; ensure; __done(e); end; self; end
     def size; count; end
@@ -1320,7 +1320,7 @@ module DotNet
     def empty?; none? { true }; end
   end
   # What .NET lists and dictionaries do differently from Array and Hash. NetContainers.cs adds all the other methods.
-  module ListMethods
+  module ArrayLike
     # nothing changes before the end, so that a list that cannot shrink stays as it is
     def __keep
       Primitive.check_frozen(self)
@@ -1360,7 +1360,7 @@ module DotNet
     def clone(freeze: nil); c = to_a.clone(freeze: freeze); freeze.nil? && frozen? ? c.freeze : c; end
     def inspect; "#<#{self.class} #{to_a.inspect}>"; end
   end
-  module DictionaryMethods
+  module HashLike
     def dup; to_h; end
     def clone(freeze: nil); c = to_h.clone(freeze: freeze); freeze.nil? && frozen? ? c.freeze : c; end
     def each(&b); b ? each_pair(&b) : to_enum(:each) { size }; end

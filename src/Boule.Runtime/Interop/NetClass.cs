@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Boule.Runtime;
 
@@ -127,7 +128,7 @@ public sealed class NetClass : RClass
         staticTwins = new();
 
     NetClass(Type t, RClass super)
-        : base(RubyName(t.ToString()), super)
+        : base(RubyName(t), super)
     {
         Type = t;
         ConstructorInfo Adapter(Type adapter, Type[] of, Type implements) =>
@@ -218,6 +219,27 @@ public sealed class NetClass : RClass
             yield return (int)n;
     }
 
+    /// <summary>With the type arguments in short: DotNet::System::Collections::Generic::List[Int32].</summary>
+    static string RubyName(Type t)
+    {
+        return RubyName(t.IsGenericParameter || t.Namespace is not { } n ? "" : n) + "::" + Short(t);
+
+        static string Short(Type t)
+        {
+            if (t.HasElementType)
+                return Short(t.GetElementType()) + t.Name[t.GetElementType().Name.Length..];
+            var name = t.Name;
+            if (!t.IsGenericParameter)
+                for (var o = t.DeclaringType; o != null; o = o.DeclaringType)
+                    name = o.Name + "::" + name;
+            // the arguments of the types around it are among those of a nested type
+            name = Regex.Replace(name, "`[0-9]+", "");
+            return t.IsGenericType
+                ? $"{name}[{string.Join(", ", t.GetGenericArguments().Select(Short))}]"
+                : name;
+        }
+    }
+
     internal static string RubyName(string net) =>
         net == "" ? "DotNet" : "DotNet::" + net.Replace(".", "::").Replace("+", "::");
 
@@ -260,7 +282,7 @@ public sealed class NetClass : RClass
             || (IsList || Type == typeof(Array))
                 && (RT.CArray.M.ContainsKey(alias) || RT.NetList.M.ContainsKey(alias))
             || IsDictionary && (RT.CHash.M.ContainsKey(alias) || RT.NetDict.M.ContainsKey(alias));
-        // ListMethods#[] handles positions like Array and leaves other keys to the type's own indexer
+        // ArrayLike#[] handles positions like Array and leaves other keys to the type's own indexer
         var indexerName = IsList || IsDictionary ? "__item" : "[]";
         void Member(bool isStatic, string name, string suffix, MemberInfo[] candidates)
         {
@@ -398,15 +420,17 @@ public static partial class RT
     {
         var root = new NetNamespace("");
         CObject.K["DotNet"] = root;
-        RClass Module(string n)
+        // not under DotNet, where everything is .NET's
+        var interop = Module(Module(CObject, "Boule"), "Interop");
+        NetEnumerable = Module(interop, "EnumerableLike");
+        NetList = Module(interop, "ArrayLike");
+        NetDict = Module(interop, "HashLike");
+        static RClass Module(RClass outer, string n)
         {
-            var m = new RClass("DotNet::" + n, null, true);
-            root.K[n] = m;
+            var m = new RClass(outer == CObject ? n : outer.Name + "::" + n, null, true);
+            outer.K[n] = m;
             return m;
         }
-        NetEnumerable = Module("EnumerableMethods");
-        NetList = Module("ListMethods");
-        NetDict = Module("DictionaryMethods");
         D0(NetEnumerable, "to_a", s => NetMethod.Guard(() =>
         {
             var r = new RArray();

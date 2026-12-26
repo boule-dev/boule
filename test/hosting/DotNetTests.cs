@@ -217,6 +217,47 @@ public class DotNetTests
         Assert.Throws<FileNotFoundException>(() => Ruby.Eval("DotNet.load_assembly('No.Such')"));
     }
 
+    class Outer<T>
+    {
+        public class Inner<U>;
+
+        public class Plain;
+    }
+
+    [Fact]
+    public void GenericClassesShowTheirArguments()
+    {
+        void Named(string name, object x)
+        {
+            Ruby.SetGlobal("$x", x);
+            Assert.Equal(name, Ruby.Eval<string>("$x.class.name"));
+        }
+        const string generic = "DotNet::System::Collections::Generic::";
+        Named(generic + "List[Int32]", new List<int>());
+        Named(generic + "Dictionary[String, List[Int32[]]]", new Dictionary<string, List<int[]>>());
+        Named(generic + "List[Nullable[Int32]]", new List<int?>());
+        Named(generic + "List[Int32][]", new List<int>[1]);
+        Named("DotNet::System::Int32[]", new int[1]);
+        Named("DotNet::System::Int32[,]", new int[1, 1]);
+        Named("DotNet::System::Int32[,][]", new int[1][,]);
+        Named("DotNet::Boule::Tests::DotNetTests::Outer::Inner[Int32, String]", new Outer<int>.Inner<string>());
+        Named("DotNet::Boule::Tests::DotNetTests::Outer::Plain[Int32]", new Outer<int>.Plain());
+        Named("DotNet::Boule::Tests::DotNetTests::Outer::Plain[DotNetTests::Outer::Plain[Int32]]", new Outer<Outer<int>.Plain>.Plain());
+    }
+
+    [Fact]
+    public void CollectionsShowWhereTheirMethodsComeFrom()
+    {
+        Ruby.SetGlobal("$l", new List<int>());
+        Check(
+            "[Boule::Interop::ArrayLike, Array, Enumerable, Boule::Interop::EnumerableLike]",
+            "$l.class.ancestors[1, 4]"
+        );
+        Ruby.SetGlobal("$d", new Dictionary<int, int>());
+        Check("[Boule::Interop::HashLike, Hash]", "$d.class.ancestors[1, 2]");
+        Check("[]", "[DotNet, DotNet::Boule].flat_map { |m| m.constants.grep(/Like|Methods/) }");
+    }
+
     [Fact]
     public void ListsHaveArrayMethods()
     {
@@ -228,7 +269,7 @@ public class DotNetTests
         Check("[\"3-1-2\", [2, 1, 3], 1]", "[$l.join('-'), $l.reverse, $l.index(1)]");
         Check("[3, [1, 2]]", "a, *b = $l; [a, b]");
         Check("[0, 3, 1, 2]", "[0] + $l");
-        Check("#<DotNet::System::Collections::Generic::List`1[System::Int32] [3, 1, 2]>", "$l");
+        Check("#<DotNet::System::Collections::Generic::List[Int32] [3, 1, 2]>", "$l");
         // Ruby's sort returns an Array, .NET's works in place
         Check("[1, 2, 3]", "$l.sort");
         Assert.Equal([3, 1, 2], list);
