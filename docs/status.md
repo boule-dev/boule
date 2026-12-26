@@ -54,7 +54,7 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   the method's file does not use refinements itself (it needs the source), nor any with `BOULE_EAGER`. `using` through a name that
   is only known at run time, as in `send(name, M)`, raises NotImplementedError
 - No C extensions
-- .NET interop: no generics, blocks as delegates, events, `ref`/`out`, operators, extension methods or subclassing, and no
+- .NET interop: no generics, blocks as delegates, events, `ref`/`out`, operators, generic extension methods or subclassing, and no
   awaiting of Tasks. See [interop.md](interop.md)
 - Ruby projects (`.rbproj`): only `def self.` methods with Integer, Float, String, RubyString, Symbol, bool, Array, Hash, untyped and .NET types can be exported;
   no instances, keyword arguments, blocks or XML documentation, and no RBS declarations of .NET types for tools such as Steep; no `.rb`

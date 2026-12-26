@@ -10,8 +10,23 @@ namespace Boule.Runtime;
 /// that awaiting one from a Fiber can be added through ACallN.
 /// </summary>
 [StackTraceHidden]
-sealed class NetMethod(MemberInfo[] candidates, Type constructs = null) : Code
+sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool extension = false) : Code
 {
+    /// <summary>Its members are static and take the object as their first argument.</summary>
+    public bool IsExtension => extension;
+
+    /// <summary>Extension methods of the same name, as overloads of one.</summary>
+    public static NetMethod Merge(List<NetMethod> all) =>
+        all.Count == 1
+            ? all[0]
+            : new([.. all.SelectMany(m => m.Candidates).Distinct()], extension: true)
+            {
+                Name = all[0].Name,
+                Owner = all[0].Owner,
+            };
+
+    MemberInfo[] Candidates => candidates;
+
     /// <summary>A member with its parameters. Reflection copies the parameter array on every request.</summary>
     sealed record Overload(MemberInfo Member, ParameterInfo[] Params, bool Variadic);
 
@@ -69,6 +84,8 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null) : Code
                         null
                     )
                 );
+            if (extension)
+                args = [self, .. args];
             var (method, values) = Choose(args);
             return RT.ToRuby(
                 method is ConstructorInfo c

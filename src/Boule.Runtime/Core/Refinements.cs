@@ -168,15 +168,19 @@ public sealed class Refinements
 
     /// <summary>
     /// The first method in the ancestors from an index on. The refinements of a class come before the modules prepended to it, and
-    /// so after its subclasses.
+    /// so after its subclasses. Only .NET extension methods wait for what comes later, up to Object, since in C# the members of an
+    /// object go first, and an interface may be before a base class or Array. If there is nothing else, all of them are overloads.
     /// </summary>
     static (Code Method, bool Refined) First(RClass[] all, int from, string n, Refinements active, Code super = null)
     {
         var refined = active?.In(all);
         var within = (super?.Owner as Refinement)?.Target;
         Code before = null; // it passes on to the method that is still looked for
+        List<NetMethod> extensions = null;
         for (int i = from; i < all.Length; i++)
         {
+            if (extensions != null && all[i] == CObject)
+                break;
             if (refined != null)
             {
                 // a super in a refinement has been to the classes that this one is prepended to
@@ -186,7 +190,7 @@ public sealed class Refinements
                     if (start != i || been && target != within)
                         continue;
                     been = false;
-                    if (active.Refined(target, n, super) is { } r)
+                    if (active.Refined(target, n, super, ref extensions) is { } r)
                         return (r is Undef ? null : r, true);
                 }
             }
@@ -199,7 +203,7 @@ public sealed class Refinements
                     return (m is Undef ? null : before ?? m, false);
             }
         }
-        return default;
+        return extensions == null ? default : (NetMethod.Merge(extensions), true);
     }
 
     /// <summary>Which of the ancestors are refined, and where their refinements belong.</summary>
@@ -229,23 +233,26 @@ public sealed class Refinements
         return at;
     }
 
-    Code Refined(RClass target, string n, Code super)
+    Code Refined(RClass target, string n, Code super, ref List<NetMethod> extensions)
     {
         for (var level = this; level != null; level = level.outer)
             if (
                 level.table.Active.TryGetValue(target, out var list)
-                && FirstOf(list, n) is { } m
+                && FirstOf(list, n, ref extensions) is { } m
                 && (super == null || m.Origin != super.Origin) // like CRuby, goes on with the code around, not with the list
             )
                 return m;
         return null;
     }
 
-    static Code FirstOf(Refinement[] list, string n)
+    static Code FirstOf(Refinement[] list, string n, ref List<NetMethod> extensions)
     {
         foreach (var r in list)
             if (r.M.TryGetValue(n, out var m))
-                return m;
+                if (m is NetMethod { IsExtension: true } e)
+                    (extensions ??= []).Add(e);
+                else
+                    return m;
         return null;
     }
 

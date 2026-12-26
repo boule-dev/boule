@@ -159,7 +159,7 @@ public static partial class RT
                         copy[key] = item;
                 }
                 result = copy ?? RubyContainer.View(h, of[0], of[1]);
-                return 1;
+                return PairType(t) == null ? 1 : 2; // a dictionary goes first
             }
         }
         var plain = v.O is RString text ? text.ToString() : ToNet(v);
@@ -211,7 +211,8 @@ public static partial class RT
         }
     }
 
-    static Type ElementType(Type t)
+    /// <summary>The element type if an Array can be passed as this type.</summary>
+    internal static Type ElementType(Type t)
     {
         if (t.IsArray)
             return t.GetArrayRank() == 1 ? t.GetElementType() : null;
@@ -240,15 +241,32 @@ public static partial class RT
         return cost;
     }
 
-    static Type[] DictionaryTypes(Type t)
+    /// <summary>The key and value types if a Hash can be passed as this type.</summary>
+    internal static Type[] DictionaryTypes(Type t)
     {
         if (t == typeof(IDictionary))
             return [typeof(object), typeof(object)];
+        if (PairType(t) is { } pair)
+            return pair.GetGenericArguments();
         if (!t.IsGenericType || t.GetGenericArguments() is not { Length: 2 } of)
             return null;
         var g = t.GetGenericTypeDefinition();
         return g == typeof(Dictionary<,>) || g == typeof(IDictionary<,>) || g == typeof(IReadOnlyDictionary<,>)
             ? of
+            : null;
+    }
+
+    /// <summary>The KeyValuePair type if this is an interface for the pairs of a dictionary, not for a dictionary.</summary>
+    static Type PairType(Type t)
+    {
+        if (t == typeof(IEnumerable) || t == typeof(ICollection))
+            return typeof(KeyValuePair<object, object>);
+        if (!t.IsInterface || !t.IsGenericType || t.GetGenericArguments() is not [{ IsGenericType: true } item])
+            return null;
+        var g = t.GetGenericTypeDefinition();
+        return item.GetGenericTypeDefinition() == typeof(KeyValuePair<,>)
+            && (g == typeof(IEnumerable<>) || g == typeof(ICollection<>) || g == typeof(IReadOnlyCollection<>))
+            ? item
             : null;
     }
 }

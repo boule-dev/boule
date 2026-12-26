@@ -50,6 +50,10 @@ public sealed class NetNamespace(string path) : RClass(NetClass.RubyName(path), 
         }
     }
 
+    /// <summary>In C# `using` names a namespace, here it names the class.</summary>
+    internal override IEnumerable<Refinement> ForUsing() =>
+        base.ForUsing() is var own && own.Any() ? own : throw NetClass.NothingToUse(this, "a namespace");
+
     static IEnumerable<Assembly> Loaded =>
         AppDomain.CurrentDomain.GetAssemblies().Where(a => !a.IsDynamic);
 
@@ -141,6 +145,8 @@ public sealed class NetClass : RClass
     // the two names of each member, both ways; one table for instance and one for static members
     readonly Dictionary<string, string> twins = new(),
         staticTwins = new();
+
+    Refinement[] extensions;
 
     NetClass(Type t, RClass super)
         : base(RubyName(t), super, t.IsInterface)
@@ -252,6 +258,23 @@ public sealed class NetClass : RClass
         && RT.TryToNet(key, KeyType, out _) < 0
         && otherKeys.Any(t => RT.TryToNet(key, t, out _) >= 0);
 
+    /// <summary>`using` with a static class activates its extension methods.</summary>
+    internal override IEnumerable<Refinement> ForUsing()
+    {
+        if (IsMod)
+            return base.ForUsing() is var own && own.Any() ? own : throw NothingToUse(this, "an interface");
+        lock (Lock)
+            extensions ??= NetExtensions.Of(this);
+        return extensions.Length > 0
+            ? extensions
+            : throw RT.Err(RT.CTypeError, $"no extension methods that Ruby can use in {Name}");
+    }
+
+    internal static Exception NothingToUse(RClass given, string what) =>
+        RT.Err(RT.CTypeError, $"{given.Name} is {what}; name the static class that has the extension methods");
+
+    internal static bool IsReserved(string alias) => reserved.Contains(alias);
+
     /// <summary>Looks for exactly this key. In one step if possible, since other threads may change the dictionary.</summary>
     internal bool Find(object target, object key, out object value)
     {
@@ -350,11 +373,12 @@ public sealed class NetClass : RClass
     IEnumerable<Type> Interfaces() =>
         Type.GetInterfaces()
             .Except(Type.BaseType?.GetInterfaces() ?? [])
-            .Where(i =>
-                i.IsVisible
-                && i.Namespace != "System.Numerics"
-                && !(i.Namespace == "System" && i.Name.EndsWith("Parsable`1"))
-            );
+            .Where(IsAncestor);
+
+    internal static bool IsAncestor(Type i) =>
+        i.IsVisible
+        && i.Namespace != "System.Numerics"
+        && !(i.Namespace == "System" && i.Name.EndsWith("Parsable`1"));
 
     void Fill()
     {
