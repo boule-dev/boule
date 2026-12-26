@@ -1904,3 +1904,25 @@ raise "x"
 ### full_stderr_uncaught_copy
 $stderr = STDERR.dup
 puts "a"; raise "x"
+### enumerable_to_h
+class Yields
+  include Enumerable
+  def initialize(&b) = @b = b
+  def each(...) = (@b.call(...); self)
+end
+def try = yield.inspect rescue "#{$!.class}: #{$!.message}"
+[proc { |&y| y.(1, 2) }, proc { |&y| y.([1, 2]) }, proc { |&y| y.([[1, 2], 3]) }, proc { |&y| y.(1) }, proc { |&y| y.([1]) }].each do |source|
+  e = Yields.new(&source)
+  puts try { e.to_h }
+  puts try { e.to_h { |x| [x, 1] } }
+  puts try { e.to_h { |a, b| [a, b] } }
+  puts try { e.to_h { |*a| [a, 1] } }
+  puts try { e.to_h(&->(a) { [a, 1] }) }
+  puts try { e.to_h(&->(a, b) { [a, b] }) }
+  puts try { e.to_h { 5 } }
+  puts try { e.to_h { [1, 2, 3] } }
+  puts try { e.to_h { break :out } }
+end
+puts try { Yields.new { |n, &y| y.([n, n]) }.to_h(3) }
+calls = 0
+puts try { (1..3).to_h { calls += 1; 5 } }, calls
