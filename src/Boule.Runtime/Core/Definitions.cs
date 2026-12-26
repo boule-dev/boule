@@ -1,0 +1,469 @@
+using System.Runtime.CompilerServices;
+
+namespace Boule.Runtime;
+
+/// <summary>An object that `def` in an instance_eval adds methods to. It gets a singleton class only when there is one.</summary>
+sealed class SingletonOf(Value self)
+{
+    public readonly Value Self = self;
+
+    public RClass Class => RT.Sing(Self);
+}
+
+/// <summary>What alias knows about the method it made. The method itself goes by the name and class of the original, for super.</summary>
+sealed record AliasInfo(string Name, RClass In);
+
+/// <summary>Defining, removing and naming methods.</summary>
+public static partial class RT
+{
+    static readonly HashSet<string> hookNames =
+    [
+        "method_added", "method_removed", "method_undefined",
+        "singleton_method_added", "singleton_method_removed", "singleton_method_undefined",
+    ];
+
+    static bool hooked; // the program defines one of hookNames
+
+    /// <summary>Tells the program about a method that was added, removed or undefined, if it wants to know.</summary>
+    static void Tell(RClass c, string name, string what)
+    {
+        if (!hooked || c is Refinement)
+            return;
+        Value to = c.IsSing ? new Value(c.Attached) : c;
+        var hook = ClassOf(to).Find((c.IsSing ? "singleton_method_" : "method_") + what);
+        if (hook != null && hook.Owner != CBasic && hook.Owner != CModule)
+            hook.Call1(to, null, RSymbol.Get(name));
+    }
+
+    /// <summary>Raises if methods, constants and class variables of c cannot change.</summary>
+    static void Changing(RClass c)
+    {
+        if (c.IsSing && (c.Frozen || c.Attached.Frozen))
+            throw FrozenErr(c.Attached);
+        Fz(c);
+    }
+
+    /// <summary>What `def`, `alias` and `undef` in some code change.</summary>
+    static RClass DefineeOf(Code from)
+    {
+        from = Lexical(from);
+        return from.DefTarget ?? from.Single?.Class ?? from.Owner ?? CObject;
+    }
+
+    /// <summary>The visibility that a bare private or the like gives to the methods that some code defines on c.</summary>
+    static Vis DefaultVisibility(Code from, RClass c)
+    {
+        if (from is ProcMethod { IsBody: false }) // a method, although its block may be written in the body of a class
+            return Vis.Public;
+        from = Lexical(from);
+        if (c == CObject && from.Name == null && !from.IsBody && from.DefTarget == null && from.Cref == null && Booted)
+            return from.VisGiven ? from.DefVis : Vis.Private; // the main program
+        return c == from.DefTarget || from.Single != null && c == from.Single.Class ? from.DefVis : Vis.Public;
+    }
+
+    /// <summary>
+    /// Gives the methods that attr_reader or define_method returned the visibility of the code that called it.
+    /// </summary>
+    [CompiledCode(4)]
+    public static Value DefinedHere(Value names, Value self, string by, Code from)
+    {
+        if (from is ProcMethod { IsBody: false } || self.O is not RClass c || (from = Lexical(from)).DefVis == Vis.Public && !from.ModFunc || c != from.DefTarget)
+            return names;
+        if (ClassOf(self).Find(by) is not { } m || m.Owner != CModule)
+            return names;
+        foreach (var name in names.O is RArray several ? several.Sp : [names])
+            if (from.ModFunc)
+                ModuleFunction(c, Str(name));
+            else
+                SetVisibility(c, Str(name), from.DefVis);
+        Invalidate(null);
+        return names;
+    }
+
+    static void ModuleFunction(RClass c, string name)
+    {
+        var copy = FindForChange(c, name).Clone();
+        copy.V = Vis.Public;
+        Def(Sing(c), name, copy);
+        SetVisibility(c, name, Vis.Private);
+        Tell(Sing(c), name, "added");
+    }
+
+    static void Alias(RClass c, string name, string old)
+    {
+        Changing(c);
+        var m = FindForChange(c, old).Clone();
+        var (owner, copied, first) = (m.Owner, m.CopiedFrom, m.Name);
+        Def(c, name, m);
+        m.Owner = owner;
+        m.CopiedFrom = copied;
+        m.Name = first;
+        m.Alias = new(name, c);
+        Tell(c, name, "added");
+    }
+
+    static void Undefine(RClass c, string name)
+    {
+        Changing(c);
+        if (preludeDone) // it also undefines what Numeric does not have yet
+            FindForChange(c, name, true);
+        Def(c, name, new Undef());
+        Tell(c, name, "undefined");
+    }
+
+    static void RemoveMethod(RClass c, string name)
+    {
+        Changing(c);
+        if (!c.M.Remove(name, out var old) || old is Undef)
+            throw NameErr($"method '{name}' not defined in {c.Label}", c, RSymbol.Get(name));
+        Invalidate(name);
+        Tell(c, name, "removed");
+    }
+
+    static string AttributeName(RClass c, Value name)
+    {
+        var s = Str(name);
+        return Ident(s) && s[^1] is not ('?' or '!' or '=')
+            ? s
+            : throw NameErr($"invalid attribute name '{s}'", c, name);
+    }
+
+    static void DefineAttributes()
+    {
+        var M = CModule;
+        void Add(RClass c, string name, Code m, List<Value> added)
+        {
+            Def(c, name, m);
+            Tell(c, name, "added");
+            added.Add(RSymbol.Get(name));
+        }
+        FN Attributes(bool read, bool write) =>
+            (s, b, a) =>
+            {
+                var c = (RClass)s.O;
+                var added = new List<Value>();
+                foreach (var x in a)
+                {
+                    var n = AttributeName(c, x);
+                    if (read)
+                        Add(c, n, new AttrR(n), added);
+                    if (write)
+                        Add(c, n + "=", new AttrW(n), added);
+                }
+                return new RArray([.. added]);
+            };
+        DN(M, "attr_reader", Attributes(true, false));
+        DN(M, "attr_writer", Attributes(false, true));
+        DN(M, "attr_accessor", Attributes(true, true));
+        var writable = Attributes(true, true);
+        var readable = Attributes(true, false);
+        DN(M, "attr", (s, b, a) =>
+        {
+            if (a is not [var name, { O: var flag }] || flag != TrueO && flag != FalseO)
+                return readable(s, b, a);
+            if (Truthy(Verbose))
+                Warn("optional boolean argument is obsoleted");
+            return (flag == TrueO ? writable : readable)(s, b, [name]);
+        });
+    }
+
+    static Value DefineMethod(RClass c, Proc b, Value[] a)
+    {
+        if (a.Length == 0 || a.Length > 2)
+            throw ArgErr(a.Length, "1..2");
+        Changing(c);
+        if (a.Length == 2 && a[1].O is not Proc)
+            throw Err(CTypeError, $"wrong argument type {ClassOf(a[1]).Real().Label} (expected Proc/Method/UnboundMethod)");
+        if (a.Length == 1 && b == null)
+            throw Err(CArgumentError, "tried to create Proc object without a block");
+        var name = Str(a[0]);
+        if (a.Length == 2 && a[1].O is CodeProc { C: { } method, FromMethod: false })
+        {
+            if (!method.Owner.IsMod && !c.Is(method.Owner))
+                throw Err(CTypeError, $"bind argument must be a subclass of {method.Owner.Label}");
+            method = method.Clone();
+            method.V = Vis.Public;
+            Def(c, name, method);
+        }
+        else
+            Def(c, name, new ProcMethod(a.Length == 2 ? (Proc)a[1].O : b));
+        Tell(c, name, "added");
+        return RSymbol.Get(name);
+    }
+
+    /// <summary>The name that a method was called by, which an alias changes.</summary>
+    [CompiledCode(4)]
+    public static Value CalleeName(Code h) => h.Name == null ? Nil : RSymbol.Get(h.Alias?.Name ?? h.Name);
+
+    /// <summary>Module.nesting</summary>
+    [CompiledCode(4)]
+    public static Value Nesting(Value module, Code from)
+    {
+        if (module.O != CModule)
+            return Send(module, "nesting");
+        var l = new RArray();
+        for (var c = from.Cref; c != null; c = c.P)
+            l.Push(c.C);
+        return l;
+    }
+
+    // ---- include, prepend and extend
+
+    /// <summary>Each module has a method that does it, which it can replace, and one that hears about it.</summary>
+    static Value Mix(Value to, Value[] modules, string how, string done, string refinement)
+    {
+        if (modules.Length == 0)
+            throw ArgErr(0, "1+");
+        foreach (var m in modules)
+            if (m.O is Refinement)
+                throw Err(CTypeError, refinement);
+            else if (m.O is not RClass { IsMod: true })
+                throw Err(CTypeError, $"wrong argument type {ClassOf(m).Real().Label} (expected Module)");
+        foreach (var m in Enumerable.Reverse(modules)) // the first goes in front
+        {
+            ClassOf(m).Find(how).Call1(m, null, to);
+            if (ClassOf(m).Find(done) is { } hook)
+                hook.Call1(m, null, to);
+        }
+        return to;
+    }
+
+    static void OnlyModule(Value m)
+    {
+        if (m.O is not RClass { IsMod: true })
+            throw Err(CTypeError, $"wrong argument type {ClassOf(m).Real().Label} (expected Module)");
+    }
+
+    static RClass MixedInto(Value module, Value c)
+    {
+        OnlyModule(module);
+        return c.O as RClass
+            ?? throw Err(CTypeError, $"wrong argument type {ClassOf(c).Real().Label} (expected Class or Module)");
+    }
+
+    static void DefineMixing()
+    {
+        var M = CModule;
+        DN(M, "include", (s, b, a) => Mix(s, a, "append_features", "included", "Cannot include refinement"));
+        DN(M, "prepend", (s, b, a) => Mix(s, a, "prepend_features", "prepended", "Cannot prepend refinement"));
+        D1(M, "append_features", (s, a) =>
+        {
+            var c = MixedInto(s, a);
+            Changing(c);
+            if (!c.Is((RClass)s.O))
+            {
+                Mix(c, c.Inc, (RClass)s.O);
+                Invalidate(null);
+                Interlocked.Increment(ref ConstEpoch);
+            }
+            return s;
+        });
+        D1(M, "prepend_features", (s, a) =>
+        {
+            var c = MixedInto(s, a);
+            Changing(c);
+            Mix(c, c.Pre, (RClass)s.O);
+            if (c == CInteger || c == CFloat || c == CArray)
+                RedefineOperators();
+            Invalidate(null);
+            return s;
+        });
+        D1(M, "extend_object", (s, a) =>
+        {
+            OnlyModule(s);
+            if (a.O?.Frozen == true)
+                throw FrozenErr(a.O);
+            Mix(Sing(a), Sing(a).Inc, (RClass)s.O);
+            Invalidate(null);
+            return a;
+        });
+        foreach (var n in new[] { "append_features", "prepend_features", "extend_object" })
+        {
+            M.M[n].V = Vis.Private;
+            Def(CClass, n, new Undef());
+        }
+    }
+
+    // ---- who may call it
+
+    /// <summary>Whether code with this self may call a protected method.</summary>
+    static bool MayCall(Code m, Value self)
+    {
+        var owner = m.CopiedFrom ?? m.Owner;
+        return ClassOf(self).Is(owner is Refinement r ? r.Target : owner);
+    }
+
+    /// <summary>As Look, for a call with a receiver, where a protected method depends on self.</summary>
+    [MethodImpl(256)]
+    [CompiledCode(4)]
+    public static Code LookFrom(Site s, Value r, Value self)
+    {
+        var e = s.E;
+        return ClassOf(r) == e.Cls ? e.T : LookFromSlow(s, r, self, null, null);
+    }
+
+    /// <summary>The same where refinements can be active.</summary>
+    [MethodImpl(256)]
+    [CompiledCode(4)]
+    public static Code LookInFrom(Site s, Value r, Code home, Value self)
+    {
+        var e = s.E;
+        return ClassOf(r) == e.Cls ? e.T : LookFromSlow(s, r, self, home.Refs, home);
+    }
+
+    [MethodImpl(8)]
+    static Code LookFromSlow(Site s, Value r, Value self, Refinements active, Code home)
+    {
+        var c = ClassOf(r);
+        for (var e = s.E; e != null; e = e.Next)
+            if (e.Cls == c || e.RefinedCls == c && e.Refs == active)
+                return e.T;
+        int epoch = MethodEpoch;
+        var by = ClassOf(self);
+        if (s.Protected is { } known && known.Class == c && known.Caller == by && known.Epoch == epoch && known.Refs == active)
+            return known.Method;
+        var m = active != null ? active.Find(c, s.Name) : c.Find(s.Name);
+        if (m is not { V: Vis.Protected })
+            return Miss(s, r, active, home);
+        if (!MayCall(m, self))
+            return MissingOr(r, s.Name, false, m);
+        m = Resolve(r, s.Name, false, false, active);
+        s.Protected = new(c, by, epoch, active, m);
+        return m;
+    }
+
+    /// <summary>Takes the place of a method that is not there or cannot be called: method_missing, or an error.</summary>
+    static Code MissingOr(Value r, string n, bool vcall, Code hidden)
+    {
+        var mm = ClassOf(r).Find("method_missing");
+        if (mm != null && mm.Owner != CBasic)
+            return new Missing(n, mm);
+        return new NoSuchMethod(n, vcall, hidden);
+    }
+
+    /// <summary>Raises when it is called, because the error has the arguments.</summary>
+    sealed class NoSuchMethod(string n, bool vcall, Code hidden) : MN
+    {
+        public override Value CallN(Value s, Proc b, Value[] a) => throw Error(s, a);
+
+        internal RubyError Error(Value r, Value[] a) =>
+            hidden != null
+                ? NoMethodErr($"{(hidden.V == Vis.Protected ? "protected" : "private")} method '{n}' called for {Desc(r)}", r, RSymbol.Get(n), a)
+            : vcall ? NameErr($"undefined local variable or method '{n}' for {Desc(r)}", r, RSymbol.Get(n))
+            : NoMethodErr($"undefined method '{n}' for {Desc(r)}", r, RSymbol.Get(n), a);
+    }
+
+    /// <summary>What super calls if there is nothing to call. It raises when it is called, as the error has the arguments.</summary>
+    sealed class NoSuperMethod(string n) : MN
+    {
+        public override Value CallN(Value s, Proc b, Value[] a) =>
+            throw NoMethodErr($"super: no superclass method '{n}' for {Desc(s)}", s, RSymbol.Get(n), a);
+    }
+
+    /// <summary>For defined?(receiver.name)</summary>
+    [CompiledCode(4)]
+    public static bool MethodDefined(Value r, string n, Value self)
+    {
+        if (ClassOf(r).Find(n) is { } m)
+            return m.V == Vis.Public || m.V == Vis.Protected && MayCall(m, self);
+        return r.O is RObject
+            && ClassOf(r).Find("respond_to_missing?") is { } missing
+            && missing.Owner != CKernel
+            && (
+                OwnRespondTo(r) is not { } own
+                || Truthy(own.CallN(r, null, own.Arity == 1 ? [RSymbol.Get("respond_to_missing?")] : [RSymbol.Get("respond_to_missing?"), true]))
+            )
+            && Truthy(missing.CallN(r, null, [RSymbol.Get(n), false]));
+    }
+
+    /// <summary>A NameError or NoMethodError that knows what its message is about.</summary>
+    static RubyError NameErr(string message, Value receiver, Value name, RClass c = null)
+    {
+        var e = MkExc(c ?? CNameError, message);
+        IvPut(e, "@__name", name);
+        IvPut(e, "@__receiver", receiver);
+        return new(e);
+    }
+
+    static RubyError NoMethodErr(string message, Value receiver, Value name, Value[] args)
+    {
+        var e = NameErr(message, receiver, name, CNoMethodError);
+        IvPut(e.Exc, "@__args", new RArray([.. args]));
+        return e;
+    }
+
+    static bool preludeDone;
+
+    static readonly string[] functions =
+        "Array Complex Float Hash Integer Pathname Rational String __callee__ __dir__ __method__ ` abort at_exit autoload autoload? binding "
+        .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+        .Concat(
+            "block_given? caller caller_locations catch eval exec exit exit! fail fork format gets global_variables iterator? lambda load".Split()
+        )
+        .Concat(
+            "local_variables loop open p pp print printf proc putc puts raise rand readline readlines require require_relative select".Split()
+        )
+        .Concat("set_trace_func sleep spawn sprintf srand syscall system test throw trace_var trap untrace_var warn".Split())
+        .ToArray();
+
+    /// <summary>
+    /// Methods of Kernel like puts are private, and also methods of the module itself. Called when all of them are defined.
+    /// </summary>
+    public static void HideFunctions()
+    {
+        preludeDone = true;
+        var own = Sing(CKernel);
+        foreach (var name in functions)
+            foreach (var c in new[] { CKernel, CObject })
+                if (c.M.TryGetValue(name, out var m))
+                {
+                    if (!own.M.ContainsKey(name))
+                    {
+                        var copy = m.Clone();
+                        Def(own, name, copy);
+                        copy.V = Vis.Public;
+                    }
+                    m.V = Vis.Private;
+                }
+        var process = (RClass)CObject.K["Process"].O;
+        foreach (var name in new[] { "abort", "exit", "exit!" })
+            if (!Sing(process).M.ContainsKey(name))
+                Def(Sing(process), name, own.M[name].Clone());
+        foreach (var name in new[] { "initialize_dup", "initialize_clone" })
+            CKernel.M[name].V = Vis.Private;
+        Invalidate(null);
+    }
+
+    // ---- copies
+
+    /// <summary>Lets a copy that dup or clone made take over from the original.</summary>
+    static void Initialize(Value copy, Value from, bool clone, Value freeze)
+    {
+        var c = ClassOf(from);
+        if (c.Find(clone ? "initialize_clone" : "initialize_dup") is { } own && own.Owner != CKernel)
+            own.CallN(copy, null, clone && !freeze.IsNil ? [from, Keywords("freeze", freeze)] : [from]);
+        else if (c.Find("initialize_copy") is { } plain)
+            plain.Call1(copy, null, from);
+    }
+
+    static RHash Keywords(string name, Value v)
+    {
+        var h = new RHash { IsKw = true };
+        h.Set(RSymbol.Get(name), v);
+        return h;
+    }
+
+    static void DefineCopying()
+    {
+        D1(CKernel, "initialize_dup", (s, a) => Send(s, "initialize_copy", a));
+        DN(CKernel, "initialize_clone", (s, b, a) =>
+        {
+            var options = Options(ref a);
+            if (a.Length != 1)
+                throw ArgErr(a.Length, 1);
+            if (options != null && options.Try(RSymbol.Get("freeze"), out var freeze) && !freeze.IsNil && freeze.O != TrueO && freeze.O != FalseO)
+                throw Err(CArgumentError, $"unexpected value for freeze: {Named(freeze)}");
+            return Send(s, "initialize_copy", a[0]);
+        });
+    }
+}

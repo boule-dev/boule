@@ -1,0 +1,13 @@
+true
+1000
+NoMethodError: balance
+NameError: LIMIT
+[:start, :stop, :restart]
+"stopping, starting"
+Pair includes Counted
+2
+["A", "B"]
+["A", "B", "C"]
+[Savings]
+Process::Status
+nil

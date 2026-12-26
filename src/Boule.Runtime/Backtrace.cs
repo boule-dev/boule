@@ -278,7 +278,7 @@ public static class Backtrace
 
     static void Report(RObject e, List<string> bt, StringBuilder b)
     {
-        var name = e.Class.Real().Name;
+        var name = e.Class.Real().Label;
         var msg = RT.ToS(RT.Send(e, "message"));
         b.Append(bt is { Count: > 0 } ? bt[0] : MainFile ?? "boule").Append(": ");
         int nl = msg.IndexOf('\n');

@@ -125,7 +125,7 @@ sealed class BlockCall<A, B, C, D, R>(Proc block)
         HostCall.Run(v, static v =>
             throw RT.Err(
                 RT.CTypeError,
-                $"the block returned {(v.IsNil ? "nil" : RT.ClassOf(v).Real().Name)}, which is not a {typeof(R)}"
+                $"the block returned {(v.IsNil ? "nil" : RT.ClassOf(v).Real().Label)}, which is not a {typeof(R)}"
             )
         );
         return default;

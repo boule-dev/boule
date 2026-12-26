@@ -391,7 +391,7 @@ public sealed class Using : MN, ICallerAware
         }
         else if (caller.Name != null)
             throw Err(CRuntimeError, "Module#using is not permitted in methods");
-        else if (caller.DefTarget != s.O)
+        else if (caller.DefTarget != s.O && caller.Single?.Self.O != s.O)
             throw Err(CRuntimeError, "Module#using is not called on self");
         if (a[0].O is not RClass module)
         {
@@ -496,7 +496,7 @@ public static partial class RT
         if (!b.Scoped)
             throw Err(CArgumentError, "can't pass a Proc as a block to Module#refine");
         if (target.O is not RClass c)
-            throw Err(CTypeError, $"wrong argument type {ClassOf(target).Real().Name} (expected Class or Module)");
+            throw Err(CTypeError, $"wrong argument type {ClassOf(target).Real().Label} (expected Class or Module)");
         if (module.Refines == null) // like CRuby, a frozen module that has refinements can get more
             Fz(module);
         Refinements own;
@@ -510,8 +510,8 @@ public static partial class RT
     }
 
     /// <summary>
-    /// A copy of a block that runs as the body of a class: it has its own `using`, `private` and target of `def`. Only blocks in
-    /// files that deal with refinements need it.
+    /// A copy of a block that runs as the body of a class: it has its own `using`, `private` and target of `def`. Only blocks that
+    /// define methods or deal with refinements need it.
     /// </summary>
     internal static Proc AsBody(Proc b, RClass c)
     {
@@ -519,10 +519,30 @@ public static partial class RT
             return b;
         var own = Lexical(b.Home).Clone();
         own.DefTarget = c;
+        own.Single = null;
+        return AsBody(b, own);
+    }
+
+    /// <summary>The same for instance_eval, where `def` makes singleton methods.</summary>
+    internal static Proc OnSingleton(Proc b, Value self)
+    {
+        if (!b.Scoped)
+            return b;
+        var own = Lexical(b.Home).Clone();
+        own.DefTarget = null;
+        own.Single = new(self);
+        return AsBody(b, own);
+    }
+
+    static Proc AsBody(Proc b, Code own)
+    {
+        own.IsBody = true;
+        own.VisGiven = false;
         own.DefVis = Vis.Public;
         own.ModFunc = false;
         var body = b.CloneP();
         body.Home = b.Home is ProcMethod m ? m.WrittenIn(own) : own;
+        body.Home.IsBody = true;
         body.CopyOf = b.CopyOf ?? b;
         return body;
     }
@@ -534,7 +554,7 @@ public static partial class RT
             if (m.O is not RClass { IsMod: true } c)
                 throw Err(
                     CTypeError,
-                    $"wrong argument type {(m.O is RClass ? "Class" : ClassOf(m).Real().Name)} (expected Module)"
+                    $"wrong argument type {(m.O is RClass ? "Class" : ClassOf(m).Real().Label)} (expected Module)"
                 );
             if (c.Ancestors().Length > 1)
                 Warn($"{Inspect(m)} has ancestors, but Refinement#import_methods doesn't import their methods");

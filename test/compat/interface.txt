@@ -1,4 +1,4 @@
-interface 3, oldest 1
+interface 4, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
@@ -231,6 +231,17 @@ interface 3, oldest 1
 3 static Boule.Runtime.RT.RestoreError(Boule.Runtime.Value) : System.Void
 3 static Boule.Runtime.RT.SaveError() : Boule.Runtime.Value
 3 static Boule.Runtime.RT.SetError(System.Exception) : System.Void
+4 static Boule.Runtime.RT.CalleeName(Boule.Runtime.Code) : Boule.Runtime.Value
+4 static Boule.Runtime.RT.ConstAt(Boule.Runtime.Value, System.String) : Boule.Runtime.Value
+4 static Boule.Runtime.RT.ConstAtDefined(Boule.Runtime.Value, System.String) : System.Boolean
+4 static Boule.Runtime.RT.ConstWrite(Boule.Runtime.Code, System.String, Boule.Runtime.Value, System.String) : System.Void
+4 static Boule.Runtime.RT.ConstWriteAt(Boule.Runtime.Value, System.String, Boule.Runtime.Value, System.String) : System.Void
+4 static Boule.Runtime.RT.DefinedHere(Boule.Runtime.Value, Boule.Runtime.Value, System.String, Boule.Runtime.Code) : Boule.Runtime.Value
+4 static Boule.Runtime.RT.LookFrom(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Code
+4 static Boule.Runtime.RT.LookInFrom(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Code, Boule.Runtime.Value) : Boule.Runtime.Code
+4 static Boule.Runtime.RT.MethodDefined(Boule.Runtime.Value, System.String, Boule.Runtime.Value) : System.Boolean
+4 static Boule.Runtime.RT.Nesting(Boule.Runtime.Value, Boule.Runtime.Code) : Boule.Runtime.Value
+4 static Boule.Runtime.RT.OpenClassAt(Boule.Runtime.Value, System.Boolean, Boule.Runtime.Code, System.String, Boule.Runtime.Value, System.Boolean, System.Boolean, System.String) : Boule.Runtime.RClass
 abstract in Boule.Runtime.B0: ACall0
 abstract in Boule.Runtime.B0: Call0
 abstract in Boule.Runtime.B1: ACall1

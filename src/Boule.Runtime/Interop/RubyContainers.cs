@@ -36,7 +36,7 @@ static class RubyContainer
         RT.TryToNet(v, typeof(T), out var o) >= 0
             ? (T)o
             : throw new InvalidCastException(
-                $"the Ruby collection contains {(v.IsNil ? "nil" : "a Ruby " + RT.ClassOf(v).Real().Name)}, which is not a {typeof(T)}"
+                $"the Ruby collection contains {(v.IsNil ? "nil" : "a Ruby " + RT.ClassOf(v).Real().Label)}, which is not a {typeof(T)}"
             );
 
     /// <summary>For the untyped interfaces.</summary>

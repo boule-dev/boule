@@ -140,7 +140,7 @@ public static partial class RT
     static void CheckOutput(string name, Value io)
     {
         if (!Truthy(Send(io, "respond_to?", RSymbol.Get("write"))))
-            throw Err(CTypeError, $"{name} must have write method, {ClassOf(io).Real().Name} given");
+            throw Err(CTypeError, $"{name} must have write method, {ClassOf(io).Real().Label} given");
     }
 
     static void InitStandardStreams()

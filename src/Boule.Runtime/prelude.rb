@@ -28,6 +28,22 @@ module Kernel
   def to_enum(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
   def enum_for(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
 end
+class NameError
+  def initialize(message = nil, name = nil, receiver: (none = true)); super(message); @__name = name; @__receiver = receiver unless none; end
+  def name; @__name; end
+  def receiver; defined?(@__receiver) ? @__receiver : raise(ArgumentError, "no receiver is available"); end
+end
+class FrozenError
+  def initialize(message = nil, receiver: (none = true)); super(message); @__receiver = receiver unless none; end
+  def receiver; defined?(@__receiver) ? @__receiver : raise(ArgumentError, "no receiver is available"); end
+end
+class NoMethodError
+  def initialize(message = nil, name = nil, args = [], private_call = false, receiver: (none = true))
+    super(message, name); @__args = args; @__private = private_call; @__receiver = receiver unless none
+  end
+  def args; @__args; end
+  def private_call?; @__private ? true : false; end
+end
 class StopIteration; def result; @result; end; def __set(r); @result = r; self; end; end
 class UncaughtThrowError
   attr_reader :tag, :value
@@ -107,6 +123,7 @@ class Integer
   def anybits?(m); self & m != 0; end
 end
 class Numeric
+  def coerce(other); other.instance_of?(self.class) ? [other, self] : [Float(other), Float(self)]; end
   def step(limit = nil, step = 1, by: nil, to: nil)
     return to_enum(:step, limit || to, by || step) unless block_given?
     step = by if by
@@ -1458,7 +1475,7 @@ class Struct
     c.define_singleton_method(:members) { names }
     c.define_singleton_method(:new) { |*a, **kw, &blk| o = allocate; o.__send__(:initialize, *a, **kw, &blk); o }
     c.define_singleton_method(:[]) { |*a, **kw| new(*a, **kw) }
-    names.each { |n| c.attr_accessor n }
+    names.each { |n| Primitive.attribute([c, n]) }
     c.class_eval(&b) if b
     c
   end

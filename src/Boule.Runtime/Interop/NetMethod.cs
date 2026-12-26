@@ -337,7 +337,7 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
     static string Given(Value[] args, Proc block) =>
         string.Join(
             ", ",
-            args.Select(a => a.IsNil ? "nil" : RT.ClassOf(a).Real().Name).Concat(block == null ? [] : ["&block"])
+            args.Select(a => a.IsNil ? "nil" : RT.ClassOf(a).Real().Label).Concat(block == null ? [] : ["&block"])
         );
 
     RubyError NoMatch(Value[] args, Proc block = null) =>
