@@ -55,4 +55,19 @@ module Catalog
   #: () -> Integer
   def self.hidden = 1
   private_class_method :hidden
+
+  #: (Array[String]) -> Array[String]
+  def self.add_word(words) = words << "added"
+
+  #: (Hash[String, Integer]) -> Hash[String, Integer]
+  def self.count_up(counts) = counts.transform_values!(&:succ)
+
+  #: () -> Array[Hash[String, Array[Integer?]]]
+  def self.nested = @nested ||= [{ "a" => [1, nil] }]
+
+  #: (?Hash[untyped, untyped]?, ?Array[String?]) -> Array[untyped]?
+  def self.loose(h = nil, a = []) = h && [*h.keys, *a]
+
+  #: () -> Array[Integer]
+  def self.wrong_items = ["text"]
 end

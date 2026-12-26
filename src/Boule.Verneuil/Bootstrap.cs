@@ -29,6 +29,7 @@ public static class Bootstrap
             code = RT.Host.CompileFile(File.ReadAllBytes(PreludeSource), FrameInfo.Prelude);
         }
         code.Call0(RT.Main, null);
+        RT.BootContainers();
         RT.BopRedef = false;
         foreach (var method in RT.CObject.M.Values)
             method.V = Vis.Public;

@@ -52,6 +52,9 @@ public sealed class RHash : RBasic
 
     public int Count { get; private set; }
 
+    /// <summary>Goes up with every change to the set of keys.</summary>
+    public int Version => version;
+
     /// <summary>An empty hash that compares keys the same way.</summary>
     public RHash Like() => new() { ById = ById };
 

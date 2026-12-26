@@ -247,6 +247,8 @@ public static partial class RT
     {
         if (a.O == b.O)
             return true;
+        if (a.O is RArray or RHash)
+            b = Plain(b);
         if (a.O is RArray p && b.O is RArray q)
             return p.L == q.L && Nested(p, q, 3, true, () =>
                 {
@@ -580,7 +582,7 @@ public static partial class RT
         }
         if (a.O is RSymbol p && b.O is RSymbol q)
             return (long)Math.Sign(string.CompareOrdinal(p.Name, q.Name));
-        if (a.O is RArray c && b.O is RArray d)
+        if (a.O is RArray c && Plain(b).O is RArray d)
             return Nested(c, d, 1, Nil, () =>
             {
                 for (int i = 0; i < c.L && i < d.L; i++)
@@ -645,7 +647,7 @@ public static partial class RT
 
     static void Puts(Value v)
     {
-        if (v.O is RArray a)
+        if (Plain(v).O is RArray a)
         {
             foreach (var x in a.Sp)
                 Puts(x);
@@ -1896,6 +1898,7 @@ public static partial class RT
         StrB();
         RxS();
         ArrB();
+        arrayBuiltins = CArray.M.ToArray();
         HashB();
         var P = CProc;
         foreach (var n in new[] { "call", "()", "yield", "===", "[]" })
@@ -2179,7 +2182,7 @@ public static partial class RT
         DN(Sing(X), "quote", esc);
         DN(Sing(X), "union", (s, b, a) =>
         {
-            if (a.Length == 1 && a[0].O is RArray z)
+            if (a.Length == 1 && TryAry(a[0]) is { } z)
                 a = z.Sp.ToArray();
             return a.Length == 0 ? MkRx("(?!)", 0)
                 : a.Length == 1 && a[0].O is RRegexp ? a[0]

@@ -19,7 +19,7 @@ public static partial class RT
 
     static Value[] Copy(RArray a) => a.Sp.ToArray();
 
-    static void SetAll(RArray a, Value[] v)
+    internal static void SetAll(RArray a, Value[] v)
     {
         a.A = v;
         a.L = v.Length;
@@ -570,7 +570,7 @@ public static partial class RT
             : new RArray(a.A[(int)i..(int)Math.Min(a.L, i + Math.Min(n, a.L))]);
     }
 
-    static void SpliceArray(RArray a, long at, long n, Value[] v)
+    internal static void SpliceArray(RArray a, long at, long n, Value[] v)
     {
         if (at >= MaxArray || at + v.Length > int.MaxValue / 8)
             throw Err(CIndexError, $"index {at} too big");

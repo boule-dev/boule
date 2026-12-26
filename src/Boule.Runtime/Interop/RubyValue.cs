@@ -26,8 +26,9 @@ public sealed class RubyValue : IEquatable<RubyValue>
     public T Call<T>(string method, params object[] args) => Call(method, args).As<T>();
 
     /// <summary>
-    /// Converts to a .NET type. nil becomes null, Array and Hash are copied to arrays, lists and dictionaries, and
-    /// <c>object</c> gives the closest .NET equivalent or this RubyValue. Numbers are never truncated.
+    /// Converts to a .NET type. nil becomes null. For an interface such as <c>IList&lt;T&gt;</c> or
+    /// <c>IDictionary&lt;K, V&gt;</c>, Array and Hash are passed by reference: both sides see each other's changes. For arrays,
+    /// <c>List&lt;T&gt;</c> and <c>Dictionary&lt;K, V&gt;</c> they are copied. <c>object</c> gives the closest .NET equivalent or this RubyValue. Numbers are never truncated.
     /// </summary>
     /// <exception cref="InvalidCastException">The value has no equivalent of type T.</exception>
     public T As<T>() =>

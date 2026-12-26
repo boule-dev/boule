@@ -50,6 +50,8 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null) : Code
         if (args.Length > 0 && args[^1].O is RHash h)
             h.IsKw = false;
         var target = (self.O as NetObject)?.Target;
+        if (target != null)
+            Walk.BeforeChange((NetObject)self.O);
         // what Ruby has printed so far comes before anything the method prints
         RT.Out.Flush();
         // not through Guard: a lambda would show up in the stack traces users read
