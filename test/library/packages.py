@@ -20,13 +20,19 @@ FILES = {
     "shop/Shop.rbproj": RUBY % '<ItemGroup><ProjectReference Include="../tax/Tax.rbproj" /></ItemGroup>',
     "shop/shop.rb": 'require_relative "lib/names"\nmodule Shop\n'
     "  #: (Integer, ?Integer) -> Float\n  def self.total(price, count = 1) = price * count + DotNet::Tax.On(price * count)\n"
-    "  #: (String?) -> String\n  def self.label(x) = x || Names::DEFAULT\nend\n",
+    "  #: (String?) -> String\n  def self.label(x) = x || Names::DEFAULT\n"
+    "  #: (RubyString, String) -> void\n  def self.add(text, more) = text << more\nend\n",
     "shop/lib/names.rb": 'module Names\n  DEFAULT = "none"\nend\n',
     "cs/cs.csproj": PROGRAM % '<ItemGroup><ProjectReference Include="../shop/Shop.rbproj" /></ItemGroup>',
     "cs/Program.cs": 'System.Console.WriteLine($"{Shop.Total(100, 2)} {Shop.Label(null)}");',
     "fs/fs.fsproj": PROGRAM
     % '<ItemGroup><Compile Include="Program.fs" /><ProjectReference Include="../shop/Shop.rbproj" /></ItemGroup>',
-    "fs/Program.fs": 'printfn "%g %s" (Shop.Total 100L) (Shop.Label "pen")\n',
+    "fs/Program.fs": 'let s = Boule.RubyString "a"\nShop.Add(s, "b")\n'
+    'let labels = [ "x" ] |> List.map Shop.Label\n'
+    'printfn "%g %s %O %s" (Shop.Total 100L) (Shop.Label "pen") s labels.Head\n',
+    "vb/vb.vbproj": PROGRAM % '<ItemGroup><ProjectReference Include="../shop/Shop.rbproj" /></ItemGroup>',
+    "vb/Program.vb": "Module Program\n  Sub Main()\n    Dim s As Boule.RubyString = \"a\"\n    Shop.Add(s, \"b\")\n"
+    '    System.Console.WriteLine($"{s} {Shop.Label("pen")} {Shop.Label(Nothing)}")\n  End Sub\nEnd Module\n',
     "installed/installed.csproj": PROGRAM % '<ItemGroup><PackageReference Include="Tax" Version="1.0.0" /></ItemGroup>',
     "installed/Program.cs": "System.Console.WriteLine(Tax.On(40));",
 }
@@ -67,7 +73,8 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
         check(name, code == 0 and output.strip() == expected, output)
 
     runs("C# uses a Ruby project that uses another", "cs", "210 none")
-    runs("F# uses the same project", "fs", "105 pen")
+    runs("F# uses the same project", "fs", "105 pen ab x")
+    runs("and so does VB", "vb", "ab pen none")
 
     dll = root / "shop/obj/Debug/net11.0/Shop.dll"
     before = dll.stat().st_mtime_ns

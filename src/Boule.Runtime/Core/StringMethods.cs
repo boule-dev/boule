@@ -48,7 +48,7 @@ public static partial class RT
         return r;
     }
 
-    static bool StrEq(RString a, RString b) =>
+    internal static bool StrEq(RString a, RString b) =>
         a.Sp.SequenceEqual(b.Sp)
         && (ReferenceEquals(a.Enc, b.Enc) || a.L == 0 || a.Ascii && b.Ascii);
 

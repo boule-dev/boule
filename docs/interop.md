@@ -119,14 +119,18 @@ a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usu
 | RBS | parameter | return value |
 |---|---|---|
 | `Integer`, `Float` | `long`, `double` | the same |
-| `String`, `bool` | `string`, `bool` | the same |
+| `bool` | `bool` | the same |
+| `String` | `string` or `RubyString`, see [Strings](#strings) | `string` |
+| `RubyString` | `RubyString` | `RubyString` |
+| `Symbol` | `string` | `string` |
 | `Array[T]` | `IList<T>` | the same |
 | `Hash[K, V]` | `IDictionary<K, V>` | the same |
 | `T?` | `T?` | `T?` |
 | `untyped` | `object?` | `RubyValue` |
 | `void`, `nil` | | `void` |
 
-Collections go by reference in both directions, see [below](#collections). In one, `untyped` is `object?`.
+Collections go by reference in both directions, see [below](#collections). In one, `untyped` is `object?`, and a `Symbol` is not
+possible yet.
 
 **The Ruby source is in the DLL, readable by anyone who has it.** The compiled code only runs on the exact build of Boule that
 made it; any other compiles the source when the DLL loads. `<EmbedRubySource>false</EmbedRubySource>` leaves it out: after an
@@ -173,6 +177,49 @@ end
   name of an Array method, such as `first`, on `IList` changes a `List<int>`, but not an `int[]`: there `IList` belongs to
   `System.Array`, which comes after Ruby's Array. A Ruby class that includes one does not implement it for .NET.
 
+## Strings
+
+A .NET `string` never changes, so in Ruby it is a **frozen** String. A `RubyString` is an ordinary String that both languages can
+change; it is never copied on the way.
+
+```ruby
+module Logger
+  #: (String, String) -> void
+  def self.log(buffer, line)
+    buffer << line << "\n"
+  end
+end
+```
+
+```csharp
+RubyString buffer = "start\n";       // or new RubyString("start\n")
+Logger.Log(buffer, "one");           // buffer is now "start\none\n"
+buffer.Append("two");                // Ruby sees this too
+Console.WriteLine(buffer);
+
+Logger.Log("start", "one");          // RubyException, a FrozenError
+```
+
+- Ruby code that wants to change a `string` changes a copy: `+str` or `str.dup`. Reading it works as with any String, also as a key of a Hash.
+- A Ruby project states only `String`. A method with such parameters gets two overloads, one with `string` and one with
+  `RubyString` for all of them. A `string` among the arguments of the second one becomes a new RubyString, which is not frozen, and
+  what Ruby changes in it is lost.
+- **The build warns** (BOULE0003) if a method changes a parameter that may be a `string`. It only notices what the method does
+  to the parameter itself, not what other methods do that it passes the String to. It says nothing about a parameter that has
+  been assigned to before, that the method asks for `frozen?`, or that another RBS type of the method gives another type.
+- A returned `String` is a `string`. The type `RubyString` makes it a `RubyString`, and a parameter as well: it then has no
+  overload with `string`, and there is no warning for it. `Array[RubyString]` shares the strings in an Array:
+  `#: (RubyString, String) -> RubyString`
+- Other tools that read RBS, such as Steep, need to know that this is a String. One line in a `.rbs` file says so: `class RubyString = ::String`
+- `RubyString` compares by its text. `AsValue()` gives the `RubyValue`, for `Call`. Everywhere else a type can be chosen, such as
+  `As<RubyString>()`, `Bind` or `IList<RubyString>`, it works like in a parameter. Where .NET asks for any `object`, it gets
+  the same RubyString back if it passed one, and a `string` for all other Strings.
+  New keys of a dictionary with `object` keys are always `string`s.
+- C# and Visual Basic choose the overload that fits. So does F#, except where it does not know the argument's type yet or has to
+  convert another argument: `List.map Greeter.Greet names`, a literal `null`, or an `int` for a `long` next to a string. Write
+  `names |> List.map Greeter.Greet`, `(null: string)` and `3L`.
+  With `<LangVersion>preview</LangVersion>` in F# of .NET 11 all of these work, unless the method has several RBS types.
+
 ## Collections
 
 Lists and dictionaries are never copied behind your back: both languages work on the same object.
@@ -207,8 +254,7 @@ stock.reject! { |name, n| n == 0 }   # changes the Dictionary
 - Methods written for whole collections, such as `insert` or `transform_values!`, take time proportional to the size even if they change one element.
   They then change only that element, which is what an `ObservableCollection` reports. They write when they are done, so a key that
   the block of `transform_values!` deletes from the same dictionary comes back.
-- Strings are copies here too. A method that changes the collection, such as `transform_values!`, `map!` or `sort_by!`, stores what its
-  block did to a String with `<<`; `each` does not, and neither does `sort_by!` when `break` or an exception leaves its block.
+- A `string` in a collection is frozen in Ruby. `list[0] << "x"` is a FrozenError, `list[0] += "x"` stores a new one.
 - `to_s` shows the elements. For a type with a text form of its own, such as `JsonObject`, call `ToString`.
 
 **A Ruby Array is an `IList<T>` in .NET, a Hash an `IDictionary<K, V>`**, when a parameter, property or `As<T>()` asks for one of the
@@ -233,12 +279,13 @@ words.Add("c");                      // $words is now ["a", "b", "c"]
 |---|---|
 | Integer | any integer type it fits, `BigInteger`, `double`, `float`, `decimal` |
 | Float | `double`, `float`, `decimal`; never an integer |
-| String, Symbol | `string` (a copy). A String also fits `char` if it has one character, and `byte[]` |
+| String, Symbol | `string` (a copy) |
+| String | `RubyString`, by reference. It also fits `char` if it has one character, and `byte[]` |
 | true, false, nil | `bool`, `null` |
 | Array, Hash | `IList<T>`, `IDictionary<K, V>` and their interfaces by reference; arrays, `List<T>`, `Dictionary<K, V>` as a copy |
 | anything | `RubyValue`, and `object` when nothing closer fits |
 
-In the other direction numbers, `string`, `char`, `bool` and `null` are converted. All other objects, including `decimal`, enums
+In the other direction numbers, `string` and `char` (to a frozen String), `bool` and `null` are converted. All other objects, including `decimal`, enums
 and collections, are passed by reference, and the same object is always the same Ruby object (value types excepted).
 
 ## Not yet

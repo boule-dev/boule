@@ -12,15 +12,18 @@ sealed class PublicTypes
 {
     readonly Assembly core;
     readonly Type rubyModule,
-        rubyValue;
+        rubyValue,
+        rubyString;
     readonly MethodInfo of,
         call,
         callOrNull,
         run,
+        symbol,
         typeOf;
     readonly ConstructorInfo nullable,
         nullableParts,
-        nullableContext;
+        nullableContext,
+        priority;
 
     /// <param name="references">
     /// Loads reference assemblies. With those of the running .NET, C# would look for System.String in System.Private.CoreLib,
@@ -30,18 +33,22 @@ sealed class PublicTypes
     {
         core = references.CoreAssembly;
         var boule = references.LoadFromAssemblyName("Boule.Hosting");
-        rubyValue = references.LoadFromAssemblyName("Boule.Runtime").GetType("Boule.RubyValue", true);
+        var runtime = references.LoadFromAssemblyName("Boule.Runtime");
+        rubyValue = runtime.GetType("Boule.RubyValue", true);
+        rubyString = runtime.GetType("Boule.RubyString", true);
         rubyModule = boule.GetType("Boule.CompilerServices.RubyModule", true);
         of = rubyModule.GetMethod("Of");
         call = rubyModule.GetMethod("Call");
         callOrNull = rubyModule.GetMethod("CallOrNull");
         run = rubyModule.GetMethod("Run");
+        symbol = rubyModule.GetMethod("Symbol");
         typeOf = Core("System.Type").GetMethod("GetTypeFromHandle");
         const string services = "System.Runtime.CompilerServices.";
         nullable = Core(services + "NullableAttribute").GetConstructor([Core("System.Byte")]);
         nullableParts = Core(services + "NullableAttribute")
             .GetConstructor([Core("System.Byte").MakeArrayType()]);
         nullableContext = Core(services + "NullableContextAttribute").GetConstructor([Core("System.Byte")]);
+        priority = Core(services + "OverloadResolutionPriorityAttribute").GetConstructor([Core("System.Int32")]);
     }
 
     Type Core(string name) => core.GetType(name, true);
@@ -77,7 +84,13 @@ sealed class PublicTypes
             g.Emit(Stsfld, self);
             g.Emit(Ret);
             foreach (var method in type.Methods)
-                Emit(method, t, self);
+                Emit(
+                    method,
+                    t,
+                    self,
+                    // with other types around, this would make it win over them too, where C# would choose better
+                    method.HasTwin && type.Methods.All(m => m.Name != method.Name || m.Type == method.Type)
+                );
         }
         t.CreateType();
         foreach (var nested in type.Nested.Where(n => !n.IsEmpty))
@@ -87,7 +100,8 @@ sealed class PublicTypes
             );
     }
 
-    void Emit(ExportedMethod method, TypeBuilder t, FieldInfo self)
+    /// <param name="preferred">Whether to choose it when its twin with RubyString fits as well.</param>
+    void Emit(ExportedMethod method, TypeBuilder t, FieldInfo self, bool preferred)
     {
         var returns = Clr(method.Returns);
         var m = t.DefineMethod(
@@ -96,6 +110,9 @@ sealed class PublicTypes
             returns,
             [.. method.Parameters.Select(p => Clr(p.Type))]
         );
+        // C# and VB choose string by themselves; F# does so in more cases with this, but in .NET 11 only with LangVersion preview
+        if (preferred)
+            m.SetCustomAttribute(new CustomAttributeBuilder(priority, [1]));
         if (Nullability(method.Returns) is { } result)
             m.DefineParameter(0, ParameterAttributes.None, null).SetCustomAttribute(result);
         for (int i = 0; i < method.Parameters.Length; i++)
@@ -117,6 +134,8 @@ sealed class PublicTypes
             g.Emit(Ldarg, (short)i);
             if (Clr(method.Parameters[i].Type) is { IsValueType: true } value)
                 g.Emit(Box, value);
+            else if (method.Parameters[i].Type.Kind == NetKind.Symbol)
+                g.Emit(OpCodes.Call, symbol);
             g.Emit(Stelem_Ref);
         }
         g.Emit(
@@ -149,7 +168,8 @@ sealed class PublicTypes
             NetKind.Long => Core("System.Int64"),
             NetKind.Double => Core("System.Double"),
             NetKind.Bool => Core("System.Boolean"),
-            NetKind.String => Core("System.String"),
+            NetKind.String or NetKind.Symbol => Core("System.String"),
+            NetKind.RubyString => rubyString,
             NetKind.Object => Core("System.Object"),
             NetKind.List => Core("System.Collections.Generic.IList`1").MakeGenericType(Clr(t.Of[0])),
             NetKind.Dictionary => Core("System.Collections.Generic.IDictionary`2")

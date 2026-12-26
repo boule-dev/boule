@@ -14,6 +14,12 @@ public sealed class RString : RBasic
     /// buffer. Changing bytes in place is not.
     /// </summary>
     public bool Shared;
+
+    /// <summary>Made from a .NET string, which is why it is frozen. Only for the error message.</summary>
+    internal bool FromNet;
+
+    /// <summary>.NET has passed it as a RubyString, and gets that object back.</summary>
+    internal bool Held;
     REnc enc;
     int range; // 0 unknown, 1 ASCII only, 2 valid, 3 broken
     int chars = -1;

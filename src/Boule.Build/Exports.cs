@@ -10,6 +10,8 @@ enum NetKind
     Double,
     Bool,
     String,
+    RubyString,
+    Symbol,
     Object,
     RubyValue,
     List,
@@ -23,17 +25,21 @@ readonly record struct NetType(NetKind Kind, bool Nullable = false, params NetTy
 
     /// <summary>What C# tells overloads apart by: nullable reference types are no types of their own.</summary>
     public string Signature =>
-        Kind
+        (Kind == NetKind.Symbol ? NetKind.String : Kind)
         + (Of is { Length: > 0 } ? $"<{string.Join(", ", Of.Select(t => t.Signature))}>" : "")
         + (Nullable && IsValue ? "?" : "");
 }
 
-/// <summary>A .NET method to generate. Optional parameters and RBS overloads give several for one Ruby method.</summary>
+/// <summary>A .NET method to generate. Optional parameters, Strings and RBS overloads give several for one Ruby method.</summary>
+/// <param name="Type">Stands for the RBS type it comes from.</param>
+/// <param name="HasTwin">Whether there is another one that takes a RubyString for each string.</param>
 sealed record ExportedMethod(
     string RubyName,
     string Name,
     (string Name, NetType Type)[] Parameters,
-    NetType Returns
+    NetType Returns,
+    object Type,
+    bool HasTwin = false
 )
 {
     /// <summary>What C# tells overloads apart by.</summary>
@@ -67,11 +73,12 @@ sealed class ExportedType(string name, string path)
 }
 
 /// <summary>A mistake in the Ruby project, printed the way MSBuild recognises.</summary>
-sealed class BuildError(string file, int line, int column, string message, bool warning = false) : Exception(message)
+/// <param name="warning">The code of a warning; none for an error.</param>
+sealed class BuildError(string file, int line, int column, string message, string warning = null) : Exception(message)
 {
     public override string ToString()
     {
-        var kind = warning ? "warning BOULE0002" : "error BOULE0001";
+        var kind = warning != null ? "warning " + warning : "error BOULE0001";
         return file == null ? $"boule : {kind}: {Message}"
             : line == 0 ? $"{file} : {kind}: {Message}"
             : $"{file}({line},{column}): {kind}: {Message}";
@@ -84,7 +91,7 @@ sealed class BuildError(string file, int line, int column, string message, bool 
 /// </summary>
 sealed class ExportReader
 {
-    const string Supported = "Integer, Float, String, bool, nil, void, untyped, Array[T], Hash[K, V] and their optional forms (T?)";
+    const string Supported = "Integer, Float, String, RubyString, Symbol, bool, nil, void, untyped, Array[T], Hash[K, V] and their optional forms (T?)";
 
     readonly string path;
     readonly byte[] source;
@@ -302,7 +309,7 @@ sealed class ExportReader
             }
     }
 
-    void Warn(int line, string message) => warnings.Add(new(path, line, 1, message, true));
+    void Warn(int line, string message) => warnings.Add(new(path, line, 1, message, "BOULE0002"));
 
     static string NameOf(Node constant) =>
         constant switch
@@ -365,6 +372,8 @@ sealed class ExportReader
             last = Names(parameters?.posts);
 
         var type = root.Child(scope);
+        HashSet<string> strings = [], // parameters that .NET may pass a string for
+            others = []; // and those that another type gives another type
         if (types.Count == 0)
         {
             if (parameters is { rest: not null } or { keywords.Length: > 0 } or { keyword_rest: not null })
@@ -375,13 +384,14 @@ sealed class ExportReader
             (string, NetType)[] Typed(string[] names) =>
                 [
                     .. names.Select(n =>
-                        (
-                            n,
-                            byName.TryGetValue(n, out var t)
-                                ? Convert(t.Type, t.Line, false)
-                                : new(NetKind.Object, true)
-                        )
-                    ),
+                    {
+                        var type = byName.TryGetValue(n, out var t)
+                            ? Convert(t.Type, t.Line, false)
+                            : new(NetKind.Object, true);
+                        if (type.Kind == NetKind.String)
+                            strings.Add(n);
+                        return (n, type);
+                    }),
                 ];
             Add(
                 type,
@@ -392,6 +402,7 @@ sealed class ExportReader
                 returns is { } r ? Convert(r.Type, r.Line, true) : new(NetKind.RubyValue),
                 def.Line
             );
+            WarnAboutChanges(def, strings);
             return;
         }
 
@@ -412,11 +423,89 @@ sealed class ExportReader
                     {
                         var own = i < names.Length ? names[i] : null;
                         i++;
-                        return ((string)p["name"] ?? own ?? "arg" + i, Convert(p.Node("type"), line, false));
+                        var type = Convert(p.Node("type"), line, false);
+                        if (type.Kind == NetKind.String && own != null)
+                            strings.Add(own);
+                        else if (own != null)
+                            others.Add(own);
+                        return ((string)p["name"] ?? own ?? "arg" + i, type);
                     }),
                 ];
             Add(type, def, Typed(first), Typed(middle), Typed(final), Convert(f.Node("return_type"), line, true), line);
         }
+        strings.ExceptWith(others); // which of them it changes is hard to tell
+        WarnAboutChanges(def, strings);
+    }
+
+    // besides those that end in !
+    static readonly HashSet<string> changing =
+    [
+        .. "<< []= append_as_bytes bytesplice clear concat force_encoding insert prepend replace setbyte".Split(),
+    ];
+
+    /// <summary>
+    /// Warns when a method changes a String that .NET may pass as <c>string</c>, which is frozen. Only sees what the method does
+    /// to the parameter itself, and says nothing once it is assigned to, or if it is asked whether it is <c>frozen?</c>.
+    /// </summary>
+    void WarnAboutChanges(DefNode def, HashSet<string> strings)
+    {
+        var found = new Dictionary<string, (int Line, string By)>();
+        var assignedTo = new HashSet<string>();
+        void Visit(Node node, uint depth)
+        {
+            bool Is(Node n, out string name)
+            {
+                while (n is ParenthesesNode { body: StatementsNode { body: [var inner] } })
+                    n = inner;
+                name = n is LocalVariableReadNode v && v.depth == depth ? v.name : null;
+                return name != null;
+            }
+            var (receiver, by) = node switch
+            {
+                CallNode c => (c.receiver, c.name),
+                IndexOperatorWriteNode i => (i.receiver, "[]="),
+                IndexOrWriteNode i => (i.receiver, "[]="),
+                IndexAndWriteNode i => (i.receiver, "[]="),
+                IndexTargetNode i => (i.receiver, "[]="),
+                _ => default,
+            };
+            if (Is(receiver, out var changed))
+                if (by == "frozen?")
+                    strings.Remove(changed);
+                else if (!assignedTo.Contains(changed) && (changing.Contains(by) || by is [>= 'a' and <= 'z', .., '!']))
+                    found.TryAdd(changed, (node.Line, by));
+            if (node is DefNode or ClassNode or ModuleNode or SingletonClassNode) // other variables
+                return;
+            node.Kids(k => Visit(k, node is BlockNode or LambdaNode ? depth + 1 : depth));
+            // afterwards, as in x = x << "a"
+            var (assigned, at) = node switch
+            {
+                LocalVariableWriteNode w => (w.name, w.depth),
+                LocalVariableTargetNode w => (w.name, w.depth),
+                LocalVariableOrWriteNode w => (w.name, w.depth),
+                LocalVariableAndWriteNode w => (w.name, w.depth),
+                LocalVariableOperatorWriteNode w => (w.name, w.depth),
+                _ => default,
+            };
+            if (assigned != null && at == depth)
+                assignedTo.Add(assigned);
+        }
+        if (strings.Count > 0)
+            foreach (var part in new[] { def.parameters, def.body })
+                if (part != null)
+                    Visit(part, 0);
+        foreach (var (name, (line, by)) in found)
+            if (strings.Contains(name))
+                warnings.Add(
+                    new(
+                        path,
+                        line,
+                        1,
+                        $"{by} changes {name}, which fails if .NET passes a string: that is frozen in Ruby. Change a copy (+{name}), "
+                            + $"or state the type RubyString instead of String",
+                        "BOULE0003"
+                    )
+                );
     }
 
     static string[] Names(Node[] parameters) =>
@@ -434,7 +523,10 @@ sealed class ExportReader
                 ),
             ];
 
-    /// <summary>One method for each number of optional arguments, so that Ruby works out the defaults.</summary>
+    /// <summary>
+    /// One method for each number of optional arguments, so that Ruby works out the defaults. If there are Strings, one more that
+    /// takes a RubyString for each.
+    /// </summary>
     void Add(
         ExportedType type,
         DefNode def,
@@ -445,6 +537,7 @@ sealed class ExportReader
         int line
     )
     {
+        var source = new object();
         for (int n = optional.Length; n >= 0; n--)
         {
             var parameters = first
@@ -452,12 +545,28 @@ sealed class ExportReader
                 .Concat(last)
                 .Select((p, i) => (Name: Camel(p.Item1 ?? "arg" + (i + 1)), Type: p.Item2))
                 .ToArray();
-            var method = new ExportedMethod(
-                def.name,
-                NameFor(def, returns),
-                parameters,
-                returns
-            );
+            var name = NameFor(def, returns);
+            bool strings = parameters.Any(p => p.Type.Kind == NetKind.String);
+            Add(new(def.name, name, parameters, returns, source, strings));
+            if (strings)
+                Add(
+                    new(
+                        def.name,
+                        name,
+                        [
+                            .. parameters.Select(p =>
+                                p.Type.Kind == NetKind.String
+                                    ? p with { Type = p.Type with { Kind = NetKind.RubyString } }
+                                    : p
+                            ),
+                        ],
+                        returns,
+                        source
+                    )
+                );
+        }
+        void Add(ExportedMethod method)
+        {
             if (type.Methods.Find(m => m.Signature == method.Signature) is { } other)
                 throw Error(
                     line,
@@ -527,7 +636,10 @@ sealed class ExportReader
                 if (path.Length > 0)
                     break;
                 // the same type as parameter and result, so that what one method returns fits another
-                NetType Element(RbsNode t) => Convert(t, line, false);
+                NetType Element(RbsNode t) =>
+                    Convert(t, line, false) is { Kind: not NetKind.Symbol } e
+                        ? e
+                        : throw Error(line, $"this type cannot be exported yet: Symbol in a collection. Supported are {Supported}");
                 switch ((name["name"], of.Length))
                 {
                     case ("Array", 1):
@@ -550,6 +662,10 @@ sealed class ExportReader
                         return new(NetKind.Double);
                     case "String":
                         return new(NetKind.String);
+                    case "RubyString": // an alias of String, for RBS
+                        return new(NetKind.RubyString);
+                    case "Symbol":
+                        return new(NetKind.Symbol);
                 }
                 break;
         }

@@ -97,6 +97,58 @@ public sealed class BuilderTests : IDisposable
         Assert.Matches($"^{name.ToLowerInvariant()}\\.rb\\({line},1\\): warning BOULE0002: [^\n]*$", Build($"module M\n  {method}\nend"));
 
     [Theory]
+    [InlineData("x << 'a'", "<<")]
+    [InlineData("puts(x)\n    [1].each { |i| x.concat(i.to_s) }", "concat", 5)]
+    [InlineData("(x[0] = 'a') if x.size > 1", "[]=")]
+    [InlineData("x[0] ||= 'a'", "[]=")]
+    [InlineData("x&.upcase!", "upcase!")]
+    [InlineData("[1].each { |x| x << 1 }; x.clear", "clear")]
+    [InlineData("(x) << 'a'", "<<")]
+    [InlineData("x << 'a'; x = x + 'b'", "<<")]
+    [InlineData("x = x << 'a'", "<<")]
+    public void WarnsAboutChangingAParameter(string body, string method, int line = 4)
+    {
+        var log = Build($"module M\n  #: (String?) -> void\n  def self.a(x)\n    {body}\n  end\nend");
+        Assert.StartsWith($"{name.ToLowerInvariant()}.rb({line},1): warning BOULE0003: {method} changes x, ", log);
+        Assert.DoesNotContain('\n', log);
+        log = Build($"module M\n  # @rbs x: String\n  def self.a(x)\n    {body}\n  end\nend");
+        Assert.Contains($"({line},1): warning BOULE0003: {method} changes x, ", log);
+    }
+
+    [Fact]
+    public void WarnsAboutADefaultButNotWhenThereAreOtherTypes()
+    {
+        Assert.Contains("rb(3,1): warning BOULE0003", Build("module M\n  #: (String, ?String) -> void\n  def self.a(x, y = x << 'a') = nil\nend"));
+        Assert.Equal("", Build("module M\n  #: (String) -> void\n  #: (Array[Integer]) -> void\n  def self.a(x) = x.is_a?(Array) && x << 1\nend"));
+    }
+
+    [Theory]
+    [InlineData("(+x) << 'a'")]
+    [InlineData("x + 'a'")]
+    [InlineData("x = x.dup; x << 'a'")]
+    [InlineData("x << 'a' unless x.frozen?")]
+    [InlineData("[+''].each { |x| x << 'a' }")]
+    [InlineData("y << 1")]
+    [InlineData("def self.b(x) = x << 1")]
+    [InlineData("x != 'a' && !x")]
+    public void DoesNotWarnAboutChangingSomethingElse(string body) =>
+        Assert.Equal("", Build($"module M\n  #: (String, Array[Integer]) -> void\n  def self.a(x, y)\n    {body}\n  end\nend"));
+
+    [Theory]
+    [InlineData("(RubyString) -> String", "")]
+    [InlineData("%a{pure} (RubyString?) -> RubyString?", "")]
+    [InlineData("(String) -> String\n  #: (RubyString) -> String", "two types that look the same to .NET: A(RubyString)")]
+    [InlineData("(String) -> String\n  #: (Symbol) -> String", "two types that look the same to .NET: A(String)")]
+    public void AcceptsRubyStringAsAType(string type, string error)
+    {
+        var log = Build($"module M\n  #: {type}\n  def self.a(x) = x.clear\nend");
+        if (error == "")
+            Assert.Equal("", log);
+        else
+            Assert.Contains(error, log);
+    }
+
+    [Theory]
     [InlineData("#: () -> void\n  def a = nil")]
     [InlineData("class << self\n    private\n    #: () -> void\n    def a = nil\n  end")]
     [InlineData("#: () -> void\n  private_class_method def self.a = nil")]

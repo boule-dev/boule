@@ -212,11 +212,20 @@ public sealed class NetClass : RClass
 
     /// <summary>The object for a new key of a dictionary.</summary>
     internal object Key(Value k) =>
-        Fit(k, KeyType) ?? throw RT.Err(RT.CTypeError, "nil cannot be a key of a .NET dictionary");
+        (KeyType == typeof(object) && k.O is RString s ? s.ToString() : Fit(k, KeyType)) ?? throw RT.Err(RT.CTypeError, "nil cannot be a key of a .NET dictionary");
 
-    /// <summary>What to look for in a dictionary. Where a key can be anything, an Integer may be there as an int.</summary>
+    /// <summary>
+    /// What to look for in a dictionary. Where a key can be anything, an Integer may be there as an int and a String as a
+    /// RubyString.
+    /// </summary>
     internal IEnumerable<object> Keys(Value k)
     {
+        if (KeyType == typeof(object) && k.O is RString s)
+        {
+            yield return s.ToString();
+            yield return RT.Holder(s);
+            yield break;
+        }
         if (RT.TryToNet(k, KeyType, out var key) < 0 || key == null)
             yield break;
         yield return key;

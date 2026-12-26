@@ -22,17 +22,18 @@ public static partial class RT
         {
             null => Nil,
             RubyValue v => v.Inner,
+            RubyString s => Held(s),
             RubyProxy p => p.Self,
             IRubyContainer c => c.Source,
             Value v => v,
-            string s => new RString(s),
+            string s => NetString(s),
             bool b => b,
             Enum e => new NetObject(NetClass.For(e.GetType()), e),
             int i => i,
             long i => i,
             double d => d,
             float d => d,
-            char c => new RString(c.ToString()),
+            char c => NetString(c.ToString()),
             byte i => i,
             sbyte i => i,
             short i => i,
@@ -44,11 +45,31 @@ public static partial class RT
             _ => wrappers.GetValue(o, static x => new NetObject(NetClass.For(x.GetType()), x)),
         };
 
+    // For Strings that .NET passed as a RubyString. A collection of any objects must not get a copy back.
+    static readonly ConditionalWeakTable<RString, RubyString> held = new();
+
+    static RString Held(RubyString s)
+    {
+        var inner = s.Inner;
+        if (!inner.Held)
+        {
+            held.TryAdd(inner, s);
+            inner.Held = true;
+        }
+        return inner;
+    }
+
+    internal static RubyString Holder(RString s) => s.Held && held.TryGetValue(s, out var known) ? known : new(s);
+
+    /// <summary>A .NET string cannot change, so its String is frozen: no change to it gets lost unnoticed.</summary>
+    static RString NetString(string s) => new(s) { Frozen = true, FromNet = true };
+
     /// <summary>What a value becomes when .NET only asks for an object.</summary>
     internal static object ToNet(Value v) =>
         v.O switch
         {
             null => v.N,
+            RString { Held: true } s => Holder(s),
             RString s => s.ToString(),
             RSymbol y => y.Name,
             RBig b => b.V,
@@ -96,6 +117,9 @@ public static partial class RT
             return cost;
         switch (v.O)
         {
+            case RString s when t == typeof(RubyString):
+                result = Holder(s);
+                return 0;
             case RString s when t == typeof(byte[]):
                 result = s.Sp.ToArray();
                 return 4;
@@ -138,7 +162,7 @@ public static partial class RT
                 return 1;
             }
         }
-        var plain = ToNet(v);
+        var plain = v.O is RString text ? text.ToString() : ToNet(v);
         if (plain is RubyValue || !t.IsInstanceOfType(plain))
             return NoWay;
         result = plain;
