@@ -1,0 +1,9 @@
+false
+shapes/circle
+12.566
+nil
+4
+Without colors: cannot load such file -- colorful_shapes (colorful_shapes)
+lib/shapes.rb
+lib/shapes/circle.rb
+lib/shapes/square.rb

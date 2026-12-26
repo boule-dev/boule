@@ -47,6 +47,9 @@ public class AtExitTests
                 ruby.Eval("at_exit { warn 'last' }; at_exit { raise 'late' }; at_exit { print 'block' }");
                 ruby.Eval("at_exit { DotNet::System::Console.error.write_line('first') }");
                 return 5;
+            case "directory":
+                ruby.Eval("puts $LOAD_PATH.class, require('set')");
+                return 0;
             default:
                 return 100;
         }
@@ -86,7 +89,7 @@ public class AtExitTests
         Assert.Equal(5, code);
     }
 
-    static async Task<(int Code, string Output, string Errors)> Run(string file, params string[] arguments)
+    internal static async Task<(int Code, string Output, string Errors)> Run(string file, params string[] arguments)
     {
         var start = new ProcessStartInfo(file, arguments)
         {

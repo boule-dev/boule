@@ -745,7 +745,13 @@ public static partial class RT
             case RObject o:
             {
                 var c = o.Class.Real();
-                var n = o is IoObj io ? new IoObj(c, io.Stream) : new RObject(c);
+                var n = o switch
+                {
+                    IoObj io => new IoObj(c, io.Stream),
+                    StringIOObj => new StringIOObj(c),
+                    TimeObj => new TimeObj(c),
+                    _ => new RObject(c),
+                };
                 n.Shape = o.Shape;
                 for (int i = 0; i < o.Shape.Names.Length; i++)
                     n.Slot(i) = o.Slot(i);
@@ -815,7 +821,7 @@ public static partial class RT
         CFrozenError = Cl("FrozenError", CRuntimeError);
         CLocalJump = Cl("LocalJumpError", CStandardError);
         CFiberError = Cl("FiberError", CStandardError);
-        Cl("IOError", CStandardError);
+        Cl("EOFError", Cl("IOError", CStandardError));
         CSyntaxError = Cl("SyntaxError", CScriptError);
         CLoadError = Cl("LoadError", CScriptError);
         CNoPat = Cl("NoMatchingPatternError", CStandardError);
@@ -832,6 +838,7 @@ public static partial class RT
         var prim = Sing(P0);
         D1(prim, "int", (s, a) => ToInteger(a));
         D1(prim, "str", (s, a) => ToStr(a));
+        D1(prim, "try_str", (s, a) => TryStr(a) is { } x ? x : Nil);
         D1(prim, "ary", (s, a) => ToAry(a));
         D1(prim, "hash", (s, a) => ToHash(a));
         D1(prim, "try_ary", (s, a) => TryAry(a) is { } x ? x : Nil);
@@ -857,6 +864,11 @@ public static partial class RT
         D1(prim, "warn", (s, a) =>
         {
             Warn(ToS(a));
+            return Nil;
+        });
+        D0(prim, "define_stringio", s =>
+        {
+            DefineStringIO();
             return Nil;
         });
         // methods that CRuby implements once compare equal, although their enumerators know the name they were called by
@@ -1084,8 +1096,7 @@ public static partial class RT
             return b;
         });
         DN(K, "proc", (s, b, a) => b);
-        DN(K, "require", Require);
-        DN(K, "load", Load);
+        InitFeatures();
         F1 lvg = (s, a) =>
         {
             var (e, f) = BLocal((BindObj)s.O, Str(a));
@@ -1109,31 +1120,10 @@ public static partial class RT
             EvalCall([a[0], s, .. a[1..]], (BindObj)s.O, "eval", "", 1)
         );
         D0(CBinding, "irb", s => Nil);
-        {
-            var fl = Cl("File", Cl("IO", CObject));
-            var fs = Sing(fl);
-            DN(fs, "join", (s, b, a) => V(string.Join("/", a.Select(ToS))));
-            DN(fs, "dirname", (s, b, a) => V(Path.GetDirectoryName(Str(a[0])) ?? "/"));
-            DN(fs, "basename", (s, b, a) =>
-                V(
-                    a.Length > 1
-                        ? Path.GetFileNameWithoutExtension(Str(a[0]))
-                        : Path.GetFileName(Str(a[0]))
-                )
-            );
-            DN(fs, "expand_path", (s, b, a) =>
-                V(Path.GetFullPath(Path.Combine(a.Length > 1 ? Str(a[1]) : ".", Str(a[0]))))
-            );
-            D1(fs, "exist?", (s, a) => File.Exists(Str(a)));
-            D1(fs, "file?", (s, a) => File.Exists(Str(a)));
-            DN(fs, "write", (s, b, a) =>
-            {
-                var data = RS(a[1]).Sp.ToArray();
-                File.WriteAllBytes(Str(a[0]), data);
-                return (long)data.Length;
-            });
-            DN(fs, "read", (s, b, a) => new RString(File.ReadAllBytes(Str(a[0]))));
-        }
+        BootErrno();
+        BootFile();
+        BootDir();
+        BootTime();
         FN format = (s, b, a) => Format.Run(ToStr(a[0]), a[1..]);
         DA(K, "format", 1, -1, format);
         DA(K, "sprintf", 1, -1, format);
@@ -1180,12 +1170,8 @@ public static partial class RT
             Thread.Sleep((int)(DD(a[0]) * 1000));
             return 0L;
         });
-        var pr = Cl("Process", null, true);
-        pr.K["CLOCK_MONOTONIC"] = 1L;
-        DN(Sing(pr), "clock_gettime", (s, b, a) =>
-            System.Diagnostics.Stopwatch.GetTimestamp()
-            / (double)System.Diagnostics.Stopwatch.Frequency
-        );
+        Cl("Process", null, true);
+        BootClocks();
         var gc = Cl("GC", null, true);
         D0(Sing(gc), "start", s =>
         {
@@ -1407,7 +1393,7 @@ public static partial class RT
             ConstSetIn(s, Str(a[0]), a[1]);
             return a[1];
         });
-        DN(M, "const_defined?", (s, b, a) => TryConst((RClass)s.O, Str(a[0]), out _));
+        DA(M, "const_defined?", 1, 2, (s, b, a) => HasConst((RClass)s.O, Str(a[0]), a.Length < 2 || Truthy(a[1])));
         D0(M, "constants", s => new RArray(
             ((RClass)s.O)
                 .K.Keys.Where(k => k[0] != '@')
@@ -1673,6 +1659,11 @@ public static partial class RT
             Cl("IO", CObject);
         InitStandardStreams();
         var Th = Cl("Thread", CObject);
+        D0(Sing(Th), "pass", s =>
+        {
+            Thread.Yield();
+            return Nil;
+        });
         DN(Sing(Th), "new", (s, b, a) =>
         {
             var t = new ThreadObj(Th);
@@ -1782,9 +1773,7 @@ public static partial class RT
                             : c.Find(Str(a[0]));
                     return m != null && m is not Undef && f(m.V);
                 });
-            DN(M, "autoload", (s, b, a) => Nil);
-            DN(M, "autoload?", (s, b, a) => Nil);
-            DN(CKernel, "autoload", (s, b, a) => Nil);
+            BootAutoload();
             DN(M, "class_variables", (s, b, a) =>
                 new RArray(
                     ((RClass)s.O)
@@ -1817,7 +1806,7 @@ public static partial class RT
                 if (!((RClass)s.O).K.Remove(Str(a), out var v))
                     throw Err(CNameError, $"constant {Inspect(s)}::{Str(a)} not defined");
                 Interlocked.Increment(ref ConstEpoch);
-                return v;
+                return v.O is Autoload unused ? unused.Defined ?? Nil : v;
             });
             D1(M, ">", (s, a) =>
                 s.O == a.O ? false

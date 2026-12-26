@@ -426,7 +426,6 @@ f.resume
 def r(n) = r(n + 1)
 r(0)
 ### uncaught_required
-require "tmpdir" rescue nil
 path = File.join(File.dirname(File.expand_path(__FILE__)), "req_target.rb")
 File.write(path, "def lib = raise('lib')\n\nlib\n")
 require path
@@ -2479,3 +2478,249 @@ def StandardError.zork = 1
 p RuntimeError.zork, ArgumentError.zork, Exception.respond_to?(:zork)
 module Extra; def extra = 4; end
 Numeric.extend(Extra); p Integer.extra, Float.extra, Object.respond_to?(:extra)
+### require_errors
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+begin; require "no/such/thing"; rescue LoadError => e; p e.message, e.path, e.class.superclass; end
+t { require "no_such_thing.rb" }; t { require "no_such_thing.so" }; t { require "/no/such/thing" }; t { require "./no_such_thing" }
+t { load "no_such_thing.rb" }; t { load "no_such_thing" }; t { require_relative "no_such_thing" }; t { require nil }; t { require 5 }; t { require }
+t { require "a\0b" }
+%w[set thread enumerator rational complex fiber].each { |n| t { require n } }
+t { $LOAD_PATH = [] }; t { $LOADED_FEATURES = [] }
+t { $:.equal?($LOAD_PATH) }; t { $".equal?($LOADED_FEATURES) }; t { $-I.equal?($:) }; t { $:.class }
+t { $LOAD_PATH.resolve_feature_path("no_such_thing") }
+o = Object.new; def o.to_path = "from_to_path"; t { require o }
+o = Object.new; def o.to_str = "from_to_str"; t { require o }
+### autoload_constants
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+module M; autoload :Missing, "no_such_thing_m"; end
+t { M.autoload?(:Missing) }; t { M.autoload?(:Other) }; t { M.constants }; t { M.const_defined?(:Missing) }; t { defined?(M::Missing) }
+t { M::Missing }; t { M.autoload?(:Missing) }
+t { M.autoload(:lower, "x") }; t { M.autoload(:Empty, "") }; t { M.autoload(:Nil, nil) }
+module M; Missing = 5; end
+t { M::Missing }; t { M.autoload?(:Missing) }
+autoload :TopMissing, "no_such_thing_top"
+t { autoload?(:TopMissing) }; t { Object.autoload?(:TopMissing) }; t { TopMissing }; t { Object.const_get(:TopMissing) }
+class A; autoload :X, "no_x"; end; class B < A; end
+t { B.autoload?(:X) }; t { B.autoload?(:X, false) }; t { B.const_defined?(:X) }; t { B.const_defined?(:X, false) }
+t { A.send(:remove_const, :X) }; t { A.autoload?(:X) }; t { A::X }
+t { File.write("/tmp/autoload_fails_#{$$}.rb", "FAILS = 1; raise 'boom'"); autoload(:FAILS, "/tmp/autoload_fails_#{$$}"); FAILS }
+t { FAILS }; t { autoload?(:FAILS) == "/tmp/autoload_fails_#{$$}" }; t { require "/tmp/autoload_fails_#{$$}" }; t { FAILS }
+`rm /tmp/autoload_fails_#{$$}.rb`
+### errno
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { Errno::ENOENT.new.message }; t { Errno::ENOENT.new("x").message }; t { Errno::ENOENT.new("x", "y").message }; t { Errno::ENOENT::Errno }; t { Errno::ENOENT.new.errno }
+t { SystemCallError.new(2) }; t { SystemCallError.new("x", 2) }; t { SystemCallError.new("x") }; t { SystemCallError.new("x").errno }; t { SystemCallError.new(99999) }; t { SystemCallError.new(nil) }
+t { SystemCallError === Errno::EPERM.new }; t { Errno::EWOULDBLOCK == Errno::EAGAIN }; t { Errno::ENOENT.superclass }; t { Errno::ENOENT === SystemCallError.new(2) }
+t { File.read("/no/such") }; t { File.read("/") }; t { File.write("/no/such/x", "") }; t { File.size("/no/such") }; t { File.delete("/no/such") }; t { File.rename("/no/a", "/no/b") }; t { File.readlink("/") }
+t { Dir.mkdir("/") }; t { Dir.rmdir("/no/such") }; t { Dir.children("/no/such") }; t { Dir.chdir("/no/such") }; t { Dir.open("/no/such") }
+### file_names
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { File.join("a", ["b", ["c"]], "/d/", "e") }; t { File.join }; t { a = ["x"]; a << a; File.join(a) }; t { File.join("a\0") }; t { File.join("a", nil) }
+["/a/b.rb", "a", "", "/", "a/", "/a//b/", ".bashrc", "a.b.c", "a.", "x/.y.z"].each { |f| t { [File.basename(f), File.dirname(f), File.extname(f), File.split(f)] } }
+t { File.basename("a.rb", ".rb") }; t { File.basename("a.rb", ".*") }; t { File.basename(".rb", ".rb") }; t { File.dirname("/a/b/c/d", 2) }; t { File.dirname("a", -1) }
+t { File.expand_path("../b", "/a/c") }; t { File.expand_path("/a/./b/../c") }; t { File.expand_path("~", "/x") == ENV["HOME"] }; t { File.expand_path("~no_such_user_x") }; t { File.absolute_path("~", "/x") }; t { File.absolute_path?("/a") }
+t { File.fnmatch("*.rb", "a.rb") }; t { File.fnmatch("*", ".a") }; t { File.fnmatch("*", "a/b") }; t { File.fnmatch("*", "a/b", File::FNM_PATHNAME) }; t { File.fnmatch("**/*.rb", "a/b/c.rb", File::FNM_PATHNAME) }; t { File.fnmatch("{a,b}", "a", File::FNM_EXTGLOB) }; t { File.fnmatch("[!a-c]", "d") }; t { File.fnmatch("A", "a", File::FNM_CASEFOLD) }
+t { [File::SEPARATOR, File::ALT_SEPARATOR, File::PATH_SEPARATOR] }
+### directories
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.gsub(ROOT, "ROOT")}"; end
+ROOT = "/tmp/boule-directories-#{rand(1 << 60)}"
+Dir.mkdir(ROOT)
+Dir.chdir(ROOT) do
+  %w[a a/b a/b/c .hidden d].each { |d| Dir.mkdir(d) }
+  %w[x.rb y.txt a/z.rb a/b/w.rb a/b/c/v.rb .dot .hidden/h.rb d/{q}.rb].each { |f| File.write(f, f) }
+  File.symlink("a", "link")
+  ["*", "**/*", "**/*.rb", "*.{rb,txt}", ".*", "{x,y,n}.*", "a/**/", "**/", "[xy]*", "?.rb", "nope*", "link/*", "**/z.rb", "d/\\{q\\}.rb", "./*.rb", "a//z.rb", ""].each { |g| t { [g, Dir.glob(g)] } }
+  t { Dir.glob("*", File::FNM_DOTMATCH) }; t { Dir.glob("**/*.rb", File::FNM_DOTMATCH) }; t { Dir.glob(["*.rb", "*.txt"]) }; t { Dir["*.rb", "*.txt"] }; t { Dir.glob("*.rb", base: "a") }; t { Dir.glob("*", sort: false).sort }; t { Dir.glob("a\0b") }
+  t { Dir.children(".").sort }; t { Dir.entries("a").sort }; t { Dir.each_child("a").to_a.sort }; t { Dir.empty?("a") }; t { Dir.empty?("x.rb") }; t { Dir.exist?("x.rb") }
+  t { d = Dir.new("a"); r = [d.path, d.read.class, d.each.to_a.size, d.children.sort, d.close, (d.read rescue $!.message)]; r }
+  t { Dir.open("a") { |d| d.path } }; t { Dir.open("x.rb") }; t { Dir.mkdir("a") }; t { Dir.rmdir("a") }; t { Dir.mkdir("n/m") }
+  t { Dir.chdir("a") { [Dir.pwd == File.join(File.realpath(ROOT), "a"), File.exist?("z.rb")] } }; t { Dir.pwd == File.realpath(ROOT) }
+  t { File.readlink("link") }; t { File.symlink?("link") }; t { File.realpath("link/b") == File.realpath("a/b") }; t { File.directory?("link") }; t { File.file?("link") }
+  t { [File.size("x.rb"), File.size?("nope"), File.zero?("x.rb"), File.readable?("x.rb"), File.executable?("x.rb"), File.executable?("a")] }
+  t { File.rename("x.rb", "x2.rb") }; t { File.read("x2.rb") }; t { File.write("x2.rb", "ZZ", 1) }; t { File.read("x2.rb", 2, 1) }; t { File.delete("x2.rb", "y.txt") }; t { File.exist?("x2.rb") }
+end
+system = nil
+Dir.glob("#{ROOT}/**/*", File::FNM_DOTMATCH).reverse_each { |f| next if f.end_with?("/."); File.directory?(f) && !File.symlink?(f) ? Dir.rmdir(f) : File.delete(f) }
+Dir.rmdir(ROOT); p Dir.exist?(ROOT)
+### env
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+ENV.keys.each { |k| ENV.delete(k) unless k == "PATH" }
+ENV["A"] = "1"; ENV.store("B", "2")
+t { ENV["A"] }; t { ENV["NO"] }; t { ENV.fetch("NO") }; t { ENV.fetch("NO", 3) }; t { ENV.fetch("NO") { |k| k * 2 } }; t { ENV["A"].frozen? }; t { ENV["A"].encoding }
+t { ENV["A"] = 5 }; t { ENV[:A] }; t { ENV["a=b"] = "c" }; t { ENV["x\0"] }; t { ENV["C"] = nil }; t { ENV["B"] = nil }; t { ENV.key?("B") }
+t { ENV.update("X" => "7", "A" => "8") { |k, o, n| o + n }.equal?(ENV) }; t { ENV["A"] }; t { ENV.delete("X") }; t { ENV.delete("X") }; t { ENV.delete("X") { |k| k.downcase } }
+t { ENV.to_h.reject { |k, _| k == "PATH" }.sort }; t { ENV.select { |k, v| k == "A" } }; t { ENV.slice("A", "N") }; t { ENV.values_at("A", "N") }; t { ENV.key("18") }; t { ENV.value?("18") }; t { ENV.assoc("A") }; t { ENV.rassoc("18") }
+t { ENV.each_pair { }.equal?(ENV) }; t { ENV.map { |k, v| k }.sort }; t { ENV.to_s }; t { ENV.dup }; t { ENV.freeze }; t { ENV.clone }; t { ENV.empty? }; t { ENV.any? { |k, v| v == "18" } }
+t { ENV.reject! { false } }; t { ENV.delete_if { |k, v| k == "A" }.equal?(ENV) }; t { ENV.keys }; t { ENV.replace("Q" => "r").equal?(ENV) }; t { ENV.inspect }; t { ENV.clear.size }
+### require_files
+root = "/tmp/boule-require-#{rand(1 << 60)}"
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+Dir.mkdir(root); $:.unshift(root); at_exit { Dir.children(root).each { |f| File.delete("#{root}/#{f}") }; Dir.rmdir(root) }
+file = ->(name, text) { File.write("#{root}/#{name}", text) }
+file["a.rb", "$a = $a.to_i + 1; A_CONSTANT = 1 unless defined?(A_CONSTANT)"]
+t { require "a" }; t { require "a.rb" }; t { require "#{root}/a" }; t { $a }; t { load "a.rb" }; t { $a }; t { $".last.delete_prefix(root) }
+t { $".pop; require "a" }; t { $a }
+file["raises.rb", "$n = $n.to_i + 1; raise 'no' if $n < 3; Done = true"]
+t { require "raises" }; t { require "raises" }; t { require "raises" }; t { require "raises" }; t { Done }
+file["syntax.rb", "def"]; t { begin; require "syntax"; rescue SyntaxError => e; e.class; end }
+file["wrapped.rb", "Inner = 5; def helper = 6; $self = self.to_s; $seen = Inner"]
+t { load "wrapped.rb", true }; t { defined?(Inner) }; t { $seen }; t { $self }
+module Holder; end; t { load "wrapped.rb", Holder }; t { Holder::Inner }
+file["c1.rb", "$c = [1]; require 'c2'; $c << 3"]; file["c2.rb", "$c << 2; require 'c1'"]; t { require "c1" }; t { $c }
+file["auto.rb", "class Auto; X = 7; end"]; autoload :Auto, "auto"
+t { defined?(Auto) }; t { autoload?(:Auto) }; t { Auto::X }; t { autoload?(:Auto) }; t { require "auto" }
+file["empty.rb", ""]; module Holder; autoload :Nothing, "empty"; end
+t { Holder::Nothing }; t { Holder.autoload?(:Nothing) }; t { Holder.const_defined?(:Nothing) }
+file["slow.rb", "$count = $count.to_i + 1; sleep 0.2; SLOW = 5"]
+t { 6.times.map { Thread.new { [require("slow"), SLOW] } }.map(&:value).sort_by(&:to_s) }; t { $count }
+file["slow_auto.rb", "$count += 1; module Holder; sleep 0.2; SlowAuto = 6; end"]; Holder.autoload(:SlowAuto, "slow_auto")
+t { 6.times.map { Thread.new { Holder::SlowAuto } }.map(&:value) }; t { $count }
+### file_options
+def t; p yield; rescue SystemCallError, ArgumentError, IOError => e; puts "#{e.class}: #{e.message}"; end
+root = "/tmp/file_options_#{$$}"; Dir.mkdir(root); Dir.chdir(root)
+File.write("f", "abc"); t { File.write("f", "def", mode: "a") }; t { File.read("f") }; t { File.write("f", "x", mode: "r+") }; t { File.read("f") }
+t { File.write("f", "zz", 1, mode: "w") }; t { File.read("f") }; t { File.write("f", "x", mode: "r") }; t { File.write("none", "x", mode: "r+") }; t { File.write("f", "x", mode: "wx") }
+t { File.write("f", "x", mode: "q") }; t { File.write("f", "yy", mode: File::WRONLY | File::APPEND) }; t { File.write("f", "z", flags: File::EXCL, mode: "a") }; t { File.read("f") }
+t { File.write("f", "é", encoding: "ISO-8859-1") }; t { File.read("f").bytes }; t { File.read("f", encoding: "ISO-8859-1:UTF-8") }; t { File.read("f", mode: "r:iso-8859-1").encoding }
+%w[rb r rt].each { |m| t { File.read("f", mode: m).encoding } }; t { File.read("f", encoding: "binary").encoding }; t { File.read("f", 1).encoding }; t { File.read("f", 5, 9) }; t { File.read("f", 0, 9) }
+File.write("bom", "\uFEFFa\r\nb\r"); t { File.read("bom", encoding: "BOM|UTF-8") }; t { File.read("bom", mode: "rt") }; t { File.read("f", 1, -1) }; t { File.read("f", -1) }
+t { File.write("p", "", perm: 0400) }; t { [File.readable?("p"), File.size("p"), File.zero?("p"), File.size?("p")] }
+File.write("log", ""); 8.times.map { |i| Thread.new { 200.times { |j| File.write("log", "#{i}-#{j}\n", mode: "a") } } }.each(&:join); t { File.read("log").lines.uniq.size }
+t { File.write("log", "x", flags: File::APPEND) }; t { File.size("log") }; t { File.write("log", "x", flags: File::EXCL | File::CREAT) }; t { File.write("log", "x", flags: 0) }; t { File.size("log") }
+t { File.read("bom", 1, mode: "r:bom|utf-8") }; t { File.read("log", 1, mode: "r:bom|utf-8") }; t { File.read("bom", mode: "rb:bom|utf-8").encoding }
+t { File.read("/dev/zero", 5) }; t { File.file?("/dev/null") }; t { File.write(".", "x") }; t { File.size(".") > 0 }; t { File.write("/dev/full", "x") }
+`rm -rf #{root}`
+### file_renaming
+def t; p yield; rescue SystemCallError => e; puts "#{e.class}: #{e.message}"; end
+root = "/tmp/file_renaming_#{$$}"; Dir.mkdir(root); Dir.chdir(root)
+%w[a b c].each { |d| Dir.mkdir(d) }; File.write("c/x", "1"); File.write("f", "2")
+t { File.rename("a", "b") }; t { Dir.children(".").sort }; t { File.rename("b", "c") }; t { File.rename("b", "f") }; t { File.rename("f", "b") }; t { File.rename("none", "f") }; t { File.rename("f", "c/x") }; t { File.read("c/x") }; t { File.rename("c", "c/y") }
+File.symlink("loop", "loop"); t { File.exist?("loop") }; t { File.realpath("loop") }; t { File.symlink?("loop") }; t { File.size("loop") }; t { File.symlink("x", "loop") }; t { File.realpath("nope") }
+%i[delete read size size? zero? exist? file? directory? symlink? readlink realpath readable?].each { |m| t { File.send(m, "") } }
+t { File.write("", "x") }; t { File.rename("", "x") }; t { File.symlink("", "x") }; t { File.symlink("x", "") }; t { File.chmod(0644, "") }
+%i[rmdir mkdir chdir children exist? empty?].each { |m| t { Dir.send(m, "") } }
+t { Errno::ENOENT.new("a", "b").message }; begin; Errno::ENOENT.new("a", "b", "c"); rescue ArgumentError => e; p e.message; end; p Errno::EOPNOTSUPP
+`rm -rf #{root}`
+### patterns_more
+root = "/tmp/patterns_more_#{$$}"; Dir.mkdir(root); Dir.chdir(root)
+%w[a a/b .h x[1]].each { |d| Dir.mkdir(d) }; %w[t.rb T.RB a/1.rb a/b/2.rb .h/3.rb x[1]/4.rb].each { |f| File.write(f, "") }
+["*.rb", "**/*.rb", "[a-z]*.rb"].each { |g| p Dir.glob(g, File::FNM_CASEFOLD) }
+["x[[]1]/*", ".*/*", "*", "a/*", "**/*", "a/**/*", "*/*", ".h/*"].each { |g| p Dir.glob(g, File::FNM_DOTMATCH) }
+[["é", "É"], ["a", "A"], ["[a-c]", "B"], ["\\", ""], ["*\\", "ab"], ["a\\", "a"], ["a\\", "a\\"], ["\\", "\\"], ["[a/b]", "a"]].each { |a, b| p [0, 2, 1, 8].map { |f| File.fnmatch(a, b, f) } }
+`rm -rf #{root}`
+### requiring_elsewhere
+root = "/tmp/requiring_elsewhere_#{$$}"; Dir.mkdir(root); Dir.mkdir("#{root}/real"); File.symlink("real", "#{root}/link")
+File.write("#{root}/real/a.rb", "puts __FILE__.sub(/_\\d+/, ''), __dir__.sub(/_\\d+/, ''); p require_relative('b')"); File.write("#{root}/real/b.rb", "p :b")
+require "#{root}/link/a"; dir = __dir__; Dir.chdir(root) { p __dir__ == dir; begin; require_relative "no_such"; rescue LoadError => e; p e.message == "cannot load such file -- #{dir}/no_such"; end }
+`rm -rf #{root}`
+### stringio
+require "stringio"
+def t; r=yield; p r; rescue Exception; p $!; end
+def s(x="abcdefg\nhij\r\nk\n\n\nlm\u3042\u3044",*a) = StringIO.new(+x,*a)
+t{s.each_line.to_a}; t{s.each_line(chomp:true).to_a}; t{s.each_line("").to_a}; t{s.each_line("",chomp:true).to_a}; t{s.each_line(nil).to_a}; t{s.each_line(3).to_a}; t{s.each_line("h",2).to_a}; t{s.each_line("cd",chomp:true).to_a}
+t{s.each_line(0){}}; t{s.readlines(0)}; t{s.gets(0)}; t{x=s; x.gets(0);x.lineno}; t{s("\n\na\n\n\n\nb").gets("")}; t{x=s("\n\na\n\n\n\nb");x.gets("");x.pos}
+t{x=s; x.read(3).encoding}; t{x=s; x.read; [x.read,x.read(1),x.read(0),x.read(nil)]}; t{s.read(-1)}; t{b=+"zz"; x=s; x.read(2,b); [b,b.encoding]}; t{b=+"zz"; x=s("a"); x.read; x.read(2,b); b}; t{s.read(3,"x".freeze)}
+t{x=s("abc"); x.seek(5); x.write("z"); x.string}; t{x=s("abc"); x.write("Z",1,:q); [x.string,x.pos]}; t{x=s("abc","a"); x.write "d"; x.pos=0; x.write "e"; x.string}; t{x=s("abc","w"); x.string}; t{s("abc","r").write "x"}; t{StringIO.new("abc".freeze).write "x"}; t{StringIO.new("abc".freeze,"w")}
+t{s("abc","w").read}; t{x=s("abc");x.close; x.read}; t{x=s;x.close;x.close}; t{x=s; x.close_read; x.close_read}; t{x=s; x.close_write; x.write "a"}; t{x=s("a","r"); x.close_write}; t{x=s;x.close;x.pos}; t{x=s;x.close;x.seek 0}; t{x=s;x.close;x.eof?}; t{x=s;x.close;[x.closed?,x.closed_read?,x.closed_write?]}
+t{s.pos=-1}; t{s.seek(1,9)}; t{s.seek(-99,2)}; t{x=s("abc");x.seek(-1,IO::SEEK_END);x.getc}; t{x=s("abc");x.getc;x.seek(1,1);x.getc}
+t{x=s("\u3042b"); [x.getc,x.getc,x.getc,x.getbyte]}; t{x=s("\u3042");x.getbyte;x.getc}; t{x=s("\u3042");x.each_byte.to_a}; t{s("\u3042b").each_char.to_a}; t{s("\u3042b").each_codepoint.to_a}
+t{x=s("abc");x.getc;x.ungetc("ZZ");[x.string,x.pos]}; t{x=s("abc");x.read(2);x.ungetc("Z");[x.string,x.pos]}; t{x=s("abc");x.ungetc(0x3042);[x.string,x.pos,x.getc]}; t{x=s("abc");x.pos=5;x.ungetc("Z");x.string}; t{x=s("abc");x.ungetbyte(0x1ff);x.string}; t{x=s("abc");x.ungetbyte("xy");x.string}; t{x=s("abc");x.ungetc(nil)}; t{x=StringIO.new("abc".freeze);x.getc;x.ungetc("a")}; t{x=s("abc","r");x.getc;x.ungetc("z");x.string}
+t{x=s("");x.puts 1,[2,[3]],nil,"a\n";x.string}; t{x=s("");x.print 1,2;x.string}; t{x=s("");x.printf("%03d",5);x.string};t{x=s("");x.putc 65;x.putc "xyz";x.string};t{x=s("");(x<<1<<:a).string}; t{x=s("");x.puts;x.string}; t{x=s(""); x.puts []; x.string}
+t{x=s("abc");x.truncate 5;x.string}; t{x=s("abc");x.truncate 1}; t{s.truncate(-1)}; t{x=s("abc");x.string="q";[x.pos,x.read]}; t{s.size}; t{s.string.size}
+t{s("").readline}; t{s("").readchar}; t{s("").readbyte}; t{s("").sysread}; t{s("").sysread(1)}; t{s("").sysread(0)};t{s("ab").sysread};t{s("").readpartial(1)};t{s("abc").readpartial(5)};t{s("").read_nonblock(1,exception:false)}; t{s("abc").pread(2,1)}; t{s("abc").pread(2,9)}; t{s("abc").pread(-1,1)};t{s("abc").pread(1,-1)};t{s("abc").pread(0,9)}
+t{s.sync}; t{s.sync=1}; t{x=s;x.flush.equal?(x)}; t{s.fsync}; t{s.fileno}; t{s.tty?}; t{s.pid}; t{s.fcntl}; t{x=s;x.binmode.equal?(x)}; t{x=s;x.binmode;x.external_encoding}
+t{s.external_encoding}; t{s.internal_encoding}; t{x=s;x.set_encoding("euc-jp");[x.external_encoding,x.string.encoding,x.read.encoding]}; t{x=s;x.set_encoding(nil);x.external_encoding}; t{x=s("\uFEFFab");[x.set_encoding_by_bom,x.read]}; t{x=s("ab");x.set_encoding_by_bom}
+t{x=s;y=x.dup;x.getc;[y.pos,y.getc]}; t{x=s;y=x.dup;x.close;y.closed?}; t{StringIO.open("ab"){|i|$i=i;i.read}}; t{[$i.closed?,$i.string]}; t{StringIO.new(nil).read}; t{StringIO.new(nil).gets}; t{StringIO.new(nil).read(1)};t{StringIO.new(nil).write "a"}; t{StringIO.new.string.encoding}
+t{x=s("abc");x.reopen("def");x.read}; t{x=s("abc");x.reopen(s("zz"));x.read};t{x=s("abc");x.reopen("def","w");x.read}; t{StringIO.new(1)}; t{StringIO.new("a","q")}; t{StringIO.new("a","r","z")}; t{s.gets(1,2)}; t{s.gets("a",nil)}; t{s.gets(nil,2)}; t{s.gets("a","b","c")}; t{s("a\nb").each_line(chomp:true).with_index.to_a}; t{x=s("a\nb");x.gets;x.gets;x.gets;[x.lineno,$_]}
+t{x=s("");x.set_encoding("utf-16le");x.write "ab";x.string.bytes}; t{x=s("");x.write "\xff".b;x.string}; t{x=StringIO.new("abc",mode:"r");x.write 1}; t{x=s("abc"); x.each_char{|c|x.pos+=1 if c=="a"}.equal?(x)}; t{s("a b").each(" ").to_a}; t{x=s("abc");x.pos=9;[x.eof?,x.gets,x.read,x.read(1),x.getc]}; t{x=s("ab");x.freeze; begin; x.getc; rescue FrozenError; 1; end}; t{s.map(&:size)}; t{s("x\r\ny\r").each_line(chomp:true).to_a}; t{s("a--b--").each_line("--",chomp:true).to_a}; t{s("\u3042\u3044").gets(1)}; t{s("\u3042\u3044").gets(4)}; t{s("\u3042\u3044").each_line(4).to_a}
+t{StringIO.new("a",File::RDONLY).write 1}; t{x=s("abc",IO::WRONLY|IO::TRUNC); x.string}; t{s.instance_of?(IO)}; t{StringIO::VERSION}; t{s("ab\ncd").each_line(5,chomp:true).to_a}; t{s("abcdef").each_line("",3).to_a}
+### stringio_modes
+def t; r=yield; p r; rescue Exception; p $!; end
+require "stringio"
+t{StringIO.new("a","r+b").external_encoding}
+t{StringIO.new("a","w:euc-jp").external_encoding}
+t{StringIO.new("a","").read}
+t{StringIO.new("a","rb",binmode:true).read}
+t{StringIO.new("a","rt",binmode:true).read}
+t{StringIO.new("a","r",mode:"r").read}
+t{StringIO.new("a","r:utf-8",external_encoding:"utf-8").read}
+t{StringIO.new("a",binmode:true).external_encoding}
+t{StringIO.new("a",external_encoding:"euc-jp").external_encoding}
+t{StringIO.new("a","r",external_encoding:"euc-jp").external_encoding}
+t{StringIO.new("a","rx").read}
+t{StringIO.new("a","wx").read}
+t{StringIO.allocate.read}
+$stdout=StringIO.new
+puts "hi"; print 1; $stdout << 3; p :x; printf("%d",3); putc "z" rescue 0
+s=$stdout.string; $stdout=STDOUT; p s
+$stderr=StringIO.new; warn "w"; s=$stderr.string; $stderr=STDERR; p s
+class Sub < StringIO; def write(*a) = super("<",*a,">"); end
+x=Sub.new; x.puts 1; x.print 2,3; x<<4; p x.string
+p StringIO.new("b\na\n").sort, StringIO.new("b\na\n").each_with_index.to_a
+### standard_streams_as_objects
+a = [1]; a << a; puts a, [], [[], [2]]
+o = Object.new; def o.to_ary = [7, 8]; puts o
+$_ = "last"; print; puts; $, = nil; print 1, 2; puts
+$stdout.sync = true; $stdout << 1 << "\n"; putc "xy"; putc 10; $stdout.putc "é"; putc 256 + 65; puts
+p STDIN.fileno, STDOUT.fileno, STDERR.fileno, STDOUT.tty?, STDOUT.isatty
+S = Struct.new(:a, :b); p S[1, 2], S[3]
+### stringio_limits
+require "stringio"
+s = StringIO.new("abc"); s.pos = 2**31 - 2; p s.read, s.pos
+s = StringIO.new("a\xFFé\xE3\x81"); p s.gets(1), s.gets(1), s.gets(1), s.gets(1), s.gets(1)
+s = StringIO.new("a\xE3\x81b"); p s.gets(2), s.gets(1), s.gets(1)
+%w[r+x w+b:iso-8859-1 wx r:bom|utf-8 a:utf-8:iso-8859-1].each { |m| begin; p StringIO.new(+"abc", m).external_encoding; rescue ArgumentError => e; p e.message; end }
+### time
+def t; r=yield; p r; rescue Exception; puts "#{$!.class}: #{$!.message}"; end
+ENV["TZ"]="America/New_York"; x=Time.at(1234567890,987654321,:nsec); u=x.getutc
+t{Time.at("1")}; t{Time.at(1,2,:foo)}; t{Time.at(1,2,"usec")}; t{Time.at}; t{Time.at(1,2,3,4)}; t{Time.at(Float::NAN)}; t{Time.at(1r/3)}; t{Time.at(1, in: "x")}; t{Time.at(1,foo: 1)}
+t{Time.new(2000,13)}; t{Time.new(2000,1,32)}; t{Time.new(2000,1,1,25)}; t{Time.new(2000,1,1,24)}; t{Time.new(2000,1,1,24,1)}; t{Time.new(2000,1,1,1,60)}; t{Time.new(2000,1,1,1,1,60)}; t{Time.new(2000,1,1,1,1,61)}; t{Time.new(2000,"foo")}; t{Time.new(nil)}; t{Time.new(2000,2,31)}; t{Time.new("2000",1)}; t{Time.new(2000,1,1,0,0,"5.5")}; t{Time.new(2000,1,1,0,0,5.5)}
+t{Time.new("2000-01-01 00:00:00.123456789123 UTC")}; t{Time.new("2000-1-1")}; t{Time.new("2000-01-01T00:00:00Z")}; t{Time.new("2000-01-01 00:00:00", in: "+09:00")}; t{Time.new("abc")}; t{Time.new(" 2000")}; t{Time.new("2000-01-01 00:00:00 +0900 x")}; t{Time.new("2000-01-01 00:00:60")}; t{Time.new("2000-01-01 24:00:00")}; t{Time.new("+2000")}; t{Time.new("-2000-01-01 00:00:00")}
+t{Time.utc(2000,1,1,0,0,0,500)}; t{Time.utc(2000,"feb",30)}; t{Time.gm(1,2,3,4,5,2006,0,0,0,0)}; t{Time.utc}; t{Time.utc(2000,1,1,0,0,0,1e6)}; t{Time.local(2024,3,10,2,30)}; t{Time.local(2024,11,3,1,30)}
+t{x+1}; t{x-0.5}; t{x-Time.at(0)}; t{x+x}; t{x+nil}; t{x-"a"}; t{x.round}; t{x.round(3)}; t{x.floor(2)}; t{x.ceil(2)}; t{x.round(-1)}; t{x.round(12)}; t{(Time.at(0)-1r/3).round(2)}
+t{x<=>1}; t{x==1}; t{x>1}; t{x==u}; t{x.eql?(u)}; t{x.hash==u.hash}; t{x.between?(x,x+1)}; t{[x+1,x].min}; t{x.to_f}; t{x.to_r}; t{x.subsec}; t{x.usec}; t{x.to_a}
+t{x.dup.utc}; t{x.utc?}; t{x.freeze.utc}; t{x.localtime.equal?(x)}; t{x.getlocal("+09:00")}; t{x.getlocal(3600.5)}; t{x.getlocal("Z")}; t{x.getlocal(86400)}; t{x.getlocal("K")}; t{x.getlocal.zone}; t{x.localtime("+01:00")}
+t{x.xmlschema}; t{u.iso8601(3)}; t{x.xmlschema(12)}; t{x.xmlschema(-1)}; t{Time.utc(-5).xmlschema}; t{Time.utc(12345).xmlschema}
+t{x.strftime(nil)}; t{x.strftime("%Y".encode("UTF-16LE"))}; t{x.strftime("%Y").encoding}; t{x.to_s.encoding}
+t{x.ctime}; t{Time.at(1.1).inspect}; t{Time.at(1.1).to_f}; t{x.monday?}; t{x.friday?}; t{x.dst?}; t{x.gmtoff}
+t{Time.now.class}; t{Time.now(in: "+09:00").utc_offset}; t{Time.now(1)}; t{Time.ancestors.include?(Comparable)}; t{Class.new(Time).now.utc.class.superclass}
+t{case x; in {year:, month: 2} then year; end}; t{x.deconstruct_keys(1)}; t{x.instance_variables}; t{Time.at(-1).year}; t{Time.at(-0.5)}; t{(x..x+5).cover?(x+1)}
+class T2 < Time; def initialize(*a); super; @a=1; end; attr_reader :a; end; t{T2.new(2000).a}; t{T2.now.a}; t{T2.at(1).class}; t{(T2.at(1)+1).class}; t{T2.new(2000).getlocal.class}; t{T2.new(2000).dup.a}
+t{"#{x}"}; t{Marshal rescue 1; 1}; t{x.respond_to?(:to_str)}; t{Time.at(5).to_i.class}; t{Time.new(2000,1,1,0,0,0,"-00:00").utc?};t{Time.new(2000,1,1,0,0,0,"+00:00").utc?}; t{Time.new(2000,1,1,0,0,0,:std)}; t{Time.new(1,2,3,4,5,6,7,8)}
+### time_zones
+def t; r=yield; r; rescue Exception; $!.inspect; end
+srand 1
+r=Random.new(5)
+zones=%w[ America/New_York Europe/London Asia/Taipei Asia/Kolkata Australia/Lord_Howe America/St_Johns Asia/Tehran Pacific/Apia Africa/Monrovia Europe/Dublin Africa/Casablanca America/Sao_Paulo Antarctica/Troll EST5EDT JST-9 <+03>-3 CET-1CEST,M3.5.0,M10.5.0/3 NZST-12NZDT,M9.5.0,M4.1.0/3 XXX3YYY,J60/0,300/2:30 foo hello-foo 1,2 PST8PDT :Asia/Tokyo]+[""]
+out=[]
+zones.each{|z| ENV["TZ"]=z
+ 40.times{ s=r.rand(-8_000_000_000..8_000_000_000); x=Time.at(s); out << [z,s,x.to_s,x.zone,x.isdst,x.utc_offset]
+  y=t{Time.local(x.year,x.mon,x.day,x.hour,x.min,x.sec)}; out << [z,"L",y.to_i-s,y.to_s] }
+ # around changes
+ (1900..2050).step(25){|yr| prev=nil; (0..366).each{|d| x=Time.at(Time.utc(yr,1,1).to_i+d*86400); if prev && prev.utc_offset!=x.utc_offset
+   lo,hi=prev.to_i,x.to_i; (m=(lo+hi)/2; Time.at(m).utc_offset==prev.utc_offset ? lo=m : hi=m) while hi-lo>1
+   out << [z,"C",hi]
+   u=Time.at(hi).utc; [prev.utc_offset,x.utc_offset].each{|o| [-3601,-1800,-1,0,1,1800,3599,3600,5400].each{|k| w=Time.at(hi+o+k).utc
+     a=Time.local(w.year,w.mon,w.day,w.hour,w.min,w.sec); out << [z,w.to_s,"->",a.to_s,a.zone]
+     [true,false].each{|dst| a=Time.local(w.sec,w.min,w.hour,w.day,w.mon,w.year,0,0,dst,nil); out << [z,w.to_s,dst,"->",a.to_s,a.zone]}}}
+   end; prev=x}}
+}
+puts out.map(&:inspect)
+### strftime
+def t; yield; rescue Exception; $!.class.inspect; end
+r=Random.new(5); ENV["TZ"]="America/New_York"
+c="YCymBbhjdeHkIlPpMSLNzZAaUuGgVWwsnt%cDFvxXrRT+QqEOJf".chars
+ts=[Time.at(0),Time.at(1234567890,987654321,:nsec),Time.utc(5,1,2),Time.utc(-5,12,31,23),Time.utc(12345,6,7,8,9,10),Time.new(2000,2,29,12,0,0,-1800),Time.new(2000,2,29,0,0,0,"+05:30:15"),Time.at(1.1),Time.local(2024,7,1,13)]
+p ts, ts.map(&:to_a)
+ts.each_with_index{|x,i| 200.times{ n=r.rand(4); f="%"+Array.new(n){["-","0","_","^","#",":","E","O","2","1"][r.rand(10)]}.join+c[r.rand(c.size)]; puts "#{i} #{f} [#{t{x.strftime(f)}}]"}}
+(1990..2030).each{|y| [[1,1],[1,2],[1,3],[1,4],[12,28],[12,29],[12,30],[12,31],[3,1]].each{|m,d| puts Time.utc(y,m,d).strftime("%F %G %g %V %U %W %u %j")}}
+### clocks
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+a = Process.clock_gettime(Process::CLOCK_MONOTONIC); b = Process.clock_gettime(Process::CLOCK_MONOTONIC); t { b >= a }
+%i[second millisecond microsecond nanosecond float_second float_millisecond float_microsecond].each { |u| t { Process.clock_gettime(Process::CLOCK_REALTIME, u).class } }
+t { Process.clock_gettime(1, :foo) }; t { (Time.now.to_f - Process.clock_gettime(Process::CLOCK_REALTIME)).abs < 1 }; t { Process.clock_gettime(12345) }; t { Process.clock_getres(:TIME_BASED_CLOCK_REALTIME) }
+### time_limits
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+u = Time.utc(2005, 1, 2, 3, 4, 5)
+["%99999999999Y", "%2147483648d|%d", "%::::a", "%::::z", "%:::z", "%::::", "%:::::z", "%:a", "%::::Y"].each { |f| t { u.strftime(f) } }
+t { Time.allocate.to_i }; t { Time.allocate.year }; t { Time.allocate + 1 }; t { Time.new("2000-01-02 03:04:05\0") }; class T2 < Time; end; t { T2.allocate.dup.class }

@@ -67,6 +67,36 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
   generated from CRuby's by `tools/generate-normalization.rb`; run that again when the target Ruby moves to a new Unicode version.
 - `Array.allocate` and friends create the right storage for subclasses; literals and results are always plain classes.
 
+## require and autoload
+
+- `Features.cs` has `require`, `load`, `$LOAD_PATH` and `$LOADED_FEATURES`. A file that is being loaded has a `Loading`. Other threads that
+  require it wait; if that would be a deadlock, or it is the same thread, `require` returns false, as in CRuby. If the file raises, the next
+  thread in line loads it.
+- What a program does to `$LOADED_FEATURES` counts: the sets for quick lookups are made again when the array has changed.
+- Files inside a DLL (`RT.Packed`) come before those on disk.
+- `rubylib` is the part of the standard library that Boule has. It is copied next to the runtime and is the last entry of `$LOAD_PATH`. Its files are
+  compiled when required. A class that needs C# starts with a call of `Primitive`, as `stringio.rb` does.
+- `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
+  loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
+  do not cache constants.
+
+## Files and system errors
+
+- `Errno.cs` has the error numbers of Linux. .NET reports a failed file operation as an exception, and `RT.Files` turns it into the
+  Errno exception that CRuby raises, with the same message. Use it around every call that touches a file.
+- `Glob.cs` is a port of what CRuby's `dir.c` does, including the order of the results, because .NET's own search has other rules.
+- `Dir.mkdir` calls the C library: .NET's version does not fail if the directory exists, and programs use that as a lock.
+
+## Time
+
+`TimeObj` is a moment (`Instant`) and a way to show it: UTC, local, a fixed offset or a time zone object. .NET's own types were not enough:
+
+- `DateTime` counts tenths of a microsecond, from year 1 to 9999. Ruby keeps any fraction. `Instant` is seconds and nanoseconds, plus an exact fraction
+  below that, which is nearly always absent.
+- `TimeZoneInfo` has no abbreviations, rounds old offsets to minutes and does not know rules such as `TZ=JST-9`. `TimeZones.cs` reads the
+  system's zone files itself and uses `TimeZoneInfo` only where there are none.
+- `ENV["TZ"]` may change at any time, so every local time looks at it. A time reads its zone when it is first asked for a part of it, as in CRuby.
+
 ## .NET interop
 
 [interop.md](interop.md) describes what users see. The code is in `src/Boule.Runtime/Interop`.

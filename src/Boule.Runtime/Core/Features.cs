@@ -1,0 +1,324 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+
+namespace Boule.Runtime;
+
+/// <summary>require, load and what they have loaded.</summary>
+public static partial class RT
+{
+    /// <summary>$LOAD_PATH and $LOADED_FEATURES. Programs may change both.</summary>
+    static RArray loadPath, features;
+
+    /// <summary>Ruby files that came inside a DLL, by the full path they go by. They win over files on disk.</summary>
+    static readonly ConcurrentDictionary<string, Func<Code>> Packed = new();
+
+    /// <summary>Makes a Ruby file that came inside a DLL known by a path, where require finds it.</summary>
+    public static void Pack(string path, Func<Code> code) => Packed[Expand(path)] = code;
+
+    /// <summary>What require need not load, because it is always there.</summary>
+    static readonly string[] builtIn =
+    [
+        "enumerator.so",
+        "thread.rb",
+        "fiber.so",
+        "rational.so",
+        "complex.so",
+        "ruby2_keywords.rb",
+        "set.rb",
+    ];
+
+    /// <summary>A file that require is running. The thread that started it does not wait for it.</summary>
+    sealed class Loading
+    {
+        public readonly Thread By = Thread.CurrentThread;
+        public readonly ManualResetEventSlim Done = new();
+        public bool ByAutoload;
+        public readonly List<(RClass Class, string Name, Autoload Autoload)> Defined = [];
+    }
+
+    // these are used only while loadLock is held
+    static readonly Lock loadLock = new();
+    static readonly Dictionary<string, Loading> loading = [];
+    static readonly Dictionary<Thread, Loading> waiting = [];
+    static readonly HashSet<string> featureNames = [];
+    static readonly HashSet<string> featureFiles = []; // the same without symbolic links
+    static Value[] knownFeatures; // what $LOADED_FEATURES had when the sets were made
+
+    static void InitFeatures()
+    {
+        try
+        {
+            startDirectory = Directory.GetCurrentDirectory();
+        }
+        catch (IOException)
+        {
+            startDirectory = "/"; // it has been deleted
+        }
+        // Boule's own part of the standard library
+        loadPath = new RArray([new RString(Library)]);
+        features = new RArray();
+        foreach (var f in builtIn)
+            features.Push(Frozen(new RString(f)));
+        knownFeatures = null;
+        Define(["$:", "$LOAD_PATH", "$-I"], () => loadPath);
+        Define(["$\"", "$LOADED_FEATURES"], () => features);
+        DA(Sing(loadPath), "resolve_feature_path", 1, 1, (s, b, a) =>
+        {
+            var name = ToPath(a[0]);
+            var directories = LoadDirectories(name);
+            lock (loadLock)
+                return Resolve(name, directories) is not ({ } file, _) ? Nil
+                    : new RArray([RSymbol.Get(file.EndsWith(".rb") ? "rb" : "so"), new RString(file)]);
+        });
+        DA(CKernel, "require", 1, 1, Require);
+        DA(CKernel, "load", 1, 2, Load);
+    }
+
+    /// <summary>Where the files of Boule's own standard library are.</summary>
+    static readonly string Library = Expand(Path.Combine(AppContext.BaseDirectory, "rubylib"));
+
+    /// <summary>Puts directories in front of $LOAD_PATH.</summary>
+    public static void AddLoadPath(IEnumerable<string> directories)
+    {
+        loadPath.A = [.. directories.Select(d => (Value)new RString(Expand(d))), .. loadPath.Sp];
+        loadPath.L = loadPath.A.Length;
+    }
+
+    // These three must keep a stack frame of their own: backtraces show them.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value Require(Value s, Proc b, Value[] a)
+    {
+        var name = ToPath(a[0]);
+        Value loaded = RequireFile(name);
+        return loaded;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value Load(Value s, Proc b, Value[] a)
+    {
+        var name = ToPath(a[0]);
+        var file = Places(name, [.. LoadDirectories(name), Directory.GetCurrentDirectory()]).FirstOrDefault(IsFile)
+            ?? throw CannotLoad(name);
+        var wrap = a.Length < 2 || !Truthy(a[1]) ? null
+            : a[1].O is RClass { IsMod: true } m ? m
+            : new RClass(null, null, true);
+        RunFile(file, name, wrap);
+        Value loaded = true;
+        return loaded;
+    }
+
+    [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value ReqRel(string file, Value n)
+    {
+        var name = ToPath(n);
+        Value loaded = RequireFile(Expand(name, DirectoryOf(file)));
+        return loaded;
+    }
+
+    [CompiledCode(1)]
+    public static Value DirOf(string file) => new RString(DirectoryOf(file));
+
+    static string startDirectory; // the main program may have a relative path
+
+    /// <summary>The directory that a Ruby file is really in, even if it was found through a symbolic link.</summary>
+    static string DirectoryOf(string file) => DirName(RealPath(Expand(file, startDirectory)));
+
+    /// <summary>Runs a Ruby file for a .NET program.</summary>
+    /// <param name="once">Not again if it has run before.</param>
+    public static Value LoadFile(string path, bool once)
+    {
+        var full = Expand(path);
+        if (once)
+            return RequireFile(full);
+        RunFile(full, path, null);
+        return true;
+    }
+
+    static bool IsFile(string path) => Packed.ContainsKey(path) || File.Exists(path);
+
+    /// <summary>Whether a name says where the file is, so that $LOAD_PATH does not matter.</summary>
+    static bool IsExplicit(string name) =>
+        name.StartsWith('~') || Path.IsPathRooted(name) || name.StartsWith("./") || name.StartsWith("../");
+
+    /// <summary>The directories of $LOAD_PATH, if they matter for this name. May call Ruby methods.</summary>
+    static string[] LoadDirectories(string name) =>
+        IsExplicit(name) ? [] : Array.ConvertAll(loadPath.Sp.ToArray(), d => RealPath(ToPath(d)));
+
+    static IEnumerable<string> Places(string name, string[] directories) =>
+        IsExplicit(name) ? [Expand(name)] : directories.Select(d => Expand(name, d));
+
+    static RubyError CannotLoad(string name)
+    {
+        var e = Err(CLoadError, "cannot load such file -- " + name);
+        IvPut(e.Exc, "@path", name);
+        return e;
+    }
+
+    /// <summary>Makes the sets fit $LOADED_FEATURES if the program has changed it.</summary>
+    static void SyncFeatures()
+    {
+        if (knownFeatures != null && features.L == knownFeatures.Length)
+        {
+            int same = 0;
+            while (same < knownFeatures.Length && Same(features.A[same], knownFeatures[same]))
+                same++;
+            if (same == knownFeatures.Length)
+                return;
+        }
+        knownFeatures = features.Sp.ToArray();
+        featureNames.Clear();
+        featureFiles.Clear();
+        foreach (var f in knownFeatures)
+            if (f.O is RString s)
+            {
+                featureNames.Add(s.ToString());
+                if (Path.IsPathRooted(s.ToString()))
+                    featureFiles.Add(RealPath(s.ToString()));
+            }
+    }
+
+    static void AddFeature(string file)
+    {
+        SyncFeatures();
+        features.Push(Frozen(new RString(file)));
+        knownFeatures = features.Sp.ToArray();
+        featureNames.Add(file);
+        featureFiles.Add(RealPath(file));
+    }
+
+    /// <summary>Finds what require means by a name.</summary>
+    /// <returns>The file, null if there is none, and whether it has been loaded.</returns>
+    static (string File, bool Loaded) Resolve(string name, string[] directories)
+    {
+        SyncFeatures();
+        bool ruby = name.EndsWith(".rb"),
+            native = name.EndsWith(".so") || name.EndsWith(".o");
+        // a Ruby file anywhere goes before a native library
+        var names =
+            ruby ? [name]
+            : native ? [Path.ChangeExtension(name, ".so")]
+            : new[] { name + ".rb", name + ".so" };
+        foreach (var n in names)
+        {
+            var places = Places(n, directories).ToArray();
+            if (featureNames.Contains(n))
+                return (n, true);
+            foreach (var file in places)
+                if (featureNames.Contains(file))
+                    return (file, true);
+            foreach (var file in places)
+                if (IsFile(file))
+                    return (file, featureFiles.Contains(RealPath(file)));
+        }
+        return featureNames.Contains(name) ? (name, true) : (null, false);
+    }
+
+    /// <summary>Whether waiting for a file would never end, since the thread loading it waits, maybe through others, for this one.</summary>
+    static bool WouldDeadlock(Loading other)
+    {
+        while (other.By != Thread.CurrentThread)
+            if (!waiting.TryGetValue(other.By, out other))
+                return false;
+        return true;
+    }
+
+    /// <summary>Runs a file unless it has run before. Of several threads one runs it and the others wait.</summary>
+    static bool RequireFile(string name)
+    {
+        var directories = LoadDirectories(name);
+        while (true)
+        {
+            Loading mine = null,
+                other;
+            string file;
+            lock (loadLock)
+            {
+                (file, bool loaded) = Resolve(name, directories);
+                if (loaded)
+                    return false;
+                if (file == null)
+                    throw CannotLoad(name);
+                if (!file.EndsWith(".rb"))
+                    throw Err(CLoadError, "Boule cannot load C extensions -- " + file);
+                if (!loading.TryGetValue(file, out other))
+                    loading[file] = mine = new() { ByAutoload = autoloading == name };
+                else if (!WouldDeadlock(other))
+                    waiting[Thread.CurrentThread] = other;
+                else
+                    other = null;
+            }
+            if (mine != null)
+            {
+                bool done = false;
+                try
+                {
+                    RunFile(file, name, null);
+                    done = true;
+                }
+                finally
+                {
+                    Disclose(mine, done);
+                    lock (loadLock)
+                    {
+                        if (done) // otherwise requiring it again tries again
+                            AddFeature(file);
+                        loading.Remove(file);
+                    }
+                    mine.Done.Set();
+                }
+                return true;
+            }
+            if (other == null)
+            {
+                if (Truthy(Verbose))
+                    Warn($"loading in progress, circular require considered harmful - {file}");
+                return false;
+            }
+            other.Done.Wait();
+            lock (loadLock)
+                waiting.Remove(Thread.CurrentThread);
+        }
+    }
+
+    /// <param name="wrap">The module that gets the constants and methods the file defines, instead of Object.</param>
+    static void RunFile(string file, string name, RClass wrap)
+    {
+        Code code;
+        if (Packed.TryGetValue(file, out var packed))
+            code = packed();
+        else
+        {
+            byte[] source;
+            try
+            {
+                source = File.ReadAllBytes(file);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw CannotLoad(name);
+            }
+            code = Host.CompileFile(source, file);
+        }
+        if (wrap == null)
+        {
+            code.Call0(Main, null);
+            return;
+        }
+        var self = new RObject(CObject);
+        var own = Sing(self);
+        D0(own, "to_s", s => V("main"));
+        D0(own, "inspect", s => V("main"));
+        foreach (var (n, m) in Sing(Main).M)
+            Def(own, n, m.Clone());
+        foreach (var n in new[] { "include", "public", "private" })
+            DN(own, n, (s, b, a) => Send(wrap, n, a));
+        own.Inc.AddRange(Sing(Main).Inc);
+        Mix(own, own.Inc, wrap);
+        Invalidate(null);
+        code.Cref = new Cref(wrap, null);
+        code.DefTarget = wrap;
+        code.DefVis = Vis.Private;
+        code.Call0(self, null);
+    }
+}

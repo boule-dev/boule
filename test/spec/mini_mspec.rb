@@ -4,7 +4,7 @@ class SpecExpectationNotMetError < StandardError; end
 class SpecSkip < StandardError; end
 $sh = {}; $stk = []; $res = []
 class Ctx
-  attr_accessor :parent, :befores, :afters, :ba, :aa, :desc, :its, :kids, :blk
+  attr_accessor :parent, :befores, :afters, :ba, :aa, :desc, :its, :kids, :blk, :ready
   def initialize(p, d); @parent = p; @desc = d; @befores = []; @afters = []; @ba = []; @aa = []; end
   def chain; @parent ? @parent.chain + [self] : [self]; end
 end
@@ -21,9 +21,11 @@ class Object
   def __rep(d, ok, e = nil); $out << "#{ok ? "PASS" : "FAIL"}\t#{d.gsub("\n", " ")}\t#{ok ? "" : (e.class.to_s + ": " + e.message.to_s)[0, 160].gsub(/[\n\t]/, " ")}\n"; end
   def it(d, *a, &b)
     c = $stk.last; full = (c.chain.map(&:desc) + [d]).join(" ")
-    ok = true; err = nil; $mocks = []; o = Object.new; $env.instance_variables.each { |v| o.instance_variable_set(v, $env.instance_variable_get(v)) }; o.instance_variable_set(:@method, $env.instance_variable_get(:@method))
+    ok = true; err = nil; $mocks = []
+    c.chain.each { |x| next if x.ready; x.ready = true; x.ba.each { |y| begin; $env.instance_eval(&y); rescue Exception => e; __rep(full + " <before all>", false, e); end } }
+    o = $env.clone # with the variables and methods from before(:all)
     begin
-      c.chain.each { |x| x.ba.each { |y| o.instance_eval(&y) } if x.ba.size > 0 && !$done[x.ba.object_id]; x.befores.each { |y| o.instance_eval(&y) } }
+      c.chain.each { |x| x.befores.each { |y| o.instance_eval(&y) } }
       o.instance_eval(&b) if b
       $mocks.each { |m| m.verify }
     rescue SpecSkip then return
@@ -45,7 +47,7 @@ class Object
     $env.instance_variable_set(:@method, om); $stk.pop
   end
 end
-$done = {}; $env = Object.new; $out = +""
+$env = Object.new; $out = +""
 class Pos < BasicObject
   def initialize(o, neg); @o = o; @n = neg; end
   def raise(c = ::Exception, m = nil, o = nil, &b); r = ::RaiseM.new(c, m, b); ok = r.matches?(@o); ok = !ok if @n; ::Kernel.raise ::SpecExpectationNotMetError, "should #{r.msg}" unless ok; r.got; end
@@ -137,8 +139,25 @@ class Object
   def fixture(f, *a); d = File.dirname(f); d = File.join(d, "fixtures") unless d.end_with?("/fixtures"); File.join(d, *a); end
   def ruby_exe(*a, **o); raise SpecSkip; end
   def ruby_cmd(*a, **o); raise SpecSkip; end
-  def tmp(*a); raise SpecSkip; end
-  def touch(*a); raise SpecSkip; end
+  # run.py makes the directory and removes it afterwards
+  def tmp(name, unique = true)
+    if unique && !name.empty? then $tmps = $tmps.to_i + 1; at = (name.rindex("/") || -1) + 1; name = name[0, at] + "#{$tmps}-" + name[at..] end
+    "#{SPEC_TEMP_DIR}/#{name}"
+  end
+  def touch(name, mode = "w"); mkdir_p File.dirname(name); text = Capt.new; yield text if block_given?; File.write(name, text.to_s); name; end
+  def mkdir_p(path); return if File.directory?(path); mkdir_p(File.dirname(path)); Dir.mkdir(path); end
+  def rm_r(*paths)
+    paths.each do |path|
+      if File.directory?(path) && !File.symlink?(path) then Dir.children(path).each { |x| rm_r("#{path}/#{x}") }; Dir.rmdir(path)
+      elsif File.exist?(path) || File.symlink?(path) then File.delete(path)
+      end
+    end
+  end
+  def mock_to_path(path); m = mock("path"); m.should_receive(:to_path).and_return(path); m; end
+  def with_timezone(name, offset = nil, dst = "")
+    zone = name.dup; zone += "#{-offset}:00:00" if offset; old = ENV["TZ"]; ENV["TZ"] = zone + dst
+    begin; yield; ensure; ENV["TZ"] = old; end
+  end
   def new_io(*a); raise SpecSkip; end
   def skip(*a); raise SpecSkip; end
   def flunk(m = "flunk"); raise SpecExpectationNotMetError, m; end
@@ -183,6 +202,7 @@ class MockO; def initialize(n); @name = n; end; def inspect; "#<Mock #{@name}>";
 MockObject = MockO; class NumericMockObject < Numeric; def initialize(n = nil, **o); end; end
 module MSpec; def self.method_missing(*a); nil; end; end
 class SpecVersion; def initialize(*a); end; end
+SPEC_TEMP_DIR = ENV["SPEC_TEMP_DIR"] rescue SPEC_TEMP_DIR = "/nonexistent"
 CODE_LOADING_DIR = File.expand_path("fixtures/code", File.dirname(__FILE__))
 $VERBOSE = nil
 class Object

@@ -1,0 +1,181 @@
+namespace Boule.Runtime;
+
+/// <summary>
+/// Stands in a class's constants for one that a file defines when it is first used. While that file runs, only the thread that
+/// runs it sees what it has defined so far; the others wait.
+/// </summary>
+sealed class Autoload(string path) : RBasic
+{
+    public readonly string Path = path;
+    public Value? Defined; // by the file, which is still running
+}
+
+/// <summary>autoload. All that looks for a constant in one class goes through TryOwnConst or HasOwnConst.</summary>
+public static partial class RT
+{
+    /// <summary>How many constants there are in Autoload.Defined. Until there are none, call sites do not remember constants.</summary>
+    static int undisclosed;
+
+    /// <summary>What an autoload of this thread is requiring.</summary>
+    [ThreadStatic]
+    static string autoloading;
+
+    enum AutoloadState
+    {
+        Waiting,
+        Running, // by this thread
+        Over, // the file has run without defining the constant
+    }
+
+    static AutoloadState StateOf(Autoload a, out Loading by)
+    {
+        var directories = LoadDirectories(a.Path);
+        lock (loadLock)
+        {
+            var (file, loaded) = Resolve(a.Path, directories);
+            if (file != null && loading.TryGetValue(file, out by) && by.By == Thread.CurrentThread)
+                return AutoloadState.Running;
+            by = null;
+            return loaded ? AutoloadState.Over : AutoloadState.Waiting;
+        }
+    }
+
+    /// <summary>A constant of just this class. Loads the file that defines it if need be.</summary>
+    static bool TryOwnConst(RClass c, string n, out Value v)
+    {
+        Autoload tried = null;
+        while (c.K.TryGetValue(n, out v))
+        {
+            if (v.O is not Autoload a)
+                return true;
+            switch (StateOf(a, out _))
+            {
+                case AutoloadState.Running:
+                    v = a.Defined ?? Nil;
+                    return a.Defined != null;
+                case AutoloadState.Waiting:
+                    tried = a;
+                    var outer = autoloading;
+                    autoloading = a.Path;
+                    try
+                    {
+                        Send(Main, "require", a.Path);
+                    }
+                    finally
+                    {
+                        autoloading = outer;
+                    }
+                    if (StateOf(a, out _) == AutoloadState.Waiting && IsStill(c, n, a))
+                    {
+                        // a thread that waits for this one is running the file, or require has been redefined
+                        v = Nil;
+                        return false;
+                    }
+                    break;
+                case AutoloadState.Over when IsStill(c, n, a):
+                    if (a == tried)
+                        lock (c.K)
+                            if (IsStill(c, n, a))
+                                c.K.Remove(n);
+                    v = Nil;
+                    return false;
+            }
+            // maybe another thread has just finished the file, so look again
+        }
+        return false;
+    }
+
+    /// <summary>Whether just this class has a constant, without loading anything.</summary>
+    static bool HasOwnConst(RClass c, string n)
+    {
+        while (c.K.TryGetValue(n, out var v))
+        {
+            if (v.O is not Autoload a)
+                return true;
+            var state = StateOf(a, out _);
+            if (state == AutoloadState.Running)
+                return a.Defined != null;
+            if (state == AutoloadState.Waiting)
+                return true;
+            if (IsStill(c, n, a))
+                return false;
+        }
+        return false;
+    }
+
+    /// <summary>Whether a constant still waits for its file. If that has run, another thread may have set the constant meanwhile.</summary>
+    static bool IsStill(RClass c, string n, Autoload a) => c.K.TryGetValue(n, out var now) && now.O == a;
+
+    /// <summary>Sets a constant, for which there may be an autoload.</summary>
+    static void SetOwnConst(RClass c, string n, Value v)
+    {
+        if (c.K.TryGetValue(n, out var old) && old.O is Autoload a && StateOf(a, out var by) == AutoloadState.Running)
+        {
+            if (a.Defined == null)
+            {
+                Interlocked.Increment(ref undisclosed);
+                by.Defined.Add((c, n, a));
+            }
+            a.Defined = v;
+        }
+        else
+            c.K[n] = v;
+        Interlocked.Increment(ref ConstEpoch);
+    }
+
+    /// <summary>The file has run, so all threads may see its constants. If it failed, the next use of a constant runs it again.</summary>
+    static void Disclose(Loading file, bool done)
+    {
+        foreach (var (c, n, a) in file.Defined)
+        {
+            lock (c.K)
+                if (done || !file.ByAutoload)
+                {
+                    if (IsStill(c, n, a))
+                        c.K[n] = a.Defined.Value;
+                }
+                else
+                    a.Defined = null;
+            Interlocked.Increment(ref ConstEpoch);
+            Interlocked.Decrement(ref undisclosed);
+        }
+    }
+
+    static void BootAutoload()
+    {
+        DA(CModule, "autoload", 2, 2, (s, b, a) => SetAutoload((RClass)s.O, a));
+        DA(CModule, "autoload?", 1, 2, (s, b, a) => AutoloadPath((RClass)s.O, a));
+        // at the top level and in methods
+        DA(CKernel, "autoload", 2, 2, (s, b, a) => SetAutoload(ClassOf(s).Real(), a));
+        DA(CKernel, "autoload?", 1, 2, (s, b, a) => AutoloadPath(ClassOf(s).Real(), a));
+        DA(Sing(CKernel), "autoload", 2, 2, (s, b, a) => SetAutoload(CObject, a));
+        DA(Sing(CKernel), "autoload?", 1, 2, (s, b, a) => AutoloadPath(CObject, a));
+    }
+
+    static Value SetAutoload(RClass c, Value[] a)
+    {
+        var n = Str(a[0]);
+        if (n == "" || !char.IsUpper(n, 0) && char.GetUnicodeCategory(n, 0) != System.Globalization.UnicodeCategory.TitlecaseLetter)
+            throw Err(CNameError, "autoload must be constant name: " + n);
+        var path = ToPath(a[1]);
+        if (path == "")
+            throw Err(CArgumentError, "empty feature name");
+        lock (c.K)
+        {
+            if (c.K.TryGetValue(n, out var old) && old.O is not Autoload)
+                return Nil;
+            c.K[n] = new Autoload(path);
+        }
+        Interlocked.Increment(ref ConstEpoch);
+        return Nil;
+    }
+
+    static Value AutoloadPath(RClass c, Value[] a)
+    {
+        var n = Str(a[0]);
+        foreach (var k in a.Length > 1 && !Truthy(a[1]) ? [c] : c.Ancestors())
+            if (k.K.TryGetValue(n, out var v))
+                return v.O is Autoload x && StateOf(x, out _) == AutoloadState.Waiting ? new RString(x.Path) : Nil;
+        return Nil;
+    }
+}

@@ -43,7 +43,7 @@ class SystemExit
   def status; @__status; end
   def success?; @__status.nil? || @__status == 0; end
 end
-class KeyError; attr_accessor :key, :receiver; end
+class LoadError; attr_reader :path; end
 class NoMatchingPatternKeyError
   def initialize(message = nil, matchee: (no_matchee = true), key: (no_key = true))
     super(message)
@@ -52,6 +52,10 @@ class NoMatchingPatternKeyError
   end
   def key; defined?(@key) ? @key : raise(ArgumentError, "no key is available"); end
   def matchee; defined?(@matchee) ? @matchee : raise(ArgumentError, "no matchee is available"); end
+end
+class KeyError
+  attr_accessor :key, :receiver
+  def initialize(message = nil, receiver: nil, key: nil); message.nil? ? super() : super(message); @receiver = receiver; @key = key; end
 end
 module Warning
   @on = { deprecated: false, experimental: true, performance: false, strict_unused_block: false }
@@ -1453,6 +1457,7 @@ class Struct
     c = Class.new(self)
     c.define_singleton_method(:members) { names }
     c.define_singleton_method(:new) { |*a, **kw, &blk| o = allocate; o.__send__(:initialize, *a, **kw, &blk); o }
+    c.define_singleton_method(:[]) { |*a, **kw| new(*a, **kw) }
     names.each { |n| c.attr_accessor n }
     c.class_eval(&b) if b
     c
@@ -1844,4 +1849,162 @@ module Kernel
   end
   def __real_part(s); s.include?("/") ? __to_rational(s) : s.match?(/[.e]/i) ? s.to_f : s.to_i; end
   private :Rational, :Complex, :__to_rational, :__real_part
+end
+
+ENV = Object.new
+class << ENV
+  include Enumerable
+  def [](name); Primitive.env(name); end
+  def []=(name, value); Primitive.set_env(name, value); end
+  def keys; Primitive.env_names; end
+  def __pairs; keys.filter_map { |k| (v = self[k]) && [k, v] }; end
+  def fetch(name, default = (none = true; nil))
+    Primitive.warn("block supersedes default value argument") if !none && block_given?
+    v = self[name]
+    return v unless v.nil?
+    return yield(name) if block_given?
+    raise KeyError.new("key not found: #{name.inspect}", receiver: self, key: name) if none
+    default
+  end
+  def delete(name)
+    name = Primitive.str(name)
+    v = self[name]
+    return block_given? ? yield(name) : nil if v.nil?
+    self[name] = nil
+    v
+  end
+  def key?(name); !self[name].nil?; end
+  def value?(value); value = Primitive.try_str(value); value && values.include?(value); end
+  def key(value); value = Primitive.str(value); each { |k, v| return k if v == value }; nil; end
+  def values; __pairs.map { |_, v| v }; end
+  def size; keys.size; end
+  def empty?; keys.empty?; end
+  def each_pair; return to_enum(:each_pair) { size } unless block_given?; __pairs.each { |k| yield k }; self; end
+  def each_key; return to_enum(:each_key) { size } unless block_given?; keys.each { |k| yield k }; self; end
+  def each_value; return to_enum(:each_value) { size } unless block_given?; values.each { |v| yield v }; self; end
+  def to_a; __pairs; end
+  def to_hash; __pairs.to_h; end
+  def to_h(&b); b ? to_hash.to_h(&b) : to_hash; end
+  def to_s; "ENV"; end
+  def inspect; to_hash.inspect; end
+  def assoc(name); name = Primitive.str(name); v = self[name]; v && [name, v]; end
+  def rassoc(value); value = Primitive.try_str(value); value && __pairs.find { |_, v| v == value }; end
+  def values_at(*names); names.map { |n| self[n] }; end
+  def slice(*names); names.each_with_object({}) { |n, h| v = self[n]; h[n] = v unless v.nil? }; end
+  def except(*names); to_hash.except(*names); end
+  def invert; to_hash.invert; end
+  def shift; k = keys.first; k && [k, delete(k)]; end
+  def clear; keys.each { |k| self[k] = nil }; self; end
+  def rehash; nil; end
+  def freeze; raise TypeError, "cannot freeze ENV"; end
+  def dup; raise TypeError, "Cannot dup ENV, use ENV.to_h to get a copy of ENV as a hash"; end
+  def clone(freeze: nil)
+    raise ArgumentError, "unexpected value for freeze: #{freeze.class}" unless freeze.nil? || freeze == true || freeze == false
+    raise TypeError, "Cannot clone ENV, use ENV.to_h to get a copy of ENV as a hash"
+  end
+  def replace(hash)
+    hash = Primitive.hash(hash)
+    old = keys
+    hash.each { |k, v| self[k] = Primitive.str(v); old.delete(k) }
+    old.each { |k| self[k] = nil }
+    self
+  end
+  def update(*hashes)
+    hashes.each do |h|
+      Primitive.hash(h).each do |k, v|
+        old = self[k] if block_given?
+        self[k] = old.nil? ? v : yield(k, old, v)
+      end
+    end
+    self
+  end
+  def select; return to_enum(:select) { size } unless block_given?; to_hash.select { |k, v| yield k, v }; end
+  def filter(&b); b ? select(&b) : to_enum(:filter) { size }; end
+  def reject; return to_enum(:reject) { size } unless block_given?; to_hash.reject { |k, v| yield k, v }; end
+  def delete_if; return to_enum(:delete_if) { size } unless block_given?; each { |k, v| self[k] = nil if yield(k, v) }; self; end
+  def keep_if; return to_enum(:keep_if) { size } unless block_given?; each { |k, v| self[k] = nil unless yield(k, v) }; self; end
+  def reject!; return to_enum(:reject!) { size } unless block_given?; n = size; each { |k, v| self[k] = nil if yield(k, v) }; size == n ? nil : self; end
+  def select!; return to_enum(:select!) { size } unless block_given?; n = size; each { |k, v| self[k] = nil unless yield(k, v) }; size == n ? nil : self; end
+  def filter!(&b); b ? select!(&b) : to_enum(:filter!) { size }; end
+  alias include? key?
+  alias has_key? key?
+  alias member? key?
+  alias has_value? value?
+  alias length size
+  alias merge! update
+  alias store []=
+  alias each each_pair
+  Primitive.same_methods(self, :select, :filter)
+  Primitive.same_methods(self, :select!, :filter!)
+end
+class Dir
+  include Enumerable
+  def self.open(path, encoding: nil)
+    dir = new(path, encoding: encoding)
+    return dir unless block_given?
+    begin
+      yield dir
+    ensure
+      dir.close
+    end
+  end
+  def self.each_child(path, encoding: nil)
+    return to_enum(:each_child, path, encoding: encoding) unless block_given?
+    children(path, encoding: encoding).each { |name| yield name }
+    nil
+  end
+  def self.foreach(path, encoding: nil)
+    return to_enum(:foreach, path, encoding: encoding) unless block_given?
+    entries(path, encoding: encoding).each { |name| yield name }
+    nil
+  end
+  def self.[](*patterns, base: nil, sort: true); __glob(patterns.flatten, 0, base, sort); end
+  def self.glob(pattern, flags_given = 0, flags: flags_given, base: nil, sort: true)
+    found = __glob(Primitive.try_ary(pattern) || [pattern], flags, base, sort)
+    return found unless block_given?
+    found.each { |path| yield path }
+    nil
+  end
+  def self.chdir(path = (none = true; nil))
+    path = ENV["HOME"] || ENV["LOGDIR"] || raise(ArgumentError, "HOME/LOGDIR not set") if none
+    return __chdir(path, false) unless block_given?
+    before = pwd
+    __chdir(path, true)
+    begin
+      yield path
+    ensure
+      __leave_chdir(before)
+    end
+  end
+  def chdir
+    return Dir.chdir(path) unless block_given?
+    before = Dir.pwd
+    Dir.__chdir(path, true)
+    begin
+      yield
+    ensure
+      begin
+        Dir.__leave_chdir(before)
+      rescue Errno::ENOENT
+        # it has been deleted; CRuby still holds it open
+      end
+    end
+  end
+  def each
+    return to_enum(:each) unless block_given?
+    rewind
+    while name = read
+      yield name
+    end
+    self
+  end
+  def each_child
+    return to_enum(:each_child) unless block_given?
+    rewind
+    while name = read
+      yield name unless name == "." || name == ".."
+    end
+    self
+  end
+  def children; names = []; each_child { |name| names << name }; names; end
 end

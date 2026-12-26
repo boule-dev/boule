@@ -70,7 +70,7 @@ public sealed class StandardStream(Stream inner, string name) : Stream
         }
     }
 
-    Exception Failed(IOException e) => RT.SystemError(e, $"{e.Message} @ rb_sys_fail_on_write - {name}");
+    Exception Failed(IOException e) => RT.SystemError(e, $"@ rb_sys_fail_on_write - {name}");
 
     public override bool CanRead => false;
     public override bool CanSeek => false;
@@ -168,6 +168,24 @@ public static partial class RT
             return s;
         });
         DN(io, "sync=", (s, b, a) => a[0]);
+        D0(io, "sync", s => s.O is IoObj { Stream: var to } && to == ErrorOut);
+        D0(io, "fileno", s => s.O is not IoObj x ? Nil : x.Stream == null ? 0L : x.Stream == Out ? 1L : 2L);
+        Also(io, "fileno", "to_i");
+        D0(io, "tty?", s => s.O is IoObj x
+            && !(x.Stream == null ? Console.IsInputRedirected
+                : x.Stream == Out ? Console.IsOutputRedirected
+                : Console.IsErrorRedirected));
+        Also(io, "tty?", "isatty");
+        D1(io, "<<", (s, a) =>
+        {
+            Write(OutputOf(s), a, false);
+            return s;
+        });
+        D1(io, "putc", (s, a) =>
+        {
+            Write(OutputOf(s), CharOf(a), false);
+            return a;
+        });
         DN(io, "write", (s, b, a) =>
         {
             var to = Writable(s);
@@ -184,7 +202,7 @@ public static partial class RT
         });
         DN(io, "print", (s, b, a) =>
         {
-            WriteAll(OutputOf(s), a);
+            Print(OutputOf(s), a);
             return Nil;
         });
         DN(io, "puts", (s, b, a) =>
@@ -197,7 +215,7 @@ public static partial class RT
             if (a.Length == 0)
                 throw Err(CArgumentError, "too few arguments");
             var text = Format.Run(ToStr(a[0]), a[1..]);
-            WriteAll(OutputOf(s), [text]);
+            Write(OutputOf(s), text, false);
             return Nil;
         });
         ioWrite = io.M["write"];
@@ -213,9 +231,10 @@ public static partial class RT
                 PutsAll(to, a);
             return Nil;
         });
+        D1(CKernel, "putc", (s, a) => Send(stdout.Object, "putc", a));
         DN(CKernel, "print", (s, b, a) =>
         {
-            WriteAll(Stdout(), a);
+            Print(Stdout(), a);
             return Nil;
         });
         DN(CKernel, "p", (s, b, a) =>
@@ -239,23 +258,6 @@ public static partial class RT
         });
     }
 
-    /// <summary>The Errno exception for a failed system call; .NET keeps the error number in HResult.</summary>
-    internal static Exception SystemError(IOException e, string message)
-    {
-        var name = e.HResult switch
-        {
-            5 => "EIO",
-            9 => "EBADF",
-            27 => "EFBIG",
-            28 => "ENOSPC",
-            32 => "EPIPE",
-            122 => "EDQUOT",
-            _ => null,
-        };
-        var type = name == null ? CObject.K["SystemCallError"] : ((RClass)CObject.K["Errno"].O).K[name];
-        return Err((RClass)type.O, message);
-    }
-
     /// <summary>A failure to write a warning is ignored, unless $stderr was replaced.</summary>
     static void WriteWarning(Value text)
     {
@@ -267,6 +269,10 @@ public static partial class RT
             ErrorOut.TryWrite(Bytes(text));
         }
     }
+
+    /// <summary>What putc writes: the first character of a String, or a byte.</summary>
+    static RString CharOf(Value v) =>
+        v.O is RString s ? s.Sub(0, s.L == 0 ? 0 : s.CharLen(0)) : new RString([(byte)(ToLong(v) & 255)]);
 
     static Stream Writable(Value io) =>
         (io.O as IoObj)?.Stream ?? throw Err((RClass)CObject.K["IOError"].O, "not opened for writing");
@@ -295,10 +301,20 @@ public static partial class RT
 
     static ReadOnlySpan<byte> Bytes(Value v) => v.O is RString s ? s.Sp : Encoding.UTF8.GetBytes(ToS(v));
 
-    static void WriteAll(Output to, Value[] values)
+    /// <summary>For print: $_ if there are no arguments, $, between them and $\ at the end.</summary>
+    static void Print(Output to, Value[] values)
     {
-        foreach (var x in values)
-            Write(to, x, false);
+        if (values.Length == 0)
+            values = [GvGet("$_")];
+        var between = GvGet("$,");
+        for (int i = 0; i < values.Length; i++)
+        {
+            if (i > 0 && !between.IsNil)
+                Write(to, between, false);
+            Write(to, values[i], false);
+        }
+        if (GvGet("$\\") is { IsNil: false } end)
+            Write(to, end, false);
     }
 
     static void PutsAll(Output to, Value[] values)
@@ -311,10 +327,19 @@ public static partial class RT
 
     static void Puts(Output to, Value v)
     {
-        if (Plain(v).O is RArray a)
+        var plain = Plain(v);
+        if (plain.O is RObject and not RClass and not NetObject)
+            plain = TryConvert<RArray>(plain, "to_ary", "Array") ?? plain;
+        if (plain.O is RArray a)
         {
-            foreach (var x in a.Sp)
-                Puts(to, x);
+            bool done = Guarded(a, a, 101, false, () =>
+            {
+                for (int i = 0; i < a.L; i++)
+                    Puts(to, a.A[i]);
+                return true;
+            });
+            if (!done)
+                Write(to, "[...]", true);
             return;
         }
         var s = v.O as RString ?? new RString(ToS(v));

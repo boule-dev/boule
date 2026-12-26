@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs everything in examples/ and compares what it prints with the .txt file of the same name next to this script.
-An example is a .rb file, or a directory with one C#, F# or VB program somewhere in it. It must build without warnings, print
-the same every time, and print nothing to standard error. An example without a .txt file fails, so none is left out.
+An example is a .rb file, a directory with a main.rb, or one with one C#, F# or VB program somewhere in it. It must build
+without warnings, print the same every time, and print nothing to standard error. An example without a .txt file fails, so none is left out.
 
 usage: run.py [example name ...]
 """
@@ -36,6 +36,8 @@ def run(*command):
     return process.returncode, out.decode("utf8", "backslashreplace"), err.decode("utf8", "backslashreplace")
 
 def check(name, path):
+    if (path / "main.rb").exists():
+        path /= "main.rb"
     if path.is_dir():
         projects = list(path.rglob("*.*proj"))
         programs = [p for p in projects if re.search("<OutputType>Exe<", p.read_text(encoding="utf8"))]

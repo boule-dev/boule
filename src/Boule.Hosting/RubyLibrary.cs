@@ -110,7 +110,7 @@ sealed class RubyLibrary
             {
                 // an assembly can only be loaded once, but a file that failed may run again
                 var code = new Lazy<Code>(() => Compiled(root, file), LazyThreadSafetyMode.PublicationOnly);
-                RT.Packed[Path.GetFullPath(root + file)] = () => code.Value;
+                RT.Pack(root + file, () => code.Value);
             }
             contents = read;
         }
