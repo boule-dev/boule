@@ -21,7 +21,7 @@ sealed class StructFields
         Members = members;
         KeywordInit = keywordInit;
         foreach (var m in members)
-            Shape = Shape.Add("@__ " + m.Name);
+            Shape = Shape.Writing("@__ " + m.Name).To;
         if (members.Length > 8)
             index = members.Index().ToDictionary(x => x.Item, x => x.Index);
     }
@@ -38,8 +38,7 @@ public sealed class RStruct : RObject
         : base(c)
     {
         Fields = fields;
-        Shape = fields.Shape;
-        Clear(0);
+        Shape = fields.Shape; // new slots are nil
     }
 
     internal int Count => Fields.Members.Length;
@@ -47,14 +46,14 @@ public sealed class RStruct : RObject
     internal void Clear(int from)
     {
         for (int i = from; i < Count; i++)
-            Slot(i) = RT.Nil;
+            Slot(i).Set(RT.Nil);
     }
 }
 
 [StackTraceHidden]
 sealed class StructReader(int field) : M0
 {
-    public override Value Call0(Value s, Proc b) => RT.StructOf(s).Slot(field);
+    public override Value Call0(Value s, Proc b) => RT.StructOf(s).Slot(field).Get();
 
     public override async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
 }
@@ -67,7 +66,8 @@ sealed class StructWriter(int field) : M1
         var o = RT.StructOf(s);
         if (o.Frozen)
             RT.Fz(o);
-        return o.Slot(field) = x;
+        o.Slot(field).Set(x);
+        return x;
     }
 
     public override async Task<Value> ACall1(Value s, Proc b, Value x) => Call1(s, b, x);
@@ -174,7 +174,7 @@ public static partial class RT
             var o = MutStruct(s);
             if (x.O is RHash || o.Count < 1 || o.Fields.KeywordInit.O == TrueO)
                 return CallN(s, b, [x]);
-            o.S0 = x;
+            o.Slot(0).Set(x);
             o.Clear(1);
             return Nil;
         }
@@ -185,7 +185,8 @@ public static partial class RT
             var o = MutStruct(s);
             if (y.O is RHash || o.Count < 2 || o.Fields.KeywordInit.O == TrueO)
                 return CallN(s, b, [x, y]);
-            (o.S0, o.S1) = (x, y);
+            o.Slot(0).Set(x);
+            o.Slot(1).Set(y);
             o.Clear(2);
             return Nil;
         }
@@ -196,7 +197,9 @@ public static partial class RT
             var o = MutStruct(s);
             if (z.O is RHash || o.Count < 3 || o.Fields.KeywordInit.O == TrueO)
                 return CallN(s, b, [x, y, z]);
-            (o.S0, o.S1, o.S2) = (x, y, z);
+            o.Slot(0).Set(x);
+            o.Slot(1).Set(y);
+            o.Slot(2).Set(z);
             o.Clear(3);
             return Nil;
         }
@@ -223,7 +226,7 @@ public static partial class RT
                 if (a.Length > o.Count)
                     throw Err(CArgumentError, "struct size differs");
                 for (int i = 0; i < a.Length; i++)
-                    o.Slot(i) = a[i];
+                    o.Slot(i).Set(a[i]);
                 o.Clear(a.Length);
                 return Nil;
             }
@@ -231,7 +234,7 @@ public static partial class RT
             var unknown = new List<string>();
             foreach (var (k, v) in ((RHash)a[0].O).Items())
                 if (FieldAt(o, k) is >= 0 and var i)
-                    o.Slot(i) = v;
+                    o.Slot(i).Set(v);
                 else
                     unknown.Add(ToS(k));
             return unknown.Count == 0
@@ -273,7 +276,7 @@ public static partial class RT
     {
         var r = new Value[o.Count];
         for (int i = 0; i < r.Length; i++)
-            r[i] = o.Slot(i);
+            r[i] = o.Slot(i).Get();
         return r;
     }
 
@@ -286,15 +289,15 @@ public static partial class RT
         var x = StructOf(a);
         for (int i = 0; i < x.Count; i++)
         {
-            Value p = x.Slot(i),
-                q = y.Slot(i);
+            Value p = x.Slot(i).Get(),
+                q = y.Slot(i).Get();
             if (p.O != null || q.O != null)
                 return Nested(x, y, eql ? 3 : 2, true, () =>
                 {
                     for (int j = i; j < x.Count; j++)
                         if (
-                            !Same(x.Slot(j), y.Slot(j))
-                            && !(eql ? Eql(x.Slot(j), y.Slot(j)) : Eq(x.Slot(j), y.Slot(j)))
+                            !Same(x.Slot(j).Get(), y.Slot(j).Get())
+                            && !(eql ? Eql(x.Slot(j).Get(), y.Slot(j).Get()) : Eq(x.Slot(j).Get(), y.Slot(j).Get()))
                         )
                             return false;
                     return true;
@@ -315,7 +318,7 @@ public static partial class RT
         try
         {
             var fields = o.Fields.Members.Select((m, i) =>
-                (PlainName(m.Name) ? m.Name : Inspect(m)) + "=" + Inspect(o.Slot(i))
+                (PlainName(m.Name) ? m.Name : Inspect(m)) + "=" + Inspect(o.Slot(i).Get())
             );
             // a class in an anonymous module has no name either
             var name = c.Name == null || c.Name.StartsWith('#') ? "" : c.Name + " ";
@@ -334,7 +337,7 @@ public static partial class RT
         {
             if (x.O is not RRange range)
             {
-                r.Push(o.Slot(NeedField(o, ToInteger(x))));
+                r.Push(o.Slot(NeedField(o, ToInteger(x))).Get());
                 continue;
             }
             long from = range.A.IsNil ? 0 : ToLong(range.A),
@@ -346,7 +349,7 @@ public static partial class RT
             if (range.Ex && !range.B.IsNil)
                 to--;
             for (long i = from; i <= to; i++)
-                r.Push(i < o.Count ? o.Slot((int)i) : Nil);
+                r.Push(i < o.Count ? o.Slot((int)i).Get() : Nil);
         }
         return r;
     }
@@ -363,7 +366,7 @@ public static partial class RT
             if (a.O is not RStruct from || from.Class.Real() != o.Class.Real())
                 throw Err(CTypeError, "initialize_copy should take same class object");
             for (int i = 0; i < o.Count; i++)
-                o.Slot(i) = from.Slot(i);
+                o.Slot(i).Set(from.Slot(i).Get());
             return s;
         });
         D0(c, "members", s => MembersOf(StructOf(s).Fields));
@@ -373,12 +376,13 @@ public static partial class RT
         Also(c, "to_a", "deconstruct", "values");
         D0(c, "size", s => (long)StructOf(s).Count);
         Also(c, "size", "length", "__size");
-        D1(c, "__at", (s, i) => StructOf(s).Slot((int)i.N));
-        D1(c, "[]", (s, k) => StructOf(s).Slot(NeedField(StructOf(s), k)));
+        D1(c, "__at", (s, i) => StructOf(s).Slot((int)i.N).Get());
+        D1(c, "[]", (s, k) => StructOf(s).Slot(NeedField(StructOf(s), k)).Get());
         DA(c, "[]=", 2, 2, (s, b, a) =>
         {
             int i = NeedField(StructOf(s), a[0]);
-            return MutStruct(s).Slot(i) = a[1];
+            MutStruct(s).Slot(i).Set(a[1]);
+            return a[1];
         });
         D1(c, "==", (s, a) => StructEq(s, a, false));
         D1(c, "eql?", (s, a) => StructEq(s, a, true));
@@ -390,7 +394,7 @@ public static partial class RT
             var o = StructOf(s);
             var h = new RHash();
             for (int i = 0; i < o.Count; i++)
-                h.Set(o.Fields.Members[i], o.Slot(i));
+                h.Set(o.Fields.Members[i], o.Slot(i).Get());
             return h;
         });
         D1(c, "deconstruct_keys", (s, keys) =>
@@ -403,7 +407,7 @@ public static partial class RT
             var h = new RHash();
             if (wanted.L <= o.Count)
                 for (int i = 0; i < wanted.L && FieldAt(o, wanted.A[i]) is >= 0 and var at; i++)
-                    h.Set(wanted.A[i], o.Slot(at));
+                    h.Set(wanted.A[i], o.Slot(at).Get());
             return h;
         });
         DA(c, "values_at", 0, -1, (s, b, a) => StructValuesAt(StructOf(s), a));
@@ -411,7 +415,7 @@ public static partial class RT
         {
             var o = StructOf(s);
             int i = FieldAt(o, a[0]);
-            var v = i < 0 ? Nil : o.Slot(i);
+            var v = i < 0 ? Nil : o.Slot(i).Get();
             if (a.Length == 1 || v.IsNil)
                 return v;
             return Responds(v, "dig")

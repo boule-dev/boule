@@ -21,6 +21,21 @@ Hashes (`RHash`) keep their entries in insertion order in one array, with a buck
 are stored, so growing never calls a key's `hash` again. `Iterating` counts running iterations: it forbids new keys and keeps
 entries at their index, which is what the loops in `prelude.rb` rely on. They must release it in an `ensure`.
 
+### Variables shared by threads
+
+A `Value` is two words, so another thread can read it half written. Instance variables, Struct fields and captured locals are therefore a `Slot`, whose
+every write is one store: integers and floats are encoded in the 64-bit word while the reference is null, and once an object has been
+assigned the reference stays set and numbers get a box. Global variables are a `SharedValue`. Array elements and Hash entries are
+plain `Value`s: a program has to lock those itself.
+
+- What a call site remembers and reads together must be one immutable object (`IvSite.Reading`), because threads share the site even if
+  they share no Ruby object.
+- An object gets a new instance variable by changing its shape first and then the slot, which normally reads as nil in between. From
+  the moment that `RT.Threads` says there can be a second thread, that change is atomic. Storage for more variables never moves.
+- A removed instance variable leaves its slot free, for a variable of the same name. Only when 16 are free does another name get one, the
+  one free for longest, so that an object with ever new names does not grow forever. A thread that is still reading or assigning the old
+  variable after 15 more removals could therefore hit the new one.
+
 ## Methods and blocks
 
 Every method and block becomes a sealed class that overrides `Call0..3/CallN` **and** `ACall0..3/ACallN`.

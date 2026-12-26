@@ -87,40 +87,111 @@ public struct Value
     public static implicit operator Value(string s) => new(new RString(s));
 }
 
+/// <summary>
+/// Which instance variables an object has, and where. A variable never moves, and the slot of a removed one stays free for a while:
+/// another thread could still be assigning to it.
+/// </summary>
 public sealed class Shape
 {
-    public readonly Dictionary<string, int> Idx;
+    /// <summary>The variables in the order they were added.</summary>
     public readonly string[] Names;
-    readonly Dictionary<string, Shape> next = new();
+    public readonly Dictionary<string, int> Idx = new();
 
-    public Shape(string[] n)
+    /// <summary>What each slot is for, or was before its variable was removed.</summary>
+    readonly string[] slots;
+
+    /// <summary>The slots of removed variables, the one that has been free for longest first.</summary>
+    readonly int[] free;
+
+    /// <summary>With this many free slots, a variable with a new name gets the first. Otherwise it gets a new slot.</summary>
+    const int MaxFree = 16;
+
+    readonly IvSite.Reading[] readings;
+    readonly IvSite.Writing[] writings;
+    readonly Dictionary<string, IvSite.Writing> next = new();
+    readonly Dictionary<string, Shape> without = new();
+
+    /// <summary>Those that a removal led to, so that removing and adding in turn does not make ever more shapes.</summary>
+    static readonly ConcurrentDictionary<string, Shape> afterRemoval = new();
+
+    public static readonly Shape Root = new([], [], []);
+
+    Shape(string[] names, string[] slots, int[] free)
     {
-        Names = n;
-        Idx = new();
-        for (int i = 0; i < n.Length; i++)
-            Idx[n[i]] = i;
+        Names = names;
+        this.slots = slots;
+        this.free = free;
+        foreach (var name in names)
+            Idx[name] = Array.IndexOf(slots, name);
+        readings = new IvSite.Reading[slots.Length];
+        writings = new IvSite.Writing[slots.Length];
     }
 
-    public static readonly Shape Root = new([]);
+    /// <summary>One that no object has.</summary>
+    public static Shape Unused() => new([], [], []);
 
-    public Shape Add(string n)
+    public int Slots => slots.Length;
+
+    // Sites get the same object each time, because one that sees several classes asks again and again.
+    public IvSite.Reading Reading(int i) => readings[i] ??= new(this, i);
+
+    public IvSite.Writing Writing(string name)
     {
+        if (Idx.TryGetValue(name, out int i))
+            return writings[i] ??= new(this, this, i);
+        return Adding(name);
+    }
+
+    // apart from Writing, which would otherwise pay for its locals on each call
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    IvSite.Writing Adding(string name)
+    {
+        int i;
         lock (next)
         {
-            if (!next.TryGetValue(n, out var s))
-                next[n] = s = new Shape([.. Names, n]);
-            return s;
+            if (next.TryGetValue(name, out var known))
+                return known;
+            string[] names = [.. Names, name];
+            i = Array.IndexOf(slots, name); // it was removed before
+            if (i < 0 && free.Length >= MaxFree)
+                i = free[0];
+            if (i < 0)
+                return next[name] = new(this, After(names, [.. slots, name], free), slots.Length);
+            var reused = (string[])slots.Clone();
+            reused[i] = name;
+            return next[name] = new(this, After(names, reused, [.. free.Where(f => f != i)]), i);
         }
+    }
+
+    public Shape Without(string name)
+    {
+        lock (without)
+        {
+            if (!without.TryGetValue(name, out var shape))
+                without[name] = shape = After([.. Names.Where(n => n != name)], slots, [.. free, Idx[name]]);
+            return shape;
+        }
+    }
+
+    static Shape After(string[] names, string[] slots, int[] free)
+    {
+        // without free slots there is only one way here from the shape before
+        if (free.Length == 0 && names.AsSpan().SequenceEqual(slots))
+            return new Shape(names, slots, free);
+        // a name can contain any character
+        var key = $"{slots.Length};{string.Concat(slots.Concat(names).Select(n => $"{n.Length}:{n}"))}|{string.Join(',', free)}";
+        return afterRemoval.GetOrAdd(key, static (_, x) => new Shape(x.names, x.slots, x.free), (names, slots, free));
     }
 }
 
 public class RObject : RBasic
 {
-    public Value S0,
-        S1,
-        S2,
-        S3;
-    public Value[] Ext;
+    // the instance variables; Shape.Idx says which is where
+    Slot s0,
+        s1,
+        s2,
+        s3;
+    MoreSlots more;
 
     public RObject(RClass c)
         : base(c)
@@ -128,14 +199,27 @@ public class RObject : RBasic
         Shape = Shape.Root;
     }
 
-    public ref Value Slot(int i)
+    [MethodImpl(256)]
+    public ref Slot Slot(int i)
     {
-        if (i < 4)
-            return ref Unsafe.Add(ref S0, i);
-        i -= 4;
-        if (Ext == null || i >= Ext.Length)
-            Array.Resize(ref Ext, Math.Max(4, i * 2 + 2));
-        return ref Ext[i];
+        if ((uint)i < 4)
+            return ref Unsafe.Add(ref s0, i);
+        return ref More[i - 4];
+    }
+
+    MoreSlots More => more ?? Interlocked.CompareExchange(ref more, new MoreSlots(), null) ?? more;
+
+    /// <summary>
+    /// Changes the shape unless another thread did so first; if it returns false, look at the new one. Adds a variable
+    /// with the value nil, so assign afterwards.
+    /// </summary>
+    [MethodImpl(256)]
+    public bool Reshape(Shape from, Shape to)
+    {
+        if (Threads)
+            return Interlocked.CompareExchange(ref Shape, to, from) == from;
+        Shape = to;
+        return true;
     }
 }
 
@@ -1286,8 +1370,7 @@ public sealed class ProcMethod : MN
 public sealed class AttrR : M0
 {
     readonly string iv;
-    Shape sh;
-    int ix;
+    IvSite.Reading last = IvSite.Reading.Never;
 
     public AttrR(string n)
     {
@@ -1297,14 +1380,13 @@ public sealed class AttrR : M0
     public override Value Call0(Value s, Proc b)
     {
         var o = s.O;
-        if (o != null && o.Shape == sh && sh != null)
-            return Unsafe.As<RObject>(o).Slot(ix);
-        if (o is RObject r && r.Shape.Idx.TryGetValue(iv, out int i))
+        var at = last;
+        if (o != null && o.Shape == at.Shape)
+            return Unsafe.As<RObject>(o).Slot(at.Index).Get();
+        if (o is RObject r && r.Shape is var shape && shape.Idx.TryGetValue(iv, out int i))
         {
-            sh = null;
-            ix = i;
-            sh = r.Shape;
-            return r.Slot(i);
+            last = shape.Reading(i);
+            return r.Slot(i).Get();
         }
         return o is null or RObject ? Nil : IvAt(s, iv);
     }
@@ -1640,15 +1722,33 @@ public sealed class Site
     }
 }
 
+/// <summary>
+/// Where an instance variable is read or assigned, and what was found there last. Threads that run the same code share a site, so
+/// what belongs together is replaced together.
+/// </summary>
 [method: CompiledCode(1)]
 public sealed class IvSite(string name)
 {
+    /// <summary>In objects of this shape, the variable is at this index.</summary>
+    public sealed class Reading(Shape shape, int index)
+    {
+        public readonly Shape Shape = shape;
+        public readonly int Index = index;
+        public static readonly Reading Never = new(Shape.Unused(), 0);
+    }
+
+    /// <summary>The same for an assignment, which leads to another shape if the variable is new.</summary>
+    public sealed class Writing(Shape from, Shape to, int index)
+    {
+        public readonly Shape From = from,
+            To = to;
+        public readonly int Index = index;
+        public static readonly Writing Never = new(Shape.Unused(), null, 0);
+    }
+
     public readonly string Name = name;
-    public Shape Sh;
-    public int Ix;
-    public Shape From,
-        To;
-    public int WIx;
+    public Reading LastRead = Reading.Never;
+    public Writing LastWrite = Writing.Never;
 }
 
 [CompiledCode(1)]
@@ -2281,6 +2381,7 @@ public static partial class RT
     {
         if (lim != 0)
             return;
+        Threads = true;
         measured = true;
         lim = nint.MaxValue;
     }
@@ -2297,13 +2398,9 @@ public static partial class RT
     public static Value IvGet(IvSite s, Value self)
     {
         var o = self.O;
-        var sh = s.Sh;
-        if (sh != null && o != null && o.Shape == sh)
-        {
-            int i = s.Ix;
-            if ((uint)i < 4)
-                return Unsafe.Add(ref Unsafe.As<RObject>(o).S0, i);
-        }
+        var at = s.LastRead;
+        if (o != null && o.Shape == at.Shape)
+            return Unsafe.As<RObject>(o).Slot(at.Index).Get();
         return IvSlow(s, self);
     }
 
@@ -2312,21 +2409,19 @@ public static partial class RT
     {
         if (self.O is not RObject o)
         {
-            return
-                self.O != null
-                && side.TryGetValue(self.O, out var d)
-                && d.TryGetValue(s.Name, out var v)
-                ? v
-                : Nil;
+            if (self.O == null || !side.TryGetValue(self.O, out var all))
+                return Nil;
+            lock (all)
+                return all.TryGetValue(s.Name, out var v) ? v : Nil;
         }
-        if (!o.Shape.Idx.TryGetValue(s.Name, out int i))
+        var shape = o.Shape;
+        if (!shape.Idx.TryGetValue(s.Name, out int i))
             return Nil;
-        s.Sh = null;
-        s.Ix = i;
-        Volatile.Write(ref s.Sh, o.Shape);
-        return o.Slot(i);
+        s.LastRead = shape.Reading(i);
+        return o.Slot(i).Get();
     }
 
+    /// <summary>The instance variables of what is not an RObject. Lock the dictionary to use it.</summary>
     static readonly ConditionalWeakTable<RBasic, Dictionary<string, Value>> side = new();
 
     [MethodImpl(256)]
@@ -2334,19 +2429,24 @@ public static partial class RT
     public static void IvSet(IvSite s, Value self, Value v)
     {
         var o = self.O;
-        var sh = s.From;
-        if (sh != null && o != null && o.Shape == sh && !o.Frozen)
+        var at = s.LastWrite;
+        if (o != null && o.Shape == at.From && !o.Frozen)
         {
-            int i = s.WIx;
-            if ((uint)i < 4)
+            var r = Unsafe.As<RObject>(o);
+            if (at.To == at.From || r.Reshape(at.From, at.To))
             {
-                Unsafe.Add(ref Unsafe.As<RObject>(o).S0, i) = v;
-                o.Shape = s.To;
+                r.Slot(at.Index).Set(v);
                 return;
             }
         }
         IvSetSlow(s, self, v);
     }
+
+    /// <summary>
+    /// Other threads may run Ruby code. Until then an object gets new instance variables without an atomic operation, which would take
+    /// longer than the rest of the work. Set it before anything can start such a thread; it stays set.
+    /// </summary>
+    internal static bool Threads;
 
     [MethodImpl(8)]
     static void IvSetSlow(IvSite s, Value self, Value v)
@@ -2358,21 +2458,27 @@ public static partial class RT
             );
         if (self.O is not RObject o)
         {
-            side.GetOrCreateValue(self.O)[s.Name] = v;
+            var all = side.GetOrCreateValue(self.O);
+            lock (all)
+                all[s.Name] = v;
             return;
         }
-        var from = o.Shape;
-        if (!from.Idx.TryGetValue(s.Name, out int i))
-        {
-            o.Shape = from.Add(s.Name);
-            i = o.Shape.Names.Length - 1;
-        }
-        o.Slot(i) = v;
-        s.From = null;
-        s.WIx = i;
-        s.To = o.Shape;
-        Volatile.Write(ref s.From, from);
+        IvSite.Writing at;
+        do
+            at = o.Shape.Writing(s.Name);
+        while (at.To != at.From && !o.Reshape(at.From, at.To));
+        s.LastWrite = at;
+        o.Slot(at.Index).Set(v);
     }
+
+    /// <summary>A captured local. The compiler keeps them in fields of this type.</summary>
+    [MethodImpl(256)]
+    [CompiledCode(5)]
+    public static Value GetSlot(ref Slot slot) => slot.Get();
+
+    [MethodImpl(256)]
+    [CompiledCode(5)]
+    public static void SetSlot(ref Slot slot, Value v) => slot.Set(v);
 
     [MethodImpl(256)]
     [CompiledCode(1)]

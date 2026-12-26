@@ -3185,3 +3185,96 @@ h = { a: 1, b: 2 }
 t("hash") { [h.map { |k, v| k }, h.sort_by { |k, v| 1 }, h.sum { |k, v| v }, h.min, h.entries, h.count { true }, h.find { true }, h.partition { true }, h.sort] }
 class Array; prepend(Module.new { def size = 0; def each; yield :pre; end }); end
 t("array") { [[2, 1].map { |x| x }, [2, 1].sort_by { |x| x }, [2, 1].entries, [2, 1].min, [2, 1].each_slice(1).to_a] }
+### variables_all_kinds
+class Holder; attr_accessor :v; end
+values = [0, 1, -1, 2**62 - 1, 2**62, -2**62, -2**62 - 1, 2**63 - 1, -2**63, 2**64, 0.0, -0.0, 1.5, -2.0, 2.0**-511, -2.0**-511, 2.0**-510,
+  2.0**512, 2.0**513, 1e-320, Float::MAX, Float::INFINITY, -Float::INFINITY, nil, true, false, :a, "s"]
+same = ->(a, b) { a.eql?(b) && (a != 0.0 || 1.0 / a == 1.0 / b) }
+wrong = []
+values.each do |a|
+  values.each do |b|
+    h = Holder.new; c = nil; get = -> { c }
+    h.v = a; c = a; wrong << a unless same.(h.v, a) && same.(get.(), a)
+    h.v = b; c = b; wrong << [a, b] unless same.(h.v, b) && same.(get.(), b)
+  end
+end
+p wrong
+c = Float::NAN; p [1].map { c.nan? }
+o = Object.new; p o.instance_variable_get(:@v3)
+40.times { |i| o.instance_variable_set("@v#{i}", i) }
+p o.instance_variables.size, (0...40).all? { |i| o.instance_variable_get("@v#{i}") == i }, o.dup.instance_variable_get(:@v39)
+q = 1; b = binding; b.local_variable_set(:q, "z"); p q, b.local_variable_get(:q); b.local_variable_set(:q, 5); p q
+p((1..3).map { |i| x = x.nil? ? i : 0; -> { x } }.map(&:call))
+### variables_threads
+# Threads that share a variable see only what was assigned to it.
+class Holder; attr_accessor :a, :b, :c, :d, :v, :w; def initialize = @v = 7; end
+class Many < Holder; def initialize; @a = @b = @c = @d = 1; @v = 7; end; end
+class List < Array; attr_accessor :v; end
+S = Struct.new(:v)
+def time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+def torn(get, set)
+  set.(7); stop = false; bad = []; start = time
+  writers = [7, 1.5, :sym, nil].map { |v| Thread.new { set.(v) until stop } }
+  1000.times { x = get.(); bad |= [x] unless [7, 1.5, :sym, nil].include?(x) } while time - start < 0.3
+  stop = true; writers.each(&:join); bad
+end
+[Holder.new, Many.new, List.new, S.new(7)].each { |o| p torn(-> { o.v }, ->(v) { o.v = v }) }
+local = 7; p torn(-> { local }, ->(v) { local = v })
+# Threads that share only the code, with the variable at another index
+class Base; def get = @x; def set(v) = @x = v; def both = [@x, @y]; end
+class A < Base; def initialize; @x = :ax; @y = :ay; end; end
+class B < Base; def initialize; @y = :by; @x = :bx; end; end
+start = time
+p Array.new(8) { |k|
+  Thread.new do
+    o, x, y = k.even? ? [A.new, :ax, :ay] : [B.new, :bx, :by]; ok = true
+    1000.times { ok &&= o.get == x; o.set(x) } while time - start < 0.7
+    ok && o.both == [x, y]
+  end
+}.map(&:value).uniq
+# Threads that each add a variable to the same objects
+p 20.times.all? {
+  list = Array.new(2000) { Holder.new }
+  [Thread.new { list.each { |o| o.a = :a } }, Thread.new { list.each { |o| o.b = :b } }].each(&:join)
+  list.all? { |o| o.a == :a && o.b == :b && o.v == 7 }
+}
+# A thread that removes a variable leaves the others alone.
+p 300.times.all? {
+  o = Holder.new
+  t = Thread.new { 100.times { o.a = 1; o.remove_instance_variable(:@a) } }
+  i = 0; (o.b = i += 1) while t.alive?
+  t.join; o.b == (i == 0 ? nil : i) && o.v == 7
+}
+### variables_removed
+o = Object.new
+def o.set(n, v) = instance_variable_set(n, v)
+5.times { |i| o.set("@v#{i}", i) }
+p o.remove_instance_variable(:@v1), o.instance_variables, o.instance_variable_get(:@v1), o.instance_variable_defined?(:@v1)
+p o.remove_instance_variable(:@v4), o.instance_variables
+o.set(:@w, :w); o.set(:@v1, "back"); p o.instance_variables, o.instance_variables.map { o.instance_variable_get(_1) }
+d = o.dup; d.set(:@v4, 44); p d.instance_variables, d.instance_variable_get(:@v1), d.instance_variable_get(:@v4), o.instance_variable_get(:@v4)
+begin; o.remove_instance_variable(:@zz); rescue NameError => e; p e.class; end
+1000.times { |i| o.set(:@t, i); o.remove_instance_variable(:@t) }
+p o.instance_variables.size
+f = Object.new; f.instance_variable_set(:@a, 1); f.freeze
+begin; f.remove_instance_variable(:@a); rescue => e; p e.class; end
+p f.instance_variables
+class Both; attr_accessor :a, :b; def ivs = [@a, @b]; end
+x = Both.new; y = Both.new; x.a = 1; x.b = 2; y.b = 3; y.a = 4
+10.times { x.remove_instance_variable(:@a); p x.ivs if _1 == 0; x.a = _1; y.a = _1 + 1 }
+p x.ivs, y.ivs, x.inspect.sub(/0x\h+/, ""), y.inspect.sub(/0x\h+/, "")
+### variables_removed_many
+o = Object.new
+def o.set(n, v) = instance_variable_set(n, v)
+o.set(:@keep, "keep"); 6.times { |i| o.set("@k#{i}", i) }
+good = (1..3000).all? do |i|
+  o.set("@t#{i}", i); d = o.dup if i % 100 == 0
+  ok = o.instance_variable_get("@t#{i}") == i && o.instance_variable_get("@t#{i - 1}").nil? && o.remove_instance_variable("@t#{i}") == i
+  ok && o.instance_variables == [:@keep, *(0...6).map { :"@k#{_1}" }] && (!d || d.instance_variables.last == :"@t#{i}" && d.instance_variable_get("@t#{i}") == i)
+end
+p good, o.instance_variable_get(:@keep), (0...6).map { o.instance_variable_get("@k#{_1}") }
+# more removed at once than are kept, then old and new names mixed
+40.times { |i| o.set("@m#{i}", i) }; 40.times { |i| o.remove_instance_variable("@m#{i}") }
+30.times { |i| o.set("@n#{i}", -i); o.set("@m#{39 - i}", i) }
+p o.instance_variables.size, (0...30).all? { |i| o.instance_variable_get("@n#{i}") == -i && o.instance_variable_get("@m#{39 - i}") == i }
+p o.instance_variable_get(:@m0), o.instance_variable_defined?(:@m0), o.instance_variable_get(:@k5), o.dup.instance_variables == o.instance_variables

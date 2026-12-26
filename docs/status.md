@@ -83,6 +83,8 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   ([how](architecture.md#compatibility-of-compiled-code)). Save DLLs with `test/compat/save.py`, and make `EmbedRubySource` false by
   default, because the source is then no longer needed. Not known: whether later versions of .NET run code compiled for the
   runtime-async of .NET 11
+- Threads that change the same Array or Hash without a Mutex can lose elements, read values that nobody stored, get an error or hang.
+  In CRuby each single operation is safe
 - `sort {}`, `scrub {}`, `unpack {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them
 
 ## Performance

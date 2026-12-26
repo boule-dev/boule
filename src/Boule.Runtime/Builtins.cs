@@ -358,7 +358,7 @@ public static partial class RT
             {
                 h.Add(o.Class.Real());
                 for (int i = 0; i < o.Count && !hashCycle; i++)
-                    h.Add(HashOf(o.Slot(i)));
+                    h.Add(HashOf(o.Slot(i).Get()));
             }
             else
             {
@@ -755,8 +755,12 @@ public static partial class RT
     static Value Copied(Value from, RBasic to, bool clone, Value freeze)
     {
         if (side.TryGetValue(from.O, out var vars))
-            foreach (var (n, x) in vars)
-                side.GetOrCreateValue(to)[n] = x;
+        {
+            var copy = side.GetOrCreateValue(to); // no other thread knows it yet
+            lock (vars)
+                foreach (var (n, x) in vars)
+                    copy[n] = x;
+        }
         Initialize(to, from, clone, freeze);
         return to;
     }
@@ -789,8 +793,8 @@ public static partial class RT
                     _ => new RObject(c),
                 };
                 n.Shape = o.Shape;
-                for (int i = 0; i < o.Shape.Names.Length; i++)
-                    n.Slot(i) = o.Slot(i);
+                for (int i = 0; i < n.Shape.Slots; i++)
+                    n.Slot(i).Set(o.Slot(i).Get());
                 Initialize(n, v, clone, freeze);
                 return n;
             }
@@ -1038,7 +1042,7 @@ public static partial class RT
                     + " "
                     + string.Join(
                         ", ",
-                        o.Shape.Names.Select((n, i) => n + "=" + Inspect(o.Slot(i)))
+                        o.Shape.Names.Select(n => n + "=" + Inspect(IvAt(s, n)))
                     )
                     + ">"
             );
@@ -1126,13 +1130,14 @@ public static partial class RT
             var (e, f) = BLocal((BindObj)s.O, VariableOf(s, a));
             return f == null
                 ? throw Err(CNameError, $"local variable '{Str(a)}' is not defined for {AnyS(s)}")
-                : (Value)f.GetValue(e);
+                : CapturedLocal.Slot(e, f).Get();
         };
         D1(CBinding, "local_variable_get", lvg);
         DN(CBinding, "local_variable_set", (s, b, a) =>
         {
             var (e, f) = BLocal((BindObj)s.O, VariableOf(s, a[0]));
-            f?.SetValue(e, a[1]);
+            if (f != null)
+                CapturedLocal.Slot(e, f).Set(a[1]);
             return a[1];
         });
         D1(CBinding, "local_variable_defined?", (s, a) =>
@@ -1640,6 +1645,7 @@ public static partial class RT
             {
                 IsBackground = true,
             };
+            Threads = true;
             t.T.Start();
             return t;
         });
@@ -1751,18 +1757,24 @@ public static partial class RT
             D0(M, "singleton_class?", s => ((RClass)s.O).IsSing);
             D1(CKernel, "remove_instance_variable", (s, a) =>
             {
-                var v = IvAt(s, IvName(s, a));
-                if (!IvDef(s, Str(a)))
-                    throw Err(CNameError, $"instance variable {Str(a)} not defined for {AnyS(s)}");
-                var o = (RObject)s.O;
-                var keep = o
-                    .Shape.Names.Where(n => n != Str(a))
-                    .Select(n => (n, IvAt(s, n)))
-                    .ToList();
-                o.Shape = Shape.Root;
-                foreach (var (n, x) in keep)
-                    IvPut(o, n, x);
-                return v;
+                var name = IvName(s, a);
+                if (s.O is not RObject o)
+                    throw Missing();
+                Fz(o);
+                Value v = Nil;
+                while (true)
+                {
+                    var from = o.Shape;
+                    if (!from.Idx.TryGetValue(name, out int i))
+                        throw Missing();
+                    ref var slot = ref o.Slot(i);
+                    if (slot.Get() is { IsNil: false } now)
+                        v = now; // the last time around may have set it to nil already
+                    slot.Set(Nil); // first, because the variable can be back at once
+                    if (o.Reshape(from, from.Without(name)))
+                        return v;
+                }
+                RubyError Missing() => Err(CNameError, $"instance variable {name} not defined for {AnyS(s)}");
             });
             DN(CKernel, "warn", (s, b, a) =>
             {

@@ -588,7 +588,7 @@ public sealed class Compiler
                 envs.Add((s, et));
                 s.EnvC = et.DefineDefaultConstructor(MethodAttributes.Public);
                 foreach (var v in s.Cap)
-                    s.F[v] = et.DefineField("v_" + v, V, FieldAttributes.Public);
+                    s.F[v] = et.DefineField("v_" + v, typeof(Slot), FieldAttributes.Public);
             }
         }
         foreach (var s in Sc.Values)
@@ -1287,7 +1287,8 @@ sealed class Fn
         if (q.F.TryGetValue(n, out var f))
         {
             LoadEnv(q);
-            g.Emit(Ldfld, f);
+            g.Emit(Ldflda, f);
+            R("GetSlot");
         }
         else
             L(Loc(n));
@@ -1302,8 +1303,9 @@ sealed class Fn
         if (q.F.TryGetValue(n, out var f))
         {
             LoadEnv(q);
+            g.Emit(Ldflda, f);
             L(v);
-            g.Emit(Stfld, f);
+            R("SetSlot");
         }
         else
         {
@@ -1404,7 +1406,9 @@ sealed class Fn
         }
         foreach (var l in locals.Concat(names).Distinct())
         {
-            if (simple && names.Contains(l) && !s.F.ContainsKey(l))
+            if (s.F.ContainsKey(l))
+                continue; // a new Slot is nil
+            if (simple && names.Contains(l))
             {
                 Decl(l);
                 continue;
