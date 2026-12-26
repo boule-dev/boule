@@ -393,12 +393,6 @@ public sealed class NetClass : RClass
         // a collection that inherits the methods from its base class does not need them again
         bool list = IsList && Super is not NetClass { IsList: true },
             dictionary = IsDictionary && Super is not NetClass { IsDictionary: true };
-        bool IsRubys(string alias) =>
-            enumerable
-                && (RT.CEnumerable.M.ContainsKey(alias) || RT.NetEnumerable.M.ContainsKey(alias))
-            || (IsList || Type == typeof(Array))
-                && (RT.CArray.M.ContainsKey(alias) || RT.NetList.M.ContainsKey(alias))
-            || IsDictionary && (RT.CHash.M.ContainsKey(alias) || RT.NetDict.M.ContainsKey(alias));
         // ArrayLike#[] handles positions like Array and leaves other keys to the type's own indexer
         var indexerName = IsList || IsDictionary ? "__item" : "[]";
         void Member(bool isStatic, string name, string suffix, MemberInfo[] candidates)
@@ -406,10 +400,10 @@ public sealed class NetClass : RClass
             var to = isStatic ? single : this;
             Add(to, name + suffix, new NetMethod(candidates));
             var alias = Snake(name) + suffix;
-            if ((isStatic ? reservedOnClass : reserved).Contains(alias) || to.M.ContainsKey(alias))
+            if (to.M.ContainsKey(alias))
                 return;
-            bool rubys = !isStatic && IsRubys(alias);
-            if (!rubys || OnlyReads && RT.Changes.Contains(alias))
+            bool rubys = IsRubys(alias, isStatic, enumerable, IsList || Type == typeof(Array), IsDictionary);
+            if (!rubys || OnlyReads && !isStatic && IsOwnChange(alias))
             {
                 if (rubys)
                     ownChanges[alias] = new NetMethod(candidates) { Owner = this, Name = alias };
@@ -514,6 +508,19 @@ public sealed class NetClass : RClass
             return true;
         }
     }
+
+    /// <summary>Whether a snake_case name stays with Ruby's own method, so that a member has only its .NET name.</summary>
+    internal static bool IsRubys(string alias, bool isStatic, bool enumerable, bool array, bool dictionary) =>
+        isStatic
+            ? reservedOnClass.Contains(alias)
+            : reserved.Contains(alias)
+                || enumerable
+                    && (RT.CEnumerable.M.ContainsKey(alias) || RT.NetEnumerable.M.ContainsKey(alias))
+                || array && (RT.CArray.M.ContainsKey(alias) || RT.NetList.M.ContainsKey(alias))
+                || dictionary && (RT.CHash.M.ContainsKey(alias) || RT.NetDict.M.ContainsKey(alias));
+
+    /// <summary>Whether a read-only collection has a member of this snake_case name for itself, although Ruby's Array or Hash has it too.</summary>
+    internal static bool IsOwnChange(string alias) => RT.Changes.Contains(alias) && !reserved.Contains(alias);
 
     /// <summary>AppendLine to append_line, ToXML to to_xml, IOStream to io_stream.</summary>
     internal static string Snake(string s)

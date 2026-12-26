@@ -4,6 +4,7 @@
 
   <PropertyGroup>
     <BouleCompiler Condition="'$(BouleCompiler)' == ''">$(MSBuildThisFileDirectory)../tools/boule.dll</BouleCompiler>
+    <_BouleNetTypesRbs Condition="'$(NetTypesRbs)' != ''">$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(NetTypesRbs)'))</_BouleNetTypesRbs>
     <BouleArguments>$(IntermediateOutputPath)$(MSBuildProjectName).boule.rsp</BouleArguments>
   </PropertyGroup>
   <ItemGroup>
@@ -22,6 +23,7 @@
       <_BouleArgument Include="--root;$(MSBuildProjectDirectory)" />
       <_BouleArgument Include="--main;$(RubyMain)" Condition="'$(RubyMain)' != ''" />
       <_BouleArgument Include="--no-source" Condition="'$(EmbedRubySource)' != 'true'" />
+      <_BouleArgument Include="--net-rbs;$(_BouleNetTypesRbs)" Condition="'$(_BouleNetTypesRbs)' != ''" />
       <_BouleArgument Include="--version;$(AssemblyVersion)" Condition="'$(AssemblyVersion)' != ''" />
       <_BouleArgument Include="--file-version;$(FileVersion)" Condition="'$(FileVersion)' != ''" />
       <_BouleArgument Include="--informational-version;$(InformationalVersion)" Condition="'$(InformationalVersion)' != ''" />
@@ -38,7 +40,7 @@
     Name="CoreCompile"
     DependsOnTargets="FindReferenceAssembliesForReferences;WriteBouleArguments"
     Inputs="@(RubyCompile);@(ReferencePathWithRefAssemblies);$(BouleArguments);$(BouleCompiler);$(MSBuildAllProjects)"
-    Outputs="@(IntermediateAssembly)"
+    Outputs="@(IntermediateAssembly);$(_BouleNetTypesRbs)"
   >
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build --library &quot;@$(BouleArguments)&quot;" />
   </Target>

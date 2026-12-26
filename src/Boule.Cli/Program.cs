@@ -23,6 +23,7 @@ static class Program
           --main <file.rb>       the file to run first, by default the one named like the DLL
           --root <directory>     what require_relative and __FILE__ start from, by default the current directory
           --reference <path>     a .NET reference assembly, or a directory of them
+          --net-rbs <file.rbs>   write RBS declarations of the .NET types used, for tools such as Steep
           --no-source            do not put the Ruby source into the DLL
           --version <1.2.3.4>    also --file-version, --informational-version, --framework
           @<file>                read arguments from a file, one per line
@@ -192,6 +193,9 @@ static class Program
                     return true;
                 case "--reference":
                     library.References.Add(value);
+                    return true;
+                case "--net-rbs":
+                    library.NetRbs = value;
                     return true;
                 case "--version":
                     library.Version = value;

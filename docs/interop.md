@@ -9,6 +9,7 @@ First version; the public API may still change. Runnable examples:
 - [examples/collections](../examples/collections/Program.cs): lists and dictionaries used by both languages
 - [examples/readonly](../examples/readonly/Program.cs): read-only C# collections in Ruby
 - [examples/extensions](../examples/extensions/Program.cs): C# extension methods in Ruby
+- [examples/calendar](../examples/calendar): .NET types in the types of Ruby methods
 
 ## Ruby from C#
 
@@ -183,7 +184,40 @@ DateTime monday = Calendar.NextDay(DateTime.Today, DayOfWeek.Monday);
   the same Array.
 - Not possible: static classes, types such as `Span<T>` that only live on the stack, types nested in generic ones, and names that
   begin with a lowercase letter. A Ruby block or Proc cannot be returned as a delegate yet.
-- Other tools that read RBS, such as Steep, need declarations of the .NET types you use. Boule does not generate them yet.
+
+[examples/calendar](../examples/calendar) has all of this, also with a type of a C# project.
+
+### Checking Ruby code that uses .NET
+
+Tools that read RBS, such as [Steep](https://github.com/soutaro/steep), need declarations of the .NET types. The build writes them
+if the project says where:
+
+```xml
+<PropertyGroup>
+  <NetTypesRbs>sig/net.rbs</NetTypesRbs>
+</PropertyGroup>
+```
+
+```ruby
+date.add_dayz(1)                    # Type `::DotNet::System::DateTime` does not have method `add_dayz`
+```
+
+- The file has the types that the project names in code or in comments, their base types, and the types that their members mention.
+  Any other is `untyped` there. All of .NET would be too much for these tools. Each build writes the file again, so there is no need to
+  commit it.
+- Members are declared the way Ruby sees them: under both names, with Ruby's own classes for numbers, strings and `bool`, lists as Arrays
+  and dictionaries as Hashes. What Ruby cannot call, such as generic methods, is missing.
+- A short name needs a comment for such tools: `DateTime = DotNet::System::DateTime #: class-alias`, and `#: module-alias` for a namespace.
+- Numbers and strings of .NET are other names for Ruby's classes there, so static methods such as `DotNet::System::Int32.parse` are
+  reported as missing, although they work. The same goes for `String` and `Double`.
+- A Ruby Array where the type says `List[T]`, an interface such as `IReadOnlyList[T]` or `DotNet::System::Array[T]`, a Hash for a `Dictionary` and a Float for
+  a `Decimal` are reported too, although Boule converts them. `#: untyped` behind the value, `[1, 2] #: untyped`, stops that. Plain `Array[T]`
+  and `Hash[K, V]` need nothing.
+- A value whose type is the interface `IReadOnlyList[T]` or `IReadOnlyDictionary[K, V]` itself has only the methods of `Enumerable` and the
+  members of the interface there. Others of Array and Hash, such as `last`, are reported as missing, although they work.
+- Members that a class only has through an interface, because it implements them explicitly or the interface has the code, are declared,
+  but Ruby cannot call them.
+- `RubyString` is declared too; a line of your own for it is then one too many.
 
 Ruby can use such a DLL, and any C# or F# project, through `DotNet::`: `DotNet::Greeter.Greet("Bob")`.
 
@@ -228,6 +262,7 @@ end
   Ruby's own methods, so on a list `first` stays Ruby's and an extension `First` is called by that name. Not for generic methods, which
   most of LINQ is. What C# would find but Ruby does not: an extension with the name of a member, even if it takes other arguments; one for
   `IEnumerable<object>` or `object[]` on a list or array of another type; and one for `object`, `bool` or `char` on Ruby's own objects.
+  One for `IList` is found on a [read-only list](#collections) too, but calling it is an ArgumentError, since the list is no `IList`.
 - Interfaces are modules: `stream.is_a?(DotNet::System::IDisposable)`, `when DotNet::System::Collections::IList`. Ruby methods added to
   one reach every object that implements it. `ancestors` has them all, except those that are not public and two groups of .NET's
   own that are about types, not objects: `System.Numerics`, such as `INumber<T>`, and `IParsable<T>` and its variants. A method with the
@@ -267,7 +302,8 @@ Logger.Log("start", "one");          // RubyException, a FrozenError
 - A returned `String` is a `string`. The type `RubyString` makes it a `RubyString`, and a parameter as well: it then has no
   overload with `string`, and there is no warning for it. `Array[RubyString]` shares the strings in an Array:
   `#: (RubyString, String) -> RubyString`
-- Other tools that read RBS, such as Steep, need to know that this is a String. One line in a `.rbs` file says so: `class RubyString = ::String`
+- Other tools that read RBS, such as Steep, need to know that this is a String. One line in a `.rbs` file says so: `class RubyString = ::String`.
+  The [generated declarations](#checking-ruby-code-that-uses-net) have it.
 - `RubyString` compares by its text. `AsValue()` gives the `RubyValue`, for `Call`. Everywhere else a type can be chosen, such as
   `As<RubyString>()`, `Bind` or `IList<RubyString>`, it works like in a parameter. Where .NET asks for any `object`, it gets
   the same RubyString back if it passed one, and a `string` for all other Strings.

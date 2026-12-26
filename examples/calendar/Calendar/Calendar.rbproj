@@ -1,0 +1,12 @@
+<!-- outside this repository, once the packages exist: <Project Sdk="Boule.Sdk/0.0.1"> and no imports -->
+<Project>
+  <Import Project="../../../eng/Ruby.props" />
+  <PropertyGroup>
+    <!-- for "steep check": what Ruby can do with the .NET types used here -->
+    <NetTypesRbs>sig/net.rbs</NetTypesRbs>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Model/Model.csproj" />
+  </ItemGroup>
+  <Import Project="../../../src/Boule.Sdk/Sdk/Sdk.targets" />
+</Project>
