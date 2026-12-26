@@ -296,34 +296,34 @@ public static partial class RT
     }
 
     /// <summary>Warns of what looks wrong in the pattern.</summary>
-    static RRegexp Warned(RRegexp r, string at = null)
+    static RRegexp Warned(RRegexp r)
     {
-        if (r.X.Warnings != null && !Verbose.IsNil)
-            foreach (var (text, verbose) in r.X.Warnings)
-                if (!verbose || Truthy(Verbose))
-                {
-                    var message = text;
-                    if (text.Length + r.Source.Sp.Length * 4 + 4 < 256) // CRuby's buffer
-                        message += $": {Str(RegexpInspect(r.Source, r.Source.Enc, 0))}";
-                    if (at == null)
-                        Warn(message);
-                    else
-                        WriteWarning($"{at}: warning: {message}\n");
-                }
+        foreach (var (text, verbose) in r.X.Warnings ?? [])
+            if (!verbose || Truthy(Verbose))
+                Warn(WarningOf(r, text));
         return r;
     }
 
+    static string WarningOf(RRegexp r, string text) =>
+        text.Length + r.Source.Sp.Length * 4 + 4 >= 256 // CRuby's buffer
+            ? text
+            : $"{text}: {Str(RegexpInspect(r.Source, r.Source.Enc, 0))}";
+
     /// <summary>Checks a literal while its file is compiled: a mistake in it is a SyntaxError.</summary>
-    /// <param name="at">"file:line"</param>
-    public static void CheckLiteral(byte[] source, string encoding, int options, string at)
+    /// <returns>Whether there was a warning.</returns>
+    public static bool CheckLiteral(byte[] source, string encoding, int options, string file, int line)
     {
         try
         {
-            Warned(RegexpLiteral(new RString(source) { Enc = REnc.Find(encoding) ?? REnc.Utf8 }, options), at);
+            var literal = RegexpLiteral(new RString(source) { Enc = REnc.Find(encoding) ?? REnc.Utf8 }, options);
+            bool warned = false;
+            foreach (var (text, verbose) in literal.X.Warnings ?? [])
+                warned |= WarnOfSource($"{file}:{line}", WarningOf(literal, text), verbose);
+            return warned;
         }
         catch (RubyError e) when (e.Exc.Class == CRegexpError)
         {
-            throw Err(CSyntaxError, $"{at}: {ToS(Send(e.Exc, "message"))}");
+            throw new RubyError(SyntaxError(new RString($"{file}:{line}: {ToS(Send(e.Exc, "message"))}"), file));
         }
     }
 

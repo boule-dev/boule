@@ -3379,3 +3379,95 @@ class RS < Regexp; attr_reader :z; def initialize(a, *r) = (@z = 1; super("x" + 
 t { RS.new("b") }; t { RS.new("b").z }; t { RS.new("b", 1).class }; t { RS.new("b") =~ "axb" }; t { RS.compile("a") }
 t { [Regexp.new("a"), /a/, /a#{1}/, RS.new("b"), Regexp.compile("a"), Regexp.union("a"), Regexp.union(/a/), /a/.dup, /a/.clone].map(&:frozen?) }
 t { Regexp.new("a").send(:initialize, "b") }; t { /a/.send(:initialize, "b") }; t { RS.allocate =~ "a" }; t { Regexp.new }; t { Regexp.new("a", 1, 2, 3) }
+### syntax_error_format
+B = binding
+def t(s, l = 1); eval(s, B, "f.rb", l); p :ok; rescue ScriptError, ArgumentError => e; puts "#{e.class}: #{e.message}"; p e.path if e.is_a?(SyntaxError); end
+["1 +", "foo(", "x = [1,\n2\n\n\n(\n", "def a; end; end; 5 5", "break", "p(\n\n)\n\n\n\n) + (", "retry", "$1=2", "@1", "def x(a,a);end", "\n\n\nx y z)\n\n\n\n1 1\n", "é é; #{"a" * 80} 1 2 3#{"b" * 100} 5 )", "あ = 1; い う え 1 2", "# encoding: foo\n1", "/(?<a>/", "/[a-\\d]/", "/[/; 1 2", "def f; class A; end; end", "BEGIN{ redo }", "'\xff", "a = 1\n" * 12 + "end", "1 1", "\n", "", "if 1", "{:\"\\xC3\" => 1}"].each { |s| t(s); t(s, 98) }
+t("(", -3); t("\n\n(", 99999); t("\n(\n\n\n\n)\n(", 998)
+["yield", "1.times { yield }", "class << self; yield; end", "module M; 1.times { yield }; end", "def fy; class << self; yield; end; end", "->{yield}", "def fz; def self.g; yield; end; end", "class (yield; Object)::Q; end"].each { |s| t(s) }
+def m = eval("yield + 1"); p m { 2 }
+### syntax_warnings
+$stderr = $stdout
+["case 1; when 1; when 1; end", "{a: 1, a: 2, 1.0 => 1, 1.0 => 2}", "1; 2", "x = 1 == 2; x == 3; 4", "if x = 1; end", "p((4..5) ? 1 : 0)", "p $4294967296", "p(-1.abs); p -1.abs", "def q(a); b = 1; end; undef q", "defined?(a / 2); 42", "\"a\"; 'b'; 3", "/[aa]/ =~ 'a'", "a = 1; a = a", "puts [1].map { |x| x } [0]", "if 1 then end", "while 'a'; break; end", "return; 5"].each { |s| [nil, false, true].each { |v| puts "#{v.inspect} #{s}"; $VERBOSE = v; begin; eval(s, binding, "f.rb", 3); rescue SyntaxError, NoMethodError => e; p e.class; end } }
+$VERBOSE = false
+def Warning.warn(m, **k) = print("[", m.chomp, "]\n")
+eval "case 1; when 2; when 2; end"; A1 = 1; A1 = 2; eval "/[a-\\w]/"
+### eval_encoding
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+["__ENCODING__", "'a'.encoding", "'a\#{1}'.encoding", "/a/.encoding", ":a.encoding", "'\\u3042'.encoding", "'\\xff'.encoding", "# encoding: EUC-JP\n__ENCODING__", "# encoding: us-ascii\n'a'.encoding"].each { |s| [Encoding::UTF_8, Encoding::US_ASCII, Encoding::BINARY, Encoding::EUC_JP, Encoding::Windows_31J].each { |e| t { eval(s.dup.force_encoding(e)) } } }
+t { eval("'い'".encode("EUC-JP")).bytes }; t { eval("1".encode("UTF-16LE")) }; t { eval("'\xA4\xA2'".b).encoding }; t { Object.new.instance_eval("[__ENCODING__, __FILE__]".encode("EUC-JP")).first }; t { eval(nil) }
+### symbol_encoding
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { "\xff".to_sym }; t { "a\xffb\n".intern }; t { "\xff".dup.force_encoding("EUC-JP").to_sym }; x = "\xE3\x81"; t { :"#{x}" }; t { %I[a #{x}] }
+p :"\0", :"a\x01\u0000b", :"\e\x7f", :"é\0", { "\0": 1, "a b": 2 }
+### flipflop_calls
+def m(a) = a.map { |x| (x==2)..(x==4) ? 1 : 0 }
+def n(a); r=[]; for x in a; r << (((x%3==0)...(x%3==0)) ? x : nil); end; r; end
+p m([1,2,3]), m([1,2,3]), n((1..12).to_a), n((1..12).to_a)
+class A; [1,2,3].each { |x| print((x==2..false) ? 1 : 0) }; end; puts
+def y; yield 2; yield 3; end
+2.times { y { |x| print((x==2..x==9) ? 1 : 0) } }; puts
+def rec(n); r = (n==3..n==1) ? 1 : 0; n>0 ? [r]+rec(n-1) : [r]; end
+p rec(5)
+$. = 3; p [(3..5) ? 1 : 0, (1...3) ? 1 : 0]
+### flipflop_eval
+b = binding; 3.times { |i| print eval("(i==1..false) ? 1 : 0") }; puts
+### return_in_singleton_class
+def a; class << self; return 5; p :no; end; p :no; end
+def b; [1,2].each { |x| class << self; [3].each { return 9 }; end; p :no }; 6; end
+def c; class << self; begin; return 7; ensure; p :ens; end; end; ensure p :ens2; end
+def d; x = proc { class << self; return 8; end; p :no }; x.call; 1; end
+def e; x = lambda { class << self; return 8; end; p :no }; [x.call, 1]; end
+def f; class << self; class << self; return 3; end; p :no; end; p :no; end
+def g; class << self; x = lambda { return 3 }; p x.(); define_singleton_method(:z) { return 4 }; p z; end; end
+def h; while true; v = class << self; 12; end; p v; v = [class << self; return 13, 14; end]; end; end
+p a, b, c, d, e, f, g, h
+define_method(:i) { class << self; return 8; end; p :no } rescue self.class.send(:define_method, :i) { class << self; return 8; end; p :no }
+p i
+begin; class << self; proc { return }.call; end; rescue LocalJumpError => x; puts x.message; end
+### data_end
+p DATA.pos, DATA.gets, DATA.read, DATA.eof?
+DATA.rewind; p DATA.gets, Object.const_defined?(:DATA)
+s = <<X
+__END__
+X
+p s
+__END__
+one é
+two
+__END__
+### warn
+$stderr = $stdout
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { warn "a", "b\n", ["c", ["d"]], nil, 3 }
+t { warn }
+t { warn [] }
+t { warn "" }
+t { warn nil }
+t { warn "x", category: :deprecated }
+t { warn "x", category: "experimental" }
+t { warn "x", category: :nope }
+t { warn "x", category: 5 }
+t { warn "x", categry: 5 }
+t { warn "x", {a: 1} }
+def f(n) = warn("up", uplevel: n)
+t { f 0 }; t { f 1 }; t { f 99 }; t { f(-1) }; t { f "a" }; t { f nil }; t { f 1.5 }
+t { warn "a", "b", uplevel: 0 }; t { warn uplevel: 0 }; t { warn "a\n", uplevel: 0 }
+t { warn "exp", uplevel: 0, category: :experimental }
+t { Warning.warn "a" }; t { Warning.warn "a\n" }; t { Warning.warn 5 }; t { Warning.warn "a\n", category: :deprecated }; t { Warning.warn "a\n", category: :zz }; t { Warning.warn "a\n", category: 5 };t { Warning.warn "a\n", category: nil }; t { Warning.warn }; t {Warning.warn "a", 1}; t{ Warning.warn "a\n", category: "experimental"}; t { Warning.warn "a\n", foo: 1 }
+Warning[:deprecated] = true
+t { warn "x", category: :deprecated }; t { Warning.warn "a\n", category: :deprecated }
+$VERBOSE = nil
+t { warn "x" }; t { warn "x", category: 5 }; t { warn "x", uplevel: -1 }; t { Warning.warn "still\n" }
+$VERBOSE = false
+module Warning; def self.warn(m, category: 9) = print("[#{m.inspect} #{category.inspect}]\n"); end
+t { warn "x" }; t { warn "x", category: :experimental }; t { warn 1, 2, uplevel: 0 }; t { X = 1; X = 2 }
+module Warning; def self.warn(m) = print("[#{m.inspect}]\n"); end
+t { warn "x" }; t { warn "x", category: :experimental }; t { warn "x", category: :performance }
+module Warning; def self.warn(*m) = print("[#{m.inspect}]\n"); end
+t { warn "x" }; t { warn "x", category: :experimental }
+module Warning; def self.warn(*m, **k) = print("[#{m.inspect} #{k}]\n"); end
+t { warn "x" }; t { warn "x", category: :experimental }; t { eval "5; 6"; $VERBOSE = true; eval "a = 5; 6" }
+t { Kernel.warn "k" }; t { Kernel.instance_method(:warn).bind(Warning).call("edge") }
+t { 5.warn }
+o = Object.new; def o.to_s = "obj"; t { warn o }; def o.to_ary = ["q", "r"]; t { warn o }

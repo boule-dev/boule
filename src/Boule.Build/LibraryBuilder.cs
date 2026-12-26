@@ -93,7 +93,11 @@ public sealed class LibraryBuilder
             }
             catch (RubyError e)
             {
-                errors.Add(SyntaxError(full, RT.ExcMsg(e.Exc)));
+                errors.Add(
+                    SyntaxErrors.First(e) is var (line, column, text)
+                        ? new(full, line, column, text)
+                        : SyntaxError(full, RT.ExcMsg(e.Exc))
+                );
             }
         }
         if (errors.Count > 0) // types may need a constant from a file that cannot be read
@@ -166,7 +170,7 @@ public sealed class LibraryBuilder
                 );
     }
 
-    // the parser reports "file:line: message"
+    // a mistake in a Regexp literal has the form "file:line: message"
     static BuildError SyntaxError(string file, string message)
     {
         var rest = message.StartsWith(file + ":") ? message[(file.Length + 1)..] : message;

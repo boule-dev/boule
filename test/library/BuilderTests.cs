@@ -251,7 +251,7 @@ public sealed class BuilderTests : IDisposable
     public void ReportsOnlyTheSyntaxErrorOfAFileThatOthersNeed()
     {
         var log = Build("module M\n  #: (Day) -> void\n  def self.a(x) = x\nend", null, ("a.rb", "Day = DotNet::System::DateTime\ndef ("));
-        Assert.StartsWith("a.rb(2,", log);
+        Assert.StartsWith("a.rb(2,5): error BOULE0001: ", log);
         Assert.DoesNotContain("Day", log);
     }
 

@@ -4,7 +4,7 @@
 Needs netcoredbg (https://github.com/Samsung/netcoredbg). Set NETCOREDBG to its path, and BOULE to a published build:
 stepping into a method only lands in Ruby code when Boule's own symbols are absent.
 """
-import os, pathlib, sys
+import os, pathlib, re, sys
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from common import BOULE
@@ -39,7 +39,7 @@ d = session({CART: [{"line": 7}]})
 f = d.where(d.wait("stopped", "terminated"))
 check("breakpoint in a required file", ruby(f), [("Cart#add", 7), ("block in <main>", 6), ("<main>", 5)])
 check("arguments", (value(d, f[0], "name.Inspect"), value(d, f[0], "price.Inspect")), ('"\\"tea\\""', '"10"'))
-check("self", value(d, f[0], "self.Inspect"), '"#<Cart @items=[]>"')
+check("self", re.sub("0x[0-9a-f]{16}", "0x", value(d, f[0], "self.Inspect")), '"#<Cart:0x @items=[]>"')
 check("step over", step(d, "next"), ("Cart#add", 8))
 f = d.where({"body": {"threadId": d.t}}); check("local after assignment", value(d, f[0], "total.Inspect"), '"20"')
 check("step out", step(d, "stepOut"), ("block in <main>", 6))

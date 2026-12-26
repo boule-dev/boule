@@ -176,6 +176,10 @@ public static partial class RT
                 : x.Stream == Out ? Console.IsOutputRedirected
                 : Console.IsErrorRedirected));
         Also(io, "tty?", "isatty");
+        // what is written goes out as it is
+        D0(io, "external_encoding", s =>
+            s.O is IoObj { Stream: null } ? Send(CEncoding, "default_external") : Nil);
+        D0(io, "internal_encoding", s => Nil);
         D1(io, "<<", (s, a) =>
         {
             Write(OutputOf(s), a, false);
@@ -256,6 +260,47 @@ public static partial class RT
                 Send(a[0], "write", Format.Run(ToStr(a[1]), a[2..]));
             return Nil;
         });
+    }
+
+    /// <summary>Gives a warning to Warning.warn, which a program can replace.</summary>
+    static void SendWarning(string text) => Send(CObject.K["Warning"], "warn", text);
+
+    /// <summary>What $-W returns.</summary>
+    public static int WarningLevel => Verbose.IsNil ? 0 : Truthy(Verbose) ? 2 : 1;
+
+    /// <summary>A warning about code that is being compiled.</summary>
+    /// <param name="place">"file:line"</param>
+    /// <param name="onlyVerbose">It is only for $VERBOSE = true.</param>
+    /// <returns>Whether it was printed.</returns>
+    public static bool WarnOfSource(string place, string text, bool onlyVerbose)
+    {
+        if (Verbose.IsNil || onlyVerbose && !Truthy(Verbose))
+            return false;
+        SendWarning($"{place}: warning: {text}\n");
+        return true;
+    }
+
+    /// <summary>What Kernel#warn does in the end.</summary>
+    /// <param name="self">The Warning module writes the text itself, so that a Warning.warn that calls super does not come back.</param>
+    /// <param name="place">What goes in front, or nil</param>
+    static void WarnWith(Value self, Value place, RArray messages, Value category)
+    {
+        var text = new MemoryStream();
+        if (!place.IsNil)
+            text.Write(Bytes(place));
+        PutsAll(new(Nil, text, false, 0), messages.Sp.ToArray());
+        var message = new RString(text.ToArray());
+        var warning = CObject.K["Warning"];
+        if (self.O == warning.O)
+            WriteWarning(message);
+        else if (ClassOf(warning).Find("warn") is { Arity: 1, MaxArgs: -1 })
+            Send(warning, "warn", message);
+        else
+        {
+            var keywords = new RHash { IsKw = true };
+            keywords.Set(RSymbol.Get("category"), category);
+            Send(warning, "warn", message, keywords);
+        }
     }
 
     /// <summary>A failure to write a warning is ignored, unless $stderr was replaced.</summary>

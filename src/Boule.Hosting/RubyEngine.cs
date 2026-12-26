@@ -52,7 +52,7 @@ public sealed class RubyEngine
         return new(
             HostCall.Run(
                 (code, file, line),
-                static x => RT.Host.CompileString(x.code, x.file, x.line).Call0(RT.Main, null)
+                static x => RT.Host.CompileString(System.Text.Encoding.UTF8.GetBytes(x.code), "UTF-8", x.file, x.line).Call0(RT.Main, null)
             )
         );
     }

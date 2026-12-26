@@ -235,8 +235,8 @@ The .NET engine is generated from the same AST, and only used for ASCII subjects
 - Text in another encoding is converted to UTF-8 for a match, and the positions back (`RxText`). A byte that is no character becomes
   a code point outside of Unicode's planes in use, so that `.` matches it but `\w` does not.
 - `\p{...}` comes from `UnicodeProperties.bin`, which `tools/generate-unicode-properties.rb` makes from Ruby's own table.
-- `Loader` checks each literal while it reads a file, because a mistake in one is a SyntaxError, and warns as CRuby does. A file that comes
-  from the cache or a DLL was checked when it was compiled, so it does not warn again.
+- `Loader` checks each literal while it reads a file, because a mistake in one is a SyntaxError, and warns as CRuby does. A file with
+  warnings is not cached, so it warns each time. One in a DLL only warns when that is made.
 
 ## Ruby projects
 

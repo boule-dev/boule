@@ -2,6 +2,22 @@
 # docs/architecture.md, "Core classes", has the exceptions.
 module Kernel
   def yield_self; yield self; end
+  def warn(*messages, uplevel: nil, category: nil)
+    unless category.nil?
+      raise TypeError, "no implicit conversion of #{category.class} into Symbol" unless category.respond_to?(:to_sym)
+      category = category.__send__(:to_sym) unless category.is_a?(Symbol)
+      return unless Warning[category]
+    end
+    return if $VERBOSE.nil? || messages.empty?
+    unless uplevel.nil?
+      uplevel = Primitive.int(uplevel)
+      raise ArgumentError, "negative level (#{uplevel})" if uplevel < 0
+      place = caller_locations(uplevel + 1, 1)&.first
+      place = place ? "#{place.path}:#{place.lineno}: warning: " : "warning: "
+    end
+    Primitive.warn_with([self, place, messages, category])
+    nil
+  end
   def display(o = $stdout); o.write(self); nil; end
   def loop
     return to_enum(:loop) unless block_given?
@@ -62,6 +78,7 @@ class SystemExit
   def success?; @__status.nil? || @__status == 0; end
 end
 class LoadError; attr_reader :path; end
+class SyntaxError; attr_reader :path; end
 class NoMatchingPatternKeyError
   def initialize(message = nil, matchee: (no_matchee = true), key: (no_key = true))
     super(message)
@@ -80,7 +97,11 @@ module Warning
   def self.[](c); raise TypeError, "wrong argument type #{c.class} (expected Symbol)" unless c.is_a?(Symbol); @on.fetch(c) { raise ArgumentError, "unknown category: #{c}" }; end
   def self.[]=(c, v); self[c]; @on[c] = v ? true : false; end
   def self.categories; @on.keys; end
-  def warn(m, category: nil); Primitive.write_warning(m); nil; end
+  def warn(message, category: nil)
+    raise TypeError, "wrong argument type #{message.class} (expected String)" unless message.is_a?(String)
+    Primitive.write_warning(message) if category.nil? || self[category]
+    nil
+  end
   extend self
 end
 module Comparable

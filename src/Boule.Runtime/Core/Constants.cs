@@ -99,7 +99,7 @@ public static partial class RT
         {
             Warn($"already initialized constant {FullName(c, n)}");
             if (c.Constants.GetValueOrDefault(n)?.Place is { } before)
-                WriteWarning($"{before}: warning: previous definition of {n} was here\n");
+                SendWarning($"{before}: warning: previous definition of {n} was here\n");
         }
         if (v.O is RClass { Name: null } or RClass { HasTemporaryName: true })
             NameClass(c, n, (RClass)v.O);

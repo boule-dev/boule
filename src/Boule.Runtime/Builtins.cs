@@ -538,7 +538,9 @@ public static partial class RT
         || s.StartsWith('@') && Ident(s.TrimStart('@'))
         || s.StartsWith('$')
             ? ":" + s
-            : ":" + InspectStr(new RString(s));
+            : ":" + QuotedName(s);
+
+    static RString QuotedName(string s) => InspectStr(SymStr(RSymbol.Get(s)));
 
     [CompiledCode(1)]
     public static Value SrcEnc(string name) => REnc.Find(name) ?? REnc.Utf8;
@@ -592,7 +594,7 @@ public static partial class RT
                                             ? (
                                                 Ident(y.Name) && y.Name[^1] != '='
                                                     ? y.Name
-                                                    : InspectStr(new RString(y.Name)).ToString()
+                                                    : QuotedName(y.Name).ToString()
                                             ) + ": "
                                             : Inspect(e.K) + " => "
                                     ) + Inspect(e.V)
@@ -892,6 +894,12 @@ public static partial class RT
         D1(prim, "write_warning", (s, a) =>
         {
             WriteWarning(a);
+            return Nil;
+        });
+        D1(prim, "warn_with", (s, a) =>
+        {
+            var given = ((RArray)a.O).A;
+            WarnWith(given[0], given[1], (RArray)given[2].O, given[3]);
             return Nil;
         });
         D1(prim, "set_last_match", (s, a) => LastMatch = a);
@@ -1775,13 +1783,6 @@ public static partial class RT
                         return v;
                 }
                 RubyError Missing() => Err(CNameError, $"instance variable {name} not defined for {AnyS(s)}");
-            });
-            DN(CKernel, "warn", (s, b, a) =>
-            {
-                foreach (var x in a)
-                    if (x.O is not RHash)
-                        WriteWarning(ToS(x) + "\n");
-                return Nil;
             });
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
             D1(CKernel, "!~", (s, a) => !Truthy(Send(s, "=~", a)));

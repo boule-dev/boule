@@ -656,7 +656,7 @@ public abstract class Code
     internal LazyUnit MadeFrom;
     public int Arity = -1;
 
-    /// <summary>The most arguments it takes, if Arity does not tell: -1 no limit or not known, -2 it requires keywords.</summary>
+    /// <summary>The most arguments it takes, if Arity does not tell: -1 no limit or not known, -2 it requires keywords, -3 it can take some.</summary>
     public int MaxArgs = -1;
 
     /// <summary>Defined along with the other name of a .NET member; see NetClass.Twin.</summary>
@@ -1779,8 +1779,8 @@ public interface ICompilerHost
     Code CompileFile(byte[] source, string file);
 
     /// <param name="refined">The code will run where refinements are active.</param>
-    Code CompileString(string source, string file, int line, bool refined = false);
-    Proc CompileEval(string source, string file, int line, BindObj binding);
+    Code CompileString(byte[] source, string encoding, string file, int line, bool refined = false);
+    Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding);
 
     /// <summary>The def that starts at a byte of the source, with calls that see refinements.</summary>
     LazyUnit CompileMethod(byte[] source, string file, int line, int start, string label);
@@ -2537,9 +2537,11 @@ public static partial class RT
         var h = new BodyCode { Cref = c == null ? null : new Cref(c, null), DefTarget = c };
         if (c == null)
             (h.IsBody, h.Single) = (true, new(self));
+        var source = SourceOf(a[0]);
         var k = Host.CompileString(
-            Str(a[0]),
-            a.Length > 1 ? Str(a[1]) : "(eval)",
+            source.Sp.ToArray(),
+            source.Enc.Name,
+            a.Length > 1 ? Str(a[1]) : EvalName(),
             a.Length > 2 ? (int)a[2].N : 1,
             active != null
         );
@@ -2549,6 +2551,17 @@ public static partial class RT
         k.Owner = c;
         return k.Call0(self, null);
     }
+
+    static RString SourceOf(Value code)
+    {
+        var source = ToStr(code);
+        return source.Enc.AsciiCompatible
+            ? source
+            : throw Err(CArgumentError, "invalid source encoding");
+    }
+
+    /// <summary>What a string of code is called if the program does not say.</summary>
+    static string EvalName() => Backtrace.Current(0) is [var at, ..] ? $"(eval at {at.File}:{at.Line})" : "(eval)";
 
     public static BindObj MkBind(Env e, Scope s, Value self, Code home, Proc blk) =>
         new()
@@ -2573,9 +2586,9 @@ public static partial class RT
         return l;
     }
 
-    public static Value EvalB(string src, BindObj b, string file, int line)
+    static Value EvalB(RString source, BindObj b, string file, int line)
     {
-        var p = Host.CompileEval(src, file, line, b);
+        var p = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b);
         return p.Call0(b.Self, null);
     }
 
@@ -2598,17 +2611,18 @@ public static partial class RT
                     .Select(n => (Value)RSymbol.Get(n))
                     .ToArray()
             );
+        var source = SourceOf(a[0]);
         bool elsewhere = false;
         if (a.Length > 1 && a[1].O is BindObj o)
             (b, elsewhere) = (o, true);
-        else if (Str(a[0]).Contains("using")) // it lasts until the end of the string; with a binding, longer
+        else if (source.Sp.IndexOf("using"u8) >= 0) // it lasts until the end of the string; with a binding, longer
             b.Home = b.Home.Clone();
         var around = Lexical(b.Home);
         var (given, visibility, functions) = (around.VisGiven, around.DefVis, around.ModFunc);
         try
         {
             var result = EvalB(
-                Str(a[0]),
+                source,
                 b,
                 a.Length > 2 && a[2].O is RString f ? f.ToString() : $"(eval at {file}:{line})",
                 a.Length > 3 ? (int)a[3].N : 1
@@ -2962,6 +2976,21 @@ public static partial class RT
         return e;
     }
 
+    /// <param name="m">A String that keeps its encoding.</param>
+    public static RObject MkExc(RClass c, RString m)
+    {
+        var e = new RObject(c);
+        IvPut(e, "@__msg", m);
+        return e;
+    }
+
+    public static RObject SyntaxError(RString message, string file)
+    {
+        var e = MkExc(CSyntaxError, message);
+        IvPut(e, "@path", file);
+        return e;
+    }
+
     public static RubyError Err(RClass c, string m) => new(MkExc(c, m));
 
     public static RubyError ArgErr(int g, object n) =>
@@ -3090,12 +3119,6 @@ public static partial class RT
 
     [CompiledCode(1), MethodImpl(256)]
     public static bool EnvIsLambda(Env env) => env.Lambda;
-
-    [CompiledCode(1), MethodImpl(256)]
-    public static bool FlipIsOn(FlipSite site) => site.On;
-
-    [CompiledCode(1), MethodImpl(256)]
-    public static void FlipSet(FlipSite site, bool on) => site.On = on;
 
     [CompiledCode(1), MethodImpl(256)]
     public static int ArrLen(RArray a) => a.L;
@@ -3333,7 +3356,15 @@ public static partial class RT
     public static Value RangeLit(Value a, Value b, bool e) => new RRange(a, b, e);
 
     [CompiledCode(1)]
-    public static Value SymOf(Value s) => RSymbol.Get(s.O.ToString());
+    public static Value SymOf(Value s) => ToSymbol((RString)s.O);
+
+    static RSymbol ToSymbol(RString s) =>
+        s.Valid
+            ? RSymbol.Get(s.ToString())
+            : throw Err(
+                EncErr("CompatibilityError").Super,
+                $"invalid symbol in encoding {s.Enc.Name} :{InspectStr(s)}"
+            );
 
     [CompiledCode(1)]
     public static Value[] AppArgs(Value[] a, Value v)
@@ -3654,6 +3685,15 @@ public static partial class RT
             throw Err(CLocalJump, "unexpected return");
         return new(new UnwObj { Tag = target, V = v });
     }
+
+    static readonly object leaving = new();
+
+    /// <summary>What the body of class << self gives to the method around it, to return a value from there.</summary>
+    [CompiledCode(7)]
+    public static Value LeaveBody(Value v) => new(new UnwObj { Tag = leaving, V = v });
+
+    [CompiledCode(7)]
+    public static bool LeavesBody(Value v) => v.O is UnwObj { Tag: var tag } && tag == leaving;
 
     /// <summary>A return in code given to eval that has no method around it.</summary>
     [CompiledCode(1)]
