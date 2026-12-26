@@ -643,3 +643,107 @@ p called(0, 0.05) { break 5 }
 late = called(0.05, 0) { break 5 }
 p late.value
 puts "still running"
+### lambda_jumps
+def y; r = yield; [:y, r]; end
+def nested; f = lambda { [1, 2].each { |x| return x }; :no }; [:after, f.call]; end
+def deep; f = lambda { [1].each { y { return 5 } }; :no }; [:after, f.call]; end
+def inner_most; f = lambda { [lambda { [1].each { return 1 } }.call, -> { [1].each { return 2 } }.call] }; [:after, f.call]; end
+p nested, deep, inner_most
+# the call around the block, not the latest call of the same lambda
+def activation; f = nil; f = lambda { |n, b| if n == 0 then [1].each { b.call }; :inner else [:not, f.call(0, proc { return :outer })] end }; [:after, f.call(1, nil)]; end
+p activation
+def recursive; f = nil; f = lambda { |n| [n].each { |x| return x if x == 0; return f.call(x - 1) + 1 } }; f.call(50); end
+def ensures; l = []; f = lambda { begin; [1].each { begin; return 1; ensure; l << :a; end }; ensure; l << :b; end }; [f.call, l]; end
+p recursive, ensures
+def yielded; [:after, y(&lambda { [1].each { return 6 }; :no }), y(&lambda { break 7 })]; end
+p yielded, [1, 2].map(&lambda { |x| break x * 2 }), [3, 1, 2].sort(&lambda { |a, b| [0].each { return a <=> b } })
+class DJ
+  define_method(:a) { break 15 }
+  define_method(:b) { |x, *r, k: 1| [1].each { [2].each { return [x, r, k] } }; 0 }
+  pr = proc { [1].each { return 21 }; 0 }
+  define_method(:c, &pr); define_method(:d, pr)
+  def self.dsl(n, &b) = define_method(n, &b)
+  dsl(:e) { [1].each { return self.class }; 0 }
+  define_method(:f) { proc { return 3 } }
+  define_method(:g) { |&b| [1].each { return b.call(2) }; 0 }
+end
+d = DJ.new
+p d.a, d.b(1, 2, k: 3), d.c, d.d, d.e, d.g { |x| x + 1 }, d.g { break :out }
+o = Object.new; o.define_singleton_method(:q) { [1].each { return 1 }; 2 }; p o.q
+# a lambda that has ended is still what the return belongs to
+def ended; pr = lambda { proc { return 1 } }.call; pr.call; 2; end
+begin; ended; rescue LocalJumpError => e; p e.message; end
+begin; d.f.call; rescue LocalJumpError => e; p e.message; end
+f = lambda { [1, 2].each { |x| return x }; :no }
+p f.call
+# in the default value of a parameter
+def default(a = proc { return 5 }.call) = 6
+class DJ; define_method(:h) { |a = [1].each { return 5 }| 6 }; end
+p default, d.h, d.h(1), lambda { |a = [1].each { return 5 }| 6 }.call, ->(a: [1].each { return 5 }) { 6 }.call
+# an error from far down passes many calls that a return could end
+class DJ; define_method(:deep) { |n| [1].each { return 5 if n < 0 }; n == 0 ? raise("bottom") : deep(n - 1) }; end
+begin; d.deep(1000); rescue => e; p e.message; end
+begin; DJ.define_method(:endless) { [1].each { return 5 if $never }; endless }; d.endless; rescue SystemStackError => e; p e.class; end
+puts "still running"
+### fiber_jumps
+def try; yield; rescue LocalJumpError => e; [e.class, e.message]; end
+def ret; Fiber.new { return 1 }.resume; 2; end
+def nested_ret; Fiber.new { Mutex.new.synchronize { return 1 } }.resume; 2; end
+def later; f = Fiber.new { Fiber.yield 1; return 2 }; [f.resume, try { f.resume }, f.alive?]; end
+def enum; e = Enumerator.new { |y| y << 1; return 2 }; [e.next, e.next]; end
+def in_lambda; lambda { Fiber.new { return 1 }.resume; 2 }.call; end
+p try { ret }, try { nested_ret }, later, try { enum }, try { in_lambda }, try { Fiber.new { break 1 }.resume }
+# a rescue inside the block sees it
+def inside; Fiber.new { begin; return 1; rescue LocalJumpError => e; [:in, e.message]; end }.resume; end
+def yielded; f = Fiber.new { begin; yield; rescue LocalJumpError => e; [:in, e.message]; end }; [:y, f.resume]; end
+def through; yielded { return 3 }; end
+p inside, yielded { break 3 }, through
+stray = proc { begin; break 1; rescue LocalJumpError => e; [:in, e.message]; end }
+p stray.call
+# jumps that stay inside a fiber work, also across Fiber.yield
+f = Fiber.new { a = [1, 2].each { |x| break x }; b = [4].each { |x| Fiber.yield a; break x }; l = lambda { [1].each { Fiber.yield b; return 5 }; 6 }; l.call }
+p f.resume, f.resume, f.resume
+p Fiber.new(&lambda { break 7 }).resume, Fiber.new(&lambda { [1].each { return 9 } }).resume
+# the target still exists, but in a fiber that is suspended
+def keep(&b); $b = b; $r = proc { return 5 }; Fiber.yield 1; 6; end
+f = Fiber.new { keep { break 3 } }; f.resume
+p try { $b.call }, try { $r.call }, f.resume
+### throw_contexts
+def try; yield; rescue UncaughtThrowError => e; [e.message, e.tag, e.value]; end
+p try { catch(:a) { Fiber.new { throw :a, 1 }.resume; 2 } }
+p catch(:a) { Fiber.new { try { throw :a, 1 } }.resume }, catch(:a) { Thread.new { try { throw :a, 1 } }.value }
+e = Enumerator.new { |y| throw :a, 1 }; p try { catch(:a) { e.next } }
+f = Fiber.new { catch(:a) { Fiber.yield 1; throw :a, 3 } }
+p f.resume, try { throw :a }, f.resume, try { throw :a }
+f = Fiber.new { catch(:a) { g = Fiber.new { catch(:b) { Fiber.yield 1; throw :b, 2 } }; [g.resume, g.resume, throw(:a, 3)] } }
+p f.resume
+# no rescue on the way sees it
+log = []
+p catch(:a) { begin; throw :a, 1; rescue Exception; 5; ensure; log << :ensure; end }, log
+p catch(:a) { catch(:b) { throw :a, 1 }; 2 }, catch(:a) { [:o, catch(:a) { throw :a, 1 }] }, catch { |t| throw t, 7 }
+p catch(:a) { loop { [1].map { throw :a, [8, 9] } } }, catch(:a) { throw :a }, catch(1.5) { throw 1.5, 2 }
+p try { catch("a") { throw "a", 1 } }, try { throw :none }
+begin; catch(:a) { raise "x" }; rescue; end
+[1].each { catch(:a) { break } }
+p try { throw :a, 1 }
+### jumps_after_raise
+# the method raised after saving the block, so nothing is left to jump to
+def try; yield; rescue LocalJumpError => e; [e.class, e.message]; end
+def keep(&b); $b = b; $r = proc { return 5 }; raise "boom"; end
+begin; keep { break 5 }; rescue => e; p e.message; end
+p try { $b.call }, try { $r.call }
+def keep_int(&b); $b = b; Integer("z"); end
+n = 0
+begin; n += 1; keep_int { break n }; rescue ArgumentError; retry if n < 3; end
+p try { $b.call }
+begin; lambda { $r = proc { return 5 }; raise "x" }.call; rescue; end
+p try { $r.call }
+def default(a = ($r = proc { return 5 }; raise "x")); end
+begin; default; rescue; end
+p try { $r.call }
+begin; lambda { |a = ($r = proc { return 5 }; raise "x")| 1 }.call; rescue; end
+p try { $r.call }
+def keep_throw(&b); $b = b; throw :q; end
+catch(:q) { keep_throw { break 5 } }
+p try { $b.call }
+puts "still running"

@@ -588,9 +588,14 @@ public abstract class MN : Code
 
 public class Env
 {
-    // where a return to this method can work
-    public readonly int Thread = Environment.CurrentManagedThreadId;
+    /// <summary>Where a return to this call can work.</summary>
+    public readonly int Context = RT.Context;
+
+    /// <summary>The call is over; no return can reach it.</summary>
     public bool Dead;
+
+    /// <summary>The call is one of a lambda, so a return in a block inside it ends it.</summary>
+    public bool Lambda;
 }
 
 // A closure instance is the compiled block object itself: fields = captured env + self.
@@ -604,8 +609,8 @@ public abstract class Proc : RBasic
     public int Arity,
         MaxArgs = -1;
 
-    // where a break out of this block can work
-    public readonly int Thread = Environment.CurrentManagedThreadId;
+    /// <summary>Where a break out of this block can work.</summary>
+    public readonly int Context = RT.Context;
 
     protected Proc()
         : base(CProc) { }
@@ -954,43 +959,43 @@ public sealed class ProcCall : MN
     public override Value Call0(Value s, Proc b)
     {
         var p = (Proc)s.O;
-        return Un(p.Call0(p.Self, b), p);
+        return Un(p.Call0(p.Self, b));
     }
 
     public override Value Call1(Value s, Proc b, Value x)
     {
         var p = (Proc)s.O;
-        return Un(p.Call1(p.Self, b, x), p);
+        return Un(p.Call1(p.Self, b, x));
     }
 
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         var p = (Proc)s.O;
-        return Un(p.Call2(p.Self, b, x, y), p);
+        return Un(p.Call2(p.Self, b, x, y));
     }
 
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         var p = (Proc)s.O;
-        return Un(p.CallN(p.Self, b, a), p);
+        return Un(p.CallN(p.Self, b, a));
     }
 
     public override async Task<Value> ACall0(Value s, Proc b)
     {
         var p = (Proc)s.O;
-        return Un(await p.ACall0(p.Self, b), p);
+        return Un(await p.ACall0(p.Self, b));
     }
 
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         var p = (Proc)s.O;
-        return Un(await p.ACall1(p.Self, b, x), p);
+        return Un(await p.ACall1(p.Self, b, x));
     }
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var p = (Proc)s.O;
-        return Un(await p.ACallN(p.Self, b, a), p);
+        return Un(await p.ACallN(p.Self, b, a));
     }
 }
 
@@ -1006,17 +1011,19 @@ public sealed class ProcMethod : MN
         MaxArgs = p.MaxArgs;
     }
 
-    public override Value Call0(Value s, Proc b) => P.Call0(s, b);
+    public override Value Call0(Value s, Proc b) => Un(P.Call0(s, b));
 
-    public override Value Call1(Value s, Proc b, Value x) => P.Call1(s, b, x);
+    public override Value Call1(Value s, Proc b, Value x) => Un(P.Call1(s, b, x));
 
-    public override Value CallN(Value s, Proc b, Value[] a) => P.CallN(s, b, a);
+    public override Value CallN(Value s, Proc b, Value[] a) => Un(P.CallN(s, b, a));
 
-    public override async Task<Value> ACall0(Value s, Proc b) => await P.ACall0(s, b);
+    public override async Task<Value> ACall0(Value s, Proc b) => Un(await P.ACall0(s, b));
 
-    public override async Task<Value> ACall1(Value s, Proc b, Value x) => await P.ACall1(s, b, x);
+    public override async Task<Value> ACall1(Value s, Proc b, Value x) =>
+        Un(await P.ACall1(s, b, x));
 
-    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await P.ACallN(s, b, a);
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+        Un(await P.ACallN(s, b, a));
 }
 
 public sealed class AttrR : M0
@@ -1420,6 +1427,8 @@ public sealed class FiberObj : RBasic
     public bool Done,
         Running;
     FiberObj prev;
+    readonly int context = NewContext();
+    CatchFrame catches;
 
     public FiberObj()
         : base(CFiber) { }
@@ -1436,6 +1445,8 @@ public sealed class FiberObj : RBasic
             : new RArray(a);
         prev = CurFiber;
         CurFiber = this;
+        var (outerContext, outerCatches) = (Context, Catches);
+        (Context, Catches) = (context, catches);
         Running = true;
         try
         {
@@ -1451,13 +1462,15 @@ public sealed class FiberObj : RBasic
             if (t.IsCompleted)
             {
                 Done = true;
-                return Un(t.GetAwaiter().GetResult());
+                return t.GetAwaiter().GetResult();
             }
             return X;
         }
         finally
         {
             CurFiber = prev;
+            catches = Catches;
+            (Context, Catches) = (outerContext, outerCatches);
             Running = false;
         }
     }
@@ -2807,7 +2820,55 @@ public static partial class RT
     public static bool SuperDef(Value self, Code home) =>
         ClassOf(self).FindAfter(home.Owner, home.Name) != null;
 
-    public static Value Unw(object tag, Value v) => new(new UnwObj { Tag = tag, V = v });
+    [ThreadStatic]
+    static int context;
+    static int contexts;
+
+    internal static int NewContext() => Interlocked.Increment(ref contexts);
+
+    /// <summary>
+    /// Identifies the running fiber, or the thread outside of any. Each has a stack of its own, which no jump can leave.
+    /// Numbers are not used again, unlike those of .NET threads.
+    /// </summary>
+    public static int Context
+    {
+        [MethodImpl(256)]
+        get => context != 0 ? context : context = NewContext();
+        internal set => context = value;
+    }
+
+    /// <summary>A break in a block: ends the call that the block was given to, or just the block if it is a lambda.</summary>
+    public static Value Break(Proc block, Value v)
+    {
+        if (block.Lambda)
+            return v;
+        if (block.Dead || block.Context != Context)
+            throw Err(CLocalJump, "break from proc-closure");
+        return new(new UnwObj { Tag = block, V = v });
+    }
+
+    /// <summary>A return in a block, to the method or lambda around it.</summary>
+    public static Value Return(Env target, Value v)
+    {
+        if (target.Dead || target.Context != Context)
+            throw Err(CLocalJump, "unexpected return");
+        return new(new UnwObj { Tag = target, V = v });
+    }
+
+    /// <summary>A running call of Kernel#catch. Leave returns from it.</summary>
+    internal sealed record CatchFrame(Value Tag, Proc Leave, CatchFrame Outer);
+
+    /// <summary>The calls of Kernel#catch that a throw can reach, innermost first.</summary>
+    [ThreadStatic]
+    internal static CatchFrame Catches;
+
+    internal static Value FindCatch(Value tag)
+    {
+        for (var c = Catches; c != null; c = c.Outer)
+            if (c.Tag.O == tag.O && c.Tag.N == tag.N)
+                return c.Leave;
+        return Nil;
+    }
 
     [MethodImpl(256)]
     public static bool IsUnw(Value v) => v.O != null && v.O.GetType() == typeof(UnwObj);
@@ -2817,53 +2878,18 @@ public static partial class RT
     public static Value UnwVal(Value v) => ((UnwObj)v.O).V;
 
     [MethodImpl(256)]
-    public static Value Un(Value v) => IsUnw(v) ? UnThrow(v, null) : v;
+    public static Value Un(Value v) => IsUnw(v) ? UnThrow(v) : v;
 
-    [MethodImpl(256)]
-    public static Value Un(Value v, Proc p) => IsUnw(v) ? UnThrow(v, p) : v;
-
-    static Value UnThrow(Value v, Proc p)
+    // Break and Return made sure that the target is running, further down this stack.
+    static Value UnThrow(Value v)
     {
         var u = (UnwObj)v.O;
-        if (p != null && p.Lambda && u.Tag == p)
-            return u.V;
-        var (dead, thread) = u.Tag switch
-        {
-            Proc b => (b.Dead, b.Thread),
-            Env e => (e.Dead, e.Thread),
-            _ => throw new UnreachableException(),
-        };
-        // On another thread it cannot be reached, even while it is still running.
-        if (dead || thread != Environment.CurrentManagedThreadId)
-            throw StrayJump(u.Tag);
         throw new Unwind(u.Tag, u.V);
     }
 
-    static RubyError StrayJump(object tag) =>
-        Err(CLocalJump, tag is Env ? "unexpected return" : "break from proc-closure");
+    public static bool UnwindsTo(object e, object tag) => e is Unwind u && u.Tag == tag;
 
-    /// <summary>The outermost call of a thread: no jump gets past it.</summary>
-    static Value CallThreadBlock(Proc b, Value[] a)
-    {
-        try
-        {
-            return Un(b.CallN(b.Self, null, a), b);
-        }
-        // Its target ended without being marked dead, by an exception, on an earlier thread with the same id.
-        catch (Unwind u)
-        {
-            throw StrayJump(u.Tag);
-        }
-    }
-
-    [StackTraceHidden]
-    public static Value Caught(Exception e, object tag)
-    {
-        if (e is Unwind u && u.Tag == tag)
-            return u.V;
-        System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
-        return Nil;
-    }
+    public static Value Unwound(object e) => ((Unwind)e).V;
 
     [StackTraceHidden]
     public static void Rethrow(Exception e)

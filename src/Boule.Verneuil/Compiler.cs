@@ -590,9 +590,10 @@ public sealed class Compiler
         {
             var q = s;
             while (q.Block && !q.Lam)
+            {
                 q = q.P;
-            if (q != s)
-                q.Tag = true;
+                q.Tag = true; // a block in between may turn out to be a lambda, or the body of define_method
+            }
         }
         var t = x.GetType();
         if (!lv.TryGetValue(t, out var f))
@@ -1111,6 +1112,13 @@ sealed class Fn
                 g.Emit(Ldfld, ef);
                 g.Emit(Stfld, s.EnvP);
             }
+            if (s.Tag && s.Block)
+            {
+                L(env);
+                g.Emit(Ldarg_0);
+                g.Emit(Ldfld, typeof(Proc).GetField("Lambda"));
+                g.Emit(Stfld, typeof(Env).GetField("Lambda"));
+            }
         }
         foreach (var l in locals.Concat(names).Distinct())
         {
@@ -1125,51 +1133,39 @@ sealed class Fn
             StL(l, 0, t);
             Fr(t);
         }
-        if (simple)
-            for (int i = 0; i < names.Length; i++)
+        // a default value can contain a block that returns, too
+        void Run()
+        {
+            if (simple)
+                for (int i = 0; i < names.Length; i++)
+                {
+                    var t = T();
+                    g.Emit(Ldarg, i + 3);
+                    St(t);
+                    StL(names[i], 0, t);
+                    Fr(t);
+                }
+            else
+                Params(ps);
+            if (ps?.block is BlockParameterNode { name: { } bn })
             {
+                g.Emit(Ldarg_2);
+                R("ProcVal");
                 var t = T();
-                g.Emit(Ldarg, i + 3);
                 St(t);
-                StL(names[i], 0, t);
+                StL(bn, 0, t);
                 Fr(t);
             }
-        else
-            Params(ps);
-        if (ps?.block is BlockParameterNode { name: { } bn })
-        {
-            g.Emit(Ldarg_2);
-            R("ProcVal");
-            var t = T();
-            St(t);
-            StL(bn, 0, t);
-            Fr(t);
+            E(body);
+            St(ret);
         }
         if (s.Tag)
         {
-            var ex = g.DeclareLocal(typeof(Exception));
-            var h = g.DefineLabel();
             var ok = g.DefineLabel();
-            cx.Add(new Ctx());
             var outer = retL;
             retL = ok;
-            g.BeginExceptionBlock();
-            E(body);
-            St(ret);
-            g.Emit(Leave, ok);
-            g.BeginCatchBlock(typeof(Exception));
-            St(ex);
-            g.Emit(Leave, h);
-            g.EndExceptionBlock();
-            cx.RemoveAt(0);
+            JumpTarget(() => L(env), "KillE", ret, ok, Run);
             retL = outer;
-            g.Emit(Br, ok);
-            g.MarkLabel(h);
-            L(ex);
-            L(env);
-            R("Caught");
-            St(ret);
-            g.MarkLabel(ok);
             var dn = g.DefineLabel();
             L(ret);
             R("IsUnw");
@@ -1182,17 +1178,40 @@ sealed class Fn
             R("UnwVal");
             St(ret);
             g.MarkLabel(dn);
-            L(env);
-            R("KillE");
         }
         else
-        {
-            E(body);
-            St(ret);
-        }
+            Run();
         g.MarkLabel(retL);
         L(ret);
         g.Emit(Ret);
+    }
+
+    /// <summary>
+    /// Emits code that an Unwind to <paramref name="tag"/> can end, with its value as the result. A filter picks that one, so
+    /// all others pass without being caught and thrown again: a deep stack would make that slow. However the code ends, the
+    /// tag is dead afterwards.
+    /// </summary>
+    void JumpTarget(Action tag, string kill, LocalBuilder result, Label end, Action code)
+    {
+        cx.Add(new Ctx());
+        g.BeginExceptionBlock();
+        g.BeginExceptionBlock();
+        code();
+        g.Emit(Leave, end);
+        g.BeginExceptFilterBlock();
+        tag();
+        R("UnwindsTo");
+        g.BeginCatchBlock(null);
+        R("Unwound");
+        St(result);
+        g.Emit(Leave, end);
+        g.EndExceptionBlock();
+        g.BeginFinallyBlock();
+        tag();
+        R(kill);
+        g.EndExceptionBlock();
+        cx.RemoveAt(cx.Count - 1);
+        g.MarkLabel(end);
     }
 
     void Params(ParametersNode p)
@@ -1720,7 +1739,7 @@ sealed class Fn
                     St(t);
                     g.Emit(Ldarg_0);
                     L(t);
-                    R("Unw");
+                    R("Break");
                     St(ret);
                     Fr(t);
                     JumpOut(0, retL);
@@ -2161,12 +2180,24 @@ sealed class Fn
         g.Emit(Brfalse, nl);
         JumpOut(0, retL);
         g.MarkLabel(nl);
-        var q = s;
-        while (q.Block && !q.Lam)
-            q = q.P;
+        // to the nearest lambda around it, else to the method
+        var target = g.DeclareLocal(typeof(Env));
+        var found = g.DefineLabel();
+        var q = s.P;
+        for (; q.Block && !q.Lam; q = q.P)
+        {
+            LoadEnv(q);
+            St(target);
+            L(target);
+            g.Emit(Ldfld, typeof(Env).GetField("Lambda"));
+            g.Emit(Brtrue, found);
+        }
         LoadEnv(q);
+        St(target);
+        g.MarkLabel(found);
+        L(target);
         L(ret);
-        R("Unw");
+        R("Return");
         St(ret);
         JumpOut(0, retL);
         Dead();
@@ -3874,27 +3905,18 @@ sealed class Fn
             return;
         }
         var r = T();
-        var ex = g.DeclareLocal(typeof(Exception));
-        var H = g.DefineLabel();
         var end = g.DefineLabel();
-        cx.Add(new Ctx());
-        g.BeginExceptionBlock();
-        call();
-        St(r);
-        g.Emit(Leave, end);
-        g.BeginCatchBlock(typeof(Exception));
-        St(ex);
-        g.Emit(Leave, H);
-        g.EndExceptionBlock();
-        cx.RemoveAt(cx.Count - 1);
-        g.MarkLabel(H);
-        L(ex);
-        L(p);
-        R("Caught");
-        St(r);
-        g.MarkLabel(end);
-        L(p);
-        R("KillP");
+        JumpTarget(
+            () => L(p),
+            "KillP",
+            r,
+            end,
+            () =>
+            {
+                call();
+                St(r);
+            }
+        );
         L(r);
         Fr(r);
         Prop(p);
