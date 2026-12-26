@@ -24,7 +24,7 @@ public static partial class RT
         if (G["$VERBOSE"].IsNil)
             return;
         var at = Backtrace.Current(0) is [var f, ..] ? $"{f.File}:{f.Line}: " : "";
-        Send(G["$stderr"], "write", V($"{at}warning: {message}\n"));
+        WriteWarning($"{at}warning: {message}\n");
     }
 
     /// <summary>Runs the Hash#default a subclass may have overridden; null when it is the built-in one.</summary>

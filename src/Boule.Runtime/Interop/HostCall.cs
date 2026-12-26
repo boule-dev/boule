@@ -63,7 +63,7 @@ static class HostCall
             RT.CurError = outerError;
             depth = level - 1;
             if (depth == 0)
-                RT.Out.Flush();
+                RT.Out.TryFlush();
         }
     }
 

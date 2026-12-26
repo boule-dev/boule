@@ -31,9 +31,12 @@ public static partial class RT
     }
 
     // unbuffered under a debugger, so output appears as the user steps
-    public static readonly Stream Out = System.Diagnostics.Debugger.IsAttached
-        ? Console.OpenStandardOutput()
-        : Stream.Synchronized(new BufferedStream(Console.OpenStandardOutput(), 65536));
+    public static readonly StandardStream Out = new(
+        System.Diagnostics.Debugger.IsAttached
+            ? Console.OpenStandardOutput()
+            : Stream.Synchronized(new BufferedStream(Console.OpenStandardOutput(), 65536)),
+        "<STDOUT>"
+    );
 
     /// <summary>Ruby runs inside somebody else's program, which exit must not end.</summary>
     public static bool Embedded;
@@ -631,28 +634,6 @@ public static partial class RT
 
     public static bool IsNil(Value v) => v.IsNil;
 
-    static void WriteS(Value v)
-    {
-        if (v.O is RString s)
-            Out.Write(s.Sp);
-        else
-            Out.Write(Encoding.UTF8.GetBytes(ToS(v)));
-    }
-
-    static void Puts(Value v)
-    {
-        if (Plain(v).O is RArray a)
-        {
-            foreach (var x in a.Sp)
-                Puts(x);
-            return;
-        }
-        var s = v.O as RString ?? new RString(ToS(v));
-        Out.Write(s.Sp);
-        if (s.L == 0 || s.B[s.L - 1] != '\n')
-            Out.WriteByte(10);
-    }
-
     static RClass Cl(string n, RClass s, bool m = false)
     {
         var c = new RClass(n, s, m);
@@ -721,7 +702,9 @@ public static partial class RT
                 throw Err(CTypeError, $"allocator undefined for {ClassOf(v).Real().Name}");
             case RObject o:
             {
-                var n = new RObject(o.Class.Real()) { Shape = o.Shape };
+                var c = o.Class.Real();
+                var n = o is IoObj io ? new IoObj(c, io.Stream) : new RObject(c);
+                n.Shape = o.Shape;
                 for (int i = 0; i < o.Shape.Names.Length; i++)
                     n.Slot(i) = o.Slot(i);
                 if (ClassOf(v).Find("initialize_copy") is { } m)
@@ -815,6 +798,11 @@ public static partial class RT
             Fz(a.O);
             return Nil;
         });
+        D1(prim, "write_warning", (s, a) =>
+        {
+            WriteWarning(a);
+            return Nil;
+        });
         D1(prim, "set_last_match", (s, a) => LastMatch = a);
         DA(prim, "need_boundary", 2, 2, (s, b, a) =>
         {
@@ -896,34 +884,6 @@ public static partial class RT
         Def(B, "instance_eval", new InstExec { Eval = true });
         Def(K, "send", new Send());
         Def(K, "public_send", new Send());
-        DN(K, "puts", (s, b, a) =>
-        {
-            if (a.Length == 0)
-                Out.WriteByte(10);
-            foreach (var x in a)
-                if (x.O is RArray { L: 0 })
-                    Out.WriteByte(10);
-                else
-                    Puts(x);
-            return Nil;
-        });
-        DN(K, "print", (s, b, a) =>
-        {
-            foreach (var x in a)
-                WriteS(x);
-            return Nil;
-        });
-        DN(K, "p", (s, b, a) =>
-        {
-            foreach (var x in a)
-            {
-                Out.Write(Encoding.UTF8.GetBytes(Inspect(x)));
-                Out.WriteByte(10);
-            }
-            return a.Length == 0 ? Nil
-                : a.Length == 1 ? a[0]
-                : new RArray(a);
-        });
         DN(K, "raise", (s, b, a) =>
         {
             if (a.Length == 0)
@@ -1162,16 +1122,6 @@ public static partial class RT
         FN format = (s, b, a) => Format.Run(ToStr(a[0]), a[1..]);
         DA(K, "format", 1, -1, format);
         DA(K, "sprintf", 1, -1, format);
-        DA(K, "printf", 0, -1, (s, b, a) =>
-        {
-            if (a.Length == 0)
-                return Nil;
-            if (a[0].O is RString)
-                Out.Write(((RString)format(s, b, a).O).Sp);
-            else
-                Send(a[0], "write", format(s, b, a[1..]));
-            return Nil;
-        });
         // Integer(x, base = 0, exception: true), Float(x, exception: true)
         static Value Quietly(RHash opt, Func<Value> f)
         {
@@ -1682,20 +1632,7 @@ public static partial class RT
         DN(CClass, "inherited", (s, b, a) => Nil);
         if (!CObject.K.ContainsKey("IO"))
             Cl("IO", CObject);
-        G["$stdout"] = G["$stderr"] = new RObject((RClass)CObject.K["IO"].O);
-        CObject.K["STDOUT"] = G["$stdout"];
-        CObject.K["STDERR"] =
-            CObject.K["STDIN"] =
-            G["$stdin"] =
-                new RObject((RClass)CObject.K["IO"].O);
-        DN(CObject.K["IO"].O as RClass, "flush", (s, b, a) => s);
-        DN(CObject.K["IO"].O as RClass, "sync=", (s, b, a) => a[0]);
-        DN(CObject.K["IO"].O as RClass, "write", (s, b, a) =>
-        {
-            foreach (var x in a)
-                WriteS(x);
-            return Nil;
-        });
+        InitStandardStreams();
         var Th = Cl("Thread", CObject);
         DN(Sing(Th), "new", (s, b, a) =>
         {
@@ -1883,7 +1820,7 @@ public static partial class RT
             {
                 foreach (var x in a)
                     if (x.O is not RHash)
-                        Send(G["$stderr"], "write", V(ToS(x) + "\n"));
+                        WriteWarning(ToS(x) + "\n");
                 return Nil;
             });
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());

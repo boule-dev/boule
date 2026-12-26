@@ -428,4 +428,21 @@ public class HostingTests
                 )
                 .Inspect()
         );
+
+    [Fact]
+    public void PrintsToATextWriter()
+    {
+        var before = Ruby.Eval("$stdout");
+        var writer = new StringWriter();
+        Ruby.SetGlobal("$stdout", writer);
+        try
+        {
+            Ruby.Eval("puts 'a {0}', [1, nil]; print 'b', 2; p :c; printf(\"%03d\\n\", 7); puts");
+        }
+        finally
+        {
+            Ruby.SetGlobal("$stdout", before);
+        }
+        Assert.Equal("a {0}\n1\n\nb2:c\n007\n\n", writer.ToString());
+    }
 }
