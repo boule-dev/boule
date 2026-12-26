@@ -40,7 +40,7 @@ public unsafe partial class Loader
         byte[] source,
         string file,
         int line = 1,
-        List<string[]> scopes = null,
+        List<(string[] Names, byte Forwarding)> scopes = null,
         List<(int Start, int Length)> comments = null,
         bool known = false,
         string encoding = null
@@ -58,11 +58,11 @@ public unsafe partial class Loader
         bw.Write(new byte[7]);
         bw.Write(scopes?.Count ?? 0);
         if (scopes != null)
-            foreach (var s in scopes)
+            foreach (var (names, forwarding) in scopes)
             {
-                bw.Write(s.Length);
-                bw.Write((byte)0);
-                foreach (var l in s)
+                bw.Write(names.Length);
+                bw.Write(forwarding);
+                foreach (var l in names)
                 {
                     var b0 = Encoding.UTF8.GetBytes(l);
                     bw.Write(b0.Length);

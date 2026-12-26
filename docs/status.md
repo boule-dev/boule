@@ -12,15 +12,15 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
 | **core/array** | 2815 / 2884 (97.6%) |
-| **core/string** | 3846 / 3944 (97.5%) |
+| **core/string** | 3853 / 3944 (97.7%) |
 | **core/time** | 626 / 643 (97.4%) |
 | **core/env**, **core/dir** | 97.5%, 93.5% |
-| **library/stringio** | 681 / 694 (98.1%) |
-| core/enumerable, core/regexp, core/symbol, core/rational | 86% - 93% |
-| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 60% - 84% |
+| **library/stringio** | 682 / 694 (98.3%) |
+| core/enumerable, core/regexp, core/symbol, core/rational | 87% - 93% |
+| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 60% - 86% |
 | core/range | 53% |
 | core/enumerator, core/fiber, core/proc, core/file | 28% - 39% |
-| all selected areas | 15299 / 17624 (86.8%) |
+| all selected areas | 15505 / 17624 (88.0%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
@@ -50,21 +50,25 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - `$.` is not set by reading, and `ARGF` (`$<`) does not exist
 - Writing to a closed pipe (`| head -1`) is not an `Errno::EPIPE`, because .NET ignores it: the program runs on
 - `$~` and friends are per thread, not per frame
-- `eval` works only when called without a receiver or on a Binding, so not as `Kernel.eval`. Strings given to `instance_eval` and
-  `class_eval` see no local variables, and a `return` in them ends only that code
+- `Proc#binding` does not exist. `method(:eval).call` and `eval` under an alias see no local variables, and neither does a string that
+  reaches `instance_eval` or `class_eval` in another way than by a call with that name or `send` with a literal one. In a DLL without its
+  Ruby source (`EmbedRubySource` false, `boule build`) no string given to these sees them, and a `return` in it ends only that code; the
+  build warns about each (BOULE0004)
+- `Fiber.yield` inside a string of code raises a `FiberError`
+- `Binding#local_variable_set` refuses names that are keywords
 - `exit` in a `Thread` ends the program without running the `ensure` blocks of the main thread. A signal such as Ctrl-C ends it without
   `at_exit` blocks
 - Methods are Procs that know their receiver: there are no classes `Method` and `UnboundMethod`. `private` called through `send` in a
-  `Class.new { }` block does not act on the methods after it. Strings given to `instance_eval` do not see the caller's constants
-  and class variables. `load(file, module)` ignores the module. `TOPLEVEL_BINDING` has no local variables
+  `Class.new { }` block does not act on the methods after it. `load(file, module)` ignores the module
 - `Fiber#raise` cannot raise in a Fiber that is waiting for the current one
-- Files using `eval` or `binding` cannot be saved to a DLL or cached
+- Files using `eval` or `binding` cannot be saved to a DLL or cached. Those that give a string to `instance_eval`, `class_eval` or
+  `module_eval` cannot be cached
 - Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,
   and a method defined in a block shows without its class. In a resumed Fiber, callers above the rescuing method are missing,
   also from `caller`
 - Debugging is tested with netcoredbg only, not with Visual Studio or the C# extension's debugger. Variables captured by a
   block appear under `captured` or `this.e` with a `v_` prefix, and netcoredbg shows a value's Ruby form in its `Inspect` member
-- `--debug` is ignored for files that use `eval` or `binding`
+- `--debug` is ignored for files that use `eval` or `binding`, or give a string to `instance_eval`, `class_eval` or `module_eval`
 - Refinements: `Module.used_refinements` lists each one once, where CRuby repeats those of the scopes around. A Proc from
   `:name.to_proc` sees the refinements of the place that made it, in CRuby those of the place that calls it. After `public :m` in
   a refinement, calls go to the method that `m` was then. `import_methods` cannot take a method from a DLL made by `boule build`

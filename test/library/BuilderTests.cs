@@ -607,6 +607,46 @@ public sealed class BuilderTests : IDisposable
     public void EvalNeedsTheSource() =>
         Assert.Contains("needs its source", Build("eval('1')", b => b.EmbedSource = false));
 
+    public static TheoryData<string, string> Strings =>
+        new()
+        {
+            { "'x'.instance_eval('n')", "instance_eval" },
+            { "String.class_eval('n')", "class_eval" },
+            { "'x'&.instance_eval('n')", "instance_eval" },
+            { "'x'.send(:instance_eval, 'n')", "instance_eval" },
+            { "('x'.instance_eval('return 5'); 6)", "instance_eval" },
+        };
+
+    string UsingString(string code) => $"module M{name}\n  #: (Integer) -> Integer\n  def self.one(n) =\n    {code}\nend";
+
+    [Theory]
+    [MemberData(nameof(Strings))]
+    public void StringsSeeVariables(string code, string method)
+    {
+        Assert.Contains(method, code);
+        Assert.Equal("", Build(UsingString(code)));
+        Assert.Equal(5L, Call(Load(), "M" + name, "One", 5L));
+    }
+
+    [Theory]
+    [MemberData(nameof(Strings))]
+    public void WithoutTheSourceStringsSeeNoVariables(string code, string method)
+    {
+        Assert.Equal(
+            $"{name.ToLowerInvariant()}.rb(4,1): warning BOULE0004: a string given to {method} sees no local variables in a DLL without its source",
+            Build(UsingString(code), b => b.EmbedSource = false)
+        );
+        var library = Load();
+        if (code.Contains("return"))
+            Assert.Equal(6L, Call(library, "M" + name, "One", 5L)); // it ends only the string
+        else
+            Assert.Contains("'n'", Assert.Throws<RubyException>(() => Call(library, "M" + name, "One", 5L)).Message);
+    }
+
+    [Fact]
+    public void BlocksNeedNoSource() =>
+        Assert.Equal("", Build("'x'.instance_eval { size }\n'x'.instance_eval(&:size)", b => b.EmbedSource = false));
+
     [Fact]
     public void TriesAgainAfterAFailedLoad()
     {

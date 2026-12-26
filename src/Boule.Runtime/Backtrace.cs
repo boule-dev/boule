@@ -40,9 +40,11 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>A method in C#, where one Call method may call another.</summary>
     public bool Builtin => lines == null;
 
-    /// <summary>Code given to eval; EvalTop is its outermost body, which the enclosing scope reached through Kernel#eval.</summary>
-    public bool InEval,
-        EvalTop;
+    /// <summary>Code given to eval</summary>
+    public bool InEval;
+
+    /// <summary>For the outermost body of that, the method that ran it, such as Kernel#eval</summary>
+    public string EvaluatedBy;
 
     public static byte[] Encode(
         List<(int Offset, int Line)> sync,
@@ -255,8 +257,8 @@ public static class Backtrace
             if (label.EndsWith("<main>") && e.Info.File != MainFile && !e.Info.InEval)
                 label = label.Replace("<main>", "<top (required)>");
             r.Add(new(e.Info.File, line, label));
-            if (e.Info.EvalTop)
-                pending.Add("Kernel#eval");
+            if (e.Info.EvaluatedBy is { } via)
+                pending.Add(via);
         }
         return r;
     }

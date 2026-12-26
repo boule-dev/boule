@@ -191,12 +191,21 @@ public static partial class RT
             SetConst(c, ConstantName(c, a[0]), a[1], null);
             return a[1];
         });
-        D0(M, "constants", s => new RArray(
-            ((RClass)s.O)
-                .K.Keys.Where(k => k[0] != '@' && !IsHidden((RClass)s.O, k))
-                .Select(k => (Value)RSymbol.Get(k))
-                .ToArray()
-        ));
+        DA(M, "constants", 0, 1, (s, b, a) =>
+        {
+            var c = (RClass)s.O;
+            IEnumerable<RClass> holders =
+                a.Length > 0 && !Truthy(a[0]) ? [c]
+                : c == CObject ? c.Ancestors()
+                : c.Ancestors().TakeWhile(x => x != CObject);
+            return new RArray(
+                holders.Prepend(c).Distinct()
+                    .SelectMany(x => x.K.Keys.Where(k => k[0] != '@' && !IsHidden(x, k)))
+                    .Distinct()
+                    .Select(k => (Value)RSymbol.Get(k))
+                    .ToArray()
+            );
+        });
         DN(M, "private_constant", (s, b, a) => HideConstants((RClass)s.O, a, true));
         DN(M, "public_constant", (s, b, a) => HideConstants((RClass)s.O, a, false));
         D1(M, "const_missing", (s, a) => throw NoConst((RClass)s.O, Str(a)));
@@ -264,7 +273,7 @@ public static partial class RT
     static RClass CvScope(Code h)
     {
         var at = h.Cref;
-        while (at != null && at.C.IsSing)
+        while (at != null && (at.C.IsSing || at.OnlyConstants))
             at = at.P;
         return at?.C
             ?? (h.Cref?.C.Attached as RClass)

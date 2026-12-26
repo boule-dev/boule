@@ -792,6 +792,7 @@ public static partial class RT
                     StringIOObj => new StringIOObj(c),
                     TimeObj => new TimeObj(c),
                     RStruct r => new RStruct(c, r.Fields),
+                    BindObj b => MkBind(b.Variables.Env, b.Variables.Scope, b.Self, b.Home, b.Blk, b.File, b.Line),
                     _ => new RObject(c),
                 };
                 n.Shape = o.Shape;
@@ -946,7 +947,7 @@ public static partial class RT
         FalseO.Class = CFalse;
         FloatTag.Class = CFloat;
         Main = new RObject(CObject);
-        CObject.K["TOPLEVEL_BINDING"] = MkBind(null, new Scope(), Main, new BodyCode(), null); // without the variables of the program
+        CObject.K["TOPLEVEL_BINDING"] = MkBind(null, new Scope(), Main, new BodyCode(), null, "<main>", 1); // without the variables of the program, until the compiler adds them
         CFloat.K["INFINITY"] = double.PositiveInfinity;
         CFloat.K["NAN"] = double.NaN;
         CFloat.K["EPSILON"] = Math.BitIncrement(1.0) - 1;
@@ -1143,19 +1144,43 @@ public static partial class RT
         D1(CBinding, "local_variable_get", lvg);
         DN(CBinding, "local_variable_set", (s, b, a) =>
         {
-            var (e, f) = BLocal((BindObj)s.O, VariableOf(s, a[0]));
-            if (f != null)
-                CapturedLocal.Slot(e, f).Set(a[1]);
+            var name = VariableOf(s, a[0]);
+            if (!CanBeVariable(name))
+                throw Err(CNameError, $"wrong local variable name '{name}' for {AnyS(s)}");
+            var binding = (BindObj)s.O;
+            var (e, f) = BLocal(binding, name);
+            if (f == null)
+            {
+                EvalB(new RString(name + " = nil"), binding, "(eval)", 1, null, true);
+                (e, f) = BLocal(binding, name);
+            }
+            CapturedLocal.Slot(e, f).Set(a[1]);
             return a[1];
         });
         D1(CBinding, "local_variable_defined?", (s, a) =>
             BLocal((BindObj)s.O, VariableOf(s, a)).Item2 != null
         );
         D0(CBinding, "receiver", s => ((BindObj)s.O).Self);
-        D0(CBinding, "local_variables", s => EvalCall([], (BindObj)s.O, "local_variables", "", 0));
-        DN(CBinding, "eval", (s, b, a) =>
-            EvalCall([a[0], s, .. a[1..]], (BindObj)s.O, "eval", "", 1)
-        );
+        D0(CBinding, "local_variables", s => Evaluate([], (BindObj)s.O, "local_variables"));
+        DA(CBinding, "eval", 1, 3, (s, b, a) => Un(Evaluate([a[0], s, .. a[1..]], MkBind(s), "eval", "Binding#eval")));
+        // it and _1, which are not variables. Only those of the block itself
+        static string ParameterOf(Value v) =>
+            Str(v) is ("it" or ['_', >= '1' and <= '9']) and var name ? name : throw Err(CNameError, $"'{Str(v)}' is not an implicit parameter");
+        static bool HasParameter(Value s, string name) => ((BindObj)s.O).S is var scope && scope.IsImplicit(name) && scope.Names.Contains(name);
+        D0(CBinding, "implicit_parameters", s =>
+            new RArray(((BindObj)s.O).S.Names.Where(((BindObj)s.O).S.IsImplicit).Select(n => (Value)RSymbol.Get(n)).ToArray()));
+        D1(CBinding, "implicit_parameter_defined?", (s, a) => HasParameter(s, ParameterOf(a)));
+        D1(CBinding, "implicit_parameter_get", (s, a) =>
+        {
+            var name = ParameterOf(a);
+            var (e, f) = HasParameter(s, name) ? BLocal((BindObj)s.O, name, true) : default;
+            return f == null
+                ? throw Err(CNameError, $"implicit parameter '{name}' is not defined for {AnyS(s)}")
+                : CapturedLocal.Slot(e, f).Get();
+        });
+        D0(CBinding, "source_location", s =>
+            new RArray([new RString(((BindObj)s.O).File), (long)((BindObj)s.O).Line]));
+        DefineEval();
         D0(CBinding, "irb", s => Nil);
         BootErrno();
         BootFile();
@@ -1369,7 +1394,9 @@ public static partial class RT
         D0(M, "hash", s => (long)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s.O));
         foreach (var n in new[] { "class_eval", "module_eval" })
             Def(M, n, new Scoped(0, 3, (active, s, b, a) =>
-                b == null ? EvalIn(s, (RClass)s.O, a, active) : ClsEval((RClass)s.O, b)
+                b == null ? EvalIn(s, (RClass)s.O, a, active)
+                : a.Length > 0 ? throw ArgErr(a.Length, 0)
+                : ClsEval((RClass)s.O, b)
             ));
         DN(M, "class_exec", (s, b, a) => InClass((RClass)s.O, b, a));
         // Exception
@@ -1895,6 +1922,16 @@ public static partial class RT
         Str(name) is var n && n is ['_', >= '1' and <= '9']
             ? throw NameErr($"numbered parameter '{n}' is not a local variable", binding, RSymbol.Get(n))
             : n;
+
+    static readonly string[] keywords =
+        ("__ENCODING__ __FILE__ __LINE__ BEGIN END alias and begin break case class def defined? do else elsif end ensure false for if in "
+            + "module next nil not or redo rescue retry return self super then true undef unless until when while yield").Split(' ');
+
+    static bool CanBeVariable(string name) =>
+        name.Length > 0
+        && (char.IsAsciiLetterLower(name[0]) || name[0] is '_' or >= '\x80')
+        && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or >= '\x80')
+        && !keywords.Contains(name);
 
     static Value ClsEval(RClass c, Proc b) => InClass(c, b, [c]);
 

@@ -397,6 +397,12 @@ public sealed class Cref
     public RClass C;
     public Cref P;
 
+    /// <summary>For a string given to instance_eval: its class variables are those of the code around it.</summary>
+    public bool OnlyConstants;
+
+    /// <summary>Not in Module.nesting.</summary>
+    public bool Unlisted;
+
     public Cref(RClass c, Cref p)
     {
         C = c;
@@ -1626,6 +1632,7 @@ public sealed class InstExec : MN, ICallerAware
                         "wrong number of arguments (given 0, expected 1..3)"
                     )
             )
+            : Eval && a.Length > 0 ? throw ArgErr(a.Length, 0)
             : Un(OnSingleton(b, s).CallN(s, null, A(s, a)));
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -1780,7 +1787,9 @@ public interface ICompilerHost
 
     /// <param name="refined">The code will run where refinements are active.</param>
     Code CompileString(byte[] source, string encoding, string file, int line, bool refined = false);
-    Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding);
+    /// <param name="via">The method that was called to run it, as backtraces show it.</param>
+    /// <param name="keep">The binding is to know the variables of the code afterwards.</param>
+    Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep);
 
     /// <summary>The def that starts at a byte of the source, with calls that see refinements.</summary>
     LazyUnit CompileMethod(byte[] source, string file, int line, int start, string label);
@@ -1803,7 +1812,11 @@ public sealed class Scope
     public FieldInfo EnvP;
     public Dictionary<string, FieldInfo> F = new();
     public string[] Names = [];
+    public bool HasIt; // "it" is there, but as the parameter and not a variable
     public string Label; // set for a def: Foo#bar
+
+    /// <summary>Whether it is a parameter such as _1, which nobody declared and which is not a variable.</summary>
+    public bool IsImplicit(string name) => name == "it" ? HasIt : name is ['_', >= '1' and <= '9'];
 
     public Scope NextEnv()
     {
@@ -1820,11 +1833,27 @@ public sealed class Scope
 
 public sealed class BindObj : RObject
 {
-    public Env E;
-    public Scope S;
+    sealed record Known(Env Env, Scope Scope);
+
+    volatile Known variables = new(null, null);
+
+    /// <summary>The variables, and the scope that tells where each is. Another thread may add some at any time.</summary>
+    public (Env Env, Scope Scope) Variables
+    {
+        get => variables is var v ? (v.Env, v.Scope) : default;
+        set => variables = new(value.Env, value.Scope);
+    }
+    public Env E => variables.Env;
+    public Scope S => variables.Scope;
+
+    /// <summary>Whether the code being compiled for it adds variables; until these are there, its thread holds the lock.</summary>
+    public bool Extends;
+    public readonly object Lock = new();
     public Value Self;
     public Code Home;
     public Proc Blk;
+    public string File; // where it was made
+    public int Line;
 
     public BindObj()
         : base(CBinding) { }
@@ -2532,8 +2561,29 @@ public static partial class RT
     public static Value ArrPost(RArray a, int lefts, int k, int post) =>
         ArrAt(a, Math.Max(a.L - post, lefts) + k);
 
-    public static Value EvalIn(Value self, RClass c, Value[] a, Refinements active = null)
+    /// <param name="around">What surrounds the call, if that is known.</param>
+    /// <param name="via">The method that was called, as backtraces show it.</param>
+    internal static Value EvalIn(Value self, RClass c, Value[] a, Refinements active = null, BindObj around = null, string via = null)
     {
+        if (a.Length is 0 or > 3)
+            throw ArgErr(a.Length, "1..3");
+        if (around != null)
+        {
+            var own = Lexical(around.Home).Clone();
+            (own.DefTarget, own.Single, own.IsBody) = (c, c == null ? new(self) : null, true);
+            (own.VisGiven, own.DefVis, own.ModFunc) = (false, Vis.Public, false);
+            if (c != null)
+                (own.Cref, own.Owner) = (new Cref(c, own.Cref), c);
+            else if (self.O is null or RSymbol or RBig || self.O == FloatTag)
+                own.Cref = new Cref(ClassOf(self), own.Cref) { OnlyConstants = true };
+            else
+            {
+                own.Cref = new Cref(ClassOf(self).Real(), own.Cref) { OnlyConstants = true, Unlisted = true };
+                own.Cref = new Cref(Sing(self), own.Cref);
+            }
+            var inside = MkBind(around.E, around.S, self, own, around.Blk, around.File, around.Line);
+            return EvalB(SourceOf(a[0]), inside, FileOf(a, 1) ?? NameOf(around), LineOf(a, 2), via);
+        }
         var h = new BodyCode { Cref = c == null ? null : new Cref(c, null), DefTarget = c };
         if (c == null)
             (h.IsBody, h.Single) = (true, new(self));
@@ -2541,8 +2591,8 @@ public static partial class RT
         var k = Host.CompileString(
             source.Sp.ToArray(),
             source.Enc.Name,
-            a.Length > 1 ? Str(a[1]) : EvalName(),
-            a.Length > 2 ? (int)a[2].N : 1,
+            FileOf(a, 1) ?? EvalName(),
+            LineOf(a, 2),
             active != null
         );
         k.Refs = active;
@@ -2551,6 +2601,10 @@ public static partial class RT
         k.Owner = c;
         return k.Call0(self, null);
     }
+
+    static string FileOf(Value[] a, int at) => a.Length > at ? ToStr(a[at]).ToString() : null;
+
+    static int LineOf(Value[] a, int at) => a.Length > at ? (int)ToLong(a[at]) : 1;
 
     static RString SourceOf(Value code)
     {
@@ -2563,15 +2617,33 @@ public static partial class RT
     /// <summary>What a string of code is called if the program does not say.</summary>
     static string EvalName() => Backtrace.Current(0) is [var at, ..] ? $"(eval at {at.File}:{at.Line})" : "(eval)";
 
-    public static BindObj MkBind(Env e, Scope s, Value self, Code home, Proc blk) =>
+    static string NameOf(BindObj at) => $"(eval at {at.File}:{at.Line})";
+
+    public static BindObj MkBind(Env e, Scope s, Value self, Code home, Proc blk, string file, int line) =>
         new()
         {
-            E = e,
-            S = s,
+            Variables = (e, s),
             Self = self,
             Home = home,
             Blk = blk,
+            File = file,
+            Line = line,
         };
+
+    /// <summary>One without variables, for a call that the compiler did not recognise, such as method(:binding).call.</summary>
+    static BindObj MkBind(Value self, Refinements active = null)
+    {
+        var home = new BodyCode { Refs = active };
+        var at = Backtrace.Current(0) is [var f, ..] ? f : default;
+        return MkBind(null, new Scope(), self, home, null, at.File ?? "(eval)", at.Line);
+    }
+
+    /// <summary>Adds the variables of a scope inside a binding to it.</summary>
+    public static void Extend(BindObj b, Env e, Scope s)
+    {
+        b.Variables = (e, s);
+        Monitor.Exit(b.Lock); // see EvalB
+    }
 
     /// <summary>Set once at startup by whoever embeds the runtime.</summary>
     public static ICompilerHost Host;
@@ -2586,9 +2658,22 @@ public static partial class RT
         return l;
     }
 
-    static Value EvalB(RString source, BindObj b, string file, int line)
+    static Value EvalB(RString source, BindObj b, string file, int line, string via, bool keep = false)
     {
-        var p = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b);
+        if (!keep)
+            return Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false).Call0(b.Self, null);
+        // From here until the new variables are there, no other thread can add any. The code itself runs without the lock
+        Monitor.Enter(b.Lock);
+        Proc p = null;
+        try
+        {
+            p = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, true);
+        }
+        finally
+        {
+            if (p == null || !b.Extends) // otherwise Extend does it, first of all
+                Monitor.Exit(b.Lock);
+        }
         return p.Call0(b.Self, null);
     }
 
@@ -2596,8 +2681,59 @@ public static partial class RT
     /// Runs eval and its relatives. The result may be a jump on its way out, for the method that contains the call. A binding
     /// made elsewhere belongs to a method that is further up the stack, with callers in between that expect no jump.
     /// </summary>
-    public static Value EvalCall(Value[] a, BindObj b, string how, string file, int line)
+    public static Value EvalHere(Value[] a, BindObj b, string how)
     {
+        if (how == TopLevel)
+        {
+            var top = (BindObj)CObject.K["TOPLEVEL_BINDING"].O;
+            (top.Variables, top.Home, top.File, top.Line) = (b.Variables, b.Home, b.File, b.Line);
+            return Nil;
+        }
+        if (how == "Kernel.eval") // only this one asks for its receiver
+            return Evaluate(a, new() { Variables = b.Variables, Self = CKernel, Home = b.Home, Blk = b.Blk, File = b.File, Line = b.Line }, "eval", how);
+        // the program can have a method of its own with that name
+        return ClassOf(b.Self).Find(how) is { } m && m.Owner != CKernel && m.Owner != Sing(CKernel)
+            ? m.CallN(b.Self, null, a)
+            : Evaluate(a, b, how);
+    }
+
+    /// <summary>The name of the call that the compiler adds to a main program that mentions TOPLEVEL_BINDING.</summary>
+    const string TopLevel = "*toplevel";
+
+    /// <summary>Whether receiver.instance_eval and the like are Ruby's own, and not methods of the program.</summary>
+    /// <param name="through">send and the like, or null</param>
+    public static bool IsEvalOn(Value receiver, string name, string through)
+    {
+        var c = ClassOf(receiver);
+        if (through != null && c.Find(through)?.Owner is var sender && sender != CKernel && sender != CBasic)
+            return false;
+        var m = c.Find(name);
+        return m is InstExec { Eval: true } || receiver.O is RClass && name != "instance_eval" && m?.Owner == CModule;
+    }
+
+    /// <summary>Such a call without a block, so with a string of code.</summary>
+    /// <param name="a">With the name, if it goes through send.</param>
+    public static Value EvalOn(Value receiver, string name, string through, Value[] a, BindObj b)
+    {
+        if (through != null)
+            a = a[1..];
+        return name == "instance_eval"
+            ? EvalIn(receiver, receiver.O is RClass ? Sing(receiver) : null, a, b.Home.Refs, b, "BasicObject#instance_eval")
+            : EvalIn(receiver, (RClass)receiver.O, a, b.Home.Refs, b, "Module#" + name);
+    }
+
+    /// <summary>The methods of Kernel, when the compiler did not recognise the call and their variables are not known.</summary>
+    static void DefineEval()
+    {
+        foreach (var (name, min, max) in new[] { ("eval", 1, 4), ("binding", 0, 0), ("local_variables", 0, 0) })
+            Def(CKernel, name, new Scoped(min, max, (active, s, b, a) => Un(Evaluate(a, MkBind(s, active), name))));
+    }
+
+    static Value Evaluate(Value[] a, BindObj b, string how, string via = "Kernel#eval")
+    {
+        var (least, most) = how == "eval" ? (1, 4) : (0, 0);
+        if (a.Length < least || a.Length > most)
+            throw ArgErr(a.Length, most == 0 ? 0 : "1..4");
         if (how == "binding")
             return b;
         if (how == "local_variables")
@@ -2605,16 +2741,20 @@ public static partial class RT
                 Chain(b.S)
                     .AsEnumerable()
                     .Reverse()
-                    .SelectMany(q => q.Names)
-                    .Where(n => n is not ("it" or ['_', >= '1' and <= '9'])) // these are not variables
+                    .SelectMany(q => q.Names.Where(n => !q.IsImplicit(n)))
                     .Distinct()
                     .Select(n => (Value)RSymbol.Get(n))
                     .ToArray()
             );
         var source = SourceOf(a[0]);
+        var name = NameOf(b);
         bool elsewhere = false;
-        if (a.Length > 1 && a[1].O is BindObj o)
-            (b, elsewhere) = (o, true);
+        if (a.Length > 1 && !a[1].IsNil)
+            (b, elsewhere) = (
+                a[1].O as BindObj
+                    ?? throw Err(CTypeError, $"wrong argument type {ClassOf(a[1]).Real().Label} (expected binding)"),
+                true
+            );
         else if (source.Sp.IndexOf("using"u8) >= 0) // it lasts until the end of the string; with a binding, longer
             b.Home = b.Home.Clone();
         var around = Lexical(b.Home);
@@ -2624,8 +2764,10 @@ public static partial class RT
             var result = EvalB(
                 source,
                 b,
-                a.Length > 2 && a[2].O is RString f ? f.ToString() : $"(eval at {file}:{line})",
-                a.Length > 3 ? (int)a[3].N : 1
+                FileOf(a, 2) ?? name,
+                LineOf(a, 3),
+                via,
+                elsewhere
             );
             return elsewhere ? Un(result) : result;
         }
@@ -2636,17 +2778,17 @@ public static partial class RT
         }
     }
 
-    public static (Env, FieldInfo) BLocal(BindObj b, string n)
+    /// <param name="implicitly">it and _1 as well</param>
+    public static (Env, FieldInfo) BLocal(BindObj b, string n, bool implicitly = false)
     {
         if (n.StartsWith('*'))
             return default; // see Compiler.ArgumentName
-        Env e = b.E;
-        Scope s = b.S;
+        var (e, s) = b.Variables;
         if (s.Env == null)
             s = s.NextEnv();
         while (s != null)
         {
-            if (s.F.TryGetValue(n, out var f))
+            if (s.F.TryGetValue(n, out var f) && (implicitly || !s.IsImplicit(n)))
                 return (e, f);
             var nx = s.NextEnv();
             if (nx == null)
@@ -3290,7 +3432,7 @@ public static partial class RT
         var k = ModuleOf(c);
         if (TryConst(k, n, out var v))
             return v;
-        return MissingConst(k, n, null);
+        return MissingConst(k.IsSing && k.Attached is not RClass ? k.Real() : k, n, null);
     }
 
     [CompiledCode(1)]

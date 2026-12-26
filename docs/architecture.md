@@ -189,10 +189,17 @@ invariant: `E(node)` starts with an empty evaluation stack, so a try block or an
 
 ## eval
 
-A scope that contains `eval`, `binding` or `local_variables` puts all its locals in an `Env`. The evaluated code is compiled as
-a block whose parent is that scope, and links straight to the live `Env`. So a `return` in it is one in a block: `EvalCall` gives the
+A scope that contains `eval`, `binding` or `local_variables` puts all its locals in an `Env`; so does one that gives an argument to
+`instance_eval`, `class_eval` or `module_eval`, which may be a string. `Compiler.Evaluates` and `EvaluatesString` tell which calls these are;
+at run time `RT.EvalHere` and `EvalOn` check that the method is really Ruby's own. The evaluated code is compiled as
+a block whose parent is that scope, and links straight to the live `Env`. So a `return` in it is one in a block: `EvalHere` gives the
 sentinel to the calling method, which passes it on. With a binding made elsewhere it becomes an exception, because the callers in
 between do not expect a sentinel.
+
+A Binding outlives the string: if that has variables of its own, its `Env` and scope become those of the Binding (`RT.Extend`), with the
+old ones as parent. Compiling holds the lock of the Binding until then, so that threads can add variables to the same one; the code
+itself runs without it. A main program that mentions `TOPLEVEL_BINDING` begins with a hidden call that gives its variables to it.
+`it` and `_1` are in the scope's names too, but `Scope.IsImplicit` keeps them apart from variables.
 
 ## Start-up
 

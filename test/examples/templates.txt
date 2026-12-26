@@ -1,0 +1,13 @@
+Ada owes 8 for tea and cake.
+> price = 4
+=> 4
+> amount = price * 3
+=> 12
+> amount + 1
+=> 13
+variables: amount, price
+10
+Settings
+8080
+no host
+undefined local variable or method 'nothing_here' for main at formula.rb:11

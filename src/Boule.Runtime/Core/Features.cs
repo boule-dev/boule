@@ -116,6 +116,17 @@ public static partial class RT
         return loaded;
     }
 
+    /// <summary>require_relative in a string of code, which has a directory only if the program gave it a file name.</summary>
+    public static Value ReqRelOfEval(string file, Value n) =>
+        IsUnnamed(file)
+            ? throw Err((RClass)CObject.K["LoadError"].O, "cannot infer basepath")
+            : RequireFile(Expand(ToPath(n), DirName(Expand(file, null))));
+
+    /// <summary>__dir__ in a string of code</summary>
+    public static Value DirOfEval(string file) => IsUnnamed(file) ? Nil : new RString(DirName(file));
+
+    static bool IsUnnamed(string file) => file.StartsWith("(eval at ", StringComparison.Ordinal);
+
     [CompiledCode(1)]
     public static Value DirOf(string file) => new RString(DirectoryOf(file));
 

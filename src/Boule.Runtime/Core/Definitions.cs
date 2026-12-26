@@ -203,7 +203,8 @@ public static partial class RT
             return Send(module, "nesting");
         var l = new RArray();
         for (var c = from.Cref; c != null; c = c.P)
-            l.Push(c.C);
+            if (!c.Unlisted)
+                l.Push(c.C);
         return l;
     }
 
