@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -148,10 +149,20 @@ public sealed class NetClass : RClass
 
     Refinement[] extensions;
 
+    // List<> and the like: only what extension methods are for, no class that Ruby could get
+    static readonly ConcurrentDictionary<Type, RClass> open = new();
+
+    internal static RClass Open(Type definition) => open.GetOrAdd(definition, static t => new RClass(RubyName(t), null, true));
+
+    /// <summary>The generic type that this one is made from, for its extension methods, or null.</summary>
+    internal readonly RClass Definition;
+
     NetClass(Type t, RClass super)
         : base(RubyName(t), super, t.IsInterface)
     {
         Type = t;
+        if (t.IsGenericType)
+            Definition = Open(t.GetGenericTypeDefinition());
         if (t.IsInterface)
             return;
         ConstructorInfo Adapter(Type adapter, Type[] of, Type implements) =>
@@ -467,6 +478,10 @@ public sealed class NetClass : RClass
         if (dictionary)
             Inc.AddRange([RT.CHash, RT.NetDict]);
         Inc.AddRange(Interfaces().Reverse().Select(For));
+        if (typeof(IComparable).IsAssignableFrom(Type) && !(Super is NetClass s && typeof(IComparable).IsAssignableFrom(s.Type)) && !IsMod)
+            Add(this, "<=>", new Bi1((s, a) => NetMethod.Guard(() => Compare((IComparable)((NetObject)s.O).Target, a))));
+        if (BlockDelegates.IsPair(Type))
+            Add(this, "to_ary", new Bi0(s => NetMethod.Guard(() => Parts(((NetObject)s.O).Target))));
         if (Super is NetClass || IsMod)
             return;
         static object T(Value v) => ((NetObject)v.O).Target;
@@ -486,6 +501,27 @@ public sealed class NetClass : RClass
         if (Type == typeof(Exception))
             Add(this, "message", new Bi0(s => ((Exception)T(s)).Message));
     }
+
+    /// <summary>For Ruby's sort, max and so on. nil if .NET cannot compare the two.</summary>
+    static Value Compare(IComparable x, Value other)
+    {
+        if (other.IsNil)
+            return RT.Nil; // for .NET, anything comes after null
+        try
+        {
+            return Math.Sign(x.CompareTo(RT.ToNet(other)));
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidCastException)
+        {
+            return RT.Nil;
+        }
+    }
+
+    /// <summary>So that a block can take a pair or a tuple as |a, b|.</summary>
+    static RArray Parts(object pair) =>
+        pair is ITuple t
+            ? new([.. Enumerable.Range(0, t.Length).Select(i => RT.ToRuby(t[i]))])
+            : new([.. new[] { "Key", "Value" }.Select(n => RT.ToRuby(pair.GetType().GetProperty(n).GetValue(pair)))]);
 
     /// <summary>Nested types, enum members, constants and read-only static fields.</summary>
     public bool TryResolve(string name, out Value v)

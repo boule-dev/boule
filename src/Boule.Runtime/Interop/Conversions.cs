@@ -22,6 +22,7 @@ public static partial class RT
         {
             null => Nil,
             RubyValue v => v.Inner,
+            RubyKey k => k.Inner,
             RubyString s => Held(s),
             RubyProxy p => p.Self,
             IRubyContainer c => c.Source,
@@ -104,7 +105,13 @@ public static partial class RT
         if (v.O is NetObject n)
         {
             if (!t.IsInstanceOfType(n.Target))
-                return NoWay;
+            {
+                // an IEnumerable<int> is not one, since its elements need boxing
+                if (t != typeof(IEnumerable<object>) || n.Target is not IEnumerable all)
+                    return NoWay;
+                result = all.Cast<object>();
+                return AsObject + 1; // the object itself goes first
+            }
             result = n.Target;
             if (t.IsInterface)
                 return ByInterface;
@@ -117,6 +124,13 @@ public static partial class RT
             return cost;
         switch (v.O)
         {
+            case Proc p when BlockDelegates.IsDelegate(t):
+            {
+                int fit = BlockDelegates.Cost(p, t);
+                if (fit >= 0)
+                    result = BlockDelegates.Make(p, t);
+                return fit;
+            }
             case RString s when t == typeof(RubyString):
                 result = Holder(s);
                 return 0;
@@ -142,7 +156,8 @@ public static partial class RT
                     copy == null ? RubyContainer.View(a, item)
                     : t.IsArray ? copy
                     : Activator.CreateInstance(t, copy); // List<T>
-                return 1 + worst;
+                // of IEnumerable<long> and IEnumerable<long?>, the first
+                return 1 + worst + (Nullable.GetUnderlyingType(item) != null ? 1 : 0);
             }
             case RHash h when DictionaryTypes(t) is { } of:
             {

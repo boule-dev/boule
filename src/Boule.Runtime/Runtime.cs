@@ -2055,6 +2055,7 @@ public static partial class RT
     {
         byte b;
         lim = (nint)(&b) - (nint)(size - (size >> 3) - 65536);
+        HostCall.StartInRuby();
     }
 
     [MethodImpl(256)]

@@ -61,8 +61,8 @@ public class DotNetTests
     [InlineData("ArgumentError", "no overload of Boule.Tests.Counter.Add accepts (String)", $"{C}.new.add('x')")]
     [InlineData("ArgumentError", "no overload of Boule.Tests.Counter.Small accepts (Integer)", $"{C}.new.small(300)")]
     [InlineData("ArgumentError", "ambiguous call", $"{C}.new.either(nil)")]
-    [InlineData("ArgumentError", "it is generic", $"{C}.new.same(1)")]
-    [InlineData("ArgumentError", "blocks cannot", $"{C}.new.add {{ }}")]
+    [InlineData("ArgumentError", "cannot be inferred", "DotNet::System::Array.empty")]
+    [InlineData("ArgumentError", "does not take a block", $"{C}.new.add {{ }}")]
     [InlineData("NoMethodError", "undefined method 'nope'", $"{C}.new.nope")]
     [InlineData("NoMethodError", "undefined method 'new'", "DotNet::Boule::Tests::Shape.new")]
     [InlineData("NameError", "uninitialized constant DotNet::System::Nope", "DotNet::System::Nope")]
@@ -395,6 +395,179 @@ public class DotNetTests
         Assert.Equal("NoMethodError", Fails("'x'.shout").ClassName);
     }
 
+    const string Linq = "using DotNet::System::Linq::Enumerable; ";
+
+    [Fact]
+    public void LinqWorksOnListsAndArrays()
+    {
+        Ruby.SetGlobal("$l", new List<int> { 3, 1, 2 });
+        foreach (var l in new[] { "$l", "[3, 1, 2]" })
+        {
+            Check("[3, 2]", Linq + $"{l}.where {{ |x| x > 1 }}.to_a");
+            Check("[1, 2]", Linq + $"{l}.where {{ |x, i| i > 0 }}.to_a"); // the overload with the index
+            Check("[1, 2, 3]", Linq + $"{l}.order_by {{ |x| x }}.to_a");
+            Check("[[3, :odd], [1, :odd], [2, :even]]", Linq + $"{l}.Select {{ |x| [x, x.odd? ? :odd : :even] }}.to_a");
+            Check("[[:odd, [3, 1]], [:even, [2]]]", Linq + $"{l}.GroupBy {{ |x| x.odd? ? :odd : :even }}.map {{ |g| [g.key, g.to_a] }}");
+            Check("[3, 3, 3, 1, 2, 2]", Linq + $"{l}.select_many {{ |x| [x] * x }}.to_a");
+            Check("{\"3\" => 6, \"1\" => 2, \"2\" => 4}", Linq + $"{l}.to_dictionary(->(x) {{ x.to_s }}) {{ |x| x * 2 }}.to_h");
+            Check("[6, 106, -1, 2.0]", Linq + $"[{l}.aggregate {{ |a, x| a + x }}, {l}.aggregate(100) {{ |a, x| a + x }}, {l}.Max {{ |x| -x }}, {l}.average]");
+            Check("[3, 1, 2, 9]", Linq + $"{l}.Append(9).to_a");
+            // without a block, and with a proc in its place
+            Check("[1, 2]", Linq + $"{l}.skip(1).to_a");
+            Check("[3, 2]", Linq + $"{l}.where(->(x) {{ x > 1 }}).to_a");
+            Check("[3, 1]", Linq + $"{l}.where(&:odd?).to_a");
+        }
+        Check("[[3, \"c\"], [1, \"a\"]]", Linq + "$l.Join(%w[a c], ->(x) { x }, ->(s) { s.ord - 96 }) { |x, s| [x, s] }.to_a");
+        Check("[\"3a\", \"1b\"]", Linq + "$l.Zip(%w[a b]).map { |x, s| \"#{x}#{s}\" }"); // tuples come apart
+        // Ruby's own methods stay
+        Check("[[3, 2], [6, 2, 4]]", Linq + "[$l.select { |x| x > 1 }, $l.map { |x| x * 2 }]");
+        Assert.Equal("NoMethodError", Fails("$l.where { true }").ClassName);
+        // as static methods of the class, without a using
+        Check("[2, 4]", "e = DotNet::System::Linq::Enumerable; e.where(e.range(1, 5)) { |x| x.even? }.to_a");
+    }
+
+    [Fact]
+    public void LinqResultsHaveTheTypesOfTheList()
+    {
+        Ruby.SetGlobal("$l", new List<int> { 3, 1, 2 });
+        Assert.Equal([3, 2], Ruby.Eval<IEnumerable<int>>(Linq + "$l.where { |x| x > 1 }"));
+        Assert.Equal([1, 2, 3], Ruby.Eval<IOrderedEnumerable<int>>(Linq + "$l.order_by { |x| x }"));
+        Assert.Equal([3, 1, 2, 5], Ruby.Eval<IEnumerable<int>>(Linq + "$l.Append(5)"));
+        Assert.Equal([3L, 1L], Ruby.Eval<IEnumerable<long>>(Linq + "[3, 1].where { true }"));
+        Assert.Equal(["a"], Ruby.Eval<IEnumerable<string>>(Linq + "['a'].where { true }"));
+        Assert.Equal(["a", 1L, null], Ruby.Eval<IEnumerable<object>>(Linq + "['a', 1, nil].where { true }"));
+        Assert.Equal([], Ruby.Eval<IEnumerable<object>>(Linq + "[].where { true }"));
+        Assert.Equal([4L], Ruby.Eval<IEnumerable<object>>(Linq + "[3].Select { |x| x + 1 }"));
+        Check("[:a, \"b\"]", Linq + "[:a, 'b'].where { |x| x == :a || x == 'b' }.to_a");
+        Assert.Equal("ArgumentError", Fails(Linq + "$l.Append('x')").ClassName);
+        Assert.Contains("cannot be inferred", Fails(Linq + "$l.of_type").Message);
+        // Sum has one overload for each type that the block could return
+        Assert.Contains("ambiguous", Fails(Linq + "$l.Sum { |x| x }").Message);
+    }
+
+    [Fact]
+    public void LinqWorksOnDictionaries()
+    {
+        Ruby.SetGlobal("$d", new Dictionary<string, int> { ["a"] = 1, ["b"] = 2 });
+        foreach (var d in new[] { "$d", "{ 'a' => 1, 'b' => 2 }" })
+        {
+            Check("[[\"b\", 2]]", Linq + $"{d}.where {{ |k, v| v > 1 }}.map {{ |k, v| [k, v] }}");
+            Check("{\"b\" => 2}", Linq + $"{d}.where {{ |pair| pair.value > 1 }}.to_h");
+            // a lambda does not take pairs apart
+            Check("{\"a\" => 1}", Linq + $"{d}.where(->(pair, i) {{ i == 0 }}).to_h");
+        }
+        Check("[:b]", Linq + "{ a: 1, b: 2 }.where { |k, v| k == :b }.map { |k, v| k }");
+    }
+
+    [Fact]
+    public void LinqComparesKeysLikeRuby()
+    {
+        Check("[2, 3, 1]", Linq + "[3, 1, 2].order_by { |x| x == 1 ? 2**80 : x }.to_a");
+        Check("[\"B\", \"a\"]", Linq + "%w[a B].order_by { |x| x }.to_a");
+        Check("[\"a\", \"B\"]", Linq + "%w[B a].order_by(DotNet::System::StringComparer.OrdinalIgnoreCase) { |x| x }.to_a");
+        Check("[[1, 9], [2, 0]]", Linq + "[[2, 0], [1, 9]].order_by { |x| x }.to_a");
+        Check("[1, 2]", Linq + "[1, 2, 3].distinct_by { |x| [x.odd?] }.to_a");
+        // .NET objects compare as .NET does, also in Ruby's own methods
+        const string versions = "V = DotNet::System::Version unless defined?(V); v = [V.new(2, 1), V.new(1, 9)]; ";
+        Check("[\"1.9\", \"2.1\"]", Linq + versions + "v.order_by { |x| x }.map(&:to_s)");
+        Check("[\"1.9\", \"2.1\"]", versions + "v.sort.map(&:to_s)");
+        Check("[1, 0, nil, nil]", versions + "[v[0] <=> v[1], v[0] <=> V.new(2, 1), v[0] <=> 1, v[0] <=> DotNet::System::DateTime.UnixEpoch]");
+        Assert.Equal("ArgumentError", Fails(versions + "[v[0], nil].sort").ClassName);
+        Check("nil", versions + "v[0] <=> nil");
+    }
+
+    [Fact]
+    public void ErrorsAndJumpsLeaveBlocksGivenToDotNet()
+    {
+        Ruby.SetGlobal("$l", new List<int> { 3, 1, 2 });
+        Assert.Equal("boom", Fails("$l.FindAll { raise 'boom' }").Message);
+        Check("\"boom\"", "begin; $l.FindAll { raise 'boom' }; rescue => e; e.message; end");
+        Check("7", "$l.FindAll { break 7 }");
+        Check("8", "def leave_find = $l.FindAll { return 8 }; leave_find");
+        Check("9", "catch(:done) { $l.FindAll { throw :done, 9 } }");
+        Check("[3, 2]", "$l.FindAll { |x| next false if x == 1; true }.to_a");
+        // it runs later, when the call that it was given to is over
+        Assert.Equal("LocalJumpError", Fails(Linq + "$l.where { break 7 }.to_a").ClassName);
+        Assert.Equal("boom", Fails(Linq + "$l.where { raise 'boom' }.to_a").Message);
+        Assert.Contains("the block returned String", Fails(Linq + "$l.aggregate { 'x' }").Message);
+        // .NET wraps what a comparison throws
+        Assert.IsType<InvalidOperationException>(Record.Exception(() => Ruby.Eval("$l.Sort { raise 'boom' }")));
+        Assert.Equal("FiberError", Fails("Fiber.new { $l.FindAll { Fiber.yield } }.resume").ClassName);
+        Assert.Equal("ArgumentError", Fails("$l.FindAll(->(a, b) { true })").ClassName);
+    }
+
+    [Fact]
+    public void LinqWorksOnMixedAndNestedArrays()
+    {
+        Ruby.SetGlobal("$date", new DateTime(2026, 1, 2));
+        Check("[true, nil]", Linq + "[$date, nil].where { true }.map { |x| x && x.day == 2 }");
+        Check("[\"2\", \"1\"]", Linq + "[$date, 1].Select { |x| (x == 1 ? x : x.day).to_s }.to_a");
+        // the second parameter is the position; an Array has to be taken apart
+        Check("[[3, 4]]", Linq + "[[1, 2], [3, 4]].where { |(a, b)| b == 4 }.to_a");
+        Check("[[3, 4]]", Linq + "[[1, 2], [3, 4]].where { |a, i| i == 1 }.to_a");
+        Check("[[1], [2]]", Linq + "[[1], [2], [1]].distinct.to_a");
+        Check("[{a: 1}]", Linq + "[{ a: 1 }, { a: 1 }].distinct.to_a");
+        Check("[true, true]", Linq + "a = []; [a].where { true }.map { |x| x.equal?(a) } + [[[1]].Contains([1])]");
+        Check("[[:a, 1], [:b, 2]]", Linq + "[1, 2].select_many { |x| x == 1 ? { a: 1 } : { b: 2 } }.map { |k, v| [k, v] }");
+        Check("[\"[1,2]\", \"{\\\"a\\\":1}\"]", "j = DotNet::System::Text::Json::JsonSerializer; [j.serialize([1, 2]), j.serialize({ a: 1 })]");
+    }
+
+    [Fact]
+    public void JumpsLeaveMethodsThatWrapErrors()
+    {
+        Ruby.SetGlobal("$l", new List<int> { 3, 1, 2 });
+        Check("7", "$l.Sort { break 7 }");
+        Check("8", "catch(:done) { $l.Sort { throw :done, 8 } }");
+        Check("9", "def leave_sort = $l.Sort { return 9 }; leave_sort");
+        // also among the errors of several threads, as from Parallel.For
+        Check("6", "DotNet::Boule::Tests::Ties.fail_many { break 6 }");
+    }
+
+    [Fact]
+    public void BlocksAreDelegates()
+    {
+        Ruby.SetGlobal("$l", new List<int> { 3, 1, 2 });
+        Check("[1, 2, 3]", "l = $l.GetRange(0, 3); l.Sort { |a, b| a <=> b }; l.to_a");
+        Check("[4, 2, 3]", "r = []; $l.ForEach { |x| r << x + 1 }; r");
+        Check("2", "DotNet::System::Threading::Tasks::Task.run { 1 + 1 }.result");
+        // C# can keep them
+        Assert.Equal(5, Ruby.Eval<Func<int, int>>("->(x) { x + 1 }")(4));
+        Assert.True(Ruby.Eval<Predicate<string>>("proc { |x| x }")("x"));
+        var log = new List<string>();
+        Ruby.SetGlobal("$log", log);
+        Ruby.Eval<Action<string, int>>("->(s, n) { $log << s * n }")("ab", 2);
+        Assert.Equal(["abab"], log);
+        var failing = Ruby.Eval<Action>("-> { raise 'late' }");
+        Assert.Equal("late", Assert.Throws<RubyException>(failing).Message);
+        Assert.Throws<InvalidCastException>(() => Ruby.Eval<Func<int, int>>("->(x, y) { }"));
+    }
+
+    [Fact]
+    public void GenericMethods()
+    {
+        const string g = "DotNet::Boule::Tests::GenericMethods.";
+        Ruby.SetGlobal("$l", new List<int> { 1 });
+        Check("[\"Int64\", \"String\", \"List`1\"]", $"[{g}name_of(1), {g}name_of('x'), {g}name_of($l)]");
+        // the one that is not generic, if they fit equally well
+        Check("[\"string\", \"generic Int64\"]", $"[{g}pick('x'), {g}pick(1)]");
+        // the literal 1 is an int in C#
+        Check("[\"int\", \"Int64\", \"ints\"]", $"[{g}whole(1, 2), {g}whole(1, 2**40), {g}wholes([1, 2])]");
+        Check("[\"object\", \"3\", \"12\"]", $"[{g}anything($l), {g}optional {{ |x| x + 2 }}, {g}optional(10) {{ |x| x + 2 }}]");
+        Check("[\"Int32\", \"Object\"]", $"[{g}common($l, 5), {g}common($l, DotNet::System::Version.new(1, 2))]");
+        Assert.Equal("ArgumentError", Fails($"{g}only_structs('x')").ClassName);
+        Check("\"Int64\"", $"{g}only_structs(1)");
+        Check("[\"Object 2\", \"Int64 2\"]", $"[{g}many(1, 'x'), {g}many(1, 2)]");
+        Assert.Contains("cannot be inferred", Fails($"{g}create").Message);
+        // where neither type fits the other, still the one that is not generic
+        Check("[\"IList\", \"IEnumerable\", \"array\", \"nullable\"]", "t = DotNet::Boule::Tests::Ties; [t.a([1]), t.b([1]), t.c([1]), t.d(1)]");
+        // extensions of any type, and of those with a constraint
+        const string used = "using DotNet::Boule::Tests::GenericMethods; ";
+        Ruby.SetGlobal("$dog", new Dog());
+        Check("[\"Dog\", \"Dog\"]", used + "[$dog.itself_name, $dog.pet_name]");
+        Assert.Equal("NoMethodError", Fails(used + "$l.pet_name").ClassName);
+        Check("[1, 1]", used + "[$l.own_first, [1].own_first]");
+    }
+
     [Fact]
     public void HashesArePassedAsTheirPairs()
     {
@@ -670,6 +843,79 @@ public static class PetExtensions
     public static int GetLength(this IList<int> list, string x) => -1;
 
     public static string Asked(this Type t) => t.Name + "?";
+}
+
+public static class Ties
+{
+    public static string A(IList<int> x) => "IList";
+
+    public static string A<T>(List<T> x) => "generic";
+
+    public static string B(IEnumerable<int> x) => "IEnumerable";
+
+    public static string B<T>(T[] x) => "generic";
+
+    public static string C(int[] x) => "array";
+
+    public static string C<T>(IEnumerable<T> x) => "generic";
+
+    public static void FailMany(Action run)
+    {
+        var all = new List<Exception> { new InvalidOperationException() };
+        try
+        {
+            run();
+        }
+        catch (Exception e)
+        {
+            all.Add(e);
+        }
+        throw new AggregateException(all);
+    }
+
+    public static string D(int? x) => "nullable";
+
+    public static string D<T>(T x) => "generic";
+}
+
+public static class GenericMethods
+{
+    public static string NameOf<T>(T x) => typeof(T).Name;
+
+    public static string Pick<T>(T x) => "generic " + typeof(T).Name;
+
+    public static string Pick(string x) => "string";
+
+    public static string Whole<T>(T a, T b) => typeof(T).Name;
+
+    public static string Whole(int a, int b) => "int";
+
+    public static string Wholes<T>(IEnumerable<T> all) => typeof(T).Name;
+
+    public static string Wholes(IEnumerable<int> all) => "ints";
+
+    public static string Anything(object x) => "object";
+
+    public static string Anything(IEnumerable<object> x) => "objects";
+
+    public static string Optional(int a = 1, Func<int, int> f = null) => f(a).ToString();
+
+    public static string Common<T>(IEnumerable<T> all, T x) => typeof(T).Name;
+
+    public static string OnlyStructs<T>(T x)
+        where T : struct => typeof(T).Name;
+
+    public static string Many<T>(params T[] all) => $"{typeof(T).Name} {all.Length}";
+
+    public static T Create<T>()
+        where T : new() => new();
+
+    public static string ItselfName<T>(this T x) => typeof(T).Name;
+
+    public static string PetName<T>(this T x)
+        where T : DotNetTests.IPet => typeof(T).Name;
+
+    public static T OwnFirst<T>(this IList<T> all) => all[0];
 }
 
 public static class PairExtensions

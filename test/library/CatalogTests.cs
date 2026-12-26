@@ -158,6 +158,13 @@ public class CatalogTests
     }
 
     [Fact]
+    public void ReturnsLambdasAsDelegates()
+    {
+        Func<int, int> add = Catalog.Adder(3);
+        Assert.Equal(7, add(4));
+    }
+
+    [Fact]
     public void SaysWhatMayBeNull()
     {
         var context = new NullabilityInfoContext();

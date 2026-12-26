@@ -5,6 +5,8 @@ namespace Boule.Runtime;
 /// <summary>Standard output or standard error. A write that fails is an Errno exception.</summary>
 public sealed class StandardStream(Stream inner, string name) : Stream
 {
+    volatile bool pending; // since the last flush
+
     public override void Write(ReadOnlySpan<byte> text)
     {
         try
@@ -14,6 +16,10 @@ public sealed class StandardStream(Stream inner, string name) : Stream
         catch (IOException e)
         {
             throw Failed(e);
+        }
+        finally
+        {
+            pending = true;
         }
     }
 
@@ -37,11 +43,17 @@ public sealed class StandardStream(Stream inner, string name) : Stream
     /// <summary>For when the program did not ask for it: a failure shows at its next write, or never, as in CRuby.</summary>
     public void TryFlush()
     {
+        if (!pending)
+            return; // calls between .NET and Ruby ask very often
+        pending = false; // first, since another thread may write now
         try
         {
             inner.Flush();
         }
-        catch (IOException) { }
+        catch (IOException)
+        {
+            pending = true;
+        }
     }
 
     /// <summary>For warnings and error reports, which have nowhere else to go.</summary>
@@ -52,6 +64,10 @@ public sealed class StandardStream(Stream inner, string name) : Stream
             inner.Write(text);
         }
         catch (IOException) { }
+        finally
+        {
+            pending = true;
+        }
     }
 
     Exception Failed(IOException e) => RT.SystemError(e, $"{e.Message} @ rb_sys_fail_on_write - {name}");
