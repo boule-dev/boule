@@ -67,6 +67,17 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
   generated from CRuby's by `tools/generate-normalization.rb`; run that again when the target Ruby moves to a new Unicode version.
 - `Array.allocate` and friends create the right storage for subclasses; literals and results are always plain classes.
 
+## require and autoload
+
+- `Features.cs` has `require`, `load`, `$LOAD_PATH` and `$LOADED_FEATURES`. A file that is being loaded has a `Loading`. Other threads that
+  require it wait; if that would be a deadlock, or it is the same thread, `require` returns false, as in CRuby. If the file raises, the next
+  thread in line loads it.
+- What a program does to `$LOADED_FEATURES` counts: the sets for quick lookups are made again when the array has changed.
+- Files inside a DLL (`RT.Packed`) come before those on disk.
+- `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
+  loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
+  do not cache constants.
+
 ## .NET interop
 
 [interop.md](interop.md) describes what users see. The code is in `src/Boule.Runtime/Interop`.

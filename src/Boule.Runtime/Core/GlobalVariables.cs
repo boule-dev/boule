@@ -148,8 +148,6 @@ public static partial class RT
             var s = ToStr(v);
             program.Value = s.Frozen ? s : new RString(s.Sp.ToArray()) { Enc = s.Enc, Frozen = true };
         });
-        Define(["$:", "$LOAD_PATH", "$-I"], new RArray());
-        Define(["$\"", "$LOADED_FEATURES"], new RArray());
         Define(["$-i"], Nil);
         Define(["$$"], () => (long)Environment.ProcessId);
         foreach (var name in new[] { "$-a", "$-l", "$-p" })

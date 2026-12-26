@@ -14,7 +14,7 @@ static class Program
         Boule: Ruby 4 for .NET
 
         usage:
-          boule run [--debug] <file.rb|file.dll> [arguments]
+          boule run [--debug] [-I <directory>]... <file.rb|file.dll> [arguments]
           boule build <file.rb> [-o <file.dll>]
           boule build --library -o <file.dll> [options] <file.rb>...
           boule version
@@ -80,10 +80,8 @@ static class Program
     {
         switch (args[0])
         {
-            case "run" when args.Length >= 3 && args[1] == "--debug":
-                return Run(args[2], args[3..], true);
             case "run" when args.Length >= 2:
-                return Run(args[1], args[2..], false);
+                return RunCommand(args[1..]);
             case "build" when args.Length > 2 && args[1] == "--library":
                 return BuildLibrary(args[2..]);
             case "build" when args.Length == 2:
@@ -99,13 +97,41 @@ static class Program
         }
     }
 
+    static int RunCommand(string[] args)
+    {
+        var directories = new List<string>();
+        bool debug = false;
+        int i = 0;
+        for (; i < args.Length && args[i].StartsWith('-'); i++)
+            if (args[i] == "--debug")
+                debug = true;
+            else if (args[i] == "-I" && i + 1 < args.Length)
+                directories.AddRange(args[++i].Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries));
+            else if (args[i].StartsWith("-I") && args[i].Length > 2)
+                directories.AddRange(args[i][2..].Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries));
+            else
+                break;
+        if (i == args.Length || args[i].StartsWith('-'))
+        {
+            Console.Error.WriteLine(Usage);
+            return 2;
+        }
+        directories.AddRange(
+            (Environment.GetEnvironmentVariable("RUBYLIB") ?? "").Split(
+                Path.PathSeparator,
+                StringSplitOptions.RemoveEmptyEntries
+            )
+        );
+        return Run(args[i], args[(i + 1)..], debug, directories);
+    }
+
     static void Boot()
     {
         RT.SetStack(StackSize);
         Bootstrap.Boot();
     }
 
-    static int Run(string file, string[] rubyArgs, bool debug)
+    static int Run(string file, string[] rubyArgs, bool debug, List<string> loadPath)
     {
         Backtrace.MainFile = file;
         var clock = Stopwatch.StartNew();
@@ -114,6 +140,7 @@ static class Program
         Bootstrap.LoadPrelude();
         Compiler.ForDebugger = debug;
         var prelude = clock.Elapsed.TotalMilliseconds - boot;
+        RT.AddLoadPath(loadPath);
         RT.CObject.K["ARGV"] = new RArray(rubyArgs.Select(a => (Value)a).ToArray());
 
         var code = file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)

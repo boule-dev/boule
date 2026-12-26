@@ -2422,74 +2422,6 @@ public static partial class RT
         return default;
     }
 
-    static readonly HashSet<string> loaded = new();
-
-    /// <summary>Ruby files that came inside a DLL, by the full path they go by. They win over files on disk.</summary>
-    public static readonly ConcurrentDictionary<string, Func<Code>> Packed = new();
-
-    [CompiledCode(1)]
-    public static Value DirOf(string f) => new RString(Path.GetDirectoryName(Path.GetFullPath(f)));
-
-    // These three must keep a stack frame of their own: backtraces show them.
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static Value Require(Value s, Proc b, Value[] a)
-    {
-        var p = Str(a[0]);
-        Value loaded = p.StartsWith('/') ? LoadFile(p, true) : false;
-        return loaded;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public static Value Load(Value s, Proc b, Value[] a)
-    {
-        var loaded = LoadFile(Str(a[0]), false);
-        return loaded;
-    }
-
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    [CompiledCode(1)]
-    public static Value ReqRel(string file, Value n)
-    {
-        var loaded = LoadFile(
-            Path.Combine(Path.GetDirectoryName(Path.GetFullPath(file)), Str(n)),
-            true
-        );
-        return loaded;
-    }
-
-    public static Value LoadFile(string p, bool once)
-    {
-        var full = Path.GetFullPath(p);
-        if (Packed.TryGetValue(full, out var packed) || Packed.TryGetValue(full + ".rb", out packed))
-        {
-            if (!Packed.ContainsKey(full))
-                full += ".rb";
-        }
-        else
-        {
-            if (!File.Exists(p) && File.Exists(p + ".rb"))
-                p += ".rb";
-            if (!File.Exists(p))
-                throw Err(CLoadError, "cannot load such file -- " + p);
-            full = Path.GetFullPath(p);
-        }
-        lock (loaded)
-            if (once && !loaded.Add(full))
-                return false;
-        try
-        {
-            var code = packed != null ? packed() : Host.CompileFile(File.ReadAllBytes(full), full);
-            code.Call0(Main, null);
-        }
-        catch when (once)
-        {
-            lock (loaded)
-                loaded.Remove(full); // requiring it again tries again
-            throw;
-        }
-        return true;
-    }
-
     [CompiledCode(1)]
     public static void NoPat(Value v) => throw Err(v.O is RHash ? CNoPatKey : CNoPat, Inspect(v));
 
@@ -2625,7 +2557,7 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static Value ConstTry(Value c, string n) =>
-        ((RClass)c.O).K.TryGetValue(n, out var v) ? v : Nil;
+        TryOwnConst((RClass)c.O, n, out var v) ? v : Nil;
 
     [CompiledCode(1)]
     public static Value RatLit(Value n, Value d) => Send(CObject.K["Rational"], "__make", n, d);
@@ -2955,9 +2887,9 @@ public static partial class RT
     {
         var at = hasScope ? (RClass)scope.O : from.Cref?.C ?? CObject;
         Value ex = default;
-        bool f = at.K.TryGetValue(n, out ex) || TryNetConst(at, n, out ex);
-        if (!f && !hasScope && from.Cref == null)
-            f = CObject.K.TryGetValue(n, out ex);
+        bool f = TryOwnConst(at, n, out ex) || TryNetConst(at, n, out ex);
+        if (!f && !hasScope && from.Cref == null && at != CObject)
+            f = TryOwnConst(CObject, n, out ex);
         if (f)
         {
             var q = (RClass)ex.O;
@@ -2979,7 +2911,9 @@ public static partial class RT
                 : CObject,
             mod
         );
-        if (!at.K.TryAdd(n, c)) // another thread was faster
+        if (at.K.TryGetValue(n, out var old) && old.O is Autoload)
+            SetOwnConst(at, n, c);
+        else if (!at.K.TryAdd(n, c)) // another thread was faster
             return OpenClass(scope, hasScope, from, n, sup, hasSup, mod);
         Interlocked.Increment(ref ConstEpoch);
         if (!mod)
@@ -3024,16 +2958,19 @@ public static partial class RT
     {
         int e = ConstEpoch;
         for (var c = home.Cref; c != null; c = c.P)
-            if (c.C.K.TryGetValue(s.Name, out var v))
-            {
-                s.V = v;
-                s.Epoch = e;
-                return v;
-            }
+            if (TryOwnConst(c.C, s.Name, out var v))
+                return Remember(v);
         // reopening a .NET namespace does not hide Ruby's own constants
-        s.V = ConstIn(home.Cref?.C is { } k and not NetNamespace ? k : CObject, s.Name);
-        s.Epoch = e;
-        return s.V;
+        return Remember(ConstIn(home.Cref?.C is { } k and not NetNamespace ? k : CObject, s.Name));
+
+        Value Remember(Value v)
+        {
+            if (Volatile.Read(ref undisclosed) > 0)
+                return v; // maybe only for this thread
+            s.V = v;
+            s.Epoch = e;
+            return v;
+        }
     }
 
     static bool TryNetConst(RClass c, string n, out Value v)
@@ -3052,9 +2989,23 @@ public static partial class RT
             return false;
         // an included .NET namespace is searched where any other module would be
         foreach (var a in c.Ancestors())
-            if (a.K.TryGetValue(n, out v) || a is NetNamespace && TryNetConst(a, n, out v))
+            if (TryOwnConst(a, n, out v) || a is NetNamespace && TryNetConst(a, n, out v))
                 return true;
-        return CObject.K.TryGetValue(n, out v);
+        v = default;
+        return !c.Is(CObject) && TryOwnConst(CObject, n, out v);
+    }
+
+    /// <summary>What TryConst would find, without loading anything.</summary>
+    static bool HasConst(RClass c, string n, bool inherit)
+    {
+        if (TryNetConst(c, n, out _))
+            return true;
+        if (c is NetNamespace)
+            return false;
+        foreach (var a in inherit ? c.Ancestors() : [c])
+            if (HasOwnConst(a, n) || a is NetNamespace && TryNetConst(a, n, out _))
+                return true;
+        return inherit && !c.Is(CObject) && HasOwnConst(CObject, n);
     }
 
     [CompiledCode(1)]
@@ -3076,9 +3027,9 @@ public static partial class RT
     public static bool ConstDef(Code h, string n)
     {
         for (var c = h.Cref; c != null; c = c.P)
-            if (c.C.K.ContainsKey(n))
+            if (HasOwnConst(c.C, n))
                 return true;
-        return TryConst(h.Cref?.C ?? CObject, n, out _);
+        return HasConst(h.Cref?.C ?? CObject, n, true);
     }
 
     [CompiledCode(1)]
@@ -3089,10 +3040,9 @@ public static partial class RT
     public static void ConstSetIn(Value c, string n, Value v)
     {
         var k = (RClass)c.O;
-        k.K[n] = v;
         if (v.O is RClass { Name: null } q)
             q.Name = k == CObject ? n : k.Name + "::" + n;
-        Interlocked.Increment(ref ConstEpoch);
+        SetOwnConst(k, n, v);
     }
 
     static RClass[] CvHolders(Code h)
@@ -3649,12 +3599,12 @@ public static partial class RT
         c.O is RClass k
         && (
             k == CObject
-                ? k.K.ContainsKey(n)
+                ? HasOwnConst(k, n)
                 : TryNetConst(k, n, out _)
                     || k.Ancestors()
                         .Any(a =>
                             a != CObject
-                            && (a.K.ContainsKey(n) || a is NetNamespace && TryNetConst(a, n, out _))
+                            && (HasOwnConst(a, n) || a is NetNamespace && TryNetConst(a, n, out _))
                         )
         );
 

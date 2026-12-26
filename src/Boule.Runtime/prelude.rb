@@ -44,6 +44,7 @@ class SystemExit
   def success?; @__status.nil? || @__status == 0; end
 end
 class KeyError; attr_accessor :key, :receiver; end
+class LoadError; attr_reader :path; end
 class NoMatchingPatternKeyError
   def initialize(message = nil, matchee: (no_matchee = true), key: (no_key = true))
     super(message)

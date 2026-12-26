@@ -59,7 +59,8 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- No C extensions
+- The standard library: `require` knows `set`, `rational` and the like, which are always there. Everything else is a LoadError. No RubyGems,
+  and no C extensions
 - .NET interop: no creating of generic types, type arguments, expression trees, events, `ref`/`out`, operators or subclassing, and no
   awaiting of Tasks. See [interop.md](interop.md)
 - Ruby projects (`.rbproj`): only `def self.` methods with Integer, Float, String, RubyString, Symbol, bool, Array, Hash, untyped and .NET types can be exported;
@@ -69,8 +70,6 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   ([how](architecture.md#compatibility-of-compiled-code)). Save DLLs with `test/compat/save.py`, and make `EmbedRubySource` false by
   default, because the source is then no longer needed. Not known: whether later versions of .NET run code compiled for the
   runtime-async of .NET 11
-- `require` of a file that another thread is just loading returns false at once; CRuby waits for it, and loads the file itself if
-  the other thread failed
 - `sort {}`, `scrub {}`, `unpack {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them
 
 ## Performance

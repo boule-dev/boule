@@ -426,7 +426,6 @@ f.resume
 def r(n) = r(n + 1)
 r(0)
 ### uncaught_required
-require "tmpdir" rescue nil
 path = File.join(File.dirname(File.expand_path(__FILE__)), "req_target.rb")
 File.write(path, "def lib = raise('lib')\n\nlib\n")
 require path
@@ -2479,3 +2478,31 @@ def StandardError.zork = 1
 p RuntimeError.zork, ArgumentError.zork, Exception.respond_to?(:zork)
 module Extra; def extra = 4; end
 Numeric.extend(Extra); p Integer.extra, Float.extra, Object.respond_to?(:extra)
+### require_errors
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+begin; require "no/such/thing"; rescue LoadError => e; p e.message, e.path, e.class.superclass; end
+t { require "no_such_thing.rb" }; t { require "no_such_thing.so" }; t { require "/no/such/thing" }; t { require "./no_such_thing" }
+t { load "no_such_thing.rb" }; t { load "no_such_thing" }; t { require_relative "no_such_thing" }; t { require nil }; t { require 5 }; t { require }
+t { require "a\0b" }
+%w[set thread enumerator rational complex fiber].each { |n| t { require n } }
+t { $LOAD_PATH = [] }; t { $LOADED_FEATURES = [] }
+t { $:.equal?($LOAD_PATH) }; t { $".equal?($LOADED_FEATURES) }; t { $-I.equal?($:) }; t { $:.class }
+t { $LOAD_PATH.resolve_feature_path("no_such_thing") }
+o = Object.new; def o.to_path = "from_to_path"; t { require o }
+o = Object.new; def o.to_str = "from_to_str"; t { require o }
+### autoload_constants
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+module M; autoload :Missing, "no_such_thing_m"; end
+t { M.autoload?(:Missing) }; t { M.autoload?(:Other) }; t { M.constants }; t { M.const_defined?(:Missing) }; t { defined?(M::Missing) }
+t { M::Missing }; t { M.autoload?(:Missing) }
+t { M.autoload(:lower, "x") }; t { M.autoload(:Empty, "") }; t { M.autoload(:Nil, nil) }
+module M; Missing = 5; end
+t { M::Missing }; t { M.autoload?(:Missing) }
+autoload :TopMissing, "no_such_thing_top"
+t { autoload?(:TopMissing) }; t { Object.autoload?(:TopMissing) }; t { TopMissing }; t { Object.const_get(:TopMissing) }
+class A; autoload :X, "no_x"; end; class B < A; end
+t { B.autoload?(:X) }; t { B.autoload?(:X, false) }; t { B.const_defined?(:X) }; t { B.const_defined?(:X, false) }
+t { A.send(:remove_const, :X) }; t { A.autoload?(:X) }; t { A::X }
+t { File.write("/tmp/autoload_fails_#{$$}.rb", "FAILS = 1; raise 'boom'"); autoload(:FAILS, "/tmp/autoload_fails_#{$$}"); FAILS }
+t { FAILS }; t { autoload?(:FAILS) == "/tmp/autoload_fails_#{$$}" }; t { require "/tmp/autoload_fails_#{$$}" }; t { FAILS }
+`rm /tmp/autoload_fails_#{$$}.rb`

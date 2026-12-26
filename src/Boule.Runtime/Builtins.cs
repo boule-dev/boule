@@ -1084,8 +1084,7 @@ public static partial class RT
             return b;
         });
         DN(K, "proc", (s, b, a) => b);
-        DN(K, "require", Require);
-        DN(K, "load", Load);
+        InitFeatures();
         F1 lvg = (s, a) =>
         {
             var (e, f) = BLocal((BindObj)s.O, Str(a));
@@ -1407,7 +1406,7 @@ public static partial class RT
             ConstSetIn(s, Str(a[0]), a[1]);
             return a[1];
         });
-        DN(M, "const_defined?", (s, b, a) => TryConst((RClass)s.O, Str(a[0]), out _));
+        DA(M, "const_defined?", 1, 2, (s, b, a) => HasConst((RClass)s.O, Str(a[0]), a.Length < 2 || Truthy(a[1])));
         D0(M, "constants", s => new RArray(
             ((RClass)s.O)
                 .K.Keys.Where(k => k[0] != '@')
@@ -1673,6 +1672,11 @@ public static partial class RT
             Cl("IO", CObject);
         InitStandardStreams();
         var Th = Cl("Thread", CObject);
+        D0(Sing(Th), "pass", s =>
+        {
+            Thread.Yield();
+            return Nil;
+        });
         DN(Sing(Th), "new", (s, b, a) =>
         {
             var t = new ThreadObj(Th);
@@ -1782,9 +1786,7 @@ public static partial class RT
                             : c.Find(Str(a[0]));
                     return m != null && m is not Undef && f(m.V);
                 });
-            DN(M, "autoload", (s, b, a) => Nil);
-            DN(M, "autoload?", (s, b, a) => Nil);
-            DN(CKernel, "autoload", (s, b, a) => Nil);
+            BootAutoload();
             DN(M, "class_variables", (s, b, a) =>
                 new RArray(
                     ((RClass)s.O)
@@ -1817,7 +1819,7 @@ public static partial class RT
                 if (!((RClass)s.O).K.Remove(Str(a), out var v))
                     throw Err(CNameError, $"constant {Inspect(s)}::{Str(a)} not defined");
                 Interlocked.Increment(ref ConstEpoch);
-                return v;
+                return v.O is Autoload unused ? unused.Defined ?? Nil : v;
             });
             D1(M, ">", (s, a) =>
                 s.O == a.O ? false

@@ -21,6 +21,7 @@ alias boule="dotnet $PWD/src/Boule.Cli/bin/Release/net11.0/boule.dll"
 boule run app.rb
 boule build app.rb -o app.dll && boule run app.dll
 boule run --debug app.rb                # unoptimised, with symbols for a .NET debugger
+boule run -I lib app.rb                 # with lib in $LOAD_PATH, where require looks for files
 ```
 
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:
@@ -102,6 +103,7 @@ Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
 
 | Variable | Effect |
 |---|---|
+| `RUBYLIB=<dir>:<dir>` | directories for `$LOAD_PATH`, after those of `-I` |
 | `BOULE_CACHE=<dir>` | keep compiled files in `<dir>`. Use a directory only you can write to: cached DLLs are executed |
 | `BOULE_REGEX_ENGINE` | `onig` (default), `auto` (use .NET's engine where semantics match), `nb` (.NET NonBacktracking; see the known .NET bug in docs) |
 | `BOULE_REGEX_TIER=<n>` | compile a regex to IL after `n` searches (default 200) |
