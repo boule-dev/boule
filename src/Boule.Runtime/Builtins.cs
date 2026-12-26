@@ -54,6 +54,7 @@ public static partial class RT
         v.O == null ? v.N
         : v.IsFlo ? v.D
         : v.O is RBig b ? (double)b.V
+        : v.O is RObject && ClassOf(v).Is(CNumeric) ? KernelFloat(v)
         : throw Err(CTypeError, "can't convert " + Kind(v) + " into Float");
 
     static string Kind(Value v) =>
@@ -72,14 +73,44 @@ public static partial class RT
         return !r.IsZero && (r.Sign < 0) != (b.Sign < 0) ? q - 1 : q;
     }
 
+    static (Value, Value) Coerced(Value a, Value b) =>
+        Send(b, "coerce", a).O is RArray { L: 2 } pair
+            ? (pair.A[0], pair.A[1])
+            : throw Err(CTypeError, "coerce must return [x, y]");
+
+    /// <summary>For Integer and Float with something else on the right.</summary>
+    static Value CompareCoerced(Value a, Value b)
+    {
+        if (b.O is not RObject || ClassOf(b).Find("coerce") == null)
+            return Nil;
+        var (x, y) = Coerced(a, b);
+        return Send(x, "<=>", y);
+    }
+
+    static Value IntPow(Value a, Value b)
+    {
+        BigInteger x = BI(a),
+            y = BI(b);
+        if (x.IsOne || x == -1)
+            return x.IsOne || y.IsEven ? 1L : -1L;
+        if (y.Sign < 0)
+            return Send(Send(a, "to_r"), "**", b);
+        if (x.IsZero)
+            return y.IsZero ? 1L : 0L;
+        // a BigInteger has at most 2**31 bits
+        return y <= int.MaxValue && x.GetBitLength() * (long)y <= int.MaxValue
+            ? Big(BigInteger.Pow(x, (int)y))
+            : throw Err(CArgumentError, "exponent is too large");
+    }
+
     static Value Num(string op, Value a, Value b)
     {
         if (!IsN(b))
         {
             if (b.O != null && ClassOf(b).Find("coerce") != null)
             {
-                var p = (RArray)Send(b, "coerce", a).O;
-                return Send(p.A[0], op, p.A[1]);
+                var (x, y) = Coerced(a, b);
+                return Send(x, op, y);
             }
             if (op is "<" or ">" or "<=" or ">=")
                 throw Err(
@@ -127,9 +158,7 @@ public static partial class RT
                 case ">=":
                     return x >= y;
                 case "**":
-                    return y.Sign < 0
-                        ? Math.Pow((double)x, (double)y)
-                        : Big(BigInteger.Pow(x, (int)y));
+                    return IntPow(a, b);
             }
         }
         double c = DD(a),
@@ -145,6 +174,7 @@ public static partial class RT
             ">" => c > d,
             "<=" => c <= d,
             ">=" => c >= d,
+            "**" when c < 0 && double.IsFinite(d) && d != Math.Floor(d) => Send(Send(a, "to_c"), "**", b),
             "**" => Math.Pow(c, d),
             _ => throw new Exception(op),
         };
@@ -167,6 +197,8 @@ public static partial class RT
                 return BI(a) == BI(b);
             return DD(a) == DD(b);
         }
+        if (IsN(a))
+            return b.O is RObject and not RClass && Truthy(Send(b, "==", a));
         if (a.O is RString x)
             return b.O is RString y
                 ? StrEq(x, y)
@@ -550,9 +582,9 @@ public static partial class RT
                         )
                         + "}";
             case RRange r:
-                return (r.A.IsNil ? "" : Inspect(r.A))
+                return (r.A.IsNil ? r.B.IsNil ? "nil" : "" : Inspect(r.A))
                     + (r.Ex ? "..." : "..")
-                    + (r.B.IsNil ? "" : Inspect(r.B));
+                    + (r.B.IsNil ? r.A.IsNil ? "nil" : "" : Inspect(r.B));
         }
         if (v.IsNil)
             return "nil";
@@ -571,6 +603,8 @@ public static partial class RT
                 y = DD(b);
             return double.IsNaN(x) || double.IsNaN(y) ? Nil : (long)x.CompareTo(y);
         }
+        if (IsN(a))
+            return CompareCoerced(a, b);
         if (a.O is RString s && b.O is RString t)
         {
             int r = Math.Sign(s.Sp.SequenceCompareTo(t.Sp));
@@ -818,6 +852,7 @@ public static partial class RT
             NeedBoundary(S(a[0]), a[1].N);
             return Nil;
         });
+        D1(prim, "allocate", (s, a) => new RObject((RClass)a.O));
         D1(prim, "warn", (s, a) =>
         {
             Warn(ToS(a));
@@ -1361,7 +1396,7 @@ public static partial class RT
             m.Name = name;
             return RSymbol.Get(to);
         });
-        foreach (var n in new[] { "fork", "system", "spawn", "exec", "`" })
+        foreach (var n in new[] { "fork", "system", "spawn", "exec" })
             DN(K, n, (s, b, a) =>
                 throw Err(CNotImpl, $"{n}() function is unimplemented on this machine")
             );
@@ -1442,7 +1477,7 @@ public static partial class RT
         {
             D1(c, "==", (s, a) => IsN(a) ? Eq(s, a) : a.O is RObject && Truthy(Send(a, "==", s)));
             D1(c, "===", (s, a) => Eq(s, a));
-            D1(c, "<=>", (s, a) => IsN(a) ? Cmp(s, a) : Nil);
+            D1(c, "<=>", (s, a) => Cmp(s, a));
             D1(c, "modulo", (s, a) => Num("%", s, a));
             D0(c, "-@", s => s.IsFlo ? -s.D : Num("-", 0L, s));
             D0(c, "+@", s => s);
@@ -1606,6 +1641,15 @@ public static partial class RT
         DN(Sing(CMath), "pow", (s, b, a) => Math.Pow(DD(a[0]), DD(a[1])));
         DN(Sing(CMath), "atan2", (s, b, a) => Math.Atan2(DD(a[0]), DD(a[1])));
         DN(Sing(CMath), "hypot", (s, b, a) => Math.Sqrt(DD(a[0]) * DD(a[0]) + DD(a[1]) * DD(a[1])));
+        DA(Sing(CMath), "ldexp", 2, 2, (s, b, a) => Math.ScaleB(DD(a[0]), (int)Math.Clamp(ToLong(a[1]), -5000, 5000)));
+        D1(Sing(CMath), "frexp", (s, a) =>
+        {
+            double x = DD(a);
+            if (x == 0 || !double.IsFinite(x))
+                return new RArray([x, 0L]);
+            int e = Math.ILogB(x) + 1;
+            return new RArray([Math.ScaleB(x, -e), (long)e]);
+        });
         var nilStr = AsciiStr("");
         nilStr.Frozen = true;
         D0(CNil, "to_s", s => nilStr);
@@ -1851,6 +1895,7 @@ public static partial class RT
         }
         RxB();
         BootBacktrace();
+        BootCommands();
         BootAtExit();
         BootInterop();
         BootRandom();

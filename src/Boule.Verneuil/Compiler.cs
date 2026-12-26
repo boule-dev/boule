@@ -423,6 +423,28 @@ public sealed class Compiler
         return SavedUnit.WithSource((Code)Activator.CreateInstance(assembly.GetType("top")), () => (src, line));
     }
 
+    void LitNumber(ILGenerator g, Value v)
+    {
+        if (v.IsFlo)
+        {
+            g.Emit(Ldc_R8, v.D);
+            g.Emit(Newobj, Constructor(typeof(Value), typeof(double)));
+        }
+        else if (v.O is RObject n)
+        {
+            bool rational = RT.ClassOf(n).Name == "Rational";
+            if (rational)
+                LitNumber(g, RT.Send(n, "numerator"));
+            LitNumber(g, RT.Send(n, rational ? "denominator" : "imaginary"));
+            g.Emit(Call, R(rational ? "RatLit" : "ImaginaryLit"));
+        }
+        else
+        {
+            g.Emit(Ldstr, RT.ToS(v));
+            g.Emit(Call, R("BigLit"));
+        }
+    }
+
     void Lit(ILGenerator g, object o)
     {
         var t = o.GetType();
@@ -445,6 +467,9 @@ public sealed class Compiler
             case RxLitSite or FlipSite:
                 g.Emit(Newobj, Constructor(t));
                 break;
+            case Value v:
+                LitNumber(g, v);
+                break;
             case RSymbol s:
                 g.Emit(Ldstr, s.Name);
                 g.Emit(Call, Method(typeof(RSymbol), "Get"));
@@ -455,7 +480,18 @@ public sealed class Compiler
                 break;
             case RString s:
                 g.Emit(Ldstr, System.Text.Encoding.Latin1.GetString(s.Sp));
-                g.Emit(Call, R("LatS"));
+                if (s.Frozen)
+                    g.Emit(Ldstr, s.Enc.Name);
+                g.Emit(Call, R(s.Frozen ? "FrozenLit" : "LatS"));
+                break;
+            case RRange r:
+                foreach (var end in new[] { r.A, r.B })
+                {
+                    g.Emit(Ldc_I8, end.IsNil ? 0 : end.N);
+                    g.Emit(end.IsNil ? Ldc_I4_0 : Ldc_I4_1);
+                }
+                g.Emit(r.Ex ? Ldc_I4_1 : Ldc_I4_0);
+                g.Emit(Call, R("ConstRange"));
                 break;
             default:
                 throw new NotSupportedException("cannot persist " + t);
@@ -696,7 +732,7 @@ public sealed class Compiler
             s = New(x, s, true);
             s.Lam = true;
         }
-        else if (x is ForNode loop && s.Refined) // a block without variables of its own
+        else if (x is ForNode loop) // a block without variables of its own
         {
             Walk(loop.collection, s);
             s = New(x, s, true);
@@ -732,6 +768,8 @@ public sealed class Compiler
                 q.Tag = true; // a block in between may turn out to be a lambda, or the body of define_method
             }
         }
+        if (x is ItLocalVariableReadNode && VariablesAt(s, 0) is var block && block != s) // in a for loop
+            block.Cap.Add("it");
         var t = x.GetType();
         if (!lv.TryGetValue(t, out var f))
             lv[t] = f = (t.GetField("depth"), t.GetField("name"));
@@ -827,7 +865,7 @@ public sealed class Compiler
             P = p,
             N = x,
             Block = b,
-            Refined = IsRefined(x) || x is ForNode,
+            Refined = p?.Refined == true && x is ForNode || IsRefined(x),
             Label =
                 x == unit ? unitLabel
                 : x is DefNode d ? DefLabel(d, p)
@@ -867,7 +905,9 @@ public sealed class Compiler
             names = Enumerable.Range(1, nn.maximum).Select(i => "_" + i).ToArray();
         else if (prms is ItParametersNode)
             names = ["it"];
-        bool simple = Simple(ps) && node is not ForNode;
+        if (node is ForNode { index: not (MultiTargetNode or SplatNode) })
+            names = ["*1"]; // one argument, like |a|; Body assigns it to the variable
+        bool simple = Simple(ps) && (node is not ForNode || names != null);
         if (names == null)
             names =
                 simple && ps != null
@@ -995,6 +1035,16 @@ public sealed class Compiler
         : ps.rest == null && ps.optionals.Length > 0
             ? ps.requireds.Length + ps.optionals.Length + ps.posts.Length
         : -1;
+}
+
+/// <summary>A value that has to be shareable, see RT.Shareable. Not a node of Prism.</summary>
+sealed class ShareableNode : Node
+{
+    public Node Value;
+    public string Name;
+    public int How;
+
+    public override void Kids(Action<Node> f) => f(Value);
 }
 
 sealed class Fn
@@ -1316,7 +1366,15 @@ sealed class Fn
         // a default value can contain a block that returns, too
         void Run()
         {
-            if (simple)
+            if (simple && s.N is ForNode one)
+            {
+                var t = T();
+                g.Emit(Ldarg_3);
+                St(t);
+                Assign(one.index, t);
+                Fr(t);
+            }
+            else if (simple)
                 for (int i = 0; i < names.Length; i++)
                 {
                     var t = T();
@@ -1332,6 +1390,13 @@ sealed class Fn
                 R("ForItem");
                 var t = T();
                 St(t);
+                if (loop.index is SplatNode)
+                {
+                    L(t);
+                    R("Masgn");
+                    g.Emit(Newobj, VO);
+                    St(t);
+                }
                 Assign(loop.index, t);
                 Fr(t);
             }
@@ -1414,6 +1479,7 @@ sealed class Fn
             po = p.posts.Length;
         bool fwd = p.keyword_rest is ForwardingParameterNode,
             rest = p.rest != null || fwd,
+            comma = p.rest is ImplicitRestNode, // |a, |
             kw = p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode || fwd;
         var a = g.DeclareLocal(typeof(Value[]));
         var kh = g.DeclareLocal(V);
@@ -1425,7 +1491,15 @@ sealed class Fn
         I(rq);
         I(op);
         I(po);
-        I(rest ? 1 : 0);
+        if (comma)
+        { // takes an array apart, but lets a lambda take no more arguments
+            g.Emit(Ldarg_0);
+            R("BlockIsLambda");
+            I(0);
+            g.Emit(Ceq);
+        }
+        else
+            I(rest ? 1 : 0);
         I(kw ? 1 : 0);
         g.Emit(Ldloca, kh);
         R("Bind");
@@ -1543,6 +1617,12 @@ sealed class Fn
                 E(o.value);
                 St(t);
             }
+            else if (p.keywords.SkipWhile(q => q != k).OfType<RequiredKeywordParameterNode>().Skip(1).ToArray() is { Length: > 0 } more)
+            { // name all that are missing
+                L(kh);
+                Str(nm + "," + string.Join(",", more.Select(q => q.name)));
+                R("KwMissingOf");
+            }
             else
             {
                 Str(nm);
@@ -1563,10 +1643,30 @@ sealed class Fn
     }
 
     // ---- statements / expressions
+    /// <summary>Code whose value nobody uses.</summary>
     void S(Node n)
     {
-        E(n);
-        g.Emit(Pop);
+        if (n != null)
+            Mark(n.Line, n);
+        switch (n)
+        {
+            case StatementsNode x:
+                foreach (var y in x.body)
+                    S(y);
+                break;
+            case ParenthesesNode { body: { } x }:
+                S(x);
+                break;
+            case MultiWriteNode x:
+                Multi(x, false);
+                break;
+            case DefinedNode: // not even the receivers in it are asked
+                break;
+            default:
+                E(n);
+                g.Emit(Pop);
+                break;
+        }
     }
 
     void Nope(Node n)
@@ -1603,11 +1703,10 @@ sealed class Fn
                 Stmts(x.body);
                 break;
             case RationalNode x:
-                Str(x.numerator.ToString());
-                R("BigLit");
-                Str(x.denominator.ToString());
-                R("BigLit");
-                R("RatLit");
+                K(Number(x));
+                break;
+            case ImaginaryNode x:
+                K(Number(x));
                 break;
             case ParenthesesNode x:
                 E(x.body);
@@ -1631,8 +1730,7 @@ sealed class Fn
                 }
                 else
                 {
-                    Str(x.value.ToString());
-                    R("BigLit");
+                    K(Number(x));
                 }
                 break;
             case FloatNode x:
@@ -1640,12 +1738,18 @@ sealed class Fn
                 g.Emit(Newobj, VD);
                 break;
             case StringNode x:
-                K(x.unescaped);
                 // \u forces UTF-8 and \x can force binary, whatever the file's encoding comment says
                 var enc =
                     (x.Flags & StringFlags.FORCED_UTF8_ENCODING) != 0 ? "UTF-8"
                     : (x.Flags & StringFlags.FORCED_BINARY_ENCODING) != 0 ? "BINARY"
                     : C.enc;
+                if ((x.Flags & StringFlags.FROZEN) != 0) // # frozen_string_literal: true
+                {
+                    K(RT.FrozenLit(System.Text.Encoding.Latin1.GetString(x.unescaped), enc));
+                    g.Emit(Newobj, VO);
+                    break;
+                }
+                K(x.unescaped);
                 if (enc == "UTF-8")
                     R("StrLit");
                 else
@@ -1656,6 +1760,18 @@ sealed class Fn
                 break;
             case SymbolNode x:
                 Sym(System.Text.Encoding.UTF8.GetString(x.unescaped));
+                break;
+            case InterpolatedStringNode { parts: [StringNode first, ..] } x // "a" "b" under # frozen_string_literal: true
+                when (x.Flags & InterpolatedStringNodeFlags.FROZEN) != 0
+                    && x.parts.All(q => q is StringNode && q.Flags == first.Flags):
+                E(
+                    new StringNode
+                    {
+                        Line = x.Line,
+                        Flags = first.Flags | StringFlags.FROZEN,
+                        unescaped = x.parts.SelectMany(q => ((StringNode)q).unescaped).ToArray(),
+                    }
+                );
                 break;
             case InterpolatedStringNode x:
                 Interp(x.parts);
@@ -1679,6 +1795,11 @@ sealed class Fn
                 break;
             case KeywordHashNode x:
                 Hash(x.elements, true);
+                break;
+            case RangeNode { left: null or NilNode or IntegerNode, right: null or NilNode or IntegerNode } x
+                when Fixnum(x.left) is { } from && Fixnum(x.right) is { } to: // the same object each time
+                K(new RRange(from, to, (x.Flags & RangeFlags.EXCLUDE_END) != 0));
+                g.Emit(Newobj, VO);
                 break;
             case RangeNode x:
             {
@@ -1742,10 +1863,11 @@ sealed class Fn
                 W(x, x.value);
                 break;
             case ConstantPathWriteNode x:
+                Prepare(x.target);
                 W(x.target, x.value);
                 break;
             case MultiWriteNode x:
-                Multi(x);
+                Multi(x, true);
                 break;
             case LocalVariableOperatorWriteNode x:
                 OpW(() => LdL(x.name, x.depth), x, x.binary_operator, x.value);
@@ -1858,13 +1980,13 @@ sealed class Fn
                 IdxW(x.receiver, x.arguments, x.value, null, 2);
                 break;
             case CallOperatorWriteNode x:
-                AttW(x.receiver, x.read_name, x.write_name, x.value, x.binary_operator, 0);
+                AttW(x, x.receiver, x.read_name, x.write_name, x.value, x.binary_operator, 0);
                 break;
             case CallOrWriteNode x:
-                AttW(x.receiver, x.read_name, x.write_name, x.value, null, 1);
+                AttW(x, x.receiver, x.read_name, x.write_name, x.value, null, 1);
                 break;
             case CallAndWriteNode x:
-                AttW(x.receiver, x.read_name, x.write_name, x.value, null, 2);
+                AttW(x, x.receiver, x.read_name, x.write_name, x.value, null, 2);
                 break;
             case IfNode x:
                 If(x.predicate, x.statements, x.subsequent, false);
@@ -1881,11 +2003,8 @@ sealed class Fn
             case UntilNode x:
                 Loop(x.predicate, x.statements, true, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
                 break;
-            case ForNode x when s.Refined: // each may be a refined one
-                CallE(new CallNode { Line = x.Line, receiver = x.collection, name = "each", block = x });
-                break;
             case ForNode x:
-                For(x);
+                CallE(new CallNode { Line = x.Line, receiver = x.collection, name = "each", block = x });
                 break;
             case AndNode or OrNode:
             {
@@ -2121,10 +2240,59 @@ sealed class Fn
                 I(RxF(x.Flags));
                 R("RxOnce");
                 break;
+            case InterpolatedRegularExpressionNode x when (x.Flags & RegularExpressionFlags.ONCE) != 0:
+            {
+                var site = new RxLitSite();
+                var kept = C.Const(site);
+                var t = T();
+                var end = g.DefineLabel();
+                g.Emit(Ldsfld, kept);
+                R("RxKept");
+                St(t);
+                L(t);
+                R("Truthy");
+                g.Emit(Brtrue, end);
+                Arr(x.parts.Length, i => Part(x.parts[i]));
+                I(RxF(x.Flags));
+                R("RxDyn");
+                St(t);
+                g.Emit(Ldsfld, kept);
+                L(t);
+                R("RxKeep");
+                St(t);
+                g.MarkLabel(end);
+                L(t);
+                Fr(t);
+                break;
+            }
             case InterpolatedRegularExpressionNode x:
                 Arr(x.parts.Length, i => Part(x.parts[i]));
                 I(RxF(x.Flags));
                 R("RxDyn");
+                break;
+            case MatchLastLineNode x:
+                MatchLastLine(x, new RegularExpressionNode { Line = x.Line, Flags = x.Flags, unescaped = x.unescaped });
+                break;
+            case InterpolatedMatchLastLineNode x:
+                MatchLastLine(x, new InterpolatedRegularExpressionNode { Line = x.Line, Flags = x.Flags, parts = x.parts });
+                break;
+            case XStringNode x:
+                Command(x, new StringNode { Line = x.Line, Flags = StringFlags.FROZEN, unescaped = x.unescaped });
+                break;
+            case InterpolatedXStringNode x:
+                Command(x, new InterpolatedStringNode { Line = x.Line, parts = x.parts });
+                break;
+            case ShareableConstantNode { Flags: 0 } x:
+                E(x.write);
+                break;
+            case ShareableConstantNode x:
+                WriteShareable(x);
+                break;
+            case ShareableNode x:
+                E(x.Value);
+                Str(x.Name);
+                I(x.How);
+                R("Shareable");
                 break;
             case NumberedReferenceReadNode x:
                 I((int)x.number);
@@ -2157,10 +2325,12 @@ sealed class Fn
                 var v = ET(x.predicate);
                 var res = T();
                 var end = g.DefineLabel();
+                var kept = Keep(v);
+                var why = x.conditions.Length == 1 && x.else_clause == null ? T() : null;
                 foreach (InNode i in x.conditions)
                 {
                     var no = g.DefineLabel();
-                    Pat(i.pattern, v, no);
+                    PatWhy(i.pattern, v, no, why);
                     E(i.statements);
                     St(res);
                     g.Emit(Br, end);
@@ -2173,14 +2343,14 @@ sealed class Fn
                 }
                 else
                 {
-                    L(v);
-                    R("NoPat");
+                    NoPat(v, why);
                     Nl();
                     St(res);
                 }
                 g.MarkLabel(end);
                 L(res);
-                Fr(res, v);
+                deconstructed.Remove(v);
+                Fr(kept, res, v);
                 break;
             }
             case MatchPredicateNode x:
@@ -2189,7 +2359,10 @@ sealed class Fn
                 var no = g.DefineLabel();
                 var end = g.DefineLabel();
                 var r = T();
-                Pat(x.pattern, v, no);
+                var kept = Keep(v);
+                PatWhy(x.pattern, v, no, null);
+                deconstructed.Remove(v);
+                Fr(kept);
                 I(1);
                 R("Bool");
                 St(r);
@@ -2208,11 +2381,14 @@ sealed class Fn
                 var v = ET(x.value);
                 var no = g.DefineLabel();
                 var end = g.DefineLabel();
-                Pat(x.pattern, v, no);
+                var why = T();
+                var kept = Keep(v);
+                PatWhy(x.pattern, v, no, why);
+                deconstructed.Remove(v);
+                Fr(kept);
                 g.Emit(Br, end);
                 g.MarkLabel(no);
-                L(v);
-                R("NoPat");
+                NoPat(v, why);
                 g.MarkLabel(end);
                 Nl();
                 Fr(v);
@@ -2350,6 +2526,126 @@ sealed class Fn
                 break;
         }
     }
+
+    static Value Number(Node n) =>
+        n switch
+        {
+            RationalNode x => RT.RatLit(RT.BigLit(x.numerator.ToString()), RT.BigLit(x.denominator.ToString())),
+            ImaginaryNode x => RT.ImaginaryLit(Number(x.numeric)),
+            FloatNode x => new(x.value),
+            IntegerNode x => RT.BigLit(x.value.ToString()),
+            _ => throw new NotSupportedException(n.GetType().Name),
+        };
+
+    /// <summary>The value of a literal under # shareable_constant_value: literal, where all that is not a literal gets checked.</summary>
+    static Node LiteralParts(Node n, string name)
+    {
+        switch (n)
+        {
+            case ArrayNode { elements: var elements } when !elements.Any(x => x is SplatNode or KeywordHashNode):
+                return new ArrayNode { Line = n.Line, elements = elements.Select(x => LiteralParts(x, name)).ToArray() };
+            case HashNode { elements: var pairs } when pairs.All(x => x is AssocNode):
+                return new HashNode
+                {
+                    Line = n.Line,
+                    elements =
+                    [
+                        .. pairs
+                            .Cast<AssocNode>()
+                            .Select(x => new AssocNode
+                            {
+                                Line = x.Line,
+                                key = LiteralParts(x.key, name),
+                                value = LiteralParts(x.value, name),
+                            }),
+                    ],
+                };
+            case StringNode or InterpolatedStringNode or XStringNode or InterpolatedXStringNode:
+                return n;
+            default:
+                return new ShareableNode { Line = n.Line, Value = n, Name = name };
+        }
+    }
+
+    static string ConstantName(Node n) =>
+        n switch
+        {
+            ConstantReadNode x => x.name,
+            ConstantPathNode x => (x.parent == null ? "" : ConstantName(x.parent)) + "::" + x.name,
+            _ => "...",
+        };
+
+    /// <summary>An assignment to a constant under # shareable_constant_value.</summary>
+    void WriteShareable(ShareableConstantNode x)
+    {
+        Node Of(Node value, string name)
+        {
+            bool literal = (x.Flags & ShareableConstantNodeFlags.LITERAL) != 0;
+            return new ShareableNode
+            {
+                Line = value.Line,
+                Name = name,
+                Value = literal ? LiteralParts(value, name) : value,
+                How = (x.Flags & ShareableConstantNodeFlags.EXPERIMENTAL_COPY) != 0 ? 2 : 1,
+            };
+        }
+        switch (x.write)
+        {
+            case ConstantWriteNode w:
+                w.value = Of(w.value, w.name);
+                break;
+            case ConstantOrWriteNode w:
+                w.value = Of(w.value, w.name);
+                break;
+            case ConstantAndWriteNode w:
+                w.value = Of(w.value, w.name);
+                break;
+            case ConstantPathWriteNode w:
+                w.value = Of(w.value, ConstantName(w.target));
+                break;
+            case ConstantPathOrWriteNode w:
+                w.value = Of(w.value, ConstantName(w.target));
+                break;
+            case ConstantPathAndWriteNode w:
+                w.value = Of(w.value, ConstantName(w.target));
+                break;
+        }
+        x.Flags = 0; // a body can be compiled twice
+        E(x.write);
+    }
+
+    /// <summary>The value of an Integer literal of up to 64 bits, or of nil. Otherwise null.</summary>
+    static Value? Fixnum(Node n) =>
+        n switch
+        {
+            null or NilNode => RT.Nil,
+            IntegerNode i when i.value >= long.MinValue && i.value <= long.MaxValue => new Value((long)i.value),
+            _ => (Value?)null,
+        };
+
+    /// <summary>`command`, which calls the method named `.</summary>
+    void Command(Node n, Node command) =>
+        CallE(
+            new CallNode
+            {
+                Line = n.Line,
+                Flags = CallNodeFlags.IGNORE_VISIBILITY,
+                name = "`",
+                arguments = new ArgumentsNode { arguments = [command] },
+            }
+        );
+
+    /// <summary>A regular expression alone in a condition, which is compared with $_.</summary>
+    void MatchLastLine(Node n, Node regexp) =>
+        CallE(
+            new CallNode
+            {
+                Line = n.Line,
+                receiver = regexp,
+                name = "=~",
+                arguments = new ArgumentsNode { arguments = [new GlobalVariableReadNode { Line = n.Line, name = "$_" }] },
+            }
+        );
 
     static int RxF(uint f) =>
         ((f & RegularExpressionFlags.IGNORE_CASE) != 0 ? 1 : 0)
@@ -2544,10 +2840,7 @@ sealed class Fn
                 R("ConstSet");
                 break;
             case ConstantPathNode x:
-                E(x.parent);
-                Str(x.name);
-                L(v);
-                R("ConstSetIn");
+                AssignIn(x, x.parent, x.name, v);
                 break;
             case GlobalVariableAndWriteNode x:
                 Gs(x.name, v);
@@ -2568,15 +2861,7 @@ sealed class Fn
                 R("ConstSet");
                 break;
             case ConstantPathTargetNode x:
-                if (x.parent == null)
-                {
-                    R("TopConsts");
-                }
-                else
-                    E(x.parent);
-                Str(x.name);
-                L(v);
-                R("ConstSetIn");
+                AssignIn(x, x.parent, x.name, v);
                 break;
             case MultiTargetNode x:
             {
@@ -2595,31 +2880,36 @@ sealed class Fn
                 break;
             case IndexTargetNode x:
             {
-                var r = ET(x.receiver);
-                Args(((ArgumentsNode)x.arguments).arguments);
+                if (!ready.ContainsKey(x))
+                    Prepare(x);
+                ready.Remove(x, out var to);
+                L(to.Arguments);
                 L(v);
                 R("AppArgs");
-                var a = g.DeclareLocal(typeof(Value[]));
-                St(a);
-                Look("[]=", r, false);
-                L(r);
+                St(to.Arguments);
+                Look("[]=", to.Receiver, x.receiver is SelfNode);
+                L(to.Receiver);
                 g.Emit(Ldnull);
-                L(a);
+                L(to.Arguments);
                 Inv(typeof(Code), -1);
                 g.Emit(Pop);
-                Fr(r);
+                Fr(to.Receiver);
                 break;
             }
             case CallTargetNode x:
             {
-                var r = ET(x.receiver);
-                Look(x.name, r, x.receiver is SelfNode);
-                L(r);
+                if (!ready.ContainsKey(x))
+                    Prepare(x);
+                ready.Remove(x, out var to);
+                var skip = SkipIfNil(x, to.Receiver);
+                Look(x.name, to.Receiver, x.receiver is SelfNode);
+                L(to.Receiver);
                 g.Emit(Ldnull);
                 L(v);
                 Inv(typeof(Code), 1);
                 g.Emit(Pop);
-                Fr(r);
+                g.MarkLabel(skip);
+                Fr(to.Receiver);
                 break;
             }
             default:
@@ -2627,6 +2917,83 @@ sealed class Fn
                 g.Emit(Pop);
                 break;
         }
+    }
+
+    /// <summary>Assigns a constant written as parent::name or ::name.</summary>
+    void AssignIn(Node n, Node parent, string name, LocalBuilder v)
+    {
+        if (ready.Remove(n, out var module))
+        {
+            L(module.Receiver);
+            Fr(module.Receiver);
+        }
+        else if (parent == null)
+            R("TopConsts");
+        else
+            E(parent);
+        Str(name);
+        L(v);
+        R("ConstSetIn");
+    }
+
+    /// <summary>What targets of an assignment consist of, if it was evaluated before the value; see Prepare.</summary>
+    readonly Dictionary<Node, (LocalBuilder Receiver, LocalBuilder Arguments)> ready = new();
+
+    /// <summary>
+    /// Evaluates the receivers and arguments in the targets of an assignment, which comes before the value. Assign uses the result.
+    /// </summary>
+    void Prepare(Node n)
+    {
+        switch (n)
+        {
+            case CallTargetNode x:
+                ready[x] = (ET(x.receiver), null);
+                break;
+            case IndexTargetNode x:
+            {
+                var r = ET(x.receiver);
+                Args((x.arguments as ArgumentsNode)?.arguments ?? []);
+                var a = g.DeclareLocal(typeof(Value[]));
+                St(a);
+                ready[x] = (r, a);
+                break;
+            }
+            case ConstantPathTargetNode { parent: { } module }:
+                ready[n] = (ET(module), null);
+                break;
+            case ConstantPathNode { parent: { } module }:
+                ready[n] = (ET(module), null);
+                break;
+            case SplatNode { expression: { } x }:
+                Prepare(x);
+                break;
+            case MultiTargetNode x:
+                Prepare(x.lefts, x.rest, x.rights);
+                break;
+        }
+    }
+
+    void Prepare(Node[] lefts, Node rest, Node[] rights)
+    {
+        foreach (var x in lefts)
+            Prepare(x);
+        if (rest != null)
+            Prepare(rest);
+        foreach (var x in rights)
+            Prepare(x);
+    }
+
+    /// <summary>For a &amp;. in front of a target: where to go on if the receiver is nil.</summary>
+    Label SkipIfNil(Node n, LocalBuilder receiver)
+    {
+        var skip = g.DefineLabel();
+        if ((n.Flags & CallNodeFlags.SAFE_NAVIGATION) != 0)
+        {
+            L(receiver);
+            R("IsNil");
+            g.Emit(Brtrue, skip);
+        }
+        return skip;
     }
 
     void IvS(string n, LocalBuilder v)
@@ -2685,23 +3052,26 @@ sealed class Fn
         Fr(t);
     }
 
-    void Multi(MultiWriteNode x)
+    void Multi(MultiWriteNode x, bool used)
     {
+        Prepare(x.lefts, x.rest, x.rights);
         if (
             x.rest == null
             && x.value is ArrayNode av
             && av.elements.Length == x.lefts.Length
-            && !av.elements.Any(e => e is SplatNode)
-            && x.lefts.All(l =>
-                l is LocalVariableTargetNode or InstanceVariableTargetNode or IndexTargetNode
-            )
+            && !av.elements.Any(e => e is SplatNode or KeywordHashNode)
+            && !x.lefts.Any(l => l is MultiTargetNode)
         )
         {
             var ts = av.elements.Select(ET).ToArray();
             for (int i = 0; i < ts.Length; i++)
                 Assign(x.lefts[i], ts[i]);
+            if (used)
+            {
+                Arr(ts.Length, i => L(ts[i]), ts.Select(_ => true).ToArray());
+                R("ArrLit");
+            }
             Fr(ts);
-            Nl();
             return;
         }
         var v = ET(x.value);
@@ -2710,7 +3080,8 @@ sealed class Fn
         R("Masgn");
         St(a);
         Destr(a, x.lefts, x.rest, x.rights);
-        L(v);
+        if (used)
+            L(v);
         Fr(v);
     }
 
@@ -2747,15 +3118,15 @@ sealed class Fn
     void IdxW(Node rc, Node args, Node val, string op, int m)
     {
         var r = ET(rc);
-        var a = ((ArgumentsNode)args).arguments;
-        if (a.Length != 1)
+        var a = (args as ArgumentsNode)?.arguments ?? [];
+        if (a is not [not (SplatNode or ForwardingArgumentsNode or KeywordHashNode)])
         {
-            Nope(rc);
+            IdxWN(r, a, val, op, m, rc is SelfNode);
             return;
         }
         var i = ET(a[0]);
         var c = T();
-        Aref(r, i);
+        Aref(r, i, rc is SelfNode);
         St(c);
         var end = g.DefineLabel();
         if (m != 0)
@@ -2770,23 +3141,66 @@ sealed class Fn
         else
             L(b);
         St(c);
-        Aset(r, i, c);
+        Aset(r, i, c, rc is SelfNode);
         g.MarkLabel(end);
         L(c);
         Fr(b, c, i, r);
     }
 
-    void AttW(Node rc, string rd, string wr, Node val, string op, int m)
+    /// <summary>The same for any number of arguments.</summary>
+    void IdxWN(LocalBuilder r, Node[] args, Node val, string op, int m, bool self)
+    {
+        var a = g.DeclareLocal(typeof(Value[]));
+        Args(args);
+        St(a);
+        Look("[]", r, self);
+        L(r);
+        g.Emit(Ldnull);
+        L(a);
+        Inv(typeof(Code), -1);
+        var c = T();
+        St(c);
+        var end = g.DefineLabel();
+        if (m != 0)
+        {
+            L(c);
+            R("Truthy");
+            g.Emit(m == 1 ? Brtrue : Brfalse, end);
+        }
+        var b = ET(val);
+        if (op != null)
+            Bin(op, c, b, false);
+        else
+            L(b);
+        St(c);
+        L(a);
+        L(c);
+        R("AppArgs");
+        St(a);
+        Look("[]=", r, self);
+        L(r);
+        g.Emit(Ldnull);
+        L(a);
+        Inv(typeof(Code), -1);
+        g.Emit(Pop);
+        g.MarkLabel(end);
+        L(c);
+        Fr(b, c, r);
+    }
+
+    void AttW(Node at, Node rc, string rd, string wr, Node val, string op, int m)
     {
         var r = ET(rc);
         bool fc = rc is SelfNode;
+        var c = T();
+        Nl();
+        St(c);
+        var end = SkipIfNil(at, r);
         Look(rd, r, fc);
         L(r);
         g.Emit(Ldnull);
         Inv(typeof(Code), 0);
-        var c = T();
         St(c);
-        var end = g.DefineLabel();
         if (m != 0)
         {
             L(c);
@@ -2988,6 +3402,72 @@ sealed class Fn
         Fr(b, cur, p);
     }
 
+    /// <summary>Gets what the error says about the failed comparison, if there is only one pattern. Otherwise null.</summary>
+    LocalBuilder mismatch;
+
+    void PatWhy(Node n, LocalBuilder v, Label no, LocalBuilder why)
+    {
+        var outer = mismatch;
+        mismatch = why;
+        Pat(n, v, no);
+        mismatch = outer;
+    }
+
+    void NoPat(LocalBuilder v, LocalBuilder why)
+    {
+        L(v);
+        if (why != null)
+            L(why);
+        else
+            Nl();
+        R("NoPatWhy");
+        if (why != null)
+            Fr(why);
+    }
+
+    /// <summary>Goes to no if the bool on the stack is not what the pattern needs.</summary>
+    /// <param name="message">The text for the error, see RT.PatMiss.</param>
+    void Need(bool wanted, Label no, string message, LocalBuilder a = null, LocalBuilder b = null)
+    {
+        if (mismatch == null)
+        {
+            g.Emit(wanted ? Brfalse : Brtrue, no);
+            return;
+        }
+        var ok = g.DefineLabel();
+        g.Emit(wanted ? Brtrue : Brfalse, ok);
+        Missed(message, a, b);
+        g.Emit(Br, no);
+        g.MarkLabel(ok);
+    }
+
+    void Missed(string message, LocalBuilder a, LocalBuilder b)
+    {
+        if (mismatch == null)
+            return;
+        Str(message);
+        foreach (var x in new[] { a, b })
+            if (x == null)
+                Nl();
+            else
+                L(x);
+        R("PatMiss");
+        St(mismatch);
+    }
+
+    void Guard(Node condition, bool wanted, Label no)
+    {
+        var failed = g.DefineLabel();
+        var ok = g.DefineLabel();
+        Cond(condition, wanted ? failed : ok);
+        if (wanted)
+            g.Emit(Br, ok);
+        g.MarkLabel(failed);
+        Missed("guard clause does not return true", null, null);
+        g.Emit(Br, no);
+        g.MarkLabel(ok);
+    }
+
     void Pat(Node n, LocalBuilder v, Label no)
     {
         switch (n)
@@ -3000,17 +3480,12 @@ sealed class Fn
                 break;
             case IfNode x:
                 Pat(x.statements, v, no);
-                Cond(x.predicate, no);
+                Guard(x.predicate, true, no);
                 break;
             case UnlessNode x:
-            {
                 Pat(x.statements, v, no);
-                var ok = g.DefineLabel();
-                Cond(x.predicate, ok);
-                g.Emit(Br, no);
-                g.MarkLabel(ok);
+                Guard(x.predicate, false, no);
                 break;
-            }
             case LocalVariableTargetNode or MultiTargetNode:
                 Assign(n, v);
                 break;
@@ -3042,13 +3517,7 @@ sealed class Fn
             {
                 PConst(x.constant, v, no);
                 var a = g.DeclareLocal(typeof(RArray));
-                L(v);
-                I(x.requireds.Length + x.posts.Length);
-                I(x.rest != null ? 1 : 0);
-                RIn("PatArr");
-                St(a);
-                L(a);
-                g.Emit(Brfalse, no);
+                PatArr(v, a, x.requireds.Length + x.posts.Length, x.rest != null, no);
                 var t = T();
                 for (int i = 0; i < x.requireds.Length; i++)
                 {
@@ -3086,13 +3555,7 @@ sealed class Fn
                 var a = g.DeclareLocal(typeof(RArray));
                 var i = g.DeclareLocal(typeof(int));
                 int k = x.requireds.Length;
-                L(v);
-                I(k);
-                I(1);
-                RIn("PatArr");
-                St(a);
-                L(a);
-                g.Emit(Brfalse, no);
+                PatArr(v, a, k, true, no);
                 I(0);
                 St(i);
                 var top = g.DefineLabel();
@@ -3104,7 +3567,8 @@ sealed class Fn
                 g.Emit(Add);
                 L(a);
                 R("ArrLen");
-                g.Emit(Bgt, no);
+                g.Emit(Cgt);
+                Need(false, no, "{0} does not match to find pattern", v);
                 var t = T();
                 for (int j = 0; j < k; j++)
                 {
@@ -3157,12 +3621,13 @@ sealed class Fn
                 var keys = x.elements.OfType<AssocNode>().Select(e => Nm(e.key)).ToArray();
                 L(v);
                 Arr(keys.Length, i => Sym(keys[i]), keys.Select(_ => true).ToArray());
-                I(x.rest is AssocSplatNode ? 1 : 0);
+                bool all = x.rest is AssocSplatNode { value: not null } or NoKeywordsParameterNode || keys.Length == 0 && x.rest == null;
+                I(all ? 1 : 0);
                 RIn("PatHash");
                 St(h);
                 L(h);
                 R("IsNil");
-                g.Emit(Brtrue, no);
+                Need(false, no, "{0} does not respond to #deconstruct_keys", v);
                 var t = T();
                 foreach (var e in x.elements.OfType<AssocNode>())
                 {
@@ -3170,7 +3635,18 @@ sealed class Fn
                     Str(Nm(e.key));
                     g.Emit(Ldloca, t);
                     R("PatKey");
-                    g.Emit(Brfalse, no);
+                    if (mismatch == null)
+                        g.Emit(Brfalse, no);
+                    else
+                    {
+                        var found = g.DefineLabel();
+                        g.Emit(Brtrue, found);
+                        Sym(Nm(e.key));
+                        St(t);
+                        Missed("key not found: {1}", h, t);
+                        g.Emit(Br, no);
+                        g.MarkLabel(found);
+                    }
                     if (e.value is ImplicitNode { value: LocalVariableTargetNode lt })
                         Assign(lt, t);
                     else if (e.value != null)
@@ -3192,7 +3668,14 @@ sealed class Fn
                     L(h);
                     I(keys.Length);
                     R("PatOnly");
-                    g.Emit(Brfalse, no);
+                    if (keys.Length > 0 && mismatch != null)
+                    {
+                        L(h);
+                        Arr(keys.Length, i => Sym(keys[i]), keys.Select(_ => true).ToArray());
+                        R("PatRest");
+                        St(t);
+                    }
+                    Need(true, no, keys.Length > 0 ? "rest of {0} is not empty" : "{0} is not empty", keys.Length > 0 ? t : h);
                 }
                 Fr(t, h);
                 break;
@@ -3201,6 +3684,51 @@ sealed class Fn
                 PEq(n, v, no);
                 break;
         }
+    }
+
+    /// <summary>What deconstruct returned for the subject of a case, which only the first pattern asks for.</summary>
+    readonly Dictionary<LocalBuilder, LocalBuilder> deconstructed = new();
+
+    LocalBuilder Keep(LocalBuilder v)
+    {
+        var kept = deconstructed[v] = T();
+        Nl();
+        St(kept);
+        return kept;
+    }
+
+    /// <summary>Puts the elements of v into a, if there are as many as the pattern wants.</summary>
+    void PatArr(LocalBuilder v, LocalBuilder a, int count, bool more, Label no)
+    {
+        if (!deconstructed.TryGetValue(v, out var kept) && mismatch != null)
+        {
+            kept = T();
+            Nl();
+            St(kept);
+        }
+        L(v);
+        if (kept != null)
+        {
+            g.Emit(Ldloca, kept);
+            if (s.Refined)
+                Refs();
+            else
+                g.Emit(Ldnull);
+            R("Deconstruct");
+            St(a);
+            L(a);
+        }
+        I(count);
+        I(more ? 1 : 0);
+        if (kept != null)
+            R("PatFits");
+        else
+        {
+            RIn("PatArr");
+            St(a);
+            L(a);
+        }
+        Need(true, no, $"{{0}} length mismatch (given {{size}}, expected {count}{(more ? "+" : "")})", v, kept);
     }
 
     void PConst(Node c, LocalBuilder v, Label no)
@@ -3215,7 +3743,7 @@ sealed class Fn
         L(t);
         L(v);
         RIn("CaseEq");
-        g.Emit(Brfalse, no);
+        Need(true, no, "{0} === {1} does not return true", t, v);
         Fr(t);
     }
 
@@ -3389,57 +3917,6 @@ sealed class Fn
         Fr(c.Res);
     }
 
-    void For(ForNode x)
-    {
-        var a = g.DeclareLocal(typeof(RArray));
-        var i = g.DeclareLocal(typeof(int));
-        var col = ET(x.collection);
-        L(col);
-        R("ToA");
-        St(a);
-        I(0);
-        St(i);
-        var c = new Ctx
-        {
-            Loop = true,
-            Brk = g.DefineLabel(),
-            Nxt = g.DefineLabel(),
-            Redo = g.DefineLabel(),
-            Res = T(),
-        };
-        L(col);
-        St(c.Res);
-        cx.Add(c);
-        var test = g.DefineLabel();
-        var top = g.DefineLabel();
-        g.Emit(Br, test);
-        g.MarkLabel(top);
-        var t = T();
-        L(a);
-        L(i);
-        R("ArrAt");
-        St(t);
-        Assign(x.index, t);
-        Fr(t);
-        g.MarkLabel(c.Redo);
-        if (x.statements != null)
-            S(x.statements);
-        g.MarkLabel(c.Nxt);
-        L(i);
-        I(1);
-        g.Emit(Add);
-        St(i);
-        g.MarkLabel(test);
-        L(i);
-        L(a);
-        R("ArrLen");
-        g.Emit(Blt, top);
-        cx.RemoveAt(cx.Count - 1);
-        g.MarkLabel(c.Brk);
-        L(c.Res);
-        Fr(c.Res, col);
-    }
-
     void Case(CaseNode x)
     {
         var end = g.DefineLabel();
@@ -3452,17 +3929,22 @@ sealed class Fn
             foreach (var c in w.conditions)
             {
                 var no = g.DefineLabel();
-                if (p == null)
-                    Cond(c, no);
-                else if (c is SplatNode sp)
+                if (c is SplatNode sp)
                 {
                     var t = ET(sp.expression);
                     L(t);
-                    L(p);
-                    RIn("CaseSplat");
+                    if (p == null)
+                        R("AnyTruthy");
+                    else
+                    {
+                        L(p);
+                        RIn("CaseSplat");
+                    }
                     g.Emit(Brfalse, no);
                     Fr(t);
                 }
+                else if (p == null)
+                    Cond(c, no);
                 else
                 {
                     var t = ET(c);
@@ -3608,6 +4090,13 @@ sealed class Fn
             foreach (var c in r.exceptions)
             {
                 var t = ET(c is SplatNode sp ? sp.expression : c);
+                if (c is SplatNode)
+                {
+                    L(t);
+                    R("ToA");
+                    g.Emit(Newobj, VO);
+                    St(t);
+                }
                 L(t);
                 L(ev);
                 RIn("RescueMatch");
@@ -3815,9 +4304,6 @@ sealed class Fn
             case ArrayNode x:
                 NeedAll(x.elements, () => O("expression"));
                 break;
-            case CallNode { name: "!", receiver: { } nr }:
-                Need(nr, () => O(v is CallNode { Len: var ln } && false ? "method" : "expression"));
-                break;
             case CallNode { receiver: null } x when x.arguments != null:
                 Safe(() =>
                     NeedAll(((ArgumentsNode)x.arguments).arguments, () =>
@@ -4009,7 +4495,7 @@ sealed class Fn
         Fr(r);
     }
 
-    void Aref(LocalBuilder r, LocalBuilder i)
+    void Aref(LocalBuilder r, LocalBuilder i, bool self)
     {
         var sl = g.DefineLabel();
         var end = g.DefineLabel();
@@ -4025,14 +4511,14 @@ sealed class Fn
         St(t);
         g.Emit(Br, end);
         g.MarkLabel(sl);
-        Send1("[]", r, i, true);
+        Send1("[]", r, i, self);
         St(t);
         g.MarkLabel(end);
         L(t);
         Fr(t);
     }
 
-    void Aset(LocalBuilder r, LocalBuilder i, LocalBuilder v)
+    void Aset(LocalBuilder r, LocalBuilder i, LocalBuilder v, bool self)
     {
         var sl = g.DefineLabel();
         var end = g.DefineLabel();
@@ -4047,7 +4533,7 @@ sealed class Fn
         R("AsetFix");
         g.Emit(Br, end);
         g.MarkLabel(sl);
-        Look("[]=", r, true);
+        Look("[]=", r, self);
         L(r);
         g.Emit(Ldnull);
         L(i);
@@ -4295,7 +4781,7 @@ sealed class Fn
                 var a = ET(c.receiver);
                 var b = ET(av[0]);
                 Mark(at);
-                Aref(a, b);
+                Aref(a, b, fc);
                 Fr(b, a);
                 return;
             }
@@ -4305,7 +4791,7 @@ sealed class Fn
                 var b = ET(av[0]);
                 var v = ET(av[1]);
                 Mark(at);
-                Aset(a, b, v);
+                Aset(a, b, v, fc);
                 L(v);
                 Fr(v, b, a);
                 return;
@@ -4408,6 +4894,19 @@ sealed class Fn
             Args(av);
             var a = g.DeclareLocal(typeof(Value[]));
             St(a);
+            LocalBuilder written = null;
+            if (attr)
+            {
+                written = T();
+                L(a);
+                L(a);
+                g.Emit(Ldlen);
+                g.Emit(Conv_I4);
+                I(1);
+                g.Emit(Sub);
+                g.Emit(Ldelem, V);
+                St(written);
+            }
             var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
             Mark(at);
             Guard(p, brk, () =>
@@ -4421,6 +4920,12 @@ sealed class Fn
                 L(a);
                 Inv(typeof(Code), -1);
             });
+            if (attr)
+            {
+                g.Emit(Pop);
+                L(written);
+                Fr(written);
+            }
             St(res);
         }
         g.MarkLabel(done);

@@ -1,0 +1,14 @@
+1999/100
+5997/100
+true
+4/3
+4
+-7+24i
+5.0
+3-4i
+hello from a shell
+true
+order 7 has several of tea
+no customer in the order
+{"tea" => 2, "cup" => 1}
+"cup"

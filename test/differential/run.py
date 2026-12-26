@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs every snippet in cases.txt on Boule and on the reference Ruby and compares output line by line.
 Snippets named uncaught* or stderr* must also write the same to standard error.
+Those named debug* run with --debug.
 Those named full_stdout* or full_stderr* run with that stream on a full disk (/dev/full), and the other one is compared.
 
 usage: run.py [snippet name ...]
@@ -23,7 +24,8 @@ def run(name):
     streams = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     with open("/dev/full", "w") as full:
         if name.startswith("full_"): streams[name.split("_")[1]] = full
-        return name, *(subprocess.run(c + [str(path)], **streams, text=True, timeout=60) for c in (RUBY, BOULE))
+        boule = BOULE + ["--debug"] if name.startswith("debug") else BOULE
+        return name, *(subprocess.run(c + [str(path)], **streams, text=True, timeout=60) for c in (RUBY, boule))
 
 passed = lines_ok = lines = 0
 with cf.ThreadPoolExecutor(4) as pool:
