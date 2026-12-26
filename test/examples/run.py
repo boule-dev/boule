@@ -1,0 +1,80 @@
+#!/usr/bin/env python3
+"""Runs everything in examples/ and compares what it prints with the .txt file of the same name next to this script.
+An example is a .rb file, or a directory with one C#, F# or VB program somewhere in it. It must build without warnings, print
+the same every time, and print nothing to standard error. An example without a .txt file fails, so none is left out.
+
+usage: run.py [example name ...]
+"""
+import collections, difflib, os, pathlib, re, shutil, signal, subprocess, sys
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from common import BOULE, ROOT
+
+HERE = pathlib.Path(__file__).resolve().parent
+TIMEOUT = 300
+# dates and numbers in .NET depend on the locale
+ENV = {**os.environ, "LC_ALL": "en_US.UTF-8"}
+examples = collections.defaultdict(list)
+for p in sorted((ROOT / "examples").iterdir()):
+    if p.is_dir() or p.suffix == ".rb":
+        examples[p.stem].append(p)
+
+class Failed(Exception):
+    pass
+
+def run(*command):
+    """Exit code, standard output and standard error. The output is not changed in any way, line ends included."""
+    # a group of its own, because dotnet run starts the program as another process, which would survive it
+    with subprocess.Popen([str(c) for c in command], cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          start_new_session=True) as process:
+        try:
+            out, err = process.communicate(timeout=TIMEOUT)
+        except BaseException as e:
+            os.killpg(process.pid, signal.SIGKILL)
+            if isinstance(e, subprocess.TimeoutExpired):
+                raise Failed(f"not finished after {TIMEOUT} s: {' '.join(map(str, command))}")
+            raise
+    return process.returncode, out.decode("utf8", "backslashreplace"), err.decode("utf8", "backslashreplace")
+
+def check(name, path):
+    if path.is_dir():
+        projects = list(path.rglob("*.*proj"))
+        programs = [p for p in projects if re.search("<OutputType>Exe<", p.read_text(encoding="utf8"))]
+        if len(programs) != 1:
+            raise Failed(f"{len(programs)} programs in {path}, expected 1")
+        # an incremental build does not repeat the warnings of the one before
+        for project in projects:
+            shutil.rmtree(project.parent / "obj", ignore_errors=True)
+        # built separately, because dotnet run mixes what the build prints with what the program prints
+        code, out, err = run("dotnet", "build", programs[0], "-c", "Release", "-warnaserror")
+        if code:
+            raise Failed(out + err)
+        code, out, err = run("dotnet", "run", "--no-build", "-c", "Release", "--project", programs[0])
+    else:
+        code, out, err = run(*BOULE, path)
+    if code or err:
+        raise Failed(f"exit code {code}\n{out}{err}")
+    expected = HERE / f"{name}.txt"
+    if not expected.exists():
+        raise Failed(f"{expected.relative_to(ROOT)} is missing. The example printed:\n{out}")
+    want = expected.read_bytes().decode("utf8")
+    if want != out:
+        # quoted, so that different line ends show
+        lines = [[repr(line) for line in text.splitlines(keepends=True)] for text in (want, out)]
+        raise Failed("\n".join(difflib.unified_diff(*lines, "expected", "printed", lineterm="")))
+
+failed = 0
+for name in sys.argv[1:] or list(examples):
+    try:
+        paths = examples.get(name, [])
+        if len(paths) != 1:
+            raise Failed(f"{len(paths)} examples have this name, expected 1")
+        check(name, paths[0])
+        print(f"ok   {name}", flush=True)
+    except Failed as e:
+        failed += 1
+        print(f"FAIL {name}\n{e}", flush=True)
+if not sys.argv[1:]:
+    for left in sorted(p.name for p in HERE.glob("*.txt") if p.stem not in examples):
+        failed += 1
+        print(f"FAIL {left} belongs to no example")
+sys.exit(failed > 0)

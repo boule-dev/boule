@@ -1,0 +1,2 @@
+Hello, Bob
+Open at 8: False, at noon: True

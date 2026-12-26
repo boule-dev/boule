@@ -1,0 +1,12 @@
+true
+Naima
+Blue in Green, Naima, So What
+Blue in Green, then 2 more
+The list is read-only.
+["Blue in Green", "So What", "Naima", "Freddie Freeloader"]
+4
+false
+7
+0
+volume=7 treble=3
+{"volume" => 11, "treble" => 3}
