@@ -674,6 +674,8 @@ public static partial class RT
         if (old.Owner != c)
             m.CopiedFrom ??= old.Owner;
         m.Owner = c;
+        if (c is Refinement)
+            Refinements.NoteName(n);
         c.M[n] = m;
     }
 
@@ -1248,7 +1250,7 @@ public static partial class RT
             {
                 Mix((RClass)s.O, ((RClass)s.O).Pre, (RClass)m.O);
                 if (s.O == CInteger || s.O == CFloat || s.O == CArray)
-                    BopRedef = true;
+                    RedefineOperators();
                 Invalidate(null);
                 if (ClassOf(m).Find("prepended") is { } h)
                     h.Call1(m, null, s);

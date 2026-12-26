@@ -50,9 +50,10 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - `--debug` is ignored for files that use `eval` or `binding`
 - Refinements: `Module.used_refinements` lists each one once, where CRuby repeats those of the scopes around. A Proc from
   `:name.to_proc` sees the refinements of the place that made it, in CRuby those of the place that calls it. After `public :m` in
-  a refinement, calls go to the method that `m` was then. `import_methods` cannot take a method from a DLL made by `boule build` if
-  the method's file does not use refinements itself (it needs the source), nor any with `BOULE_EAGER`. `using` through a name that
-  is only known at run time, as in `send(name, M)`, raises NotImplementedError
+  a refinement, calls go to the method that `m` was then. `import_methods` cannot take a method from a DLL made by `boule build`
+  (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
+  cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
+  NotImplementedError
 - No C extensions
 - .NET interop: no generics, blocks as delegates, events, `ref`/`out`, operators, generic extension methods or subclassing, and no
   awaiting of Tasks. See [interop.md](interop.md)

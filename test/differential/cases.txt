@@ -1926,3 +1926,117 @@ end
 puts try { Yields.new { |n, &y| y.([n, n]) }.to_h(3) }
 calls = 0
 puts try { (1..3).to_h { calls += 1; 5 } }, calls
+### refinements_reach
+def t(n) = puts("#{n}: #{(yield).inspect}")
+def e = yield rescue "#{$!.class}: #{$!.message.lines.first.chomp[0,90]}"
+class A; def q = "aq"; end
+module M; refine(A) { def q = "rq" }; def self.after = A.new.q; def self.each(x) = x.map(&:q); end
+module N; refine(Integer) { def +(o) = "n+"; def nn = "nn" }; end
+def before = A.new.q
+class B0; def early = A.new.q; define_method(:dm) { A.new.q }; X = proc { A.new.q }; def self.s = [A.new].map(&:q); end
+b1 = proc { A.new.q }
+b2 = [1].map { ->(a) { [a].map(&:q) } }.first
+b3 = proc { def made = A.new.q }
+b4 = proc { Class.new { def x = A.new.q; def self.y = A.new.q } }
+private def pbefore = A.new.q
+Object.define_method(:odm) { A.new.q }
+s1 = Struct.new(:z) { def zq = A.new.q; define_method(:zd) { A.new.q } }
+t("before") { [before, B0.new.early, B0.new.dm, B0::X.call, B0.s, b1.call, b2.(A.new), pbefore, odm] }
+module In
+  def self.a = A.new.q
+  P = proc { A.new.q }
+  using M
+  def self.b = A.new.q
+  class Deep; def d = A.new.q; def self.w = [1].map { A.new.q }; end
+  t("in") { [a, b, P.call, Deep.new.d, Deep.w] }
+end
+t("outside") { [A.new.q, In.a, In.b, In::Deep.new.d, M.after, M.each([A.new])] }
+module In; def self.reopened = A.new.q; class Deep; def r = A.new.q; end; end
+t("reopened") { [In.reopened, In::Deep.new.r] }
+def loops; r = []; for x in [1, 2] do r << x + 1; end; r; end
+using N
+def loops2; r = []; for x in [1, 2] do r << x + 1; end; r; end
+t("top N") { [1 + 1, loops, loops2, 1.nn, e { eval("1.nn + 2") }] }
+using M
+t("after") { [before, B0.new.early, B0.new.dm, B0::X.call, B0.s, b1.call, b2.(A.new), pbefore, odm, M.after] }
+b3.call; t("made") { made }
+k = b4.call; t("class in block") { [k.new.x, k.y] }
+t("struct") { [s1.new.zq, s1.new.zd] }
+class C1; def late = A.new.q; end
+t("late") { [C1.new.late, eval("A.new.q"), binding.eval("A.new.q")] }
+### refinements_reach_more
+def t(n) = puts("#{n}: #{(yield).inspect}")
+def e = yield rescue "#{$!.class}: #{$!.message.lines.first.chomp[0,90]}"
+class A; def q = "aq"; def r = "ar"; end
+module Help; def self.h = A.new.q; def imp = [A.new.q, sib]; end
+module R
+  def self.x = A.new.q
+  refine A do
+    def q = "rq" + super
+    def both = q + r
+    def sib = 1
+    HB = proc { A.new.q }
+    def inner = [self].map { |a| a.q }
+  end
+  refine(String) { def sib = "sib"; import_methods Help }
+  Z = [1].map { A.new.q }
+  def self.mk = Module.new { refine(A) { def r = "mk" + super; def z = r } }
+end
+t("r") { [R.x, R::Z, R::HB.call] }
+if true
+  using R
+end
+t("if using") { [A.new.q, A.new.both, A.new.inner, "".imp] }
+using R.mk
+t("mk") { [A.new.r, A.new.z] }
+module E1; begin; using R; rescue => x; p x; end; def self.g = A.new.q; end
+t("begin") { E1.g }
+class S1; class << self; using R rescue p $!.class; def sg = A.new.q; end; end
+t("sing") { S1.sg }
+cl = Class.new { using R rescue p $!.class; def m = A.new.q }
+t("Class.new") { cl.new.m }
+send(:using, Module.new { refine(Float) { def ff = "ff" } })
+t("send") { 1.0.ff }
+eval("using Module.new { refine(Float) { def gg = 'gg' } }; p 1.0.gg")
+t("eval") { e { 1.0.gg } }
+b = binding; eval("using Module.new { refine(Float) { def hh = 'hh' } }", b)
+t("eval b") { [e { 1.0.hh }, e { b.eval("1.0.hh") }] }
+i = 0
+while i < 2; i += 1; def wl = 1.0.ww; w = e { wl }; using Module.new { refine(Float) { def ww = "ww" } }; p w; end
+p e { wl }
+def dd; Module.new { refine(A) { def q = "dd" }; def self.v = A.new.q }; end
+t("in def") { dd.v }
+END { p A.new.q }
+### refinements_class_header
+def e = yield rescue "#{$!.class}"
+class C; def a = "a"; end
+module M; class K0; end; end
+module RR; refine(C) { def a = "r" + super }; end
+module T1; class Q < (using RR; C); X = C.new.a; def m = C.new.a; end; Y = C.new.a; end
+p T1::Q::X, T1::Q.new.m, T1::Y, C.new.a
+module T2; class << (using RR; C.new); Z = C.new.a; end; Y = C.new.a; end
+p T2::Y, C.new.a
+module T3; class (using RR; M)::K; def m = C.new.a; end; Y = C.new.a; end
+p M::K.new.m, T3::Y
+module T4; module (using RR; M)::L; Y = C.new.a; end; end
+p M::L::Y, C.new.a
+O = Object.new
+module T5; def (using(RR) && O).sing = C.new.a; Y = C.new.a; end
+p O.sing, T5::Y
+module T6; class S < Struct.new(:z) { def zz = C.new.a }; end; B = [1].map { C.new.a }; class (T6; [M].each { |x| $b = proc { C.new.a } }; M)::N; end; using RR; end
+p T6::S.new(1).zz, T6::B, $b.call
+class Q0 < (using RR; C); def m = C.new.a; end
+p Q0.new.m, C.new.a
+### refinements_import_by_send
+class C; def a = "c"; end
+module Im; def im = a + "im"; end
+module R; refine(C) { def a = "r" + super; def b(&k) = k.call(1) }; end
+using R
+p C.new.a, C.new.b { |x| x + 1 }, "#{C.new.a}", [C.new].map(&:a), C.new.send(:a), send(:using, Module.new).inspect
+module R2; refine(C) { send(:import_methods, Im) }; end
+using R2
+p C.new.im
+def early = C.new.a
+p early, [1].map { C.new.a }
+module Late; using Module.new { refine(C) { def a = "L" } }; def self.f = C.new.a; end
+p Late.f, early

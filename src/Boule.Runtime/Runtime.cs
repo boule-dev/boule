@@ -990,7 +990,7 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
             throw Err(
                 CNotImpl,
                 $"import_methods needs the source of {frame.File}, which is not in the DLL. "
-                    + "Methods of a file that itself uses refinements can be imported without it"
+                    + "Methods of a file that itself calls import_methods can be imported without it"
             );
         var (text, line) = source();
         return Host.CompileMethod(text, frame.File, line, start, frame.Label);
@@ -1451,14 +1451,27 @@ public sealed class Entry
     public readonly Entry Next;
     public readonly int Depth;
 
-    /// <summary>The refinements that were active at the call.</summary>
+    /// <summary>Set instead of Cls if T is right only where Refs are the active refinements.</summary>
+    public readonly RClass RefinedCls;
     public readonly Refinements Refs;
 
-    public Entry(RClass c, Code t, Entry n = null, Refinements active = null)
+    public Entry(RClass c, Code t, Entry n = null)
+        : this(n)
     {
-        Refs = active;
         Cls = c;
         T = t;
+    }
+
+    public Entry(RClass c, Refinements active, Code t, Entry n)
+        : this(n)
+    {
+        RefinedCls = c;
+        Refs = active;
+        T = t;
+    }
+
+    Entry(Entry n)
+    {
         if (n != null && n != Invalid && n.Depth < 7)
         {
             Next = n;
@@ -1522,7 +1535,8 @@ public sealed class Scope
     public bool Block,
         Lam,
         Tag,
-        Shares; // has no variables of its own: the body of END { }
+        Shares, // has no variables of its own: the body of END { }
+        Refined; // refinements can be active in it, so its calls ask for them
     public HashSet<string> Cap = new();
     public Type Env;
     public ConstructorInfo EnvC;
@@ -1796,6 +1810,20 @@ public static partial class RT
 
     [MethodImpl(256)]
     public static bool BothFix(Value a, Value b) => a.O == null && b.O == null && !BopRedef;
+
+    // these are for code that has just asked Refinements.PlainOperators, which also looks at BopRedef
+    [MethodImpl(256)]
+    public static bool BothFixIn(Value a, Value b) => a.O == null && b.O == null;
+
+    [MethodImpl(256)]
+    public static bool BothNumIn(Value a, Value b) =>
+        a.O == FloatTag && (b.O == FloatTag || b.O == null) || a.O == null && b.O == FloatTag;
+
+    [MethodImpl(256)]
+    public static bool IsArefIn(Value a, Value i) => a.O != null && a.O.Class == CArray && i.O == null;
+
+    [MethodImpl(256)]
+    public static bool IsArrIn(Value a) => a.O != null && a.O.Class == CArray;
 
     [MethodImpl(256)]
     public static bool IsFix(Value a) => a.O == null && !BopRedef;
@@ -2382,6 +2410,10 @@ public static partial class RT
         var c = ClassOf(r);
         int epoch = MethodEpoch;
         var t = Resolve(r, s.Name, s.Fcall, s.Vcall, active);
+        // a site that never asks for refinements, or a method that is the same with any of them
+        bool any =
+            active == null && caller == null
+            || !Refinements.IsRefined(s.Name) && t is not (ICallerAware or InjectIn) && !IsBuiltInInject(t);
         if (t is ICallerAware aware && (active != null || caller != null))
         {
             if (aware.PerCall || s.Fresh)
@@ -2398,7 +2430,7 @@ public static partial class RT
                 l.Add(s);
             }
             if (epoch == MethodEpoch) // otherwise t may be out of date already
-                s.E = new Entry(c, t, s.E, active);
+                s.E = any ? new Entry(c, t, s.E) : new Entry(c, active, t, s.E);
         }
         return t;
     }
@@ -2466,6 +2498,8 @@ public static partial class RT
         m.Name = n;
         if (n is "initialize" or "initialize_copy" or "respond_to_missing?")
             m.V = Vis.Private;
+        if (c is Refinement)
+            Refinements.NoteName(n);
         c.M[n] = m;
         if (!Booted)
             return;
@@ -2483,8 +2517,15 @@ public static partial class RT
             if (refined != null)
                 Refinements.NoteOperator(refined);
             else
-                BopRedef = true;
+                RedefineOperators();
         Invalidate(n == "method_missing" ? null : n);
+    }
+
+    /// <summary>From now on, compiled code calls the methods for operators on numbers and arrays.</summary>
+    static void RedefineOperators()
+    {
+        BopRedef = true;
+        Refinements.NoteOperators();
     }
 
     static bool HasFastOperators(RClass c) =>

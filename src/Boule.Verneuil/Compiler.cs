@@ -162,9 +162,17 @@ public sealed class Compiler
     internal bool Saving => save != null;
 
     /// <summary>
-    /// The code can run where refinements are active, so its calls ask the running method which. Other code does not pay for it.
+    /// All of the code can run where refinements are active, so its calls ask the running method which. Other code does not pay for it.
     /// </summary>
     internal bool Refined;
+
+    /// <summary>The parts of the program that this is true of, if not of all.</summary>
+    HashSet<Node> refinedParts;
+
+    /// <summary>The file calls refine or using somewhere, so its blocks keep their own state when they run as class bodies: RT.AsBody.</summary>
+    internal bool ScopedBlocks;
+
+    internal bool IsRefined(Node scope) => Refined || refinedParts?.Contains(scope) == true;
     internal TypeBuilder TopT;
 
     internal string SubUnit(DefNode d, string label) =>
@@ -180,7 +188,8 @@ public sealed class Compiler
                         unitLabel = label,
                         save = save,
                         debug = debug,
-                        Refined = Refined,
+                        Refined = IsRefined(d),
+                        ScopedBlocks = ScopedBlocks,
                     }.Run(d)
             ).O2;
 
@@ -197,6 +206,7 @@ public sealed class Compiler
                 unit = d,
                 unitLabel = label,
                 Refined = refined,
+                ScopedBlocks = from.ScopedBlocks,
             };
             var r = (Code)((Holder)c.Run(d)).O2;
             EmitMs += w.Elapsed.TotalMilliseconds;
@@ -448,8 +458,15 @@ public sealed class Compiler
 
     RBasic Run(Node root)
     {
-        if (root is ProgramNode && (root.Flags & Loader.Refines) != 0)
-            Refined = true;
+        if (root is ProgramNode program && (root.Flags & Loader.Refines) != 0)
+        {
+            ScopedBlocks = true;
+            // a DLL has no source to compile a method again from, and the file probably imports its own
+            if (save != null && RefinedCode.Imports(program))
+                Refined = true;
+            if (!Refined)
+                refinedParts = RefinedCode.In(program);
+        }
         var nm = save != null ? sname : "rb" + uid++;
         AssemblyBuilder ab = null;
         if (mod == null)
@@ -664,7 +681,7 @@ public sealed class Compiler
             s = New(x, s, true);
             s.Lam = true;
         }
-        else if (x is ForNode loop && Refined) // a block without variables of its own
+        else if (x is ForNode loop && s.Refined) // a block without variables of its own
         {
             Walk(loop.collection, s);
             s = New(x, s, true);
@@ -795,6 +812,7 @@ public sealed class Compiler
             P = p,
             N = x,
             Block = b,
+            Refined = IsRefined(x) || x is ForNode,
             Label =
                 x == unit ? unitLabel
                 : x is DefNode d ? DefLabel(d, p)
@@ -1084,7 +1102,7 @@ sealed class Fn
     /// <summary>Calls a method of RT, or its variant that also takes the active refinements.</summary>
     void RIn(string n)
     {
-        if (!C.Refined)
+        if (!s.Refined)
         {
             R(n);
             return;
@@ -1093,14 +1111,21 @@ sealed class Fn
         R(n + "In");
     }
 
+    /// <summary>Whether an operator can be computed inline. IfRefined has to come before it.</summary>
+    void Fits(string n) => R(s.Refined ? n + "In" : n);
+
     /// <summary>Jumps if a refinement could have changed what an operator does.</summary>
     void IfRefined(Label slow)
     {
-        if (!C.Refined)
+        if (!s.Refined)
             return;
+        var fast = g.DefineLabel();
+        g.Emit(Call, typeof(Refinements).GetMethod("NoOperators"));
+        g.Emit(Brtrue, fast);
         Refs();
         g.Emit(Call, typeof(Refinements).GetMethod("PlainOperators"));
         g.Emit(Brfalse, slow);
+        g.MarkLabel(fast);
     }
 
     void Blk()
@@ -1843,7 +1868,7 @@ sealed class Fn
             case UntilNode x:
                 Loop(x.predicate, x.statements, true, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
                 break;
-            case ForNode x when C.Refined: // each may be a refined one
+            case ForNode x when s.Refined: // each may be a refined one
                 CallE(new CallNode { Line = x.Line, receiver = x.collection, name = "each", block = x });
                 break;
             case ForNode x:
@@ -1964,13 +1989,13 @@ sealed class Fn
                 );
                 LocalBuilder rv = x.receiver != null ? ET(x.receiver) : null;
                 if (C.Lazy)
-                    K(new AstUnit(C, x, Compiler.DefLabel(x, s), C.Refined));
+                    K(new AstUnit(C, x, Compiler.DefLabel(x, s), C.IsRefined(x)));
                 else
                 {
                     Str(C.SubUnit(x, Compiler.DefLabel(x, s)));
                     g.Emit(Ldtoken, C.KT);
                     if (importable)
-                        I(C.Refined ? SavedUnit.SeesRefinements : x.Start);
+                        I(C.IsRefined(x) ? SavedUnit.SeesRefinements : x.Start);
                 }
                 g.Emit(Newobj, lc);
                 Ar(x.parameters, typeof(Code));
@@ -2767,7 +2792,7 @@ sealed class Fn
     void Part(Node n)
     {
         E(n);
-        if (C.Refined)
+        if (s.Refined)
             RIn("Part");
     }
 
@@ -3223,7 +3248,7 @@ sealed class Fn
         }
         if (n is TrueNode)
             return;
-        if (n is CallNode { name: "!", receiver: { } nr } && !C.Refined)
+        if (n is CallNode { name: "!", receiver: { } nr } && !s.Refined)
         {
             var ok = g.DefineLabel();
             Cond(nr, ok);
@@ -3253,7 +3278,7 @@ sealed class Fn
             IfRefined(l2);
             L(x);
             L(y);
-            R("BothFix");
+            Fits("BothFix");
             g.Emit(Brfalse, l1);
             L(x);
             L(y);
@@ -3263,7 +3288,7 @@ sealed class Fn
             g.MarkLabel(l1);
             L(x);
             L(y);
-            R("BothNum");
+            Fits("BothNum");
             g.Emit(Brfalse, l2);
             L(x);
             L(y);
@@ -3890,7 +3915,7 @@ sealed class Fn
             }
         );
         L(r);
-        if (C.Refined)
+        if (s.Refined)
         {
             Home();
             R("LookIn");
@@ -3929,7 +3954,7 @@ sealed class Fn
         IfRefined(l2);
         L(a);
         L(b);
-        R("BothFix");
+        Fits("BothFix");
         g.Emit(Brfalse, l1);
         L(a);
         L(b);
@@ -3943,7 +3968,7 @@ sealed class Fn
         {
             L(a);
             L(b);
-            R("BothNum");
+            Fits("BothNum");
             g.Emit(Brfalse, l2);
             L(a);
             L(b);
@@ -3956,7 +3981,7 @@ sealed class Fn
         else if (op == "Shl")
         {
             L(a);
-            R("IsArr");
+            Fits("IsArr");
             g.Emit(Brfalse, l2);
             L(a);
             L(b);
@@ -3980,7 +4005,7 @@ sealed class Fn
         IfRefined(sl);
         L(r);
         L(i);
-        R("IsAref");
+        Fits("IsAref");
         g.Emit(Brfalse, sl);
         L(r);
         L(i);
@@ -4002,7 +4027,7 @@ sealed class Fn
         IfRefined(sl);
         L(r);
         L(i);
-        R("IsAref");
+        Fits("IsAref");
         g.Emit(Brfalse, sl);
         L(r);
         L(i);
@@ -4049,7 +4074,7 @@ sealed class Fn
         Self();
         Home();
         Blk();
-        R(C.Refined ? "InitProcIn" : "InitProc");
+        R(C.ScopedBlocks || C.Sc[b].Refined ? "InitProcIn" : "InitProc");
     }
 
     void Prop(LocalBuilder p)
@@ -4231,7 +4256,7 @@ sealed class Fn
             if (c.name == "!" && av.Length == 0)
             {
                 E(c.receiver);
-                if (C.Refined)
+                if (s.Refined)
                 {
                     RIn("Not");
                     return;
@@ -4342,7 +4367,7 @@ sealed class Fn
         if (plain && av.Length <= 3)
         {
             var ts = av.Select(ET).ToArray();
-            var p = BlkArg(c.block, out bool brk, C.Refined && c.name == "refine");
+            var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
             Mark(at);
             Guard(p, brk, () =>
             {
@@ -4369,7 +4394,7 @@ sealed class Fn
             Args(av);
             var a = g.DeclareLocal(typeof(Value[]));
             St(a);
-            var p = BlkArg(c.block, out bool brk, C.Refined && c.name == "refine");
+            var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
             Mark(at);
             Guard(p, brk, () =>
             {
