@@ -1,0 +1,8 @@
+false
+10
+2
+RUBY!
+RUBY!!!
+35
+the first of 3
+35, 15, 25

@@ -8,6 +8,7 @@ First version; the public API may still change. Runnable examples:
 - [examples/strings](../examples/strings): `string` and `RubyString`
 - [examples/collections](../examples/collections/Program.cs): lists and dictionaries used by both languages
 - [examples/readonly](../examples/readonly/Program.cs): read-only C# collections in Ruby
+- [examples/extensions](../examples/extensions/Program.cs): C# extension methods in Ruby
 
 ## Ruby from C#
 
@@ -219,6 +220,14 @@ end
 - Types are looked up in loaded assemblies and in those deployed with the program whose name matches the namespace.
   `DotNet.load_assembly("Name")`, or a path ending in `.dll`, loads any other.
 - .NET classes can be reopened to add Ruby methods, but not inherited from.
+- `using DotNet::MyApp::ListExtensions` makes the extension methods of a static C# class callable in the rest of the file, or of the class
+  or module it is in: `static object Second(this IList list)` becomes `list.second`. This includes Ruby's own Strings, Integers, Floats,
+  Arrays and Hashes if the method is for a type that shares their storage, or for a string or number: `[1, 2].second` works for `IList` or
+  `IEnumerable<int>`, but not for `int[]` or `List<int>`, which an Array is only copied to. `using` names the class, not its namespace as
+  in C#. If two classes have the same method for the same type, the last `using` wins. Members of the object win, as in C#, and so do
+  Ruby's own methods, so on a list `first` stays Ruby's and an extension `First` is called by that name. Not for generic methods, which
+  most of LINQ is. What C# would find but Ruby does not: an extension with the name of a member, even if it takes other arguments; one for
+  `IEnumerable<object>` or `object[]` on a list or array of another type; and one for `object`, `bool` or `char` on Ruby's own objects.
 - Interfaces are modules: `stream.is_a?(DotNet::System::IDisposable)`, `when DotNet::System::Collections::IList`. Ruby methods added to
   one reach every object that implements it. `ancestors` has them all, except those that are not public and two groups of .NET's
   own that are about types, not objects: `System.Numerics`, such as `INumber<T>`, and `IParsable<T>` and its variants. A method with the
@@ -348,5 +357,5 @@ and collections, are passed by reference, and the same object is always the same
 
 ## Not yet
 
-Generic types and methods, blocks as delegates, events, `ref` and `out`, operators, extension methods, inheriting from .NET
+Generic types and methods, blocks as delegates, events, `ref` and `out`, operators, generic extension methods, inheriting from .NET
 classes, keyword arguments from C#, interfaces with events, generic or `Task` methods in `Bind`, and awaiting a `Task`: a `Task` is returned as an object and nothing waits for it.

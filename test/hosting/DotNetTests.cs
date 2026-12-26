@@ -1,3 +1,4 @@
+using System.Collections;
 using Xunit;
 
 namespace Boule.Tests;
@@ -342,6 +343,107 @@ public class DotNetTests
     }
 
     [Fact]
+    public void ExtensionMethodsAreMethodsOfTheObjects()
+    {
+        const string tests = "DotNet::Boule::Tests::",
+            used = $"using {tests}Extensions; ";
+        Ruby.SetGlobal("$l", new List<int> { 1, 2 });
+        Ruby.SetGlobal("$a", new[] { 3, 4 });
+        Ruby.SetGlobal("$c", new Counter(3));
+        Check("[2, 2, 4]", used + "[$l.second, $l.Second, $a.second]");
+        // Ruby's insert and first, but the .NET name is free
+        Check("[1, \"first\", [9, 1, 2]]", used + "[$l.first, $l.First, $l.dup.insert(0, 9)]");
+        // overloads, optional and params arguments
+        Check("[\"1,2\", \"1-2\", \"3-4!\"]", used + "[$l.joined, $l.joined('-'), $a.joined('-', '!')]");
+        Check("[\"Counter 3\", 3]", used + "[$c.describe, $c.count]");
+        // the more specific one goes first
+        Check("[\"Counter\", \"object\"]", used + "[$c.kind, DotNet::System::Version.new(1, 2).kind]");
+        Assert.Equal("ArgumentError", Fails(used + "$l.second(1)").ClassName);
+        Assert.Throws<InvalidOperationException>(() => Ruby.Eval(used + "$l.fail_here"));
+        // methods of several classes are overloads
+        Check("[2, 30]", used + $"using {tests}MoreExtensions; [$l.second, $l.second(15)]");
+        Check("[2, 30]", $"using {tests}MoreExtensions; {used} [$l.second, $l.second(15)]");
+        Check("[[2], 2, 2, true]", used + "[[$l].map(&:second), $l.send(:second), $l.then { |x| x.second }, using(DotNet::Boule::Tests::Extensions) == self]");
+        // only in this code, and only after the using
+        Assert.Equal("NoMethodError", Fails("$l.second").ClassName);
+        Assert.Equal("NoMethodError", Fails($"def ext_early = $l.second; {used} ext_early").ClassName);
+        Check("[:none, 2]", $"$l2 = -> {{ $l.second rescue :none }}; r = $l2.call; module ExtScope; {used} X = $l.second; end; [r, ExtScope::X]");
+        foreach (var none in new[] { $"{tests}Counter", $"{tests}UselessExtensions", "String", "1" })
+            Assert.Equal("TypeError", Fails($"using {none}").ClassName);
+        // C# would name the namespace
+        foreach (var none in new[] { "DotNet", "DotNet::Boule::Tests", $"{tests}DotNetTests::IPet" })
+            Assert.Contains("name the static class", Fails($"using {none}").Message);
+        // unless Ruby code has put a refinement there
+        Check("1", $"module {tests}DotNetTests::IUsed; refine(String) {{ def used = 1 }}; end; using {tests}DotNetTests::IUsed; ''.used");
+        // the last using wins between equal signatures, as with refinements
+        Check("[\"b\", \"a\"]", $"module ExtAB; using {tests}SameA; using {tests}SameB; X = 'x'.same; end; module ExtBA; using {tests}SameB; using {tests}SameA; X = 'x'.same; end; [ExtAB::X, ExtBA::X]");
+    }
+
+    [Fact]
+    public void ExtensionMethodsWorkOnRubysOwnObjects()
+    {
+        const string used = "using DotNet::Boule::Tests::Extensions; ";
+        Check("[\"x!\", \"x!\", 6, 1.5]", used + "['x'.shout, 'x'.Shout, 3.doubled, 0.75.doubled]");
+        Check("[2, \"1,2\", \"first\", 1]", used + "[[1, 2].second, [1, 2].joined, [1].First, [1].first]");
+        Check("[3, 1]", used + "[{ 'a' => 3 }.value_of('a'), { 'a' => 3 }.size]");
+        // a Ruby method of the same name, also one that was added
+        Check("[\"X\", 1]", used + "['x'.upcase, [1, 2].count(1)]");
+        Check(":mine", used + "class Integer; def doubled = :mine; end; r = 3.doubled; class Integer; remove_method :doubled; end; r");
+        Assert.Equal("ArgumentError", Fails(used + "['a'].total").ClassName);
+        Check("3", used + "[1, 2].total");
+        Check("\"ab?\"", used + "s = +'ab'; s.ask; s");
+        Assert.Equal("NoMethodError", Fails("'x'.shout").ClassName);
+    }
+
+    [Fact]
+    public void HashesArePassedAsTheirPairs()
+    {
+        const string used = "using DotNet::Boule::Tests::PairExtensions; ";
+        Check("[1, 1, 3, 1]", used + "h = { 'a' => 3 }; [h.pairs, h.size_of, h.sum_of, h.how_many]");
+        // a dictionary is closer
+        Check("[\"dictionary\", \"enumerable\"]", used + "[{ 'a' => 3 }.which, [1].which]");
+        Assert.Equal("ArgumentError", Fails(used + "{ 'a' => 'b' }.sum_of").ClassName);
+        // not elements of another kind
+        Assert.Equal("NoMethodError", Fails(used + "{ 'a' => 3 }.ints").ClassName);
+        Check("1", used + "[1].ints");
+        Check("[1, 3]", "e = DotNet::Boule::Tests::PairExtensions; [e.pairs({ a: 1 }), e.sum_of({ 'a' => 3 })]");
+    }
+
+    public interface IUsed;
+
+    public interface IPet;
+
+    public class Animal
+    {
+        public string Name() => "animal";
+    }
+
+    public class Dog : Animal, IPet;
+
+    public class PetList : List<int>, IPet;
+
+    [Fact]
+    public void ExtensionsOfInterfacesLeaveInheritedMembersAlone()
+    {
+        Ruby.SetGlobal("$dog", new Dog());
+        Ruby.SetGlobal("$pets", new PetList { 1, 2 });
+        Ruby.SetGlobal("$l", new List<int> { 1 });
+        Ruby.SetGlobal("$a", new[] { 3, 4 });
+        const string used = "using DotNet::Boule::Tests::PetExtensions; ";
+        Check("[\"animal\", \"animal\", \"pet\", \"pet\"]", used + "[$dog.Name, $dog.name, $dog.Tame, $dog.tame]");
+        Check("[1, 2, 2, \"pet\"]", used + "[$pets.first, $pets.count, $pets.Count, $pets.tame]");
+        Check("[true, 2]", used + "[$l.ToString.include?('List'), $a.GetLength(0)]");
+        // an object of System.Type, not the class DotNet::System::String
+        Ruby.SetGlobal("$type", typeof(string));
+        Check("\"String?\"", used + "$type.asked");
+        // super finds the member too, and an extension if there is nothing else
+        Check(
+            "[[\"animal\"], [\"pet\"]]",
+            used + "class DotNet::Boule::Tests::DotNetTests::Dog; def name = [super]; def tame = [super]; end; [$dog.name, $dog.tame]"
+        );
+    }
+
+    [Fact]
     public void ListsHaveArrayMethods()
     {
         var list = new List<int> { 3, 1, 2 };
@@ -510,4 +612,96 @@ public class DotNetTests
         Check("false", $"{C}.new.later.is_completed");
         Check("false", $"Fiber.new {{ {C}.new.later.is_completed }}.resume");
     }
+}
+
+public static class Extensions
+{
+    public static object Second(this IList list) => list[1];
+
+    public static string First(this IList list) => "first";
+
+    public static void Insert(this IList list, int a, int b) => throw new InvalidOperationException();
+
+    public static string Joined(this IEnumerable list, string by = ",", params string[] end) =>
+        string.Join(by, list.Cast<object>()) + string.Concat(end);
+
+    public static string Describe(this Counter c) => "Counter " + c.Count;
+
+    public static int Count(this Counter c) => -1;
+
+    public static string Kind(this object o) => "object";
+
+    public static string Kind(this Counter c) => "Counter";
+
+    public static string Shout(this string s) => s + "!";
+
+    public static void Ask(this RubyString s) => s.Append("?");
+
+    public static int Doubled(this int i) => i * 2;
+
+    public static double Doubled(this double d) => d * 2;
+
+    public static object ValueOf(this IDictionary d, string key) => d[key];
+
+    public static int Total(this IEnumerable<int> all) => all.Sum();
+
+    public static T Third<T>(this IList<T> list) => list[2];
+
+    public static void FailHere(this IList list) => throw new InvalidOperationException();
+}
+
+public static class MoreExtensions
+{
+    public static int Second(this IList list, int times) => (int)list[1] * times;
+}
+
+public static class PetExtensions
+{
+    public static string Name(this DotNetTests.IPet p) => "extension";
+
+    public static string Tame(this DotNetTests.IPet p) => "pet";
+
+    public static string First(this DotNetTests.IPet p) => "extension";
+
+    public static int Count(this DotNetTests.IPet p) => -1;
+
+    public static string ToString(this IList list, string format) => format;
+
+    public static int GetLength(this IList<int> list, string x) => -1;
+
+    public static string Asked(this Type t) => t.Name + "?";
+}
+
+public static class PairExtensions
+{
+    public static int Pairs(this IEnumerable all) => all.Cast<KeyValuePair<object, object>>().Count();
+
+    public static int SizeOf(this ICollection all) => all.Count;
+
+    public static int SumOf(this IEnumerable<KeyValuePair<string, int>> all) => all.Sum(x => x.Value);
+
+    public static int HowMany(this IReadOnlyCollection<KeyValuePair<string, int>> all) => all.Count;
+
+    public static string Which(this IEnumerable all) => "enumerable";
+
+    public static string Which(this IDictionary all) => "dictionary";
+
+    public static int Ints(this IEnumerable<int> all) => all.Count();
+}
+
+public static class SameA
+{
+    public static string Same(this string s) => "a";
+}
+
+public static class SameB
+{
+    public static string Same(this string s) => "b";
+}
+
+public static class UselessExtensions
+{
+    public static string A(this DateTime? d) => "";
+
+    public static string A(this System.Numerics.INumber<Int128> n) => "";
 }
