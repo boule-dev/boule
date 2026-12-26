@@ -349,17 +349,23 @@ public class RClass : RObject
         int epoch = MethodEpoch; // a change from now on makes this stale again
         var l = new List<RClass>();
         var sup = Super?.Ancestors() ?? [];
-        void AddMod(RClass m)
+        // each goes in front of those before it, except for what it shares with them
+        void AddMods(List<RClass> mods)
         {
-            foreach (var x in m.Ancestors())
-                if (!l.Contains(x) && !sup.Contains(x))
-                    l.Add(x);
+            int start = l.Count;
+            foreach (var m in mods)
+            {
+                int at = start;
+                foreach (var x in m.Ancestors())
+                    if (l.IndexOf(x) is >= 0 and var there)
+                        at = Math.Max(at, there + 1);
+                    else if (!sup.Contains(x))
+                        l.Insert(at++, x);
+            }
         }
-        for (int i = Pre.Count - 1; i >= 0; i--)
-            AddMod(Pre[i]);
+        AddMods(Pre);
         l.Add(this);
-        for (int i = Inc.Count - 1; i >= 0; i--)
-            AddMod(Inc[i]);
+        AddMods(Inc);
         l.AddRange(sup);
         Anc = l.ToArray();
         Cache.Clear();

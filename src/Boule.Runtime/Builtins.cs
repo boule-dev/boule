@@ -1057,7 +1057,7 @@ public static partial class RT
         });
         DN(K, "extend", (s, b, a) =>
         {
-            foreach (var m in a)
+            foreach (var m in Enumerable.Reverse(a)) // the first goes in front
             {
                 Mix(Sing(s), Sing(s).Inc, (RClass)m.O);
                 Invalidate(null);
@@ -1272,7 +1272,7 @@ public static partial class RT
         ));
         DN(M, "include", (s, b, a) =>
         {
-            foreach (var m in a)
+            foreach (var m in Enumerable.Reverse(a)) // the first goes in front
             {
                 var c = (RClass)s.O;
                 if (!c.Is((RClass)m.O))
@@ -1288,7 +1288,7 @@ public static partial class RT
         });
         DN(M, "prepend", (s, b, a) =>
         {
-            foreach (var m in a)
+            foreach (var m in Enumerable.Reverse(a)) // the first goes in front
             {
                 Mix((RClass)s.O, ((RClass)s.O).Pre, (RClass)m.O);
                 if (s.O == CInteger || s.O == CFloat || s.O == CArray)

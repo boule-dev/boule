@@ -250,7 +250,7 @@ public class DotNetTests
     {
         Ruby.SetGlobal("$l", new List<int>());
         Check(
-            "[Boule::Interop::ArrayLike, Array, Enumerable, Boule::Interop::EnumerableLike]",
+            "[Boule::Interop::ArrayLike, Array, Boule::Interop::EnumerableLike, Enumerable]",
             "$l.class.ancestors[1, 4]"
         );
         Ruby.SetGlobal("$d", new Dictionary<int, int>());
