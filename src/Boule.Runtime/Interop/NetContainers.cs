@@ -260,10 +260,7 @@ public static partial class RT
                 while (e.MoveNext())
                 {
                     var (k, v) = (e.Key, e.Value);
-                    var key = ToRuby(k);
-                    if (key.O is RString s)
-                        s.Frozen = true;
-                    hash.Set(key, ToRuby(v));
+                    hash.Set(ToRuby(k), ToRuby(v));
                     // for Ruby, the int 1 and the long 1 are the same key
                     if (hash.Count == keys.Count)
                         continue;
@@ -401,7 +398,7 @@ public static partial class RT
         }
     }
 
-    /// <summary>Whether a Ruby value still is what a .NET object was converted to. Ruby may have changed a String in place.</summary>
+    /// <summary>Whether a Ruby value is what a .NET object was converted to.</summary>
     static bool Matches(object x, Value v)
     {
         if (v.O is RBig b)
@@ -410,6 +407,8 @@ public static partial class RT
             return Same(ToRuby(x), v) || v.O is NetObject { Target: ValueType t } && t.Equals(x);
         if (x is char c)
             return s.L <= 4 && s.ToString() == c.ToString();
+        if (x is RubyString shared)
+            return shared.Inner == s;
         if (x is not string text)
             return false;
         // without making a string of it, as long as it is ASCII
@@ -429,7 +428,9 @@ public static partial class RT
     static void Splice(IList to, int from, List<object> old, object[] now)
     {
         static bool Same(object a, object b) =>
-            ReferenceEquals(a, b) || a is ValueType or string && a.Equals(b);
+            ReferenceEquals(a, b)
+            || a is ValueType or string && a.Equals(b)
+            || a is RubyString x && b is RubyString y && x.Inner == y.Inner;
         if (old.Count == now.Length && old.Zip(now).All(x => Same(x.First, x.Second)))
             return;
         if (to.IsReadOnly || to.IsFixedSize && now.Length != old.Count)
@@ -680,11 +681,16 @@ public static partial class RT
     {
         var type = NetType(s);
         foreach (var x in type.Keys(k))
-            if (type.Find(((NetObject)s.O).Target, x, out value))
+            try
             {
-                key = x;
-                return true;
+                if (type.Find(((NetObject)s.O).Target, x, out value))
+                {
+                    key = x;
+                    return true;
+                }
             }
+            // a sorted dictionary cannot compare it with its keys, so it is not there
+            catch (Exception e) when (x is RubyString && e is (InvalidOperationException or ArgumentException)) { }
         key = value = null;
         return false;
     }
@@ -792,13 +798,9 @@ public static partial class RT
         // for ArrayLike#__keep: elements as the .NET objects they are
         D0(l, "__kept", s => new Holder(new List<object>()));
         D1(l, "__raw", (s, i) => NetMethod.Guard(() => new Holder(NetL(s)[(int)i.N])));
-        DA(l, "__hold", 3, 3, (s, b, a) =>
+        DA(l, "__hold", 2, 2, (s, b, a) =>
         {
-            var (x, type) = (((Holder)a[1].O).O2, NetType(s));
-            // the block may have changed a String in place
-            if (a[2].O is RString && !Matches(x, a[2]))
-                x = type.Fit(a[2], type.Item);
-            ((List<object>)((Holder)a[0].O).O2).Add(x);
+            ((List<object>)((Holder)a[0].O).O2).Add(((Holder)a[1].O).O2);
             return Nil;
         });
         // the elements before i become the ones that were kept; tells if any was not

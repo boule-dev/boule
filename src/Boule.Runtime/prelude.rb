@@ -1340,10 +1340,9 @@ module Boule::Interop
       begin
         while i < size
           raw = __raw(i)
-          x = self[i]
-          keep = yield(x)
+          keep = yield(self[i])
           i += 1
-          __hold(kept, raw, x) if keep
+          __hold(kept, raw) if keep
         end
         done = true
       ensure
@@ -1351,7 +1350,7 @@ module Boule::Interop
       end
       changed ? self : nil
     end
-    # keeps the elements the block got, because it may change Strings
+    # reads one element at a time, because the block may change the list
     def sort_by!
       return to_enum(:sort_by!) { size } unless block_given?
       Primitive.check_frozen(self)

@@ -91,7 +91,7 @@ public sealed class RubyEngine
     public RubyValue GetGlobal(string name) => new(HostCall.Run(Checked(name), RT.GvGet));
 
     /// <summary>
-    /// Sets a global variable, named with its <c>$</c>. Numbers, strings, booleans and null are converted; any other object is
+    /// Sets a global variable, named with its <c>$</c>. Numbers, strings (to frozen ones), booleans and null are converted; any other object is
     /// passed by reference, and Ruby can call its public members.
     /// </summary>
     public void SetGlobal(string name, object value) =>

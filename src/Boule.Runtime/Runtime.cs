@@ -2306,7 +2306,11 @@ public static partial class RT
     public static void Fz(RBasic o)
     {
         if (o.Frozen)
-            throw Err(CFrozenError, $"can't modify frozen {o.Class.Real().Name}: {Inspect(o)}");
+            throw Err(
+                CFrozenError,
+                $"can't modify frozen {o.Class.Real().Name}: {Inspect(o)}"
+                    + (o is RString { FromNet: true } ? " (a .NET string; change a copy, +str, or pass a RubyString)" : "")
+            );
     }
 
     public static string ExcMsg(RObject e)

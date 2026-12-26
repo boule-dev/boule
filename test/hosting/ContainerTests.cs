@@ -466,22 +466,76 @@ public class ContainerTests
     }
 
     [Fact]
-    public void StringsChangedInPlaceCount()
+    public void StringsInCollectionsAreFrozen()
     {
         var d = new Dictionary<string, string> { ["a"] = "x", ["b"] = "é" };
         Ruby.SetGlobal("$d", d);
-        Ruby.Eval("$d.transform_values! { |v| v << '!' }; $d.merge!({'a' => 'y'}) { |k, a, b| a << b }");
-        Assert.Equal(("x!y", "é!"), (d["a"], d["b"]));
-        Ruby.Eval("$d.update({'a' => 'z'}) { |k, a, b| a.concat(b) }; $d.each_value { |v| v << '?' }");
-        Assert.Equal(("x!yz", "é!"), (d["a"], d["b"]));
+        foreach (var code in new[] { "$d.transform_values! { |v| v << '!' }", "$d.each_value { |v| v << '?' }", "$d['a'] << '!'" })
+            Assert.True(Fails(code).IsA("FrozenError"), code);
+        Ruby.Eval("$d.transform_values! { |v| v + '!' }; $d['a'] += '?'");
+        Assert.Equal(("x!?", "é!"), (d["a"], d["b"]));
         foreach (var list in new IList[] { new List<string> { "b", "a" }, new ArrayList { "b", "a" } })
         {
             Ruby.SetGlobal("$l", list);
-            Ruby.Eval("$l.sort_by! { |s| s << '!'; s }");
-            Assert.Equal(["a!", "b!"], list.Cast<string>());
-            Ruby.Eval("$l.select! { |s| s << '?'; s[0] == 'b' }");
-            Assert.Equal(["b!?"], list.Cast<string>());
+            foreach (var code in new[] { "$l[0] << 'x'", "$l.sort_by! { |s| s << '!' }", "$l.select! { |s| s << '?' }", "$l.first.upcase!", "$l.to_a[0] << 'x'" })
+                Assert.True(Fails(code).IsA("FrozenError"), code);
+            Ruby.Eval("$l[0] += 'x'; $l.sort_by! { |s| +s << '!' }");
+            Assert.Equal(["a", "bx"], list.Cast<string>());
         }
+    }
+
+    [Fact]
+    public void RubyStringsInCollectionsAreShared()
+    {
+        RubyString a = "a", b = "b", c = "c";
+        foreach (var list in new IList[] { new List<RubyString> { c, a, b }, new ArrayList { c, a, b } })
+        {
+            Ruby.SetGlobal("$l", list);
+            Ruby.Eval("$l[1] << '1'; $l.sort!; $l.select! { |s| s << '!'; !s.start_with?('b') }");
+            Assert.Same(a, list[0]);
+            Assert.Same(c, list[1]);
+            foreach (var code in new[] { "$l.map! { |s| s }", "$l.fill { |i| $l[i] }", "$l.push($l.shift, $l[0]).pop", "$l.reverse!", "$l[0] = $l[0]" })
+            {
+                Ruby.Eval(code);
+                Assert.Equal([a, c], list.Cast<object>().OrderBy(x => x.ToString()), ReferenceEqualityComparer.Instance);
+            }
+            Ruby.Eval("$l.sort!");
+            Ruby.Eval("$l.each { |s| s.replace(s[0]) }; $l.map! { |s| s }");
+            Assert.Equal(["a", "c"], list.Cast<object>().Select(x => x.ToString()));
+        }
+        var d = new Dictionary<string, object> { ["k"] = a };
+        Ruby.SetGlobal("$d", d);
+        Ruby.Eval("$d['q'] = $d['k']; $d.transform_values! { |v| v }; $d['n'] = +'new'");
+        Assert.Same(a, d["k"]);
+        Assert.Same(a, d["q"]);
+        Assert.IsType<string>(d["n"]);
+        // a key is a string, however .NET passed it, but a RubyString that is there already is found
+        foreach (var keys in new IDictionary[] { new Dictionary<object, int> { ["a"] = 1 }, new Hashtable { ["a"] = 1 }, new SortedList { ["a"] = 1 }, new SortedDictionary<object, int> { ["a"] = 1 } })
+        {
+            Ruby.SetGlobal("$d", keys);
+            Ruby.SetGlobal("$key", new RubyString("a"));
+            Check("[1, true]", "[$d[$key], $d.key?($key)]");
+            Ruby.Eval("$d[$key] = 5; $d.merge!({ $key => 6 }); $d.store(+'n', 0)");
+            Assert.Equal((2, 6), (keys.Count, (int)Convert.ToInt32(keys["a"])));
+            Assert.True(keys.Contains("n"));
+            Ruby.Eval("$d.delete($key)");
+            Assert.False(keys.Contains("a"));
+        }
+        RubyString k = "k";
+        foreach (var keys in new IDictionary[] { new Dictionary<RubyString, int> { [k] = 1 }, new Dictionary<object, int> { [k] = 1 } })
+        {
+            Ruby.SetGlobal("$d", keys);
+            Check("[1, {\"k\" => 1}, 2]", "[$d['k'], $d.to_h, $d.transform_values! { |v| v + 1 }['k']]");
+            Assert.Same(k, keys.Keys.Cast<object>().Single());
+            Assert.False(k.IsFrozen);
+        }
+        // in a Ruby Array
+        var words = Ruby.Eval<IList<RubyString>>("$words = [+'x']");
+        words[0].Append("y");
+        words.Add(a);
+        a.Append("z");
+        Check("[\"xy\", \"az\"]", "$words");
+        Assert.Equal(1, words.IndexOf("az"));
     }
 
     [Fact]

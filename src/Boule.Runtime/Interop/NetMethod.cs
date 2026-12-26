@@ -126,9 +126,10 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null) : Code
             return closer || Overload.Params.Length > other.Overload.Params.Length;
         }
 
-        // an array is what C# would make of a list of values, so it goes before List<T>
+        // an array is what C# would make of a list of values, so it goes before List<T>; a RubyString keeps the String itself
         static bool Fits(Type t, Type into) =>
             into.IsAssignableFrom(t)
+            || t == typeof(RubyString) && into == typeof(string)
             || t.IsArray
                 && into.IsGenericType
                 && into.GetGenericTypeDefinition() == typeof(List<>);
