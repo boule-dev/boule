@@ -2613,3 +2613,60 @@ root = "/tmp/requiring_elsewhere_#{$$}"; Dir.mkdir(root); Dir.mkdir("#{root}/rea
 File.write("#{root}/real/a.rb", "puts __FILE__.sub(/_\\d+/, ''), __dir__.sub(/_\\d+/, ''); p require_relative('b')"); File.write("#{root}/real/b.rb", "p :b")
 require "#{root}/link/a"; dir = __dir__; Dir.chdir(root) { p __dir__ == dir; begin; require_relative "no_such"; rescue LoadError => e; p e.message == "cannot load such file -- #{dir}/no_such"; end }
 `rm -rf #{root}`
+### stringio
+require "stringio"
+def t; r=yield; p r; rescue Exception; p $!; end
+def s(x="abcdefg\nhij\r\nk\n\n\nlm\u3042\u3044",*a) = StringIO.new(+x,*a)
+t{s.each_line.to_a}; t{s.each_line(chomp:true).to_a}; t{s.each_line("").to_a}; t{s.each_line("",chomp:true).to_a}; t{s.each_line(nil).to_a}; t{s.each_line(3).to_a}; t{s.each_line("h",2).to_a}; t{s.each_line("cd",chomp:true).to_a}
+t{s.each_line(0){}}; t{s.readlines(0)}; t{s.gets(0)}; t{x=s; x.gets(0);x.lineno}; t{s("\n\na\n\n\n\nb").gets("")}; t{x=s("\n\na\n\n\n\nb");x.gets("");x.pos}
+t{x=s; x.read(3).encoding}; t{x=s; x.read; [x.read,x.read(1),x.read(0),x.read(nil)]}; t{s.read(-1)}; t{b=+"zz"; x=s; x.read(2,b); [b,b.encoding]}; t{b=+"zz"; x=s("a"); x.read; x.read(2,b); b}; t{s.read(3,"x".freeze)}
+t{x=s("abc"); x.seek(5); x.write("z"); x.string}; t{x=s("abc"); x.write("Z",1,:q); [x.string,x.pos]}; t{x=s("abc","a"); x.write "d"; x.pos=0; x.write "e"; x.string}; t{x=s("abc","w"); x.string}; t{s("abc","r").write "x"}; t{StringIO.new("abc".freeze).write "x"}; t{StringIO.new("abc".freeze,"w")}
+t{s("abc","w").read}; t{x=s("abc");x.close; x.read}; t{x=s;x.close;x.close}; t{x=s; x.close_read; x.close_read}; t{x=s; x.close_write; x.write "a"}; t{x=s("a","r"); x.close_write}; t{x=s;x.close;x.pos}; t{x=s;x.close;x.seek 0}; t{x=s;x.close;x.eof?}; t{x=s;x.close;[x.closed?,x.closed_read?,x.closed_write?]}
+t{s.pos=-1}; t{s.seek(1,9)}; t{s.seek(-99,2)}; t{x=s("abc");x.seek(-1,IO::SEEK_END);x.getc}; t{x=s("abc");x.getc;x.seek(1,1);x.getc}
+t{x=s("\u3042b"); [x.getc,x.getc,x.getc,x.getbyte]}; t{x=s("\u3042");x.getbyte;x.getc}; t{x=s("\u3042");x.each_byte.to_a}; t{s("\u3042b").each_char.to_a}; t{s("\u3042b").each_codepoint.to_a}
+t{x=s("abc");x.getc;x.ungetc("ZZ");[x.string,x.pos]}; t{x=s("abc");x.read(2);x.ungetc("Z");[x.string,x.pos]}; t{x=s("abc");x.ungetc(0x3042);[x.string,x.pos,x.getc]}; t{x=s("abc");x.pos=5;x.ungetc("Z");x.string}; t{x=s("abc");x.ungetbyte(0x1ff);x.string}; t{x=s("abc");x.ungetbyte("xy");x.string}; t{x=s("abc");x.ungetc(nil)}; t{x=StringIO.new("abc".freeze);x.getc;x.ungetc("a")}; t{x=s("abc","r");x.getc;x.ungetc("z");x.string}
+t{x=s("");x.puts 1,[2,[3]],nil,"a\n";x.string}; t{x=s("");x.print 1,2;x.string}; t{x=s("");x.printf("%03d",5);x.string};t{x=s("");x.putc 65;x.putc "xyz";x.string};t{x=s("");(x<<1<<:a).string}; t{x=s("");x.puts;x.string}; t{x=s(""); x.puts []; x.string}
+t{x=s("abc");x.truncate 5;x.string}; t{x=s("abc");x.truncate 1}; t{s.truncate(-1)}; t{x=s("abc");x.string="q";[x.pos,x.read]}; t{s.size}; t{s.string.size}
+t{s("").readline}; t{s("").readchar}; t{s("").readbyte}; t{s("").sysread}; t{s("").sysread(1)}; t{s("").sysread(0)};t{s("ab").sysread};t{s("").readpartial(1)};t{s("abc").readpartial(5)};t{s("").read_nonblock(1,exception:false)}; t{s("abc").pread(2,1)}; t{s("abc").pread(2,9)}; t{s("abc").pread(-1,1)};t{s("abc").pread(1,-1)};t{s("abc").pread(0,9)}
+t{s.sync}; t{s.sync=1}; t{x=s;x.flush.equal?(x)}; t{s.fsync}; t{s.fileno}; t{s.tty?}; t{s.pid}; t{s.fcntl}; t{x=s;x.binmode.equal?(x)}; t{x=s;x.binmode;x.external_encoding}
+t{s.external_encoding}; t{s.internal_encoding}; t{x=s;x.set_encoding("euc-jp");[x.external_encoding,x.string.encoding,x.read.encoding]}; t{x=s;x.set_encoding(nil);x.external_encoding}; t{x=s("\uFEFFab");[x.set_encoding_by_bom,x.read]}; t{x=s("ab");x.set_encoding_by_bom}
+t{x=s;y=x.dup;x.getc;[y.pos,y.getc]}; t{x=s;y=x.dup;x.close;y.closed?}; t{StringIO.open("ab"){|i|$i=i;i.read}}; t{[$i.closed?,$i.string]}; t{StringIO.new(nil).read}; t{StringIO.new(nil).gets}; t{StringIO.new(nil).read(1)};t{StringIO.new(nil).write "a"}; t{StringIO.new.string.encoding}
+t{x=s("abc");x.reopen("def");x.read}; t{x=s("abc");x.reopen(s("zz"));x.read};t{x=s("abc");x.reopen("def","w");x.read}; t{StringIO.new(1)}; t{StringIO.new("a","q")}; t{StringIO.new("a","r","z")}; t{s.gets(1,2)}; t{s.gets("a",nil)}; t{s.gets(nil,2)}; t{s.gets("a","b","c")}; t{s("a\nb").each_line(chomp:true).with_index.to_a}; t{x=s("a\nb");x.gets;x.gets;x.gets;[x.lineno,$_]}
+t{x=s("");x.set_encoding("utf-16le");x.write "ab";x.string.bytes}; t{x=s("");x.write "\xff".b;x.string}; t{x=StringIO.new("abc",mode:"r");x.write 1}; t{x=s("abc"); x.each_char{|c|x.pos+=1 if c=="a"}.equal?(x)}; t{s("a b").each(" ").to_a}; t{x=s("abc");x.pos=9;[x.eof?,x.gets,x.read,x.read(1),x.getc]}; t{x=s("ab");x.freeze; begin; x.getc; rescue FrozenError; 1; end}; t{s.map(&:size)}; t{s("x\r\ny\r").each_line(chomp:true).to_a}; t{s("a--b--").each_line("--",chomp:true).to_a}; t{s("\u3042\u3044").gets(1)}; t{s("\u3042\u3044").gets(4)}; t{s("\u3042\u3044").each_line(4).to_a}
+t{StringIO.new("a",File::RDONLY).write 1}; t{x=s("abc",IO::WRONLY|IO::TRUNC); x.string}; t{s.instance_of?(IO)}; t{StringIO::VERSION}; t{s("ab\ncd").each_line(5,chomp:true).to_a}; t{s("abcdef").each_line("",3).to_a}
+### stringio_modes
+def t; r=yield; p r; rescue Exception; p $!; end
+require "stringio"
+t{StringIO.new("a","r+b").external_encoding}
+t{StringIO.new("a","w:euc-jp").external_encoding}
+t{StringIO.new("a","").read}
+t{StringIO.new("a","rb",binmode:true).read}
+t{StringIO.new("a","rt",binmode:true).read}
+t{StringIO.new("a","r",mode:"r").read}
+t{StringIO.new("a","r:utf-8",external_encoding:"utf-8").read}
+t{StringIO.new("a",binmode:true).external_encoding}
+t{StringIO.new("a",external_encoding:"euc-jp").external_encoding}
+t{StringIO.new("a","r",external_encoding:"euc-jp").external_encoding}
+t{StringIO.new("a","rx").read}
+t{StringIO.new("a","wx").read}
+t{StringIO.allocate.read}
+$stdout=StringIO.new
+puts "hi"; print 1; $stdout << 3; p :x; printf("%d",3); putc "z" rescue 0
+s=$stdout.string; $stdout=STDOUT; p s
+$stderr=StringIO.new; warn "w"; s=$stderr.string; $stderr=STDERR; p s
+class Sub < StringIO; def write(*a) = super("<",*a,">"); end
+x=Sub.new; x.puts 1; x.print 2,3; x<<4; p x.string
+p StringIO.new("b\na\n").sort, StringIO.new("b\na\n").each_with_index.to_a
+### standard_streams_as_objects
+a = [1]; a << a; puts a, [], [[], [2]]
+o = Object.new; def o.to_ary = [7, 8]; puts o
+$_ = "last"; print; puts; $, = nil; print 1, 2; puts
+$stdout.sync = true; $stdout << 1 << "\n"; putc "xy"; putc 10; $stdout.putc "é"; putc 256 + 65; puts
+p STDIN.fileno, STDOUT.fileno, STDERR.fileno, STDOUT.tty?, STDOUT.isatty
+S = Struct.new(:a, :b); p S[1, 2], S[3]
+### stringio_limits
+require "stringio"
+s = StringIO.new("abc"); s.pos = 2**31 - 2; p s.read, s.pos
+s = StringIO.new("a\xFFé\xE3\x81"); p s.gets(1), s.gets(1), s.gets(1), s.gets(1), s.gets(1)
+s = StringIO.new("a\xE3\x81b"); p s.gets(2), s.gets(1), s.gets(1)
+%w[r+x w+b:iso-8859-1 wx r:bom|utf-8 a:utf-8:iso-8859-1].each { |m| begin; p StringIO.new(+"abc", m).external_encoding; rescue ArgumentError => e; p e.message; end }

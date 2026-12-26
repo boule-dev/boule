@@ -54,7 +54,8 @@ public static partial class RT
         {
             startDirectory = "/"; // it has been deleted
         }
-        loadPath = new RArray();
+        // Boule's own part of the standard library
+        loadPath = new RArray([new RString(Library)]);
         features = new RArray();
         foreach (var f in builtIn)
             features.Push(Frozen(new RString(f)));
@@ -72,6 +73,9 @@ public static partial class RT
         DA(CKernel, "require", 1, 1, Require);
         DA(CKernel, "load", 1, 2, Load);
     }
+
+    /// <summary>Where the files of Boule's own standard library are.</summary>
+    static readonly string Library = Expand(Path.Combine(AppContext.BaseDirectory, "rubylib"));
 
     /// <summary>Puts directories in front of $LOAD_PATH.</summary>
     public static void AddLoadPath(IEnumerable<string> directories)

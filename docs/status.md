@@ -13,6 +13,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/array** | 2814 / 2884 (97.6%) |
 | **core/string** | 3843 / 3944 (97.4%) |
 | **core/env**, **core/dir** | 97.5%, 93.5% |
+| **library/stringio** | 681 / 694 (98.1%) |
 | core/enumerable, core/symbol, core/rational | 86% - 93% |
 | core/kernel, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/module, core/exception | 60% - 80% |
 | core/regexp, core/range, core/struct | 51% - 53% |
@@ -22,7 +23,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
 core/rational, core/complex, core/env, core/dir and core/file are not among them.
-`library`, `command_line` and `optional` were never run as a whole.
+The rest of `library`, `command_line` and `optional` were never run as a whole.
 
 Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 
@@ -60,7 +61,7 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds only `set`, `rational` and the like, which are always there. Everything else is a
+- The standard library: `require` finds only `stringio`, and `set`, `rational` and the like, which are always there. Everything else is a
   LoadError, such as `json`, `date` and `time`. No RubyGems, and no C extensions
 - `File` works on names and whole files (`File.read`, `File.write`); there are no `File` objects, so no `File.open`, `File.stat` or
   `flock`. `IO` cannot read: no `gets`. `Dir` lacks `chroot`, `fchdir` and `for_fd`

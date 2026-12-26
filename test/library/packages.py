@@ -15,7 +15,8 @@ PROGRAM = (
 )
 FILES = {
     "tax/Tax.rbproj": RUBY % "",
-    "tax/tax.rb": "module Tax\n  #: (Integer) -> Float\n  def self.on(cents) = cents * 0.05\nend\n",
+    # the standard library comes with the package Boule
+    "tax/tax.rb": 'require "stringio"\nmodule Tax\n  #: (Integer) -> Float\n  def self.on(cents) = StringIO.new("0.05").read.to_f * cents\nend\n',
     # Ruby that takes and returns types of a C# project and of .NET
     "model/model.csproj": '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>',
     "model/Order.cs": "namespace Model;\npublic record Order(string Name, System.DateTime Due);\n",

@@ -66,7 +66,7 @@ See [docs/interop.md](docs/interop.md) and [examples](examples).
 | Path | What |
 |---|---|
 | `src/Boule.Verneuil` | the compiler: Prism AST to IL |
-| `src/Boule.Runtime` | object model, method dispatch, fibers, core classes, and `prelude.rb` (the core methods written in Ruby) |
+| `src/Boule.Runtime` | object model, method dispatch, fibers, core classes, `prelude.rb` (the core methods written in Ruby), and `rubylib` (what `require` finds of the standard library) |
 | `src/Boule.Loupe` | Onigmo-compatible regex engine, with System.Text.RegularExpressions as an optional second engine |
 | `src/Boule.Hosting` | `RubyEngine`, for running Ruby inside a .NET program |
 | `src/Boule.Build` | builds Ruby projects into DLLs for C# and F#: RBS types, public classes |

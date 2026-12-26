@@ -74,6 +74,8 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
   thread in line loads it.
 - What a program does to `$LOADED_FEATURES` counts: the sets for quick lookups are made again when the array has changed.
 - Files inside a DLL (`RT.Packed`) come before those on disk.
+- `rubylib` is the part of the standard library that Boule has. It is copied next to the runtime and is the last entry of `$LOAD_PATH`. Its files are
+  compiled when required. A class that needs C# starts with a call of `Primitive`, as `stringio.rb` does.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.

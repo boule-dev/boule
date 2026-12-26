@@ -745,7 +745,12 @@ public static partial class RT
             case RObject o:
             {
                 var c = o.Class.Real();
-                var n = o is IoObj io ? new IoObj(c, io.Stream) : new RObject(c);
+                var n = o switch
+                {
+                    IoObj io => new IoObj(c, io.Stream),
+                    StringIOObj => new StringIOObj(c),
+                    _ => new RObject(c),
+                };
                 n.Shape = o.Shape;
                 for (int i = 0; i < o.Shape.Names.Length; i++)
                     n.Slot(i) = o.Slot(i);
@@ -815,7 +820,7 @@ public static partial class RT
         CFrozenError = Cl("FrozenError", CRuntimeError);
         CLocalJump = Cl("LocalJumpError", CStandardError);
         CFiberError = Cl("FiberError", CStandardError);
-        Cl("IOError", CStandardError);
+        Cl("EOFError", Cl("IOError", CStandardError));
         CSyntaxError = Cl("SyntaxError", CScriptError);
         CLoadError = Cl("LoadError", CScriptError);
         CNoPat = Cl("NoMatchingPatternError", CStandardError);
@@ -858,6 +863,11 @@ public static partial class RT
         D1(prim, "warn", (s, a) =>
         {
             Warn(ToS(a));
+            return Nil;
+        });
+        D0(prim, "define_stringio", s =>
+        {
+            DefineStringIO();
             return Nil;
         });
         // methods that CRuby implements once compare equal, although their enumerators know the name they were called by

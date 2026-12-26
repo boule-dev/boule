@@ -1,0 +1,9 @@
+"tea\nmilk\nbread\n7.50\n"
+1: 3 x tea
+2: 2 x milk
+4: 1 x bread
+4
+true
+nil
+Dear Anna,
+true

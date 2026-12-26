@@ -20,6 +20,16 @@ public class LoadingTests
         Assert.Equal(0, code);
     }
 
+    /// <summary>CRuby makes a string of 2 GB here, which .NET cannot.</summary>
+    [Fact]
+    public void StringIOHasALimit()
+    {
+        var e = Assert.Throws<RubyException>(() =>
+            RubyEngine.Shared.Eval("require 'stringio'; s = StringIO.new('abc'); s.pos = 2**31 - 2; s.write('abcdef')")
+        );
+        Assert.Equal("Errno::EFBIG", e.ClassName);
+    }
+
     /// <summary>A thread that comes just when another one has finished the file finds the constant too.</summary>
     [Fact]
     public void ThreadsShareAutoload()

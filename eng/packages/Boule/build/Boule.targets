@@ -7,5 +7,11 @@
       CopyToOutputDirectory="PreserveNewest"
       Visible="false"
     />
+    <None
+      Include="$(MSBuildThisFileDirectory)../content/rubylib/**/*.rb"
+      Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest"
+      Visible="false"
+    />
   </ItemGroup>
 </Project>

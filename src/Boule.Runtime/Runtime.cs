@@ -2786,6 +2786,8 @@ public static partial class RT
                 return new RandomObj(c);
             if (k == CObject.K.GetValueOrDefault("Dir").O)
                 return new DirObj(c);
+            if (k == CObject.K.GetValueOrDefault("StringIO").O)
+                return new StringIOObj(c);
             if (k == CHash)
                 return new RHash { Class = c };
             if (

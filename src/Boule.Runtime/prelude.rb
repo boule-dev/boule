@@ -1457,6 +1457,7 @@ class Struct
     c = Class.new(self)
     c.define_singleton_method(:members) { names }
     c.define_singleton_method(:new) { |*a, **kw, &blk| o = allocate; o.__send__(:initialize, *a, **kw, &blk); o }
+    c.define_singleton_method(:[]) { |*a, **kw| new(*a, **kw) }
     names.each { |n| c.attr_accessor n }
     c.class_eval(&b) if b
     c
