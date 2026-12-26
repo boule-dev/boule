@@ -9,6 +9,7 @@ First version; the public API may still change. Runnable examples:
 - [examples/collections](../examples/collections/Program.cs): lists and dictionaries used by both languages
 - [examples/readonly](../examples/readonly/Program.cs): read-only C# collections in Ruby
 - [examples/extensions](../examples/extensions/Program.cs): C# extension methods in Ruby
+- [examples/linq](../examples/linq/Program.cs): LINQ and blocks as delegates in Ruby
 - [examples/calendar](../examples/calendar): .NET types in the types of Ruby methods
 
 ## Ruby from C#
@@ -183,7 +184,7 @@ DateTime monday = Calendar.NextDay(DateTime.Today, DayOfWeek.Monday);
 - A Ruby Array returned as `List[T]` or `Array[T]` is copied. As an interface such as `IReadOnlyList[T]`, and as plain `Array[T]`, it is
   the same Array.
 - Not possible: static classes, types such as `Span<T>` that only live on the stack, types nested in generic ones, and names that
-  begin with a lowercase letter. A Ruby block or Proc cannot be returned as a delegate yet.
+  begin with a lowercase letter.
 
 [examples/calendar](../examples/calendar) has all of this, also with a type of a C# project.
 
@@ -206,7 +207,7 @@ date.add_dayz(1)                    # Type `::DotNet::System::DateTime` does not
   Any other is `untyped` there. All of .NET would be too much for these tools. Each build writes the file again, so there is no need to
   commit it.
 - Members are declared the way Ruby sees them: under both names, with Ruby's own classes for numbers, strings and `bool`, lists as Arrays
-  and dictionaries as Hashes. What Ruby cannot call, such as generic methods, is missing.
+  and dictionaries as Hashes. What Ruby cannot call is missing, and so are generic methods.
 - A short name needs a comment for such tools: `DateTime = DotNet::System::DateTime #: class-alias`, and `#: module-alias` for a namespace.
 - Numbers and strings of .NET are other names for Ruby's classes there, so static methods such as `DotNet::System::Int32.parse` are
   reported as missing, although they work. The same goes for `String` and `Double`.
@@ -259,15 +260,49 @@ end
   Arrays and Hashes if the method is for a type that shares their storage, or for a string or number: `[1, 2].second` works for `IList` or
   `IEnumerable<int>`, but not for `int[]` or `List<int>`, which an Array is only copied to. `using` names the class, not its namespace as
   in C#. If two classes have the same method for the same type, the last `using` wins. Members of the object win, as in C#, and so do
-  Ruby's own methods, so on a list `first` stays Ruby's and an extension `First` is called by that name. Not for generic methods, which
-  most of LINQ is. What C# would find but Ruby does not: an extension with the name of a member, even if it takes other arguments; one for
-  `IEnumerable<object>` or `object[]` on a list or array of another type; and one for `object`, `bool` or `char` on Ruby's own objects.
-  One for `IList` is found on a [read-only list](#collections) too, but calling it is an ArgumentError, since the list is no `IList`.
+  Ruby's own methods, so on a list `first` stays Ruby's and an extension `First` is called by that name. Generic ones work too, see
+  [LINQ](#blocks-generic-methods-and-linq). What C# would find but Ruby does not: an extension with the name of a member, even if it takes
+  other arguments; one for `IEnumerable<object>` or `object[]` on a list or array of another type; and one for `object`, `bool` or `char`
+  on Ruby's own objects. One for `IList` is found on a [read-only list](#collections) too, but calling it is an ArgumentError, since the
+  list is no `IList`.
 - Interfaces are modules: `stream.is_a?(DotNet::System::IDisposable)`, `when DotNet::System::Collections::IList`. Ruby methods added to
   one reach every object that implements it. `ancestors` has them all, except those that are not public and two groups of .NET's
   own that are about types, not objects: `System.Numerics`, such as `INumber<T>`, and `IParsable<T>` and its variants. A method with the
   name of an Array method, such as `first`, on `IList` changes a `List<int>`, but not an `int[]`: there `IList` belongs to
   `System.Array`, which comes after Ruby's Array. A Ruby class that includes one does not implement it for .NET.
+
+## Blocks, generic methods and LINQ
+
+```ruby
+using DotNet::System::Linq::Enumerable             # `using System.Linq;` in C#
+
+orders.where { |o| o.total > 100 }.order_by { |o| o.date }.Select { |o| o.customer }
+orders.to_dictionary(->(o) { o.id }) { |o| o.total }
+orders.FindAll { |o| o.total > 100 }               # not only for LINQ: List<T>.FindAll
+```
+
+- A block, or a Proc or lambda as an argument, becomes the delegate that the method asks for. The block is for the last parameter that is
+  a delegate. A method of a [Ruby project](#ruby-projects) that is declared to return `DotNet::System::Func[Int32, Int32]` can return a
+  lambda. Delegates may have up to four parameters, without `ref` or `out`; expression trees, as in Entity Framework, are not possible.
+- Overloads are told apart by the number of block parameters: `where { |x, i| … }` gets the position too. Pairs of a dictionary and tuples
+  come apart as in Ruby, `where { |key, value| … }`; to get the position with them, use a lambda, `->(pair, i) { … }`. Elements that are
+  Arrays do not come apart by themselves, because that block asks for the position: write `where { |(a, b)| … }`.
+- Ruby's truth counts where .NET asks for a `bool`. `break`, `return`, `throw` and exceptions leave the .NET method, unless it is over:
+  most of LINQ runs the block only when the result is read, and then `break` is a `LocalJumpError`. `Fiber.yield` does not work in it.
+  .NET code in between can get in the way: a `catch (Exception)` also stops a `break`, and what a comparison raises in `List.Sort` or
+  `order_by` arrives as .NET's InvalidOperationException. A block that .NET runs on another thread, as `Parallel.For` does, cannot be left
+  with `break`, `return` or `throw`.
+- Ruby's own methods win as everywhere: `list.select` is Ruby's and filters, `list.Select` is LINQ's. `where`, `order_by`, `skip` and other
+  names that Ruby does not have need no capital.
+- Type arguments come from the objects: `where` on a `List<int>` gives an `IEnumerable<int>`. An Array counts as `long`, `string` and so
+  on if all its elements do, otherwise as `object`; a wrong element that is added before the result is read raises an
+  InvalidCastException. Where .NET takes any `T`, an Array is an `IList<object>` and a Hash an `IDictionary<object, object>`, so
+  `JsonSerializer.serialize([1, 2])` works; Arrays inside of it are RubyValues, which .NET cannot look into. An overload for `int` goes
+  before one for any `T`. What only a block returns is `object`, so `Select` gives `IEnumerable<object>`. Type arguments cannot be given:
+  `OfType<T>`, `Cast<T>` and `Array.Empty<T>` raise an ArgumentError.
+- What a block returns is not known when the overload is chosen, so `Sum` and `Average` with a block are ambiguous. Use Ruby's `sum`.
+- LINQ compares the keys of `order_by`, `distinct_by` or `Join` the way Ruby does. Keys that the result shows, as of `GroupBy` and
+  `to_dictionary`, are compared by .NET. .NET objects that are `IComparable`, such as dates, have `<=>`, also for Ruby's `sort` and `max`.
 
 ## Strings
 
@@ -393,5 +428,6 @@ and collections, are passed by reference, and the same object is always the same
 
 ## Not yet
 
-Generic types and methods, blocks as delegates, events, `ref` and `out`, operators, generic extension methods, inheriting from .NET
-classes, keyword arguments from C#, interfaces with events, generic or `Task` methods in `Bind`, and awaiting a `Task`: a `Task` is returned as an object and nothing waits for it.
+Creating generic types, type arguments for generic methods, events, `ref` and `out`, operators, inheriting from .NET classes,
+keyword arguments from C#, interfaces with events, generic or `Task` methods in `Bind`, and awaiting a `Task`: a `Task` is returned as
+an object and nothing waits for it.

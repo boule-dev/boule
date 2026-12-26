@@ -16,7 +16,7 @@ static class NetExtensions
         foreach (
             var g in from
                 .Type.GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
-                .Where(m => m.IsDefined(typeof(ExtensionAttribute)) && !m.ContainsGenericParameters)
+                .Where(m => m.IsDefined(typeof(ExtensionAttribute)))
                 .SelectMany(m => Targets(m.GetParameters()[0].ParameterType).Select(t => (Target: t, Method: m)))
                 .GroupBy(x => (x.Target, x.Method.Name), x => x.Method)
         )
@@ -36,8 +36,12 @@ static class NetExtensions
     /// <summary>The Ruby classes whose objects can be passed as this type, without those that need a closer look.</summary>
     static IEnumerable<RClass> Targets(Type t)
     {
-        if (t.IsByRef || t.IsPointer || Nullable.GetUnderlyingType(t) != null)
+        if (t.IsByRef || t.IsPointer || t.IsByRefLike || Nullable.GetUnderlyingType(t) != null)
             return [];
+        if (t.IsGenericParameter)
+            return Targets(t.GetGenericParameterConstraints().FirstOrDefault(c => c != typeof(ValueType)) ?? typeof(object));
+        if (t.IsArray && t.ContainsGenericParameters)
+            return [NetClass.For(typeof(Array))];
         if (t == typeof(BigInteger))
             return [RT.CInteger];
         if (t == typeof(RubyString))
@@ -54,16 +58,18 @@ static class NetExtensions
                 case TypeCode.Boolean or TypeCode.Char:
                     return [];
             }
+        // calls sort out what the type arguments are
+        var target = t.ContainsGenericParameters ? NetClass.Open(t.GetGenericTypeDefinition()) : NetClass.For(t);
         if (!t.IsInterface)
-            return [NetClass.For(t)];
+            return [target];
         if (!NetClass.IsAncestor(t))
             return [];
         // Ruby's collections reach .NET as views with these interfaces
         return
         [
-            NetClass.For(t),
+            target,
             .. RT.ElementType(t) != null ? new[] { RT.CArray } : [],
-            .. RT.DictionaryTypes(t) != null ? new[] { RT.CHash } : [],
+            .. (RT.DictionaryTypes(t) != null || TypeInference.IsPairs(t)) ? new[] { RT.CHash } : [],
         ];
     }
 }

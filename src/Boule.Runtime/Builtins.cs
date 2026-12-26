@@ -615,7 +615,7 @@ public static partial class RT
         }
     }
 
-    static int CmpI(Value a, Value b)
+    internal static int CmpI(Value a, Value b)
     {
         var r = Cmp(a, b);
         return r.O == null

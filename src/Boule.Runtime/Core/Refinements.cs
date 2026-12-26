@@ -217,6 +217,15 @@ public sealed class Refinements
                     (found ??= []).Add((Start(all, i), all[i]));
                     break;
                 }
+        // extension methods for List<T> and the like
+        for (int i = 0; i < all.Length; i++)
+            if (all[i] is NetClass { Definition: { } open })
+                for (var level = this; level != null; level = level.outer)
+                    if (level.table.Active.ContainsKey(open))
+                    {
+                        (found ??= []).Add((Start(all, i), open));
+                        break;
+                    }
         return found;
     }
 

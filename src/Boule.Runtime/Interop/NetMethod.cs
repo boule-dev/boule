@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
@@ -28,29 +29,78 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
     MemberInfo[] Candidates => candidates;
 
     /// <summary>A member with its parameters. Reflection copies the parameter array on every request.</summary>
-    sealed record Overload(MemberInfo Member, ParameterInfo[] Params, bool Variadic);
+    sealed record Overload(MethodBase Member, ParameterInfo[] Params, bool Variadic)
+    {
+        public Overload(MethodBase m)
+            : this(m, m.GetParameters(), false)
+        {
+            Variadic = Params.Length > 0 && Params[^1].IsDefined(typeof(ParamArrayAttribute));
+        }
+
+        /// <summary>Its type arguments have to be found for each call.</summary>
+        public readonly bool Open = Member.ContainsGenericParameters;
+
+        public bool Generic => Member.IsGenericMethod;
+
+        /// <summary>The parameter that takes the block: the last one that is a delegate.</summary>
+        public readonly int Block = Array.FindLastIndex(Params, p => BlockDelegates.IsDelegate(p.ParameterType));
+
+        public Type For(int arg, bool expand) =>
+            expand && arg >= Params.Length - 1 ? Params[^1].ParameterType.GetElementType() : Params[arg].ParameterType;
+
+        // as reflection makes a method anew each time, and with it the code that calls it
+        readonly ConcurrentDictionary<TypeList, Overload> closed = new();
+
+        /// <summary>With type arguments that fit the arguments, or null.</summary>
+        public Overload Close(Value[] args, bool expand)
+        {
+            if (args.Length > Params.Length && !expand || expand && !Params[^1].ParameterType.IsArray)
+                return null;
+            var ps = Array.ConvertAll(Enumerable.Range(0, args.Length).ToArray(), i => For(i, expand));
+            return TypeInference.Find((MethodInfo)Member, ps, args) is { } types
+                ? closed.GetOrAdd(new(types), Make)
+                : null;
+        }
+
+        Overload Make(TypeList types)
+        {
+            try
+            {
+                return new(((MethodInfo)Member).MakeGenericMethod(types.Types));
+            }
+            catch (ArgumentException)
+            {
+                return null; // a constraint
+            }
+        }
+    }
+
+    readonly struct TypeList(Type[] types) : IEquatable<TypeList>
+    {
+        public readonly Type[] Types = types;
+
+        public bool Equals(TypeList other) => Types.AsSpan().SequenceEqual(other.Types);
+
+        public override bool Equals(object other) => other is TypeList t && Equals(t);
+
+        public override int GetHashCode() => Types.Aggregate(0, HashCode.Combine);
+    }
 
     Overload[] overloads;
 
     Overload[] Overloads =>
         overloads ??= candidates
             .OfType<MethodBase>()
-            .Where(m => !m.ContainsGenericParameters)
-            .Select(m =>
-            {
-                var p = m.GetParameters();
-                return new Overload(
-                    m,
-                    p,
-                    p.Length > 0 && p[^1].IsDefined(typeof(ParamArrayAttribute))
-                );
-            })
+            .Select(m => new Overload(m))
             .Where(o =>
-                !o.Params.Any(p => p.ParameterType.IsByRef || p.ParameterType.IsPointer)
+                !o.Params.Any(p => p.ParameterType.IsByRef || p.ParameterType.IsPointer || p.ParameterType.IsByRefLike)
                 && !(o.Member is MethodInfo { ReturnType: { IsByRefLike: true } or { IsPointer: true } })
             )
             // GetMember also lists what a derived type hides or overrides with another return type
-            .GroupBy(o => string.Join(",", o.Params.Select(p => p.ParameterType.AssemblyQualifiedName)))
+            .GroupBy(o =>
+                (o.Generic ? o.Member.GetGenericArguments().Length : 0)
+                + string.Join(",", o.Params.Select(p => p.ParameterType.AssemblyQualifiedName ?? p.ParameterType.ToString()))
+            )
             .Select(g =>
                 g.First(o =>
                     !g.Any(x => x.Member.DeclaringType.IsSubclassOf(o.Member.DeclaringType))
@@ -60,8 +110,6 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
 
     public override Value CallN(Value self, Proc block, Value[] args)
     {
-        if (block != null)
-            throw RT.Err(RT.CArgumentError, "blocks cannot be passed to .NET methods yet");
         if (args.Length > 0 && args[^1].O is RHash h)
             h.IsKw = false;
         var target = (self.O as NetObject)?.Target;
@@ -72,6 +120,8 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
         // not through Guard: a lambda would show up in the stack traces users read
         try
         {
+            if (block != null && (candidates is [FieldInfo] || !Array.Exists(Overloads, o => o.Block >= 0)))
+                throw RT.Err(RT.CArgumentError, $"{Title} does not take a block");
             if (candidates is [FieldInfo f])
                 return Field(f, target, args);
             if (constructs is { IsValueType: true } && args.Length == 0)
@@ -86,7 +136,7 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
                 );
             if (extension)
                 args = [self, .. args];
-            var (method, values) = Choose(args);
+            var (method, values) = Choose(args, block);
             return RT.ToRuby(
                 method is ConstructorInfo c
                     ? c.Invoke(BindingFlags.DoNotWrapExceptions, null, values, null)
@@ -97,11 +147,22 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
         {
             throw new RubyError(e.Exc);
         }
+        catch (Exception e) when (e is not Unwind && Jump(e) != null)
+        {
+            throw Jump(e);
+        }
         catch (Exception e) when (RT.Note(e))
         {
             throw; // never reached
         }
     }
+
+    /// <summary>A break, return or throw out of a block that .NET code wrapped like an error, as List.Sort does.</summary>
+    static Unwind Jump(Exception e) =>
+        e is Unwind u ? u
+        : e is AggregateException all ? all.InnerExceptions.Select(Jump).FirstOrDefault(x => x != null)
+        : e.InnerException is { } inner ? Jump(inner)
+        : null;
 
     Value Field(FieldInfo f, object target, Value[] args)
     {
@@ -120,67 +181,109 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
     /// <summary>An overload that applies, with the converted arguments.</summary>
     sealed record Choice(Overload Overload, bool Expand, object[] Values)
     {
-        Type For(int arg)
-        {
-            var p = Overload.Params;
-            return Expand && arg >= p.Length - 1
-                ? p[^1].ParameterType.GetElementType()
-                : p[arg].ParameterType;
-        }
-
         /// <summary>Whether this one asks for closer types, as in C#: string[] rather than IEnumerable&lt;string&gt;.</summary>
         public bool Beats(Choice other, int args)
         {
             bool closer = false;
             for (int i = 0; i < args; i++)
             {
-                Type mine = For(i),
-                    theirs = other.For(i);
+                Type mine = Overload.For(i, Expand),
+                    theirs = other.Overload.For(i, other.Expand);
                 if (!Fits(mine, theirs))
                     return false;
                 closer |= !Fits(theirs, mine);
             }
-            return closer || Overload.Params.Length > other.Overload.Params.Length;
+            return closer
+                || Overload.Params.Length > other.Overload.Params.Length
+                || Overload.Params.Length == other.Overload.Params.Length && !Overload.Generic && other.Overload.Generic;
         }
 
         // an array is what C# would make of a list of values, so it goes before List<T>; a RubyString keeps the String itself
         static bool Fits(Type t, Type into) =>
             into.IsAssignableFrom(t)
+            || IntForLong(t, into)
             || t == typeof(RubyString) && into == typeof(string)
             || t.IsArray
                 && into.IsGenericType
                 && into.GetGenericTypeDefinition() == typeof(List<>);
     }
 
-    (MethodBase, object[]) Choose(Value[] args)
+    /// <summary>For C#, an Integer such as 1 is an int first.</summary>
+    static bool IntForLong(Type t, Type into) =>
+        t == typeof(int) ? into == typeof(long)
+        : t.IsArray ? into.IsArray && IntForLong(t.GetElementType(), into.GetElementType())
+        : t.IsGenericType
+            && into.IsGenericType
+            && t.GetGenericTypeDefinition() == into.GetGenericTypeDefinition()
+            && t.GetGenericArguments().Zip(into.GetGenericArguments()).All(x => x.First == x.Second || IntForLong(x.First, x.Second));
+
+    (MethodBase, object[]) Choose(Value[] args, Proc block)
     {
         var best = new List<Choice>();
         int bestCost = int.MaxValue;
         foreach (var o in Overloads)
         {
-            bool expand = false;
-            int cost = Match(o, args, false, out var values);
-            if (cost < 0 && o.Variadic)
-                cost = Match(o, args, expand = true, out values);
-            if (cost < 0 || cost > bestCost)
+            if (WithBlock(o, args, block) is not { } all || Match(o, all, out var choice) is var cost && (cost < 0 || cost > bestCost))
                 continue;
             if (cost < bestCost)
                 best.Clear();
-            best.Add(new(o, expand, values));
+            best.Add(choice);
             bestCost = cost;
         }
         if (best.Count == 0)
-            throw NoMatch(args);
-        var choice =
-            best.Count == 1
-                ? best[0]
-                : best.Find(c => best.TrueForAll(x => x == c || c.Beats(x, args.Length)));
-        return choice != null
-            ? ((MethodBase)choice.Overload.Member, choice.Values)
+            throw NoMatch(args, block);
+        int count = block == null ? args.Length : args.Length + 1;
+        // where the types do not decide, one that is not generic goes first
+        var one = Winner(best, count) ?? Winner(best.FindAll(c => !c.Overload.Generic), count);
+        return one != null
+            ? (one.Overload.Member, one.Values)
             : throw RT.Err(
                 RT.CArgumentError,
-                $"ambiguous call to .NET method {Title} with ({Given(args)})"
+                $"ambiguous call to .NET method {Title} with ({Given(args, block)})"
             );
+    }
+
+    static Choice Winner(List<Choice> all, int args) =>
+        all.Find(c => all.TrueForAll(x => x == c || c.Beats(x, args)));
+
+    /// <summary>In place of an optional argument before the block.</summary>
+    internal static readonly Value LeftOut = new(new UnwObj());
+
+    /// <summary>The arguments with the block where the overload takes it, or null if it does not.</summary>
+    static Value[] WithBlock(Overload o, Value[] args, Proc block)
+    {
+        if (block == null)
+            return args;
+        if (o.Block < 0 || o.Block > args.Length && !o.Params[args.Length].IsOptional)
+            return null;
+        int given = Math.Min(o.Block, args.Length);
+        return [.. args[..given], .. Enumerable.Repeat(LeftOut, o.Block - given), block, .. args[given..]];
+    }
+
+    static int Match(Overload o, Value[] args, out Choice choice)
+    {
+        choice = null;
+        foreach (bool expand in o.Variadic ? new[] { false, true } : [false])
+        {
+            var closed = o.Open ? o.Close(args, expand) : o;
+            if (closed == null)
+                continue;
+            int cost = Match(closed, args, expand, out var values);
+            if (cost < 0)
+                continue;
+            // an overload for int comes as close as the long that an Integer was taken for, and then goes first
+            if (o.Open)
+                for (int i = 0; i < args.Length; i++)
+                    if (
+                        args[i].O is not (NetObject or Proc)
+                        && o.For(i, expand).ContainsGenericParameters
+                        && TypeInference.HasLong(closed.For(i, expand))
+                    )
+                        cost++;
+            choice = new(closed, expand, values);
+            return cost;
+        }
+        return -1;
     }
 
     /// <summary>Converts the arguments for one overload. Returns the total cost, negative when it does not apply.</summary>
@@ -195,7 +298,7 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
         int total = expand ? 1 : 0;
         for (int i = 0; i < plain; i++)
         {
-            if (i >= args.Length)
+            if (i >= args.Length || args[i].O == LeftOut.O)
             {
                 if (!p[i].IsOptional)
                     return -1;
@@ -231,15 +334,19 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
             ? constructs + ".new"
             : $"{candidates[0].DeclaringType}.{candidates[0].Name}";
 
-    static string Given(Value[] args) =>
-        string.Join(", ", args.Select(a => a.IsNil ? "nil" : RT.ClassOf(a).Real().Name));
+    static string Given(Value[] args, Proc block) =>
+        string.Join(
+            ", ",
+            args.Select(a => a.IsNil ? "nil" : RT.ClassOf(a).Real().Name).Concat(block == null ? [] : ["&block"])
+        );
 
-    RubyError NoMatch(Value[] args) =>
+    RubyError NoMatch(Value[] args, Proc block = null) =>
         RT.Err(
             RT.CArgumentError,
             candidates is not [FieldInfo] && Overloads.Length == 0
-                ? $"{Title} cannot be called yet: it is generic or has ref, out or pointer parameters"
-                : $"no overload of {Title} accepts ({Given(args)})"
+                ? $"{Title} cannot be called yet: it has ref, out, pointer or Span parameters"
+                : $"no overload of {Title} accepts ({Given(args, block)})"
+                    + (Array.Exists(Overloads, o => o.Open) ? ", or its type arguments cannot be inferred from them" : "")
         );
 
     /// <summary>
@@ -255,6 +362,10 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
         catch (RubyException e)
         {
             throw new RubyError(e.Exc);
+        }
+        catch (Exception e) when (e is not Unwind && Jump(e) != null)
+        {
+            throw Jump(e);
         }
         catch (Exception e) when (RT.Note(e))
         {

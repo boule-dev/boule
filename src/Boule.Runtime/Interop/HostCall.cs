@@ -12,6 +12,9 @@ static class HostCall
     [ThreadStatic]
     static int depth;
 
+    /// <summary>For a thread that starts in Ruby, so that every call from .NET has Ruby further up the stack.</summary>
+    public static void StartInRuby() => depth = 1;
+
     public static RubyValue Invoke(Value self, string method, object[] args, bool allowPrivate)
     {
         ArgumentNullException.ThrowIfNull(method);
@@ -62,8 +65,8 @@ static class HostCall
         {
             RT.CurError = outerError;
             depth = level - 1;
-            if (depth == 0)
-                RT.Out.TryFlush();
+            // before anything that the .NET code prints next
+            RT.Out.TryFlush();
         }
     }
 

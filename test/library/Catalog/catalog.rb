@@ -126,6 +126,9 @@ module Catalog
   #: (DotNet::System::Array[DotNet::System::Byte]) -> DotNet::System::Array[DotNet::System::Byte]
   def self.reversed(bytes) = bytes.reverse
 
+  #: (Int32) -> DotNet::System::Func[Int32, Int32]
+  def self.adder(n) = ->(x) { x + n }
+
   #: (?Generic::KeyValuePair[String, String?]?) -> DotNet::System::Collections::IEnumerable
   def self.pair(x = nil) = [x&.Key, x&.Value]
 
