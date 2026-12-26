@@ -249,14 +249,38 @@ public static class Backtrace
     public static List<RubyFrame> Current(int skip) =>
         ToRuby(Raw(new StackTrace(1, false), false)).Skip(skip).ToList();
 
-    /// <summary>The report CRuby prints for an exception nobody rescued.</summary>
+    /// <summary>The report CRuby prints for an exception nobody rescued, with its causes.</summary>
     public static string Report(RObject e)
     {
-        var bt = RT.BacktraceOf(e);
+        var b = new StringBuilder();
+        List<string> trace = null;
+        for (var seen = new HashSet<RObject>(); e != null && seen.Add(e); e = RT.CauseOf(e))
+        {
+            var known = RT.BacktraceOf(e)?.Sp.ToArray().Select(RT.ToS).ToList();
+            if (trace != null && known != null && RT.EndsAtRescue(e))
+                Complete(known, trace);
+            trace = known;
+            Report(e, trace, b);
+        }
+        return b.ToString();
+    }
+
+    /// <summary>
+    /// The trace of a cause ends with the method that rescued it. That method was running when the next error was raised, so the trace
+    /// of that one tells the rest.
+    /// </summary>
+    static void Complete(List<string> trace, List<string> next)
+    {
+        static string Method(string line) => line[(line.IndexOf(":in ") + 1)..];
+        if (trace.Count > 0 && next.FindIndex(x => Method(x) == Method(trace[^1])) is >= 0 and var at)
+            trace.AddRange(next.Skip(at + 1));
+    }
+
+    static void Report(RObject e, List<string> bt, StringBuilder b)
+    {
         var name = e.Class.Real().Name;
         var msg = RT.ToS(RT.Send(e, "message"));
-        var b = new StringBuilder();
-        b.Append(bt is { L: > 0 } ? RT.ToS(bt.A[0]) : MainFile ?? "boule").Append(": ");
+        b.Append(bt is { Count: > 0 } ? bt[0] : MainFile ?? "boule").Append(": ");
         int nl = msg.IndexOf('\n');
         if (msg == "")
             b.Append(
@@ -275,7 +299,7 @@ public static class Backtrace
         b.Append('\n');
         const int head = 8,
             tail = 4;
-        int n = bt?.L ?? 0;
+        int n = bt?.Count ?? 0;
         bool cut = e.Class.Is(RT.CSystemStackError) && n > head + tail + 5;
         for (int i = 1; i < n; i++)
         {
@@ -284,9 +308,8 @@ public static class Backtrace
                 b.Append("\t ... ").Append(n - i - tail).Append(" levels...\n");
                 i = n - tail;
             }
-            b.Append("\tfrom ").Append(RT.ToS(bt.A[i])).Append('\n');
+            b.Append("\tfrom ").Append(bt[i]).Append('\n');
         }
-        return b.ToString();
     }
 }
 
@@ -323,6 +346,9 @@ public static partial class RT
         IvPut(x, TraceVar, t);
         return x;
     }
+
+    /// <summary>Whether the callers of the method that rescued an exception are missing in its trace.</summary>
+    internal static bool EndsAtRescue(RObject e) => IvAt(e, TraceVar).O is Trace { Captured: null };
 
     /// <summary>Exception#backtrace: null when the exception was never raised.</summary>
     public static RArray BacktraceOf(RObject e) =>

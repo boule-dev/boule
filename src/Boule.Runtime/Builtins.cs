@@ -666,7 +666,7 @@ public static partial class RT
     public static bool IvDef(Value s, string n) => s.O is RObject o && o.Shape.Idx.ContainsKey(n);
 
     [CompiledCode(1)]
-    public static bool GvDef(string n) => n == "$!" || G.ContainsKey(n);
+    public static bool GvDef(string n) => G.TryGetValue(n, out var variable) && variable.Defined;
 
     [CompiledCode(1)]
     public static Value MethName(Code h) => h.Name == null ? Nil : RSymbol.Get(h.Name);
@@ -795,6 +795,7 @@ public static partial class RT
         CProc = Cl("Proc", CObject);
         CFiber = Cl("Fiber", CObject);
         CException = Cl("Exception", CObject);
+        Sing(CException); // now, so that the classes below inherit from it
         CScriptError = Cl("ScriptError", CException);
         CNotImpl = Cl("NotImplementedError", CScriptError);
         CSystemStackError = Cl("SystemStackError", CException);
@@ -900,14 +901,7 @@ public static partial class RT
         CFloat.K["NAN"] = double.NaN;
         CFloat.K["EPSILON"] = Math.BitIncrement(1.0) - 1;
         CFloat.K["MAX"] = double.MaxValue;
-        G["$/"] = G["$-0"] = new RString("\n") { Frozen = true };
-        G["$,"] = G["$;"] = Nil;
-        G["$:"] = G["$LOAD_PATH"] = G["$-I"] = new RArray();
-        G["$\""] = G["$LOADED_FEATURES"] = new RArray();
-        G["$DEBUG"] = G["$-d"] = false;
-        G["$VERBOSE"] = G["$-v"] = G["$-w"] = false;
-        G["$0"] = G["$PROGRAM_NAME"] = V("main");
-        G["$$"] = (long)Environment.ProcessId;
+        BootGlobals();
         DefineRubyConstants();
         CObject.K["ARGV"] = new RArray();
         var K = CKernel;
@@ -928,30 +922,7 @@ public static partial class RT
         Def(B, "instance_eval", new InstExec { Eval = true });
         Def(K, "send", new Send());
         Def(K, "public_send", new Send());
-        DN(K, "raise", (s, b, a) =>
-        {
-            if (a.Length == 0)
-                throw CurError is { } co
-                    ? Raise(co)
-                    : Err(CRuntimeError, "unhandled exception");
-            var x = a[0];
-            RObject e;
-            if (x.O is RString)
-                e = MkExc(CRuntimeError, ToS(x));
-            else if (x.O is RClass c)
-                e = Send(x, "new", a.Length > 1 ? [a[1]] : []).O as RObject;
-            else
-            {
-                e = x.O as RObject;
-                if (a.Length > 1)
-                    IvPut(e, "@__msg", a[1]);
-            }
-            if (e == null || !e.Class.Is(CException))
-                throw Err(CTypeError, "exception class/object expected");
-            if (a.Length > 2 && a[2].O is not RHash)
-                Send(e, "set_backtrace", a[2]);
-            throw Raise(e);
-        });
+        Def(K, "raise", new RaiseMethod());
         D0(K, "class", s => ClassOf(s).Real());
         D0(K, "singleton_class", s => Sing(s));
         D0(K, "frozen?", s => s.O == null || s.O.Frozen);
@@ -1465,7 +1436,22 @@ public static partial class RT
             var n = ClassOf(s).Real().Name;
             return V(m == "" ? n : $"#<{n}: {m}>");
         });
-        D0(X, "cause", s => Nil);
+        D0(X, "cause", s => CauseOf((RObject)s.O) ?? Nil);
+        D1(X, "==", (s, a) =>
+            s.O == a.O
+            || a.O is RObject other
+                && ClassOf(a) == ClassOf(s)
+                && Eq(Send(s, "message"), Send(a, "message"))
+                && Eq(Send(s, "backtrace"), Send(a, "backtrace"))
+        );
+        DA(X, "exception", 0, 1, (s, b, a) =>
+        {
+            if (a.Length == 0 || a[0].O == s.O)
+                return s;
+            var copy = s.O is NetObject ? (RObject)s.O : (RObject)Send(s, "clone").O;
+            IvPut(copy, "@__msg", a[0]);
+            return copy;
+        });
         // Numeric
         foreach (var o in new[] { "+", "-", "*", "/", "%", "**", "<", ">", "<=", ">=" })
         {

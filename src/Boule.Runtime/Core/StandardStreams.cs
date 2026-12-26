@@ -108,6 +108,15 @@ public static partial class RT
 
     static IoObj firstStderr; // what $stderr is until the program assigns it
 
+    static readonly SharedValue errorStream = new();
+
+    /// <summary>$stderr</summary>
+    static Value stderr
+    {
+        get => errorStream.Value;
+        set => errorStream.Value = value;
+    }
+
     static Output stdout; // for the value of $stdout
 
     static Output Stdout()
@@ -128,29 +137,30 @@ public static partial class RT
         return new(io, stream, c.Find("puts") != ioPuts, epoch);
     }
 
-    static readonly Lock assigning = new();
-
-    /// <summary>Assigns $stdout, $> (another name for it) or $stderr.</summary>
-    static void SetOutput(string name, Value io)
+    static void CheckOutput(string name, Value io)
     {
         if (!Truthy(Send(io, "respond_to?", RSymbol.Get("write"))))
             throw Err(CTypeError, $"{name} must have write method, {ClassOf(io).Real().Name} given");
-        lock (assigning)
-            if (name == "$stderr")
-                G[name] = io;
-            else
-            {
-                G["$stdout"] = G["$>"] = io;
-                stdout = OutputOf(io);
-            }
     }
 
     static void InitStandardStreams()
     {
         var io = (RClass)CObject.K["IO"].O;
-        CObject.K["STDOUT"] = G["$stdout"] = G["$>"] = new IoObj(io, Out);
-        CObject.K["STDERR"] = G["$stderr"] = firstStderr = new IoObj(io, ErrorOut);
-        CObject.K["STDIN"] = G["$stdin"] = new IoObj(io, null);
+        var firstStdout = new IoObj(io, Out);
+        CObject.K["STDOUT"] = firstStdout;
+        CObject.K["STDERR"] = stderr = firstStderr = new IoObj(io, ErrorOut);
+        CObject.K["STDIN"] = new IoObj(io, null);
+        Define(["$stdout", "$>"], () => stdout.Object, (name, io) =>
+        {
+            CheckOutput(name, io);
+            stdout = OutputOf(io);
+        });
+        Define(["$stderr"], () => stderr, (name, io) =>
+        {
+            CheckOutput(name, io);
+            stderr = io;
+        });
+        Define(["$stdin"], CObject.K["STDIN"]);
 
         DN(io, "flush", (s, b, a) =>
         {
@@ -192,7 +202,7 @@ public static partial class RT
         });
         ioWrite = io.M["write"];
         ioPuts = io.M["puts"];
-        stdout = OutputOf(G["$stdout"]);
+        stdout = OutputOf(firstStdout);
 
         DN(CKernel, "puts", (s, b, a) =>
         {
@@ -249,8 +259,8 @@ public static partial class RT
     /// <summary>A failure to write a warning is ignored, unless $stderr was replaced.</summary>
     static void WriteWarning(Value text)
     {
-        if (G["$stderr"].O != firstStderr)
-            Send(G["$stderr"], "write", text);
+        if (stderr.O != firstStderr)
+            Send(stderr, "write", text);
         else
         {
             Out.TryFlush();
@@ -265,7 +275,8 @@ public static partial class RT
     static void ReportError(string text)
     {
         // not there yet if starting up failed
-        if (!G.TryGetValue("$stderr", out var to) || to.O == firstStderr)
+        var to = stderr;
+        if (to.O == null || to.O == firstStderr)
             Report(text);
         else
             try

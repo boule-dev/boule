@@ -12,3 +12,6 @@ order 7 has several of tea
 no customer in the order
 {"tea" => 2, "cup" => 1}
 "cup"
+bad quantity, because of invalid value for Integer(): "12x"
+nil
+[1, 2]

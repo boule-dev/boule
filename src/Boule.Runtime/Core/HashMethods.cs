@@ -21,7 +21,7 @@ public static partial class RT
 
     internal static void Warn(string message)
     {
-        if (G["$VERBOSE"].IsNil)
+        if (Verbose.IsNil)
             return;
         var at = Backtrace.Current(0) is [var f, ..] ? $"{f.File}:{f.Line}: " : "";
         WriteWarning($"{at}warning: {message}\n");

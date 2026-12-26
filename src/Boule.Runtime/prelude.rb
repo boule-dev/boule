@@ -986,6 +986,14 @@ class Range
     end
     self
   end
+  def reverse_each
+    return to_enum(:reverse_each) { size } unless block_given?
+    raise TypeError, "can't iterate from #{self.end.class}" if self.end.nil?
+    return super unless self.end.is_a?(Integer) && (self.begin.nil? || self.begin.is_a?(Integer))
+    i = exclude_end? ? self.end - 1 : self.end
+    while self.begin.nil? || i >= self.begin; yield i; i -= 1; end
+    self
+  end
   def first(n = nil); n ? super(n) : self.begin; end
   def last(n = nil); n ? to_a.last(n) : self.end; end
   def size; return Float::INFINITY if self.end.nil?; n = self.end - self.begin; n += 1 unless exclude_end?; n < 0 ? 0 : n; end
@@ -1800,7 +1808,7 @@ module Kernel
     a = __to_rational(a)
     b = __to_rational(b)
     a.is_a?(Rational) && b.is_a?(Integer) || a.is_a?(Integer) && b.is_a?(Integer) ? Rational.__make(a.numerator, a.denominator * b) : a / b
-  rescue TypeError, ArgumentError, FloatDomainError
+  rescue StandardError
     exception ? raise : nil
   end
   def __to_rational(x)
@@ -1831,7 +1839,7 @@ module Kernel
     return Complex.rect(a, b) if a.is_a?(Numeric) && a.real? && b.is_a?(Numeric) && b.real?
     raise TypeError, "can't convert #{a.class} into Complex" unless a.is_a?(Numeric) && b.is_a?(Numeric)
     a + b * Complex::I
-  rescue TypeError, ArgumentError
+  rescue StandardError
     exception ? raise : nil
   end
   def __real_part(s); s.include?("/") ? __to_rational(s) : s.match?(/[.e]/i) ? s.to_f : s.to_i; end
