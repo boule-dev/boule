@@ -2123,3 +2123,226 @@ end
 ### binary_source
 # encoding: binary
 p "\xe3\x81".encoding, "a".encoding, "\u3042".encoding, "\xe3\x81".size, __ENCODING__
+### expressions
+a, b = 1, 2
+x = (a, b = b, a); p x, a, b
+p((c, d = [5, 6]))
+def o(n) = (print n, " "; O)
+O = Object.new
+class << O
+  attr_accessor :a, :b
+  def [](*i) = (@h ||= {})[i]
+  def []=(*i, v)
+    (@h ||= {})[i] = v
+  end
+end
+def v(n) = (print "v#{n} "; n)
+o(1).a, (o(2)[v(3), v(4)], *o(5).b), o(6)[*[v(7)]] = v(8), [v(9), 10, 11], v(12)
+puts
+p O.a, O.b, O[3, 4], O[7]
+p((O[*[1, 2]] = 5), (O[1, 2, 3, 4] = 6), (O[*[1]] = *[1, 2]))
+p((O[1, 2] += 5), (O[*[1, 2], 3, 4] += 1), (O[9, 9] ||= 3), (O[9, 9] &&= 4), O[9, 9])
+n = nil
+p((n&.a += 1), (n&.a ||= 2), (n&.a &&= 2), (n&.a = v(5)))
+O.a = nil
+p((O&.a ||= 2), (O&.a += 2), O&.a)
+
+begin; raise "x"; rescue => n&.a; end
+begin; raise "x"; rescue => O&.a; end
+p O.a
+module Mo; end
+(print "m "; Mo)::A = v(1); p Mo::A
+(print "m "; Mo)::B, (print "n "; Mo)::C = v(1), v(2); p Mo::B, Mo::C
+::TOPC = 4; p TOPC
+::TOPD, ::TOPE = 1, 2; p TOPE
+::TOPF ||= 3; p TOPF
+case when *[nil, false], 1 then p :yes end
+case when *[nil, false] then p :yes else p :no end
+def it2; yield 1, 2; yield 3, 4; :r; end
+class E; def each; yield 1, 2; yield 3, 4; :r; end; end
+r = for q in E.new do p q end
+p r, q
+for q, w in E.new do p [q, w] end
+for q, y in [[[1, 2], 3]] do p [q, y] end
+for *q in [[1, 2], 3] do p q end
+for q in 1.. do break if q > 3 end; p q
+ar = [1, 2, 3]
+for q in ar do ar << 9 if ar.size < 5; print q end
+puts
+r = for q in [1, 2, 3] do next if q == 1; break q * 10 if q == 2 end; p r
+def f; for i in [1, 2] do for j in [3, 4] do return [i, j] if j == 4 end end end
+p f
+def g; for i in [1, 2] do yield i end; i end
+p g { |z| p z }
+procs = []; for i in 1..3 do procs << -> { i } end; p procs.map(&:call)
+for O.a in [7, 8] do end; p O.a
+for ar[0] in [7, 8] do end; p ar[0]
+e = [1, 2].each
+p (1..3).equal?(1..3)
+def rr = (1..3)
+p rr.equal?(rr), (1..).inspect, (..5), (nil..nil), (-3...4)
+3.times { |i| print(/#{i}/o.source, " ") }; puts
+3.times { |i| print(/#{i}/.source, " ") }; puts
+def kk(a:, b:, c:, d: 1); end
+begin; kk; rescue ArgumentError => e; p e.message; end
+begin; kk(a: 1); rescue ArgumentError => e; p e.message; end
+begin; kk(a: 1, b: 2); rescue ArgumentError => e; p e.message; end
+begin; kk(b: 2, d: 1); rescue ArgumentError => e; p e.message; end
+p `echo hi`, %x(printf '%s' #{1 + 1}), $?.success?, $?.exitstatus
+`exit 3`; p $?.exitstatus, $?.success?
+begin; `nonexistent_cmd_x`; rescue SystemCallError => e; p e.class, e.message; end
+$_ = "hello"
+if /ell/ then p $~[0] end
+if /e#{"l"}/ then p $~[0] end
+p :no if /zzz/
+l = lambda { |a, | a }
+begin; l.call(1, 2); rescue ArgumentError => e; p e.message; end
+p l.call([1, 2]), l.arity
+p proc { |a, | a }.call([1, 2]), proc { |a, | a }.arity
+defined?(p(:never))
+begin; raise "x"; rescue *[ArgumentError, RuntimeError] => e; p e; end
+### frozen_literals
+# frozen_string_literal: true
+p "a".frozen?, "a#{1}".frozen?
+def m = defined?(!a)
+a = 1
+p defined?(!a), defined?(!nil), defined?(!$x), defined?(not true), defined?(!1.foo), defined?((!a)), defined?(!(a && 1))
+x = 5i; p x, x.class, -5i, 3r, 1.5r, 2ri, 1i*1i, 3r+1, 1+3r, 0.5+3r, (3r/2).to_s, 2ri.inspect
+p 1.5r.frozen?
+### pattern_objects
+class Pt
+  attr_reader :n
+  def initialize(*a) = @a = a
+  def deconstruct = (print "D "; @a)
+  def deconstruct_keys(k) = (print "K", k.inspect, " "; { x: @a[0], y: @a[1] })
+end
+pt = Pt.new(1, 2)
+case pt
+in [3, *] then p 1
+in [1, x, z] then p 2
+in [1, x] then p x
+end
+case pt
+in {x: 5} then p 1
+in {x: 1, y:} then p y
+end
+case pt
+in {x:, **nil} then p 1
+in {x:, **r} then p x, r
+end
+case pt
+in {x: 1, **} then p :any
+end
+case [pt, pt]
+in [[1, 3], _] then p 1
+in [[1, 2], [1, w]] then p w
+end
+case [1, [2, 3, 4], 5]
+in [Integer => a, [b, *c], *d] then p a, b, c, d
+end
+case [1, 42, :x, "s", 9]
+in [*, Symbol => s, String => t, *post] then p s, t, post
+end
+class Bad; def deconstruct = 1; def deconstruct_keys(k) = 1; end
+begin; case Bad.new; in [a] then 1; end; rescue TypeError => e; p e.message; end
+begin; case Bad.new; in {a:} then 1; end; rescue TypeError => e; p e.message; end
+class NoAns; def respond_to?(m, p = false) = false; def deconstruct = [1]; def to_a = [5]; def to_ary = [6, 7]; end
+p((NoAns.new in [1]))
+x = [*NoAns.new].size; p x
+a, b = NoAns.new; p a.class, b
+class HS < Hash; end
+h = HS.new; h[:a] = 1; h[:b] = 2
+case h; in {a: 1, **rest} then p rest, rest.class; end
+class Mat < StandardError; def self.===(e) = (print "=== "; e.message == "hit"); end
+begin; raise "hit"; rescue Mat => e; p e.class; end
+begin
+  begin; raise "miss"; rescue Mat => e; p e.class; end
+rescue => e
+  p [:outer, e.message]
+end
+begin; begin; raise "q"; rescue *[Mat, TypeError] => e; p 1; end; rescue => e; p e.message; end
+begin; begin; raise "q"; rescue 5; end; rescue TypeError => e; p e.message; end
+L = Module.new { def self.===(o) = true }
+begin; raise "any"; rescue L => e; p e.message; end
+begin; case 5; in 6 then 1; end; rescue NoMatchingPatternError => e; p e.message; end
+begin; case {a: 1}; in {a: 2} then 1; end; rescue NoMatchingPatternError => e; p e.class, e.message; end
+begin; {a: 1} => {b:}; rescue NoMatchingPatternKeyError => e; p e.message, e.key, e.matchee; end
+### rational_complex
+p Rational(3, 6), Rational("2/4"), Rational("0.75"), Rational(1.5), Rational(7), Rational(3, -9)
+a = 3r / 4
+p a.numerator, a.denominator, a + 1, 1 + a, a - 1r, a * 2, a / 3, a ** 2, a ** -2, -a, a.abs, a <=> 1, a == 0.75, a < 1, 1 > a
+p a.to_f, a.to_i, a.to_r, a.to_s, a.inspect, a.floor, a.ceil, a.round, a.truncate, (7r/2).round, (5r/2).round, (-5r/2).round, (22r/7).round(2), (22r/7).floor(1), (22r/7).ceil(1)
+p a.zero?, a.positive?, a.negative?, a.hash == (3r/4).hash, a.eql?(3r/4), { a => 1 }[3r/4], a + 0.25, a.coerce(1), a.divmod(1r/2), a % (1r/2), a.fdiv(2), a.quo(2)
+p 3.to_r, 0.5.to_r, 0.1.rationalize(1r/100), 3.quo(2), 6.quo(3), 3.numerator, 3.denominator, 0.75.numerator, "1/3".to_r, "abc".to_r, " 2.5x".to_r, nil.to_r
+p 2 ** -2, 2r ** 3, 4 ** (1r/2), a.rationalize(1r/10), 1r.integer?, a.is_a?(Numeric), Rational === a, a.frozen?
+begin; Rational(1, 0); rescue ZeroDivisionError => e; p e.message; end
+begin; Rational("x"); rescue ArgumentError => e; p e.message; end
+begin; Rational(nil); rescue TypeError => e; p e.message; end
+p Rational("x", exception: false)
+c = 3 + 4i
+p c, c.real, c.imaginary, c.imag, c.abs, c.abs2, c.arg, c.conj, c.polar, c.rectangular, -c, c + 1, 1 + c, c - 1i, c * c, c / 2, c / (1+1i), c ** 2, c == 3+4i, c.to_s, c.inspect
+p Complex(1, 2), Complex("1+2i"), Complex(1), Complex(1.5, -0.0), Complex(1r/2, 3), Complex("3"), Complex.polar(1, 0), Complex.rect(2, 3), Complex::I
+p 3.to_c, 3.i, 3.real, 3.imaginary, 3.real?, c.real?, 3.conj, "2i".to_c, c.hash == (3+4i).hash, c.finite?, 5.arg, -5.arg, c.fdiv(2), c.quo(2)
+p Complex(3, 0).to_i, Complex(3, 0).to_f, Complex(3, 0).to_r
+begin; c.to_i; rescue RangeError => e; p e.message; end
+begin; c < 1; rescue NoMethodError => e; p e.message; end
+p c <=> 1, Complex(3, 0) <=> 1, c.frozen?, 1i ** 2, 2 ** 1i, [1r, 2, 0.5].sum, [3r, 1, 2.5].sort, [1r/3, 1r/4].max
+p Math.sqrt(1r/4), Integer(7r/2), Float(7r/2), 7r.to_i, "%d %s %.2f" % [7r/2, 7r/2, 7r/2]
+### expressions_more
+[5].each { for i in 1..1; p it; end }
+def e; p yield; rescue StandardError => x; p x.class, x.message; end
+e { 2 ** (2**70) }; e { 2 ** -(2**70) }; e { 1 ** -(2**70) }; e { (-1) ** -(2**70 + 1) }; e { 0 ** -1 }; e { 1r ** (2**70) }; e { (1/2r) ** (2**70) }; e { 1 ** -1 }; e { 0 ** (2**70) }
+e { 1 <=> 1r }; e { 1.0 <=> 2r }; e { 1 <=> Object.new }; e { [3r, 1].max }; e { [3, 1r].minmax }; e { [1] == [1r] }; e { [2r, 1, 1.5].sort }
+e { 1 <=> Class.new { def coerce(o) = 5 }.new }; e { 7.remainder(2r) }; e { Rational.new }; e { Complex.allocate }
+class D; def deconstruct = (print "D "; [1, 2]); def deconstruct_keys(k) = (p k; {}); end
+d = D.new
+case d; in [3] | [4] | [1, 2] then p 1; end
+d => [1] | [1, 2]; p((d in [1] | [1, 2])); p((d in {}))
+e { NoMatchingPatternKeyError.new.key }; e { NoMatchingPatternKeyError.new("a", key: nil).key }
+class I; private def [](*) = 1; private def []=(*a); p a; end; def t = (self[1, 2] += 1; self[1] += 1); end
+I.new.t; e { I.new[1, 2] += 1 }; e { I.new[1] ||= 1 }; e { I.new[1] }; e { I.new[1] = 2 }; e { I.new[*[1]] &&= 2 }
+def three = 3r
+def two = 2i
+three; def Rational(*) = :mine
+def Complex(*) = :mine
+p three, two, 5r, 4i, three.equal?(three), two.equal?(two)
+e { `/etc` }; e { `a\0b` }; e { Kernel.`("echo x") }; e { ` ` }; e { `no_such_program x` }
+S = Struct.new(:a, :b); case S.new(1, 2); in {a:, b: 2} then p a; end
+p S.new(1, 2).deconstruct_keys([:a]), S.new(1, 2).deconstruct_keys(nil), S.new(1, 2).deconstruct_keys([:a, :z, :b])
+### frozen_adjacent
+# frozen_string_literal: true
+p ("a" "b").frozen?, ("a" \
+  "b"), "x".equal?("x"), ("a" "#{1}").frozen?
+def f = "q"
+p f.equal?("q")
+### shareable_constants
+# shareable_constant_value: literal
+AA = [1, "a", {b: "c"}]; p AA.frozen?, AA[1].frozen?, AA[2][:b].frozen?
+begin; BB = Object.new; rescue Exception => e; p e.class, e.message; end
+begin; BB = [Object.new]; rescue Exception => e; p e.class, e.message; end
+x = [1]; begin; CC = [x]; rescue Exception => e; p e.class, e.message; end
+CD = 1..2; CE = "a#{1}"; p CE.frozen?; CF ||= ["q"]; p CF[0].frozen?
+module M; end; M::Q = ["a"]; p M::Q[0].frozen?
+begin; M::R = Object.new; rescue Exception => e; p e.class, e.message; end
+# shareable_constant_value: experimental_everything
+ZZ = Object.new; p ZZ.frozen?
+# shareable_constant_value: experimental_copy
+y = ["a"]; YY = y; p YY.frozen?, y.frozen?, YY[0].frozen?, y[0].frozen?
+# shareable_constant_value: none
+NN = [1]; p NN.frozen?
+### debug_loops
+def f(list)
+  for a in list do p a end
+  for a, b in [[1, 2]] do p a + b end
+  for *c in [[1, 2], 3] do p c end
+  for @d in 1..2 do p @d end
+  a
+end
+p f([3, 4])
+[5].each { for i in 1..1; p it, i; end }
+case { a: [1, 2] }
+in { a: [x, *y] } then p x, y
+end
+begin; 5 => 6; rescue NoMatchingPatternError => e; p e.message; end
+a, (b, *c) = 1, [2, 3]
+p a, b, c, 3r, "x#{a}"

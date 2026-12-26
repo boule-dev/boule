@@ -44,6 +44,15 @@ class SystemExit
   def success?; @__status.nil? || @__status == 0; end
 end
 class KeyError; attr_accessor :key, :receiver; end
+class NoMatchingPatternKeyError
+  def initialize(message = nil, matchee: (no_matchee = true), key: (no_key = true))
+    super(message)
+    @matchee = matchee unless no_matchee
+    @key = key unless no_key
+  end
+  def key; defined?(@key) ? @key : raise(ArgumentError, "no key is available"); end
+  def matchee; defined?(@matchee) ? @matchee : raise(ArgumentError, "no matchee is available"); end
+end
 module Warning
   @on = { deprecated: false, experimental: true, performance: false, strict_unused_block: false }
   def self.[](c); raise TypeError, "wrong argument type #{c.class} (expected Symbol)" unless c.is_a?(Symbol); @on.fetch(c) { raise ArgumentError, "unknown category: #{c}" }; end
@@ -1448,6 +1457,14 @@ class Struct
   def members; self.class.members; end
   def to_a; members.map { |m| instance_variable_get("@#{m}") }; end
   def deconstruct; to_a; end
+  def deconstruct_keys(keys)
+    return to_h if keys.nil?
+    raise TypeError, "wrong argument type #{keys.class} (expected Array or nil)" unless keys.is_a?(Array)
+    h = {}
+    return h if keys.size > members.size
+    keys.each { |k| members.include?(k) ? h[k] = __send__(k) : break }
+    h
+  end
   def each(&b); to_a.each(&b); end
   def to_h; h = {}; members.each { |m| h[m] = __send__(m) }; h; end
   def ==(o); o.class == self.class && to_a == o.to_a; end
@@ -1478,4 +1495,345 @@ class Set
   def inspect; "#<Set: {#{to_a.map(&:inspect).join(", ")}}>"; end
   def to_s; inspect; end
   def subset?(o); all? { |x| o.include?(x) }; end
+end
+# Enough of Rational and Complex for the literals 3r and 2i and arithmetic with them
+class Rational < Numeric
+  class << self; undef_method :new, :allocate; end
+  def self.__make(n, d)
+    raise ZeroDivisionError, "divided by 0" if d == 0
+    n, d = -n, -d if d < 0
+    g = n.gcd(d)
+    Primitive.allocate(self).__set(n / g, d / g)
+  end
+  def __set(n, d); @__n = n; @__d = d; freeze; end
+  def numerator; @__n; end
+  def denominator; @__d; end
+  def +(o)
+    case o
+    when Rational then Rational.__make(@__n * o.denominator + o.numerator * @__d, @__d * o.denominator)
+    when Integer then Rational.__make(@__n + o * @__d, @__d)
+    when Float then to_f + o
+    else __coerced(:+, o)
+    end
+  end
+  def -(o)
+    case o
+    when Rational then Rational.__make(@__n * o.denominator - o.numerator * @__d, @__d * o.denominator)
+    when Integer then Rational.__make(@__n - o * @__d, @__d)
+    when Float then to_f - o
+    else __coerced(:-, o)
+    end
+  end
+  def *(o)
+    case o
+    when Rational then Rational.__make(@__n * o.numerator, @__d * o.denominator)
+    when Integer then Rational.__make(@__n * o, @__d)
+    when Float then to_f * o
+    else __coerced(:*, o)
+    end
+  end
+  def /(o)
+    case o
+    when Rational then Rational.__make(@__n * o.denominator, @__d * o.numerator)
+    when Integer then Rational.__make(@__n, @__d * o)
+    when Float then to_f / o
+    else __coerced(:/, o)
+    end
+  end
+  def quo(o); self / o; end
+  def **(o)
+    case o
+    when Integer then o >= 0 ? Rational.__make(@__n**o, @__d**o) : Rational.__make(@__d**-o, @__n**-o)
+    when Rational then o.denominator == 1 ? self**o.numerator : to_f**o.to_f
+    when Float then to_f**o
+    else __coerced(:**, o)
+    end
+  end
+  def %(o); divmod(o)[1]; end
+  def modulo(o); self % o; end
+  def div(o); (self / o).floor; end
+  def divmod(o)
+    raise ZeroDivisionError, "divided by 0" if o == 0
+    q = (self / o).floor
+    [q, self - o * q]
+  end
+  def remainder(o); self - o * (self / o).truncate; end
+  def fdiv(o); to_f / o; end
+  def -@; Rational.__make(-@__n, @__d); end
+  def +@; self; end
+  def <=>(o)
+    case o
+    when Rational then @__n * o.denominator <=> o.numerator * @__d
+    when Integer then @__n <=> o * @__d
+    when Float then to_f <=> o
+    end
+  end
+  def ==(o)
+    case o
+    when Rational then @__n == o.numerator && @__d == o.denominator
+    when Integer then @__d == 1 && @__n == o
+    when Float then to_f == o
+    else o == self
+    end
+  end
+  def eql?(o); o.is_a?(Rational) && self == o; end
+  def hash; [Rational, @__n, @__d].hash; end
+  def coerce(o)
+    case o
+    when Integer then [Rational.__make(o, 1), self]
+    when Float then [o, to_f]
+    when Rational then [o, self]
+    else raise TypeError, "#{o.class} can't be coerced into Rational"
+    end
+  end
+  def __coerced(op, o)
+    raise TypeError, "#{o.nil? ? "nil" : o.class} can't be coerced into Rational" unless o.respond_to?(:coerce)
+    a, b = o.coerce(self)
+    a.__send__(op, b)
+  end
+  def zero?; @__n == 0; end
+  def positive?; @__n > 0; end
+  def negative?; @__n < 0; end
+  def abs; @__n < 0 ? -self : self; end
+  def magnitude; abs; end
+  def floor(n = 0); __round(n) { |x| x.numerator / x.denominator }; end
+  def ceil(n = 0); __round(n) { |x| -(-x.numerator / x.denominator) }; end
+  def truncate(n = 0); __round(n) { |x| x.numerator < 0 ? -(-x.numerator / x.denominator) : x.numerator / x.denominator }; end
+  def round(n = 0, half: :up)
+    __round(n) do |x|
+      a = x.numerator.abs * 2 + x.denominator
+      q, r = a.divmod(x.denominator * 2)
+      q -= 1 if r == 0 && (half.to_s == "down" || half.to_s == "even" && q.odd?)
+      x.numerator < 0 ? -q : q
+    end
+  end
+  def __round(n)
+    return yield(self) if n == 0
+    r = Rational.__make(yield(self * 10**n), 1) / 10**n
+    n > 0 ? r : r.to_i
+  end
+  def to_i; truncate; end
+  def to_r; self; end
+  def rationalize(e = nil); e ? Rational.__simplest(self - e.abs, self + e.abs) : self; end
+  # the fraction with the smallest denominator between a and b
+  def self.__simplest(a, b)
+    a, b = a.to_r, b.to_r
+    return a if a == b
+    return __make(0, 1) if a <= 0 && b >= 0
+    return -__simplest(-b, -a) if b < 0
+    n = a.ceil
+    return __make(n, 1) if n <= b
+    n = a.floor
+    r = __simplest(__make(1, 1) / (b - n), __make(1, 1) / (a - n))
+    __make(n, 1) + __make(1, 1) / r
+  end
+  def to_c; Complex.rect(self, 0); end
+  def to_f
+    n = @__n.abs
+    # as many bits as a Float can hold exactly, and one that says whether there was a rest
+    shift = 64 - (n.bit_length - @__d.bit_length)
+    q, r = shift > 0 ? (n << shift).divmod(@__d) : n.divmod(@__d << -shift)
+    q |= 1 if r != 0
+    f = Math.ldexp(q.to_f, -shift)
+    @__n < 0 ? -f : f
+  end
+  def to_s; "#{@__n}/#{@__d}"; end
+  def inspect; "(#{self})"; end
+end
+class Numeric
+  def real?; true; end
+  def real; self; end
+  def imaginary; 0; end
+  def imag; 0; end
+  def i; Complex.rect(0, self); end
+  def to_c; Complex.rect(self, 0); end
+  def to_int; to_i; end
+  def rect; [self, 0]; end
+  def rectangular; rect; end
+  def conj; self; end
+  def conjugate; self; end
+  def abs2; self * self; end
+  def integer?; false; end
+  def finite?; true; end
+  def infinite?; nil; end
+  def arg; negative? ? Math::PI : 0; end
+  def angle; arg; end
+  def phase; arg; end
+  def polar; [abs, arg]; end
+  def quo(o); o.is_a?(Float) ? to_f / o : to_r / o; end
+end
+class Complex < Numeric
+  def self.rect(r, i = 0)
+    [r, i].each { |x| raise TypeError, "not a real" unless x.is_a?(Numeric) && x.real? }
+    __make(r, i)
+  end
+  def self.rectangular(r, i = 0); rect(r, i); end
+  undef_method :%, :<, :<=, :>, :>=, :between?, :clamp, :div, :divmod, :floor, :ceil, :modulo, :remainder, :round, :step, :truncate, :i, :positive?, :negative?
+  def self.polar(r, a = (exact = 0)); a == 0 || r == 0 ? rect(r, exact || 0.0) : rect(r * Math.cos(a), r * Math.sin(a)); end
+  def self.__make(r, i); Primitive.allocate(self).__set(r, i); end
+  class << self; undef_method :new, :allocate; end
+  def __set(r, i); @__r = r; @__i = i; freeze; end
+  def real; @__r; end
+  def imaginary; @__i; end
+  def imag; @__i; end
+  def rect; [@__r, @__i]; end
+  def rectangular; rect; end
+  def real?; false; end
+  def +(o); o = __other(o); Complex.__make(@__r + o.real, @__i + o.imaginary); end
+  def -(o); o = __other(o); Complex.__make(@__r - o.real, @__i - o.imaginary); end
+  def *(o); o = __other(o); Complex.__make(@__r * o.real - @__i * o.imaginary, @__r * o.imaginary + @__i * o.real); end
+  def /(o)
+    o = __other(o)
+    d = o.real * o.real + o.imaginary * o.imaginary
+    q = self * o.conjugate
+    Complex.__make(*q.rect.map do |x|
+      x = x.is_a?(Integer) && d.is_a?(Integer) ? Rational(x, d) : x / d
+      x.is_a?(Rational) && x.denominator == 1 ? x.numerator : x
+    end)
+  end
+  def quo(o); self / o; end
+  def fdiv(o); Complex.__make(@__r.fdiv(o), @__i.fdiv(o)); end
+  def **(o)
+    if o.is_a?(Integer)
+      return (Complex.__make(1, 0) / self)**-o if o < 0
+      r = Complex.__make(1, 0)
+      x = self
+      while o > 0
+        r *= x if o.odd?
+        x *= x
+        o >>= 1
+      end
+      return r
+    end
+    return Complex.__make(1, 0) if o == 0
+    o = __other(o)
+    l = Math.log(abs)
+    Complex.polar(Math.exp(o.real * l - o.imaginary * arg), o.imaginary * l + o.real * arg)
+  end
+  def __other(o)
+    return o if o.is_a?(Complex)
+    raise TypeError, "#{o.nil? ? "nil" : o.class} can't be coerced into Complex" unless o.is_a?(Numeric)
+    Complex.__make(o, 0)
+  end
+  def -@; Complex.__make(-@__r, -@__i); end
+  def +@; self; end
+  def ==(o); o.is_a?(Complex) ? @__r == o.real && @__i == o.imaginary : o.is_a?(Numeric) ? @__i == 0 && @__r == o : o == self; end
+  def <=>(o); @__i == 0 ? (o.is_a?(Complex) ? (o.imaginary == 0 ? @__r <=> o.real : nil) : o.is_a?(Numeric) ? @__r <=> o : nil) : nil; end
+  def eql?(o); o.is_a?(Complex) && @__r.eql?(o.real) && @__i.eql?(o.imaginary); end
+  def hash; [Complex, @__r, @__i].hash; end
+  def coerce(o)
+    raise TypeError, "#{o.class} can't be coerced into Complex" unless o.is_a?(Numeric)
+    [o.is_a?(Complex) ? o : Complex.__make(o, 0), self]
+  end
+  def abs; Math.hypot(@__r.to_f, @__i.to_f); end
+  def magnitude; abs; end
+  def abs2; @__r * @__r + @__i * @__i; end
+  def arg; Math.atan2(@__i.to_f, @__r.to_f); end
+  def angle; arg; end
+  def phase; arg; end
+  def polar; [abs, arg]; end
+  def conjugate; Complex.__make(@__r, -@__i); end
+  def conj; conjugate; end
+  def zero?; @__r == 0 && @__i == 0; end
+  def finite?; [@__r, @__i].all? { |x| !x.is_a?(Float) || x.finite? }; end
+  %i[to_i to_f to_r].each do |m|
+    define_method(m) do
+      raise RangeError, "can't convert #{self} into #{{ to_i: Integer, to_f: Float, to_r: Rational }[m]}" unless @__i.is_a?(Integer) && @__i == 0
+      @__r.__send__(m)
+    end
+  end
+  def to_c; self; end
+  def to_s; __format(:to_s); end
+  def inspect; "(#{__format(:inspect)})"; end
+  def __format(m)
+    i = @__i
+    negative = i.is_a?(Float) ? (i < 0 || i == 0 && 1 / i < 0) : i < 0
+    s = i.abs.__send__(m)
+    "#{@__r.__send__(m)}#{negative ? "-" : "+"}#{s}#{"*" unless s.match?(/\d\z/)}i"
+  end
+  I = __make(0, 1)
+end
+class Integer
+  def remainder(o); o.is_a?(Rational) ? to_r.remainder(o) : o.is_a?(Float) ? to_f.remainder(o) : (r = abs % o.abs; self < 0 ? -r : r); end
+  def numerator; self; end
+  def denominator; 1; end
+  def to_r; Rational.__make(self, 1); end
+  def rationalize(*); to_r; end
+end
+class Float
+  def remainder(o); r = abs % o.abs; self < 0 ? -r : r; end
+  def to_r
+    raise FloatDomainError, to_s unless finite?
+    f, e = Math.frexp(self)
+    n = Math.ldexp(f, 53).to_i
+    e -= 53
+    e >= 0 ? Rational.__make(n << e, 1) : Rational.__make(n, 1 << -e)
+  end
+  def rationalize(e = nil)
+    return to_r.rationalize(e) if e
+    return Rational.__make(to_i, 1) if self == to_i
+    f, x = Math.frexp(self)
+    n = Math.ldexp(f, 53).to_i
+    Rational.__simplest(Rational.__make(2 * n - 1, 1 << (54 - x)), Rational.__make(2 * n + 1, 1 << (54 - x)))
+  end
+  def numerator; finite? ? to_r.numerator : self; end
+  def denominator; finite? ? to_r.denominator : 1; end
+  def arg; nan? ? self : self < 0 || self == 0 && 1 / self < 0 ? Math::PI : 0; end
+end
+class NilClass
+  def to_r; Rational.__make(0, 1); end
+  def rationalize(*); to_r; end
+  def to_c; Complex.rect(0, 0); end
+end
+class String
+  def to_r
+    m = /\A\s*([-+]?\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?(?:[eE][-+]?\d+)?(?:\/\d+(?:_\d+)*)?)/.match(self)
+    m ? Rational(m[1]) : Rational.__make(0, 1)
+  end
+  def to_c
+    m = /\A\s*(?:[-+]?[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?i|[-+]?\d[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?(?:[-+][\d._]*(?:e[-+]?\d+)?(?:\/\d+)?i)?)/i.match(self)
+    m ? Complex(m[0]) : Complex.rect(0, 0)
+  end
+end
+module Kernel
+  def Rational(a, b = 1, exception: true)
+    a = __to_rational(a)
+    b = __to_rational(b)
+    a.is_a?(Rational) && b.is_a?(Integer) || a.is_a?(Integer) && b.is_a?(Integer) ? Rational.__make(a.numerator, a.denominator * b) : a / b
+  rescue TypeError, ArgumentError, FloatDomainError
+    exception ? raise : nil
+  end
+  def __to_rational(x)
+    case x
+    when Integer, Rational then x
+    when Float then x.to_r
+    when nil then raise TypeError, "can't convert nil into Rational"
+    when String
+      m = /\A\s*([-+]?\d+(?:_\d+)*)(?:\.(\d+(?:_\d+)*))?(?:[eE]([-+]?\d+))?(?:\/(\d+(?:_\d+)*))?\s*\z/.match(x) or raise ArgumentError, "invalid value for convert(): #{x.inspect}"
+      f = (m[2] || "").delete("_")
+      r = Rational.__make((m[1] + f).to_i, 10**f.size)
+      r *= Rational.__make(10, 1)**m[3].to_i if m[3]
+      m[4] ? r / m[4].to_i : r
+    else
+      raise TypeError, "can't convert #{x.class} into Rational" unless x.respond_to?(:to_r)
+      x.to_r
+    end
+  end
+  def Complex(a, b = (none = true; 0), exception: true)
+    raise TypeError, "can't convert nil into Complex" if a.nil? || b.nil?
+    if a.is_a?(String)
+      m = /\A\s*([-+]?[\d._]+(?:e[-+]?\d+)?(?:\/\d+)?(?![\d._]*i))?(?:([-+]?[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?)i)?\s*\z/i.match(a)
+      raise ArgumentError, "invalid value for convert(): #{a.inspect}" unless m && (m[1] || m[2])
+      a = __real_part(m[1] || "0")
+      b = m[2] ? __real_part(m[2] =~ /\d/ ? m[2] : m[2] + "1") : 0
+    end
+    return a if none && a.is_a?(Complex)
+    return Complex.rect(a, b) if a.is_a?(Numeric) && a.real? && b.is_a?(Numeric) && b.real?
+    raise TypeError, "can't convert #{a.class} into Complex" unless a.is_a?(Numeric) && b.is_a?(Numeric)
+    a + b * Complex::I
+  rescue TypeError, ArgumentError
+    exception ? raise : nil
+  end
+  def __real_part(s); s.include?("/") ? __to_rational(s) : s.match?(/[.e]/i) ? s.to_f : s.to_i; end
+  private :Rational, :Complex, :__to_rational, :__real_part
 end

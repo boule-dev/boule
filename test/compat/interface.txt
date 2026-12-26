@@ -1,4 +1,4 @@
-interface 1, oldest 1
+interface 2, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
@@ -214,6 +214,18 @@ interface 1, oldest 1
 1 virtual Boule.Runtime.Proc.Call2(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
 1 virtual Boule.Runtime.Proc.Call3(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
 1 virtual Boule.Runtime.Proc.CallN(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value[]) : Boule.Runtime.Value
+2 static Boule.Runtime.RT.AnyTruthy(Boule.Runtime.Value) : System.Boolean
+2 static Boule.Runtime.RT.ConstRange(System.Int64, System.Boolean, System.Int64, System.Boolean, System.Boolean) : Boule.Runtime.RRange
+2 static Boule.Runtime.RT.Deconstruct(Boule.Runtime.Value, Boule.Runtime.Value&, Boule.Runtime.Refinements) : Boule.Runtime.RArray
+2 static Boule.Runtime.RT.FrozenLit(System.String, System.String) : Boule.Runtime.RString
+2 static Boule.Runtime.RT.ImaginaryLit(Boule.Runtime.Value) : Boule.Runtime.Value
+2 static Boule.Runtime.RT.KwMissingOf(Boule.Runtime.Value, System.String) : System.Void
+2 static Boule.Runtime.RT.NoPatWhy(Boule.Runtime.Value, Boule.Runtime.Value) : System.Void
+2 static Boule.Runtime.RT.PatFits(Boule.Runtime.RArray, System.Int32, System.Boolean) : System.Boolean
+2 static Boule.Runtime.RT.PatMiss(System.String, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+2 static Boule.Runtime.RT.RxKeep(Boule.Runtime.RxLitSite, Boule.Runtime.Value) : Boule.Runtime.Value
+2 static Boule.Runtime.RT.RxKept(Boule.Runtime.RxLitSite) : Boule.Runtime.Value
+2 static Boule.Runtime.RT.Shareable(Boule.Runtime.Value, System.String, System.Int32) : Boule.Runtime.Value
 abstract in Boule.Runtime.B0: ACall0
 abstract in Boule.Runtime.B0: Call0
 abstract in Boule.Runtime.B1: ACall1

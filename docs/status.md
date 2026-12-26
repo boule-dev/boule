@@ -8,25 +8,30 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2168 / 2679 (80.9%) |
+| language | 2362 / 2679 (88.2%) |
 | **core/hash** | 552 / 554 (99.6%) |
-| **core/array** | 2799 / 2876 (97.3%) |
-| **core/string** | 3789 / 3936 (96.3%) |
-| core/enumerable, core/symbol | 87% - 91% |
-| core/integer, core/float, core/comparable, core/matchdata | 61% - 78% |
-| core/kernel, core/module, core/regexp, core/range | 48% - 53% |
-| core/exception, core/enumerator, core/fiber, core/proc, core/struct | 28% - 47% |
-| all selected areas | 13434 / 17556 (76.5%) |
+| **core/array** | 2806 / 2876 (97.6%) |
+| **core/string** | 3835 / 3936 (97.4%) |
+| core/enumerable, core/symbol, core/rational | 84% - 93% |
+| core/integer, core/float, core/complex, core/comparable, core/matchdata | 60% - 78% |
+| core/kernel, core/module, core/regexp, core/range | 48% - 60% |
+| core/exception, core/enumerator, core/fiber, core/proc, core/struct | 28% - 48% |
+| all selected areas | 13992 / 17556 (79.7%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
+core/rational and core/complex are not among them.
 The rest of core, `library`, `command_line` and `optional` were never run as a whole.
 
 Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 
 ## Known gaps
 
-- Much of Kernel, Module, Enumerator and Exception; Rational and Complex (so also `to_r`, `to_c` and `3r`); ObjectSpace; Ractor; Ruby::Box
+- Much of Kernel, Module, Enumerator and Exception; ObjectSpace; Ractor; Ruby::Box
+- Rational and Complex have literals, conversions and arithmetic; some of their methods and corner cases are missing
+- `# shareable_constant_value` freezes constants, but there is no Ractor, so its error class has no constant
+- Commands in backticks work and set `$?`, but `system`, `spawn`, `exec`, `fork` and most of `Process::Status` do not exist. On Windows
+  they run in `cmd`, which is untested
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
   GB18030's four-byte characters. Regexes only understand UTF-8 and ASCII-compatible text
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning for duplicated keys in a Hash literal, nor

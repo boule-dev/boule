@@ -2449,53 +2449,129 @@ public static partial class RT
     }
 
     [CompiledCode(1)]
-    public static void NoPat(Value v)
+    public static void NoPat(Value v) => throw Err(v.O is RHash ? CNoPatKey : CNoPat, Inspect(v));
+
+    /// <summary>Why the value did not match a pattern, for the message of the error.</summary>
+    sealed class PatMismatch(string message, Value a, Value b) : RBasic
     {
-        if (v.O is RHash)
-            throw Err(CNoPatKey, Inspect(v));
-        throw Err(CNoPat, Inspect(v));
+        public readonly string Message = message;
+        public readonly Value A = a,
+            B = b;
+    }
+
+    /// <param name="message">May contain {0} and {1} for a and b.</param>
+    [CompiledCode(2)]
+    public static Value PatMiss(string message, Value a, Value b) => new PatMismatch(message, a, b);
+
+    /// <summary>Nothing matched.</summary>
+    /// <param name="why">From PatMiss, or nil if there were several patterns.</param>
+    [CompiledCode(2)]
+    public static void NoPatWhy(Value v, Value why)
+    {
+        if (why.O is not PatMismatch miss)
+            throw Err(CNoPat, Inspect(v));
+        string message = miss.Message;
+        if (message.Contains("{size}"))
+            message = miss.B.O is RArray given
+                ? message.Replace("{size}", given.L.ToString())
+                : "{0} does not respond to #deconstruct";
+        bool key = message.StartsWith("key not found");
+        var e = MkExc(
+            key ? CNoPatKey : CNoPat,
+            Inspect(v) + ": "
+                + string.Format(
+                    message,
+                    message.Contains("{0}") ? Inspect(miss.A) : "",
+                    message.Contains("{1}") ? Inspect(miss.B) : ""
+                )
+        );
+        if (key)
+        {
+            IvPut(e, "@matchee", miss.A);
+            IvPut(e, "@key", miss.B);
+        }
+        throw new RubyError(e);
     }
 
     [CompiledCode(1)]
     public static RArray PatArr(Value v, int n, bool rest)
     {
-        RArray a = v.O as RArray;
-        if (a == null)
-        {
-            if (v.O == null || ClassOf(v).Find("deconstruct") == null)
-                return null;
-            a =
-                Send(v, "deconstruct").O as RArray
-                ?? throw Err(CTypeError, "deconstruct must return Array");
-        }
-        return rest
-            ? a.L >= n
-                ? a
-                : null
-            : a.L == n
-                ? a
-                : null;
+        return DeconstructNow(v) is { } a && PatFits(a, n, rest) ? a : null;
     }
+
+    static RArray DeconstructNow(Value v)
+    {
+        if (v.O is RArray a && a.Class == CArray)
+            return a;
+        if (!AnswersTo(v, "deconstruct"))
+            return null;
+        return Send(v, "deconstruct").O as RArray ?? throw Err(CTypeError, "deconstruct must return Array");
+    }
+
+    /// <summary>The elements of the subject of a case for array patterns, or null if it has none.</summary>
+    /// <param name="kept">nil at first; keeps the answer for the next pattern.</param>
+    [CompiledCode(2)]
+    public static RArray Deconstruct(Value v, ref Value kept, Refinements active)
+    {
+        if (kept.O is RArray known)
+            return known;
+        if (kept.O == FalseO)
+            return null;
+        var a = active != null ? PatArrIn(v, 0, true, active) : DeconstructNow(v);
+        kept = a ?? (Value)false;
+        return a;
+    }
+
+    /// <summary>Whether an array pattern for n elements, or n and more, can match.</summary>
+    [CompiledCode(2)]
+    public static bool PatFits(RArray a, int n, bool more) => a != null && (more ? a.L >= n : a.L == n);
+
+    /// <summary>What respond_to?(name) returns, where the method itself is not asked unless the class has its own.</summary>
+    static bool AnswersTo(Value v, string name) =>
+        OwnRespondTo(v) is { } own
+            ? Truthy(own.CallN(v, null, [RSymbol.Get(name)]))
+            : ClassOf(v).Find(name) is { } m
+                ? m.V == Vis.Public
+                : ClassOf(v).Find("respond_to_missing?") is { } missing
+                    && missing.Owner != CKernel
+                    && Truthy(missing.CallN(v, null, [RSymbol.Get(name), false]));
+
+    /// <summary>The respond_to? of a class or object that replaces the one of Kernel, otherwise null.</summary>
+    static Code OwnRespondTo(Value v) =>
+        ClassOf(v).Find("respond_to?") is { } m && m.Owner != CKernel ? m : null;
+
+    /// <summary>Whether an implicit conversion may call to_ary or to_a, as far as an object's own respond_to? says. Null if it has none.</summary>
+    static bool? AllowsConversion(Value v, string name) =>
+        v.O is RObject && OwnRespondTo(v) is { } own
+            ? Truthy(own.CallN(v, null, own.Arity == 1 ? [RSymbol.Get(name)] : [RSymbol.Get(name), true]))
+            : null;
 
     [CompiledCode(1)]
     public static Value PatHash(Value v, Value[] keys, bool rest)
     {
-        if (v.O is RHash)
+        if (v.O is RHash plain && plain.Class == CHash)
             return v;
-        if (v.O == null || ClassOf(v).Find("deconstruct_keys") == null)
+        if (!AnswersTo(v, "deconstruct_keys"))
             return Nil;
         var h = Send(v, "deconstruct_keys", rest ? Nil : new RArray(keys));
         return h.O is RHash ? h : throw Err(CTypeError, "deconstruct_keys must return Hash");
     }
 
     [CompiledCode(1)]
-    public static bool PatKey(Value h, string k, out Value v) =>
-        ((RHash)h.O).Try(RSymbol.Get(k), out v);
+    public static bool PatKey(Value h, string k, out Value v)
+    {
+        var key = RSymbol.Get(k);
+        if (h.O.Class == CHash)
+            return ((RHash)h.O).Try(key, out v);
+        bool found = Truthy(Send(h, "key?", key));
+        v = found ? Send(h, "[]", key) : Nil;
+        return found;
+    }
 
     [CompiledCode(1)]
     public static Value PatRest(Value h, Value[] ks)
     {
-        var o = new RHash();
+        var o = new RHash { Class = h.O.Class.Real() };
         foreach (var (k, v) in ((RHash)h.O).Items())
             if (!ks.Any(x => x.O == k.O))
                 o.Set(k, v);
@@ -2510,7 +2586,7 @@ public static partial class RT
         ((RClass)c.O).K.TryGetValue(n, out var v) ? v : Nil;
 
     [CompiledCode(1)]
-    public static Value RatLit(Value n, Value d) => Send(Main, "Rational", n, d);
+    public static Value RatLit(Value n, Value d) => Send(CObject.K["Rational"], "__make", n, d);
 
     [CompiledCode(1)]
     public static void KillP(Proc p) => p.Dead = true;
@@ -3004,6 +3080,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value GvGet(string n) =>
         n == "$~" ? LastMatch
+        : n == "$?" ? lastStatus ?? Nil
         : n == "$!" ? CurError ?? Nil
         : n == "$@"
             ? CurError is { } x && BacktraceOf(x) is { } bt ? bt
@@ -3083,9 +3160,12 @@ public static partial class RT
             return r;
         if (v.IsNil)
             return new();
+        var allowed = AllowsConversion(v, "to_a");
         if (
             v.O is RHash or RRange
+            || allowed == true
             || v.O != null
+                && allowed == null
                 && (
                     ClassOf(v).Find("to_a") != null
                     || v.O is RObject
@@ -3116,9 +3196,12 @@ public static partial class RT
     {
         if (v.O is RArray r)
             return r;
+        var allowed = AllowsConversion(v, "to_ary");
         if (
             v.O is not RObject
-            || ClassOf(v).Find("to_ary") == null
+            || allowed == false
+            || allowed == null
+                && ClassOf(v).Find("to_ary") == null
                 && (
                     ClassOf(v).Find("method_missing")?.Owner == CBasic
                     || !Truthy(Send(v, "respond_to?", RSymbol.Get("to_ary"), true))
@@ -3463,7 +3546,9 @@ public static partial class RT
             return false;
         }
         return list.O is RClass k
-            ? ClassOf(exc).Is(k)
+            ? k.Class.IsSing && k.Class.Find("===") is { } own && own.Owner != CModule
+                ? Truthy(own.Call1(list, null, exc))
+                : ClassOf(exc).Is(k)
             : throw Err(CTypeError, "class or module required for rescue clause");
     }
 
