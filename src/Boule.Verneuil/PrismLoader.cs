@@ -301,27 +301,27 @@ public unsafe partial class Loader
 
     bool Contains(ReadOnlySpan<byte> name) => src.AsSpan().IndexOf(name) >= 0;
 
-    static bool CallsRefinements(Node n)
+    internal static bool CallsRefinementMethod(Node n)
     {
-        if (n is CallNode c)
-        {
-            var args = (c.arguments as ArgumentsNode)?.arguments ?? [];
-            if (
-                IsRefinementMethod(c.name)
-                || c.name is "send" or "__send__" or "public_send"
-                    && args.Length > 0
-                    && IsRefinementMethod(NameIn(args[0]))
-                // with a binding, it lasts longer than the eval
-                || c.name == "eval" && args.Any(MentionsUsing)
-            )
-                return true;
-        }
-        bool found = false;
+        if (n is not CallNode c)
+            return false;
+        return CalledName(c) is "refine" or "using" or "import_methods"
+            // with a binding, it lasts longer than the eval
+            || c.name == "eval" && c.arguments is ArgumentsNode { arguments: var args } && args.Any(MentionsUsing);
+    }
+
+    /// <summary>The name of the called method, also for send with a literal. Null if send gets another name.</summary>
+    internal static string CalledName(CallNode c) =>
+        c.name is "send" or "__send__" or "public_send" && c.arguments is ArgumentsNode { arguments: [var first, ..] }
+            ? NameIn(first)
+            : c.name;
+
+    internal static bool CallsRefinements(Node n)
+    {
+        bool found = CallsRefinementMethod(n);
         n.Kids(k => found = found || CallsRefinements(k));
         return found;
     }
-
-    static bool IsRefinementMethod(string n) => n is "refine" or "using" or "import_methods";
 
     /// <summary>The value of a String or Symbol literal, otherwise null.</summary>
     internal static string NameIn(Node n) =>

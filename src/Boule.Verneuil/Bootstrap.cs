@@ -32,6 +32,7 @@ public static class Bootstrap
         RT.BootContainers();
         RT.NoteInject();
         RT.BopRedef = false;
+        Refinements.ForgetOperators();
         foreach (var method in RT.CObject.M.Values)
             method.V = Vis.Public;
     }

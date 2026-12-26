@@ -256,29 +256,46 @@ public sealed class Refinements
         return null;
     }
 
+    /// <summary>The names of all methods that any refinement ever had. Calls of others need not ask what is active.</summary>
+    static readonly ConcurrentDictionary<string, bool> names = new();
+
+    /// <summary>Before the refinement gets the method, so that a call site that misses the name gets invalidated.</summary>
+    internal static void NoteName(string n) => names[n] = true;
+
+    internal static bool IsRefined(string n) => names.ContainsKey(n);
+
     // ---- operators that compiled code computes itself
 
-    static int operators; // how many were ever refined
-    int seenOperators;
+    /// <summary>Counts changes, also the redefinition of an operator without a refinement (RT.BopRedef). 0 if there was none.</summary>
+    static int operators;
+    int seenOperators = -1;
     bool plain;
 
     internal static void NoteOperator(Refinement r)
     {
         r.Operators = true;
-        Interlocked.Increment(ref operators);
+        NoteOperators();
     }
+
+    internal static void NoteOperators() => Interlocked.Increment(ref operators);
+
+    /// <summary>For the start: the prelude's own definitions do not count.</summary>
+    public static void ForgetOperators() => operators = 0;
+
+    [MethodImpl(256)]
+    public static bool NoOperators() => operators == 0;
 
     /// <summary>Whether compiled code may add numbers and read arrays without calling a method.</summary>
     [MethodImpl(256)]
     public static bool PlainOperators(Refinements active) =>
-        active == null || operators == 0 || active.HasPlainOperators();
+        active == null ? !BopRedef : active.HasPlainOperators();
 
     bool HasPlainOperators()
     {
         int now = Volatile.Read(ref operators);
         if (Volatile.Read(ref seenOperators) == now)
             return plain;
-        plain = !All.Any(r => r.Operators);
+        plain = !BopRedef && !All.Any(r => r.Operators);
         Volatile.Write(ref seenOperators, now);
         return plain;
     }
@@ -539,14 +556,18 @@ public static partial class RT
     public static Code LookIn(Site s, Value r, Code home)
     {
         var e = s.E;
-        return ClassOf(r) == e.Cls && home.Refs == e.Refs ? e.T : LookOn(s, r, home.Refs, home);
+        var c = ClassOf(r);
+        if (c == e.Cls)
+            return e.T;
+        var active = home.Refs;
+        return c == e.RefinedCls && active == e.Refs ? e.T : LookOn(s, r, active, home);
     }
 
     internal static Code LookOn(Site s, Value r, Refinements active, Code caller)
     {
         var c = ClassOf(r);
         for (var e = s.E; e != null; e = e.Next)
-            if (e.Cls == c && e.Refs == active)
+            if (e.Cls == c || e.RefinedCls == c && e.Refs == active)
                 return e.T;
         return Miss(s, r, active, caller);
     }
