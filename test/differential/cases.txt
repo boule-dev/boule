@@ -2506,3 +2506,110 @@ t { A.send(:remove_const, :X) }; t { A.autoload?(:X) }; t { A::X }
 t { File.write("/tmp/autoload_fails_#{$$}.rb", "FAILS = 1; raise 'boom'"); autoload(:FAILS, "/tmp/autoload_fails_#{$$}"); FAILS }
 t { FAILS }; t { autoload?(:FAILS) == "/tmp/autoload_fails_#{$$}" }; t { require "/tmp/autoload_fails_#{$$}" }; t { FAILS }
 `rm /tmp/autoload_fails_#{$$}.rb`
+### errno
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { Errno::ENOENT.new.message }; t { Errno::ENOENT.new("x").message }; t { Errno::ENOENT.new("x", "y").message }; t { Errno::ENOENT::Errno }; t { Errno::ENOENT.new.errno }
+t { SystemCallError.new(2) }; t { SystemCallError.new("x", 2) }; t { SystemCallError.new("x") }; t { SystemCallError.new("x").errno }; t { SystemCallError.new(99999) }; t { SystemCallError.new(nil) }
+t { SystemCallError === Errno::EPERM.new }; t { Errno::EWOULDBLOCK == Errno::EAGAIN }; t { Errno::ENOENT.superclass }; t { Errno::ENOENT === SystemCallError.new(2) }
+t { File.read("/no/such") }; t { File.read("/") }; t { File.write("/no/such/x", "") }; t { File.size("/no/such") }; t { File.delete("/no/such") }; t { File.rename("/no/a", "/no/b") }; t { File.readlink("/") }
+t { Dir.mkdir("/") }; t { Dir.rmdir("/no/such") }; t { Dir.children("/no/such") }; t { Dir.chdir("/no/such") }; t { Dir.open("/no/such") }
+### file_names
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { File.join("a", ["b", ["c"]], "/d/", "e") }; t { File.join }; t { a = ["x"]; a << a; File.join(a) }; t { File.join("a\0") }; t { File.join("a", nil) }
+["/a/b.rb", "a", "", "/", "a/", "/a//b/", ".bashrc", "a.b.c", "a.", "x/.y.z"].each { |f| t { [File.basename(f), File.dirname(f), File.extname(f), File.split(f)] } }
+t { File.basename("a.rb", ".rb") }; t { File.basename("a.rb", ".*") }; t { File.basename(".rb", ".rb") }; t { File.dirname("/a/b/c/d", 2) }; t { File.dirname("a", -1) }
+t { File.expand_path("../b", "/a/c") }; t { File.expand_path("/a/./b/../c") }; t { File.expand_path("~", "/x") == ENV["HOME"] }; t { File.expand_path("~no_such_user_x") }; t { File.absolute_path("~", "/x") }; t { File.absolute_path?("/a") }
+t { File.fnmatch("*.rb", "a.rb") }; t { File.fnmatch("*", ".a") }; t { File.fnmatch("*", "a/b") }; t { File.fnmatch("*", "a/b", File::FNM_PATHNAME) }; t { File.fnmatch("**/*.rb", "a/b/c.rb", File::FNM_PATHNAME) }; t { File.fnmatch("{a,b}", "a", File::FNM_EXTGLOB) }; t { File.fnmatch("[!a-c]", "d") }; t { File.fnmatch("A", "a", File::FNM_CASEFOLD) }
+t { [File::SEPARATOR, File::ALT_SEPARATOR, File::PATH_SEPARATOR] }
+### directories
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.gsub(ROOT, "ROOT")}"; end
+ROOT = "/tmp/boule-directories-#{rand(1 << 60)}"
+Dir.mkdir(ROOT)
+Dir.chdir(ROOT) do
+  %w[a a/b a/b/c .hidden d].each { |d| Dir.mkdir(d) }
+  %w[x.rb y.txt a/z.rb a/b/w.rb a/b/c/v.rb .dot .hidden/h.rb d/{q}.rb].each { |f| File.write(f, f) }
+  File.symlink("a", "link")
+  ["*", "**/*", "**/*.rb", "*.{rb,txt}", ".*", "{x,y,n}.*", "a/**/", "**/", "[xy]*", "?.rb", "nope*", "link/*", "**/z.rb", "d/\\{q\\}.rb", "./*.rb", "a//z.rb", ""].each { |g| t { [g, Dir.glob(g)] } }
+  t { Dir.glob("*", File::FNM_DOTMATCH) }; t { Dir.glob("**/*.rb", File::FNM_DOTMATCH) }; t { Dir.glob(["*.rb", "*.txt"]) }; t { Dir["*.rb", "*.txt"] }; t { Dir.glob("*.rb", base: "a") }; t { Dir.glob("*", sort: false).sort }; t { Dir.glob("a\0b") }
+  t { Dir.children(".").sort }; t { Dir.entries("a").sort }; t { Dir.each_child("a").to_a.sort }; t { Dir.empty?("a") }; t { Dir.empty?("x.rb") }; t { Dir.exist?("x.rb") }
+  t { d = Dir.new("a"); r = [d.path, d.read.class, d.each.to_a.size, d.children.sort, d.close, (d.read rescue $!.message)]; r }
+  t { Dir.open("a") { |d| d.path } }; t { Dir.open("x.rb") }; t { Dir.mkdir("a") }; t { Dir.rmdir("a") }; t { Dir.mkdir("n/m") }
+  t { Dir.chdir("a") { [Dir.pwd == File.join(File.realpath(ROOT), "a"), File.exist?("z.rb")] } }; t { Dir.pwd == File.realpath(ROOT) }
+  t { File.readlink("link") }; t { File.symlink?("link") }; t { File.realpath("link/b") == File.realpath("a/b") }; t { File.directory?("link") }; t { File.file?("link") }
+  t { [File.size("x.rb"), File.size?("nope"), File.zero?("x.rb"), File.readable?("x.rb"), File.executable?("x.rb"), File.executable?("a")] }
+  t { File.rename("x.rb", "x2.rb") }; t { File.read("x2.rb") }; t { File.write("x2.rb", "ZZ", 1) }; t { File.read("x2.rb", 2, 1) }; t { File.delete("x2.rb", "y.txt") }; t { File.exist?("x2.rb") }
+end
+system = nil
+Dir.glob("#{ROOT}/**/*", File::FNM_DOTMATCH).reverse_each { |f| next if f.end_with?("/."); File.directory?(f) && !File.symlink?(f) ? Dir.rmdir(f) : File.delete(f) }
+Dir.rmdir(ROOT); p Dir.exist?(ROOT)
+### env
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+ENV.keys.each { |k| ENV.delete(k) unless k == "PATH" }
+ENV["A"] = "1"; ENV.store("B", "2")
+t { ENV["A"] }; t { ENV["NO"] }; t { ENV.fetch("NO") }; t { ENV.fetch("NO", 3) }; t { ENV.fetch("NO") { |k| k * 2 } }; t { ENV["A"].frozen? }; t { ENV["A"].encoding }
+t { ENV["A"] = 5 }; t { ENV[:A] }; t { ENV["a=b"] = "c" }; t { ENV["x\0"] }; t { ENV["C"] = nil }; t { ENV["B"] = nil }; t { ENV.key?("B") }
+t { ENV.update("X" => "7", "A" => "8") { |k, o, n| o + n }.equal?(ENV) }; t { ENV["A"] }; t { ENV.delete("X") }; t { ENV.delete("X") }; t { ENV.delete("X") { |k| k.downcase } }
+t { ENV.to_h.reject { |k, _| k == "PATH" }.sort }; t { ENV.select { |k, v| k == "A" } }; t { ENV.slice("A", "N") }; t { ENV.values_at("A", "N") }; t { ENV.key("18") }; t { ENV.value?("18") }; t { ENV.assoc("A") }; t { ENV.rassoc("18") }
+t { ENV.each_pair { }.equal?(ENV) }; t { ENV.map { |k, v| k }.sort }; t { ENV.to_s }; t { ENV.dup }; t { ENV.freeze }; t { ENV.clone }; t { ENV.empty? }; t { ENV.any? { |k, v| v == "18" } }
+t { ENV.reject! { false } }; t { ENV.delete_if { |k, v| k == "A" }.equal?(ENV) }; t { ENV.keys }; t { ENV.replace("Q" => "r").equal?(ENV) }; t { ENV.inspect }; t { ENV.clear.size }
+### require_files
+root = "/tmp/boule-require-#{rand(1 << 60)}"
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+Dir.mkdir(root); $:.unshift(root); at_exit { Dir.children(root).each { |f| File.delete("#{root}/#{f}") }; Dir.rmdir(root) }
+file = ->(name, text) { File.write("#{root}/#{name}", text) }
+file["a.rb", "$a = $a.to_i + 1; A_CONSTANT = 1 unless defined?(A_CONSTANT)"]
+t { require "a" }; t { require "a.rb" }; t { require "#{root}/a" }; t { $a }; t { load "a.rb" }; t { $a }; t { $".last.delete_prefix(root) }
+t { $".pop; require "a" }; t { $a }
+file["raises.rb", "$n = $n.to_i + 1; raise 'no' if $n < 3; Done = true"]
+t { require "raises" }; t { require "raises" }; t { require "raises" }; t { require "raises" }; t { Done }
+file["syntax.rb", "def"]; t { begin; require "syntax"; rescue SyntaxError => e; e.class; end }
+file["wrapped.rb", "Inner = 5; def helper = 6; $self = self.to_s; $seen = Inner"]
+t { load "wrapped.rb", true }; t { defined?(Inner) }; t { $seen }; t { $self }
+module Holder; end; t { load "wrapped.rb", Holder }; t { Holder::Inner }
+file["c1.rb", "$c = [1]; require 'c2'; $c << 3"]; file["c2.rb", "$c << 2; require 'c1'"]; t { require "c1" }; t { $c }
+file["auto.rb", "class Auto; X = 7; end"]; autoload :Auto, "auto"
+t { defined?(Auto) }; t { autoload?(:Auto) }; t { Auto::X }; t { autoload?(:Auto) }; t { require "auto" }
+file["empty.rb", ""]; module Holder; autoload :Nothing, "empty"; end
+t { Holder::Nothing }; t { Holder.autoload?(:Nothing) }; t { Holder.const_defined?(:Nothing) }
+file["slow.rb", "$count = $count.to_i + 1; sleep 0.2; SLOW = 5"]
+t { 6.times.map { Thread.new { [require("slow"), SLOW] } }.map(&:value).sort_by(&:to_s) }; t { $count }
+file["slow_auto.rb", "$count += 1; module Holder; sleep 0.2; SlowAuto = 6; end"]; Holder.autoload(:SlowAuto, "slow_auto")
+t { 6.times.map { Thread.new { Holder::SlowAuto } }.map(&:value) }; t { $count }
+### file_options
+def t; p yield; rescue SystemCallError, ArgumentError, IOError => e; puts "#{e.class}: #{e.message}"; end
+root = "/tmp/file_options_#{$$}"; Dir.mkdir(root); Dir.chdir(root)
+File.write("f", "abc"); t { File.write("f", "def", mode: "a") }; t { File.read("f") }; t { File.write("f", "x", mode: "r+") }; t { File.read("f") }
+t { File.write("f", "zz", 1, mode: "w") }; t { File.read("f") }; t { File.write("f", "x", mode: "r") }; t { File.write("none", "x", mode: "r+") }; t { File.write("f", "x", mode: "wx") }
+t { File.write("f", "x", mode: "q") }; t { File.write("f", "yy", mode: File::WRONLY | File::APPEND) }; t { File.write("f", "z", flags: File::EXCL, mode: "a") }; t { File.read("f") }
+t { File.write("f", "é", encoding: "ISO-8859-1") }; t { File.read("f").bytes }; t { File.read("f", encoding: "ISO-8859-1:UTF-8") }; t { File.read("f", mode: "r:iso-8859-1").encoding }
+%w[rb r rt].each { |m| t { File.read("f", mode: m).encoding } }; t { File.read("f", encoding: "binary").encoding }; t { File.read("f", 1).encoding }; t { File.read("f", 5, 9) }; t { File.read("f", 0, 9) }
+File.write("bom", "\uFEFFa\r\nb\r"); t { File.read("bom", encoding: "BOM|UTF-8") }; t { File.read("bom", mode: "rt") }; t { File.read("f", 1, -1) }; t { File.read("f", -1) }
+t { File.write("p", "", perm: 0400) }; t { [File.readable?("p"), File.size("p"), File.zero?("p"), File.size?("p")] }
+File.write("log", ""); 8.times.map { |i| Thread.new { 200.times { |j| File.write("log", "#{i}-#{j}\n", mode: "a") } } }.each(&:join); t { File.read("log").lines.uniq.size }
+t { File.write("log", "x", flags: File::APPEND) }; t { File.size("log") }; t { File.write("log", "x", flags: File::EXCL | File::CREAT) }; t { File.write("log", "x", flags: 0) }; t { File.size("log") }
+t { File.read("bom", 1, mode: "r:bom|utf-8") }; t { File.read("log", 1, mode: "r:bom|utf-8") }; t { File.read("bom", mode: "rb:bom|utf-8").encoding }
+t { File.read("/dev/zero", 5) }; t { File.file?("/dev/null") }; t { File.write(".", "x") }; t { File.size(".") > 0 }; t { File.write("/dev/full", "x") }
+`rm -rf #{root}`
+### file_renaming
+def t; p yield; rescue SystemCallError => e; puts "#{e.class}: #{e.message}"; end
+root = "/tmp/file_renaming_#{$$}"; Dir.mkdir(root); Dir.chdir(root)
+%w[a b c].each { |d| Dir.mkdir(d) }; File.write("c/x", "1"); File.write("f", "2")
+t { File.rename("a", "b") }; t { Dir.children(".").sort }; t { File.rename("b", "c") }; t { File.rename("b", "f") }; t { File.rename("f", "b") }; t { File.rename("none", "f") }; t { File.rename("f", "c/x") }; t { File.read("c/x") }; t { File.rename("c", "c/y") }
+File.symlink("loop", "loop"); t { File.exist?("loop") }; t { File.realpath("loop") }; t { File.symlink?("loop") }; t { File.size("loop") }; t { File.symlink("x", "loop") }; t { File.realpath("nope") }
+%i[delete read size size? zero? exist? file? directory? symlink? readlink realpath readable?].each { |m| t { File.send(m, "") } }
+t { File.write("", "x") }; t { File.rename("", "x") }; t { File.symlink("", "x") }; t { File.symlink("x", "") }; t { File.chmod(0644, "") }
+%i[rmdir mkdir chdir children exist? empty?].each { |m| t { Dir.send(m, "") } }
+t { Errno::ENOENT.new("a", "b").message }; begin; Errno::ENOENT.new("a", "b", "c"); rescue ArgumentError => e; p e.message; end; p Errno::EOPNOTSUPP
+`rm -rf #{root}`
+### patterns_more
+root = "/tmp/patterns_more_#{$$}"; Dir.mkdir(root); Dir.chdir(root)
+%w[a a/b .h x[1]].each { |d| Dir.mkdir(d) }; %w[t.rb T.RB a/1.rb a/b/2.rb .h/3.rb x[1]/4.rb].each { |f| File.write(f, "") }
+["*.rb", "**/*.rb", "[a-z]*.rb"].each { |g| p Dir.glob(g, File::FNM_CASEFOLD) }
+["x[[]1]/*", ".*/*", "*", "a/*", "**/*", "a/**/*", "*/*", ".h/*"].each { |g| p Dir.glob(g, File::FNM_DOTMATCH) }
+[["é", "É"], ["a", "A"], ["[a-c]", "B"], ["\\", ""], ["*\\", "ab"], ["a\\", "a"], ["a\\", "a\\"], ["\\", "\\"], ["[a/b]", "a"]].each { |a, b| p [0, 2, 1, 8].map { |f| File.fnmatch(a, b, f) } }
+`rm -rf #{root}`
+### requiring_elsewhere
+root = "/tmp/requiring_elsewhere_#{$$}"; Dir.mkdir(root); Dir.mkdir("#{root}/real"); File.symlink("real", "#{root}/link")
+File.write("#{root}/real/a.rb", "puts __FILE__.sub(/_\\d+/, ''), __dir__.sub(/_\\d+/, ''); p require_relative('b')"); File.write("#{root}/real/b.rb", "p :b")
+require "#{root}/link/a"; dir = __dir__; Dir.chdir(root) { p __dir__ == dir; begin; require_relative "no_such"; rescue LoadError => e; p e.message == "cannot load such file -- #{dir}/no_such"; end }
+`rm -rf #{root}`

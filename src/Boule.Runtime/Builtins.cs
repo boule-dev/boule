@@ -832,6 +832,7 @@ public static partial class RT
         var prim = Sing(P0);
         D1(prim, "int", (s, a) => ToInteger(a));
         D1(prim, "str", (s, a) => ToStr(a));
+        D1(prim, "try_str", (s, a) => TryStr(a) is { } x ? x : Nil);
         D1(prim, "ary", (s, a) => ToAry(a));
         D1(prim, "hash", (s, a) => ToHash(a));
         D1(prim, "try_ary", (s, a) => TryAry(a) is { } x ? x : Nil);
@@ -1108,31 +1109,9 @@ public static partial class RT
             EvalCall([a[0], s, .. a[1..]], (BindObj)s.O, "eval", "", 1)
         );
         D0(CBinding, "irb", s => Nil);
-        {
-            var fl = Cl("File", Cl("IO", CObject));
-            var fs = Sing(fl);
-            DN(fs, "join", (s, b, a) => V(string.Join("/", a.Select(ToS))));
-            DN(fs, "dirname", (s, b, a) => V(Path.GetDirectoryName(Str(a[0])) ?? "/"));
-            DN(fs, "basename", (s, b, a) =>
-                V(
-                    a.Length > 1
-                        ? Path.GetFileNameWithoutExtension(Str(a[0]))
-                        : Path.GetFileName(Str(a[0]))
-                )
-            );
-            DN(fs, "expand_path", (s, b, a) =>
-                V(Path.GetFullPath(Path.Combine(a.Length > 1 ? Str(a[1]) : ".", Str(a[0]))))
-            );
-            D1(fs, "exist?", (s, a) => File.Exists(Str(a)));
-            D1(fs, "file?", (s, a) => File.Exists(Str(a)));
-            DN(fs, "write", (s, b, a) =>
-            {
-                var data = RS(a[1]).Sp.ToArray();
-                File.WriteAllBytes(Str(a[0]), data);
-                return (long)data.Length;
-            });
-            DN(fs, "read", (s, b, a) => new RString(File.ReadAllBytes(Str(a[0]))));
-        }
+        BootErrno();
+        BootFile();
+        BootDir();
         FN format = (s, b, a) => Format.Run(ToStr(a[0]), a[1..]);
         DA(K, "format", 1, -1, format);
         DA(K, "sprintf", 1, -1, format);

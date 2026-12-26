@@ -242,26 +242,5 @@ public static partial class RT
         DA(m, "srand", 0, 1, srand);
         DA(CKernel, "srand", 0, 1, srand);
         DA(CKernel, "rand", 0, 1, (s, b, a) => Rand(DefaultRandom, a, true));
-        var errno = Cl("Errno", null, true);
-        var sys = Cl("SystemCallError", CStandardError);
-        foreach (
-            var n in new[]
-            {
-                "EDOM",
-                "ENOENT",
-                "EACCES",
-                "EEXIST",
-                "EPIPE",
-                "EIO",
-                "EBADF",
-                "EFBIG",
-                "ENOSPC",
-                "EDQUOT",
-                "EINVAL",
-                "ENOTDIR",
-                "EISDIR",
-            }
-        )
-            errno.K[n] = new RClass("Errno::" + n, sys);
     }
 }

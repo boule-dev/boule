@@ -70,7 +70,7 @@ public sealed class StandardStream(Stream inner, string name) : Stream
         }
     }
 
-    Exception Failed(IOException e) => RT.SystemError(e, $"{e.Message} @ rb_sys_fail_on_write - {name}");
+    Exception Failed(IOException e) => RT.SystemError(e, $"@ rb_sys_fail_on_write - {name}");
 
     public override bool CanRead => false;
     public override bool CanSeek => false;
@@ -237,23 +237,6 @@ public static partial class RT
                 Send(a[0], "write", Format.Run(ToStr(a[1]), a[2..]));
             return Nil;
         });
-    }
-
-    /// <summary>The Errno exception for a failed system call; .NET keeps the error number in HResult.</summary>
-    internal static Exception SystemError(IOException e, string message)
-    {
-        var name = e.HResult switch
-        {
-            5 => "EIO",
-            9 => "EBADF",
-            27 => "EFBIG",
-            28 => "ENOSPC",
-            32 => "EPIPE",
-            122 => "EDQUOT",
-            _ => null,
-        };
-        var type = name == null ? CObject.K["SystemCallError"] : ((RClass)CObject.K["Errno"].O).K[name];
-        return Err((RClass)type.O, message);
     }
 
     /// <summary>A failure to write a warning is ignored, unless $stderr was replaced.</summary>

@@ -8,20 +8,21 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2445 / 2679 (91.3%) |
+| language | 2473 / 2692 (91.9%) |
 | **core/hash** | 552 / 554 (99.6%) |
-| **core/array** | 2806 / 2876 (97.6%) |
-| **core/string** | 3835 / 3936 (97.4%) |
-| core/enumerable, core/symbol, core/rational | 84% - 93% |
-| core/integer, core/float, core/complex, core/comparable, core/matchdata | 60% - 78% |
-| core/kernel, core/module, core/regexp, core/range | 48% - 61% |
-| core/exception, core/enumerator, core/fiber, core/proc, core/struct | 28% - 51% |
-| all selected areas | 14135 / 17556 (80.5%) |
+| **core/array** | 2814 / 2884 (97.6%) |
+| **core/string** | 3843 / 3944 (97.4%) |
+| **core/env**, **core/dir** | 97.5%, 93.5% |
+| core/enumerable, core/symbol, core/rational | 86% - 93% |
+| core/kernel, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/module, core/exception | 60% - 80% |
+| core/regexp, core/range, core/struct | 51% - 53% |
+| core/enumerator, core/fiber, core/proc, core/file | 23% - 36% |
+| all selected areas | 14715 / 17624 (83.5%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
-core/rational and core/complex are not among them.
-The rest of core, `library`, `command_line` and `optional` were never run as a whole.
+core/rational, core/complex, core/env, core/dir and core/file are not among them.
+`library`, `command_line` and `optional` were never run as a whole.
 
 Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 
@@ -59,8 +60,13 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` knows `set`, `rational` and the like, which are always there. Everything else is a LoadError. No RubyGems,
-  and no C extensions
+- The standard library: `require` finds only `set`, `rational` and the like, which are always there. Everything else is a
+  LoadError, such as `json`, `date` and `time`. No RubyGems, and no C extensions
+- `File` works on names and whole files (`File.read`, `File.write`); there are no `File` objects, so no `File.open`, `File.stat` or
+  `flock`. `IO` cannot read: no `gets`. `Dir` lacks `chroot`, `fchdir` and `for_fd`
+- File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
+- Windows: tests have never run there. The messages of `Errno` exceptions are wrong, because .NET gives those of Windows' own error numbers
+- `Time` is missing
 - .NET interop: no creating of generic types, type arguments, expression trees, events, `ref`/`out`, operators or subclassing, and no
   awaiting of Tasks. See [interop.md](interop.md)
 - Ruby projects (`.rbproj`): only `def self.` methods with Integer, Float, String, RubyString, Symbol, bool, Array, Hash, untyped and .NET types can be exported;

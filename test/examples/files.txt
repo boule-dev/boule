@@ -1,0 +1,12 @@
+["notes/friday.md", "notes/monday.md", "todo.txt"]
+["friday.md", "monday.md"]
+friday: 9 bytes
+monday: 17 bytes
+Buy tea
+Errno::ENOENT, number 2: No such file or directory @ rb_sysopen - notes/sunday.md
+Directory not empty @ dir_s_rmdir - notes
+false
+tea
+BOULE_NOT_SET has no value
+{"BOULE_EXAMPLE" => "tea"}
+false

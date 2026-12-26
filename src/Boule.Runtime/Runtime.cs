@@ -2784,6 +2784,8 @@ public static partial class RT
                 return new RArray { Class = c };
             if (k == CObject.K.GetValueOrDefault("Random").O)
                 return new RandomObj(c);
+            if (k == CObject.K.GetValueOrDefault("Dir").O)
+                return new DirObj(c);
             if (k == CHash)
                 return new RHash { Class = c };
             if (
@@ -3514,6 +3516,7 @@ public static partial class RT
                 CNoMem ?? CStandardError,
                 "failed to allocate memory"
             ),
+            IOException or UnauthorizedAccessException => SystemError(e, "- " + e.Message).Exc,
             _ => MkExc(CStandardError, "[internal] " + e.GetType().Name + ": " + e.Message),
         };
         if (x == null)

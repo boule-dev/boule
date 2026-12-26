@@ -78,6 +78,13 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.
 
+## Files and system errors
+
+- `Errno.cs` has the error numbers of Linux. .NET reports a failed file operation as an exception, and `RT.Files` turns it into the
+  Errno exception that CRuby raises, with the same message. Use it around every call that touches a file.
+- `Glob.cs` is a port of what CRuby's `dir.c` does, including the order of the results, because .NET's own search has other rules.
+- `Dir.mkdir` calls the C library: .NET's version does not fail if the directory exists, and programs use that as a lock.
+
 ## .NET interop
 
 [interop.md](interop.md) describes what users see. The code is in `src/Boule.Runtime/Interop`.

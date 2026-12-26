@@ -32,6 +32,8 @@ public static partial class RT
         else if (!Path.IsPathRooted(path))
             path = $"{(from == null ? Directory.GetCurrentDirectory() : Expand(from))}/{path}";
         path = Path.GetFullPath(path);
+        if (OperatingSystem.IsWindows())
+            path = path.Replace('\\', '/');
         return path.Length > 1 ? path.TrimEnd('/') is { Length: > 0 } trimmed ? trimmed : "/" : path;
     }
 
