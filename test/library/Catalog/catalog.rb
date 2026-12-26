@@ -68,6 +68,34 @@ module Catalog
   #: (?Hash[untyped, untyped]?, ?Array[String?]) -> Array[untyped]?
   def self.loose(h = nil, a = []) = h && [*h.keys, *a]
 
+  #: (String, String) -> void
+  def self.log(buffer, line)
+    raise "not frozen" if buffer.frozen? && !line.frozen?
+    buffer << line << "\n"
+  end
+
+  #: (RubyString, ?String) -> RubyString
+  def self.add_line(buffer, line = "-") = buffer << (line.frozen? ? "frozen " : "") << line
+
+  # @rbs return: Array[RubyString]
+  def self.lines = @lines ||= [+"a", +"b"]
+
+  #: (Symbol, ?Symbol?) -> Symbol
+  def self.color(name, other = :none) = { red: :"#f00", none: :none }.fetch(name) && (other || :nil)
+
+  #: (Integer, Symbol) -> String
+  #: (Float, String) -> String
+  def self.number(x, y) = x.class.name
+
+  #: (untyped) -> bool
+  #: (String) -> bool
+  def self.frozen_any?(x) = x.frozen?
+
+  # @rbs text: String
+  # @rbs times: Integer
+  # @rbs return: bool
+  def self.frozen_text?(text, times = 1) = text.frozen?
+
   #: () -> Array[Integer]
   def self.wrong_items = ["text"]
 end

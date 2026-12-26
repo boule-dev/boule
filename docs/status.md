@@ -50,8 +50,8 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - No C extensions
 - .NET interop: no generics, blocks as delegates, events, `ref`/`out`, operators, extension methods or subclassing, and no
   awaiting of Tasks. See [interop.md](interop.md)
-- Ruby projects (`.rbproj`): only `def self.` methods with Integer, Float, String, bool, Array, Hash and untyped can be exported; no
-  instances, symbols, keyword arguments, blocks or XML documentation; no `.rb` files inside a `.csproj`. Two builds of
+- Ruby projects (`.rbproj`): only `def self.` methods with Integer, Float, String, RubyString, Symbol, bool, Array, Hash and untyped can be exported; no
+  instances, keyword arguments, blocks or XML documentation; no `.rb` files inside a `.csproj`. Two builds of
   the same source differ in a few identifying bytes. Not tried in Visual Studio, Rider or VS Code
 - **Before a stable release**: a DLL built from Ruby runs on another version of Boule only by compiling its embedded source when
   it loads. That needs a runtime interface for compiled code that stays compatible

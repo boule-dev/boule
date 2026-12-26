@@ -52,6 +52,13 @@ public sealed class RubyModule
     [StackTraceHidden]
     public void Run(string method, object[] args) => Invoke(method, args);
 
+    /// <summary>What to pass for a parameter of type Symbol.</summary>
+    public static object Symbol(string name)
+    {
+        _ = RubyEngine.Shared; // symbols need their class
+        return name == null ? null : new RubyValue(RSymbol.Get(name));
+    }
+
     [StackTraceHidden]
     RubyValue Invoke(string method, object[] args)
     {

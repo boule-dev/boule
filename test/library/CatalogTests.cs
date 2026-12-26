@@ -54,6 +54,68 @@ public class CatalogTests
     }
 
     [Fact]
+    public void SharesARubyStringButNotAString()
+    {
+        RubyString buffer = "start\n";
+        Catalog.Log(buffer, "one");
+        Catalog.Log(buffer, (RubyString)"two");
+        Assert.Equal("start\none\ntwo\n", buffer.ToString());
+        var e = Assert.Throws<RubyException>(() => Catalog.Log("start", "one"));
+        Assert.True(e.IsA("FrozenError"));
+        Assert.Contains("RubyString", e.Message);
+        Assert.True(Catalog.FrozenText("a"));
+        Assert.True(Catalog.FrozenText("a", 2));
+        Assert.False(Catalog.FrozenText(buffer, 2));
+        Assert.Null(Catalog.Same(null as string));
+        Assert.Equal("Integer", Catalog.Number(1, "a"));
+        Assert.True(Catalog.FrozenAny("a"));
+        Assert.False(Catalog.FrozenAny(buffer));
+        Assert.Equal(["a"], new[] { "a" }.Select(Catalog.Describe).Select(s => s.Trim('<', '>')));
+    }
+
+    [Fact]
+    public void AParameterOfTypeRubyStringHasNoOverloadForString()
+    {
+        RubyString buffer = "a";
+        RubyString same = Catalog.AddLine(buffer, " b");
+        same.Append("!");
+        Assert.Equal("afrozen  b!", buffer.ToString());
+        Assert.Equal("afrozen  b!c", Catalog.AddLine(buffer, new RubyString("c")).ToString());
+        Assert.Equal(
+            ["RubyString,RubyString", "RubyString,String", "RubyString"],
+            typeof(Catalog).GetMethods().Where(m => m.Name == "AddLine")
+                .Select(m => string.Join(",", m.GetParameters().Select(p => p.ParameterType.Name)))
+                .OrderByDescending(s => s.Contains(','))
+                .ThenBy(s => s, StringComparer.Ordinal)
+        );
+    }
+
+    [Fact]
+    public void SharesTheStringsInAnArray()
+    {
+        IList<RubyString> lines = Catalog.Lines();
+        lines[0].Append("!");
+        lines.Add("c");
+        Assert.Equal(["a!", "b", "c"], Catalog.Lines().Select(l => l.ToString()));
+    }
+
+    [Fact]
+    public void PassesStringsAsSymbols()
+    {
+        Assert.Equal("none", Catalog.Color("red"));
+        Assert.Equal("nil", Catalog.Color("red", null));
+        Assert.Equal("x", Catalog.Color("red", "x"));
+        Assert.Throws<RubyException>(() => Catalog.Color("blue"));
+    }
+
+    [Fact]
+    public void RubySharesItsStringsThroughDotNet() =>
+        Assert.Equal(
+            "ab\n",
+            RubyEngine.Shared.Eval<string>("s = +'a'; DotNet::Catalog.Log(s, 'b'); s")
+        );
+
+    [Fact]
     public void SaysWhatMayBeNull()
     {
         var context = new NullabilityInfoContext();
