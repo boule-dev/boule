@@ -64,6 +64,8 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
 
 - Methods without a block are C# (`src/Boule.Runtime/Core`), methods with one are Ruby (`prelude.rb`). Helpers that only the
   prelude uses start with two underscores, and `Primitive` holds its conversions and checks.
+- The fields of a Struct are the first slots of its object, in front of the instance variables, so reading one costs no lookup.
+  `StructFields` describes them for all objects of a class.
 - Arguments go through `Convert.cs` (`ToLong`, `ToStr`, `ToAry`...), which implements `to_int`, `to_str` and `to_ary` with Ruby's
   error messages. Use `DA` to define a method with a checked argument count.
 - `Normalizer.cs` does Unicode normalization itself, because .NET needs ICU for it and Boule runs without. Its tables are

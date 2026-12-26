@@ -342,6 +342,9 @@ public class RClass : RObject
     public Dictionary<string, Code> Cache = new();
     public Site InitSite;
 
+    /// <summary>For the classes that Struct.new makes and their subclasses.</summary>
+    internal StructFields Fields;
+
     /// <summary>The refinements that `refine` made in this module. They are active in its blocks.</summary>
     internal Refinements Refines;
 
@@ -357,6 +360,7 @@ public class RClass : RObject
         Name = n;
         Super = s;
         IsMod = mod;
+        Fields = s?.Fields;
         // until it gets a singleton class of its own, that of the superclass
         Class = mod ? CModule
             : CClass;
@@ -2861,11 +2865,13 @@ public static partial class RT
             throw Err(CTypeError, "can't create instance of singleton class");
         if (c.IsMod)
             throw Err(CNoMethodError, "undefined method 'new' for " + Desc(c));
+        if (c.Fields != null)
+            return new RStruct(c, c.Fields);
         for (var k = c; k != null; k = k.Super)
         {
             if (k == CObject)
                 break;
-            if (k is NetClass)
+            if (k is NetClass || k == CStruct)
                 throw Err(CTypeError, $"allocator undefined for {c.Name}");
             if (k == CString)
                 return new RString([]) { Class = c };

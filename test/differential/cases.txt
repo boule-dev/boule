@@ -2915,3 +2915,112 @@ begin; 4.secret; rescue NoMethodError => e; puts e.message; end
 class K; protected def pr = 5; public def ask(o) = o.pr; end
 p K.new.ask(K.new)
 begin; K.new.pr; rescue NoMethodError => e; puts e.message.gsub(/0x\h+/, "0x"); end
+### struct_class
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue => e; puts "#{n}: #{e.class} #{e.message}"; end
+S = Struct.new(:a, :b); K = Struct.new(:a, :b, keyword_init: true); F = Struct.new(:a, keyword_init: false); W = Struct.new(*("a".."l").map(&:to_sym))
+t("members") { [S.members, S.new.members, S.members.equal?(S.members), W.members.size] }
+t("brackets") { [S[1, 2], K[a: 1], F[a: 1], S.new(a: 1), S.new({ a: 1 }), S.new(1, b: 2), S.new(1, **{})] }
+t("keyword_init?") { [S.keyword_init?, K.keyword_init?, F.keyword_init?, K, K.name, K.to_s] }
+t("many") { w = W.new(*1..12); w.l = 0; [w, w[:k], w["l"], w[-1], w.to_a.sum, w == W.new(*1..11, 0), w.dup.l] }
+t("too many") { S.new(1, 2, 3) }
+t("positional for keywords") { K.new(1) }
+t("two for keywords") { K.new(1, 2) }
+t("unknown") { K.new(a: 1, c: 2, "d" => 3) }
+t("unknown in mixed") { S.new(c: 2) }
+t("hash for keywords") { K.new({ a: 1, b: 2 }) }
+t("string names") { Struct.new("a", "b").new(1, 2).to_a }
+t("named") { [Struct.new("Boat", :x).new(1), Struct::Boat.new(2)] }
+t("bad name") { Struct.new("boat") }
+t("duplicate") { Struct.new(:a, :a) }
+t("setter name") { Struct.new(:a=) }
+t("no symbol") { Struct.new(:a, 1) }
+t("unknown option") { Struct.new(:a, other: 1) }
+t("allocate") { [S.allocate, S.allocate.to_a] }
+t("Struct.allocate") { Struct.allocate }
+t("empty") { [Struct.new.new, Struct.new.new.to_a] }
+t("odd names") { x = Struct.new(:ok?, :"a b", :Big, :ä).new(1, 2, 3, 4); [x, x.ok?, x.Big] }
+class P3 < Struct.new(:x, :y)
+  attr_accessor :note
+  def initialize(x, y = x * 2); super; @note = "n"; end
+  def ==(o); super && note == o.note; end
+  def to_s; "P3(#{x}, #{y})"; end
+end
+t("subclass") { q = P3.new(4); r = q.dup; r.x = 9; r.note = "m"; [q, r, "#{q}", q.note, r.note, q == P3.new(4), q == r, q.instance_variables, P3.members, P3.superclass.superclass] }
+t("deeper") { c = Class.new(P3); [c.new(1).to_a, c.members, c.new(1) == P3.new(1)] }
+t("own class method") { c = Struct.new(:a) { def self.make(*x) = new(*x); def twice = a * 2 }; c.make(4).twice }
+t("own new") { c = Struct.new(:a) { def self.new(x) = super(x + 1) }; c.new(1).a }
+### struct_objects
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue => e; puts "#{n}: #{e.class} #{e.message}"; end
+S = Struct.new(:a, :b); s = S.new(1, 2.5); K = Struct.new(:a) { def hash = 7; def eql?(o) = true }
+t("equal") { [s == S.new(1, 2.5), s == S.new(1.0, 2.5), s.eql?(S.new(1.0, 2.5)), s.eql?(S.new(1, 2.5)), s == [1, 2.5], s == Struct.new(:a, :b).new(1, 2.5), S.new(nil) == S.new, S.new(false) == S.new] }
+n = 0.0 / 0; t("nan") { [S.new(n) == S.new(n), S.new([1, [2]], "x") == S.new([1, [2]], "x"), S.new("x") == S.new("y")] }
+t("hash") { [s.hash == S.new(1, 2.5).hash, s.hash == S.new(1, 2).hash, s.hash == Struct.new(:a, :b).new(1, 2.5).hash, { s => 1 }[S.new(1, 2.5)], [s, S.new(1, 2.5)].uniq.size, { K.new(1) => 1 }.key?(K.new(2))] }
+r = S.new(1); r.b = r; q = S.new(1); q.b = q
+t("recursive") { [r, r.inspect, r == q, r.eql?(q), r.hash == q.hash, S.new([r])] }
+t("recursive to_s") { a = S.new; a.a = [a]; "#{a}" }
+t("aref") { [s[0], s[-2], s[:b], s["a"], s[1.9]] }
+t("too large") { s[2] }
+t("too small") { s[-3] }
+t("no member") { s[:c] }
+t("no member string") { s["c"] }
+t("nil") { s[nil] }
+t("aset") { x = s.dup; x[0] = 5; x["b"] = 6; x[-1] += 1; [x, (x[:a] = 9)] }
+t("aset missing") { s.dup[:z] = 1 }
+t("frozen") { S.new(1, 2).freeze.a = 3 }
+t("frozen aset") { S.new(1, 2).freeze[0] = 3 }
+t("frozen clone") { [S.new(1).freeze.clone.frozen?, S.new(1).freeze.dup.frozen?] }
+t("arguments") { s.a(1) }
+t("values") { [s.values, s.deconstruct, s.size, s.length, s.values_at(0, -1), s.values_at(0..1), s.values_at(1..3), s.values_at] }
+t("values_at range") { s.values_at(-4..1) }
+t("values_at index") { s.values_at(0, 5) }
+t("dig") { x = S.new({ k: [1, 2] }); [x.dig(:a, :k, 1), x.dig(0, :k), x.dig(:zz), x.dig(5)] }
+t("dig further") { s.dig(:a, 1) }
+t("each") { x = []; [s.each { |v| x << v }.equal?(s), x, s.each.size, s.each.next, s.each_pair.to_a, s.each_pair.size] }
+t("each_pair") { x = []; s.each_pair { |k, v| x << k << v }; s.each_pair { |z| x << z }; x }
+t("select") { [s.select { |v| v > 2 }, s.filter(&:integer?), s.select.size, s.map { |v| v * 2 }, s.sum, s.include?(1), s.sort_by { |v| -v }, s.each_with_index.to_a, s.first, s.min] }
+t("break") { s.each { |v| break v * 10 } }
+t("in a fiber") { f = Fiber.new { s.each { |v| Fiber.yield v }; s.each_pair { |k, v| Fiber.yield k }; s.to_h { |k, v| Fiber.yield v; [k, 1] } }; 7.times.map { f.resume } }
+t("to_h") { [s.to_h, s.to_h { |k, v| [v, k] }, s.to_h { |x| [x, 1] }] }
+t("to_h pair") { s.to_h { 1 } }
+t("to_h length") { s.to_h { [1] } }
+t("deconstruct_keys") { [s.deconstruct_keys([:a]), s.deconstruct_keys(nil), s.deconstruct_keys([:a, :c]), s.deconstruct_keys([:a, :b, :c]), s.deconstruct_keys([])] }
+t("deconstruct_keys type") { s.deconstruct_keys(1) }
+t("pattern") { [(case s; in [Integer => x, y] then [x, y]; end), (case s; in { a: 1 => z } then z; end), (s in { c: }), (case s; in S[a:, b:] then a + b; end)] }
+t("ivars") { x = s.dup; x.instance_variable_set(:@z, 1); [x.instance_variables, x.dup.instance_variable_get(:@z), x == s, x.instance_variable_get(:@a)] }
+t("overridden") { c = Struct.new(:a, :b) { def size = 1; def [](i) = :no; def to_a = [] }; x = c.new(1, 2); y = []; x.each { |v| y << v }; [y, x, x == c.new(1, 2), x.to_h] }
+t("accessor redefined") { c = Struct.new(:a) { def a = super.to_s rescue :none; alias_method :old_a=, :a=; def a=(v); self.old_a = v * 2; end }; x = c.new(1); x.a = 4; [x[0], x.to_h] }
+t("splat") { a, (b, c) = 0, s; x, *y = *s; [a, b, c, x, y] }
+t("methods") { [S.instance_method(:a).arity, S.instance_method(:a=).arity, S.instance_methods(false).sort, S.new(3).method(:a).call, S.new(3).public_send(:a=, 1), [s].map(&:a)] }
+### struct_backtraces
+def t; yield; rescue => e; puts e.message, e.backtrace; end
+S = Struct.new(:a); K = Struct.new(:a, keyword_init: true)
+t { S.new(1, 2) }
+t { K.new(1) }
+t { K.new(b: 1) }
+t { S.new(1).freeze.send(:initialize) }
+t { Struct.new(:a, :a) }
+t { Struct.new(:a) { raise "in the body" } }
+class D < S; def initialize(x) = super(x, 1); end
+t { D.new(1) }
+t { S.new(1).each { raise "in each" } }
+t { S.new(1).to_h { 1 } }
+### struct_names_and_depth
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+s = Struct.new(:members, :a).new(1, 2)
+t("field called members") { [s.to_h { |k, v| [k, v] }, s.each_pair.to_a, s.each_pair { |k, v| p [k, v] }.equal?(s)] }
+C = Struct.new(:a) { def set = @__a = 7; def drop = remove_instance_variable(:@__a); def members = raise }
+c = C.new(1)
+t("instance variable") { [c.set, c.a, c.drop, c.a, c, c.to_h { |k, v| [k, v] }] }
+t("no such name") { c.instance_variable_get("@__ a") }
+t("block changes the field") { c.select { |x| c.a = x + 1 } }
+%i[== + ! <=> -@ `].push(:"", :"=").each { |m| t(m.inspect) { Struct.new(m) } }
+t("other names") { Struct.new(:[], :a?, :"b c", :@d).new(1, 2, 3, 4) }
+Node = Struct.new(:v, :next)
+def deep(n) = n.times.inject(nil) { |a, i| yield i, a }
+[-> { deep(100_000) { |i, a| Node.new(i, a) } }, -> { deep(100_000) { |_, a| [a] } }, -> { deep(100_000) { |_, a| { a: a } } }].each do |make|
+  Thread.new { x = make.call; y = make.call; t("==") { x == y }; t("hash") { x.hash }; t("inspect") { x.inspect } }.join
+end
+### names_beyond_ascii
+o = Object.new
+%w[@😀 @é٣ @٣ @1a @].each { |n| begin; p o.instance_variable_set(n, 1), o.instance_variable_get(n), o.instance_variable_defined?(n); rescue NameError => e; p e.message; end }
+p Struct.new(:"😀", :é).new(1), Struct.new("A😀", :a).new(2), Struct.new("Éa", :a).new(2)

@@ -335,43 +335,53 @@ public static partial class RT
         return h.ToHashCode();
     }
 
+    static int ContainerHash(Value v)
+    {
+        Chk();
+        // a structure that contains itself hashes to a constant as a whole, so equal ones hash alike
+        hashing ??= new(ReferenceEqualityComparer.Instance);
+        bool outer = hashing.Count == 0;
+        if (outer)
+            hashCycle = false;
+        if (!hashing.Add(v.O))
+        {
+            hashCycle = true;
+            return 0;
+        }
+        try
+        {
+            var h = new HashCode();
+            if (v.O is RArray a)
+                for (int i = 0; i < a.L && !hashCycle; i++)
+                    h.Add(HashOf(a.A[i]));
+            else if (v.O is RStruct o)
+            {
+                h.Add(o.Class.Real());
+                for (int i = 0; i < o.Count && !hashCycle; i++)
+                    h.Add(HashOf(o.Slot(i)));
+            }
+            else
+            {
+                int sum = 0; // the order of the entries does not matter
+                foreach (var (k, x) in ((RHash)v.O).Items())
+                    if (!hashCycle)
+                        sum += HashCode.Combine(HashOf(k), HashOf(x));
+                h.Add(sum);
+            }
+            return outer && hashCycle ? 0x5EED : h.ToHashCode();
+        }
+        finally
+        {
+            hashing.Remove(v.O);
+        }
+    }
+
     static int BuiltinHash(Value v)
     {
         if (v.O is RString s)
             return BytesHash(s);
         if (v.O is RArray or RHash)
-        {
-            // a structure that contains itself hashes to a constant as a whole, so equal ones hash alike
-            hashing ??= new(ReferenceEqualityComparer.Instance);
-            bool outer = hashing.Count == 0;
-            if (outer)
-                hashCycle = false;
-            if (!hashing.Add(v.O))
-            {
-                hashCycle = true;
-                return 0;
-            }
-            try
-            {
-                var h = new HashCode();
-                if (v.O is RArray a)
-                    for (int i = 0; i < a.L && !hashCycle; i++)
-                        h.Add(HashOf(a.A[i]));
-                else
-                {
-                    int sum = 0; // the order of the entries does not matter
-                    foreach (var (k, x) in ((RHash)v.O).Items())
-                        if (!hashCycle)
-                            sum += HashCode.Combine(HashOf(k), HashOf(x));
-                    h.Add(sum);
-                }
-                return outer && hashCycle ? 0x5EED : h.ToHashCode();
-            }
-            finally
-            {
-                hashing.Remove(v.O);
-            }
-        }
+            return ContainerHash(v);
         if (v.O is RBig b)
             return b.V.GetHashCode();
         if (v.O is RRange r)
@@ -493,6 +503,7 @@ public static partial class RT
 
     static readonly HashSet<string> ops =
     [
+        "`",
         "+",
         "-",
         "*",
@@ -537,7 +548,9 @@ public static partial class RT
 
     public static string Inspect(Value v)
     {
-        if (v.O is RArray or RHash || v.O is RObject and not RClass)
+        Chk();
+        // a Struct notices by itself that it is being inspected
+        if (v.O is RArray or RHash || v.O is RObject and not (RClass or RStruct))
         {
             insp ??= new(ReferenceEqualityComparer.Instance);
             if (!insp.Add(v.O))
@@ -645,6 +658,7 @@ public static partial class RT
     /// <summary>Runs an operation on two containers. Only once it is nested deeply does it start looking for cycles.</summary>
     static T Nested<T>(object a, object b, int op, T whenRecursive, Func<T> body)
     {
+        Chk();
         depth++;
         try
         {
@@ -666,6 +680,11 @@ public static partial class RT
                 $"comparison of {Kind(a)} with {(b.O == null || b.IsNil || b.IsFlo ? Inspect(b) : Kind(b))} failed"
             );
     }
+
+    static string IvName(Value s, Value v) =>
+        Str(v) is ['@', .. var name] n && PlainName(name)
+            ? n
+            : throw NameErr($"'{Str(v)}' is not allowed as an instance variable name", s, v);
 
     [CompiledCode(1)]
     public static bool IvDef(Value s, string n) => s.O is RObject o && o.Shape.Idx.ContainsKey(n);
@@ -766,6 +785,7 @@ public static partial class RT
                     IoObj io => new IoObj(c, io.Stream),
                     StringIOObj => new StringIOObj(c),
                     TimeObj => new TimeObj(c),
+                    RStruct r => new RStruct(c, r.Fields),
                     _ => new RObject(c),
                 };
                 n.Shape = o.Shape;
@@ -874,14 +894,6 @@ public static partial class RT
         DA(prim, "need_boundary", 2, 2, (s, b, a) =>
         {
             NeedBoundary(S(a[0]), a[1].N);
-            return Nil;
-        });
-        D1(prim, "attribute", (s, a) =>
-        {
-            // for Struct, whose members can have any name
-            var (c, n) = ((RClass)((RArray)a.O).A[0].O, Str(((RArray)a.O).A[1]));
-            Def(c, n, new AttrR(n));
-            Def(c, n + "=", new AttrW(n));
             return Nil;
         });
         D1(prim, "allocate", (s, a) => new RObject((RClass)a.O));
@@ -1069,13 +1081,13 @@ public static partial class RT
                 Lambda = true,
             }
         ));
-        D1(K, "instance_variable_get", (s, a) => IvAt(s, Str(a)));
+        D1(K, "instance_variable_get", (s, a) => IvAt(s, IvName(s, a)));
         DN(K, "instance_variable_set", (s, b, a) =>
         {
-            IvSetSlow(new IvSite(Str(a[0])), s, a[1]);
+            IvSetSlow(new IvSite(IvName(s, a[0])), s, a[1]);
             return a[1];
         });
-        D1(K, "instance_variable_defined?", (s, a) => IvDef(s, Str(a)));
+        D1(K, "instance_variable_defined?", (s, a) => IvDef(s, IvName(s, a)));
         D0(K, "instance_variables", s => new RArray(
             s.O is RObject o
                 ? o
@@ -1750,7 +1762,7 @@ public static partial class RT
             D0(M, "singleton_class?", s => ((RClass)s.O).IsSing);
             D1(CKernel, "remove_instance_variable", (s, a) =>
             {
-                var v = IvAt(s, Str(a));
+                var v = IvAt(s, IvName(s, a));
                 if (!IvDef(s, Str(a)))
                     throw Err(CNameError, $"instance variable {Str(a)} not defined for {AnyS(s)}");
                 var o = (RObject)s.O;
@@ -1799,6 +1811,7 @@ public static partial class RT
         ArrB();
         arrayBuiltins = CArray.M.ToArray();
         HashB();
+        StructB();
         var P = CProc;
         foreach (var n in new[] { "call", "()", "yield", "===", "[]" })
             Def(P, n, new ProcCall());

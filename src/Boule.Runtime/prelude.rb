@@ -1469,41 +1469,52 @@ module Boule::Interop
   end
 end
 class Struct
-  include Enumerable
-  def self.new(*names, keyword_init: false, &b)
-    c = Class.new(self)
-    c.define_singleton_method(:members) { names }
-    c.define_singleton_method(:new) { |*a, **kw, &blk| o = allocate; o.__send__(:initialize, *a, **kw, &blk); o }
-    c.define_singleton_method(:[]) { |*a, **kw| new(*a, **kw) }
-    names.each { |n| Primitive.attribute([c, n]) }
-    c.class_eval(&b) if b
-    c
+  def each
+    return to_enum(:each) { __size } unless block_given?
+    i = 0
+    while i < __size
+      yield __at(i)
+      i += 1
+    end
+    self
   end
-  def initialize(*a, **kw)
-    ms = self.class.members
-    raise ArgumentError, "struct size differs" if a.size > ms.size
-    if a.empty? && !kw.empty? then ms.each { |m| instance_variable_set("@#{m}", kw[m]) } else i = 0; ms.each { |m| instance_variable_set("@#{m}", a[i]); i += 1 } end
+  def each_pair(&b)
+    return to_enum(:each_pair) { __size } unless b
+    names = __members
+    two = b.arity > 1 && !b.lambda?
+    i = 0
+    while i < __size
+      two ? yield(names[i], __at(i)) : yield([names[i], __at(i)])
+      i += 1
+    end
+    self
   end
-  def members; self.class.members; end
-  def to_a; members.map { |m| instance_variable_get("@#{m}") }; end
-  def deconstruct; to_a; end
-  def deconstruct_keys(keys)
-    return to_h if keys.nil?
-    raise TypeError, "wrong argument type #{keys.class} (expected Array or nil)" unless keys.is_a?(Array)
+  def select(&b); b ? __select(&b) : to_enum(:select) { __size }; end
+  def filter(&b); b ? __select(&b) : to_enum(:filter) { __size }; end
+  def __select
+    r = []
+    i = 0
+    while i < __size
+      r << __at(i) if yield(__at(i))
+      i += 1
+    end
+    r
+  end
+  def to_h
+    return __to_h unless block_given?
+    names = __members
     h = {}
-    return h if keys.size > members.size
-    keys.each { |k| members.include?(k) ? h[k] = __send__(k) : break }
+    i = 0
+    while i < __size
+      x = yield(names[i], __at(i))
+      a = Primitive.try_ary(x) or raise TypeError, "wrong element type #{x.class} (expected array)"
+      raise ArgumentError, "element has wrong array length (expected 2, was #{a.size})" unless a.size == 2
+      h[a[0]] = a[1]
+      i += 1
+    end
     h
   end
-  def each(&b); to_a.each(&b); end
-  def to_h; h = {}; members.each { |m| h[m] = __send__(m) }; h; end
-  def ==(o); o.class == self.class && to_a == o.to_a; end
-  def eql?(o); self == o; end
-  def hash; to_a.hash; end
-  def [](k); k.is_a?(Integer) ? to_a[k] : __send__(k); end
-  def []=(k, v); __send__("#{k}=", v); end
-  def inspect; "#<struct #{self.class.name ? self.class.name + " " : ""}#{members.map { |m| "#{m}=#{__send__(m).inspect}" }.join(", ")}>"; end
-  def to_s; inspect; end
+  Primitive.same_methods(self, :select, :filter)
 end
 class Set
   include Enumerable
