@@ -324,6 +324,15 @@ public class RClass : RObject
     public Dictionary<string, Code> Cache = new();
     public Site InitSite;
 
+    /// <summary>The refinements that `refine` made in this module. They are active in its blocks.</summary>
+    internal Refinements Refines;
+
+    /// <summary>What `using` with this module activates, those that must go in front last. Throws if it cannot be used.</summary>
+    internal virtual IEnumerable<Refinement> ForUsing() =>
+        IsMod
+            ? Ancestors().Reverse().SelectMany(m => m.Refines?.All ?? [])
+            : throw Err(CTypeError, "wrong argument type Class (expected Module)");
+
     public RClass(string n, RClass s, bool mod = false)
         : base(null)
     {
@@ -349,7 +358,8 @@ public class RClass : RObject
     {
         int epoch = MethodEpoch; // a change from now on makes this stale again
         var l = new List<RClass>();
-        var sup = Super?.Ancestors() ?? [];
+        // alias, private and instance_methods in a refinement also see the methods of what it refines
+        var sup = (this is Refinement r ? r.Target : Super)?.Ancestors() ?? [];
         // each goes in front of those before it, except for what it shares with them
         void AddMods(List<RClass> mods)
         {
@@ -449,6 +459,31 @@ public abstract class Code
     public RClass CopiedFrom;
     public Vis V;
     public Cref Cref;
+
+    /// <summary>
+    /// The refinements that are active in it. `using` changes them for the code after it, and for the blocks around that code, also
+    /// those that have become methods.
+    /// </summary>
+    public Refinements Refs
+    {
+        [MethodImpl(256)]
+        get => refsOf == null ? refs : refsOf.Refs;
+        set
+        {
+            if (refsOf == null)
+                refs = value;
+            else
+                refsOf.Refs = value;
+        }
+    }
+    Refinements refs;
+
+    /// <summary>For a method made of a block, the code around the block.</summary>
+    private protected Code refsOf;
+
+    /// <summary>Where the IL comes from, if it was made from a def.</summary>
+    internal virtual LazyUnit Source => MadeFrom;
+    internal LazyUnit MadeFrom;
     public int Arity = -1;
 
     /// <summary>The most arguments it takes, if Arity does not tell: -1 no limit or not known, -2 it requires keywords.</summary>
@@ -625,6 +660,12 @@ public abstract class Proc : RBasic
     public Proc OuterBlk;
     public bool Lambda,
         Dead;
+
+    /// <summary>A block in a file that deals with refinements. See RT.AsBody.</summary>
+    public bool Scoped;
+
+    /// <summary>For a copy that runs as the body of a class: the block that a break in it ends.</summary>
+    internal Proc CopyOf;
     public int Arity,
         MaxArgs = -1;
 
@@ -861,6 +902,10 @@ public sealed class CodeProc : BN
     public Value Recv;
     public bool Sym; // method object / Symbol#to_proc
     Site site;
+    Refinements active; // for a symbol where refinements are
+
+    [MethodImpl(256)]
+    Code Target(Value r) => active == null ? Look(site, r) : LookOn(site, r, active, null);
 
     (Value, Value[]) Split(Value[] a)
     {
@@ -869,9 +914,10 @@ public sealed class CodeProc : BN
         return (a[0], a[1..]);
     }
 
-    public static CodeProc FromSym(string n) =>
+    public static CodeProc FromSym(string n, Refinements active = null) =>
         new()
         {
+            active = active,
             Sym = true,
             Lambda = true,
             Arity = -2,
@@ -879,25 +925,25 @@ public sealed class CodeProc : BN
         };
 
     public override Value Call1(Value s, Proc b, Value x) =>
-        Sym ? Look(site, x).Call0(x, b) : C.Call1(Recv, b, x);
+        Sym ? Target(x).Call0(x, b) : C.Call1(Recv, b, x);
 
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (!Sym)
             return C.CallN(Recv, b, a);
         var (r, q) = Split(a);
-        return Look(site, r).CallN(r, b, q);
+        return Target(r).CallN(r, b, q);
     }
 
     public override async Task<Value> ACall1(Value s, Proc b, Value x) =>
-        Sym ? await Look(site, x).ACall0(x, b) : await C.ACall1(Recv, b, x);
+        Sym ? await Target(x).ACall0(x, b) : await C.ACall1(Recv, b, x);
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         if (!Sym)
             return await C.ACallN(Recv, b, a);
         var (r, q) = Split(a);
-        return await Look(site, r).ACallN(r, b, q);
+        return await Target(r).ACallN(r, b, q);
     }
 }
 
@@ -909,11 +955,44 @@ public abstract class LazyUnit
     public Code Get() => real ??= Load();
 
     protected abstract Code Load();
+
+    /// <summary>The same method with calls that see refinements, for import_methods. Null if there is none.</summary>
+    protected internal virtual LazyUnit ForRefinements() => null;
 }
 
 /// <summary>A method stored in a precompiled assembly, looked up by type name.</summary>
-public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor) : LazyUnit
+/// <param name="start">Where the def is in the source, for a method that import_methods can take; see ForRefinements.</param>
+public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int start = SavedUnit.NotImportable) : LazyUnit
 {
+    public const int NotImportable = -1,
+        SeesRefinements = -2;
+
+    static readonly ConditionalWeakTable<System.Reflection.Assembly, Func<(byte[] Text, int Line)>> sources = new();
+
+    /// <summary>Remembers where the source of a loaded assembly is, given its main program.</summary>
+    public static Code WithSource(Code main, Func<(byte[] Text, int Line)> source)
+    {
+        sources.AddOrUpdate(main.GetType().Assembly, source);
+        return main;
+    }
+
+    protected internal override LazyUnit ForRefinements()
+    {
+        if (start < 0)
+            return start == SeesRefinements ? this : null;
+        var assembly = Type.GetTypeFromHandle(anchor).Assembly;
+        var type = assembly.GetType(typeName);
+        var frame = ((RubyFrameAttribute)Attribute.GetCustomAttribute(type, typeof(RubyFrameAttribute))).Info;
+        if (!sources.TryGetValue(assembly, out var source))
+            throw Err(
+                CNotImpl,
+                $"import_methods needs the source of {frame.File}, which is not in the DLL. "
+                    + "Methods of a file that itself uses refinements can be imported without it"
+            );
+        var (text, line) = source();
+        return Host.CompileMethod(text, frame.File, line, start, frame.Label);
+    }
+
     protected override Code Load() =>
         (Code)
             RuntimeHelpers.GetUninitializedObject(
@@ -927,6 +1006,11 @@ public sealed class LazyCode(LazyUnit u) : Code
     public LazyCode(string tn, RuntimeTypeHandle h)
         : this(new SavedUnit(tn, h)) { }
 
+    public LazyCode(string tn, RuntimeTypeHandle h, int start)
+        : this(new SavedUnit(tn, h, start)) { }
+
+    internal override LazyUnit Source => u;
+
     Code r;
 
     public Code Real()
@@ -939,6 +1023,8 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.Name = Name;
         c.V = V;
         c.Cref = Cref;
+        c.Refs = Refs;
+        c.MadeFrom = u;
         c.DefTarget = DefTarget;
         c.Arity = Arity;
         c.SameAs(this);
@@ -1030,10 +1116,19 @@ public sealed class ProcMethod : MN
         // super and __method__ in the block mean this method; constants and def still mean the place where it was written
         Written = RT.Lexical(p.Home);
         Cref = Written?.Cref;
+        refsOf = Written;
         Attach(p);
     }
 
-    internal readonly Code Written;
+    internal Code Written { get; private set; }
+
+    /// <summary>The same method, but the block is somewhere else.</summary>
+    internal ProcMethod WrittenIn(Code place)
+    {
+        var c = (ProcMethod)Clone();
+        c.Written = c.refsOf = place;
+        return c;
+    }
 
     void Attach(Proc p)
     {
@@ -1250,12 +1345,25 @@ public sealed class KeepKw : MN
 }
 
 [StackTraceHidden]
-public sealed class Send : MN
+public sealed class Send : MN, ICallerAware
 {
+    Code caller; // only for a site that asks each time
+
+    public Code For(Refinements active, Code from)
+    {
+        var c = (Send)Clone();
+        c.Refs = active;
+        c.caller = from;
+        return c;
+    }
+
     (Code, Value[]) R(Value s, Value[] a)
     {
         var n = Str(a[0]);
-        return (Resolve(s, n, true, false), a[1..]);
+        var m = Resolve(s, n, true, false, Refs);
+        if (m is ICallerAware aware && (Refs != null || caller != null))
+            m = aware.For(Refs, caller);
+        return (m, a[1..]);
     }
 
     public override Value CallN(Value s, Proc b, Value[] a)
@@ -1271,9 +1379,18 @@ public sealed class Send : MN
     }
 }
 
-public sealed class InstExec : MN
+public sealed class InstExec : MN, ICallerAware
 {
     public bool Eval;
+
+    public Code For(Refinements active, Code caller)
+    {
+        if (active == Refs)
+            return this;
+        var c = Clone();
+        c.Refs = active;
+        return c;
+    }
 
     Value[] A(Value s, Value[] a) => Eval ? [s] : a;
 
@@ -1281,16 +1398,22 @@ public sealed class InstExec : MN
         b == null
             ? (
                 Eval && a.Length > 0
-                    ? EvalIn(s, s.O is RClass ? Sing(s) : null, a)
+                    ? EvalIn(s, s.O is RClass ? Sing(s) : null, a, Refs)
                     : throw Err(
                         CArgumentError,
                         "wrong number of arguments (given 0, expected 1..3)"
                     )
             )
+            : s.O is RClass c && b.Scoped ? InClass(c, b, A(s, a))
             : Un(b.CallN(s, null, A(s, a)));
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
-        Un(await b.ACallN(s, null, A(s, a)));
+        s.O is RClass c && b is { Scoped: true }
+            ? await AInClass(c, b, A(s, a))
+            : Un(await b.ACallN(s, null, A(s, a)));
+
+    static async Task<Value> AInClass(RClass c, Proc b, Value[] a) =>
+        Un(await AsBody(b, c).ACallN(c, null, a));
 }
 
 public delegate Value F0(Value s);
@@ -1325,8 +1448,12 @@ public sealed class Entry
     public readonly Entry Next;
     public readonly int Depth;
 
-    public Entry(RClass c, Code t, Entry n = null)
+    /// <summary>The refinements that were active at the call.</summary>
+    public readonly Refinements Refs;
+
+    public Entry(RClass c, Code t, Entry n = null, Refinements active = null)
     {
+        Refs = active;
         Cls = c;
         T = t;
         if (n != null && n != Invalid && n.Depth < 7)
@@ -1345,6 +1472,9 @@ public sealed class Site
     public string Name;
     public bool Fcall,
         Vcall;
+
+    /// <summary>Must not keep the method, because it depends on more than the class: send(:using, ...).</summary>
+    public bool Fresh;
     public bool Reg;
 }
 
@@ -1372,8 +1502,13 @@ public sealed class Holder(object o) : RBasic
 public interface ICompilerHost
 {
     Code CompileFile(byte[] source, string file);
-    Code CompileString(string source, string file, int line);
+
+    /// <param name="refined">The code will run where refinements are active.</param>
+    Code CompileString(string source, string file, int line, bool refined = false);
     Proc CompileEval(string source, string file, int line, BindObj binding);
+
+    /// <summary>The def that starts at a byte of the source, with calls that see refinements.</summary>
+    LazyUnit CompileMethod(byte[] source, string file, int line, int start, string label);
 }
 
 public sealed class Scope
@@ -1569,6 +1704,7 @@ public static partial class RT
     public static RClass CBasic,
         CObject,
         CModule,
+        CRefinement,
         CClass,
         CKernel,
         CComparable,
@@ -2006,7 +2142,7 @@ public static partial class RT
 
     public static Value RxOnce(RxLitSite s, string x, int f) => s.R ??= MkRx(x, f);
 
-    public static Value EvalIn(Value self, RClass c, Value[] a)
+    public static Value EvalIn(Value self, RClass c, Value[] a, Refinements active = null)
     {
         var h = new BodyCode { Cref = c == null ? null : new Cref(c, null), DefTarget = c };
         if (c == null && self.O is RObject)
@@ -2014,8 +2150,10 @@ public static partial class RT
         var k = Host.CompileString(
             Str(a[0]),
             a.Length > 1 ? Str(a[1]) : "(eval)",
-            a.Length > 2 ? (int)a[2].N : 1
+            a.Length > 2 ? (int)a[2].N : 1,
+            active != null
         );
+        k.Refs = active;
         k.Cref = h.Cref;
         k.DefTarget = h.DefTarget;
         k.Owner = c;
@@ -2072,6 +2210,8 @@ public static partial class RT
         bool elsewhere = false;
         if (a.Length > 1 && a[1].O is BindObj o)
             (b, elsewhere) = (o, true);
+        else if (Str(a[0]).Contains("using")) // it lasts until the end of the string; with a binding, longer
+            b.Home = b.Home.Clone();
         var result = EvalB(
             Str(a[0]),
             b,
@@ -2234,11 +2374,17 @@ public static partial class RT
 
     // ---- slow paths
     [MethodImpl(8)]
-    static Code Miss(Site s, Value r)
+    static Code Miss(Site s, Value r, Refinements active = null, Code caller = null)
     {
         var c = ClassOf(r);
         int epoch = MethodEpoch;
-        var t = Resolve(r, s.Name, s.Fcall, s.Vcall);
+        var t = Resolve(r, s.Name, s.Fcall, s.Vcall, active);
+        if (t is ICallerAware aware && (active != null || caller != null))
+        {
+            if (aware.PerCall || s.Fresh)
+                return aware.For(active, caller);
+            t = aware.For(active, null);
+        }
         lock (sites)
         {
             if (!s.Reg)
@@ -2249,14 +2395,14 @@ public static partial class RT
                 l.Add(s);
             }
             if (epoch == MethodEpoch) // otherwise t may be out of date already
-                s.E = new Entry(c, t, s.E);
+                s.E = new Entry(c, t, s.E, active);
         }
         return t;
     }
 
-    public static Code Resolve(Value r, string n, bool fcall, bool vcall)
+    public static Code Resolve(Value r, string n, bool fcall, bool vcall, Refinements active = null)
     {
-        var t = ClassOf(r).Find(n);
+        var t = active != null ? active.Find(ClassOf(r), n) : ClassOf(r).Find(n);
         if (t is LazyCode lz)
         {
             t = lz.Real();
@@ -2266,7 +2412,9 @@ public static partial class RT
                     c.Cache[n] = t;
         }
         if (t != null && (t.V == Vis.Public || fcall || t.V == Vis.Protected))
-            return t;
+            return active != null && IsBuiltInInject(t)
+                ? new InjectIn(t, active)
+                : t;
         var mm = ClassOf(r).Find("method_missing");
         if (mm != null && mm.Owner != CBasic)
             return new Missing(n, mm);
@@ -2289,6 +2437,7 @@ public static partial class RT
         : r.O == TrueO ? "true"
         : r.O == FalseO ? "false"
         : r.O == Main ? "main"
+        : r.O is Refinement f ? "module " + f.Label
         : r.O is RClass c ? (c.IsMod ? "module " : "class ") + c.Name
         : "an instance of " + ClassOf(r).Real().Name;
 
@@ -2326,13 +2475,17 @@ public static partial class RT
             c.M[twin] = copy;
             Invalidate(twin);
         }
-        if (
-            (c == CInteger || c == CFloat || c == CArray || c == CNumeric || c == CComparable)
-            && !char.IsLetter(n[0])
-        )
-            BopRedef = true;
+        var refined = c as Refinement;
+        if ((refined?.Target ?? c) is var k && HasFastOperators(k) && !char.IsLetter(n[0]))
+            if (refined != null)
+                Refinements.NoteOperator(refined);
+            else
+                BopRedef = true;
         Invalidate(n == "method_missing" ? null : n);
     }
+
+    static bool HasFastOperators(RClass c) =>
+        c == CInteger || c == CFloat || c == CArray || c == CNumeric || c == CComparable;
 
     public static RObject MkExc(RClass c, string m)
     {
@@ -2445,6 +2598,7 @@ public static partial class RT
                 ? k
                 : from.DefTarget ?? from.Owner ?? CObject;
         m.Cref = from.Cref;
+        m.Refs = from.Refs;
         if (t == CObject && from.DefTarget == null && from.Cref == null && Booted)
             m.V = Vis.Private;
         if (from.DefVis != Vis.Public && t == from.DefTarget)
@@ -2458,6 +2612,7 @@ public static partial class RT
     public static Value DefS(Code m, Code from, Value recv, string n)
     {
         m.Cref = from.Cref;
+        m.Refs = from.Refs;
         Def(Sing(recv), n, m);
         return RSymbol.Get(n);
     }
@@ -2526,6 +2681,7 @@ public static partial class RT
     public static Value RunBody(Code b, RClass c, Code from)
     {
         b.Cref = new Cref(c, from.Cref);
+        b.Refs = from.Refs;
         b.DefTarget = c;
         b.Owner = c;
         return b.Call0(c, null);
@@ -2884,7 +3040,9 @@ public static partial class RT
     static Proc NoBlk() => throw Err(CLocalJump, "no block given (yield)");
 
     static Code FindSuper(Value self, Code home) =>
-        ClassOf(self).FindAfter(home.CopiedFrom ?? home.Owner, home.Name);
+        home.Refs == null && home.Owner is not Refinement
+            ? ClassOf(self).FindAfter(home.CopiedFrom ?? home.Owner, home.Name)
+            : Refinements.Super(ClassOf(self), home);
 
     public static Code SuperM(Value self, Code home)
     {
@@ -2892,10 +3050,11 @@ public static partial class RT
             return sm is LazyCode lz ? lz.Real() : sm;
         if (home.Name == null)
             throw Err(CNoMethodError, "super called outside of method");
-        if (!ClassOf(self).Is(home.Owner))
+        var owner = home.Owner is Refinement r ? r.Target : home.Owner;
+        if (!ClassOf(self).Is(owner))
             throw Err(
                 CTypeError,
-                $"self has wrong type to call super in this context: {ClassOf(self).Real().Name} (expected {Inspect(home.Owner)})"
+                $"self has wrong type to call super in this context: {ClassOf(self).Real().Name} (expected {Inspect(owner)})"
             );
         if (ClassOf(self).Find("method_missing") is { } mm && mm.Owner != CBasic)
             return new Missing(home.Name, mm, true);
@@ -2944,6 +3103,7 @@ public static partial class RT
     {
         if (block.Lambda)
             return v;
+        block = block.CopyOf ?? block;
         if (block.Dead || block.Context != Context)
             throw Err(CLocalJump, "break from proc-closure");
         return new(new UnwObj { Tag = block, V = v });

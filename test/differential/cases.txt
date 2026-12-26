@@ -1129,3 +1129,637 @@ w = W.new; class << w; private :m; public :m; end
 p w.m, w.clone.m
 class X; def method_missing(n, *a) = super; def none = super; end
 p try { X.new.none }, try { X.new.other }
+### refinements
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message.lines.first&.chomp}"; end; puts "#{n}: #{r.inspect}"; end
+class C; def foo = "C"; def bar = "bar:" + foo; def self.s = "s"; end
+class D < C; def foo = "D>" + super; end
+module P; def pre = "P"; end; class C; prepend P; end
+module R1; refine(C) { def foo = "R1>" + super; def only = "only1"; def pre = "R1p>" + super; private def pv = 1 }; end
+module R2; refine(C) { def foo = "R2>" + super; def only2 = only rescue "nope" }; end
+pr = proc { C.new.foo }
+def early = C.new.foo
+t("early0") { C.new.foo }
+2.times { |i| using R1 if i == 1; t("loop#{i}") { C.new.foo } } rescue p $!
+t("before") { C.new.foo }
+using R1
+t("R1") { C.new.foo }
+t("prblk") { pr.call }
+t("early") { early }
+t("sub") { D.new.foo }
+t("pre") { C.new.pre }
+t("bar") { C.new.bar }
+t("only") { C.new.only }
+t("priv") { C.new.pv }
+t("privsend") { C.new.send(:pv) }
+t("pubsend2") { C.new.public_send(:only) }
+t("resp") { [C.new.respond_to?(:only), C.new.respond_to?(:pv), C.new.respond_to?(:pv, true)] }
+t("imeth") { [C.instance_method(:only).bind(C.new).call, C.instance_methods(false).sort, C.method_defined?(:only), C.new.methods.include?(:only)] }
+t("symproc") { [C.new].map(&:only) }
+t("symproc2") { m = :only; [C.new].map(&m) }
+t("symproc3") { :only.to_proc.call(C.new) }
+t("sendsend") { C.new.send(:send, :only) }
+t("__send__") { C.new.__send__(:only) }
+t("sendvia") { C.new.method(:send).call(:only) }
+t("try defined") { [defined?(C.new.only), defined?(C.new.zork)] }
+t("eval") { eval("C.new.only") }
+t("ieval") { C.new.instance_eval("only") }
+t("ceval") { C.class_eval("C.new.only") }
+t("ieval b") { C.new.instance_eval { only } }
+using R2
+t("R2") { C.new.foo }
+t("only2") { C.new.only2 }
+t("mods") { Module.used_modules }
+t("refs") { Module.used_refinements }
+t("rr") { R1.refinements }
+t("tgt") { R1.refinements[0].target }
+class X; t("incls") { C.new.foo }; t("um") {Module.used_modules}; def self.z = Module.used_modules; end
+t("um2") { X.z }
+t("inmeth") { def uu; using R1; end; uu }
+t("clsusing") { class X; using R1; end }
+t("umeth") { class X; def self.zz; using R1; end; zz; end }
+t("onother") { X.send(:using, R1) }
+t("onother2") { class X; Y=Class.new; Y.send(:using, R1); end }
+t("selfsend") { class X; send(:using, R1).inspect; end }
+t("mainsend") { send(:using, R1).inspect }
+t("arg") { using 3 }
+t("argc") { using C }
+t("refine cls") { class X; refine(String) {}; end }
+t("refine blk") { Module.new { b = proc {}; refine(String, &b) } }
+t("refine sym") { Module.new { refine(String, &:foo) } }
+t("refine none") { Module.new { refine(String) } }
+t("refine bad") { Module.new { refine(3) {} } }
+t("refine noargs") { Module.new { refine {} } }
+t("include in R") { Module.new { refine(String) { include Comparable } } }
+t("prepend in R") { Module.new { refine(String) { prepend Comparable } } }
+t("extend obj") { Object.new.extend(R1.refinements[0]) }
+t("include ref") { Class.new { include R1.refinements[0] } }
+t("evalusing") { eval("using R1; 1") }
+t("usepriv") { self.using R1 }
+### refinements_everywhere
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message.lines.first&.chomp}"; end; puts "#{n}: #{r.inspect}"; end
+class C; attr_accessor :v; def initialize(v=0) = @v = v; def foo = "C"; def [](i) = "C[#{i}]"; def ==(o) = false; def ===(o) = false; def +(o) = "C+"; def to_s = "Cs"; def !; "C!"; end; def self.make = "make"; def coerce(o) = [o, 7]; def -@ = "neg"; end
+class E < C; def foo = "E>" + super; end
+module Mo; def mo = "Mo"; end; class C; include Mo; end
+module R
+  LIM = 5
+  refine C do
+    def [](i) = "R[#{i}]" + super
+    def []=(i, x); @v = [i, x]; end
+    def ==(o) = "R=="
+    def ===(o) = true
+    def =~(o) = "R=~"
+    def +(o) = "R+" + super
+    def to_s = "Rs"
+    def ! = "R!"
+    def -@ = "R" + super
+    def v=(x); @v = x * 2; end
+    def v = @v.is_a?(Integer) ? @v + 1000 : @v
+    def call(*a) = [:call, a]
+    def to_a = [1, 2]
+    def to_ary = [3, 4]
+    def to_proc = proc { |x| [x, :rp] }
+    def each; yield 9; yield 8; end
+    def deconstruct = [5, 6]
+    def deconstruct_keys(k) = { a: 1 }
+    def lim = LIM
+    def method_missing(n, *a) = [:mm, n]
+    def respond_to_missing?(*) = true
+    def blk = yield(1, 2)
+    def blk2(&b) = b.call(4)
+    attr_accessor :acc
+    define_method(:dm) { |x = 1| [x, lim] }
+    alias foo2 foo
+    alias_method :foo3, :lim
+    def viaself = lim + self.lim + send(:lim)
+    def kw(a, k: 1, **o) = [a, k, o]
+    def to_hash = { zz: 1 }
+    def <=>(o) = 0
+    def coerce(o) = [o, 70]
+    def inspect = "RI"
+    def hash = 1
+    def eql?(o) = true
+    def to_str = "RSTR"
+    protected def prot = 1
+  end
+  refine C.singleton_class do
+    def make = "R" + super
+    def new2 = new(5).v
+  end
+  refine Integer do
+    def +(o) = "i+"
+    def *(o) = super(o) + 1
+    def <(o) = true
+    def to_s = "int"
+    def succ = 77
+    def twice = self * 2
+  end
+  refine Array do
+    def [](i) = "a[]"
+    def <<(x) = "a<<"
+    def each = "each!"
+    def sum = "s"
+    def empty? = "e"
+  end
+  refine Hash do
+    def [](i) = "h[]"
+  end
+  refine String do
+    def ==(o) = "s=="
+    def +(o) = "s+"
+    def %(o) = "s%"
+    def length = super + 1000
+    def =~(o) = "s=~"
+    def freeze = "fr"
+    def -@ = "sneg"
+    def ===(o) = true
+  end
+  refine NilClass do; def nn = "nn"; def to_s = "nil!"; def & (o) = "n&"; end
+  refine Symbol do; def to_proc = proc { |x| [:sp, x] }; end
+  refine Regexp do; def ===(o) = true; def =~(o) = "rx" ; end
+  refine Kernel do; def kern = "kern"; def puts(*a) = super("k:", *a); end
+  refine Mo do; def mo = "RMo" + super; end
+  refine Object do; def ob = "ob"; end
+  refine Module do; def ===(o) = "M==="; end
+  refine Range do; def ===(o) = true; def each = "re"; end
+end
+module Late; end
+using R
+c = C.new
+t("aref") { c[1] }
+t("aset") { c[1] = 2; c.v }
+t("eq") { [c == 1, c != 1, c === 1, c =~ 1] }
+t("plus") { [c + 1, (d = c; d += 1; d)] }
+t("interp") { "#{c} #{1} #{nil} #{"x"}" }
+t("not") { [!c, (not c), c.!] }
+t("neg") { -c }
+t("attr") { c.v = 4; a = c.v; c.v += 1; b = c.v; c.v ||= 3; c.v &&= 9; [a, b, c.v] }
+t("idxop") { c[1] ||= 3; c[1] += "z"; c.v }
+t("call") { c.(1, 2) }
+t("ampobj") { [1].map(&c) }
+t("ampsym") { [1].map(&:zork) }
+t("for") { r = []; for x in c; r << x; end; r }
+t("case") { case 1; when c then "R"; else "no"; end }
+t("case str") { case "zz"; when "a" then "R"; else "no"; end }
+t("case rx") { case "zz"; when /a/ then "R"; else "no"; end }
+t("case mod") { case 1; when String then "R"; else "no"; end }
+t("case rng") { case 100; when 1..2 then "R"; else "no"; end }
+t("case splat") { case 1; when *[c] then "R"; else "no"; end }
+t("case int") { case 1; when 1 then "R"; else "no"; end }
+t("in val") { case "q"; in "z" then "R"; else "no"; end }
+t("lim") { c.lim }
+t("mm") { c.zork }
+t("resp") { c.respond_to?(:zork) }
+t("blk") { [c.blk { |a, b| [a, b] }, c.blk2 { |a| a }] }
+t("acc") { c.acc = 5; c.acc }
+t("dm") { [c.dm, c.dm(3)] }
+t("alias") { [c.foo2, c.foo3] }
+t("viaself") { c.viaself }
+t("kw") { c.kw(1, k: 3, z: 4) }
+t("dsplat") { c.kw(1, **c) }
+t("singl") { [C.make, C.new2, E.make] }
+t("int") { [1 + 1, 2 * 3, 5 < 1, 5.to_s, 1.succ, 4.twice, 5 > 1] }
+t("intop") { x = 1; x += 1; x }
+t("inject") { [[1, 2].inject(:+), [1, 2].inject(0) { |a, b| a * b }, [3,4].map(&:succ), [3,4].reduce(1, :*)] }
+t("arr") { a = [1]; [a[0], a << 2, a.each, a.sum, a.empty?] }
+t("hash") { h = {1=>2}; h[1] }
+t("str") { ["a" == "a", "a" + "b", "a" % 1, "abc".length, "a" =~ /a/, "a".freeze, -"a", "a" != "a"] }
+t("rx") { [/a/ =~ "b", /a/ === "b"] }
+t("nil") { [nil.nn, nil.to_s, nil & 1, nil&.nn] }
+t("kern") { [kern, self.kern, 5.kern] }
+puts "hi"
+t("mo") { [c.mo, E.new.mo] }
+t("ob") { [ob, 3.ob, nil.ob] }
+t("sub") { E.new.foo }
+t("sub to_s") { "#{E.new}" }
+t("defd") { [defined?(c.lim), defined?(kern), defined?(ob()), defined?(c.prot)] }
+t("puts-ish") { [c].join }
+t("to_str") { "a".concat(c) rescue $!.class }
+t("sort") { [c, c].sort.size rescue $!.class }
+t("coerce") { 1 - c rescue $!.class }
+t("safe") { [c&.lim, nil&.lim] }
+t("while") { i = 0; i = i.succ while i < 5 && i != 77; i }
+t("if lt") { 5 < 1 ? "R" : "n" }
+t("if not") { (if !c then "R" else "n" end) }
+t("rescue mod") { begin; raise "x"; rescue ArgumentError; "R"; end }
+t("range each") { (1..2).each }
+t("times") { 2.times.to_a }
+class Sup; def z = "Sup"; def y = "Supy"; end
+class Sub < Sup; def z = "Sub>" + super; define_method(:y) { "Suby>" + super() }; end
+module RS; refine(Sup) { def z = "RSup>" + super; def y = "RSy>" + super; def w = "RSw" }; end
+using RS
+class Sub2 < Sup; def z = "Sub2>" + super; def w = "Sub2w>" + super; def zd = defined?(super); def z2; [1].map { z3 }.first; end; def z3 = "z3"; end
+using Module.new { refine(Sup) { def y = "2y>" + super } }
+class Sub3 < Sup; def y = "Sub3>" + super; end
+t("super2") { [Sub3.new.y, Sup.new.y] }
+module Im; def im = "im:" + im2; def im2 = "im2"; end
+module RI; refine(String) { import_methods Im; def direct = im }; end
+using RI
+t("import") { ["a".im, "a".direct] }
+t("import cls") { Module.new { refine(String) { import_methods String } } }
+t("in class") { class C; def q = lim; end; c.q }
+t("module_eval") { C.class_eval { new.lim } }
+t("class.new") { Class.new { def x = C.new.lim }.new.x }
+t("thread") { Thread.new { c.lim }.value }
+t("fiber") { Fiber.new { Fiber.yield c.lim; c.blk { |a, b| Fiber.yield a }; 3 }.then { |f| [f.resume, f.resume, f.resume] } }
+t("bind") { b = binding; b.eval("C.new.lim") }
+t("tos obj") { c.instance_exec { "#{self}" } }
+t("comparable") { c.eql?(1) }
+t("hashkey") { {c => 1}[c] }
+t("ostr") { "a".then { |x| x.length } }
+t("const") { Module.new { refine(String) { QQ = 1; def qq = QQ } }; QQ }
+t("selfm") { m = Module.new { refine(String) { def self.sm = [self.class, 1]; $sm = sm } }; $sm }
+t("ivar") { Module.new { @x = 1; refine(String) { $iv = @x } }; $iv }
+t("remove") { m = Module.new { refine(C) { def aa = 1; remove_method :aa } }; using m; c.aa }
+### refinements_scope
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message.lines.first&.chomp}"; end; puts "#{n}: #{r.inspect}"; end
+class C; def foo = "C"; def m1 = "m1"; end
+module R1; refine(C) { def foo = "R1>#{super}"; def only = "only" }; end
+module R2; refine(C) { def foo = "R2>#{super}" }; end
+t("e1") { eval("using R1; C.new.foo") }
+t("e1 after") { C.new.foo }
+b = binding
+t("e2") { eval("using R1; C.new.foo", b) }
+t("e2 after") { C.new.foo }
+t("e2 b") { eval("C.new.foo", b) }
+b2 = binding
+t("e2 b2") { eval("C.new.foo", b2) }
+class Sup; def z = "Sup"; def y = "Supy"; def q = "q"; end
+class Sub < Sup; def z = "Sub>#{super}"; def y = "Suby>#{super()}"; end
+module RS; refine(Sup) { def z = "RSup>#{super}"; def y = "RSy>#{super}"; def w = "RSw" }; end
+t("before") { [Sub.new.z, Sup.new.z] }
+using RS
+class Sub2 < Sup; def z = "Sub2>#{super}"; def w = "Sub2w>#{super}"; def zd = defined?(super); def nn = super; def q = [1].map { super() }; end
+t("super") { [Sub.new.z, Sub2.new.z, Sub2.new.w, Sup.new.z, Sub.new.y, Sub2.new.q, Sub2.new.zd] }
+t("nn") { Sub2.new.nn }
+using Module.new { refine(Sup) { def y = "2y>#{super}" } }
+class Sub3 < Sup; def y = "Sub3>#{super}"; end
+t("super2") { [Sub3.new.y, Sup.new.y] }
+module Im; def im = "im:#{im2}"; def im2 = "im2"; def len = super; def lim = "abc".im2; end
+module RI; refine(String) { import_methods Im; def direct = im }; end
+using RI
+t("import") { ["a".im, "a".direct, "a".lim] }
+t("import super") { "a".len }
+# refine of superclass and class
+module RT2; refine(Sup) { def k = "Sup.k" }; refine(Sub) { def k = "Sub.k>#{super}"; def z = "RSub>#{super}" }; end
+using RT2
+t("rsuper") { [Sub.new.k, Sub.new.z] }
+# prepend
+module Pr; def pf = "Pr>#{super}"; end
+class PC; def pf = "PC"; prepend Pr; end
+class PD < PC; end
+module RP; refine(PC) { def pf = "RP>#{super}" }; refine(Pr) { def pf = "RPr>#{super}" }; end
+using RP
+module Inc; def ii = "Inc"; end
+class IC; include Inc; end
+module RInc; refine(Inc) { def ii = "RInc>#{super}" }; end
+using RInc
+t("inc") { IC.new.ii }
+class IC; def ii = "IC>#{super}"; end
+t("inc2") { IC.new.ii }
+module Inc2; def ii = "Inc2"; end
+class IC2; include Inc; include Inc2; end
+t("inc3") { IC2.new.ii }
+# nested refine sees outer using
+module RO; refine(C) { def viaonly = [only, foo] rescue $!.class }; end
+module RQ; using R1; refine(C) { def viaonly2 = [only, foo] }; end
+using RO; using RQ
+t("outer using") { [C.new.viaonly, C.new.viaonly2] }
+t("each using") { [R1, R2].each { |m| using m }; C.new.foo }
+t("mod new") { m = Module.new { using R2; $x = C.new.foo }; [$x] }
+module Q0; def self.t = C.new.foo; end
+t("late refine") { module R1; refine(C) { def late = "late" }; refine(Sup) { def lateq = "lateq" }; end; [C.new.late, (Sup.new.lateq rescue $!.class)] }
+t("sym") { [:"#{1}", /#{1}/, "#{1}"] }
+module RI2; refine(Integer) { def to_s = "I" ; def -(o) = "minus"; def -@ = "um"; def coerce(o) = 1; def <=>(o)=0; def ==(o) = false; def !=(o)="ne"}; end
+using RI2
+t("sym") { [:"#{1}", /#{1}/, "#{1}"] }
+t("intops") { x = 1; [1 - 1, -x, 1 == 1, 1 != 1, (1 == 1 ? 1 : 2), [1,2].include?(1), [2,1].sort, 1.0 - 1] }
+t("ununsing") { Module.new { using Module.new { refine(C) { def foo = "inner" } }; $q = C.new.foo }; [$q, C.new.foo] }
+t("nested blk") { Module.new { [R1].each { |m| using m }; $q = C.new.foo }; $q }
+t("nested blk2") { Module.new { [Module.new { refine(C) { def foo = "innn" } }].each { |m| using m }; $q = C.new.foo }; [$q, C.new.foo] }
+t("undef") { Module.new { refine(C) { undef_method :foo; $z = C.new.foo } }; $z }
+t("undef2") { Module.new { using Module.new { refine(C) { undef_method :m1 } }; $z = C.new.m1 }; $z }
+t("privfoo") { Module.new { using Module.new { refine(C) { private :m1 } }; $z = C.new.m1 }; $z }
+t("pub") { Module.new { using Module.new { refine(C) { private; def hid = 1; public; def viahid = hid } }; $z = C.new.viahid; $y = (C.new.hid rescue $!.message) }; [$z, $y] }
+t("Class.new") { Class.new { using R1 }.class }
+t("instance_eval using") { Module.new.instance_eval { using R1 }.class }
+t("cls new init") { Module.new { using Module.new { refine(C) { def initialize = raise("no") } }; $z = C.new.class }; $z }
+t("struct") { S = Struct.new(:a) { using R1; def x = C.new.only }; S.new(1).x }
+t("inherit") { module A1; refine(C) { def h = "a" }; end; module B1; include A1; refine(C) { def h = "b>#{super}" }; end; Module.new { using B1; $z = C.new.h }; $z }
+t("umods") { Module.new { using B1; $z = Module.used_modules.first(2) }; $z }
+t("dm") { Module.new { refine(C) { %w[a b].each { |n| define_method("d#{n}") { n } }; [1].each { def nestdef = 1 }; $z = [C.new.da, C.new.nestdef] } }; $z }
+t("leak") { C.new.nestdef }
+t("target") { R1.refinements[0].target }
+t("meth") { C.new.method(:only).unbind.bind(C.new).call }
+t("Method inspect") { C.new.method(:only).name }
+t("sup class") { class Kx < String; def length = super; end; Kx.new("abc").length }
+t("ractor") { proc { C.new.only }.then { |x| x.call } }
+def blk_yield = yield(C.new)
+t("symblk") { blk_yield(&:only) }
+t("Comparable") { module RC; refine(Comparable) { def cl = "cl" }; end; Module.new { using RC; $z = [1.cl, "a".cl] }; $z }
+t("en") { Module.new { using Module.new { refine(Enumerable) { def ee = "ee" } }; $z = [[].ee, {}.ee, (1..2).ee] }; $z }
+t("clsm") { Module.new { using Module.new { refine(C.singleton_class) { def cm = "cm" } }; $z = [C.cm, Class.new(C).cm] }; $z }
+t("BasicObj") { Module.new { using Module.new { refine(BasicObject) { def bo = "bo" } }; $z = 1.bo }; $z }
+### refinements_more
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message.lines.first&.chomp}"; end; puts "#{n}: #{r.inspect}"; end
+module Pr; def pf = "Pr>#{super}"; end
+class PC; def pf = "PC"; prepend Pr; end
+class PD < PC; def pf = "PD>#{super}"; end
+module RP; refine(PC) { def pf = "RP>#{super}" }; end
+module RPr; refine(Pr) { def pf = "RPr>#{super}" }; end
+t("prep1") { Module.new { using RP; class PE < PC; def pf = "PE>#{super}"; end; $z = [PC.new.pf, PD.new.pf, PE.new.pf] }; $z }
+module Pub; refine(String) { def a = b; private def b = "priv b"; def c = self.b rescue 1; public; def d = [1].map { |x| b }.first }; end
+using Pub
+t("priv") { ["".a, "".c, "".d] }
+t("priv2") { "".b }
+class Integer; def plus1 = self + 1; end
+module Ops; refine(Integer) { def +(o) = super(o) * 10; def /(o) = "div"; def [](i) = "ix"; def <=>(o) = 42 }; refine(Float) { def +(o) = "f+" }; refine(Array) { def [](*a) = [:ix, *a]; def []=(i, v); super(i, v * 2); end; def <<(x) = super(x).push(:after) } ; end
+def before(a, b) = a + b
+using Ops
+def after(a, b) = a + b
+t("ops") { a = [1, 2]; a[0] = 5; a << 7; [before(1, 2), after(1, 2), 1 / 0, 5[0], 1.5 + 1, a, a[1], a[0, 2], 3.plus1, [1,2,3].sum, 1 <=> 2] }
+t("opassign") { x = 1; x += 1; y = [1]; y[0] += 1; [x, y] }
+t("loop") { s = 0; 5.times { |i| s = after(s, i) }; s }
+t("Struct") { T1 = Struct.new(:q); T1.new(1).q + 1 }
+module Late; refine(Integer) { }; end
+using Late
+def lt(x) = x - 1
+t("late op") { a = lt(5); module Late; refine(Integer) { def -(o) = "late-" }; end; [a, lt(5)] }
+module Kw; refine(Hash) { def deep(k:, **r) = [k, r, size] ; def each_x(&b) = each(&b) ; def yy = yield(size)}; end
+using Kw
+t("kw") { [{a: 1}.deep(k: 2, z: 3), ({b: 2}.each_x { |k, v| break [k, v] }), {}.yy { |x| x }] }
+t("ret") { def rr = [{a: 1}].each { |h| h.yy { |x| return [:ret, x] } }; rr }
+t("fibyield") { f = Fiber.new { {a: 1}.each_x { |k, v| Fiber.yield [k, v] }; :end }; [f.resume, f.resume] }
+class Foo; def initialize = @a = 1; end
+module RF; refine(Foo) { attr_reader :a; attr_writer :a; def bump = self.a += 1; def isa = is_a?(Foo) }; end
+using RF
+t("attr") { f = Foo.new; f.a = 5; f.bump; [f.a, f.isa, (f.a ||= 1), f&.a] }
+t("obj sing") { f = Foo.new; def f.a = "sing"; f.a }
+t("nil recv") { module RN; refine(NilClass) { def empty? = true; def to_a = [9] }; end; Module.new { using RN; $z = [nil.empty?, [*nil], nil.to_a] }; $z }
+t("true") { module RTr; refine(TrueClass) { def to_i = 1 }; refine(Proc) { def >>(x) = "comp" }; refine(Class) { def nw = new }; end; Module.new { using RTr; $z = [true.to_i, proc {} >> 1, String.nw] }; $z }
+t("err") { module RE; refine(Exception) { def msg2 = "m:" + message }; end; Module.new { using RE; begin; raise "x"; rescue => e; $z = e.msg2; end }; $z }
+t("block arg &nil") { [1].each(&nil).class }
+t("respond in ref") { Module.new { refine(Foo) { def rt = respond_to?(:rt) }; using self; $z = Foo.new.rt }; $z }
+t("many") { ms = 9.times.map { |i| Class.new { define_method(:k) { i } } }; module RM; end; ms.each { |m| RM.send(:refine, m) { def k2 = k } } ; Module.new { using RM; $z = ms.map { |m| m.new.k2 } }; $z }
+t("instance_methods") { $r = nil; Module.new { refine(Array) { $r = self; def zork = 1 } }; [$r.instance_methods(false), $r.instance_methods.include?(:push), $r.instance_method(:zork).class == Array.instance_method(:push).class] }
+t("alias target") { Module.new { refine(Array) { alias oc count; alias_method :oc2, :count; def count = oc + 100 }; using self; $z = [[1].count, [1].oc, [1].oc2] }; $z }
+t("caller method") { Module.new { refine(Array) { def nm = __method__ }; using self; $z = [].nm }; $z }
+t("bt") { Module.new { refine(Array) { def boom = raise("b") }; using self; begin; [].boom; rescue => e; $z = [e.message, e.backtrace.first] end }; $z }
+class << self; using Module.new { refine(String) { def scl = "scl" } }; $scl = "".scl; end
+t("sclass") { $scl }
+t("sclass out") { "".scl }
+t("while cond") { i = 0; i += 1 while (i < 3) ; i } 
+t("dig") { Module.new { using Module.new { refine(Object) { def then2 = yield(self) } }; $z = 5.then2 { |x| x.then2 { |y| y } } }; $z }
+### refinements_imported
+module Greet; def greet = "hi #{name2}"; def name2 = "greet"; def blk = [1].map { |x| "z".name2 }; end
+module RG; refine(String) { import_methods Greet; def twice = greet * 2 }; end
+using RG
+p "a".greet, "a".twice, "a".blk
+begin; Module.new { refine(String) { import_methods Class } }; rescue TypeError => e; p e.message; end
+begin; Module.new { refine(String) { import_methods Module.new { attr_reader :x } } }; rescue ArgumentError => e; puts e.message.sub(/: .*#x/, " x"); end
+module Pre; def pf = "Pre>#{super}"; end
+class PC; def pf = "PC"; prepend Pre; end
+module RP; refine(PC) { def pf = "RP>#{super}" }; end
+using RP
+class PE < PC; def pf = "PE>#{super}"; end
+p PC.new.pf, PE.new.pf
+### refinements_super
+def t(n) = puts("#{n}: #{(yield).inspect}")
+def e = yield rescue "#{$!.class}: #{$!.message.lines.first.chomp[0,90]}"
+module M; refine(Integer) { def foo = "foo#{self}" }; end
+module N; refine(Integer) { def foo = "N" + super; def bar = "bar" }; end
+b0 = proc { 1.foo }
+class A; end
+A.define_method(:early) { e { 1.foo } }
+A.define_method(:early_bar) { e { 1.bar } }
+def self.early_def = e { 1.foo }
+using M
+t("block before using") { e { b0.call } }
+t("define_method before using") { A.new.early }
+t("def before using") { early_def }
+A.define_method(:mid) { e { 1.foo } }
+A.define_method(:mid_bar) { e { 1.bar } }
+t("mid") { A.new.mid }
+using N
+t("mid after N") { e { A.new.mid } }
+t("bar") { [A.new.mid_bar, A.new.early_bar] }
+class A; alias_method :early2, :early_bar; private :mid; public :mid; end
+t("copy") { [A.new.early2, A.new.mid] }
+
+# super / define_method with refinements active
+class P; def f(x = 0) = "P#{x}"; def g = "Pg"; protected def h = "Ph"; end
+class Q < P; define_method(:f) { |x = 1| "Q" + super(x) + 2.bar }; public :h; end
+t("dm super") { Q.new.f(5) }
+t("public copy") { Q.new.h }
+class P; def k = "Pk"; private :k; end
+class Q; def k = "Qk" + super; end
+class R1 < Q; private :k; public :k; end
+t("copied super") { R1.new.k }
+t("dm zsuper") { class Q; define_method(:g) { super }; end; e { Q.new.g } }
+module RQ; refine(P) { define_method(:f) { |x = 3| "r" + super(x) + __method__.to_s }; def g = "rg" + super; def k = "rk" + super }; end
+using RQ
+t("refined dm super") { [P.new.f, Q.new.f(7), P.new.g] }
+t("refined k through copy") { [Q.new.k, R1.new.k] }
+module RR; refine(R1) { def k = "RR" + super; def nosup = super; private def zz = super() }; end
+using RR
+t("refined copy") { R1.new.k }
+t("no super") { e { R1.new.nosup } }
+class MM; def method_missing(n, *a) = "mm:#{n}:#{a}"; def respond_to_missing?(*) = true; def q(a) = super; end
+module RM; refine(MM) { def w(a, *) = super; def q(a) = "r" + super; def method_missing(n, *a) = "RM" + super }; end
+using RM
+t("mm by super") { [MM.new.w(1, 2), MM.new.q(3), MM.new.nope(4)] }
+t("mm refined super") { MM.new.q(1) }
+### refinements_define_method
+def t(n) = puts("#{n}: #{(yield).inspect}")
+def e = yield rescue "#{$!.class}: #{$!.message.lines.first.chomp[0,90]}"
+module M; refine(Integer) { def foo = "foo#{self}" }; end
+module N; refine(Integer) { def baz = "baz" }; end
+# class bodies as blocks in a method made by define_method
+class A
+  define_method(:mk) { Class.new { def x = "x"; private def y = 1; alias z x; private; def w = 2 } }
+  define_method(:me) { |c| c.class_eval { def added = "added"; undef x }; c }
+  define_method(:us) { e { Module.new { using M } } }
+  define_method(:rf) { Module.new { refine(Integer) { def foo = "dm" ; def two = foo + "2" } } }
+  define_method(:after) { def in_dm = "in_dm"; in_dm }
+end
+c = A.new.mk
+t("def in Class.new in dm") { [c.instance_methods(false).sort, c.new.respond_to?(:y), c.new.respond_to?(:w), c.new.z] }
+A.new.me(c)
+t("class_eval in dm") { [c.new.added, c.new.respond_to?(:x), A.method_defined?(:added)] }
+t("using in dm") { A.new.us }
+t("def in dm") { [A.new.after, A.method_defined?(:in_dm)] }
+$m = A.new.rf
+module U; using $m; $r = [1.foo, 1.two]; end
+t("refine in dm") { $r }
+class B
+  using M
+  define_method(:a) { [1.foo, eval("using N; 1.baz") ] rescue "#{$!.class}" }
+  define_method(:b) { eval("1.foo") }
+  define_method(:c) { def made = 3.foo; made }
+  define_method(:d) { binding.eval("[1.foo, [2].map(&:foo)]") }
+  define_method(:i) { |*a, **k| [a, k].then { |x| [x, a.map(&:foo)] } }
+  def fw(...) = [1].map { i(...) }
+  def rd = (n = 0; [1].each { n += 1; redo if n < 3 }; n.foo)
+end
+b = B.new
+t("dm eval") { [b.a, b.b, b.c, b.d] }
+t("fwd in block") { b.fw(1, 2, z: 3) }
+t("redo") { b.rd }
+# visibility in refinements
+class V; def a = "a"; def b = "b"; private :b; end
+class W < V; def a = "W" + super; end
+module RV
+  refine(W) { private :a; public :b; def c = [a, b] }
+end
+using RV
+t("vis") { [e { W.new.a }, e { W.new.b }, e { W.new.c }] }
+module RA; refine(W) { alias aa a; def a = "RA" + super; define_method(:dd) { aa } }; end
+using RA
+t("alias") { [e { W.new.aa }, e { W.new.a }, e { W.new.dd }] }
+o = W.new; def o.a = "s" + super
+t("singleton clone") { [e { o.a }, e { o.clone.a }] }
+class X0; def a = "X0"; end
+class X1 < X0; def a = "X1" + super; private :a; end
+class X2 < X1; end
+module Pre; def a = "Pre" + super; end
+class X2; prepend Pre; public :a; end
+t("prepend copy") { e { X2.new.a } }
+module RX; refine(X1) { def a = "RX" + super }; end
+using RX
+t("prepend copy refined") { e { X2.new.a } }
+### refinements_for_and_bodies
+def t(n) = puts("#{n}: #{(yield).inspect}")
+def e = yield rescue "#{$!.class}: #{$!.message.lines.first.chomp[0,90]}"
+class F; end
+module R; refine(F) { def each; yield 1, 2; yield 3; self; end }; end
+using R
+for a, b in F.new; p [a, b]; end
+for a in F.new; p a; break if a == 3; end
+def f; for a in F.new; return a; end; end
+p f
+r = for i in 1..3; next if i == 2; p i; end
+p r, i
+module R4; refine(F) { def each; puts "one"; yield 1; puts "two"; yield 2; ensure puts "ens"; end }; end
+using R4
+for x in F.new; puts "body#{x}"; end
+r = for x in F.new; puts "body#{x}"; break 7; end
+p r, x
+module R5; refine(F) { def each; i = 0; loop { yield i += 1 }; end }; end
+using R5
+for x in F.new; break if x > 5; end
+p x
+# ordinary things
+def m(*, **k, &b)
+  for q in [1, 2] do w = q; yield q; for z in [3, 4] do break if z == 4; w += z; end; end
+  [q, w, z, block_given?]
+end
+p m { |v| print v }; puts
+class P; def s(a, *r) = [a, r]; end
+class Q < P; def s(a, *r); for y in [1] do x = super; end; x << y; end; end
+p Q.new.s(5, 6)
+h = {a: 1, b: 2}
+for k, v in h; p [k, v]; end
+for kv in h; p kv; end
+o = Struct.new(:u).new
+for o.u in [1, 2]; end; p o.u
+arr = []; for arr[arr.size] in 5..7; end; p arr
+for @iv, (c, *d) in [[1, [2, 3, 4]], [5, [6]]]; p [@iv, c, d]; end
+for $g in [9]; end; p $g
+n = 0; for j in [1, 2] do n += 1; redo if n == 1; end; p n, j
+i = 0; while i < 3; i += 1; for l in [1, 2] do next if l == 1; break; end; end; p i, l
+for ev in [4]; eval("ev2 = ev + 1; p ev2; ev = 10"); end; p ev
+for ev in [4]; bnd = binding; end; p bnd.local_variable_get(:ev) rescue p $!.class
+ps = []; for cl in [1, 2, 3]; ps << -> { cl }; end; p ps.map(&:call)
+t("nil") { e { for x in nil; end } }
+t("no each") { e { for x in 5; end } }
+for em in []; end; p em
+for x in [1]; end.then { p _1 }
+class G; def each; yield; yield 1, 2; yield [3, 4]; end; end
+for a in G.new; p a; end
+for a, b in G.new; p [a, b]; end
+for *a in G.new; p a; end
+fb = Fiber.new { for x in [1, 2] do Fiber.yield x; end; :done }
+p fb.resume, fb.resume, fb.resume
+def rt; begin; for x in [1]; begin; raise "x"; ensure; return 5; end; end; end; 6; end
+p rt
+for x in [1, 2]; begin; raise "a#{x}"; rescue => er; p er.message; end; end
+t("trace") { e { for x in [1]; raise caller_locations(0, 1)[0].label; end } }
+# inject
+module RI; refine(Integer) { def +(o) = self * o; def foo(o) = 9 }; end
+using RI
+p [2, 3, 4].inject(:+), [2, 3, 4].reduce(1, :+), e { [2, 3].inject(:foo) }, e { (1..3).reduce("foo") }, [2, 3].inject(&:+), (1..4).inject(:+), [1].inject(:foo), [].inject(:foo), [2, 3].inject(4) { |a, b| a - b }
+p e { [1, 2].inject }, [2, 3].send(:inject, :foo)
+# break, return, same block as several bodies
+bl = proc { def hey = 1; private; def ho = 2 }
+c1 = Class.new(&bl); c2 = Class.new; c2.class_eval(&bl); bl.call
+p c1.instance_methods(false), c2.instance_methods(false), hey
+t("break") { Class.new.class_eval { break 5 } }
+t("break2") { Class.new.class_exec(1) { |x| [1].each { break }; break x } }
+t("break new") { Class.new { break 6 } }
+def rr; Module.new { return 8 }; 9; end
+t("return") { rr }
+t("dead break") { e { pr = proc { break 1 }; Class.new.class_eval(&pr) } }
+t("break nested") { Class.new.class_eval { Class.new.class_eval { break 1 }; 2 } }
+t("lambda") { Class.new.class_exec(&-> { return 3 }) }
+t("raise") { e { Class.new.class_eval { raise "boo" } } }
+fb = Fiber.new { Class.new.instance_exec { x = Fiber.yield(1); break x } }
+fb.resume; t("fiber break") { fb.resume(4) }
+### refinements_import_scope
+def e = yield rescue "#{$!.class}: #{$!.message.lines.first.chomp[0,90]}"
+class A; def q = "aq"; def only = "A"; end
+module RA; refine(A) { def q = "rq" }; end
+module Im; def m = [A.new.q, (sib rescue "nosib"), ("x".sib2 rescue "nosib2")]; end
+module R; using RA; refine(Integer) { def q = 1 }; refine(String) { def sib = "sib"; def sib2 = "s2"; import_methods Im; using RA rescue p $! }; end
+using R
+p "".m
+module RE; refine(String) { def ee = "ee"; using RA rescue p $!.message; import_methods Module.new { def mm = [ee, A.new.q] } }; end
+using RE
+p "".mm
+p e { using nil }, e { using 3 }, e { using true }, e { using "s" }, e { using String }
+module FR; end; FR.freeze
+p e { module FR; refine(String) { def a = 1 }; end }
+module FR2; refine(String) { def a = 1 }; end; FR2.freeze
+p e { module FR2; refine(String) { def b = 2 }; :ok; end }
+p e { module FR2; refine(Integer) { def b = 2 }; :ok; end }
+p e { Module.new { refine(3) {} } }, e { Module.new { refine(nil) {} } }
+### refinements_inject
+class A; def m(o) = self; def to_s = "orig"; end
+class B < A; end
+class N; end
+module RI; refine(A) { def m(o) = (print "R"; super); def n(o) = (print "N"; self) }; refine(Integer) { def *(o) = "r*"; def foo(o) = "rf"; def pow(o) = "rp" }; refine(Object) { def ob(o) = (print "O"; self); def dup1(o) = 1; def ===(o) = "eq" }; refine(Kernel) { def kk(o) = 4 } end
+using RI
+a = A.new; b = B.new
+p [a, a].inject(:m) == a, [b, b].inject(:m) == b, [a, a].inject(:n) == a, [b, b].inject(:n) == b
+p [2, 3].inject(:pow), [N.new, 1].inject(:ob).class, [1, 2].inject(:===), [1, 2].inject(:kk)
+p (1..2).inject(:foo), {a: 1}.each_key.inject(5, :foo), [a, a].each_entry.inject(:m) == a, [2, 3].inject("foo")
+p [2,3].inject(:*), [2,3].inject { |x, y| x * y }, [2,3].inject(&:*)
+### refinements_inject_operators
+def e = yield rescue "#{$!.class}"
+module RI; refine(Integer) { def *(o) = "r*"; def -(o) = "r-"; def <<(o) = "r<<"; def +(o) = "r+"; def foo(o) = "rf"; private def pv(o) = "pv" }; refine(String) { def <<(o) = "s<<"; def up(o) = "up"; def +(o) = "s+"; def *(o) = "s*" }; end
+using RI
+p [2, 3].inject(:*), [2, 3].inject(:-), [2, 3].inject(:<<), %w[a b].inject(:<<), %w[a b].inject(:up), e { [1, 2].inject(:pv) }
+p (1..2).inject(:*), (1..2).each_entry.inject(:foo), %w[a b].each_entry.inject(:+), [1, 2].inject("foo"), e { [1, 2].inject(:nope) }
+p %w[a b].reduce(:+), [2, 3].inject("*")
+### refinements_shared_block
+using Module.new
+b = proc { sleep 0.0005; [1].each { def hey = 1 }; 1 }
+p 6.times.map { Thread.new { 40.times.count { c = Class.new; c.class_eval(&b); c.instance_methods(false) != [:hey] } } }.map(&:value)
+b.call
+p Object.private_instance_methods(false).include?(:hey)
+### refinements_import_around_def
+class A; def q = "aq"; end
+module RS; refine(A) { def q = "rq" }; refine(String) { def +(o) = "s+"; def size = "sz"; def nw = "nw" } ; refine(Integer) { def nw = "inw" } end
+using RS
+module Im; def m = [A.new.q, "a" + "b", "abc".size, ("a".nw rescue "none"), (1.nw rescue "none")]; end
+module R; refine(String) { import_methods Im }; end
+module R2; refine(Integer) { import_methods Im }; end
+using R; using R2
+p "".m, 1.m
+### refinements_import_before_using
+class A; def q = "aq"; end
+module Im; def m = [A.new.q, "a" + "b", "abc".size, ("a".nw rescue "none"), (1.nw rescue "none")]; end
+module RS; refine(A) { def q = "rq" }; refine(String) { def +(o) = "s+"; def size = "sz"; def nw = "nw" } ; refine(Integer) { def nw = "inw" } end
+using RS
+module R; refine(String) { import_methods Im }; end
+module R2; refine(Integer) { import_methods Im }; end
+using R; using R2
+p "".m, 1.m

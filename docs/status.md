@@ -26,7 +26,7 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 
 ## Known gaps
 
-- Much of Kernel, Module, Enumerator and Exception; Rational and Complex (so also `to_r`, `to_c` and `3r`); ObjectSpace; refinements; Ractor; Ruby::Box
+- Much of Kernel, Module, Enumerator and Exception; Rational and Complex (so also `to_r`, `to_c` and `3r`); ObjectSpace; Ractor; Ruby::Box
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
   GB18030's four-byte characters. Regexes only understand UTF-8 and ASCII-compatible text
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning for duplicated keys in a Hash literal, nor
@@ -47,6 +47,11 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - Debugging is tested with netcoredbg only, not with Visual Studio or the C# extension's debugger. Variables captured by a
   block appear under `captured` or `this.e` with a `v_` prefix, and netcoredbg shows a value's Ruby form in its `Inspect` member
 - `--debug` is ignored for files that use `eval` or `binding`
+- Refinements: `Module.used_refinements` lists each one once, where CRuby repeats those of the scopes around. A Proc from
+  `:name.to_proc` sees the refinements of the place that made it, in CRuby those of the place that calls it. After `public :m` in
+  a refinement, calls go to the method that `m` was then. `import_methods` cannot take a method from a DLL made by `boule build` if
+  the method's file does not use refinements itself (it needs the source), nor any with `BOULE_EAGER`. `using` through a name that
+  is only known at run time, as in `send(name, M)`, raises NotImplementedError
 - No C extensions
 - .NET interop: no generics, blocks as delegates, events, `ref`/`out`, operators, extension methods or subclassing, and no
   awaiting of Tasks. See [interop.md](interop.md)

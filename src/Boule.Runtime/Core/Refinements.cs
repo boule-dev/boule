@@ -1,0 +1,644 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using static Boule.Runtime.RT;
+
+namespace Boule.Runtime;
+
+/// <summary>What `refine` makes: the methods that a class or module gets wherever the refinement is active.</summary>
+public sealed class Refinement : RClass
+{
+    public readonly RClass Target;
+
+    /// <summary>The module that `using` takes.</summary>
+    public readonly RClass DefinedIn;
+
+    /// <summary>It has operators that compiled code computes itself unless told otherwise.</summary>
+    internal volatile bool Operators;
+
+    public Refinement(RClass target, RClass definedIn)
+        : base(null, null, true)
+    {
+        Target = target;
+        DefinedIn = definedIn;
+        Class = CRefinement;
+    }
+
+    public string Label => $"#<refinement:{RT.Inspect(Target)}@{RT.Inspect(DefinedIn)}>";
+}
+
+/// <summary>
+/// The refinements that are active in some code. Code that `using` activates more in gets a new object, so methods defined before
+/// keep theirs. Methods can be added to a refinement at any time.
+/// </summary>
+public sealed class Refinements
+{
+    /// <summary>Per refined class or module, the newest first. Never changed, only replaced.</summary>
+    sealed class Table
+    {
+        public volatile Dictionary<RClass, Refinement[]> Active = new(ReferenceEqualityComparer.Instance);
+
+        public Table() { }
+
+        public Table(Table from)
+        {
+            Active = from.Active;
+        }
+
+        /// <returns>whether it was not active yet</returns>
+        public bool Add(Refinement r)
+        {
+            var known = Active.GetValueOrDefault(r.Target) ?? [];
+            if (known.Contains(r))
+                return false;
+            Active = new(Active, ReferenceEqualityComparer.Instance) { [r.Target] = [r, .. known] };
+            return true;
+        }
+    }
+
+    readonly Table table;
+
+    /// <summary>For a `refine` block, those of the code around it. They come after all of the module's own.</summary>
+    readonly Refinements outer;
+
+    Refinements(Table table, Refinements outer)
+    {
+        this.table = table;
+        this.outer = outer;
+    }
+
+    /// <summary>For the module whose `refine` blocks see each other's methods.</summary>
+    internal Refinements()
+        : this(new(), null) { }
+
+    internal Refinements Within(Refinements around) => new(table, around);
+
+    /// <summary>With more refinements in front, for `using`.</summary>
+    internal static Refinements Using(Refinements old, IEnumerable<Refinement> more)
+    {
+        var t = old == null ? new Table() : new Table(old.table);
+        bool changed = false;
+        foreach (var r in more)
+            changed |= t.Add(r);
+        return changed ? new(t, old?.outer) : old;
+    }
+
+    /// <summary>The refinement of a class in this module, made if necessary.</summary>
+    internal Refinement Of(RClass target, RClass module)
+    {
+        lock (this)
+        {
+            if (table.Active.TryGetValue(target, out var known))
+                return known[0];
+            var r = new Refinement(target, module);
+            table.Add(r);
+            Invalidate(null);
+            return r;
+        }
+    }
+
+    public IEnumerable<Refinement> All
+    {
+        get
+        {
+            for (var level = this; level != null; level = level.outer)
+                foreach (var list in level.table.Active.Values)
+                foreach (var r in list)
+                    yield return r;
+        }
+    }
+
+    // ---- method lookup
+
+    /// <summary>What is known until some method anywhere changes.</summary>
+    sealed class Known(int epoch, HashSet<string> names)
+    {
+        public readonly int Epoch = epoch;
+
+        /// <summary>The names of all refined methods. Any other method is found as usual.</summary>
+        public readonly HashSet<string> Names = names;
+        public readonly ConcurrentDictionary<(RClass, string), (Code Method, bool Refined)> Found = new();
+    }
+
+    volatile Known known;
+
+    Known Now()
+    {
+        var k = known;
+        if (k != null && k.Epoch == MethodEpoch)
+            return k;
+        int epoch = MethodEpoch; // a change from now on makes this stale again
+        return known = new(epoch, [.. All.SelectMany(r => r.M.Keys)]);
+    }
+
+    /// <summary>The method that a call finds where these refinements are active.</summary>
+    public Code Find(RClass c, string n) => Look(c, n).Method;
+
+    /// <summary>The same, but only if it is a refined one.</summary>
+    public Code FindRefined(RClass c, string n) => Look(c, n) is (var m, true) ? m : null;
+
+    (Code Method, bool Refined) Look(RClass c, string n)
+    {
+        var k = Now();
+        if (!k.Names.Contains(n))
+            return (c.Find(n), false);
+        if (k.Found.TryGetValue((c, n), out var found))
+            return found;
+        found = First(c.Ancestors(), 0, n, this);
+        if (found.Method is LazyCode lazy)
+            found.Method = lazy.Real();
+        return k.Found[(c, n)] = found;
+    }
+
+    /// <summary>The method that a super in <paramref name="home"/> means, or null.</summary>
+    internal static Code Super(RClass c, Code home)
+    {
+        if (home.Name == null)
+            return null;
+        var all = c.Ancestors();
+        var refined = home.Owner as Refinement;
+        int at = Array.IndexOf(all, refined?.Target ?? home.CopiedFrom ?? home.Owner);
+        if (at < 0)
+            return null;
+        // from a refinement on to the class itself, with its prepended modules
+        at = refined != null ? Start(all, at) : at + 1;
+        var active = home.Refs != null && home.Refs.Now().Names.Contains(home.Name) ? home.Refs : null;
+        return First(all, at, home.Name, active, home).Method;
+    }
+
+    /// <summary>
+    /// The first method in the ancestors from an index on. The refinements of a class come before the modules prepended to it, and
+    /// so after its subclasses.
+    /// </summary>
+    static (Code Method, bool Refined) First(RClass[] all, int from, string n, Refinements active, Code super = null)
+    {
+        var refined = active?.In(all);
+        var within = (super?.Owner as Refinement)?.Target;
+        for (int i = from; i < all.Length; i++)
+        {
+            if (refined != null)
+            {
+                // a super in a refinement has been to the classes that this one is prepended to
+                bool been = i == from && within != null;
+                foreach (var (start, target) in refined)
+                {
+                    if (start != i || been && target != within)
+                        continue;
+                    been = false;
+                    if (active.Refined(target, n, super) is { } r)
+                        return (r is Undef ? null : r, true);
+                }
+            }
+            // private :foo in a refinement makes a copy of the class's method: a super in it must not find the original
+            if (all[i].M.TryGetValue(n, out var m) && !(within != null && m.Origin == super.Origin))
+                return (m is Undef ? null : m, false);
+        }
+        return default;
+    }
+
+    /// <summary>Which of the ancestors are refined, and where their refinements belong.</summary>
+    List<(int Start, RClass Target)> In(RClass[] all)
+    {
+        List<(int, RClass)> found = null;
+        for (int i = all.Length - 1; i >= 0; i--) // a class goes before the modules prepended to it
+            for (var level = this; level != null; level = level.outer)
+                if (level.table.Active.ContainsKey(all[i]))
+                {
+                    (found ??= []).Add((Start(all, i), all[i]));
+                    break;
+                }
+        return found;
+    }
+
+    /// <summary>Where a class with its prepended modules begins.</summary>
+    static int Start(RClass[] all, int at)
+    {
+        var c = all[at];
+        if (c.Pre.Count == 0)
+            return at;
+        var own = c.Ancestors();
+        int self = Array.IndexOf(own, c);
+        while (at > 0 && Array.IndexOf(own, all[at - 1], 0, self) >= 0)
+            at--;
+        return at;
+    }
+
+    Code Refined(RClass target, string n, Code super)
+    {
+        for (var level = this; level != null; level = level.outer)
+            if (
+                level.table.Active.TryGetValue(target, out var list)
+                && FirstOf(list, n) is { } m
+                && (super == null || m.Origin != super.Origin) // like CRuby, goes on with the code around, not with the list
+            )
+                return m;
+        return null;
+    }
+
+    static Code FirstOf(Refinement[] list, string n)
+    {
+        foreach (var r in list)
+            if (r.M.TryGetValue(n, out var m))
+                return m;
+        return null;
+    }
+
+    // ---- operators that compiled code computes itself
+
+    static int operators; // how many were ever refined
+    int seenOperators;
+    bool plain;
+
+    internal static void NoteOperator(Refinement r)
+    {
+        r.Operators = true;
+        Interlocked.Increment(ref operators);
+    }
+
+    /// <summary>Whether compiled code may add numbers and read arrays without calling a method.</summary>
+    [MethodImpl(256)]
+    public static bool PlainOperators(Refinements active) =>
+        active == null || operators == 0 || active.HasPlainOperators();
+
+    bool HasPlainOperators()
+    {
+        int now = Volatile.Read(ref operators);
+        if (Volatile.Read(ref seenOperators) == now)
+            return plain;
+        plain = !All.Any(r => r.Operators);
+        Volatile.Write(ref seenOperators, now);
+        return plain;
+    }
+}
+
+/// <summary>
+/// A built-in method that depends on the refinements of the code that calls it, such as send. The call site gets a copy that knows them.
+/// </summary>
+public interface ICallerAware
+{
+    /// <param name="caller">Null if not known. Only a method with <see cref="PerCall"/> may keep it.</param>
+    Code For(Refinements active, Code caller);
+
+    /// <summary>The call site must ask again each time.</summary>
+    bool PerCall => false;
+}
+
+public delegate Value RefinedFn(Refinements active, Value s, Proc b, Value[] a);
+
+/// <summary>Takes min to max arguments; max is -1 for no limit.</summary>
+public sealed class Scoped : MN, ICallerAware
+{
+    readonly int min,
+        max;
+    readonly RefinedFn f;
+
+    public Scoped(int min, int max, RefinedFn f)
+    {
+        this.min = min;
+        this.max = max;
+        this.f = f;
+        Arity = min == max ? min : -min - 1;
+        MaxArgs = max;
+    }
+
+    public Code For(Refinements active, Code caller)
+    {
+        if (active == Refs)
+            return this;
+        var c = Clone();
+        c.Refs = active;
+        return c;
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        if (a.Length < min || max >= 0 && a.Length > max)
+            throw ArgErr(a.Length, max < 0 ? $"{min}+" : min == max ? min : $"{min}..{max}");
+        return f(Refs, s, b, a);
+    }
+
+    // as for other built-in methods, a Fiber cannot be suspended in it
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
+}
+
+/// <summary>Module#using and main.using, which change the code that calls them.</summary>
+[StackTraceHidden]
+public sealed class Using : MN, ICallerAware
+{
+    Code caller;
+
+    public bool PerCall => true;
+
+    public Code For(Refinements active, Code from)
+    {
+        var c = (Using)Clone();
+        c.caller = from;
+        return c;
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        if (a.Length != 1)
+            throw ArgErr(a.Length, 1);
+        if (caller == null)
+            throw Err(CNotImpl, "using must be called by its name, or by send(:using, ...)");
+        bool main = s.O == Main;
+        if (main)
+        {
+            if (caller.Name != null || caller.DefTarget != null || caller.Cref != null)
+                throw Err(CRuntimeError, "main.using is permitted only at toplevel");
+        }
+        else if (caller.Name != null)
+            throw Err(CRuntimeError, "Module#using is not permitted in methods");
+        else if (caller.DefTarget != s.O)
+            throw Err(CRuntimeError, "Module#using is not called on self");
+        if (a[0].O is not RClass module)
+        {
+            var c = ClassOf(a[0]).Real();
+            var given = c == CNil || c == CTrue || c == CFalse ? Inspect(a[0]) : c.Name;
+            throw Err(CTypeError, $"wrong argument type {given} (expected Module)");
+        }
+        var more = module.ForUsing();
+        if (b != null)
+            Warn(
+                $"{(main ? "main." : "Module#")}using doesn't call the given block"
+                    + (module.Name == null ? ", maybe for Module.new." : ".")
+            );
+        caller.Refs = Refinements.Using(caller.Refs, more);
+        return s;
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
+}
+
+/// <summary>Enumerable#inject and reduce where refinements are active. They count for a method given by its name.</summary>
+public sealed class InjectIn : MN
+{
+    readonly Code all;
+    readonly Refinements active;
+
+    public InjectIn(Code all, Refinements active)
+    {
+        this.all = all;
+        this.active = active;
+        Arity = all.Arity;
+        MaxArgs = all.MaxArgs;
+    }
+
+    (Proc, Value[]) With(Proc b, Value[] a) =>
+        b == null && a.Length is 1 or 2 && a[^1].O is (RSymbol or RString) ? (Named(ToS(a[^1])), a[..^1]) : (b, a);
+
+    /// <summary>Like CRuby, takes a refined method only where the class has none of that name.</summary>
+    CodeProc Named(string name)
+    {
+        CodeProc plain = CodeProc.FromSym(name),
+            refined = CodeProc.FromSym(name, active);
+        return new()
+        {
+            C = new BiN((_, _, p) => (ClassOf(p[0]).Find(name) == null ? refined : plain).Call2(p[0], null, p[0], p[1])),
+        };
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        (b, a) = With(b, a);
+        return all.CallN(s, b, a);
+    }
+
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        (b, a) = With(b, a);
+        return await all.ACallN(s, b, a);
+    }
+}
+
+public static partial class RT
+{
+    static void DefineRefinements()
+    {
+        var M = CModule;
+        CRefinement = Cl("Refinement", CModule);
+        Hide(M, "refine", new Scoped(1, 1, (_, s, b, a) => Refine((RClass)s.O, b, a[0])));
+        Def(CClass, "refine", new Undef());
+        Hide(M, "using", new Using());
+        Hide(Sing(Main), "using", new Using());
+        D0(M, "refinements", s => List(((RClass)s.O).Refines?.All));
+        Def(Sing(M), "used_refinements", new Scoped(0, 0, (active, s, b, a) => List(active?.All)));
+        Def(
+            Sing(M),
+            "used_modules",
+            new Scoped(0, 0, (active, s, b, a) => List(active?.All.Select(r => r.DefinedIn).Distinct()))
+        );
+        var R = CRefinement;
+        D0(R, "target", s => ((Refinement)s.O).Target);
+        F0 label = s => V(s.O is Refinement r ? r.Label : AnyS(s));
+        D0(R, "to_s", label);
+        D0(R, "inspect", label);
+        D0(R, "ancestors", s => new RArray([s]));
+        foreach (var n in new[] { "include", "prepend" })
+            DN(R, n, (s, b, a) => throw Err(CTypeError, $"Refinement#{n} has been removed"));
+        Hide(R, "import_methods", new Scoped(1, -1, ImportMethods));
+    }
+
+    static void Hide(RClass c, string n, Code m)
+    {
+        Def(c, n, m);
+        m.V = Vis.Private;
+    }
+
+    static RArray List(IEnumerable<RClass> l) => new(l?.Select(c => (Value)c).ToArray() ?? []);
+
+    static Value Refine(RClass module, Proc b, Value target)
+    {
+        if (b == null)
+            throw Err(CArgumentError, "no block given");
+        if (!b.Scoped)
+            throw Err(CArgumentError, "can't pass a Proc as a block to Module#refine");
+        if (target.O is not RClass c)
+            throw Err(CTypeError, $"wrong argument type {ClassOf(target).Real().Name} (expected Class or Module)");
+        if (module.Refines == null) // like CRuby, a frozen module that has refinements can get more
+            Fz(module);
+        Refinements own;
+        lock (module.M)
+            own = module.Refines ??= new();
+        var r = own.Of(c, module);
+        var body = AsBody(b, r);
+        body.Home.Refs = own.Within(b.Home.Refs);
+        Un(body.Call0(r, null));
+        return r;
+    }
+
+    /// <summary>
+    /// A copy of a block that runs as the body of a class: it has its own `using`, `private` and target of `def`. Only blocks in
+    /// files that deal with refinements need it.
+    /// </summary>
+    internal static Proc AsBody(Proc b, RClass c)
+    {
+        if (!b.Scoped)
+            return b;
+        var own = Lexical(b.Home).Clone();
+        own.DefTarget = c;
+        own.DefVis = Vis.Public;
+        own.ModFunc = false;
+        var body = b.CloneP();
+        body.Home = b.Home is ProcMethod m ? m.WrittenIn(own) : own;
+        body.CopyOf = b.CopyOf ?? b;
+        return body;
+    }
+
+    static Value ImportMethods(Refinements active, Value s, Proc b, Value[] a)
+    {
+        foreach (var m in a)
+        {
+            if (m.O is not RClass { IsMod: true } c)
+                throw Err(
+                    CTypeError,
+                    $"wrong argument type {(m.O is RClass ? "Class" : ClassOf(m).Real().Name)} (expected Module)"
+                );
+            if (c.Ancestors().Length > 1)
+                Warn($"{Inspect(m)} has ancestors, but Refinement#import_methods doesn't import their methods");
+        }
+        foreach (var m in a)
+        foreach (var (n, code) in ((RClass)m.O).M)
+        {
+            if (code.Source?.ForRefinements() is not { } unit)
+                throw Err(
+                    CArgumentError,
+                    $"Can't import method which is not defined with Ruby code: {Inspect(m)}#{n}"
+                );
+            var copy = new LazyCode(unit)
+            {
+                Cref = code.Cref,
+                // those of the module that refines, then those around the def, but not those around the `refine` block
+                Refs = active?.Within(code.Refs) ?? code.Refs,
+                Arity = code.Arity,
+                MaxArgs = code.MaxArgs,
+            };
+            Def((RClass)s.O, n, copy);
+            copy.V = code.V;
+        }
+        return s;
+    }
+
+    // ---- for code in files that deal with refinements, where the other methods here are not enough
+
+    [MethodImpl(256)]
+    public static Code LookIn(Site s, Value r, Code home)
+    {
+        var e = s.E;
+        return ClassOf(r) == e.Cls && home.Refs == e.Refs ? e.T : LookOn(s, r, home.Refs, home);
+    }
+
+    internal static Code LookOn(Site s, Value r, Refinements active, Code caller)
+    {
+        var c = ClassOf(r);
+        for (var e = s.E; e != null; e = e.Next)
+            if (e.Cls == c && e.Refs == active)
+                return e.T;
+        return Miss(s, r, active, caller);
+    }
+
+    public static Proc InitProcIn(Proc p, Value self, Code home, Proc outer)
+    {
+        p.Scoped = true;
+        return InitProc(p, self, home, outer);
+    }
+
+    /// <summary>For a block argument that Module#refine must be able to tell from a block.</summary>
+    public static Proc NotLiteral(Proc p)
+    {
+        if (p is not { Scoped: true })
+            return p;
+        p = p.CloneP();
+        p.Scoped = false;
+        return p;
+    }
+
+    public static Proc ToProcIn(Value v, Refinements active)
+    {
+        if (active == null || v.IsNil || v.O is Proc)
+            return ToProc(v);
+        if (v.O is RSymbol s)
+            return CodeProc.FromSym(s.Name, active);
+        return active.FindRefined(ClassOf(v), "to_proc") is { } m
+            ? m.Call0(v, null).O as Proc ?? throw Err(CTypeError, "wrong argument type (expected Proc)")
+            : ToProc(v);
+    }
+
+    /// <summary>Part of an interpolated string.</summary>
+    public static Value PartIn(Value v, Refinements active) =>
+        active != null
+        && v.O is not RString
+        && active.FindRefined(ClassOf(v), "to_s") is { } m
+        && m.Call0(v, null) is { O: RString } s
+            ? s
+            : v;
+
+    public static Value NotIn(Value v, Refinements active) =>
+        active?.FindRefined(ClassOf(v), "!") is { } m ? m.Call0(v, null) : Bool(!Truthy(v));
+
+    public static bool CaseEqIn(Value pat, Value v, Refinements active) =>
+        active?.FindRefined(ClassOf(pat), "===") is { } m ? Truthy(m.Call1(pat, null, v)) : CaseEq(pat, v);
+
+    public static bool CaseSplatIn(Value l, Value v, Refinements active)
+    {
+        foreach (var p in ToA(l).Sp)
+            if (CaseEqIn(p, v, active))
+                return true;
+        return false;
+    }
+
+    public static bool RescueMatchIn(Value list, Value exc, Refinements active)
+    {
+        if (list.O is not RArray a)
+            return active?.FindRefined(ClassOf(list), "===") is { } m && list.O is RClass
+                ? Truthy(m.Call1(list, null, exc))
+                : RescueMatch(list, exc);
+        foreach (var c in a.Sp)
+            if (RescueMatchIn(c, exc, active))
+                return true;
+        return false;
+    }
+
+    public static RArray PatArrIn(Value v, int n, bool rest, Refinements active)
+    {
+        if (active?.FindRefined(ClassOf(v), "deconstruct") is { } m)
+            v = m.Call0(v, null) is { O: RArray } a ? a : throw Err(CTypeError, "deconstruct must return Array");
+        return PatArr(v, n, rest);
+    }
+
+    public static Value PatHashIn(Value v, Value[] keys, bool rest, Refinements active)
+    {
+        if (active?.FindRefined(ClassOf(v), "deconstruct_keys") is { } m)
+            v = m.Call1(v, null, rest ? Nil : new RArray(keys)) is { O: RHash } h
+                ? h
+                : throw Err(CTypeError, "deconstruct_keys must return Hash");
+        return PatHash(v, keys, rest);
+    }
+
+    /// <summary>What a for loop assigns for a yield with these arguments.</summary>
+    public static Value ForItem(Value[] a, bool several) =>
+        a.Length == 1 ? a[0]
+        : several ? new RArray(a)
+        : a.Length == 0 ? Nil
+        : a[0];
+
+    static LazyUnit[] injects = [];
+
+    /// <summary>For when Enumerable is complete.</summary>
+    public static void NoteInject() =>
+        injects = [CEnumerable.M["inject"].Source, CEnumerable.M["reduce"].Source];
+
+    static bool IsBuiltInInject(Code m) => m.Name is "inject" or "reduce" && injects.Contains(m.Source);
+
+    public static bool MethDefIn(Value r, string n, bool f, Refinements active)
+    {
+        if (active == null)
+            return MethDef(r, n, f);
+        var m = active.Find(ClassOf(r), n);
+        return m != null && (f || m.V == Vis.Public);
+    }
+
+    public static bool DefdMIn(Value r, string n, bool f, Refinements active) =>
+        MethDefIn(r, n, f, active) || DefdM(r, n, f);
+}

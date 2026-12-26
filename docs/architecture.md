@@ -31,6 +31,24 @@ Every method and block becomes a sealed class that overrides `Call0..3/CallN` **
 - `Site` is a per-call-site polymorphic inline cache. Redefining a method resets the affected sites, so the hot path carries no
   version check.
 
+## Refinements
+
+Only files that call `refine`, `using` or `import_methods` pay for refinements. `Loader` looks for these calls, and `Compiler.Refined`
+then makes every call go through `RT.LookIn` instead of `RT.Look`. All other code compiles to the same IL as without this feature.
+
+- `Code.Refs` holds the refinements active in a running method, class body or file. A `def` copies them from the code around it; `using`
+  replaces the object, so methods defined earlier keep theirs. A method made by `define_method` reads those of the code around its
+  block, so a later `using` counts for it, as in CRuby. A call site caches per class and `Refinements` object.
+- `Refinements.First` is the only place that decides which method wins, for calls and for `super`: the refinements of a class go
+  before the modules prepended to it, at the class's place among the ancestors.
+- A block that runs as a class body (`Module.new {}`, `class_eval {}`, `refine {}`) runs as a copy with a `Home` of its own (`RT.AsBody`).
+- `for` compiles to a call of `each` with a block that has no variables of its own, because `each` may be a refined one.
+- Built-in methods that depend on their caller, such as `send` or `respond_to?`, are `ICallerAware`: the call site asks for a copy that
+  knows the refinements.
+- Operators on numbers and arrays stay inline unless a refinement that is active there defines one.
+- `import_methods` compiles the method again so that its calls see refinements.
+- `RClass.ForUsing` says what `using` activates. Another kind of class can override it and fill a `Refinement` with `RT.Def`.
+
 ## Fibers
 
 The `ACall*` bodies are .NET runtime-async methods. Code inside a Fiber runs those, so `Fiber.yield` can suspend at any depth. A
