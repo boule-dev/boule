@@ -83,13 +83,15 @@ public sealed class LibraryBuilder
             {
                 var program = Loader.Parse(source, full, comments: comments);
                 parsed.Add((full, relative, source, program, comments));
-                names.AddAliases(program); // those of one file are known in all
+                names.AddConstants(program); // those of one file are known in all
             }
             catch (RubyError e)
             {
                 errors.Add(SyntaxError(full, RT.ExcMsg(e.Exc)));
             }
         }
+        if (errors.Count > 0) // types may need a constant from a file that cannot be read
+            return null;
         foreach (var (full, relative, source, program, comments) in parsed)
         {
             ExportReader.Read(full, source, program, comments, names, exports, errors, warnings);

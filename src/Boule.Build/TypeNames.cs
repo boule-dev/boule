@@ -2,78 +2,146 @@ using Boule.Verneuil;
 
 namespace Boule.Build;
 
+/// <summary>A module and those written around it: <c>module A::B</c> does not see the constants of A.</summary>
+sealed record Scope(string Path, Scope Outer)
+{
+    public static readonly Scope Top = new("", null);
+
+    public string Of(string name) => Path == "" ? name : Path + "::" + name;
+
+    /// <summary>The scope in a module written here; null for one of an object only known when the program runs.</summary>
+    public Scope Inside(Node module) =>
+        ExportReader.NameOf(module) is not { } name ? null : new(name.StartsWith("::") ? name[2..] : Of(name), this);
+}
+
 /// <summary>What class names in the types of a Ruby project stand for.</summary>
 /// <param name="clr">Gives the .NET type for a converted one.</param>
 sealed class TypeNames(NetTypes types, Func<NetType, Type> clr)
 {
-    readonly Dictionary<string, string> aliases = new(); // DateTime = DotNet::System::DateTime
+    /// <param name="Alias">The constant it is another name for; null if it is something of its own.</param>
+    /// <param name="IsModule">Whether only a module or class statement was seen, which may also reopen it.</param>
+    sealed record Definition(string Alias, Scope Scope, bool IsModule);
 
-    /// <summary>Notes the constants of a file that are another name for a constant.</summary>
-    public void AddAliases(Node program) => AddAliases(((ProgramNode)program).statements, "");
+    static readonly HashSet<string> rubys = ["Integer", "Float", "String", "Symbol", "Array", "Hash", "DotNet"];
 
-    void AddAliases(Node body, string scope)
+    readonly Dictionary<string, Definition> constants = new();
+    readonly List<Action> pathWrites = []; // M::A = ..., which need to know all modules
+
+    /// <summary>Notes the constants that a file defines.</summary>
+    public void AddConstants(Node program) => Visit(program, Scope.Top);
+
+    void Visit(Node node, Scope scope)
     {
-        if (body is BeginNode begin) // a body with a rescue
-            body = begin.statements;
-        if (body is not StatementsNode statements)
-            return;
-        foreach (var node in statements.body)
-            switch (node)
-            {
-                case ModuleNode m:
-                    AddAliases(m.body, Inside(scope, m.constant_path));
-                    break;
-                case ClassNode c:
-                    AddAliases(c.body, Inside(scope, c.constant_path));
-                    break;
-                case ConstantWriteNode w when ExportReader.NameOf(w.value) is { } name:
-                    aliases.TryAdd(scope + w.name, name);
-                    break;
-            }
-    }
+        switch (node)
+        {
+            case ModuleNode m:
+                Module(m.constant_path, m.body);
+                return;
+            case ClassNode c:
+                Module(c.constant_path, c.body);
+                return;
+            case SingletonClassNode: // methods of the module do not see its constants
+                return;
+            case ConstantWriteNode w:
+                Define(scope.Of(w.name), w.value);
+                break;
+            case ConstantOrWriteNode w:
+                Define(scope.Of(w.name), w.value);
+                break;
+            case ConstantPathWriteNode w:
+                pathWrites.Add(() => DefinePath(w.target, w.value));
+                break;
+            case ConstantPathOrWriteNode w:
+                pathWrites.Add(() => DefinePath(w.target, w.value));
+                break;
+            case ConstantTargetNode t: // A, B = ...
+                Define(scope.Of(t.name), null);
+                break;
+        }
+        node.Kids(k => Visit(k, scope));
 
-    static string Inside(string scope, Node module) =>
-        ExportReader.NameOf(module) is not { } name ? "?::" // of an object only known when the program runs
-        : name.StartsWith("::") ? name[2..] + "::"
-        : scope + name + "::";
+        void Module(Node path, Node body)
+        {
+            if (scope.Inside(path) is not { } inner)
+                return;
+            if (!rubys.Contains(inner.Path)) // reopens Ruby's
+                constants.TryAdd(inner.Path, new(null, scope, true));
+            if (body != null)
+                Visit(body, inner);
+        }
+
+        void DefinePath(Node target, Node value)
+        {
+            if (target is not ConstantPathNode path)
+                return;
+            if (path.parent == null)
+                Define(path.name, value);
+            else if (ExportReader.NameOf(path.parent) is { } outer && Resolve(outer, scope, null, 0) is [':', ':', .. var full])
+                Define(full + "::" + path.name, value);
+        }
+
+        void Define(string full, Node value)
+        {
+            while (true)
+                if (value is ParenthesesNode { body: StatementsNode { body: [var inner] } })
+                    value = inner;
+                else if (value is ConstantWriteNode same) // A = B = ...
+                    value = same.value;
+                else
+                    break;
+            var alias = value == null ? null : ExportReader.NameOf(value);
+            // the line that tools like Steep need for this type, but as Ruby
+            if (full.Split("::")[^1] == "RubyString" && alias is "String" or "::String")
+                return;
+            if (constants.TryGetValue(full, out var known) && !known.IsModule && known.Alias != alias)
+                alias = null; // one or the other
+            constants[full] = new(alias, scope, false);
+        }
+    }
 
     /// <summary>
-    /// Follows aliases, looked up in the module and those around it as Ruby does, until it finds none. A namespace can have one
+    /// Follows constants that are another name, looked up in the module and those around it as Ruby does. A namespace can have one
     /// too: Net = DotNet::System::Net.
     /// </summary>
-    /// <param name="scope">Such as <c>Shop::Tax</c>.</param>
-    public string Resolve(string name, string scope)
+    /// <returns>The name, starting with :: if it is a constant of the project itself.</returns>
+    public string Resolve(string name, Scope scope)
     {
-        for (int steps = 0; steps < 100; steps++) // A = B; B = A
-        {
-            bool absolute = name.StartsWith("::");
-            if (absolute)
-                name = name[2..];
-            var parts = name.Split("::");
-            string alias = null;
-            int used = 0;
-            for (var around = absolute ? "" : scope; alias == null; around = Outer(around))
-            {
-                for (used = parts.Length; used > 0; used--)
-                {
-                    var full = (around == "" ? "" : around + "::") + string.Join("::", parts.Take(used));
-                    if (aliases.TryGetValue(full, out alias))
-                    {
-                        scope = Outer(full);
-                        break;
-                    }
-                }
-                if (around == "")
-                    break;
-            }
-            if (alias == null)
-                return name;
-            name = string.Join("::", parts.Skip(used).Prepend(alias));
-        }
-        return name;
+        foreach (var write in pathWrites)
+            write();
+        pathWrites.Clear();
+        return Resolve(name, scope, null, 0);
     }
 
-    static string Outer(string scope) => scope[..Math.Max(0, scope.LastIndexOf("::"))];
+    /// <param name="except">Not defined yet: in A = A, the second is an outer one.</param>
+    string Resolve(string name, Scope scope, string except, int depth)
+    {
+        if (depth > 100) // A = B; B = A
+            return "::" + name;
+        if (name.StartsWith("::"))
+            (name, scope) = (name[2..], Scope.Top);
+        var parts = name.Split("::");
+        string full = null;
+        for (var s = scope; s != null && full == null; s = s.Outer)
+            if (s.Of(parts[0]) is var here && here != except && constants.ContainsKey(here))
+                full = here;
+        if (full == null)
+            return name;
+        for (int i = 1; ; i++)
+        {
+            if (!constants.TryGetValue(full, out var found))
+                return "::" + full;
+            if (found.Alias != null)
+            {
+                full = Resolve(found.Alias, found.Scope, full, depth + 1);
+                if (!full.StartsWith("::"))
+                    return string.Join("::", parts.Skip(i).Prepend(full));
+                full = full[2..];
+            }
+            if (i == parts.Length)
+                return "::" + full;
+            full += "::" + parts[i];
+        }
+    }
 
     /// <param name="name">Starts with <c>DotNet::</c>.</param>
     /// <exception cref="ArgumentException">There is no such type, or it cannot be exported.</exception>

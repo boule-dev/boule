@@ -163,8 +163,8 @@ DateTime monday = Calendar.NextDay(DateTime.Today, DayOfWeek.Monday);
 
 - Types of .NET are always there, those of other projects and packages when the Ruby project references them:
   `<ProjectReference Include="../Model/Model.csproj" />` makes `DotNet::Model::Order` available.
-- A constant is a short name, for a type as above or for a namespace: `Generic = DotNet::System::Collections::Generic`. `include DotNet::System`
-  makes short names for Ruby code only, not for types.
+- A constant is a short name, for a type as above or for a namespace: `Generic = DotNet::System::Collections::Generic`. A class
+  or other constant of the project with the same name goes first, as in Ruby. `include DotNet::System` makes short names for Ruby code only, not for types.
 - Generic types take their arguments in brackets, as deep as needed: `Generic::List[DateTime?]` is `List<DateTime?>`. RBS has no
   way to write `T[]`; that is `DotNet::System::Array[T]`, so `DotNet::System::Array[DotNet::System::Byte]` is `byte[]`.
 - Objects go by reference, structs are copied, as always in .NET. Numbers, strings and `bool` are converted as in

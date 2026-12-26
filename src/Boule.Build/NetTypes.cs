@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 
 namespace Boule.Build;
 
@@ -55,6 +56,25 @@ sealed class NetTypes(MetadataLoadContext context, IReadOnlyList<string> files)
     public Type Find(string[] path, Type[] of)
     {
         var name = string.Join(".", path);
+        try
+        {
+            var type = Find(path, name, of);
+            // what follows, also in other languages, needs all of these
+            for (var t = type; t != null; t = t.BaseType)
+                _ = t.GetInterfaces();
+            return type;
+        }
+        catch (FileNotFoundException e)
+        {
+            var missing = Regex.Match(e.Message, "'([^',]+)");
+            throw new ArgumentException(
+                $"{name} needs the assembly {(missing.Success ? missing.Groups[1].Value : e.FileName)}, which the project does not reference"
+            );
+        }
+    }
+
+    Type Find(string[] path, string name, Type[] of)
+    {
         if (of.Length == 1 && name == "System.Array") // there is no other way to write T[] in RBS
             return of[0].MakeArrayType();
         var suffix = of.Length > 0 ? "`" + of.Length : "";
