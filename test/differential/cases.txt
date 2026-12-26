@@ -760,3 +760,209 @@ class U; prepend E; include B; end; p U.ancestors.first(5)
 module H; def self.included(c) = p([:h, c]); end; module I; def self.included(c) = p([:i, c]); end
 class Z; include H, I; end; o = Object.new; o.extend(A, B); p Z.ancestors.first(3), o.singleton_class.ancestors[1, 3]
 module N; include B, A, M1; end; class V; include A, B; include N; end; p V.ancestors.first(6)
+### eval_return
+def t(n)
+  r = begin; yield.inspect; rescue Exception => e; "#{e.class}: #{e.message.lines.first.chomp}"; end
+  puts "#{n}: #{r}"
+end
+def a1; eval("return 4"); 5; end
+t(:basic) { a1 }
+def a2; eval("return 1, 2"); 5; end
+t(:multi) { a2 }
+def a3; begin; eval("return 4"); ensure; puts "ens"; end; 5; end
+t(:ensure) { a3 }
+def a4; [1,2].each { |x| eval("return x") }; 5; end
+t(:block) { a4 }
+def a5; eval("[1,2].each { |x| return x * 7 }"); 5; end
+t(:block_in_eval) { a5 }
+def a6; l = lambda { eval("return 4"); 6 }; [l.call, 5]; end
+t(:lambda) { a6 }
+def a7; l = lambda { [1].each { eval("return 4") }; 6 }; [l.call, 5]; end
+t(:lambda_block) { a7 }
+def a8; l = -> { eval("[1].each { return 4 }"); 6 }; [l.(), 5]; end
+t(:arrow) { a8 }
+def a9; eval("eval('return 4'); 6"); 5; end
+t(:nested) { a9 }
+def b1; binding; end
+t(:dead) { b1.eval("return 4") }
+def b2; b = binding; b.eval("return 4"); 5; end
+t(:bind_eval) { b2 }
+def b3; b = binding; eval("return 4", b); 5; end
+t(:eval_bind) { b3 }
+def b4h(b); eval("return 4", b); 8; end
+def b4; b = binding; b4h(b); 5; end
+t(:other_method_binding) { b4 }
+class Foo; define_method(:dm) { eval("return 4"); 5 }; define_method(:dm2) { [1].each { eval("return 4") }; 5 }; end
+t(:define_method) { Foo.new.dm }
+t(:define_method2) { Foo.new.dm2 }
+def b6; x = eval("begin; return 4; ensure; puts :inner; end"); 5; end
+t(:ensure_in_eval) { b6 }
+def b7; pr = eval("proc { return 4 }"); pr.call; 5; end
+t(:proc_from_eval) { b7 }
+def b8; eval("proc { return 4 }"); end
+t(:proc_from_eval_dead) { b8.call }
+def b9; pr = eval("lambda { return 4 }"); [pr.call, 5]; end
+t(:lambda_from_eval) { b9 }
+def c1; eval("return"); 5; end
+t(:nil) { c1 }
+def c2; eval("def zz; return 3; end; zz"); end
+t(:def_in_eval) { c2 }
+def c4; Fiber.new { eval("return 4") }.resume; 5; end
+t(:fiber) { c4 }
+def c5; eval("yield 3"); 5; end
+def c5a; c5 { |x| return x }; 9; end
+t(:yield_return) { c5a }
+t(:yield_break) { c5 { |x| break x + 1 } }
+def c6; [1].each { eval("yield 3") }; 5; end
+t(:yield_break_in_block) { c6 { |x| break x + 1 } }
+def d1(x = eval("return 4")); 5; end
+t(:default) { d1 }
+def d2; begin; eval("return 4"); rescue Exception => e; p e; 7; end; end
+t(:rescue) { d2 }
+def d3; begin; eval("raise 'x'"); rescue; eval("return 4"); else; 1; ensure; eval("puts :e"); end; end
+t(:in_rescue) { d3 }
+def d4; begin; raise "x"; ensure; eval("return 4"); end; end
+t(:in_ensure) { d4 }
+def d5; yield; end
+def d6; d5 { eval("return 4") }; 5; end
+t(:in_yielded) { d6 }
+def d7; proc { eval("return 4"); 1 }.call; 5; end
+t(:in_proc) { d7 }
+def d8; eval("while true; return 4; end"); 5; end
+t(:while) { d8 }
+def d9; eval("x = 1; return x if x == 1; 9"); 5; end
+t(:cond) { d9 }
+def e1; r = eval("[1,2,3].each { |x| break x * 2 if x == 2 }"); [r, 5]; end
+t(:break_inside) { e1 }
+def e2(n); return 0 if n == 0; eval("return 1 + e2(n - 1)"); 99; end
+t(:recursive) { e2(20) }
+def e3; catch(:a) { eval("throw :a, 3") }; end
+t(:throw) { e3 }
+def e4; define_singleton_method(:q1) { eval("return 4"); 5 }; [q1, 6]; end
+t(:dsm) { e4 }
+t(:ie_block) { e7 }
+def e8; pr = proc { eval("return 4") }; pr; end
+t(:proc_dead) { e8.call }
+def e9; [3,1,2].sort_by { |x| eval("return x") }; end
+t(:sort_by) { e9 }
+def f1; eval("return 4").foo; end
+t(:receiver) { f1 }
+def f2; "#{eval("return 4")}"; end
+t(:interp) { f2 }
+t(:in_block_top) { eval("return 4") }
+class Bar; X = 1; begin; eval("return 4"); rescue LocalJumpError, SyntaxError => e; puts "class body #{e.class} #{e.message.lines.first}"; end; puts "cb"; end
+class Bar; class << self; begin; eval("return 4"); rescue LocalJumpError => e; p e.message; end; end; end
+begin; class << self; [1].each { eval("return 4") }; puts "no"; end; rescue LocalJumpError => e; p e.message; end
+class << self; p lambda { eval("return 4"); 5 }.call; end
+puts "end"
+### eval_return_nested
+def a(q); x = 1; eval("y = 2; eval('z = 3; [1].each { |i| x += i + y + z }; eval(%q(x + y + z + q))')"); end
+p a(10)
+def b; eval("def c; k = 4; eval('eval(%q(k += 1)); k'); end"); c; end
+p b
+def ens; [1, 2].each { |x| begin; eval("eval('return x')"); ensure; puts "e#{x}"; end }; 0; end
+p ens
+def esc(b) = eval("return :x", b)
+def outer; [1].each { esc(binding) }; :no; end
+p outer
+f = Fiber.new { def fm; eval("[1].each { return 8 }"); 9; end; Fiber.yield fm; l = lambda { eval("return 3"); 4 }; l.call }
+p f.resume, f.resume
+def many; i = 0; while i < 3; i += 1; r = eval("i == 2 ? (return i * 10) : i"); end; 0; end
+p many
+def opt(a, b = eval("a + 1")) = [a, b]
+p opt(1)
+def arg; [eval("1"), eval("return 2"), 3]; end
+p arg
+def nestblk; [1].each { |a| [2].each { |b| eval("return [a, b]") } }; 0; end
+p nestblk
+x = [1,2,3].map { |v| eval("v * 2") }
+p x
+p (1..3).inject { |s, v| eval("s + v") }
+def w; yield; end
+p w { eval("5") }
+### eval_return_program
+puts 1
+begin; proc { eval("return") }.call; rescue LocalJumpError => e; p e.message; end
+begin; eval("return"); ensure; puts 2; end
+puts 3
+### at_exit_order
+while (i = (i || 0) + 1) < 4
+  END { puts "w#{i}" }
+end
+f = Fiber.new { END { puts "fib" }; at_exit { Fiber.new { puts "in fiber" }.resume } }
+f.resume
+END { Fiber.new { puts "z" }.resume }
+at_exit { puts 1; at_exit { puts 1.5 } }
+p at_exit { puts 2 }.class
+begin; at_exit; rescue ArgumentError => e; p e.message; end
+i = 0
+h = -> { i += 1; puts i; at_exit(&h) if i < 5 }
+at_exit(&h)
+def inside(a); [5].each { |c| at_exit { p [a, c, self, __method__] } }; end
+inside(7)
+### end_block
+x = 10
+END { y = x + 1; puts y; z = 3; [1].each { |q| puts q + x + z } }
+x = 20
+p defined?(y), (y rescue 0)
+def m; v = 5; eval("END { puts v }"); end
+m; m
+3.times { |n| END { puts "once #{n}"; p eval("n + x") } }
+if false
+  END { puts "no" }
+end
+END { puts "yes"; END { puts "nested" } }
+p((END { 1 }))
+END { [1].each { eval("puts 1; exit 4") } }
+### uncaught_at_exit_errors
+at_exit { raise "one" }
+at_exit { raise ArgumentError, "two" }
+at_exit { p $! }
+at_exit { puts "a"; break; puts "b" }
+at_exit { puts "z" }
+puts 1
+def m; at_exit { puts "m"; return 3 }; 1; end
+p m
+def n; yield; end
+n { at_exit { puts "n"; break } }
+END { raise "in END" }
+raise "main"
+### uncaught_at_exit_status
+at_exit { p $! }
+at_exit { exit 4 }
+at_exit { raise "k" }
+at_exit { p $!.status; exit 7 }
+raise SystemExit.new(3, "x")
+### uncaught_exit_without_status
+class NoStatus < SystemExit; def initialize; end; end
+raise NoStatus
+### uncaught_exit_over_error
+at_exit { exit 0 }
+raise "main"
+### uncaught_exit
+begin; exit(nil); rescue Exception => e; p e.class, e.message; end
+begin; abort(3); rescue Exception => e; p e.class, e.message; end
+begin; exit(2.7); rescue SystemExit => e; p e.status; end
+begin; exit(2**40); rescue Exception => e; p e.class, e.message; end
+begin; Process.abort("pa"); rescue Exception => e; p e.class, e.message; end
+begin; exit(300); rescue SystemExit => e; p e.status, e.success?; end
+p SystemExit.instance_method(:status).owner, SystemExit.superclass
+p SystemExit.new(nil).message rescue p $!.class
+p SystemExit.new(0).success?, SystemExit.new(1).inspect, SystemExit.new.message
+e = SystemExit.new(5, "five"); begin; raise e; rescue SystemExit; p $!.status; end
+begin; raise SystemExit, "mm"; rescue SystemExit => e; p e.status, e.message; end
+class MyExit < SystemExit; end
+class NoStatus < SystemExit; def initialize; end; end
+p NoStatus.new.status, NoStatus.new.success?
+at_exit { puts "h"; p $! }
+def m; yield; ensure; puts "ensure"; end
+begin; m { raise MyExit.new(8, "k") }; rescue => e; p :no; end
+### uncaught_abort
+at_exit { p $! }
+Fiber.new { abort "bye" }.resume
+### exit_in_thread
+t = Thread.new { begin; exit 3; rescue SystemExit => e; p e.status; end; 5 }
+p t.value
+at_exit { puts "h"; p $! }
+Thread.new { at_exit { puts "from thread" }; exit 5 }.join
+puts "not reached"

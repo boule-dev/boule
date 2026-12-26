@@ -55,6 +55,12 @@ public sealed class Compiler
         return f;
     }
 
+    readonly Dictionary<Node, FieldBuilder> once = new();
+
+    /// <summary>The mark of an END { } that has registered its block; the same for both variants of a body.</summary>
+    internal FieldBuilder Once(Node n) =>
+        once.TryGetValue(n, out var f) ? f : once[n] = Const(new FlipSite());
+
     readonly List<FieldBuilder> fields = new();
 
     internal TypeBuilder NewType(string name, Type b)
@@ -451,7 +457,13 @@ public sealed class Compiler
         }
         foreach (var s in Sc.Values)
             if (s.Env != null && s.NextEnv() is { } p)
-                s.EnvP = ((TypeBuilder)s.Env).DefineField("p", p.Env, FieldAttributes.Public);
+                s.EnvP = ((TypeBuilder)s.Env).DefineField(
+                    "p",
+                    // .NET cannot find another dynamic assembly by the name in a field's signature, so an eval inside this
+                    // eval could not use a field of the exact type
+                    p.Env is TypeBuilder ? p.Env : typeof(Env),
+                    FieldAttributes.Public
+                );
         var top = root is DefNode ud
             ? Class(root, ud.name, ud.parameters, ud.body).Item1
             : Class(
@@ -567,10 +579,15 @@ public sealed class Compiler
             s = New(x, s, s != null);
         if (x is CallNode { receiver: null, name: "eval" or "binding" or "local_variables" })
             for (var q = s; q != null; q = q.Block ? q.P : null)
-                q.All = true;
+                (q.All, q.Tag) = (true, true); // the code can also return from here
         if (x is ProgramNode) { }
         else if (x is BlockNode)
             s = New(x, s, true);
+        else if (x is PostExecutionNode)
+        {
+            s = New(x, s, true);
+            s.Shares = true;
+        }
         else if (x is LambdaNode)
         {
             s = New(x, s, true);
@@ -600,17 +617,25 @@ public sealed class Compiler
             lv[t] = f = (t.GetField("depth"), t.GetField("name"));
         if (f.Item1 != null)
         {
-            int dp = (int)(uint)f.Item1.GetValue(x);
-            if (dp > 0)
-            {
-                var q = s;
-                while (dp-- > 0)
-                    q = q.P;
+            var q = VariablesAt(s, (uint)f.Item1.GetValue(x));
+            if (q != s)
                 q.Cap.Add((string)f.Item2.GetValue(x));
-            }
         }
         var ss = s;
         x.Kids(k => Walk(k, ss));
+    }
+
+    /// <summary>The scope whose variables Prism means by a depth.</summary>
+    internal static Scope VariablesAt(Scope s, uint depth)
+    {
+        while (true)
+        {
+            while (s.Shares)
+                s = s.P;
+            if (depth-- == 0)
+                return s;
+            s = s.P;
+        }
     }
 
     // by reference: a TypeBuilder's hash code changes once the type is created
@@ -624,7 +649,7 @@ public sealed class Compiler
         // the program node of an eval is transparent: it reports as the scope it runs in
         for (; s.Block && s.P != null; s = s.P)
             if (s.N is not ProgramNode)
-                blocks++;
+                blocks += s.Shares ? 2 : 1; // CRuby has one more around the body of END
         var name = s.Label
             ?? s.N switch
             {
@@ -1009,18 +1034,15 @@ sealed class Fn
         g.Emit(Ldfld, ef);
         while (c != t)
         {
-            g.Emit(Ldfld, c.EnvP);
+            var link = c.EnvP;
+            g.Emit(Ldfld, link);
             c = c.NextEnv();
+            if (link.FieldType == typeof(Env))
+                g.Emit(Castclass, c.Env);
         }
     }
 
-    Scope At(uint d)
-    {
-        var q = s;
-        while (d-- > 0)
-            q = q.P;
-        return q;
-    }
+    Scope At(uint d) => Compiler.VariablesAt(s, d);
 
     void LdL(string n, uint d)
     {
@@ -2076,7 +2098,9 @@ sealed class Fn
                 CPW((ConstantPathNode)x.target, x.value, x.binary_operator, 0);
                 break;
             case PostExecutionNode x:
-                Nl();
+                MkProc(x);
+                g.Emit(Ldsfld, C.Once(x));
+                R("AtExitOnce");
                 break;
             case SourceLineNode:
                 g.Emit(Ldc_I8, (long)n.Line);
@@ -2184,6 +2208,11 @@ sealed class Fn
         var target = g.DeclareLocal(typeof(Env));
         var found = g.DefineLabel();
         var q = s.P;
+        // like CRuby, code in a block of the main program can end the program, but not by way of eval
+        bool stray = false;
+        for (Scope at = s; at.Block && !at.Lam; at = at.P)
+            if (at.N is ProgramNode && at.P is { Block: true, N: not ProgramNode })
+                stray = true;
         for (; q.Block && !q.Lam; q = q.P)
         {
             LoadEnv(q);
@@ -2192,6 +2221,8 @@ sealed class Fn
             g.Emit(Ldfld, typeof(Env).GetField("Lambda"));
             g.Emit(Brtrue, found);
         }
+        if (q.N is ClassNode or ModuleNode or SingletonClassNode || stray && q.N is ProgramNode)
+            R("NoReturn");
         LoadEnv(q);
         St(target);
         g.MarkLabel(found);
@@ -3779,9 +3810,12 @@ sealed class Fn
 
     void MkProc(Node b)
     {
-        var (pr, body) = b is BlockNode x
-            ? (x.parameters, x.body)
-            : (((LambdaNode)b).parameters, ((LambdaNode)b).body);
+        var (pr, body) = b switch
+        {
+            BlockNode x => (x.parameters, x.body),
+            LambdaNode x => (x.parameters, x.body),
+            _ => (null, ((PostExecutionNode)b).statements),
+        };
         var (t, c, e) = C.Class(b, "block", pr, body);
         g.Emit(Newobj, c);
         if (e != null)
@@ -3834,7 +3868,9 @@ sealed class Fn
         // a yield, or a block handed on, can carry an outer break or return through this one
         if (n is ReturnNode or YieldNode or SuperNode or ForwardingSuperNode or BlockArgumentNode)
             return true;
-        if (n is LambdaNode or DefNode or ClassNode or ModuleNode)
+        if (n is CallNode { receiver: null, name: "eval" })
+            return true;
+        if (n is LambdaNode or PostExecutionNode or DefNode or ClassNode or ModuleNode)
             return false;
         bool r = false;
         n.Kids(k => r |= HasRet(k));
@@ -3849,6 +3885,7 @@ sealed class Fn
             n
             is BlockNode
                 or LambdaNode
+                or PostExecutionNode
                 or DefNode
                 or WhileNode
                 or UntilNode
@@ -4034,6 +4071,8 @@ sealed class Fn
             Str(C.File);
             I(c.Line);
             R("EvalCall");
+            if (c.name == "eval")
+                Prop(null);
             return;
         }
         if (c.receiver == null && c.name == "__dir__")
@@ -4171,8 +4210,9 @@ sealed class Fn
             uint d = 0;
             while (q.Block)
             {
+                if (!q.Shares)
+                    d++;
                 q = q.P;
-                d++;
             }
             var ps = (q.N as DefNode)?.parameters as ParametersNode;
             Node Lv(string n) => new LocalVariableReadNode { name = n, depth = d };

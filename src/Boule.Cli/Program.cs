@@ -52,47 +52,49 @@ static class Program
 
     static int Guarded(string[] args)
     {
+        Exception error = null;
+        int status = 0;
         try
         {
-            switch (args[0])
-            {
-                case "run" when args.Length >= 3 && args[1] == "--debug":
-                    return Run(args[2], args[3..], true);
-                case "run" when args.Length >= 2:
-                    return Run(args[1], args[2..], false);
-                case "build" when args.Length > 2 && args[1] == "--library":
-                    return BuildLibrary(args[2..]);
-                case "build" when args.Length == 2:
-                    return Build(args[1], Path.ChangeExtension(args[1], ".dll"));
-                case "build" when args.Length == 4 && args[2] == "-o":
-                    return Build(args[1], args[3]);
-                case "build-prelude" when args.Length == 2: // used by Boule.Cli.csproj
-                    Boot();
-                    return BuildFile(Bootstrap.PreludeSource, FrameInfo.Prelude, args[1], false);
-                default:
-                    Console.Error.WriteLine(Usage);
-                    return 2;
-            }
+            status = Command(args);
         }
         // under a debugger, let it see the error as unhandled, at the place it happened
-        catch (Exception e) when (!Debugger.IsAttached && RT.ErrorOf(e) != null)
+        catch (Exception e) when (!Debugger.IsAttached || RT.IsExit(e))
         {
-            RT.Out.Flush();
-            Console.Error.Write(Backtrace.Report(RT.ErrorOf(e)));
-            if (Environment.GetEnvironmentVariable("BOULE_TRACE") != null)
-                Console.Error.WriteLine(e.StackTrace);
-            return 1;
+            error = e;
         }
-        catch (Exception e) when (!Debugger.IsAttached)
+        // Not inside the catch: its stack is only free again after it, and the blocks of at_exit may need it.
+        try
         {
-            RT.Out.Flush();
-            Console.Error.WriteLine(e);
-            return 2;
+            return RT.End(error) is var ended && ended != 0 ? ended : status;
         }
         finally
         {
             if (Compiler.Unsup.Count > 0)
                 Console.Error.WriteLine("unsupported nodes: " + string.Join(",", Compiler.Unsup));
+        }
+    }
+
+    static int Command(string[] args)
+    {
+        switch (args[0])
+        {
+            case "run" when args.Length >= 3 && args[1] == "--debug":
+                return Run(args[2], args[3..], true);
+            case "run" when args.Length >= 2:
+                return Run(args[1], args[2..], false);
+            case "build" when args.Length > 2 && args[1] == "--library":
+                return BuildLibrary(args[2..]);
+            case "build" when args.Length == 2:
+                return Build(args[1], Path.ChangeExtension(args[1], ".dll"));
+            case "build" when args.Length == 4 && args[2] == "-o":
+                return Build(args[1], args[3]);
+            case "build-prelude" when args.Length == 2: // used by Boule.Cli.csproj
+                Boot();
+                return BuildFile(Bootstrap.PreludeSource, FrameInfo.Prelude, args[1], false);
+            default:
+                Console.Error.WriteLine(Usage);
+                return 2;
         }
     }
 
@@ -120,7 +122,6 @@ static class Program
         if (code.GetType().GetCustomAttribute<RubyFrameAttribute>() is { } origin)
             Backtrace.MainFile = origin.Info.File;
         code.Call0(RT.Main, null);
-        RT.Out.Flush();
 
         if (Environment.GetEnvironmentVariable("BOULE_TIME") != null)
             Console.Error.WriteLine(

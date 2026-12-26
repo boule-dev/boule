@@ -1342,7 +1342,8 @@ public sealed class Scope
     public object N; // AST node, opaque to the runtime
     public bool Block,
         Lam,
-        Tag;
+        Tag,
+        Shares; // has no variables of its own: the body of END { }
     public HashSet<string> Cap = new();
     public Type Env;
     public ConstructorInfo EnvC;
@@ -1993,7 +1994,8 @@ public static partial class RT
     {
         var l = new List<Scope>();
         for (var q = s; q != null; q = q.Block ? q.P : null)
-            l.Add(q);
+            if (!q.Shares)
+                l.Add(q);
         l.Reverse();
         return l;
     }
@@ -2004,6 +2006,10 @@ public static partial class RT
         return p.Call0(b.Self, null);
     }
 
+    /// <summary>
+    /// Runs eval and its relatives. The result may be a jump on its way out, for the method that contains the call. A binding
+    /// made elsewhere belongs to a method that is further up the stack, with callers in between that expect no jump.
+    /// </summary>
     public static Value EvalCall(Value[] a, BindObj b, string how, string file, int line)
     {
         if (how == "binding")
@@ -2018,14 +2024,16 @@ public static partial class RT
                     .Select(n => (Value)RSymbol.Get(n))
                     .ToArray()
             );
+        bool elsewhere = false;
         if (a.Length > 1 && a[1].O is BindObj o)
-            b = o;
-        return EvalB(
+            (b, elsewhere) = (o, true);
+        var result = EvalB(
             Str(a[0]),
             b,
             a.Length > 2 && a[2].O is RString f ? f.ToString() : $"(eval at {file}:{line})",
             a.Length > 3 ? (int)a[3].N : 1
         );
+        return elsewhere ? Un(result) : result;
     }
 
     public static (Env, FieldInfo) BLocal(BindObj b, string n)
@@ -2868,6 +2876,9 @@ public static partial class RT
             throw Err(CLocalJump, "unexpected return");
         return new(new UnwObj { Tag = target, V = v });
     }
+
+    /// <summary>A return in code given to eval that has no method around it.</summary>
+    public static void NoReturn() => throw Err(CLocalJump, "unexpected return");
 
     /// <summary>A running call of Kernel#catch. Leave returns from it.</summary>
     internal sealed record CatchFrame(Value Tag, Proc Leave, CatchFrame Outer);
