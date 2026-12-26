@@ -88,7 +88,10 @@ public sealed class NetNamespace(string path) : RClass(NetClass.RubyName(path), 
         );
 }
 
-/// <summary>A .NET type: a class whose methods are the type's public members, under their own and their snake_case names.</summary>
+/// <summary>
+/// A .NET type: a class whose methods are the type's public members, under their own and their snake_case names. An interface is
+/// a module without methods: the classes that implement it have them, and Ruby can add more.
+/// </summary>
 public sealed class NetClass : RClass
 {
     internal static readonly Lock Lock = new();
@@ -128,9 +131,11 @@ public sealed class NetClass : RClass
         staticTwins = new();
 
     NetClass(Type t, RClass super)
-        : base(RubyName(t), super)
+        : base(RubyName(t), super, t.IsInterface)
     {
         Type = t;
+        if (t.IsInterface)
+            return;
         ConstructorInfo Adapter(Type adapter, Type[] of, Type implements) =>
             adapter.MakeGenericType(of).GetConstructor([implements.MakeGenericType(of)]);
         var pair = Generic(t, typeof(IDictionary<,>));
@@ -253,7 +258,8 @@ public sealed class NetClass : RClass
                 return c;
             c = new NetClass(
                 t,
-                t == typeof(Exception) ? RT.CStandardError
+                t.IsInterface ? null
+                    : t == typeof(Exception) ? RT.CStandardError
                     : t.BaseType == null ? RT.CObject
                     : For(t.BaseType)
             );
@@ -262,6 +268,19 @@ public sealed class NetClass : RClass
             return all[t] = c;
         }
     }
+
+    /// <summary>
+    /// The interfaces that are ancestors, without those the base class has. Not .NET's own ones for generic math and parsing, such
+    /// as INumber: they are about types, not objects, and numbers have dozens of them.
+    /// </summary>
+    IEnumerable<Type> Interfaces() =>
+        Type.GetInterfaces()
+            .Except(Type.BaseType?.GetInterfaces() ?? [])
+            .Where(i =>
+                i.IsVisible
+                && i.Namespace != "System.Numerics"
+                && !(i.Namespace == "System" && i.Name.EndsWith("Parsable`1"))
+            );
 
     void Fill()
     {
@@ -302,7 +321,7 @@ public sealed class NetClass : RClass
             }
         }
 
-        foreach (var flags in new[] { Inst, Stat })
+        foreach (var flags in IsMod ? new[] { Stat } : [Inst, Stat])
         {
             bool isStatic = flags == Stat;
             // Inherited overloads belong to the set as soon as this type adds one of its own.
@@ -343,13 +362,14 @@ public sealed class NetClass : RClass
         if (Type.IsArray && Type.GetArrayRank() > 1)
             Add(this, "[]", new NetMethod(typeof(Array).GetMember("GetValue")));
         // the last one goes first
-        if (enumerable && !typeof(IEnumerable).IsAssignableFrom(Type.BaseType))
+        if (enumerable && !IsMod && !typeof(IEnumerable).IsAssignableFrom(Type.BaseType))
             Inc.Add(RT.NetEnumerable);
         if (list)
             Inc.AddRange([RT.CArray, RT.NetList]);
         if (dictionary)
             Inc.AddRange([RT.CHash, RT.NetDict]);
-        if (Super is NetClass)
+        Inc.AddRange(Interfaces().Reverse().Select(For));
+        if (Super is NetClass || IsMod)
             return;
         static object T(Value v) => ((NetObject)v.O).Target;
         F1 equal = (s, a) =>

@@ -59,6 +59,8 @@ both versions for free. Do not write a block-calling builtin in C# unless a yiel
 - The runtime's own frames between Ruby methods are `[StackTraceHidden]`.
 - `NetClass` is an `RClass` that is filled by reflection when a type is first needed and published complete, so it never
   resets call sites. `NetNamespace` finds its constants on demand.
+- A `NetClass` for an interface is a module without the interface's own methods. Those of the classes are complete, and a method
+  of an interface could hide a base class's overloads or, for a collection, Ruby's method of the same name.
 - .NET lists and dictionaries have `Array` and `Hash` among their ancestors, like an included module, because their superclass is the
   .NET base class. They are still `NetObject`s, not `RArray` or `RHash`, so the fast paths for those are unchanged. `NetContainers.cs`
   has the common methods; the Array methods in `prelude.rb` work on a list through these. All others are a `Relay`: it runs the

@@ -319,6 +319,7 @@ public class RClass : RObject
 
     // these are changed only while M is locked, as are Inc and Pre
     public RClass[] Anc;
+    HashSet<RClass> manyAnc; // the same, only if there are many: .NET classes with their interfaces
     public int CacheEpoch;
     public Dictionary<string, Code> Cache = new();
     public Site InitSite;
@@ -367,6 +368,7 @@ public class RClass : RObject
         l.Add(this);
         AddMods(Inc);
         l.AddRange(sup);
+        manyAnc = l.Count > 8 ? [.. l] : null;
         Anc = l.ToArray();
         Cache.Clear();
         Volatile.Write(ref CacheEpoch, epoch);
@@ -406,7 +408,10 @@ public class RClass : RObject
     {
         if (c == this)
             return true;
-        foreach (var a in Ancestors())
+        var all = Ancestors();
+        if (manyAnc is { } many)
+            return many.Contains(c);
+        foreach (var a in all)
             if (a == c)
                 return true;
         return false;
