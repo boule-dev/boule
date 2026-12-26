@@ -72,10 +72,7 @@ public static partial class RT
         if (values.Length == 0)
             Write(to, [], true);
         foreach (var x in values)
-            if (x.O is RArray { L: 0 })
-                Write(to, [], true);
-            else
-                Puts(to, x);
+            Puts(to, x);
     }
 
     static void Puts(Stream to, Value v)

@@ -1780,6 +1780,11 @@ old = $stderr
 $stderr = $stdout; warn "to stdout"
 $stderr = old; warn "to stderr"
 $stdout.puts "last"
+### puts_empty_array
+puts []
+puts 1, [], [[]], [[], 2], [nil]
+puts(*[])
+$stdout.puts [], 3
 ### stderr_copies_and_errors
 copy = $stdout.dup; copy.puts "dup"; copy.flush; $stderr.clone.puts "clone"; $stderr.dup.print "dup\n"
 class Loud; def to_s; $stdout.puts "in to_s"; $stderr.puts "in to_s"; "loud"; end; end
