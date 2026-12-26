@@ -58,7 +58,8 @@ Types are only checked when a call returns. A method redefined later is picked u
 - Local variables do not survive from one `Eval` to the next. Methods, classes and globals do.
 - Calls may come from any thread and do not exclude each other. How deep Ruby can recurse depends on the calling thread's stack.
 - Ruby code can do everything the program can. This is not a sandbox.
-- Ruby's output goes to the process's standard output, not to `Console.Out`.
+- Ruby's output goes to the process's standard output, and `$stderr` and `warn` to its standard error, not to `Console.Out` and
+  `Console.Error`.
 
 ## Ruby projects
 

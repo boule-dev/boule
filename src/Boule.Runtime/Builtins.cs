@@ -631,28 +631,6 @@ public static partial class RT
 
     public static bool IsNil(Value v) => v.IsNil;
 
-    static void WriteS(Value v)
-    {
-        if (v.O is RString s)
-            Out.Write(s.Sp);
-        else
-            Out.Write(Encoding.UTF8.GetBytes(ToS(v)));
-    }
-
-    static void Puts(Value v)
-    {
-        if (Plain(v).O is RArray a)
-        {
-            foreach (var x in a.Sp)
-                Puts(x);
-            return;
-        }
-        var s = v.O as RString ?? new RString(ToS(v));
-        Out.Write(s.Sp);
-        if (s.L == 0 || s.B[s.L - 1] != '\n')
-            Out.WriteByte(10);
-    }
-
     static RClass Cl(string n, RClass s, bool m = false)
     {
         var c = new RClass(n, s, m);
@@ -721,7 +699,9 @@ public static partial class RT
                 throw Err(CTypeError, $"allocator undefined for {ClassOf(v).Real().Name}");
             case RObject o:
             {
-                var n = new RObject(o.Class.Real()) { Shape = o.Shape };
+                var c = o.Class.Real();
+                var n = o is IoObj io ? new IoObj(c, io.Stream) : new RObject(c);
+                n.Shape = o.Shape;
                 for (int i = 0; i < o.Shape.Names.Length; i++)
                     n.Slot(i) = o.Slot(i);
                 if (ClassOf(v).Find("initialize_copy") is { } m)
@@ -898,19 +878,12 @@ public static partial class RT
         Def(K, "public_send", new Send());
         DN(K, "puts", (s, b, a) =>
         {
-            if (a.Length == 0)
-                Out.WriteByte(10);
-            foreach (var x in a)
-                if (x.O is RArray { L: 0 })
-                    Out.WriteByte(10);
-                else
-                    Puts(x);
+            PutsAll(Out, a);
             return Nil;
         });
         DN(K, "print", (s, b, a) =>
         {
-            foreach (var x in a)
-                WriteS(x);
+            WriteAll(Out, a);
             return Nil;
         });
         DN(K, "p", (s, b, a) =>
@@ -1682,20 +1655,7 @@ public static partial class RT
         DN(CClass, "inherited", (s, b, a) => Nil);
         if (!CObject.K.ContainsKey("IO"))
             Cl("IO", CObject);
-        G["$stdout"] = G["$stderr"] = new RObject((RClass)CObject.K["IO"].O);
-        CObject.K["STDOUT"] = G["$stdout"];
-        CObject.K["STDERR"] =
-            CObject.K["STDIN"] =
-            G["$stdin"] =
-                new RObject((RClass)CObject.K["IO"].O);
-        DN(CObject.K["IO"].O as RClass, "flush", (s, b, a) => s);
-        DN(CObject.K["IO"].O as RClass, "sync=", (s, b, a) => a[0]);
-        DN(CObject.K["IO"].O as RClass, "write", (s, b, a) =>
-        {
-            foreach (var x in a)
-                WriteS(x);
-            return Nil;
-        });
+        InitStandardStreams();
         var Th = Cl("Thread", CObject);
         DN(Sing(Th), "new", (s, b, a) =>
         {

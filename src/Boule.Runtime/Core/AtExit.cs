@@ -36,13 +36,7 @@ public static partial class RT
             if (a.Length == 0)
                 throw Exit(1, "exit");
             var message = ToStr(a[0]);
-            if (G["$stderr"].O == G["$stdout"].O) // both are the standard output so far
-            {
-                Out.Flush();
-                Console.Error.WriteLine(message);
-            }
-            else
-                Send(G["$stderr"], "write", V(message + "\n"));
+            Send(G["$stderr"], "write", V(message + "\n"));
             throw Exit(1, message);
         });
     }

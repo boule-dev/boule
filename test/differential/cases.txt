@@ -1763,3 +1763,39 @@ module R; refine(String) { import_methods Im }; end
 module R2; refine(Integer) { import_methods Im }; end
 using R; using R2
 p "".m, 1.m
+### stderr_is_separate
+puts "out"
+$stderr.puts "puts", [1, [2, nil]], 3.5
+$stderr.puts
+$stderr.print "print ", 1, "\n"
+$stderr.printf("%03d|%s\n", 7, "x")
+printf($stderr, "%s\n", "Kernel#printf")
+p $stderr.write("é", 1, "\n"), $stdout.write("ab", :c, "\n"), $stderr.puts("x"), $stdout.puts("y"), $stderr.print
+STDERR.puts "STDERR"
+warn "warn", "twice"
+p $stderr.equal?(STDERR), $stdout.equal?(STDOUT), $stderr.equal?($stdout)
+begin; $stdin.write("x"); rescue IOError => e; p e.message; end
+# reassigned, warn follows
+old = $stderr
+$stderr = $stdout; warn "to stdout"
+$stderr = old; warn "to stderr"
+$stdout.puts "last"
+### stderr_copies_and_errors
+copy = $stdout.dup; copy.puts "dup"; copy.flush; $stderr.clone.puts "clone"; $stderr.dup.print "dup\n"
+class Loud; def to_s; $stdout.puts "in to_s"; $stderr.puts "in to_s"; "loud"; end; end
+class Bad; def to_s; raise "bad"; end; end
+[$stdout, $stderr].each do |io|
+  io.puts "a", Loud.new
+  io.print "b", Loud.new, "\n"
+  begin; io.puts "first", Bad.new; rescue => e; p e; end
+  begin; io.print "first", Bad.new; rescue => e; p e; end
+  io.puts
+  io.write "c", Loud.new, "\n"
+  begin; io.write "lost", Bad.new; rescue => e; p e; end
+  begin; io.printf; rescue ArgumentError => e; p e; end
+end
+### stderr_abort
+at_exit { puts "bye"; $stderr.puts "bye" }
+puts "a"
+begin; abort "one"; rescue SystemExit => e; p e.message, e.status; end
+abort "two"

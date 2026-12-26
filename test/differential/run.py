@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs every snippet in cases.txt on Boule and on the reference Ruby and compares output line by line.
-Snippets named uncaught* must also print the same error report.
+Snippets named uncaught* or stderr* must also write the same to standard error.
 
 usage: run.py [snippet name ...]
 """
@@ -24,7 +24,7 @@ def run(name):
 passed = lines_ok = lines = 0
 with cf.ThreadPoolExecutor(4) as pool:
     for name, want, got in pool.map(run, selected):
-        report = lambda r: r.stdout + (re.sub(r"\d+ levels", "N levels", r.stderr) if name.startswith("uncaught") else "")
+        report = lambda r: r.stdout + (re.sub(r"\d+ levels", "N levels", r.stderr) if name.startswith(("uncaught", "stderr")) else "")
         a, b = report(want).splitlines(), report(got).splitlines()
         same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         lines += len(a); lines_ok += same
