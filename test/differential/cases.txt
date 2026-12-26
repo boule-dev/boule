@@ -1017,3 +1017,40 @@ g = Fiber.new { I.new.fib }; p g.resume, g.resume(5)
 class J; K = :j; @@v = 1; def self.pr = proc { @@v += 1; [K, @@v] }; define_method(:d) { def made = :made; made }; end
 class L; K = :l; define_method(:z, &J.pr); end
 p L.new.z, L.new.z, J.new.d, J.method_defined?(:made)
+### redo
+t = 0; [1, 2, 3].each { |x| t += 1; x += 10; redo if t == 2; p [x, t] }
+t = 0; i = 0; while (i += 1) < 3; t += 1; redo if t == 1; p [i, t]; end
+t = 0; i = 0; until i >= 2; t += 1; redo if t == 1; i += 1; p [i, t]; end
+t = 0; begin; t += 1; redo if t == 1; p t; end while t < 3
+t = 0; for a, b in [[1, 2], [3, 4]]; t += 1; a += 1; redo if t < 3; p [a, b, t]; end
+t = 0; p loop { t += 1; redo if t < 3; break t }
+# the arguments, also default ones, are not taken again; variables of the block keep their values
+t = 0; p ->(a = (print "default "; 1), *r, k: a) { t += 1; a += 1; v = (v || 0) + 1; redo if t < 3; [a, r, k, v] }.call
+t = 0; ps = []; [1].each { |x| ps << -> { x }; x += 1; t += 1; redo if t < 3 }; p ps.map(&:call)
+class RD; define_method(:m) { |x| @t = (@t || 0) + 1; redo if @t < 3; [1].each { return [x, @t] }; 0 }; end
+p RD.new.m(1)
+# the nearest loop or block
+t = 0; [1].each { i = 0; while i < 2; i += 1; t += 1; redo if t == 1; p [i, t]; end; redo if t < 6 }
+t = 0; i = 0; while i < 2; i += 1; [1].each { t += 1; redo if t == 1; p [i, t] }; end
+# in the middle of an expression
+def g(*a, **k) = [a, k]
+t = 0; [5].each { |x| p g(1, x, (t += 1; t < 3 ? redo : t), k: 1) }
+t = 0; i = 0; while i < 1; i += 1; p [1, (t += 1; t < 3 ? redo : t)]; end
+# ensure runs each time
+t = 0; [1, 2].each { |x| begin; begin; t += 1; redo if t == 1; p [x, t]; ensure; p :inner; end; ensure; p :outer; end }
+t = 0; [1].each { begin; t += 1; raise "x" if t < 3; p t; ensure; redo if t < 3; end }
+t = 0; i = 0; while i < 1; i += 1; begin; t += 1; raise "x" if t < 3; p [i, t]; rescue; redo; ensure; p :e; end; end
+def ret; t = 0; [1].each { begin; t += 1; redo if t < 3; return t; ensure; print "e " end }; end
+p ret
+t = 0; f = Fiber.new { [7].each { |x| t += 1; Fiber.yield [x, t]; redo if t < 3 }; :end }; p f.resume, f.resume, f.resume, f.resume
+p Thread.new { t = 0; [1].each { t += 1; redo if t < 100_000 }; t }.value
+t = 0; eval("while t < 3; t += 1; redo if t == 1; p t; end")
+begin; eval("redo"); rescue SyntaxError => e; p e.class; end
+# in the default value of a parameter, a loop or block of its own can redo
+t = 0; p proc { |a = [3].map { |x| t += 1; redo if t < 3; x + t }, b = (while t < 5; t += 1; redo if t == 4; end; t)| [a, b] }.call
+t = 1; [1].each { |a, k: (t > 1 ? redo : 5)| p k }
+### redo_too_early
+# there is no body to redo yet, so both end the program here
+puts 1
+t = 0; p proc { |a = ((t += 1) < 3 ? redo : 5)| [a, t] }.call
+puts 2

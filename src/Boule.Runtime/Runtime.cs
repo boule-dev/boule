@@ -2880,6 +2880,9 @@ public static partial class RT
             );
     }
 
+    /// <summary>For a redo before the body of its block. CRuby ends the program with this message when it gets there.</summary>
+    public static void NoRedo() => throw Err(CSyntaxError, "unexpected redo");
+
     public static bool SuperDef(Value self, Code home) =>
         home.Name != null && ClassOf(self).FindAfter(home.Owner, home.Name) != null;
 

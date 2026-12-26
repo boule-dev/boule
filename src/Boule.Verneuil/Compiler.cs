@@ -897,6 +897,7 @@ sealed class Fn
             Rty;
         public Label Brk,
             Nxt,
+            Redo,
             Entry;
         public LocalBuilder Res,
             Pend;
@@ -904,6 +905,8 @@ sealed class Fn
     }
 
     readonly List<Ctx> cx = new();
+    Label redoL; // start of the body, after the parameters
+    int redoAt = -1;
     static readonly ConstructorInfo VL = V.GetConstructor([typeof(long)]),
         VO = V.GetConstructor([typeof(RBasic)]),
         VD = V.GetConstructor([typeof(double)]);
@@ -1178,6 +1181,9 @@ sealed class Fn
                 StL(bn, 0, t);
                 Fr(t);
             }
+            redoL = g.DefineLabel();
+            redoAt = cx.Count;
+            g.MarkLabel(redoL);
             E(body);
             St(ret);
         }
@@ -1772,6 +1778,17 @@ sealed class Fn
             case ArgumentsNode x:
                 ArgV(x);
                 break;
+            case RedoNode:
+            {
+                if (LoopIx() is >= 0 and var i)
+                    JumpOut(i + 1, cx[i].Redo);
+                else if (redoAt >= 0)
+                    JumpOut(redoAt, redoL);
+                else
+                    R("NoRedo"); // in the default value of a parameter: the body has not begun
+                Dead();
+                break;
+            }
             case RetryNode:
             {
                 int i = cx.FindLastIndex(c => c.Rty);
@@ -3113,6 +3130,7 @@ sealed class Fn
             Loop = true,
             Brk = g.DefineLabel(),
             Nxt = g.DefineLabel(),
+            Redo = g.DefineLabel(),
             Res = T(),
         };
         Nl();
@@ -3122,6 +3140,7 @@ sealed class Fn
         if (!post)
             g.Emit(Br, c.Nxt);
         g.MarkLabel(top);
+        g.MarkLabel(c.Redo);
         if (body != null)
             S(body);
         g.MarkLabel(c.Nxt);
@@ -3158,6 +3177,7 @@ sealed class Fn
             Loop = true,
             Brk = g.DefineLabel(),
             Nxt = g.DefineLabel(),
+            Redo = g.DefineLabel(),
             Res = T(),
         };
         L(col);
@@ -3174,6 +3194,7 @@ sealed class Fn
         St(t);
         Assign(x.index, t);
         Fr(t);
+        g.MarkLabel(c.Redo);
         if (x.statements != null)
             S(x.statements);
         g.MarkLabel(c.Nxt);
