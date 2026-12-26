@@ -174,6 +174,7 @@ public sealed class Refinements
     {
         var refined = active?.In(all);
         var within = (super?.Owner as Refinement)?.Target;
+        Code before = null; // it passes on to the method that is still looked for
         for (int i = from; i < all.Length; i++)
         {
             if (refined != null)
@@ -191,7 +192,12 @@ public sealed class Refinements
             }
             // private :foo in a refinement makes a copy of the class's method: a super in it must not find the original
             if (all[i].M.TryGetValue(n, out var m) && !(within != null && m.Origin == super.Origin))
-                return (m is Undef ? null : m, false);
+            {
+                if (m.PassesOn && refined != null)
+                    before ??= m;
+                else
+                    return (m is Undef ? null : before ?? m, false);
+            }
         }
         return default;
     }

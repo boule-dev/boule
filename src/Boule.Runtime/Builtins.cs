@@ -796,6 +796,7 @@ public static partial class RT
         D1(prim, "check_frozen", (s, a) =>
         {
             Fz(a.O);
+            CheckWritable(a.O);
             return Nil;
         });
         D1(prim, "write_warning", (s, a) =>

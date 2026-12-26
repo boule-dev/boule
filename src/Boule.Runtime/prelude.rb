@@ -224,7 +224,16 @@ module Enumerable
     __each1 { |x| b = b.size == n ? b.drop(1) << x : b + [x]; yield b if b.size == n }
     self
   end
-  def to_h(*a, &b); r = []; each(*a) { |*x| r << (x.size > 1 ? x : x[0]) }; b ? r.to_h { |x| b.call(*(x.is_a?(Array) ? x : [x])) } : r.to_h; end
+  def to_h(*a)
+    h = {}
+    each(*a) do |*x|
+      x = block_given? ? yield(*x) : x.size > 1 ? x : x[0]
+      a = Primitive.try_ary(x) or raise TypeError, "wrong element type #{x.class} (expected array)"
+      raise ArgumentError, "element has wrong array length (expected 2, was #{a.size})" unless a.size == 2
+      h[a[0]] = a[1]
+    end
+    h
+  end
   def to_set(*a, &b); s = Set.new(to_a); s; end
   def cycle(n = nil, &b)
     return to_enum(:cycle, n) { s = __esize; s.nil? ? nil : s == 0 ? 0 : n.nil? ? Float::INFINITY : (n = Primitive.int(n); n <= 0 ? 0 : s * n) } unless b

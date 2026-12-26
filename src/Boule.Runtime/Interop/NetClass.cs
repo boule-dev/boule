@@ -122,6 +122,18 @@ public sealed class NetClass : RClass
     internal readonly bool IsList,
         IsDictionary;
 
+    /// <summary>It has only IReadOnlyList or IReadOnlyDictionary, so Ruby can change it through its own members only.</summary>
+    internal readonly bool OnlyReads;
+
+    /// <summary>
+    /// Members of a read-only collection that are named like a method of Array or Hash that changes the receiver. Ruby's could only
+    /// raise, so ArrayLike and HashLike call these instead. They are not in M, where a writable subclass would inherit them.
+    /// </summary>
+    readonly Dictionary<string, Code> ownChanges = new();
+
+    /// <summary>What else the type can be indexed with, if it is a dictionary.</summary>
+    readonly Type[] otherKeys = [];
+
     // for a type that has only the generic interface
     readonly ConstructorInfo untyped;
     readonly NetLookup lookup;
@@ -138,6 +150,14 @@ public sealed class NetClass : RClass
             return;
         ConstructorInfo Adapter(Type adapter, Type[] of, Type implements) =>
             adapter.MakeGenericType(of).GetConstructor([implements.MakeGenericType(of)]);
+        Type[] OtherKeys() =>
+            [
+                .. t.GetProperties(Inst)
+                    .Where(p => p.GetGetMethod() != null)
+                    .Select(p => p.GetIndexParameters())
+                    .Where(p => p.Length == 1 && p[0].ParameterType != KeyType)
+                    .Select(p => p[0].ParameterType),
+            ];
         var pair = Generic(t, typeof(IDictionary<,>));
         if (pair != null || typeof(IDictionary).IsAssignableFrom(t))
         {
@@ -149,6 +169,7 @@ public sealed class NetClass : RClass
             }
             if (!typeof(IDictionary).IsAssignableFrom(t))
                 untyped = Adapter(typeof(UntypedDictionary<,>), pair, typeof(IDictionary<,>));
+            otherKeys = OtherKeys();
             return;
         }
         var one = Generic(t, typeof(IList<>));
@@ -157,7 +178,25 @@ public sealed class NetClass : RClass
             t.IsArray ? t.GetArrayRank() == 1
             : t != typeof(Array) && (one != null || typeof(IList).IsAssignableFrom(t));
         if (!IsList)
+        {
+            if (t == typeof(Array) || t.IsArray)
+                return;
+            // one that is both is a list, like GroupCollection, which is an IList and an IReadOnlyDictionary; but it stays what
+            // its base class is
+            if (super is not NetClass { IsDictionary: true } && Generic(t, typeof(IReadOnlyList<>)) is { } item)
+            {
+                (IsList, OnlyReads, Item) = (true, true, item[0]);
+                untyped = Adapter(typeof(ReadOnlyListView<>), item, typeof(IReadOnlyList<>));
+            }
+            else if (Generic(t, typeof(IReadOnlyDictionary<,>)) is { } kv)
+            {
+                (IsDictionary, OnlyReads, KeyType, Value) = (true, true, kv[0], kv[1]);
+                lookup = (NetLookup)Activator.CreateInstance(typeof(ReadOnlyLookup<,>).MakeGenericType(kv));
+                untyped = Adapter(typeof(ReadOnlyDictionaryView<,>), kv, typeof(IReadOnlyDictionary<,>));
+                otherKeys = OtherKeys();
+            }
             return;
+        }
         if (one != null)
             Item = one[0];
         if (!typeof(IList).IsAssignableFrom(t))
@@ -183,9 +222,35 @@ public sealed class NetClass : RClass
                 || k is { IsSing: true, Attached: NetClass s }
                     && s.staticTwins.TryGetValue(name, out twin)
             )
-                return twin;
+                // in a writable subclass the Ruby name is a method of ArrayLike or HashLike
+                return
+                    k is NetClass o
+                    && (o.ownChanges.ContainsKey(name) || o.ownChanges.ContainsKey(twin))
+                    && c.Real() is NetClass { OnlyReads: false }
+                    ? null
+                    : twin;
         return null;
     }
+
+    /// <summary>What a read-only collection has itself under the name of a Ruby method that changes the receiver, or null.</summary>
+    internal Code OwnChange(string name)
+    {
+        for (var c = this; c != null; c = c.Super as NetClass)
+        {
+            if (c.ownChanges.TryGetValue(name, out var m))
+                return m;
+            // a base class that is no collection comes after Array in the ancestors
+            if (!c.IsList && !c.IsDictionary && c.M.TryGetValue(name, out m))
+                return m is Undef ? null : m;
+        }
+        return null;
+    }
+
+    /// <summary>Whether the key is not one for the dictionary, but for another indexer of the type.</summary>
+    internal bool HasOtherIndexer(Value key) =>
+        otherKeys.Length > 0
+        && RT.TryToNet(key, KeyType, out _) < 0
+        && otherKeys.Any(t => RT.TryToNet(key, t, out _) >= 0);
 
     /// <summary>Looks for exactly this key. In one step if possible, since other threads may change the dictionary.</summary>
     internal bool Find(object target, object key, out object value)
@@ -317,13 +382,15 @@ public sealed class NetClass : RClass
             var to = isStatic ? single : this;
             Add(to, name + suffix, new NetMethod(candidates));
             var alias = Snake(name) + suffix;
-            if (
-                !(isStatic ? reservedOnClass : reserved).Contains(alias)
-                && !to.M.ContainsKey(alias)
-                && (isStatic || !IsRubys(alias))
-            )
+            if ((isStatic ? reservedOnClass : reserved).Contains(alias) || to.M.ContainsKey(alias))
+                return;
+            bool rubys = !isStatic && IsRubys(alias);
+            if (!rubys || OnlyReads && RT.Changes.Contains(alias))
             {
-                Add(to, alias, new NetMethod(candidates));
+                if (rubys)
+                    ownChanges[alias] = new NetMethod(candidates) { Owner = this, Name = alias };
+                else
+                    Add(to, alias, new NetMethod(candidates));
                 var pairs = isStatic ? staticTwins : twins;
                 pairs[name + suffix] = alias;
                 pairs[alias] = name + suffix;
@@ -352,7 +419,11 @@ public sealed class NetClass : RClass
                 else if (get.Length > 0)
                     Member(isStatic, g.Key, "", get);
                 if (set.Length > 0 && indexer)
+                {
                     Add(this, indexerName + "=", new NetMethod(set));
+                    if (OnlyReads)
+                        ownChanges["[]="] = M[indexerName + "="];
+                }
                 else if (set.Length > 0)
                     Member(isStatic, g.Key, "=", set);
             }
@@ -471,9 +542,9 @@ public static partial class RT
         }));
         // each goes one by one, so that it can stop early, and in Ruby, so that a Fiber can yield across it
         static IEnumerator Items(Value s) =>
-            ((NetObject)s.O).Target is IDictionary d
-                ? d.GetEnumerator()
-                : ((IEnumerable)((NetObject)s.O).Target).GetEnumerator();
+            NetType(s) is { OnlyReads: true, IsList: true } ? NetL(s).GetEnumerator()
+            : ((NetObject)s.O).Target is IDictionary d ? d.GetEnumerator()
+            : ((IEnumerable)((NetObject)s.O).Target).GetEnumerator();
         // dictionaries give pairs, like Hash
         static Value Entry(IEnumerator e) =>
             e is IDictionaryEnumerator d

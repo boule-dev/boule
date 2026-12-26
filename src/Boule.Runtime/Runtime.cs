@@ -492,6 +492,9 @@ public abstract class Code
     /// <summary>Defined along with the other name of a .NET member; see NetClass.Twin.</summary>
     public bool Linked;
 
+    /// <summary>It only calls the next method of that name in the ancestors, so a refinement of that one goes before it.</summary>
+    internal virtual bool PassesOn => false;
+
     public virtual Value Call0(Value s, Proc b) => CallN(s, b, []);
 
     public virtual Value Call1(Value s, Proc b, Value x) => CallN(s, b, [x]);

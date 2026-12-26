@@ -743,6 +743,390 @@ public class ContainerTests
     }
 
     [Fact]
+    public void ReadOnlyInterfaceIsAnArray()
+    {
+        var tracks = new Tracks([3, 1, 2]);
+        Ruby.SetGlobal("$t", tracks);
+        Check("[true, true, false]", "[$t.is_a?(Array), $t.is_a?(Boule::Interop::ArrayLike), $t.frozen?]");
+        foreach (
+            var code in new[]
+            {
+                "x[-1]", "x[9]", "x[1..]", "x.first(2)", "x.last", "x.sort", "x.map { |i| i * 2 }", "x + [1]", "[0] + x", "x == [3, 1, 2]",
+                "[x].flatten", "[*x]", "a, b = x; b", "case x; in [i, *]; i; end", "x.each_slice(2).to_a", "x.include?(1)", "x.dig(0)",
+                "x.values_at(0, 5)", "x.dup << 4", "x.to_s", "x.pack('C*')", "x.hash == [3, 1, 2].hash", "x.each", "x.delete(9)", "x.freeze << 1",
+            }
+        )
+            SameAsRuby("[3, 1, 2]", "to_a", new Tracks([3, 1, 2]), code);
+        Check("\"#<DotNet::Boule::Tests::ContainerTests::Tracks [3, 1, 2]>\"", "$t.inspect");
+        Assert.Same(tracks, Ruby.Eval<IReadOnlyList<int>>("$t"));
+        // a struct, and one that inherits the interface
+        Ruby.SetGlobal("$s", new Pair(4, 5));
+        Check("[[4, 5], 9]", "[$s.to_a, $s.sum]");
+        Ruby.SetGlobal("$s", new MoreTracks());
+        Check("[[7], true, 1]", "[$s.to_a, $s.is_a?(Array), $s.class.ancestors.count(Array)]");
+    }
+
+    [Fact]
+    public void ReadOnlyInterfaceIsAHash()
+    {
+        var prices = new Prices { All = { ["pen"] = 2, ["ink"] = 7 } };
+        Ruby.SetGlobal("$p", prices);
+        Check("[true, false, false]", "[$p.is_a?(Hash), $p.is_a?(Array), $p.frozen?]");
+        foreach (
+            var code in new[]
+            {
+                "x['pen']", "x['cup']", "x.fetch('pen')", "x.fetch('cup') { 0 }", "x.key?('ink')", "x.map { |k, v| [k, v] }", "x.find { |k, v| v > 2 }",
+                "x.transform_values { |v| v + 1 }", "x.merge({ 'cup' => 1 })", "x.slice('ink')", "x.except('ink')", "x.assoc('ink')", "x.keys",
+                "x == { 'ink' => 7, 'pen' => 2 }", "x.min_by { |k, v| v }", "x.sum { |k, v| v }", "x.to_a", "x.dup.delete('pen')", "x.freeze.clear",
+            }
+        )
+            SameAsRuby("{ 'pen' => 2, 'ink' => 7 }", "to_h", new Prices { All = { ["pen"] = 2, ["ink"] = 7 } }, code);
+        Check("[2, nil]", "[$p[:pen], $p[5]]");
+        Assert.Same(prices, Ruby.Eval<IReadOnlyDictionary<string, int>>("$p"));
+        // both a list and a read-only dictionary
+        Ruby.SetGlobal("$g", System.Text.RegularExpressions.Regex.Match("ab", "(?<x>a)b").Groups);
+        Check("[true, false, 2]", "[$g.is_a?(Array), $g.is_a?(Hash), $g.size]");
+    }
+
+    [Fact]
+    public void WhatChangesAReadOnlyCollectionRaises()
+    {
+        // every method that a frozen Array or Hash refuses, whether it would change something or not
+        Ruby.Eval(
+            """
+            ARGUMENTS = [[], [0], [0, 1], [[1]], [{ 1 => 1 }]]
+            def refused(type, error)
+              type.instance_methods(false).reject { |m| %i[cycle freeze].include?(m) || m.start_with?('__') }.select do |m|
+                ARGUMENTS.any? do |a|
+                  [nil, proc { true }].any? do |b|
+                    yield.public_send(m, *a, &b)
+                    false
+                  rescue error
+                    true
+                  rescue StandardError
+                    false
+                  end
+                end
+              end.sort
+            end
+            """
+        );
+        Ruby.SetGlobal("$t", new Tracks([1, 2]));
+        Ruby.SetGlobal("$p", new Prices { All = { ["a"] = 1 } });
+        Check("true", "refused(Array, FrozenError) { [1, 2].freeze }.size > 25");
+        Check("[[], []]", "a = refused(Array, FrozenError) { [1, 2].freeze }; b = refused(Array, DotNet::System::NotSupportedException) { $t }; [a - b, b - a]");
+        Check("[[], []]", "a = refused(Hash, FrozenError) { { 'a' => 1 }.freeze }; b = refused(Hash, DotNet::System::NotSupportedException) { $p }; [a - b, b - a]");
+        Check("[[1, 2], {\"a\" => 1}]", "[$t.to_a, $p.to_h]");
+        Assert.Equal("The list is read-only.", Assert.Throws<NotSupportedException>(() => Ruby.Eval("$t << 1")).Message);
+        Assert.Equal("The dictionary is read-only.", Assert.Throws<NotSupportedException>(() => Ruby.Eval("$p['b'] = 1")).Message);
+    }
+
+    [Fact]
+    public void ReadOnlyCollectionsKeepTheirOwnMethodsThatChange()
+    {
+        Ruby.SetGlobal("$e", new EditableTracks());
+        Check("[8, 3]", "$e.insert(0, 3); $e.insert(0, 8); $e.to_a");
+        Check("[8, 5]", "$e[1] = 5; $e.to_a");
+        Check("[]", "$e.clear; $e.to_a");
+        // the others do not know how
+        Assert.Throws<NotSupportedException>(() => Ruby.Eval("$e << 1"));
+        // where reading is concerned Ruby's methods still win
+        Check("[1, 2]", "$e.insert(0, 2); $e.insert(1, 1); $e.sort");
+    }
+
+    [Fact]
+    public void WritableSubclassOfAReadOnlyList()
+    {
+        Ruby.SetGlobal("$w", new WritableTracks());
+        Check("[1, 5, 6, 7]", "$w.push(1, 2); $w[-1] = 7; $w.insert(1, 5, 6); $w.to_a");
+        Check("[1, 7]", "$w.reject! { |x| x.between?(5, 6) }; $w.to_a");
+        Check("[7]", "$w.shift; $w.to_a");
+        Assert.Equal("IndexError", Fails("$w[9] = 1").ClassName);
+        // .NET's Insert and Ruby's insert are two methods here
+        Check("[:ruby, nil]", "$w.class.class_eval { def insert(*) = :ruby }; [$w.insert(0, 1), $w.Insert(0, 1)]");
+    }
+
+    [Fact]
+    public void OwnMethodsThatChangeAreLookedUpWhenCalled()
+    {
+        Ruby.SetGlobal("$r", new ReopenedTracks());
+        Check("[\"net\", false]", "[$r.clear, $r.class.instance_methods(false).include?(:clear)]");
+        Check("[:ruby, :ruby]", "DotNet::Boule::Tests::Reopened.class_eval { def clear = :ruby }; [$r.clear, $r.Clear]");
+        Check("[[:ruby], [:ruby]]", "$r.class.class_eval { def clear = [super] }; [$r.clear, $r.Clear]");
+        Check("[:ruby, :ruby]", "$r.class.class_eval { remove_method :clear, :Clear }; [$r.clear, $r.Clear]");
+        Ruby.Eval("DotNet::Boule::Tests::Reopened.class_eval { remove_method :clear, :Clear }");
+        Assert.Throws<NotSupportedException>(() => Ruby.Eval("$r.clear"));
+        // its own ones
+        Check("\"net\"", "$r.fill");
+        Check("[\"net\"]", "$r.class.class_eval { def fill = [super] }; $r.fill");
+    }
+
+    [Fact]
+    public void ReadOnlyListsAreReadByTheirEnumerator()
+    {
+        var slow = new Counted();
+        Ruby.SetGlobal("$c", slow);
+        foreach (
+            var code in new[]
+            {
+                "x.each { |i| i }.size", "x.map { |i| i + 1 }", "x.collect { |i| i }", "x.select { |i| i > 1 }", "x.filter { |i| i > 1 }",
+                "x.reject { |i| i > 1 }", "x.find { |i| i > 1 }", "x.detect { |i| i > 1 }", "x.find_index(2)", "x.index { |i| i > 1 }",
+                "x.index(9)", "x.count", "x.count(1)", "x.count { |i| i > 1 }", "x.all?", "x.any? { |i| i > 2 }", "x.none?(7)", "x.one?(Integer)",
+                "x.take_while { |i| i < 3 }", "x.drop_while { |i| i < 3 }", "x.sort_by { |i| -i }", "x.to_h { |i| [i, i] }", "x.uniq { |i| i % 2 }",
+                "x.zip([4, 5])", "r = []; x.cycle(2) { |i| r << i }; r", "x.reverse_each.to_a", "x.include?(3)", "x.include?(9)", "x.first(2)",
+                "x.take(9)", "x[0, 2]", "x.to_a.last", "x.sum", "x.inject(:+)", "x.each_with_index.to_a", "x.min", "x.partition { |i| i > 1 }",
+                "x.map", "x.select", "x.sort_by", "x.reverse_each", "x.map { |i| break i }", "x.each_slice(2).to_a", "x.join('-')", "x.reverse",
+            }
+        )
+            SameAsRuby("[1, 2, 3]", "to_a", slow, code);
+        foreach (var code in new[] { "x.to_h { |p| [p, 1] }", "x.to_h { |a, b| [a, b] }", "x.to_h", "x.to_h { 5 }", "x.map { |a, b| b }", "x.reverse_each(1)" })
+            SameAsRuby("[[1, 2], [3, 4]]", "to_a", new Nested(), code);
+        slow.ByPosition = 0;
+        Ruby.Eval("$c.each { }; $c.map { |x| x }; $c.include?(9); $c.to_a; $c.first(3); $c.sort; $c.inject { |a, b| a + b }; $c.index(9)");
+        Assert.Equal(0, slow.ByPosition);
+        // Array's methods can still be redefined for all lists
+        Check(
+            "[:mine, 2]",
+            "class Array; alias __map map; def map = :mine; end; r = $c.map; class Array; alias map __map; remove_method :__map; end; [r, $c.map { |x| x }[1]]"
+        );
+    }
+
+    [Fact]
+    public void RefinementsOfArrayAndHashApplyToCollections()
+    {
+        Ruby.SetGlobal("$l", new List<int> { 1, 2 });
+        Ruby.SetGlobal("$t", new Tracks([1, 2]));
+        Ruby.Eval(
+            """
+            module RefinedLists
+              refine(Array) { def map = [:refined, super { |x| x }]; def map! = :refined; def each = :refined }
+              refine(Enumerable) { def select = :enumerable }
+            end
+            """
+        );
+        foreach (var x in new[] { "$l", "$t" })
+            Check(
+                "[[:refined, [1, 2]], :refined, :refined, [2], [2, 3]]",
+                $"using RefinedLists; [{x}.map, {x}.map!, {x}.each, {x}.select {{ |i| i > 1 }}, {x}.collect {{ |i| i + 1 }}]"
+            );
+        Check("[1, 2]", "$l.map { |x| x }");
+    }
+
+    [Fact]
+    public void OtherIndexersOfReadOnlyCollections()
+    {
+        Ruby.SetGlobal("$o", new Outline());
+        Check("[\"at 0\", 1, 1, nil, nil]", "[$o[0], $o['a'], $o[:a], $o['b'], $o[1.5]]");
+        // both a list and a dictionary
+        Ruby.SetGlobal("$b", new Both());
+        Check("[true, false, [7, 8], 7, 8, \"key\"]", "[$b.is_a?(Array), $b.is_a?(Hash), $b.to_a, $b[0], $b[-1], $b['k']]");
+        Check("[[7, 8], [8, 7]]", "[$b.map { |x| x }, $b.rotate]");
+        Ruby.SetGlobal("$b", new TracksByName());
+        Check("[true, false, [2, 1], \"key\"]", "[$b.is_a?(Array), $b.is_a?(Hash), $b.rotate, $b['k']]");
+    }
+
+    sealed class WritableTracks : ReadableTracks, IList<int>
+    {
+        public bool IsReadOnly => false;
+
+        public void Add(int x) => All.Add(x);
+
+        public void Clear() => All.Clear();
+
+        public bool Contains(int x) => All.Contains(x);
+
+        public void CopyTo(int[] to, int at) => All.CopyTo(to, at);
+
+        public int IndexOf(int x) => All.IndexOf(x);
+
+        public bool Remove(int x) => All.Remove(x);
+
+        public void RemoveAt(int i) => All.RemoveAt(i);
+    }
+
+    class ReadableTracks : IReadOnlyList<int>
+    {
+        protected readonly List<int> All = [];
+        public int Count => All.Count;
+        public int this[int i]
+        {
+            get => All[i];
+            set => All[i] = value;
+        }
+
+        public void Insert(int i, int x) => All.Insert(i, x);
+
+        public IEnumerator<int> GetEnumerator() => All.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>Its elements are Ruby Arrays.</summary>
+    sealed class Nested : IReadOnlyList<RubyValue>
+    {
+        readonly RubyValue[] all = [Ruby.Eval("[1, 2]"), Ruby.Eval("[3, 4]")];
+        public int Count => 2;
+        public RubyValue this[int i] => all[i];
+
+        public IEnumerator<RubyValue> GetEnumerator() => ((IEnumerable<RubyValue>)all).GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    sealed class Counted : IReadOnlyList<int>
+    {
+        public int ByPosition;
+        public int Count => 3;
+        public int this[int i]
+        {
+            get
+            {
+                ByPosition++;
+                return i + 1;
+            }
+        }
+
+        public IEnumerator<int> GetEnumerator() => Enumerable.Range(1, 3).GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    sealed class Outline : IReadOnlyDictionary<string, int>
+    {
+        readonly Dictionary<string, int> all = new() { ["a"] = 1 };
+        public string this[int i] => "at " + i;
+        public int this[string key] => all[key];
+        public IEnumerable<string> Keys => all.Keys;
+        public IEnumerable<int> Values => all.Values;
+        public int Count => all.Count;
+
+        public bool ContainsKey(string key) => all.ContainsKey(key);
+
+        public bool TryGetValue(string key, out int value) => all.TryGetValue(key, out value);
+
+        public IEnumerator<KeyValuePair<string, int>> GetEnumerator() => all.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    class NamedTracks(int[] all) : Tracks(all)
+    {
+        public string this[string key] => "key";
+        public IEnumerable<string> Keys => ["k"];
+        public IEnumerable<string> Values => ["key"];
+
+        public bool ContainsKey(string key) => key == "k";
+
+        public bool TryGetValue(string key, out string value) => (value = key == "k" ? "key" : null) != null;
+
+        protected IEnumerator<KeyValuePair<string, string>> Pairs()
+        {
+            yield return new("k", "key");
+        }
+    }
+
+    /// <summary>A list by its base class.</summary>
+    sealed class TracksByName() : NamedTracks([1, 2]), IReadOnlyDictionary<string, string>
+    {
+        IEnumerator<KeyValuePair<string, string>> IEnumerable<KeyValuePair<string, string>>.GetEnumerator() => Pairs();
+    }
+
+    /// <summary>A list and a dictionary at once, and enumerated as a dictionary where the type is not given.</summary>
+    sealed class Both : IReadOnlyDictionary<string, string>, IReadOnlyList<int>
+    {
+        public int Count => 2;
+        public int this[int i] => i + 7;
+        public string this[string key] => "key";
+        public IEnumerable<string> Keys => ["k"];
+        public IEnumerable<string> Values => ["key"];
+
+        public bool ContainsKey(string key) => key == "k";
+
+        public bool TryGetValue(string key, out string value) => (value = key == "k" ? "key" : null) != null;
+
+        IEnumerator<int> IEnumerable<int>.GetEnumerator() => Enumerable.Range(7, 2).GetEnumerator();
+
+        public IEnumerator<KeyValuePair<string, string>> GetEnumerator()
+        {
+            yield return new("k", "key");
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    class Tracks(int[] all) : IReadOnlyList<int>
+    {
+        public int Count => all.Length;
+        public int this[int i] => all[i];
+
+        public override string ToString() => "tracks";
+
+        public IEnumerator<int> GetEnumerator() => ((IEnumerable<int>)all).GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    sealed class MoreTracks() : Tracks([7]);
+
+    readonly record struct Pair(int A, int B) : IReadOnlyList<int>
+    {
+        public int Count => 2;
+        public int this[int i] => i == 0 ? A : B;
+
+        public IEnumerator<int> GetEnumerator()
+        {
+            yield return A;
+            yield return B;
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    /// <summary>Not a collection for .NET.</summary>
+    class Editable
+    {
+        protected readonly List<int> All = [];
+
+        public void Clear() => All.Clear();
+    }
+
+    sealed class EditableTracks : Editable, IReadOnlyList<int>
+    {
+        public int Count => All.Count;
+        public int this[int i]
+        {
+            get => All[i];
+            set => All[i] = value;
+        }
+
+        public void Insert(int i, int x) => All.Insert(i, x);
+
+        public string Sort() => "sorted";
+
+        public IEnumerator<int> GetEnumerator() => All.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    sealed class Prices : IReadOnlyDictionary<string, int>
+    {
+        public readonly Dictionary<string, int> All = [];
+
+        public int this[string key] => All[key];
+        public IEnumerable<string> Keys => All.Keys;
+        public IEnumerable<int> Values => All.Values;
+        public int Count => All.Count;
+
+        public bool ContainsKey(string key) => All.ContainsKey(key);
+
+        public bool TryGetValue(string key, out int value) => All.TryGetValue(key, out value);
+
+        public IEnumerator<KeyValuePair<string, int>> GetEnumerator() => All.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    [Fact]
     public void ConversionsGiveCopies()
     {
         var list = new List<int> { 1 };
@@ -907,6 +1291,27 @@ public class ContainerTests
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
+}
+
+/// <summary>Not a collection. Ruby changes it in a test, so nothing else uses it.</summary>
+public class Reopened
+{
+    public string Clear() => "net";
+}
+
+public sealed class ReopenedTracks : Reopened, IReadOnlyList<int>
+{
+    public int Count => 1;
+    public int this[int i] => 1;
+
+    public string Fill() => "net";
+
+    public IEnumerator<int> GetEnumerator()
+    {
+        yield return 1;
+    }
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
 public static class Takes
