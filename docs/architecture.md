@@ -65,6 +65,11 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
 
 - Methods without a block are C# (`src/Boule.Runtime/Core`), methods with one are Ruby (`prelude.rb`). Helpers that only the
   prelude uses start with two underscores, and `Primitive` holds its conversions and checks.
+- Calls in `prelude.rb` find the methods that Boule comes with, because in CRuby such methods are C and call each other directly.
+  `Array#map` must not notice that a subclass has another `size`. The compiler gives those calls a `Site` with `Core` set, and
+  `RT.Start` marks what exists once the prelude is loaded. `MemberTable` keeps a copy when the program changes such a class.
+  Exceptions, which are looked up as usual: the names in `Fn.AskedOf`, such as `each` and `<=>`; operators of objects; numbers that
+  the program defines; and calls written with `__send__`. Iterate over an array of your own with `__each_element`, not `each`.
 - A C# method that should show up in backtraces is a class with `[BuiltinFrame("Hash#fetch")]`, whose `Call*` are not inlined.
 - The fields of a Struct are the first slots of its object, in front of the instance variables, so reading one costs no lookup.
   `StructFields` describes them for all objects of a class.

@@ -493,6 +493,7 @@ public static partial class RT
             MergeSort(x, (p, q) => SortResult(Un(b.Call2(b.Self, null, p, q)), p, q));
             return new RArray(x);
         });
+        D0(c, "__own_each?", s => OwnEach(s, CArray));
         // sorts by an array of keys computed beforehand
         D1(c, "__sort_keys", (s, a) =>
         {

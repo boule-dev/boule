@@ -3086,3 +3086,102 @@ $stderr.puts "end"
 Key = Struct.new(:a) { def hash = (puts "hash"; 1); def eql?(o) = (puts "eql?"; super) }
 h = { Key.new(1) => 2 }
 Fiber.new { p h.fetch(Key.new(1)) { 3 }, h.fetch(Key.new(2)) { Fiber.yield; 4 } }.tap(&:resume).resume
+### core_methods_overridden
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+class A2 < Array; def [](i) = "changed"; def size = 1; def <<(x) = raise("push"); def each = raise("each"); def to_a = [:no]; def []=(i, x); raise "set"; end; def dup = raise("dup"); def length = 0; def map = raise("map"); def replace(x) = raise("replace"); def delete_at(i) = raise("da"); end
+a = A2.new([3, 1, 2])
+%i[each map select reject each_index reverse_each sort_by uniq find_index any? all? none? one? count sum min max partition group_by take_while drop_while to_h zip cycle each_slice flat_map each_with_index inject].each do |m|
+  t(m) { x = []; r = case m when :cycle then a.cycle(1) { |v| x << v } when :each_slice then a.each_slice(2) { |v| x << v } when :to_h then a.to_h { |v| [v, v] } when :zip then a.zip([1]) when :inject then a.inject { |p, q| p + q } when :min, :max then a.__send__(m) when :sum then a.sum { |v| v } when :count then a.count { |v| v > 1 } when :each then a.each { |v| x << v }; nil else a.__send__(m) { |v, *| x << v; v } end; [r.class, (r.is_a?(Array) ? Array.instance_method(:inspect).bind(r).call : r.is_a?(Enumerator) ? 0 : r), x] }
+end
+t(:map!) { b = A2.new([1, 2]); b.map! { |x| x + 1 }; b.inspect }
+t(:select!) { b = A2.new([1, 2, 3]); b.select! { |x| x > 1 }; b.inspect }
+t(:delete) { b = A2.new([1, 2, 3]); [b.delete(2), b.inspect] }
+t(:sort!) { b = A2.new([1, 3, 2]); [b.sort! { |x, y| x <=> y }.inspect, b.sort_by! { |x| -x }.inspect] }
+t(:fill) { b = A2.new([1, 3, 2]); [b.fill(0).inspect, b.fill { |i| i }.inspect] }
+t(:fetch) { [a.fetch(1), a.sample.class, a.combination(2).to_a.size, a.permutation(1).to_a.size, a.product([1]).size, a.bsearch { true }, a.first, a.shuffle.size] }
+class H2 < Hash; def size = 0; def [](k) = :no; def each = raise("each"); def key?(k) = false; def dup = raise("dup"); def []=(k, v); raise "set"; end; end
+h = H2.new; h.store(:a, 1); h.store(:b, 2)
+%i[select reject map min_by sort_by to_h any? all? count find each_with_index sum group_by partition each_pair filter_map flat_map transform_values transform_keys merge reduce each_key delete_if].each do |m|
+  t(m) { x = []; r = case m when :merge then h.merge({ a: 3 }) { |k, o, n| [o, n] } when :to_h then h.to_h { |k, v| [v, k] } when :transform_values, :transform_keys then h.__send__(m) { |v| v } when :sum then h.sum { |k, v| v } when :delete_if then h.delete_if { false } else h.__send__(m) { |*v| x << v; false } end; [r.class, r.inspect, x] }
+end
+class E1; include Enumerable; def each; yield 3; yield 1; yield 2; end; def to_a = [:no]; def map = [:no]; def first(*) = :no; def select = [:no]; def size = 7; def raise(*) = Kernel.raise("own raise"); def to_enum(*) = :no; def inject(*) = :no; def find(*) = :no; def count(*) = :no; def sort_by = [:no]; def is_a?(x) = false; def include?(x) = :no; end
+e = E1.new
+%i[min max sort sum take drop reduce sort_by minmax tally uniq member? detect collect entries each_slice each_cons reverse_each zip min_by lazy each_entry first each_with_index filter collect_concat find_all chunk_while cycle].each do |m|
+  t(m) { x = []; r = case m when :take, :drop, :member? then e.__send__(m, 1) when :each_slice, :each_cons then e.__send__(m, 2) { |v| x << v }; nil when :sum, :min, :max, :sort, :minmax, :tally, :uniq, :entries, :first then e.__send__(m) when :lazy then e.lazy.map { |v| v * 2 }.to_a when :chunk_while then e.chunk_while { |p, q| p < q }.to_a when :cycle then e.cycle(1) { |v| x << v } else e.__send__(m) { |v, *| x << v; v } end; [r.equal?(e) ? :self : r, x] }
+end
+t("no block") { [e.each_slice(2).class, e.each_with_index.size, e.filter_map.class] }
+class S2 < String; def bytesize = 0; def [](*) = :no; def size = 0; def gsub(*) = :no; def index(*) = :no; def each_char = :no; def byteindex(*) = nil; def dup = raise("dup"); def match(*) = :no; end
+s = S2.new("a-b-c")
+t("string") { [s.gsub!("-", "+"), s.sub("-", "+"), s.scan(/\w/), s.split(/-/), s.partition("-"), s.rpartition("-"), s.chars, s.each_byte.to_a.size, s.slice(0), s.slice!(0), s.start_with?("-"), s.upto("-b-d").to_a.size] }
+t("range") { c = Class.new(Range) { def size = 0; def begin = 9; def each = raise("each") }; r = c.new(1, 3); [r.count, r.first, r.sum, r.min] }
+s = Struct.new(:to_enum, :block_given?, :a).new(1, 2, 3)
+t(:struct) { [s.each.to_a, s.each { }.equal?(s), s.each_pair.to_a, s.select.class, s.to_h { |k, v| [k, v] }, s.map { |x| x }] }
+class EC; def initialize(d) = @d = d; def to_enum(s) = @d.to_enum(s); def respond_to_missing?(*args) = @d.respond_to?(*args); end
+t("zip") { (1..2).zip(EC.new(3..4)) }
+### core_methods_patched
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+class Array
+  def drop(n) = :patched; def flatten(*) = :patched; def push(*) = :patched; def concat(*) = :patched; def <<(x) = :patched; def [](*) = :patched; def size = 0; def []=(i, x); end; def first(*) = :patched; def each = :patched; def sort_by = :patched; def map = :patched; def empty? = true; def last = :patched; def pop = :patched; def min(*) = :patched; def sort(*) = :patched; def is_a?(x) = false; def sum(*) = :patched; def zip(*) = :patched; def uniq = :patched
+end
+class Hash; def [](k) = :patched; def []=(k, v); end; def values = :patched; def key?(k) = :patched; def each = :patched; def fetch(*) = :patched; end
+class E3; include Enumerable; def each; yield 3; yield 1; yield 2; self; end; end
+e = E3.new; show = ->(x) { Array.instance_method(:inspect).bind(x).call }
+%i[min sum].each { |m| t("E3 #{m}") { e.__send__(m) } }
+%i[to_a map select drop sort sort_by partition uniq first each_slice group_by tally zip take flat_map each_cons max to_set minmax].each { |m| t("E3 #{m}") { r = case m when :drop, :first, :take then e.__send__(m, 2) when :each_slice, :each_cons then x = nil; e.__send__(m, 2) { |v| x = v }; x when :to_a, :sort, :tally, :uniq, :max, :minmax, :zip then e.__send__(m) when :to_set then e.to_set.size else e.__send__(m) { |v| m == :flat_map ? [v] : v } end; r.is_a?(Set) ? r.size : show.(r) rescue r.inspect } }
+t("lit") { [show.([3, 1].reverse_each.to_a), show.("a-b".split(/-/)), show.("ab".chars), show.({ a: 1 }.map { |k, v| v }), show.({ a: 1 }.sort_by { |k, v| v }), {}.fetch(1) { 2 }] }
+### core_methods_asked_of_objects
+# operators and conversions that Ruby does ask of the program's objects, patches after calls, singletons, refinements
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+class V; include Comparable; attr_reader :v; def initialize(v) = @v = v; def <=>(o) = v <=> o.v; def +(o) = V.new(v + (o.is_a?(V) ? o.v : o)); def coerce(o) = [V.new(o), self]; def ==(o) = o.is_a?(V) && v == o.v; def eql?(o) = self == o; def hash = v.hash; def inspect = "V#{v}"; def succ = V.new(v + 1); def to_s = "v#{v}"; def -(o) = V.new(v - o.v); def *(o) = V.new(v * o); def to_str = "s#{v}"; def to_ary = [v, v]; end
+a = [V.new(3), V.new(1), V.new(1)]
+t(:cmp) { [a.sort_by { |x| x }, a.min, a.max, a.minmax, a.uniq, a.tally, a.sum(V.new(0)), a.sum, a.inject(:+), a.inject { |x, y| x + y }, V.new(2).clamp(V.new(3), V.new(5)), V.new(1).between?(V.new(1), V.new(2))] }
+t(:join) { [a.join("-"), [1, a].flatten.size, a.each_with_index.map { |x, i| x * i }, a.zip([1, 2, 3]).inspect] }
+t(:include) { [a.include?(V.new(1)), a.index(V.new(1)), a.count(V.new(3)), a - [V.new(1)], a.delete(V.new(3)), a.member?(V.new(9))] }
+t(:case) { %w[a b].any?(/b/) && [1, "x"].grep(String) && [1, 2, 3].grep(->(x) { x > 1 }) }
+class Q; include Enumerable; def initialize(n) = @n = n; def each; return enum_for(:each) unless block_given?; @n.times { |i| yield i }; self; end; def size = @n; end
+t(:enum) { q = Q.new(5); [q.each_slice(2).size, q.each_cons(2).to_a, q.lazy.select(&:even?).first(2), q.each_entry.to_a, q.each_with_index.to_a.last, q.include?(3), q.chunk_while { |x, y| y != 2 }.to_a, q.min(2), q.sum, q.reverse_each.first, q.each_with_object([]).to_a.size] }
+o = [5, 6]
+def o.size = 0
+def o.[](i) = :mine
+def o.each = :mine
+t(:single) { [o.map { |x| x }, o.select { |x| x > 5 }, o.each_index.to_a, o.sort_by { |x| x }, o.each_slice(1).to_a, o.combination(1).to_a, o.reverse_each.to_a, o.sum, o.take_while { true }, o.cycle.first(3)] }
+t(:before) { [[1, 2, 3].drop(1), (1..3).drop(1), [1, 2, 3].map { |x| x + 1 }] }
+class Array; def drop(n) = :new_drop; def map = :new_map; end
+t(:after) { [[1, 2, 3].drop(1), (1..3).drop(1), (1..3).each_with_index.map { |x, i| x * i }, { a: 1 }.map { |k, v| k }, [1, 2, 3].map { |x| x }, [1, 2, 3].flat_map { |x| [x, x] }] }
+class Array; remove_method :map; end
+t(:removed) { [1, 2].map { |x| x } }
+t(:others) { [(1..3).min(2), "a,b".split(/,/), "aXb".tr("X", "-"), "abc".each_char.to_a] }
+class Object; def size = :osize; def first = :ofirst; def __esize = :mine; end
+t(:object) { [Q.new(2).each_slice(1).size, Q.new(3).min_by { |x| -x }, [3, 1].min(1)] }
+module Enumerable; def to_a = :enum_to_a; def first(*) = :enum_first; def reject = :enum_reject; end
+t(:enumerable) { [Q.new(3).sort, Q.new(3).to_a, Q.new(3).min(1), Q.new(3).each_slice(2).to_a, Q.new(3).partition(&:even?), Q.new(3).lazy.map { |x| x }.first] }
+class Hash; def size = 99; def to_a = :h; def keys = :k; alias old_each each; def each(&b); puts "each"; old_each(&b); end; end
+t(:hash) { h = { a: 1, b: 2 }; [h.map { |k, v| v }, h.min_by { |k, v| -v }, h.sort_by { |k, v| -v }, h.to_h { |k, v| [v, k] }, h.each_slice(1).to_a, h.each_with_index.to_a, h.sum { |k, v| v }, h.select { |k, v| v > 1 }, h.reduce { |x, y| x + y }, h.sort, h.zip([1]), h.find { |k, v| v == 2 }, h.each_with_object([]) { |(k, v), m| m << k }] }
+module R; refine Array do; def size = :refined; def map = :refined; def +(o) = :plus; end; refine Integer do; def +(o) = :iplus; end; end
+using R
+t(:refine) { [[1].size, [1].map { |x| x }, [1, 2].each_index.to_a, [1, 2].sum, [1, 2].inject(:+), [1, 2].inject { |x, y| x + y }, [1, 2].select { |x| x > 1 }] }
+class S < String; def to_s = "own"; def ==(o) = raise("=="); def <=>(o) = raise("<=>"); def upcase = "u"; end
+t(:string) { [S.new("x").capitalize, S.new("ab").each_char.to_a, "#{S.new("z")}", S.new("a b").split, S.new("ab").sub(/b/) { |m| m.upcase }, S.new("abc").tr("a", "b"), S.new("a").upto("c").to_a, S.new("a\nb").each_line.to_a, S.new("abc").center(7, "*")] }
+class I2; def to_int = 2; def to_i = raise("to_i"); end
+t(:int) { [[1, 2, 3].drop(I2.new), [1, 2, 3].first(I2.new), (1..5).each_slice(I2.new).to_a, [1, 2, 3].rotate(I2.new), [1, 2, 3].combination(I2.new).to_a.size] }
+class Integer; def times = :nope; def fdiv(x) = :f; alias oldplus +; def +(o) = oldplus(o).oldplus(100); end
+t(:integer) { [(1..3).sum, [1, 2].each_with_index.to_a, [1, 2].sum, 3.upto(5).to_a, [1, 2, 3].each_slice(2).to_a, "ab".each_char.with_index.to_a] }
+class Integer; alias + oldplus; end
+class Exception; def message = "patched"; end
+t(:exc) { [1].fetch(9) }
+module Kernel; def raise(*) = puts("own raise"); def block_given? = false; def loop = :noloop; def catch(*) = :nocatch; end
+t(:kernel) { [([1].first(-1) rescue :err), [1, 2].each { |x| x }, [2, 1].sort_by { |x| x }, Q.new(3).first(2)] }
+### zip_and_prepended_each
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+class Z; def initialize = @log = []; attr_reader :log; def each; @log << :each; yield 1; @log << 1; yield 2, 3; @log << 2; yield 4; @log << 3; end; def to_enum(*) = (@log << :to_enum; [7, 8, 9].each); end
+t("array") { z = Z.new; [[5, 6].zip(z), z.log] }
+t("empty") { z = Z.new; [[].zip(z), z.log] }
+t("enumerable") { z = Z.new; [(5..6).zip(z), z.log] }
+t("mixed") { [[1, 2, 3].zip(1.., [4], "a".."b"), (1..3).zip(1.., [4], { a: 1 }), [].zip(1..), [1].zip([2].each)] }
+t("wrong") { [1].zip(5) }; t("wrong") { (1..2).zip(5) }
+t("block") { r = []; [[1, 2].zip(3..4) { |x| r << x }, r] }
+class Hash; prepend(Module.new { def each; yield [:pre, 1]; end; def size = 0 }); end
+h = { a: 1, b: 2 }
+t("hash") { [h.map { |k, v| k }, h.sort_by { |k, v| 1 }, h.sum { |k, v| v }, h.min, h.entries, h.count { true }, h.find { true }, h.partition { true }, h.sort] }
+class Array; prepend(Module.new { def size = 0; def each; yield :pre; end }); end
+t("array") { [[2, 1].map { |x| x }, [2, 1].sort_by { |x| x }, [2, 1].entries, [2, 1].min, [2, 1].each_slice(1).to_a] }

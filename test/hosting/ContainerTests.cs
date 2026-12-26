@@ -889,6 +889,14 @@ public class ContainerTests
             "[:mine, 2]",
             "class Array; alias __map map; def map = :mine; end; r = $c.map; class Array; alias map __map; remove_method :__map; end; [r, $c.map { |x| x }[1]]"
         );
+        // but its other methods do not notice, as in CRuby
+        Ruby.SetGlobal("$l", new List<int> { 3, 1, 2 });
+        Check(
+            "[[1, 2, 3], [[3, 4], [1, nil], [2, nil]], [1, 2, 3], [[1, 4], [2, nil], [3, nil]]]",
+            "class Array; alias __map map; def map = :mine; end; "
+                + "r = [$l.sort_by { |x| x }, $l.zip([4]), $c.sort_by { |x| x }, $c.zip([4])]; "
+                + "class Array; alias map __map; remove_method :__map; end; r"
+        );
     }
 
     [Fact]

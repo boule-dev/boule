@@ -167,6 +167,11 @@ public static partial class RT
         }
     }
 
+    /// <summary>The object has the each that Boule comes with, so there is no need to call it.</summary>
+    static bool OwnEach(Value s, RClass c) =>
+        s.O.Class == c && !c.M.Changed && c.Pre.Count == 0
+        || c.M.Original("each", out var m) && s.O.Class.Find("each").Origin == m.Origin;
+
     /// <summary>Hash#fetch. Calling the block is the last thing it does, so a Fiber can yield in there.</summary>
     [BuiltinFrame("Hash#fetch")]
     sealed class HashFetch : Code
@@ -492,9 +497,7 @@ public static partial class RT
             return Nil;
         });
         DA(c, "__set_at", 2, 2, (s, b, a) => MutH(s).ValueAt((int)a[0].N) = a[1]);
-        D0(c, "__own_each?", s =>
-            s.O.Class == CHash || s.O.Class.Find("each").Owner == CHash
-        );
+        D0(c, "__own_each?", s => OwnEach(s, CHash));
         D0(c, "__like", s => Hs(s).Like());
         // the same entries in a plain Hash. Blocks may change the original while this one is iterated
         D0(c, "__copy", s =>

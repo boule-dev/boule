@@ -13,13 +13,44 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
     readonly ConcurrentDictionary<string, (int Order, T Value)> all = new(1, 5);
     int next;
 
+    bool isSealed;
+    Dictionary<string, T> original; // what there was when it was sealed; null while that has not changed
+
+    /// <summary>Remembers the members of this moment for Original.</summary>
+    internal void Seal() => isSealed = true;
+
+    internal bool Original(string name, out T value)
+    {
+        bool found = TryGetValue(name, out value);
+        // looked at last, because another thread may change the member at this moment
+        return Volatile.Read(ref original) is { } o ? o.TryGetValue(name, out value) : found;
+    }
+
+    internal bool Changed => original != null;
+
+    void Changing()
+    {
+        if (isSealed && original == null)
+            Volatile.Write(ref original, all.ToDictionary(m => m.Key, m => m.Value.Value));
+    }
+
+    /// <summary>Puts the loaded form of a member in the place of the member.</summary>
+    internal void Loaded(string name, T value)
+    {
+        lock (this)
+            all[name] = (all[name].Order, value);
+    }
+
     public T this[string name]
     {
         get => all[name].Value;
         set
         {
             lock (this)
+            {
+                Changing();
                 all[name] = (all.TryGetValue(name, out var old) ? old.Order : next++, value);
+            }
         }
     }
 
@@ -37,7 +68,10 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
     public bool TryAdd(string name, T value)
     {
         lock (this)
+        {
+            Changing();
             return all.TryAdd(name, (next++, value));
+        }
     }
 
     /// <summary>Changes a member unless there is none.</summary>
@@ -49,6 +83,7 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
         {
             if (!all.TryGetValue(name, out var old))
                 return false;
+            Changing();
             all[name] = (old.Order, value);
             return true;
         }
@@ -60,6 +95,7 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
     {
         lock (this)
         {
+            Changing();
             bool found = all.TryRemove(name, out var member);
             value = member.Value;
             return found;

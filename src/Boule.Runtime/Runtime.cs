@@ -342,6 +342,9 @@ public class RClass : RObject
     public Dictionary<string, Code> Cache = new();
     public Site InitSite;
 
+    /// <summary>Made after the start, so by the program.</summary>
+    internal readonly bool Late = RT.Started;
+
     /// <summary>For the classes that Struct.new makes and their subclasses.</summary>
     internal StructFields Fields;
 
@@ -361,6 +364,8 @@ public class RClass : RObject
         Super = s;
         IsMod = mod;
         Fields = s?.Fields;
+        if (!Late)
+            RT.Core.Add(this);
         // until it gets a singleton class of its own, that of the superclass
         Class = mod ? CModule
             : CClass;
@@ -564,6 +569,9 @@ public abstract class Code
 
     /// <summary>It only calls the next method of that name in the ancestors, so a refinement of that one goes before it.</summary>
     internal virtual bool PassesOn => false;
+
+    /// <summary>The method for calls in prelude.rb, which must not pass on to one that the program has defined.</summary>
+    internal virtual Code ForPrelude => this;
 
     [CompiledCode(1)]
     public virtual Value Call0(Value s, Proc b) => CallN(s, b, []);
@@ -1149,7 +1157,7 @@ public sealed class LazyCode(LazyUnit u) : Code
         if (Owner != null)
             lock (Owner.M)
                 if (Owner.M.TryGetValue(Name, out var m) && m == this)
-                    Owner.M[Name] = c;
+                    Owner.M.Loaded(Name, c);
         return r = c;
     }
 
@@ -1610,7 +1618,17 @@ public sealed class Site
     /// <summary>The last protected method called here, which depends on the class of the caller's self.</summary>
     internal ProtectedCall Protected;
 
+    /// <summary>In prelude.rb: finds the method that Boule comes with, not one that the program has put in its place.</summary>
+    public bool Core;
+
     public Site() { }
+
+    /// <summary>For the prelude only.</summary>
+    public Site(string name)
+    {
+        Name = name;
+        Fcall = Core = true;
+    }
 
     [CompiledCode(1)]
     public Site(string name, bool fcall, bool vcall, bool fresh)
@@ -2669,7 +2687,8 @@ public static partial class RT
     {
         var c = ClassOf(r);
         int epoch = MethodEpoch;
-        var t = Resolve(r, s.Name, s.Fcall, s.Vcall, active);
+        var t = s.Core ? CoreMethod(r, s.Name) : null;
+        t ??= Resolve(r, s.Name, s.Fcall, s.Vcall, active);
         if (t is NoSuchMethod)
             return t;
         // a site that never asks for refinements, or a method that is the same with any of them
@@ -2695,6 +2714,42 @@ public static partial class RT
                 s.E = any ? new Entry(c, t, s.E) : new Entry(c, active, t, s.E);
         }
         return t;
+    }
+
+    /// <summary>All classes, until the program starts.</summary>
+    internal static List<RClass> Core = new();
+
+    internal static bool Started;
+
+    /// <summary>From now on, what is defined comes from the program.</summary>
+    public static void Start()
+    {
+        foreach (var c in Core)
+            c.M.Seal();
+        Core = null;
+        Started = true;
+    }
+
+    /// <summary>
+    /// The method as it was at the start, for calls in prelude.rb. Array#map must not notice that a subclass has its own
+    /// size, just as it does not in CRuby, where both are C.
+    /// </summary>
+    static Code CoreMethod(Value r, string n, RClass after = null)
+    {
+        if (!Started)
+            return null;
+        var ancestors = ClassOf(r).Ancestors();
+        // the prelude calls operators of other objects, and any method of the program's own numbers, on behalf of the program
+        if (r.O is RObject o && (!char.IsLetter(n[0]) && n[0] != '_' || o.Class.Real().Late && ancestors.Contains(CNumeric)))
+            return null;
+        foreach (var c in ancestors)
+            if (after != null)
+                after = c == after ? null : after;
+            else if ((!c.Late || c is NetClass) && c.M.Original(n, out var m))
+                return m is LazyCode lazy ? lazy.Real()
+                    : m is Undef ? null
+                    : m.ForPrelude;
+        return null;
     }
 
     /// <param name="onlyPublic">Protected methods do not count either. Otherwise it is up to the caller to check them.</param>

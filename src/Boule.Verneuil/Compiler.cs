@@ -450,6 +450,10 @@ public sealed class Compiler
         var t = o.GetType();
         switch (o)
         {
+            case Site { Core: true } s:
+                g.Emit(Ldstr, s.Name);
+                g.Emit(Newobj, t.GetConstructor([typeof(string)]));
+                break;
             case Site s:
                 g.Emit(Ldstr, s.Name);
                 foreach (var flag in new[] { s.Fcall, s.Vcall, s.Fresh })
@@ -4510,9 +4514,29 @@ sealed class Fn
     // ---- calls
     readonly HashSet<Node> visible = new(); // calls whose result goes through DefinedHere
 
+    /// <summary>What prelude.rb asks an object of the program to do. All its other calls are its own business; see Site.Core.</summary>
+    static readonly HashSet<string> AskedOf =
+    [
+        "each",
+        "==",
+        "!=",
+        "===",
+        "=~",
+        "<=>",
+        "eql?",
+        "hash",
+        "succ",
+        "match",
+        "write",
+        "to_s",
+        "inspect",
+        "respond_to?",
+        "instance_exec",
+    ];
+
     void Look(string n, LocalBuilder r, bool fcall, bool vcall = false, bool fresh = false)
     {
-        K(new Site(n, fcall, vcall, fresh));
+        K(C.File == FrameInfo.Prelude && !AskedOf.Contains(n) ? new Site(n) : new Site(n, fcall, vcall, fresh));
         L(r);
         if (s.Refined)
             Home();
