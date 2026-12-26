@@ -1054,3 +1054,36 @@ t = 1; [1].each { |a, k: (t > 1 ? redo : 5)| p k }
 puts 1
 t = 0; p proc { |a = ((t += 1) < 3 ? redo : 5)| [a, t] }.call
 puts 2
+### super_arguments
+class A; def m(*a, **k, &b) = [a, k, b&.call]; end
+class B < A; def m(...) = super; end
+p B.new.m(1, k: 2) { 3 }, B.new.m
+class C < A; def m(x, ...) = [1].map { [super, super { 8 }, super(0, ...)] }; end
+p C.new.m(1, 2, k: 3) { 4 }
+class D < A; def m((a, b), c, *, (d, e)); a = 9; c += 1; [super, a, b, d]; end; end
+p D.new.m([1, 2], 3, 4, [5, 6])
+class E < A; def m(_, _) = [super, _]; end
+p E.new.m(1, 2)
+class F < A; def m(_, *_, **_) = [super, _]; end
+p F.new.m(1, 2, 3, k: 4)
+class G < A; def m(a, b = 2, *r, k: 1, j:, **o); r << 5; o[:z] = 1; k = 7; [super, [1].map { b = 3; super }]; end; end
+p G.new.m(1, j: 3, y: 2), G.new.m(1, 8, 9, j: 3)
+class H < A
+  def m(*, **, &) = [1].map { |x| super(x, *, **, &) }
+  def n(...) = [1].map { [2].map { m(...) } }
+  def o(*, **) = [1].map { [*, { ** }] }
+end
+h = H.new; p h.m(1, k: 2) { 3 }, h.n(1, k: 2) { 3 }, h.o(1, k: 2)
+class I < A; def m(x, (y, z), ...) = eval("[1].map { super }"); def n(a, (b, *), *) = binding.local_variables.sort; end
+p I.new.m(1, [2, 3], 4, k: 5), I.new.n(1, [2])
+# a repeated name means the first one
+p [[1, 2]].map { |_, _| _ }, ->(_, _) { _ }.(1, 2)
+def same(_, _) = [1].map { _ }
+def nested(_, (_, x)) = [_, x]
+p same(1, 2), nested(1, [2, 3])
+class J < A; def m(_, _ = 4, *_, k: 1, _: 2, &_) = [super, _]; end
+p J.new.m(1), J.new.m(1, 2, 3, _: 5) { 6 }
+def hidden(*) = binding
+p((hidden(1).local_variable_get("*") rescue $!.class))
+class K < A; def m(*, **) = [1].each { END { p super, [super(0, *, **)] } }; end
+K.new.m(1, k: 2)

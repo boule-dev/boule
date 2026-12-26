@@ -2062,6 +2062,8 @@ public static partial class RT
 
     public static (Env, FieldInfo) BLocal(BindObj b, string n)
     {
+        if (n.StartsWith('*'))
+            return default; // see Compiler.ArgumentName
         Env e = b.E;
         Scope s = b.S;
         if (s.Env == null)
