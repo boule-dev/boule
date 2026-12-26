@@ -2670,6 +2670,18 @@ s = StringIO.new("abc"); s.pos = 2**31 - 2; p s.read, s.pos
 s = StringIO.new("a\xFFé\xE3\x81"); p s.gets(1), s.gets(1), s.gets(1), s.gets(1), s.gets(1)
 s = StringIO.new("a\xE3\x81b"); p s.gets(2), s.gets(1), s.gets(1)
 %w[r+x w+b:iso-8859-1 wx r:bom|utf-8 a:utf-8:iso-8859-1].each { |m| begin; p StringIO.new(+"abc", m).external_encoding; rescue ArgumentError => e; p e.message; end }
+### stringio_threads
+require "stringio"
+def par; go = false; t = 8.times.map { |i| Thread.new { Thread.pass until go; yield i } }; go = true; t.map(&:value); end
+s = StringIO.new; par { |i| 2000.times { s.write(i.to_s) } }; p s.string.size, s.pos
+s = StringIO.new; par { |i| 2000.times { s.puts("a#{i}") } }; p s.string.lines.tally.sort
+s = StringIO.new; par { |i| 2000.times { s.write("a", "b", "c\n"); s.putc("d"); s << "e" } }; p s.string.size, s.string.scan("abc\n").size
+s = StringIO.new((1..16000).map { "#{_1}\n" }.join); p par { a = []; while l = s.gets; a << l.to_i; end; a }.flatten.sort == [*1..16000], s.lineno
+s.rewind; p par { n = 0; n += 1 while s.getc; n }.sum == s.size
+s.rewind; p par { n = 0; while x = s.read(7); n += x.size; end; n }.sum == s.size
+s = StringIO.new(+"x" * 10); s.pos = 10; par { 2000.times { s.ungetbyte(65); s.getbyte } }; p s.pos
+s = StringIO.new(+""); f = "fixed".freeze; par { |i| 4000.times { i.even? ? (s.string = [f, +""].sample) : (s.write("x") rescue IOError) } }; p f
+s = StringIO.new(+"\uFEFF" + "é" * 50); p par { |i| 4000.times { i.even? ? s.set_encoding_by_bom : i == 1 ? s.set_encoding("utf-8") : (s.getc; s.ungetc("é"); s.read(3)) }; i }
 ### time
 def t; r=yield; p r; rescue Exception; puts "#{$!.class}: #{$!.message}"; end
 ENV["TZ"]="America/New_York"; x=Time.at(1234567890,987654321,:nsec); u=x.getutc
