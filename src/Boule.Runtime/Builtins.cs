@@ -20,13 +20,7 @@ public static partial class RT
         {
             foreach (var x in names is [{ O: RArray list }] ? list.Sp : names)
             {
-                var name = Str(x);
-                var m = (
-                    c.Find(name) ?? throw Err(CNameError, $"undefined method '{name}' for class '{Inspect(c)}'")
-                ).Clone();
-                m.V = visibility;
-                m.Owner = c;
-                c.M[name] = m;
+                SetVisibility(c, Str(x), visibility);
             }
         }
         finally // those before a wrong name keep their new visibility
@@ -682,12 +676,25 @@ public static partial class RT
 
     /// <summary>The method that alias, private and the like act on. Modules also see Object's methods.</summary>
     static Code FindForChange(RClass c, string n) =>
-        c.Find(n)
-        ?? (c.IsMod ? CObject.Find(n) : null)
-        ?? throw Err(
-            CNameError,
-            $"undefined method '{n}' for {(c.IsMod ? "module" : "class")} '{Inspect(c)}'"
-        );
+        c.Find(n) ?? (c.IsMod ? CObject.Find(n) : null) ?? throw NoMethodToChange(c, n);
+
+    static RubyError NoMethodToChange(RClass c, string n) =>
+        Err(CNameError, $"undefined method '{n}' for {(c.IsMod ? "module" : "class")} '{Inspect(c)}'");
+
+    static void SetVisibility(RClass c, string n, Vis v)
+    {
+        // methods of prepended modules do not count; one that is undefined here hides those of the superclass
+        if (!c.M.TryGetValue(n, out var old))
+            old = c.FindAfter(c, n) ?? (c.IsMod ? CObject.Find(n) : null);
+        if (old is null or Undef)
+            throw NoMethodToChange(c, n);
+        var m = old.Clone();
+        m.V = v;
+        if (old.Owner != c)
+            m.CopiedFrom ??= old.Owner;
+        m.Owner = c;
+        c.M[n] = m;
+    }
 
     static Value Copied(Value from, RBasic to)
     {
@@ -875,7 +882,10 @@ public static partial class RT
         var B = CBasic; // Kernel
         DN(B, "initialize", (s, b, a) => Nil);
         DN(B, "method_missing", (s, b, a) =>
-            throw Err(CNoMethodError, $"undefined method '{ToS(a[0])}' for {Desc(s)}")
+            throw Err(
+                CNoMethodError,
+                $"{(Missing.TakeBySuper() ? "super: no superclass" : "undefined")} method '{ToS(a[0])}' for {Desc(s)}"
+            )
         );
         D1(B, "==", (s, a) => s.O == a.O && s.N == a.N);
         D1(B, "equal?", (s, a) => s.O == a.O && s.N == a.N);
@@ -979,7 +989,15 @@ public static partial class RT
                 var from = s.O.Class;
                 var to = Sing(d);
                 foreach (var (n, m) in from.M)
-                    Def(to, n, m.Clone());
+                {
+                    var copy = m.Clone();
+                    Def(to, n, copy);
+                    // super goes on from the same place
+                    copy.Name = m.Name;
+                    if (m.Owner != from)
+                        copy.Owner = m.Owner;
+                    copy.CopiedFrom = m.CopiedFrom == from ? to : m.CopiedFrom;
+                }
                 RClass[] included;
                 lock (from.M)
                     included = [.. from.Inc];
@@ -1319,11 +1337,7 @@ public static partial class RT
                 foreach (var x in a)
                 foreach (var y in ToA(x).Sp)
                 {
-                    var m = FindForChange(c, Str(y)).Clone();
-                    var o = m.Owner;
-                    m.V = v;
-                    c.M[Str(y)] = m;
-                    m.Owner = c;
+                    SetVisibility(c, Str(y), v);
                     Invalidate(Str(y));
                 }
                 return a.Length == 1 ? a[0] : new RArray(a);
@@ -1376,9 +1390,10 @@ public static partial class RT
             string to = Str(a[0]),
                 from = Str(a[1]);
             var m = FindForChange(c, from).Clone();
-            var (owner, name) = (m.Owner, m.Name);
+            var (owner, copied, name) = (m.Owner, m.CopiedFrom, m.Name);
             Def(c, to, m);
             m.Owner = owner;
+            m.CopiedFrom = copied;
             m.Name = name;
             return RSymbol.Get(to);
         });
@@ -1645,6 +1660,12 @@ public static partial class RT
             D1(c, "^", (s, a) => t ^ Truthy(a));
         }
         DN(CKernel, "respond_to_missing?", (s, b, a) => false);
+        D1(CKernel, "initialize_copy", (s, a) =>
+            ClassOf(s).Real() == ClassOf(a).Real()
+                ? s
+                : throw Err(CTypeError, "initialize_copy should take same class object")
+        );
+        D1(M, "const_missing", (s, a) => throw NoConst((RClass)s.O, Str(a)));
         foreach (var n in new[] { "included", "extended", "prepended", "method_added" })
             DN(M, n, (s, b, a) => Nil);
         DN(CClass, "inherited", (s, b, a) => Nil);

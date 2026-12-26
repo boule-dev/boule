@@ -209,6 +209,63 @@ public sealed class Compiler
         return (Proc)((Holder)c.Run(root)).O2;
     }
 
+    /// <summary>
+    /// The variable that keeps the argument for a parameter. It gets a name that Ruby code cannot see if the parameter has
+    /// none, as in (a, b) or *, or repeats an earlier one, as in (_, _): there Ruby code sees the first.
+    /// </summary>
+    internal static string ArgumentName(ParametersNode ps, Node of)
+    {
+        var name = of is MultiTargetNode ? null : PNames(of).First();
+        if (name != null && !IsRepeated(ps, of, name))
+            return name;
+        return of switch
+        {
+            RestParameterNode => "*",
+            KeywordRestParameterNode => "**",
+            _ => "*" + Array.IndexOf([.. ps.requireds, .. ps.optionals, .. ps.posts], of),
+        };
+    }
+
+    /// <summary>Whether an earlier parameter has the same name.</summary>
+    internal static bool IsRepeated(ParametersNode ps, Node of, string name)
+    {
+        Node[] all = [.. ps.requireds, .. ps.optionals, ps.rest, .. ps.posts, .. ps.keywords, ps.keyword_rest, ps.block];
+        return all.TakeWhile(p => p != of).Any(p => PNames(p).Contains(name));
+    }
+
+    /// <summary>What a super without arguments reads, or a call with *, ** or ... in a block.</summary>
+    static IEnumerable<string> ArgumentNames(ParametersNode ps)
+    {
+        foreach (var x in ps.requireds.Concat(ps.optionals).Concat(ps.posts).Append(ps.rest).Append(ps.keyword_rest))
+            if (x is not (null or ForwardingParameterNode or NoKeywordsParameterNode or ImplicitRestNode))
+                yield return ArgumentName(ps, x);
+        foreach (var x in ps.keywords)
+        foreach (var n in PNames(x))
+            yield return n;
+        if (ps.keyword_rest is ForwardingParameterNode)
+        {
+            yield return "*fwd";
+            yield return "**fwd";
+        }
+    }
+
+    /// <summary>Whether code uses parameters without naming them. x, * = a and in [x, *] do not: there * takes values.</summary>
+    static bool ReadsArguments(Node n)
+    {
+        Node[] parts = n switch
+        {
+            ArgumentsNode x => x.arguments,
+            ArrayNode x => x.elements,
+            HashNode x => x.elements,
+            KeywordHashNode x => x.elements,
+            _ => null, // a super without arguments
+        };
+        return parts == null
+            || parts.Any(x =>
+                x is ForwardingArgumentsNode or SplatNode { expression: null } or AssocSplatNode { value: null }
+            );
+    }
+
     static IEnumerable<string> PNames(Node n)
     {
         if (n == null)
@@ -439,7 +496,9 @@ public sealed class Compiler
                         .Where(l => l != null && (char.IsLetter(l[0]) || l[0] == '_' || l[0] > 127))
                 )
                     s.Cap.Add(l);
-                s.Names = s.Cap.ToArray();
+                if (s.N is DefNode { parameters: ParametersNode ap }) // for a super in the eval
+                    s.Cap.UnionWith(ArgumentNames(ap));
+                s.Names = s.Cap.Where(l => l[0] != '*').ToArray();
             }
             if (s.Cap.Count > 0 || s.Tag || s.All)
             {
@@ -593,15 +652,22 @@ public sealed class Compiler
             s = New(x, s, true);
             s.Lam = true;
         }
-        if (x is ForwardingSuperNode)
+        if (
+            s.Block
+            && x
+                is ForwardingSuperNode
+                    or ArgumentsNode
+                    or ArrayNode
+                    or HashNode
+                    or KeywordHashNode
+            && ReadsArguments(x)
+        )
         {
             var q = s;
             while (q.Block && q.P != null)
                 q = q.P;
-            if (q != s && q.N is DefNode qd)
-                foreach (var nm in PNames(qd.parameters))
-                    if (nm != null)
-                        q.Cap.Add(nm);
+            if (q.N is DefNode { parameters: ParametersNode qp })
+                q.Cap.UnionWith(ArgumentNames(qp));
         }
         if (x is ReturnNode)
         {
@@ -750,7 +816,7 @@ public sealed class Compiler
         if (names == null)
             names =
                 simple && ps != null
-                    ? ps.requireds.Select(z => ((RequiredParameterNode)z).name).ToArray()
+                    ? ps.requireds.Select(z => ArgumentName(ps, z)).ToArray()
                     : [];
         if (names.Length > (s.Block ? 2 : 3))
         {
@@ -1083,7 +1149,7 @@ sealed class Fn
         if (loc.TryGetValue(n, out var l))
             return l;
         l = loc[n] = g.DeclareLocal(V);
-        if (C.Doc != null)
+        if (C.Doc != null && !(n[0] == '*' && n.Length > 1 && char.IsDigit(n[1])))
             l.SetLocalSymInfo(n);
         return l;
     }
@@ -1172,7 +1238,7 @@ sealed class Fn
                 }
             else
                 Params(ps);
-            if (ps?.block is BlockParameterNode { name: { } bn })
+            if (ps?.block is BlockParameterNode { name: { } bn } && !Compiler.IsRepeated(ps, ps.block, bn))
             {
                 g.Emit(Ldarg_2);
                 R("ProcVal");
@@ -1272,7 +1338,10 @@ sealed class Fn
             g.Emit(Ldelem, V);
             var t = T();
             St(t);
-            Assign(target, t);
+            if (target is not MultiTargetNode || !s.Block) // a super in a method can ask for it
+                StL(Compiler.ArgumentName(p, target), 0, t);
+            if (target is MultiTargetNode)
+                Assign(target, t);
             Fr(t);
         }
         for (int i = 0; i < rq; i++)
@@ -1296,6 +1365,22 @@ sealed class Fn
             g.Emit(Ldelem, V);
             var t = T();
             St(t);
+            var own = Compiler.ArgumentName(p, o);
+            if (own != o.name)
+            { // like CRuby, only the default value goes to the earlier parameter of that name
+                StL(own, 0, t);
+                g.Emit(Br, end);
+                g.MarkLabel(no);
+                Nl();
+                St(t);
+                StL(own, 0, t);
+                E(o.value);
+                St(t);
+                StL(o.name, 0, t);
+                g.MarkLabel(end);
+                Fr(t);
+                continue;
+            }
             g.Emit(Br, end);
             g.MarkLabel(no);
             E(o.value);
@@ -1312,7 +1397,7 @@ sealed class Fn
             R("RestOf");
             var t = T();
             St(t);
-            StL(r.name ?? "*", 0, t);
+            StL(Compiler.ArgumentName(p, r), 0, t);
             Fr(t);
         }
         for (int i = 0; i < po; i++)
@@ -1336,9 +1421,11 @@ sealed class Fn
             I(rq + op);
             I(po);
             R("RestOf");
-            St(Decl("*fwd"));
-            L(kh);
-            St(Decl("**fwd"));
+            var t = T();
+            St(t);
+            StL("*fwd", 0, t);
+            Fr(t);
+            StL("**fwd", 0, kh);
         }
         foreach (var k in p.keywords)
         {
@@ -1363,11 +1450,12 @@ sealed class Fn
                 R("KwMissing");
             }
             g.MarkLabel(have);
-            StL(nm, 0, t);
+            if (!Compiler.IsRepeated(p, k, nm))
+                StL(nm, 0, t);
             Fr(t);
         }
         if (p.keyword_rest is KeywordRestParameterNode kr)
-            StL(kr.name ?? "**", 0, kh);
+            StL(Compiler.ArgumentName(p, kr), 0, kh);
         else if (kw && !fwd)
         {
             L(kh);
@@ -2103,7 +2191,7 @@ sealed class Fn
                 );
                 break;
             case ForwardingArgumentsNode:
-                L(Loc("*fwd"));
+                E(Argument("*fwd"));
                 break;
             case ConstantPathOrWriteNode x:
                 CPW((ConstantPathNode)x.target, x.value, null, 1);
@@ -2650,18 +2738,33 @@ sealed class Fn
         Fr(ts.Where(t => t != null).ToArray());
     }
 
+    /// <summary>Reads a parameter of the method around this code, also one without a name.</summary>
+    LocalVariableReadNode Argument(string name)
+    {
+        uint depth = 0;
+        for (var q = s; q.Block; q = q.P)
+        {
+            if (q.Shares)
+                continue;
+            if (q.F.ContainsKey(name) || q == s && loc.ContainsKey(name))
+                break; // a block can have a * of its own
+            depth++;
+        }
+        return new LocalVariableReadNode { name = name, depth = depth };
+    }
+
     void Args(Node[] a)
     {
         if (a.Length > 0 && a[^1] is ForwardingArgumentsNode)
             a =
             [
                 .. a[..^1],
-                new SplatNode { expression = new LocalVariableReadNode { name = "*fwd" } },
+                new SplatNode { expression = Argument("*fwd") },
                 new KeywordHashNode
                 {
                     elements =
                     [
-                        new AssocSplatNode { value = new LocalVariableReadNode { name = "**fwd" } },
+                        new AssocSplatNode { value = Argument("**fwd") },
                     ],
                 },
             ];
@@ -2677,7 +2780,7 @@ sealed class Fn
         foreach (var x in a)
         {
             var t = ET(
-                x is SplatNode sp ? sp.expression ?? new LocalVariableReadNode { name = "*" } : x
+                x is SplatNode sp ? sp.expression ?? Argument("*") : x
             );
             L(l);
             L(t);
@@ -2711,7 +2814,7 @@ sealed class Fn
             }
             else
             {
-                var v = ET(((AssocSplatNode)e).value ?? new LocalVariableReadNode { name = "**" });
+                var v = ET(((AssocSplatNode)e).value ?? Argument("**"));
                 L(h);
                 L(v);
                 R("HashMerge");
@@ -4246,15 +4349,29 @@ sealed class Fn
             if (ps != null)
             {
                 foreach (var x in ps.requireds)
-                    l.Add(Lv(((RequiredParameterNode)x).name));
-                foreach (OptionalParameterNode x in ps.optionals)
-                    l.Add(Lv(x.name));
-                if (ps.rest is RestParameterNode r)
-                    l.Add(new SplatNode { expression = Lv(r.name ?? "*") });
+                    l.Add(Lv(Compiler.ArgumentName(ps, x)));
+                foreach (var x in ps.optionals)
+                    l.Add(Lv(Compiler.ArgumentName(ps, x)));
+                bool all = ps.keyword_rest is ForwardingParameterNode;
+                if (ps.rest is RestParameterNode || all)
+                    l.Add(
+                        new SplatNode
+                        {
+                            expression = Lv(all ? "*fwd" : Compiler.ArgumentName(ps, ps.rest)),
+                        }
+                    );
                 foreach (var x in ps.posts)
-                    l.Add(Lv(((RequiredParameterNode)x).name));
+                    l.Add(Lv(Compiler.ArgumentName(ps, x)));
+                // in CRuby's order
                 var kv = new List<Node>();
-                foreach (var k in ps.keywords)
+                if (ps.keyword_rest is KeywordRestParameterNode || all)
+                    kv.Add(
+                        new AssocSplatNode
+                        {
+                            value = Lv(all ? "**fwd" : Compiler.ArgumentName(ps, ps.keyword_rest)),
+                        }
+                    );
+                foreach (var k in ps.keywords.OrderBy(k => k is OptionalKeywordParameterNode))
                 {
                     var nm = k is OptionalKeywordParameterNode o
                         ? o.name
@@ -4270,8 +4387,6 @@ sealed class Fn
                         }
                     );
                 }
-                if (ps.keyword_rest is KeywordRestParameterNode kr)
-                    kv.Add(new AssocSplatNode { value = Lv(kr.name ?? "**") });
                 if (kv.Count > 0)
                     l.Add(new KeywordHashNode { elements = kv.ToArray() });
             }
