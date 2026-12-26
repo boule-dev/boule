@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs every snippet in cases.txt on Boule and on the reference Ruby and compares output line by line.
 Snippets named uncaught* or stderr* must also write the same to standard error.
+Those named full_stdout* or full_stderr* run with that stream on a full disk (/dev/full), and the other one is compared.
 
 usage: run.py [snippet name ...]
 """
@@ -19,16 +20,19 @@ selected = sys.argv[1:] or list(cases)
 
 def run(name):
     path = out / f"{name}.rb"; path.write_text(cases[name], encoding="utf8")
-    return name, *(subprocess.run(c + [str(path)], capture_output=True, text=True, timeout=60) for c in (RUBY, BOULE))
+    streams = dict(stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    with open("/dev/full", "w") as full:
+        if name.startswith("full_"): streams[name.split("_")[1]] = full
+        return name, *(subprocess.run(c + [str(path)], **streams, text=True, timeout=60) for c in (RUBY, BOULE))
 
 passed = lines_ok = lines = 0
 with cf.ThreadPoolExecutor(4) as pool:
     for name, want, got in pool.map(run, selected):
-        report = lambda r: r.stdout + (re.sub(r"\d+ levels", "N levels", r.stderr) if name.startswith(("uncaught", "stderr")) else "")
+        report = lambda r: (r.stdout or "") + (re.sub(r"\d+ levels", "N levels", r.stderr or "") if name.startswith(("uncaught", "stderr", "full")) else "")
         a, b = report(want).splitlines(), report(got).splitlines()
         same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         lines += len(a); lines_ok += same
         if a == b and want.returncode == got.returncode:
             passed += 1; continue
-        print(f"FAIL {name} {same}/{len(a)}  want {a[same:same+1]}  got {b[same:same+1]}  {got.stderr.strip()[:200]!r}")
+        print(f"FAIL {name} {same}/{len(a)}  want {a[same:same+1]}  got {b[same:same+1]}  {(got.stderr or '').strip()[:200]!r}")
 print(f"{passed}/{len(selected)} snippets, {lines_ok}/{lines} lines")

@@ -2,6 +2,77 @@ using System.Text;
 
 namespace Boule.Runtime;
 
+/// <summary>Standard output or standard error. A write that fails is an Errno exception.</summary>
+public sealed class StandardStream(Stream inner, string name) : Stream
+{
+    public override void Write(ReadOnlySpan<byte> text)
+    {
+        try
+        {
+            inner.Write(text);
+        }
+        catch (IOException e)
+        {
+            throw Failed(e);
+        }
+    }
+
+    public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+    public override void WriteByte(byte value) => Write([value]);
+
+    /// <summary>What could not be written stays in the buffer for the next attempt, as in CRuby.</summary>
+    public override void Flush()
+    {
+        try
+        {
+            inner.Flush();
+        }
+        catch (IOException e)
+        {
+            throw Failed(e);
+        }
+    }
+
+    /// <summary>For when the program did not ask for it: a failure shows at its next write, or never, as in CRuby.</summary>
+    public void TryFlush()
+    {
+        try
+        {
+            inner.Flush();
+        }
+        catch (IOException) { }
+    }
+
+    /// <summary>For warnings and error reports, which have nowhere else to go.</summary>
+    public void TryWrite(ReadOnlySpan<byte> text)
+    {
+        try
+        {
+            inner.Write(text);
+        }
+        catch (IOException) { }
+    }
+
+    Exception Failed(IOException e) => RT.SystemError(e, $"{e.Message} @ rb_sys_fail_on_write - {name}");
+
+    public override bool CanRead => false;
+    public override bool CanSeek => false;
+    public override bool CanWrite => true;
+    public override long Length => throw new NotSupportedException();
+    public override long Position
+    {
+        get => throw new NotSupportedException();
+        set => throw new NotSupportedException();
+    }
+
+    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+    public override void SetLength(long value) => throw new NotSupportedException();
+}
+
 /// <summary>An IO that is one of the process's standard streams. Stream is null when it cannot be written to.</summary>
 public sealed class IoObj(RClass c, Stream stream) : RObject(c)
 {
@@ -11,7 +82,7 @@ public sealed class IoObj(RClass c, Stream stream) : RObject(c)
 /// <summary>$stdout, $stderr and $stdin, and the methods that write to them.</summary>
 public static partial class RT
 {
-    static readonly Stream ErrorOut = Console.OpenStandardError(); // unbuffered
+    public static readonly StandardStream ErrorOut = new(Console.OpenStandardError(), "<STDERR>"); // unbuffered
 
     static void InitStandardStreams()
     {
@@ -20,7 +91,11 @@ public static partial class RT
         CObject.K["STDERR"] = G["$stderr"] = new IoObj(io, ErrorOut);
         CObject.K["STDIN"] = G["$stdin"] = new IoObj(io, null);
 
-        DN(io, "flush", (s, b, a) => s);
+        DN(io, "flush", (s, b, a) =>
+        {
+            (s.O as IoObj)?.Stream?.Flush();
+            return s;
+        });
         DN(io, "sync=", (s, b, a) => a[0]);
         DN(io, "write", (s, b, a) =>
         {
@@ -56,8 +131,44 @@ public static partial class RT
         });
     }
 
+    /// <summary>The Errno exception for a failed system call; .NET keeps the error number in HResult.</summary>
+    internal static Exception SystemError(IOException e, string message)
+    {
+        var name = e.HResult switch
+        {
+            5 => "EIO",
+            9 => "EBADF",
+            27 => "EFBIG",
+            28 => "ENOSPC",
+            32 => "EPIPE",
+            122 => "EDQUOT",
+            _ => null,
+        };
+        var type = name == null ? CObject.K["SystemCallError"] : ((RClass)CObject.K["Errno"].O).K[name];
+        return Err((RClass)type.O, message);
+    }
+
+    /// <summary>A failure to write a warning is ignored, unless $stderr was replaced.</summary>
+    static void WriteWarning(Value text)
+    {
+        if (G["$stderr"].O != CObject.K["STDERR"].O)
+            Send(G["$stderr"], "write", text);
+        else
+        {
+            Out.TryFlush();
+            ErrorOut.TryWrite(Bytes(text));
+        }
+    }
+
     static Stream Writable(Value io) =>
         (io.O as IoObj)?.Stream ?? throw Err((RClass)CObject.K["IOError"].O, "not opened for writing");
+
+    /// <summary>Reports an error on standard error, after everything that was printed before.</summary>
+    public static void Report(string text)
+    {
+        Out.TryFlush();
+        ErrorOut.TryWrite(Encoding.UTF8.GetBytes(text));
+    }
 
     static ReadOnlySpan<byte> Bytes(Value v) => v.O is RString s ? s.Sp : Encoding.UTF8.GetBytes(ToS(v));
 
@@ -92,7 +203,7 @@ public static partial class RT
         if (to == ErrorOut)
         {
             // what was printed before an error message appears before it
-            Out.Flush();
+            Out.TryFlush();
             // the line in one piece, so that threads and processes do not mix theirs
             if (newline)
             {

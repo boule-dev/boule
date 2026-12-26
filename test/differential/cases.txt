@@ -1804,3 +1804,41 @@ at_exit { puts "bye"; $stderr.puts "bye" }
 puts "a"
 begin; abort "one"; rescue SystemExit => e; p e.message, e.status; end
 abort "two"
+### full_stderr_rescued
+def try; yield; rescue SystemCallError => e; [e.class, e.message]; end
+p try { $stderr.puts "x" }, try { $stderr.write "x", 1 }, try { $stderr.print }, try { STDERR.dup.puts "x" }
+# a warning that cannot be written is dropped, unless $stderr is something else
+warn "a"; Warning.warn "b\n"
+def $stderr.write(*a) = $stdout.puts("not called by warn")
+warn "c"
+custom = Object.new
+def custom.write(*a) = $stdout.puts("custom #{a}")
+$stderr = custom
+warn "d"; Warning.warn "e\n"
+$stderr = STDERR.dup
+p try { warn "f" }
+### full_stderr_uncaught
+puts "before"; $stderr.puts "x"; puts "not here"
+### full_stderr_raise
+puts "before"; raise "x"
+### full_stdout_large
+begin; $stdout.write "x" * 100_000; rescue Errno::ENOSPC => e; $stderr.puts e.message; end
+begin; print "x" * 100_000; rescue Errno::ENOSPC => e; $stderr.puts e.message; end
+$stderr.puts "end"
+### full_stdout_buffer
+# what could not be written is tried again, and never gets in the way of standard error
+puts "a"
+$stderr.puts "ok"
+2.times { begin; $stdout.flush; rescue => e; $stderr.puts e.class, e.message; end }
+n = ok = 0
+100_000.times { begin; puts "hello"; ok += 1; rescue SystemCallError; n += 1; end }
+$stderr.puts n > 0, ok > 0
+### full_stdout_at_end
+puts "a"
+### full_stdout_exit
+puts "a"; exit
+### full_stdout_raise
+puts "a"; raise "x"
+### full_stderr_abort
+begin; abort "one"; rescue SystemCallError => e; puts e.message; end
+abort "two"

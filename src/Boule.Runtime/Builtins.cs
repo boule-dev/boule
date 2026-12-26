@@ -31,9 +31,12 @@ public static partial class RT
     }
 
     // unbuffered under a debugger, so output appears as the user steps
-    public static readonly Stream Out = System.Diagnostics.Debugger.IsAttached
-        ? Console.OpenStandardOutput()
-        : Stream.Synchronized(new BufferedStream(Console.OpenStandardOutput(), 65536));
+    public static readonly StandardStream Out = new(
+        System.Diagnostics.Debugger.IsAttached
+            ? Console.OpenStandardOutput()
+            : Stream.Synchronized(new BufferedStream(Console.OpenStandardOutput(), 65536)),
+        "<STDOUT>"
+    );
 
     /// <summary>Ruby runs inside somebody else's program, which exit must not end.</summary>
     public static bool Embedded;
@@ -793,6 +796,11 @@ public static partial class RT
         D1(prim, "check_frozen", (s, a) =>
         {
             Fz(a.O);
+            return Nil;
+        });
+        D1(prim, "write_warning", (s, a) =>
+        {
+            WriteWarning(a);
             return Nil;
         });
         D1(prim, "set_last_match", (s, a) => LastMatch = a);
@@ -1843,7 +1851,7 @@ public static partial class RT
             {
                 foreach (var x in a)
                     if (x.O is not RHash)
-                        Send(G["$stderr"], "write", V(ToS(x) + "\n"));
+                        WriteWarning(ToS(x) + "\n");
                 return Nil;
             });
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());

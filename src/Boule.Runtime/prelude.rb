@@ -49,7 +49,7 @@ module Warning
   def self.[](c); raise TypeError, "wrong argument type #{c.class} (expected Symbol)" unless c.is_a?(Symbol); @on.fetch(c) { raise ArgumentError, "unknown category: #{c}" }; end
   def self.[]=(c, v); self[c]; @on[c] = v ? true : false; end
   def self.categories; @on.keys; end
-  def warn(m, category: nil); $stderr.write(m); nil; end
+  def warn(m, category: nil); Primitive.write_warning(m); nil; end
   extend self
 end
 module Comparable

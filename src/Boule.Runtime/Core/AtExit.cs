@@ -25,7 +25,7 @@ public static partial class RT
             int status = ExitStatus(a);
             // in an embedding program, Environment.Exit would come back for the blocks
             Interlocked.Exchange(ref ending, 1);
-            TryFlush();
+            Out.TryFlush();
             if (processExiting)
                 ExitNow(status);
             Environment.Exit(status);
@@ -55,16 +55,6 @@ public static partial class RT
 
     [DllImport("kernel32")]
     static extern bool TerminateProcess(nint process, int status);
-
-    /// <summary>Like CRuby, ends quietly when nobody can take the last output any more, such as on a full disk.</summary>
-    static void TryFlush()
-    {
-        try
-        {
-            Out.Flush();
-        }
-        catch (IOException) { }
-    }
 
     static int ExitStatus(Value[] a)
     {
@@ -139,7 +129,7 @@ public static partial class RT
         processExiting = true;
         EnterFromHost();
         RunAtExit(null);
-        TryFlush();
+        Out.TryFlush();
     }
 
     static int Finish(Exception error)
@@ -147,7 +137,7 @@ public static partial class RT
         var last = RunAtExit(error);
         if (error != null && !IsExit(error))
             WriteError(error);
-        TryFlush();
+        Out.TryFlush();
         return last == null ? 0
             : !IsExit(last) ? ErrorOf(last) != null ? 1 : 2
             : IvAt(((RubyError)last).Exc, StatusVar) is { O: null } status ? (int)status.N
@@ -188,7 +178,6 @@ public static partial class RT
 
     static void WriteError(Exception e)
     {
-        TryFlush();
         string report;
         try
         {
@@ -200,10 +189,6 @@ public static partial class RT
         }
         if (ErrorOf(e) != null && Environment.GetEnvironmentVariable("BOULE_TRACE") != null)
             report += e.StackTrace + "\n";
-        try
-        {
-            Console.Error.Write(report);
-        }
-        catch (IOException) { }
+        Report(report);
     }
 }

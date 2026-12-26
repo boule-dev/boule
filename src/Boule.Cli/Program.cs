@@ -71,7 +71,7 @@ static class Program
         finally
         {
             if (Compiler.Unsup.Count > 0)
-                Console.Error.WriteLine("unsupported nodes: " + string.Join(",", Compiler.Unsup));
+                RT.Report("unsupported nodes: " + string.Join(",", Compiler.Unsup) + "\n");
         }
     }
 

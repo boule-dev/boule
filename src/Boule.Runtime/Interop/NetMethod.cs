@@ -53,7 +53,7 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null) : Code
         if (target != null)
             Walk.BeforeChange((NetObject)self.O);
         // what Ruby has printed so far comes before anything the method prints
-        RT.Out.Flush();
+        RT.Out.TryFlush();
         // not through Guard: a lambda would show up in the stack traces users read
         try
         {

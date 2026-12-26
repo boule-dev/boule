@@ -59,7 +59,8 @@ Types are only checked when a call returns. A method redefined later is picked u
 - Calls may come from any thread and do not exclude each other. How deep Ruby can recurse depends on the calling thread's stack.
 - Ruby code can do everything the program can. This is not a sandbox.
 - Ruby's output goes to the process's standard output, and `$stderr` and `warn` to its standard error, not to `Console.Out` and
-  `Console.Error`.
+  `Console.Error`. A write that fails raises an `Errno` error in Ruby. What is still in the buffer when a call ends or
+  a .NET method is called is flushed too, but if that fails, the buffer is kept and nothing is raised.
 
 ## Ruby projects
 
