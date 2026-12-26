@@ -3024,3 +3024,65 @@ end
 o = Object.new
 %w[@😀 @é٣ @٣ @1a @].each { |n| begin; p o.instance_variable_set(n, 1), o.instance_variable_get(n), o.instance_variable_defined?(n); rescue NameError => e; p e.message; end }
 p Struct.new(:"😀", :é).new(1), Struct.new("A😀", :a).new(2), Struct.new("Éa", :a).new(2)
+### string_index_start_with
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue => e; puts "#{n}: #{e.class} #{e.message}", e.backtrace; end
+s = "héllo wörld"; class Sub < String; end; i = Object.new; def i.to_int = 1; q = Object.new; def q.to_str = "hé"
+t("index") { [s[1], s[-1], s[11], s[-12], s[1.9], s[i], s[10], ""[0]] }
+t("two") { [s[1, 3], s[-3, 2], s[11, 1], s[12, 1], s[0, 0], s[1, -1], s[i, i]] }
+t("range") { [s[1..3], s[-3..], s[..2], s[11..], s[12..], s[3..1], s[1...-1]] }
+t("string") { [s["wör"], s["x"], s[""], Sub.new("abc")["b"].class, Sub.new("abc")[0].class] }
+t("regexp") { [s[/l+/], $~.begin(0), s[/z/], $~, s[/(l+)(o)/, 2], s[/(l+)(o)/, -1], s[/(l+)/, 5], s[/(l+)/, 1.5], s[/(?<x>w.)/, "x"], s[/(?<x>w.)/, :x], $~[:x]] }
+t("regexp name") { s[/(?<x>w.)/, "y"] }
+t("regexp nil") { s[/w/, nil] }
+t("nil") { s[nil] }
+t("no arguments") { s[] }
+t("three") { s[1, 2, 3] }
+t("three with regexp") { s[/a/, 2, 3] }
+t("symbol") { s[:a] }
+t("slice") { [s.slice(1), s.slice(0, 2), s.slice(/w(.)/, 1), :symbol[1], :symbol[/b./], s.slice(1..2)] }
+t("encoding") { "é"["\xE9".encode("ISO-8859-1", "ISO-8859-1").force_encoding("ISO-8859-1")] }
+t("own index") { c = Class.new(String) { def [](x) = :own }; [c.new("abc")[0], c.new("abc").slice(0)] }
+t("start_with?") { [s.start_with?("hé"), s.start_with?("x", "h"), s.start_with?, s.start_with?(""), s.start_with?(q), s.start_with?("héllo wörld!"), "\xC3\xA9".start_with?("\xC3")] }
+t("start_with? regexp") { r = [s.start_with?(/h./), $~, s.start_with?(/l/), $~, s.start_with?("h", /l/), $~, s.start_with?(/x/, /(h)/), $1]; r }
+t("start_with? type") { s.start_with?("x", 1) }
+t("start_with? invalid") { "\xff".start_with?(/a/) }
+t("start_with? symbol") { [:abc.start_with?("ab"), :abc.start_with?(/b/)] }
+### split_shuffle_fetch
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue => e; puts "#{n}: #{e.class} #{e.message}", e.backtrace; end
+t("split") { ["a, b,c ,".split(/ *, */), "a,b,,".split(/,/), "a,b,,".split(/,/, -1), "a,b,c".split(/,/, 2), "a,b".split(/,/, 1), "".split(/,/), "".split(/,/, -1), ",a".split(/,/), ",,".split(/,/)] }
+t("split empty") { ["héy".split(//), "héy".split(//, 2), "héy".split(//, -1), "a b".split(/\s*/), "aXbXc".split(/(?=X)/), "abc".split(/b*/), "hi mom".split(/\s*/, -1)] }
+t("split groups") { ["a1b2c".split(/(\d)/), "a1b2c".split(/(\d)|(x)/), "a1b2c".split(/(\d)/, 2), "1,2".split(/(,)|(-)/, -1)] }
+t("split match") { "xay" =~ /a/; "b,c".split(/,/); [$~, $`] }
+t("split no match") { "xay" =~ /a/; "b".split(/,/); $~ }
+t("split block") { x = []; r = "a-b".split(/-/) { |y| x << y }; [r, x] }
+t("split invalid") { "a\xff,b".split(/,/) }
+t("split class") { c = Class.new(String); [c.new("a,b").split(/,/)[0].class, c.new("ab").split(/,/)[0].class, "a,b".encode("UTF-16LE").split(",".encode("UTF-16LE")).size] }
+srand(5); t("shuffle") { a = [*1..20]; [a.shuffle!.equal?(a), a, [*1..9].shuffle, [*1..5].shuffle!(random: Random.new(3)), [1].shuffle!, [].shuffle!, rand(100), [*1..40].sample(4), rand(100)] }
+t("shuffle frozen") { [].freeze.shuffle! }
+t("shuffle argument") { [1, 2].shuffle!(1) }
+t("shuffle keyword") { [1, 2].shuffle!(rnd: 1) }
+t("shuffle generator") { x = []; g = Object.new; g.define_singleton_method(:rand) { |n| x << n; 0 }; [[1, 2, 3, 4].shuffle!(random: g), x] }
+t("shuffle too big") { g = Object.new; def g.rand(n) = n; [1, 2].shuffle!(random: g) }
+t("shuffle changed") { a = [1, 2, 3]; g = Object.new; g.define_singleton_method(:rand) { |n| a << 1; 0 }; a.shuffle!(random: g) }
+h = { a: 1, "b" => nil, 3 => false }; h.default = 9
+t("fetch") { [h.fetch(:a), h.fetch("b"), h.fetch(3, 4), h.fetch(:z, 5), h.fetch(:z, nil), h.fetch(:z) { |k| [k] }, h.fetch(:a) { raise }] }
+t("fetch missing") { h.fetch(:zz) }
+t("fetch nothing") { h.fetch }
+t("fetch three") { h.fetch(1, 2, 3) }
+t("fetch raises") { h.fetch(:z) { raise "inside" } }
+t("fetch jumps") { a = h.fetch(:z) { break 7 }; b = h.fetch(:z) { next 8 }; [a, b, [1].each { |x| h.fetch(:q) { break :outer } }] }
+def ret(h) = h.fetch(:z) { return :returned }
+t("fetch return") { ret(h) }
+t("fetch block of values") { [{}.fetch([1, 2]) { |a, b| [b, a] }, {}.fetch(1, &:succ), { 1 => 2 }.method(:fetch).to_proc.call(1), Hash.instance_method(:fetch).arity] }
+t("fetch in a fiber") { f = Fiber.new { {}.fetch(1) { |k| Fiber.yield(k) + 1 } }; [f.resume, f.resume(5)] }
+t("fetch in a fiber, two") { f = Fiber.new { {}.__send__(:fetch, 1) { |k| Fiber.yield(k); :end } }; [f.resume, f.resume] }
+t("fetch own hash") { c = Class.new(Hash) { def [](k) = :own; def key?(k) = false }; x = c.new; x.store(1, 2); [x.fetch(1), x.fetch_values(1)] }
+### stderr_fetch_warning
+{}.fetch(1, 2) { 3 }
+$stderr.puts "end"
+### string_groups_and_fetch_once
+"a,b,,c,,".then { |s| p s.split(/(,)|(x)/, 3), s.split(/(,)/, 4), s.split(/(,)(x)?/, -1), s.split(/()/, 3), s.split(/(,)/, 1) }
+4.times { |i| p "hello"[/(l)(l)/, -i], "hello".slice(/(l)(l)/, i), /(l)(l)/.match("hello")[-i] }
+Key = Struct.new(:a) { def hash = (puts "hash"; 1); def eql?(o) = (puts "eql?"; super) }
+h = { Key.new(1) => 2 }
+Fiber.new { p h.fetch(Key.new(1)) { 3 }, h.fetch(Key.new(2)) { Fiber.yield; 4 } }.tap(&:resume).resume

@@ -11,8 +11,8 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | language | 2596 / 2692 (96.4%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
-| **core/array** | 2814 / 2884 (97.6%) |
-| **core/string** | 3843 / 3944 (97.4%) |
+| **core/array** | 2815 / 2884 (97.6%) |
+| **core/string** | 3846 / 3944 (97.5%) |
 | **core/time** | 626 / 643 (97.4%) |
 | **core/env**, **core/dir** | 97.5%, 93.5% |
 | **library/stringio** | 681 / 694 (98.1%) |
@@ -20,7 +20,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 60% - 84% |
 | core/regexp, core/range | 51% - 53% |
 | core/enumerator, core/fiber, core/proc, core/file | 28% - 39% |
-| all selected areas | 15252 / 17624 (86.5%) |
+| all selected areas | 15257 / 17624 (86.6%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
@@ -100,7 +100,7 @@ Geometric mean over 20 benchmarks: about 0.9x. Turning dynamic PGO off makes a `
 because of .NET itself: raise and rescue take 4 to 19 us depending on depth, against 0.7 to 2.4 us for YJIT, and roughly
 twice that once a program uses `backtrace`. Parallel threads work, but the test machine was too noisy to give a scaling factor.
 
-Strings and arrays, 23 operations (`bench/collections.rb`): about the same as YJIT overall. Splitting by a regex is 4 times
+Strings and arrays, 23 operations (`bench/collections.rb`): about the same as YJIT overall. Splitting by a regex is 1.4 times
 slower, sorting strings and joining 2 to 3 times; interpolation, `include?` and `Array.new {}` are 2 to 3 times faster.
 
 Hashes, 25 operations in the same file: integer lookups, `Hash.new {}` and small literals are as fast as or faster than YJIT; lookups

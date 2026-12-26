@@ -89,36 +89,40 @@ public sealed class RandomObj : RObject
         return (a * 67108864.0 + b) * (1.0 / 9007199254740992.0);
     }
 
+    public ulong UpTo(ulong limit)
+    {
+        if (limit == 0)
+            return 0;
+        ulong mask = limit;
+        for (int s = 1; s < 64; s <<= 1)
+            mask |= mask >> s;
+        while (true)
+        {
+            ulong v = 0;
+            bool again = false;
+            for (int i = 1; i >= 0; i--)
+                if ((mask >> (i * 32) & uint.MaxValue) != 0)
+                {
+                    v |= (ulong)Next() << (i * 32);
+                    v &= mask;
+                    if (limit < v)
+                    {
+                        again = true;
+                        break;
+                    }
+                }
+            if (!again)
+                return v;
+        }
+    }
+
     /// <summary>0 to limit, inclusive.</summary>
     public BigInteger UpTo(BigInteger limit)
     {
         if (limit.IsZero)
             return 0;
         if (limit <= ulong.MaxValue)
-        {
-            ulong lim = (ulong)limit,
-                mask = lim;
-            for (int s = 1; s < 64; s <<= 1)
-                mask |= mask >> s;
-            while (true)
-            {
-                ulong v = 0;
-                bool again = false;
-                for (int i = 1; i >= 0; i--)
-                    if ((mask >> (i * 32) & uint.MaxValue) != 0)
-                    {
-                        v |= (ulong)Next() << (i * 32);
-                        v &= mask;
-                        if (lim < v)
-                        {
-                            again = true;
-                            break;
-                        }
-                    }
-                if (!again)
-                    return v;
-            }
-        }
+            return UpTo((ulong)limit);
         int words = (int)((limit.GetBitLength() + 31) / 32);
         while (true)
         {
@@ -161,6 +165,19 @@ public static partial class RT
     static RandomObj random;
 
     static RandomObj DefaultRandom => random ??= new RandomObj((RClass)CObject.K["Random"].O);
+
+    /// <summary>A number from 0 to n - 1 for shuffle and sample. The generator is their argument `random:`, or nil.</summary>
+    static long DrawBelow(long n, Value generator)
+    {
+        if (generator.IsNil)
+            return (long)DefaultRandom.UpTo((ulong)(n - 1));
+        if (!Responds(generator, "rand"))
+            throw NoConversion(generator, "Random");
+        long r = ToLong(Send(generator, "rand", n));
+        return r >= 0 && r < n
+            ? r
+            : throw Err(CRangeError, $"random number too {(r < 0 ? "small" : "big")} {r}");
+    }
 
     static void BootRandom()
     {

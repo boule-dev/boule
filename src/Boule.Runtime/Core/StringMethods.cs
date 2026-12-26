@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Boule.Runtime;
@@ -412,27 +413,8 @@ public static partial class RT
         });
 
         // ---- parts
-        foreach (var n in new[] { "__aref", "__slice" })
-            DA(c, n, 1, 2, (s, b, a) =>
-            {
-                var str = S(s);
-                if (a.Length == 2)
-                    return SubChars(str, ToLong(a[0]), ToLong(a[1]));
-                if (a[0].O is RRange r)
-                    return RangeOf(r, str.Chars()) is { } q
-                        ? SubChars(str, q.Start, q.Length)
-                        : Nil;
-                if (a[0].O is RString t)
-                {
-                    REnc.Need(str, t);
-                    return str.Find(t, 0) >= 0 ? t.Sub(0, t.L) : Nil;
-                }
-                long i = ToLong(a[0]);
-                int len = str.Chars();
-                if (i < 0)
-                    i += len;
-                return i < 0 || i >= len ? Nil : SubChars(str, i, 1);
-            });
+        Def(c, "[]", new StringIndex());
+        Also(c, "[]", "slice");
         DA(c, "__aset", 2, 3, (s, b, a) =>
         {
             var str = Mut(s);
@@ -477,11 +459,7 @@ public static partial class RT
             return a[^1];
         });
         D1(c, "include?", (s, a) => S(s).Find(Joinable(S(s), a), 0) >= 0);
-        DA(c, "__start_with?", 1, 1, (s, b, a) =>
-        {
-            var t = Joinable(S(s), a[0]);
-            return S(s).Sp.StartsWith(t.Sp) && S(s).OnBoundary(t.L);
-        });
+        Def(c, "start_with?", new StartWith());
         DA(c, "end_with?", 0, -1, (s, b, a) =>
         {
             foreach (var x in a)
@@ -559,6 +537,9 @@ public static partial class RT
                     )
                     .ToArray()
             )
+        );
+        DA(c, "__split_rx", 2, 2, (s, b, a) =>
+            new RArray(SplitRx(S(s), (RRegexp)a[0].O, ToLong(a[1])).ToArray())
         );
         DA(c, "__lines", 0, -1, (s, b, a) =>
         {
@@ -687,6 +668,121 @@ public static partial class RT
     }
 
     // ---- helpers
+
+    [BuiltinFrame("String#[]")]
+    sealed class StringIndex : Code
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call1(Value s, Proc b, Value at)
+        {
+            var str = S(s);
+            if (at.O is RRange r)
+                return RangeOf(r, str.Chars()) is { } q ? SubChars(str, q.Start, q.Length) : Nil;
+            if (at.O is RString t)
+            {
+                REnc.Need(str, t);
+                return str.Find(t, 0) >= 0 ? t.Sub(0, t.L) : Nil;
+            }
+            if (at.O is RRegexp x)
+                return RxMatch(x, str, 0) is { } m ? m.Grp(0) : Nil;
+            long i = ToLong(at);
+            int len = str.Chars();
+            if (i < 0)
+                i += len;
+            return i < 0 || i >= len ? Nil : SubChars(str, i, 1);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call2(Value s, Proc b, Value at, Value n) =>
+            at.O is not RRegexp x ? SubChars(S(s), ToLong(at), ToLong(n))
+            : RxMatch(x, S(s), 0) is { } m
+                ? m.Grp(GIdx(m, n.O is RString or RSymbol ? n : ToLong(n)))
+            : Nil;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value CallN(Value s, Proc b, Value[] a) =>
+            a.Length switch
+            {
+                1 => Call1(s, b, a[0]),
+                2 => Call2(s, b, a[0], a[1]),
+                _ => throw ArgErr(a.Length, "1..2"),
+            };
+    }
+
+    [BuiltinFrame("String#start_with?")]
+    sealed class StartWith : Code
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call1(Value s, Proc b, Value prefix)
+        {
+            var str = S(s);
+            if (prefix.O is not RRegexp x)
+            {
+                var t = Joinable(str, prefix);
+                return str.Sp.StartsWith(t.Sp) && str.OnBoundary(t.L);
+            }
+            var m = MatchAt(x, str, 0);
+            lastM = m;
+            return m != null;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value CallN(Value s, Proc b, Value[] a)
+        {
+            foreach (var x in a)
+                if (Truthy(Call1(s, b, x)))
+                    return true;
+            return false;
+        }
+    }
+
+    static List<Value> SplitRx(RString s, RRegexp r, long lim)
+    {
+        var parts = new List<Value>();
+        if (s.L == 0)
+            return parts;
+        if (lim == 1)
+        {
+            parts.Add(s.Sub(0, s.L));
+            return parts;
+        }
+        int from = 0,
+            at = 0;
+        long pieces = 1; // not counting the groups
+        bool empty = false; // the last match was empty, and may cut after the next character
+        while (at <= s.L && RxMatch(r, s, at) is { } m)
+        {
+            int start = m.G[0],
+                end = m.G[1];
+            if (start == end && start == at)
+            {
+                if (!empty)
+                {
+                    at += at == s.L ? 1 : s.CharLen(at);
+                    empty = true;
+                    continue;
+                }
+                parts.Add(s.Sub(from, at));
+                from = at;
+            }
+            else
+            {
+                parts.Add(s.Sub(from, start));
+                from = at = end;
+            }
+            empty = false;
+            for (int g = 1; g <= r.X.NG; g++)
+                if (m.Grp(g) is { IsNil: false } group)
+                    parts.Add(group);
+            if (++pieces == lim)
+                break;
+        }
+        if (lim != 0 || s.L > from)
+            parts.Add(s.Sub(from, s.L));
+        while (lim == 0 && parts.Count > 0 && ((RString)parts[^1].O).L == 0)
+            parts.RemoveAt(parts.Count - 1);
+        return parts;
+    }
 
     static RString Joinable(RString s, Value v)
     {

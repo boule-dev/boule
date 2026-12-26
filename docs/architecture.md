@@ -58,12 +58,14 @@ of `refine`. There every call goes through `RT.LookIn` instead of `RT.Look`. All
 
 The `ACall*` bodies are .NET runtime-async methods. Code inside a Fiber runs those, so `Fiber.yield` can suspend at any depth. A
 Fiber cannot suspend across an ordinary C# frame. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
-both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose.
+both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose,
+or calling the block is the last thing it does: then `ACall*` only has to await that call, as in `HashFetch`.
 
 ## Core classes
 
 - Methods without a block are C# (`src/Boule.Runtime/Core`), methods with one are Ruby (`prelude.rb`). Helpers that only the
   prelude uses start with two underscores, and `Primitive` holds its conversions and checks.
+- A C# method that should show up in backtraces is a class with `[BuiltinFrame("Hash#fetch")]`, whose `Call*` are not inlined.
 - The fields of a Struct are the first slots of its object, in front of the instance variables, so reading one costs no lookup.
   `StructFields` describes them for all objects of a class.
 - Arguments go through `Convert.cs` (`ToLong`, `ToStr`, `ToAry`...), which implements `to_int`, `to_str` and `to_ary` with Ruby's

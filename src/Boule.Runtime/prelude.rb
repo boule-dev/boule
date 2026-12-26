@@ -724,16 +724,6 @@ class Array
   end
   def freeze; super; end
   def shuffle(random: nil); dup.to_a.shuffle!(random: random); end
-  def shuffle!(random: nil)
-    Primitive.check_frozen(self)
-    i = size
-    while i > 1
-      j = Primitive.random(random, i)
-      i -= 1
-      self[i], self[j] = self[j], self[i]
-    end
-    self
-  end
   # draws the same numbers in the same order as CRuby, so a seed gives the same sample
   def sample(n = (none = true; nil), random: nil)
     len = size
@@ -911,14 +901,6 @@ class Hash
     Primitive.check_frozen(self)
     return yield(k) if block_given? && !__index(k)
     __del(k)
-  end
-  def fetch(k, default = (none = true; nil))
-    Primitive.warn("block supersedes default value argument") if !none && block_given?
-    i = __index(k)
-    return __v(i) if i
-    return yield(k) if block_given?
-    __missing(k) if none
-    default
   end
   def fetch_values(*ks); ks.map { |k| (i = __index(k)) ? __v(i) : block_given? ? yield(k) : __missing(k) }; end
   def merge(*os, &b); dup.__merge(os, &b); end
@@ -1106,42 +1088,6 @@ class String
     a.each { |x| yield x }
     self
   end
-  def __split_rx(r, lim)
-    n = bytesize
-    return [] if n == 0
-    return [String.new(self)] if lim == 1
-    a = []
-    from = at = 0
-    empty = false # the last match was empty, and may cut after the next character
-    while at <= n && (m = __at(r, at))
-      if m.__b == m.__e && m.__b == at
-        if empty
-          a << __bs(from, at)
-          from = at
-        else
-          at += at == n ? 1 : __clen(at)
-          empty = true
-          next
-        end
-      else
-        a << __bs(from, m.__b)
-        from = at = m.__e
-      end
-      empty = false
-      m.captures.each { |c| a << c if c }
-      break if lim > 0 && a.size >= lim - 1
-    end
-    a << __bs(from, n) if lim != 0 || n > from
-    a.pop while lim == 0 && !a.empty? && a.last.empty?
-    a
-  end
-  def [](i, *r)
-    return __aref(i, *r) unless i.is_a?(Regexp)
-    raise ArgumentError, "wrong number of arguments (given #{r.size + 1}, expected 1..2)" if r.size > 1
-    m = i.match(self)
-    m && m[r.empty? ? 0 : r[0].is_a?(String) || r[0].is_a?(Symbol) ? r[0] : Primitive.int(r[0])]
-  end
-  def slice(*a); self[*a]; end
   def []=(i, *r)
     Primitive.check_frozen(self)
     return __aset(i, *r) unless i.is_a?(Regexp)
@@ -1228,18 +1174,6 @@ class String
     Primitive.need_boundary(self, pos)
     m = __last_match(r, pos)
     m && m.__b
-  end
-  def start_with?(*a)
-    a.each do |x|
-      if x.is_a?(Regexp)
-        m = x.__match_at(self, 0)
-        Primitive.set_last_match(m)
-        return true if m
-      elsif __start_with?(x)
-        return true
-      end
-    end
-    false
   end
   def partition(r)
     if r.is_a?(Regexp)

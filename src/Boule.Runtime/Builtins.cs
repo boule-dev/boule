@@ -928,18 +928,7 @@ public static partial class RT
         });
         D1(prim, "find_catch", (s, a) => FindCatch(a));
         DA(prim, "cmp", 3, 3, (s, b, a) => (long)SortResult(a[0], a[1], a[2]));
-        DA(prim, "random", 2, 2, (s, b, a) =>
-        {
-            long n = a[1].N;
-            if (a[0].IsNil)
-                return Random.Shared.NextInt64(n);
-            if (!Responds(a[0], "rand"))
-                throw NoConversion(a[0], "Random");
-            long r = ToLong(Send(a[0], "rand", n));
-            return r >= 0 && r < n
-                ? r
-                : throw Err(CRangeError, $"random number too {(r < 0 ? "small" : "big")} {r}");
-        });
+        DA(prim, "random", 2, 2, (s, b, a) => DrawBelow(a[1].N, a[0]));
         NilO.Class = CNil;
         TrueO.Class = CTrue;
         FalseO.Class = CFalse;
@@ -1948,6 +1937,14 @@ public static partial class RT
         return m;
     }
 
+    /// <summary>A match that starts exactly there.</summary>
+    static RMatch MatchAt(RRegexp r, RString s, int at)
+    {
+        NeedValid(s);
+        var g = new int[r.X.NR];
+        return r.X.MatchAt(s.B, s.L, at, g) ? new RMatch(r, s, g) : null;
+    }
+
     [CompiledCode(1)]
     public static Value NthRef(int n) => lastM is RMatch m ? m.Grp(n) : Nil;
 
@@ -2026,7 +2023,9 @@ public static partial class RT
         if (v.O == null)
         {
             int i = (int)v.N;
-            return i < 0 ? i + m.R.X.NG + 1 : i;
+            return i >= 0 ? i
+                : i + m.R.X.NG >= 0 ? i + m.R.X.NG + 1
+                : -1; // counting from the end does not reach the whole match
         }
         var n = Str(v);
         if (!m.R.X.Names.TryGetValue(n, out var l))
@@ -2139,13 +2138,8 @@ public static partial class RT
             return m == null ? Nil : (long)m.CO(m.G[0]);
         });
         DA(X, "__match_at", 2, 2, (s, b, a) =>
-        {
-            var q = Subj(a[0]);
-            NeedValid(q);
-            var x = ((RRegexp)s.O).X;
-            var g = new int[x.NR];
-            return x.MatchAt(q.B, q.L, (int)a[1].N, g) ? new RMatch((RRegexp)s.O, q, g) : Nil;
-        });
+            MatchAt((RRegexp)s.O, Subj(a[0]), (int)a[1].N) is { } m ? m : Nil
+        );
         DN(X, "__match", (s, b, a) =>
         {
             if (a[0].IsNil)
