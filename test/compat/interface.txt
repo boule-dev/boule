@@ -1,0 +1,237 @@
+interface 1, oldest 1
+1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
+1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
+1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
+1 Boule.Runtime.B0..ctor()
+1 Boule.Runtime.B1..ctor()
+1 Boule.Runtime.B2..ctor()
+1 Boule.Runtime.BN..ctor()
+1 Boule.Runtime.Code.get_Refs() : Boule.Runtime.Refinements
+1 Boule.Runtime.CompiledForAttribute..ctor(System.Int32)
+1 Boule.Runtime.ConstSite..ctor(System.String)
+1 Boule.Runtime.Env..ctor()
+1 Boule.Runtime.FlipSite..ctor()
+1 Boule.Runtime.IvSite..ctor(System.String)
+1 Boule.Runtime.LazyCode..ctor(System.String, System.RuntimeTypeHandle, System.Int32, System.Int32, System.Int32)
+1 Boule.Runtime.M0..ctor()
+1 Boule.Runtime.M1..ctor()
+1 Boule.Runtime.M2..ctor()
+1 Boule.Runtime.M3..ctor()
+1 Boule.Runtime.MN..ctor()
+1 Boule.Runtime.RubyFrameAttribute..ctor(System.String, System.String, System.Byte[])
+1 Boule.Runtime.RxLitSite..ctor()
+1 Boule.Runtime.Site..ctor(System.String, System.Boolean, System.Boolean, System.Boolean)
+1 Boule.Runtime.Value..ctor(Boule.Runtime.RBasic)
+1 Boule.Runtime.Value..ctor(System.Double)
+1 Boule.Runtime.Value..ctor(System.Int64)
+1 static Boule.CompilerServices.RubyModule.Of(System.Type, System.String) : Boule.CompilerServices.RubyModule
+1 static Boule.CompilerServices.RubyModule.Symbol(System.String) : System.Object
+1 static Boule.Runtime.RSymbol.Get(System.String) : Boule.Runtime.RSymbol
+1 static Boule.Runtime.RT.AddFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.AddFlo(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.AliasM(Boule.Runtime.Code, System.String, System.String) : System.Void
+1 static Boule.Runtime.RT.AndFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.AppArgs(Boule.Runtime.Value[], Boule.Runtime.Value) : Boule.Runtime.Value[]
+1 static Boule.Runtime.RT.ArefFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ArrAt(Boule.Runtime.RArray, System.Int32) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ArrLen(Boule.Runtime.RArray) : System.Int32
+1 static Boule.Runtime.RT.ArrLit(Boule.Runtime.Value[]) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ArrMid(Boule.Runtime.RArray, System.Int32, System.Int32) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ArrPost(Boule.Runtime.RArray, System.Int32, System.Int32, System.Int32) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ArrPush(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.AsetFix(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.AtExitOnce(Boule.Runtime.Proc, Boule.Runtime.FlipSite) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.BackRef(System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.BigLit(System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.Bind(Boule.Runtime.Value[], Boule.Runtime.Proc, System.Int32, System.Int32, System.Int32, System.Boolean, System.Boolean, Boule.Runtime.Value&) : Boule.Runtime.Value[]
+1 static Boule.Runtime.RT.BlockHome(Boule.Runtime.Proc) : Boule.Runtime.Code
+1 static Boule.Runtime.RT.BlockIsLambda(Boule.Runtime.Proc) : System.Boolean
+1 static Boule.Runtime.RT.BlockOuter(Boule.Runtime.Proc) : Boule.Runtime.Proc
+1 static Boule.Runtime.RT.BlockSelf(Boule.Runtime.Proc) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.Bool(System.Boolean) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.BothFix(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.BothFixIn(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.BothNum(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.BothNumIn(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.Break(Boule.Runtime.Proc, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.CaseEq(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.CaseEqIn(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Refinements) : System.Boolean
+1 static Boule.Runtime.RT.CaseSplat(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.CaseSplatIn(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Refinements) : System.Boolean
+1 static Boule.Runtime.RT.Chk() : System.Void
+1 static Boule.Runtime.RT.Const(Boule.Runtime.ConstSite, Boule.Runtime.Code) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ConstDef(Boule.Runtime.Code, System.String) : System.Boolean
+1 static Boule.Runtime.RT.ConstIn(Boule.Runtime.Value, System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ConstInDef(Boule.Runtime.Value, System.String) : System.Boolean
+1 static Boule.Runtime.RT.ConstSet(Boule.Runtime.Code, System.String, Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.ConstSetIn(Boule.Runtime.Value, System.String, Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.ConstTry(Boule.Runtime.Value, System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.CvDef(Boule.Runtime.Code, System.String) : System.Boolean
+1 static Boule.Runtime.RT.CvGet(Boule.Runtime.Code, System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.CvSet(Boule.Runtime.Code, System.String, Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.DefM(Boule.Runtime.Code, Boule.Runtime.Code, Boule.Runtime.Proc, Boule.Runtime.Value, System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.DefS(Boule.Runtime.Code, Boule.Runtime.Code, Boule.Runtime.Value, System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.DefdM(Boule.Runtime.Value, System.String, System.Boolean) : System.Boolean
+1 static Boule.Runtime.RT.DefdMIn(Boule.Runtime.Value, System.String, System.Boolean, Boule.Runtime.Refinements) : System.Boolean
+1 static Boule.Runtime.RT.DirOf(System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.DivFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.DivFlo(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.EnvIsLambda(Boule.Runtime.Env) : System.Boolean
+1 static Boule.Runtime.RT.EqFix(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.EqFlo(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.ExcVal(System.Exception) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.FlipIsOn(Boule.Runtime.FlipSite) : System.Boolean
+1 static Boule.Runtime.RT.FlipSet(Boule.Runtime.FlipSite, System.Boolean) : System.Void
+1 static Boule.Runtime.RT.ForItem(Boule.Runtime.Value[], System.Boolean) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.GeFix(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.GeFlo(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.GtFix(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.GtFlo(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.GvDef(System.String) : System.Boolean
+1 static Boule.Runtime.RT.GvGet(System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.GvSet(System.String, Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.HashMerge(Boule.Runtime.Value, Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.HashNew() : Boule.Runtime.Value
+1 static Boule.Runtime.RT.HashPut(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.InitProc(Boule.Runtime.Proc, System.Int32, System.Int32, Boule.Runtime.Value, Boule.Runtime.Code, Boule.Runtime.Proc) : Boule.Runtime.Proc
+1 static Boule.Runtime.RT.InitProcIn(Boule.Runtime.Proc, System.Int32, System.Int32, Boule.Runtime.Value, Boule.Runtime.Code, Boule.Runtime.Proc) : Boule.Runtime.Proc
+1 static Boule.Runtime.RT.IsAref(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.IsArefIn(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.IsArr(Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.IsArrIn(Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.IsNil(Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.IsStdErr(Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.IsUnw(Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.IvDef(Boule.Runtime.Value, System.String) : System.Boolean
+1 static Boule.Runtime.RT.IvGet(Boule.Runtime.IvSite, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.IvSet(Boule.Runtime.IvSite, Boule.Runtime.Value, Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.KillE(Boule.Runtime.Env) : System.Void
+1 static Boule.Runtime.RT.KillP(Boule.Runtime.Proc) : System.Void
+1 static Boule.Runtime.RT.KwArgs(Boule.Runtime.Value[]) : Boule.Runtime.Value[]
+1 static Boule.Runtime.RT.KwEnd(Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.KwMark(Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.KwMissing(System.String) : System.Void
+1 static Boule.Runtime.RT.KwTake(Boule.Runtime.Value, System.String, Boule.Runtime.Value&) : System.Boolean
+1 static Boule.Runtime.RT.LatB(System.String) : System.Byte[]
+1 static Boule.Runtime.RT.LatS(System.String) : Boule.Runtime.RString
+1 static Boule.Runtime.RT.LeFix(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.LeFlo(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.Look(Boule.Runtime.Site, Boule.Runtime.Value) : Boule.Runtime.Code
+1 static Boule.Runtime.RT.LookIn(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Code) : Boule.Runtime.Code
+1 static Boule.Runtime.RT.LtFix(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.LtFlo(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.Masgn(Boule.Runtime.Value) : Boule.Runtime.RArray
+1 static Boule.Runtime.RT.MethDef(Boule.Runtime.Value, System.String, System.Boolean) : System.Boolean
+1 static Boule.Runtime.RT.MethDefIn(Boule.Runtime.Value, System.String, System.Boolean, Boule.Runtime.Refinements) : System.Boolean
+1 static Boule.Runtime.RT.MethName(Boule.Runtime.Code) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ModFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.MulFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.MulFlo(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.NamedRef(System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.NeFix(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.NeFlo(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.NeedTraces() : System.Void
+1 static Boule.Runtime.RT.NoPat(Boule.Runtime.Value) : System.Void
+1 static Boule.Runtime.RT.NoRedo() : System.Void
+1 static Boule.Runtime.RT.NoReturn() : System.Void
+1 static Boule.Runtime.RT.NotIn(Boule.Runtime.Value, Boule.Runtime.Refinements) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.NotLiteral(Boule.Runtime.Proc) : Boule.Runtime.Proc
+1 static Boule.Runtime.RT.NotSupported(System.String) : System.Void
+1 static Boule.Runtime.RT.NthRef(System.Int32) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.OpenClass(Boule.Runtime.Value, System.Boolean, Boule.Runtime.Code, System.String, Boule.Runtime.Value, System.Boolean, System.Boolean) : Boule.Runtime.RClass
+1 static Boule.Runtime.RT.OrFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.PartIn(Boule.Runtime.Value, Boule.Runtime.Refinements) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.PatArr(Boule.Runtime.Value, System.Int32, System.Boolean) : Boule.Runtime.RArray
+1 static Boule.Runtime.RT.PatArrIn(Boule.Runtime.Value, System.Int32, System.Boolean, Boule.Runtime.Refinements) : Boule.Runtime.RArray
+1 static Boule.Runtime.RT.PatHash(Boule.Runtime.Value, Boule.Runtime.Value[], System.Boolean) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.PatHashIn(Boule.Runtime.Value, Boule.Runtime.Value[], System.Boolean, Boule.Runtime.Refinements) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.PatKey(Boule.Runtime.Value, System.String, Boule.Runtime.Value&) : System.Boolean
+1 static Boule.Runtime.RT.PatOnly(Boule.Runtime.Value, System.Int32) : System.Boolean
+1 static Boule.Runtime.RT.PatRest(Boule.Runtime.Value, Boule.Runtime.Value[]) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ProcVal(Boule.Runtime.Proc) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.RangeLit(Boule.Runtime.Value, Boule.Runtime.Value, System.Boolean) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.RatLit(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ReqRel(System.String, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.RescueMatch(Boule.Runtime.Value, Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.RescueMatchIn(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Refinements) : System.Boolean
+1 static Boule.Runtime.RT.RestOf(Boule.Runtime.Value[], System.Int32, System.Int32) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.Rethrow(System.Exception) : System.Void
+1 static Boule.Runtime.RT.Return(Boule.Runtime.Env, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.RunBody(Boule.Runtime.Code, Boule.Runtime.RClass, Boule.Runtime.Code) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.RxDyn(Boule.Runtime.Value[], System.Int32) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.RxOnce(Boule.Runtime.RxLitSite, System.String, System.Int32) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.SetEnvLambda(Boule.Runtime.Env, Boule.Runtime.Proc) : System.Void
+1 static Boule.Runtime.RT.SetLambda(Boule.Runtime.Proc) : System.Void
+1 static Boule.Runtime.RT.SetVis(Boule.Runtime.Code, System.String) : System.Void
+1 static Boule.Runtime.RT.ShlFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ShrFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.SingV(Boule.Runtime.Value) : Boule.Runtime.RClass
+1 static Boule.Runtime.RT.SplatArgs(Boule.Runtime.Value[], Boule.Runtime.Value) : Boule.Runtime.Value[]
+1 static Boule.Runtime.RT.SrcEnc(System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.Str(Boule.Runtime.Value) : System.String
+1 static Boule.Runtime.RT.StrCat(Boule.Runtime.Value[]) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.StrLit(System.Byte[]) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.StrLitIn(System.Byte[], System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.StrV(System.String) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.SubFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.SubFlo(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.SuperDef(Boule.Runtime.Value, Boule.Runtime.Code) : System.Boolean
+1 static Boule.Runtime.RT.SuperM(Boule.Runtime.Value, Boule.Runtime.Code) : Boule.Runtime.Code
+1 static Boule.Runtime.RT.SymOf(Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.ToA(Boule.Runtime.Value) : Boule.Runtime.RArray
+1 static Boule.Runtime.RT.ToProc(Boule.Runtime.Value) : Boule.Runtime.Proc
+1 static Boule.Runtime.RT.ToProcIn(Boule.Runtime.Value, Boule.Runtime.Refinements) : Boule.Runtime.Proc
+1 static Boule.Runtime.RT.TopConsts() : Boule.Runtime.Value
+1 static Boule.Runtime.RT.Truthy(Boule.Runtime.Value) : System.Boolean
+1 static Boule.Runtime.RT.UndefM(Boule.Runtime.Code, System.String) : System.Void
+1 static Boule.Runtime.RT.UnwFor(Boule.Runtime.Value, System.Object) : System.Boolean
+1 static Boule.Runtime.RT.UnwVal(Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.UnwindsTo(System.Object, System.Object) : System.Boolean
+1 static Boule.Runtime.RT.Unwound(System.Object) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.XorFix(Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 static Boule.Runtime.RT.Yb(Boule.Runtime.Proc) : Boule.Runtime.Proc
+1 static Boule.Runtime.RT.ZSuper(Boule.Runtime.Code) : System.Void
+1 static Boule.Runtime.RT.get_Nil() : Boule.Runtime.Value
+1 static Boule.Runtime.Refinements.NoOperators() : System.Boolean
+1 static Boule.Runtime.Refinements.PlainOperators(Boule.Runtime.Refinements) : System.Boolean
+1 virtual Boule.Runtime.Code.ACall0(Boule.Runtime.Value, Boule.Runtime.Proc) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Code.ACall1(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Code.ACall2(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Code.ACall3(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Code.ACallN(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value[]) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Code.Call0(Boule.Runtime.Value, Boule.Runtime.Proc) : Boule.Runtime.Value
+1 virtual Boule.Runtime.Code.Call1(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value) : Boule.Runtime.Value
+1 virtual Boule.Runtime.Code.Call2(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 virtual Boule.Runtime.Code.Call3(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 virtual Boule.Runtime.Code.CallN(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value[]) : Boule.Runtime.Value
+1 virtual Boule.Runtime.Proc.ACall0(Boule.Runtime.Value, Boule.Runtime.Proc) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Proc.ACall1(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Proc.ACall2(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Proc.ACall3(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Proc.ACallN(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value[]) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+1 virtual Boule.Runtime.Proc.Call0(Boule.Runtime.Value, Boule.Runtime.Proc) : Boule.Runtime.Value
+1 virtual Boule.Runtime.Proc.Call1(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value) : Boule.Runtime.Value
+1 virtual Boule.Runtime.Proc.Call2(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 virtual Boule.Runtime.Proc.Call3(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+1 virtual Boule.Runtime.Proc.CallN(Boule.Runtime.Value, Boule.Runtime.Proc, Boule.Runtime.Value[]) : Boule.Runtime.Value
+abstract in Boule.Runtime.B0: ACall0
+abstract in Boule.Runtime.B0: Call0
+abstract in Boule.Runtime.B1: ACall1
+abstract in Boule.Runtime.B1: Call1
+abstract in Boule.Runtime.B2: ACall2
+abstract in Boule.Runtime.B2: Call2
+abstract in Boule.Runtime.BN: ACallN
+abstract in Boule.Runtime.BN: CallN
+abstract in Boule.Runtime.Code: CallN
+abstract in Boule.Runtime.MN: CallN
+abstract in Boule.Runtime.Proc: ACall0
+abstract in Boule.Runtime.Proc: ACall1
+abstract in Boule.Runtime.Proc: ACall2
+abstract in Boule.Runtime.Proc: ACall3
+abstract in Boule.Runtime.Proc: ACallN
+abstract in Boule.Runtime.Proc: Call0
+abstract in Boule.Runtime.Proc: Call1
+abstract in Boule.Runtime.Proc: Call2
+abstract in Boule.Runtime.Proc: Call3
+abstract in Boule.Runtime.Proc: CallN
+struct Boule.Runtime.Value

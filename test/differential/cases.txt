@@ -2040,3 +2040,86 @@ def early = C.new.a
 p early, [1].map { C.new.a }
 module Late; using Module.new { refine(C) { def a = "L" } }; def self.f = C.new.a; end
 p Late.f, early
+### regexp_flags
+word = "b"
+p "ABC" =~ /b/i, "ABC" =~ /b/, "abc" =~ /a b c/x, "abc" =~ /a b c/, "a\nc" =~ /a.c/m, "a\nc" =~ /a.c/
+p "ABC" =~ /#{word}/i, "ABC" =~ /#{word}/, "abc" =~ /a #{word} c/x, "abc" =~ /a #{word} c/, "b\nc" =~ /#{word}.c/m, "b\nc" =~ /#{word}.c/
+p(/b/i.options, /b/x.options, /b/m.options, /#{word}/i.options, /#{word}/x.options, /#{word}/m.options)
+p "x-y" =~ /(?<l>\w)-(?<r>\w)/, $~[:l], $`, $', $&, $+, $1, $2, $3
+if /(?<left>\w)=(?<right>\w)/ =~ "k=v" then p left, right end
+### less_common_syntax
+p (1..10).select { |i| true if (i == 3)..(i == 5) }
+case {a: 1, b: 2}
+in {a: Integer => q, **rest} then p q, rest
+end
+[{a: 1}, {a: 1, b: 2}].each do |h|
+  case h
+  in {a: 1, **nil} then puts "only a"
+  in {a: 1} then puts "more"
+  end
+end
+case [1, 2, 3, 4]
+in [first, *, last] then p first, last
+end
+s = "b"
+p :"a#{s}c", "a#{s}c"
+class A
+  @@v = 1
+  def self.d = [defined?(@@v), defined?(@@w)]
+  def f(a, b, c) = [a, b, c]
+  alias :"g#{1 + 1}" :f
+  alias_method :h, :f
+end
+p A.d, defined?(A::B), defined?(A::B.c), defined?(puts), defined?(nope), defined?(A.d), defined?(A.e), defined?(@x), defined?($nope), __ENCODING__, __dir__.class
+A::K = 5
+p A::K
+p((A::K ||= 6), (A::L ||= 7), A::L)
+p A.new.f(1, 2, 3), A.new.g2(4, 5, 6)
+def y3 = yield(1, 2, 3)
+y3 { |a, b, c| p [a, b, c] }
+for a, b in [[1, 2], [3, 4]] do p a + b end
+for x in [5, 6] do p x end
+### refined_syntax
+module Words
+  refine String do
+    def ===(o) = o.is_a?(String) && size == o.size
+    def shout = upcase + "!"
+    def deconstruct = chars
+    def deconstruct_keys(keys) = { size: size, first: self[0] }
+  end
+  refine Symbol do
+    def to_proc = proc { |x| "refined #{x}" }
+  end
+  refine NilClass do
+    def ! = :not_nil
+  end
+  refine(Array) { def +(o) = "plus" }
+end
+using Words
+case "abc" when "xyz" then puts "same size" else puts "other" end
+case "abc" when *["q", "xyz"] then puts "same size in a list" else puts "other" end
+case "abc"
+in [a, b, c] then p a, b, c
+end
+case "abc"
+in {size: 3, first:} then p first
+end
+case "abc"
+in "xyz" then puts "matches"
+end
+p !nil, (not nil), !1
+p "a".shout, defined?("a".shout), defined?("a".whisper), defined?(puts), defined?(shout), ["a", "b"].map(&:shout)
+p "b\u00e9".size, "\xff".encoding, "\u3042".bytes
+p [1] + [2]
+for a, b in [[1, 2]] do p a, b end
+for a in [3] do p a end
+m = Module.new { refine(Integer) { def twice = self * 2 } }
+p m.refinements.size
+begin
+  Module.new { refine(Integer, &:foo) }
+rescue ArgumentError, TypeError => e
+  p e.class
+end
+### binary_source
+# encoding: binary
+p "\xe3\x81".encoding, "a".encoding, "\u3042".encoding, "\xe3\x81".size, __ENCODING__

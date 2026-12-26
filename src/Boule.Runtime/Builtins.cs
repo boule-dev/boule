@@ -438,6 +438,7 @@ public static partial class RT
     static string AnyS(Value v) => $"#<{ClassOf(v).Real().Name}>";
 
     /// <summary>A name given as a String or Symbol.</summary>
+    [CompiledCode(1)]
     public static string Str(Value v) =>
         v.O is RSymbol y ? y.Name
         : TryStr(v) is { } s ? s.ToString()
@@ -491,6 +492,7 @@ public static partial class RT
             ? ":" + s
             : ":" + InspectStr(new RString(s));
 
+    [CompiledCode(1)]
     public static Value SrcEnc(string name) => REnc.Find(name) ?? REnc.Utf8;
 
     [ThreadStatic]
@@ -626,12 +628,16 @@ public static partial class RT
             );
     }
 
+    [CompiledCode(1)]
     public static bool IvDef(Value s, string n) => s.O is RObject o && o.Shape.Idx.ContainsKey(n);
 
+    [CompiledCode(1)]
     public static bool GvDef(string n) => n == "$!" || G.ContainsKey(n);
 
+    [CompiledCode(1)]
     public static Value MethName(Code h) => h.Name == null ? Nil : RSymbol.Get(h.Name);
 
+    [CompiledCode(1)]
     public static bool IsNil(Value v) => v.IsNil;
 
     static RClass Cl(string n, RClass s, bool m = false)
@@ -1018,7 +1024,7 @@ public static partial class RT
         D1(K, "instance_variable_get", (s, a) => IvAt(s, Str(a)));
         DN(K, "instance_variable_set", (s, b, a) =>
         {
-            IvSetSlow(new IvSite { Name = Str(a[0]) }, s, a[1]);
+            IvSetSlow(new IvSite(Str(a[0])), s, a[1]);
             return a[1];
         });
         D1(K, "instance_variable_defined?", (s, a) => IvDef(s, Str(a)));
@@ -1954,6 +1960,7 @@ public static partial class RT
 
     public static Value RxLit(string s, int f) => MkRx(s, f);
 
+    [CompiledCode(1)]
     public static Value RxDyn(Value[] parts, int f)
     {
         var b = new StringBuilder();
@@ -1978,8 +1985,10 @@ public static partial class RT
         return m;
     }
 
+    [CompiledCode(1)]
     public static Value NthRef(int n) => lastM is RMatch m ? m.Grp(n) : Nil;
 
+    [CompiledCode(1)]
     public static Value BackRef(string n) =>
         lastM is RMatch m
             ? n switch
@@ -1999,6 +2008,7 @@ public static partial class RT
         return Nil;
     }
 
+    [CompiledCode(1)]
     public static Value NamedRef(string n) => lastM is RMatch m ? MName(m, n) : Nil;
 
     static Value MName(RMatch m, string n)

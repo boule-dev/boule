@@ -71,6 +71,26 @@ public sealed class NetNamespace(string path) : RClass(NetClass.RubyName(path), 
         return null;
     }
 
+    /// <summary>Leaves out types that cannot be loaded, because an assembly they need is missing or too old.</summary>
+    static IEnumerable<Type> PublicTypes(Assembly a)
+    {
+        try
+        {
+            return a.GetExportedTypes();
+        }
+        catch (Exception e) when (e is IOException or TypeLoadException)
+        {
+            try
+            {
+                return a.GetTypes().Where(t => t.IsPublic);
+            }
+            catch (ReflectionTypeLoadException some)
+            {
+                return some.Types.Where(t => t?.IsPublic == true);
+            }
+        }
+    }
+
     static bool IsNamespace(string full) =>
         deployed.Value.Keys.Any(n => n == full || n.StartsWith(full + "."))
         || Loaded.Any(a =>
@@ -80,7 +100,7 @@ public sealed class NetNamespace(string path) : RClass(NetClass.RubyName(path), 
                     static a =>
                     {
                         var r = new HashSet<string>();
-                        foreach (var t in a.GetExportedTypes())
+                        foreach (var t in PublicTypes(a))
                             for (
                                 var n = t.Namespace ?? "";
                                 n != "" && r.Add(n);

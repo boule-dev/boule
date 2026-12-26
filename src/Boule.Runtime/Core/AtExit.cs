@@ -88,6 +88,7 @@ public static partial class RT
     }
 
     /// <summary>END { }, which registers its block only the first time.</summary>
+    [CompiledCode(1)]
     public static Value AtExitOnce(Proc block, FlipSite site)
     {
         if (!Interlocked.Exchange(ref site.On, true))

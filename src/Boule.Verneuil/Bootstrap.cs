@@ -19,7 +19,7 @@ public static class Bootstrap
     public static void LoadPrelude()
     {
         var compiled = Path.Combine(AppContext.BaseDirectory, "boule.prelude.dll");
-        var code = File.Exists(compiled) ? TryLoad(compiled) : null;
+        var code = File.Exists(compiled) ? TryLoadPrelude(compiled) : null;
         if (code == null)
         {
             if (File.Exists(compiled))
@@ -37,15 +37,67 @@ public static class Bootstrap
             method.V = Vis.Public;
     }
 
-    /// <summary>Loads an assembly written by CompileTo, or null when another build of Boule produced it.</summary>
-    public static Code TryLoad(string path) =>
-        Top(AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path)));
+    /// <summary>The prelude uses more of the runtime than other code may, so it has to come from the same build.</summary>
+    static Code TryLoadPrelude(string path)
+    {
+        var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+        return assembly.GetType(Compiler.Stamp) == null ? null : Top(assembly);
+    }
 
-    public static Code TryLoad(AssemblyLoadContext context, Stream assembly) =>
-        Top(context.LoadFromStream(assembly));
+    /// <summary>Loads an assembly written by CompileTo, or null if it does not fit this version of Boule.</summary>
+    /// <param name="problem">Why it does not fit, to go after the name of the DLL.</param>
+    public static Code TryLoad(string path, out string problem) =>
+        TryLoad(AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path)), out problem);
 
-    static Code Top(Assembly assembly) =>
-        assembly.GetType(Compiler.Stamp) == null
-            ? null
-            : (Code)Activator.CreateInstance(assembly.GetType("top"));
+    public static Code TryLoad(AssemblyLoadContext context, Stream assembly, out string problem) =>
+        TryLoad(context.LoadFromStream(assembly), out problem);
+
+    static Code TryLoad(Assembly assembly, out string problem)
+    {
+        problem = Problem(assembly);
+        return problem == null ? Top(assembly) : null;
+    }
+
+    static string Problem(Assembly assembly)
+    {
+        // comes first, because .NET cannot load any type that needs a newer assembly
+        foreach (var reference in assembly.GetReferencedAssemblies())
+        {
+            if (reference.Name == PublicCore.Name && NeedsNewer(reference.Version, Environment.Version))
+                return $"needs .NET {reference.Version.ToString(2)}";
+            if (reference.Name == runtime.Name && reference.Version > runtime.Version)
+                return "needs a newer version of Boule";
+        }
+        return assembly.GetCustomAttribute<CompiledForAttribute>()?.Version switch
+        {
+            > CompiledCodeAttribute.Current => "needs a newer version of Boule",
+            < CompiledCodeAttribute.Oldest => "was built by a version of Boule that is too old for this one",
+            null when assembly.GetManifestResourceInfo("boule/library") != null =>
+                "is a library for .NET programs, not a program",
+            // before there was a CompiledFor
+            null when assembly.GetType("top")?.IsSubclassOf(typeof(Code)) == true =>
+                "was built by a version of Boule that is too old for this one",
+            null => "was not made by 'boule build'",
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// Only major and minor count. The rest cannot be compared: .NET 11.0.0 is 11.0.0 without a revision, which is less than
+    /// the 11.0.0.0 of its System.Runtime.
+    /// </summary>
+    public static bool NeedsNewer(Version reference, Version running) =>
+        (reference.Major, reference.Minor).CompareTo((running.Major, running.Minor)) > 0;
+
+    static readonly AssemblyName runtime = typeof(RT).Assembly.GetName();
+
+    /// <summary>
+    /// The System.Runtime that Boule itself was compiled for. Saved assemblies refer to it too, and not to the one that is
+    /// running, which may be newer: then they run wherever Boule does.
+    /// </summary>
+    internal static readonly AssemblyName PublicCore = typeof(RT)
+        .Assembly.GetReferencedAssemblies()
+        .Single(a => a.Name == "System.Runtime");
+
+    static Code Top(Assembly assembly) => (Code)Activator.CreateInstance(assembly.GetType("top"));
 }

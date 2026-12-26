@@ -36,6 +36,7 @@ public struct Value
     public long N;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public Value(long n)
     {
         O = null;
@@ -43,6 +44,7 @@ public struct Value
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public Value(RBasic o)
     {
         O = o;
@@ -50,6 +52,7 @@ public struct Value
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public Value(double d)
     {
         O = FloatTag;
@@ -156,6 +159,7 @@ public sealed class RSymbol : RBasic
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RSymbol> t = new();
 
+    [CompiledCode(1)]
     public static RSymbol Get(string s) => t.GetOrAdd(s, x => new RSymbol(string.Intern(x)));
 
     /// <summary>The symbol if there is one already. Symbols are never freed, so looking for one should not make it.</summary>
@@ -466,7 +470,7 @@ public abstract class Code
     /// </summary>
     public Refinements Refs
     {
-        [MethodImpl(256)]
+        [CompiledCode(1), MethodImpl(256)]
         get => refsOf == null ? refs : refsOf.Refs;
         set
         {
@@ -495,26 +499,36 @@ public abstract class Code
     /// <summary>It only calls the next method of that name in the ancestors, so a refinement of that one goes before it.</summary>
     internal virtual bool PassesOn => false;
 
+    [CompiledCode(1)]
     public virtual Value Call0(Value s, Proc b) => CallN(s, b, []);
 
+    [CompiledCode(1)]
     public virtual Value Call1(Value s, Proc b, Value x) => CallN(s, b, [x]);
 
+    [CompiledCode(1)]
     public virtual Value Call2(Value s, Proc b, Value x, Value y) => CallN(s, b, [x, y]);
 
+    [CompiledCode(1)]
     public virtual Value Call3(Value s, Proc b, Value x, Value y, Value z) =>
         CallN(s, b, [x, y, z]);
 
+    [CompiledCode(1)]
     public abstract Value CallN(Value s, Proc b, Value[] a);
 
+    [CompiledCode(1)]
     public virtual async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
 
+    [CompiledCode(1)]
     public virtual async Task<Value> ACall1(Value s, Proc b, Value x) => Call1(s, b, x);
 
+    [CompiledCode(1)]
     public virtual async Task<Value> ACall2(Value s, Proc b, Value x, Value y) => Call2(s, b, x, y);
 
+    [CompiledCode(1)]
     public virtual async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
         Call3(s, b, x, y, z);
 
+    [CompiledCode(1)]
     public virtual async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
 
     object origin;
@@ -546,6 +560,7 @@ public sealed class Undef : Code
 }
 
 [StackTraceHidden]
+[CompiledCode(1)]
 public abstract class M0 : Code
 {
     protected M0()
@@ -567,6 +582,7 @@ public abstract class M0 : Code
 }
 
 [StackTraceHidden]
+[CompiledCode(1)]
 public abstract class M1 : Code
 {
     protected M1()
@@ -588,6 +604,7 @@ public abstract class M1 : Code
 }
 
 [StackTraceHidden]
+[CompiledCode(1)]
 public abstract class M2 : Code
 {
     protected M2()
@@ -609,6 +626,7 @@ public abstract class M2 : Code
 }
 
 [StackTraceHidden]
+[CompiledCode(1)]
 public abstract class M3 : Code
 {
     protected M3()
@@ -630,6 +648,7 @@ public abstract class M3 : Code
 }
 
 [StackTraceHidden]
+[CompiledCode(1)]
 public abstract class MN : Code
 {
     public override async Task<Value> ACall0(Value s, Proc b) => await ACallN(s, b, []);
@@ -643,6 +662,7 @@ public abstract class MN : Code
         await ACallN(s, b, [x, y, z]);
 }
 
+[CompiledCode(1)]
 public class Env
 {
     /// <summary>Where a return to this call can work.</summary>
@@ -678,15 +698,25 @@ public abstract class Proc : RBasic
     protected Proc()
         : base(CProc) { }
 
+    [CompiledCode(1)]
     public abstract Value Call0(Value s, Proc b);
+    [CompiledCode(1)]
     public abstract Value Call1(Value s, Proc b, Value x);
+    [CompiledCode(1)]
     public abstract Value Call2(Value s, Proc b, Value x, Value y);
+    [CompiledCode(1)]
     public abstract Value Call3(Value s, Proc b, Value x, Value y, Value z);
+    [CompiledCode(1)]
     public abstract Value CallN(Value s, Proc b, Value[] a);
+    [CompiledCode(1)]
     public abstract Task<Value> ACall0(Value s, Proc b);
+    [CompiledCode(1)]
     public abstract Task<Value> ACall1(Value s, Proc b, Value x);
+    [CompiledCode(1)]
     public abstract Task<Value> ACall2(Value s, Proc b, Value x, Value y);
+    [CompiledCode(1)]
     public abstract Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z);
+    [CompiledCode(1)]
     public abstract Task<Value> ACallN(Value s, Proc b, Value[] a);
 
     protected void L(int g, int n)
@@ -703,6 +733,7 @@ public abstract class Proc : RBasic
 }
 
 [StackTraceHidden]
+[CompiledCode(1)]
 public abstract class B0 : Proc
 {
     public override Value Call1(Value s, Proc b, Value x)
@@ -755,6 +786,7 @@ public abstract class B0 : Proc
 }
 
 [StackTraceHidden]
+[CompiledCode(1)]
 public abstract class B1 : Proc
 {
     protected B1()
@@ -812,6 +844,7 @@ public abstract class B1 : Proc
 }
 
 [StackTraceHidden]
+[CompiledCode(1)]
 public abstract class B2 : Proc
 {
     protected B2()
@@ -877,6 +910,7 @@ public abstract class B2 : Proc
 }
 
 [StackTraceHidden]
+[CompiledCode(1)]
 public abstract class BN : Proc
 {
     public override Value Call0(Value s, Proc b) => CallN(s, b, []);
@@ -1006,11 +1040,20 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
 [StackTraceHidden]
 public sealed class LazyCode(LazyUnit u) : Code
 {
-    public LazyCode(string tn, RuntimeTypeHandle h)
-        : this(new SavedUnit(tn, h)) { }
+    public LazyCode(LazyUnit unit, int arity, int maxArgs)
+        : this(unit)
+    {
+        Arity = arity;
+        MaxArgs = maxArgs;
+    }
 
-    public LazyCode(string tn, RuntimeTypeHandle h, int start)
-        : this(new SavedUnit(tn, h, start)) { }
+    /// <summary>A method in a saved assembly.</summary>
+    /// <param name="type">The name of its class.</param>
+    /// <param name="anchor">Any type of the assembly.</param>
+    /// <param name="start">See SavedUnit.</param>
+    [CompiledCode(1)]
+    public LazyCode(string type, RuntimeTypeHandle anchor, int start, int arity, int maxArgs)
+        : this(new SavedUnit(type, anchor, start), arity, maxArgs) { }
 
     internal override LazyUnit Source => u;
 
@@ -1197,7 +1240,7 @@ public sealed class AttrW : M1
 
     public AttrW(string n)
     {
-        iv = new IvSite { Name = "@" + n };
+        iv = new IvSite("@" + n);
     }
 
     public override Value Call1(Value s, Proc b, Value x)
@@ -1492,11 +1535,23 @@ public sealed class Site
     /// <summary>Must not keep the method, because it depends on more than the class: send(:using, ...).</summary>
     public bool Fresh;
     public bool Reg;
+
+    public Site() { }
+
+    [CompiledCode(1)]
+    public Site(string name, bool fcall, bool vcall, bool fresh)
+    {
+        Name = name;
+        Fcall = fcall;
+        Vcall = vcall;
+        Fresh = fresh;
+    }
 }
 
-public sealed class IvSite
+[method: CompiledCode(1)]
+public sealed class IvSite(string name)
 {
-    public string Name;
+    public readonly string Name = name;
     public Shape Sh;
     public int Ix;
     public Shape From,
@@ -1504,6 +1559,7 @@ public sealed class IvSite
     public int WIx;
 }
 
+[CompiledCode(1)]
 public sealed class FlipSite
 {
     public bool On;
@@ -1570,14 +1626,16 @@ public sealed class BindObj : RObject
         : base(CBinding) { }
 }
 
+[CompiledCode(1)]
 public sealed class RxLitSite
 {
     public RRegexp R;
 }
 
-public sealed class ConstSite
+[method: CompiledCode(1)]
+public sealed class ConstSite(string name)
 {
-    public string Name;
+    public readonly string Name = name;
     public int Epoch = -1;
     public Value V;
 }
@@ -1783,7 +1841,7 @@ public static partial class RT
         FloatTag = new() { Frozen = true };
     public static Value Nil
     {
-        [MethodImpl(256)]
+        [CompiledCode(1), MethodImpl(256)]
         get => new(NilO);
     }
     public static int MethodEpoch = 1,
@@ -1803,32 +1861,40 @@ public static partial class RT
 
     // ---- fast paths, inlined into emitted IL by the JIT
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool Truthy(Value v) => v.O != NilO && v.O != FalseO;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value Bool(bool b) => new(b ? TrueO : FalseO);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool BothFix(Value a, Value b) => a.O == null && b.O == null && !BopRedef;
 
     // these are for code that has just asked Refinements.PlainOperators, which also looks at BopRedef
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool BothFixIn(Value a, Value b) => a.O == null && b.O == null;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool BothNumIn(Value a, Value b) =>
         a.O == FloatTag && (b.O == FloatTag || b.O == null) || a.O == null && b.O == FloatTag;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool IsArefIn(Value a, Value i) => a.O != null && a.O.Class == CArray && i.O == null;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool IsArrIn(Value a) => a.O != null && a.O.Class == CArray;
 
     [MethodImpl(256)]
     public static bool IsFix(Value a) => a.O == null && !BopRedef;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool BothNum(Value a, Value b) =>
         (a.O == FloatTag && (b.O == FloatTag || b.O == null) || a.O == null && b.O == FloatTag)
         && !BopRedef;
@@ -1837,6 +1903,7 @@ public static partial class RT
     static double Dn(Value a) => a.O == null ? a.N : BitConverter.Int64BitsToDouble(a.N);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value AddFix(Value a, Value b)
     {
         long r = a.N + b.N;
@@ -1846,6 +1913,7 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value SubFix(Value a, Value b)
     {
         long r = a.N - b.N;
@@ -1855,6 +1923,7 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value MulFix(Value a, Value b)
     {
         long h = Math.BigMul(a.N, b.N, out long l);
@@ -1864,6 +1933,7 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value DivFix(Value a, Value b)
     {
         if ((ulong)(b.N + 1) <= 1)
@@ -1875,6 +1945,7 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value ModFix(Value a, Value b)
     {
         if ((ulong)(b.N + 1) <= 1)
@@ -1894,19 +1965,24 @@ public static partial class RT
         b.N == 0 ? throw Err(CZeroDiv, "divided by 0") : new Value(0L);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value AndFix(Value a, Value b) => new(a.N & b.N);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value OrFix(Value a, Value b) => new(a.N | b.N);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value XorFix(Value a, Value b) => new(a.N ^ b.N);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value ShrFix(Value a, Value b) =>
         (ulong)b.N < 64 ? new(a.N >> (int)b.N) : Shift(a, -b.N);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value ShlFix(Value a, Value b)
     {
         if ((ulong)b.N < 64)
@@ -1919,58 +1995,76 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value AddFlo(Value a, Value b) => new(Dn(a) + Dn(b));
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value SubFlo(Value a, Value b) => new(Dn(a) - Dn(b));
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value MulFlo(Value a, Value b) => new(Dn(a) * Dn(b));
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value DivFlo(Value a, Value b) => new(Dn(a) / Dn(b));
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool LtFix(Value a, Value b) => a.N < b.N;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool LeFix(Value a, Value b) => a.N <= b.N;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool GtFix(Value a, Value b) => a.N > b.N;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool GeFix(Value a, Value b) => a.N >= b.N;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool EqFix(Value a, Value b) => a.N == b.N;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool NeFix(Value a, Value b) => a.N != b.N;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool LtFlo(Value a, Value b) => Dn(a) < Dn(b);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool LeFlo(Value a, Value b) => Dn(a) <= Dn(b);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool GtFlo(Value a, Value b) => Dn(a) > Dn(b);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool GeFlo(Value a, Value b) => Dn(a) >= Dn(b);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool EqFlo(Value a, Value b) => Dn(a) == Dn(b);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool NeFlo(Value a, Value b) => Dn(a) != Dn(b);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool IsAref(Value a, Value i) =>
         a.O != null && a.O.Class == CArray && i.O == null && !BopRedef;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value ArefFix(Value a, Value i)
     {
         var r = Unsafe.As<RArray>(a.O);
@@ -1982,6 +2076,7 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static void AsetFix(Value a, Value i, Value v)
     {
         var r = Unsafe.As<RArray>(a.O);
@@ -1999,6 +2094,7 @@ public static partial class RT
     public static RClass ClassOf(Value v) => v.O == null ? CInteger : v.O.Class;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Code Look(Site s, Value r)
     {
         var e = s.E;
@@ -2021,6 +2117,7 @@ public static partial class RT
     static nint lim;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static unsafe void Chk()
     {
         byte b;
@@ -2059,6 +2156,7 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value IvGet(IvSite s, Value self)
     {
         var o = self.O;
@@ -2095,6 +2193,7 @@ public static partial class RT
     static readonly ConditionalWeakTable<RBasic, Dictionary<string, Value>> side = new();
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static void IvSet(IvSite s, Value self, Value v)
     {
         var o = self.O;
@@ -2139,9 +2238,11 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool IsArr(Value a) => a.O != null && a.O.Class == CArray && !BopRedef;
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value ArrPush(Value a, Value v)
     {
         var r = Unsafe.As<RArray>(a.O);
@@ -2154,6 +2255,7 @@ public static partial class RT
     /// <summary>The code around a block, also if the block has become a method.</summary>
     internal static Code Lexical(Code home) => home is ProcMethod m ? m.Written : home;
 
+    [CompiledCode(1)]
     public static void SetVis(Code h, string n)
     {
         h = Lexical(h);
@@ -2164,14 +2266,18 @@ public static partial class RT
             : Vis.Public;
     }
 
+    [CompiledCode(1)]
     public static Value ArrAt(RArray a, int i) => i < a.L ? a.A[i] : Nil;
 
+    [CompiledCode(1)]
     public static Value ArrMid(RArray a, int from, int post) =>
         new RArray(from < a.L - post ? a.A[from..(a.L - post)] : []);
 
+    [CompiledCode(1)]
     public static Value ArrPost(RArray a, int lefts, int k, int post) =>
         ArrAt(a, Math.Max(a.L - post, lefts) + k);
 
+    [CompiledCode(1)]
     public static Value RxOnce(RxLitSite s, string x, int f) => s.R ??= MkRx(x, f);
 
     public static Value EvalIn(Value self, RClass c, Value[] a, Refinements active = null)
@@ -2279,6 +2385,7 @@ public static partial class RT
     /// <summary>Ruby files that came inside a DLL, by the full path they go by. They win over files on disk.</summary>
     public static readonly ConcurrentDictionary<string, Func<Code>> Packed = new();
 
+    [CompiledCode(1)]
     public static Value DirOf(string f) => new RString(Path.GetDirectoryName(Path.GetFullPath(f)));
 
     // These three must keep a stack frame of their own: backtraces show them.
@@ -2298,6 +2405,7 @@ public static partial class RT
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    [CompiledCode(1)]
     public static Value ReqRel(string file, Value n)
     {
         var loaded = LoadFile(
@@ -2340,6 +2448,7 @@ public static partial class RT
         return true;
     }
 
+    [CompiledCode(1)]
     public static void NoPat(Value v)
     {
         if (v.O is RHash)
@@ -2347,6 +2456,7 @@ public static partial class RT
         throw Err(CNoPat, Inspect(v));
     }
 
+    [CompiledCode(1)]
     public static RArray PatArr(Value v, int n, bool rest)
     {
         RArray a = v.O as RArray;
@@ -2367,6 +2477,7 @@ public static partial class RT
                 : null;
     }
 
+    [CompiledCode(1)]
     public static Value PatHash(Value v, Value[] keys, bool rest)
     {
         if (v.O is RHash)
@@ -2377,9 +2488,11 @@ public static partial class RT
         return h.O is RHash ? h : throw Err(CTypeError, "deconstruct_keys must return Hash");
     }
 
+    [CompiledCode(1)]
     public static bool PatKey(Value h, string k, out Value v) =>
         ((RHash)h.O).Try(RSymbol.Get(k), out v);
 
+    [CompiledCode(1)]
     public static Value PatRest(Value h, Value[] ks)
     {
         var o = new RHash();
@@ -2389,19 +2502,26 @@ public static partial class RT
         return o;
     }
 
+    [CompiledCode(1)]
     public static bool PatOnly(Value h, int n) => ((RHash)h.O).Count == n;
 
+    [CompiledCode(1)]
     public static Value ConstTry(Value c, string n) =>
         ((RClass)c.O).K.TryGetValue(n, out var v) ? v : Nil;
 
+    [CompiledCode(1)]
     public static Value RatLit(Value n, Value d) => Send(Main, "Rational", n, d);
 
+    [CompiledCode(1)]
     public static void KillP(Proc p) => p.Dead = true;
 
+    [CompiledCode(1)]
     public static void KillE(Env e) => e.Dead = true;
 
+    [CompiledCode(1)]
     public static byte[] LatB(string s) => Encoding.Latin1.GetBytes(s);
 
+    [CompiledCode(1)]
     public static RString LatS(string s) => new(LatB(s));
 
     // ---- slow paths
@@ -2545,9 +2665,9 @@ public static partial class RT
         Err(CArgumentError, $"wrong number of arguments (given {g}, expected {n})");
 
     public static void IvPut(RObject o, string n, Value v) =>
-        IvSetSlow(new IvSite { Name = n }, o, v);
+        IvSetSlow(new IvSite(n), o, v);
 
-    public static Value IvAt(Value o, string n) => IvSlow(new IvSite { Name = n }, o);
+    public static Value IvAt(Value o, string n) => IvSlow(new IvSite(n), o);
 
     public static void Fz(RBasic o)
     {
@@ -2627,14 +2747,52 @@ public static partial class RT
     }
 
     // ---- helpers for emitted code
-    public static Proc InitProc(Proc p, Value self, Code home, Proc outer)
+    [CompiledCode(1), MethodImpl(256)]
+    public static Value BlockSelf(Proc block) => block.Self;
+
+    /// <summary>The method that a block is in.</summary>
+    [CompiledCode(1), MethodImpl(256)]
+    public static Code BlockHome(Proc block) => block.Home;
+
+    /// <summary>The block that was given to the method that a block is in.</summary>
+    [CompiledCode(1), MethodImpl(256)]
+    public static Proc BlockOuter(Proc block) => block.OuterBlk;
+
+    [CompiledCode(1), MethodImpl(256)]
+    public static bool BlockIsLambda(Proc block) => block.Lambda;
+
+    /// <summary>Notes in the variables of a call whether it is one of a lambda.</summary>
+    [CompiledCode(1), MethodImpl(256)]
+    public static void SetEnvLambda(Env env, Proc block) => env.Lambda = block.Lambda;
+
+    [CompiledCode(1), MethodImpl(256)]
+    public static bool EnvIsLambda(Env env) => env.Lambda;
+
+    [CompiledCode(1), MethodImpl(256)]
+    public static bool FlipIsOn(FlipSite site) => site.On;
+
+    [CompiledCode(1), MethodImpl(256)]
+    public static void FlipSet(FlipSite site, bool on) => site.On = on;
+
+    [CompiledCode(1), MethodImpl(256)]
+    public static int ArrLen(RArray a) => a.L;
+
+    /// <summary>The class Object, where constants written with a leading :: are.</summary>
+    [CompiledCode(1)]
+    public static Value TopConsts() => new(CObject);
+
+    [CompiledCode(1)]
+    public static Proc InitProc(Proc p, int arity, int maxArgs, Value self, Code home, Proc outer)
     {
+        p.Arity = arity;
+        p.MaxArgs = maxArgs;
         p.Self = self;
         p.Home = home;
         p.OuterBlk = outer;
         return p;
     }
 
+    [CompiledCode(1)]
     public static Value DefM(Code m, Code from, Proc inBlk, Value self, string n)
     {
         from = Lexical(from);
@@ -2654,6 +2812,7 @@ public static partial class RT
         return RSymbol.Get(n);
     }
 
+    [CompiledCode(1)]
     public static Value DefS(Code m, Code from, Value recv, string n)
     {
         m.Cref = from.Cref;
@@ -2662,6 +2821,7 @@ public static partial class RT
         return RSymbol.Get(n);
     }
 
+    [CompiledCode(1)]
     public static RClass OpenClass(
         Value scope,
         bool hasScope,
@@ -2723,6 +2883,7 @@ public static partial class RT
             h.Call1(c.Super, null, c);
     }
 
+    [CompiledCode(1)]
     public static Value RunBody(Code b, RClass c, Code from)
     {
         b.Cref = new Cref(c, from.Cref);
@@ -2733,6 +2894,7 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value Const(ConstSite s, Code home) =>
         s.Epoch == ConstEpoch ? s.V : ConstSlow(s, home);
 
@@ -2774,6 +2936,7 @@ public static partial class RT
         return CObject.K.TryGetValue(n, out v);
     }
 
+    [CompiledCode(1)]
     public static Value ConstIn(Value c, string n)
     {
         var k = c.O as RClass ?? throw Err(CTypeError, Inspect(c) + " is not a class/module");
@@ -2788,6 +2951,7 @@ public static partial class RT
     internal static RubyError NoConst(RClass c, string n) =>
         Err(CNameError, "uninitialized constant " + (c == CObject ? "" : Inspect(c) + "::") + n);
 
+    [CompiledCode(1)]
     public static bool ConstDef(Code h, string n)
     {
         for (var c = h.Cref; c != null; c = c.P)
@@ -2796,9 +2960,11 @@ public static partial class RT
         return TryConst(h.Cref?.C ?? CObject, n, out _);
     }
 
+    [CompiledCode(1)]
     public static void ConstSet(Code h, string n, Value v) =>
         ConstSetIn(h.Cref?.C ?? CObject, n, v);
 
+    [CompiledCode(1)]
     public static void ConstSetIn(Value c, string n, Value v)
     {
         var k = (RClass)c.O;
@@ -2814,6 +2980,7 @@ public static partial class RT
         return (c.IsSing && c.Attached is RClass at ? at : c).Ancestors();
     }
 
+    [CompiledCode(1)]
     public static Value CvGet(Code h, string n)
     {
         foreach (var a in CvHolders(h))
@@ -2822,6 +2989,7 @@ public static partial class RT
         throw Err(CNameError, $"uninitialized class variable {n} in {h.Cref?.C.Name ?? "Object"}");
     }
 
+    [CompiledCode(1)]
     public static void CvSet(Code h, string n, Value v)
     {
         foreach (var a in CvHolders(h))
@@ -2830,8 +2998,10 @@ public static partial class RT
         (h.Cref?.C ?? CObject).K[n] = v;
     }
 
+    [CompiledCode(1)]
     public static bool CvDef(Code h, string n) => CvHolders(h).Any(a => a.K.ContainsKey(n));
 
+    [CompiledCode(1)]
     public static Value GvGet(string n) =>
         n == "$~" ? LastMatch
         : n == "$!" ? CurError ?? Nil
@@ -2841,6 +3011,7 @@ public static partial class RT
         : G.TryGetValue(n, out var v) ? v
         : Nil;
 
+    [CompiledCode(1)]
     public static void GvSet(string n, Value v)
     {
         if (n is "$stdout" or "$>" or "$stderr")
@@ -2849,11 +3020,14 @@ public static partial class RT
             G[n] = v;
     }
 
+    [CompiledCode(1)]
     public static Value StrLitIn(byte[] b, string enc) =>
         new RString(b.AsSpan().ToArray()) { Enc = REnc.Find(enc) ?? REnc.Utf8 };
 
+    [CompiledCode(1)]
     public static Value StrLit(byte[] b) => new RString(b.AsSpan().ToArray());
 
+    [CompiledCode(1)]
     public static Value StrCat(Value[] p)
     {
         var s = new RString(new byte[32], 0);
@@ -2871,12 +3045,16 @@ public static partial class RT
         return s;
     }
 
+    [CompiledCode(1)]
     public static Value ArrLit(Value[] a) => new RArray(a);
 
+    [CompiledCode(1)]
     public static Value RangeLit(Value a, Value b, bool e) => new RRange(a, b, e);
 
+    [CompiledCode(1)]
     public static Value SymOf(Value s) => RSymbol.Get(s.O.ToString());
 
+    [CompiledCode(1)]
     public static Value[] AppArgs(Value[] a, Value v)
     {
         if (a.Length > 0 && a[^1].O is RHash h)
@@ -2884,6 +3062,7 @@ public static partial class RT
         return [.. a, v];
     }
 
+    [CompiledCode(1)]
     public static Value[] SplatArgs(Value[] a, Value v)
     {
         var more = ToA(v);
@@ -2897,6 +3076,7 @@ public static partial class RT
         return a;
     }
 
+    [CompiledCode(1)]
     public static RArray ToA(Value v)
     {
         if (v.O is RArray r)
@@ -2929,6 +3109,7 @@ public static partial class RT
 
     public static Value SplatDup(Value v) => new RArray(ToA(v).Sp.ToArray());
 
+    [CompiledCode(1)]
     public static RArray Masgn(Value v) => TryAry(v) ?? new([v]);
 
     public static RArray TryAry(Value v)
@@ -2955,10 +3136,13 @@ public static partial class RT
         );
     }
 
+    [CompiledCode(1)]
     public static Value HashNew() => new RHash();
 
+    [CompiledCode(1)]
     public static void HashPut(Value h, Value k, Value v) => ((RHash)h.O).Set(k, v);
 
+    [CompiledCode(1)]
     public static void HashMerge(Value h, Value o)
     {
         if (o.IsNil)
@@ -2967,12 +3151,14 @@ public static partial class RT
             ((RHash)h.O).Set(k, v);
     }
 
+    [CompiledCode(1)]
     public static Value KwMark(Value h)
     {
         ((RHash)h.O).IsKw = true;
         return h;
     }
 
+    [CompiledCode(1)]
     public static Value[] KwArgs(Value[] a)
     {
         if (a.Length > 0 && a[^1].O is RHash { IsKw: true, Count: 0 })
@@ -2981,6 +3167,7 @@ public static partial class RT
     }
 
     // general parameter binding
+    [CompiledCode(1)]
     public static Value[] Bind(
         Value[] a,
         Proc blk,
@@ -3043,9 +3230,11 @@ public static partial class RT
         return a;
     }
 
+    [CompiledCode(1)]
     public static Value RestOf(Value[] a, int from, int post) =>
         new RArray(from < a.Length - post ? a[from..(a.Length - post)] : []);
 
+    [CompiledCode(1)]
     public static bool KwTake(Value h, string n, out Value v)
     {
         var k = (RHash)h.O;
@@ -3057,8 +3246,10 @@ public static partial class RT
         return false;
     }
 
+    [CompiledCode(1)]
     public static void KwMissing(string n) => throw Err(CArgumentError, "missing keyword: :" + n);
 
+    [CompiledCode(1)]
     public static void KwEnd(Value h)
     {
         var k = (RHash)h.O;
@@ -3070,6 +3261,7 @@ public static partial class RT
             );
     }
 
+    [CompiledCode(1)]
     public static Proc ToProc(Value v)
     {
         if (v.IsNil)
@@ -3083,9 +3275,11 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Value ProcVal(Proc p) => p == null ? Nil : new(p);
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static Proc Yb(Proc p) => p ?? NoBlk();
 
     static Proc NoBlk() => throw Err(CLocalJump, "no block given (yield)");
@@ -3095,6 +3289,7 @@ public static partial class RT
             ? ClassOf(self).FindAfter(home.CopiedFrom ?? home.Owner, home.Name)
             : Refinements.Super(ClassOf(self), home);
 
+    [CompiledCode(1)]
     public static Code SuperM(Value self, Code home)
     {
         if (FindSuper(self, home) is { } sm)
@@ -3116,6 +3311,7 @@ public static partial class RT
     }
 
     /// <summary>For a super without an argument list in a block: the block does not know the arguments of a method made of it.</summary>
+    [CompiledCode(1)]
     public static void ZSuper(Code home)
     {
         if (home is ProcMethod)
@@ -3127,8 +3323,10 @@ public static partial class RT
     }
 
     /// <summary>For a redo before the body of its block. CRuby ends the program with this message when it gets there.</summary>
+    [CompiledCode(1)]
     public static void NoRedo() => throw Err(CSyntaxError, "unexpected redo");
 
+    [CompiledCode(1)]
     public static bool SuperDef(Value self, Code home) =>
         FindSuper(self, home) != null;
 
@@ -3150,6 +3348,7 @@ public static partial class RT
     }
 
     /// <summary>A break in a block: ends the call that the block was given to, or just the block if it is a lambda.</summary>
+    [CompiledCode(1)]
     public static Value Break(Proc block, Value v)
     {
         if (block.Lambda)
@@ -3161,6 +3360,7 @@ public static partial class RT
     }
 
     /// <summary>A return in a block, to the method or lambda around it.</summary>
+    [CompiledCode(1)]
     public static Value Return(Env target, Value v)
     {
         if (target.Dead || target.Context != Context)
@@ -3169,6 +3369,7 @@ public static partial class RT
     }
 
     /// <summary>A return in code given to eval that has no method around it.</summary>
+    [CompiledCode(1)]
     public static void NoReturn() => throw Err(CLocalJump, "unexpected return");
 
     /// <summary>A running call of Kernel#catch. Leave returns from it.</summary>
@@ -3187,10 +3388,13 @@ public static partial class RT
     }
 
     [MethodImpl(256)]
+    [CompiledCode(1)]
     public static bool IsUnw(Value v) => v.O != null && v.O.GetType() == typeof(UnwObj);
 
+    [CompiledCode(1)]
     public static bool UnwFor(Value v, object tag) => ((UnwObj)v.O).Tag == tag;
 
+    [CompiledCode(1)]
     public static Value UnwVal(Value v) => ((UnwObj)v.O).V;
 
     [MethodImpl(256)]
@@ -3203,11 +3407,14 @@ public static partial class RT
         throw new Unwind(u.Tag, u.V);
     }
 
+    [CompiledCode(1)]
     public static bool UnwindsTo(object e, object tag) => e is Unwind u && u.Tag == tag;
 
+    [CompiledCode(1)]
     public static Value Unwound(object e) => ((Unwind)e).V;
 
     [StackTraceHidden]
+    [CompiledCode(1)]
     public static void Rethrow(Exception e)
     {
         if (e == null)
@@ -3216,6 +3423,7 @@ public static partial class RT
         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
     }
 
+    [CompiledCode(1)]
     public static Value ExcVal(Exception e)
     {
         var x = e switch
@@ -3244,6 +3452,7 @@ public static partial class RT
         return x;
     }
 
+    [CompiledCode(1)]
     public static bool RescueMatch(Value list, Value exc)
     {
         if (list.O is RArray a)
@@ -3258,11 +3467,13 @@ public static partial class RT
             : throw Err(CTypeError, "class or module required for rescue clause");
     }
 
+    [CompiledCode(1)]
     public static bool IsStdErr(Value e) => ClassOf(e).Is(CStandardError);
 
     public static Value Send(Value r, string n, params Value[] a) =>
         Resolve(r, n, true, false).CallN(r, null, a);
 
+    [CompiledCode(1)]
     public static bool CaseEq(Value pat, Value v)
     {
         if (pat.O is RRegexp rr)
@@ -3283,6 +3494,7 @@ public static partial class RT
         return Truthy(Send(pat, "===", v));
     }
 
+    [CompiledCode(1)]
     public static bool CaseSplat(Value l, Value v)
     {
         foreach (var p in ToA(l).Sp)
@@ -3291,12 +3503,14 @@ public static partial class RT
         return false;
     }
 
+    [CompiledCode(1)]
     public static bool MethDef(Value r, string n, bool f)
     {
         var m = ClassOf(r).Find(n);
         return m != null && (f || m.V == Vis.Public);
     }
 
+    [CompiledCode(1)]
     public static bool DefdM(Value r, string n, bool f) =>
         MethDef(r, n, f)
         || r.O is RObject
@@ -3304,6 +3518,7 @@ public static partial class RT
             && q.Owner != CKernel
             && Truthy(q.CallN(r, null, [RSymbol.Get(n), f]));
 
+    [CompiledCode(1)]
     public static bool ConstInDef(Value c, string n) =>
         c.O is RClass k
         && (
@@ -3317,8 +3532,10 @@ public static partial class RT
                         )
         );
 
+    [CompiledCode(1)]
     public static Value StrV(string s) => new RString(s) { Frozen = true };
 
+    [CompiledCode(1)]
     public static void AliasM(Code from, string n, string o)
     {
         var c = Lexical(from).DefTarget ?? CObject;
@@ -3331,14 +3548,19 @@ public static partial class RT
         m.Name = nm;
     }
 
+    [CompiledCode(1)]
     public static RClass SingV(Value v) => Sing(v);
 
+    [CompiledCode(1)]
     public static void SetLambda(Proc p) => p.Lambda = true;
 
+    [CompiledCode(1)]
     public static void UndefM(Code from, string n) =>
         Def(Lexical(from).DefTarget ?? CObject, n, new Undef());
 
+    [CompiledCode(1)]
     public static Value BigLit(string s) => Big(BigInteger.Parse(s));
 
+    [CompiledCode(1)]
     public static void NotSupported(string s) => throw Err(CNotImpl, s);
 }

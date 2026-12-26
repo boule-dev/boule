@@ -1,0 +1,3132 @@
+### library Members
+Hello, Bob; Bar, null
+5 right False True
+exit code 0
+### run int_overflow
+18446744073709551616
+9223372036854775808
+-9223372036854775809
+9223372036854775808
+85070591730234615847396907784232501249
+5
+4
+-4
+2
+3.5
+[-4, 1]
+1180591620717411303424
+2
+2
+:r
+exit code 0
+### fiber int_overflow
+18446744073709551616
+9223372036854775808
+-9223372036854775809
+9223372036854775808
+85070591730234615847396907784232501249
+5
+4
+-4
+2
+3.5
+[-4, 1]
+1180591620717411303424
+2
+2
+:r
+exit code 0
+### run floats
+Infinity
+-Infinity
+true
+3
+4
+-3
+1.2
+1200
+3
+1000
+"divided by 0"
+ZeroDivisionError
+exit code 0
+### fiber floats
+Infinity
+-Infinity
+true
+3
+4
+-3
+1.2
+1200
+3
+1000
+"divided by 0"
+ZeroDivisionError
+exit code 0
+### run redefine_plus
+3
+103
+3
+exit code 0
+### fiber redefine_plus
+3
+103
+3
+exit code 0
+### run method_redef
+1
+2
+3
+2
+2
+42
+420
+[M, B, A]
+exit code 0
+### fiber method_redef
+1
+2
+3
+2
+2
+42
+420
+[M, B, A]
+exit code 0
+### run method_missing
+[:xyz, [1, 2], 3]
+true
+false
+undefined method 'foo' for an instance of Ghost
+exit code 0
+### fiber method_missing
+[:xyz, [1, 2], 3]
+true
+false
+undefined method 'foo' for an instance of Ghost
+exit code 0
+### run nomethod_messages
+undefined method 'foo' for nil
+undefined method 'foo' for an instance of Integer
+undefined local variable or method 'xyz' for main
+NameError
+private method 'sec' called for an instance of Foo
+undefined method 'bar' for class Foo
+uninitialized constant UnknownC
+exit code 0
+### fiber nomethod_messages
+undefined method 'foo' for nil
+undefined method 'foo' for an instance of Integer
+undefined local variable or method 'xyz' for main
+NameError
+private method 'sec' called for an instance of Foo
+undefined method 'bar' for class Foo
+uninitialized constant UnknownC
+exit code 0
+### run args
+[1, 2, [], 2, 1, 3, {}, nil]
+[1, 2, [], 3, 1, 4, {}, nil]
+[1, 2, [3, 4], 5, 1, 6, {z: 7}, 8]
+[1, 2, [], 3, 2, 1, {}, nil]
+wrong number of arguments (given 1, expected 2+)
+missing keyword: :o
+wrong number of arguments (given 1, expected 2)
+{a: 1, b: 2}
+unknown keyword: :y
+exit code 0
+### fiber args
+[1, 2, [], 2, 1, 3, {}, nil]
+[1, 2, [], 3, 1, 4, {}, nil]
+[1, 2, [3, 4], 5, 1, 6, {z: 7}, 8]
+[1, 2, [], 3, 2, 1, {}, nil]
+wrong number of arguments (given 1, expected 2+)
+missing keyword: :o
+wrong number of arguments (given 1, expected 2)
+{a: 1, b: 2}
+unknown keyword: :y
+exit code 0
+### run blocks_destructure
+[3, 7]
+[6, 15]
+[[1, [2, 3]]]
+[[1, 2, 0]]
+[2, 4]
+[4]
+[3]
+[1, nil]
+[1, 2]
+[4, 5]
+wrong number of arguments (given 1, expected 2)
+2
+2
+-1
+true
+[:a, 1]
+[:b, 2]
+:a
+1
+exit code 0
+### fiber blocks_destructure
+[3, 7]
+[6, 15]
+[[1, [2, 3]]]
+[[1, 2, 0]]
+[2, 4]
+[4]
+[3]
+[1, nil]
+[1, 2]
+[4, 5]
+wrong number of arguments (given 1, expected 2)
+2
+2
+-1
+true
+[:a, 1]
+[:b, 2]
+:a
+1
+exit code 0
+### run control_flow
+3
+nil
+20
+[5, 9, 10]
+300
+11
+1 3 
+[1, 4]
+3
+7
+3
+exit code 0
+### fiber control_flow
+3
+nil
+20
+[5, 9, 10]
+300
+11
+1 3 
+[1, 4]
+3
+7
+3
+exit code 0
+### run ensure_order
+ens
+5
+a
+1
+e1
+e2
+2
+x
+fin
+try1
+try2
+3
+e1
+"got in"
+w
+7
+"b"
+exit code 0
+### fiber ensure_order
+ens
+5
+a
+1
+e1
+e2
+2
+x
+fin
+try1
+try2
+3
+e1
+"got in"
+w
+7
+"b"
+exit code 0
+### run exceptions
+#<MyE: dflt>
+"dflt"
+#<MyE: cust>
+RuntimeError
+42
+"code 42"
+"invalid value for Integer(): \"zz\""
+index 9 outside of array bounds: -1...1
+key not found: :b
+no implicit conversion of Integer into String
+String can't be coerced into Integer
+nil can't be coerced into Integer
+can't modify frozen String: "a"
+comparison of Integer with String failed
+3
+exit code 0
+### fiber exceptions
+#<MyE: dflt>
+"dflt"
+#<MyE: cust>
+RuntimeError
+42
+"code 42"
+"invalid value for Integer(): \"zz\""
+index 9 outside of array bounds: -1...1
+key not found: :b
+no implicit conversion of Integer into String
+String can't be coerced into Integer
+nil can't be coerced into Integer
+can't modify frozen String: "a"
+comparison of Integer with String failed
+3
+exit code 0
+### run stack_overflow
+stack level too deep
+alive
+exit code 0
+### fiber stack_overflow
+stack level too deep
+alive
+exit code 0
+### run classes
+(4, 6)
+(-1, -2)
+2
+true
+(1, 2)
+(0, 0)
+(1, 1)
+(3, 4)
+true
+true
+(9, 2)
+(10, 2)
+(15, 7)
+:v
+nil
+15
+[:@x, :@y]
+exit code 0
+### fiber classes
+(4, 6)
+(-1, -2)
+2
+true
+(1, 2)
+(0, 0)
+(1, 1)
+(3, 4)
+true
+true
+(9, 2)
+(10, 2)
+(15, 7)
+:v
+nil
+15
+[:@x, :@y]
+exit code 0
+### run inheritance_super
+[1, 5, [], 1]
+[1, 2, [3], 4]
+[7, 8, [], 0]
+[1, 2, [], 9]
+[C1, L, P1]
+P1
+true
+true
+false
+exit code 0
+### fiber inheritance_super
+[1, 5, [], 1]
+[1, 2, [3], 4]
+[7, 8, [], 0]
+[1, 2, [], 9]
+[C1, L, P1]
+P1
+true
+true
+false
+exit code 0
+### run consts_scope
+2
+2
+1
+5
+1
+2
+5
+exit code 0
+### fiber consts_scope
+2
+2
+1
+5
+1
+2
+5
+exit code 0
+### run metaprog
+["a", 1, Dyn]
+["b", 5, Dyn]
+9
+0
+16
+true
+3
+4
+26
+[:zz]
+"HI!"
+8
+[11, 12]
+["A", "B"]
+nil
+nil
+"method"
+"constant"
+nil
+"local-variable"
+["Hk2"]
+:cm
+exit code 0
+### fiber metaprog
+["a", 1, Dyn]
+["b", 5, Dyn]
+9
+0
+16
+true
+3
+4
+26
+[:zz]
+"HI!"
+8
+[11, 12]
+["A", "B"]
+nil
+nil
+"method"
+"constant"
+nil
+"local-variable"
+["Hk2"]
+:cm
+exit code 0
+### run closures
+2
+[0, 10, 20]
+10
+3
+1
+[1, 2, nil]
+2
+nil
+Sf
+exit code 0
+### fiber closures
+2
+[0, 10, 20]
+10
+3
+1
+[1, 2, nil]
+2
+nil
+Sf
+exit code 0
+### run fibers
+10
+11
+true
+:end
+false
+FiberError
+:deep
+1
+2
+:in
+ens
+"boom"
+1
+2
+3
+exit code 0
+### fiber fibers
+10
+11
+true
+:end
+false
+FiberError
+:deep
+1
+2
+:in
+ens
+"boom"
+1
+2
+3
+exit code 0
+### run enumerators
+1
+2
+2
+3
+iteration reached an end
+[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]
+[0, 4, 16, 68, 288]
+0
+1
+1
+[2, 4, 8]
+["", "b", "cc"]
+[["a", 1], ["b", 2]]
+[[4, 0], [5, 1]]
+5
+[1, 2]
+exit code 0
+### fiber enumerators
+1
+2
+2
+3
+iteration reached an end
+[0, 1, 1, 2, 3, 5, 8, 13, 21, 34]
+[0, 4, 16, 68, 288]
+0
+1
+1
+[2, 4, 8]
+["", "b", "cc"]
+[["a", 1], ["b", 2]]
+[[4, 0], [5, 1]]
+5
+[1, 2]
+exit code 0
+### run strings
+11
+13
+"é"
+"héllo"
+"wörld"
+"dlröw olléh"
+"HÉLLO WÖRLD"
+6
+["h", "é", "l"]
+["a", "b", "", "c"]
+["a", "b"]
+["a", "b", "c"]
+["a", "b-c"]
+nil
+nil
+""
+"bc"
+"bc"
+NoMethodError
+"03.14|ab   |+5|ff|00000101|sym"
+"xyz"
+2
+"ba"
+"aaa"
+"b0"
+-1
+"aaa"
+"hELLO wORLD"
+120
+294
+"ab\n\t\e\"\\1"
+"a\#{b}"
+true
+false
+true
+"Hello world"
+["line1\n", "line2"]
+["a", "b", "c"]
+"Title Case"
+"***abc***"
+5
+3.7
+26
+35
+exit code 0
+### fiber strings
+11
+13
+"é"
+"héllo"
+"wörld"
+"dlröw olléh"
+"HÉLLO WÖRLD"
+6
+["h", "é", "l"]
+["a", "b", "", "c"]
+["a", "b"]
+["a", "b", "c"]
+["a", "b-c"]
+nil
+nil
+""
+"bc"
+"bc"
+NoMethodError
+"03.14|ab   |+5|ff|00000101|sym"
+"xyz"
+2
+"ba"
+"aaa"
+"b0"
+-1
+"aaa"
+"hELLO wORLD"
+120
+294
+"ab\n\t\e\"\\1"
+"a\#{b}"
+true
+false
+true
+"Hello world"
+["line1\n", "line2"]
+["a", "b", "c"]
+"Title Case"
+"***abc***"
+5
+3.7
+26
+35
+exit code 0
+### run heredoc_symbols
+hi
+  there 2
+:"foo bar"
+:a?
+:[]
+:+
+:"9a"
+:A
+[:a, :b]
+:"a b"
+{"a b": 1, "c" => 2, 3 => nil, nil => 4, if: 1}
+exit code 0
+### fiber heredoc_symbols
+hi
+  there 2
+:"foo bar"
+:a?
+:[]
+:+
+:"9a"
+:A
+[:a, :b]
+:"a b"
+{"a b": 1, "c" => 2, 3 => nil, nil => 4, if: 1}
+exit code 0
+### run arrays
+[1, 3, 4, 5]
+[5, 4, 3, 1]
+5
+1
+13
+[5, 4, 3, 1]
+[[4], [5, 3, 1]]
+[[5, 3], [1, 4]]
+[[5, 3], [3, 1], [1, 4]]
+13
+60
+[5, 3, 1, 4, nil, nil, 9]
+[5, 3, 1, 4, 9]
+[3, 1]
+9
+nil
+[3, 1, 4]
+[5, 3]
+[nil, 9]
+[5, 3]
+2
+[1, 2, 3, 4]
+[1, 2, [3]]
+[3, 1]
+[[1, 4, 7], [2, 5, 8], [3, 6, nil]]
+-1
+[[1, 3], [2, 4]]
+[1, 3]
+[1, 2, 3, 1, 2, 3, 1]
+[[1, 2], [1, 3], [2, 3]]
+6
+{120 => ["x"], 121 => ["y"], 122 => ["z"]}
+{1 => 2, 2 => 1}
+[2, 3, 1]
+[1, false]
+[[1, 2, 3, 4, 5]]
+[1, :i]
+3
+0
+[1, :i]
+1
+[:i]
+[1, 2]
+3
+1
+2
+3
+4
+[1, 2, 3]
+[1]
+[2]
+[1, 2, 3]
+[0, 0, 0]
+"1,2"
+[3, 5]
+[4, 6]
+[1, 2, 2, 3, 3, 3]
+true
+exit code 0
+### fiber arrays
+[1, 3, 4, 5]
+[5, 4, 3, 1]
+5
+1
+13
+[5, 4, 3, 1]
+[[4], [5, 3, 1]]
+[[5, 3], [1, 4]]
+[[5, 3], [3, 1], [1, 4]]
+13
+60
+[5, 3, 1, 4, nil, nil, 9]
+[5, 3, 1, 4, 9]
+[3, 1]
+9
+nil
+[3, 1, 4]
+[5, 3]
+[nil, 9]
+[5, 3]
+2
+[1, 2, 3, 4]
+[1, 2, [3]]
+[3, 1]
+[[1, 4, 7], [2, 5, 8], [3, 6, nil]]
+-1
+[[1, 3], [2, 4]]
+[1, 3]
+[1, 2, 3, 1, 2, 3, 1]
+[[1, 2], [1, 3], [2, 3]]
+6
+{120 => ["x"], 121 => ["y"], 122 => ["z"]}
+{1 => 2, 2 => 1}
+[2, 3, 1]
+[1, false]
+[[1, 2, 3, 4, 5]]
+[1, :i]
+3
+0
+[1, :i]
+1
+[:i]
+[1, 2]
+3
+1
+2
+3
+4
+[1, 2, 3]
+[1]
+[2]
+[1, 2, 3]
+[0, 0, 0]
+"1,2"
+[3, 5]
+[4, 6]
+[1, 2, 2, 3, 3, 3]
+true
+exit code 0
+### run hashes
+{a: 2, c: 3}
+[:a, :c]
+[[:a, 2], [:c, 3]]
+[:a, 2]
+[[:c, 3], [:a, 2]]
+{a: 4, c: 6}
+5
+{c: 3}
+false
+8
+{4 => 8}
+{"h" => 1, "e" => 1, "l" => 2, "o" => 1}
+["l", 2]
+"l"
+{1 => "o", 2 => "l"}
+{a: 11, c: 3, z: 0}
+{a: "2", c: "3"}
+[:c, 3]
+[[:a, 2, 0], [:c, 3, 1]]
+5
+2
+2
+{false => [[:a, 2]], true => [[:c, 3]]}
+{c: 3}
+true
+true
+2
+[:a, 2, :c, 3]
+{x: 1, y: 2}
+:int
+:flt
+2
+exit code 0
+### fiber hashes
+{a: 2, c: 3}
+[:a, :c]
+[[:a, 2], [:c, 3]]
+[:a, 2]
+[[:c, 3], [:a, 2]]
+{a: 4, c: 6}
+5
+{c: 3}
+false
+8
+{4 => 8}
+{"h" => 1, "e" => 1, "l" => 2, "o" => 1}
+["l", 2]
+"l"
+{1 => "o", 2 => "l"}
+{a: 11, c: 3, z: 0}
+{a: "2", c: "3"}
+[:c, 3]
+[[:a, 2, 0], [:c, 3, 1]]
+5
+2
+2
+{false => [[:a, 2]], true => [[:c, 3]]}
+{c: 3}
+true
+true
+2
+[:a, 2, :c, 3]
+{x: 1, y: 2}
+:int
+:flt
+2
+exit code 0
+### run ranges_case
+:zero
+:small
+:int
+:ab
+:nil
+:bigf
+:qr
+:small
+:other
+[1, 2, 3, 4, 5]
+10
+["a", "b", "c", "d", "e"]
+[1, 4, 7, 10]
+1..
+true
+[1, 5, 9]
+[3, 2, 1]
+702
+:b
+[[1, 2], [2, 3]]
+6
+exit code 0
+### fiber ranges_case
+:zero
+:small
+:int
+:ab
+:nil
+:bigf
+:qr
+:small
+:other
+[1, 2, 3, 4, 5]
+10
+["a", "b", "c", "d", "e"]
+[1, 4, 7, 10]
+1..
+true
+[1, 5, 9]
+[3, 2, 1]
+702
+:b
+[[1, 2], [2, 3]]
+6
+exit code 0
+### run struct_set
+#<struct S a=1, b=2>
+3
+true
+[1, 2]
+1
+5
+2
+{a: 5, b: 2}
+5
+2
+2
+3
+true
+[2]
+[2, 3, 4]
+exit code 0
+### fiber struct_set
+#<struct S a=1, b=2>
+3
+true
+[1, 2]
+1
+5
+2
+{a: 5, b: 2}
+5
+2
+2
+3
+true
+[2]
+[2, 3, 4]
+exit code 0
+### run opassign
+6
+{x: [1], n: 1}
+6
+6
+nil
+7
+2
+[2, 1]
+10
+[2, 1]
+6
+exit code 0
+### fiber opassign
+6
+{x: [1], n: 1}
+6
+6
+nil
+7
+2
+[2, 1]
+10
+[2, 1]
+6
+exit code 0
+### run frozen_dup
+"abcd"
+true
+false
+true
+true
+true
+1
+FrozenError
+can't modify frozen Array: [1, 2]
+can't modify frozen Array: [1, 2]
+exit code 0
+### fiber frozen_dup
+"abcd"
+true
+false
+true
+true
+true
+1
+FrozenError
+can't modify frozen Array: [1, 2]
+can't modify frozen Array: [1, 2]
+exit code 0
+### run pattern_matching
+1
+2
+[3]
+"x"
+5
+"big5"
+exit code 0
+### fiber pattern_matching
+1
+2
+[3]
+"x"
+5
+"big5"
+exit code 0
+### run regex
+4
+"a"
+["1", "22"]
+"x+y"
+"b"
+exit code 0
+### fiber regex
+4
+"a"
+["1", "22"]
+"x+y"
+"b"
+exit code 0
+### run flipflop_misc
+"nil"
+:mm
+[1, [2, [nil, 3]]]
+[]
+a1
+
+1
+1
+2
+x
+begin
+[0, 1]
+"11111111"
+false
+3
+true
+2
+4
+"A"
+"1000"
+5
+6
+exit code 0
+### fiber flipflop_misc
+"nil"
+:mm
+[1, [2, [nil, 3]]]
+[]
+a1
+
+1
+1
+2
+x
+begin
+[0, 1]
+"11111111"
+false
+3
+true
+2
+4
+"A"
+"1000"
+5
+6
+exit code 0
+### run objspace_misc
+exit code 1
+### run thread
+:v
+[1]
+3
+exit code 0
+### fiber thread
+:v
+[1]
+3
+exit code 0
+### run unwind_paths
+e3
+10
+:b
+e3
+[1, :r]
+8
+9
+9
+:sorted
+1
+103
+in
+1
+8
+6
+51
+nil
+1..3
+5
+1
+2
+:brk
+[:w, 1]
+:fin
+5
+[3, 2, 1]
+71
+exit code 0
+### fiber unwind_paths
+e3
+10
+:b
+e3
+[1, :r]
+8
+9
+9
+:sorted
+1
+103
+in
+1
+8
+6
+51
+nil
+1..3
+5
+1
+2
+:brk
+[:w, 1]
+:fin
+5
+[3, 2, 1]
+71
+exit code 0
+### run uncaught
+exit code 1
+### run uncaught_ensure
+exit code 1
+### run uncaught_reraise
+exit code 1
+### run uncaught_fiber
+exit code 1
+### run uncaught_overflow
+exit code 1
+### run uncaught_required
+exit code 1
+### run unwind_through_yield
+7
+nil
+8
+9
+11
+exit code 0
+### fiber unwind_through_yield
+7
+nil
+8
+9
+11
+exit code 0
+### run arrays_more
+3
+5
+10
+[5, 1, 2, 3, 4]
+[1, 3, 4, 5, nil, nil, nil, nil, nil, 5]
+[0, 1, 4, 9, 16]
+[0, 1, 4, 9, 16]
+4
+30.0
+true
+0.6
+[3, 2]
+["a", "b"]
+Sub
+Array
+[1, 3]
+[0, 1]
+[3, 1, 1]
+Array
+[1, [...]]
+true
+true
+2
+"tried to flatten recursive array"
+[5, :y, 1]
+[:x, 8]
+[5, :y, 1]
+[5, :y, 1]
+[5, :y, 1]
+6
+[1, 2, 3]
+[1, 2, [3]]
+[1]
+nil
+"\x03\x05"
+[1, 3]
+[1]
+[1, 2, 3]
+true
+[[1, 2], [2, 3]]
+[[4, 0], [5, 1]]
+[[2, 4], [1, 3]]
+["A", "B", "A"]
+6
+{1 => :a}
+{1 => 2, 2 => 4}
+[[1, 4, 6], [2, 5, nil], [3, nil, nil]]
+2.7 2.66 3
+2.7e+00 2.66
+2.7 2.68 3
+2.7e+00 2.68
+0.1 0.12 0
+1.2e-01 0.125
+0.4 0.45 0
+4.5e-01 0.45
+99.6 99.55 100
+1.0e+02 99.6
+4.4 4.35 4
+4.4e+00 4.35
+0.0 0.00 0
+1.0e-05 1e-05
+1234567.9 1234567.89 1234568
+1.2e+06 1.23e+06
+[25, 5, 59, 76, 2, 27, 26, 82, 50, 20, 32, 9]
+[25, 5, 59, 76, 2, 27, 26, 82, 50, 20, 32, 9, 33, 58, 54, 30, 43, 99, 41, 86]
+[9, 2]
+646653936148960268271
+385
+[102, 220, 225, 95]
+exit code 0
+### fiber arrays_more
+3
+5
+10
+[5, 1, 2, 3, 4]
+[1, 3, 4, 5, nil, nil, nil, nil, nil, 5]
+[0, 1, 4, 9, 16]
+[0, 1, 4, 9, 16]
+4
+30.0
+true
+0.6
+[3, 2]
+["a", "b"]
+Sub
+Array
+[1, 3]
+[0, 1]
+[3, 1, 1]
+Array
+[1, [...]]
+true
+true
+2
+"tried to flatten recursive array"
+[5, :y, 1]
+[:x, 8]
+[5, :y, 1]
+[5, :y, 1]
+[5, :y, 1]
+6
+[1, 2, 3]
+[1, 2, [3]]
+[1]
+nil
+"\x03\x05"
+[1, 3]
+[1]
+[1, 2, 3]
+true
+[[1, 2], [2, 3]]
+[[4, 0], [5, 1]]
+[[2, 4], [1, 3]]
+["A", "B", "A"]
+6
+{1 => :a}
+{1 => 2, 2 => 4}
+[[1, 4, 6], [2, 5, nil], [3, nil, nil]]
+2.7 2.66 3
+2.7e+00 2.66
+2.7 2.68 3
+2.7e+00 2.68
+0.1 0.12 0
+1.2e-01 0.125
+0.4 0.45 0
+4.5e-01 0.45
+99.6 99.55 100
+1.0e+02 99.6
+4.4 4.35 4
+4.4e+00 4.35
+0.0 0.00 0
+1.0e-05 1e-05
+1234567.9 1234567.89 1234568
+1.2e+06 1.23e+06
+[25, 5, 59, 76, 2, 27, 26, 82, 50, 20, 32, 9]
+[25, 5, 59, 76, 2, 27, 26, 82, 50, 20, 32, 9, 33, 58, 54, 30, 43, 99, 41, 86]
+[9, 2]
+646653936148960268271
+385
+[102, 220, 225, 95]
+exit code 0
+### run hashes_more
+[:each, [[[:a, 1]], [[:b, 2]]]]
+[:map, [[[:a, 1]], [[:b, 2]]]]
+[:select, [[:a, 1], [:b, 2]]]
+[:any?, [[[:a, 1]]]]
+[:count, [[[:a, 1]], [[:b, 2]]]]
+[:find, [[[:a, 1]]]]
+[:min_by, [[[:a, 1]], [[:b, 2]]]]
+[:group_by, [[[:a, 1]], [[:b, 2]]]]
+[:sum, [[[:a, 1]], [[:b, 2]]]]
+[:partition, [[[:a, 1]], [[:b, 2]]]]
+[:flat_map, [[[:a, 1]], [[:b, 2]]]]
+[:each_with_index, [[[:a, 1], 0], [[:b, 2], 1]]]
+[:to_h, [[:a, 1], [:b, 2]]]
+[:filter_map, [[[:a, 1]], [[:b, 2]]]]
+[:sort_by, [[[:a, 1]], [[:b, 2]]]]
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+[[:a, 1], [:b, 2]]
+"ArgumentError: wrong number of arguments (given 2, expected 1)"
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+"RuntimeError: can't add a new key into hash during iteration"
+"RuntimeError: rehash during iteration"
+"RuntimeError: can't replace hash during iteration"
+"RuntimeError: compare_by_identity during iteration"
+:a
+{a: 1, b: 2, c: 3, d: 4, e: 5, f: 6}
+{}
+[:a, 1]
+[:b, 2]
+"StopIteration: iteration reached an end"
+"RuntimeError: can't add a new key into hash during iteration"
+[[MH, 7, {a: 1, b: nil}], [MH, 7, {a: 1}], [Hash, 7, {a: 1, b: nil}], [Hash, nil, {1 => :a, nil => :b}]]
+MH
+Hash
+Hash
+{1 => 2, 3 => nil}
+"ArgumentError: odd number of arguments for Hash"
+"ArgumentError: wrong element type Integer at 0 (expected array)"
+"ArgumentError: invalid number of elements (3 for 1..2)"
+"ArgumentError: wrong number of arguments (given 1, expected 0)"
+"ArgumentError: unknown keywords: :a, :b"
+"TypeError: default_proc takes two arguments (2 for 1)"
+"KeyError: key not found: :x"
+"KeyError: key not found: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."
+"TypeError: wrong element type Integer (expected array)"
+"ArgumentError: element has wrong array length (expected 2, was 1)"
+"TypeError: Integer does not have #dig method"
+"TypeError: no implicit conversion of Integer into Hash"
+"FrozenError: can't modify frozen Hash: {a: 1, b: 2}"
+{z: 1, b: 2}
+{z: 1, "b" => 2}
+{b: 1, c: 2, a: 3}
+2
+2
+{[2] => 2}
+1
+true
+false
+true
+false
+true
+false
+true
+false
+{r: {...}}
+true
+true
+{"k" => 1, "k" => 2}
+nil
+nil
+true
+false
+["k", 1]
+1
+1
+nil
+1
+{K1 => 3, K2 => 2}
+1
+nil
+"no q"
+["no 1"]
+"no 3"
+1
+[[1], 2]
+[[1, {k: 2}], 0]
+[[], 3]
+"ArgumentError: unknown keyword: :z"
+true
+[1, nil]
+#<Enumerator: {a: 1, b: 2}:filter>
+2
+true
+false
+2867246
+193
+[[92, 19788], [81, 19847], [223, 19860]]
+27950
+3782875
+true
+exit code 0
+### fiber hashes_more
+[:each, [[[:a, 1]], [[:b, 2]]]]
+[:map, [[[:a, 1]], [[:b, 2]]]]
+[:select, [[:a, 1], [:b, 2]]]
+[:any?, [[[:a, 1]]]]
+[:count, [[[:a, 1]], [[:b, 2]]]]
+[:find, [[[:a, 1]]]]
+[:min_by, [[[:a, 1]], [[:b, 2]]]]
+[:group_by, [[[:a, 1]], [[:b, 2]]]]
+[:sum, [[[:a, 1]], [[:b, 2]]]]
+[:partition, [[[:a, 1]], [[:b, 2]]]]
+[:flat_map, [[[:a, 1]], [[:b, 2]]]]
+[:each_with_index, [[[:a, 1], 0], [[:b, 2], 1]]]
+[:to_h, [[:a, 1], [:b, 2]]]
+[:filter_map, [[[:a, 1]], [[:b, 2]]]]
+[:sort_by, [[[:a, 1]], [[:b, 2]]]]
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+[[:a, 1], [:b, 2]]
+"ArgumentError: wrong number of arguments (given 2, expected 1)"
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+"RuntimeError: can't add a new key into hash during iteration"
+"RuntimeError: rehash during iteration"
+"RuntimeError: can't replace hash during iteration"
+"RuntimeError: compare_by_identity during iteration"
+:a
+{a: 1, b: 2, c: 3, d: 4, e: 5, f: 6}
+{}
+[:a, 1]
+[:b, 2]
+"StopIteration: iteration reached an end"
+"RuntimeError: can't add a new key into hash during iteration"
+[[MH, 7, {a: 1, b: nil}], [MH, 7, {a: 1}], [Hash, 7, {a: 1, b: nil}], [Hash, nil, {1 => :a, nil => :b}]]
+MH
+Hash
+Hash
+{1 => 2, 3 => nil}
+"ArgumentError: odd number of arguments for Hash"
+"ArgumentError: wrong element type Integer at 0 (expected array)"
+"ArgumentError: invalid number of elements (3 for 1..2)"
+"ArgumentError: wrong number of arguments (given 1, expected 0)"
+"ArgumentError: unknown keywords: :a, :b"
+"TypeError: default_proc takes two arguments (2 for 1)"
+"KeyError: key not found: :x"
+"KeyError: key not found: \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx..."
+"TypeError: wrong element type Integer (expected array)"
+"ArgumentError: element has wrong array length (expected 2, was 1)"
+"TypeError: Integer does not have #dig method"
+"TypeError: no implicit conversion of Integer into Hash"
+"FrozenError: can't modify frozen Hash: {a: 1, b: 2}"
+{z: 1, b: 2}
+{z: 1, "b" => 2}
+{b: 1, c: 2, a: 3}
+2
+2
+{[2] => 2}
+1
+true
+false
+true
+false
+true
+false
+true
+false
+{r: {...}}
+true
+true
+{"k" => 1, "k" => 2}
+nil
+nil
+true
+false
+["k", 1]
+1
+1
+nil
+1
+{K1 => 3, K2 => 2}
+1
+nil
+"no q"
+["no 1"]
+"no 3"
+1
+[[1], 2]
+[[1, {k: 2}], 0]
+[[], 3]
+"ArgumentError: unknown keyword: :z"
+true
+[1, nil]
+#<Enumerator: {a: 1, b: 2}:filter>
+2
+true
+false
+2867246
+193
+[[92, 19788], [81, 19847], [223, 19860]]
+27950
+3782875
+true
+exit code 0
+### run unicode_normalize
+[:nfc, [626631827, 1480859648, 1480859648, 3620907244, 1480859648, 1480859648, 1480859648, 2207894436, 1480859648, 1480859648, 1480859648, 3408271269]]
+[:nfd, [3388819951, 1480859648, 578682411, 2543318368, 2538151347, 1734621450, 1480859648, 2207894436, 1480859648, 1480859648, 1480859648, 3408271269]]
+[:nfkc, [1153816953, 1480859648, 2662495502, 1923851067, 2042308030, 1480859648, 1480859648, 531423252, 1480859648, 1480859648, 1480859648, 3408271269]]
+[:nfkd, [2837049590, 1480859648, 156575965, 3098336719, 2912016497, 1734621450, 1480859648, 2661679248, 1480859648, 1480859648, 1480859648, 3408271269]]
+[248319150, 303894278, 8469529151, 5224014197, 3031288734, 5481574714, 1766065469, 3909409119, 6242007895, 2822720142, 5178858769, 4676681426, 6634587463, 6981429811, 8511078403]
+[1969395112, 7188030200, 4073750323, 4321151216, 6591326894, 1136275922, 1119917457, 2365263009, 3127274477, 3932662582, 680763200, 4196426498, 6531487894, 643183213, 2905477352]
+[390695656, 5414240102, 150630123, 5276692692, 351110802, 1849090930, 7332896033, 2497455407, 5805258559, 3082770492, 5178858769, 4676681426, 6634587463, 6981429811, 8511078403]
+[5394190316, 5716493976, 1473662091, 6376776016, 4502237074, 7442417162, 866107505, 7941935825, 1679010341, 142787428, 680763200, 4196426498, 6531487894, 643183213, 2905477352]
+exit code 0
+### fiber unicode_normalize
+[:nfc, [626631827, 1480859648, 1480859648, 3620907244, 1480859648, 1480859648, 1480859648, 2207894436, 1480859648, 1480859648, 1480859648, 3408271269]]
+[:nfd, [3388819951, 1480859648, 578682411, 2543318368, 2538151347, 1734621450, 1480859648, 2207894436, 1480859648, 1480859648, 1480859648, 3408271269]]
+[:nfkc, [1153816953, 1480859648, 2662495502, 1923851067, 2042308030, 1480859648, 1480859648, 531423252, 1480859648, 1480859648, 1480859648, 3408271269]]
+[:nfkd, [2837049590, 1480859648, 156575965, 3098336719, 2912016497, 1734621450, 1480859648, 2661679248, 1480859648, 1480859648, 1480859648, 3408271269]]
+[248319150, 303894278, 8469529151, 5224014197, 3031288734, 5481574714, 1766065469, 3909409119, 6242007895, 2822720142, 5178858769, 4676681426, 6634587463, 6981429811, 8511078403]
+[1969395112, 7188030200, 4073750323, 4321151216, 6591326894, 1136275922, 1119917457, 2365263009, 3127274477, 3932662582, 680763200, 4196426498, 6531487894, 643183213, 2905477352]
+[390695656, 5414240102, 150630123, 5276692692, 351110802, 1849090930, 7332896033, 2497455407, 5805258559, 3082770492, 5178858769, 4676681426, 6634587463, 6981429811, 8511078403]
+[5394190316, 5716493976, 1473662091, 6376776016, 4502237074, 7442417162, 866107505, 7941935825, 1679010341, 142787428, 680763200, 4196426498, 6531487894, 643183213, 2905477352]
+exit code 0
+### run unicode_normalize_edges
+ArgumentError: invalid byte sequence in UTF-8
+ArgumentError: invalid byte sequence in UTF-8
+"abc"
+true
+ArgumentError: invalid byte sequence in UTF-8
+ArgumentError: invalid byte sequence in UTF-8
+"abc"
+true
+ArgumentError: Invalid normalization form other.
+ArgumentError: Invalid normalization form other.
+ArgumentError: Invalid normalization form other.
+ArgumentError: Invalid normalization form other.
+ArgumentError: Invalid normalization form .
+ArgumentError: Invalid normalization form nfd.
+ArgumentError: Invalid normalization form 3.
+ArgumentError: wrong number of arguments (given 2, expected 0..1)
+true
+"abc"
+true
+false
+#<Encoding:UTF-16LE>
+"éが"
+false
+true
+ArgumentError: Invalid normalization form other.
+#<Encoding:UTF-16BE>
+"éが"
+false
+true
+ArgumentError: Invalid normalization form other.
+#<Encoding:UTF-32LE>
+"éが"
+false
+true
+ArgumentError: Invalid normalization form other.
+#<Encoding:UTF-32BE>
+"éが"
+false
+true
+ArgumentError: Invalid normalization form other.
+Encoding::CompatibilityError: Unicode Normalization not appropriate for UTF8-MAC
+Encoding::CompatibilityError: Unicode Normalization not appropriate for UTF8-MAC
+Encoding::CompatibilityError: Unicode Normalization not appropriate for UTF-16
+Encoding::CompatibilityError: Unicode Normalization not appropriate for UTF-16
+Encoding::CompatibilityError: Unicode Normalization not appropriate for ASCII-8BIT
+Encoding::CompatibilityError: Unicode Normalization not appropriate for ASCII-8BIT
+Encoding::CompatibilityError: Unicode Normalization not appropriate for Shift_JIS
+Encoding::CompatibilityError: Unicode Normalization not appropriate for Shift_JIS
+FrozenError: can't modify frozen String: "é"
+ArgumentError: Invalid normalization form other.
+FrozenError: can't modify frozen String: "abc"
+FrozenError: can't modify frozen String: "abc"
+String
+true
+"é"
+Name
+true
+[102, 803, 3953, 3954, 32, 73, 3953, 3956, 785]
+[44033, 32, 44033, 32, 44033, 4520]
+[90407]
+false
+[90407]
+[70597, 70584]
+false
+[70597, 70584]
+exit code 0
+### fiber unicode_normalize_edges
+ArgumentError: invalid byte sequence in UTF-8
+ArgumentError: invalid byte sequence in UTF-8
+"abc"
+true
+ArgumentError: invalid byte sequence in UTF-8
+ArgumentError: invalid byte sequence in UTF-8
+"abc"
+true
+ArgumentError: Invalid normalization form other.
+ArgumentError: Invalid normalization form other.
+ArgumentError: Invalid normalization form other.
+ArgumentError: Invalid normalization form other.
+ArgumentError: Invalid normalization form .
+ArgumentError: Invalid normalization form nfd.
+ArgumentError: Invalid normalization form 3.
+ArgumentError: wrong number of arguments (given 2, expected 0..1)
+true
+"abc"
+true
+false
+#<Encoding:UTF-16LE>
+"éが"
+false
+true
+ArgumentError: Invalid normalization form other.
+#<Encoding:UTF-16BE>
+"éが"
+false
+true
+ArgumentError: Invalid normalization form other.
+#<Encoding:UTF-32LE>
+"éが"
+false
+true
+ArgumentError: Invalid normalization form other.
+#<Encoding:UTF-32BE>
+"éが"
+false
+true
+ArgumentError: Invalid normalization form other.
+Encoding::CompatibilityError: Unicode Normalization not appropriate for UTF8-MAC
+Encoding::CompatibilityError: Unicode Normalization not appropriate for UTF8-MAC
+Encoding::CompatibilityError: Unicode Normalization not appropriate for UTF-16
+Encoding::CompatibilityError: Unicode Normalization not appropriate for UTF-16
+Encoding::CompatibilityError: Unicode Normalization not appropriate for ASCII-8BIT
+Encoding::CompatibilityError: Unicode Normalization not appropriate for ASCII-8BIT
+Encoding::CompatibilityError: Unicode Normalization not appropriate for Shift_JIS
+Encoding::CompatibilityError: Unicode Normalization not appropriate for Shift_JIS
+FrozenError: can't modify frozen String: "é"
+ArgumentError: Invalid normalization form other.
+FrozenError: can't modify frozen String: "abc"
+FrozenError: can't modify frozen String: "abc"
+String
+true
+"é"
+Name
+true
+[102, 803, 3953, 3954, 32, 73, 3953, 3956, 785]
+[44033, 32, 44033, 32, 44033, 4520]
+[90407]
+false
+[90407]
+[70597, 70584]
+false
+[70597, 70584]
+exit code 0
+### run ruby_constants
+Module
+"4.0.10"
+0
+"2026-11-19"
+"x86_64-linux"
+[:VERSION, String, true, true]
+[:RELEASE_DATE, String, true, true]
+[:PLATFORM, String, true, true]
+[:PATCHLEVEL, Integer, true, true]
+[:REVISION, String, true, true]
+[:COPYRIGHT, String, true, true]
+[:DESCRIPTION, String, true, true]
+[:ENGINE, String, true, true]
+[:ENGINE_VERSION, String, true, true]
+true
+true
+true
+#<Encoding:US-ASCII>
+FrozenError
+"can't modify frozen String: \"4.0.10\""
+exit code 0
+### fiber ruby_constants
+Module
+"4.0.10"
+0
+"2026-11-19"
+"x86_64-linux"
+[:VERSION, String, true, true]
+[:RELEASE_DATE, String, true, true]
+[:PLATFORM, String, true, true]
+[:PATCHLEVEL, Integer, true, true]
+[:REVISION, String, true, true]
+[:COPYRIGHT, String, true, true]
+[:DESCRIPTION, String, true, true]
+[:ENGINE, String, true, true]
+[:ENGINE_VERSION, String, true, true]
+true
+true
+true
+#<Encoding:US-ASCII>
+FrozenError
+"can't modify frozen String: \"4.0.10\""
+exit code 0
+### run hashes_changed_by_blocks
+[:select, {a: 1, b: 2, c: 3}, {}]
+[:reject, {a: 1, b: 2, c: 3}, {}]
+[:map, [1, 2, 3], {}]
+[:find, [:a, 1], {b: 2, c: 3}]
+[:count, 3, {}]
+[:partition, [[[:a, 1], [:b, 2], [:c, 3]], []], {}]
+[:any?, true, {b: 2, c: 3}]
+[:group_by, {1 => [[:a, 1]], 2 => [[:b, 2]], 3 => [[:c, 3]]}, {}]
+[:filter_map, [1, 2, 3], {}]
+[:to_h, {a: 1, b: 2, c: 3}, {}]
+[:min_by, [:a, 1], {}]
+{a: 2, b: 4, c: 6}
+{c: 3}
+{a: 1, b: 2, c: 3}
+{}
+{"a" => 1, "b" => 2, "c" => 3}
+{}
+{a: 1, b: 2, c: 3}
+{}
+{}
+{}
+{a: 1, b: 2, c: 3}
+{a: 1, b: 2, c: 3, z: 1}
+nil
+{}
+{EK1 => 5}
+:d
+nil
+52
+EK2
+nil
+{}
+{EK1 => 5}
+:d
+nil
+79
+EK29
+"RuntimeError: boom"
+{a: 1, Bad => 2, c: 3}
+{a: 1, b: 2}
+{a: 1, b: 2}
+{a: 1, b: 2}
+{b: 2, c: 3}
+{a: 1, b: 2}
+{a: 1, b: 2}
+[1, 2]
+{a: 1, b: 2}
+{a: 1, b: 2}
+{a: 1}
+[[:z, 26]]
+false
+1
+26
+[[:a, 1], [:b, 2]]
+[:a, 1]
+[true, true, true]
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+exit code 0
+### fiber hashes_changed_by_blocks
+[:select, {a: 1, b: 2, c: 3}, {}]
+[:reject, {a: 1, b: 2, c: 3}, {}]
+[:map, [1, 2, 3], {}]
+[:find, [:a, 1], {b: 2, c: 3}]
+[:count, 3, {}]
+[:partition, [[[:a, 1], [:b, 2], [:c, 3]], []], {}]
+[:any?, true, {b: 2, c: 3}]
+[:group_by, {1 => [[:a, 1]], 2 => [[:b, 2]], 3 => [[:c, 3]]}, {}]
+[:filter_map, [1, 2, 3], {}]
+[:to_h, {a: 1, b: 2, c: 3}, {}]
+[:min_by, [:a, 1], {}]
+{a: 2, b: 4, c: 6}
+{c: 3}
+{a: 1, b: 2, c: 3}
+{}
+{"a" => 1, "b" => 2, "c" => 3}
+{}
+{a: 1, b: 2, c: 3}
+{}
+{}
+{}
+{a: 1, b: 2, c: 3}
+{a: 1, b: 2, c: 3, z: 1}
+nil
+{}
+{EK1 => 5}
+:d
+nil
+52
+EK2
+nil
+{}
+{EK1 => 5}
+:d
+nil
+79
+EK29
+"RuntimeError: boom"
+{a: 1, Bad => 2, c: 3}
+{a: 1, b: 2}
+{a: 1, b: 2}
+{a: 1, b: 2}
+{b: 2, c: 3}
+{a: 1, b: 2}
+{a: 1, b: 2}
+[1, 2]
+{a: 1, b: 2}
+{a: 1, b: 2}
+{a: 1}
+[[:z, 26]]
+false
+1
+26
+[[:a, 1], [:b, 2]]
+[:a, 1]
+[true, true, true]
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+"ArgumentError: wrong number of arguments (given 1, expected 2)"
+exit code 0
+### run hash_keys
+200
+200
+200
+nil
+nil
+nil
+1
+1
+nil
+1
+1
+true
+true
+true
+true
+true
+true
+exit code 0
+### fiber hash_keys
+200
+200
+200
+nil
+nil
+nil
+1
+1
+nil
+1
+1
+true
+true
+true
+true
+true
+true
+exit code 0
+### run ruby2_keywords
+[[1], {k: 2}]
+[[{k: 1}], {}]
+[[], {}]
+[[1], {}]
+[true, [{k: 1}]]
+[false, [{k: 1}]]
+[[{k: 2}], {x: 1}]
+[[{k: 2}, 1], {}]
+[{k: 2}]
+[[1], {z: 2}]
+[[{z: 2}], {}]
+[[1, {z: 2}], {}]
+[[1, 2], {z: 2}]
+[[{k: 2}], {}]
+[[1], {k: 1}]
+[[], {k: 1}]
+{k: 1}
+[[1], {k: 2}]
+NameError
+exit code 0
+### fiber ruby2_keywords
+[[1], {k: 2}]
+[[{k: 1}], {}]
+[[], {}]
+[[1], {}]
+[true, [{k: 1}]]
+[false, [{k: 1}]]
+[[{k: 2}], {x: 1}]
+[[{k: 2}, 1], {}]
+[{k: 2}]
+[[1], {z: 2}]
+[[{z: 2}], {}]
+[[1, {z: 2}], {}]
+[[1, 2], {z: 2}]
+[[{k: 2}], {}]
+[[1], {k: 1}]
+[[], {k: 1}]
+{k: 1}
+[[1], {k: 2}]
+NameError
+exit code 0
+### run thread_jumps
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "break from proc-closure"]
+[:ensure]
+3
+1
+4
+7
+8
+:inside
+:inside
+:inside
+:inside
+still running
+exit code 0
+### fiber thread_jumps
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "break from proc-closure"]
+[:ensure]
+3
+1
+4
+7
+8
+:inside
+:inside
+:inside
+:inside
+still running
+exit code 0
+### run lambda_jumps
+[:after, 1]
+[:after, 5]
+[:after, [1, 2]]
+[:after, :outer]
+50
+[1, [:a, :b]]
+[:after, [:y, 6], [:y, 7]]
+[2, 4]
+[1, 2, 3]
+15
+[1, [2], 3]
+21
+21
+DJ
+3
+:out
+1
+"unexpected return"
+"unexpected return"
+1
+5
+5
+6
+5
+5
+"bottom"
+SystemStackError
+still running
+exit code 0
+### fiber lambda_jumps
+[:after, 1]
+[:after, 5]
+[:after, [1, 2]]
+[:after, :outer]
+50
+[1, [:a, :b]]
+[:after, [:y, 6], [:y, 7]]
+[2, 4]
+[1, 2, 3]
+15
+[1, [2], 3]
+21
+21
+DJ
+3
+:out
+1
+"unexpected return"
+"unexpected return"
+1
+5
+5
+6
+5
+5
+"bottom"
+SystemStackError
+still running
+exit code 0
+### run fiber_jumps
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[1, [LocalJumpError, "unexpected return"], false]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "break from proc-closure"]
+[:in, "unexpected return"]
+[:y, [:in, "break from proc-closure"]]
+[:y, [:in, "unexpected return"]]
+[:in, "break from proc-closure"]
+1
+4
+5
+7
+9
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "unexpected return"]
+6
+exit code 0
+### fiber fiber_jumps
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[1, [LocalJumpError, "unexpected return"], false]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "break from proc-closure"]
+[:in, "unexpected return"]
+[:y, [:in, "break from proc-closure"]]
+[:y, [:in, "unexpected return"]]
+[:in, "break from proc-closure"]
+1
+4
+5
+7
+9
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "unexpected return"]
+6
+exit code 0
+### run throw_contexts
+["uncaught throw :a", :a, 1]
+["uncaught throw :a", :a, 1]
+["uncaught throw :a", :a, 1]
+["uncaught throw :a", :a, 1]
+1
+["uncaught throw :a", :a, nil]
+3
+["uncaught throw :a", :a, nil]
+3
+1
+[:ensure]
+1
+[:o, 1]
+7
+[8, 9]
+nil
+2
+["uncaught throw \"a\"", "a", 1]
+["uncaught throw :none", :none, nil]
+["uncaught throw :a", :a, 1]
+exit code 0
+### fiber throw_contexts
+["uncaught throw :a", :a, 1]
+["uncaught throw :a", :a, 1]
+["uncaught throw :a", :a, 1]
+["uncaught throw :a", :a, 1]
+1
+["uncaught throw :a", :a, nil]
+3
+["uncaught throw :a", :a, nil]
+3
+1
+[:ensure]
+1
+[:o, 1]
+7
+[8, 9]
+nil
+2
+["uncaught throw \"a\"", "a", 1]
+["uncaught throw :none", :none, nil]
+["uncaught throw :a", :a, 1]
+exit code 0
+### run jumps_after_raise
+"boom"
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "break from proc-closure"]
+still running
+exit code 0
+### fiber jumps_after_raise
+"boom"
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "break from proc-closure"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "unexpected return"]
+[LocalJumpError, "break from proc-closure"]
+still running
+exit code 0
+### run include_order
+[C, B, A, E]
+[D, A, B, E]
+[Q, B, A, P, E]
+[B, A, E, R1]
+[S, B, A, E]
+[T, M3, B, E, M2, M1, Object]
+[E, U, B, Object, Kernel]
+[:i, Z]
+[:h, Z]
+[Z, H, I]
+[A, B, E]
+[V, N, A, B, E, M1]
+exit code 0
+### fiber include_order
+[C, B, A, E]
+[D, A, B, E]
+[Q, B, A, P, E]
+[B, A, E, R1]
+[S, B, A, E]
+[T, M3, B, E, M2, M1, Object]
+[E, U, B, Object, Kernel]
+[:i, Z]
+[:h, Z]
+[Z, H, I]
+[A, B, E]
+[V, N, A, B, E, M1]
+exit code 0
+### run at_exit_order
+Proc
+"called without a block"
+[7, 5, main, :inside]
+1
+2
+3
+4
+5
+2
+1
+1.5
+z
+in fiber
+fib
+w5
+exit code 0
+### fiber at_exit_order
+Proc
+"called without a block"
+[7, 5, main, :inside]
+1
+2
+3
+4
+5
+2
+1
+1.5
+z
+in fiber
+fib
+w5
+exit code 0
+### run uncaught_at_exit_errors
+1
+1
+n
+m
+z
+a
+#<LocalJumpError: break from proc-closure>
+exit code 1
+### run uncaught_at_exit_status
+3
+#<SystemExit: exit>
+exit code 4
+### run uncaught_exit_without_status
+exit code 1
+### run uncaught_exit_over_error
+exit code 0
+### run uncaught_exit
+TypeError
+"no implicit conversion from nil to integer"
+TypeError
+"no implicit conversion of Integer into String"
+2
+RangeError
+"integer 1099511627776 too big to convert to 'int'"
+SystemExit
+"pa"
+300
+false
+SystemExit
+Exception
+"SystemExit"
+true
+"#<SystemExit: SystemExit>"
+"SystemExit"
+5
+0
+"mm"
+nil
+true
+ensure
+h
+#<MyExit: k>
+exit code 8
+### run uncaught_abort
+#<SystemExit: bye>
+exit code 1
+### run exit_in_thread
+3
+5
+from thread
+h
+#<SystemExit: exit>
+exit code 5
+### run redo_too_early
+1
+exit code 1
+### run super_lookup
+[:am, :bm]
+[:am, :bm, :dm]
+[:am, :bm, :dm]
+:hid
+[NoMethodError, "super: no superclass method 'gone' for an instance of C"]
+nil
+[:e, :f]
+[:p, :h]
+[:p, :i]
+[:x]
+[1]
+[1, 2]
+[TypeError, "initialize_copy should take same class object"]
+false
+"s"
+:q
+[NameError, "uninitialized constant L::Z"]
+[NameError, "uninitialized constant Zork"]
+[NameError, "uninitialized constant L::Y"]
+[:zork, [1]]
+[:zonk, [2]]
+"undefined method 'g' for class 'R'"
+[NoMethodError, "undefined method 'g' for an instance of R"]
+"undefined method 'only' for class 'T'"
+"undefined method 'only' for class '#<Class:U>'"
+[:only, nil]
+[:only, nil]
+[:v, :w]
+[:v, :w]
+[NoMethodError, "super: no superclass method 'none' for an instance of X"]
+[NoMethodError, "undefined method 'other' for an instance of X"]
+exit code 0
+### fiber super_lookup
+[:am, :bm]
+[:am, :bm, :dm]
+[:am, :bm, :dm]
+:hid
+[NoMethodError, "super: no superclass method 'gone' for an instance of C"]
+nil
+[:e, :f]
+[:p, :h]
+[:p, :i]
+[:x]
+[1]
+[1, 2]
+[TypeError, "initialize_copy should take same class object"]
+false
+"s"
+:q
+[NameError, "uninitialized constant L::Z"]
+[NameError, "uninitialized constant Zork"]
+[NameError, "uninitialized constant L::Y"]
+[:zork, [1]]
+[:zonk, [2]]
+"undefined method 'g' for class 'R'"
+[NoMethodError, "undefined method 'g' for an instance of R"]
+"undefined method 'only' for class 'T'"
+"undefined method 'only' for class '#<Class:U>'"
+[:only, nil]
+[:only, nil]
+[:v, :w]
+[:v, :w]
+[NoMethodError, "super: no superclass method 'none' for an instance of X"]
+[NoMethodError, "undefined method 'other' for an instance of X"]
+exit code 0
+### run refinements_more
+prep1: ["RP>Pr>PC", "PD>Pr>PC", "PE>RP>Pr>PC"]
+priv: ["priv b", "priv b", "priv b"]
+priv2: "NoMethodError: private method 'b' called for an instance of String"
+ops: [3, 30, "div", "ix", "f+", [10, 2, 7, :after], [:ix, 1], [:ix, 0, 2], 4, 6, 42]
+opassign: "TypeError: no implicit conversion of Integer into Array"
+loop: 12340
+Struct: 20
+late op: [4, "late-"]
+kw: [[2, {z: 3}, 1], [:b, 2], 0]
+ret: [:ret, 1]
+fibyield: [[:a, 1], :end]
+attr: [60, true, 60, 60]
+obj sing: "sing"
+nil recv: [true, [], [9]]
+true: [1, "comp", ""]
+err: "m:x"
+block arg &nil: Enumerator
+respond in ref: true
+many: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+instance_methods: [[:zork], true, true]
+alias target: [1010, 1, 1]
+caller method: :nm
+bt: ["b", "refinements_more.rb:44:in 'boom'"]
+sclass: "scl"
+sclass out: "NoMethodError: undefined method 'scl' for an instance of String"
+while cond: 10
+dig: 5
+exit code 0
+### fiber refinements_more
+prep1: ["RP>Pr>PC", "PD>Pr>PC", "PE>RP>Pr>PC"]
+priv: ["priv b", "priv b", "priv b"]
+priv2: "NoMethodError: private method 'b' called for an instance of String"
+ops: [3, 30, "div", "ix", "f+", [10, 2, 7, :after], [:ix, 1], [:ix, 0, 2], 4, 6, 42]
+opassign: "TypeError: no implicit conversion of Integer into Array"
+loop: 12340
+Struct: 20
+late op: [4, "late-"]
+kw: [[2, {z: 3}, 1], [:b, 2], 0]
+ret: [:ret, 1]
+fibyield: [[:a, 1], :end]
+attr: [60, true, 60, 60]
+obj sing: "sing"
+nil recv: [true, [], [9]]
+true: [1, "comp", ""]
+err: "m:x"
+block arg &nil: Enumerator
+respond in ref: true
+many: [0, 1, 2, 3, 4, 5, 6, 7, 8]
+instance_methods: [[:zork], true, true]
+alias target: [1010, 1, 1]
+caller method: :nm
+bt: ["b", "refinements_more.rb:44:in 'boom'"]
+sclass: "scl"
+sclass out: "NoMethodError: undefined method 'scl' for an instance of String"
+while cond: 10
+dig: 5
+exit code 0
+### run refinements_imported
+"hi greet"
+"hi greethi greet"
+["greet"]
+"wrong argument type Class (expected Module)"
+Can't import method which is not defined with Ruby code x
+"RP>Pre>PC"
+"PE>RP>Pre>PC"
+exit code 0
+### fiber refinements_imported
+"hi greet"
+"hi greethi greet"
+["greet"]
+"wrong argument type Class (expected Module)"
+Can't import method which is not defined with Ruby code x
+"RP>Pre>PC"
+"PE>RP>Pre>PC"
+exit code 0
+### run refinements_super
+block before using: "foo1"
+define_method before using: "foo1"
+def before using: "NoMethodError: undefined method 'foo' for an instance of Integer"
+mid: "foo1"
+mid after N: "NoMethodError: super: no superclass method 'foo' for an instance of Integer"
+bar: ["bar", "bar"]
+copy: ["bar", "NoMethodError: super: no superclass method 'foo' for an instance of Integer"]
+dm super: "QP5bar"
+public copy: "Ph"
+copied super: "QkPk"
+dm zsuper: "RuntimeError: implicit argument passing of super from method defined by define_method() is not supported"
+refined dm super: ["rP3f", "QP7bar", "rgPg"]
+refined k through copy: ["QkPk", "QkPk"]
+refined copy: "RRQkPk"
+no super: "NoMethodError: super: no superclass method 'nosup' for an instance of R1"
+mm by super: ["mm:w:[1, 2]", "rmm:q:[3]", "mm:nope:[4]"]
+mm refined super: "rmm:q:[1]"
+exit code 0
+### fiber refinements_super
+block before using: "foo1"
+define_method before using: "foo1"
+def before using: "NoMethodError: undefined method 'foo' for an instance of Integer"
+mid: "foo1"
+mid after N: "NoMethodError: super: no superclass method 'foo' for an instance of Integer"
+bar: ["bar", "bar"]
+copy: ["bar", "NoMethodError: super: no superclass method 'foo' for an instance of Integer"]
+dm super: "QP5bar"
+public copy: "Ph"
+copied super: "QkPk"
+dm zsuper: "RuntimeError: implicit argument passing of super from method defined by define_method() is not supported"
+refined dm super: ["rP3f", "QP7bar", "rgPg"]
+refined k through copy: ["QkPk", "QkPk"]
+refined copy: "RRQkPk"
+no super: "NoMethodError: super: no superclass method 'nosup' for an instance of R1"
+mm by super: ["mm:w:[1, 2]", "rmm:q:[3]", "mm:nope:[4]"]
+mm refined super: "rmm:q:[1]"
+exit code 0
+### run refinements_import_scope
+["aq", "sib", "s2"]
+["ee", "rq"]
+"TypeError: wrong argument type nil (expected Module)"
+"TypeError: wrong argument type Integer (expected Module)"
+"TypeError: wrong argument type true (expected Module)"
+"TypeError: wrong argument type String (expected Module)"
+"TypeError: wrong argument type Class (expected Module)"
+"FrozenError: can't modify frozen Module: FR"
+:ok
+:ok
+"TypeError: wrong argument type Integer (expected Class or Module)"
+"TypeError: wrong argument type NilClass (expected Class or Module)"
+exit code 0
+### fiber refinements_import_scope
+["aq", "sib", "s2"]
+["ee", "rq"]
+"TypeError: wrong argument type nil (expected Module)"
+"TypeError: wrong argument type Integer (expected Module)"
+"TypeError: wrong argument type true (expected Module)"
+"TypeError: wrong argument type String (expected Module)"
+"TypeError: wrong argument type Class (expected Module)"
+"FrozenError: can't modify frozen Module: FR"
+:ok
+:ok
+"TypeError: wrong argument type Integer (expected Class or Module)"
+"TypeError: wrong argument type NilClass (expected Class or Module)"
+exit code 0
+### run refinements_inject
+NNtrue
+true
+true
+true
+O8
+N
+false
+4
+"rf"
+"rf"
+true
+"rf"
+6
+"r*"
+"r*"
+exit code 0
+### fiber refinements_inject
+NNtrue
+true
+true
+true
+O8
+N
+false
+4
+"rf"
+"rf"
+true
+"rf"
+6
+"r*"
+"r*"
+exit code 0
+### run refinements_inject_operators
+6
+-1
+16
+"ab"
+"up"
+"NoMethodError"
+2
+"rf"
+"ab"
+"rf"
+"NoMethodError"
+"ab"
+6
+exit code 0
+### fiber refinements_inject_operators
+6
+-1
+16
+"ab"
+"up"
+"NoMethodError"
+2
+"rf"
+"ab"
+"rf"
+"NoMethodError"
+"ab"
+6
+exit code 0
+### run refinements_shared_block
+[0, 0, 0, 0, 0, 0]
+true
+exit code 0
+### fiber refinements_shared_block
+[0, 0, 0, 0, 0, 0]
+true
+exit code 0
+### run refinements_import_around_def
+["rq", "s+", "sz", "nw", "inw"]
+["rq", "s+", "sz", "nw", "inw"]
+exit code 0
+### fiber refinements_import_around_def
+["rq", "s+", "sz", "nw", "inw"]
+["rq", "s+", "sz", "nw", "inw"]
+exit code 0
+### run refinements_import_before_using
+["aq", "ab", 3, "none", "none"]
+["aq", "ab", 3, "none", "none"]
+exit code 0
+### fiber refinements_import_before_using
+["aq", "ab", 3, "none", "none"]
+["aq", "ab", 3, "none", "none"]
+exit code 0
+### run stderr_is_separate
+out
+abc
+y
+4
+4
+nil
+nil
+nil
+true
+true
+false
+"not opened for writing"
+to stdout
+last
+exit code 0
+### fiber stderr_is_separate
+out
+abc
+y
+4
+4
+nil
+nil
+nil
+true
+true
+false
+"not opened for writing"
+to stdout
+last
+exit code 0
+### run puts_empty_array
+1
+2
+
+
+3
+exit code 0
+### fiber puts_empty_array
+1
+2
+
+
+3
+exit code 0
+### run stderr_copies_and_errors
+dup
+a
+in to_s
+loud
+bin to_s
+loud
+first
+#<RuntimeError: bad>
+first#<RuntimeError: bad>
+
+cin to_s
+loud
+lost#<RuntimeError: bad>
+#<ArgumentError: too few arguments>
+in to_s
+in to_s
+#<RuntimeError: bad>
+#<RuntimeError: bad>
+in to_s
+#<RuntimeError: bad>
+#<ArgumentError: too few arguments>
+exit code 0
+### fiber stderr_copies_and_errors
+dup
+a
+in to_s
+loud
+bin to_s
+loud
+first
+#<RuntimeError: bad>
+first#<RuntimeError: bad>
+
+cin to_s
+loud
+lost#<RuntimeError: bad>
+#<ArgumentError: too few arguments>
+in to_s
+in to_s
+#<RuntimeError: bad>
+#<RuntimeError: bad>
+in to_s
+#<RuntimeError: bad>
+#<ArgumentError: too few arguments>
+exit code 0
+### run stderr_abort
+a
+"one"
+1
+bye
+exit code 1
+### run full_stderr_rescued
+nil
+2
+nil
+nil
+custom ["d\n"]
+custom ["e\n"]
+nil
+exit code 0
+### fiber full_stderr_rescued
+nil
+2
+nil
+nil
+custom ["d\n"]
+custom ["e\n"]
+nil
+exit code 0
+### run full_stderr_uncaught
+before
+not here
+exit code 0
+### fiber full_stderr_uncaught
+before
+not here
+exit code 0
+### run full_stderr_raise
+before
+exit code 1
+### run full_stdout_large
+200000 characters, SHA-256 91e3faafd322bcdf160f3f0ce886acb092b9b9e2a1e8526b40f21a8898a8700b
+exit code 0
+### fiber full_stdout_large
+200000 characters, SHA-256 91e3faafd322bcdf160f3f0ce886acb092b9b9e2a1e8526b40f21a8898a8700b
+exit code 0
+### run full_stdout_buffer
+600002 characters, SHA-256 e8f13f360c76b20e0d23941068e1a0e81f88b0b5b4415f427e805f4e3d1d56c5
+exit code 0
+### fiber full_stdout_buffer
+600002 characters, SHA-256 e8f13f360c76b20e0d23941068e1a0e81f88b0b5b4415f427e805f4e3d1d56c5
+exit code 0
+### run full_stdout_at_end
+a
+exit code 0
+### fiber full_stdout_at_end
+a
+exit code 0
+### run full_stdout_exit
+a
+exit code 0
+### run full_stdout_raise
+a
+exit code 1
+### run full_stderr_abort
+exit code 1
+### run stderr_stdout_reassigned
+real
+["\n"]
+["1", "\n"]
+["a\n"]
+["2", "\n"]
+["3", "\n"]
+["\n"]
+["x"]
+[5]
+["1", "\n"]
+["[2]", "\n"]
+["3-\n"]
+["disp"]
+["thread", "\n"]
+[:puts, [1, 2]]
+[:puts, []]
+[3]
+["4", "\n"]
+["5"]
+back
+"$stdout must have write method, Integer given"
+"$stderr must have write method, NilClass given"
+"not opened for writing"
+exit code 0
+### fiber stderr_stdout_reassigned
+real
+["\n"]
+["1", "\n"]
+["a\n"]
+["2", "\n"]
+["3", "\n"]
+["\n"]
+["x"]
+[5]
+["1", "\n"]
+["[2]", "\n"]
+["3-\n"]
+["disp"]
+["thread", "\n"]
+[:puts, [1, 2]]
+[:puts, []]
+[3]
+["4", "\n"]
+["5"]
+back
+"$stdout must have write method, Integer given"
+"$stderr must have write method, NilClass given"
+"not opened for writing"
+exit code 0
+### run stderr_stdout_overridden
+a
+a
+B
+C
+D
+:E
+F
+G
+H
+I
+J
+OWN PUTS
+K
+OWN PUTS
+L
+exit code 0
+### fiber stderr_stdout_overridden
+a
+a
+B
+C
+D
+:E
+F
+G
+H
+I
+J
+OWN PUTS
+K
+OWN PUTS
+L
+exit code 0
+### run stderr_stdout_alias
+true
+"global-variable"
+W["a", "\n"]
+W["b"]
+true
+true
+c
+true
+"$> must have write method, Integer given"
+exit code 0
+### fiber stderr_stdout_alias
+true
+"global-variable"
+W["a", "\n"]
+W["b"]
+true
+true
+c
+true
+"$> must have write method, Integer given"
+exit code 0
+### run uncaught_custom_stderr
+bye
+uncaught_custom_stderr.rb:2:in 'block in <main>': second (RuntimeError)
+uncaught_custom_stderr.rb:4:in 'Object#f': x (RuntimeError)
+	from uncaught_custom_stderr.rb:5:in '<main>'
+exit code 1
+### run uncaught_custom_stderr_raises
+older
+exit code 1
+### run uncaught_custom_stderr_exits
+bye
+exit code 1
+### run uncaught_custom_stderr_throws
+exit code 1
+### run uncaught_stderr_is_stdout
+a
+bye
+uncaught_stderr_is_stdout.rb:3:in '<main>': x (RuntimeError)
+exit code 1
+### run uncaught_stderr_own_write
+exit code 1
+### run full_stderr_uncaught_copy
+a
+exit code 1
+### run enumerable_to_h
+{1 => 2}
+{1 => 1}
+{1 => 2}
+{[1, 2] => 1}
+ArgumentError: wrong number of arguments (given 2, expected 1)
+{1 => 2}
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+{1 => 2}
+{[1, 2] => 1}
+{1 => 2}
+{[[1, 2]] => 1}
+{[1, 2] => 1}
+ArgumentError: wrong number of arguments (given 1, expected 2)
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+{[1, 2] => 3}
+{[[1, 2], 3] => 1}
+{[1, 2] => 3}
+{[[[1, 2], 3]] => 1}
+{[[1, 2], 3] => 1}
+ArgumentError: wrong number of arguments (given 1, expected 2)
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+TypeError: wrong element type Integer (expected array)
+{1 => 1}
+{1 => nil}
+{[1] => 1}
+{1 => 1}
+ArgumentError: wrong number of arguments (given 1, expected 2)
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+ArgumentError: element has wrong array length (expected 2, was 1)
+{[1] => 1}
+{1 => nil}
+{[[1]] => 1}
+{[1] => 1}
+ArgumentError: wrong number of arguments (given 1, expected 2)
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+{3 => 3}
+TypeError: wrong element type Integer (expected array)
+1
+exit code 0
+### fiber enumerable_to_h
+{1 => 2}
+{1 => 1}
+{1 => 2}
+{[1, 2] => 1}
+ArgumentError: wrong number of arguments (given 2, expected 1)
+{1 => 2}
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+{1 => 2}
+{[1, 2] => 1}
+{1 => 2}
+{[[1, 2]] => 1}
+{[1, 2] => 1}
+ArgumentError: wrong number of arguments (given 1, expected 2)
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+{[1, 2] => 3}
+{[[1, 2], 3] => 1}
+{[1, 2] => 3}
+{[[[1, 2], 3]] => 1}
+{[[1, 2], 3] => 1}
+ArgumentError: wrong number of arguments (given 1, expected 2)
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+TypeError: wrong element type Integer (expected array)
+{1 => 1}
+{1 => nil}
+{[1] => 1}
+{1 => 1}
+ArgumentError: wrong number of arguments (given 1, expected 2)
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+ArgumentError: element has wrong array length (expected 2, was 1)
+{[1] => 1}
+{1 => nil}
+{[[1]] => 1}
+{[1] => 1}
+ArgumentError: wrong number of arguments (given 1, expected 2)
+TypeError: wrong element type Integer (expected array)
+ArgumentError: element has wrong array length (expected 2, was 3)
+:out
+{3 => 3}
+TypeError: wrong element type Integer (expected array)
+1
+exit code 0
+### run refinements_class_header
+"ra"
+"ra"
+"ra"
+"a"
+"ra"
+"a"
+"ra"
+"ra"
+"ra"
+"a"
+"ra"
+"ra"
+"a"
+["a"]
+"ra"
+"ra"
+"ra"
+exit code 0
+### fiber refinements_class_header
+"ra"
+"ra"
+"ra"
+"a"
+"ra"
+"a"
+"ra"
+"ra"
+"ra"
+"a"
+"ra"
+"ra"
+"a"
+["a"]
+"ra"
+"ra"
+"ra"
+exit code 0
+### run refinements_import_by_send
+"rc"
+2
+"rc"
+["rc"]
+"rc"
+"main"
+"cim"
+"rc"
+["rc"]
+"L"
+"rc"
+exit code 0
+### fiber refinements_import_by_send
+"rc"
+2
+"rc"
+["rc"]
+"rc"
+"main"
+"cim"
+"rc"
+["rc"]
+"L"
+"rc"
+exit code 0
+### run regexp_flags
+1
+nil
+0
+nil
+0
+nil
+1
+nil
+0
+nil
+0
+nil
+1
+2
+4
+1
+2
+4
+0
+"x"
+""
+""
+"x-y"
+"y"
+"x"
+"y"
+nil
+"k"
+"v"
+exit code 0
+### fiber regexp_flags
+1
+nil
+0
+nil
+0
+nil
+1
+nil
+0
+nil
+0
+nil
+1
+2
+4
+1
+2
+4
+0
+"x"
+""
+""
+"x-y"
+"y"
+"x"
+"y"
+nil
+"k"
+"v"
+exit code 0
+### run less_common_syntax
+[3, 4, 5]
+1
+{b: 2}
+only a
+more
+1
+4
+:abc
+"abc"
+["class variable", nil]
+nil
+nil
+"method"
+nil
+"method"
+nil
+nil
+nil
+#<Encoding:UTF-8>
+String
+5
+5
+7
+7
+[1, 2, 3]
+[4, 5, 6]
+[1, 2, 3]
+3
+7
+5
+6
+exit code 0
+### fiber less_common_syntax
+[3, 4, 5]
+1
+{b: 2}
+only a
+more
+1
+4
+:abc
+"abc"
+["class variable", nil]
+nil
+nil
+"method"
+nil
+"method"
+nil
+nil
+nil
+#<Encoding:UTF-8>
+String
+5
+5
+7
+7
+[1, 2, 3]
+[4, 5, 6]
+[1, 2, 3]
+3
+7
+5
+6
+exit code 0
+### run refined_syntax
+same size
+same size in a list
+"a"
+"b"
+"c"
+"a"
+matches
+:not_nil
+:not_nil
+false
+"A!"
+"method"
+nil
+"method"
+nil
+["A!", "B!"]
+2
+#<Encoding:UTF-8>
+[227, 129, 130]
+"plus"
+1
+2
+3
+1
+ArgumentError
+exit code 0
+### fiber refined_syntax
+same size
+same size in a list
+"a"
+"b"
+"c"
+"a"
+matches
+:not_nil
+:not_nil
+false
+"A!"
+"method"
+nil
+"method"
+nil
+["A!", "B!"]
+2
+#<Encoding:UTF-8>
+[227, 129, 130]
+"plus"
+1
+2
+3
+1
+ArgumentError
+exit code 0
+### run binary_source
+#<Encoding:BINARY (ASCII-8BIT)>
+#<Encoding:BINARY (ASCII-8BIT)>
+#<Encoding:UTF-8>
+2
+#<Encoding:BINARY (ASCII-8BIT)>
+exit code 0
+### fiber binary_source
+#<Encoding:BINARY (ASCII-8BIT)>
+#<Encoding:BINARY (ASCII-8BIT)>
+#<Encoding:UTF-8>
+2
+#<Encoding:BINARY (ASCII-8BIT)>
+exit code 0
