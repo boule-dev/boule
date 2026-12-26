@@ -884,27 +884,6 @@ public static partial class RT
         Def(B, "instance_eval", new InstExec { Eval = true });
         Def(K, "send", new Send());
         Def(K, "public_send", new Send());
-        DN(K, "puts", (s, b, a) =>
-        {
-            PutsAll(Out, a);
-            return Nil;
-        });
-        DN(K, "print", (s, b, a) =>
-        {
-            WriteAll(Out, a);
-            return Nil;
-        });
-        DN(K, "p", (s, b, a) =>
-        {
-            foreach (var x in a)
-            {
-                Out.Write(Encoding.UTF8.GetBytes(Inspect(x)));
-                Out.WriteByte(10);
-            }
-            return a.Length == 0 ? Nil
-                : a.Length == 1 ? a[0]
-                : new RArray(a);
-        });
         DN(K, "raise", (s, b, a) =>
         {
             if (a.Length == 0)
@@ -1143,16 +1122,6 @@ public static partial class RT
         FN format = (s, b, a) => Format.Run(ToStr(a[0]), a[1..]);
         DA(K, "format", 1, -1, format);
         DA(K, "sprintf", 1, -1, format);
-        DA(K, "printf", 0, -1, (s, b, a) =>
-        {
-            if (a.Length == 0)
-                return Nil;
-            if (a[0].O is RString)
-                Out.Write(((RString)format(s, b, a).O).Sp);
-            else
-                Send(a[0], "write", format(s, b, a[1..]));
-            return Nil;
-        });
         // Integer(x, base = 0, exception: true), Float(x, exception: true)
         static Value Quietly(RHash opt, Func<Value> f)
         {

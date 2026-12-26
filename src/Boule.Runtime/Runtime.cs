@@ -2796,7 +2796,13 @@ public static partial class RT
         : G.TryGetValue(n, out var v) ? v
         : Nil;
 
-    public static void GvSet(string n, Value v) => G[n] = v;
+    public static void GvSet(string n, Value v)
+    {
+        if (n is "$stdout" or "$>" or "$stderr")
+            SetOutput(n, v);
+        else
+            G[n] = v;
+    }
 
     public static Value StrLitIn(byte[] b, string enc) =>
         new RString(b.AsSpan().ToArray()) { Enc = REnc.Find(enc) ?? REnc.Utf8 };

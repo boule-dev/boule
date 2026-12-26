@@ -1842,3 +1842,65 @@ puts "a"; raise "x"
 ### full_stderr_abort
 begin; abort "one"; rescue SystemCallError => e; puts e.message; end
 abort "two"
+### stderr_stdout_reassigned
+class W; attr_reader :log; def initialize = @log = []; def write(*a) = (@log << a; a.size); end
+real = $stdout
+$stdout = w = W.new
+puts; puts 1, "a\n", [2, [3]], nil; puts []; print "x", 5; p 1, [2]; p; printf("%d-\n", 3); "disp".display; printf(real, "real\n")
+Thread.new { puts "thread" }.join
+$stdout = real; w.log.each { |x| p x }
+# its own puts is called, but not its own print, p and printf
+class P < W; def puts(*a) = log << [:puts, a]; def print(*a) = log << 1; def p(*a) = log << 2; def printf(*a) = log << 3; end
+$stdout = w = P.new
+puts 1, 2; puts; print 3; p 4; printf "5"
+$stdout = real; w.log.each { |x| p x }
+$stdout = $stderr; puts "to stderr"; p :err; print "a\n"; $stdout = real
+puts "back"
+[-> { $stdout = 5 }, -> { $stderr = nil }].each { |f| begin; f.call; rescue TypeError => e; p e.message; end }
+begin; $stdout = $stdin; puts []; puts "x"; rescue IOError => e; $stdout = real; p e.message; end
+### stderr_stdout_overridden
+# a write method of its own is called by all of them
+module Up; def write(*a) = super(*a.map { |x| x.to_s.upcase }); end
+puts "a"; $stdout.puts "a"
+$stdout.extend(Up)
+puts "b", ["c"]; print "d", "\n"; p :e; printf("%s\n", "f"); $stdout.puts "g"; $stdout.print "h\n"; $stdout.printf("i\n"); STDOUT.puts "j"
+def $stdout.puts(*a) = super("own puts", *a)
+puts "k"; $stdout.puts "l"
+### stderr_stdout_alias
+p $>.equal?($stdout), defined?($>)
+class W; def write(*a) = STDOUT.write("W", a.inspect, "\n"); end
+$> = w = W.new
+puts "a"; print "b"; STDOUT.puts $stdout.equal?(w), $>.equal?(w)
+$stdout = STDOUT; puts "c"; STDOUT.puts $>.equal?(STDOUT)
+begin; $> = 1; rescue TypeError => e; p e.message; end
+### uncaught_custom_stderr
+class W; def write(*a) = STDOUT.write(*a); end
+at_exit { puts "bye"; raise "second" }
+$stderr = W.new
+def f = raise("x")
+f
+### uncaught_custom_stderr_raises
+class W; def write(*a) = raise("from write"); end
+$stderr = W.new
+at_exit { puts "older" }
+at_exit { raise "in at_exit" }
+raise ArgumentError, "x"
+### uncaught_custom_stderr_exits
+class W; def write(*a) = exit(7); end
+$stderr = W.new
+at_exit { puts "bye" }
+raise "x"
+### uncaught_custom_stderr_throws
+class W; def write(*a) = throw(:x); end
+$stderr = W.new
+raise "x"
+### uncaught_stderr_is_stdout
+$stderr = $stdout
+puts "a"; at_exit { puts "bye" }
+raise "x"
+### uncaught_stderr_own_write
+def $stderr.write(*a) = STDOUT.puts("own")
+raise "x"
+### full_stderr_uncaught_copy
+$stderr = STDERR.dup
+puts "a"; raise "x"

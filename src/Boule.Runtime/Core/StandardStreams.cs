@@ -84,11 +84,56 @@ public static partial class RT
 {
     public static readonly StandardStream ErrorOut = new(Console.OpenStandardError(), "<STDERR>"); // unbuffered
 
+    static Code ioWrite, ioPuts;
+
+    /// <summary>Where puts and the like write: to a stream, or else by calling the write method of an object.</summary>
+    /// <param name="OwnPuts">Whether the object has a puts method other than that of IO.</param>
+    sealed record Output(Value Object, Stream Stream, bool OwnPuts, int Epoch);
+
+    static IoObj firstStderr; // what $stderr is until the program assigns it
+
+    static Output stdout; // for the value of $stdout
+
+    static Output Stdout()
+    {
+        var known = stdout;
+        if (known.Epoch == MethodEpoch)
+            return known;
+        var now = OutputOf(known.Object);
+        Interlocked.CompareExchange(ref stdout, now, known); // unless another thread just assigned $stdout
+        return now;
+    }
+
+    static Output OutputOf(Value io)
+    {
+        int epoch = MethodEpoch;
+        var c = ClassOf(io);
+        var stream = io.O is IoObj known && c.Find("write") == ioWrite ? known.Stream : null;
+        return new(io, stream, c.Find("puts") != ioPuts, epoch);
+    }
+
+    static readonly Lock assigning = new();
+
+    /// <summary>Assigns $stdout, $> (another name for it) or $stderr.</summary>
+    static void SetOutput(string name, Value io)
+    {
+        if (!Truthy(Send(io, "respond_to?", RSymbol.Get("write"))))
+            throw Err(CTypeError, $"{name} must have write method, {ClassOf(io).Real().Name} given");
+        lock (assigning)
+            if (name == "$stderr")
+                G[name] = io;
+            else
+            {
+                G["$stdout"] = G["$>"] = io;
+                stdout = OutputOf(io);
+            }
+    }
+
     static void InitStandardStreams()
     {
         var io = (RClass)CObject.K["IO"].O;
-        CObject.K["STDOUT"] = G["$stdout"] = new IoObj(io, Out);
-        CObject.K["STDERR"] = G["$stderr"] = new IoObj(io, ErrorOut);
+        CObject.K["STDOUT"] = G["$stdout"] = G["$>"] = new IoObj(io, Out);
+        CObject.K["STDERR"] = G["$stderr"] = firstStderr = new IoObj(io, ErrorOut);
         CObject.K["STDIN"] = G["$stdin"] = new IoObj(io, null);
 
         DN(io, "flush", (s, b, a) =>
@@ -113,12 +158,12 @@ public static partial class RT
         });
         DN(io, "print", (s, b, a) =>
         {
-            WriteAll(Writable(s), a);
+            WriteAll(OutputOf(s), a);
             return Nil;
         });
         DN(io, "puts", (s, b, a) =>
         {
-            PutsAll(Writable(s), a);
+            PutsAll(s.O == stdout.Object.O ? Stdout() : OutputOf(s), a);
             return Nil;
         });
         DN(io, "printf", (s, b, a) =>
@@ -126,7 +171,44 @@ public static partial class RT
             if (a.Length == 0)
                 throw Err(CArgumentError, "too few arguments");
             var text = Format.Run(ToStr(a[0]), a[1..]);
-            WriteAll(Writable(s), [text]);
+            WriteAll(OutputOf(s), [text]);
+            return Nil;
+        });
+        ioWrite = io.M["write"];
+        ioPuts = io.M["puts"];
+        stdout = OutputOf(G["$stdout"]);
+
+        DN(CKernel, "puts", (s, b, a) =>
+        {
+            var to = Stdout();
+            if (to.OwnPuts && to.Object.O != s.O)
+                Send(to.Object, "puts", a);
+            else
+                PutsAll(to, a);
+            return Nil;
+        });
+        DN(CKernel, "print", (s, b, a) =>
+        {
+            WriteAll(Stdout(), a);
+            return Nil;
+        });
+        DN(CKernel, "p", (s, b, a) =>
+        {
+            var to = Stdout();
+            foreach (var x in a)
+                Write(to, Inspect(x), true);
+            return a.Length == 0 ? Nil
+                : a.Length == 1 ? a[0]
+                : new RArray(a);
+        });
+        DN(CKernel, "printf", (s, b, a) =>
+        {
+            if (a.Length == 0)
+                return Nil;
+            if (a[0].O is RString)
+                Write(Stdout(), Format.Run(ToStr(a[0]), a[1..]), false);
+            else
+                Send(a[0], "write", Format.Run(ToStr(a[1]), a[2..]));
             return Nil;
         });
     }
@@ -151,7 +233,7 @@ public static partial class RT
     /// <summary>A failure to write a warning is ignored, unless $stderr was replaced.</summary>
     static void WriteWarning(Value text)
     {
-        if (G["$stderr"].O != CObject.K["STDERR"].O)
+        if (G["$stderr"].O != firstStderr)
             Send(G["$stderr"], "write", text);
         else
         {
@@ -163,6 +245,20 @@ public static partial class RT
     static Stream Writable(Value io) =>
         (io.O as IoObj)?.Stream ?? throw Err((RClass)CObject.K["IOError"].O, "not opened for writing");
 
+    /// <summary>Reports the error that ends the program to $stderr. Nobody can handle an error of its write method.</summary>
+    static void ReportError(string text)
+    {
+        // not there yet if starting up failed
+        if (!G.TryGetValue("$stderr", out var to) || to.O == firstStderr)
+            Report(text);
+        else
+            try
+            {
+                Send(to, "write", text);
+            }
+            catch (Exception) { }
+    }
+
     /// <summary>Reports an error on standard error, after everything that was printed before.</summary>
     public static void Report(string text)
     {
@@ -172,21 +268,21 @@ public static partial class RT
 
     static ReadOnlySpan<byte> Bytes(Value v) => v.O is RString s ? s.Sp : Encoding.UTF8.GetBytes(ToS(v));
 
-    static void WriteAll(Stream to, Value[] values)
+    static void WriteAll(Output to, Value[] values)
     {
         foreach (var x in values)
-            Write(to, Bytes(x), false);
+            Write(to, x, false);
     }
 
-    static void PutsAll(Stream to, Value[] values)
+    static void PutsAll(Output to, Value[] values)
     {
         if (values.Length == 0)
-            Write(to, [], true);
+            Write(to, "\n", false);
         foreach (var x in values)
             Puts(to, x);
     }
 
-    static void Puts(Stream to, Value v)
+    static void Puts(Output to, Value v)
     {
         if (Plain(v).O is RArray a)
         {
@@ -195,7 +291,22 @@ public static partial class RT
             return;
         }
         var s = v.O as RString ?? new RString(ToS(v));
-        Write(to, s.Sp, s.L == 0 || s.B[s.L - 1] != '\n');
+        if (s.L == 0)
+            Write(to, "\n", false);
+        else
+            Write(to, s, s.B[s.L - 1] != '\n');
+    }
+
+    static void Write(Output to, Value text, bool newline)
+    {
+        if (to.Stream != null)
+            Write(to.Stream, Bytes(text), newline);
+        else if (newline && to.Object.O is NetObject) // several arguments mean a format to a TextWriter
+            Send(to.Object, "write", ToS(text) + "\n");
+        else if (newline)
+            Send(to.Object, "write", text, "\n");
+        else
+            Send(to.Object, "write", text);
     }
 
     static void Write(Stream to, ReadOnlySpan<byte> text, bool newline)

@@ -189,6 +189,6 @@ public static partial class RT
         }
         if (ErrorOf(e) != null && Environment.GetEnvironmentVariable("BOULE_TRACE") != null)
             report += e.StackTrace + "\n";
-        Report(report);
+        ReportError(report);
     }
 }
