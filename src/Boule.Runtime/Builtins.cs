@@ -61,7 +61,7 @@ public static partial class RT
         v.IsNil ? "nil"
         : v.O == TrueO ? "true"
         : v.O == FalseO ? "false"
-        : ClassOf(v).Real().Name;
+        : ClassOf(v).Real().Label;
 
     static Value Shift(Value a, long n) => n >= 0 ? Big(BI(a) << (int)n) : Big(BI(a) >> (int)-n);
 
@@ -467,7 +467,12 @@ public static partial class RT
         return r.O is RString q ? q.ToString() : AnyS(v);
     }
 
-    static string AnyS(Value v) => $"#<{ClassOf(v).Real().Name}>";
+    internal static string AnyS(Value v) =>
+        v.O == null || v.IsFlo ? $"#<{ClassOf(v).Real().Label}>" : $"#<{ClassOf(v).Real().Label}:{AddressOf(v.O)}>";
+
+    /// <summary>Not a real address, but different for each object, as far as possible.</summary>
+    internal static string AddressOf(RBasic o) =>
+        $"0x{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o) * 8L:x16}";
 
     /// <summary>A name given as a String or Symbol.</summary>
     [CompiledCode(1)]
@@ -538,7 +543,7 @@ public static partial class RT
             if (!insp.Add(v.O))
                 return v.O is RArray ? "[...]"
                     : v.O is RHash ? "{...}"
-                    : $"#<{ClassOf(v).Real().Name} ...>";
+                    : $"#<{ClassOf(v).Real().Label} ...>";
             try
             {
                 return Insp0(v);
@@ -696,11 +701,11 @@ public static partial class RT
     }
 
     /// <summary>The method that alias, private and the like act on. Modules also see Object's methods.</summary>
-    static Code FindForChange(RClass c, string n) =>
-        c.Find(n) ?? (c.IsMod ? CObject.Find(n) : null) ?? throw NoMethodToChange(c, n);
+    static Code FindForChange(RClass c, string n, bool undefining = false) =>
+        c.Find(n) ?? (c.IsMod ? CObject.Find(n) : null) ?? throw NoMethodToChange(c, n, undefining);
 
-    static RubyError NoMethodToChange(RClass c, string n) =>
-        Err(CNameError, $"undefined method '{n}' for {(c.IsMod ? "module" : "class")} '{Inspect(c)}'");
+    static RubyError NoMethodToChange(RClass c, string n, bool undefining = false) =>
+        NameErr($"undefined method '{n}' for {(c.IsMod ? "module" : "class")} '{Inspect(c)}'", c, undefining ? V(n) : RSymbol.Get(n));
 
     static void SetVisibility(RClass c, string n, Vis v)
     {
@@ -709,6 +714,10 @@ public static partial class RT
             old = c.FindAfter(c, n) ?? (c.IsMod ? CObject.Find(n) : null);
         if (old is null or Undef)
             throw NoMethodToChange(c, n);
+        if (Booted)
+            Changing(c);
+        if (old.V == v)
+            return;
         var m = old.Clone();
         m.V = v;
         if (old.Owner != c)
@@ -717,31 +726,38 @@ public static partial class RT
         if (c is Refinement)
             Refinements.NoteName(n);
         c.M[n] = m;
+        if (hooked && old.Owner != c)
+        {
+            Invalidate(null);
+            Tell(c, n, "added");
+        }
     }
 
-    static Value Copied(Value from, RBasic to)
+    static Value Copied(Value from, RBasic to, bool clone, Value freeze)
     {
         if (side.TryGetValue(from.O, out var vars))
             foreach (var (n, x) in vars)
                 side.GetOrCreateValue(to)[n] = x;
-        Send(to, "initialize_copy", from);
+        Initialize(to, from, clone, freeze);
         return to;
     }
 
-    static Value DupV(Value v)
+    static Value DupV(Value v) => DupV(v, false, Nil);
+
+    static Value DupV(Value v, bool clone, Value freeze)
     {
         switch (v.O)
         {
             case RString s:
-                return Copied(v, new RString([]) { Class = s.Class.Real() });
+                return Copied(v, new RString([]) { Class = s.Class.Real() }, clone, freeze);
             case RArray a:
-                return Copied(v, new RArray { Class = a.Class.Real() });
+                return Copied(v, new RArray { Class = a.Class.Real() }, clone, freeze);
             case RHash h:
-                return Copied(v, new RHash { Class = h.Class.Real() });
+                return Copied(v, new RHash { Class = h.Class.Real() }, clone, freeze);
             case RClass:
                 return v;
             case NetObject:
-                throw Err(CTypeError, $"allocator undefined for {ClassOf(v).Real().Name}");
+                throw Err(CTypeError, $"allocator undefined for {ClassOf(v).Real().Label}");
             case RObject o:
             {
                 var c = o.Class.Real();
@@ -755,8 +771,7 @@ public static partial class RT
                 n.Shape = o.Shape;
                 for (int i = 0; i < o.Shape.Names.Length; i++)
                     n.Slot(i) = o.Slot(i);
-                if (ClassOf(v).Find("initialize_copy") is { } m)
-                    m.Call1(n, null, v);
+                Initialize(n, v, clone, freeze);
                 return n;
             }
             default:
@@ -776,6 +791,7 @@ public static partial class RT
             c.Class = CClass;
             CObject.K[c.Name] = c;
         }
+        CBasic.K["BasicObject"] = CBasic;
         CKernel = Cl("Kernel", null, true);
         CObject.Inc.Add(CKernel);
         CComparable = Cl("Comparable", null, true);
@@ -860,6 +876,14 @@ public static partial class RT
             NeedBoundary(S(a[0]), a[1].N);
             return Nil;
         });
+        D1(prim, "attribute", (s, a) =>
+        {
+            // for Struct, whose members can have any name
+            var (c, n) = ((RClass)((RArray)a.O).A[0].O, Str(((RArray)a.O).A[1]));
+            Def(c, n, new AttrR(n));
+            Def(c, n + "=", new AttrW(n));
+            return Nil;
+        });
         D1(prim, "allocate", (s, a) => new RObject((RClass)a.O));
         D1(prim, "warn", (s, a) =>
         {
@@ -909,6 +933,7 @@ public static partial class RT
         FalseO.Class = CFalse;
         FloatTag.Class = CFloat;
         Main = new RObject(CObject);
+        CObject.K["TOPLEVEL_BINDING"] = MkBind(null, new Scope(), Main, new BodyCode(), null); // without the variables of the program
         CFloat.K["INFINITY"] = double.PositiveInfinity;
         CFloat.K["NAN"] = double.NaN;
         CFloat.K["EPSILON"] = Math.BitIncrement(1.0) - 1;
@@ -920,9 +945,11 @@ public static partial class RT
         var B = CBasic; // Kernel
         DN(B, "initialize", (s, b, a) => Nil);
         DN(B, "method_missing", (s, b, a) =>
-            throw Err(
-                CNoMethodError,
-                $"{(Missing.TakeBySuper() ? "super: no superclass" : "undefined")} method '{ToS(a[0])}' for {Desc(s)}"
+            throw NoMethodErr(
+                $"{(Missing.TakeBySuper() ? "super: no superclass" : "undefined")} method '{ToS(a[0])}' for {Desc(s)}",
+                s,
+                a[0],
+                a[1..]
             )
         );
         D1(B, "==", (s, a) => s.O == a.O && s.N == a.N);
@@ -933,7 +960,7 @@ public static partial class RT
         Def(B, "instance_exec", new InstExec());
         Def(B, "instance_eval", new InstExec { Eval = true });
         Def(K, "send", new Send());
-        Def(K, "public_send", new Send());
+        Def(K, "public_send", new Send { OnlyPublic = true });
         Def(K, "raise", new RaiseMethod());
         D0(K, "class", s => ClassOf(s).Real());
         D0(K, "singleton_class", s => Sing(s));
@@ -942,6 +969,8 @@ public static partial class RT
         {
             if (s.O != null)
                 s.O.Frozen = true;
+            if (s.O?.Class is { IsSing: true } own && own.Attached == s.O)
+                own.Frozen = true;
             return s;
         });
         D0(K, "nil?", s => s.IsNil);
@@ -965,7 +994,7 @@ public static partial class RT
             var freeze = opt != null && opt.Try(RSymbol.Get("freeze"), out var f) ? f : Nil;
             if (!freeze.IsNil && freeze.O != TrueO && freeze.O != FalseO)
                 throw Err(CArgumentError, $"unexpected value for freeze: {Named(freeze)}");
-            var d = DupV(s);
+            var d = DupV(s, true, freeze);
             if (d.O == null || d.O == s.O)
                 return freeze.O == FalseO && s.O is not (null or RClass)
                     ? throw Err(CArgumentError, $"can't unfreeze {Named(s)}")
@@ -1004,8 +1033,7 @@ public static partial class RT
             if (s.O is not RObject o || o.Shape.Names.Length == 0)
                 return V(AnyS(s));
             return V(
-                "#<"
-                    + ClassOf(s).Real().Name
+                AnyS(s)[..^1]
                     + " "
                     + string.Join(
                         ", ",
@@ -1034,7 +1062,9 @@ public static partial class RT
         Def(K, "method", new Scoped(1, 1, (active, s, b, a) =>
             new CodeProc
             {
-                C = Resolve(s, Str(a[0]), true, false, active),
+                C = Resolve(s, Str(a[0]), true, false, active) is var m && m is not NoSuchMethod
+                    ? m
+                    : throw NameErr($"undefined method '{Str(a[0])}' for class '{Inspect(s.O as RClass ?? ClassOf(s))}'", s, a[0]),
                 Recv = s,
                 Lambda = true,
             }
@@ -1056,22 +1086,15 @@ public static partial class RT
         ));
         DN(K, "define_singleton_method", (s, b, a) =>
         {
-            Def(Sing(s), Str(a[0]), new ProcMethod(b ?? ToProc(a[1])));
+            var c = Sing(s);
+            var n = Str(a[0]);
+            Def(c, n, new ProcMethod(b ?? ToProc(a[1])));
+            Tell(c, n, "added");
             return a[0];
         });
         DN(K, "extend", (s, b, a) =>
-        {
-            if (a.Any(m => m.O is Refinement))
-                throw Err(CTypeError, "Cannot extend object with refinement");
-            foreach (var m in Enumerable.Reverse(a)) // the first goes in front
-            {
-                Mix(Sing(s), Sing(s).Inc, (RClass)m.O);
-                Invalidate(null);
-                if (ClassOf(m).Find("extended") is { } h)
-                    h.Call1(m, null, s);
-            }
-            return s;
-        });
+            Mix(s, a, "extend_object", "extended", "Cannot extend object with refinement")
+        );
         DN(K, "methods", (s, b, a) =>
             new RArray(
                 ClassOf(s)
@@ -1099,7 +1122,7 @@ public static partial class RT
         InitFeatures();
         F1 lvg = (s, a) =>
         {
-            var (e, f) = BLocal((BindObj)s.O, Str(a));
+            var (e, f) = BLocal((BindObj)s.O, VariableOf(s, a));
             return f == null
                 ? throw Err(CNameError, $"local variable '{Str(a)}' is not defined for {AnyS(s)}")
                 : (Value)f.GetValue(e);
@@ -1107,12 +1130,12 @@ public static partial class RT
         D1(CBinding, "local_variable_get", lvg);
         DN(CBinding, "local_variable_set", (s, b, a) =>
         {
-            var (e, f) = BLocal((BindObj)s.O, Str(a[0]));
+            var (e, f) = BLocal((BindObj)s.O, VariableOf(s, a[0]));
             f?.SetValue(e, a[1]);
             return a[1];
         });
         D1(CBinding, "local_variable_defined?", (s, a) =>
-            BLocal((BindObj)s.O, Str(a)).Item2 != null
+            BLocal((BindObj)s.O, VariableOf(s, a)).Item2 != null
         );
         D0(CBinding, "receiver", s => ((BindObj)s.O).Self);
         D0(CBinding, "local_variables", s => EvalCall([], (BindObj)s.O, "local_variables", "", 0));
@@ -1183,13 +1206,21 @@ public static partial class RT
         var M = CModule;
         Def(CClass, "new", new New());
         D0(CClass, "allocate", s => Alloc((RClass)s.O));
+        D0(CClass, "subclasses", s => new RArray(((RClass)s.O).Subclasses().Select(c => (Value)c).ToArray()));
+        D0(CClass, "attached_object", s =>
+            ((RClass)s.O) is { IsSing: true } c ? new Value(c.Attached) : throw Err(CTypeError, $"'{Inspect(s)}' is not a singleton class")
+        );
         D0(CClass, "superclass", s =>
         {
             var c = ((RClass)s.O).Super;
-            return c == null ? Nil : c.Real();
+            return c == null ? Nil : c;
         });
         DN(Sing(CClass), "new", (s, b, a) =>
         {
+            if (a.Length > 0 && a[0].O is not RClass { IsMod: false })
+                throw Err(CTypeError, $"superclass must be an instance of Class (given {Desc(a[0], true)})");
+            if (((RClass)s.O).IsSing)
+                throw Err(CTypeError, "can't create instance of singleton class");
             var c = NewClass(null, a.Length > 0 ? (RClass)a[0].O : CObject, false);
             Inherited(c);
             if (b != null)
@@ -1204,7 +1235,7 @@ public static partial class RT
             return c;
         });
         D0(M, "name", s => ((RClass)s.O).Name is { } n ? V(n) : Nil);
-        F0 cs = s => V(((RClass)s.O).Name ?? "#<Class:0x0001>");
+        F0 cs = s => V(((RClass)s.O).Label);
         D0(M, "to_s", cs);
         D0(M, "inspect", cs);
         D1(M, "===", (s, a) => ClassOf(a).Is((RClass)s.O));
@@ -1222,64 +1253,10 @@ public static partial class RT
         D0(M, "ancestors", s => new RArray(
             ((RClass)s.O).Ancestors().Select(c => (Value)c).ToArray()
         ));
-        DN(M, "include", (s, b, a) =>
-        {
-            if (a.Any(m => m.O is Refinement))
-                throw Err(CTypeError, "Cannot include refinement");
-            foreach (var m in Enumerable.Reverse(a)) // the first goes in front
-            {
-                var c = (RClass)s.O;
-                if (!c.Is((RClass)m.O))
-                {
-                    Mix(c, c.Inc, (RClass)m.O);
-                    Invalidate(null);
-                    Interlocked.Increment(ref ConstEpoch);
-                }
-                if (ClassOf(m).Find("included") is { } h)
-                    h.Call1(m, null, s);
-            }
-            return s;
-        });
-        DN(M, "prepend", (s, b, a) =>
-        {
-            if (a.Any(m => m.O is Refinement))
-                throw Err(CTypeError, "Cannot prepend refinement");
-            foreach (var m in Enumerable.Reverse(a)) // the first goes in front
-            {
-                Mix((RClass)s.O, ((RClass)s.O).Pre, (RClass)m.O);
-                if (s.O == CInteger || s.O == CFloat || s.O == CArray)
-                    RedefineOperators();
-                Invalidate(null);
-                if (ClassOf(m).Find("prepended") is { } h)
-                    h.Call1(m, null, s);
-            }
-            return s;
-        });
+        DefineMixing();
         D1(M, "include?", (s, a) => s.O != a.O && ((RClass)s.O).Is((RClass)a.O));
-        FN ar = (s, b, a) =>
-        {
-            foreach (var n in a)
-                Def((RClass)s.O, Str(n), new AttrR(Str(n)));
-            return new RArray(a);
-        };
-        FN aw = (s, b, a) =>
-        {
-            foreach (var n in a)
-                Def((RClass)s.O, Str(n) + "=", new AttrW(Str(n)));
-            return new RArray(a);
-        };
-        DN(M, "attr_reader", ar);
-        DN(M, "attr_writer", aw);
-        DN(M, "attr_accessor", (s, b, a) =>
-        {
-            ar(s, b, a);
-            return aw(s, b, a);
-        });
-        DN(M, "define_method", (s, b, a) =>
-        {
-            Def((RClass)s.O, Str(a[0]), new ProcMethod(b ?? ToProc(a[1])));
-            return a[0];
-        });
+        DefineAttributes();
+        DA(M, "define_method", 1, 2, (s, b, a) => DefineMethod((RClass)s.O, b, a));
         foreach (
             var (n, v) in new[]
             {
@@ -1297,11 +1274,10 @@ public static partial class RT
                     SetVisibility(c, Str(y), v);
                     Invalidate(Str(y));
                 }
-                return a.Length == 1 ? a[0] : new RArray(a);
+                return a.Length == 0 ? Nil : a.Length == 1 ? a[0] : new RArray(a);
             });
         DN(Sing(CModule), "nesting", (s, b, a) => new RArray());
         DN(M, "module_exec", (s, b, a) => InClass((RClass)s.O, b, a));
-        DN(M, "public_constant", (s, b, a) => Nil);
         DN(M, "deprecate_constant", (s, b, a) => s);
         DN(M, "ruby2_keywords", (s, b, a) =>
         {
@@ -1325,33 +1301,21 @@ public static partial class RT
         CObject.M.Remove("private");
         DN(M, "private_class_method", (s, b, a) => SetClassVisibility(s, a, Vis.Private));
         DN(M, "public_class_method", (s, b, a) => SetClassVisibility(s, a, Vis.Public));
-        DN(M, "private_constant", (s, b, a) => Nil);
         DN(M, "module_function", (s, b, a) =>
         {
-            foreach (var x in a)
-                Def(Sing(s), Str(x), ((RClass)s.O).Find(Str(x)).Clone());
-            return Nil;
+            foreach (var x in a is [{ O: RArray list }] ? list.Sp.ToArray() : a)
+                ModuleFunction((RClass)s.O, Str(x));
+            Invalidate(null);
+            return a.Length == 0 ? Nil : a.Length == 1 ? a[0] : new RArray(a);
         });
         DN(Sing(Main), "include", (s, b, a) => Send(CObject, "include", a));
         DN(Sing(Main), "public", (s, b, a) => Send(CObject, "public", a));
         DN(Sing(Main), "private", (s, b, a) => Send(CObject, "private", a));
-        DN(Sing(Main), "define_method", (s, b, a) =>
-        {
-            Def(CObject, Str(a[0]), new ProcMethod(b ?? ToProc(a[1])));
-            return a[0];
-        });
+        DN(Sing(Main), "define_method", (s, b, a) => DefineMethod(CObject, b, a));
         DA(M, "alias_method", 2, 2, (s, b, a) =>
         {
-            var c = (RClass)s.O;
-            string to = Str(a[0]),
-                from = Str(a[1]);
-            var m = FindForChange(c, from).Clone();
-            var (owner, copied, name) = (m.Owner, m.CopiedFrom, m.Name);
-            Def(c, to, m);
-            m.Owner = owner;
-            m.CopiedFrom = copied;
-            m.Name = name;
-            return RSymbol.Get(to);
+            Alias((RClass)s.O, Str(a[0]), Str(a[1]));
+            return RSymbol.Get(Str(a[0]));
         });
         foreach (var n in new[] { "fork", "system", "spawn", "exec" })
             DN(K, n, (s, b, a) =>
@@ -1361,15 +1325,14 @@ public static partial class RT
         {
             foreach (var x in a)
             {
-                ((RClass)s.O).M.Remove(Str(x));
-                Invalidate(Str(x));
+                RemoveMethod((RClass)s.O, Str(x));
             }
             return s;
         });
         DN(M, "undef_method", (s, b, a) =>
         {
             foreach (var x in a)
-                Def((RClass)s.O, Str(x), new Undef());
+                Undefine((RClass)s.O, Str(x));
             return s;
         });
         DN(M, "instance_methods", (s, b, a) =>
@@ -1385,27 +1348,16 @@ public static partial class RT
         Def(M, "instance_method", new Scoped(1, 1, (active, s, b, a) =>
         {
             var c = (RClass)s.O;
-            return new CodeProc { C = active != null ? active.Find(c, Str(a[0])) : c.Find(Str(a[0])) };
+            var m = active != null ? active.Find(c, Str(a[0])) : c.Find(Str(a[0]));
+            return new CodeProc { C = m ?? throw NoMethodToChange(c, Str(a[0])) };
         }));
-        DN(M, "const_get", (s, b, a) => ConstIn(s, Str(a[0])));
-        DN(M, "const_set", (s, b, a) =>
-        {
-            ConstSetIn(s, Str(a[0]), a[1]);
-            return a[1];
-        });
         DA(M, "const_defined?", 1, 2, (s, b, a) => HasConst((RClass)s.O, Str(a[0]), a.Length < 2 || Truthy(a[1])));
-        D0(M, "constants", s => new RArray(
-            ((RClass)s.O)
-                .K.Keys.Where(k => k[0] != '@')
-                .Select(k => (Value)RSymbol.Get(k))
-                .ToArray()
-        ));
         D0(M, "hash", s => (long)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s.O));
         foreach (var n in new[] { "class_eval", "module_eval" })
             Def(M, n, new Scoped(0, 3, (active, s, b, a) =>
                 b == null ? EvalIn(s, (RClass)s.O, a, active) : ClsEval((RClass)s.O, b)
             ));
-        DN(M, "class_exec", (s, b, a) => b.Scoped ? InClass((RClass)s.O, b, a) : b.CallN(s, null, a));
+        DN(M, "class_exec", (s, b, a) => InClass((RClass)s.O, b, a));
         // Exception
         var X = CException;
         DN(X, "initialize", (s, b, a) =>
@@ -1419,7 +1371,7 @@ public static partial class RT
         D0(X, "inspect", s =>
         {
             var m = ToS(Send(s, "to_s"));
-            var n = ClassOf(s).Real().Name;
+            var n = ClassOf(s).Real().Label;
             return V(m == "" ? n : $"#<{n}: {m}>");
         });
         D0(X, "cause", s => CauseOf((RObject)s.O) ?? Nil);
@@ -1468,7 +1420,7 @@ public static partial class RT
                 IsI(s) && IsI(a) ? Num("/", s, a) : Big(new BigInteger(Math.Floor(DD(s) / DD(a))))
             );
             D1(c, "coerce", (s, a) =>
-                IsI(s) && IsI(a) ? new RArray([a, s]) : new RArray([DD(a), DD(s)])
+                IsI(s) && IsI(a) ? new RArray([a, s]) : new RArray([Send(s, "Float", a), DD(s)])
             );
             D0(c, "integer?", s => IsI(s));
             D0(c, "finite?", s => double.IsFinite(DD(s)));
@@ -1645,14 +1597,14 @@ public static partial class RT
             D1(c, "|", (s, a) => t || Truthy(a));
             D1(c, "^", (s, a) => t ^ Truthy(a));
         }
+        DefineCopying();
         DN(CKernel, "respond_to_missing?", (s, b, a) => false);
         D1(CKernel, "initialize_copy", (s, a) =>
             ClassOf(s).Real() == ClassOf(a).Real()
                 ? s
                 : throw Err(CTypeError, "initialize_copy should take same class object")
         );
-        D1(M, "const_missing", (s, a) => throw NoConst((RClass)s.O, Str(a)));
-        foreach (var n in new[] { "included", "extended", "prepended", "method_added" })
+        foreach (var n in new[] { "included", "extended", "prepended", "method_added", "method_removed", "method_undefined" })
             DN(M, n, (s, b, a) => Nil);
         DN(CClass, "inherited", (s, b, a) => Nil);
         if (!CObject.K.ContainsKey("IO"))
@@ -1774,40 +1726,7 @@ public static partial class RT
                     return m != null && m is not Undef && f(m.V);
                 });
             BootAutoload();
-            DN(M, "class_variables", (s, b, a) =>
-                new RArray(
-                    ((RClass)s.O)
-                        .Ancestors()
-                        .SelectMany(c => c.K.Keys)
-                        .Where(k => k.StartsWith("@@"))
-                        .Distinct()
-                        .Select(k => (Value)RSymbol.Get(k))
-                        .ToArray()
-                )
-            );
-            D1(M, "class_variable_get", (s, a) =>
-            {
-                foreach (var c in ((RClass)s.O).Ancestors())
-                    if (c.K.TryGetValue(Str(a), out var v))
-                        return v;
-                throw Err(CNameError, $"uninitialized class variable {Str(a)} in {Inspect(s)}");
-            });
-            DN(M, "class_variable_set", (s, b, a) => ((RClass)s.O).K[Str(a[0])] = a[1]);
-            D1(M, "class_variable_defined?", (s, a) =>
-                ((RClass)s.O).Ancestors().Any(c => c.K.ContainsKey(Str(a)))
-            );
-            D1(M, "remove_class_variable", (s, a) =>
-            {
-                ((RClass)s.O).K.Remove(Str(a), out var v);
-                return v;
-            });
-            D1(M, "remove_const", (s, a) =>
-            {
-                if (!((RClass)s.O).K.Remove(Str(a), out var v))
-                    throw Err(CNameError, $"constant {Inspect(s)}::{Str(a)} not defined");
-                Interlocked.Increment(ref ConstEpoch);
-                return v.O is Autoload unused ? unused.Defined ?? Nil : v;
-            });
+            DefineConstantMethods();
             D1(M, ">", (s, a) =>
                 s.O == a.O ? false
                 : ((RClass)a.O).Is((RClass)s.O) ? true
@@ -1883,7 +1802,14 @@ public static partial class RT
         var P = CProc;
         foreach (var n in new[] { "call", "()", "yield", "===", "[]" })
             Def(P, n, new ProcCall());
-        D0(P, "to_proc", s => s);
+        D0(P, "to_proc", s =>
+        {
+            if (s.O is not CodeProc { C: not null, FromMethod: false } method)
+                return s;
+            var p = (CodeProc)method.CloneP();
+            p.FromMethod = true;
+            return p;
+        });
         D0(P, "lambda?", s => ((Proc)s.O).Lambda);
         D0(P, "arity", s =>
         {
@@ -1907,8 +1833,8 @@ public static partial class RT
                 Lambda = true,
             }
         );
-        D0(P, "owner", s => ((CodeProc)s.O).C.Owner);
-        D0(P, "name", s => RSymbol.Get(((CodeProc)s.O).C.Name));
+        D0(P, "owner", s => ((CodeProc)s.O).C is var c && c.Alias != null ? c.Alias.In : c.Owner);
+        D0(P, "name", s => RSymbol.Get(((CodeProc)s.O).C is var c && c.Alias != null ? c.Alias.Name : c.Name));
         D0(P, "receiver", s => ((CodeProc)s.O).Recv);
         DN(Sing(CFiber), "new", (s, b, a) =>
             new FiberObj
@@ -1919,6 +1845,7 @@ public static partial class RT
         );
         Def(Sing(CFiber), "yield", new FiberYield());
         DN(CFiber, "resume", (s, b, a) => ((FiberObj)s.O).Resume(a));
+        Def(CFiber, "raise", new RaiseMethod());
         D0(CFiber, "alive?", s => !((FiberObj)s.O).Done);
         D0(CRange, "first_", s => ((RRange)s.O).A);
         D0(CRange, "begin", s => ((RRange)s.O).A);
@@ -1948,10 +1875,13 @@ public static partial class RT
         DN(Sing(CRange), "new", (s, b, a) => new RRange(a[0], a[1], a.Length > 2 && Truthy(a[2])));
     }
 
-    static Value ClsEval(RClass c, Proc b)
-    {
-        return b.Scoped ? InClass(c, b, [c]) : Un(b.Call1(c, null, c));
-    }
+    /// <summary>The name of a local variable, given to a method of Binding.</summary>
+    static string VariableOf(Value binding, Value name) =>
+        Str(name) is var n && n is ['_', >= '1' and <= '9']
+            ? throw NameErr($"numbered parameter '{n}' is not a local variable", binding, RSymbol.Get(n))
+            : n;
+
+    static Value ClsEval(RClass c, Proc b) => InClass(c, b, [c]);
 
     internal static Value InClass(RClass c, Proc b, Value[] a)
     {

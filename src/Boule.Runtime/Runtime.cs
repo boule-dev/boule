@@ -311,7 +311,21 @@ public sealed class Cref
 
 public class RClass : RObject
 {
+    /// <summary>Null if it is anonymous or a singleton class; then see Label.</summary>
     public string Name;
+
+    /// <summary>The name begins with that of an anonymous module, and changes when the module gets one.</summary>
+    internal bool HasTemporaryName;
+
+    /// <summary>What inspect shows.</summary>
+    public string Label =>
+        IsSing ? $"#<Class:{(Attached is RClass c ? c.Label : RT.AnyS(new(Attached)))}>"
+        : Name ?? $"#<{(IsMod ? "Module" : "Class")}:{RT.AddressOf(this)}>";
+
+    internal volatile RT.ClassVariable ClassVariables;
+
+    /// <summary>What is known about constants apart from their value.</summary>
+    internal System.Collections.Concurrent.ConcurrentDictionary<string, RT.ConstantInfo> Constants;
     public RClass Super;
     public bool IsMod,
         IsSing;
@@ -365,6 +379,13 @@ public class RClass : RObject
     {
         lock (sharing)
             Share(singleton);
+    }
+
+    /// <summary>The classes that inherit directly from this one, the last one first.</summary>
+    internal RClass[] Subclasses()
+    {
+        lock (sharing)
+            return [.. subclasses.Select(c => c.TryGetTarget(out var known) ? known : null).Where(c => c is { IsSing: false }).Reverse()];
     }
 
     void Share(RClass singleton)
@@ -485,7 +506,19 @@ public abstract class Code
     public RClass DefTarget;
     public Vis DefVis;
     public bool ModFunc;
+
+    /// <summary>A bare private, public or the like ran in it.</summary>
+    internal bool VisGiven;
+
+    /// <summary>A copy for a block that runs as the body of a class, or in instance_eval; see RT.AsBody.</summary>
+    internal bool IsBody;
+
+    /// <summary>In instance_eval: what def works on. DefTarget is null then.</summary>
+    internal SingletonOf Single;
     public string Name;
+
+    /// <summary>Set if alias made it.</summary>
+    internal AliasInfo Alias;
     public RClass Owner;
 
     /// <summary>Where the method was defined, if private, public or protected copied it to Owner. super goes on from there.</summary>
@@ -713,7 +746,7 @@ public abstract class Proc : RBasic
     public bool Lambda,
         Dead;
 
-    /// <summary>A block in a file that deals with refinements. See RT.AsBody.</summary>
+    /// <summary>A block that defines methods, or in a file that deals with refinements. See RT.AsBody.</summary>
     public bool Scoped;
 
     /// <summary>For a copy that runs as the body of a class: the block that a break in it ends.</summary>
@@ -967,6 +1000,9 @@ public sealed class CodeProc : BN
     public Code C;
     public Value Recv;
     public bool Sym; // method object / Symbol#to_proc
+
+    /// <summary>What Method#to_proc returned: a lambda with a receiver of its own.</summary>
+    internal bool FromMethod;
     Site site;
     Refinements active; // for a symbol where refinements are
 
@@ -1096,6 +1132,7 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.Owner = Owner;
         c.CopiedFrom = CopiedFrom;
         c.Name = Name;
+        c.Alias = Alias;
         c.V = V;
         c.Cref = Cref;
         c.Refs = Refs;
@@ -1424,6 +1461,9 @@ public sealed class Send : MN, ICallerAware
 {
     Code caller; // only for a site that asks each time
 
+    /// <summary>public_send, which finds only public methods.</summary>
+    public bool OnlyPublic;
+
     public Code For(Refinements active, Code from)
     {
         var c = (Send)Clone();
@@ -1434,8 +1474,10 @@ public sealed class Send : MN, ICallerAware
 
     (Code, Value[]) R(Value s, Value[] a)
     {
+        if (a.Length == 0)
+            throw Err(CArgumentError, "no method name given");
         var n = Str(a[0]);
-        var m = Resolve(s, n, true, false, Refs);
+        var m = Resolve(s, n, !OnlyPublic, false, Refs, OnlyPublic);
         if (m is ICallerAware aware && (Refs != null || caller != null))
             m = aware.For(Refs, caller);
         return (m, a[1..]);
@@ -1479,16 +1521,10 @@ public sealed class InstExec : MN, ICallerAware
                         "wrong number of arguments (given 0, expected 1..3)"
                     )
             )
-            : s.O is RClass c && b.Scoped ? InClass(c, b, A(s, a))
-            : Un(b.CallN(s, null, A(s, a)));
+            : Un(OnSingleton(b, s).CallN(s, null, A(s, a)));
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
-        s.O is RClass c && b is { Scoped: true }
-            ? await AInClass(c, b, A(s, a))
-            : Un(await b.ACallN(s, null, A(s, a)));
-
-    static async Task<Value> AInClass(RClass c, Proc b, Value[] a) =>
-        Un(await AsBody(b, c).ACallN(c, null, a));
+        Un(await OnSingleton(b, s).ACallN(s, null, A(s, a)));
 }
 
 public delegate Value F0(Value s);
@@ -1554,6 +1590,8 @@ public sealed class Entry
     public static readonly Entry Invalid = new(null, null);
 }
 
+sealed record ProtectedCall(RClass Class, RClass Caller, int Epoch, Refinements Refs, Code Method);
+
 public sealed class Site
 {
     public Entry E = Entry.Invalid;
@@ -1564,6 +1602,9 @@ public sealed class Site
     /// <summary>Must not keep the method, because it depends on more than the class: send(:using, ...).</summary>
     public bool Fresh;
     public bool Reg;
+
+    /// <summary>The last protected method called here, which depends on the class of the caller's self.</summary>
+    internal ProtectedCall Protected;
 
     public Site() { }
 
@@ -1621,6 +1662,7 @@ public sealed class Scope
         Lam,
         Tag,
         Shares, // has no variables of its own: the body of END { }
+        Defines, // a block that contains def, alias or the like
         Refined; // refinements can be active in it, so its calls ask for them
     public HashSet<string> Cap = new();
     public Type Env;
@@ -1667,7 +1709,13 @@ public sealed class ConstSite(string name)
     public readonly string Name = name;
     public int Epoch = -1;
     public Value V;
+
+    /// <summary>Used instead inside of class &lt;&lt; object, where the same code belongs to a different class for each object.</summary>
+    internal KnownConst InSingleton;
 }
+
+/// <summary>The value of a constant for code in one place.</summary>
+sealed record KnownConst(Cref Cref, int Epoch, Value V);
 
 public sealed class RubyError : Exception
 {
@@ -1735,10 +1783,35 @@ public sealed class FiberObj : RBasic
     public FiberObj()
         : base(CFiber) { }
 
+    /// <summary>Makes the Fiber.yield that this Fiber waits in raise an error.</summary>
+    public Value Raise(Value[] a)
+    {
+        if (!Done && t == null)
+            throw Err(CFiberError, "cannot raise exception on unborn fiber");
+        var e = ToRaise(a);
+        if (this == CurFiber)
+            throw e;
+        if (Done)
+            return Resume([]);
+        thrown = e;
+        return Resume([]);
+    }
+
+    Exception thrown;
+
+    /// <summary>What Fiber.yield returns.</summary>
+    internal Value Resumed()
+    {
+        if (thrown is not { } e)
+            return X;
+        thrown = null;
+        throw e;
+    }
+
     public Value Resume(Value[] a)
     {
         if (Done)
-            throw Err(CFiberError, "dead fiber called");
+            throw Err(CFiberError, "attempt to resume a terminated fiber");
         if (Running)
             throw Err(CFiberError, "attempt to resume the current fiber");
         Value v =
@@ -1806,7 +1879,7 @@ public sealed class FiberYield : MN
         var f = CurFiber ?? throw Err(CFiberError, "can't yield from root fiber");
         f.X = x;
         await new FY(f);
-        return f.X;
+        return f.Resumed();
     }
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
@@ -1814,7 +1887,7 @@ public sealed class FiberYield : MN
         var f = CurFiber ?? throw Err(CFiberError, "can't yield from root fiber");
         f.X = A(a);
         await new FY(f);
-        return f.X;
+        return f.Resumed();
     }
 }
 
@@ -2259,7 +2332,7 @@ public static partial class RT
         if (self.O == null || self.O.Frozen)
             throw Err(
                 CFrozenError,
-                "can't modify frozen " + ClassOf(self).Real().Name + ": " + Inspect(self)
+                "can't modify frozen " + ClassOf(self).Real().Label + ": " + Inspect(self)
             );
         if (self.O is not RObject o)
         {
@@ -2301,6 +2374,7 @@ public static partial class RT
     public static void SetVis(Code h, string n)
     {
         h = Lexical(h);
+        h.VisGiven = true;
         h.ModFunc = n == "module_function";
         h.DefVis =
             n == "private" ? Vis.Private
@@ -2325,8 +2399,8 @@ public static partial class RT
     public static Value EvalIn(Value self, RClass c, Value[] a, Refinements active = null)
     {
         var h = new BodyCode { Cref = c == null ? null : new Cref(c, null), DefTarget = c };
-        if (c == null && self.O is RObject)
-            h.DefTarget = Sing(self);
+        if (c == null)
+            (h.IsBody, h.Single) = (true, new(self));
         var k = Host.CompileString(
             Str(a[0]),
             a.Length > 1 ? Str(a[1]) : "(eval)",
@@ -2335,7 +2409,7 @@ public static partial class RT
         );
         k.Refs = active;
         k.Cref = h.Cref;
-        k.DefTarget = h.DefTarget;
+        (k.DefTarget, k.IsBody, k.Single) = (h.DefTarget, h.IsBody, h.Single);
         k.Owner = c;
         return k.Call0(self, null);
     }
@@ -2383,6 +2457,7 @@ public static partial class RT
                     .AsEnumerable()
                     .Reverse()
                     .SelectMany(q => q.Names)
+                    .Where(n => n is not ("it" or ['_', >= '1' and <= '9'])) // these are not variables
                     .Distinct()
                     .Select(n => (Value)RSymbol.Get(n))
                     .ToArray()
@@ -2392,13 +2467,23 @@ public static partial class RT
             (b, elsewhere) = (o, true);
         else if (Str(a[0]).Contains("using")) // it lasts until the end of the string; with a binding, longer
             b.Home = b.Home.Clone();
-        var result = EvalB(
-            Str(a[0]),
-            b,
-            a.Length > 2 && a[2].O is RString f ? f.ToString() : $"(eval at {file}:{line})",
-            a.Length > 3 ? (int)a[3].N : 1
-        );
-        return elsewhere ? Un(result) : result;
+        var around = Lexical(b.Home);
+        var (given, visibility, functions) = (around.VisGiven, around.DefVis, around.ModFunc);
+        try
+        {
+            var result = EvalB(
+                Str(a[0]),
+                b,
+                a.Length > 2 && a[2].O is RString f ? f.ToString() : $"(eval at {file}:{line})",
+                a.Length > 3 ? (int)a[3].N : 1
+            );
+            return elsewhere ? Un(result) : result;
+        }
+        finally
+        {
+            if (!elsewhere) // a bare private in the string ends with it; with a binding it does not
+                (around.VisGiven, around.DefVis, around.ModFunc) = (given, visibility, functions);
+        }
     }
 
     public static (Env, FieldInfo) BLocal(BindObj b, string n)
@@ -2581,6 +2666,8 @@ public static partial class RT
         var c = ClassOf(r);
         int epoch = MethodEpoch;
         var t = Resolve(r, s.Name, s.Fcall, s.Vcall, active);
+        if (t is NoSuchMethod)
+            return t;
         // a site that never asks for refinements, or a method that is the same with any of them
         bool any =
             active == null && caller == null
@@ -2606,7 +2693,8 @@ public static partial class RT
         return t;
     }
 
-    public static Code Resolve(Value r, string n, bool fcall, bool vcall, Refinements active = null)
+    /// <param name="onlyPublic">Protected methods do not count either. Otherwise it is up to the caller to check them.</param>
+    public static Code Resolve(Value r, string n, bool fcall, bool vcall, Refinements active = null, bool onlyPublic = false)
     {
         var t = active != null ? active.Find(ClassOf(r), n) : ClassOf(r).Find(n);
         if (t is LazyCode lz)
@@ -2617,35 +2705,22 @@ public static partial class RT
                 if (c.Cache.GetValueOrDefault(n) == lz) // not redefined meanwhile
                     c.Cache[n] = t;
         }
-        if (t != null && (t.V == Vis.Public || fcall || t.V == Vis.Protected))
+        if (t != null && (t.V == Vis.Public || fcall || t.V == Vis.Protected && !onlyPublic))
             return active != null && IsBuiltInInject(t)
                 ? new InjectIn(t, active)
                 : t;
-        var mm = ClassOf(r).Find("method_missing");
-        if (mm != null && mm.Owner != CBasic)
-            return new Missing(n, mm);
-        throw Err(
-            vcall ? CNameError : CNoMethodError,
-            (
-                t != null ? "private method"
-                : vcall ? "undefined local variable or method"
-                : "undefined method"
-            )
-                + $" '{n}'"
-                + (t != null ? " called" : "")
-                + " for "
-                + Desc(r)
-        );
+        return MissingOr(r, n, vcall, t);
     }
 
-    public static string Desc(Value r) =>
-        r.IsNil ? "nil"
+    public static string Desc(Value r, bool byClass = false) =>
+        byClass ? "an instance of " + ClassOf(r).Real().Label
+        : r.IsNil ? "nil"
         : r.O == TrueO ? "true"
         : r.O == FalseO ? "false"
         : r.O == Main ? "main"
         : r.O is Refinement f ? "module " + f.Label
-        : r.O is RClass c ? (c.IsMod ? "module " : "class ") + c.Name
-        : "an instance of " + ClassOf(r).Real().Name;
+        : r.O is RClass c ? (c.IsMod ? "module " : "class ") + (c.Name ?? c.Label)
+        : "an instance of " + ClassOf(r).Real().Label;
 
     public static void Invalidate(string n)
     {
@@ -2667,13 +2742,18 @@ public static partial class RT
         m.Owner = c;
         m.CopiedFrom = null;
         m.Name = n;
-        if (n is "initialize" or "initialize_copy" or "respond_to_missing?")
+        m.Alias = null;
+        if (Booted)
+            Changing(c);
+        if (n is "initialize" or "initialize_copy" or "initialize_dup" or "initialize_clone" or "respond_to_missing?")
             m.V = Vis.Private;
         if (c is Refinement)
             Refinements.NoteName(n);
         c.M[n] = m;
         if (!Booted)
             return;
+        if (hookNames.Contains(n))
+            hooked = true;
         // AppendLine and append_line are one method, also after Ruby redefines it
         if (NetClass.Twin(c, n) is { } twin && c.M.GetValueOrDefault(twin) is null or NetMethod or { Linked: true })
         {
@@ -2722,25 +2802,34 @@ public static partial class RT
     public static void Fz(RBasic o)
     {
         if (o.Frozen)
-            throw Err(
-                CFrozenError,
-                $"can't modify frozen {o.Class.Real().Name}: {Inspect(o)}"
-                    + (o is RString { FromNet: true } ? " (a .NET string; change a copy, +str, or pass a RubyString)" : "")
-            );
+            throw FrozenErr(o);
+    }
+
+    static RubyError FrozenErr(RBasic o)
+    {
+        var e = MkExc(
+            CFrozenError,
+            $"can't modify frozen {ClassOf(o).Real().Label}: {Inspect(o)}"
+                + (o is RString { FromNet: true } ? " (a .NET string; change a copy, +str, or pass a RubyString)" : "")
+        );
+        IvPut(e, "@__receiver", new Value(o));
+        return new(e);
     }
 
     public static string ExcMsg(RObject e)
     {
         var m = IvAt(e, "@__msg");
-        return m.IsNil ? e.Class.Real().Name : ToS(m);
+        return m.IsNil ? e.Class.Real().Label : ToS(m);
     }
 
     static readonly object singletons = new();
 
     public static RClass Sing(Value v)
     {
-        if (v.O == null || v.O is RSymbol || v.O == FloatTag)
+        if (v.O is null or RSymbol or RBig || v.O == FloatTag)
             throw Err(CTypeError, "can't define singleton");
+        if (v.O == NilO || v.O == TrueO || v.O == FalseO)
+            return v.O.Class; // there is only one of each
         var o = v.O;
         if (o.Class.IsSing && o.Class.Attached == o)
             return o.Class;
@@ -2751,13 +2840,11 @@ public static partial class RT
             RClass sup = o.Class;
             if (o is RClass k && !k.IsMod && k.Super != null)
                 sup = Sing(k.Super);
-            var s = new RClass(
-                "#<Class:" + (o is RClass q ? q.Name : (v.O == Main ? "main" : AnyS(v))) + ">",
-                sup
-            )
+            var s = new RClass(null, sup)
             {
                 IsSing = true,
                 Attached = o,
+                Frozen = o.Frozen,
             };
             if (o is RClass owner)
                 owner.SetSingleton(s);
@@ -2770,7 +2857,9 @@ public static partial class RT
 
     public static Value Alloc(RClass c)
     {
-        if (c.IsMod || c.IsSing)
+        if (c.IsSing)
+            throw Err(CTypeError, "can't create instance of singleton class");
+        if (c.IsMod)
             throw Err(CNoMethodError, "undefined method 'new' for " + Desc(c));
         for (var k = c; k != null; k = k.Super)
         {
@@ -2854,20 +2943,19 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value DefM(Code m, Code from, Proc inBlk, Value self, string n)
     {
-        from = Lexical(from);
-        RClass t =
-            inBlk != null && self.O is RClass k && self.O != inBlk.Self.O
-                ? k
-                : from.DefTarget ?? from.Owner ?? CObject;
-        m.Cref = from.Cref;
-        m.Refs = from.Refs;
-        if (t == CObject && from.DefTarget == null && from.Cref == null && Booted)
-            m.V = Vis.Private;
-        if (from.DefVis != Vis.Public && t == from.DefTarget)
-            m.V = from.DefVis;
+        var at = Lexical(from);
+        var t =
+            !at.IsBody && inBlk != null && self.O is RClass k && self.O != inBlk.Self.O
+                ? k // the block runs in a method that knows nothing of AsBody
+                : DefineeOf(at);
+        m.Cref = at.Cref;
+        m.Refs = at.Refs;
+        m.V = DefaultVisibility(from, t);
+        bool moduleFunction = at.ModFunc && from is not ProcMethod { IsBody: false };
         Def(t, n, m);
-        if (from.ModFunc)
-            Def(Sing(t), n, m.Clone());
+        if (moduleFunction)
+            ModuleFunction(t, n);
+        Tell(t, n, "added");
         return RSymbol.Get(n);
     }
 
@@ -2876,7 +2964,9 @@ public static partial class RT
     {
         m.Cref = from.Cref;
         m.Refs = from.Refs;
+        m.DefTarget = DefineeOf(from); // a def in it does not define singleton methods
         Def(Sing(recv), n, m);
+        Tell(Sing(recv), n, "added");
         return RSymbol.Get(n);
     }
 
@@ -2889,48 +2979,16 @@ public static partial class RT
         Value sup,
         bool hasSup,
         bool mod
-    )
-    {
-        var at = hasScope ? (RClass)scope.O : from.Cref?.C ?? CObject;
-        Value ex = default;
-        bool f = TryOwnConst(at, n, out ex) || TryNetConst(at, n, out ex);
-        if (!f && !hasScope && from.Cref == null && at != CObject)
-            f = TryOwnConst(CObject, n, out ex);
-        if (f)
-        {
-            var q = (RClass)ex.O;
-            if (hasSup && sup.O != q.Super.Real())
-                throw Err(CTypeError, "superclass mismatch for class " + n);
-            return q;
-        }
-        var c = NewClass(
-            at == CObject ? n : at.Name + "::" + n,
-            mod ? null
-                : hasSup
-                    ? (
-                        sup.O as RClass
-                        ?? throw Err(
-                            CTypeError,
-                            "superclass must be an instance of Class (given " + Desc(sup) + ")"
-                        )
-                    )
-                : CObject,
-            mod
-        );
-        if (at.K.TryGetValue(n, out var old) && old.O is Autoload)
-            SetOwnConst(at, n, c);
-        else if (!at.K.TryAdd(n, c)) // another thread was faster
-            return OpenClass(scope, hasScope, from, n, sup, hasSup, mod);
-        Interlocked.Increment(ref ConstEpoch);
-        if (!mod)
-            Inherited(c);
-        return c;
-    }
+    ) => OpenClassAt(scope, hasScope, from, n, sup, hasSup, mod, null);
 
     public static RClass NewClass(string n, RClass s, bool mod)
     {
         if (s is NetClass)
             throw Err(CTypeError, $"cannot inherit from the .NET class {s.Name} yet");
+        if (s is { IsSing: true })
+            throw Err(CTypeError, "can't make subclass of singleton class");
+        if (s == CClass && s != null)
+            throw Err(CTypeError, "can't make subclass of Class");
         var c = new RClass(n, s, mod);
         if (!mod && s != null && s.Class.IsSing)
             Sing(c);
@@ -2963,6 +3021,11 @@ public static partial class RT
     static Value ConstSlow(ConstSite s, Code home)
     {
         int e = ConstEpoch;
+        if (s.InSingleton is { } known && known.Cref == home.Cref && known.Epoch == e)
+            return known.V;
+        bool inSingleton = false;
+        for (var c = home.Cref; c != null; c = c.P)
+            inSingleton |= c.C.IsSing;
         for (var c = home.Cref; c != null; c = c.P)
             if (TryOwnConst(c.C, s.Name, out var v))
                 return Remember(v);
@@ -2973,8 +3036,13 @@ public static partial class RT
         {
             if (Volatile.Read(ref undisclosed) > 0)
                 return v; // maybe only for this thread
-            s.V = v;
-            s.Epoch = e;
+            if (inSingleton)
+                s.InSingleton = new(home.Cref, e, v);
+            else
+            {
+                s.V = v;
+                s.Epoch = e;
+            }
             return v;
         }
     }
@@ -2997,8 +3065,12 @@ public static partial class RT
         foreach (var a in c.Ancestors())
             if (TryOwnConst(a, n, out v) || a is NetNamespace && TryNetConst(a, n, out v))
                 return true;
+        if (!c.Is(CObject))
+            foreach (var a in CObject.Ancestors())
+                if (TryOwnConst(a, n, out v))
+                    return true;
         v = default;
-        return !c.Is(CObject) && TryOwnConst(CObject, n, out v);
+        return false;
     }
 
     /// <summary>What TryConst would find, without loading anything.</summary>
@@ -3011,23 +3083,17 @@ public static partial class RT
         foreach (var a in inherit ? c.Ancestors() : [c])
             if (HasOwnConst(a, n) || a is NetNamespace && TryNetConst(a, n, out _))
                 return true;
-        return inherit && !c.Is(CObject) && HasOwnConst(CObject, n);
+        return inherit && !c.Is(CObject) && CObject.Ancestors().Any(a => HasOwnConst(a, n));
     }
 
     [CompiledCode(1)]
     public static Value ConstIn(Value c, string n)
     {
-        var k = c.O as RClass ?? throw Err(CTypeError, Inspect(c) + " is not a class/module");
+        var k = ModuleOf(c);
         if (TryConst(k, n, out var v))
             return v;
-        var cm = ClassOf(c).Find("const_missing");
-        if (cm != null)
-            return cm.Call1(c, null, RSymbol.Get(n));
-        throw NoConst(k, n);
+        return MissingConst(k, n, null);
     }
-
-    internal static RubyError NoConst(RClass c, string n) =>
-        Err(CNameError, "uninitialized constant " + (c == CObject ? "" : Inspect(c) + "::") + n);
 
     [CompiledCode(1)]
     public static bool ConstDef(Code h, string n)
@@ -3039,44 +3105,10 @@ public static partial class RT
     }
 
     [CompiledCode(1)]
-    public static void ConstSet(Code h, string n, Value v) =>
-        ConstSetIn(h.Cref?.C ?? CObject, n, v);
+    public static void ConstSet(Code h, string n, Value v) => ConstWrite(h, n, v, null);
 
     [CompiledCode(1)]
-    public static void ConstSetIn(Value c, string n, Value v)
-    {
-        var k = (RClass)c.O;
-        if (v.O is RClass { Name: null } q)
-            q.Name = k == CObject ? n : k.Name + "::" + n;
-        SetOwnConst(k, n, v);
-    }
-
-    static RClass[] CvHolders(Code h)
-    {
-        var c = h.Cref?.C ?? CObject;
-        return (c.IsSing && c.Attached is RClass at ? at : c).Ancestors();
-    }
-
-    [CompiledCode(1)]
-    public static Value CvGet(Code h, string n)
-    {
-        foreach (var a in CvHolders(h))
-            if (a.K.TryGetValue(n, out var v))
-                return v;
-        throw Err(CNameError, $"uninitialized class variable {n} in {h.Cref?.C.Name ?? "Object"}");
-    }
-
-    [CompiledCode(1)]
-    public static void CvSet(Code h, string n, Value v)
-    {
-        foreach (var a in CvHolders(h))
-            if (a.K.TryReplace(n, v))
-                return;
-        (h.Cref?.C ?? CObject).K[n] = v;
-    }
-
-    [CompiledCode(1)]
-    public static bool CvDef(Code h, string n) => CvHolders(h).Any(a => a.K.ContainsKey(n));
+    public static void ConstSetIn(Value c, string n, Value v) => ConstWriteAt(c, n, v, null);
 
     [CompiledCode(1)]
     public static Value GvGet(string n) => G.TryGetValue(n, out var variable) ? variable.Read() : NoGlobal(n);
@@ -3340,8 +3372,11 @@ public static partial class RT
             return p;
         if (v.O is RSymbol s)
             return CodeProc.FromSym(s.Name);
-        return Send(v, "to_proc").O as Proc
-            ?? throw Err(CTypeError, "wrong argument type (expected Proc)");
+        if (!Responds(v, "to_proc"))
+            throw Err(CTypeError, $"no implicit conversion of {Kind(v)} into Proc");
+        return Send(v, "to_proc") is { O: Proc made }
+            ? made
+            : throw Err(CTypeError, $"can't convert {Kind(v)} to Proc ({Kind(v)}#to_proc gives {Kind(Send(v, "to_proc"))})");
     }
 
     [MethodImpl(256)]
@@ -3370,14 +3405,11 @@ public static partial class RT
         if (!ClassOf(self).Is(owner))
             throw Err(
                 CTypeError,
-                $"self has wrong type to call super in this context: {ClassOf(self).Real().Name} (expected {Inspect(owner)})"
+                $"self has wrong type to call super in this context: {ClassOf(self).Real().Label} (expected {Inspect(owner)})"
             );
         if (ClassOf(self).Find("method_missing") is { } mm && mm.Owner != CBasic)
             return new Missing(home.Name, mm, true);
-        throw Err(
-            CNoMethodError,
-            $"super: no superclass method '{home.Name}' for {Desc(self)}"
-        );
+        return new NoSuperMethod(home.Name);
     }
 
     /// <summary>For a super without an argument list in a block: the block does not know the arguments of a method made of it.</summary>
@@ -3619,17 +3651,7 @@ public static partial class RT
     public static Value StrV(string s) => new RString(s) { Frozen = true };
 
     [CompiledCode(1)]
-    public static void AliasM(Code from, string n, string o)
-    {
-        var c = Lexical(from).DefTarget ?? CObject;
-        var m = FindForChange(c, o).Clone();
-        var (ow, copied) = (m.Owner, m.CopiedFrom);
-        var nm = m.Name;
-        Def(c, n, m);
-        m.Owner = ow;
-        m.CopiedFrom = copied;
-        m.Name = nm;
-    }
+    public static void AliasM(Code from, string n, string o) => Alias(DefineeOf(from), n, o);
 
     [CompiledCode(1)]
     public static RClass SingV(Value v) => Sing(v);
@@ -3638,8 +3660,7 @@ public static partial class RT
     public static void SetLambda(Proc p) => p.Lambda = true;
 
     [CompiledCode(1)]
-    public static void UndefM(Code from, string n) =>
-        Def(Lexical(from).DefTarget ?? CObject, n, new Undef());
+    public static void UndefM(Code from, string n) => Undefine(DefineeOf(from), n);
 
     [CompiledCode(1)]
     public static Value BigLit(string s) => Big(BigInteger.Parse(s));

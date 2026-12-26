@@ -8,7 +8,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2473 / 2692 (91.9%) |
+| language | 2596 / 2692 (96.4%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/array** | 2814 / 2884 (97.6%) |
 | **core/string** | 3843 / 3944 (97.4%) |
@@ -16,10 +16,10 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/env**, **core/dir** | 97.5%, 93.5% |
 | **library/stringio** | 681 / 694 (98.1%) |
 | core/enumerable, core/symbol, core/rational | 86% - 93% |
-| core/kernel, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/module, core/exception | 60% - 80% |
+| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 60% - 84% |
 | core/regexp, core/range, core/struct | 51% - 53% |
-| core/enumerator, core/fiber, core/proc, core/file | 23% - 36% |
-| all selected areas | 14715 / 17624 (83.5%) |
+| core/enumerator, core/fiber, core/proc, core/file | 28% - 39% |
+| all selected areas | 15152 / 17624 (86.0%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
@@ -40,7 +40,6 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning for duplicated keys in a Hash literal, nor
   when `ruby2_keywords` does not apply to a method
 - `ß` / `ss` in case-insensitive regexes; `String#crypt`; pack's `p` and `P`
-- `BEGIN` ordering, `private_constant`
 - `$.` is not set by reading, and `ARGF` (`$<`) does not exist
 - Writing to a closed pipe (`| head -1`) is not an `Errno::EPIPE`, because .NET ignores it: the program runs on
 - `$~` and friends are per thread, not per frame
@@ -48,6 +47,10 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
   `class_eval` see no local variables, and a `return` in them ends only that code
 - `exit` in a `Thread` ends the program without running the `ensure` blocks of the main thread. A signal such as Ctrl-C ends it without
   `at_exit` blocks
+- Methods are Procs that know their receiver: there are no classes `Method` and `UnboundMethod`. `private` called through `send` in a
+  `Class.new { }` block does not act on the methods after it. Strings given to `instance_eval` do not see the caller's constants
+  and class variables. `load(file, module)` ignores the module. `TOPLEVEL_BINDING` has no local variables
+- `Fiber#raise` cannot raise in a Fiber that is waiting for the current one
 - `return` in `class << self` inside a method ends only that body instead of the method; in an `eval` there it raises `LocalJumpError`
 - Files using `eval` or `binding` cannot be saved to a DLL or cached
 - Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,

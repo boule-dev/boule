@@ -224,11 +224,12 @@ public static partial class RT
     // not one of the usual delegates, because it has to know keywords from a Hash
     sealed class RaiseMethod : MN
     {
-        public override Value CallN(Value s, Proc b, Value[] a) => throw ToRaise(a);
+        public override Value CallN(Value s, Proc b, Value[] a) =>
+            s.O is FiberObj fiber ? fiber.Raise(a) : throw ToRaise(a);
     }
 
     /// <summary>What Kernel#raise throws for its arguments.</summary>
-    static Exception ToRaise(Value[] a)
+    internal static Exception ToRaise(Value[] a)
     {
         bool noCause = false;
         Value? cause = null;

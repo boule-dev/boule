@@ -35,6 +35,7 @@ public static class Bootstrap
         Refinements.ForgetOperators();
         foreach (var method in RT.CObject.M.Values)
             method.V = Vis.Public;
+        RT.HideFunctions();
     }
 
     /// <summary>The prelude uses more of the runtime than other code may, so it has to come from the same build.</summary>

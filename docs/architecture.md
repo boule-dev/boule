@@ -43,6 +43,9 @@ of `refine`. There every call goes through `RT.LookIn` instead of `RT.Look`. All
 - `Refinements.First` is the only place that decides which method wins, for calls and for `super`: the refinements of a class go
   before the modules prepended to it, at the class's place among the ancestors.
 - A block that runs as a class body (`Module.new {}`, `class_eval {}`, `refine {}`) runs as a copy with a `Home` of its own (`RT.AsBody`).
+- A call with a receiver looks its method up with `RT.LookFrom`, which also gets `self`: whether a protected method may be called
+  depends on it. Such methods are never in the site's cache, but in `Site.Protected`, together with the class of the caller.
+- A method that is missing or hidden resolves to `NoSuchMethod`, which raises when it is called, so that the error has the arguments.
 - `for` compiles to a call of `each` with a block that has no variables of its own, because `each` may be a refined one.
 - Built-in methods that depend on their caller, such as `send` or `respond_to?`, are `ICallerAware`: the call site asks for a copy that
   knows the refinements.

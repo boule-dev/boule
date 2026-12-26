@@ -500,6 +500,8 @@ public sealed class Compiler
 
     RBasic Run(Node root)
     {
+        if (root is ProgramNode { statements: StatementsNode all } && all.body.Any(n => n is PreExecutionNode))
+            all.body = [.. all.body.Where(n => n is PreExecutionNode), .. all.body.Where(n => n is not PreExecutionNode)];
         if (root is ProgramNode program && (root.Flags & Loader.Refines) != 0)
         {
             ScopedBlocks = true;
@@ -684,6 +686,8 @@ public sealed class Compiler
         {
             if (d.receiver != null && x != unit)
                 Walk(d.receiver, s);
+            if (d.receiver == null && x != unit)
+                NoteDefinition(s);
             if ((Lazy || save != null) && x != unit)
                 return;
             var q = New(x, s, false);
@@ -716,6 +720,18 @@ public sealed class Compiler
         }
         if (x is ProgramNode)
             s = New(x, s, s != null);
+        if (
+            x
+            is AliasMethodNode
+                or UndefNode
+                or CallNode
+                {
+                    receiver: null or SelfNode,
+                    name: "private" or "public" or "protected" or "module_function" or "attr" or "attr_reader" or "attr_writer"
+                        or "attr_accessor" or "define_method" or "eval" or "binding"
+                }
+        )
+            NoteDefinition(s);
         if (x is CallNode { receiver: null, name: "eval" or "binding" or "local_variables" })
             for (var q = s; q != null; q = q.Block ? q.P : null)
                 (q.All, q.Tag) = (true, true); // the code can also return from here
@@ -781,6 +797,13 @@ public sealed class Compiler
         }
         var ss = s;
         x.Kids(k => Walk(k, ss));
+    }
+
+    /// <summary>The blocks around a definition need their own place for it when they run as the body of a class: RT.AsBody.</summary>
+    static void NoteDefinition(Scope s)
+    {
+        for (; s is { Block: true }; s = s.P)
+            s.Defines = true;
     }
 
     /// <summary>The scope whose variables Prism means by a depth.</summary>
@@ -1873,7 +1896,7 @@ sealed class Fn
                 else
                     E(x.parent);
                 Str(x.name);
-                R("ConstIn");
+                R("ConstAt");
                 break;
             case LocalVariableWriteNode x:
                 W(x, x.value);
@@ -2859,19 +2882,22 @@ sealed class Fn
                 Home();
                 Str(x.name);
                 L(v);
-                R("ConstSet");
+                Place(n);
+                R("ConstWrite");
                 break;
             case ConstantOrWriteNode x:
                 Home();
                 Str(x.name);
                 L(v);
-                R("ConstSet");
+                Place(n);
+                R("ConstWrite");
                 break;
             case ConstantTargetNode x:
                 Home();
                 Str(x.name);
                 L(v);
-                R("ConstSet");
+                Place(n);
+                R("ConstWrite");
                 break;
             case ConstantPathNode x:
                 AssignIn(x, x.parent, x.name, v);
@@ -2886,13 +2912,15 @@ sealed class Fn
                 Home();
                 Str(x.name);
                 L(v);
-                R("ConstSet");
+                Place(n);
+                R("ConstWrite");
                 break;
             case ConstantAndWriteNode x:
                 Home();
                 Str(x.name);
                 L(v);
-                R("ConstSet");
+                Place(n);
+                R("ConstWrite");
                 break;
             case ConstantPathTargetNode x:
                 AssignIn(x, x.parent, x.name, v);
@@ -2953,6 +2981,9 @@ sealed class Fn
         }
     }
 
+    /// <summary>Where a constant is written, for messages that say so later.</summary>
+    void Place(Node n) => Str($"{C.File}:{n.Line}");
+
     /// <summary>Assigns a constant written as parent::name or ::name.</summary>
     void AssignIn(Node n, Node parent, string name, LocalBuilder v)
     {
@@ -2967,7 +2998,8 @@ sealed class Fn
             E(parent);
         Str(name);
         L(v);
-        R("ConstSetIn");
+        Place(n);
+        R("ConstWriteAt");
     }
 
     /// <summary>What targets of an assignment consist of, if it was evaluated before the value; see Prepare.</summary>
@@ -3412,7 +3444,7 @@ sealed class Fn
         var cur = T();
         L(p);
         Str(t.name);
-        R(m == 1 ? "ConstTry" : "ConstIn");
+        R(m == 1 ? "ConstTry" : "ConstAt");
         St(cur);
         var end = g.DefineLabel();
         if (m != 0)
@@ -3430,7 +3462,8 @@ sealed class Fn
         L(p);
         Str(t.name);
         L(cur);
-        R("ConstSetIn");
+        Place(t);
+        R("ConstWriteAt");
         g.MarkLabel(end);
         L(cur);
         Fr(b, cur, p);
@@ -4180,8 +4213,14 @@ sealed class Fn
     {
         var c = C.Class(x, "class_" + name, null, body, typeof(M0)).Item2;
         var par = (path as ConstantPathNode)?.parent;
-        LocalBuilder p = par != null ? ET(par) : null,
-            sv = sup != null ? ET(sup) : null;
+        LocalBuilder p = par != null ? ET(par) : null;
+        if (path is ConstantPathNode { parent: null })
+        {
+            p = T();
+            R("TopConsts");
+            St(p);
+        }
+        LocalBuilder sv = sup != null ? ET(sup) : null;
         g.Emit(Newobj, c);
         if (p != null)
             L(p);
@@ -4196,7 +4235,8 @@ sealed class Fn
             Nl();
         I(sv != null ? 1 : 0);
         I(mod ? 1 : 0);
-        R("OpenClass");
+        Place(x);
+        R("OpenClassAt");
         Home();
         R("RunBody");
         if (p != null)
@@ -4311,7 +4351,7 @@ sealed class Fn
                     {
                         R("TopConsts");
                         Str(x.name);
-                        R("ConstInDef");
+                        R("ConstAtDefined");
                     },
                     "constant"
                 );
@@ -4324,7 +4364,7 @@ sealed class Fn
                             {
                                 E(x.parent);
                                 Str(x.name);
-                                R("ConstInDef");
+                                R("ConstAtDefined");
                             },
                             "constant"
                         )
@@ -4380,8 +4420,16 @@ sealed class Fn
                                 {
                                     E(x.receiver);
                                     Str(x.name);
-                                    I(x.receiver is SelfNode ? 1 : 0);
-                                    RIn("DefdM");
+                                    if (s.Refined)
+                                    {
+                                        I(0);
+                                        RIn("DefdM");
+                                    }
+                                    else
+                                    {
+                                        Self();
+                                        R("MethodDefined");
+                                    }
                                 },
                                 "method"
                             )
@@ -4460,17 +4508,17 @@ sealed class Fn
     }
 
     // ---- calls
+    readonly HashSet<Node> visible = new(); // calls whose result goes through DefinedHere
+
     void Look(string n, LocalBuilder r, bool fcall, bool vcall = false, bool fresh = false)
     {
         K(new Site(n, fcall, vcall, fresh));
         L(r);
         if (s.Refined)
-        {
             Home();
-            R("LookIn");
-        }
-        else
-            R("Look");
+        if (!fcall) // whether it may call a protected method depends on self
+            Self();
+        R("Look" + (s.Refined ? "In" : "") + (fcall ? "" : "From"));
     }
 
     void Send1(string n, LocalBuilder r, LocalBuilder a, bool fc)
@@ -4625,7 +4673,7 @@ sealed class Fn
         Self();
         Home();
         Blk();
-        R(C.ScopedBlocks || C.Sc[b].Refined ? "InitProcIn" : "InitProc");
+        R(C.ScopedBlocks || C.Sc[b].Refined || C.Sc[b].Defines ? "InitProcIn" : "InitProc");
     }
 
     void Prop(LocalBuilder p)
@@ -4777,6 +4825,26 @@ sealed class Fn
             attr = (c.Flags & CallNodeFlags.ATTRIBUTE_WRITE) != 0,
             fc = c.receiver == null || (c.Flags & CallNodeFlags.IGNORE_VISIBILITY) != 0,
             vc = (c.Flags & CallNodeFlags.VARIABLE_CALL) != 0;
+        if (c is { receiver: ConstantReadNode { name: "Module" }, name: "nesting", block: null } && av.Length == 0)
+        {
+            E(c.receiver);
+            Home();
+            R("Nesting");
+            return;
+        }
+        if (
+            c is { receiver: null or SelfNode, name: "attr" or "attr_reader" or "attr_writer" or "attr_accessor" or "define_method" }
+            && !(s.N is DefNode && !s.Block)
+            && visible.Add(c)
+        )
+        {
+            CallE(c);
+            Self();
+            Str(c.name);
+            Home();
+            R("DefinedHere");
+            return;
+        }
         if (c.receiver == null && c.block == null && av.Length == 0)
         {
             if (c.name == "block_given?")
@@ -4787,12 +4855,19 @@ sealed class Fn
                 R("Bool");
                 return;
             }
-            if (c.name is "private" or "public" or "protected" or "module_function")
+            // in a method they could be anything, and would only change that call
+            if (c.name is "private" or "public" or "protected" or "module_function" && !(s.N is DefNode && !s.Block))
             {
                 Home();
                 Str(c.name);
                 R("SetVis");
                 Nl();
+                return;
+            }
+            if (c.name == "__callee__")
+            {
+                Home();
+                R("CalleeName");
                 return;
             }
             if (c.name == "__method__")

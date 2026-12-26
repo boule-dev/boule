@@ -326,7 +326,7 @@ public sealed class NetClass : RClass
             ? o
             : throw RT.Err(
                 RT.CTypeError,
-                $"no implicit conversion of {(v.IsNil ? "nil" : RT.ClassOf(v).Real().Name)} into {into}"
+                $"no implicit conversion of {(v.IsNil ? "nil" : RT.ClassOf(v).Real().Label)} into {into}"
             );
 
     /// <summary>The object for a new key of a dictionary.</summary>
@@ -515,7 +515,7 @@ public sealed class NetClass : RClass
             this,
             "inspect",
             new Bi0(s =>
-                NetMethod.Guard(() => $"#<{RT.ClassOf(s).Real().Name}: {T(s)}>")
+                NetMethod.Guard(() => $"#<{RT.ClassOf(s).Real().Label}: {T(s)}>")
             )
         );
         if (Type == typeof(Exception))

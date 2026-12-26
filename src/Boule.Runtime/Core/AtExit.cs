@@ -190,7 +190,7 @@ public static partial class RT
         }
         catch (Exception) // the error's own message method raised
         {
-            report = $"{Backtrace.MainFile ?? "boule"}: unhandled exception ({ErrorOf(e).Class.Real().Name})\n";
+            report = $"{Backtrace.MainFile ?? "boule"}: unhandled exception ({ErrorOf(e).Class.Real().Label})\n";
         }
         if (ErrorOf(e) != null && Environment.GetEnvironmentVariable("BOULE_TRACE") != null)
             report += e.StackTrace + "\n";

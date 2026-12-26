@@ -92,7 +92,7 @@ public static partial class RT
                 return RangeOf(r, arr.L) is { } q
                     ? new RArray(arr.A[q.Start..(q.Start + q.Length)])
                     : Nil;
-            if (a[0].O is RObject && ClassOf(a[0]).Real().Name == "Enumerator::ArithmeticSequence")
+            if (a[0].O is RObject && ClassOf(a[0]).Real().Label == "Enumerator::ArithmeticSequence")
                 return Send(s, "__aref_seq", a[0]);
             return arr.Get(ToLong(a[0]));
         };

@@ -2724,3 +2724,194 @@ def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
 u = Time.utc(2005, 1, 2, 3, 4, 5)
 ["%99999999999Y", "%2147483648d|%d", "%::::a", "%::::z", "%:::z", "%::::", "%:::::z", "%:a", "%::::Y"].each { |f| t { u.strftime(f) } }
 t { Time.allocate.to_i }; t { Time.allocate.year }; t { Time.allocate + 1 }; t { Time.new("2000-01-02 03:04:05\0") }; class T2 < Time; end; t { T2.allocate.dup.class }
+### definitions
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message.gsub(/0x\h+/, "0x")}#{(" " + [e.name, (e.receiver rescue :none)].inspect.gsub(/0x\h+/, "0x")) if NameError === e}"; end; puts "#{n}: #{r.inspect}"; end
+class A
+  private
+  attr_reader :a
+  attr_accessor :b
+  define_method(:dm) { 1 }
+  def self.s; 1; end
+  def m; end
+  public
+  def pub; def nested; end; nested; end
+end
+t(1) { A.private_instance_methods(false).sort }
+t(2) { A.new.pub; A.private_method_defined?(:nested) }
+o = Object.new
+t(3) { o.instance_eval { def x1; 1; end }; o.singleton_methods }
+
+t(5) { A.instance_eval { def x3; 3; end }; A.x3 }
+t(6) { A.class_eval { def x4; 4; end; alias x5 x4; undef m }; [A.new.x4, A.new.x5, A.new.respond_to?(:m, true)] }
+t(7) { c = Class.new { def a; 1; end; private; def b; 2; end; def self.c; 3; end; alias z a; attr_reader :kk; public; attr_reader :jj }; [c.new.a, c.c, c.private_instance_methods(false).sort, c.new.z] }
+t(8) { 1.instance_eval { def zz; end } }
+t(9) { m = Module.new { module_function; def f; 5; end }; m.f }
+t(10) { c = Class.new { [1].each { def deep; 6; end } }; c.new.deep }
+t(11) { c = Class.new { define_method(:mk) { def made; 7; end } }; x = c.new; x.mk; [c.method_defined?(:made, false), x.made] }
+t(12) { o = Object.new; def o.sm; def inner; 8; end; end; o.sm; [o.singleton_methods, Object.method_defined?(:inner), Object.private_method_defined?(:inner)] }
+t(13) { A.class_eval { Module.nesting } }
+module MM; class CC; N = Module.nesting; def self.n; Module.nesting; end; class << self; def q; Module.nesting; end; end; end; end
+t(14) { MM::CC::N }; t(15) { MM::CC.n }; t(16) { MM::CC.q }
+t(17) { A.class_eval "def ce; __method__; end; private; def ce2; end; private_instance_methods(false).include?(:ce2)" }
+t(18) { class B0; def orig; [__method__, __callee__]; end; alias al orig; alias_method :am, :orig; end; b = B0.new; [b.orig, b.al, b.am] }
+t(19) { class AMod; def self.method_added(n); (@l ||= []) << n; end; def self.l = @l; def a; end; define_method(:b) {}; attr_reader :c; alias d a; alias_method :e, :a; def self.singleton_method_added(n); @l << [:s, n]; end; def self.foo; end; end; AMod.l }
+t(20) { class AMod; remove_method :a; undef_method :b; end }
+t(21) { class AMod; def self.method_removed(n) = @l << [:rm, n]; def self.method_undefined(n) = @l << [:un, n]; undef c; remove_method :d; end; AMod.l }
+t(22) { Class.new { private def pp1; end; public; protected def pp2; end }.then { |c| [c.private_instance_methods(false), c.protected_instance_methods(false)] } }
+t(23) { class A; private def foo1; end; def foo2; end; end; A.public_instance_methods(false).include?(:foo2) }
+t(24) { class A; undef nope; end }
+t(25) { class A; alias x nope; end }
+t(26) { class A; remove_method :nope; end }
+t(27) { class A; undef_method :nope; end }
+t(28) { A.instance_method(:nope) }
+t(29) { A.freeze; class A; def fr; end; end }
+t(30) { o = Object.new.freeze; def o.x; end }
+t(31) { class A; alias yy pub; end }; t(32) { class A; undef pub; end }; t(33) { A.define_method(:q) {} }; t(34) { A.const_set(:QQ, 1) }; t(35) { class A; ZZ = 1; end }; t(36) { class A; @@z = 1; end }
+t(37) { Object.new.freeze.singleton_class.frozen? }
+t(38) { o = Object.new; s = o.singleton_class; o.freeze; s.frozen? }
+t(39) { A.attr_reader :kk }
+### constants
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message.gsub(/0x\h+/, "0x")}#{(" " + [e.name, (e.receiver rescue :none)].inspect.gsub(/0x\h+/, "0x")) if NameError === e}"; end; puts "#{n}: #{r.inspect}"; end
+X1 = 1
+class P1; PC = 1; PUB = 2; class Inner; end; private_constant :PC, :Inner; def self.g; PC; end; def self.h; self::PC; end; end
+class P2 < P1; def self.g2; PC; end; end
+t(1) { P1::PC }; t(2) { P1.g }; t(3) { P1.h }; t(4) { P2::PC }; t(5) { P2.g2 }; t(6) { [defined?(P1::PC), defined?(P1::PUB), P1.constants, P1.const_defined?(:PC)] }
+t(7) { P1.const_get(:PC) }; t(8) { class P1::Inner; end }; t(9) { module P1::Inner; end }; t(10) { P1.send(:private_constant, :NOPE) }
+t(11) { P1::X1 }; t(12) { P1.const_get(:X1) }; t(13) { P1.const_get("Inner") }; t(14) { Object.const_get("P1::PUB") }; t(15) { P1.const_get(:foo) }; t(16) { P1.const_set("foo", 1) }; t(17) { P1.const_set(:NEW, 1) }
+t(18) { module Comparable; end; Comparable::X1 }; t(19) { P1.public_constant :PC; P1::PC }
+t(20) { nil::X }; t(21) { 5::A }; t(22) { eval "5::A = 1" }; t(23) { class nil::Foo; end }; t(24) { class X1; end }; t(25) { module P1; end }
+t(27) { class P1 < String; end }; t(28) { class Zz < 5; end }; t(29) { class Zz < Comparable; end }; t(30) { Class.new(Class) }; t(31) { Class.new(P1.singleton_class) }; t(32) { Class.new(5) }; t(33) { class Zz < P1.singleton_class; end }
+t(34) { m = Module.new; m::B = Module.new; n = m::B.name.sub(/0x\h+/,'XX'); MNEW = m; [n, m::B.name] }
+t(35) { m = Module.new; m.module_eval "class C9; end; module D9; class E9; end; end"; a = m::D9::E9.name.sub(/0x\h+/,'XX'); MNEW2 = m; [a, m::D9::E9.name, m::C9.name] }
+t(36) { Class.new.name }; t(37) { P1.singleton_class.name }; t(38) { [P1.singleton_class.inspect, P1.singleton_class.singleton_class.inspect, nil.singleton_class, P1.singleton_class.superclass, P1.singleton_class.singleton_class.superclass] }
+t(39) { P1.singleton_class.new }; t(40) { P1.singleton_class.allocate }; t(41) { Object.new.singleton_class.new }; t(42) { 1.singleton_class }; t(43) { :a.singleton_class }; t(44) { (2**70).singleton_class }; t(45) { 1.5.singleton_class }
+t(46) { foo_bar }; t(47) { nil.foo_bar(1) }; t(48) { P1.foo_bar }; t(49) { P1.new.instance_eval { foo_bar } }
+t(50) { @@tl }; t(51) { @@tl = 1 }; t(52) { class CvA; def g; @@cv; end; end; CvA.new.g }
+t(53) { class CvP; end; class CvC < CvP; @@ov = 1; def self.g; @@ov; end; end; class CvP; @@ov = 2; end; CvC.g }
+t(54) { P1.class_variable_get(:@@nope) }; t(55) { P1.class_variable_get("nope") }; t(56) { P1.class_variable_set("nope", 1) }; t(57) { P1.remove_class_variable(:@@x) }
+t(58) { class CvA; class << self; @@in = 5; def z; @@in; end; end; end; [CvA.class_variables, CvA.z] }
+t(59) { class PV; private def pr; end; protected def pt; end; def self.d(o); [defined?(o.pr), defined?(o.pt)]; end; def d(o); [defined?(o.pr), defined?(o.pt), defined?(self.pr), defined?(pr)]; end; end; [PV.d(PV.new), PV.new.d(PV.new), defined?(PV.new.pt)] }
+t(60) { TOPLEVEL_BINDING.receiver }
+t(61) { class IC; attr_reader :l; def initialize; @l = []; end; def initialize_copy(o); @l = [:copy]; end; def initialize_dup(o); super; @l << :dup; end; def initialize_clone(o, freeze: nil); super; @l << [:clone, freeze]; end; end; [IC.new.dup.l, IC.new.clone.l, IC.new.clone(freeze: true).l] }
+t(62) { [1].each { p [_1, binding.local_variables.include?(:_1), local_variables.include?(:_1)] } ; [2].each { it; p local_variables.include?(:it) } }
+t(63) { 5.puts }; t(64) { Object.new.format("%d", 1) }; t(65) { Kernel.format("%d", 1) }; t(66) { [5.respond_to?(:puts), 5.respond_to?(:puts, true)] }; t(67) { Kernel.puts "k" }
+t(68) { class At; attr :a, :b; attr_accessor "c"; end; At.instance_methods(false).sort }; t(69) { class At; attr_reader "1a"; end }; t(70) { class At; p attr_accessor(:q), attr_reader(:r), attr_writer(:s), (def x; end), define_method(:y) {}, alias_method(:z, :y); end }
+t(71) { P1.define_method(:zz, P1) }; t(72) { P1.send(:remove_const, :Nope) }; t(73) { class A1; private; def pp; end; public def pub; end; def still; end; end; A1.private_instance_methods(false).sort }
+t(74) { o = Object.new; def o.foo; end; o.singleton_class.instance_methods(false) }; t(75) { [P1.superclass, BasicObject.superclass, P2.subclasses, P1.subclasses] }; t(76) { P1.instance_method(:object_id).name }
+t(77) { foo(&5) }; t(78) { [1].each(&Object.new) }; t(79) { class WW; def m; undef_me; end; private def undef_me; 7; end; end; WW.new.undef_me }; t(80) { class WW; protected def pq; end; end; WW.new.pq }
+### mixing
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message.gsub(/0x\h+/, "0x")}#{(" " + [e.name, (e.receiver rescue :none)].inspect.gsub(/0x\h+/, "0x")) if NameError === e}"; end; puts "#{n}: #{r.inspect}"; end
+f = Fiber.new { begin; Fiber.yield 1; rescue => e; Fiber.yield [e.class, e.message]; end; :end }
+t(1) { f.resume }; t(2) { f.raise "boom" }; t(3) { f.resume }; t(4) { f.raise "x" }
+g = Fiber.new { 1 }; t(5) { g.raise "x" }; t(6) { g.resume; g.raise ArgumentError, "no" }
+h = Fiber.new { Fiber.yield }; h.resume; t(7) { h.raise IOError }; t(8) { h.alive? }
+t(9) { [1.coerce(2), 1.coerce(2.5), 1.5.coerce(2), (1.coerce("2")), (1.coerce(nil) rescue $!.message)] }
+module AF; def self.append_features(m); ($log ||= []) << [:af, m]; super; end; def q; 1; end; end
+class AFC; include AF; end; t(10) { [$log, AFC.new.q] }
+module PF; def self.prepend_features(m); $log << [:pf, m]; super; end; end; class AFC; prepend PF; end; t(11) { [$log, AFC.ancestors.first(3)] }
+module EF; def self.extend_object(o); $log << :ef; super; end; def ef; 2; end; end; t(12) { o = Object.new; o.extend(EF); [o.ef, $log.last] }
+module NF; def self.append_features(m); end; end; class AFC; include NF; end; t(13) { AFC.include?(NF) }
+t(14) { Class.new.send(:append_features, Object) }; t(15) { AFC.include }; t(16) { AFC.include(5) }; t(17) { AFC.include(Class) }
+t(18) { BasicObject::BasicObject }
+class S9 < Struct.new(:a?, :b); end; t(19) { S9.new(1, 2).to_a }
+t(20) { x = +'t'; class << x; define_method :foo, method(:to_s).to_proc; end; x.foo.size > 3 }
+t(21) { frozen = Module.new.freeze; frozen.include(Comparable) }; t(22) { AFC.freeze.include(Enumerable) }
+### visibility
+def t(n); r = begin; yield; rescue NoMethodError => e; "#{e.message.gsub(/0x\h+/, "0x")} #{[e.name, e.args]}"; end; puts "#{n}: #{r.inspect}"; end
+class V
+  def initialize(n) = @n = n
+  def more?(o) = n > o.n
+  def own = self.hidden
+  def set(o) = o.level = 3
+  def each_one(list) = list.map { it.n }
+  protected attr_reader :n
+  private def hidden = 1
+  private def level=(x)
+    @n = x
+  end
+  def safe(o) = o&.hidden
+end
+class W < V; def look(o) = o.n; end
+class Other; def look(o) = o.n; end
+a, b = V.new(2), V.new(1)
+t(1) { a.more?(b) }; t(2) { a.own }; t(3) { a.set(b) }; t(4) { a.each_one([a, b]) }; t(5) { a.n }; t(6) { a.hidden }; t(7) { a.safe(b) }; t(8) { a.safe(nil) }
+t(9) { W.new(5).look(a) }; t(10) { Other.new.look(a) }; t(11) { a.send(:hidden) }; t(12) { a.public_send(:hidden) }; t(13) { a.hidden(1, 2) }
+class Missing; def method_missing(n, *a) = [n, a]; def respond_to_missing?(...) = true; private def x = 1; end
+t(14) { Missing.new.x(4) }; t(15) { a.respond_to?(:n) }; t(16) { a.instance_eval { n + hidden } }
+class V; public :hidden; end
+t(17) { a.hidden }
+class V; private :hidden; end
+2.times { t(18) { a.hidden } }
+### visibility_given
+private
+def g1 = 1
+p Object.private_method_defined?(:g1)
+begin; 5.g1; rescue NoMethodError => e; puts e.message; end
+[1].each { private; def g2 = 1 }
+p Object.private_method_defined?(:g2)
+public
+def g3 = 1
+p Object.public_method_defined?(:g3)
+eval "private; def g4 = 1"
+def g5 = 1
+p Object.private_method_defined?(:g4), Object.public_method_defined?(:g5)
+class A; eval "private; def x = 1"; def y = 1; end; p A.private_instance_methods(false)
+class A2; private; eval "def x = 1; public"; def y = 1; end; p A2.private_instance_methods(false)
+class A3; binding.eval "private"; def y = 1; end; p A3.private_instance_methods(false)
+class A4; def self.method_added(n) = print("+", n, " "); def self.singleton_method_added(n) = print("s+", n, " "); define_singleton_method(:l) { }; end
+class A5 < A4; def self.method_added(n) = print("5+", n, " "); public :to_s; private :to_s; end; puts
+class S1; def x = 1; end; class S2 < S1; def self.method_added(n) = print("+", n, " "); public :x; end
+p S2.instance_methods(false); class S1; def x = 2; end; p S2.new.x
+class S3; class << self; public :new; end; end; p S3.singleton_methods(false)
+class Z; def q(*) = super; end
+begin; Z.new.q(3, 4); rescue NoMethodError => e; p e.message, e.name, e.args; end
+
+### protected_refined
+module R; refine String do; def pro(o) = o.pq; protected def pq = 2; end; end
+using R
+p "a".pro("b")
+begin; "a".pq; rescue NoMethodError => e; puts e.message; end
+class C; def t = "a".pq; end
+begin; C.new.t; rescue NoMethodError => e; puts e.message; end
+
+### singleton_constant
+SS = String.singleton_class
+p SS, SS.name, SS.to_s, SS.singleton_class
+begin; SS.foo; rescue NoMethodError => e; puts e.message; end
+K = Class.new { const_set :A, 1 }
+begin; Object.const_get("K::A::B"); rescue TypeError => e; puts e.message; end
+
+### class_variable_holder
+class C1; @@a = 1; def a = @@a; def a=(x); @@a = x; end; end
+class C2 < C1; def b = @@a; def c = @@z; end
+def t
+  yield
+rescue => e
+  puts e.message
+end
+c = C2.new
+2.times { p c.b; c.a += 1 }
+C1.class_variable_set(:@@a, 5); p c.b
+t { c.c }
+module M; @@z = 9; end
+C1.include M; p c.c
+C2.class_variable_set(:@@y, 1); p C2.class_variables.sort, C1.class_variables.sort
+p C1.remove_class_variable(:@@a)
+t { C1.new.a }
+Object.class_variable_set(:@@z, 1)
+t { C2.class_variable_get(:@@z) }
+
+### visibility_refined
+module R
+  refine Integer do
+    def twice = self * 2
+    private def secret = 7
+    def reveal = secret
+  end
+end
+using R
+p 4.twice, 4.reveal
+begin; 4.secret; rescue NoMethodError => e; puts e.message; end
+class K; protected def pr = 5; public def ask(o) = o.pr; end
+p K.new.ask(K.new)
+begin; K.new.pr; rescue NoMethodError => e; puts e.message.gsub(/0x\h+/, "0x"); end
