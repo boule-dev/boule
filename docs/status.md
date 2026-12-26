@@ -32,7 +32,7 @@ Regex fuzzing: 95,988 of 96,000 matches agree with Onigmo.
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning for duplicated keys in a Hash literal, nor
   when `ruby2_keywords` does not apply to a method
 - `ß` / `ss` in case-insensitive regexes; `String#crypt`; pack's `p` and `P`
-- `redo`, `BEGIN` ordering, `private_constant`, `Exception#cause`
+- `BEGIN` ordering, `private_constant`, `Exception#cause`
 - `$~` and friends are per thread, not per frame
 - `eval` works only when called without a receiver or on a Binding, so not as `Kernel.eval`. Strings given to `instance_eval` and
   `class_eval` see no local variables, and a `return` in them ends only that code
