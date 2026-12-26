@@ -267,7 +267,8 @@ Logger.Log("start", "one");          // RubyException, a FrozenError
 Lists and dictionaries are never copied behind your back: both languages work on the same object.
 
 **A .NET list in Ruby is an Array, a dictionary is a Hash.** This is true for everything that implements `IList`, `IList<T>`,
-`IDictionary` or `IDictionary<K, V>`, including one-dimensional .NET arrays.
+`IDictionary` or `IDictionary<K, V>`, including one-dimensional .NET arrays. A class that has only `IReadOnlyList<T>` or
+`IReadOnlyDictionary<K, V>` is a read-only Array or Hash.
 
 ```ruby
 # prices is a List<int>, stock a Dictionary<string, int>
@@ -288,9 +289,17 @@ stock.reject! { |name, n| n == 0 }   # changes the Dictionary
   its end with gaps, since there is no nil to fill them: `IndexError`.
 - A .NET array cannot change its size, and some collections are read-only: `NotSupportedException`. Everything else
   works: `array.sort!`, `array.map!`.
+- A class with only `IReadOnlyList<T>` or `IReadOnlyDictionary<K, V>` can be read like any Array or Hash. Methods that change it, such as
+  `<<` or `sort!`, always raise `NotSupportedException`, even if there is nothing to change. `frozen?` is still false, because the
+  class may change in other ways: if it has a `Clear`, an `Insert` or an indexer with a setter of its own, `list.clear`,
+  `list.insert` and `list[0] = x` use that. `list.dup` is an ordinary Array. A class with both interfaces is an Array.
+  Methods that read all elements use the enumerator of the class, not its indexer.
+  Runnable example: [examples/readonly](../examples/readonly/Program.cs).
 - `==`, `eql?` and `hash` compare the contents, so as a key of a Hash a list counts by what is in it.
-- A dictionary keeps its own order and its own way of comparing keys. It has no default value. `dictionary[:pen]` finds `"pen"`.
-  All methods that take keys, such as `fetch`, `values_at` or `slice`, look them up this way.
+- A dictionary keeps its own order and its own way of comparing keys. It has no default value: a key that is not there gives nil, even if the
+  indexer of the class would raise or make up a value. `dictionary[:pen]` finds `"pen"`.
+  All methods that take keys, such as `fetch`, `values_at` or `slice`, look them up this way. If the class has another indexer, `[]` uses it
+  for what cannot be a key: `dictionary[0]` with a `this[int]` besides the string keys.
 - A block may change the dictionary it iterates over: deleted entries do not come any more, new ones do not come either.
   If .NET code changes it during the iteration, the next step raises .NET's `InvalidOperationException`, as in a `foreach`.
 - Methods written for whole collections, such as `insert` or `transform_values!`, take time proportional to the size even if they change one element.
@@ -298,6 +307,7 @@ stock.reject! { |name, n| n == 0 }   # changes the Dictionary
   the block of `transform_values!` deletes from the same dictionary comes back.
 - A `string` in a collection is frozen in Ruby. `list[0] << "x"` is a FrozenError, `list[0] += "x"` stores a new one.
 - `to_s` shows the elements. For a type with a text form of its own, such as `JsonObject`, call `ToString`.
+  That includes an exception that is a list: `"#{e}"` shows its elements, `e.message` the message.
 
 **A Ruby Array is an `IList<T>` in .NET, a Hash an `IDictionary<K, V>`**, when a parameter, property or `As<T>()` asks for one of the
 interfaces these implement: also `IEnumerable<T>`, `IReadOnlyList<T>`, `IReadOnlyDictionary<K, V>`, `IList` and so on.

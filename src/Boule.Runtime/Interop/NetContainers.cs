@@ -52,6 +52,21 @@ sealed class UntypedList<T>(IList<T> list) : IList
     public IEnumerator GetEnumerator() => list.GetEnumerator();
 }
 
+/// <summary>The entries of a generic dictionary for one of the adapters below.</summary>
+sealed class DictionaryEntries<K, V>(IEnumerator<KeyValuePair<K, V>> e) : IDictionaryEnumerator, IDisposable
+{
+    public DictionaryEntry Entry => new(Key, Value);
+    public object Key => e.Current.Key;
+    public object Value => e.Current.Value;
+    public object Current => Entry;
+
+    public bool MoveNext() => e.MoveNext();
+
+    public void Reset() => e.Reset();
+
+    public void Dispose() => e.Dispose();
+}
+
 /// <summary>Lets a type that only implements IDictionary&lt;K, V&gt; be used as an IDictionary.</summary>
 sealed class UntypedDictionary<K, V>(IDictionary<K, V> all) : IDictionary
 {
@@ -82,23 +97,89 @@ sealed class UntypedDictionary<K, V>(IDictionary<K, V> all) : IDictionary
             to.SetValue(x, at++);
     }
 
-    public IDictionaryEnumerator GetEnumerator() => new Entries(all.GetEnumerator());
+    public IDictionaryEnumerator GetEnumerator() => new DictionaryEntries<K, V>(all.GetEnumerator());
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
 
-    sealed class Entries(IEnumerator<KeyValuePair<K, V>> e) : IDictionaryEnumerator, IDisposable
+/// <summary>Lets a type that only implements IReadOnlyList&lt;T&gt; be used as an IList.</summary>
+sealed class ReadOnlyListView<T>(IReadOnlyList<T> list) : IList
+{
+    static Exception No => new NotSupportedException("The list is read-only.");
+    public object this[int i]
     {
-        public DictionaryEntry Entry => new(Key, Value);
-        public object Key => e.Current.Key;
-        public object Value => e.Current.Value;
-        public object Current => Entry;
-
-        public bool MoveNext() => e.MoveNext();
-
-        public void Reset() => e.Reset();
-
-        public void Dispose() => e.Dispose();
+        get => list[i];
+        set => throw No;
     }
+    public int Count => list.Count;
+    public bool IsReadOnly => true;
+    public bool IsFixedSize => true;
+    public bool IsSynchronized => false;
+    public object SyncRoot => list;
+
+    public int Add(object x) => throw No;
+
+    public void Insert(int i, object x) => throw No;
+
+    public void RemoveAt(int i) => throw No;
+
+    public void Remove(object x) => throw No;
+
+    public void Clear() => throw No;
+
+    public bool Contains(object x) => IndexOf(x) >= 0;
+
+    public int IndexOf(object x)
+    {
+        for (int i = 0; i < list.Count; i++)
+            if (Equals(list[i], x))
+                return i;
+        return -1;
+    }
+
+    public void CopyTo(Array to, int at)
+    {
+        foreach (var x in list)
+            to.SetValue(x, at++);
+    }
+
+    public IEnumerator GetEnumerator() => list.GetEnumerator();
+}
+
+/// <summary>Lets a type that only implements IReadOnlyDictionary&lt;K, V&gt; be used as an IDictionary.</summary>
+sealed class ReadOnlyDictionaryView<K, V>(IReadOnlyDictionary<K, V> all) : IDictionary
+{
+    static Exception No => new NotSupportedException("The dictionary is read-only.");
+    public object this[object key]
+    {
+        get => key is K k && all.TryGetValue(k, out var v) ? v : null;
+        set => throw No;
+    }
+    public int Count => all.Count;
+    public bool IsReadOnly => true;
+    public bool IsFixedSize => true;
+    public bool IsSynchronized => false;
+    public object SyncRoot => all;
+    public ICollection Keys => all.Keys.ToArray();
+    public ICollection Values => all.Values.ToArray();
+
+    public void Add(object key, object value) => throw No;
+
+    public bool Contains(object key) => key is K k && all.ContainsKey(k);
+
+    public void Remove(object key) => throw No;
+
+    public void Clear() => throw No;
+
+    public void CopyTo(Array to, int at)
+    {
+        foreach (var x in all)
+            to.SetValue(x, at++);
+    }
+
+    public IDictionaryEnumerator GetEnumerator() => new DictionaryEntries<K, V>(all.GetEnumerator());
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
 
 /// <summary>What IDictionary cannot do: look up in one step, and tell which keys the dictionary takes for equal.</summary>
@@ -131,6 +212,21 @@ sealed class NetLookup<K, V> : NetLookup
             ImmutableDictionary<K, V> d => d.KeyComparer.Equals(x, y),
             _ => EqualityComparer<K>.Default.Equals(x, y),
         };
+}
+
+/// <summary>The same for an IReadOnlyDictionary, whose way of comparing keys is unknown.</summary>
+sealed class ReadOnlyLookup<K, V> : NetLookup
+{
+    public override bool Try(object dictionary, object key, out object value)
+    {
+        V v = default;
+        bool found = key is K k && ((IReadOnlyDictionary<K, V>)dictionary).TryGetValue(k, out v);
+        value = v;
+        return found;
+    }
+
+    public override bool SameKey(object dictionary, object a, object b) =>
+        a is K x && b is K y && EqualityComparer<K>.Default.Equals(x, y);
 }
 
 /// <summary>
@@ -215,6 +311,25 @@ sealed class Walk
 
 public static partial class RT
 {
+    /// <summary>The methods of Array and Hash that change the receiver.</summary>
+    internal static readonly HashSet<string> Changes =
+    [
+        .. (
+            "<< []= append clear collect! compact! concat delete delete_at delete_if fill filter! flatten! insert keep_if map! "
+            + "pop prepend push reject! replace reverse! rotate! select! shift shuffle! slice! sort! sort_by! uniq! unshift "
+            + "compare_by_identity default= default_proc= merge! rehash store transform_keys! transform_values! update"
+        ).Split(),
+    ];
+
+    /// <summary>Also when nothing would change, like a frozen Array.</summary>
+    static void CheckWritable(RBasic o)
+    {
+        if (o is NetObject && o.Class.Real() is NetClass { OnlyReads: true } c)
+            NetMethod.Guard(() =>
+                throw new NotSupportedException($"The {(c.IsList ? "list" : "dictionary")} is read-only.")
+            );
+    }
+
     /// <summary>
     /// A Ruby copy of a .NET list or dictionary for one method call. Only what the call changed is written back, so the rest
     /// keeps its exact .NET values and types. If something does not fit the element type, nothing is written.
@@ -244,13 +359,19 @@ public static partial class RT
                 if (type.IsList)
                 {
                     var from = type.List(source.Target);
-                    int n = from.Count;
-                    list = new(new Value[n]) { Frozen = source.Frozen };
-                    for (int i = 0; i < n; i++)
+                    if (type.OnlyReads)
+                        // its indexer may take long, and its Count too
+                        foreach (var x in from)
+                            items.Add(x);
+                    else
                     {
-                        items.Add(from[i]);
-                        list.A[i] = ToRuby(items[i]);
+                        int n = from.Count;
+                        for (int i = 0; i < n; i++)
+                            items.Add(from[i]);
                     }
+                    list = new(new Value[items.Count]) { Frozen = source.Frozen };
+                    for (int i = 0; i < items.Count; i++)
+                        list.A[i] = ToRuby(items[i]);
                     before = RT.Copy(list);
                     return;
                 }
@@ -479,17 +600,21 @@ public static partial class RT
         ];
 
         readonly Code m;
-        readonly bool convert;
+        readonly bool convert,
+            changes;
 
         public Relay(Code m)
         {
             this.m = m;
+            changes = Changes.Contains(m.Name);
             convert = converts.Contains(m.Name);
             (Arity, MaxArgs) = (m.Arity, m.MaxArgs);
         }
 
         public override Value CallN(Value s, Proc b, Value[] a)
         {
+            if (changes)
+                CheckWritable(s.O);
             var on = new Borrowed((NetObject)s.O);
             var r = Nil;
             bool returned = false;
@@ -511,6 +636,8 @@ public static partial class RT
 
         public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
         {
+            if (changes)
+                CheckWritable(s.O);
             var on = new Borrowed((NetObject)s.O);
             var r = Nil;
             bool returned = false;
@@ -558,10 +685,83 @@ public static partial class RT
         {
             var l = NetL(s);
             var r = new Value[n];
+            if (from == 0 && NetType(s).OnlyReads)
+            {
+                int i = 0;
+                foreach (var x in l)
+                {
+                    if (i == n)
+                        break;
+                    r[i++] = ToRuby(x);
+                }
+                return new RArray(r[..i]);
+            }
             for (int i = 0; i < n; i++)
                 r[i] = ToRuby(l[from + i]);
             return new RArray(r);
         });
+
+    /// <summary>
+    /// A method that a class with only the read-only interface may need another version of. Everything is looked up when it is
+    /// called, since Ruby can redefine all of it.
+    /// </summary>
+    [StackTraceHidden]
+    abstract class ByInterfaceMethod(RClass to, string name) : MN
+    {
+        // the one in the module, or null if it is that of Array or Hash
+        readonly Code usual = to.M.GetValueOrDefault(name);
+
+        internal override bool PassesOn => usual == null;
+
+        protected Code Usual(Value s) => usual ?? s.O.Class.FindAfter(to, name);
+
+        protected abstract Code Choose(NetClass type, Value s, Proc b, int args);
+
+        Code For(Value s, Proc b, int args) =>
+            s.O.Class.Real() is NetClass { OnlyReads: true } type ? Choose(type, s, b, args) : Usual(s);
+
+        public override Value Call0(Value s, Proc b) => For(s, b, 0).Call0(s, b);
+
+        public override Value Call1(Value s, Proc b, Value x) => For(s, b, 1).Call1(s, b, x);
+
+        public override Value Call2(Value s, Proc b, Value x, Value y) => For(s, b, 2).Call2(s, b, x, y);
+
+        public override Value CallN(Value s, Proc b, Value[] a) => For(s, b, a.Length).CallN(s, b, a);
+
+        public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+            await For(s, b, a.Length).ACallN(s, b, a);
+
+        public static void Define(RClass to, string name, RClass from, Func<ByInterfaceMethod> make)
+        {
+            var like = to.M.GetValueOrDefault(name) ?? from.M[name];
+            var m = make();
+            (m.Arity, m.MaxArgs, m.V) = (like.Arity, like.MaxArgs, like.V);
+            Def(to, name, m);
+        }
+    }
+
+    /// <summary>One that changes the receiver. The class may have a member of that name, while Ruby's could only raise.</summary>
+    [StackTraceHidden]
+    sealed class ChangeMethod(RClass to, string name) : ByInterfaceMethod(to, name)
+    {
+        protected override Code Choose(NetClass type, Value s, Proc b, int args) =>
+            type.OwnChange(Name) ?? Usual(s);
+    }
+
+    /// <summary>
+    /// One that reads all elements. Array does so by position, which may take long in a class of which nothing is known. Enumerable
+    /// uses the enumerator.
+    /// </summary>
+    [StackTraceHidden]
+    sealed class ReadMethod(RClass to, string name, Code byPosition, Code byEnumerator) : ByInterfaceMethod(to, name)
+    {
+        protected override Code Choose(NetClass type, Value s, Proc b, int args)
+        {
+            var m = Usual(s);
+            // not if Ruby redefined it; without a block, count and the Enumerator of each only need the size
+            return m.Origin == byPosition.Origin && !(Name is "count" or "each" && b == null && args == 0) ? byEnumerator : m;
+        }
+    }
 
     static int SizeOf(Value s) => (int)NetMethod.Guard(() => (long)NetL(s).Count).N;
 
@@ -575,6 +775,7 @@ public static partial class RT
     {
         if (s.O.Frozen)
             Fz(s.O);
+        CheckWritable(s.O);
     }
 
     static Value AddTo(Value s, Value[] a)
@@ -788,8 +989,11 @@ public static partial class RT
                 : new RArray(Array.ConvertAll(a, i => ItemAt(s, ToLong(i))))
         );
         DA(l, "dig", 1, -1, (s, b, a) => CHash.M["dig"].CallN(s, b, a));
+        var includes = CEnumerable.M["include?"];
         D1(l, "include?", (s, a) =>
         {
+            if (NetType(s).OnlyReads)
+                return includes.Call1(s, null, a);
             for (int i = 0; i < SizeOf(s); i++)
                 if (Eq(ItemAt(s, i), a))
                     return true;
@@ -849,7 +1053,9 @@ public static partial class RT
 
         // ---- dictionaries
         var h = NetDict;
-        D1(h, "[]", (s, k) => ValueFor(s, k) ?? Nil);
+        D1(h, "[]", (s, k) =>
+            ValueFor(s, k) ?? (NetType(s).HasOtherIndexer(k) ? Send(s, "__item", [k]) : Nil)
+        );
         DA(h, "[]=", 2, 2, (s, b, a) =>
         {
             PutAll(s, a);
@@ -966,5 +1172,31 @@ public static partial class RT
             return Nil;
         });
         DA(h, "dig", 1, -1, (s, b, a) => CHash.M["dig"].CallN(s, b, a));
+
+        // ---- with only the read-only interface
+        foreach (var n in Changes)
+        {
+            if (CArray.M.ContainsKey(n))
+                ByInterfaceMethod.Define(l, n, CArray, () => new ChangeMethod(l, n));
+            if (CHash.M.ContainsKey(n))
+                ByInterfaceMethod.Define(h, n, CHash, () => new ChangeMethod(h, n));
+        }
+        var reads =
+            "each map collect select filter reject find detect find_index index count all? any? none? one? take_while drop_while "
+            + "sort_by to_h uniq zip cycle reverse_each";
+        foreach (var n in reads.Split())
+            // what is written in C# works on a copy, which is read once
+            if (!l.M.ContainsKey(n))
+            {
+                var by = n switch
+                {
+                    "each" => NetEnumerable.M[n],
+                    "index" => CEnumerable.M["find_index"],
+                    // these need all elements before they begin, or answer as Array does and not Enumerable
+                    "to_h" or "reverse_each" => new Relay(CArray.M[n]),
+                    _ => CEnumerable.M[n],
+                };
+                ByInterfaceMethod.Define(l, n, CArray, () => new ReadMethod(l, n, CArray.M[n], by));
+            }
     }
 }
