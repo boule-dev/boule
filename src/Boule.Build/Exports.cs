@@ -38,7 +38,7 @@ readonly record struct NetType(NetKind Kind, bool Nullable = false, params NetTy
             Kind == NetKind.Symbol || IsString ? "String"
             : Type == null ? Kind.ToString()
             : Type.IsArray ? "Array"
-            : (Type.IsGenericType ? Type.GetGenericTypeDefinition() : Type).FullName.Split('`')[0]
+            : (Type.Namespace == null ? "global::" : "") + (Type.IsGenericType ? Type.GetGenericTypeDefinition() : Type).FullName.Split('`')[0]
         )
         + (Of is { Length: > 0 } ? $"<{string.Join(", ", Of.Select(t => t.Signature))}>" : "")
         + (Nullable && IsValue ? "?" : "");
@@ -168,7 +168,7 @@ sealed class ExportReader
     )
     {
         var reader = new ExportReader(path, source, comments, names, root, errors, warnings);
-        reader.Body(((ProgramNode)program).statements, "");
+        reader.Body(((ProgramNode)program).statements, Scope.Top);
         reader.WarnAboutOthers(program, false);
     }
 
@@ -178,7 +178,7 @@ sealed class ExportReader
         return i < 0 ? ~i : i + 1;
     }
 
-    void Body(Node body, string scope)
+    void Body(Node body, Scope scope)
     {
         if (body is BeginNode begin) // a body with a rescue
             body = begin.statements;
@@ -201,16 +201,11 @@ sealed class ExportReader
                 };
                 if (constant != null)
                 {
-                    if (NameOf(constant) is { } name && !Annotations(node).Any(IsSkip))
-                        Body(
-                            inner,
-                            name.StartsWith("::") ? name[2..]
-                                : scope == "" ? name
-                                : scope + "::" + name
-                        );
+                    if (scope.Inside(constant) is { } inside && !Annotations(node).Any(IsSkip))
+                        Body(inner, inside);
                 }
                 else if (
-                    scope != ""
+                    scope != Scope.Top
                     && node is DefNode { receiver: SelfNode } def
                     && considered.Add(def)
                     && !hidden.Contains(def.name)
@@ -342,7 +337,7 @@ sealed class ExportReader
     static bool IsSkip((RbsNode Node, int) annotation) =>
         annotation.Node.Kind == "AST::Ruby::Annotations::SkipAnnotation";
 
-    void Method(DefNode def, string scope)
+    void Method(DefNode def, Scope scope)
     {
         var annotations = Annotations(def);
         if (annotations.Any(IsSkip))
@@ -390,7 +385,7 @@ sealed class ExportReader
             optional = Names(parameters?.optionals),
             last = Names(parameters?.posts);
 
-        var type = root.Child(scope);
+        var type = root.Child(scope.Path);
         HashSet<string> strings = [], // parameters that .NET may pass a string for
             others = []; // and those that another type gives another type
         if (types.Count == 0)
@@ -635,7 +630,7 @@ sealed class ExportReader
     }
 
     /// <param name="scope">The Ruby module around it, where names are looked up.</param>
-    NetType Convert(RbsNode type, string scope, int line, bool isReturn)
+    NetType Convert(RbsNode type, Scope scope, int line, bool isReturn)
     {
         switch (type.Kind)
         {

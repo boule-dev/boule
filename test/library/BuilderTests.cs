@@ -159,6 +159,99 @@ public sealed class BuilderTests : IDisposable
         Assert.Equal(new Uri("http://a"), Call(library, "M" + name + "+Inner", "Uri", "http://a"));
     }
 
+    [Theory]
+    [InlineData("class Day; end")]
+    [InlineData("Day = Struct.new(:a)")]
+    [InlineData("Day, Other = 1, 2")]
+    [InlineData("module Day; Sub = 1; end")]
+    [InlineData("Day = DotNet::System::Uri\n  Day = DotNet::System::DateTime")]
+    public void AConstantOfTheProjectHidesOneAroundIt(string definition) =>
+        Assert.Contains(
+            "this type cannot be exported yet: Day.",
+            Build($"Day = DotNet::System::DateTime\nmodule M\n  {definition}\n  #: (Day) -> void\n  def self.a(x) = x\nend")
+        );
+
+    [Fact]
+    public void AModuleWrittenAsAPathDoesNotSeeTheConstantsOfTheOuterOne() =>
+        Assert.Contains(
+            "this type cannot be exported yet: Day.",
+            Build("module A\n  Day = DotNet::System::DateTime\nend\nmodule A::B\n  #: (Day) -> void\n  def self.a(x) = x\nend")
+        );
+
+    [Theory]
+    [InlineData("Day = Day")]
+    [InlineData("Day = ::Day")]
+    [InlineData("M::Day = DotNet::System::DateTime")]
+    [InlineData("Day ||= DotNet::System::DateTime")]
+    [InlineData("Day = (DotNet::System::DateTime)")]
+    [InlineData("Other = Day = DotNet::System::DateTime")]
+    [InlineData("class Day; def shout = 1; end")] // reopens it at the top level below
+    public void FollowsConstantsHoweverTheyAreWritten(string definition)
+    {
+        var inside = definition.StartsWith("class") ? "" : definition;
+        var top = definition.StartsWith("class") ? definition : "";
+        Assert.Equal("", Build($"Day = DotNet::System::DateTime\n{top}\nmodule M\n  {inside}\n  #: (Day) -> void\n  def self.a(x) = x\nend"));
+        Assert.Equal(typeof(DateTime), Load().GetType("M").GetMethod("A").GetParameters()[0].ParameterType);
+    }
+
+    [Fact]
+    public void AssignsToAModuleThatComesLater()
+    {
+        Assert.Equal(
+            "",
+            Build(
+                "Day = DotNet::System::DateTime\nmodule M\n  class << self\n    Uri = 1\n  end\n  Uri = DotNet::System::Uri\n  #: (Day, Uri) -> void\n  def self.a(x, y) = x\nend",
+                null,
+                ("a.rb", "M::Day = DotNet::System::Uri")
+            )
+        );
+        Assert.Equal([typeof(Uri), typeof(Uri)], Load().GetType("M").GetMethod("A").GetParameters().Select(p => p.ParameterType));
+    }
+
+    [Fact]
+    public void ReopeningAClassOfRubyInsideAModuleChangesNoType() =>
+        Assert.Equal("", Build("module M\n  class ::String; def shout = upcase; end\n  #: (String) -> String\n  def self.a(x) = x\nend"));
+
+    [Fact]
+    public void RubyStringStaysATypeWhenRubyCodeDefinesIt()
+    {
+        Assert.Equal("", Build("RubyString = String\nclass String; def shout = upcase; end\nmodule M\n  #: (RubyString) -> String\n  def self.a(x) = x\nend"));
+        var method = Assert.Single(Load().GetType("M").GetMethods(), m => m.Name == "A");
+        Assert.Equal((typeof(RubyString), typeof(string)), (method.GetParameters()[0].ParameterType, method.ReturnType));
+    }
+
+    [Fact]
+    public void ReportsOnlyTheSyntaxErrorOfAFileThatOthersNeed()
+    {
+        var log = Build("module M\n  #: (Day) -> void\n  def self.a(x) = x\nend", null, ("a.rb", "Day = DotNet::System::DateTime\ndef ("));
+        Assert.StartsWith("a.rb(2,", log);
+        Assert.DoesNotContain("Day", log);
+    }
+
+    public class NeedsXunit : FactAttribute;
+
+    [Theory]
+    [InlineData("Tests::NeedsXunit")]
+    [InlineData("DotNet::System::Lazy[Tests::NeedsXunit]")]
+    public void ReportsAMissingAssembly(string type) =>
+        Assert.Contains(
+            "rb(3,3): error BOULE0001: Boule.Tests.BuilderTests.NeedsXunit needs the assembly xunit.core, which the project does not reference",
+            Build(
+                $"module M\n  Tests = DotNet::Boule::Tests::BuilderTests\n  #: ({type}) -> void\n  def self.a(x) = x\nend",
+                b => b.References.Add(typeof(BuilderTests).Assembly.Location)
+            )
+        );
+
+    [Fact]
+    public void ANetTypeWithoutNamespaceIsNotMistakenForARubyType() =>
+        Assert.Equal(
+            "",
+            Build(
+                "module M\n  #: (DotNet::Long) -> void\n  #: (Integer) -> void\n  def self.a(x) = x\nend",
+                b => b.References.Add(typeof(Long).Assembly.Location)
+            )
+        );
+
     [Fact]
     public void WarnsAboutChangingANetString() =>
         Assert.Contains("BOULE0003", Build("module M\n  #: (DotNet::System::String) -> void\n  def self.a(x) = x << 'a'\nend"));
