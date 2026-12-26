@@ -1,0 +1,10 @@
+Hello,
+6
+2027-01-01
+true
+a/b.txt
+["52", "75", "62", "79"]
+two
+2
+short
+DotNet::System::FormatException: The input string 'ruby' was not in a correct format.

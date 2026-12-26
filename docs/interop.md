@@ -1,7 +1,13 @@
 # Ruby and .NET
 
-First version; the public API may still change. Runnable examples: [examples/embedding](../examples/embedding/Program.cs) (C#
-running Ruby), [examples/library](../examples/library) (C# referencing a Ruby project) and [examples/dotnet.rb](../examples/dotnet.rb) (Ruby using .NET).
+First version; the public API may still change. Runnable examples:
+
+- [examples/embedding](../examples/embedding/Program.cs): C# running Ruby
+- [examples/library](../examples/library): C# referencing a Ruby project
+- [examples/dotnet.rb](../examples/dotnet.rb): Ruby using .NET
+- [examples/strings](../examples/strings): `string` and `RubyString`
+- [examples/collections](../examples/collections/Program.cs): lists and dictionaries used by both languages
+- [examples/readonly](../examples/readonly/Program.cs): read-only C# collections in Ruby
 
 ## Ruby from C#
 

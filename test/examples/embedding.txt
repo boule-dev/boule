@@ -1,0 +1,5 @@
+55
+Ada pays 180.0
+180
+Ada pays 90.0
+ArgumentError: percent must be positive at (eval):2:in 'Object#discount'

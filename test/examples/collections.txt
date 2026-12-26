@@ -1,0 +1,8 @@
+23
+[pen, 13], [ink, 10]
+pen, ink
+an Array of 2, a Hash with pen, ink
+["wash", "dry", "fold"]
+dry
+2
+TypeError: no implicit conversion of Integer into System.Int32
