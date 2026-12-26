@@ -399,7 +399,7 @@ public class RClass : RObject
         foreach (var a in Ancestors())
         {
             if (on && a.M.TryGetValue(n, out var c))
-                return c;
+                return c is Undef ? null : c;
             if (a == owner)
                 on = true;
         }
@@ -444,6 +444,9 @@ public abstract class Code
     public bool ModFunc;
     public string Name;
     public RClass Owner;
+
+    /// <summary>Where the method was defined, if private, public or protected copied it to Owner. super goes on from there.</summary>
+    public RClass CopiedFrom;
     public Vis V;
     public Cref Cref;
     public int Arity = -1;
@@ -932,6 +935,7 @@ public sealed class LazyCode(LazyUnit u) : Code
             return r;
         var c = u.Get().Clone();
         c.Owner = Owner;
+        c.CopiedFrom = CopiedFrom;
         c.Name = Name;
         c.V = V;
         c.Cref = Cref;
@@ -1184,14 +1188,31 @@ public sealed class Missing : MN
 {
     readonly string n;
     readonly Code mm;
+    readonly bool bySuper;
 
-    public Missing(string n, Code m)
+    [ThreadStatic]
+    static bool lastBySuper;
+
+    public Missing(string n, Code m, bool bySuper = false)
     {
         this.n = n;
         mm = m;
+        this.bySuper = bySuper;
     }
 
-    Value[] A(Value[] a) => [RSymbol.Get(n), .. a];
+    /// <summary>Whether it was a super that found no method, for the message of the error.</summary>
+    public static bool TakeBySuper()
+    {
+        bool last = lastBySuper;
+        lastBySuper = false;
+        return last;
+    }
+
+    Value[] A(Value[] a)
+    {
+        lastBySuper = bySuper;
+        return [RSymbol.Get(n), .. a];
+    }
 
     public override Value CallN(Value s, Proc b, Value[] a) => mm.CallN(s, b, A(a));
 
@@ -2289,6 +2310,7 @@ public static partial class RT
     public static void Def(RClass c, string n, Code m)
     {
         m.Owner = c;
+        m.CopiedFrom = null;
         m.Name = n;
         if (n is "initialize" or "initialize_copy" or "respond_to_missing?")
             m.V = Vis.Private;
@@ -2555,8 +2577,11 @@ public static partial class RT
         var cm = ClassOf(c).Find("const_missing");
         if (cm != null)
             return cm.Call1(c, null, RSymbol.Get(n));
-        throw Err(CNameError, "uninitialized constant " + (k == CObject ? "" : k.Name + "::") + n);
+        throw NoConst(k, n);
     }
+
+    internal static RubyError NoConst(RClass c, string n) =>
+        Err(CNameError, "uninitialized constant " + (c == CObject ? "" : Inspect(c) + "::") + n);
 
     public static bool ConstDef(Code h, string n)
     {
@@ -2854,9 +2879,12 @@ public static partial class RT
 
     static Proc NoBlk() => throw Err(CLocalJump, "no block given (yield)");
 
+    static Code FindSuper(Value self, Code home) =>
+        ClassOf(self).FindAfter(home.CopiedFrom ?? home.Owner, home.Name);
+
     public static Code SuperM(Value self, Code home)
     {
-        if (ClassOf(self).FindAfter(home.Owner, home.Name) is { } sm)
+        if (FindSuper(self, home) is { } sm)
             return sm is LazyCode lz ? lz.Real() : sm;
         if (home.Name == null)
             throw Err(CNoMethodError, "super called outside of method");
@@ -2865,6 +2893,8 @@ public static partial class RT
                 CTypeError,
                 $"self has wrong type to call super in this context: {ClassOf(self).Real().Name} (expected {Inspect(home.Owner)})"
             );
+        if (ClassOf(self).Find("method_missing") is { } mm && mm.Owner != CBasic)
+            return new Missing(home.Name, mm, true);
         throw Err(
             CNoMethodError,
             $"super: no superclass method '{home.Name}' for {Desc(self)}"
@@ -2886,7 +2916,7 @@ public static partial class RT
     public static void NoRedo() => throw Err(CSyntaxError, "unexpected redo");
 
     public static bool SuperDef(Value self, Code home) =>
-        home.Name != null && ClassOf(self).FindAfter(home.Owner, home.Name) != null;
+        FindSuper(self, home) != null;
 
     [ThreadStatic]
     static int context;
@@ -3078,10 +3108,11 @@ public static partial class RT
     {
         var c = Lexical(from).DefTarget ?? CObject;
         var m = FindForChange(c, o).Clone();
-        var ow = m.Owner;
+        var (ow, copied) = (m.Owner, m.CopiedFrom);
         var nm = m.Name;
         Def(c, n, m);
         m.Owner = ow;
+        m.CopiedFrom = copied;
         m.Name = nm;
     }
 

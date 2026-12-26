@@ -1087,3 +1087,45 @@ def hidden(*) = binding
 p((hidden(1).local_variable_get("*") rescue $!.class))
 class K < A; def m(*, **) = [1].each { END { p super, [super(0, *, **)] } }; end
 K.new.m(1, k: 2)
+### super_lookup
+def try; yield; rescue NameError, TypeError => e; [e.class, e.message]; end
+class A; def m = [:am]; def gone = 1; def late = :old; private def hid = :hid; end
+class B < A; def m = super << :bm; undef gone; private :m; public :hid; end
+class C < B; public :m; def gone = super; def asks = defined?(super); end
+class D < C; def m = super << :dm; alias n m; private :n; def go = n; end
+p C.new.m, D.new.m, D.new.go, B.new.hid, try { C.new.gone }, C.new.asks
+class E; def self.m = [:e]; end
+class F < E; def self.m = super << :f; private_class_method :m; end
+class G < F; public_class_method :m; end
+p G.m
+# private leaves the methods of a prepended module alone
+module P; def x = [:p, super]; end
+class H; prepend P; def x = :h; private :x; end
+class I; def x = :i; end
+class J < I; prepend P; private :x; end
+p H.new.x, J.new.x, H.private_instance_methods(false)
+class K; attr_accessor :a; def initialize_copy(o) = (super; @a = o.a.dup); end
+k = K.new; k.a = [1]; l = k.dup; l.a << 2; p k.a, l.a
+p try { Object.new.send(:initialize_copy, 1) }, Object.new.respond_to?(:initialize_copy)
+class S < String; def initialize_copy(o) = super; end
+p S.new("s").dup
+class L; def self.const_missing(n) = n == :Q ? :q : super; end
+p L::Q, try { L::Z }, try { Zork }, try { L.const_missing(:Y) }
+class N; def method_missing(n, *a) = [n, a]; def respond_to_missing?(*) = true; end
+class O < N; def zork(x) = super; define_method(:zonk) { |x| super(x) }; end
+p O.new.zork(1), O.new.zonk(2)
+# an undefined method stays undefined, and one that only a prepended module has is not the class's
+class Q; def g = 1; end
+class R < Q; undef g; begin; private :g; rescue NameError => e; p e.message; end; end
+p try { R.new.g }
+module Only; def only = [:only, defined?(super) ? super : nil]; end
+class T; prepend Only; begin; private :only; rescue NameError => e; p e.message; end; end
+class U; singleton_class.prepend Only; begin; private_class_method :only; rescue NameError => e; p e.message; end; end
+p T.new.only, U.only
+# clone copies singleton methods
+class V; def m = [:v]; end
+class W < V; def m = super << :w; end
+w = W.new; class << w; private :m; public :m; end
+p w.m, w.clone.m
+class X; def method_missing(n, *a) = super; def none = super; end
+p try { X.new.none }, try { X.new.other }
