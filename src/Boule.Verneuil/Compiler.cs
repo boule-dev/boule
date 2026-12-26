@@ -4206,6 +4206,11 @@ sealed class Fn
             av = (args as ArgumentsNode)?.arguments ?? [];
         else
         {
+            if (s.Block)
+            {
+                Home();
+                R("ZSuper");
+            }
             var q = s;
             uint d = 0;
             while (q.Block)

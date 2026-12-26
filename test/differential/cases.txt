@@ -966,3 +966,54 @@ p t.value
 at_exit { puts "h"; p $! }
 Thread.new { at_exit { puts "from thread" }; exit 5 }.join
 puts "not reached"
+### define_method_super
+def try; yield; rescue NoMethodError, RuntimeError, TypeError => e; [e.class, e.message]; end
+class A
+  def m(*a, **k, &b) = [:m, a, k, b&.call]
+  def n = :n
+  def setup = :wrong
+  def each2 = [yield(1), yield(2)]
+  def self.make = [:make, self]
+end
+class B < A
+  define_method(:m) { |x, *r, k: 0, &b| super(x, *r, k: k, &b) }
+  %i[n].each { |name| define_method(name) { [name, __method__, super()] } }
+  define_method(:each2) { |&b| [super() { |x| b.call(x) + 1 }, super(&b)] }
+  define_method(:in_blocks) { |x| [1].map { [->(y) { __method__ }.call(x)] } }
+  define_singleton_method(:make) { [super(), __method__] }
+  # inside another method: that method's name must not be used
+  def setup = define_singleton_method(:n) { [:single, super()] }
+  define_method(:alone) { super() }
+  define_method(:implicit) { |x| super }
+  define_method(:asks) { [defined?(super()), __method__] }
+  def self.add(name) = define_method(name) { |*a| [__method__, super(*a)] }
+  alias_method :other, :n
+  alias another n
+end
+b = B.new
+p b.m(1, 2, k: 3) { 4 }, b.n, b.each2 { |x| x * 10 }, b.in_blocks(1), B.make, b.asks, b.other, b.another
+b.setup; p b.n
+p try { B.new.alone }, try { B.new.implicit(1) }
+B.add(:m); p B.new.m(5)
+# one block, several methods
+pr = proc { [__method__, super()] }
+class C; def x = :cx; def y = :cy; end
+D = Class.new(C) { define_method(:x, &pr); define_method(:y, pr) }
+p D.new.x, D.new.y, D.new.x, try { pr.call }
+module M; define_method(:x) { [:mod, super()] }; end
+class E < C; include M; prepend(Module.new { define_method(:x) { [:pre, super()] } }); def x = [:e, super]; end
+p E.new.x
+module Memo; def memoize(n) = prepend(Module.new { define_method(n) { |*a| (@memo ||= {})[a] ||= super(*a) } }); end
+class F; extend Memo; def sq(x) = (print "once "; x * x); memoize :sq; end
+f = F.new; p f.sq(3), f.sq(3)
+class G < A; def n = Object.new.instance_exec { super() }; end
+p try { G.new.n }, try { super() }
+class H < A; define_method(:initialize) { |x| super(); @x = x }; define_method(:n) { eval("super()") }; end
+p H.new(1).instance_variables, H.new(1).n
+class A; def fib = Fiber.yield(1); end
+class I < A; define_method(:fib) { [super(), 2] }; end
+g = Fiber.new { I.new.fib }; p g.resume, g.resume(5)
+# constants, class variables and def still belong to the place where the block was written
+class J; K = :j; @@v = 1; def self.pr = proc { @@v += 1; [K, @@v] }; define_method(:d) { def made = :made; made }; end
+class L; K = :l; define_method(:z, &J.pr); end
+p L.new.z, L.new.z, J.new.d, J.method_defined?(:made)

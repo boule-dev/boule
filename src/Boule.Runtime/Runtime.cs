@@ -393,6 +393,8 @@ public class RClass : RObject
 
     public Code FindAfter(RClass owner, string n)
     {
+        if (n == null)
+            return null;
         bool on = false;
         foreach (var a in Ancestors())
         {
@@ -479,7 +481,7 @@ public abstract class Code
     /// <summary>What copies of a method, such as aliases, have in common.</summary>
     public virtual object Origin => origin ?? this;
 
-    public Code Clone() => ((Code)MemberwiseClone()).SameAs(this);
+    public virtual Code Clone() => ((Code)MemberwiseClone()).SameAs(this);
 
     public Code SameAs(Code m)
     {
@@ -1019,10 +1021,28 @@ public sealed class ProcMethod : MN
 
     public ProcMethod(Proc p)
     {
-        P = p.CloneP();
-        P.Lambda = true;
         Arity = p.Arity;
         MaxArgs = p.MaxArgs;
+        // super and __method__ in the block mean this method; constants and def still mean the place where it was written
+        Written = RT.Lexical(p.Home);
+        Cref = Written?.Cref;
+        Attach(p);
+    }
+
+    internal readonly Code Written;
+
+    void Attach(Proc p)
+    {
+        P = p.CloneP();
+        P.Lambda = true;
+        P.Home = this;
+    }
+
+    public override Code Clone()
+    {
+        var c = (ProcMethod)base.Clone();
+        c.Attach(P);
+        return c;
     }
 
     public override Value Call0(Value s, Proc b) => Un(P.Call0(s, b));
@@ -1942,8 +1962,12 @@ public static partial class RT
         return a;
     }
 
+    /// <summary>The code around a block, also if the block has become a method.</summary>
+    internal static Code Lexical(Code home) => home is ProcMethod m ? m.Written : home;
+
     public static void SetVis(Code h, string n)
     {
+        h = Lexical(h);
         h.ModFunc = n == "module_function";
         h.DefVis =
             n == "private" ? Vis.Private
@@ -2387,6 +2411,7 @@ public static partial class RT
 
     public static Value DefM(Code m, Code from, Proc inBlk, Value self, string n)
     {
+        from = Lexical(from);
         RClass t =
             inBlk != null && self.O is RClass k && self.O != inBlk.Self.O
                 ? k
@@ -2829,18 +2854,34 @@ public static partial class RT
 
     public static Code SuperM(Value self, Code home)
     {
-        var sm = ClassOf(self).FindAfter(home.Owner, home.Name);
-        return sm is LazyCode lz
-            ? lz.Real()
-            : sm
-                ?? throw Err(
-                    CNoMethodError,
-                    $"super: no superclass method '{home.Name}' for {Desc(self)}"
-                );
+        if (ClassOf(self).FindAfter(home.Owner, home.Name) is { } sm)
+            return sm is LazyCode lz ? lz.Real() : sm;
+        if (home.Name == null)
+            throw Err(CNoMethodError, "super called outside of method");
+        if (!ClassOf(self).Is(home.Owner))
+            throw Err(
+                CTypeError,
+                $"self has wrong type to call super in this context: {ClassOf(self).Real().Name} (expected {Inspect(home.Owner)})"
+            );
+        throw Err(
+            CNoMethodError,
+            $"super: no superclass method '{home.Name}' for {Desc(self)}"
+        );
+    }
+
+    /// <summary>For a super without an argument list in a block: the block does not know the arguments of a method made of it.</summary>
+    public static void ZSuper(Code home)
+    {
+        if (home is ProcMethod)
+            throw Err(
+                CRuntimeError,
+                "implicit argument passing of super from method defined by define_method() is not supported."
+                    + " Specify all arguments explicitly."
+            );
     }
 
     public static bool SuperDef(Value self, Code home) =>
-        ClassOf(self).FindAfter(home.Owner, home.Name) != null;
+        home.Name != null && ClassOf(self).FindAfter(home.Owner, home.Name) != null;
 
     [ThreadStatic]
     static int context;
@@ -3030,7 +3071,7 @@ public static partial class RT
 
     public static void AliasM(Code from, string n, string o)
     {
-        var c = from.DefTarget ?? CObject;
+        var c = Lexical(from).DefTarget ?? CObject;
         var m = FindForChange(c, o).Clone();
         var ow = m.Owner;
         var nm = m.Name;
@@ -3044,7 +3085,7 @@ public static partial class RT
     public static void SetLambda(Proc p) => p.Lambda = true;
 
     public static void UndefM(Code from, string n) =>
-        Def(from.DefTarget ?? CObject, n, new Undef());
+        Def(Lexical(from).DefTarget ?? CObject, n, new Undef());
 
     public static Value BigLit(string s) => Big(BigInteger.Parse(s));
 
