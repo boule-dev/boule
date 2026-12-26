@@ -16,6 +16,20 @@ PROGRAM = (
 FILES = {
     "tax/Tax.rbproj": RUBY % "",
     "tax/tax.rb": "module Tax\n  #: (Integer) -> Float\n  def self.on(cents) = cents * 0.05\nend\n",
+    # Ruby that takes and returns types of a C# project and of .NET
+    "model/model.csproj": '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>',
+    "model/Order.cs": "namespace Model;\npublic record Order(string Name, System.DateTime Due);\n",
+    "rules/Rules.rbproj": RUBY % '<ItemGroup><ProjectReference Include="../model/model.csproj" /></ItemGroup>',
+    "rules/rules.rb": "module Rules\n  Order = DotNet::Model::Order\n"
+    "  #: (Order, DotNet::System::TimeSpan) -> Order\n"
+    "  def self.delay(order, by) = Order.new(order.name, order.due.Add(by))\nend\n",
+    "orders/orders.csproj": PROGRAM % '<ItemGroup><ProjectReference Include="../rules/Rules.rbproj" /></ItemGroup>',
+    "orders/Program.cs": "using System;\nusing Model;\nOrder later = Rules.Delay(new Order(\"pen\", new DateTime(2026, 12, 26)), TimeSpan.FromDays(1));\n"
+    'Console.WriteLine($"{later.Name} {later.Due:yyyy-MM-dd}");',
+    "ordersfs/ordersfs.fsproj": PROGRAM
+    % '<ItemGroup><Compile Include="Program.fs" /><ProjectReference Include="../rules/Rules.rbproj" /></ItemGroup>',
+    "ordersfs/Program.fs": "open System\nlet later = Rules.Delay(Model.Order(\"pen\", DateTime(2026, 12, 26)), TimeSpan.FromDays 1.0)\n"
+    'printfn "%s %s" later.Name (later.Due.ToString "yyyy-MM-dd")\n',
     # Ruby using another Ruby project through .NET
     "shop/Shop.rbproj": RUBY % '<ItemGroup><ProjectReference Include="../tax/Tax.rbproj" /></ItemGroup>',
     "shop/shop.rb": 'require_relative "lib/names"\nmodule Shop\n'
@@ -75,6 +89,12 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     runs("C# uses a Ruby project that uses another", "cs", "210 none")
     runs("F# uses the same project", "fs", "105 pen ab x")
     runs("and so does VB", "vb", "ab pen none")
+
+    runs("C# passes its own types and .NET's to Ruby", "orders", "pen 2026-12-27")
+    runs("and so does F#", "ordersfs", "pen 2026-12-27")
+    write("model/Order.cs", FILES["model/Order.cs"].replace("Order(", "Purchase("))
+    code, output = dotnet("build", "rules")
+    check("a type that is gone from a C# project is an error", code != 0 and "no referenced assembly has a public type Model.Order" in output, output)
 
     dll = root / "shop/obj/Debug/net11.0/Shop.dll"
     before = dll.stat().st_mtime_ns

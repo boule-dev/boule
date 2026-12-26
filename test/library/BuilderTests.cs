@@ -86,6 +86,84 @@ public sealed class BuilderTests : IDisposable
     }
 
     [Theory]
+    [InlineData("DateTim", "no referenced assembly has a public type System.DateTim")]
+    [InlineData("Collections::Generic::List", "System.Collections.Generic.List needs 1 type argument in [ ]")]
+    [InlineData("Uri[String]", "System.Uri has no type arguments")]
+    [InlineData("Console", "System.Console has no instances")]
+    [InlineData("Collections::Generic::List[DotNet::System::Console]", "System.Console has no instances")]
+    [InlineData("Void", "System.Void has no instances")]
+    [InlineData("Span[Integer]", "System.Span only lives on the stack")]
+    [InlineData("Nullable[String]", "System.String cannot be the type argument T of System.Nullable")]
+    [InlineData("WeakReference[Integer]", "System.Int64 cannot be the type argument T of System.WeakReference")]
+    [InlineData("Lazy[Symbol]", "this type cannot be exported yet: Symbol")]
+    public void ReportsNetTypesThatCannotBeUsed(string type, string error) =>
+        Assert.StartsWith(
+            $"{name.ToLowerInvariant()}.rb(2,3): error BOULE0001: {error}",
+            Build($"module M\n  #: (DotNet::System::{type}) -> void\n  def self.a(x) = x\nend")
+        );
+
+    [Theory]
+    [InlineData("Int64", "Integer")]
+    [InlineData("Boolean", "bool")]
+    [InlineData("String", "Symbol")]
+    [InlineData("Object", "untyped")]
+    [InlineData("Nullable[Integer]", "Integer?")]
+    [InlineData("Collections::Generic::IList[DotNet::System::Uri]", "Array[DotNet::System::Uri]")]
+    [InlineData("Uri", "DotNet::System::Uri?")]
+    public void NoticesTheSameNetTypeUnderTwoNames(string one, string other) =>
+        Assert.Contains(
+            "two types that look the same to .NET",
+            Build($"module M\n  #: (DotNet::System::{one}) -> void\n  #: ({other}) -> void\n  def self.a(x) = x\nend")
+        );
+
+    [Fact]
+    public void DifferentNetTypesAreOverloads()
+    {
+        string[] types = ["Integer", "Int32", "Uri", "Collections::Generic::List[Integer]", "Array[Integer]", "Environment::SpecialFolder"];
+        var comments = types.Select(t => $"  #: ({(t == "Integer" ? t : "DotNet::System::" + t)}) -> String\n").Append("  #: (Array[Integer]) -> String\n");
+        Assert.Equal("", Build($"module M{name}\n{string.Concat(comments)}  def self.a(x) = x.class.name\nend"));
+        var library = Load();
+        Assert.Equal("Integer", Call(library, "M" + name, "A", 1));
+        Assert.Equal("DotNet::System::Uri", Call(library, "M" + name, "A", new Uri("http://a")));
+        Assert.Equal("DotNet::System::Environment::SpecialFolder", Call(library, "M" + name, "A", Environment.SpecialFolder.Desktop));
+    }
+
+    public enum Size
+    {
+        Small,
+        Large,
+    }
+
+    [Fact]
+    public void FindsTypesOfReferencedAssembliesAndConstantsForThem()
+    {
+        void Reference(LibraryBuilder b) => b.References.Add(typeof(BuilderTests).Assembly.Location);
+        var source = $"""
+            Tests = DotNet::Boule::Tests
+            module M{name}
+              Uri = String
+              module Inner
+                #: (Size, Tests::BuilderTests::Size) -> Size
+                def self.pick(a, b) = [a, b].max_by(&:to_s)
+                #: (Uri) -> ::Uri
+                def self.uri(x) = DotNet::System::Uri.new(x)
+              end
+            end
+            """;
+        // constants of another file are known too
+        Assert.Equal("", Build(source, Reference, ("a.rb", "Size = Tests::BuilderTests::Size\nUri = DotNet::System::Uri\nmodule Loop\n  A = B\n  B = A\nend")));
+        var library = Load();
+        var inner = library.GetType("M" + name + "+Inner", true);
+        Assert.Equal(typeof(Size), inner.GetMethod("Pick").ReturnType);
+        Assert.Equal(Size.Small, Call(library, "M" + name + "+Inner", "Pick", Size.Small, Size.Large));
+        Assert.Equal(new Uri("http://a"), Call(library, "M" + name + "+Inner", "Uri", "http://a"));
+    }
+
+    [Fact]
+    public void WarnsAboutChangingANetString() =>
+        Assert.Contains("BOULE0003", Build("module M\n  #: (DotNet::System::String) -> void\n  def self.a(x) = x << 'a'\nend"));
+
+    [Theory]
     [InlineData("class << self\n    #: () -> void\n    def a = nil\n  end", 4)]
     [InlineData("#: () -> void\n  def M.a = nil", 3)]
     [InlineData("module_function\n  #: () -> void\n  def a = nil", 4)]

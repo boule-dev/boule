@@ -1,6 +1,8 @@
 require_relative "lib/tax"
 require_relative "lib/tax.rb"
 
+DateTime = DotNet::System::DateTime
+
 module Catalog
   # A comment that is not a type.
   #: (String name) -> String
@@ -95,6 +97,40 @@ module Catalog
   # @rbs times: Integer
   # @rbs return: bool
   def self.frozen_text?(text, times = 1) = text.frozen?
+
+  Generic = DotNet::System::Collections::Generic
+  Int32 = DotNet::System::Int32
+
+  #: (DateTime, ?DotNet::System::DayOfWeek) -> DateTime
+  def self.next_day(date, day = date.day_of_week)
+    date = date.add_days(1)
+    date = date.add_days(1) until date.day_of_week == day
+    date
+  end
+
+  #: (DateTime?) -> DateTime?
+  def self.year_later(date) = date&.add_years(1)
+
+  #: (Int32) -> Int32
+  def self.square(x) = x * x
+
+  #: (DotNet::System::Text::StringBuilder, DotNet::System::String) -> DotNet::System::Text::StringBuilder
+  def self.append(builder, text) = builder.append(text)
+
+  #: (Generic::List[Int32], Generic::IReadOnlyDictionary[String, DateTime?]) -> Generic::List[Int32]
+  def self.add_count(list, dates) = list << dates.size
+
+  #: (Array[DateTime]) -> Array[DateTime]
+  def self.sorted(dates) = dates.sort_by(&:ticks)
+
+  #: (DotNet::System::Array[DotNet::System::Byte]) -> DotNet::System::Array[DotNet::System::Byte]
+  def self.reversed(bytes) = bytes.reverse
+
+  #: (?Generic::KeyValuePair[String, String?]?) -> DotNet::System::Collections::IEnumerable
+  def self.pair(x = nil) = [x&.Key, x&.Value]
+
+  #: () -> DateTime
+  def self.wrong_date = "2026-12-26"
 
   #: () -> Array[Integer]
   def self.wrong_items = ["text"]

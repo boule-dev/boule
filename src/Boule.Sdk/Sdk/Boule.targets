@@ -37,7 +37,7 @@
   <Target
     Name="CoreCompile"
     DependsOnTargets="FindReferenceAssembliesForReferences;WriteBouleArguments"
-    Inputs="@(RubyCompile);$(BouleArguments);$(BouleCompiler);$(MSBuildAllProjects)"
+    Inputs="@(RubyCompile);@(ReferencePathWithRefAssemblies);$(BouleArguments);$(BouleCompiler);$(MSBuildAllProjects)"
     Outputs="@(IntermediateAssembly)"
   >
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build --library &quot;@$(BouleArguments)&quot;" />
