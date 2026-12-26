@@ -252,6 +252,178 @@ public sealed class BuilderTests : IDisposable
             )
         );
 
+    string Declarations(string source, Action<LibraryBuilder> configure = null)
+    {
+        var file = Path.Combine(directory, "sig", "net.rbs");
+        Assert.Equal("", Build(source, b => { b.NetRbs = file; configure?.Invoke(b); }));
+        return File.ReadAllText(file);
+    }
+
+    /// <summary>The lines of one declaration, without the indentation.</summary>
+    static string[] Declaration(string rbs, string start)
+    {
+        var lines = rbs.Split('\n');
+        int at = Array.FindIndex(lines, l => l.StartsWith(start));
+        Assert.True(at >= 0, start + " is not declared");
+        return [.. lines.Skip(at).TakeWhile(l => l != "end").Select(l => l.Trim())];
+    }
+
+    [Fact]
+    public void DeclaresNetTypesTheWayRubySeesThem()
+    {
+        var rbs = Declarations(
+            """
+            module M
+              Generic = DotNet::System::Collections::Generic
+              #: (DotNet::System::DateTime, Generic::List[Integer], Generic::Dictionary[String, Integer]) -> void
+              def self.a(x, y, z) = DotNet::System::FormatException.new("x")
+            end
+            """
+        );
+        var date = Declaration(rbs, "class DotNet::System::DateTime < DotNet::System::ValueType");
+        Assert.Contains("MaxValue: DotNet::System::DateTime", date);
+        Assert.Contains("def AddDays: ((::Float | ::Integer) value) -> DotNet::System::DateTime", date);
+        Assert.Contains("alias add_days AddDays", date);
+        Assert.Contains("def self.IsLeapYear: (::Integer year) -> bool", date);
+        Assert.Contains("def Year: () -> ::Integer", date);
+        Assert.DoesNotContain(date, l => l.Contains("TryParse") || l.Contains("Year="));
+        var list = Declaration(rbs, "class DotNet::System::Collections::Generic::List[unchecked out Item] < ::Array[Item]");
+        Assert.Contains(list, l => l.StartsWith("def Sort: "));
+        Assert.DoesNotContain("alias sort Sort", list); // Array's own
+        Assert.DoesNotContain(list, l => l.StartsWith("def initialize") || l.StartsWith("def ConvertAll"));
+        Declaration(rbs, "class DotNet::System::Collections::Generic::Dictionary[unchecked out TKey, unchecked out TValue] < ::Hash[TKey, TValue]");
+        Declaration(rbs, "class DotNet::System::Exception < ::StandardError");
+        Declaration(rbs, "class DotNet::System::TimeSpan"); // DateTime mentions it
+        Assert.DoesNotContain("System::Reflection::Assembly ", rbs);
+    }
+
+    [Theory]
+    [InlineData("def self.a = DotNet::System::Text::Rune", "class DotNet::System::Text::Rune")]
+    [InlineData("include DotNet::System::Text\n  def self.a = Rune", "class DotNet::System::Text::Rune")]
+    [InlineData("T = DotNet::System::Text\n  module In; X = T::Rune; end", "class DotNet::System::Text::Rune")]
+    [InlineData("T = DotNet::System::Text\n  #: (Array[T::Rune?]) -> void\n  def a(x) = 1", "class DotNet::System::Text::Rune")]
+    [InlineData("#: () -> DotNet::System::Int32\n  def self.a = 1", "class DotNet::System::Int32 = ::Integer")]
+    [InlineData("def self.a = DotNet::System::Environment::SpecialFolder::Desktop", "class DotNet::System::Environment::SpecialFolder")]
+    [InlineData("#: (DotNet::System::Threading::Tasks::Task[Integer]) -> void\n  def self.a(x) = 1", "class DotNet::System::Threading::Tasks::Task[unchecked out TResult = untyped]")]
+    public void FindsTheNetTypesOfAProject(string code, string declared) => Declaration(Declarations($"module M\n  {code}\nend"), declared);
+
+    public class SameAlias
+    {
+        public string URL => "";
+        public int Url => 1;
+        public static NeedsXunit Missing(NeedsXunit x) => x;
+    }
+
+    [Fact]
+    public void DeclaresOneAliasForTwoMembersAndNothingWithoutItsAssembly()
+    {
+        var rbs = Declarations(
+            "# DotNet::Boule::Tests::BuilderTests::NeedsXunit\nmodule M\n  # DotNet::Boule::Tests::BuilderTests::SameAlias, DotNet::System::DayOfWeek\nend",
+            b => b.References.Add(typeof(BuilderTests).Assembly.Location)
+        );
+        var type = Declaration(rbs, "class DotNet::Boule::Tests::BuilderTests::SameAlias");
+        Assert.Single(type, l => l.StartsWith("alias url"));
+        Assert.Contains("alias url URL", type);
+        Assert.Contains("def self.Missing: (untyped x) -> untyped", type);
+        Assert.DoesNotContain("::NeedsXunit", rbs);
+        Assert.Contains("alias self.friday self.Friday", Declaration(rbs, "class DotNet::System::DayOfWeek"));
+    }
+
+    public class Tracks : IReadOnlyList<int>
+    {
+        public int Count => 0;
+        public int this[int i] => i;
+
+        public void Clear() { }
+
+        public void Sort() { }
+
+        public IEnumerator<int> GetEnumerator() => throw new NotSupportedException();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    public class EditableTracks : Tracks, IList<int>
+    {
+        public new int this[int i] { get => i; set { } }
+        public bool IsReadOnly => false;
+
+        public void Add(int x) { }
+
+        public bool Contains(int x) => false;
+
+        public void CopyTo(int[] to, int at) { }
+
+        public int IndexOf(int x) => -1;
+
+        public void Insert(int i, int x) { }
+
+        public bool Remove(int x) => false;
+
+        public void RemoveAt(int i) { }
+    }
+
+    public abstract class Settings : IReadOnlyDictionary<string, int>
+    {
+        public abstract int Count { get; }
+        public abstract int this[string key] { get; }
+        public abstract IEnumerable<string> Keys { get; }
+        public abstract IEnumerable<int> Values { get; }
+
+        public abstract bool ContainsKey(string key);
+
+        public abstract bool TryGetValue(string key, out int value);
+
+        public abstract IEnumerator<KeyValuePair<string, int>> GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+
+        public void Update() { }
+    }
+
+    public abstract class ListedSettings : Settings, IReadOnlyList<int>
+    {
+        public int this[int i] => i;
+
+        IEnumerator<int> IEnumerable<int>.GetEnumerator() => throw new NotSupportedException();
+    }
+
+    public abstract class Both : Tracks, IReadOnlyDictionary<string, int>
+    {
+        public abstract int this[string key] { get; }
+        public abstract IEnumerable<string> Keys { get; }
+        public abstract IEnumerable<int> Values { get; }
+
+        public abstract bool ContainsKey(string key);
+
+        public abstract bool TryGetValue(string key, out int value);
+
+        IEnumerator<KeyValuePair<string, int>> IEnumerable<KeyValuePair<string, int>>.GetEnumerator() =>
+            throw new NotSupportedException();
+    }
+
+    [Fact]
+    public void DeclaresReadOnlyCollectionsAsArrayAndHash()
+    {
+        const string tests = "DotNet::Boule::Tests::BuilderTests::";
+        string[] names = ["Tracks", "EditableTracks", "Settings", "ListedSettings", "Both"];
+        var rbs = Declarations(
+            "module M\n" + string.Concat(names.Select(n => $"  # {tests}{n}\n")) + "end",
+            b => b.References.Add(typeof(BuilderTests).Assembly.Location)
+        );
+        var tracks = Declaration(rbs, $"class {tests}Tracks < ::Array[::Integer]");
+        Assert.Contains("alias clear Clear", tracks); // Array's could only raise
+        Assert.Contains("def Sort: () -> void", tracks);
+        Assert.DoesNotContain("alias sort Sort", tracks);
+        Declaration(rbs, $"class {tests}EditableTracks < {tests}Tracks");
+        Assert.Contains("alias update Update", Declaration(rbs, $"class {tests}Settings < ::Hash[::String, ::Integer]"));
+        Declaration(rbs, $"class {tests}ListedSettings < {tests}Settings"); // stays what its base class is
+        Declaration(rbs, $"class {tests}Both < {tests}Tracks");
+    }
+
+    [Fact]
+    public void DeclaresNothingElse() => Assert.DoesNotContain("module DotNet::", Declarations("module M\n  # A String.\n  def self.a = String\nend"));
+
     [Fact]
     public void WarnsAboutChangingANetString() =>
         Assert.Contains("BOULE0003", Build("module M\n  #: (DotNet::System::String) -> void\n  def self.a(x) = x << 'a'\nend"));

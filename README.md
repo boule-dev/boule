@@ -92,6 +92,7 @@ dotnet test test/hosting -c Release
 dotnet test test/library -c Release
 python3 test/examples/run.py                      # runs examples/ and compares the output
 eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally
+python3 test/library/steep.py                      # RBS of .NET types; needs "gem install steep"
 ```
 
 Set `BOULE="artifacts/dist/boule run"` to test the published build instead.

@@ -26,6 +26,11 @@ public sealed class LibraryBuilder
 
     /// <summary>Whether to put the Ruby source into the DLL, which lets other versions of Boule run it.</summary>
     public bool EmbedSource = true;
+
+    /// <summary>
+    /// Where to write RBS declarations of the .NET types that the project uses, for tools such as Steep. None by default.
+    /// </summary>
+    public string NetRbs;
     public string Version = "1.0.0.0",
         FileVersion,
         InformationalVersion,
@@ -72,7 +77,8 @@ public sealed class LibraryBuilder
         var references = FindReferences().ToList();
         using var context = new MetadataLoadContext(new PathAssemblyResolver(references), "System.Runtime");
         var types = new PublicTypes(context);
-        var names = new TypeNames(new NetTypes(context, references), types.Clr);
+        var netTypes = new NetTypes(context, references);
+        var names = new TypeNames(netTypes, types.Clr);
 
         var parsed = new List<(string Full, string Relative, byte[] Source, Node Program, List<(int, int)> Comments)>();
         foreach (var (full, relative) in paths)
@@ -92,6 +98,14 @@ public sealed class LibraryBuilder
         }
         if (errors.Count > 0) // types may need a constant from a file that cannot be read
             return null;
+        if (NetRbs != null)
+        {
+            var declarations = new NetDeclarations(netTypes);
+            foreach (var file in parsed)
+                declarations.AddUsed(file.Program, file.Source, file.Comments, names);
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(NetRbs)));
+            File.WriteAllText(NetRbs, declarations.Write());
+        }
         foreach (var (full, relative, source, program, comments) in parsed)
         {
             ExportReader.Read(full, source, program, comments, names, exports, errors, warnings);

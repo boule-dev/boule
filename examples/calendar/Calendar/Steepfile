@@ -1,0 +1,5 @@
+# gem install steep, build the project, then run "steep check" here
+target :calendar do
+  check "calendar.rb", inline: true
+  signature "sig"
+end

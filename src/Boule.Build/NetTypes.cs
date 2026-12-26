@@ -77,10 +77,7 @@ sealed class NetTypes(MetadataLoadContext context, IReadOnlyList<string> files)
     {
         if (of.Length == 1 && name == "System.Array") // there is no other way to write T[] in RBS
             return of[0].MakeArrayType();
-        var suffix = of.Length > 0 ? "`" + of.Length : "";
-        var type = Names(path).Select(n => Named(n + suffix)).FirstOrDefault(t => t != null);
-        if (type == null)
-            throw new ArgumentException(WhyNot(path, name));
+        var type = Open(path, of.Length) ?? throw new ArgumentException(WhyNot(path, name));
         if (type.IsAbstract && type.IsSealed || type.FullName == "System.Void")
             throw new ArgumentException($"{name} has no instances");
         if (type.IsByRefLike)
@@ -91,6 +88,13 @@ sealed class NetTypes(MetadataLoadContext context, IReadOnlyList<string> files)
             if (!Fits(p, argument, of))
                 throw new ArgumentException($"{argument} cannot be the type argument {p.Name} of {name}");
         return type.MakeGenericType(of);
+    }
+
+    /// <summary>Finds a type without its type arguments; null if there is none that takes this number of them.</summary>
+    public Type Open(string[] path, int arguments)
+    {
+        var suffix = arguments > 0 ? "`" + arguments : "";
+        return Names(path).Select(n => Named(n + suffix)).FirstOrDefault(t => t != null);
     }
 
     string WhyNot(string[] path, string name)
