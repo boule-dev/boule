@@ -16,16 +16,30 @@ enum NetKind
     RubyValue,
     List,
     Dictionary,
+
+    /// <summary>Any other, written as DotNet::...</summary>
+    Net,
 }
 
-/// <param name="Of">What a list or dictionary holds.</param>
+/// <param name="Of">What a list or dictionary holds, or the type arguments of another type.</param>
 readonly record struct NetType(NetKind Kind, bool Nullable = false, params NetType[] Of)
 {
-    public bool IsValue => Kind is NetKind.Long or NetKind.Double or NetKind.Bool;
+    /// <summary>For <see cref="NetKind.Net"/>, with its type arguments.</summary>
+    public Type Type { get; init; }
+
+    /// <summary>Whether Ruby gets a frozen String.</summary>
+    public bool IsString => Kind == NetKind.String || Type?.FullName == "System.String";
+
+    public bool IsValue => Kind is NetKind.Long or NetKind.Double or NetKind.Bool || Type is { IsValueType: true };
 
     /// <summary>What C# tells overloads apart by: nullable reference types are no types of their own.</summary>
     public string Signature =>
-        (Kind == NetKind.Symbol ? NetKind.String : Kind)
+        (
+            Kind == NetKind.Symbol || IsString ? "String"
+            : Type == null ? Kind.ToString()
+            : Type.IsArray ? "Array"
+            : (Type.IsGenericType ? Type.GetGenericTypeDefinition() : Type).FullName.Split('`')[0]
+        )
         + (Of is { Length: > 0 } ? $"<{string.Join(", ", Of.Select(t => t.Signature))}>" : "")
         + (Nullable && IsValue ? "?" : "");
 }
@@ -91,12 +105,15 @@ sealed class BuildError(string file, int line, int column, string message, strin
 /// </summary>
 sealed class ExportReader
 {
-    const string Supported = "Integer, Float, String, RubyString, Symbol, bool, nil, void, untyped, Array[T], Hash[K, V] and their optional forms (T?)";
+    const string Supported =
+        "Integer, Float, String, RubyString, Symbol, bool, nil, void, untyped, Array[T], Hash[K, V], .NET types such as "
+        + "DotNet::System::DateTime, and their optional forms (T?)";
 
     readonly string path;
     readonly byte[] source;
     readonly int[] lineStarts;
     readonly Dictionary<int, Comment> comments = new(); // by line
+    readonly TypeNames names;
     readonly ExportedType root;
     readonly List<BuildError> errors,
         warnings;
@@ -110,12 +127,13 @@ sealed class ExportReader
         string path,
         byte[] source,
         List<(int, int)> found,
+        TypeNames names,
         ExportedType root,
         List<BuildError> errors,
         List<BuildError> warnings
     )
     {
-        (this.path, this.source, this.root) = (path, source, root);
+        (this.path, this.source, this.names, this.root) = (path, source, names, root);
         (this.errors, this.warnings) = (errors, warnings);
         var starts = new List<int> { 0 };
         for (int i = 0; i < source.Length; i++)
@@ -143,12 +161,13 @@ sealed class ExportReader
         byte[] source,
         Node program,
         List<(int, int)> comments,
+        TypeNames names,
         ExportedType root,
         List<BuildError> errors,
         List<BuildError> warnings
     )
     {
-        var reader = new ExportReader(path, source, comments, root, errors, warnings);
+        var reader = new ExportReader(path, source, comments, names, root, errors, warnings);
         reader.Body(((ProgramNode)program).statements, "");
         reader.WarnAboutOthers(program, false);
     }
@@ -311,7 +330,7 @@ sealed class ExportReader
 
     void Warn(int line, string message) => warnings.Add(new(path, line, 1, message, "BOULE0002"));
 
-    static string NameOf(Node constant) =>
+    public static string NameOf(Node constant) =>
         constant switch
         {
             ConstantReadNode c => c.name,
@@ -386,9 +405,9 @@ sealed class ExportReader
                     .. names.Select(n =>
                     {
                         var type = byName.TryGetValue(n, out var t)
-                            ? Convert(t.Type, t.Line, false)
+                            ? Convert(t.Type, scope, t.Line, false)
                             : new(NetKind.Object, true);
-                        if (type.Kind == NetKind.String)
+                        if (type.IsString)
                             strings.Add(n);
                         return (n, type);
                     }),
@@ -399,7 +418,7 @@ sealed class ExportReader
                 Typed(required),
                 Typed(optional),
                 Typed(last),
-                returns is { } r ? Convert(r.Type, r.Line, true) : new(NetKind.RubyValue),
+                returns is { } r ? Convert(r.Type, scope, r.Line, true) : new(NetKind.RubyValue),
                 def.Line
             );
             WarnAboutChanges(def, strings);
@@ -423,15 +442,15 @@ sealed class ExportReader
                     {
                         var own = i < names.Length ? names[i] : null;
                         i++;
-                        var type = Convert(p.Node("type"), line, false);
-                        if (type.Kind == NetKind.String && own != null)
+                        var type = Convert(p.Node("type"), scope, line, false);
+                        if (type.IsString && own != null)
                             strings.Add(own);
                         else if (own != null)
                             others.Add(own);
                         return ((string)p["name"] ?? own ?? "arg" + i, type);
                     }),
                 ];
-            Add(type, def, Typed(first), Typed(middle), Typed(final), Convert(f.Node("return_type"), line, true), line);
+            Add(type, def, Typed(first), Typed(middle), Typed(final), Convert(f.Node("return_type"), scope, line, true), line);
         }
         strings.ExceptWith(others); // which of them it changes is hard to tell
         WarnAboutChanges(def, strings);
@@ -615,14 +634,15 @@ sealed class ExportReader
         return f;
     }
 
-    NetType Convert(RbsNode type, int line, bool isReturn)
+    /// <param name="scope">The Ruby module around it, where names are looked up.</param>
+    NetType Convert(RbsNode type, string scope, int line, bool isReturn)
     {
         switch (type.Kind)
         {
             case "Types::Optional":
-                return OrNil(Convert(type.Node("type"), line, isReturn));
+                return OrNil(Convert(type.Node("type"), scope, line, isReturn));
             case "Types::Union" when type.List("types").Where(t => t.Kind != "Types::Bases::Nil").ToArray() is [var one]:
-                return OrNil(Convert(one, line, isReturn));
+                return OrNil(Convert(one, scope, line, isReturn));
             case "Types::Bases::Bool":
                 return new(NetKind.Bool);
             case "Types::Bases::Any" or "Types::Bases::Top":
@@ -630,17 +650,23 @@ sealed class ExportReader
             case "Types::Bases::Void" or "Types::Bases::Nil" when isReturn:
                 return new(NetKind.Void);
             case "Types::ClassInstance":
-                var name = type.Node("name");
-                var path = (object[])name.Node("namespace")["path"];
+                var name = names.Resolve(NameOf(type), scope);
                 var of = type.List("args");
-                if (path.Length > 0)
-                    break;
                 // the same type as parameter and result, so that what one method returns fits another
                 NetType Element(RbsNode t) =>
-                    Convert(t, line, false) is { Kind: not NetKind.Symbol } e
+                    Convert(t, scope, line, false) is { Kind: not NetKind.Symbol } e
                         ? e
-                        : throw Error(line, $"this type cannot be exported yet: Symbol in a collection. Supported are {Supported}");
-                switch ((name["name"], of.Length))
+                        : throw Error(line, $"this type cannot be exported yet: Symbol inside another type. Supported are {Supported}");
+                if (name.StartsWith("DotNet::"))
+                    try
+                    {
+                        return names.Find(name, [.. of.Select(Element)]);
+                    }
+                    catch (ArgumentException e)
+                    {
+                        throw Error(line, e.Message);
+                    }
+                switch ((name, of.Length))
                 {
                     case ("Array", 1):
                         return new(NetKind.List, false, Element(of[0]));
@@ -650,11 +676,11 @@ sealed class ExportReader
                             throw Error(line, "nil cannot be a key of a .NET dictionary");
                         return new(NetKind.Dictionary, false, key with { Nullable = false }, Element(of[1]));
                     case ("Array" or "Hash", 0):
-                        throw Error(line, $"say what the {name["name"]} holds, for example {(name["name"] is "Array" ? "Array[String]" : "Hash[String, Integer]")}");
+                        throw Error(line, $"say what the {name} holds, for example {(name is "Array" ? "Array[String]" : "Hash[String, Integer]")}");
                 }
                 if (of.Length > 0)
                     break;
-                switch (name["name"])
+                switch (name)
                 {
                     case "Integer":
                         return new(NetKind.Long);
@@ -741,10 +767,19 @@ sealed class ExportReader
         }
     }
 
+    /// <summary>The name of a class as written, such as <c>DotNet::System::DateTime</c>.</summary>
+    static string NameOf(RbsNode type)
+    {
+        var space = type.Node("name").Node("namespace");
+        return ((bool)space["absolute"] ? "::" : "")
+            + string.Concat(((object[])space["path"]).Select(s => s + "::"))
+            + type.Node("name")["name"];
+    }
+
     static string TextOf(RbsNode type)
     {
         var name = type.Kind[(type.Kind.LastIndexOf(':') + 1)..];
-        return type.Kind == "Types::ClassInstance" && type.Node("name")["name"] is string s
+        return type.Kind == "Types::ClassInstance" && NameOf(type) is var s
             ? type.List("args").Length > 0 ? s + "[...]" : s
             : name.ToLowerInvariant();
     }

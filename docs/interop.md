@@ -125,6 +125,7 @@ a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usu
 | `Symbol` | `string` | `string` |
 | `Array[T]` | `IList<T>` | the same |
 | `Hash[K, V]` | `IDictionary<K, V>` | the same |
+| `DotNet::...`, see [below](#net-types-in-rbs) | the .NET type | the same |
 | `T?` | `T?` | `T?` |
 | `untyped` | `object?` | `RubyValue` |
 | `void`, `nil` | | `void` |
@@ -135,6 +136,44 @@ possible yet.
 **The Ruby source is in the DLL, readable by anyone who has it.** The compiled code only runs on the exact build of Boule that
 made it; any other compiles the source when the DLL loads. `<EmbedRubySource>false</EmbedRubySource>` leaves it out: after an
 update of Boule the DLL must then be built again. Files that use `eval`, `binding` or `local_variables` always need their source.
+
+### .NET types in RBS
+
+A type can also be the path of a .NET class, struct, enum or interface, written as in Ruby code. C# then sees exactly that type:
+
+```ruby
+DateTime = DotNet::System::DateTime
+
+module Calendar
+  #: (DateTime, ?DotNet::System::DayOfWeek) -> DateTime
+  def self.next_day(date, day = date.day_of_week)
+    date = date.add_days(1)
+    date = date.add_days(1) until date.day_of_week == day
+    date
+  end
+end
+```
+
+```csharp
+DateTime monday = Calendar.NextDay(DateTime.Today, DayOfWeek.Monday);
+```
+
+- Types of .NET are always there, those of other projects and packages when the Ruby project references them:
+  `<ProjectReference Include="../Model/Model.csproj" />` makes `DotNet::Model::Order` available.
+- A constant is a short name, for a type as above or for a namespace: `Generic = DotNet::System::Collections::Generic`. `include DotNet::System`
+  makes short names for Ruby code only, not for types.
+- Generic types take their arguments in brackets, as deep as needed: `Generic::List[DateTime?]` is `List<DateTime?>`. RBS has no
+  way to write `T[]`; that is `DotNet::System::Array[T]`, so `DotNet::System::Array[DotNet::System::Byte]` is `byte[]`.
+- Objects go by reference, structs are copied, as always in .NET. Numbers, strings and `bool` are converted as in
+  [Conversions](#conversions): with `DotNet::System::Int32`, C# sees an `int` and Ruby an Integer. If Ruby returns one that does not
+  fit, it is an `InvalidCastException`.
+- `DotNet::System::String` is a `string` without the second overload for `RubyString`. `DotNet::System::Object` as a return type
+  is `object`, where `untyped` is a `RubyValue`.
+- A Ruby Array returned as `List[T]` or `Array[T]` is copied. As an interface such as `IReadOnlyList[T]`, and as plain `Array[T]`, it is
+  the same Array.
+- Not possible: static classes, types such as `Span<T>` that only live on the stack, types nested in generic ones, and names that
+  begin with a lowercase letter. A Ruby block or Proc cannot be returned as a delegate yet.
+- Other tools that read RBS, such as Steep, need declarations of the .NET types you use. Boule does not generate them yet.
 
 Ruby can use such a DLL, and any C# or F# project, through `DotNet::`: `DotNet::Greeter.Greet("Bob")`.
 

@@ -1,4 +1,5 @@
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
@@ -68,21 +69,30 @@ public sealed class LibraryBuilder
         contents.Files = [.. paths.Select(f => f.Relative)];
         contents.Main = FindMain(root, name, contents.Files);
 
+        var references = FindReferences().ToList();
+        using var context = new MetadataLoadContext(new PathAssemblyResolver(references), "System.Runtime");
+        var types = new PublicTypes(context);
+        var names = new TypeNames(new NetTypes(context, references), types.Clr);
+
+        var parsed = new List<(string Full, string Relative, byte[] Source, Node Program, List<(int, int)> Comments)>();
         foreach (var (full, relative) in paths)
         {
             var source = File.ReadAllBytes(full);
             var comments = new List<(int, int)>();
-            Node program;
             try
             {
-                program = Loader.Parse(source, full, comments: comments);
+                var program = Loader.Parse(source, full, comments: comments);
+                parsed.Add((full, relative, source, program, comments));
+                names.AddAliases(program); // those of one file are known in all
             }
             catch (RubyError e)
             {
                 errors.Add(SyntaxError(full, RT.ExcMsg(e.Exc)));
-                continue;
             }
-            ExportReader.Read(full, source, program, comments, exports, errors, warnings);
+        }
+        foreach (var (full, relative, source, program, comments) in parsed)
+        {
+            ExportReader.Read(full, source, program, comments, names, exports, errors, warnings);
 
             var file = LibraryContents.VirtualRoot(name) + relative;
             var il = new MemoryStream();
@@ -108,7 +118,7 @@ public sealed class LibraryBuilder
         if (errors.Count > 0)
             return null;
         resources.Add((LibraryContents.ResourceName, contents.Write()));
-        return Write(name, exports, resources);
+        return Write(types.Emit(new AssemblyName(name) { Version = System.Version.Parse(Version) }, exports), context, resources);
     }
 
     static string RelativeTo(string root, string file)
@@ -171,13 +181,12 @@ public sealed class LibraryBuilder
         }
     }
 
-    byte[] Write(string name, ExportedType exports, List<(string Name, byte[] Bytes)> resources)
+    byte[] Write(
+        PersistedAssemblyBuilder assembly,
+        MetadataLoadContext references,
+        List<(string Name, byte[] Bytes)> resources
+    )
     {
-        using var references = new MetadataLoadContext(new PathAssemblyResolver(FindReferences()), "System.Runtime");
-        var assembly = new PublicTypes(references).Emit(
-            new AssemblyName(name) { Version = System.Version.Parse(Version) },
-            exports
-        );
         void Describe(string attribute, string value)
         {
             if (string.IsNullOrEmpty(value))

@@ -116,6 +116,48 @@ public class CatalogTests
         );
 
     [Fact]
+    public void PassesNetTypes()
+    {
+        var saturday = new DateTime(2026, 12, 26, 14, 0, 0, DateTimeKind.Utc);
+        DateTime next = Catalog.NextDay(saturday, DayOfWeek.Monday);
+        Assert.Equal((new DateTime(2026, 12, 28, 14, 0, 0), DateTimeKind.Utc), (next, next.Kind));
+        Assert.Equal(saturday.AddDays(7), Catalog.NextDay(saturday));
+        DateTime? later = Catalog.YearLater(saturday);
+        Assert.Equal(2027, later?.Year);
+        Assert.Null(Catalog.YearLater(null));
+        var builder = new System.Text.StringBuilder("a");
+        Assert.Same(builder, Catalog.Append(builder, "b"));
+        Assert.Equal("ab", builder.ToString());
+        Assert.Single(typeof(Catalog).GetMethods(), m => m.Name == "Append"); // no RubyString for System.String
+        Assert.Contains("should return System.DateTime", Assert.Throws<InvalidCastException>(() => Catalog.WrongDate()).Message);
+    }
+
+    [Fact]
+    public void NumbersKeepTheirNetType()
+    {
+        int nine = Catalog.Square(3);
+        Assert.Equal(9, nine);
+        Assert.Throws<InvalidCastException>(() => Catalog.Square(int.MaxValue)); // does not fit
+    }
+
+    [Fact]
+    public void PassesNetCollections()
+    {
+        var list = new List<int> { 1 };
+        List<int> same = Catalog.AddCount(list, new Dictionary<string, DateTime?> { ["a"] = null, ["b"] = DateTime.Now });
+        Assert.Same(list, same);
+        Assert.Equal([1, 2], list);
+        DateTime first = new(2026, 1, 1),
+            second = new(2026, 1, 2);
+        IList<DateTime> sorted = Catalog.Sorted([second, first]);
+        Assert.Equal([first, second], sorted);
+        byte[] reversed = Catalog.Reversed([1, 2]);
+        Assert.Equal([2, 1], reversed);
+        Assert.Equal(["k", null], Catalog.Pair(new KeyValuePair<string, string>("k", null)).Cast<object>());
+        Assert.Equal([null, null], Catalog.Pair().Cast<object>());
+    }
+
+    [Fact]
     public void SaysWhatMayBeNull()
     {
         var context = new NullabilityInfoContext();
@@ -126,6 +168,24 @@ public class CatalogTests
         Assert.Equal(NullabilityState.Nullable, Returned("Loose").GenericTypeArguments[0].ReadState);
         var p = context.Create(typeof(Catalog).GetMethods().First(m => m.Name == "Loose" && m.GetParameters().Length == 2).GetParameters()[1]);
         Assert.Equal((NullabilityState.NotNull, NullabilityState.Nullable), (p.ReadState, p.GenericTypeArguments[0].ReadState));
+    }
+
+    [Fact]
+    public void SaysWhatMayBeNullInNetTypes()
+    {
+        var context = new NullabilityInfoContext();
+        var methods = typeof(Catalog).GetMethods();
+        var pair = context.Create(methods.First(m => m.Name == "Pair" && m.GetParameters().Length == 1).GetParameters()[0]);
+        Assert.Equal(
+            (NullabilityState.Nullable, NullabilityState.NotNull, NullabilityState.Nullable),
+            (pair.ReadState, pair.GenericTypeArguments[0].ReadState, pair.GenericTypeArguments[1].ReadState)
+        );
+        // what the C# compiler writes: 0 for a generic struct, then its arguments
+        var marked = methods.First(m => m.Name == "Pair" && m.GetParameters().Length == 1)
+            .GetParameters()[0].GetCustomAttributesData().Single(a => a.AttributeType.Name == "NullableAttribute");
+        var bytes = (IEnumerable<CustomAttributeTypedArgument>)marked.ConstructorArguments[0].Value;
+        Assert.Equal([(byte)0, (byte)1, (byte)2], bytes.Select(b => (byte)b.Value));
+        Assert.Equal(NullabilityState.NotNull, context.Create(methods.First(m => m.Name == "Append").ReturnParameter).ReadState);
     }
 
     [Fact]
@@ -140,7 +200,7 @@ public class CatalogTests
     {
         var e = Assert.Throws<RubyException>(Catalog.Fail);
         Assert.True(e.IsA("ArgumentError"));
-        Assert.StartsWith("/_/Catalog/catalog.rb:29:", e.RubyBacktrace[0]);
+        Assert.StartsWith("/_/Catalog/catalog.rb:31:", e.RubyBacktrace[0]);
         Assert.Contains("Catalog.wrong should return", Assert.Throws<InvalidCastException>(() => Catalog.Wrong()).Message);
     }
 

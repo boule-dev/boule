@@ -149,18 +149,18 @@ sealed class PublicTypes
     /// <summary>Says which parts of a type may be null; nothing if none, as the class says already.</summary>
     CustomAttributeBuilder Nullability(NetType t)
     {
-        // one byte for each reference type, from the outside in: 1 never null, 2 may be null
+        // one byte for each reference type, from the outside in: 1 never null, 2 may be null; and a 0 for each generic struct
         static IEnumerable<byte> Parts(NetType t) =>
-            t.IsValue || t.Kind == NetKind.Void
+            t.Kind == NetKind.Void || t.IsValue && t.Of is not { Length: > 0 }
                 ? []
-                : (t.Of ?? []).SelectMany(Parts).Prepend((byte)(t.Nullable ? 2 : 1));
+                : (t.Of ?? []).SelectMany(Parts).Prepend((byte)(t.IsValue ? 0 : t.Nullable ? 2 : 1));
         var parts = Parts(t).ToArray();
         return !parts.Contains((byte)2) ? null
             : parts.Length == 1 ? new(nullable, [parts[0]])
             : new(nullableParts, [parts]);
     }
 
-    Type Clr(NetType t)
+    public Type Clr(NetType t)
     {
         var type = t.Kind switch
         {
@@ -171,6 +171,7 @@ sealed class PublicTypes
             NetKind.String or NetKind.Symbol => Core("System.String"),
             NetKind.RubyString => rubyString,
             NetKind.Object => Core("System.Object"),
+            NetKind.Net => t.Type,
             NetKind.List => Core("System.Collections.Generic.IList`1").MakeGenericType(Clr(t.Of[0])),
             NetKind.Dictionary => Core("System.Collections.Generic.IDictionary`2")
                 .MakeGenericType(Clr(t.Of[0]), Clr(t.Of[1])),
