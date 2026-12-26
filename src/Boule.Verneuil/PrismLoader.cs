@@ -29,6 +29,9 @@ public unsafe partial class Loader
 
     /// <summary>Set on the root node when the source mentions a method that needs complete backtraces.</summary>
     public const uint WantsTraces = 0x80000000;
+
+    /// <summary>Set on the root node when the source calls refine, using or import_methods.</summary>
+    public const uint Refines = 0x40000000;
     string[] cc;
     int[] lines;
     int l0;
@@ -290,6 +293,49 @@ public unsafe partial class Loader
         var root = N();
         if (wantsTraces)
             root.Flags |= WantsTraces;
+        // the names alone are cheap to look for, and most files have none
+        if ((Contains("using"u8) || Contains("refine"u8) || Contains("import_methods"u8)) && CallsRefinements(root))
+            root.Flags |= Refines;
         return root;
+    }
+
+    bool Contains(ReadOnlySpan<byte> name) => src.AsSpan().IndexOf(name) >= 0;
+
+    static bool CallsRefinements(Node n)
+    {
+        if (n is CallNode c)
+        {
+            var args = (c.arguments as ArgumentsNode)?.arguments ?? [];
+            if (
+                IsRefinementMethod(c.name)
+                || c.name is "send" or "__send__" or "public_send"
+                    && args.Length > 0
+                    && IsRefinementMethod(NameIn(args[0]))
+                // with a binding, it lasts longer than the eval
+                || c.name == "eval" && args.Any(MentionsUsing)
+            )
+                return true;
+        }
+        bool found = false;
+        n.Kids(k => found = found || CallsRefinements(k));
+        return found;
+    }
+
+    static bool IsRefinementMethod(string n) => n is "refine" or "using" or "import_methods";
+
+    /// <summary>The value of a String or Symbol literal, otherwise null.</summary>
+    internal static string NameIn(Node n) =>
+        n switch
+        {
+            SymbolNode s => Encoding.UTF8.GetString(s.unescaped),
+            StringNode s => Encoding.UTF8.GetString(s.unescaped),
+            _ => null,
+        };
+
+    static bool MentionsUsing(Node n)
+    {
+        bool found = NameIn(n)?.Contains("using") == true;
+        n.Kids(k => found = found || MentionsUsing(k));
+        return found;
     }
 }

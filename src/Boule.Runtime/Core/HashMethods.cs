@@ -19,7 +19,7 @@ public static partial class RT
             Def(c, x, c.M[n].Clone());
     }
 
-    static void Warn(string message)
+    internal static void Warn(string message)
     {
         if (G["$VERBOSE"].IsNil)
             return;

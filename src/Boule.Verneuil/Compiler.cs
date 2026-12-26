@@ -118,7 +118,7 @@ public sealed class Compiler
             {
                 Hit = true;
                 var asm = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(p);
-                return (Code)Activator.CreateInstance(asm.GetType("top"));
+                return SavedUnit.WithSource((Code)Activator.CreateInstance(asm.GetType("top")), () => (src, 1));
             }
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
@@ -160,6 +160,11 @@ public sealed class Compiler
     }
     internal bool Lazy => save == null && !NoLazy;
     internal bool Saving => save != null;
+
+    /// <summary>
+    /// The code can run where refinements are active, so its calls ask the running method which. Other code does not pay for it.
+    /// </summary>
+    internal bool Refined;
     internal TypeBuilder TopT;
 
     internal string SubUnit(DefNode d, string label) =>
@@ -175,10 +180,11 @@ public sealed class Compiler
                         unitLabel = label,
                         save = save,
                         debug = debug,
+                        Refined = Refined,
                     }.Run(d)
             ).O2;
 
-    public static Code CompileUnit(Compiler from, DefNode d, string label)
+    public static Code CompileUnit(Compiler from, DefNode d, string label, bool refined)
     {
         lock (typeof(Compiler))
         {
@@ -190,6 +196,7 @@ public sealed class Compiler
                 mod = from.mod,
                 unit = d,
                 unitLabel = label,
+                Refined = refined,
             };
             var r = (Code)((Holder)c.Run(d)).O2;
             EmitMs += w.Elapsed.TotalMilliseconds;
@@ -197,15 +204,15 @@ public sealed class Compiler
         }
     }
 
-    public static Code Compile(Node root, string file)
+    public static Code Compile(Node root, string file, bool refined = false)
     {
-        var c = new Compiler { File = file };
+        var c = new Compiler { File = file, Refined = refined };
         return (Code)((Holder)c.Run(root)).O2;
     }
 
     public static Proc CompileEval(Node root, string file, BindObj b)
     {
-        var c = new Compiler { File = file, B = b };
+        var c = new Compiler { File = file, B = b, Refined = b.Home.Refs != null };
         return (Proc)((Holder)c.Run(root)).O2;
     }
 
@@ -336,7 +343,8 @@ public sealed class Compiler
         string name,
         bool pdb = false,
         bool debug = false,
-        string sourcePath = null
+        string sourcePath = null,
+        bool refined = false
     ) =>
         new Compiler
         {
@@ -346,6 +354,7 @@ public sealed class Compiler
             sname = name,
             pdb = pdb || debug,
             debug = debug,
+            Refined = refined,
         }.Run(root);
 
     /// <summary>Set by `boule run --debug`; applies to required files too.</summary>
@@ -360,7 +369,7 @@ public sealed class Compiler
     /// <summary>
     /// Compiles to a real in-memory assembly with symbols. Null if nobody asked for them or the code cannot be saved.
     /// </summary>
-    internal static Code CompileWithSymbols(byte[] src, string file, int line = 1)
+    internal static Code CompileWithSymbols(byte[] src, string file, int line = 1, bool refined = false)
     {
         if (!ForDebugger && !Symbols)
             return null;
@@ -374,7 +383,8 @@ public sealed class Compiler
                     output,
                     "rb" + uid++,
                     pdb: true,
-                    debug: ForDebugger
+                    debug: ForDebugger,
+                    refined: refined
                 );
         }
         // or the code has more strings than fit into one assembly
@@ -384,7 +394,7 @@ public sealed class Compiler
             return null;
         }
         var assembly = System.Reflection.Assembly.Load(output.ToArray());
-        return (Code)Activator.CreateInstance(assembly.GetType("top"));
+        return SavedUnit.WithSource((Code)Activator.CreateInstance(assembly.GetType("top")), () => (src, line));
     }
 
     void Lit(ILGenerator g, object o)
@@ -408,7 +418,7 @@ public sealed class Compiler
         switch (o)
         {
             case Site s:
-                New(("Name", s.Name), ("Fcall", s.Fcall), ("Vcall", s.Vcall));
+                New(("Name", s.Name), ("Fcall", s.Fcall), ("Vcall", s.Vcall), ("Fresh", s.Fresh));
                 break;
             case IvSite s:
                 New(("Name", s.Name));
@@ -438,6 +448,8 @@ public sealed class Compiler
 
     RBasic Run(Node root)
     {
+        if (root is ProgramNode && (root.Flags & Loader.Refines) != 0)
+            Refined = true;
         var nm = save != null ? sname : "rb" + uid++;
         AssemblyBuilder ab = null;
         if (mod == null)
@@ -652,6 +664,16 @@ public sealed class Compiler
             s = New(x, s, true);
             s.Lam = true;
         }
+        else if (x is ForNode loop && Refined) // a block without variables of its own
+        {
+            Walk(loop.collection, s);
+            s = New(x, s, true);
+            s.Shares = true;
+            Walk(loop.index, s);
+            if (loop.statements != null)
+                Walk(loop.statements, s);
+            return;
+        }
         if (
             s.Block
             && x
@@ -715,7 +737,7 @@ public sealed class Compiler
         // the program node of an eval is transparent: it reports as the scope it runs in
         for (; s.Block && s.P != null; s = s.P)
             if (s.N is not ProgramNode)
-                blocks += s.Shares ? 2 : 1; // CRuby has one more around the body of END
+                blocks += s.N is PostExecutionNode ? 2 : 1; // CRuby has one more around the body of END
         var name = s.Label
             ?? s.N switch
             {
@@ -812,7 +834,7 @@ public sealed class Compiler
             names = Enumerable.Range(1, nn.maximum).Select(i => "_" + i).ToArray();
         else if (prms is ItParametersNode)
             names = ["it"];
-        bool simple = Simple(ps);
+        bool simple = Simple(ps) && node is not ForNode;
         if (names == null)
             names =
                 simple && ps != null
@@ -1053,6 +1075,34 @@ sealed class Fn
             g.Emit(Ldfld, typeof(Proc).GetField("Home"));
     }
 
+    void Refs()
+    {
+        Home();
+        g.Emit(Call, typeof(Code).GetProperty("Refs").GetMethod);
+    }
+
+    /// <summary>Calls a method of RT, or its variant that also takes the active refinements.</summary>
+    void RIn(string n)
+    {
+        if (!C.Refined)
+        {
+            R(n);
+            return;
+        }
+        Refs();
+        R(n + "In");
+    }
+
+    /// <summary>Jumps if a refinement could have changed what an operator does.</summary>
+    void IfRefined(Label slow)
+    {
+        if (!C.Refined)
+            return;
+        Refs();
+        g.Emit(Call, typeof(Refinements).GetMethod("PlainOperators"));
+        g.Emit(Brfalse, slow);
+    }
+
     void Blk()
     {
         if (s.Block)
@@ -1236,6 +1286,16 @@ sealed class Fn
                     StL(names[i], 0, t);
                     Fr(t);
                 }
+            else if (s.N is ForNode loop)
+            {
+                g.Emit(Ldarg_3);
+                I(loop.index is MultiTargetNode or SplatNode ? 1 : 0);
+                R("ForItem");
+                var t = T();
+                St(t);
+                Assign(loop.index, t);
+                Fr(t);
+            }
             else
                 Params(ps);
             if (ps?.block is BlockParameterNode { name: { } bn } && !Compiler.IsRepeated(ps, ps.block, bn))
@@ -1783,6 +1843,9 @@ sealed class Fn
             case UntilNode x:
                 Loop(x.predicate, x.statements, true, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
                 break;
+            case ForNode x when C.Refined: // each may be a refined one
+                CallE(new CallNode { Line = x.Line, receiver = x.collection, name = "each", block = x });
+                break;
             case ForNode x:
                 For(x);
                 break;
@@ -1892,16 +1955,22 @@ sealed class Fn
                 break;
             case DefNode x when C.Lazy || C.Saving:
             {
+                // import_methods can take it from a module, and then its calls must see refinements
+                bool importable = C.Saving && x.receiver == null && C.File != FrameInfo.Prelude && (s.Block || s.N is ModuleNode);
                 var lc = typeof(LazyCode).GetConstructor(
-                    C.Lazy ? [typeof(LazyUnit)] : [typeof(string), typeof(RuntimeTypeHandle)]
+                    C.Lazy ? [typeof(LazyUnit)]
+                    : importable ? [typeof(string), typeof(RuntimeTypeHandle), typeof(int)]
+                    : [typeof(string), typeof(RuntimeTypeHandle)]
                 );
                 LocalBuilder rv = x.receiver != null ? ET(x.receiver) : null;
                 if (C.Lazy)
-                    K(new AstUnit(C, x, Compiler.DefLabel(x, s)));
+                    K(new AstUnit(C, x, Compiler.DefLabel(x, s), C.Refined));
                 else
                 {
                     Str(C.SubUnit(x, Compiler.DefLabel(x, s)));
                     g.Emit(Ldtoken, C.KT);
+                    if (importable)
+                        I(C.Refined ? SavedUnit.SeesRefinements : x.Start);
                 }
                 g.Emit(Newobj, lc);
                 Ar(x.parameters, typeof(Code));
@@ -2004,7 +2073,7 @@ sealed class Fn
                 R("RxOnce");
                 break;
             case InterpolatedRegularExpressionNode x:
-                Arr(x.parts.Length, i => E(x.parts[i]));
+                Arr(x.parts.Length, i => Part(x.parts[i]));
                 I(RxF(x.Flags));
                 R("RxDyn");
                 break;
@@ -2694,6 +2763,14 @@ sealed class Fn
         Fr(b, c, r);
     }
 
+    /// <summary>What goes into a string, unless it is a literal.</summary>
+    void Part(Node n)
+    {
+        E(n);
+        if (C.Refined)
+            RIn("Part");
+    }
+
     void Interp(Node[] ps)
     {
         Arr(
@@ -2706,7 +2783,7 @@ sealed class Fn
                     g.Emit(Newobj, VO);
                 }
                 else
-                    E(ps[i]);
+                    Part(ps[i]);
             },
             ps.Select(p => p is StringNode).ToArray()
         );
@@ -2922,7 +2999,7 @@ sealed class Fn
                 L(v);
                 I(x.requireds.Length + x.posts.Length);
                 I(x.rest != null ? 1 : 0);
-                R("PatArr");
+                RIn("PatArr");
                 St(a);
                 L(a);
                 g.Emit(Brfalse, no);
@@ -2966,7 +3043,7 @@ sealed class Fn
                 L(v);
                 I(k);
                 I(1);
-                R("PatArr");
+                RIn("PatArr");
                 St(a);
                 L(a);
                 g.Emit(Brfalse, no);
@@ -3035,7 +3112,7 @@ sealed class Fn
                 L(v);
                 Arr(keys.Length, i => Sym(keys[i]), keys.Select(_ => true).ToArray());
                 I(x.rest is AssocSplatNode ? 1 : 0);
-                R("PatHash");
+                RIn("PatHash");
                 St(h);
                 L(h);
                 R("IsNil");
@@ -3091,7 +3168,7 @@ sealed class Fn
         var t = ET(c);
         L(t);
         L(v);
-        R("CaseEq");
+        RIn("CaseEq");
         g.Emit(Brfalse, no);
         Fr(t);
     }
@@ -3146,7 +3223,7 @@ sealed class Fn
         }
         if (n is TrueNode)
             return;
-        if (n is CallNode { name: "!", receiver: { } nr })
+        if (n is CallNode { name: "!", receiver: { } nr } && !C.Refined)
         {
             var ok = g.DefineLabel();
             Cond(nr, ok);
@@ -3173,6 +3250,7 @@ sealed class Fn
             var l2 = g.DefineLabel();
             var ok = g.DefineLabel();
             Mark(c.MsgLine > 0 ? c.MsgLine : c.Line);
+            IfRefined(l2);
             L(x);
             L(y);
             R("BothFix");
@@ -3335,7 +3413,7 @@ sealed class Fn
                     var t = ET(sp.expression);
                     L(t);
                     L(p);
-                    R("CaseSplat");
+                    RIn("CaseSplat");
                     g.Emit(Brfalse, no);
                     Fr(t);
                 }
@@ -3344,7 +3422,7 @@ sealed class Fn
                     var t = ET(c);
                     L(t);
                     L(p);
-                    R("CaseEq");
+                    RIn("CaseEq");
                     g.Emit(Brfalse, no);
                     Fr(t);
                 }
@@ -3486,7 +3564,7 @@ sealed class Fn
                 var t = ET(c is SplatNode sp ? sp.expression : c);
                 L(t);
                 L(ev);
-                R("RescueMatch");
+                RIn("RescueMatch");
                 g.Emit(Brtrue, hit);
                 Fr(t);
             }
@@ -3704,7 +3782,7 @@ sealed class Fn
                                 Self();
                                 Str(x.name);
                                 I(1);
-                                R("DefdM");
+                                RIn("DefdM");
                             },
                             "method"
                         )
@@ -3721,7 +3799,7 @@ sealed class Fn
                                     E(x.receiver);
                                     Str(x.name);
                                     I(x.receiver is SelfNode ? 1 : 0);
-                                    R("DefdM");
+                                    RIn("DefdM");
                                 },
                                 "method"
                             )
@@ -3761,7 +3839,7 @@ sealed class Fn
                         Self();
                         Str(x.name);
                         I(1);
-                        R("MethDef");
+                        RIn("MethDef");
                     },
                     "method"
                 );
@@ -3800,7 +3878,7 @@ sealed class Fn
     }
 
     // ---- calls
-    void Look(string n, LocalBuilder r, bool fcall, bool vcall = false)
+    void Look(string n, LocalBuilder r, bool fcall, bool vcall = false, bool fresh = false)
     {
         K(
             new Site
@@ -3808,10 +3886,17 @@ sealed class Fn
                 Name = n,
                 Fcall = fcall,
                 Vcall = vcall,
+                Fresh = fresh,
             }
         );
         L(r);
-        R("Look");
+        if (C.Refined)
+        {
+            Home();
+            R("LookIn");
+        }
+        else
+            R("Look");
     }
 
     void Send1(string n, LocalBuilder r, LocalBuilder a, bool fc)
@@ -3841,6 +3926,7 @@ sealed class Fn
         var l2 = g.DefineLabel();
         var end = g.DefineLabel();
         var r = T();
+        IfRefined(l2);
         L(a);
         L(b);
         R("BothFix");
@@ -3891,6 +3977,7 @@ sealed class Fn
         var sl = g.DefineLabel();
         var end = g.DefineLabel();
         var t = T();
+        IfRefined(sl);
         L(r);
         L(i);
         R("IsAref");
@@ -3912,6 +3999,7 @@ sealed class Fn
     {
         var sl = g.DefineLabel();
         var end = g.DefineLabel();
+        IfRefined(sl);
         L(r);
         L(i);
         R("IsAref");
@@ -3938,6 +4026,7 @@ sealed class Fn
         {
             BlockNode x => (x.parameters, x.body),
             LambdaNode x => (x.parameters, x.body),
+            ForNode x => (null, x.statements),
             _ => (null, ((PostExecutionNode)b).statements),
         };
         var (t, c, e) = C.Class(b, "block", pr, body);
@@ -3949,11 +4038,18 @@ sealed class Fn
             LoadEnv(pe);
             g.Emit(Stfld, e);
         }
-        Ar(pr, typeof(Proc));
+        if (b is ForNode loop)
+        {
+            g.Emit(Dup);
+            I(loop.index is MultiTargetNode or SplatNode ? 2 : 1);
+            g.Emit(Stfld, typeof(Proc).GetField("Arity"));
+        }
+        else
+            Ar(pr, typeof(Proc));
         Self();
         Home();
         Blk();
-        R("InitProc");
+        R(C.Refined ? "InitProcIn" : "InitProc");
     }
 
     void Prop(LocalBuilder p)
@@ -4025,17 +4121,18 @@ sealed class Fn
 
     bool unw;
 
-    LocalBuilder BlkArg(Node b, out bool brk)
+    LocalBuilder BlkArg(Node b, out bool brk, bool literalOnly = false)
     {
         brk = false;
         unw = b != null;
         if (b == null)
             return null;
         var p = g.DeclareLocal(typeof(Proc));
-        if (b is BlockNode bn)
+        if (b is BlockNode or ForNode)
         {
-            brk = bn.body != null && HasBreak(bn.body);
-            unw = brk || bn.body != null && HasRet(bn.body);
+            var body = b is BlockNode bn ? bn.body : ((ForNode)b).statements;
+            brk = body != null && HasBreak(body);
+            unw = brk || body != null && HasRet(body);
             MkProc(b);
         }
         else
@@ -4048,7 +4145,9 @@ sealed class Fn
             else
             {
                 E(ba.expression);
-                R("ToProc");
+                RIn("ToProc");
+                if (literalOnly)
+                    R("NotLiteral");
             }
         }
         St(p);
@@ -4132,6 +4231,11 @@ sealed class Fn
             if (c.name == "!" && av.Length == 0)
             {
                 E(c.receiver);
+                if (C.Refined)
+                {
+                    RIn("Not");
+                    return;
+                }
                 R("Truthy");
                 I(0);
                 g.Emit(Ceq);
@@ -4222,6 +4326,8 @@ sealed class Fn
         St(r);
         var done = g.DefineLabel();
         var res = T();
+        bool fresh =
+            c.name is "send" or "__send__" or "public_send" && av.Length > 0 && Loader.NameIn(av[0]) == "using";
         if (safe)
         {
             var go = g.DefineLabel();
@@ -4236,11 +4342,11 @@ sealed class Fn
         if (plain && av.Length <= 3)
         {
             var ts = av.Select(ET).ToArray();
-            var p = BlkArg(c.block, out bool brk);
+            var p = BlkArg(c.block, out bool brk, C.Refined && c.name == "refine");
             Mark(at);
             Guard(p, brk, () =>
             {
-                Look(c.name, r, fc, vc);
+                Look(c.name, r, fc, vc, fresh);
                 L(r);
                 if (p == null)
                     g.Emit(Ldnull);
@@ -4263,11 +4369,11 @@ sealed class Fn
             Args(av);
             var a = g.DeclareLocal(typeof(Value[]));
             St(a);
-            var p = BlkArg(c.block, out bool brk);
+            var p = BlkArg(c.block, out bool brk, C.Refined && c.name == "refine");
             Mark(at);
             Guard(p, brk, () =>
             {
-                Look(c.name, r, fc, vc);
+                Look(c.name, r, fc, vc, fresh);
                 L(r);
                 if (p == null)
                     g.Emit(Ldnull);
@@ -4450,23 +4556,39 @@ sealed class Fn
 }
 
 /// <summary>A def that has been parsed but not yet compiled.</summary>
-public sealed class AstUnit(Compiler compiler, DefNode def, string label) : LazyUnit
+public sealed class AstUnit(Compiler compiler, DefNode def, string label, bool refined) : LazyUnit
 {
-    protected override Code Load() => Compiler.CompileUnit(compiler, def, label);
+    protected override Code Load() => Compiler.CompileUnit(compiler, def, label, refined);
+
+    protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, true);
 }
 
 public sealed class CompilerHost : ICompilerHost
 {
     public Code CompileFile(byte[] source, string file) => Compiler.CompileFile(source, file);
 
-    public Code CompileString(string source, string file, int line)
+    public Code CompileString(string source, string file, int line, bool refined)
     {
         var src = System.Text.Encoding.UTF8.GetBytes(source);
-        if (Compiler.CompileWithSymbols(src, file, line) is { } withSymbols)
+        if (Compiler.CompileWithSymbols(src, file, line, refined) is { } withSymbols)
             return withSymbols;
         var root = Loader.Parse(src, file, line);
         lock (typeof(Compiler))
-            return Compiler.Compile(root, file);
+            return Compiler.Compile(root, file, refined);
+    }
+
+    public LazyUnit CompileMethod(byte[] source, string file, int line, int start, string label)
+    {
+        DefNode found = null;
+        void Search(Node n)
+        {
+            if (n is DefNode d && d.Start == start)
+                found = d;
+            if (found == null)
+                n.Kids(Search);
+        }
+        Search(Loader.Parse(source, file, line));
+        return new AstUnit(new Compiler { File = file }, found, label, true);
     }
 
     public Proc CompileEval(string source, string file, int line, BindObj binding)

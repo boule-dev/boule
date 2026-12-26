@@ -1039,19 +1039,19 @@ public static partial class RT
         D1(K, "is_a?", isa);
         D1(K, "kind_of?", isa);
         D1(K, "instance_of?", (s, a) => ClassOf(s).Real() == a.O);
-        DN(K, "respond_to?", (s, b, a) =>
-            MethDef(s, Str(a[0]), a.Length > 1 && Truthy(a[1]))
+        Def(K, "respond_to?", new Scoped(1, 2, (active, s, b, a) =>
+            MethDefIn(s, Str(a[0]), a.Length > 1 && Truthy(a[1]), active)
             || ClassOf(s).Find("respond_to_missing?") is { } m
                 && Truthy(m.CallN(s, null, [a[0], false]))
-        );
-        DN(K, "method", (s, b, a) =>
+        ));
+        Def(K, "method", new Scoped(1, 1, (active, s, b, a) =>
             new CodeProc
             {
-                C = Resolve(s, Str(a[0]), true, false),
+                C = Resolve(s, Str(a[0]), true, false, active),
                 Recv = s,
                 Lambda = true,
             }
-        );
+        ));
         D1(K, "instance_variable_get", (s, a) => IvAt(s, Str(a)));
         DN(K, "instance_variable_set", (s, b, a) =>
         {
@@ -1074,6 +1074,8 @@ public static partial class RT
         });
         DN(K, "extend", (s, b, a) =>
         {
+            if (a.Any(m => m.O is Refinement))
+                throw Err(CTypeError, "Cannot extend object with refinement");
             foreach (var m in Enumerable.Reverse(a)) // the first goes in front
             {
                 Mix(Sing(s), Sing(s).Inc, (RClass)m.O);
@@ -1271,6 +1273,8 @@ public static partial class RT
         ));
         DN(M, "include", (s, b, a) =>
         {
+            if (a.Any(m => m.O is Refinement))
+                throw Err(CTypeError, "Cannot include refinement");
             foreach (var m in Enumerable.Reverse(a)) // the first goes in front
             {
                 var c = (RClass)s.O;
@@ -1287,6 +1291,8 @@ public static partial class RT
         });
         DN(M, "prepend", (s, b, a) =>
         {
+            if (a.Any(m => m.O is Refinement))
+                throw Err(CTypeError, "Cannot prepend refinement");
             foreach (var m in Enumerable.Reverse(a)) // the first goes in front
             {
                 Mix((RClass)s.O, ((RClass)s.O).Pre, (RClass)m.O);
@@ -1343,7 +1349,7 @@ public static partial class RT
                 return a.Length == 1 ? a[0] : new RArray(a);
             });
         DN(Sing(CModule), "nesting", (s, b, a) => new RArray());
-        DN(M, "module_exec", (s, b, a) => Un(b.CallN(s, null, a)));
+        DN(M, "module_exec", (s, b, a) => InClass((RClass)s.O, b, a));
         DN(M, "public_constant", (s, b, a) => Nil);
         DN(M, "deprecate_constant", (s, b, a) => s);
         DN(M, "ruby2_keywords", (s, b, a) =>
@@ -1362,8 +1368,7 @@ public static partial class RT
             }
             return Nil;
         });
-        DN(M, "refine", (s, b, a) => Nil);
-        DN(CKernel, "using", (s, b, a) => s);
+        DefineRefinements();
         DN(CObject, "private", (s, b, a) => Nil);
         CObject.M["private"].Owner = CObject;
         CObject.M.Remove("private");
@@ -1426,7 +1431,11 @@ public static partial class RT
         );
         F1 md = (s, a) => ((RClass)s.O).Find(Str(a)) is { } m && m.V != Vis.Private;
         D1(M, "method_defined?", md);
-        D1(M, "instance_method", (s, a) => new CodeProc { C = ((RClass)s.O).Find(Str(a)) });
+        Def(M, "instance_method", new Scoped(1, 1, (active, s, b, a) =>
+        {
+            var c = (RClass)s.O;
+            return new CodeProc { C = active != null ? active.Find(c, Str(a[0])) : c.Find(Str(a[0])) };
+        }));
         DN(M, "const_get", (s, b, a) => ConstIn(s, Str(a[0])));
         DN(M, "const_set", (s, b, a) =>
         {
@@ -1442,8 +1451,10 @@ public static partial class RT
         ));
         D0(M, "hash", s => (long)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s.O));
         foreach (var n in new[] { "class_eval", "module_eval" })
-            DN(M, n, (s, b, a) => b == null ? EvalIn(s, (RClass)s.O, a) : ClsEval((RClass)s.O, b));
-        DN(M, "class_exec", (s, b, a) => b.CallN(s, null, a));
+            Def(M, n, new Scoped(0, 3, (active, s, b, a) =>
+                b == null ? EvalIn(s, (RClass)s.O, a, active) : ClsEval((RClass)s.O, b)
+            ));
+        DN(M, "class_exec", (s, b, a) => b.Scoped ? InClass((RClass)s.O, b, a) : b.CallN(s, null, a));
         // Exception
         var X = CException;
         DN(X, "initialize", (s, b, a) =>
@@ -1973,7 +1984,12 @@ public static partial class RT
 
     static Value ClsEval(RClass c, Proc b)
     {
-        return Un(b.Call1(c, null, c));
+        return b.Scoped ? InClass(c, b, [c]) : Un(b.Call1(c, null, c));
+    }
+
+    internal static Value InClass(RClass c, Proc b, Value[] a)
+    {
+        return Un(AsBody(b, c).CallN(c, null, a));
     }
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<(string, int), Rx> rxc =
@@ -2454,7 +2470,7 @@ public static partial class RT
             return n;
         });
         D0(Y, "to_sym", s => s);
-        D0(Y, "to_proc", s => CodeProc.FromSym(ToS(s)));
+        Def(Y, "to_proc", new Scoped(0, 0, (active, s, b, a) => CodeProc.FromSym(ToS(s), active)));
         D0(Y, "inspect", s => V(Inspect(s)));
         D0(Y, "length", s => (long)SymStr((RSymbol)s.O).Chars());
         D0(Y, "size", s => (long)SymStr((RSymbol)s.O).Chars());

@@ -124,7 +124,9 @@ sealed class RubyLibrary
         {
             var context = AssemblyLoadContext.GetLoadContext(assembly) ?? AssemblyLoadContext.Default;
             if (Bootstrap.TryLoad(context, new MemoryStream(il)) is { } code)
-                return code;
+                return Resource(LibraryContents.Source + file) == null
+                    ? code
+                    : SavedUnit.WithSource(code, () => (Resource(LibraryContents.Source + file), 1));
         }
         // built by another version of Boule, or the file uses eval
         return Resource(LibraryContents.Source + file) is { } source
