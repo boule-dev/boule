@@ -13,7 +13,7 @@ public static partial class RT
         ExtGlob = 16;
 
     // the flags of File.new
-    const int WriteOnly = 1,
+    internal const int WriteOnly = 1,
         ReadWrite = 2,
         Create = 0x40,
         Exclusive = 0x80,
@@ -254,7 +254,7 @@ public static partial class RT
         return all.ToArray();
     }
 
-    static RubyError IoError(string message) => Err((RClass)CObject.K["IOError"].O, message);
+    internal static RubyError IoError(string message) => Err((RClass)CObject.K["IOError"].O, message);
 
     /// <summary>How to open a file or a StringIO, from a mode such as "r+b:utf-8" and the options that say the same.</summary>
     /// <param name="Mode">The flags that the mode stands for, or null.</param>
@@ -262,7 +262,7 @@ public static partial class RT
     /// <param name="External">The encoding in the file, or null.</param>
     /// <param name="Internal">The one that the program wants, or null.</param>
     /// <param name="Marked">Whether to skip a byte order mark.</param>
-    sealed record OpenMode(int? Mode, int More, REnc External, REnc Internal, bool Marked, bool Universal)
+    internal sealed record OpenMode(int? Mode, int More, REnc External, REnc Internal, bool Marked, bool Universal)
     {
         public int? Flags => Mode == null && More == 0 ? null : FlagsOr(0);
 
@@ -402,7 +402,7 @@ public static partial class RT
         return Files(detail, () => new FileStream(path, how));
     }
 
-    static int Seek(long position) =>
+    internal static int Seek(long position) =>
         position is >= 0 and <= int.MaxValue ? (int)position : throw SystemError(22, ""); // EINVAL
 
     static bool Exists(string path) => StatusOf(path).Error == 0;

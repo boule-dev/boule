@@ -77,6 +77,33 @@ public static partial class RT
     /// <summary>Where the files of Boule's own standard library are.</summary>
     static readonly string Library = Expand(Path.Combine(AppContext.BaseDirectory, "rubylib"));
 
+    /// <summary>Runs Define of a class in Boule.StandardLibrary, which is only loaded when a program needs it.</summary>
+    static void LoadLibrary(string name)
+    {
+        System.Reflection.Assembly library;
+        try
+        {
+            library = System.Reflection.Assembly.Load("Boule.StandardLibrary");
+        }
+        catch (FileNotFoundException)
+        {
+            throw Err(CLoadError, "Boule.StandardLibrary.dll is missing");
+        }
+        library.GetType("Boule.StandardLibrary." + name, true).GetMethod("Define").CreateDelegate<Action>()();
+    }
+
+    /// <summary>Sets DATA for a main program with __END__. In CRuby this is a File.</summary>
+    /// <param name="end">Where __END__ is.</param>
+    public static void DefineData(byte[] source, int end)
+    {
+        Require(Nil, null, [new RString("stringio")]);
+        int line = source.AsSpan(end).IndexOf((byte)'\n');
+        var text = Frozen(new RString(source) { Enc = (REnc)Send(CEncoding, "default_external").O });
+        var data = Send(CObject.K["StringIO"], "new", text);
+        Send(data, "pos=", (long)(line < 0 ? source.Length : end + line + 1));
+        CObject.K["DATA"] = data;
+    }
+
     /// <summary>Puts directories in front of $LOAD_PATH.</summary>
     public static void AddLoadPath(IEnumerable<string> directories)
     {

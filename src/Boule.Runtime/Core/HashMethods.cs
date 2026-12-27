@@ -15,7 +15,7 @@ public static partial class RT
     }
 
     /// <summary>Gives a method more names. Unlike a second definition, they compare equal as Method objects.</summary>
-    static void Also(RClass c, string n, params string[] names)
+    internal static void Also(RClass c, string n, params string[] names)
     {
         foreach (var x in names)
             Def(c, x, c.M[n].Clone());

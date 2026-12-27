@@ -20,7 +20,7 @@ public static partial class RT
     }
 
     /// <summary>Calls a conversion method if the value has it; null result when it does not or answers nil.</summary>
-    static Value? TryConvert<T>(Value v, string method, string type)
+    internal static Value? TryConvert<T>(Value v, string method, string type)
         where T : RBasic
     {
         if (v.O is T)
@@ -57,7 +57,7 @@ public static partial class RT
             );
     }
 
-    static RubyError NoConversion(Value v, string type) =>
+    internal static RubyError NoConversion(Value v, string type) =>
         Err(CTypeError, $"no implicit conversion of {Named(v)} into {type}");
 
     public static RString ToStr(Value v) =>
@@ -131,7 +131,7 @@ public static partial class RT
     }
 
     /// <summary>Defines a method with min to max arguments; max -1 means any number.</summary>
-    static void DA(RClass c, string n, int min, int max, FN f) => Def(c, n, new BiA(min, max, f));
+    internal static void DA(RClass c, string n, int min, int max, FN f) => Def(c, n, new BiA(min, max, f));
 
     sealed class BiA : Code
     {
@@ -175,7 +175,7 @@ public static partial class RT
     }
 
     /// <summary>Takes a trailing options hash off the arguments.</summary>
-    static RHash Options(ref Value[] a)
+    internal static RHash Options(ref Value[] a)
     {
         if (a.Length == 0 || a[^1].O is not RHash h)
             return null;

@@ -101,8 +101,13 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
   thread in line loads it.
 - What a program does to `$LOADED_FEATURES` counts: the sets for quick lookups are made again when the array has changed.
 - Files inside a DLL (`RT.Packed`) come before those on disk.
-- `rubylib` is the part of the standard library that Boule has. It is copied next to the runtime and is the last entry of `$LOAD_PATH`. Its files are
-  compiled when required. A class that needs C# starts with a call of `Primitive`, as `stringio.rb` does.
+- `src/Boule.StandardLibrary` is the part of the standard library that Boule has, Ruby files and C#. What is there without a `require` belongs in
+  `Boule.Runtime`. The Ruby files are copied to the directory `rubylib` next to the runtime, which is the last entry of `$LOAD_PATH`, and are
+  compiled when required. Each origin has a directory: `lib` is Boule's own, `cruby` has files of CRuby. Those are unchanged; one that
+  needs changes goes to `lib` and says so in a comment. Files of others are listed in `THIRD-PARTY-NOTICES.md`.
+- A Ruby file that needs C# starts with `Primitive.load_library "StringIO"`. That calls `Define()` of the class
+  `Boule.StandardLibrary.StringIO`. The assembly is loaded by the first such call, so other programs do not pay for it. If the objects of a
+  class have C# fields, `Define` sets `RClass.Allocator`. The assembly sees the internals of the runtime, so both are always released together.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.

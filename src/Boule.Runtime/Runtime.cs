@@ -449,6 +449,9 @@ public class RClass : RObject
     /// <summary>For the classes that Struct.new makes and their subclasses.</summary>
     internal StructFields Fields;
 
+    /// <summary>Makes the objects of this class and its subclasses, for a class of the standard library whose objects are not plain RObjects.</summary>
+    internal Func<RClass, RObject> Allocator;
+
     /// <summary>The refinements that `refine` made in this module. They are active in its blocks.</summary>
     internal Refinements Refines;
 
@@ -3223,8 +3226,6 @@ public static partial class RT
                 return new DirObj(c);
             if (k == CTime)
                 return new TimeObj(c);
-            if (k == CObject.K.GetValueOrDefault("StringIO").O)
-                return new StringIOObj(c);
             if (k == CHash)
                 return new RHash { Class = c };
             if (
@@ -3237,7 +3238,15 @@ public static partial class RT
             )
                 throw Err(CTypeError, $"allocator undefined for {c.Name}");
         }
-        return new RObject(c);
+        return AllocatorOf(c)?.Invoke(c) ?? new RObject(c);
+    }
+
+    static Func<RClass, RObject> AllocatorOf(RClass c)
+    {
+        for (; c != null; c = c.Super)
+            if (c.Allocator is { } allocate)
+                return allocate;
+        return null;
     }
 
     // ---- helpers for emitted code

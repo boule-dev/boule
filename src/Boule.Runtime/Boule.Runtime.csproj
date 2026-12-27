@@ -2,7 +2,5 @@
   <ItemGroup>
     <ProjectReference Include="../Boule.Loupe/Boule.Loupe.csproj" />
     <None Include="prelude.rb" CopyToOutputDirectory="PreserveNewest" />
-    <!-- the standard library: files for require -->
-    <None Include="rubylib/**/*.rb" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
