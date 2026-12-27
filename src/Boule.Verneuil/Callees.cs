@@ -4,7 +4,8 @@ using static System.Reflection.Emit.OpCodes;
 
 namespace Boule.Verneuil;
 
-// Methods with a yield that become part of the method that calls them, together with the block; LoopPlan decides which
+// Methods that become part of the method that calls them: those with a yield, together with the block (LoopPlan decides which), and small ones
+// (SmallMethods)
 sealed partial class Fn
 {
     /// <summary>The method whose code is being emitted, if it is not the one that this all belongs to.</summary>
@@ -12,7 +13,13 @@ sealed partial class Fn
 
     sealed class Callee
     {
-        /// <summary>The block of the call.</summary>
+        /// <summary>As backtraces show the method.</summary>
+        public string Label;
+
+        /// <summary>The method that this one has become part of, if that is not the one of the Fn either.</summary>
+        public Callee Outer;
+
+        /// <summary>The block of the call, null if it has none.</summary>
         public Node Given;
 
         /// <summary>The call in the method that passes the block on, if it does not yield itself.</summary>
@@ -59,13 +66,30 @@ sealed partial class Fn
         }
         GiveCell();
         L(r);
-        L(p);
+        if (p == null)
+            g.Emit(Ldnull);
+        else
+            L(p);
         foreach (var t in ts)
             L(t);
         Inv(typeof(Code), ts.Length);
     }
 
-    /// <summary>A call with a block: as the code of the method, if there is one, else as an ordinary call.</summary>
+    /// <summary>The small method that a call without a block probably finds, if its code is to be here.</summary>
+    LoopPlan.Callee SmallMethod(CallNode c)
+    {
+        if (!SmallMethods.On || s.Refined || checksCalls)
+            return null;
+        var around = new List<string>();
+        for (var o = callee; o != null; o = o.Outer)
+            around.Add(o.Label);
+        var method = root;
+        while (method.Block && method.P != null)
+            method = method.P;
+        return C.Small.For(c, (Node)root.N, Compiler.Label(method), cx.Any(x => x.Loop), around);
+    }
+
+    /// <summary>A call: as the code of the method, if there is one, else as an ordinary call.</summary>
     void CallMethod(CallNode c, LoopPlan.Callee method, FieldBuilder site, bool own, LocalBuilder r, LocalBuilder[] ts, LocalBuilder result)
     {
         var end = g.DefineLabel();
@@ -105,6 +129,8 @@ sealed partial class Fn
         var (at, around, outer) = (line, inBlock, callee);
         callee = new()
         {
+            Label = method.Method.Label,
+            Outer = outer,
             Given = c.block,
             Pass = method.Pass,
             Self = r,
@@ -115,7 +141,7 @@ sealed partial class Fn
             Depth = cx.Count,
             Outside = s,
             OutsideFile = C.File,
-            Breaks = ((BlockNode)c.block).body is { } body && HasBreak(body),
+            Breaks = (c.block as BlockNode)?.body is { } body && HasBreak(body),
         };
         var me = callee;
         s = C.Sc[d];

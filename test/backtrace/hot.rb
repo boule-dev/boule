@@ -36,6 +36,17 @@ class A
   def hash = raise("hash")
   def to_ary = raise("ary")
   def initialize(a = 1) = a == nil && raise("init")
+  def small(a) = a.zork
+  def small2(a)
+    small(a)
+  end
+  def small3(a)
+    a = ok(a)
+    small2(nil)
+  end
+  def small_sum(a) = a + 1
+  def small_yield(a) = small_block(a) { |x| small(x) }
+  def small_block(a) = yield(a)
   def ==(o) = raise("eq")
   def method_missing(n, *a) = n == :mm ? raise("mm") : super
   def respond_to_missing?(*) = false
@@ -61,6 +72,23 @@ CASES = <<'EOS'
 x.zork
 
 x.zork(1)
+
+o.small(x)
+
+a = o.small(x)
+  a
+
+o.small2(x)
+
+a = 1
+  o.small3(a)
+
+[o.small_sum(1), o.small_sum(x)]
+
+o.ok(o.small2(
+    o.small(x)))
+
+o.small_yield(x)
 
 x.zork(1, 2)
 

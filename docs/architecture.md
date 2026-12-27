@@ -204,6 +204,20 @@ call with it. `KnownMethod` decides which methods suit, `LoopPlan.Find` picks on
 - The methods in one that has become part of another stay calls, and all of it together has to stay small (`LoopPlan.MethodLimit`).
 - `BOULE_YIELD=0` compiles without this. The snippets `yield_*` in `test/differential/cases.txt` are for it.
 
+## Small methods
+
+A small method without a block, such as `def area = @w * @h`, becomes part of the methods that call it in the same way: the compiler guesses which
+one a call finds, the code compares, and the ordinary call follows if it is another one. `SmallMethods` decides, when the call is emitted.
+
+- A method suits if it has at most 8 calls and instance variables, up to 3 required parameters and no others, and only plain code: no blocks, loops,
+  `rescue` or `super`, nothing that asks about the method it is in, no `$~` of its own.
+- The method or block with the call has to stay small as well, 40 counted the same way, or the JIT optimises less. With calls outside of loops it
+  can only grow by about half (`GrowthFor`). Else a program of many small methods that call each other would become several times as large.
+- Up to three are inside each other. One that calls itself stays a call.
+- RBS checks come along, as do the entries in backtraces.
+- Not done: operators such as an own `+` and `[]`, which have a path of their own for numbers and arrays; more than one guess for a call.
+- `BOULE_SMALL=0` compiles without this.
+
 ## Typed loops
 
 A `Value` in a local takes 16 bytes and every operation has to look at its type. In a loop with enough arithmetic, `while` or a call that became a
@@ -505,7 +519,7 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
   matters for speed. Of ten benchmarks only a loop around a nearly empty block got slower (11.9 to 16.3 ms).
 - The `Call*` and `ACall*` methods of builtin methods are `NoInlining` too: if the JIT inlines one that raises or calls something else, the
   Ruby method that calls it loses its place. `test/hosting/InliningTests.cs` checks this.
-- A block that is part of a method (see "Loops") has no frame of its own. The table also tells from which offset on the code belongs to which block, so
+- A block or a method that is part of another method (see "Loops" and "Small methods") has no frame of its own. The table also tells from which offset on the code belongs to which block, so
   Ruby backtraces show `block in foo` and `Array#each` all the same. .NET stack traces do not.
 - `raise` does not walk the stack unless some loaded source mentions `backtrace`, `backtrace_locations`, `full_message` or `$@`.
   Otherwise the exception's own .NET trace is used, which is complete for an error nobody rescues.

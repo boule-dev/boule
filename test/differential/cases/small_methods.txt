@@ -1,0 +1,74 @@
+### small_methods
+# methods without a block that become part of the methods that call them
+class P
+  K = :p
+  attr_reader :x
+  def initialize(x) = @x = x
+  def dbl = @x * 2
+  def const = K
+  def name = __method__
+  def add(o) = P.new(@x + o.x)
+  def early(n)
+    return -1 if n < 0
+    n + dbl
+  end
+  def boom(s) = Integer(s)
+  def bump = @x += 1
+  def self.make(x) = new(x)
+  def peek = secret
+  def other(o) = [o.prot, (o.secret rescue $!.class)]
+  protected def prot = :prot
+  private def secret = :secret
+  def countdown(n) = n == 0 ? :done : countdown(n - 1)
+  def even?(n) = n == 0 || odd?(n - 1)
+  def odd?(n) = n != 0 && even?(n - 1)
+end
+K = :main
+def helper(a, b) = a > b ? a - b : b
+def values(p, n) = [p.dbl, p.const, p.name, K, p.early(n), p.add(p).dbl, helper(p.early(n), 3), p.peek, p.other(p)]
+def nested(p) = helper(helper(p.dbl, 1), helper(p.x, p.dbl))
+def bumps(p) = [p.bump, p.bump, p.x]
+def wrong(p) = p.early
+def fails(p) = [1, p.boom("zz")]
+def names(p) = [P.make(p.x).x, p&.dbl, nil&.dbl]
+def round(p) = [p.countdown(5), p.even?(9), p.even?(10)]
+def loop_with(p) = (s = 0; i = 0; while i < 100; s += p.dbl; i += 1; s -= 1 if helper(i, 50) == 1; end; s)
+def blocks(p) = [1, 2].map { |x| p.early(x) + helper(x, 1) }
+def show; p yield; rescue => e; puts e.class, e.message, e.backtrace.grep_v(/'Kernel#/); end
+p1 = P.new(4)
+2.times do
+  show { values(p1, 1) }; show { values(p1, -9) }; show { nested(p1) }; show { bumps(p1) }; show { wrong(p1) }; show { fails(p1) }
+  show { names(p1) }; show { round(p1) }; show { loop_with(p1) }; show { blocks(p1) }; show { p1.secret }; show { p1.prot }
+end
+# another method than the one that was there when the callers were compiled
+class Q < P; def dbl = 1.5; def const = K; end
+show { values(Q.new(3), 1) }; show { loop_with(Q.new(1)) }
+def p1.dbl = 7
+show { nested(p1) }
+class P; def dbl = 100; end
+show { nested(P.new(1)) }; show { loop_with(P.new(1)) }
+class P; def early(*) = :rest; private :const; end
+show { values(P.new(1), 1) }; show { wrong(P.new(1)) }
+class P; undef early; end
+show { blocks(P.new(1)) }
+class P; def method_missing(n, *a) = [n, a]; def respond_to_missing?(*) = true; end
+show { wrong(P.new(1)) }
+### small_methods_of_the_same_name
+A = Struct.new(:v) { def cost = v * 2 }
+class B; def cost = 5; end
+class C; def cost = @c ||= [1]; def []=(i, v); @c = [i, v]; end; end
+module M; def cost = super + 1; end
+class D < B; prepend M; end
+def cost(x) = x.cost
+def all(xs) = xs.map { |x| cost(x) }
+xs = [A.new(3), B.new, C.new, D.new]
+2.times { p all(xs) }
+p (cost(1) rescue $!.message.sub(/ for .*/, ""))
+def deep(n) = deeper(n) + 1
+def deeper(n) = deepest(n) + 1
+def deepest(n) = bottom(n) + 1
+def bottom(n) = n > 0 ? deep(n - 1) : caller(0).map { _1[/\d+:in.*/] }.tap { |c| puts c }.size
+p deep(1)
+def forever(n) = again(n + 1)
+def again(n) = forever(n)
+begin; forever(0); rescue SystemStackError => e; p e.class; end
