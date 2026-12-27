@@ -1237,7 +1237,7 @@ public static partial class RT
         CObject.K["ARGV"] = new RArray();
         var K = CKernel;
         var B = CBasic; // Kernel
-        DN(B, "initialize", (s, b, a) => Nil);
+        D0(B, "initialize", s => Nil);
         DN(B, "method_missing", (s, b, a) =>
             throw NoMethodErr(
                 $"{(Missing.TakeBySuper() ? "super: no superclass" : "undefined")} method '{ToS(a[0])}' for {Desc(s)}",
@@ -1649,7 +1649,7 @@ public static partial class RT
         DN(M, "class_exec", (s, b, a) => InClass((RClass)s.O, b, a));
         // Exception
         var X = CException;
-        DN(X, "initialize", (s, b, a) =>
+        DA(X, "initialize", 0, 1, (s, b, a) =>
         {
             IvPut((RObject)s.O, "@__msg", a.Length > 0 ? a[0] : Nil);
             return Nil;

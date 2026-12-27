@@ -127,3 +127,30 @@ R << with($stdout, f, "w+") { $stdout.write "a" * 100_000; $stdout.rewind; $stdo
 R << with($stdout, f, "w+") { $stdout.puts "k"; $stdout.rewind; $stdout.ungetc "é"; [$stdout.read, $stdout.isatty, $stdout.fileno, $stdout.stat.size, $stdout.binmode.pos, $stdout.fsync] }
 R << with($stdout, f, "w+") { $stdout.puts "abc"; [$stdout.pwrite("X", 1), $stdout.pread(3, 0), $stdout.tell] }
 R.each { |x| p x }
+### initialize_arguments
+def t2 = (begin; p yield.class; rescue ArgumentError => e; p e.message; end)
+class A; end
+class B; def initialize(*a) = super; end
+class B0; def initialize(*a, **k, &b) = super(); end
+class C; def self.new(*a) = super; end
+class C1; def self.new(*a) = allocate.tap { |x| x.send(:initialize, *a) }; end
+class D < BasicObject; def initialize(a) = super(a); def class = :D; end
+class E; def initialize(a, k: 1) = super(a, k: k); end
+class F; def self.allocate = super; end
+class G < Struct.new(:a); def initialize(a) = super(a); end
+class H < String; def initialize(a, b) = super(a); end
+class I < Module; def initialize(a) = super(); end
+class J < Module; def initialize(a) = super(a); end
+class K < Exception; def initialize(*a) = super; end
+class L < Comparable.class; end rescue p $!
+module M; def initialize(*a) = super; end
+class N; include M; end
+class O; def initialize(a) = super; undef_method :to_s; end
+class P; def self.new(*a) = super; def initialize(*a) = super; end
+class Q < Numeric; def initialize(*a) = super; end
+class R < Data.define(:x); def initialize(x:) = super(x: x); end
+t2 { A.new }; t2 { A.new(1) }; t2 { A.new(1, 2) }; t2 { A.new(a: 1) }; t2 { A.new(**{}) }; t2 { A.allocate.send(:initialize) }; t2 { A.allocate.send(:initialize, 1) }; t2 { Class.new.allocate.send(:initialize, 1) }
+t2 { B.new }; t2 { B.new(1) }; t2 { B0.new(1, k: 2) }; t2 { C.new }; t2 { C.new(1) }; t2 { C1.new }; t2 { C1.new(1) }; t2 { D.new(1) }; t2 { E.new(1) }; t2 { F.new(1) }
+t2 { G.new(1) }; t2 { H.new("a", 1) }; t2 { I.new(1) }; t2 { J.new(1) }; t2 { K.new(1, 2) }; t2 { K.new(1) }; t2 { N.new }; t2 { N.new(1) }; t2 { O.new(1) }; t2 { P.new(1) }; t2 { P.new }; t2 { Q.new }; t2 { Q.new(1) }; t2 { R.new(1) }
+t2 { Object.new(1) }; t2 { BasicObject.new(1) }; t2 { Object.new.send(:initialize, 1) }; t2 { nil.send(:initialize, 1) }; t2 { 5.send(:initialize, 1) }; t2 { :a.send(:initialize) }
+t2 { Object.instance_method(:initialize).bind_call(Object.new, 1) }; p BasicObject.instance_method(:initialize).arity, BasicObject.instance_method(:initialize).parameters, A.instance_method(:initialize).arity, A.method(:new).arity
