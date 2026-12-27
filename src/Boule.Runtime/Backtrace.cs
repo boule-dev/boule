@@ -35,7 +35,7 @@ public sealed class RubySignatureAttribute(int line, string parameters) : Attrib
 /// <summary>A call whose block became part of the method around it, as a loop. Backtraces still show both.</summary>
 /// <param name="Outer">The index of the loop around it, -1 if there is none.</param>
 /// <param name="Line">Where the call is.</param>
-/// <param name="Label">The block.</param>
+/// <param name="Label">The block. Empty for &amp;:name, which has no frame of its own.</param>
 /// <param name="SiteType">The class with the call site.</param>
 /// <param name="SiteField">Its field.</param>
 public readonly record struct InlineBlock(int Outer, int Line, string Label, string SiteType, string SiteField);
@@ -340,8 +340,13 @@ public static class Backtrace
         var pending = new List<string>(); // prelude frames waiting for the position of their caller
         foreach (var e in entries)
         {
+            IEnumerable<string> LoopsOf(InlineBlock b) =>
+                RT.LoopFrames((Site)e.Body.Assembly.GetType(b.SiteType).GetField(b.SiteField).GetValue(null));
             if (e.Info.Internal)
             {
+                if (!e.Info.Builtin)
+                    foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
+                        pending.AddRange(LoopsOf(b));
                 var name = e.Info.Label;
                 if (!name.StartsWith("block ") && !name.Contains("__") && name[0] != '<')
                     pending.Add(name);
@@ -357,8 +362,9 @@ public static class Backtrace
             }
             foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
             {
-                Add(b.Label);
-                pending.AddRange(RT.LoopFrames((Site)e.Body.Assembly.GetType(b.SiteType).GetField(b.SiteField).GetValue(null)));
+                if (b.Label != "")
+                    Add(b.Label);
+                pending.AddRange(LoopsOf(b));
                 line = b.Line;
             }
             var label = e.Info.Label;

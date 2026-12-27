@@ -168,14 +168,14 @@ sealed class TypePlan
             case UntilNode x:
                 While(x.predicate, x.statements, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0, s);
                 return;
-            case CallNode { block: BlockNode b } x when compiler.Plan.Expands(b):
+            case CallNode { block: BlockNode b } x when compiler.Plan.Expands(b) && !LoopPlan.TakesHash(x):
                 Expression(x.receiver, s);
                 Expression(x.arguments, s);
                 others.Add((x, s)); // looks for the method
                 places.Add(b);
                 Perhaps(() => Block(b, x, s));
                 return;
-            case ForNode x when compiler.Plan.Expands(x):
+            case ForNode x when compiler.Plan.Expands(x) && !LoopPlan.TakesHash(CallOf(x)):
                 Expression(x.collection, s);
                 others.Add((x, s));
                 Perhaps(() => Block(x, CallOf(x), s));
@@ -259,14 +259,17 @@ sealed class TypePlan
         }
         else
         {
-            var names = LoopPlan.Parameters((BlockNode)block);
+            var shape = LoopPlan.Parameters(block);
             body = ((BlockNode)block).body;
-            for (int i = 0; i < names.Length; i++)
+            bool counts = RT.LoopMethods[call.name] == LoopKind.EachWithIndex;
+            foreach (var o in shape.Optionals)
+                Expression(o.value, own);
+            foreach (var name in LoopPlan.Names(shape))
             {
-                var v = Of(names[i], 0, own);
+                var v = Of(name, 0, own);
                 assigned.Add(v);
-                bool counts = RT.LoopMethods[call.name] == LoopKind.EachWithIndex;
-                if (i == 0 && integers && (names.Length == 1 || counts) || i == 1 && counts)
+                int i = Enumerable.Range(0, shape.Required.Length).FirstOrDefault(i => shape.NameOf(i) == name, -1);
+                if (i == 0 && integers && (!shape.TakesApart || counts) || i == 1 && counts)
                     v.writes.Add((null, own));
                 else
                     v.general = true;
@@ -530,7 +533,9 @@ sealed class TypePlan
 
     /// <summary>The value of the block matters.</summary>
     public static bool IsUsed(LoopKind kind) =>
-        kind is not (LoopKind.Each or LoopKind.Times or LoopKind.Upto or LoopKind.EachWithIndex or LoopKind.EachIndex);
+        kind is not (LoopKind.Each or LoopKind.Times or LoopKind.Upto or LoopKind.EachWithIndex or LoopKind.EachIndex
+            or LoopKind.EachPair or LoopKind.EachKey or LoopKind.EachValue or LoopKind.EachWithObject
+            or LoopKind.Entries);
 
     /// <summary>If the call becomes a loop, the first parameter of the block is an Integer.</summary>
     public static bool GoesOverIntegers(CallNode call) =>

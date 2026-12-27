@@ -1,4 +1,4 @@
-interface 12, oldest 1
+interface 13, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
@@ -237,6 +237,16 @@ interface 12, oldest 1
 12 static Boule.Runtime.RT.OperatorsChanged() : System.Boolean
 12 static Boule.Runtime.RT.ShiftFits(System.Int64, System.Int64) : System.Boolean
 12 static Boule.Runtime.RT.SubtractFits(System.Int64, System.Int64) : System.Boolean
+13 static Boule.Runtime.RT.LoopElement(Boule.Runtime.RHash, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+13 static Boule.Runtime.RT.LoopEnd(Boule.Runtime.RHash) : System.Void
+13 static Boule.Runtime.RT.LoopKeep(Boule.Runtime.RBasic, Boule.Runtime.RHash, System.Int64, Boule.Runtime.Value) : System.Void
+13 static Boule.Runtime.RT.LoopPair(Boule.Runtime.RArray, Boule.Runtime.RHash, System.Int64, System.Int64, Boule.Runtime.Value&, Boule.Runtime.Value&, Boule.Runtime.Value&) : System.Boolean
+13 static Boule.Runtime.RT.LoopParts(Boule.Runtime.RArray) : System.Int32
+13 static Boule.Runtime.RT.LoopRest(Boule.Runtime.RArray, System.Int32) : Boule.Runtime.RArray
+13 static Boule.Runtime.RT.LoopResult(Boule.Runtime.Value, Boule.Runtime.RHash) : Boule.Runtime.RBasic
+13 static Boule.Runtime.RT.LoopSeek(Boule.Runtime.RHash, System.Int64) : System.Int64
+13 static Boule.Runtime.RT.LoopSetValue(Boule.Runtime.RHash, System.Int64, Boule.Runtime.Value) : System.Void
+13 static Boule.Runtime.RT.LoopStartHash(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, System.Int32, Boule.Runtime.RArray&, Boule.Runtime.RHash&, System.Int64&, System.Int64&) : System.Boolean
 2 static Boule.Runtime.RT.AnyTruthy(Boule.Runtime.Value) : System.Boolean
 2 static Boule.Runtime.RT.ConstRange(System.Int64, System.Boolean, System.Int64, System.Boolean, System.Boolean) : Boule.Runtime.RRange
 2 static Boule.Runtime.RT.Deconstruct(Boule.Runtime.Value, Boule.Runtime.Value&, Boule.Runtime.Refinements) : Boule.Runtime.RArray

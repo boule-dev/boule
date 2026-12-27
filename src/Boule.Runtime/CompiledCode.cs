@@ -13,7 +13,7 @@ namespace Boule.Runtime;
 public sealed class CompiledCodeAttribute(int since) : Attribute
 {
     /// <summary>Goes up by one when members are added.</summary>
-    public const int Current = 12;
+    public const int Current = 13;
 
     /// <summary>The oldest interface whose DLLs still run. Becomes Current when a member is changed or removed.</summary>
     public const int Oldest = 1;

@@ -99,11 +99,18 @@ Every method and block becomes a sealed class that overrides `Call0..3/CallN` **
 ## Loops
 
 A call such as `a.each { |x| s += x }` becomes a loop with the code of the block in it, so nothing is called per element. `LoopPlan` decides which
-calls, `Loops.cs` emits them, and `RT.LoopMethods` lists the methods: `each`, `map`, `times` and others, for Array, Range of Integers and Integer.
+calls, `Loops.cs` emits them, and `RT.LoopMethods` lists the methods: `each`, `map`, `times` and others, for Array, Hash, Range of Integers and
+Integer.
 
 - The type of `a` is only known when the code runs. So the method contains both the loop and the ordinary call, and `RT.LoopStart` chooses once per
   loop: the receiver has to be exactly of one of these classes, and the method the one that Boule comes with. If the program replaces
   `Array#each` during a loop, the loop goes on, as in CRuby. Operators in the block check for redefinitions as everywhere.
+- A loop over a Hash needs more code: it locks the Hash against new keys, and a `finally` unlocks it. So it is only there if the parameters look
+  like it (`LoopPlan.TakesHash`): `|k, v|`, `|(k, v), i|`, or a method such as `each_value`. The same loop then goes over an Array of pairs. With other
+  parameters, such as `h.each { |pair| }`, a Hash gets the ordinary call. A typed loop around cannot jump into the `finally` region, so to it
+  such a loop is like a closure (see "Typed loops").
+- Blocks can have parameters like `(a, b)`, optional ones and `*rest`, but no keywords, no parameters after the rest, and no `&block`.
+- `&:name` becomes a loop, too, with a call of that method. It has no class for the ordinary call and no frame in backtraces.
 - Each round begins with `RT.Poll`, so another thread can interrupt it with `Thread#raise` or `kill`, also if the block is empty.
 - `break`, `next`, `redo` and `return` in the block are jumps. `Fiber.yield` works because the method has an async body anyway.
 - Variables of the block are locals of the method. If a closure shares them, they move to an `Env` when the first closure is made
@@ -111,14 +118,17 @@ calls, `Loops.cs` emits them, and `RT.LoopMethods` lists the methods: `each`, `m
 - The class of the block is only needed for the ordinary call, which is rare. So it is a `LateBlock`: compiled from the AST when that call first
   happens. A DLL has no AST. It carries these classes as a second assembly, `boule/blocks`, compressed in a resource, and loads it at
   that point. It needs neither the source nor the compiler.
-  The price: a program that gives many different blocks to something else, such as a Hash, starts more slowly, because the loop was compiled
-  for nothing. It is about 0.7 ms per block from source and 0.3 ms from a DLL.
+  The price: a program that gives many different blocks to something else, such as an object with an `each` of its own, starts
+  more slowly, because the loop was compiled for nothing. It is about 0.7 ms per block from source and 0.3 ms from a DLL.
 - The JIT stops inlining in a method that has too much in it, and all operators become calls. Therefore a block only becomes part of a method
   that stays small with it (`LoopPlan.Limit`). A larger block stays a class, and the blocks in it get their turn there.
 - These loops repeat what `prelude.rb` does. When one of the methods there changes, change the loop too, and give it a new number in `LoopKind`:
   DLLs contain loops, and one with the old number then goes back to calling the method.
-- `BOULE_LOOPS=0` compiles without loops. A program has to do the same with and without them, except that a backtrace can name the methods that
-  `prelude.rb` uses inside (`map` for `sum`). The snippets `loops*` in
+- In `prelude.rb`, only the methods for its own use become loops: `__each1`, `__each_element` and `__each`. Their blocks are compiled with the rest,
+  because the prelude is always compiled ahead of time.
+- `BOULE_LOOPS=0` compiles without loops, except for the prelude, which is compiled during the build. A program has to do the same with and
+  without them, except that a backtrace can name the methods that
+  `prelude.rb` uses inside (`map` for `sum`, `Hash#map` for `Enumerable#map`). The snippets `loops*` in
   `test/differential/cases.txt` are for this.
 - Not in code that uses refinements, in an `eval`, or under `boule run --debug`.
 
