@@ -26,7 +26,7 @@ public sealed class Compiler
     readonly List<object> pool = new();
     readonly List<(string, Type)> poolT = new();
     TypeBuilder K;
-    internal readonly Dictionary<Node, Scope> Sc = new();
+    internal Dictionary<Node, Scope> Sc = new();
     internal readonly List<TypeBuilder> Types = new();
     internal readonly Dictionary<Node, (TypeBuilder, ConstructorBuilder, FieldBuilder)> Done =
         new();
@@ -85,11 +85,13 @@ public sealed class Compiler
 
     readonly List<FieldBuilder> fields = new();
 
-    internal TypeBuilder NewType(string name, Type b)
+    internal TypeBuilder NewType(string name, Type b, bool exactName = false)
     {
-        name = new string(name.Select(q => char.IsAsciiLetterOrDigit(q) ? q : '_').ToArray());
+        if (!exactName)
+            name = new string(name.Select(q => char.IsAsciiLetterOrDigit(q) ? q : '_').ToArray());
         var t = M.DefineType(
-            name != "top" || unit != null ? name + "$" + n++
+            exactName ? name
+            : name != "top" || unit != null ? name + "$" + n++
             : library ? File
             : "top",
             TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
@@ -185,6 +187,80 @@ public sealed class Compiler
         public ModuleBuilder M;
         public int N;
         public System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc; // only when a PDB is wanted
+        public LateBlocks Late;
+    }
+
+    /// <summary>
+    /// For a DLL, the blocks of calls that have become loops. They are only needed if a loop cannot do the same as its call, so they go into an
+    /// assembly of their own inside the DLL.
+    /// </summary>
+    sealed class LateBlocks
+    {
+        public readonly List<(Compiler From, Node Block, string Name)> All = new();
+        public readonly Dictionary<Node, string> Names = new();
+    }
+
+    /// <summary>Set when only this block is to be compiled, in the scopes that its method already has.</summary>
+    Node late;
+    string lateName;
+
+    /// <summary>The name of a class that the DLL gets for such a block.</summary>
+    internal string LateBlockName(Node block)
+    {
+        if (mod.Late.Names.TryGetValue(block, out var name))
+            return name;
+        name = "late$" + mod.Late.All.Count;
+        mod.Late.All.Add((this, block, name));
+        return mod.Late.Names[block] = name;
+    }
+
+    Compiler ForLateBlock(Node block) =>
+        new()
+        {
+            File = File,
+            enc = enc,
+            mod = mod,
+            unit = unit,
+            late = block,
+            Sc = Sc,
+            Plan = Plan,
+            Refined = Refined,
+            ScopedBlocks = ScopedBlocks,
+            save = save,
+            pdb = pdb,
+            exact = exact,
+            library = library,
+        };
+
+    public static Proc CompileLateBlock(Compiler from, Node block)
+    {
+        lock (typeof(Compiler))
+        {
+            var w = System.Diagnostics.Stopwatch.StartNew();
+            var r = (Proc)((Holder)from.ForLateBlock(block).Run(block)).O2;
+            EmitMs += w.Elapsed.TotalMilliseconds;
+            return r;
+        }
+    }
+
+    /// <summary>The assembly with these blocks, compressed. Null if there are none.</summary>
+    byte[] CompileLateBlocks()
+    {
+        var blocks = mod.Late.All;
+        if (blocks.Count == 0)
+            return null;
+        var name = sname + ".blocks";
+        var (assembly, module) = NewModule(name, mod.Late);
+        for (int i = 0; i < blocks.Count; i++) // these can have more
+        {
+            var c = blocks[i].From.ForLateBlock(blocks[i].Block);
+            (c.mod, c.lateName) = (module, blocks[i].Name);
+            c.Run(blocks[i].Block);
+        }
+        var bytes = new MemoryStream();
+        using (var packed = new System.IO.Compression.BrotliStream(bytes, System.IO.Compression.CompressionLevel.SmallestSize))
+            AssemblyWriter.Write((PersistedAssemblyBuilder)assembly, packed, name, pdb, publicReferences: true);
+        return bytes.ToArray();
     }
 
     Mod mod;
@@ -432,7 +508,7 @@ public sealed class Compiler
     {
         var left = new List<(string, string)>();
         var assembly = new PersistedAssemblyBuilder(new AssemblyName(name), typeof(object).Assembly);
-        var mod = new Mod { M = assembly.DefineDynamicModule(name) };
+        var mod = new Mod { M = assembly.DefineDynamicModule(name), Late = new() };
         Compiler For(string file, Mod mod) => new() { File = file, sourcePath = file, save = Stream.Null, sname = name, exact = true, library = true, mod = mod };
         foreach (var (file, source) in files)
         {
@@ -448,7 +524,7 @@ public sealed class Compiler
             For(file, mod).Run(Loader.Parse(source, file));
         }
         mod.M.DefineType(Stamp, TypeAttributes.Public).CreateType();
-        AssemblyWriter.Write(assembly, output, name, false, publicReferences: true);
+        AssemblyWriter.Write(assembly, output, name, false, publicReferences: true, (LateBlock.ResourceName, For(null, mod).CompileLateBlocks()));
         return left;
     }
 
@@ -546,6 +622,11 @@ public sealed class Compiler
                 g.Emit(Ldstr, s.Name);
                 g.Emit(Newobj, Constructor(t, typeof(string)));
                 break;
+            case SavedBlock b:
+                g.Emit(Ldstr, b.Name);
+                g.Emit(Ldtoken, K);
+                g.Emit(Newobj, Constructor(t, typeof(string), typeof(RuntimeTypeHandle)));
+                break;
             case RxLitSite or FlipSite:
                 g.Emit(Newobj, Constructor(t));
                 break;
@@ -580,6 +661,41 @@ public sealed class Compiler
         }
     }
 
+    (AssemblyBuilder, Mod) NewModule(string name, LateBlocks late)
+    {
+        AssemblyBuilder ab =
+            save != null
+                ? (AssemblyBuilder)
+                    new PersistedAssemblyBuilder(new AssemblyName(name), typeof(object).Assembly)
+                : AssemblyBuilder.DefineDynamicAssembly(
+                    new AssemblyName(name),
+                    AssemblyBuilderAccess.Run
+                );
+        var mod = new Mod { M = ab.DefineDynamicModule(name), Late = late };
+        if (debug)
+            ab.SetCustomAttribute(
+                new CustomAttributeBuilder(
+                    typeof(System.Diagnostics.DebuggableAttribute).GetConstructor([
+                        typeof(System.Diagnostics.DebuggableAttribute.DebuggingModes),
+                    ]),
+                    [
+                        System.Diagnostics.DebuggableAttribute.DebuggingModes.Default
+                            | System
+                                .Diagnostics
+                                .DebuggableAttribute
+                                .DebuggingModes
+                                .DisableOptimizations,
+                    ]
+                )
+            );
+        if (pdb && sourcePath != "")
+            mod.Doc = mod.M.DefineDocument(
+                System.IO.File.Exists(sourcePath) ? Path.GetFullPath(sourcePath) : sourcePath, // code from a string has any name
+                new Guid("4d5b5a3c-0a0d-4a8e-9a54-7c1f2f0a9e01") // "Ruby"; debuggers only use it to pick a highlighter
+            );
+        return (ab, mod);
+    }
+
     RBasic Run(Node root)
     {
         if (root is ProgramNode { Encoding: var encoding })
@@ -595,43 +711,105 @@ public sealed class Compiler
             if (!Refined)
                 refinedParts = RefinedCode.In(program);
         }
-        var nm = save != null ? sname : "rb" + uid++;
         AssemblyBuilder ab = null;
         if (mod == null)
-        {
-            ab =
-                save != null
-                    ? (AssemblyBuilder)
-                        new PersistedAssemblyBuilder(new AssemblyName(nm), typeof(object).Assembly)
-                    : AssemblyBuilder.DefineDynamicAssembly(
-                        new AssemblyName(nm),
-                        AssemblyBuilderAccess.Run
-                    );
-            mod = new Mod { M = ab.DefineDynamicModule(nm) };
-            if (debug)
-                ab.SetCustomAttribute(
-                    new CustomAttributeBuilder(
-                        typeof(System.Diagnostics.DebuggableAttribute).GetConstructor([
-                            typeof(System.Diagnostics.DebuggableAttribute.DebuggingModes),
-                        ]),
-                        [
-                            System.Diagnostics.DebuggableAttribute.DebuggingModes.Default
-                                | System
-                                    .Diagnostics
-                                    .DebuggableAttribute
-                                    .DebuggingModes
-                                    .DisableOptimizations,
-                        ]
-                    )
-                );
-            if (pdb && sourcePath != "")
-                mod.Doc = mod.M.DefineDocument(
-                    System.IO.File.Exists(sourcePath) ? Path.GetFullPath(sourcePath) : sourcePath, // code from a string has any name
-                    new Guid("4d5b5a3c-0a0d-4a8e-9a54-7c1f2f0a9e01") // "Ruby"; debuggers only use it to pick a highlighter
-                );
-        }
+            (ab, mod) = NewModule(save != null ? sname : "rb" + uid++, new());
         M = mod.M;
-        K = M.DefineType("K$" + n++, TypeAttributes.Public | TypeAttributes.BeforeFieldInit);
+        if (late == null)
+        {
+            K = M.DefineType("K$" + n++, TypeAttributes.Public | TypeAttributes.BeforeFieldInit);
+            FindScopes(root);
+        }
+        else // many of these can be needed, and each class costs about 0.4 ms, so this one has the constants in it
+            K = NewType(lateName ?? "block", null, lateName != null);
+        var top = root switch
+        {
+            DefNode d => Class(root, d.name, d.parameters, d.body),
+            ProgramNode p => Class(root, "top", null, p.statements, B == null ? typeof(M0) : typeof(B0)),
+            _ => BlockClass(root, true),
+        };
+        var cc = K.DefineTypeInitializer().GetILGenerator();
+        for (int i = 0; i < fields.Count; i++)
+        {
+            if (save != null)
+            {
+                Lit(cc, pool[i]);
+                cc.Emit(Stsfld, fields[i]);
+                continue;
+            }
+            cc.Emit(Ldc_I4, i);
+            cc.Emit(Call, typeof(Pool).GetMethod("Get").MakeGenericMethod(poolT[i].Item2));
+            cc.Emit(Stsfld, fields[i]);
+        }
+        cc.Emit(Ret);
+        foreach (var (s, et) in envs)
+        {
+            var t = et.CreateType();
+            if (save != null)
+                continue;
+            s.Env = t;
+            s.EnvC = t.GetConstructors()[0];
+            if (s.EnvP != null)
+                s.EnvP = t.GetField("p");
+            foreach (var k in s.F.Keys.ToList())
+                s.F[k] = t.GetField("v_" + k);
+        }
+        Type tt = null;
+        foreach (var t in Types)
+        {
+            var ct = t.CreateType();
+            if (frames.TryGetValue(t, out var info))
+                Backtrace.Register(ct, info);
+            if (t == top.Item1)
+                tt = ct;
+        }
+        var kt = K.CreateType();
+        if (save != null)
+        {
+            if (ab != null)
+            {
+                bool prelude = File == FrameInfo.Prelude;
+                if (prelude)
+                    M.DefineType(Stamp, TypeAttributes.Public).CreateType();
+                else
+                    ab.SetCustomAttribute(
+                        new CustomAttributeBuilder(
+                            Constructor(typeof(CompiledForAttribute), typeof(int)),
+                            [CompiledCodeAttribute.Current]
+                        )
+                    );
+                AssemblyWriter.Write(
+                    (PersistedAssemblyBuilder)ab,
+                    save,
+                    sname,
+                    pdb,
+                    publicReferences: !prelude,
+                    (LateBlock.ResourceName, CompileLateBlocks())
+                );
+            }
+            return new Holder(top.Item1.Name);
+        }
+        lock (typeof(Pool))
+        {
+            Pool.Cur = pool.ToArray();
+            RuntimeHelpers.RunClassConstructor(kt.TypeHandle);
+        }
+        var ob = (RBasic)null;
+        var inst = Activator.CreateInstance(tt);
+        if (inst is Proc pq && B != null)
+        {
+            if (B.E != null && Sc[root].NextEnv() != null)
+                inst.GetType().GetField("e").SetValue(inst, B.E);
+            pq.Self = B.Self;
+            pq.Home = B.Home;
+            pq.OuterBlk = B.Blk;
+        }
+        return new Holder(inst);
+    }
+
+    /// <summary>Finds the scopes in the code and which of their variables closures share, and makes the Env classes for those.</summary>
+    void FindScopes(Node root)
+    {
         Walk(root, B?.S);
         Plan = new LoopPlan(this, root);
         foreach (var s in Sc.Values.ToList())
@@ -686,85 +864,6 @@ public sealed class Compiler
                     p.Env is TypeBuilder ? p.Env : typeof(Env),
                     FieldAttributes.Public
                 );
-        var top = root is DefNode ud
-            ? Class(root, ud.name, ud.parameters, ud.body).Item1
-            : Class(
-                root,
-                "top",
-                null,
-                ((ProgramNode)root).statements,
-                B == null ? typeof(M0) : typeof(B0)
-            ).Item1;
-        var cc = K.DefineTypeInitializer().GetILGenerator();
-        for (int i = 0; i < fields.Count; i++)
-        {
-            if (save != null)
-            {
-                Lit(cc, pool[i]);
-                cc.Emit(Stsfld, fields[i]);
-                continue;
-            }
-            cc.Emit(Ldc_I4, i);
-            cc.Emit(Call, typeof(Pool).GetMethod("Get").MakeGenericMethod(poolT[i].Item2));
-            cc.Emit(Stsfld, fields[i]);
-        }
-        cc.Emit(Ret);
-        foreach (var (s, et) in envs)
-        {
-            var t = et.CreateType();
-            if (save != null)
-                continue;
-            s.Env = t;
-            s.EnvC = t.GetConstructors()[0];
-            if (s.EnvP != null)
-                s.EnvP = t.GetField("p");
-            foreach (var k in s.F.Keys.ToList())
-                s.F[k] = t.GetField("v_" + k);
-        }
-        Type tt = null;
-        foreach (var t in Types)
-        {
-            var ct = t.CreateType();
-            if (frames.TryGetValue(t, out var info))
-                Backtrace.Register(ct, info);
-            if (t == top)
-                tt = ct;
-        }
-        var kt = K.CreateType();
-        if (save != null)
-        {
-            if (ab != null)
-            {
-                bool prelude = File == FrameInfo.Prelude;
-                if (prelude)
-                    M.DefineType(Stamp, TypeAttributes.Public).CreateType();
-                else
-                    ab.SetCustomAttribute(
-                        new CustomAttributeBuilder(
-                            Constructor(typeof(CompiledForAttribute), typeof(int)),
-                            [CompiledCodeAttribute.Current]
-                        )
-                    );
-                AssemblyWriter.Write((PersistedAssemblyBuilder)ab, save, sname, pdb, publicReferences: !prelude);
-            }
-            return new Holder(top.Name);
-        }
-        lock (typeof(Pool))
-        {
-            Pool.Cur = pool.ToArray();
-            RuntimeHelpers.RunClassConstructor(kt.TypeHandle);
-        }
-        var ob = (RBasic)null;
-        var inst = Activator.CreateInstance(tt);
-        if (inst is Proc pq)
-        {
-            if (B.E != null && Sc[root].NextEnv() != null)
-                inst.GetType().GetField("e").SetValue(inst, B.E);
-            pq.Self = B.Self;
-            pq.Home = B.Home;
-            pq.OuterBlk = B.Blk;
-        }
-        return new Holder(inst);
     }
 
     readonly List<(Scope, TypeBuilder)> envs = new();
@@ -1162,7 +1261,9 @@ public sealed class Compiler
                         ? new[] { typeof(M0), typeof(M1), typeof(M2), typeof(M3) }[np]
                         : typeof(MN)
             );
-        var t = NewType(name, bt);
+        var t = node == late ? K : NewType(name, bt);
+        if (node == late)
+            t.SetParent(bt);
         var cb = t.DefineDefaultConstructor(MethodAttributes.Public);
         if (!simple)
         { // arity
@@ -1281,6 +1382,45 @@ public sealed class Compiler
                 .. ps.block is BlockParameterNode b ? ["b" + (b.name ?? "&")] : Array.Empty<string>(),
             ]
         );
+    }
+
+    /// <summary>What a block, a lambda, a for loop or END { } consists of.</summary>
+    internal static (Node Parameters, Node Body) PartsOf(Node block) =>
+        block switch
+        {
+            BlockNode x => (x.parameters, x.body),
+            LambdaNode x => (x.parameters, x.body),
+            ForNode x => (null, x.statements),
+            _ => (null, ((PostExecutionNode)block).statements),
+        };
+
+    /// <param name="late">Give it a method that makes more of its kind, see LateBlock.</param>
+    internal (TypeBuilder, ConstructorBuilder, FieldBuilder) BlockClass(Node block, bool late = false)
+    {
+        var (parameters, body) = PartsOf(block);
+        var made = Class(block, "block", parameters, body);
+        if (late)
+        {
+            var (t, constructor, env) = made;
+            var another = t.DefineMethod(
+                nameof(Proc.AnotherIn),
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Final,
+                typeof(Proc),
+                [typeof(Env)]
+            );
+            t.DefineMethodOverride(another, Method(typeof(Proc), nameof(Proc.AnotherIn)));
+            var g = another.GetILGenerator();
+            g.Emit(Newobj, constructor);
+            if (env != null)
+            {
+                g.Emit(Dup);
+                g.Emit(Ldarg_1);
+                g.Emit(Castclass, env.FieldType);
+                g.Emit(Stfld, env);
+            }
+            g.Emit(Ret);
+        }
+        return made;
     }
 
     internal static int ArityOf(Node prms)
@@ -5096,24 +5236,33 @@ sealed partial class Fn
         g.MarkLabel(end);
     }
 
-    void MkProc(Node b)
+    /// <param name="late">It is seldom needed, so its class is not compiled or loaded before that.</param>
+    void MkProc(Node b, bool late = false)
     {
-        var (pr, body) = b switch
+        if (late && (C.Lazy || C.Saving))
         {
-            BlockNode x => (x.parameters, x.body),
-            LambdaNode x => (x.parameters, x.body),
-            ForNode x => (null, x.statements),
-            _ => (null, ((PostExecutionNode)b).statements),
-        };
-        var (t, c, e) = C.Class(b, "block", pr, body);
-        g.Emit(Newobj, c);
-        if (e != null)
-        {
-            g.Emit(Dup);
-            var pe = C.Sc[b].NextEnv();
-            LoadEnv(pe);
-            g.Emit(Stfld, e);
+            if (C.Lazy)
+                K(new AstBlock(C, b));
+            else
+                g.Emit(Ldsfld, C.Const(new SavedBlock(C.LateBlockName(b), default)));
+            if (C.Sc[b].NextEnv() is { } around)
+                LoadEnv(around);
+            else
+                g.Emit(Ldnull);
+            R("NewLateBlock");
         }
+        else
+        {
+            var (_, c, e) = C.BlockClass(b);
+            g.Emit(Newobj, c);
+            if (e != null)
+            {
+                g.Emit(Dup);
+                LoadEnv(C.Sc[b].NextEnv());
+                g.Emit(Stfld, e);
+            }
+        }
+        var pr = Compiler.PartsOf(b).Parameters;
         if (b is ForNode loop)
         {
             I(loop.index is MultiTargetNode or SplatNode ? 2 : 1);
@@ -5199,7 +5348,7 @@ sealed partial class Fn
 
     bool unw;
 
-    LocalBuilder BlkArg(Node b, out bool brk, bool literalOnly = false)
+    LocalBuilder BlkArg(Node b, out bool brk, bool literalOnly = false, bool late = false)
     {
         brk = false;
         unw = b != null;
@@ -5211,7 +5360,7 @@ sealed partial class Fn
             var body = b is BlockNode bn ? bn.body : ((ForNode)b).statements;
             brk = body != null && HasBreak(body);
             unw = brk || body != null && HasRet(body);
-            MkProc(b);
+            MkProc(b, late);
         }
         else
         {
@@ -5744,6 +5893,12 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, bool r
         compiler.File == FrameInfo.Prelude ? null : new(compiler.File, def.Line, Compiler.ParametersOf(def.parameters));
 
     protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, true);
+}
+
+/// <summary>The block of a call that has become a loop, not yet compiled.</summary>
+public sealed class AstBlock(Compiler compiler, Node block) : LateBlock
+{
+    protected override Proc Load() => Compiler.CompileLateBlock(compiler, block);
 }
 
 public sealed class CompilerHost : ICompilerHost

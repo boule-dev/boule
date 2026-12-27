@@ -842,6 +842,10 @@ public abstract class Proc : RBasic
     protected Proc()
         : base(CProc) { }
 
+    /// <summary>A new block of the same class with these variables around it. Only blocks that a LateBlock loads can do this.</summary>
+    [CompiledCode(11)]
+    public virtual Proc AnotherIn(Env around) => throw new NotSupportedException();
+
     [CompiledCode(1)]
     public abstract Value Call0(Value s, Proc b);
     [CompiledCode(1)]

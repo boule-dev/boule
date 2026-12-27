@@ -143,6 +143,31 @@ public sealed class BuilderTests : IDisposable
             Build($"module M\n  #: (DotNet::System::{one}) -> void\n  #: ({other}) -> void\n  def self.a(x) = x\nend")
         );
 
+    /// <summary>The block of an each that is a loop has a class only in an assembly inside the DLL.</summary>
+    [Fact]
+    public void ABlockCanRunAsACallAlthoughItIsALoop()
+    {
+        Assert.Equal(
+            "",
+            Build(
+                """
+                module Sums
+                  #: (Integer, bool) -> String
+                  def self.sum(n, set)
+                    s = 0
+                    all = (1..n).to_a
+                    (set ? Set.new(all) : all).each { |x| (set ? Set[x] : [x]).each { |y| s += y } }
+                    s.to_s
+                  end
+                end
+                """
+            )
+        );
+        var library = Load();
+        Assert.Equal("6", Call(library, "Sums", "Sum", 3L, false));
+        Assert.Equal("6", Call(library, "Sums", "Sum", 3L, true));
+    }
+
     [Fact]
     public void DifferentNetTypesAreOverloads()
     {

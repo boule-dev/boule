@@ -1,4 +1,4 @@
-interface 10, oldest 1
+interface 11, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
@@ -221,6 +221,9 @@ interface 10, oldest 1
 10 static Boule.Runtime.RT.LoopPush(Boule.Runtime.RArray, Boule.Runtime.Value) : System.Void
 10 static Boule.Runtime.RT.LoopStart(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value, System.Int32, Boule.Runtime.RArray&, System.Int64&, System.Int64&) : System.Boolean
 10 static Boule.Runtime.RT.LoopSum(Boule.Runtime.RArray, Boule.Runtime.Value) : Boule.Runtime.Value
+11 Boule.Runtime.SavedBlock..ctor(System.String, System.RuntimeTypeHandle)
+11 static Boule.Runtime.RT.NewLateBlock(Boule.Runtime.LateBlock, Boule.Runtime.Env) : Boule.Runtime.Proc
+11 virtual Boule.Runtime.Proc.AnotherIn(Boule.Runtime.Env) : Boule.Runtime.Proc
 2 static Boule.Runtime.RT.AnyTruthy(Boule.Runtime.Value) : System.Boolean
 2 static Boule.Runtime.RT.ConstRange(System.Int64, System.Boolean, System.Int64, System.Boolean, System.Boolean) : Boule.Runtime.RRange
 2 static Boule.Runtime.RT.Deconstruct(Boule.Runtime.Value, Boule.Runtime.Value&, Boule.Runtime.Refinements) : Boule.Runtime.RArray

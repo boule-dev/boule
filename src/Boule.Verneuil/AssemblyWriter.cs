@@ -16,7 +16,8 @@ static class AssemblyWriter
         Stream output,
         string name,
         bool pdb,
-        bool publicReferences
+        bool publicReferences,
+        (string Name, byte[] Data) resource = default
     )
     {
         var metadata = assembly.GenerateMetadata(out var il, out var fieldData, out var symbols);
@@ -32,6 +33,19 @@ static class AssemblyWriter
                 default,
                 default
             );
+        }
+        BlobBuilder resources = null;
+        if (resource.Data != null)
+        {
+            metadata.AddManifestResource(
+                System.Reflection.ManifestResourceAttributes.Public,
+                metadata.GetOrAddString(resource.Name),
+                default,
+                0
+            );
+            resources = new BlobBuilder();
+            resources.WriteInt32(resource.Data.Length);
+            resources.WriteBytes(resource.Data);
         }
         DebugDirectoryBuilder debug = null;
         if (pdb)
@@ -52,6 +66,7 @@ static class AssemblyWriter
             new MetadataRootBuilder(metadata),
             il,
             mappedFieldData: fieldData,
+            managedResources: resources,
             debugDirectoryBuilder: debug
         ).Serialize(pe);
         var bytes = pe.ToArray();

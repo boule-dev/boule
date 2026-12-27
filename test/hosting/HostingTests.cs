@@ -363,6 +363,7 @@ public class HostingTests
                     """
                 ).ToString()
             );
+            Assert.Equal(6, Ruby.Eval<int>("def lines_sum(all, s = 0) = (all.each { |x| s += x }; s)\nlines_sum(Set[1, 2, 3])"));
             var e = Assert.Throws<RubyException>(() => Ruby.Eval("\nraise 'x'", "own.rb", 3));
             Assert.Equal("own.rb:4:in '<top (required)>'", e.RubyBacktrace[0]);
         }

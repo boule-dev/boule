@@ -147,7 +147,7 @@ sealed partial class Fn
         g.Emit(Br, end);
 
         g.MarkLabel(call);
-        var p = BlkArg(c.block, out bool brk);
+        var p = BlkArg(c.block, out bool brk, late: true);
         Guard(
             p,
             brk,
