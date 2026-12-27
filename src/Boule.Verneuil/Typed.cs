@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Reflection.Emit;
 using Boule.Runtime;
 using static System.Reflection.Emit.OpCodes;
@@ -274,17 +275,38 @@ sealed partial class Fn
 
     /// <summary>Evaluates pure code. Leaves a long or double on the stack, as asked for.</summary>
     /// <param name="exactly">An Integer must not become a Float.</param>
-    void Plain(Node n, Known want, bool exactly)
+    /// <param name="precisely">Nor must it if that would round it.</param>
+    void Plain(Node n, Known want, bool exactly, bool precisely = false)
     {
         var got = Pure(n, want);
         if (got == want)
             return;
         if (got == Known.Integer)
         {
+            if (precisely)
+            {
+                var i = Keep(got);
+                CheckPrecise(() => L(i));
+                L(i);
+                Release(i);
+            }
             g.Emit(Conv_R8);
             return;
         }
         var v = Keep(Known.Any);
+        if (precisely && !exactly)
+        {
+            var fine = g.DefineLabel();
+            L(v);
+            R("HoldsFloat");
+            g.Emit(Brtrue, fine);
+            CheckPrecise(() =>
+            {
+                L(v);
+                R("IntegerOf");
+            });
+            g.MarkLabel(fine);
+        }
         L(v);
         R(want == Known.Integer ? "HoldsInteger" : exactly ? "HoldsFloat" : "HoldsNumber");
         g.Emit(Brfalse, Exit(place));
@@ -292,6 +314,27 @@ sealed partial class Fn
         Unwrap(want);
         Release(v);
     }
+
+    /// <summary>Leaves if an Integer is so large that a double may not be exact.</summary>
+    void CheckPrecise(Action load)
+    {
+        load();
+        LoadLong(Precise);
+        g.Emit(Add);
+        LoadLong(2 * Precise);
+        g.Emit(Bgt_Un, Exit(place));
+    }
+
+    const long Precise = 1L << 53;
+
+    /// <summary>A literal of which no other number has the same double.</summary>
+    static bool IsPreciseLiteral(Node n) =>
+        TypePlan.Bare(n) switch
+        {
+            IntegerNode x => BigInteger.Abs(x.value) < Precise,
+            FloatNode x => Math.Abs(x.value) < Precise,
+            _ => false,
+        };
 
     /// <summary>Evaluates pure code, see TypePlan.IsPure. Leaves a value of the type that it returns on the stack.</summary>
     Known Pure(Node n, Known hint = Known.Any)
@@ -330,9 +373,11 @@ sealed partial class Fn
         var type = plan.OperandsOf(left, right, s, result);
         // if both are guesses, Integers would give an Integer
         bool exactly = plan.TypeOf(left, s) == Known.Any && plan.TypeOf(right, s) == Known.Any;
-        Plain(left, type, exactly);
+        // Ruby compares an Integer and a Float exactly
+        bool precisely = result == Known.Boolean && type == Known.Float && !IsPreciseLiteral(left) && !IsPreciseLiteral(right);
+        Plain(left, type, exactly, precisely);
         var a = Keep(type);
-        Plain(right, type, exactly);
+        Plain(right, type, exactly, precisely);
         var b = Keep(type);
         if (result == Known.Integer && op is "+" or "-" or "*" or "/" or "%" or ">>")
         {

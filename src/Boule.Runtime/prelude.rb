@@ -3250,7 +3250,13 @@ class Complex < Numeric
   end
   def -@; Complex.__make(-@__r, -@__i); end
   def +@; self; end
-  def ==(o); o.is_a?(Complex) ? @__r == o.real && @__i == o.imaginary : o.is_a?(Numeric) ? @__i == 0 && @__r == o : o == self; end
+  def ==(o); o.is_a?(Complex) ? __same?(@__r, o.real) && __same?(@__i, o.imaginary) : o.is_a?(Numeric) ? @__i == 0 && __same?(@__r, o) : o == self; end
+  # an Integer and a Float are compared as Floats here, though not in <=>
+  def __same?(x, y)
+    return x.to_f == y if x.is_a?(Integer) && y.is_a?(Float)
+    return x == y.to_f if x.is_a?(Float) && y.is_a?(Integer)
+    x == y
+  end
   def <=>(o); @__i == 0 ? (o.is_a?(Complex) ? (o.imaginary == 0 ? @__r <=> o.real : nil) : o.is_a?(Numeric) ? @__r <=> o : nil) : nil; end
   def eql?(o); o.is_a?(Complex) && @__r.eql?(o.real) && @__i.eql?(o.imaginary); end
   def hash; [Complex, @__r, @__i].hash; end
