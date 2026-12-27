@@ -402,6 +402,16 @@ Sockets are in `Sockets.cs`, `SocketNames.cs` (names and addresses) and `socket.
 - `getaddrinfo` cannot be interrupted. It has a thread of its own, and whoever waits for it can leave.
 - `poll` never says that a listening socket can be read, but `read` is an error at once. `IoFile.Listens` is for that.
 
+`openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in `lib/boule/openssl`, `OpenSsl.cs` (certificates and keys) and `Tls.cs`.
+
+- Certificates and keys are DER in Ruby, read with the ASN.1 of `asn1.rb`. .NET gets the DER for each operation, so there is nothing to close.
+- `Tls` runs `SslStream` between two buffers in memory. An operation goes on until it needs bytes from the other end, and then says `:input`. `SSLSocket` in
+  `ssl.rb` moves the encrypted bytes with `read_nonblock` and `write_nonblock` of the socket. So waiting, `Timeout`, `close` and the `_nonblock` methods work as
+  for any IO. Reading or writing the socket and taking note of it must not be interrupted, or the stream is broken.
+- `TrustStore` checks certificates, never the system's list on its own: only what the program put into the `Store`. Each problem that .NET finds becomes a number
+  of OpenSSL, and one without a number of its own is still an error. With a `verify_callback` or `verify_hostname`, Ruby decides after the handshake and
+  before any data of the program is sent or read.
+
 `IO::Buffer` is in `BufferMemory.cs` and `BufferMethods.cs`.
 
 - A program may free or resize a buffer while another thread uses it. In CRuby its lock prevents that. Here `BufferPart`, which says what bytes a buffer has, is

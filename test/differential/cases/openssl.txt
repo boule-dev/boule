@@ -1,0 +1,177 @@
+### openssl_verify
+# The certificates are made by ../certificates/make.rb
+require "openssl"
+D = __dir__ + "/../../test/differential/certificates/"
+def t(n) = (r = yield; puts "#{n}: #{r.inspect}") rescue puts("#{n}: #{$!.class}: #{$!.message.gsub(/:\d{4,5} /, ":PORT ")}")
+C = ->(n) { OpenSSL::X509::Certificate.new(File.read(D + n + ".pem")) }
+K = ->(n) { OpenSSL::PKey.read(File.read(D + n + ".pem")) }
+S = ->(*n) { s = OpenSSL::X509::Store.new; n.each { |x| s.add_cert(C[x]) }; s }
+def v(store, cert, others = nil, answer = nil)
+  seen = []
+  r = store.verify(cert, others) { |ok, c| seen << [ok, c.error, c.error_depth, c.current_cert.subject.to_s[-6..]]; answer.nil? ? ok : answer }
+  [r, store.error, store.error_string, store.chain&.map { |x| x.subject.to_s[-6..] }, seen]
+end
+[nil, true].each do |a|
+  %w[good self expired chain ca mid].each { |n| t("#{n} #{a.inspect}") { v(S["ca"], C[n], nil, a) }; t("#{n} empty #{a.inspect}") { v(S[], C[n], nil, a) } }
+  t("chain+mid #{a.inspect}") { v(S["ca"], C["chain"], [C["mid"]], a) }
+  t("mid only #{a.inspect}") { v(S["mid"], C["chain"], nil, a) }
+  t("time #{a.inspect}") { s = S["ca"]; s.time = Time.now + 86400*4000; v(s, C["good"], nil, a) }
+  t("early #{a.inspect}") { s = S["ca"]; s.time = Time.now - 86400*10; v(s, C["good"], nil, a) }
+  t("purpose #{a.inspect}") { s = S["ca"]; s.purpose = OpenSSL::X509::PURPOSE_SSL_CLIENT; v(s, C["good"], nil, a) }
+end
+### openssl_certificates
+require "openssl"
+D = __dir__ + "/../../test/differential/certificates/"
+def t(n) = (r = yield; puts "#{n}: #{r.inspect}") rescue puts("#{n}: #{$!.class}: #{$!.message.gsub(/:\d{4,5} /, ":PORT ")}")
+C = ->(n) { OpenSSL::X509::Certificate.new(File.read(D + n + ".pem")) }
+K = ->(n) { OpenSSL::PKey.read(File.read(D + n + ".pem")) }
+g = C["good"]
+t("cert") { [g.subject, g.issuer, g.serial.to_i, g.version, g.signature_algorithm, g.not_after, g.subject.to_a, g.subject.hash, g.subject.to_s(OpenSSL::X509::Name::RFC2253)] }
+t("check") { [g.check_private_key(K["good"]), g.verify(C["ca"].public_key), g.verify(C["self"].public_key), g == C["good"], g == C["ca"], File.read(D + "good.pem").start_with?(g.to_pem)] }
+t("ext") { g.extensions.map { |e| [e.oid, e.value, e.critical?, e.to_h] } }
+t("extca") { C["ca"].extensions.map { |e| [e.oid, e.value, e.critical?] } }
+t("subject_key") { [g.subject_key_identifier, g.ca_issuer_uris, g.ocsp_uris, g.crl_uris] }
+t("load") { OpenSSL::X509::Certificate.load(File.read(D + "good.pem") + File.read(D + "ca.pem")).size }
+t("load_file") { OpenSSL::X509::Certificate.load_file(D + "good.pem").size }
+t("bad") { OpenSSL::X509::Certificate.new("nonsense") }
+t("ident") { %w[localhost LOCALHOST 127.0.0.1 a.localhost].map { |h| OpenSSL::SSL.verify_certificate_identity(g, h) } }
+t("name") { n = OpenSSL::X509::Name.parse("/C=TW/O=a b/CN=x,y"); [n.to_s, n.to_utf8, n.to_a, n.to_s(OpenSSL::X509::Name::COMPAT), n.inspect, n <=> OpenSSL::X509::Name.parse("/C=TW"), n.eql?(OpenSSL::X509::Name.parse("/C=TW/O=a b/CN=x,y"))] }
+t("traverse") { r = []; OpenSSL::ASN1.traverse(g.subject.to_der) { |*x| r << x }; r }
+t("asn1 bad") { OpenSSL::ASN1.decode("\x30\x05\x01".b) }
+t("random") { [OpenSSL::Random.random_bytes(8).size, OpenSSL::Random.random_bytes(3).encoding] }
+t("compare") { [OpenSSL.secure_compare("a", "a"), OpenSSL.secure_compare("a", "b"), OpenSSL.fixed_length_secure_compare("aa", "aa"), (OpenSSL.fixed_length_secure_compare("a", "aa") rescue $!.message)] }
+t("ctx") { c = OpenSSL::SSL::SSLContext.new; [c.verify_mode, c.options, c.min_version = :TLS1_2, c.set_params.keys, c.verify_mode, c.cert_store.class, c.verify_hostname, c.freeze.class, c.frozen?] }
+t("consts") { [OpenSSL::VERSION, OpenSSL::X509::DEFAULT_CERT_FILE_ENV, OpenSSL::SSL::VERIFY_PEER, OpenSSL::SSL::OP_ALL, OpenSSL::SSL::TLS1_3_VERSION, OpenSSL::X509::V_ERR_HOSTNAME_MISMATCH] }
+### openssl_keys
+require "openssl"
+D = __dir__ + "/../../test/differential/certificates/"
+def t(n) = (r = yield; puts "#{n}: #{r.inspect}") rescue puts("#{n}: #{$!.class}: #{$!.message.gsub(/:\d{4,5} /, ":PORT ")}")
+C = ->(n) { OpenSSL::X509::Certificate.new(File.read(D + n + ".pem")) }
+K = ->(n) { OpenSSL::PKey.read(File.read(D + n + ".pem")) }
+k = K["rsa"]; e = K["good"]
+t("rsa") { [k.class, k.n.to_s, k.e.to_i, k.private?, k.public?, k.public_key.private?, k.to_pem, k.public_to_pem, k.private_to_pem, k.to_der.size, k.oid] }
+t("again") { [k.to_pem, k.public_to_pem, k.to_der, k.private_to_der, k.public_to_der].map { |x| OpenSSL::PKey.read(x).then { |y| [y.private?, y.n == k.n] } } }
+t("ec") { [e.to_pem, e.public_to_pem, e.private_to_pem, e.to_der, e.public_to_der].map { |x| [x, OpenSSL::PKey.read(x).then { |y| [y.private?, y.public_to_der == e.public_to_der] }] } }
+t("pkcs1 public") { OpenSSL::PKey::RSA.new("-----BEGIN RSA PUBLIC KEY-----\n" + [OpenSSL::ASN1.Sequence([OpenSSL::ASN1.Integer(k.n), OpenSSL::ASN1.Integer(k.e)]).to_der].pack("m") + "-----END RSA PUBLIC KEY-----\n").n == k.n }
+t("sign") { s = k.sign("SHA256", "data"); [s.bytes.sum, k.verify("SHA256", s, "data"), k.verify("SHA256", s, "datb"), k.public_key.verify(OpenSSL::Digest.new("SHA256"), s, "data"), (k.public_key.sign("SHA256", "x") rescue [$!.class, $!.message])] }
+t("ecsign") { s = e.sign("SHA256", "data"); [e.class, e.group.curve_name, e.verify("SHA256", s, "data"), e.verify("SHA256", s, "x"), e.private?, e.to_pem.lines[0], e.oid] }
+t("badkey") { OpenSSL::PKey.read("junk") }
+t("generated") { a = OpenSSL::PKey::EC.generate("secp384r1"); b = OpenSSL::PKey.generate_key("RSA", rsa_keygen_bits: 1024); [a.group.curve_name, b.n.num_bits, b.verify("SHA1", b.sign("SHA1", "x"), "x"), OpenSSL::PKey::EC.new(a.to_pem).private?] }
+t("password") { OpenSSL::PKey.read(DATA.read, "secret").class }
+__END__
+-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBBYpwvELDMnt3C5PQ0T
+nBHJAgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQr+pFNSlOERdd61Vq
+5EWSLgSBkP77UyXk2nuDtNRV19c3haooaAKFe0JArbvlUWKWBrGWWKoYT5sRzGN1
+k0gPfWbDYLXG/DLv3X64t/5jiikVAasmHwFztvqEa78PGA07DmnbK0OXQVsYyHA9
+MiMdnwJOfHU+BmezMSSRzGzAjvFSrY8gYJ+uI3an/ruYGyeQIwVIi7FyO/hEW5uz
+5WTrNvl8oA==
+-----END ENCRYPTED PRIVATE KEY-----
+### openssl_digests
+require "openssl"
+D = __dir__ + "/../../test/differential/certificates/"
+def t(n) = (r = yield; puts "#{n}: #{r.inspect}") rescue puts("#{n}: #{$!.class}: #{$!.message.gsub(/:\d{4,5} /, ":PORT ")}")
+%w[md5 SHA1 sha256 sha384 sha512 SHA2-256 RIPEMD160].each { |d| t(d) { x = OpenSSL::Digest.new(d); x << "abc"; [x.name, x.hexdigest, x.block_length, x.digest_length, x.reset.hexdigest[0,8]] } }
+t("unknown") { OpenSSL::Digest.new("nope") rescue $!.class }
+t("digest m") { [OpenSSL::Digest.digest("SHA256", "a").size, OpenSSL::Digest::SHA1.new("a").to_s, OpenSSL::Digest::SHA256.base64digest("a"), OpenSSL::Digest.new("SHA256").inspect] }
+t("hmac") { h = OpenSSL::HMAC.new("k", "SHA256"); h << "a"; h.update("b"); [h.hexdigest, h.to_s, h.inspect, OpenSSL::HMAC.digest("SHA1", "k", "d").size, h == OpenSSL::HMAC.new("k", "SHA256").update("ab"), h.reset.hexdigest[0, 9], OpenSSL::HMAC.base64digest("SHA256", "k", "v")] }
+t("kdf") { [OpenSSL::KDF.pbkdf2_hmac("p", salt: "s", iterations: 2, length: 20, hash: "SHA256").unpack1("H*"), OpenSSL::KDF.hkdf("k", salt: "s", info: "i", length: 20, hash: "SHA256").unpack1("H*"), OpenSSL::PKCS5.pbkdf2_hmac_sha1("p", "s", 3, 20).unpack1("H*")] }
+t("bn") { b = OpenSSL::BN.new("123456789012345678901234567890"); [b + 1, b * b, *(b / 7), b % 7, b ** 2, b.mod_exp(3, 1000007), b.gcd(30), OpenSSL::BN.new("ff", 16), OpenSSL::BN.new(3).mod_inverse(11), -b, b << 3, b >> 5].map(&:to_s) + [b.to_s(16), b.to_s(2), b.to_s(0), b.num_bits, b.num_bytes, b <=> 5, b == b.dup, b.to_i, 7.to_bn.prime?, b.hash == b.dup.hash, b.bit_set?(1), b.odd?] }
+t("asn1") { a = OpenSSL::ASN1::Sequence([OpenSSL::ASN1::Integer(5), OpenSSL::ASN1::UTF8String("hé"), OpenSSL::ASN1::Boolean(true), OpenSSL::ASN1::ObjectId("CN"), OpenSSL::ASN1::Null(nil), OpenSSL::ASN1::UTCTime(Time.at(0)), OpenSSL::ASN1::OctetString("x", 2, :EXPLICIT)]); d = a.to_der; [d.unpack1("H*"), OpenSSL::ASN1.decode(d).value.map { |x| [x.class, x.tag, (x.value rescue 0).then { |z| Array === z ? z.size : OpenSSL::BN === z ? z.to_i : z }] }] }
+### openssl_tls
+require "openssl"
+D = __dir__ + "/../../test/differential/certificates/"
+require "socket"; require "timeout"
+def t(n) = (r = yield; puts "#{n}: #{r.inspect}") rescue puts("#{n}: #{$!.class}: #{$!.message.gsub(/:\d{4,5} /, ":PORT ")}")
+C = ->(n) { OpenSSL::X509::Certificate.new(File.read(D + n + ".pem")) }
+K = ->(n) { OpenSSL::PKey.read(File.read(D + n + ".pem")) }
+CTX = ->(name) { c = OpenSSL::SSL::SSLContext.new; c.cert, c.key = C[name], K[name]; c }
+def pair(sctx, cctx, host = "localhost", srv: ->(s) { while l = s.gets; s.puts l.upcase; end })
+  tcp = TCPServer.new("127.0.0.1", 0)
+  err = nil
+  th = Thread.new { begin; s = OpenSSL::SSL::SSLSocket.new(tcp.accept, sctx); s.sync_close = true; s.accept; srv.(s); s.close; rescue OpenSSL::SSL::SSLError, SystemCallError, EOFError => e; err = e; (s.io.close rescue nil); end }
+  c = OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", tcp.addr[1]), cctx)
+  c.sync_close = true
+  c.hostname = host if host
+  c.connect
+  yield c
+ensure
+  c&.close rescue nil; c&.io&.close rescue nil; th.join(5); tcp.close; $server_error = err
+end
+def client(mode = 1, ca = "ca") = OpenSSL::SSL::SSLContext.new.tap { |c| c.verify_mode = mode; c.verify_hostname = true; c.ca_file = D + ca + ".pem" if ca }
+echo = ->(c) { c.puts "hello"; c.gets }
+t("good") { pair(CTX["good"], client) { |c| [echo[c], c.ssl_version, c.cipher, c.peer_cert.subject.to_s, c.peer_cert_chain.size, c.verify_result] } }
+t("rsa") { pair(CTX["rsa"], client) { |c| [echo[c], c.cipher[0]] } }
+t("tls12") { x = client; x.max_version = :TLS1_2; pair(CTX["good"], x) { |c| [echo[c], c.ssl_version, c.cipher] } }
+t("wronghost") { pair(CTX["good"], client, "example.com") { |c| echo[c] } }
+t("expired") { pair(CTX["expired"], client) { |c| echo[c] } }
+t("self") { pair(CTX["self"], client) { |c| echo[c] } }
+t("noca") { pair(CTX["good"], client(1, nil)) { |c| echo[c] } }
+t("none") { pair(CTX["self"], client(0)) { |c| [echo[c], c.verify_result] } }
+t("callback refuses") { x = client; x.verify_callback = ->(ok, s) { false }; pair(CTX["good"], x) { |c| echo[c] } }
+t("callback allows") { x = client; seen = []; x.verify_callback = ->(ok, s) { seen << [ok, s.error, s.error_depth, s.current_cert.subject.to_s]; true }; pair(CTX["self"], x) { |c| [echo[c], seen] } }
+t("clientcert") { a = CTX["good"]; a.verify_mode = 3; a.ca_file = D + "ca.pem"; x = client; x.cert = C["user"]; x.key = K["user"]; pair(a, x, srv: ->(s) { s.puts s.peer_cert.subject.to_s }) { |c| c.gets } }
+t("depth") { x = client; x.verify_depth = 0; pair(CTX["chain"], x) { |c| echo[c] } }
+t("versions") { x = client; x.max_version = :TLS1_2; a = CTX["good"]; a.min_version = :TLS1_3; pair(a, x) { |c| echo[c] } rescue $!.message[/tlsv1 alert protocol version/] }
+t("ciphers") { x = client; x.max_version = :TLS1_2; x.ciphers = "ECDHE-ECDSA-AES128-GCM-SHA256"; pair(CTX["good"], x) { |c| [echo[c], c.cipher] } }
+%w[sha1 signer anyuse outside].each { |name| t(name) { a = CTX[name]; a.extra_chain_cert = [C["limited"]] if name == "outside"; pair(a, client) { |c| echo[c] } } }
+t("clientcert again") { a = CTX["good"]; a.verify_mode = 3; a.ca_file = D + "ca.pem"; x = client; x.cert = C["signer"]; x.key = K["signer"]; x.max_version = :TLS1_2; pair(a, x) { |c| c.gets } rescue $!.class }
+t("same context") { a = CTX["good"]; a.verify_mode = 3; a.ca_file = D + "ca.pem"; x = client; x.cert, x.key, x.extra_chain_cert = C["chain"], K["chain"], [C["mid"]]; 3.times.map { pair(a, x, srv: ->(s) { s.puts s.peer_cert.subject.to_s }) { |c| c.gets } } }
+t("no hostname") { pair(CTX["good"], client, nil) { |c| [echo[c], c.post_connection_check("localhost")] } }
+t("callback without check") { x = client(0); seen = []; x.verify_callback = ->(ok, s) { seen << [ok, s.error]; ok }; pair(CTX["self"], x) { |c| [echo[c], seen, c.verify_result] } }
+t("no clientcert") { a = CTX["good"]; a.verify_mode = 3; a.ca_file = D + "ca.pem"; pair(a, client, srv: ->(s) { s.puts "x" }) { |c| c.gets } rescue $!.class }
+p $server_error.class
+### openssl_streams
+require "openssl"
+D = __dir__ + "/../../test/differential/certificates/"
+require "socket"; require "timeout"
+def t(n) = (r = yield; puts "#{n}: #{r.inspect}") rescue puts("#{n}: #{$!.class}: #{$!.message.gsub(/:\d{4,5} /, ":PORT ")}")
+C = ->(n) { OpenSSL::X509::Certificate.new(File.read(D + n + ".pem")) }
+K = ->(n) { OpenSSL::PKey.read(File.read(D + n + ".pem")) }
+CTX = ->(name) { c = OpenSSL::SSL::SSLContext.new; c.cert, c.key = C[name], K[name]; c }
+def pair(sctx, cctx, host = "localhost", srv: ->(s) { while l = s.gets; s.puts l.upcase; end })
+  tcp = TCPServer.new("127.0.0.1", 0)
+  err = nil
+  th = Thread.new { begin; s = OpenSSL::SSL::SSLSocket.new(tcp.accept, sctx); s.sync_close = true; s.accept; srv.(s); s.close; rescue OpenSSL::SSL::SSLError, SystemCallError, EOFError => e; err = e; (s.io.close rescue nil); end }
+  c = OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", tcp.addr[1]), cctx)
+  c.sync_close = true
+  c.hostname = host if host
+  c.connect
+  yield c
+ensure
+  c&.close rescue nil; c&.io&.close rescue nil; th.join(5); tcp.close; $server_error = err
+end
+def client(mode = 1, ca = "ca") = OpenSSL::SSL::SSLContext.new.tap { |c| c.verify_mode = mode; c.verify_hostname = true; c.ca_file = D + ca + ".pem" if ca }
+echo = ->(c) { c.puts "hello"; c.gets }
+t("big") { data = "x" * 3_000_000; got = nil; pair(CTX["good"], client, srv: ->(s) { got = s.read(data.size); s.write(got); }) { |c| c.write(data); c.read.size } }
+t("both ways") { pair(CTX["good"], client, srv: ->(s) { w = Thread.new { s.write("a" * 2_000_000) }; n = s.read(2_000_000).size; w.join; s.puts n }) { |c| w = Thread.new { c.write("b" * 2_000_000) }; n = c.read(2_000_000).size; w.join; [n, c.gets] } }
+t("nonblock") { pair(CTX["good"], client, srv: ->(s) { s.gets; s.puts "late" }) { |c| a = c.read_nonblock(10, exception: false); b = (c.read_nonblock(10) rescue [$!.class, IO::WaitReadable === $!]); c.puts "go"; c.to_io.wait_readable(3); r = c.read_nonblock(100, exception: false); (c.to_io.wait_readable; r = c.read_nonblock(100, exception: false)) while r == :wait_readable; [a, b, r] } }
+t("cut") { pair(CTX["good"], client, srv: ->(s) { s.puts "a"; s.io.close }) { |c| [c.gets, c.gets] } }
+t("eof") { pair(CTX["good"], client, srv: ->(s) { s.puts "a" }) { |c| [c.gets, c.gets, c.read_nonblock(5, exception: false), c.eof?] } }
+t("sysread eof") { pair(CTX["good"], client, srv: ->(s) { s.puts "a" }) { |c| c.gets; c.sysread(5) } }
+t("timeout") { pair(CTX["good"], client, srv: ->(s) { s.gets }) { |c| Timeout.timeout(0.2) { c.gets } } }
+t("closed") { s = TCPServer.new("127.0.0.1", 0); Thread.new { k = s.accept; k.readpartial(9); k.close }; c = OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", s.addr[1]), client); c.connect }
+t("sslserver") { v = OpenSSL::SSL::SSLServer.new(TCPServer.new("127.0.0.1", 0), CTX["good"]); th = Thread.new { s = v.accept; s.puts "yo"; s.close }; c = OpenSSL::SSL::SSLSocket.open("127.0.0.1", v.addr[1], context: client(1).tap { |z| z.verify_hostname = false }); c.connect; r = c.gets; th.join; r }
+t("badcipher") { client.ciphers = "BOGUS" }
+t("alpn") { a = CTX["good"]; a.alpn_protocols = ["h2"] if RUBY_ENGINE == "boule"; a.alpn_select_cb = ->(l) { "h2" } if RUBY_ENGINE != "boule"; x = client; x.alpn_protocols = ["h2", "http/1.1"]; pair(a, x) { |c| [echo[c], c.alpn_protocol] } }
+t("not tls") { s = TCPServer.new("127.0.0.1", 0); Thread.new { k = s.accept; k.write "HTTP/1.1 400 Bad\r\n\r\n"; k.close }; c = OpenSSL::SSL::SSLSocket.new(TCPSocket.new("127.0.0.1", s.addr[1]), client); c.connect rescue $!.message[/wrong version number/] }
+t("many writers") { all = nil; pair(CTX["good"], client, srv: ->(s) { all = s.read(400_400); s.puts all.size }) { |c| 4.times.map { |i| Thread.new { 100.times { c.syswrite(i.to_s * 1000 + "\n") } } }.each(&:join); [c.gets, all.lines.map(&:strip).tally.values, all.lines.all? { |l| l.strip.squeeze.size == 1 }] } }
+t("write after a timeout") { go = Queue.new; all = "".b; pair(CTX["good"], client, srv: ->(s) { go.pop; all << s.readpartial(65536) until all.end_with?("NEXT"); s.puts "got it" }) { |c| (Timeout.timeout(0.2) { loop { c.syswrite("a" * 100_000) } } rescue p $!.class); go << 1; n = (c.syswrite("NEXT") rescue :refused); n == :refused || n == 4 && c.gets == "got it\n" } != false } # CRuby can refuse: bad length
+t("write again") { pair(CTX["good"], client, srv: ->(s) { sleep 0.2; n = 0; n += s.readpartial(65536).size while n < 3_000_000; s.puts n }) { |c| left = "z" * 3_000_000; until left.empty?; r = c.write_nonblock(left, exception: false); r == :wait_writable ? c.to_io.wait_writable : left = left.byteslice(r..); end; c.gets } }
+t("print after a timeout") { go = Queue.new; all = "".b; sent = Random.new(1).bytes(3_000_000); pair(CTX["good"], client, srv: ->(s) { go.pop; all << s.readpartial(65536) until all.end_with?("NEXT"); s.puts "got it" }) { |c| (Timeout.timeout(0.2) { c.write(sent) } rescue p $!.class); go << 1; c.write("NEXT"); c.flush; [c.gets, all == sent + "NEXT"] } }
+t("after close") { pair(CTX["good"], client) { |c| c.close; begin; c.syswrite("a"); rescue IOError => e; e.message; end } }
+### openssl_https
+require "net/http"; require "open-uri"
+require "openssl"
+D = __dir__ + "/../../test/differential/certificates/"
+def t(n) = (r = yield; puts "#{n}: #{r.inspect}") rescue puts("#{n}: #{$!.class}: #{$!.message.gsub(/:\d{4,5} /, ":PORT ")}")
+C = ->(n) { OpenSSL::X509::Certificate.new(File.read(D + n + ".pem")) }
+K = ->(n) { OpenSSL::PKey.read(File.read(D + n + ".pem")) }
+s = TCPServer.new("0.0.0.0", 0); x = OpenSSL::SSL::SSLContext.new; x.cert, x.key = C["good"], K["good"]; v = OpenSSL::SSL::SSLServer.new(s, x)
+Thread.new { loop { c = v.accept rescue next; Thread.new { while (l = c.gets); size = 0; while (h = c.gets.chomp) != ""; size = h[/\d+/].to_i if h =~ /\Acontent-length/i; end; b = "#{l.split[0, 2].join(" ")} #{c.read(size).size}"; c.write "HTTP/1.1 200 OK\r\nContent-Length: #{b.size}\r\n\r\n#{b}"; end; c.close } } }
+u = URI("https://localhost:#{s.addr[1]}/a")
+t("get") { Net::HTTP.start(u.host, u.port, use_ssl: true, ca_file: D + "ca.pem") { |h| [h.get("/x").body, h.post("/y", "z" * 100_000).body, h.peer_cert.subject.to_s] } }
+t("untrusted") { Net::HTTP.start(u.host, u.port, use_ssl: true, cert_store: OpenSSL::X509::Store.new) { |h| h.get("/x").body } }
+t("open") { URI.open(u, ssl_ca_cert: D + "ca.pem", &:read) }
+t("not verified") { URI.open(u, ssl_verify_mode: OpenSSL::SSL::VERIFY_NONE, &:read) }
+t("other host") { h = Net::HTTP.new("127.0.0.2", u.port); h.use_ssl = true; h.ca_file = D + "ca.pem"; h.get("/") }
