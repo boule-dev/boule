@@ -275,8 +275,8 @@ static unsafe partial class Ffi
     {
         if (ffiDefined)
             return;
-        if (!OperatingSystem.IsLinux() || RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
-            throw Err(CLoadError, "ffi: only Linux on x64 and arm64 is supported so far");
+        if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
+            throw Err(CLoadError, "ffi: only x64 and arm64 are supported so far");
         ffiDefined = true;
         (ffiTypeDefs, ffiCustomTypes) = (new(), new());
         CFfi = Cl("FFI", null, true);

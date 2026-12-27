@@ -3,17 +3,18 @@ require "ffi"
 
 module C
   extend FFI::Library
-  ffi_lib FFI::Library::LIBC
+  WINDOWS = FFI::Platform.windows?
+  ffi_lib WINDOWS ? "msvcrt" : FFI::Library::LIBC
   attach_function :abs, [:int], :int
   attach_function :strlen, [:string], :size_t
   attach_function :strtod, [:string, :pointer], :double
   attach_function :memcpy, [:pointer, :pointer, :size_t], :pointer
-  attach_function :snprintf, [:pointer, :size_t, :string, :varargs], :int
-  attach_function :open, [:string, :int], :int
-  attach_function :usleep, [:uint], :int
+  attach_function :snprintf, WINDOWS ? :_snprintf : :snprintf, [:pointer, :size_t, :string, :varargs], :int
+  attach_function :open, WINDOWS ? :_open : :open, [:string, :int], :int
+  attach_function :usleep, [:uint], :int unless WINDOWS
   callback :compare, [:pointer, :pointer], :int
   attach_function :qsort, [:pointer, :size_t, :size_t, :compare], :void
-  attach_variable :environ, :pointer
+  attach_variable :environ, WINDOWS ? :_environ : :environ, :pointer
   class Div < FFI::Struct
     layout :quot, :int, :rem, :int
   end
@@ -22,7 +23,7 @@ module C
     layout :sec, :int, :min, :int, :hour, :int, :mday, :int, :mon, :int, :year, :int, :wday, :int, :yday, :int, :isdst, :int,
            :gmtoff, :long, :zone, :pointer
   end
-  attach_function :gmtime_r, [:pointer, Tm.by_ref], :pointer
+  attach_function :gmtime_r, [:pointer, Tm.by_ref], :pointer unless WINDOWS
 end
 
 $failed = 0
@@ -57,17 +58,24 @@ check("variable arguments", "1 2.50 x -9000000000") do
   C.snprintf(to, 64, "%d %.2f %s %lld", :int, 1, :double, 2.5, :string, "x", :long_long, -9_000_000_000)
   to.read_string
 end
+check("variable arguments of every size, more than there are registers", "-1 255 -3 4000000000 5 -6 7 8 0.5 9 1.25 y 10") do
+  to = FFI::MemoryPointer.new(128)
+  C.snprintf(to, 128, "%d %d %d %u %d %d %d %d %.1f %d %.2f %s %d", :char, -1, :uchar, 255, :short, -3, :uint, 4_000_000_000, :int, 5, :int, -6,
+             :int, 7, :int, 8, :float, 0.5, :int, 9, :double, 1.25, :string, "y", :int, 10)
+  to.read_string
+end
+check("no variable arguments", "plain") { to = FFI::MemoryPointer.new(64); C.snprintf(to, 64, "plain"); to.read_string }
 check("a struct by value", [3, 2]) { d = C.div(17, 5); [d[:quot], d[:rem]] }
-check("a struct by reference", [2009, 2, 13]) do
+C::WINDOWS || check("a struct by reference", [2009, 2, 13]) do
   at = FFI::MemoryPointer.new(:long).write_long(1_234_567_890)
   tm = C::Tm.new
   C.gmtime_r(at, tm)
   [tm[:year] + 1900, tm[:mon] + 1, tm[:mday]]
 end
 check("a variable", false) { C.environ.null? }
-check("errno", Errno::ENOENT::Errno) { C.open("/does/not/exist", 0); FFI.errno }
+check("errno", Errno::ENOENT::Errno) { C.open("does-not-exist", 0); FFI.errno }
 check("errno of another thread", Errno::ENOENT::Errno) do
-  C.open("/does/not/exist", 0)
+  C.open("does-not-exist", 0)
   Thread.new { FFI.errno = 1 }.join
   FFI.errno
 end
@@ -136,7 +144,7 @@ end
 check("callbacks from several threads", [[1, 2, 3, 4]]) do
   4.times.map { Thread.new { 500.times.map { m = ints(3, 1, 4, 2); sort(m, 4, &BY_VALUE); m.read_array_of_int(4) }.uniq } }.flat_map(&:value).uniq
 end
-check("other threads run during a call", true) do
+C::WINDOWS || check("other threads run during a call", true) do
   count = 0
   sleeping = Thread.new { C.usleep(200_000) }
   count += 1 while sleeping.alive?
@@ -148,10 +156,10 @@ check("strings and memory while the garbage collector runs", 50_000) do
   collector.join
   right
 end
-check("memory that nobody frees", true) do
+C::WINDOWS || check("memory that nobody frees", true) do
   5_000.times { FFI::MemoryPointer.new(1_000_000) }
   600_000.times { FFI::MemoryPointer.new(4_000) }
-  File.read("/proc/self/status")[/VmRSS:\s+(\d+)/, 1].to_i < 1_500_000
+  `ps -o rss= -p #{$$}`.to_i < 1_500_000
 end
 
 puts($failed == 0 ? "FFI basics: all right" : "FFI basics: #{$failed} wrong")

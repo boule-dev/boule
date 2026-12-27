@@ -46,7 +46,7 @@ public sealed class FfiFunctionType(RClass c) : FfiType(c)
     volatile Delegate call;
     volatile FfiCallbackKind callback;
 
-    public Delegate Call => call ??= FfiCompiler.Caller(this, false);
+    public Delegate Call => call ??= FfiCompiler.Caller(this);
     public FfiCallbackKind Callback => callback ??= FfiCompiler.CallbackKind(this);
 
     internal Value Invoke(nint f, Proc b, ReadOnlySpan<Value> a)
@@ -381,13 +381,40 @@ static class FfiCompiler
     static string Key(FfiType t) =>
         (t is FfiMapped ? "m" : "") + (t.Real.Kind == Native.Struct ? t.Net.Name : (int)t.Real.Kind);
 
-    public static Delegate Caller(FfiFunctionType t, bool variadic) =>
-        callers.GetOrAdd((variadic ? "v " : "") + Key(t), static (_, x) => Compile(x.t, x.variadic), (t, variadic));
+    /// <param name="before">For a function with "...": how many parameters come before that. Otherwise null.</param>
+    public static Delegate Caller(FfiFunctionType t, int? before = null) =>
+        callers.GetOrAdd((before is { } known ? $"v{known} " : "") + Key(t), static (_, x) => Compile(x.t, x.before), (t, before));
 
-    static Delegate Compile(FfiFunctionType t, bool variadic)
+    static bool IsFloating(FfiType t) => t.Real.Kind is Native.Float32 or Native.Float64;
+
+    /// <summary>Whether arm64 passes a struct in the registers for floating-point numbers: up to four of the same kind.</summary>
+    static bool OnlyFloating(FfiType t)
+    {
+        var fields = new List<(int At, Type Type)>();
+        t.Real.Flatten(0, fields);
+        return fields.Count is > 0 and <= 4 && fields[0].Type is var first && (first == typeof(float) || first == typeof(double)) && fields.All(f => f.Type == first);
+    }
+
+    /// <summary>How many registers for integers a parameter takes on arm64.</summary>
+    static int IntegerRegisters(FfiType t) =>
+        IsFloating(t) ? 0
+        : t.Real.Kind != Native.Struct ? 1
+        : OnlyFloating(t) ? 0
+        : t.Real.Size > 16 ? 1 // its address
+        : (t.Real.Size + 7) / 8;
+
+    static Delegate Compile(FfiFunctionType t, int? before)
     {
         int n = t.Params.Length;
-        bool inArray = n > 3 || variadic;
+        bool inArray = n > 3 || before != null;
+        // what "..." stands for goes on the stack on macOS and arm64, 8 bytes each, and on Windows into the registers for integers
+        int asIntegers = before is { } fixedOnes && FfiVariadic.AsIntegers ? fixedOnes : n;
+        if (t.Params.Skip(asIntegers).Any(p => p.Real.Kind == Native.Struct))
+            throw Err(CNotImpl, "a struct as an argument of a variadic function");
+        // Windows on arm64 does not use the other registers at all for such a function
+        bool onlyIntegers = before != null && FfiVariadic.OnlyIntegers;
+        if (onlyIntegers && t.Params.Any(p => p.Real.Kind == Native.Struct && OnlyFloating(p)))
+            throw Err(CNotImpl, "a struct of floats as an argument of a variadic function");
         Type[] takes = [typeof(FfiFunctionType), typeof(nint), .. inArray ? [typeof(Value[])] : Enumerable.Repeat(typeof(Value), n)];
         var method = new DynamicMethod("ffi call", typeof(Value), takes, typeof(FfiCompiler).Module, true);
         var il = method.GetILGenerator();
@@ -496,15 +523,43 @@ static class FfiCompiler
         var thread = il.DeclareLocal(typeof(FfiThread));
         il.Emit(OpCodes.Call, C("Enter"));
         il.Emit(OpCodes.Stloc, thread);
+        var passed = new List<Type>();
         for (int i = 0; i < n; i++)
         {
+            if (i == asIntegers && FfiVariadic.OnStack)
+            {
+                // fills the registers for integers, so that the rest cannot go there
+                const int registers = 8;
+                for (int k = t.Params.Take(i).Sum(IntegerRegisters); k < registers; k++)
+                {
+                    il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Conv_I8);
+                    passed.Add(typeof(long));
+                }
+            }
             il.Emit(OpCodes.Ldloc, converted[i]);
             if (converted[i].LocalType.IsByRef)
                 il.Emit(OpCodes.Conv_U);
+            if (i < asIntegers)
+            {
+                var net = t.Params[i].Net;
+                if (onlyIntegers && IsFloating(t.Params[i]))
+                {
+                    il.Emit(OpCodes.Call, typeof(BitConverter).GetMethod(nameof(BitConverter.DoubleToInt64Bits))); // a float has become a double, as in the gem
+                    net = typeof(long);
+                }
+                passed.Add(net);
+                continue;
+            }
+            if (IsFloating(t.Params[i]))
+                il.Emit(OpCodes.Call, typeof(BitConverter).GetMethod(nameof(BitConverter.DoubleToInt64Bits)));
+            else
+                il.Emit(t.Params[i].Real.Kind is Native.UInt32 or Native.Bool ? OpCodes.Conv_U8 : OpCodes.Conv_I8);
+            passed.Add(typeof(long));
         }
         il.Emit(OpCodes.Ldarg_1);
         var result = t.Returns.Net;
-        il.EmitCalli(OpCodes.Calli, CallingConvention.Cdecl, result, [.. t.Params.Select(p => p.Net)]);
+        il.EmitCalli(OpCodes.Calli, CallingConvention.Cdecl, result, [.. passed]);
         LocalBuilder returned = null;
         if (result != typeof(void))
             il.Emit(OpCodes.Stloc, returned = il.DeclareLocal(result));
@@ -722,12 +777,21 @@ static class FfiCompiler
 
 /// <summary>
 /// A C function with "..." on x64 Unix wants to know in AL how many vector registers have arguments. The JIT does not set it, so the
-/// call goes through a few bytes of machine code that do.
+/// call goes through a few bytes of machine code that do. Elsewhere FfiCompiler puts the arguments where C looks for them.
 /// </summary>
 static unsafe class FfiVariadic
 {
     static readonly Dictionary<nint, nint> thunks = [];
     const int Page = 4096;
+
+    /// <summary>Whether the arguments for "..." are always on the stack.</summary>
+    public static readonly bool OnStack = OperatingSystem.IsMacOS() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+
+    /// <summary>Whether a number with a point goes for "..." where an integer would go.</summary>
+    public static readonly bool AsIntegers = OnStack || OperatingSystem.IsWindows();
+
+    /// <summary>Whether that is so for every argument of a function with "...".</summary>
+    public static readonly bool OnlyIntegers = OperatingSystem.IsWindows() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
     [DllImport("libc", SetLastError = true)]
     static extern nint mmap(nint at, nint length, int protection, int flags, int file, nint offset);
@@ -856,6 +920,9 @@ static unsafe partial class Ffi
     [DllImport("libc")]
     static extern nint dlerror();
 
+    [DllImport("kernel32", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern nint LoadLibraryExW(string name, nint file, uint flags);
+
     static nint OpenLibrary(Value name, int flags)
     {
         string text = name.IsNil ? null : ToStr(name).ToString();
@@ -865,9 +932,11 @@ static unsafe partial class Ffi
         {
             if (text == null)
                 return NativeLibrary.GetMainProgramHandle();
-            if (NativeLibrary.TryLoad(text, out handle))
+            const uint alteredSearchPath = 8; // LOAD_WITH_ALTERED_SEARCH_PATH: what the library needs may be next to it
+            handle = LoadLibraryExW(text, 0, Path.IsPathRooted(text) ? alteredSearchPath : 0);
+            if (handle != 0)
                 return handle;
-            problem = Marshal.GetLastPInvokeErrorMessage();
+            problem = $"Failed with error {Marshal.GetLastPInvokeError()}: {Marshal.GetLastPInvokeErrorMessage()}";
         }
         else
         {
@@ -996,7 +1065,7 @@ static unsafe partial class Ffi
             if (values.Length < all.Length && b != null)
                 values = [.. values, b];
             Array.Resize(ref values, all.Length);
-            return ((FfiCallN)FfiCompiler.Caller(signature, true))(signature, v.Function, values);
+            return ((FfiCallN)FfiCompiler.Caller(signature, ((RArray)IvAt(v, "@fixed").O).Count))(signature, v.Function, values);
         });
         D0(VI, "return_type", s => ((FfiVariadicInvoker)s.O).Returns);
 
@@ -1044,10 +1113,12 @@ static unsafe partial class Ffi
         D0(CFfiSymbol, "inspect", s => V($"#<FFI::DynamicLibrary::Symbol name={ToS(IvAt(s, "@__name"))} address={Hex(Mem(s).Address)}>"));
 
         var error = module("LastError");
+        // on Windows both are what GetLastError says, as in the gem
         foreach (var c in new[] { error, Sing(error) })
+        foreach (var name in OperatingSystem.IsWindows() ? new[] { "error", "winapi_error" } : ["error"])
         {
-            D0(c, "error", s => (long)FfiThread.Current.Errno);
-            D1(c, "error=", (s, n) =>
+            D0(c, name, s => (long)FfiThread.Current.Errno);
+            D1(c, name + "=", (s, n) =>
             {
                 FfiThread.Current.Errno = ToI32(n);
                 return Nil;

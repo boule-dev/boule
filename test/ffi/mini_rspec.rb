@@ -168,7 +168,8 @@ class Module
 end
 module TestLibrary
   PATH = ENV["FFI_TESTLIB"]
-  OS, CPU = "linux", RUBY_PLATFORM[/[^-]+/]
+  OS = { "darwin" => "darwin", "mingw" => "windows" }.find { |part, _| RUBY_PLATFORM.include?(part) }&.last || "linux"
+  CPU = RUBY_PLATFORM[/[^-]+/].sub(/\Ax64\z/, "x86_64").then { it == "arm64" ? "aarch64" : it }
   def self.force_gc = GC.start
 end
 module OrderHelper
