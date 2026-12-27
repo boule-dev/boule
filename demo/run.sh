@@ -5,16 +5,21 @@
 set -e
 cd "$(dirname "$0")"
 rid=
-case $(uname -m) in
-  x86_64) rid=linux-x64 ;;
+case $(uname -s)-$(uname -m) in
+  Linux-x86_64) rid=linux-x64 ;;
   # .NET uses code compiled ahead of time only on arm64 CPUs with the LSE instructions
-  aarch64) if grep -qw atomics /proc/cpuinfo; then rid=linux-arm64; fi ;;
+  Linux-aarch64) if grep -qw atomics /proc/cpuinfo; then rid=linux-arm64; fi ;;
+  Darwin-arm64) rid=osx-arm64 ;;
+  Darwin-x86_64) rid=osx-x64 ;;
 esac
+# a directory for each platform, because a container may share this one with its host
+dist=artifacts/demo-${rid:-other}
+mkdir -p ../artifacts
 if [ -n "$rid" ]; then
   # compiled ahead of time, starts faster
-  boule=../artifacts/dist/boule
+  boule=../$dist/boule
   built=$boule
-  build="dotnet publish src/Boule.Cli -c Release -r $rid --self-contained -o artifacts/dist"
+  build="dotnet publish src/Boule.Cli -c Release -r $rid --self-contained -o $dist"
 else
   built=../src/Boule.Cli/bin/Release/net11.0/boule.dll
   boule="dotnet $built"
@@ -26,13 +31,13 @@ changed() {
   stamp=$1; shift
   [ ! -f $stamp ] || [ -n "$(find "$@" \( -name bin -o -name obj \) -prune -o -type f -newer $stamp -print | head -1)" ]
 }
-if [ ! -f $built ] || changed ../artifacts/demo-built ../src ../eng; then
-  rm -f ../artifacts/demo-built # so that a build that was stopped starts again
+if [ ! -f $built ] || changed ../$dist.built ../src ../eng; then
+  rm -f ../$dist.built # so that a build that was stopped starts again
   (cd .. && eng/build-prism.sh && eng/build-rbs.sh && $build)
-  touch ../artifacts/demo-built
+  touch ../$dist.built
 fi
 for app in 5_library/Jewels 6_sinatra; do
-  installed=../artifacts/demo-gems-$(basename $app)
+  installed=../$dist.$(basename $app)
   if changed $installed $app/Gemfile $app/Gemfile.lock; then
     BUNDLE_GEMFILE=$PWD/$app/Gemfile $boule bundle install
     touch $installed
@@ -56,7 +61,7 @@ step() {
        if [ -n "$RUBY" ]; then
          # the same application on that Ruby, with gems of its own, on the next port
          export BUNDLE_GEMFILE="$PWD/6_sinatra/Gemfile"
-         gems=$(cd .. && pwd)/artifacts/demo-cruby
+         gems=$(cd .. && pwd)/$dist.cruby
          BUNDLE_PATH=$gems $RUBY -e 'load Gem.bin_path("bundler", "bundle")' install
          BUNDLE_PATH=$gems PORT=4568 $RUBY 6_sinatra/app.rb &
          trap "kill $! 2>/dev/null" EXIT
