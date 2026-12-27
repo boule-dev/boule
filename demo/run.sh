@@ -3,16 +3,21 @@
 # With RUBY="/path/to/ruby-4.0 --yjit", steps 1, 3 and 4 also run on that Ruby, to compare.
 set -e
 cd "$(dirname "$0")"
-native() { [ -f ../artifacts/native/libprism.so ] && [ -f ../artifacts/native/librbs.so ] || (cd .. && eng/build-prism.sh && eng/build-rbs.sh); }
-
 if [ "$(uname -m)" = x86_64 ]; then
   # compiled ahead of time, starts faster
   boule=../artifacts/dist/boule
-  [ -x $boule ] || { native && (cd .. && dotnet publish src/Boule.Cli -c Release -r linux-x64 --self-contained -o artifacts/dist); }
+  build="dotnet publish src/Boule.Cli -c Release -r linux-x64 --self-contained -o artifacts/dist"
 else
   # the published build is for x64 only
   boule="dotnet ../src/Boule.Cli/bin/Release/net11.0/boule.dll"
-  [ -f ../src/Boule.Cli/bin/Release/net11.0/boule.prelude.dll ] || { native && (cd .. && dotnet build src/Boule.Cli -c Release); }
+  build="dotnet build src/Boule.Cli -c Release"
+fi
+
+# build again whenever the sources have changed since, for example after a git pull
+stamp=../artifacts/demo-built
+if [ ! -f $stamp ] || [ -n "$(find ../src ../eng \( -name bin -o -name obj \) -prune -o -type f -newer $stamp -print | head -1)" ]; then
+  (cd .. && eng/build-prism.sh && eng/build-rbs.sh && $build)
+  touch $stamp
 fi
 
 step() {
