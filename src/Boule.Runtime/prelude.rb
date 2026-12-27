@@ -1,7 +1,6 @@
 # Calls in this file find the methods that Boule comes with, even if the program has put others in their place.
 # docs/architecture.md, "Core classes", has the exceptions.
 module Kernel
-  def yield_self; yield self; end
   def warn(*messages, uplevel: nil, category: nil)
     unless category.nil?
       raise TypeError, "no implicit conversion of #{category.class} into Symbol" unless category.respond_to?(:to_sym)
@@ -30,7 +29,8 @@ module Kernel
     end
   end
   def tap; yield self; self; end
-  def then; yield self; end
+  def then; return to_enum(:then) { 1 } unless block_given?; yield self; end
+  alias yield_self then
   def catch(tag = Object.new)
     Primitive.enter_catch(tag) { |value| return value }
     begin
@@ -1170,7 +1170,7 @@ class Regexp
   def match(s, pos = 0); m = __match(s, pos); return m unless m && block_given?; yield m; end
   def ~; self =~ $_; end
 end
-class MatchData; def deconstruct; captures; end; def deconstruct_keys(k); h = {}; named_captures.each { |a, b| h[a.to_sym] = b }; h; end; end
+class MatchData; alias deconstruct captures; def deconstruct_keys(k); h = {}; named_captures.each { |a, b| h[a.to_sym] = b }; h; end; end
 class String
   def match(r, pos = 0, &b)
     (r.is_a?(Regexp) ? r : Regexp.new(Primitive.str(r))).match(self, pos, &b)
@@ -1409,7 +1409,7 @@ class Symbol
   def casecmp?(o); o.is_a?(Symbol) ? to_s.casecmp?(o.to_s) : nil; end
   def empty?; to_s.empty?; end
   def encoding; to_s.encoding; end
-  def id2name; to_s; end
+  alias id2name to_s
   def ===(o); self == o; end
 end
 class Enumerator
@@ -1966,14 +1966,14 @@ class Numeric
   def real?; true; end
   def real; self; end
   def imaginary; 0; end
-  def imag; 0; end
+  alias imag imaginary
   def i; Complex.rect(0, self); end
   def to_c; Complex.rect(self, 0); end
   def to_int; to_i; end
   def rect; [self, 0]; end
   def rectangular; rect; end
-  def conj; self; end
   def conjugate; self; end
+  alias conj conjugate
   def abs2; self * self; end
   def integer?; false; end
   def finite?; true; end
@@ -2397,3 +2397,29 @@ module Kernel
     end
   end
 end
+[Integer, Float, TrueClass, FalseClass].each { |c| c.alias_method(:inspect, :to_s) }
+# CRuby has one function for each of these groups, so their Method objects are equal
+[
+  [BasicObject, %i[== equal?]],
+  [Kernel, %i[enum_for to_enum]],
+  [Enumerable, %i[collect map], %i[collect_concat flat_map], %i[detect find], %i[entries to_a], %i[filter find_all select], %i[include? member?],
+    %i[inject reduce]],
+  [Array, %i[collect map], %i[collect! map!], %i[detect find], %i[filter select], %i[filter! select!], %i[find_index index]],
+  [String, %i[next succ], %i[next! succ!], %i[to_s to_str]],
+  [Symbol, %i[== ===], %i[[] slice], %i[length size], %i[next succ]],
+  [Integer, %i[% modulo], %i[== ===], %i[next succ]],
+  [Float, %i[% modulo], %i[== ===]],
+  [Rational, %i[/ quo], %i[abs magnitude]],
+  [Complex, %i[/ quo], %i[abs magnitude], %i[angle arg phase], %i[conj conjugate], %i[imag imaginary], %i[rect rectangular]],
+  [Complex.singleton_class, %i[rect rectangular]],
+  [Numeric, %i[angle arg phase], %i[rect rectangular]],
+  [Module, %i[class_eval module_eval], %i[class_exec module_exec]],
+  [FalseClass, %i[^ |]],
+  [Set, %i[<< add], %i[=== include?], %i[inspect to_s]],
+  [Encoding, %i[name to_s]],
+  [Thread::Queue, %i[deq pop shift]],
+  [Thread::SizedQueue, %i[<< enq push]],
+  [Enumerator::Lazy, %i[_enumerable_collect _enumerable_map], %i[_enumerable_filter _enumerable_find_all _enumerable_select],
+    %i[chunk chunk_while slice_after slice_before slice_when], %i[collect map], %i[collect_concat flat_map], %i[enum_for to_enum],
+    %i[filter find_all select]],
+].each { |c, *groups| groups.each { |names| Primitive.same_methods(c, *names) } }

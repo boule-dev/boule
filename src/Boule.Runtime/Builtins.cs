@@ -1458,7 +1458,7 @@ public static partial class RT
             return V((BI(s).Sign < 0 ? "-" : "") + sb);
         });
         foreach (var n in new[] { "to_i", "to_int", "floor", "ceil", "ord" })
-            D0(N, n, s => s);
+            Def(N, n, new Bi0(s => s).Apart());
         DN(N, "round", (s, b, a) =>
         {
             if (a.Length == 0 || a[0].N >= 0)
@@ -1535,7 +1535,7 @@ public static partial class RT
             double.IsFinite(s.D) ? Big(new BigInteger(s.D)) : throw Err(CFloatDomain, FloS(s.D));
         D0(F, "to_i", toi);
         D0(F, "to_int", toi);
-        D0(F, "truncate", toi);
+        Def(F, "truncate", new Bi0(toi).Apart());
         D0(F, "nan?", s => double.IsNaN(s.D));
         D0(F, "infinite?", s => double.IsInfinity(s.D) ? (s.D > 0 ? 1L : -1L) : Nil);
         FN rnd(Func<double, double> f) =>
@@ -1776,8 +1776,10 @@ public static partial class RT
             var d = Cmp(a, r.B);
             return d.O == null && (r.Ex ? d.N < 0 : d.N <= 0);
         };
-        foreach (var n in new[] { "===", "include?", "cover?", "member?" })
-            D1(CRange, n, cov);
+        D1(CRange, "include?", cov);
+        D1(CRange, "member?", cov);
+        Def(CRange, "===", new Bi1(cov).Apart());
+        Def(CRange, "cover?", new Bi1(cov).Apart());
         DN(Sing(CRange), "new", (s, b, a) => new RRange(a[0], a[1], a.Length > 2 && Truthy(a[2])));
     }
 

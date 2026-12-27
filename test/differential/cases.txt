@@ -4454,6 +4454,30 @@ t { (->(x) { x } >> :upcase.to_proc << ->(y) { y * 2 }).call("a") }; t { f = pro
 t { ->(a, b = 1) { [a, b] }.curry(2)[1][5] }; t { ->(a, b = 1) { [a, b] }.curry(3) }; t { ->(*a) { a }.curry(3)[1, 2][3] }; t { ->() { 7 }.curry[] }; t { proc { |x| x }.curry[].class }; t { ->(a, k:) { }.curry.arity }
 t { (->(x) { x } >> ->(y) { y }).parameters }; t { ->(a) { a }.curry.arity }; t { proc {}.curry.arity }
 t { UnboundMethod.instance_method(:bind_call).bind_call(Integer.instance_method(:+), 3, 4) }
+### method_aliases
+# which names of a class are one method
+W = %i[<< add deq enq name pop push shift % / == === [] ^ abs angle arg call captures ceil chunk chunk_while class_eval class_exec collect collect! collect_concat conj conjugate cover? deconstruct detect each each_pair entries enum_for equal? filter filter! find find_all find_index flat_map floor has_key? id2name imag imaginary include? index inject inspect key? length magnitude map map! member? merge! module_eval module_exec modulo next next! ord phase quo rect rectangular reduce select select! size slice slice_after slice_before slice_when succ succ! then to_a to_enum to_i to_int to_s to_str truncate update yield yield_self |]
+# Boule only inherits or lacks these
+skip = { Integer => %i[magnitude], Float => %i[magnitude angle arg phase], Numeric => %i[% modulo magnitude], Range => %i[entries to_a], Thread::SizedQueue => %i[deq pop shift] }
+[BasicObject, Kernel, Enumerable, Array, Hash, String, Symbol, Integer, Float, Rational, Complex, Numeric, Range, MatchData, Proc, Method, Module, TrueClass, FalseClass, Struct, Enumerator::Lazy, Encoding, Thread::Queue, Thread::SizedQueue, Complex.singleton_class].each do |c|
+  groups = []
+  (W - skip.fetch(c, []) & c.instance_methods(false)).each { |n| m = c.instance_method(n); (g = groups.find { |x| x[0] == m }) ? g[1] << n : groups << [m, [n]] }
+  puts "#{c}: #{groups.map(&:last).select { |names| names.size > 1 }.map { |names| names.join("=") }.join(" ")}"
+end
+t = [[Integer, :succ], [Integer, :modulo], [Array, :collect], [Array, :map], [Array,:filter], [Symbol, :id2name], [Module,:class_eval], [Enumerable,:find_all],[Kernel,:yield_self],[Kernel,:enum_for],[Kernel,:then],[Complex,:arg],[Rational,:quo],[Float,:modulo],[MatchData,:deconstruct],[BasicObject,:equal?],[FalseClass,:|],[Enumerator::Lazy,:collect],[Enumerator::Lazy,:chunk_while]]
+t.each { |c, n| m = c.instance_method(n); p [m.name, m.original_name, m.owner, m.inspect[/: (.*?\))/, 1]] }
+class Array; def collect = :mine; end; p [1].map { _1 }, [1].collect, [].method(:map) == [].method(:collect), [].method(:map).hash == [].method(:collect).hash
+class MyA < Array; alias zz map; end; p MyA.new([1]).method(:zz) == MyA.new([1]).method(:map), MyA.instance_method(:zz) == Array.instance_method(:map), MyA.instance_method(:zz) == MyA.instance_method(:zz)
+p({ [].method(:select) => 1 }[[].method(:filter)])
+p 1.yield_self, 1.then.size, 1.method(:inspect).arity, 5.modulo(3)
+class Array; def map = [:m]; end; p [1].collect { _1 }, [2].map { _1 }
+class Integer; def next = 0; def modulo(o) = :mod; end; p 1.succ, 1.next, 5 % 3, 5.modulo(3)
+module Kernel; def then = :t; end; p 1.yield_self { 2 }, 1.then { 3 }
+class Symbol; def to_s = "S"; end; p :a.id2name, :a.to_s
+class MatchData; def captures = 9; end; p "ab".match(/(a)/).deconstruct
+class S2 < String; def to_s = "q"; end; p S2.new("z").to_str
+class Numeric; def conjugate = 7; end; p 5.conj
+class M3 < Array; def select = 5; end; p M3.new([1,2]).filter { _1 > 1 }
 ### method_bound_super
 def t; r = yield; puts((r.is_a?(String) ? r : r.inspect).gsub(/0x\h+/, "0x")); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(/0x\h+/, "0x")}"; end
 class A; def f(x) = x; def k = :ak; end

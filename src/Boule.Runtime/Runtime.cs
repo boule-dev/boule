@@ -724,6 +724,13 @@ public abstract class Code
         return this;
     }
 
+    /// <summary>Not equal to others that are made of the same delegate, because CRuby has a function for each.</summary>
+    internal Code Apart()
+    {
+        origin = this;
+        return this;
+    }
+
     protected static Value[] Ck(Value[] a, int n)
     {
         if (a.Length != n)

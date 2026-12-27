@@ -8,23 +8,23 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2678 / 2692 (99.5%) |
+| language | 2679 / 2692 (99.5%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
-| **core/array** | 2820 / 2884 (97.8%) |
-| **core/string** | 3857 / 3944 (97.8%) |
-| **core/time** | 626 / 643 (97.4%) |
+| **core/array** | 2826 / 2884 (98.0%) |
+| **core/string** | 3860 / 3944 (97.9%) |
+| **core/time** | 627 / 643 (97.5%) |
 | **core/env**, **core/dir** | 97.5%, 94.2% |
 | **library/stringio** | 682 / 694 (98.3%) |
-| core/enumerable, core/kernel, core/regexp, core/symbol, core/rational | 87% - 93% |
-| core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 61% - 87% |
-| core/enumerator | 278 / 414 (67.1%), of that `lazy` 195 / 201 |
+| core/enumerable, core/kernel, core/regexp, core/symbol, core/rational | 89% - 94% |
+| core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 62% - 85% |
+| core/enumerator | 283 / 414 (68.4%), of that `lazy` 200 / 201 |
 | **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |
 | core/io, core/file | 66% - 69% |
 | core/range | 54% |
 | core/fiber | 151 / 204 (74.0%), most of the rest is `transfer` and the scheduler |
-| **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 441 / 482 (91.5%) |
-| all selected areas | 15821 / 17640 (89.7%) |
+| **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 452 / 482 (93.8%) |
+| all selected areas | 16199 / 17640 (91.8%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
