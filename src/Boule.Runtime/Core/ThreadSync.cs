@@ -1,0 +1,442 @@
+using static Boule.Runtime.RT;
+
+namespace Boule.Runtime;
+
+/// <summary>
+/// A Thread::Mutex. It belongs to a Fiber, which RT.Context identifies. A thread that has to wait stands in line until it has
+/// the Mutex, and unlock wakes the first; one that comes at the right moment may still be faster.
+/// </summary>
+public sealed class MutexObj(RClass c) : RObject(c)
+{
+    int owner; // 0 if it is free
+    volatile ThreadObj holder; // the thread of the owner
+    volatile int waiting;
+    readonly List<ThreadObj> line = []; // lock it
+
+    /// <summary>The next one that the same thread holds.</summary>
+    MutexObj next;
+
+    internal bool Locked => Volatile.Read(ref owner) != 0;
+
+    internal bool Owned => Volatile.Read(ref owner) == Context;
+
+    internal bool TryLock() => TryLock(ThreadObj.Current);
+
+    bool TryLock(ThreadObj me)
+    {
+        if (Interlocked.CompareExchange(ref owner, Context, 0) != 0)
+            return false;
+        holder = me;
+        (next, me.Held) = (me.Held, this);
+        return true;
+    }
+
+    /// <param name="interruptible">Otherwise errors from Thread#raise wait until the thread has the Mutex.</param>
+    internal void Lock(bool interruptible = true)
+    {
+        var me = ThreadObj.Current;
+        if (TryLock(me))
+            return;
+        if (Owned)
+            throw ThreadError("deadlock; recursive locking");
+        if (holder == me)
+            throw ThreadError("deadlock; lock already owned by another fiber belonging to the same thread");
+        lock (line)
+        {
+            line.Add(me);
+            waiting++;
+        }
+        bool got = false;
+        try
+        {
+            while (!(got = TryLock(me)))
+            {
+                if (interruptible)
+                    me.Check(true);
+                me.Park(ThreadObj.Never, true);
+            }
+        }
+        finally
+        {
+            lock (line)
+            {
+                line.Remove(me);
+                waiting--;
+                if (!got && !Locked) // it may have been this thread's turn
+                    WakeFirst();
+            }
+        }
+    }
+
+    internal void Unlock()
+    {
+        if (!Locked)
+            throw ThreadError("Attempt to unlock a mutex which is not locked");
+        if (!Owned)
+            throw ThreadError("Attempt to unlock a mutex which is locked by another thread/fiber");
+        Release(ThreadObj.Current);
+    }
+
+    /// <summary>Unlocks it for a thread that holds it, whichever of its Fibers that is.</summary>
+    internal void Release(ThreadObj me)
+    {
+        if (me.Held == this)
+            me.Held = next;
+        else
+        {
+            var m = me.Held;
+            while (m.next != this)
+                m = m.next;
+            m.next = next;
+        }
+        next = null;
+        holder = null;
+        Interlocked.Exchange(ref owner, 0);
+        if (waiting != 0)
+            lock (line)
+                WakeFirst();
+    }
+
+    void WakeFirst()
+    {
+        if (line.Count > 0)
+            line[0].Unpark();
+    }
+
+    /// <summary>Gives the Mutex away while the thread sleeps. False if the time was over.</summary>
+    internal bool Sleep(long until)
+    {
+        Unlock();
+        bool woken;
+        try
+        {
+            woken = ThreadObj.Current.Sleep(until, until == ThreadObj.Never);
+        }
+        finally
+        {
+            Lock(false);
+        }
+        ThreadObj.Current.Check(true);
+        return woken;
+    }
+}
+
+public sealed class ConditionVariableObj(RClass c) : RObject(c)
+{
+    readonly List<ThreadObj> line = []; // lock it
+
+    internal Value Wait(Value mutex, Value timeout)
+    {
+        var me = ThreadObj.Current;
+        (me.Woken, me.KeepWoken) = (false, true);
+        lock (line)
+            line.Add(me);
+        try
+        {
+            return Send(mutex, "sleep", timeout);
+        }
+        finally
+        {
+            me.KeepWoken = false;
+            lock (line)
+                line.Remove(me);
+        }
+    }
+
+    internal void Signal()
+    {
+        lock (line)
+            if (line.Count > 0)
+            {
+                line[0].Wake();
+                line.RemoveAt(0);
+            }
+    }
+
+    internal void Broadcast()
+    {
+        lock (line)
+        {
+            foreach (var t in line)
+                t.Wake();
+            line.Clear();
+        }
+    }
+}
+
+/// <summary>A Thread::Queue, or a SizedQueue if it has a Max. Everything here needs the lock on it.</summary>
+public sealed class QueueObj(RClass c) : RObject(c)
+{
+    internal readonly Queue<Value> Items = new();
+    internal readonly List<ThreadObj> Takers = [], // waiting for something to take
+        Givers = []; // waiting for room
+    internal long Max; // 0 before initialize
+    internal bool Closed;
+
+    internal static void WakeFirst(List<ThreadObj> line)
+    {
+        if (line.Count == 0)
+            return;
+        line[0].Unpark();
+        line.RemoveAt(0);
+    }
+
+    internal static void WakeAll(List<ThreadObj> line)
+    {
+        foreach (var t in line)
+            t.Unpark();
+        line.Clear();
+    }
+
+    /// <summary>Runs step, with the lock, until it returns true. False if the time is over before.</summary>
+    /// <param name="line">Where to wait for another try. Whoever wakes a thread takes it out.</param>
+    /// <param name="useful">Whether another thread in the line could go on, if this one gives up after it was woken.</param>
+    internal bool Wait(List<ThreadObj> line, long until, Func<bool> step, Func<bool> useful)
+    {
+        var me = ThreadObj.Current;
+        while (true)
+        {
+            lock (this)
+            {
+                if (step())
+                    return true;
+                if (ThreadObj.Over(until))
+                    return false;
+                line.Add(me);
+            }
+            try
+            {
+                me.Check(true);
+                me.Park(until, until == ThreadObj.Never);
+                me.Check(true);
+            }
+            catch
+            {
+                lock (this)
+                    if (!line.Contains(me) && useful())
+                        WakeFirst(line);
+                throw;
+            }
+            finally
+            {
+                lock (this)
+                    line.Remove(me);
+            }
+        }
+    }
+}
+
+public static partial class RT
+{
+    internal static RClass CMutex;
+    static RClass CClosedQueue;
+
+    /// <summary>A class that is a constant of Thread and of Object.</summary>
+    static RClass ThreadClass(string name, RClass super, Func<RClass, RBasic> allocate)
+    {
+        var c = new RClass("Thread::" + name, super) { Allocator = allocate };
+        CThread.K[name] = c;
+        CObject.K[name] = c;
+        return c;
+    }
+
+    static void CannotCopy(RClass c)
+    {
+        Def(c, "initialize_copy", new Undef());
+        D0(c, "marshal_dump", s => throw Err(CTypeError, $"can't dump {ClassOf(s).Real().Label}"));
+    }
+
+    static void BootThreadSync()
+    {
+        var c = CMutex = ThreadClass("Mutex", CObject, k => new MutexObj(k));
+        static MutexObj M(Value v) => (MutexObj)v.O;
+        D0(c, "lock", s =>
+        {
+            M(s).Lock();
+            return s;
+        });
+        D0(c, "unlock", s =>
+        {
+            M(s).Unlock();
+            return s;
+        });
+        D0(c, "try_lock", s => M(s).TryLock());
+        D0(c, "locked?", s => M(s).Locked);
+        D0(c, "owned?", s => M(s).Owned);
+        DA(c, "sleep", 0, 1, (s, b, a) =>
+        {
+            var until = a.Length == 0 || a[0].IsNil ? ThreadObj.Never : ThreadObj.In(Interval(a[0]));
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            return M(s).Sleep(until) ? (long)Math.Round(clock.Elapsed.TotalSeconds) : Nil;
+        });
+
+        c = ThreadClass("ConditionVariable", CObject, k => new ConditionVariableObj(k));
+        CannotCopy(c);
+        DA(c, "wait", 1, 2, (s, b, a) => ((ConditionVariableObj)s.O).Wait(a[0], a.Length > 1 ? a[1] : Nil));
+        D0(c, "signal", s =>
+        {
+            ((ConditionVariableObj)s.O).Signal();
+            return s;
+        });
+        D0(c, "broadcast", s =>
+        {
+            ((ConditionVariableObj)s.O).Broadcast();
+            return s;
+        });
+
+        CClosedQueue = Cl("ClosedQueueError", CStopIteration);
+        BootQueue();
+    }
+
+    static void BootQueue()
+    {
+        var c = ThreadClass("Queue", CObject, k => new QueueObj(k) { Max = long.MaxValue });
+        var sized = ThreadClass("SizedQueue", c, k => new QueueObj(k));
+        static QueueObj Q(Value v) =>
+            v.O is QueueObj { Max: > 0 } q ? q : throw Err(CTypeError, $"{ClassOf(v).Real().Label} not initialized");
+        static long Limit(Value v) =>
+            ToLong(v) is > 0 and var max ? max : throw Err(CArgumentError, "queue size must be positive");
+        CannotCopy(c);
+
+        DA(c, "initialize", 0, 1, (s, b, a) =>
+        {
+            if (a.Length == 0)
+                return Nil;
+            var items =
+                a[0].O as RArray
+                ?? (Responds(a[0], "to_a") ? Send(a[0], "to_a").O as RArray : null)
+                ?? throw Err(
+                    CTypeError,
+                    $"can't convert {ClassOf(a[0]).Real().Label} into Array"
+                        + (
+                            Responds(a[0], "to_a")
+                                ? $" ({ClassOf(a[0]).Real().Label}#to_a gives {ClassOf(Send(a[0], "to_a")).Real().Label})"
+                                : ""
+                        )
+                );
+            lock (s.O)
+                foreach (var x in items.Sp)
+                    Q(s).Items.Enqueue(x);
+            return Nil;
+        });
+        DA(sized, "initialize", 1, 1, (s, b, a) =>
+        {
+            ((QueueObj)s.O).Max = Limit(a[0]);
+            return Nil;
+        });
+        D0(sized, "max", s => Q(s).Max);
+        D1(sized, "max=", (s, a) =>
+        {
+            var q = Q(s);
+            long max = Limit(a);
+            lock (q)
+            {
+                if (max > q.Max)
+                    QueueObj.WakeAll(q.Givers);
+                q.Max = max;
+            }
+            return a;
+        });
+
+        // whether not to wait, and until when to
+        static (bool NonBlock, long Until) How(Value nonBlock, Value? limit)
+        {
+            if (Truthy(nonBlock) && limit is { IsNil: false })
+                throw Err(CArgumentError, "can't set a timeout if non_block is enabled");
+            return (Truthy(nonBlock), Deadline(limit ?? Nil));
+        }
+        static Value Pop(Value s, Value[] a, Func<string, Value?> option)
+        {
+            if (a.Length > 1)
+                throw ArgErr(a.Length, "0..1");
+            var (nonBlock, until) = How(a.Length > 0 ? a[0] : false, option("timeout"));
+            var q = Q(s);
+            Value taken = Nil;
+            lock (q)
+                if (Take(q, ref taken))
+                    return taken;
+                else if (nonBlock)
+                    throw ThreadError("queue empty");
+            Value found = Nil;
+            q.Wait(q.Takers, until, () => Take(q, ref found), () => q.Items.Count > 0);
+            return found;
+        }
+        static bool Take(QueueObj q, ref Value taken)
+        {
+            if (!q.Items.TryDequeue(out var first))
+                return q.Closed;
+            taken = first;
+            QueueObj.WakeFirst(q.Givers);
+            return true;
+        }
+        static Value Push(Value s, Value[] a, Func<string, Value?> option)
+        {
+            if (a.Length is < 1 or > 2)
+                throw ArgErr(a.Length, "1..2");
+            var (nonBlock, until) = How(a.Length > 1 ? a[1] : false, option("timeout"));
+            var q = Q(s);
+            var item = a[0];
+            lock (q)
+                if (Give(q, item))
+                    return s;
+                else if (nonBlock)
+                    throw ThreadError("queue full");
+            return q.Wait(q.Givers, until, () => Give(q, item), () => q.Items.Count < q.Max) ? s : Nil;
+        }
+        static bool Give(QueueObj q, Value item)
+        {
+            if (q.Closed)
+                throw Err(CClosedQueue, "queue closed");
+            if (q.Items.Count >= q.Max)
+                return false;
+            q.Items.Enqueue(item);
+            QueueObj.WakeFirst(q.Takers);
+            return true;
+        }
+        foreach (var n in new[] { "pop", "shift", "deq" })
+            Def(c, n, new WithKeywords(["timeout"], Pop));
+        foreach (var n in new[] { "push", "enq", "<<" })
+        {
+            DA(c, n, 1, 1, (s, b, a) =>
+            {
+                lock (s.O)
+                    Give(Q(s), a[0]);
+                return s;
+            });
+            Def(sized, n, new WithKeywords(["timeout"], Push));
+        }
+
+        D0(c, "close", s =>
+        {
+            var q = Q(s);
+            lock (q)
+            {
+                q.Closed = true;
+                QueueObj.WakeAll(q.Takers);
+                QueueObj.WakeAll(q.Givers);
+            }
+            return s;
+        });
+        D0(c, "closed?", s => Q(s).Closed);
+        D0(c, "clear", s =>
+        {
+            var q = Q(s);
+            lock (q)
+            {
+                q.Items.Clear();
+                QueueObj.WakeAll(q.Givers);
+            }
+            return s;
+        });
+        D0(c, "empty?", s => Q(s).Items.Count == 0);
+        D0(c, "length", s => (long)Q(s).Items.Count);
+        Also(c, "length", "size");
+        D0(c, "num_waiting", s =>
+        {
+            var q = Q(s);
+            lock (q)
+                return (long)(q.Takers.Count + q.Givers.Count);
+        });
+        D0(c, "freeze", s => throw Err(CTypeError, $"cannot freeze {Inspect(s)}"));
+    }
+}

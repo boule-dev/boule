@@ -224,13 +224,28 @@ public static partial class RT
     sealed class RaiseMethod : MN
     {
         public override Value CallN(Value s, Proc b, Value[] a) =>
-            s.O is FiberObj fiber ? fiber.Raise(a) : throw ToRaise(a);
+            s.O switch
+            {
+                FiberObj fiber => fiber.Raise(a),
+                ThreadObj thread => RaiseIn(thread, a),
+                _ => throw ToRaise(a),
+            };
     }
 
     /// <summary>What Kernel#raise throws for its arguments.</summary>
     internal static Exception ToRaise(Value[] a)
     {
-        bool noCause = false;
+        if (a.Length == 0)
+            return CurError is { } current ? Raise(current) : Err(CRuntimeError, "");
+        var e = ErrorToRaise(a, out bool noCause);
+        return noCause ? new RubyError(e, false) : Raise(e);
+    }
+
+    /// <summary>The exception that arguments like those of Kernel#raise ask for.</summary>
+    /// <param name="noCause">What it has as its cause stays, but $! does not become one.</param>
+    static RObject ErrorToRaise(Value[] a, out bool noCause)
+    {
+        noCause = false;
         Value? cause = null;
         if (a is [.., { O: RHash { IsKw: true } options }] && options.Try(RSymbol.Get("cause"), out var given))
         {
@@ -241,35 +256,33 @@ public static partial class RT
                     others.Set(k, v);
             a = others.Count > 0 ? [.. a[..^1], others] : a[..^1];
             if (a.Length == 0)
-                return Err(CArgumentError, "only cause is given with no arguments");
+                throw Err(CArgumentError, "only cause is given with no arguments");
         }
-        if (a.Length == 0)
-            return CurError is { } current ? Raise(current) : Err(CRuntimeError, "");
         if (a.Length > 3)
-            return ArgErr(a.Length, "0..3");
+            throw ArgErr(a.Length, "0..3");
         RObject e;
         if (a is [{ O: RString }])
             e = (RObject)Send(CRuntimeError, "new", a[0]).O;
         else if (a[0].O is RString || !Responds(a[0], "exception"))
-            return Err(CTypeError, "exception class/object expected");
+            throw Err(CTypeError, "exception class/object expected");
         else
             e = Send(a[0], "exception", a.Length > 1 ? [a[1]] : []).O as RObject;
         if (e == null || !ClassOf(e).Is(CException))
-            return Err(CTypeError, "exception object expected");
+            throw Err(CTypeError, "exception object expected");
         if (a.Length > 2 && !a[2].IsNil)
             Send(e, "set_backtrace", a[2]);
         if (cause is { } c)
         {
             if (!c.IsNil && (c.O is not RObject o || !ClassOf(o).Is(CException)))
-                return Err(CTypeError, "exception object expected");
-            noCause = c.IsNil; // what it has stays, but $! does not become one
+                throw Err(CTypeError, "exception object expected");
+            noCause = c.IsNil;
             if (c.O is RObject && c.O != e)
             {
                 if (c.O is RObject chain && IsCauseOf(e, chain))
-                    return Err(CArgumentError, "circular causes");
+                    throw Err(CArgumentError, "circular causes");
                 IvPut(e, CauseVar, c);
             }
         }
-        return noCause ? new RubyError(e, false) : Raise(e);
+        return e;
     }
 }

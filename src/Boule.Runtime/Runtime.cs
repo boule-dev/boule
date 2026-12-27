@@ -223,13 +223,6 @@ public class RObject : RBasic
     }
 }
 
-public sealed class ThreadObj(RClass c) : RObject(c)
-{
-    public Thread T;
-    public Value V = Nil;
-    public Exception E;
-}
-
 public sealed class RSymbol : RBasic
 {
     public readonly string Name;
@@ -449,8 +442,8 @@ public class RClass : RObject
     /// <summary>For the classes that Struct.new makes and their subclasses.</summary>
     internal StructFields Fields;
 
-    /// <summary>Makes the objects of this class and its subclasses, for a class of the standard library whose objects are not plain RObjects.</summary>
-    internal Func<RClass, RObject> Allocator;
+    /// <summary>Makes the objects of this class and its subclasses, if they are not plain RObjects.</summary>
+    internal Func<RClass, RBasic> Allocator;
 
     /// <summary>The class that dup or clone made this one from. Its objects are of the same kind.</summary>
     internal RClass CopyOf;
@@ -1930,143 +1923,6 @@ public sealed class Unwind : Exception
     }
 }
 
-public struct FY(FiberObj f) : ICriticalNotifyCompletion
-{
-    public FY GetAwaiter() => this;
-
-    public bool IsCompleted => false;
-
-    public void OnCompleted(Action a) => f.Cont = a;
-
-    public void UnsafeOnCompleted(Action a) => f.Cont = a;
-
-    public Value GetResult() => f.X;
-}
-
-public sealed class FiberObj : RBasic
-{
-    public Proc Body;
-    public Action Cont;
-    public Value X;
-    Task<Value> t;
-    public bool Done,
-        Running;
-    FiberObj prev;
-    readonly int context = NewContext();
-    CatchFrame catches;
-    RObject error;
-
-    public FiberObj()
-        : base(CFiber) { }
-
-    /// <summary>Makes the Fiber.yield that this Fiber waits in raise an error.</summary>
-    public Value Raise(Value[] a)
-    {
-        if (!Done && t == null)
-            throw Err(CFiberError, "cannot raise exception on unborn fiber");
-        var e = ToRaise(a);
-        if (this == CurFiber)
-            throw e;
-        if (Done)
-            return Resume([]);
-        thrown = e;
-        return Resume([]);
-    }
-
-    Exception thrown;
-
-    /// <summary>What Fiber.yield returns.</summary>
-    internal Value Resumed()
-    {
-        if (thrown is not { } e)
-            return X;
-        thrown = null;
-        throw e;
-    }
-
-    public Value Resume(Value[] a)
-    {
-        if (Done)
-            throw Err(CFiberError, "attempt to resume a terminated fiber");
-        if (Running)
-            throw Err(CFiberError, "attempt to resume the current fiber");
-        Value v =
-            a.Length == 0 ? Nil
-            : a.Length == 1 ? a[0]
-            : new RArray(a);
-        prev = CurFiber;
-        CurFiber = this;
-        var (outerContext, outerCatches, outerError) = (Context, Catches, CurError);
-        (Context, Catches, CurError) = (context, catches, error);
-        Running = true;
-        RObject raised = null;
-        try
-        {
-            if (t == null)
-                t = Body.ACallN(Body.Self, null, a);
-            else
-            {
-                X = v;
-                var c = Cont;
-                Cont = null;
-                c();
-            }
-            if (t.IsCompleted)
-            {
-                Done = true;
-                return t.GetAwaiter().GetResult();
-            }
-            return X;
-        }
-        catch (RubyError e)
-        {
-            raised = e.Exc;
-            throw;
-        }
-        finally
-        {
-            CurFiber = prev;
-            (catches, error) = (Catches, CurError);
-            (Context, Catches, CurError) = (outerContext, outerCatches, outerError);
-            Running = false;
-            if (raised != null) // here it goes on as an error of the caller
-                SetCause(raised);
-        }
-    }
-}
-
-public sealed class FiberYield : MN
-{
-    static Value A(Value[] a) =>
-        a.Length == 0 ? Nil
-        : a.Length == 1 ? a[0]
-        : new RArray(a);
-
-    public override Value CallN(Value s, Proc b, Value[] a) =>
-        throw Err(
-            CFiberError,
-            CurFiber == null
-                ? "can't yield from root fiber"
-                : "can't yield across a native (non-async) frame"
-        );
-
-    public override async Task<Value> ACall1(Value s, Proc b, Value x)
-    {
-        var f = CurFiber ?? throw Err(CFiberError, "can't yield from root fiber");
-        f.X = x;
-        await new FY(f);
-        return f.Resumed();
-    }
-
-    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
-    {
-        var f = CurFiber ?? throw Err(CFiberError, "can't yield from root fiber");
-        f.X = A(a);
-        await new FY(f);
-        return f.Resumed();
-    }
-}
-
 public static partial class RT
 {
     public static RClass CBasic,
@@ -2415,6 +2271,7 @@ public static partial class RT
         // The first test is for the main thread, which then need not read a [ThreadStatic]
         if ((nuint)((nint)(&b) - mainLow) >= mainSize && (nint)(&b) < lim)
             Deep();
+        Poll();
     }
 
     // The part of the main thread's stack that Ruby code may use
@@ -3268,10 +3125,10 @@ public static partial class RT
             )
                 throw Err(CTypeError, $"allocator undefined for {c.Label}");
         }
-        return AllocatorOf(c)?.Invoke(c) ?? new RObject(c);
+        return new(AllocatorOf(c)?.Invoke(c) ?? new RObject(c));
     }
 
-    static Func<RClass, RObject> AllocatorOf(RClass c)
+    static Func<RClass, RBasic> AllocatorOf(RClass c)
     {
         for (; c != null; c = c.CopyOf ?? c.Super)
             if (c.Allocator is { } allocate)

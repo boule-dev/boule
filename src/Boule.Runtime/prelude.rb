@@ -46,6 +46,55 @@ module Kernel
   def to_enum(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
   def enum_for(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
 end
+class Thread
+  def fetch(name, default = (none = true))
+    Primitive.warn "block supersedes default value argument" if block_given? && !none
+    return self[name] if key?(name)
+    return yield(name) if block_given?
+    return default unless none
+    ::Kernel.raise KeyError.new("key not found: #{name.inspect}", receiver: self, key: name)
+  end
+  def self.handle_interrupt(kinds)
+    raise ArgumentError, "block is needed." unless block_given?
+    Primitive.push_interrupt_mask(kinds)
+    begin
+      Primitive.check_interrupts
+      yield
+    ensure
+      Primitive.pop_interrupt_mask
+    end
+  end
+  def self.each_caller_location(start = 1, length = nil, **keywords)
+    raise ArgumentError, "unknown keyword: #{keywords.keys.map(&:inspect).join(", ")}" unless keywords.empty?
+    raise LocalJumpError, "no block given" unless block_given?
+    places = caller_locations(1)
+    places = length.nil? && !start.is_a?(Range) ? places.drop(start) : places[*[start, length].compact]
+    places&.each { |place| yield place }
+    nil
+  end
+  class Mutex
+    def synchronize
+      raise ThreadError, "must be called with a block" unless block_given?
+      lock
+      begin
+        yield
+      ensure
+        unlock
+      end
+    end
+  end
+end
+class Fiber
+  def self.blocking
+    fiber = current
+    before = Primitive.set_blocking(true)
+    begin
+      yield fiber
+    ensure
+      Primitive.set_blocking(before)
+    end
+  end
+end
 class NameError
   def initialize(message = nil, name = nil, receiver: (none = true)); super(message); @__name = name; @__receiver = receiver unless none; end
   def name; @__name; end

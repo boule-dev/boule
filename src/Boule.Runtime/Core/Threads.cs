@@ -1,0 +1,970 @@
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using static Boule.Runtime.RT;
+
+namespace Boule.Runtime;
+
+/// <summary>Something that threads wait for and that happens once.</summary>
+sealed class OneTime
+{
+    volatile bool over;
+    readonly List<ThreadObj> line = []; // lock it
+
+    public bool Over => over;
+
+    public void Set()
+    {
+        lock (line)
+        {
+            over = true;
+            foreach (var t in line)
+                t.Unpark();
+        }
+    }
+
+    /// <summary>False if the time is over before. What other threads want of this one comes first.</summary>
+    public bool Wait(long until)
+    {
+        var me = ThreadObj.Current;
+        lock (line)
+            line.Add(me);
+        try
+        {
+            while (true)
+            {
+                me.Check(true);
+                if (over)
+                    return true;
+                if (ThreadObj.Over(until))
+                    return false;
+                me.Park(until, until == ThreadObj.Never);
+            }
+        }
+        finally
+        {
+            lock (line)
+                line.Remove(me);
+        }
+    }
+}
+
+/// <summary>
+/// A Ruby Thread, which is a thread of .NET. Whatever makes one wait does so with Park, in a loop that looks again at what it
+/// waits for, so that Thread#raise, kill and wakeup can reach it.
+/// </summary>
+public sealed class ThreadObj(RClass c) : RObject(c)
+{
+    internal enum States
+    {
+        Runs,
+        Sleeps,
+        SleepsForever,
+    }
+
+    [ThreadStatic]
+    static ThreadObj current;
+
+    /// <summary>The Thread that runs this. One that .NET started gets its object here.</summary>
+    internal static ThreadObj Current => current ?? Adopt();
+
+    /// <summary>The one that starts the program.</summary>
+    internal static ThreadObj Main;
+
+    /// <summary>What Ruby started and still runs, and the main thread. Lock it to use it.</summary>
+    static readonly List<ThreadObj> running = [];
+
+    internal Thread T; // null before initialize
+    internal Value Name = Nil,
+        Group = Nil;
+    internal bool Aborts,
+        Reports;
+    internal long Priority,
+        NativeId;
+    Value result = Nil;
+    Exception error;
+    Proc body;
+
+    // ---- what belongs to it
+
+    FiberObj root;
+
+    /// <summary>The Fiber it runs, or null outside of any.</summary>
+    internal volatile FiberObj Fiber;
+
+    /// <summary>The Fiber it runs. Outside of any, that is one that nobody made.</summary>
+    internal FiberObj FiberOrRoot => Fiber ?? Root;
+
+    internal FiberObj Root => root ?? Interlocked.CompareExchange(ref root, new FiberObj(CFiber) { Thread = this }, null) ?? root;
+
+    /// <summary>For thread_variable_get</summary>
+    internal readonly ConcurrentDictionary<string, Value> Variables = new();
+
+    /// <summary>The Mutexes it holds, linked by MutexObj.Next. Only the thread itself uses this.</summary>
+    internal MutexObj Held;
+
+    static ThreadObj Adopt()
+    {
+        current = new ThreadObj(CThread) { T = Thread.CurrentThread, NativeId = OwnId() };
+        if (Main == null)
+        {
+            Main = current;
+            running.Add(current);
+            awake = 1;
+        }
+        else
+            Foreign = true;
+        current.Group = DefaultGroup;
+        current.Reports = ReportsByDefault;
+        return current;
+    }
+
+    [DllImport("libc", EntryPoint = "gettid")]
+    static extern int UnixThreadId();
+
+    static long OwnId()
+    {
+        try
+        {
+            if (OperatingSystem.IsLinux())
+                return UnixThreadId();
+        }
+        catch (EntryPointNotFoundException) { }
+        return Environment.CurrentManagedThreadId;
+    }
+
+    // ---- its life
+
+    /// <summary>The thread has ended: nothing can reach it any more.</summary>
+    internal volatile bool Ended;
+
+    /// <summary>It is ending because of Thread#kill, and may be running ensure blocks.</summary>
+    volatile bool killed;
+
+    internal volatile States State;
+    readonly OneTime end = new();
+
+    internal void Start(Proc block, Value[] a)
+    {
+        var parent = Current;
+        body = block ?? throw ThreadError("must be called with a block");
+        (Group, Priority, masks) = (parent.Group, parent.Priority, parent.masks);
+        Reports = ReportsByDefault;
+        Root.InheritStorage(parent.FiberOrRoot);
+        Threads = true;
+        T = new Thread(() => Run(a), 16 << 20) { IsBackground = true };
+        if (Name.O is RString name)
+            T.Name = name.ToString();
+        lock (running)
+            running.Add(this);
+        Interlocked.Increment(ref awake);
+        try
+        {
+            T.Start();
+        }
+        catch (Exception e) when (e is OutOfMemoryException or ThreadStartException)
+        {
+            lock (running)
+                running.Remove(this);
+            Interlocked.Decrement(ref awake);
+            T = null;
+            throw ThreadError("can't create Thread: Resource temporarily unavailable");
+        }
+    }
+
+    void Run(Value[] a)
+    {
+        SetStack(16 << 20);
+        current = this;
+        NativeId = OwnId();
+        try
+        {
+            Check(true);
+            result = body.CallN(body.Self, null, a);
+        }
+        catch (Unwind e) when (e.Tag == kill) { }
+        catch (Exception e)
+        {
+            error = e;
+        }
+        bool exits = error != null && IsExit(error);
+        try
+        {
+            if (error != null && !exits && Reports)
+                ReportDeath(this, error);
+        }
+        catch (Exception) { } // from the program's $stderr, or an interrupt: the thread ends with the first error
+        while (Held != null)
+            Held.Release(this);
+        // before a join in the main thread sees the end of this one
+        if (error != null && (exits || Aborts || AbortsByDefault || Debugging) && !Embedded && ErrorOf(error) is { } reason)
+            Main.Interrupt(reason);
+        lock (gate)
+        {
+            Ended = true;
+            pending.Clear();
+            Unflag();
+        }
+        lock (running)
+            running.Remove(this);
+        end.Set();
+        if (exits)
+            EndFromThread(error);
+        FallAsleep();
+    }
+
+    /// <summary>What went wrong in it, once it has ended.</summary>
+    internal Exception Error => error;
+
+    /// <summary>Waits for the end of the thread. False if the time is over before.</summary>
+    internal bool Join(long until)
+    {
+        if (this == Current)
+            throw ThreadError("Target thread must not be current thread");
+        if (this == Main)
+            throw ThreadError("Target thread must not be main thread");
+        if (!end.Wait(until))
+            return false;
+        if (error is RubyError e)
+            throw new RubyError(e.Exc, false);
+        Rethrow(error);
+        return true;
+    }
+
+    internal Value Value
+    {
+        get
+        {
+            Join(Never);
+            return result;
+        }
+    }
+
+    internal static List<ThreadObj> List()
+    {
+        lock (running)
+        {
+            var all = new List<ThreadObj>(running);
+            if (!all.Contains(Current))
+                all.Add(Current);
+            return all;
+        }
+    }
+
+    internal Value Status =>
+        Ended ? error != null ? Nil : false
+        : new RString(
+            State != States.Runs ? "sleep"
+            : killed ? "aborting"
+            : "run"
+        );
+
+    public override string ToString() => Describe().ToString();
+
+    /// <summary>Thread#inspect: binary, unless the name or the path has other characters than ASCII.</summary>
+    internal RString Describe()
+    {
+        byte[] name = Name.IsNil ? [] : ((RString)Name.O).Sp.ToArray();
+        var place = body == null ? null : Backtrace.PlaceOf(body);
+        var state =
+            Ended || T == null ? "dead"
+            : State switch
+            {
+                States.Runs => killed ? "aborting" : "run",
+                States.Sleeps => "sleep",
+                _ => "sleep_forever",
+            };
+        var end = Encoding.UTF8.GetBytes($"{(place == null ? "" : " " + place)} {state}>");
+        var start = Encoding.UTF8.GetBytes(AnyS(this)[..^1] + (Name.IsNil ? "" : "@"));
+        return new RString([.. start, .. name, .. end])
+        {
+            Enc =
+                Array.Exists(name, b => b > 127) ? ((RString)Name.O).Enc
+                : Array.Exists(end, b => b > 127) || Array.Exists(start, b => b > 127) ? REnc.Utf8
+                : REnc.Binary,
+        };
+    }
+
+    // ---- waiting
+
+    internal const long Never = -1;
+
+    /// <summary>The moment that is some seconds from now, for Park. Never for a negative number.</summary>
+    internal static long In(double seconds)
+    {
+        if (seconds < 0)
+            return Never;
+        double at = Stopwatch.GetTimestamp() + seconds * Stopwatch.Frequency;
+        return at < long.MaxValue / 2 ? (long)at : long.MaxValue / 2;
+    }
+
+    internal static bool Over(long until) => until != Never && Stopwatch.GetTimestamp() >= until;
+
+    readonly object gate = new();
+    bool permit, // somebody has called Unpark since the last Park
+        counted; // as asleep, in awake
+    internal bool Woken, // by Thread#wakeup or a ConditionVariable
+        KeepWoken; // for the next sleep: a signal that came before counts
+
+    /// <summary>
+    /// Waits until another thread calls Unpark, or it did so already since the last time. May return earlier, too.
+    /// </summary>
+    /// <param name="deadly">Only another Ruby thread can end this, so if all of them wait like that, it is a deadlock.</param>
+    internal void Park(long until, bool deadly)
+    {
+        lock (gate)
+        {
+            State = deadly ? States.SleepsForever : States.Sleeps;
+            if (deadly && !permit && !Foreign)
+            {
+                counted = true;
+                FallAsleep();
+            }
+            if (!permit)
+            {
+                if (until == Never)
+                    Monitor.Wait(gate);
+                else if (until - Stopwatch.GetTimestamp() is > 0 and var left)
+                    // rounded up, because sleeping less than asked for is wrong
+                    Monitor.Wait(gate, (int)Math.Min(int.MaxValue, Math.Ceiling(left * 1000.0 / Stopwatch.Frequency)));
+            }
+            WakeUp();
+        }
+    }
+
+    internal void Unpark()
+    {
+        lock (gate)
+        {
+            WakeUp();
+            permit = true;
+            Monitor.Pulse(gate);
+        }
+    }
+
+    // only with the lock
+    void WakeUp()
+    {
+        permit = false;
+        State = States.Runs;
+        if (counted)
+        {
+            counted = false;
+            Interlocked.Increment(ref awake);
+        }
+    }
+
+    /// <summary>For Thread#wakeup and ConditionVariable: ends a sleep.</summary>
+    internal void Wake()
+    {
+        lock (gate)
+        {
+            Woken = true;
+            Unpark();
+        }
+    }
+
+    /// <summary>Kernel#sleep. False if the time was over, true if something else woke the thread.</summary>
+    internal bool Sleep(long until, bool deadly)
+    {
+        if (!KeepWoken)
+            Woken = false;
+        KeepWoken = false;
+        while (true)
+        {
+            Check(true);
+            if (Woken)
+                return true;
+            if (Over(until))
+                return false;
+            Park(until, deadly);
+        }
+    }
+
+    // ---- deadlocks
+
+    /// <summary>
+    /// How many threads are not waiting for another one. A thread that wakes another counts it as awake before it can wait
+    /// itself, so if this is 0, nobody is left who could.
+    /// </summary>
+    static int awake;
+
+    /// <summary>
+    /// There are threads that Ruby did not start, or .NET code has a block or another object of Ruby that it may call on one later.
+    /// They could wake one of Ruby's threads at any time.
+    /// </summary>
+    internal static volatile bool Foreign;
+
+    internal static bool IgnoresDeadlock;
+
+    /// <summary>What the main thread gets for a deadlock. It may be waiting in a way that no error can end, and then stays so.</summary>
+    static RObject deadlock;
+
+    static void FallAsleep()
+    {
+        if (Interlocked.Decrement(ref awake) != 0 || Foreign || Embedded || IgnoresDeadlock)
+            return;
+        if (deadlock is { } known && Main.IsPending(known))
+            return;
+        var threads = List().Select(t => $"* {t}\n");
+        deadlock = MkExc(CFatal, $"No live threads left. Deadlock?\n{string.Concat(threads)}");
+        Main.Interrupt(deadlock);
+    }
+
+    // ---- interrupts: what other threads want this one to do
+
+    /// <summary>What Thread#kill makes a thread throw. No rescue catches it, but ensure blocks run.</summary>
+    static readonly object kill = new();
+
+    /// <summary>Errors to raise, kill, or an Action to run. Used with the lock on gate, except for its Count.</summary>
+    readonly List<object> pending = [];
+
+    /// <summary>It should look at pending soon, and is counted in Interrupted.</summary>
+    volatile bool flagged;
+
+    /// <summary>It has looked at pending and left something there because of a handle_interrupt.</summary>
+    bool postponed;
+
+    internal bool HasPending => pending.Count > 0;
+
+    internal bool HasPendingOf(RClass c)
+    {
+        lock (gate)
+            return pending.Exists(x => x is RObject e && ClassOf(e).Is(c));
+    }
+
+    bool IsPending(object what)
+    {
+        lock (gate)
+            return pending.Contains(what);
+    }
+
+    /// <summary>Thread#raise, for another thread</summary>
+    internal void Interrupt(RObject e) => Enqueue(e);
+
+    /// <summary>Thread#kill</summary>
+    internal void Kill()
+    {
+        if (killed || Ended)
+            return;
+        if (this == Current)
+            Die();
+        Enqueue(kill);
+    }
+
+    void Die()
+    {
+        killed = true;
+        throw new Unwind(kill, Nil);
+    }
+
+    void Enqueue(object what)
+    {
+        lock (gate)
+        {
+            if (Ended)
+                return;
+            pending.Add(what);
+            Flag();
+            Unpark();
+        }
+    }
+
+    // both only with the lock
+    void Flag()
+    {
+        if (flagged)
+            return;
+        flagged = true;
+        Interlocked.Increment(ref Interrupted);
+    }
+
+    void Unflag()
+    {
+        if (!flagged)
+            return;
+        flagged = false;
+        Interlocked.Decrement(ref Interrupted);
+    }
+
+    internal static void CheckCurrent()
+    {
+        if (current is { flagged: true } t)
+            t.Check(false);
+    }
+
+    /// <summary>Does what other threads want this one to do, which can mean to throw.</summary>
+    /// <param name="blocking">The thread is about to wait, and nothing is lost if it does not.</param>
+    internal void Check(bool blocking)
+    {
+        while (pending.Count > 0)
+        {
+            object next = null;
+            lock (gate)
+            {
+                int at = pending.FindIndex(x => Allows(x, blocking));
+                if (at >= 0)
+                {
+                    next = pending[at];
+                    pending.RemoveAt(at);
+                    if (next == kill)
+                        killed = true;
+                }
+                else if (pending.Count > 0)
+                    postponed = true;
+                if (at < 0 || pending.Count == 0)
+                    Unflag(); // what is left waits for the end of a handle_interrupt
+            }
+            switch (next)
+            {
+                case null:
+                    return;
+                case Action act:
+                    act();
+                    break;
+                case RObject e:
+                    // CRuby asks a second time, in the thread that raises it
+                    throw new RubyError(Send(e, "exception").O as RObject ?? e, false);
+                default:
+                    Die();
+                    break;
+            }
+        }
+    }
+
+    /// <summary>The arguments of the calls of Thread.handle_interrupt it is in, innermost first.</summary>
+    sealed record Mask(Value Kinds, Mask Outer);
+
+    Mask masks;
+
+    internal void PushMask(Value kinds) => masks = new(kinds, masks);
+
+    internal void PopMask()
+    {
+        masks = masks.Outer;
+        lock (gate)
+            if (pending.Count > 0)
+                Flag();
+        Check(false);
+    }
+
+    bool Allows(object what, bool blocking)
+    {
+        if (masks == null || what is Action)
+            return true;
+        // CRuby treats kill like an error of the class Integer
+        var c = what is RObject e ? ClassOf(e) : CInteger;
+        for (var m = masks; m != null; m = m.Outer)
+        {
+            if (m.Kinds.O is not RHash kinds)
+            {
+                if (c != CInteger)
+                    return Timely(m.Kinds, blocking);
+                continue;
+            }
+            foreach (var k in c.Ancestors())
+                if (kinds.Try(k, out var when) && !when.IsNil)
+                    return Timely(when, blocking);
+        }
+        return true;
+    }
+
+    static bool Timely(Value when, bool blocking) =>
+        ((RSymbol)when.O).Name switch
+        {
+            "immediate" => true,
+            "on_blocking" => blocking,
+            _ => false,
+        };
+
+    /// <summary>
+    /// The Ruby frames it is in. Only the thread itself can tell, so it has to answer. Null if it does not do so soon, because it
+    /// is in a long call of .NET code.
+    /// </summary>
+    internal List<RubyFrame> Frames()
+    {
+        if (this == Current)
+            return Backtrace.Current(0);
+        List<RubyFrame> frames = null;
+        using var done = new ManualResetEventSlim();
+        bool asked = true;
+        Enqueue(() =>
+        {
+            var own = Backtrace.Current(0);
+            lock (done)
+                if (asked)
+                {
+                    frames = own;
+                    done.Set();
+                }
+        });
+        done.Wait(Patience);
+        lock (done)
+            asked = false;
+        return frames;
+    }
+
+    /// <summary>How long to wait for a thread to react, in ms. One that is in a long call of .NET code does not.</summary>
+    const int Patience = 200;
+
+    /// <summary>It has seen that it should die, though it may still be in a handle_interrupt that keeps it from doing so.</summary>
+    bool Dies()
+    {
+        lock (gate)
+            return killed || postponed && pending.Contains(kill);
+    }
+
+    /// <summary>Kills all other threads and waits until they have run their ensure blocks.</summary>
+    internal static void KillOthers()
+    {
+        foreach (var t in List())
+            if (t != Current && t != Main)
+                t.Kill();
+        for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(1))
+        {
+            var left = List().Where(t => t != Current && t != Main);
+            if (!left.Any(t => t.Dies() || clock.ElapsedMilliseconds < Patience))
+                return;
+        }
+    }
+
+    /// <summary>Waits until the main thread has raised an error from Interrupt. False if it does not react.</summary>
+    internal static bool RaisedInMain(RObject e)
+    {
+        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < 1000; Thread.Sleep(1))
+            if (!Main.IsPending(e))
+                return true;
+        return false;
+    }
+}
+
+public sealed class ThreadGroupObj(RClass c) : RObject(c)
+{
+    internal volatile bool Enclosed;
+}
+
+public static partial class RT
+{
+    /// <summary>How many threads should look at what other threads want them to do.</summary>
+    internal static int Interrupted;
+
+    /// <summary>Runs at the start of each round of a loop, so that Thread#raise and kill work in the middle of Ruby code.</summary>
+    [MethodImpl(256)]
+    [CompiledCode(8)]
+    public static void Poll()
+    {
+        if (Volatile.Read(ref Interrupted) != 0)
+            LookAtInterrupts();
+    }
+
+    [MethodImpl(8)]
+    static void LookAtInterrupts() => ThreadObj.CheckCurrent();
+
+    static RClass CThread0,
+        CThreadError;
+    internal static RClass CThread => CThread0;
+
+    /// <summary>What Ruby raises for a deadlock. Programs cannot name it.</summary>
+    internal static RClass CFatal;
+
+    internal static ThreadGroupObj DefaultGroup;
+    internal static volatile bool ReportsByDefault = true,
+        AbortsByDefault;
+
+    internal static bool Debugging => Truthy(G["$DEBUG"].Read());
+
+    internal static RubyError ThreadError(string message) => Err(CThreadError, message);
+
+    internal static void ReportDeath(ThreadObj t, Exception e)
+    {
+        var title = $"{t} terminated with exception (report_on_exception is true):\n"; // first, because message may be Ruby code
+        ReportError(title + (ErrorOf(e) is { } o ? Backtrace.Report(o, true) : e + "\n"));
+    }
+
+    /// <summary>A number of seconds to sleep.</summary>
+    internal static double Interval(Value v)
+    {
+        if (!IsN(v) && !(v.O is RObject && Responds(v, "divmod")))
+            throw Err(CTypeError, $"can't convert {ClassOf(v).Real().Label} into time interval");
+        double seconds = IsN(v) ? DD(v) : DD(Send(v, "to_f"));
+        return seconds >= 0 ? seconds
+            : double.IsNaN(seconds) ? throw Err(CFloatDomain, "NaN")
+            : throw Err(CArgumentError, "time interval must not be negative");
+    }
+
+    /// <summary>The end of a time limit that may be nil.</summary>
+    static long Deadline(Value limit) =>
+        limit.IsNil ? ThreadObj.Never
+        : limit.O is RString ? throw Err(CTypeError, "no implicit conversion to float from string")
+        : ThreadObj.In(Math.Max(0, DD(limit)));
+
+    /// <summary>The name of a variable of a thread.</summary>
+    static string VariableName(Value v) =>
+        v.O switch
+        {
+            RSymbol y => y.Name,
+            RString s => s.ToString(),
+            _ => TryStr(v)?.ToString() ?? throw Err(CTypeError, $"{Inspect(v)} is not a symbol nor a string"),
+        };
+
+    static ThreadObj Th(Value v) =>
+        v.O is ThreadObj { T: not null } t
+            ? t
+            : throw ThreadError($"uninitialized thread - check '{ClassOf(v).Real().Label}#initialize'");
+
+    static void BootThreads()
+    {
+        var c = CThread0 = Cl("Thread", CObject);
+        var own = Sing(c);
+        c.Allocator = k => new ThreadObj(k);
+        CThreadError = Cl("ThreadError", CStandardError);
+        CFatal = new RClass("fatal", CException);
+
+        var group = Cl("ThreadGroup", CObject);
+        group.Allocator = k => new ThreadGroupObj(k);
+        group.K["Default"] = DefaultGroup = new ThreadGroupObj(group);
+        static ThreadGroupObj Gr(Value v) => (ThreadGroupObj)v.O;
+        D0(group, "list", s => new RArray([.. ThreadObj.List().Where(t => t.Group.O == s.O).Select(t => (Value)t)]));
+        D0(group, "enclose", s =>
+        {
+            Gr(s).Enclosed = true;
+            return s;
+        });
+        D0(group, "enclosed?", s => Gr(s).Enclosed);
+        D1(group, "add", (s, a) =>
+        {
+            var t = Th(a);
+            if (s.O.Frozen)
+                throw ThreadError("can't move to the frozen thread group");
+            if (Gr(s).Enclosed)
+                throw ThreadError("can't move to the enclosed thread group");
+            if (t.Group.O.Frozen)
+                throw ThreadError("can't move from the frozen thread group");
+            if (Gr(t.Group).Enclosed)
+                throw ThreadError("can't move from the enclosed thread group");
+            t.Group = s;
+            return s;
+        });
+
+        // making one
+        DN(c, "initialize", (s, b, a) =>
+        {
+            var t = (ThreadObj)s.O;
+            if (b == null)
+                throw ThreadError("must be called with a block");
+            if (t.T != null)
+                throw ThreadError("already initialized thread");
+            t.Start(b, a);
+            return Nil;
+        });
+        DN(own, "new", (s, b, a) =>
+        {
+            var t = Alloc((RClass)s.O);
+            Un(Look(new Site { Name = "initialize", Fcall = true }, t).CallN(t, b, a));
+            Th(t);
+            return t;
+        });
+        foreach (var n in new[] { "start", "fork" })
+            DN(own, n, (s, b, a) =>
+            {
+                var t = (ThreadObj)Alloc((RClass)s.O).O;
+                t.Start(b ?? throw Err(CArgumentError, "tried to create Proc object without a block"), a);
+                return t;
+            });
+        D0(own, "allocate", s => throw Err(CTypeError, $"allocator undefined for {Inspect(s)}"));
+
+        D0(own, "current", s => ThreadObj.Current);
+        D0(own, "main", s => ThreadObj.Main);
+        D0(own, "list", s => new RArray([.. ThreadObj.List().Select(t => (Value)t)]));
+        D0(own, "pass", s =>
+        {
+            Thread.Yield();
+            Poll();
+            return Nil;
+        });
+        D0(own, "stop", s =>
+        {
+            if (!ThreadObj.Foreign && ThreadObj.List().Count == 1)
+                throw ThreadError("stopping only thread\n\tnote: use sleep to stop forever");
+            ThreadObj.Current.Sleep(ThreadObj.Never, true);
+            return Nil;
+        });
+        D0(own, "exit", s => KillThread(ThreadObj.Current));
+        D1(own, "kill", (s, a) => KillThread(Th(a)));
+        D0(own, "abort_on_exception", s => AbortsByDefault);
+        D1(own, "abort_on_exception=", (s, a) => AbortsByDefault = Truthy(a));
+        D0(own, "report_on_exception", s => ReportsByDefault);
+        D1(own, "report_on_exception=", (s, a) => ReportsByDefault = Truthy(a));
+        D0(own, "ignore_deadlock", s => ThreadObj.IgnoresDeadlock);
+        D1(own, "ignore_deadlock=", (s, a) => ThreadObj.IgnoresDeadlock = Truthy(a));
+        DA(own, "pending_interrupt?", 0, 1, (s, b, a) => Send(ThreadObj.Current, "pending_interrupt?", a));
+
+        // how it is doing
+        DA(c, "join", 0, 1, (s, b, a) => Th(s).Join(a.Length == 0 ? ThreadObj.Never : Deadline(a[0])) ? s : Nil);
+        D0(c, "value", s => Th(s).Value);
+        D0(c, "alive?", s => !Th(s).Ended);
+        D0(c, "stop?", s => Th(s) is { Ended: true } or { State: not ThreadObj.States.Runs });
+        D0(c, "status", s => Th(s).Status);
+        D0(c, "to_s", s => ((ThreadObj)s.O).Describe());
+        Also(c, "to_s", "inspect");
+        D0(c, "group", s => Th(s).Group);
+        D0(c, "native_thread_id", s => Th(s) is { Ended: false, NativeId: not 0 } t ? t.NativeId : Nil);
+        D0(c, "name", s => ((ThreadObj)s.O).Name);
+        D1(c, "name=", (s, a) =>
+        {
+            var t = (ThreadObj)s.O;
+            var name = a.IsNil ? null : ToStr(a);
+            if (name is { Enc.AsciiCompatible: false })
+                throw Err(CArgumentError, $"ASCII incompatible encoding ({name.Enc.Name})");
+            if (name?.Sp.Contains((byte)0) == true)
+                throw Err(CArgumentError, "string contains null byte");
+            t.Name = name == null ? Nil : Frozen(new RString(name.Sp.ToArray()) { Enc = name.Enc });
+            if (t.T is { } thread && t != ThreadObj.Main && !t.Ended)
+                thread.Name = name?.ToString(); // debuggers show it
+            return a;
+        });
+        D0(c, "priority", s => Th(s).Priority);
+        D1(c, "priority=", (s, a) =>
+        {
+            Th(s).Priority = Math.Clamp(ToLong(a), -3, 3);
+            return a;
+        });
+        D0(c, "abort_on_exception", s => ((ThreadObj)s.O).Aborts);
+        D1(c, "abort_on_exception=", (s, a) => ((ThreadObj)s.O).Aborts = Truthy(a));
+        D0(c, "report_on_exception", s => ((ThreadObj)s.O).Reports);
+        D1(c, "report_on_exception=", (s, a) => ((ThreadObj)s.O).Reports = Truthy(a));
+        DN(c, "backtrace", (s, b, a) =>
+            Th(s).Ended ? Nil
+            : Slice(FramesOf(Th(s), "backtrace"), a, 0) is { } l ? new RArray([.. l.Select(f => V(f.ToString()))])
+            : Nil
+        );
+        DN(c, "backtrace_locations", (s, b, a) =>
+            Th(s).Ended ? Nil
+            : Slice(FramesOf(Th(s), "backtrace_locations"), a, 0) is { } l ? Locations(l)
+            : Nil
+        );
+
+        // interrupting it
+        Def(c, "raise", new RaiseMethod());
+        foreach (var n in new[] { "kill", "terminate", "exit" })
+            D0(c, n, s => KillThread(Th(s)));
+        Value wakeUp(Value s)
+        {
+            if (Th(s).Ended)
+                throw ThreadError("killed thread");
+            Th(s).Wake();
+            return s;
+        }
+        D0(c, "wakeup", wakeUp);
+        D0(c, "run", s =>
+        {
+            wakeUp(s);
+            Thread.Yield();
+            return s;
+        });
+        DA(c, "pending_interrupt?", 0, 1, (s, b, a) =>
+            a.Length == 0 ? Th(s).HasPending
+            : a[0].O is RClass { } k ? Th(s).HasPendingOf(k)
+            : throw Err(CTypeError, "class or module required for rescue clause")
+        );
+
+        // its variables; [] and []= are those of the Fiber it runs
+        static ConcurrentDictionary<string, Value> locals(Value s) => ((ThreadObj)s.O).FiberOrRoot.Locals;
+        D1(c, "[]", (s, a) => locals(s).TryGetValue(VariableName(a), out var v) ? v : Nil);
+        DA(c, "[]=", 2, 2, (s, b, a) =>
+        {
+            if (s.O.Frozen)
+                throw Err(CFrozenError, "can't modify frozen thread locals");
+            Assign(locals(s), a);
+            return a[1];
+        });
+        D1(c, "key?", (s, a) => locals(s).ContainsKey(VariableName(a)));
+        D0(c, "keys", s => new RArray([.. locals(s).Keys.Select(k => (Value)RSymbol.Get(k))]));
+        D1(c, "thread_variable_get", (s, a) =>
+            ((ThreadObj)s.O).Variables.TryGetValue(VariableName(a), out var v) ? v : Nil
+        );
+        DA(c, "thread_variable_set", 2, 2, (s, b, a) =>
+        {
+            if (s.O.Frozen)
+                throw Err(CFrozenError, "can't modify frozen thread locals");
+            Assign(((ThreadObj)s.O).Variables, a);
+            return a[1];
+        });
+        D1(c, "thread_variable?", (s, a) => ((ThreadObj)s.O).Variables.ContainsKey(VariableName(a)));
+        D0(c, "thread_variables", s =>
+            new RArray([.. ((ThreadObj)s.O).Variables.Keys.Select(k => (Value)RSymbol.Get(k))])
+        );
+        static void Assign(ConcurrentDictionary<string, Value> to, Value[] a)
+        {
+            if (a[1].IsNil)
+                to.TryRemove(VariableName(a[0]), out _);
+            else
+                to[VariableName(a[0])] = a[1];
+        }
+
+        // for Thread.handle_interrupt in prelude.rb
+        var prim = (RClass)CObject.K["Primitive"].O;
+        D1(Sing(prim), "push_interrupt_mask", (s, a) =>
+        {
+            var kinds = a.O is RSymbol ? a : ToHash(a);
+            foreach (var when in kinds.O is RHash all ? all.Items().Select(x => x.V) : [kinds])
+                if (when.O is not RSymbol { Name: "immediate" or "on_blocking" or "never" })
+                    throw Err(CArgumentError, "unknown mask signature");
+            ThreadObj.Current.PushMask(kinds);
+            return Nil;
+        });
+        D0(Sing(prim), "pop_interrupt_mask", s =>
+        {
+            ThreadObj.Current.PopMask();
+            return Nil;
+        });
+        D0(Sing(prim), "check_interrupts", s =>
+        {
+            ThreadObj.Current.Check(false);
+            return Nil;
+        });
+
+        DA(CKernel, "sleep", 0, 1, (s, b, a) =>
+        {
+            var clock = Stopwatch.StartNew();
+            ThreadObj.Current.Sleep(a.Length == 0 || a[0].IsNil ? ThreadObj.Never : ThreadObj.In(Interval(a[0])), false);
+            return (long)Math.Round(clock.Elapsed.TotalSeconds);
+        });
+
+        _ = ThreadObj.Current; // the main thread
+    }
+
+    static List<RubyFrame> FramesOf(ThreadObj t, string method)
+    {
+        var frames = t.Frames() ?? [];
+        // in the current thread, this very call is the first
+        return t == ThreadObj.Current && frames.Count > 0 ? [frames[0] with { Label = "Thread#" + method }, .. frames] : frames;
+    }
+
+    /// <summary>Thread#raise</summary>
+    static Value RaiseIn(ThreadObj t, Value[] a)
+    {
+        if (t.Ended)
+            return Nil;
+        // unlike Kernel#raise, does not raise $! again
+        if (a.Length == 0)
+            a = [CRuntimeError, V("")];
+        if (t == ThreadObj.Current)
+            throw ToRaise(a);
+        var e = ErrorToRaise(a, out bool noCause);
+        if (!noCause)
+            SetCause(e);
+        t.Interrupt(e);
+        return Nil;
+    }
+
+    static Value KillThread(ThreadObj t)
+    {
+        if (t == ThreadObj.Main && !t.Ended)
+            throw Exit(0, "exit");
+        t.Kill();
+        return t;
+    }
+}

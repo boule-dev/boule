@@ -58,7 +58,8 @@ Types are only checked when a call returns. A method redefined later is picked u
 - `ruby.LineNumbersInStackTraces = true` puts files and lines into .NET stack traces too, for Ruby code loaded after it. The
   code runs as fast, but takes longer to compile: about 0.1 s more at the start, and more for large files, because every
   method is compiled at once instead of on its first call. Code that uses `eval` or `binding`, or has more than about 8 million characters of strings, stays without lines.
-- `exit` raises `SystemExit` instead of ending the program. `exit!` still ends it.
+- `exit` raises `SystemExit` instead of ending the program. `exit!` still ends it. An `exit` in a Ruby `Thread` ends only that thread, and so
+  does an error, also with `Thread.abort_on_exception`.
 - Blocks of `at_exit` and `END` run when the .NET program ends: when `Main` returns or something calls `Environment.Exit`. Errors in
   them are printed to standard error, and the exit code stays that of the program, also after `exit 3` in a block. They do not run after
   `exit!` or when an unhandled .NET exception ends the program. The program does not end before the blocks do. A block must not call

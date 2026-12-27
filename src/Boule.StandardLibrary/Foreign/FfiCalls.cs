@@ -83,6 +83,7 @@ public sealed class FfiFunction(RClass c) : FfiMemory(c)
     {
         Type = type;
         Proc = proc;
+        ThreadObj.Foreign = true; // C may call it on any thread
         Entry = type.Callback.Bind(new FfiCallback(type, proc));
         Address = Marshal.GetFunctionPointerForDelegate(Entry);
         (Size, Reads, AutoRelease) = (64, true, true);
