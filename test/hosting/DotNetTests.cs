@@ -524,6 +524,23 @@ public class DotNetTests
     }
 
     [Fact]
+    public void ThreadsOfDotNetHaveTheirOwnLastMatch()
+    {
+        Check(
+            "0",
+            """
+            def wrong_matches
+              "x" =~ /x/
+              wrong = Array.new(100_000, 0)
+              DotNet::System::Threading::Tasks::Parallel.for(0, 100_000) { |i| "t#{i}" =~ /(\d+)/; wrong[i] = 1 if $1 != i.to_s }
+              wrong.sum
+            end
+            wrong_matches
+            """
+        );
+    }
+
+    [Fact]
     public void BlocksAreDelegates()
     {
         Ruby.SetGlobal("$l", new List<int> { 3, 1, 2 });

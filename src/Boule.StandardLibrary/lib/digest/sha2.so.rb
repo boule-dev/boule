@@ -1,0 +1,7 @@
+require "digest"
+
+module Digest
+  class SHA256 < Base; end
+  class SHA384 < Base; end
+  class SHA512 < Base; end
+end

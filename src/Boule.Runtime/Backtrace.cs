@@ -56,7 +56,7 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>Ends the name of a body's async variant, the one Fibers run.</summary>
     public const string AsyncSuffix = " (fiber)";
 
-    public readonly string File = file,
+    public readonly string File = PackedGems.Locate(file),
         Label = label;
     (int Offset, int Line)[] sync,
         async;
@@ -258,7 +258,7 @@ public static class Backtrace
 
     public static void Register(Type t, FrameInfo info) => infos[t] = info;
 
-    static FrameInfo Find(Type t) =>
+    internal static FrameInfo Find(Type t) =>
         t == null || !t.IsSealed || !(t.IsSubclassOf(typeof(Code)) || t.IsSubclassOf(typeof(Proc)))
             ? null
             : infos.GetOrAdd(

@@ -1069,7 +1069,19 @@ public static partial class RT
             return Nil;
         });
         D1(prim, "absent?", (s, a) => a.O == RArray.Absent.O);
-        D1(prim, "set_last_match", (s, a) => LastMatch = a);
+        DA(prim, "match_for", 2, 2, (s, b, a) =>
+        {
+            if (CellHere(((Proc)a[0].O).Cell()).O is MatchCell cell)
+                cell.Match = a[1].IsNil ? null : a[1].O;
+            return Nil;
+        });
+        // Primitive.for_caller self, def x ...: a method that sets $~ or $_ of its caller. The compiler knows this call, too.
+        DA(prim, "for_caller", 2, 2, (s, b, a) =>
+        {
+            var m = ((RClass)a[0].O).M[Str(a[1])];
+            m.UsesMatch = m.TakesCell = true;
+            return a[1];
+        });
         DA(prim, "need_boundary", 2, 2, (s, b, a) =>
         {
             NeedBoundary(S(a[0]), a[1].N);
@@ -1081,6 +1093,7 @@ public static partial class RT
             Warn(ToS(a));
             return Nil;
         });
+        D0(prim, "packed_gems", s => PackedGems.Added());
         D1(prim, "load_library", (s, a) =>
         {
             LoadLibrary(Str(a));
@@ -1165,10 +1178,12 @@ public static partial class RT
         D1(B, "!=", (s, a) => !(s.O is RObject ? Truthy(Send(s, "==", a)) : Eq(s, a)));
         D0(B, "!", s => !Truthy(s));
         Def(B, "__send__", new Send());
+        TakeCellOfCaller(B, "__send__");
         Def(B, "instance_exec", new InstExec());
         Def(B, "instance_eval", new InstExec { Eval = true });
         Def(K, "send", new Send());
         Def(K, "public_send", new Send { OnlyPublic = true });
+        TakeCellOfCaller(K, "send", "public_send");
         Def(K, "raise", new RaiseMethod());
         Also(K, "raise", "fail");
         D0(K, "class", s => ClassOf(s).Real());
@@ -1861,7 +1876,8 @@ public static partial class RT
                 RubyError Missing() => NameErr($"instance variable {name} not defined", s, RSymbol.Get(name));
             });
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
-            D1(CKernel, "!~", (s, a) => !Truthy(Send(s, "=~", a)));
+            D1(CKernel, "!~", NotMatch);
+            TakeCellOfCaller(CKernel, "!~");
             D0(CBasic, "__id__", s => Send(s, "object_id"));
         }
         RxB();
@@ -2127,11 +2143,7 @@ public static partial class RT
         D1(T, "__boff", (s, a) => (long)S(s).ByteOff((int)a.N));
         DN(T, "__bs", (s, b, a) => S(s).Sub((int)a[0].N, (int)a[1].N));
         D1(T, "__clen", (s, a) => a.N >= S(s).L ? 1L : (long)S(s).CharLen((int)a.N));
-        D1(T, "__setlast", (s, a) =>
-        {
-            LastMatch = a;
-            return a;
-        });
+        UseMatchOfCaller(T, "__at");
         D1(T, "=~", (s, a) =>
             a.O is RRegexp ? Send(a, "=~", s)
             : a.O is RString ? throw Err(CTypeError, "type mismatch: String given")
@@ -2221,6 +2233,7 @@ public static partial class RT
             lastM = lm;
             return r;
         });
+        UseMatchOfCaller(T, "=~", "__gs", "__scan", "__split_rx");
     }
 
     static void Sym()

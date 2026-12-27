@@ -431,16 +431,4 @@ module Boule::DateParser
     found[:mday] = number if found[:hour] && !found[:mday] && number.between?(1, 31)
     found[:hour] = number if found[:mday] && !found[:hour] && number <= 24
   end
-
-  # What Date and DateTime call. In CRuby it is written in C, which leaves the $~ of the caller alone.
-  singleton_class.prepend(Module.new do
-    %i[offset leading_zone parse iso8601 rfc3339 xmlschema rfc2822 httpdate jisx0301].each do |name|
-      define_method(name) do |*arguments|
-        match = $~
-        super(*arguments)
-      ensure
-        Primitive.set_last_match(match)
-      end
-    end
-  end)
 end

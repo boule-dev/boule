@@ -840,15 +840,16 @@ static class GzipFile
         {
             var line = ReadLine(Open(s), a);
             if (!line.IsNil)
-                GvSet("$_", line);
+                LastLine = line;
             return line;
         });
         DN(c, "readline", (s, b, a) =>
         {
             var line = ReadLine(Open(s), a);
-            GvSet("$_", line.IsNil ? throw RT.AtEnd() : line);
+            LastLine = line.IsNil ? throw RT.AtEnd() : line;
             return line;
         });
+        UseMatchOfCaller(c, "gets", "readline");
         DN(c, "readlines", (s, b, a) =>
         {
             var lines = new RArray();

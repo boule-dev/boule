@@ -1,0 +1,8 @@
+[:ann, :bob], bob has [4]
+---
+window:
+  width: 80
+  title: Boule
+SHA-256 21c8bf47a7a72355...
+5b9164ad6f496d9dee12ec7634ce253f
+true

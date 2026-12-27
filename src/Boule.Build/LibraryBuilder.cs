@@ -31,6 +31,12 @@ public sealed class LibraryBuilder
     /// Where to write RBS declarations of the .NET types that the project uses, for tools such as Steep. None by default.
     /// </summary>
     public string NetRbs;
+
+    /// <summary>A Gemfile, next to its lockfile. The gems it names go into the DLL. None by default.</summary>
+    public string Gemfile;
+
+    /// <summary>Groups of the Gemfile whose gems stay out.</summary>
+    public List<string> WithoutGroups = ["development", "test"];
     public string Version = "1.0.0.0",
         FileVersion,
         InformationalVersion,
@@ -67,7 +73,9 @@ public sealed class LibraryBuilder
         var resources = new List<(string Name, byte[] Bytes)>();
         var exports = new ExportedType("", "");
         var root = Path.GetFullPath(Root);
+        var gems = Gemfile == null ? null : new GemPacker(name, root, Gemfile, WithoutGroups);
         var paths = Files
+            .Where(f => gems?.Contains(Path.GetFullPath(f)) != true)
             .Select(f => (Full: Path.GetFullPath(f), Relative: RelativeTo(root, f)))
             .OrderBy(f => f.Relative, StringComparer.Ordinal)
             .ToList();
@@ -139,6 +147,7 @@ public sealed class LibraryBuilder
         ListExports(exports, contents, errors);
         if (errors.Count > 0)
             return null;
+        gems?.Pack(contents, resources, warnings);
         resources.Add((LibraryContents.ResourceName, contents.Write()));
         return Write(types.Emit(new AssemblyName(name) { Version = System.Version.Parse(Version) }, exports), context, resources);
     }

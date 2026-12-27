@@ -2,8 +2,15 @@
   <PropertyGroup>
     <LanguageTargets>$(MSBuildThisFileDirectory)Boule.targets</LanguageTargets>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- the gems of a Gemfile go into the DLL, unless PackGems is false -->
+    <Gemfile Condition="'$(Gemfile)' == '' and Exists('$(MSBuildProjectDirectory)/Gemfile')">Gemfile</Gemfile>
+    <Gemfile Condition="'$(PackGems)' == 'false'" />
+    <BundleWithout Condition="'$(BundleWithout)' == ''">development;test</BundleWithout>
+  </PropertyGroup>
   <ItemGroup Condition="'$(EnableDefaultRubyItems)' == 'true'">
-    <RubyCompile Include="**/*.rb" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+    <!-- vendor/bundle is where Bundler installs gems for a single project -->
+    <RubyCompile Include="**/*.rb" Exclude="vendor/bundle/**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
     <None Remove="@(RubyCompile)" />
   </ItemGroup>
   <!-- the version of Boule this SDK was packed with; inside Boule's repository the projects are referenced instead -->

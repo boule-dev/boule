@@ -75,11 +75,12 @@ public static partial class RT
         Value Next(Value[] a)
         {
             var line = LineOfArguments(a);
-            GvSet("$_", line);
+            LastLine = line;
             return line;
         }
         DK(CKernel, "gets", (s, b, a) => Next(a));
         DK(CKernel, "readline", (s, b, a) => Next(a) is { IsNil: false } line ? line : throw AtEnd());
+        UseMatchOfCaller(CKernel, "gets", "readline");
         DK(CKernel, "readlines", (s, b, a) =>
         {
             LineRuleFor("readlines", a);

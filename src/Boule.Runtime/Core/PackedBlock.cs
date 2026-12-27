@@ -17,6 +17,7 @@ sealed class PackedBlock : Proc
         (this.to, this.tell) = (to, tell);
         Self = to.Self;
         Home = to.Home;
+        OuterBlk = to; // for RT.CellOfCaller
         Arity = -1;
     }
 

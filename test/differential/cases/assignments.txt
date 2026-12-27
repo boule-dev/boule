@@ -1,0 +1,14 @@
+### or_assign_nil
+X = nil; X ||= 3; p X
+Y = false; p((Y ||= 4), (Y ||= 5), Y)
+class A
+  @@a = nil
+  p((@@a ||= 1), (@@a ||= 2), @@a, (@@b ||= 3), @@b)
+  @@c = false; @@c ||= nil; p @@c; @@c &&= 1; p @@c
+  Z = nil
+  class << self
+    @@d = nil
+    def d = @@d ||= [0]
+  end
+end
+p A.d, A.d.equal?(A.d); A::Z ||= 5; p A::Z; A::Q ||= 6; p A::Q

@@ -1,0 +1,184 @@
+using System.Collections.Concurrent;
+using System.IO.Compression;
+using System.Text;
+
+namespace Boule.Runtime;
+
+/// <summary>
+/// Gems inside a DLL that was built from a Ruby project. Their Ruby code runs from there, but all their files are also written to a directory
+/// of the user, because gems read their data by its path, and look for their own files with Dir.
+/// </summary>
+public static class PackedGems
+{
+    /// <summary>
+    /// Compiled files of a gem call themselves Prefix + assembly + / + gem + / + path, since nobody knows where they will be when they are
+    /// compiled. Whatever gets the name of a file from compiled code has to pass it through Locate.
+    /// </summary>
+    public const string Prefix = "/_gems/";
+
+    /// <param name="Name">Its name and version.</param>
+    /// <param name="RequirePaths">Relative to the gem, for $LOAD_PATH.</param>
+    /// <param name="Files">The Ruby files that are compiled, relative to the gem.</param>
+    public sealed record Gem(string Name, string Version, string FullName, string[] RequirePaths, string[] Files);
+
+    static readonly ConcurrentDictionary<string, string> places = new(); // by assembly
+
+    static readonly Dictionary<string, (string FullName, string Assembly)> known = []; // by name. Lock it
+
+    /// <summary>For Gem: where gems were unpacked, and what they are called.</summary>
+    static readonly List<(string Place, string FullName)> added = []; // lock known
+
+    internal static RArray Added()
+    {
+        lock (known)
+            return new([.. added.Select(x => (Value)new RArray([new RString(x.Place), new RString(x.FullName)]))]);
+    }
+
+    public static string NameOf(string assembly, string gem, string file) => $"{Prefix}{assembly}/{gem}/{file}";
+
+    /// <summary>Where a file really is, if it belongs to a packed gem, or the same name.</summary>
+    internal static string Locate(string file)
+    {
+        if (file == null || !file.StartsWith(Prefix, StringComparison.Ordinal))
+            return file;
+        int end = file.IndexOf('/', Prefix.Length);
+        return end > 0 && places.TryGetValue(file[Prefix.Length..end], out var place) ? place + "/gems" + file[end..] : file;
+    }
+
+    /// <summary>Puts gems into $LOAD_PATH.</summary>
+    /// <param name="key">Names the content.</param>
+    /// <param name="files">What Pack returned.</param>
+    /// <param name="compiled">Gives the code of a Ruby file, by the gem's full name, the path in the gem, and the path on the disk.</param>
+    public static void Add(string assembly, string key, Func<Stream> files, IReadOnlyList<Gem> gems, Func<string, string, string, Code> compiled)
+    {
+        var place = RT.RealPath(Unpack($"{assembly}-{key}", files));
+        lock (known)
+        {
+            foreach (var gem in gems)
+                if (known.TryGetValue(gem.Name, out var other) && other.FullName != gem.FullName)
+                    throw new InvalidOperationException(
+                        $"{assembly}.dll contains the gem {gem.FullName}, but {other.FullName} of {other.Assembly}.dll is already in use in this process"
+                    );
+            places[assembly] = place;
+            var directories = new List<string>();
+            foreach (var gem in gems)
+            {
+                if (!known.TryAdd(gem.Name, (gem.FullName, assembly)))
+                    continue;
+                added.Add((place, gem.FullName));
+                var root = $"{place}/gems/{gem.FullName}";
+                directories.AddRange(gem.RequirePaths.Select(d => $"{root}/{d}"));
+                foreach (var file in gem.Files)
+                {
+                    var code = new Lazy<Code>(() => compiled(gem.FullName, file, $"{root}/{file}"), LazyThreadSafetyMode.PublicationOnly);
+                    RT.Pack($"{root}/{file}", () => code.Value);
+                }
+            }
+            RT.AddLoadPath(directories);
+        }
+        RT.TellGem();
+    }
+
+    /// <summary>Makes one stream of files. The paths begin with gems or specifications, like those of an installation.</summary>
+    public static byte[] Pack(IReadOnlyCollection<(string Path, byte[] Bytes)> files)
+    {
+        var output = new MemoryStream();
+        using (var w = new BinaryWriter(new BrotliStream(output, CompressionLevel.Optimal), Encoding.UTF8))
+        {
+            w.Write(files.Count);
+            foreach (var (path, bytes) in files)
+            {
+                w.Write(path);
+                w.Write(bytes.Length);
+                w.Write(bytes);
+            }
+        }
+        return output.ToArray();
+    }
+
+    /// <summary>For compiled code, of which gems have a lot, most of it never needed.</summary>
+    public static byte[] Compress(byte[] bytes)
+    {
+        var output = new MemoryStream();
+        using (var to = new BrotliStream(output, CompressionLevel.Optimal))
+            to.Write(bytes);
+        return output.ToArray();
+    }
+
+    public static MemoryStream Decompress(Stream from)
+    {
+        using var all = new BrotliStream(from, CompressionMode.Decompress);
+        var output = new MemoryStream();
+        all.CopyTo(output);
+        output.Position = 0;
+        return output;
+    }
+
+    static string Unpack(string name, Func<Stream> files)
+    {
+        var parent = Environment.GetEnvironmentVariable("BOULE_GEM_DIRECTORY");
+        if (string.IsNullOrEmpty(parent))
+        {
+            var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
+            parent = data == "" ? null : Path.Combine(data, "boule", "gems");
+        }
+        if (parent != null)
+        {
+            parent = Path.GetFullPath(parent);
+            var place = Path.Combine(parent, name);
+            if (Directory.Exists(place)) // it is only there once it is complete
+                return place;
+            var unfinished = Path.Combine(parent, $".{name}-{Guid.NewGuid():N}");
+            try
+            {
+                Write(unfinished, files);
+                Directory.Move(unfinished, place);
+                return place;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                try
+                {
+                    Directory.Delete(unfinished, true);
+                }
+                catch (Exception f) when (f is IOException or UnauthorizedAccessException) { }
+                if (Directory.Exists(place)) // another process was faster
+                    return place;
+            }
+        }
+        // a user without a home directory, as in some containers
+        var temporary = Directory.CreateTempSubdirectory("boule-gems-").FullName;
+        Write(temporary, files);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            try
+            {
+                Directory.Delete(temporary, true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        };
+        return temporary;
+    }
+
+    static void Write(string directory, Func<Stream> files)
+    {
+        Directory.CreateDirectory(directory);
+        using var r = new BinaryReader(new BrotliStream(files(), CompressionMode.Decompress), Encoding.UTF8);
+        for (int n = r.ReadInt32(); n > 0; n--)
+        {
+            var path = Path.Combine(directory, r.ReadString());
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            File.WriteAllBytes(path, r.ReadBytes(r.ReadInt32()));
+        }
+    }
+}
+
+public static partial class RT
+{
+    /// <summary>Tells Gem about packed gems, if the program uses it already. Otherwise it asks when it is loaded.</summary>
+    internal static void TellGem()
+    {
+        if (CObject.K.TryGetValue("Gem", out var gem) && gem.O is RClass)
+            Send(gem, "__add_packed");
+    }
+}

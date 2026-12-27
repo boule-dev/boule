@@ -257,6 +257,7 @@ public static partial class RT
             Print(OutputOf(s), a);
             return Nil;
         });
+        ReadMatchOfCaller(io, "print");
         DN(io, "puts", (s, b, a) =>
         {
             PutsAll(s.O == stdout.Object.O ? Stdout() : OutputOf(s), a);
@@ -290,6 +291,7 @@ public static partial class RT
             Print(Stdout(), a);
             return Nil;
         });
+        ReadMatchOfCaller(CKernel, "print");
         DN(CKernel, "p", (s, b, a) =>
         {
             var to = Stdout();
@@ -398,7 +400,7 @@ public static partial class RT
     static void Print(Output to, Value[] values)
     {
         if (values.Length == 0)
-            values = [GvGet("$_")];
+            values = [LastLine];
         var between = GvGet("$,");
         for (int i = 0; i < values.Length; i++)
         {

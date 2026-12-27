@@ -22,6 +22,8 @@ static class Program
         options of build --library, which makes a DLL that C# and F# can reference:
           --main <file.rb>       the file to run first, by default the one named like the DLL
           --root <directory>     what require_relative and __FILE__ start from, by default the current directory
+          --gemfile <file>       packs the gems of a Gemfile into the DLL
+          --without <groups>     groups of the Gemfile to leave out, by default development,test
           --reference <path>     a .NET reference assembly, or a directory of them
           --net-rbs <file.rbs>   write RBS declarations of the .NET types used, for tools such as Steep
           --no-source            do not put the Ruby source into the DLL
@@ -225,6 +227,12 @@ static class Program
                     return true;
                 case "--reference":
                     library.References.Add(value);
+                    return true;
+                case "--gemfile":
+                    library.Gemfile = value;
+                    return true;
+                case "--without":
+                    library.WithoutGroups = [.. value.Split([';', ',', ' ', ':'], StringSplitOptions.RemoveEmptyEntries)];
                     return true;
                 case "--net-rbs":
                     library.NetRbs = value;

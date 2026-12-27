@@ -1,0 +1,164 @@
+### last_match
+def digits?(s) = s =~ /(\d+)/
+def m1; "name: davy" =~ /name: (\w+)/; digits?("abc 42"); p $1, $~, $`, $', $&, $+; end
+m1
+def m2; "ab" =~ /b/; [1].each { "xy" =~ /(y)/ }; p $~; pr = proc { $~ }; "q" =~ /q/; p pr.call; end; m2
+def m3; "aXbX".gsub(/X/) { p $~.begin(0); digits?("9"); $&.downcase }.then { p $~ }; end; m3
+def m4(&b) = "aXb".gsub(/X/, &b)
+def m5; "old"=~/old/; m4 { p $~; "z" }; p $~; end; m5
+def m6; case "foo9" when /(\d)/ then digits?("77"); p $1 end; case "zz" when /(\d)/ then 1 else p $~ end; end; m6
+def m7; "foo" =~ /o/; Thread.new { p $~; "bar" =~ /a/; p $~ }.join; p $~; end; m7
+def m8; "foo" =~ /o/; f = Fiber.new { p $~; "bar" =~ /a/; Fiber.yield; p $~ }; f.resume; p $~; f.resume; p $~; end; m8
+def m9; e = Enumerator.new { |y| "bar" =~ /a/; y << 1; p $~; y << 2 }; "foo" =~ /o/; e.next; p $~; e.next; p $~; end; m9
+def m12; "a1" =~ /1/; %w[x y].any?(/x/); p $~; %w[x y].grep(/y/); p $~; %w[x y].grep(/y/) { p $~ }; p $~; %w[p q].all?(/p/); p $~; %w[p q].none?(/q/); p $~;%w[p q].one?(/p/); p $~; end; m12
+def m13; "a1b2".scan(/\d/) { p $~; digits?("0") }; p $~; "a1b2".scan(/[a-z]/); p $~; "a1b".sub(/1/, "x"); p $~; "a1b".sub(/zz/, "x"); p $~; end; m13
+def m14; "hello"[/l+/]; p $~; "hello".slice(/e/); p $~; "hello".index(/l/); p $~; "hello".rindex(/l/); p $~;"hello".byteindex(/h/); p $~; "hello".partition(/e/); p $~; "hello".rpartition(/l/); p $~; "h".start_with?(/h/); p $~; s=+"hello"; s[/ell/]="i"; p $~; s.slice!(/i/); p $~; s.gsub!(/h/,"j"); p $~; s.sub!(/o/,"j"); p $~; "a,b".split(/,/); p $~; :sym =~ /y/; p $~; :sym[/m/]; p $~; :sym.match(/s/); p $~; "a" !~ /a/; p $~; /b/ === "b"; p $~; /b/.match("cb"); p $~; "zb".match("z"); p $~; "zb".match?(/b/); p $~; end; m14
+def m15; "foo".send(:=~, /f/); p $~; "foo".public_send(:match, /o/); p $~; "foo".method(:=~).call(/oo/); p $~; ["bar"].each(&/a/.method(:match)); p $~; %w[baz].map(&:upcase); "x".then { _1 =~ /x/ }; p $~; p Regexp.last_match, Regexp.last_match(0); Regexp.send(:last_match).then { p _1 }; end; m15
+def m16; $~ = /q/.match("q"); p $&; digits?("1"); p $&; $~ = nil; p $1; end; m16
+def m17; "a" =~ /a/; begin; raise "x" if digits?("5"); rescue; p $~; end; end; m17
+def m18; if /(?<w>\w+)/ =~ "hey you"; digits?("3"); p w, $~; end; end; m18
+def m19(n); "n#{n}" =~ /\d/; m19(n - 1) if n > 0; p $&; end; m19(3)
+define_method(:m20) { "dm" =~ /d/ } rescue self.class.define_method(:m20) { "dm" =~ /d/ }
+"top" =~ /t/; m20; p $~
+class K; p $~; "cls" =~ /c/; p $~; define_method(:x) { "x" =~ /x/; $~ }; def self.r; $~; end; p r; end
+K.new.x; p $~
+class K2; "k2" =~ /k/; define_method(:x) { "x" =~ /x/ }; define_method(:y) { $~ }; end; K2.new.x; p K2.new.y
+def m22; "foo" =~ /f/; l = ->(s) { s =~ /(\d)/; $1 }; p l.("4"), $~; end; m22
+def m23; "foo" =~ /f/; "abc".tr("a","b"); "abc".delete("a"); "a b".split; Integer("12"); Float("1.5"); Rational("1/2"); Complex("1+2i"); "1".to_c; "az".upto("bc") { }; "x".capitalize; "%d" % 3; p $~; end; m23
+class S < String; def match(*) = super; def go; "o" =~ /o/; match(/s/); p $~; end; def =~(x); super; p $~; end; end; S.new("s").go; S.new("s") =~ /s/
+def m24; "foo" =~ /f/; h = Hash.new { |_, k| k =~ /./; k }; "ab".gsub(/a/, h); p $~; case "v" when ->(x) { digits?("8") } then p $~ end; end; m24
+def m25; t = 4.times.map { |i| Thread.new { r = 200.times.map { "x#{i}" =~ /(\d)/; Thread.pass; $1 }; r.uniq } }; p t.map(&:value); end; m25
+def m26; "foo" =~ /f/; x = "zz" =~ /(\d)/ ; p $~, $1, defined?($~), defined?($1), defined?($&); "z1" =~ /(\d)/; p defined?($1), defined?($2), defined?($&); end; m26
+### last_match_more
+def m1; "f" =~ /f/; [1, "x"].each_with_index.grep(/x/) { }; p $~; %w[a b].each { |x| x =~ /b/ }; p $~; end; m1
+def m2; "f" =~ /f/; {"a" => 1}.any?(/a/); p $~; (1..2).any?(/a/); p $~; %w[b a].each_entry.any?(/a/); p $~; Struct.new(:a).new("q").any?(/q/); p $~; end; m2
+def m3; "f" =~ /f/; %w[a b].each_entry.grep(/b/); p $~; %w[a b].grep_v(/b/); p $~;  %w[a b].grep_v(/b/) {}; p $~; %w[a b].each_entry.grep(/a/) { p $~ }; p $~; end; m3
+def m4; "f" =~ /f/; %w[a b].slice_before(/b/).to_a; p $~; %w[a b].slice_after(/a/).to_a; p $~; %w[a b].partition { _1 =~ /b/ }; p $~; end; m4
+def m5; "f" =~ /f/; "a1b".split(/\d/); p $~; "f" =~ /f/; "ab".split(/b/, 2); p $~; "f" =~ /f/; "ab".split("b"); p $~;  "f" =~ /f/; "ab".split(//); p $~; "f" =~ /f/; "ab".gsub("b", "c"); p $~[0]; "ab".sub("zz", "c"); p $~; "ab".index("b"); p $~; "ab".partition("b"); p $~.to_a; "ab"["b"]; p $~.to_a; "ab".scan("a"); p $~.to_a; "ab".tr("a", "b"); p $~.to_a; end; m5
+def m6; "f" =~ /f/; begin; "ab"["b"] =~ nil; "ab".match(nil) rescue p $~; end; nil =~ /x/; p $~; /x/ =~ nil; p $~; "f" =~ /f/; /x/ === nil; p $~; "f" =~ /f/; /x/ === :x; p $~; "f" =~ /f/; /q/.match?("q"); p $~; Regexp.union("a", "b") =~ "b"; p $~; /x/.match(nil); p $~; end; m6
+def m7; "f" =~ /f/; "abc".gsub(/b/).with_index { |m, i| p [$~, m]; m }; p $~; "abc".gsub(/b/).each { |m| p $~; "Q" }; p $~; e = "abab".gsub(/a/); e.next; p $~; end; m7
+def m8; "f" =~ /f/; o = Object.new; def o.===(x) = x =~ /(z)/; case "z" when o then p $~ end; case ["z"]; in [o2] then p $~ end; case "z9"; in /(\d)/ then p $1 end; case({a: "k7"}); in {a: /(\d)/} then p $1 end; case "u8" when *[/x/, /(\d)/] then p $1 end; if("w5" in /(\d)/) then p $1 end; "v6" => /(\d)/; p $1; end; m8
+def m9; x = "f" =~ /f/ && [1].map { $~[0] }; p x; "g" =~ /g/; 2.times { |i| p $~[0]; "#{i}" =~ /\d/ }; p $~[0]; for i in [1]; "h" =~ /h/; end; p $~; i = 0; while i < 2; "w#{i}" =~ /\d/; i += 1; end; p $&; end; m9
+def m10; "f" =~ /f/; a = [proc { $~ }, proc { "n" =~ /n/ }]; a[1].call; p a[0].call; pr = method(:m10x).to_proc; pr.call; p $~; end; def m10x = "zzz" =~ /z/; m10
+def m11(a = ("d" =~ /d/; $~), b: $~) = p(a, b); m11
+def m12; "f" =~ /f/; yield; p $~; end; def m12b; "o" =~ /o/; m12 { p $~; "in" =~ /i/ }; p $~; end; m12b
+def m13; "f" =~ /f/; "1" =~ /1/ if false; catch(:x) { "c" =~ /c/; throw :x }; p $~; [3,1].sort_by { |x| "s" =~ /s/; x }; p $~; [3,1].sort { |x, y| "t" =~ /t/; x <=> y }; p $~; end; m13
+def m14; "f" =~ /f/; s = "abc"; s[/b/] = "x"; p s, $~; s[/(a)(x)/, 2] = "y"; p s, $~, $2; s[/a/] += "z"; p s, $&; "abc".then { |t| t[/c/] }; p $&; h = Hash.new { |hh, k| k =~ /(.)$/; hh[k] = $1 }; p h["qw"], $~; end; m14
+def m15; "f" =~ /f/; begin; begin; raise "e1x"; ensure; "en" =~ /e/; end; rescue => e; p $~; e.message =~ /\d/; end; p $~; end; m15
+def m16; BasicObject.new.instance_eval { "b" =~ /b/ }; p $~; Class.new { "c" =~ /c/ }; p $~; Module.new.module_eval { "m" =~ /m/ }; p $~; Object.new.instance_exec(1) { "x" =~ /x/ }; p $~; end; m16
+def m17; at = -> { "l" =~ /l/ }; at.(); p $~; define_singleton_method(:ds) { "ds" =~ /s/; $~ }; p ds; p $~; end; m17
+def m18; $~ = nil; p [$1, $&, $`, $', $+, $~]; $~ ||= "k".match(/k/); p $~; $~, y = "j".match(/j/), 1; p $~; begin; $~ = 3; rescue TypeError; p $!.message; end; end; m18
+def m19 = ("q" =~ /q/; -> { -> { $~ } }.().()); p m19
+def m20; "f" =~ /f/; def m20i; $~; end; p m20i; p $~; end; m20
+def m21; "f" =~ /f/; ObjectSpace.respond_to?(:x); "a-b".then { |s| s.sub("-") { p $~[0]; "+" } }; p $~[0]; "a.b".gsub(".") { p $&; "" }; p $~[0]; end; m21
+def m22; Thread.new { "th" =~ /t/; $~ }.value.then { p _1 }; p $~; q = Queue.new; "main" =~ /m/; t = Thread.new { q.pop; p $~; "x" =~ /x/ }; q << 1; t.join; p $~; end; m22
+def m23; "f" =~ /f/; f = Fiber.new { "x" =~ /x/; p $~; [1].each { "y" =~ /y/ }; p $~; Fiber.yield; p $~; m23i; p $~ }; f.resume; "z" =~ /z/; f.resume; p $~; end; def m23i = ("i" =~ /i/); m23
+def m24; "f" =~ /f/; en = Enumerator.new { |y| y << $~; "e1" =~ /1/; y << $~ }; p en.next, en.next, $~; p en.to_a; p $~; z = [1,2].each; z.next; p $~; end; m24
+def m25; "f" =~ /f/; at_exit { p $~; "ae" =~ /a/; p $~ }; "last" =~ /l/; end; m25
+p "x1".then { |s| s =~ /(\d)/; $1 }, $1
+p %w[a1 b2].map { |s| s[/\d/]; $~[0] }, $~
+def m26; "f" =~ /f/; trap("USR1") { "sig" =~ /s/ }; p $~; end
+def m28; "f" =~ /f/; p "a1b2".to_enum(:scan, /\d/).map { Regexp.last_match.begin(0) }; p $~; "a1b2".enum_for(:scan, /\d/).each_with_index.map { |x, i| [$~[0], i] }.then { p _1 }; p "a1".gsub(/./).with_index(1) { |c, i| "#{$~.begin(0)}#{i}" }; p "a1b2".enum_for(:scan, /[a-z]/).select { $~[0] > "a" }; end; m28
+def m29; "f" =~ /f/; "".split(/,/); p $~; "a".split(/,/, 1); p $~; "a".split(/b/); p $~; "f" =~ /f/; "a b".split(/ /) { p $~ }; p $~; "f" =~ /f/; "a b".split(" "); p $~; "ab".each_char.with_index { |c, i| c =~ /b/ }; p $~; end; m29
+def m30; def rec(s) = s =~ /(\d)/ ? rec(s[1..]) + $1 : ""; p rec("123"); end; m30
+def m31; "x7" =~ /(\d)/; o = Object.new; def o.to_str = ("zz" =~ /z/; "x"); def o.=~(x) = ("oo" =~ /o/); def o.to_int = ("qq" =~ /q/; 0); p "abc"[o], $1; "s" =~ o; p $1; o !~ 1; p $1; p "a" + o, $1; "#{o}"; print; puts; end; m31
+def ea; a = []; "wa".to_enum(:scan, /./).each { a << $& }; p a, $~; "xy".enum_for(:gsub, /./).each { a << $&; "b" }; p a; p "wawa".enum_for(:gsub, /./).with_index { |_, i| $& + i.to_s }, $~; end; ea
+def eb; "z" =~ /z/; "wa".to_enum(:scan, /./).to_a; p $~; "z" =~ /z/; "wa".to_enum(:scan, /./).first(1); p $~; "wa".to_enum(:scan, /./).include?("w"); p $~; end; eb
+def lz(&k); "z" =~ /z/; l = %w[abc def xb].lazy; l.grep(/b/) { p $& }.force; p $~; "z" =~ /z/; l.grep(/b/).each { p $& }; p $~; "z" =~ /z/; l.grep(/b/).map { p $& }.to_a; p $~; "z" =~ /z/; l.grep_v(/b/).each { |x| p x, $~ }; p $~; end; lz
+def ly; "z" =~ /z/; l = %w[abc def xb].lazy; l.grep(String).force; p $~; l.grep(String) { |x| p x, $~ }.force; l.grep(/b/).first(1); p $~; l.grep(/(b)/) { $1 }.map { |x| [x, $1] }.select { $1 }.each { |x| p x, $1 }; p $~; end; ly
+def bc; "z" =~ /z/; m = String.instance_method(:=~); m.bind_call("rr", /r/); p $~; m.bind_call(*["qq", /q/]); p $~; String.instance_method(:upcase).bind_call("a"); p $~; "b1".then { |s| String.instance_method(:gsub).bind_call(s, /\d/) { p $&; "" } }; p $~; end; bc
+def ls; "ab" =~ /b/; p Regexp.send("last_match"); end; "zz" =~ /z/; ls
+### last_match_eval
+def digits?(s) = s =~ /(\d+)/
+def m10; "foo" =~ /o/; eval('p $~; "bar" =~ /a/'); p $~; binding.eval('"qux" =~ /u/'); p $~; b = binding; digits?("1"); p b.eval('$~'); end; m10
+def mb; "in mb" =~ /mb/; binding; end
+def m11; b = mb; "foo" =~ /o/; p b.eval('$~'); p $~; end; m11
+def m21; "foo" =~ /f/; instance_eval { "ie" =~ /i/ }; p $~; instance_eval('"es" =~ /s/'); p $~; end; m21
+def m27; "ab" =~ /(?<x>a)/; p $~[:x]; p binding.local_variables; eval('"evl" =~ /v/; def m27d; "dd" =~ /d/; $~; end; p m27d; p $~'); p $~; [1].each { eval('"in" =~ /n/') }; p $~; end; m27
+def chain; "a1" =~ /(\d)/; b = binding; 30.times { |i| b.eval("v#{i} = $1; [#{i}].each { 'z#{i}' =~ /(\\d+)/ }") }; p b.eval("[v0, v1, v29]"), $1, b.eval("$1"); end; chain
+### last_line
+require "stringio"
+
+f = "/tmp/boule_last_line.txt"; File.write(f, "one\ntwo\nthree\nfour\n")
+def rd(io) = io.gets
+File.open(f) { |io| io.gets; p $_; rd(io); p $_; io.readline; p $_ }
+def g1; io = StringIO.new("s1\ns2\ns3\n"); io.gets; p $_; rd(io); p $_; io.readline; p $_; io.each_line { }; p $_; io.gets; p $_; end; g1
+def g2; $_ = "u"; [1].each { $_ = "v" }; p $_; g1; p $_; print; puts; p ~ /v/; end; g2
+def g3; $_ = "abc"; puts "yes" if /b/; p $~; end; g3
+def g4; $_ = "k"; File.foreach("/tmp/boule_last_line.txt") { |l| p [l, $_] }; p $_; IO.readlines("/tmp/boule_last_line.txt"); p $_; end; g4
+def g5; $_ = 5; Thread.new { p $_; $_ = 6 }.join; p $_; end; g5
+p $_
+require "English"
+def g7; "foo bar" =~ /o+/; rd(StringIO.new("a\n")); "zz" .then { |z| rd(StringIO.new(z)) }; p $MATCH, $PREMATCH, $POSTMATCH, $LAST_MATCH_INFO, $LAST_PAREN_MATCH; $_="l"; p $LAST_READ_LINE; end; g7
+alias $mm $~
+def g8; "foo" =~ /f/; p $mm; end; g8
+p global_variables.include?(:$~)
+def g9; "abc" =~ /(b)(c)/; p global_variables.grep(/\A\$\d/); p local_variables, binding.local_variables; end; g9
+### last_match_library
+# standard library helpers must not touch the caller's $~ and $_, and give right results
+require "erb"; require "uri"; require "optparse"; require "shellwords"; require "pathname"; require "cgi"; require "forwardable"; require "tsort"; require "find"; require "securerandom"; require "stringio"
+def t(n); "keep7" =~ /(\d)/; $_ = "ln"; r = yield; puts "#{n}: #{r.inspect} #{$~.inspect} #{$1.inspect} #{$_.inspect}"; end
+def u(n); "keep7" =~ /(\d)/; $_ = "ln"; r = ERB.new("<%= 1 + 1 %>").result; r2 = URI("http://a.b:80/c?d#e").port; r3 = "a 'b c'".shellsplit; r4 = Pathname("/a/../b").cleanpath.to_s; r5 = CGI.escape("a b&"); r6 = URI.decode_www_form("a=1&b=2"); r7 = Pathname("a").sub(/a/, "q").to_s
+ p n, r, r2, r3, r4, r5, r6, r7, $1, $_; Time.at(0).utc.strftime("%Y"); Integer("0x1f", 16); "3/4".to_r; "1e3".to_f; Rational("0.75"); Complex("1+2i"); "%.2f" % 1; :a.inspect; "a\nb".lines; "a-b".tr("-", "_"); "ab".succ; "Ab".swapcase; "x".center(5); "abc".sum; "a%b".unpack("a*"); [1].pack("C"); "12".rjust(5, "0"); "%s" % "a"; "a".upto("e").to_a; "08".upto("11").to_a; "a b".squeeze; "ab".each_grapheme_cluster.to_a; "a,b".each_line(",").to_a; File.expand_path("~/x"); File.basename("a.rb", ".rb"); "x".unicode_normalize; "a".encode("UTF-16LE"); Struct.new(:a).new(1).inspect; Object.new.inspect; p $1, $~, $_
+ "é".unicode_normalize(:nfd); "abc".casecmp?("ABC"); raise "x" rescue $!.full_message; method(:u).inspect; ObjectSpace.respond_to?(:a); OptionParser.new { |o| o.on("-v", "--verb X", Integer) { } }.parse!(["-v", "3", "z"]); p $1, $_; end
+u("s")
+def w; "keep7" =~ /(\d)/; Pathname("a1b").sub(/\d/) { p $~; "x" }.then { p _1.to_s }; p $~; o = Object.new; def o.to_s = ("in" =~ /i/; "str"); "#{o}"; [o].join; puts o; p $~; "ab".gsub(/b/) { "zz" =~ /z/; $~[0] }.then { p _1 }; p $~; x = "ab".match(/b/) { |m| p $~; m }; p x, $~; h = Hash.new { |a, k| k =~ /k/ }; h["k"]; p $~; end; w
+require "date"; def dt; "keep7" =~ /(\d)/; p Date.parse("2020-01-02"), DateTime.parse("2020-01-02T03:04:05+09:00"), Date.strptime("3/4/2021", "%d/%m/%Y"), Date.httpdate("Sat, 03 Feb 2001 00:00:00 GMT"), $1; end; dt
+### last_match_refined
+module R; refine Regexp do; def =~(x) = super && 7; end; refine String do; def words = scan(/\w+/); def digit = self =~ /(\d)/; end; end
+using R
+def other(s) = s =~ /(.)$/
+def a; p "ab1" =~ /(\d)/, $1; p "a b".words, $~, "x5".digit, $1; case "q9" when /(\d)/ then other("zz"); p $1 end; case "w3" when *[/x/, /(\d)/] then p $1 end; p "k8".then { |s| s[/\d/]; $~ }; end; a
+def b; "f" =~ /f/; "a1".send(:=~, /\d/); p $~; "b2".method(:[]).call(/\d/); p $~; "a-b".gsub(/-/) { other("s"); $~[0] * 2 }.then { p _1 }; p $~; end; b
+### last_match_enumerator
+def sc(s) = s.to_enum(:scan, /./)
+def a; "z" =~ /z/; (sc("ab") + sc("cd")).each { p $& }; p $~; (sc("ab") + sc("cd")).map { $& }.then { p _1 }; p $~; end; a
+def b; "z" =~ /z/; Enumerator.product(sc("ab"), sc("cd")).each { |x| p [x, $&] }; p $~; Enumerator::Product.new(sc("ab")).to_a; p $~; end; b
+def c; "z" =~ /z/; p sc("ab").sort_by { $& }, sc("ba").min_by { $& }, sc("ab").partition { $& == "a" }, sc("ab").group_by { $& }, sc("ab").uniq { $& }, sc("ab").each_entry.map { $& }, sc("ab").each_with_object([]) { |x, o| o << $& }, sc("ab").each_with_index.map { $& }, sc("ab").take_while { $& == "a" }, sc("ab").reject { $& == "a" }; p $~; end; c
+def d; "z" =~ /z/; e = Enumerator.new { |y| "k1" =~ /\d/; y << $&; y << $&; "k2" =~ /\d/; y << $& }; p e.to_a, $~; e.each { |x| p x, $&; "w" =~ /w/ }; p $~, e.next, e.next, e.next, $~; end; d
+def f; "z" =~ /z/; p Enumerator.produce("a1") { |x| x =~ /\d/; x.sub(/\d/) { ($&.to_i + 1).to_s } }.take(3), $~; end; f
+def g; "z" =~ /z/; {"a1" => 1, "b2" => 2}.each { |k, v| k =~ /\d/ }; p $~; p({"a1" => 1}.map { |k, v| k =~ /(\d)/; $1 }, $1); {"a1" => 1}.any? { |k, v| k[/a/] }; p $~; "c3".then { |s| { s => 1 }.transform_values { s =~ /c/; $~ } }.then { p _1 }; end; g
+class Sub < Enumerator; def each(...) = ("sub" =~ /s/; super); end
+def h; "z" =~ /z/; e = Sub.new { |y| y << 1 }; e.each { p $~ }; p e.next, $~; p sc("ab").lazy.map { $& }.first(2), sc("ab").lazy.select { $& == "b" }.to_a, $~; end; h
+def i; "z" =~ /z/; r, w = IO.pipe; w.puts "one", "two"; w.close; r.gets; p $_; r.each_line { p $_ }; p $~; r.close; end; i
+### last_match_trap
+def wait_for_line
+  from, to = IO.pipe
+  yield to
+  "q" =~ /(q)/
+  $_ = "mine"
+  Thread.new { sleep 0.1; Process.kill("USR1", $$) }
+  from.gets
+  p $1, $_
+end
+# a handler changes $~ of the method that it is a block of, but not of the one that it interrupts
+def outer
+  "outer" =~ /(o)/
+  wait_for_line { |to| trap("USR1") { "zz9" =~ /(\d)/; $_ = "of the handler"; to.puts "line" } }
+  p $1, $_
+end
+outer
+def own_block
+  from, to = IO.pipe
+  trap("USR1") { "zz9" =~ /(\d)/; $_ = "of the handler"; to.puts "line" }
+  "q" =~ /(q)/
+  Thread.new { sleep 0.1; Process.kill("USR1", $$) }
+  from.gets
+  p $1, $_
+end
+own_block
+def handler(_) = "sig" =~ /(sig)/
+def match_often
+  sender = Thread.new { 100.times { Process.kill("USR1", $$); sleep 0.0005 } }
+  n = wrong = 0
+  while sender.alive?
+    "x#{n += 1}y" =~ /(\d+)/
+    wrong += 1 if $1 != n.to_s
+    "x#{n}y".sub(/(\d+)/) { $1 }
+    wrong += 1 if $1 != n.to_s
+  end
+  p wrong
+end
+trap("USR1", method(:handler))
+match_often
+trap("USR1", "DEFAULT")

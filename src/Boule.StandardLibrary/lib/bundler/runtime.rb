@@ -1,0 +1,203 @@
+# Finds the gems of Gemfile.lock where Bundler has installed them, and puts them into $LOAD_PATH.
+class Bundler::Runtime
+  attr_reader :root, :gemfile, :lockfile, :locked
+
+  def initialize(gemfile, lockfile)
+    @gemfile = gemfile
+    @lockfile = lockfile
+    @root = File.dirname(gemfile)
+    unless File.file?(lockfile)
+      raise Bundler::GemfileLockNotFound, "Could not find #{File.basename(lockfile)}. Run CRuby's `bundle install` first: Boule uses the gems that it installs."
+    end
+    @locked = Bundler::LockfileParser.new(File.read(lockfile, mode: "r:UTF-8"))
+    @by_name = @locked.specs.group_by(&:name)
+  end
+
+  def dsl = @dsl ||= Bundler::Dsl.evaluate(gemfile)
+  def dependencies = dsl.dependencies
+
+  # The groups of `bundle config set without` and the like, and optional ones, are not installed.
+  def requested_groups
+    settings = Bundler.settings
+    all = dependencies.flat_map(&:groups).uniq
+    only = settings.groups(:only)
+    return all & only unless only.empty?
+    all - settings.groups(:without) - (dsl.optional_groups - settings.groups(:with))
+  end
+
+  def current_dependencies = dependencies.select(&:should_include?)
+
+  # The gems of some groups and those that they need, these first. Raises an error if any is not installed.
+  def specs_for(groups)
+    check_ruby
+    groups = groups.empty? ? requested_groups : groups.map(&:to_sym)
+    order = {}
+    missing = []
+    visit = ->(name, wanted) do
+      next if order.key?(name) || name == "bundler"
+      order[name] = nil # against cycles
+      spec = find(name, wanted, missing) or next
+      spec.first.each { |x| visit.(x.name, x) }
+      order.delete(name)
+      order[name] = spec.last
+    end
+    current_dependencies.each do |x|
+      next unless x.groups.intersect?(groups)
+      check(x)
+      visit.(x.name, x)
+    end
+    raise Bundler::GemNotFound, not_found(missing) unless missing.empty?
+    order.compact.values
+  end
+
+  def setup(*groups)
+    specs = specs_for(groups)
+    bundle = Gem.__bundle || {}
+    specs.each do |spec|
+      active = Gem.loaded_specs[spec.name]
+      if active && active.version != spec.version
+        raise Gem::LoadError, "You have already activated #{active.name} #{active.version}, but your Gemfile requires #{spec.name} #{spec.version}."
+      end
+      bundle[spec.name] = spec
+    end
+    Gem.__bundle = bundle
+    paths = specs.reverse.flat_map do |spec|
+      Gem.loaded_specs[spec.name] ||= spec
+      spec.full_require_paths
+    end
+    Gem.add_to_load_path(*(paths - $LOAD_PATH))
+    Gem.loaded_specs["bundler"] ||= Gem::Specification.new("bundler", Bundler::VERSION).__own!
+    ENV["BUNDLE_GEMFILE"] = gemfile
+    ENV["BUNDLE_LOCKFILE"] ||= lockfile if lockfile != Bundler.__lockfile_for(gemfile)
+    self
+  end
+
+  def require(*groups)
+    groups = groups.empty? ? [:default] : groups.map(&:to_sym)
+    current_dependencies.select { |x| x.groups.intersect?(groups) }.each do |dependency|
+      name = dependency.name
+      (dependency.autorequire || [name]).each do |file|
+        file = name if file == true
+        begin
+          Kernel.require(file)
+        rescue LoadError => e
+          raise Bundler::GemRequireError.new(e, "There was an error while trying to load the gem '#{file}'.") if dependency.autorequire || e.path != file
+          next unless file.include?("-")
+          begin # the gem net-http is net/http
+            file = file.tr("-", "/")
+            Kernel.require(file)
+          rescue LoadError => second
+            raise Bundler::GemRequireError.new(second, "There was an error while trying to load the gem '#{name}'.") if second.path != file
+          end
+        rescue StandardError => e
+          raise Bundler::GemRequireError.new(e, "There was an error while trying to load the gem '#{file}'.")
+        end
+      end
+    end
+  end
+
+  def specs = Gem.__bundle&.values || specs_for([])
+  alias gems specs
+  alias requested_specs specs
+  def locked_gems = locked
+
+  private
+
+  # Boule is an engine of its own, but what is for CRuby (`engine: "ruby"`) is for Boule, too.
+  def check_ruby
+    versions, engine, engine_versions = dsl.ruby_version
+    return unless versions
+    fits = ->(wanted, version) { wanted.all? { |x| Gem::Requirement.create(x).satisfied_by?(Gem::Version.create(version)) } }
+    if engine && engine != "ruby" && engine != RUBY_ENGINE
+      raise Bundler::RubyVersionMismatch, "Your Ruby engine is #{RUBY_ENGINE}, but your Gemfile specified #{engine}"
+    elsif !fits.(versions, RUBY_VERSION)
+      raise Bundler::RubyVersionMismatch, "Your Ruby version is #{RUBY_VERSION}, but your Gemfile specified #{versions.join(", ")}"
+    elsif engine == RUBY_ENGINE && !fits.(engine_versions, RUBY_ENGINE_VERSION)
+      raise Bundler::RubyVersionMismatch, "Your #{engine} version is #{RUBY_ENGINE_VERSION}, but your Gemfile specified #{engine} #{engine_versions.join(", ")}"
+    end
+  end
+
+  # Bundler would now change Gemfile.lock.
+  def check(dependency)
+    known = @by_name[dependency.name]
+    return if dependency.name == "bundler"
+    fitting = known&.select { |x| dependency.requirement.none? || dependency.requirement.satisfied_by?(x.version) }
+    return if fitting&.any? { |x| from?(x.source, dependency.source_options) }
+    what = !known ? "does not have" : fitting.empty? ? "has #{known.first}, which does not fit" : "has another source for"
+    raise Bundler::GemNotFound, "#{File.basename(gemfile)} has changed: #{File.basename(lockfile)} #{what} #{dependency}.\nRun CRuby's `bundle install`."
+  end
+
+  # Whether a gem of Gemfile.lock comes from the `path:` or `git:` that the Gemfile names. If it names none, the gem may still be one of several
+  # in the directory of another.
+  def from?(source, options)
+    if options["path"]
+      source.path? && File.expand_path(source.remote, root) == options["path"]
+    else
+      !options["git"] || source.git?
+    end
+  end
+
+  # What it needs, and its specification. Nil if it is missing, or not for this platform.
+  def find(name, wanted, missing)
+    candidates = @by_name[name]
+    unless candidates
+      # Bundler leaves out what comes with Ruby only if it is there
+      spec = Gem::Specification.__own(name)
+      return [[], spec] if spec
+      missing << wanted
+      return
+    end
+    return [candidates.first.dependencies, Gem::Specification.__own(name)] if Gem::Specification.__only_own?(name)
+    fitting = candidates.select { |x| x.platform.nil? || Gem::Platform.match_gem?(x.platform, name) }
+    return if fitting.empty? # for other platforms
+    # a variant for this platform has C extensions, so the general one goes first
+    fitting = fitting.sort_by { |x| [x.platform ? 1 : 0, x.full_name] }
+    fitting.each do |locked|
+      spec = installed(locked) and return [locked.dependencies, spec]
+    end
+    spec = Gem::Specification.__own(name) # a default gem, which only CRuby's own library has
+    return [fitting.first.dependencies, spec] if spec
+    return find(name, wanted, missing) if !Bundler.settings.path && Gem.__ask_ruby
+    missing << fitting.first
+    nil
+  end
+
+  def installed(locked)
+    if locked.source.path?
+      in_directory(File.expand_path(locked.source.remote, root), locked)
+    elsif locked.source.git?
+      base = File.basename(locked.source.remote.sub(%r{[/\\]\z}, ""), ".git")
+      directories.each do |x|
+        directory = File.join(x, "bundler", "gems", "#{base}-#{locked.source.options["revision"].to_s[0, 12]}")
+        return in_directory(directory, locked) if File.directory?(directory)
+      end
+      nil
+    else
+      Gem::Specification.installed(directories, locked.name).find do |x|
+        x.version == locked.version && !x.default_gem? && x.installed? && (x.platform == (locked.platform || Gem::Platform::RUBY))
+      end
+    end
+  end
+
+  # A gem with its source, from `path:` or `git:`
+  def in_directory(directory, locked)
+    return unless File.directory?(directory)
+    glob = locked.source.options["glob"] || "{,*,*/*}.gemspec"
+    file = Dir.glob(glob, base: directory).sort_by { |x| [x.count("/"), x] }.find { |x| File.basename(x, ".gemspec") == locked.name }
+    file ||= Dir.glob(glob, base: directory).find { |x| Bundler.load_gemspec(File.join(directory, x))&.name == locked.name }
+    if file
+      Bundler.load_gemspec(File.join(directory, file))
+    else # `path:` with a version needs no .gemspec
+      Gem::Specification.new(locked.name, locked.version).tap { |x| x.full_gem_path = directory }
+    end
+  end
+
+  def directories = Bundler.settings.path ? [Bundler.__bundle_path] : Gem.path
+
+  def not_found(missing)
+    names = missing.map { |x| x.respond_to?(:full_name) ? x.full_name : x.to_s }.uniq
+    list = names.size > 2 ? "#{names[0..-2].join(", ")}, and #{names.last}" : names.join(" and ")
+    "Could not find #{list} in locally installed gems.\nBoule looked in #{directories.join(", ")}.\n" \
+      "Run CRuby's `bundle install` to install missing gems, or set GEM_HOME to where they are."
+  end
+end

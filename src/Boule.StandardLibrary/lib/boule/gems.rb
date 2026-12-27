@@ -1,0 +1,222 @@
+# RubyGems, as far as programs use it while they run: versions, installed gems, `gem` and `Gem.loaded_specs`. Gems are installed with
+# CRuby's `gem install` or `bundle install`; this finds them where those put them.
+module Gem
+  VERSION = "4.0.20" # of the RubyGems that this Ruby comes with
+  WIN_PATTERNS = [/bccwin/, /cygwin/, /djgpp/, /mingw/, /mswin/, /wince/].freeze
+
+  library = File.dirname(__dir__)
+  autoload :Deprecate, "#{library}/rubygems/deprecate.rb"
+  autoload :Version, "#{library}/rubygems/version.rb"
+  autoload :Requirement, "#{library}/rubygems/requirement.rb"
+  autoload :Platform, "#{library}/rubygems/platform.rb"
+  autoload :Dependency, "#{library}/rubygems/dependency.rb"
+  autoload :Specification, "#{library}/rubygems/specification.rb"
+  %i[LoadError MissingSpecError MissingSpecVersionError ConflictError ErrorReason PlatformMismatch SourceFetchProblem].each do |name|
+    autoload name, "#{library}/rubygems/errors.rb"
+  end
+
+  Exception = Class.new(RuntimeError)
+  @loaded_specs = {}
+  @lock = Mutex.new
+  @asked = false
+
+  class << self
+    # The gems in use, by name.
+    attr_reader :loaded_specs
+
+    # The gems that `gem` and `require` may use, or nil for all that are installed. Set by Bundler.
+    attr_accessor :__bundle
+
+    def ruby_version = @ruby_version ||= Gem::Version.new(RUBY_VERSION.dup)
+    def rubygems_version = @rubygems_version ||= Gem::Version.new(VERSION)
+    def ruby_api_version = RbConfig::CONFIG["ruby_version"]
+    alias extension_api_version ruby_api_version
+    def ruby_engine = RUBY_ENGINE
+    def ruby = RbConfig.ruby
+    def target_rbconfig = RbConfig::CONFIG
+    def win_platform? = !!File::ALT_SEPARATOR
+    def java_platform? = false
+    def solaris_platform? = false
+    def freebsd_platform? = RUBY_PLATFORM.include?("freebsd")
+    def platforms = @platforms ||= [Gem::Platform::RUBY, Gem::Platform.local]
+    attr_writer :platforms
+    def suffixes = @suffixes ||= ["", ".rb", ".#{RbConfig::CONFIG["DLEXT"]}"].freeze
+    def suffix_pattern = "{#{suffixes.join(",")}}"
+    def source_date_epoch_string = ENV["SOURCE_DATE_EPOCH"] || "315619200"
+    def source_date_epoch = Time.at(source_date_epoch_string.to_i).utc.freeze
+    def sources = ["https://rubygems.org/"]
+    def host = "https://rubygems.org"
+    def binary_mode = "rb"
+    def bindir(directory = dir) = File.join(directory, "bin")
+    def read_binary(path) = File.binread(path)
+    def user_home = Dir.home
+
+    # Where gems are installed, the most important directory first.
+    def path = @path ||= find_paths
+    def dir = @dir || (path; @dir)
+    alias default_dir dir
+    def default_path = path.dup
+
+    def paths = self
+
+    # Takes GEM_HOME and GEM_PATH from a Hash.
+    def paths=(env)
+      clear_paths
+      @path = find_paths(ENV.to_h.merge(env.compact))
+    end
+
+    def use_paths(home, *paths)
+      clear_paths
+      @dir = home
+      @path = [home, *paths].flatten.compact.uniq
+    end
+
+    def clear_paths
+      @path = @dir = nil
+      Gem::Specification.reset
+    end
+    alias refresh clear_paths
+
+    def user_dir
+      old = File.join(Dir.home, ".gem")
+      base = File.directory?(old) ? old : File.join(ENV["XDG_DATA_HOME"] || File.join(Dir.home, ".local", "share"), "gem")
+      __version_directory(File.join(base, "ruby"))
+    end
+
+    # Gems for another version of Ruby are fine as long as there are none for this one, since C extensions do not work anyway.
+    def __version_directory(base)
+      wanted = File.join(base, ruby_api_version)
+      return wanted if File.directory?(wanted)
+      others = Dir.children(base).grep(/\A\d+\.\d+\.\d+\z/) rescue []
+      others.empty? ? wanted : File.join(base, others.max_by { |v| v.split(".").map(&:to_i) })
+    end
+
+    # Asks CRuby's `gem` where gems are. That takes a moment, so it is for when one is missing. True if there are new places.
+    def __ask_ruby
+      return false if @asked || ENV["GEM_HOME"] || ENV["GEM_PATH"]
+      @asked = true
+      ruby = __program("ruby") or return false
+      found = IO.respond_to?(:popen) ? IO.popen({ "RUBYOPT" => nil }, [ruby, "-e", "puts Gem.path"], &:read) : `ruby -e "puts Gem.path" 2>#{File::NULL}`
+      more = found.lines(chomp: true).select { |x| File.directory?(x) } - path
+      return false if more.empty?
+      @path = path + more
+      Gem::Specification.reset
+      true
+    rescue SystemCallError
+      false
+    end
+
+    # Finds the best installed gem for a file, for a `require` that found nothing. True if there is one, and its files are now in $LOAD_PATH.
+    def try_activate(file)
+      return false if __bundle
+      return @lock.synchronize { try_activate(file) } unless @lock.owned?
+      wanted = Gem::Specification.__unresolved(file)
+      if wanted.empty?
+        spec = Gem::Specification.find_by_path(file) or return false
+        return false if loaded_specs[spec.name]
+        wanted = [spec]
+      end
+      wanted.each(&:activate)
+      true
+    end
+
+    # For a file that is nowhere: the gem in use whose C extension it may be
+    def __extension_for(file)
+      name = "#{file.tr("-/", "__")}_"
+      loaded_specs.each_value.find { |s| name.start_with?("#{s.name.tr("-", "_")}_") && !s.extensions.empty? }&.full_name
+    end
+
+    # The gems in DLLs that were built from Ruby projects are in use from the start.
+    def __add_packed
+      Primitive.packed_gems.group_by(&:first).each do |place, gems|
+        path.unshift(place) unless path.include?(place)
+        names = gems.map(&:last)
+        Gem::Specification.installed([place]).each do |spec|
+          loaded_specs[spec.name] ||= spec if !spec.default_gem? && names.include?(spec.full_name)
+        end
+      end
+      Gem::Specification.reset
+    end
+
+    # Kernel#gem
+    def __gem(name, requirements)
+      raise ArgumentError, "Gem name argument (nil) must be a String" if name.nil?
+      dependency = Gem::Dependency === name ? name : Gem::Dependency.new(name, *requirements)
+      return Gem::Specification.__activate(dependency) if @lock.owned? # from a .gemspec
+      @lock.synchronize { Gem::Specification.__activate(dependency) }
+    end
+
+    def load_path_insert_index = $LOAD_PATH.index { |x| File.expand_path(x.to_s) == RbConfig::CONFIG["rubylibdir"] }
+
+    def add_to_load_path(*paths)
+      if (index = load_path_insert_index)
+        $LOAD_PATH.insert(index, *paths)
+      else
+        $LOAD_PATH.unshift(*paths)
+      end
+    end
+
+    # The files with such a name in $LOAD_PATH and in all gems, for programs that look for plugins.
+    def find_files(glob, check_load_path = true)
+      files = check_load_path ? $LOAD_PATH.flat_map { |d| Dir["#{glob}#{suffix_pattern}", base: d].map { |f| File.expand_path(f, d) }.select { |f| File.file?(f) } } : []
+      (files + Gem::Specification.flat_map { |s| s.matches_for_glob("#{glob}#{suffix_pattern}") }).uniq
+    end
+
+    def find_latest_files(glob, check_load_path = true)
+      files = check_load_path ? $LOAD_PATH.flat_map { |d| Dir["#{glob}#{suffix_pattern}", base: d].map { |f| File.expand_path(f, d) }.select { |f| File.file?(f) } } : []
+      (files + Gem::Specification.latest_specs(true).flat_map { |s| s.matches_for_glob("#{glob}#{suffix_pattern}") }).uniq
+    end
+
+    # The path of a program of a gem, whose gem is activated. The scripts in the directory bin of an installation call these.
+    def bin_path(name, program = nil, *requirements)
+      requirements = [">= 0"] if requirements.empty?
+      spec = loaded_specs[name] || Gem::Dependency.new(name, *requirements).to_spec
+      program ||= spec.executable
+      unless spec.executables.include?(program)
+        raise Gem::Exception, "can't find executable #{program} for gem #{name}"
+      end
+      spec.activate
+      spec.bin_file(program)
+    end
+    alias activate_bin_path bin_path
+
+    def activate_and_load_bin_path(name, program = nil, *requirements) = Kernel.load(bin_path(name, program, *requirements))
+
+    def use_gemdeps(path = nil) = nil
+    def load_yaml = require("yaml")
+    def install(*) = raise(NotImplementedError, "Boule does not install gems. Use CRuby's `gem install`")
+
+    # A program in PATH
+    def __program(name)
+      names = win_platform? ? ["#{name}.exe", "#{name}.bat", "#{name}.cmd"] : [name]
+      ENV["PATH"].to_s.split(File::PATH_SEPARATOR).each do |directory|
+        names.each do |n|
+          file = File.join(directory, n)
+          return file if File.file?(file) && File.executable?(file)
+        end
+      end
+      nil
+    end
+
+    private
+
+    def find_paths(env = ENV)
+      home, path = env["GEM_HOME"].to_s, env["GEM_PATH"].to_s
+      system = system_dir
+      @dir = home.empty? ? system || user_dir : File.expand_path(home)
+      found = path.split(File::PATH_SEPARATOR).map { |x| File.expand_path(x) }
+      # GEM_PATH replaces the places that everybody uses, unless it ends with a colon
+      found.push(user_dir, *system) if path.empty? || path.end_with?(File::PATH_SEPARATOR)
+      (found << @dir).uniq
+    end
+
+    # Where the CRuby that is in PATH installs gems, if it is an ordinary installation
+    def system_dir
+      ruby = __program("ruby") or return
+      gems = File.join(File.dirname(File.realpath(ruby), 2), "lib", "ruby", "gems")
+      __version_directory(gems) if File.directory?(gems)
+    end
+  end
+end
+
+Gem.__add_packed unless Primitive.packed_gems.empty?

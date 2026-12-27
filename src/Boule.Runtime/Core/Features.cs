@@ -25,6 +25,7 @@ public static partial class RT
         "complex.so",
         "ruby2_keywords.rb",
         "set.rb",
+        "rubygems.rb",
     ];
 
     /// <summary>A file that require is running. The thread that started it does not wait for it.</summary>
@@ -72,11 +73,15 @@ public static partial class RT
         });
         // here from the start in CRuby, but few programs use them
         CObject.K["Pathname"] = new Autoload(Path.Combine(Library, "boule", "pathname.rb"));
+        CObject.K["Gem"] = new Autoload(Path.Combine(Library, "boule", "gems.rb"));
         CObject.K["RbConfig"] = new Autoload(Path.Combine(Library, "rbconfig.rb"));
         foreach (var kernel in new[] { CKernel, Sing(CKernel) })
             D1(kernel, "Pathname", (s, a) => ConstGet(CObject, RSymbol.Get("Pathname"), true) is var c && ClassOf(a).Is((RClass)c.O) ? a : Send(c, "new", a));
         CKernel.M["Pathname"].V = Vis.Private;
         DA(CKernel, "require", 1, 1, Require);
+        DN(CKernel, "gem", (s, b, a) =>
+            a.Length == 0 ? throw ArgErr(0, "1+") : Send(ConstGet(CObject, RSymbol.Get("Gem"), true), "__gem", a[0], new RArray(a[1..]))
+        );
         DA(CKernel, "load", 1, 2, Load);
     }
 
@@ -166,7 +171,7 @@ public static partial class RT
     static string startDirectory; // the main program may have a relative path
 
     /// <summary>The directory that a Ruby file is really in, even if it was found through a symbolic link.</summary>
-    static string DirectoryOf(string file) => DirName(RealPath(Expand(file, startDirectory)));
+    static string DirectoryOf(string file) => DirName(RealPath(Expand(PackedGems.Locate(file), startDirectory)));
 
     /// <summary>Runs a Ruby file for a .NET program.</summary>
     /// <param name="once">Not again if it has run before.</param>
@@ -192,9 +197,10 @@ public static partial class RT
     static IEnumerable<string> Places(string name, string[] directories) =>
         IsExplicit(name) ? [Expand(name)] : directories.Select(d => Expand(name, d));
 
-    static RubyError CannotLoad(string name)
+    static RubyError CannotLoad(string name, string extension = null)
     {
-        var e = Err(CLoadError, "cannot load such file -- " + name);
+        var note = extension == null ? "" : $" ({extension} has a C extension, which Boule cannot load)";
+        var e = Err(CLoadError, "cannot load such file -- " + name + note);
         IvPut(e.Exc, "@path", name);
         return e;
     }
@@ -258,6 +264,34 @@ public static partial class RT
         return featureNames.Contains(name) ? (name, true) : (null, false);
     }
 
+    [ThreadStatic]
+    static bool findsGem;
+
+    /// <summary>
+    /// Whether an installed gem has a file that is not in $LOAD_PATH, which it is then. A .NET program that embeds Ruby does not depend on what
+    /// is installed on the machine, unless it asks for it.
+    /// </summary>
+    /// <param name="extension">A gem in use that has a C extension, if the file may belong to that</param>
+    static bool ActivateGemFor(string name, out string extension)
+    {
+        extension = null;
+        if (Embedded || findsGem || IsExplicit(name))
+            return false;
+        findsGem = true;
+        try
+        {
+            var gem = ConstGet(CObject, RSymbol.Get("Gem"), true);
+            if (Truthy(Send(gem, "try_activate", new RString(name))))
+                return true;
+            extension = TryStr(Send(gem, "__extension_for", new RString(name)))?.ToString();
+            return false;
+        }
+        finally
+        {
+            findsGem = false;
+        }
+    }
+
     /// <summary>Whether waiting for a file would never end, since the thread loading it waits, maybe through others, for this one.</summary>
     static bool WouldDeadlock(Loading other)
     {
@@ -271,10 +305,11 @@ public static partial class RT
     static bool RequireFile(string name)
     {
         var directories = LoadDirectories(name);
+        bool searched = false;
         while (true)
         {
             Loading mine = null,
-                other;
+                other = null;
             string file;
             lock (loadLock)
             {
@@ -282,15 +317,26 @@ public static partial class RT
                 if (loaded)
                     return false;
                 if (file == null)
-                    throw CannotLoad(name);
-                if (!file.EndsWith(".rb"))
+                {
+                    if (searched)
+                        throw CannotLoad(name);
+                }
+                else if (!file.EndsWith(".rb"))
                     throw Err(CLoadError, "Boule cannot load C extensions -- " + file);
-                if (!loading.TryGetValue(file, out other))
+                else if (!loading.TryGetValue(file, out other))
                     loading[file] = mine = new() { ByAutoload = autoloading == name };
                 else if (!WouldDeadlock(other))
                     waiting[Thread.CurrentThread] = other;
                 else
                     other = null;
+            }
+            if (file == null)
+            {
+                if (!ActivateGemFor(name, out var extension))
+                    throw CannotLoad(name, extension);
+                searched = true;
+                directories = LoadDirectories(name);
+                continue;
             }
             if (mine != null)
             {
@@ -332,18 +378,7 @@ public static partial class RT
     }
 
     /// <param name="wrap">The module that gets the constants and methods the file defines, instead of Object.</param>
-    static void RunFile(string file, string name, RClass wrap)
-    {
-        var match = LastMatch; // $~ in the file is another one
-        try
-        {
-            Run(CodeOf(file, name), wrap);
-        }
-        finally
-        {
-            LastMatch = match;
-        }
-    }
+    static void RunFile(string file, string name, RClass wrap) => Run(CodeOf(file, name), wrap);
 
     static Code CodeOf(string file, string name)
     {

@@ -637,7 +637,7 @@ public sealed class ThreadObj(RClass c) : RObject(c)
             (blocked, State) = (false, States.Runs);
         try
         {
-            run();
+            RT.KeepingMatch(run);
         }
         catch (RubyError e)
         {

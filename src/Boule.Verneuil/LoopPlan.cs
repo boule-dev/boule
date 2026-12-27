@@ -34,7 +34,7 @@ sealed class LoopPlan
     /// Whether a method makes the Env only when it makes a closure. Without this, a variable that a block uses would live in an Env
     /// although the block is part of the method.
     /// </summary>
-    public bool HasLazyEnv(Scope s) => s.Env != null && !s.All && around.Contains(s) && !s.F.Keys.Any(k => k[0] == '*');
+    public bool HasLazyEnv(Scope s) => s.Env != null && !s.All && around.Contains(s) && !s.F.Keys.Any(k => k[0] == '*' && k != Compiler.Cell);
 
     /// <summary>Decides for the blocks in a body that has a class of its own.</summary>
     void Method(Node body)

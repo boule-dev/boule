@@ -1,0 +1,25 @@
+PATH
+  remote: greeting
+  specs:
+    greeting (1.2.0)
+      json
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+    json (2.18.3)
+
+PLATFORMS
+  ruby
+  x86_64-linux
+
+DEPENDENCIES
+  greeting!
+  json
+
+CHECKSUMS
+  greeting (1.2.0)
+  json (2.18.3)
+
+BUNDLED WITH
+  4.0.20

@@ -292,10 +292,25 @@ sealed class RxP
     /// <summary>The characters that have others for upper and lower case, and those</summary>
     public static Dictionary<int, int[]> AllFolds => FT.T;
 
+    /// <summary>For most patterns, so that they need not wait until FT has looked at all characters</summary>
+    static readonly int[][] asciiFolds =
+    [
+        .. Enumerable
+            .Range(0, 128)
+            .Select(c =>
+                (char)c switch
+                {
+                    'K' or 'k' => [c ^ 32, 0x212A], // KELVIN SIGN
+                    'S' or 's' => [c ^ 32, 0x17F], // LATIN SMALL LETTER LONG S
+                    var x => char.IsAsciiLetter(x) ? [c ^ 32] : (int[])[],
+                }
+            ),
+    ];
+
     public static int[] Folds(int c)
     {
-        if (c < 128 && !char.IsAsciiLetter((char)c))
-            return [];
+        if (c < 128)
+            return asciiFolds[c];
         return FT.T.TryGetValue(c, out var f) ? f : [];
     }
 

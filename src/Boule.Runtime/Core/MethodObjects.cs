@@ -100,43 +100,64 @@ sealed class MethodCall : MN
     public override Value Call0(Value s, Proc b)
     {
         var m = (MethodObj)s.O;
-        return m.Body.Call0(m.Receiver, b);
+        var cell = RT.PassCell(m.Body);
+        var v = m.Body.Call0(m.Receiver, b);
+        RT.KeepMatch(cell);
+        return v;
     }
 
     public override Value Call1(Value s, Proc b, Value x)
     {
         var m = (MethodObj)s.O;
-        return m.Body.Call1(m.Receiver, b, x);
+        var cell = RT.PassCell(m.Body);
+        var v = m.Body.Call1(m.Receiver, b, x);
+        RT.KeepMatch(cell);
+        return v;
     }
 
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         var m = (MethodObj)s.O;
-        return m.Body.Call2(m.Receiver, b, x, y);
+        var cell = RT.PassCell(m.Body);
+        var v = m.Body.Call2(m.Receiver, b, x, y);
+        RT.KeepMatch(cell);
+        return v;
     }
 
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         var m = (MethodObj)s.O;
-        return m.Body.CallN(m.Receiver, b, a);
+        var cell = RT.PassCell(m.Body);
+        var v = m.Body.CallN(m.Receiver, b, a);
+        RT.KeepMatch(cell);
+        return v;
     }
 
     public override async Task<Value> ACall0(Value s, Proc b)
     {
         var m = (MethodObj)s.O;
-        return await m.Body.ACall0(m.Receiver, b);
+        var cell = RT.PassCell(m.Body);
+        var v = await m.Body.ACall0(m.Receiver, b);
+        RT.KeepMatch(cell);
+        return v;
     }
 
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         var m = (MethodObj)s.O;
-        return await m.Body.ACall1(m.Receiver, b, x);
+        var cell = RT.PassCell(m.Body);
+        var v = await m.Body.ACall1(m.Receiver, b, x);
+        RT.KeepMatch(cell);
+        return v;
     }
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var m = (MethodObj)s.O;
-        return await m.Body.ACallN(m.Receiver, b, a);
+        var cell = RT.PassCell(m.Body);
+        var v = await m.Body.ACallN(m.Receiver, b, a);
+        RT.KeepMatch(cell);
+        return v;
     }
 }
 
@@ -153,19 +174,63 @@ sealed class BindCall : MN
 
     public override Value Call0(Value s, Proc b) => throw RT.ArgErr(0, "1+");
 
-    public override Value Call1(Value s, Proc b, Value x) => For(s, x).Call0(x, b);
+    public override Value Call1(Value s, Proc b, Value x)
+    {
+        var m = For(s, x);
+        var cell = RT.PassCell(m);
+        var v = m.Call0(x, b);
+        RT.KeepMatch(cell);
+        return v;
+    }
 
-    public override Value Call2(Value s, Proc b, Value x, Value y) => For(s, x).Call1(x, b, y);
+    public override Value Call2(Value s, Proc b, Value x, Value y)
+    {
+        var m = For(s, x);
+        var cell = RT.PassCell(m);
+        var v = m.Call1(x, b, y);
+        RT.KeepMatch(cell);
+        return v;
+    }
 
-    public override Value CallN(Value s, Proc b, Value[] a) =>
-        a.Length == 0 ? Call0(s, b) : For(s, a[0]).CallN(a[0], b, a[1..]);
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        if (a.Length == 0)
+            return Call0(s, b);
+        var m = For(s, a[0]);
+        var cell = RT.PassCell(m);
+        var v = m.CallN(a[0], b, a[1..]);
+        RT.KeepMatch(cell);
+        return v;
+    }
 
-    public override async Task<Value> ACall1(Value s, Proc b, Value x) => await For(s, x).ACall0(x, b);
+    public override async Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        var m = For(s, x);
+        var cell = RT.PassCell(m);
+        var v = await m.ACall0(x, b);
+        RT.KeepMatch(cell);
+        return v;
+    }
 
-    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y) => await For(s, x).ACall1(x, b, y);
+    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y)
+    {
+        var m = For(s, x);
+        var cell = RT.PassCell(m);
+        var v = await m.ACall1(x, b, y);
+        RT.KeepMatch(cell);
+        return v;
+    }
 
-    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
-        a.Length == 0 ? Call0(s, b) : await For(s, a[0]).ACallN(a[0], b, a[1..]);
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        if (a.Length == 0)
+            return Call0(s, b);
+        var m = For(s, a[0]);
+        var cell = RT.PassCell(m);
+        var v = await m.ACallN(a[0], b, a[1..]);
+        RT.KeepMatch(cell);
+        return v;
+    }
 }
 
 /// <summary>Method, UnboundMethod, and what a Proc knows about its parameters and source.</summary>
@@ -565,6 +630,7 @@ public static partial class RT
         }
         Def(CMethod, "call", new MethodCall());
         Also(CMethod, "call", "===", "[]");
+        TakeCellOfCaller(CMethod, "call", "===", "[]");
         D0(CMethod, "receiver", s => This(s).Receiver);
         D0(CMethod, "unbind", s => new MethodObj(CUnboundMethod, This(s).Code, ClassOf(This(s).Receiver), default, This(s).Wrapped));
         D0(CMethod, "to_proc", s => This(s).ToProc());
@@ -574,6 +640,7 @@ public static partial class RT
             return new MethodObj(CMethod, This(s).Code, ClassOf(a), a, This(s).Wrapped);
         });
         Def(CUnboundMethod, "bind_call", new BindCall());
+        TakeCellOfCaller(CUnboundMethod, "bind_call");
 
         D0(CProc, "arity", s => ArityOf((Proc)s.O));
         D1(CProc, "==", (s, a) => SameProc((Proc)s.O, a));
