@@ -153,7 +153,7 @@ public sealed class Compiler
             }
             Mix(System.Text.Encoding.UTF8.GetBytes(file));
             Mix(System.Text.Encoding.UTF8.GetBytes(Stamp));
-            Mix([(byte)RT.WarningLevel]);
+            Mix([(byte)RT.WarningLevel, (byte)(ChecksTypes(file) ? 1 : 0)]);
             Mix(src);
             p = Path.Combine(cache, "boule_" + h.ToString("x16") + ".dll");
             try
@@ -178,7 +178,7 @@ public sealed class Compiler
             }
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
-        var root = Loader.Parse(src, file);
+        var root = Loader.Parse(src, file, types: ChecksTypes(file));
         if (file == Backtrace.MainFile)
         {
             if (root.Data >= 0)
@@ -590,6 +590,24 @@ public sealed class Compiler
         return left;
     }
 
+    /// <summary>
+    /// Whether methods check their arguments and what they return against their RBS types. Applies to files and strings of code compiled
+    /// from then on.
+    /// </summary>
+    public static bool RbsChecks = true;
+
+    /// <summary>Where the files are that do not, although others do: a directory with a / at the end.</summary>
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> unverified = new();
+
+    public static void LeaveUnchecked(string directory) => unverified[directory] = true;
+
+    /// <summary>Not those that Boule comes with: they are tested, and calls into them should not cost more.</summary>
+    public static bool ChecksTypes(string file) =>
+        RbsChecks
+        && file != FrameInfo.Prelude
+        && !RT.IsInLibrary(file)
+        && !unverified.Keys.Any(d => file.StartsWith(d, StringComparison.Ordinal));
+
     /// <summary>Set by `boule run --debug`; applies to required files too.</summary>
     public static bool ForDebugger;
 
@@ -688,6 +706,11 @@ public sealed class Compiler
                 g.Emit(Ldstr, b.Name);
                 g.Emit(Ldtoken, K);
                 g.Emit(Newobj, Constructor(t, typeof(string), typeof(RuntimeTypeHandle)));
+                break;
+            case TypeSite s:
+                g.Emit(Ldstr, s.What);
+                g.Emit(Ldstr, s.Type);
+                g.Emit(Newobj, Constructor(t, typeof(string), typeof(string)));
                 break;
             case RxLitSite or FlipSite:
                 g.Emit(Newobj, Constructor(t));
@@ -1887,6 +1910,26 @@ sealed partial class Fn
                 or LocalVariableReadNode
                 or SymbolNode;
 
+    // ---- RBS types
+    MethodTypes Types => (s.N as DefNode)?.Types;
+
+    /// <param name="of">What messages call the parameter.</param>
+    /// <param name="each">It is a * or **, and the type that of each argument.</param>
+    void Check(Node parameter, string of, LocalBuilder v, bool each = false)
+    {
+        if (Types?.Of(parameter) is { } type)
+            Check(type, of, v, each);
+    }
+
+    void Check(string type, string of, LocalBuilder v, bool each = false)
+    {
+        L(v);
+        K(new TypeSite(of, type));
+        Home();
+        Self();
+        R(each ? "CheckTypes" : "CheckType");
+    }
+
     void LoadEnv(Scope t)
     {
         if (here.TryGetValue(t, out var h))
@@ -2168,6 +2211,8 @@ sealed partial class Fn
                     var t = T();
                     g.Emit(Ldarg, i + 3);
                     St(t);
+                    if (ps != null)
+                        Check(ps.requireds[i], names[i], t);
                     StL(names[i], 0, t);
                     Fr(t);
                 }
@@ -2196,6 +2241,7 @@ sealed partial class Fn
                 R("ProcVal");
                 var t = T();
                 St(t);
+                Check(ps.block, "&" + bn, t);
                 StL(bn, 0, t);
                 Fr(t);
             }
@@ -2228,6 +2274,11 @@ sealed partial class Fn
         else
             Run();
         g.MarkLabel(retL);
+        if (Types is { Returns: { } returns })
+        {
+            Mark(((DefNode)s.N).Line, s.N as Node);
+            Check(returns, "", ret);
+        }
         L(ret);
         g.Emit(Ret);
     }
@@ -2311,6 +2362,7 @@ sealed partial class Fn
             g.Emit(Ldelem, V);
             var t = T();
             St(t);
+            Check(target, target is MultiTargetNode ? "(...)" : Compiler.ArgumentName(p, target), t);
             if (target is not MultiTargetNode || !s.Block) // a super in a method can ask for it
                 StL(Compiler.ArgumentName(p, target), 0, t);
             if (target is MultiTargetNode)
@@ -2338,6 +2390,7 @@ sealed partial class Fn
             g.Emit(Ldelem, V);
             var t = T();
             St(t);
+            Check(o, o.name, t); // but not the default value
             var own = Compiler.ArgumentName(p, o);
             if (own != o.name)
             { // like CRuby, only the default value goes to the earlier parameter of that name
@@ -2370,6 +2423,7 @@ sealed partial class Fn
             R("RestOf");
             var t = T();
             St(t);
+            Check(r, "*" + r.name, t, each: true);
             StL(Compiler.ArgumentName(p, r), 0, t);
             Fr(t);
         }
@@ -2412,7 +2466,16 @@ sealed partial class Fn
             Str(nm);
             g.Emit(Ldloca, t);
             R("KwTake");
-            g.Emit(Brtrue, have);
+            if (Types?.Of(k) != null)
+            {
+                var no = g.DefineLabel();
+                g.Emit(Brfalse, no);
+                Check(k, nm + ":", t);
+                g.Emit(Br, have);
+                g.MarkLabel(no);
+            }
+            else
+                g.Emit(Brtrue, have);
             if (k is OptionalKeywordParameterNode o)
             {
                 E(o.value);
@@ -2435,7 +2498,10 @@ sealed partial class Fn
             Fr(t);
         }
         if (p.keyword_rest is KeywordRestParameterNode kr)
+        {
+            Check(kr, "**" + kr.name, kh, each: true);
             StL(Compiler.ArgumentName(p, kr), 0, kh);
+        }
         else if (kw && !fwd)
         {
             L(kh);
@@ -6462,7 +6528,7 @@ public sealed class CompilerHost : ICompilerHost
 
     public Code CompileString(byte[] source, string encoding, string file, int line, bool refined)
     {
-        var root = Loader.Parse(source, file, line, [([], 0)], encoding: encoding);
+        var root = Loader.Parse(source, file, line, [([], 0)], encoding: encoding, types: Compiler.ChecksTypes(file));
         CheckYields(root, source, file, false);
         if (Compiler.CompileWithSymbols(root, source, file, line, refined) is { } withSymbols)
             return withSymbols;
@@ -6480,7 +6546,7 @@ public sealed class CompilerHost : ICompilerHost
             if (found == null)
                 n.Kids(Search);
         }
-        var root = Loader.Parse(source, file, line, known: true);
+        var root = Loader.Parse(source, file, line, known: true, types: Compiler.ChecksTypes(file));
         Search(root);
         return new AstUnit(new Compiler { File = file, enc = root.Encoding }, found, label, true);
     }
@@ -6489,7 +6555,7 @@ public sealed class CompilerHost : ICompilerHost
     {
         // Prism wants the enclosing scopes outermost first, plus an empty one for the eval itself.
         var scopes = RT.Chain(binding.S).Select(q => (q.HasIt ? q.Names.Where(n => n != "it").ToArray() : q.Names, Forwarding(q.N))).Append(([], 0)).ToList();
-        var root = Loader.Parse(source, file, line, scopes, encoding: encoding);
+        var root = Loader.Parse(source, file, line, scopes, encoding: encoding, types: Compiler.ChecksTypes(file));
         var around = binding.S;
         while (around.Block && around.P != null)
             around = around.P;

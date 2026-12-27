@@ -51,6 +51,9 @@ public sealed class NetNamespace(string path) : RClass(NetClass.RubyName(path), 
         }
     }
 
+    /// <summary>Such as List`1, or null.</summary>
+    internal Type FindGeneric(string name, int arguments) => FindType((path == "" ? "" : path + ".") + name + "`" + arguments);
+
     /// <summary>In C# `using` names a namespace, here it names the class.</summary>
     internal override IEnumerable<Refinement> ForUsing() =>
         base.ForUsing() is var own && own.Any() ? own : throw NetClass.NothingToUse(this, "a namespace");

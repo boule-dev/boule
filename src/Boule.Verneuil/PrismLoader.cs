@@ -35,6 +35,7 @@ public unsafe partial class Loader
 
     /// <param name="comments">Receives where the comments are, in bytes.</param>
     /// <param name="known">The source was compiled before, so there is no need to check it.</param>
+    /// <param name="types">Whether each def is to know its RBS types.</param>
     /// <param name="encoding">Of the source, if a comment in it does not say another. UTF-8 if null.</param>
     public static ProgramNode Parse(
         byte[] source,
@@ -43,7 +44,8 @@ public unsafe partial class Loader
         List<(string[] Names, byte Forwarding)> scopes = null,
         List<(int Start, int Length)> comments = null,
         bool known = false,
-        string encoding = null
+        string encoding = null,
+        bool types = false
     )
     {
         var ms = new MemoryStream();
@@ -72,7 +74,7 @@ public unsafe partial class Loader
         bw.Write(0L);
         var opt = ms.ToArray();
         fixed (byte* od = opt)
-            return Parse0(source, file, od, line, comments, known);
+            return Parse0(source, file, od, line, comments, known, types && RbsComments.MayBeIn(source));
     }
 
     static ProgramNode Parse0(
@@ -81,7 +83,8 @@ public unsafe partial class Loader
         byte* od,
         int line,
         List<(int Start, int Length)> comments,
-        bool known
+        bool known,
+        bool types
     )
     {
         Buf b = default;
@@ -92,7 +95,9 @@ public unsafe partial class Loader
             o = new Span<byte>(b.V, (int)b.L).ToArray();
             pm_buffer_free(&b);
         }
-        return new Loader
+        if (types)
+            comments ??= [];
+        var root = new Loader
         {
             d = o,
             src = source,
@@ -100,6 +105,14 @@ public unsafe partial class Loader
             comments = comments,
             regexps = known ? null : [],
         }.Header(file);
+        if (types)
+            MethodTypes.Attach(
+                root,
+                source,
+                comments,
+                (at, text) => root.HasWarned |= !known && RT.WarnOfSource($"{file}:{at + line - 1}", text, false)
+            );
+        return root;
     }
 
     int B() => d[p++];

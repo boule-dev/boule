@@ -27,6 +27,9 @@ public sealed class LibraryBuilder
     /// <summary>Whether to put the Ruby source into the DLL, which lets versions of Boule run it that do not support its IL.</summary>
     public bool EmbedSource = true;
 
+    /// <summary>Whether methods check their arguments and what they return against their RBS types, also when Ruby calls them.</summary>
+    public bool RbsChecks = true;
+
     /// <summary>
     /// Where to write RBS declarations of the .NET types that the project uses, for tools such as Steep. None by default.
     /// </summary>
@@ -69,7 +72,7 @@ public sealed class LibraryBuilder
     byte[] Build(List<BuildError> errors, List<BuildError> warnings)
     {
         var name = Path.GetFileNameWithoutExtension(Output);
-        var contents = new LibraryContents();
+        var contents = new LibraryContents { RbsChecks = RbsChecks };
         var resources = new List<(string Name, byte[] Bytes)>();
         var exports = new ExportedType("", "");
         var root = Path.GetFullPath(Root);
@@ -88,7 +91,7 @@ public sealed class LibraryBuilder
         var netTypes = new NetTypes(context, references);
         var names = new TypeNames(netTypes, types.Clr);
 
-        var parsed = new List<(string Full, string Relative, byte[] Source, Node Program, List<(int, int)> Comments)>();
+        var parsed = new List<(string Full, string Relative, byte[] Source, ProgramNode Program, List<(int, int)> Comments)>();
         foreach (var (full, relative) in paths)
         {
             var source = File.ReadAllBytes(full);
@@ -121,6 +124,24 @@ public sealed class LibraryBuilder
         foreach (var (full, relative, source, program, comments) in parsed)
         {
             ExportReader.Read(full, source, program, comments, names, exports, errors, warnings);
+            if (RbsChecks)
+                MethodTypes.Attach(
+                    program,
+                    source,
+                    comments,
+                    (line, text) =>
+                    {
+                        if (!errors.Any(e => e.IsAt(full, line)))
+                            warnings.Add(new(full, line, 1, text, "BOULE0006"));
+                    },
+                    // the file with the short name of a .NET type may not have run when the method does
+                    (type, modules) =>
+                        modules.Aggregate(Scope.Top, (scope, m) => scope?.Inside((m as ClassNode)?.constant_path ?? ((ModuleNode)m).constant_path)) is { } scope
+                        && names.Resolve(type, scope) is var full
+                        && full.StartsWith("DotNet::")
+                            ? "::" + full
+                            : type
+                );
 
             var file = LibraryContents.VirtualRoot(name) + relative;
             var il = new MemoryStream();

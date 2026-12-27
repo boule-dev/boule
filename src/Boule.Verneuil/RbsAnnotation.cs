@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Boule.Build;
+namespace Boule.Verneuil;
 
 /// <summary>
 /// A node of RBS's syntax tree. A field holds another node, a list of nodes, a string (also for names of methods and
@@ -34,6 +34,9 @@ sealed class RbsSyntaxException(string message, int position) : Exception(messag
 {
     /// <summary>In characters.</summary>
     public int Position => position;
+
+    /// <summary>Of the file, if it was in one.</summary>
+    public int Line;
 }
 
 /// <summary>Reads RBS annotations with librbs, the parser RBS itself uses.</summary>

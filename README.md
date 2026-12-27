@@ -72,6 +72,8 @@ end
 string s = Greeter.Greet("Ada");
 ```
 
+Methods check such types whenever they are called, also from Ruby; see [docs/rbs.md](docs/rbs.md).
+
 See [docs/interop.md](docs/interop.md) and [examples](examples).
 
 ## Layout

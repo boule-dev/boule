@@ -1,12 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <PrismLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/libprism.so</PrismLibrary>
+    <RbsLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/librbs.so</RbsLibrary>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Runtime/Boule.Runtime.csproj" />
     <None Include="$(PrismLibrary)" CopyToOutputDirectory="PreserveNewest" Link="libprism.so" />
+    <None Include="$(RbsLibrary)" CopyToOutputDirectory="PreserveNewest" Link="librbs.so" />
   </ItemGroup>
-  <Target Name="CheckPrism" BeforeTargets="BeforeBuild">
+  <Target Name="CheckParsers" BeforeTargets="BeforeBuild">
     <Error Condition="!Exists('$(PrismLibrary)')" Text="libprism.so is missing. Run eng/build-prism.sh first." />
+    <Error Condition="!Exists('$(RbsLibrary)')" Text="librbs.so is missing. Run eng/build-rbs.sh first." />
   </Target>
 </Project>

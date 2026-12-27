@@ -1,0 +1,27 @@
+### rbs_types
+# checked by Boule, comments to CRuby; the errors are in test/hosting/RbsTests.cs
+class Typed
+  Num = Integer
+  #: (Num, ?String, *Symbol, k: Float, ?o: Integer?, **untyped) ?{ (Integer) -> void } -> Array[untyped]
+  def all(n, s = nil, *r, k:, o: nil, **kw, &b) = [n, s, r, k, o, kw, b&.call(n)]
+  #: (*Integer, **String) -> Integer
+  def rest(*a, **h) = a.sum + h.size
+  #: () -> self
+  def me = self
+  #: () -> instance
+  def self.make = new
+  #: (Array[Integer]) -> Integer
+  def early(a)
+    a.each { |x| return x if x > 1 }
+    0
+  end
+  # @rbs [T] (T) { (T) -> T } -> T
+  def twice(x) = yield(yield(x))
+end
+t = Class.new(Typed).make
+p t.all(1, k: 1.5), t.all(2**70, "s", :a, :b, k: 0.5, o: 3, z: 1) { |x| x * 2 }
+p t.rest, t.rest(1, 2, 2**64, a: "b"), t.me.equal?(t), t.early([1, 2, 3]), t.early([]), t.twice(3) { |x| x * x }
+p Fiber.new { t.rest(1, Fiber.yield(5), a: "x") }.then { |f| [f.resume, f.resume(2)] }
+#:nodoc:
+def nodoc = 1 #:nodoc:
+p nodoc

@@ -129,7 +129,7 @@ public class CatalogTests
         Assert.Same(builder, Catalog.Append(builder, "b"));
         Assert.Equal("ab", builder.ToString());
         Assert.Single(typeof(Catalog).GetMethods(), m => m.Name == "Append"); // no RubyString for System.String
-        Assert.Contains("should return System.DateTime", Assert.Throws<InvalidCastException>(() => Catalog.WrongDate()).Message);
+        Assert.Equal("wrong_date has to return DateTime, not \"2026-12-26\"", Assert.Throws<RubyException>(() => Catalog.WrongDate()).Message);
     }
 
     [Fact]
@@ -137,7 +137,7 @@ public class CatalogTests
     {
         int nine = Catalog.Square(3);
         Assert.Equal(9, nine);
-        Assert.Throws<InvalidCastException>(() => Catalog.Square(int.MaxValue)); // does not fit
+        Assert.Equal("square has to return Int32, not 4611686014132420609", Assert.Throws<RubyException>(() => Catalog.Square(int.MaxValue)).Message);
     }
 
     [Fact]
@@ -208,7 +208,7 @@ public class CatalogTests
         var e = Assert.Throws<RubyException>(Catalog.Fail);
         Assert.True(e.IsA("ArgumentError"));
         Assert.StartsWith("/_/Catalog/catalog.rb:31:", e.RubyBacktrace[0]);
-        Assert.Contains("Catalog.wrong should return", Assert.Throws<InvalidCastException>(() => Catalog.Wrong()).Message);
+        Assert.True(Assert.Throws<RubyException>(() => Catalog.Wrong()).IsA("TypeError"));
     }
 
     [Fact]

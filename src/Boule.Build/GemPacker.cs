@@ -72,7 +72,7 @@ sealed class GemPacker
                 files.Add(($"gems/{gem.FullName}/{file}", bytes));
                 if (!file.EndsWith(".rb") || !gem.RequirePaths.Any(d => d == "." || file.StartsWith(d + "/")))
                     continue;
-                if (Compile(gem, file, bytes) is { } il)
+                if (Compile(contents, gem, file, bytes) is { } il)
                     resources.Add(($"{LibraryContents.GemIL}{gem.FullName}/{file}", il));
                 ruby.Add(file);
             }
@@ -84,13 +84,17 @@ sealed class GemPacker
     }
 
     /// <summary>Null if the file is compiled when it is required, because it uses eval, or is not Ruby code but a template for it.</summary>
-    byte[] Compile(Found gem, string file, byte[] source)
+    byte[] Compile(LibraryContents contents, Found gem, string file, byte[] source)
     {
         var name = PackedGems.NameOf(assembly, gem.FullName, file);
         var il = new MemoryStream();
         try
         {
-            var program = Loader.Parse(source, name);
+            var comments = new List<(int, int)>();
+            var program = Loader.Parse(source, name, comments: comments);
+            // who builds the project cannot do anything about wrong types in a gem
+            if (contents.RbsChecks && RbsComments.MayBeIn(source))
+                MethodTypes.Attach(program, source, comments, (_, _) => { });
             Compiler.CompileTo(program, name, il, $"{assembly}/{gem.FullName}/{file}", pdb: true, sourcePath: name, exact: true);
             return PackedGems.Compress(il.ToArray());
         }

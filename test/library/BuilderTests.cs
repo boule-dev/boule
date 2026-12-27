@@ -564,13 +564,44 @@ public sealed class BuilderTests : IDisposable
         Assert.Null(library.GetType("M" + name).GetMethod("A"));
     }
 
+    const string Typed = "\n  #: (Integer) -> String\n  def self.a(x) = x == 1 ? 'a' : nil\n  #: () -> Integer\n  def self.b = a('b').size\n";
+
+    [Fact]
+    public void MethodsCheckTheirTypes()
+    {
+        Assert.Equal("", Build($"module M{name}{Typed}end"));
+        var library = Load();
+        Assert.Equal("a", Call(library, "M" + name, "A", 1L));
+        Assert.Equal("a has to return String, not nil", Assert.Throws<RubyException>(() => Call(library, "M" + name, "A", 2L)).Message);
+        Assert.Equal("a: x has to be Integer, not String", Assert.Throws<RubyException>(() => Call(library, "M" + name, "B")).Message);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)] // the DLL only has the source of a file with eval
+    public void AProjectCanTurnTheChecksOff(bool usesEval)
+    {
+        Assert.Equal("", Build($"module M{name}{Typed}  def self.c = {(usesEval ? "eval('1')" : "1")}\nend", b => b.RbsChecks = false));
+        var library = Load();
+        Assert.Contains("NoMethodError", Assert.Throws<RubyException>(() => Call(library, "M" + name, "B")).ToString());
+    }
+
+    [Fact]
+    public void WarnsAboutTypesItCannotCheck()
+    {
+        Assert.Equal(
+            $"{name.ToLowerInvariant()}.rb(3,1): warning BOULE0006: RBS: the type does not fit the parameters; the types of a are not checked",
+            Build($"class C{name}\n  # with a comment\n  #: (Integer, Integer) -> void\n  def a(x) = 1\n\n  #:nodoc:\n  def b = 1\nend")
+        );
+    }
+
     [Theory]
     [InlineData("String")]
     [InlineData("Integer")]
     [InlineData("bool")]
     public void NilNeedsANullableType(string type)
     {
-        Assert.Equal("", Build($"module M{name}\n  #: () -> {type}\n  def self.a = nil\n  #: () -> {type}?\n  def self.b = nil\n  #: () -> untyped\n  def self.c = nil\nend"));
+        Assert.Equal("", Build($"module M{name}\n  #: () -> {type}\n  def self.a = nil\n  #: () -> {type}?\n  def self.b = nil\n  #: () -> untyped\n  def self.c = nil\nend", b => b.RbsChecks = false));
         var library = Load();
         Assert.Contains("but returned nil", Assert.Throws<InvalidCastException>(() => Call(library, "M" + name, "A")).Message);
         Assert.Null(Call(library, "M" + name, "B"));
@@ -862,6 +893,32 @@ public sealed class BuilderTests : IDisposable
             var file = $"{place}/lib/{gem}.rb";
             Assert.Equal($"[\"{file}\", \"{place}/lib\", \"data\", \"late.rb\", \"nilparts\", 6, [\"{file}\", 4], true, \"1.5\", \"{place}\"]", all);
             Assert.Equal(["COPYING.LESSER", "LICENSE-APACHE-2.0", "LICENSE.txt", "data", "lib"], Directory.GetFileSystemEntries(place).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void GemsCheckTheirTypesLikeTheProject(bool checks) =>
+        InGemDirectory(() =>
+        {
+            string gem = "gem_" + name.ToLowerInvariant(),
+                module = "G" + name;
+            WriteGem(gem, "1.0", $"require '{gem}/late'\nmodule {module}\n  #: (Integer) -> void\n  def self.a(x) = 1\n  #: () -> misfit(\n  def self.c = 1\nend");
+            // binding needs the source when it runs
+            Write($"{gem}/lib/{gem}/late.rb", $"module {module}\n  #: (Integer) -> void\n  def self.b(x) = binding.local_variables.size\nend");
+            var log = Build(
+                $"require '{gem}'\nmodule M{name}\n  #: () -> String\n  def self.all = [:a, :b].map {{ |m| {module}.send(m, '') rescue $!.message }}.inspect\nend",
+                b =>
+                {
+                    b.Gemfile = Path.Combine(directory, "Gemfile");
+                    b.RbsChecks = checks;
+                }
+            );
+            Assert.Equal("", log);
+            Assert.Equal(
+                checks ? "[\"a: x has to be Integer, not String\", \"b: x has to be Integer, not String\"]" : "[1, 1]",
+                Call(Load(), "M" + name, "All")
+            );
         });
 
     [Fact]

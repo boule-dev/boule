@@ -1,0 +1,10 @@
+120
+TypeError: deposit: amount has to be Integer, not String
+TypeError: deposit: amount has to be Integer, not nil
+TypeError: deposit: note: has to be String?, not Symbol
+[30, 60]
+TypeError: plan: rhythm has to be :daily | :monthly, not :weekly
+TypeError: plan: *amounts has to be Integer, not Float
+900
+TypeError: find has to return Integer, not nil
+120

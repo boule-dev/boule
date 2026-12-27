@@ -10,7 +10,7 @@ sealed class Autoload(string path) : RBasic
     public Value? Defined; // by the file, which is still running
 }
 
-/// <summary>autoload. All that looks for a constant in one class goes through TryOwnConst or HasOwnConst.</summary>
+/// <summary>autoload. All that looks for a constant in one class goes through TryOwnConst, HasOwnConst or PeekOwnConst.</summary>
 public static partial class RT
 {
     /// <summary>How many constants there are in Autoload.Defined. Until there are none, call sites do not remember constants.</summary>
@@ -98,6 +98,27 @@ public static partial class RT
             if (state == AutoloadState.Waiting)
                 return true;
             if (IsStill(c, n, a))
+                return false;
+        }
+        return false;
+    }
+
+    /// <summary>A constant of just this class, without loading anything. If an autoload waits for its file, v is the Autoload.</summary>
+    static bool PeekOwnConst(RClass c, string n, out Value v)
+    {
+        while (c.K.TryGetValue(n, out v))
+        {
+            if (v.O is not Autoload a)
+                return true;
+            if (a.Defined is { } defined)
+            {
+                v = defined;
+                return true;
+            }
+            var state = StateOf(a, out _);
+            if (state == AutoloadState.Waiting)
+                return true;
+            if (state == AutoloadState.Running || IsStill(c, n, a))
                 return false;
         }
         return false;

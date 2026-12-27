@@ -91,6 +91,8 @@ public static partial class RT
     /// <summary>The full path of a file in there. Compiled files of the library call this, because they do not know where they are.</summary>
     public static string InLibrary(string file) => Library + "/" + file;
 
+    public static bool IsInLibrary(string file) => file.StartsWith(Library + "/", StringComparison.Ordinal);
+
     /// <summary>Runs Define of a class in Boule.StandardLibrary, which is only loaded when a program needs it.</summary>
     static void LoadLibrary(string name)
     {

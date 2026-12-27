@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the RBS parser as a shared library into artifacts/native. The version must match src/Boule.Build/RbsSchema.g.cs.
+# Builds the RBS parser as a shared library into artifacts/native. The version must match src/Boule.Verneuil/RbsSchema.g.cs.
 # For another architecture: eng/build-rbs.sh linux-arm64 (or linux-x64), into artifacts/native/linux-arm64. CC names the cross compiler.
 set -eu
 VERSION=4.4.0

@@ -14,10 +14,12 @@ static class Program
         Boule: Ruby 4 for .NET
 
         usage:
-          boule run [--debug] [-I <directory>]... <file.rb|file.dll> [arguments]
-          boule build <file.rb> [-o <file.dll>]
+          boule run [--debug] [--no-rbs-checks] [-I <directory>]... <file.rb|file.dll> [arguments]
+          boule build [--no-rbs-checks] <file.rb> [-o <file.dll>]
           boule build --library -o <file.dll> [options] <file.rb>...
           boule version
+
+        Methods with an RBS type raise a TypeError when an argument or what they return does not fit it. --no-rbs-checks turns that off.
 
         options of build --library, which makes a DLL that C# and F# can reference:
           --main <file.rb>       the file to run first, by default the one named like the DLL
@@ -27,6 +29,7 @@ static class Program
           --reference <path>     a .NET reference assembly, or a directory of them
           --net-rbs <file.rbs>   write RBS declarations of the .NET types used, for tools such as Steep
           --no-source            do not put the Ruby source into the DLL
+          --no-rbs-checks        methods do not check their RBS types when they run
           --version <1.2.3.4>    also --file-version, --informational-version, --framework
           @<file>                read arguments from a file, one per line
         """;
@@ -80,6 +83,11 @@ static class Program
 
     static int Command(string[] args)
     {
+        if (args.Length > 1 && args[0] == "build" && args[1] == "--no-rbs-checks")
+        {
+            Compiler.RbsChecks = false;
+            args = ["build", .. args[2..]];
+        }
         switch (args[0])
         {
             case "run" when args.Length >= 2:
@@ -111,6 +119,8 @@ static class Program
         for (; i < args.Length && args[i].StartsWith('-'); i++)
             if (args[i] == "--debug")
                 debug = true;
+            else if (args[i] == "--no-rbs-checks")
+                Compiler.RbsChecks = false;
             else if (args[i] == "-I" && i + 1 < args.Length)
                 directories.AddRange(args[++i].Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries));
             else if (args[i].StartsWith("-I") && args[i].Length > 2)
@@ -195,6 +205,8 @@ static class Program
         {
             if (arg == "--no-source")
                 library.EmbedSource = false;
+            else if (arg == "--no-rbs-checks")
+                library.RbsChecks = false;
             else if (!arg.StartsWith('-'))
                 library.Files.Add(arg);
             else if (!rest.TryDequeue(out var value) || !Set(library, arg, value))
@@ -271,7 +283,7 @@ static class Program
     static int BuildFile(string source, string name, string output, bool pdb)
     {
         var bytes = new MemoryStream();
-        var program = Loader.Parse(File.ReadAllBytes(source), name);
+        var program = Loader.Parse(File.ReadAllBytes(source), name, types: Compiler.ChecksTypes(name));
         foreach (var (line, warning) in Compiler.StringsWithoutVariables(program))
             RT.WarnOfSource($"{name}:{line}", warning, false);
         Compiler.CompileTo(
