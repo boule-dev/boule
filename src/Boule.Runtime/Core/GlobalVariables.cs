@@ -209,11 +209,17 @@ public static partial class RT
     [CompiledCode(3)]
     public static void RestoreError(Value outer) => CurError = outer.O as RObject;
 
-    /// <summary>Sets $! for an ensure that runs because of an error, unless that is a break or throw on its way.</summary>
-    [CompiledCode(3)]
-    public static void SetError(Exception e)
+    /// <summary>
+    ///     Sets $! for an ensure that runs because of an error, or because of a break or throw on its way. One of these that left a rescue
+    ///     has ended it.
+    /// </summary>
+    /// <param name="outer">From SaveError, at the begin that the ensure belongs to.</param>
+    [CompiledCode(19)]
+    public static void SetErrorOrRestore(Exception e, Value outer)
     {
-        if (e is not Unwind)
+        if (e is Unwind)
+            RestoreError(outer);
+        else
             CurError = ErrorFrom(e);
     }
 

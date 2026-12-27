@@ -235,7 +235,11 @@ public class InterfaceTests
         );
 
     /// <summary>Raises an error that says which syntax Boule does not know. Any syntax used for this would be supported one day.</summary>
-    static readonly string[] NotTried = ["static Boule.Runtime.RT.NotSupported(System.String) : System.Void"];
+    static readonly string[] NotTried =
+    [
+        "static Boule.Runtime.RT.NotSupported(System.String) : System.Void",
+        "static Boule.Runtime.RT.SetError(System.Exception) : System.Void", // came and went between two sets of saved DLLs
+    ];
 
     /// <summary>
     /// Otherwise nobody notices when a member gets another meaning. New members, which no saved DLL can have, need a snippet in

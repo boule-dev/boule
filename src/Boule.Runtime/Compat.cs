@@ -11,4 +11,12 @@ public static partial class RT
 
     [CompiledCode(1), MethodImpl(256)]
     public static void FlipSet(FlipSite site, bool on) => site.On = on;
+
+    /// <summary>Until interface 18, an ensure used this. A throw that had left a rescue did not end it.</summary>
+    [CompiledCode(3)]
+    public static void SetError(Exception e)
+    {
+        if (e is not Unwind)
+            CurError = ErrorFrom(e);
+    }
 }
