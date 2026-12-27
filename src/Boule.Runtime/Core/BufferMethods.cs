@@ -582,18 +582,12 @@ public static partial class RT
         // the buffer and the String that it changes, or nil if it does not
         DA(own, "__for", 2, 2, (s, b, a) =>
         {
-            var text = ToStr(a[0]);
+            var text = ToStrItself(a[0]);
             bool changes = Truthy(a[1]) && !text.IsFrozen;
             if (changes)
-            {
-                Fz(text); // it can be locked already
-                (text.Locked, text.Frozen) = (true, true);
-            }
+                text.Lock();
             else if (!text.IsFrozen)
-            {
-                text.Shared = true;
-                text = new RString(text.B, text.L) { Enc = text.Enc, Frozen = true };
-            }
+                text = text.ReadOnly();
             var buffer = NewBuffer((RClass)s.O);
             buffer.Part = new(text, 0, (nuint)text.L, !changes);
             buffer.Flags = BufferObj.External | (changes ? 0 : BufferObj.ReadOnly);
@@ -602,7 +596,7 @@ public static partial class RT
         D1(own, "__unlock", (s, a) =>
         {
             if (a.O is RString { Locked: true } text)
-                (text.Locked, text.Frozen) = (false, false);
+                text.Unlock();
             return Nil;
         });
         D1(own, "__string", (s, a) =>

@@ -2,8 +2,14 @@ using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
 
-/// <summary>A Ruby string: a mutable byte buffer with an encoding. Only B[0..L] is meaningful.</summary>
-public sealed class RString : RBasic
+/// <summary>
+/// A Ruby string: a mutable byte buffer with an encoding. Only B[0..L] is meaningful.
+///
+/// Another thread can change a String at any time (see <see cref="RShared"/>), unless it is frozen. Whoever needs more than one of these
+/// members therefore reads them from <see cref="Settled"/>, which is what RT.S, ToStr and StrOf return, too. A String that others may know is
+/// changed with the methods under "changing". Setting Enc is only for new strings.
+/// </summary>
+public sealed class RString : RShared
 {
     /// <summary>What literals and new strings get. Null until the encodings have been created.</summary>
     public static REnc DefaultEnc;
@@ -12,47 +18,71 @@ public sealed class RString : RBasic
     {
         [MethodImpl(256)]
         get => Unsafe.As<byte[]>(Content);
-        set => Content = value;
+        private set => Content = value;
     }
 
-    public int L;
+    public int L { get; private set; }
 
     /// <summary>
-    /// A match still refers to this buffer. Appending is fine, because a match knows its own length, and so is taking a new
-    /// buffer. Changing bytes in place is not.
+    /// A match or a settled string still refers to this buffer. Appending is fine, because they know their own length, and so is taking
+    /// a new buffer. Changing bytes in place is not.
     /// </summary>
-    public bool Shared;
+    internal bool Shared
+    {
+        get => shared;
+        set => shared = value;
+    }
+
+    /// <summary>For those who keep the buffer. Even a C extension that has had it before gets another one then to write into.</summary>
+    internal void Share()
+    {
+        Shared = true;
+        if (!RT.Threads) // otherwise the string is settled, so no C extension has the buffer, or frozen
+            flags &= unchecked((byte)~IsInC);
+    }
+
+    const byte IsFromNet = 1,
+        IsHeld = 2,
+        IsLocked = 4,
+        IsInC = 8;
 
     /// <summary>Made from a .NET string, which is why it is frozen. Only for the error message.</summary>
-    internal bool FromNet;
+    internal bool FromNet
+    {
+        get => (flags & IsFromNet) != 0;
+        init => flags = value ? IsFromNet : (byte)0;
+    }
 
     /// <summary>.NET has passed it as a RubyString, and gets that object back.</summary>
-    internal bool Held;
+    internal bool Held => (flags & IsHeld) != 0;
+
+    internal void SetHeld()
+    {
+        using (Hold())
+            flags |= IsHeld;
+    }
 
     /// <summary>
     /// An IO::Buffer changes this string, so nobody else may. Frozen is set as well, because every method that changes a string looks at that.
     /// </summary>
-    internal bool Locked;
+    internal bool Locked => (flags & IsLocked) != 0;
+
+    /// <summary>
+    /// A C extension may have the address of the bytes, so they must stay where they are until the string gets others, and can change at any time.
+    /// </summary>
+    bool InC => (flags & IsInC) != 0;
 
     /// <summary>What frozen? says.</summary>
     internal bool IsFrozen => Frozen && !Locked;
 
-    byte encoding; // its number, which takes less space than a reference. 0 means DefaultEnc
-    REnc enc
-    {
-        get => REnc.ByNumber[encoding];
-        set => encoding = value == null ? (byte)0 : value.Number;
-    }
+    /// <summary>
+    /// What is known about the contents, in one number so that no thread sees half of it. The lowest two bits are the range: 0 unknown,
+    /// 1 ASCII only, 2 valid, 3 broken. Above is the number of characters plus 1, or 0 if it is unknown.
+    /// </summary>
+    int facts;
 
-    byte range; // 0 unknown, 1 ASCII only, 2 valid, 3 broken
-    int chars = -1;
-
-    void Grow(int capacity)
-    {
-        var all = B;
-        Array.Resize(ref all, capacity);
-        B = all;
-    }
+    /// <summary>Among the facts: a thread has already read the contents without finding out more.</summary>
+    const int ReadOnce = 4;
 
     public RString(byte[] b, int l = -1)
         : base(RT.CString)
@@ -64,22 +94,722 @@ public sealed class RString : RBasic
     public RString(string s)
         : this(System.Text.Encoding.UTF8.GetBytes(s)) { }
 
+    /// <summary>For Settled.</summary>
+    RString(RClass c, byte[] b, int l, byte encoding, int facts, int version)
+        : base(c)
+    {
+        B = b;
+        L = l;
+        this.encoding = encoding;
+        this.facts = facts;
+        VersionOfOrigin = version;
+        Frozen = Shared = true;
+    }
+
     public REnc Enc
     {
-        get => enc ?? DefaultEnc;
+        get => REnc.ByNumber[encoding] ?? DefaultEnc;
         set
         {
-            enc = value;
-            range = 0;
-            chars = -1;
+            encoding = NumberOf(value);
+            facts = 0;
         }
     }
 
-    public Span<byte> Sp => B.AsSpan(0, L);
+    /// <summary>The number of an encoding takes less space than a reference. 0 means DefaultEnc.</summary>
+    static byte NumberOf(REnc e) => e == null || e == DefaultEnc ? (byte)0 : e.Number;
+
+    // ---- reading what other threads change
+
+    /// <summary>Whether another thread could change it.</summary>
+    bool CanChange
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        // Unlock changes Frozen before Locked, so looking again tells whether it ran in between
+        get => RT.Threads && (!Volatile.Read(ref Frozen) || Locked || !Volatile.Read(ref Frozen));
+    }
+
+    /// <summary>
+    /// This string, or if another thread could change it, one with the present contents that stays as it is. It is only for reading: it is
+    /// frozen, and the program must never get it. A long one shares the bytes, because who changes a string leaves those alone that a reader
+    /// may have.
+    /// </summary>
+    public RString Settled
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => CanChange ? Settle(false) : this;
+    }
+
+    /// <summary>Settled, or what it returned the last time if that is still right.</summary>
+    internal RString SettledAfter(RString last) =>
+        !CanChange ? this
+        : last != null && last != this && last.B == B && !Locked && !InC && IsStill(last.VersionOfOrigin) ? last
+        : Settle(false);
+
+    /// <summary>Settled, for those who need the number of characters: this string remembers it.</summary>
+    internal RString Counted
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => CanChange ? Settle(true) : this;
+    }
+
+    /// <summary>Up to this length, copying costs less than telling the writers to leave the bytes alone, or to remember what was found out.</summary>
+    const int Short = 64;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    RString Settle(bool count)
+    {
+        if (IsStable(out int version) && L <= Short)
+        {
+            var (all, length, number, facts) = (B, L, encoding, this.facts);
+            var copy = new byte[Math.Min((uint)length, Short)];
+            if (copy.Length <= all.Length)
+            {
+                all.AsSpan(0, copy.Length).CopyTo(copy);
+                if (Unchanged(version))
+                    return new(Class, copy, copy.Length, number, Locked || InC ? 0 : facts, version);
+            }
+        }
+        return SettleAndLearn(count);
+    }
+
+    /// <summary>Settle, where this string remembers what was found out.</summary>
+    RString SettleAndLearn(bool count)
+    {
+        int seen = Look(out var b, out int l, out byte e, out int known);
+        if (known < 0)
+            return new(Class, b, l, e, 0, seen);
+        var now = new RString(Class, b, l, e, known, seen);
+        if (count)
+            now.Chars();
+        else if ((known & 3) == 0)
+        {
+            // what is found out about a settled string would be lost, but for a long one that changes before it is read again it takes too long
+            if (known == 0 && l > Short)
+                now.facts = ReadOnce;
+            else
+                _ = now.Range;
+        }
+        if (now.facts != known && TryHoldAt(seen))
+        {
+            facts = now.facts;
+            Release(seen); // the contents are still the same
+        }
+        return now;
+    }
+
+    /// <summary>
+    /// Reads everything as it is at one moment, and returns the version. Nobody will change these bytes in the buffer afterwards. If an IO::Buffer or
+    /// a C extension could, they are a copy, and known is -1.
+    /// </summary>
+    int Look(out byte[] b, out int l, out byte e, out int known)
+    {
+        var wait = new Patience();
+        while (true)
+        {
+            int now = Stable(ref wait);
+            (b, l, e, known) = (B, L, encoding, facts);
+            if (Locked || InC)
+            {
+                b = Raw.ToArray();
+                l = b.Length;
+                known = -1;
+            }
+            else if (!Shared)
+            {
+                // Who changes bytes in place takes hold first and then looks at Shared, so either that thread sees this or the
+                // version is another one below.
+                Shared = true;
+                Interlocked.MemoryBarrier();
+            }
+            if (Unchanged(now))
+                return now;
+        }
+    }
+
+    /// <summary>The bytes at this moment.</summary>
+    public Span<byte> Sp
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => CanChange ? SettledBytes() : B.AsSpan(0, L);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    Span<byte> SettledBytes()
+    {
+        Look(out var b, out int l, out _, out _);
+        return b.AsSpan(0, l);
+    }
+
+    /// <summary>
+    /// What a function reads from this string at one moment. Unlike with Settled, who changes bytes in place does not have to copy a long string
+    /// afterwards, so this is for those who need little of it. The function can run more than once, so it must not run Ruby code, and what it returns must not
+    /// refer to the string that it gets.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal T Glance<A, T>(A arg, Func<RString, A, T> read) => CanChange ? GlanceAtShared(arg, read) : read(this, arg);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    T GlanceAtShared<A, T>(A arg, Func<RString, A, T> read)
+    {
+        for (int tries = 0; tries < 5 && L > Short && !Locked; tries++)
+        {
+            if (!IsStable(out int seen))
+                continue;
+            var (b, l, e, known) = (B, L, encoding, facts);
+            if (!Unchanged(seen))
+                continue;
+            var now = new RString(Class, b, l, e, known, seen);
+            T found;
+            try
+            {
+                found = read(now, arg);
+            }
+            catch when (!Unchanged(seen))
+            {
+                continue;
+            }
+            if (!Unchanged(seen))
+                continue;
+            if (now.facts != known && TryHoldAt(seen))
+            {
+                facts = now.facts;
+                Release(seen); // the contents are still the same
+            }
+            return found;
+        }
+        return read(Settled, arg);
+    }
+
+    /// <summary>Both strings as they are at one moment.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static (RString, RString) Together(RString a, RString b) => RT.Threads ? SettleBoth(a, b) : (a, b);
+
+    static (RString, RString) SettleBoth(RString a, RString b)
+    {
+        while (true)
+        {
+            var (x, y) = (a.Settled, b.Settled);
+            if (x == a || y == b || a.IsStill(x.VersionOfOrigin))
+                return (x, y);
+        }
+    }
+
+    /// <summary>Whether both have the same text.</summary>
+    internal static bool Same(RString a, RString b)
+    {
+        if (!RT.Threads)
+            return a.B.AsSpan(0, a.L).SequenceEqual(b.B.AsSpan(0, b.L)) && (a.encoding == b.encoding || SameKind(a, b));
+        // mostly this is enough, without new objects
+        if (a.IsStable(out int seenA) && b.IsStable(out int seenB))
+        {
+            bool same = a.Raw.SequenceEqual(b.Raw);
+            if (a.Unchanged(seenA) && b.Unchanged(seenB) && (!same || a.encoding == b.encoding))
+                return same;
+        }
+        (a, b) = Together(a, b);
+        return a.Sp.SequenceEqual(b.Sp) && SameKind(a, b);
+    }
+
+    /// <summary>The bytes, for those who look afterwards whether they were right: another thread may be changing them.</summary>
+    Span<byte> Raw
+    {
+        get
+        {
+            var all = B;
+            return all.AsSpan(0, Math.Min(L, all.Length));
+        }
+    }
+
+    internal int HashOfBytes()
+    {
+        if (CanChange && IsStable(out int seen))
+        {
+            int found = Hash(Raw);
+            if (Unchanged(seen))
+                return found;
+        }
+        return Hash(Sp);
+
+        static int Hash(ReadOnlySpan<byte> bytes)
+        {
+            var h = new HashCode();
+            h.AddBytes(bytes);
+            return h.ToHashCode();
+        }
+    }
+
+    static bool SameKind(RString a, RString b) => ReferenceEquals(a.Enc, b.Enc) || a.L == 0 || a.Ascii && b.Ascii;
+
+    /// <summary>What + does.</summary>
+    internal static RString Sum(RString a, RString b)
+    {
+        while (true)
+        {
+            bool shared = RT.Threads;
+            int seenA = 0,
+                seenB = 0;
+            if ((!shared || a.IsStable(out seenA) && b.IsStable(out seenB)) && a.encoding == b.encoding)
+            {
+                ReadOnlySpan<byte> x = a.Raw,
+                    y = b.Raw;
+                var all = new byte[x.Length + y.Length];
+                x.CopyTo(all);
+                y.CopyTo(all.AsSpan(x.Length));
+                byte number = a.encoding;
+                if (!shared || a.Unchanged(seenA) && b.Unchanged(seenB))
+                    return new(all) { encoding = number };
+            }
+            (a, b) = Together(a, b);
+            if (a.encoding != b.encoding)
+                return a.Copy().With(b);
+        }
+    }
+
+    /// <summary>A byte, or -1 if there is none. A negative index counts from the end.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal int ByteAt(long i)
+    {
+        if (RT.Threads)
+            return ByteOfShared(i);
+        long at = i < 0 ? i + L : i;
+        return (ulong)at < (ulong)L ? B[at] : -1;
+    }
+
+    int ByteOfShared(long i)
+    {
+        var wait = new Patience();
+        while (true)
+        {
+            int now = Stable(ref wait);
+            var bytes = Raw;
+            long at = i < 0 ? i + bytes.Length : i;
+            int found = (ulong)at < (ulong)bytes.Length ? bytes[(int)at] : -1;
+            if (Unchanged(now))
+                return found;
+        }
+    }
+
+    // ---- changing: each of these is one step for other threads
+
+    /// <summary>To change the fields until it is disposed. Another thread may have frozen the string since the caller looked.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    Holder HoldToChange()
+    {
+        var hold = Hold();
+        if (RT.Threads && IsFrozen)
+            Refuse(hold);
+        return hold;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void Refuse(Holder hold)
+    {
+        hold.Dispose();
+        RT.Fz(this);
+    }
+
+    /// <summary>TryHoldAt for the version that a settled string shows.</summary>
+    bool TryHoldSince(RString settled)
+    {
+        if (!TryHoldAt(settled.VersionOfOrigin))
+            return false;
+        if (!IsFrozen)
+            return true;
+        Release(settled.VersionOfOrigin);
+        RT.Fz(this);
+        return false;
+    }
+
+    /// <summary>Makes room for more bytes at the end. Only the holder calls this.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void GrowBy(int more)
+    {
+        long needed = (long)L + more;
+        if (needed > Array.MaxLength)
+            throw RT.Err((RClass)RT.CObject.K["NoMemoryError"].O, "failed to allocate memory");
+        var all = B;
+        Array.Resize(ref all, (int)Math.Min(Math.Max(needed, B.Length * 2L), Array.MaxLength));
+        TakeBuffer(all);
+    }
+
+    /// <summary>Puts the bytes at the end. Only the holder calls this.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    void Put(ReadOnlySpan<byte> s)
+    {
+        if (s.Length > B.Length - L)
+            GrowBy(s.Length);
+        s.CopyTo(B.AsSpan(L));
+        L += s.Length;
+        facts = 0;
+    }
+
+    /// <summary>Takes over an array that nobody else has. Only the holder calls this.</summary>
+    void Take(byte[] b, int l)
+    {
+        TakeBuffer(b);
+        L = l;
+        facts = 0;
+    }
+
+    /// <summary>A buffer that nobody else has. Only the holder calls this.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    void TakeBuffer(byte[] b)
+    {
+        B = b;
+        Shared = false;
+        flags &= unchecked((byte)~IsInC);
+    }
+
+    /// <summary>Forgets what is known about the contents, because the bytes have changed.</summary>
+    public void Touch()
+    {
+        using (Hold())
+            facts = 0;
+    }
+
+    /// <summary>Appends bytes, and returns how long it is then.</summary>
+    public int Append(ReadOnlySpan<byte> s)
+    {
+        if (!RT.Threads)
+        {
+            Put(s);
+            return L;
+        }
+        using (HoldToChange())
+        {
+            Put(s);
+            return L;
+        }
+    }
+
+    /// <summary>Whether another string certainly goes together with this one, in the encoding of this one. If not, REnc.Need tells.</summary>
+    internal bool Fits(RString t) => encoding == t.encoding || t.Ascii && (encoding == 0 || Enc.AsciiCompatible);
+
+    /// <summary>Appends a string, and settles on a common encoding.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Append(RString t)
+    {
+        if (!RT.Threads && Fits(t) && t != this)
+            Put(t.B.AsSpan(0, t.L));
+        else
+            AppendCarefully(t);
+    }
+
+    /// <summary>Append where the encodings differ, or other threads can do something meanwhile.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void AppendCarefully(RString t)
+    {
+        if (!RT.Threads)
+        {
+            encoding = NumberOf(REnc.Need(this, t));
+            Put(t == this ? t.Sp.ToArray() : t.Sp);
+            return;
+        }
+        using (HoldToChange())
+            if (PutAtOnce(t))
+                return;
+        t = t.Settled;
+        var wait = new Patience();
+        while (true)
+        {
+            using (HoldToChange())
+                if (encoding == t.encoding || t.Ascii && Enc.AsciiCompatible)
+                {
+                    Put(t.Sp);
+                    return;
+                }
+            var now = Settled;
+            var e = REnc.Need(now, t);
+            if (TryHoldSince(now))
+            {
+                try
+                {
+                    encoding = NumberOf(e);
+                    Put(t.Sp);
+                }
+                finally
+                {
+                    Release(now.VersionOfOrigin + 2);
+                }
+                return;
+            }
+            wait.Once();
+        }
+    }
+
+    /// <summary>
+    /// Puts a string of the same encoding at the end, or returns false if that is not so simple. Does not wait for the other one, which may be this
+    /// one, or have a holder who waits for this one. Only the holder calls this.
+    /// </summary>
+    bool PutAtOnce(RString t)
+    {
+        if (!t.IsStable(out int seen) || t.encoding != encoding)
+            return false;
+        var bytes = t.Raw;
+        if (bytes.Length > B.Length - L)
+            GrowBy(bytes.Length);
+        bytes.CopyTo(B.AsSpan(L));
+        if (!t.Unchanged(seen))
+            return false;
+        L += bytes.Length;
+        facts = 0;
+        return true;
+    }
+
+    /// <summary>Append for a string that no other thread can know yet.</summary>
+    internal RString With(RString t)
+    {
+        if (!RT.Threads || !PutAtOnce(t))
+            Append(t);
+        return this;
+    }
+
+    /// <summary>New contents, in an array that nobody else has, in the same encoding.</summary>
+    public void Set(byte[] b)
+    {
+        using (HoldToChange())
+            Take(b, b.Length);
+    }
+
+    /// <summary>Takes over another string's contents and encoding.</summary>
+    public void Set(RString o)
+    {
+        o = o.Settled;
+        var bytes = o.Sp.ToArray();
+        using (HoldToChange())
+        {
+            Take(bytes, bytes.Length);
+            encoding = o.encoding;
+        }
+    }
+
+    /// <summary>What force_encoding does.</summary>
+    internal void Relabel(REnc e)
+    {
+        using (HoldToChange())
+            Enc = e;
+    }
+
+    /// <summary>
+    /// Replaces the contents and encoding by what a function makes of them, a new string, or does nothing if it returns null. If another
+    /// thread was faster, the function runs again.
+    /// </summary>
+    /// <param name="plain">
+    /// The function never runs Ruby code, nor looks at an Array, Hash or unsettled String. Then this is certain to succeed at some time, however busy
+    /// others are.
+    /// </param>
+    internal bool Update(Func<RString, RString> change, bool plain = true)
+    {
+        var wait = new Patience();
+        for (int tries = 0; RT.Threads; tries++)
+        {
+            if (tries == 10 && plain)
+                using (HoldToChange())
+                {
+                    Shared = true;
+                    return TakeFrom(change(new(Class, B, L, encoding, facts, 0)));
+                }
+            var now = Settled;
+            if (change(now) is not { } made)
+                return false;
+            if (TryReplace(now, made))
+                return true;
+            wait.Once();
+        }
+        return TakeFrom(change(this));
+    }
+
+    /// <summary>Takes over the contents of a new string, or returns false for null. Only the holder calls this, or a program with one thread.</summary>
+    internal bool TakeFrom(RString made)
+    {
+        if (made == null)
+            return false;
+        if (made.Shared || made.Frozen || made == this)
+            Take(made.Sp.ToArray(), made.L);
+        else
+            Take(made.B, made.L);
+        encoding = made.encoding;
+        return true;
+    }
+
+    /// <summary>Takes over the contents of a new string, unless they have changed since this was settled.</summary>
+    internal bool TryReplace(RString settled, RString made)
+    {
+        if (!RT.Threads)
+            return TakeFrom(made);
+        if (!TryHoldSince(settled))
+            return false;
+        try
+        {
+            return TakeFrom(made);
+        }
+        finally
+        {
+            Release(settled.VersionOfOrigin + 2);
+        }
+    }
+
+    /// <summary>Makes bytes that a match or reader has into others' own, before some are changed in place.</summary>
+    void Unshare(int capacity)
+    {
+        if (!Shared && capacity <= B.Length)
+            return;
+        var bytes = new byte[capacity <= B.Length ? B.Length : (int)Math.Min(Math.Max(capacity, B.Length * 2L), Array.MaxLength)];
+        B.AsSpan(0, L).CopyTo(bytes);
+        TakeBuffer(bytes);
+    }
+
+    /// <summary>Changes one byte, or returns false if there is none. A negative index counts from the end.</summary>
+    internal bool SetByte(long i, byte value)
+    {
+        using (HoldToChange())
+        {
+            if (i < -L || i >= L)
+                return false;
+            Unshare(L);
+            B[i < 0 ? i + L : i] = value;
+            facts = 0;
+            return true;
+        }
+    }
+
+    /// <summary>Makes it longer, with zeros, or shorter. Only the holder calls this.</summary>
+    void Extend(int length)
+    {
+        Unshare(length);
+        if (length > L)
+            B.AsSpan(L, length - L).Clear();
+        L = length;
+        facts = 0;
+    }
+
+    /// <summary>Makes it longer, with zeros, or shorter.</summary>
+    public void Resize(int length)
+    {
+        using (HoldToChange())
+            Extend(length);
+    }
+
+    /// <summary>Puts bytes at a position, over others or behind them, with zeros in between if it is beyond the end.</summary>
+    public void Overwrite(int at, ReadOnlySpan<byte> bytes)
+    {
+        using (HoldToChange())
+        {
+            if (at == L)
+            {
+                Put(bytes);
+                return;
+            }
+            Extend(Math.Max(L, at + bytes.Length));
+            bytes.CopyTo(B.AsSpan(at));
+        }
+    }
+
+    /// <summary>
+    /// The buffer, with a zero after the bytes, for C extensions. They may write there unless the string is frozen, which must not show in others that
+    /// have the same buffer. As long as the string keeps the buffer, this returns the same one.
+    /// </summary>
+    internal byte[] BytesInPlace()
+    {
+        using (Hold())
+        {
+            bool zero = L < B.Length && B[L] == 0;
+            // others do not get a buffer that C has. Shared can only be left over from one who was about to look when C got it
+            if (L == B.Length || Shared && !(zero && Frozen) && !(InC && RT.Threads))
+                Take([.. B.AsSpan(0, L), 0], L);
+            else if (!zero)
+                B[L] = 0;
+            if (!Frozen)
+                flags |= IsInC;
+            return B;
+        }
+    }
+
+    /// <summary>
+    /// The bytes with a zero after them, for C. If C may write, others get the changes, and Touch has to be called afterwards.
+    /// </summary>
+    internal byte[] Terminated(bool written)
+    {
+        // another thread could append something, and then the zero would be gone
+        if (!written && CanChange)
+            return WithZero(Sp);
+        var all = B;
+        if (!written && !Shared && L < all.Length && all[L] == 0)
+            return all;
+        using (Hold())
+        {
+            // as a settled string, it shares the buffer with one that still grows
+            bool shared = Shared && (written || RT.Threads);
+            if (shared || L == B.Length || Shared && B[L] != 0)
+                TakeBuffer(WithZero(B.AsSpan(0, L)));
+            else if (B[L] != 0)
+                B[L] = 0;
+            return B;
+        }
+
+        static byte[] WithZero(ReadOnlySpan<byte> bytes)
+        {
+            var all = new byte[bytes.Length + 1];
+            bytes.CopyTo(all);
+            return all;
+        }
+    }
+
+    /// <summary>What freeze does. Changes that other threads have begun are over then.</summary>
+    internal void Freeze()
+    {
+        using (Hold())
+            Frozen = true;
+    }
+
+    /// <summary>A frozen String with the present contents, which shares the bytes.</summary>
+    internal RString ReadOnly()
+    {
+        var now = Settled;
+        if (now == this)
+            Share();
+        return new(RT.CString, now.B, now.L, now.encoding, now.facts, 0);
+    }
+
+    /// <summary>Lets only an IO::Buffer change it.</summary>
+    internal void Lock()
+    {
+        using (HoldToChange())
+        {
+            if (Locked)
+                RT.Fz(this);
+            flags |= IsLocked;
+            Frozen = true;
+        }
+    }
+
+    internal void Unlock()
+    {
+        using (Hold())
+        {
+            Frozen = false;
+            flags &= unchecked((byte)~IsLocked);
+        }
+    }
+
+    /// <summary>The bytes for an IO::Buffer that changes them. A match or a reader keeps the old ones.</summary>
+    internal byte[] BytesToChange()
+    {
+        using (Hold())
+        {
+            Unshare(L);
+            return B;
+        }
+    }
+
+    // ---- the text
 
     /// <summary>The text for .NET code. Bytes that are not valid characters are lost, so do not build results from it.</summary>
     public override string ToString()
     {
+        if (CanChange)
+            return Settle(false).ToString();
         if (Ascii || Enc == null || Enc.Kind == REnc.Shape8.Utf8 || Enc == REnc.Binary)
             return System.Text.Encoding.UTF8.GetString(B, 0, L);
         try
@@ -96,82 +826,84 @@ public sealed class RString : RBasic
     {
         get
         {
-            if (range != 0)
-                return range;
-            var e = Enc;
-            if ((e == null || e.AsciiCompatible) && System.Text.Ascii.IsValid(Sp))
-                return range = 1;
-            if (e == null || e.Kind == REnc.Shape8.Utf8)
-                return range = (byte)(System.Text.Unicode.Utf8.IsValid(Sp) ? 2 : 3);
-            for (int i = 0; i < L; )
-            {
-                i += e.Len(B, i, L, out bool ok);
-                if (!ok)
-                    return range = 3;
-            }
-            return range = 2;
+            if ((facts & 3) is var known and not 0)
+                return known;
+            if (CanChange)
+                return SettleAndLearn(false).Range;
+            // several threads can find out about a frozen string, and all come to the same result
+            return facts = FindRange();
         }
+    }
+
+    int FindRange()
+    {
+        var all = B.AsSpan(0, L);
+        var e = encoding == 0 ? null : Enc; // null is UTF-8
+        if ((e == null || e.AsciiCompatible) && System.Text.Ascii.IsValid(all))
+            return 1;
+        if (e == REnc.Binary)
+            return 2;
+        if (e == null || e.Kind == REnc.Shape8.Utf8)
+            return System.Text.Unicode.Utf8.IsValid(all) ? 2 : 3;
+        for (int i = 0; i < L; )
+        {
+            i += e.Len(B, i, L, out bool ok);
+            if (!ok)
+                return 3;
+        }
+        return 2;
     }
 
     public bool Ascii => Range == 1;
     public bool Valid => Range != 3;
 
     /// <summary>One byte per character, so character and byte positions agree.</summary>
-    public bool OneByte => enc != null && enc.Kind == REnc.Shape8.Single || Range == 1;
-
-    public void Touch()
-    {
-        range = 0;
-        chars = -1;
-    }
-
-    public void Append(ReadOnlySpan<byte> s)
-    {
-        if (L + s.Length > B.Length)
-            Grow(Math.Max(L + s.Length, B.Length * 2));
-        s.CopyTo(B.AsSpan(L));
-        L += s.Length;
-        Touch();
-    }
-
-    public void Set(byte[] b)
-    {
-        Shared = false;
-        B = b;
-        L = b.Length;
-        Touch();
-    }
-
-    /// <summary>Takes over another string's contents and encoding.</summary>
-    public void Set(RString o)
-    {
-        enc = o.enc;
-        Set(o.Sp.ToArray());
-    }
+    public bool OneByte => REnc.ByNumber[encoding] is { Kind: REnc.Shape8.Single } || Range == 1;
 
     /// <summary>Length in bytes of the character at byte position i.</summary>
     public int CharLen(int i) =>
-        B[i] < 0x80 && (enc == null || enc.AsciiCompatible)
+        B[i] < 0x80 && (REnc.ByNumber[encoding] is not { } e || e.AsciiCompatible)
             ? 1
             : (Enc ?? REnc.Utf8).Len(B, i, L, out _);
 
     public int Chars()
     {
+        if (CanChange)
+            return CharsNow();
         if (OneByte)
             return L;
-        if (chars >= 0)
-            return chars;
+        int known = facts >>> 2; // OneByte has found out the range, so this is not ReadOnce
+        if (known != 0)
+            return known - 1;
         int n = 0;
         if (Range == 2 && Enc.Kind == REnc.Shape8.Utf8)
         {
-            foreach (var b in Sp)
+            foreach (var b in B.AsSpan(0, L))
                 if ((b & 0xC0) != 0x80)
                     n++;
         }
         else
             for (int i = 0; i < L; i += CharLen(i))
                 n++;
-        return chars = n;
+        if (n < 1 << 29)
+            facts = ((n + 1) << 2) | Range;
+        return n;
+    }
+
+    int CharsNow()
+    {
+        if (IsStable(out int now))
+        {
+            var (e, l, known) = (REnc.ByNumber[encoding], L, facts);
+            if (Unchanged(now))
+            {
+                if (e is { Kind: REnc.Shape8.Single } || (known & 3) == 1)
+                    return l;
+                if ((known & 3) != 0 && known >>> 2 != 0)
+                    return (known >>> 2) - 1;
+            }
+        }
+        return SettleAndLearn(true).Chars();
     }
 
     /// <summary>Byte position of the ch-th character, L when there are fewer.</summary>
@@ -227,9 +959,16 @@ public sealed class RString : RBasic
         return p;
     }
 
-    public RString Sub(int from, int to) => new(B[from..to]) { enc = enc };
+    public RString Sub(int from, int to) => new(B[from..to]) { encoding = encoding };
 
-    public RString New(byte[] b) => new(b) { enc = enc };
+    /// <summary>A new string with the same contents and encoding, of class String.</summary>
+    public RString Copy()
+    {
+        var now = Settled;
+        return now.Sub(0, now.L);
+    }
+
+    public RString New(byte[] b) => new(b) { encoding = encoding };
 
     /// <summary>First position at or after from where t occurs on a character boundary, or -1.</summary>
     public int Find(RString t, int from)

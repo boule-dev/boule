@@ -5,7 +5,7 @@ namespace Boule;
 
 /// <summary>
 /// A Ruby String held by .NET code. Unlike a <c>string</c>, which is a frozen String in Ruby, it can be changed, and both
-/// languages work on the same object. Not safe to change from several threads at once.
+/// languages work on the same object. Several threads can change it: each single operation is safe.
 /// </summary>
 public sealed class RubyString : IEquatable<RubyString>
 {
@@ -14,6 +14,7 @@ public sealed class RubyString : IEquatable<RubyString>
     internal RubyString(RString s)
     {
         text = s;
+        RT.Threads = true; // .NET can use it in any thread
     }
 
     /// <summary>A new, empty String.</summary>

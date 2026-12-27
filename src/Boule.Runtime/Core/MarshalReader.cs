@@ -20,7 +20,7 @@ public static partial class RT
 
         // ---- bytes
 
-        readonly RString text = source.O as RString; // null if it is an IO
+        readonly RString text = (source.O as RString)?.Settled; // null if it is an IO
         int offset;
 
         // Of an IO, only as much is read at a time as the rest of the data must have. What follows it stays in the IO.
@@ -59,7 +59,7 @@ public static partial class RT
             var one = Send(source, "getbyte");
             if (one.IsNil)
                 throw Err((RClass)CObject.K["EOFError"].O, "end of file reached");
-            return one.O is RString { L: > 0 } s ? s.B[0] : (byte)ToLong(one);
+            return one.O is RString part && part.ByteAt(0) is var b and >= 0 ? (byte)b : (byte)ToLong(one);
         }
 
         byte[] Bytes(long n)

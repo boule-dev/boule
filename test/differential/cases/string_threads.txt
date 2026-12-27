@@ -1,0 +1,80 @@
+### string_threads_change
+# many threads change one String, and nothing is lost
+def many = Array.new(4) { |i| Thread.new { yield i } }.each(&:join)
+s = +""; many { 3000.times { s << "ab" } }; p s == "ab" * 12000
+s = +"é"; many { |i| 3000.times { s << (i.even? ? "x" : "é") } }; p s.size, s.valid_encoding?, s.count("é")
+s = "".b; many { |i| 3000.times { s << (i.even? ? "x" : "\xff".b) } }; p s.bytesize, s.encoding, s.count("x")
+s = +""; many { |i| 3000.times { s << 65 + i } }; p s.each_char.tally.sort
+s = +""; many { 3000.times { s.concat("a", "b", "c") } }; p s == "abc" * 12000
+s = +""; many { 500.times { s.prepend("ab") } }; p s == "ab" * 2000
+s = +"."; many { 500.times { s.insert(-1, "ab") } }; p s == "." + "ab" * 2000
+s = "\0" * 12000; many { |i| 3000.times { |j| s.setbyte(4 * j + i, i + 1) } }; p s == "\1\2\3\4" * 3000
+s = "a" * 400; many { 100.times { s.sub!("a", "bb") } }; p s == "bb" * 400
+s = "a" * 400; many { 100.times { s[/a/] = "b" } }; p s == "b" * 400
+s = "a" * 400; many { 100.times { s["a"] = "c" } }; p s == "c" * 400
+s = +"a"; many { 3000.times { s.succ! } }; p s
+s = "x" * 400; many { 100.times { s.chop! } }; p s
+s = "x" * 400; many { 100.times { s.delete_suffix!("x") } }; p s
+s = "a1" * 1000; got = Queue.new; many { while x = s.slice!(/a\d/); got << x; end }; p got.size, s
+s = "abc" * 1000; got = Queue.new; many { while (x = s.slice!(0, 3)) && x != ""; got << x; end }; p Array.new(got.size) { got.pop }.tally, s
+require "stringio"
+io = StringIO.new; many { 3000.times { io.write("ab\n") } }; p io.string == "ab\n" * 12000
+### string_threads_read
+# a method that only reads sees one of the two texts, never a mixture
+TEXTS = ["[1,\"abcdef\",{\"a\":2}]", "é", "abc," * 50]
+s = +TEXTS[0]
+stop = false
+writer = Thread.new { TEXTS.each { s.replace(_1) } until stop }
+{
+  sub: -> { _1.sub("a", "b") }, gsub: -> { _1.gsub(/[a-f]/) { |c| c * 2 } }, to_sym: -> { _1.to_sym }, plus: -> { _1 + "a" }, part: -> { _1[2, 8] }, last: -> { _1[-1] },
+  upcase: -> { _1.upcase }, size: -> { _1.size }, bytes: -> { _1.bytes }, chars: -> { _1.chars }, inspect: -> { _1.inspect }, dup: -> { _1.dup }, scan: -> { _1.scan(/\w/) },
+  split: -> { _1.split(",") }, partition: -> { _1.partition(",") }, rpartition: -> { _1.rpartition(",") }, rindex: -> { _1.rindex("a") }, index: -> { _1.index(/a/, -3) },
+  reverse: -> { _1.reverse }, center: -> { _1.center(40) }, tr: -> { _1.tr("a-c", "x") }, unpack: -> { _1.unpack("C*") }, into: -> { "<#{_1}>" }, join: -> { [_1, 1].join("-") },
+  compare: -> { _1 <=> TEXTS[0] }, format: -> { "%s" % _1 }, encode: -> { _1.encode("UTF-16LE") }, lines: -> { _1.lines }, squeeze: -> { _1.squeeze }, end: -> { _1.end_with?("]") },
+  match: -> { _1.match(/a(.)/)&.pre_match }, key: -> { { _1 => 1 }.keys[0] }, marshal: -> { Marshal.load(Marshal.dump(_1)) }, sum: -> { _1.sum }, byte: -> { _1.getbyte(-1) }
+}.each do |name, f|
+  allowed = TEXTS.map(&f)
+  wrong = Array.new(400) { f.(s) }.uniq - allowed
+  puts "#{name}: #{wrong.size}"
+end
+stop = true
+writer.join
+### string_threads_others
+# a String that refers to itself, two that refer to each other, freezing, and a block that changes the String
+s = +"ab"; t = +"cd"
+[Thread.new { 200.times { s << t; s.slice!(2..) } }, Thread.new { 200.times { t << s; t.slice!(2..) } }].each(&:join)
+p s, t
+s = +"ab"; Thread.new { 5.times { s << s } }.join; p s.size
+q = Queue.new; s = +""
+writer = Thread.new { loop { s << "a" }; rescue FrozenError; q << s.size }
+Thread.pass while s.size < 100
+s.freeze; size = s.size
+p q.pop == size, s.size == size
+s = +"a-b-c"
+begin; s.gsub!(/[a-c]/) { s << "!"; "x" }; rescue => e; p e.class, e.message; end
+p s
+a = "text".b * 100; h = { a => 1 }; Thread.new { a << "x" }.join; p h[("text".b * 100)], h.keys[0].size
+### string_threads_steps
+# what looks again and again at a String or writes to an object of the program meanwhile
+Thread.new {}.join
+class Out; def initialize = (@s = "".b); attr_reader :s; def write(x) = (@s << x; x.bytesize); end
+all = Array.new(20_000) { |i| "a" * (i % 7 + 1) }; o = Out.new; Marshal.dump(all, o); p Marshal.load(o.s) == all
+class Changing; def initialize(x) = @x = x; def write(s) = (@x.replace("other text"); s.bytesize); end
+long = "b" * 9000; begin; Marshal.dump(long, Changing.new(long)); rescue => e; p e.class, e.message; end
+s = "\0".b * 1_000_000
+20_000.times { |i| s.setbyte(i, s.byteslice(i + 1, 4).size + s[i, 4].size + s.unpack1("N", offset: i + 5) + s.unpack("C2").size) }
+p s.sum, s.count("\0"), s[-3..], s[5], s.byteslice(19_998..20_001), s.index("\0"), s.start_with?("\n"), s.end_with?("\0\0")
+require "stringio"
+io = StringIO.new("0123456789" * 100_000); 5000.times { |i| io.pos = i * 8; x = io.read(4); io.write(x.reverse); io.ungetc(io.getc) }
+p io.string[0, 40], io.pos, io.gets("9"), io.lineno, io.read.size
+s = +""; stop = false
+writer = Thread.new { until stop; s.replace("ab,cd\n"); s.clear; end }
+got = []; 3000.times { s.each_byte { |b| got << b }; s.bytes { |b| got << b } }; p got.include?(nil)
+null = File.open(File::NULL, "w"); 3000.times { null.puts s }; $stdout, out = null, $stdout; 3000.times { puts s }; $stdout = out
+stop = true; writer.join; p :done
+### string_concat_encodings
+# several arguments first go into one String that has the encoding of the receiver
+TEXTS = [["", "UTF-8"], ["", "US-ASCII"], ["", "BINARY"], ["", "UTF-16LE"], ["a", "US-ASCII"], ["a", "BINARY"], ["é", "UTF-8"], ["\xE9", "ISO-8859-1"], ["a\0", "UTF-16LE"]].map { |t, e| t.b.force_encoding(e) }
+[:concat, :prepend].each { |m| TEXTS.product(TEXTS, TEXTS) { |a, b, c| s = a.dup; r = (s.send(m, b, c); nil) rescue $!.class; print r.inspect, s.b.inspect, s.encoding, " " }; puts }
+s = +"ab"; p s.concat(s, s, 67), s.prepend(s, s)
+begin; s.concat("x", nil); rescue TypeError; p s; end

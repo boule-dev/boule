@@ -359,7 +359,7 @@ public static partial class RT
     {
         if (a.Length <= at || a[at].IsNil)
             return null;
-        var buffer = ToStr(a[at]);
+        var buffer = ToStrItself(a[at]);
         Fz(buffer);
         return buffer;
     }

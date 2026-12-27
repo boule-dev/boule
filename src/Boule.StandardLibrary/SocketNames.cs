@@ -323,7 +323,7 @@ static unsafe partial class Sockets
     {
         does("getaddrinfo", 7, a => AddressesOf(
             a[0], a[1], (int)ToLong(a[2]), (int)ToLong(a[3]), (int)ToLong(a[4]), (int)ToLong(a[5]), a[6].IsNil ? double.PositiveInfinity : Interval(a[6])));
-        does("getnameinfo", 2, a => NamesOf((RString)a[0].O, (int)ToLong(a[1])));
+        does("getnameinfo", 2, a => NamesOf(ToStr(a[0]), (int)ToLong(a[1])));
         // whether inet_pton takes it, which knows no short forms and no zones
         does("address?", 1, a => ToStr(a[0]).ToString() is var text && !text.AsSpan().ContainsAnyExcept(addressLetters) && IPAddress.TryParse(text, out var address)
             && (text.Contains(':') || address.ToString() == text));

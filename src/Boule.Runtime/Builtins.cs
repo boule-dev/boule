@@ -388,12 +388,7 @@ public static partial class RT
         return h.N == (int)h.N ? (int)h.N : h.N.GetHashCode();
     }
 
-    static int BytesHash(RString s)
-    {
-        var h = new HashCode();
-        h.AddBytes(s.Sp);
-        return h.ToHashCode();
-    }
+    static int BytesHash(RString s) => s.HashOfBytes();
 
     static int ContainerHash(Value v)
     {
@@ -775,6 +770,7 @@ public static partial class RT
         }
         if (a.O is RString s && b.O is RString t)
         {
+            (s, t) = RString.Together(s, t);
             int r = Math.Sign(s.Sp.SequenceCompareTo(t.Sp));
             // same bytes in incomparable encodings are ordered by encoding
             if (r == 0 && !StrEq(s, t))
@@ -1085,8 +1081,13 @@ public static partial class RT
         var prim = Sing(P0);
         D1(prim, "int", (s, a) => ToInteger(a));
         D1(prim, "long", (s, a) => ToLong(a));
-        D1(prim, "str", (s, a) => ToStr(a));
-        D1(prim, "try_str", (s, a) => TryStr(a) is { } x ? x : Nil);
+        D1(prim, "str", (s, a) => ToStrItself(a));
+        D1(prim, "try_str", (s, a) => TryStrItself(a) is { } x ? x : Nil);
+        // for methods of several steps: the String with its contents of now, which the program must not get; to be told whether another
+        // thread can change it meanwhile; and to replace its contents if nobody has
+        D1(prim, "settled", (s, a) => a.O is RString text ? text.Settled : a);
+        D1(prim, "shared?", (s, a) => ((RString)a.O).Settled != a.O);
+        DA(prim, "replace_settled", 3, 3, (s, b, a) => ((RString)a[0].O).TryReplace((RString)a[1].O, (RString)a[2].O));
         D1(prim, "ary", (s, a) => ToAry(a));
         D1(prim, "hash", (s, a) => ToHash(a));
         D1(prim, "try_ary", (s, a) => TryAry(a) is { } x ? x : Nil);
@@ -1250,7 +1251,9 @@ public static partial class RT
         {
             if (s.O is RString { Locked: true })
                 Fz(s.O);
-            if (s.O != null)
+            if (s.O is RString text)
+                text.Freeze();
+            else if (s.O != null)
                 s.O.Frozen = true;
             if (s.O?.Class is { IsSing: true } own && own.Attached == s.O)
                 own.Frozen = true;
@@ -2251,7 +2254,6 @@ public static partial class RT
     static void RxS()
     {
         var T = CString;
-        RString S(Value v) => (RString)v.O;
         D1(T, "__rx", (s, a) => ToRx(a));
         DN(T, "__at", (s, b, a) => RxMatch((RRegexp)a[0].O, S(s), (int)a[1].N) is { } m ? m : Nil);
         D1(T, "__prev", (s, a) => (long)S(s).PrevChar((int)a.N));
@@ -2306,7 +2308,7 @@ public static partial class RT
             }
             lastM = lm;
             if (lm == null)
-                return Nil;
+                return str.Copy();
             if (last < str.L)
                 o.Append(str.B.AsSpan(last, str.L - last));
             return o;

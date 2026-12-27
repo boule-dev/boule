@@ -50,7 +50,10 @@ static class Zlib
         if (ClassOf(data).Is((RClass)CObject.K["IO"].O))
         {
             while (Send(data, "read", 8192L) is { IsNil: false } part)
-                sum = add(sum, ToStr(part).B, ToStr(part).L);
+            {
+                var bytes = ToStr(part);
+                sum = add(sum, bytes.B, bytes.L);
+            }
             return sum;
         }
         var text = ToStr(data);
@@ -84,7 +87,7 @@ static class Zlib
         if (options != null)
             foreach (var (key, value) in options.Items())
                 buffer = key.O == RSymbol.Get("buffer") ? value : throw Err(CArgumentError, $"unknown keyword: {Inspect(key)}");
-        var given = buffer.IsNil ? null : ToStr(buffer);
+        var given = buffer.IsNil ? null : ToStrItself(buffer);
         if (given == s.Given)
             return;
         if (given != null)
@@ -308,7 +311,7 @@ static class Zlib
             if (a.Length != 1)
                 throw ArgErr(a.Length, 1);
             UseBuffer(Ready(s), options);
-            return a[0].IsNil ? Nil : ToStr(a[0]);
+            return a[0].IsNil ? Nil : ToStrItself(a[0]);
         });
         D0(c, "__pass_input", s =>
         {

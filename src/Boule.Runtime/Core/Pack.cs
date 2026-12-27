@@ -131,7 +131,7 @@ public static partial class RT
                 case 'a' or 'A' or 'Z':
                 {
                     var v = Next();
-                    var s = v.IsNil ? new RString([]) : v.O as RString ?? ToStr(v);
+                    var s = v.IsNil ? new RString([]) : ToStr(v);
                     int n = d.Star ? s.L + (d.C == 'Z' ? 1 : 0) : d.Count;
                     o.Write(s.B, 0, Math.Min(n, s.L));
                     for (int k = s.L; k < n; k++)
@@ -292,9 +292,7 @@ public static partial class RT
         var r = o.ToArray();
         if (buffer != null)
         {
-            var e = buffer.Enc;
             buffer.Set(r);
-            buffer.Enc = e;
             return buffer;
         }
         return new RString(r) { Enc = enc };
@@ -366,6 +364,12 @@ public static partial class RT
         if (col > 0)
             o.Write("=\n"u8);
     }
+
+    /// <summary>unpack1, or unpack without a block.</summary>
+    static Value Unpack1(RString s, Value[] a, bool one = true) =>
+        Threads && a.Length == 2 && a[0].O is RString && a[1].O is RHash h && h.Try(RSymbol.Get("offset"), out var at) && IsI(at) || a is [{ O: RString }]
+            ? s.Glance((a, one), static (s, x) => Unpack(s, x.a, null, x.one))
+            : Unpack(s.Settled, a, null, one);
 
     static Value Unpack(RString s, Value[] a, Proc block, bool one)
     {

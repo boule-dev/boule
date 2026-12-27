@@ -153,7 +153,10 @@ public static unsafe partial class Api
     {
         if (IsObject(v))
         {
-            Peek(v).Frozen = true;
+            if (Peek(v) is RString s)
+                s.Freeze();
+            else
+                Peek(v).Frozen = true;
             Handles.Refresh((byte*)v);
         }
         return v;

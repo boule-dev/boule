@@ -344,18 +344,7 @@ static unsafe class Handles
     /// </summary>
     internal static byte* Bytes(byte* slot, RString s)
     {
-        var all = s.B;
-        if (all.Length == s.L || all[s.L] != 0 || s.Shared && !s.Frozen) // C may write there, which must not show in others
-        {
-            if (all.Length == s.L || s.Shared)
-            {
-                var copy = GC.AllocateUninitializedArray<byte>(s.L + 1);
-                s.Sp.CopyTo(copy);
-                s.B = all = copy;
-                s.Shared = false;
-            }
-            all[s.L] = 0;
-        }
+        var all = s.BytesInPlace();
         ref nint pin = ref At<nint>(slot, Pin);
         if (pin == 0)
             pin = GCHandle.ToIntPtr(GCHandle.Alloc(null, GCHandleType.Pinned));

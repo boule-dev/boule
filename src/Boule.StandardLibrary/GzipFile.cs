@@ -141,7 +141,7 @@ static class GzipFile
             try
             {
                 text = Send(gz.Io, "readpartial", a);
-                return text.O as RString ?? throw WrongType(text);
+                return (text.O as RString ?? throw WrongType(text)).Settled;
             }
             catch (RubyError e) when (e.Exc.Class.Is((RClass)CObject.K["EOFError"].O))
             {
@@ -152,7 +152,7 @@ static class GzipFile
                 gz.OnlyRead = !Responds(gz.Io, "readpartial");
             }
         text = Send(gz.Io, "read", a);
-        return text.IsNil ? null : text.O as RString ?? throw WrongType(text);
+        return text.IsNil ? null : (text.O as RString ?? throw WrongType(text)).Settled;
     }
 
     static RubyError WrongType(Value v) => Err(CTypeError, $"wrong argument type {Named(v)} (expected String)");
@@ -322,7 +322,7 @@ static class GzipFile
     static RString Converted(GzipObj gz, RString text)
     {
         if (gz.Inside == null)
-            text.Enc = gz.Enc;
+            text.Relabel(gz.Enc);
         else
             text = Convert(text, gz.Inside, gz.Enc, gz.Conversion);
         return text;
@@ -730,7 +730,7 @@ static class GzipFile
     }
 
     /// <summary>The first byte of a String, or that of a number.</summary>
-    static byte ByteOf(Value v) => v.O is RString { L: > 0 } s ? s.B[0] : (byte)ToInt(v);
+    static byte ByteOf(Value v) => v.O is RString s && s.ByteAt(0) is var b and >= 0 ? (byte)b : (byte)ToInt(v);
 
     static void DefineReader(RClass c)
     {

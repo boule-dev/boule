@@ -630,18 +630,21 @@ public static partial class RT
     public static RHash TryHash(Value v) =>
         v.O as RHash ?? TryConvert<RHash>(v, "to_hash", "Hash")?.O as RHash;
 
-    public static RString TryStr(Value v) =>
+    /// <summary>ToStr, or null if this is no String.</summary>
+    public static RString TryStr(Value v) => TryStrItself(v)?.Settled;
+
+    static RString TryStrItself(Value v) =>
         v.O as RString ?? TryConvert<RString>(v, "to_str", "String")?.O as RString;
 
-    /// <summary>to_s, falling back to the default form when it does not return a String.</summary>
+    /// <summary>to_s, falling back to the default form when it does not return a String. Only for reading, like ToStr.</summary>
     public static RString StrOf(Value v)
     {
         if (v.O is RString s)
-            return s;
+            return s.Settled;
         if (v.O is RSymbol y)
             return SymStr(y);
         if (v.O is RObject)
-            return Send(v, "to_s").O as RString ?? new RString(AnyS(v));
+            return (Send(v, "to_s").O as RString)?.Settled ?? new RString(AnyS(v));
         var t = new RString(ToS(v));
         if (t.Ascii)
             t.Enc = REnc.Ascii;
@@ -657,9 +660,12 @@ public static partial class RT
             return ToInteger(v);
         if (v.IsNil)
             throw Err(CTypeError, "can't convert nil into Integer");
-        if (v.O is RString s)
+        if (v.O is RString)
+        {
+            var s = ToStr(v);
             return ParseInteger(s, 0, true)
                 ?? throw Err(CArgumentError, $"invalid value for Integer(): {InspectStr(s)}");
+        }
         foreach (var m in new[] { "to_int", "to_i" })
             if (Responds(v, m))
             {
@@ -684,9 +690,12 @@ public static partial class RT
             return DD(v);
         if (v.IsNil)
             throw Err(CTypeError, "can't convert nil into Float");
-        if (v.O is RString s)
+        if (v.O is RString)
+        {
+            var s = ToStr(v);
             return ParseFloat(s, true)?.D
                 ?? throw Err(CArgumentError, $"invalid value for Float(): {InspectStr(s)}");
+        }
         if (v.O is RObject && Responds(v, "to_f") && (ClassOf(v).Is(CNumeric) || true))
         {
             var r = Send(v, "to_f");

@@ -7,7 +7,11 @@ namespace Boule.StandardLibrary;
 
 public sealed class StringScannerObj(RClass c) : RObject(c)
 {
-    public RString Text; // null before initialize
+    /// <summary>The String that the program gave, or null before initialize.</summary>
+    public RString Whole;
+
+    /// <summary>Whole as it was when the method began: see <see cref="RString.Settled"/>.</summary>
+    public RString Text;
     public int Position,
         Before; // the position before the last match
 
@@ -59,6 +63,8 @@ static class StringScanner
     static StringScannerObj Scanner(Value v)
     {
         var s = (StringScannerObj)v.O;
+        if (s.Text != s.Whole || s.Text == null || RT.Threads)
+            s.Text = s.Whole?.SettledAfter(s.Text);
         return s.Text != null ? s : throw Err(CArgumentError, "uninitialized StringScanner object");
     }
 
@@ -162,8 +168,9 @@ static class StringScanner
     static string Inspect(StringScannerObj s)
     {
         var name = s.Class.Real().Label;
-        if (s.Text == null)
+        if (s.Whole == null)
             return $"#<{name} (uninitialized)>";
+        s = Scanner(s);
         if (s.AtEnd)
             return $"#<{name} fin>";
         var before = s.Text.Sp[..s.Position];
@@ -199,7 +206,7 @@ static class StringScanner
                 throw ArgErr(a.Length, "1..2");
             var s = (StringScannerObj)self.O;
             s.FixedAnchor = options != null && options.Try(RSymbol.Get("fixed_anchor"), out var anchor) && Truthy(anchor);
-            s.Text = ToStr(a[0]);
+            s.Whole = ToStrItself(a[0]);
             return Nil;
         });
         D1(c, "initialize_copy", (self, other) =>
@@ -207,25 +214,25 @@ static class StringScanner
             if (other.O is not StringScannerObj from)
                 throw Err(CTypeError, $"wrong argument type {Kind(other)} (expected StringScanner)");
             var s = (StringScannerObj)self.O;
-            (s.Text, s.Position, s.Before) = (from.Text, from.Position, from.Before);
+            (s.Whole, s.Position, s.Before) = (from.Whole, from.Position, from.Before);
             (s.Matched, s.Groups, s.Count) = (from.Matched, from.Groups, from.Count);
             // like in CRuby, a copy knows neither the pattern nor fixed_anchor
             return self;
         });
 
         // the text and the position
-        D0(c, "string", s => Scanner(s).Text);
+        D0(c, "string", s => Scanner(s).Whole);
         D1(c, "string=", (self, a) =>
         {
             var s = (StringScannerObj)self.O;
-            s.Text = ToStr(a);
+            s.Whole = ToStrItself(a);
             s.Position = 0;
             s.Forget();
             return a;
         });
         D1(c, "concat", (s, a) =>
         {
-            Send(Scanner(s).Text, "<<", ToStr(a));
+            Send(Scanner(s).Whole, "<<", ToStrItself(a));
             return s;
         });
         Also(c, "concat", "<<");

@@ -40,7 +40,7 @@ public sealed class JsonState(RClass c) : RObject(c)
         var s = JsonWriter.CheckString(v);
         return s.L == 0 ? null
             : s.Frozen ? s
-            : new RString(s.Sp.ToArray()) { Enc = s.Enc, Frozen = true };
+            : Frozen(s.Copy());
     }
 
     internal static long Number(Value v) => Truthy(v) ? ToLong(v) : 0;
@@ -304,9 +304,10 @@ sealed class JsonWriter
             switch (o.O)
             {
                 case RString s when c == CString:
-                    if (Fits(s) || converted)
+                    var now = s.Settled;
+                    if (Fits(now) || converted)
                     {
-                        WriteString(s);
+                        WriteString(now);
                         return;
                     }
                     o = Encoded(s, false, false);
@@ -610,8 +611,9 @@ sealed class JsonWriter
     /// <summary>The string in UTF-8, or what as_json makes of it.</summary>
     Value Encoded(RString s, bool converted, bool key)
     {
-        if (Fits(s))
-            return s;
+        var now = s.Settled;
+        if (Fits(now))
+            return now; // only to be written
         if (!converted && state.Strict && state.AsJson != null && AsJson(s, false) is var other && other.O != s)
         {
             if (other.O is RString text)
@@ -657,6 +659,7 @@ sealed class JsonWriter
 
     void WriteString(RString s)
     {
+        s = s.Settled;
         if (!s.Valid)
             throw Error(s, "source sequence is illegal/malformed utf-8");
         Add('"');

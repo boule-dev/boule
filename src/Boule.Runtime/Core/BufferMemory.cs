@@ -188,13 +188,9 @@ readonly ref struct BufferBytes
         switch (memory)
         {
             case RString s:
+                var text = write ? s.BytesToChange() : s.B;
                 if (write)
-                {
-                    if (s.Shared) // a match or a read-only buffer has the old bytes
-                        s.Set(s.Sp.ToArray());
                     written = s;
-                }
-                var text = s.B;
                 if (offset + Size > (nuint)text.Length)
                     throw Gone();
                 start = ref MemoryMarshal.GetArrayDataReference(text);

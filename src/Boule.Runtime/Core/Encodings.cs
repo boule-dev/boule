@@ -382,16 +382,15 @@ public sealed class REnc : RObject
     /// <summary>The encoding two strings can be combined in, or null.</summary>
     public static REnc Compatible(RString a, RString b)
     {
-        if (a.Enc == b.Enc)
-            return a.Enc;
-        if (b.L == 0)
-            return a.Enc;
+        var (x, y) = (a.Enc, b.Enc);
+        if (x == y || b.L == 0)
+            return x;
         if (a.L == 0)
-            return a.Enc.AsciiCompatible && b.Ascii ? a.Enc : b.Enc;
-        if (!a.Enc.AsciiCompatible || !b.Enc.AsciiCompatible)
+            return x.AsciiCompatible && b.Ascii ? x : y;
+        if (!x.AsciiCompatible || !y.AsciiCompatible)
             return null;
-        return b.Ascii ? a.Enc
-            : a.Ascii ? b.Enc
+        return b.Ascii ? x
+            : a.Ascii ? y
             : null;
     }
 

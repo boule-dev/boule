@@ -1759,44 +1759,60 @@ class String
   def __each_match(r)
     r = __rx(r)
     p = 0
-    n = bytesize
+    s = Primitive.settled(self)
+    n = s.bytesize
     while p <= n
-      m = __at(r, p)
+      m = s.__at(r, p)
       break unless m
       yield m
-      p = m.__e > m.__b ? m.__e : m.__e + __clen(m.__e)
+      p = m.__e > m.__b ? m.__e : m.__e + s.__clen(m.__e)
+    end
+  end
+  # Changes a String as a whole while other threads can change it too: the block gets a copy to change, and maybe another one if somebody
+  # was faster.
+  def __change
+    while true
+      s = Primitive.settled(self)
+      o = String.new(s)
+      r = yield o
+      return r if o == s && o.encoding == s.encoding || Primitive.replace_settled(self, s, o)
     end
   end
   Primitive.for_caller self, def gsub(r, t = (none = true; nil), &b)
     return to_enum(:gsub, r) if none && !b
     r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
     return __subb(r, t, false, &b) if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
-    __gs(__rx(r), Primitive.str(t), true) || String.new(self)
+    __gs(__rx(r), Primitive.str(t), true)
   end
   Primitive.for_caller self, def sub(r, t = (none = true; nil), &b)
     raise ArgumentError, "wrong number of arguments (given 1, expected 2)" if none && !b
     r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
     return __subb(r, t, true, &b) if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
-    __gs(__rx(r), Primitive.str(t), false) || String.new(self)
+    __gs(__rx(r), Primitive.str(t), false)
   end
   Primitive.for_caller self, def __subb(r, h, once)
     h = Primitive.hash(h) if h
-    o = "".dup.force_encoding(encoding)
+    s = Primitive.settled(self)
+    o = "".dup.force_encoding(s.encoding)
     l = 0
     lm = nil
-    __each_match(r) do |m|
+    s.__each_match(r) do |m|
       lm = m
       $~ = m
-      o << __bs(l, m.__b) << (h ? h[m[0]] : yield(m[0])).to_s
+      o << s.__bs(l, m.__b) << (h ? h[m[0]] : yield(m[0])).to_s
       l = m.__e
       break if once
     end
     $~ = lm
-    o << __bs(l, bytesize)
+    o << s.__bs(l, s.bytesize)
   end
   Primitive.for_caller self, def gsub!(r, *a, &b)
     return to_enum(:gsub!, r) if a.empty? && !b
     Primitive.check_frozen(self)
+    if !b && Primitive.shared?(self)
+      __change { |s| s.replace(s.gsub(r, *a)) }
+      return $~ && self
+    end
     o = gsub(r, *a, &b)
     return nil unless $~
     raise RuntimeError, "string modified" if frozen?
@@ -1804,6 +1820,10 @@ class String
   end
   Primitive.for_caller self, def sub!(r, *a, &b)
     Primitive.check_frozen(self)
+    if !b && Primitive.shared?(self)
+      __change { |s| s.replace(s.sub(r, *a)) }
+      return $~ && self
+    end
     o = sub(r, *a, &b)
     return nil unless $~
     Primitive.check_frozen(self)
@@ -1831,6 +1851,14 @@ class String
   Primitive.for_caller self, def []=(i, *r)
     Primitive.check_frozen(self)
     return __aset(i, *r) unless i.is_a?(Regexp)
+    if Primitive.shared?(self)
+      __change { |s| s.__put(i, *r) }
+    else
+      __put(i, *r)
+    end
+    r[-1]
+  end
+  Primitive.for_caller self, def __put(i, *r)
     v = Primitive.str(r[-1])
     m = i.match(self) or raise IndexError, "regexp not matched"
     g = r.size > 1 ? r[0] : 0
@@ -1842,31 +1870,31 @@ class String
     b, e = m.byteoffset(g)
     raise IndexError, "regexp group #{g} not matched" if b.nil?
     replace(__bs(0, b) << v << __bs(e, bytesize))
-    r[-1]
   end
   Primitive.for_caller self, def slice!(*a)
     Primitive.check_frozen(self)
     raise ArgumentError, "wrong number of arguments (given #{a.size}, expected 1..2)" if a.empty? || a.size > 2
+    return __cut(*a) unless a[0].is_a?(Regexp)
+    Primitive.shared?(self) ? __change { |s| s.__cut_match(*a) } : __cut_match(*a)
+  end
+  Primitive.for_caller self, def __cut_match(*a)
     r = self[*a]
     return nil if r.nil?
-    if a[0].is_a?(Regexp)
-      m = $~
-      self[*a] = ""
-      $~ = m
-    elsif !(r.empty? && !a[0].is_a?(Integer))
-      self[*a] = ""
-    end
+    m = $~
+    self[*a] = ""
+    $~ = m
     r
   end
   Primitive.for_caller self, def index(r, pos = 0)
     return __index(r, pos) unless r.is_a?(Regexp)
     pos = Primitive.int(pos)
-    pos += size if pos < 0
-    if pos < 0 || pos > size
+    s = Primitive.settled(self)
+    pos += s.size if pos < 0
+    if pos < 0 || pos > s.size
       $~ = nil
       return nil
     end
-    m = r.match(self, pos)
+    m = r.match(s, pos)
     m && m.begin(0)
   end
   Primitive.for_caller self, def __last_match(r, p)
@@ -1880,30 +1908,35 @@ class String
   Primitive.for_caller self, def rindex(r, pos = (none = true; nil))
     raise TypeError, "no implicit conversion from nil to integer" if pos.nil? && !none
     return(none ? __rindex(r) : __rindex(r, pos)) unless r.is_a?(Regexp)
+    s = Primitive.settled(self)
+    size = s.size
     pos = none ? size : Primitive.int(pos)
     pos += size if pos < 0
     if pos < 0
       $~ = nil
       return nil
     end
-    m = __last_match(r, __boff(pos > size ? size : pos))
+    m = s.__last_match(r, s.__boff(pos > size ? size : pos))
     m && m.begin(0)
   end
   Primitive.for_caller self, def byteindex(r, pos = 0)
     return __byteindex(r, pos) unless r.is_a?(Regexp)
     pos = Primitive.int(pos)
-    pos += bytesize if pos < 0
-    if pos < 0 || pos > bytesize
+    s = Primitive.settled(self)
+    pos += s.bytesize if pos < 0
+    if pos < 0 || pos > s.bytesize
       $~ = nil
       return nil
     end
-    Primitive.need_boundary(self, pos)
-    m = __at(r, pos)
+    Primitive.need_boundary(s, pos)
+    m = s.__at(r, pos)
     m && m.__b
   end
   Primitive.for_caller self, def byterindex(r, pos = (none = true; nil))
     raise TypeError, "no implicit conversion from nil to integer" if pos.nil? && !none
     return(none ? __byterindex(r) : __byterindex(r, pos)) unless r.is_a?(Regexp)
+    s = Primitive.settled(self)
+    bytesize = s.bytesize
     pos = none ? bytesize : Primitive.int(pos)
     pos += bytesize if pos < 0
     if pos < 0
@@ -1911,32 +1944,38 @@ class String
       return nil
     end
     pos = bytesize if pos > bytesize
-    Primitive.need_boundary(self, pos)
-    m = __last_match(r, pos)
+    Primitive.need_boundary(s, pos)
+    m = s.__last_match(r, pos)
     m && m.__b
   end
   Primitive.for_caller self, def partition(r)
     if r.is_a?(Regexp)
-      m = r.match(self)
-      return [String.new(self), "", ""] unless m
+      s = Primitive.settled(self)
+      m = r.match(s)
+      return [String.new(s), "", ""] unless m
       return [m.pre_match, m[0], m.post_match]
     end
     r = r.respond_to?(:to_str) ? Primitive.str(r) : raise(TypeError, "type mismatch: #{r.class} given")
-    i = byteindex(r) or return [String.new(self), "", ""]
-    [__bs(0, i), String.new(r), __bs(i + r.bytesize, bytesize)]
+    s = Primitive.settled(self)
+    r = Primitive.settled(r)
+    i = s.byteindex(r) or return [String.new(s), "", ""]
+    [s.__bs(0, i), String.new(r), s.__bs(i + r.bytesize, s.bytesize)]
   end
   Primitive.for_caller self, def rpartition(r)
     if r.is_a?(Regexp)
-      m = __last_match(r, bytesize)
-      return ["", "", String.new(self)] unless m
+      s = Primitive.settled(self)
+      m = s.__last_match(r, s.bytesize)
+      return ["", "", String.new(s)] unless m
       return [m.pre_match, m[0], m.post_match]
     end
     r = r.respond_to?(:to_str) ? Primitive.str(r) : raise(TypeError, "type mismatch: #{r.class} given")
-    i = byterindex(r) or return ["", "", String.new(self)]
-    [__bs(0, i), String.new(r), __bs(i + r.bytesize, bytesize)]
+    s = Primitive.settled(self)
+    r = Primitive.settled(r)
+    i = s.byterindex(r) or return ["", "", String.new(s)]
+    [s.__bs(0, i), String.new(r), s.__bs(i + r.bytesize, s.bytesize)]
   end
   def each_char; return to_enum(:each_char) { size } unless block_given?; a = __chars; i = 0; while i < a.size; yield a[i]; i += 1; end; self; end
-  def each_byte; return to_enum(:each_byte) { bytesize } unless block_given?; i = 0; while i < bytesize; yield getbyte(i); i += 1; end; self; end
+  def each_byte; return to_enum(:each_byte) { bytesize } unless block_given?; i = 0; while x = getbyte(i); yield x; i += 1; end; self; end
   def each_codepoint; return to_enum(:each_codepoint) { size } unless block_given?; __codes.__each_element { |c| yield c }; self; end
   def chars(&b); b ? each_char(&b) : __chars; end
   def bytes(&b); b ? each_byte(&b) : __bytes; end
@@ -1945,8 +1984,16 @@ class String
   def lines(*a, **kw, &b); b ? each_line(*a, **kw, &b) : __lines(*a, **kw); end
   def each_line(*a, **kw); return to_enum(:each_line, *a, **kw) unless block_given?; __lines(*a, **kw).__each_element { |c| yield c }; self; end
   def grapheme_clusters(&b); b ? each_grapheme_cluster(&b) : __graphemes; end
-  def scrub(r = nil, &b); __scrub(r, &b) || String.new(self); end
-  def scrub!(r = nil, &b); Primitive.check_frozen(self); s = __scrub(r, &b); s ? replace(s) : self; end
+  def scrub(r = nil, &b); s = Primitive.settled(self); s.__scrub(r, &b) || String.new(s); end
+  def scrub!(r = nil, &b)
+    Primitive.check_frozen(self)
+    if !b && Primitive.shared?(self)
+      __change { |s| (t = s.__scrub(r)) && s.replace(t) }
+      return self
+    end
+    s = __scrub(r, &b)
+    s ? replace(s) : self
+  end
   def upto(last, exclusive = false)
     return to_enum(:upto, last, exclusive) unless block_given?
     last = Primitive.str(last)
