@@ -1,5 +1,8 @@
 <Project>
   <PropertyGroup>
+    <!-- of the C libraries for the machine that builds -->
+    <LibraryExtension>so</LibraryExtension>
+    <LibraryExtension Condition="$([MSBuild]::IsOSPlatform('OSX'))">dylib</LibraryExtension>
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>preview</LangVersion>
     <!-- every async method in this repo must be runtime-async: fibers depend on it -->
