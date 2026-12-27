@@ -66,8 +66,8 @@ public static partial class RT
         {
             v = Send(v, "clone");
             if (v.O is RArray a)
-                for (int i = 0; i < a.L; i++)
-                    a.A[i] = MakeShareable(a.A[i], true, seen);
+                for (int i = 0; a.TryGet(i, out var x); i++)
+                    a.TrySet(i, MakeShareable(x, true, seen));
             else if (v.O is RHash h)
             {
                 var items = h.Items().ToArray();
@@ -89,7 +89,7 @@ public static partial class RT
     static IEnumerable<Value> Parts(Value v) =>
         v.O switch
         {
-            RArray a => a.Sp.ToArray(),
+            RArray a => a.ToArray(),
             RHash h => h.Items().ToArray().SelectMany(x => new[] { x.Item1, x.Item2 }).Append(h.Def),
             RRange r => [r.A, r.B],
             RObject o => o.Shape.Names.Select(name => IvAt(o, name)),
@@ -100,7 +100,7 @@ public static partial class RT
     [CompiledCode(2)]
     public static bool AnyTruthy(Value list)
     {
-        foreach (var x in ToA(list).Sp)
+        foreach (var x in ToA(list).ToArray())
             if (Truthy(x))
                 return true;
         return false;

@@ -18,7 +18,7 @@ public static partial class RT
         var c = Sing(module);
         try
         {
-            foreach (var x in names is [{ O: RArray list }] ? list.Sp : names)
+            foreach (var x in names is [{ O: RArray list }] ? list.ToArray() : names)
             {
                 SetVisibility(c, Str(x), visibility);
             }
@@ -66,8 +66,8 @@ public static partial class RT
         for (var p = radix; p <= x; p *= p)
             powers.Add(p);
         Split(x, powers.Count - 1);
-        while (digits.L > 1 && digits.A[digits.L - 1] is { O: null, N: 0 })
-            digits.L--;
+        while (digits.Count > 1 && digits.Get(-1) is { O: null, N: 0 })
+            digits.TryPop(out _);
         return digits;
 
         // adds 2 ** (level + 1) digits
@@ -110,8 +110,8 @@ public static partial class RT
     }
 
     static (Value, Value) Coerced(Value a, Value b) =>
-        Send(b, "coerce", a).O is RArray { L: 2 } pair
-            ? (pair.A[0], pair.A[1])
+        Send(b, "coerce", a).O is RArray { Count: 2 } pair
+            ? (pair.Get(0), pair.Get(1))
             : throw Err(CTypeError, "coerce must return [x, y]");
 
     /// <summary>For Integer and Float with something else on the right.</summary>
@@ -243,13 +243,13 @@ public static partial class RT
         {
             if (b.O is not RArray q)
                 return b.O is RObject && Responds(b, "to_ary") && Truthy(Send(b, "==", a));
-            return p.L == q.L && Nested(p, q, 2, true, () =>
+            return p.Count == q.Count && Nested(p, q, 2, true, () => Whole(p, q, static (p, q) =>
                 {
-                    for (int i = 0; i < p.L; i++)
-                        if (i >= q.L || !Same(p.A[i], q.A[i]) && !Eq(p.A[i], q.A[i]))
+                    for (int i = 0; p.TryGet(i, out var x); i++)
+                        if (!q.TryGet(i, out var y) || !Same(x, y) && !IsElement(x, y))
                             return false;
-                    return true;
-                });
+                    return p.Count == q.Count;
+                }));
         }
         if (a.O is RHash h)
             return b.O is RHash k
@@ -305,13 +305,13 @@ public static partial class RT
         if (a.O is RArray or RHash)
             b = Plain(b);
         if (a.O is RArray p && b.O is RArray q)
-            return p.L == q.L && Nested(p, q, 3, true, () =>
+            return p.Count == q.Count && Nested(p, q, 3, true, () => Whole(p, q, static (p, q) =>
                 {
-                    for (int i = 0; i < p.L; i++)
-                        if (i >= q.L || !Eql(p.A[i], q.A[i]))
+                    for (int i = 0; p.TryGet(i, out var x); i++)
+                        if (!q.TryGet(i, out var y) || !Eql(x, y))
                             return false;
-                    return true;
-                });
+                    return p.Count == q.Count;
+                }));
         if (a.O is RString s1 && b.O is RString s2)
             return StrEq(s1, s2);
         if (a.O is RHash h1 && b.O is RHash h2)
@@ -378,8 +378,13 @@ public static partial class RT
         {
             var h = new HashCode();
             if (v.O is RArray a)
-                for (int i = 0; i < a.L && !hashCycle; i++)
-                    h.Add(HashOf(a.A[i]));
+                h.Add(Whole(a, 0, static (a, _) =>
+                {
+                    var h = new HashCode();
+                    for (int i = 0; !hashCycle && a.TryGet(i, out var x); i++)
+                        h.Add(HashOf(x));
+                    return h.ToHashCode();
+                }));
             else if (v.O is RStruct o)
             {
                 h.Add(o.Class.Real());
@@ -606,7 +611,7 @@ public static partial class RT
             case RSymbol y:
                 return InsSym(y.Name);
             case RArray a:
-                return "[" + string.Join(", ", a.Sp.ToArray().Select(Inspect)) + "]";
+                return "[" + string.Join(", ", a.ToArray().Select(Inspect)) + "]";
             case RHash h:
                 return h.Count == 0
                     ? "{}"
@@ -662,16 +667,16 @@ public static partial class RT
         if (a.O is RSymbol p && b.O is RSymbol q)
             return (long)Math.Sign(string.CompareOrdinal(p.Name, q.Name));
         if (a.O is RArray c && Plain(b).O is RArray d)
-            return Nested(c, d, 1, Nil, () =>
+            return Nested(c, d, 1, Nil, () => Whole(c, d, static (c, d) =>
             {
-                for (int i = 0; i < c.L && i < d.L; i++)
+                for (int i = 0; c.TryGet(i, out var x) && d.TryGet(i, out var y); i++)
                 {
-                    var r = Send2(c.A[i], "<=>", d.A[i]);
+                    var r = Send2(x, "<=>", y);
                     if (r.O != null || r.N != 0)
                         return r;
                 }
-                return (long)c.L.CompareTo(d.L);
-            });
+                return (Value)(long)c.Count.CompareTo(d.Count);
+            }));
         if (a.O is RObject && ClassOf(a).Find("<=>") is { } m && m.Owner != CKernel)
             return m.Call1(a, null, b);
         return Eq(a, b) ? 0L : Nil;
@@ -930,10 +935,11 @@ public static partial class RT
         });
         D1(prim, "warn_with", (s, a) =>
         {
-            var given = ((RArray)a.O).A;
+            var given = ((RArray)a.O).ToArray();
             WarnWith(given[0], given[1], (RArray)given[2].O, given[3]);
             return Nil;
         });
+        D1(prim, "absent?", (s, a) => a.O == RArray.Absent.O);
         D1(prim, "set_last_match", (s, a) => LastMatch = a);
         DA(prim, "need_boundary", 2, 2, (s, b, a) =>
         {
@@ -1304,7 +1310,7 @@ public static partial class RT
             {
                 var c = (RClass)s.O;
                 foreach (var x in a)
-                foreach (var y in ToA(x).Sp)
+                foreach (var y in ToA(x).ToArray())
                 {
                     SetVisibility(c, Str(y), v);
                     Invalidate(Str(y));
@@ -1322,7 +1328,7 @@ public static partial class RT
         DN(M, "public_class_method", (s, b, a) => SetClassVisibility(s, a, Vis.Public));
         DN(M, "module_function", (s, b, a) =>
         {
-            foreach (var x in a is [{ O: RArray list }] ? list.Sp.ToArray() : a)
+            foreach (var x in a is [{ O: RArray list }] ? list.ToArray() : a)
                 ModuleFunction((RClass)s.O, Str(x));
             Invalidate(null);
             return a.Length == 0 ? Nil : a.Length == 1 ? a[0] : new RArray(a);
@@ -1920,7 +1926,7 @@ public static partial class RT
                 : Send(all(T(s)), "[]", a)
         );
         D0(M, "to_a", s => all(T(s)));
-        D0(M, "captures", s => new RArray(all(T(s)).A[1..]));
+        D0(M, "captures", s => new RArray(all(T(s)).Part(1, int.MaxValue)));
         D0(M, "to_s", s => T(s).Grp(0));
         D0(M, "pre_match", s => T(s).Part(0, T(s).G[0]));
         D0(M, "post_match", s => T(s).Part(T(s).G[1], T(s).L));

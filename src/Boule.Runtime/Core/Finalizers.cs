@@ -24,6 +24,7 @@ static class Finalizers
 
     public static void Add(RBasic o, Value block)
     {
+        RT.Threads = true;
         if (Interlocked.Exchange(ref started, 1) == 0)
             new Thread(Run) { IsBackground = true, Name = "Ruby finalizers" }.Start();
         var blocks = watched.GetValue(o, static o => new(RT.IdOf(o))).Blocks;

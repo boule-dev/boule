@@ -750,7 +750,7 @@ public static partial class RT
             var h = new RHash();
             if (a.O is RArray wanted)
             {
-                foreach (var key in wanted.Sp)
+                foreach (var key in wanted.Now)
                     if (key.O is RSymbol y && Array.IndexOf(names, y.Name) is >= 0 and var i)
                         h.Set(key, all[i]);
             }

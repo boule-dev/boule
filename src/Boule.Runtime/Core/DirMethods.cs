@@ -107,7 +107,7 @@ public static partial class RT
             if (a[3].O != TrueO && a[3].O != FalseO)
                 throw Err(CArgumentError, $"expected true or false as sort: {Inspect(a[3])}");
             var found = new List<Value>();
-            foreach (var p in ((RArray)a[0].O).Sp)
+            foreach (var p in ((RArray)a[0].O).ToArray())
             {
                 if (p.O is RString { Enc.AsciiCompatible: false } odd)
                     throw Err(

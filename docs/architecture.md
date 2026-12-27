@@ -26,7 +26,7 @@ entries at their index, which is what the loops in `prelude.rb` rely on. They mu
 A `Value` is two words, so another thread can read it half written. Instance variables, Struct fields and captured locals are therefore a `Slot`, whose
 every write is one store: integers and floats are encoded in the 64-bit word while the reference is null, and once an object has been
 assigned the reference stays set and numbers get a box. Global variables are a `SharedValue`. Array elements and Hash entries are
-plain `Value`s: a program has to lock those itself.
+plain `Value`s, protected in another way: see below.
 
 - What a call site remembers and reads together must be one immutable object (`IvSite.Reading`), because threads share the site even if
   they share no Ruby object.
@@ -49,6 +49,28 @@ plain `Value`s: a program has to lock those itself.
   C has a block, or a thread that Ruby did not start runs Ruby code, because those could wake one. Whatever hands Ruby code to others has
   to set `ThreadObj.Foreign`.
 - Mutex and Monitor belong to a Fiber, as in CRuby. `RT.Context` identifies it.
+
+### Arrays and hashes shared by threads
+
+In CRuby a built-in method that runs no Ruby code cannot be interrupted by another thread, so programs push to one Array from several threads
+without a Mutex. `RArray` and `RHash` keep that promise. Both are an `RShared`, which has a version number:
+
+- A change makes the version odd (`Hold`) and afterwards even again, so only one thread changes the object at a time. A reader notes the version,
+  reads, and starts again if the version has changed. Readers never write, so many threads can read one object at full speed.
+- All of this only happens when `RT.Threads` is set: once a second thread was started, or .NET got a block or a view of an Array or Hash, and always
+  in an embedding program. Without it a program only pays for testing that field, less than 1 ns per element, and loops such as `each` 3 to 5 ns for
+  each nil or false. With it, reading an element takes about 2 ns longer, writing one 6 ns, `<<` 10 ns and `a, b = array` 30 ns.
+- The fields are private. A method in C# that does several steps belongs into `RArray` or `RHash`, inside `Hold`. In there it must not run Ruby code or
+  read another Array or Hash: two threads could wait for each other forever. `IsPlain` tells which values are safe to compare and hash.
+- A method that reads several elements must not mix two states. `Whole` runs a function, and again on a copy if the array has changed meanwhile;
+  `Settled` always gives a copy, for small arrays and results that cannot be thrown away. `Now` is the same as a span. Destructuring and array
+  patterns work on `Settled`. An error in the first run is dropped if the contents changed, but not one from `Thread#raise` (`RubyError.FromOutside`).
+  A `Place` stands for a range or the last n elements until the size is known.
+- Loops in C# use `TryGet(i, out v)`, because `Count` may be outdated when the element is read. Loops in `prelude.rb` use `__at` for that.
+- Methods that run Ruby code, such as `sort!` with a block or a Hash with keys that have their own `eql?`, let others change the object meanwhile. They
+  look again if that matters, and never leave the object damaged.
+- A Hash cannot get new keys while any thread iterates over it (a RuntimeError, as in CRuby). A deleted entry stays readable until the
+  iterations end, for one that has just arrived there.
 
 ## Methods and blocks
 

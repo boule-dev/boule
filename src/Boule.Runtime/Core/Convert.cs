@@ -130,6 +130,9 @@ public static partial class RT
         return ((int)s, (int)Math.Max(0, Math.Min(e, len) - s));
     }
 
+    static Place PlaceOf(RRange r) =>
+        Place.Range(r.A.IsNil ? 0 : ToLong(r.A), r.B.IsNil ? -1 : ToLong(r.B), r.Ex && !r.B.IsNil);
+
     /// <summary>Defines a method with min to max arguments; max -1 means any number.</summary>
     internal static void DA(RClass c, string n, int min, int max, FN f) => Def(c, n, new BiA(min, max, f));
 

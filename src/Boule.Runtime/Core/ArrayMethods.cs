@@ -18,23 +18,112 @@ public static partial class RT
 
     static RArray ArrOf(IEnumerable<Value> e) => new(e.ToArray());
 
-    static Value[] Copy(RArray a) => a.Sp.ToArray();
+    static Value[] Copy(RArray a) => a.ToArray();
 
-    internal static void SetAll(RArray a, Value[] v)
-    {
-        a.A = v;
-        a.L = v.Length;
-    }
-
-    const long MaxArray = 1L << 60;
+    internal const long MaxArray = 1L << 60;
 
     /// <summary>Up to this size set operations compare with eql? alone and never call hash, as CRuby does.</summary>
     const int Small = 16;
 
+    /// <summary>
+    /// What a function finds out about an array that it only reads. If another thread changes the array meanwhile, it runs again on a
+    /// copy: so in the end it has seen elements that were there at one time, as in Ruby, but usually nothing is copied. If the function
+    /// calls methods written in Ruby, it runs only once: these may have changed the array, and in Ruby other threads can run meanwhile too.
+    /// </summary>
+    static T Whole<A, T>(RArray arr, A arg, Func<RArray, A, T> read)
+    {
+        if (!Threads)
+            return read(arr, arg);
+        bool Again(int seen) => !arr.IsStill(seen) && !(arg is Value v && RunsRuby(v)) && !RunsRuby(arr);
+        int seen = arr.Version;
+        try
+        {
+            var found = read(arr, arg);
+            return Again(seen) ? read(arr.Settled, arg) : found;
+        }
+        catch (RubyError e) when (!e.FromOutside && Again(seen)) // perhaps because the elements did not go together
+        {
+            return read(arr.Settled, arg);
+        }
+    }
+
+    /// <summary>Whole for a function that reads two arrays.</summary>
+    static T Whole<T>(RArray x, RArray y, Func<RArray, RArray, T> read)
+    {
+        if (!Threads)
+            return read(x, y);
+        var (seenX, seenY) = (x.Version, y.Version);
+        var found = read(x, y);
+        return x.IsStill(seenX) && y.IsStill(seenY) || RunsRuby(x) || RunsRuby(y) ? found : read(x.Settled, y.Settled);
+    }
+
+    /// <summary>Whether comparing, hashing, adding or printing this may call a method that the program has defined.</summary>
+    static bool RunsRuby(Value v, int depth = 0)
+    {
+        if (OwnEq || depth > 4)
+            return true;
+        if (RShared.IsPlain(v))
+            return false;
+        foreach (var name in calledOnElements)
+            if (v.O.Class.Find(name) is { } m && !IsBuiltIn(name, m))
+                return true;
+        return v.O switch
+        {
+            RArray a => Array.Exists(a.ToArray(), x => RunsRuby(x, depth + 1)),
+            RHash h => h.Items().Any(e => RunsRuby(e.K, depth + 1) || RunsRuby(e.V, depth + 1)),
+            RRange r => RunsRuby(r.A, depth + 1) || RunsRuby(r.B, depth + 1),
+            RStruct s => Enumerable.Range(0, s.Count).Any(i => RunsRuby(s.Slot(i).Get(), depth + 1)),
+            RObject when CObject.K.GetValueOrDefault("Set").O is RClass set && v.O.Class.Is(set) => RunsRuby(IvAt(v, "@h"), depth + 1),
+            _ => false,
+        };
+    }
+
+    static readonly string[] calledOnElements =
+    [
+        "==",
+        "eql?",
+        "hash",
+        "<=>",
+        "to_s",
+        "+",
+        "coerce",
+        "to_str",
+        "to_ary",
+        "to_hash",
+        "respond_to?",
+    ];
+
+    /// <summary>Whether Boule comes with it, perhaps in prelude.rb, or it is a method of a .NET class.</summary>
+    static bool IsBuiltIn(string name, Code m) =>
+        m is NetMethod || m.Owner.M.IsSealed && m.Owner.M.Original(name, out var original) && original.Origin == m.Origin;
+
+    /// <summary>v == a, where v is an element.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static bool IsElement(Value v, Value a) =>
+        v.O == null && a.O == null && !BopRedef ? v.N == a.N // two integers are equal only when identical
+        : v.O == TrueO || v.O == FalseO || v.O == NilO || v.O is RSymbol ? v.O == a.O
+        : v.O == a.O && v.IsFlo && !BopRedef ? v.D == a.D
+        : ElementEq(v, a);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool ElementEq(Value v, Value a)
+    {
+        if (Same(v, a) && !v.IsFlo)
+            return true;
+        if (v.O is RString s && a.O is RString t && s.Class == CString && !OwnEq)
+            return StrEq(s, t);
+        // unlike Eq, call the == that a subclass, a class or a single object has of its own
+        return !OwnEq && (RShared.IsPlain(v) || v.O.Class == CArray || v.O.Class == CHash)
+            ? Eq(v, a)
+            : Truthy(Look(ownEq, v).Call1(v, null, a));
+    }
+
+    static readonly Site ownEq = new() { Name = "==", Fcall = true };
+
     static bool HasEql(RArray a, Value v)
     {
-        for (int i = 0; i < a.L; i++)
-            if (Eql(a.A[i], v))
+        for (int i = 0; a.TryGet(i, out var x); i++)
+            if (Eql(x, v))
                 return true;
         return false;
     }
@@ -66,15 +155,37 @@ public static partial class RT
             if (a.Length > 0)
                 throw ArgErr(a.Length, 0);
             var x = MutA(s);
-            int len = x.L;
+            if (generator.IsNil)
+            {
+                x.Update(static all =>
+                {
+                    for (int i = all.Length; i > 1; i--)
+                    {
+                        int j = (int)DrawBelow(i, Nil);
+                        (all[i - 1], all[j]) = (all[j], all[i - 1]);
+                    }
+                    return all;
+                }, true);
+                return s;
+            }
+            int len = x.Count;
             for (int i = len; i > 1; i--)
             {
                 int j = (int)DrawBelow(i, generator);
-                if (x.L != len) // by the generator
+                if (!x.TrySwap(i - 1, j, len)) // changed by the generator or another thread
                     throw Err(CRuntimeError, "modified during shuffle");
-                (x.A[i - 1], x.A[j]) = (x.A[j], x.A[i - 1]);
             }
             return s;
+        }
+    }
+
+    /// <summary>The element, or RArray.Absent. Loops call this for each nil and false.</summary>
+    sealed class ArrayAt : M1
+    {
+        public override Value Call1(Value s, Proc b, Value i)
+        {
+            var arr = Ar(s);
+            return !Threads && (ulong)i.N < (ulong)arr.Count ? arr.Get(i.N) : arr.GetOrAbsent(i.N);
         }
     }
 
@@ -91,24 +202,24 @@ public static partial class RT
             var arr = MutA(s);
             if (a.Length == 0)
             {
-                SetAll(arr, []);
+                arr.Replace([]);
                 return s;
             }
             if (a.Length == 1 && !IsI(a[0]) && TryAry(a[0]) is { } o)
             {
-                SetAll(arr, Copy(o));
+                arr.Replace(Copy(o));
                 return s;
             }
             var v = new Value[ArraySize(a[0])];
             Array.Fill(v, a.Length > 1 ? a[1] : Nil);
-            SetAll(arr, v);
+            arr.Replace(v);
             return s;
         });
         D1(c, "__size", (s, a) => (long)ArraySize(a));
         F1 replace = (s, a) =>
         {
             var arr = MutA(s);
-            SetAll(arr, Copy(ToAry(a)));
+            arr.Replace(Copy(ToAry(a)));
             return s;
         };
         D1(c, "replace", replace);
@@ -121,9 +232,7 @@ public static partial class RT
             if (a.Length == 2)
                 return SubArray(arr, ToLong(a[0]), ToLong(a[1]));
             if (a[0].O is RRange r)
-                return RangeOf(r, arr.L) is { } q
-                    ? new RArray(arr.A[q.Start..(q.Start + q.Length)])
-                    : Nil;
+                return arr.Part(PlaceOf(r)) is { } part ? new RArray(part) : Nil;
             if (a[0].O is RObject && ClassOf(a[0]).Real().Label == "Enumerator::ArithmeticSequence")
                 return Send(s, "__aref_seq", a[0]);
             return arr.Get(ToLong(a[0]));
@@ -131,6 +240,7 @@ public static partial class RT
         DA(c, "[]", 1, 2, aref);
         DA(c, "slice", 1, 2, aref);
         D1(c, "at", (s, a) => Ar(s).Get(ToLong(a)));
+        Value[] Elements(Value v) => TryAry(v) is { } y ? Copy(y) : [v];
         DA(c, "[]=", 2, 3, (s, b, a) =>
         {
             var arr = MutA(s);
@@ -142,21 +252,14 @@ public static partial class RT
                 n = ToLong(a[1]);
                 if (n < 0)
                     throw Err(CIndexError, $"negative length ({n})");
-                if (i < -arr.L)
-                    throw Err(CIndexError, $"index {i} too small for array; minimum: -{arr.L}");
-                if (i < 0)
-                    i += arr.L;
+                arr.Splice(i, n, Elements(a[2]));
             }
             else if (a[0].O is RRange r)
             {
                 long from = r.A.IsNil ? 0 : ToLong(r.A),
                     to = r.B.IsNil ? -1 : ToLong(r.B);
-                i = from < 0 ? from + arr.L : from;
-                if (i < 0)
+                if (!arr.TrySpliceRange(from, to, r.Ex && !r.B.IsNil, Elements(a[1])))
                     throw Err(CRangeError, $"{Inspect(a[0])} out of range");
-                if (to < 0)
-                    to += arr.L;
-                n = Math.Max(0, to - i + (r.Ex && !r.B.IsNil ? 0 : 1));
             }
             else
             {
@@ -164,45 +267,55 @@ public static partial class RT
                 if (i >= MaxArray)
                     throw Err(CIndexError, $"index {i} too big");
                 arr.Set(i, a[1]);
-                return a[1];
             }
-            SpliceArray(arr, i, n, TryAry(a[^1]) is { } y ? Copy(y) : [a[^1]]);
             return a[^1];
         });
         DA(c, "first", 0, 1, (s, b, a) =>
-            a.Length == 0 ? Ar(s).Get(0) : new RArray(Ar(s).A[..Upto(a[0], Ar(s).L)])
+            a.Length == 0 ? Ar(s).Get(0) : SubArray(Ar(s), 0, Upto(a[0], int.MaxValue))
         );
         DA(c, "last", 0, 1, (s, b, a) =>
             a.Length == 0
                 ? Ar(s).Get(-1)
-                : new RArray(Ar(s).A[(Ar(s).L - Upto(a[0], Ar(s).L))..Ar(s).L])
+                : new RArray(Ar(s).Part(Place.Last(Upto(a[0], int.MaxValue))))
         );
         D1(c, "take", (s, a) =>
-            new RArray(Ar(s).A[..Upto(a, Ar(s).L, "attempt to take negative size")])
+            SubArray(Ar(s), 0, Upto(a, int.MaxValue, "attempt to take negative size"))
         );
         D1(c, "drop", (s, a) =>
-            new RArray(Ar(s).A[Upto(a, Ar(s).L, "attempt to drop negative size")..Ar(s).L])
+            new RArray(Ar(s).Part(Upto(a, int.MaxValue, "attempt to drop negative size"), int.MaxValue) ?? [])
         );
         DA(c, "values_at", 0, -1, (s, b, a) =>
         {
-            var arr = Ar(s);
-            var o = new RArray();
-            foreach (var x in a)
-                if (x.O is RRange r)
-                {
-                    if (RangeOf(r, arr.L) is not { } q)
-                        continue;
-                    long end = r.B.IsNil ? arr.L - 1 : ToLong(r.B);
-                    if (end < 0)
-                        end += arr.L;
-                    if (r.Ex && !r.B.IsNil)
-                        end--;
-                    for (long i = q.Start; i <= end; i++)
-                        o.Push(arr.Get(i));
-                }
-                else
-                    o.Push(arr.Get(ToLong(x)));
-            return o;
+            // may run Ruby code
+            Value[] places =
+            [
+                .. a.Select(x =>
+                    x.O is RRange r
+                        ? new RRange(r.A.IsNil ? 0L : ToLong(r.A), r.B.IsNil ? Nil : ToLong(r.B), r.Ex && !r.B.IsNil)
+                        : (Value)ToLong(x)
+                ),
+            ];
+            return Whole(Ar(s), places, static (arr, places) =>
+            {
+                var o = new RArray();
+                int len = arr.Count;
+                foreach (var x in places)
+                    if (x.O is RRange r)
+                    {
+                        if (RangeOf(r, len) is not { } q)
+                            continue;
+                        long end = r.B.IsNil ? len - 1 : r.B.N;
+                        if (end < 0)
+                            end += len;
+                        if (r.Ex)
+                            end--;
+                        for (long i = q.Start; i <= end; i++)
+                            o.Push(arr.Get(i));
+                    }
+                    else
+                        o.Push(arr.Get(x.N));
+                return o;
+            });
         });
         DA(c, "dig", 1, -1, (s, b, a) =>
         {
@@ -213,27 +326,22 @@ public static partial class RT
                 ? Send(v, "dig", a[1..])
                 : throw Err(CTypeError, $"{Named(v)} does not have #dig method");
         });
-        F0 size = s => (long)Ar(s).L;
+        F0 size = s => (long)Ar(s).Count;
         D0(c, "length", size);
         D0(c, "size", size);
-        D0(c, "empty?", s => Ar(s).L == 0);
-        D1(c, "include?", (s, a) =>
+        D0(c, "empty?", s => Ar(s).Count == 0);
+        D1(c, "include?", (s, a) => Whole(Ar(s), a, static (arr, a) =>
         {
-            var arr = Ar(s);
-            for (int i = 0; i < arr.L; i++)
-            {
-                var v = arr.A[i];
-                // two integers are equal only when identical
-                if (v.O == null && a.O == null ? v.N == a.N : Eq(v, a))
+            for (int i = 0; arr.TryGet(i, out var v); i++)
+                if (IsElement(v, a))
                     return true;
-            }
             return false;
-        });
+        }));
         foreach (var (n, k) in new[] { ("assoc", 0), ("rassoc", 1) })
             D1(c, n, (s, a) =>
             {
                 foreach (var x in Copy(Ar(s)))
-                    if (TryAry(x) is { } p && p.L > k && Eq(k == 0 ? p.A[k] : p.A[k], a))
+                    if (TryAry(x) is { } p && p.TryGet(k, out var v) && Eq(v, a))
                         return p;
                 return Nil;
             });
@@ -242,7 +350,7 @@ public static partial class RT
         D0(c, "deconstruct", s => s);
         D0(c, "hash", s => (long)BuiltinHash(s));
         foreach (var n in new[] { "inspect", "to_s" })
-            D0(c, n, s => Ar(s).L == 0 ? AsciiStr("[]") : V(Inspect(s)));
+            D0(c, n, s => Ar(s).Count == 0 ? AsciiStr("[]") : V(Inspect(s)));
 
         // ---- adding and removing
         D1(c, "<<", (s, a) =>
@@ -253,78 +361,53 @@ public static partial class RT
         foreach (var n in new[] { "push", "append" })
             DA(c, n, 0, -1, (s, b, a) =>
             {
-                var arr = MutA(s);
-                foreach (var v in a)
-                    arr.Push(v);
+                MutA(s).Push(a);
                 return s;
             });
         DA(c, "pop", 0, 1, (s, b, a) =>
         {
             var arr = MutA(s);
             if (a.Length > 0)
-            {
-                int n = Upto(a[0], arr.L);
-                var r = new RArray(arr.A[(arr.L - n)..arr.L]);
-                arr.L -= n;
-                return r;
-            }
-            if (arr.L == 0)
-                return Nil;
-            var v = arr.A[--arr.L];
-            arr.A[arr.L] = default;
+                return new RArray(arr.Cut(Place.Last(Upto(a[0], int.MaxValue))));
+            arr.TryPop(out var v);
             return v;
         });
         DA(c, "shift", 0, 1, (s, b, a) =>
         {
             var arr = MutA(s);
-            int n = a.Length > 0 ? Upto(a[0], arr.L) : 1;
-            if (a.Length == 0 && arr.L == 0)
-                return Nil;
-            Value r = a.Length > 0 ? new RArray(arr.A[..n]) : arr.A[0];
-            Array.Copy(arr.A, n, arr.A, 0, arr.L - n);
-            Array.Clear(arr.A, arr.L - n, n);
-            arr.L -= n;
-            return r;
+            if (a.Length > 0)
+                return new RArray(arr.Cut(0, Upto(a[0], int.MaxValue)));
+            arr.TryRemoveAt(0, out var v);
+            return v;
         });
         foreach (var n in new[] { "unshift", "prepend" })
             DA(c, n, 0, -1, (s, b, a) =>
             {
-                SpliceArray(MutA(s), 0, 0, a);
+                MutA(s).Splice(0, 0, a);
                 return s;
             });
         DA(c, "insert", 1, -1, (s, b, a) =>
         {
             var arr = MutA(s);
             long i = ToLong(a[0]);
-            if (a.Length == 1)
-                return s;
-            if (i < -arr.L - 1)
-                throw Err(CIndexError, $"index {i} too small for array; minimum: -{arr.L + 1}");
-            SpliceArray(arr, i < 0 ? i + arr.L + 1 : i, 0, a[1..]);
+            if (a.Length > 1)
+                arr.Insert(i, a[1..]);
             return s;
         });
         DA(c, "concat", 0, -1, (s, b, a) =>
         {
             var arr = MutA(s);
-            foreach (var v in a.Select(x => Copy(ToAry(x))).ToArray().SelectMany(x => x))
-                arr.Push(v);
+            arr.Push(a.Length == 1 ? Copy(ToAry(a[0])) : [.. a.SelectMany(x => Copy(ToAry(x)))]);
             return s;
         });
         D0(c, "clear", s =>
         {
-            SetAll(MutA(s), []);
+            MutA(s).Replace([]);
             return s;
         });
         D1(c, "delete_at", (s, a) =>
         {
-            var arr = MutA(s);
-            long i = ToLong(a);
-            if (i < 0)
-                i += arr.L;
-            if (i < 0 || i >= arr.L)
-                return Nil;
-            var v = arr.A[i];
-            SpliceArray(arr, i, 1, []);
+            MutA(s).TryRemoveAt(ToLong(a), out var v);
             return v;
         });
         DA(c, "slice!", 1, 2, (s, b, a) =>
@@ -336,26 +419,80 @@ public static partial class RT
                 (i, n) = (ToLong(a[0]), ToLong(a[1]));
             else if (a[0].O is RRange r)
             {
-                if (RangeOf(r, arr.L) is not { } q)
-                    return Nil;
-                (i, n) = q;
+                var at = PlaceOf(r);
+                return arr.Cut(at) is { } cut ? new RArray(cut) : Nil;
             }
             else
                 return Send(s, "delete_at", ToLong(a[0]));
-            var part = SubArray(arr, i, n);
-            if (part.O is RArray p && p.L > 0)
-                SpliceArray(arr, i < 0 ? i + arr.L : i, p.L, []);
-            return part;
+            return arr.Cut(i, n) is { } part ? new RArray(part) : Nil;
         });
-        D1(c, "__trunc", (s, a) =>
+        // for prelude.rb
+        Def(c, "__at", new ArrayAt());
+        // the first index of an element, or the last
+        D1(c, "__index", (s, a) => Whole(Ar(s), a, static (arr, a) =>
         {
-            var arr = MutA(s);
-            arr.L = (int)Math.Min(arr.L, a.N);
+            for (int i = 0; arr.TryGet(i, out var v); i++)
+                if (IsElement(v, a))
+                    return (Value)(long)i;
+            return Nil;
+        }));
+        D1(c, "__rindex", (s, a) => Whole(Ar(s), a, static (arr, a) =>
+        {
+            for (int i = arr.Count - 1; i >= 0; i--)
+                if (!arr.TryGet(i, out var v))
+                    i = Math.Min(i, arr.Count); // it has become shorter
+                else if (IsElement(v, a))
+                    return (Value)(long)i;
+            return Nil;
+        }));
+        D1(c, "__count", (s, a) => Whole(Ar(s), a, static (arr, a) =>
+        {
+            long n = 0;
+            for (int i = 0; arr.TryGet(i, out var v); i++)
+                if (IsElement(v, a))
+                    n++;
+            return (Value)n;
+        }));
+        // how many elements are true, or not, but no more than a limit
+        DA(c, "__true", 2, 2, (s, b, a) => Whole(Ar(s), a, static (arr, a) =>
+        {
+            long n = 0;
+            for (int i = 0; n < a[1].N && arr.TryGet(i, out var v); i++)
+                if (Truthy(v) == Truthy(a[0]))
+                    n++;
+            return (Value)n;
+        }));
+        // this array, or a copy if another thread could change it meanwhile
+        D0(c, "__settled", s => Ar(s).Settled);
+        // the elements at these indexes, or nil if there is no longer one at each
+        DA(c, "__pick", 1, -1, (s, b, a) => Ar(s).Pick(a) is { } all ? new RArray(all) : Nil);
+        DA(c, "__cut", 2, 2, (s, b, a) =>
+        {
+            MutA(s).Cut(a[0].N, a[1].N);
+            return Nil;
+        });
+        DA(c, "__fill", 3, 3, (s, b, a) =>
+        {
+            if (a[1].O != null || a[1].N > int.MaxValue / 8)
+                throw Err(CArgumentError, "argument too big");
+            MutA(s).Fill((int)Math.Min(a[0].N, int.MaxValue), (int)a[1].N, a[2]);
             return s;
         });
+        // Removes the elements equal to a value and returns [the last of them], or nil if there are none. False if that takes Ruby code
+        D1(c, "__delete", (s, a) =>
+            !RShared.IsPlain(a) || Ar(s).RemovePlain(a, out var last) is not { } found ? false
+            : found ? new RArray([last])
+            : Nil
+        );
+        // removes element i if it is still the same, and tells whether it was
+        DA(c, "__delete_same", 2, 2, (s, b, a) => MutA(s).RemoveIf((int)a[0].N, a[1]));
 
         // ---- combining
-        D1(c, "+", (s, a) => new RArray([.. Ar(s).Sp, .. ToAry(a).Sp]));
+        D1(c, "+", (s, a) =>
+        {
+            var y = ToAry(a);
+            return new RArray([.. Ar(s).Now, .. y.Now]);
+        });
         D1(c, "*", (s, a) =>
         {
             if (TryStr(a) is { } sep)
@@ -363,24 +500,26 @@ public static partial class RT
             long n = ToLong(a);
             if (n < 0)
                 throw Err(CArgumentError, "argument must be non-negative");
-            var arr = Ar(s);
-            if (n * (double)arr.L > int.MaxValue / 16)
+            var arr = Ar(s).Now;
+            if (n * (double)arr.Length > int.MaxValue / 16)
                 throw Err(CArgumentError, "argument too big");
-            var r = new Value[arr.L * n];
+            var r = new Value[arr.Length * n];
             for (int i = 0; i < n; i++)
-                arr.Sp.CopyTo(r.AsSpan(i * arr.L));
+                arr.CopyTo(r.AsSpan(i * arr.Length));
             return new RArray(r);
         });
         RArray Minus(RArray x, RArray y)
         {
-            if (y.L <= Small)
+            y = y.Settled;
+            if (y.Count <= Small)
                 return ArrOf(Copy(x).Where(v => !HasEql(y, v)));
             var h = new HashSet<Value>(Copy(y), VCmp.I);
             return ArrOf(Copy(x).Where(v => !h.Contains(v)));
         }
         RArray And(RArray x, RArray y)
         {
-            if (x.L <= Small && y.L <= Small)
+            (x, y) = (x.Settled, y.Settled);
+            if (x.Count <= Small && y.Count <= Small)
                 return Once(Copy(x).Where(v => HasEql(y, v)));
             var h = new HashSet<Value>(Copy(y), VCmp.I);
             return ArrOf(Copy(x).Distinct(VCmp.I).Where(h.Contains));
@@ -402,7 +541,7 @@ public static partial class RT
         DA(c, "union", 0, -1, (s, b, a) =>
             Or(Copy(Ar(s)).Concat(a.SelectMany(x => Copy(ToAry(x)))))
         );
-        D1(c, "intersect?", (s, a) => And(Ar(s), ToAry(a)).L > 0);
+        D1(c, "intersect?", (s, a) => And(Ar(s), ToAry(a)).Count > 0);
         DA(c, "__product", 0, -1, (s, b, a) =>
         {
             var lists = a.Select(x => Copy(ToAry(x))).Prepend(Copy(Ar(s))).ToArray();
@@ -418,19 +557,19 @@ public static partial class RT
         });
         D0(c, "transpose", s =>
         {
-            var rows = Copy(Ar(s)).Select(ToAry).ToArray();
+            var rows = Copy(Ar(s)).Select(x => Copy(ToAry(x))).ToArray();
             if (rows.Length == 0)
                 return new RArray();
             foreach (var r in rows)
-                if (r.L != rows[0].L)
-                    throw Err(CIndexError, $"element size differs ({r.L} should be {rows[0].L})");
+                if (r.Length != rows[0].Length)
+                    throw Err(CIndexError, $"element size differs ({r.Length} should be {rows[0].Length})");
             return ArrOf(
-                Enumerable.Range(0, rows[0].L).Select(i => (Value)ArrOf(rows.Select(r => r.A[i])))
+                Enumerable.Range(0, rows[0].Length).Select(i => (Value)ArrOf(rows.Select(r => r[i])))
             );
         });
         DA(c, "join", 0, 1, (s, b, a) =>
         {
-            if (Ar(s).L == 0)
+            if (Ar(s).Count == 0)
                 return AsciiStr("");
             var sep = a.Length > 0 && !a[0].IsNil ? ToStr(a[0]) : GvGet("$,").O as RString;
             var o = new RString(new byte[32], 0) { Enc = REnc.Ascii };
@@ -441,51 +580,58 @@ public static partial class RT
         D1(c, "==", (s, a) => Eq(s, a));
         D1(c, "eql?", (s, a) => BuiltinEql(s, a));
         D1(c, "<=>", (s, a) => TryAry(a) is { } o ? Cmp(s, o) : Nil);
-        DA(c, "pack", 0, -1, (s, b, a) => Pack(Ar(s), a));
+        DA(c, "pack", 0, -1, (s, b, a) => Pack(Ar(s).Settled, a));
 
         // ---- rearranging
         D0(c, "reverse", s => ArrOf(Copy(Ar(s)).Reverse()));
         D0(c, "reverse!", s =>
         {
-            MutA(s).Sp.Reverse();
+            MutA(s).Reverse();
             return s;
         });
-        Value[] Rotated(RArray arr, Value[] a)
+        static Value[] Rotated(Value[] all, long by)
+        {
+            if (all.Length == 0)
+                return [];
+            int n = (int)((by % all.Length + all.Length) % all.Length);
+            return [.. all.AsSpan(n), .. all.AsSpan(0, n)];
+        }
+        DA(c, "rotate", 0, 1, (s, b, a) =>
         {
             long by = a.Length > 0 ? ToLong(a[0]) : 1;
-            if (arr.L == 0)
-                return [];
-            int n = (int)((by % arr.L + arr.L) % arr.L);
-            return [.. arr.A[n..arr.L], .. arr.A[..n]];
-        }
-        DA(c, "rotate", 0, 1, (s, b, a) => new RArray(Rotated(Ar(s), a)));
+            return new RArray(Rotated(Copy(Ar(s)), by));
+        });
         DA(c, "rotate!", 0, 1, (s, b, a) =>
         {
             var arr = MutA(s);
-            SetAll(arr, Rotated(arr, a));
+            long by = a.Length > 0 ? ToLong(a[0]) : 1;
+            arr.Update(all => Rotated(all, by), true);
             return s;
         });
         D0(c, "compact", s => ArrOf(Copy(Ar(s)).Where(v => !v.IsNil)));
-        D0(c, "compact!", s => Shrunk(s, Copy(MutA(s)).Where(v => !v.IsNil)));
-        DA(c, "flatten", 0, 1, (s, b, a) => Flatten(Ar(s), a, out _));
+        D0(c, "compact!", s => Shrink(MutA(s), static all => all.Where(v => !v.IsNil), true));
+        DA(c, "flatten", 0, 1, (s, b, a) => Flatten(Ar(s), Depth(a), out _));
         DA(c, "flatten!", 0, 1, (s, b, a) =>
         {
             var arr = MutA(s);
-            var r = Flatten(arr, a, out bool changed);
-            if (!changed)
-                return Nil;
-            SetAll(arr, Copy(r));
-            return s;
+            long depth = Depth(a);
+            return arr.Update(all => Flatten(new RArray(all), depth, out bool changed) is var r && changed ? Copy(r) : null) ? s : Nil;
         });
         D0(c, "__uniq", s => ArrOf(Copy(Ar(s)).Distinct(VCmp.I)));
-        D0(c, "__sort", s =>
+        D0(c, "__uniq!", s => Shrink(MutA(s), static all => all.Distinct(VCmp.I)));
+        static Value[] Sorted(Value[] x)
         {
-            var x = Copy(Ar(s));
             if (x.All(v => v.O == null) && !BopRedef)
                 Array.Sort(x, (p, q) => p.N.CompareTo(q.N));
             else
                 MergeSort(x, CmpI);
-            return new RArray(x);
+            return x;
+        }
+        D0(c, "__sort", s => new RArray(Sorted(Copy(Ar(s)))));
+        D0(c, "__sort!", s =>
+        {
+            MutA(s).Update(Sorted);
+            return s;
         });
         DA(c, "__sortb", 0, 0, (s, b, a) =>
         {
@@ -518,17 +664,17 @@ public static partial class RT
         });
         DA(c, "__minmax", 1, 1, (s, b, a) =>
         {
-            var arr = Ar(s);
-            if (arr.L == 0)
-                return Nil;
-            var m = arr.A[0];
-            int want = (int)a[0].N;
-            for (int i = 1; i < arr.L; i++)
-                if (Math.Sign(CmpI(arr.A[i], m)) == want)
-                    m = arr.A[i];
-            return m;
+            return Whole(Ar(s), (int)a[0].N, static (arr, want) =>
+            {
+                if (!arr.TryGet(0, out var m))
+                    return Nil;
+                for (int i = 1; arr.TryGet(i, out var v); i++)
+                    if (Math.Sign(CmpI(v, m)) == want)
+                        m = v;
+                return m;
+            });
         });
-        D1(c, "__sum", (s, a) => Sum(Ar(s), a));
+        D1(c, "__sum", (s, a) => Whole(Ar(s), a, Sum));
         D1(c, "__comb", (s, a) =>
         {
             var x = Copy(Ar(s));
@@ -596,53 +742,17 @@ public static partial class RT
 
     static Value SubArray(RArray a, long i, long n)
     {
-        if (i < 0)
-            i += a.L;
-        return i < 0 || i > a.L || n < 0
-            ? Nil
-            : new RArray(a.A[(int)i..(int)Math.Min(a.L, i + Math.Min(n, a.L))]);
+        return a.Part(i, n) is { } part ? new RArray(part) : Nil;
     }
 
-    internal static void SpliceArray(RArray a, long at, long n, Value[] v)
-    {
-        if (at >= MaxArray || at + v.Length > int.MaxValue / 8)
-            throw Err(CIndexError, $"index {at} too big");
-        if (at >= a.L)
-        {
-            var g = new Value[at + v.Length];
-            a.Sp.CopyTo(g);
-            for (int i = a.L; i < at; i++)
-                g[i] = Nil;
-            v.CopyTo(g, at);
-            SetAll(a, g);
-            return;
-        }
-        n = Math.Min(n, a.L - at);
-        int len = (int)(a.L - n + v.Length);
-        var r = len <= a.A.Length ? a.A : new Value[Math.Max(len, a.L * 2)];
-        if (r != a.A)
-            Array.Copy(a.A, r, at);
-        Array.Copy(a.A, at + n, r, at + v.Length, a.L - at - n);
-        v.CopyTo(r, at);
-        if (len < a.L)
-            Array.Clear(r, len, a.L - len);
-        a.A = r;
-        a.L = len;
-    }
+    /// <summary>Removes elements in place; nil if there is nothing to remove.</summary>
+    static Value Shrink(RArray a, Func<Value[], IEnumerable<Value>> left, bool alwaysPlain = false) =>
+        a.Update(all => left(all).ToArray() is var some && some.Length < all.Length ? some : null, alwaysPlain) ? a : Nil;
 
-    static Value Shrunk(Value s, IEnumerable<Value> left)
-    {
-        var v = left.ToArray();
-        var a = Ar(s);
-        if (v.Length == a.L)
-            return Nil;
-        SetAll(a, v);
-        return s;
-    }
+    static long Depth(Value[] args) => args.Length == 0 || args[0].IsNil ? -1 : ToLong(args[0]);
 
-    static RArray Flatten(RArray a, Value[] args, out bool changed)
+    static RArray Flatten(RArray a, long depth, out bool changed)
     {
-        long depth = args.Length == 0 || args[0].IsNil ? -1 : ToLong(args[0]);
         var o = new RArray();
         bool any = false;
         var path = new HashSet<RArray>(ReferenceEqualityComparer.Instance);
@@ -650,14 +760,15 @@ public static partial class RT
         {
             if (!path.Add(x))
                 throw Err(CArgumentError, "tried to flatten recursive array");
-            for (int i = 0; i < x.L; i++)
-                if (d != 0 && x.A[i].O != null && TryAry(x.A[i]) is { } y)
+            var all = x.Settled;
+            for (int i = 0; all.TryGet(i, out var v); i++)
+                if (d != 0 && v.O != null && TryAry(v) is { } y)
                 {
                     any = true;
                     Go(y, d - 1);
                 }
                 else
-                    o.Push(x.A[i]);
+                    o.Push(v);
             path.Remove(x);
         }
         Go(a, depth);
@@ -675,19 +786,20 @@ public static partial class RT
             throw Err(CArgumentError, "recursive array join");
         try
         {
-            for (int i = 0; i < a.L; i++)
+            var all = a.Settled;
+            for (int i = 0; all.TryGet(i, out var v); i++)
             {
-                var v = a.A[i];
                 RString t = v.O as RString;
                 if (t == null && v.O is RObject)
                     t = TryStr(v);
                 if (t == null && TryAry(v) is { } y)
                 {
-                    if (y.L == 0 && !first && sep != null || y.L == 0 && i > 0 && sep != null)
+                    bool empty = y.Count == 0;
+                    if (empty && (!first || i > 0) && sep != null)
                         StrAppend(o, sep);
-                    else if (y.L == 0)
+                    else if (empty)
                         first = false;
-                    if (y.L > 0)
+                    if (!empty)
                         Join(o, y, sep, ref first);
                     continue;
                 }
@@ -757,15 +869,14 @@ public static partial class RT
     {
         var v = init;
         int i = 0;
-        for (; i < a.L && IsI(v) && IsI(a.A[i]); i++)
-            v = v.O == null && a.A[i].O == null ? AddFix(v, a.A[i]) : Big(BI(v) + BI(a.A[i]));
-        if (i < a.L && (IsI(v) || v.IsFlo) && a.A[i].IsFlo || v.IsFlo)
+        for (; IsI(v) && a.TryGet(i, out var x) && IsI(x); i++)
+            v = v.O == null && x.O == null ? AddFix(v, x) : Big(BI(v) + BI(x));
+        if ((IsI(v) || v.IsFlo) && a.Get(i).IsFlo || v.IsFlo)
         {
             double f = DD(v),
                 c = 0;
-            for (; i < a.L; i++)
+            for (; a.TryGet(i, out var y); i++)
             {
-                var y = a.A[i];
                 if (!IsN(y))
                     break;
                 double x = DD(y);
@@ -788,8 +899,8 @@ public static partial class RT
             }
             v = f + c;
         }
-        for (; i < a.L; i++)
-            v = Send(v, "+", a.A[i]);
+        for (; a.TryGet(i, out var x); i++)
+            v = Send(v, "+", x);
         return v;
     }
 }

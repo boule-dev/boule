@@ -28,6 +28,9 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
 
     internal bool Changed => original != null;
 
+    /// <summary>Whether Boule comes with these members, unless they were changed.</summary>
+    internal bool IsSealed => isSealed;
+
     void Changing()
     {
         if (isSealed && original == null)

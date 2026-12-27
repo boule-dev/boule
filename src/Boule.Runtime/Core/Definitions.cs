@@ -71,7 +71,7 @@ public static partial class RT
             return names;
         if (ClassOf(self).Find(by) is not { } m || m.Owner != CModule)
             return names;
-        foreach (var name in names.O is RArray several ? several.Sp : [names])
+        foreach (var name in names.O is RArray several ? several.ToArray() : [names])
             if (from.ModFunc)
                 ModuleFunction(c, Str(name));
             else
@@ -87,7 +87,7 @@ public static partial class RT
         if (self.O is not RClass c || names.O is not RArray list || ClassOf(self).Find(by) is not { } m || m.Owner != CModule)
             return names;
         var file = Backtrace.FileOf(from);
-        foreach (var name in list.Sp.ToArray())
+        foreach (var name in list.ToArray())
             switch (name.O is RSymbol symbol ? c.M.GetValueOrDefault(symbol.Name) : null)
             {
                 case AttrR r:

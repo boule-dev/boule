@@ -15,11 +15,17 @@ static class RubyContainer
     static readonly ConcurrentDictionary<Type, Func<RBasic, object>> makers = new();
 
     /// <summary>A view of an Array as IList&lt;T&gt; and of a Hash as IDictionary&lt;K, V&gt;.</summary>
-    public static object View(RArray a, Type item) =>
-        makers.GetOrAdd(item, static t => Maker(nameof(List), t))(a);
+    public static object View(RArray a, Type item)
+    {
+        RT.Threads = true; // .NET may use it on any
+        return makers.GetOrAdd(item, static t => Maker(nameof(List), t))(a);
+    }
 
-    public static object View(RHash h, Type key, Type value) =>
-        makers.GetOrAdd(typeof(KeyValuePair<,>).MakeGenericType(key, value), (_, of) => Maker(nameof(Dictionary), of), new[] { key, value })(h);
+    public static object View(RHash h, Type key, Type value)
+    {
+        RT.Threads = true;
+        return makers.GetOrAdd(typeof(KeyValuePair<,>).MakeGenericType(key, value), (_, of) => Maker(nameof(Dictionary), of), new[] { key, value })(h);
+    }
 
     static Func<RBasic, object> Maker(string method, params Type[] of) =>
         typeof(RubyContainer)
@@ -61,7 +67,7 @@ static class RubyContainer
 sealed class RubyList<T>(RArray a) : IList<T>, IReadOnlyList<T>, IList, IRubyContainer
 {
     public RBasic Source => a;
-    public int Count => a.L;
+    public int Count => a.Count;
     public bool IsReadOnly => a.Frozen;
     public bool IsFixedSize => a.Frozen;
     public bool IsSynchronized => false;
@@ -69,13 +75,12 @@ sealed class RubyList<T>(RArray a) : IList<T>, IReadOnlyList<T>, IList, IRubyCon
 
     public T this[int i]
     {
-        get => (uint)i < (uint)a.L ? RubyContainer.To<T>(a.A[i]) : throw Range(i);
+        get => a.TryGet(i, out var v) ? RubyContainer.To<T>(v) : throw Range(i);
         set
         {
             Change();
-            if ((uint)i >= (uint)a.L)
+            if (!a.TrySet(i, RT.ToRuby(value)))
                 throw Range(i);
-            a.A[i] = RT.ToRuby(value);
         }
     }
 
@@ -96,17 +101,15 @@ sealed class RubyList<T>(RArray a) : IList<T>, IReadOnlyList<T>, IList, IRubyCon
     public void Insert(int index, T x)
     {
         Change();
-        if ((uint)index > (uint)a.L)
+        if (!a.TryInsert(index, RT.ToRuby(x)))
             throw Range(index);
-        RT.SpliceArray(a, index, 0, [RT.ToRuby(x)]);
     }
 
     public void RemoveAt(int index)
     {
         Change();
-        if ((uint)index >= (uint)a.L)
+        if (index < 0 || !a.TryRemoveAt(index, out _))
             throw Range(index);
-        RT.SpliceArray(a, index, 1, []);
     }
 
     public bool Remove(T x)
@@ -121,13 +124,13 @@ sealed class RubyList<T>(RArray a) : IList<T>, IReadOnlyList<T>, IList, IRubyCon
     public void Clear()
     {
         Change();
-        RT.SetAll(a, []);
+        a.Replace([]);
     }
 
     public int IndexOf(T x)
     {
-        for (int i = 0; i < a.L; i++)
-            if (EqualityComparer<T>.Default.Equals(this[i], x))
+        for (int i = 0; a.TryGet(i, out var v); i++)
+            if (EqualityComparer<T>.Default.Equals(RubyContainer.To<T>(v), x))
                 return i;
         return -1;
     }
@@ -136,14 +139,14 @@ sealed class RubyList<T>(RArray a) : IList<T>, IReadOnlyList<T>, IList, IRubyCon
 
     public void CopyTo(T[] to, int at)
     {
-        for (int i = 0; i < a.L; i++)
-            to[at + i] = this[i];
+        foreach (var x in this)
+            to[at++] = x;
     }
 
     public IEnumerator<T> GetEnumerator()
     {
-        for (int i = 0; i < a.L; i++)
-            yield return this[i];
+        for (int i = 0; a.TryGet(i, out var v); i++)
+            yield return RubyContainer.To<T>(v);
     }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
@@ -156,8 +159,9 @@ sealed class RubyList<T>(RArray a) : IList<T>, IReadOnlyList<T>, IList, IRubyCon
 
     int IList.Add(object x)
     {
-        Add(RubyContainer.Cast<T>(x));
-        return a.L - 1;
+        var v = RT.ToRuby(RubyContainer.Cast<T>(x));
+        Change();
+        return a.Add(v);
     }
 
     void IList.Insert(int i, object x) => Insert(i, RubyContainer.Cast<T>(x));
@@ -174,8 +178,8 @@ sealed class RubyList<T>(RArray a) : IList<T>, IReadOnlyList<T>, IList, IRubyCon
 
     void ICollection.CopyTo(Array to, int at)
     {
-        for (int i = 0; i < a.L; i++)
-            to.SetValue(this[i], at + i);
+        foreach (var x in this)
+            to.SetValue(x, at++);
     }
 
     public override bool Equals(object other) => other is IRubyContainer c && c.Source == a;
@@ -200,18 +204,26 @@ sealed class RubyDictionary<K, V>(RHash h)
     public bool IsSynchronized => false;
     public object SyncRoot => h;
 
-    // keys may be Ruby objects with their own hash and eql?
-    int Find(K key, out Value k)
+    static readonly Value none = new RBasic();
+
+    /// <summary>Whether there is such a key.</summary>
+    /// <param name="k">The key as it is in the Hash, or as it would be added.</param>
+    bool Find(K key, out Value k, out Value v)
     {
         ArgumentNullException.ThrowIfNull(key);
         k = RT.ToRuby(key);
-        int i =
-            k.O is null or RString or RSymbol
-                ? h.IndexOf(k)
-                : (int)HostCall.Run((h, k), static x => (long)x.h.IndexOf(x.k)).N;
-        if (i < 0 && k.O is RString s && RSymbol.Known(s.ToString()) is { } y)
-            i = h.IndexOf(y);
-        return i;
+        // keys may be Ruby objects with their own hash and eql?
+        if (k.O is not (null or RString or RSymbol))
+        {
+            v = HostCall.Run((h, k), static x => x.h.Try(x.k, out var found) ? found : none);
+            return v.O != none.O;
+        }
+        if (h.Try(k, out v))
+            return true;
+        if (k.O is not RString s || RSymbol.Known(s.ToString()) is not { } y || !h.Try(y, out v))
+            return false;
+        k = y;
+        return true;
     }
 
     void Change()
@@ -229,27 +241,24 @@ sealed class RubyDictionary<K, V>(RHash h)
         set
         {
             Change();
-            int i = Find(key, out var k);
-            if (i >= 0)
-                h.ValueAt(i) = RT.ToRuby(value);
-            else
-                // raises while Ruby iterates over it
-                HostCall.Run((h, k, v: RT.ToRuby(value)), static x =>
-                {
-                    x.h.Set(x.k, x.v);
-                    return RT.Nil;
-                });
+            Find(key, out var k, out _);
+            // raises for a new key while Ruby iterates over it
+            HostCall.Run((h, k, v: RT.ToRuby(value)), static x =>
+            {
+                x.h.Set(x.k, x.v);
+                return RT.Nil;
+            });
         }
     }
 
     public bool TryGetValue(K key, out V value)
     {
-        int i = Find(key, out _);
-        value = i >= 0 ? RubyContainer.To<V>(h.ValueAt(i)) : default;
-        return i >= 0;
+        bool found = Find(key, out _, out var v);
+        value = found ? RubyContainer.To<V>(v) : default;
+        return found;
     }
 
-    public bool ContainsKey(K key) => Find(key, out _) >= 0;
+    public bool ContainsKey(K key) => Find(key, out _, out _);
 
     public void Add(K key, V value)
     {
@@ -262,10 +271,8 @@ sealed class RubyDictionary<K, V>(RHash h)
     public bool Remove(K key)
     {
         Change();
-        int i = Find(key, out _);
-        if (i >= 0)
-            h.DelAt(i);
-        return i >= 0;
+        return Find(key, out var k, out _)
+            && HostCall.Run((h, k), static x => x.h.TryDel(x.k, out _)).O == RT.TrueO;
     }
 
     public void Clear()
@@ -276,15 +283,11 @@ sealed class RubyDictionary<K, V>(RHash h)
 
     public IEnumerator<KeyValuePair<K, V>> GetEnumerator()
     {
-        int version = h.Version;
-        for (int i = -1; (i = h.NextIndex(i)) >= 0; )
-        {
-            yield return new(RubyContainer.To<K>(h.KeyAt(i)), RubyContainer.To<V>(h.ValueAt(i)));
-            if (version != h.Version)
-                throw new InvalidOperationException(
-                    "The Ruby Hash was modified; enumeration operation may not execute."
-                );
-        }
+        int version = h.KeysVersion;
+        for (int i = -1; h.TryNext(ref i, version, out var k, out var v); )
+            yield return new(RubyContainer.To<K>(k), RubyContainer.To<V>(v));
+        if (version != h.KeysVersion)
+            throw new InvalidOperationException("The Ruby Hash was modified; enumeration operation may not execute.");
     }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();

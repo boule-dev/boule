@@ -4531,3 +4531,155 @@ t { r = R2.new; [r.a(1, k: 2), r.al(1, k: 2), r.dm(1, k: 2), r.c(k: 1), r.c2(k: 
 t { R2.ruby2_keywords(:a) }; t { R2.freeze.send(:ruby2_keywords, :a) }
 t { proc { |*a| b(*a) }.ruby2_keywords.call(1, k: 2) }; t { proc { |a| a }.ruby2_keywords.call(1) }; t { ->(*a, **k) { b(*a) }.ruby2_keywords.call(1, k: 2) }
 t { :a.to_proc.ruby2_keywords.class }; t { proc { |*a| }.freeze.ruby2_keywords }; t { proc { |*a| b(*a) }.ruby2_keywords.dup.call(k: 1) }
+### collections_threads
+# Built-in methods of Array and Hash that run no Ruby code work as a whole while other threads use the same object
+def together(n = 4) = n.times.map { |t| Thread.new { yield t } }.each(&:join)
+N = 4000
+a = []; together { |t| N.times { |i| a << i } }; p a.size, a.sum
+a = []; together { |t| N.times { |i| a[i * 4 + t] = i } }; p a.size, a.count(nil)
+a = (1..4 * N).to_a; got = []; together { while x = a.pop; got << x; end }; p a, got.size, got.sum
+a = (1..4 * N).to_a; got = []; together { while x = a.shift; got << x; end }; p got.sort == (1..4 * N).to_a
+a = []; got = []; done = false
+eaters = 2.times.map { Thread.new { until done && a.empty?; x = a.shift(3); got.concat(x); end } }
+together(2) { |t| N.times { |i| a.push(i, i) } }; done = true; eaters.each(&:join); p got.size, got.sum
+a = [0]; together { |t| (N / 8).times { |i| a.unshift(1); a.insert(1, 2); a.insert(-2, 3); a.concat([4], [5]); a[0, 0] = [6, 7] } }; p a.tally.sort
+a = (1..N).to_a; got = []; together { |t| (N / 4).times { got << a.delete_at(0) } }; p a, got.sort == (1..N).to_a
+a = []
+together do |t|
+  500.times do |i|
+    case t
+    when 0 then a << i
+    when 1 then a.sort!; a.reverse!; a.rotate!(7)
+    when 2 then a.shuffle!; a.flatten!; a.uniq!
+    else a << 1000; a.delete(1000)
+    end
+  end
+end
+p a.size, a.sort == (0...500).to_a
+a = []; together { |t| 500.times { |i| t == 0 ? a << i : t == 1 ? (a << nil; a.compact!) : (a << "x" << :y; a.delete("x"); a.delete(:y)) } }; p a.compact == (0...500).to_a
+a = [1, 1] * 50; together { |t| 200.times { |i| t == 0 ? a.uniq! : a << 1000 + t * 1000 + i } }; p a.uniq.size
+# nobody sees an element or a number that was never there
+a = [7, 1.5, :s, nil] * 8; wrong = 0; done = false
+writers = [7, 1.5, :s, nil].map { |v| Thread.new { until done; a[3] = v; a << v; a.pop; end } }
+2000.times { a.each { |x| wrong += 1 unless x == 7 || x == 1.5 || x == :s || x.nil? }; wrong += 1 unless a.dup.size.between?(32, 36) }
+done = true; writers.each(&:join); p wrong
+a = Array.new(100) { 1 }; wrong = 0; done = false
+writer = Thread.new { until done; a.pop(50); a.push(*[1] * 50); end }
+2000.times { a.each { |x| wrong += 1 unless x == 1 }; wrong += a.map { |x| x }.count(nil); wrong += 1 unless a.sum.between?(50, 100) }
+done = true; writer.join; p wrong
+h = {}; together { |t| N.times { |i| h[i * 4 + t] = i } }; p h.size, h.count { |k, v| h[k] == v && k / 4 == v }
+h = {}; together { |t| N.times { |i| h["k#{i}"] = i } }; p h.size, h.keys.sort == Array.new(N) { |i| "k#{i}" }.sort
+h = (1..4 * N).to_h { |i| [i, i] }; got = []; together { while x = h.shift; got << x[1]; end }; p h, got.sort == (1..4 * N).to_a
+h = (1..N).to_h { |i| [i, i] }; got = []; together { (1..N).each { |i| v = h.delete(i) and got << v } }; p h, got.sort == (1..N).to_a
+class Key; attr_reader :n; def initialize(n) = @n = n; def hash = @n % 64; def eql?(o) = @n == o.n; end
+h = {}; together { |t| 300.times { |i| h[Key.new(i)] = i } }; p h.size, (0...300).all? { |i| h[Key.new(i)] == i }
+together { |t| 300.times { |i| h.delete(Key.new(i)) } }; p h
+h = { k: 7 }; wrong = 0; done = false
+writers = [7, 1.5, :s, nil].map { |v| Thread.new { i = 0; until done; h[:k] = v; h[i += 1] = v; h.delete(i); end } }
+3000.times { x = h[:k]; wrong += 1 unless x == 7 || x == 1.5 || x == :s || x.nil?; wrong += 1 unless h.key?(:k) && h.dup.key?(:k) && h.keys[0] == :k && h.to_a[0][0] == :k }
+done = true; writers.each(&:join); p wrong, h.size
+h = (0...200).to_h { |i| [i, i.to_s] }; wrong = 0; done = false
+writer = Thread.new { until done; 100.times { |i| h.delete(i) }; 100.times { |i| begin; h[i] = i.to_s; rescue RuntimeError; end }; end }
+500.times { h.each { |k, v| wrong += 1 unless v == k.to_s }; h.each_value { |v| wrong += 1 unless v.is_a?(String) }; wrong += h.count { |k, v| v != k.to_s } }
+done = true; writer.join; p wrong
+h = Hash.new(0); m = Mutex.new; together { |t| 500.times { |i| m.synchronize { h[i % 7] += 1 } } }; p h.values.sum
+s = Set.new; got = []; together { |t| 500.times { |i| got << i if s.add?(i) } }; p got.sort == (0...500).to_a
+### collections_own_eq
+# Searching uses the == that an element has of its own, and calls it once, also when it changes the Array
+class S < String; def ==(o) = o.to_s.size == size; end
+class L < Array; def ==(o) = true; end
+class HH < Hash; def ==(o) = true; end
+class C; def self.==(o) = true; end
+class Any; def ==(o) = true; end
+def m; end
+one = "abc"; def one.==(o) = true
+cases = [[S.new("ab"), "xy"], [L.new([3]), [4]], [HH.new, { a: 1 }], [C, 5], [2, Any.new], [Any.new, 2], [method(:m), method(:m)], [one, "q"],
+         [Kernel.instance_method(:puts), Kernel.instance_method(:puts)], [2.0, 2], [2, 2r], [Time.at(0), Time.at(0)], ["é", "é".b], [nil, nil], [nil, false]]
+check = lambda do |v, x|
+  a = [1, v]; h = { k: v }
+  [a.index(x), a.rindex(x), a.find_index(x), a.count(x), a.include?(x), a.dup.delete(x).nil?, a == [1, x], h == { k: x }, h <= { k: x }, h.value?(x), h.key(x)]
+end
+changing = lambda do
+  a = [1, 2, 3]; n = 0; o = Object.new
+  o.define_singleton_method(:==) { |x| n += 1; a << 9 if a.size < 5; false }
+  b = [o, 1]; k = 0; q = Object.new
+  q.define_singleton_method(:==) { |x| k += 1; b << 2 if b.size < 4; false }; b[0] = q
+  h = { a: q }; j = Object.new; j.define_singleton_method(:==) { |x| k += 1; h[:a] = 1; true }; h[:a] = j
+  [a.include?(o), n, a.size, b.index(2), k, h == { a: 5 }, k, [a, [o]] == [a.dup, [1]], n]
+end
+2.times do
+  cases.each { |v, x| p check.(v, x) }
+  p changing.()
+  Thread.new {}.join
+end
+class String; alias old_eq ==; def ==(o) = o.old_eq("any") || old_eq(o); end
+p ["a", "b"].index("any"), ["a", "b"].count("any"), ["a"].include?("any"), ["a", "b"].dup.delete("any")
+class Integer; alias old_eq ==; def ==(o) = o.old_eq(77) || old_eq(o); end
+p [1, 2].index(77), [1, 2].count(77), [1].include?(77), [1, 2].dup.delete(77), [1, 2].rindex(77)
+### collections_whole
+# What a built-in method returns belongs together: another thread changes everything at once meanwhile.
+# CRuby switches threads a few times in there at most, and some methods, such as join, allow it
+def race(name, change, seconds = 0.1)
+  done = false; bad = 0; t = Thread.new { change.() until done }
+  to = Process.clock_gettime(Process::CLOCK_MONOTONIC) + seconds
+  50.times { bad += 1 unless yield } while Process.clock_gettime(Process::CLOCK_MONOTONIC) < to
+  done = true; t.join; puts "#{name}: #{bad > 3 ? bad : "ok"}"
+end
+a = (0...50).to_a; turn = -> { a.reverse! }
+race("include?", turn) { a.include?(3) }
+race("index", turn) { a.index(3) && a.rindex(3) }
+race("count", turn) { a.count(3) == 1 }
+race("sum", turn) { a.sum == 1225 }
+race("minmax", turn) { a.min == 0 && a.max == 49 && a.minmax == [0, 49] }
+race("pack", turn) { a.pack("C*").sum == 1225 }
+race("-", turn) { ([3, 50] - a) == [50] }
+f = [nil] * 30 + [1]; race("any?", -> { f.reverse! }) { f.any? && !f.all? && f.one? }
+o = Array.new(20) { Object.new }; race("objects", -> { o.reverse! }) { o.include?(o[0]) }
+Pt = Struct.new(:x); v = (1..20).map(&:to_r) + [Set[:x], 99r, Pt.new(1)] + (21..30).map(&:to_r); shift = -> { v.unshift(0r); v.shift }
+race("values from prelude.rb", shift) { v.include?(99r) && v.include?(Set[:x]) && v.include?(Pt.new(1)) }
+s = [1, 1]; swap = -> { s.replace([2, 2]); s.replace([1, 1]) }
+race("==", swap) { s != [1, 2] && s != [2, 1] && !s.eql?([1, 2]) }
+race("<=>", swap) { (s <=> [1, 2]) != 0 }
+race("hash", swap) { { [1, 1] => 1, [2, 2] => 1 }.key?(s) }
+race("join", swap) { %w[11 22].include?(s.join) }
+race("flatten", swap) { x = s.flatten; x[0] == x[1] }
+race("values_at", swap) { x = s.values_at(0, -1); x[0] == x[1] }
+race("a, b =", swap) { x, y = s; x == y }
+race("first, *rest =", swap) { x, *y = s; y == [x] }
+race("|a, b|", swap) { [s].all? { |x, y| x == y } && [s].map { |x, *y| y == [x] } == [true] }
+race("in [a, b]", swap) { case s; in [x, y] then x == y; end }
+race("in [a, *b]", swap) { case s; in [3, _] then false; in [x, *y] then y == [x]; end }
+l = (1..10).to_a; cut = -> { l.pop(5); l.push(6, 7, 8, 9, 10) }
+race("a[-2..]", cut) { [[4, 5], [9, 10]].include?(l[-2..]) }
+race("last", cut) { [[1, 2, 3, 4, 5], [3, 4, 5, 6, 7, 8, 9, 10]].include?(l.last(8)) }
+race("values_at range", cut) { [[4, 5], [9, 10]].include?(l.values_at(-2..-1)) }
+race("each", cut) { l.each { |x| x + 1 }; l.reverse_each { |x| x + 1 }; true }
+race("sample", cut) { l.sample && l.sample(3).none?(&:nil?) && l.fetch(-1) }
+h = { a: 1, b: 1 }; swap = -> { h.replace({ a: 2, b: 2 }); h.replace({ a: 1, b: 1 }) }
+race("Hash#values_at", swap) { x = h.values_at(:a, :b); x[0] == x[1] }
+race("Hash#slice", swap) { x = h.slice(:a, :b); x[:a] == x[:b] }
+race("Hash#==", swap) { h != { a: 1, b: 2 } }
+lost = 20.times.sum do
+  h = {}; keys = Array.new(4) { |t| Array.new(200) { |i| "k#{t} #{i}".freeze } }
+  ts = keys.map { |k| Thread.new { k.each { |x| h[x] = 1 } } } << Thread.new { Thread.pass until h.size > 100; h.compare_by_identity }
+  ts.each(&:join); keys.flatten.count { |x| !h.key?(x) }
+end
+puts "compare_by_identity: #{lost}"
+### thread_hash_kept
+kinds = {RuntimeError => :never}; inside = false
+a = Thread.new do
+  Thread.current.report_on_exception = false
+  Thread.handle_interrupt(kinds) { kinds[RuntimeError] = 5; kinds.clear; inside = true; Thread.pass until Thread.pending_interrupt?; sleep 0; puts "deferred" }
+end
+Thread.pass until inside
+a.raise("x"); begin; a.join; rescue => e; p e; end
+all = {a: 1}; p Fiber.new(storage: all) { all[3] = 4; [Fiber[:a], Fiber.current.storage] }.resume
+### thread_raise_in_collection
+# an error for a thread that is reading an Array which others change must not get lost
+Thread.report_on_exception = false
+s = []
+p 40.times.map {
+  ts = 3.times.map { |n| Thread.new { while true; s.push([n]); s.include?([0.5]); s == [[1], [2]]; s.pop; end } }
+  sleep 0.002; ts.each { |t| t.raise("x") }
+  ts.map { |t| t.join(5) ? :ended : :lost rescue $!.message }
+}.flatten.tally

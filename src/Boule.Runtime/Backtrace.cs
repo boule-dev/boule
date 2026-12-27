@@ -312,7 +312,7 @@ public static class Backtrace
         List<string> trace = null;
         for (var seen = new HashSet<RObject>(); e != null && seen.Add(e); e = RT.CauseOf(e))
         {
-            var known = RT.BacktraceOf(e)?.Sp.ToArray().Select(RT.ToS).ToList();
+            var known = RT.BacktraceOf(e)?.ToArray().Select(RT.ToS).ToList();
             if (trace != null && known != null && RT.EndsAtRescue(e))
                 Complete(known, trace);
             trace = known;
@@ -419,7 +419,7 @@ public static partial class RT
         IvAt(e, TraceVar).O switch
         {
             Trace t => t.Array,
-            RArray a when a.Sp is [{ O: LocationObj }, ..] => new RArray([.. a.Sp.ToArray().Select(x => V(ToS(x)))]),
+            RArray a when a.ToArray() is [{ O: LocationObj }, ..] places => new RArray([.. places.Select(x => V(ToS(x)))]),
             RArray a => a,
             _ => null,
         };
@@ -432,7 +432,7 @@ public static partial class RT
             IvAt(s, TraceVar).O switch
             {
                 Trace t => Locations(t.Frames()),
-                RArray { Sp: [{ O: LocationObj }, ..] } given => given,
+                RArray given when given.Get(0).O is LocationObj => given,
                 _ => Nil,
             }
         );
@@ -443,7 +443,7 @@ public static partial class RT
                 !v.IsNil
                 && (
                     v.O is not RArray l
-                    || l.Sp.ToArray().Any(i => i.O is not (RString or LocationObj))
+                    || l.ToArray().Any(i => i.O is not (RString or LocationObj))
                 )
             )
                 throw Err(

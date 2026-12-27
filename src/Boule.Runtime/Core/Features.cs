@@ -114,11 +114,8 @@ public static partial class RT
     }
 
     /// <summary>Puts directories in front of $LOAD_PATH.</summary>
-    public static void AddLoadPath(IEnumerable<string> directories)
-    {
-        loadPath.A = [.. directories.Select(d => (Value)new RString(Expand(d))), .. loadPath.Sp];
-        loadPath.L = loadPath.A.Length;
-    }
+    public static void AddLoadPath(IEnumerable<string> directories) =>
+        loadPath.Splice(0, 0, [.. directories.Select(d => (Value)new RString(Expand(d)))]);
 
     // These three must keep a stack frame of their own: backtraces show them.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -190,7 +187,7 @@ public static partial class RT
 
     /// <summary>The directories of $LOAD_PATH, if they matter for this name. May call Ruby methods.</summary>
     static string[] LoadDirectories(string name) =>
-        IsExplicit(name) ? [] : Array.ConvertAll(loadPath.Sp.ToArray(), d => RealPath(ToPath(d)));
+        IsExplicit(name) ? [] : Array.ConvertAll(loadPath.ToArray(), d => RealPath(ToPath(d)));
 
     static IEnumerable<string> Places(string name, string[] directories) =>
         IsExplicit(name) ? [Expand(name)] : directories.Select(d => Expand(name, d));
@@ -205,15 +202,15 @@ public static partial class RT
     /// <summary>Makes the sets fit $LOADED_FEATURES if the program has changed it.</summary>
     static void SyncFeatures()
     {
-        if (knownFeatures != null && features.L == knownFeatures.Length)
+        if (knownFeatures != null && features.Count == knownFeatures.Length)
         {
             int same = 0;
-            while (same < knownFeatures.Length && Same(features.A[same], knownFeatures[same]))
+            while (features.TryGet(same, out var x) && same < knownFeatures.Length && Same(x, knownFeatures[same]))
                 same++;
             if (same == knownFeatures.Length)
                 return;
         }
-        knownFeatures = features.Sp.ToArray();
+        knownFeatures = features.ToArray();
         featureNames.Clear();
         featureFiles.Clear();
         foreach (var f in knownFeatures)
@@ -229,7 +226,7 @@ public static partial class RT
     {
         SyncFeatures();
         features.Push(Frozen(new RString(file)));
-        knownFeatures = features.Sp.ToArray();
+        knownFeatures = features.ToArray();
         featureNames.Add(file);
         featureFiles.Add(RealPath(file));
     }

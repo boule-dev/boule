@@ -659,7 +659,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static bool CaseSplatIn(Value l, Value v, Refinements active)
     {
-        foreach (var p in ToA(l).Sp)
+        foreach (var p in ToA(l).ToArray())
             if (CaseEqIn(p, v, active))
                 return true;
         return false;
@@ -672,7 +672,7 @@ public static partial class RT
             return active?.FindRefined(ClassOf(list), "===") is { } m && list.O is RClass
                 ? Truthy(m.Call1(list, null, exc))
                 : RescueMatch(list, exc);
-        foreach (var c in a.Sp)
+        foreach (var c in a.ToArray())
             if (RescueMatchIn(c, exc, active))
                 return true;
         return false;

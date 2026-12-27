@@ -526,7 +526,7 @@ public sealed class ThreadObj(RClass c) : RObject(c)
                     break;
                 case RObject e:
                     // CRuby asks a second time, in the thread that raises it
-                    throw new RubyError(Send(e, "exception").O as RObject ?? e, false);
+                    throw new RubyError(Send(e, "exception").O as RObject ?? e, false) { FromOutside = true };
                 default:
                     Die();
                     break;
@@ -908,7 +908,13 @@ public static partial class RT
         var prim = (RClass)CObject.K["Primitive"].O;
         D1(Sing(prim), "push_interrupt_mask", (s, a) =>
         {
-            var kinds = a.O is RSymbol ? a : ToHash(a);
+            var kinds = a;
+            if (a.O is not RSymbol)
+            {
+                var own = new RHash(); // the program may change its own
+                own.CopyTable(ToHash(a));
+                kinds = own;
+            }
             foreach (var when in kinds.O is RHash all ? all.Items().Select(x => x.V) : [kinds])
                 if (when.O is not RSymbol { Name: "immediate" or "on_blocking" or "never" })
                     throw Err(CArgumentError, "unknown mask signature");

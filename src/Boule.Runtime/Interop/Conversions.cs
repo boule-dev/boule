@@ -84,7 +84,7 @@ public static partial class RT
 
     static RubyValue Give(Value v)
     {
-        ThreadObj.Foreign = true;
+        Threads = ThreadObj.Foreign = true; // .NET may use it on any thread
         return new(v);
     }
 
@@ -151,11 +151,12 @@ public static partial class RT
             case RArray a when ElementType(t) is { } item:
             {
                 // an interface gets the Array itself; a type that has its own storage can only get a copy
-                var copy = t.IsInterface ? null : Array.CreateInstance(item, a.L);
+                var all = a.Now;
+                var copy = t.IsInterface ? null : Array.CreateInstance(item, all.Length);
                 int worst = 0;
-                for (int i = 0; i < a.L; i++)
+                for (int i = 0; i < all.Length; i++)
                 {
-                    int c = FitsAs(a.A[i], item, copy, i);
+                    int c = FitsAs(all[i], item, copy, i);
                     if (c < 0)
                         return NoWay;
                     worst = Math.Max(worst, c);

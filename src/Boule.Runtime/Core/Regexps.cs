@@ -647,7 +647,7 @@ public static partial class RT
         D1(Sing(X), "quote", escape);
         DN(Sing(X), "union", (s, b, a) =>
         {
-            Value[] all = a.Length == 1 && TryAry(a[0]) is { } list ? list.Sp.ToArray() : a;
+            Value[] all = a.Length == 1 && TryAry(a[0]) is { } list ? list.ToArray() : a;
             var r = Union(all);
             if (all.Length != 1 || all[0].O != r)
                 r.Frozen = false;

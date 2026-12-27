@@ -143,15 +143,15 @@ static unsafe partial class Ffi
         DA(L, "initialize", 3, 3, (s, b, a) =>
         {
             var l = La(s);
-            var fields = ToAry(a[0]);
+            var fields = ToAry(a[0]).ToArray();
             int size = ToI32(a[1]),
                 align = ToI32(a[2]);
             (l.Size, l.Align) = ((size - 1 | align - 1) + 1, align);
             (l.Fields, l.Names) = (new(), new());
-            for (int i = 0; i < fields.L; i++)
+            for (int i = 0; i < fields.Length; i++)
             {
-                var f = fields.A[i].O as FfiField ?? throw Err(CTypeError, $"wrong type for field {i}.");
-                if (f.Type.Size == 0 && i < fields.L - 1)
+                var f = fields[i].O as FfiField ?? throw Err(CTypeError, $"wrong type for field {i}.");
+                if (f.Type.Size == 0 && i < fields.Length - 1)
                     throw Err(CTypeError, $"type of field {i} has zero size");
                 l.Map[f.Name] = f;
                 l.Fields.Push(f);
@@ -163,9 +163,9 @@ static unsafe partial class Ffi
             return s;
         });
         D1(L, "[]", (s, n) => n.O != null && La(s).Map.TryGetValue(n.O, out var f) ? f : Nil);
-        D0(L, "fields", s => new RArray(La(s).Fields.Sp.ToArray()));
-        D0(L, "to_a", s => new RArray(La(s).Fields.Sp.ToArray()));
-        D0(L, "members", s => new RArray(La(s).Names.Sp.ToArray()));
+        D0(L, "fields", s => new RArray(La(s).Fields.ToArray()));
+        D0(L, "to_a", s => new RArray(La(s).Fields.ToArray()));
+        D0(L, "members", s => new RArray(La(s).Names.ToArray()));
         D0(L, "__union!", s => s); // the .NET struct has the real fields
 
         var V = CFfiByValue = In(CFfi, "StructByValue", CFfiType, c => new FfiByValue(c) { Kind = Native.Struct });

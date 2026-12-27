@@ -50,12 +50,8 @@ public sealed class FiberObj : RBasic
             (Storage, sharesStorage, from.sharesStorage) = (from.Storage, true, true);
     }
 
-    /// <summary>The program has the same Hash and may change it.</summary>
-    internal void KeepStorage()
-    {
-        sharesStorage = true;
-        StorageToChange();
-    }
+    /// <param name="own">Nobody else has it.</param>
+    internal void SetStorage(RHash own) => (Storage, sharesStorage) = (own, false);
 
     internal RHash StorageToChange()
     {
@@ -326,10 +322,12 @@ public static partial class RT
             throw Err(CTypeError, "storage must be a hash");
         if (given.Frozen)
             throw Err(CFrozenError, "storage must not be frozen");
-        foreach (var (k, _) in given.Items())
-            if (k.O is not RSymbol)
+        var own = new RHash(); // the program may change its own
+        foreach (var (k, v) in given.Items())
+            if (k.O is RSymbol)
+                own.Set(k, v);
+            else
                 throw Err(CTypeError, $"wrong argument type {ClassOf(k).Real().Label} (expected Symbol)");
-        f.Storage = given;
-        f.KeepStorage();
+        f.SetStorage(own);
     }
 }

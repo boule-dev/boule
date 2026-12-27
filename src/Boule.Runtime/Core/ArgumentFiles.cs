@@ -23,7 +23,7 @@ public static partial class RT
     static bool FindArgumentFile()
     {
         var names = CObject.K["ARGV"].O as RArray;
-        bool more = names is { L: > 0 };
+        bool more = names is { Count: > 0 };
         if (more && source is Source.Unknown or Source.Input)
             source = Source.NextFile;
         else if (source == Source.Unknown)

@@ -85,8 +85,8 @@ sealed class TypeInference
         else if (v.O is RArray a && RT.ElementType(p) is { } item)
         {
             Parameters(item, anything);
-            for (int i = 0; i < a.L; i++)
-                Collect(item, a.A[i], true);
+            for (int i = 0; a.TryGet(i, out var x); i++)
+                Collect(item, x, true);
         }
         else if (v.O is RHash h)
         {

@@ -5,8 +5,9 @@ namespace Boule.Runtime;
 /// <summary>
 /// A Ruby hash: entries in insertion order, plus buckets once there are more than a few. A deleted entry leaves a gap until
 /// the table is rebuilt. That reuses the stored hash codes, so a key that was changed stays lost until rehash, as in Ruby.
+/// Every public member can be used by several threads at once: see <see cref="RShared"/>.
 /// </summary>
-public sealed class RHash : RBasic
+public sealed class RHash : RShared
 {
     struct Entry
     {
@@ -27,9 +28,18 @@ public sealed class RHash : RBasic
     int bits; // log2 of the number of buckets
     int used; // entries including gaps
     int head; // the entries before this one are gaps
-    int version; // goes up with every change to the set of keys
+    int keys; // goes up with every change to the set of keys
+    int iterating;
+    bool kept; // a deleted entry still has its key and value
 
-    public Value Def = RT.Nil;
+    Slot def;
+
+    public Value Def
+    {
+        get => def.Get();
+        set => def.Set(value);
+    }
+
     public Proc DefP;
 
     /// <summary>These are the keyword arguments of the call being made.</summary>
@@ -44,8 +54,29 @@ public sealed class RHash : RBasic
     /// <summary>compare_by_identity</summary>
     public bool ById { get; private set; }
 
-    /// <summary>How many iterations are running. Meanwhile keys cannot be added and entries keep their index.</summary>
-    public int Iterating;
+    /// <summary>
+    /// Whether iterations are running. Meanwhile keys cannot be added and entries keep their index. An entry deleted by another
+    /// thread can still be read, by an iteration that has just arrived there.
+    /// </summary>
+    public bool Iterating => iterating > 0;
+
+    public void BeginIteration()
+    {
+        using (Hold())
+            iterating++;
+    }
+
+    public void EndIteration()
+    {
+        using (Hold())
+            if (--iterating == 0 && kept)
+            {
+                kept = false;
+                for (int i = 0; i < used; i++)
+                    if (e[i].Next == Dead)
+                        (e[i].K, e[i].V) = (default, default);
+            }
+    }
 
     public RHash()
         : base(RT.CHash) { }
@@ -53,7 +84,7 @@ public sealed class RHash : RBasic
     public int Count { get; private set; }
 
     /// <summary>Goes up with every change to the set of keys.</summary>
-    public int Version => version;
+    public int KeysVersion => keys;
 
     /// <summary>An empty hash that compares keys the same way.</summary>
     public RHash Like() => new() { ById = ById };
@@ -66,9 +97,12 @@ public sealed class RHash : RBasic
         k.O == null || k.IsFlo ? k.N.GetHashCode() : RuntimeHelpers.GetHashCode(k.O);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    int HashKey(in Value k) =>
+    int HashKey(in Value k) => HashKey(k, ById);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static int HashKey(in Value k, bool byId) =>
         k.O == null ? k.N.GetHashCode()
-        : ById ? IdHash(k)
+        : byId ? IdHash(k)
         : RT.HashOf(k);
 
     /// <summary>
@@ -76,18 +110,16 @@ public sealed class RHash : RBasic
     /// count even if the lower ones are all the same.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    int Bucket(int hash) =>
-        (int)(
-            ((uint)hash + (((uint)hash >> bits) * 2654435769u >> (32 - bits)))
-            & (uint)(buckets.Length - 1)
-        );
+    static int Bucket(int hash, int bits) =>
+        (int)(((uint)hash + (((uint)hash >> bits) * 2654435769u >> (32 - bits))) & (uint)((1 << bits) - 1));
 
+    /// <summary>For one thread, or a thread that holds this and a key that is plain.</summary>
     int Find(in Value k, int hash)
     {
         bool byRef = ById || k.O is null or RSymbol;
         Again:
         var a = e;
-        int seen = version;
+        int seen = keys;
         if (buckets == null)
         {
             for (int i = head, n = used; i < n; i++)
@@ -100,14 +132,14 @@ public sealed class RHash : RBasic
                 if (byRef)
                     continue;
                 bool equal = RT.Eql(k, x.K);
-                if (seen != version)
+                if (seen != keys)
                     goto Again; // eql? ran Ruby code that changed this hash
                 if (equal)
                     return i;
             }
             return -1;
         }
-        for (int i = buckets[Bucket(hash)] - 1; i >= 0; i = a[i].Next)
+        for (int i = buckets[Bucket(hash, bits)] - 1; i >= 0; i = a[i].Next)
         {
             ref var x = ref a[i];
             if (x.Hash != hash)
@@ -117,7 +149,7 @@ public sealed class RHash : RBasic
             if (byRef)
                 continue;
             bool equal = RT.Eql(k, x.K);
-            if (seen != version)
+            if (seen != keys)
                 goto Again;
             if (equal)
                 return i;
@@ -125,12 +157,86 @@ public sealed class RHash : RBasic
         return -1;
     }
 
+    /// <summary>For several threads. The value is the one that the entry had when its key was read.</summary>
+    /// <param name="hash">The hash code, in a hash that compares keys as this one did then.</param>
+    /// <param name="seen">The keys that were searched: compare with the field.</param>
+    int FindShared(Value k, out int hash, out Value v, out int seen)
+    {
+        var still = k;
+        var changing = k.O is RArray or RHash && (k.O.Class == RT.CArray || k.O.Class == RT.CHash) ? (RShared)k.O : null;
+        int keySeen = changing?.Version ?? 0;
+        var wait = new Patience();
+        Rehash:
+        bool byId = ById;
+        hash = HashKey(byId ? k : still, byId);
+        bool byRef = byId || k.O is null or RSymbol;
+        Again:
+        int now = Stable(ref wait);
+        if (ById != byId)
+            goto Rehash;
+        var a = e;
+        var b = buckets;
+        int size = bits,
+            n = used,
+            i = head;
+        seen = keys;
+        if (!Unchanged(now))
+            goto Again;
+        if (b != null)
+            i = Volatile.Read(ref b[Bucket(hash, size)]) - 1;
+        while (b != null ? i >= 0 : i < n)
+        {
+            // Other values may change meanwhile, but if the keys do, this may no longer be the right place.
+            now = Stable(ref wait);
+            if (keys != seen)
+                goto Again;
+            ref var x = ref a[i];
+            bool candidate = x.Hash == hash && x.Next != Dead;
+            var key = candidate ? x.K : default;
+            v = candidate ? x.V : default;
+            int next = b != null ? x.Next : i + 1;
+            if (!Unchanged(now))
+                goto Again;
+            if (candidate && (Same(key, k) || !byRef && RT.Eql(still, key)))
+            {
+                if (KeyChanged(ref changing, keySeen, ref still))
+                    goto Rehash;
+                return i;
+            }
+            i = next;
+        }
+        v = RT.Nil;
+        if (Volatile.Read(ref keys) != seen)
+            goto Again;
+        if (KeyChanged(ref changing, keySeen, ref still))
+            goto Rehash;
+        return -1;
+    }
+
+    /// <summary>Another thread may change an Array that is the key between hash and eql?. Then the search continues with a copy.</summary>
+    static bool KeyChanged(ref RShared key, int seen, ref Value still)
+    {
+        if (key == null || key.IsStill(seen))
+            return false;
+        still = key is RArray a ? a.Settled : ((RHash)key).Now;
+        key = null;
+        return true;
+    }
+
     /// <summary>Where the key is, or -1.</summary>
-    public int IndexOf(Value k) => Count == 0 ? -1 : Find(k, HashKey(k));
+    public int IndexOf(Value k) =>
+        Count == 0 ? -1
+        : RT.Threads ? FindShared(k, out _, out _, out _)
+        : Find(k, HashKey(k));
 
     public bool Try(Value k, out Value v)
     {
-        int i = IndexOf(k);
+        if (RT.Threads)
+        {
+            v = RT.Nil;
+            return Count > 0 && FindShared(k, out _, out v, out _) >= 0;
+        }
+        int i = Count == 0 ? -1 : Find(k, HashKey(k));
         if (i >= 0)
         {
             v = e[i].V;
@@ -145,14 +251,61 @@ public sealed class RHash : RBasic
     // ---- changes
     public void Set(Value k, Value v)
     {
-        int hash = HashKey(k);
-        int i = Find(k, hash);
-        if (i >= 0)
+        if (RT.Threads)
         {
-            e[i].V = v;
+            SetShared(k, v, false);
             return;
         }
-        if (Iterating > 0)
+        int hash = HashKey(k);
+        if (Find(k, hash) is >= 0 and var i)
+            e[i].V = v;
+        else
+            AddNew(k, v, hash);
+    }
+
+    /// <summary>Returns false if the key is there already, and changes nothing then.</summary>
+    public bool TryAdd(Value k, Value v)
+    {
+        if (RT.Threads)
+            return SetShared(k, v, true);
+        int hash = HashKey(k);
+        if (Find(k, hash) >= 0)
+            return false;
+        AddNew(k, v, hash);
+        return true;
+    }
+
+    /// <summary>Returns true if the key is new.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    bool SetShared(Value k, Value v, bool onlyNew)
+    {
+        while (true)
+        {
+            int i = FindShared(k, out int hash, out _, out int seen);
+            using (Hold())
+            {
+                if (keys != seen)
+                {
+                    if (!CanFind(k))
+                        continue;
+                    hash = HashKey(k); // compare_by_identity may have changed it
+                    i = Find(k, hash);
+                }
+                if (i < 0)
+                    AddNew(k, v, hash);
+                else if (!onlyNew)
+                    e[i].V = v;
+                return i < 0;
+            }
+        }
+    }
+
+    /// <summary>Whether Find and HashKey can be used for this key while holding.</summary>
+    bool CanFind(in Value k) => ById || IsPlain(k);
+
+    void AddNew(Value k, in Value v, int hash)
+    {
+        if (iterating > 0)
             throw RT.Err(RT.CRuntimeError, "can't add a new key into hash during iteration");
         if (!ById && k.O is RString { Frozen: false } s)
             k = new RString(s.Sp.ToArray())
@@ -175,16 +328,16 @@ public sealed class RHash : RBasic
         x.Next = End;
         if (buckets != null)
         {
-            ref int b = ref buckets[Bucket(hash)];
+            ref int b = ref buckets[Bucket(hash, bits)];
             x.Next = b - 1;
             b = used + 1;
         }
         used++;
         Count++;
-        version++;
+        keys++;
     }
 
-    /// <summary>Copies an entry of another hash with the same kind of keys. This one must not have the key yet.</summary>
+    /// <summary>Copies an entry of another hash with the same kind of keys. This one must not have the key yet, and be new.</summary>
     public void AddFrom(RHash from, int i, Value v) => Add(from.e[i].K, v, from.e[i].Hash);
 
     void Rebuild(int capacity)
@@ -217,30 +370,100 @@ public sealed class RHash : RBasic
         buckets = new int[1 << bits];
         for (int i = 0; i < used; i++)
         {
-            ref int b = ref buckets[Bucket(e[i].Hash)];
+            ref int b = ref buckets[Bucket(e[i].Hash, bits)];
             e[i].Next = b - 1;
             b = i + 1;
         }
     }
 
+    /// <summary>Returns nil if there is no such key.</summary>
     public Value Del(Value k)
     {
-        int i = IndexOf(k);
-        if (i < 0)
-            return RT.Nil;
-        var v = e[i].V;
-        DelAt(i);
+        if (!RT.Threads)
+        {
+            int i = IndexOf(k);
+            if (i < 0)
+                return RT.Nil;
+            var old = e[i].V;
+            DelNow(i);
+            return old;
+        }
+        TryDel(k, out var v);
         return v;
     }
 
+    public bool TryDel(Value k, out Value v)
+    {
+        v = RT.Nil;
+        if (Count == 0)
+            return false;
+        bool shared = RT.Threads;
+        while (true)
+        {
+            bool plain = CanFind(k);
+            int i = -1,
+                seen = keys;
+            if (!shared)
+                i = Find(k, HashKey(k));
+            else if (!plain)
+                i = FindShared(k, out _, out _, out seen);
+            using (Hold())
+            {
+                if (!shared || keys == seen && !plain) { }
+                else if (CanFind(k))
+                    i = Find(k, HashKey(k));
+                else
+                    continue;
+                if (i < 0)
+                    return false;
+                v = e[i].V;
+                DelNow(i);
+                return true;
+            }
+        }
+    }
+
+    /// <summary>Only while iterating.</summary>
     public void DelAt(int i)
+    {
+        using (Hold())
+            DelNow(i);
+    }
+
+    /// <summary>Removes the first entry.</summary>
+    public bool TryShift(out Value k, out Value v)
+    {
+        using (Hold())
+        {
+            int i = NextIndex(-1);
+            (k, v) = i < 0 ? (RT.Nil, RT.Nil) : (e[i].K, e[i].V);
+            if (i >= 0)
+                DelNow(i);
+            return i >= 0;
+        }
+    }
+
+    /// <summary>Hash#compact!. Returns whether there were any.</summary>
+    public bool DelNils()
+    {
+        using (Hold())
+        {
+            int n = Count;
+            for (int i = head; i < used; i++)
+                if (e[i].V.IsNil)
+                    DelNow(i);
+            return Count != n;
+        }
+    }
+
+    void DelNow(int i)
     {
         ref var x = ref e[i];
         if (x.Next == Dead)
             return;
         if (buckets != null)
         {
-            ref int b = ref buckets[Bucket(x.Hash)];
+            ref int b = ref buckets[Bucket(x.Hash, bits)];
             if (b == i + 1)
                 b = x.Next + 1;
             else
@@ -251,11 +474,14 @@ public sealed class RHash : RBasic
                 e[p].Next = x.Next;
             }
         }
-        x = default;
+        if (RT.Threads && iterating > 0)
+            kept = true;
+        else
+            x = default;
         x.Next = Dead;
         Count--;
-        version++;
-        if (Count == 0 && Iterating == 0)
+        keys++;
+        if (Count == 0 && iterating == 0)
             used = head = 0;
         else if (i == head)
             while (head < used && e[head].Next == Dead)
@@ -264,53 +490,227 @@ public sealed class RHash : RBasic
 
     public void Clear()
     {
-        if (Iterating > 0)
+        using (Hold())
         {
-            for (int i = head; i < used; i++)
-                DelAt(i);
-            return;
+            if (iterating > 0)
+            {
+                for (int i = head; i < used; i++)
+                    DelNow(i);
+                return;
+            }
+            e = [];
+            buckets = null;
+            used = head = Count = 0;
+            keys++;
         }
-        e = [];
-        buckets = null;
-        used = head = Count = 0;
-        version++;
     }
 
-    /// <summary>Takes over the entries of another hash and how it compares keys, but not its default.</summary>
-    public void CopyTable(RHash from)
+    /// <summary>
+    /// The entries and how keys are compared, as they are now. Without other threads that is this hash itself, so only read it, and
+    /// before running Ruby code that could change this one.
+    /// </summary>
+    public RHash Now => !RT.Threads || IsKw ? this : Copied();
+
+    RHash Copied()
+    {
+        var to = new RHash();
+        var wait = new Patience();
+        for (int tries = 0; tries < 4; tries++)
+        {
+            int now = Stable(ref wait);
+            var (a, b) = (e, buckets);
+            (to.bits, to.Count, to.used, to.head, to.ById) = (bits, Count, used, head, ById);
+            if (!Unchanged(now))
+                continue;
+            to.e = to.Count == 0 ? [] : (Entry[])a.Clone();
+            to.buckets = to.Count == 0 ? null : (int[])b?.Clone();
+            if (Unchanged(now))
+                return to.Trim();
+        }
+        using (Hold())
+        {
+            to.CopyNow(this);
+            return to;
+        }
+    }
+
+    RHash Trim()
+    {
+        if (Count == 0)
+            used = head = 0;
+        return this;
+    }
+
+    void CopyNow(RHash from)
     {
         e = from.Count == 0 ? [] : (Entry[])from.e.Clone();
         buckets = from.Count == 0 ? null : (int[])from.buckets?.Clone();
         (bits, Count, ById) = (from.bits, from.Count, from.ById);
         (used, head) = from.Count == 0 ? (0, 0) : (from.used, from.head);
-        version++;
+        keys++;
+    }
+
+    void Take(RHash from)
+    {
+        (e, buckets, bits, Count) = (from.e, from.buckets, from.bits, from.Count);
+        (used, head, ById) = (from.used, from.head, from.ById);
+        keys++;
+    }
+
+    /// <summary>Takes over the entries of another hash and how it compares keys, but not its default.</summary>
+    public void CopyTable(RHash from)
+    {
+        if (RT.Threads)
+            from = from.Copied();
+        using (Hold())
+        {
+            if (iterating > 0)
+                throw RT.Err(RT.CRuntimeError, "can't replace hash during iteration");
+            if (RT.Threads)
+                Take(from);
+            else
+                CopyNow(from);
+        }
     }
 
     /// <summary>Computes all hash codes again, after keys were changed or are to be compared differently.</summary>
     public void Rehash(bool byId)
     {
-        // a hash method may raise, and then nothing must have changed
-        var t = new RHash { ById = byId };
-        foreach (var (k, v) in Items())
-            t.Set(k, v);
-        CopyTable(t);
+        void Check(int others)
+        {
+            if (others > 0)
+                throw RT.Err(RT.CRuntimeError, (byId && !ById ? "compare_by_identity" : "rehash") + " during iteration");
+        }
+        if (RT.Threads)
+            using (Hold())
+            {
+                bool plain = true;
+                for (int i = head; i < used; i++)
+                    plain &= byId || IsPlain(e[i].K);
+                Check(iterating);
+                if (plain)
+                {
+                    Take(Rehashed(this, byId));
+                    return;
+                }
+            }
+        // As in Ruby, no thread can add keys while hash methods run. They may raise, and then nothing must have changed
+        BeginIteration();
+        try
+        {
+            while (true)
+            {
+                int seen = Version;
+                var t = Rehashed(Now, byId);
+                using (Hold())
+                {
+                    Check(iterating - 1);
+                    if (!IsAt(seen))
+                        continue;
+                    Take(t);
+                    return;
+                }
+            }
+        }
+        finally
+        {
+            EndIteration();
+        }
     }
 
-    // ---- iteration
+    static RHash Rehashed(RHash from, bool byId)
+    {
+        var t = new RHash { ById = byId };
+        foreach (var (k, v) in from.EntriesNow())
+            t.Set(k, v);
+        return t;
+    }
+
+    // ---- iteration. An index is valid between BeginIteration and EndIteration, or while nothing else can change the hash
     /// <summary>The index of the first entry after i, or -1.</summary>
     public int NextIndex(int i)
     {
-        for (i = Math.Max(i + 1, head); i < used; i++)
-            if (e[i].Next != Dead)
+        var a = e;
+        int n = Math.Min(used, a.Length); // another thread may be changing them
+        for (i = Math.Max(i + 1, head); i < n; i++)
+            if (a[i].Next != Dead)
                 return i;
         return -1;
     }
 
-    public Value KeyAt(int i) => e[i].K;
+    /// <summary>The entry after i without BeginIteration. Returns false at the end, or if KeysVersion is no longer the one given.</summary>
+    public bool TryNext(ref int i, int version, out Value k, out Value v)
+    {
+        var wait = new Patience();
+        while (true)
+        {
+            int now = Stable(ref wait);
+            var a = e;
+            int next = keys == version ? NextIndex(i) : -1;
+            (k, v) = (uint)next < (uint)a.Length ? (a[next].K, a[next].V) : (RT.Nil, RT.Nil);
+            if (!Unchanged(now))
+                continue;
+            i = next;
+            return next >= 0;
+        }
+    }
 
-    public ref Value ValueAt(int i) => ref e[i].V;
+    public Value KeyAt(int i) => At(i).K;
 
-    public IEnumerable<(Value K, Value V)> Items()
+    public Value ValueAt(int i) => At(i).V;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public (Value K, Value V) At(int i)
+    {
+        if (RT.Threads)
+            return AtShared(i);
+        ref var x = ref e[i];
+        return (x.K, x.V);
+    }
+
+    (Value K, Value V) AtShared(int i)
+    {
+        var wait = new Patience();
+        while (true)
+        {
+            int now = Stable(ref wait);
+            ref var x = ref e[i];
+            var entry = (x.K, x.V);
+            if (Unchanged(now))
+                return entry;
+        }
+    }
+
+    public void SetValueAt(int i, Value v)
+    {
+        using (Hold())
+            if (e[i].Next != Dead)
+                e[i].V = v;
+    }
+
+    public Value[] Keys()
+    {
+        var h = Now;
+        var all = new Value[h.Count];
+        for (int n = 0, i = h.head; i < h.used; i++)
+            if (h.e[i].Next != Dead)
+                all[n++] = h.e[i].K;
+        return all;
+    }
+
+    public Value[] Values()
+    {
+        var h = Now;
+        var all = new Value[h.Count];
+        for (int n = 0, i = h.head; i < h.used; i++)
+            if (h.e[i].Next != Dead)
+                all[n++] = h.e[i].V;
+        return all;
+    }
+
+    public IEnumerable<(Value K, Value V)> Items() => Now.EntriesNow();
+
+    IEnumerable<(Value K, Value V)> EntriesNow()
     {
         for (int i = head; i < used; i++)
             if (e[i].Next != Dead)
