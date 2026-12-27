@@ -3,19 +3,26 @@
 # With RUBY="/path/to/ruby-4.0 --yjit", steps 1, 3 and 4 also run on that Ruby, to compare.
 set -e
 cd "$(dirname "$0")"
-if [ "$(uname -m)" = x86_64 ]; then
+rid=
+case $(uname -m) in
+  x86_64) rid=linux-x64 ;;
+  # .NET uses code compiled ahead of time only on arm64 CPUs with the LSE instructions
+  aarch64) if grep -qw atomics /proc/cpuinfo; then rid=linux-arm64; fi ;;
+esac
+if [ -n "$rid" ]; then
   # compiled ahead of time, starts faster
   boule=../artifacts/dist/boule
-  build="dotnet publish src/Boule.Cli -c Release -r linux-x64 --self-contained -o artifacts/dist"
+  built=$boule
+  build="dotnet publish src/Boule.Cli -c Release -r $rid --self-contained -o artifacts/dist"
 else
-  # the published build is for x64 only
-  boule="dotnet ../src/Boule.Cli/bin/Release/net11.0/boule.dll"
+  built=../src/Boule.Cli/bin/Release/net11.0/boule.dll
+  boule="dotnet $built"
   build="dotnet build src/Boule.Cli -c Release"
 fi
 
 # build again whenever the sources have changed since, for example after a git pull
 stamp=../artifacts/demo-built
-if [ ! -f $stamp ] || [ -n "$(find ../src ../eng \( -name bin -o -name obj \) -prune -o -type f -newer $stamp -print | head -1)" ]; then
+if [ ! -f $stamp ] || [ ! -f $built ] || [ -n "$(find ../src ../eng \( -name bin -o -name obj \) -prune -o -type f -newer $stamp -print | head -1)" ]; then
   (cd .. && eng/build-prism.sh && eng/build-rbs.sh && $build)
   touch $stamp
 fi
@@ -27,7 +34,7 @@ step() {
     3) file=3_fibers.rb ;;
     4) file=4_threads.rb ;;
     5) printf '\n== 5_library: C# calls Ruby\n'
-       built=$(dotnet build 5_library/App -c Release --nologo) || { echo "$built" | grep -m1 error; exit 1; }
+       output=$(dotnet build 5_library/App -c Release --nologo) || { echo "$output" | grep -m1 error; exit 1; }
        dotnet run --no-build -c Release --project 5_library/App
        return ;;
     *) echo "usage: run.sh [1-5]" >&2; exit 2 ;;

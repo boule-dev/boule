@@ -8,7 +8,7 @@ demo/run.sh 3                                       # 只跑一步
 RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4 步同時用 CRuby 跑一次來對照
 ```
 
-第一次會先建置，需要 .NET 11 SDK、C 編譯器和 curl。`run.sh` 會看 CPU 架構：x64 用預先編譯的版本，arm64 用一般建置，啟動會慢一點。
+第一次會先建置，需要 .NET 11 SDK、C 編譯器和 curl。`run.sh` 會看 CPU：x64 和有 LSE 指令的 arm64 用預先編譯的版本；沒有 LSE 的 arm64（例如 Raspberry Pi 4）用一般建置，啟動會慢一點。
 只能在 Linux 上跑，第 3 步會讀 `/proc`。下面的數字都是在 x64 上量的，arm64 只在模擬器上試過，所以上台前請在要用的機器上整個跑一次。
 
 ## 講解順序
@@ -58,7 +58,7 @@ RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4 步同時用
 |---|---|
 | 能跑 Rails 或我的 gem 嗎？ | 還不行。沒有 RubyGems，也沒有 C extension。`require "json"` 和 `require "date"` 會是 LoadError。 |
 | 比 CRuby 快嗎？ | 看程式。整體接近 YJIT，數值迴圈較快，例外處理較慢。 |
-| 沒有 GVL，Array 安全嗎？ | 變數安全。但多條 Thread 不加 Mutex 同時改同一個 Array 或 Hash 還不安全，正在修。示範裡每條 Thread 只回傳自己的結果。 |
+| 沒有 GVL，Array 安全嗎？ | 變數、Array 和 Hash 不加 Mutex 也不會壞掉，但多條 Thread 同時改同一個 String 仍可能掉字。示範裡每條 Thread 只回傳自己的結果。 |
 | 和 JRuby、IronRuby 差在哪？ | JRuby 在 JVM 上。IronRuby 也在 .NET 上，但停在 1.9 左右的 Ruby。Boule 的目標是 Ruby 4.0。 |
 
-**現場改程式時請避開**，這些目前還沒有：`Data.define`、`Enumerator.produce`、`File.open`、`gets`、`system`、`Queue`、`Ractor`。
+**現場改程式時請避開**，這些目前還沒有：`Data.define`、`Enumerator.produce`、`system`、`Ractor`。
