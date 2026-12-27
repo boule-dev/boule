@@ -169,7 +169,7 @@ public static partial class RT
             (_, v) => Send(CurError ?? throw Err(CArgumentError, "$! not set"), "set_backtrace", v)
         );
         DA(CKernel, "global_variables", 0, 0, (s, b, a) =>
-            new RArray([.. G.Keys.Concat(Enumerable.Range(1, (lastM as RMatch)?.R.X.NG ?? 0).Select(i => $"${i}")).Select(x => (Value)RSymbol.Get(x))])
+            new RArray([.. G.Keys.Concat(Enumerable.Range(1, (lastM as RMatch)?.R.X.NG ?? 0).Where(i => ((RMatch)lastM).G[2 * i] >= 0).Select(i => $"${i}")).Select(x => (Value)RSymbol.Get(x))])
         );
         ReadMatchOfCaller(CKernel, "global_variables");
     }
@@ -275,7 +275,7 @@ public static partial class RT
             if (!c.IsNil && (c.O is not RObject o || !ClassOf(o).Is(CException)))
                 throw Err(CTypeError, "exception object expected");
             noCause = c.IsNil;
-            if (c.O is RObject && c.O != e)
+            if (c.O is RObject && c.O != e && !e.Frozen)
             {
                 if (c.O is RObject chain && IsCauseOf(e, chain))
                     throw Err(CArgumentError, "circular causes");

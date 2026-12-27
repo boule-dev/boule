@@ -19,7 +19,7 @@ public static partial class RT
         if (v.O is not RObject || ClassOf(v).Find("respond_to?") is not { } r)
             return false;
         return (r.Owner != CKernel || ClassOf(v).Find("respond_to_missing?")?.Owner != CKernel)
-            && Truthy(r.CallN(v, null, r.Arity == 1 ? [RSymbol.Get(n)] : [RSymbol.Get(n), true]));
+            && (r.Owner == CKernel ? Truthy(r.CallN(v, null, [RSymbol.Get(n), true])) : AskRespondTo(r, v, n));
     }
 
     /// <summary>Calls a conversion method if the value has it; null result when it does not or answers nil.</summary>
@@ -28,18 +28,18 @@ public static partial class RT
     {
         if (v.O is T)
             return v;
-        if (v.O == null || v.IsFlo)
+        if ((v.O == null || v.IsFlo) && !(anyToAry && method == "to_ary"))
             return null;
         Value r;
-        if (Responds(v, method))
+        if (AllowsConversion(v, method) == false)
+            return null;
+        if (ClassOf(v).Find(method) != null) // a private one, too
             r = Send(v, method);
         else if (
-            v.O is RObject
-            && ClassOf(v).Find("method_missing") is { } mm
+            ClassOf(v).Find("method_missing") is { } mm
             && mm.Owner != CBasic
-            && (ClassOf(v).Find("respond_to_missing?") is not { } rm || rm.Owner == CKernel)
+            && (ClassOf(v).Find("respond_to_missing?") is not { } rm || rm.Owner == CKernel || Truthy(rm.CallN(v, null, [RSymbol.Get(method), true])))
         )
-            // no respond_to_missing? to ask, so just try
             try
             {
                 r = Send(v, method);

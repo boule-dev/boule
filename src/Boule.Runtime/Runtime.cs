@@ -378,7 +378,7 @@ public class RClass : RObject
     /// <summary>What inspect shows.</summary>
     public string Label =>
         IsSing ? $"#<Class:{(Attached is RClass c ? c.Label : RT.AnyS(new(Attached)))}>"
-        : Name ?? $"#<{(IsMod ? "Module" : "Class")}:{RT.AddressOf(this)}>";
+        : Name ?? $"#<{(!IsMod ? "Class" : Class?.Real() is { } kind && kind != RT.CModule ? kind.Label : "Module")}:{RT.AddressOf(this)}>";
 
     internal volatile RT.ClassVariable ClassVariables;
 
@@ -514,8 +514,44 @@ public class RClass : RObject
         Volatile.Write(ref CacheEpoch, epoch);
     }
 
+    /// <summary>The method that the class itself has. Copies made by private and the like are brought up to date.</summary>
+    internal bool Has(string n, out Code m)
+    {
+        if (!M.TryGetValue(n, out m))
+            return false;
+        if (m.Follows)
+            m = Followed(n, m);
+        return true;
+    }
+
+    Code Followed(string n, Code now)
+    {
+        Code original = null;
+        bool on = false;
+        // without Find: a module also sees the methods of Object, which can include it
+        foreach (var a in Ancestors())
+            if (on && a.Has(n, out original))
+                break;
+            else if (a == this)
+                on = true;
+        if (original == null && IsMod)
+            foreach (var a in RT.CObject.Ancestors())
+                if (a != this && a.M.TryGetValue(n, out original))
+                    break;
+        if (original is null or Undef ? now is Undef : now is not Undef && now.Origin == original.Origin)
+            return now;
+        var m = original is null or Undef ? new Undef() : original.Clone();
+        (m.V, m.Follows, m.Owner, m.Name) = (now.V, true, this, n);
+        if (m is not Undef)
+            m.CopiedFrom ??= original.Owner;
+        M.Loaded(n, m, now);
+        return m;
+    }
+
     public Code Find(string n)
     {
+        RClass found = null;
+        int epoch;
         lock (M)
         {
             if (CacheEpoch != MethodEpoch || Anc == null)
@@ -524,11 +560,24 @@ public class RClass : RObject
                 return c;
             foreach (var a in Anc)
                 if (a.M.TryGetValue(n, out c))
+                {
+                    found = a;
                     break;
-            if (c is Undef)
-                c = null;
-            return Cache[n] = c;
+                }
+            if (c is not { Follows: true })
+                return Cache[n] = c is Undef ? null : c;
+            epoch = CacheEpoch;
         }
+        // Without the lock: this looks at other classes, among them Object for a module that Object includes, and a thread that
+        // looks for a method of Object locks the two the other way round
+        if (!found.Has(n, out var copy))
+            return Find(n); // removed meanwhile, so another class may have it
+        if (copy is Undef)
+            copy = null;
+        lock (M)
+            if (CacheEpoch == epoch)
+                Cache[n] = copy;
+        return copy;
     }
 
     public Code FindAfter(RClass owner, string n)
@@ -538,7 +587,7 @@ public class RClass : RObject
         bool on = false;
         foreach (var a in Ancestors())
         {
-            if (on && a.M.TryGetValue(n, out var c))
+            if (on && a.Has(n, out var c))
                 return c is Undef ? null : c;
             if (a == owner)
                 on = true;
@@ -589,6 +638,9 @@ public abstract class Code
     /// <summary>A copy for a block that runs as the body of a class, or in instance_eval; see RT.AsBody.</summary>
     internal bool IsBody;
 
+    /// <summary>The program in a file that load wrapped in a module.</summary>
+    internal bool Wrapped;
+
     /// <summary>In instance_eval: what def works on. DefTarget is null then.</summary>
     internal SingletonOf Single;
     public string Name;
@@ -605,6 +657,9 @@ public abstract class Code
 
     /// <summary>Where the method was defined, if private, public or protected copied it to Owner. super goes on from there.</summary>
     public RClass CopiedFrom;
+
+    /// <summary>private, public or protected copied it to Owner, so it changes when the method it stands for does: RClass.Has.</summary>
+    internal bool Follows;
     public Vis V;
     public Cref Cref;
 
@@ -711,10 +766,10 @@ public abstract class Code
         return this;
     }
 
-    protected static Value[] Ck(Value[] a, int n)
+    protected Value[] Ck(Value[] a, int n)
     {
         if (a.Length != n)
-            throw ArgErr(a.Length, n);
+            throw RT.WrongCount(this, a.Length, n);
         if (n > 0 && a[n - 1].O is RHash h)
             h.IsKw = false;
         return a;
@@ -851,6 +906,9 @@ public abstract class Proc : RBasic
     public bool Lambda,
         Dead;
 
+    /// <summary>It was passed on with &, so it is not the block that was written at a call.</summary>
+    internal bool Known;
+
     /// <summary>A block that defines methods, or in a file that deals with refinements. See RT.AsBody.</summary>
     public bool Scoped;
 
@@ -902,7 +960,7 @@ public abstract class Proc : RBasic
     protected void L(int g, int n)
     {
         if (Lambda && g != n)
-            throw ArgErr(g, n);
+            throw RT.WrongCount(this, g, n);
     }
 
     protected static Value At(RArray a, int i) => a.Get(i);
@@ -1041,7 +1099,7 @@ public abstract class B2 : Proc
     public override Value Call1(Value s, Proc b, Value x)
     {
         L(1, 2);
-        if ((x.O == null || Lambda ? null : TryAry(x)) is not { } a)
+        if ((x.O == null && !RT.anyToAry || Lambda ? null : TryAry(x)) is not { } a)
             return Call2(s, b, x, Nil);
         if (!Threads)
             return Call2(s, b, At(a, 0), At(a, 1));
@@ -1072,7 +1130,7 @@ public abstract class B2 : Proc
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         L(1, 2);
-        if ((x.O == null || Lambda ? null : TryAry(x)) is not { } a)
+        if ((x.O == null && !RT.anyToAry || Lambda ? null : TryAry(x)) is not { } a)
             return await ACall2(s, b, x, Nil);
         var (y, z) = a.Pair();
         return await ACall2(s, b, y, z);
@@ -1263,6 +1321,7 @@ public sealed class LazyCode(LazyUnit u) : Code
         var c = u.Get().Clone();
         c.Owner = Owner;
         c.CopiedFrom = CopiedFrom;
+        c.Follows = Follows;
         c.Name = Name;
         c.Alias = Alias;
         c.V = V;
@@ -1708,6 +1767,12 @@ public sealed class BiN(FN f) : Code
             h.IsKw = false;
         return f(s, b, a);
     }
+}
+
+/// <summary>The same for one that passes its arguments on to a block, where keywords stay keywords.</summary>
+public sealed class PassesOn(FN f) : Code
+{
+    public override Value CallN(Value s, Proc b, Value[] a) => f(s, b, a);
 }
 
 // Call-site cache. Entry is immutable so a racing reader sees a consistent (class,target) pair; redefinition resets entries, so the hot path has no epoch check.
@@ -2505,7 +2570,8 @@ public static partial class RT
             else
             {
                 own.Cref = new Cref(ClassOf(self).Real(), own.Cref) { OnlyConstants = true, Unlisted = true };
-                own.Cref = new Cref(Sing(self), own.Cref);
+                var single = Sing(self);
+                own.Cref = new Cref(single, own.Cref) { OnlyConstants = !single.IsSing }; // nil, true and false have a class of their own
             }
             var inside = MkBind(around.E, around.S, self, own, around.Blk, around.File, around.Line);
             return EvalB(SourceOf(a[0]), inside, FileOf(a, 1) ?? NameOf(around), LineOf(a, 2), via);
@@ -2838,8 +2904,27 @@ public static partial class RT
     /// <summary>Whether an implicit conversion may call to_ary or to_a, as far as an object's own respond_to? says. Null if it has none.</summary>
     static bool? AllowsConversion(Value v, string name) =>
         v.O is RObject && OwnRespondTo(v) is { } own
-            ? Truthy(own.CallN(v, null, own.Arity == 1 ? [RSymbol.Get(name)] : [RSymbol.Get(name), true]))
+            ? AskRespondTo(own, v, name)
             : null;
+
+    /// <summary>What an object's own respond_to? says about a method that may be private.</summary>
+    static bool AskRespondTo(Code own, Value v, string name)
+    {
+        if (own.Arity != 1)
+            return Truthy(own.CallN(v, null, [RSymbol.Get(name), true]));
+        if (!Verbose.IsNil && Truthy(Send(CObject.K["Warning"], "[]", RSymbol.Get("deprecated"))))
+        {
+            bool single = own.Owner.IsSing;
+            WarnAs(
+                "deprecated",
+                $"{(single ? Str(Send(v, "to_s")) : own.Owner.Label)}{(single ? '.' : '#')}respond_to?(:{name}) uses the deprecated method signature, "
+                    + "which takes one parameter"
+            );
+            if (SignatureOf(own) is { } at)
+                SendWarning($"{at.File}:{at.Line}: warning: respond_to? is defined here\n");
+        }
+        return Truthy(own.CallN(v, null, [RSymbol.Get(name)]));
+    }
 
     [CompiledCode(1)]
     public static Value PatHash(Value v, Value[] keys, bool rest)
@@ -3015,6 +3100,7 @@ public static partial class RT
     {
         m.Owner = c;
         m.CopiedFrom = null;
+        m.Follows = false;
         m.Name = n;
         m.Alias = null;
         m.Internal = !preludeDone && IsInternalName(n);
@@ -3044,10 +3130,16 @@ public static partial class RT
                 Refinements.NoteOperator(refined);
             else
                 RedefineOperators();
-        else if (refined == null && n == "==" && (k == CString || k == CHash))
+        else if (refined == null && n == "==" && (k == CString || k == CHash || k == CSymbol || k == CNil || k == CObject || k == CKernel || k == CBasic))
             eqRedefined = true;
         else if (refined == null && n == "inspect" && HasBuiltinInspect(k))
             ownInspect = true;
+        if (n == "to_ary")
+            anyToAry = true;
+        else if (n == "!")
+            notRedefined = true;
+        else if (n == "===")
+            caseEqRedefined = true;
         Invalidate(n == "method_missing" ? null : n);
     }
 
@@ -3058,9 +3150,17 @@ public static partial class RT
         Refinements.NoteOperators();
     }
 
-    static bool eqRedefined;
+    static bool eqRedefined,
+        notRedefined, // any class or refinement has its own !
+        caseEqRedefined; // or its own ===
 
-    /// <summary>Whether == of a number, String, Array or Hash was redefined.</summary>
+    /// <summary>Forgets what the prelude has defined.</summary>
+    public static void ForgetRedefined() => BopRedef = eqRedefined = notRedefined = caseEqRedefined = anyToAry = false;
+
+    [CompiledCode(15)]
+    public static Value Not(Value v) => notRedefined ? Send(v, "!") : Bool(!Truthy(v));
+
+    /// <summary>Whether == of a number, String, Symbol, nil, Array or Hash was redefined.</summary>
     internal static bool OwnEq => BopRedef || eqRedefined;
 
     static bool HasFastOperators(RClass c) =>
@@ -3092,6 +3192,15 @@ public static partial class RT
 
     public static RubyError ArgErr(int g, object n) =>
         Err(CArgumentError, $"wrong number of arguments (given {g}, expected {n})");
+
+    /// <summary>The same for a method or block that was called without coming to its body, which the backtrace shows nevertheless.</summary>
+    internal static RubyError WrongCount(object called, int given, int expected)
+    {
+        var e = ArgErr(given, expected);
+        if (IvAt(e.Exc, TraceVar).O is Trace t)
+            t.Called = called;
+        return e;
+    }
 
     public static void IvPut(RObject o, string n, Value v) =>
         IvSetSlow(new IvSite(n), o, v);
@@ -3566,28 +3675,12 @@ public static partial class RT
     {
         if (v.O is RArray r)
             return r;
-        var allowed = AllowsConversion(v, "to_ary");
-        if (
-            v.O is not RObject
-            || allowed == false
-            || allowed == null
-                && ClassOf(v).Find("to_ary") == null
-                && (
-                    ClassOf(v).Find("method_missing")?.Owner == CBasic
-                    || !Truthy(Send(v, "respond_to?", RSymbol.Get("to_ary"), true))
-                )
-        )
+        if (v.O is not RObject && !anyToAry)
             return null;
-        var q = Send(v, "to_ary");
-        if (q.O is RArray z)
-            return z;
-        if (q.IsNil)
-            return null;
-        throw Err(
-            CTypeError,
-            $"can't convert {Kind(v)} to Array ({Kind(v)}#to_ary gives {Kind(q)})"
-        );
+        return TryConvert<RArray>(v, "to_ary", "Array")?.O as RArray;
     }
+
+    internal static bool anyToAry; // whether the program defines it anywhere, perhaps in a class of values like nil
 
     [CompiledCode(1)]
     public static Value HashNew() => new RHash();
@@ -3683,6 +3776,34 @@ public static partial class RT
         return a;
     }
 
+    /// <summary>Bind for a method with required keywords, which are named when the number of arguments is wrong.</summary>
+    [CompiledCode(15)]
+    public static Value[] BindNeeding(Value[] a, Proc blk, int req, int opt, int post, bool rest, string needed, ref Value kwh)
+    {
+        int given = a.Length > 0 && a[^1].O is RHash { IsKw: true } ? a.Length - 1 : a.Length,
+            least = req + post;
+        if (blk is null or { Lambda: true } && (given < least || !rest && given > least + opt))
+            throw Err(
+                CArgumentError,
+                $"wrong number of arguments (given {given}, expected {least}{(rest ? "+" : opt > 0 ? $"..{least + opt}" : "")}; "
+                    + $"required keyword{(needed.Contains(',') ? "s" : "")}: {needed})"
+            );
+        var all = Bind(a, blk, req, opt, post, rest, true, ref kwh);
+        if (opt > 0) // else they are looked at before any default value runs anyway
+            foreach (var name in needed.Split(", "))
+                if (!((RHash)kwh.O).Try(RSymbol.Get(name), out _))
+                    KwMissingOf(kwh, needed.Replace(" ", ""));
+        return all;
+    }
+
+    /// <summary>For the parameter **nil</summary>
+    [CompiledCode(15)]
+    public static void NoKeywords(Value[] a)
+    {
+        if (a.Length > 0 && a[^1].O is RHash { IsKw: true })
+            throw Err(CArgumentError, "no keywords accepted");
+    }
+
     [CompiledCode(1)]
     public static Value RestOf(Value[] a, int from, int post) =>
         new RArray(from < a.Length - post ? a[from..(a.Length - post)] : []);
@@ -3720,7 +3841,10 @@ public static partial class RT
         if (v.IsNil)
             return null;
         if (v.O is Proc p)
+        {
+            p.Known = true;
             return p;
+        }
         if (v.O is RSymbol s)
             return CodeProc.FromSym(s.Name);
         if (!Responds(v, "to_proc"))
@@ -3738,7 +3862,15 @@ public static partial class RT
     [CompiledCode(1)]
     public static Proc Yb(Proc p) => p ?? NoBlk();
 
-    static Proc NoBlk() => throw Err(CLocalJump, "no block given (yield)");
+    static Proc NoBlk() => throw JumpErr("no block given (yield)", "noreason", Nil);
+
+    static RubyError JumpErr(string message, string reason, Value value)
+    {
+        var e = Err(CLocalJump, message);
+        IvPut(e.Exc, "@exit_value", value);
+        IvPut(e.Exc, "@reason", RSymbol.Get(reason));
+        return e;
+    }
 
     static Code FindSuper(Value self, Code home) => FindSuper(ClassOf(self), home);
 
@@ -3821,7 +3953,7 @@ public static partial class RT
             return v;
         block = block.CopyOf ?? block;
         if (block.Dead || block.Context != Context)
-            throw Err(CLocalJump, "break from proc-closure");
+            throw JumpErr("break from proc-closure", "break", v);
         return new(new UnwObj { Tag = block, V = v });
     }
 
@@ -3830,7 +3962,7 @@ public static partial class RT
     public static Value Return(Env target, Value v)
     {
         if (target.Dead || target.Context != Context)
-            throw Err(CLocalJump, "unexpected return");
+            throw JumpErr("unexpected return", "return", v);
         return new(new UnwObj { Tag = target, V = v });
     }
 
@@ -3843,9 +3975,19 @@ public static partial class RT
     [CompiledCode(7)]
     public static bool LeavesBody(Value v) => v.O is UnwObj { Tag: var tag } && tag == leaving;
 
+    static readonly object breaking = new(),
+        nexting = new();
+
+    /// <summary>The same for a break or next in the body of a class, which belongs to the loop or block around it.</summary>
+    [CompiledCode(15)]
+    public static Value LeaveLoop(Value v, bool next) => new(new UnwObj { Tag = next ? nexting : breaking, V = v });
+
+    [CompiledCode(15)]
+    public static bool LeavesLoop(Value v, bool next) => v.O is UnwObj { Tag: var tag } && tag == (next ? nexting : breaking);
+
     /// <summary>A return in code given to eval that has no method around it.</summary>
     [CompiledCode(1)]
-    public static void NoReturn() => throw Err(CLocalJump, "unexpected return");
+    public static void NoReturn() => throw JumpErr("unexpected return", "return", Nil);
 
     /// <summary>A running call of Kernel#catch. Leave returns from it.</summary>
     internal sealed record CatchFrame(Value Tag, Proc Leave, CatchFrame Outer);
@@ -3962,7 +4104,9 @@ public static partial class RT
         Resolve(r, n, true, false).CallN(r, null, a);
 
     [CompiledCode(1)]
-    public static bool CaseEq(Value pat, Value v)
+    public static bool CaseEq(Value pat, Value v) => caseEqRedefined ? Truthy(Send(pat, "===", v)) : BuiltinCaseEq(pat, v);
+
+    static bool BuiltinCaseEq(Value pat, Value v)
     {
         if (pat.O is RRegexp rr)
         {
@@ -3979,6 +4123,8 @@ public static partial class RT
             return ClassOf(v).Is(c);
         if (pat.O == null || pat.O is RSymbol or RString)
             return Eq(pat, v);
+        if (pat.O == NilO || pat.O == TrueO || pat.O == FalseO)
+            return pat.O == v.O;
         return Truthy(Send(pat, "===", v));
     }
 
@@ -4000,11 +4146,12 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static bool DefdM(Value r, string n, bool f) =>
-        MethDef(r, n, f)
-        || r.O is RObject
-            && ClassOf(r).Find("respond_to_missing?") is { } q
-            && q.Owner != CKernel
-            && Truthy(q.CallN(r, null, [RSymbol.Get(n), f]));
+        f && OwnRespondTo(r) is { } own
+            ? AskRespondTo(own, r, n)
+            : MethDef(r, n, f)
+                || ClassOf(r).Find("respond_to_missing?") is { } q
+                    && q.Owner != CKernel
+                    && Truthy(q.CallN(r, null, [RSymbol.Get(n), f]));
 
     [CompiledCode(1)]
     public static bool ConstInDef(Value c, string n) =>
@@ -4021,7 +4168,12 @@ public static partial class RT
         );
 
     [CompiledCode(1)]
-    public static Value StrV(string s) => new RString(s) { Frozen = true };
+    public static Value StrV(string s) => shared.GetOrAdd(s, x => new RString(x) { Frozen = true });
+
+    static readonly ConcurrentDictionary<string, RString> shared = new();
+
+    [CompiledCode(15)]
+    public static Value FileLit(string s) => new RString(s);
 
     [CompiledCode(1)]
     public static void AliasM(Code from, string n, string o) => Alias(DefineeOf(from), n, o);

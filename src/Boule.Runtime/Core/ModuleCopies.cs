@@ -16,6 +16,8 @@ public static partial class RT
         if (from is NetClass or NetNamespace or Refinement)
             return from; // they stand for something that there is only once
         var to = new RClass(null, from.Super, from.IsMod) { Fields = from.Fields, CopyOf = from.IsMod ? null : from };
+        if (from.IsMod)
+            to.Class = from.Class.Real(); // perhaps a subclass of Module
         if (from.Class.IsSing && from.Class.Attached == from)
             CopyMembers(from.Class, Sing(to));
         CopyMembers(from, to);
@@ -61,6 +63,7 @@ public static partial class RT
             // super goes on from the same place
             copy.Name = m.Name;
             copy.V = m.V;
+            copy.Follows = m.Follows;
             copy.Internal = m.Internal;
             if (m.Owner != from)
                 copy.Owner = m.Owner;

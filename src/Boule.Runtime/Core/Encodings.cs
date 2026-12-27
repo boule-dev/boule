@@ -502,25 +502,23 @@ public static partial class RT
 
     static REnc CompatibleEnc(Value a, Value b)
     {
-        static RString S(Value v) => v.O as RString ?? (v.O is RSymbol y ? SymStr(y) : null);
-        if (S(a) is { } x && S(b) is { } y)
+        if (a.O is RString x && b.O is RString y)
             return REnc.Compatible(x, y);
-        REnc E(Value v) => v.O as REnc ?? S(v)?.Enc ?? (v.O as RRegexp)?.Enc;
+        static REnc E(Value v) => v.O as REnc ?? (v.O as RString ?? (v.O is RSymbol n ? SymStr(n) : null))?.Enc ?? (v.O as RRegexp)?.Enc;
         REnc p = E(a),
             q = E(b);
         if (p == null || q == null)
             return null;
-        if (p == q)
+        if (p == q || b.O is RString { L: 0 })
             return p;
         if (!p.AsciiCompatible || !q.AsciiCompatible)
             return null;
-        if (S(b) is { Ascii: true })
+        // only the content of a String counts, not that of a Symbol or Regexp
+        if (b.O is not RString && q == REnc.Ascii)
             return p;
-        if (S(a) is { Ascii: true })
+        if (a.O is not RString && p == REnc.Ascii)
             return q;
-        return q == REnc.Ascii ? p
-            : p == REnc.Ascii ? q
-            : null;
+        return (a.O as RString ?? b.O as RString) is { Ascii: true } ? q : null;
     }
 
     public static REnc ToEnc(Value v)

@@ -189,7 +189,7 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
 
 public readonly record struct RubyFrame(string File, int Line, string Label)
 {
-    public override string ToString() => $"{File}:{Line}:in '{Label}'";
+    public override string ToString() => Line == 0 ? $"{File}:in '{Label}'" : $"{File}:{Line}:in '{Label}'";
 }
 
 /// <summary>What is known about where an exception was raised. Turned into Ruby frames only when somebody asks.</summary>
@@ -203,6 +203,9 @@ public sealed class Trace : RBasic
     /// <summary>The .NET exception has been caught, so when it is seen again somebody has thrown it anew.</summary>
     public bool Over;
     RArray result;
+
+    /// <summary>A method or block that was called with a wrong number of arguments, so its body did not begin.</summary>
+    internal object Called;
 
     public RArray Array =>
         result ??= new RArray(Frames().Select(f => (Value)f.ToString()).ToArray());
@@ -227,7 +230,10 @@ public sealed class Trace : RBasic
                     own.AddRange(part.Skip(at + 1));
             }
         }
-        return frames = Backtrace.ToRuby(own.Count > raw.Count ? own : raw);
+        frames = Backtrace.ToRuby(own.Count > raw.Count ? own : raw);
+        if (Called != null && Backtrace.FrameOf(Called, frames) is { } first)
+            frames.Insert(0, first);
+        return frames;
     }
 }
 
@@ -375,6 +381,17 @@ public static class Backtrace
                 pending.Add(via);
         }
         return r;
+    }
+
+    /// <summary>The frame of a method or block that did not begin.</summary>
+    /// <param name="callers">One that Boule comes with is shown at the place of its caller.</param>
+    internal static RubyFrame? FrameOf(object called, List<RubyFrame> callers)
+    {
+        if (Find(called.GetType()) is { Internal: false, Builtin: false } info)
+            return new(info.File, SignatureOf(called.GetType())?.Line ?? info.LineAt(false, 0), info.Label);
+        return called is Code { Name: { } name, Owner: { } owner } && callers is [var caller, ..]
+            ? new(caller.File, caller.Line, (owner.IsSing ? RT.Inspect(new(owner.Attached)) + "." : owner.Label + "#") + name)
+            : null;
     }
 
     public static List<RubyFrame> Current(int skip) =>
@@ -551,7 +568,7 @@ public static partial class RT
                 !v.IsNil
                 && (
                     v.O is not RArray l
-                    || l.ToArray().Any(i => i.O is not (RString or LocationObj))
+                    || l.ToArray() is var places && !places.All(i => i.O is RString) && !places.All(i => i.O is LocationObj)
                 )
             )
                 throw Err(
@@ -642,6 +659,8 @@ public static partial class RT
                 CArgumentError,
                 $"negative {(start < 0 ? "level" : "size")} ({(start < 0 ? start : length)})"
             );
+        if (length == 0 && a.Length > 1) // CRuby looks at the size first
+            return [];
         return start > l.Count
             ? null
             : l.Skip((int)start).Take((int)Math.Min(length, l.Count)).ToList();

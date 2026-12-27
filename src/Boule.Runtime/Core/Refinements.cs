@@ -199,7 +199,7 @@ public sealed class Refinements
                 }
             }
             // private :foo in a refinement makes a copy of the class's method: a super in it must not find the original
-            if (all[i].M.TryGetValue(n, out var m) && !(within != null && m.Origin == super.Origin))
+            if (all[i].Has(n, out var m) && !(within != null && m.Origin == super.Origin))
             {
                 if (m.PassesOn && refined != null)
                     before ??= m;
@@ -261,7 +261,7 @@ public sealed class Refinements
     static Code FirstOf(Refinement[] list, string n, ref List<NetMethod> extensions)
     {
         foreach (var r in list)
-            if (r.M.TryGetValue(n, out var m))
+            if (r.Has(n, out var m))
                 if (m is NetMethod { IsExtension: true } e)
                     (extensions ??= []).Add(e);
                 else
@@ -387,10 +387,10 @@ public sealed class Using : MN, ICallerAware
             throw ArgErr(a.Length, 1);
         if (caller == null)
             throw Err(CNotImpl, "using must be called by its name, or by send(:using, ...)");
-        bool main = s.O == Main;
+        bool main = s.O == Main || caller.Wrapped;
         if (main)
         {
-            if (caller.Name != null || caller.DefTarget != null || caller.Cref != null)
+            if (!caller.Wrapped && (caller.Name != null || caller.DefTarget != null || caller.Cref != null))
                 throw Err(CRuntimeError, "main.using is permitted only at toplevel");
         }
         else if (caller.Name != null)
@@ -463,6 +463,8 @@ public static partial class RT
     {
         var M = CModule;
         CRefinement = Cl("Refinement", CModule);
+        foreach (var n in new[] { "append_features", "prepend_features", "extend_object" })
+            Def(CRefinement, n, new Undef());
         Hide(M, "refine", new Scoped(1, 1, (_, s, b, a) => Refine((RClass)s.O, b, a[0])));
         Def(CClass, "refine", new Undef());
         Hide(M, "using", new Using());
@@ -650,7 +652,7 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static Value NotIn(Value v, Refinements active) =>
-        active?.FindRefined(ClassOf(v), "!") is { } m ? m.Call0(v, null) : Bool(!Truthy(v));
+        active?.FindRefined(ClassOf(v), "!") is { } m ? m.Call0(v, null) : Not(v);
 
     [CompiledCode(1)]
     public static bool CaseEqIn(Value pat, Value v, Refinements active) =>
@@ -723,5 +725,5 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static bool DefdMIn(Value r, string n, bool f, Refinements active) =>
-        MethDefIn(r, n, f, active) || DefdM(r, n, f);
+        active != null && MethDefIn(r, n, f, active) || DefdM(r, n, f);
 }

@@ -419,6 +419,7 @@ public static partial class RT
         code.Cref = new Cref(wrap, null);
         code.DefTarget = wrap;
         code.DefVis = Vis.Private;
+        code.Wrapped = true;
         code.Call0(self, null);
     }
 }

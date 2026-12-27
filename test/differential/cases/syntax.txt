@@ -1,0 +1,338 @@
+### leave_class_body
+r = [1, 2, 3].map { |x| class LeaveA; next 10 if true; end; x }
+p r
+p [1, 2, 3].each { |x| class LeaveB; break :out; end }
+i = 0
+while i < 5
+  i += 1
+  module LeaveM; next; end
+  p :never
+end
+p i
+p((while true do class LeaveC; break :loop; end end))
+p loop { class LeaveD < Object; break :sub; end }
+
+### lambda_literal
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+pr = proc { |x| x }
+t { lambda(&pr).lambda? }; t { lambda(&pr) }; t { lambda(&lambda { 1 }).lambda? }; t { lambda(&:foo).lambda? }; t { lambda }; t { lambda(&nil) }
+def m(&b) = lambda(&b)
+t { m { |x| x }.call }; t { m(&->(x) { x }).call }
+t { Kernel.lambda(&pr) }; t { send(:lambda, &pr) }; t { send(:lambda) { |x| x }.lambda? }; t { method(:lambda).to_proc.call(&pr) }
+t { proc }; t { proc(&nil) }; t { Proc.new }
+
+### no_keywords
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+def a(**nil) = 1
+def e(x = 1, **nil) = x
+def f(x, **nil) = x
+def g(*x, **nil) = x
+t { a }; t { a(a: 1) }; t { a(**{}) }; t { a({a: 1}) }; t { a("a" => 1) }
+t { e(foo: 1) }; t { e({foo: 1}) }; t { f(foo: 1) }; t { f(1, a: 2) }; t { g(a: 1) }; t { g(1, **{}) }; t { g({a: 1}) }
+t { ->(**nil) { 1 }.(a: 1) }; t { proc { |x, **nil| x }.call(a: 1) }; t { proc { |x, **nil| x }.call([1, 2]) }; t { proc { |**nil| 1 }.call(a: 1) }
+t { method(:e).parameters }; t { method(:e).arity }; t { proc { |x, **nil| x }.parameters }
+t { send(:e, foo: 1) }; t { method(:e).call(foo: 1) }; define_method(:z) { |x = 2, **nil| x } rescue self.class.send(:define_method, :z) { |x = 2, **nil| x }
+t { z(a: 1) }; t { z }
+class Q; def initialize(a = 1, **nil) = p(a); def inspect = "q"; end
+t { Q.new(b: 1) }; h = {b: 1}; t { Q.new(**h) }; t { Q.new(h) }
+
+### dup_return
+def a; [1, 2].each(&proc { |x| return x }.dup); 0; end; p a
+def b; [1, 2].each(&proc { |x| return x }.clone); 0; end; p b
+def c; r = [1, 2].each(&proc { |x| break x }.dup) rescue p($!); r; end; p c
+def d; lambda { return 5 }.dup.call + 1; end; p d
+def e; pr = Proc.new { return 7 }; pr.dup.call; 0; end; p e
+def f; pr = Proc.new { return 7 }; pr.dup.dup.(); 0; ensure p :ens; end; p f
+def mk = proc { return 1 }
+begin; mk.dup.call; rescue LocalJumpError => e; p e.message, e.reason, e.exit_value; end
+def g; define_singleton_method(:zz, &proc { |x| return x }.dup); zz(4) + 1; end; p g
+def h; [[1, 2]].each(&proc { |a, b| next p(a, b) }.dup); proc { redo_ = 1 }.dup.call; end; p h
+
+### defined_values
+p defined?(begin; zz; end), defined?(begin; 1; end), defined?(begin; end), defined?(begin; 1;2; end), defined?(begin; zz; rescue; end)
+x=1
+p defined?(begin; x; end), defined?((x;)), defined?((x))
+p defined?({}), defined?([]), defined?(->{}), defined?(1..zz), defined?(!zz), defined?(zz && 1), defined?("#{zz}"), defined?(zz ? 1 : 2), defined?(if zz then 1 end)
+p defined?(@a = zz), defined?(zz[1]), defined?(x[1]), defined?(x[zz]), defined?(x.foo = 1), defined?(x[1] = 2), defined?([zz, 1]), defined?(p(&zz)), defined?(p(&:x)), defined?(p { zz }), defined?(zz { })
+p defined?(__FILE__), defined?(__LINE__), defined?(:a), defined?(return), defined?(x += 1), defined?(x ||= 1), defined?(/a/), defined?(/#{zz}/), defined?(x..), defined?(defined?(zz)), defined?(def x; end)
+p defined?(self.zz), defined?(x&.foo), defined?(x&.to_s), defined?(nil&.foo), defined?(Foo::bar), defined?(Foo::Bar.x), defined?(String::new), defined?(String.new.zz.y)
+p defined?(x.to_s { }), defined?(x.then { zz }.to_s), defined?(x.then { zz }.zz)
+def in_method = p(defined?(yield.x), defined?(super.x), defined?(@q.x), defined?(@@q.x), defined?($q.x), defined?(@q), defined?(nil.to_a.to_s), defined?(X.y.z))
+in_method { 1 }; in_method
+
+### defined_calls_once
+public def t(*) = (print "t "; self)
+p defined?(t.t.t.t); p defined?(t.t(t).t); p defined?(t.t(1).t); p defined?(t.t(t))
+public def u(*a, **k, &b) = (print "u#{a}#{k}#{b ? 1 : 0} "; self)
+p defined?(u(1).t.u(2, a: 3).t { 1 }.t)
+p defined?(t.t { }.t)
+
+### defined_private
+class A; private def pr = 1; protected def pt = 1; def z(o) = [defined?(o.pr), defined?(o.pt), defined?(self.pr), defined?(pr.to_s), defined?(self.pr.to_s)]; def method_missing(n) = "mm"; def respond_to_missing?(n, p) = ($stdout.puts [n, p].inspect; n == :foo); end
+p A.new.z(A.new)
+a = A.new
+p defined?(a.pr), defined?(a.pt), defined?(a.foo), defined?(a.bar), defined?(a.foo.size), defined?(a.bar.size)
+a.instance_eval { p defined?(foo), defined?(bar), defined?(foo()), defined?(bar()), defined?(foo.size) }
+
+### defined_respond_to
+o = Object.new
+def o.respond_to?(m) = (print "R#{m} "; true)
+p defined?(o.foo)
+def o.respond_to_missing?(*a) = (print "M#{a} "; true)
+p defined?(o.foo)
+o.instance_eval { p defined?(foo) }
+
+### defined_frozen
+p defined?(Foo).frozen?, defined?(String).equal?(defined?(Array)), defined?(String).frozen?
+p __FILE__.frozen?, eval("__FILE__").frozen?, eval("__FILE__", binding, "x").frozen?
+
+### defined_raise
+def r = raise("x")
+p defined?(r.x), defined?(r[1]), $!
+begin; raise "a"; rescue; p defined?(r.x), $!; end
+
+### own_not
+class N; def !; print "N"; :no; end; end
+n = N.new
+p !n, (not n), !!n, !N.new
+p((!n) ? 1 : 2); if !n then p 3 end; unless !n then p 4 end; p 5 while (!n) == 1
+p n.!; p n != n, n != 1; p [n].map(&:!)
+puts "x" if !n && !(n && n)
+p 1.then { !_1 }, !nil, !1
+class M < BasicObject; def !; :m; end; end
+p !M.new
+c = Class.new(N) { undef_method :! rescue p $! }
+begin; p !c.new; rescue NoMethodError; puts $!.message.sub(/0x\h+/, ""); end
+
+### own_not_true
+class TrueClass; def !; :t; end; end
+class NilClass; def !; :n; end; end
+p !true, !nil, !false, !(1 == 1), !(1 < 2), !nil.nil?
+x = nil
+p !x, (!x ? 1 : 2)
+
+### own_case_eq
+class Symbol; def ===(o); :redef; end; end
+p (case 1 when :a then 5 else 6 end)
+class NilClass; def ===(o) = true; end
+p (case 1 when nil then 5 else 6 end)
+
+### own_case_eq_true
+class TrueClass; def ==(o) = true; end
+p (case 1 when true then 5 else 6 end)
+
+### own_case_eq_string
+class String; def ===(o) = true; end
+p (case 1 when "a" then 5 else 6 end)
+class Integer; def ===(o) = true; end
+p (case 1 when 7 then 5 else 6 end)
+
+### own_to_ary
+class NilClass; private def to_ary = [1, 2]; end
+a, b = nil; p [a, b]
+o = Object.new
+def o.method_missing(m, *a) = m == :to_ary ? [:x, :y] : super
+a, = o; p a
+def y = yield(nil)
+y { |c, d| p [c, d] }
+oo = Object.new
+class << oo; private def to_ary = [5, 6]; end
+a, b = oo; p [a.equal?(oo), b]
+
+### massign_constants
+$o = []
+class TM < Module
+  %i[x1 y1 x2 x3].each { |n| define_method(n) { $o << n; self } }
+  define_method(:[]) { |*a| $o << [:[], *a]; self }
+  %i[r1 r2].each { |n| define_method(n) { $o << n; n } }
+end
+def run(c) = (m = TM.new; m.instance_eval(c); p $o.dup, m.constants.sort.map { m.const_get(_1) }; $o.clear)
+run "x1.y1::A, x2[1, 2, 3]::B, self[4]::C = r1, 6, r2"
+run "x1.y1::A, *x2[1, 2, 3]::B, self[4]::C = r1, 6, 7, r2"
+run "((x1.y1::A, x1::B), _a), *x2[1]::C, ((*x3[4]::D, x2::E), _b) = [[r1, 5], 10], 6, 7, [[r2, 8], 11]"
+
+### eval_lines
+o = Object.new
+o.instance_eval("def t(e = false);raise if e; __LINE__;end", "test", -100)
+p o.t, o.method(:t).source_location
+begin; o.t(true); rescue; p $!.backtrace_locations.first.lineno, $!.backtrace[0]; end
+p eval("\n\n__LINE__", nil, "x", -5), eval("raise 'x' rescue $!.backtrace[0]", nil, "x", 0)
+p eval("[__LINE__,\n__LINE__]", nil, "f", -1)
+
+### instance_eval_values
+class T
+  @@cv = 13
+  K = 15
+  def r
+    [Object.new, [], 7, :s, true, false, nil, 1.5, String].each { |o| p o.instance_eval("@@cv"), o.instance_eval("K"), o.instance_eval { @@cv } }
+    [7, :s, nil, 1.5].each { |o| begin; o.instance_eval("Q = 1"); p :ok; rescue TypeError; p $!.message; end }
+    [7, :s, 1.5].each { |o| begin; o.instance_eval("def zz = 1"); p :ok; rescue TypeError; p $!.message; end }
+    [7, :s, 1.5].each { |o| begin; o.instance_eval { def zz = 1 }; p :ok; rescue TypeError; p $!.message; end }
+    [7].each { |o| begin; o.instance_eval("@@v = 1"); p :ok; rescue TypeError; p $!.message; end }
+  end
+end
+T.new.r
+p defined?(Integer::Q), defined?(NilClass::Q)
+
+### case_eq_of_eq
+class TrueClass; def ==(x) = !x; end
+def e(a, b) = a === b
+p e(true, true), e(true, false), e(true, 1)
+class NilClass; def ==(x) = !x; end
+p e(nil, nil), e(nil, true), e(nil, false)
+class TrueClass; undef ==; end
+begin; e(true, false); rescue NoMethodError; p $!.message; end
+
+### string_subclass_eq
+class MyString < String; def ==(b) = "#{self}_" == b; end
+ma = MyString.new("a")
+p ma == "a", ma != "a_", "a_" == ma, "a" != ma, ma != MyString.new("a_"), ma == ma, "a" == ma, ma != ma
+
+### wrong_count_lines
+l = ->(x,
+ y,
+ z) do
+ 1
+end
+p l.source_location
+l = lambda do |a,
+  b|
+end
+p l.source_location
+l = lambda \
+  do |a|
+end
+p l.source_location
+f = lambda do
+  1
+end
+begin
+  f.call(42)
+rescue ArgumentError
+  puts $!.backtrace[0..2]
+end
+begin
+  2.times(&-> {
+  })
+rescue ArgumentError
+  puts $!.backtrace[0..2]
+end
+define_method(:dm) { |a| } rescue self.class.send(:define_method, :dm) { |a| }
+begin
+  dm
+rescue ArgumentError
+  puts $!.backtrace[0..2]
+end
+
+### keywords_to_threads
+f = -> { 1 }
+p Thread.new(**{}, &f).value
+begin; Thread.new(a: 1, &f).tap { _1.report_on_exception = false }.value; rescue ArgumentError; p $!.message; end
+f = ->(**x) { x }
+p Thread.new(**{}, &f).value, Thread.new(a: 1, &f).value
+f = ->(x) { x }
+p Thread.new(a: 1, &f).value
+p Fiber.new(&f).resume(a: 1), Fiber.new(&->(**x) { x }).resume(a: 1), Fiber.new(&-> { 1 }).resume(**{})
+f = ->(x, **y) { [x, y] }
+begin; p Fiber.new(&f).resume(a: 1); rescue ArgumentError; p $!.message; end
+
+### exception_leftovers
+e = Exception.new
+[1, [1], caller_locations(0) + ["foo"], ["foo"] + caller_locations(0)].each { |x| begin; e.set_backtrace(x); p :ok; rescue TypeError; p $!.message; end }
+x = ArgumentError.new("foo").freeze
+begin; raise x, cause: RuntimeError.new("bar"); rescue => y; p y, y.cause; end
+p NoMethodError.new("m", :foo).args, NoMethodError.new("m").args, NoMethodError.new("m", :foo, [1]).args
+
+### caller_none
+def f = p(caller(0, 0), caller(100, 0), caller(1, 0), caller_locations(0, 0))
+f
+
+### encoding_compatible
+r = Regexp.new("\xa4\xa2".dup.force_encoding("euc-jp")); r2 = /abc/; r3 = /あ/; r4 = /a/n
+j = "\xa4\xa2".dup.force_encoding("euc-jp"); h = "hello"; u = "あ"; e = ""; x = "a".encode("UTF-16LE")
+a = [r, r2, r3, r4, j, h, u, e, x, h.dup.force_encoding("euc-jp"), h.b, :a, :あ, Encoding::UTF_8, Encoding::US_ASCII, Encoding::EUC_JP, Encoding::BINARY, e.dup.force_encoding("euc-jp"), 1, nil]
+a.each_with_index { |p, i| puts "#{i}: " + a.map { |q| (Encoding.compatible?(p, q)&.name || "-").to_s }.join(" ") }
+
+### refinement_hidden
+p Refinement.private_instance_methods(true).grep(/features|extend_obj/), Class.private_instance_methods(true).grep(/features|extend_obj/)
+
+### load_using
+File.write("#{__dir__}/load_using_file.rb", "module MM; refine(String) { def zq = 7 }; end\nusing MM\np 'a'.zq\ndef f; using MM; end\nbegin; f; rescue => e; p e.class; end")
+load "#{__dir__}/load_using_file.rb", true
+load "#{__dir__}/load_using_file.rb", Module.new
+class T; begin; TOPLEVEL_BINDING.receiver.send(:using, Module.new); rescue RuntimeError; p $!.message; end; end
+
+### names_leftovers
+c = Class.new(Proc); Object.const_set(:"Prc", c)
+puts c.new { }.to_s.sub(/0x\h+/, "")
+puts Class.new(Proc).new { }.inspect.gsub(/0x\h+/, "")
+Olymp = Module.new { class_variable_set(:@@rule, 1) }
+c = Class.new; c.extend(Olymp)
+p c.singleton_class.class_variables; begin; c.singleton_class.class_variable_get(:@@rule); rescue NameError; p $!.message.sub(/0x\h+/, ""); end
+c.class_variable_set(:@@foo, 1); p c.singleton_class.class_variables
+Class.new.const_set("X\u{5b9a}", 1)
+/(\w)(\d)?(.)/ =~ "global"
+p global_variables.grep(/\$\d/)
+s = +"hello"; s.instance_variable_set(:@x, 1); s.instance_variable_get(:@x)
+Fiber.new { s.remove_instance_variable(:@x); s.instance_variable_set(:@x, 2) }.resume
+p s.instance_variable_get(:@x)
+
+### integer_bits
+p ((begin; 13[..2]; rescue ArgumentError; $!.message; end)), 3[0, 1], 0b1101[0, 2], 13[1..2], 13[2..], 3[0, 0], (3[5, 2])
+p (-5)[1], 5[-1], 5[2**70], (-5)[2**70], 5 >> 2**63, -5 >> 2**40, 0 << 2**40, 0xff[4..], 0xff[2...4], 0xff[4..2], (2**70)[69, 2]
+
+### remove_undefined
+class B; def m = :fail; end
+class C < B; undef m; begin; remove_method :m; rescue NameError; p $!.message; end; end
+begin; C.new.m; rescue NoMethodError; p $!.message; end
+
+### find_lambda
+p %w(Hi there how are you).each_with_index.detect(&->(w, i) { w.length == 3 }), {a: 1, b: 2}.each_with_index.find(&->(kv, i) { i == 1 }), (1..3).each_with_index.find { |x, i| i == 1 }
+p %w[a b].each_with_index.find(-> { :none }, &->(w, i) { false })
+
+### cyclic_include
+a = Module.new; b = Module.new
+def t; yield; p :ok; rescue ArgumentError => e; p e.message; end
+t { a.include(a) }; t { a.prepend(a) }
+t { a.include(b) }; t { b.include(a) }; t { b.prepend(a) }
+c = Module.new; d = Module.new
+t { c.prepend(d) }; t { d.prepend(c) }; t { d.include(c) }
+e = Module.new; f = Module.new; g = Module.new
+t { e.include(f) }; t { f.include(g) }; t { g.include(e) }; t { g.prepend(f) }
+p a.ancestors.size, b.ancestors.size, c.ancestors.size, d.ancestors.size, g.ancestors.size
+h = Module.new; i = Module.new
+t { h.include(i) }; t { h.include(i) }; t { Class.new { include h, i } }; t { h.extend(h) }; t { i.extend(h) }
+x = Module.new; y = Module.new; t { x.include(y); x.prepend(y) }; t { y.include(x) }; t { y.prepend(x) }
+t { Kernel.include(Comparable) }; t { Comparable.include(Kernel) }; k = Class.new { include Comparable }; p k.new.is_a?(Kernel)
+
+### module_subclass_new
+class Traits < Module
+  attr_reader :given
+  def initialize(a, k: 2, &b) = (@given = [a, k]; super(&b))
+  def included(by) = p([:included, by, given])
+end
+m = Traits.new(1, k: 3) { def zed = 5 }
+p m.class, m.given, m.instance_methods, Traits.new(4).given, m.dup.class, m.dup.given, m.clone.instance_methods
+class User; include Traits.new(9) { def zed = 6 }; end
+p User.new.zed, (Module.new(1) rescue $!.message)
+
+### not_equal_own_equal
+p :a != :b, :a != :a, nil != nil, nil != 1
+class Symbol; def ==(o) = o == 5; end
+p :a != 5, :a != :a
+class Object; def ==(o) = true; end
+p nil != 3, nil != nil
+
+### keywords_missing_first
+def b(k: (raise "never"), j:) = [k, j]
+p((b rescue $!.message), (b(j: 1) rescue $!.message), b(k: 1, j: 2))
+def c(a: b, b:) = [a, b]
+def d(x = p(:never), y:, z:) = [x, y, z]
+p((d rescue $!.message), (d(y: 1) rescue $!.message), (d(1, y: 1, z: 2)), proc { |q = 3, r:| [q, r] }.call(r: 1))
+p c(b: 4), (lambda(1) { } rescue $!.message), (1 << nil rescue $!.message)
+
+### integer_to_ary
+class Integer; def to_ary = [self, self + 1]; end
+a, b = 5
+p a, b, [3].map { |c, d| d }
+2.times { |c, d| p d }

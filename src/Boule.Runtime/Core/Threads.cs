@@ -880,7 +880,7 @@ public static partial class RT
         });
 
         // making one
-        DN(c, "initialize", (s, b, a) =>
+        Def(c, "initialize", new PassesOn((s, b, a) =>
         {
             var t = (ThreadObj)s.O;
             if (b == null)
@@ -889,21 +889,21 @@ public static partial class RT
                 throw ThreadError("already initialized thread");
             t.Start(b, a);
             return Nil;
-        });
-        DN(own, "new", (s, b, a) =>
+        }));
+        Def(own, "new", new PassesOn((s, b, a) =>
         {
             var t = Alloc((RClass)s.O);
             Un(Look(new Site { Name = "initialize", Fcall = true }, t).CallN(t, b, a));
             Th(t);
             return t;
-        });
-        foreach (var n in new[] { "start", "fork" })
-            DN(own, n, (s, b, a) =>
-            {
-                var t = (ThreadObj)Alloc((RClass)s.O).O;
-                t.Start(b ?? throw Err(CArgumentError, "tried to create Proc object without a block"), a);
-                return t;
-            });
+        }));
+        Def(own, "start", new PassesOn((s, b, a) =>
+        {
+            var t = (ThreadObj)Alloc((RClass)s.O).O;
+            t.Start(b ?? throw Err(CArgumentError, "tried to create Proc object without a block"), a);
+            return t;
+        }));
+        Also(own, "start", "fork");
         D0(own, "allocate", s => throw Err(CTypeError, $"allocator undefined for {Inspect(s)}"));
 
         D0(own, "current", s => ThreadObj.Current);

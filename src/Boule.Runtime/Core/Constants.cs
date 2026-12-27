@@ -85,7 +85,8 @@ public static partial class RT
 
     /// <param name="place">Where the assignment is, "file:line".</param>
     [CompiledCode(4)]
-    public static void ConstWrite(Code h, string n, Value v, string place) => SetConst(h.Cref?.C ?? CObject, n, v, place);
+    public static void ConstWrite(Code h, string n, Value v, string place) =>
+        SetConst(h.Cref is { OnlyConstants: true, Unlisted: false, C: var c } && c != NilO.Class && c != TrueO.Class && c != FalseO.Class ? throw Err(CTypeError, "can't define singleton") : h.Cref?.C ?? CObject, n, v, place);
 
     /// <summary>c::n = v</summary>
     [CompiledCode(4)]
@@ -374,7 +375,7 @@ public static partial class RT
     }
 
     static RClass[] HoldersOf(RClass c) =>
-        c.IsSing && c.Attached is RClass own ? [.. c.Ancestors(), .. own.Ancestors()] : c.Ancestors();
+        c.IsSing && c.Attached is RClass own ? own.Ancestors() : c.Ancestors();
 
     /// <summary>Counts how often a class variable was added or removed.</summary>
     static int classVariables;

@@ -30,6 +30,13 @@ public static partial class RT
         SendWarning($"{at}warning: {message}\n");
     }
 
+    /// <summary>A warning of a category that CRuby shows only if it is turned on.</summary>
+    static void WarnAs(string category, string message)
+    {
+        var at = Backtrace.Current(0).Find(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";
+        WarnWith(Main, new RString(at + "warning: "), new RArray([new RString(message)]), RSymbol.Get(category));
+    }
+
     /// <summary>Runs the Hash#default a subclass may have overridden; null when it is the built-in one.</summary>
     static Code OwnDefault(RHash h)
     {
