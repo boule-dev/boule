@@ -3,6 +3,10 @@ namespace Boule.Runtime;
 /// <summary>A StringIO. Copies made by dup share the string and the position, but are closed one by one.</summary>
 public sealed class StringIOObj(RClass c) : RObject(c)
 {
+    /// <summary>
+    /// What reads or writes takes a lock on this, because it changes both the text and the position. No Ruby code runs
+    /// under the lock, or two threads could wait for each other. CRuby's global lock has the same effect.
+    /// </summary>
     public sealed class State
     {
         public RString Text; // null after StringIO.new(nil), or when StringIO.open is over
@@ -40,9 +44,17 @@ public static partial class RT
         var io = Sio(v);
         if (!io.Writes)
             throw IoError("not opened for writing");
-        if (io.At.Text is { Frozen: true })
-            throw IoError("not modifiable string");
+        CheckWrites(io.At);
         return io.At;
+    }
+
+    /// <summary>Under the lock too, because another thread may have given the StringIO another string.</summary>
+    static void CheckWrites(StringIOObj.State io)
+    {
+        if (!io.Writes)
+            throw IoError("not opened for writing");
+        if (io.Text is { Frozen: true })
+            throw IoError("not modifiable string");
     }
 
     static StringIOObj.State NotClosed(Value v) =>
@@ -79,8 +91,11 @@ public static partial class RT
         }
         // copies made by dup see all of this too
         var at = io.At ??= new();
-        (at.Text, at.Enc, at.Position, at.Line) = (text, a.Length == 1 && text != null ? null : enc, 0, 0);
-        (at.Reads, at.Writes, at.Appends) = ((flags & WriteOnly) == 0, writes, (flags & Append) != 0);
+        lock (at)
+        {
+            (at.Text, at.Enc, at.Position, at.Line) = (text, a.Length == 1 && text != null ? null : enc, 0, 0);
+            (at.Reads, at.Writes, at.Appends) = ((flags & WriteOnly) == 0, writes, (flags & Append) != 0);
+        }
         if (at.Reads)
             io.ClosedRead = false;
         if (at.Writes)
@@ -93,6 +108,15 @@ public static partial class RT
         if (io.Text == null)
             return 0;
         var text = StrOf(v);
+        lock (io)
+            return WriteText(io, text);
+    }
+
+    static long WriteText(StringIOObj.State io, RString text)
+    {
+        CheckWrites(io);
+        if (io.Text == null)
+            return 0;
         var enc = EncodingOf(io);
         if (text.Enc != enc && enc != REnc.Binary && text.Enc != REnc.Binary && !(text.Ascii && enc.AsciiCompatible))
             text = Transcode(text, text.Enc, enc, null);
@@ -134,21 +158,24 @@ public static partial class RT
     /// <summary>Puts bytes in front of the position: over those read before, or if there are too few, by moving the rest.</summary>
     static void Unread(StringIOObj.State io, ReadOnlySpan<byte> bytes)
     {
-        if (io.Text == null || bytes.Length == 0)
-            return;
-        if (io.Text.Frozen)
-            throw IoError("not modifiable string");
-        var s = io.Text;
-        if (bytes.Length > io.Position)
+        lock (io)
         {
-            byte[] rest = s.B[Math.Min(io.Position, s.L)..s.L];
-            s.Set([.. bytes, .. rest]);
-            io.Position = 0;
-            return;
+            if (io.Text == null || bytes.Length == 0)
+                return;
+            if (io.Text.Frozen)
+                throw IoError("not modifiable string");
+            var s = io.Text;
+            if (bytes.Length > io.Position)
+            {
+                byte[] rest = s.B[Math.Min(io.Position, s.L)..s.L];
+                s.Set([.. bytes, .. rest]);
+                io.Position = 0;
+                return;
+            }
+            Resize(s, Math.Max(s.L, io.Position));
+            io.Position -= bytes.Length;
+            bytes.CopyTo(s.B.AsSpan(io.Position));
         }
-        Resize(s, Math.Max(s.L, io.Position));
-        io.Position -= bytes.Length;
-        bytes.CopyTo(s.B.AsSpan(io.Position));
     }
 
     /// <summary>read, and with a length also sysread and the like, which give null at the end.</summary>
@@ -162,15 +189,19 @@ public static partial class RT
         long wanted = length.IsNil ? -1 : ToLong(length);
         if (wanted < 0 && !length.IsNil)
             throw Err(CArgumentError, $"negative length {wanted} given");
-        int left = Math.Max(0, (io.Text?.L ?? 0) - io.Position);
-        if (wanted > 0 && left == 0)
+        byte[] bytes;
+        lock (io)
         {
-            into?.Set([]);
-            return Nil;
+            int left = Math.Max(0, (io.Text?.L ?? 0) - io.Position);
+            if (wanted > 0 && left == 0)
+            {
+                into?.Set([]);
+                return Nil;
+            }
+            int n = wanted < 0 ? left : (int)Math.Min(wanted, left);
+            bytes = n == 0 ? [] : io.Text.B[io.Position..(io.Position + n)];
+            io.Position += n;
         }
-        int n = wanted < 0 ? left : (int)Math.Min(wanted, left);
-        var bytes = n == 0 ? [] : io.Text.B[io.Position..(io.Position + n)];
-        io.Position += n;
         if (into != null)
         {
             into.Set(bytes);
@@ -203,6 +234,12 @@ public static partial class RT
     static int Utf8Length(byte first) => first < 0xC2 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : first < 0xF5 ? 4 : 1;
 
     static Value NextLine(StringIOObj.State io, LineRule rule)
+    {
+        lock (io)
+            return LockedNextLine(io, rule);
+    }
+
+    static Value LockedNextLine(StringIOObj.State io, LineRule rule)
     {
         if (rule.Limit == 0)
             return io.Text == null ? Nil : new RString([]) { Enc = EncodingOf(io) };
@@ -281,15 +318,21 @@ public static partial class RT
 
     static Value NextChar(StringIOObj.State io)
     {
-        if (io.Text == null || io.Position >= io.Text.L)
-            return Nil;
-        int n = EncodingOf(io).Len(io.Text.B, io.Position, io.Text.L, out _);
-        io.Position += n;
-        return Cut(io, io.Position - n, io.Position);
+        lock (io)
+        {
+            if (io.Text == null || io.Position >= io.Text.L)
+                return Nil;
+            int n = EncodingOf(io).Len(io.Text.B, io.Position, io.Text.L, out _);
+            io.Position += n;
+            return Cut(io, io.Position - n, io.Position);
+        }
     }
 
-    static Value NextByte(StringIOObj.State io) =>
-        io.Text == null || io.Position >= io.Text.L ? Nil : (long)io.Text.B[io.Position++];
+    static Value NextByte(StringIOObj.State io)
+    {
+        lock (io)
+            return io.Text == null || io.Position >= io.Text.L ? Nil : (long)io.Text.B[io.Position++];
+    }
 
     static void DefineStringIO()
     {
@@ -322,8 +365,11 @@ public static partial class RT
         {
             var text = ToStr(a);
             var io = Sio(s).At;
-            (io.Text, io.Position, io.Line) = (text, 0, 0);
-            (io.Reads, io.Writes, io.Appends) = (true, !text.Frozen, false);
+            lock (io)
+            {
+                (io.Text, io.Position, io.Line) = (text, 0, 0);
+                (io.Reads, io.Writes, io.Appends) = (true, !text.Frozen, false);
+            }
             return text;
         });
         D0(c, "size", s => Sio(s).At.Text is { } text ? (long)text.L : 0L);
@@ -354,8 +400,11 @@ public static partial class RT
             var io = Reading(s);
             if (length > 0 && offset >= (io.Text?.L ?? 0))
                 throw AtEnd();
-            var at = new StringIOObj.State { Text = io.Text, Position = (int)Math.Min(offset, int.MaxValue) };
-            return ReadText(at, length, a.Length > 2 ? a[2] : Nil);
+            var into = a.Length > 2 ? a[2] : Nil;
+            if (!into.IsNil)
+                into = ToStr(into); // before the lock, because it may call to_str
+            lock (io)
+                return ReadText(new() { Text = io.Text, Position = (int)Math.Min(offset, int.MaxValue) }, length, into);
         });
         DN(c, "gets", (s, b, a) =>
         {
@@ -377,8 +426,9 @@ public static partial class RT
             if (rule.Limit == 0)
                 throw Err(CArgumentError, "invalid limit: 0 for readlines");
             var lines = new RArray();
-            while (NextLine(io, rule) is { IsNil: false } line)
-                lines.Push(line);
+            lock (io)
+                while (NextLine(io, rule) is { IsNil: false } line)
+                    lines.Push(line);
             return lines;
         });
         // each_line calls this first with the arguments, so that it fails before it has read anything
@@ -426,10 +476,15 @@ public static partial class RT
         // writing
         DN(c, "write", (s, b, a) =>
         {
-            Writing(s);
+            var io = Writing(s);
             long n = 0;
-            foreach (var x in a)
-                n += WriteText(s, x);
+            if (Array.TrueForAll(a, x => x.O is RString))
+                lock (io) // nothing comes between the parts, such as a line and its end from puts
+                    foreach (var x in a)
+                        n += WriteText(io, (RString)x.O);
+            else
+                foreach (var x in a)
+                    n += WriteText(s, x);
             return n;
         });
         D1(c, "<<", (s, a) =>
@@ -456,7 +511,13 @@ public static partial class RT
         // the position
         D0(c, "pos", s => (long)Sio(s).At.Position);
         Also(c, "pos", "tell");
-        D1(c, "pos=", (s, a) => (long)(Sio(s).At.Position = Seek(ToLong(a))));
+        D1(c, "pos=", (s, a) =>
+        {
+            int position = Seek(ToLong(a));
+            var io = Sio(s).At;
+            lock (io)
+                return (long)(io.Position = position);
+        });
         DA(c, "seek", 1, 2, (s, b, a) =>
         {
             var io = NotClosed(s);
@@ -470,26 +531,32 @@ public static partial class RT
                         _ => 9,
                     }
                     : ToLong(a[1]);
-            io.Position = Seek(
-                whence switch
-                {
-                    0 => offset,
-                    1 => offset + io.Position,
-                    2 => offset + (io.Text?.L ?? 0),
-                    _ => throw SystemError(22, "- invalid whence"), // EINVAL
-                }
-            );
+            lock (io)
+                io.Position = Seek(
+                    whence switch
+                    {
+                        0 => offset,
+                        1 => offset + io.Position,
+                        2 => offset + (io.Text?.L ?? 0),
+                        _ => throw SystemError(22, "- invalid whence"), // EINVAL
+                    }
+                );
             return 0L;
         });
         D0(c, "rewind", s =>
         {
-            Sio(s).At.Position = Sio(s).At.Line = 0;
+            var io = Sio(s).At;
+            lock (io)
+                io.Position = io.Line = 0;
             return 0L;
         });
         D0(c, "lineno", s => (long)Sio(s).At.Line);
         D1(c, "lineno=", (s, a) =>
         {
-            Sio(s).At.Line = (int)ToLong(a);
+            int line = (int)ToLong(a);
+            var io = Sio(s).At;
+            lock (io)
+                io.Line = line;
             return a;
         });
         D1(c, "truncate", (s, a) =>
@@ -498,8 +565,12 @@ public static partial class RT
             var io = Writing(s);
             if (length < 0)
                 throw SystemError(22, "- negative length"); // EINVAL
-            if (io.Text != null)
-                Resize(io.Text, Seek(length));
+            lock (io)
+            {
+                CheckWrites(io);
+                if (io.Text != null)
+                    Resize(io.Text, Seek(length));
+            }
             return 0L;
         });
 
@@ -524,7 +595,9 @@ public static partial class RT
         D0(c, "closed_write?", s => !Sio(s).Writes);
         D0(c, "__forget", s =>
         {
-            Sio(s).At.Text = null;
+            var io = Sio(s).At;
+            lock (io)
+                io.Text = null;
             return Send(s, "close");
         });
 
@@ -543,9 +616,12 @@ public static partial class RT
         static void Encode(Value s, REnc enc)
         {
             var io = Sio(s);
-            io.At.Enc = enc;
-            if (io.Writes && io.At.Text is { Frozen: false } text)
-                text.Enc = enc;
+            lock (io.At)
+            {
+                io.At.Enc = enc;
+                if (io.Writes && io.At.Text is { Frozen: false } text)
+                    text.Enc = enc;
+            }
         }
         D0(c, "binmode", s =>
         {
@@ -565,6 +641,11 @@ public static partial class RT
         D0(c, "set_encoding_by_bom", s =>
         {
             var io = Sio(s).At;
+            lock (io)
+                return EncodeByMark(s, io);
+        });
+        static Value EncodeByMark(Value s, StringIOObj.State io)
+        {
             var (enc, n) = io.Text == null ? (null, 0) : (ReadOnlySpan<byte>)io.Text.Sp switch
             {
                 [0xEF, 0xBB, 0xBF, ..] => ("UTF-8", 3),
@@ -582,6 +663,6 @@ public static partial class RT
             io.Position = n;
             Encode(s, REnc.Find(enc));
             return REnc.Find(enc);
-        });
+        }
     }
 }
