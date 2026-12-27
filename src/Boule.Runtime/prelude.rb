@@ -162,6 +162,21 @@ class SystemExit
   def status; @__status; end
   def success?; @__status.nil? || @__status == 0; end
 end
+class SignalException
+  def initialize(signal, *message)
+    number = Primitive.signal(signal)
+    if signal.is_a?(Integer)
+      raise ArgumentError, "invalid signal number (#{number})" unless number.between?(0, 64)
+    elsif !message.empty?
+      raise ArgumentError, "wrong number of arguments (given #{message.size + 1}, expected 1)"
+    end
+    @__signo = number
+    super(message.empty? ? "SIG#{Signal.signame(number) || number}" : message[0])
+  end
+  def signo; @__signo; end
+  def signm; message; end
+end
+class Interrupt; def initialize(message = self.class.to_s); super(2, message); end; end
 class LoadError; attr_reader :path; end
 class SyntaxError; attr_reader :path; end
 class NoMatchingPatternKeyError
@@ -228,6 +243,16 @@ class Integer
     self
   end
   def allbits?(m); self & m == m; end
+  def nobits?(m); self & Primitive.int(m) == 0; end
+  def ceildiv(o); -div(0 - o); end
+  def gcdlcm(o); [gcd(o), lcm(o)]; end
+  def self.try_convert(x)
+    return x if Integer === x
+    return nil unless x.respond_to?(:to_int)
+    i = x.to_int
+    raise TypeError, "can't convert #{x.class} to Integer (#{x.class}#to_int gives #{i.class})" unless i.nil? || Integer === i
+    i
+  end
   def anybits?(m); self & m != 0; end
 end
 class Numeric
@@ -251,6 +276,30 @@ class Numeric
     self
   end
   def nonzero?; zero? ? nil : self; end
+  # Integer and Float have their own; these are for the classes of a program, which define coerce, <=> and arithmetic
+  def +@; self; end
+  def -@; zero, me = coerce(0); zero - me; end
+  def zero?; self == 0; end
+  def positive?; self > 0; end
+  def negative?; self < 0; end
+  def abs; self < 0 ? -self : self; end
+  def magnitude; self < 0 ? -self : self; end
+  def div(o); raise ZeroDivisionError, "divided by 0" if o == 0; (self / o).floor; end
+  def %(o); self - o * __send__(:div, o); end
+  def modulo(o); self - o * __send__(:div, o); end
+  def divmod(o); [div(o), self % o]; end
+  def remainder(o)
+    r = self % o
+    return r unless r != 0 && (self < 0 && o > 0 || self > 0 && o < 0)
+    o.is_a?(Float) && o.infinite? ? self : r - o
+  end
+  def fdiv(o); Float(self) / o; end
+  def floor(*a); Float(self).floor(*a); end
+  def ceil(*a); Float(self).ceil(*a); end
+  def round(*a, **k); Float(self).round(*a, **k); end
+  def truncate(*a); Float(self).truncate(*a); end
+  def numerator; to_r.numerator; end
+  def denominator; to_r.denominator; end
 end
 module Enumerable
   # each may yield several values; most methods see them as one array
@@ -383,7 +432,11 @@ module Enumerable
     end
     h
   end
-  def to_set(*a, &b); s = Set.new(__to_a); s; end
+  def to_set(*a, &b)
+    return Set.new(self, &b) if a.empty?
+    warn("passing arguments to Enumerable#to_set is deprecated", uplevel: 0)
+    a.shift.new(self, *a, &b)
+  end
   def cycle(n = nil, &b)
     return to_enum(:cycle, n) { s = __esize; s.nil? ? nil : s == 0 ? 0 : n.nil? ? Float::INFINITY : (n = Primitive.int(n); n <= 0 ? 0 : s * n) } unless b
     n = Primitive.int(n) unless n.nil?
@@ -1162,6 +1215,70 @@ class Hash
   Primitive.same_methods(self, :update, :merge!)
 end
 class Range
+  def overlap?(o)
+    raise TypeError, "wrong argument type #{o.class} (expected Range)" unless Range === o
+    !__empty? && !o.__empty? && __starts_before_end_of?(o) && o.__starts_before_end_of?(self)
+  end
+  def __empty?
+    return false if self.begin.nil? || self.end.nil?
+    c = self.begin <=> self.end
+    c.nil? || c > 0 || c == 0 && exclude_end?
+  end
+  def __starts_before_end_of?(o)
+    return true if self.begin.nil? || o.end.nil?
+    c = self.begin <=> o.end
+    !c.nil? && (c < 0 || c == 0 && !o.exclude_end?)
+  end
+  def bsearch(&b)
+    from, to = self.begin, self.end
+    if from.is_a?(Float) || to.is_a?(Float)
+      raise TypeError, "can't do binary search for #{(from.is_a?(Numeric) || from.nil? ? to : from).class}" unless [from, to].all? { |x| x.nil? || x.is_a?(Numeric) }
+      return to_enum(:bsearch) unless b
+      return __bsearch_float(from.nil? ? -Float::INFINITY : from.to_f, to.nil? ? Float::INFINITY : to.to_f, &b)
+    end
+    unless (from.is_a?(Integer) || from.nil?) && (to.is_a?(Integer) || to.nil?) && !(from.nil? && to.nil?)
+      raise TypeError, "can't do binary search for #{(from.nil? || from.is_a?(Integer) ? to : from).class}"
+    end
+    return to_enum(:bsearch) unless b
+    if to.nil?
+      step = 1
+      step *= 2 while __side(yield(from + step)) == 1
+      return __bsearch_integer(from, from + step, &b)
+    elsif from.nil?
+      to -= 1 if exclude_end?
+      step = 1
+      step *= 2 until __side(yield(to - step)) == 1
+      return __bsearch_integer(to - step, to, &b)
+    end
+    __bsearch_integer(from, exclude_end? ? to - 1 : to, &b)
+  end
+  # 1: look further up, -1: this one will do, or one further down, 0: found, -2: too high
+  def __side(r)
+    case r
+    when true then -1
+    when false, nil then 1
+    when Numeric then r == 0 ? 0 : r < 0 ? -2 : 1
+    else raise TypeError, "wrong argument type #{r.class} (must be numeric, true, false or nil)"
+    end
+  end
+  def __bsearch_integer(lo, hi)
+    hit = nil
+    while lo <= hi
+      m = lo + (hi - lo) / 2
+      s = __side(yield(m))
+      return m if s == 0
+      hit = m if s == -1
+      s == 1 ? lo = m + 1 : hi = m - 1
+    end
+    hit
+  end
+  # Floats have the same order as their bits, apart from the sign
+  def __bsearch_float(from, to)
+    order = ->(x) { x == 0 ? 0 : x > 0 ? x.__bits : -(-x).__bits }
+    lo, hi = order[from], order[to]
+    hi -= 1 if exclude_end?
+    __bsearch_integer(lo, hi) { |i| yield(i < 0 ? -Float.__from_bits(-i) : Float.__from_bits(i)) }&.then { |i| i < 0 ? -Float.__from_bits(-i) : Float.__from_bits(i) }
+  end
   def each
     return to_enum(:each) { size } unless block_given?
     i = self.begin
@@ -1225,8 +1342,18 @@ class Range
   def %(n); step(n); end
 end
 class Regexp
+  def self.try_convert(x)
+    return x if Regexp === x
+    return nil unless x.respond_to?(:to_regexp)
+    r = x.to_regexp
+    raise TypeError, "can't convert #{x.class} to Regexp (#{x.class}#to_regexp gives #{r.class})" unless r.nil? || Regexp === r
+    r
+  end
   def match(s, pos = 0); m = __match(s, pos); return m unless m && block_given?; yield m; end
   def ~; self =~ $_; end
+end
+class MatchData
+  def match_length(n); match(n)&.length; end
 end
 class MatchData; alias deconstruct captures; def deconstruct_keys(k); h = {}; named_captures.each { |a, b| h[a.to_sym] = b }; h; end; end
 class String
@@ -1460,6 +1587,7 @@ class String
   def freeze; super; end
 end
 class Symbol
+  def intern; self; end
   %i[capitalize downcase upcase swapcase].each { |n| define_method(n) { |*a| to_s.__send__(n, *a).to_sym } }
   %i[succ next].each { |n| define_method(n) { to_s.succ.to_sym } }
   %i[[] slice =~ match match? start_with? end_with?].each { |n| define_method(n) { |*a, &b| to_s.__send__(n, *a, &b) } }
@@ -1857,26 +1985,182 @@ class Struct
   end
   Primitive.same_methods(self, :select, :filter)
 end
+class Data
+  def to_h
+    return __to_h unless block_given?
+    names = __members
+    h = {}
+    i = 0
+    while i < __size
+      x = yield(names[i], __at(i))
+      a = Primitive.try_ary(x) or raise TypeError, "wrong element type #{x.class} (expected array)"
+      raise ArgumentError, "element has wrong array length (expected 2, was #{a.size})" unless a.size == 2
+      h[a[0]] = a[1]
+      i += 1
+    end
+    h
+  end
+end
+class Process::Tms < Struct.new(:utime, :stime, :cutime, :cstime); end
+class << Process
+  def times; Process::Tms.new(*__times); end
+end
+module ObjectSpace
+  def self.each_object(c = nil, &b)
+    return to_enum(:each_object, c) unless b
+    raise NotImplementedError, "ObjectSpace.each_object only finds classes and modules" if c.nil?
+    found = __classes(c)
+    found.each(&b)
+    found.size
+  end
+  class WeakMap
+    def __each; raise LocalJumpError, "no block given" unless block_given?; __pairs.each { |k, v| yield k, v }; self; end
+    def each(&b); __each(&b); end
+    def each_pair(&b); __each(&b); end
+    def each_key; raise LocalJumpError, "no block given" unless block_given?; keys.each { |k| yield k }; self; end
+    def each_value; raise LocalJumpError, "no block given" unless block_given?; values.each { |v| yield v }; self; end
+    def delete(k)
+      return block_given? ? yield(k) : nil unless key?(k)
+      v = self[k]
+      __delete(k)
+      v
+    end
+  end
+  class WeakKeyMap
+    def delete(k)
+      return block_given? ? yield(k) : nil unless key?(k)
+      v = self[k]
+      __delete(k)
+      v
+    end
+  end
+end
 class Set
-  include Enumerable
-  def initialize(a = nil); @h = {}; a.each { |x| @h[x] = true } if a; end
-  def self.[](*a); new(a); end
-  def add(x); @h[x] = true; self; end
-  def <<(x); add(x); end
-  def add?(x); @h.__add?(x) ? self : nil; end
-  def delete(x); @h.delete(x); self; end
-  def include?(x); @h.key?(x); end
-  def ===(x); include?(x); end
-  def each(&b); @h.each_key(&b); self; end
-  def size; @h.size; end
-  def empty?; @h.empty?; end
-  def |(o); Set.new(to_a + o.to_a); end
-  def &(o); Set.new(to_a.select { |x| o.include?(x) }); end
-  def -(o); Set.new(to_a.reject { |x| o.include?(x) }); end
-  def ==(o); o.is_a?(Set) && size == o.size && all? { |x| o.include?(x) }; end
-  def inspect; "#<Set: {#{to_a.map(&:inspect).join(", ")}}>"; end
-  def to_s; inspect; end
-  def subset?(o); all? { |x| o.include?(x) }; end
+  # yields every element of an enumerable, whose class the program may have written
+  def __elements(enum, &b)
+    if Array === enum
+      enum.__each_element(&b)
+    elsif enum.respond_to?(:each_entry)
+      enum.each_entry(&b)
+    elsif enum.respond_to?(:each)
+      enum.each(&b)
+    else
+      raise ArgumentError, "value must be enumerable"
+    end
+  end
+  def __add_from(enum)
+    __add_all(enum) || __elements(enum) { |x| add(x) }
+    self
+  end
+  def initialize(enum = nil, &b)
+    __start
+    return if enum.nil?
+    b ? __elements(enum) { |x| add(yield(x)) } : __add_from(enum)
+  end
+  def each
+    return to_enum(:each) { size } unless block_given?
+    __lock
+    begin
+      i = -1
+      while i = __next(i)
+        yield __k(i)
+      end
+    ensure
+      __unlock
+    end
+    self
+  end
+  def __reject; Primitive.check_frozen(self); n = size; each { |x| delete(x) if yield(x) }; n != size; end
+  def __select; Primitive.check_frozen(self); n = size; each { |x| delete(x) unless yield(x) }; n != size; end
+  def delete_if(&b); return to_enum(:delete_if) { size } unless b; __reject(&b); self; end
+  def reject!(&b); return to_enum(:reject!) { size } unless b; __reject(&b) ? self : nil; end
+  def keep_if(&b); return to_enum(:keep_if) { size } unless b; __select(&b); self; end
+  def select!(&b); return to_enum(:select!) { size } unless b; __select(&b) ? self : nil; end
+  def filter!(&b); return to_enum(:filter!) { size } unless b; __select(&b) ? self : nil; end
+  Primitive.same_methods(self, :select!, :filter!)
+  def __collect; Primitive.check_frozen(self); r = __like; each { |x| r.add(yield(x)) }; initialize_copy(r); end
+  def collect!(&b); b ? __collect(&b) : to_enum(:collect!) { size }; end
+  def map!(&b); b ? __collect(&b) : to_enum(:map!) { size }; end
+  Primitive.same_methods(self, :collect!, :map!)
+  def classify
+    return to_enum(:classify) { size } unless block_given?
+    h = {}
+    each { |x| (h[yield(x)] ||= __like).add(x) }
+    h
+  end
+  def divide(&b)
+    return to_enum(:divide) { size } unless b
+    return Set.new(classify(&b).values) unless b.arity == 2
+    # elements belong together if the block says so in both directions, or by way of other elements
+    items = to_a
+    group = Array.new(items.size) { |i| i }
+    items.each_index do |i|
+      (i + 1...items.size).each do |j|
+        next unless yield(items[i], items[j]) && yield(items[j], items[i])
+        from, to = group[j], group[i]
+        group.map! { |g| g == from ? to : g } if from != to
+      end
+    end
+    sets = {}
+    items.each_with_index { |x, i| (sets[group[i]] ||= __like).add(x) }
+    Set.new(sets.values)
+  end
+  def merge(*enums, **options)
+    raise ArgumentError, "no keywords accepted" unless options.empty?
+    raise RuntimeError, "cannot add to set during iteration" if __locked?
+    Primitive.check_frozen(self)
+    enums.each { |e| __add_from(e) }
+    self
+  end
+  def subtract(enum)
+    Primitive.check_frozen(self)
+    __delete_all(enum) || __elements(enum) { |x| delete(x) }
+    self
+  end
+  def replace(enum)
+    Primitive.check_frozen(self)
+    return initialize_copy(enum) if Set === enum
+    raise RuntimeError, "cannot replace set during iteration" if __locked?
+    raise ArgumentError, "value must be enumerable" unless enum.respond_to?(:each_entry) || enum.respond_to?(:each)
+    clear
+    __add_from(enum)
+  end
+  def |(o); dup.__add_from(o); end
+  alias + |
+  alias union |
+  def -(o); dup.subtract(o); end
+  alias difference -
+  def &(o)
+    return __intersection(o) if Set === o
+    r = __like
+    __elements(o) { |x| r.add(x) if include?(x) }
+    r
+  end
+  alias intersection &
+  def ^(o); dup.__xor(Set === o ? o : __like.__add_from(o)); end
+  def flatten!; any? { |x| Set === x } ? replace(flatten) : nil; end
+  def intersect?(o)
+    return __intersect?(o) if Set === o
+    raise ArgumentError, "value must be enumerable" unless Enumerable === o
+    o.any?(self)
+  end
+  def disjoint?(o); !intersect?(o); end
+  def join(separator = nil); to_a.join(separator); end
+  def to_set(*a, &b)
+    warn("passing arguments to Set#to_set is deprecated", uplevel: 0, category: :deprecated) unless a.empty?
+    c = a.empty? ? Set : a.shift
+    return self if c == Set && instance_of?(Set) && a.empty? && !b
+    c.new(self, *a, &b)
+  end
+  class CoreSet < Set; end
+  # Like CRuby: a class that inherits from Set directly works like the Set of Ruby 3, whose methods called each other
+  def self.inherited(c)
+    return unless equal?(Set)
+    require "set/subclass_compatible"
+    c.include(SubclassCompatible)
+    c.extend(SubclassCompatible::ClassMethods)
+  end
+  private_class_method :inherited
 end
 # Enough of Rational and Complex for the literals 3r and 2i and arithmetic with them
 class Rational < Numeric
@@ -2010,15 +2294,7 @@ class Rational < Numeric
     __make(n, 1) + __make(1, 1) / r
   end
   def to_c; Complex.rect(self, 0); end
-  def to_f
-    n = @__n.abs
-    # as many bits as a Float can hold exactly, and one that says whether there was a rest
-    shift = 64 - (n.bit_length - @__d.bit_length)
-    q, r = shift > 0 ? (n << shift).divmod(@__d) : n.divmod(@__d << -shift)
-    q |= 1 if r != 0
-    f = Math.ldexp(q.to_f, -shift)
-    @__n < 0 ? -f : f
-  end
+  def to_f; @__n.fdiv(@__d); end
   def to_s; "#{@__n}/#{@__d}"; end
   def inspect; "(#{self})"; end
 end
@@ -2061,6 +2337,17 @@ class Complex < Numeric
   def rect; [@__r, @__i]; end
   def rectangular; rect; end
   def real?; false; end
+  def denominator; @__r.denominator.lcm(@__i.denominator); end
+  def numerator; d = denominator; Complex.rect(@__r.numerator * (d / @__r.denominator), @__i.numerator * (d / @__i.denominator)); end
+  def rationalize(*a)
+    raise RangeError, "can't convert #{self} into Rational" unless @__i.is_a?(Integer) && @__i == 0
+    @__r.rationalize(*a)
+  end
+  def __sqrt
+    d = abs
+    i = Math.sqrt((d - @__r) / 2.0)
+    Complex.rect(Math.sqrt((d + @__r) / 2.0), @__i < 0 || 1.0 / @__i < 0 ? -i : i)
+  end
   def +(o); o = __other(o); Complex.__make(@__r + o.real, @__i + o.imaginary); end
   def -(o); o = __other(o); Complex.__make(@__r - o.real, @__i - o.imaginary); end
   def *(o); o = __other(o); Complex.__make(@__r * o.real - @__i * o.imaginary, @__r * o.imaginary + @__i * o.real); end
@@ -2074,7 +2361,10 @@ class Complex < Numeric
     end)
   end
   def quo(o); self / o; end
-  def fdiv(o); Complex.__make(@__r.fdiv(o), @__i.fdiv(o)); end
+  def fdiv(o)
+    return Complex.__make(@__r.to_f, @__i.to_f) / o if o.is_a?(Complex)
+    Complex.__make(@__r.fdiv(o), @__i.fdiv(o))
+  end
   def **(o)
     if o.is_a?(Integer)
       return (Complex.__make(1, 0) / self)**-o if o < 0

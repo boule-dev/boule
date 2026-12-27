@@ -34,9 +34,10 @@ with cf.ThreadPoolExecutor(4) as pool:
     for name, want, got in pool.map(run, selected):
         report = lambda r: (r.stdout or "") + (re.sub(r"\d+ levels", "N levels", r.stderr or "") if name.startswith(("uncaught", "stderr", "full")) else "")
         a, b = report(want).splitlines(), report(got).splitlines()
+        status = lambda r: 128 - r.returncode if r.returncode < 0 else r.returncode  # as a shell gives it for a signal
         same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
         lines += len(a); lines_ok += same
-        if a == b and want.returncode == got.returncode:
+        if a == b and status(want) == status(got):
             passed += 1; continue
         print(f"FAIL {name} {same}/{len(a)}  want {a[same:same+1]}  got {b[same:same+1]}  {(got.stderr or '').strip()[:200]!r}")
 print(f"{passed}/{len(selected)} snippets, {lines_ok}/{lines} lines")

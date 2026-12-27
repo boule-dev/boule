@@ -20,6 +20,7 @@ public static partial class RT
     [
         "method_added", "method_removed", "method_undefined",
         "singleton_method_added", "singleton_method_removed", "singleton_method_undefined",
+        "const_added",
     ];
 
     static bool hooked; // the program defines one of hookNames

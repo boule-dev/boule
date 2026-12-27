@@ -71,6 +71,8 @@ without a Mutex. `RArray` and `RHash` keep that promise. Both are an `RShared`, 
   look again if that matters, and never leave the object damaged.
 - A Hash cannot get new keys while any thread iterates over it (a RuntimeError, as in CRuby). A deleted entry stays readable until the
   iterations end, for one that has just arrived there.
+- A Set keeps its elements as the keys of an `RHash`. Reading it from C# (`Elements`) does not count as an iteration for other threads, only
+  loops with a block and `inspect` do, as in CRuby.
 
 ## Methods and blocks
 
@@ -315,9 +317,10 @@ invariant: `E(node)` starts with an empty evaluation stack, so a try block or an
 
 ## The end of a program
 
-`exit` and `abort` raise `SystemExit`, so `ensure` runs and everything unwinds first. Then `RT.End` runs the blocks of `at_exit` and
-`END`, the newest first, prints the error that ended the program, and works out the exit status: that of the last error or
-`exit`, also one inside a block. In a `Thread`, an `exit` that nobody rescues does the same from that thread. `RubyEngine` hooks
+`exit` and `abort` raise `SystemExit`, so `ensure` runs and everything unwinds first. Then `RT.End` runs the blocks of
+`at_exit` and `END`, the newest first, prints the error that ended the program, and works out the exit status: that of the
+last error or `exit`, also one inside a block. A `SignalException` that nobody rescues gives 128 plus the number of the
+signal. In a `Thread`, an `exit` that nobody rescues does the same from that thread. `RubyEngine` hooks
 `AppDomain.ProcessExit` instead and leaves the exit code alone.
 
 `END { }` is compiled like a block, but has no variables of its own: `Scope.Shares` makes lookups by depth skip it.

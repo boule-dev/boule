@@ -16,27 +16,34 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/time** | 627 / 643 (97.5%) |
 | **core/env**, **core/dir** | 97.5%, 94.2% |
 | **library/stringio** | 682 / 694 (98.3%) |
-| core/enumerable, core/kernel, core/regexp, core/symbol, core/rational | 89% - 94% |
-| core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 62% - 85% |
+| **core/set**, **core/data**, **core/math** | 100%, 98.9%, 100% |
+| core/enumerable, core/regexp, core/symbol, core/rational | 89% - 94% |
+| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 62% - 85% |
+| core/numeric, core/range, core/objectspace, core/gc | 53% - 74% |
+| core/process, core/signal | 43%, 21% |
 | core/enumerator | 283 / 414 (68.4%), of that `lazy` 200 / 201 |
 | **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |
 | **core/file** | 855 / 888 (96.3%) |
 | core/io | 1130 / 1584 (71.3%) |
-| core/range | 54% |
 | core/fiber | 151 / 204 (74.0%), most of the rest is `transfer` and the scheduler |
 | **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 452 / 482 (93.8%) |
 | all selected areas | 16215 / 17640 (91.9%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
-core/rational, core/complex, core/time, core/env, core/dir, core/io, core/file and the classes for threads are not among them.
+The other areas in the table are not among them.
 The rest of `library`, `command_line` and `optional` were never run as a whole.
 
 Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 
 ## Known gaps
 
-- Much of Kernel, Module and Exception; `Enumerator::Chain`, `Product`, `produce`, `next_values` and `feed`; most of ObjectSpace; Ractor; Ruby::Box
+- Parts of Kernel, Module and Exception; `Enumerator::Chain`, `Product`, `produce`, `next_values` and `feed`; Ractor; Ruby::Box
+- `Signal.trap` does not exist (`Signal.list`, `Signal.signame` and `Process.kill` do). Of Process, groups, priorities, `setrlimit` and
+  starting other processes are missing
+- `ObjectSpace.each_object` only knows classes and modules, and `count_objects` is missing. `GC.stat` has only the numbers that .NET's collector can
+  give, `GC.config` does not exist
+- `const_source_location` of a constant that `autoload` has not loaded yet is `[]`
 - Rational and Complex have literals, conversions and arithmetic; some of their methods and corner cases are missing
 - `# shareable_constant_value` freezes constants, but there is no Ractor, so its error class has no constant
 - Commands in backticks work and set `$?`, but `system`, `spawn`, `exec`, `fork` and most of `Process::Status` do not exist. On Windows
@@ -99,7 +106,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - `ffi` and `fiddle`: Linux on x64 and arm64 only (arm64 tested in an emulator). No `long double`, no `ffi/tools`, and `Fiber.yield` in a block that C calls raises a `FiberError`. The
   gem's own specs (`test/ffi/run.py --spec`): 4968 pass, of 4996 on CRuby. Fiddle's tests (`--fiddle`): 192, of 214. The rest need parts of
   Ruby outside FFI, such as `ObjectSpace.memsize_of` and `Marshal`, or symbols of CRuby itself
-- `ObjectSpace` has only `define_finalizer` and `undefine_finalizer`. Finalizers run on a thread of their own, and not at exit
+- Finalizers run on a thread of their own, and not at exit
 - File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
 - Windows: tests have never run there. The messages of `Errno` exceptions are wrong, because .NET gives those of Windows' own error numbers
 - `Time`: no Marshal, no leap seconds, and nothing beyond about 70 billion years. A time zone comes from the system's zone files or a

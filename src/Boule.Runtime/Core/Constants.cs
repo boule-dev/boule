@@ -105,6 +105,7 @@ public static partial class RT
             NameClass(c, n, (RClass)v.O);
         c.Constants[n] = new(place, IsHidden(c, n));
         SetOwnConst(c, n, v);
+        TellConstant(c, n);
     }
 
     /// <summary>
@@ -123,6 +124,61 @@ public static partial class RT
         foreach (var (inner, v) in c.K)
             if (v.O is RClass { HasTemporaryName: true } k)
                 NameClass(c, inner, k);
+    }
+
+    /// <summary>Calls const_added, if the program defines one.</summary>
+    static void TellConstant(RClass c, string n)
+    {
+        if (hooked && ClassOf(c).Find("const_added") is { } hook && hook.Owner != CModule)
+            hook.Call1(c, null, RSymbol.Get(n));
+    }
+
+    /// <summary>[file, line] of a constant, [] if Boule defines it, nil if there is none.</summary>
+    static Value ConstSourceLocation(RClass c, Value name, bool inherit)
+    {
+        var path = Str(name);
+        string[] parts = name.O is RSymbol ? [path] : path.Split("::"); // only a String can be a path
+        for (int i = 0; ; i++)
+        {
+            if (i == 0 && parts[0] == "" && parts.Length > 1)
+            {
+                c = CObject;
+                continue;
+            }
+            var n = parts[i] == "" ? throw NameErr($"wrong constant name {path}", c, name) : ConstantName(c, V(parts[i]));
+            var holders = !inherit ? [c]
+                : c.Is(CObject) || i > 0 ? c.Ancestors()
+                : [.. c.Ancestors(), .. CObject.Ancestors()];
+            var at = holders.FirstOrDefault(x => x.K.ContainsKey(n));
+            if (at == null)
+                return Nil;
+            if (i < parts.Length - 1)
+            {
+                c = ConstAt(at, n).O as RClass ?? throw Err(CTypeError, $"{path} does not refer to class/module");
+                continue;
+            }
+            if (at.Constants?.GetValueOrDefault(n)?.Place is not { } place)
+                return new RArray();
+            int colon = place.LastIndexOf(':');
+            return new RArray([V(place[..colon]), long.Parse(place[(colon + 1)..])]);
+        }
+    }
+
+    static void SetTemporaryName(RClass c, Value name)
+    {
+        if (c.Name != null && !c.HasTemporaryName)
+            throw Err(CRuntimeError, "can't change permanent name");
+        if (name.IsNil)
+        {
+            (c.Name, c.HasTemporaryName) = (null, false);
+            return;
+        }
+        var n = ToStr(name).ToString();
+        if (n == "")
+            throw Err(CArgumentError, "empty class/module name");
+        if (n.Split("::").All(x => x == "" || char.IsUpper(x[0]) && PlainName(x)))
+            throw Err(CArgumentError, "the temporary name must not be a constant path to avoid confusion");
+        (c.Name, c.HasTemporaryName) = (n, true);
     }
 
     static string ConstantName(RClass c, Value name)
@@ -191,6 +247,17 @@ public static partial class RT
             SetConst(c, ConstantName(c, a[0]), a[1], null);
             return a[1];
         });
+        DA(M, "const_source_location", 1, 2, (s, b, a) => ConstSourceLocation((RClass)s.O, a[0], a.Length < 2 || Truthy(a[1])));
+        D1(M, "const_added", (s, a) => Nil);
+        M.M["const_added"].V = Vis.Private;
+        D1(M, "set_temporary_name", (s, a) =>
+        {
+            SetTemporaryName((RClass)s.O, a);
+            return s;
+        });
+        D0(M, "undefined_instance_methods", s =>
+            new RArray(((RClass)s.O).M.Where(x => x.Value is Undef).Select(x => (Value)RSymbol.Get(x.Key)).ToArray())
+        );
         DA(M, "constants", 0, 1, (s, b, a) =>
         {
             var c = (RClass)s.O;
@@ -389,6 +456,7 @@ public static partial class RT
             return OpenClassAt(scope, hasScope, from, n, sup, hasSup, mod, place);
         (at.Constants ??= new())[n] = new(place, false);
         Interlocked.Increment(ref ConstEpoch);
+        TellConstant(at, n);
         if (!mod)
             Inherited(c);
         return c;

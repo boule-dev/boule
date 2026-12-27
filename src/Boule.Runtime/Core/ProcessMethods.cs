@@ -1,0 +1,206 @@
+using System.Runtime.InteropServices;
+
+namespace Boule.Runtime;
+
+/// <summary>Process, except for clocks and commands, and the names of signals.</summary>
+public static partial class RT
+{
+    static class NativeProcess
+    {
+        [DllImport("libc")]
+        public static extern int getppid();
+
+        [DllImport("libc")]
+        public static extern int getuid();
+
+        [DllImport("libc")]
+        public static extern int geteuid();
+
+        [DllImport("libc")]
+        public static extern int getgid();
+
+        [DllImport("libc")]
+        public static extern int getegid();
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int getpgid(int pid);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int getsid(int pid);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int kill(int pid, int signal);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int getrlimit(int resource, out Limits limits);
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Limits
+    {
+        public ulong Current,
+            Maximum;
+    }
+
+    static readonly (string Name, int Number)[] signals = NumberedNames(
+        OperatingSystem.IsWindows() ? "EXIT:0 INT:2 ILL:4 ABRT:22 FPE:8 KILL:9 SEGV:11 TERM:15"
+        : OperatingSystem.IsLinux()
+            ? "EXIT:0 HUP:1 INT:2 QUIT:3 ILL:4 TRAP:5 ABRT:6 IOT:6 FPE:8 KILL:9 BUS:7 SEGV:11 SYS:31 PIPE:13 ALRM:14 TERM:15 URG:23 "
+                + "STOP:19 TSTP:20 CONT:18 CHLD:17 CLD:17 TTIN:21 TTOU:22 IO:29 XCPU:24 XFSZ:25 VTALRM:26 PROF:27 WINCH:28 USR1:10 "
+                + "USR2:12 PWR:30 POLL:29"
+        : "EXIT:0 HUP:1 INT:2 QUIT:3 ILL:4 TRAP:5 ABRT:6 IOT:6 EMT:7 FPE:8 KILL:9 BUS:10 SEGV:11 SYS:12 PIPE:13 ALRM:14 TERM:15 "
+            + "URG:16 STOP:17 TSTP:18 CONT:19 CHLD:20 CLD:20 TTIN:21 TTOU:22 IO:23 XCPU:24 XFSZ:25 VTALRM:26 PROF:27 WINCH:28 "
+            + "INFO:29 USR1:30 USR2:31"
+    );
+
+    static readonly (string Name, int Number)[] resources = NumberedNames(
+        OperatingSystem.IsWindows() ? ""
+        : OperatingSystem.IsLinux()
+            ? "CPU:0 FSIZE:1 DATA:2 STACK:3 CORE:4 RSS:5 NPROC:6 NOFILE:7 MEMLOCK:8 AS:9 SIGPENDING:11 MSGQUEUE:12 NICE:13 "
+                + "RTPRIO:14 RTTIME:15"
+        : "CPU:0 FSIZE:1 DATA:2 STACK:3 CORE:4 AS:5 RSS:5 MEMLOCK:6 NPROC:7 NOFILE:8"
+    );
+
+    static (string, int)[] NumberedNames(string list) =>
+        [
+            .. list.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Select(x => x.Split(':'))
+                .Select(x => (x[0], int.Parse(x[1]))),
+        ];
+
+    static string SignalName(long number) => signals.FirstOrDefault(x => x.Number == number).Name;
+
+    /// <summary>The number of a signal given as a number or as a name like "INT", "SIGINT" or :INT. "-INT" gives the negative number.</summary>
+    static int SignalNumber(Value v)
+    {
+        if (v.O == null || v.IsFlo)
+            return ToInt(v);
+        var name =
+            v.O is RSymbol y ? y.Name
+            : v.O is RString || Responds(v, "to_str") ? ToStr(v).ToString()
+            : throw Err(CArgumentError, "bad signal type " + ClassOf(v).Real().Label);
+        bool group = name.StartsWith('-');
+        var bare = group ? name[1..] : name;
+        if (bare.StartsWith("SIG"))
+            bare = bare[3..];
+        foreach (var (known, number) in signals)
+            if (known == bare && number != 0)
+                return group ? -number : number;
+        throw Err(CArgumentError, $"unsupported signal '{(group ? "-" : "")}SIG{bare}'");
+    }
+
+    static void Kill(int signal, int pid)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            // a negative signal goes to the process group
+            if (NativeProcess.kill(signal < 0 ? -pid : pid, Math.Abs(signal)) != 0)
+                throw SystemError(Marshal.GetLastPInvokeError(), "");
+            return;
+        }
+        if (signal is not (0 or 9))
+            throw SystemError(22, ""); // EINVAL
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById(pid);
+            if (signal == 9)
+                process.Kill();
+        }
+        catch (ArgumentException)
+        {
+            throw SystemError(3, ""); // ESRCH
+        }
+    }
+
+    static int Checked(int result, string what) =>
+        result != -1 ? result : throw SystemError(Marshal.GetLastPInvokeError(), what);
+
+    static void BootProcess()
+    {
+        var c = Cl("Process", null, true);
+        BootClocks();
+        var p = Sing(c);
+        bool unix = !OperatingSystem.IsWindows();
+        D0(p, "pid", s => (long)Environment.ProcessId);
+        // on Windows there are no such numbers, and CRuby answers 0
+        void Id(string name, Func<int> read)
+        {
+            D0(p, name, s => unix ? (long)read() : 0L);
+        }
+        Id("ppid", NativeProcess.getppid);
+        Id("uid", NativeProcess.getuid);
+        Id("euid", NativeProcess.geteuid);
+        Id("gid", NativeProcess.getgid);
+        Id("egid", NativeProcess.getegid);
+        if (unix)
+        {
+            D1(p, "getpgid", (s, a) => (long)Checked(NativeProcess.getpgid(ToInt(a)), ""));
+            D0(p, "getpgrp", s => (long)Checked(NativeProcess.getpgid(0), ""));
+            DA(p, "getsid", 0, 1, (s, b, a) => (long)Checked(NativeProcess.getsid(a.Length > 0 ? ToInt(a[0]) : 0), ""));
+        }
+
+        foreach (var (name, number) in resources)
+            c.K["RLIMIT_" + name] = (long)number;
+        var infinity = Big(OperatingSystem.IsLinux() ? ulong.MaxValue : long.MaxValue);
+        foreach (var name in new[] { "RLIM_INFINITY", "RLIM_SAVED_CUR", "RLIM_SAVED_MAX" })
+            c.K[name] = infinity;
+        D1(p, "getrlimit", (s, a) =>
+        {
+            if (resources.Length == 0)
+                throw Err(CNotImpl, "getrlimit() function is unimplemented on this machine");
+            int resource;
+            if ((a.O is RSymbol ? Str(a) : TryStr(a)?.ToString()) is { } name)
+            {
+                int i = Array.FindIndex(resources, x => x.Name == name);
+                resource = i >= 0 ? resources[i].Number : throw Err(CArgumentError, "invalid resource name: " + name);
+            }
+            else
+                resource = ToInt(a);
+            Checked(NativeProcess.getrlimit(resource, out var limits), "- getrlimit");
+            return new RArray([Big(limits.Current), Big(limits.Maximum)]);
+        });
+
+        DA(p, "kill", 1, -1, (s, b, a) =>
+        {
+            if (a.Length < 2)
+                throw ArgErr(a.Length, "2+");
+            int signal = SignalNumber(a[0]);
+            foreach (var pid in a[1..])
+                Kill(signal, ToInt(pid));
+            return (long)a.Length - 1;
+        });
+        // only `command` starts processes, and it waits for them itself
+        foreach (var name in new[] { "wait", "wait2", "waitpid", "waitpid2" })
+            DA(p, name, 0, 2, (s, b, a) => throw SystemError(10, "")); // ECHILD
+        D0(p, "waitall", s => new RArray());
+        c.K["WNOHANG"] = 1L;
+        c.K["WUNTRACED"] = 2L;
+        D0(p, "last_status", s => lastStatus is { } status ? status : Nil);
+        D0(p, "__times", s =>
+        {
+            var used = Environment.CpuUsage;
+            return new RArray([used.UserTime.TotalSeconds, used.PrivilegedTime.TotalSeconds, 0.0, 0.0]);
+        });
+        D0(p, "argv0", s => new RString(ToS(GvGet("$0"))) { Frozen = true });
+        D1(p, "setproctitle", (s, a) => ToStr(a)); // the system goes on to show the old one
+        D0(p, "warmup", s =>
+        {
+            GC.Collect();
+            return true;
+        });
+    }
+
+    static void BootSignals()
+    {
+        var p = Sing(Cl("Signal", null, true));
+        D0(p, "list", s =>
+        {
+            var h = new RHash();
+            foreach (var (name, number) in signals)
+                h.Set(V(name), (long)number);
+            return h;
+        });
+        D1(p, "signame", (s, a) => SignalName(ToLong(a)) is { } name ? V(name) : Nil);
+        D1(Sing((RClass)CObject.K["Primitive"].O), "signal", (s, a) => (long)SignalNumber(a));
+    }
+}

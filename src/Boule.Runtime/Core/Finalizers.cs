@@ -75,9 +75,8 @@ public static partial class RT
     /// <summary>The object_id of anything but a number, nil, true and false.</summary>
     internal static long IdOf(object o) => RuntimeHelpers.GetHashCode(o) * 8L;
 
-    static void DefineFinalizers()
+    static void DefineFinalizers(RClass space)
     {
-        var space = Sing(Cl("ObjectSpace", null, true));
         static bool Immediate(Value v) => v.O is null or RSymbol || v.IsFlo || v.IsNil || v.O == TrueO || v.O == FalseO;
         static RBasic Watched(Value v)
         {

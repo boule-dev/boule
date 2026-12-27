@@ -61,6 +61,7 @@ public static partial class RT
             // super goes on from the same place
             copy.Name = m.Name;
             copy.V = m.V;
+            copy.Internal = m.Internal;
             if (m.Owner != from)
                 copy.Owner = m.Owner;
             copy.CopiedFrom = m.CopiedFrom == from ? to : m.CopiedFrom;

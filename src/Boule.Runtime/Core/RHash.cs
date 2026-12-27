@@ -51,6 +51,9 @@ public sealed class RHash : RShared
     /// <summary>Came from the rest parameter of a ruby2_keywords method: a splat turns it back into keywords.</summary>
     public bool WasKw;
 
+    /// <summary>The keys are the elements of a Set. It only makes a difference for error messages.</summary>
+    public bool OfSet { get; init; }
+
     /// <summary>compare_by_identity</summary>
     public bool ById { get; private set; }
 
@@ -306,7 +309,10 @@ public sealed class RHash : RShared
     void AddNew(Value k, in Value v, int hash)
     {
         if (iterating > 0)
-            throw RT.Err(RT.CRuntimeError, "can't add a new key into hash during iteration");
+            throw RT.Err(
+                RT.CRuntimeError,
+                OfSet ? "can't add a new item into set during iteration" : "can't add a new key into hash during iteration"
+            );
         if (!ById && k.O is RString { Frozen: false } s)
             k = new RString(s.Sp.ToArray())
             {
@@ -565,7 +571,10 @@ public sealed class RHash : RShared
         using (Hold())
         {
             if (iterating > 0)
-                throw RT.Err(RT.CRuntimeError, "can't replace hash during iteration");
+                throw RT.Err(
+                    RT.CRuntimeError,
+                    OfSet ? "cannot replace set during iteration" : "can't replace hash during iteration"
+                );
             if (RT.Threads)
                 Take(from);
             else
@@ -579,7 +588,10 @@ public sealed class RHash : RShared
         void Check(int others)
         {
             if (others > 0)
-                throw RT.Err(RT.CRuntimeError, (byId && !ById ? "compare_by_identity" : "rehash") + " during iteration");
+                throw RT.Err(
+                    RT.CRuntimeError,
+                    (byId && !ById ? "compare_by_identity" : OfSet ? "reset" : "rehash") + " during iteration"
+                );
         }
         if (RT.Threads)
             using (Hold())

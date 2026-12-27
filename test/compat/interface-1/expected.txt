@@ -1045,7 +1045,7 @@ true
 6
 exit code 0
 ### run objspace_misc
-false
+true
 3
 4
 false

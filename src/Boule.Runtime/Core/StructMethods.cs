@@ -312,9 +312,10 @@ public static partial class RT
     {
         var o = StructOf(s);
         var c = o.Class.Real();
+        var kind = c.Is(CData) ? "data" : "struct";
         inspectedStructs ??= new(ReferenceEqualityComparer.Instance);
         if (!inspectedStructs.Add(o))
-            return $"#<struct {ToS(c)}:...>";
+            return $"#<{kind} {ToS(c)}:...>";
         try
         {
             var fields = o.Fields.Members.Select((m, i) =>
@@ -322,7 +323,7 @@ public static partial class RT
             );
             // a class in an anonymous module has no name either
             var name = c.Name == null || c.Name.StartsWith('#') ? "" : c.Name + " ";
-            return $"#<struct {name}{string.Join(", ", fields)}>";
+            return $"#<{kind} {name}{string.Join(", ", fields)}>";
         }
         finally
         {

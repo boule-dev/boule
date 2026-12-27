@@ -375,8 +375,9 @@ public static class Backtrace
         ToRuby(Raw(new StackTrace(1, false), false)).Skip(skip).ToList();
 
     /// <summary>The report CRuby prints for an exception nobody rescued, with its causes.</summary>
-    /// <param name="final">Nobody could rescue what a message method raises, so it is left out of the report, as in CRuby.</param>
-    public static string Report(RObject e, bool final = false)
+    /// <param name="options">for detailed_message, which a program may define; highlight is one of them</param>
+    /// <param name="bottom">the message comes last</param>
+    public static string Report(RObject e, RHash options = null, bool bottom = false)
     {
         var b = new StringBuilder();
         List<string> trace = null;
@@ -386,7 +387,7 @@ public static class Backtrace
             if (trace != null && known != null && RT.EndsAtRescue(e))
                 Complete(known, trace);
             trace = known;
-            Report(e, trace, b, final);
+            Report(e, trace, b, options, bottom);
         }
         return b.ToString();
     }
@@ -402,35 +403,59 @@ public static class Backtrace
             trace.AddRange(next.Skip(at + 1));
     }
 
-    static void Report(RObject e, List<string> bt, StringBuilder b, bool final)
+    /// <summary>A message with the name of the class, as Exception#detailed_message gives it.</summary>
+    public static string Detailed(string message, string name, bool highlight)
     {
-        var name = e.Class.Real().Label;
-        string msg;
-        try
+        if (message == "")
         {
-            msg = RT.ToS(RT.Send(e, "message"));
+            var instead = name == "RuntimeError" ? "unhandled exception" : name;
+            return highlight ? $"\e[1;4m{instead}\e[m" : instead;
         }
-        catch (Exception) when (final)
+        int nl = message.IndexOf('\n');
+        var first = nl < 0 ? message : message[..nl];
+        var rest = nl < 0 ? "" : message[nl..];
+        if (!highlight)
+            return $"{first} ({name}){rest}";
+        var lines = rest.Split('\n').Skip(1).Select(x => x == "" ? "\n" : $"\n\e[1m{x}\e[m");
+        return $"\e[1m{first} (\e[1;4m{name}\e[m\e[1m)\e[m" + string.Concat(lines);
+    }
+
+    static void Report(RObject e, List<string> bt, StringBuilder b, RHash options, bool bottom)
+    {
+        bool ended = options == null; // nobody rescued it
+        if (options == null)
         {
-            msg = "";
+            options = new RHash();
+            options.Set(RSymbol.Get("highlight"), false);
         }
-        b.Append(bt is { Count: > 0 } ? bt[0] : MainFile ?? "boule").Append(": ");
-        int nl = msg.IndexOf('\n');
-        if (msg == "")
-            b.Append(
-                "unhandled exception".Length > 0 && name == "RuntimeError"
-                    ? "unhandled exception"
-                    : name
-            );
-        else if (nl < 0)
-            b.Append(msg).Append(" (").Append(name).Append(')');
-        else
-            b.Append(msg.AsSpan(0, nl))
-                .Append(" (")
-                .Append(name)
-                .Append(')')
-                .Append(msg.AsSpan(nl));
-        b.Append('\n');
+        var given = new RHash { IsKw = true };
+        given.CopyTable(options);
+        bool highlight = RT.Truthy(options.Try(RSymbol.Get("highlight"), out var h) ? h : RT.Nil);
+        string place = bt is { Count: > 0 } ? bt[0] : Current(0) is [var here, ..] ? $"{here.File}:{here.Line}:in 'full_message'" : MainFile ?? "boule",
+            message = $"{place}: {Message()}\n";
+
+        string Message()
+        {
+            try
+            {
+                if (RT.Send(e, "detailed_message", given).O is RString { L: > 0 } text)
+                    return text.ToString();
+            }
+            catch (Exception) when (ended) // the program's own method failed
+            { }
+            return Detailed("", e.Class.Real().Label, highlight);
+        }
+
+        if (bottom)
+        {
+            b.Append(highlight ? "\e[1mTraceback\e[m" : "Traceback").Append(" (most recent call last):\n");
+            int width = ((bt?.Count ?? 1) - 1).ToString().Length;
+            for (int i = (bt?.Count ?? 0) - 1; i > 0; i--)
+                b.Append('\t').Append(i.ToString().PadLeft(width)).Append(": from ").Append(bt[i]).Append('\n');
+            b.Append(message);
+            return;
+        }
+        b.Append(message);
         const int head = 8,
             tail = 4;
         int n = bt?.Count ?? 0;
@@ -454,6 +479,13 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static void NeedTraces() => Backtrace.Wanted = true;
+
+    static bool Highlight(RHash options, bool otherwise)
+    {
+        if (options == null || !options.Try(RSymbol.Get("highlight"), out var v) || v.IsNil)
+            return otherwise;
+        return v.O == TrueO || (v.O == FalseO ? false : throw Err(CArgumentError, $"expected true or false as highlight: {Inspect(v)}"));
+    }
 
     internal static void NoteRaise(RObject e, RubyError thrown)
     {
@@ -523,7 +555,31 @@ public static partial class RT
             IvPut((RObject)s.O, TraceVar, v);
             return v;
         });
-        DN(x, "full_message", (s, b, a) => V(Backtrace.Report((RObject)s.O)));
+        D0(Sing(x), "to_tty?", s => !Console.IsErrorRedirected);
+        DA(x, "detailed_message", 0, 1, (s, b, a) =>
+        {
+            var highlight = Highlight(Options(ref a), false);
+            return V(Backtrace.Detailed(ToS(Send(s, "message")), s.O.Class.Real().Label, highlight));
+        });
+        DA(x, "full_message", 0, 1, (s, b, a) =>
+        {
+            var options = new RHash();
+            if (Options(ref a) is { } given)
+                options.CopyTable(given);
+            bool highlight = Highlight(options, !Console.IsErrorRedirected);
+            var order = options.Try(RSymbol.Get("order"), out var o) ? o : Nil;
+            bool bottom =
+                !order.IsNil
+                && Str(order) switch
+                {
+                    "top" => false,
+                    "bottom" => true,
+                    _ => throw Err(CArgumentError, $"expected :top or :bottom as order: {Inspect(order)}"),
+                };
+            options.Del(RSymbol.Get("order"));
+            options.Set(RSymbol.Get("highlight"), highlight);
+            return V(Backtrace.Report((RObject)s.O, options, bottom));
+        });
 
         var bt = new RClass("Thread::Backtrace", CObject);
         CLocation = new RClass("Thread::Backtrace::Location", CObject);

@@ -578,6 +578,9 @@ public abstract class Code
     internal SingletonOf Single;
     public string Name;
 
+    /// <summary>Only Boule's own code calls it, so methods and the like leave it out.</summary>
+    internal bool Internal;
+
     /// <summary>Set if alias made it.</summary>
     internal AliasInfo Alias;
     public RClass Owner;
@@ -1243,6 +1246,7 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.MaxArgs = MaxArgs;
         c.Loop = Loop;
         c.Linked = Linked;
+        c.Internal = Internal;
         if (Owner != null)
             lock (Owner.M)
                 if (Owner.M.TryGetValue(Name, out var m) && m == this)
@@ -2963,6 +2967,7 @@ public static partial class RT
         m.CopiedFrom = null;
         m.Name = n;
         m.Alias = null;
+        m.Internal = !preludeDone && IsInternalName(n);
         if (Booted)
             Changing(c);
         if (n is "initialize" or "initialize_copy" or "initialize_dup" or "initialize_clone" or "respond_to_missing?")
