@@ -31,13 +31,11 @@ public static partial class RT
     }
 
     // unbuffered under a debugger, so output appears as the user steps
-    public static readonly StandardStream Out = new(
-        System.Diagnostics.Debugger.IsAttached
-            ? Console.OpenStandardOutput()
-            : Stream.Synchronized(new BufferedStream(Console.OpenStandardOutput(), 65536)),
-        "<STDOUT>",
-        !Console.IsOutputRedirected
-    );
+    public static readonly StandardStream Out = new(StandardStream.Open(1), "<STDOUT>", System.Diagnostics.Debugger.IsAttached ? 0 : 65536)
+    {
+        Terminal = OperatingSystem.IsWindows() ? !Console.IsOutputRedirected : IsTerminal(1),
+        SignalsUnread = true,
+    };
 
     /// <summary>Ruby runs inside somebody else's program, which exit must not end.</summary>
     public static bool Embedded;

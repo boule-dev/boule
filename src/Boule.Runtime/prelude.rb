@@ -2752,6 +2752,26 @@ class IO
     end
     total
   end
+  def self.pipe(*encodings, **options)
+    raise ArgumentError, "wrong number of arguments (given #{encodings.size}, expected 0..2)" if encodings.size > 2
+    reads, writes = __pipe
+    source = new(reads, "r")
+    target = new(writes, "w")
+    source.set_encoding(*encodings, **options.except(:binmode, :textmode)) if encodings[0]
+    if options[:binmode]
+      source.binmode unless encodings[0]
+      target.binmode
+    end
+    target.sync = true
+    both = [source, target]
+    return both unless block_given?
+    begin
+      yield both
+    ensure
+      source.close
+      target.close
+    end
+  end
   def self.foreach(*args, **options)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1..3)" if args.empty?
     return to_enum(:foreach, *args, **options) unless block_given?

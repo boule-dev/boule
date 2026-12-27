@@ -281,6 +281,14 @@ extension. A program with the gem installed gets the same files: for engines it 
   named pipe, run in a thread of their own (`SlowCall`), and a signal ends them. Trying `flock` again and again instead would never get
   a lock that others release only for a moment. For the locks of an `IoFile`, whose holder may wait for input, there is `ThreadObj.WaitUntil`.
   `Block` may call an `exception` method that the program wrote, under the locks of an `IoFile`: the only Ruby code there.
+- `IoWait` is behind `IO.select` and `IO#wait`: one `poll` for all descriptors and the `Bell`. `IoFile.Close` tells it, because it holds the
+  descriptors, which would stay open. All waiting goes through `UnixStream.Await`, so there is one place that knows about interrupts and time limits.
+- An `IoFile` can have a second stream to write to, for the two pipes of a child process. Each lock belongs to one of them.
+- `reopen` makes the descriptor stand for another open file (`dup3`) and keeps its number, so C libraries and child processes see the change
+  too. The `IoFile` stays and changes under its locks (`Become`), so threads that write meanwhile, as in log rotation, notice nothing. For `$stdout`
+  and `$stderr` the `StandardStream` stays, because the runtime writes to it as well.
+- On Unix, `$stdout` and `$stderr` write to descriptors 1 and 2 themselves. .NET's console streams use a copy of the descriptor and ignore a closed
+  pipe. What .NET code prints with `Console` therefore still goes to the old place after a `reopen`.
 - When the encoding of the file differs from the one the program wants, the buffer holds converted text. CRuby then refuses to read bytes. Here
   `Unconvert` finds the bytes that belong to the text not read yet, so that `pos`, `seek` and `read(n)` are right.
 - What `puts` writes, line end included, is one call of `write` if the file has `sync` or is full, so that lines of several writers stay whole.

@@ -1,0 +1,101 @@
+### pipe
+def t; yield; rescue Exception => e; p [e.class, e.message]; end
+r, w = IO.pipe
+p r.class, w.sync, r.sync, r.close_on_exec?, w.external_encoding, r.binmode?, r.path, r.lineno
+t { r.read_nonblock(5) }; p r.read_nonblock(5, exception: false)
+w << "abc"; p r.read_nonblock(2), r.read_nonblock(2); w.close; t { r.read_nonblock(1) }; p r.read_nonblock(1, exception: false)
+r, w = IO.pipe; r.close; t { w << "a" }; t { w.write_nonblock("a") }; t { w.syswrite("a") }; t { w.sync = false; w << "a"; w.close }; p w.closed?
+r, w = IO.pipe; t { r.close_write }; t { w.close_read }; t { r.write "a" }; t { w.read }
+p w.write_nonblock("a" * 100000), w.write_nonblock("a", exception: false); t { w.write_nonblock("a") }
+r, w = IO.pipe; p w.syswrite("a" * 100000); t { r.pread(1, 1) }; t { w.pwrite("a", 1) }; t { r.write_nonblock "a", exception: 1 }
+class Sub < IO; end; p Sub.pipe.map(&:class)
+p IO.pipe("utf-16le:utf-8").map { [it.external_encoding, it.internal_encoding] }, IO.pipe(binmode: true).map { [it.external_encoding, it.binmode?] }
+p(IO.pipe { |a, b| a.close; b << "x" rescue 5 }); a = nil; IO.pipe { a = it }; p a.map(&:closed?); t { IO.pipe(1, 2, 3) }
+r, w = IO.pipe; w << "abc\n"; r.ungetc("é"); p r.read_nonblock(1), IO.select([r], nil, nil, 0)[0][0].equal?(r), r.gets
+p IO::EAGAINWaitReadable.ancestors.first(5), IO::EINPROGRESSWaitWritable, IO::EWOULDBLOCKWaitReadable, IO::TimeoutError.superclass
+begin; r.read_nonblock(1); rescue IO::WaitReadable => e; p e.errno; end
+r, w = IO.pipe; p IO.copy_stream(StringIO.new("abc"), w); w.close; p IO.copy_stream(r, "/dev/null")
+### select
+def t; yield; rescue Exception => e; p [e.class, e.message]; end
+r, w = IO.pipe; show = -> l { l&.map { |x| x.map { { r => :r, w => :w }[it] } } }
+t { IO.select([1]) }; t { IO.select(1) }; t { IO.select([r], nil, nil, -1) }; t { IO.select([r], nil, nil, "a") }; t { IO.select }; t { IO.select(nil, nil, nil, Float::NAN) }
+p IO.select(nil, nil, nil, 0.01), show[IO.select([r], [w], [r], 0)], show[select([r, r], [w], nil, Float::INFINITY)], IO.select([r], nil, nil, 0)
+w << "ab"; p show[IO.select([r, r], nil, [w], 1)]; r.getc; p show[IO.select([r], nil, nil, 0)]; r.getc; p IO.select([r], nil, nil, 0)
+o = Object.new; o.define_singleton_method(:to_io) { r }; w << "c"; p IO.select([o])[0][0].equal?(o); w.close; r.read; p show[IO.select([r])]; r.close; t { IO.select([r]) }
+r, w = IO.pipe; r.close; p show[IO.select([], [w])]
+r, w = IO.pipe
+t { r.wait("a") }; t { r.wait(:foo) }; p r.wait(0), r.wait(:w, 0).equal?(w), w.wait_writable(0).equal?(w), r.wait_readable(0); t { w.wait_readable(0) }; t { r.wait_writable }
+p r.wait(IO::READABLE, 0), w.wait(IO::WRITABLE, 0), w.wait(IO::WRITABLE | IO::READABLE, nil), r.wait_priority(0); t { r.wait(0, 0) }; t { r.wait(-1) }; t { r.wait(1, 2, 3) }
+w << "ab"; p r.wait.equal?(r), r.wait(1, 1); r.getc; p r.wait, r.wait_readable, r.wait(1, 1)
+r, w = IO.pipe; r.timeout = 0.05; p r.timeout, r.dup.timeout, w.timeout; t { r.gets }; t { r.timeout = "a" }; t { r.timeout = -1 }; r.timeout = nil; p r.timeout
+w.timeout = 0.05; t { w.write "a" * 100000 }
+### select_threads
+def t; yield; rescue Exception => e; p [e.class, e.message]; end
+r, w = IO.pipe
+th = Thread.new { t { IO.select([r]) }; t { r.wait_readable }; t { r.gets } }
+sleep 0.1; th.raise("x"); sleep 0.1; w << "a\n"; th.join
+r, w = IO.pipe; th = Thread.new { t { r.wait_readable } }; sleep 0.1; r.close; th.join
+r, w = IO.pipe; th = Thread.new { IO.select([r]) }; sleep 0.1; th.kill; p th.join(2).class
+r, w = IO.pipe; th = Thread.new { r.read }; w << "x" * 1_000_000; w.close; p th.value.size
+q = IO.pipe; ths = 4.times.map { |i| Thread.new { 1000.times { q[1].puts "line #{i}" } } }; got = []
+rd = Thread.new { while l = q[0].gets; got << l; end }; ths.each(&:join); q[1].close; rd.join; p got.tally.sort
+# a server and its clients, each with a pipe in both directions
+clients = 20.times.map { [IO.pipe, IO.pipe] }
+server = Thread.new do
+  open = clients.to_h { |(a, _), (_, b)| [a, b] }
+  until open.empty?
+    IO.select(open.keys)[0].each do |a|
+      open[a] << a.readpartial(100).upcase
+    rescue EOFError
+      open.delete(a).close
+    end
+  end
+end
+p clients.map.with_index { |((_, a), (b, _)), i| Thread.new { 50.times.map { |k| a << "m#{i}.#{k}\n"; b.gets }.join.size.tap { a.close } } }.sum(&:value), server.join.class
+### reopen
+def t; yield; rescue Exception => e; p [e.class, e.message.sub("-#{$$}", "")]; end
+A, B, C = %w[a b c].map { "/tmp/boule-reopen-#{$$}-#{it}" }; at_exit { File.delete(*[A, B, C].select { File.exist?(it) }) }
+name = -> x { x && x.to_s.sub("-#{$$}", "") }
+f = File.open(A, "w+"); f << "hello\nworld\n"; f.rewind; f.gets
+g = File.open(B, "w+"); g << "in b"; n = g.fileno; p g.reopen(f).equal?(g), g.gets, f.gets, f.pos, g.lineno, name[g.path], g.fileno == n, g.close_on_exec?, File.read(B)
+$stdin.reopen(File.open(A)); p $stdin.gets; t { $stdin.reopen(File.open(C, "w")) }; t { $stdout.reopen(A, "r") }; t { STDERR.reopen(File.open(A)) }
+e = $stderr.dup; $stderr.reopen(C, "w"); p $stderr.sync, name[$stderr.inspect]; warn "to c"; $stderr.reopen(e); p $stderr.sync, $stderr, $stderr.fileno, File.read(C)
+o = $stdout.dup; $stdout.reopen(C); puts "in file"; print "x"; p $stdout.tty?; $stdout.reopen(o); p File.read(C), $stdout.sync, $stdout
+o = $stdout.dup; r, w = IO.pipe; $stdout.reopen(w); w.close; puts "through the pipe"; $stdout.reopen(o); p r.read
+$stdout.reopen(C, "a"); puts "more"; $stdout.flush; $stdout.reopen(o); p File.read(C)
+class Sub < IO; end; r, = Sub.pipe; File.open(A) { |x| r.reopen(x); p r.class, name[r.path], r.read }
+t { r.reopen("/nonexist") }; p r.closed?; t { r.reopen(nil) }; t { r.reopen }; t { r.reopen(1) }; r.close; t { r.reopen(f) }; f.close; t { g.reopen(f) }
+h = File.open(A); h.gets; h.reopen(B); p h.read, h.lineno; h.close; p h.reopen(A, "r").gets
+x = File.open(B, "w"); x << "one"; x.reopen(C, "w+:utf-16le:utf-8"); p File.read(B), x.external_encoding, x.internal_encoding; x << "é"; x.rewind; p x.read, File.binread(C)
+x = File.open(C, "a"); x.reopen(B); x << " two"; x.close; p File.read(B)
+r, w = IO.pipe; th = Thread.new { r.gets }; sleep 0.1; File.open(A) { |y| r.reopen(y) }; p((th.value rescue $!.class)); p r.gets
+### descriptors
+def t; yield; rescue Exception => e; p [e.class, e.message]; end
+require "fcntl"; require "io/nonblock"; require "io/wait"
+f = File.open(__FILE__); r, w = IO.pipe
+p f.fcntl(Fcntl::F_GETFL) & Fcntl::O_ACCMODE, f.fcntl(Fcntl::F_GETFD), f.close_on_exec?; f.close_on_exec = false; p f.fcntl(1), f.close_on_exec?; f.fcntl(Fcntl::F_SETFD, Fcntl::FD_CLOEXEC); p f.close_on_exec?
+t { f.fcntl(1, 2, 3) }; t { f.fcntl(-1) }; t { r.fcntl(1000) }; p $stdout.close_on_exec?
+s = +""; w << "12345"; p r.ioctl(0x541B, s), s.unpack1("i") # FIONREAD
+t { f.advise(:foo) }; t { f.advise("a") }; p f.advise(:normal, 0, 0), f.advise(:willneed); t { f.advise(:normal, "a") }
+p f.nonblock?, r.nonblock?, (r.nonblock = false), r.nonblock?, r.nonblock { it.nonblock? }, r.nonblock?
+p Fcntl.constants.sort.map { [it, Fcntl.const_get(it)] }
+f.close; [-> { f.fcntl(1) }, -> { f.close_on_exec? }, -> { f.close_on_exec = true }, -> { f.advise(:normal) }, -> { f.wait }, -> { f.timeout = 1 }].each { t(&it) }
+### stderr_closed_pipe
+r, w = IO.pipe; $stdout.reopen(w); w.close; r.close
+begin; puts "a"; $stdout.flush; rescue Errno::EPIPE => e; $stderr.puts e.message; end
+### stderr_unread_output
+r, w = IO.pipe; IO.for_fd(1, "w", autoclose: false).reopen(w); w.close; r.close # as `| head -1` does after the first line
+begin; puts "a"; $stdout.flush; rescue Errno::EPIPE => e; $stderr.puts e.message; end
+at_exit { $stderr.puts "at the end: #{$!.class}" }; puts "b"; $stdout.flush # ends the program without an error report
+### reopen_threads
+# log rotation: nobody who writes notices
+dir = "/tmp/boule-rotate-#{$$}"; Dir.mkdir(dir); at_exit { Dir.children(dir).each { File.delete("#{dir}/#{it}") }; Dir.rmdir(dir) }
+log = File.open("#{dir}/log", "a"); log.sync = true
+writers = 4.times.map { |i| Thread.new { 1000.times.count { |k| log.puts "#{i} #{k}"; true } } }
+n = 0; begin File.rename("#{dir}/log", "#{dir}/log.#{n += 1}"); log.reopen("#{dir}/log", "a"); log.sync = true; sleep 0.0005; end while writers.any?(&:alive?)
+p writers.map(&:value); log.close; p Dir.children(dir).size > 1
+r, w = IO.pipe; a = Thread.new { r.gets rescue $!.class }; sleep 0.1; r.reopen(IO.pipe[0]); p a.value
+f = File.open(__FILE__).freeze; begin; f.reopen(__FILE__); rescue => e; p e.class; end
+[[r, :read_nonblock, 1], [w, :write_nonblock, "a"]].each { |io, m, x| [{ foo: 1 }, { foo: 1, bar: 2, exception: false }].each { |o| io.send(m, x, **o) rescue p $!.class, $!.message } }
+f = File.open("#{dir}/x", "w+"); f << "abc"; f.flush; f.reopen(__FILE__, "r"); p File.read("#{dir}/x"), f.gets, f.path == __FILE__; begin; f << "x"; rescue => e; p e.message; end
+f.reopen("#{dir}/x", "a"); f << "def"; f = nil; GC.start; p File.read("#{dir}/x").size >= 3
