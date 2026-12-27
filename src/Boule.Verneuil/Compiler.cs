@@ -1834,7 +1834,7 @@ sealed class HeldNode : Node
 sealed partial class Fn
 {
     readonly Compiler C;
-    readonly ILGenerator g;
+    readonly BodyWriter g;
     readonly bool A;
     readonly Scope root; // of the method or block that this is the code of
     Scope s; // the same, or a block in it that has become a loop
@@ -1883,7 +1883,7 @@ sealed partial class Fn
     {
         C = c;
         ownFile = c.File;
-        g = il;
+        g = new(il);
         A = a;
         s = root = sc;
         ef = e;
@@ -1894,8 +1894,8 @@ sealed partial class Fn
     int line;
 
     /// <summary>
-    /// Everything emitted from here on belongs to this line. The nop gives the JIT a point it always maps back to IL, so a
-    /// stack trace through optimised code still lands on the right entry.
+    /// Everything emitted from here on belongs to this line. The nop gives the line an offset of its own; <see cref="BodyWriter"/>
+    /// makes sure that the JIT maps the calls back to it.
     /// </summary>
     void Mark(int at, Node n = null)
     {

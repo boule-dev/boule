@@ -766,30 +766,35 @@ static unsafe class FfiVariadic
 /// <summary>An attached function, or Function#call.</summary>
 sealed class FfiMethod(FfiFunction of) : Code
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b)
     {
         var f = At(s);
         return f.Type.Call is FfiCall0 c ? After(c(f.Type, f.Address), f) : CallN(s, b, []);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         var f = At(s);
         return f.Type.Call is FfiCall1 c ? After(c(f.Type, f.Address, x), f) : CallN(s, b, [x]);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         var f = At(s);
         return f.Type.Call is FfiCall2 c ? After(c(f.Type, f.Address, x, y), f) : CallN(s, b, [x, y]);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
     {
         var f = At(s);
         return f.Type.Call is FfiCall3 c ? After(c(f.Type, f.Address, x, y, z), f) : CallN(s, b, [x, y, z]);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         var f = At(s);

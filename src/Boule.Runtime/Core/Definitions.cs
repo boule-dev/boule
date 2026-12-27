@@ -385,6 +385,7 @@ public static partial class RT
     /// <summary>Raises when it is called, because the error has the arguments.</summary>
     sealed class NoSuchMethod(string n, bool vcall, Code hidden) : MN
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a) => throw Error(s, a);
 
         internal RubyError Error(Value r, Value[] a) =>
@@ -397,6 +398,7 @@ public static partial class RT
     /// <summary>What super calls if there is nothing to call. It raises when it is called, as the error has the arguments.</summary>
     sealed class NoSuperMethod(string n) : MN
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a) =>
             throw NoMethodErr($"super: no superclass method '{n}' for {Desc(s)}", s, RSymbol.Get(n), a);
     }

@@ -611,6 +611,7 @@ public static partial class RT
             (Arity, MaxArgs) = (m.Arity, m.MaxArgs);
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
         {
             if (changes)
@@ -634,6 +635,7 @@ public static partial class RT
             return IsEnumerator(r, on) ? m.CallN(s, b, a) : Result(s, on, r);
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
         {
             if (changes)
@@ -737,14 +739,19 @@ public static partial class RT
         Code For(Value s, Proc b, int args) =>
             s.O.Class.Real() is NetClass { OnlyReads: true } type ? Choose(type, s, b, args) : Usual(s);
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call0(Value s, Proc b) => For(s, b, 0).Call0(s, b);
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call1(Value s, Proc b, Value x) => For(s, b, 1).Call1(s, b, x);
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call2(Value s, Proc b, Value x, Value y) => For(s, b, 2).Call2(s, b, x, y);
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a) => For(s, b, a.Length).CallN(s, b, a);
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
             await For(s, b, a.Length).ACallN(s, b, a);
 
@@ -869,6 +876,7 @@ public static partial class RT
     /// <summary>list[...] and list[...] = v: positions and ranges as in Array, anything else for the type's own indexer.</summary>
     sealed class ListIndex(Code onCopy, bool set) : MN
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
         {
             if (a.Length == (set ? 2 : 1))

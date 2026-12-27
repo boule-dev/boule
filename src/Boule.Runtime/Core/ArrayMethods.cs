@@ -182,6 +182,7 @@ public static partial class RT
     /// <summary>The element, or RArray.Absent. Loops call this for each nil and false.</summary>
     sealed class ArrayAt : M1
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call1(Value s, Proc b, Value i)
         {
             var arr = Ar(s);

@@ -1,4 +1,5 @@
 using Boule.Runtime;
+using System.Runtime.CompilerServices;
 
 namespace Boule.StandardLibrary;
 
@@ -47,6 +48,7 @@ static unsafe partial class Ffi
     /// <summary>Struct#[], as a class of its own so that calls need no delegate.</summary>
     sealed class FfiStructGet : M1
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call1(Value s, Proc b, Value name)
         {
             var o = Ready(s);
@@ -57,6 +59,7 @@ static unsafe partial class Ffi
 
     sealed class FfiStructSet : M2
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call2(Value s, Proc b, Value name, Value v)
         {
             Fz(s.O);

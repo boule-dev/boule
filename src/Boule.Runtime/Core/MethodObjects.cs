@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Boule.Runtime;
@@ -103,6 +104,7 @@ public sealed class MethodObj : RObject
 [StackTraceHidden]
 sealed class MethodCall : MN
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b)
     {
         var m = (MethodObj)s.O;
@@ -112,6 +114,7 @@ sealed class MethodCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         var m = (MethodObj)s.O;
@@ -121,6 +124,7 @@ sealed class MethodCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         var m = (MethodObj)s.O;
@@ -130,6 +134,7 @@ sealed class MethodCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         var m = (MethodObj)s.O;
@@ -139,6 +144,7 @@ sealed class MethodCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b)
     {
         var m = (MethodObj)s.O;
@@ -148,6 +154,7 @@ sealed class MethodCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         var m = (MethodObj)s.O;
@@ -157,6 +164,7 @@ sealed class MethodCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var m = (MethodObj)s.O;
@@ -178,8 +186,10 @@ sealed class BindCall : MN
         return m.Body;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b) => throw RT.ArgErr(0, "1+");
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         var m = For(s, x);
@@ -189,6 +199,7 @@ sealed class BindCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         var m = For(s, x);
@@ -198,6 +209,7 @@ sealed class BindCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (a.Length == 0)
@@ -209,6 +221,7 @@ sealed class BindCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         var m = For(s, x);
@@ -218,6 +231,7 @@ sealed class BindCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y)
     {
         var m = For(s, x);
@@ -227,6 +241,7 @@ sealed class BindCall : MN
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         if (a.Length == 0)

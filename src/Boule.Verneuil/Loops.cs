@@ -245,7 +245,7 @@ sealed partial class Fn
         Callee from
     )
     {
-        readonly ILGenerator g = f.g;
+        readonly BodyWriter g = f.g;
         readonly Node[] both = h == null ? null : LoopPlan.KeyAndValue(block, kind);
         LocalBuilder key,
             value; // of an entry, or the first two values of an element
