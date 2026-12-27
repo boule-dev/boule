@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Reflection;
 using System.Runtime;
+using System.Runtime.InteropServices;
+using System.Text;
 using Boule.Build;
 using Boule.Runtime;
 using Boule.Verneuil;
@@ -14,10 +16,30 @@ static class Program
         Boule: Ruby 4 for .NET
 
         usage:
-          boule run [--debug] [--no-rbs-checks] [-I <directory>]... <file.rb|file.dll> [arguments]
+          boule [options] <file.rb|file.dll> [arguments]
+          boule [options] -e <code> [arguments]
+          boule run [options] <file.rb|file.dll> [arguments]
           boule build [--no-rbs-checks] <file.rb> [-o <file.dll>]
           boule build --library -o <file.dll> [options] <file.rb>...
           boule version
+
+        The first two are like CRuby's `ruby`, with these of its options:
+          -e <code>              runs this instead of a file; - as the file is standard input
+          -r <library>           requires a library first
+          -I <directory>         puts a directory in front of $LOAD_PATH
+          -n, -p, -a, -l, -F, -0 run the code for each line of the input, as in CRuby
+          -c                     only checks the syntax
+          -s                     makes global variables of the options after the program's name
+          -S                     searches the program in RUBYPATH and PATH
+          -x[directory]          skips what is in front of the line #!ruby
+          -C <directory>         works in this directory
+          -E <external>[:<internal>], -U, -K
+          -w, -W[level], -W:[no-]<category>, -v, --version, -d
+          --enable, --disable    gems, rubyopt, frozen-string-literal
+          --backtrace-limit <number>
+          --debug                Boule's own: unoptimised, with symbols for a .NET debugger
+          --no-rbs-checks        Boule's own, see below
+        The environment variables RUBYOPT, RUBYLIB and RUBYPATH work as in CRuby.
 
         Methods with an RBS type raise a TypeError when an argument or what they return does not fit it. --no-rbs-checks turns that off.
 
@@ -36,12 +58,12 @@ static class Program
 
     static int Main(string[] args)
     {
-        if (args.Length == 0 || args[0] is "help" or "-h" or "--help")
+        if (args.Length == 0 && !Console.IsInputRedirected || args is ["help" or "-h" or "--help", ..])
         {
             Console.WriteLine(Usage);
             return args.Length == 0 ? 2 : 0;
         }
-        if (args[0] is "version" or "--version")
+        if (args is ["version", ..])
         {
             Console.WriteLine(
                 $"boule {RT.EngineVersion} (targets Ruby {RT.RubyVersion}, .NET {Environment.Version})"
@@ -88,7 +110,7 @@ static class Program
             Compiler.RbsChecks = false;
             args = ["build", .. args[2..]];
         }
-        switch (args[0])
+        switch (args.FirstOrDefault())
         {
             case "run" when args.Length >= 2:
                 return RunCommand(args[1..]);
@@ -105,40 +127,80 @@ static class Program
                 Boot();
                 Bootstrap.LoadPrelude(); // literals such as 1/2r are made with its classes
                 return BuildRubyLibrary(args[1], args[2]);
-            default:
+            case "run" or "build" or "build-prelude" or "build-rubylib":
                 Console.Error.WriteLine(Usage);
                 return 2;
+            default:
+                return RunCommand(args);
         }
     }
 
+    /// <summary>Does what CRuby's `ruby` does with these arguments.</summary>
     static int RunCommand(string[] args)
     {
-        var directories = new List<string>();
-        bool debug = false;
-        int i = 0;
-        for (; i < args.Length && args[i].StartsWith('-'); i++)
-            if (args[i] == "--debug")
-                debug = true;
-            else if (args[i] == "--no-rbs-checks")
-                Compiler.RbsChecks = false;
-            else if (args[i] == "-I" && i + 1 < args.Length)
-                directories.AddRange(args[++i].Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries));
-            else if (args[i].StartsWith("-I") && args[i].Length > 2)
-                directories.AddRange(args[i][2..].Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries));
-            else
-                break;
-        if (i == args.Length || args[i].StartsWith('-'))
+        var options = new RubyOptions();
+        try
         {
-            Console.Error.WriteLine(Usage);
-            return 2;
+            args = options.Read(args);
+            if (options.Help)
+            {
+                Console.WriteLine(Usage);
+                return 0;
+            }
+            options.ReadEnvironment();
+            options.Directories.AddRange(
+                (Environment.GetEnvironmentVariable("RUBYLIB") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+            );
+            if (options.Code != null)
+                return Run("-e", () => Encoding.UTF8.GetBytes(options.Code.ToString()), args, options);
+            if (args.Length == 0 && options.ShowVersion)
+                return Run(null, null, args, options);
+            string file = args.Length == 0 || args[0] == "" ? "-" : options.Search ? RubyOptions.Find(args[0]) : args[0];
+            return Run(file, () => options.ReadFirstLine(ReadProgram(file, options), file), args.Length == 0 ? args : args[1..], options);
         }
-        directories.AddRange(
-            (Environment.GetEnvironmentVariable("RUBYLIB") ?? "").Split(
-                Path.PathSeparator,
-                StringSplitOptions.RemoveEmptyEntries
-            )
-        );
-        return Run(args[i], args[(i + 1)..], debug, directories);
+        catch (RubyOptions.Mistake e)
+        {
+            Console.Error.WriteLine(e.Message);
+            return 1;
+        }
+    }
+
+    static byte[] unread; // of standard input, when the program came from there
+
+    static byte[] ReadProgram(string file, RubyOptions options)
+    {
+        if (file == "-")
+        {
+            // what follows __END__ is for the program, and may come later
+            var all = new List<byte>();
+            using var input = Console.OpenStandardInput();
+            var part = new byte[4096];
+            int searched = 0;
+            while (input.Read(part) is > 0 and var size)
+            {
+                all.AddRange(part.AsSpan(0, size));
+                var text = CollectionsMarshal.AsSpan(all);
+                for (int at; (at = text[searched..].IndexOf((byte)'\n')) >= 0; searched += at + 1)
+                    if (text.Slice(searched, at) is var line && (line.SequenceEqual("__END__"u8) || line.SequenceEqual("__END__\r"u8)))
+                    {
+                        var program = text[..(searched + at + 1)];
+                        if (options.BeginOf(program) is var begin && (begin < 0 || !Loader.HasData(program[begin..].ToArray())))
+                            continue; // such as in a string of several lines
+                        unread = text[(searched + at + 1)..].ToArray();
+                        return program.ToArray();
+                    }
+            }
+            return all.ToArray();
+        }
+        try
+        {
+            return File.ReadAllBytes(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            string problem = Directory.Exists(file) ? "Is a directory" : File.Exists(file) ? "Permission denied" : "No such file or directory";
+            throw new RubyOptions.Mistake($"{problem} -- {file}", "LoadError");
+        }
     }
 
     static void Boot()
@@ -147,25 +209,46 @@ static class Program
         Bootstrap.Boot();
     }
 
-    static int Run(string file, string[] rubyArgs, bool debug, List<string> loadPath)
+    /// <param name="file">Its name, or null for no program, only the version</param>
+    static int Run(string file, Func<byte[]> read, string[] rubyArgs, RubyOptions options)
     {
+        bool compiled = file?.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) == true;
+        if (compiled && options.OnlyCheck)
+            throw new RubyOptions.Mistake($"-c is for source files -- {file}");
+        var source = compiled || file == null || options.OnlyVersion ? null : read(); // the first line can have options, too
         Backtrace.MainFile = file;
         var clock = Stopwatch.StartNew();
         Boot();
         var boot = clock.Elapsed.TotalMilliseconds;
+        if (options.ShowVersion)
+        {
+            Console.WriteLine(RT.CObject.K["RUBY_DESCRIPTION"].O);
+            if (options.OnlyVersion || file == null)
+                return 0;
+        }
         Bootstrap.LoadPrelude();
-        Compiler.ForDebugger = debug;
+        Compiler.ForDebugger = options.ForDebugger;
         var prelude = clock.Elapsed.TotalMilliseconds - boot;
-        RT.AddLoadPath(loadPath);
-        RT.CObject.K["ARGV"] = new RArray(rubyArgs.Select(a => (Value)a).ToArray());
-
-        var code = file.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)
-            ? LoadCompiled(file)
-            : RT.Host.CompileFile(File.ReadAllBytes(file), file);
+        RT.AddLoadPath(options.Directories);
+        if (options.Switches)
+            rubyArgs = RubyOptions.SetGlobals(rubyArgs);
+        options.Apply();
+        RT.SetArguments(rubyArgs);
+        if (unread is { Length: > 0 })
+            RT.Send(RT.GvGet("$stdin"), "ungetbyte", new RString(unread));
+        if (options.OnlyCheck)
+        {
+            Loader.Parse(source, file, encoding: options.Source, wrap: (byte)options.Wrapped);
+            Console.WriteLine("Syntax OK");
+            return 0;
+        }
+        RT.CatchSignals();
+        foreach (var library in options.Libraries)
+            RT.Send(RT.Main, "require", new RString(library));
+        var code = compiled ? LoadCompiled(file) : Compiler.CompileFile(source, file, (byte)options.Wrapped, options.Source);
         // a saved program reports the source it was built from
         if (code.GetType().GetCustomAttribute<RubyFrameAttribute>() is { } origin)
             Backtrace.MainFile = origin.Info.File;
-        RT.CatchSignals();
         code.Call0(RT.Main, null);
 
         if (Environment.GetEnvironmentVariable("BOULE_TIME") != null)

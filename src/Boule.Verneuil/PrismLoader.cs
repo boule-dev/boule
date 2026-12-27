@@ -38,9 +38,13 @@ public unsafe partial class Loader
     [GeneratedRegex(@"[\\/](gems[\\/][^\\/]+-\d[^\\/]*|bundler[\\/]gems[\\/][^\\/]+)[\\/]")]
     private static partial Regex InGem();
 
+    /// <summary>Whether string literals are frozen in files that do not say it: --enable=frozen-string-literal</summary>
+    public static bool? FrozenStrings;
+
     /// <param name="comments">Receives where the comments are, in bytes.</param>
     /// <param name="known">The source was compiled before, so there is no need to check it.</param>
     /// <param name="types">Whether each def is to know its RBS types.</param>
+    /// <param name="wrap">The options -a, -e, -l, -n and -p, as pm_options_t has them in command_line</param>
     /// <param name="encoding">Of the source, if a comment in it does not say another. UTF-8 if null.</param>
     public static ProgramNode Parse(
         byte[] source,
@@ -50,7 +54,8 @@ public unsafe partial class Loader
         List<(int Start, int Length)> comments = null,
         bool known = false,
         string encoding = null,
-        bool types = false
+        bool types = false,
+        byte wrap = 0
     )
     {
         var ms = new MemoryStream();
@@ -62,7 +67,9 @@ public unsafe partial class Loader
         var name = Encoding.ASCII.GetBytes(encoding ?? "");
         bw.Write(name.Length);
         bw.Write(name);
-        bw.Write(new byte[7]);
+        bw.Write((sbyte)(FrozenStrings switch { true => 1, false => -1, null => 0 }));
+        bw.Write(wrap);
+        bw.Write(new byte[5]);
         bw.Write(scopes?.Count ?? 0);
         if (scopes != null)
             foreach (var (names, forwarding) in scopes)
@@ -92,19 +99,11 @@ public unsafe partial class Loader
         bool types
     )
     {
-        Buf b = default;
-        byte[] o;
-        fixed (byte* s = source.Length == 0 ? new byte[1] : source)
-        {
-            pm_serialize_parse(&b, s, (nuint)source.Length, od);
-            o = new Span<byte>(b.V, (int)b.L).ToArray();
-            pm_buffer_free(&b);
-        }
         if (types)
             comments ??= [];
         var root = new Loader
         {
-            d = o,
+            d = Serialize(source, od),
             src = source,
             l0 = line - 1,
             comments = comments,
@@ -120,6 +119,21 @@ public unsafe partial class Loader
             );
         return root;
     }
+
+    static byte[] Serialize(byte[] source, byte* options)
+    {
+        Buf b = default;
+        fixed (byte* s = source.Length == 0 ? new byte[1] : source)
+        {
+            pm_serialize_parse(&b, s, (nuint)source.Length, options);
+            var o = new Span<byte>(b.V, (int)b.L).ToArray();
+            pm_buffer_free(&b);
+            return o;
+        }
+    }
+
+    /// <summary>Whether a program, which may have mistakes, has a line __END__ that ends it.</summary>
+    public static bool HasData(byte[] source) => new Loader { d = Serialize(source, null), src = source }.Start().Data >= 0;
 
     int B() => d[p++];
 
@@ -275,7 +289,9 @@ public unsafe partial class Loader
         n.EndCol = Math.Max(n.Col + 1, Math.Min(end, eol) - lines[i] + 1);
     }
 
-    ProgramNode Header(string file)
+    /// <summary>Reads what comes before the errors.</summary>
+    /// <returns>Data is where __END__ is, or -1</returns>
+    (string Encoding, int Data) Start()
     {
         p = 9;
         var sourceEncoding = Encoding.ASCII.GetString(Str());
@@ -295,12 +311,18 @@ public unsafe partial class Loader
             Loc();
             Loc();
         }
-        int data = -1; // where __END__ is
+        int data = -1;
         if (B() != 0)
         {
             data = (int)U();
             U();
         }
+        return (sourceEncoding, data);
+    }
+
+    ProgramNode Header(string file)
+    {
+        var (sourceEncoding, data) = Start();
         var errors = new SyntaxErrors(
             src,
             lines,
