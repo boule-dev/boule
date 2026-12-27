@@ -70,6 +70,9 @@ static class BigDecimal
         return BigDecimalObj.Infinity(sign);
     }
 
+    /// <summary>Whether a newer version of the gem than Boule's own uses this. 4.1 has corrected some results.</summary>
+    internal static bool Newer;
+
     // ---- arguments
 
     static BigDecimalObj Self(Value v) => (BigDecimalObj)v.O;
@@ -101,6 +104,24 @@ static class BigDecimal
 
     static BigDecimalObj FromRational(Value v, long digits) =>
         Divided(BigDecimalObj.From(ToBig(Send(v, "numerator"))), BigDecimalObj.From(ToBig(Send(v, "denominator"))), digits);
+
+    /// <summary>How many digits of a Rational to calculate, for the sum with x to have so many. If the two nearly cancel each other out, that is more.</summary>
+    static long DigitsForSum(BigDecimalObj x, Value v, long digits)
+    {
+        if (!Newer || digits == 0 || !x.IsNumber || !IsRational(v))
+            return digits;
+        var above = BigInteger.Abs(ToBig(Send(v, "numerator")));
+        if (above.IsZero)
+            return digits;
+        long bits = (long)above.GetBitLength(),
+            bitsBelow = (long)ToBig(Send(v, "denominator")).GetBitLength();
+        static long Exponent(long bits) => (long)Math.Floor(bits * Math.Log10(2)) + 1;
+        if (Exponent(bits - bitsBelow + 1) < x.Exponent - 1 || Exponent(bits - bitsBelow - 1) > x.Exponent + 1)
+            return digits;
+        // The sum is a multiple of 1 / (denominator * 10 ** places), so it cannot be smaller than that.
+        long places = Math.Max(0, (x.Words - x.Word) * 9L);
+        return Math.Max(digits, Exponent(bits - bitsBelow + 1) + places + (long)Math.Ceiling(bitsBelow * Math.Log10(2)) + digits + 9);
+    }
 
     static bool IsBoolean(Value v) => v.O == TrueO || v.O == FalseO;
 
@@ -143,7 +164,7 @@ static class BigDecimal
         var sum =
             a.IsZero ? factor > 0 ? b : b.Negated()
             : b.IsZero ? a
-            : BigDecimalObj.Add(a, b, sign);
+            : BigDecimalObj.Add(a, b, sign, digits == 0 ? Limit : digits);
         return Limited(sum, digits);
     }
 
@@ -353,9 +374,18 @@ static class BigDecimal
 
     static BigDecimalObj Parsed(RString text, bool strict, bool raises)
     {
-        if (text.Sp.Contains((byte)0))
-            throw Err(CArgumentError, "string contains null byte");
-        var x = BigDecimalObj.Read(text.Sp, strict);
+        if (!text.Enc.AsciiCompatible)
+            throw Err(EncErr("CompatibilityError"), $"ASCII incompatible encoding: {text.Enc.Label}");
+        var bytes = text.Sp;
+        if (bytes.IndexOf((byte)0) is >= 0 and var end)
+        {
+            if (!Newer || strict && raises)
+                throw Err(CArgumentError, "string contains null byte");
+            if (strict)
+                return null;
+            bytes = bytes[..end];
+        }
+        var x = BigDecimalObj.Read(bytes, strict);
         if (x == null && raises)
             throw Err(CArgumentError, $"invalid value for BigDecimal(): \"{text}\"");
         return x == null ? null : Checked(x);
@@ -385,6 +415,7 @@ static class BigDecimal
         if (IsComplex(v))
             return Truthy(Send(Send(v, "imaginary"), "==", 0L))
                 ? Convert(Send(v, "real"), digits, raises)
+                : Newer && !raises ? Nil
                 : throw Err(CArgumentError, "Unable to make a BigDecimal from non-zero imaginary number");
         if (TryStr(v) is not { } text)
             return raises ? throw Err(CTypeError, $"can't convert {ClassOf(v).Real().Label} into BigDecimal") : Nil;
@@ -532,8 +563,8 @@ static class BigDecimal
         D1(Class, "-", (s, a) => Operand(Self(s), a) is { } b ? Sum(Self(s), b, -1, 0) : WithOther("-", s, a));
         D1(Class, "*", (s, a) => Operand(Self(s), a) is { } b ? Product(Self(s), b, 0) : WithOther("*", s, a));
         D1(Class, "/", (s, a) => Operand(Self(s), a) is { } b ? Divided(Self(s), b, 0) : WithOther("/", s, a));
-        DA(Class, "add", 2, 2, (s, b, a) => Precision(a[1]) is var n ? Sum(Self(s), Must(Self(s), a[0], n), 1, n) : Nil);
-        DA(Class, "sub", 2, 2, (s, b, a) => Precision(a[1]) is var n ? Sum(Self(s), Must(Self(s), a[0], n), -1, n) : Nil);
+        DA(Class, "add", 2, 2, (s, b, a) => Precision(a[1]) is var n ? Sum(Self(s), Must(Self(s), a[0], DigitsForSum(Self(s), a[0], n)), 1, n) : Nil);
+        DA(Class, "sub", 2, 2, (s, b, a) => Precision(a[1]) is var n ? Sum(Self(s), Must(Self(s), a[0], DigitsForSum(Self(s), a[0], n)), -1, n) : Nil);
         DA(Class, "mult", 2, 2, (s, b, a) => Precision(a[1]) is var n ? Product(Self(s), Must(Self(s), a[0], n), n) : Nil);
         DA(Class, "div", 1, 2, (s, b, a) =>
         {
@@ -650,7 +681,6 @@ static class BigDecimal
             }
         )
             Class.K[name] = value;
-        Class.K["VERSION"] = V("4.0.1");
         Class.K["INFINITY"] = BigDecimalObj.PlusInfinity;
         Class.K["NAN"] = BigDecimalObj.NaN;
     }
@@ -658,6 +688,7 @@ static class BigDecimal
     public static void Define()
     {
         Class = (RClass)CObject.K["BigDecimal"].O;
+        Newer = Class.K["VERSION"].O.ToString() != "4.0.1";
         DefineClassMethods();
         DefineArithmetic();
         DefineComparison();

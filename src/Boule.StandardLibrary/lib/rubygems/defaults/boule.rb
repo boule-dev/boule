@@ -22,11 +22,11 @@ module Gem
     end
   end)
 
-  # The Ruby files of these gems belong to their C extensions, so Boule's own library is used even when a newer one is installed.
+  # The Ruby files of some gems belong to their C extensions, so Boule's own library is used even when another version is installed.
   [Specification, StubSpecification].each do |type|
     type.prepend(Module.new do
-      def full_require_paths = Boule::OWN_GEMS.dig(name, 1) ? [] : super
-      def contains_requirable_file?(file) = Boule::OWN_GEMS.dig(name, 1) && !default_gem? ? false : super
+      def full_require_paths = Boule.__own_instead?(name, version) ? [] : super
+      def contains_requirable_file?(file) = !default_gem? && Boule.__own_instead?(name, version) ? false : super
     end)
   end
 
@@ -46,10 +46,14 @@ module Gem
     spec = installer.spec
     # Gems for one platform have extensions that are built already
     built = spec.platform != Platform::RUBY && spec.files.any? { |x| x.end_with?(".so", ".bundle", ".dll") }
-    if (built || spec.extensions.any?) && !Boule::OWN_GEMS.dig(spec.name, 1)
-      message = "#{spec.full_name} has a C extension, which Boule cannot use. It is installed without it."
-      defined?(Bundler.ui) ? Bundler.ui.warn(message) : DefaultUserInteraction.ui.alert_warning(message)
-    end
+    own, wins = Boule::OWN_GEMS[spec.name]
+    message =
+      if Boule.__own_instead?(spec.name, spec.version)
+        "Boule cannot use #{spec.full_name}, and goes on with its own #{spec.name} #{own}." if spec.version != Version.new(own)
+      elsif (built || spec.extensions.any?) && !wins
+        "#{spec.full_name} has a C extension, which Boule cannot use. It is installed without it."
+      end
+    defined?(Bundler.ui) ? Bundler.ui.warn(message) : DefaultUserInteraction.ui.alert_warning(message) if message
     Installer.prepend(OwnLaunchers)
     true
   end

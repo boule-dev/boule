@@ -130,8 +130,11 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   which RSpec needs to show the source of a failing example. The commands are CRuby's RubyGems and Bundler, also for signed gems.
   In other programs, `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`. Their `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
-  both without a platform and for this one, the first is taken, since the second contains a C extension. For `json`, `bigdecimal`, `date` and the other gems
-  with C code that Boule has in C#, its own version counts, whatever version `Gemfile.lock` names. In a
+  both without a platform and for this one, the first is taken, since the second contains a C extension. An installed `psych`, `bigdecimal` or `fiddle`
+  is used if it is newer than Boule's, together with the C# that Boule has in place of its C code. It takes longer to start, because its Ruby files are not compiled in advance.
+  A newer `pathname` or `set` can be activated, too, but as in CRuby 4.0, `Set` and most of `Pathname` are part of Ruby itself and stay the same. Of `json`, `date` and the other gems
+  with C code that Boule has in C#, only its own version works. If `Gemfile.lock` names another version than the one that is used, there is a warning. As with all libraries that Boule has,
+  `require` alone finds its own version; a newer one needs a Gemfile or `gem`. In a
   .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do. A Ruby project (`.rbproj`) packs the gems of its
   Gemfile into the DLL, but `boule build app.rb -o app.dll` does not.
   `bundler/setup` does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself

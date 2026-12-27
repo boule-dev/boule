@@ -10,7 +10,8 @@ module Bundler::Packing
     (?:[-_.](?:mit|apache|[al]?gpl|bsd|mpl|epl|isc|ruby|zlib|artistic|unlicense|cc0|lesser|lib)(?:[-_.]?v?\d[\d.]*)?(?:[-_]clause)?)?
     (?:\.(?:txt|md|markdown|rdoc|rst))?\z/ix
 
-  # An Array for each gem: name, version, full name, directory, directories for $LOAD_PATH, whether it has a C extension, its .gemspec, its files.
+  # An Array for each gem: name, version, full name, directory, directories for $LOAD_PATH, whether it has a C extension that Boule does not have in C#,
+  # its .gemspec, its files.
   # Those that Boule has itself are not among them.
   def self.gems(gemfile, without)
     before = ENV["BUNDLE_GEMFILE"]
@@ -20,7 +21,8 @@ module Bundler::Packing
     groups = runtime.requested_groups - without.map(&:to_sym)
     runtime.specs_for(groups).reject(&:default_gem?).map do |spec|
       directory = File.realpath(spec.full_gem_path)
-      [spec.name, spec.version.to_s, spec.full_name, directory, spec.require_paths, !spec.extensions.empty?, description(spec), files(spec, directory)]
+      lacks_extension = !spec.extensions.empty? && !Boule::OWN_GEMS.dig(spec.name, 1)
+      [spec.name, spec.version.to_s, spec.full_name, directory, spec.require_paths, lacks_extension, description(spec), files(spec, directory)]
     end
   ensure
     ENV["BUNDLE_GEMFILE"] = before

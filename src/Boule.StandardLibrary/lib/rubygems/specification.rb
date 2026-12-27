@@ -148,7 +148,7 @@ class Gem::Specification
   # What it needs but cannot have, because another version is in use: a Hash from Gem::Specification to an Array of Gem::Dependency
   def conflicts
     return {} if @own
-    wrong = runtime_dependencies.select { |x| (s = Gem.loaded_specs[x.name]) && !x.matches_spec?(s) && !Gem::Specification.__only_own?(x.name) }
+    wrong = runtime_dependencies.select { |x| (s = Gem.loaded_specs[x.name]) && !x.matches_spec?(s) && !(s.default_gem? && OWN.dig(x.name, 1)) }
     wrong.group_by { |x| Gem.loaded_specs[x.name] }
   end
   def has_conflicts? = !conflicts.empty?
@@ -283,11 +283,16 @@ class Gem::Specification
     alias find_inactive_by_path find_by_path
 
     # Kernel#gem, also (with `later`) for what a gem needs. True if there was something to do. Libraries that Boule has in C# are taken whatever
-    # version a gem asks for, as under Bundler, because there is no other one that works.
+    # version a gem asks for, as under Bundler, if there is no other one that works.
     def __activate(dependency, later: false)
       name = dependency.name
+      __own(name).activate if !Gem.loaded_specs[name] && !Gem.__bundle && __own_loaded?(name)
       if (active = Gem.loaded_specs[name])
-        return false if dependency.requirement.none? || dependency.requirement.satisfied_by?(active.version) || active.default_gem? && (Gem.__bundle || later && __only_own?(name))
+        return false if dependency.requirement.none? || dependency.requirement.satisfied_by?(active.version) || active.default_gem? && Gem.__bundle
+        if later && active.default_gem? && OWN.dig(name, 1)
+          own_instead_of(dependency)
+          return false
+        end
         return dependency.to_spec.activate unless Gem.__bundle # raises an error
         raise Gem::LoadError.new("can't activate #{name} (#{dependency.requirement}), already activated #{active.full_name}. Make sure all dependencies are added to Gemfile.").tap { |e|
           e.name = name
@@ -300,7 +305,10 @@ class Gem::Specification
           e.requirement = dependency.requirement
         }
       end
-      return __own(name).activate if later && !Gem.__bundle && __only_own?(name)
+      if later && !Gem.__bundle && OWN.dig(name, 1) && __candidates(dependency).empty?
+        own_instead_of(dependency)
+        return __own(name).activate
+      end
       # of a library that Boule has, too, `require` finds that one, so there is nothing to wait for
       if later && !Gem.__bundle && !OWN.key?(name) && __candidates(dependency).size > 1
         unresolved_deps[name] = unresolved_deps[name]&.merge(dependency) || dependency
@@ -331,10 +339,16 @@ class Gem::Specification
       new(name, version).__own! if version
     end
 
-    # Whether the gem of this name cannot be used, because Boule has the library in C#
-    def __only_own?(name) = OWN.dig(name, 1) || false
+    # Whether the program has already loaded Boule's own library, where a newer gem would be possible. The files of two versions do not fit together.
+    def __own_loaded?(name) = OWN.dig(name, 1) == :older && $LOADED_FEATURES.include?("#{File.dirname(__dir__)}/#{name}.rb")
 
     private
+
+    def own_instead_of(dependency)
+      return if (@told ||= {})[dependency.name]
+      @told[dependency.name] = true
+      warn "warning: a gem needs #{dependency.name} (#{dependency.requirement}), but Boule uses its own #{dependency.name} #{OWN[dependency.name][0]}"
+    end
 
     def by_name(name)
       return @stubs.select { |s| s.name == name } if @stubs
@@ -343,7 +357,7 @@ class Gem::Specification
 
     def own(name, found)
       names = name ? [name] & OWN.keys : OWN.keys
-      names.each { |n| found.delete_if { |_, s| s.name == n } if __only_own?(n) }
+      names.each { |n| found.delete_if { |_, s| s.name == n && Boule.__own_instead?(n, s.version) } if OWN.dig(n, 1) }
       names.map { |n| __own(n) }.reject { |s| found.key?(s.full_name) }
     end
 
