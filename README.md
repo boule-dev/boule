@@ -97,6 +97,8 @@ python3 test/fuzz/run.py
 python3 test/spec/run.py --spec /path/to/ruby/spec language
 ```
 
+New differential snippets go in a file for their subject in `test/differential/cases/`, such as `range.txt`, not at the end of `cases.txt`.
+
 .NET interop has its own tests, which need no reference Ruby:
 
 ```sh

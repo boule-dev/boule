@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Runs every snippet in cases.txt on Boule and on the reference Ruby and compares output line by line.
+"""Runs every snippet in cases.txt and cases/*.txt on Boule and on the reference Ruby and compares output line by line.
+New ones go in a file for their subject, such as cases/range.txt, so that branches do not all change the end of cases.txt. Each needs a name of its own.
 Snippets named uncaught* or stderr* must also write the same to standard error.
 Those named debug* run with --debug.
 Those named full_stdout* or full_stderr* run with that stream on a full disk (/dev/full), and the other one is compared.
@@ -10,14 +11,9 @@ usage: run.py [snippet name ...]
 """
 import concurrent.futures as cf, pathlib, re, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from common import ARTIFACTS, BOULE, RUBY
+from common import ARTIFACTS, BOULE, RUBY, snippets
 
-cases, name = {}, None
-for line in open(pathlib.Path(__file__).with_name("cases.txt"), encoding="utf8"):
-    if line.startswith("### "):
-        name = line[4:].strip(); cases[name] = ""
-    else:
-        cases[name] += line
+cases = snippets()
 out = ARTIFACTS / "differential"; out.mkdir(parents=True, exist_ok=True)
 selected = sys.argv[1:] or list(cases)
 

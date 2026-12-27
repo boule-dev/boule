@@ -129,7 +129,7 @@ Integer.
 - `BOULE_LOOPS=0` compiles without loops, except for the prelude, which is compiled during the build. A program has to do the same with and
   without them, except that a backtrace can name the methods that
   `prelude.rb` uses inside (`map` for `sum`, `Hash#map` for `Enumerable#map`). The snippets `loops*` in
-  `test/differential/cases.txt` are for this.
+  `test/differential` are for this.
 - Not in code that uses refinements, in an `eval`, or under `boule run --debug`.
 
 ## Typed loops
@@ -408,7 +408,7 @@ version; until then the interface may still change.
 - A fix in the runtime reaches old DLLs at once. One in the compiler needs the DLL to be built again.
 
 Two tests guard this. `InterfaceTests` compares the marked members with `test/compat/interface.txt`; after an addition, run it with
-`UPDATE_INTERFACE=1`. Every member has to be used by a saved DLL, and a new one by a snippet in `test/differential/cases.txt`, so that
+`UPDATE_INTERFACE=1`. Every member has to be used by a saved DLL, and a new one by a snippet in `test/differential`, so that
 the next DLLs have it. `test/compat/run.py` runs DLLs saved by earlier versions, also inside a Fiber, and compares what they print.
 Save new ones with `test/compat/save.py` for each stable release. Before 1.0, a change that breaks the interface raises `Oldest`
 and replaces the saved DLLs.

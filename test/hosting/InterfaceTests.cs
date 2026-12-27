@@ -120,8 +120,11 @@ public class InterfaceTests
     static IEnumerable<MemoryStream> CompiledCases()
     {
         _ = RubyEngine.Shared;
-        var sources = File.ReadAllText(Path.Combine(Root(), "test/differential/cases.txt"))
-            .Split("### ", StringSplitOptions.RemoveEmptyEntries)
+        // cases.txt and cases/*.txt
+        var sources = Directory
+            .GetFiles(Path.Combine(Root(), "test/differential"), "*.txt", SearchOption.AllDirectories)
+            .Order(StringComparer.Ordinal)
+            .SelectMany(f => File.ReadAllText(f).Split("### ", StringSplitOptions.RemoveEmptyEntries))
             .Select(c => c[(c.IndexOf('\n') + 1)..])
             .Append(File.ReadAllText(Bootstrap.PreludeSource));
         int files = 0;
@@ -236,7 +239,7 @@ public class InterfaceTests
 
     /// <summary>
     /// Otherwise nobody notices when a member gets another meaning. New members, which no saved DLL can have, need a snippet in
-    /// cases.txt, so that the next DLLs have it.
+    /// test/differential, so that the next DLLs have it.
     /// </summary>
     [Fact]
     public void SavedDllsUseEveryMember()
