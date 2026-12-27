@@ -1195,6 +1195,7 @@ public static partial class RT
             GemDirectories.Add(Str(a[0]), Str(a[1]));
             return Nil;
         });
+        D0(prim, "loads_extensions", s => LoadsExtensions);
         D1(prim, "load_library", (s, a) =>
         {
             LoadLibrary(Str(a));

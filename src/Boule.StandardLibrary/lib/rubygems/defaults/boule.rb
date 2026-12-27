@@ -25,8 +25,12 @@ module Gem
   # The Ruby files of some gems belong to their C extensions, so Boule's own library is used even when another version is installed.
   [Specification, StubSpecification].each do |type|
     type.prepend(Module.new do
-      def full_require_paths = Boule.__own_instead?(name, version) ? [] : super
-      def contains_requirable_file?(file) = !default_gem? && Boule.__own_instead?(name, version) ? false : super
+      def full_require_paths
+        return [] if Boule.__own_instead?(name, version)
+        paths = super
+        Boule.__uncompiled?(name, paths) ? [] : paths
+      end
+      def contains_requirable_file?(file) = !default_gem? && full_require_paths.empty? ? false : super
     end)
   end
 
@@ -38,7 +42,8 @@ module Gem
       # whose C files do not compile is installed all the same. `require` tells if something is missing.
       def build_extensions
         return if @spec.extensions.empty?
-        unless Boule::OWN_GEMS.dig(@spec.name, 1)
+        own, wins = Boule::OWN_GEMS[@spec.name]
+        if !wins || wins == :compiled && !Boule.__own_instead?(@spec.name, @spec.version)
           require "boule/c_compiler"
           problem = Boule::CCompiler.problem
           if problem && !problem.include?("XDG_DATA_HOME")
@@ -49,8 +54,9 @@ module Gem
           rescue Ext::BuildError
             problem = "its C files cannot be compiled for Boule, see #{File.join(@spec.extension_dir, "gem_make.out")}"
           end
-          Gem.boule_warn("#{@spec.full_name} is installed without its C extension: #{problem}#{again}")
+          Gem.boule_warn("#{@spec.full_name} is installed without its C extension: #{problem}#{again}#{"\nUntil then, Boule goes on with its own #{@spec.name} #{own}." if wins}")
         end
+        require "fileutils"
         FileUtils.mkdir_p(@spec.extension_dir)
         FileUtils.touch(@spec.gem_build_complete_path)
       end

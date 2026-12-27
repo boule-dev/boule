@@ -1,4 +1,6 @@
 # JSON::Ext::Generator, which is generator.so in CRuby, is in JsonGenerator.cs.
+require "json/common"
+
 module JSON
   module Ext
     module Generator

@@ -274,7 +274,7 @@ public static partial class RT
         var names =
             ruby ? [name]
             : native ? [Path.ChangeExtension(name, CompiledExtension), Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb")] // psych.so.rb is psych.so for Boule
-            : new[] { name + ".rb", name + CompiledExtension, name + ".so" };
+            : new[] { name + ".rb", name + CompiledExtension, name + ".so", name + ".so.rb" };
         foreach (var n in names)
         {
             var places = Places(n, directories).ToArray();
@@ -353,6 +353,23 @@ public static partial class RT
     const string CompiledExtension = ".so.dll";
 
     static Action<string> loadExtension;
+    static bool? loadsExtensions;
+
+    /// <summary>Whether C extensions can be loaded: .NET programs that embed Ruby come without Boule.CApi.</summary>
+    public static bool LoadsExtensions
+    {
+        get
+        {
+            try
+            {
+                return loadsExtensions ??= Assembly.Load("Boule.CApi") != null;
+            }
+            catch (FileNotFoundException)
+            {
+                return (loadsExtensions = false).Value;
+            }
+        }
+    }
 
     static void LoadExtension(string file)
     {

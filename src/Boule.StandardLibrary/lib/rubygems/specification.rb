@@ -341,8 +341,12 @@ class Gem::Specification
       new(name, version).__own! if version
     end
 
-    # Whether the program has already loaded Boule's own library, where a newer gem would be possible. The files of two versions do not fit together.
-    def __own_loaded?(name) = OWN.dig(name, 1) == :older && $LOADED_FEATURES.include?("#{File.dirname(__dir__)}/#{name}.rb")
+    # Whether the program has already loaded Boule's own library, or a part of it such as json/version, where a newer gem would be possible. The files of two versions do not fit together.
+    def __own_loaded?(name)
+      return false unless %i[older compiled].include?(OWN.dig(name, 1))
+      own = "#{File.dirname(__dir__)}/#{name}"
+      $LOADED_FEATURES.any? { |x| x.start_with?(own) && x.start_with?("#{own}.rb", "#{own}/") }
+    end
 
     private
 
@@ -359,7 +363,7 @@ class Gem::Specification
 
     def own(name, found)
       names = name ? [name] & OWN.keys : OWN.keys
-      names.each { |n| found.delete_if { |_, s| s.name == n && Boule.__own_instead?(n, s.version) } if OWN.dig(n, 1) }
+      names.each { |n| found.delete_if { |_, s| s.name == n && (Boule.__own_instead?(n, s.version) || Boule.__uncompiled?(n, s.full_require_paths)) } if OWN.dig(n, 1) }
       names.map { |n| __own(n) }.reject { |s| found.key?(s.full_name) }
     end
 

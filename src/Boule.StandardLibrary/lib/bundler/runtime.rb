@@ -13,6 +13,7 @@ class Bundler::Runtime
     @by_name = @locked.specs.group_by(&:name)
     @unusable = {} # the gems for which Boule's own library is taken, and that one
     @not_installed = {}
+    @uncompiled = {}
     @too_late = {}
   end
 
@@ -54,6 +55,7 @@ class Bundler::Runtime
     raise Bundler::GemNotFound, not_found(missing) unless missing.empty?
     tell_replaced(@unusable, "Boule cannot use", &warn)
     tell_replaced(@too_late, "come too late, after the libraries have been loaded", &warn)
+    tell_replaced(@uncompiled, "are not compiled for Boule", " `boule bundle install` compiles them, or if they are installed already, `boule bundle pristine`.", &warn)
     tell_replaced(@not_installed, "are not installed", " Run `boule bundle install`.", &warn)
     order.compact.values
   end
@@ -164,7 +166,10 @@ class Bundler::Runtime
     # a variant for this platform has C extensions, so the general one goes first
     fitting = fitting.sort_by { |x| [x.platform ? 1 : 0, x.full_name] }
     fitting.each do |locked|
-      spec = installed(locked) and return [locked.dependencies, spec]
+      spec = installed(locked)
+      return [locked.dependencies, spec] if spec && !Boule.__uncompiled?(name, spec.full_require_paths)
+      # Bundler never compiles a gem from `path:`
+      return own_instead_of(locked, own, Primitive.loads_extensions && !locked.source.path? ? @uncompiled : @unusable) if spec || uncompiled?(locked)
     end
     # a default gem, which only CRuby's own library has
     return own_instead_of(fitting.first, own, @not_installed) if own && own.version == fitting.first.version
@@ -204,6 +209,11 @@ class Bundler::Runtime
         x.version == locked.version && !x.default_gem? && x.installed? && (x.platform == (locked.platform || Gem::Platform::RUBY))
       end
     end
+  end
+
+  # Whether it is installed as a gem, but Gem::Specification leaves it out because its C files are not compiled
+  def uncompiled?(locked)
+    Boule::OWN_GEMS.dig(locked.name, 1) == :compiled && directories.any? { |x| File.file?(File.join(x, "specifications", "#{locked.full_name}.gemspec")) }
   end
 
   # A gem with its source, from `path:` or `git:`
