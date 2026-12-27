@@ -572,7 +572,7 @@ public static partial class RT
         {
             if (Ar(s).Count == 0)
                 return AsciiStr("");
-            var sep = a.Length > 0 && !a[0].IsNil ? ToStr(a[0]) : GvGet("$,").O as RString;
+            var sep = a.Length > 0 && !a[0].IsNil ? ToStr(a[0]) : (GvGet("$,").O as RString)?.Settled;
             var o = new RString(new byte[32], 0) { Enc = REnc.Ascii };
             bool first = true;
             Join(o, Ar(s), sep, ref first);
@@ -790,7 +790,7 @@ public static partial class RT
             var all = a.Settled;
             for (int i = 0; all.TryGet(i, out var v); i++)
             {
-                RString t = v.O as RString;
+                var t = (v.O as RString)?.Settled;
                 if (t == null && v.O is RObject)
                     t = TryStr(v);
                 if (t == null && TryAry(v) is { } y)

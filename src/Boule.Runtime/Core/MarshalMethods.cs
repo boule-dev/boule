@@ -161,7 +161,7 @@ public static partial class RT
             at += new Instant(0, nano);
         }
 
-        var name = zone.O as RString;
+        var name = (zone.O as RString)?.Settled;
         if (name != null && name.Sp.Contains((byte)0))
             name = null;
         if (p >> 30 == 3)

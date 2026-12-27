@@ -195,11 +195,12 @@ public static partial class RT
         }
 
         /// <summary>Bytes for a String, which `write` of the target could change after the length was written.</summary>
-        void Bytes(RString s)
+        /// <param name="now">The settled string</param>
+        void Bytes(RString s, RString now)
         {
-            var (bytes, length) = (s.B, s.L);
+            var (bytes, length, seen) = (now.B, now.L, calls);
             Long(length);
-            if (s.B != bytes || s.L != length)
+            if (calls != seen && !s.Sp.SequenceEqual(bytes.AsSpan(0, length)))
                 throw Err(CRuntimeError, "string modified during dump");
             Raw(bytes.AsSpan(0, length));
         }
@@ -484,7 +485,8 @@ public static partial class RT
             if (userDefined != null && userDefined.Contains(v.O))
                 throw Err(CRuntimeError, "can't dump recursive object using _dump()");
             var text = Ask(v, "_dump", limit).O as RString ?? throw Err(CTypeError, "_dump() must return string");
-            var enc = EncodingOf(text);
+            var now = text.Settled;
+            var enc = EncodingOf(now);
             var variables = VariablesOf(text);
             if (enc == null && variables.Count == 0)
                 (enc, variables) = (EncodingOf(v), IsOrdinary(v) || v.O is RClass ? none : VariablesOf(v));
@@ -492,7 +494,7 @@ public static partial class RT
             if (n > 0)
                 Byte('I');
             Class('u', v.O, false);
-            Bytes(text);
+            Bytes(text, now);
             if (n > 0)
             {
                 (userDefined ??= new(ReferenceEqualityComparer.Instance)).Add(v.O);
@@ -528,7 +530,8 @@ public static partial class RT
                 Variables(its, limit);
                 return;
             }
-            var enc = EncodingOf(v);
+            var text = (v.O as RString)?.Settled;
+            var enc = EncodingOf(text ?? v);
             var variables = VariablesOf(v);
             bool keywords = v.O is RHash { WasKw: true };
             int n = variables.Count + (enc != null ? 1 : 0) + (keywords ? 1 : 0);
@@ -542,7 +545,7 @@ public static partial class RT
                 case RString s:
                     SubclassOf(CString, s);
                     Byte('"');
-                    Bytes(s);
+                    Bytes(s, text);
                     break;
                 case RRegexp r:
                     if (r.X == null)

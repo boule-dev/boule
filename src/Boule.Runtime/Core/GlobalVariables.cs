@@ -143,8 +143,8 @@ public static partial class RT
         Define(["$/", "$-0"], () => recordSeparator.Value, (name, v) =>
         {
             StringOnly(name, v);
-            if (v.O is RString s && (!s.Frozen || s.ToString() == "\n"))
-                v = s.ToString() == "\n" ? newline : new RString(s.Sp.ToArray()) { Enc = s.Enc, Frozen = true };
+            if (v.O is RString && ToStr(v) is var s && (s != v.O || !s.Frozen || s.ToString() == "\n"))
+                v = s.ToString() == "\n" ? newline : Frozen(s.Copy());
             recordSeparator.Value = v;
         });
         Define(["$\\"], () => outputSeparator.Value, (name, v) => outputSeparator.Value = StringOnly(name, v));
@@ -161,8 +161,8 @@ public static partial class RT
         Define(["$-W"], () => (long)WarningLevel);
         Define(["$0", "$PROGRAM_NAME"], () => program.Value.IsNil ? V(Backtrace.MainFile ?? "main") : program.Value, (_, v) =>
         {
-            var s = ToStr(v);
-            program.Value = s.Frozen ? s : new RString(s.Sp.ToArray()) { Enc = s.Enc, Frozen = true };
+            var s = ToStrItself(v);
+            program.Value = s.Frozen ? s : Frozen(s.Copy());
         });
         Define(["$-i"], Nil);
         Define(["$$"], () => (long)Environment.ProcessId);

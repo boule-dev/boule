@@ -390,7 +390,7 @@ public static partial class RT
     }
 
     static Value IntegerIn(Value v) =>
-        v.O is RString s
+        v.O is RString && ToStr(v) is var s
             ? ParseInteger(s, 10, true) ?? throw Err(CArgumentError, $"invalid value for Integer(): {InspectStr(s)}")
             : v;
 

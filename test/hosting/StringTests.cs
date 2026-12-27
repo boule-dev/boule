@@ -112,4 +112,22 @@ public class StringTests
         text.Itself(s).Append("b");
         Assert.Equal("Ab", s.ToString());
     }
+
+    [Fact]
+    public void ThreadsShareIt()
+    {
+        Ruby.Eval("def add_text(s) = s << 'ab'; def text_twice(s) = \"#{s}#{s}\"");
+        var s = new RubyString();
+        Parallel.For(0, 20_000, i =>
+        {
+            if (i % 2 == 0)
+                s.Append("ab");
+            else
+                Ruby.Call("add_text", s);
+            if (i % 100 == 0)
+                Assert.DoesNotContain("aa", s.ToString());
+        });
+        Assert.Equal(string.Concat(Enumerable.Repeat("ab", 20_000)), s.ToString());
+        Assert.Equal(80_000, Ruby.Call<string>("text_twice", s).Length);
+    }
 }

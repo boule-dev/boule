@@ -351,7 +351,7 @@ static unsafe partial class Sockets
         var goals = Array.ConvertAll(addresses.ToArray(), x =>
         {
             var a = ((RArray)x.O).ToArray();
-            return new Goal((int)ToLong(a[0]), (int)ToLong(a[1]), (int)ToLong(a[2]), (RString)a[3].O, a[4].O as RString);
+            return new Goal((int)ToLong(a[0]), (int)ToLong(a[1]), (int)ToLong(a[2]), ToStr(a[3]), (a[4].O as RString)?.Settled);
         });
         long end = ThreadObj.In(seconds),
             nextStart = ThreadObj.Never;
@@ -734,7 +734,7 @@ static unsafe partial class Sockets
         });
         Does("close", 1, a => (long)UnixClose(I(a[0])));
         // with true for waiting. Then nil means that the time is over
-        Does("connect", 4, a => Connect(a[0], (RString)a[1].O, a[2], Truthy(a[3])));
+        Does("connect", 4, a => Connect(a[0], ToStr(a[1]), a[2], Truthy(a[3])));
         Does("connect_first", 4, a =>
             ConnectFirst(a[0], (RArray)a[1].O, a[2].IsNil ? double.PositiveInfinity : Interval(a[2]), a[3].IsNil ? double.PositiveInfinity : Interval(a[3])));
         Does("bind", 2, a => Bind(a[0], ((RString)a[1].O).Sp.ToArray()));
@@ -751,7 +751,7 @@ static unsafe partial class Sockets
         Does("getsockopt", 4, a => OptionOf(a[0], I(a[1]), I(a[2]), I(a[3])));
         Does("setsockopt", 4, a =>
         {
-            var (level, name, value) = (I(a[1]), I(a[2]), (RString)a[3].O);
+            var (level, name, value) = (I(a[1]), I(a[2]), ToStr(a[3]));
             return Net(a[0], net => net.SetRawSocketOption(level, name, value.Sp), file =>
             {
                 fixed (byte* at = value.Sp)
@@ -764,9 +764,9 @@ static unsafe partial class Sockets
         Does("reads?", 1, a => OpenFileOf(a[0]).Reads);
         Does("writes?", 1, a => OpenFileOf(a[0]).Writes);
         Does("recvfrom", 4, a => Receive(a[0], ToLong(a[1]), I(a[2]), Truthy(a[3])));
-        Does("sendto", 5, a => Send(a[0], (RString)a[1].O, I(a[2]), a[3].O as RString, Truthy(a[4])));
+        Does("sendto", 5, a => Send(a[0], ToStr(a[1]), I(a[2]), (a[3].O as RString)?.Settled, Truthy(a[4])));
         Does("recvmsg", 5, a => ReceiveMessage(a[0], a[1].IsNil ? null : ToLong(a[1]), a[2].IsNil ? null : ToLong(a[2]), I(a[3]), Truthy(a[4])));
-        Does("sendmsg", 6, a => SendMessage(a[0], (RString)a[1].O, I(a[2]), a[3].O as RString, (RString)a[4].O, Truthy(a[5])));
+        Does("sendmsg", 6, a => SendMessage(a[0], ToStr(a[1]), I(a[2]), (a[3].O as RString)?.Settled, ToStr(a[4]), Truthy(a[5])));
         Does("close_received", 1, a =>
         {
             CloseReceived(SocketLevel, 1, ((RString)a[0].O).Sp);

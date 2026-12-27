@@ -76,7 +76,7 @@ that twice. `IoFile` waits for input with its lock, and the handler may read fro
 - "IGNORE" is the system's `SIG_IGN`, which child processes inherit. .NET does not know of changes made with `sigaction`, so `Signals`
   puts back .NET's handler before it registers one.
 
-### Arrays and hashes shared by threads
+### Arrays, hashes and strings shared by threads
 
 In CRuby a built-in method that runs no Ruby code cannot be interrupted by another thread, so programs push to one Array from several threads
 without a Mutex. `RArray` and `RHash` keep that promise. Both are an `RShared`, which has a version number:
@@ -99,6 +99,22 @@ without a Mutex. `RArray` and `RHash` keep that promise. Both are an `RShared`, 
   iterations end, for one that has just arrived there.
 - A Set keeps its elements as the keys of an `RHash`. Reading it from C# (`Elements`) does not count as an iteration for other threads, only
   loops with a block and `inspect` do, as in CRuby.
+
+A String (`RString`) is an `RShared`, too, but most methods read it as a whole, often through spans, so its rules differ:
+
+- A method in C# reads `S(value)` or `Settled`. For a program with one thread or a frozen String this is the String itself. Otherwise it is a frozen one with
+  the contents of one moment, for reading only: the program must never get it. `ToStr` returns such a one as well, `ToStrItself` the object. `Together` settles two.
+- Up to 64 bytes a settled String is a copy. A longer one uses the same buffer and sets `Shared`. Then a change of bytes in place (`setbyte`, `Overwrite`)
+  makes a new buffer first. Appending does not have to, because a settled String knows its own length.
+- A method that needs little of a long String reads it with `Glance`, which starts again if somebody has changed it meanwhile and does not set `Shared`.
+  Otherwise a loop that reads some bytes and then changes one would copy the whole String each time.
+- A C extension keeps the address of the bytes (`BytesInPlace`). From then on nobody shares this buffer, so `Settled` copies.
+- A method that changes a String makes a new one and calls `Update`, which starts again if another thread was faster. `Append`, `SetByte` and `Set` are
+  one step anyway. In `prelude.rb`, `__change` does the same for methods with a block, and `Primitive.settled` gives a String that stays as it is.
+- Who holds a String never waits for anything else. So `RArray` and `RHash` may read and change Strings while they are held themselves.
+- What was found out about the contents (`facts`: whether they are ASCII and valid, and the number of characters) belongs to one version. A long String that
+  was only read once does not get it, or a buffer that is appended to and searched in turns would be examined from the start each time.
+- With more threads a call takes about 10 to 50 ns longer, `<<` 25 ns. With one it takes as long as without all this, give or take 2 ns.
 
 ## Methods and blocks
 

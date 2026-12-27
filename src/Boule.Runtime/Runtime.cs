@@ -298,10 +298,11 @@ public sealed class RMatch : RObject
     public RMatch(RRegexp r, RString s, int[] g)
         : base(CMatch)
     {
+        s = s.Settled;
         R = r;
         Asc = s.Ascii;
         B = s.B; // not copied; see RString.Shared
-        s.Shared = true;
+        s.Share();
         L = s.L;
         Enc = s.Enc;
         G = g;
@@ -3769,7 +3770,7 @@ public static partial class RT
         {
             if (s.Enc == REnc.Ascii && part.Enc.AsciiCompatible)
                 s.Enc = part.Enc;
-            StrAppend(s, part);
+            s.With(part);
         }
     }
 
@@ -3784,7 +3785,7 @@ public static partial class RT
     }
 
     [CompiledCode(1)]
-    public static Value SymOf(Value s) => ToSymbol((RString)s.O);
+    public static Value SymOf(Value s) => ToSymbol(S(s));
 
     static RSymbol ToSymbol(RString s) =>
         s.Valid

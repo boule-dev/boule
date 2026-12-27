@@ -117,7 +117,7 @@ public static partial class RT
                         (RClass)CEncoding.K["CompatibilityError"].O,
                         $"incompatible character encodings: {odd.Enc.Name} and UTF-8"
                     );
-                var pattern = p.O is RString s0 ? s0 : Responds(p, "to_path") ? ToStr(Send(p, "to_path")) : ToStr(p);
+                var pattern = p.O is RString s0 ? s0.Settled : Responds(p, "to_path") ? ToStr(Send(p, "to_path")) : ToStr(p);
                 if (pattern.Sp.Contains((byte)0))
                     throw Err(CArgumentError, "nul-separated glob pattern is deprecated");
                 foreach (var path in Glob.Find(pattern.ToString(), flags, from, Truthy(a[3])))

@@ -322,12 +322,12 @@ public sealed class RHash : RShared
                 OfSet ? "can't add a new item into set during iteration" : "can't add a new key into hash during iteration"
             );
         if (!ById && k.O is RString { IsFrozen: false } s)
-            k = new RString(s.Sp.ToArray())
-            {
-                Enc = s.Enc,
-                Class = s.Class == RT.CString ? s.Class : s.Class.Real(),
-                Frozen = true,
-            };
+        {
+            var own = s.Copy();
+            own.Class = s.Class == RT.CString ? s.Class : s.Class.Real();
+            own.Frozen = true;
+            k = own;
+        }
         Add(k, v, hash);
     }
 

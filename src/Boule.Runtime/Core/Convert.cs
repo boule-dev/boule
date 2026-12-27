@@ -64,7 +64,12 @@ public static partial class RT
     internal static RubyError NoConversion(Value v, string type) =>
         Err(CTypeError, $"no implicit conversion of {Named(v)} into {type}");
 
-    public static RString ToStr(Value v) =>
+    /// <summary>
+    /// A String to read, from what may have a to_str: see <see cref="RString.Settled"/>. Take ToStrItself to change it, keep it or return it.
+    /// </summary>
+    public static RString ToStr(Value v) => ToStrItself(v).Settled;
+
+    public static RString ToStrItself(Value v) =>
         v.O as RString
         ?? (RString)
             (TryConvert<RString>(v, "to_str", "String") ?? throw NoConversion(v, "String")).O;

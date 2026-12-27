@@ -344,7 +344,7 @@ public static partial class RT
         REnc needed = null;
         foreach (var p in parts)
         {
-            var part = p.O as RString ?? StrOf(p);
+            var part = StrOf(p);
             var enc = part.Enc;
             if ((f & NoEncoding) != 0 && enc != REnc.Binary)
             {
@@ -370,7 +370,6 @@ public static partial class RT
             if (source.L == 0)
                 source.Enc = enc;
             source.Append(part.Sp);
-            source.Touch();
         }
         if (needed != null)
             source.Enc = needed;
@@ -428,7 +427,7 @@ public static partial class RT
 
     static RRegexp ToRx(Value v) =>
         v.O as RRegexp
-        ?? (v.O is RString s ? NewRegexp(EscRx(s), 0) : throw Err(CTypeError, $"wrong argument type {Kind(v)} (expected Regexp)"));
+        ?? (v.O is RString s ? NewRegexp(EscRx(s.Settled), 0) : throw Err(CTypeError, $"wrong argument type {Kind(v)} (expected Regexp)"));
 
     /// <summary>Regexp.escape</summary>
     static RString EscRx(RString s)

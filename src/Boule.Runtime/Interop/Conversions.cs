@@ -55,7 +55,7 @@ public static partial class RT
         if (!inner.Held)
         {
             held.TryAdd(inner, s);
-            inner.Held = true;
+            inner.SetHeld();
         }
         return inner;
     }

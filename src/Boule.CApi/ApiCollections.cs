@@ -34,7 +34,7 @@ public static unsafe partial class Api
 
     public static long rb_str_dup(long v)
     {
-        var s = String(v);
+        var s = String(v).Settled;
         return ToC(new RString([.. s.Sp, 0], s.L) { Class = s.Class.Real(), Enc = s.Enc });
     }
 
@@ -53,7 +53,7 @@ public static unsafe partial class Api
             return *(long*)v;
         RString s;
         using (new Outside())
-            s = ToStr(ToRuby(*(long*)v));
+            s = ToStrItself(ToRuby(*(long*)v));
         return *(long*)v = ToC(s);
     }
 
@@ -76,7 +76,7 @@ public static unsafe partial class Api
     /// <param name="most">The largest number of bytes, or -1.</param>
     public static void boule_str_add(long v, long added, long width, long most)
     {
-        var (s, t) = (String(v), String(added));
+        var (s, t) = (String(v), String(added).Settled);
         if (s.Enc != t.Enc && t.Sp.ContainsAnyExceptInRange((byte)0, (byte)127) && !s.Sp.ContainsAnyExceptInRange((byte)0, (byte)127))
         {
             s.Enc = t.Enc;
@@ -118,7 +118,7 @@ public static unsafe partial class Api
     public static long rb_enc_associate_index(long v, int i)
     {
         var s = Writable(String(v));
-        s.Enc = Encodings.At(i);
+        s.Relabel(Encodings.At(i));
         Handles.Refresh((byte*)v);
         return v;
     }

@@ -73,8 +73,9 @@ public static partial class RT
     {
         if (IsLinear(r.A) || IsLinear(r.B) || ActsAsInteger(r.A) || ActsAsInteger(r.B))
             return Covers(r, v);
-        if (r.A.O is RString a && r.B.O is RString b)
+        if (r.A.O is RString && r.B.O is RString)
         {
+            var (a, b) = (ToStr(r.A), ToStr(r.B));
             if (v.IsNil || TryStr(v) is not { } s)
                 return false;
             if (a.L == 1 && b.L == 1 && a.Enc.AsciiCompatible && b.Enc.AsciiCompatible && s.Enc.AsciiCompatible)

@@ -370,7 +370,7 @@ public static partial class RT
 
     /// <summary>What putc writes: the first character of a String, or a byte.</summary>
     internal static RString CharOf(Value v) =>
-        v.O is RString s ? s.Sub(0, s.L == 0 ? 0 : s.CharLen(0)) : new RString([(byte)(ToLong(v) & 255)]);
+        v.O is RString ? ToStr(v) is { L: > 0 } s ? s.Sub(0, s.CharLen(0)) : new RString([]) : new RString([(byte)(ToLong(v) & 255)]);
 
     /// <summary>Reports the error that ends the program to $stderr. Nobody can handle an error of its write method.</summary>
     static void ReportError(string text)
@@ -437,7 +437,7 @@ public static partial class RT
                 Write(to, "[...]", true);
             return;
         }
-        var s = v.O as RString ?? new RString(ToS(v));
+        var s = (v.O as RString)?.Settled ?? new RString(ToS(v));
         if (s.L == 0)
             Write(to, "\n", false);
         else

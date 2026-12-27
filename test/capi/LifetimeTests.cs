@@ -271,14 +271,38 @@ public unsafe class LifetimeTests
             at[0] = (byte)'j';
             Assert.Equal((byte)'j', s.B[0]);
 
-            s.B = "other bytes"u8.ToArray();
-            s.L = 5; // no room for a zero without changing the space
+            s.Set("other bytes"u8.ToArray());
+            s.Resize(5); // no room for a zero without changing the space
             Assert.Equal("other\0"u8, new ReadOnlySpan<byte>(Handles.Bytes(slot, s), 6));
 
             var shared = "one two"u8.ToArray();
-            var part = new RString(shared) { L = 3, Shared = true };
+            var part = new RString(shared, 3) { Shared = true };
             Assert.Equal("one\0"u8, new ReadOnlySpan<byte>(Handles.Bytes(Handles.Of(part), part), 4));
             Assert.Equal("one two"u8, shared); // whoever else has them sees no zero
+        });
+
+    [Fact]
+    public void ReadingAStringLeavesItsBytesInPlace() =>
+        InC(() =>
+        {
+            var s = new RString([.. Enumerable.Repeat((byte)'a', 100)]);
+            var slot = Handles.Of(s);
+            RT.Threads = false; // a match from before the first other thread keeps the buffer itself
+            Handles.Bytes(slot, s);
+            var match = new RMatch(null, s, [0, 100]);
+            RT.Threads = true;
+            var at = Handles.Bytes(slot, s);
+            Assert.False(match.B == s.B);
+            var before = s.Settled;
+            Assert.Equal(100, s.Sp.Length);
+            Assert.True(at == Handles.Bytes(slot, s));
+            at[0] = (byte)'Z'; // C may do this without telling anybody
+            Assert.Equal((byte)'Z', s.Settled.B[0]);
+            Assert.Equal((byte)'a', before.B[0]);
+            s.SetByte(1, (byte)'Y');
+            Assert.True(at == Handles.Bytes(slot, s));
+            s.Set(new byte[200]);
+            Assert.False(at == Handles.Bytes(slot, s));
         });
 
     [Fact]

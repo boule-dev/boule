@@ -279,7 +279,8 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     /// <summary>Thread#inspect: binary, unless the name or the path has other characters than ASCII.</summary>
     internal RString Describe()
     {
-        byte[] name = Name.IsNil ? [] : ((RString)Name.O).Sp.ToArray();
+        var called = (Name.O as RString)?.Settled;
+        byte[] name = called?.Sp.ToArray() ?? [];
         var place = body == null ? null : Backtrace.PlaceOf(body);
         var state =
             Ended || T == null ? "dead"
@@ -290,11 +291,11 @@ public sealed class ThreadObj(RClass c) : RObject(c)
                 _ => "sleep_forever",
             };
         var end = Encoding.UTF8.GetBytes($"{(place == null ? "" : " " + place)} {state}>");
-        var start = Encoding.UTF8.GetBytes(AnyS(this)[..^1] + (Name.IsNil ? "" : "@"));
+        var start = Encoding.UTF8.GetBytes(AnyS(this)[..^1] + (called == null ? "" : "@"));
         return new RString([.. start, .. name, .. end])
         {
             Enc =
-                Array.Exists(name, b => b > 127) ? ((RString)Name.O).Enc
+                Array.Exists(name, b => b > 127) ? called.Enc
                 : Array.Exists(end, b => b > 127) || Array.Exists(start, b => b > 127) ? REnc.Utf8
                 : REnc.Binary,
         };

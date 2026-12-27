@@ -246,7 +246,7 @@ public static partial class RT
         });
         RString own = null;
         D0(p, "argv0", s => own ??= new RString(ToS(GvGet("$0"))) { Frozen = true });
-        D1(p, "setproctitle", (s, a) => ToStr(a)); // the system goes on to show the old one
+        D1(p, "setproctitle", (s, a) => ToStrItself(a)); // the system goes on to show the old one
         D0(p, "warmup", s =>
         {
             GC.Collect();

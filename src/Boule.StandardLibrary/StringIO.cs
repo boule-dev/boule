@@ -64,7 +64,7 @@ static class StringIO
     static REnc EncodingOf(StringIOObj.State io) => io.Enc ?? io.Text?.Enc ?? REnc.Utf8;
 
     /// <summary>Bytes of the string, as a String in the encoding of the StringIO.</summary>
-    static RString Cut(StringIOObj.State io, int from, int to) => new(io.Text.B[from..to]) { Enc = EncodingOf(io) };
+    static RString Cut(StringIOObj.State io, RString text, int from, int to) => new(text.Sp[from..to].ToArray()) { Enc = EncodingOf(io) };
 
     /// <summary>The external one of "external:internal"; StringIO ignores the other.</summary>
     static REnc NamedEncoding(Value v) =>
@@ -80,7 +80,7 @@ static class StringIO
         var text =
             a.Length == 0 ? new RString([]) { Enc = DefaultExternal }
             : a[0].IsNil ? null
-            : ToStr(a[0]);
+            : ToStrItself(a[0]);
         int flags = mode.Flags ?? (text is { Frozen: true } ? 0 : ReadWrite);
         bool writes = (flags & (WriteOnly | ReadWrite)) != 0;
         if (writes && text is { Frozen: true })
@@ -124,36 +124,17 @@ static class StringIO
         if (text.L == 0)
             return 0;
         var target = io.Text;
+        var bytes = ReferenceEquals(text, target) ? text.Sp.ToArray() : text.Sp;
         if (io.Appends)
-            io.Position = target.L;
-        if (io.Position == target.L)
-            target.Append(ReferenceEquals(text, target) ? text.Sp.ToArray() : text.Sp);
+            io.Position = target.Append(bytes);
         else
         {
-            var bytes = ReferenceEquals(text, target) ? text.Sp.ToArray() : text.Sp;
             if (io.Position > Array.MaxLength - bytes.Length)
                 throw SystemError(27, ""); // EFBIG
-            Resize(target, Math.Max(target.L, io.Position + bytes.Length));
-            bytes.CopyTo(target.B.AsSpan(io.Position));
+            target.Overwrite(io.Position, bytes);
+            io.Position += bytes.Length;
         }
-        io.Position += text.L;
-        return text.L;
-    }
-
-    /// <summary>Makes a string longer, with zeros, or shorter, and lets its bytes be changed in place.</summary>
-    static void Resize(RString s, int length)
-    {
-        if (s.Shared || length > s.B.Length)
-        {
-            var bytes = new byte[length > s.B.Length ? Math.Max(length, s.B.Length * 2) : s.B.Length];
-            s.Sp.CopyTo(bytes);
-            s.B = bytes;
-            s.Shared = false;
-        }
-        if (length > s.L)
-            s.B.AsSpan(s.L, length - s.L).Clear();
-        s.L = length;
-        s.Touch();
+        return bytes.Length;
     }
 
     /// <summary>Puts bytes in front of the position: over those read before, or if there are too few, by moving the rest.</summary>
@@ -168,14 +149,14 @@ static class StringIO
             var s = io.Text;
             if (bytes.Length > io.Position)
             {
-                byte[] rest = s.B[Math.Min(io.Position, s.L)..s.L];
-                s.Set([.. bytes, .. rest]);
+                byte[] front = bytes.ToArray();
+                int from = io.Position;
+                s.Update(s => s.New([.. front, .. s.Sp[Math.Min(from, s.L)..]]));
                 io.Position = 0;
                 return;
             }
-            Resize(s, Math.Max(s.L, io.Position));
             io.Position -= bytes.Length;
-            bytes.CopyTo(s.B.AsSpan(io.Position));
+            s.Overwrite(io.Position, bytes);
         }
     }
 
@@ -184,7 +165,7 @@ static class StringIO
     {
         if (io.Text == null)
             return Nil;
-        var into = buffer.IsNil ? null : ToStr(buffer);
+        var into = buffer.IsNil ? null : ToStrItself(buffer);
         if (into != null)
             Fz(into);
         long wanted = length.IsNil ? -1 : ToLong(length);
@@ -193,15 +174,19 @@ static class StringIO
         byte[] bytes;
         lock (io)
         {
-            int left = Math.Max(0, (io.Text?.L ?? 0) - io.Position);
-            if (wanted > 0 && left == 0)
+            bytes =
+                io.Text?.Glance((io.Position, wanted), static (text, x) =>
+                {
+                    int left = Math.Max(0, text.L - x.Position);
+                    int n = x.wanted < 0 ? left : (int)Math.Min(x.wanted, left);
+                    return n == 0 ? [] : text.Sp.Slice(x.Position, n).ToArray();
+                }) ?? [];
+            if (wanted > 0 && bytes.Length == 0)
             {
                 into?.Set([]);
                 return Nil;
             }
-            int n = wanted < 0 ? left : (int)Math.Min(wanted, left);
-            bytes = n == 0 ? [] : io.Text.B[io.Position..(io.Position + n)];
-            io.Position += n;
+            io.Position += bytes.Length;
         }
         if (into != null)
         {
@@ -217,15 +202,24 @@ static class StringIO
     static Value NextLine(StringIOObj.State io, LineRule rule)
     {
         lock (io)
-            return LockedNextLine(io, rule);
+        {
+            if (rule.Limit == 0)
+                return io.Text == null ? Nil : new RString([]) { Enc = EncodingOf(io) };
+            var (line, end) = io.Text?.Glance((io, rule), static (text, x) => LineOf(x.io, x.rule, text)) ?? (Nil, io.Position);
+            if (!line.IsNil)
+            {
+                io.Position = end;
+                io.Line++;
+            }
+            return line;
+        }
     }
 
-    static Value LockedNextLine(StringIOObj.State io, LineRule rule)
+    /// <summary>The next line and where it ends, or nil.</summary>
+    static (Value, int) LineOf(StringIOObj.State io, LineRule rule, RString text)
     {
-        if (rule.Limit == 0)
-            return io.Text == null ? Nil : new RString([]) { Enc = EncodingOf(io) };
-        if (io.Text is not { } text || io.Position >= text.L)
-            return Nil;
+        if (io.Position >= text.L)
+            return (Nil, 0);
         int from = io.Position,
             end = text.L;
         if (rule.Limit > 0 && rule.Limit < end - from)
@@ -254,7 +248,7 @@ static class StringIO
         {
             while (bytes[from] == '\n')
                 if (++from == end)
-                    return Nil;
+                    return (Nil, 0);
             int p = from;
             while (bytes[p..].IndexOf((byte)'\n') is >= 0 and var at)
             {
@@ -282,10 +276,7 @@ static class StringIO
             else if (rule.Chomp && rule.Default)
                 drop = NewlineLength(bytes[from..]);
         }
-        var line = Cut(io, from, end - drop);
-        io.Position = end;
-        io.Line++;
-        return line;
+        return (Cut(io, text, from, end - drop), end);
 
         static int LineBreak(ReadOnlySpan<byte> b, int p) =>
             p < b.Length && b[p] == '\n' ? 1
@@ -301,18 +292,22 @@ static class StringIO
     {
         lock (io)
         {
-            if (io.Text == null || io.Position >= io.Text.L)
-                return Nil;
-            int n = EncodingOf(io).Len(io.Text.B, io.Position, io.Text.L, out _);
-            io.Position += n;
-            return Cut(io, io.Position - n, io.Position);
+            var one = io.Text?.Glance(io, static (text, io) =>
+                io.Position >= text.L ? null : Cut(io, text, io.Position, io.Position + EncodingOf(io).Len(text.B, io.Position, text.L, out _)));
+            io.Position += one?.L ?? 0;
+            return one ?? Nil;
         }
     }
 
     static Value NextByte(StringIOObj.State io)
     {
         lock (io)
-            return io.Text == null || io.Position >= io.Text.L ? Nil : (long)io.Text.B[io.Position++];
+        {
+            if (io.Text == null || io.Text.ByteAt(io.Position) is var x && x < 0)
+                return Nil;
+            io.Position++;
+            return (long)x;
+        }
     }
 
     /// <summary>A module under IO for classes that are like an IO, where a library can add methods. Ruby code cannot write its name.</summary>
@@ -355,7 +350,7 @@ static class StringIO
         D0(c, "string", s => Sio(s).At.Text is { } text ? text : Nil);
         D1(c, "string=", (s, a) =>
         {
-            var text = ToStr(a);
+            var text = ToStrItself(a);
             var io = Sio(s).At;
             lock (io)
             {
@@ -394,7 +389,7 @@ static class StringIO
                 throw AtEnd();
             var into = a.Length > 2 ? a[2] : Nil;
             if (!into.IsNil)
-                into = ToStr(into); // before the lock, because it may call to_str
+                into = ToStrItself(into); // before the lock, because it may call to_str
             lock (io)
                 return ReadText(new() { Text = io.Text, Position = (int)Math.Min(offset, int.MaxValue) }, length, into);
         });
@@ -474,7 +469,7 @@ static class StringIO
             if (Array.TrueForAll(a, x => x.O is RString))
                 lock (io) // nothing comes between the parts, such as a line and its end from puts
                     foreach (var x in a)
-                        n += WriteText(io, (RString)x.O);
+                        n += WriteText(io, ToStr(x));
             else
                 foreach (var x in a)
                     n += WriteText(s, x);
@@ -562,7 +557,7 @@ static class StringIO
             {
                 CheckWrites(io);
                 if (io.Text != null)
-                    Resize(io.Text, Seek(length));
+                    io.Text.Resize(Seek(length));
             }
             return 0L;
         });
@@ -613,7 +608,7 @@ static class StringIO
             {
                 io.At.Enc = enc;
                 if (io.Writes && io.At.Text is { Frozen: false } text)
-                    text.Enc = enc;
+                    text.Relabel(enc);
             }
         }
         D0(c, "binmode", s =>

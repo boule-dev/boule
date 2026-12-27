@@ -70,8 +70,8 @@ Types are only checked when a call returns. A method redefined later is picked u
 - Calls may come from any thread and do not exclude each other. How deep Ruby can recurse depends on the calling thread's stack.
 - `Signal.trap` works in a .NET program, too, and other handlers of the program still get the signal, unless Ruby ignores it with `"IGNORE"`. Ruby's
   handlers run on a thread of .NET, so two can run at the same time, also for the same signal. Without `trap`, Ruby does not touch signals.
-- Ruby's Arrays and Hashes can be used by several threads at once, also through .NET's interfaces: each single operation is safe. Two of
-  them in a row, such as `if (!h.ContainsKey(k)) h.Add(k, v)`, need a lock. Strings always do.
+- Ruby's Arrays, Hashes and Strings can be used by several threads at once, also through .NET's interfaces and `RubyString`: each single operation
+  is safe. Two of them in a row, such as `if (!h.ContainsKey(k)) h.Add(k, v)`, need a lock.
 - Ruby code can do everything the program can. This is not a sandbox.
 - Ruby's output goes to the process's standard output, and `$stderr` and `warn` to its standard error, not to `Console.Out` and
   `Console.Error`. A write that fails raises an `Errno` error in Ruby. What is still in the buffer when a call ends or

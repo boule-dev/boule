@@ -503,7 +503,7 @@ static unsafe partial class Ffi
         });
         DA(M, "put_string", 2, 2, (s, b, a) =>
         {
-            var text = a[1].O as RString ?? throw Err(CTypeError, $"wrong argument type {Named(a[1])} (expected String)");
+            var text = (a[1].O as RString ?? throw Err(CTypeError, $"wrong argument type {Named(a[1])} (expected String)")).Settled;
             nint to = Mem(s).Check(ToLong(a[0]), text.L + 1L, true);
             text.Sp.CopyTo(new((void*)to, text.L));
             *(byte*)(to + text.L) = 0;
@@ -518,7 +518,7 @@ static unsafe partial class Ffi
         }
         Value PutBytes(Value s, Value[] a)
         {
-            var text = a[1].O as RString ?? throw Err(CTypeError, $"wrong argument type {Named(a[1])} (expected String)");
+            var text = (a[1].O as RString ?? throw Err(CTypeError, $"wrong argument type {Named(a[1])} (expected String)")).Settled;
             long from = a.Length > 2 ? ToLong(a[2]) : 0;
             if (from < 0)
                 throw Err(CRangeError, "index cannot be less than zero");

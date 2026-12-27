@@ -161,7 +161,7 @@ public static partial class RT
             throw NotHere("fcntl");
         int Checked(int result) => result >= 0 ? result
             : throw SystemError(Marshal.GetLastPInvokeError(), file.Path == null ? "" : "@ finish_narg - " + file.Path);
-        if (TryStr(argument) is not { } text)
+        if (TryStrItself(argument) is not { } text)
         {
             nint number = !Truthy(argument) ? 0
                 : argument.O == TrueO ? 1
@@ -169,8 +169,9 @@ public static partial class RT
             return (long)Checked(WithHandle(file, handle => call(handle, number)));
         }
         Fz(text);
-        var bytes = new byte[Math.Max(text.L, room) + 1];
-        text.Sp.CopyTo(bytes);
+        var before = text.Sp;
+        var bytes = new byte[Math.Max(before.Length, room) + 1];
+        before.CopyTo(bytes);
         const byte guard = 17;
         bytes[^1] = guard;
         int result;

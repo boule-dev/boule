@@ -8,7 +8,11 @@ namespace Boule.Runtime;
 /// <summary>String methods that take no block. The others are in prelude.rb.</summary>
 public static partial class RT
 {
-    static RString S(Value v) => (RString)v.O;
+    /// <summary>The receiver of a method that reads it: see <see cref="RString.Settled"/>. Do not return it.</summary>
+    static RString S(Value v) => ((RString)v.O).Settled;
+
+    /// <summary>S for a method that needs the number of characters.</summary>
+    static RString Counted(Value v) => ((RString)v.O).Counted;
 
     /// <summary>The receiver of a method that changes it.</summary>
     static RString Mut(Value v)
@@ -18,40 +22,48 @@ public static partial class RT
         return (RString)v.O;
     }
 
+    /// <summary>Strings among the arguments as they are now, and whether nothing that is left could run Ruby code.</summary>
+    static bool Settle(Value[] a)
+    {
+        if (!Threads)
+            return true;
+        bool plain = true;
+        for (int i = 0; i < a.Length; i++)
+            if (a[i].O is RString s)
+                a[i] = s.Settled;
+            else
+                plain &= RShared.IsPlain(a[i]);
+        return plain;
+    }
+
     /// <summary>Defines name and name!. The function returns null when nothing changes.</summary>
     static void Bang(RClass c, string name, int min, int max, Func<RString, Value[], RString> f)
     {
-        DA(c, name, min, max, (s, b, a) => f(S(s), a) ?? S(s).Sub(0, S(s).L));
+        DA(c, name, min, max, (s, b, a) => S(s) is var str ? f(str, a) ?? str.Copy() : null);
         DA(c, name + "!", min, max, (s, b, a) =>
         {
             var str = Mut(s);
-            var r = f(str, a);
-            if (r == null)
-                return Nil;
-            str.Set(r);
-            return s;
+            return (RT.Threads ? Shared(str, f, [.. a]) : str.TakeFrom(f(str, a))) ? s : Nil;
         });
+
+        static bool Shared(RString str, Func<RString, Value[], RString> f, Value[] a) => str.Update(str => f(str, a), Settle(a));
     }
 
     /// <summary>Appends, settling on a common encoding.</summary>
-    public static void StrAppend(RString s, RString t)
-    {
-        if (!ReferenceEquals(s.Enc, t.Enc))
-            s.Enc = REnc.Need(s, t);
-        s.Append(ReferenceEquals(s, t) ? t.Sp.ToArray() : t.Sp);
-    }
+    public static void StrAppend(RString s, RString t) => s.Append(t);
 
     static RString Concat(params ReadOnlySpan<RString> parts)
     {
-        var r = parts[0].Sub(0, parts[0].L);
+        var r = parts[0].Copy();
         foreach (var p in parts[1..])
-            StrAppend(r, p);
+            r.With(p);
         return r;
     }
 
-    internal static bool StrEq(RString a, RString b) =>
-        a.Sp.SequenceEqual(b.Sp)
-        && (ReferenceEquals(a.Enc, b.Enc) || a.L == 0 || a.Ascii && b.Ascii);
+    internal static bool StrEq(RString a, RString b) => RString.Same(a, b);
+
+    /// <summary>S and ToStr, at the same moment.</summary>
+    static (RString, RString) Together(Value s, Value t) => RString.Together((RString)s.O, ToStrItself(t));
 
     static void StrB()
     {
@@ -67,18 +79,17 @@ public static partial class RT
             if (a.Length == 1)
                 str.Set(ToStr(a[0]));
             else if (str.L == 0 && opt == null)
-                str.Enc = REnc.Binary;
+                str.Relabel(REnc.Binary);
             if (opt != null && opt.Try(RSymbol.Get("encoding"), out var e) && !e.IsNil)
-                str.Enc = ToEnc(e);
-            else if (a.Length == 0)
-                str.Enc =
-                    opt != null && opt.Try(RSymbol.Get("capacity"), out _) ? REnc.Binary : str.Enc;
+                str.Relabel(ToEnc(e));
+            else if (a.Length == 0 && opt != null && opt.Try(RSymbol.Get("capacity"), out _))
+                str.Relabel(REnc.Binary);
             return s;
         });
         F1 replace = (s, a) =>
         {
             var str = Mut(s);
-            var o = ToStr(a);
+            var o = ToStrItself(a);
             if (o != str)
                 str.Set(o);
             return s;
@@ -90,11 +101,11 @@ public static partial class RT
         // ---- comparing
         F1 eq = (s, a) =>
             a.O is RString o
-                ? StrEq(S(s), o)
+                ? StrEq((RString)s.O, o)
                 : a.O is RObject && Responds(a, "to_str") && Truthy(Send(a, "==", s));
         D1(c, "==", eq);
         D1(c, "===", eq);
-        D1(c, "eql?", (s, a) => a.O is RString o && StrEq(S(s), o));
+        D1(c, "eql?", (s, a) => a.O is RString o && StrEq((RString)s.O, o));
         D0(c, "hash", s => (long)BuiltinHash(s));
         D1(c, "<=>", (s, a) =>
         {
@@ -112,23 +123,23 @@ public static partial class RT
         });
         D1(c, "casecmp", (s, a) =>
         {
-            var o = ToStr(a);
-            if (REnc.Compatible(S(s), o) == null)
+            var (str, o) = Together(s, a);
+            if (REnc.Compatible(str, o) == null)
                 return Nil;
             return (long)
-                Math.Sign(AsciiCase(S(s), false).Sp.SequenceCompareTo(AsciiCase(o, false).Sp));
+                Math.Sign(AsciiCase(str, false).Sp.SequenceCompareTo(AsciiCase(o, false).Sp));
         });
         D1(c, "casecmp?", (s, a) =>
         {
-            var o = ToStr(a);
-            if (REnc.Compatible(S(s), o) == null)
+            var (str, o) = Together(s, a);
+            if (REnc.Compatible(str, o) == null)
                 return Nil;
-            return ChangeCase(S(s), Case.Fold, [])
+            return ChangeCase(str, Case.Fold, [])
                 .Sp.SequenceEqual(ChangeCase(o, Case.Fold, []).Sp);
         });
 
         // ---- building
-        D1(c, "+", (s, a) => Concat(S(s), ToStr(a)));
+        D1(c, "+", (s, a) => RString.Sum((RString)s.O, ToStrItself(a)));
         D1(c, "*", (s, a) =>
         {
             long n = ToLong(a);
@@ -162,21 +173,29 @@ public static partial class RT
                         code.Sign < 0 ? $"{code} out of char range" : "bignum out of char range"
                     );
                 if (str.Enc == REnc.Ascii && code >= 128 && code < 256)
-                    str.Enc = REnc.Binary;
-                str.Append(CharFor((long)code, str.Enc).Sp);
+                    str.Relabel(REnc.Binary);
+                str.Append(CharFor((long)code, str.Enc));
             }
             else
                 StrAppend(str, ToStr(a));
             return s;
         };
         D1(c, "<<", push);
+        // one after the other in a new String of this one's encoding
+        RString Joined(RString str, Value[] parts)
+        {
+            var all = new RString([]) { Enc = str.Enc };
+            foreach (var x in parts)
+                push(all, x);
+            return all;
+        }
         DA(c, "concat", 0, -1, (s, b, a) =>
         {
-            Mut(s);
-            foreach (
-                var x in a.Select(x => x.O is RString t ? new Value(t.Sub(0, t.L)) : x).ToArray()
-            )
-                push(s, x);
+            var str = Mut(s);
+            if (a.Length == 1)
+                return push(s, a[0]);
+            // together, so that no other thread adds something in between
+            str.Append(Joined(str, a));
             return s;
         });
         DA(c, "append_as_bytes", 0, -1, (s, b, a) =>
@@ -188,8 +207,10 @@ public static partial class RT
                         CTypeError,
                         $"wrong argument type {Named(x)} (expected String or Integer)"
                     );
-            foreach (var x in a)
-                str.Append(x.O is RString t ? t.Sp.ToArray() : [(byte)(BI(x) & 0xFF)]);
+            if (a.Length == 1 && a[0].O is RString only)
+                str.Append(only.Sp);
+            else
+                str.Append(a.SelectMany(x => x.O is RString t ? t.Sp.ToArray() : [(byte)(BI(x) & 0xFF)]).ToArray());
             return s;
         });
         DA(c, "prepend", 0, -1, (s, b, a) =>
@@ -197,8 +218,8 @@ public static partial class RT
             var str = Mut(s);
             if (a.Length == 0)
                 return s;
-            var r = Concat(a.Select(ToStr).Append(str).ToArray());
-            str.Set(r);
+            var before = a.Length == 1 ? ToStr(a[0]) : Joined(str, Array.ConvertAll(a, x => (Value)ToStr(x)));
+            str.Update(str => Concat(before, str));
             return s;
         });
         DA(c, "insert", 2, 2, (s, b, a) =>
@@ -206,10 +227,13 @@ public static partial class RT
             var str = Mut(s);
             long i = ToLong(a[0]);
             var t = ToStr(a[1]);
-            int n = str.Chars();
-            if (i > n || i < -n - 1)
-                throw Err(CIndexError, $"index {i} out of string");
-            Splice(str, str.ByteOff((int)(i < 0 ? i + n + 1 : i)), 0, t);
+            str.Update(str =>
+            {
+                int n = str.Chars();
+                if (i > n || i < -n - 1)
+                    throw Err(CIndexError, $"index {i} out of string");
+                return Spliced(str, str.ByteOff((int)(i < 0 ? i + n + 1 : i)), 0, t);
+            });
             return s;
         });
         D0(c, "clear", s =>
@@ -219,27 +243,27 @@ public static partial class RT
         });
 
         // ---- size and content
-        F0 length = s => (long)S(s).Chars();
+        F0 length = s => (long)((RString)s.O).Chars();
         D0(c, "length", length);
         D0(c, "size", length);
-        D0(c, "bytesize", s => (long)S(s).L);
-        D0(c, "empty?", s => S(s).L == 0);
-        D0(c, "ascii_only?", s => S(s).Ascii);
-        D0(c, "valid_encoding?", s => S(s).Valid);
-        D0(c, "to_s", s => s.O.Class.Real() == CString ? s : S(s).Sub(0, S(s).L));
-        D0(c, "to_str", s => s.O.Class.Real() == CString ? s : S(s).Sub(0, S(s).L));
+        D0(c, "bytesize", s => (long)((RString)s.O).L);
+        D0(c, "empty?", s => ((RString)s.O).L == 0);
+        D0(c, "ascii_only?", s => ((RString)s.O).Ascii);
+        D0(c, "valid_encoding?", s => ((RString)s.O).Valid);
+        D0(c, "to_s", s => s.O.Class.Real() == CString ? s : S(s).Copy());
+        D0(c, "to_str", s => s.O.Class.Real() == CString ? s : S(s).Copy());
         D0(c, "inspect", s => InspectStr(S(s)));
         D0(c, "dump", s => Dump(S(s)));
         D0(c, "undump", s => Undump(S(s)));
         foreach (var n in new[] { "to_sym", "intern" })
             D0(c, n, s => ToSymbol(S(s)));
-        D0(c, "+@", s => S(s).IsFrozen ? S(s).Sub(0, S(s).L) : s);
+        D0(c, "+@", s => ((RString)s.O).IsFrozen ? S(s).Copy() : s);
         foreach (var n in new[] { "-@", "dedup" })
             D0(c, n, s =>
             {
-                if (S(s).IsFrozen)
+                if (((RString)s.O).IsFrozen)
                     return s;
-                var r = S(s).Sub(0, S(s).L);
+                var r = S(s).Copy();
                 r.Frozen = true;
                 return r;
             });
@@ -249,9 +273,9 @@ public static partial class RT
         D0(c, "__codes", s => new RArray(Codes(S(s)).Select(x => (Value)(long)x).ToArray()));
         D0(c, "__graphemes", s => new RArray(Graphemes(S(s)).ToArray()));
         D0(c, "ord", s =>
-            S(s).L == 0 ? throw Err(CArgumentError, "empty string") : (long)Codes(S(s)).First()
+            S(s) is { L: > 0 } str ? (long)Codes(str).First() : throw Err(CArgumentError, "empty string")
         );
-        D0(c, "chr", s => S(s).Sub(0, S(s).L == 0 ? 0 : S(s).CharLen(0)));
+        D0(c, "chr", s => S(s) is { L: > 0 } str ? str.Sub(0, str.CharLen(0)) : S(s).Copy());
         DA(c, "sum", 0, 1, (s, b, a) =>
         {
             long bits = a.Length > 0 ? ToLong(a[0]) : 16;
@@ -262,12 +286,12 @@ public static partial class RT
         });
 
         // ---- encodings
-        D0(c, "encoding", s => S(s).Enc);
+        D0(c, "encoding", s => ((RString)s.O).Enc);
         D1(c, "force_encoding", (s, a) =>
         {
             var e = ToEnc(a);
             var str = Mut(s);
-            str.Enc = e;
+            str.Relabel(e);
             return s;
         });
         DA(c, "encode", 0, -1, (s, b, a) => EncodeStr(S(s), a, b));
@@ -275,16 +299,14 @@ public static partial class RT
         DA(c, "encode!", 0, -1, (s, b, a) =>
         {
             var str = Mut(s);
-            str.Set(EncodeStr(str, a, b));
+            str.Update(str => EncodeStr(str, a, b), false);
             return s;
         });
-        DA(c, "unicode_normalize", 0, 1, (s, b, a) => Normalize(S(s), a));
+        DA(c, "unicode_normalize", 0, 1, (s, b, a) => S(s) is var str && Normalize(str, a) is var r && r != str ? r : s);
         DA(c, "unicode_normalize!", 0, 1, (s, b, a) =>
         {
-            var r = Normalize(S(s), a);
-            var str = Mut(s);
-            if (r != str)
-                str.Set(r);
+            Normalizable(S(s), a, out _); // complains first about the arguments
+            Mut(s).Update(str => Normalize(str, a) is var r && r != str ? r : null);
             return s;
         });
         DA(c, "unicode_normalized?", 0, 1, (s, b, a) =>
@@ -294,46 +316,32 @@ public static partial class RT
         // ---- bytes
         D1(c, "getbyte", (s, a) =>
         {
-            long i = ToLong(a);
-            if (i < 0)
-                i += S(s).L;
-            return i < 0 || i >= S(s).L ? Nil : (long)S(s).B[i];
+            return ((RString)s.O).ByteAt(ToLong(a)) is var x and >= 0 ? (long)x : Nil;
         });
         DA(c, "setbyte", 2, 2, (s, b, a) =>
         {
             var str = Mut(s);
             long i = ToLong(a[0]);
             var v = ToInteger(a[1]);
-            if (i < -str.L || i >= str.L)
+            if (!str.SetByte(i, (byte)(BI(v) & 0xFF)))
                 throw Err(CIndexError, $"index {i} out of string");
-            if (str.Shared)
-                str.Set(str.Sp.ToArray());
-            str.B[i < 0 ? i + str.L : i] = (byte)(BI(v) & 0xFF);
-            str.Touch();
             return a[1];
         });
         DA(c, "byteslice", 1, 2, (s, b, a) =>
         {
-            var str = S(s);
-            long i,
-                n = 1;
+            var str = (RString)s.O;
             if (a.Length == 1 && a[0].O is RRange r)
+                return (RShared.IsPlain(r.A) && RShared.IsPlain(r.B) ? str : str.Settled).Glance(r, static (str, r) =>
+                    RangeOf(r, str.L) is var (i, n) ? str.Sub(i, (int)Math.Min(str.L, (long)i + n)) : Nil);
+            return str.Glance((At: ToLong(a[0]), Length: a.Length == 2 ? ToLong(a[1]) : 1, One: a.Length == 1), static (str, x) =>
             {
-                if (RangeOf(r, str.L) is not { } q)
-                    return Nil;
-                (i, n) = q;
-            }
-            else
-            {
-                i = ToLong(a[0]);
-                if (a.Length == 2)
-                    n = ToLong(a[1]);
+                var (i, n, one) = x;
                 if (i < 0)
                     i += str.L;
-                if (i < 0 || n < 0 || i > str.L || a.Length == 1 && i >= str.L)
+                if (i < 0 || n < 0 || i > str.L || one && i >= str.L)
                     return Nil;
-            }
-            return str.Sub((int)i, (int)Math.Min(str.L, i + n));
+                return str.Sub((int)i, (int)Math.Min(str.L, i + n));
+            });
         });
         DA(c, "bytesplice", 2, 5, (s, b, a) =>
         {
@@ -378,30 +386,35 @@ public static partial class RT
                         CTypeError,
                         $"wrong argument type {Named(a[a.Length == 3 ? 2 : 0])} (expected Range)"
                     );
-            RString src;
-            int from,
-                len,
-                sf = 0,
-                sl;
-            if (a.Length == 2)
+            a = [.. a];
+            bool plain = Settle(a);
+            str.Update(str =>
             {
-                src = ToStr(a[1]);
-                (from, len) = At(str, a[0], null);
-                sl = src.L;
-            }
-            else if (a.Length == 3 && a[0].O is RRange)
-            {
-                src = ToStr(a[1]);
-                (from, len) = At(str, a[0], null);
-                (sf, sl) = At(src, a[2], null);
-            }
-            else
-            {
-                src = ToStr(a[2]);
-                (from, len) = At(str, a[0], a[1]);
-                (sf, sl) = a.Length == 5 ? At(src, a[3], a[4]) : (0, src.L);
-            }
-            Splice(str, from, len, src.Sub(sf, sf + sl));
+                RString src;
+                int from,
+                    len,
+                    sf = 0,
+                    sl;
+                if (a.Length == 2)
+                {
+                    src = ToStr(a[1]);
+                    (from, len) = At(str, a[0], null);
+                    sl = src.L;
+                }
+                else if (a.Length == 3 && a[0].O is RRange)
+                {
+                    src = ToStr(a[1]);
+                    (from, len) = At(str, a[0], null);
+                    (sf, sl) = At(src, a[2], null);
+                }
+                else
+                {
+                    src = ToStr(a[2]);
+                    (from, len) = At(str, a[0], a[1]);
+                    (sf, sl) = a.Length == 5 ? At(src, a[3], a[4]) : (0, src.L);
+                }
+                return Spliced(str, from, len, src.Sub(sf, sf + sl));
+            }, plain);
             return s;
         });
 
@@ -409,78 +422,104 @@ public static partial class RT
         Def(c, "[]", new StringIndex());
         Also(c, "[]", "slice");
         UseMatchOfCaller(c, "[]", "slice");
+        // slice!, except with a Regexp
+        DA(c, "__cut", 1, 2, (s, b, a) =>
+        {
+            a = [.. a];
+            RString part = null;
+            Mut(s).Update(str =>
+            {
+                part = null;
+                if (PartAt(str, a) is not var (from, to))
+                    return null;
+                part = str.Sub(from, to);
+                return from == to ? null : str.New([.. str.Sp[..from], .. str.Sp[to..]]);
+            }, Settle(a));
+            return part ?? Nil;
+        });
         DA(c, "__aset", 2, 3, (s, b, a) =>
         {
             var str = Mut(s);
             var t = ToStr(a[^1]);
-            long i,
-                n = 1;
-            int len = str.Chars();
-            if (a.Length == 3)
+            var result = a[^1];
+            a = [.. a];
+            bool plain = Settle(a);
+            str.Update(str =>
             {
-                i = ToLong(a[0]);
-                n = ToLong(a[1]);
-                if (n < 0)
-                    throw Err(CIndexError, $"negative length {n}");
-                if (i > len || i < -len)
-                    throw Err(CIndexError, $"index {i} out of string");
-            }
-            else if (a[0].O is RString f)
-            {
-                int at = str.Find(f, 0);
-                if (at < 0)
-                    throw Err(CIndexError, "string not matched");
-                Splice(str, at, f.L, t);
-                return a[^1];
-            }
-            else if (a[0].O is RRange r)
-            {
-                if (RangeOf(r, len) is not { } q)
-                    throw Err(CRangeError, $"{Inspect(a[0])} out of range");
-                (i, n) = q;
-            }
-            else
-            {
-                i = ToLong(a[0]);
-                if (i >= len && !(i == 0 && len == 0) || i < -len)
-                    throw Err(CIndexError, $"index {i} out of string");
-            }
-            if (i < 0)
-                i += len;
-            int from = str.ByteOff((int)i),
-                to = str.ByteOff((int)Math.Min(i + n, len));
-            Splice(str, from, to - from, t);
-            return a[^1];
+                long i,
+                    n = 1;
+                int len = str.Chars();
+                if (a.Length == 3)
+                {
+                    i = ToLong(a[0]);
+                    n = ToLong(a[1]);
+                    if (n < 0)
+                        throw Err(CIndexError, $"negative length {n}");
+                    if (i > len || i < -len)
+                        throw Err(CIndexError, $"index {i} out of string");
+                }
+                else if (a[0].O is RString f)
+                {
+                    int at = str.Find(f, 0);
+                    if (at < 0)
+                        throw Err(CIndexError, "string not matched");
+                    return Spliced(str, at, f.L, t);
+                }
+                else if (a[0].O is RRange r)
+                {
+                    if (RangeOf(r, len) is not { } q)
+                        throw Err(CRangeError, $"{Inspect(a[0])} out of range");
+                    (i, n) = q;
+                }
+                else
+                {
+                    i = ToLong(a[0]);
+                    if (i >= len && !(i == 0 && len == 0) || i < -len)
+                        throw Err(CIndexError, $"index {i} out of string");
+                }
+                if (i < 0)
+                    i += len;
+                int from = str.ByteOff((int)i),
+                    to = str.ByteOff((int)Math.Min(i + n, len));
+                return Spliced(str, from, to - from, t);
+            }, plain);
+            return result;
         });
-        D1(c, "include?", (s, a) => S(s).Find(Joinable(S(s), a), 0) >= 0);
+        D1(c, "include?", (s, a) =>
+        {
+            var (str, t) = Together(s, a);
+            REnc.Need(str, t);
+            return str.Find(t, 0) >= 0;
+        });
         Def(c, "start_with?", new StartWith());
         UseMatchOfCaller(c, "start_with?");
         DA(c, "end_with?", 0, -1, (s, b, a) =>
         {
             foreach (var x in a)
-            {
-                var t = Joinable(S(s), x);
-                if (S(s).Sp.EndsWith(t.Sp) && S(s).OnBoundary(S(s).L - t.L))
+                if (((RString)s.O).Glance(ToStr(x), static (str, t) =>
+                    {
+                        REnc.Need(str, t);
+                        return str.Sp.EndsWith(t.Sp) && str.OnBoundary(str.L - t.L);
+                    }))
                     return true;
-            }
             return false;
         });
         DA(c, "__index", 1, 2, (s, b, a) =>
-        {
-            var str = S(s);
-            var t = Joinable(str, a[0]);
-            long i = a.Length > 1 ? ToLong(a[1]) : 0;
-            int len = str.Chars();
-            if (i < 0)
-                i += len;
-            if (i < 0 || i > len)
-                return Nil;
-            int at = str.Find(t, str.ByteOff((int)i));
-            return at < 0 ? Nil : (long)str.CharIndex(at);
-        });
+            ((RString)s.O).Glance((Text: ToStr(a[0]), From: a.Length > 1 ? ToLong(a[1]) : 0), static (str, x) =>
+            {
+                var (t, i) = x;
+                REnc.Need(str, t);
+                int len = str.Chars();
+                if (i < 0)
+                    i += len;
+                if (i < 0 || i > len)
+                    return Nil;
+                int at = str.Find(t, str.ByteOff((int)i));
+                return at < 0 ? Nil : (long)str.CharIndex(at);
+            }));
         DA(c, "__rindex", 1, 2, (s, b, a) =>
         {
-            var str = S(s);
+            var str = Counted(s);
             var t = Joinable(str, a[0]);
             int len = str.Chars();
             long i = a.Length > 1 ? ToLong(a[1]) : len;
@@ -627,8 +666,9 @@ public static partial class RT
         });
         DA(c, "count", 1, -1, (s, b, a) =>
         {
-            var m = CharSet.Of(S(s), a);
-            return (long)Codes(S(s), true).Count(m.Has);
+            var str = S(s);
+            var m = CharSet.Of(str, a);
+            return (long)Codes(str, true).Count(m.Has);
         });
         Bang(c, "delete", 1, -1, (s, a) => Squeeze(s, CharSet.Of(s, a), false));
         Bang(c, "squeeze", 0, -1, (s, a) =>
@@ -653,8 +693,8 @@ public static partial class RT
         D0(c, "hex", s => ParseInteger(S(s), 16, false) ?? 0L);
         D0(c, "oct", s => ParseInteger(S(s), -8, false) ?? 0L);
         D0(c, "to_f", s => ParseFloat(S(s), false) ?? 0.0);
-        DA(c, "unpack", 1, 2, (s, b, a) => Unpack(S(s), a, b, false));
-        DA(c, "unpack1", 1, 2, (s, b, a) => Unpack(S(s), a, null, true));
+        DA(c, "unpack", 1, 2, (s, b, a) => b == null ? Unpack1((RString)s.O, a, false) : Unpack(S(s), a, b, false));
+        DA(c, "unpack1", 1, 2, (s, b, a) => Unpack1((RString)s.O, a));
         D1(c, "crypt", (s, a) =>
         {
             ToStr(a);
@@ -670,17 +710,27 @@ public static partial class RT
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call1(Value s, Proc b, Value at)
         {
-            var str = S(s);
+            var str = (RString)s.O;
             if (at.O is RRange r)
-                return RangeOf(r, str.Chars()) is { } q ? SubChars(str, q.Start, q.Length) : Nil;
+                return RShared.IsPlain(r.A) && RShared.IsPlain(r.B) ? str.Glance(r, Part) : Part(str.Counted, r);
             if (at.O is RString t)
             {
+                str = str.Settled;
+                t = t.Settled;
                 REnc.Need(str, t);
-                return str.Find(t, 0) >= 0 ? t.Sub(0, t.L) : Nil;
+                return str.Find(t, 0) >= 0 ? t.Copy() : Nil;
             }
             if (at.O is RRegexp x)
-                return RxMatch(x, str, 0) is { } m ? m.Grp(0) : Nil;
+                return RxMatch(x, str.Settled, 0) is { } m ? m.Grp(0) : Nil;
             long i = KeepingMatch(at, ToLong);
+            return Threads ? str.Glance(i, One) : One(str, i);
+        }
+
+        static Value Part(RString str, RRange r) =>
+            RangeOf(r, str.Chars()) is { } q ? SubChars(str, q.Start, q.Length) : Nil;
+
+        static Value One(RString str, long i)
+        {
             int len = str.Chars();
             if (i < 0)
                 i += len;
@@ -689,7 +739,8 @@ public static partial class RT
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call2(Value s, Proc b, Value at, Value n) =>
-            at.O is not RRegexp x ? SubChars(S(s), KeepingMatch(at, ToLong), KeepingMatch(n, ToLong))
+            at.O is not RRegexp x
+                ? ((RString)s.O).Glance((KeepingMatch(at, ToLong), KeepingMatch(n, ToLong)), static (str, x) => SubChars(str, x.Item1, x.Item2))
             : RxMatch(x, S(s), 0) is { } m
                 ? m.Grp(GIdx(m, n.O is RString or RSymbol ? n : ToLong(n)))
             : Nil;
@@ -710,13 +761,13 @@ public static partial class RT
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call1(Value s, Proc b, Value prefix)
         {
-            var str = S(s);
             if (prefix.O is not RRegexp x)
-            {
-                var t = Joinable(str, KeepingMatch(prefix, ToStr));
-                return str.Sp.StartsWith(t.Sp) && str.OnBoundary(t.L);
-            }
-            var m = MatchAt(x, str, 0);
+                return ((RString)s.O).Glance(KeepingMatch(prefix, ToStr), static (str, t) =>
+                {
+                    REnc.Need(str, t);
+                    return str.Sp.StartsWith(t.Sp) && str.OnBoundary(t.L);
+                });
+            var m = MatchAt(x, S(s), 0);
             lastM = m;
             return m != null;
         }
@@ -787,7 +838,8 @@ public static partial class RT
     static RString Joinable(RString s, Value v)
     {
         var t = ToStr(v);
-        REnc.Need(s, t);
+        if (!s.Fits(t))
+            REnc.Need(s, t);
         return t;
     }
 
@@ -811,24 +863,43 @@ public static partial class RT
         return new RString(b) { Enc = e };
     }
 
-    static void Splice(RString s, int at, int n, RString t)
+    static RString Spliced(RString s, int at, int n, RString t)
     {
         var e = REnc.Need(s, t);
         var r = new byte[s.L - n + t.L];
         s.B.AsSpan(0, at).CopyTo(r);
         t.Sp.CopyTo(r.AsSpan(at));
         s.B.AsSpan(at + n, s.L - at - n).CopyTo(r.AsSpan(at + t.L));
-        s.Set(r);
-        s.Enc = e;
+        return new RString(r) { Enc = e };
     }
 
-    static Value SubChars(RString s, long i, long n)
+    static Value SubChars(RString s, long i, long n) => PlaceOf(s, i, n) is var (from, to) ? s.Sub(from, to) : Nil;
+
+    /// <summary>What str[*a] means, as byte positions, or null for nil. Not for a Regexp.</summary>
+    static (int From, int To)? PartAt(RString str, Value[] a)
+    {
+        if (a.Length == 2)
+            return PlaceOf(str, ToLong(a[0]), ToLong(a[1]));
+        if (a[0].O is RRange r)
+            return RangeOf(r, str.Chars()) is { } q ? PlaceOf(str, q.Start, q.Length) : null;
+        if (a[0].O is RString)
+        {
+            var t = Joinable(str, a[0]);
+            return str.Find(t, 0) is var at and >= 0 ? (at, at + t.L) : null;
+        }
+        long i = ToLong(a[0]);
+        int len = str.Chars();
+        return i < -len || i >= len ? null : PlaceOf(str, i, 1);
+    }
+
+    /// <summary>The byte positions of up to n characters from the i-th on, or null if it is outside.</summary>
+    static (int From, int To)? PlaceOf(RString s, long i, long n)
     {
         int len = s.Chars();
         if (i < 0)
             i += len;
         if (n < 0 || i < 0 || i > len)
-            return Nil;
+            return null;
         int from = s.ByteOff((int)i),
             to = from;
         if (s.OneByte)
@@ -836,7 +907,7 @@ public static partial class RT
         else
             while (n-- > 0 && to < s.L)
                 to += s.CharLen(to);
-        return s.Sub(from, to);
+        return (from, to);
     }
 
     static IEnumerable<Value> EachChar(RString s)
@@ -1565,8 +1636,7 @@ public static partial class RT
             }
             if (!any)
                 return null;
-            res.Set(b);
-            return res;
+            return res.New(b);
         }
         var o = new List<byte>(s.L);
         int last = -1;
@@ -1597,8 +1667,7 @@ public static partial class RT
         }
         if (!changed)
             return null;
-        res.Set(o.ToArray());
-        return res;
+        return res.New(o.ToArray());
     }
 
     // ---- inspect and dump
@@ -1633,6 +1702,7 @@ public static partial class RT
 
     public static RString InspectStr(RString s)
     {
+        s = s.Settled;
         var o = new RString(new byte[s.L + 2], 0);
         o.Append("\""u8);
         var e = s.Enc ?? REnc.Utf8;

@@ -3,15 +3,22 @@ using System.Runtime.CompilerServices;
 namespace Boule.Runtime;
 
 /// <summary>
-/// An Array or Hash. In Ruby several threads may use one without a Mutex: each built-in method runs as a whole, unless it calls
+/// An Array, Hash or String. In Ruby several threads may use one without a Mutex: each built-in method runs as a whole, unless it calls
 /// Ruby code. Here threads really run at the same time, so once there can be a second one (RT.Threads):
 /// - Who changes it first calls Hold, which lets one thread in at a time.
 /// - Who reads does not wait for other readers and changes nothing in memory. It notes the version, reads, and starts again if the
 ///   version is another one by then.
-/// While holding, do nothing that can wait for another Array or Hash or run Ruby code: that could wait forever.
+/// While holding, do nothing that can wait for another Array or Hash or run Ruby code: that could wait forever. Reading or changing a String is
+/// allowed while holding an Array or Hash, because who holds a String never waits for anything.
 /// </summary>
 public abstract class RShared(RClass c) : RBasic(c)
 {
+    // Only RString uses these three. They are here because they fit between Frozen and the version; in RString itself they would make
+    // every string 8 bytes larger.
+    private protected byte encoding,
+        flags;
+    private protected bool shared;
+
     int version; // odd while a thread is changing the contents. Stays 0 as long as there is one thread
 
     public readonly ref struct Holder
@@ -67,6 +74,16 @@ public abstract class RShared(RClass c) : RBasic(c)
         int v = version;
         next = v + 2;
         return (v & 1) == 0 && Interlocked.CompareExchange(ref version, v + 1, v) == v;
+    }
+
+    /// <summary>TryHold, unless the contents have changed since this version.</summary>
+    protected bool TryHoldAt(int seen) => Interlocked.CompareExchange(ref version, seen + 1, seen) == seen;
+
+    /// <summary>For an object that keeps the contents of another one: the version that this had.</summary>
+    protected int VersionOfOrigin
+    {
+        get => version;
+        init => version = value;
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

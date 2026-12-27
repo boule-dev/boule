@@ -238,23 +238,7 @@ public static unsafe class FfiConvert
         var s = ToStr(v);
         if (s.Sp.Contains((byte)0))
             throw Err(CArgumentError, "string contains null byte");
-        return ref Terminated(s, false);
-    }
-
-    /// <summary>The bytes with a zero after them, as C expects.</summary>
-    static ref byte Terminated(RString s, bool written)
-    {
-        var bytes = s.B;
-        if (s.L == bytes.Length || s.Shared && (written || bytes[s.L] != 0))
-        {
-            bytes = new byte[s.L + 1];
-            s.Sp.CopyTo(bytes);
-            s.B = bytes;
-            s.Shared = false;
-        }
-        else if (bytes[s.L] != 0)
-            bytes[s.L] = 0;
-        return ref MemoryMarshal.GetArrayDataReference(bytes);
+        return ref MemoryMarshal.GetArrayDataReference(s.Terminated(false));
     }
 
     /// <summary>For :pointer and :buffer. C may also write to a String.</summary>
@@ -273,7 +257,7 @@ public static unsafe class FfiConvert
                 case FfiStruct:
                     return ref Unsafe.NullRef<byte>();
                 case RString s:
-                    return ref Terminated(s, true);
+                    return ref MemoryMarshal.GetArrayDataReference(s.Terminated(true));
             }
             if (v.IsNil)
                 return ref Unsafe.NullRef<byte>();
