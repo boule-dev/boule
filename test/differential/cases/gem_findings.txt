@@ -1,0 +1,15 @@
+### array_function
+class T1; def to_ary = [1]; def to_a = [2]; end
+class T2; def to_ary = nil; def to_a = [2]; end
+class T3; def to_ary = 3; end
+class T4; def to_a = nil; end
+class T5; def to_a = 5; end
+class T6; def method_missing(n, *a) = n == :to_ary ? [7] : super; def respond_to_missing?(n, p) = n == :to_ary; end
+class T7; private def to_ary = [8]; end
+class T8; private def to_a = [9]; end
+class T9 < BasicObject; def to_ary = [1]; end
+[T1, T2, T3, T4, T5, T6, T7, T8, T9].each { |c| x = c.new; p [c, (begin; r = Array(x); r.size == 1 && !(Integer === r[0]) ? :self : r; rescue => e; [e.class, e.message]; end)]
+  p [:splat, (begin; r = [*x]; r.size == 1 && !(Integer === r[0]) ? :self : r; rescue => e; [e.class, e.message]; end)] unless c == T9 }
+p Array(nil), Array({a: 1}), Array(1..3), Array("a"), Array([1])
+class Array2 < Array; end
+p Array(Array2[1]).class

@@ -1487,7 +1487,7 @@ public static partial class RT
             return Quietly(opt, () => KernelFloat(a[0]));
         });
         D1(K, "String", (s, a) => V(ToS(a)));
-        D1(K, "Array", (s, a) => ToA(a));
+        D1(K, "Array", (s, a) => TryAry(a) ?? ToA(a));
         DN(K, "test", (s, b, a) => TestFile(a));
         D0(K, "gc", s => Nil);
         Cl("Process", null, true);
