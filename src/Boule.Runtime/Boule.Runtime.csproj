@@ -3,4 +3,23 @@
     <ProjectReference Include="../Boule.Loupe/Boule.Loupe.csproj" />
     <None Include="prelude.rb" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
+
+  <!-- as constants, because every program defines RUBY_REVISION and the like, and reading them from the assembly takes a while -->
+  <Target Name="WriteBuildInfo" BeforeTargets="CoreCompile" DependsOnTargets="GetAssemblyVersion;InitializeSourceControlInformation">
+    <PropertyGroup>
+      <BuildInfoFile>$(IntermediateOutputPath)BuildInfo.g.cs</BuildInfoFile>
+      <BuildRevision>$(SourceRevisionId)</BuildRevision>
+      <BuildRevision Condition="'$(BuildRevision)'==''">HEAD</BuildRevision>
+    </PropertyGroup>
+    <ItemGroup>
+      <BuildInfoLine Include="namespace Boule.Runtime%3B" />
+      <BuildInfoLine Include="static class BuildInfo" />
+      <BuildInfoLine Include="{" />
+      <BuildInfoLine Include="    public const string Version = &quot;$([System.Version]::Parse('$(AssemblyVersion)').ToString(3))&quot;, Revision = &quot;$(BuildRevision)&quot;%3B" />
+      <BuildInfoLine Include="}" />
+      <Compile Include="$(BuildInfoFile)" />
+      <FileWrites Include="$(BuildInfoFile)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(BuildInfoFile)" Lines="@(BuildInfoLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
 </Project>

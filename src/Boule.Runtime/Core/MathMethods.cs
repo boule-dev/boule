@@ -134,19 +134,19 @@ public static partial class RT
         {
             D1(m, name, (s, a) => f(DD(a)));
         }
-        F("sin", Math.Sin);
-        F("cos", Math.Cos);
-        F("tan", Math.Tan);
+        F("sin", x => Math.Sin(x));
+        F("cos", x => Math.Cos(x));
+        F("tan", x => Math.Tan(x));
         F("asin", x => Math.Asin(InDomain(x, -1, 1, "asin")));
         F("acos", x => Math.Acos(InDomain(x, -1, 1, "acos")));
-        F("atan", Math.Atan);
-        F("sinh", Math.Sinh);
-        F("cosh", Math.Cosh);
-        F("tanh", Math.Tanh);
-        F("asinh", Math.Asinh);
+        F("atan", x => Math.Atan(x));
+        F("sinh", x => Math.Sinh(x));
+        F("cosh", x => Math.Cosh(x));
+        F("tanh", x => Math.Tanh(x));
+        F("asinh", x => Math.Asinh(x));
         F("acosh", x => Math.Acosh(InDomain(x, 1, double.PositiveInfinity, "acosh")));
         F("atanh", x => Math.Atanh(InDomain(x, -1, 1, "atanh")));
-        F("exp", Math.Exp);
+        F("exp", x => Math.Exp(x));
         F("expm1", x => NativeMath.Expm1(x));
         F("cbrt", CubeRoot);
         F("erf", x => NativeMath.Erf(x));

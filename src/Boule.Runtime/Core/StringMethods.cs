@@ -876,13 +876,18 @@ public static partial class RT
             yield return s.New(s.Enc.Net.GetBytes((string)e.Current));
     }
 
-    static readonly bool[] space = Enumerable
-        .Range(0, 256)
-        .Select(b => b is 0 or 9 or 10 or 11 or 12 or 13 or 32)
-        .ToArray();
+    static readonly bool[] space = Bytes("\0\t\n\v\f\r "u8);
 
     // split's idea of white space leaves out the null byte
-    static readonly bool[] gap = Enumerable.Range(0, 256).Select(b => b != 0 && space[b]).ToArray();
+    static readonly bool[] gap = Bytes("\t\n\v\f\r "u8);
+
+    static bool[] Bytes(ReadOnlySpan<byte> these)
+    {
+        var r = new bool[256];
+        foreach (byte b in these)
+            r[b] = true;
+        return r;
+    }
 
     static RString Strip(RString s, Value[] sets, bool left, bool right)
     {

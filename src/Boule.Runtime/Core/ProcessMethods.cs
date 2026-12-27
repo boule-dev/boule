@@ -42,33 +42,43 @@ public static partial class RT
             Maximum;
     }
 
-    static readonly (string Name, int Number)[] signals = NumberedNames(
-        OperatingSystem.IsWindows() ? "EXIT:0 INT:2 ILL:4 ABRT:22 FPE:8 KILL:9 SEGV:11 TERM:15"
-        : OperatingSystem.IsLinux()
-            ? "EXIT:0 HUP:1 INT:2 QUIT:3 ILL:4 TRAP:5 ABRT:6 IOT:6 FPE:8 KILL:9 BUS:7 SEGV:11 SYS:31 PIPE:13 ALRM:14 TERM:15 URG:23 "
-                + "STOP:19 TSTP:20 CONT:18 CHLD:17 CLD:17 TTIN:21 TTOU:22 IO:29 XCPU:24 XFSZ:25 VTALRM:26 PROF:27 WINCH:28 USR1:10 "
-                + "USR2:12 PWR:30 POLL:29"
-        : "EXIT:0 HUP:1 INT:2 QUIT:3 ILL:4 TRAP:5 ABRT:6 IOT:6 EMT:7 FPE:8 KILL:9 BUS:10 SEGV:11 SYS:12 PIPE:13 ALRM:14 TERM:15 "
-            + "URG:16 STOP:17 TSTP:18 CONT:19 CHLD:20 CLD:20 TTIN:21 TTOU:22 IO:23 XCPU:24 XFSZ:25 VTALRM:26 PROF:27 WINCH:28 "
-            + "INFO:29 USR1:30 USR2:31"
-    );
+    /// <summary>In a class of their own, because few programs need them.</summary>
+    static class Numbered
+    {
+        public static readonly (string Name, int Number)[] Signals = NumberedNames(
+            OperatingSystem.IsWindows() ? "EXIT:0 INT:2 ILL:4 ABRT:22 FPE:8 KILL:9 SEGV:11 TERM:15"
+            : OperatingSystem.IsLinux()
+                ? "EXIT:0 HUP:1 INT:2 QUIT:3 ILL:4 TRAP:5 ABRT:6 IOT:6 FPE:8 KILL:9 BUS:7 SEGV:11 SYS:31 PIPE:13 ALRM:14 TERM:15 URG:23 "
+                    + "STOP:19 TSTP:20 CONT:18 CHLD:17 CLD:17 TTIN:21 TTOU:22 IO:29 XCPU:24 XFSZ:25 VTALRM:26 PROF:27 WINCH:28 USR1:10 "
+                    + "USR2:12 PWR:30 POLL:29"
+            : "EXIT:0 HUP:1 INT:2 QUIT:3 ILL:4 TRAP:5 ABRT:6 IOT:6 EMT:7 FPE:8 KILL:9 BUS:10 SEGV:11 SYS:12 PIPE:13 ALRM:14 TERM:15 "
+                + "URG:16 STOP:17 TSTP:18 CONT:19 CHLD:20 CLD:20 TTIN:21 TTOU:22 IO:23 XCPU:24 XFSZ:25 VTALRM:26 PROF:27 WINCH:28 "
+                + "INFO:29 USR1:30 USR2:31"
+        );
 
-    static readonly (string Name, int Number)[] resources = NumberedNames(
-        OperatingSystem.IsWindows() ? ""
-        : OperatingSystem.IsLinux()
-            ? "CPU:0 FSIZE:1 DATA:2 STACK:3 CORE:4 RSS:5 NPROC:6 NOFILE:7 MEMLOCK:8 AS:9 SIGPENDING:11 MSGQUEUE:12 NICE:13 "
-                + "RTPRIO:14 RTTIME:15"
-        : "CPU:0 FSIZE:1 DATA:2 STACK:3 CORE:4 AS:5 RSS:5 MEMLOCK:6 NPROC:7 NOFILE:8"
-    );
+        public static readonly (string Name, int Number)[] Resources = NumberedNames(
+            OperatingSystem.IsWindows() ? ""
+            : OperatingSystem.IsLinux()
+                ? "CPU:0 FSIZE:1 DATA:2 STACK:3 CORE:4 RSS:5 NPROC:6 NOFILE:7 MEMLOCK:8 AS:9 SIGPENDING:11 MSGQUEUE:12 NICE:13 "
+                    + "RTPRIO:14 RTTIME:15"
+            : "CPU:0 FSIZE:1 DATA:2 STACK:3 CORE:4 AS:5 RSS:5 MEMLOCK:6 NPROC:7 NOFILE:8"
+        );
 
-    static (string, int)[] NumberedNames(string list) =>
-        [
-            .. list.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Select(x => x.Split(':'))
-                .Select(x => (x[0], int.Parse(x[1]))),
-        ];
+        static (string, int)[] NumberedNames(string list)
+        {
+            // Not with Select: .NET has no precompiled code for it with tuples, and every program would wait for that.
+            var words = list.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            var r = new (string, int)[words.Length];
+            for (int i = 0; i < r.Length; i++)
+            {
+                int colon = words[i].IndexOf(':');
+                r[i] = (words[i][..colon], int.Parse(words[i].AsSpan(colon + 1)));
+            }
+            return r;
+        }
+    }
 
-    static string SignalName(long number) => signals.FirstOrDefault(x => x.Number == number).Name;
+    static string SignalName(long number) => Numbered.Signals.FirstOrDefault(x => x.Number == number).Name;
 
     /// <summary>The number of a signal given as a number or as a name like "INT", "SIGINT" or :INT. "-INT" gives the negative number.</summary>
     static int SignalNumber(Value v)
@@ -83,7 +93,7 @@ public static partial class RT
         var bare = group ? name[1..] : name;
         if (bare.StartsWith("SIG"))
             bare = bare[3..];
-        foreach (var (known, number) in signals)
+        foreach (var (known, number) in Numbered.Signals)
             if (known == bare && number != 0)
                 return group ? -number : number;
         throw Err(CArgumentError, $"unsupported signal '{(group ? "-" : "")}SIG{bare}'");
@@ -139,20 +149,20 @@ public static partial class RT
             DA(p, "getsid", 0, 1, (s, b, a) => (long)Checked(NativeProcess.getsid(a.Length > 0 ? ToInt(a[0]) : 0), ""));
         }
 
-        foreach (var (name, number) in resources)
+        foreach (var (name, number) in Numbered.Resources)
             c.K["RLIMIT_" + name] = (long)number;
         var infinity = Big(OperatingSystem.IsLinux() ? ulong.MaxValue : long.MaxValue);
         foreach (var name in new[] { "RLIM_INFINITY", "RLIM_SAVED_CUR", "RLIM_SAVED_MAX" })
             c.K[name] = infinity;
         D1(p, "getrlimit", (s, a) =>
         {
-            if (resources.Length == 0)
+            if (Numbered.Resources.Length == 0)
                 throw Err(CNotImpl, "getrlimit() function is unimplemented on this machine");
             int resource;
             if ((a.O is RSymbol ? Str(a) : TryStr(a)?.ToString()) is { } name)
             {
-                int i = Array.FindIndex(resources, x => x.Name == name);
-                resource = i >= 0 ? resources[i].Number : throw Err(CArgumentError, "invalid resource name: " + name);
+                int i = Array.FindIndex(Numbered.Resources, x => x.Name == name);
+                resource = i >= 0 ? Numbered.Resources[i].Number : throw Err(CArgumentError, "invalid resource name: " + name);
             }
             else
                 resource = ToInt(a);
@@ -196,7 +206,7 @@ public static partial class RT
         D0(p, "list", s =>
         {
             var h = new RHash();
-            foreach (var (name, number) in signals)
+            foreach (var (name, number) in Numbered.Signals)
                 h.Set(V(name), (long)number);
             return h;
         });

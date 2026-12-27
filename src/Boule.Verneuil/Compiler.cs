@@ -39,10 +39,10 @@ public sealed class Compiler
     /// <summary>A method of the runtime for the code to call. Later versions of Boule must keep it; see CompiledCodeAttribute.</summary>
     internal static MethodInfo Method(Type type, string name)
     {
-        if (methods.TryGetValue((type, name), out var m))
+        if (methods.TryGetValue(new(type, name), out var m))
             return m;
         m = type.GetMethod(name) ?? throw new MissingMethodException(type.Name, name);
-        return methods[(type, name)] = Kept(m);
+        return methods[new(type, name)] = Kept(m);
     }
 
     internal static ConstructorInfo Constructor(Type type, params Type[] parameters) =>
@@ -56,7 +56,10 @@ public sealed class Compiler
                 $"compiled code may not use {member.DeclaringType.Name}.{member.Name}, which has no [CompiledCode]"
             );
 
-    static readonly Dictionary<(Type, string), MethodInfo> methods = new();
+    // a type of our own as the key: for a tuple of two references, .NET would compile the comparer at every start
+    readonly record struct MethodName(Type Type, string Name);
+
+    static readonly Dictionary<MethodName, MethodInfo> methods = new();
 
     internal FieldBuilder Const(object o)
     {
@@ -126,6 +129,7 @@ public sealed class Compiler
     /// <summary>Null without a cache, also if there is no such directory.</summary>
     static string CacheDirectory() =>
         Environment.GetEnvironmentVariable("BOULE_CACHE") is { Length: > 0 } given && Directory.Exists(given) ? Path.GetFullPath(given) : null;
+
     public static double ParseMs,
         EmitMs;
     public static bool Hit;
@@ -179,7 +183,7 @@ public sealed class Compiler
         {
             if (root.Data >= 0)
                 RT.DefineData(src, root.Data);
-            if (src.AsSpan().IndexOf("TOPLEVEL_BINDING"u8) >= 0)
+            if (Mentions(src, "TOPLEVEL_BINDING"u8))
                 KeepTopLevel(root);
         }
         ParseMs += w.Elapsed.TotalMilliseconds;
@@ -1123,6 +1127,15 @@ public sealed class Compiler
         return found;
     }
 
+    internal static bool Mentions(ReadOnlySpan<byte> source, ReadOnlySpan<byte> word)
+    {
+        // Not IndexOf: .NET has no precompiled code for it, and every program would wait for that.
+        for (int i = 0; i <= source.Length - word.Length; i++)
+            if (source[i] == word[0] && source.Slice(i, word.Length).SequenceEqual(word))
+                return true;
+        return false;
+    }
+
     /// <summary>Lets TOPLEVEL_BINDING know the variables of the main program, if that mentions it.</summary>
     static void KeepTopLevel(ProgramNode main) =>
         ((StatementsNode)main.statements).body =
@@ -1526,7 +1539,9 @@ sealed partial class Fn
     readonly FieldBuilder ef;
     LocalBuilder ret;
     Label retL;
-    readonly Dictionary<(Scope, string), LocalBuilder> loc = new();
+    readonly record struct Local(Scope Scope, string Name);
+
+    readonly Dictionary<Local, LocalBuilder> loc = new();
     readonly Stack<LocalBuilder> free = new();
     static readonly Type V = typeof(Value);
 
@@ -1770,7 +1785,7 @@ sealed partial class Fn
     }
 
     LocalBuilder Loc(string n, Scope q) =>
-        loc.TryGetValue((q, n), out var l) ? l : throw new Exception("local " + n);
+        loc.TryGetValue(new(q, n), out var l) ? l : throw new Exception("local " + n);
 
     void StL(string n, uint d, LocalBuilder v)
     {
@@ -1807,9 +1822,9 @@ sealed partial class Fn
 
     LocalBuilder Decl(string n, Scope q)
     {
-        if (loc.TryGetValue((q, n), out var l))
+        if (loc.TryGetValue(new(q, n), out var l))
             return l;
-        l = loc[(q, n)] = g.DeclareLocal(V);
+        l = loc[new(q, n)] = g.DeclareLocal(V);
         if (C.Doc != null && !(n[0] == '*' && n.Length > 1 && char.IsDigit(n[1])))
             l.SetLocalSymInfo(n);
         return l;
@@ -3984,7 +3999,7 @@ sealed partial class Fn
         {
             if (q.Shares)
                 continue;
-            if (q.F.ContainsKey(name) || loc.ContainsKey((q, name)))
+            if (q.F.ContainsKey(name) || loc.ContainsKey(new(q, name)))
                 break; // a block can have a * of its own
             depth++;
         }
@@ -6063,7 +6078,7 @@ public sealed class CompilerHost : ICompilerHost
     /// <summary>Prism does this for files, but it does not know what is around code for eval.</summary>
     static void CheckYields(Node root, byte[] source, string file, bool inMethod)
     {
-        if (source.AsSpan().IndexOf("yield"u8) >= 0)
+        if (Compiler.Mentions(source, "yield"u8))
             Check(root, inMethod);
 
         void Check(Node n, bool inMethod)

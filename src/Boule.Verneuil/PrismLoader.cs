@@ -224,7 +224,7 @@ public unsafe partial class Loader
 
     int Index(int offset)
     {
-        int i = Array.BinarySearch(lines, offset);
+        int i = lines.AsSpan().BinarySearch(offset);
         return i < 0 ? ~i - 1 : i;
     }
 
@@ -323,7 +323,7 @@ public unsafe partial class Loader
         return root;
     }
 
-    bool Contains(ReadOnlySpan<byte> name) => src.AsSpan().IndexOf(name) >= 0;
+    bool Contains(ReadOnlySpan<byte> name) => Compiler.Mentions(src, name);
 
     internal static bool CallsRefinementMethod(Node n)
     {
