@@ -77,3 +77,40 @@ require "json"; r = Random.new(5); sum = 0
   t = JSON.generate(x); sum = (sum * 31 + t.sum) % 2**61; puts t if i % 100 < 5; p [x, t] if t.to_f != x
 end
 p sum, JSON.generate([5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 1e23, 9e15, 1e15, 1e14, 0.1 + 0.2, 100.0, -0.0, 123456789012345680.0, 1e-7, 5e-5])
+### reopen_standard_streams
+require "tempfile"
+def t1(flush)
+  t = Tempfile.new("out"); o = $stdout.dup
+  $stdout.reopen t
+  $stdout.puts "x"
+  system "echo hi"
+  $stdout.puts "y"
+  $stdout.flush if flush
+  yield t if block_given?
+  s = File.read(t.path)
+  $stdout.reopen o
+  p s, t.pos, File.read(t.path)
+end
+t1(true); t1(false)
+t1(true) { $stdout.rewind }
+t1(true) { |t| t.read }
+def with(io, *a)
+  o = io.dup; io.reopen(*a); r = begin; yield; rescue => e; [e.class, e.message.sub(/\/tmp\S*/, "F")]; end; io.reopen(o); r
+end
+f = Tempfile.new("q").path
+R = []
+R << with($stdout, f, "w") { $stdout.puts "abc"; [$stdout.pos, ($stdout.read rescue $!.class), $stdout.rewind, $stdout.write("X"), $stdout.pos, File.read(f)] }
+R << with($stdout, f, "w+") { $stdout.puts "abc\ndef"; $stdout.rewind; [$stdout.gets, $stdout.puts("12"), $stdout.read, $stdout.pos, $stdout.eof?, $stdout.seek(-2, IO::SEEK_END), $stdout.read, $stdout.lineno] rescue $! }
+R << File.read(f)
+R << with($stdout, f, "a+") { $stdout.print "end"; $stdout.rewind; [$stdout.readline, $stdout.print("more"), $stdout.pos, File.size(f)] }
+R << File.read(f)
+R << with($stderr, f, "r+") { warn "W"; $stderr.puts "é"; $stderr.pos = 1; [$stderr.getc, $stderr.read(3), $stderr.pos, $stderr.sync] }
+R << with($stdout, File.open(f, "r+")) { $stdout.seek(2); print "zz"; [$stdout.tell, $stdout.sysseek(0), $stdout.sysread(4), $stdout.pread(2, 1)] }
+R << File.read(f)
+R << with($stdout, f, "w+") { system "echo one"; $stdout.puts "two"; system "echo three"; $stdout.flush; $stdout.rewind; [$stdout.readlines, $stdout.class, $stdout.path == f] }
+R << with($stdout, f, "w+") { $stdout.write "a" * 100_000; $stdout.rewind; $stdout.read.size }
+R << with($stdout, f, "w+") { $stdout.puts "k"; $stdout.rewind; $stdout.ungetc "é"; [$stdout.read, $stdout.isatty, $stdout.fileno, $stdout.stat.size, $stdout.binmode.pos, $stdout.fsync] }
+R << with($stdout, f, "w+") { $stdout.puts "abc"; [$stdout.pwrite("X", 1), $stdout.pread(3, 0), $stdout.tell] }
+%w[w+ a+ r+].product(%w[w a w+]) { |a, b| R << with($stdout, f, a) { $stdout.reopen(f, b); $stdout.print "k"; $stdout.flush; File.read(f) } << with($stderr, f, a) { $stderr.reopen(f, b); $stderr.print "k"; $stderr.flush; File.read(f) } }
+r, w = IO.pipe; R << with($stdout, w) { $stdout.rewind }
+R.each { |x| p x }

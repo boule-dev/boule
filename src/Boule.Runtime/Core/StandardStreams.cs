@@ -121,21 +121,43 @@ public sealed class StandardStream(Stream inner, string name, int size) : Stream
         return SignalsUnread ? RT.EndsBySignal(error) : error;
     }
 
-    public override bool CanRead => false;
-    public override bool CanSeek => false;
-    public override bool CanWrite => true;
-    public override long Length => throw new NotSupportedException();
-    public override long Position
+    // ---- for when this is a file. The caller handles an IOException, and nobody else reads meanwhile
+
+    /// <summary>After reopen: what the program may do with the descriptor now.</summary>
+    internal void Allow(FileAccess access)
     {
-        get => throw new NotSupportedException();
-        set => throw new NotSupportedException();
+        if (inner is UnixStream unix)
+            inner = new UnixStream(unix.Handle, access) { Steady = true };
     }
 
-    public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    /// <summary>The descriptor, after all that has been written before.</summary>
+    Stream Settled
+    {
+        get
+        {
+            lock (gate)
+                Empty();
+            return inner;
+        }
+    }
 
-    public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+    public override bool CanRead => inner.CanRead;
+    public override bool CanSeek => inner.CanSeek;
+    public override bool CanWrite => true;
+    public override long Length => Settled.Length;
+    public override long Position
+    {
+        get => Settled.Position;
+        set => Settled.Position = value;
+    }
 
-    public override void SetLength(long value) => throw new NotSupportedException();
+    public override int Read(Span<byte> to) => Settled.Read(to);
+
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
+
+    public override long Seek(long offset, SeekOrigin origin) => Settled.Seek(offset, origin);
+
+    public override void SetLength(long value) => Settled.SetLength(value);
 }
 
 /// <summary>An IO or a File.</summary>
