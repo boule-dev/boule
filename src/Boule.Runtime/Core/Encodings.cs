@@ -41,6 +41,11 @@ public sealed class REnc : RObject
     }
 
     public static readonly List<REnc> All = new();
+
+    /// <summary>Strings store these numbers. They start at 1.</summary>
+    internal static readonly REnc[] ByNumber = new REnc[256];
+    internal byte Number;
+
     static readonly Dictionary<string, REnc> byName = new(StringComparer.OrdinalIgnoreCase);
     public static REnc Utf8,
         Binary,
@@ -57,6 +62,7 @@ public sealed class REnc : RObject
     {
         var e = new REnc(name, kind, net ?? name, big, dummy, aliases);
         All.Add(e);
+        ByNumber[e.Number = checked((byte)All.Count)] = e;
         byName[name] = e;
         foreach (var a in aliases)
             byName[a] = e;

@@ -15,7 +15,12 @@ using static RT;
 public class RBasic
 {
     public RClass Class;
-    public Shape Shape;
+
+    /// <summary>
+    /// What nearly every object has, in one field: the shape of an RObject, the array of an RString, RArray or RHash. The type
+    /// of the object says which, but comparing this with a shape needs no look at the type.
+    /// </summary>
+    internal object Content;
     public bool Frozen;
 
     public RBasic() { }
@@ -184,30 +189,20 @@ public sealed class Shape
     }
 }
 
-public class RObject : RBasic
+public partial class RObject : RBasic
 {
-    // the instance variables; Shape.Idx says which is where
-    Slot s0,
-        s1,
-        s2,
-        s3;
-    MoreSlots more;
-
     public RObject(RClass c)
         : base(c)
     {
         Shape = Shape.Root;
     }
 
-    [MethodImpl(256)]
-    public ref Slot Slot(int i)
+    public Shape Shape
     {
-        if ((uint)i < 4)
-            return ref Unsafe.Add(ref s0, i);
-        return ref More[i - 4];
+        [MethodImpl(256)]
+        get => Unsafe.As<Shape>(Content);
+        set => Content = value;
     }
-
-    MoreSlots More => more ?? Interlocked.CompareExchange(ref more, new MoreSlots(), null) ?? more;
 
     /// <summary>
     /// Changes the shape unless another thread did so first; if it returns false, look at the new one. Adds a variable
@@ -217,8 +212,8 @@ public class RObject : RBasic
     public bool Reshape(Shape from, Shape to)
     {
         if (Threads)
-            return Interlocked.CompareExchange(ref Shape, to, from) == from;
-        Shape = to;
+            return Interlocked.CompareExchange(ref Content, to, from) == from;
+        Content = to;
         return true;
     }
 }
@@ -397,6 +392,9 @@ public class RClass : RObject
     public RClass[] Anc;
     HashSet<RClass> manyAnc; // the same, only if there are many: .NET classes with their interfaces
     public int CacheEpoch;
+
+    /// <summary>How many slots new objects have room for.</summary>
+    internal readonly SlotEstimate Room = new();
     public Dictionary<string, Code> Cache = new();
     public Site InitSite;
 
@@ -1508,7 +1506,7 @@ public sealed class AttrR : M0
     {
         var o = s.O;
         var at = last;
-        if (o != null && o.Shape == at.Shape)
+        if (o != null && o.Content == at.Shape)
             return Unsafe.As<RObject>(o).Slot(at.Index).Get();
         if (o is RObject r && r.Shape is var shape && shape.Idx.TryGetValue(iv, out int i))
         {
@@ -2460,7 +2458,7 @@ public static partial class RT
     {
         var o = self.O;
         var at = s.LastRead;
-        if (o != null && o.Shape == at.Shape)
+        if (o != null && o.Content == at.Shape)
             return Unsafe.As<RObject>(o).Slot(at.Index).Get();
         return IvSlow(s, self);
     }
@@ -2491,7 +2489,7 @@ public static partial class RT
     {
         var o = self.O;
         var at = s.LastWrite;
-        if (o != null && o.Shape == at.From && !o.Frozen)
+        if (o != null && o.Content == at.From && !o.Frozen)
         {
             var r = Unsafe.As<RObject>(o);
             if (at.To == at.From || r.Reshape(at.From, at.To))
@@ -3248,7 +3246,7 @@ public static partial class RT
 
     public static RObject MkExc(RClass c, string m)
     {
-        var e = new RObject(c);
+        var e = RObject.New(c);
         IvPut(e, "@__msg", m);
         return e;
     }
@@ -3256,7 +3254,7 @@ public static partial class RT
     /// <param name="m">A String that keeps its encoding.</param>
     public static RObject MkExc(RClass c, RString m)
     {
-        var e = new RObject(c);
+        var e = RObject.New(c);
         IvPut(e, "@__msg", m);
         return e;
     }
@@ -3375,7 +3373,7 @@ public static partial class RT
         if (c.IsMod)
             throw Err(CNoMethodError, "undefined method 'new' for " + Desc(c));
         if (c.Fields != null)
-            return new RStruct(c, c.Fields);
+            return RStruct.New(c);
         for (var k = c; k != null; k = k.CopyOf ?? k.Super)
         {
             if (k == CObject)
@@ -3406,7 +3404,7 @@ public static partial class RT
             )
                 throw Err(CTypeError, $"allocator undefined for {c.Label}");
         }
-        return new(AllocatorOf(c)?.Invoke(c) ?? new RObject(c));
+        return new(AllocatorOf(c)?.Invoke(c) ?? RObject.New(c));
     }
 
     static Func<RClass, RBasic> AllocatorOf(RClass c)

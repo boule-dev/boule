@@ -735,7 +735,7 @@ public static partial class RT
             long n = Length();
             if (c.Fields == null)
                 throw Err(CTypeError, $"class {c.Label} not a struct");
-            var s = new RStruct(c, c.Fields);
+            var s = RStruct.New(c);
             if (n != s.Count)
                 throw Err(CTypeError, $"struct {c.Label} not compatible (struct size differs)");
             expected += (n - 1) * 2;
@@ -864,7 +864,7 @@ public static partial class RT
             bool isRational = c == CObject.K["Rational"].O;
             if (isRational || c == CObject.K["Complex"].O)
             {
-                var number = new RObject(c);
+                var number = RObject.New(c);
                 Enter(number);
                 SetNumber(number, isRational, Read());
                 return Leave(number, partial: false);

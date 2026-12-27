@@ -1,0 +1,95 @@
+### object_room
+# objects get room for as many instance variables as the first ones of their class used
+def make(n)
+  c = Class.new
+  c.class_eval("def initialize(x); #{(0...n).map { |i| "@v#{i} = x + #{i}" }.join("; ")}; end; def sum = #{["0", *(0...n).map { |i| "@v#{i}" }].join(" + ")}")
+  c
+end
+(0..20).each do |n|
+  c = make(n)
+  all = (0...12).map { |x| c.new(x) }
+  GC.start
+  p [n, all.map(&:sum), all.last.instance_variables.size, all.last.dup.sum, all.last.clone.sum]
+end
+
+# later objects need more than the first
+class Grows
+  def initialize = @a = 1
+  def fill(n) = n.times { |i| instance_variable_set("@x#{i}", i * i) }
+  def all = instance_variables.map { |v| instance_variable_get(v) }
+end
+few = Array.new(10) { Grows.new }
+few[7].fill(3)
+more = Array.new(3) { Grows.new }
+more[1].fill(14)
+few[0].fill(9)
+last = Array.new(3) { Grows.new }
+last.each { |g| g.fill(20) }
+GC.start
+p few.map(&:all), more.map(&:all), last.map(&:all)
+few[0].remove_instance_variable(:@x3)
+few[0].instance_variable_set(:@again, :new)
+p few[0].all, few[0].instance_variables
+
+# a subclass and a module that add some, and a class that nobody has made objects of
+module Tags; def tag(x) = (@tag = x; self); def tags = @tag; end
+class Wide < Grows
+  include Tags
+  def initialize = (super; @b = "b"; @c = 2.5; @d = nil; @e = 1 << 70)
+end
+wide = (0..9).map { |i| Wide.new.tag(i) }
+p wide.map(&:tags), wide.last.all, wide.last.instance_variables
+p Class.new(Wide).new.tag(:x).all
+
+# structs, with instance variables behind the members
+[1, 2, 3, 4, 5, 6, 7, 8, 9, 12].each do |n|
+  s = Struct.new(*(0...n).map { |i| :"m#{i}" }) { def note(x) = (@note = x; self); def noted = @note }
+  o = s.new(*(0...n)).note("n#{n}")
+  o[n - 1] = "end"
+  GC.start
+  d = o.dup
+  d.note(0)
+  p o, o.noted, d.noted, d == o, o.to_a.size
+end
+
+# exceptions, classes and objects of builtin classes have variables too
+class Oops < StandardError
+  attr_reader :a, :b
+  def initialize(a, b) = (super("oops #{a}"); @a = a; @b = b)
+end
+p((1..8).map { |i| raise Oops.new(i, i * 2) rescue [$!.message, $!.a, $!.b] })
+class Conf; @a = 1; @b = [2]; @c = 3; @d = 4; @e = 5; class << self; attr_accessor :a, :b, :c, :d, :e; end; end
+Conf.e = 6
+p [Conf.a, Conf.b, Conf.c, Conf.d, Conf.e]
+class Text < String; def mark(x) = (@mark = x; self); def marked = @mark; end
+class List < Array; def mark(x) = (@mark = x; self); def marked = @mark; end
+class Moment < Time; def mark(x) = (@mark = x; self); def marked = @mark; end
+p Text.new("a").mark(1).marked, List.new([1]).mark(2).marked, Moment.at(0).mark(3).marked
+m = /b/.match("abc"); m.instance_variable_set(:@mark, 4)
+p m.instance_variable_get(:@mark), m.pre_match
+
+# the same method for objects with different room, and for things that are no plain objects
+module Reads; def read = @a; def write(x) = @a = x; end
+kinds = [make(0), make(1), make(8), Class.new(String), Class.new(Array), Class.new(Hash)]
+kinds.each { |k| k.include(Reads) }
+things = kinds.flat_map { |k| Array.new(6) { |i| k.instance_method(:initialize).owner == k ? k.new(i) : k.new } }
+3.times { |t| things.each_with_index { |o, i| o.write(i * t) }; p things.map(&:read) }
+
+### object_room_threads
+# many threads make the first objects of a class, and give them variables
+20.times do |round|
+  c = Class.new do
+    def initialize(n) = (@a = n; @b = n + 1; @c = n + 2)
+    def extra = (@d = 4; @e = 5; @f = 6; @g = 7; @h = 8; @i = 9; self)
+    def sum = @a + @b + @c + (@d ? @d + @e + @f + @g + @h + @i : 0)
+  end
+  got = 4.times.map { |t| Thread.new { (0...50).map { |i| o = c.new(i); o.extra if (i + t) % 7 == 0; o.sum } } }.map(&:value)
+  want = 4.times.map { |t| (0...50).map { |i| 3 * i + 3 + ((i + t) % 7 == 0 ? 39 : 0) } }
+  puts "round #{round}: wrong" if got != want
+end
+# all add variables to the same objects
+shared = Class.new { def set(k, v) = instance_variable_set("@k#{k}", v); def get(k) = instance_variable_get("@k#{k}") }
+all = Array.new(200) { shared.new }
+4.times.map { |t| Thread.new { all.each { |o| 3.times { |i| o.set(t * 3 + i, [t, i]) } } } }.each(&:join)
+p all.all? { |o| (0...12).all? { |k| o.get(k) == [k / 3, k % 3] } }
+puts "done"

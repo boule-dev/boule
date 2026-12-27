@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Boule.Runtime;
 
 /// <summary>A Ruby string: a mutable byte buffer with an encoding. Only B[0..L] is meaningful.</summary>
@@ -6,7 +8,13 @@ public sealed class RString : RBasic
     /// <summary>What literals and new strings get. Null until the encodings have been created.</summary>
     public static REnc DefaultEnc;
 
-    public byte[] B;
+    public byte[] B
+    {
+        [MethodImpl(256)]
+        get => Unsafe.As<byte[]>(Content);
+        set => Content = value;
+    }
+
     public int L;
 
     /// <summary>
@@ -28,9 +36,23 @@ public sealed class RString : RBasic
 
     /// <summary>What frozen? says.</summary>
     internal bool IsFrozen => Frozen && !Locked;
-    REnc enc;
-    int range; // 0 unknown, 1 ASCII only, 2 valid, 3 broken
+
+    byte encoding; // its number, which takes less space than a reference. 0 means DefaultEnc
+    REnc enc
+    {
+        get => REnc.ByNumber[encoding];
+        set => encoding = value == null ? (byte)0 : value.Number;
+    }
+
+    byte range; // 0 unknown, 1 ASCII only, 2 valid, 3 broken
     int chars = -1;
+
+    void Grow(int capacity)
+    {
+        var all = B;
+        Array.Resize(ref all, capacity);
+        B = all;
+    }
 
     public RString(byte[] b, int l = -1)
         : base(RT.CString)
@@ -80,7 +102,7 @@ public sealed class RString : RBasic
             if ((e == null || e.AsciiCompatible) && System.Text.Ascii.IsValid(Sp))
                 return range = 1;
             if (e == null || e.Kind == REnc.Shape8.Utf8)
-                return range = System.Text.Unicode.Utf8.IsValid(Sp) ? 2 : 3;
+                return range = (byte)(System.Text.Unicode.Utf8.IsValid(Sp) ? 2 : 3);
             for (int i = 0; i < L; )
             {
                 i += e.Len(B, i, L, out bool ok);
@@ -106,7 +128,7 @@ public sealed class RString : RBasic
     public void Append(ReadOnlySpan<byte> s)
     {
         if (L + s.Length > B.Length)
-            Array.Resize(ref B, Math.Max(L + s.Length, B.Length * 2));
+            Grow(Math.Max(L + s.Length, B.Length * 2));
         s.CopyTo(B.AsSpan(L));
         L += s.Length;
         Touch();

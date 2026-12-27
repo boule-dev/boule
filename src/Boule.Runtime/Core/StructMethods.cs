@@ -30,15 +30,33 @@ sealed class StructFields
         index == null ? Array.IndexOf(Members, name) : index.GetValueOrDefault(name, -1);
 }
 
-public sealed class RStruct : RObject
+public class RStruct : RObject
 {
-    internal readonly StructFields Fields;
-
-    internal RStruct(RClass c, StructFields fields)
-        : base(c)
+    /// <summary>As in RObject: the only field, so it is at the same place.</summary>
+    sealed class With<T>(RClass c) : RStruct(c)
+        where T : struct
     {
-        Fields = fields;
-        Shape = fields.Shape; // new slots are nil
+        T slots;
+    }
+
+    internal StructFields Fields => Class.Fields;
+
+    RStruct(RClass c)
+        : base(c) { }
+
+    internal static new RStruct New(RClass c)
+    {
+        RStruct r = c.Fields.Members.Length switch
+        {
+            <= 1 => new With<Slot>(c) { Inside = 1 },
+            2 => new With<Slots2>(c) { Inside = 2 },
+            3 => new With<Slots3>(c) { Inside = 3 },
+            4 => new With<Slots4>(c) { Inside = 4 },
+            <= 6 => new With<Slots6>(c) { Inside = 6 },
+            _ => new With<Slots8>(c) { Inside = 8 },
+        };
+        r.Shape = c.Fields.Shape; // new slots are nil
+        return r;
     }
 
     internal int Count => Fields.Members.Length;

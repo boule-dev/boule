@@ -97,7 +97,7 @@ public static partial class RT
     }
 
     /// <summary>An object with nothing but instance variables.</summary>
-    static bool IsOrdinary(Value v) => v.O != null && v.O.GetType() == typeof(RObject) && !IsOpaque(v.O.Class);
+    static bool IsOrdinary(Value v) => v.O is RObject { IsPlain: true } && !IsOpaque(v.O.Class);
 
     sealed class MarshalWriter(Value to, bool hasTarget)
     {

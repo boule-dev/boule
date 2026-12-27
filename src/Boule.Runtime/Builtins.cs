@@ -966,7 +966,7 @@ public static partial class RT
                 {
                     IoObj => new IoObj(c, null),
                     TimeObj => new TimeObj(c),
-                    RStruct r => new RStruct(c, r.Fields),
+                    RStruct => RStruct.New(c),
                     RandomObj r => r.Copy(c),
                     StatusObj r => new StatusObj(c) { Pid = r.Pid, Raw = r.Raw },
                     RRegexp r => new RRegexp(r.X)
@@ -975,7 +975,7 @@ public static partial class RT
                     },
                     BindObj b => MkBind(b.Variables.Env, b.Variables.Scope, b.Self, b.Home, b.Blk, b.File, b.Line),
                     MethodObj m => m.Copy(c),
-                    _ => (RObject)AllocatorOf(c)?.Invoke(c) ?? new RObject(c),
+                    _ => (RObject)AllocatorOf(c)?.Invoke(c) ?? RObject.New(c),
                 };
                 CopyVariables(o, n);
                 Finalizers.Copy(o, n);
@@ -1114,7 +1114,7 @@ public static partial class RT
             NeedBoundary(S(a[0]), a[1].N);
             return Nil;
         });
-        D1(prim, "allocate", (s, a) => new RObject((RClass)a.O));
+        D1(prim, "allocate", (s, a) => RObject.New((RClass)a.O));
         D1(prim, "warn", (s, a) =>
         {
             Warn(ToS(a));
@@ -1166,7 +1166,7 @@ public static partial class RT
         TrueO.Class = CTrue;
         FalseO.Class = CFalse;
         FloatTag.Class = CFloat;
-        Main = new RObject(CObject);
+        Main = RObject.New(CObject, RObject.MostInside);
         CObject.K["TOPLEVEL_BINDING"] = MkBind(null, new Scope(), Main, new BodyCode(), null, "<main>", 1); // without the variables of the program, until the compiler adds them
         CFloat.K["INFINITY"] = double.PositiveInfinity;
         CFloat.K["NAN"] = double.NaN;
