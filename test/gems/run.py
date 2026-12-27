@@ -32,6 +32,8 @@ FILES = {
     "json/json.gemspec": GEMSPEC.format(name="json", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
     "json/lib/json.rb": "raise 'must not be loaded'\n",
     "json/ext/extconf.rb": "raise 'must not run'\n",
+    "signed/signed.gemspec": GEMSPEC.format(name="signed", version="1.0.0", more='s.cert_chain, s.signing_key = ["../gem-public_cert.pem"], "../gem-private_key.pem"'),
+    "signed/lib/signed.rb": "SIGNED = true\n",
     "app/Gemfile": "source 'https://rubygems.org'\ngem 'hello'\n",
     "app/app.rb": "require 'bundler/setup'\nrequire 'hello'\nputs Hello.to('app'), Gem.loaded_specs['hello'].full_gem_path.sub(Dir.pwd, '')\n",
     "path/Gemfile": "gem 'hello', path: '../hello'\ngem 'json'\n",
@@ -79,6 +81,12 @@ STEPS = [
     (".", "boule inline.rb", 0, ['{"hello":"inline"}']),
     (".", "boule gem uninstall --executables hello", 0, ["Successfully uninstalled hello-1.2.0"]),
     (".", "boule -e 'require \"hello\"'", 1, ["cannot load such file -- hello"]),
+    (".", "boule gem cert --build me@example.com < /dev/null", 0, ["Certificate: ", "Private Key: "]),
+    ("signed", "boule gem build signed.gemspec", 0, ["File: signed-1.0.0.gem"]),
+    (".", "boule gem install --local -P HighSecurity signed/signed-1.0.0.gem", 1, ["root cert /CN=me/DC=example/DC=com is not trusted"]),
+    (".", "boule gem cert --add gem-public_cert.pem", 0, ["Added '/CN=me/DC=example/DC=com'"]),
+    (".", "boule gem install --local -P HighSecurity signed/signed-1.0.0.gem", 0, ["1 gem installed"]),
+    (".", "boule gem install --local -P HighSecurity json/json-99.0.0.gem", 1, ["unsigned gems are not allowed by the High Security policy"]),
 ]
 
 with tempfile.TemporaryDirectory() as root:

@@ -20,13 +20,11 @@ module OpenSSL
   end
 
   module Native
-    # OpenSSL's name, and the class of `digest`
-    DIGESTS = {
-      "MD5" => :MD5, "SHA1" => :SHA1, "SHA256" => :SHA256, "SHA384" => :SHA384, "SHA512" => :SHA512, "RIPEMD160" => :RMD160
-    }.freeze
+    DIGESTS = %w[MD5 SHA1 SHA224 SHA256 SHA384 SHA512 SHA512-224 SHA512-256 SHA3-224 SHA3-256 SHA3-384 SHA3-512 RIPEMD160].freeze
     DIGEST_ALIASES = {
       "SHA-1" => "SHA1", "SSL3-SHA1" => "SHA1", "SHA2-256" => "SHA256", "SHA-256" => "SHA256", "SHA2-384" => "SHA384", "SHA-384" => "SHA384",
       "SHA2-512" => "SHA512", "SHA-512" => "SHA512", "RIPEMD" => "RIPEMD160", "RMD160" => "RIPEMD160", "SSL3-MD5" => "MD5",
+      "SHA2-224" => "SHA224", "SHA-224" => "SHA224", "SHA2-512/224" => "SHA512-224", "SHA2-512/256" => "SHA512-256", "RSA-SHA224" => "SHA224",
       "RSA-SHA1" => "SHA1", "RSA-SHA256" => "SHA256", "RSA-SHA384" => "SHA384", "RSA-SHA512" => "SHA512", "RSA-MD5" => "MD5"
     }.freeze
 
@@ -37,7 +35,7 @@ module OpenSSL
         raise TypeError, "wrong argument type #{digest.class} (expected OpenSSL/Digest)" unless given = String.try_convert(digest)
         name = given.upcase
         name = DIGEST_ALIASES[name] || object(given)&.at(1)&.upcase&.then { |x| DIGEST_ALIASES[x] || x } || name
-        return name if DIGESTS[name]
+        return name if DIGESTS.include?(name)
         raise Digest::DigestError, "unsupported digest algorithm: #{given}"
       end
     end
@@ -46,26 +44,28 @@ module OpenSSL
   class Digest < ::Digest::Class
     class DigestError < OpenSSLError; end
 
+    def self.digests = Native::DIGESTS.map(&:downcase)
+
     attr_reader :name
 
     def initialize(name, data = nil)
       @name = Native.digest_name(name)
-      @__hash = ::Digest.const_get(Native::DIGESTS[@name]).new
+      @__hash = Native.hash_new(@name)
       update(data) unless data.nil?
     end
 
     def initialize_copy(other)
       @name = other.name
-      @__hash = other.instance_variable_get(:@__hash).dup
+      @__hash = Native.hash_copy(other.instance_variable_get(:@__hash))
       self
     end
 
-    def reset = (@__hash.reset; self)
-    def update(data) = (@__hash.update(data); self)
+    def reset = (Native.hash_finish(@__hash); self)
+    def update(data) = (Native.hash_add(@__hash, Primitive.str(data)); self)
     alias << update
-    def digest_length = @__hash.digest_length
-    def block_length = @__hash.block_length
-    private def finish = @__hash.digest
+    def digest_length = Native.hash_lengths(@__hash)[0]
+    def block_length = Native.hash_lengths(@__hash)[1]
+    private def finish = Native.hash_finish(@__hash)
   end
 
   class HMACError < OpenSSLError; end
@@ -106,22 +106,15 @@ module OpenSSL
       Native.pbkdf2(Primitive.str(password), Primitive.str(salt), Primitive.int(iterations), Primitive.int(length), Native.digest_name(hash))
     end
 
+    # N: cannot be written as the name of a parameter
+    def scrypt(password, salt:, r:, p:, length:, **rest)
+      cost = rest.delete(:N) { raise ArgumentError, "missing keyword: :N" }
+      raise ArgumentError, "unknown keyword: #{rest.keys[0].inspect}" unless rest.empty?
+      Native.scrypt(Primitive.str(password), Primitive.str(salt), *[cost, r, p, length].map { |x| Primitive.int(x) })
+    end
+
     def hkdf(secret, salt:, info:, length:, hash:)
       Native.hkdf(Primitive.str(secret), Primitive.str(salt), Primitive.str(info), Primitive.int(length), Native.digest_name(hash))
-    end
-  end
-
-  # Not here yet. The class is, since programs ask for `defined?(OpenSSL::Cipher)` and make objects before they know whether they need them.
-  class Cipher
-    class CipherError < OpenSSLError; end
-    class AuthTagError < CipherError; end
-
-    attr_reader :name
-
-    def initialize(name) = @name = Primitive.str(name).upcase
-
-    %i[encrypt decrypt update final key= iv= reset pkcs5_keyivgen auth_data= auth_tag auth_tag= key_len iv_len block_size].each do |method|
-      define_method(method) { |*, **| raise NotImplementedError, "OpenSSL::Cipher##{method} is not in Boule yet" }
     end
   end
 end

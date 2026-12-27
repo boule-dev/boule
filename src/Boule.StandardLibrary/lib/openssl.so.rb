@@ -1,5 +1,5 @@
 # What CRuby's openssl has in C, on .NET's TLS and cryptography. CRuby's own Ruby files (openssl/*.rb) are on top.
-# This has what HTTPS needs: TLS, reading and checking certificates, reading keys, signatures, digests, HMAC and random numbers.
+# This has TLS, certificates, keys, ciphers, digests, HMAC, key derivation and random numbers; docs/status.md lists what is missing.
 # What is missing raises NotImplementedError or is not defined.
 module OpenSSL
   class OpenSSLError < StandardError
@@ -38,14 +38,15 @@ module OpenSSL
       Native.same?(a, b)
     end
   end
-
-
 end
 
 require_relative "boule/openssl/bn"
 require_relative "boule/openssl/digest"
+require_relative "boule/openssl/cipher"
 require_relative "boule/openssl/objects"
 require_relative "boule/openssl/asn1"
 require_relative "boule/openssl/pkey"
 require_relative "boule/openssl/x509"
+require_relative "boule/openssl/extensions"
+require_relative "boule/openssl/certificates"
 require_relative "boule/openssl/ssl"

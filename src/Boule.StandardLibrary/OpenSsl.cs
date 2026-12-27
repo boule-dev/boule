@@ -224,13 +224,13 @@ sealed record Purpose(string Use, X509KeyUsageFlags Key)
 }
 
 /// <summary>What OpenSSL's library does, by .NET. The classes are in lib/boule/openssl. Certificates and keys come as DER.</summary>
-static class OpenSsl
+static partial class OpenSsl
 {
     internal static byte[] Bytes(Value v) => ((RString)v.O).Sp.ToArray();
 
     internal static RString Binary(byte[] bytes) => new(bytes) { Enc = REnc.Binary };
 
-    static HashAlgorithmName Hash(Value name) => new(name.O.ToString());
+    internal static HashAlgorithmName Hash(Value name) => new(name.O.ToString());
 
     internal static X509Certificate2 Certificate(Value der) => Certificate(Bytes(der));
 
@@ -245,7 +245,7 @@ static class OpenSsl
         (RClass)Constant(module == null ? Library : Constant(Library, module), name).O;
 
     /// <summary>Runs something with .NET's cryptography, whose exceptions become those of a class of OpenSSL.</summary>
-    static T Try<T>(string module, string name, Func<T> body)
+    internal static T Try<T>(string module, string name, Func<T> body, string operation = null)
     {
         try
         {
@@ -253,11 +253,13 @@ static class OpenSsl
         }
         catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException or ArgumentException)
         {
-            throw Err(ErrorClass(module, name), e.Message);
+            // What OpenSSL says is error:NUMBER:LIBRARY:FUNCTION:REASON
+            string problem = e.Message.StartsWith("error:", StringComparison.Ordinal) ? e.Message[(e.Message.LastIndexOf(':') + 1)..] : e.Message;
+            throw Err(ErrorClass(module, name), operation == null ? problem : $"{operation}: {problem}");
         }
     }
 
-    static T With<T>(Value kind, Value der, bool secret, Func<RSA, T> rsa, Func<ECDsa, T> curve)
+    internal static T With<T>(Value kind, Value der, bool secret, Func<RSA, T> rsa, Func<ECDsa, T> curve)
     {
         AsymmetricAlgorithm key = kind.O == RSymbol.Get("RSA") ? RSA.Create() : ECDsa.Create();
         using (key)
@@ -289,15 +291,14 @@ static class OpenSsl
 
         Does("same?", 2, a => CryptographicOperations.FixedTimeEquals(((RString)a[0].O).Sp, ((RString)a[1].O).Sp));
         Does("pbkdf2", 5, a => Try("KDF", "KDFError", () =>
-            Binary(Rfc2898DeriveBytes.Pbkdf2(Bytes(a[0]), Bytes(a[1]), checked((int)ToLong(a[2])), Hash(a[4]), checked((int)ToLong(a[3]))))));
-        Does("hkdf", 5, a => Try("KDF", "KDFError", () => Binary(HKDF.DeriveKey(Hash(a[4]), Bytes(a[0]), checked((int)ToLong(a[3])), Bytes(a[1]), Bytes(a[2])))));
+            Binary(Keys.Pbkdf2(Bytes(a[0]), Bytes(a[1]), checked((int)ToLong(a[2])), checked((int)ToLong(a[3])), a[4].O.ToString()))));
+        Does("scrypt", 6, a => Try("KDF", "KDFError", () =>
+            Binary(Scrypt.Derive(Bytes(a[0]), Bytes(a[1]), ToLong(a[2]), ToLong(a[3]), ToLong(a[4]), checked((int)ToLong(a[5]))))));
+        Does("hkdf", 5, a => Try("KDF", "KDFError", () => 
+            Binary(Keys.Hkdf(Bytes(a[0]), Bytes(a[1]), Bytes(a[2]), checked((int)ToLong(a[3])), a[4].O.ToString()))));
 
-        Does("sign", 4, a => Try("PKey", "PKeyError", () => Binary(With(a[0], a[1], true,
-            rsa => rsa.SignData(Bytes(a[3]), Hash(a[2]), RSASignaturePadding.Pkcs1),
-            curve => curve.SignData(Bytes(a[3]), Hash(a[2]), DSASignatureFormat.Rfc3279DerSequence)))));
-        Does("verify", 5, a => Try("PKey", "PKeyError", () => With(a[0], a[1], false,
-            rsa => rsa.VerifyData(Bytes(a[4]), Bytes(a[3]), Hash(a[2]), RSASignaturePadding.Pkcs1),
-            curve => curve.VerifyData(Bytes(a[4]), Bytes(a[3]), Hash(a[2]), DSASignatureFormat.Rfc3279DerSequence))));
+        Keys.Define(Does);
+        DefineCiphers(Does);
         Does("public_half", 1, a => Try("PKey", "PKeyError", () =>
         {
             var kind = Send(module, "key_kind", a[0]);

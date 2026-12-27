@@ -116,16 +116,18 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   pipes, while CRuby on Linux leaves that as it was. `connect` to a UNIX socket whose queue is full waits for room, where CRuby returns as if it were connected
 - The command takes the options of `ruby` except `-i`, `-y`, `--dump` and `--copyright`. `--debug` is Boule's own, for debuggers; `-d` sets `$DEBUG`, but does not
   show each exception. Options for CRuby's JIT are ignored, also wrong ones. A few errors that come before the program runs start with its name instead of `boule:`
-- `openssl` has what HTTPS needs, for clients and servers, on .NET's `SslStream`: TLS 1.2 and 1.3 (older versions if a program asks and the system
-  allows them), checking certificates, reading certificates and keys, RSA and ECDSA signatures, digests, HMAC, PBKDF2, HKDF, `BN` and ASN.1. Missing are
-  making certificates, requests, CRLs and OCSP, `Cipher`, `PKCS7`, `PKCS12`, DH, DSA, Ed25519, writing encrypted keys, the digests SHA224 and SHA3, scrypt,
+- `openssl` has TLS 1.2 and 1.3 for clients and servers on .NET's `SslStream` (older versions if a program asks and the system allows them), checking,
+  reading and making certificates, requests and CRLs, RSA and elliptic curve keys (signatures, encryption, key agreement, encrypted keys), `Cipher` with AES,
+  triple DES and ChaCha20, digests, HMAC, PBKDF2, HKDF, scrypt, `BN` and ASN.1. Missing are `PKCS7`, `PKCS12`, OCSP, timestamps, `Config`, DH, DSA, Ed25519 and
+  X25519, RSA keys with another exponent than 65537, computing with `EC::Point`, `to_text`, checking CRLs in a `Store`, extensions for rare purposes given in words,
   and choosing the ALPN protocol or the certificate in a callback. They raise NotImplementedError or are not defined. A TLS session cannot be read or set, and
-  none is resumed. Several threads can write to one SSLSocket, where CRuby can raise an error.
+  none is resumed. Making a PSS signature with a salt of another length than the hash, and `private_decrypt` with PKCS #1 padding, take about 70 ms with a key of 2048 bits,
+  because .NET does not have them. New RSA keys have a multiple of 8 bits. Several threads can write to one SSLSocket, where CRuby can raise an error.
   A server that refuses the certificate of a client closes the connection without saying why, and some error messages differ. Groups of ciphers such as
   `HIGH` stand for the usual selection
 - Gems: C extensions cannot be loaded. `boule gem install` and `boule bundle install` install a gem with one without building it, and `require` says so if the gem
   does not work without. That is so for `prism`, too, so `boule gem install` makes no documents with RDoc unless `--document` asks for them, and `ripper` is missing,
-  which RSpec needs to show the source of a failing example. The commands are CRuby's RubyGems and Bundler, but signed gems (`gem cert`, `gem build` with a key) need parts of openssl that are missing.
+  which RSpec needs to show the source of a failing example. The commands are CRuby's RubyGems and Bundler, also for signed gems.
   In other programs, `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`. Their `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
   both without a platform and for this one, the first is taken, since the second contains a C extension. For `json`, `bigdecimal`, `date` and the other gems
