@@ -46,6 +46,29 @@ class T9 < BasicObject; def to_ary = [1]; end
 p Array(nil), Array({a: 1}), Array(1..3), Array("a"), Array([1])
 class Array2 < Array; end
 p Array(Array2[1]).class
+### interned_strings
+# frozen_string_literal: true
+a = "foo"; b = "foo"
+p a.equal?(b), a.equal?(-a), a.equal?(-+"foo"), (-+"foo").equal?(-+"foo"), eval("# frozen_string_literal: true\n'foo'").equal?(a)
+class Sub < String; end
+s = Sub.new("foo"); t = -s
+p t.class, t.equal?(s), t.frozen?, (-s).equal?(t), s.frozen?
+u = +"foo"; u.instance_variable_set(:@a, 1); v = -u
+p v.equal?(u), v.instance_variables, v.equal?(a), v.frozen?
+u.freeze; p((-u).equal?(u))
+begin; def u.x = 1; rescue => e; p e.class; end
+w = +"foo"; def w.x = 1; p((-w).equal?(a), ((-w).x rescue :no))
+p((-"foo".dup.b).equal?(a), (-"foo".dup.b).encoding, (-"foo".dup.force_encoding("US-ASCII")).equal?(-"foo".dup.b))
+p "é".dup.dedup.equal?("é"), -"\xff".dup == "\xff", (-"".dup).equal?("")
+x = +"new one"; x.freeze; p((-x).equal?(x), (-+"new one").equal?(x))
+y = +"zz1"; z = -y; p z.equal?(y), y.frozen?, y << "a", z
+p "foo".freeze.equal?(a), (+"foo").freeze.equal?(a)
+p Marshal.load(Marshal.dump(["foo", "é", "\xff".b]), freeze: true).map { |s| s.equal?(-s.dup) }, Marshal.load(Marshal.dump([Sub.new("foo"), "foo"]), freeze: true).map(&:class), String.new("foo").-@.encoding
+require "json"; j = JSON.parse('["foo", {"b": "foo"}]', freeze: true); p j[0].equal?(a), j[1]["b"].equal?(a)
+### interned_strings_threads
+all = 4.times.map { Thread.new { 5.times.map { (0...3000).map { |i| -"text #{i}" } }.last } }.map(&:value)
+p (0...3000).all? { |i| all.all? { |x| x[i].equal?(all[0][i]) && x[i] == "text #{i}" } }
+50_000.times { |i| -"gone #{i}" }; GC.start; p (0...3000).all? { |i| all[0][i].equal?(-"text #{i}") }
 ### json_floats
 require "json"; r = Random.new(5); sum = 0
 20_000.times do |i|

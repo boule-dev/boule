@@ -149,11 +149,11 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`
 - `Marshal` reads and writes the same data as CRuby. A Symbol that is binary or in another encoding becomes one in UTF-8, because
   there are no others, and loses bytes that are not UTF-8. The messages of Boule's own exceptions are UTF-8, where some of CRuby's are US-ASCII, so the bytes
-  differ. With `freeze: true`, equal Strings are one object within one `load` only, not shared with other calls or with literals.
-  A `marshal_dump`, `_load` or the like cannot `Fiber.yield`
+  differ. A `marshal_dump`, `_load` or the like cannot `Fiber.yield`
 - `json` 2.18.3: a `to_json`, `on_load` or `as_json` cannot `Fiber.yield`
 - `zlib` is zlib 1.4 rewritten in C#, and compresses to the same bytes. `GzipReader#each_line` and the other `each` methods without a block remember their
   arguments, which CRuby forgets. An IO object whose `read` or `write` calls `Fiber.yield` does not work with `GzipReader` and `GzipWriter`
+- `-"text"` gives one object for equal Strings, but the String keys of a Hash are copies of their own, and `Symbol#name` makes a new String each time
 - A constant after `deprecate_constant` warns once for each line that uses it, where CRuby warns once for each place in the line
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file

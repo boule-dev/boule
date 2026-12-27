@@ -206,25 +206,6 @@ public static partial class RT
         /// </summary>
         readonly HashSet<RBasic> incomplete = new(ReferenceEqualityComparer.Instance);
 
-        /// <summary>For freeze: one String for all with the same text, as with literals. By encoding and text.</summary>
-        Dictionary<(REnc, ByteText), RString> literals;
-
-        readonly struct ByteText(RString s) : IEquatable<ByteText>
-        {
-            readonly RString s = s;
-
-            public bool Equals(ByteText other) => s.Sp.SequenceEqual(other.s.Sp);
-
-            public override bool Equals(object other) => other is ByteText t && Equals(t);
-
-            public override int GetHashCode()
-            {
-                var hash = new HashCode();
-                hash.AddBytes(s.Sp);
-                return hash.ToHashCode();
-            }
-        }
-
         bool Watches => freeze || !call.IsNil;
 
         int TakeNumber()
@@ -261,19 +242,8 @@ public static partial class RT
         {
             if (v.O == null || v.O is RClass)
                 return v;
-            if (v.O is RString s && s.Class == CString && OtherIv(v, all => all.Count) == 0)
-                return Literal(s);
             v.O.Frozen = true;
-            return v;
-        }
-
-        RString Literal(RString s)
-        {
-            literals ??= [];
-            if (literals.TryGetValue((s.Enc, new(s)), out var known))
-                return known;
-            s.Frozen = true;
-            return literals[(s.Enc, new(s))] = s;
+            return v.O is RString s ? Intern(s) : v;
         }
 
         public Value Load()
@@ -567,7 +537,7 @@ public static partial class RT
                 throw Err(CArgumentError, "dump format error (user class)");
             if (v.O.Class == c)
                 return v;
-            if (literals != null && v.O is RString shared && literals.GetValueOrDefault((shared.Enc, new(shared))) == shared)
+            if (v.O is RString { Frozen: true } shared) // others may have it, too
                 v = new RString(shared.Sp.ToArray()) { Enc = shared.Enc, Frozen = true };
             v.O.Class = c;
             return v;

@@ -12,7 +12,7 @@ public static partial class RT
     public static RString FrozenLit(string bytes, string encoding) =>
         frozenLiterals.GetOrAdd(
             (bytes, encoding),
-            static x => new(Encoding.Latin1.GetBytes(x.Item1)) { Enc = REnc.Find(x.Item2) ?? REnc.Utf8, Frozen = true }
+            static x => Intern(new(Encoding.Latin1.GetBytes(x.Item1)) { Enc = REnc.Find(x.Item2) ?? REnc.Utf8, Frozen = true })
         );
 
     // equal ones are one object in the whole program

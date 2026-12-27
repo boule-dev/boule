@@ -505,7 +505,7 @@ public sealed class JsonReader
         if (name && config.SymbolizeNames)
             return SymOf(s);
         s.Frozen = name || config.Freezes;
-        return s;
+        return config.Freezes ? Intern(s) : s;
     }
 
     int HexDigits(int from, int stop)
