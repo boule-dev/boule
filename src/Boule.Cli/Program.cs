@@ -127,7 +127,7 @@ static class Program
 
     static void Boot()
     {
-        RT.SetStack(StackSize);
+        RT.SetMainStack(StackSize);
         Bootstrap.Boot();
     }
 

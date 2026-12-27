@@ -1160,7 +1160,7 @@ public sealed class Compiler
             );
             var fn = new Fn(this, mb.GetILGenerator(), asy, s, ef);
             tables[asy ? 1 : 0] = fn.Lines;
-            fn.Body(ps, names, simple, body, node is DefNode);
+            fn.Body(ps, names, simple, body);
         }
         var info = (
             label,
@@ -1512,7 +1512,37 @@ sealed class Fn
     }
 
     // ---- function prologue
-    public void Body(ParametersNode ps, string[] names, bool simple, Node body, bool isDef)
+    bool checksCalls; // the depth of the stack is checked before each call, not at the start of the body
+
+    /// <summary>
+    /// Whether nothing in the code calls a method, except operators, and those are built in for most operands. Then the check of the stack
+    /// at the start would be a large part of the time, and is needed only where an operator turns out to be a method. Loops are
+    /// left out, as they could check many times. All that is allowed here must do its calls through Look.
+    /// </summary>
+    static bool OnlyBasics(Node n)
+    {
+        switch (n)
+        {
+            case null:
+                return true;
+            case CallNode { receiver: not null, block: null, arguments: ArgumentsNode { arguments: var args } } c
+                when (c.Flags & CallNodeFlags.SAFE_NAVIGATION) == 0
+                    && (args.Length == 1 && (c.name == "[]" || Cmp.ContainsKey(c.name) || Ari.ContainsKey(c.name))
+                        || args.Length == 2 && c.name == "[]="):
+            case StatementsNode or ParenthesesNode or ArgumentsNode or ElseNode:
+            case NilNode or TrueNode or FalseNode or SelfNode or IntegerNode or FloatNode or SymbolNode or StringNode or ArrayNode:
+            case LocalVariableReadNode or LocalVariableWriteNode or LocalVariableOperatorWriteNode or ItLocalVariableReadNode:
+            case InstanceVariableReadNode or InstanceVariableWriteNode or InstanceVariableOperatorWriteNode:
+            case IfNode or UnlessNode or AndNode or OrNode:
+                bool only = true;
+                n.Kids(k => only = only && OnlyBasics(k));
+                return only;
+            default:
+                return false;
+        }
+    }
+
+    public void Body(ParametersNode ps, string[] names, bool simple, Node body)
     {
         ret = g.DeclareLocal(V);
         retL = g.DefineLabel();
@@ -1530,7 +1560,9 @@ sealed class Fn
         Mark((s.N as Node)?.Line ?? 0, s.N as Node);
         if (s.N is ProgramNode { WantsTraces: true })
             R("NeedTraces");
-        if (isDef)
+        // Blocks and files too: they can recurse without any def in between
+        checksCalls = simple && OnlyBasics(body);
+        if (!checksCalls)
             R("Chk");
         if (s.Env != null)
         {
@@ -4783,6 +4815,8 @@ sealed class Fn
 
     void Look(string n, LocalBuilder r, bool fcall, bool vcall = false, bool fresh = false)
     {
+        if (checksCalls)
+            R("Chk");
         K(C.File == FrameInfo.Prelude && !AskedOf.Contains(n) ? new Site(n) : new Site(n, fcall, vcall, fresh));
         L(r);
         if (s.Refined)

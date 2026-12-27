@@ -684,6 +684,61 @@ class DJ; define_method(:deep) { |n| [1].each { return 5 if n < 0 }; n == 0 ? ra
 begin; d.deep(1000); rescue => e; p e.message; end
 begin; DJ.define_method(:endless) { [1].each { return 5 if $never }; endless }; d.endless; rescue SystemStackError => e; p e.class; end
 puts "still running"
+### endless_define_method
+# recursion that no def takes part in; several snippets, as each error takes seconds
+def t; yield; rescue SystemStackError => e; puts "#{e.class}: #{e.message}"; end
+class A
+  define_method(:x) { x }
+  define_method(:args) { |a, b = 1, *c| args(a, *c) }
+  define_method(:through) { [1].each { send(:through) } }
+end
+class C < A; define_method(:x) { super() }; end
+t { A.new.x }; t { A.new.args(1) }; t { A.new.through }; t { C.new.x }
+### endless_implicit
+def t; yield; rescue SystemStackError => e; puts "#{e.class}: #{e.message}"; end
+class A
+  define_method(:method_missing) { |n, *a| nowhere(*a) }
+  define_method(:to_str) { "a" + self }
+end
+class B; define_method(:initialize) { B.new }; end
+c = Hash.new { |hash, k| hash[k + 1] }
+t { A.new.foo }; t { "a" + A.new }; t { B.new }; t { c[0] }
+### endless_lambda
+def t; yield; rescue SystemStackError => e; puts "#{e.class}: #{e.message}"; end
+f = ->(n) { f.(n + 1) }
+t { f.(0) }; t { f.(0) }
+g = h = nil
+g = proc { |n| h.call(n) }; h = lambda { |n| g.(n) + 1 }
+t { g.call(0) }
+b = proc { instance_exec(1, &b) }
+t { b.call }; t { 5.instance_exec(1, &b) }
+deep = ->(n) { n == 0 ? 0 : 1 + deep.(n - 1) }
+p deep.(2000)
+### endless_operators
+# operators that are methods, in blocks and methods that do nothing else
+def t; yield; rescue SystemStackError => e; puts "#{e.class}: #{e.message}"; end
+class Op
+  define_method(:+) { |o| o + self }
+  define_method(:<) { |o| if o < self then 1 else 2 end }
+  define_method(:[]) { |i| self[i] }
+end
+m = Op.new; n = Op.new
+t { m + n }; t { m < n }; t { m[1] }
+### endless_assignments
+def t; yield; rescue SystemStackError => e; puts "#{e.class}: #{e.message}"; end
+class Op
+  define_method(:[]=) { |i, v| self[i] = v }
+  define_method(:-) { |o| o -= self }
+  def *(o) = o * self
+end
+m = Op.new; n = Op.new
+t { m[1] = 2 }; t { m - n }; t { m * n }
+### endless_in_fiber_and_thread
+def t; yield; rescue SystemStackError => e; puts "#{e.class}: #{e.message}"; end
+f = ->(n) { f.(n + 1) }
+class A; define_method(:x) { x }; define_method(:+) { |o| o + self }; end
+Fiber.new { t { f.(0) }; Fiber.yield; t { A.new + A.new }; t { A.new.x } }.tap(&:resume).resume
+2.times { Thread.new { t { f.(0) }; t { A.new + A.new } }.join }
 ### fiber_jumps
 def try; yield; rescue LocalJumpError => e; [e.class, e.message]; end
 def ret; Fiber.new { return 1 }.resume; 2; end
