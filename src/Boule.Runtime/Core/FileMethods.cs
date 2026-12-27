@@ -363,6 +363,10 @@ public static partial class RT
         return true;
     }
 
+    /// <summary>Whether opening this waits for somebody who opens the other end of a pipe, and there are threads that could interrupt it.</summary>
+    static bool MayWait(string path, int flags) =>
+        SlowCall.Useful && (flags & (ReadWrite | NonBlocking)) == 0 && FileStatus.Of(path).Kind == FileStatus.Pipe;
+
     static Stream OpenFile(string path, int flags, int mode)
     {
         var detail = "@ rb_sysopen - " + path;
@@ -380,9 +384,11 @@ public static partial class RT
             bool collected = false;
             while (true)
             {
-                file = UnixOpen(path, flags | closeOnExec, mode);
-                // also after a success: the first call loads an assembly, which fails when there are no descriptors left
-                int error = Marshal.GetLastPInvokeError();
+                int Open() => UnixOpen(path, flags | closeOnExec, mode);
+                (file, int error) = MayWait(path, flags)
+                    ? SlowCall.Run(Open, opened => new Microsoft.Win32.SafeHandles.SafeFileHandle(opened, true).Dispose())
+                    // also after a success: the first call loads an assembly, which fails when there are no descriptors left
+                    : (Open(), Marshal.GetLastPInvokeError());
                 if (file >= 0)
                     break;
                 if (error != interrupted && !FreeDescriptors(error, ref collected))

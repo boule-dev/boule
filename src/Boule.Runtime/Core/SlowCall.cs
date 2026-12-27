@@ -1,0 +1,96 @@
+using System.Runtime.InteropServices;
+
+namespace Boule.Runtime;
+
+/// <summary>
+/// A call of Linux that may wait for long and cannot be waited for with poll, such as flock. It runs in a thread of its own, so that
+/// Thread#raise and kill reach the one that wants it. They end the call with a signal, as CRuby does.
+/// </summary>
+static class SlowCall
+{
+    [DllImport("libc", EntryPoint = "pthread_self")]
+    static extern nint UnixSelf();
+
+    [DllImport("libc", EntryPoint = "pthread_kill")]
+    static extern int UnixSignal(nint thread, int signal);
+
+    /// <summary>The struct sigaction of glibc and musl on 64-bit processors.</summary>
+    [StructLayout(LayoutKind.Explicit, Size = 152)]
+    struct Reaction
+    {
+        [FieldOffset(0)]
+        public nint Handler;
+
+        [FieldOffset(136)]
+        public int Flags; // without SA_RESTART, so that the call ends
+    }
+
+    [DllImport("libc", EntryPoint = "sigaction")]
+    static extern int UnixReact(int signal, in Reaction now, nint before);
+
+    [DllImport("libc", EntryPoint = "sigaction")]
+    static extern int UnixReact(int signal, nint now, out Reaction before);
+
+    const int Interrupted = 4; // EINTR
+
+    /// <summary>A signal that nobody else uses, and that does nothing but end calls.</summary>
+    static readonly Lazy<int> signal = new(() =>
+    {
+        // a handler has to be a C function. abs has the right parameter, and does nothing
+        var handler = NativeLibrary.GetExport(NativeLibrary.Load("libc", typeof(SlowCall).Assembly, null), "abs");
+        const int first = 40, // .NET and the C library use some of the first real-time signals
+            last = 64;
+        for (int n = first; n <= last; n++)
+            if (UnixReact(n, 0, out var before) == 0 && before.Handler == 0 && UnixReact(n, new Reaction { Handler = handler }, 0) == 0)
+                return n;
+        throw new InvalidOperationException("no free signal");
+    });
+
+    /// <summary>Whether there is a reason to use this: other threads that could interrupt this one.</summary>
+    public static bool Useful => OperatingSystem.IsLinux() && RT.Threads && ThreadObj.Known != null;
+
+    /// <param name="call">Returns a negative number if it fails, and leaves the reason in Marshal.GetLastPInvokeError.</param>
+    /// <param name="undo">Gets the result if the call succeeds although the thread was interrupted.</param>
+    /// <returns>The result and the error number.</returns>
+    public static (int Result, int Error) Run(Func<int> call, Action<int> undo)
+    {
+        (int Result, int Error) outcome = default;
+        using var over = new ManualResetEventSlim();
+        var alive = new object(); // held to send a signal, and by the thread before it ends
+        bool ended = false,
+            unwanted = false;
+        nint id = 0;
+        var caller = new Thread(
+            () =>
+            {
+                Volatile.Write(ref id, UnixSelf());
+                do
+                    outcome = (call(), Marshal.GetLastPInvokeError());
+                while (outcome is { Result: < 0, Error: Interrupted } && !Volatile.Read(ref unwanted));
+                lock (alive)
+                    ended = true;
+                over.Set();
+            },
+            256 << 10
+        ) { IsBackground = true };
+        caller.Start();
+        try
+        {
+            ThreadObj.Known.WaitUntil(over.Wait);
+        }
+        catch
+        {
+            Volatile.Write(ref unwanted, true);
+            // again and again, because a signal just before the call does not end it
+            do
+                lock (alive)
+                    if (!ended && Volatile.Read(ref id) is not 0 and var thread)
+                        UnixSignal(thread, signal.Value);
+            while (!over.Wait(1));
+            if (outcome.Result >= 0)
+                undo(outcome.Result);
+            throw;
+        }
+        return outcome;
+    }
+}

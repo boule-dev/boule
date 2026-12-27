@@ -167,6 +167,30 @@ public sealed class IoFile : Stream
         }
     }
 
+    // ---- the locks
+
+    /// <summary>Takes a lock. Whoever has it may wait for input, so Thread#raise and kill can end this.</summary>
+    static void Take(Lock one)
+    {
+        if (one.TryEnter())
+            return;
+        if (ThreadObj.Known is { } me)
+            me.WaitUntil(milliseconds => one.TryEnter(milliseconds));
+        else
+            one.Enter();
+    }
+
+    readonly ref struct Held(Lock one)
+    {
+        public void Dispose() => one.Exit();
+    }
+
+    static Held Hold(Lock one)
+    {
+        Take(one);
+        return new(one);
+    }
+
     // ---- open and closed
 
     public void CheckOpen()
@@ -181,7 +205,7 @@ public sealed class IoFile : Stream
         if (!Reads)
             throw RT.IoError("not opened for reading");
         if (Volatile.Read(ref pending) > 0)
-            lock (writing)
+            using (Hold(writing))
                 WritePending();
     }
 
@@ -441,7 +465,7 @@ public sealed class IoFile : Stream
     /// <summary>Everything up to the end.</summary>
     public RString ReadAll()
     {
-        lock (reading)
+        using (Hold(reading))
         {
             CheckReads();
             return ReadRest();
@@ -483,7 +507,7 @@ public sealed class IoFile : Stream
     /// <summary>That many bytes, or fewer at the end.</summary>
     public byte[] ReadBytes(long count)
     {
-        lock (reading)
+        using (Hold(reading))
         {
             CheckReadsBytes();
             if (count <= raw.Count)
@@ -501,7 +525,7 @@ public sealed class IoFile : Stream
     /// <param name="unbuffered">Fail if something was read ahead, as sysread does.</param>
     public byte[] ReadSome(long count, bool unbuffered)
     {
-        lock (reading)
+        using (Hold(reading))
         {
             CheckReadsBytes();
             if (raw.Count > 0 && unbuffered)
@@ -517,7 +541,7 @@ public sealed class IoFile : Stream
     /// <summary>The next byte, or -1.</summary>
     public int NextByte()
     {
-        lock (reading)
+        using (Hold(reading))
         {
             CheckReadsBytes();
             return raw.Count > 0 || MoreRaw() ? raw.B[raw.Start++] : -1;
@@ -527,7 +551,7 @@ public sealed class IoFile : Stream
     /// <summary>The next character, or null.</summary>
     public RString NextChar()
     {
-        lock (reading)
+        using (Hold(reading))
         {
             CheckReads();
             var input = Input;
@@ -542,7 +566,7 @@ public sealed class IoFile : Stream
 
     public bool AtEnd()
     {
-        lock (reading)
+        using (Hold(reading))
         {
             CheckReads();
             return raw.Count == 0 && text.Count == 0 && !lastWasCr && !MoreRaw();
@@ -552,7 +576,7 @@ public sealed class IoFile : Stream
     /// <summary>The next line, or null. As CRuby's rb_io_getline_0.</summary>
     internal RString NextLine(RT.LineRule rule)
     {
-        lock (reading)
+        using (Hold(reading))
         {
             CheckReads();
             var enc = ReadEncoding;
@@ -656,7 +680,7 @@ public sealed class IoFile : Stream
     /// <param name="character">Whether they are text, not bytes of the file.</param>
     public void Unread(ReadOnlySpan<byte> bytes, bool character)
     {
-        lock (reading)
+        using (Hold(reading))
         {
             if (character)
                 CheckReads();
@@ -682,8 +706,17 @@ public sealed class IoFile : Stream
             this.file = file;
             both = file.Reads && file.Seekable;
             if (both)
-                file.reading.Enter();
-            file.writing.Enter();
+                Take(file.reading);
+            try
+            {
+                Take(file.writing);
+            }
+            catch
+            {
+                if (both)
+                    file.reading.Exit();
+                throw;
+            }
             try
             {
                 file.CheckWritable();
@@ -739,8 +772,19 @@ public sealed class IoFile : Stream
     {
         if (pending == 0)
             return;
-        WriteInner(output.AsSpan(0, pending), where);
-        pending = 0; // after a failure it stays for the next attempt
+        try
+        {
+            WriteInner(output.AsSpan(0, pending), where);
+            pending = 0;
+        }
+        catch
+        {
+            // the rest stays for the next attempt
+            int done = inner is UnixStream unix ? Math.Min(unix.Written, pending) : 0;
+            output.AsSpan(done, pending - done).CopyTo(output);
+            pending -= done;
+            throw;
+        }
     }
 
     void Remember()
@@ -760,7 +804,7 @@ public sealed class IoFile : Stream
     {
         FlushOutput();
         if (Reads && Seekable)
-            lock (reading)
+            using (Hold(reading))
             {
                 CheckOpen();
                 Rewind();
@@ -775,15 +819,15 @@ public sealed class IoFile : Stream
 
     public void Reencode(REnc enc, REnc outside, RHash conversion, bool universal)
     {
-        lock (reading)
-            lock (writing)
+        using (Hold(reading))
+            using (Hold(writing))
                 (Enc, Outside, Conversion, Universal) = (enc, outside, conversion, universal);
     }
 
     /// <summary>Skips a byte order mark, and returns the encoding that it stands for, or null.</summary>
     public REnc SkipMark()
     {
-        lock (reading)
+        using (Hold(reading))
         {
             CheckReadsBytes();
             while (raw.Count < 4 && (raw.Count == 0 || raw.B[raw.Start] is 0xEF or 0xFE or 0xFF or 0) && MoreRaw()) { }
@@ -912,7 +956,7 @@ public sealed class IoFile : Stream
     {
         CheckOpen();
         if (Volatile.Read(ref pending) > 0)
-            lock (writing)
+            using (Hold(writing))
                 WritePending();
     }
 
@@ -956,7 +1000,7 @@ public sealed class IoFile : Stream
             FlushOutput();
             if (!Seekable)
                 return Try("rb_io_tell", () => inner.Seek(0, SeekOrigin.Current)); // fails, without waiting for one who reads
-            lock (reading)
+            using (Hold(reading))
             {
                 CheckOpen();
                 int rest = 0;
@@ -981,7 +1025,7 @@ public sealed class IoFile : Stream
         FlushOutput();
         if (!Seekable)
             return Try(where, () => inner.Seek(offset, from));
-        lock (reading)
+        using (Hold(reading))
         {
             CheckOpen();
             if (text.Count > 0 || lastWasCr)
@@ -999,7 +1043,7 @@ public sealed class IoFile : Stream
     /// <summary>Moves the position of the system, without regard to the buffers.</summary>
     public long SeekNow(long offset, SeekOrigin from)
     {
-        lock (reading)
+        using (Hold(reading))
         {
             CheckOpen();
             if (raw.Count > 0 || text.Count > 0)

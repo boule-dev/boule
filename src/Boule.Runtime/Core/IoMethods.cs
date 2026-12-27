@@ -834,13 +834,24 @@ public static partial class RT
             f.FlushOutput();
             if (OperatingSystem.IsWindows())
                 throw NotHere("flock");
-            while (WithHandle(f, handle => UnixLock(handle, operation) == 0 ? 0 : Marshal.GetLastPInvokeError()) is not 0 and var error)
+            bool waits = (operation & LockNoWait) == 0;
+            int error = WithHandle(f, handle =>
             {
-                if ((operation & LockNoWait) != 0 && error is 11 or 35) // EWOULDBLOCK, on macOS 35
-                    return false;
-                if (error != 4) // EINTR
-                    throw SystemError(error, "@ rb_file_flock - " + f.Path);
-            }
+                int Try(int how) => UnixLock(handle, how) == 0 ? 0 : Marshal.GetLastPInvokeError();
+                int error;
+                if (waits && SlowCall.Useful)
+                {
+                    error = Try(operation | LockNoWait);
+                    // whoever is interrupted has no lock, not even the one that this should have replaced: the system takes that first
+                    return error is 11 or 35 ? SlowCall.Run(() => UnixLock(handle, operation), _ => UnixLock(handle, Unlock)) is (< 0, var n) ? n : 0 : error;
+                }
+                while ((error = Try(operation)) == 4) { } // EINTR
+                return error;
+            });
+            if (!waits && error is 11 or 35) // EWOULDBLOCK, on macOS 35
+                return false;
+            if (error != 0)
+                throw SystemError(error, "@ rb_file_flock - " + f.Path);
             return 0L;
         });
 
