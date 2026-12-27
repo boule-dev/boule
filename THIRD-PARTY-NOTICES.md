@@ -176,8 +176,8 @@ unchanged. Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say
 `StringScanner.cs`, `JsonParser.cs` and `JsonGenerator.cs` in `src/Boule.StandardLibrary` follow `stringio.c`, `strscan.c`, and `parser.c`
 and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zlib.rb` follow `zlib.c`, `Date.cs`, `DateFormat.cs`,
 `DateReader.cs`, `lib/date_core.rb` and `lib/boule/date_parser.rb` there follow `date_core.c`, `date_strftime.c`,
-`date_strptime.c`, `date_parse.c` and `zonetab.list`, and in `Core` `Strftime.cs`, `Time.cs` and `MathMethods.cs` follow
-`strftime.c`, `time.c` and `math.c`. Ruby is distributed under its own license and this one:
+`date_strptime.c`, `date_parse.c` and `zonetab.list`, and in `Core` `Strftime.cs`, `Time.cs`, `MathMethods.cs`,
+`MarshalWriter.cs`, `MarshalReader.cs` and `MarshalMethods.cs` follow `strftime.c`, `time.c`, `math.c` and `marshal.c`. Ruby is distributed under its own license and this one:
 
 > Copyright (C) 1993-2013 Yukihiro Matsumoto. All rights reserved.
 >

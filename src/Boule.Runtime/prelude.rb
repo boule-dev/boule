@@ -44,7 +44,7 @@ module Kernel
     end
   end
   def throw(tag, value = nil)
-    leave = Primitive.find_catch(tag) or raise UncaughtThrowError.new(tag, value)
+    leave = Primitive.find_catch(tag) or raise UncaughtThrowError.new(tag, value, "uncaught throw %p")
     leave.call(value)
   end
   def to_enum(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
@@ -151,10 +151,13 @@ class NoMethodError
   def args; @__args; end
   def private_call?; @__private ? true : false; end
 end
-class StopIteration; def result; @result; end; def __set(r); @result = r; self; end; end
+class StopIteration; def result; @__result; end; def __set(r); @__result = r; self; end; end
 class UncaughtThrowError
-  attr_reader :tag, :value
-  def initialize(tag, value); super("uncaught throw #{tag.inspect}"); @tag = tag; @value = value; end
+  # the message is a format for the tag
+  def initialize(tag, value, *message); super(*message); @__tag = tag; @__value = value; end
+  def to_s; format(super, @__tag); end
+  def tag; @__tag; end
+  def value; @__value; end
 end
 class SystemExit
   def initialize(status = 0, *message)
@@ -186,15 +189,20 @@ class SyntaxError; attr_reader :path; end
 class NoMatchingPatternKeyError
   def initialize(message = nil, matchee: (no_matchee = true), key: (no_key = true))
     super(message)
-    @matchee = matchee unless no_matchee
-    @key = key unless no_key
+    @__matchee = matchee unless no_matchee
+    @__key = key unless no_key
   end
-  def key; defined?(@key) ? @key : raise(ArgumentError, "no key is available"); end
-  def matchee; defined?(@matchee) ? @matchee : raise(ArgumentError, "no matchee is available"); end
+  def key; defined?(@__key) ? @__key : raise(ArgumentError, "no key is available"); end
+  def matchee; defined?(@__matchee) ? @__matchee : raise(ArgumentError, "no matchee is available"); end
 end
 class KeyError
-  attr_accessor :key, :receiver
-  def initialize(message = nil, receiver: nil, key: nil); message.nil? ? super() : super(message); @receiver = receiver; @key = key; end
+  def initialize(message = nil, receiver: (no_receiver = true), key: (no_key = true))
+    super(message)
+    @__receiver = receiver unless no_receiver
+    @__key = key unless no_key
+  end
+  def key; defined?(@__key) ? @__key : raise(ArgumentError, "no key is available"); end
+  def receiver; defined?(@__receiver) ? @__receiver : raise(ArgumentError, "no receiver is available"); end
 end
 module Warning
   @on = { deprecated: false, experimental: true, performance: false, strict_unused_block: false }
@@ -2179,6 +2187,7 @@ class Rational < Numeric
     Primitive.allocate(self).__set(n / g, d / g)
   end
   def __set(n, d); @__n = n; @__d = d; freeze; end
+  private def marshal_dump; [@__n, @__d]; end
   def numerator; @__n; end
   def denominator; @__d; end
   def +(o)
@@ -2339,6 +2348,7 @@ class Complex < Numeric
   def self.__make(r, i); Primitive.allocate(self).__set(r, i); end
   class << self; undef_method :new, :allocate; end
   def __set(r, i); @__r = r; @__i = i; freeze; end
+  private def marshal_dump; [@__r, @__i]; end
   def real; @__r; end
   def imaginary; @__i; end
   def imag; @__i; end

@@ -192,6 +192,8 @@ public static partial class RT
         ["Dir.glob"] = "rpattern o_flags Kflags Kbase Ksort",
         ["Dir.open"] = "rname Kencoding bblock",
         ["Enumerable#to_set"] = "sargs bblock",
+        ["Marshal.load"] = "rsource oproc Kfreeze",
+        ["Marshal.restore"] = "rsource oproc Kfreeze",
         ["Hash#initialize"] = "oifnone Kcapacity bblock",
         ["Integer#ceildiv"] = "rother",
         ["Kernel#Float"] = "rarg Kexception",

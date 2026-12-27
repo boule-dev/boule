@@ -71,8 +71,8 @@ public static partial class RT
     {
         var s = Inspect(key);
         var e = MkExc(CKeyError, "key not found: " + (s.Length > 65 ? s[..62] + "..." : s));
-        IvPut(e, "@receiver", receiver);
-        IvPut(e, "@key", key);
+        IvPut(e, "@__key", key);
+        IvPut(e, "@__receiver", receiver);
         return new(e);
     }
 

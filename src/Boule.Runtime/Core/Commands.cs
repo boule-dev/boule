@@ -11,15 +11,15 @@ public static partial class RT
     [ThreadStatic]
     static RBasic lastStatus; // $?
 
-    sealed class StatusObj(int pid, int code) : RObject(CStatus)
+    sealed class StatusObj(RClass c, int pid, int code) : RObject(c)
     {
-        public readonly int Pid = pid,
-            Code = code;
+        public int Pid = pid,
+            Code = code; // Marshal.load sets them later
     }
 
     static void BootCommands()
     {
-        CStatus = new RClass("Process::Status", CObject);
+        CStatus = new RClass("Process::Status", CObject) { Allocator = c => new StatusObj(c, 0, 0) };
         ((RClass)CObject.K["Process"].O).K["Status"] = CStatus;
         StatusObj S(Value v) => (StatusObj)v.O;
         D0(CStatus, "exitstatus", s => (long)S(s).Code);
@@ -77,7 +77,7 @@ public static partial class RT
         var output = new MemoryStream();
         process.StandardOutput.BaseStream.CopyTo(output);
         process.WaitForExit();
-        lastStatus = new StatusObj(process.Id, process.ExitCode);
+        lastStatus = new StatusObj(CStatus, process.Id, process.ExitCode);
         return new RString(output.ToArray());
     }
 
@@ -104,7 +104,7 @@ public static partial class RT
 
     static RubyError Failed(string error, string program)
     {
-        lastStatus = new StatusObj(0, 127);
+        lastStatus = new StatusObj(CStatus, 0, 127);
         return Err(
             (RClass)((RClass)CObject.K["Errno"].O).K[error].O,
             $"{(error == "ENOENT" ? "No such file or directory" : "Permission denied")} - {program}"

@@ -21,6 +21,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **library/bigdecimal** | 337 / 337 (100%) |
 | **library/zlib** | 148 / 148 (100%) |
 | **library/logger**, **openstruct**, **timeout**, **tmpdir**, **pp**, **tempfile** | 100%, but tempfile 43 / 45 |
+| **core/marshal** | 498 / 504 (98.8%) |
 | **core/set**, **core/data**, **core/math** | 100%, 98.9%, 100% |
 | core/enumerable, core/regexp, core/symbol, core/rational, core/integer | 89% - 94% |
 | **core/float** | 256 / 261 (98.1%) |
@@ -101,9 +102,12 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   `yaml` (not `yaml/store`, which needs `pstore`) and the gems `bigdecimal` 4.0.1, `logger` 1.7.0 and `ostruct` 0.6.3; `set`,
   `rational` and the like are always there. Everything else is a LoadError, such as `pstore`.
   No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
-- `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError. `Date._load` needs Marshal
+- `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError
 - `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`
-- `BigDecimal` cannot be written with Marshal, which is missing
+- `Marshal` reads and writes the same data as CRuby. A Symbol that is binary or in another encoding becomes one in UTF-8, because
+  there are no others, and loses bytes that are not UTF-8. The messages of Boule's own exceptions are UTF-8, where some of CRuby's are US-ASCII, so the bytes
+  differ. With `freeze: true`, equal Strings are one object within one `load` only, not shared with other calls or with literals.
+  A `marshal_dump`, `_load` or the like cannot `Fiber.yield`
 - `json` 2.18.3: a Float is always written with its shortest digits, where CRuby sometimes writes one more or another last digit. A `to_json`, `on_load` or
   `as_json` cannot `Fiber.yield`
 - `zlib` is zlib 1.4 rewritten in C#, and compresses to the same bytes. `GzipReader#each_line` and the other `each` methods without a block remember their
@@ -120,11 +124,11 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - With `universal_newline`, `getc` turns `"\r\r"` into two line ends. CRuby drops one, and sometimes a character after a single `"\r"`
 - `ffi` and `fiddle`: Linux on x64 and arm64 only (arm64 tested in an emulator). No `long double`, no `ffi/tools`, and `Fiber.yield` in a block that C calls raises a `FiberError`. The
   gem's own specs (`test/ffi/run.py --spec`): 4968 pass, of 4996 on CRuby. Fiddle's tests (`--fiddle`): 192, of 214. The rest need parts of
-  Ruby outside FFI, such as `ObjectSpace.memsize_of` and `Marshal`, or symbols of CRuby itself
+  Ruby outside FFI, such as `ObjectSpace.memsize_of`, or symbols of CRuby itself
 - Finalizers run on a thread of their own, and not at exit
 - File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
 - Windows: tests have never run there. The messages of `Errno` exceptions are wrong, because .NET gives those of Windows' own error numbers
-- `Time`: no Marshal, no leap seconds, and nothing beyond about 70 billion years. A time zone comes from the system's zone files or a
+- `Time`: no leap seconds, and nothing beyond about 70 billion years. A time zone comes from the system's zone files or a
   POSIX rule in `TZ`; where there are neither, as on Windows, from .NET, with its names instead of abbreviations such as `EST`
 - .NET interop: no creating of generic types, type arguments, expression trees, events, `ref`/`out`, operators or subclassing, and no
   awaiting of Tasks. See [interop.md](interop.md)

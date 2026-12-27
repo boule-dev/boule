@@ -747,28 +747,50 @@ public static partial class RT
             EncErr("InvalidByteSequenceError"),
             needMore ? $"incomplete {bad} on {from.Name}" : $"{bad}{after} on {from.Name}"
         );
-        IvPut(e.Exc, "@source_encoding_name", AsciiStr(from.Name));
-        IvPut(e.Exc, "@destination_encoding_name", AsciiStr(to.Name));
-        IvPut(e.Exc, "@error_bytes", s.Sub(i, i + n));
+        var bytes = s.Sub(i, i + n);
+        bytes.Enc = REnc.Binary;
+        Value next = Nil;
+        if (after != "")
+        {
+            var following = s.Sub(i + n, i + n + 1);
+            following.Enc = REnc.Binary;
+            next = following;
+        }
+        IvPut(e.Exc, "@__error_bytes", bytes);
+        IvPut(e.Exc, "@__readagain_bytes", next);
+        IvPut(e.Exc, "@__incomplete_input", needMore);
+        PutEncodings(e.Exc, from, from == REnc.Utf8 ? to : REnc.Utf8);
         return e;
     }
 
+    /// <summary>
+    /// The character ch, which is u, does not exist in the other encoding. CRuby converts through UTF-8,
+    /// so the character and the encodings are those of the step that fails.
+    /// </summary>
     static RubyError Undefined(RString ch, string u, REnc from, REnc to)
     {
-        var what = u != null && from.Unicode ? $"U+{Rune.GetRuneAt(u, 0).Value:X4}" : Hex(ch.Sp);
-        var path =
-            from == REnc.Binary
-            || from.Unicode && from != REnc.Utf8
-            || from == REnc.Utf8
-            || to == REnc.Utf8
-                ? $"from {from.Name} to {to.Name}"
-                : $"to UTF-8 in conversion from {from.Name} to UTF-8 to {to.Name}";
-        if (from != REnc.Utf8 && u != null && from.Unicode)
-            path = $"from UTF-8 to {to.Name}";
+        var what = u != null ? $"U+{Rune.GetRuneAt(u, 0).Value:X4}" : Hex(ch.Sp);
+        var path = $"from {from.Name} to {to.Name}";
+        var (source, destination) = (from, to);
+        if (from != REnc.Utf8 && to != REnc.Utf8)
+        {
+            (source, destination) = u != null ? (REnc.Utf8, to) : (from, REnc.Utf8);
+            path = $"to {destination.Name} in conversion from {from.Name} to UTF-8 to {to.Name}";
+            if (u != null)
+                ch = new RString(Encoding.UTF8.GetBytes(u)) { Enc = REnc.Utf8 };
+        }
         var e = Err(EncErr("UndefinedConversionError"), $"{what} {path}");
-        IvPut(e.Exc, "@error_char", ch);
-        IvPut(e.Exc, "@source_encoding_name", AsciiStr(from.Name));
-        IvPut(e.Exc, "@destination_encoding_name", AsciiStr(to.Name));
+        IvPut(e.Exc, "@__error_char", ch);
+        PutEncodings(e.Exc, source, destination);
         return e;
+    }
+
+    static void PutEncodings(RObject e, REnc source, REnc destination)
+    {
+        static RString Name(REnc x) => new(Encoding.ASCII.GetBytes(x.Name)) { Enc = REnc.Binary };
+        IvPut(e, "@__source_encoding_name", Name(source));
+        IvPut(e, "@__destination_encoding_name", Name(destination));
+        IvPut(e, "@__source_encoding", source);
+        IvPut(e, "@__destination_encoding", destination);
     }
 }

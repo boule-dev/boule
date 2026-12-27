@@ -65,8 +65,8 @@ static class Format
             if (h.DefP == null && h.Def.IsNil)
             {
                 var e = RT.Err(RT.CKeyError, $"key{shown} not found");
-                RT.IvPut(e.Exc, "@key", key);
-                RT.IvPut(e.Exc, "@receiver", h);
+                RT.IvPut(e.Exc, "@__key", key);
+                RT.IvPut(e.Exc, "@__receiver", h);
                 throw e;
             }
             v = RT.Send(h, "[]", key);

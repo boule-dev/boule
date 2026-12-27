@@ -52,7 +52,10 @@ public sealed class TimeObj(RClass c) : RObject(c)
     }
 
     public Modes Mode { get; private set; }
+
+    /// <summary>The time zone object; or for a given offset the String to show as the zone, if Marshal.load found one.</summary>
     public Value Zone { get; private set; }
+
     public Instant Offset => Read.Offset;
     public bool Dst => Read.Dst;
     public string Name => Read.Name;
@@ -69,7 +72,12 @@ public sealed class TimeObj(RClass c) : RObject(c)
 
     public void SetUtc(Instant at) => Set(at, Modes.Utc, default);
 
-    public void SetFixed(Instant at, Instant offset) => Set(at, Modes.Fixed, offset);
+    public void SetFixed(Instant at, Instant offset, RString name = null)
+    {
+        Set(at, Modes.Fixed, offset);
+        if (name != null)
+            Zone = name;
+    }
 
     public void SetZoned(Instant at, Instant offset, Value zone, bool dst)
     {
@@ -333,7 +341,7 @@ public static partial class RT
         if (t.Mode == TimeObj.Modes.Utc)
             r.SetUtc(at);
         else if (t.Mode == TimeObj.Modes.Fixed)
-            r.SetFixed(at, t.Offset);
+            r.SetFixed(at, t.Offset, t.Zone.O as RString);
         else if (t.Mode == TimeObj.Modes.Local || !SetInZone(r, at, t.Zone))
             r.SetLocal(at);
         return r;
@@ -344,7 +352,7 @@ public static partial class RT
         {
             TimeObj.Modes.Utc => AsciiStr("UTC"),
             TimeObj.Modes.Zoned => t.Zone,
-            TimeObj.Modes.Fixed => Nil,
+            TimeObj.Modes.Fixed => t.Zone.O is RString name ? name : Nil,
             _ => AsciiStr(t.Name),
         };
 
