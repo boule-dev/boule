@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <PrismLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/libprism.so</PrismLibrary>
-    <RbsLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/librbs.so</RbsLibrary>
+    <PrismLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/libprism.$(LibraryExtension)</PrismLibrary>
+    <RbsLibrary>$(MSBuildThisFileDirectory)../../artifacts/native/librbs.$(LibraryExtension)</RbsLibrary>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Runtime/Boule.Runtime.csproj" />
-    <None Include="$(PrismLibrary)" CopyToOutputDirectory="PreserveNewest" Link="libprism.so" />
-    <None Include="$(RbsLibrary)" CopyToOutputDirectory="PreserveNewest" Link="librbs.so" />
+    <None Include="$(PrismLibrary)" CopyToOutputDirectory="PreserveNewest" Link="libprism.$(LibraryExtension)" />
+    <None Include="$(RbsLibrary)" CopyToOutputDirectory="PreserveNewest" Link="librbs.$(LibraryExtension)" />
   </ItemGroup>
   <Target Name="CheckParsers" BeforeTargets="BeforeBuild">
-    <Error Condition="!Exists('$(PrismLibrary)')" Text="libprism.so is missing. Run eng/build-prism.sh first." />
-    <Error Condition="!Exists('$(RbsLibrary)')" Text="librbs.so is missing. Run eng/build-rbs.sh first." />
+    <Error Condition="!Exists('$(PrismLibrary)')" Text="libprism.$(LibraryExtension) is missing. Run eng/build-prism.sh first." />
+    <Error Condition="!Exists('$(RbsLibrary)')" Text="librbs.$(LibraryExtension) is missing. Run eng/build-rbs.sh first." />
   </Target>
 </Project>
