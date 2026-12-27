@@ -1,5 +1,6 @@
 #!/bin/sh
 # Runs the demo: demo/run.sh for all steps with a pause in between, demo/run.sh 3 for one.
+# The first run builds Boule and installs the gems of steps 5 and 6, so it needs the network.
 # With RUBY="/path/to/ruby-4.0 --yjit", steps 1, 3 and 4 also run on that Ruby, to compare.
 set -e
 cd "$(dirname "$0")"
@@ -20,12 +21,23 @@ else
   build="dotnet build src/Boule.Cli -c Release"
 fi
 
-# build again whenever the sources have changed since, for example after a git pull
-stamp=../artifacts/demo-built
-if [ ! -f $stamp ] || [ ! -f $built ] || [ -n "$(find ../src ../eng \( -name bin -o -name obj \) -prune -o -type f -newer $stamp -print | head -1)" ]; then
+# changed <stamp> <path>...: whether a file has changed since, for example after a git pull
+changed() {
+  stamp=$1; shift
+  [ ! -f $stamp ] || [ -n "$(find "$@" \( -name bin -o -name obj \) -prune -o -type f -newer $stamp -print | head -1)" ]
+}
+if [ ! -f $built ] || changed ../artifacts/demo-built ../src ../eng; then
+  rm -f ../artifacts/demo-built # so that a build that was stopped starts again
   (cd .. && eng/build-prism.sh && eng/build-rbs.sh && $build)
-  touch $stamp
+  touch ../artifacts/demo-built
 fi
+for app in 5_library/Jewels 6_sinatra; do
+  installed=../artifacts/demo-gems-$(basename $app)
+  if changed $installed $app/Gemfile $app/Gemfile.lock; then
+    BUNDLE_GEMFILE=$PWD/$app/Gemfile $boule bundle install
+    touch $installed
+  fi
+done
 
 step() {
   case $1 in
@@ -37,7 +49,13 @@ step() {
        output=$(dotnet build 5_library/App -c Release --nologo) || { echo "$output" | grep -m1 error; exit 1; }
        dotnet run --no-build -c Release --project 5_library/App
        return ;;
-    *) echo "usage: run.sh [1-5]" >&2; exit 2 ;;
+    6) printf '\n== 6_sinatra: a web application\n'
+       # in a container, a published port only reaches a server that listens on all addresses
+       if [ -z "$HOST" ] && [ -f /.dockerenv ]; then HOST=0.0.0.0; fi
+       export HOST="${HOST:-localhost}"
+       $boule run 6_sinatra/app.rb
+       return ;;
+    *) echo "usage: run.sh [1-6]" >&2; exit 2 ;;
   esac
   printf '\n== boule run %s\n' $file
   $boule run $file
@@ -48,7 +66,7 @@ step() {
 }
 
 if [ $# -gt 0 ]; then step "$1"; exit; fi
-for n in 1 2 3 4 5; do
+for n in 1 2 3 4 5 6; do
   step $n
-  [ $n = 5 ] || { printf '\n[Enter] '; read -r _ || true; }
+  [ $n = 6 ] || { printf '\n[Enter] '; read -r _ || true; }
 done

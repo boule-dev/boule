@@ -3,6 +3,6 @@
     <OutputType>Exe</OutputType>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../Gems/Gems.rbproj" />
+    <ProjectReference Include="../Jewels/Jewels.rbproj" />
   </ItemGroup>
 </Project>
