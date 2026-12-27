@@ -8,6 +8,9 @@ public static partial class RT
     /// <summary>How error messages name a value: its class, or nil, true and false themselves.</summary>
     internal static string Named(Value v) => Kind(v);
 
+    /// <summary>How they name something that does not go together with a number: a small value itself, otherwise its class.</summary>
+    static string Shown(Value v) => v.O == null || v.IsFlo || v.O is RSymbol || v.IsNil || v.O == TrueO || v.O == FalseO ? Inspect(v) : Kind(v);
+
     internal static bool Responds(Value v, string n)
     {
         var m = ClassOf(v).Find(n);

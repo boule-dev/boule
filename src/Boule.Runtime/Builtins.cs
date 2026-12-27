@@ -125,7 +125,7 @@ public static partial class RT
     internal static Value WithOther(string op, Value a, Value b)
     {
         if (b.O == null || ClassOf(b).Find("coerce") == null)
-            throw Err(CTypeError, $"{Kind(b)} can't be coerced into {Kind(a)}");
+            throw Err(CTypeError, $"{Shown(b)} can't be coerced into {Kind(a)}");
         var (x, y) = Coerced(a, b);
         return Send(x, op, y);
     }
@@ -155,9 +155,9 @@ public static partial class RT
             if (op is "<" or ">" or "<=" or ">=")
                 throw Err(
                     CArgumentError,
-                    $"comparison of {Kind(a)} with {(b.O is RString ? Inspect(b) : b.IsNil || b.O is RObject ? (b.IsNil ? "nil" : Inspect(b)) : Inspect(b))} failed"
+                    $"comparison of {ClassOf(a).Real().Label} with {Shown(b)} failed"
                 );
-            throw Err(CTypeError, $"{Kind(b)} can't be coerced into {Kind(a)}");
+            throw Err(CTypeError, $"{Shown(b)} can't be coerced into {Kind(a)}");
         }
         if (IsI(a) && IsI(b))
         {
@@ -811,7 +811,7 @@ public static partial class RT
             ? Math.Sign(r.N)
             : throw Err(
                 CArgumentError,
-                $"comparison of {Kind(a)} with {(b.O == null || b.IsNil || b.IsFlo ? Inspect(b) : Kind(b))} failed"
+                $"comparison of {ClassOf(a).Real().Label} with {Shown(b)} failed"
             );
     }
 
@@ -936,6 +936,8 @@ public static partial class RT
                 return Copied(v, new RHash { Class = h.Class.Real() }, clone, freeze);
             case RClass c:
                 return CopyClass(c, clone, freeze);
+            case RRange r:
+                return Copied(v, new RRange(r.Class.Real()), clone, freeze);
             case Proc p:
                 return Copied(v, CopyProc(p, p.Class.Real()), clone, freeze);
             case NetObject:
@@ -1718,8 +1720,9 @@ public static partial class RT
         BootMath();
         D0(CFloat, "next_float", s => Math.BitIncrement(s.D));
         D0(CFloat, "prev_float", s => Math.BitDecrement(s.D));
-        D0(CFloat, "__bits", s => BitConverter.DoubleToInt64Bits(s.D));
-        D1(Sing(CFloat), "__from_bits", (s, a) => BitConverter.Int64BitsToDouble(a.N));
+        // where a Float is among all Floats in their order, with 0.0 at 0. That is what its bits say, apart from the sign
+        D0(CFloat, "__place", s => s.D == 0 ? 0 : s.D > 0 ? BitConverter.DoubleToInt64Bits(s.D) : -BitConverter.DoubleToInt64Bits(-s.D));
+        D1(Sing(CFloat), "__at", (s, a) => a.N < 0 ? -BitConverter.Int64BitsToDouble(-a.N) : BitConverter.Int64BitsToDouble(a.N));
         var nilStr = AsciiStr("");
         nilStr.Frozen = true;
         D0(CNil, "to_s", s => nilStr);
@@ -1904,34 +1907,7 @@ public static partial class RT
         D0(P, "to_proc", s => s);
         D0(P, "lambda?", s => ((Proc)s.O).Lambda);
         DefineMethodObjects();
-        D0(CRange, "first_", s => ((RRange)s.O).A);
-        D0(CRange, "begin", s => ((RRange)s.O).A);
-        D0(CRange, "end", s => ((RRange)s.O).B);
-        D0(CRange, "exclude_end?", s => ((RRange)s.O).Ex);
-        D1(CRange, "==", (s, a) => Eq(s, a));
-        F0 rs = s =>
-            V(ToS(((RRange)s.O).A) + (((RRange)s.O).Ex ? "..." : "..") + ToS(((RRange)s.O).B));
-        D0(CRange, "to_s", rs);
-        D0(CRange, "inspect", s => V(BuiltinInspect(s)));
-        F1 cov = (s, a) =>
-        {
-            var r = (RRange)s.O;
-            if (!r.A.IsNil)
-            {
-                var c = Cmp(r.A, a);
-                if (c.O != null || c.N > 0)
-                    return false;
-            }
-            if (r.B.IsNil)
-                return true;
-            var d = Cmp(a, r.B);
-            return d.O == null && (r.Ex ? d.N < 0 : d.N <= 0);
-        };
-        D1(CRange, "include?", cov);
-        D1(CRange, "member?", cov);
-        Def(CRange, "===", new Bi1(cov).Apart());
-        Def(CRange, "cover?", new Bi1(cov).Apart());
-        DN(Sing(CRange), "new", (s, b, a) => new RRange(a[0], a[1], a.Length > 2 && Truthy(a[2])));
+        RangeB();
     }
 
     /// <summary>The name of a local variable, given to a method of Binding.</summary>
