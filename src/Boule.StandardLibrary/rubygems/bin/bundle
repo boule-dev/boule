@@ -1,0 +1,2 @@
+#!/usr/bin/env boule
+load File.expand_path("../gems/bundler-4.0.20/exe/bundle", __dir__)

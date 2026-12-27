@@ -85,3 +85,25 @@ gem ostruct 0.6.3 6e8b67c721d01eedaa30ac373b580317f802a158059582df7332d91b4e27d9
 gem pstore 0.2.1 f3cdb80bbd281d57997e16b3aac6c0b0db7d33275849ccb638b6fa210410c541
 find "$TO" -type f ! -name '*.rb' -delete
 echo "copied Ruby $VERSION's library to src/Boule.StandardLibrary/cruby"
+# RubyGems and Bundler as a whole, for the commands `boule gem` and `boule bundle`. The pages of bundler/man are there as .ronn, too.
+GEMS=$ROOT/src/Boule.StandardLibrary/rubygems
+rm -rf "$GEMS/lib" "$GEMS/gems"
+mkdir -p "$GEMS/lib"
+cp -R "$WORK/lib/rubygems.rb" "$WORK/lib/rubygems" "$WORK/lib/bundler.rb" "$WORK/lib/bundler" "$GEMS/lib"
+find "$GEMS/lib" \( -name '*.ronn' -o -name .document \) -delete
+BUNDLER=$(sed -n 's/^ *VERSION = "\(.*\)".freeze$/\1/p' "$GEMS/lib/bundler/version.rb")
+mkdir -p "$GEMS/gems/bundler-$BUNDLER/exe"
+# Copies a program. Its first line names Boule, and RubyGems (and Bundler) is the original one from there on.
+program() {
+    { echo "#!/usr/bin/env boule"; sed -n 2p "$1"; echo; echo "require \"boule/$3\""; tail -n +3 "$1"; } >"$2"
+    chmod +x "$2"
+}
+program "$WORK/libexec/bundle" "$GEMS/gems/bundler-$BUNDLER/exe/bundle" original_bundler
+program "$WORK/libexec/bundler" "$GEMS/gems/bundler-$BUNDLER/exe/bundler" original_bundler
+mkdir -p "$GEMS/bin"
+program "$WORK/bin/gem" "$GEMS/bin/gem" original_rubygems
+for name in bundle bundler; do
+    printf '#!/usr/bin/env boule\nload File.expand_path("../gems/bundler-%s/exe/%s", __dir__)\n' "$BUNDLER" $name >"$GEMS/bin/$name"
+    chmod +x "$GEMS/bin/$name"
+done
+echo "Now run eng/default-gems.rb with CRuby $VERSION, which writes $GEMS/specifications/default"

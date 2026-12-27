@@ -226,6 +226,22 @@ by GOTOU Yuuzou, 2001-2002 by Michal Rokos, 2001-2007 by Technorama Ltd. and oth
 The files in `src/Boule.StandardLibrary/cruby/rubygems` are copied from [RubyGems](https://github.com/ruby/rubygems) 4.0 as Ruby 4.0.10 has them, unchanged. It is copyright (c) Chad Fowler,
 Rich Kilmer, Jim Weirich and others, and distributed under Ruby's license or the MIT license.
 
+`src/Boule.StandardLibrary/rubygems` has all of RubyGems and [Bundler](https://github.com/ruby/rubygems) 4.0.20 as in Ruby 4.0.10. `eng/update-stdlib.sh` copies them; it changes only
+the first lines of the programs in `bin` and `exe`. The files in `specifications` come from the gems they describe. Portions of Bundler are copyright
+(c) 2010-2019 André Arko and (c) 2009 Engine Yard, and it is distributed under the MIT license below. The directories `vendor` contain parts of Ruby (see above), and these libraries, also under the MIT license:
+
+- [connection_pool](https://github.com/mperham/connection_pool) 2.5.4, copyright (c) 2011 Mike Perham
+- [net-http-persistent](https://github.com/drbrain/net-http-persistent) 4.0.6, copyright (c) Eric Hodel, Aaron Patterson
+- [pub_grub](https://github.com/jhawthorn/pub_grub) 0.5.0, copyright (c) 2018 John Hawthorn
+- [thor](https://github.com/rails/thor) 1.4.0, copyright (c) 2008 Yehuda Katz, Eric Hodel, et al.
+- [Molinillo](https://github.com/CocoaPods/Molinillo) 0.8.0, copyright (c) 2014 Samuel E. Giddins
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## zlib
 
 The files in `src/Boule.StandardLibrary/Compression` are [zlib](https://zlib.net) 1.4 (`deflate.c`, `trees.c`, `inflate.c`, `inftrees.c`, `inffast.c`,
