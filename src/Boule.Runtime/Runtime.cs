@@ -581,6 +581,9 @@ public abstract class Code
     /// <summary>Only Boule's own code calls it, so methods and the like leave it out.</summary>
     internal bool Internal;
 
+    /// <summary>It only raises NotImplementedError, so respond_to? says that it is not there.</summary>
+    internal bool Unimplemented;
+
     /// <summary>Set if alias made it.</summary>
     internal AliasInfo Alias;
     public RClass Owner;
@@ -3954,7 +3957,7 @@ public static partial class RT
     public static bool MethDef(Value r, string n, bool f)
     {
         var m = ClassOf(r).Find(n);
-        return m != null && (f || m.V == Vis.Public);
+        return m != null && (f || m.V == Vis.Public) && !m.Unimplemented;
     }
 
     [CompiledCode(1)]

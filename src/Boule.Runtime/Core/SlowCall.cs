@@ -16,7 +16,7 @@ static class SlowCall
 
     /// <summary>The struct sigaction of glibc and musl on 64-bit processors.</summary>
     [StructLayout(LayoutKind.Explicit, Size = 152)]
-    struct Reaction
+    internal struct Reaction
     {
         [FieldOffset(0)]
         public nint Handler;
@@ -92,5 +92,27 @@ static class SlowCall
             throw;
         }
         return outcome;
+    }
+
+    /// <summary>Ends as before once it is disposed.</summary>
+    internal readonly struct Changed(int signal, Reaction before) : IDisposable
+    {
+        public void Dispose() => UnixReact(signal, before, 0);
+    }
+
+    /// <summary>Lets a signal do what it does when nobody asked for something else.</summary>
+    internal static Changed WithDefault(int signal)
+    {
+        UnixReact(signal, 0, out var before);
+        UnixReact(signal, new Reaction(), 0);
+        return new(signal, before);
+    }
+
+    /// <summary>Undoes that the parent process let this one ignore a signal.</summary>
+    internal static void StopIgnoring(int signal)
+    {
+        const nint ignored = 1; // SIG_IGN
+        if (UnixReact(signal, 0, out var before) == 0 && before.Handler == ignored)
+            UnixReact(signal, new Reaction(), 0);
     }
 }

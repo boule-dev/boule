@@ -49,7 +49,7 @@ public static partial class RT
         stdout = OutputOf(stdout.Object);
     }
 
-    static IoFile OpenFileOf(Value v)
+    internal static IoFile OpenFileOf(Value v)
     {
         var file = FileOf(v);
         file.CheckOpen();
@@ -59,7 +59,7 @@ public static partial class RT
     /// <summary>The descriptor of an IO that is a file or a pipe. Those of Windows have none.</summary>
     static SafeFileHandle HandleOf(IoFile file) => HandleOf(file.Inner);
 
-    static SafeFileHandle HandleOf(Stream stream) =>
+    internal static SafeFileHandle HandleOf(Stream stream) =>
         stream switch
         {
             UnixStream unix => unix.Handle,
@@ -557,7 +557,7 @@ public static partial class RT
         {
             var self = IoOf(s);
             if (self.Stream is IoFile open)
-                open.Close();
+                CloseIo(open);
             else
             {
                 self.Stream.Flush();
@@ -599,8 +599,8 @@ public static partial class RT
         D0(io, "to_io", s => s);
         D0(io, "pid", s =>
         {
-            OpenFileOf(s);
-            return Nil;
+            int process = OpenFileOf(s).Child;
+            return process == 0 ? Nil : (long)process;
         });
         D0(io, "fileno", s =>
         {
@@ -816,7 +816,7 @@ public static partial class RT
         D0(io, "external_encoding", s =>
         {
             var f = FileOf(s);
-            return (f.Outside ?? (f.Writes ? f.Enc : f.ReadEncoding)) is { } enc ? enc : Nil;
+            return (f.Outside ?? (f.Writes && !f.Duplex ? f.Enc : f.ReadEncoding)) is { } enc ? enc : Nil;
         });
         D0(io, "internal_encoding", s => FileOf(s) is { Outside: not null } f ? f.ReadEncoding : Nil);
         DK(io, "set_encoding", (s, b, a) =>

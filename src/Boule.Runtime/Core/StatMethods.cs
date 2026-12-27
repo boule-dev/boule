@@ -275,7 +275,7 @@ public static partial class RT
     }
 
     /// <summary>A C unsigned int, for which negative numbers are fine, too.</summary>
-    static uint ToUInt(Value v)
+    internal static uint ToUInt(Value v)
     {
         long n = ToLong(v);
         return n is >= int.MinValue and <= uint.MaxValue

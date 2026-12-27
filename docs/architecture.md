@@ -294,6 +294,23 @@ extension. A program with the gem installed gets the same files: for engines it 
   and `$stderr` the `StandardStream` stays, because the runtime writes to it as well.
 - On Unix, `$stdout` and `$stderr` write to descriptors 1 and 2 themselves. .NET's console streams use a copy of the descriptor and ignore a closed
   pipe. What .NET code prints with `Console` therefore still goes to the old place after a `reopen`.
+
+`Launch` (`Spawning.cs`) starts programs for `spawn`, `system`, `exec`, `IO.popen` and backticks; `Commands.cs` has the methods, `$?` and waiting.
+
+- It uses `posix_spawn`, not `fork`: a forked .NET process has only the thread that called `fork`, without the ones of the garbage collector and
+  the JIT, so nothing can run in it but C code. .NET's own `Process` cannot redirect other descriptors than the standard ones, and copies
+  their contents through threads.
+- Everything that Ruby code can fail in (`to_str`, `to_path`) and the files of redirections come before, in this process. Descriptors are copied out of
+  the way first where one redirection would overwrite the source of another.
+- The child gets SIGPIPE back, which .NET ignores, and descriptors 0 to 2 without `O_NONBLOCK`. What Ruby opens is not inherited (`O_CLOEXEC`).
+- `posix_spawn` cannot set `umask` and limits. For those options a shell comes first: it waits for a line in a pipe while this process sets its
+  limits with `prlimit`, sets the mask, and becomes the program. A limit for descriptors that is too small for the shell itself is set last, by the shell. A shell loses environment variables whose names are no identifiers, such as `a.b`.
+- `exec` makes the changes in this process, with a list of how to undo them, and calls `execve`.
+- `WaitFor` waits with `waitid` and `WNOWAIT` in a `SlowCall`, and takes the status afterwards with `waitpid`, which does not wait. So `Thread#raise` can
+  interrupt it without losing a status. All children are reaped there.
+- A popen `IoFile` knows its process (`Child`), and closing it waits. `popened` remembers the processes of IOs that nobody closes, and the
+  next popen reaps them.
+- Methods that only raise NotImplementedError are marked `Code.Unimplemented`, and `respond_to?` does not see them.
 - When the encoding of the file differs from the one the program wants, the buffer holds converted text. CRuby then refuses to read bytes. Here
   `Unconvert` finds the bytes that belong to the text not read yet, so that `pos`, `seek` and `read(n)` are right.
 - What `puts` writes, line end included, is one call of `write` if the file has `sync` or is full, so that lines of several writers stay whole.

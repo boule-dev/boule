@@ -105,8 +105,8 @@ public static partial class RT
     {
         if (v.O == null)
             return v.N;
-        if (v.IsFlo && double.IsFinite(v.D) && Math.Abs(v.D) >= 9.2233720368547758e18)
-            throw Err(CRangeError, $"float {FloS(v.D)} out of range of integer");
+        if (v.IsFlo && !(Math.Abs(v.D) < 9.2233720368547758e18))
+            throw Err(CRangeError, $"float {(double.IsInfinity(v.D) ? v.D > 0 ? "Inf" : "-Inf" : FloS(v.D))} out of range of integer");
         var i = ToInteger(v);
         return i.O == null ? i.N : throw Err(CRangeError, "bignum too big to convert into 'long'");
     }

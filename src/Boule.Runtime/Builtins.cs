@@ -949,7 +949,7 @@ public static partial class RT
                     TimeObj => new TimeObj(c),
                     RStruct r => new RStruct(c, r.Fields),
                     RandomObj r => r.Copy(c),
-                    StatusObj r => new StatusObj(c, r.Pid, r.Code),
+                    StatusObj r => new StatusObj(c) { Pid = r.Pid, Raw = r.Raw },
                     RRegexp r => new RRegexp(r.X)
                     {
                         Class = c, Source = r.Source, Enc = r.Enc, Options = r.Options, IsFixed = r.IsFixed, Frozen = false,
@@ -1498,10 +1498,6 @@ public static partial class RT
             Alias((RClass)s.O, Str(a[0]), Str(a[1]));
             return RSymbol.Get(Str(a[0]));
         });
-        foreach (var n in new[] { "fork", "system", "spawn", "exec" })
-            DN(K, n, (s, b, a) =>
-                throw Err(CNotImpl, $"{n}() function is unimplemented on this machine")
-            );
         DN(M, "remove_method", (s, b, a) =>
         {
             foreach (var x in a)

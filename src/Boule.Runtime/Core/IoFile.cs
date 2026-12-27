@@ -83,6 +83,7 @@ public sealed class IoFile : Stream
         writeWaits;
     bool? seekable;
     bool autoClose = true;
+    int child;
 
     public string Path { get; private set; } // null if it was opened by number
     public bool Reads { get; private set; }
@@ -143,6 +144,16 @@ public sealed class IoFile : Stream
     public static IoFile Closed(string path) => new(Null, path) { closed = true };
 
     ~IoFile() => TryFlush();
+
+    /// <summary>The process that popen started, or 0. Closing this waits for it.</summary>
+    internal int Child
+    {
+        get => child;
+        init => child = value;
+    }
+
+    /// <summary>The same, but only for the first one that asks.</summary>
+    internal int TakeChild() => Interlocked.Exchange(ref child, 0);
 
     public Stream Inner => inner;
     public Stream Sink => sink;
@@ -1111,7 +1122,7 @@ public sealed class IoFile : Stream
     /// <summary>The bytes that stand for a string in this file.</summary>
     RString Encoded(RString s)
     {
-        var enc = Outside ?? Enc;
+        var enc = Duplex ? null : Outside ?? Enc; // the encodings of a popen are for reading, as in CRuby
         bool other = enc != null && enc != REnc.Binary && s.Enc != enc && !(s.Ascii && enc.AsciiCompatible);
         // the options may also change newlines
         return other || Conversion != null ? RT.Transcode(s, s.Enc, other ? enc : s.Enc, Conversion) : s;

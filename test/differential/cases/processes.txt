@@ -1,0 +1,82 @@
+### spawn
+def t; r = yield; p [:ok, r]; rescue Exception => e; p [e.class, e.message.sub("-#{$$}", "")]; end
+def run(*a, **o) = (r, w = IO.pipe; pid = spawn(*a, **o, out: w); w.close; Process.wait(pid); p r.read)
+run "echo a; echo b >&2", err: [:child, :out]; run "echo a; echo b >&2", err: :out; run({ "A" => "é" }, "echo $A"); run ["sh", "name"], "-c", "echo $0"; run "echo", "$HOME *"
+r, w = IO.pipe; r2, w2 = IO.pipe; pid = spawn("echo a; echo b >&2", w => w, w2 => w2, 1 => w2, 2 => w); w.close; w2.close; Process.wait pid; p r.read, r2.read
+r, w = IO.pipe; pid = spawn("echo a >&7; cat <&8; echo c", 7 => w, 1 => w, 8 => [__FILE__, "r"]); w.close; Process.wait pid; p r.read.lines.values_at(0, 1, -1)
+file = "/tmp/boule-spawn-#{$$}"; at_exit { File.delete(file) if File.exist?(file) }
+system("echo one; echo two >&2", [:out, :err] => [file, "w", 0600]); system("echo three", out: [file, "a"]); p File.read(file), File.stat(file).mode.to_s(8); system("cat", in: file)
+system("echo gone", out: :close, err: "/dev/null"); p $?.exitstatus; system("echo swapped >&2; echo gone", 1 => 2, 2 => 1, err: 1, out: File::NULL) rescue p $!
+system("ulimit -n; ulimit -Hn", rlimit_nofile: [20, 30]); system("pwd; umask", chdir: "/usr", umask: 027); p IO.popen("ps -o pgid= -p $$", pgroup: true) { it.read.to_i == it.pid }
+ENV["BO"] = "1"; system("echo $BO"); system({ "BO" => nil }, "echo [$BO]"); system({ "A" => "1" }, "/usr/bin/env", unsetenv_others: true); p system({ "PATH" => "/none" }, "ls")
+File.write(file, "echo script $1\n"); File.chmod(0755, file); system(file, "x"); File.write(file, "#!/none\n"); t { spawn(file) }; p `kill -PIPE $$; echo alive`, $?.termsig
+[["nonexist a"], [""], [" "], ["/usr"], [__FILE__], ["cd /"], ["a\0b"], [], [["ls"]], [%w[a b c]], [1], [{ "a=b" => "c" }, "x"], [{ 1 => "c" }, "x"], [{ "a" => 1 }, "x"]].each { |a| t { spawn(*a) } }
+[{ foo: 1 }, { "a" => 1 }, { out: nil }, { out: :foo }, { exception: true }, { unsetenv_others: 1 }, { chdir: "/none" }, { chdir: "/etc/passwd" }, { chdir: nil }, { umask: "x" }, { umask: Float::NAN }, { pgroup: -1 }, { pgroup: "x" },
+ { -1 => 1 }, { out: "/none/x" }, { in: "/none" }, { out: [] }, { out: 3.5 }, { 1 => [:child, 2], 2 => [:child, 1] }, { 1 => [:child, 5] }, { 1 => 2, [1, 2] => 0 }, { out: IO.popen("cat", "r+") },
+ { rlimit_nofile: [1, 2, 3] }, { rlimit_nofile: "x" }, { rlimit_foo: 1 }, { rlimit_nofile: [10, 5] }].each { |o| t { spawn("true", o) } }
+### system
+def t; r = yield; p [:ok, r]; rescue Exception => e; p [e.class, e.message]; end
+p system("true"), system("exit 3"), $?.exitstatus, system("nonexist"), $?.exitstatus, system("kill -9 $$"), system("true", exception: true)
+t { system("exit 1; #", exception: true) }; t { system("false", "a", exception: true) }; t { system("kill -TERM $$", exception: true) }; t { system("nonexist x", exception: true) }
+t { system("true", chdir: "/none") }; t { system("true", chdir: "/none", exception: true) }; t { system("true", out: "/none/x") }; t { system }
+print "before "; system("echo after"); $stderr.print "e "; system("echo f >&2"); Dir.chdir("/usr") { system("pwd") }
+p `echo a`, `printf 'a\r\nb'`, `echo é`.encoding, `trap`; t { `` }; t { `nonexist a` }; t { `a\0` }; t { Kernel.`("echo x") }
+t { exec }; t { exec("nonexist") }; t { exec("true", foo: 1) }; t { exec("true", chdir: "/none") }; t { exec("true", out: "/none/x") }; puts "still here"
+at_exit { puts "not run" }; $stdout.flush; exec({ "Z" => "1" }, "echo $Z; umask; pwd; echo err >&2", umask: 027, chdir: "/usr", err: :out)
+### process_status
+def t; r = yield; p [:ok, r]; rescue Exception => e; p [e.class, e.message]; end
+def show(s) = p([s.exited?, s.exitstatus, s.success?, s.signaled?, s.termsig, s.stopped?, s.stopsig, s.coredump?, s.to_i, s.to_s.sub(/\d+/, "N"), s.inspect.sub(/\d+/, "N"), s == s.to_i, s.frozen?])
+p $?, Process.last_status; ["true", "exit 3", "kill -9 $$", "kill -40 $$"].each { system(it); show $? }
+pid = spawn("kill -STOP $$; exit 4"); show Process.wait2(pid, Process::WUNTRACED)[1]; Process.kill(:CONT, pid); p Process.wait(pid) == pid, $?.pid == pid, $?.exitstatus
+t { Process.wait }; t { Process.wait(99999999) }; p $?.exitstatus; p Process.waitall; t { Process::Status.new }; p Process::Status.wait(99999999).pid; pid = spawn("sleep 0.2"); p Process.wait(pid, Process::WNOHANG), Process.wait2(-1, 1), $?, Process.wait(0) == pid
+pids = [spawn("exit 1"), spawn("exit 2")]; p Process.waitall.map { |a, s| [pids.index(a), s.exitstatus] }.sort, Process::Status.wait(spawn("exit 5")).exitstatus
+d = Process.detach(pid = spawn("exit 6")); p d.class, d.pid == pid, d[:pid] == pid, d.value.exitstatus, Process.detach(99999999).value; t { Process.detach("a") }; t { Process::Waiter.new { } }
+th = Thread.new { system("exit 7"); $?.exitstatus }; system("exit 8"); p th.value, $?.exitstatus, Thread.new { $? }.value
+# a wait that is interrupted does not lose the status
+pid = spawn("sleep 0.3; exit 9"); th = Thread.new { begin; Process.wait(pid); rescue ArgumentError => e; Process.wait(pid); [e.message, $?.exitstatus]; end }; sleep 0.1; th.raise(ArgumentError, "now"); p th.value
+main = Thread.current; Thread.new { sleep 0.1; main.raise "stop" }; t { `sleep 0.5` }; Process.waitall
+### popen
+def t; r = yield; p [:ok, r]; rescue Exception => e; p [e.class, e.message]; end
+io = IO.popen("cat", "r+"); p io.pid.class, io.sync, io.class, io.close_on_exec?, io.inspect =~ /\A#<IO:fd \d+>\z/; 3.times { io.puts it; p io.gets }; io.close_write; p io.read, io.close, $?.success?, io.inspect; t { io.pid }; p io.close
+io = IO.popen("sleep 0.1; exit 4"); p io.close_read, io.closed?, $?.exitstatus; io = IO.popen("cat", "r+"); p io.close_read, io.closed?, io.close_write, io.closed?; t { IO.popen("cat") { |x| x.write 1 } }
+p IO.popen("cat >/dev/null; exit 3", "w") { |x| x << "abc"; 5 }, $?.exitstatus, IO.popen(["echo", "$A *"]).read, IO.popen({ "A" => "b" }, "echo $A", &:read), IO.popen([{ "A" => "c" }, "sh", "-c", "echo $A"], &:read)
+p IO.popen([%w[sh name], "-c", "echo $0; echo e >&2", { err: [:child, :out] }]).read, IO.popen(["sh", "-c", "pwd"], chdir: "/usr", &:read), IO.popen("echo x; exit 2").readlines(chomp: true)
+t { IO.popen("nonexist") }; t { IO.popen("true", "z") }; t { IO.popen }; t { IO.popen([]) }; t { IO.popen(1) }; t { IO.popen("true", "r", out: :err) }; t { IO.popen("a", "b", "c") }; p IO.popen("true", foo: 1).close
+p IO.popen("echo é", external_encoding: "BINARY").read, IO.popen(["cat"], "r+b") { |x| x << "\xff"; x.close_write; [x.read.encoding, x.external_encoding] }, IO.popen("cat", "r+").external_encoding, IO.popen("cat", "r+:iso-8859-1:utf-8") { |x| x << "é"; x.close_write; x.read }
+class Sub < IO; end; p Sub.popen("true").class; big = "x" * 300_000; IO.popen("cat", "r+") { |x| th = Thread.new { x.read.size }; x.write big; x.close_write; p th.value }
+IO.popen("true", "w") { |x| sleep 0.1; t { x.write "x" * 100 } }; io = IO.popen("sleep 5"); Process.kill(:KILL, io.pid); Process.wait(io.pid); p $?.termsig, io.close, $?
+p 5.times.map { |i| Thread.new { IO.popen("cat; exit #{i}", "r+") { |x| x << i; x.close_write; x.read } + $?.exitstatus.to_s } }.map(&:value)
+### open3
+require "open3"
+p Open3.capture3("cat; echo err >&2; exit 3", stdin_data: "hi").then { |o, e, s| [o, e, s.exitstatus] }, Open3.capture2e("echo a; echo b >&2")[0], Open3.capture2("tr a-z A-Z", stdin_data: "x" * 300_000)[0].size
+Open3.popen3("cat") { |i, o, e, t| i.puts "q"; i.close; p o.read, e.read, t.value.success?, t.pid.class }
+Open3.popen3({ "A" => "b" }, "echo $A; pwd", chdir: "/usr") { |i, o, e, t| p o.read }
+p Open3.pipeline_r("echo b; echo a", "sort") { |o, ts| [o.read, ts.map { it.value.exitstatus }] }, Open3.pipeline("true", "false").map(&:exitstatus), Open3.pipeline_rw("tr a b", "tr b c") { |i, o, ts| i << "aaa"; i.close; o.read }
+### process_ids
+def t; r = yield; p [:ok, r]; rescue Exception => e; p [e.class, e.message]; end
+p Process::UID.rid == Process.uid, Process::GID.eid == Process.egid, Process::Sys.getuid == Process.uid, Process.groups.class, Process.maxgroups, Process::UID.from_name("root"), Process::GID.from_name("root")
+t { Process.uid = Object.new }; t { Process.euid = "nobody at all" }; t { Process.egid = "none at all" }; t { Process.maxgroups = 0 }; Process.euid = Process.uid; p Process::UID.sid_available?, Process::Sys.respond_to?(:setruid)
+p Process.getpriority(Process::PRIO_PROCESS, 0), Process.setpriority(Process::PRIO_PROCESS, 0, 1), Process.getpriority(0, 0); t { Process.getpriority(9, 0) }; t { Process.setpgid(0, -5) }
+Process.setrlimit(:NOFILE, 100, Process.getrlimit(:NOFILE)[1]); p Process.getrlimit(:NOFILE)[0]; t { Process.setrlimit(:FOO, 1) }; t { Process.setrlimit(:CORE, "x") }; t { Process.setrlimit("CORE", 5, 1) }; system("ulimit -n")
+### popen_close_both
+p 200.times.count { io = IO.popen("cat", "r+"); [:close_read, :close_write].map { |m| Thread.new { io.send(m) } }.each(&:join); io.closed? && $?.nil? }
+### command_interrupted
+Thread.report_on_exception = false
+def t(how); th = Thread.new { yield }; sleep 0.1; from = Process.clock_gettime(Process::CLOCK_MONOTONIC); how == :kill ? th.kill : th.raise("stop"); r = begin; th.value; rescue => e; e.message; end; [r, Process.clock_gettime(Process::CLOCK_MONOTONIC) - from < 0.8]; end
+p t(:kill) { `sleep 1` }, t(:raise) { `sleep 1` }, t(:kill) { IO.popen("sleep 1", &:read) }, t(:raise) { IO.popen("sleep 1", &:read) }, t(:raise) { system("sleep 1") }, `echo on`, $?.success?
+### spawn_limits
+q = Thread.new { loop { Process.wait(-1, Process::WUNTRACED) rescue sleep 0.001 } }; z = Thread.new { 20.times { system("true", rlimit_nofile: 50) rescue 0 }; :done }; p z.join(15)&.value; q.kill; q.join
+E2 = { "A" => "b'c\nd" }; p IO.popen([E2, "env", { unsetenv_others: true, umask: 022 }], &:read), IO.popen([{ "PWD" => "/it's", "OLDPWD" => "/nowhere" }, "env", { unsetenv_others: true, rlimit_nofile: 40, chdir: "/usr" }], &:read).lines.sort
+ENV["PWD"] = "/wrong"; p IO.popen(["env", { rlimit_core: 0 }], &:readlines).sort == IO.popen(["env"], &:readlines).sort, IO.popen([{ "PWD" => nil }, "env", { umask: 0 }], &:read).include?("PWD"); ENV.delete("PWD"); p IO.popen(["env", { umask: 0 }], &:read).include?("PWD")
+r, w = IO.pipe; pid = spawn("ulimit -n; umask; echo x >&3; ls /proc/self/fd | tr '\n' ' '", rlimit_nofile: 60, umask: 077, 3 => 1, 4 => w, 5 => :close); w.close; Process.wait(pid); r.close
+r, w = IO.pipe; r.close_on_exec = w.close_on_exec = false; system("cat", rlimit_nofile: 60, in: File::NULL); w.close; p r.read
+begin; spawn("true", rlimit_nofile: [10, 5]); rescue SystemCallError => e; p e.class, e.message; end; p system("exit 3", rlimit_cpu: 5), $?.exitstatus, spawn("nonexist x", rlimit_cpu: 5).class rescue p $!.class
+### spawn_few_files
+p [3, 4, 5, 10, 11, 31, 32].map { |n| system("/bin/true", rlimit_nofile: n, err: File::NULL); $?.exitstatus }, [5, 9, 20].map { |n| IO.popen(["/bin/echo", "hi", { rlimit_nofile: n, umask: 077 }], &:read) }
+r, w = IO.pipe; pid = spawn("ulimit -Sn; ulimit -Hn; echo x >&3", rlimit_nofile: [6, 80], 3 => 1); Process.wait(pid); pid = spawn("ulimit -Sn; ulimit -Hn; ulimit -c", rlimit_nofile: 7, rlimit_core: 0); Process.wait(pid)
+[[10, 5], [4, 2**62]].each { |l| spawn("true", rlimit_nofile: l) rescue p $!.class, $!.message }
+### backticks_in_many_threads
+Process.setrlimit(:NOFILE, 256, Process.getrlimit(:NOFILE)[1]); p 600.times.count { Thread.new { `true`; $?.success? }.value }
+### process_status_marshal
+system("exit 3"); s = $?; x = Marshal.load(Marshal.dump(s)); p x == s, x.frozen?, x.exitstatus, x.pid == s.pid, Process::Status.allocate
+system("kill -9 $$"); x = Marshal.load(Marshal.dump($?)); p x.termsig, x.exitstatus, x.to_i, x == $?

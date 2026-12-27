@@ -1,0 +1,161 @@
+using System.Runtime.InteropServices;
+
+namespace Boule.Runtime;
+
+/// <summary>Users and groups that a process runs as: Process.uid= and the like, Process::Sys, Process::UID and Process::GID.</summary>
+public static partial class RT
+{
+    static class NativeIds
+    {
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setuid(uint id);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setgid(uint id);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int seteuid(uint id);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setegid(uint id);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setreuid(uint real, uint effective);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setregid(uint real, uint effective);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setresuid(uint real, uint effective, uint saved);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setresgid(uint real, uint effective, uint saved);
+
+        [DllImport("libc")]
+        public static extern int getresuid(out uint real, out uint effective, out uint saved);
+
+        [DllImport("libc")]
+        public static extern int getresgid(out uint real, out uint effective, out uint saved);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int getgroups(int count, [Out] uint[] groups);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setgroups(nuint count, uint[] groups);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int initgroups([MarshalAs(UnmanagedType.LPUTF8Str)] string user, uint group);
+
+        [DllImport("libc")]
+        public static extern nint getpwnam([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+        [DllImport("libc")]
+        public static extern nint getgrnam([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    }
+
+    static readonly Lock nameLock = new(); // the C library has one buffer for getpwnam
+    static long maxGroups = 65536;
+
+    static uint IdNamed(string name, bool group)
+    {
+        lock (nameLock)
+        {
+            var found = group ? NativeIds.getgrnam(name) : NativeIds.getpwnam(name);
+            const int number = 16; // of pw_uid and gr_gid, after two pointers
+            return found != 0
+                ? (uint)Marshal.ReadInt32(found, number)
+                : throw Err(CArgumentError, $"can't find {(group ? "group" : "user")} for {name}");
+        }
+    }
+
+    /// <summary>A user or group given as a number or a name.</summary>
+    static uint IdFrom(Value v, bool group) => TryStr(v) is { } name ? IdNamed(name.ToString(), group) : ToUInt(v);
+
+    static void BootPrivileges(RClass process)
+    {
+        var p = Sing(process);
+        var system = new RClass("Process::Sys", null, true);
+        process.K["Sys"] = system;
+        var sys = Sing(system);
+        void Get(string name, Func<int> read) => D0(sys, name, s => (long)(uint)read());
+        Get("getuid", NativeProcess.getuid);
+        Get("geteuid", NativeProcess.geteuid);
+        Get("getgid", NativeProcess.getgid);
+        Get("getegid", NativeProcess.getegid);
+        foreach (var name in new[] { "setruid", "setrgid", "issetugid" })
+        {
+            DN(sys, name, (s, b, a) => throw NotHere(name));
+            sys.M[name].Unimplemented = true;
+        }
+        void Set(string name, int count, bool group, Func<uint[], int> change) =>
+            DA(sys, name, count, count, (s, b, a) =>
+            {
+                Checked(change(Array.ConvertAll(a, v => IdFrom(v, group))), "");
+                return Nil;
+            });
+        Set("setuid", 1, false, a => NativeIds.setuid(a[0]));
+        Set("setgid", 1, true, a => NativeIds.setgid(a[0]));
+        Set("seteuid", 1, false, a => NativeIds.seteuid(a[0]));
+        Set("setegid", 1, true, a => NativeIds.setegid(a[0]));
+        Set("setreuid", 2, false, a => NativeIds.setreuid(a[0], a[1]));
+        Set("setregid", 2, true, a => NativeIds.setregid(a[0], a[1]));
+        Set("setresuid", 3, false, a => NativeIds.setresuid(a[0], a[1], a[2]));
+        Set("setresgid", 3, true, a => NativeIds.setresgid(a[0], a[1], a[2]));
+
+        const uint same = uint.MaxValue;
+        void Own(string name, bool group, Func<uint, int> change) =>
+            D1(p, name, (s, a) =>
+            {
+                Checked(change(IdFrom(a, group)), "");
+                return a;
+            });
+        Own("uid=", false, id => NativeIds.setresuid(id, same, same));
+        Own("euid=", false, id => NativeIds.setresuid(same, id, same));
+        Own("gid=", true, id => NativeIds.setresgid(id, same, same));
+        Own("egid=", true, id => NativeIds.setresgid(same, id, same));
+
+        // the user and the group that the process may go back to
+        D0(p, "__saved_uid", s =>
+        {
+            Checked(NativeIds.getresuid(out _, out _, out uint saved), "");
+            return (long)saved;
+        });
+        D0(p, "__saved_gid", s =>
+        {
+            Checked(NativeIds.getresgid(out _, out _, out uint saved), "");
+            return (long)saved;
+        });
+        D1(p, "__user", (s, a) => (long)IdNamed(ToStr(a).ToString(), false));
+        D1(p, "__group", (s, a) => (long)IdNamed(ToStr(a).ToString(), true));
+
+        static RArray Groups()
+        {
+            var all = new uint[Checked(NativeIds.getgroups(0, null), "")];
+            int count = Checked(NativeIds.getgroups(all.Length, all), "");
+            return new(Array.ConvertAll(all[..count], g => (Value)(long)g));
+        }
+        D0(p, "groups", s => Groups());
+        D1(p, "groups=", (s, a) =>
+        {
+            var groups = Array.ConvertAll(ToAry(a).ToArray(), g => IdFrom(g, true));
+            if (groups.Length > maxGroups)
+                throw Err(CArgumentError, $"too many groups, {maxGroups} max");
+            Checked(NativeIds.setgroups((nuint)groups.Length, groups), "");
+            return Groups();
+        });
+        DA(p, "initgroups", 2, 2, (s, b, a) =>
+        {
+            Checked(NativeIds.initgroups(ToStr(a[0]).ToString(), IdFrom(a[1], true)), "");
+            return Groups();
+        });
+        D0(p, "maxgroups", s => maxGroups);
+        D1(p, "maxgroups=", (s, a) =>
+        {
+            int most = ToInt(a);
+            if (most <= 0)
+                throw Err(CArgumentError, $"maxgroups {most} should be positive");
+            maxGroups = Math.Min(most, 65536);
+            return maxGroups;
+        });
+    }
+}

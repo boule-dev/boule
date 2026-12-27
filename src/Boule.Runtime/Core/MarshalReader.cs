@@ -782,12 +782,12 @@ public static partial class RT
             }
             if (c.Is(CStatus))
             {
-                var status = new StatusObj(c, 0, 0);
+                var status = new StatusObj(c);
                 Enter(status, number);
                 var its = VariablesOfOther(status);
                 int Number(string name) =>
                     its.TryGetValue(name, out var x) && !x.IsNil ? ToInt(x) : 0;
-                status.Code = Number("status") >> 8 & 0xff;
+                status.Raw = Number("status");
                 status.Pid = Number("pid");
                 return status;
             }

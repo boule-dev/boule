@@ -369,6 +369,28 @@ public static partial class RT
     static bool MayWait(string path, int flags) =>
         SlowCall.Useful && (flags & (ReadWrite | NonBlocking)) == 0 && FileStatus.Of(path).Kind == FileStatus.Pipe;
 
+    /// <summary>Opens a file on Linux, so that child processes do not inherit it.</summary>
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenDescriptorOf(string path, int flags, int mode, string detail)
+    {
+        const int closeOnExec = 0x80000,
+            interrupted = 4;
+        int file;
+        bool collected = false;
+        while (true)
+        {
+            int Open() => UnixOpen(path, flags | closeOnExec, mode);
+            (file, int error) = MayWait(path, flags)
+                ? SlowCall.Run(Open, opened => new Microsoft.Win32.SafeHandles.SafeFileHandle(opened, true).Dispose())
+                // also after a success: the first call loads an assembly, which fails when there are no descriptors left
+                : (Open(), Marshal.GetLastPInvokeError());
+            if (file >= 0)
+                break;
+            if (error != interrupted && !FreeDescriptors(error, ref collected))
+                throw SystemError(error, detail);
+        }
+        return new(file, true);
+    }
+
     static Stream OpenFile(string path, int flags, int mode)
     {
         var detail = "@ rb_sysopen - " + path;
@@ -378,26 +400,8 @@ public static partial class RT
             : writes ? FileAccess.Write
             : FileAccess.Read;
         if (OperatingSystem.IsLinux())
-        {
             // .NET cannot open a file for appending so that several writers do not overwrite each other
-            const int closeOnExec = 0x80000,
-                interrupted = 4;
-            int file;
-            bool collected = false;
-            while (true)
-            {
-                int Open() => UnixOpen(path, flags | closeOnExec, mode);
-                (file, int error) = MayWait(path, flags)
-                    ? SlowCall.Run(Open, opened => new Microsoft.Win32.SafeHandles.SafeFileHandle(opened, true).Dispose())
-                    // also after a success: the first call loads an assembly, which fails when there are no descriptors left
-                    : (Open(), Marshal.GetLastPInvokeError());
-                if (file >= 0)
-                    break;
-                if (error != interrupted && !FreeDescriptors(error, ref collected))
-                    throw SystemError(error, detail);
-            }
-            return new UnixStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(file, true), access);
-        }
+            return new UnixStream(OpenDescriptorOf(path, flags, mode, detail), access);
         if (writes && Directory.Exists(path))
             throw SystemError(21, detail); // EISDIR
         var how = new FileStreamOptions

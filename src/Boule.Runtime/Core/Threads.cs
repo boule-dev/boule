@@ -146,6 +146,9 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     /// <summary>It is ending because of Thread#kill, and may be running ensure blocks.</summary>
     volatile bool killed;
 
+    /// <summary>Whether Thread#kill is ending it, and only ensure blocks still run.</summary>
+    internal bool Killed => killed;
+
     internal volatile States State;
     readonly OneTime end = new();
 
@@ -209,6 +212,8 @@ public sealed class ThreadObj(RClass c) : RObject(c)
             Ended = true;
             pending.Clear();
             Unflag();
+            bell?.Dispose(); // not only when it is collected: many threads could use up the descriptors before
+            bell = null;
         }
         lock (running)
             running.Remove(this);
