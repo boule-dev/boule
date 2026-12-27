@@ -1,5 +1,5 @@
-# Bundler, as far as programs use it while they run. It reads Gemfile and Gemfile.lock and finds the gems that CRuby's `bundle install`
-# has installed. It installs and changes nothing.
+# Bundler, as far as programs use it while they run. It reads Gemfile and Gemfile.lock and finds the gems that `boule bundle install`
+# or CRuby's has installed. It installs and changes nothing.
 module Bundler
   autoload :Dsl, "#{__dir__}/bundler/dsl.rb"
   autoload :Dependency, "#{__dir__}/bundler/dsl.rb"
@@ -52,7 +52,7 @@ module Bundler
     def current_ruby = @current_ruby ||= CurrentRuby.new
     def rubygems = Gem
     def frozen_bundle? = true
-    def ruby_scope = "ruby/#{Gem.ruby_api_version}"
+    def ruby_scope = "#{RUBY_ENGINE}/#{Gem.ruby_api_version}"
     def user_home = Pathname.new(Dir.home)
     def local_platform = Gem::Platform.local
 
@@ -115,7 +115,8 @@ module Bundler
     def __bundle_path
       @bundle_path ||=
         if (path = settings.path)
-          Gem.__version_directory(File.join(File.expand_path(path, File.dirname(__gemfile!)), "ruby"))
+          path = File.expand_path(path, File.dirname(__gemfile!))
+          Gem.__version_directory(File.join(path, [RUBY_ENGINE, "ruby"].find { |x| File.directory?(File.join(path, x)) } || RUBY_ENGINE))
         else
           Gem.dir
         end

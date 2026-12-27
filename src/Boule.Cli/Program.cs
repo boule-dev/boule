@@ -21,6 +21,8 @@ static class Program
           boule run [options] <file.rb|file.dll> [arguments]
           boule build [--no-rbs-checks] <file.rb> [-o <file.dll>]
           boule build --library -o <file.dll> [options] <file.rb>...
+          boule gem <command> [arguments]
+          boule bundle [command] [arguments]
           boule version
 
         The first two are like CRuby's `ruby`, with these of its options:
@@ -40,6 +42,8 @@ static class Program
           --debug                Boule's own: unoptimised, with symbols for a .NET debugger
           --no-rbs-checks        Boule's own, see below
         The environment variables RUBYOPT, RUBYLIB and RUBYPATH work as in CRuby.
+
+        boule gem and boule bundle are CRuby's RubyGems and Bundler, for gems without C extensions.
 
         Methods with an RBS type raise a TypeError when an argument or what they return does not fit it. --no-rbs-checks turns that off.
 
@@ -123,10 +127,12 @@ static class Program
             case "build-prelude" when args.Length == 2: // used by Boule.Cli.csproj
                 Boot();
                 return BuildFile(Bootstrap.PreludeSource, FrameInfo.Prelude, args[1], false);
-            case "build-rubylib" when args.Length == 3: // the same
+            case "gem" or "bundle": // those of CRuby
+                return RunCommand([Path.Combine(AppContext.BaseDirectory, "rubygems", "bin", args[0]), .. args[1..]]);
+            case "build-rubylib" when args.Length is 3 or 4: // the same
                 Boot();
                 Bootstrap.LoadPrelude(); // literals such as 1/2r are made with its classes
-                return BuildRubyLibrary(args[1], args[2]);
+                return BuildRubyLibrary(args[1], args[2], args.ElementAtOrDefault(3) ?? "");
             case "run" or "build" or "build-prelude" or "build-rubylib":
                 Console.Error.WriteLine(Usage);
                 return 2;
@@ -350,11 +356,12 @@ static class Program
         }
     }
 
-    static int BuildRubyLibrary(string directory, string output)
+    static int BuildRubyLibrary(string directory, string output, string prefix = "")
     {
         var files = Directory
-            .EnumerateFiles(directory, "*.rb", SearchOption.AllDirectories)
-            .Select(f => (Path.GetRelativePath(directory, f).Replace('\\', '/'), File.ReadAllBytes(f)))
+            .EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+            .Where(f => Path.GetExtension(f) is ".rb" or ".gemspec")
+            .Select(f => (prefix + Path.GetRelativePath(directory, f).Replace('\\', '/'), File.ReadAllBytes(f)))
             .OrderBy(f => f.Item1, StringComparer.Ordinal);
         var bytes = new MemoryStream();
         foreach (var (file, problem) in Compiler.CompileLibrary(files, bytes, Path.GetFileNameWithoutExtension(output)))

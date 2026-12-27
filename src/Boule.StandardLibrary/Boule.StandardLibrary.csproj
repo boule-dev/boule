@@ -10,5 +10,7 @@
     <None Include="ffi/**/*.rb;ffi/**/*.conf" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="fiddle/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="cruby/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- CRuby's RubyGems and Bundler, for the commands gem and bundle. Programs have the smaller ones of lib. -->
+    <None Include="rubygems/**/*" CopyToOutputDirectory="PreserveNewest" Link="rubygems/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

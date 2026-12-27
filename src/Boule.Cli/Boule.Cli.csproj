@@ -42,10 +42,14 @@
   <Target Name="FindRubyLibrary" AfterTargets="BuildPrelude">
     <ItemGroup>
       <RubyLibrary Include="$(OutDir)rubylib/**/*.rb" />
+      <OriginalGems Include="$(OutDir)rubygems/lib/**/*.rb;$(OutDir)rubygems/specifications/**/*.gemspec" />
     </ItemGroup>
   </Target>
   <Target Name="BuildRubyLibrary" AfterTargets="FindRubyLibrary" Inputs="$(OutDir)boule.prelude.dll;@(RubyLibrary)" Outputs="$(OutDir)boule.rubylib.dll">
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)rubylib&quot; &quot;$(OutDir)boule.rubylib.dll&quot;" />
+  </Target>
+  <Target Name="BuildOriginalGems" AfterTargets="BuildRubyLibrary" Inputs="$(OutDir)boule.prelude.dll;@(OriginalGems)" Outputs="$(OutDir)boule.rubygems.dll">
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)rubygems&quot; &quot;$(OutDir)boule.rubygems.dll&quot; gems:" />
   </Target>
 
   <!--
@@ -68,6 +72,8 @@
       Command="&quot;$(Cg)&quot; &quot;$(I)%(BouleAssembly.Identity)&quot; $(Bubble) -o &quot;$(P)%(BouleAssembly.Identity)&quot;"
       StandardOutputImportance="low"
     />
+    <!-- not native: that would be 200 MB instead of 16, and save the commands gem and bundle 0.3 to 0.6 seconds -->
+    <Copy SourceFiles="$(I)boule.rubygems.dll" DestinationFolder="$(P)" />
   </Target>
 
   <!--

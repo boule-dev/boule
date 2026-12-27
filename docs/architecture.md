@@ -307,10 +307,14 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
 - `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
   copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
 - `Digest` leaves the hash functions to .NET, except RIPEMD-160, which .NET does not have. The class directly below `Digest::Base` decides by its name which one it is.
-- `Gem` and `Bundler` are Boule's own, small versions in `lib`; only what computes with versions is RubyGems' own code, in `cruby/rubygems`. `Gem` is an autoload, so
+- `boule gem` and `boule bundle` run CRuby's RubyGems and Bundler, which are in `src/Boule.StandardLibrary/rubygems` with their files unchanged, and next to `rubylib` in the output.
+  Only `boule/original_rubygems.rb` puts them into `$LOAD_PATH`, and takes the small `Gem` away. `rubygems/defaults/boule.rb` has what is different on Boule: where gems go,
+  C extensions, and that Boule's own libraries win over gems of the same name with a C part. The build compiles these files into `boule.rubygems.dll`, together with the
+  `.gemspec` files of Boule's libraries, since compiling them each time took half a second. The DLL has no native code, which would be 200 MB. Programs that `bundle exec` starts get the small `bundler/setup`.
+- For all other programs, `Gem` and `Bundler` are Boule's own, small versions in `lib`; only what computes with versions is RubyGems' own code, in `cruby/rubygems`. `Gem` is an autoload, so
   programs without gems do not pay for it. A `require` that finds nothing asks `Gem.try_activate`. That reads the first lines of the
   `.gemspec` files, which have the name, version and directories in a comment, and the rest only if somebody asks. Gems are looked for where `GEM_HOME` and `GEM_PATH` say, next to the `ruby` in `PATH`,
-  and in the user's directory; if one is still missing, Boule asks that `ruby` once. `Gem::Specification::OWN` lists the gems that Boule's standard
+  and in the user's directories for Boule and for CRuby; if one is still missing, Boule asks that `ruby` once. `Boule::OWN_GEMS` lists the gems that Boule's standard
   library contains.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites

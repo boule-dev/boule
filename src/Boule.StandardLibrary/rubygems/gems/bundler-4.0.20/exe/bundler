@@ -1,0 +1,6 @@
+#!/usr/bin/env boule
+# frozen_string_literal: true
+
+require "boule/original_bundler"
+
+load File.expand_path("bundle", __dir__)

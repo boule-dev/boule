@@ -1,5 +1,5 @@
-# RubyGems, as far as programs use it while they run: versions, installed gems, `gem` and `Gem.loaded_specs`. Gems are installed with
-# CRuby's `gem install` or `bundle install`; this finds them where those put them.
+# RubyGems, as far as programs use it while they run: versions, installed gems, `gem` and `Gem.loaded_specs`. The commands `boule gem` and
+# `boule bundle` use CRuby's RubyGems instead (see original_rubygems.rb). This finds the gems that they install, and those of an installed CRuby.
 module Gem
   VERSION = "4.0.20" # of the RubyGems that this Ruby comes with
   WIN_PATTERNS = [/bccwin/, /cygwin/, /djgpp/, /mingw/, /mswin/, /wince/].freeze
@@ -77,10 +77,13 @@ module Gem
     end
     alias refresh clear_paths
 
-    def user_dir
+    def user_dir = __user_dir(RUBY_ENGINE)
+
+    # Where the gems are that the user has installed for a Ruby
+    def __user_dir(engine)
       old = File.join(Dir.home, ".gem")
       base = File.directory?(old) ? old : File.join(ENV["XDG_DATA_HOME"] || File.join(Dir.home, ".local", "share"), "gem")
-      __version_directory(File.join(base, "ruby"))
+      __version_directory(File.join(base, engine))
     end
 
     # Gems for another version of Ruby are fine as long as there are none for this one, since C extensions do not work anyway.
@@ -123,7 +126,7 @@ module Gem
     # For a file that is nowhere: the gem in use whose C extension it may be
     def __extension_for(file)
       name = "#{file.tr("-/", "__")}_"
-      loaded_specs.each_value.find { |s| name.start_with?("#{s.name.tr("-", "_")}_") && !s.extensions.empty? }&.full_name
+      loaded_specs.each_value.find { |s| name.start_with?("#{s.name.tr("-", "_")}_") && (!s.extensions.empty? || s.platform != Gem::Platform::RUBY) }&.full_name
     end
 
     # The gems in DLLs that were built from Ruby projects are in use from the start.
@@ -184,7 +187,7 @@ module Gem
 
     def use_gemdeps(path = nil) = nil
     def load_yaml = require("yaml")
-    def install(*) = raise(NotImplementedError, "Boule does not install gems. Use CRuby's `gem install`")
+    def install(*) = raise(NotImplementedError, "A program cannot install gems. Use `boule gem install`")
 
     # A program in PATH
     def __program(name)
@@ -202,11 +205,10 @@ module Gem
 
     def find_paths(env = ENV)
       home, path = env["GEM_HOME"].to_s, env["GEM_PATH"].to_s
-      system = system_dir
-      @dir = home.empty? ? system || user_dir : File.expand_path(home)
+      @dir = home.empty? ? user_dir : File.expand_path(home)
       found = path.split(File::PATH_SEPARATOR).map { |x| File.expand_path(x) }
       # GEM_PATH replaces the places that everybody uses, unless it ends with a colon
-      found.push(user_dir, *system) if path.empty? || path.end_with?(File::PATH_SEPARATOR)
+      found.push(user_dir, __user_dir("ruby"), *system_dir) if path.empty? || path.end_with?(File::PATH_SEPARATOR)
       (found << @dir).uniq
     end
 
