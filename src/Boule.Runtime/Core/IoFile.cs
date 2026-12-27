@@ -355,7 +355,7 @@ public sealed class IoFile : Stream
                 raw.Clear();
                 text.Clear();
                 origin.Clear();
-                (made, readsAll, lastWasCr, seekable) = (0, false, false, null);
+                (made, readsAll, lastWasCr, seekable, screen) = (0, false, false, null, null);
                 bool wrote = Writes;
                 (Reads, Writes) = (access != FileAccess.Write, access != FileAccess.Read);
                 (Path, Flags, Line, Sync, AppendsLast) = (like.Path, like.Flags, like.Line, like.Sync, like.AppendsLast);
@@ -1203,13 +1203,18 @@ public sealed class IoFile : Stream
         }
     }
 
+    bool? screen;
+
+    /// <summary>Whether this is a terminal. What is written to one appears at once, as in CRuby.</summary>
+    bool IsScreen => screen ??= !Seekable && sink is UnixStream unix && RT.IsTerminal(unix.Handle);
+
     /// <summary>Writes in one piece, so that threads and processes do not mix theirs.</summary>
     void WriteLocked(ReadOnlySpan<RString> parts)
     {
         long total = 0;
         foreach (var part in parts)
             total += part.L;
-        if (!Sync && total <= BufferSize)
+        if (!Sync && total <= BufferSize && !IsScreen)
         {
             if (output == null)
             {
