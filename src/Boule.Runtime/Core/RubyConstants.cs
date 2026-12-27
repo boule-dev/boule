@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace Boule.Runtime;
@@ -11,7 +10,7 @@ public static partial class RT
     const string RubyReleaseDate = "2026-11-19";
     const long RubyPatchLevel = 0;
 
-    public static readonly string EngineVersion = typeof(RT).Assembly.GetName().Version.ToString(3);
+    public const string EngineVersion = BuildInfo.Version;
 
     static void DefineRubyConstants()
     {
@@ -25,19 +24,11 @@ public static partial class RT
         DefineString("RELEASE_DATE", RubyReleaseDate);
         DefineString("PLATFORM", platform);
         Define("PATCHLEVEL", RubyPatchLevel);
-        DefineString("REVISION", Revision());
+        DefineString("REVISION", BuildInfo.Revision); // the commit, or HEAD if it was unknown
         DefineString("COPYRIGHT", "boule - Copyright (C) 2026 Boule contributors");
         DefineString("ENGINE", "boule");
         DefineString("ENGINE_VERSION", EngineVersion);
         DefineString("DESCRIPTION", $"boule {EngineVersion} ({RubyVersion}) [{platform}]");
-    }
-
-    /// <summary>The commit Boule was built from, which the .NET SDK appends to the version, or "HEAD" if it was unknown.</summary>
-    static string Revision()
-    {
-        var version = typeof(RT).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-        int plus = version?.IndexOf('+') ?? -1;
-        return plus < 0 ? "HEAD" : version[(plus + 1)..];
     }
 
     /// <summary>CPU and operating system under the names CRuby uses, without macOS's Darwin version.</summary>

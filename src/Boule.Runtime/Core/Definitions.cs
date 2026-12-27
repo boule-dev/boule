@@ -424,17 +424,12 @@ public static partial class RT
 
     static bool preludeDone;
 
-    static readonly string[] functions =
-        "Array Complex Float Hash Integer Pathname Rational String __callee__ __dir__ __method__ ` abort at_exit autoload autoload? binding "
-        .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-        .Concat(
-            "block_given? caller caller_locations catch eval exec exit exit! fail fork format gets global_variables iterator? lambda load".Split()
-        )
-        .Concat(
-            "local_variables loop open p pp print printf proc putc puts raise rand readline readlines require require_relative select".Split()
-        )
-        .Concat("set_trace_func sleep spawn sprintf srand syscall system test throw trace_var trap untrace_var warn".Split())
-        .ToArray();
+    static readonly string[] functions = (
+        "Array Complex Float Hash Integer Pathname Rational String __callee__ __dir__ __method__ ` abort at_exit autoload autoload? "
+        + "binding block_given? caller caller_locations catch eval exec exit exit! fail fork format gets global_variables iterator? "
+        + "lambda load local_variables loop open p pp print printf proc putc puts raise rand readline readlines require require_relative "
+        + "select set_trace_func sleep spawn sprintf srand syscall system test throw trace_var trap untrace_var warn"
+    ).Split(' ');
 
     /// <summary>
     /// Methods of Kernel like puts are private, and also methods of the module itself. Called when all of them are defined.

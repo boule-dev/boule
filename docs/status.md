@@ -160,13 +160,16 @@ slower, sorting strings and joining 2 to 3 times; interpolation, `include?` and 
 Hashes, 25 operations in the same file: integer lookups, `Hash.new {}` and small literals are as fast as or faster than YJIT; lookups
 with String keys, `min_by`, `count` and `find` are about 2 times slower.
 
-Start-up, best of 15, published build:
+Start-up, median of 21, published build, on a 2.3 GHz Xeon:
 
 | | first run | cached | ruby | ruby --disable-gems |
 |---|---|---|---|---|
-| `puts 1` | 43 ms | 33 ms | 52 ms | 10 ms |
-| small script | 63 ms | 49 ms | 51 ms | 10 ms |
-| 3,200 lines | 159 ms | 83 ms | 75 ms | 32 ms |
+| `puts 1` | 54 ms | 46 ms | 38 ms | 8 ms |
+| small script | 75 ms | 60 ms | 38 ms | 8 ms |
+| 3,200 lines | 164 ms | 86 ms | 52 ms | 22 ms |
+
+More than half of that is .NET loading types, about 3,000 of them for `puts 1`. Generic types over tuples are the worst, because .NET
+has no precompiled code for them. Code that runs at every start should avoid them.
 
 An empty .NET program takes 20 ms. Ruby loads RubyGems by default and Boule has no equivalent yet, so the comparison with plain
 `ruby` flatters Boule. Precompiled code needs more calls than JIT-compiled code before it reaches its best tier.

@@ -104,6 +104,11 @@
     />
   </Target>
 
+  <!-- it only passes .NET's events on to LTTng, and loading it takes 3 ms at every start -->
+  <Target Name="DropLttng" AfterTargets="Publish">
+    <Delete Files="$(PublishDir)libcoreclrtraceptprovider.so" />
+  </Target>
+
   <!-- without symbols for our own assemblies, debuggers step through Ruby code only -->
   <Target Name="DropSymbols" AfterTargets="Publish">
     <ItemGroup>

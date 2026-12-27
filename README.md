@@ -117,7 +117,7 @@ Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
 | Variable | Effect |
 |---|---|
 | `RUBYLIB=<dir>:<dir>` | directories for `$LOAD_PATH`, after those of `-I` |
-| `BOULE_CACHE=<dir>` | keep compiled files in `<dir>`. Use a directory only you can write to: cached DLLs are executed |
+| `BOULE_CACHE=<dir>` | keep compiled files in `<dir>`, if it exists. Use a directory only you can write to: cached DLLs are executed |
 | `BOULE_REGEX_ENGINE` | `onig` (default), `auto` (use .NET's engine where semantics match), `nb` (.NET NonBacktracking; see the known .NET bug in docs) |
 | `BOULE_REGEX_TIER=<n>` | compile a regex to IL after `n` searches (default 200) |
 | `BOULE_EAGER=1` | compile all methods up front |

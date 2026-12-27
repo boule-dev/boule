@@ -10,8 +10,15 @@ namespace Boule.Runtime;
 public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
 {
     // there are many tables and most stay small
-    readonly ConcurrentDictionary<string, (int Order, T Value)> all = new(1, 5);
+    readonly ConcurrentDictionary<string, Member> all = new(1, 5);
     int next;
+
+    /// <summary>Not a tuple, for which .NET has no precompiled code: every program would wait for that at its start.</summary>
+    readonly struct Member(int order, T value)
+    {
+        public readonly int Order = order;
+        public readonly T Value = value;
+    }
 
     bool isSealed;
     Dictionary<string, T> original; // what there was when it was sealed; null while that has not changed
@@ -41,7 +48,7 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
     internal void Loaded(string name, T value)
     {
         lock (this)
-            all[name] = (all[name].Order, value);
+            all[name] = new(all[name].Order, value);
     }
 
     public T this[string name]
@@ -52,7 +59,7 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
             lock (this)
             {
                 Changing();
-                all[name] = (all.TryGetValue(name, out var old) ? old.Order : next++, value);
+                all[name] = new(all.TryGetValue(name, out var old) ? old.Order : next++, value);
             }
         }
     }
@@ -73,7 +80,7 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
         lock (this)
         {
             Changing();
-            return all.TryAdd(name, (next++, value));
+            return all.TryAdd(name, new(next++, value));
         }
     }
 
@@ -87,7 +94,7 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
             if (!all.TryGetValue(name, out var old))
                 return false;
             Changing();
-            all[name] = (old.Order, value);
+            all[name] = new(old.Order, value);
             return true;
         }
     }
@@ -109,6 +116,8 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
     public string[] Keys => [.. Snapshot().Select(m => m.Key)];
     public T[] Values => [.. Snapshot().Select(m => m.Value)];
 
+    public KeyValuePair<string, T>[] ToArray() => Snapshot();
+
     KeyValuePair<string, T>[] Snapshot()
     {
         var members = all.ToArray();
@@ -116,8 +125,11 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
         return Array.ConvertAll(members, static m => KeyValuePair.Create(m.Key, m.Value.Value));
     }
 
-    public IEnumerator<KeyValuePair<string, T>> GetEnumerator() =>
-        ((IEnumerable<KeyValuePair<string, T>>)Snapshot()).GetEnumerator();
+    public IEnumerator<KeyValuePair<string, T>> GetEnumerator()
+    {
+        foreach (var member in Snapshot())
+            yield return member;
+    }
 
     IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 }
