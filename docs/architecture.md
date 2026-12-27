@@ -48,6 +48,9 @@ plain `Value`s, protected in another way: see below.
   is a deadlock, and the main thread gets a `fatal`. This is off once .NET code has a block or another object of Ruby,
   C has a block, or a thread that Ruby did not start runs Ruby code, because those could wake one. Whatever hands Ruby code to others has
   to set `ThreadObj.Foreign`.
+- If a thread calls `Thread#raise` and then unlocks a Mutex or adds to a Queue, whoever gets the Mutex or the item next must already have the error.
+  `Timeout` relies on that: it raises with a Mutex locked, and a block that is done locks the same one before it goes on. So `MutexObj.Lock` and
+  `QueueObj.Enter` look for errors once they have the lock, and give it back first.
 - Mutex and Monitor belong to a Fiber, as in CRuby. `RT.Context` identifies it.
 
 ### Signals

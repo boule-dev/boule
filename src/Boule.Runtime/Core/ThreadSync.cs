@@ -37,7 +37,7 @@ public sealed class MutexObj(RClass c) : RObject(c)
         var me = ThreadObj.Current;
         if (me.Traps) // the code that it interrupts could have it
             throw ThreadError("can't be called from trap context");
-        if (TryLock(me))
+        if (TryLock(me) && !(interruptible && GivesWay(me, false)))
             return;
         if (Owned)
             throw ThreadError("deadlock; recursive locking");
@@ -51,7 +51,7 @@ public sealed class MutexObj(RClass c) : RObject(c)
         bool got = false;
         try
         {
-            while (!(got = TryLock(me)))
+            while (!(got = TryLock(me) && !(interruptible && GivesWay(me, true))))
             {
                 if (interruptible)
                     me.Check(true);
@@ -68,6 +68,20 @@ public sealed class MutexObj(RClass c) : RObject(c)
                     WakeFirst();
             }
         }
+    }
+
+    /// <summary>
+    /// Another thread may have called Thread#raise while it held the Mutex, and code such as Timeout relies on it that the next one to get
+    /// the Mutex has the error by then. So that one looks, without the Mutex, because the error leaves the method.
+    /// </summary>
+    /// <returns>Whether it has given the Mutex back, and has to try again.</returns>
+    bool GivesWay(ThreadObj me, bool waited)
+    {
+        if (!me.Flagged)
+            return false;
+        Release(me);
+        me.Check(waited);
+        return true;
     }
 
     internal void Unlock()
@@ -190,40 +204,67 @@ public sealed class QueueObj(RClass c) : RObject(c)
         line.Clear();
     }
 
+    /// <summary>
+    /// Takes the lock. Whoever changed the queue may have called Thread#raise before, so this looks for that first, like MutexObj.GivesWay.
+    /// Monitor.Exit has to follow.
+    /// </summary>
+    internal void Enter()
+    {
+        var me = ThreadObj.Current;
+        while (true)
+        {
+            Monitor.Enter(this);
+            if (!me.Flagged)
+                return;
+            Monitor.Exit(this);
+            me.Check(false);
+        }
+    }
+
     /// <summary>Runs step, with the lock, until it returns true. False if the time is over before.</summary>
     /// <param name="line">Where to wait for another try. Whoever wakes a thread takes it out.</param>
     /// <param name="useful">Whether another thread in the line could go on, if this one gives up after it was woken.</param>
     internal bool Wait(List<ThreadObj> line, long until, Func<bool> step, Func<bool> useful)
     {
         var me = ThreadObj.Current;
-        while (true)
+        bool woken = false; // by somebody who took it out of the line, so that nobody else has been woken for this
+        try
+        {
+            while (true)
+            {
+                Enter();
+                try
+                {
+                    woken = false;
+                    if (step())
+                        return true;
+                    if (ThreadObj.Over(until))
+                        return false;
+                    line.Add(me);
+                }
+                finally
+                {
+                    Monitor.Exit(this);
+                }
+                try
+                {
+                    me.Check(true);
+                    me.Park(until, until == ThreadObj.Never);
+                    me.Check(true);
+                }
+                finally
+                {
+                    lock (this)
+                        woken = !line.Remove(me);
+                }
+            }
+        }
+        catch // not with a filter, which would run before the finally above
         {
             lock (this)
-            {
-                if (step())
-                    return true;
-                if (ThreadObj.Over(until))
-                    return false;
-                line.Add(me);
-            }
-            try
-            {
-                me.Check(true);
-                me.Park(until, until == ThreadObj.Never);
-                me.Check(true);
-            }
-            catch
-            {
-                lock (this)
-                    if (!line.Contains(me) && useful())
-                        WakeFirst(line);
-                throw;
-            }
-            finally
-            {
-                lock (this)
-                    line.Remove(me);
-            }
+                if (woken && useful())
+                    WakeFirst(line);
+            throw;
         }
     }
 }
@@ -355,11 +396,18 @@ public static partial class RT
             var (nonBlock, until) = How(a.Length > 0 ? a[0] : false, option("timeout"));
             var q = Q(s);
             Value taken = Nil;
-            lock (q)
+            q.Enter();
+            try
+            {
                 if (Take(q, ref taken))
                     return taken;
-                else if (nonBlock)
+                if (nonBlock)
                     throw ThreadError("queue empty");
+            }
+            finally
+            {
+                Monitor.Exit(q);
+            }
             Value found = Nil;
             q.Wait(q.Takers, until, () => Take(q, ref found), () => q.Items.Count > 0);
             return found;
@@ -379,11 +427,18 @@ public static partial class RT
             var (nonBlock, until) = How(a.Length > 1 ? a[1] : false, option("timeout"));
             var q = Q(s);
             var item = a[0];
-            lock (q)
+            q.Enter();
+            try
+            {
                 if (Give(q, item))
                     return s;
-                else if (nonBlock)
+                if (nonBlock)
                     throw ThreadError("queue full");
+            }
+            finally
+            {
+                Monitor.Exit(q);
+            }
             return q.Wait(q.Givers, until, () => Give(q, item), () => q.Items.Count < q.Max) ? s : Nil;
         }
         static bool Give(QueueObj q, Value item)

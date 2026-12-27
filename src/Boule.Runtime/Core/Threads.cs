@@ -489,6 +489,8 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     /// <summary>It should look at pending soon, and is counted in Interrupted.</summary>
     volatile bool flagged;
 
+    internal bool Flagged => flagged;
+
     /// <summary>It has looked at pending and left something there because of a handle_interrupt.</summary>
     bool postponed;
 
