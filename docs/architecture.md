@@ -106,6 +106,11 @@ calls, `Loops.cs` emits them, and `RT.LoopMethods` lists the methods: `each`, `m
 - `break`, `next`, `redo` and `return` in the block are jumps. `Fiber.yield` works because the method has an async body anyway.
 - Variables of the block are locals of the method. If a closure shares them, they move to an `Env` when the first closure is made
   (`NeedEnv`), and from then on they are read and written there. Without a closure, no `Env` is made.
+- The class of the block is only needed for the ordinary call, which is rare. So it is a `LateBlock`: compiled from the AST when that call first
+  happens. A DLL has no AST. It carries these classes as a second assembly, `boule/blocks`, compressed in a resource, and loads it at
+  that point. It needs neither the source nor the compiler.
+  The price: a program that gives many different blocks to something else, such as a Hash, starts more slowly, because the loop was compiled
+  for nothing. It is about 0.7 ms per block from source and 0.3 ms from a DLL.
 - The JIT stops inlining in a method that has too much in it, and all operators become calls. Therefore a block only becomes part of a method
   that stays small with it (`LoopPlan.Limit`). A larger block stays a class, and the blocks in it get their turn there.
 - These loops repeat what `prelude.rb` does. When one of the methods there changes, change the loop too, and give it a new number in `LoopKind`:
@@ -335,6 +340,7 @@ itself runs without it. A main program that mentions `TOPLEVEL_BINDING` begins w
   them complete. The source is still there: for `import_methods`, for `--debug`, for a DLL with another stamp, and for the few files that use `eval`
   with a binding or give `class_eval` a string, which cannot be saved. The build lists those. Changing a file in `rubylib` has no effect
   otherwise, so change it in `src` and build.
+- The class of a block that has become a loop is only compiled if the loop cannot be used (see "Loops").
 - A `def` is only registered when executed. Its IL is generated (or its type loaded) when a call first resolves to it.
 - Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without
   `--compilebubblegenerics`, framework generics over `Value` still have to be JIT-compiled. This relies on an option .NET calls

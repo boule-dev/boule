@@ -183,9 +183,16 @@ public class InterfaceTests
     }
 
     /// <summary>What a DLL uses of Boule.</summary>
-    static unsafe List<MemberInfo> Used(Stream dll)
+    static List<MemberInfo> Used(Stream dll)
     {
         var context = new AssemblyLoadContext(null, isCollectible: true);
+        var used = Used(dll, context);
+        context.Unload();
+        return used;
+    }
+
+    static unsafe List<MemberInfo> Used(Stream dll, AssemblyLoadContext context)
+    {
         var assembly = context.LoadFromStream(dll);
         Assert.True(assembly.TryGetRawMetadata(out var blob, out int length));
         var reader = new MetadataReader(blob, length);
@@ -200,7 +207,16 @@ public class InterfaceTests
         foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith("boule/il/")))
             using (var inner = assembly.GetManifestResourceStream(name))
                 used.AddRange(Used(inner));
-        context.Unload();
+        // and code that a DLL seldom needs is in another one
+        if (assembly.GetManifestResourceStream(LateBlock.ResourceName) is { } packed)
+            using (packed)
+            {
+                var blocks = new MemoryStream();
+                using (var unpacked = new BrotliStream(packed, CompressionMode.Decompress))
+                    unpacked.CopyTo(blocks);
+                blocks.Position = 0;
+                used.AddRange(Used(blocks, context));
+            }
         return used;
     }
 
