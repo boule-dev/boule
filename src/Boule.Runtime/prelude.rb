@@ -2286,8 +2286,90 @@ class Data
   end
 end
 class Process::Tms < Struct.new(:utime, :stime, :cutime, :cstime); end
+class Process::Waiter < Thread
+  class << self; undef_method :new; end
+  def pid; self[:pid]; end
+end
+module Process::UID
+  class << self
+    def rid; Process.uid; end
+    def eid; Process.euid; end
+    def eid=(id); Process.euid = id; end
+    alias grant_privilege eid=
+    def from_name(name); Process.__user(name); end
+    def sid_available?; true; end
+    def re_exchangeable?; true; end
+    def change_privilege(id)
+      id = from_name(id) if id.is_a?(String)
+      Process::Sys.setresuid(id, id, id)
+      id
+    end
+    def re_exchange
+      real, effective = rid, eid
+      Process::Sys.setresuid(effective, real, real)
+      real
+    end
+    def switch
+      effective = eid
+      other = rid == effective ? Process.__saved_uid : rid
+      raise Errno::EPERM if other == effective
+      Process.euid = other
+      return effective unless block_given?
+      begin
+        yield
+      ensure
+        Process.euid = effective
+      end
+    end
+  end
+end
+module Process::GID
+  class << self
+    def rid; Process.gid; end
+    def eid; Process.egid; end
+    def eid=(id); Process.egid = id; end
+    alias grant_privilege eid=
+    def from_name(name); Process.__group(name); end
+    def sid_available?; true; end
+    def re_exchangeable?; true; end
+    def change_privilege(id)
+      id = from_name(id) if id.is_a?(String)
+      Process::Sys.setresgid(id, id, id)
+      id
+    end
+    def re_exchange
+      real, effective = rid, eid
+      Process::Sys.setresgid(effective, real, real)
+      real
+    end
+    def switch
+      effective = eid
+      other = rid == effective ? Process.__saved_gid : rid
+      raise Errno::EPERM if other == effective
+      Process.egid = other
+      return effective unless block_given?
+      begin
+        yield
+      ensure
+        Process.egid = effective
+      end
+    end
+  end
+end
 class << Process
   def times; Process::Tms.new(*__times); end
+  def detach(pid)
+    pid = Primitive.int(pid)
+    waiter = Process::Waiter.start do
+      begin
+        Process.wait(pid)
+      rescue Errno::ECHILD
+      end
+      $?
+    end
+    waiter[:pid] = pid
+    waiter
+  end
 end
 module ObjectSpace
   def self.each_object(c = nil, &b)
@@ -3020,6 +3102,15 @@ class IO
       target.close if ours_too
     end
     total
+  end
+  def self.popen(*command)
+    io = __popen(*command)
+    return io unless block_given?
+    begin
+      yield io
+    ensure
+      io.__abandon || io.close
+    end
   end
   def self.pipe(*encodings, **options)
     raise ArgumentError, "wrong number of arguments (given #{encodings.size}, expected 0..2)" if encodings.size > 2

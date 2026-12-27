@@ -41,6 +41,9 @@ public class AtExitTests
             case "exit!":
                 ruby.Eval("at_exit { puts 1 }; puts 0; exit! 8");
                 return 0;
+            case "exec":
+                ruby.Eval("begin; exec 'true'; rescue NotImplementedError => e; puts e.message[0, 6]; end; puts `echo on`");
+                return 4;
             case "exit! in a block":
                 ruby.Eval("at_exit { puts 'no' }; at_exit { puts 1; exit! 9; puts 2 }");
                 return 5;
@@ -105,6 +108,7 @@ public class AtExitTests
     [InlineData("exit", 6, "SystemExit 3 1", "")]
     [InlineData("Environment.Exit", 7, "2 1", "unexpected return (LocalJumpError)")]
     [InlineData("exit!", 8, "0", "")]
+    [InlineData("exec", 4, "exec() on", "")]
     [InlineData("exit! in a block", 9, "1", "")]
     public async Task BlocksRunWhenTheProgramEnds(string how, int status, string output, string error)
     {

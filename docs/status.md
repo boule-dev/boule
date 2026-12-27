@@ -19,7 +19,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **library/stringscanner** | 162 / 162 (100%) |
 | **library/date**, **datetime**, **time** | 529 / 529 (100%) |
 | **library/bigdecimal** | 337 / 337 (100%) |
-| **library/zlib** | 148 / 148 (100%) |
+| **library/zlib**, **library/open3** | 148 / 148, 10 / 10 (100%) |
 | **library/logger**, **openstruct**, **timeout**, **tmpdir**, **pp**, **tempfile** | 100%, but tempfile 43 / 45 |
 | **core/marshal** | 498 / 504 (98.8%) |
 | **core/set**, **core/data**, **core/math** | 100%, 98.9%, 100% |
@@ -28,11 +28,11 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/float** | 256 / 261 (98.1%) |
 | core/kernel, core/module, core/complex, core/comparable, core/matchdata, core/exception | 62% - 93% |
 | core/numeric, core/range, core/objectspace, core/gc | 53% - 74% |
-| core/process, core/signal | 43%, 21% |
+| **core/process**, core/signal | 251 / 269 (93.3%), 21% |
 | **core/enumerator** | 396 / 414 (95.7%), all of the rest is `ArithmeticSequence` |
 | **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |
-| **core/file** | 855 / 888 (96.3%) |
-| core/io | 1326 / 1584 (83.7%), most of the rest is `IO::Buffer` |
+| **core/file** | 861 / 888 (97.0%) |
+| core/io | 1350 / 1584 (85.2%), most of the rest is `IO::Buffer` |
 | core/fiber | 151 / 204 (74.0%), most of the rest is `transfer` and the scheduler |
 | **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 452 / 482 (93.8%) |
 | all selected areas | 16773 / 17640 (95.1%) |
@@ -47,15 +47,17 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 ## Known gaps
 
 - Parts of Kernel, Module and Exception; `Enumerator::ArithmeticSequence`; Ractor; Ruby::Box
-- `Signal.trap` does not exist (`Signal.list`, `Signal.signame` and `Process.kill` do). Of Process, groups, priorities, `setrlimit` and
-  starting other processes are missing
+- `Signal.trap` does not exist (`Signal.list`, `Signal.signame` and `Process.kill` do). `Process.setproctitle` changes nothing that `ps` shows
 - `ObjectSpace.each_object` only knows classes and modules, and `count_objects` is missing. `GC.stat` has only the numbers that .NET's collector can
   give, `GC.config` does not exist
 - `const_source_location` of a constant that `autoload` has not loaded yet is `[]`
 - Rational and Complex have literals, conversions and arithmetic; some of their methods and corner cases are missing
 - `# shareable_constant_value` freezes constants, but there is no Ractor, so its error class has no constant
-- Commands in backticks work and set `$?`, but `system`, `spawn`, `exec`, `fork` and most of `Process::Status` do not exist. On Windows
-  they run in `cmd`, which is untested
+- `fork`, `Process.daemon` and `IO.popen("-")` raise NotImplementedError, and `respond_to?(:fork)` is false: a copy of the process would have only
+  one of the threads that .NET needs, so no Ruby code could run in it. `spawn`, `system`, `exec`, `IO.popen`, `Process.wait` and Open3 work on Linux
+  only, without the options `uid` and `gid`. Commands in backticks also run elsewhere; on Windows in `cmd`, which is untested
+- `exec` raises NotImplementedError in a .NET program that embeds Boule, because it would replace that program. Otherwise it first writes what is still in the buffers of `$stdout` and `$stderr`, which CRuby loses. If it fails, the redirections are undone, which CRuby
+  does not do
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
   GB18030's four-byte characters
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning when
@@ -97,7 +99,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
 - The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `fcntl`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `fileutils`, `find`,
-  `forwardable`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
+  `forwardable`, `open3`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
   `tmpdir`, `tsort`, `uri`,
   `yaml` (not `yaml/store`, which needs `pstore`) and the gems `bigdecimal` 4.0.1, `logger` 1.7.0 and `ostruct` 0.6.3; `set`,
   `rational` and the like are always there. Everything else is a LoadError, such as `pstore`.
@@ -114,7 +116,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   arguments, which CRuby forgets. An IO object whose `read` or `write` calls `Fiber.yield` does not work with `GzipReader` and `GzipWriter`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
-- `IO` lacks `popen` and `IO::Buffer`. `IO.pipe`, `reopen`, `fcntl` and `ioctl` work on Linux only, `IO.select`, `IO#wait` and the `_nonblock` methods
+- `IO` lacks `IO::Buffer`. `IO.pipe`, `reopen`, `fcntl` and `ioctl` work on Linux only, `IO.select`, `IO#wait` and the `_nonblock` methods
   not on Windows. If another thread closes an IO that `IO.select` waits for, `select` raises an IOError, where CRuby goes on waiting. There is no `ARGF`, but `gets`,
   `readline` and `readlines` read the files named in `ARGV`. `Dir` lacks `chroot`, `fchdir` and `for_fd`
 - `Thread#raise` and `kill` reach a thread that waits for a file only on Linux, and not one that writes to a full `$stdout`

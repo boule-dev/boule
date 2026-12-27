@@ -5,7 +5,7 @@ namespace Boule.Runtime;
 /// <summary>Process, except for clocks and commands, and the names of signals.</summary>
 public static partial class RT
 {
-    static class NativeProcess
+    internal static class NativeProcess
     {
         [DllImport("libc")]
         public static extern int getppid();
@@ -33,10 +33,25 @@ public static partial class RT
 
         [DllImport("libc", SetLastError = true)]
         public static extern int getrlimit(int resource, out Limits limits);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setrlimit(int resource, in Limits limits);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setpgid(int pid, int group);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setsid();
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int getpriority(int kind, uint id);
+
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setpriority(int kind, uint id, int priority);
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    struct Limits
+    internal struct Limits
     {
         public ulong Current,
             Maximum;
@@ -76,6 +91,29 @@ public static partial class RT
             }
             return r;
         }
+    }
+
+    /// <summary>The number of a resource, or -1.</summary>
+    internal static int ResourceNumber(string name) =>
+        Array.FindIndex(Numbered.Resources, x => x.Name == name) is >= 0 and var i ? Numbered.Resources[i].Number : -1;
+
+    static int ResourceFrom(Value v)
+    {
+        if ((v.O is RSymbol ? Str(v) : TryStr(v)?.ToString()) is not { } name)
+            return ToInt(v);
+        return ResourceNumber(name) is >= 0 and var number ? number : throw Err(CArgumentError, "invalid resource name: " + name);
+    }
+
+    internal static ulong LimitFrom(Value v)
+    {
+        if ((v.O is RSymbol ? Str(v) : TryStr(v)?.ToString()) is { } name)
+            return name is "INFINITY" or "SAVED_MAX" or "SAVED_CUR"
+                ? OperatingSystem.IsLinux() ? ulong.MaxValue : long.MaxValue
+                : throw Err(CArgumentError, "invalid resource value: " + name);
+        var n = BI(ToInteger(v));
+        return n >= long.MinValue && n <= ulong.MaxValue
+            ? (ulong)(n & ulong.MaxValue)
+            : throw Err(CRangeError, "bignum too big to convert into 'unsigned long'");
     }
 
     static string SignalName(long number) => Numbered.Signals.FirstOrDefault(x => x.Number == number).Name;
@@ -146,6 +184,21 @@ public static partial class RT
         {
             D1(p, "getpgid", (s, a) => (long)Checked(NativeProcess.getpgid(ToInt(a)), ""));
             D0(p, "getpgrp", s => (long)Checked(NativeProcess.getpgid(0), ""));
+            BootPrivileges(c);
+            DA(p, "setpgid", 2, 2, (s, b, a) => (long)Checked(NativeProcess.setpgid(ToInt(a[0]), ToInt(a[1])), ""));
+            D0(p, "setpgrp", s => (long)Checked(NativeProcess.setpgid(0, 0), ""));
+            D0(p, "setsid", s => (long)Checked(NativeProcess.setsid(), ""));
+            DA(p, "getpriority", 2, 2, (s, b, a) =>
+            {
+                Marshal.SetLastSystemError(0); // -1 can be a priority
+                int priority = NativeProcess.getpriority(ToInt(a[0]), (uint)ToInt(a[1]));
+                return priority != -1 || Marshal.GetLastPInvokeError() == 0 ? (long)priority : Checked(-1, "");
+            });
+            DA(p, "setpriority", 3, 3, (s, b, a) =>
+                (long)Checked(NativeProcess.setpriority(ToInt(a[0]), (uint)ToInt(a[1]), ToInt(a[2])), "")
+            );
+            foreach (var (name, number) in new[] { ("PROCESS", 0L), ("PGRP", 1L), ("USER", 2L) })
+                c.K["PRIO_" + name] = number;
             DA(p, "getsid", 0, 1, (s, b, a) => (long)Checked(NativeProcess.getsid(a.Length > 0 ? ToInt(a[0]) : 0), ""));
         }
 
@@ -158,16 +211,16 @@ public static partial class RT
         {
             if (Numbered.Resources.Length == 0)
                 throw Err(CNotImpl, "getrlimit() function is unimplemented on this machine");
-            int resource;
-            if ((a.O is RSymbol ? Str(a) : TryStr(a)?.ToString()) is { } name)
-            {
-                int i = Array.FindIndex(Numbered.Resources, x => x.Name == name);
-                resource = i >= 0 ? Numbered.Resources[i].Number : throw Err(CArgumentError, "invalid resource name: " + name);
-            }
-            else
-                resource = ToInt(a);
-            Checked(NativeProcess.getrlimit(resource, out var limits), "- getrlimit");
+            Checked(NativeProcess.getrlimit(ResourceFrom(a), out var limits), "- getrlimit");
             return new RArray([Big(limits.Current), Big(limits.Maximum)]);
+        });
+        DA(p, "setrlimit", 2, 3, (s, b, a) =>
+        {
+            if (Numbered.Resources.Length == 0)
+                throw NotHere("setrlimit");
+            int resource = ResourceFrom(a[0]);
+            Checked(NativeProcess.setrlimit(resource, new() { Current = LimitFrom(a[1]), Maximum = LimitFrom(a[^1]) }), "- setrlimit");
+            return Nil;
         });
 
         DA(p, "kill", 1, -1, (s, b, a) =>
@@ -179,19 +232,15 @@ public static partial class RT
                 Kill(signal, ToInt(pid));
             return (long)a.Length - 1;
         });
-        // only `command` starts processes, and it waits for them itself
-        foreach (var name in new[] { "wait", "wait2", "waitpid", "waitpid2" })
-            DA(p, name, 0, 2, (s, b, a) => throw SystemError(10, "")); // ECHILD
-        D0(p, "waitall", s => new RArray());
         c.K["WNOHANG"] = 1L;
         c.K["WUNTRACED"] = 2L;
-        D0(p, "last_status", s => lastStatus is { } status ? status : Nil);
         D0(p, "__times", s =>
         {
             var used = Environment.CpuUsage;
             return new RArray([used.UserTime.TotalSeconds, used.PrivilegedTime.TotalSeconds, 0.0, 0.0]);
         });
-        D0(p, "argv0", s => new RString(ToS(GvGet("$0"))) { Frozen = true });
+        RString own = null;
+        D0(p, "argv0", s => own ??= new RString(ToS(GvGet("$0"))) { Frozen = true });
         D1(p, "setproctitle", (s, a) => ToStr(a)); // the system goes on to show the old one
         D0(p, "warmup", s =>
         {

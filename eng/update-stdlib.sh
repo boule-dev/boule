@@ -15,6 +15,8 @@ lib/erb
 lib/fileutils.rb
 lib/find.rb
 lib/forwardable.rb
+lib/open3.rb
+lib/open3/version.rb
 lib/optionparser.rb
 lib/optparse.rb
 lib/optparse

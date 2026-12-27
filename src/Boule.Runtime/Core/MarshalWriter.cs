@@ -586,7 +586,7 @@ public static partial class RT
                     break;
                 case StatusObj s:
                     Class('o', s);
-                    Variables(2, [("status", (long)s.Code << 8), ("pid", (long)s.Pid)], limit);
+                    Variables(2, [("status", (long)s.Raw), ("pid", (long)s.Pid)], limit);
                     break;
                 case IoObj or RMatch or QueueObj or ConditionVariableObj:
                     throw Err(CTypeError, $"can't dump {v.O.Class.Real().Label}");
