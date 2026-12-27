@@ -2341,6 +2341,7 @@ public static partial class RT
     static void Sym()
     {
         var Y = CSymbol;
+        D0(Sing(Y), "all_symbols", s => new RArray([.. RSymbol.All.Select(x => (Value)x)]));
         D0(Y, "to_s", s => SymStr((RSymbol)s.O));
         D0(Y, "name", s =>
         {

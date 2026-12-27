@@ -236,6 +236,8 @@ public sealed class RSymbol : RBasic
 
     /// <summary>The symbol if there is one already. Symbols are never freed, so looking for one should not make it.</summary>
     public static RSymbol Known(string s) => t.GetValueOrDefault(s);
+
+    internal static IEnumerable<RSymbol> All => t.Values;
 }
 
 public sealed class RBig : RBasic

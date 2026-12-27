@@ -1,0 +1,8 @@
+### path_encodings
+wide = "a".encode("UTF-16LE")
+[-> { File.exist?(wide) }, -> { File.basename(wide) }, -> { File.join(wide, "b") }, -> { File.open(wide) }, -> { Dir.exist?(wide) }, -> { Pathname.new("a".encode("UTF-32BE")) },
+ -> { File.exist?("a\0") }, -> { File.basename("a".encode("EUC-JP")) }].each { |f| p f.call rescue puts "#{$!.class}: #{$!.message}" }
+### symbol_all_symbols
+all = Symbol.all_symbols
+p all.class, all.include?(:symbol_all_symbols_here), all.all?(Symbol), all.size == all.uniq.size
+p Symbol.all_symbols.map(&:to_s).include?("no such " + "symbol yet")

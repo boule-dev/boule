@@ -14,6 +14,8 @@ public static partial class RT
         if (v.O is not RString && Responds(v, "to_path"))
             v = Send(v, "to_path");
         var s = ToStr(v);
+        if (!s.Enc.AsciiCompatible)
+            throw Err(EncErr("CompatibilityError"), $"path name must be ASCII-compatible ({s.Enc.Label}): {InspectStr(s)}");
         if (s.Sp.Contains((byte)0))
             throw Err(CArgumentError, $"{what} contains null byte");
         return Encoding.UTF8.GetString(s.Sp);
