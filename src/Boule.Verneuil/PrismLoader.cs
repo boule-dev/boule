@@ -323,6 +323,7 @@ public unsafe partial class Loader
         // the names alone are cheap to look for, and most files have none
         root.Refines =
             (Contains("using"u8) || Contains("refine"u8) || Contains("import_methods"u8)) && CallsRefinements(root);
+        root.AsksBlocks = Contains("binding"u8) && AsksBlocks(root);
         return root;
     }
 
@@ -347,6 +348,15 @@ public unsafe partial class Loader
     {
         bool found = CallsRefinementMethod(n);
         n.Kids(k => found = found || CallsRefinements(k));
+        return found;
+    }
+
+    /// <summary>Whether it calls `binding` on something, which may be a block. Without a receiver it is Kernel's.</summary>
+    static bool AsksBlocks(Node n)
+    {
+        bool found = n is CallNode { receiver: not (null or SelfNode) } c && CalledName(c) == "binding" && Compiler.Evaluates(c) == null
+            || n is BlockArgumentNode { expression: SymbolNode name } && NameIn(name) == "binding";
+        n.Kids(k => found = found || AsksBlocks(k));
         return found;
     }
 

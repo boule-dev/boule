@@ -3,3 +3,68 @@ b = binding
 100.times { |i| b.eval("u#{i} = #{i}; b.eval('w#{i} = u#{i} + 1')") }
 p b.local_variables.size, b.eval("u0 + w99 + u50"), b.eval("[1, 2].map { |x| x + w3 }"), b.local_variable_get(:w42)
 f = b.eval("-> { u1 += 1 }"); f.(); p b.eval("u1"), f.()
+
+### proc_binding
+$VERBOSE = nil
+def m(some, k: 2, &blk) = [->{ }, proc { some }, proc { |q| z = 1; -> { } }]
+class A; def initialize = @v = 7
+  def go(a) = (b = 3; X.take { a }); def x2 = X.take { return 1 }; end
+class X; def self.take(&b) = b.binding; end
+a, b, c = m(1)
+p a.binding.local_variables.sort.first(4), a.binding.eval("some + k"), b.binding.local_variable_get(:some)
+bb = A.new.go(5)
+p bb.receiver.class, bb.eval("@v"), bb.eval("a + b"), bb.local_variables
+bb.local_variable_set(:b, 10); p bb.eval("b")
+bb.local_variable_set(:nu, 10); p bb.eval("nu + b"), bb.local_variables.sort
+eval("w = 4", bb); p bb.eval("w")
+p A.new.x2.eval("return 3") rescue p $!.class, $!.message
+p c.call.binding.local_variables.sort.first(3)
+top = 5; p proc { }.binding.eval("top += 1"), top
+p (:upcase.to_proc.binding rescue [$!.class, $!.message]), 5.method(:+).to_proc.binding.receiver
+p (->(x, y) { }.curry.binding rescue [$!.class, $!.message])
+p a.binding.source_location[1], a.dup.binding.eval("some"), a.method(:call).to_proc.binding.receiver.equal?(a)
+def yy = proc { }
+p yy { 9 }.binding.eval("yield") , yy.binding.eval("block_given?"), yy.binding.local_variables
+3.times.map { |i| r = i * 2; proc { } }.each { |q| print q.binding.eval("[i, r]"), "\n" }
+p [proc { }, a].map(&:binding).map(&:class)
+[1].each { |i| s = i + 1; p proc { }.binding.local_variable_get(:s) }
+x = binding; x.local_variable_set(:gg, 1); q = x.eval("hh = 2; proc { hh }"); p q.binding.eval("[hh, gg, top]")
+def oo(o = 1, *r, **kw) = proc { }
+p oo(1, 2, z: 3).binding.eval("[o, r, kw]"), oo.binding.local_variable_defined?(:nope), (oo.binding.eval("nope") rescue $!.class)
+p A.new.instance_eval { proc { } }.binding.receiver.class
+p proc { }.binding.eval("self"), proc { }.binding.eval("__method__")
+def mm = proc { }
+p mm.binding.eval("__method__"), Kernel.method(:puts).to_proc.binding.class
+# the block comes from a file that does not mention this
+other = "/tmp/proc_binding_#{$$}.rb"
+begin
+  File.write(other, "module Other; def self.make(x) = take { x += 1 }; def self.take(&b) = b; end")
+  load other
+ensure
+  File.delete(other)
+end
+inside = Other.make(4)
+inside.()
+p inside.binding.local_variables, inside.binding.local_variable_get(:x), inside.binding.receiver
+inside.binding.eval("x *= 10"); p inside.()
+
+### proc_binding_it
+[5].each { it; p proc { it }.binding.local_variables }
+def a = [7, 8].map { p proc { }.binding.local_variables; [it].each { |q| w = q; proc { }.binding.then { |b| p b.local_variables, b.eval("w") } } }
+p a
+def loops(n) = (s = 0; n.times { |i| j = i; s += j; [i].each { |k| l = k; Array.new(1) { |z| p proc { }.binding.eval("[s, i, j, k, l, z]") } } }; s)
+p loops(2)
+### proc_binding_last_match
+def a; x = 1; "abc" =~ /b(.)/; proc { x }; end
+b = a.binding
+p b.eval("$~ && $~[0]"), b.eval("$1")
+b.eval('"xyz" =~ /y(.)/'); p b.eval("$1"), $1
+def c; "abc" =~ /b(.)/; y = proc { }; y.binding.eval('"q9" =~ /q(.)/'); [$1, y.binding.eval("$1")]; end
+p c
+def d; "abc" =~ /b(.)/; y = proc { }; y.binding.irb rescue 0; $1; end
+def e; "abc" =~ /b(.)/; [1].each { |i| "k5" =~ /k(.)/ ; @p = proc { i } }; [$1, @p.binding.eval("$1"), @p.binding.eval("$_")]; end
+p e
+def f; $_ = "line"; proc {} end
+p f.binding.eval("$_"), $_
+l = lambda { |s| s =~ /(.)/; $1 }; p l["u"], l.binding.eval("$1")
+p b.local_variables

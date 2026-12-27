@@ -282,6 +282,7 @@ public sealed class Compiler
             Plan = Plan,
             Refined = Refined,
             ScopedBlocks = ScopedBlocks,
+            KeepsAll = KeepsAll,
             save = save,
             pdb = pdb,
             exact = exact,
@@ -340,6 +341,9 @@ public sealed class Compiler
     /// <summary>The file calls refine or using somewhere, so its blocks keep their own state when they run as class bodies: RT.AsBody.</summary>
     internal bool ScopedBlocks;
 
+    /// <summary>The file asks blocks for their Binding, so all variables around its blocks have to live in an Env: RT.BindingOf.</summary>
+    bool KeepsAll;
+
     internal bool IsRefined(Node scope) => Refined || refinedParts?.Contains(scope) == true;
     internal TypeBuilder TopT;
 
@@ -360,6 +364,7 @@ public sealed class Compiler
                         library = library,
                         Refined = IsRefined(d),
                         ScopedBlocks = ScopedBlocks,
+                        KeepsAll = KeepsAll,
                     }.Run(d)
             ).O2;
 
@@ -377,6 +382,7 @@ public sealed class Compiler
                 unitLabel = label,
                 Refined = refined,
                 ScopedBlocks = from.ScopedBlocks,
+                KeepsAll = from.KeepsAll,
             };
             var r = (Code)((Holder)c.Run(d)).O2;
             EmitMs += w.Elapsed.TotalMilliseconds;
@@ -767,6 +773,8 @@ public sealed class Compiler
             if (!Refined)
                 refinedParts = RefinedCode.In(program);
         }
+        if (root is ProgramNode { AsksBlocks: true })
+            KeepsAll = true;
         AssemblyBuilder ab = null;
         if (mod == null)
             (ab, mod) = NewModule(save != null ? sname : "rb" + uid++, new());
@@ -808,7 +816,7 @@ public sealed class Compiler
             if (s.EnvP != null)
                 s.EnvP = t.GetField("p");
             foreach (var k in s.F.Keys.ToList())
-                s.F[k] = t.GetField("v_" + k);
+                s.F[k] = t.GetField(s.F[k].Name);
         }
         Type tt = null;
         foreach (var t in Types)
@@ -870,10 +878,17 @@ public sealed class Compiler
         foreach (var s in Sc.Values)
             if (s.All || SharedCell(s) != null) // an eval can read them
                 CellHome(s).HasCell = true;
+        if (KeepsAll)
+            foreach (var s in Sc.Values.Where(s => s.Block && s.N is not ForNode))
+                CellHome(s).HasCell = true;
         foreach (var s in Sc.Values)
             if (s is { HasCell: true, HasBlocks: true } or { HasCell: true, All: true })
                 s.Cap.Add(Cell);
         Plan = new LoopPlan(this, root);
+        if (KeepsAll) // a block that becomes a loop is no object that could be asked
+            foreach (var block in Sc.Values.Where(s => s.Block && s.N is not ForNode && !Plan.Expands((Node)s.N)))
+                for (var s = block.P; s != null && Sc.ContainsValue(s) && !s.All; s = s.Block ? s.P : null)
+                    s.All = true;
         foreach (var s in Sc.Values.ToList())
         {
             if (s.All)
@@ -913,7 +928,7 @@ public sealed class Compiler
                 s.Env = et;
                 envs.Add((s, et));
                 foreach (var v in s.Cap)
-                    s.F[v] = et.DefineField("v_" + v, typeof(Slot), FieldAttributes.Public);
+                    s.F[v] = et.DefineField((v == "it" && s.HasIt ? "it_" : "v_") + v, typeof(Slot), FieldAttributes.Public);
             }
         }
         foreach (var s in Sc.Values)
@@ -3679,7 +3694,7 @@ sealed partial class Fn
             g.Emit(Brtrue, found);
         }
         bool leavesBody = Compiler.IsInMethod(q);
-        if (q.N is ClassNode or ModuleNode or SingletonClassNode && !leavesBody || stray && q.N is ProgramNode)
+        if (q.N is ClassNode or ModuleNode or SingletonClassNode && !leavesBody || stray && q.N is ProgramNode || q.Rebuilt)
             R("NoReturn");
         LoadEnv(q);
         St(target);
@@ -6478,7 +6493,7 @@ public sealed class CompilerHost : ICompilerHost
         var around = binding.S;
         while (around.Block && around.P != null)
             around = around.P;
-        CheckYields(root, source, file, around.N is DefNode);
+        CheckYields(root, source, file, around.N is DefNode || around.Rebuilt);
         lock (typeof(Compiler))
             return Compiler.CompileEval(root, file, binding, via, keep);
     }
