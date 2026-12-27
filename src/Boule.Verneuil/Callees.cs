@@ -78,7 +78,7 @@ sealed partial class Fn
     /// <summary>The small method that a call without a block probably finds, if its code is to be here.</summary>
     LoopPlan.Callee SmallMethod(CallNode c)
     {
-        if (!SmallMethods.On || s.Refined || checksCalls)
+        if (!SmallMethods.On || s.Refined || checksCalls || pieces != null)
             return null;
         var around = new List<string>();
         for (var o = callee; o != null; o = o.Outer)

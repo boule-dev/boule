@@ -153,6 +153,7 @@ Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
 | `BOULE_LOOPS=0` | call the blocks of `each`, `map` and the like instead of making loops of them, for comparing |
 | `BOULE_YIELD=0` | call the program's own methods with a `yield` instead of making them part of their callers, for comparing |
 | `BOULE_TYPES=0` | keep all local variables of loops as ordinary values instead of plain numbers, for comparing |
+| `BOULE_PIECES=1` | divide the code that Fibers run into as many .NET methods as possible, for tests |
 | `BOULE_TIME=1`, `BOULE_TRACE=1` | print start-up timings, .NET stack traces |
 
 ## Debug

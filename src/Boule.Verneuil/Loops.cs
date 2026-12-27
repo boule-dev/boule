@@ -127,10 +127,10 @@ sealed partial class Fn
         bool isLoop = from != null || C.Plan.IsLoop(block);
         var site = C.LoopSite(key, c.name, own);
         var method = from == null ? C.Plan.CalleeOf(block) : null;
-        if (!isLoop)
+        if (!isLoop || pieces != null)
         {
             var value = Shared(key, "result");
-            CallMethod(c, method, site, own, r, ts, value);
+            CallMethod(c, pieces == null ? method : null, site, own, r, ts, value);
             L(value);
             FreeShared(ts);
             FreeShared(value, r);

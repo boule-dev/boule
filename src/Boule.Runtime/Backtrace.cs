@@ -57,6 +57,27 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>Ends the name of a body's async variant, the one Fibers run.</summary>
     public const string AsyncSuffix = " (fiber)";
 
+    // The async variant of a large body calls other methods, each with a piece of the code. Their lines are in the same table: the
+    // offsets of a piece begin at its index times 1 << PieceBits.
+    const int PieceBits = 18;
+    public const int MaxPieces = 1 << 31 - PieceBits,
+        MaxPieceSize = 1 << PieceBits;
+
+    /// <summary>Ends the name of a piece.</summary>
+    /// <param name="index">Beginning with 1.</param>
+    public static string PieceSuffix(int index) => $" (fiber {index})";
+
+    public static int OffsetIn(int piece, int offset) => piece << PieceBits | offset;
+
+    /// <summary>Whether a method is the async variant of a body or a piece of that. For a piece, its index, else 0.</summary>
+    internal static bool IsAsync(string method, out int piece)
+    {
+        piece = 0;
+        return method.EndsWith(')')
+            && (method.EndsWith(AsyncSuffix)
+                || method.LastIndexOf(" (fiber ") is >= 0 and var at && int.TryParse(method.AsSpan(at + 8, method.Length - at - 9), out piece));
+    }
+
     public readonly string File = PackedGems.Locate(file),
         Label = label;
     (int Offset, int Line)[] sync,
@@ -331,7 +352,7 @@ public static class Backtrace
 
     static bool canTellRethrows = true;
 
-    static bool IsAsync(MethodBase m) => m.Name.EndsWith(FrameInfo.AsyncSuffix);
+    static bool IsAsync(MethodBase m) => FrameInfo.IsAsync(m.Name, out _);
 
     /// <summary>What keeps the running Fiber from suspending, if it is a method or block that is too large. Null if it is C#.</summary>
     internal static string TooLargeToSuspend() =>
@@ -344,7 +365,8 @@ public static class Backtrace
     public static List<Entry> Raw(StackTrace st, bool fromException)
     {
         var r = new List<Entry>();
-        bool seam = false;
+        bool seam = false,
+            inPiece = false; // then the next frame of the same body is what called the piece
         foreach (var f in st.GetFrames())
         {
             var m = f.GetMethod();
@@ -353,12 +375,13 @@ public static class Backtrace
                 break;
             if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
                 r.Add(new(native, null, false, 0));
-            else if (Find(t) is { } info && !(IsAsync(m) && info.OnlyCalls))
+            else if (Find(t) is { } info && FrameInfo.IsAsync(m.Name, out int piece) is var async && !(async && info.OnlyCalls))
             {
                 // ensure and unmatched rescue rethrow, which lists the same activation twice
-                if (!((seam || info.Builtin) && r.Count > 0 && r[^1].Info == info))
-                    r.Add(new(info, t, IsAsync(m), f.GetILOffset()));
+                if (!((seam || inPiece || info.Builtin) && r.Count > 0 && r[^1].Info == info))
+                    r.Add(new(info, t, async, FrameInfo.OffsetIn(piece, f.GetILOffset())));
                 seam = false;
+                inPiece = piece > 0;
             }
             if (fromException && canTellRethrows)
                 try

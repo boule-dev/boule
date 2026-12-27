@@ -76,7 +76,7 @@ sealed partial class Fn
     /// <summary>
     /// Not where a rescue or ensure of this method could see the variables: an error leaves the loop without writing them back.
     /// </summary>
-    bool CanBeTyped => TypePlan.On && C.CanHaveLoops && !C.InPrelude && !s.Refined && cx.All(c => c.Loop);
+    bool CanBeTyped => pieces == null && TypePlan.On && C.CanHaveLoops && !C.InPrelude && !s.Refined && cx.All(c => c.Loop);
 
     /// <summary>Null if its variables are not locals of this method, else whether those are, too, that closures share.</summary>
     bool? IsLocal(Scope t) => here.TryGetValue(t, out var h) ? h.Lazy : null;
