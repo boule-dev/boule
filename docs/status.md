@@ -170,7 +170,9 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   Ruby outside FFI, such as `ObjectSpace.memsize_of`, or symbols of CRuby itself
 - Finalizers run on a thread of their own, and not at exit
 - .NET itself needs descriptors to start a thread and to load a part of itself. A program that has used up all of them, and still holds them, can get other errors than `Errno::EMFILE`, or hang
-- File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
+- File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost. On macOS and Windows a name in another encoding becomes UTF-8, as in
+  CRuby, but what `File#path`, `File.basename` and `File.expand_path` return is then in UTF-8, too
+- macOS: CRuby guesses the offset of local times after 2038 there. Boule takes it from the zone, so times at a change of the clocks can differ
 - Windows: tested in Wine only, never on Windows itself. As in CRuby there, `fork`, `File.mkfifo`, `lutime`, `Process.setrlimit`, process groups and the like
   raise NotImplementedError, and only the signals INT, TERM, KILL, ABRT, FPE, ILL and SEGV exist. Different from CRuby:
   - Line ends are as in CRuby, compared with its 4.0.10 for Windows in Wine: text mode writes `"\n"` as `"\r\n"`, reads it back as `"\n"` and ends at Ctrl+Z, and `"b"` and

@@ -121,6 +121,17 @@ public static partial class RT
         return i.O == null ? i.N : throw Err(CRangeError, "bignum too big to convert into 'long'");
     }
 
+    /// <summary>A place in a file. That is a long long in C on macOS and Windows, for which CRuby has other errors.</summary>
+    static long ToOffset(Value v)
+    {
+        if (OperatingSystem.IsLinux() || v.O == null || v.IsFlo)
+            return ToLong(v);
+        if (v.IsNil || v.O is RString || v.O == TrueO || v.O == FalseO)
+            throw Err(CTypeError, "no implicit conversion from " + (v.IsNil ? "nil" : v.O is RString ? "string" : "boolean"));
+        var i = ToInteger(v); // once, because it may call the program's to_int
+        return i.O == null ? i.N : throw Err(CRangeError, "bignum too big to convert into 'long long'");
+    }
+
     /// <summary>An Integer that C code takes as an int.</summary>
     internal static int ToInt(Value v)
     {

@@ -136,18 +136,20 @@ public static partial class RT
         DA(f, "absolute_path?", 1, 1, (s, b, a) => ToPath(a[0]) is var path && (OperatingSystem.IsWindows() ? Path.IsPathFullyQualified(path) : Path.IsPathRooted(path)));
         DA(f, "realpath", 1, 2, (s, b, a) =>
         {
-            var name = ToPath(a[0]);
+            var name = ToPath(a[0], "path name", out var given);
             var from = a.Length > 1 && !a[1].IsNil ? ToPath(a[1]) : null;
             var (path, error, at) = name == "" ? (null, 2, null) : FollowLinks(name, from, false); // ENOENT
-            return error == 0
-                ? new RString(path)
-                : throw SystemError(error, error == 20 ? "@ realpath_rec - " + at : $"@ rb_check_realpath_internal - {(from == null || Path.IsPathRooted(name) ? "" : from + "/")}{name}");
+            if (error != 0)
+                throw SystemError(error, error == 20 ? "@ realpath_rec - " + at : $"@ rb_check_realpath_internal - {(from == null || Path.IsPathRooted(name) ? "" : from + "/")}{name}");
+            var real = PathIn(path, given);
+            // outside Windows this one has the encoding even if that cannot write the path
+            return !OperatingSystem.IsWindows() && real.Enc != given && new RString(path) { Enc = given } is { Valid: true } forced ? forced : real;
         });
         DA(f, "realdirpath", 1, 2, (s, b, a) =>
         {
-            var name = ToPath(a[0]);
+            var name = ToPath(a[0], "path name", out var given);
             var (path, error, at) = FollowLinks(name, a.Length > 1 && !a[1].IsNil ? ToPath(a[1]) : null, true);
-            return error == 0 ? new RString(path) : throw SystemError(error, "@ realpath_rec - " + at);
+            return error == 0 ? PathIn(path, given) : throw SystemError(error, "@ realpath_rec - " + at);
         });
         DA(f, "fnmatch", 2, 3, (s, b, a) =>
         {
@@ -188,7 +190,7 @@ public static partial class RT
         DA(f, "truncate", 2, 2, (s, b, a) =>
         {
             var path = ToPath(a[0]);
-            long length = ToLong(a[1]);
+            long length = ToOffset(a[1]);
             var detail = "@ rb_file_s_truncate - " + path;
             if (length < 0)
                 throw SystemError(22, detail); // EINVAL

@@ -293,6 +293,19 @@ public static partial class RT
             : throw Err(CRangeError, $"integer {n} too {(n < 0 ? "small" : "big")} to convert to 'unsigned int'");
     }
 
+    /// <summary>A C mode_t, which is a short on macOS and an int on Windows, where a long is not longer.</summary>
+    static uint ToMode(Value v)
+    {
+        if (OperatingSystem.IsLinux())
+            return ToUInt(v);
+        long n = ToLong(v);
+        if (OperatingSystem.IsWindows())
+            return n == (int)n ? (uint)n : throw Err(CRangeError, "bignum too big to convert into 'long'");
+        return n is >= short.MinValue and <= ushort.MaxValue
+            ? (ushort)n
+            : throw Err(CRangeError, $"integer {n} too {(n < 0 ? "small" : "big")} to convert to 'unsigned short'");
+    }
+
     /// <summary>A user or group; nil leaves it as it is.</summary>
     static uint OwnerNumber(Value v) => v.IsNil ? uint.MaxValue : ToUInt(v);
 
@@ -366,7 +379,7 @@ public static partial class RT
         // changes
         D1(file, "chmod", (s, a) =>
         {
-            uint mode = ToUInt(a);
+            uint mode = ToMode(a);
             var open = OpenFileOf(s);
             if (OperatingSystem.IsWindows())
                 Files("@ rb_file_chmod - " + open.Path, () => SetReadOnly(open.Path, mode));
@@ -386,7 +399,7 @@ public static partial class RT
         });
         DA(f, "chmod", 1, -1, (s, b, a) =>
         {
-            uint mode = ToUInt(a[0]);
+            uint mode = ToMode(a[0]);
             if (!OperatingSystem.IsWindows())
                 return ToFiles(a[1..], path => NativeFile.chmod(path, mode));
             foreach (var path in Array.ConvertAll(a[1..], ToPath))
@@ -395,7 +408,7 @@ public static partial class RT
         });
         DA(f, "lchmod", 1, -1, (s, b, a) =>
         {
-            uint mode = ToUInt(a[0]);
+            uint mode = ToMode(a[0]);
             return ToFiles(a[1..], path => NativeFile.lchmod(path, mode));
         });
         DA(f, "chown", 2, -1, (s, b, a) =>
@@ -426,7 +439,7 @@ public static partial class RT
         });
         DA(f, "mkfifo", 1, 2, (s, b, a) =>
         {
-            uint mode = a.Length > 1 ? ToUInt(a[1]) : DefaultPermissions;
+            uint mode = a.Length > 1 ? ToMode(a[1]) : DefaultPermissions;
             var path = ToPath(a[0]);
             return NativeFile.mkfifo(path, mode) == 0
                 ? 0L
@@ -434,7 +447,7 @@ public static partial class RT
         });
         DA(f, "umask", 0, 1, (s, b, a) =>
         {
-            uint mask = a.Length > 0 ? ToUInt(a[0]) : 0;
+            uint mask = a.Length > 0 ? ToMode(a[0]) : 0;
             // there is only one per process, and no way to read it without changing it
             lock (f)
             {

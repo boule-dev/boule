@@ -6,3 +6,14 @@ wide = "a".encode("UTF-16LE")
 all = Symbol.all_symbols
 p all.class, all.include?(:symbol_all_symbols_here), all.all?(Symbol), all.size == all.uniq.size
 p Symbol.all_symbols.map(&:to_s).include?("no such " + "symbol yet")
+### paths_found_in_encoding
+require "tmpdir"
+Dir.mktmpdir { |d| d = File.realpath(d); Dir.chdir(d) { File.write("a.txt", "")
+%w[US-ASCII ASCII-8BIT Windows-31J EUC-JP ISO-8859-1].each { |e| n = "a.txt".encode(e)
+  p [Dir.glob(n)[0], Dir["a.t*".encode(e)][0], File.realpath(n), File.realdirpath(n), File.realdirpath("no".encode(e))].map(&:encoding) } } }
+### offset_converted_once
+o = Object.new; def o.to_int = (puts "to_int"; 1)
+File.open(__FILE__) { |f| f.seek(o); p f.pos; f.pos = o; p f.pos; p f.pread(1, o) }
+### mkdir_modes
+require "tmpdir"
+Dir.mktmpdir { |d| Dir.chdir(d) { [nil, "7", 2**70, 0.5, true].each { |m| p Dir.mkdir("d", m) rescue puts "#{$!.class}: #{$!.message}"; Dir.rmdir("d") if Dir.exist?("d") } } }

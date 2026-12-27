@@ -467,7 +467,7 @@ public static partial class RT
         if (!offset.IsNil)
         {
             file.StopTranslating();
-            file.Seek(ToLong(offset), SeekOrigin.Begin);
+            file.Seek(ToOffset(offset), SeekOrigin.Begin);
         }
         long n = file.WriteText([StrOf(a[1])]);
         file.Close(); // using would do the same, but not report a failure as clearly
@@ -533,7 +533,7 @@ public static partial class RT
         DA(s1, "__copy_ends", 4, 4, (s, b, a) =>
         {
             // a negative number means the same as nil
-            static Value Number(Value v) => !v.IsNil && ToLong(v) is >= 0 and var n ? n : Nil;
+            static Value Number(Value v) => !v.IsNil && ToOffset(v) is >= 0 and var n ? n : Nil;
             var (length, offset) = (Number(a[2]), Number(a[3]));
             var (from, opened) = CopyEnd(a[0], 0);
             try
@@ -668,7 +668,7 @@ public static partial class RT
         DA(io, "pread", 2, 3, (s, b, a) =>
         {
             long count = CountOf(a[0], "negative string size (or size too big)"),
-                offset = ToLong(a[1]);
+                offset = ToOffset(a[1]);
             var buffer = BufferOf(a, 2);
             if (count == 0)
                 return buffer ?? Into(null, []);
@@ -768,7 +768,7 @@ public static partial class RT
         DA(io, "pwrite", 2, 2, (s, b, a) =>
         {
             var text = StrOf(a[0]);
-            long offset = ToLong(a[1]);
+            long offset = ToOffset(a[1]);
             var f = FileOf(s);
             f.StartWriting();
             var detail = f.Path == null ? "" : "@ rb_io_pwrite - " + f.Path;
@@ -804,11 +804,11 @@ public static partial class RT
         // the position
         D0(io, "pos", s => FileOf(s).Position);
         Also(io, "pos", "tell");
-        D1(io, "pos=", (s, a) => FileOf(s).Seek(ToLong(a), SeekOrigin.Begin, "rb_io_set_pos"));
+        D1(io, "pos=", (s, a) => FileOf(s).Seek(ToOffset(a), SeekOrigin.Begin, "rb_io_set_pos"));
         DA(io, "seek", 1, 2, (s, b, a) =>
         {
             var from = Whence(a, 1);
-            FileOf(s).Seek(ToLong(a[0]), from);
+            FileOf(s).Seek(ToOffset(a[0]), from);
             return 0L;
         });
         D0(io, "rewind", s =>
@@ -821,7 +821,7 @@ public static partial class RT
         DA(io, "sysseek", 1, 2, (s, b, a) =>
         {
             var from = Whence(a, 1);
-            long offset = ToLong(a[0]);
+            long offset = ToOffset(a[0]);
             var f = FileOf(s);
             f.CheckOpen();
             if (f.HasUnwritten)
@@ -887,7 +887,7 @@ public static partial class RT
         });
         D1(file, "truncate", (s, a) =>
         {
-            long length = ToLong(a);
+            long length = ToOffset(a);
             FileOf(s).SetLength(length);
             return 0L;
         });

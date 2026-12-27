@@ -16,7 +16,7 @@ from common import ARTIFACTS, BOULE, RUBY, snippets
 cases = snippets()
 out = ARTIFACTS / "differential"; out.mkdir(parents=True, exist_ok=True)
 # a Mac has no /dev/full, and CRuby itself does not end in the other one there
-not_here = ("full_", "socket_without_descriptors") if sys.platform == "darwin" else ()
+not_here = ("full_", "socket_without_descriptors", "socket_unix_full") if sys.platform == "darwin" else ()
 selected = sys.argv[1:] or [name for name in cases if not name.startswith(not_here)]
 
 def run(name):
