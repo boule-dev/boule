@@ -275,7 +275,7 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
             if (o.Open)
                 for (int i = 0; i < args.Length; i++)
                     if (
-                        args[i].O is not (NetObject or Proc)
+                        args[i].O is not (NetObject or Proc or MethodObj)
                         && o.For(i, expand).ContainsGenericParameters
                         && TypeInference.HasLong(closed.For(i, expand))
                     )

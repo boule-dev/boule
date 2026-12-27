@@ -64,6 +64,14 @@ Every method and block becomes a sealed class that overrides `Call0..3/CallN` **
   nanosecond. A body with only operators, variables and literals (`OnlyBasics`), such as `{ |x| s += x }`, checks only where an
   operator turns out to be a method.
 
+- What `parameters` and `source_location` answer is a `Signature`. In-memory code keeps it with its `FrameInfo`, saved code in a
+  `RubySignatureAttribute`. A method that has not run yet need not be compiled for it: its `LazyUnit` knows. Methods that Boule comes with
+  have none and tell only how many arguments they take, as C functions do in CRuby; `RT.builtInParameters` lists the few that say more.
+- A `MethodObj` is a `Method`, or an `UnboundMethod` if it has no receiver. It holds the `Code`, which knows its owner and name. Two are equal
+  if their `Code.Origin` is: copies made by `alias` or `private` share it, and so do built-in methods that share their function.
+  Where CRuby has one function for several names but Boule has more methods, the list at the end of `prelude.rb` makes them equal.
+- `Code.Arity` is for checks at run time. What a program sees comes from `RT.ArityOf`, because blocks and optional keywords count differently there.
+
 ## Refinements
 
 Only code that refinements can reach pays for them. `Loader` looks for calls of `refine`, `using` or `import_methods`, and in a file that

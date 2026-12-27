@@ -21,7 +21,7 @@ sealed class TypeInference
         for (int i = 0; i < args.Length; i++)
             if (args[i].O == NetMethod.LeftOut.O)
                 continue;
-            else if (args[i].O is not Proc)
+            else if (args[i].O is not (Proc or MethodObj))
                 x.Collect(ps[i], args[i]);
             else if (BlockDelegates.IsDelegate(ps[i]))
                 Parameters(BlockDelegates.Invoke(ps[i]).ReturnType, returned);

@@ -80,6 +80,26 @@ public static partial class RT
         return names;
     }
 
+    /// <summary>Notes where a call of attr_reader or the like was, for Method#source_location.</summary>
+    [CompiledCode(9)]
+    public static Value AttributesHere(Value names, Value self, string by, Code from, int line)
+    {
+        if (self.O is not RClass c || names.O is not RArray list || ClassOf(self).Find(by) is not { } m || m.Owner != CModule)
+            return names;
+        var file = Backtrace.FileOf(from);
+        foreach (var name in list.Sp.ToArray())
+            switch (name.O is RSymbol symbol ? c.M.GetValueOrDefault(symbol.Name) : null)
+            {
+                case AttrR r:
+                    r.Place = (file, line);
+                    break;
+                case AttrW w:
+                    w.Place = (file, line);
+                    break;
+            }
+        return names;
+    }
+
     static void ModuleFunction(RClass c, string name)
     {
         var copy = FindForChange(c, name).Clone();
@@ -172,18 +192,25 @@ public static partial class RT
         if (a.Length == 0 || a.Length > 2)
             throw ArgErr(a.Length, "1..2");
         Changing(c);
-        if (a.Length == 2 && a[1].O is not Proc)
+        if (a.Length == 2 && a[1].O is not (Proc or MethodObj))
             throw Err(CTypeError, $"wrong argument type {ClassOf(a[1]).Real().Label} (expected Proc/Method/UnboundMethod)");
         if (a.Length == 1 && b == null)
             throw Err(CArgumentError, "tried to create Proc object without a block");
         var name = Str(a[0]);
-        if (a.Length == 2 && a[1].O is CodeProc { C: { } method, FromMethod: false })
+        if (a.Length == 2 && a[1].O is MethodObj method)
         {
-            if (!method.Owner.IsMod && !c.Is(method.Owner))
-                throw Err(CTypeError, $"bind argument must be a subclass of {method.Owner.Label}");
-            method = method.Clone();
-            method.V = Vis.Public;
-            Def(c, name, method);
+            var owner = method.Owner;
+            if (!owner.IsMod && !c.Is(owner))
+                throw Err(
+                    CTypeError,
+                    owner.IsSing ? "can't bind singleton method to a different class" : $"bind argument must be a subclass of {owner.Label}"
+                );
+            var copy = method.Code.Clone();
+            var first = copy.Name;
+            copy.V = Vis.Public;
+            Def(c, name, copy);
+            if (first != name) // super and __method__ go by the name it was defined with
+                (copy.Name, copy.Alias) = (first, new(name, c));
         }
         else
             Def(c, name, new ProcMethod(a.Length == 2 ? (Proc)a[1].O : b));

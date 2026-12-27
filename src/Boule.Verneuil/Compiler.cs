@@ -1168,20 +1168,63 @@ public sealed class Compiler
                 ? FrameInfo.Encode([], [])
                 : FrameInfo.Encode(tables[0], tables[1])
         );
+        var signature =
+            File != FrameInfo.Prelude && node is DefNode or BlockNode or LambdaNode ? new Signature(File, node.Line, ParametersOf(prms)) : null;
         if (save != null)
+        {
             t.SetCustomAttribute(
                 new CustomAttributeBuilder(
                     Constructor(typeof(RubyFrameAttribute), typeof(string), typeof(string), typeof(byte[])),
                     [File, info.Item1, info.Item2]
                 )
             );
+            if (signature != null)
+                t.SetCustomAttribute(
+                    new CustomAttributeBuilder(
+                        Constructor(typeof(RubySignatureAttribute), typeof(int), typeof(string)),
+                        [signature.Line, signature.Parameters]
+                    )
+                );
+        }
         else
             frames[t] = new FrameInfo(File, info.Item1, info.Item2)
             {
                 InEval = B != null,
                 EvaluatedBy = node is ProgramNode ? via : null,
+                Signature = signature,
             };
         return r;
+    }
+
+    /// <summary>The parameters as Signature encodes them.</summary>
+    internal static string ParametersOf(Node prms)
+    {
+        if (prms is NumberedParametersNode numbered)
+            return string.Join(' ', Enumerable.Range(1, numbered.maximum).Select(i => "r_" + i));
+        if (prms is ItParametersNode)
+            return "r";
+        if ((prms as ParametersNode ?? (prms as BlockParametersNode)?.parameters) is not ParametersNode ps)
+            return "";
+        static string Required(Node p) => p is RequiredParameterNode r ? "r" + r.name : "r"; // or (a, b)
+        return string.Join(
+            ' ',
+            [
+                .. ps.requireds.Select(Required),
+                .. ps.optionals.Select(p => "o" + ((OptionalParameterNode)p).name),
+                .. ps.rest is RestParameterNode rest ? ["s" + (rest.name ?? "*")] : Array.Empty<string>(),
+                .. ps.posts.Select(Required),
+                .. ps.keywords.OfType<RequiredKeywordParameterNode>().Select(k => "k" + k.name),
+                .. ps.keywords.OfType<OptionalKeywordParameterNode>().Select(k => "K" + k.name),
+                .. ps.keyword_rest switch
+                {
+                    KeywordRestParameterNode k => ["S" + (k.name ?? "**")],
+                    NoKeywordsParameterNode => ["n"],
+                    ForwardingParameterNode => ["s*", "S**", "b&"],
+                    _ => Array.Empty<string>(),
+                },
+                .. ps.block is BlockParameterNode b ? ["b" + (b.name ?? "&")] : Array.Empty<string>(),
+            ]
+        );
     }
 
     internal static int ArityOf(Node prms)
@@ -4794,7 +4837,8 @@ sealed class Fn
     }
 
     // ---- calls
-    readonly HashSet<Node> visible = new(); // calls whose result goes through DefinedHere
+    readonly HashSet<Node> visible = new(), // calls whose result goes through DefinedHere
+        attributes = new(); // and those for AttributesHere
 
     /// <summary>What prelude.rb asks an object of the program to do. All its other calls are its own business; see Site.Core.</summary>
     static readonly HashSet<string> AskedOf =
@@ -5156,6 +5200,21 @@ sealed class Fn
             E(c.receiver);
             Home();
             R("Nesting");
+            return;
+        }
+        // CRuby notes where attributes are defined, for Method#source_location
+        if (
+            c is { receiver: null or SelfNode, name: "attr" or "attr_reader" or "attr_writer" or "attr_accessor", block: null, arguments: not null }
+            && C.File != FrameInfo.Prelude
+            && attributes.Add(c)
+        )
+        {
+            CallE(c);
+            Self();
+            Str(c.name);
+            Home();
+            I(c.Line);
+            R("AttributesHere");
             return;
         }
         if (
@@ -5573,6 +5632,9 @@ sealed class Fn
 public sealed class AstUnit(Compiler compiler, DefNode def, string label, bool refined) : LazyUnit
 {
     protected override Code Load() => Compiler.CompileUnit(compiler, def, label, refined);
+
+    protected override Signature Signature =>
+        compiler.File == FrameInfo.Prelude ? null : new(compiler.File, def.Line, Compiler.ParametersOf(def.parameters));
 
     protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, true);
 }

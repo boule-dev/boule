@@ -14,6 +14,15 @@ public sealed class RubyFrameAttribute(string file, string label, byte[] lines) 
     public FrameInfo Info => new(file, label, lines);
 }
 
+/// <summary>Attached to the same classes, except those of the prelude: what `parameters` and `source_location` answer.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+[method: CompiledCode(9)]
+public sealed class RubySignatureAttribute(int line, string parameters) : Attribute
+{
+    public int Line => line;
+    public string Parameters => parameters;
+}
+
 /// <summary>Shows a method written in C# in backtraces. Its Call methods must not be inlined, or they have no frame.</summary>
 [AttributeUsage(AttributeTargets.Class)]
 sealed class BuiltinFrameAttribute(string label) : Attribute
@@ -45,6 +54,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
 
     /// <summary>For the outermost body of that, the method that ran it, such as Kernel#eval</summary>
     public string EvaluatedBy;
+
+    /// <summary>For a method or block, unless it is in the prelude.</summary>
+    public Signature Signature;
 
     public static byte[] Encode(
         List<(int Offset, int Line)> sync,
@@ -189,6 +201,20 @@ public static class Backtrace
 
     /// <summary>The file and line where a block begins, or null.</summary>
     internal static string PlaceOf(Proc block) => Find(block.GetType()) is { Builtin: false } i ? $"{i.File}:{i.LineAt(false, 0)}" : null;
+
+    /// <summary>Where a compiled method or block is and its parameters. Null if Boule comes with it.</summary>
+    public static Signature SignatureOf(Type t)
+    {
+        if (Find(t) is not { Internal: false } info)
+            return null;
+        if (info.Signature != null)
+            return info.Signature;
+        var saved = t.GetCustomAttribute<RubySignatureAttribute>();
+        return info.Signature = new(info.File, saved?.Line ?? info.LineAt(false, 0), saved?.Parameters);
+    }
+
+    /// <summary>The file that running code comes from.</summary>
+    internal static string FileOf(Code c) => Find((c is ProcMethod { Block: var block } ? (object)block : c).GetType())?.File;
 
     [UnsafeAccessor(
         UnsafeAccessorKind.Method,

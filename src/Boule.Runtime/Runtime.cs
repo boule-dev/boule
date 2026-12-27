@@ -711,13 +711,23 @@ public abstract class Code
     object origin;
 
     /// <summary>What copies of a method, such as aliases, have in common.</summary>
-    public virtual object Origin => origin ?? this;
+    public virtual object Origin => origin ?? Function ?? this;
+
+    /// <summary>For a built-in method: names that CRuby gives to one function compare equal.</summary>
+    private protected virtual object Function => null;
 
     public virtual Code Clone() => ((Code)MemberwiseClone()).SameAs(this);
 
     public Code SameAs(Code m)
     {
         origin = m.Origin;
+        return this;
+    }
+
+    /// <summary>Not equal to others that are made of the same delegate, because CRuby has a function for each.</summary>
+    internal Code Apart()
+    {
+        origin = this;
         return this;
     }
 
@@ -864,7 +874,9 @@ public abstract class Proc : RBasic
     /// <summary>A block that defines methods, or in a file that deals with refinements. See RT.AsBody.</summary>
     public bool Scoped;
 
-    /// <summary>For a copy that runs as the body of a class: the block that a break in it ends.</summary>
+    /// <summary>
+    /// The block that this is a copy of, which a break in it ends: made by dup or clone, or to run as the body of a class.
+    /// </summary>
     internal Proc CopyOf;
     public int Arity,
         MaxArgs = -1;
@@ -1121,6 +1133,10 @@ public sealed class CodeProc : BN
 
     /// <summary>What Method#to_proc returned: a lambda with a receiver of its own.</summary>
     internal bool FromMethod;
+    internal string SymbolName => site.Name;
+
+    internal bool SameSymbol(CodeProc o) => Sym && o.Sym && SymbolName == o.SymbolName && active == o.active;
+
     Site site;
     Refinements active; // for a symbol where refinements are
 
@@ -1176,6 +1192,9 @@ public abstract class LazyUnit
 
     protected abstract Code Load();
 
+    /// <summary>Where the method is and its parameters. Null for one that Boule comes with.</summary>
+    protected internal virtual Signature Signature => Backtrace.SignatureOf(Get().GetType());
+
     /// <summary>The same method with calls that see refinements, for import_methods. Null if there is none.</summary>
     protected internal virtual LazyUnit ForRefinements() => null;
 }
@@ -1213,11 +1232,11 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
         return Host.CompileMethod(text, frame.File, line, start, frame.Label);
     }
 
-    protected override Code Load() =>
-        (Code)
-            RuntimeHelpers.GetUninitializedObject(
-                Type.GetTypeFromHandle(anchor).Assembly.GetType(typeName)
-            );
+    Type Compiled => Type.GetTypeFromHandle(anchor).Assembly.GetType(typeName);
+
+    protected internal override Signature Signature => Backtrace.SignatureOf(Compiled);
+
+    protected override Code Load() => (Code)RuntimeHelpers.GetUninitializedObject(Compiled);
 }
 
 [StackTraceHidden]
@@ -1352,6 +1371,8 @@ public sealed class ProcMethod : MN
 
     internal Code Written { get; private set; }
 
+    internal Proc Block => P;
+
     /// <summary>The same method, but the block is somewhere else.</summary>
     internal ProcMethod WrittenIn(Code place)
     {
@@ -1394,6 +1415,9 @@ public sealed class AttrR : M0
     readonly string iv;
     IvSite.Reading last = IvSite.Reading.Never;
 
+    /// <summary>Where attr_reader was called.</summary>
+    internal (string File, int Line) Place;
+
     public AttrR(string n)
     {
         iv = "@" + n;
@@ -1419,6 +1443,9 @@ public sealed class AttrR : M0
 public sealed class AttrW : M1
 {
     readonly IvSite iv;
+
+    /// <summary>Where attr_writer was called.</summary>
+    internal (string File, int Line) Place;
 
     public AttrW(string n)
     {
@@ -1516,6 +1543,7 @@ public sealed class Missing : MN
     [ThreadStatic]
     static bool lastBySuper;
 
+    /// <param name="m">The method_missing to call. If null, the one that the object has then.</param>
     public Missing(string n, Code m, bool bySuper = false)
     {
         this.n = n;
@@ -1531,16 +1559,18 @@ public sealed class Missing : MN
         return last;
     }
 
+    Code For(Value s) => mm ?? ClassOf(s).Find("method_missing");
+
     Value[] A(Value[] a)
     {
         lastBySuper = bySuper;
         return [RSymbol.Get(n), .. a];
     }
 
-    public override Value CallN(Value s, Proc b, Value[] a) => mm.CallN(s, b, A(a));
+    public override Value CallN(Value s, Proc b, Value[] a) => For(s).CallN(s, b, A(a));
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
-        await mm.ACallN(s, b, A(a));
+        await For(s).ACallN(s, b, A(a));
 }
 
 /// <summary>A method marked by ruby2_keywords: its rest parameter remembers that its last hash was keywords.</summary>
@@ -1548,6 +1578,8 @@ public sealed class Missing : MN
 public sealed class KeepKw : MN
 {
     readonly Code m;
+
+    internal Code Method => m;
 
     public KeepKw(Code m)
     {
@@ -1650,16 +1682,22 @@ public delegate Value FN(Value s, Proc b, Value[] a);
 
 public sealed class Bi0(F0 f) : M0
 {
+    private protected override object Function => f;
+
     public override Value Call0(Value s, Proc b) => f(s);
 }
 
 public sealed class Bi1(F1 f) : M1
 {
+    private protected override object Function => f;
+
     public override Value Call1(Value s, Proc b, Value x) => f(s, x);
 }
 
 public sealed class BiN(FN f) : Code
 {
+    private protected override object Function => f;
+
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (a.Length > 0 && a[^1].O is RHash h)
@@ -3099,7 +3137,7 @@ public static partial class RT
         {
             if (k == CObject)
                 break;
-            if (k is NetClass || k == CStruct)
+            if (k is NetClass || k == CStruct || k == CProc || k == CMethod || k == CUnboundMethod)
                 throw Err(CTypeError, $"allocator undefined for {c.Label}");
             if (k == CString)
                 return new RString([]) { Class = c };
@@ -3643,10 +3681,23 @@ public static partial class RT
 
     static Proc NoBlk() => throw Err(CLocalJump, "no block given (yield)");
 
-    static Code FindSuper(Value self, Code home) =>
+    static Code FindSuper(Value self, Code home) => FindSuper(ClassOf(self), home);
+
+    static Code FindSuper(RClass c, Code home) =>
         home.Refs == null && home.Owner is not Refinement
-            ? ClassOf(self).FindAfter(home.CopiedFrom ?? home.Owner, home.Name)
-            : Refinements.Super(ClassOf(self), home);
+            ? c.FindAfter(home.CopiedFrom ?? home.Owner, home.Name)
+                ?? (home.Name != null && OnlyBound(c, home) ? c.Find(home.Name) : null)
+            : Refinements.Super(c, home);
+
+    /// <summary>
+    /// If it is a method of a module that the class does not include. Method#bind gives it to an object all the same, and a super
+    /// in it then starts at the object's own class.
+    /// </summary>
+    internal static bool OnlyBound(RClass c, Code home)
+    {
+        var owner = home.Owner is Refinement r ? r.Target : home.CopiedFrom ?? home.Owner;
+        return owner is { IsMod: true } && !c.Is(owner);
+    }
 
     [CompiledCode(1)]
     public static Code SuperM(Value self, Code home)
@@ -3656,7 +3707,7 @@ public static partial class RT
         if (home.Name == null)
             throw Err(CNoMethodError, "super called outside of method");
         var owner = home.Owner is Refinement r ? r.Target : home.Owner;
-        if (!ClassOf(self).Is(owner))
+        if (!owner.IsMod && !ClassOf(self).Is(owner))
             throw Err(
                 CTypeError,
                 $"self has wrong type to call super in this context: {ClassOf(self).Real().Label} (expected {Inspect(owner)})"
