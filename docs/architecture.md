@@ -189,6 +189,10 @@ extension. A program with the gem installed gets the same files: for engines it 
 
 - `Errno.cs` has the error numbers of Linux. .NET reports a failed file operation as an exception, and `RT.Files` turns it into the
   Errno exception that CRuby raises, with the same message. Use it around every call that touches a file.
+- `FileStatus` is what the system knows about a file. On Linux it comes from `statx`, because .NET cannot tell a device from a file, nor say
+  why there is nothing, and has no inode numbers or owners. Elsewhere it is filled from .NET, with those left out. `File::Stat`, `File.file?`
+  and the rest share one table of questions in `StatMethods.cs`; `File.readable?` and the like ask the system instead, which knows more than the mode.
+- `RealPath` works on names that may not exist and is for Boule's own use. `FollowLinks` is `File.realpath`: it goes step by step and reports errors.
 - `Glob.cs` is a port of what CRuby's `dir.c` does, including the order of the results, because .NET's own search has other rules.
 - `Dir.mkdir` calls the C library: .NET's version does not fail if the directory exists, and programs use that as a lock.
 
@@ -202,6 +206,11 @@ extension. A program with the gem installed gets the same files: for engines it 
   so a Fiber can wait in the block and other threads can read.
 - `close` wakes the threads that wait in a pipe or terminal: `UnixStream` waits with `poll` for the descriptor and for a pipe of its own, which
   `Wake` closes. Such a stream writes 4096 bytes at a time, because more could wait in `write`, where nothing can wake it.
+- A thread that waits for something outside the program calls `ThreadObj.Block` before and `Unblock` after. `poll` also waits for a pipe of
+  the thread, its `Bell`, which `Thread#raise` and `kill` ring; `Block` then throws. Calls that `poll` does not know, `flock` and opening a
+  named pipe, run in a thread of their own (`SlowCall`), and a signal ends them. Trying `flock` again and again instead would never get
+  a lock that others release only for a moment. For the locks of an `IoFile`, whose holder may wait for input, there is `ThreadObj.WaitUntil`.
+  `Block` may call an `exception` method that the program wrote, under the locks of an `IoFile`: the only Ruby code there.
 - When the encoding of the file differs from the one the program wants, the buffer holds converted text. CRuby then refuses to read bytes. Here
   `Unconvert` finds the bytes that belong to the text not read yet, so that `pos`, `seek` and `read(n)` are right.
 - What `puts` writes, line end included, is one call of `write` if the file has `sync` or is full, so that lines of several writers stay whole.

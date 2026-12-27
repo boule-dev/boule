@@ -4683,3 +4683,117 @@ p 40.times.map {
   sleep 0.002; ts.each { |t| t.raise("x") }
   ts.map { |t| t.join(5) ? :ended : :lost rescue $!.message }
 }.flatten.tally
+### file_stat
+# File::Stat, File.stat and the like, times, owners, links, umask, realdirpath, test
+def t; x = yield; puts x.inspect.gsub(DIR, "DIR"); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(DIR, "DIR")}"; end
+DIR = "/tmp/boule-stat-#{$$}"; Dir.mkdir DIR; Dir.chdir DIR; at_exit { Dir.chdir "/"; Dir.children(DIR).each { File.delete("#{DIR}/#{it}") }; Dir.rmdir DIR }
+File.write("a","hello"); File.unlink("l") rescue 0; File.symlink("a","l")
+File.unlink("no") rescue 0
+t{File.stat("no")}; t{File.lstat("no")}; t{File::Stat.new("no")}; t{File.ftype("no")}; t{File.atime("no")}; t{File.birthtime "no"}
+t{File.utime(nil,1,"a")}; t{File.utime("x",1,"a")}; t{File.utime(1,2)}; t{File.utime(1)}; t{File.utime(1.1,2.7r,"a")}; t{File.stat("a").atime.nsec}; t{File.mtime("a").nsec}
+t{File.utime(1,2,"a","no")}; t{File.lutime(5,6,"l")}; t{File.lstat("l").mtime.to_i}; t{File.utime(-1.5,-2,"a"); File.atime("a").to_r}
+t{File.utime(2**70,2,"a")}; t{File.utime(Object.new,2,"a")}; t{File.utime(1e30,2,"a")}; t{File.utime(Float::NAN,2,"a")}
+t{File.link("a","l")}; t{File.link("no","z")}; t{File.chown(nil,nil,"no")}; t{File.chown(0)}; t{File.chown("x",0,"a")}; t{File.lchown(nil,nil,"l","a")}
+t{File.mkfifo("l")}; t{File.mkfifo("no/x")}; File.unlink("ff") rescue 0; t{File.mkfifo("ff",0600)}; t{File.ftype "ff"}; t{File.pipe? "ff"}
+t{File.umask}; t{File.umask(077)}; t{File.umask(022)}; t{File.umask(1,2)}; t{File.umask("x")}
+t{File.realdirpath("no")}; t{File.realdirpath("no/x")}; t{File.realdirpath("l")}; t{File.realdirpath("a/x")}; t{File.realdirpath("a/")};t{File.realpath("a/x")}; t{File.realpath("a/")}; t{File.realpath("a","..")}; t{File.realdirpath("","..")}; t{File.realdirpath("")}; t{File.realdirpath("no",DIR + "/l")}
+File.unlink("dangle") rescue 0; File.symlink("zz","dangle"); t{File.realdirpath("dangle")}; File.unlink("loop") rescue 0; File.symlink("loop","loop"); t{File.realdirpath("loop")};t{File.realpath("loop")};t{File.stat("loop")}
+t{File::Stat.allocate}; t{File::Stat.allocate.size}; t{File::Stat.allocate <=> 1}; t{File::Stat.allocate == File.stat("a")}
+s=File.stat("a"); t{s<=>3}; t{s==s.dup}; t{s.dup.size}; t{s.frozen?}; t{s.world_readable?}; t{File::Stat.new}
+p s.inspect.gsub(/\d+/,"N"), File.lstat("l").inspect.sub(/dev=.*?mode/,"mode").gsub(/time=.*?(,|>)/,"")
+class SS<File::Stat;end; t{SS.new("a").inspect[0,8]}; t{SS.new("a").class}
+f=File.open("a"); t{f.stat.size}; t{f.lstat.ftype}; t{f.mtime==File.mtime(f)}; t{f.chmod(0640)}; t{"%o"%f.stat.mode}; t{f.chown(nil,-1)}; t{File.file?(f)}; t{File.size(f)}; t{File.exist?(f)}; t{f.birthtime.class}; t{File.stat(f).size}; t{File.identical?("a",f)}; t{File.identical?("a","l")}; t{File.identical?("a","no")}
+f.close; t{f.stat}; t{f.lstat}; t{f.atime}; t{File.file?(f)};t{File.stat(f).size}; t{f.chmod 0}; t{f.chown 0,0}; t{File.size(f)}
+t{STDIN.stat.class}; t{$stdout.stat.class}; t{File.file?(STDERR)}; t{STDIN.respond_to?(:lstat)}
+t{test(?e,"a")}; t{test("d",".")}; t{test(?M,"no")}; t{test(?-,"a","l")}; t{test(?=,"a","a")}; t{test(?<,"a")}; t{test(?q,"a")}; t{test}; t{test(101,"a")}; t{test(?s,"a")}; t{test("","a")}; t{test(?<,"a","no")}; t{test(1,"a")}; t{test(?e)}; t{test(?e,1,2,3)}; t{Kernel.test(?f,"a")}; t{5.test(?f,"a")}; t{test("M","a").class}
+t{File.file?(nil)}; t{File.exist?(1)}; t{File.size?("no")}; t{File.world_readable?("no")}; t{File.sticky?("/tmp")}; t{File.sticky?("no")}; t{File.world_writable?("/tmp")}; t{File.chardev?("/dev/null")}; t{File.ftype("/dev/null")}; t{File.stat("/dev/null").rdev}; t{File.stat("/dev/null").rdev_major}; t{File.stat("/dev/null").rdev_minor}
+t{File.owned?("a")}; t{File.grpowned?("a")}; t{File.executable?("a")}; t{File.stat("a").executable?}; t{File.executable_real?("/bin/sh")}; t{File.stat("/bin/sh").executable_real?}; t{File.stat("/bin/sh").writable?}
+o=Object.new; def o.to_io; STDIN; end; t{File.exist?(o)}; t{File.file?(o)}; t{File.readable?(o)}; t{File.symlink?(f)};t{File.symlink?("l")}; t{File.ftype("l")}
+t{File::Stat.new("/tmp").blksize}; t{File.birthtime("/proc/self/status")}; t{File.stat("/proc/self/status").birthtime}
+t{File.open(".",File::RDWR|File::TMPFILE){|x| x.write "hi"; x.rewind; p x.read, x.stat.nlink}}; t{File.open(".","w")}; t{File.open(".",File::WRONLY|File::CREAT|File::EXCL)}; t{File.open("l",File::RDONLY|File::NOFOLLOW)}
+t{File.chmod(0644,"no")}; t{File.chmod("x","a")}; t{File.chmod(04755,"a")}; t{File.setuid?("a")}; t{File.setgid?("a")}; t{File.stat("a").setuid?}; t{File.lchmod(0600,"l")}
+t{FileTest.identical?("a","a")}; t{File::Stat.instance_method(:size).owner}; t{File::Stat.include?(Comparable)}
+t{File.stat("a").dev==File.stat("a").dev_major*256+File.stat("a").dev_minor}
+t{Class.new.include(FileTest).new.send(:file?,"a")}; p FileTest.private_instance_methods.size,FileTest.instance_methods
+[1 << 32, 1 << 33, -(1 << 31) - 1, -1, -2, 1.5].each { |n| t { File.chmod(n, "a"); File.stat("a").mode.to_s(8) }; t { File.umask(n); File.umask(022) }; t { File.chown(n, nil, "no") }; t { File.mkfifo("no/x", n) } }
+t { File.open("a") { |x| x.chmod(1 << 32) } }; t { File.open("a") { |x| x.chown(1 << 33, nil) } }; t { File.lchown(nil, 1 << 33, "a") }
+["no/", "no/.", "no/..", "a/", "."].each { |n| t { File.realdirpath(n) } }; t { File.utime(Float::INFINITY, 1, "a") }; t { File.utime(1, -Float::INFINITY, "a") }
+### io_copy_stream
+require "stringio"
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+F = "/tmp/boule-from-#{$$}"; G = "/tmp/boule-to-#{$$}"; at_exit { File.delete(F, G) }; File.write(F,(1..5000).map{|i|"line #{i}\n"}.join); 
+r=->{[File.size(G),File.read(G).sum]}
+t{IO.copy_stream(F,G)}; t(&r)
+t{IO.copy_stream(F,G,10,5)}; t{File.read G}
+t{File.open(F){|f| f.gets; n=IO.copy_stream(f,G,20); [n,f.pos,File.read(G),f.gets]}}
+t{File.open(F){|f| f.gets; n=IO.copy_stream(f,G); [n,f.eof?]}}; t(&r)
+t{File.open(F){|f| f.gets; n=IO.copy_stream(f,G,8,3); [n,f.pos,File.read(G),f.gets]}}
+t{s=StringIO.new("héllo"*9000); [IO.copy_stream(s,G),s.pos]}; t(&r)
+t{s=StringIO.new; [IO.copy_stream(F,s),s.string.sum,s.string.encoding]}
+t{s=StringIO.new; [IO.copy_stream(F,s,7,2),s.string]}
+t{IO.copy_stream(StringIO.new("abc"),StringIO.new,2,1)}
+t{IO.copy_stream("/no",G)}; t{IO.copy_stream(F,"/no/x")}; t{IO.copy_stream(F,G,-3,-2)}; t{IO.copy_stream(F,G,"a")}; t{IO.copy_stream(F)}
+t{IO.copy_stream(1,G)}; t{IO.copy_stream(F,1)}; t{IO.copy_stream(File.open(F),File.open(G))}; t{IO.copy_stream(File.open(G,"w"),F)}
+f=File.open(F); f.close; t{IO.copy_stream(f,G)}
+t{File.open(G,"w"){|g| g.write "pre "; g.write "x"; [IO.copy_stream(F,g,6), g.pos]}}; t{File.read G}
+t{File.open(G,"w:utf-16le"){|g| IO.copy_stream(F,g,6)}}; t{File.binread G}
+t{File.open(F,"r:utf-8:utf-16le"){|x| IO.copy_stream(x,G,6)}}; t{File.binread G}
+t{IO.copy_stream(F,$stdout,14)}; $stdout.flush; t{IO.copy_stream(F,STDOUT,7)}
+o=Object.new; def o.write(s)=(puts "w #{s.size}"; s.size); t{IO.copy_stream(F,o)}
+o=Object.new; def o.read(n,b)=(@n=(@n||0)+1; @n>3 ? nil : (b.replace("x"*@n); b)); t{IO.copy_stream(o,G)}; t{File.read G}
+o=Object.new; def o.readpartial(n,b)=(@n=(@n||0)+1; @n>3 ? raise(EOFError) : (b.replace("x"*@n); b)); t{IO.copy_stream(o,G)}; t{IO.copy_stream(o,o)}
+t{File.open(F,"a+"){|x| IO.copy_stream(x,G,3)}}
+t{IO.copy_stream("/dev/null",G)}; t{IO.copy_stream("/dev/zero",G,100000)}; t{File.size G}
+t{(IO.copy_stream(F,"/dev/full") rescue $!.class)}; t{File.copy_stream(F,G,3)}
+### file_threads_interrupt
+# threads that wait for files outside the program: raise and kill reach them
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+def wait(th) = (500.times { return th unless th.alive?; return th if th.stop?; sleep 0.01 }; raise "still runs")
+def over(th) = th.join(5) ? :over : "hangs"
+Thread.report_on_exception = false
+DIR = "/tmp/boule-wait-#{$$}"; Dir.mkdir DIR; P = "#{DIR}/pipe"; Q = "#{DIR}/other"; F = "#{DIR}/file"; L = "#{DIR}/lock"
+at_exit { Dir.children(DIR).each { File.delete("#{DIR}/#{it}") }; Dir.rmdir DIR }
+File.mkfifo P; File.mkfifo Q; File.write F, "abc"; File.write L, ""
+f = File.open(P, "r+"); f.sync = true
+[-> { f.gets }, -> { f.read(5) }, -> { f.readpartial(5) }, -> { f.getc }, -> { f.write "x" * 1_000_000 }, -> { IO.copy_stream(f, F) }].each_with_index do |op, i|
+  th = wait(Thread.new { begin; op.(); ensure; (Thread.current[:log] = :ensure) end })
+  t { [i, th.status] }; th.raise(IOError, "stop #{i}"); t { over(th) }; t { th[:log] }
+  begin; f.read_nonblock(100_000) while true; rescue Exception; end if i == 4 && f.respond_to?(:read_nonblock)
+  if i == 4 then f.close; f = File.open(P, "r+"); f.sync = true end
+  th = wait(Thread.new { op.() }); th.kill; t { [over(th), th.value] }
+  if i == 4 then f.close; f = File.open(P, "r+"); f.sync = true end
+end
+t { f.puts "still good"; f.gets }
+# a second reader waits for the first one
+a = wait(Thread.new { f.gets }); b = Thread.new { f.gets }; sleep 0.2; b.raise("second"); t { over(b) }; f.puts "one"; t { a.value }
+# opening a pipe waits for the other end
+[File::RDONLY, File::WRONLY].each do |mode|
+  th = wait(Thread.new { File.open(Q, mode) }); t { th.status }; th.raise(ArgumentError, "open"); t { over(th) }
+  th = wait(Thread.new { File.open(Q, mode) }); th.kill; t { over(th) }
+end
+t { r = Thread.new { File.read(Q) }; sleep 0.1; File.write(Q, "through"); r.value }
+t { w = Thread.new { File.write(Q, "back") }; sleep 0.1; [File.read(Q), w.value] }
+# flock
+File.open(L) do |held|
+  held.flock(File::LOCK_EX)
+  th = wait(Thread.new { File.open(L) { |g| g.flock(File::LOCK_EX) } }); th.raise("lock"); t { over(th) }
+  th = wait(Thread.new { File.open(L) { |g| g.flock(File::LOCK_EX) } }); t { th.status }; held.flock(File::LOCK_UN); t { th.value }
+  held.flock(File::LOCK_EX); t { File.open(L) { |g| g.flock(File::LOCK_SH | File::LOCK_NB) } }
+end
+# whoever is interrupted has no lock and does not get one later; the next flock works
+def free = File.open(L) { |g| g.flock(File::LOCK_EX | File::LOCK_NB) }
+File.open(L) do |mine|
+  held = File.open(L); held.flock(File::LOCK_EX)
+  th = wait(Thread.new { mine.flock(File::LOCK_EX) }); th.kill; t { over(th) }
+  held.flock(File::LOCK_UN); sleep 0.05; t { free }
+  held.flock(File::LOCK_EX); th = wait(Thread.new { mine.flock(File::LOCK_EX) }); th.raise("again"); t { over(th) }
+  held.close; t { mine.flock(File::LOCK_EX) }; sleep 0.05; t { free }; mine.flock(File::LOCK_UN); t { free }
+end
+# many threads that take turns
+n = 0; t { 4.times.map { Thread.new { File.open(L) { |g| 100.times { g.flock(File::LOCK_EX); n += 1; g.flock(File::LOCK_UN) } } } }.each(&:join); n }
+# handle_interrupt
+th = Thread.new { Thread.handle_interrupt(RuntimeError => :never) { f.gets } }; wait(th); th.raise("late"); sleep 0.1; t { th.alive? }; f.puts "line"; t { th.value }
+th = wait(Thread.new { Thread.handle_interrupt(RuntimeError => :on_blocking) { f.gets } }); th.raise("on blocking"); t { over(th) }
+th = wait(Thread.new { f.gets }); th.wakeup; sleep 0.05; f.puts "after wakeup"; t { th.value }
+# after many wakeups at once, raise still arrives
+t { 10.times.map { th = wait(Thread.new { f.gets }); 3.times.map { Thread.new { 300.times { th.wakeup } } }.each(&:join); th.raise("end"); over(th) rescue $!.message }.uniq }
