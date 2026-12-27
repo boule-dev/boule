@@ -9,11 +9,17 @@ public static unsafe partial class Api
 {
     // ---- strings
 
-    public static long boule_str_len(long v) => String(v).L;
+    public static long boule_str_len(long v)
+    {
+        var s = String(v);
+        return RT.Threads ? SeenString.Of(v, s).Length : s.L;
+    }
 
     public static long boule_str_ptr(long v)
     {
         var s = String(v);
+        if (RT.Threads)
+            return (long)SeenString.Of(v, s).Address;
         if (!s.Frozen)
             s.Touch(); // C may write there
         return (long)Handles.Bytes((byte*)v, s);
@@ -30,6 +36,121 @@ public static unsafe partial class Api
             bytes.AsSpan().Clear();
         bytes[n] = 0;
         return ToC(new RString(bytes, (int)n) { Enc = REnc.Binary });
+    }
+
+    /// <summary>An empty one, where C can write so many bytes before rb_str_set_len.</summary>
+    public static long rb_str_buf_new(long room)
+    {
+        if (room < 0)
+            throw Err(CArgumentError, "negative string size (or size too big)");
+        return ToC(new RString(new byte[Math.Max(24, checked((int)room + 1))], 0) { Enc = REnc.Binary });
+    }
+
+    static long rb_str_new_cstr(long p)
+    {
+        var text = MemoryMarshal.CreateReadOnlySpanFromNullTerminated((byte*)p);
+        return ToC(new RString([.. text, 0], text.Length));
+    }
+
+    public static long rb_str_resize(long v, long n)
+    {
+        if (n < 0)
+            throw Err(CArgumentError, "negative string size (or size too big)");
+        var s = Writable(String(v));
+        if (RT.Threads || n != s.L)
+            Resize(v, s, checked((int)n), 0);
+        return v;
+    }
+
+    /// <summary>C has written there, in the room that it asked for before.</summary>
+    public static void rb_str_set_len(long v, long n)
+    {
+        var s = Writable(String(v));
+        int room = RT.Threads ? SeenString.Of(v, s).Capacity : s.B.Length;
+        if (n < 0 || n > room)
+            Environment.FailFast($"[BUG] probable buffer overflow: {n} for {room}");
+        if (RT.Threads)
+            SeenString.Of(v, s).Written((int)n);
+        else
+            Resize(v, s, (int)n, 0);
+    }
+
+    public static void rb_str_modify_expand(long v, long more)
+    {
+        if (more < 0)
+            throw Err(CArgumentError, "negative expanding string size");
+        Resize(v, Writable(String(v)), -1, checked((int)more));
+    }
+
+    static void Resize(long v, RString s, int n, int room)
+    {
+        byte[] none = null;
+        int length = 0;
+        if (RT.Threads)
+            SeenString.Of(v, s).Resize(n, room);
+        else
+            s.GoOnInC(ref none, ref length, n, room);
+    }
+
+    static void Append(long v, RString s, ReadOnlySpan<byte> more)
+    {
+        if (RT.Threads)
+            SeenString.Of(v, s).Append(more);
+        else
+            s.Append(s.L + more.Length > s.B.Length ? more.ToArray() : more); // it can be a part of itself, which then moves
+    }
+
+    public static long rb_str_replace(long v, long other) => Invoke(v, "replace", other);
+
+    public static long rb_str_substr(long v, long at, long n) => Invoke(v, "[]", ToC(at), ToC(n));
+
+    /// <summary>With a string, or the number of a character.</summary>
+    public static long rb_str_concat(long v, long more) => Invoke(v, "<<", more);
+
+    public static long rb_str_buf_append(long v, long more) => rb_str_append(v, more);
+
+    public static long rb_str_append(long v, long more)
+    {
+        rb_string_value((long)&more);
+        return rb_str_concat(v, more);
+    }
+
+    /// <summary>An empty one, so to say: only zeros.</summary>
+    public static long rb_str_tmp_new(long n) => rb_str_new(0, n);
+
+    public static long rb_str_new_shared(long v) => rb_str_dup(v);
+
+    /// <summary>The number of characters.</summary>
+    public static long boule_enc_strlen(long p, long n, int i) =>
+        new RString(new ReadOnlySpan<byte>((byte*)p, checked((int)n)).ToArray()) { Enc = Encodings.At(i) }.Chars();
+
+    public static long rb_str_freeze(long v) => rb_obj_freeze(v);
+
+    public static long rb_to_symbol(long v) => ToC(ToRuby(v).O as RSymbol ?? RSymbol.Get(Str(ToRuby(v))));
+
+    public static long rb_str_intern(long v) => ToC(SymOf(String(v)));
+
+    public static long rb_str_to_interned_str(long v) => rb_str_new_frozen(v);
+
+    public static long rb_str_encode(long v, long to, int flags, long options)
+    {
+        const int invalidReplace = 2,
+            undefReplace = 0x20;
+        if ((flags & ~(invalidReplace | undefReplace)) != 0)
+            throw Err(CNotImpl, $"rb_str_encode with the flags 0x{flags:x}");
+        var all = new RHash { IsKw = true };
+        if ((flags & invalidReplace) != 0)
+            all.Set(RSymbol.Get("invalid"), RSymbol.Get("replace"));
+        if ((flags & undefReplace) != 0)
+            all.Set(RSymbol.Get("undef"), RSymbol.Get("replace"));
+        if (options != Qnil)
+            foreach (var (k, x) in Hash(options).Items())
+                all.Set(k, x);
+        var (s, e) = (String(v), ToRuby(to));
+        Value made;
+        using (new Outside())
+            made = Send(s, "encode", all.Count > 0 ? [e, all] : [e]);
+        return ToC(made);
     }
 
     public static long rb_str_dup(long v)
@@ -65,7 +186,7 @@ public static unsafe partial class Api
             throw Err(CArgumentError, "negative string size (or size too big)");
         var s = Writable(String(v));
         var more = new ReadOnlySpan<byte>((byte*)p, checked((int)n));
-        s.Append(s.L + more.Length > s.B.Length ? more.ToArray() : more); // it can be a part of itself, which then moves
+        Append(v, s, more);
         return v;
     }
 
@@ -79,17 +200,17 @@ public static unsafe partial class Api
         var (s, t) = (String(v), String(added).Settled);
         if (s.Enc != t.Enc && t.Sp.ContainsAnyExceptInRange((byte)0, (byte)127) && !s.Sp.ContainsAnyExceptInRange((byte)0, (byte)127))
         {
-            s.Enc = t.Enc;
+            s.Relabel(t.Enc);
             Handles.Refresh((byte*)v);
         }
         var bytes = t.Sp[..(most < 0 ? t.L : (int)Math.Min(t.L, most))].ToArray();
         var spaces = new byte[Math.Max(0, Math.Abs(width) - bytes.Length)];
         spaces.AsSpan().Fill((byte)' ');
         if (width > 0)
-            s.Append(spaces);
-        s.Append(bytes);
+            Append(v, s, spaces);
+        Append(v, s, bytes);
         if (width < 0)
-            s.Append(spaces);
+            Append(v, s, spaces);
     }
 
     /// <summary>C is about to write into it.</summary>
@@ -123,6 +244,30 @@ public static unsafe partial class Api
         return v;
     }
 
+    public static void rb_enc_set_index(long v, int i) => rb_enc_associate_index(v, i);
+
+    /// <summary>The Encoding object.</summary>
+    public static long boule_encoding(int i) => ToC(Encodings.At(i));
+
+    /// <summary>The number of an encoding with this name, or -1.</summary>
+    public static int rb_enc_find_index(long name) => REnc.Find(Text(name)) is { } e ? Encodings.IndexOf(e) : -1;
+
+    public static int rb_to_encoding_index(long v)
+    {
+        var e = ToRuby(v);
+        if (e.O is not REnc)
+            using (new Outside())
+                e = ToStr(e);
+        return e.O is REnc known ? Encodings.IndexOf(known) : REnc.Find(((RString)e.O).ToString()) is { } found ? Encodings.IndexOf(found) : -1;
+    }
+
+    /// <summary>ASCII only, valid or broken, with the numbers of CRuby.</summary>
+    public static int rb_enc_str_coderange(long v)
+    {
+        var s = String(v).Settled;
+        return s.Ascii ? 1 << 20 : s.Valid ? 2 << 20 : 3 << 20;
+    }
+
     /// <summary>The least and the largest number of bytes that a character has.</summary>
     public static int boule_enc_lengths(int i)
     {
@@ -147,6 +292,8 @@ public static unsafe partial class Api
 
     public static void rb_ary_store(long a, long i, long v) => Writable(Array(a)).Set(i, ToRuby(v));
 
+    public static long rb_ary_dup(long a) => ToC(new RArray(Array(a).ToArray()));
+
     public static long rb_ary_push(long a, long v)
     {
         Writable(Array(a)).Push(ToRuby(v));
@@ -161,11 +308,77 @@ public static unsafe partial class Api
         return at < 0 || n < 0 || at > a.Count ? Qnil : ToC(new RArray(a.Part(at, n)));
     }
 
+    public static long rb_ary_join(long a, long separator) => Invoke(a, "join", separator);
+
     // ---- hashes
 
     static RHash Hash(long v) => To<RHash>(v, "Hash");
 
     public static long rb_hash_new() => ToC(new RHash());
+
+    public static long rb_hash_new_capa(long n) => rb_hash_new();
+
+    public static long rb_hash_size(long h) => ToC(Hash(h).Count);
+
+    public static long rb_hash_size_num(long h) => Hash(h).Count;
+
+    public static long rb_hash_clear(long h) => Invoke(h, "clear");
+
+    public static long rb_hash_dup(long h) => Invoke(h, "dup");
+
+    public static long rb_hash_freeze(long h) => rb_obj_freeze(h);
+
+    public static long rb_hash_lookup(long h, long k) => rb_hash_lookup2(h, k, Qnil);
+
+    /// <summary>Without the default of the Hash.</summary>
+    public static long rb_hash_lookup2(long h, long k, long otherwise)
+    {
+        var (hash, key) = (Hash(h), ToRuby(k));
+        bool found;
+        Value v;
+        using (new Outside())
+            found = hash.Try(key, out v);
+        return found ? ToC(v) : otherwise;
+    }
+
+    public static long rb_hash_delete(long h, long k)
+    {
+        var (hash, key) = (Writable(Hash(h)), ToRuby(k));
+        Value v;
+        using (new Outside())
+            v = hash.Del(key);
+        return ToC(v);
+    }
+
+    public static void rb_hash_bulk_insert(long n, long all, long h)
+    {
+        var a = (long*)all;
+        for (long i = 0; i < n; i += 2)
+            rb_hash_aset(h, a[i], a[i + 1]);
+    }
+
+    public static void rb_hash_foreach(long h, long function, long more)
+    {
+        const int stop = 1,
+            delete = 2;
+        var hash = Hash(h);
+        hash.BeginIteration();
+        try
+        {
+            for (int i = -1; (i = hash.NextIndex(i)) >= 0; )
+            {
+                int next = Running.Call((nint)function, ToC(hash.KeyAt(i)), ToC(hash.ValueAt(i)), more);
+                if (next == stop)
+                    break;
+                if (next == delete)
+                    Writable(hash).DelAt(i);
+            }
+        }
+        finally
+        {
+            hash.EndIteration();
+        }
+    }
 
     public static long rb_hash_aref(long h, long k)
     {

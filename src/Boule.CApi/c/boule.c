@@ -2,6 +2,7 @@
 #include <ruby.h>
 #include <ruby/encoding.h>
 #include <ruby/thread.h>
+#include <ruby/vm.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -97,12 +98,14 @@ CLASSES(VARIABLE)
 VALUE rb_stdin, rb_stdout, rb_stderr; /* STDIN and so on, also if the program changes $stdout */
 
 VALUE boule_constant(const char *path);
+static void flush(ruby_vm_t *vm) { fflush(0); }
 
 void boule_start(void)
 {
 #define LOOK_UP(name, constant) name = boule_constant(constant);
   CLASSES(LOOK_UP)
   LOOK_UP(rb_stdin, "STDIN") LOOK_UP(rb_stdout, "STDOUT") LOOK_UP(rb_stderr, "STDERR")
+  ruby_vm_at_exit(flush); /* what printf still has */
 }
 
 /* ---- calls from C# */
@@ -150,9 +153,69 @@ VALUE boule_call_method(void *f, int arity, int argc, const VALUE *a, VALUE self
   return Qnil;
 }
 
+
+/* Calls a function whatever arguments and result it has: those that are too many are left out, and missing ones are 0, as on a real machine. There is an
+   empty function of each type to compare with, since only Rilica's table knows the type of f. */
+int boule_same_type(void *f, void *g);
+#define TYPES(X) \
+  X(0, (void), ()) \
+  X(1, (VALUE x), (a[0])) \
+  X(2, (VALUE x, VALUE y), (a[0], a[1])) \
+  X(3, (VALUE x, VALUE y, VALUE z), (a[0], a[1], a[2])) \
+  X(4, (VALUE x, VALUE y, VALUE z, VALUE u), (a[0], a[1], a[2], a[3])) \
+  X(5, (VALUE x, VALUE y, VALUE z, VALUE u, VALUE v), (a[0], a[1], a[2], a[3], a[4])) \
+  X(6, (VALUE x, VALUE y, VALUE z, VALUE u, VALUE v, VALUE w), (a[0], a[1], a[2], a[3], a[4], a[5])) \
+  X(int, (int x), ((int)a[0])) \
+  X(st, (VALUE x, VALUE y, VALUE z, int u), (a[0], a[1], a[2], (int)a[3])) \
+  X(block3, (VALUE x, VALUE y, int n), (a[0], a[1], (int)a[2])) \
+  X(block4, (VALUE x, VALUE y, int n, const VALUE *v), (a[0], a[1], (int)a[2], (const VALUE *)a[3])) \
+  X(block5, (VALUE x, VALUE y, int n, const VALUE *v, VALUE b), (a[0], a[1], (int)a[2], (const VALUE *)a[3], a[4])) \
+  X(method2, (int n, const VALUE *v), ((int)a[0], (const VALUE *)a[1])) \
+  X(method3, (int n, const VALUE *v, VALUE s), ((int)a[0], (const VALUE *)a[1], a[2]))
+#define EMPTY_ONES(name, parameters, arguments) \
+  static VALUE value_##name parameters { return 0; } \
+  static int int_##name parameters { return 0; } \
+  static void void_##name parameters {}
+TYPES(EMPTY_ONES)
+
+VALUE boule_call_any(void *f, int n, const VALUE *given)
+{
+  VALUE a[6] = {0};
+  for (int i = 0; i < n && i < 6; i++) a[i] = given[i];
+  switch (n) { /* the usual ones first */
+    case 1: if (boule_same_type(f, value_1)) return ((VALUE (*)(VALUE))f)(a[0]); break;
+    case 2: if (boule_same_type(f, value_2)) return ((VALUE (*)(VALUE, VALUE))f)(a[0], a[1]); break;
+    case 3: if (boule_same_type(f, int_3)) return ((int (*)(VALUE, VALUE, VALUE))f)(a[0], a[1], a[2]); break;
+  }
+#define TRY(name, parameters, arguments) \
+  if (boule_same_type(f, value_##name)) return ((VALUE (*) parameters)f) arguments; \
+  if (boule_same_type(f, int_##name)) return ((int (*) parameters)f) arguments; \
+  if (boule_same_type(f, void_##name)) { ((void (*) parameters)f) arguments; return n == 3 ? ST_CONTINUE : Qnil; }
+  TYPES(TRY)
+  rb_raise(rb_eNotImpError, "a function of C is used as if it had other arguments, and Boule cannot call it that way");
+}
+
 VALUE boule_call_block(rb_block_call_func_t f, VALUE yielded, VALUE data, int argc, const VALUE *argv, VALUE block)
 {
-  return f(yielded, data, argc, argv, block);
+  if (boule_same_type(f, value_block5)) return f(yielded, data, argc, argv, block);
+  VALUE a[] = {yielded, data, argc, (VALUE)argv, block};
+  return boule_call_any(f, 5, a);
+}
+
+/* Whether rb_define_method got a function that fits its arity */
+static int fits(void *f, int arity)
+{
+  switch (arity) {
+    case -2: return boule_same_type(f, value_2);
+    case -1: return boule_same_type(f, value_method3);
+    case 0: return boule_same_type(f, value_1);
+    case 1: return boule_same_type(f, value_2);
+    case 2: return boule_same_type(f, value_3);
+    case 3: return boule_same_type(f, value_4);
+    case 4: return boule_same_type(f, value_5);
+    case 5: return boule_same_type(f, value_6);
+  }
+  return 1;
 }
 
 void boule_call_data(void (*f)(void *), void *data) { f(data); }
@@ -200,9 +263,8 @@ VALUE rb_yield_values(int n, ...)
 void boule_str_add(VALUE s, VALUE t, long width, long most);
 
 /* printf, and %"PRIsVALUE" for to_s of an object, with + for inspect */
-VALUE rb_vsprintf(const char *format, va_list l)
+VALUE rb_str_vcatf(VALUE s, const char *format, va_list l)
 {
-  VALUE s = rb_str_new(0, 0);
   for (const char *p = format; *p;) {
     size_t plain = strcspn(p, "%");
     if (plain) {
@@ -255,7 +317,14 @@ VALUE rb_vsprintf(const char *format, va_list l)
         case 'e': case 'E': case 'f': case 'F': case 'g': case 'G': case 'a': case 'A':
           size = snprintf(to, room, spec, va_arg(l, double));
           break;
-        case 's': case 'p':
+        case 'p': { /* always 16 digits in Ruby */
+          char address[19], *dot = strchr(spec, '.');
+          snprintf(address, sizeof address, "0x%016lx", va_arg(l, long));
+          strcpy(dot ? dot : spec + n - 1, "s");
+          size = snprintf(to, room, spec, address);
+          break;
+        }
+        case 's':
           size = snprintf(to, room, spec, va_arg(l, void *));
           break;
         default:
@@ -276,6 +345,27 @@ VALUE rb_vsprintf(const char *format, va_list l)
   return s;
 }
 
+VALUE rb_vsprintf(const char *format, va_list l) { return rb_str_vcatf(rb_str_new(0, 0), format, l); }
+VALUE rb_enc_vsprintf(rb_encoding *e, const char *format, va_list l) { return rb_enc_associate(rb_vsprintf(format, l), e); }
+
+VALUE rb_str_catf(VALUE s, const char *format, ...)
+{
+  va_list l;
+  va_start(l, format);
+  rb_str_vcatf(s, format, l);
+  va_end(l);
+  return s;
+}
+
+VALUE rb_enc_sprintf(rb_encoding *e, const char *format, ...)
+{
+  va_list l;
+  va_start(l, format);
+  VALUE s = rb_enc_vsprintf(e, format, l);
+  va_end(l);
+  return s;
+}
+
 VALUE rb_sprintf(const char *format, ...)
 {
   va_list l;
@@ -292,6 +382,86 @@ void rb_raise(VALUE class, const char *format, ...)
   VALUE s = rb_vsprintf(format, l);
   va_end(l);
   rb_exc_raise(rb_exc_new_str(class, s));
+}
+
+void rb_enc_raise(rb_encoding *e, VALUE class, const char *format, ...)
+{
+  va_list l;
+  va_start(l, format);
+  VALUE s = rb_enc_vsprintf(e, format, l);
+  va_end(l);
+  rb_exc_raise(rb_exc_new_str(class, s));
+}
+
+VALUE rb_exc_new(VALUE class, const char *p, long n) { return rb_exc_new_str(class, rb_str_new(p, n)); }
+
+#define MESSAGE(s, format) \
+  va_list l; \
+  va_start(l, format); \
+  VALUE s = rb_vsprintf(format, l); \
+  va_end(l);
+
+void boule_fatal(VALUE message);
+void boule_bug(VALUE message);
+void boule_warn(VALUE message, int always);
+void rb_fatal(const char *format, ...) { MESSAGE(s, format) boule_fatal(s); __builtin_unreachable(); }
+#undef rb_bug
+void rb_bug(const char *format, ...) { MESSAGE(s, format) boule_bug(s); __builtin_unreachable(); }
+void rb_warn(const char *format, ...) { MESSAGE(s, format) boule_warn(s, 1); }
+void rb_warning(const char *format, ...) { MESSAGE(s, format) boule_warn(s, 0); }
+
+typedef VALUE body(VALUE), handler(VALUE, VALUE);
+VALUE boule_rescue(body *b, VALUE data, handler *h, VALUE more, int n, const VALUE *classes);
+
+VALUE rb_rescue(body *b, VALUE data, handler *h, VALUE more) { return boule_rescue(b, data, h, more, 1, &rb_eStandardError); }
+
+/* An array of the arguments up to a zero, and their number */
+#define UNTIL_ZERO(type, last, all, n) \
+  int n = 0; \
+  va_list l; \
+  va_start(l, last); \
+  while (va_arg(l, type)) \
+    n++; \
+  va_end(l); \
+  type *all = ALLOCA_N(type, n + 1); \
+  va_start(l, last); \
+  for (int i = 0; i < n; i++) \
+    all[i] = va_arg(l, type); \
+  va_end(l);
+
+VALUE rb_rescue2(body *b, VALUE data, handler *h, VALUE more, ...)
+{
+  UNTIL_ZERO(VALUE, more, classes, n)
+  return boule_rescue(b, data, h, more, n, classes);
+}
+
+/* ---- Struct */
+
+VALUE boule_struct_define(VALUE scope, const char *name, int n, const char **members);
+int boule_struct_members(VALUE class);
+
+VALUE rb_struct_define(const char *name, ...)
+{
+  UNTIL_ZERO(const char *, name, members, n)
+  return boule_struct_define(0, name, n, members);
+}
+
+VALUE rb_struct_define_under(VALUE scope, const char *name, ...)
+{
+  UNTIL_ZERO(const char *, name, members, n)
+  return boule_struct_define(scope, name, n, members);
+}
+
+VALUE rb_struct_new(VALUE class, ...)
+{
+  int n = boule_struct_members(class);
+  VALUE *a = ALLOCA_N(VALUE, n + 1);
+  va_list l;
+  va_start(l, class);
+  for (int i = 0; i < n; i++)
+    a[i] = va_arg(l, VALUE);
+  va_end(l);
+  return rb_class_new_instance(n, a, class);
 }
 
 /* ---- encodings. Boule has numbers for them, in the same way as CRuby */
@@ -333,11 +503,30 @@ rb_encoding *rb_enc_get(VALUE o) { return encoding(rb_enc_get_index(o)); }
 VALUE rb_enc_associate(VALUE o, rb_encoding *e) { return rb_enc_associate_index(o, rb_enc_to_index(e)); }
 #undef rb_enc_to_index
 int rb_enc_to_index(rb_encoding *e) { return e ? e->ruby_encoding_index : 0; }
+VALUE boule_encoding(int index);
+VALUE rb_enc_from_encoding(rb_encoding *e) { return e ? boule_encoding(e->ruby_encoding_index) : Qnil; }
+rb_encoding *rb_enc_find(const char *name) { int i = rb_enc_find_index(name); return encoding(i < 0 ? 0 : i); } /* BINARY if there is none, as in CRuby */
+rb_encoding *rb_to_encoding(VALUE v)
+{
+  int i = rb_to_encoding_index(v);
+  if (i < 0)
+    rb_raise(rb_eArgError, "unknown encoding name - %"PRIsVALUE, v);
+  return encoding(i);
+}
 VALUE rb_enc_str_new(const char *p, long n, rb_encoding *e) { return rb_enc_associate(rb_str_new(p, n), e); }
 VALUE rb_enc_str_new_static(const char *p, long n, rb_encoding *e) { return rb_enc_str_new(p, n, e); }
 VALUE rb_utf8_str_new(const char *p, long n) { return rb_enc_str_new(p, n, encoding(1)); }
 VALUE rb_utf8_str_new_static(const char *p, long n) { return rb_utf8_str_new(p, n); }
 VALUE rb_utf8_str_new_cstr(const char *p) { return rb_utf8_str_new(p, strlen(p)); }
+
+long boule_enc_strlen(const char *p, long n, int index);
+long rb_enc_strlen(const char *p, const char *end, rb_encoding *e) { return boule_enc_strlen(p, end - p, rb_enc_to_index(e)); }
+#undef rb_intern3
+ID rb_intern3(const char *p, long n, rb_encoding *e) { return rb_sym2id(rb_str_intern(rb_enc_str_new(p, n, e))); }
+VALUE rb_enc_interned_str(const char *p, long n, rb_encoding *e) { return rb_str_to_interned_str(rb_enc_str_new(p, n, e ? e : encoding(2))); }
+VALUE rb_enc_interned_str_cstr(const char *p, rb_encoding *e) { return rb_enc_interned_str(p, strlen(p), e); }
+VALUE rb_interned_str(const char *p, long n) { return rb_enc_interned_str(p, n, 0); }
+VALUE rb_interned_str_cstr(const char *p) { return rb_interned_str(p, strlen(p)); }
 
 /* ---- the GVL */
 
@@ -394,11 +583,15 @@ long rb_fix2int(VALUE v) { return rb_num2int(v); }
 
 enum { PUBLIC, PRIVATE, PROTECTED };
 void boule_define(VALUE module, const char *name, void *f, int arity, int visibility);
+static void define(VALUE module, const char *name, void *f, int arity, int visibility)
+{
+  boule_define(module, name, f, arity, visibility | (fits(f, arity) ? 0 : 4)); /* 4: call it with boule_call_any */
+}
 
-void rb_define_method(VALUE k, const char *n, VALUE (*f)(ANYARGS), int arity) { boule_define(k, n, (void *)f, arity, PUBLIC); }
-void rb_define_private_method(VALUE k, const char *n, VALUE (*f)(ANYARGS), int arity) { boule_define(k, n, (void *)f, arity, PRIVATE); }
-void rb_define_protected_method(VALUE k, const char *n, VALUE (*f)(ANYARGS), int arity) { boule_define(k, n, (void *)f, arity, PROTECTED); }
-void rb_define_singleton_method(VALUE o, const char *n, VALUE (*f)(ANYARGS), int arity) { boule_define(rb_singleton_class(o), n, (void *)f, arity, PUBLIC); }
+void rb_define_method(VALUE k, const char *n, VALUE (*f)(ANYARGS), int arity) { define(k, n, (void *)f, arity, PUBLIC); }
+void rb_define_private_method(VALUE k, const char *n, VALUE (*f)(ANYARGS), int arity) { define(k, n, (void *)f, arity, PRIVATE); }
+void rb_define_protected_method(VALUE k, const char *n, VALUE (*f)(ANYARGS), int arity) { define(k, n, (void *)f, arity, PROTECTED); }
+void rb_define_singleton_method(VALUE o, const char *n, VALUE (*f)(ANYARGS), int arity) { define(rb_singleton_class(o), n, (void *)f, arity, PUBLIC); }
 
 void rb_define_module_function(VALUE m, const char *n, VALUE (*f)(ANYARGS), int arity)
 {

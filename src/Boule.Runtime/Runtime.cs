@@ -3146,7 +3146,7 @@ public static partial class RT
         ClassOf(v).Find("respond_to?") is { } m && m.Owner != CKernel ? m : null;
 
     /// <summary>Whether an implicit conversion may call to_ary or to_a, as far as an object's own respond_to? says. Null if it has none.</summary>
-    static bool? AllowsConversion(Value v, string name) =>
+    internal static bool? AllowsConversion(Value v, string name) =>
         v.O is RObject && OwnRespondTo(v) is { } own
             ? AskRespondTo(own, v, name)
             : null;

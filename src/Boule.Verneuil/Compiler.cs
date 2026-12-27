@@ -6428,9 +6428,10 @@ sealed partial class Fn
             R("VisibilityAround");
             return;
         }
-        if (c.receiver == null && c.block == null && av.Length == 0)
+        // Not `Kernel`, which can be a constant of the program
+        if (c.receiver is null or ConstantPathNode { parent: null, name: "Kernel" } && c.block == null && av.Length == 0)
         {
-            if (c.name == "block_given?")
+            if (c.receiver == null && c.name == "block_given?")
             {
                 Blk();
                 g.Emit(Ldnull);

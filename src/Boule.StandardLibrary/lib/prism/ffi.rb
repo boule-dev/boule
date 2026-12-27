@@ -7,7 +7,7 @@
 # bytes is the code of Prism 1.8.2 (lib/prism/ffi.rb, MIT license).
 module Prism
   # The rest of this module is in C#: version, serialize_parse, serialize_lex,
-  # serialize_parse_lex, serialize_parse_comments, parse_success and query.
+  # serialize_parse_lex, parse_success and query.
   module Library # :nodoc:
     # The errors of a literal that has no end.
     OPEN_LITERALS = %i[
@@ -77,7 +77,8 @@ module Prism
     end
 
     def parse_comments(code, **options)
-      Serialize.load_parse_comments(code, Library.serialize_parse_comments(code, dump_options(options)), options.fetch(:freeze, false))
+      # What Prism serializes for this has no line offsets, so the locations of the comments could not tell their columns.
+      parse(code, **options).comments
     end
 
     def parse_file_comments(filepath, **options)

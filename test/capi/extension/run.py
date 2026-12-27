@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Compiles api_test.c for CRuby and for Boule, and compares what api_test.rb prints. usage: run.py [NAME SOURCE.c... -- OUTPUT [clang options]]
+Compiles api_test.c and calls_test.c for CRuby and for Boule, and compares what api_test.rb and calls_test.rb print. usage: run.py [NAME SOURCE.c... -- OUTPUT [clang options]]
 
 With arguments it only compiles an extension of others for Boule: OUTPUT/NAME.so.dll, with what it needs next to it.
 
@@ -27,7 +27,11 @@ def headers():
     return ["-I" + d for d in run(*RUBY, "-rrbconfig", "-e", 'puts RbConfig::CONFIG.values_at("rubyhdrdir", "rubyarchhdrdir")').splitlines()]
 
 
-def compile_for_boule(name, sources, output, options=()):
+# What an extension exports for Boule. Those of the first gems that people installed have only the first four, and have to go on working
+EXPORTS = ["boule_start", "boule_call_method", "boule_call_block", "boule_call_data", "boule_call_any"]
+
+
+def compile_for_boule(name, sources, output, options=(), exports=EXPORTS):
     rilica = pathlib.Path(os.environ.get("RILICA") or sys.exit("Set RILICA: see the start of this file"))
     musl = rilica / "artifacts/musl-sysroot/aarch64"
     calls = rilica / "src/Rilica.LinuxSyscalls/bin/Release/net10.0"
@@ -39,10 +43,9 @@ def compile_for_boule(name, sources, output, options=()):
             # C sees 64-bit Linux whatever this machine is. Boule's headers come before those of Ruby, which they include
             run("clang", "--target=aarch64-unknown-linux-musl", "-O2", "-fno-pic", "-w", "-nostdinc", "-isystem", run("clang", "-print-resource-dir") + "/include",
                 "-isystem", musl / "include", f"-I{C}/include", *headers(), *options, "-c", "-emit-llvm", source, "-o", parts[-1])
-        exports = ["boule_start", "boule_call_method", "boule_call_block", "boule_call_data", "Init_" + name]
         references = [BUILT / "Boule.CApi.dll", BUILT / "Boule.Runtime.dll", calls / "Rilica.LinuxSyscalls.dll"]
         run("dotnet", cli, "compile", *parts, musl / "lib/crt1-reactor.o", musl / "lib/libc.a", "--lto", "--address-model", "host",
-            *(a for e in exports for a in ("--export", e)), *(a for r in references for a in ("--reference", r)),
+            *(a for e in [*exports, "Init_" + name] for a in ("--export", e)), *(a for r in references for a in ("--reference", r)),
             "--start", "Rilica.LinuxSyscalls.LibraryStart,Rilica.LinuxSyscalls", "--import", "env=Boule.CApi.Api,Boule.CApi", "-o", f"{output}/{name}.so.dll")
     for f in ("Rilica.LinuxSyscalls.dll", "Rilica.Runtime.dll"):
         shutil.copy(calls / f, output)
@@ -53,19 +56,26 @@ def main():
         t = pathlib.Path(t)
         for d in ("ruby", "boule"):
             (t / d).mkdir()
-        run("cc", "-shared", "-fPIC", "-w", *headers(), HERE / "api_test.c", "-o", t / "ruby/api_test.so")
-        compile_for_boule("api_test", [HERE / "api_test.c"], t / "boule")
-
-        def output(command, directory, **more):
-            r = subprocess.run([*command, str(HERE / "api_test.rb"), str(t / directory)], capture_output=True, text=True, env={**os.environ, "LANG": "C.UTF-8", **more})
-            return (r.stdout + r.stderr + f"exit code {r.returncode}\n").splitlines()
-
-        want = output(RUBY, "ruby")
         failed = False
-        for name, more in (("", {}), (" with a collection after every call", {"BOULE_CAPI_STRESS": "1"})):
-            different = list(difflib.unified_diff(want, output(BOULE, "boule", **more), "CRuby", "Boule" + name, lineterm=""))
-            print("\n".join(different) if different else f"ok   {len(want)} lines{name}")
-            failed |= bool(different) or len(want) < 100
+        for test in ("api_test", "calls_test"):
+            run("cc", "-shared", "-fPIC", "-w", *headers(), HERE / f"{test}.c", "-o", t / f"ruby/{test}.so")
+            compile_for_boule(test, [HERE / f"{test}.c"], t / "boule")
+
+            def output(command, directory, **more):
+                r = subprocess.run([*command, str(HERE / f"{test}.rb"), str(t / directory)], capture_output=True, text=True, env={**os.environ, "LANG": "C.UTF-8", **more})
+                return (r.stdout + r.stderr + f"exit code {r.returncode}\n").splitlines()
+
+            want = output(RUBY, "ruby")
+            for name, more in (("", {}), (" with a collection after every call", {"BOULE_CAPI_STRESS": "1"})):
+                different = list(difflib.unified_diff(want, output(BOULE, "boule", **more), "CRuby", "Boule" + name, lineterm=""))
+                print("\n".join(different) if different else f"ok   {test}, {len(want)} lines{name}")
+                failed |= bool(different) or len(want) < 100
+
+        (t / "old").mkdir()
+        compile_for_boule("api_test", [HERE / "api_test.c"], t / "old", exports=EXPORTS[:4])
+        r = subprocess.run([*BOULE, "-e", "require ARGV[0]; p ApiTest.arity0", str(t / "old/api_test")], capture_output=True, text=True)
+        print("ok   old/api_test" if not r.returncode else f"FAIL old/api_test: {r.stdout}{r.stderr}")
+        failed |= r.returncode != 0
 
         # what cannot be loaded is a LoadError, so that gems use their Ruby code instead
         (t / "bad").mkdir()

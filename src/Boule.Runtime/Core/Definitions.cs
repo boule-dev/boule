@@ -110,7 +110,7 @@ public static partial class RT
         Tell(Sing(c), name, "added");
     }
 
-    static void Alias(RClass c, string name, string old)
+    internal static void Alias(RClass c, string name, string old)
     {
         Changing(c);
         var m = FindForChange(c, old).Clone();

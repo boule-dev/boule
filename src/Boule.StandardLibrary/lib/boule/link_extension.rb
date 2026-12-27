@@ -35,20 +35,24 @@ end
   objects << found
 end
 
+# Some functions of the API are in C. A program that only looks for another one does without them, because compiling them takes a moment
+own = File.read("#{C::OWN}/boule.c").scan(/\brb_\w+/)
+needs_own = !program || objects.any? { |o| o.match?(/\.c\z/i) && File.read(o).scan(/\brb_\w+/).intersect?(own) }
+
 Dir.mktmpdir("boule") do |t|
   objects = objects.map.with_index do |o, i|
     next o unless o.match?(/\.c\z/i)
     run(C.clang, *C.flags, "-I#{C.directory}/ruby", "-I#{C.directory}/ruby/arch", *compile, "-emit-llvm", "-c", o, "-o", "#{t}/#{i}.o")
     "#{t}/#{i}.o"
   end
-  unless program
+  if needs_own
     run(C.clang, *C.flags, "-I#{C.directory}/ruby", "-I#{C.directory}/ruby/arch", "-O2", "-w", "-emit-llvm", "-c", "#{C::OWN}/boule.c", "-o", "#{t}/boule.o")
     objects.unshift("#{t}/boule.o")
   end
   musl = "#{C.directory}/musl/lib"
   rilica = "#{C.directory}/rilica"
   boule = File.dirname(C::OWN)
-  exports = program ? %w[main] : %w[boule_start boule_call_method boule_call_block boule_call_data] << "Init_#{File.basename(output, ".so.dll")}"
+  exports = program ? %w[main] : %w[boule_start boule_call_method boule_call_block boule_call_data boule_call_any] << "Init_#{File.basename(output, ".so.dll")}"
   made = "#{t}/#{File.basename(output, ".so.dll")}.so.dll"
   # Its program is a .NET assembly, so it runs in here: nobody needs the command dotnet
   arguments = [

@@ -98,7 +98,7 @@ sealed class StructWriter(int field) : M1
 /// <summary>Struct, except for the methods that call a block, which are in prelude.rb.</summary>
 public static partial class RT
 {
-    static RClass CStruct;
+    internal static RClass CStruct;
 
     internal static RStruct StructOf(Value v) =>
         v.O as RStruct ?? throw Err(CTypeError, $"wrong argument type {Named(v)} (expected Struct)");

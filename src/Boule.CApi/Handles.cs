@@ -104,6 +104,7 @@ static unsafe class Handles
     /// <summary>C has returned, and its result has been converted.</summary>
     internal static void Exit()
     {
+        SeenString.Forget();
         var c = current;
         var f = c.Frames[--c.Depth];
         for (int i = f.Start; i < c.Count; i++)
@@ -128,6 +129,7 @@ static unsafe class Handles
         }
         finally
         {
+            SeenString.Forget(); // Collect runs C as well
             ExtensionLock.Release();
         }
     }
@@ -146,6 +148,7 @@ static unsafe class Handles
     {
         var c = current;
         c.Frames[c.Depth - 1].Left = ++clock;
+        SeenString.Forget();
         ExtensionLock.Release();
     }
 
@@ -342,9 +345,10 @@ static unsafe class Handles
     /// The address of a string's bytes, with a zero after them. It stays valid until the string gets other bytes or dies, as in CRuby: C may keep
     /// it for as long as it keeps the string.
     /// </summary>
-    internal static byte* Bytes(byte* slot, RString s)
+    internal static byte* Bytes(byte* slot, RString s) => Pinned(slot, s.BytesInPlace());
+
+    internal static byte* Pinned(byte* slot, byte[] all)
     {
-        var all = s.BytesInPlace();
         ref nint pin = ref At<nint>(slot, Pin);
         if (pin == 0)
             pin = GCHandle.ToIntPtr(GCHandle.Alloc(null, GCHandleType.Pinned));

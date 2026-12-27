@@ -82,6 +82,9 @@ static unsafe class Layout
 sealed class BoxedFloat(double d) : RBasic(RT.CFloat)
 {
     internal readonly double D = d;
+
+    /// <summary>Not equal to itself, so C can only recognize it by its VALUE. json does.</summary>
+    internal static readonly BoxedFloat NaN = new(double.NaN);
 }
 
 /// <summary>Encodings have numbers in C, the same as in CRuby.</summary>

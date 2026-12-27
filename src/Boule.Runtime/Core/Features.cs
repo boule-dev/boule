@@ -356,7 +356,14 @@ public static partial class RT
 
     static void LoadExtension(string file)
     {
-        loadExtension ??= Assembly.Load("Boule.CApi").GetType("Boule.CApi.Extension").GetMethod("Load").CreateDelegate<Action<string>>();
+        try
+        {
+            loadExtension ??= Assembly.Load("Boule.CApi").GetType("Boule.CApi.Extension").GetMethod("Load").CreateDelegate<Action<string>>();
+        }
+        catch (FileNotFoundException) // in a program that dotnet built from a project
+        {
+            throw Err(CLoadError, $"this program was built without support for C extensions - {file}");
+        }
         loadExtension(file);
     }
 
