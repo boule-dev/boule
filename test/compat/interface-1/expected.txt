@@ -1045,7 +1045,22 @@ true
 6
 exit code 0
 ### run objspace_misc
-exit code 1
+false
+3
+4
+false
+false
+false
+false
+false
+true
+true
+true
+[0.1, 0.5, 1.0e+100, 1.0e-10, 123456789.12345679, 1.0e+23, 5.0e-324, 1.7976931348623157e+308]
+"10.0"
+"100.0"
+1.2345678901234568e+16
+exit code 0
 ### run thread
 :v
 [1]

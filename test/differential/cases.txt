@@ -3795,3 +3795,17 @@ begin; URI("http://a b"); rescue URI::InvalidURIError => e; puts e.message; end
 require "shellwords"; p "a 'b c' d".shellsplit, Shellwords.escape("a b"), %w[a b\ c].shelljoin
 require "tsort"; class Hash; include TSort; alias tsort_each_node each_key; def tsort_each_child(n, &b) = fetch(n).each(&b); end; p({1=>[2],2=>[3],3=>[]}.tsort)
 require "cgi"; p CGI.escapeHTML("<&>"), CGI.escape("a b&"), CGI.unescape("a+b"), CGI.unescapeHTML("&lt;&#65;")
+### finalizers
+[1, nil, :a, 1.5, true, "a".freeze].each { |o| ObjectSpace.undefine_finalizer(o) rescue puts "#{$!.class}: #{$!.message}" }
+[1, nil, :a, 1.5, true, "a".freeze].each { |o| ObjectSpace.define_finalizer(o) {} rescue puts "#{$!.class}: #{$!.message}" }
+# many objects, because CRuby may keep a few of them, even until the next try
+$got, $ids, $kept = [], [], []
+def told(how, times) = 100.times { o = Object.new; ObjectSpace.define_finalizer(o, FINAL) if how; $kept << o if how; o = o.send(how) if how; times.times { ObjectSpace.define_finalizer(o, FINAL) }; $ids << o.object_id }
+FINAL = proc { |id| $got << id }
+def deep(n, &b) = n == 0 ? b.call : deep(n - 1, &b)
+def try(how, times)
+  $got.clear; deep(20) { told(how, times); nil }
+  100.times { GC.start; sleep 0.01; break if $got.size > 90 }
+  p [$got.size > 50, $got.uniq.size == $got.size, ($got - $ids).size]
+end
+try(nil, 2); try(:dup, 0); try(:clone, 0)

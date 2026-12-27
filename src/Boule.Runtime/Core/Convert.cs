@@ -6,9 +6,9 @@ namespace Boule.Runtime;
 public static partial class RT
 {
     /// <summary>How error messages name a value: its class, or nil, true and false themselves.</summary>
-    static string Named(Value v) => Kind(v);
+    internal static string Named(Value v) => Kind(v);
 
-    static bool Responds(Value v, string n)
+    internal static bool Responds(Value v, string n)
     {
         var m = ClassOf(v).Find(n);
         if (m != null)
