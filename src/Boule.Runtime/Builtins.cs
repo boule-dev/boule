@@ -783,7 +783,7 @@ public static partial class RT
         if (a.O is RSymbol p && b.O is RSymbol q)
             return (long)Math.Sign(string.CompareOrdinal(p.Name, q.Name));
         if (a.O is RArray c && Plain(b).O is RArray d)
-            return Nested(c, d, 1, Nil, () => Whole(c, d, static (c, d) =>
+            return Nested(c, d, 1, (Value)(long)c.Count.CompareTo(d.Count), () => Whole(c, d, static (c, d) =>
             {
                 for (int i = 0; c.TryGet(i, out var x) && d.TryGet(i, out var y); i++)
                 {
@@ -801,48 +801,40 @@ public static partial class RT
     /// <summary>a.op(b) with a shortcut for the built-in types.</summary>
     static Value Send2(Value a, string op, Value b) => a.O is RObject ? Send(a, op, b) : Cmp(a, b);
 
-    [ThreadStatic]
-    static int depth;
+    /// <summary>The operations on two containers that are running, one in the other. The set of Guarded has those from the fifth on.</summary>
+    internal sealed class RunningPairs
+    {
+        public const int Few = 4;
+        public int Depth;
+        public readonly (object A, object B, int Op)[] First = new (object, object, int)[Few];
+    }
 
-    /// <summary>Runs an operation on two containers. Only once it is nested deeply does it start looking for cycles.</summary>
+    /// <summary>Each Fiber has its own.</summary>
+    [ThreadStatic]
+    internal static RunningPairs Containers;
+
+    /// <summary>Runs an operation on two containers, unless it is running on them already. Few are nested deeply, so only those need a set for that.</summary>
     static T Nested<T>(object a, object b, int op, T whenRecursive, Func<T> body)
     {
         Chk();
-        depth++;
+        var running = Containers ??= new();
+        int depth = running.Depth;
+        var first = running.First;
+        for (int i = 0; i < depth && i < first.Length; i++)
+            if (first[i].A == a && first[i].B == b && first[i].Op == op)
+                return whenRecursive;
+        if (depth < first.Length)
+            first[depth] = (a, b, op);
+        running.Depth = depth + 1;
         try
         {
-            return depth > 4 ? Guarded(a, b, op, whenRecursive, body) : body();
+            return depth < first.Length ? body() : Guarded(a, b, op, whenRecursive, body);
         }
         finally
         {
-            depth--;
-        }
-    }
-
-    static readonly Site comparison = new() { Name = "<=>", Fcall = true };
-
-    /// <summary>A Comparable#== that is running, and the one around it</summary>
-    sealed record Comparing(Value A, Value B, Comparing Outer);
-
-    [ThreadStatic]
-    static Comparing comparing;
-
-    static bool ComparesEqual(Value a, Value b)
-    {
-        // Object#<=> calls == again, so a <=> that calls `super` comes back here
-        for (var c = comparing; c != null; c = c.Outer)
-            if (c.A.O == a.O && c.A.N == a.N && c.B.O == b.O && c.B.N == b.N)
-                return false;
-        var outer = comparing;
-        comparing = new(a, b, outer);
-        try
-        {
-            var r = Look(comparison, a).Call1(a, null, b);
-            return !r.IsNil && !Truthy(Send(r, ">", 0L)) && !Truthy(Send(r, "<", 0L));
-        }
-        finally
-        {
-            comparing = outer;
+            running.Depth = depth;
+            if (depth < first.Length)
+                first[depth] = default;
         }
     }
 
@@ -1168,7 +1160,7 @@ public static partial class RT
             Catches = new CatchFrame(a[0], b, Catches);
             return Nil;
         });
-        DA(prim, "leave_catch", 0, 0, (s, b, a) =>
+        D0(prim, "leave_catch", s =>
         {
             Catches = Catches.Outer;
             return Nil;
@@ -1826,7 +1818,7 @@ public static partial class RT
             D1(c, "^", (s, a) => t ^ Truthy(a));
         }
         DefineCopying();
-        D1(CComparable, "==", (s, a) => s.O == a.O && s.N == a.N || ComparesEqual(s, a));
+        Def(CComparable, "==", new ComparableEqual());
         DN(CKernel, "respond_to_missing?", (s, b, a) => false);
         D1(CKernel, "initialize_copy", (s, a) =>
             ClassOf(s).Real() == ClassOf(a).Real()
