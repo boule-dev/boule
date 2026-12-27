@@ -3805,6 +3805,14 @@ begin; Math.sqrt(-1); rescue Math::DomainError => e; p e.message, e.class.superc
 p Pathname("/usr/lib") + "x", Pathname.new("a") <=> Pathname.new("a/b"), Pathname("a.rb").sub("a", "b"), Pathname("a.rb").sub(/a/) { $~[0].upcase }, Pathname("/a/../b/./c").cleanpath, Pathname("/a/b").relative_path_from(Pathname("/a/c")).to_s
 require "pathname"
 p Pathname("/etc").exist?, Pathname("x/y.rb").basename.to_s, Pathname("x/y.rb").extname
+### stdlib_as_compiled
+require "shellwords"; require "uri"; require "tsort"; require "random/formatter"
+def place(s) = s.sub(/\A.*?(uri|shellwords|tsort)/, '\1')
+begin; URI("http://a b"); rescue URI::InvalidURIError => e; puts place(e.backtrace[0]).sub(/:\d+/, ""), File.exist?(e.backtrace[0][/\A[^:]+/]); end
+p $LOADED_FEATURES.grep(/shellwords/).map { |f| File.basename(f) }, $LOADED_FEATURES.grep(/shellwords/).all? { |f| File.exist?(f) }, require("shellwords")
+module Sorts; refine(Hash) { import_methods TSort; def tsort_each_node(&) = each_key(&); def tsort_each_child(n, &) = fetch(n).each(&) }; end
+using Sorts; p({ 1 => [2, 3], 2 => [3], 3 => [], 4 => [1] }.tsort)
+load $LOADED_FEATURES.grep(/shellwords/)[0]; p Shellwords.split("a b")
 ### stdlib_etc_rbconfig
 require "etc"; p Etc.nprocessors.class, Etc.getpwnam("root").dir, Etc.getpwuid(0).name, Etc.getgrgid(0).name, Etc.systmpdir
 begin; Etc.getpwnam(1); rescue TypeError => e; puts e.message; end; begin; Etc.getpwnam('no such'); rescue ArgumentError => e; puts e.message; end

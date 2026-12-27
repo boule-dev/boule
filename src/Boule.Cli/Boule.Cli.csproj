@@ -10,7 +10,7 @@
       Include="microsoft.netcore.app.crossgen2.linux-x64"
       Version="[$(BundledNETCoreAppPackageVersion)]"
     />
-    <BouleAssembly Include="boule.dll;Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;Boule.StandardLibrary.dll;boule.prelude.dll" />
+    <BouleAssembly Include="boule.dll;Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;Boule.StandardLibrary.dll;boule.prelude.dll;boule.rubylib.dll" />
   </ItemGroup>
 
   <!-- build: compile prelude.rb to IL with the compiler that was just built -->
@@ -21,6 +21,16 @@
     Outputs="$(OutDir)boule.prelude.dll"
   >
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec --runtimeconfig &quot;$(MSBuildProjectDirectory)/prelude.runtimeconfig.json&quot; &quot;$(OutDir)boule.dll&quot; build-prelude &quot;$(OutDir)boule.prelude.dll&quot;" />
+  </Target>
+
+  <!-- the same for the Ruby files of the standard library, with the prelude that was just built -->
+  <Target Name="FindRubyLibrary" AfterTargets="BuildPrelude">
+    <ItemGroup>
+      <RubyLibrary Include="$(OutDir)rubylib/**/*.rb" />
+    </ItemGroup>
+  </Target>
+  <Target Name="BuildRubyLibrary" AfterTargets="FindRubyLibrary" Inputs="$(OutDir)boule.prelude.dll;@(RubyLibrary)" Outputs="$(OutDir)boule.rubylib.dll">
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec --runtimeconfig &quot;$(MSBuildProjectDirectory)/prelude.runtimeconfig.json&quot; &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)rubylib&quot; &quot;$(OutDir)boule.rubylib.dll&quot;" />
   </Target>
 
   <!--

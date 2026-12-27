@@ -131,8 +131,8 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
 - What a program does to `$LOADED_FEATURES` counts: the sets for quick lookups are made again when the array has changed.
 - Files inside a DLL (`RT.Packed`) come before those on disk.
 - `src/Boule.StandardLibrary` is the part of the standard library that Boule has, Ruby files and C#. What is there without a `require` belongs in
-  `Boule.Runtime`. The Ruby files are copied to the directory `rubylib` next to the runtime, which is the last entry of `$LOAD_PATH`, and are
-  compiled when required. Each origin has a directory: `lib` is Boule's own, `cruby` has files of CRuby. Those are unchanged; one that
+  `Boule.Runtime`. The Ruby files are copied to the directory `rubylib` next to the runtime, which is the last entry of `$LOAD_PATH`.
+  [The build compiles them](#start-up). Each origin has a directory: `lib` is Boule's own, `cruby` has files of CRuby. Those are unchanged; one that
   needs changes goes to `lib` and says so in a comment. `ffi` and `fiddle` are the gems of those names, [with changes](#ffi). Files of others are listed in `THIRD-PARTY-NOTICES.md`.
 - A Ruby file that needs C# starts with `Primitive.load_library "StringIO"`. That calls `Define()` of the class
   `Boule.StandardLibrary.StringIO`. The assembly is loaded by the first such call, so other programs do not pay for it. If the objects of a
@@ -276,11 +276,16 @@ itself runs without it. A main program that mentions `TOPLEVEL_BINDING` begins w
 ## Start-up
 
 - `prelude.rb` is compiled to `boule.prelude.dll` during the build.
+- The Ruby files of the standard library are compiled to `boule.rubylib.dll` right after it, all into one assembly, where the class of a file has
+  the name of the file. `require` looks there first for a path in `rubylib`. Its code knows only paths inside the library; `RT.InLibrary` makes
+  them complete. The source is still there: for `import_methods`, for `--debug`, for a DLL with another stamp, and for the few files that use `eval`
+  with a binding or give `class_eval` a string, which cannot be saved. The build lists those. Changing a file in `rubylib` has no effect
+  otherwise, so change it in `src` and build.
 - A `def` is only registered when executed. Its IL is generated (or its type loaded) when a call first resolves to it.
 - Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without
   `--compilebubblegenerics`, framework generics over `Value` still have to be JIT-compiled. This relies on an option .NET calls
   unsupported and needs the exact framework version, so it is only done for self-contained publishes.
-- The prelude carries a stamp made of the Verneuil, Runtime and Loupe module ids, and is recompiled if it does not match. In
+- The prelude and the library carry a stamp made of the Verneuil, Runtime and Loupe module ids, and are not used if it does not match. In
   published builds the .NET runtime itself refuses a mismatched prelude. For all other saved code see the next section.
 
 ## Compatibility of compiled code

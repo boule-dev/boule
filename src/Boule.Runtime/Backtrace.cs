@@ -9,9 +9,18 @@ namespace Boule.Runtime;
 /// <summary>Attached by Verneuil to every method and block in a saved assembly. In-memory code registers the same data directly.</summary>
 [AttributeUsage(AttributeTargets.Class)]
 [method: CompiledCode(1)]
-public sealed class RubyFrameAttribute(string file, string label, byte[] lines) : Attribute
+public class RubyFrameAttribute(string file, string label, byte[] lines) : Attribute
 {
-    public FrameInfo Info => new(file, label, lines);
+    public virtual FrameInfo Info => new(file, label, lines);
+}
+
+/// <summary>The same for a file of the standard library, with its path in there.</summary>
+public sealed class LibraryFrameAttribute(string file, string label, byte[] lines) : RubyFrameAttribute(file, label, lines)
+{
+    readonly string label = label;
+    readonly byte[] lines = lines;
+    readonly string file = file;
+    public override FrameInfo Info => new(RT.InLibrary(file), label, lines);
 }
 
 /// <summary>Attached to the same classes, except those of the prelude: what `parameters` and `source_location` answer.</summary>

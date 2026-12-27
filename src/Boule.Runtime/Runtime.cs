@@ -1221,7 +1221,10 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
             return start == SeesRefinements ? this : null;
         var assembly = Type.GetTypeFromHandle(anchor).Assembly;
         var type = assembly.GetType(typeName);
-        var frame = ((RubyFrameAttribute)Attribute.GetCustomAttribute(type, typeof(RubyFrameAttribute))).Info;
+        var attribute = (RubyFrameAttribute)Attribute.GetCustomAttribute(type, typeof(RubyFrameAttribute));
+        var frame = attribute.Info;
+        if (attribute is LibraryFrameAttribute)
+            return Host.CompileMethod(File.ReadAllBytes(frame.File), frame.File, 1, start, frame.Label);
         if (!sources.TryGetValue(assembly, out var source))
             throw Err(
                 CNotImpl,
@@ -1827,6 +1830,10 @@ public sealed class Holder(object o) : RBasic
 public interface ICompilerHost
 {
     Code CompileFile(byte[] source, string file);
+
+    /// <summary>A file of the standard library that was compiled when Boule was built, or null.</summary>
+    /// <param name="file">Its path in the library.</param>
+    Code LibraryFile(string file);
 
     /// <param name="refined">The code will run where refinements are active.</param>
     Code CompileString(byte[] source, string encoding, string file, int line, bool refined = false);

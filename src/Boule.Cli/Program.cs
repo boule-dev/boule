@@ -91,6 +91,9 @@ static class Program
             case "build-prelude" when args.Length == 2: // used by Boule.Cli.csproj
                 Boot();
                 return BuildFile(Bootstrap.PreludeSource, FrameInfo.Prelude, args[1], false);
+            case "build-rubylib" when args.Length == 3: // the same
+                Boot();
+                return BuildRubyLibrary(args[1], args[2]);
             default:
                 Console.Error.WriteLine(Usage);
                 return 2;
@@ -240,6 +243,19 @@ static class Program
                     return false;
             }
         }
+    }
+
+    static int BuildRubyLibrary(string directory, string output)
+    {
+        var files = Directory
+            .EnumerateFiles(directory, "*.rb", SearchOption.AllDirectories)
+            .Select(f => (Path.GetRelativePath(directory, f).Replace('\\', '/'), File.ReadAllBytes(f)))
+            .OrderBy(f => f.Item1, StringComparer.Ordinal);
+        var bytes = new MemoryStream();
+        foreach (var (file, problem) in Compiler.CompileLibrary(files, bytes, Path.GetFileNameWithoutExtension(output)))
+            Console.WriteLine($"{file} is compiled when required: {problem}");
+        File.WriteAllBytes(output, bytes.ToArray());
+        return 0;
     }
 
     static int BuildFile(string source, string name, string output, bool pdb)

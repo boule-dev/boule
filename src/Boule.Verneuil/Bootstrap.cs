@@ -46,6 +46,16 @@ public static class Bootstrap
         return assembly.GetType(Compiler.Stamp) == null ? null : Top(assembly);
     }
 
+    static readonly Lazy<Assembly> library = new(() =>
+    {
+        var path = Path.Combine(AppContext.BaseDirectory, "boule.rubylib.dll");
+        var assembly = File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
+        return assembly?.GetType(Compiler.Stamp) == null ? null : assembly; // it uses more of the runtime than other code may, too
+    });
+
+    internal static Code LibraryFile(string file) =>
+        !Compiler.WantsSymbols && library.Value?.GetType(file) is { } type ? (Code)Activator.CreateInstance(type) : null;
+
     /// <summary>Loads an assembly written by CompileTo, or null if it does not fit this version of Boule.</summary>
     /// <param name="problem">Why it does not fit, to go after the name of the DLL.</param>
     public static Code TryLoad(string path, out string problem) =>
