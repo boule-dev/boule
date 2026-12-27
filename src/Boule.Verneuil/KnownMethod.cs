@@ -106,7 +106,7 @@ sealed class KnownMethod(DefNode def, string label, string file, string encoding
         var p = Reduced.parameters as ParametersNode;
         int least = p?.requireds.Length ?? 0,
             most = least + (p?.optionals.Length ?? 0);
-        if (given.Length < least || given.Length > most)
+        if (given.Length < least || given.Length > most || given.Length > 3) // calls with more pass an Array, see Code.CallN
             return null;
         // each copy has variables and blocks of its own, so a method can be there several times, also inside of itself
         YieldNode y = null;

@@ -376,3 +376,11 @@ def q(x) = ("abd" =~ /b(.)/; "abc" =~ x; $1)
 class Own; def =~(s) = (s =~ /a(.)/; 7); end
 p m(/b(.)/), n(/b(.)/), o(/b(.)/), q(/b(.)/), q(Own.new), "abc" =~ Own.new, "abc" !~ Own.new
 begin; "a" =~ "a"; rescue TypeError => e; p e.message; end
+
+### yield_many_arguments
+def four(a, b, c, d) = yield(a + b + c + d)
+def five(a, b, c, d, e) = yield(a + b + c + d + e)
+def six(a, b, c, d, e = 5, f = 6) = yield([a, b, c, d, e, f])
+p four(1, 2, 3, 4) { |x| x * 2 }
+p five(1, 2, 3, 4, 5) { |x| x * 2 }
+p six(1, 2, 3, 4, 7) { |x| x }, six(1, 2, 3, 4) { |x| break x.sum }
