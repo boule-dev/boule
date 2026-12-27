@@ -83,6 +83,9 @@ public static partial class RT
     /// <summary>Where the files of Boule's own standard library are.</summary>
     static readonly string Library = Expand(Path.Combine(AppContext.BaseDirectory, "rubylib"));
 
+    /// <summary>The full path of a file in there. Compiled files of the library call this, because they do not know where they are.</summary>
+    public static string InLibrary(string file) => Library + "/" + file;
+
     /// <summary>Runs Define of a class in Boule.StandardLibrary, which is only loaded when a program needs it.</summary>
     static void LoadLibrary(string name)
     {
@@ -337,7 +340,7 @@ public static partial class RT
         Code code;
         if (Packed.TryGetValue(file, out var packed))
             code = packed();
-        else
+        else if (!file.StartsWith(Library + "/", StringComparison.Ordinal) || (code = Host.LibraryFile(file[(Library.Length + 1)..])) == null)
         {
             byte[] source;
             try

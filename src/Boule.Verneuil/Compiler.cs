@@ -83,7 +83,9 @@ public sealed class Compiler
     {
         name = new string(name.Select(q => char.IsAsciiLetterOrDigit(q) ? q : '_').ToArray());
         var t = M.DefineType(
-            name == "top" && unit == null ? "top" : name + "$" + n++,
+            name != "top" || unit != null ? name + "$" + n++
+            : library ? File
+            : "top",
             TypeAttributes.Public | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit,
             b
         );
@@ -217,6 +219,7 @@ public sealed class Compiler
                         save = save,
                         debug = debug,
                         exact = exact,
+                        library = library,
                         Refined = IsRefined(d),
                         ScopedBlocks = ScopedBlocks,
                     }.Run(d)
@@ -379,6 +382,11 @@ public sealed class Compiler
     bool pdb,
         debug,
         exact;
+
+    /// <summary>
+    /// The file belongs to the standard library. File is its path in there, because only the running program knows where the library is.
+    /// </summary>
+    internal bool library;
     internal System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc => mod.Doc;
     internal bool ForStepping => debug;
 
@@ -409,6 +417,35 @@ public sealed class Compiler
             exact = exact,
         }.Run(root);
 
+    /// <summary>
+    /// Compiles the files of the standard library into one assembly. The class of each has the name of the file. A file that needs its
+    /// source at run time is left out, so that it is compiled when a program requires it.
+    /// </summary>
+    /// <returns>What was left out, and why.</returns>
+    public static List<(string File, string Problem)> CompileLibrary(IEnumerable<(string File, byte[] Source)> files, Stream output, string name)
+    {
+        var left = new List<(string, string)>();
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName(name), typeof(object).Assembly);
+        var mod = new Mod { M = assembly.DefineDynamicModule(name) };
+        Compiler For(string file, Mod mod) => new() { File = file, sourcePath = file, save = Stream.Null, sname = name, exact = true, library = true, mod = mod };
+        foreach (var (file, source) in files)
+        {
+            try
+            {
+                For(file, null).Run(Loader.Parse(source, file)); // an error must not leave half a file in the assembly
+            }
+            catch (NotSupportedException e)
+            {
+                left.Add((file, e.Message));
+                continue;
+            }
+            For(file, mod).Run(Loader.Parse(source, file));
+        }
+        mod.M.DefineType(Stamp, TypeAttributes.Public).CreateType();
+        AssemblyWriter.Write(assembly, output, name, false, publicReferences: true);
+        return left;
+    }
+
     /// <summary>Set by `boule run --debug`; applies to required files too.</summary>
     public static bool ForDebugger;
 
@@ -418,7 +455,7 @@ public sealed class Compiler
     /// </summary>
     public static bool Symbols;
 
-    static bool WantsSymbols => ForDebugger || Symbols;
+    internal static bool WantsSymbols => ForDebugger || Symbols;
 
     /// <summary>
     /// Compiles to a real in-memory assembly with symbols. Null if nobody asked for them or the code cannot be saved.
@@ -689,7 +726,7 @@ public sealed class Compiler
         var kt = K.CreateType();
         if (save != null)
         {
-            if (unit == null)
+            if (ab != null)
             {
                 bool prelude = File == FrameInfo.Prelude;
                 if (prelude)
@@ -1171,7 +1208,9 @@ public sealed class Compiler
         if (save != null)
             t.SetCustomAttribute(
                 new CustomAttributeBuilder(
-                    Constructor(typeof(RubyFrameAttribute), typeof(string), typeof(string), typeof(byte[])),
+                    library
+                        ? typeof(LibraryFrameAttribute).GetConstructors()[0]
+                        : Constructor(typeof(RubyFrameAttribute), typeof(string), typeof(string), typeof(byte[])),
                     [File, info.Item1, info.Item2]
                 )
             );
@@ -2798,7 +2837,7 @@ sealed class Fn
                 R("SrcEnc");
                 break;
             case SourceFileNode:
-                Str(C.File);
+                FileName();
                 R("StrV");
                 break;
             case PreExecutionNode x:
@@ -3245,7 +3284,14 @@ sealed class Fn
     }
 
     /// <summary>Where a constant is written, for messages that say so later.</summary>
-    void Place(Node n) => Str($"{C.File}:{n.Line}");
+    void Place(Node n) => FileName($":{n.Line}");
+
+    void FileName(string after = "")
+    {
+        Str(C.File + after);
+        if (C.library)
+            g.Emit(Call, typeof(RT).GetMethod("InLibrary"));
+    }
 
     /// <summary>Assigns a constant written as parent::name or ::name.</summary>
     void AssignIn(Node n, Node parent, string name, LocalBuilder v)
@@ -5127,7 +5173,7 @@ sealed class Fn
         Self();
         Home();
         Blk();
-        Str(C.File);
+        FileName();
         I(line);
         g.Emit(Call, typeof(RT).GetMethod("MkBind"));
     }
@@ -5261,7 +5307,7 @@ sealed class Fn
         }
         if (c.receiver == null && c.name == "__dir__")
         {
-            Str(C.File);
+            FileName();
             if (C.InEval)
                 g.Emit(Call, typeof(RT).GetMethod("DirOfEval"));
             else
@@ -5271,7 +5317,7 @@ sealed class Fn
         if (c.receiver == null && c.name == "require_relative" && av.Length == 1)
         {
             var t = ET(av[0]);
-            Str(C.File);
+            FileName();
             L(t);
             if (C.InEval)
                 g.Emit(Call, typeof(RT).GetMethod("ReqRelOfEval"));
@@ -5580,6 +5626,8 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, bool r
 public sealed class CompilerHost : ICompilerHost
 {
     public Code CompileFile(byte[] source, string file) => Compiler.CompileFile(source, file);
+
+    public Code LibraryFile(string file) => Bootstrap.LibraryFile(file);
 
     public Code CompileString(byte[] source, string encoding, string file, int line, bool refined)
     {

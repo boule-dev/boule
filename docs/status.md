@@ -156,4 +156,7 @@ An empty .NET program takes 20 ms. Ruby loads RubyGems by default and Boule has 
 - **Exceptions for `break`**: 40x slower than the sentinel.
 - **Avoiding delegates for builtins**: suspected of slowing start-up; registering 1,100 takes under 2 ms.
 
+`require` of the standard library, on top of that (x64, median of 15, published build; CRuby in brackets): `ffi` 16 ms (8), `fiddle` 22 ms (2), `erb` 11 ms (3),
+`optparse` and `uri` together 50 ms (14), `Pathname` 25 ms (built in). `pathname_builtin.rb`, `erb.rb`, `forwardable.rb` and `delegate.rb` are still compiled at run time.
+
 Unexplained: the first regex use in a process costs about 5 ms.

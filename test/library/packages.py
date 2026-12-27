@@ -48,6 +48,10 @@ FILES = {
     "vb/vb.vbproj": PROGRAM % '<ItemGroup><ProjectReference Include="../shop/Shop.rbproj" /></ItemGroup>',
     "vb/Program.vb": "Module Program\n  Sub Main()\n    Dim s As Boule.RubyString = \"a\"\n    Shop.Add(s, \"b\")\n"
     '    System.Console.WriteLine($"{s} {Shop.Label("pen")} {Shop.Label(Nothing)}")\n  End Sub\nEnd Module\n',
+    "words/words.csproj": PROGRAM % '<ItemGroup><ProjectReference Include="../split/Split.rbproj" /></ItemGroup>',
+    "words/Program.cs": "System.Console.WriteLine(Split.Count(\"a 'b c'\"));",
+    "split/Split.rbproj": RUBY % "",
+    "split/split.rb": 'require "shellwords"\nmodule Split\n  #: (String) -> Integer\n  def self.count(x) = x.shellsplit.size\nend\n',
     "installed/installed.csproj": PROGRAM % '<ItemGroup><PackageReference Include="Tax" Version="1.0.0" /></ItemGroup>',
     "installed/Program.cs": "System.Console.WriteLine(Tax.On(40));",
 }
@@ -110,6 +114,12 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     write("shop/shop.rb", "module Shop\n  #: (Strin) -> String\n  def self.label(x) = x\nend\n")
     code, output = dotnet("build", "shop")
     check("errors have a position", code != 0 and "shop.rb(2,3): error BOULE0001:" in output, output)
+
+    # nothing reads the source, so the standard library in the package was compiled when Boule was built
+    runs("a program that needs the standard library", "words", "2")
+    (root / "words/bin/Debug/net11.0/rubylib/shellwords.rb").write_text("raise 'compiled again'")
+    code, output = dotnet("words/bin/Debug/net11.0/words.dll")
+    check("does not compile it", code == 0 and output.strip() == "2", output)
 
     code, output = dotnet("pack", "tax", "-o", "out")
     check("dotnet pack", code == 0, output)
