@@ -307,6 +307,9 @@ itself runs without it. A main program that mentions `TOPLEVEL_BINDING` begins w
 - Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without
   `--compilebubblegenerics`, framework generics over `Value` still have to be JIT-compiled. This relies on an option .NET calls
   unsupported and needs the exact framework version, so it is only done for self-contained publishes.
+- crossgen2 runs on the machine that builds and makes code for the `RuntimeIdentifier`, linux-x64 or linux-arm64. The build also runs the
+  new `boule.dll`, to compile the prelude, so that one stays AnyCPU, uses the C libraries of the building machine and starts with
+  `prelude.deps.json`. The C libraries of the other architecture are put in at the end of the publish.
 - The prelude and the library carry a stamp made of the Verneuil, Runtime and Loupe module ids, and are not used if it does not match. In
   published builds the .NET runtime itself refuses a mismatched prelude. For all other saved code see the next section.
 
