@@ -19,11 +19,23 @@ public static partial class RT
     [DllImport("libc", EntryPoint = "clock_getres", SetLastError = true)]
     static extern int UnixClockGetRes(int clock, out TimeSpec resolution);
 
-    const int RealTime = 0,
-        Monotonic = 1; // the same numbers everywhere we run
+    const int RealTime = 0;
+    static readonly int Monotonic = OperatingSystem.IsMacOS() ? 6 : 1;
 
-    /// <summary>What the system calls clocks, in its own numbers, which only Linux's are known of.</summary>
-    static readonly (string Name, int Id)[] clocks = OperatingSystem.IsLinux()
+    /// <summary>What the system calls clocks, in its own numbers.</summary>
+    static readonly (string Name, int Id)[] clocks = OperatingSystem.IsMacOS()
+        ?
+        [
+            ("REALTIME", RealTime),
+            ("MONOTONIC", Monotonic),
+            ("PROCESS_CPUTIME_ID", 12),
+            ("THREAD_CPUTIME_ID", 16),
+            ("MONOTONIC_RAW", 4),
+            ("MONOTONIC_RAW_APPROX", 5),
+            ("UPTIME_RAW", 8),
+            ("UPTIME_RAW_APPROX", 9),
+        ]
+        : OperatingSystem.IsLinux()
         ?
         [
             ("REALTIME", RealTime),
@@ -45,13 +57,13 @@ public static partial class RT
 
     static Instant ReadClock(int clock)
     {
-        if (OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsWindows())
             return UnixClockGetTime(clock, out var t) == 0 ? new(t.Seconds, (int)t.Nanoseconds)
                 : throw SystemError(Marshal.GetLastPInvokeError(), $"- clock_gettime({clock})");
         var ticks = clock switch
         {
             RealTime => (DateTime.UtcNow - DateTime.UnixEpoch).Ticks,
-            Monotonic => Stopwatch.GetElapsedTime(0).Ticks,
+            1 => Stopwatch.GetElapsedTime(0).Ticks,
             _ => throw SystemError(22, $"- clock_gettime({clock})"), // EINVAL
         };
         return new(ticks / TimeSpan.TicksPerSecond, (int)(ticks % TimeSpan.TicksPerSecond) * 100);
@@ -59,7 +71,7 @@ public static partial class RT
 
     static Instant ClockResolution(int clock)
     {
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
             return new(0, 100);
         return UnixClockGetRes(clock, out var t) == 0 ? new(t.Seconds, (int)t.Nanoseconds)
             : throw SystemError(Marshal.GetLastPInvokeError(), $"- clock_getres({clock})");

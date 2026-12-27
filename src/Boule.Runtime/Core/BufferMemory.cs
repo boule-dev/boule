@@ -142,7 +142,8 @@ sealed class BufferObj(RClass c) : RObject(c)
     public void Resize(nuint size)
     {
         var old = Part;
-        int kept = Has(Internal) || Has(Mapped) ? Flags : RT.FlagsForSize(size);
+        int kept = Has(Internal) || Has(Mapped) && !OperatingSystem.IsMacOS() ? Flags : RT.FlagsForSize(size);
+        // mremap keeps a mapped one mapped, which only Linux has
         if (old.Memory is byte[] array && size <= (nuint)array.Length && size >= (nuint)array.Length / 4)
         {
             if (size > old.Size)

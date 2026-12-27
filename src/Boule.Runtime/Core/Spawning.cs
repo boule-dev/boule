@@ -55,8 +55,7 @@ sealed unsafe class Launch : IDisposable
     [DllImport("libc")]
     static extern uint umask(uint mask);
 
-    [DllImport("libc", SetLastError = true)]
-    static extern int fcntl(int file, int command, int argument);
+    static int fcntl(int file, int command, int argument) => SystemCalls.Control(file, command, argument);
 
     [DllImport("libc", SetLastError = true)]
     static extern int dup2(int from, int to);
@@ -83,8 +82,9 @@ sealed unsafe class Launch : IDisposable
         Interrupted = 4, // EINTR
         Executable = 1, // X_OK
         GetFlags = 1, // F_GETFD
-        SetFlags = 2, // F_SETFD
-        Duplicate = 1030; // F_DUPFD_CLOEXEC
+        SetFlags = 2; // F_SETFD
+
+    static readonly int Duplicate = SystemCalls.DuplicateCloseOnExec;
 
     static readonly byte[] shell = "/bin/sh"u8.ToArray();
 
@@ -499,7 +499,7 @@ sealed unsafe class Launch : IDisposable
     /// <summary>Those that a program inherits unless close_others is given.</summary>
     IEnumerable<int> Others()
     {
-        foreach (var entry in Directory.GetFiles("/proc/self/fd"))
+        foreach (var entry in OperatingSystem.IsMacOS() ? Directory.GetFileSystemEntries("/dev/fd") : Directory.GetFiles("/proc/self/fd"))
             if (int.TryParse(Path.GetFileName(entry), out int number) && number > 2 && fcntl(number, GetFlags, 0) == 0)
                 if (!copies.Exists(c => c.Target == number) && !childCopies.Exists(c => c.Target == number))
                     yield return number;
@@ -595,7 +595,7 @@ sealed unsafe class Launch : IDisposable
         if (file == null)
             return Failure(NotFound);
         var words = arguments;
-        bool wrapped = mask != null || limits.Count > 0;
+        bool wrapped = mask != null || limits.Count > 0 || Signals.IgnoredHere != 0;
         if (wrapped)
         {
             // Only the process itself can set these before the program starts, so a shell does. For the limits it waits until this process has
@@ -604,6 +604,8 @@ sealed unsafe class Launch : IDisposable
                 return Failure(error);
             if (limits.Count > 0)
             {
+                if (OperatingSystem.IsMacOS()) // a process can only set its own there
+                    throw RT.NotHere("limits for another process: prlimit");
                 (gate, var opens) = RT.OpenPipe();
                 own.AddRange([gate, opens]);
                 gateOpens = opens;
@@ -652,6 +654,8 @@ sealed unsafe class Launch : IDisposable
         void Add(string text) => script.Write(System.Text.Encoding.ASCII.GetBytes(text));
         if (limits.Count > 0)
             Add($"read BOULE_GO <&{gateNumber} || exit 127; exec {gateNumber}<&-; unset BOULE_GO; "); // no line comes if this process ends
+        if (Signals.IgnoredHere is not 0 and var ignored)
+            Add($"trap '' {ignored}; ");
         if (mask is { } m)
             Add($"umask {Convert.ToString(m & 0x1ff, 8)}; "); // 0777
         // shells add these to the environment, or change them
@@ -737,6 +741,7 @@ sealed unsafe class Launch : IDisposable
         byte* actions = stackalloc byte[size],
             attributes = stackalloc byte[size];
         using var block = new Block();
+        using var alone = SystemCalls.AloneOnMac();
         posix_spawn_file_actions_init(actions);
         posix_spawnattr_init(attributes);
         try
@@ -815,12 +820,13 @@ sealed unsafe class Launch : IDisposable
                 dup2(source, target);
         }
         using var block = new Block();
+        using var alone = SystemCalls.AloneOnMac();
         try
         {
             if (group is { } g && setpgid(0, g) != 0)
                 return new(-1, Marshal.GetLastPInvokeError(), "setpgid");
             foreach (var (resource, limit) in limits)
-                if (prlimit(0, resource, limit, 0) != 0)
+                if (RT.NativeProcess.setrlimit(resource, limit) != 0)
                     return new(-1, Marshal.GetLastPInvokeError(), "setrlimit");
             if (mask is { } m)
             {
@@ -853,6 +859,8 @@ sealed unsafe class Launch : IDisposable
                 undo.Push(changed.Dispose);
             }
             var environment = block.Texts(FullEnvironment());
+            if (Signals.IgnoredHere is not 0 and var ignored)
+                undo.Push(SlowCall.Ignoring(ignored).Dispose);
             execve(block.Text(file), block.Texts(arguments), environment);
             int error = Marshal.GetLastPInvokeError();
             if (error == NotExecutable)

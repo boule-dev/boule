@@ -99,8 +99,18 @@ public static partial class RT
         Set("setegid", 1, true, a => NativeIds.setegid(a[0]));
         Set("setreuid", 2, false, a => NativeIds.setreuid(a[0], a[1]));
         Set("setregid", 2, true, a => NativeIds.setregid(a[0], a[1]));
-        Set("setresuid", 3, false, a => NativeIds.setresuid(a[0], a[1], a[2]));
-        Set("setresgid", 3, true, a => NativeIds.setresgid(a[0], a[1], a[2]));
+        bool saves = OperatingSystem.IsLinux(); // macOS does not let programs see or set the saved ones
+        foreach (var name in new[] { "setresuid", "setresgid" })
+            if (!saves)
+            {
+                DN(sys, name, (s, b, a) => throw NotHere(name));
+                sys.M[name].Unimplemented = true;
+            }
+        if (saves)
+        {
+            Set("setresuid", 3, false, a => NativeIds.setresuid(a[0], a[1], a[2]));
+            Set("setresgid", 3, true, a => NativeIds.setresgid(a[0], a[1], a[2]));
+        }
 
         const uint same = uint.MaxValue;
         void Own(string name, bool group, Func<uint, int> change) =>
@@ -109,19 +119,23 @@ public static partial class RT
                 Checked(change(IdFrom(a, group)), "");
                 return a;
             });
-        Own("uid=", false, id => NativeIds.setresuid(id, same, same));
-        Own("euid=", false, id => NativeIds.setresuid(same, id, same));
-        Own("gid=", true, id => NativeIds.setresgid(id, same, same));
-        Own("egid=", true, id => NativeIds.setresgid(same, id, same));
+        Own("uid=", false, id => saves ? NativeIds.setresuid(id, same, same) : NativeIds.setreuid(id, same));
+        Own("euid=", false, id => saves ? NativeIds.setresuid(same, id, same) : NativeIds.seteuid(id));
+        Own("gid=", true, id => saves ? NativeIds.setresgid(id, same, same) : NativeIds.setregid(id, same));
+        Own("egid=", true, id => saves ? NativeIds.setresgid(same, id, same) : NativeIds.setegid(id));
 
         // the user and the group that the process may go back to
         D0(p, "__saved_uid", s =>
         {
+            if (!saves)
+                return (long)NativeProcess.geteuid();
             Checked(NativeIds.getresuid(out _, out _, out uint saved), "");
             return (long)saved;
         });
         D0(p, "__saved_gid", s =>
         {
+            if (!saves)
+                return (long)NativeProcess.getegid();
             Checked(NativeIds.getresgid(out _, out _, out uint saved), "");
             return (long)saved;
         });
