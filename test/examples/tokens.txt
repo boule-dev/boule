@@ -1,0 +1,5 @@
+[[:on_ident, "greet"], [:on_sp, " "], [:on_ident, "name"], [:on_sp, " "], [:on_comment, "# hi"]]
+# Says hello
+DEF greet(name, polite: FALSE)
+  greeting = polite ? "Good day" : "Hello"
+[:program, [[:binary, [:@int, "1", [1, 0]], :+, [:vcall, [:@ident, "a", [1, 4]]]]]]

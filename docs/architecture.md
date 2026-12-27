@@ -321,6 +321,12 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
   Boule's file in place of the C part.
 - `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
   copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
+- `ripper` is not CRuby's, which is a C extension around CRuby's own parser, and does not need the library `prism`.
+  Ruby 4.1 does the same with a copy of Prism of its own. `Ripper.cs` calls the C library that Boule's compiler uses. `lib/ripper/syntax.rb` reads what that
+  returns into the private module `Ripper::Syntax`, whose nodes, in `nodes.rb`, `tools/generate-ripper-nodes.py` makes from the same `config.yml` as `Ast.g.cs`. `walker.rb` walks the
+  tree and lists the parser's events in the order of CRuby's, each with the token after which it is due and whether the parser has to see the next token to know that.
+  `events.rb` then calls the handlers, tokens and events in turn. `tokens.rb` makes `Ripper.lex` of the tokens. It and the walk began as `Prism::Translation::Ripper` of
+  Prism 2.3.0. A `Ripper` itself has only the variable `@__events`, so a subclass can have any names. To compare it with CRuby's, log all events of many files with both.
 - `Digest` leaves the hash functions to .NET, except RIPEMD-160, which .NET does not have. The class directly below `Digest::Base` decides by its name which one it is.
 - `boule gem` and `boule bundle` run CRuby's RubyGems and Bundler, which are in `src/Boule.StandardLibrary/rubygems` with their files unchanged, and next to `rubylib` in the output.
   Only `boule/original_rubygems.rb` puts them into `$LOAD_PATH`, and takes the small `Gem` away. `rubygems/defaults/boule.rb` has what is different on Boule: where gems go,
