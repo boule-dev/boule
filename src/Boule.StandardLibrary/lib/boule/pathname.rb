@@ -4,6 +4,6 @@ class Pathname
     return unless Pathname === other
     @path.b.tr("/", "\0") <=> other.path.b.tr("/", "\0")
   end
-  def sub(...) = self.class.new(@path.sub(...))
+  Primitive.for_caller self, def sub(...) = self.class.new(@path.sub(...))
 end
 require_relative "../pathname_builtin"

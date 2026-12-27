@@ -631,6 +631,13 @@ public abstract class Code
     /// <summary>It only calls the next method of that name in the ancestors, so a refinement of that one goes before it.</summary>
     internal virtual bool PassesOn => false;
 
+    /// <summary>It sets $~ or $_ of its caller, or reads them.</summary>
+    internal bool UsesMatch;
+    internal bool OnlyReadsMatch;
+
+    /// <summary>One that does it with the MatchCell of its caller, from RT.CallersCell. In prelude.rb, Primitive.for_caller marks them.</summary>
+    internal bool TakesCell;
+
     /// <summary>The method for calls in prelude.rb, which must not pass on to one that the program has defined.</summary>
     internal virtual Code ForPrelude => this;
 
@@ -851,6 +858,10 @@ public abstract class Proc : RBasic
     /// <summary>A new block of the same class with these variables around it. Only blocks that a LateBlock loads can do this.</summary>
     [CompiledCode(11)]
     public virtual Proc AnotherIn(Env around) => throw new NotSupportedException();
+
+    /// <summary>The MatchCell of the method around it, or nil if that has none.</summary>
+    [CompiledCode(14)]
+    public virtual Value Cell() => Nil;
 
     [CompiledCode(1)]
     public abstract Value Call0(Value s, Proc b);
@@ -1250,6 +1261,7 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.Loop = Loop;
         c.Linked = Linked;
         c.Internal = Internal;
+        (c.UsesMatch, c.TakesCell) = (UsesMatch, TakesCell);
         if (Owner != null)
             lock (Owner.M)
                 if (Owner.M.TryGetValue(Name, out var m) && m == this)
@@ -1605,13 +1617,19 @@ public sealed class Send : MN, ICallerAware
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         var (c, q) = R(s, a);
-        return c.CallN(s, b, q);
+        var cell = RT.PassCell(c);
+        var v = c.CallN(s, b, q);
+        RT.KeepMatch(cell);
+        return v;
     }
 
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var (c, q) = R(s, a);
-        return await c.ACallN(s, b, q);
+        var cell = RT.PassCell(c);
+        var v = await c.ACallN(s, b, q);
+        RT.KeepMatch(cell);
+        return v;
     }
 }
 
@@ -1825,6 +1843,8 @@ public sealed class Scope
         Lam,
         Tag,
         Shares, // has no variables of its own: the body of END { }
+        HasCell, // the body of a method, class or file that needs its own $~ and $_, see MatchCell
+        HasBlocks, // such a body with blocks in it
         Defines, // a block that contains def, alias or the like
         Refined; // refinements can be active in it, so its calls ask for them
     public HashSet<string> Cap = new();
@@ -1916,6 +1936,7 @@ public sealed class RubyError : Exception
     internal RubyError(RObject e, bool setCause)
     {
         Exc = e;
+        CallersCell = null; // of a call that has failed before the method took it
         if (setCause)
             SetCause(e);
         NoteRaise(e, this);
@@ -1996,13 +2017,6 @@ public static partial class RT
         CNoPatKey,
         CRegexpError;
 
-    [ThreadStatic]
-    static RBasic lastM;
-    public static Value LastMatch
-    {
-        get => lastM == null ? Nil : new(lastM);
-        set => lastM = value.O;
-    }
     public static readonly RBasic NilO = new() { Frozen = true },
         TrueO = new() { Frozen = true },
         FalseO = new() { Frozen = true },

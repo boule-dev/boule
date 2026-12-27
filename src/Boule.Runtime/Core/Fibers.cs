@@ -26,6 +26,17 @@ public sealed class FiberObj : RBasic
     public bool Done,
         Running;
     FiberObj prev;
+
+    /// <summary>The $~ of a method around it belongs to this Fiber, too: for those that Enumerator#next makes.</summary>
+    internal bool SharesMatch;
+    internal FiberObj Resumer => prev;
+    internal int ResumedIn { get; private set; }
+
+    // For the blocks that run here but come from a method that does not
+    ConditionalWeakTable<MatchCell, MatchCell> cells;
+
+    // Only the thread that runs this Fiber calls it.
+    internal MatchCell CellFor(MatchCell cell) => (cells ??= new()).GetValue(cell, static _ => new());
     internal ThreadObj Thread; // the one that made it, and only that can run it
     readonly int context = NewContext();
     CatchFrame catches;
@@ -160,6 +171,7 @@ public sealed class FiberObj : RBasic
         prev = CurFiber;
         CurFiber = Thread.Fiber = this;
         var (outerContext, outerCatches, outerError) = (Context, Catches, CurError);
+        ResumedIn = outerContext;
         (Context, Catches, CurError) = (context, catches, error);
         Running = true;
         RObject raised = null;
@@ -279,6 +291,11 @@ public static partial class RT
         D0(own, "scheduler", s => Nil);
         D0(own, "current_scheduler", s => Nil);
 
+        D1(Sing((RClass)CObject.K["Primitive"].O), "shares_match", (s, a) =>
+        {
+            F(a).SharesMatch = true;
+            return a;
+        });
         D1(Sing((RClass)CObject.K["Primitive"].O), "set_blocking", (s, a) =>
         {
             if (CurFiber is not { } f)

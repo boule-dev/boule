@@ -710,6 +710,8 @@ public static partial class RT
             return RxMatch(R(s), q, a.Length > 1 ? q.ByteOff((int)a[1].N) : 0, false) != null;
         });
         D1(X, "===", (s, a) => CaseEq(s, a));
+        UseMatchOfCaller(X, "=~", "__match", "===");
+        ReadMatchOfCaller(Sing(X), "last_match");
         D0(X, "source", s => new RString(R(s).Source.Sp.ToArray()) { Enc = R(s).Enc });
         D0(X, "options", s => (long)R(s).Options);
         D0(X, "casefold?", s => (R(s).Options & 1) != 0);

@@ -672,15 +672,16 @@ public static partial class RT
         DK(io, "gets", (s, b, a) =>
         {
             var line = LineOf(FileOf(s), GetsRule(a));
-            GvSet("$_", line);
+            LastLine = line;
             return line;
         });
         DK(io, "readline", (s, b, a) =>
         {
             var line = LineOf(FileOf(s), GetsRule(a));
-            GvSet("$_", line);
+            LastLine = line;
             return line.IsNil ? throw AtEnd() : line;
         });
+        UseMatchOfCaller(io, "gets", "readline");
         DK(io, "readlines", (s, b, a) =>
         {
             var rule = LineRuleFor("readlines", a);

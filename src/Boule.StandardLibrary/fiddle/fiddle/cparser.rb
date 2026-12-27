@@ -74,12 +74,10 @@ module Fiddle
           tys.push(parse_ctype(msig, tymap))
         when /^([\w\*\s]+[\*\s])(\w+)\[(\d+)\]$/
           mems.push($2)
-          count = $3.to_i # $~ belongs to the thread in Boule, so parse_ctype changes it
-          tys.push([parse_ctype($1.strip, tymap), count])
+          tys.push([parse_ctype($1.strip, tymap), $3.to_i])
         when /^([\w\*\s]+)\[(\d+)\](\w+)$/
           mems.push($3)
-          count = $2.to_i # $~ belongs to the thread in Boule, so parse_ctype changes it
-          tys.push([parse_ctype($1.strip, tymap), count])
+          tys.push([parse_ctype($1.strip, tymap), $2.to_i])
         else
           raise(RuntimeError,"can't parse the struct member: #{msig}")
         end

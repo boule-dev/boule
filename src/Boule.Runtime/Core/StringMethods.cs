@@ -408,6 +408,7 @@ public static partial class RT
         // ---- parts
         Def(c, "[]", new StringIndex());
         Also(c, "[]", "slice");
+        UseMatchOfCaller(c, "[]", "slice");
         DA(c, "__aset", 2, 3, (s, b, a) =>
         {
             var str = Mut(s);
@@ -453,6 +454,7 @@ public static partial class RT
         });
         D1(c, "include?", (s, a) => S(s).Find(Joinable(S(s), a), 0) >= 0);
         Def(c, "start_with?", new StartWith());
+        UseMatchOfCaller(c, "start_with?");
         DA(c, "end_with?", 0, -1, (s, b, a) =>
         {
             foreach (var x in a)
@@ -678,7 +680,7 @@ public static partial class RT
             }
             if (at.O is RRegexp x)
                 return RxMatch(x, str, 0) is { } m ? m.Grp(0) : Nil;
-            long i = ToLong(at);
+            long i = KeepingMatch(at, ToLong);
             int len = str.Chars();
             if (i < 0)
                 i += len;
@@ -687,7 +689,7 @@ public static partial class RT
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call2(Value s, Proc b, Value at, Value n) =>
-            at.O is not RRegexp x ? SubChars(S(s), ToLong(at), ToLong(n))
+            at.O is not RRegexp x ? SubChars(S(s), KeepingMatch(at, ToLong), KeepingMatch(n, ToLong))
             : RxMatch(x, S(s), 0) is { } m
                 ? m.Grp(GIdx(m, n.O is RString or RSymbol ? n : ToLong(n)))
             : Nil;
@@ -711,7 +713,7 @@ public static partial class RT
             var str = S(s);
             if (prefix.O is not RRegexp x)
             {
-                var t = Joinable(str, prefix);
+                var t = Joinable(str, KeepingMatch(prefix, ToStr));
                 return str.Sp.StartsWith(t.Sp) && str.OnBoundary(t.L);
             }
             var m = MatchAt(x, str, 0);
@@ -732,8 +734,13 @@ public static partial class RT
     static List<Value> SplitRx(RString s, RRegexp r, long lim)
     {
         var parts = new List<Value>();
+        bool set = r.Source.L > 0 && !r.Source.Sp.SequenceEqual(" "u8); // CRuby does not search for these two
         if (s.L == 0)
+        {
+            if (set)
+                lastM = null;
             return parts;
+        }
         if (lim == 1)
         {
             parts.Add(s.Sub(0, s.L));
@@ -743,7 +750,7 @@ public static partial class RT
             at = 0;
         long pieces = 1; // not counting the groups
         bool empty = false; // the last match was empty, and may cut after the next character
-        while (at <= s.L && RxMatch(r, s, at) is { } m)
+        while (at <= s.L && RxMatch(r, s, at, set) is { } m)
         {
             int start = m.G[0],
                 end = m.G[1];

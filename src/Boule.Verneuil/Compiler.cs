@@ -867,6 +867,12 @@ public sealed class Compiler
     void FindScopes(Node root)
     {
         Walk(root, B?.S);
+        foreach (var s in Sc.Values)
+            if (s.All || SharedCell(s) != null) // an eval can read them
+                CellHome(s).HasCell = true;
+        foreach (var s in Sc.Values)
+            if (s is { HasCell: true, HasBlocks: true } or { HasCell: true, All: true })
+                s.Cap.Add(Cell);
         Plan = new LoopPlan(this, root);
         foreach (var s in Sc.Values.ToList())
         {
@@ -944,6 +950,7 @@ public sealed class Compiler
             if ((Lazy || save != null) && x != unit)
                 return;
             var q = New(x, s, false);
+            q.HasCell = IsForCaller(d);
             if (d.parameters != null)
                 Walk(d.parameters, q);
             if (d.body != null)
@@ -1044,6 +1051,7 @@ public sealed class Compiler
             FlipHome(s).Cap.Add(FlipName(flip));
         if (x is ItLocalVariableReadNode && VariablesAt(s, 0) is var block && block != s) // in a for loop
             block.Cap.Add("it");
+        NoteMatch(x, s);
         var t = x.GetType();
         if (!lv.TryGetValue(t, out var f))
             lv[t] = f = (t.GetField("depth"), t.GetField("name"));
@@ -1154,6 +1162,83 @@ public sealed class Compiler
 
     internal static string FlipName(FlipFlopNode n) => "*flip" + n.Start;
 
+    // ---- $~ and $_, see docs/architecture.md
+
+    /// <summary>The name of the variable with the MatchCell of a method.</summary>
+    internal const string Cell = "*match";
+
+    /// <summary>The scope that a block shares $~ and $_ with: the method, class body or file around it.</summary>
+    internal static Scope CellHome(Scope s)
+    {
+        while (s.Block && s.P != null && s.N is not ProgramNode)
+            s = s.P;
+        return s;
+    }
+
+    /// <summary>
+    /// The scope whose cell an eval shares, null if it needs a new one because its Binding comes from code without one. The eval keeps
+    /// the cell in a variable of its own: with many evals in one Binding, each inside the one before, the way to the first is long.
+    /// </summary>
+    internal static Scope SharedCell(Scope s)
+    {
+        if (!s.Block || s.N is not ProgramNode)
+            return null;
+        for (var p = s.P; p != null; p = p.P)
+        {
+            if (p.F.ContainsKey(Cell))
+                return p;
+            if (!p.Block)
+                return null;
+        }
+        return null;
+    }
+
+    /// <summary>The variables that belong to a method, and what English.rb and the program call them.</summary>
+    static readonly HashSet<string> matchVariables =
+    [
+        "$~", "$_", "$&", "$`", "$'", "$+",
+        "$LAST_MATCH_INFO", "$LAST_READ_LINE", "$MATCH", "$PREMATCH", "$POSTMATCH", "$LAST_PAREN_MATCH",
+    ];
+
+    internal static bool IsMatchVariable(string name) => matchVariables.Contains(name);
+
+    const uint ForCaller = 1u << 31;
+
+    /// <summary>Whether a method that Boule comes with uses the $~ of its caller, like one in C of CRuby.</summary>
+    internal static bool IsForCaller(Node n) => n is DefNode && (n.Flags & ForCaller) != 0;
+
+    /// <summary>Whether code gets at $~ or $_, so that the method around it needs its own.</summary>
+    static bool ReadsMatch(Node n) =>
+        n switch
+        {
+            NumberedReferenceReadNode or BackReferenceReadNode or MatchLastLineNode or InterpolatedMatchLastLineNode => true,
+            GlobalVariableReadNode x => matchVariables.Contains(x.name),
+            GlobalVariableWriteNode x => matchVariables.Contains(x.name),
+            GlobalVariableTargetNode x => matchVariables.Contains(x.name),
+            GlobalVariableOperatorWriteNode x => matchVariables.Contains(x.name),
+            GlobalVariableOrWriteNode x => matchVariables.Contains(x.name),
+            GlobalVariableAndWriteNode x => matchVariables.Contains(x.name),
+            CallNode { name: "last_match" or "global_variables" } => true,
+            CallNode { name: "print", arguments: null } => true, // prints $_
+            CallNode { name: "~", receiver: RegularExpressionNode or InterpolatedRegularExpressionNode } => true, // compares with $_
+            SymbolNode x => x.unescaped.AsSpan().SequenceEqual("last_match"u8), // for send and method
+            StringNode x => x.unescaped.AsSpan().SequenceEqual("last_match"u8),
+            _ => false,
+        };
+
+    void NoteMatch(Node x, Scope s)
+    {
+        if (x is AliasGlobalVariableNode { new_name: GlobalVariableReadNode added, old_name: var old })
+        {
+            if (old is BackReferenceReadNode || old is GlobalVariableReadNode known && matchVariables.Contains(known.name))
+                matchVariables.Add(added.name);
+        }
+        else if (ReadsMatch(x))
+            CellHome(s).HasCell = true;
+        if (x is CallNode { receiver: ConstantReadNode { name: "Primitive" }, name: "for_caller", arguments: ArgumentsNode { arguments: [_, DefNode d] } })
+            d.Flags |= ForCaller;
+    }
+
     /// <summary>Whether a scope is the body of a class << self that a return can leave.</summary>
     internal static bool IsInMethod(Scope s)
     {
@@ -1250,8 +1335,11 @@ public sealed class Compiler
             ? (p.parent == null ? "" : PathName(p.parent) + "::") + p.name
             : (n as ConstantReadNode)?.name ?? "?";
 
-    Scope New(Node x, Scope p, bool b) =>
-        Sc[x] = new Scope
+    Scope New(Node x, Scope p, bool b)
+    {
+        if (b && p != null)
+            CellHome(p).HasBlocks = true;
+        return Sc[x] = new Scope
         {
             P = p,
             N = x,
@@ -1262,6 +1350,7 @@ public sealed class Compiler
                 : x is DefNode d ? DefLabel(d, p)
                 : null,
         };
+    }
 
     static bool Simple(ParametersNode p) =>
         p == null
@@ -1383,6 +1472,17 @@ public sealed class Compiler
             fn.Body(ps, names, simple, body);
             starts[asy ? 1 : 0] = fn.BlockStarts;
             blocks = fn.InlineBlocks; // both variants have the same ones
+        }
+        if (ef != null && File != FrameInfo.Prelude && CellHome(s) is { HasCell: true } home && home != s)
+        {
+            var mb = t.DefineMethod(
+                nameof(Proc.Cell),
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Final,
+                V,
+                []
+            );
+            t.DefineMethodOverride(mb, Method(typeof(Proc), nameof(Proc.Cell)));
+            new Fn(this, mb.GetILGenerator(), false, s, ef).ReturnCell(home);
         }
         var info = (
             label,
@@ -1700,6 +1800,14 @@ sealed partial class Fn
         g.Emit(Callvirt, Compiler.Method(t, (A ? "ACall" : "Call") + (n < 0 ? "N" : n.ToString())));
         if (A)
             g.Emit(Call, Aw);
+        if (keeps == null || t != typeof(Code))
+            return;
+        var end = g.DefineLabel();
+        L(keeps);
+        keeps = null;
+        g.Emit(Brfalse, end);
+        KeepMatch();
+        g.MarkLabel(end);
     }
 
     void Sym(string n)
@@ -1753,7 +1861,11 @@ sealed partial class Fn
             Wrap(plain.Type);
             return;
         }
-        var q = At(d);
+        LdL(n, At(d));
+    }
+
+    void LdL(string n, Scope q)
+    {
         if (q.F.TryGetValue(n, out var f))
         {
             if (IsLazy(q, out var h))
@@ -1825,7 +1937,7 @@ sealed partial class Fn
         if (loc.TryGetValue(new(q, n), out var l))
             return l;
         l = loc[new(q, n)] = g.DeclareLocal(V);
-        if (C.Doc != null && !(n[0] == '*' && n.Length > 1 && char.IsDigit(n[1])))
+        if (C.Doc != null && n != Compiler.Cell && !(n[0] == '*' && n.Length > 1 && char.IsDigit(n[1])))
             l.SetLocalSymInfo(n);
         return l;
     }
@@ -1945,6 +2057,22 @@ sealed partial class Fn
             var t = T();
             St(t);
             StL(l, 0, t);
+            Fr(t);
+        }
+        if (s.HasCell)
+        {
+            if (Compiler.SharedCell(s) is { } shared)
+                LdL(Compiler.Cell, shared);
+            else
+            {
+                bool ofCaller = Compiler.IsForCaller(s.N as Node);
+                I(ofCaller ? 1 : 0);
+                g.Emit(ofCaller ? Ldarg_2 : Ldnull);
+                R("NewCell");
+            }
+            var t = T();
+            St(t);
+            StL(Compiler.Cell, 0, t);
             Fr(t);
         }
         if (C.KeptIn(s) is { } binding)
@@ -2434,6 +2562,7 @@ sealed partial class Fn
                 R("IvGet");
                 break;
             case GlobalVariableReadNode x:
+                UseMatchFor(x.name);
                 Str(x.name);
                 R("GvGet");
                 break;
@@ -2489,6 +2618,7 @@ sealed partial class Fn
                 OpW(
                     () =>
                     {
+                        UseMatchFor(x.name);
                         Str(x.name);
                         R("GvGet");
                     },
@@ -2526,6 +2656,7 @@ sealed partial class Fn
                 Lg(
                     () =>
                     {
+                        UseMatchFor(x.name);
                         Str(x.name);
                         R("GvPeek");
                     },
@@ -2946,6 +3077,7 @@ sealed partial class Fn
                 Nl();
                 break;
             case NumberedReferenceReadNode x:
+                UseMatch();
                 I((int)x.number);
                 R("NthRef");
                 break;
@@ -2956,6 +3088,7 @@ sealed partial class Fn
                 Nl();
                 break;
             case BackReferenceReadNode x:
+                UseMatch();
                 Str(x.name);
                 R("BackRef");
                 break;
@@ -3099,6 +3232,7 @@ sealed partial class Fn
                 Lg(
                     () =>
                     {
+                        UseMatchFor(x.name);
                         Str(x.name);
                         R("GvGet");
                     },
@@ -3720,9 +3854,12 @@ sealed partial class Fn
 
     void Gs(string n, LocalBuilder v)
     {
+        UseMatchFor(n);
         Str(n);
         L(v);
         R("GvSet");
+        if (Compiler.IsMatchVariable(n))
+            KeepMatch();
     }
 
     void Cs(string n, LocalBuilder v)
@@ -4466,7 +4603,7 @@ sealed partial class Fn
         var t = ET(c);
         L(t);
         L(v);
-        RIn("CaseEq");
+        Compare("CaseEq");
         Need(true, no, "{0} === {1} does not return true", t, v);
         Fr(t);
     }
@@ -4700,7 +4837,7 @@ sealed partial class Fn
                     else
                     {
                         L(p);
-                        RIn("CaseSplat");
+                        Compare("CaseSplat");
                     }
                     g.Emit(Brfalse, no);
                     Fr(t);
@@ -4712,7 +4849,7 @@ sealed partial class Fn
                     var t = ET(c);
                     L(t);
                     L(p);
-                    RIn("CaseEq");
+                    Compare("CaseEq");
                     g.Emit(Brfalse, no);
                     Fr(t);
                 }
@@ -5190,6 +5327,7 @@ sealed partial class Fn
                 If(
                     () =>
                     {
+                        UseMatchFor(x.name);
                         Str(x.name);
                         R("GvDef");
                     },
@@ -5226,6 +5364,90 @@ sealed partial class Fn
         "instance_exec",
     ];
 
+    // ---- $~ and $_
+
+    /// <summary>Whether this code uses a MatchCell.</summary>
+    bool HasCell => Compiler.CellHome(s).HasCell;
+
+    /// <summary>Puts it on the stack.</summary>
+    void LoadCell()
+    {
+        LdL(Compiler.Cell, Compiler.CellHome(s));
+        if (root.Block) // it may run in another thread
+            R("CellHere");
+    }
+
+    /// <summary>The body of Proc.Cell.</summary>
+    public void ReturnCell(Scope home)
+    {
+        LoadEnv(home);
+        g.Emit(Ldflda, home.F[Compiler.Cell]);
+        R("GetSlot");
+        g.Emit(Ret);
+    }
+
+    void UseMatch()
+    {
+        if (!HasCell)
+            return;
+        LoadCell();
+        R("UseMatch");
+    }
+
+    void UseMatchFor(string variable)
+    {
+        if (Compiler.IsMatchVariable(variable))
+            UseMatch();
+    }
+
+    void KeepMatch()
+    {
+        if (!HasCell)
+            return;
+        LoadCell();
+        R("KeepMatch");
+    }
+
+    /// <summary>Whether the call that comes next has to be followed by KeepMatch; null if it cannot need that.</summary>
+    LocalBuilder keeps;
+
+    /// <summary>Gives the method on the stack the cell, if it is one that needs it. Inv does the rest.</summary>
+    void GiveCell()
+    {
+        if (keeps != null)
+            throw new InvalidOperationException("a call between the lookup and the call of a method");
+        if (!HasCell)
+            return;
+        keeps = g.DeclareLocal(typeof(bool));
+        var ready = g.DefineLabel();
+        g.Emit(Dup);
+        R("NeedsCell");
+        St(keeps);
+        L(keeps);
+        g.Emit(Brfalse, ready);
+        g.Emit(Dup);
+        LoadCell();
+        R("UseCell");
+        St(keeps);
+        g.MarkLabel(ready);
+    }
+
+    /// <summary>CaseEq or CaseSplat, for the pattern and the value on the stack.</summary>
+    void Compare(string how)
+    {
+        if (!HasCell)
+        {
+            RIn(how);
+            return;
+        }
+        if (s.Refined)
+            Refs();
+        else
+            g.Emit(Ldnull);
+        LoadCell();
+        R(how + "For");
+    }
+
     void Look(string n, LocalBuilder r, bool fcall, bool vcall = false, bool fresh = false)
     {
         if (checksCalls)
@@ -5237,6 +5459,8 @@ sealed partial class Fn
         if (!fcall) // whether it may call a protected method depends on self
             Self();
         R("Look" + (s.Refined ? "In" : "") + (fcall ? "" : "From"));
+        if (!Cmp.ContainsKey(n) && !Ari.ContainsKey(n)) // no such operator sets $~
+            GiveCell();
     }
 
     void Send1(string n, LocalBuilder r, LocalBuilder a, bool fc)
@@ -5973,6 +6197,7 @@ sealed partial class Fn
                     Self();
                     Home();
                     R("SuperM");
+                    GiveCell();
                     Self();
                     B(p);
                     foreach (var t in ts)
@@ -5997,6 +6222,7 @@ sealed partial class Fn
                     Self();
                     Home();
                     R("SuperM");
+                    GiveCell();
                     Self();
                     B(p);
                     L(a);

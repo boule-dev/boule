@@ -258,7 +258,7 @@ public static class Backtrace
 
     public static void Register(Type t, FrameInfo info) => infos[t] = info;
 
-    static FrameInfo Find(Type t) =>
+    internal static FrameInfo Find(Type t) =>
         t == null || !t.IsSealed || !(t.IsSubclassOf(typeof(Code)) || t.IsSubclassOf(typeof(Proc)))
             ? null
             : infos.GetOrAdd(

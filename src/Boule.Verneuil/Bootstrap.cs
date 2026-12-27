@@ -43,7 +43,10 @@ public static class Bootstrap
     static Code TryLoadPrelude(string path)
     {
         var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
-        return assembly.GetType(Compiler.Stamp) == null ? null : Top(assembly);
+        if (assembly.GetType(Compiler.Stamp) == null)
+            return null;
+        RT.Prelude = assembly.ManifestModule;
+        return Top(assembly);
     }
 
     static readonly Lazy<Assembly> library = new(() =>

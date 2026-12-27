@@ -194,6 +194,7 @@ sealed partial class Fn
                 if (!own)
                     Self();
                 R(own ? "Look" : "LookFrom");
+                GiveCell();
                 L(r);
                 L(p);
                 foreach (var t in ts)

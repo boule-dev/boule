@@ -75,7 +75,10 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - Regexes: `ß` / `ss` where case is ignored, `Regexp.timeout` and `Regexp.linear_time?`, and a match against text in an encoding other
   than UTF-8 converts all of it each time; `String#crypt`; pack's `p` and `P`
 - `$.` is not set by reading, and `ARGF` (`$<`) does not exist
-- `$~` and friends are per thread, not per frame
+- `readline` at the end of a file leaves `$_` as it was, where CRuby sets it to nil. If a block comes from another method (`each(&b)`), a built-in
+  method that calls one such as `scan` for an Enumerator sets the `$~` of that method. `count`, `sort` and other methods without a block, and `next`,
+  do not set it when they run an Enumerator of `scan`. An alias of `$~` in another file only works for code compiled after it. `:match.to_proc.call`,
+  `each(&:match)` and a Proc made with `method(:=~) >> …` do not set that of their caller
 - `Proc#binding` does not exist. `method(:eval).call` and `eval` under an alias see no local variables, and neither does a string that
   reaches `instance_eval` or `class_eval` in another way than by a call with that name or `send` with a literal one. In a DLL without its
   Ruby source (`EmbedRubySource` false, `boule build`) no string given to these sees them, and a `return` in it ends only that code; the

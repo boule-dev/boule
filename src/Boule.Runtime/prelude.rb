@@ -316,18 +316,18 @@ class Numeric
 end
 module Enumerable
   # each may yield several values; most methods see them as one array, or nil if there is none
-  def __each1(&b); each(&Primitive.packed(b, false)); end
+  Primitive.for_caller self, def __each1(&b); each(&Primitive.packed(b, false)); end
   # the block also learns whether there were several
-  def __each_many(&b); each(&Primitive.packed(b, true)); end
+  Primitive.for_caller self, def __each_many(&b); each(&Primitive.packed(b, true)); end
   # For methods that call their own block without a value if each yields none. The block gets a second value: nil for none, true for
   # several, anything else for one, because a loop has the index there. Optional parameters or |*x| would be much slower.
-  def __each_or_none(*a, &b); each(*a, &Primitive.packed(b, true)); end
+  Primitive.for_caller self, def __each_or_none(*a, &b); each(*a, &Primitive.packed(b, true)); end
   def chain(*others); Enumerator::Chain.__of([self, *others]); end
   def __esize; respond_to?(:size) ? __send__(:size) : nil; end
-  def to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]); nil }; r; end
+  Primitive.for_caller self, def to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]); nil }; r; end
   # what each yields. Array and Hash answer faster unless the program has changed each
-  def __to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]); nil }; r; end
-  def entries(*a); __to_a(*a); end
+  Primitive.for_caller self, def __to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]); nil }; r; end
+  Primitive.for_caller self, def entries(*a); __to_a(*a); end
   def map; return to_enum(:map) { __esize } unless block_given?; r = []; each { |*x| r << yield(*x) }; r; end
   def collect; return to_enum(:collect) { __esize } unless block_given?; r = []; each { |*x| r << yield(*x) }; r; end
   def flat_map
@@ -352,7 +352,7 @@ module Enumerable
   end
   def each_with_index(*a); return to_enum(:each_with_index, *a) { __esize } unless block_given?; i = 0; each(*a) { |*x| yield((x.size > 1 ? x : x[0]), i); i += 1 }; self; end
   def each_with_object(o); return to_enum(:each_with_object, o) { __esize } unless block_given?; __each1 { |x| yield x, o }; o; end
-  def each_entry(*a); return to_enum(:each_entry, *a) { __esize } unless block_given?; __each_or_none(*a) { |x, n| n.nil? ? yield : yield(x) }; self; end
+  Primitive.for_caller self, def each_entry(*a); return to_enum(:each_entry, *a) { __esize } unless block_given?; __each_or_none(*a) { |x, n| n.nil? ? yield : yield(x) }; self; end
   def reverse_each(*a); return to_enum(:reverse_each, *a) { __esize } unless block_given?; __to_a(*a).reverse_each { |x| yield x }; self; end
   def inject(init = (none = true; nil), op = (noop = true; nil), &b)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1..2)" if none && !b
@@ -370,13 +370,13 @@ module Enumerable
   def reduce(*a, &b); inject(*a, &b); end
   def sum(init = 0); block_given? ? map { |*x| yield(*x) }.sum(init) : __to_a.sum(init); end
   def count(v = (none = true; nil)); n = 0; if !none then __each1 { |x| n += 1 if x == v } elsif block_given? then each { |*x| n += 1 if yield(*x) } else each { n += 1 } end; n; end
-  def all?(p = (none = true; nil)); each { |*x| return false unless !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
-  def any?(p = (none = true; nil)); each { |*x| return true if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; false; end
-  def none?(p = (none = true; nil)); each { |*x| return false if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
-  def one?(p = (none = true; nil)); n = 0; each { |*x| if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) then n += 1; return false if n > 1 end }; n == 1; end
-  def include?(v); __each1 { |x| return true if x == v }; false; end
-  def member?(v); __each1 { |x| return true if x == v }; false; end
-  def first(n = (none = true; nil))
+  Primitive.for_caller self, def all?(p = (none = true; nil)); each { |*x| return false unless !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
+  Primitive.for_caller self, def any?(p = (none = true; nil)); each { |*x| return true if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; false; end
+  Primitive.for_caller self, def none?(p = (none = true; nil)); each { |*x| return false if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
+  Primitive.for_caller self, def one?(p = (none = true; nil)); n = 0; each { |*x| if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) then n += 1; return false if n > 1 end }; n == 1; end
+  Primitive.for_caller self, def include?(v); __each1 { |x| return true if x == v }; false; end
+  Primitive.for_caller self, def member?(v); __each1 { |x| return true if x == v }; false; end
+  Primitive.for_caller self, def first(n = (none = true; nil))
     # not is_a?, which a class on BasicObject lacks
     if Enumerator::Lazy === self
       # it stops by itself, which is much faster than a break out of the blocks of all its steps
@@ -476,8 +476,8 @@ module Enumerable
   end
   def lazy; Enumerator::Lazy.__of(self); end
   def compact; __to_a.compact; end
-  def grep(p); r = []; __each1 { |x| r << (block_given? ? yield(x) : x) if p === x }; r; end
-  def grep_v(p); r = []; __each1 { |x| r << (block_given? ? yield(x) : x) unless p === x }; r; end
+  Primitive.for_caller self, def grep(p); m = $~; r = []; __each1 { |x| r << (block_given? ? yield(x) : x) if p === x }; $~ = m unless block_given?; r; end
+  Primitive.for_caller self, def grep_v(p); m = $~; r = []; __each1 { |x| r << (block_given? ? yield(x) : x) unless p === x }; $~ = m unless block_given?; r; end
   def chunk_while(&b); raise ArgumentError, "tried to create Proc object without a block" unless b; slice_when { |x, y| !b.call(x, y) }; end
   def slice_when(&b)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1)" unless b
@@ -943,7 +943,7 @@ class Array
   end
   def minmax(&b); b ? [min(&b), max(&b)] : (a = __settled; [a.__minmax(-1), a.__minmax(1)]); end
   def sum(init = 0); block_given? ? map { |x| yield x }.__sum(init) : __sum(init); end
-  def any?(p = (none = true; nil))
+  Primitive.for_caller self, def any?(p = (none = true; nil))
     return __true(true, 1) > 0 if none && !block_given?
     i = 0
     while i < size
@@ -954,7 +954,7 @@ class Array
     end
     false
   end
-  def all?(p = (none = true; nil))
+  Primitive.for_caller self, def all?(p = (none = true; nil))
     return __true(false, 1) == 0 if none && !block_given?
     i = 0
     while i < size
@@ -965,8 +965,8 @@ class Array
     end
     true
   end
-  def none?(*a, &b); !any?(*a, &b); end
-  def one?(p = (none = true; nil))
+  Primitive.for_caller self, def none?(*a, &b); !any?(*a, &b); end
+  Primitive.for_caller self, def one?(p = (none = true; nil))
     return __true(true, 2) == 1 if none && !block_given?
     n = 0
     i = 0
@@ -1143,7 +1143,7 @@ class Hash
     __each { |i| x = __pair(i); yield(x) ? a << x : b << x }
     [a, b]
   end
-  def any?(p = (none = true; nil), &b)
+  Primitive.for_caller self, def any?(p = (none = true; nil), &b)
     if !none
       __each { |i| return true if p === __pair(i) }
     elsif !b
@@ -1380,15 +1380,15 @@ class Regexp
     raise TypeError, "can't convert #{x.class} to Regexp (#{x.class}#to_regexp gives #{r.class})" unless r.nil? || Regexp === r
     r
   end
-  def match(s, pos = 0); m = __match(s, pos); return m unless m && block_given?; yield m; end
-  def ~; self =~ $_; end
+  Primitive.for_caller self, def match(s, pos = 0); m = __match(s, pos); return m unless m && block_given?; yield m; end
+  Primitive.for_caller self, def ~; self =~ $_; end
 end
 class MatchData
   def match_length(n); match(n)&.length; end
 end
 class MatchData; alias deconstruct captures; def deconstruct_keys(k); h = {}; named_captures.each { |a, b| h[a.to_sym] = b }; h; end; end
 class String
-  def match(r, pos = 0, &b)
+  Primitive.for_caller self, def match(r, pos = 0, &b)
     (r.is_a?(Regexp) ? r : Regexp.new(Primitive.str(r))).match(self, pos, &b)
   end
   def __each_match(r)
@@ -1402,34 +1402,34 @@ class String
       p = m.__e > m.__b ? m.__e : m.__e + __clen(m.__e)
     end
   end
-  def gsub(r, t = (none = true; nil), &b)
+  Primitive.for_caller self, def gsub(r, t = (none = true; nil), &b)
     return to_enum(:gsub, r) if none && !b
     r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
     return __subb(r, t, false, &b) if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
     __gs(__rx(r), Primitive.str(t), true) || String.new(self)
   end
-  def sub(r, t = (none = true; nil), &b)
+  Primitive.for_caller self, def sub(r, t = (none = true; nil), &b)
     raise ArgumentError, "wrong number of arguments (given 1, expected 2)" if none && !b
     r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
     return __subb(r, t, true, &b) if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
     __gs(__rx(r), Primitive.str(t), false) || String.new(self)
   end
-  def __subb(r, h, once)
+  Primitive.for_caller self, def __subb(r, h, once)
     h = Primitive.hash(h) if h
     o = "".dup.force_encoding(encoding)
     l = 0
     lm = nil
     __each_match(r) do |m|
       lm = m
-      __setlast(m)
+      $~ = m
       o << __bs(l, m.__b) << (h ? h[m[0]] : yield(m[0])).to_s
       l = m.__e
       break if once
     end
-    __setlast(lm)
+    $~ = lm
     o << __bs(l, bytesize)
   end
-  def gsub!(r, *a, &b)
+  Primitive.for_caller self, def gsub!(r, *a, &b)
     return to_enum(:gsub!, r) if a.empty? && !b
     Primitive.check_frozen(self)
     o = gsub(r, *a, &b)
@@ -1437,22 +1437,22 @@ class String
     raise RuntimeError, "string modified" if frozen?
     replace(o)
   end
-  def sub!(r, *a, &b)
+  Primitive.for_caller self, def sub!(r, *a, &b)
     Primitive.check_frozen(self)
     o = sub(r, *a, &b)
     return nil unless $~
     Primitive.check_frozen(self)
     replace(o)
   end
-  def scan(r)
+  Primitive.for_caller self, def scan(r)
     r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
     return __scan(__rx(r)) unless block_given?
     lm = nil
-    __each_match(r) { |m| lm = m; __setlast(m); m.size == 1 ? yield(m[0]) : yield(m.captures) }
-    __setlast(lm)
+    __each_match(r) { |m| lm = m; $~ = m; m.size == 1 ? yield(m[0]) : yield(m.captures) }
+    $~ = lm
     self
   end
-  def split(r = nil, lim = 0)
+  Primitive.for_caller self, def split(r = nil, lim = 0)
     lim = Primitive.int(lim)
     r = $; if r.nil?
     unless r.nil? || r.is_a?(Regexp) || r.is_a?(String)
@@ -1463,7 +1463,7 @@ class String
     a.__each_element { |x| yield x }
     self
   end
-  def []=(i, *r)
+  Primitive.for_caller self, def []=(i, *r)
     Primitive.check_frozen(self)
     return __aset(i, *r) unless i.is_a?(Regexp)
     v = Primitive.str(r[-1])
@@ -1479,7 +1479,7 @@ class String
     replace(__bs(0, b) << v << __bs(e, bytesize))
     r[-1]
   end
-  def slice!(*a)
+  Primitive.for_caller self, def slice!(*a)
     Primitive.check_frozen(self)
     raise ArgumentError, "wrong number of arguments (given #{a.size}, expected 1..2)" if a.empty? || a.size > 2
     r = self[*a]
@@ -1487,62 +1487,62 @@ class String
     if a[0].is_a?(Regexp)
       m = $~
       self[*a] = ""
-      Primitive.set_last_match(m)
+      $~ = m
     elsif !(r.empty? && !a[0].is_a?(Integer))
       self[*a] = ""
     end
     r
   end
-  def index(r, pos = 0)
+  Primitive.for_caller self, def index(r, pos = 0)
     return __index(r, pos) unless r.is_a?(Regexp)
     pos = Primitive.int(pos)
     pos += size if pos < 0
     if pos < 0 || pos > size
-      Primitive.set_last_match(nil)
+      $~ = nil
       return nil
     end
     m = r.match(self, pos)
     m && m.begin(0)
   end
-  def __last_match(r, p)
+  Primitive.for_caller self, def __last_match(r, p)
     while p >= 0
       m = r.__match_at(self, p) and break
       p = p == 0 ? -1 : __prev(p)
     end
-    Primitive.set_last_match(m)
+    $~ = m
     m
   end
-  def rindex(r, pos = (none = true; nil))
+  Primitive.for_caller self, def rindex(r, pos = (none = true; nil))
     raise TypeError, "no implicit conversion from nil to integer" if pos.nil? && !none
     return(none ? __rindex(r) : __rindex(r, pos)) unless r.is_a?(Regexp)
     pos = none ? size : Primitive.int(pos)
     pos += size if pos < 0
     if pos < 0
-      Primitive.set_last_match(nil)
+      $~ = nil
       return nil
     end
     m = __last_match(r, __boff(pos > size ? size : pos))
     m && m.begin(0)
   end
-  def byteindex(r, pos = 0)
+  Primitive.for_caller self, def byteindex(r, pos = 0)
     return __byteindex(r, pos) unless r.is_a?(Regexp)
     pos = Primitive.int(pos)
     pos += bytesize if pos < 0
     if pos < 0 || pos > bytesize
-      Primitive.set_last_match(nil)
+      $~ = nil
       return nil
     end
     Primitive.need_boundary(self, pos)
     m = __at(r, pos)
     m && m.__b
   end
-  def byterindex(r, pos = (none = true; nil))
+  Primitive.for_caller self, def byterindex(r, pos = (none = true; nil))
     raise TypeError, "no implicit conversion from nil to integer" if pos.nil? && !none
     return(none ? __byterindex(r) : __byterindex(r, pos)) unless r.is_a?(Regexp)
     pos = none ? bytesize : Primitive.int(pos)
     pos += bytesize if pos < 0
     if pos < 0
-      Primitive.set_last_match(nil)
+      $~ = nil
       return nil
     end
     pos = bytesize if pos > bytesize
@@ -1550,7 +1550,7 @@ class String
     m = __last_match(r, pos)
     m && m.__b
   end
-  def partition(r)
+  Primitive.for_caller self, def partition(r)
     if r.is_a?(Regexp)
       m = r.match(self)
       return [String.new(self), "", ""] unless m
@@ -1560,7 +1560,7 @@ class String
     i = byteindex(r) or return [String.new(self), "", ""]
     [__bs(0, i), String.new(r), __bs(i + r.bytesize, bytesize)]
   end
-  def rpartition(r)
+  Primitive.for_caller self, def rpartition(r)
     if r.is_a?(Regexp)
       m = __last_match(r, bytesize)
       return ["", "", String.new(self)] unless m
@@ -1621,7 +1621,12 @@ class Symbol
   def intern; self; end
   %i[capitalize downcase upcase swapcase].each { |n| define_method(n) { |*a| to_s.__send__(n, *a).to_sym } }
   %i[succ next].each { |n| define_method(n) { to_s.succ.to_sym } }
-  %i[[] slice =~ match match? start_with? end_with?].each { |n| define_method(n) { |*a, &b| to_s.__send__(n, *a, &b) } }
+  Primitive.for_caller self, def [](*a); to_s[*a]; end
+  Primitive.for_caller self, def slice(*a); to_s[*a]; end
+  Primitive.for_caller self, def =~(o); to_s =~ o; end
+  Primitive.for_caller self, def match(*a, &b); to_s.match(*a, &b); end
+  Primitive.for_caller self, def start_with?(*a); to_s.start_with?(*a); end
+  %i[match? end_with?].each { |n| define_method(n) { |*a| to_s.__send__(n, *a) } }
   def casecmp(o); o.is_a?(Symbol) ? to_s.casecmp(o.to_s) : nil; end
   def casecmp?(o); o.is_a?(Symbol) ? to_s.casecmp?(o.to_s) : nil; end
   def empty?; to_s.empty?; end
@@ -1730,17 +1735,17 @@ class Enumerator
     [@__o, @__m, @__args, @__kw, @__size]
   end
   def __with(more); @__args += more; @__size = nil; self; end
-  def each(*a, &b)
+  Primitive.for_caller self, def each(*a, &b)
     raise ArgumentError, "uninitialized enumerator" unless @__m
     e = a.empty? ? self : dup.__with(a)
     b ? e.__run(&b) : e
   end
   # each, whatever a subclass has made of it
-  def __run(&b)
+  Primitive.for_caller self, def __run(&b)
     raise ArgumentError, "uninitialized enumerator" unless @__m
     @__kw.empty? ? @__o.__send__(@__m, *@__args, &b) : @__o.__send__(@__m, *@__args, **@__kw, &b)
   end
-  def __run1(&b); __run(&Primitive.packed(b, false)); end
+  Primitive.for_caller self, def __run1(&b); __run(&Primitive.packed(b, false)); end
   def with_index(off = (none = true; nil))
     return none ? to_enum(:with_index) { size } : to_enum(:with_index, off) { size } unless block_given?
     i = (off.nil? ? 0 : Primitive.int(off)) - 1
@@ -1756,7 +1761,7 @@ class Enumerator
   def __start
     raise ArgumentError, "uninitialized enumerator" unless @__m
     raise StopIteration.new(@__stop.message).__set(@__stop.result), cause: @__stop if @__stop
-    @__f = Fiber.new do
+    @__f = Primitive.shares_match(Fiber.new do
       r = each do |*x|
         Fiber.yield(x)
         if f = @__fed
@@ -1769,7 +1774,7 @@ class Enumerator
       nil
     ensure
       @__f = nil # after an error the next call starts from the beginning
-    end
+    end)
   end
   def next_values
     v = @__buf
@@ -1844,11 +1849,11 @@ class Enumerator
       __fill(o.__enums, o.__at)
     end
     private :initialize_copy
-    def each(*a, &b)
+    Primitive.for_caller self, def each(*a, &b)
       return to_enum(:each, *a) { a.empty? ? size : nil } unless b
       __run(*a, &b)
     end
-    def __run(*a, &b)
+    Primitive.for_caller self, def __run(*a, &b)
       enums = __enums
       i = 0
       while i < enums.size
@@ -1894,9 +1899,9 @@ class Enumerator
       __fill(o.__enums)
     end
     private :initialize_copy
-    def each(&b); b ? __run(&b) : to_enum(:each) { size }; end
-    def __run(&b); __nest(__enums, 0, [], b); end
-    def __nest(enums, i, row, b)
+    Primitive.for_caller self, def each(&b); b ? __run(&b) : to_enum(:each) { size }; end
+    Primitive.for_caller self, def __run(&b); __nest(__enums, 0, [], b); end
+    Primitive.for_caller self, def __nest(enums, i, row, b)
       if i < enums.size
         enums[i].__send__(:each_entry) { |x| row[i] = x; __nest(enums, i + 1, row, b) }
       else
@@ -1952,13 +1957,19 @@ class Enumerator
       step = [name, args, size, make]
       Lazy.allocate.__chain(@__steps ? @__base : self, @__steps ? @__steps + [step] : [step])
     end
-    def __run(&b)
+    # the caller, whose $~ grep sets, is the one that wants the elements
+    Primitive.for_caller self, def __run(&b)
       return super unless @__steps
       # take(0) does not even start
       @__steps.__each_element { |s| return if s[0] == :take && s[1][0] == 0 }
       stop = [false]
       down = ->(v, many) { b.call(v) }
-      @__steps.reverse_each { |s| down = s[3].call(down, stop) }
+      match = lambda do |pattern, v, f|
+        found = pattern === v
+        Primitive.match_for(f, $~) if f && pattern.is_a?(Regexp)
+        found
+      end
+      @__steps.reverse_each { |s| down = s[3].call(down, stop, match) }
       @__base.__each_many do |x, many|
         down.call(x, many)
         break if stop[0]
@@ -1987,7 +1998,7 @@ class Enumerator
     def enum_for(m = :each, *args, **kw, &size); to_enum(m, *args, **kw, &size); end
     def lazy; self; end
     def eager; Enumerator.__make(self, :each, [], {}, proc { __esize }); end
-    def force(*a, **kw); to_a(*a, **kw); end
+    Primitive.for_caller self, def force(*a, **kw); to_a(*a, **kw); end
 
     def __map(name, f)
       raise ArgumentError, "tried to call lazy map without a block" unless f
@@ -2038,10 +2049,10 @@ class Enumerator
       __add(:reject, [], nil) { |down| ->(v, many) { down.call(v, many) unless f.call(v) } }
     end
     def grep(pattern, &f)
-      __add(:grep, [pattern], nil) { |down| ->(v, many) { f ? down.call(f.call(v), false) : down.call(v, many) if pattern === v } }
+      __add(:grep, [pattern], nil) { |down, _, match| ->(v, many) { (f ? down.call(f.call(v), false) : down.call(v, many)) if match.call(pattern, v, f) } }
     end
     def grep_v(pattern, &f)
-      __add(:grep_v, [pattern], nil) { |down| ->(v, many) { f ? down.call(f.call(v), false) : down.call(v, many) unless pattern === v } }
+      __add(:grep_v, [pattern], nil) { |down, _, match| ->(v, many) { (f ? down.call(f.call(v), false) : down.call(v, many)) unless match.call(pattern, v, f) } }
     end
     def zip(*others, &b)
       return super if b
@@ -2196,7 +2207,7 @@ module Boule::Interop
       ifnone&.call
     end
     def detect(ifnone = nil, &b); b ? find(ifnone, &b) : to_enum(:detect, ifnone); end
-    def any?(p = (none = true; nil), &b)
+    Primitive.for_caller self, def any?(p = (none = true; nil), &b)
       return size > 0 if none && !b
       two = b && b.arity > 1 && !b.lambda?
       each_pair { |x| return true if !none ? p === x : two ? yield(x[0], x[1]) : yield(x) }
@@ -3132,7 +3143,7 @@ class IO
       target.close
     end
   end
-  def self.foreach(*args, **options)
+  Primitive.for_caller singleton_class, def self.foreach(*args, **options)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1..3)" if args.empty?
     return to_enum(:foreach, *args, **options) unless block_given?
     io, rule = __open_lines(args, options)

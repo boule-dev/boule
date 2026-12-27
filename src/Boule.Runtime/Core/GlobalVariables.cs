@@ -110,9 +110,6 @@ public static partial class RT
 
     static readonly SharedValue verbose = new();
 
-    [ThreadStatic]
-    static GlobalVariable lastLine; // $_
-
     static void BootGlobals()
     {
         Verbose = false;
@@ -155,7 +152,7 @@ public static partial class RT
         Define(["$*"], () => CObject.K.TryGetValue("ARGV", out var arguments) ? arguments : Nil);
         Define(["$<"], () => CObject.K.TryGetValue("ARGF", out var files) ? files : Nil);
         Define(["$FILENAME"], () => currentName.Value);
-        Define(["$_"], () => lastLine?.Read() ?? Nil, (name, v) => (lastLine ??= new()).Write(name, v));
+        Define(["$_"], () => LastLine, (_, v) => LastLine = v);
         Define(["$?"], () => lastStatus ?? Nil);
         Define(["$~"], () => LastMatch, (_, v) =>
             LastMatch =
@@ -174,6 +171,7 @@ public static partial class RT
         DA(CKernel, "global_variables", 0, 0, (s, b, a) =>
             new RArray([.. G.Keys.Concat(Enumerable.Range(1, (lastM as RMatch)?.R.X.NG ?? 0).Select(i => $"${i}")).Select(x => (Value)RSymbol.Get(x))])
         );
+        ReadMatchOfCaller(CKernel, "global_variables");
     }
 
     static Value StringOnly(string name, Value v) =>

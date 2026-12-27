@@ -378,18 +378,7 @@ public static partial class RT
     }
 
     /// <param name="wrap">The module that gets the constants and methods the file defines, instead of Object.</param>
-    static void RunFile(string file, string name, RClass wrap)
-    {
-        var match = LastMatch; // $~ in the file is another one
-        try
-        {
-            Run(CodeOf(file, name), wrap);
-        }
-        finally
-        {
-            LastMatch = match;
-        }
-    }
+    static void RunFile(string file, string name, RClass wrap) => Run(CodeOf(file, name), wrap);
 
     static Code CodeOf(string file, string name)
     {

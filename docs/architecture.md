@@ -112,6 +112,28 @@ Every method and block becomes a sealed class that overrides `Call0..3/CallN` **
   Where CRuby has one function for several names but Boule has more methods, the list at the end of `prelude.rb` makes them equal.
 - `Code.Arity` is for checks at run time. What a program sees comes from `RT.ArityOf`, because blocks and optional keywords count differently there.
 
+## `$~` and `$_`
+
+Every call of a method has its own `$~` and `$_`, which its blocks share, and `$1`, `$&` and so on come from `$~`. So a helper that matches a regexp
+does not change the `$1` of its caller. Only code that can tell the difference pays for it: a method, class body or file that mentions one of these
+variables, `Regexp.last_match` and the like (`Compiler.ReadsMatch`) or that an `eval` can reach. It gets a `MatchCell` in a hidden variable, `*match`.
+All other code compiles as if this did not exist.
+
+- Methods in C# work with registers, one set per thread: `RT.LastMatch` and `RT.LastLine`. After the lookup of a method that uses them
+  (`Code.UsesMatch`), code with a cell copies it to the registers (`UseCell`) and back after the call (`KeepMatch`). Mark a new method that sets `$~`
+  or `$_` for its caller with `RT.UseMatchOfCaller`, or `ReadMatchOfCaller` if it only reads them. One that calls another method for its caller, as
+  `send` does, needs `TakeCellOfCaller` and `RT.PassCell`.
+- The handler of a signal can run while such a method waits, as `gets` does. `RT.KeepingMatch` puts the registers back afterwards, unless the handler
+  changed the very cell they came from.
+- A method in `prelude.rb` or the standard library has a `$~` of its own if it mentions it, like any other. If it stands for a C function that sets
+  the one of its caller, such as `gsub`, define it with `Primitive.for_caller self, def gsub(...)`. The call passes the cell in `RT.CallersCell`, and
+  the method uses it as its own, blocks included.
+- `str.to_enum(:scan, /x/).map { $~ }` calls `scan` from `prelude.rb`, which has no cell to pass. Then the block leads to the right one
+  (`CellOfCaller`).
+- A block that runs in another Thread or Fiber than the method has a separate cell there (`RT.CellHere`), except in the Fiber of an `Enumerator#next`.
+- An eval takes the cell of the code around it into a variable of its own (`Compiler.SharedCell`), so many evals in one Binding do not each have to
+  follow the chain of scopes at every call.
+
 ## Loops
 
 A call such as `a.each { |x| s += x }` becomes a loop with the code of the block in it, so nothing is called per element. `LoopPlan` decides which
@@ -269,8 +291,7 @@ extension. A program with the gem installed gets the same files: for engines it 
 - Changed in the gem's files: `types.rb` and `dynamic_library.rb` do not need `File.open` and `File.binread`; `platform.rb` asks `RUBY_PLATFORM`, not
   `RbConfig`; `library.rb` and `variadic.rb` define methods with blocks, because files with strings of code cannot be cached; `ffi.rb` has
   nothing about `fork`. Not included: `ffi/tools`, and `types.conf` of other platforms.
-- Changed in Fiddle: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks; `cparser.rb` reads `$~` before it calls
-  other methods, because `$~` belongs to the thread in Boule.
+- Changed in Fiddle: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks.
 - `FfiCompiler` emits a method for each signature that converts the arguments and calls the function with `calli`. The same signature in
   another place shares it. A struct by value is a .NET struct with the same fields at the same offsets, from which the JIT works out the
   registers.

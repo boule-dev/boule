@@ -392,7 +392,7 @@ static class StringIO
         {
             var rule = LineRuleOf(a);
             var line = NextLine(Reading(s), rule);
-            GvSet("$_", line);
+            LastLine = line;
             return line;
         });
         DN(c, "__gets", (s, b, a) => NextLine(Reading(s), LineRuleOf(a)));
@@ -401,6 +401,7 @@ static class StringIO
             var line = Send(s, "gets", a);
             return line.IsNil ? throw AtEnd() : line;
         });
+        UseMatchOfCaller(c, "gets", "readline");
         DN(c, "readlines", (s, b, a) =>
         {
             var rule = LineRuleOf(a);
