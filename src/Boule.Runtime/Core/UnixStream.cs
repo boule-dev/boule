@@ -34,8 +34,9 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     [DllImport("libc", EntryPoint = "fcntl")]
     static extern int UnixControl(int file, int command, int argument);
 
+    /// <summary>The struct pollfd.</summary>
     [StructLayout(LayoutKind.Sequential)]
-    struct Waiting
+    internal struct Waiting
     {
         public int File;
         public short Events,
@@ -45,8 +46,10 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     [DllImport("libc", EntryPoint = "poll", SetLastError = true)]
     static extern unsafe int UnixPoll(Waiting* files, nuint count, int milliseconds);
 
-    const short Readable = 1, // POLLIN
-        Writable = 4; // POLLOUT
+    internal const short Readable = 1, // POLLIN
+        Urgent = 2, // POLLPRI
+        Writable = 4, // POLLOUT
+        Broken = 0x38; // POLLERR, POLLHUP and POLLNVAL
 
     /// <summary>A pipe that wakes those who wait. Closing its second end does that, for all of them and for good.</summary>
     internal sealed class Alarm : IDisposable
@@ -96,6 +99,12 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
 
     public readonly SafeFileHandle Handle = file;
 
+    /// <summary>How many seconds Read and Write wait before they throw a TimeoutException.</summary>
+    public double Patience = double.PositiveInfinity;
+
+    /// <summary>For standard output and error: Write is one call, and nothing interrupts it.</summary>
+    public bool Steady { get; init; }
+
     static IOException Failure(int error) => new(Marshal.GetPInvokeErrorMessage(error), error);
 
     /// <summary>Makes the threads that wait in Read and Write return, with nothing done. Until Resume, others do not wait either.</summary>
@@ -119,11 +128,11 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     /// <summary>
     /// Waits until the descriptor can be read or written. False if Wake was called. Thread#raise and kill make it throw.
     /// </summary>
-    unsafe bool WaitFor(short events)
+    bool WaitFor(short events)
     {
-        var files = stackalloc Waiting[3];
+        Span<Waiting> files = stackalloc Waiting[3];
         files[0] = new() { File = (int)Handle.DangerousGetHandle(), Events = events };
-        if (UnixPoll(files, 1, 0) > 0)
+        if (Poll(files[..1], 0) > 0)
             return !woken;
         if (alarm == null)
         {
@@ -131,26 +140,68 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
             if (Interlocked.CompareExchange(ref alarm, mine, null) != null)
                 mine.Dispose();
         }
+        // Wake takes the alarm away only when no thread is here
+        files[1] = NumberOf(alarm.Waits);
+        int patience = alarm.Waits == null ? 100 : -1;
+        long end = ThreadObj.In(Patience);
+        while (!woken)
+            if (Await(files, end, patience) > 0)
+                return !woken;
+            else if (ThreadObj.Over(end))
+                throw new TimeoutException();
+        return false;
+    }
+
+    static Waiting NumberOf(SafeFileHandle alarm) =>
+        new() { File = alarm == null ? -1 : (int)alarm.DangerousGetHandle(), Events = Readable }; // poll passes over negative numbers
+
+    static unsafe int Poll(Span<Waiting> files, int milliseconds)
+    {
+        fixed (Waiting* first = files)
+            return UnixPoll(first, (nuint)files.Length, milliseconds);
+    }
+
+    /// <summary>
+    /// Waits until something can be done with one of the descriptors. Thread#raise and kill make it throw.
+    /// </summary>
+    /// <returns>How many are ready. 0 if the time is over, -1 because of stop.</returns>
+    /// <param name="files">The last one is left free for the alarm of the thread.</param>
+    /// <param name="end">A time as ThreadObj.In gives it.</param>
+    /// <param name="patience">After that many milliseconds this returns false, unless it is -1.</param>
+    /// <param name="stop">Whether not to wait any more. Asked before each wait; ThreadObj.Unpark ends one.</param>
+    internal static int Await(Span<Waiting> files, long end, int patience = -1, Func<bool> stop = null)
+    {
         var me = ThreadObj.Known;
-        var (bell, own) = (alarm.Waits, me?.Bell);
-        // poll passes over negative numbers
-        files[1] = new() { File = bell == null ? -1 : (int)bell.DangerousGetHandle(), Events = Readable };
-        files[2] = new() { File = own?.Waits == null ? -1 : (int)own.Waits.DangerousGetHandle(), Events = Readable };
-        int patience = bell == null || me != null && own.Waits == null ? 100 : -1;
+        var own = me?.Bell;
+        files[^1] = NumberOf(own?.Waits);
+        bool once = patience >= 0;
+        if (!once && (me == null ? stop != null : own.Waits == null))
+            patience = 100;
         try
         {
-            while (!woken)
+            while (true)
             {
                 me?.Block();
-                int n = UnixPoll(files, 3, patience);
-                if (n <= 0)
-                    continue;
-                if (files[2].Seen != 0)
-                    own.Quiet();
-                if (files[0].Seen != 0 || files[1].Seen != 0)
-                    return !woken;
+                if (stop?.Invoke() == true)
+                    return -1;
+                long left = ThreadObj.MillisecondsTo(end);
+                int limit = left < 0 ? patience : (int)Math.Min(left, patience < 0 ? int.MaxValue : patience);
+                int n = Poll(files, limit);
+                if (n < 0 && Marshal.GetLastPInvokeError() is not Interrupted and var error)
+                    throw Failure(error);
+                if (n > 0)
+                {
+                    if (files[^1].Seen != 0)
+                    {
+                        own.Quiet();
+                        n--;
+                    }
+                    if (n > 0)
+                        return n;
+                }
+                if (ThreadObj.Over(end) || once && n == 0)
+                    return 0;
             }
-            return false;
         }
         finally
         {
@@ -158,14 +209,20 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         }
     }
 
-    bool Waits => waits ??= !CanSeek;
+    bool Waits => waits ??= !Steady && !CanSeek;
 
     /// <summary>After a call that failed: returns if it is to be tried again.</summary>
     void Retry(short events)
     {
         int error = Marshal.GetLastPInvokeError();
         if (error == (OperatingSystem.IsMacOS() ? MacAgain : Again))
-            WaitFor(events); // whoever shares the terminal or pipe with this process made it non-blocking
+        {
+            // whoever shares the terminal or pipe with this process made it non-blocking, or this process itself for read_nonblock
+            if (!Steady)
+                WaitFor(events);
+            else
+                Poll([new() { File = (int)Handle.DangerousGetHandle(), Events = events }], -1);
+        }
         else if (error != Interrupted)
             throw Failure(error);
     }
@@ -184,6 +241,55 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         }
         return 0;
     }
+
+    /// <summary>Sets the flag O_NONBLOCK, which all have who share the open file, also in other processes.</summary>
+    public static bool SetNonBlocking(SafeFileHandle file, bool on)
+    {
+        const int getFlags = 3,
+            setFlags = 4;
+        int number = (int)file.DangerousGetHandle();
+        int flags = UnixControl(number, getFlags, 0);
+        int wanted = on ? flags | NonBlocking : flags & ~NonBlocking;
+        return flags >= 0 && (flags == wanted || UnixControl(number, setFlags, wanted) >= 0);
+    }
+
+    static readonly int NonBlocking = OperatingSystem.IsMacOS() ? 4 : 0x800;
+
+    /// <summary>Reads what is there, without waiting. 0 at the end, -1 if there is nothing yet.</summary>
+    public int ReadNow(Span<byte> to)
+    {
+        SetNonBlocking(Handle, true);
+        return Now(UnixRead(Handle, ref MemoryMarshal.GetReference(to), to.Length));
+    }
+
+    /// <summary>Writes as much as there is room for, without waiting. -1 if there is none.</summary>
+    public int WriteNow(ReadOnlySpan<byte> from)
+    {
+        SetNonBlocking(Handle, true);
+        return Now(UnixWrite(Handle, ref MemoryMarshal.GetReference(from), from.Length));
+    }
+
+    /// <summary>
+    /// Waits until there is room, and then writes as much as the system takes at once. That is everything unless the file has O_NONBLOCK.
+    /// </summary>
+    public int WriteOnce(ReadOnlySpan<byte> from)
+    {
+        const int getFlags = 3;
+        if (!Waits || (UnixControl((int)Handle.DangerousGetHandle(), getFlags, 0) & NonBlocking) == 0)
+        {
+            Write(from);
+            return Written;
+        }
+        while (WaitFor(Writable))
+            if (WriteNow(from) is >= 0 and var n)
+                return n;
+        return 0;
+    }
+
+    static int Now(nint result) =>
+        result >= 0 ? (int)result
+        : Marshal.GetLastPInvokeError() is var error && error == (OperatingSystem.IsMacOS() ? MacAgain : Again) ? -1
+        : throw Failure(error);
 
     /// <summary>Reads once, somewhere else than at the position.</summary>
     public int ReadAt(Span<byte> to, long offset)

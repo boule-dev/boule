@@ -18,13 +18,15 @@ public static partial class RT
     [DllImport("libc", EntryPoint = "isatty")]
     static extern int UnixIsTerminal(SafeFileHandle file);
 
+    static bool IsTerminal(int number) => UnixIsTerminal(new(number, false)) == 1;
+
     // the operations of File#flock
     const int LockShared = 1,
         LockExclusive = 2,
         LockNoWait = 4,
         Unlock = 8;
 
-    static RClass CIO;
+    internal static RClass CIO;
 
     static long lastLineNumber; // $.
 
@@ -55,8 +57,10 @@ public static partial class RT
     }
 
     /// <summary>The descriptor of an IO that is a file or a pipe. Those of Windows have none.</summary>
-    static SafeFileHandle HandleOf(IoFile file) =>
-        file.Inner switch
+    static SafeFileHandle HandleOf(IoFile file) => HandleOf(file.Inner);
+
+    static SafeFileHandle HandleOf(Stream stream) =>
+        stream switch
         {
             UnixStream unix => unix.Handle,
             FileStream net => net.SafeFileHandle,
@@ -85,7 +89,7 @@ public static partial class RT
         }
     }
 
-    static RubyError NotHere(string name) => Err(CNotImpl, $"{name}() function is unimplemented on this machine");
+    internal static RubyError NotHere(string name) => Err(CNotImpl, $"{name}() function is unimplemented on this machine");
 
     /// <summary>The start of rb_io_ext_int_to_encs in CRuby: the values for IoFile.Enc and Outside.</summary>
     static (REnc Enc, REnc Outside) EncodingsFor(REnc external, REnc wanted, bool marked = false)
@@ -124,7 +128,7 @@ public static partial class RT
         CheckNewlines(reads, mode.Binary, enc, outside);
         const int temporary = 0x400000; // the bit of TMPFILE that DIRECTORY does not have: a file without a name
         var name = OperatingSystem.IsLinux() && (flags & temporary) != 0 ? null : path;
-        return Prepare(new IoFile(OpenFile(path, flags, permissions), name) { AppendsLast = (flags & Append) != 0 }, mode, enc, outside);
+        return Prepare(new IoFile(OpenFile(path, flags, permissions), name) { AppendsLast = (flags & Append) != 0, Flags = flags }, mode, enc, outside);
     }
 
     static IoFile Prepare(IoFile file, OpenMode mode, REnc enc, REnc outside)
@@ -200,7 +204,11 @@ public static partial class RT
         var path = options != null && options.Try(RSymbol.Get("path"), out var given) && !given.IsNil ? ToStr(given).ToString() : null;
         var access = !wants.Writes ? FileAccess.Read : wants.Reads ? FileAccess.ReadWrite : FileAccess.Write;
         bool closes = options == null || !options.Try(RSymbol.Get("autoclose"), out var auto) || Truthy(auto);
-        var file = new IoFile(new UnixStream(new SafeFileHandle((nint)number, true), access), path) { AutoClose = closes && number > 2 };
+        var file = new IoFile(new UnixStream(new SafeFileHandle((nint)number, true), access), path) 
+        {
+            AutoClose = closes && number > 2,
+            Flags = mode.Flags ?? open & (WriteOnly | ReadWrite | Append),
+        };
         return Prepare(file, mode, enc, outside);
     }
 
@@ -214,32 +222,47 @@ public static partial class RT
 
     static void CopyIo(IoObj copy, IoObj from)
     {
-        if (from.Stream is not IoFile { Inner: not StandardStream } file)
+        var file = OpenFileOf(from);
+        if (file.Inner is StandardStream standard)
         {
-            copy.Stream = IoOf(from).Stream is IoFile { IsClosed: false } own ? own.Inner : from.Stream;
+            standard.Flush();
+            copy.Stream = OperatingSystem.IsWindows() ? standard : LikeThe(file, CopyHandle(HandleOf(standard)));
+            if (copy.Stream is IoFile { } copied)
+                copied.Sync = standard.Sync;
             return;
         }
         if (OperatingSystem.IsWindows())
             throw NotHere("dup");
         file.Settle();
+        copy.Stream = LikeThe(file, WithHandle(file, handle => CopyHandle(handle)), file.Sink == file.Inner ? null : CopyHandle(HandleOf(file.Sink)));
+    }
+
+    static SafeFileHandle CopyHandle(SafeFileHandle handle)
+    {
         const int duplicate = 1030; // F_DUPFD_CLOEXEC, on Linux
-        int number;
         bool collected = false;
         while (true)
         {
-            (number, int error) = WithHandle(file, handle =>
-            {
-                int copied = OperatingSystem.IsLinux() ? UnixControl((int)handle.DangerousGetHandle(), duplicate, 0) : UnixDup(handle);
-                return (copied, Marshal.GetLastPInvokeError());
-            });
+            int number = OperatingSystem.IsLinux() ? UnixControl((int)handle.DangerousGetHandle(), duplicate, 0) : UnixDup(handle);
             if (number >= 0)
-                break;
+                return new(number, true);
+            int error = Marshal.GetLastPInvokeError();
             if (!FreeDescriptors(error, ref collected))
                 throw SystemError(error, "");
         }
-        var access = !file.Writes ? FileAccess.Read : file.Reads ? FileAccess.ReadWrite : FileAccess.Write;
-        copy.Stream = new IoFile(new UnixStream(new SafeFileHandle(number, true), access), file.Path)
+    }
+
+    /// <summary>An IoFile with other descriptors, which is otherwise like the given one.</summary>
+    /// <param name="sink">Null, or the second descriptor if the file has two pipes.</param>
+    static IoFile LikeThe(IoFile file, SafeFileHandle handle, SafeFileHandle sink = null)
+    {
+        var access = !file.Writes || sink != null ? FileAccess.Read : file.Reads ? FileAccess.ReadWrite : FileAccess.Write;
+        var stream = new UnixStream(handle, access);
+        return new IoFile(stream, sink == null ? stream : new UnixStream(sink, FileAccess.Write), file.Path)
         {
+            Flags = file.Flags,
+            Timeout = file.Timeout,
+            Patience = Truthy(file.Timeout) ? Interval(file.Timeout) : double.PositiveInfinity,
             Enc = file.Enc,
             Outside = file.Outside,
             Conversion = file.Conversion,
@@ -434,6 +457,13 @@ public static partial class RT
         return n;
     }
 
+    /// <summary>After close_read and close_write, for when another thread closed the other direction at the same time.</summary>
+    static Value CloseIfDone(Value io, IoFile file)
+    {
+        Interlocked.MemoryBarrier(); // at least one of the two threads sees what both did
+        return file.Reads || file.Writes ? Nil : Send(io, "close");
+    }
+
     static void DefineIo()
     {
         var io = CIO;
@@ -539,19 +569,26 @@ public static partial class RT
         D0(io, "close_read", s =>
         {
             var f = FileOf(s);
-            if (!f.IsClosed && !f.Reads)
+            if (f.IsClosed)
+                return Nil;
+            if (f.Writes && !f.Duplex)
                 throw IoError("closing non-duplex IO for reading");
-            if (!f.IsClosed && f.Writes)
-                throw IoError("closing non-duplex IO for reading");
-            f.Close();
-            return Nil;
+            if (f.Inner == f.Sink)
+                return Send(s, "close");
+            f.CloseReading();
+            return CloseIfDone(s, f);
         });
         D0(io, "close_write", s =>
         {
             var f = FileOf(s);
-            if (!f.IsClosed && f.Reads)
+            if (f.IsClosed)
+                return Nil;
+            if (f.Reads && !f.Duplex)
                 throw IoError("closing non-duplex IO for writing");
-            return Send(s, "close");
+            if (f.Inner == f.Sink)
+                return Send(s, "close");
+            f.CloseWriting();
+            return CloseIfDone(s, f);
         });
         D0(io, "autoclose?", s => OpenFileOf(s).AutoClose);
         D1(io, "autoclose=", (s, a) =>
@@ -574,9 +611,9 @@ public static partial class RT
         D0(io, "tty?", s =>
         {
             var f = OpenFileOf(s);
-            return f.Inner == Out ? !Console.IsOutputRedirected
+            return !OperatingSystem.IsWindows() ? WithHandle(f, UnixIsTerminal) == 1
+                : f.Inner == Out ? !Console.IsOutputRedirected
                 : f.Inner == ErrorOut ? !Console.IsErrorRedirected
-                : f.Inner is UnixStream ? WithHandle(f, UnixIsTerminal) == 1
                 : f.Path == "<STDIN>" && !Console.IsInputRedirected;
         });
         Also(io, "tty?", "isatty");
@@ -618,9 +655,11 @@ public static partial class RT
                 return buffer ?? Into(null, []);
             var f = FileOf(s);
             f.CheckReadable();
+            var detail = f.Path == null ? "" : "@ rb_io_pread - " + f.Path;
             if (offset < 0)
-                throw SystemError(22, "@ rb_io_pread - " + f.Path); // EINVAL
-            var bytes = Files("@ rb_io_pread - " + f.Path, () => WithHandle(f, handle =>
+                throw SystemError(22, detail); // EINVAL
+            f.CheckHasPositions(detail);
+            var bytes = Files(detail, () => WithHandle(f, handle =>
             {
                 // devices and what is in /proc have no size
                 long size = RandomAccess.GetLength(handle);
@@ -704,8 +743,7 @@ public static partial class RT
             f.CheckWritable();
             if (f.HasUnwritten)
                 Warn("syswrite for buffered IO");
-            f.WriteNow(text.Sp);
-            return (long)text.L;
+            return (long)f.WriteNow(text.Sp);
         });
         DA(io, "pwrite", 2, 2, (s, b, a) =>
         {
@@ -713,9 +751,10 @@ public static partial class RT
             long offset = ToLong(a[1]);
             var f = FileOf(s);
             f.StartWriting();
-            var detail = "@ rb_io_pwrite - " + f.Path;
+            var detail = f.Path == null ? "" : "@ rb_io_pwrite - " + f.Path;
             if (offset < 0)
                 throw SystemError(22, detail); // EINVAL
+            f.CheckHasPositions(detail);
             Files(detail, () => WithHandle(f, handle =>
             {
                 RandomAccess.Write(handle, text.Sp, offset);
@@ -858,5 +897,7 @@ public static partial class RT
         });
 
         DefineArgumentFiles();
+        DefineIoWaiting();
+        DefineDescriptors();
     }
 }

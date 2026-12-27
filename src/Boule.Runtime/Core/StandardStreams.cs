@@ -4,31 +4,71 @@ using System.Text;
 namespace Boule.Runtime;
 
 /// <summary>Standard output or standard error. A write that fails is an Errno exception.</summary>
-/// <param name="terminal">Whether each line is to appear at once.</param>
-public sealed class StandardStream(Stream inner, string name, bool terminal = false) : Stream
+/// <param name="size">How many bytes wait in a buffer until there are more, or until somebody calls Flush.</param>
+public sealed class StandardStream(Stream inner, string name, int size) : Stream
 {
-    volatile bool pending; // since the last flush
+    readonly Lock gate = new();
+    readonly byte[] buffer = new byte[size];
+    volatile int count; // in the buffer
 
     public string Name => name;
+
+    /// <summary>
+    /// Standard output or standard error of the process. On Unix not that of .NET, which writes to a descriptor of its own and hides errors.
+    /// </summary>
+    public static Stream Open(int number) =>
+        !OperatingSystem.IsWindows() ? new UnixStream(new(number, false), FileAccess.Write) { Steady = true }
+        : number == 1 ? Console.OpenStandardOutput()
+        : Console.OpenStandardError();
+
+    /// <summary>Whether each line is to appear at once.</summary>
+    public bool Terminal { get; set; }
+
+    /// <summary>Whether a program that does not rescue Errno::EPIPE ends as if by SIGPIPE, as CRuby's STDOUT does until it is reopened.</summary>
+    public bool SignalsUnread { get; set; }
 
     /// <summary>Whether the program wants everything to appear at once.</summary>
     public volatile bool Sync;
 
     public override void Write(ReadOnlySpan<byte> text)
     {
+        lock (gate)
+            try
+            {
+                if (text.Length > buffer.Length - count)
+                    Empty();
+                if (text.Length > buffer.Length)
+                {
+                    inner.Write(text);
+                    return;
+                }
+                text.CopyTo(buffer.AsSpan(count));
+                count += text.Length;
+                if (Sync || Terminal && text.Contains((byte)'\n'))
+                    Empty();
+            }
+            catch (IOException e)
+            {
+                throw Failed(e);
+            }
+    }
+
+    /// <summary>What could not be written stays in the buffer for the next attempt, as in CRuby.</summary>
+    void Empty()
+    {
+        if (count == 0)
+            return;
         try
         {
-            inner.Write(text);
-            if (Sync || terminal && text.Contains((byte)'\n'))
-                inner.Flush();
+            inner.Write(buffer, 0, count);
+            count = 0;
         }
-        catch (IOException e)
+        catch (IOException)
         {
-            throw Failed(e);
-        }
-        finally
-        {
-            pending = true;
+            int done = Math.Min(inner is UnixStream unix ? unix.Written : 0, count);
+            buffer.AsSpan(done, count - done).CopyTo(buffer);
+            count -= done;
+            throw;
         }
     }
 
@@ -36,12 +76,12 @@ public sealed class StandardStream(Stream inner, string name, bool terminal = fa
 
     public override void WriteByte(byte value) => Write([value]);
 
-    /// <summary>What could not be written stays in the buffer for the next attempt, as in CRuby.</summary>
     public override void Flush()
     {
         try
         {
-            inner.Flush();
+            lock (gate)
+                Empty();
         }
         catch (IOException e)
         {
@@ -52,17 +92,14 @@ public sealed class StandardStream(Stream inner, string name, bool terminal = fa
     /// <summary>For when the program did not ask for it: a failure shows at its next write, or never, as in CRuby.</summary>
     public void TryFlush()
     {
-        if (!pending)
+        if (count == 0)
             return; // calls between .NET and Ruby ask very often
-        pending = false; // first, since another thread may write now
         try
         {
-            inner.Flush();
+            lock (gate)
+                Empty();
         }
-        catch (IOException)
-        {
-            pending = true;
-        }
+        catch (IOException) { }
     }
 
     /// <summary>For warnings and error reports, which have nowhere else to go.</summary>
@@ -70,16 +107,16 @@ public sealed class StandardStream(Stream inner, string name, bool terminal = fa
     {
         try
         {
-            inner.Write(text);
+            Write(text);
         }
-        catch (IOException) { }
-        finally
-        {
-            pending = true;
-        }
+        catch (RubyError) { }
     }
 
-    Exception Failed(IOException e) => RT.SystemError(e, $"@ rb_sys_fail_on_write - {name}");
+    Exception Failed(IOException e)
+    {
+        var error = RT.SystemError(e, $"@ rb_sys_fail_on_write - {name}");
+        return SignalsUnread ? RT.EndsBySignal(error) : error;
+    }
 
     public override bool CanRead => false;
     public override bool CanSeek => false;
@@ -108,7 +145,7 @@ public sealed class IoObj(RClass c, Stream stream) : RObject(c)
 /// <summary>$stdout, $stderr and $stdin, and the methods that write to them.</summary>
 public static partial class RT
 {
-    public static readonly StandardStream ErrorOut = new(Console.OpenStandardError(), "<STDERR>") { Sync = true }; // unbuffered
+    public static readonly StandardStream ErrorOut = new(StandardStream.Open(2), "<STDERR>", 0) { Sync = true };
 
     static Code ioWrite, ioPuts;
 

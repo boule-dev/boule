@@ -66,7 +66,8 @@ public sealed class IoFile : Stream
     // can write while another waits for input. In a file both share the position, but there nobody waits.
     readonly Lock reading = new(),
         writing = new();
-    readonly Stream inner;
+    Stream inner, // where this reads
+        sink; // where it writes: the same, except for the two pipes of popen
     readonly Window raw = new(); // as in the file
     readonly Window text = new(); // converted; only used while Converts
     readonly Window origin = new(); // what the bytes of text were made of, since text was last empty
@@ -83,9 +84,19 @@ public sealed class IoFile : Stream
     bool? seekable;
     bool autoClose = true;
 
-    public readonly string Path; // null if it was opened by number
-    public readonly bool Reads,
-        Writes;
+    public string Path { get; private set; } // null if it was opened by number
+    public bool Reads { get; private set; }
+    public bool Writes { get; private set; }
+
+    /// <summary>Whether this has, or had, a pipe for each direction.</summary>
+    public bool Duplex { get; private set; }
+
+    /// <summary>How it was opened, for reopen: the flags of open(2).</summary>
+    public int Flags;
+
+    /// <summary>What IO#timeout returns.</summary>
+    public Value Timeout = RT.Nil;
+
     public bool Binary,
         Sync,
         Universal, // \r\n and \r become \n
@@ -110,11 +121,22 @@ public sealed class IoFile : Stream
 
     public IoFile(Stream inner, string path)
     {
-        (this.inner, Path) = (inner, path);
+        (this.inner, sink, Path) = (inner, inner, path);
         (Reads, Writes) = (inner.CanRead, inner.CanWrite);
+        Flags = !Writes ? 0 : Reads ? RT.ReadWrite : RT.WriteOnly;
         self = new(this, trackResurrection: true);
         if (!Writes)
             GC.SuppressFinalize(this); // the handle has a finalizer of its own
+    }
+
+    /// <summary>For popen: reads from one pipe and writes to another one.</summary>
+    public IoFile(Stream inner, Stream sink, string path)
+        : this(inner, path)
+    {
+        if (inner == sink)
+            return;
+        (this.sink, Writes, Duplex, Flags) = (sink, true, true, RT.ReadWrite);
+        GC.ReRegisterForFinalize(this);
     }
 
     /// <summary>What an IO has after it was closed, if it was one of the standard streams.</summary>
@@ -123,6 +145,7 @@ public sealed class IoFile : Stream
     ~IoFile() => TryFlush();
 
     public Stream Inner => inner;
+    public Stream Sink => sink;
     bool Seekable => seekable ??= Try("rb_io_tell", () => inner.CanSeek);
     public bool HasUnwritten => pending > 0;
 
@@ -135,11 +158,25 @@ public sealed class IoFile : Stream
             if (value == autoClose)
                 return;
             autoClose = value;
-            if (inner is UnixStream { Handle: var handle })
-                if (value)
-                    GC.ReRegisterForFinalize(handle);
-                else
-                    GC.SuppressFinalize(handle);
+            foreach (var stream in Streams)
+                if (stream is UnixStream { Handle: var handle })
+                    if (value)
+                        GC.ReRegisterForFinalize(handle);
+                    else
+                        GC.SuppressFinalize(handle);
+        }
+    }
+
+    Stream[] Streams => inner == sink ? [inner] : [inner, sink];
+
+    /// <summary>How many seconds one wait for input or for room to write may take.</summary>
+    public double Patience
+    {
+        set
+        {
+            foreach (var stream in Streams)
+                if (stream is UnixStream unix)
+                    unix.Patience = value;
         }
     }
 
@@ -149,7 +186,7 @@ public sealed class IoFile : Stream
     bool Converts => Outside != null || Universal;
     Window Input => Converts ? text : raw;
 
-    RubyError Failed(Exception e, string where) => RT.SystemError(e, $"@ {where}{(Path == null ? "" : " - " + Path)}");
+    RubyError Failed(Exception e, string where) => RT.SystemError(e, Path == null ? "" : $"@ {where} - {Path}");
 
     T Try<T>(string where, Func<T> action)
     {
@@ -160,6 +197,10 @@ public sealed class IoFile : Stream
         catch (ObjectDisposedException)
         {
             throw ClosedElsewhere();
+        }
+        catch (TimeoutException)
+        {
+            throw TimedOut();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
         {
@@ -216,6 +257,13 @@ public sealed class IoFile : Stream
             throw RT.IoError("byte oriented read for character buffered IO");
     }
 
+    /// <summary>For pread and pwrite: a pipe has no positions.</summary>
+    public void CheckHasPositions(string detail)
+    {
+        if (!Seekable)
+            throw RT.SystemError(29, detail); // ESPIPE
+    }
+
     /// <summary>For methods that have more to check before they read.</summary>
     public void CheckReadable() => CheckReads();
 
@@ -231,15 +279,17 @@ public sealed class IoFile : Stream
     {
         if (closed || Interlocked.Exchange(ref closes, 1) != 0)
             return;
-        (inner as UnixStream)?.Wake();
-        if (!TryEnter(reading, ref readWaits))
+        Wake(inner);
+        Wake(sink);
+        IoWait.Wake(this);
+        if (!TryEnter(reading, ref readWaits, inner))
         {
             CloseLater();
             return;
         }
         try
         {
-            if (!TryEnter(writing, ref writeWaits))
+            if (!TryEnter(writing, ref writeWaits, sink))
             {
                 CloseLater();
                 return;
@@ -259,11 +309,75 @@ public sealed class IoFile : Stream
         }
     }
 
+    /// <summary>
+    /// For reopen: goes on with another open file, under the same descriptor. Threads that use this meanwhile wait, and then use the new
+    /// one. Only those that wait for input or for room to write get an error, as in CRuby.
+    /// </summary>
+    /// <param name="like">What this is like afterwards.</param>
+    /// <param name="access">What the descriptor is good for afterwards.</param>
+    /// <param name="replace">Makes the descriptor stand for the other file.</param>
+    public void Become(IoFile like, FileAccess access, Action replace)
+    {
+        EnterToReplace(reading, ref readWaits, inner);
+        try
+        {
+            EnterToReplace(writing, ref writeWaits, sink);
+            try
+            {
+                CheckOpen();
+                var old = Streams;
+                try
+                {
+                    (sink as UnixStream)?.Resume();
+                    WritePending();
+                    replace();
+                }
+                finally
+                {
+                    foreach (var stream in old)
+                        (stream as UnixStream)?.Resume();
+                }
+                raw.Clear();
+                text.Clear();
+                origin.Clear();
+                (made, readsAll, lastWasCr, seekable) = (0, false, false, null);
+                bool wrote = Writes;
+                (Reads, Writes) = (access != FileAccess.Write, access != FileAccess.Read);
+                (Path, Flags, Line, Sync, AppendsLast) = (like.Path, like.Flags, like.Line, like.Sync, like.AppendsLast);
+                (Enc, Outside, Conversion, Universal, Binary) = (like.Enc, like.Outside, like.Conversion, like.Universal, like.Binary);
+                inner = sink = new UnixStream(((UnixStream)inner).Handle, access);
+                foreach (var stream in old[1..]) // the other pipe of a popen
+                    stream.Dispose();
+                Duplex = false;
+                Patience = RT.Truthy(Timeout) ? RT.Interval(Timeout) : double.PositiveInfinity;
+                if (Writes && !wrote)
+                    GC.ReRegisterForFinalize(this);
+            }
+            finally
+            {
+                writing.Exit();
+            }
+        }
+        finally
+        {
+            reading.Exit();
+        }
+    }
+
+    void EnterToReplace(Lock one, ref bool waits, Stream stream)
+    {
+        while (!one.TryEnter(TimeSpan.FromMilliseconds(10)))
+            if (Volatile.Read(ref waits) && !Seekable)
+                Wake(stream);
+    }
+
+    static void Wake(Stream stream) => (stream as UnixStream)?.Wake();
+
     /// <summary>False if the one who has the lock waits for something that may never come, and nothing wakes it.</summary>
-    bool TryEnter(Lock one, ref bool waits)
+    bool TryEnter(Lock one, ref bool waits, Stream stream)
     {
         for (int tries = 0; !one.TryEnter(TimeSpan.FromMilliseconds(10)); tries++)
-            if (Volatile.Read(ref waits) && !Seekable && (inner is not UnixStream || tries > 100))
+            if (Volatile.Read(ref waits) && !Seekable && (stream is not UnixStream || tries > 100))
                 return false;
         return true;
     }
@@ -286,7 +400,7 @@ public sealed class IoFile : Stream
             return;
         try
         {
-            (inner as UnixStream)?.Resume(); // for the last write
+            (sink as UnixStream)?.Resume(); // for the last write
             WritePending("fptr_finalize_flush");
         }
         finally
@@ -295,14 +409,62 @@ public sealed class IoFile : Stream
             pending = 0;
             Forget();
             GC.SuppressFinalize(this);
-            if (autoClose && inner is not StandardStream)
-                inner.Dispose();
+            foreach (var stream in Streams)
+                if (autoClose && stream is not StandardStream)
+                    stream.Dispose();
+        }
+    }
+
+    /// <summary>For an IO with two pipes: closes the one that it reads from.</summary>
+    public void CloseReading()
+    {
+        if (!Reads)
+            return;
+        Wake(inner);
+        using (Hold(reading))
+        {
+            if (!Reads || IsClosed)
+                return;
+            Reads = false;
+            raw.Clear();
+            text.Clear();
+            lastWasCr = false;
+            var old = inner;
+            inner = sink;
+            old.Dispose();
+        }
+    }
+
+    /// <summary>For an IO with two pipes: closes the one that it writes to.</summary>
+    public void CloseWriting()
+    {
+        if (!Writes)
+            return;
+        Wake(sink);
+        using (Hold(writing))
+        {
+            if (!Writes || IsClosed)
+                return;
+            var old = sink;
+            try
+            {
+                (old as UnixStream)?.Resume();
+                WritePending("fptr_finalize_flush");
+            }
+            finally
+            {
+                (Writes, sink, pending) = (false, inner, 0);
+                Forget();
+                old.Dispose();
+            }
         }
     }
 
     // ---- reading
 
     internal static RubyError ClosedElsewhere() => RT.IoError("stream closed in another thread");
+
+    static RubyError TimedOut() => RT.Err((RClass)RT.CIO.K["TimeoutError"].O, "Blocking operation timed out!");
 
     /// <summary>Reads once, which may wait. 0 at the end.</summary>
     int ReadInner(Span<byte> to, string where)
@@ -315,6 +477,10 @@ public sealed class IoFile : Stream
                 RT.Out.TryFlush(); // the question that this waits for an answer to
             n = inner.Read(to);
         }
+        catch (TimeoutException)
+        {
+            throw TimedOut();
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             if (where == "io_fillbuf" && inner is UnixStream unix)
@@ -325,7 +491,7 @@ public sealed class IoFile : Stream
         {
             Volatile.Write(ref readWaits, false);
         }
-        return Closing ? throw ClosedElsewhere() : n;
+        return Closing || inner is UnixStream { Woken: true } ? throw ClosedElsewhere() : n;
     }
 
     bool MoreRaw()
@@ -538,6 +704,37 @@ public sealed class IoFile : Stream
         }
     }
 
+    /// <summary>
+    /// What is there without waiting for more, which is nothing at the end. Null if there is nothing yet. Bytes that were read ahead come first.
+    /// </summary>
+    public byte[] ReadNow(long count)
+    {
+        using (Hold(reading))
+        {
+            CheckReadsBytes();
+            if (raw.Count > 0 || count == 0)
+                return raw.Take((int)Math.Min(count, raw.Count));
+            if (inner is not UnixStream unix)
+                throw RT.NotHere("read_nonblock");
+            var bytes = new byte[Math.Min(count, 1 << 20)];
+            int n;
+            try
+            {
+                n = unix.ReadNow(bytes);
+            }
+            catch (IOException e)
+            {
+                throw Failed(e, "io_read_nonblock");
+            }
+            return n < 0 ? null
+                : n == bytes.Length ? bytes
+                : bytes[..n];
+        }
+    }
+
+    /// <summary>Whether there is something to read that the system does not know of any more.</summary>
+    public bool HasUnread => raw.Count > 0 || text.Count > 0 || lastWasCr;
+
     /// <summary>The next byte, or -1.</summary>
     public int NextByte()
     {
@@ -738,20 +935,29 @@ public sealed class IoFile : Stream
         }
     }
 
-    void WriteInner(ReadOnlySpan<byte> bytes, string where = "rb_sys_fail_on_write")
+    /// <param name="once">Not more than the system takes at once.</param>
+    /// <returns>How much was written.</returns>
+    int WriteInner(ReadOnlySpan<byte> bytes, string where = "rb_sys_fail_on_write", bool once = false)
     {
+        int n = bytes.Length;
         Volatile.Write(ref writeWaits, true);
         try
         {
+            if (once && sink is UnixStream unix)
+                n = unix.WriteOnce(bytes);
             // on Linux the system finds the end itself, also if others write there
-            if (!AppendsLast || OperatingSystem.IsLinux())
-                inner.Write(bytes);
+            else if (!AppendsLast || OperatingSystem.IsLinux())
+                sink.Write(bytes);
             else
                 lock (unwritten)
                 {
-                    inner.Seek(0, SeekOrigin.End);
-                    inner.Write(bytes);
+                    sink.Seek(0, SeekOrigin.End);
+                    sink.Write(bytes);
                 }
+        }
+        catch (TimeoutException)
+        {
+            throw TimedOut();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -761,11 +967,12 @@ public sealed class IoFile : Stream
         {
             Volatile.Write(ref writeWaits, false);
         }
-        if (inner is UnixStream { Woken: true })
+        if (sink is UnixStream { Woken: true })
         {
             pending = 0; // or Close would wait for the same
             throw ClosedElsewhere();
         }
+        return n;
     }
 
     void WritePending(string where = "rb_sys_fail_on_write")
@@ -780,7 +987,7 @@ public sealed class IoFile : Stream
         catch
         {
             // the rest stays for the next attempt
-            int done = inner is UnixStream unix ? Math.Min(unix.Written, pending) : 0;
+            int done = sink is UnixStream unix ? Math.Min(unix.Written, pending) : 0;
             output.AsSpan(done, pending - done).CopyTo(output);
             pending -= done;
             throw;
@@ -942,11 +1149,31 @@ public sealed class IoFile : Stream
 
     static readonly RString lineEnd = new("\n");
 
-    /// <summary>Writes without the buffer.</summary>
-    public void WriteNow(ReadOnlySpan<byte> bytes)
+    /// <summary>Writes without the buffer. Returns how much was written.</summary>
+    public int WriteNow(ReadOnlySpan<byte> bytes)
     {
         using var writer = new Writer(this);
-        WriteInner(bytes);
+        return WriteInner(bytes, "rb_io_syswrite", true);
+    }
+
+    /// <summary>Writes as much as there is room for, without waiting. -1 if there is none.</summary>
+    public int WriteAtOnce(ReadOnlySpan<byte> bytes)
+    {
+        using var writer = new Writer(this);
+        WritePending();
+        if (sink is not UnixStream unix)
+        {
+            WriteInner(bytes);
+            return bytes.Length;
+        }
+        try
+        {
+            return unix.WriteNow(bytes);
+        }
+        catch (IOException e)
+        {
+            throw Failed(e, "io_write_nonblock");
+        }
     }
 
     /// <summary>Like CRuby's, this also gives back what was read ahead.</summary>
@@ -968,7 +1195,7 @@ public sealed class IoFile : Stream
         try
         {
             if (!closed && pending > 0)
-                inner.Write(output.AsSpan(0, pending));
+                sink.Write(output.AsSpan(0, pending));
         }
         catch (Exception) { }
         finally

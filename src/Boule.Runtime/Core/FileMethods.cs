@@ -36,6 +36,8 @@ public static partial class RT
         io.K["SEEK_SET"] = 0L;
         io.K["SEEK_CUR"] = 1L;
         io.K["SEEK_END"] = 2L;
+        if (OperatingSystem.IsLinux())
+            (io.K["SEEK_DATA"], io.K["SEEK_HOLE"]) = (3L, 4L);
         foreach (
             var (n, v) in new[]
             {

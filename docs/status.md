@@ -30,7 +30,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | core/enumerator | 283 / 414 (68.4%), of that `lazy` 200 / 201 |
 | **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |
 | **core/file** | 855 / 888 (96.3%) |
-| core/io | 1130 / 1584 (71.3%) |
+| core/io | 1326 / 1584 (83.7%), most of the rest is `IO::Buffer` |
 | core/fiber | 151 / 204 (74.0%), most of the rest is `transfer` and the scheduler |
 | **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 452 / 482 (93.8%) |
 | all selected areas | 16215 / 17640 (91.9%) |
@@ -67,7 +67,6 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - Regexes: `ß` / `ss` where case is ignored, `Regexp.timeout` and `Regexp.linear_time?`, and a match against text in an encoding other
   than UTF-8 converts all of it each time; `String#crypt`; pack's `p` and `P`
 - `$.` is not set by reading, and `ARGF` (`$<`) does not exist
-- Writing to a closed pipe (`| head -1`) is not an `Errno::EPIPE`, because .NET ignores it: the program runs on
 - `$~` and friends are per thread, not per frame
 - `Proc#binding` does not exist. `method(:eval).call` and `eval` under an alias see no local variables, and neither does a string that
   reaches `instance_eval` or `class_eval` in another way than by a call with that name or `send` with a literal one. In a DLL without its
@@ -95,7 +94,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `fileutils`, `find`,
+- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `fcntl`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `fileutils`, `find`,
   `forwardable`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
   `tmpdir`, `tsort`, `uri`,
   `yaml` (not `yaml/store`, which needs `pstore`) and the gems `bigdecimal` 4.0.1, `logger` 1.7.0 and `ostruct` 0.6.3; `set`,
@@ -110,7 +109,8 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   arguments, which CRuby forgets. An IO object whose `read` or `write` calls `Fiber.yield` does not work with `GzipReader` and `GzipWriter`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
-- `IO` lacks `reopen`, `select`, `pipe`, `popen`, the `_nonblock` methods, `fcntl` and `IO::Buffer`. There is no `ARGF`, but `gets`,
+- `IO` lacks `popen` and `IO::Buffer`. `IO.pipe`, `reopen`, `fcntl` and `ioctl` work on Linux only, `IO.select`, `IO#wait` and the `_nonblock` methods
+  not on Windows. If another thread closes an IO that `IO.select` waits for, `select` raises an IOError, where CRuby goes on waiting. There is no `ARGF`, but `gets`,
   `readline` and `readlines` read the files named in `ARGV`. `Dir` lacks `chroot`, `fchdir` and `for_fd`
 - `Thread#raise` and `kill` reach a thread that waits for a file only on Linux, and not one that writes to a full `$stdout`
 - On Windows a File cannot be made from a descriptor (`IO.new(5)`), copied with `dup` or locked with `flock`, and there is no `File.umask`,

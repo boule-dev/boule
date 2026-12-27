@@ -139,12 +139,28 @@ public static partial class RT
         IoFile.FlushAll();
     }
 
+    /// <summary>
+    /// If nobody reads standard output any more, as in `boule run x.rb | head -1`, the error can be rescued. If it is not, the program ends as
+    /// if by SIGPIPE, without a word.
+    /// </summary>
+    internal static RubyError EndsBySignal(RubyError error)
+    {
+        const long brokenPipe = 13; // SIGPIPE
+        if (error.Exc.Class == (RClass)((RClass)CObject.K["Errno"].O).K["EPIPE"].O)
+            IvPut(error.Exc, SignalVar, brokenPipe);
+        return error;
+    }
+
+    const string SignalVar = "@__signo"; // of a SignalException, too
+
+    static bool IsSignal(RObject error) => error.Class.Is((RClass)CObject.K["SignalException"].O);
+
     /// <summary>The number of the signal that would have ended the program instead of an exception, or null.</summary>
     static int? SignalOf(Exception e)
     {
-        if (e == null || ErrorOf(e) is not { } error || !error.Class.Is((RClass)CObject.K["SignalException"].O))
+        if (e == null || ErrorOf(e) is not { } error)
             return null;
-        if (IvAt(error, "@__signo") is not { O: null, N: > 0 and < 128 } number)
+        if (IvAt(error, SignalVar) is not { O: null, N: > 0 and < 128 } number)
             return null;
         // the system ignores these
         return SignalName((int)number.N) is "CHLD" or "CONT" or "URG" or "WINCH" ? null : (int)number.N;
@@ -201,8 +217,8 @@ public static partial class RT
 
     static void WriteError(Exception e)
     {
-        if (ErrorOf(e)?.Class.Real().Name == "SignalException") // unlike an Interrupt it says nothing
-            return;
+        if (ErrorOf(e)?.Class.Real().Name == "SignalException" || ErrorOf(e) is { } broken && !IsSignal(broken) && SignalOf(e) != null)
+            return; // unlike an Interrupt they say nothing
         string report;
         try
         {

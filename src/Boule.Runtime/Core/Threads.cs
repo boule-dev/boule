@@ -305,6 +305,10 @@ public sealed class ThreadObj(RClass c) : RObject(c)
 
     internal static bool Over(long until) => until != Never && Stopwatch.GetTimestamp() >= until;
 
+    /// <summary>How long it is to a moment, rounded up. -1 for Never.</summary>
+    internal static long MillisecondsTo(long until) =>
+        until == Never ? -1 : Math.Max(0, (long)Math.Ceiling((until - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency));
+
     readonly object gate = new();
     bool permit, // somebody has called Unpark since the last Park
         counted; // as asleep, in awake
@@ -745,8 +749,10 @@ public static partial class RT
         if (!IsN(v) && !(v.O is RObject && Responds(v, "divmod")))
             throw Err(CTypeError, $"can't convert {ClassOf(v).Real().Label} into time interval");
         double seconds = IsN(v) ? DD(v) : DD(Send(v, "to_f"));
-        return seconds >= 0 ? seconds
-            : double.IsNaN(seconds) ? throw Err(CFloatDomain, "NaN")
+        return seconds >= 0 && seconds < long.MaxValue ? seconds
+            : double.IsNaN(seconds) ? throw Err(CRangeError, "NaN out of Time range")
+            : double.IsPositiveInfinity(seconds) ? throw Err(CRangeError, "Inf out of Time range")
+            : seconds > 0 ? throw Err(CRangeError, seconds.ToString("F6", System.Globalization.CultureInfo.InvariantCulture) + " out of Time range")
             : throw Err(CArgumentError, "time interval must not be negative");
     }
 
