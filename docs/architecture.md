@@ -94,6 +94,27 @@ Every method and block becomes a sealed class that overrides `Call0..3/CallN` **
   Where CRuby has one function for several names but Boule has more methods, the list at the end of `prelude.rb` makes them equal.
 - `Code.Arity` is for checks at run time. What a program sees comes from `RT.ArityOf`, because blocks and optional keywords count differently there.
 
+## Loops
+
+A call such as `a.each { |x| s += x }` becomes a loop with the code of the block in it, so nothing is called per element. `LoopPlan` decides which
+calls, `Loops.cs` emits them, and `RT.LoopMethods` lists the methods: `each`, `map`, `times` and others, for Array, Range of Integers and Integer.
+
+- The type of `a` is only known when the code runs. So the method contains both the loop and the ordinary call, and `RT.LoopStart` chooses once per
+  loop: the receiver has to be exactly of one of these classes, and the method the one that Boule comes with. If the program replaces
+  `Array#each` during a loop, the loop goes on, as in CRuby. Operators in the block check for redefinitions as everywhere.
+- Each round begins with `RT.Poll`, so another thread can interrupt it with `Thread#raise` or `kill`, also if the block is empty.
+- `break`, `next`, `redo` and `return` in the block are jumps. `Fiber.yield` works because the method has an async body anyway.
+- Variables of the block are locals of the method. If a closure shares them, they move to an `Env` when the first closure is made
+  (`NeedEnv`), and from then on they are read and written there. Without a closure, no `Env` is made.
+- The JIT stops inlining in a method that has too much in it, and all operators become calls. Therefore a block only becomes part of a method
+  that stays small with it (`LoopPlan.Limit`). A larger block stays a class, and the blocks in it get their turn there.
+- These loops repeat what `prelude.rb` does. When one of the methods there changes, change the loop too, and give it a new number in `LoopKind`:
+  DLLs contain loops, and one with the old number then goes back to calling the method.
+- `BOULE_LOOPS=0` compiles without loops. A program has to do the same with and without them, except that a backtrace can name the methods that
+  `prelude.rb` uses inside (`map` for `sum`). The snippets `loops*` in
+  `test/differential/cases.txt` are for this.
+- Not in code that uses refinements, in an `eval`, or under `boule run --debug`.
+
 ## Refinements
 
 Only code that refinements can reach pays for them. `Loader` looks for calls of `refine`, `using` or `import_methods`, and in a file that
@@ -280,6 +301,8 @@ invariant: `E(node)` starts with an empty evaluation stack, so a try block or an
   carry it in `RubyFrameAttribute`.
 - Bodies are `NoInlining`: an inlined body has no stack frame, so hot code would report wrong lines. Devirtualisation is what
   matters for speed. Of ten benchmarks only a loop around a nearly empty block got slower (11.9 to 16.3 ms).
+- A block that is part of a method (see "Loops") has no frame of its own. The table also tells from which offset on the code belongs to which block, so
+  Ruby backtraces show `block in foo` and `Array#each` all the same. .NET stack traces do not.
 - `raise` does not walk the stack unless some loaded source mentions `backtrace`, `backtrace_locations`, `full_message` or `$@`.
   Otherwise the exception's own .NET trace is used, which is complete for an error nobody rescues.
 - A resumed Fiber's callers are not on the physical stack. Their frames come from the exception's own trace, which .NET extends

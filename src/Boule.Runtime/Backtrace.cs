@@ -32,6 +32,14 @@ public sealed class RubySignatureAttribute(int line, string parameters) : Attrib
     public string Parameters => parameters;
 }
 
+/// <summary>A call whose block became part of the method around it, as a loop. Backtraces still show both.</summary>
+/// <param name="Outer">The index of the loop around it, -1 if there is none.</param>
+/// <param name="Line">Where the call is.</param>
+/// <param name="Label">The block.</param>
+/// <param name="SiteType">The class with the call site.</param>
+/// <param name="SiteField">Its field.</param>
+public readonly record struct InlineBlock(int Outer, int Line, string Label, string SiteType, string SiteField);
+
 /// <summary>Shows a method written in C# in backtraces. Its Call methods must not be inlined, or they have no frame.</summary>
 [AttributeUsage(AttributeTargets.Class)]
 sealed class BuiltinFrameAttribute(string label) : Attribute
@@ -53,6 +61,11 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     (int Offset, int Line)[] sync,
         async;
 
+    // where each InlineBlock starts and ends: from an offset on, the code belongs to the block with this index, -1 for none
+    (int Offset, int Block)[] syncBlocks,
+        asyncBlocks;
+    InlineBlock[] blocks;
+
     public bool Internal => File == Prelude;
 
     /// <summary>A method in C#, where one Call method may call another.</summary>
@@ -69,12 +82,15 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
 
     public static byte[] Encode(
         List<(int Offset, int Line)> sync,
-        List<(int Offset, int Line)> async
+        List<(int Offset, int Line)> async,
+        List<InlineBlock> blocks = null,
+        List<(int Offset, int Block)> syncBlocks = null,
+        List<(int Offset, int Block)> asyncBlocks = null
     )
     {
         var s = new MemoryStream();
         var w = new BinaryWriter(s);
-        foreach (var table in new[] { sync, async })
+        void Table(List<(int, int)> table)
         {
             w.Write7BitEncodedInt(table.Count);
             int o = 0,
@@ -85,6 +101,22 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
                 w.Write7BitEncodedInt((line - l) << 1 ^ (line - l) >> 31);
                 (o, l) = (offset, line);
             }
+        }
+        Table(sync);
+        Table(async);
+        if (blocks is { Count: > 0 })
+        {
+            w.Write7BitEncodedInt(blocks.Count);
+            foreach (var b in blocks)
+            {
+                w.Write7BitEncodedInt(b.Outer + 1);
+                w.Write7BitEncodedInt(b.Line);
+                w.Write(b.Label);
+                w.Write(b.SiteType);
+                w.Write(b.SiteField);
+            }
+            Table(syncBlocks);
+            Table(asyncBlocks);
         }
         return s.ToArray();
     }
@@ -108,7 +140,35 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
         }
         var first = Table();
         async = Table();
+        if (r.BaseStream.Position < lines.Length)
+        {
+            var all = new InlineBlock[r.Read7BitEncodedInt()];
+            for (int i = 0; i < all.Length; i++)
+            {
+                var (outer, line) = (r.Read7BitEncodedInt() - 1, r.Read7BitEncodedInt());
+                all[i] = new(outer, line, r.ReadString(), r.ReadString(), r.ReadString());
+            }
+            syncBlocks = Table();
+            asyncBlocks = Table();
+            blocks = all;
+        }
         Volatile.Write(ref sync, first);
+    }
+
+    /// <summary>The blocks around an offset that are part of this body, innermost first.</summary>
+    internal IEnumerable<InlineBlock> BlocksAt(bool isAsync, int offset)
+    {
+        if (Volatile.Read(ref sync) == null)
+            Decode();
+        int at = -1;
+        foreach (var (from, block) in (isAsync ? asyncBlocks : syncBlocks) ?? [])
+        {
+            if (from > offset)
+                break;
+            at = block;
+        }
+        for (; at >= 0; at = blocks[at].Outer)
+            yield return blocks[at];
     }
 
     public int LineAt(bool isAsync, int offset)
@@ -184,7 +244,7 @@ public sealed class LocationObj : RObject
 
 public static class Backtrace
 {
-    public readonly record struct Entry(FrameInfo Info, bool Async, int Offset);
+    public readonly record struct Entry(FrameInfo Info, Type Body, bool Async, int Offset);
 
     static readonly ConcurrentDictionary<Type, FrameInfo> infos = new();
 
@@ -253,12 +313,12 @@ public static class Backtrace
             if (t == typeof(FiberObj) && m.Name == nameof(FiberObj.Resume))
                 break;
             if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
-                r.Add(new(native, false, 0));
+                r.Add(new(native, null, false, 0));
             else if (Find(t) is { } info)
             {
                 // ensure and unmatched rescue rethrow, which lists the same activation twice
                 if (!((seam || info.Builtin) && r.Count > 0 && r[^1].Info == info))
-                    r.Add(new(info, m.Name.EndsWith(FrameInfo.AsyncSuffix), f.GetILOffset()));
+                    r.Add(new(info, t, m.Name.EndsWith(FrameInfo.AsyncSuffix), f.GetILOffset()));
                 seam = false;
             }
             if (fromException && canTellRethrows)
@@ -288,13 +348,23 @@ public static class Backtrace
                 continue;
             }
             int line = e.Info.LineAt(e.Async, e.Offset);
-            foreach (var p in pending)
-                r.Add(new(e.Info.File, line, p));
-            pending.Clear();
+            void Add(string label)
+            {
+                foreach (var p in pending)
+                    r.Add(new(e.Info.File, line, p));
+                pending.Clear();
+                r.Add(new(e.Info.File, line, label));
+            }
+            foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
+            {
+                Add(b.Label);
+                pending.AddRange(RT.LoopFrames((Site)e.Body.Assembly.GetType(b.SiteType).GetField(b.SiteField).GetValue(null)));
+                line = b.Line;
+            }
             var label = e.Info.Label;
             if (label.EndsWith("<main>") && e.Info.File != MainFile && !e.Info.InEval)
                 label = label.Replace("<main>", "<top (required)>");
-            r.Add(new(e.Info.File, line, label));
+            Add(label);
             if (e.Info.EvaluatedBy is { } via)
                 pending.Add(via);
         }

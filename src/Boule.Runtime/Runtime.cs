@@ -613,6 +613,9 @@ public abstract class Code
     internal LazyUnit MadeFrom;
     public int Arity = -1;
 
+    /// <summary>What it does, if a loop in the place of the call can do the same.</summary>
+    internal LoopKind Loop;
+
     /// <summary>The most arguments it takes, if Arity does not tell: -1 no limit or not known, -2 it requires keywords, -3 it can take some.</summary>
     public int MaxArgs = -1;
 
@@ -1234,6 +1237,7 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.Arity = Arity;
         c.SameAs(this);
         c.MaxArgs = MaxArgs;
+        c.Loop = Loop;
         c.Linked = Linked;
         if (Owner != null)
             lock (Owner.M)
@@ -1719,6 +1723,9 @@ public sealed class Site
 
     /// <summary>In prelude.rb: finds the method that Boule comes with, not one that the program has put in its place.</summary>
     public bool Core;
+
+    /// <summary>For backtraces: the class of what a loop in the place of this call went over last.</summary>
+    internal RClass LoopOver;
 
     public Site() { }
 
@@ -2875,6 +2882,7 @@ public static partial class RT
     {
         foreach (var c in Core)
             c.M.Seal();
+        NoteLoops();
         Core = null;
         Started = true;
     }

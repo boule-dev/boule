@@ -77,6 +77,12 @@ public sealed class Compiler
     internal FieldBuilder Once(Node n) =>
         once.TryGetValue(n, out var f) ? f : once[n] = Const(new FlipSite());
 
+    readonly Dictionary<Node, FieldBuilder> loopSites = new();
+
+    /// <summary>The call site of a loop; the same for both variants of a body, so backtraces need only one list of the blocks in it.</summary>
+    internal FieldBuilder LoopSite(Node block, string name, bool ofSelf) =>
+        loopSites.TryGetValue(block, out var f) ? f : loopSites[block] = Const(new Site(name, ofSelf, false, false));
+
     readonly List<FieldBuilder> fields = new();
 
     internal TypeBuilder NewType(string name, Type b)
@@ -627,6 +633,7 @@ public sealed class Compiler
         M = mod.M;
         K = M.DefineType("K$" + n++, TypeAttributes.Public | TypeAttributes.BeforeFieldInit);
         Walk(root, B?.S);
+        Plan = new LoopPlan(this, root);
         foreach (var s in Sc.Values.ToList())
         {
             if (s.All)
@@ -761,6 +768,12 @@ public sealed class Compiler
     }
 
     readonly List<(Scope, TypeBuilder)> envs = new();
+    internal LoopPlan Plan;
+
+    /// <summary>
+    /// Not when stepping through the code in a debugger. The Binding of an eval and refinements need blocks that know their own state.
+    /// </summary>
+    internal bool CanHaveLoops => File != FrameInfo.Prelude && B == null && !debug && !ScopedBlocks;
     static readonly Dictionary<Type, (FieldInfo, FieldInfo)> lv = new();
 
     void Walk(Node x, Scope s)
@@ -1013,7 +1026,7 @@ public sealed class Compiler
     string unitLabel;
 
     /// <summary>The name CRuby shows for a scope in a backtrace.</summary>
-    static string Label(Scope s)
+    internal static string Label(Scope s)
     {
         int blocks = 0;
         // the program node of an eval is transparent: it reports as the scope it runs in
@@ -1161,6 +1174,8 @@ public sealed class Compiler
                 : null;
         Done[node] = r = (t, cb, ef);
         var tables = new List<(int, int)>[2];
+        var starts = new List<(int, int)>[2];
+        List<InlineBlock> blocks = null;
         var label = Label(s);
         foreach (var asy in new[] { false, true })
         {
@@ -1198,12 +1213,14 @@ public sealed class Compiler
             var fn = new Fn(this, mb.GetILGenerator(), asy, s, ef);
             tables[asy ? 1 : 0] = fn.Lines;
             fn.Body(ps, names, simple, body);
+            starts[asy ? 1 : 0] = fn.BlockStarts;
+            blocks = fn.InlineBlocks; // both variants have the same ones
         }
         var info = (
             label,
             File == FrameInfo.Prelude
                 ? FrameInfo.Encode([], [])
-                : FrameInfo.Encode(tables[0], tables[1])
+                : FrameInfo.Encode(tables[0], tables[1], blocks, starts[0], starts[1])
         );
         var signature =
             File != FrameInfo.Prelude && node is DefNode or BlockNode or LambdaNode ? new Signature(File, node.Line, ParametersOf(prms)) : null;
@@ -1305,17 +1322,17 @@ sealed class ShareableNode : Node
     public override void Kids(Action<Node> f) => f(Value);
 }
 
-sealed class Fn
+sealed partial class Fn
 {
     readonly Compiler C;
     readonly ILGenerator g;
     readonly bool A;
-    readonly Scope s;
+    readonly Scope root; // of the method or block that this is the code of
+    Scope s; // the same, or a block in it that has become a loop
     readonly FieldBuilder ef;
-    LocalBuilder env,
-        ret;
+    LocalBuilder ret;
     Label retL;
-    readonly Dictionary<string, LocalBuilder> loc = new();
+    readonly Dictionary<(Scope, string), LocalBuilder> loc = new();
     readonly Stack<LocalBuilder> free = new();
     static readonly Type V = typeof(Value);
 
@@ -1328,7 +1345,8 @@ sealed class Fn
             Nxt,
             Redo,
             Entry;
-        public LocalBuilder Res,
+        public LocalBuilder Val, // where the value of a block goes that is part of this method
+            Res,
             Pend,
             Outer; // $! to restore when leaving, in the code that handles an error
         public List<(int, Label, LocalBuilder)> J = new();
@@ -1354,8 +1372,9 @@ sealed class Fn
         C = c;
         g = il;
         A = a;
-        s = sc;
+        s = root = sc;
         ef = e;
+        here[sc] = own = new Here { Lazy = c.Plan.HasLazyEnv(sc) };
     }
 
     public readonly List<(int Offset, int Line)> Lines = new();
@@ -1413,7 +1432,7 @@ sealed class Fn
     void Home()
     {
         g.Emit(Ldarg_0);
-        if (s.Block)
+        if (root.Block)
             R("BlockHome");
     }
 
@@ -1454,7 +1473,7 @@ sealed class Fn
 
     void Blk()
     {
-        if (s.Block)
+        if (root.Block)
         {
             g.Emit(Ldarg_0);
             R("BlockOuter");
@@ -1492,12 +1511,14 @@ sealed class Fn
 
     void LoadEnv(Scope t)
     {
-        if (t == s)
+        if (here.TryGetValue(t, out var h))
         {
-            L(env);
+            if (h.Lazy)
+                NeedEnv(t, h);
+            L(h.Env);
             return;
         }
-        var c = s.NextEnv();
+        var c = root.NextEnv();
         g.Emit(Ldarg_0);
         g.Emit(Ldfld, ef);
         while (c != t)
@@ -1512,44 +1533,81 @@ sealed class Fn
 
     Scope At(uint d) => Compiler.VariablesAt(s, d);
 
+    /// <summary>Whether a variable that closures share may still be a local of this method: until the first of them is made.</summary>
+    bool IsLazy(Scope q, out Here h) => here.TryGetValue(q, out h) && h.Lazy;
+
     void LdL(string n, uint d)
     {
         var q = At(d);
         if (q.F.TryGetValue(n, out var f))
         {
+            if (IsLazy(q, out var h))
+            {
+                var inEnv = g.DefineLabel();
+                var end = g.DefineLabel();
+                var v = T();
+                L(h.Env);
+                g.Emit(Brtrue, inEnv);
+                L(Decl(n, q));
+                St(v);
+                g.Emit(Br, end);
+                g.MarkLabel(inEnv);
+                L(h.Env);
+                g.Emit(Ldflda, f);
+                R("GetSlot");
+                St(v);
+                g.MarkLabel(end);
+                L(v);
+                Fr(v);
+                return;
+            }
             LoadEnv(q);
             g.Emit(Ldflda, f);
             R("GetSlot");
         }
         else
-            L(Loc(n));
+            L(Loc(n, q));
     }
 
-    LocalBuilder Loc(string n) =>
-        loc.TryGetValue(n, out var l) ? l : throw new Exception("local " + n);
+    LocalBuilder Loc(string n, Scope q) =>
+        loc.TryGetValue((q, n), out var l) ? l : throw new Exception("local " + n);
 
     void StL(string n, uint d, LocalBuilder v)
     {
         var q = At(d);
         if (q.F.TryGetValue(n, out var f))
         {
-            LoadEnv(q);
+            var end = g.DefineLabel();
+            if (IsLazy(q, out var h))
+            {
+                var inEnv = g.DefineLabel();
+                L(h.Env);
+                g.Emit(Brtrue, inEnv);
+                L(v);
+                St(Decl(n, q));
+                g.Emit(Br, end);
+                g.MarkLabel(inEnv);
+                L(h.Env);
+            }
+            else
+                LoadEnv(q);
             g.Emit(Ldflda, f);
             L(v);
             R("SetSlot");
+            g.MarkLabel(end);
         }
         else
         {
             L(v);
-            St(Decl(n));
+            St(Decl(n, q));
         }
     }
 
-    LocalBuilder Decl(string n)
+    LocalBuilder Decl(string n, Scope q)
     {
-        if (loc.TryGetValue(n, out var l))
+        if (loc.TryGetValue((q, n), out var l))
             return l;
-        l = loc[n] = g.DeclareLocal(V);
+        l = loc[(q, n)] = g.DeclareLocal(V);
         if (C.Doc != null && !(n[0] == '*' && n.Length > 1 && char.IsDigit(n[1])))
             l.SetLocalSymInfo(n);
         return l;
@@ -1648,32 +1706,22 @@ sealed class Fn
             R("Chk");
         if (s.Env != null)
         {
-            env = g.DeclareLocal(s.Env);
+            own.Env = g.DeclareLocal(s.Env);
             if (C.Doc != null)
-                env.SetLocalSymInfo("captured"); // locals shared with blocks
-            g.Emit(Newobj, s.EnvC);
-            St(env);
-            if (s.EnvP != null)
-            {
-                L(env);
-                g.Emit(Ldarg_0);
-                g.Emit(Ldfld, ef);
-                g.Emit(Stfld, s.EnvP);
-            }
-            if (s.Tag && s.Block)
-            {
-                L(env);
-                g.Emit(Ldarg_0);
-                R("SetEnvLambda");
-            }
+                own.Env.SetLocalSymInfo("captured"); // locals shared with blocks
+            if (own.Lazy)
+                g.Emit(Ldnull);
+            else
+                NewEnv(s);
+            St(own.Env);
         }
         foreach (var l in locals.Concat(names).Concat(s.F.Keys.Where(k => k.StartsWith("*flip"))).Distinct())
         {
-            if (s.F.ContainsKey(l))
+            if (s.F.ContainsKey(l) && !own.Lazy)
                 continue; // a new Slot is nil
             if (simple && names.Contains(l))
             {
-                Decl(l);
+                Decl(l, s);
                 continue;
             }
             Nl();
@@ -1685,7 +1733,7 @@ sealed class Fn
         if (C.KeptIn(s) is { } binding)
         {
             K(binding);
-            L(env);
+            L(own.Env);
             K(s);
             g.Emit(Call, typeof(RT).GetMethod("Extend"));
         }
@@ -1748,14 +1796,14 @@ sealed class Fn
             var ok = g.DefineLabel();
             var outer = retL;
             retL = ok;
-            JumpTarget(() => L(env), "KillE", ret, ok, Run);
+            JumpTarget(() => L(own.Env), own.Lazy ? "KillEnv" : "KillE", ret, ok, Run);
             retL = outer;
             var dn = g.DefineLabel();
             L(ret);
             R("IsUnw");
             g.Emit(Brfalse, dn);
             L(ret);
-            L(env);
+            L(own.Env);
             R("UnwFor");
             g.Emit(Brfalse, dn);
             L(ret);
@@ -2332,6 +2380,9 @@ sealed class Fn
             case UntilNode x:
                 Loop(x.predicate, x.statements, true, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
                 break;
+            case ForNode x when C.Plan.Expands(x):
+                Loop(new CallNode { Line = x.Line, receiver = x.collection, name = "each", block = x });
+                break;
             case ForNode x:
                 CallE(new CallNode { Line = x.Line, receiver = x.collection, name = "each", block = x });
                 break;
@@ -2375,7 +2426,12 @@ sealed class Fn
             {
                 if (LoopIx() is >= 0 and var i)
                 {
-                    if (x.arguments != null)
+                    if (cx[i].Val != null)
+                    {
+                        ArgV(x.arguments);
+                        St(cx[i].Val);
+                    }
+                    else if (x.arguments != null)
                         S(x.arguments);
                     JumpOut(i + 1, cx[i].Nxt);
                 }
@@ -3101,9 +3157,9 @@ sealed class Fn
     /// <summary>Returns the value on the stack.</summary>
     void RetV()
     {
-        if (!s.Block && Compiler.IsInMethod(s))
+        if (!root.Block && Compiler.IsInMethod(root))
             R("LeaveBody");
-        if (!s.Block || s.Lam)
+        if (!root.Block || root.Lam)
         {
             St(ret);
             JumpOut(0, retL);
@@ -3120,10 +3176,10 @@ sealed class Fn
         // to the nearest lambda around it, else to the method
         var target = g.DeclareLocal(typeof(Env));
         var found = g.DefineLabel();
-        var q = s.P;
+        var q = root.P;
         // like CRuby, code in a block of the main program can end the program, but not by way of eval
         bool stray = false;
-        for (Scope at = s; at.Block && !at.Lam; at = at.P)
+        for (Scope at = root; at.Block && !at.Lam; at = at.P)
             if (at.N is ProgramNode && at.P is { Block: true, N: not ProgramNode })
                 stray = true;
         for (; q.Block && !q.Lam; q = q.P)
@@ -3711,7 +3767,7 @@ sealed class Fn
         {
             if (q.Shares)
                 continue;
-            if (q.F.ContainsKey(name) || q == s && loc.ContainsKey(name))
+            if (q.F.ContainsKey(name) || loc.ContainsKey((q, name)))
                 break; // a block can have a * of its own
             depth++;
         }
@@ -5208,7 +5264,7 @@ sealed class Fn
     void Bind(int line)
     {
         if (s.Env != null)
-            L(env);
+            L(own.Env);
         else if (s.NextEnv() is { } outer)
             LoadEnv(outer);
         else
@@ -5224,6 +5280,11 @@ sealed class Fn
 
     void CallE(CallNode c)
     {
+        if (c.block is BlockNode && C.Plan.Expands(c.block))
+        {
+            Loop(c);
+            return;
+        }
         int at = c.MsgLine > 0 ? c.MsgLine : c.Line; // operands may sit on other lines
         var av = (c.arguments as ArgumentsNode)?.arguments ?? [];
         bool plain = !av.Any(x => x is SplatNode or KeywordHashNode or ForwardingArgumentsNode);
