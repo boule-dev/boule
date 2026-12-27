@@ -1244,6 +1244,7 @@ public sealed class RxM
     public int Sp;
     public int P,
         From,
+        Origin, // where the text begins for ^, \A, \b and lookbehind
         Steps;
     public ulong[] Memo; // states that were tried, a bit for each instruction and position
     public HashSet<(long, ulong, int, long)> Seen; // and those that need more to tell them apart
@@ -1275,6 +1276,7 @@ public sealed class RxM
         m.Seen = null;
         m.Remembers = false;
         m.IS = 0;
+        m.Origin = 0;
         m.Steps = int.MinValue;
         return m;
     }
@@ -2251,15 +2253,28 @@ public sealed class Rx
         return Search(s, len, start, g) ? g : null;
     }
 
-    public bool Search(byte[] s, int len, int start, int[] g)
+    /// <summary>Like Match, in a text that begins at start, although there is something before it.</summary>
+    public int[] MatchRest(byte[] s, int len, int start)
     {
-        var m = RxM.Rent();
-        m.From = start;
+        var g = new int[nr];
+        return Search(s, len, start, g, start) ? g : null;
+    }
+
+    void CountUse()
+    {
         if (fn == null && ++hits >= Tier)
         {
             fn = RxIL.Compile(this);
             Interlocked.Increment(ref Compiled);
         }
+    }
+
+    public bool Search(byte[] s, int len, int start, int[] g, int origin = 0)
+    {
+        var m = RxM.Rent();
+        m.From = start;
+        m.Origin = origin;
+        CountUse();
         try
         {
             int p = start;
@@ -2294,10 +2309,22 @@ public sealed class Rx
         }
     }
 
-    public bool MatchAt(byte[] s, int len, int p, int[] g)
+    /// <summary>A match that starts exactly at p, in a text that begins at origin; or null.</summary>
+    public int[] MatchAt(byte[] s, int len, int p, int origin = 0)
+    {
+        // what a scanner tries mostly fails here
+        if (pre != null ? !s.AsSpan(p, len - p).StartsWith(pre) : first != null && (p >= len || !first.Contains(s[p])))
+            return null;
+        CountUse();
+        var g = new int[nr];
+        return MatchAt(s, len, p, g, origin) ? g : null;
+    }
+
+    bool MatchAt(byte[] s, int len, int p, int[] g, int origin)
     {
         var m = RxM.Rent();
         m.From = p;
+        m.Origin = origin;
         try
         {
             return Try(m, s, len, p, g);
@@ -2493,7 +2520,7 @@ public sealed class Rx
         switch (i.O)
         {
             case Op.Anc:
-                return RxH.Anc((char)i.A, s, ref p, len, m.From) ? pc + 1 : -1;
+                return RxH.Anc((char)i.A, s, p, len, m.From, m.Origin) ? pc + 1 : -1;
             case Op.Atom:
                 m.Enter(g, i.A + 2);
                 m.SetR(g, i.A, m.Sp + 2);
@@ -2523,10 +2550,10 @@ public sealed class Rx
                 int q = p;
                 for (int k = 0; k < i.A; k++)
                 {
-                    if (q == 0)
+                    if (q == m.Origin)
                         return -1;
                     q--;
-                    while (q > 0 && (s[q] & 0xC0) == 0x80)
+                    while (q > m.Origin && (s[q] & 0xC0) == 0x80)
                         q--;
                 }
                 p = q;
@@ -2607,7 +2634,7 @@ public sealed class Rx
                     {
                         if (q < len && q > p0 && (s[q] & 0xC0) == 0x80)
                             continue;
-                        if (i.Sub.MatchAt(s, end, q, sg))
+                        if (i.Sub.MatchAt(s, end, q, sg, m.Origin))
                             return true;
                     }
                     return false;
@@ -2814,24 +2841,27 @@ public static class RxH
         return c < 128 ? CSet.Word.Has(c) : CSet.UWord.Has(c);
     }
 
-    static int Prev(byte[] s, int p)
+    /// <summary>Where the character before p starts, or -1.</summary>
+    static int Prev(byte[] s, int p, int origin)
     {
+        if (p == origin)
+            return -1;
         p--;
-        while (p > 0 && (s[p] & 0xC0) == 0x80)
+        while (p > origin && (s[p] & 0xC0) == 0x80)
             p--;
         return p;
     }
 
-    public static bool Anc(char k, byte[] s, ref int p, int len, int from)
+    public static bool Anc(char k, byte[] s, int p, int len, int from, int origin)
     {
         switch (k)
         {
             case '^':
-                return p == 0 || s[p - 1] == 10 && p < len;
+                return p == origin || s[p - 1] == 10 && p < len;
             case '$':
                 return p == len || s[p] == 10;
             case 'A':
-                return p == 0;
+                return p == origin;
             case 'z':
                 return p == len;
             case 'Z':
@@ -2839,9 +2869,9 @@ public static class RxH
             case 'G':
                 return p == from;
             case 'b' or 'w':
-                return W(s, Prev(s, p), len, k == 'w') != W(s, p, len, k == 'w');
+                return W(s, Prev(s, p, origin), len, k == 'w') != W(s, p, len, k == 'w');
             case 'B' or 'W':
-                return W(s, Prev(s, p), len, k == 'W') == W(s, p, len, k == 'W');
+                return W(s, Prev(s, p, origin), len, k == 'W') == W(s, p, len, k == 'W');
         }
         return false;
     }

@@ -5268,3 +5268,39 @@ raise E, "a"
 ### uncaught_detailed_message_raises
 class E < StandardError; def detailed_message(**) = raise("no"); end
 raise E, "a"
+### strscan_all
+require "strscan"
+s = StringScanner.new("3.14 foo_bar if\nxif 0x1f -12 日本語 end")
+p s, s.scan(/\d+/), s[0], s.scan("."), s.size, s.scan(/(?<a>\d)(?<b>x)?(\d)?/), s[:a], s["b"], s.captures, s.named_captures, s.size, s.values_at(0, -1, 5)
+p s.scan("zz"), s.size, s.scan(" "), s.size, s.captures, s.inspect
+p s.check_until(/o/), s.exist?(/b/), s.skip_until(/_/), s.pre_match, s.post_match, s.matched, s.matched_size
+p s.scan(/^bar/), s.unscan.scan(/\Abar/), s.unscan.scan(/\bbar/), s.scan(/(?<=r) /), s.scan(/ /), s.scan(/if\b/), s.scan(/$/), s.bol?, s.getch, s.bol?
+p s.scan(/^x/), s.scan(/^i/), s.scan(/\Bf/), s.scan(/\Gf/), s.scan(/(?<!i)f/), s.pos
+p s.skip(/ /), s.scan_integer(base: 16), s.getch, s.scan_integer, s.scan_integer, s.matched, s.getch, s.getch, s.charpos, s.pos, s.peek(3), s.rest, s.rest_size
+p s.get_byte, s.scan_byte, s.peek_byte, s.inspect, s.getch, s.pos
+s = StringScanner.new("ab\ncd ab", fixed_anchor: true)
+p s.fixed_anchor?, s.scan(/ab/), s.scan(/^/), s.scan(/(?<=b)\n/), s.scan(/^cd/), s.scan(/\A/), s.scan(/\b/), s.matched, s.scan_until(/(a)(b)/), s[1], s.pre_match, s.post_match, s.eos?, s
+s.pos = -4; p s.pos, s.scan_until(/b\z/)
+begin; s.pos = 99; rescue RangeError => e; p e; end
+s = StringScanner.new("test string"); t = s.dup; s.scan(/(?<w>\w+)/); u = s.dup; p t.pos, u.pos, u.matched, u.named_captures
+[-> { u[:w] }, -> { s[:nope] }, -> { s.scan(1) }, -> { s.reset.unscan }, -> { StringScanner.allocate.pos }, -> { StringScanner.new }, -> { StringScanner.new(1) }, -> { s.scan_integer(base: 7) }, -> { s.peek(-1) },
+ -> { StringScanner.new("é".encode("UTF-16LE")).scan_integer }, -> { StringScanner.new("é").scan("\xE9".dup.force_encoding("ISO-8859-1")) }, -> { StringScanner.new("a\xFFb").scan(/a/) }, -> { s.dup.send(:initialize_copy, 3) }].each { |f| begin; p f.call; rescue => e; puts "#{e.class}: #{e.message}"; end }
+s = StringScanner.new(+"ab"); s.terminate; p s.eos?, s; s << "cd"; p s.rest, s.string, s.scan_full(/c/, false, true), s.search_full(/d/, true, false), s.eos?
+s = StringScanner.new("あいう".encode("EUC-JP")); p s.scan(/./).encode("UTF-8"), s.pos, s.scan_until(Regexp.new("う".encode("EUC-JP"))).encode("UTF-8"), s.eos?
+s = StringScanner.new("ab"); p s.scan_until("b"), s.pre_match, StringScanner.new("a").scan(//), s.string.equal?(s.string)
+p StringScanner::Version, StringScanner::Error.superclass, StringScanner.must_C_version, StringScanner.instance_methods(false).sort, StringScanner.private_instance_methods(false).sort
+s = StringScanner.new("123456789012345678901234567890 -0xffffffffffffffffffffff +7 0x"); p s.scan_integer, s.getch, s.scan_integer(base: 16), s.getch, s.scan_integer, s.getch, s.scan_integer(base: 16), s.rest
+s = StringScanner.new("foo bar baz"); 60.times { s.reset; s.scan(/\w+/); s.scan(/\s+/); s.check(/^bar\b/) or raise; s.check(/(?<=\s)bar/) and raise; s.check(/\Aba(r)/) or raise; s.exist?(/(?<! )bar/) == 3 or raise }; p s
+### library_class_begun_before_require
+class StringScanner; def mine = 1; end
+class StringIO; def mine = 2; end
+require "strscan"; require "stringio"
+p StringScanner.new("a").mine, StringIO.new("b").mine, StringIO.new("b").read
+### extend_nil
+module M; def hi = "hi #{inspect}"; end
+p nil.extend(M).hi, true.extend(M).hi, nil.singleton_class, nil.frozen?
+def nil.foo = 3
+p nil.foo; nil.define_singleton_method(:bar) { 4 }; p nil.bar
+begin; 1.extend(M); rescue => e; p e; end
+begin; :a.extend(M); rescue => e; p e; end
+begin; Object.new.freeze.extend(M); rescue => e; puts e.message.sub(/0x\h+/, ""); end

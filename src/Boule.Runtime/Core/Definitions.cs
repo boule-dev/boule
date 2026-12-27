@@ -300,7 +300,8 @@ public static partial class RT
         D1(M, "extend_object", (s, a) =>
         {
             OnlyModule(s);
-            if (a.O?.Frozen == true)
+            // nil, true and false can be extended, and numbers and symbols have no singleton class
+            if (a.O is { Frozen: true } && !a.IsNil && a.O != TrueO && a.O != FalseO && a.O is not RSymbol)
                 throw FrozenErr(a.O);
             Mix(Sing(a), Sing(a).Inc, (RClass)s.O);
             Invalidate(null);

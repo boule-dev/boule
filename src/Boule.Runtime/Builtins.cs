@@ -93,7 +93,7 @@ public static partial class RT
         : v.O is RObject && ClassOf(v).Is(CNumeric) ? KernelFloat(v)
         : throw Err(CTypeError, "can't convert " + Kind(v) + " into Float");
 
-    static string Kind(Value v) =>
+    internal static string Kind(Value v) =>
         v.IsNil ? "nil"
         : v.O == TrueO ? "true"
         : v.O == FalseO ? "false"
@@ -746,6 +746,9 @@ public static partial class RT
         CObject.K[n] = c;
         return c;
     }
+
+    /// <summary>A class of the standard library. If the program has already begun one of that name, that is the class, like in CRuby.</summary>
+    internal static RClass LibraryClass(string n, RClass s) => OpenClassAt(new(CObject), true, null, n, new(s), true, false, null);
 
     internal static void D0(RClass c, string n, F0 f) => DefOwn(c, n, new Bi0(f));
 
