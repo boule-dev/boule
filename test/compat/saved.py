@@ -1,7 +1,7 @@
 """Shared by save.py and run.py."""
 import concurrent.futures as cf, hashlib, os, pathlib, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
-from common import BOULE, ROOT
+from common import BOULE, ROOT, snippets
 
 BOULE = [os.path.abspath(part) if os.path.exists(part) else part for part in BOULE]
 
