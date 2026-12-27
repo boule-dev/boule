@@ -127,7 +127,8 @@ public sealed class Compiler
     public static bool Hit;
     public static bool NoLazy = Environment.GetEnvironmentVariable("BOULE_EAGER") != null;
 
-    // Compile cache: key covers source, path and the exact compiler build. Code using eval/binding embeds compiler scopes and is not cached.
+    // Compile cache: key covers source, path and the exact compiler build. Code using eval/binding embeds compiler scopes and is not cached:
+    // an empty file says so, or every run would try to save it again.
     public static Code CompileFile(byte[] src, string file)
     {
         string p = null;
@@ -154,9 +155,14 @@ public sealed class Compiler
                 p = null;
             else if (System.IO.File.Exists(p) && System.IO.File.Exists(p + ".src"))
             {
-                Hit = true;
-                var asm = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(p);
-                return SavedUnit.WithSource((Code)Activator.CreateInstance(asm.GetType("top")), () => (src, 1));
+                if (new FileInfo(p).Length == 0)
+                    p = null;
+                else
+                {
+                    Hit = true;
+                    var asm = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(p);
+                    return SavedUnit.WithSource((Code)Activator.CreateInstance(asm.GetType("top")), () => (src, 1));
+                }
             }
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
@@ -177,16 +183,23 @@ public sealed class Compiler
             c = Compile(root, file);
         EmitMs += w.Elapsed.TotalMilliseconds;
         if (p != null && !root.HasWarned && root.Data < 0) // those have to be parsed every time
+        {
+            var output = new MemoryStream();
             try
             {
-                var tmp = p + "." + Environment.ProcessId + ".tmp";
-                using (var output = System.IO.File.Create(tmp))
-                    lock (typeof(Compiler))
-                        CompileTo(root, file, output, Path.GetFileNameWithoutExtension(p), exact: true);
-                System.IO.File.WriteAllBytes(p + ".src", src);
-                System.IO.File.Move(tmp, p, true);
+                lock (typeof(Compiler))
+                    CompileTo(root, file, output, Path.GetFileNameWithoutExtension(p), exact: true);
             }
-            catch (NotSupportedException) { }
+            catch (Exception e)
+                when (e is NotSupportedException or System.Reflection.Metadata.ImageFormatLimitationException)
+            {
+                output.SetLength(0);
+            }
+            var tmp = p + "." + Environment.ProcessId + ".tmp";
+            System.IO.File.WriteAllBytes(tmp, output.ToArray());
+            System.IO.File.WriteAllBytes(p + ".src", src);
+            System.IO.File.Move(tmp, p, true);
+        }
         return c;
     }
 
