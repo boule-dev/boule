@@ -350,7 +350,7 @@ public static partial class RT
         D0(c, "deconstruct", s => s);
         D0(c, "hash", s => (long)BuiltinHash(s));
         foreach (var n in new[] { "inspect", "to_s" })
-            D0(c, n, s => Ar(s).Count == 0 ? AsciiStr("[]") : V(Inspect(s)));
+            D0(c, n, s => Ar(s).Count == 0 ? AsciiStr("[]") : V(BuiltinInspect(s)));
 
         // ---- adding and removing
         D1(c, "<<", (s, a) =>

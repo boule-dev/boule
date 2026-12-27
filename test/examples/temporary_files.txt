@@ -1,0 +1,15 @@
+INFO build: copy copy/lib copy/lib/b.rb
+rm -r copy
+WARN build: still there
+INFO build: .txt with 2 lines
+ERROR build: execution expired
+3
+"example"
+false
+{name: "example",
+ files:
+  ["directory/file_0.rb",
+   "directory/file_1.rb",
+   "directory/file_2.rb",
+   "directory/file_3.rb"],
+ parent: {...}}

@@ -92,7 +92,10 @@ public static partial class RT
             var status = FileStatus.Of(path, false);
             if (status.Kind != FileStatus.Folder)
                 throw SystemError(status.Error == 0 ? 20 : status.Error, "@ dir_s_rmdir - " + path); // ENOTDIR
-            Files("@ dir_s_rmdir - " + path, () => Directory.Delete(path));
+            if (OperatingSystem.IsWindows())
+                Files("@ dir_s_rmdir - " + path, () => Directory.Delete(path));
+            else if (UnixRmdir(path) != 0) // .NET would take "x/." for x
+                throw SystemError(Marshal.GetLastPInvokeError(), "@ dir_s_rmdir - " + path);
             return 0L;
         });
         Also(d, "pwd", "getwd");
@@ -217,6 +220,9 @@ public static partial class RT
             (string[])[".", "..", .. Directory.EnumerateFileSystemEntries(path == "" ? throw new FileNotFoundException() : path).Select(Path.GetFileName)]
         );
     }
+
+    [DllImport("libc", EntryPoint = "rmdir", SetLastError = true)]
+    static extern int UnixRmdir(string path);
 
     [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
     static extern int UnixMkdir(string path, int mode);

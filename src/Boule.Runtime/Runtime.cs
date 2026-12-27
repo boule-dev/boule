@@ -2388,7 +2388,7 @@ public static partial class RT
         if (self.O == null || self.O.Frozen)
             throw Err(
                 CFrozenError,
-                "can't modify frozen " + ClassOf(self).Real().Label + ": " + Inspect(self)
+                "can't modify frozen " + ClassOf(self).Real().Label + ": " + InspectFrozen(self)
             );
         if (self.O is not RObject o)
         {
@@ -2621,6 +2621,8 @@ public static partial class RT
     {
         foreach (var (name, min, max) in new[] { ("eval", 1, 4), ("binding", 0, 0), ("local_variables", 0, 0) })
             Def(CKernel, name, new Scoped(min, max, (active, s, b, a) => Un(Evaluate(a, MkBind(s, active), name))));
+        // nobody but the compiler knows the block of the caller, so this is only there to be found
+        D0(CKernel, "block_given?", s => throw Err(CNotImpl, "block_given? only works when it is called by its own name"));
     }
 
     static Value Evaluate(Value[] a, BindObj b, string how, string via = "Kernel#eval")
@@ -2996,6 +2998,8 @@ public static partial class RT
                 RedefineOperators();
         else if (refined == null && n == "==" && (k == CString || k == CHash))
             eqRedefined = true;
+        else if (refined == null && n == "inspect" && HasBuiltinInspect(k))
+            ownInspect = true;
         Invalidate(n == "method_missing" ? null : n);
     }
 
@@ -3052,11 +3056,31 @@ public static partial class RT
             throw FrozenErr(new Value(o));
     }
 
+    [ThreadStatic]
+    static HashSet<object> frozenShown;
+
+    /// <summary>For the message of a FrozenError. The object's own inspect may try to change it again.</summary>
+    static string InspectFrozen(Value o)
+    {
+        if (o.O == null)
+            return Inspect(o);
+        if (!(frozenShown ??= new(ReferenceEqualityComparer.Instance)).Add(o.O))
+            return " ...";
+        try
+        {
+            return Inspect(o);
+        }
+        finally
+        {
+            frozenShown.Remove(o.O);
+        }
+    }
+
     static RubyError FrozenErr(Value o)
     {
         var e = MkExc(
             CFrozenError,
-            $"can't modify frozen {ClassOf(o).Real().Label}: {Inspect(o)}"
+            $"can't modify frozen {ClassOf(o).Real().Label}: {InspectFrozen(o)}"
                 + (o.O is RString { FromNet: true } ? " (a .NET string; change a copy, +str, or pass a RubyString)" : "")
         );
         IvPut(e, "@__receiver", o);

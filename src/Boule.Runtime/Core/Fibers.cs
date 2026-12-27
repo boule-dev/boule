@@ -38,6 +38,8 @@ public sealed class FiberObj : RBasic
     internal ConcurrentDictionary<string, Value> Locals => locals ?? Interlocked.CompareExchange(ref locals, new(), null) ?? locals;
     ConcurrentDictionary<string, Value> locals;
 
+    internal Value Local(string name) => locals is { } l && l.TryGetValue(name, out var v) ? v : RT.Nil;
+
     internal bool Blocking;
 
     /// <summary>For Fiber[]. A new Fiber or Thread gets a copy, which is only made when one of them changes it.</summary>

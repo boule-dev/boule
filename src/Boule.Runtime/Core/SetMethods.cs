@@ -14,9 +14,6 @@ public static partial class RT
 {
     static RClass CSet;
 
-    [ThreadStatic]
-    static HashSet<object> inspectedSets;
-
     static RHash SetOf(Value v) => (v.O as SetObj ?? throw Err(CArgumentError, "value must be a set")).Items;
 
     static RHash MutSet(Value v)
@@ -75,17 +72,8 @@ public static partial class RT
     static Value InspectSet(Value s, string before, string after)
     {
         Chk();
-        inspectedSets ??= new(ReferenceEqualityComparer.Instance);
-        if (!inspectedSets.Add(s.O))
-            return V(before + "..." + after);
-        try
-        {
-            return V(before + string.Join(", ", Iterate(SetOf(s)).Select(Inspect)) + after);
-        }
-        finally
-        {
-            inspectedSets.Remove(s.O);
-        }
+        using var inspecting = new Inspecting(s.O);
+        return V(before + (inspecting.Already ? "..." : string.Join(", ", Iterate(SetOf(s)).Select(Inspect))) + after);
     }
 
     /// <summary>seen: true for the sets that are being read, false for those that were.</summary>

@@ -20,6 +20,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **library/date**, **datetime**, **time** | 529 / 529 (100%) |
 | **library/bigdecimal** | 337 / 337 (100%) |
 | **library/zlib** | 148 / 148 (100%) |
+| **library/logger**, **openstruct**, **timeout**, **tmpdir**, **pp**, **tempfile** | 100%, but tempfile 43 / 45 |
 | **core/set**, **core/data**, **core/math** | 100%, 98.9%, 100% |
 | core/enumerable, core/regexp, core/symbol, core/rational, core/integer | 89% - 94% |
 | **core/float** | 256 / 261 (98.1%) |
@@ -94,12 +95,14 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `find`,
-  `forwardable`, `optparse`, `pathname`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `time`, `tsort`, `uri`,
-  `yaml` (not `yaml/store`, which needs `tmpdir`) and the gem `bigdecimal` 4.0.1; `set`,
-  `rational` and the like are always there. Everything else is a LoadError, such as `fileutils`.
+- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `fileutils`, `find`,
+  `forwardable`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
+  `tmpdir`, `tsort`, `uri`,
+  `yaml` (not `yaml/store`, which needs `pstore`) and the gems `bigdecimal` 4.0.1, `logger` 1.7.0 and `ostruct` 0.6.3; `set`,
+  `rational` and the like are always there. Everything else is a LoadError, such as `pstore`.
   No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
 - `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError. `Date._load` needs Marshal
+- `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`
 - `BigDecimal` cannot be written with Marshal, which is missing
 - `json` 2.18.3: a Float is always written with its shortest digits, where CRuby sometimes writes one more or another last digit. A `to_json`, `on_load` or
   `as_json` cannot `Fiber.yield`

@@ -78,9 +78,6 @@ public static partial class RT
 {
     static RClass CStruct;
 
-    [ThreadStatic]
-    static HashSet<object> inspectedStructs;
-
     internal static RStruct StructOf(Value v) =>
         v.O as RStruct ?? throw Err(CTypeError, $"wrong argument type {Named(v)} (expected Struct)");
 
@@ -313,22 +310,15 @@ public static partial class RT
         var o = StructOf(s);
         var c = o.Class.Real();
         var kind = c.Is(CData) ? "data" : "struct";
-        inspectedStructs ??= new(ReferenceEqualityComparer.Instance);
-        if (!inspectedStructs.Add(o))
+        using var inspecting = new Inspecting(o);
+        if (inspecting.Already)
             return $"#<{kind} {ToS(c)}:...>";
-        try
-        {
-            var fields = o.Fields.Members.Select((m, i) =>
-                (PlainName(m.Name) ? m.Name : Inspect(m)) + "=" + Inspect(o.Slot(i).Get())
-            );
-            // a class in an anonymous module has no name either
-            var name = c.Name == null || c.Name.StartsWith('#') ? "" : c.Name + " ";
-            return $"#<{kind} {name}{string.Join(", ", fields)}>";
-        }
-        finally
-        {
-            inspectedStructs.Remove(o);
-        }
+        var fields = o.Fields.Members.Select((m, i) =>
+            (PlainName(m.Name) ? m.Name : Inspect(m)) + "=" + Inspect(o.Slot(i).Get())
+        );
+        // a class in an anonymous module has no name either
+        var name = c.Name == null || c.Name.StartsWith('#') ? "" : c.Name + " ";
+        return $"#<{kind} {name}{string.Join(", ", fields)}>";
     }
 
     static Value StructValuesAt(RStruct o, Value[] a)

@@ -147,14 +147,15 @@ public static partial class RT
             }
             var n = parts[i] == "" ? throw NameErr($"wrong constant name {path}", c, name) : ConstantName(c, V(parts[i]));
             var holders = !inherit ? [c]
-                : c.Is(CObject) || i > 0 ? c.Ancestors()
+                : c.Is(CObject) ? c.Ancestors()
                 : [.. c.Ancestors(), .. CObject.Ancestors()];
             var at = holders.FirstOrDefault(x => x.K.ContainsKey(n));
             if (at == null)
-                return Nil;
+                return i == parts.Length - 1 ? Nil : throw NameErr($"uninitialized constant {FullName(c, n)}", c, RSymbol.Get(n));
             if (i < parts.Length - 1)
             {
                 c = ConstAt(at, n).O as RClass ?? throw Err(CTypeError, $"{path} does not refer to class/module");
+                inherit = false; // only the first name is looked up in ancestors
                 continue;
             }
             if (at.Constants?.GetValueOrDefault(n)?.Place is not { } place)
@@ -221,6 +222,31 @@ public static partial class RT
         if (inherit)
             return ConstIn(c, n);
         return TryNetConst(c, n, out var own) || TryOwnConst(c, n, out own) ? own : MissingConst(c, n, null);
+    }
+
+    static bool ConstDefined(RClass c, Value name, bool inherit)
+    {
+        var path = name.O is RSymbol ? Str(name) : ToStr(name).ToString();
+        string[] parts = name.O is RSymbol ? [path] : path.Split("::"); // only a String can be a path
+        int first = parts.Length > 1 && parts[0] == "" ? 1 : 0;
+        if (first == 1)
+            c = CObject;
+        for (int i = first; ; i++)
+        {
+            if (parts[i] == "" || i == parts.Length - 2 && parts[^1] == "")
+                throw NameErr($"wrong constant name {path}", c, name);
+            var n = ConstantName(c, V(parts[i]));
+            // below the first name, the constants of Object do not count
+            if (
+                !inherit || i == first || c == CObject
+                    ? !HasConst(c, n, inherit)
+                    : !c.Ancestors().TakeWhile(a => a != CObject).Any(a => HasConst(a, n, false))
+            )
+                return false;
+            if (i == parts.Length - 1)
+                return true;
+            c = ConstGet(c, V(n), true).O as RClass ?? throw Err(CTypeError, $"{path} does not refer to class/module");
+        }
     }
 
     static Value HideConstants(RClass c, Value[] names, bool hide)

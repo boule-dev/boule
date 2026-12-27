@@ -2945,6 +2945,20 @@ begin; C.new.t; rescue NoMethodError => e; puts e.message; end
 def t; p yield; rescue NameError, TypeError => e; puts "#{e.class}: #{e.message}"; end
 module Outer; class Inner; X = 1; end; end
 [:"::Outer", :"Outer::Inner", "Outer::Inner", "::Outer", :"", "", :lower, "Outer::", "::", "Outer::::Inner", :Outer].each { |n| t { Object.const_source_location(n).last }; t { Object.const_get(n) } }
+### const_defined_with_a_path
+def t; p yield; rescue NameError, TypeError => e; puts "#{e.class}: #{e.message}"; end
+module Outer; class Inner; X = 1; end; module Mod; end; end; class Sub < Outer::Inner; end
+[:"::Outer", :"Outer::Inner", "Outer::Inner", "::Outer", :"", "", :lower, "Outer::", "::", "Outer::::Inner", :Outer, "Outer::Inner::X", "Outer::Inner::X::Y", "Outer::None::X", "Outer::String", "Outer::Mod::String", "Outer::Inner::String", "Sub::X", "::Sub::X", "a::B", "Outer::b", "@a", "A!", "_A", "É"].each { |n|
+  t { Object.const_defined?(n) }; t { Object.const_defined?(n, false) }; t { Outer.const_defined?(n) }; t { Sub.const_defined?(n, false) } }
+t { Outer.const_defined?(5) }; t { Outer.const_defined?(nil) }; class Named; def to_str = "Outer::Inner"; end; t { Object.const_defined?(Named.new) }
+### const_source_location_and_hidden_methods
+def t; p yield; rescue NameError, TypeError => e; puts "#{e.class}: #{e.message}"; end
+p %i[Nope X String] # CRuby answers nil for names that nobody has used
+module Outer; X = 1; class Inner; end; end; class Sub < Class.new; end; Sub.superclass::X = 1
+["Nope::X", "Outer::Nope::X", "Outer::Nope", "::Nope::X", "Outer::Inner::Nope::X", "Outer::String::X", "Outer::String", "Sub::X", "::Sub::X", "Sub::X::Y"].each { |n| t { Object.const_source_location(n)&.last }; t { Object.const_source_location(n, false)&.last }; t { Outer.const_source_location(n)&.last } }
+module Shown; def m; end; def k; end; end; module Hidden; private def m; end; end
+o = Object.new; o.extend Shown; o.extend Hidden; p o.singleton_methods, o.singleton_methods(false)
+class Up; def self.a; end; def self.b; end; end; class Down < Up; private_class_method :a; end; p Down.singleton_methods, Down.singleton_methods(false), Up.singleton_methods.sort
 ### singleton_methods_and_modules
 module Pre; def pre; end; def self.own; end; end; module Ext; def ext; end; end
 class Up; def self.up; end; end; class Down < Up; extend Ext; def self.down; end; end; Module.prepend Pre
@@ -5790,3 +5804,79 @@ g = {a: 1}
 end
 f = Fiber.new { g.each { |k, v| Fiber.yield k }; g[:free] = 1; :done }
 p f.resume, ((g[:q] = 1) rescue $!.message); f.resume while f.alive?; p g.key?(:free)
+### inspect_of_what_contains_itself
+def show(x) = puts(x.inspect.gsub(/0x\h+/, "0x"))
+class Own; def initialize(a) = @a = a; def inspect = "<#{@a.inspect}>"; end
+class Sub < Array; def inspect = "sub#{super}"; end
+class Obj; def initialize = @a = self; attr_accessor :b; end
+o = Obj.new; show o; o.b = [o]; show o; show [o]; show({ o => o })
+a = []; a << Own.new(a); show a; h = {}; h[1] = Own.new(h); show h; h[h] = a; a << h; show a; show h
+s = Struct.new(:x).new; s.x = [s, Own.new(s)]; show s; D = Data.define(:x); show(D.new(a)); S = Struct.new(:x); s = S.new; s.x = s; show s
+t = Set[1]; t << t; show t; t << [t]; show t
+u = Sub.new; u << u; show u; show [u]
+class Bad; def inspect = raise("bad"); end
+2.times { begin; [Bad.new].inspect; rescue => e; p e; end }; b = [Bad.new]; begin; b.inspect; rescue; end; b[0] = 1; show b
+f = Fiber.new { show o; a.inspect }; f.resume
+Thread.current[:__recursive_key__] = { inspect: { a => true }.compare_by_identity }; show a; show [a]; show [1]
+### own_inspect_of_builtin_types
+class Sub < Array; def inspect = "s"; end; p Sub.new, [Sub.new]; class H < Hash; def inspect = "h"; end; p H.new, [H.new]; class T < String; def inspect = "t"; end; p T.new, [T.new];
+class Integer; def inspect = "I"; end; p 1, [1], 2**70, "#{[1]}"
+class NilClass; def inspect = "N"; end; p nil, [nil]; module M; def inspect = "m#{super}"; end
+a = "x"; a.extend M; p a, [a]; class Hash; prepend M; end; p({ 1 => :a });
+class Symbol; def inspect = "S"; end; p :a, { a: :b }, { "a": 1 }; class Float; alias old inspect; def inspect = "F" + old; end; p 1.5, [2.5]
+class Array; def inspect = "A#{size}"; end; p [1], {a: [1]}, "#{[[]]}", [1].to_s; class Hash; def to_s = "H"; end; p({}, [{}]); puts "#{{}}"
+### pp
+x = { name: "a" * 40, list: (1..30).to_a, nested: { b: "c" * 50 } }
+p pp(x).equal?(x), pp, pp(1, 2)
+class Own; def initialize(a) = @a = a; def inspect = "<#{@a.inspect}>"; end
+class Obj; def initialize = (@a = self; @b = "b" * 70); end
+a = [Own.new(nil)]; a << a << Own.new(a); pp a
+puts Obj.new.pretty_inspect.gsub(/0x\h+/, "0x"), PP.singleline_pp({ a => a }, +"")
+S = Struct.new(:first, :second); s = S.new("f" * 50, "g" * 50); s.second = [s]; pp s
+D = Data.define(:first, :second); pp D.new("f" * 50, "g" * 50), Set["a" * 50, "b" * 50]
+class Mine; def pretty_print(q) = q.group(1, "<", ">") { q.text "x" * 60; q.breakable; q.pp [1, 2] }; end; pp Mine.new, [Mine.new]
+### block_given_under_another_name
+class K; alias_method :given!, :block_given?; private :given!; def f = block_given?; end
+p K.new.f, K.new.f {}, Kernel.private_method_defined?(:block_given?), K.private_method_defined?(:given!), K.new.respond_to?(:block_given?)
+### gem_logger
+require "logger"; require "stringio"
+io = StringIO.new; l = Logger.new(io, level: :info, progname: "x"); l.debug("no"); l.info("a"); l.warn { "b" }; l.error(RuntimeError.new("c")); l.add(Logger::FATAL, nil, "d"); l << "raw\n"
+puts io.string.gsub(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6} #\d+/, "TIME"); p l.info?, l.debug?, l.level; l.level = "error"; p l.level, l.warn("z")
+begin; l.level = "nothing"; rescue => e; p e; end; l.with_level(:debug) { p l.level }; l.datetime_format = "%Y"; l.fatal("y"); p io.string.lines.last.sub(/\d{4} #\d+/, "T")
+### gem_ostruct
+require "ostruct"
+o = OpenStruct.new(a: 1, "b" => 2); o.c = [o]; p o, o.a, o[:b], o["c"].size, o.nothing, o.to_h.keys, o.respond_to?(:a), o.respond_to?(:x=), o.dig(:c, 0, :a), o == o.dup, o.each_pair.to_a.size
+p o.delete_field(:a), o.a, (o.delete_field(:zz) rescue $!.class), o.delete_field(:zz) { 5 }, o.eql?(OpenStruct.new), o.to_h { |k, v| [k.to_s, 1] }
+o.freeze; begin; o.d = 1; rescue => e; p e.class; end; begin; OpenStruct.new.foo(1); rescue => e; p e.class; end; q = OpenStruct.new(class: 1, method: 2, then: 3); p q.class, q.method, q.then, q.class!
+### files_and_directories
+require "fileutils"; require "tmpdir"; require "tempfile"
+def t; p yield; rescue SystemCallError, ArgumentError, IOError => e; puts "#{e.class}: #{e.message.gsub(Dir.pwd, "PWD")}"; end
+Dir.mktmpdir { |d| Dir.chdir(d) {
+  FileUtils.mkdir_p %w[a/b c]; FileUtils.touch "a/b/f", mtime: Time.at(5); File.write "g", "gg"; t { File.mtime("a/b/f").to_i }
+  t { FileUtils.cp "g", "c" }; t { FileUtils.cp_r "a", "c", preserve: true }; t { File.mtime("c/a/b/f").to_i }; t { FileUtils.mv "g", "h" }; t { FileUtils.ln_s "h", "l" }; t { File.readlink "l" }; t { FileUtils.cp "none", "x" }; t { FileUtils.mkdir "a" }; t { FileUtils.rmdir "a" }
+  t { FileUtils.chmod "u=rw,go=", "h" }; t { "%o" % File.stat("h").mode }; t { FileUtils.install "h", "i", mode: 0755 }; t { "%o" % File.stat("i").mode }; t { FileUtils.compare_file "h", "i" }; t { FileUtils.uptodate? "h", %w[none] }
+  $stderr = $stdout; t { FileUtils.rm_r "c", noop: true, verbose: true }; t { FileUtils.mkdir_p "q/r", verbose: true, mode: 0700 }; t { FileUtils.rm_rf "a" }; t { FileUtils.remove_entry_secure "c" }; t { Dir.glob("**/*").sort }; t { FileUtils.rm "none" }; t { FileUtils.rm_f "none" } } }
+f = Tempfile.new(["a", ".x"]); t { [f.path[/\.x\z/], f.length, f.print("abc"), f.length, File.exist?(f.path)] }; n = f.path; t { f.close! }; t { [File.exist?(n), f.path] }
+t { Tempfile.create { |g| n = g.path; g.class } }; t { File.exist?(n) }; t { Tempfile.create(anonymous: true) { |g| g.write "z"; g.rewind; [g.read, g.class] } }; t { Tempfile.open("x") { |g| g.class } }
+### timeouts
+require "timeout"
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { Timeout.timeout(5) { |s| s } }; t { Timeout.timeout(0.02) { sleep } }; t { Timeout.timeout(nil) { 1 } }; t { Timeout.timeout(0) { 2 } }; t { Timeout.timeout(-1) { 2 } }
+t { Timeout.timeout(0.02, ArgumentError) { sleep } }; t { Timeout.timeout(0.02, ArgumentError, "mine") { loop {} } }
+t { Timeout.timeout(0.02) { begin; sleep; rescue => e; :caught; ensure; puts "ensure"; end } }; t { Timeout.timeout(1) { Timeout.timeout(0.02) { sleep } } }; t { Timeout.timeout(0.02) { Timeout.timeout(1) { sleep } } }
+t { 20.times.map { |i| Thread.new { Timeout.timeout(0.02) { i.odd? ? sleep : i } rescue :late } }.map(&:value) }; t { Thread.new { Timeout.timeout(1) { Queue.new.pop(timeout: 0.01) } }.value }
+### frozen_inspect_changes_itself
+def t = begin; p yield; rescue => e; puts "#{e.class}: #{e.message}"; end
+o = Object.new; def o.inspect = @a = 1
+def o.m = @a = 2
+o.freeze; 2.times { t { o.m } }
+class A < Array; def inspect = (self << 1); end
+a = A.new.freeze; t { a << 1 }
+a = [1]; a << a; a.freeze; t { a << 1 }
+### rmdir_of_a_dot
+require "fileutils"
+Dir.mkdir("x"); Dir.mkdir("x/y"); File.write("x/f", "")
+def t = begin; p yield; rescue SystemCallError => e; puts "#{e.class}: #{e.message}"; end
+t { Dir.rmdir("x") }; t { Dir.rmdir("x/y/.") }; t { Dir.rmdir("x/f") }; t { Dir.rmdir("nope") }
+FileUtils.rm_rf("x/."); p Dir.exist?("x"), Dir.children("x")
+t { Dir.rmdir("x/") }; p Dir.exist?("x")
