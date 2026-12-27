@@ -372,7 +372,7 @@ extension. A program with the gem installed gets the same files: for engines it 
 
 - Changed in the gem's files: `types.rb` and `dynamic_library.rb` do not need `File.open` and `File.binread`; `platform.rb` asks `RUBY_PLATFORM`, not
   `RbConfig`; `library.rb` and `variadic.rb` define methods with blocks, because files with strings of code cannot be cached; `ffi.rb` has
-  nothing about `fork`. Not included: `ffi/tools`, and `types.conf` of other platforms.
+  nothing about `fork`. Not included: `ffi/tools`, and `types.conf` of platforms on which Boule does not run.
 - Changed in Fiddle: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks.
 - `FfiCompiler` emits a method for each signature that converts the arguments and calls the function with `calli`. The same signature in
   another place shares it. A struct by value is a .NET struct with the same fields at the same offsets, from which the JIT works out the
@@ -382,7 +382,10 @@ extension. A program with the gem installed gets the same files: for engines it 
   until the call to C returns. Until then further callbacks return zero without running. If C calls from a thread of its own, the error is printed.
 - `FFI.errno` is saved after each call and put back before the next, because .NET calls C in between.
 - .NET cannot call functions with `...` on Unix. On x64 they need the number of vector registers in `al`, which a few bytes of machine code set
-  (`FfiVariadic`). This does not work where the system forbids new executable memory. On Linux arm64 such a call is like any other.
+  (`FfiVariadic`). This does not work where the system forbids new executable memory. On Linux arm64 such a call is like any other. macOS on arm64
+  wants everything that `...` stands for on the stack: zeros fill the registers that are left, and the rest is passed as 64-bit integers. On Windows
+  numbers with a point go where integers would go. A struct for `...` raises NotImplementedError on both. Windows on arm64
+  uses the registers for integers also for what comes before the `...`; that follows Microsoft's documentation and has never run.
 - There is no lock like CRuby's, so other threads run during every call and `blocking: true` changes nothing.
 
 ## Objects in C

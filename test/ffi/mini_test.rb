@@ -58,7 +58,12 @@ module Test
   end
 end
 module Fiddle
-  LIBC_SO, LIBM_SO = "libc.so.6", "libm.so.6"
+  LIBC_SO, LIBM_SO =
+    case RUBY_PLATFORM
+    when /darwin/ then ["/usr/lib/libSystem.B.dylib"] * 2
+    when /mingw/ then ["ucrtbase.dll"] * 2
+    else ["libc.so.6", "libm.so.6"]
+    end
   class TestCase < Test::Unit::TestCase
     def setup
       @libc = Fiddle.dlopen(LIBC_SO)

@@ -55,7 +55,7 @@ if o.spec:
     specs = (o.spec / "spec/ffi").resolve()
     out = ARTIFACTS / "ffi"
     out.mkdir(parents=True, exist_ok=True)
-    library = out / "libtest.so"
+    library = out / ("libtest.dylib" if sys.platform == "darwin" else "libtest.so")
     sources = [p for p in sorted((specs / "fixtures").glob("*.c")) if p.name != "PipeHelperWindows.c"]
     subprocess.run(shlex.split(os.environ.get("CC", "cc")) + ["-shared", "-fPIC", "-w", "-o", str(library), *map(str, sources), "-lpthread", "-lm"], check=True)
     # these fork, compact CRuby's heap or need bigdecimal, which Boule does not have

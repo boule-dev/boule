@@ -1,12 +1,14 @@
-# Calls C libraries without a line of C. Linux on x64 and arm64 only so far.
+# Calls C libraries without a line of C.
 require "ffi"
 
 module C
   extend FFI::Library
-  ffi_lib FFI::Library::LIBC
+  # Windows has other names for some functions, and snprintf only in its older C library
+  windows = FFI::Platform.windows?
+  ffi_lib windows ? "msvcrt" : FFI::Library::LIBC
 
   attach_function :strlen, [:string], :size_t
-  attach_function :snprintf, [:pointer, :size_t, :string, :varargs], :int
+  attach_function :snprintf, windows ? :_snprintf : :snprintf, [:pointer, :size_t, :string, :varargs], :int
 
   # a C function that calls a block
   callback :compare, [:pointer, :pointer], :int
@@ -18,7 +20,7 @@ module C
   end
   attach_function :div, [:int, :int], Division.by_value
 
-  attach_function :open, [:string, :int], :int
+  attach_function :open, windows ? :_open : :open, [:string, :int], :int
 end
 
 puts C.strlen("hello")
@@ -41,5 +43,5 @@ rescue => e
   puts "rescued: #{e.message}"
 end
 
-C.open("/no/such/file", 0)
+C.open("no-such-file", 0)
 puts SystemCallError.new("open", FFI.errno).message

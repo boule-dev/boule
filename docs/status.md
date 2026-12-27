@@ -165,8 +165,8 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - .NET on macOS has no AES-CCM, and speaks TLS up to version 1.2 there
 - `Thread#raise` and `kill` reach a thread that waits for a file on Linux and macOS, and not one that writes to a full `$stdout`
 - With `universal_newline`, `getc` turns `"\r\r"` into two line ends. CRuby drops one, and sometimes a character after a single `"\r"`
-- `ffi` and `fiddle`: Linux on x64 and arm64 only (arm64 tested in an emulator). No `long double`, no `ffi/tools`, and `Fiber.yield` in a block that C calls raises a `FiberError`. The
-  gem's own specs (`test/ffi/run.py --spec`): 4968 pass, of 4996 on CRuby. Fiddle's tests (`--fiddle`): 192, of 214. The rest need parts of
+- `ffi` and `fiddle`: x64 and arm64 only (Linux on arm64 tested in an emulator, Windows in Wine, macOS on arm64). No `long double`, no `ffi/tools`, and `Fiber.yield` in a block that C calls raises a `FiberError`. The
+  gem's own specs (`test/ffi/run.py --spec`): 4982 pass on Linux, of 4996 on CRuby. Fiddle's tests (`--fiddle`, Ruby 3.4.8): 168, and two files stop at `ObjectSpace.each_object`. The rest need parts of
   Ruby outside FFI, such as `ObjectSpace.memsize_of`, or symbols of CRuby itself
 - Finalizers run on a thread of their own, and not at exit
 - .NET itself needs descriptors to start a thread and to load a part of itself. A program that has used up all of them, and still holds them, can get other errors than `Errno::EMFILE`, or hang
