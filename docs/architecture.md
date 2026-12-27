@@ -267,10 +267,28 @@ of `refine`. There every call goes through `RT.LookIn` instead of `RT.Look`. All
 ## Fibers
 
 The `ACall*` bodies are .NET runtime-async methods. Code inside a Fiber runs those, so `Fiber.yield` can suspend at any depth. A
-Fiber cannot suspend across an ordinary C# frame, nor across a Ruby method or block of more than `LargeMethod` bytes of IL (a `case` with 60 or more
-branches, for example): the async body of those only calls the ordinary one, because the JIT needs gigabytes for a real one. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
+Fiber cannot suspend across an ordinary C# frame. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
 both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose,
 or calling the block is the last thing it does: then `ACall*` only has to await that call, as in `HashFetch`.
+
+### Large methods in a Fiber
+
+The JIT follows at most 1,024 locals. In an async method with more, it keeps everything at each await, and the size of the code, the time and the memory
+for it grow with the third power: a `case` with 90 branches took 55 seconds and 1.1 GB. So if the ordinary body of a method or block has more
+than `LargeMethod` bytes of IL, `Pieces` divides the async one into several async methods. The method of a piece is named like the body, with `(fiber 3)` at the end.
+
+- The body is emitted twice, first only to measure how much IL each node takes (a `BodyWriter` without an `ILGenerator`). From that, `Pieces.Divide` decides which nodes get
+  a method of their own. Of long lists of statements, of the branches of a `case` and of the elements of an Array it takes groups.
+- All pieces share the variables: those that closures use are in the Env anyway, which is never made late here, and the others are in an array, not in locals of the method.
+  Temporary values stay locals. A piece must not use one of the method around it (`Pieces.Holds`).
+- A `return`, `break`, `next`, `redo` or `retry` that leaves a piece writes its number to the first place of that array and returns. The method that called the
+  piece then does the jump, or leaves in the same way if it is a piece, too (`Fn.LeavePiece`, `CallPiece`).
+- Calls with a block do not become loops in there, small methods do not become part of it, and loops are not typed. The ordinary body has all of that.
+- In backtraces, the frames from a piece to the body are one line (`Backtrace.Raw`).
+- What cannot be divided is a single call, Hash or String with hundreds of arguments, elements or interpolations that are calls themselves. The async body of such a method only calls the ordinary one, and
+  `Fiber.yield` in it raises a FiberError. The same goes for the last part of a file with more than 50,000 constants and call sites.
+- `BOULE_PIECES=1` divides every body into the smallest possible pieces. `test/differential/pieces.py` runs the snippets that way. Run it when you change something in
+  `Pieces`, or when you emit code that keeps something in a local over several nodes or jumps in a new way.
 
 ## Core classes
 

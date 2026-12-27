@@ -1,0 +1,133 @@
+### large_methods_yield
+# Fiber.yield in methods that are too large for one async method
+def show(name, *args, &b)
+  f = Fiber.new { __send__(name, *args, &b) }
+  got = []
+  got << f.resume(got.size) while f.alive?
+  puts "#{name}: #{got.inspect}"
+rescue => e
+  puts "#{name}: #{got.inspect} #{e.class} #{e.message}"
+end
+def many(n) = (0...n).map { |i| yield i }.join("\n")
+eval <<~CODE
+  def branches(x)
+    case x
+    #{many(300) { |i| "when #{i} then a = [x, #{i}, Fiber.yield(#{i})]; a << Fiber.yield(a.sum); a" }}
+    when String, *["a", :b] then return Fiber.yield(x)
+    else yield(Fiber.yield(:none))
+    end
+  end
+  def patterns(x)
+    case x
+    #{many(200) { |i| "in [#{i}, y] if y == #{i} then Fiber.yield(y); [#{i}, y]\nin {k#{i}: z} then Fiber.yield(z)" }}
+    in {q:, **more} then [q, more, Fiber.yield(q)]
+    end
+  end
+  def chain(x)
+    if x == :never then 0
+    #{many(300) { |i| "elsif x == #{i} then b = Fiber.yield(#{i}); b.to_s * 2" }}
+    else raise ArgumentError, "no \#{x}" end
+  end
+  def statements(x)
+    sum = 0
+    #{many(400) { |i| "sum += x.fetch(#{i % 3}, 1).to_i" }}
+    sum += Fiber.yield(sum)
+    #{many(400) { |i| "sum -= x.fetch(#{i % 3}, 1).to_i" }}
+    [sum, binding.local_variables]
+  end
+  def elements(x) = [#{many(500) { |i| "x.succ," }} :sym, Fiber.yield(1), *Fiber.yield([2]), k: Fiber.yield(3)].last(5)
+CODE
+show :branches, 3
+show :branches, 299
+show :branches, "a"
+show(:branches, :c) { |x| [x, Fiber.yield(:in)] }
+show :patterns, [150, 150]
+show :patterns, [150, 1]
+show :patterns, {k7: 1}
+show :patterns, {q: 1, r: 2}
+show :chain, 299
+show :chain, 300
+show :statements, [1, 2, 3]
+show :elements, 1
+
+### large_methods_jumps
+# return, break, next, redo, retry, throw and ensure in the pieces of a method
+def many(n) = (0...n).map { |i| yield i }.join("\n")
+FILL = many(150) { |i| "log << [i, #{i}, log.size].sum if i > 1000" }
+eval <<~CODE
+  def jumps(kind)
+    log = []
+    i = again = 0
+    result = while true
+      i += 1
+      #{FILL}
+      next if i == 1
+      begin
+        #{FILL}
+        log << Fiber.yield([kind, i])
+        case kind
+        when :return then return [:returned, log]
+        when :break then break [:broken, i]
+        when :next then (kind = :break; next)
+        when :redo then (kind = :break; redo) if (again += 1) == 1
+        when :raise then raise "error \#{again += 1}"
+        when :throw then throw :out, [:thrown, Fiber.yield(:last)]
+        when :block then [1, 2].each { |x| #{FILL}; return [:from_block, Fiber.yield(x)] if x == 2 }
+        end
+        #{FILL}
+      rescue RuntimeError => e
+        #{FILL}
+        log << Fiber.yield([e.message, $!.message])
+        retry if again < 3
+        kind = :break
+      else
+        log << :else
+      ensure
+        #{FILL}
+        log << Fiber.yield([:ensure, $!])
+      end
+    end
+    [result, i, again, $!, log]
+  end
+CODE
+%i[return break next redo raise throw block].each do |kind|
+  f = Fiber.new { catch(:out) { jumps(kind) } }
+  got = []
+  got << f.resume(got.size) while f.alive?
+  p got
+end
+
+### large_methods_deconstruct
+# deconstruct is called once for a case, however many branches there are
+class Parts
+  def initialize(*all) = @all = all
+  def deconstruct = (puts "deconstruct"; @all)
+end
+eval "def find(x)\ncase x\n#{(0...300).map { |i| "in [#{i}, a, b] then Fiber.yield(a) + b\n" }.join}in [_, _] then 2\nend\nend"
+[Parts.new(299, 1, 2), Parts.new(1, 2)].each do |x|
+  f = Fiber.new { find(x) }
+  p f.resume
+  p f.resume(5) if f.alive?
+end
+
+### large_methods_backtrace
+# a method has one line in a backtrace, however many pieces it has
+def places = caller_locations(0).first(4).map { |l| [l.lineno, l.base_label] }
+eval <<~CODE, binding, "large.rb", 1
+  def outer(n)
+    #{(0...300).map { |i| "x = [n, #{i}].sum" }.join("\n  ")}
+    case n
+    #{(0...100).map { |i| "when #{1000 + i} then [n, #{i}].sum; x = Fiber.yield(n)" }.join("\n  ")}
+    when 0 then
+      [places,
+        (raise "here" rescue $!.backtrace.first(3).map { |x| x[/\d+/] }
+        ), Fiber.yield(1)]
+    else
+      outer(n -
+        1)
+    end
+  end
+CODE
+f = Fiber.new { outer(2) }
+f.resume
+puts f.resume

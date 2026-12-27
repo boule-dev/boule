@@ -505,7 +505,7 @@ public class DotNetTests
         // .NET wraps what a comparison throws
         Assert.IsType<InvalidOperationException>(Record.Exception(() => Ruby.Eval("$l.Sort { raise 'boom' }")));
         Assert.Equal("FiberError", Fails("Fiber.new { $l.FindAll { Fiber.yield } }.resume").ClassName);
-        Ruby.Eval("eval \"def very_large\\n#{\"[1, Array.new(1), Array.new(2)].size\\n\" * 300}Fiber.yield\\nend\"");
+        Ruby.Eval("eval \"def very_large\\n{#{(0...500).map { |i| \"k#{i}: Array.new(1),\" }.join}}\\nFiber.yield\\nend\"");
         Assert.Contains("can't yield in 'very_large', which is too large", Fails("Fiber.new { very_large }.resume").Message);
         Assert.Equal("ArgumentError", Fails("$l.FindAll(->(a, b) { true })").ClassName);
     }

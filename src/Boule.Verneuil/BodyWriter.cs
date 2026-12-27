@@ -17,6 +17,7 @@ namespace Boule.Verneuil;
 /// also moves a call into the next statement if that is the only one to use its value, and the call loses its own place.
 /// Calls of GC.KeepAlive before and after a call prevent both: they return nothing, and nothing moves past them.
 /// </remarks>
+/// <param name="il">Null only measures the code.</param>
 sealed class BodyWriter(ILGenerator il)
 {
     static readonly MethodInfo KeepAlive = typeof(GC).GetMethod(nameof(GC.KeepAlive));
@@ -25,13 +26,22 @@ sealed class BodyWriter(ILGenerator il)
     int depth; // of the stack
     bool placed = true; // the next call gets a place of its own
 
-    public int ILOffset => il.ILOffset;
+    readonly ILGenerator spare = il == null ? new DynamicMethod("", null, null).GetILGenerator() : null; // for its labels and locals
+    int size; // without an il
+
+    public int ILOffset => il?.ILOffset ?? size;
+
+    /// <summary>How many awaits there are.</summary>
+    public int Awaits { get; private set; }
+
+    void Count(OpCode op, int operand) => size += op.Size + operand;
 
     /// <summary>A call for the JIT, but in optimised code at most the instruction that makes the null.</summary>
     void Fence()
     {
-        il.Emit(Ldnull);
-        il.Emit(Call, KeepAlive);
+        il?.Emit(Ldnull);
+        il?.Emit(Call, KeepAlive);
+        size += 6;
         placed = true;
     }
 
@@ -41,23 +51,39 @@ sealed class BodyWriter(ILGenerator il)
         bool awaits = m.DeclaringType == typeof(AsyncHelpers);
         if (!placed && !awaits)
             Fence();
-        il.Emit(op, m);
+        il?.Emit(op, m);
+        Count(op, 4);
+        if (awaits)
+            Awaits++;
         depth -= m.GetParameters().Length + (m.IsStatic ? 0 : 1) - (m.ReturnType == typeof(void) ? 0 : 1);
         placed = depth == 0 || m.ReturnType == typeof(void);
         if (m.ReturnType == typeof(Value) && (m.MethodImplementationFlags & MethodImplAttributes.AggressiveInlining) == 0)
             Fence();
     }
 
+    /// <summary>Calls a method of a type that is not complete yet, so it cannot be asked for its parameters.</summary>
+    /// <param name="values">How many it takes from the stack. It leaves one.</param>
+    public void EmitCall(MethodBuilder m, int values)
+    {
+        if (!placed)
+            Fence();
+        il?.Emit(Call, m);
+        Count(Call, 4);
+        Moved(1 - values);
+    }
+
     public void Emit(OpCode op, ConstructorInfo c)
     {
-        il.Emit(op, c);
+        il?.Emit(op, c);
+        Count(op, 4);
         // the constructors that the compiler makes itself have no parameters
         Moved(1 - (c is ConstructorBuilder ? 0 : c.GetParameters().Length));
     }
 
     public void Emit(OpCode op, LocalBuilder l)
     {
-        il.Emit(op, l);
+        il?.Emit(op, l);
+        Count(op, 2);
         Moved(op == Stloc ? -1 : 1);
     }
 
@@ -94,7 +120,8 @@ sealed class BodyWriter(ILGenerator il)
 
     public void Emit(OpCode op)
     {
-        il.Emit(op);
+        il?.Emit(op);
+        Count(op, 0);
         if (op == Ret)
             AtLabel(0);
         else
@@ -103,43 +130,50 @@ sealed class BodyWriter(ILGenerator il)
 
     public void Emit(OpCode op, int v)
     {
-        il.Emit(op, v);
+        il?.Emit(op, v);
+        Count(op, 4);
         Moved(op);
     }
 
     public void Emit(OpCode op, long v)
     {
-        il.Emit(op, v);
+        il?.Emit(op, v);
+        Count(op, 8);
         Moved(op);
     }
 
     public void Emit(OpCode op, double v)
     {
-        il.Emit(op, v);
+        il?.Emit(op, v);
+        Count(op, 8);
         Moved(op);
     }
 
     public void Emit(OpCode op, string v)
     {
-        il.Emit(op, v);
+        il?.Emit(op, v);
+        Count(op, 4);
         Moved(op);
     }
 
     public void Emit(OpCode op, Type v)
     {
-        il.Emit(op, v);
+        il?.Emit(op, v);
+        Count(op, 4);
         Moved(op);
     }
 
     public void Emit(OpCode op, FieldInfo v)
     {
-        il.Emit(op, v);
+        il?.Emit(op, v);
+        Count(op, 4);
         Moved(op);
     }
 
     public void Emit(OpCode op, Label l)
     {
-        il.Emit(op, l);
+        il?.Emit(op, l);
+        Count(op, 4);
         Moved(op);
         depths[l] = op == Leave ? 0 : depth;
         if (op.FlowControl == FlowControl.Branch)
@@ -148,19 +182,20 @@ sealed class BodyWriter(ILGenerator il)
 
     public void Emit(OpCode op, Label[] labels)
     {
-        il.Emit(op, labels);
+        il?.Emit(op, labels);
+        Count(op, 4 + 4 * labels.Length);
         Moved(op);
         foreach (var l in labels)
             depths[l] = depth;
     }
 
-    public LocalBuilder DeclareLocal(Type t) => il.DeclareLocal(t);
+    public LocalBuilder DeclareLocal(Type t) => il?.DeclareLocal(t) ?? spare.DeclareLocal(t is TypeBuilder ? typeof(object) : t);
 
-    public Label DefineLabel() => il.DefineLabel();
+    public Label DefineLabel() => (il ?? spare).DefineLabel();
 
     public void MarkLabel(Label l)
     {
-        il.MarkLabel(l);
+        il?.MarkLabel(l);
         AtLabel(depths.GetValueOrDefault(l, depth));
     }
 
@@ -171,35 +206,40 @@ sealed class BodyWriter(ILGenerator il)
     }
 
     public void MarkSequencePoint(ISymbolDocumentWriter doc, int line, int col, int endLine, int endCol) =>
-        il.MarkSequencePoint(doc, line, col, endLine, endCol);
+        il?.MarkSequencePoint(doc, line, col, endLine, endCol);
 
     public void BeginExceptionBlock()
     {
-        il.BeginExceptionBlock();
+        il?.BeginExceptionBlock();
+        size += 5; // about what this adds to leave the block
         AtLabel(0);
     }
 
     public void BeginExceptFilterBlock()
     {
-        il.BeginExceptFilterBlock();
+        il?.BeginExceptFilterBlock();
+        size += 5; // about what this adds to leave the block
         AtLabel(1);
     }
 
     public void BeginCatchBlock(Type t)
     {
-        il.BeginCatchBlock(t);
+        il?.BeginCatchBlock(t);
+        size += 5; // about what this adds to leave the block
         AtLabel(1);
     }
 
     public void BeginFinallyBlock()
     {
-        il.BeginFinallyBlock();
+        il?.BeginFinallyBlock();
+        size += 5; // about what this adds to leave the block
         AtLabel(0);
     }
 
     public void EndExceptionBlock()
     {
-        il.EndExceptionBlock();
+        il?.EndExceptionBlock();
+        size += 5; // about what this adds to leave the block
         AtLabel(0);
     }
 }

@@ -185,8 +185,8 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   runtime-async of .NET 11
 - Threads that change the same String without a Mutex can lose text or get an error. In CRuby each single operation is safe, as it is here
   for Array and Hash ([how](architecture.md#arrays-and-hashes-shared-by-threads))
-- `sort {}`, `scrub {}` and `unpack {}` are C#, so a Fiber cannot yield across them. Nor can it yield in a method or block of more than 20,000 bytes of
-  IL, such as a `case` with 70 branches that make four objects each
+- `sort {}`, `scrub {}` and `unpack {}` are C#, so a Fiber cannot yield across them. Nor can it yield in a method with a Hash,
+  a call or a String that has hundreds of elements, arguments or interpolations which are calls themselves
 
 ## Performance
 

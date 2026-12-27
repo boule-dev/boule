@@ -61,6 +61,9 @@ public sealed class Compiler
 
     static readonly Dictionary<MethodName, MethodInfo> methods = new();
 
+    // A class can have 65,535 fields. The async body of a large method does without rather than take the last ones.
+    const int MostConstants = 50_000;
+
     internal FieldBuilder Const(object o)
     {
         var f = K.DefineField(
@@ -1615,6 +1618,7 @@ public sealed class Compiler
         List<InlineBlock> blocks = null;
         var label = Label(s);
         MethodBuilder large = null; // the ordinary body, if it is large
+        Pieces pieces = null;
         foreach (var asy in new[] { false, true })
         {
             var sig = new List<Type> { V, typeof(Proc) };
@@ -1650,9 +1654,17 @@ public sealed class Compiler
             );
             var g = mb.GetILGenerator();
             // At each call the async body keeps all that the JIT has not found out to be unused, and in a large method that is
-            // everything: megabytes of code, minutes and gigabytes to make them. So there it only calls the other body, and
-            // Fiber.yield raises a FiberError in that.
+            // everything: megabytes of code, minutes and gigabytes to make them. So it is divided. If that does not help, it only
+            // calls the other body, and Fiber.yield raises a FiberError in that.
             if (asy && large != null)
+            {
+                pieces = new(t, label);
+                var measured = new BodyWriter(null);
+                pieces.Begin(node, measured);
+                new Fn(this, measured, true, s, ef, pieces).Body(ps, names, simple, body);
+                pieces.End(measured);
+            }
+            if (pieces != null && (pool.Count + pieces.Constants > MostConstants || !pieces.Divide()))
             {
                 for (int i = 0; i <= sig.Count; i++)
                     g.Emit(Ldarg, (short)i);
@@ -1661,13 +1673,17 @@ public sealed class Compiler
                 (tables[1], starts[1]) = ([], []);
                 break;
             }
-            var fn = new Fn(this, g, asy, s, ef);
+            var fn = new Fn(this, new(g), asy, s, ef, pieces);
             tables[asy ? 1 : 0] = fn.Lines;
             fn.Body(ps, names, simple, body);
-            if (g.ILOffset > LargeMethod)
+            if (g.ILOffset > Pieces.Limit)
                 large = mb;
             starts[asy ? 1 : 0] = fn.BlockStarts;
-            blocks = fn.InlineBlocks; // both variants have the same ones
+            if (pieces == null)
+                blocks = fn.InlineBlocks; // both variants have the same ones
+            else
+                foreach (var (index, lines) in pieces.Lines)
+                    tables[1].AddRange(lines.Select(x => (FrameInfo.OffsetIn(index, x.Offset), x.Line)));
         }
         if (ef != null && File != FrameInfo.Prelude && CellHome(s) is { HasCell: true } home && home != s)
         {
@@ -1678,7 +1694,7 @@ public sealed class Compiler
                 []
             );
             t.DefineMethodOverride(mb, Method(typeof(Proc), nameof(Proc.Cell)));
-            new Fn(this, mb.GetILGenerator(), false, s, ef).ReturnCell(home);
+            new Fn(this, new(mb.GetILGenerator()), false, s, ef).ReturnCell(home);
         }
         var info = (
             label,
@@ -1718,9 +1734,9 @@ public sealed class Compiler
 
     /// <summary>
     /// In bytes of IL. A `case` with 65 branches that each make four objects is that large. The first call of such a method in a Fiber
-    /// took more than 10 s and 600 MB with an async body.
+    /// took more than 10 s and 600 MB with an async body in one piece.
     /// </summary>
-    const int LargeMethod = 20_000;
+    internal const int LargeMethod = 20_000;
 
     /// <summary>The parameters of a method, and whether it uses a block.</summary>
     internal static string WordsOf(DefNode method)
@@ -1903,15 +1919,16 @@ sealed partial class Fn
         )
         .MakeGenericMethod(V);
 
-    public Fn(Compiler c, ILGenerator il, bool a, Scope sc, FieldBuilder e)
+    public Fn(Compiler c, BodyWriter writer, bool a, Scope sc, FieldBuilder e, Pieces divided = null)
     {
         C = c;
         ownFile = c.File;
-        g = new(il);
+        g = writer;
+        pieces = divided;
         A = a;
         s = root = sc;
         ef = e;
-        here[sc] = own = new Here { Lazy = c.Plan.HasLazyEnv(sc) };
+        here[sc] = own = new Here { Lazy = divided == null && c.Plan.HasLazyEnv(sc) }; // the pieces need the same one
     }
 
     public readonly List<(int Offset, int Line)> Lines = new();
@@ -2039,7 +2056,12 @@ sealed partial class Fn
             g.Emit(Ldarg_2);
     }
 
-    void K(object o) => g.Emit(Ldsfld, C.Const(o));
+    void K(object o)
+    {
+        if (Measures)
+            pieces.Constants++;
+        g.Emit(Ldsfld, Measures ? null : C.Const(o));
+    }
 
     void Str(string x) => g.Emit(Ldstr, x);
 
@@ -2196,6 +2218,8 @@ sealed partial class Fn
             g.Emit(Ldflda, f);
             R("GetSlot");
         }
+        else if (pieces != null)
+            LoadPlace(pieces.PlaceOf(q, n));
         else
             L(Loc(n, q));
     }
@@ -2229,6 +2253,8 @@ sealed partial class Fn
             R("SetSlot");
             g.MarkLabel(end);
         }
+        else if (pieces != null)
+            StorePlace(pieces.PlaceOf(q, n), v);
         else
         {
             L(v);
@@ -2241,7 +2267,7 @@ sealed partial class Fn
         if (loc.TryGetValue(new(q, n), out var l))
             return l;
         l = loc[new(q, n)] = g.DeclareLocal(V);
-        if (C.Doc != null && n != Compiler.Cell && !(n[0] == '*' && n.Length > 1 && char.IsDigit(n[1])))
+        if (C.Doc != null && !Measures && n != Compiler.Cell && !(n[0] == '*' && n.Length > 1 && char.IsDigit(n[1])))
             l.SetLocalSymInfo(n);
         return l;
     }
@@ -2250,7 +2276,7 @@ sealed partial class Fn
     void JumpOut(int depth, Label t, LocalBuilder error = null)
     {
         LocalBuilder outer = null;
-        for (int i = cx.Count - 1; i >= depth; i--)
+        for (int i = cx.Count - 1; i >= Math.Max(depth, around); i--)
         {
             outer = cx[i].Outer ?? outer;
             if (cx[i].Ens)
@@ -2263,6 +2289,13 @@ sealed partial class Fn
                 g.Emit(Leave, cx[i].Entry);
                 return;
             }
+        }
+        if (exits != null && depth <= around)
+        {
+            if (outer != null)
+                RestoreError(outer);
+            LeavePiece(depth, t, error);
+            return;
         }
         if ((error ?? outer) is { } last)
             RestoreError(last);
@@ -2340,7 +2373,7 @@ sealed partial class Fn
         if (s.Env != null)
         {
             own.Env = g.DeclareLocal(s.Env);
-            if (C.Doc != null)
+            if (C.Doc != null && !Measures)
                 own.Env.SetLocalSymInfo("captured"); // locals shared with blocks
             if (own.Lazy)
                 g.Emit(Ldnull);
@@ -2348,13 +2381,24 @@ sealed partial class Fn
                 NewEnv(s);
             St(own.Env);
         }
+        if (pieces != null)
+        {
+            shared = g.DeclareLocal(typeof(Value[]));
+            I(pieces.Places);
+            g.Emit(Newarr, V);
+            St(shared);
+            SetExit(0);
+        }
         foreach (var l in locals.Concat(names).Concat(s.F.Keys.Where(k => k.StartsWith("*flip"))).Distinct())
         {
             if (s.F.ContainsKey(l) && !own.Lazy)
                 continue; // a new Slot is nil
             if (simple && names.Contains(l))
             {
-                Decl(l, s);
+                if (pieces != null)
+                    pieces.PlaceOf(s, l);
+                else
+                    Decl(l, s);
                 continue;
             }
             Nl();
@@ -2701,6 +2745,19 @@ sealed partial class Fn
     /// <summary>Code whose value nobody uses.</summary>
     void S(Node n)
     {
+        if (pieces == null || n == null)
+            Drop(n);
+        else if (pieces.IsCut(n))
+        {
+            CallPiece(n);
+            g.Emit(Pop);
+        }
+        else
+            Measure(n, () => Drop(n));
+    }
+
+    void Drop(Node n)
+    {
         if (n != null)
             Mark(n.Line, n);
         Arrive(n);
@@ -2709,7 +2766,7 @@ sealed partial class Fn
             case not null when typed is { IsTyped: true } && TypedStatement(n):
                 break;
             case StatementsNode x:
-                foreach (var y in x.body)
+                foreach (var y in Parts(x))
                     S(y);
                 break;
             case BeginNode x when typed != null && TypePlan.IsPlain(x):
@@ -2762,6 +2819,16 @@ sealed partial class Fn
 
     void E(Node n)
     {
+        if (pieces == null || n == null)
+            Value(n);
+        else if (pieces.IsCut(n))
+            CallPiece(n);
+        else
+            Measure(n, () => Value(n));
+    }
+
+    void Value(Node n)
+    {
         if (n != null)
             Mark(n.Line, n);
         switch (n)
@@ -2771,7 +2838,7 @@ sealed partial class Fn
                 Nl();
                 break;
             case StatementsNode x:
-                Stmts(x.body);
+                Stmts(Parts(x));
                 break;
             case RationalNode x:
                 K(Number(x));
@@ -2858,7 +2925,7 @@ sealed partial class Fn
                 E(x.variable);
                 break;
             case ArrayNode x:
-                Args(x.elements);
+                Args(pieces?.Divided(x) ?? x.elements);
                 R("ArrLit");
                 break;
             case HashNode x:
@@ -3361,6 +3428,13 @@ sealed partial class Fn
             case HeldNode x:
                 L(x.Value);
                 break;
+            case PlaceNode x:
+                LoadPlace(x.Place);
+                break;
+            case NoBranchNode x:
+                JumpOut(x.Depth, x.Next);
+                Dead();
+                break;
             case ShareableNode x:
                 E(x.Value);
                 Str(x.Name);
@@ -3411,15 +3485,38 @@ sealed partial class Fn
                 var end = g.DefineLabel();
                 var kept = Keep(v);
                 var why = x.conditions.Length == 1 && x.else_clause == null ? T() : null;
-                foreach (InNode i in x.conditions)
+                var none = x.else_clause as NoBranchNode;
+                if (none != null)
                 {
-                    var no = g.DefineLabel();
-                    PatWhy(i.pattern, v, no, why);
-                    E(i.statements);
-                    St(res);
-                    g.Emit(Br, end);
-                    g.MarkLabel(no);
+                    LoadPlace(none.Kept.Value);
+                    St(kept);
                 }
+                var groups = pieces?.Divided(x);
+                if (groups != null)
+                    StorePlace(pieces.PlaceFor(x, "value"), v);
+                foreach (var b in groups ?? x.conditions)
+                {
+                    if (b is not InNode i)
+                    {
+                        int place = pieces.PlaceFor(x, "deconstructed");
+                        StorePlace(place, kept);
+                        Branches(b, x, res, end);
+                        LoadPlace(place);
+                        St(kept);
+                        continue;
+                    }
+                    Measure(i, () =>
+                    {
+                        var no = g.DefineLabel();
+                        PatWhy(i.pattern, v, no, why);
+                        E(i.statements);
+                        St(res);
+                        g.Emit(Br, end);
+                        g.MarkLabel(no);
+                    });
+                }
+                if (none != null)
+                    StorePlace(none.Kept.Value, kept);
                 if (x.else_clause != null)
                 {
                     E(x.else_clause);
@@ -4534,7 +4631,7 @@ sealed partial class Fn
         {
             if (q.Shares)
                 continue;
-            if (q.F.ContainsKey(name) || loc.ContainsKey(new(q, name)))
+            if (q.F.ContainsKey(name) || (pieces?.Has(q, name) ?? loc.ContainsKey(new(q, name))))
                 break; // a block can have a * of its own
             depth++;
         }
@@ -5223,7 +5320,15 @@ sealed partial class Fn
         var end = g.DefineLabel();
         var res = T();
         var p = x.predicate != null ? ET(x.predicate) : null;
-        foreach (WhenNode w in x.conditions)
+        var groups = pieces?.Divided(x);
+        if (groups != null && p != null)
+            StorePlace(pieces.PlaceFor(x, "value"), p);
+        foreach (var b in groups ?? x.conditions)
+            if (b is WhenNode w)
+                Measure(w, () => When(w));
+            else
+                Branches(b, x, res, end);
+        void When(WhenNode w)
         {
             var body = g.DefineLabel();
             var nx = g.DefineLabel();
@@ -6031,7 +6136,7 @@ sealed partial class Fn
             if (C.Lazy)
                 g.Emit(Ldsfld, C.LateBlockField(b));
             else
-                g.Emit(Ldsfld, C.Const(new SavedBlock(C.LateBlockName(b), default)));
+                K(new SavedBlock(C.LateBlockName(b), default));
             if (C.Sc[b].NextEnv() is { } around)
                 LoadEnv(around);
             else
