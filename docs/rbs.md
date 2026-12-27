@@ -19,7 +19,21 @@ To CRuby such types are comments. A program whose types are wrong runs there and
 | command line | `boule run --no-rbs-checks app.rb`, `boule build --no-rbs-checks app.rb` |
 | .NET program | `RubyEngine.Shared.RbsChecks = false` before it loads any Ruby code |
 
-A DLL keeps what was chosen when it was built. The choice covers all files that are compiled, gems too. Boule's own standard library is never checked.
+Gems are checked like the program itself. If the types of one are wrong, leave out only that gem:
+
+| | |
+|---|---|
+| Ruby project | `<ItemGroup><RbsUncheckedGem Include="zeitwerk" /></ItemGroup>` in the `.rbproj`, one for each gem |
+| command line | `boule run --no-rbs-checks=zeitwerk app.rb`, once for each gem. `boule build --library` has the option, too |
+
+The name is that of the gem, as in the Gemfile, and has to be the whole name: `rack` does not include `rack-test`, nor other gems that `rack` needs. A gem that the
+program does not use does not matter. Boule knows the name of a gem from Bundler or RubyGems, also with `path:` and `git:`. If a program adds a
+gem to `$LOAD_PATH` itself, the directory has to be named as RubyGems (`gems/rack-3.2.4`) or Bundler (`bundler/gems/rack-0123456789ab`) does.
+Programs that another one starts do not get its options, as in CRuby. Put them into `RUBYOPT` for that, for example for `boule bundle exec`:
+`RUBYOPT=--no-rbs-checks=zeitwerk`.
+
+A DLL keeps what was chosen when it was built, which covers all files that are compiled, packed gems too. The DLL of `boule build app.rb` only contains
+that one file, so what it requires is checked unless `boule run app.dll` gets the option. Boule's own standard library is never checked.
 
 ## Which types count
 

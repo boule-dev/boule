@@ -63,6 +63,7 @@ class Bundler::Runtime
     Gem.__bundle = bundle
     paths = specs.reverse.flat_map do |spec|
       Gem.loaded_specs[spec.name] ||= spec
+      Primitive.gem_in_use(spec.name, spec.full_gem_path) unless spec.default_gem?
       spec.full_require_paths
     end
     Gem.add_to_load_path(*(paths - $LOAD_PATH))

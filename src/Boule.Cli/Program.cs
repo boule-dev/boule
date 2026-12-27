@@ -19,7 +19,7 @@ static class Program
           boule [options] <file.rb|file.dll> [arguments]
           boule [options] -e <code> [arguments]
           boule run [options] <file.rb|file.dll> [arguments]
-          boule build [--no-rbs-checks] <file.rb> [-o <file.dll>]
+          boule build [--no-rbs-checks[=<gem>]] <file.rb> [-o <file.dll>]
           boule build --library -o <file.dll> [options] <file.rb>...
           boule gem <command> [arguments]
           boule bundle [command] [arguments]
@@ -40,12 +40,13 @@ static class Program
           --enable, --disable    gems, rubyopt, frozen-string-literal
           --backtrace-limit <number>
           --debug                Boule's own: unoptimised, with symbols for a .NET debugger
-          --no-rbs-checks        Boule's own, see below
+          --no-rbs-checks[=<gem>] Boule's own, see below
         The environment variables RUBYOPT, RUBYLIB and RUBYPATH work as in CRuby.
 
         boule gem and boule bundle are CRuby's RubyGems and Bundler, for gems without C extensions.
 
-        Methods with an RBS type raise a TypeError when an argument or what they return does not fit it. --no-rbs-checks turns that off.
+        Methods with an RBS type raise a TypeError when an argument or what they return does not fit it. --no-rbs-checks turns that off,
+        and --no-rbs-checks=<gem> only for one gem. It can be given several times, for more gems.
 
         options of build --library, which makes a DLL that C# and F# can reference:
           --main <file.rb>       the file to run first, by default the one named like the DLL
@@ -55,7 +56,7 @@ static class Program
           --reference <path>     a .NET reference assembly, or a directory of them
           --net-rbs <file.rbs>   write RBS declarations of the .NET types used, for tools such as Steep
           --no-source            do not put the Ruby source into the DLL
-          --no-rbs-checks        methods do not check their RBS types when they run
+          --no-rbs-checks[=<gem>] methods do not check their RBS types when they run, or not those of one gem
           --version <1.2.3.4>    also --file-version, --informational-version, --framework
           @<file>                read arguments from a file, one per line
         """;
@@ -109,9 +110,12 @@ static class Program
 
     static int Command(string[] args)
     {
-        if (args.Length > 1 && args[0] == "build" && args[1] == "--no-rbs-checks")
+        while (args.Length > 1 && args[0] == "build" && (args[1] == "--no-rbs-checks" || GemIn(args[1]) != null))
         {
-            Compiler.RbsChecks = false;
+            if (GemIn(args[1]) is { } gem)
+                Compiler.UncheckedGems.Add(gem);
+            else
+                Compiler.RbsChecks = false;
             args = ["build", .. args[2..]];
         }
         switch (args.FirstOrDefault())
@@ -140,6 +144,9 @@ static class Program
                 return RunCommand(args);
         }
     }
+
+    /// <summary>The name in --no-rbs-checks=name, or null for anything else.</summary>
+    static string GemIn(string option) => option.StartsWith("--no-rbs-checks=") && option[(option.IndexOf('=') + 1)..] is { Length: > 0 } gem ? gem : null;
 
     /// <summary>Does what CRuby's `ruby` does with these arguments.</summary>
     static int RunCommand(string[] args)
@@ -286,7 +293,8 @@ static class Program
 
     static int BuildLibrary(string[] args)
     {
-        var library = new LibraryBuilder();
+        var library = new LibraryBuilder { RbsChecks = Compiler.RbsChecks };
+        library.UncheckedGems.UnionWith(Compiler.UncheckedGems);
         var rest = new Queue<string>(
             args.SelectMany(a => a.StartsWith('@') ? File.ReadAllLines(a[1..]).Where(l => l != "") : [a])
         );
@@ -296,6 +304,8 @@ static class Program
                 library.EmbedSource = false;
             else if (arg == "--no-rbs-checks")
                 library.RbsChecks = false;
+            else if (GemIn(arg) is { } gem)
+                library.UncheckedGems.Add(gem);
             else if (!arg.StartsWith('-'))
                 library.Files.Add(arg);
             else if (!rest.TryDequeue(out var value) || !Set(library, arg, value))

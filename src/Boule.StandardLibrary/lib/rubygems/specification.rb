@@ -172,6 +172,7 @@ class Gem::Specification
     end
     Gem.loaded_specs[name] = self
     Gem::Specification.unresolved_deps.delete(name)
+    Primitive.gem_in_use(name, full_gem_path) unless @own
     Gem.add_to_load_path(*full_require_paths)
     true
   end

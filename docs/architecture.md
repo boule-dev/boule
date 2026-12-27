@@ -558,6 +558,7 @@ The Loader reads the RBS comments of a file, if it can have any, and gives each 
 - A `TypeSite` holds the type as text, which a DLL can store. The classes in it are looked up from the method's `Cref` when a value of a
   class comes that the site does not know yet. It remembers classes that fit; for the first two the check is a comparison.
 - `Compiler.ChecksTypes` decides by file. A library DLL notes the choice for files that have to be compiled from source.
+  For gems that are not to be checked, `GemDirectories` finds the gem of a file: `Gem` and `Bundler` tell it the directory of each gem in use.
 - `LibraryBuilder` replaces short names of .NET types by the full ones, as the file with the constant may not have run.
 
 ## Compatibility of compiled code

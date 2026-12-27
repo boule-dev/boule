@@ -1,3 +1,4 @@
 class Dishes::Price
+  #: (Float) -> String
   def self.format(cents) = "€%.2f" % (cents / 100.0)
 end

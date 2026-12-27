@@ -905,9 +905,9 @@ public sealed class BuilderTests : IDisposable
                 module = "G" + name;
             WriteGem(gem, "1.0", $"require '{gem}/late'\nmodule {module}\n  #: (Integer) -> void\n  def self.a(x) = 1\n  #: () -> misfit(\n  def self.c = 1\nend");
             // binding needs the source when it runs
-            Write($"{gem}/lib/{gem}/late.rb", $"module {module}\n  #: (Integer) -> void\n  def self.b(x) = binding.local_variables.size\nend");
+            Write($"{gem}/lib/{gem}/late.rb", $"module {module}\n  #: (Integer) -> void\n  def self.b(x) = binding.local_variables.size\n  eval(\"#: (Integer) -> void\\ndef self.e(x) = 1\")\nend");
             var log = Build(
-                $"require '{gem}'\nmodule M{name}\n  #: () -> String\n  def self.all = [:a, :b].map {{ |m| {module}.send(m, '') rescue $!.message }}.inspect\nend",
+                $"require '{gem}'\nmodule M{name}\n  #: () -> String\n  def self.all = [:a, :b, :e].map {{ |m| {module}.send(m, '') rescue $!.message }}.inspect\nend",
                 b =>
                 {
                     b.Gemfile = Path.Combine(directory, "Gemfile");
@@ -916,9 +916,33 @@ public sealed class BuilderTests : IDisposable
             );
             Assert.Equal("", log);
             Assert.Equal(
-                checks ? "[\"a: x has to be Integer, not String\", \"b: x has to be Integer, not String\"]" : "[1, 1]",
+                checks ? "[\"a: x has to be Integer, not String\", \"b: x has to be Integer, not String\", \"e: x has to be Integer, not String\"]" : "[1, 1, 1]",
                 Call(Load(), "M" + name, "All")
             );
+        });
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SomeGemsNeedNotCheckTheirTypes(bool thisOne) =>
+        InGemDirectory(() =>
+        {
+            string gem = "gem_" + name.ToLowerInvariant(),
+                module = "G" + name;
+            WriteGem(gem, "1.0", $"require '{gem}/late'\nmodule {module}\n  #: (Integer) -> void\n  def self.a(x) = 1\nend");
+            // binding needs the source when it runs
+            Write($"{gem}/lib/{gem}/late.rb", $"module {module}\n  #: (Integer) -> void\n  def self.b(x) = binding.local_variables.size\n  eval(\"#: (Integer) -> void\\ndef self.e(x) = 1\")\nend");
+            var log = Build(
+                $"require '{gem}'\nmodule M{name}\n  #: (Integer) -> void\n  def self.c(x) = 1\n  #: () -> String\n"
+                    + $"  def self.all = [[{module}, :a], [{module}, :b], [{module}, :e], [self, :c]].map {{ |m, n| m.send(n, '') rescue 0 }}.inspect\nend",
+                b =>
+                {
+                    b.Gemfile = Path.Combine(directory, "Gemfile");
+                    b.UncheckedGems = [thisOne ? gem : gem[..^1], "unused"];
+                }
+            );
+            Assert.Equal("", log);
+            Assert.Equal(thisOne ? "[1, 1, 1, 0]" : "[0, 0, 0, 0]", Call(Load(), "M" + name, "All"));
         });
 
     [Fact]

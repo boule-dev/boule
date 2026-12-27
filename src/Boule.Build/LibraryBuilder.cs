@@ -30,6 +30,9 @@ public sealed class LibraryBuilder
     /// <summary>Whether methods check their arguments and what they return against their RBS types, also when Ruby calls them.</summary>
     public bool RbsChecks = true;
 
+    /// <summary>The names of gems whose methods do not, although others do. Those that the project does not use do not matter.</summary>
+    public HashSet<string> UncheckedGems = [];
+
     /// <summary>
     /// Where to write RBS declarations of the .NET types that the project uses, for tools such as Steep. None by default.
     /// </summary>
@@ -72,7 +75,7 @@ public sealed class LibraryBuilder
     byte[] Build(List<BuildError> errors, List<BuildError> warnings)
     {
         var name = Path.GetFileNameWithoutExtension(Output);
-        var contents = new LibraryContents { RbsChecks = RbsChecks };
+        var contents = new LibraryContents { RbsChecks = RbsChecks, UncheckedGems = UncheckedGems };
         var resources = new List<(string Name, byte[] Bytes)>();
         var exports = new ExportedType("", "");
         var root = Path.GetFullPath(Root);

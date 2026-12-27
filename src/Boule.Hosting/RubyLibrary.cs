@@ -113,13 +113,19 @@ sealed class RubyLibrary
                 RT.Pack(root + file, () => code.Value);
             }
             List<string> directories = [root];
+            string place = null;
             if (read.Gems.Count > 0)
             {
-                var place = PackedGems.Add(name, read.GemsKey, () => assembly.GetManifestResourceStream(LibraryContents.GemFiles), read.Gems, CompiledGem);
+                place = PackedGems.Add(name, read.GemsKey, () => assembly.GetManifestResourceStream(LibraryContents.GemFiles), read.Gems, CompiledGem);
                 directories.AddRange([place + "/", $"{PackedGems.Prefix}{name}/"]);
             }
             if (!read.RbsChecks) // for those files that have to be compiled from source
                 directories.ForEach(Compiler.LeaveUnchecked);
+            foreach (var gem in read.Gems.Where(g => read.UncheckedGems.Contains(g.Name)))
+            {
+                Compiler.LeaveUnchecked($"{place}/gems/{gem.FullName}/");
+                Compiler.LeaveUnchecked(PackedGems.NameOf(name, gem.FullName, ""));
+            }
             contents = read;
         }
         HostCall.Run(root + contents.Main, static main => RT.LoadFile(main, true));
@@ -225,6 +231,9 @@ sealed class LibraryContents
     /// <summary>Whether methods check their RBS types. Those of the DLLs that do not say so do not.</summary>
     public bool RbsChecks;
 
+    /// <summary>The names of gems whose methods do not check them, even if the others do.</summary>
+    public HashSet<string> UncheckedGems = [];
+
     /// <summary>
     /// The directory the files seem to be in, for <c>__FILE__</c>, <c>require_relative</c> and backtraces. Starts like the paths
     /// .NET puts into deterministic builds.
@@ -264,7 +273,11 @@ sealed class LibraryContents
                     }
                 }
             }
-            w.Write(RbsChecks); // versions that do not know it do not read on
+            // versions that do not know these two do not read on
+            w.Write(RbsChecks);
+            var gems = Gems.Select(g => g.Name).Where(UncheckedGems.Contains).ToList();
+            w.Write(gems.Count);
+            gems.ForEach(w.Write);
         }
         return bytes.ToArray();
     }
@@ -295,6 +308,8 @@ sealed class LibraryContents
                 c.Gems.Add(new(r.ReadString(), r.ReadString(), r.ReadString(), Strings(r), Strings(r)));
         }
         c.RbsChecks = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
+        if (r.BaseStream.Position < r.BaseStream.Length)
+            c.UncheckedGems = [.. Strings(r)];
         return c;
     }
 }

@@ -323,6 +323,9 @@ sealed class RubyOptions
             case "no-rbs-checks" when value == null:
                 Compiler.RbsChecks = false;
                 break;
+            case "no-rbs-checks":
+                Compiler.UncheckedGems.Add(value != "" ? value : throw new Mistake("missing gem name for --no-rbs-checks="));
+                break;
             case "version" when value == null:
                 ShowVersion = OnlyVersion = true;
                 break;

@@ -1148,6 +1148,11 @@ public static partial class RT
             return Nil;
         });
         D0(prim, "packed_gems", s => PackedGems.Added());
+        DN(prim, "gem_in_use", (s, b, a) =>
+        {
+            GemDirectories.Add(Str(a[0]), Str(a[1]));
+            return Nil;
+        });
         D1(prim, "load_library", (s, a) =>
         {
             LoadLibrary(Str(a));

@@ -1,5 +1,9 @@
 <!-- outside this repository, once the packages exist: <Project Sdk="Boule.Sdk/0.0.1"> and no imports -->
 <Project>
   <Import Project="../../../eng/Ruby.props" />
+  <ItemGroup>
+    <!-- One of its RBS types is wrong. Gems are checked like the project; this leaves out a single one -->
+    <RbsUncheckedGem Include="dishes" />
+  </ItemGroup>
   <Import Project="../../../src/Boule.Sdk/Sdk/Sdk.targets" />
 </Project>
