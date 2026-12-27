@@ -121,8 +121,9 @@ public static partial class RT
             fieldSeparator = new(),
             outputSeparator = new(),
             outputField = new(),
-            program = new(V("main")),
-            debug = new(false);
+            program = new(Nil),
+            debug = new(false),
+            line = new(0L);
         Define(["$/", "$-0"], () => recordSeparator.Value, (name, v) =>
         {
             StringOnly(name, v);
@@ -142,7 +143,7 @@ public static partial class RT
         Define(["$DEBUG", "$-d"], () => debug.Value, (_, v) => debug.Value = v);
         Define(["$VERBOSE", "$-v", "$-w"], () => Verbose, (_, v) => Verbose = v.IsNil ? v : Truthy(v));
         Define(["$-W"], () => (long)WarningLevel);
-        Define(["$0", "$PROGRAM_NAME"], () => program.Value, (_, v) =>
+        Define(["$0", "$PROGRAM_NAME"], () => program.Value.IsNil ? V(Backtrace.MainFile ?? "main") : program.Value, (_, v) =>
         {
             var s = ToStr(v);
             program.Value = s.Frozen ? s : new RString(s.Sp.ToArray()) { Enc = s.Enc, Frozen = true };

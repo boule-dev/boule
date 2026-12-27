@@ -736,7 +736,7 @@ public static partial class RT
     internal static void ReportDeath(ThreadObj t, Exception e)
     {
         var title = $"{t} terminated with exception (report_on_exception is true):\n"; // first, because message may be Ruby code
-        ReportError(title + (ErrorOf(e) is { } o ? Backtrace.Report(o, true) : e + "\n"));
+        ReportError(title + (ErrorOf(e) is { } o ? Backtrace.Report(o) : e + "\n"));
     }
 
     /// <summary>A number of seconds to sleep.</summary>

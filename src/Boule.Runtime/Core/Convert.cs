@@ -111,6 +111,13 @@ public static partial class RT
         return i.O == null ? i.N : throw Err(CRangeError, "bignum too big to convert into 'long'");
     }
 
+    /// <summary>An Integer that C code takes as an int.</summary>
+    internal static int ToInt(Value v)
+    {
+        long n = ToLong(v);
+        return n == (int)n ? (int)n : throw Err(CRangeError, $"integer {n} too {(n < 0 ? "small" : "big")} to convert to 'int'");
+    }
+
     static bool Same(Value a, Value b) => a.O == b.O && a.N == b.N;
 
     /// <summary>Resolves a range against a length. Null when it starts outside.</summary>
@@ -134,7 +141,7 @@ public static partial class RT
         Place.Range(r.A.IsNil ? 0 : ToLong(r.A), r.B.IsNil ? -1 : ToLong(r.B), r.Ex && !r.B.IsNil);
 
     /// <summary>Defines a method with min to max arguments; max -1 means any number.</summary>
-    internal static void DA(RClass c, string n, int min, int max, FN f) => Def(c, n, new BiA(min, max, f));
+    internal static void DA(RClass c, string n, int min, int max, FN f) => DefOwn(c, n, new BiA(min, max, f));
 
     sealed class BiA : Code
     {

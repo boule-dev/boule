@@ -2941,6 +2941,16 @@ begin; "a".pq; rescue NoMethodError => e; puts e.message; end
 class C; def t = "a".pq; end
 begin; C.new.t; rescue NoMethodError => e; puts e.message; end
 
+### names_with_a_path
+def t; p yield; rescue NameError, TypeError => e; puts "#{e.class}: #{e.message}"; end
+module Outer; class Inner; X = 1; end; end
+[:"::Outer", :"Outer::Inner", "Outer::Inner", "::Outer", :"", "", :lower, "Outer::", "::", "Outer::::Inner", :Outer].each { |n| t { Object.const_source_location(n).last }; t { Object.const_get(n) } }
+### singleton_methods_and_modules
+module Pre; def pre; end; def self.own; end; end; module Ext; def ext; end; end
+class Up; def self.up; end; end; class Down < Up; extend Ext; def self.down; end; end; Module.prepend Pre
+module Me; extend self; def me; end; end; module No; extend self; end
+p Me.singleton_methods, No.singleton_methods, No.singleton_methods(false), Pre.singleton_methods, Down.singleton_methods.sort, Down.singleton_methods(false)
+class Thing; prepend Pre; end; o = Thing.new; p o.singleton_methods; o.extend Ext; p o.singleton_methods, o.singleton_methods(false); def o.z; end; p o.singleton_methods.sort
 ### singleton_constant
 SS = String.singleton_class
 p SS, SS.name, SS.to_s, SS.singleton_class
@@ -4584,6 +4594,23 @@ writer = Thread.new { until done; 100.times { |i| h.delete(i) }; 100.times { |i|
 done = true; writer.join; p wrong
 h = Hash.new(0); m = Mutex.new; together { |t| 500.times { |i| m.synchronize { h[i % 7] += 1 } } }; p h.values.sum
 s = Set.new; got = []; together { |t| 500.times { |i| got << i if s.add?(i) } }; p got.sort == (0...500).to_a
+### set_threads
+# Methods of Set that run no Ruby code work as a whole while other threads change the same Set
+def together(n = 4) = n.times.map { |t| Thread.new { yield t } }.each(&:join)
+s = Set.new; got = []; together { 2000.times { |i| got << i if s.add?(i) } }; p s.size, got.sort == (0...2000).to_a
+got = []; together { 2000.times { |i| got << i if s.delete?(i) } }; p s, got.sort == (0...2000).to_a
+base = Set.new(0...300); all = Set.new(0..400); one = Set[1, 2, 3]
+{ to_a: ->(s) { s.to_a.first(300) == base.to_a }, dup: ->(s) { s.dup.size.between?(300, 302) }, "==": ->(s) { s != base || s.size <= 302 }, hash: ->(s) { s.hash.is_a?(Integer) },
+  "<=": ->(s) { base <= s && one < s && s > one }, "|": ->(s) { (s | [1]).size.between?(300, 302) }, "&": ->(s) { (s & one) == one && (one & s) == one }, "-": ->(s) { (one - s).empty? },
+  "^": ->(s) { (s ^ one).size.between?(297, 299) }, intersect: ->(s) { s.intersect?(one) }, flatten: ->(s) { s.flatten.size.between?(300, 302) }, include: ->(s) { s.include?(5) } }.each do |name, read|
+  s = base.dup; done = false; wrong = 0
+  writers = 2.times.map { |k| Thread.new { 1500.times { |i| s << 1000 + k; s.delete(1000 + k) }; :fine } }
+  reader = Thread.new { until done; wrong += 1 unless read.(s); end }
+  p [name, writers.map(&:value), wrong, s == base]; done = true; reader.join
+end
+s = Set[1, 2, 3]; seen = []
+def t; p yield; rescue => e; puts "#{e.class}: #{e.message}"; end
+s.each { |x| t { Thread.new { s << 9 }.tap { it.report_on_exception = false }.value }; t { s.add?(1) }; t { s.replace([5]) }; t { s.reset }; t { s.compare_by_identity }; t { s.merge([2]) }; Thread.new { s.delete(3) }.join; seen << x }; p seen, s
 ### collections_own_eq
 # Searching uses the == that an element has of its own, and calls it once, also when it changes the Array
 class S < String; def ==(o) = o.to_s.size == size; end
@@ -5093,3 +5120,151 @@ t = Thread.new { a = 0; b = 1.0; while true; a = (a + 3) * 5 % 1000; b = b * 0.5
 sleep 0.05; t.raise("stop"); p((t.join rescue $!.message))
 t = Thread.new { a = 0; b = 1; while true; a = (a + b) % 7 * 2; end }
 sleep 0.05; t.kill; p t.join.equal?(t), t.alive?
+### set_core
+s = Set[1, 2]
+p s, Set.new, Set[[1]], s.to_s, Class.new(Set).new([1]).inspect.sub(/0x\h+/, ""), s.hash == Set[2,1].hash, s.eql?(Set[2,1]), Set.new([1,2]) { _1 * 2 }
+class MySet < Set; end; p MySet[1], MySet[1] | [2], (MySet[1] | [2]).class, MySet[3,4].map!{_1+1}
+x = Set[1]; x << x; p x
+begin; Set[1].freeze << 2; rescue => e; p e; end
+begin; Set.new(3); rescue => e; p e; end
+begin; Set[1] | 3; rescue => e; p e; end
+begin; Set[1].superset?([1]); rescue => e; p e; end
+p Set[1,2] <=> Set[1], Set[1] <=> Set[1,2], Set[1] <=> Set[2], Set[1] <=> 3, Set[1,[2]].flatten, Set[Set[1],Set[Set[2]]].flatten, Set[1].join("-")
+s = Set[1,2]; begin; s.each { s << 3 }; rescue => e; p e; end
+p Set[1,2,3,6].divide { |a,b| (a-b).abs == 1 }, Set[1,2,3].divide(&:odd?), Set[1,2,3].classify(&:odd?), s.each.size, Set[1,2].to_set.equal?(1), [1].to_set, (1..3).to_set
+p Set[1,"a"].compare_by_identity.include?("a"), Set[1].compare_by_identity, Set.new([1.0]).include?(1), Set[nil], Set[3,1].sort, Set[1,2] ^ [2,3], Set[1].disjoint?([2]), Set[1].intersect?([1])
+### set_more
+p Set["a".dup].first.frozen?; p require("set")
+class M < Set; end
+class C < Set::CoreSet; end; p C[1,2], Set.method(:[]).owner==Set.singleton_class
+s=Set[1]; begin; s.send(:initialize,[2]); rescue => e; p e; end
+s=Set[1,2,3]; s.each { |x| s.delete(x) }; p s
+s=Set[1,2,3]; begin; s.each { s.merge([1]) }; rescue => e; p e; end
+begin; s.each { s.replace([1]) }; rescue => e; p e; end
+begin; s.each { s.reset }; rescue => e; p e; end
+begin; s.each { s.compare_by_identity }; rescue => e; p e; end
+begin; s.merge(a: 1); rescue => e; p e; end
+begin; s.replace(3); rescue => e; p e; end; p s
+p Set[1,2].intersect?([5,2]); begin;  Set[1].intersect?(3); rescue => e; p e; end
+a=Set[1]; a<<a; begin; a.flatten; rescue => e; p e; end
+p Set.instance_method(:add).arity, Set[3,1,2].min, Set[1,2].first, Set[1,2] & [2,5], (Set[1,2]-[1]), Set[1].instance_variables, Set.allocate.add(1)
+p [1,2].to_set { _1 * 2 }, Set[1,2].to_set { _1 * 2 }, Set[[1,2]].to_h, Set[1,2].filter_map { _1 if _1 > 1 }, Set[1,2].select(&:odd?), Set[1,2].reject(&:odd?), Set[1,2].partition(&:odd?), Set[1,2].map { 1 }, Set[1,2].filter(&:odd?).class
+p Set[1,2].group_by(&:odd?), Set[1, 2].grep(1), Set[1,2].include?(1.0), Set[1,2].dup << 3, Set[1].freeze.dup.frozen?, Set[1].freeze.clone.frozen?
+
+class M < Set; end; p M.ancestors.first(4), Set::CoreSet, (Set::SubclassCompatible rescue $!.class), M[1, 2].instance_variables
+p Set.instance_methods(false).sort
+### data_core
+p Data.instance_methods(false).sort
+D = Data.define(:a, :b) { def x = 1 }
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+d = D.new(1, 2)
+t { D.new(1) }; t { D.new }; t { D.new(1, 2, 3) }; t { D.new(a: 1, b: 2, c: 3) }; t { D.new(a: 1) }; t { D.new(a: 1, b: 2, c: 3, d: 4) }; t { D.new("a" => 1, "b" => 2) }; t { D[3, 4] }; t { D.new(1, b: 2) }
+t { d.with(a: 5) }; t { d.with }; t { d.with(1) }; t { d.with(z: 1) }; t { d.to_h }; t { d.to_h { |k, v| [k.to_s, v * 2] } }; t { d.hash == D.new(1, 2).hash }; t { d.frozen? }; t { d.instance_variable_set(:@x, 1) }
+t { Data.define.new }; t { Data.define(:x).new(1) }; t { Data.define(:a=) }; t { Data.define(:a, :a) }; t { Data.new }; t { Data.define("s").new(1) }; t { Data.define(1) }
+case d; in {a:, b:} then p a, b; end
+t { d in [1, 2] }; t { d.deconstruct_keys([:a]) }; t { d.deconstruct_keys(nil) }; t { d.deconstruct_keys(1) }; t { d == D.new(1, 2.0) }; t { d == D.new(1, 2) }; t { d.eql?(D.new(1, 2.0)) }; t { D.new(1, 2).equal?(d) }
+class P < Data.define(:x, :y)
+  def initialize(x:, y: 0) = super(x: Integer(x), y:)
+  def +(o) = with(x: x + o.x)
+end
+t { P.new("3") }; t { P.new(1) + P.new(2) }; t { P.new(x: 4) }; t { P.new(1, 2, 3) }; t { P.new }; t { P.new(1).with(x: "7") }; t { P.superclass.superclass }; t { P.members }
+class Q < Data.define(:v); def initialize(v:) = (super; @z = 1); end
+t { Q.new(1) }
+class R < Data.define(:v); def initialize(*a, **k) = (p [a, k]; super); end; t { R.new(1) }; t { R.new(v: 2) }
+r = D.new(1, []); r.b << r; p r; t { d.dup }; t { d.clone.frozen? }; t { d.dup.equal?(d) }
+S = Data.define(:a, :b) do def self.of(x) = new(x, x); def to_s = "S#{a}"; end; t { S.of(1) }; puts S.of(1), "#{S.of(2)}"
+t { D.define(:x) }; t { D.instance_method(:a).class && 1 }; t { D.new(1, 2).respond_to?(:a=) }; t { D.allocate }; t { Data.define(:"a?", :B).new(1, 2) }; t { Data.define(:end, :class).new(1, 2).inspect }
+### process_signal_gc_math
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { Signal.list }; t { Signal.signame(2) }; t { Signal.signame(0) }; t { Signal.signame(99) }; t { Signal.signame("x") }
+t { SignalException.new("INT") }; t { SignalException.new("INT").signo };  t { SignalException.new(2) }; t { SignalException.new(2,"hi") }; t { SignalException.new("SIGINT").signm }; t { SignalException.new(:TERM) }; t { SignalException.new("FOO") }; t { SignalException.new(500) }; t { Interrupt.new }; t { Interrupt.new("a").signo }; t { SignalException.new(3.5) }; t { SignalException.new("EXIT") }; t {SignalException.new(Object.new)}; t {SignalException.new("INT", "x")}
+t { Process.kill(0, Process.pid) }; t { Process.kill("FOO", 1) }; t { Process.kill(0, 99999999) }; t { Process.kill(:EXIT, Process.pid) }; t { Process.kill("TERM") }; t { Process.kill("-TERM", 99999999) }; t { Process.kill(Object.new, 1) }
+t { Process.getrlimit(:CORE) }; t { Process.getrlimit("NOFILE").size }; t { Process.getrlimit(:FOO) }; t { Process.getrlimit(Process::RLIMIT_NPROC).size }; t { Process.getrlimit(777) }
+t { Process.times.class }; t { Process.times.to_a.map(&:class) }; t { Process::Tms.members }
+t { Process.uid }; t { Process.euid }; t { Process.gid == Process.egid }; t { Process.ppid.class }; t { Process.getpgid(0) == Process.getpgrp }; t { Process.getsid.class };  
+t { [GC.enable, GC.disable, GC.disable, GC.enable, GC.enable] }; t { GC.stress }; t { GC.stat.class }; t { GC.stat(:count).class }; t { GC.stat(:foo) }; t { GC.start(full_mark: true) }; t { GC.count.class }; t { GC.measure_total_time }; t { GC.total_time.class };  t { GC.instance_method(:garbage_collect).arity } ; 
+class A; end; class B < A; end; class C < B; end
+t { ObjectSpace.each_object(A.singleton_class).to_a.sort_by(&:name) }; t { ObjectSpace.each_object(Class) { }.class }; t { ObjectSpace.each_object(Class).include?(B) };  t { ObjectSpace.garbage_collect }; 
+X = "x".freeze; w = ObjectSpace::WeakMap.new; k = +"a"; w[k] = 1; w[3] = X; w[:s] = nil
+t { w["a"] }; t { w[k] }; t { w.key?(k) }; t { w.size }; t { w.keys }; t { w.values }; t { w.delete(k) }; t { w.delete(k) { |x| x + "!" } }; t { w.inspect.gsub(/0x\h+/,"") }; t { w.each { }.equal?(w) }; t { w.each }; t { w.include?(3) }; t { w.each_pair.class }; t { w[1.5] = 2; w[1.5] }
+t { w.freeze; w[1] = 2 }
+w = ObjectSpace::WeakKeyMap.new; w[k] = 5
+t { w["a".dup] }; t { w.getkey("a").equal?(k) }; t { w.key?("a") }; t { w.delete("a") }; t { w.delete("a") { |x| [x] } }; t { w[1] = 2 }; t { w[:sym] = 1; w[:sym] };  t { w.inspect.gsub(/0x\h+/,"") }; t { w.clear.equal?(w) }; t { w[nil] = 1 }; t { ObjectSpace::WeakKeyMap.instance_methods(false).sort }; t { ObjectSpace::WeakMap.instance_methods(false).sort }
+t { Math.sqrt(-1) }; t { Math.log(-1) }; t { Math.log(8, 2) }; t { Math.log(1000, 10) }; t { Math.log(2**3000) }; t { Math.log2(2**3000) }; t { Math.log10(10**400) }; t { Math.acos(2) }; t { Math.gamma(0.5) }; t { Math.gamma(5) }; t { Math.gamma(-1) }; t { Math.gamma(23) }; t { Math.gamma(24) }; t { Math.gamma(25.5) }; t { Math.lgamma(-0.5) }; t { Math.lgamma(-1.5) }; t { Math.lgamma(-0.0) }; t { Math.lgamma(-1) }; t { Math.erf(1) }; t { Math.erfc(1) }; t { Math.expm1(1e-10) }; t { Math.log1p(1e-10) }; t { Math.log1p(-1) }; t { Math.log1p(-2) }; t { Math.log(0) }; t { Math.log(0, 0) }; t { Math.log(2, 0) }; t { Math.cbrt(27) }; t { Math.cbrt(10) }; t { Math.hypot(3, 4) }; t { Math.hypot(1.1, 2.2) }; t { Math.log("a") }; t { Math.log(nil) }; t { Math.sinh(1) }; t { Math.cosh(1) }; t { Math.tanh(1) }; t { Math.asinh(1) }; t { Math.acosh(2) }; t { Math.atanh(0.5) }; t { Math.atanh(1) }; t { Math.acosh(0) }; t { Math.log(3, 7) }; t { Math.log(1.2, 1.7) }; t { Math.sqrt(-0.0) }; t { Math.sqrt(Complex(3, 4)) }; t { Math.sqrt(Complex(3, -4)) }; t { Math.lgamma(4.5) }
+t { Math.instance_method(:sqrt).class; Class.new { include Math; def x = sqrt(4) }.new.x }
+t { (1..50).sum { |i| x = i * 0.37; Math.log2(x) + Math.log10(x) + Math.log(x, 3) + Math.erf(x) + Math.gamma(x) + Math.cbrt(x) + Math.sinh(x) } }
+### module_exception_range_small
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+module M; def self.const_added(n) = (puts "added #{n}"; super); A = 1; class B; end; module C; end; autoload :D, "no_such_file"; X = Class.new; const_set(:E, 2); class B; end; end
+class P; def self.inherited(k) = (puts "inh #{k.inspect}"; super); end
+module M; class Q < P; end; end
+t { M.const_source_location(:A) }; t { M.const_source_location("B") }; t { Object.const_source_location("M::B") }; t { M.const_source_location(:String) }; t { M.const_source_location(:String, false) }; t { Object.const_source_location(:Nope) }; t { Object.const_source_location("a") }
+c = Class.new; t { c.set_temporary_name("fake<x>") }; t { c.new.inspect.sub(/0x\h+/, "") }; t { c.set_temporary_name("Foo") }; t { c.set_temporary_name("") }; t { c.set_temporary_name(nil).name }; t { M.set_temporary_name("x") }; t { c.set_temporary_name("a::B") }; t { c.set_temporary_name("::A") }; t { c.set_temporary_name("fake"); c.const_set(:In, Class.new); c::In.name }
+class U; def a;end; undef_method :to_s; undef a; end; t { U.undefined_instance_methods.sort }
+class I; def initialize = (@a = 1; @b = 2); private def instance_variables_to_inspect = [:@b, :@c]; end; t { I.new.inspect.sub(/0x\h+/, "") }
+class I2 < I;  private def instance_variables_to_inspect = 1; end; t { I2.new.inspect.sub(/0x\h+/, "") }
+class I3 < I;  private def instance_variables_to_inspect = nil; end; t { I3.new.inspect.sub(/0x\h+/, "") }
+class I4 < I;  private def instance_variables_to_inspect = []; end; t { I4.new.inspect.sub(/0x\h+/, "") }
+t { RuntimeError.new("x").detailed_message }; t { RuntimeError.new("x").detailed_message(highlight: true) }; t { RuntimeError.new("").detailed_message }; t { RuntimeError.new("a\nb").detailed_message }; t { RuntimeError.new("a\nb").detailed_message(highlight: true) }; t { RuntimeError.new("x").detailed_message(highlight: 3) }; t { Exception.to_tty? }
+class DE < StandardError; def detailed_message(highlight: false, **o) = "<<#{super}>>#{o}"; end; t { begin; raise DE, "q"; rescue => e; e.full_message(highlight: false, zz: 1).lines.first; end }; t { begin; raise "x\ny"; rescue => e; e.full_message(highlight: false, order: :bottom).lines.last(2); end }; t { begin; raise "x\ny"; rescue => e; e.full_message(highlight: true).lines.first(2); end }
+module Mx; def mx; end; end
+class S1; def self.a; end; class << self; private def pr; end; protected def pt; end; end; extend Mx; end; class S2 < S1; def self.b; end; end
+t { S1.singleton_methods.sort }; t { S2.singleton_methods.sort }; t { S2.singleton_methods(false) }; o = Object.new; def o.x; end; o.extend(Mx); t { o.singleton_methods.sort }; t { o.singleton_methods(false) }; t { o.methods(false) }; t { 1.singleton_methods }
+t { nil ^ 1 }; t { :a.intern }; t { (1..3).overlap?(3..4) }; t { (1...3).overlap?(3..4) }; t { (1..3).overlap?(5) }; t { (3..1).overlap?(1..3) }; t { (..3).overlap?(3..) }; t { (1..).overlap?(...1) }
+t { (0..100).bsearch { |x| x >= 37 } }; t { (0.0..10.0).bsearch { |x| x >= 2.5 } }; t { (0..).bsearch { |x| x > 1000 } }; t { (..0).bsearch { |x| x >= -1000 } }; t { (0..4).bsearch { |x| 2 <=> x } }; t { ("a".."c").bsearch { true } }; t { (0..4).bsearch { "a" } }; t { (0...4).bsearch { |x| x >= 4 } }; t { (0.0..Float::INFINITY).bsearch { |x| x >= 1e100 } }; t { (0..4).bsearch }; t { (-1.5..2).bsearch { |x| x >= 0 } }
+m = /(.)(.)(\d+)(z)?/.match("éTHX1138: The Movie"); t { m.match(0) }; t { m.match(4) }; t { m.match_length(3) }; t { m.match_length(4) }; t { m.bytebegin(1) }; t { m.byteend(3) }; t { m.bytebegin(4) }; t { m.match(9) }; t { /(?<a>.)/.match("é").byteend(:a) }
+t { Regexp.try_convert(/a/) }; t { Regexp.try_convert("a") }
+t { 5.truncate(-1) }; t { 25.truncate(-1) }; t { -25.truncate(-1) }; t { 7.ceildiv(2) }; t { 6.gcdlcm(4) }; t { 5.nobits?(2) }; t { Integer.try_convert("1") }; t { Integer.try_convert(1.5) }; t { 1.0.next_float }; t { 0.0.prev_float }; t { -1.5.magnitude }; t { Float::MAX.next_float }; t { Complex(Rational(1,2), Rational(1,3)).denominator };  t { Complex(Rational(1,2), Rational(1,3)).numerator }; t { Complex(1.5, 0).rationalize(Rational(1,100)) }; t { Complex(1, 2).rationalize }
+class N < Numeric; attr_reader :v; def initialize(v) = @v = v; def coerce(o) = [N.new(o), self]; def -(o) = N.new(v - (o.is_a?(N) ? o.v : o)); def <=>(o) = v <=> (o.is_a?(N) ? o.v : o); def /(o) = Rational(v, o); def to_f = v.to_f; def *(o) = v * o; def ==(o) = v == (o.is_a?(N) ? o.v : o); def -@ = N.new(-v); end
+t { [N.new(7).div(2), N.new(7).fdiv(2), N.new(-7).abs.v, N.new(7).positive?, N.new(0).zero?, (N.new(7) % 2).v, N.new(7).divmod(2)[0], N.new(7.6).floor, N.new(7.25).round(1), N.new(7.6).truncate, N.new(7.2).ceil] }; t { N.new(1).div(0) }
+### program_name
+p $0 == __FILE__, $PROGRAM_NAME == __FILE__, Process.argv0 == $0, Process.argv0.frozen?
+### stdlib_weakref
+require "weakref"; s = +"abc"; r = WeakRef.new(s); p r.weakref_alive?, r.size, r.upcase, WeakRef.new(nil).weakref_alive?
+### round_to_tens
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+[15, -15, 25, 0, 10**30+5, 14, 16].each { |x| [-1,-2,0,3,-40].each { |n| t { [x.floor(n), x.ceil(n), x.truncate(n), x.round(n)] } } }
+t { 25.round(-1, half: :even) }; t { 25.round(-1, half: :down) }; t { -25.round(-1, half: :up) }; t { 35.round(-1, half: "even") }; t { 25.round(-1, half: nil) }; t { 25.round(-1, half: :x) }; t { 25.round(1, half: :x) }; t { 5.floor("a") }
+t { [2.5.round(half: :even), 2.5.round(half: :down), 2.5.round(half: :up), -2.5.round(half: :down), 0.25.round(1, half: :even), 0.25.round(1, half: :down), 0.25.round(1), 25.0.round(-1, half: :even), 2.6.round(half: :down), 3.5.round(half: :even)] }; t { 2.5.round(half: :foo) }
+### methods_named_with_underscores
+class A; attr_accessor :__a; def value = 5; def __d = 1; end
+o=A.new
+class << o; alias __value value; alias_method :__v2, :size rescue p $!.class; alias __eq ==; define_method(:__dm){}; end
+p o.methods.grep(/^__/).sort, o.singleton_methods.sort, A.instance_methods.grep(/^__/).sort
+### rounding_of_floats
+r = Random.new(5)
+200.times { x = [r.rand * 10**r.rand(-6..22), -r.rand(10**6) / 1000.0, r.rand(-10**6..10**6) / 2.0][r.rand(3)]; p [nil, :up, :down, :even].map { |half| [-2, 0, 1, 2, 3, 12, 15, 16, 20].map { |n| x.round(n, half: half).to_r } } + [:floor, :ceil, :truncate].map { |m| [-1, 0, 1, 2, 16].map { |n| x.send(m, n).to_r } } }
+200.times { a = r.rand(1..10**40) >> r.rand(100); b = r.rand(1..10**r.rand(1..30)); p a.fdiv(b).to_r, Rational(-a, b).to_f.to_r }
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { 1.round(1, 2) }; t { 1.round(-10**10) }; t { 1.5.floor(2**40) }; t { 1.5.round("a") }; t { 1.round(half: :x) }; t { 1.round(1, half: :x) }; t { 1.5.round(half: :x) }; t { 1.5.truncate(1, 2) }
+[Float::NAN, Float::INFINITY].each { |x| t { x.round }; t { x.floor(-1) }; t { x.round(1) } }; t { [0.0.round(-1), 0.0.round(1), -0.0.floor(2)] }
+### integers_too_big_for_int
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { Process.kill(0, 2**32) }; t { Process.kill(2**32, $$) }; t { Process.getpgid(2**32) }; t { Process.getsid(-2**40) }; t { Process.getrlimit(2**32) }
+### set_copies_hide_internal_methods
+p Set.dup.instance_methods.grep(/^__/).sort == Object.instance_methods.grep(/^__/).sort
+### data_in_fiber
+P = Data.define(:a, :b) { def initialize(a:, b: 0) = (Fiber.yield(:init); super) }
+f = Fiber.new { x = P.new(a: 1); y = x.with(b: 2); [x, y] }
+p f.resume, f.resume, f.resume, f.alive?
+### message_not_raised
+def m = RuntimeError.new("x").full_message(highlight: false)
+puts m.sub(/^.*?([^\/]+:\d+:in)/, '\1')
+class E1 < StandardError; def detailed_message(**) = nil; end; class E2 < StandardError; def detailed_message(**) = raise("no"); end
+puts (begin; raise E1, "a"; rescue => e; e.full_message(highlight: false).sub(/^.*?: /, ""); end)
+begin; begin; raise E2, "a"; rescue => e; e.full_message; end; rescue => e; p e; end
+### uncaught_signal_exception
+at_exit { puts 1 }; at_exit { puts 2 }
+raise SignalException, "TERM"
+### uncaught_interrupt
+at_exit { puts 1 }
+raise Interrupt
+### uncaught_signal_in_at_exit
+at_exit { raise SignalException, "HUP" }
+exit 3
+### uncaught_detailed_message_nil
+class E < StandardError; def detailed_message(**) = nil; end
+raise E, "a"
+### uncaught_detailed_message_raises
+class E < StandardError; def detailed_message(**) = raise("no"); end
+raise E, "a"

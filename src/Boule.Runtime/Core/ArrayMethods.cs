@@ -73,7 +73,7 @@ public static partial class RT
             RHash h => h.Items().Any(e => RunsRuby(e.K, depth + 1) || RunsRuby(e.V, depth + 1)),
             RRange r => RunsRuby(r.A, depth + 1) || RunsRuby(r.B, depth + 1),
             RStruct s => Enumerable.Range(0, s.Count).Any(i => RunsRuby(s.Slot(i).Get(), depth + 1)),
-            RObject when CObject.K.GetValueOrDefault("Set").O is RClass set && v.O.Class.Is(set) => RunsRuby(IvAt(v, "@h"), depth + 1),
+            SetObj s => RunsRuby(s.Items, depth + 1),
             _ => false,
         };
     }

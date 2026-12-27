@@ -26,6 +26,7 @@ lib/singleton.rb
 lib/tsort.rb
 lib/uri.rb
 lib/uri
+lib/weakref.rb
 "
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$ROOT/artifacts/ruby-$VERSION

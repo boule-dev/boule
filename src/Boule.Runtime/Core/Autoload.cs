@@ -167,6 +167,7 @@ public static partial class RT
             c.K[n] = new Autoload(path);
         }
         Interlocked.Increment(ref ConstEpoch);
+        TellConstant(c, n);
         return Nil;
     }
 

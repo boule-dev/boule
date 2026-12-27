@@ -504,8 +504,6 @@ public static partial class RT
         DA(c, "__get", 2, 2, (s, b, a) => Hs(s).Try(a[0], out var v) ? v : a[1]);
         D1(c, "__del", (s, k) => MutH(s).Del(k));
         DA(c, "__take", 2, 2, (s, b, a) => MutH(s).TryDel(a[0], out var v) ? v : a[1]);
-        // whether the key is new; if not, its value stays
-        D1(c, "__add?", (s, k) => MutH(s).TryAdd(k, true));
         D1(c, "__del_at", (s, i) =>
         {
             MutH(s).DelAt((int)i.N);

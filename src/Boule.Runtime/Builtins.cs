@@ -391,6 +391,15 @@ public static partial class RT
                 for (int i = 0; i < o.Count && !hashCycle; i++)
                     h.Add(HashOf(o.Slot(i).Get()));
             }
+            else if (v.O is SetObj set)
+            {
+                int sum = 0; // the order of the elements does not matter
+                foreach (var x in Elements(set.Items))
+                    if (!hashCycle)
+                        sum += HashCode.Combine(HashOf(x));
+                h.Add(CSet);
+                h.Add(sum);
+            }
             else
             {
                 int sum = 0; // the order of the entries does not matter
@@ -582,8 +591,8 @@ public static partial class RT
     public static string Inspect(Value v)
     {
         Chk();
-        // a Struct notices by itself that it is being inspected
-        if (v.O is RArray or RHash || v.O is RObject and not (RClass or RStruct))
+        // a Struct and a Set notice by themselves that they are being inspected
+        if (v.O is RArray or RHash || v.O is RObject and not (RClass or RStruct or SetObj))
         {
             insp ??= new(ReferenceEqualityComparer.Instance);
             if (!insp.Add(v.O))
@@ -738,11 +747,21 @@ public static partial class RT
         return c;
     }
 
-    internal static void D0(RClass c, string n, F0 f) => Def(c, n, new Bi0(f));
+    internal static void D0(RClass c, string n, F0 f) => DefOwn(c, n, new Bi0(f));
 
-    internal static void D1(RClass c, string n, F1 f) => Def(c, n, new Bi1(f));
+    internal static void D1(RClass c, string n, F1 f) => DefOwn(c, n, new Bi1(f));
 
-    internal static void DN(RClass c, string n, FN f) => Def(c, n, new BiN(f));
+    internal static void DN(RClass c, string n, FN f) => DefOwn(c, n, new BiN(f));
+
+    /// <summary>For the methods that are written in C#, also those of the standard library, which is loaded later.</summary>
+    static void DefOwn(RClass c, string n, Code m)
+    {
+        Def(c, n, m);
+        m.Internal = IsInternalName(n);
+    }
+
+    /// <summary>Names of methods that only Boule's own code calls start with __ and do not end so.</summary>
+    static bool IsInternalName(string n) => n[0] == '_' && n.StartsWith("__", StringComparison.Ordinal) && !n.EndsWith("__", StringComparison.Ordinal);
 
     internal static Value V(string s) => new RString(s);
 
@@ -1032,7 +1051,7 @@ public static partial class RT
                 : HashOf(s)
         ));
         D0(K, "object_id", s =>
-            s.O == null ? s.N * 2 + 1
+            s.O == null ? Big((BigInteger)s.N * 2 + 1)
             : s.IsNil ? 4
             : s.O == TrueO ? 20
             : s.O == FalseO ? 0
@@ -1069,16 +1088,23 @@ public static partial class RT
                 return V("main");
             if (s.O is not RObject o || o.Shape.Names.Length == 0)
                 return V(AnyS(s));
-            return V(
-                AnyS(s)[..^1]
-                    + " "
-                    + string.Join(
-                        ", ",
-                        o.Shape.Names.Select(n => n + "=" + Inspect(IvAt(s, n)))
-                    )
-                    + ">"
-            );
+            IEnumerable<string> names = o.Shape.Names;
+            if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && choice.Owner != CKernel)
+            {
+                var chosen = choice.Call0(s, null);
+                if (chosen.O is RArray list)
+                    names = names.Where(n => list.ToArray().Any(x => x.O == RSymbol.Get(n)));
+                else if (!chosen.IsNil)
+                    throw Err(
+                        CTypeError,
+                        "Expected #instance_variables_to_inspect to return an Array or nil, but it returned " + ClassOf(chosen).Real().Label
+                    );
+            }
+            var shown = string.Join(", ", names.Select(n => n + "=" + Inspect(IvAt(s, n))));
+            return V(AnyS(s)[..^1] + (shown == "" ? "" : " ") + shown + ">");
         });
+        D0(K, "instance_variables_to_inspect", s => Nil);
+        K.M["instance_variables_to_inspect"].V = Vis.Private;
         D1(K, "===", (s, a) => Eq(s, a));
         D1(K, "=~", (s, a) => Nil);
         D1(K, "eql?", (s, a) =>
@@ -1124,13 +1150,6 @@ public static partial class RT
                     .Distinct()
                     .Select(n => (Value)RSymbol.Get(n))
                     .ToArray()
-            )
-        );
-        DN(K, "singleton_methods", (s, b, a) =>
-            new RArray(
-                ClassOf(s).IsSing
-                    ? ClassOf(s).M.Keys.Select(n => (Value)RSymbol.Get(n)).ToArray()
-                    : []
             )
         );
         DN(K, "lambda", (s, b, a) =>
@@ -1236,14 +1255,9 @@ public static partial class RT
         D0(K, "gc", s => Nil);
         Cl("Process", null, true);
         BootClocks();
-        DefineFinalizers();
-        var gc = Cl("GC", null, true);
-        D0(Sing(gc), "start", s =>
-        {
-            GC.Collect();
-            return Nil;
-        });
-        DN(Sing(gc), "count", (s, b, a) => (long)GC.CollectionCount(0));
+        BootProcess();
+        BootSignals();
+        BootObjectSpace();
         // Module/Class
         var M = CModule;
         Def(CClass, "new", new New());
@@ -1429,6 +1443,7 @@ public static partial class RT
             D0(c, "+@", s => s);
             D0(c, "to_f", s => DD(s));
             D0(c, "abs", s => s.IsFlo ? Math.Abs(s.D) : Big(BigInteger.Abs(BI(s))));
+            Also(c, "abs", "magnitude");
             D0(c, "zero?", s => DD(s) == 0);
             D0(c, "positive?", s => DD(s) > 0);
             D0(c, "negative?", s => DD(s) < 0);
@@ -1464,16 +1479,8 @@ public static partial class RT
             }
             return V((BI(s).Sign < 0 ? "-" : "") + sb);
         });
-        foreach (var n in new[] { "to_i", "to_int", "floor", "ceil", "ord" })
+        foreach (var n in new[] { "to_i", "to_int", "ord" })
             Def(N, n, new Bi0(s => s).Apart());
-        DN(N, "round", (s, b, a) =>
-        {
-            if (a.Length == 0 || a[0].N >= 0)
-                return s;
-            var m = BigInteger.Pow(10, (int)-a[0].N);
-            var x = BI(s);
-            return Big(FDiv(x + m / 2, m) * m);
-        });
         DA(N, "chr", 0, 1, (s, b, a) =>
         {
             var v = BI(s);
@@ -1542,69 +1549,14 @@ public static partial class RT
             double.IsFinite(s.D) ? Big(new BigInteger(s.D)) : throw Err(CFloatDomain, FloS(s.D));
         D0(F, "to_i", toi);
         D0(F, "to_int", toi);
-        Def(F, "truncate", new Bi0(toi).Apart());
         D0(F, "nan?", s => double.IsNaN(s.D));
         D0(F, "infinite?", s => double.IsInfinity(s.D) ? (s.D > 0 ? 1L : -1L) : Nil);
-        FN rnd(Func<double, double> f) =>
-            (s, b, a) =>
-            {
-                if (a.Length == 0 || a[0].O != null || a[0].N == 0)
-                    return toi(f(s.D));
-                double m = Math.Pow(10, a[0].N);
-                return a[0].N > 0 ? f(s.D * m) / m : Big(new BigInteger(f(s.D * m) / m));
-            };
-        DN(F, "floor", rnd(Math.Floor));
-        DN(F, "ceil", rnd(Math.Ceiling));
-        DN(F, "round", (s, b, a) =>
-        {
-            if (a.Length > 0 && a[0].O == null && a[0].N > 0)
-            {
-                if (a[0].N > 14 || !double.IsFinite(s.D))
-                    return s;
-                double m = Math.Pow(10, a[0].N),
-                    x = Math.Round(s.D * m, MidpointRounding.AwayFromZero);
-                if (Math.Abs((x - 0.5 * Math.Sign(s.D)) / m) > Math.Abs(s.D) && false)
-                    x -= 1;
-                return x / m;
-            }
-            if (a.Length > 0 && a[0].O == null && a[0].N < 0)
-                return Send(toi(Math.Round(s.D, MidpointRounding.AwayFromZero)), "round", a[0]);
-            return toi(Math.Round(s.D, MidpointRounding.AwayFromZero));
-        });
-        foreach (
-            var (n, f) in new (string, Func<double, double>)[]
-            {
-                ("sin", Math.Sin),
-                ("cos", Math.Cos),
-                ("tan", Math.Tan),
-                ("exp", Math.Exp),
-                ("log2", Math.Log2),
-                ("log10", Math.Log10),
-                ("atan", Math.Atan),
-                ("cbrt", Math.Cbrt),
-            }
-        )
-            D1(Sing(CMath), n, (s, a) => f(DD(a)));
-        D1(Sing(CMath), "sqrt", (s, a) =>
-            DD(a) < 0
-                ? throw Err((RClass)CMath.K["DomainError"].O, "Numerical argument is out of domain - sqrt")
-                : Math.Sqrt(DD(a))
-        );
-        DN(Sing(CMath), "log", (s, b, a) =>
-            a.Length > 1 ? Math.Log(DD(a[0])) / Math.Log(DD(a[1])) : Math.Log(DD(a[0]))
-        );
-        DN(Sing(CMath), "pow", (s, b, a) => Math.Pow(DD(a[0]), DD(a[1])));
-        DN(Sing(CMath), "atan2", (s, b, a) => Math.Atan2(DD(a[0]), DD(a[1])));
-        DN(Sing(CMath), "hypot", (s, b, a) => Math.Sqrt(DD(a[0]) * DD(a[0]) + DD(a[1]) * DD(a[1])));
-        DA(Sing(CMath), "ldexp", 2, 2, (s, b, a) => Math.ScaleB(DD(a[0]), (int)Math.Clamp(ToLong(a[1]), -5000, 5000)));
-        D1(Sing(CMath), "frexp", (s, a) =>
-        {
-            double x = DD(a);
-            if (x == 0 || !double.IsFinite(x))
-                return new RArray([x, 0L]);
-            int e = Math.ILogB(x) + 1;
-            return new RArray([Math.ScaleB(x, -e), (long)e]);
-        });
+        BootRounding();
+        BootMath();
+        D0(CFloat, "next_float", s => Math.BitIncrement(s.D));
+        D0(CFloat, "prev_float", s => Math.BitDecrement(s.D));
+        D0(CFloat, "__bits", s => BitConverter.DoubleToInt64Bits(s.D));
+        D1(Sing(CFloat), "__from_bits", (s, a) => BitConverter.Int64BitsToDouble(a.N));
         var nilStr = AsciiStr("");
         nilStr.Frozen = true;
         D0(CNil, "to_s", s => nilStr);
@@ -1615,6 +1567,7 @@ public static partial class RT
         D0(CNil, "inspect", s => V("nil"));
         D1(CNil, "&", (s, a) => false);
         D1(CNil, "|", (s, a) => Truthy(a));
+        D1(CNil, "^", (s, a) => Truthy(a));
         foreach (var c in new[] { CTrue, CFalse })
         {
             bool t = c == CTrue;
@@ -1649,7 +1602,7 @@ public static partial class RT
                 var seen = new HashSet<string>();
                 foreach (var k in inh ? c.Ancestors() : [c])
                 foreach (var (n, m) in k.M)
-                    if (seen.Add(n) && m is not Undef && f(m.V))
+                    if (seen.Add(n) && m is not Undef && f(m.V) && !m.Internal)
                         o.Push(RSymbol.Get(n));
                 return o;
             }
@@ -1669,12 +1622,30 @@ public static partial class RT
                     ("private_methods", v => v == Vis.Private),
                     ("public_methods", v => v == Vis.Public),
                     ("protected_methods", v => v == Vis.Protected),
-                    ("methods", v => v != Vis.Private),
                 }
             )
-                DN(CKernel, n, (s, b, a) =>
-                    n == "methods" && a.Length > 0 && !Truthy(a[0]) ? Send(s, "singleton_methods", a) : names(ClassOf(s), true, f)
-                );
+                DN(CKernel, n, (s, b, a) => names(ClassOf(s), true, f));
+            DA(CKernel, "singleton_methods", 0, 1, (s, b, a) =>
+            {
+                var own = ClassOf(s);
+                if (!own.IsSing)
+                    return new RArray();
+                if (a.Length > 0 && !Truthy(a[0]))
+                    return names(own, false, v => v != Vis.Private);
+                // with the modules that extend it and, for a class, the singleton methods of its superclasses
+                var all = new RArray();
+                var end = own.Real().Ancestors().First(); // the class, or a module prepended to it
+                foreach (var k in own.Ancestors().TakeWhile(k => k != end))
+                foreach (var n in names(k, false, v => v != Vis.Private).ToArray())
+                    if (!all.ToArray().Any(x => x.O == n.O) && own.Find(((RSymbol)n.O).Name) is not (null or Undef))
+                        all.Push(n);
+                return all;
+            });
+            DA(CKernel, "methods", 0, 1, (s, b, a) =>
+                a.Length == 0 || Truthy(a[0]) ? names(ClassOf(s), true, v => v != Vis.Private)
+                : ClassOf(s).IsSing ? names(ClassOf(s), false, v => v != Vis.Private)
+                : new RArray()
+            );
             foreach (
                 var (n, f) in new (string, Func<Vis, bool>)[]
                 {
@@ -1754,6 +1725,8 @@ public static partial class RT
         arrayBuiltins = CArray.M.ToArray();
         HashB();
         StructB();
+        DataB();
+        SetB();
         var P = CProc;
         Def(P, "call", new ProcCall());
         Also(P, "call", "()", "yield", "===", "[]");
@@ -1956,6 +1929,13 @@ public static partial class RT
         D1(M, "begin", bg(0, false));
         D1(M, "end", bg(1, false));
         D1(M, "offset", (s, a) => new RArray([bg(0, false)(s, a), bg(1, false)(s, a)]));
+        D1(M, "bytebegin", (s, a) => bg(0, true)(s, a));
+        D1(M, "byteend", (s, a) => bg(1, true)(s, a));
+        D1(M, "match", (s, a) =>
+        {
+            int i = GIdx(T(s), a);
+            return i >= 0 && i < T(s).G.Length / 2 ? T(s).Grp(i) : throw Err(CIndexError, $"index {i} out of matches");
+        });
         D1(M, "byteoffset", (s, a) => new RArray([bg(0, true)(s, a), bg(1, true)(s, a)]));
         DN(M, "values_at", (s, b, a) =>
             new RArray(a.Select(i => T(s).Grp(GIdx(T(s), i))).ToArray())

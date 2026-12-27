@@ -139,6 +139,17 @@ public static partial class RT
         IoFile.FlushAll();
     }
 
+    /// <summary>The number of the signal that would have ended the program instead of an exception, or null.</summary>
+    static int? SignalOf(Exception e)
+    {
+        if (e == null || ErrorOf(e) is not { } error || !error.Class.Is((RClass)CObject.K["SignalException"].O))
+            return null;
+        if (IvAt(error, "@__signo") is not { O: null, N: > 0 and < 128 } number)
+            return null;
+        // the system ignores these
+        return SignalName((int)number.N) is "CHLD" or "CONT" or "URG" or "WINCH" ? null : (int)number.N;
+    }
+
     static int Finish(Exception error)
     {
         var last = RunAtExit(error);
@@ -147,6 +158,9 @@ public static partial class RT
             WriteError(error);
         Out.TryFlush();
         IoFile.FlushAll();
+        // as if the signal had ended the program
+        if ((SignalOf(error) ?? SignalOf(last)) is { } signal)
+            return 128 + signal;
         return last == null ? 0
             : !IsExit(last) ? ErrorOf(last) != null ? 1 : 2
             : IvAt(((RubyError)last).Exc, StatusVar) is { O: null } status ? (int)status.N
@@ -187,10 +201,12 @@ public static partial class RT
 
     static void WriteError(Exception e)
     {
+        if (ErrorOf(e)?.Class.Real().Name == "SignalException") // unlike an Interrupt it says nothing
+            return;
         string report;
         try
         {
-            report = ErrorOf(e) is { } o ? Backtrace.Report(o, true) : e + "\n";
+            report = ErrorOf(e) is { } o ? Backtrace.Report(o) : e + "\n";
         }
         catch (Exception) // the error's own message method raised
         {
