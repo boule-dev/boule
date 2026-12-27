@@ -286,6 +286,7 @@ class Integer
   def anybits?(m); self & m != 0; end
 end
 class Numeric
+  def <=>(other); equal?(other) ? 0 : nil; end
   def coerce(other); other.instance_of?(self.class) ? [other, self] : [Float(other), Float(self)]; end
   def step(limit = (no_limit = true; nil), step = (no_step = true; nil), **options, &b)
     if options.empty?

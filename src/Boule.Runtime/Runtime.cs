@@ -4070,7 +4070,15 @@ public static partial class RT
     public static void NoReturn() => throw JumpErr("unexpected return", "return", Nil);
 
     /// <summary>A running call of Kernel#catch. Leave returns from it.</summary>
-    internal sealed record CatchFrame(Value Tag, Proc Leave, CatchFrame Outer);
+    internal record CatchFrame(Value Tag, Proc Leave, CatchFrame Outer);
+
+    /// <summary>A running call of Comparable#==. No throw finds it, because no program has its tag.</summary>
+    sealed record EqualFrame(Value A, Value B, EqualFrame Around, CatchFrame Outer) : CatchFrame(EqualTag, null, Outer)
+    {
+        public readonly int Depth = Around == null ? 0 : Around.Depth + 1;
+    }
+
+    static readonly Value EqualTag = new(new RObject(null));
 
     /// <summary>The calls of Kernel#catch that a throw can reach, innermost first.</summary>
     [ThreadStatic]
@@ -4082,6 +4090,83 @@ public static partial class RT
             if (c.Tag.O == tag.O && c.Tag.N == tag.N)
                 return c.Leave;
         return Nil;
+    }
+
+    /// <summary>Comparable#==. When &lt;=&gt; asks == about the same two objects again, the outermost call is false.</summary>
+    [BuiltinFrame("Comparable#==")]
+    sealed class ComparableEqual : M1
+    {
+        static readonly Site order = new("<=>") { Fcall = true };
+
+        static EqualFrame Enter(Value a, Value b)
+        {
+            var c = Catches;
+            while (c is not (null or EqualFrame))
+                c = c.Outer;
+            var around = (EqualFrame)c;
+            // Far down it looks only now and then, or deeply nested objects would take quadratic time. An endless recursion meets such a call, too.
+            if (around != null && (around.Depth < 64 || System.Numerics.BitOperations.IsPow2(around.Depth)) && Running(around, a, b) is { } outermost)
+                throw new Unwind(outermost, false);
+            var mine = new EqualFrame(a, b, around, Catches);
+            Catches = mine;
+            return mine;
+        }
+
+        static EqualFrame Running(EqualFrame e, Value a, Value b)
+        {
+            for (bool again = false; ; e = e.Around)
+            {
+                again |= Same(e.A, a) && Same(e.B, b);
+                if (e.Around == null)
+                    return again ? e : null;
+            }
+        }
+
+        static Value Result(Value r, Value a, Value b) => r.O == null ? r.N == 0 : !r.IsNil && SortResult(r, a, b) == 0;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call1(Value a, Proc block, Value b)
+        {
+            if (Same(a, b))
+                return true;
+            var mine = Enter(a, b);
+            Value r;
+            try
+            {
+                r = Un(Look(order, a).Call1(a, null, b));
+            }
+            catch (Unwind u) when ((object)mine == u.Tag)
+            {
+                return false;
+            }
+            finally
+            {
+                Catches = mine.Outer;
+            }
+            return Result(r, a, b);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACall1(Value a, Proc block, Value b)
+        {
+            if (Same(a, b))
+                return true;
+            var mine = Enter(a, b);
+            Value r;
+            try
+            {
+                r = Un(await Look(order, a).ACall1(a, null, b));
+            }
+            catch (Unwind u) when ((object)mine == u.Tag)
+            {
+                return false;
+            }
+            finally
+            {
+                Catches = mine.Outer;
+            }
+            return Result(r, a, b);
+        }
     }
 
     [MethodImpl(256)]

@@ -1,0 +1,49 @@
+### comparable_equal
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message.lines.first&.chomp}".gsub(/0x\h+/, "0x"); end; puts "#{n}: #{r.inspect}"; end
+class M < Numeric; end
+class C; include Comparable; end
+a, b, c, d = M.new, M.new, C.new, C.new
+t("numeric") { [a == b, a == a, a != b, a <=> b, a <=> a, a.eql?(b), a === b, a == 1, 1 == a, a == 1.5, 2r == a, Complex(1, 0) == a, a == nil] }
+t("numeric order") { a < b }
+t("containers") { [[a] == [b], [a].include?(b), [a, b].index(b), { x: a } == { x: b }, [a, b].uniq.size] }
+t("comparable") { [c == d, c == c, c <=> d, c == 1, c == nil, [c] == [d]] }
+class OnlyEqual < Numeric; def ==(o) = true; end
+t("only ==") { [OnlyEqual.new == 1, OnlyEqual.new <=> 1] }
+class Order; include Comparable; attr_accessor :r, :n; def initialize(r) = @r = r; def <=>(o) = (@n = n.to_i + 1; r); end
+t("results") { [0, 1, -1, 0.0, 0.5, 0r, 2**70, nil].map { |r| Order.new(r) == 1 } }
+t("not a number") { Order.new("abc") == 1 }
+t("false") { Order.new(false) == 1 }
+t("itself") { o = Order.new(1); [o == o, o.n] }
+class Again; include Comparable; attr_reader :n; def <=>(o); @n = n.to_i + 1; x = self == o; $after = true; x ? 0 : 0; ensure; ($ensure ||= []) << :ensure; end; end
+t("again") { x = Again.new; [x == Again.new, x.n, $after, $ensure] }
+t("again rescue") { x = Again.new; def x.<=>(o) = (begin; self == o; rescue Exception; 0; end; 0); x == 1 }
+class Flip; include Comparable; attr_accessor :n; def <=>(o); self.n = n.to_i + 1; o == self ? 0 : 1; end; end
+t("flip") { x, y = Flip.new, Flip.new; [x == y, x.n, y.n] }
+class Wrap; include Comparable; attr_reader :v; def initialize(v) = @v = v; def <=>(o) = v == o.v ? 0 : 1; end
+t("nested") { [Wrap.new(Wrap.new(1)) == Wrap.new(Wrap.new(1)), Wrap.new(Wrap.new(1)) == Wrap.new(Wrap.new(2))] }
+t("nested again") { [Wrap.new(C.new) == Wrap.new(C.new), Wrap.new(M.new) == Wrap.new(M.new)] }
+t("deep") { x, y = [1, 1].map { |v| 500.times { v = Wrap.new(v) }; v }; x == y }
+class Down; include Comparable; def <=>(o) = o == 0 ? 0 : self == o - 1 ? 0 : 1; end
+t("other argument") { Down.new == 5 }
+t("throw") { x = Order.new(0); def x.<=>(o) = throw(:out, 7); [catch(:out) { x == 1 }, C.new == C.new] }
+t("raise") { x = Order.new(0); def x.<=>(o) = raise("no"); [(x == 1 rescue $!.message), (x == 1 rescue $!.message)] }
+class Pause; include Comparable; def <=>(o) = (Fiber.yield(1); 0); end
+t("fiber") { x, y = Pause.new, Pause.new; f = [1, 2].map { Fiber.new { x == y } }; f.map(&:resume) + f.map(&:resume) }
+t("threads") { 4.times.map { Thread.new { 200.times.map { C.new == C.new || a == b }.uniq } }.map(&:value).uniq }
+t("super") { x = Class.new { include Comparable; attr_reader :n; def <=>(o) = (@n = n.to_i + 1; super) }; v = x.new; [v == x.new, v.n] }
+class Long; include Comparable; attr_accessor :to; def <=>(o) = to == o ? 0 : 1; end
+t("long cycles") { [2, 63, 64, 65, 66, 100, 200].map { |n| all = Array.new(n) { Long.new }; all.each_with_index { |x, i| x.to = all[(i + 1) % n] }; all[0] == 1 } }
+t("long way to a cycle") { all = Array.new(150) { Long.new }; all.each_with_index { |x, i| x.to = all[i + 1] || all[140] }; all[0] == 1 }
+class Holds; include Comparable; attr_accessor :l; def <=>(o) = l == o.l ? 0 : 1; end
+S1 = Struct.new(:q); D1 = Data.define(:q)
+{ array: ->(x) { [x] }, deep: ->(x) { [[[[[x]]]]] }, hash: ->(x) { { k: x } }, struct: ->(x) { S1.new(x) }, data: ->(x) { D1.new(x) } }.each do |n, f|
+  t("itself in #{n}") { a, b = Holds.new, Holds.new; a.l, b.l = f[a], f[b]; [a == b, a.l == b.l, b.l == a.l, [a] == [b]] }
+end
+class Asks; def initialize(&b) = @b = b; def ==(o) = Fiber.new(&@b).resume; end
+t("containers in a Fiber") { n = 0; x = [1]; y = [2]; x[0] = Asks.new { (n += 1) > 3 || x == y }; w = [1]; v = [3]; w[0] = Asks.new { [1, 2] == [1, 3] }; [x == y, n, w == v] }
+class Raises; include Comparable; def initialize(n) = @n = n; def <=>(o) = o >= @n ? raise("x") : self == o + 1 ? 0 : 1; end
+t("raise far down") { s = Process.clock_gettime(1); [(Raises.new(3000) == 1 rescue $!.message), Process.clock_gettime(1) - s < 1] }
+t("backtrace") { begin; Raises.new(1) == 1; rescue => e; e.backtrace.first(3).map { |l| l[/'(.*)'/, 1] }; end }
+t("<=> of Arrays that contain themselves") { a = [1]; b = [1]; a << a; b << b; c = [1]; c << c << 2; [a <=> b, a <=> c, c <=> a, a <=> a] }
+class Orders; def initialize(&b) = @b = b; def ==(o) = @b.call; def <=>(o) = @b.call; end
+t("<=> inside itself and ==") { a, b, c, d = [], [2], [], [2]; r = []; a << Orders.new { r << (a <=> b); true }; c << Orders.new { r << (c <=> d) if r.size < 9; 0 }; [a == b, c <=> d, r] }

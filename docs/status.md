@@ -29,7 +29,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | core/kernel, core/module, core/complex, core/comparable, core/matchdata, core/exception | 62% - 93% |
 | **core/argf** | 109 / 109 (100%) |
 | **core/range** | 604 / 605 (99.8%) |
-| core/numeric, core/objectspace, core/gc | 88.4%, 70.2%, 53.7% |
+| core/numeric, core/objectspace, core/gc | 89.3%, 70.2%, 53.7% |
 | **core/process**, **core/signal** | 252 / 269 (93.7%), 47 / 47 |
 | **core/enumerator** | 414 / 414 (100%) |
 | **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |

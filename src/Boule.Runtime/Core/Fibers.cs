@@ -172,9 +172,9 @@ public sealed class FiberObj : RBasic
             : new RArray(a);
         prev = CurFiber;
         CurFiber = Thread.Fiber = this;
-        var (outerContext, outerCatches, outerError) = (Context, Catches, CurError);
+        var (outerContext, outerCatches, outerError, outerContainers) = (Context, Catches, CurError, Containers);
         ResumedIn = outerContext;
-        (Context, Catches, CurError) = (context, catches, error);
+        (Context, Catches, CurError, Containers) = (context, catches, error, null); // it cannot stop inside an operation on containers
         Running = true;
         RObject raised = null;
         try
@@ -208,7 +208,7 @@ public sealed class FiberObj : RBasic
         {
             CurFiber = Thread.Fiber = prev;
             (catches, error) = (Catches, CurError);
-            (Context, Catches, CurError) = (outerContext, outerCatches, outerError);
+            (Context, Catches, CurError, Containers) = (outerContext, outerCatches, outerError, outerContainers);
             Running = false;
             if (raised != null) // here it goes on as an error of the caller
                 SetCause(raised);
