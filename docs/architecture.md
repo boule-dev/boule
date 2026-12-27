@@ -15,7 +15,14 @@ methods) only through `ICompilerHost`.
 - `default(Value)` is therefore `0`, not `nil`. New `Value` storage must be filled with `Nil`.
 
 Strings are mutable byte buffers with an encoding, not `System.String`. Matches share a string's buffer instead of copying it, so
-code that changes bytes in place must check `RString.Shared`. Objects store instance variables by shape, four of them inline.
+code that changes bytes in place must check `RString.Shared`. Objects store instance variables by shape.
+
+Every object has a class and one more reference, `RBasic.Content`: the shape of an `RObject`, the array of a string, Array or Hash. An
+instance variable site can therefore compare it with the shape it knows without looking at the type first.
+
+An object has room for as many instance variables as its class needs (`ObjectSlots.cs`), 0 to 8, and the rest go into `MoreSlots`. A class learns the
+number from its first four objects, which get room for eight; the fields of a Struct are counted. The .NET types for this have one field, the
+slots, which therefore is at the same offset in all of them. .NET types with fields of their own, such as `RMatch`, have no slots inside.
 
 Hashes (`RHash`) keep their entries in insertion order in one array, with a bucket index once there are more than eight. Hash codes
 are stored, so growing never calls a key's `hash` again. `Iterating` counts running iterations: it forbids new keys and keeps
@@ -31,7 +38,7 @@ plain `Value`s, protected in another way: see below.
 - What a call site remembers and reads together must be one immutable object (`IvSite.Reading`), because threads share the site even if
   they share no Ruby object.
 - An object gets a new instance variable by changing its shape first and then the slot, which normally reads as nil in between. From
-  the moment that `RT.Threads` says there can be a second thread, that change is atomic. Storage for more variables never moves.
+  the moment that `RT.Threads` says there can be a second thread, that change is atomic. Storage for variables never moves.
 - A removed instance variable leaves its slot free, for a variable of the same name. Only when 16 are free does another name get one, the
   one free for longest, so that an object with ever new names does not grow forever. A thread that is still reading or assigning the old
   variable after 15 more removals could therefore hit the new one.

@@ -51,8 +51,21 @@ readonly struct Place
 /// <summary>A Ruby array. Every public member can be used by several threads at once: see <see cref="RShared"/>.</summary>
 public sealed class RArray : RShared
 {
-    Value[] items;
+    Value[] items
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Unsafe.As<Value[]>(Content);
+        set => Content = value;
+    }
+
     int count;
+
+    void Grow(int capacity)
+    {
+        var all = items;
+        Array.Resize(ref all, capacity);
+        items = all;
+    }
 
     /// <summary>Takes over the .NET array.</summary>
     public RArray(Value[] all)
@@ -285,7 +298,7 @@ public sealed class RArray : RShared
     [MethodImpl(MethodImplOptions.NoInlining)]
     void Grow(Value v)
     {
-        Array.Resize(ref items, Math.Max(4, count * 2));
+        Grow(Math.Max(4, count * 2));
         items[count++] = v;
     }
 
@@ -330,7 +343,7 @@ public sealed class RArray : RShared
         if (i >= count)
         {
             if (i >= items.Length)
-                Array.Resize(ref items, (int)Math.Max(i + 1, count * 2));
+                Grow((int)Math.Max(i + 1, count * 2));
             items.AsSpan(count, (int)i - count).Fill(RT.Nil);
             count = (int)i + 1;
         }
@@ -383,7 +396,7 @@ public sealed class RArray : RShared
         {
             int size = checked(count + more.Length);
             if (size > items.Length)
-                Array.Resize(ref items, (int)Math.Min(Math.Max(Math.Max(4, size), count * 2L), Array.MaxLength));
+                Grow((int)Math.Min(Math.Max(Math.Max(4, size), count * 2L), Array.MaxLength));
             var to = items.AsSpan(count, more.Length);
             if (more.Length > 8)
                 more.CopyTo(to);

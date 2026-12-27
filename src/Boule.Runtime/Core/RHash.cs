@@ -23,7 +23,12 @@ public sealed class RHash : RShared
     /// <summary>Up to this many entries are searched one by one.</summary>
     const int Linear = 8;
 
-    Entry[] e = [];
+    Entry[] e
+    {
+        [MethodImpl(256)]
+        get => Unsafe.As<Entry[]>(Content);
+        set => Content = value;
+    }
     int[] buckets; // index + 1 of the first entry; null while the table is small
     int bits; // log2 of the number of buckets
     int used; // entries including gaps
@@ -82,7 +87,10 @@ public sealed class RHash : RShared
     }
 
     public RHash()
-        : base(RT.CHash) { }
+        : base(RT.CHash)
+    {
+        e = [];
+    }
 
     public int Count { get; private set; }
 

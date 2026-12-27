@@ -51,7 +51,7 @@ public static partial class RT
                 return default;
             if (c.Find("initialize") is not DataInit)
                 return default;
-            var o = new RStruct(c, c.Fields);
+            var o = RStruct.New(c);
             for (int i = 0; i < a.Length; i++)
                 o.Slot(i).Set(a[i]);
             o.Frozen = true;

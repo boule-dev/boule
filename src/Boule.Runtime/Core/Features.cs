@@ -407,7 +407,7 @@ public static partial class RT
             code.Call0(Main, null);
             return;
         }
-        var self = new RObject(CObject);
+        var self = RObject.New(CObject, RObject.MostInside);
         var own = Sing(self);
         D0(own, "to_s", s => V("main"));
         D0(own, "inspect", s => V("main"));

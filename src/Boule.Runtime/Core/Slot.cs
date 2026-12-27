@@ -96,7 +96,7 @@ public struct Slot
 }
 
 /// <summary>
-/// The instance variables of an object after the first four. Storage that is there never moves: a thread could be writing to it.
+/// The instance variables of an object that have no room in the object itself. Storage that is there never moves: a thread could be writing to it.
 /// </summary>
 public sealed class MoreSlots
 {
