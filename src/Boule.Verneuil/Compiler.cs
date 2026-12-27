@@ -121,7 +121,11 @@ public sealed class Compiler
 
     /// <summary>The binding that gets the variables of a scope.</summary>
     internal BindObj KeptIn(Scope s) => keep && s.N is ProgramNode ? B : null;
-    static readonly string cache = Environment.GetEnvironmentVariable("BOULE_CACHE");
+    static readonly string cache = CacheDirectory();
+
+    /// <summary>Null without a cache, also if there is no such directory.</summary>
+    static string CacheDirectory() =>
+        Environment.GetEnvironmentVariable("BOULE_CACHE") is { Length: > 0 } given && Directory.Exists(given) ? Path.GetFullPath(given) : null;
     public static double ParseMs,
         EmitMs;
     public static bool Hit;
@@ -148,21 +152,25 @@ public sealed class Compiler
             Mix([(byte)RT.WarningLevel]);
             Mix(src);
             p = Path.Combine(cache, "boule_" + h.ToString("x16") + ".dll");
-            if (
-                System.IO.File.Exists(p + ".src")
-                && !System.IO.File.ReadAllBytes(p + ".src").AsSpan().SequenceEqual(src)
-            )
-                p = null;
-            else if (System.IO.File.Exists(p) && System.IO.File.Exists(p + ".src"))
+            try
             {
-                if (new FileInfo(p).Length == 0)
+                if (System.IO.File.Exists(p + ".src") && !System.IO.File.ReadAllBytes(p + ".src").AsSpan().SequenceEqual(src))
                     p = null;
-                else
+                else if (System.IO.File.Exists(p) && System.IO.File.Exists(p + ".src"))
                 {
-                    Hit = true;
-                    var asm = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(p);
-                    return SavedUnit.WithSource((Code)Activator.CreateInstance(asm.GetType("top")), () => (src, 1));
+                    if (new FileInfo(p).Length == 0)
+                        p = null;
+                    else
+                    {
+                        var asm = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(p);
+                        Hit = true;
+                        return SavedUnit.WithSource((Code)Activator.CreateInstance(asm.GetType("top")), () => (src, 1));
+                    }
                 }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                p = null; // it may belong to another user
             }
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
@@ -195,12 +203,34 @@ public sealed class Compiler
             {
                 output.SetLength(0);
             }
-            var tmp = p + "." + Environment.ProcessId + ".tmp";
-            System.IO.File.WriteAllBytes(tmp, output.ToArray());
-            System.IO.File.WriteAllBytes(p + ".src", src);
-            System.IO.File.Move(tmp, p, true);
+            SaveInCache(p, output.ToArray(), src);
         }
         return c;
+    }
+
+    /// <summary>Both files get their names when they are complete, the DLL last, because a run uses them if both are there.</summary>
+    static void SaveInCache(string p, byte[] dll, byte[] src)
+    {
+        string end = "." + Environment.ProcessId + ".tmp",
+            newDll = p + end,
+            newSrc = p + ".src" + end;
+        try
+        {
+            System.IO.File.WriteAllBytes(newDll, dll);
+            System.IO.File.WriteAllBytes(newSrc, src);
+            System.IO.File.Move(newSrc, p + ".src", true);
+            System.IO.File.Move(newDll, p, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) // the last: over `ulimit -f`
+        {
+            // the program can run without a cache, but what was written may fill the disk
+            foreach (var left in (string[])[newDll, newSrc])
+                try
+                {
+                    System.IO.File.Delete(left);
+                }
+                catch (Exception again) when (again is IOException or UnauthorizedAccessException) { }
+        }
     }
 
     // Lazy units: a def is registered as (AST, module) and only turned into IL when a call site first resolves to it.

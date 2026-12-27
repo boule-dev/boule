@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The compile cache, BOULE_CACHE: what a run leaves there, and that the next run uses it. usage: run.py  (set BOULE as in test/common.py)"""
-import os, pathlib, subprocess, sys, tempfile
+import os, pathlib, resource, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE
 
@@ -46,5 +46,45 @@ with tempfile.TemporaryDirectory() as t:
     (t / "other.rb").write_text("def other = eval('1 + 1')\n")
     runs = twice("requires", "require_relative 'other'\nputs other\n", "2\n")
     check("requires: the main file from the cache", runs[1][1], runs)
+
+    script = t / "plain.rb"
+    for name, cache in (("a relative path", "relative"), ("no such directory", "missing"), ("a directory that cannot be written to", "/proc")):
+        (t / "relative").mkdir(exist_ok=True)
+        for _ in range(2):
+            r = subprocess.run([*BOULE, str(script)], cwd=t, env={**os.environ, "BOULE_CACHE": cache}, capture_output=True, text=True)
+            check(f"{name}: output", (r.returncode, r.stdout, r.stderr) == (0, "2\n", ""), r.stdout + r.stderr)
+    check("a relative path: used", len(files(t / "relative")) == 2, files(t / "relative"))
+    check("no such directory: not made", not (t / "missing").exists())
+
+    def run(script, cache, limit=None):
+        """Says whether the program came from the cache. With a limit, no file can get larger, which fails as on a full disk."""
+        env = {**os.environ, "BOULE_CACHE": str(cache), "BOULE_TIME": "1"}
+        more = {}
+        if limit:
+            env["DOTNET_EnableWriteXorExecute"] = "0"  # .NET makes a large file for it
+            more = dict(restore_signals=False, preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit)))
+        r = subprocess.run([*BOULE, str(script)], env=env, capture_output=True, text=True, **more)
+        check(f"{cache.name}: output", (r.returncode, r.stdout) == (0, "2\n"), r.stdout + r.stderr)
+        return "cache hit" in r.stderr
+
+    # the DLL does not fit; the DLL fits, but the source does not
+    large = t / "large.rb"
+    large.write_text("# " + "x" * 200_000 + "\nputs 2\n")
+    for name, script_, limit in (("no space for the DLL", script, 1000), ("no space for the source", large, 100_000)):
+        cache = t / name
+        cache.mkdir()
+        run(script_, cache, limit)
+        check(f"{name}: nothing left", not files(cache), files(cache))
+        check(f"{name}: used when there is space again", [run(script_, cache) for _ in range(2)] == [False, True])
+
+    if os.geteuid() == 0:
+        print("skip files that cannot be read: root can read all")
+    else:
+        for name, ending in (("a source that cannot be read", ".src"), ("a DLL that cannot be read", ".dll")):
+            cache = t / name
+            cache.mkdir()
+            run(script, cache)
+            next(f for f in cache.iterdir() if f.suffix == ending).chmod(0)
+            check(f"{name}: not used", not run(script, cache))
 
 sys.exit(failed > 0)
