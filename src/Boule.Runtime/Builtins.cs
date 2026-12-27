@@ -484,7 +484,7 @@ public static partial class RT
         var e = d.ToString("E16", CultureInfo.InvariantCulture);
         var r = d.ToString("R", CultureInfo.InvariantCulture);
         double a = Math.Abs(d);
-        if (a >= 1e16 || a < 1e-4)
+        if (a >= 1e15 && a == Math.Floor(a) || a < 1e-4) // with a fraction, all digits are there anyway
         {
             string dig = new string(r.Where(c => true).ToArray());
             int ex;
