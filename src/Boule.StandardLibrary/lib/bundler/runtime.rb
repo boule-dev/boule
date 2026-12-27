@@ -7,7 +7,7 @@ class Bundler::Runtime
     @lockfile = lockfile
     @root = File.dirname(gemfile)
     unless File.file?(lockfile)
-      raise Bundler::GemfileLockNotFound, "Could not find #{File.basename(lockfile)}. Run CRuby's `bundle install` first: Boule uses the gems that it installs."
+      raise Bundler::GemfileLockNotFound, "Could not find #{File.basename(lockfile)}. Run `boule bundle install` first."
     end
     @locked = Bundler::LockfileParser.new(File.read(lockfile, mode: "r:UTF-8"))
     @by_name = @locked.specs.group_by(&:name)
@@ -124,7 +124,7 @@ class Bundler::Runtime
     fitting = known&.select { |x| dependency.requirement.none? || dependency.requirement.satisfied_by?(x.version) }
     return if fitting&.any? { |x| from?(x.source, dependency.source_options) }
     what = !known ? "does not have" : fitting.empty? ? "has #{known.first}, which does not fit" : "has another source for"
-    raise Bundler::GemNotFound, "#{File.basename(gemfile)} has changed: #{File.basename(lockfile)} #{what} #{dependency}.\nRun CRuby's `bundle install`."
+    raise Bundler::GemNotFound, "#{File.basename(gemfile)} has changed: #{File.basename(lockfile)} #{what} #{dependency}.\nRun `boule bundle install`."
   end
 
   # Whether a gem of Gemfile.lock comes from the `path:` or `git:` that the Gemfile names. If it names none, the gem may still be one of several
@@ -198,6 +198,6 @@ class Bundler::Runtime
     names = missing.map { |x| x.respond_to?(:full_name) ? x.full_name : x.to_s }.uniq
     list = names.size > 2 ? "#{names[0..-2].join(", ")}, and #{names.last}" : names.join(" and ")
     "Could not find #{list} in locally installed gems.\nBoule looked in #{directories.join(", ")}.\n" \
-      "Run CRuby's `bundle install` to install missing gems, or set GEM_HOME to where they are."
+      "Run `boule bundle install` to install missing gems, or set GEM_HOME to where they are."
   end
 end

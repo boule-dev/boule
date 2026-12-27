@@ -1153,6 +1153,7 @@ public static partial class RT
             LoadLibrary(Str(a));
             return Nil;
         });
+        D1(prim, "value_of_file", (s, a) => ValueOf(Str(a)));
         // methods that CRuby implements once compare equal, although their enumerators know the name they were called by
         DA(prim, "same_methods", 2, -1, (s, b, a) =>
         {
@@ -1833,18 +1834,25 @@ public static partial class RT
                 : throw Err(CTypeError, "initialize_copy should take same class object")
         );
         foreach (var n in new[] { "included", "extended", "prepended", "method_added", "method_removed", "method_undefined" })
+        {
             DN(M, n, (s, b, a) => Nil);
+            M.M[n].V = Vis.Private;
+        }
         DN(CClass, "inherited", (s, b, a) => Nil);
+        // `new` does not call this
+        DN(CClass, "initialize", (s, b, a) => throw Err(CTypeError, "already initialized class"));
+        CClass.M["inherited"].V = CClass.M["initialize"].V = Vis.Private;
         InitStandardStreams();
         BootFibers();
         BootThreads();
         BootThreadSync();
         {
-            RArray names(RClass c, bool inh, Func<Vis, bool> f)
+            RArray names(RClass c, bool inh, Func<Vis, bool> f) => namesIn(c, inh ? c.Ancestors() : [c], f);
+            RArray namesIn(RClass c, IEnumerable<RClass> places, Func<Vis, bool> f)
             {
                 var o = new RArray();
                 var seen = new HashSet<string>();
-                foreach (var k in inh ? c.Ancestors() : [c])
+                foreach (var k in places)
                 foreach (var (n, _) in k.M)
                     if (seen.Add(n) && k.Has(n, out var m) && m is not Undef && f(m.V) && !m.Internal)
                         o.Push(RSymbol.Get(n));
@@ -1868,7 +1876,15 @@ public static partial class RT
                     ("protected_methods", v => v == Vis.Protected),
                 }
             )
-                DN(CKernel, n, (s, b, a) => names(ClassOf(s), true, f));
+                DN(CKernel, n, (s, b, a) =>
+                {
+                    var c = ClassOf(s);
+                    if (a.Length == 0 || Truthy(a[0]))
+                        return names(c, true, f);
+                    // of the object itself and the modules that extend it, and of its class
+                    var end = c.Real().Ancestors().First(); // the class, or a module prepended to it
+                    return namesIn(c, c.Ancestors().TakeWhile(k => k != end).Append(c.Real()), f);
+                });
             DA(CKernel, "singleton_methods", 0, 1, (s, b, a) =>
             {
                 var own = ClassOf(s);

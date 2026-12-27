@@ -123,8 +123,10 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   none is resumed. Several threads can write to one SSLSocket, where CRuby can raise an error.
   A server that refuses the certificate of a client closes the connection without saying why, and some error messages differ. Groups of ciphers such as
   `HIGH` stand for the usual selection
-- Gems: Boule finds installed ones (`require`, `gem`, `bundler/setup`, `Bundler.require`), but CRuby's `gem install` or `bundle install` has to install them.
-  `Gem` and `Bundler` have what programs use while they run, not the commands. `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
+- Gems: C extensions cannot be loaded. `boule gem install` and `boule bundle install` install a gem with one without building it, and `require` says so if the gem
+  does not work without. That is so for `prism`, too, so `boule gem install` makes no documents with RDoc unless `--document` asks for them, and `ripper` is missing,
+  which RSpec needs to show the source of a failing example. The commands are CRuby's RubyGems and Bundler, but signed gems (`gem cert`, `gem build` with a key) need parts of openssl that are missing.
+  In other programs, `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`. Their `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
   both without a platform and for this one, the first is taken, since the second contains a C extension. For `json`, `bigdecimal`, `date` and the other gems
   with C code that Boule has in C#, its own version counts, whatever version `Gemfile.lock` names. In a

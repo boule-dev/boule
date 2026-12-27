@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Runs `boule gem` and `boule bundle` (CRuby's RubyGems and Bundler) with small gems that are made here. Needs neither a network nor a CRuby.
+
+usage: run.py
+"""
+import os, pathlib, shlex, subprocess, sys, tempfile
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from common import BOULE, ROOT
+
+GEMSPEC = """Gem::Specification.new do |s|
+  s.name, s.version, s.summary, s.authors = "{name}", "{version}", "A test", ["Boule"]
+  s.license, s.homepage, s.required_ruby_version = "MIT", "https://example.com", ">= 3.0"
+  s.files = Dir["{{lib,exe,ext}}/**/*"]
+  {more}
+end
+"""
+# the files of the directory in which the commands run
+FILES = {
+    "hello/hello.gemspec": GEMSPEC.format(name="hello", version="1.2.0", more='s.bindir = "exe"; s.executables = ["hello"]; s.add_dependency "json"'),
+    "hello/lib/hello.rb": "require 'json'\nmodule Hello\n  def self.to(name) = JSON.generate(hello: name)\nend\n",
+    "hello/exe/hello": "#!/usr/bin/env ruby\nrequire 'hello'\nputs Hello.to(ARGV[0]), defined?(Bundler).inspect\n",
+    "native/native.gemspec": GEMSPEC.format(name="native", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "native/lib/native.rb": "require 'native/native'\n",
+    "native/ext/extconf.rb": "raise 'must not run'\n",
+    # a gem for one platform, whose extension is built already, and one that asks for a newer version of a library that Boule has itself
+    "built/built.gemspec": GEMSPEC.format(name="built", version="0.1.0", more='s.platform = Gem::Platform.local; s.files << "lib/built/built.so"'),
+    "built/lib/built.rb": "begin\n  require 'built/9.9/built'\nrescue LoadError\n  require 'built/other'\nend\n",
+    "built/lib/built/built.so": "",
+    "newer/newer.gemspec": GEMSPEC.format(name="newer", version="0.1.0", more='s.add_dependency "json", ">= 50"'),
+    "newer/lib/newer.rb": "require 'json'\nNEWER = JSON.generate(1)\n",
+    # a newer version of a library that Boule has itself, for a C extension that Boule does not have
+    "json/json.gemspec": GEMSPEC.format(name="json", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "json/lib/json.rb": "raise 'must not be loaded'\n",
+    "json/ext/extconf.rb": "raise 'must not run'\n",
+    "app/Gemfile": "source 'https://rubygems.org'\ngem 'hello'\n",
+    "app/app.rb": "require 'bundler/setup'\nrequire 'hello'\nputs Hello.to('app'), Gem.loaded_specs['hello'].full_gem_path.sub(Dir.pwd, '')\n",
+    "path/Gemfile": "gem 'hello', path: '../hello'\ngem 'json'\n",
+    "path/app.rb": "require 'bundler/setup'\nBundler.require\nputs Hello.to('path')\n",
+    "inline.rb": "require 'bundler/inline'\ngemfile { gem 'hello', path: 'hello'; gem 'json' }\nputs Hello.to('inline')\n",
+}
+# Each has a directory, a command, its exit status, and parts of what it prints (or, after !, what it does not print), in any order.
+STEPS = [
+    (".", "boule gem --version", 0, ["4.0."]),
+    (".", "boule gem env home", 0, ["/.local/share/gem/boule/4.0.0"]),
+    ("hello", "boule gem build hello.gemspec", 0, ["File: hello-1.2.0.gem"]),
+    ("native", "boule gem build native.gemspec", 0, ["File: native-0.1.0.gem"]),
+    ("json", "boule gem build json.gemspec", 0, ["File: json-99.0.0.gem"]),
+    (".", "boule gem install --local json/json-99.0.0.gem hello/hello-1.2.0.gem", 0, ["2 gems installed", "!WARNING", "!ERROR"]),
+    (".", "boule gem install --local native/native-0.1.0.gem", 0, ["native-0.1.0 has a C extension, which Boule cannot use", "1 gem installed"]),
+    (".", "boule gem list", 0, ["hello (1.2.0)", "json (99.0.0, default: 2.", "bundler (default: 4.0."]),
+    (".", "boule -e 'require \"hello\"; puts Hello.to(1)'", 0, ['{"hello":1}']),
+    (".", "hello you", 0, ['{"hello":"you"}']),
+    (".", "boule gem install --local hello/hello-1.2.0.gem", 0, ["1 gem installed"]),
+    ("hello", "sed -i s/1.2.0/1.3.0/ hello.gemspec && boule gem build hello.gemspec", 0, ["File: hello-1.3.0.gem"]),
+    ("hello", "boule gem install --local hello-1.3.0.gem", 0, ["Successfully installed hello-1.3.0"]),
+    (".", "hello you && boule gem uninstall hello --version 1.3.0 && hello you", 0, ['{"hello":"you"}', "Successfully uninstalled hello-1.3.0"]),
+    ("built", "boule gem build built.gemspec", 0, ["File: built-0.1.0-"]),
+    (".", "boule gem install --local built/built-0.1.0-*.gem", 0, ["has a C extension, which Boule cannot use", "1 gem installed"]),
+    (".", "boule -e 'require \"built\"'", 1, ["has a C extension, which Boule cannot load"]),
+    ("newer", "boule gem build newer.gemspec", 0, ["File: newer-0.1.0.gem"]),
+    (".", "boule gem install --local newer/newer-0.1.0.gem", 0, ["1 gem installed"]),
+    (".", "boule -e 'require \"newer\"; p NEWER, JSON::VERSION'", 0, ['"1"', '"2.']),
+    (".", "boule -e 'require \"json\"; gem \"json\"; require \"newer\"; p NEWER'", 0, ['"1"']),
+    (".", "boule bundle nope", 15, ['Could not find command "nope".', "!backtrace"]),
+    (".", "boule -e 'require \"native\"'", 1, ["native-0.1.0 has a C extension, which Boule cannot load"]),
+    (".", "boule gem contents hello", 0, ["gems/hello-1.2.0/lib/hello.rb"]),
+    (".", "boule gem install --local nothing", 2, ["Could not find a valid gem 'nothing'"]),
+    ("app", "boule app.rb", 1, ["Run `boule bundle install` first"]),
+    ("app", "boule bundle config set --local path vendor/bundle", 0, []),
+    ("app", "boule bundle install --local", 0, ["Bundle complete! 1 Gemfile dependency"]),
+    ("app", "boule app.rb", 0, ['{"hello":"app"}', "/vendor/bundle/boule/4.0.0/gems/hello-1.2.0"]),
+    ("app", "boule bundle list", 0, ["* hello (1.2.0)", "* json (99.0.0)"]),
+    ("app", "boule bundle exec hello you", 0, ['{"hello":"you"}', '"constant"']),
+    ("app", "boule bundle exec boule -e 'require \"hello\"; puts Hello.to(2)'", 0, ['{"hello":2}']),
+    ("app", "boule bundle exec boule gem list hello", 0, ["hello (1.2.0)"]),
+    ("app", "boule bundle exec nothing", 127, ["command not found: nothing"]),
+    ("path", "boule bundle install --local", 0, ["Bundle complete! 2 Gemfile dependencies"]),
+    ("path", "boule app.rb", 0, ['{"hello":"path"}']),
+    (".", "boule inline.rb", 0, ['{"hello":"inline"}']),
+    (".", "boule gem uninstall --executables hello", 0, ["Successfully uninstalled hello-1.2.0"]),
+    (".", "boule -e 'require \"hello\"'", 1, ["cannot load such file -- hello"]),
+]
+
+with tempfile.TemporaryDirectory() as root:
+    root = pathlib.Path(root).resolve()
+    for name, text in FILES.items():
+        (root / "work" / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / "work" / name).write_text(text)
+    (root / "work/hello/exe/hello").chmod(0o755)
+    (root / "work/app/vendor/cache").mkdir(parents=True)
+    # `boule` in PATH, without the `run` that BOULE may have at its end
+    command = [str(ROOT / c) if os.path.exists(ROOT / c) else c for c in BOULE if c != "run"]
+    (root / "bin").mkdir()
+    (root / "bin/boule").write_text(f'#!/bin/sh\nexec {shlex.join(command)} "$@"\n')
+    (root / "bin/boule").chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("GEM", "BUNDLE", "RUBY", "XDG_"))}
+    env |= {"HOME": str(root), "LC_ALL": "C.UTF-8", "PATH": f"{root}/bin:{root}/.local/share/gem/boule/4.0.0/bin:{env['PATH']}"}
+    failed = 0
+    for directory, command, status, parts in STEPS:
+        if command == "boule bundle install --local" and directory == "app":
+            for name in ("hello/hello-1.2.0.gem", "json/json-99.0.0.gem"):
+                (root / "work/app/vendor/cache" / pathlib.Path(name).name).write_bytes((root / "work" / name).read_bytes())
+        done = subprocess.run(command, shell=True, cwd=root / "work" / directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=120, encoding="utf8", errors="backslashreplace")
+        wrong = [p for p in parts if (p[1:] in done.stdout if p[0] == "!" else p not in done.stdout)]
+        if done.returncode != status or wrong:
+            failed += 1
+            print(f"FAIL {directory}$ {command}\n  status {done.returncode}, expected {status}; wrong: {wrong}\n{done.stdout[:3000]}")
+print(f"{len(STEPS) - failed}/{len(STEPS)} commands")
+sys.exit(failed > 0)

@@ -16,7 +16,7 @@
     <ProjectReference Include="../../../src/Boule.Cli/Boule.Cli.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <None Include="../../../src/Boule.Sdk/Sdk/*" Pack="true" PackagePath="Sdk" />
     <None Include="$(VersionFile)" Pack="true" PackagePath="Sdk" />
-    <None Include="$(Built)*" Exclude="$(Built)*.pdb;$(Built)*.xml;$(Built)boule;$(Built)boule.exe" Pack="true" PackagePath="tools" />
+    <None Include="$(Built)*" Exclude="$(Built)boule.rubygems.dll;$(Built)*.pdb;$(Built)*.xml;$(Built)boule;$(Built)boule.exe" Pack="true" PackagePath="tools" />
     <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
   </ItemGroup>
   <Target Name="WriteVersion" BeforeTargets="GenerateNuspec">

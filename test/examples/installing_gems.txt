@@ -1,0 +1,24 @@
+$ boule gem build greeter.gemspec
+  Successfully built RubyGem
+  Name: greeter
+  Version: 1.0.0
+  File: greeter-1.0.0.gem
+
+$ boule gem install --local greeter-1.0.0.gem
+Successfully installed greeter-1.0.0
+1 gem installed
+
+$ boule app.rb
+Hello, gem!
+
+$ boule bundle install --local
+Resolving dependencies...
+Bundle complete! 1 Gemfile dependency, 1 gem now installed.
+Use `bundle info [gemname]` to see where a bundled gem is installed.
+
+$ boule bundle exec boule app.rb
+Hello, gem!
+
+$ boule app.rb
+Hello, Bundler!
+

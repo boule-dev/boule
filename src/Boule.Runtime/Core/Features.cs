@@ -88,10 +88,23 @@ public static partial class RT
     /// <summary>Where the files of Boule's own standard library are.</summary>
     static readonly string Library = Expand(Path.Combine(AppContext.BaseDirectory, "rubylib"));
 
-    /// <summary>The full path of a file in there. Compiled files of the library call this, because they do not know where they are.</summary>
-    public static string InLibrary(string file) => Library + "/" + file;
+    /// <summary>Where the files of CRuby's RubyGems and Bundler are. Only the commands gem and bundle have its lib in $LOAD_PATH.</summary>
+    static readonly string OriginalGems = Expand(Path.Combine(AppContext.BaseDirectory, "rubygems"));
 
-    public static bool IsInLibrary(string file) => file.StartsWith(Library + "/", StringComparison.Ordinal);
+    /// <summary>What the names of the compiled files of OriginalGems start with, since some are in both places.</summary>
+    public const string OriginalGemsPrefix = "gems:";
+
+    /// <summary>The full path of a file in there. Compiled files of the library call this, because they do not know where they are.</summary>
+    public static string InLibrary(string file) =>
+        file.StartsWith(OriginalGemsPrefix, StringComparison.Ordinal) ? OriginalGems + "/" + file[OriginalGemsPrefix.Length..] : Library + "/" + file;
+
+    /// <summary>The opposite of InLibrary, or null for a file of the program</summary>
+    static string NameInLibrary(string file) =>
+        file.StartsWith(Library + "/", StringComparison.Ordinal) ? file[(Library.Length + 1)..]
+            : file.StartsWith(OriginalGems + "/", StringComparison.Ordinal) ? OriginalGemsPrefix + file[(OriginalGems.Length + 1)..]
+            : null;
+
+    public static bool IsInLibrary(string file) => NameInLibrary(file) != null;
 
     /// <summary>Runs Define of a class in Boule.StandardLibrary, which is only loaded when a program needs it.</summary>
     static void LoadLibrary(string name)
@@ -310,6 +323,8 @@ public static partial class RT
         try
         {
             var gem = ConstGet(CObject, RSymbol.Get("Gem"), true);
+            if (!Truthy(Send(gem, "respond_to?", RSymbol.Get("__extension_for"))))
+                return false; // the original RubyGems, whose own `require` does this
             if (Truthy(Send(gem, "try_activate", new RString(name))))
                 return true;
             extension = TryStr(Send(gem, "__extension_for", new RString(name)))?.ToString();
@@ -411,11 +426,14 @@ public static partial class RT
     /// <param name="wrap">The module that gets the constants and methods the file defines, instead of Object.</param>
     static void RunFile(string file, string name, RClass wrap) => Run(CodeOf(file, name), wrap);
 
+    /// <summary>The value of a file that has one, such as a .gemspec</summary>
+    internal static Value ValueOf(string file) => CodeOf(file, file).Call0(Main, null);
+
     static Code CodeOf(string file, string name)
     {
         if (Packed.TryGetValue(file, out var packed))
             return packed();
-        if (file.StartsWith(Library + "/", StringComparison.Ordinal) && Host.LibraryFile(file[(Library.Length + 1)..]) is { } compiled)
+        if (NameInLibrary(file) is { } known && Host.LibraryFile(known) is { } compiled)
             return compiled;
         byte[] source;
         try

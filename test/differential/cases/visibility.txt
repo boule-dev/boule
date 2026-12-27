@@ -225,3 +225,32 @@ $stderr = $stdout
 $VERBOSE = true
 module M; def m = 1; module_function :m; def m = 2; end
 module N; module_function; def k = 1; def k = 2; end
+
+### private_methods_of_the_class_only
+module K; private def k = 1; def kk = 1; end
+module P; private def pp1 = 1; end
+module I; private def i = 1; end
+class A; def x;end; private def y;end; end
+class B<A; include I; private def z;end; def zz;end; protected def pr;end; end
+class C<A; prepend P; include I; private def c;end; end
+b = B.new; c = C.new; s = B.new; s.extend(K); def s.own = 1; s.singleton_class.send(:private, :own)
+t = C.new; t.extend(K)
+p b.private_methods.include?(:puts), b.private_methods(true).include?(:y), b.public_methods.include?(:x)
+[b, c, s, t, Object.new].each { |o| p %i[private_methods public_methods protected_methods].map { |m| o.send(m, false).sort } }
+class B; def self.made = 1; private_class_method def self.hidden = 1; end
+p B.private_methods(false).include?(:hidden), Class.new(B).private_methods(false).include?(:hidden), B.private_methods(false).include?(:puts), Class.new(B).public_methods(false).include?(:made)
+
+### private_hooks
+def t = (p yield) rescue p($!.class, $!.message[/\A[^#]*/])
+p Class.private_method_defined?(:initialize), Class.private_method_defined?(:inherited), Class.instance_method(:initialize).owner, Class.private_methods(false).sort.first(2)
+t { Class.new.inherited(1) }; t { Module.new.included(1) }; t { Class.new.method_added(:a) }
+t { Class.new.send(:initialize) }
+class A; def self.inherited(c) = (super; p :in); def self.method_added(n) = (super; p n); def x = 1; end
+B = Class.new(A) { p 1 }
+class C < A; end
+module M; def self.included(b) = (super; p b); def self.extended(b) = (super; p b.class); def self.prepended(b) = (super; p b); end
+class A; include M; prepend M; end; Object.new.extend(M)
+class Meta < Module; def initialize(x) = (super() { define_method(:q) { x } }); end
+class D; include Meta.new(5); end; p D.new.q
+class E; class << self; def inherited(c); super; p :e; end; end; end; Class.new(E); p E.public_methods(false).include?(:inherited)
+t { Class.new(A) { |c| p c.superclass } .name }

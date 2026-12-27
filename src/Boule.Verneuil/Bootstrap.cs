@@ -49,15 +49,18 @@ public static class Bootstrap
         return Top(assembly);
     }
 
-    static readonly Lazy<Assembly> library = new(() =>
+    static readonly Lazy<Assembly> library = CompiledLibrary("boule.rubylib.dll"),
+        originalGems = CompiledLibrary("boule.rubygems.dll");
+
+    static Lazy<Assembly> CompiledLibrary(string dll) => new(() =>
     {
-        var path = Path.Combine(AppContext.BaseDirectory, "boule.rubylib.dll");
+        var path = Path.Combine(AppContext.BaseDirectory, dll);
         var assembly = File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
         return assembly?.GetType(Compiler.Stamp) == null ? null : assembly; // it uses more of the runtime than other code may, too
     });
 
     internal static Code LibraryFile(string file) =>
-        !Compiler.WantsSymbols && library.Value?.GetType(file) is { } type ? (Code)Activator.CreateInstance(type) : null;
+        !Compiler.WantsSymbols && (file.StartsWith(RT.OriginalGemsPrefix, StringComparison.Ordinal) ? originalGems : library).Value?.GetType(file) is { } type ? (Code)Activator.CreateInstance(type) : null;
 
     /// <summary>Loads an assembly written by CompileTo, or null if it does not fit this version of Boule.</summary>
     /// <param name="problem">Why it does not fit, to go after the name of the DLL.</param>

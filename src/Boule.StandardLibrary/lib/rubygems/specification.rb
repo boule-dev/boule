@@ -148,7 +148,7 @@ class Gem::Specification
   # What it needs but cannot have, because another version is in use: a Hash from Gem::Specification to an Array of Gem::Dependency
   def conflicts
     return {} if @own
-    wrong = runtime_dependencies.select { |x| (s = Gem.loaded_specs[x.name]) && !x.matches_spec?(s) }
+    wrong = runtime_dependencies.select { |x| (s = Gem.loaded_specs[x.name]) && !x.matches_spec?(s) && !Gem::Specification.__only_own?(x.name) }
     wrong.group_by { |x| Gem.loaded_specs[x.name] }
   end
   def has_conflicts? = !conflicts.empty?
@@ -281,11 +281,12 @@ class Gem::Specification
     def find_by_path(file) = stubs.find { |s| s.contains_requirable_file?(file) }
     alias find_inactive_by_path find_by_path
 
-    # Kernel#gem, also for what a gem needs. True if there was something to do.
+    # Kernel#gem, also (with `later`) for what a gem needs. True if there was something to do. Libraries that Boule has in C# are taken whatever
+    # version a gem asks for, as under Bundler, because there is no other one that works.
     def __activate(dependency, later: false)
       name = dependency.name
       if (active = Gem.loaded_specs[name])
-        return false if dependency.requirement.none? || dependency.requirement.satisfied_by?(active.version) || active.default_gem? && Gem.__bundle
+        return false if dependency.requirement.none? || dependency.requirement.satisfied_by?(active.version) || active.default_gem? && (Gem.__bundle || later && __only_own?(name))
         return dependency.to_spec.activate unless Gem.__bundle # raises an error
         raise Gem::LoadError.new("can't activate #{name} (#{dependency.requirement}), already activated #{active.full_name}. Make sure all dependencies are added to Gemfile.").tap { |e|
           e.name = name
@@ -298,6 +299,7 @@ class Gem::Specification
           e.requirement = dependency.requirement
         }
       end
+      return __own(name).activate if later && !Gem.__bundle && __only_own?(name)
       # of a library that Boule has, too, `require` finds that one, so there is nothing to wait for
       if later && !Gem.__bundle && !OWN.key?(name) && __candidates(dependency).size > 1
         unresolved_deps[name] = unresolved_deps[name]&.merge(dependency) || dependency
