@@ -389,10 +389,16 @@ public static class Backtrace
     {
         if (Find(called.GetType()) is { Internal: false, Builtin: false } info)
             return new(info.File, SignatureOf(called.GetType())?.Line ?? info.LineAt(false, 0), info.Label);
-        return called is Code { Name: { } name, Owner: { } owner } && callers is [var caller, ..]
-            ? new(caller.File, caller.Line, (owner.IsSing ? RT.Inspect(new(owner.Attached)) + "." : owner.Label + "#") + name)
+        return called is Code { Name: not null, Owner: not null } method && callers is [var caller, ..]
+            ? new(caller.File, caller.Line, LabelOf(method))
             : null;
     }
+
+    internal static string LabelOf(Code method) =>
+        method.Owner is not { } owner ? method.Name
+        : owner.IsSing ? owner.Attached is RClass c ? $"{c.Label}.{method.Name}" : method.Name
+        : owner.Name == null || owner.HasTemporaryName ? method.Name
+        : $"{owner.Name}#{method.Name}";
 
     public static List<RubyFrame> Current(int skip) =>
         ToRuby(Raw(new StackTrace(1, false), false)).Skip(skip).ToList();

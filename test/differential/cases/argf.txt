@@ -1,0 +1,38 @@
+### argf
+dir = "/tmp/argf_case_#{$$}"; Dir.mkdir(dir); Dir.chdir(dir); at_exit { Dir.chdir("/"); Dir.children(dir).each { |f| File.delete("#{dir}/#{f}") }; Dir.rmdir(dir) }
+File.write("f1", "a1\na2\n"); File.write("f2", "b1\nb2\nb3")
+ARGV.replace(%w[f1 f2])
+def r; yield; rescue => e; "#{e.class} #{e.message}"; end
+p ARGF, ARGF.class, $<.equal?(ARGF), $FILENAME, ARGF.argv.equal?(ARGV)
+p ARGF.gets, ARGF.lineno, $., ARGF.filename, ARGF.file, ARGF.eof?, gets, ARGF.eof?, readline, $_, ARGF.lineno, ARGF.path, $., ARGV
+p ARGF.pos, ARGF.getc, ARGF.readchar, ARGF.getbyte, ARGF.read, ARGF.read, ARGF.gets, r { ARGF.readline }, r { ARGF.readchar }, r{ARGF.pos}, r{ARGF.fileno}, r{ARGF.eof?}
+ARGV.replace(%w[f1 f2])
+ARGF.each_line { |l| p [l, ARGF.filename, ARGF.file.lineno, ARGF.lineno] }
+ARGV.replace(%w[f1 f2]); p ARGF.read(4), ARGF.read(5), ARGF.read(100), ARGF.read(1)
+ARGV.replace(%w[f1 f2]); p ARGF.readlines, ARGF.lineno
+ARGV.replace(%w[f1 f2]); p ARGF.each_char.to_a.join, ARGF.map { 1 }
+ARGV.replace(%w[f1 f2]); p ARGF.each_with_index.map { |l, i| [l.chomp, i] }
+ARGV.replace(%w[f1 f2]); p readlines(chomp: true)
+ARGV.replace(%w[f1 f2]); p ARGF.skip.equal?(ARGF), ARGF.gets, ARGF.skip.gets, ARGF.close.equal?(ARGF), ARGF.closed?, ARGF.lineno
+p r{ARGF.close}
+ARGV.replace(%w[f1 f2]); p ARGF.readpartial(100), ARGF.readpartial(100), ARGF.readpartial(100), r{ARGF.readpartial(3)}
+ARGV.replace(%w[f1 f2]); ARGF.gets; ARGF.gets; ARGF.rewind; p ARGF.lineno, ARGF.gets, ARGF.pos; ARGF.seek(1); p ARGF.gets, ARGF.tell
+ARGF.each_line { |l| ARGF.skip; p l }
+a = ARGF.class.new("f1", "f2"); p a, a.to_a, a.argv, a.lineno
+a = ARGF.class.new("f1", "f2"); p a.each_byte.first(3), a.binmode?, a.binmode.equal?(a), a.gets.encoding, a.external_encoding
+p r{ARGF.class.new("nope").gets}, r { a.write("x") }, r { a.puts 1 }
+p a.inplace_mode = nil, a.inplace_mode
+p ARGF.class.instance_methods(false).sort - [:to_write_io], ARGF.method(:each) == ARGF.method(:each_line), Object.const_defined?(:ArgumentFiles)
+### argf_nonblock
+def r = yield rescue "#{$!.class} #{$!.message}"
+input, writer = IO.pipe; $stdin.reopen(input); buffer = +"zz"
+p r { ARGF.read_nonblock(5, buffer, exception: false) }, buffer, r { ARGF.read_nonblock(5) }
+writer << "xy"; p r { ARGF.read_nonblock(5, buffer, exception: false) }, buffer
+file = "/tmp/argf_nonblock_#{$$}"; File.write(file, "abc"); ARGV.replace([file, file])
+p r { ARGF.read_nonblock(5, buffer) }, buffer, 5.times.map { r { ARGF.read_nonblock(2, exception: false) } }, r { ARGF.read_nonblock(2) }
+File.delete(file)
+### argf_last_line
+def lines = ("k" =~ /k/; [ARGF.gets, $_, $~[0], ARGF.readline, $_, ARGF.gets, $_])
+file = "/tmp/argf_last_line_#{$$}"; File.write(file, "one\ntwo\n"); ARGV.replace([file])
+p lines, $_
+File.delete(file)

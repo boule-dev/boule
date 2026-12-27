@@ -198,14 +198,14 @@ public static partial class RT
             c.M[n].TakesCell = true;
     }
 
-    /// <summary>Kernel#!~</summary>
-    static Value NotMatch(Value s, Value x)
+    /// <summary>For String#=~ and Kernel#!~, which call =~ of an object for their caller.</summary>
+    static Value MatchForCaller(Value s, Value x)
     {
         var m = Resolve(s, "=~", true, false);
         var cell = PassCell(m);
         var matches = m.Call1(s, null, x);
         KeepMatch(cell);
-        return !Truthy(matches);
+        return matches;
     }
 
     /// <summary>

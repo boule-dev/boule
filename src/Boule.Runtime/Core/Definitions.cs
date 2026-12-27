@@ -120,6 +120,8 @@ public static partial class RT
         m.CopiedFrom = copied;
         m.Name = first;
         m.Alias = new(name, c);
+        if (preludeDone)
+            aliased.TryAdd(m.Origin, m.Origin);
         Tell(c, name, "added");
     }
 
@@ -441,6 +443,7 @@ public static partial class RT
     /// </summary>
     public static void HideFunctions()
     {
+        NameArgumentFiles();
         preludeDone = true;
         var own = Sing(CKernel);
         foreach (var name in functions)

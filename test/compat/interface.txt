@@ -1,4 +1,4 @@
-interface 15, oldest 1
+interface 16, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
@@ -262,6 +262,8 @@ interface 15, oldest 1
 15 static Boule.Runtime.RT.LeavesLoop(Boule.Runtime.Value, System.Boolean) : System.Boolean
 15 static Boule.Runtime.RT.NoKeywords(Boule.Runtime.Value[]) : System.Void
 15 static Boule.Runtime.RT.Not(Boule.Runtime.Value) : Boule.Runtime.Value
+16 static Boule.Runtime.RT.Given(Boule.Runtime.Code, Boule.Runtime.Proc, System.Int32) : Boule.Runtime.Code
+16 static Boule.Runtime.RT.VisibilityAround(Boule.Runtime.Value, Boule.Runtime.Value, System.String, Boule.Runtime.Code, System.Int32) : Boule.Runtime.Value
 2 static Boule.Runtime.RT.AnyTruthy(Boule.Runtime.Value) : System.Boolean
 2 static Boule.Runtime.RT.ConstRange(System.Int64, System.Boolean, System.Int64, System.Boolean, System.Boolean) : Boule.Runtime.RRange
 2 static Boule.Runtime.RT.Deconstruct(Boule.Runtime.Value, Boule.Runtime.Value&, Boule.Runtime.Refinements) : Boule.Runtime.RArray

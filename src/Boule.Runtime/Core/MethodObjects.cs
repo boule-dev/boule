@@ -13,7 +13,13 @@ public sealed record Signature(string File, int Line, string Parameters)
     internal static IEnumerable<(string Kind, string Name)> Decode(string parameters) =>
         parameters
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
+            .Where(x => x != NoBlock)
             .Select(x => (KindOf(x[0]), x.Length > 1 ? x[1..] : null));
+
+    /// <summary>One more word for a method that does nothing with a block it is given.</summary>
+    public const string NoBlock = "-";
+
+    internal bool IgnoresBlock => Parameters != null && Parameters.Split(' ').Contains(NoBlock);
 
     static string KindOf(char letter) =>
         letter switch

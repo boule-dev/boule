@@ -1,0 +1,5 @@
+### nested_evals
+b = binding
+100.times { |i| b.eval("u#{i} = #{i}; b.eval('w#{i} = u#{i} + 1')") }
+p b.local_variables.size, b.eval("u0 + w99 + u50"), b.eval("[1, 2].map { |x| x + w3 }"), b.local_variable_get(:w42)
+f = b.eval("-> { u1 += 1 }"); f.(); p b.eval("u1"), f.()

@@ -1,0 +1,128 @@
+### warn_redefined
+$stderr = $stdout
+$VERBOSE = true
+class A
+  def a = 1
+  def a = 2
+  attr_reader :b
+  def b = 1
+  attr_reader :b
+  define_method(:c) { 1 }
+  define_method(:c) { 2 }
+  def d = 1
+  alias e d
+  def d = 2
+  def f = 1
+  undef f
+  def f = 2
+  def g = 1
+  remove_method :g
+  def g = 2
+  def h = 1
+  alias h h
+  alias h a
+  alias_method :h, :b
+  def i = 1
+  private :i
+  def i = 2
+  def self.j = 1
+  def self.j = 2
+  class << self; def j = 3; end
+  def initialize = nil
+  def initialize = nil
+  def object_id = 1
+  def __id__ = 1
+  def __send__ = 1
+  def instance_eval = 1
+  def self.object_id = 1
+end
+class String; def upcase = 1; def to_s = self; end
+module Kernel; def puts2 = 1; def puts2 = 2; end
+def tl = 1
+def tl = 2
+class B < A; def a = 1; end
+o = Object.new
+def o.x = 1
+def o.x = 2
+o.define_singleton_method(:x) { 1 }
+class A; attr_accessor :b, :zz; attr_writer :zz; end
+eval "class A; def a = 3; end", binding, "ev.rb", 7
+A.class_eval { def a = 4 }
+A.define_method(:a) { 5 }
+module M; module_function; def q = 1; def q = 2; end
+class A; private def a = 6; public :a; def a = 7; end
+class C; def x = 1; alias y x; undef_method :x; def x = 1; def y = 1; alias_method :x, :y; end
+class A; def self.new(*) = super; def self.new(*) = super; def respond_to_missing?(*) = false; def initialize = 1; end
+
+### warn_unused_block
+$stderr = $stdout
+$VERBOSE = true
+def foo = nil
+foo{}
+send(:foo){}
+b = Proc.new{}
+foo(&b)
+10.times{foo{}}
+2.times{foo(&b)}
+n = nil
+foo(&n)
+1.object_id{}
+class C; def initialize; end; def bg = block_given?; def dy = defined?(yield); def ev = eval("yield"); def self.s(a, k: 1) = a; end
+C.new{}
+C.new.bg {}
+C.new.dy {}
+C.s(1, k: 2) { }
+C.s(*[1]) do end
+class C0
+  def f1 = nil
+  def f2 = nil
+  def f3 = nil
+  def f4 = nil
+  def f5 = nil
+  def f6 = nil
+  def g = yield
+end
+class C1 < C0
+  def f1 = super
+  def f2 = super()
+  def f3(&_) = super(&_)
+  def f4 = super(&nil)
+  def f5 = super(){}
+  def f6 = super{}
+  def g = nil
+end
+C1.new.f1{}
+C1.new.f2{}
+C1.new.f3{}
+C1.new.f4{}
+C1.new.f5{}
+C1.new.f6{}
+C1.new.g{}
+def fo2(*, &block) = block
+def bar(buz, ...) = fo2(buz, ...)
+bar(:test) {}
+def bl = [1].each { yield }
+bl { }
+def nd; def nd2 = yield; end
+nd { }
+o = Object.new
+def o.sing = 1
+o.sing { }
+Class.new { def anon = 1 }.new.anon { }
+class C; attr_reader :at; define_method(:dm) { 1 }; end
+C.new.at { }
+C.new.dm { }
+[1].each { |x| foo { } }
+foo :a rescue 0
+foo(:a) { } rescue 0
+$VERBOSE = false
+foo { }
+Warning[:strict_unused_block] = true
+foo { }
+C1.new.g{}
+$VERBOSE = nil
+def zed = 1
+zed { }
+zed(&:x)
+$VERBOSE = true; Warning[:strict_unused_block] = false
+zed(&:x)

@@ -105,7 +105,11 @@ public static partial class RT
     internal static Value Verbose
     {
         get => verbose.Value;
-        set => verbose.Value = value;
+        set
+        {
+            verbose.Value = value;
+            WatchBlocks();
+        }
     }
 
     static readonly SharedValue verbose = new();
@@ -151,7 +155,7 @@ public static partial class RT
             Define([name], () => false);
         Define(["$*"], () => CObject.K.TryGetValue("ARGV", out var arguments) ? arguments : Nil);
         Define(["$<"], () => CObject.K.TryGetValue("ARGF", out var files) ? files : Nil);
-        Define(["$FILENAME"], () => currentName.Value);
+        Define(["$FILENAME"], () => Send(argumentFiles, "filename"));
         Define(["$_"], () => LastLine, (_, v) => LastLine = v);
         Define(["$?"], () => lastStatus ?? Nil);
         Define(["$~"], () => LastMatch, (_, v) =>
