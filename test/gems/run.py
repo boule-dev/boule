@@ -113,7 +113,7 @@ STEPS = [
     ("new", "boule bundle install --local", 0, ["Bundle complete!"]),
     ("new", "boule -rbundler/setup ../decimal/app.rb", 0, ['"99.0.0"\n"99.0.0"', "!warning"]),
     # for the warning about C extensions in the build of a Ruby project
-    ("new", "boule -rbundler/packing -e 'Bundler::Packing.gems(\"Gemfile\", []).each { p [it[2], it[5]] }'", 0, ['["bigdecimal-99.0.0", false]']),
+    ("new", "boule -rbundler/packing -e 'Bundler::Packing.gems(\"Gemfile\", []).first.each { p [it[2], it[5]] }'", 0, ['["bigdecimal-99.0.0", false]']),
     ("new", "boule -rbigdecimal -rbundler/setup ../decimal/app.rb", 0,
      ["nil", '"4.', "versions that come too late, after the libraries have been loaded: bigdecimal 99.0.0 (Boule uses its own 4."]),
     ("decimal", "boule -rbigdecimal -e 'gem \"bigdecimal\"; load \"app.rb\"'", 0, ["nil", '"4.', "!warning"]),

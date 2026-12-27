@@ -15,17 +15,22 @@ sealed class GemPacker
 
     readonly string assembly;
     readonly List<Found> gems;
+    readonly string gemfile;
+    readonly string[] problems; // with the versions in Gemfile.lock
     readonly string root;
 
     public GemPacker(string assembly, string root, string gemfile, IEnumerable<string> without)
     {
         this.assembly = assembly;
+        this.gemfile = gemfile;
         try
         {
             RT.Require(RT.Nil, null, [new RString("bundler/packing")]);
             var groups = new RArray([.. without.Select(g => (Value)new RString(g))]);
             var found = RT.Send(RT.ConstIn(RT.ConstIn(RT.CObject, "Bundler"), "Packing"), "gems", new RString(Path.GetFullPath(gemfile)), groups);
-            gems = [.. ((RArray)found.O).ToArray().Select(Read)];
+            var parts = ((RArray)found.O).ToArray();
+            gems = [.. ((RArray)parts[0].O).ToArray().Select(Read)];
+            problems = [.. ((RArray)parts[1].O).ToArray().Select(RT.Str)];
         }
         catch (RubyError e)
         {
@@ -55,6 +60,7 @@ sealed class GemPacker
 
     public void Pack(LibraryContents contents, List<(string Name, byte[] Bytes)> resources, List<BuildError> warnings)
     {
+        warnings.AddRange(problems.Select(p => new BuildError(gemfile, 0, 0, p, "BOULE0007")));
         if (gems.Count == 0)
             return;
         var files = new List<(string Path, byte[] Bytes)>();
