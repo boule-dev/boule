@@ -116,10 +116,10 @@ public static partial class RT
             : throw Err(CRangeError, "bignum too big to convert into 'unsigned long'");
     }
 
-    static string SignalName(long number) => Numbered.Signals.FirstOrDefault(x => x.Number == number).Name;
+    internal static string SignalName(long number) => Numbered.Signals.FirstOrDefault(x => x.Number == number).Name;
 
     /// <summary>The number of a signal given as a number or as a name like "INT", "SIGINT" or :INT. "-INT" gives the negative number.</summary>
-    static int SignalNumber(Value v)
+    internal static int SignalNumber(Value v)
     {
         if (v.O == null || v.IsFlo)
             return ToInt(v);
@@ -137,7 +137,7 @@ public static partial class RT
         throw Err(CArgumentError, $"unsupported signal '{(group ? "-" : "")}SIG{bare}'");
     }
 
-    static void Kill(int signal, int pid)
+    internal static void Kill(int signal, int pid)
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -228,8 +228,10 @@ public static partial class RT
             if (a.Length < 2)
                 throw ArgErr(a.Length, "2+");
             int signal = SignalNumber(a[0]);
-            foreach (var pid in a[1..])
-                Kill(signal, ToInt(pid));
+            foreach (var pid in a[1..].Select(ToInt))
+                if (pid != Environment.ProcessId || !Signals.SendToSelf(signal))
+                    Kill(signal, pid);
+            ThreadObj.CheckCurrent();
             return (long)a.Length - 1;
         });
         c.K["WNOHANG"] = 1L;
@@ -249,6 +251,15 @@ public static partial class RT
         });
     }
 
+    /// <summary>The error that a signal raises in the main thread if the program has no handler for it.</summary>
+    internal static RObject SignalError(int signal) =>
+        (RObject)(SignalName(signal) == "INT" ? Send(CObject.K["Interrupt"], "new", V("")) : Send(CObject.K["SignalException"], "new", (long)signal)).O;
+
+    /// <summary>
+    /// Lets signals such as SIGINT and SIGTERM raise an error in the main thread, which calls this, so that ensure and at_exit still run.
+    /// </summary>
+    public static void CatchSignals() => Signals.CatchDefaults();
+
     static void BootSignals()
     {
         var p = Sing(Cl("Signal", null, true));
@@ -260,6 +271,8 @@ public static partial class RT
             return h;
         });
         D1(p, "signame", (s, a) => SignalName(ToLong(a)) is { } name ? V(name) : Nil);
+        DA(p, "trap", 1, 2, (s, b, a) => Signals.Trap(a, b));
+        DA(CKernel, "trap", 1, 2, (s, b, a) => Signals.Trap(a, b));
         D1(Sing((RClass)CObject.K["Primitive"].O), "signal", (s, a) => (long)SignalNumber(a));
     }
 }

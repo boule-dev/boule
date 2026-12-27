@@ -98,6 +98,28 @@ public class AtExitTests
                         : "Thread.handle_interrupt(Exception => :never) { Queue.new.pop }"
                 );
                 return 1;
+            case "signals":
+                ruby.Eval(
+                    """
+                    at_exit { puts "bye" }
+                    trap(:USR1) { puts "handler" }
+                    trap(:USR2) { raise "late" }
+                    Process.kill(:USR1, $$)
+                    puts "and"
+                    trap(:TERM) { puts "exit"; exit 4 }
+                    """
+                );
+                foreach (var signal in new[] { "USR1", "USR2", "TERM" })
+                {
+                    ruby.Eval($"Thread.new {{ Process.kill(:{signal}, $$) }}.join");
+                    Thread.Sleep(signal == "TERM" ? 10_000 : 500); // no Ruby code
+                }
+                return 1;
+            case "signal by default":
+                ruby.Eval("p trap(:TERM) { }, trap(:TERM, 'DEFAULT').class, trap(:TERM, 'DEFAULT')");
+                ruby.Eval("Process.kill(:TERM, $$)");
+                Thread.Sleep(10_000);
+                return 1;
             default:
                 return 100;
         }
@@ -119,6 +141,15 @@ public class AtExitTests
         else
             Assert.Contains(error, errors);
         Assert.Equal(status, code);
+    }
+
+    [Theory]
+    [InlineData("signals", 4, "handler and handler exit bye", "late (RuntimeError)")]
+    [InlineData("signal by default", 143, "\"DEFAULT\" Proc \"DEFAULT\"", "")]
+    public async Task SignalsReachRubyAndDotNet(string how, int status, string output, string error)
+    {
+        if (!OperatingSystem.IsWindows())
+            await BlocksRunWhenTheProgramEnds(how, status, output, error);
     }
 
     /// <summary>Calls a lambda from an Array on another thread, later.</summary>

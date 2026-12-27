@@ -68,6 +68,8 @@ Types are only checked when a call returns. A method redefined later is picked u
 - In a program that `boule run` started, `DotNet::System::Environment.exit` ends the process at once, without `at_exit` blocks. Use `exit`.
 - Local variables do not survive from one `Eval` to the next. Methods, classes and globals do.
 - Calls may come from any thread and do not exclude each other. How deep Ruby can recurse depends on the calling thread's stack.
+- `Signal.trap` works in a .NET program, too, and other handlers of the program still get the signal, unless Ruby ignores it with `"IGNORE"`. Ruby's
+  handlers run on a thread of .NET, so two can run at the same time, also for the same signal. Without `trap`, Ruby does not touch signals.
 - Ruby's Arrays and Hashes can be used by several threads at once, also through .NET's interfaces: each single operation is safe. Two of
   them in a row, such as `if (!h.ContainsKey(k)) h.Add(k, v)`, need a lock. Strings always do.
 - Ruby code can do everything the program can. This is not a sandbox.

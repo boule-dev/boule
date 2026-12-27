@@ -28,7 +28,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/float** | 256 / 261 (98.1%) |
 | core/kernel, core/module, core/complex, core/comparable, core/matchdata, core/exception | 62% - 93% |
 | core/numeric, core/range, core/objectspace, core/gc | 53% - 74% |
-| **core/process**, core/signal | 251 / 269 (93.3%), 21% |
+| **core/process**, **core/signal** | 252 / 269 (93.7%), 47 / 47 |
 | **core/enumerator** | 396 / 414 (95.7%), all of the rest is `ArithmeticSequence` |
 | **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |
 | **core/file** | 861 / 888 (97.0%) |
@@ -47,7 +47,11 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 ## Known gaps
 
 - Parts of Kernel, Module and Exception; `Enumerator::ArithmeticSequence`; Ractor; Ruby::Box
-- `Signal.trap` does not exist (`Signal.list`, `Signal.signame` and `Process.kill` do). `Process.setproctitle` changes nothing that `ps` shows
+- `Process.setproctitle` changes nothing that `ps` shows
+- `Signal.trap` with a string of code sees the variables of the main program only if that mentions `TOPLEVEL_BINDING`. `trap("CHLD", "IGNORE")`
+  runs no handler, but does not tell the system to forget processes that ended. SIGTERM ends a program also if it was ignored when the
+  program started, because .NET's own handler has already taken its place.
+  While `$stdout` waits because nobody reads from its pipe, no signal is handled
 - `ObjectSpace.each_object` only knows classes and modules, and `count_objects` is missing. `GC.stat` has only the numbers that .NET's collector can
   give, `GC.config` does not exist
 - `const_source_location` of a constant that `autoload` has not loaded yet is `[]`
@@ -82,7 +86,6 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   code, such as reading a file or `sort`, only afterwards. If the main thread is in one, `exit` in another `Thread` ends the program after a
   second without the `ensure` blocks of the main thread. `Thread#priority` has no effect, and there is no `Thread#set_trace_func`
 - `Fiber#transfer` and `Fiber::Scheduler` do not exist
-- A signal such as Ctrl-C ends the program without `at_exit` blocks
 - `private` called through `send` in a `Class.new { }` block does not act on the methods after it. `load(file, module)` ignores the module
 - Files using `eval` or `binding` cannot be saved to a DLL or cached. Those that give a string to `instance_eval`, `class_eval` or
   `module_eval` cannot be cached

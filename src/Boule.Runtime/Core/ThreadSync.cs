@@ -35,6 +35,8 @@ public sealed class MutexObj(RClass c) : RObject(c)
     internal void Lock(bool interruptible = true)
     {
         var me = ThreadObj.Current;
+        if (me.Traps) // the code that it interrupts could have it
+            throw ThreadError("can't be called from trap context");
         if (TryLock(me))
             return;
         if (Owned)

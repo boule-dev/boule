@@ -755,10 +755,12 @@ sealed unsafe class Launch : IDisposable
                 setDefault = 4;
             if (group is { } g)
                 posix_spawnattr_setpgroup(attributes, g);
-            // .NET ignores SIGPIPE, and ignored signals stay ignored in a new program
+            // ignored signals stay ignored in a new program, except for SIGPIPE, even if trap ignores it. That is so in CRuby, too
             var defaults = stackalloc ulong[16]; // a sigset_t
             new Span<ulong>(defaults, 16).Clear();
-            defaults[0] = 1UL << (BrokenPipe - 1);
+            const int brokenPipe = 13; // SIGPIPE
+            foreach (int signal in Signals.IgnoredUnasked().Append(brokenPipe))
+                defaults[0] |= 1UL << (signal - 1);
             posix_spawnattr_setsigdefault(attributes, defaults);
             posix_spawnattr_setflags(attributes, group == null ? setDefault : (short)(setDefault | setGroup));
             return posix_spawn(out pid, block.Text(file), actions, attributes, block.Texts(words), block.Texts(FullEnvironment()));
@@ -775,8 +777,6 @@ sealed unsafe class Launch : IDisposable
                 throw RT.SystemError(error, "");
         }
     }
-
-    const int BrokenPipe = 13; // SIGPIPE
 
     /// <summary>Runs the program in place of this one. Returns only if that fails, and then everything is as before.</summary>
     public Outcome Replace()
@@ -844,7 +844,11 @@ sealed unsafe class Launch : IDisposable
                     return new(-1, Marshal.GetLastPInvokeError(), directory);
                 undo.Push(() => chdir([.. before, 0]));
             }
-            using var pipes = SlowCall.WithDefault(BrokenPipe);
+            foreach (int signal in Signals.IgnoredUnasked())
+            {
+                var changed = SlowCall.WithDefault(signal);
+                undo.Push(changed.Dispose);
+            }
             var environment = block.Texts(FullEnvironment());
             execve(block.Text(file), block.Texts(arguments), environment);
             int error = Marshal.GetLastPInvokeError();

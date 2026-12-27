@@ -5880,3 +5880,98 @@ def t = begin; p yield; rescue SystemCallError => e; puts "#{e.class}: #{e.messa
 t { Dir.rmdir("x") }; t { Dir.rmdir("x/y/.") }; t { Dir.rmdir("x/f") }; t { Dir.rmdir("nope") }
 FileUtils.rm_rf("x/."); p Dir.exist?("x"), Dir.children("x")
 t { Dir.rmdir("x/") }; p Dir.exist?("x")
+### signal_trap_commands
+def try = (yield rescue "#{$!.class}: #{$!.message}")
+%w[EXIT HUP INT QUIT ILL TRAP FPE KILL BUS SEGV SYS PIPE ALRM TERM URG STOP TSTP CONT CHLD TTIN TTOU IO XCPU XFSZ VTALRM PROF WINCH USR1 USR2 PWR].each do |name|
+  p [name, *["DEFAULT", "SYSTEM_DEFAULT", "DEFAULT", "IGNORE", nil, "EXIT", "puts 1", "", "SIG_DFL", :SIG_IGN, "DEFAULT"].map { |c| try { trap(name, c) } }]
+end
+p try { trap(1.5) { } }, try { trap(nil) { } }, try { trap(2**70) { } }, try { trap(300) { } }, try { trap(-1) { } }, try { trap("-HUP") { } }
+p try { trap("USR10") { } }, try { trap(:INT) }, try { trap }, try { trap(:sigexit) { } }, try { trap("SIGSIGINT") { } }, try { trap("") { } }, try { trap(1, 2, 3) }
+p trap("SIGUSR1", h = proc { }), trap(:USR1, "IGNORE").equal?(h), Signal.trap(10, "DEFAULT"), try { trap(33) { } }, try { trap(50) { } }
+p method(:trap).owner, Kernel.private_method_defined?(:trap), Signal.method(:trap).arity
+### signal_trap_handlers
+trap(:USR1) { |n, *more| p n, more, Thread.current == Thread.main, self; :unused }
+Process.kill(:USR1, $$); puts "after"
+Thread.new { Process.kill(:USR1, $$) }.join; sleep 0.2
+trap(:USR1) { raise "boom" }
+begin; Process.kill(:USR1, $$); puts "no"; rescue => e; p e; end
+trap(:USR1, "$x = [self, 5]"); Process.kill(:USR1, $$); p $x
+trap(:USR1, 7); Process.kill(:USR1, $$)
+o = Object.new; def o.call(n) = p([:call, n])
+trap(:USR1, o); Process.kill(:USR1, $$)
+trap(:USR1, Object.new); begin; Process.kill(:USR1, $$); rescue NoMethodError; p $!.message; end
+trap(:USR1) { throw :a, 3 }; p(catch(:a) { Process.kill(:USR1, $$); 4 })
+depth = 0
+trap(:USR1) do
+  m = Mutex.new
+  begin; m.synchronize { p 1 }; rescue => e; p e; end
+  q = Queue.new; q << 1; p q.pop, m.try_lock, depth += 1
+  Process.kill(:USR1, $$) if depth < 3
+  puts "end #{depth}"
+end
+Process.kill(:USR1, $$)
+Thread.handle_interrupt(Exception => :never) { Process.kill(:USR1, $$) }
+trap(:USR1) { sleep 0.05; puts "slept" }
+q = Queue.new; Thread.new { sleep 0.1; Process.kill(:USR1, $$); sleep 0.2; q << 5 }; p q.pop
+t = Process.clock_gettime(1); Thread.new { sleep 0.05; Process.kill(:USR1, $$) }; sleep 0.3; p Process.clock_gettime(1) - t >= 0.3
+f = Fiber.new { Process.kill(:USR1, $$); Fiber.yield 1; 2 }; p f.resume, f.resume
+### signal_defaults
+begin; Process.kill(:INT, $$); rescue Interrupt => e; p e, e.message, e.signo; end
+begin; Process.kill(:TERM, $$); rescue SignalException => e; p e, e.message, e.signo; end
+begin; Thread.new { Process.kill(:HUP, $$) }; sleep; rescue SignalException => e; p e; end
+begin; Thread.handle_interrupt(SignalException => :never) { Process.kill(:TERM, $$); puts "in" }; rescue SignalException; p $!; end
+begin; Thread.new { sleep 0.1; Process.kill(:INT, $$) }; loop { }; rescue Interrupt; puts "loop"; end
+trap(:INT, "EXIT"); begin; Process.kill(:INT, $$); rescue SystemExit; p $!.status; end
+%w[CHLD URG WINCH CONT PIPE].each { |n| Process.kill(n, $$) }
+trap(:HUP, nil); Process.kill(:HUP, $$); p Process.kill(0, $$, $$)
+trap(:EXIT) { |n| p n, $!; trap(0) { puts "never" } }
+at_exit { p $!; puts "at_exit" }
+exit 3
+### signal_ends_program
+at_exit { p $! }
+begin; Process.kill(:TERM, $$); ensure; puts "ensure"; end
+### signal_while_waiting_for_lock
+require "monitor"
+trap(:USR1) { sleep 0.2; puts "handler" }
+[Mutex.new, Monitor.new].each do |m|
+  go = Queue.new
+  t = Thread.new { m.synchronize { go << 1; sleep 0.25 } }
+  go.pop; Thread.new { sleep 0.1; Process.kill(:USR1, $$) }
+  m.synchronize { puts "locked" }; t.join
+end
+### signal_handler_uses_same_io
+Dir.chdir(Dir.mktmpdir) if require "tmpdir"
+File.mkfifo("f"); r = w = nil
+[Thread.new { r = File.open("f") }, Thread.new { w = File.open("f", "w") }].each(&:join); w.sync = true
+send = ->(*lines) { Thread.new { sleep 0.1; Process.kill(:USR1, $$); lines.each { |l| sleep 0.1; w.write l } } }
+trap(:USR1) { p [:in, r.gets] }
+t = send.("aaaa\n", "bb\n", "cc\n"); p r.gets, r.gets; t.join
+t = send.("one", " two\n", "x"); p r.getc; t.join
+t = send.("a\n", "b\n"); p r.getbyte, r.gets; t.join
+t = send.("a\n", "b\n"); p r.readpartial(9); t.join
+w.sync = false; got = +""
+trap(:USR1) { w.write "H" * 10 }
+t = Thread.new { sleep 0.3; Process.kill(:USR1, $$); sleep 0.2; while (x = r.readpartial(65536) rescue nil); got << x; end }
+40.times { |i| w.write((97 + i % 26).chr * 5000) }; w.close; t.join
+p got.count("H"), got.delete("H") == 40.times.map { |i| (97 + i % 26).chr * 5000 }.join
+### signal_twice_during_handler
+trap(:TERM) { sleep 1.7; puts "handler" }
+at_exit { puts "at_exit" }
+Thread.new { Process.kill(:TERM, $$); sleep 0.2; Process.kill(:INT, $$); sleep 1.2; Process.kill(:INT, $$) }
+begin; sleep; ensure; puts "ensure"; end
+### signal_twice_when_masked
+at_exit { puts "at_exit" }
+Thread.handle_interrupt(Object => :never) { 2.times { Process.kill(:INT, $$) }; puts "in" }
+### signal_trap_again_while_signals_arrive
+n = 0; count = proc { n += 1 }; again = proc { n += 1; trap(:USR1, &again) }
+trap(:USR1, &count)
+send = Thread.new { loop { Process.kill(:USR1, $$); sleep 0.0002 } }
+[-> { trap(:USR1, &count) }, -> { trap(:USR1, "IGNORE"); trap(:USR1, &count) }, -> { trap(:USR1, &again) }, -> { trap(:USR1, nil); trap(:USR1, &again) }].each do |change|
+  t = Process.clock_gettime(1); change.call while Process.clock_gettime(1) - t < 0.3
+end
+send.kill.join; p n > 0
+begin; Thread.new { sleep 0.2; Process.kill(:TERM, $$) }; t = Process.clock_gettime(1); `sleep 3`; rescue SignalException; p $!, Process.clock_gettime(1) - t < 2; end
+### signal_exit_trap_fails
+trap(:EXIT) { puts "trap"; exit 4 }
+at_exit { p $! }
+raise "x" rescue p $!

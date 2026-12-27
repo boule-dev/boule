@@ -4,7 +4,7 @@ namespace Boule.Runtime;
 
 /// <summary>
 /// An open file as an IO sees it: with buffers, encodings and a line number. Each operation takes one or both locks, and no Ruby code runs
-/// under them.
+/// under them, except for the handler of a signal while the main thread waits for the system. That can use the same file.
 /// It is a Stream so that puts and the like can write to it as they do to standard output.
 /// </summary>
 public sealed class IoFile : Stream
@@ -477,8 +477,28 @@ public sealed class IoFile : Stream
 
     static RubyError TimedOut() => RT.Err((RClass)RT.CIO.K["TimeoutError"].O, "Blocking operation timed out!");
 
+    /// <summary>How many handlers of signals this thread has run. After another one, the buffers can have changed.</summary>
+    static int Trapped => ThreadObj.Known?.Trapped ?? 0;
+
     /// <summary>Reads once, which may wait. 0 at the end.</summary>
     int ReadInner(Span<byte> to, string where)
+    {
+        int n;
+        while ((n = ReadOnce(to, where)) < 0)
+        {
+            CheckReadsBytes();
+            if (raw.Count > 0) // a handler has read ahead
+            {
+                n = Math.Min(to.Length, raw.Count);
+                raw.Take(n).CopyTo(to);
+                return n;
+            }
+        }
+        return n;
+    }
+
+    /// <summary>As ReadInner, but -1 if the handler of a signal ran meanwhile. Then nothing was read, and the buffers can have changed.</summary>
+    int ReadOnce(Span<byte> to, string where)
     {
         int n;
         Volatile.Write(ref readWaits, true);
@@ -502,6 +522,8 @@ public sealed class IoFile : Stream
         {
             Volatile.Write(ref readWaits, false);
         }
+        if (n == 0 && inner is UnixStream { Overtaken: true })
+            return -1;
         return Closing || inner is UnixStream { Woken: true } ? throw ClosedElsewhere() : n;
     }
 
@@ -556,20 +578,28 @@ public sealed class IoFile : Stream
         return Closing || stream is UnixStream { Woken: true } ? throw ClosedElsewhere() : n;
     }
 
+    /// <summary>Gets more. False at the end. If the handler of a signal has used this file meanwhile, there can be less than before.</summary>
     bool MoreRaw()
     {
-        int n = ReadInner(raw.Room(Math.Max(BufferSize, raw.Count)), "io_fillbuf");
+        int n;
+        while ((n = ReadOnce(raw.Room(Math.Max(BufferSize, raw.Count)), "io_fillbuf")) < 0)
+        {
+            CheckReads();
+            if (raw.Count > 0 || text.Count > 0 || lastWasCr)
+                return true;
+        }
         raw.End += n;
         return n > 0;
     }
 
-    /// <summary>Gets more of what Input has. False at the end.</summary>
+    /// <summary>Gets more of what Input has, as MoreRaw does.</summary>
     bool More() => Converts ? MoreText() : MoreRaw();
 
     bool MoreText()
     {
-        int before = text.Count;
-        while (text.Count == before)
+        int before = text.Count,
+            trapped = Trapped;
+        while (text.Count == before && trapped == Trapped)
         {
             bool end = false;
             if (raw.Count == 0 || Outside is { Dummy: true })
@@ -582,7 +612,7 @@ public sealed class IoFile : Stream
             if (end)
             {
                 Convert(true);
-                return text.Count > before;
+                return text.Count > before || trapped != Trapped;
             }
         }
         return true;
@@ -803,7 +833,13 @@ public sealed class IoFile : Stream
         using (Hold(reading))
         {
             CheckReadsBytes();
-            return raw.Count > 0 || MoreRaw() ? raw.B[raw.Start++] : -1;
+            while (raw.Count == 0)
+            {
+                if (!MoreRaw())
+                    return -1;
+                CheckReadsBytes();
+            }
+            return raw.B[raw.Start++];
         }
     }
 
@@ -815,10 +851,12 @@ public sealed class IoFile : Stream
             CheckReads();
             var input = Input;
             var enc = ReadEncoding;
-            if (input.Count == 0 && !More())
+            bool cut = false;
+            while (input.Count == 0 || (cut = enc.IsCut(input.B, input.Start, input.End)))
+                if (!More())
+                    break;
+            if (input.Count == 0)
                 return null;
-            bool cut;
-            while ((cut = enc.IsCut(input.B, input.Start, input.End)) && More()) { }
             return Text(input.Take(cut && !Converts ? input.Count : enc.Len(input.B, input.Start, input.End, out _)));
         }
     }
@@ -860,9 +898,12 @@ public sealed class IoFile : Stream
                 Skip(newline);
 
             var input = Input;
-            int searched = 0;
+            int searched = 0,
+                trapped = Trapped;
             while (true)
             {
+                if (trapped != Trapped)
+                    (searched, trapped) = (0, Trapped);
                 var unread = input.Unread;
                 int at = separator.IsEmpty ? -1 : FindSeparator(input, separator, searched, enc),
                     end = at < 0 ? int.MaxValue : at + separator.Length;
@@ -1002,19 +1043,20 @@ public sealed class IoFile : Stream
     int WriteInner(ReadOnlySpan<byte> bytes, string where = "rb_sys_fail_on_write", bool once = false)
     {
         int n = bytes.Length;
+        var to = sink; // the handler of a signal may call close_write meanwhile
         Volatile.Write(ref writeWaits, true);
         try
         {
-            if (once && sink is UnixStream unix)
+            if (once && to is UnixStream unix)
                 n = unix.WriteOnce(bytes);
             // on Linux the system finds the end itself, also if others write there
             else if (!AppendsLast || OperatingSystem.IsLinux())
-                sink.Write(bytes);
+                to.Write(bytes);
             else
                 lock (unwritten)
                 {
-                    sink.Seek(0, SeekOrigin.End);
-                    sink.Write(bytes);
+                    to.Seek(0, SeekOrigin.End);
+                    to.Write(bytes);
                 }
         }
         catch (TimeoutException)
@@ -1029,7 +1071,7 @@ public sealed class IoFile : Stream
         {
             Volatile.Write(ref writeWaits, false);
         }
-        if (sink is UnixStream { Woken: true })
+        if (closed || sink != to || to is UnixStream { Woken: true })
         {
             pending = 0; // or Close would wait for the same
             throw ClosedElsewhere();
@@ -1041,19 +1083,25 @@ public sealed class IoFile : Stream
     {
         if (pending == 0)
             return;
+        // the handler of a signal may write here, too, meanwhile: that needs a buffer of its own
+        var (bytes, count) = (output, pending);
+        (output, pending) = (null, 0);
+        var to = sink;
         try
         {
-            WriteInner(output.AsSpan(0, pending), where);
-            pending = 0;
+            WriteInner(bytes.AsSpan(0, count), where);
         }
-        catch
+        catch when (!closed && sink == to && to is not UnixStream { Woken: true })
         {
             // the rest stays for the next attempt
-            int done = sink is UnixStream unix ? Math.Min(unix.Written, pending) : 0;
-            output.AsSpan(done, pending - done).CopyTo(output);
-            pending -= done;
+            int done = to is UnixStream unix ? Math.Min(unix.Written, count) : 0;
+            bytes = [.. bytes.AsSpan(done, count - done), .. output.AsSpan(0, pending)];
+            pending = bytes.Length;
+            Array.Resize(ref bytes, Math.Max(BufferSize, pending));
+            output = bytes;
             throw;
         }
+        output ??= bytes;
     }
 
     void Remember()

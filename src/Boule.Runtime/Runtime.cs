@@ -1907,7 +1907,7 @@ public sealed class RubyError : Exception
     public RObject Exc;
 
     /// <summary>Another thread raised it in this one, so it says nothing about what this one was doing.</summary>
-    internal bool FromOutside { get; init; }
+    internal bool FromOutside { get; set; }
 
     public RubyError(RObject e)
         : this(e, true) { }
