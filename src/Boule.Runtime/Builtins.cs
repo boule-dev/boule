@@ -1030,6 +1030,20 @@ public static partial class RT
         CFloat.K["NAN"] = double.NaN;
         CFloat.K["EPSILON"] = Math.BitIncrement(1.0) - 1;
         CFloat.K["MAX"] = double.MaxValue;
+        CFloat.K["MIN"] = 2.2250738585072014e-308;
+        foreach (
+            var (name, value) in new[]
+            {
+                ("RADIX", 2),
+                ("MANT_DIG", 53),
+                ("DIG", 15),
+                ("MIN_EXP", -1021),
+                ("MAX_EXP", 1024),
+                ("MIN_10_EXP", -307),
+                ("MAX_10_EXP", 308),
+            }
+        )
+            CFloat.K[name] = (long)value;
         BootGlobals();
         DefineRubyConstants();
         CObject.K["ARGV"] = new RArray();
@@ -1421,8 +1435,8 @@ public static partial class RT
             IvPut((RObject)s.O, "@__msg", a.Length > 0 ? a[0] : Nil);
             return Nil;
         });
-        D0(X, "message", s => V(ToS(Send(s, "to_s"))));
-        D0(X, "to_s", s => V(ExcMsg((RObject)s.O)));
+        D0(X, "message", s => Send(s, "to_s") is var m && m.O is RString ? m : V(ToS(m)));
+        D0(X, "to_s", s => IvAt((RObject)s.O, "@__msg") is { O: RString } text ? text : V(ExcMsg((RObject)s.O)));
         DN(Sing(X), "exception", (s, b, a) => Send(s, "new", a));
         D0(X, "inspect", s =>
         {

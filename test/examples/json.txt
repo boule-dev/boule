@@ -1,0 +1,12 @@
+林小姐: 325.5
+{"total":{"amount":325.5,"currency":"TWD"},"paid":true}
+{
+  "id": 1027,
+  "customer": "林小姐",
+  "total": {
+    "amount": 325.5,
+    "currency": "TWD"
+  },
+  "tags": []
+}
+unexpected character: ']}' at line 1 column 29

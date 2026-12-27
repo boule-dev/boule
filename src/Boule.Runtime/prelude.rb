@@ -2783,6 +2783,7 @@ module Kernel
   end
 end
 [Integer, Float, TrueClass, FalseClass].each { |c| c.alias_method(:inspect, :to_s) }
+[Integer, Float, Symbol, NilClass, TrueClass, FalseClass].each { |c| c.singleton_class.undef_method(:new) }
 # CRuby has one function for each of these groups, so their Method objects are equal
 [
   [BasicObject, %i[== equal?]],

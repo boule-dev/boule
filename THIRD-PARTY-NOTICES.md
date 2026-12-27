@@ -172,8 +172,9 @@ classes, nested repeat operators and warnings, and its loops follow `regexec.c`.
 The files in `src/Boule.StandardLibrary/cruby` are copied from [Ruby](https://github.com/ruby/ruby) 4.0.10 by `eng/update-stdlib.sh`,
 unchanged. Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say so at the top.
 
-`src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0, `StringIO.cs` and
-`StringScanner.cs` in `src/Boule.StandardLibrary` follow `stringio.c` and `strscan.c`, `Date.cs`, `DateFormat.cs`,
+`src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0, `StringIO.cs`,
+`StringScanner.cs`, `JsonParser.cs` and `JsonGenerator.cs` in `src/Boule.StandardLibrary` follow `stringio.c`, `strscan.c`, and `parser.c`
+and `generator.c` of json, `Date.cs`, `DateFormat.cs`,
 `DateReader.cs`, `lib/date_core.rb` and `lib/boule/date_parser.rb` there follow `date_core.c`, `date_strftime.c`,
 `date_strptime.c`, `date_parse.c` and `zonetab.list`, and in `Core` `Strftime.cs`, `Time.cs` and `MathMethods.cs` follow
 `strftime.c`, `time.c` and `math.c`. Ruby is distributed under its own license and this one:

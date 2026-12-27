@@ -5403,3 +5403,46 @@ puts YAML.parse_stream("# c\na: [1, 'x', \"y\"]\nb: {c: &d e, f: *d}\n").to_yaml
 ### ivars_of_builtin_objects
 [+"s", [1], { a: 1 }].each { |o| o.instance_variable_set(:@b, 2); o.instance_variable_set(:@a, 1); p o.instance_variables, o.instance_variable_defined?(:@a), o.remove_instance_variable(:@b), o.instance_variables; begin; o.remove_instance_variable(:@z); rescue NameError => e; puts e.message; p e.name; end }
 begin; fail ArgumentError, "x"; rescue => e; p e; end
+### json_parse
+require "json"
+def t; p yield; rescue => e; puts "#{e.class}: #{e.message.inspect} #{[e.line, e.column] if e.respond_to?(:line)}"; end
+t { JSON.parse('{"a": [1, -2.5e3, 12345678901234567890, null, true, "\\u00e9\\ud83d\\ude00\\n\\/"], "b": {}} // end') }; t { JSON.parse('{"a":{"b":1}}', symbolize_names: true) }
+["", "[1,]", "{\"a\" 1}", "{a:1}", "[01]", "[1.]", "-", "nul", "\"a", "\"\\x\"", "\"\\ud83d\"", "\"\n\"", "[1] 2", "[\n1,\n\n x]", "/*", "[NaN]", "é", "[1\0]"].each { |s| t { JSON.parse(s) } }
+t { JSON.parse("[1,]", allow_trailing_comma: true) }; t { JSON.parse("[NaN,-Infinity]", allow_nan: true) }; t { JSON.parse("[[[1]]]", max_nesting: 2) }; t { JSON.parse('{"a":1,"a":2}', allow_duplicate_key: false) }; t { JSON.parse('{"a":1,"a":2}', allow_duplicate_key: true) }
+t { JSON.parse('[{"a":"b"}]', freeze: true).then { |a| [a.frozen?, a[0].frozen?, a[0]["a"].frozen?] } }; t { JSON.parse('[1,{"a":2}]', on_load: ->(x) { x.is_a?(Integer) ? -x : x }) }; t { JSON.parse("[1.5]", decimal_class: String) }
+t { JSON.parse("[1]".encode("UTF-16LE")) }; t { JSON.parse('["é"]'.b)[0].encoding }; t { JSON.parse(nil) }; t { JSON.load(nil) }; t { JSON.parse("[" * 101 + "]" * 101) }; begin; JSON.parse("[" * 200_000, max_nesting: false); rescue SystemStackError, JSON::ParserError; puts "ended"; end
+### json_generate
+require "json"
+def t; p yield; rescue => e; puts "#{e.class}: #{e.message.inspect} #{e.cause.class}"; end
+v = {"a" => [1, 2**70, 1.5, 1e20, 1e14, 1e-7, -0.0, nil, true], b: {}, 3 => [], nil => "é\"\\/\n\u0001\u2028\u{1F600}"}
+t { JSON.generate(v) }; puts JSON.pretty_generate(v); t { JSON.generate(v, ascii_only: true) }; t { JSON.generate(v, script_safe: true) }; t { JSON.generate(v, space_before: " ", object_nl: "\n") }
+class A; def initialize(x) = @x = x; def to_json(*a) = {x: @x}.to_json(*a); end; class B; def to_s = "b"; end
+t { [A.new(A.new(1)), B.new, :s, 1..2].to_json }; puts JSON.pretty_generate([A.new([1])]); t { JSON.generate([Float::NAN]) }; t { JSON.generate([Float::NAN], allow_nan: true) }; t { JSON.generate("\xff") }; t { JSON.generate("é".encode("ISO-8859-1")) }; t { JSON.generate("\xff".dup.force_encoding("EUC-JP")) }
+t { JSON.generate(B.new, strict: true) }; t { JSON.generate({1 => 2}, strict: true) }; t { JSON::Coder.new { |o, k| k ? "key" : [o.to_s] }.dump({1 => B.new, "a" => Float::INFINITY}) }; t { a = []; a << a; JSON.generate(a) }; t { JSON.dump([[1]], nil, 1) }
+require "stringio"; t { JSON.dump(v, StringIO.new).string.size }; t { JSON::State.new(indent: "x", max_nesting: 3).to_h }; t { JSON::Fragment.new("[1 ]").then { |f| JSON.generate([f]) } }; t { 5.to_json }; t { nil.to_json }; t { "a".to_json }; t { JSON("[1]") }; t { JSON([1]) }
+t { JSON.parse(JSON.generate("a" => (1..3), json_class: "Nope"), create_additions: true) }; t { {"a" => 1, a: 2}.to_json(allow_duplicate_key: false) }
+### exception_message_is_the_string
+s = "a\xff"; e = RuntimeError.new(s); p e.message, e.message.equal?(s), RuntimeError.new(5).message, RuntimeError.new(nil).message, RuntimeError.new("é".encode("ISO-8859-1")).message.encoding, Float::MIN, Float::DIG, Float::RADIX, Float::MIN_10_EXP
+### json_threads
+# Writing a Hash or an Array while other threads change it; a method of the program that is called meanwhile
+require "json"
+class Calls; def initialize(&b) = @b = b; def to_json(*) = @b.call.to_json; end
+class Named; def initialize(&b) = @b = b; def to_s = @b.call.to_s; end
+def t; p yield; rescue => e; puts "#{e.class}: #{e.message}"; end
+scenes = lambda do
+  h = { a: 1, b: Calls.new { h[:c] = 7; h.delete(:d); 2 }, c: 3, d: 4, e: 5 }; t { JSON.generate(h) }
+  h = { a: Calls.new { h[:new] = 1 }, b: 2 }; t { JSON.generate(h) }; t { h[:new] = 1; h.size }
+  h = { a: [Named.new { h[:new] = 1 }] }; t { JSON.generate(h) }
+  h = { Named.new { h[:new] = 1 } => 1 }; t { JSON.generate(h) }
+  h = { a: { b: Calls.new { h[:a][:x] = 1 } } }; t { JSON.generate(h) }; h = { a: { b: Calls.new { h[:x] = 1 } } }; t { JSON.generate(h) }
+  a = [1, Calls.new { a.push(8); a[2] = 9; 2 }, 3]; t { JSON.generate(a) }; a = [Calls.new { a.clear; 1 }, 2, 3]; t { JSON.generate(a) }
+  h = { a: 1 }; t { JSON::Coder.new { |o, key| h[:z] = 1; o.to_s }.dump({ x: h, y: Object }) .size }; t { JSON::Coder.new { |o| q = 1 }.dump({ [1] => 2 }) }
+end
+scenes.call
+h = (0...50).to_h { |i| ["k#{i}", i] }; a = [1] * 100; done = false
+writers = [Thread.new { 3000.times { |i| h["n#{i % 9}"] = :s; h.delete("n#{i % 9}") }; :fine }, Thread.new { 3000.times { a.pop(50); a.concat([1] * 50) }; :fine }]
+readers = 2.times.map { Thread.new { n = 0; until done; r = JSON.parse(JSON.generate([h, a, { h: h }])); n += 1 unless r[0].size.between?(50, 51) && r[1].size.between?(50, 100) && r[0]["k49"] == 49; end; n } }
+p writers.map(&:value); done = true; p readers.map(&:value)
+scenes.call
+### no_new
+[Integer, Float, Symbol, NilClass, TrueClass, FalseClass].each { |c| begin; p c.respond_to?(:new); c.new; rescue NoMethodError => e; puts e.message; end; begin; c.allocate; rescue TypeError => e; puts e.message; end }
