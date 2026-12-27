@@ -317,7 +317,7 @@ static class StringIO
 
     public static void Define()
     {
-        var c = Cl("StringIO", CObject);
+        var c = LibraryClass("StringIO", CObject);
         c.Allocator = c => new StringIOObj(c);
         c.Inc.Add(CEnumerable);
         c.K["VERSION"] = Frozen(new RString("3.2.0"));

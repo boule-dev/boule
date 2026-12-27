@@ -43,5 +43,7 @@ for file in $FILES; do
 done
 # Pathname is part of Ruby's core, but written in Ruby
 cp "$WORK/pathname_builtin.rb" "$TO/pathname_builtin.rb"
+mkdir "$TO/strscan"
+cp "$WORK/ext/strscan/lib/strscan/strscan.rb" "$TO/strscan/strscan.rb"
 find "$TO" -type f ! -name '*.rb' -delete
 echo "copied Ruby $VERSION's library to src/Boule.StandardLibrary/cruby"

@@ -157,7 +157,7 @@ The files in `src/Boule.StandardLibrary/cruby` are copied from [Ruby](https://gi
 unchanged. Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say so at the top.
 
 `src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0,
-`src/Boule.StandardLibrary/StringIO.cs` follows `stringio.c`, and in `Core` `Strftime.cs`, `Time.cs` and `MathMethods.cs` follow
+`StringIO.cs` and `StringScanner.cs` in `src/Boule.StandardLibrary` follow `stringio.c` and `strscan.c`, and in `Core` `Strftime.cs`, `Time.cs` and `MathMethods.cs` follow
 `strftime.c`, `time.c` and `math.c`. Ruby is distributed under its own
 license and this one:
 

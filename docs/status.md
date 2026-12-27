@@ -16,6 +16,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/time** | 627 / 643 (97.5%) |
 | **core/env**, **core/dir** | 97.5%, 94.2% |
 | **library/stringio** | 682 / 694 (98.3%) |
+| **library/stringscanner** | 162 / 162 (100%) |
 | **core/set**, **core/data**, **core/math** | 100%, 98.9%, 100% |
 | core/enumerable, core/regexp, core/symbol, core/rational | 89% - 94% |
 | core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 62% - 85% |
@@ -89,10 +90,10 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds `stringio`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, and of CRuby's own files `cgi/escape`, `delegate`, `English`, `erb`, `find`,
+- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, and of CRuby's own files `cgi/escape`, `delegate`, `English`, `erb`, `find`,
   `forwardable`, `optparse`, `pathname`, `prettyprint`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tsort` and `uri`; `set`,
-  `rational` and the like are always there. Everything else is a LoadError, such as `json`, `date`, `time` (with `Time.parse`), `fileutils` and
-  `strscan`. No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
+  `rational` and the like are always there. Everything else is a LoadError, such as `json`, `date`, `time` (with `Time.parse`), `fileutils`.
+  No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
 - `IO` lacks `reopen`, `select`, `pipe`, `popen`, the `_nonblock` methods, `fcntl` and `IO::Buffer`. There is no `ARGF`, but `gets`,

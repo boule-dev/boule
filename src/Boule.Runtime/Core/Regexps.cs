@@ -124,11 +124,11 @@ readonly struct RxText
         return Original(x, x.Match(B, L, Place(from)));
     }
 
-    public int[] MatchAt(Rx x, int at)
-    {
-        var g = new int[x.NR];
-        return x.MatchAt(B, L, places == null ? at : Place(at), g) ? Original(x, g) : null;
-    }
+    public int[] MatchAt(Rx x, int at, int origin = 0) =>
+        places == null ? x.MatchAt(B, L, at, origin) : Original(x, x.MatchAt(B, L, Place(at), Place(origin)));
+
+    /// <summary>Like Match, but what is before that position does not belong to the text.</summary>
+    public int[] MatchRest(Rx x, int from) => Original(x, x.MatchRest(B, L, places == null ? from : Place(from)));
 
     int Place(int place)
     {
@@ -414,6 +414,17 @@ public static partial class RT
 
     /// <summary>A match that starts exactly there.</summary>
     static RMatch MatchAt(RRegexp r, RString s, int at) => TextFor(r, s).MatchAt(r.X, at) is { } g ? new(r, s, g) : null;
+
+    /// <summary>For StringScanner: the groups of a match from a position on, or null.</summary>
+    /// <param name="here">Whether it must start exactly there.</param>
+    /// <param name="alone">Whether the text begins there for ^, \A, \b and lookbehind.</param>
+    internal static int[] Scan(RRegexp r, RString s, int at, bool here, bool alone)
+    {
+        var text = TextFor(r, s);
+        return here ? text.MatchAt(r.X, at, alone ? at : 0)
+            : alone ? text.MatchRest(r.X, at)
+            : text.Match(r.X, at);
+    }
 
     static RRegexp ToRx(Value v) =>
         v.O as RRegexp

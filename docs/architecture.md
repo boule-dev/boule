@@ -209,7 +209,7 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
   needs changes goes to `lib` and says so in a comment. `ffi` and `fiddle` are the gems of those names, [with changes](#ffi). Files of others are listed in `THIRD-PARTY-NOTICES.md`.
 - A Ruby file that needs C# starts with `Primitive.load_library "StringIO"`. That calls `Define()` of the class
   `Boule.StandardLibrary.StringIO`. The assembly is loaded by the first such call, so other programs do not pay for it. If the objects of a
-  class have C# fields, `Define` sets `RClass.Allocator`. The assembly sees the internals of the runtime, so both are always released together.
+  class have C# fields, `Define` sets `RClass.Allocator`. It gets the class from `LibraryClass`, because the program may have begun it already. The assembly sees the internals of the runtime, so both are always released together.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.
