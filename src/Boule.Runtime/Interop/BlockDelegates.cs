@@ -45,6 +45,7 @@ static class BlockDelegates
 
     public static Delegate Make(Proc p, Type t)
     {
+        RT.Threads = true; // .NET may call it on any
         var s = shapes[t];
         return s.Method.CreateDelegate(t, Activator.CreateInstance(s.Target, p));
     }

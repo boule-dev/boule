@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Boule.Runtime;
 
 /// <summary>Hash methods that take no block. The others are in prelude.rb.</summary>
@@ -165,6 +167,65 @@ public static partial class RT
         }
     }
 
+    /// <summary>The object has the each that Boule comes with, so there is no need to call it.</summary>
+    static bool OwnEach(Value s, RClass c) =>
+        s.O.Class == c && !c.M.Changed && c.Pre.Count == 0
+        || c.M.Original("each", out var m) && s.O.Class.Find("each").Origin == m.Origin;
+
+    /// <summary>Hash#fetch. Calling the block is the last thing it does, so a Fiber can yield in there.</summary>
+    [BuiltinFrame("Hash#fetch")]
+    sealed class HashFetch : Code
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call1(Value s, Proc b, Value k) =>
+            Hs(s).Try(k, out var v) ? v
+            : b != null ? b.Call1(b.Self, null, k)
+            : throw KeyErr(s, k);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call2(Value s, Proc b, Value k, Value other)
+        {
+            if (b != null)
+                Warn("block supersedes default value argument");
+            return Hs(s).Try(k, out var v) ? v
+                : b != null ? b.Call1(b.Self, null, k)
+                : other;
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value CallN(Value s, Proc b, Value[] a) =>
+            a.Length switch
+            {
+                1 => Call1(s, b, a[0]),
+                2 => Call2(s, b, a[0], a[1]),
+                _ => throw ArgErr(a.Length, "1..2"),
+            };
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACall1(Value s, Proc b, Value k) =>
+            Hs(s).Try(k, out var v) ? v
+            : b != null ? await b.ACall1(b.Self, null, k)
+            : throw KeyErr(s, k);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACall2(Value s, Proc b, Value k, Value other)
+        {
+            if (b == null)
+                return Call2(s, null, k, other);
+            Warn("block supersedes default value argument");
+            return await ACall1(s, b, k);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+            a.Length switch
+            {
+                1 => await ACall1(s, b, a[0]),
+                2 => await ACall2(s, b, a[0], a[1]),
+                _ => throw ArgErr(a.Length, "1..2"),
+            };
+    }
+
     /// <summary>Hash[...]</summary>
     static Value HashOfArgs(RClass c, Value[] a)
     {
@@ -242,6 +303,7 @@ public static partial class RT
         D1(c, "initialize_copy", replace);
 
         // ---- reading
+        Def(c, "fetch", new HashFetch());
         D1(c, "[]", (s, k) => HashAref(Hs(s), k));
         D1(c, "include?", (s, k) => Hs(s).Has(k));
         Also(c, "include?", "key?", "has_key?", "member?");
@@ -435,9 +497,7 @@ public static partial class RT
             return Nil;
         });
         DA(c, "__set_at", 2, 2, (s, b, a) => MutH(s).ValueAt((int)a[0].N) = a[1]);
-        D0(c, "__own_each?", s =>
-            s.O.Class == CHash || s.O.Class.Find("each").Owner == CHash
-        );
+        D0(c, "__own_each?", s => OwnEach(s, CHash));
         D0(c, "__like", s => Hs(s).Like());
         // the same entries in a plain Hash. Blocks may change the original while this one is iterated
         D0(c, "__copy", s =>

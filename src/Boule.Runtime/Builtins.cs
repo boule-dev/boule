@@ -335,43 +335,53 @@ public static partial class RT
         return h.ToHashCode();
     }
 
+    static int ContainerHash(Value v)
+    {
+        Chk();
+        // a structure that contains itself hashes to a constant as a whole, so equal ones hash alike
+        hashing ??= new(ReferenceEqualityComparer.Instance);
+        bool outer = hashing.Count == 0;
+        if (outer)
+            hashCycle = false;
+        if (!hashing.Add(v.O))
+        {
+            hashCycle = true;
+            return 0;
+        }
+        try
+        {
+            var h = new HashCode();
+            if (v.O is RArray a)
+                for (int i = 0; i < a.L && !hashCycle; i++)
+                    h.Add(HashOf(a.A[i]));
+            else if (v.O is RStruct o)
+            {
+                h.Add(o.Class.Real());
+                for (int i = 0; i < o.Count && !hashCycle; i++)
+                    h.Add(HashOf(o.Slot(i).Get()));
+            }
+            else
+            {
+                int sum = 0; // the order of the entries does not matter
+                foreach (var (k, x) in ((RHash)v.O).Items())
+                    if (!hashCycle)
+                        sum += HashCode.Combine(HashOf(k), HashOf(x));
+                h.Add(sum);
+            }
+            return outer && hashCycle ? 0x5EED : h.ToHashCode();
+        }
+        finally
+        {
+            hashing.Remove(v.O);
+        }
+    }
+
     static int BuiltinHash(Value v)
     {
         if (v.O is RString s)
             return BytesHash(s);
         if (v.O is RArray or RHash)
-        {
-            // a structure that contains itself hashes to a constant as a whole, so equal ones hash alike
-            hashing ??= new(ReferenceEqualityComparer.Instance);
-            bool outer = hashing.Count == 0;
-            if (outer)
-                hashCycle = false;
-            if (!hashing.Add(v.O))
-            {
-                hashCycle = true;
-                return 0;
-            }
-            try
-            {
-                var h = new HashCode();
-                if (v.O is RArray a)
-                    for (int i = 0; i < a.L && !hashCycle; i++)
-                        h.Add(HashOf(a.A[i]));
-                else
-                {
-                    int sum = 0; // the order of the entries does not matter
-                    foreach (var (k, x) in ((RHash)v.O).Items())
-                        if (!hashCycle)
-                            sum += HashCode.Combine(HashOf(k), HashOf(x));
-                    h.Add(sum);
-                }
-                return outer && hashCycle ? 0x5EED : h.ToHashCode();
-            }
-            finally
-            {
-                hashing.Remove(v.O);
-            }
-        }
+            return ContainerHash(v);
         if (v.O is RBig b)
             return b.V.GetHashCode();
         if (v.O is RRange r)
@@ -493,6 +503,7 @@ public static partial class RT
 
     static readonly HashSet<string> ops =
     [
+        "`",
         "+",
         "-",
         "*",
@@ -537,7 +548,9 @@ public static partial class RT
 
     public static string Inspect(Value v)
     {
-        if (v.O is RArray or RHash || v.O is RObject and not RClass)
+        Chk();
+        // a Struct notices by itself that it is being inspected
+        if (v.O is RArray or RHash || v.O is RObject and not (RClass or RStruct))
         {
             insp ??= new(ReferenceEqualityComparer.Instance);
             if (!insp.Add(v.O))
@@ -645,6 +658,7 @@ public static partial class RT
     /// <summary>Runs an operation on two containers. Only once it is nested deeply does it start looking for cycles.</summary>
     static T Nested<T>(object a, object b, int op, T whenRecursive, Func<T> body)
     {
+        Chk();
         depth++;
         try
         {
@@ -666,6 +680,11 @@ public static partial class RT
                 $"comparison of {Kind(a)} with {(b.O == null || b.IsNil || b.IsFlo ? Inspect(b) : Kind(b))} failed"
             );
     }
+
+    static string IvName(Value s, Value v) =>
+        Str(v) is ['@', .. var name] n && PlainName(name)
+            ? n
+            : throw NameErr($"'{Str(v)}' is not allowed as an instance variable name", s, v);
 
     [CompiledCode(1)]
     public static bool IvDef(Value s, string n) => s.O is RObject o && o.Shape.Idx.ContainsKey(n);
@@ -736,8 +755,12 @@ public static partial class RT
     static Value Copied(Value from, RBasic to, bool clone, Value freeze)
     {
         if (side.TryGetValue(from.O, out var vars))
-            foreach (var (n, x) in vars)
-                side.GetOrCreateValue(to)[n] = x;
+        {
+            var copy = side.GetOrCreateValue(to); // no other thread knows it yet
+            lock (vars)
+                foreach (var (n, x) in vars)
+                    copy[n] = x;
+        }
         Initialize(to, from, clone, freeze);
         return to;
     }
@@ -766,11 +789,12 @@ public static partial class RT
                     IoObj io => new IoObj(c, io.Stream),
                     StringIOObj => new StringIOObj(c),
                     TimeObj => new TimeObj(c),
+                    RStruct r => new RStruct(c, r.Fields),
                     _ => new RObject(c),
                 };
                 n.Shape = o.Shape;
-                for (int i = 0; i < o.Shape.Names.Length; i++)
-                    n.Slot(i) = o.Slot(i);
+                for (int i = 0; i < n.Shape.Slots; i++)
+                    n.Slot(i).Set(o.Slot(i).Get());
                 Initialize(n, v, clone, freeze);
                 return n;
             }
@@ -876,14 +900,6 @@ public static partial class RT
             NeedBoundary(S(a[0]), a[1].N);
             return Nil;
         });
-        D1(prim, "attribute", (s, a) =>
-        {
-            // for Struct, whose members can have any name
-            var (c, n) = ((RClass)((RArray)a.O).A[0].O, Str(((RArray)a.O).A[1]));
-            Def(c, n, new AttrR(n));
-            Def(c, n + "=", new AttrW(n));
-            return Nil;
-        });
         D1(prim, "allocate", (s, a) => new RObject((RClass)a.O));
         D1(prim, "warn", (s, a) =>
         {
@@ -916,18 +932,7 @@ public static partial class RT
         });
         D1(prim, "find_catch", (s, a) => FindCatch(a));
         DA(prim, "cmp", 3, 3, (s, b, a) => (long)SortResult(a[0], a[1], a[2]));
-        DA(prim, "random", 2, 2, (s, b, a) =>
-        {
-            long n = a[1].N;
-            if (a[0].IsNil)
-                return Random.Shared.NextInt64(n);
-            if (!Responds(a[0], "rand"))
-                throw NoConversion(a[0], "Random");
-            long r = ToLong(Send(a[0], "rand", n));
-            return r >= 0 && r < n
-                ? r
-                : throw Err(CRangeError, $"random number too {(r < 0 ? "small" : "big")} {r}");
-        });
+        DA(prim, "random", 2, 2, (s, b, a) => DrawBelow(a[1].N, a[0]));
         NilO.Class = CNil;
         TrueO.Class = CTrue;
         FalseO.Class = CFalse;
@@ -1037,7 +1042,7 @@ public static partial class RT
                     + " "
                     + string.Join(
                         ", ",
-                        o.Shape.Names.Select((n, i) => n + "=" + Inspect(o.Slot(i)))
+                        o.Shape.Names.Select(n => n + "=" + Inspect(IvAt(s, n)))
                     )
                     + ">"
             );
@@ -1069,13 +1074,13 @@ public static partial class RT
                 Lambda = true,
             }
         ));
-        D1(K, "instance_variable_get", (s, a) => IvAt(s, Str(a)));
+        D1(K, "instance_variable_get", (s, a) => IvAt(s, IvName(s, a)));
         DN(K, "instance_variable_set", (s, b, a) =>
         {
-            IvSetSlow(new IvSite(Str(a[0])), s, a[1]);
+            IvSetSlow(new IvSite(IvName(s, a[0])), s, a[1]);
             return a[1];
         });
-        D1(K, "instance_variable_defined?", (s, a) => IvDef(s, Str(a)));
+        D1(K, "instance_variable_defined?", (s, a) => IvDef(s, IvName(s, a)));
         D0(K, "instance_variables", s => new RArray(
             s.O is RObject o
                 ? o
@@ -1125,13 +1130,14 @@ public static partial class RT
             var (e, f) = BLocal((BindObj)s.O, VariableOf(s, a));
             return f == null
                 ? throw Err(CNameError, $"local variable '{Str(a)}' is not defined for {AnyS(s)}")
-                : (Value)f.GetValue(e);
+                : CapturedLocal.Slot(e, f).Get();
         };
         D1(CBinding, "local_variable_get", lvg);
         DN(CBinding, "local_variable_set", (s, b, a) =>
         {
             var (e, f) = BLocal((BindObj)s.O, VariableOf(s, a[0]));
-            f?.SetValue(e, a[1]);
+            if (f != null)
+                CapturedLocal.Slot(e, f).Set(a[1]);
             return a[1];
         });
         D1(CBinding, "local_variable_defined?", (s, a) =>
@@ -1639,6 +1645,7 @@ public static partial class RT
             {
                 IsBackground = true,
             };
+            Threads = true;
             t.T.Start();
             return t;
         });
@@ -1750,18 +1757,24 @@ public static partial class RT
             D0(M, "singleton_class?", s => ((RClass)s.O).IsSing);
             D1(CKernel, "remove_instance_variable", (s, a) =>
             {
-                var v = IvAt(s, Str(a));
-                if (!IvDef(s, Str(a)))
-                    throw Err(CNameError, $"instance variable {Str(a)} not defined for {AnyS(s)}");
-                var o = (RObject)s.O;
-                var keep = o
-                    .Shape.Names.Where(n => n != Str(a))
-                    .Select(n => (n, IvAt(s, n)))
-                    .ToList();
-                o.Shape = Shape.Root;
-                foreach (var (n, x) in keep)
-                    IvPut(o, n, x);
-                return v;
+                var name = IvName(s, a);
+                if (s.O is not RObject o)
+                    throw Missing();
+                Fz(o);
+                Value v = Nil;
+                while (true)
+                {
+                    var from = o.Shape;
+                    if (!from.Idx.TryGetValue(name, out int i))
+                        throw Missing();
+                    ref var slot = ref o.Slot(i);
+                    if (slot.Get() is { IsNil: false } now)
+                        v = now; // the last time around may have set it to nil already
+                    slot.Set(Nil); // first, because the variable can be back at once
+                    if (o.Reshape(from, from.Without(name)))
+                        return v;
+                }
+                RubyError Missing() => Err(CNameError, $"instance variable {name} not defined for {AnyS(s)}");
             });
             DN(CKernel, "warn", (s, b, a) =>
             {
@@ -1799,6 +1812,7 @@ public static partial class RT
         ArrB();
         arrayBuiltins = CArray.M.ToArray();
         HashB();
+        StructB();
         var P = CProc;
         foreach (var n in new[] { "call", "()", "yield", "===", "[]" })
             Def(P, n, new ProcCall());
@@ -1935,6 +1949,14 @@ public static partial class RT
         return m;
     }
 
+    /// <summary>A match that starts exactly there.</summary>
+    static RMatch MatchAt(RRegexp r, RString s, int at)
+    {
+        NeedValid(s);
+        var g = new int[r.X.NR];
+        return r.X.MatchAt(s.B, s.L, at, g) ? new RMatch(r, s, g) : null;
+    }
+
     [CompiledCode(1)]
     public static Value NthRef(int n) => lastM is RMatch m ? m.Grp(n) : Nil;
 
@@ -2013,7 +2035,9 @@ public static partial class RT
         if (v.O == null)
         {
             int i = (int)v.N;
-            return i < 0 ? i + m.R.X.NG + 1 : i;
+            return i >= 0 ? i
+                : i + m.R.X.NG >= 0 ? i + m.R.X.NG + 1
+                : -1; // counting from the end does not reach the whole match
         }
         var n = Str(v);
         if (!m.R.X.Names.TryGetValue(n, out var l))
@@ -2126,13 +2150,8 @@ public static partial class RT
             return m == null ? Nil : (long)m.CO(m.G[0]);
         });
         DA(X, "__match_at", 2, 2, (s, b, a) =>
-        {
-            var q = Subj(a[0]);
-            NeedValid(q);
-            var x = ((RRegexp)s.O).X;
-            var g = new int[x.NR];
-            return x.MatchAt(q.B, q.L, (int)a[1].N, g) ? new RMatch((RRegexp)s.O, q, g) : Nil;
-        });
+            MatchAt((RRegexp)s.O, Subj(a[0]), (int)a[1].N) is { } m ? m : Nil
+        );
         DN(X, "__match", (s, b, a) =>
         {
             if (a[0].IsNil)

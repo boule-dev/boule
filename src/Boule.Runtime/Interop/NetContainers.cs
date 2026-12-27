@@ -713,7 +713,24 @@ public static partial class RT
 
         internal override bool PassesOn => usual == null;
 
-        protected Code Usual(Value s) => usual ?? s.O.Class.FindAfter(to, name);
+        ByInterfaceMethod forPrelude;
+        bool original;
+
+        internal override Code ForPrelude
+        {
+            get
+            {
+                if (forPrelude != null || !PassesOn)
+                    return forPrelude ?? this;
+                var copy = (ByInterfaceMethod)MemberwiseClone();
+                copy.original = true;
+                copy.forPrelude = copy;
+                return forPrelude = copy;
+            }
+        }
+
+        protected Code Usual(Value s) =>
+            usual ?? (original ? CoreMethod(s, name, to) : s.O.Class.FindAfter(to, name));
 
         protected abstract Code Choose(NetClass type, Value s, Proc b, int args);
 

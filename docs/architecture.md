@@ -21,6 +21,21 @@ Hashes (`RHash`) keep their entries in insertion order in one array, with a buck
 are stored, so growing never calls a key's `hash` again. `Iterating` counts running iterations: it forbids new keys and keeps
 entries at their index, which is what the loops in `prelude.rb` rely on. They must release it in an `ensure`.
 
+### Variables shared by threads
+
+A `Value` is two words, so another thread can read it half written. Instance variables, Struct fields and captured locals are therefore a `Slot`, whose
+every write is one store: integers and floats are encoded in the 64-bit word while the reference is null, and once an object has been
+assigned the reference stays set and numbers get a box. Global variables are a `SharedValue`. Array elements and Hash entries are
+plain `Value`s: a program has to lock those itself.
+
+- What a call site remembers and reads together must be one immutable object (`IvSite.Reading`), because threads share the site even if
+  they share no Ruby object.
+- An object gets a new instance variable by changing its shape first and then the slot, which normally reads as nil in between. From
+  the moment that `RT.Threads` says there can be a second thread, that change is atomic. Storage for more variables never moves.
+- A removed instance variable leaves its slot free, for a variable of the same name. Only when 16 are free does another name get one, the
+  one free for longest, so that an object with ever new names does not grow forever. A thread that is still reading or assigning the old
+  variable after 15 more removals could therefore hit the new one.
+
 ## Methods and blocks
 
 Every method and block becomes a sealed class that overrides `Call0..3/CallN` **and** `ACall0..3/ACallN`.
@@ -58,12 +73,21 @@ of `refine`. There every call goes through `RT.LookIn` instead of `RT.Look`. All
 
 The `ACall*` bodies are .NET runtime-async methods. Code inside a Fiber runs those, so `Fiber.yield` can suspend at any depth. A
 Fiber cannot suspend across an ordinary C# frame. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
-both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose.
+both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose,
+or calling the block is the last thing it does: then `ACall*` only has to await that call, as in `HashFetch`.
 
 ## Core classes
 
 - Methods without a block are C# (`src/Boule.Runtime/Core`), methods with one are Ruby (`prelude.rb`). Helpers that only the
   prelude uses start with two underscores, and `Primitive` holds its conversions and checks.
+- Calls in `prelude.rb` find the methods that Boule comes with, because in CRuby such methods are C and call each other directly.
+  `Array#map` must not notice that a subclass has another `size`. The compiler gives those calls a `Site` with `Core` set, and
+  `RT.Start` marks what exists once the prelude is loaded. `MemberTable` keeps a copy when the program changes such a class.
+  Exceptions, which are looked up as usual: the names in `Fn.AskedOf`, such as `each` and `<=>`; operators of objects; numbers that
+  the program defines; and calls written with `__send__`. Iterate over an array of your own with `__each_element`, not `each`.
+- A C# method that should show up in backtraces is a class with `[BuiltinFrame("Hash#fetch")]`, whose `Call*` are not inlined.
+- The fields of a Struct are the first slots of its object, in front of the instance variables, so reading one costs no lookup.
+  `StructFields` describes them for all objects of a class.
 - Arguments go through `Convert.cs` (`ToLong`, `ToStr`, `ToAry`...), which implements `to_int`, `to_str` and `to_ary` with Ruby's
   error messages. Use `DA` to define a method with a checked argument count.
 - `Normalizer.cs` does Unicode normalization itself, because .NET needs ICU for it and Boule runs without. Its tables are

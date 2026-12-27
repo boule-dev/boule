@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Boule.Runtime;
@@ -47,9 +48,40 @@ public static partial class RT
         return r;
     }
 
+    [BuiltinFrame("Array#shuffle!")]
+    sealed class Shuffle : Code
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value CallN(Value s, Proc b, Value[] a)
+        {
+            var generator = Nil;
+            if (a.Length > 0 && a[^1].O is RHash { IsKw: true } options)
+            {
+                a = a[..^1];
+                foreach (var (k, v) in options.Items())
+                    generator =
+                        k.O == RSymbol.Get("random") ? v
+                        : throw Err(CArgumentError, "unknown keyword: " + Inspect(k));
+            }
+            if (a.Length > 0)
+                throw ArgErr(a.Length, 0);
+            var x = MutA(s);
+            int len = x.L;
+            for (int i = len; i > 1; i--)
+            {
+                int j = (int)DrawBelow(i, generator);
+                if (x.L != len) // by the generator
+                    throw Err(CRuntimeError, "modified during shuffle");
+                (x.A[i - 1], x.A[j]) = (x.A[j], x.A[i - 1]);
+            }
+            return s;
+        }
+    }
+
     static void ArrB()
     {
         var c = CArray;
+        Def(c, "shuffle!", new Shuffle());
         D1(Sing(c), "try_convert", (s, a) => TryConvert<RArray>(a, "to_ary", "Array") ?? Nil);
         DA(Sing(c), "[]", 0, -1, (s, b, a) =>
             new RArray((Value[])a.Clone()) { Class = (RClass)s.O }
@@ -461,6 +493,7 @@ public static partial class RT
             MergeSort(x, (p, q) => SortResult(Un(b.Call2(b.Self, null, p, q)), p, q));
             return new RArray(x);
         });
+        D0(c, "__own_each?", s => OwnEach(s, CArray));
         // sorts by an array of keys computed beforehand
         D1(c, "__sort_keys", (s, a) =>
         {

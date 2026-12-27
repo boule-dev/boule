@@ -2915,3 +2915,366 @@ begin; 4.secret; rescue NoMethodError => e; puts e.message; end
 class K; protected def pr = 5; public def ask(o) = o.pr; end
 p K.new.ask(K.new)
 begin; K.new.pr; rescue NoMethodError => e; puts e.message.gsub(/0x\h+/, "0x"); end
+### struct_class
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue => e; puts "#{n}: #{e.class} #{e.message}"; end
+S = Struct.new(:a, :b); K = Struct.new(:a, :b, keyword_init: true); F = Struct.new(:a, keyword_init: false); W = Struct.new(*("a".."l").map(&:to_sym))
+t("members") { [S.members, S.new.members, S.members.equal?(S.members), W.members.size] }
+t("brackets") { [S[1, 2], K[a: 1], F[a: 1], S.new(a: 1), S.new({ a: 1 }), S.new(1, b: 2), S.new(1, **{})] }
+t("keyword_init?") { [S.keyword_init?, K.keyword_init?, F.keyword_init?, K, K.name, K.to_s] }
+t("many") { w = W.new(*1..12); w.l = 0; [w, w[:k], w["l"], w[-1], w.to_a.sum, w == W.new(*1..11, 0), w.dup.l] }
+t("too many") { S.new(1, 2, 3) }
+t("positional for keywords") { K.new(1) }
+t("two for keywords") { K.new(1, 2) }
+t("unknown") { K.new(a: 1, c: 2, "d" => 3) }
+t("unknown in mixed") { S.new(c: 2) }
+t("hash for keywords") { K.new({ a: 1, b: 2 }) }
+t("string names") { Struct.new("a", "b").new(1, 2).to_a }
+t("named") { [Struct.new("Boat", :x).new(1), Struct::Boat.new(2)] }
+t("bad name") { Struct.new("boat") }
+t("duplicate") { Struct.new(:a, :a) }
+t("setter name") { Struct.new(:a=) }
+t("no symbol") { Struct.new(:a, 1) }
+t("unknown option") { Struct.new(:a, other: 1) }
+t("allocate") { [S.allocate, S.allocate.to_a] }
+t("Struct.allocate") { Struct.allocate }
+t("empty") { [Struct.new.new, Struct.new.new.to_a] }
+t("odd names") { x = Struct.new(:ok?, :"a b", :Big, :ä).new(1, 2, 3, 4); [x, x.ok?, x.Big] }
+class P3 < Struct.new(:x, :y)
+  attr_accessor :note
+  def initialize(x, y = x * 2); super; @note = "n"; end
+  def ==(o); super && note == o.note; end
+  def to_s; "P3(#{x}, #{y})"; end
+end
+t("subclass") { q = P3.new(4); r = q.dup; r.x = 9; r.note = "m"; [q, r, "#{q}", q.note, r.note, q == P3.new(4), q == r, q.instance_variables, P3.members, P3.superclass.superclass] }
+t("deeper") { c = Class.new(P3); [c.new(1).to_a, c.members, c.new(1) == P3.new(1)] }
+t("own class method") { c = Struct.new(:a) { def self.make(*x) = new(*x); def twice = a * 2 }; c.make(4).twice }
+t("own new") { c = Struct.new(:a) { def self.new(x) = super(x + 1) }; c.new(1).a }
+### struct_objects
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue => e; puts "#{n}: #{e.class} #{e.message}"; end
+S = Struct.new(:a, :b); s = S.new(1, 2.5); K = Struct.new(:a) { def hash = 7; def eql?(o) = true }
+t("equal") { [s == S.new(1, 2.5), s == S.new(1.0, 2.5), s.eql?(S.new(1.0, 2.5)), s.eql?(S.new(1, 2.5)), s == [1, 2.5], s == Struct.new(:a, :b).new(1, 2.5), S.new(nil) == S.new, S.new(false) == S.new] }
+n = 0.0 / 0; t("nan") { [S.new(n) == S.new(n), S.new([1, [2]], "x") == S.new([1, [2]], "x"), S.new("x") == S.new("y")] }
+t("hash") { [s.hash == S.new(1, 2.5).hash, s.hash == S.new(1, 2).hash, s.hash == Struct.new(:a, :b).new(1, 2.5).hash, { s => 1 }[S.new(1, 2.5)], [s, S.new(1, 2.5)].uniq.size, { K.new(1) => 1 }.key?(K.new(2))] }
+r = S.new(1); r.b = r; q = S.new(1); q.b = q
+t("recursive") { [r, r.inspect, r == q, r.eql?(q), r.hash == q.hash, S.new([r])] }
+t("recursive to_s") { a = S.new; a.a = [a]; "#{a}" }
+t("aref") { [s[0], s[-2], s[:b], s["a"], s[1.9]] }
+t("too large") { s[2] }
+t("too small") { s[-3] }
+t("no member") { s[:c] }
+t("no member string") { s["c"] }
+t("nil") { s[nil] }
+t("aset") { x = s.dup; x[0] = 5; x["b"] = 6; x[-1] += 1; [x, (x[:a] = 9)] }
+t("aset missing") { s.dup[:z] = 1 }
+t("frozen") { S.new(1, 2).freeze.a = 3 }
+t("frozen aset") { S.new(1, 2).freeze[0] = 3 }
+t("frozen clone") { [S.new(1).freeze.clone.frozen?, S.new(1).freeze.dup.frozen?] }
+t("arguments") { s.a(1) }
+t("values") { [s.values, s.deconstruct, s.size, s.length, s.values_at(0, -1), s.values_at(0..1), s.values_at(1..3), s.values_at] }
+t("values_at range") { s.values_at(-4..1) }
+t("values_at index") { s.values_at(0, 5) }
+t("dig") { x = S.new({ k: [1, 2] }); [x.dig(:a, :k, 1), x.dig(0, :k), x.dig(:zz), x.dig(5)] }
+t("dig further") { s.dig(:a, 1) }
+t("each") { x = []; [s.each { |v| x << v }.equal?(s), x, s.each.size, s.each.next, s.each_pair.to_a, s.each_pair.size] }
+t("each_pair") { x = []; s.each_pair { |k, v| x << k << v }; s.each_pair { |z| x << z }; x }
+t("select") { [s.select { |v| v > 2 }, s.filter(&:integer?), s.select.size, s.map { |v| v * 2 }, s.sum, s.include?(1), s.sort_by { |v| -v }, s.each_with_index.to_a, s.first, s.min] }
+t("break") { s.each { |v| break v * 10 } }
+t("in a fiber") { f = Fiber.new { s.each { |v| Fiber.yield v }; s.each_pair { |k, v| Fiber.yield k }; s.to_h { |k, v| Fiber.yield v; [k, 1] } }; 7.times.map { f.resume } }
+t("to_h") { [s.to_h, s.to_h { |k, v| [v, k] }, s.to_h { |x| [x, 1] }] }
+t("to_h pair") { s.to_h { 1 } }
+t("to_h length") { s.to_h { [1] } }
+t("deconstruct_keys") { [s.deconstruct_keys([:a]), s.deconstruct_keys(nil), s.deconstruct_keys([:a, :c]), s.deconstruct_keys([:a, :b, :c]), s.deconstruct_keys([])] }
+t("deconstruct_keys type") { s.deconstruct_keys(1) }
+t("pattern") { [(case s; in [Integer => x, y] then [x, y]; end), (case s; in { a: 1 => z } then z; end), (s in { c: }), (case s; in S[a:, b:] then a + b; end)] }
+t("ivars") { x = s.dup; x.instance_variable_set(:@z, 1); [x.instance_variables, x.dup.instance_variable_get(:@z), x == s, x.instance_variable_get(:@a)] }
+t("overridden") { c = Struct.new(:a, :b) { def size = 1; def [](i) = :no; def to_a = [] }; x = c.new(1, 2); y = []; x.each { |v| y << v }; [y, x, x == c.new(1, 2), x.to_h] }
+t("accessor redefined") { c = Struct.new(:a) { def a = super.to_s rescue :none; alias_method :old_a=, :a=; def a=(v); self.old_a = v * 2; end }; x = c.new(1); x.a = 4; [x[0], x.to_h] }
+t("splat") { a, (b, c) = 0, s; x, *y = *s; [a, b, c, x, y] }
+t("methods") { [S.instance_method(:a).arity, S.instance_method(:a=).arity, S.instance_methods(false).sort, S.new(3).method(:a).call, S.new(3).public_send(:a=, 1), [s].map(&:a)] }
+### struct_backtraces
+def t; yield; rescue => e; puts e.message, e.backtrace; end
+S = Struct.new(:a); K = Struct.new(:a, keyword_init: true)
+t { S.new(1, 2) }
+t { K.new(1) }
+t { K.new(b: 1) }
+t { S.new(1).freeze.send(:initialize) }
+t { Struct.new(:a, :a) }
+t { Struct.new(:a) { raise "in the body" } }
+class D < S; def initialize(x) = super(x, 1); end
+t { D.new(1) }
+t { S.new(1).each { raise "in each" } }
+t { S.new(1).to_h { 1 } }
+### struct_names_and_depth
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+s = Struct.new(:members, :a).new(1, 2)
+t("field called members") { [s.to_h { |k, v| [k, v] }, s.each_pair.to_a, s.each_pair { |k, v| p [k, v] }.equal?(s)] }
+C = Struct.new(:a) { def set = @__a = 7; def drop = remove_instance_variable(:@__a); def members = raise }
+c = C.new(1)
+t("instance variable") { [c.set, c.a, c.drop, c.a, c, c.to_h { |k, v| [k, v] }] }
+t("no such name") { c.instance_variable_get("@__ a") }
+t("block changes the field") { c.select { |x| c.a = x + 1 } }
+%i[== + ! <=> -@ `].push(:"", :"=").each { |m| t(m.inspect) { Struct.new(m) } }
+t("other names") { Struct.new(:[], :a?, :"b c", :@d).new(1, 2, 3, 4) }
+Node = Struct.new(:v, :next)
+def deep(n) = n.times.inject(nil) { |a, i| yield i, a }
+[-> { deep(100_000) { |i, a| Node.new(i, a) } }, -> { deep(100_000) { |_, a| [a] } }, -> { deep(100_000) { |_, a| { a: a } } }].each do |make|
+  Thread.new { x = make.call; y = make.call; t("==") { x == y }; t("hash") { x.hash }; t("inspect") { x.inspect } }.join
+end
+### names_beyond_ascii
+o = Object.new
+%w[@😀 @é٣ @٣ @1a @].each { |n| begin; p o.instance_variable_set(n, 1), o.instance_variable_get(n), o.instance_variable_defined?(n); rescue NameError => e; p e.message; end }
+p Struct.new(:"😀", :é).new(1), Struct.new("A😀", :a).new(2), Struct.new("Éa", :a).new(2)
+### string_index_start_with
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue => e; puts "#{n}: #{e.class} #{e.message}", e.backtrace; end
+s = "héllo wörld"; class Sub < String; end; i = Object.new; def i.to_int = 1; q = Object.new; def q.to_str = "hé"
+t("index") { [s[1], s[-1], s[11], s[-12], s[1.9], s[i], s[10], ""[0]] }
+t("two") { [s[1, 3], s[-3, 2], s[11, 1], s[12, 1], s[0, 0], s[1, -1], s[i, i]] }
+t("range") { [s[1..3], s[-3..], s[..2], s[11..], s[12..], s[3..1], s[1...-1]] }
+t("string") { [s["wör"], s["x"], s[""], Sub.new("abc")["b"].class, Sub.new("abc")[0].class] }
+t("regexp") { [s[/l+/], $~.begin(0), s[/z/], $~, s[/(l+)(o)/, 2], s[/(l+)(o)/, -1], s[/(l+)/, 5], s[/(l+)/, 1.5], s[/(?<x>w.)/, "x"], s[/(?<x>w.)/, :x], $~[:x]] }
+t("regexp name") { s[/(?<x>w.)/, "y"] }
+t("regexp nil") { s[/w/, nil] }
+t("nil") { s[nil] }
+t("no arguments") { s[] }
+t("three") { s[1, 2, 3] }
+t("three with regexp") { s[/a/, 2, 3] }
+t("symbol") { s[:a] }
+t("slice") { [s.slice(1), s.slice(0, 2), s.slice(/w(.)/, 1), :symbol[1], :symbol[/b./], s.slice(1..2)] }
+t("encoding") { "é"["\xE9".encode("ISO-8859-1", "ISO-8859-1").force_encoding("ISO-8859-1")] }
+t("own index") { c = Class.new(String) { def [](x) = :own }; [c.new("abc")[0], c.new("abc").slice(0)] }
+t("start_with?") { [s.start_with?("hé"), s.start_with?("x", "h"), s.start_with?, s.start_with?(""), s.start_with?(q), s.start_with?("héllo wörld!"), "\xC3\xA9".start_with?("\xC3")] }
+t("start_with? regexp") { r = [s.start_with?(/h./), $~, s.start_with?(/l/), $~, s.start_with?("h", /l/), $~, s.start_with?(/x/, /(h)/), $1]; r }
+t("start_with? type") { s.start_with?("x", 1) }
+t("start_with? invalid") { "\xff".start_with?(/a/) }
+t("start_with? symbol") { [:abc.start_with?("ab"), :abc.start_with?(/b/)] }
+### split_shuffle_fetch
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue => e; puts "#{n}: #{e.class} #{e.message}", e.backtrace; end
+t("split") { ["a, b,c ,".split(/ *, */), "a,b,,".split(/,/), "a,b,,".split(/,/, -1), "a,b,c".split(/,/, 2), "a,b".split(/,/, 1), "".split(/,/), "".split(/,/, -1), ",a".split(/,/), ",,".split(/,/)] }
+t("split empty") { ["héy".split(//), "héy".split(//, 2), "héy".split(//, -1), "a b".split(/\s*/), "aXbXc".split(/(?=X)/), "abc".split(/b*/), "hi mom".split(/\s*/, -1)] }
+t("split groups") { ["a1b2c".split(/(\d)/), "a1b2c".split(/(\d)|(x)/), "a1b2c".split(/(\d)/, 2), "1,2".split(/(,)|(-)/, -1)] }
+t("split match") { "xay" =~ /a/; "b,c".split(/,/); [$~, $`] }
+t("split no match") { "xay" =~ /a/; "b".split(/,/); $~ }
+t("split block") { x = []; r = "a-b".split(/-/) { |y| x << y }; [r, x] }
+t("split invalid") { "a\xff,b".split(/,/) }
+t("split class") { c = Class.new(String); [c.new("a,b").split(/,/)[0].class, c.new("ab").split(/,/)[0].class, "a,b".encode("UTF-16LE").split(",".encode("UTF-16LE")).size] }
+srand(5); t("shuffle") { a = [*1..20]; [a.shuffle!.equal?(a), a, [*1..9].shuffle, [*1..5].shuffle!(random: Random.new(3)), [1].shuffle!, [].shuffle!, rand(100), [*1..40].sample(4), rand(100)] }
+t("shuffle frozen") { [].freeze.shuffle! }
+t("shuffle argument") { [1, 2].shuffle!(1) }
+t("shuffle keyword") { [1, 2].shuffle!(rnd: 1) }
+t("shuffle generator") { x = []; g = Object.new; g.define_singleton_method(:rand) { |n| x << n; 0 }; [[1, 2, 3, 4].shuffle!(random: g), x] }
+t("shuffle too big") { g = Object.new; def g.rand(n) = n; [1, 2].shuffle!(random: g) }
+t("shuffle changed") { a = [1, 2, 3]; g = Object.new; g.define_singleton_method(:rand) { |n| a << 1; 0 }; a.shuffle!(random: g) }
+h = { a: 1, "b" => nil, 3 => false }; h.default = 9
+t("fetch") { [h.fetch(:a), h.fetch("b"), h.fetch(3, 4), h.fetch(:z, 5), h.fetch(:z, nil), h.fetch(:z) { |k| [k] }, h.fetch(:a) { raise }] }
+t("fetch missing") { h.fetch(:zz) }
+t("fetch nothing") { h.fetch }
+t("fetch three") { h.fetch(1, 2, 3) }
+t("fetch raises") { h.fetch(:z) { raise "inside" } }
+t("fetch jumps") { a = h.fetch(:z) { break 7 }; b = h.fetch(:z) { next 8 }; [a, b, [1].each { |x| h.fetch(:q) { break :outer } }] }
+def ret(h) = h.fetch(:z) { return :returned }
+t("fetch return") { ret(h) }
+t("fetch block of values") { [{}.fetch([1, 2]) { |a, b| [b, a] }, {}.fetch(1, &:succ), { 1 => 2 }.method(:fetch).to_proc.call(1), Hash.instance_method(:fetch).arity] }
+t("fetch in a fiber") { f = Fiber.new { {}.fetch(1) { |k| Fiber.yield(k) + 1 } }; [f.resume, f.resume(5)] }
+t("fetch in a fiber, two") { f = Fiber.new { {}.__send__(:fetch, 1) { |k| Fiber.yield(k); :end } }; [f.resume, f.resume] }
+t("fetch own hash") { c = Class.new(Hash) { def [](k) = :own; def key?(k) = false }; x = c.new; x.store(1, 2); [x.fetch(1), x.fetch_values(1)] }
+### stderr_fetch_warning
+{}.fetch(1, 2) { 3 }
+$stderr.puts "end"
+### string_groups_and_fetch_once
+"a,b,,c,,".then { |s| p s.split(/(,)|(x)/, 3), s.split(/(,)/, 4), s.split(/(,)(x)?/, -1), s.split(/()/, 3), s.split(/(,)/, 1) }
+4.times { |i| p "hello"[/(l)(l)/, -i], "hello".slice(/(l)(l)/, i), /(l)(l)/.match("hello")[-i] }
+Key = Struct.new(:a) { def hash = (puts "hash"; 1); def eql?(o) = (puts "eql?"; super) }
+h = { Key.new(1) => 2 }
+Fiber.new { p h.fetch(Key.new(1)) { 3 }, h.fetch(Key.new(2)) { Fiber.yield; 4 } }.tap(&:resume).resume
+### core_methods_overridden
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+class A2 < Array; def [](i) = "changed"; def size = 1; def <<(x) = raise("push"); def each = raise("each"); def to_a = [:no]; def []=(i, x); raise "set"; end; def dup = raise("dup"); def length = 0; def map = raise("map"); def replace(x) = raise("replace"); def delete_at(i) = raise("da"); end
+a = A2.new([3, 1, 2])
+%i[each map select reject each_index reverse_each sort_by uniq find_index any? all? none? one? count sum min max partition group_by take_while drop_while to_h zip cycle each_slice flat_map each_with_index inject].each do |m|
+  t(m) { x = []; r = case m when :cycle then a.cycle(1) { |v| x << v } when :each_slice then a.each_slice(2) { |v| x << v } when :to_h then a.to_h { |v| [v, v] } when :zip then a.zip([1]) when :inject then a.inject { |p, q| p + q } when :min, :max then a.__send__(m) when :sum then a.sum { |v| v } when :count then a.count { |v| v > 1 } when :each then a.each { |v| x << v }; nil else a.__send__(m) { |v, *| x << v; v } end; [r.class, (r.is_a?(Array) ? Array.instance_method(:inspect).bind(r).call : r.is_a?(Enumerator) ? 0 : r), x] }
+end
+t(:map!) { b = A2.new([1, 2]); b.map! { |x| x + 1 }; b.inspect }
+t(:select!) { b = A2.new([1, 2, 3]); b.select! { |x| x > 1 }; b.inspect }
+t(:delete) { b = A2.new([1, 2, 3]); [b.delete(2), b.inspect] }
+t(:sort!) { b = A2.new([1, 3, 2]); [b.sort! { |x, y| x <=> y }.inspect, b.sort_by! { |x| -x }.inspect] }
+t(:fill) { b = A2.new([1, 3, 2]); [b.fill(0).inspect, b.fill { |i| i }.inspect] }
+t(:fetch) { [a.fetch(1), a.sample.class, a.combination(2).to_a.size, a.permutation(1).to_a.size, a.product([1]).size, a.bsearch { true }, a.first, a.shuffle.size] }
+class H2 < Hash; def size = 0; def [](k) = :no; def each = raise("each"); def key?(k) = false; def dup = raise("dup"); def []=(k, v); raise "set"; end; end
+h = H2.new; h.store(:a, 1); h.store(:b, 2)
+%i[select reject map min_by sort_by to_h any? all? count find each_with_index sum group_by partition each_pair filter_map flat_map transform_values transform_keys merge reduce each_key delete_if].each do |m|
+  t(m) { x = []; r = case m when :merge then h.merge({ a: 3 }) { |k, o, n| [o, n] } when :to_h then h.to_h { |k, v| [v, k] } when :transform_values, :transform_keys then h.__send__(m) { |v| v } when :sum then h.sum { |k, v| v } when :delete_if then h.delete_if { false } else h.__send__(m) { |*v| x << v; false } end; [r.class, r.inspect, x] }
+end
+class E1; include Enumerable; def each; yield 3; yield 1; yield 2; end; def to_a = [:no]; def map = [:no]; def first(*) = :no; def select = [:no]; def size = 7; def raise(*) = Kernel.raise("own raise"); def to_enum(*) = :no; def inject(*) = :no; def find(*) = :no; def count(*) = :no; def sort_by = [:no]; def is_a?(x) = false; def include?(x) = :no; end
+e = E1.new
+%i[min max sort sum take drop reduce sort_by minmax tally uniq member? detect collect entries each_slice each_cons reverse_each zip min_by lazy each_entry first each_with_index filter collect_concat find_all chunk_while cycle].each do |m|
+  t(m) { x = []; r = case m when :take, :drop, :member? then e.__send__(m, 1) when :each_slice, :each_cons then e.__send__(m, 2) { |v| x << v }; nil when :sum, :min, :max, :sort, :minmax, :tally, :uniq, :entries, :first then e.__send__(m) when :lazy then e.lazy.map { |v| v * 2 }.to_a when :chunk_while then e.chunk_while { |p, q| p < q }.to_a when :cycle then e.cycle(1) { |v| x << v } else e.__send__(m) { |v, *| x << v; v } end; [r.equal?(e) ? :self : r, x] }
+end
+t("no block") { [e.each_slice(2).class, e.each_with_index.size, e.filter_map.class] }
+class S2 < String; def bytesize = 0; def [](*) = :no; def size = 0; def gsub(*) = :no; def index(*) = :no; def each_char = :no; def byteindex(*) = nil; def dup = raise("dup"); def match(*) = :no; end
+s = S2.new("a-b-c")
+t("string") { [s.gsub!("-", "+"), s.sub("-", "+"), s.scan(/\w/), s.split(/-/), s.partition("-"), s.rpartition("-"), s.chars, s.each_byte.to_a.size, s.slice(0), s.slice!(0), s.start_with?("-"), s.upto("-b-d").to_a.size] }
+t("range") { c = Class.new(Range) { def size = 0; def begin = 9; def each = raise("each") }; r = c.new(1, 3); [r.count, r.first, r.sum, r.min] }
+s = Struct.new(:to_enum, :block_given?, :a).new(1, 2, 3)
+t(:struct) { [s.each.to_a, s.each { }.equal?(s), s.each_pair.to_a, s.select.class, s.to_h { |k, v| [k, v] }, s.map { |x| x }] }
+class EC; def initialize(d) = @d = d; def to_enum(s) = @d.to_enum(s); def respond_to_missing?(*args) = @d.respond_to?(*args); end
+t("zip") { (1..2).zip(EC.new(3..4)) }
+### core_methods_patched
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+class Array
+  def drop(n) = :patched; def flatten(*) = :patched; def push(*) = :patched; def concat(*) = :patched; def <<(x) = :patched; def [](*) = :patched; def size = 0; def []=(i, x); end; def first(*) = :patched; def each = :patched; def sort_by = :patched; def map = :patched; def empty? = true; def last = :patched; def pop = :patched; def min(*) = :patched; def sort(*) = :patched; def is_a?(x) = false; def sum(*) = :patched; def zip(*) = :patched; def uniq = :patched
+end
+class Hash; def [](k) = :patched; def []=(k, v); end; def values = :patched; def key?(k) = :patched; def each = :patched; def fetch(*) = :patched; end
+class E3; include Enumerable; def each; yield 3; yield 1; yield 2; self; end; end
+e = E3.new; show = ->(x) { Array.instance_method(:inspect).bind(x).call }
+%i[min sum].each { |m| t("E3 #{m}") { e.__send__(m) } }
+%i[to_a map select drop sort sort_by partition uniq first each_slice group_by tally zip take flat_map each_cons max to_set minmax].each { |m| t("E3 #{m}") { r = case m when :drop, :first, :take then e.__send__(m, 2) when :each_slice, :each_cons then x = nil; e.__send__(m, 2) { |v| x = v }; x when :to_a, :sort, :tally, :uniq, :max, :minmax, :zip then e.__send__(m) when :to_set then e.to_set.size else e.__send__(m) { |v| m == :flat_map ? [v] : v } end; r.is_a?(Set) ? r.size : show.(r) rescue r.inspect } }
+t("lit") { [show.([3, 1].reverse_each.to_a), show.("a-b".split(/-/)), show.("ab".chars), show.({ a: 1 }.map { |k, v| v }), show.({ a: 1 }.sort_by { |k, v| v }), {}.fetch(1) { 2 }] }
+### core_methods_asked_of_objects
+# operators and conversions that Ruby does ask of the program's objects, patches after calls, singletons, refinements
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+class V; include Comparable; attr_reader :v; def initialize(v) = @v = v; def <=>(o) = v <=> o.v; def +(o) = V.new(v + (o.is_a?(V) ? o.v : o)); def coerce(o) = [V.new(o), self]; def ==(o) = o.is_a?(V) && v == o.v; def eql?(o) = self == o; def hash = v.hash; def inspect = "V#{v}"; def succ = V.new(v + 1); def to_s = "v#{v}"; def -(o) = V.new(v - o.v); def *(o) = V.new(v * o); def to_str = "s#{v}"; def to_ary = [v, v]; end
+a = [V.new(3), V.new(1), V.new(1)]
+t(:cmp) { [a.sort_by { |x| x }, a.min, a.max, a.minmax, a.uniq, a.tally, a.sum(V.new(0)), a.sum, a.inject(:+), a.inject { |x, y| x + y }, V.new(2).clamp(V.new(3), V.new(5)), V.new(1).between?(V.new(1), V.new(2))] }
+t(:join) { [a.join("-"), [1, a].flatten.size, a.each_with_index.map { |x, i| x * i }, a.zip([1, 2, 3]).inspect] }
+t(:include) { [a.include?(V.new(1)), a.index(V.new(1)), a.count(V.new(3)), a - [V.new(1)], a.delete(V.new(3)), a.member?(V.new(9))] }
+t(:case) { %w[a b].any?(/b/) && [1, "x"].grep(String) && [1, 2, 3].grep(->(x) { x > 1 }) }
+class Q; include Enumerable; def initialize(n) = @n = n; def each; return enum_for(:each) unless block_given?; @n.times { |i| yield i }; self; end; def size = @n; end
+t(:enum) { q = Q.new(5); [q.each_slice(2).size, q.each_cons(2).to_a, q.lazy.select(&:even?).first(2), q.each_entry.to_a, q.each_with_index.to_a.last, q.include?(3), q.chunk_while { |x, y| y != 2 }.to_a, q.min(2), q.sum, q.reverse_each.first, q.each_with_object([]).to_a.size] }
+o = [5, 6]
+def o.size = 0
+def o.[](i) = :mine
+def o.each = :mine
+t(:single) { [o.map { |x| x }, o.select { |x| x > 5 }, o.each_index.to_a, o.sort_by { |x| x }, o.each_slice(1).to_a, o.combination(1).to_a, o.reverse_each.to_a, o.sum, o.take_while { true }, o.cycle.first(3)] }
+t(:before) { [[1, 2, 3].drop(1), (1..3).drop(1), [1, 2, 3].map { |x| x + 1 }] }
+class Array; def drop(n) = :new_drop; def map = :new_map; end
+t(:after) { [[1, 2, 3].drop(1), (1..3).drop(1), (1..3).each_with_index.map { |x, i| x * i }, { a: 1 }.map { |k, v| k }, [1, 2, 3].map { |x| x }, [1, 2, 3].flat_map { |x| [x, x] }] }
+class Array; remove_method :map; end
+t(:removed) { [1, 2].map { |x| x } }
+t(:others) { [(1..3).min(2), "a,b".split(/,/), "aXb".tr("X", "-"), "abc".each_char.to_a] }
+class Object; def size = :osize; def first = :ofirst; def __esize = :mine; end
+t(:object) { [Q.new(2).each_slice(1).size, Q.new(3).min_by { |x| -x }, [3, 1].min(1)] }
+module Enumerable; def to_a = :enum_to_a; def first(*) = :enum_first; def reject = :enum_reject; end
+t(:enumerable) { [Q.new(3).sort, Q.new(3).to_a, Q.new(3).min(1), Q.new(3).each_slice(2).to_a, Q.new(3).partition(&:even?), Q.new(3).lazy.map { |x| x }.first] }
+class Hash; def size = 99; def to_a = :h; def keys = :k; alias old_each each; def each(&b); puts "each"; old_each(&b); end; end
+t(:hash) { h = { a: 1, b: 2 }; [h.map { |k, v| v }, h.min_by { |k, v| -v }, h.sort_by { |k, v| -v }, h.to_h { |k, v| [v, k] }, h.each_slice(1).to_a, h.each_with_index.to_a, h.sum { |k, v| v }, h.select { |k, v| v > 1 }, h.reduce { |x, y| x + y }, h.sort, h.zip([1]), h.find { |k, v| v == 2 }, h.each_with_object([]) { |(k, v), m| m << k }] }
+module R; refine Array do; def size = :refined; def map = :refined; def +(o) = :plus; end; refine Integer do; def +(o) = :iplus; end; end
+using R
+t(:refine) { [[1].size, [1].map { |x| x }, [1, 2].each_index.to_a, [1, 2].sum, [1, 2].inject(:+), [1, 2].inject { |x, y| x + y }, [1, 2].select { |x| x > 1 }] }
+class S < String; def to_s = "own"; def ==(o) = raise("=="); def <=>(o) = raise("<=>"); def upcase = "u"; end
+t(:string) { [S.new("x").capitalize, S.new("ab").each_char.to_a, "#{S.new("z")}", S.new("a b").split, S.new("ab").sub(/b/) { |m| m.upcase }, S.new("abc").tr("a", "b"), S.new("a").upto("c").to_a, S.new("a\nb").each_line.to_a, S.new("abc").center(7, "*")] }
+class I2; def to_int = 2; def to_i = raise("to_i"); end
+t(:int) { [[1, 2, 3].drop(I2.new), [1, 2, 3].first(I2.new), (1..5).each_slice(I2.new).to_a, [1, 2, 3].rotate(I2.new), [1, 2, 3].combination(I2.new).to_a.size] }
+class Integer; def times = :nope; def fdiv(x) = :f; alias oldplus +; def +(o) = oldplus(o).oldplus(100); end
+t(:integer) { [(1..3).sum, [1, 2].each_with_index.to_a, [1, 2].sum, 3.upto(5).to_a, [1, 2, 3].each_slice(2).to_a, "ab".each_char.with_index.to_a] }
+class Integer; alias + oldplus; end
+class Exception; def message = "patched"; end
+t(:exc) { [1].fetch(9) }
+module Kernel; def raise(*) = puts("own raise"); def block_given? = false; def loop = :noloop; def catch(*) = :nocatch; end
+t(:kernel) { [([1].first(-1) rescue :err), [1, 2].each { |x| x }, [2, 1].sort_by { |x| x }, Q.new(3).first(2)] }
+### zip_and_prepended_each
+def t(n); r = yield; puts "#{n}: #{r.inspect}"; rescue Exception => e; puts "#{n}: #{e.class} #{e.message}"; end
+class Z; def initialize = @log = []; attr_reader :log; def each; @log << :each; yield 1; @log << 1; yield 2, 3; @log << 2; yield 4; @log << 3; end; def to_enum(*) = (@log << :to_enum; [7, 8, 9].each); end
+t("array") { z = Z.new; [[5, 6].zip(z), z.log] }
+t("empty") { z = Z.new; [[].zip(z), z.log] }
+t("enumerable") { z = Z.new; [(5..6).zip(z), z.log] }
+t("mixed") { [[1, 2, 3].zip(1.., [4], "a".."b"), (1..3).zip(1.., [4], { a: 1 }), [].zip(1..), [1].zip([2].each)] }
+t("wrong") { [1].zip(5) }; t("wrong") { (1..2).zip(5) }
+t("block") { r = []; [[1, 2].zip(3..4) { |x| r << x }, r] }
+class Hash; prepend(Module.new { def each; yield [:pre, 1]; end; def size = 0 }); end
+h = { a: 1, b: 2 }
+t("hash") { [h.map { |k, v| k }, h.sort_by { |k, v| 1 }, h.sum { |k, v| v }, h.min, h.entries, h.count { true }, h.find { true }, h.partition { true }, h.sort] }
+class Array; prepend(Module.new { def size = 0; def each; yield :pre; end }); end
+t("array") { [[2, 1].map { |x| x }, [2, 1].sort_by { |x| x }, [2, 1].entries, [2, 1].min, [2, 1].each_slice(1).to_a] }
+### variables_all_kinds
+class Holder; attr_accessor :v; end
+values = [0, 1, -1, 2**62 - 1, 2**62, -2**62, -2**62 - 1, 2**63 - 1, -2**63, 2**64, 0.0, -0.0, 1.5, -2.0, 2.0**-511, -2.0**-511, 2.0**-510,
+  2.0**512, 2.0**513, 1e-320, Float::MAX, Float::INFINITY, -Float::INFINITY, nil, true, false, :a, "s"]
+same = ->(a, b) { a.eql?(b) && (a != 0.0 || 1.0 / a == 1.0 / b) }
+wrong = []
+values.each do |a|
+  values.each do |b|
+    h = Holder.new; c = nil; get = -> { c }
+    h.v = a; c = a; wrong << a unless same.(h.v, a) && same.(get.(), a)
+    h.v = b; c = b; wrong << [a, b] unless same.(h.v, b) && same.(get.(), b)
+  end
+end
+p wrong
+c = Float::NAN; p [1].map { c.nan? }
+o = Object.new; p o.instance_variable_get(:@v3)
+40.times { |i| o.instance_variable_set("@v#{i}", i) }
+p o.instance_variables.size, (0...40).all? { |i| o.instance_variable_get("@v#{i}") == i }, o.dup.instance_variable_get(:@v39)
+q = 1; b = binding; b.local_variable_set(:q, "z"); p q, b.local_variable_get(:q); b.local_variable_set(:q, 5); p q
+p((1..3).map { |i| x = x.nil? ? i : 0; -> { x } }.map(&:call))
+### variables_threads
+# Threads that share a variable see only what was assigned to it.
+class Holder; attr_accessor :a, :b, :c, :d, :v, :w; def initialize = @v = 7; end
+class Many < Holder; def initialize; @a = @b = @c = @d = 1; @v = 7; end; end
+class List < Array; attr_accessor :v; end
+S = Struct.new(:v)
+def time = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+def torn(get, set)
+  set.(7); stop = false; bad = []; start = time
+  writers = [7, 1.5, :sym, nil].map { |v| Thread.new { set.(v) until stop } }
+  1000.times { x = get.(); bad |= [x] unless [7, 1.5, :sym, nil].include?(x) } while time - start < 0.3
+  stop = true; writers.each(&:join); bad
+end
+[Holder.new, Many.new, List.new, S.new(7)].each { |o| p torn(-> { o.v }, ->(v) { o.v = v }) }
+local = 7; p torn(-> { local }, ->(v) { local = v })
+# Threads that share only the code, with the variable at another index
+class Base; def get = @x; def set(v) = @x = v; def both = [@x, @y]; end
+class A < Base; def initialize; @x = :ax; @y = :ay; end; end
+class B < Base; def initialize; @y = :by; @x = :bx; end; end
+start = time
+p Array.new(8) { |k|
+  Thread.new do
+    o, x, y = k.even? ? [A.new, :ax, :ay] : [B.new, :bx, :by]; ok = true
+    1000.times { ok &&= o.get == x; o.set(x) } while time - start < 0.7
+    ok && o.both == [x, y]
+  end
+}.map(&:value).uniq
+# Threads that each add a variable to the same objects
+p 20.times.all? {
+  list = Array.new(2000) { Holder.new }
+  [Thread.new { list.each { |o| o.a = :a } }, Thread.new { list.each { |o| o.b = :b } }].each(&:join)
+  list.all? { |o| o.a == :a && o.b == :b && o.v == 7 }
+}
+# A thread that removes a variable leaves the others alone.
+p 300.times.all? {
+  o = Holder.new
+  t = Thread.new { 100.times { o.a = 1; o.remove_instance_variable(:@a) } }
+  i = 0; (o.b = i += 1) while t.alive?
+  t.join; o.b == (i == 0 ? nil : i) && o.v == 7
+}
+### variables_removed
+o = Object.new
+def o.set(n, v) = instance_variable_set(n, v)
+5.times { |i| o.set("@v#{i}", i) }
+p o.remove_instance_variable(:@v1), o.instance_variables, o.instance_variable_get(:@v1), o.instance_variable_defined?(:@v1)
+p o.remove_instance_variable(:@v4), o.instance_variables
+o.set(:@w, :w); o.set(:@v1, "back"); p o.instance_variables, o.instance_variables.map { o.instance_variable_get(_1) }
+d = o.dup; d.set(:@v4, 44); p d.instance_variables, d.instance_variable_get(:@v1), d.instance_variable_get(:@v4), o.instance_variable_get(:@v4)
+begin; o.remove_instance_variable(:@zz); rescue NameError => e; p e.class; end
+1000.times { |i| o.set(:@t, i); o.remove_instance_variable(:@t) }
+p o.instance_variables.size
+f = Object.new; f.instance_variable_set(:@a, 1); f.freeze
+begin; f.remove_instance_variable(:@a); rescue => e; p e.class; end
+p f.instance_variables
+class Both; attr_accessor :a, :b; def ivs = [@a, @b]; end
+x = Both.new; y = Both.new; x.a = 1; x.b = 2; y.b = 3; y.a = 4
+10.times { x.remove_instance_variable(:@a); p x.ivs if _1 == 0; x.a = _1; y.a = _1 + 1 }
+p x.ivs, y.ivs, x.inspect.sub(/0x\h+/, ""), y.inspect.sub(/0x\h+/, "")
+### variables_removed_many
+o = Object.new
+def o.set(n, v) = instance_variable_set(n, v)
+o.set(:@keep, "keep"); 6.times { |i| o.set("@k#{i}", i) }
+good = (1..3000).all? do |i|
+  o.set("@t#{i}", i); d = o.dup if i % 100 == 0
+  ok = o.instance_variable_get("@t#{i}") == i && o.instance_variable_get("@t#{i - 1}").nil? && o.remove_instance_variable("@t#{i}") == i
+  ok && o.instance_variables == [:@keep, *(0...6).map { :"@k#{_1}" }] && (!d || d.instance_variables.last == :"@t#{i}" && d.instance_variable_get("@t#{i}") == i)
+end
+p good, o.instance_variable_get(:@keep), (0...6).map { o.instance_variable_get("@k#{_1}") }
+# more removed at once than are kept, then old and new names mixed
+40.times { |i| o.set("@m#{i}", i) }; 40.times { |i| o.remove_instance_variable("@m#{i}") }
+30.times { |i| o.set("@n#{i}", -i); o.set("@m#{39 - i}", i) }
+p o.instance_variables.size, (0...30).all? { |i| o.instance_variable_get("@n#{i}") == -i && o.instance_variable_get("@m#{39 - i}") == i }
+p o.instance_variable_get(:@m0), o.instance_variable_defined?(:@m0), o.instance_variable_get(:@k5), o.dup.instance_variables == o.instance_variables

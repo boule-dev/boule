@@ -14,6 +14,13 @@ public sealed class RubyFrameAttribute(string file, string label, byte[] lines) 
     public FrameInfo Info => new(file, label, lines);
 }
 
+/// <summary>Shows a method written in C# in backtraces. Its Call methods must not be inlined, or they have no frame.</summary>
+[AttributeUsage(AttributeTargets.Class)]
+sealed class BuiltinFrameAttribute(string label) : Attribute
+{
+    public FrameInfo Info => new(FrameInfo.Prelude, label, null);
+}
+
 /// <summary>Where a compiled body came from: file, label and an IL offset to line table for its sync and async variants.</summary>
 public sealed class FrameInfo(string file, string label, byte[] lines)
 {
@@ -29,6 +36,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
         async;
 
     public bool Internal => File == Prelude;
+
+    /// <summary>A method in C#, where one Call method may call another.</summary>
+    public bool Builtin => lines == null;
 
     /// <summary>Code given to eval; EvalTop is its outermost body, which the enclosing scope reached through Kernel#eval.</summary>
     public bool InEval,
@@ -168,7 +178,12 @@ public static class Backtrace
     static FrameInfo Find(Type t) =>
         t == null || !t.IsSealed || !(t.IsSubclassOf(typeof(Code)) || t.IsSubclassOf(typeof(Proc)))
             ? null
-            : infos.GetOrAdd(t, static x => x.GetCustomAttribute<RubyFrameAttribute>()?.Info);
+            : infos.GetOrAdd(
+                t,
+                static x =>
+                    x.GetCustomAttribute<RubyFrameAttribute>()?.Info
+                    ?? x.GetCustomAttribute<BuiltinFrameAttribute>()?.Info
+            );
 
     [UnsafeAccessor(
         UnsafeAccessorKind.Method,
@@ -202,7 +217,7 @@ public static class Backtrace
             else if (Find(t) is { } info)
             {
                 // ensure and unmatched rescue rethrow, which lists the same activation twice
-                if (!(seam && r.Count > 0 && r[^1].Info == info))
+                if (!((seam || info.Builtin) && r.Count > 0 && r[^1].Info == info))
                     r.Add(new(info, m.Name.EndsWith(FrameInfo.AsyncSuffix), f.GetILOffset()));
                 seam = false;
             }
