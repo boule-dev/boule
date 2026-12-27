@@ -30,8 +30,10 @@ class Bundler::Runtime
 
   def current_dependencies = dependencies.select(&:should_include?)
 
-  # The gems of some groups and those that they need, these first. Raises an error if any is not installed.
-  def specs_for(groups)
+  # The gems of some groups and those that they need, these first. Raises an error if any is not installed. Gives warnings to the block, or
+  # without one, prints them.
+  def specs_for(groups, &warn)
+    warn ||= ->(text) { Kernel.warn "warning: #{text}" }
     check_ruby
     groups = groups.empty? ? requested_groups : groups.map(&:to_sym)
     order = {}
@@ -50,9 +52,9 @@ class Bundler::Runtime
       visit.(x.name, x)
     end
     raise Bundler::GemNotFound, not_found(missing) unless missing.empty?
-    tell_replaced(@unusable, "Boule cannot use")
-    tell_replaced(@too_late, "come too late, after the libraries have been loaded")
-    tell_replaced(@not_installed, "are not installed", " Run `boule bundle install`.")
+    tell_replaced(@unusable, "Boule cannot use", &warn)
+    tell_replaced(@too_late, "come too late, after the libraries have been loaded", &warn)
+    tell_replaced(@not_installed, "are not installed", " Run `boule bundle install`.", &warn)
     order.compact.values
   end
 
@@ -184,7 +186,7 @@ class Bundler::Runtime
     return if new.empty?
     new.each_key { |locked| @told[locked.name] = true }
     list = new.map { |locked, own| "#{locked.name} #{locked.version} (Boule uses its own #{own.version})" }
-    warn "warning: #{File.basename(lockfile)} has versions that #{what}: #{list.join(", ")}.#{advice}"
+    yield "#{File.basename(lockfile)} has versions that #{what}: #{list.join(", ")}.#{advice}"
   end
 
   def installed(locked)

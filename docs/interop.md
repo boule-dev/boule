@@ -131,7 +131,7 @@ a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usu
   needed. The groups `development` and `test` stay out; `<BundleWithout>` names others, and `<PackGems>false</PackGems>` packs nothing.
   Not packed are the directories `test`, `spec`, `ext`, `doc` and the like of each gem, and gems that Boule has itself, such as `json`. Of a gem with `path:` or
   `git:`, only the files that its `.gemspec` lists are packed, or if it lists none, those in its `require_paths` and `bindir`, and always its `LICENSE`, `COPYING` and `NOTICE` (also as `LICENSE.txt` or `LICENSE-MIT`, but not `license.key`). C extensions do not work; the
-  build warns about them (BOULE0005). Many gems read their own files by path, so the first run writes the gems to `boule/gems` in the user's local application data
+  build warns about them (BOULE0005), and if Boule uses its own version of a gem instead of the one in `Gemfile.lock` (BOULE0007; `<NoWarn>$(NoWarn);BOULE0007</NoWarn>` turns that off). Many gems read their own files by path, so the first run writes the gems to `boule/gems` in the user's local application data
   (`~/.local/share` on Linux), or to where `BOULE_GEM_DIRECTORY` says; without a writable place there, to a temporary directory at each start.
   Nothing removes old versions from there. If files are missing there, delete the directory, and the next run writes it again. The build does not notice when a gem
   changes but its version does not, as with `path:`; use `dotnet build --no-incremental` then. Two DLLs with different versions of one gem cannot be used in the same process. See [examples/packed_gems](../examples/packed_gems).
