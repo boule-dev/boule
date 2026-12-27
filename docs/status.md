@@ -183,7 +183,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   - Descriptors that a program inherits are 0, 1 and 2 only
   - `UNIXSocket.pair` and `Socket.pair` are made of two sockets that connect to each other
   - A backslash that is the second byte of a character in Shift JIS or the like counts as a separator in paths
-- `Time`: no leap seconds, and nothing beyond about 70 billion years. A time zone comes from the system's zone files or a
+- `Time`: no leap seconds, and nothing beyond about 2 * 10^18 years. A time zone comes from the system's zone files or a
   POSIX rule in `TZ`; where there are neither, as on Windows, from .NET, with its names instead of abbreviations such as `EST`
 - .NET interop: no creating of generic types, type arguments, expression trees, events, `ref`/`out`, operators or subclassing, and no
   awaiting of Tasks. See [interop.md](interop.md)
