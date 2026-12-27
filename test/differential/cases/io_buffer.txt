@@ -1,0 +1,57 @@
+### io_buffer
+def t; r = yield; p [:ok, r]; rescue Exception => e; p [e.class, e.message]; end
+Warning[:experimental] = false; B = IO::Buffer; def s(b) = b.to_s.sub(/0x\h+/, "")
+p B.ancestors.first(2), B.constants.sort, B::DEFAULT_SIZE, B.singleton_methods(false).sort, B::HOST_ENDIAN, B::LockedError.superclass, B::MaskError.superclass
+puts s(B.new(4)), s(B.new(B::PAGE_SIZE)), s(B.for("abc")), s(B.for("abc").slice(1)), s(B.new(0)), s(B.new(4, B::MAPPED | B::SHARED)), B.new(300).inspect.sub(/0x\h{16}/, ""), B.for("a\x7f\n é").hexdump(1, 5, 3); p B.new(0).hexdump, B.new(4).inspect.encoding
+b = B.new(8); p %i[u16 U16 s16 S16 u32 U32 s32 S32 f32 F32 u64 U64 s64 S64 f64 F64 U8 S8].map { |k| b.set_string("\x81\x02\x03\x04\x05\x06\x07\x88".b); b.get_value(k, 0) }
+b = B.new(16); p %i[u128 U128 s128 S128].flat_map { |k| [1, 2**100 + 5].map { |v| b.clear; b.set_value(k, 0, v); [b.get_string, b.get_value(k, 0)] } }; b.set_value(:S128, 0, -2); p b.get_value(:S128, 0), b.get_value(:U128, 0)
+t { b.set_value(:U8, 0, 300); b.get_value(:U8, 0) }; t { b.set_value(:u64, 0, -1); b.get_value(:u64, 0) }; t { b.set_value(:U8, 0, 2**32) }; t { b.set_value(:U8, 0, 2**64) }; t { b.set_value(:u64, 0, 2**64) }; t { b.set_value(:s64, 0, 2**63) }; t { b.set_value(:u64, 0, 1e30) }
+t { b.set_value(:u128, 0, -1) }; t { b.set_value(:u128, 0, 2**128) }; t { b.set_value(:s128, 0, 2**127) }; t { b.set_value(:s128, 0, 1.5) }; t { b.set_value(:f32, 0, "a") }; t { b.set_value(:f64, 0, nil) }; t { b.set_value(:U8, 0, nil) }; t { b.set_value(:s64, 0, "a") }
+o = Object.new; o.define_singleton_method(:to_int) { b.free; 7 }; t { b.set_value(:U8, 0, o) }; t { b.set_values([:U8], 0, [o]) }; p b.locked?
+t { b.get_value(:u8, 0) }; t { b.get_value("U8", 0) }; t { b.get_value(:U8, nil) }; t { b.get_value(:U8, -1) }; t { b.get_value(:U16, 15) }; t { b.get_values(:U8, 0) }; t { b.set_values([:U8], 0, [1, 2]) }; t { b.set_values([:U8, :u16, :S32], 1, [1, 2, -3]) }
+c = B.for("abcdef"); p c.each(:u16).to_a, c.each(:U16, 1, 2).to_a, c.each_byte(4).to_a, c.values(:u16, 2), c.each.size, B.size_of([:U8, :u128]), B.size_of([]); t { c.each(:u16, 3, 2).to_a }; t { c.each_byte(1, 9).to_a }; t { c.values(:x, 9) }; t { B.size_of(nil) }
+b.set_string("0123456789"); p b.copy(b, 3, 7), b.get_string, b.copy(c, 0, 2, 4), b.get_string(0, 4), b.get_string(1, nil, "UTF-8").encoding; t { b.copy(c, 14) }; t { b.copy(c, 0, 3, 5) }; t { b.copy(c, 0, 1, 7) }; t { b.copy("a") }; t { b.set_string(5) }; t { b.get_string(17) }; t { b.get_string(0, 17) }; t { b.clear(1, 2, 3).get_string }
+p (c <=> B.for("abcdez")).negative?, c <=> B.for("zz"), c == B.for("abcdef"), c < B.for("b" * 6), c.eql?(B.for("abcdef")); t { c <=> 1 }
+p [c & B.for("\xFF\x00".b), c | B.for("\x00\xff\x00".b), c ^ B.for("abc"), ~c].map(&:get_string), b.and!(B.for("\xF0".b)).get_string, b.or!(B.for("ab")).get_string, b.xor!(B.for("a" * 300)).get_string, b.not!.get_string
+t { c & B.new(0) }; t { b.slice(0, 6).xor!(b.slice(5, 2)) }; p b.slice(0, 5).xor!(b.slice(5, 2)).size; t { c.and!(B.for("a")) }; big = B.new(1000).clear(0x0f); p (big ^ B.for("abc")).get_string.sum, (big & B.for("x" * 700)).get_string.sum
+### io_buffer_memory
+def t; r = yield; p [:ok, r]; rescue Exception => e; p [e.class, e.message]; end
+Warning[:experimental] = false; B = IO::Buffer; b = B.new(8); b.set_string("abcdefgh"); x = b.slice(2, 3); y = x.slice(1, 1); y.set_string("X"); p b.get_string, x.size, y.internal?, y.readonly?, x.valid?
+b.free; p x.valid?, x.null?, x.size, x.to_s[/ SLICE.*/], b.null?, b.valid?, b.size; t { x.get_string }; t { x.set_string("a") }; t { x.slice }
+b = B.new(4); x = b.slice(2, 2); b.resize(3); p x.valid?; b = B.new(4); x = b.slice; d = b.transfer; p b.null?, d.size, x.valid?, b.internal?; x = d.slice(0, 2); x.resize(6); x.set_string("own"); p d.get_string, x.size, x.internal?
+b.resize(B::PAGE_SIZE); p b.mapped?; b.resize(5); p b.mapped?, b.size; t { b.resize(-1) }; t { b.resize("1") }; t { B.for("a").resize(3) }; b = B.new(5); b.set_string("abcde"); p b.resize(3).resize(5).get_string, b.resize(0).null?
+b = B.new(2 << 20); b.set_string("end", (2 << 20) - 3); b.resize(3 << 20); p b.get_string((2 << 20) - 3, 5), b.dup == b, b.size; b.free
+t { B.new(-1) }; t { B.new("a") }; t { B.new(2**64) }; t { B.new(4, 0) }; t { B.new(2**62) }; t { B.new(2**62, B::INTERNAL) }; t { B.new(4, -1) }; t { B.new(1, 2, 3) }; p B.new.size == B::DEFAULT_SIZE, B.new(4, B::INTERNAL | B::READONLY).readonly?
+b = B.new(4); t { b.locked { p b.locked?; b.set_string("ok"); b.resize(9) } }; t { b.locked { b.free } }; t { b.locked { b.transfer } }; t { b.locked { b.locked {} } }; t { b.locked }; p b.locked?, b.get_string, b.locked { 5 }
+s = +"héllo"; m = s.match(/l+/); p B.for(s) { |z| z.set_string("ab"); [s, s.valid_encoding?, s.frozen?, s.dup.frozen?, z.readonly?, z.external?] }, s, m[0], m.pre_match, s.frozen?; t { B.for(s) { s << "x" } }; t { B.for(s) { s.freeze } }; t { B.for(s) { s.replace("") } }; t { B.for(s) { |z| z.resize(3) } }; p s << "!"
+z = B.for(s); s[0] = "Q"; p z.get_string, z.readonly?; t { z.clear }; B.for(s.freeze) { |q| p q.readonly?; t { q.clear } }; t { B.for(5) }; keep = nil; s = +"text"; B.for(s) { |q| keep = q }; p keep.null?, s << "!"
+p B.string(4) { |q| q.set_string("ab") }, B.string(0) { }, B.string(1) { }.encoding; t { B.string(-1) { } }; t { B.string(1) }
+class Sub < B; def get_value(*) = 9; end; q = Sub.for("ab"); p q.each.to_a, q.slice.class, q.dup.class, (~q).class, q.transfer.class, q.null?, B.new(4).clone(freeze: true).frozen?
+### io_buffer_files
+def t; r = yield; p [:ok, r]; rescue Exception => e; p [e.class, e.message]; end
+Warning[:experimental] = false; B = IO::Buffer; path = "/tmp/boule_buffer_#{Process.pid}"; page = B::PAGE_SIZE; File.binwrite(path, ("a".."z").to_a.join * (page / 13)); size = File.size(path); at_exit { File.delete(path) }
+File.open(path) { |f| b = B.new(10); p b.read(f, 4, 2), f.pos, b.get_string, b.pread(f, 5, 3, 1), f.pos, b.get_string, b.pread(f, size), b.pread(f, size - 4), b.pread(f, -1), b.write(f), b.locked?; t { b.read(f, 11) }; t { b.read(5) }; t { B.for("a").read(f) }; f.close; t { b.read(f) } }
+File.open(path, "r+") { |f| b = B.for("HELLO"); p b.write(f, 2), f.pos, b.pwrite(f, 100, 3, 1), f.pos, B.new(3).pread(f, 100) }; p File.binread(path, 6), File.binread(path, 6, 98); File.open(path, "a") { |f| B.for("!").write(f) }; p File.size(path) - size; File.truncate(path, size)
+r, w = IO.pipe; b = B.new(8); p b.read(r), B.for("pipe").write(w), b.read(r, 2), b.get_string, b.pread(r, 0); w.close; p b.read(r); r.close; r, w = IO.pipe; r.close; p b.write(w); $stdout.flush; p B.for("direct\n").write($stdout)
+File.open(path) { |f| m = B.map(f, nil, 0, B::READONLY); f.close; p m.size == size, m.get_string(0, 5), m.to_s[/ .*/].sub(/0x\h+\+\d+/, ""); t { m.clear }; x = m.slice(0, 2); m.free; p x.valid?, m.null? }
+File.open(path, "r+") { |f| m = B.map(f); m.set_string("MAPPED", 3); t { m.resize(3) }; m = B.map(f, 100, page); p m.size, m.get_string(0, 3), B.map(f, nil, page).size == size - page }; p File.binread(path, 10)
+File.open(path) { |f| m = B.map(f, nil, 0, B::PRIVATE); m.set_string("private"); p m.get_string(0, 8), m.private?, m.shared?, m.external?; m.resize(8); p m.resize(10).get_string }; p File.binread(path, 7)
+File.open(path, "r+") { |f| t { B.map(f, 0) }; t { B.map(f, size + 1) }; t { B.map(f, nil, -1) }; t { B.map(f, nil, size) }; t { B.map(f, size, page) }; t { B.map(f, 10, 1) }; t { B.map(f, "1") } }; t { B.map(File.open(path)) }; t { B.map(File.open("/dev/null")) }; t { B.map("abc") }
+### io_buffer_string_methods
+def t; r = yield; p r; rescue Exception => e; p [e.class, e.message]; end
+module M; def mm = 5; end
+s = +"abc"
+IO::Buffer.for(s) { |b| t { s.instance_variable_set(:@a, 1) }; t { s.instance_variable_get(:@a) }; t { s.remove_instance_variable(:@a) }; t { def s.foo = 7; s.foo }; t { s.define_singleton_method(:bar) { 8 }; s.bar }; t { s.extend(M); s.mm }; t { s.singleton_class.frozen? }; t { s << "x" }; t { s.force_encoding("BINARY").encoding }
+ t { s.instance_variable_set(:@b, 1) }; t { def s.baz = 1 } }
+t { def s.q = 7; s.q }; t { s.instance_variable_set(:@c, 1) }; t { s.foo }; t { s << "x" }; t{ s.singleton_class.frozen? }
+u = +"abc"; IO::Buffer.for(u) { |b| u.instance_variable_set(:@a, 1); def u.foo = 7 }; t { u << "d" }; t { def u.k = 1; u.k }; t { u.singleton_class.frozen? }; t { u.instance_variables }
+v = "abc".freeze; IO::Buffer.for(v) { |b| t { v.instance_variable_set(:@a, 1) };  }
+w = +"abc"; class << w; end; IO::Buffer.for(w) { |b| t { def w.k = 1; w.k } }; t { def w.j = 2; w.j }
+### io_buffer_shrinks_while_written
+B = IO::Buffer; r, w = IO.pipe; b = B.new(200_000, B::INTERNAL); stop = false
+reads = Thread.new { all = 0; while (d = r.read(4096)); all += d.count("^\0"); end; all }
+sizes = Thread.new { until stop; begin; b.resize(100); b.resize(200_000); rescue B::LockedError; end; end }
+from = Process.clock_gettime(Process::CLOCK_MONOTONIC); while Process.clock_gettime(Process::CLOCK_MONOTONIC) - from < 1; begin; b.write(w, 10, 150_000); rescue ArgumentError; end; end
+stop = true; sizes.join; w.close; p reads.value
+### io_buffer_marshal
+Warning[:experimental] = false; class SB < IO::Buffer; end; [IO::Buffer.new(4), [IO::Buffer.new(0)], SB.new(4)].each { |x| Marshal.dump(x) rescue p $!.class, $!.message }

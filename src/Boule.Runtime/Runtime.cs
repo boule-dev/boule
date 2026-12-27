@@ -2388,7 +2388,7 @@ public static partial class RT
     [MethodImpl(8)]
     static void IvSetSlow(IvSite s, Value self, Value v)
     {
-        if (self.O == null || self.O.Frozen)
+        if (self.O == null || IsFrozen(self.O))
             throw Err(
                 CFrozenError,
                 "can't modify frozen " + ClassOf(self).Real().Label + ": " + InspectFrozen(self)
@@ -3075,6 +3075,9 @@ public static partial class RT
             throw FrozenErr(new Value(o));
     }
 
+    /// <summary>What frozen? says. A String that belongs to an IO::Buffer keeps its bytes, but can get variables and methods.</summary>
+    static bool IsFrozen(RBasic o) => o is RString s ? s.IsFrozen : o.Frozen;
+
     [ThreadStatic]
     static HashSet<object> frozenShown;
 
@@ -3097,6 +3100,8 @@ public static partial class RT
 
     static RubyError FrozenErr(Value o)
     {
+        if (o.O is RString { Locked: true })
+            return Err(CRuntimeError, "can't modify string; temporarily locked");
         var e = MkExc(
             CFrozenError,
             $"can't modify frozen {ClassOf(o).Real().Label}: {InspectFrozen(o)}"
@@ -3134,7 +3139,7 @@ public static partial class RT
             {
                 IsSing = true,
                 Attached = o,
-                Frozen = o.Frozen,
+                Frozen = IsFrozen(o),
             };
             if (o is RClass owner)
                 owner.SetSingleton(s);

@@ -28,6 +28,9 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     [DllImport("libc", EntryPoint = "pread", SetLastError = true)]
     static extern nint UnixReadAt(SafeFileHandle file, ref byte to, nint count, long offset);
 
+    [DllImport("libc", EntryPoint = "pwrite", SetLastError = true)]
+    static extern nint UnixWriteAt(SafeFileHandle file, ref byte from, nint count, long offset);
+
     [DllImport("libc", EntryPoint = "pipe")]
     static extern unsafe int UnixPipe(int* ends);
 
@@ -303,6 +306,64 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
                 throw Failure(error);
         }
         return 0;
+    }
+
+    /// <summary>
+    /// Reads or writes as IO::Buffer does it: a call is only repeated until least bytes are done, and an error is a negative number. Like any
+    /// other program, this waits unless the file has O_NONBLOCK.
+    /// </summary>
+    public unsafe long Transfer(byte* at, nuint size, nuint least, bool write)
+    {
+        const int getFlags = 3,
+            part = 4096; // see Write
+        bool waits = Waits && (UnixControl((int)Handle.DangerousGetHandle(), getFlags, 0) & NonBlocking) == 0;
+        nuint total = 0;
+        while (!waits || WaitFor(write ? Writable : Readable))
+        {
+            nint now = (nint)(write && waits ? Math.Min(size, part) : size),
+                n = write ? UnixWrite(Handle, ref *at, now) : UnixRead(Handle, ref *at, now);
+            if (n < 0 && Marshal.GetLastPInvokeError() is var error)
+            {
+                if (error == Interrupted)
+                    continue;
+                return -error;
+            }
+            total += (nuint)n;
+            at += n;
+            size -= (nuint)n;
+            if (n == 0 || total >= least && !(write && waits && size > 0))
+                break;
+        }
+        return (long)total;
+    }
+
+    /// <summary>Like Transfer, but at a position in the file, which does not change that of the descriptor.</summary>
+    public static unsafe long TransferAt(SafeFileHandle file, byte* at, nuint size, nuint least, long position, bool write)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            int part = (int)Math.Min(size, 1 << 30);
+            if (write)
+                RandomAccess.Write(file, new ReadOnlySpan<byte>(at, part), position);
+            return write ? part : RandomAccess.Read(file, new Span<byte>(at, part), position);
+        }
+        nuint total = 0;
+        while (true)
+        {
+            var n = write ? UnixWriteAt(file, ref *at, (nint)size, position) : UnixReadAt(file, ref *at, (nint)size, position);
+            if (n < 0 && Marshal.GetLastPInvokeError() is var error)
+            {
+                if (error == Interrupted)
+                    continue;
+                return -error;
+            }
+            total += (nuint)n;
+            if (n == 0 || total >= least)
+                return (long)total;
+            at += n;
+            size -= (nuint)n;
+            position += n;
+        }
     }
 
     /// <summary>How much the last call of Write has written, for when it failed.</summary>

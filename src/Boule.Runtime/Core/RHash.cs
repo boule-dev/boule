@@ -313,7 +313,7 @@ public sealed class RHash : RShared
                 RT.CRuntimeError,
                 OfSet ? "can't add a new item into set during iteration" : "can't add a new key into hash during iteration"
             );
-        if (!ById && k.O is RString { Frozen: false } s)
+        if (!ById && k.O is RString { IsFrozen: false } s)
             k = new RString(s.Sp.ToArray())
             {
                 Enc = s.Enc,

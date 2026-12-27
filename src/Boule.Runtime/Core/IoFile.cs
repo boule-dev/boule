@@ -505,6 +505,57 @@ public sealed class IoFile : Stream
         return Closing || inner is UnixStream { Woken: true } ? throw ClosedElsewhere() : n;
     }
 
+    /// <summary>
+    /// For IO::Buffer: reads past the buffers of this file. Gives the number of bytes, or the number of an error as a negative number.
+    /// </summary>
+    /// <param name="least">Reads on until there are that many.</param>
+    public unsafe long ReadRaw(byte* to, nuint room, nuint least)
+    {
+        CheckOpen();
+        using (Hold(reading))
+            return TransferRaw(inner, ref readWaits, to, room, least, false);
+    }
+
+    /// <summary>Like ReadRaw, but writes.</summary>
+    public unsafe long WriteRaw(byte* from, nuint count, nuint least)
+    {
+        CheckOpen();
+        using (Hold(writing))
+            return TransferRaw(sink, ref writeWaits, from, count, least, true);
+    }
+
+    unsafe long TransferRaw(Stream stream, ref bool waits, byte* at, nuint size, nuint least, bool write)
+    {
+        CheckOpen();
+        Volatile.Write(ref waits, true);
+        long n;
+        try
+        {
+            if (stream is FileStream) // on Windows
+            {
+                int part = (int)Math.Min(size, 1 << 30);
+                if (write)
+                    stream.Write(new ReadOnlySpan<byte>(at, part));
+                return write ? part : stream.Read(new Span<byte>(at, part));
+            }
+            var unix = stream as UnixStream ?? new UnixStream(RT.HandleOf(stream), FileAccess.ReadWrite) { Steady = true };
+            n = unix.Transfer(at, size, least, write);
+        }
+        catch (TimeoutException)
+        {
+            throw TimedOut();
+        }
+        catch (ObjectDisposedException)
+        {
+            throw ClosedElsewhere();
+        }
+        finally
+        {
+            Volatile.Write(ref waits, false);
+        }
+        return Closing || stream is UnixStream { Woken: true } ? throw ClosedElsewhere() : n;
+    }
+
     bool MoreRaw()
     {
         int n = ReadInner(raw.Room(Math.Max(BufferSize, raw.Count)), "io_fillbuf");

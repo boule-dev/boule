@@ -39,7 +39,7 @@ public static partial class RT
     /// <summary>Raises if methods, constants and class variables of c cannot change.</summary>
     static void Changing(RClass c)
     {
-        if (c.IsSing && (c.Frozen || c.Attached.Frozen))
+        if (c.IsSing && (c.Frozen || IsFrozen(c.Attached)))
             throw FrozenErr(c.Attached);
         Fz(c);
     }
@@ -301,7 +301,7 @@ public static partial class RT
         {
             OnlyModule(s);
             // nil, true and false can be extended, and numbers and symbols have no singleton class
-            if (a.O is { Frozen: true } && !a.IsNil && a.O != TrueO && a.O != FalseO && a.O is not RSymbol)
+            if (a.O != null && IsFrozen(a.O) && !a.IsNil && a.O != TrueO && a.O != FalseO && a.O is not RSymbol)
                 throw FrozenErr(a.O);
             Mix(Sing(a), Sing(a).Inc, (RClass)s.O);
             Invalidate(null);

@@ -100,13 +100,19 @@ public static partial class RT
             );
     }
 
+    static RubyError OutOfRange(double number, string type)
+    {
+        var text = double.IsInfinity(number) ? number > 0 ? "Inf" : "-Inf" : number.ToString("g10", System.Globalization.CultureInfo.InvariantCulture);
+        return Err(CRangeError, $"float {text} out of range of {type}");
+    }
+
     /// <summary>An index or a count: an Integer that fits 64 bits.</summary>
     public static long ToLong(Value v)
     {
         if (v.O == null)
             return v.N;
         if (v.IsFlo && !(Math.Abs(v.D) < 9.2233720368547758e18))
-            throw Err(CRangeError, $"float {(double.IsInfinity(v.D) ? v.D > 0 ? "Inf" : "-Inf" : FloS(v.D))} out of range of integer");
+            throw OutOfRange(v.D, "integer");
         var i = ToInteger(v);
         return i.O == null ? i.N : throw Err(CRangeError, "bignum too big to convert into 'long'");
     }
