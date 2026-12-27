@@ -655,6 +655,7 @@ public static partial class RT
         D0(CProc, "hash", s => (long)HashOf((Proc)s.O));
         D0(CProc, "to_s", s => InspectProc((Proc)s.O));
         Also(CProc, "to_s", "inspect");
+        D0(CProc, "binding", s => BindingOf((Proc)s.O));
         D0(CProc, "source_location", s => LocationOf(SignatureOf((Proc)s.O)));
         DA(CProc, "parameters", 0, 1, (s, b, a) =>
         {

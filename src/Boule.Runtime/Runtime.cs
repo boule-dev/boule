@@ -1955,6 +1955,8 @@ public sealed class Scope
     public FieldInfo EnvP;
     public Dictionary<string, FieldInfo> F = new();
     public string[] Names = [];
+    /// <summary>Found from the objects at run time, for Proc#binding: it has only what is in an Env.</summary>
+    public bool Rebuilt;
     public bool HasIt; // "it" is there, but as the parameter and not a variable
     public string Label; // set for a def: Foo#bar
 
@@ -2669,6 +2671,35 @@ public static partial class RT
         var home = new BodyCode { Refs = active };
         var at = Backtrace.Current(0) is [var f, ..] ? f : default;
         return MkBind(null, new Scope(), self, home, null, at.File ?? "(eval)", at.Line);
+    }
+
+    /// <summary>
+    /// For Proc#binding. A block keeps only the variables that some block uses, unless its file asks for this. Which those are is read
+    /// from the classes of the block and its Env, so that blocks have nothing to carry for it.
+    /// </summary>
+    static BindObj BindingOf(Proc p)
+    {
+        if (p is CodeProc { FromMethod: true } of)
+            return MkBind(null, new Scope { Rebuilt = true }, of.Recv, new BodyCode(), null, SignatureOf(p)?.File ?? "(eval)", SignatureOf(p)?.Line ?? 0);
+        if (p is CodeProc || SignatureOf(p) is not { } at)
+            throw Err(CArgumentError, "Can't create Binding from C level Proc");
+        var env = (Env)p.GetType().GetField("e")?.GetValue(p);
+        return MkBind(env, ScopeOf(env) ?? new Scope { Rebuilt = true }, p.Self, p.Home, p.OuterBlk, at.File, at.Line);
+    }
+
+    static Scope ScopeOf(Env env)
+    {
+        if (env == null)
+            return null;
+        var type = env.GetType();
+        var scope = new Scope { Rebuilt = true, Env = type, EnvP = type.GetField("p") };
+        scope.P = ScopeOf((Env)scope.EnvP?.GetValue(env));
+        scope.Block = scope.P != null;
+        foreach (var field in type.GetFields())
+            if (field.Name.StartsWith("v_"))
+                scope.F[field.Name[2..]] = field;
+        scope.Names = [.. scope.F.Keys.Where(name => name[0] != '*')];
+        return scope;
     }
 
     /// <summary>Adds the variables of a scope inside a binding to it.</summary>

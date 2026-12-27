@@ -77,10 +77,12 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   method that calls one such as `scan` for an Enumerator sets the `$~` of that method. `count`, `sort` and other methods without a block, and `next`,
   do not set it when they run an Enumerator of `scan`. An alias of `$~` in another file only works for code compiled after it. `:match.to_proc.call`,
   `each(&:match)` and a Proc made with `method(:=~) >> …` do not set that of their caller
-- `Proc#binding` does not exist. `method(:eval).call` and `eval` under an alias see no local variables, and neither does a string that
-  reaches `instance_eval` or `class_eval` in another way than by a call with that name or `send` with a literal one. In a DLL without its
-  Ruby source (`EmbedRubySource` false, `boule build`) no string given to these sees them, and a `return` in it ends only that code; the
-  build warns about each (BOULE0004)
+- `Proc#binding` knows only the variables that some block uses, and `$~` only if the method mentions it, unless the file with the block calls
+  `binding` on something, too. A block given to `each`, `map` or the like never has the others, also if an `each` of the program returns it. A
+  `return` evaluated in it is always a LocalJumpError. `method(:eval).call` and `eval` under an alias see no local variables, and neither does a
+  string that reaches `instance_eval` or `class_eval` in another way than by a call with that name or `send` with a literal one. In a DLL without its
+  Ruby source (`EmbedRubySource` false, `boule build`) no string given to these sees them, and a `return` in it ends only that code; the build warns
+  about each (BOULE0004)
 - `Fiber.yield` inside a string of code raises a `FiberError`
 - `Binding#local_variable_set` refuses names that are keywords
 - `Thread#raise` and `Thread#kill` reach a thread that runs Ruby code or waits for another thread, but one that is in a long call of .NET
