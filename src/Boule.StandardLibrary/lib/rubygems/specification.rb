@@ -112,6 +112,8 @@ class Gem::Specification
   def bin_file(name) = File.join(bin_dir, name)
   def datadir = File.join(full_gem_path, "data", name)
   def cache_file = File.join(@base_dir.to_s, "cache", file_name)
+  def doc_dir(kind = nil) = File.join(*[@base_dir.to_s, "doc", full_name, kind].compact)
+  def ri_dir = doc_dir("ri")
 
   # The directories for $LOAD_PATH. Those of compiled C extensions are missing, because Boule cannot load any.
   def full_require_paths = @own ? [] : require_paths.map { |x| File.join(full_gem_path, x) }

@@ -29,6 +29,7 @@ module RbConfig
     "vendordir" => File.join(File.dirname(__dir__), "rubygems", "vendor_ruby"),
     "vendorlibdir" => File.join(File.dirname(__dir__), "rubygems", "vendor_ruby"),
     "mandir" => File.join(File.dirname(__dir__), "rubygems", "man"),
+    "ridir" => File.join(File.dirname(__dir__), "rubygems", "ri"),
     "sysconfdir" => windows ? ENV["ProgramData"].to_s : "/etc",
     "arch" => RUBY_PLATFORM,
     "platform" => RUBY_PLATFORM,

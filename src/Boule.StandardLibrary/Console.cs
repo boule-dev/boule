@@ -102,6 +102,13 @@ static class Console
             SetCooked(ref M(s).Mode);
             return s;
         });
+        D0(c, "__limits", s => new RArray([(long)M(s).Mode.Least, (long)M(s).Mode.Time]));
+        DA(c, "__set_limits", 2, 2, (s, b, a) =>
+        {
+            (M(s).Mode.Least, M(s).Mode.Time) = ((byte)ToInt(a[0]), (byte)ToInt(a[1]));
+            return s;
+        });
+        D1(c, "__byte", (s, a) => ToInt(a) is >= 0 and < 255 and var n ? (long)n : 255L);
         D0(c, "__echo?", s => (M(s).Mode.Local & (Terminal.Echo | Terminal.EchoNewline)) != 0);
 
         var io = CIO;
@@ -202,12 +209,22 @@ static class Console
                 Send(line, "chomp!", V("\n"));
             return line;
         });
-        D1(Sing((RClass)((RClass)CObject.K["Boule"].O).K["OwnConsole"].O), "check_prompt", (s, a) => CheckPrompt(a));
-
-        foreach (var name in new[] { "pressed?", "check_winsize_changed" }) // only on Windows
+        void OnlyOnWindows(string name)
         {
             DN(io, name, (s, b, a) => throw NotHere(name));
             io.M[name].Unimplemented = true;
         }
+        OnlyOnWindows("pressed?");
+        OnlyOnWindows("check_winsize_changed");
+
+        var own = Sing((RClass)((RClass)CObject.K["Boule"].O).K["OwnConsole"].O);
+        D1(own, "check_prompt", (s, a) => CheckPrompt(a));
+        // for lib/boule/newer_console.rb: what Ruby code cannot do
+        D0(own, "become_newer", s =>
+        {
+            c.Name = "IO::Console::Mode";
+            OnlyOnWindows("console_input_events");
+            return Nil;
+        });
     }
 }

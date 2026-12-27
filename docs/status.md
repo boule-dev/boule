@@ -137,6 +137,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
   both without a platform and for this one, the first is taken, since the second contains a C extension. An installed `psych`, `bigdecimal` or `fiddle`
   is used if it is newer than Boule's, together with the C# that Boule has in place of its C code. It takes longer to start, because its Ruby files are not compiled in advance.
+  A newer `io-console` is that C# with the methods that version 0.9 added.
   A newer `pathname` or `set` can be activated, too, but as in CRuby 4.0, `Set` and most of `Pathname` are part of Ruby itself and stay the same. Of `json`, `date`, `prism` and the other gems
   with C code that Boule has in C#, only its own version works. If `Gemfile.lock` names another version than the one that is used, there is a warning. As with all libraries that Boule has,
   `require` alone finds its own version; a newer one needs a Gemfile or `gem`. In a

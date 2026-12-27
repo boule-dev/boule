@@ -17,7 +17,7 @@ class IO
 
     def raw!(min: nil, time: nil, intr: nil) = __send__(:__raw!, min, time, intr)
     def raw(min: nil, time: nil, intr: nil) = dup.__send__(:__raw!, min, time, intr)
-    private :__raw!, :__cook, :__echo?
+    private :__raw!, :__cook, :__echo?, :__limits, :__set_limits, :__byte
   end
 
   # ---- modes. Those with a block restore what was there before.
@@ -205,4 +205,9 @@ class IO
   end
 
   private :__console_mode, :__set_console_mode, :__two_descriptors?, :__set_winsize, :__position, :__distance
+end
+
+if !Object.autoload?(:Gem) && defined?(Gem) || !Primitive.packed_gems.empty?
+  gem = Gem.loaded_specs["io-console"]
+  require "boule/newer_console" if gem && gem.version >= Gem::Version.new("0.9")
 end
