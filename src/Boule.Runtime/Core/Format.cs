@@ -163,7 +163,7 @@ static class Format
                         int e = Array.IndexOf(f, (byte)close, i);
                         if (e < 0)
                             throw Bad("malformed name - unmatched parenthesis");
-                        var name = Encoding.UTF8.GetString(f, i, e - i);
+                        var name = NameText.Name(f.AsSpan(i, e - i), fmt.Enc);
                         if (arg != null)
                             throw Bad($"named{(char)c}{name}{close} after <{name}>");
                         arg = Named(name, close);
@@ -195,7 +195,7 @@ static class Format
                             ch = str.Sub(0, str.L == 0 ? 0 : str.CharLen(0));
                         else
                         {
-                            long code = RT.ToLong(v);
+                            long code = RT.ToInt(v);
                             ch = new RString(
                                 o.Enc.Encode(code)
                                     ?? throw RT.Err(RT.CRangeError, $"{code} out of char range")
@@ -214,7 +214,7 @@ static class Format
                         done = true;
                         break;
                     case 'p':
-                        Text(o, new RString(RT.Inspect(arg ?? Next())), s);
+                        Text(o, NameText.Text(RT.Inspect(arg ?? Next())), s);
                         done = true;
                         break;
                     case 'd' or 'i' or 'u':
@@ -644,8 +644,8 @@ public static partial class RT
         if (v.O is RSymbol y)
             return SymStr(y);
         if (v.O is RObject)
-            return (Send(v, "to_s").O as RString)?.Settled ?? new RString(AnyS(v));
-        var t = new RString(ToS(v));
+            return (Send(v, "to_s").O as RString)?.Settled ?? NameText.Text(AnyS(v));
+        var t = NameText.Text(ToS(v));
         if (t.Ascii)
             t.Enc = REnc.Ascii;
         return t;

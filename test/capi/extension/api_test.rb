@@ -222,7 +222,7 @@ t { s = +"HELLO"; d = s.dup; e = s[0, 4]; h = { s => 1 }; T.downcase(s); [s, d, 
 t { T.widths("ab") }
 t { T.widths("\u00e9\u00fc") }
 t { T.widths(nil) }
-%w[UTF-8 BINARY US-ASCII UTF-16LE UTF-32BE EUC-JP Shift_JIS Windows-31J GBK Big5 ISO-8859-1].each { |e| t(e) { T.char_lengths("".dup.force_encoding(e)) } }
+Encoding.list.each { |e| t(e) { T.char_lengths("".dup.force_encoding(e)) } }
 t { [:"\0", :"\n", :_, :+, :"=", :"\u00e9", :"?"].map { T.symbol(_1) } }
 t { T.standard.map(&:fileno) }
 t { T.type_of(ENV) }

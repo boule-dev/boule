@@ -513,16 +513,16 @@ public sealed class NetClass : RClass
         Add(this, "==", new Bi1(equal));
         Add(this, "eql?", new Bi1(equal));
         Add(this, "hash", new Bi0(s => NetMethod.Guard(() => (long)T(s).GetHashCode())));
-        Add(this, "to_s", new Bi0(s => NetMethod.Guard(() => T(s).ToString() ?? "")));
+        Add(this, "to_s", new Bi0(s => NetMethod.Guard(() => new RString(T(s).ToString() ?? ""))));
         Add(
             this,
             "inspect",
             new Bi0(s =>
-                NetMethod.Guard(() => $"#<{RT.ClassOf(s).Real().Label}: {T(s)}>")
+                NetMethod.Guard(() => $"#<{RT.ClassOf(s).Real().Label}: {NameText.Plain(T(s).ToString() ?? "")}>")
             )
         );
         if (Type == typeof(Exception))
-            Add(this, "message", new Bi0(s => ((Exception)T(s)).Message));
+            Add(this, "message", new Bi0(s => new RString(((Exception)T(s)).Message)));
     }
 
     /// <summary>For Ruby's sort, max and so on. nil if .NET cannot compare the two.</summary>

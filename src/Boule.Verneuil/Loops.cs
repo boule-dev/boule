@@ -457,7 +457,7 @@ sealed partial class Fn
             if (kind == LoopKind.Inject)
                 given.Insert(0, sum);
             if (block is BlockArgumentNode { expression: var name })
-                f.CallNamed(Nm(name), line, site, c, given, TypePlan.IsUsed(kind));
+                f.CallNamed(f.Nm(name), line, site, c, given, TypePlan.IsUsed(kind));
             else
             {
                 // the same as long, for parameters that are typed

@@ -1,0 +1,141 @@
+### encoding_list
+p Encoding.list.size, Encoding.name_list.sort, Encoding.aliases.sort
+Encoding.list.each { |e| p [e.name, e.names, e.dummy?, e.ascii_compatible?] }
+p Encoding.constants.sort
+### encoding_every_conversion
+text = "aZ é ß Ж ω あ 漢 한 台 ｱ € 😀 \u0300".chars
+Encoding.list.each do |e|
+  there = text.map { |c| c.encode(e).b rescue $!.class }
+  back = there.map { |b| b.is_a?(String) ? (b.dup.force_encoding(e).encode("UTF-8") rescue $!.message) : nil }
+  p e.name, there, back
+rescue => x
+  p x
+end
+### encoding_every_byte
+Encoding.list.each do |e|
+  next if e == Encoding::UTF_8
+  c = Encoding::Converter.new(e, "UTF-8") rescue next
+  r = (0..255).map { |b| d = +""; [(c.primitive_convert([b].pack("C"), d, nil, nil, partial_input: true)), d, c.primitive_errinfo[3, 2]] }
+  p e.name, r
+end
+### encoding_characters
+bytes = ["a", "\x80", "\xA4\xA2", "\x81\x40", "\x8F\xB0\xA1", "\xF0\x9F\x98\x80", "\xE3\x81", "\x81\x30\x81\x30", "\0a", "\xD8\x00\xDC\x00", "\xFF"]
+Encoding.list.each do |e|
+  p e.name, bytes.map { |b| s = b.dup.force_encoding(e); [s.valid_encoding?, s.length, s.chars.map(&:bytes), s.inspect, s.scrub("?".b.force_encoding(e)).b, (s.ord rescue $!.message)] rescue $!.message }
+end
+### encode_options
+s = "a\u20AC<\"&'\r\nb\n"
+[{ undef: :replace }, { undef: :replace, replace: "[]" }, { fallback: { "€" => "EUR" } }, { fallback: ->(c) { c.ord.to_s } }, { xml: :text }, { xml: :attr }, { undef: :replace, crlf_newline: true },
+ { undef: :replace, universal_newline: true }, { undef: :replace, newline: :cr }, { undef: :wrong }, { invalid: 1 }, { newline: :x }, {}].each do |o|
+  p o.keys, s.encode("ISO-8859-1", **o)
+rescue => e
+  puts "#{e.class}: #{e.message}"
+end
+p "\xFFa\xE3\x81b".encode("UTF-16BE", invalid: :replace), "\xFFa\xE3\x81b".encode("EUC-JP", invalid: :replace, replace: "あ"), "a\xFF".encode("UTF-8", invalid: :replace)
+["\xFF", "a\xE3\x81b", "a\xE3\x81", "é"].each do |x|
+  x.encode("Shift_JIS")
+rescue => e
+  p e.class, e.message, e.source_encoding_name, e.destination_encoding_name, (e.error_bytes rescue e.error_char), (e.readagain_bytes rescue nil), (e.incomplete_input? rescue nil)
+end
+### encoding_converter
+c = Encoding::Converter.new("UTF-8", "EUC-JP", crlf_newline: true)
+p c, c.convpath, c.source_encoding, c.destination_encoding, c.replacement
+# CRuby crashes if only one of them has been asked for its replacement
+p Encoding::Converter.new("UTF-8", "EUC-JP", crlf_newline: true) == Encoding::Converter.new("UTF-8", "EUC-JP", crlf_newline: true), c == 1
+p c.convert("あ\n\xE3"), c.convert("\x81\x84"), c.finish
+src, dst = +"ab\xFFc€d", +""
+c = Encoding::Converter.new("UTF-8", "ISO-8859-1")
+loop do
+  r = c.primitive_convert(src, dst, nil, 3)
+  p [r, src, dst, c.primitive_errinfo, c.last_error, c.putback]
+  break if r == :finished
+  c.insert_output("?") if r == :undefined_conversion
+end
+p Encoding::Converter.search_convpath("Shift_JIS", "UTF-16LE", universal_newline: true), Encoding::Converter.asciicompat_encoding("ISO-2022-JP")
+[-> { Encoding::Converter.new("nope", "UTF-8") }, -> { Encoding::Converter.new("UTF-8", "EUC-JP").convert("\xFF") }, -> { Encoding::Converter.search_convpath("UTF-8", "Emacs-Mule") }].each { |f| f.call rescue p $! }
+### encoding_iso2022
+s = "abcあいう漢字ｱ\n"
+%w[ISO-2022-JP ISO-2022-JP-2 CP50220 CP50221 stateless-ISO-2022-JP UTF-7 UTF-16 UTF-32].each { |e| p e, (x = s.encode(e, undef: :replace)).b, (x.encode("UTF-8")) rescue p $! }
+### encoding_pieces
+# a character that comes in two pieces
+c = Encoding::Converter.new("UTF-16LE", "UTF-8")
+p "a漢😀".encode("UTF-16LE").b.each_char.map { |b| c.convert(b) }, c.finish
+### encoding_symbols
+a = "é".encode("ISO-8859-1").to_sym
+b = "\xFF".b.to_sym
+p a == :é, a.encoding, b.encoding, a.to_s.bytes, a.length, b.to_proc.lambda?, [a, b].map(&:inspect), a.to_s.to_sym.equal?(a)
+p Marshal.load(Marshal.dump([a, b, :é])).map { |x| [x.encoding, x.to_s.bytes] }
+p :"😀", :"!~", :"a b", { "a b": 1, "é": 2, "a=": 3, "+": 4 }, :a < :b, :b.between?(:a, :c), :abc.end_with?("bc")
+p Encoding.compatible?(:a, :b), Encoding.compatible?(a, :é), Encoding.compatible?(:a, "é")
+"\xFF".to_sym rescue p $!
+### encoding_broken_strings
+["a \xFF ", "\xFFa", "a", " \xE3\x81"].each do |s|
+  [-> { s.strip }, -> { s.lstrip }, -> { s.rstrip }, -> { s.split }, -> { s.split("a") }, -> { s.split("") }, -> { s.tr("a", "b") }, -> { s.delete("a") }, -> { s.count("a") }, -> { s.squeeze }].each do |f|
+    p f.call
+  rescue => e
+    puts "#{e.class}: #{e.message}"
+  end
+end
+### encoding_strings
+wide = "a b,c ".encode("UTF-16LE")
+p wide.split, wide.strip, wide.tr("a".encode("UTF-16LE"), "z".encode("UTF-16LE")), wide.reverse, wide.dump, wide.dump.undump, wide.upcase
+[-> { wide.to_c }, -> { wide.to_f }, -> { wide + "é" }, -> { "a".upto(wide).to_a }, -> { "é".encode("EUC-JP") + "é" }].each { |f| f.call rescue puts "#{$!.class}: #{$!.message}" }
+p ["\0", "a"].join.encoding, "é".encode("EUC-JP").bytes, "a".dup.force_encoding("internal").encoding, "héllo".b.partition("x").map(&:encoding)
+p 0x3042.chr("UTF-8"), 0xA4A2.chr("EUC-JP"), (0x3042.chr rescue $!.message), (0xFFFF.chr("EUC-JP") rescue $!.message)
+### string_to_c
+%w[1 1+2i i -i +j 3I 1@2 1@ 1+ 1+2 1+i 1/2+3/4i 1__2 1_2 1e3i 1.5 .5 / 1/x _1 abc 1+2ix 1.5e2-3.5i --1].each do |s|
+  p [s, s.to_c, (Complex(s) rescue $!.message), Complex(s, exception: false)]
+end
+### string_undump
+['"\u"', '"\u{"', '"\u{ 41 42 }"', '"\u{110000}"', '"\ud800"', '"\x4"', '"\xff\u3042"', '"\u3042\xff"', '"\q"', '"a".force_encoding("x")', '"a".dup.force_encoding("EUC-JP")', '"\u0041".force_encoding("EUC-JP")', '"a', "é"].each do |s|
+  p s.undump
+rescue => e
+  puts "#{e.class}: #{e.message}"
+end
+### encoding_four_bytes
+# characters of four bytes have large numbers
+%w[GB18030 EUC-TW].each do |e|
+  x = (e == "GB18030" ? "\x94\x39\xFC\x36" : "\x8E\xA2\xA1\xA1").dup.force_encoding(e)
+  a = "a".encode(e)
+  s = " ".encode(e) + x + a + x + " ".encode(e)
+  p x.ord, x.ord.chr(e) == x, (a.dup << x.ord), %i[strip lstrip rstrip succ squeeze chars codepoints inspect].map { |m| s.send(m) }
+  p "abc".encode(e).tr("b", x), s.tr(x, a), s.tr("^a", "b"), "abc".encode(e).tr("a-c", x + "-" + x.succ), s.delete(x), s.count(x), (a + x).rstrip(x)
+  p s =~ /#{x}/, s.gsub(Regexp.new("[^a]".encode(e)), "q"), x.upto(x.succ.succ).to_a, ("%c" % x.ord rescue $!.class)
+end
+### encoding_names
+# names in a program that is not in UTF-8
+code = <<~'RUBY'
+  def k(ß: 1) = ß
+  def r(ß:, **ö) = [ß, ö]
+  p k(ß: 3), r(ß: 1, ü: 2), ->(é: 1) { é }.(é: 2), r(**{ ß: 4 })
+  case { é: 5 }
+  in { é: } then p é
+  end
+  class N
+    attr_accessor :é
+    def self.method_missing(n) = n == :ñ
+    def ü = __method__ == :ü
+    @@ä = 1
+    def self.v = [class_variables, class_variable_get(:@@ä), ñ]
+    É = 1
+  end
+  n = N.new
+  n.é = 1
+  p n.é, n.ü, n.instance_variables, N.v, N.constants.include?(:É), N.const_defined?(:É), N.const_get("É"), N.method_defined?("é"), N.method_defined?("é".encode("UTF-8"))
+  p "%{é}" % { é: 1 }, "%<é>d" % { é: 1 }, Data.define(:é).new(é: 1).é, Struct.new(:é, keyword_init: true).new(é: 1).to_h, "é".to_sym == :é
+  $é = 1
+  p local_variables, global_variables.include?(:$é), :é.encoding, (n.nope_é rescue [$!.name, $!.message, $!.message.encoding])
+  p "é".match(/(?<é>é)/).names, "aéb".sub(/(?<é>é)/, '<\k<é>>')
+RUBY
+eval(code.encode("ISO-8859-1"))
+eval(code.tr("ßöüéäñÉ", "あいうえおかき").sub("  き = 1", "").gsub(/, N.constants.*?"き"\)/, "").encode("Shift_JIS"))
+eval(code)
+### encoding_empty_strings
+bad = "\xA4".dup.force_encoding("EUC-JP")
+p "".tr(bad, "x"), "".delete(bad), "".squeeze, "".count("a"), "".strip
+%w[UTF-16LE UTF-32BE ISO-2022-JP].each { |e| p "".encode(e).to_sym.equal?(:""), "".encode(e).to_sym.encoding }
+p((Regexp.union("é".encode("ISO-2022-JP", undef: :replace), "") rescue $!))
+### encoding_after_output
+c = Encoding::Converter.new("UTF-8", "ISO-8859-1", xml: :text)
+s, d = +"a<<b&", +""
+12.times { p [c.primitive_convert(s, d, nil, 3000, after_output: true), s, d] }

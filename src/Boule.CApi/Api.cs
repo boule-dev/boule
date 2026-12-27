@@ -214,7 +214,7 @@ public static unsafe partial class Api
 
     public static long rb_id2sym(long id) => ToC(Id.At(id).Symbol);
 
-    public static long rb_id2str(long id) => ToC(new RString(Id.At(id).Symbol.Name) { Frozen = true });
+    public static long rb_id2str(long id) => ToC(Frozen(NameText.Text(Id.At(id).Symbol.Name)));
 
     public static long rb_sym2id(long v) => ToRuby(v).O is RSymbol s ? Id.Of(s) : throw WrongType(v, "Symbol");
 

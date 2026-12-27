@@ -67,31 +67,27 @@ readonly struct RxText
     /// <summary>The Unicode code point of a character.</summary>
     static int CodePoint(REnc e, ReadOnlySpan<byte> character)
     {
-        int code = 0;
+        uint code = 0;
         foreach (byte b in character)
             code = code << 8 | b;
-        return code < 128 ? code : codePoints.GetOrAdd((e, code, character.Length), static x => Decode(x.Item1, x.Item2, x.Item3));
+        return code < 128 ? (int)code : codePoints.GetOrAdd((e, code, character.Length), static x => Decode(x.Item1, x.Item2, x.Item3));
     }
 
-    static readonly ConcurrentDictionary<(REnc, int, int), int> codePoints = new();
+    static readonly ConcurrentDictionary<(REnc, uint, int), int> codePoints = new();
 
-    static int Decode(REnc e, int code, int length)
+    static int Decode(REnc e, uint code, int length)
     {
         if (e != REnc.Binary && e != REnc.Ascii)
         {
             var bytes = new byte[length];
             for (int i = length; i-- > 0; code >>= 8)
                 bytes[i] = (byte)code;
-            try
-            {
-                if (e.Net?.GetString(bytes) is { } text && Rune.TryGetRuneAt(text, 0, out var c) && c.Utf16SequenceLength == text.Length)
-                    return c.Value;
-            }
-            catch (DecoderFallbackException) { }
+            if (e.Decode(bytes) is { } text && Rune.TryGetRuneAt(text, 0, out var c) && c.Utf16SequenceLength == text.Length)
+                return c.Value;
             foreach (byte b in bytes)
                 code = code << 8 | b;
         }
-        return length == 1 ? NoCharacter + (code & 0xFF) : NoCharacters + (code & 0x7FFFF);
+        return length == 1 ? NoCharacter + (int)(code & 0xFF) : NoCharacters + (int)(code & 0x7FFFF);
     }
 
     /// <summary>What the bytes of an escape such as \xA4\xA2 mean in a pattern with this encoding; null for UTF-8.</summary>
@@ -104,13 +100,7 @@ readonly struct RxText
             var b = bytes.ToArray();
             if (e.Len(b, 0, b.Length, out bool ok) == b.Length && ok || e == REnc.Ascii)
                 return CodePoint(e, b);
-            for (int more = 1; more < 3; more++)
-            {
-                b = [.. b, 0xA1];
-                if (e.Len(b, 0, b.Length, out ok) == b.Length && ok)
-                    return -1; // needs more
-            }
-            return -2; // invalid
+            return e.IsCut(b, 0, b.Length) ? -1 : -2; // needs more, or invalid
         };
     }
 
@@ -559,7 +549,7 @@ public static partial class RT
         bool ascii = false;
         static REnc Same(REnc known, REnc e) =>
             known == null || known == e ? e : throw Err(CArgumentError, $"incompatible encodings: {known.Label} and {e.Label}");
-        var source = new RString(new byte[64], 0) { Enc = REnc.Ascii };
+        var parts = new List<(RString Text, bool IsRegexp)>();
         foreach (var v in all)
         {
             var part = v.O is RRegexp r ? RxToS(r) : ToStr(v);
@@ -574,13 +564,22 @@ public static partial class RT
                 throw Err(CArgumentError, $"ASCII incompatible encoding: {wide.Label}");
             if (wide != null && needed != null)
                 throw Err(CArgumentError, $"incompatible encodings: {wide.Label} and {needed.Label}");
+            parts.Add((part, v.O is RRegexp));
+        }
+        var source = new RString(new byte[64], 0) { Enc = REnc.Ascii };
+        foreach (var (part, isRegexp) in parts)
+        {
             if (source.L > 0)
-                source.Append(wide == null ? "|"u8 : wide.Net.GetBytes("|"));
-            source.Append((v.O is RRegexp ? part : EscRx(part)).Sp);
+                source.Append(wide == null ? "|"u8 : wide.Encode('|'));
+            source.Append((isRegexp ? part : EscRx(part)).Sp);
         }
         source.Enc = wide ?? needed ?? REnc.Binary;
         return NewRegexp(source, 0);
     }
+
+    /// <summary>The name of a group, in the encoding of the regexp. The pattern itself is in UTF-8.</summary>
+    static Value GroupName(RRegexp r, string name) =>
+        System.Text.Ascii.IsValid(name) || r.Enc.FromUtf8(Encoding.UTF8.GetBytes(name)) is not { } bytes ? V(name) : new RString(bytes) { Enc = r.Enc };
 
     static int RegexpOptions(Value v)
     {
@@ -729,12 +728,12 @@ public static partial class RT
         D1(X, "==", eq);
         D1(X, "eql?", eq);
         D0(X, "hash", s => (long)HashCode.Combine(R(s).X.Src, R(s).Options & EmbeddedOptions));
-        D0(X, "names", s => new RArray(R(s).X.Names.Keys.Select(V).ToArray()));
+        D0(X, "names", s => new RArray(R(s).X.Names.Keys.Select(n => GroupName(R(s), n)).ToArray()));
         D0(X, "named_captures", s =>
         {
             var h = new RHash();
             foreach (var (k, l) in R(s).X.Names)
-                h.Set(V(k), new RArray(l.Select(i => (Value)(long)i).ToArray()));
+                h.Set(GroupName(R(s), k), new RArray(l.Select(i => (Value)(long)i).ToArray()));
             return h;
         });
         D0(X, "__net?", s => R(s).X.NetOK);

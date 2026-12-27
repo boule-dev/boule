@@ -790,27 +790,21 @@ public static partial class RT
             var all = a.Settled;
             for (int i = 0; all.TryGet(i, out var v); i++)
             {
+                if (i > 0 && sep != null)
+                    StrAppend(o, sep);
                 var t = (v.O as RString)?.Settled;
                 if (t == null && v.O is RObject)
                     t = TryStr(v);
                 if (t == null && TryAry(v) is { } y)
                 {
-                    bool empty = y.Count == 0;
-                    if (empty && (!first || i > 0) && sep != null)
-                        StrAppend(o, sep);
-                    else if (empty)
-                        first = false;
-                    if (!empty)
-                        Join(o, y, sep, ref first);
+                    Join(o, y, sep, ref first);
                     continue;
                 }
-                if (!first && sep != null)
-                    StrAppend(o, sep);
                 t ??= StrOf(v);
-                if (first && t.L == 0 && o.L == 0)
+                StrAppend(o, t);
+                if (first)
                     o.Enc = t.Enc;
                 first = false;
-                StrAppend(o, t);
             }
         }
         finally

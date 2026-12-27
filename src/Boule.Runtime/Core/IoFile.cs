@@ -821,7 +821,7 @@ public sealed class IoFile : Stream
                 length = 1;
             if (!simple || from.B[i] >= 0x80)
             {
-                next = i + RT.UnitLength(from, i);
+                next = i + from.Enc.UnitLength(from.B, i, from.L);
                 length = Outside == null ? next - i : RT.Transcode(from.Sub(i, next), Outside, ReadEncoding, readConversion).L;
             }
             // both characters of \r\n became one

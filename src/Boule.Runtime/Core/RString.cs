@@ -91,6 +91,7 @@ public sealed class RString : RShared
         L = l < 0 ? b.Length : l;
     }
 
+    /// <summary>In UTF-8. For a name, or a message with names in it, use NameText.Text.</summary>
     public RString(string s)
         : this(System.Text.Encoding.UTF8.GetBytes(s)) { }
 
@@ -139,6 +140,9 @@ public sealed class RString : RShared
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         get => CanChange ? Settle(false) : this;
     }
+
+    /// <summary>Whether it has other contents than when this was settled.</summary>
+    internal bool HasChangedSince(RString settled) => settled != this && !IsStill(settled.VersionOfOrigin);
 
     /// <summary>Settled, or what it returned the last time if that is still right.</summary>
     internal RString SettledAfter(RString last) =>
@@ -812,14 +816,7 @@ public sealed class RString : RShared
             return Settle(false).ToString();
         if (Ascii || Enc == null || Enc.Kind == REnc.Shape8.Utf8 || Enc == REnc.Binary)
             return System.Text.Encoding.UTF8.GetString(B, 0, L);
-        try
-        {
-            return Enc.Net?.GetString(B, 0, L) ?? System.Text.Encoding.Latin1.GetString(B, 0, L);
-        }
-        catch (System.Text.DecoderFallbackException)
-        {
-            return System.Text.Encoding.Latin1.GetString(B, 0, L);
-        }
+        return Enc.Decode(Sp) ?? System.Text.Encoding.Latin1.GetString(B, 0, L);
     }
 
     int Range

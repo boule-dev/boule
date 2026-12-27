@@ -84,21 +84,10 @@ sealed class BoxedFloat(double d) : RBasic(RT.CFloat)
     internal readonly double D = d;
 }
 
-/// <summary>Encodings have numbers in C. Those of the first three are fixed.</summary>
+/// <summary>Encodings have numbers in C, the same as in CRuby.</summary>
 static class Encodings
 {
-    internal static int IndexOf(REnc e) =>
-        e == null || e == REnc.Utf8 ? 1
-        : e == REnc.Binary ? 0
-        : e == REnc.Ascii ? 2
-        : 3 + REnc.All.IndexOf(e);
+    internal static int IndexOf(REnc e) => REnc.All.IndexOf(e ?? REnc.Utf8);
 
-    internal static REnc At(int i) =>
-        i switch
-        {
-            0 => REnc.Binary,
-            1 => REnc.Utf8,
-            2 => REnc.Ascii,
-            _ => REnc.All[i - 3],
-        };
+    internal static REnc At(int i) => REnc.All[i];
 }

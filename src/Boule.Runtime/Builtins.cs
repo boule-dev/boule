@@ -566,7 +566,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static string Str(Value v) =>
         v.O is RSymbol y ? y.Name
-        : TryStr(v) is { } s ? s.ToString()
+        : TryStr(v) is { } s ? NameText.Name(s)
         : throw Err(CTypeError, $"{Inspect(v)} is not a symbol nor a string");
 
     static RString RS(Value v) => ToStr(v);
@@ -575,9 +575,9 @@ public static partial class RT
 
     static bool Ident(string s) =>
         s.Length > 0
-        && (char.IsLetter(s[0]) || s[0] == '_')
-        && s[..^1].All(c => char.IsLetterOrDigit(c) || c == '_')
-        && (char.IsLetterOrDigit(s[^1]) || s[^1] is '_' or '?' or '!' or '=');
+        && !char.IsAsciiDigit(s[0])
+        && s[..^1].All(IsNameChar)
+        && (IsNameChar(s[^1]) || s[^1] is '?' or '!' or '=');
 
     static readonly HashSet<string> ops =
     [
@@ -602,6 +602,7 @@ public static partial class RT
         ">>",
         "!",
         "=~",
+        "!~",
         "&",
         "|",
         "^",
@@ -610,15 +611,51 @@ public static partial class RT
         "-@",
     ];
 
-    static string InsSym(string s) =>
-        Ident(s)
-        || ops.Contains(s)
-        || s.StartsWith('@') && Ident(s.TrimStart('@'))
-        || s.StartsWith('$')
-            ? ":" + s
-            : ":" + QuotedName(s);
+    /// <summary>As rb_sym_inspect: :name, or :"name" for what a program cannot write otherwise.</summary>
+    static string InspectSymbol(RSymbol y) => IsWritable(y) ? ":" + NameText.Shown(y.Name) : ":" + InspectStr(SymStr(y));
 
-    static RString QuotedName(string s) => InspectStr(SymStr(RSymbol.Get(s)));
+    /// <summary>A key of a Hash, as in {name: 1}.</summary>
+    static string InspectKey(RSymbol y) =>
+        (IsWritable(y) && y.Name[^1] != '=' && y.Name[0] is not ('@' or '$') && !ops.Contains(y.Name) ? NameText.Shown(y.Name) : InspectStr(SymStr(y)).ToString()) + ": ";
+
+    static bool IsWritable(RSymbol y)
+    {
+        var s = y.Name;
+        if (s == "" || y.Text != null && y.Text.Enc != (DefaultInternal ?? DefaultExternal))
+            return false;
+        bool ascii = System.Text.Ascii.IsValid(s);
+        if (!ascii && (y.Text == null && (DefaultInternal ?? DefaultExternal) != REnc.Utf8 || !NameText.Shown(s).EnumerateRunes().All(c => Printable(c.Value))))
+            return false;
+        return s[0] switch
+        {
+            '$' => IsGlobalName(s.AsSpan(1)),
+            '@' => IsName(s.AsSpan(s.StartsWith("@@") ? 2 : 1)),
+            _ => ops.Contains(s) || IsName(s) || s[^1] is '?' or '!' or '=' && IsName(s.AsSpan(..^1)),
+        };
+    }
+
+    static bool IsNameChar(char c) => char.IsAsciiLetterOrDigit(c) || c is '_' or >= '\x80';
+
+    static bool IsName(ReadOnlySpan<char> s)
+    {
+        if (s.IsEmpty || char.IsAsciiDigit(s[0]))
+            return false;
+        foreach (char c in s)
+            if (!IsNameChar(c))
+                return false;
+        return true;
+    }
+
+    /// <param name="s">Without the $.</param>
+    static bool IsGlobalName(ReadOnlySpan<char> s) =>
+        s switch
+        {
+            [] => false,
+            [var c] when "~*$?!@/\\;,.=:<>\"&`'+0".Contains(c) => true,
+            ['-', var c] => IsNameChar(c),
+            [>= '1' and <= '9', ..] => !s.ContainsAnyExceptInRange('0', '9'),
+            _ => IsName(s),
+        };
 
     [CompiledCode(1)]
     public static Value SrcEnc(string name) => REnc.Find(name) ?? REnc.Utf8;
@@ -718,7 +755,7 @@ public static partial class RT
             case RString s:
                 return InspectStr(s).ToString();
             case RSymbol y:
-                return InsSym(y.Name);
+                return InspectSymbol(y);
             case RArray a:
                 return "[" + string.Join(", ", a.ToArray().Select(Inspect)) + "]";
             case RHash h:
@@ -731,11 +768,7 @@ public static partial class RT
                                 .Select(e =>
                                     (
                                         e.K.O is RSymbol y
-                                            ? (
-                                                Ident(y.Name) && y.Name[^1] != '='
-                                                    ? y.Name
-                                                    : QuotedName(y.Name).ToString()
-                                            ) + ": "
+                                            ? InspectKey(y)
                                             : Inspect(e.K) + " => "
                                     ) + Inspect(e.V)
                                 )
@@ -793,7 +826,7 @@ public static partial class RT
             return (long)r;
         }
         if (a.O is RSymbol p && b.O is RSymbol q)
-            return (long)Math.Sign(string.CompareOrdinal(p.Name, q.Name));
+            return p.Text == null && q.Text == null ? (long)Math.Sign(string.CompareOrdinal(p.Name, q.Name)) : Cmp(SymStr(p), SymStr(q));
         if (a.O is RArray c && Plain(b).O is RArray d)
             return Nested(c, d, 1, (Value)(long)c.Count.CompareTo(d.Count), () => Whole(c, d, static (c, d) =>
             {
@@ -913,7 +946,7 @@ public static partial class RT
     /// <summary>Names of methods that only Boule's own code calls start with __ and do not end so.</summary>
     static bool IsInternalName(string n) => n[0] == '_' && n.StartsWith("__", StringComparison.Ordinal) && !n.EndsWith("__", StringComparison.Ordinal);
 
-    internal static Value V(string s) => new RString(s);
+    internal static Value V(string s) => NameText.Text(s);
 
     internal static RString Frozen(RString s)
     {
@@ -1413,7 +1446,7 @@ public static partial class RT
             var (e, f) = BLocal(binding, name);
             if (f == null)
             {
-                EvalB(new RString(name + " = nil"), binding, "(eval)", 1, null, true);
+                EvalB(NameText.Text(name + " = nil"), binding, "(eval)", 1, null, true);
                 (e, f) = BLocal(binding, name);
             }
             CapturedLocal.Slot(e, f).Set(a[1]);
@@ -1749,7 +1782,7 @@ public static partial class RT
             if (v.Sign < 0 || v > uint.MaxValue)
                 throw Err(
                     CRangeError,
-                    v.Sign < 0 || s.O == null
+                    v <= long.MaxValue
                         ? $"{v} out of char range"
                         : "bignum out of char range"
                 );
@@ -2117,7 +2150,7 @@ public static partial class RT
 
     static Value MName(RMatch m, string n)
     {
-        if (!m.R.X.Names.TryGetValue(n, out var l))
+        if (!m.R.X.Names.TryGetValue(NameText.Shown(n), out var l))
             throw Err(CIndexError, "undefined group name reference: " + n);
         for (int i = l.Count - 1; i >= 0; i--)
             if (m.G[2 * l[i] + 1] >= 0)
@@ -2135,7 +2168,7 @@ public static partial class RT
                 : -1; // counting from the end does not reach the whole match
         }
         var n = Str(v);
-        if (!m.R.X.Names.TryGetValue(n, out var l))
+        if (!m.R.X.Names.TryGetValue(NameText.Shown(n), out var l))
             throw Err(CIndexError, "undefined group name reference: " + n);
         // of several groups with the name the last that matched
         for (int i = l.Count - 1; i > 0; i--)
@@ -2144,7 +2177,7 @@ public static partial class RT
         return l[0];
     }
 
-    static RString Subj(Value v) => v.O is RSymbol y ? new RString(y.Name) : RS(v);
+    static RString Subj(Value v) => v.O is RSymbol y ? SymStr(y) : RS(v);
 
     public static byte[] SubTpl(RMatch m, RString t)
     {
@@ -2178,7 +2211,8 @@ public static partial class RT
             else if (c == 'k' && i + 1 < s.Length && s[i + 1] == '<')
             {
                 int e = s[i..].IndexOf((byte)'>');
-                var n = Encoding.UTF8.GetString(s[(i + 2)..(i + e)]);
+                var name = s[(i + 2)..(i + e)];
+                var n = m.R.Enc.Decode(name) ?? Encoding.UTF8.GetString(name);
                 put(int.TryParse(n, out int k) ? m.Grp(k) : MName(m, n));
                 i += e;
             }
@@ -2211,13 +2245,13 @@ public static partial class RT
         D0(M, "regexp", s => T(s).R);
         foreach (var n in new[] { "size", "length" })
             D0(M, n, s => (long)T(s).R.X.NG + 1);
-        D0(M, "names", s => new RArray(T(s).R.X.Names.Keys.Select(V).ToArray()));
+        D0(M, "names", s => new RArray(T(s).R.X.Names.Keys.Select(n => GroupName(T(s).R, n)).ToArray()));
         DN(M, "named_captures", (s, b, a) =>
         {
             var h = new RHash();
             bool sy = a.Length > 0 && a[0].O is RHash;
             foreach (var k in T(s).R.X.Names.Keys)
-                h.Set(sy ? RSymbol.Get(k) : V(k), MName(T(s), k));
+                h.Set(GroupName(T(s).R, k) is var name && sy ? RSymbol.Of((RString)name.O) : name, MName(T(s), k));
             return h;
         });
         F1 bg(int o, bool by) =>
@@ -2376,6 +2410,7 @@ public static partial class RT
             return n;
         });
         D0(Y, "to_sym", s => s);
+        Also(Y, "to_sym", "intern");
         Def(Y, "to_proc", new Scoped(0, 0, (active, s, b, a) => CodeProc.FromSym(ToS(s), active)));
         D0(Y, "inspect", s => V(BuiltinInspect(s)));
         D0(Y, "length", s => (long)SymStr((RSymbol)s.O).Chars());

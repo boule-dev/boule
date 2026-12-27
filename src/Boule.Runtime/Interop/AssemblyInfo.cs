@@ -5,3 +5,4 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Boule.StandardLibrary")]
 [assembly: InternalsVisibleTo("Boule.CApi")]
 [assembly: InternalsVisibleTo("Boule.CApi.Tests")]
+[assembly: InternalsVisibleTo("Boule.Hosting.Tests")]

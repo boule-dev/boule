@@ -36,7 +36,7 @@ public static partial class RT
     static void WarnAs(string category, string message)
     {
         var at = Backtrace.Current(0).Find(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";
-        WarnWith(Main, new RString(at + "warning: "), new RArray([new RString(message)]), RSymbol.Get(category));
+        WarnWith(Main, new RString(at + "warning: "), new RArray([NameText.Text(message)]), RSymbol.Get(category));
     }
 
     /// <summary>Runs the Hash#default a subclass may have overridden; null when it is the built-in one.</summary>

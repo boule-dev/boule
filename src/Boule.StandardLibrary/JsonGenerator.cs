@@ -314,7 +314,7 @@ sealed class JsonWriter
                     continue;
                 case RSymbol symbol:
                     if (state.Strict)
-                        WriteAnyString(new RString(symbol.Name));
+                        WriteAnyString(NameText.Text(symbol.Name));
                     else
                         WriteOther(o);
                     return;
@@ -533,7 +533,7 @@ sealed class JsonWriter
                 first = false;
 
                 var name =
-                    key.O is RSymbol symbol ? new RString(symbol.Name)
+                    key.O is RSymbol symbol ? NameText.Text(symbol.Name)
                     : key.O is RString s && s.Class == CString ? s
                     : KeyText(key);
                 var text = Encoded(name, converted, true);
