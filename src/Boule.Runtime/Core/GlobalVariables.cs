@@ -102,7 +102,7 @@ public static partial class RT
     }
 
     /// <summary>$VERBOSE</summary>
-    static Value Verbose
+    internal static Value Verbose
     {
         get => verbose.Value;
         set => verbose.Value = value;

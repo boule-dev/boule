@@ -87,7 +87,7 @@ public static partial class RT
             if (p == format.Length)
                 throw Err(CArgumentError, $"invalid format: {Encoding.Latin1.GetString(format)}");
             if (width > 1024L * 1024 * whole)
-                throw SystemError(34, Encoding.Latin1.GetString(format)); // ERANGE
+                throw SystemError(34, "- " + Encoding.Latin1.GetString(format)); // ERANGE
 
             void Number(long n, char usual, int digits)
             {

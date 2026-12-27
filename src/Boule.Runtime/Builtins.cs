@@ -661,10 +661,20 @@ public static partial class RT
                 return (long)Math.Sign(BI(a).CompareTo(BI(b)));
             double x = DD(a),
                 y = DD(b);
+            if (IsI(a) != IsI(b)) // a large Integer is an infinity as a double
+                (x, y) = (IsI(a) && double.IsInfinity(y) ? 0 : x, IsI(b) && double.IsInfinity(x) ? 0 : y);
             return double.IsNaN(x) || double.IsNaN(y) ? Nil : (long)x.CompareTo(y);
         }
         if (IsN(a))
+        {
+            if (a.IsFlo && double.IsInfinity(a.D) && Responds(b, "infinite?"))
+            {
+                // another kind of infinity, such as Date::Infinity
+                var infinite = Send(b, "infinite?");
+                return Truthy(infinite) && BI(infinite).Sign == Math.Sign(a.D) ? 0L : (long)Math.Sign(a.D);
+            }
             return CompareCoerced(a, b);
+        }
         if (a.O is RString s && b.O is RString t)
         {
             int r = Math.Sign(s.Sp.SequenceCompareTo(t.Sp));

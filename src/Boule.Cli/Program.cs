@@ -93,6 +93,7 @@ static class Program
                 return BuildFile(Bootstrap.PreludeSource, FrameInfo.Prelude, args[1], false);
             case "build-rubylib" when args.Length == 3: // the same
                 Boot();
+                Bootstrap.LoadPrelude(); // literals such as 1/2r are made with its classes
                 return BuildRubyLibrary(args[1], args[2]);
             default:
                 Console.Error.WriteLine(Usage);

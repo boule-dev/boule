@@ -334,22 +334,37 @@ public static partial class RT
     /// <param name="wrap">The module that gets the constants and methods the file defines, instead of Object.</param>
     static void RunFile(string file, string name, RClass wrap)
     {
-        Code code;
-        if (Packed.TryGetValue(file, out var packed))
-            code = packed();
-        else if (!file.StartsWith(Library + "/", StringComparison.Ordinal) || (code = Host.LibraryFile(file[(Library.Length + 1)..])) == null)
+        var match = LastMatch; // $~ in the file is another one
+        try
         {
-            byte[] source;
-            try
-            {
-                source = File.ReadAllBytes(file);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                throw CannotLoad(name);
-            }
-            code = Host.CompileFile(source, file);
+            Run(CodeOf(file, name), wrap);
         }
+        finally
+        {
+            LastMatch = match;
+        }
+    }
+
+    static Code CodeOf(string file, string name)
+    {
+        if (Packed.TryGetValue(file, out var packed))
+            return packed();
+        if (file.StartsWith(Library + "/", StringComparison.Ordinal) && Host.LibraryFile(file[(Library.Length + 1)..]) is { } compiled)
+            return compiled;
+        byte[] source;
+        try
+        {
+            source = File.ReadAllBytes(file);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw CannotLoad(name);
+        }
+        return Host.CompileFile(source, file);
+    }
+
+    static void Run(Code code, RClass wrap)
+    {
         if (wrap == null)
         {
             code.Call0(Main, null);
