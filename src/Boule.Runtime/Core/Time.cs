@@ -139,7 +139,18 @@ public static partial class RT
         return (age * 400 + year + (month <= 2 ? 1 : 0), month, ofYear - (153 * months + 2) / 5 + 1);
     }
 
-    internal static Clock ClockOf(long seconds)
+    internal const long SecondsIn400Years = 146097L * 86400; // then the calendar repeats itself, and the days of the week as well
+
+    internal static Clock ClockOf(Int128 seconds)
+    {
+        if (seconds < 1L << 62 && seconds > -(1L << 62))
+            return ClockOf((long)seconds);
+        var ages = seconds / SecondsIn400Years;
+        var clock = ClockOf((long)(seconds - ages * SecondsIn400Years));
+        return clock with { Year = clock.Year + (long)ages * 400 };
+    }
+
+    static Clock ClockOf(long seconds)
     {
         long days = FloorDiv(seconds, 86400);
         int ofDay = (int)(seconds - days * 86400);
@@ -154,6 +165,13 @@ public static partial class RT
             WeekDay(days),
             (int)(days - DaysFrom1970(year, 1, 1)) + 1
         );
+    }
+
+    /// <summary>In seconds since 1970, in UTC. For any year, but Instant cannot hold all of them.</summary>
+    static Int128 MidnightOf(long year, int month, int day)
+    {
+        long ages = year / 400;
+        return (Int128)ages * SecondsIn400Years + DaysFrom1970(year - ages * 400, month, day) * 86400;
     }
 
     // ---- numbers
@@ -202,7 +220,7 @@ public static partial class RT
     }
 
     /// <summary>An Integer if it is whole.</summary>
-    static Value NumberOf(Instant v) => v.IsWhole ? v.Seconds : RationalOf(v);
+    static Value NumberOf(Instant v) => v.IsWhole ? Big(v.Seconds) : RationalOf(v);
 
     static double FloatOf(Instant v)
     {
@@ -279,17 +297,16 @@ public static partial class RT
         Responds(t.Class.Real(), "find_timezone") ? Send(t.Class.Real(), "find_timezone", name) : Nil;
 
     /// <summary>A Time for the methods of time zone objects, which reads as UTC.</summary>
-    static TimeObj PlainTime(long seconds)
+    static TimeObj PlainTime(Int128 seconds)
     {
         var t = new TimeObj(CTime);
         t.SetUtc(new(seconds, 0));
         return t;
     }
 
-    static long SecondsIn(Value v) =>
+    static Int128 SecondsIn(Value v) =>
         v.O is TimeObj t ? t.At.Seconds
-        : IsI(v) ? ToLong(v)
-        : ToLong(Send(v, "to_i"));
+        : Instant.Of(BI(ToInteger(IsI(v) ? v : Send(v, "to_i"))), 1).Seconds;
 
     static bool ZoneIsDst(Value zone, TimeObj plain) => Responds(zone, "dst?") && Truthy(Send(zone, "dst?", plain));
 
@@ -300,7 +317,7 @@ public static partial class RT
             return false;
         var plain = PlainTime(at.Seconds);
         var local = Send(zone, "utc_to_local", plain);
-        long seconds = SecondsIn(local);
+        var seconds = SecondsIn(local);
         if (local.O is TimeObj { Mode: TimeObj.Modes.Fixed } shown)
             seconds += shown.Offset.Seconds;
         t.SetZoned(at, ValidOffset(new(seconds - at.Seconds, 0)), zone, ZoneIsDst(zone, plain));
@@ -381,10 +398,7 @@ public static partial class RT
                 Check(Second, 0, Hour == 24 ? 0 : 60, "sec");
                 if (Fraction.Seconds != 0)
                     throw Err(CArgumentError, "subsecx out of range");
-                if (Math.Abs(Year) > 50_000_000_000)
-                    throw Err(CRangeError, "argument out of Time range");
-                return new Instant(DaysFrom1970(Year, Month, Day) * 86400 + Hour * 3600 + Minute * 60 + Second, 0)
-                    + Fraction;
+                return new Instant(MidnightOf(Year, Month, Day) + Hour * 3600 + Minute * 60 + Second, 0) + Fraction; // + checks the range
             }
         }
     }
@@ -445,7 +459,7 @@ public static partial class RT
         if (second.O is RString)
             return w with { Second = Field(second, 6) };
         var exact = Exact(second);
-        return w with { Second = Field(exact.Seconds, 6), Fraction = exact.Subsecond };
+        return w with { Second = Field(Big(exact.Seconds), 6), Fraction = exact.Subsecond };
     }
 
     /// <summary>Time.utc and Time.local: with an argument for microseconds, or the ten that to_a returns.</summary>
@@ -725,7 +739,7 @@ public static partial class RT
         Get("nsec tv_nsec", t => (long)t.At.Nanoseconds);
         Get("usec tv_usec", t => (long)(t.At.Nanoseconds / 1000));
         Get("subsec", t => NumberOf(t.At.Subsecond));
-        Get("to_i tv_sec", t => t.At.Seconds);
+        Get("to_i tv_sec", t => Big(t.At.Seconds));
         Get("to_f", t => FloatOf(t.At));
         Get("to_r", t => RationalOf(t.At));
         Get("isdst dst?", t => t.Dst);

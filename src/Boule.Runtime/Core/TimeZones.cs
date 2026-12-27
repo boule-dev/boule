@@ -12,7 +12,26 @@ public readonly record struct ZonePeriod(int Offset, bool Dst, string Name);
 /// </summary>
 public abstract class TimeZone
 {
-    public abstract ZonePeriod At(long utc);
+    /// <param name="utc">Not so large that adding a few days would overflow.</param>
+    protected abstract ZonePeriod At(long utc);
+
+    public ZonePeriod At(Int128 utc) => At(Near(utc, out _));
+
+    /// <summary>
+    /// The same if it is not too large. Otherwise a moment that all zones treat like the given one, as the calendar repeats itself after 400 years.
+    /// </summary>
+    static long Near(Int128 utc, out Int128 left)
+    {
+        const long far = 1L << 61;
+        if (utc < far && utc > -far)
+        {
+            left = 0;
+            return (long)utc;
+        }
+        long near = (long)(utc % RT.SecondsIn400Years) + (utc > 0 ? 1 : -1) * 1000 * RT.SecondsIn400Years;
+        left = utc - near;
+        return near;
+    }
 
     static Tuple<string, TimeZone> known; // one object, for threads
 
@@ -64,7 +83,9 @@ public abstract class TimeZone
 
     /// <summary>The moment at which clocks show local, given as seconds as if it were UTC.</summary>
     /// <param name="dst">Whether to take the first of two such moments, when clocks are set back. CRuby takes the second one if it is not told.</param>
-    public long ToUtc(long local, bool dst)
+    public Int128 ToUtc(Int128 local, bool dst) => ToUtc(Near(local, out var left), dst) + left;
+
+    long ToUtc(long local, bool dst)
     {
         const long Day = 86400;
         // no zone changes its offset twice within these two days, or not so that it matters
@@ -84,7 +105,7 @@ public abstract class TimeZone
 
     sealed class NetZone(TimeZoneInfo zone) : TimeZone
     {
-        public override ZonePeriod At(long utc)
+        protected override ZonePeriod At(long utc)
         {
             var at = DateTimeOffset.FromUnixTimeSeconds(
                 Math.Clamp(utc, DateTimeOffset.MinValue.ToUnixTimeSeconds() + 86400, DateTimeOffset.MaxValue.ToUnixTimeSeconds() - 86400)
@@ -100,7 +121,7 @@ public abstract class TimeZone
     /// </summary>
     sealed class MacZone(TimeZone zone) : TimeZone
     {
-        public override ZonePeriod At(long utc) => zone.At(utc < int.MinValue ? 0 : utc);
+        protected override ZonePeriod At(long utc) => zone.At(utc < int.MinValue ? 0 : utc);
     }
 
     /// <summary>A compiled zone file (RFC 9636).</summary>
@@ -166,7 +187,7 @@ public abstract class TimeZone
         static int Length(byte[] b, int start, int size) =>
             Counts(b, start) is var n ? 44 + n[3] * (size + 1) + n[4] * 6 + n[5] + n[2] * (size + 4) + n[1] + n[0] : 0;
 
-        public override ZonePeriod At(long utc)
+        protected override ZonePeriod At(long utc)
         {
             if (changes.Length == 0 || utc >= changes[^1])
                 return rest?.At(utc) ?? (changes.Length == 0 ? first : periods[kinds[^1]]);
@@ -240,7 +261,7 @@ public abstract class TimeZone
             return rule;
         }
 
-        public override ZonePeriod At(long utc)
+        protected override ZonePeriod At(long utc)
         {
             if (summer.Name == null)
                 return standard;

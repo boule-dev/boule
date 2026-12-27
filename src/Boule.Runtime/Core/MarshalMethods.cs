@@ -128,13 +128,13 @@ public static partial class RT
             var beyond = new BigInteger(s.AsSpan(from, n), isUnsigned: true);
             year = year == FirstDumpedYear ? year - beyond : year + beyond;
         }
-        if (BigInteger.Abs(year) > 200_000_000_000) // so that seconds fit into 64 bits
+        if (BigInteger.Abs(year) > long.MaxValue / 2)
             throw Err(CRangeError, "year too big to load");
         int month = (int)(p >> 10 & 15);
         if (month >= 12)
             (month, year) = (month - 12, year + 1);
-        long seconds =
-            DaysFrom1970((long)year, month + 1, (int)(p >> 5 & 31)) * 86400
+        var seconds =
+            MidnightOf((long)year, month + 1, (int)(p >> 5 & 31))
             + (p & 31) * 3600
             + (q >> 26) * 60
             + (q >> 20 & 63);

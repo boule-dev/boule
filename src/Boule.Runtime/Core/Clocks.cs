@@ -101,7 +101,7 @@ public static partial class RT
         };
         if (name.StartsWith("float_"))
             return factor == 1_000_000_000 ? throw Err(CArgumentError, $"unexpected unit: {name}")
-                : t.Seconds * (double)factor + t.Nanoseconds / (1e9 / factor);
+                : (double)t.Seconds * factor + t.Nanoseconds / (1e9 / factor);
         return Big((System.Numerics.BigInteger)t.Seconds * factor + t.Nanoseconds / (1_000_000_000 / factor));
     }
 

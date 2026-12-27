@@ -77,6 +77,21 @@ require "json"; r = Random.new(5); sum = 0
   t = JSON.generate(x); sum = (sum * 31 + t.sum) % 2**61; puts t if i % 100 < 5; p [x, t] if t.to_f != x
 end
 p sum, JSON.generate([5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 1e23, 9e15, 1e15, 1e14, 0.1 + 0.2, 100.0, -0.0, 123456789012345680.0, 1e-7, 5e-5])
+### time_far
+[2**63, -2**63, 2**63 - 1, 2**64, -2**64, 2**70, 10**20].each { |n| p((Time.at(n).utc rescue [$!.class, $!.message])) }
+p Time.at(2**63).to_i, Time.at(-2**63, in: "+09:00"), Time.at(2**63, 5, :nsec).utc.nsec, (Time.at(2**63) - Time.at(0)), Time.at(2**63.0) rescue p $!
+t = Time.at(2**63).utc; p t.year, t.yday, t.wday, t + 1, t.strftime("%s %Y-%m-%d"), t.to_r, Marshal.load(Marshal.dump(t)) == t rescue p $!
+p Time.utc(10**9), Time.utc(-10**9, 2, 3), Time.utc(300_000_000_000).to_i rescue p $!
+def t = yield rescue [$!.class, $!.message]
+r = Random.new(3)
+["UTC", "Asia/Taipei"].each { |z| ENV["TZ"] = z
+ 170.times { |i| n = r.rand(-(2**(20 + i % 66))..2**(20 + i % 66)); x = Time.at(n)
+  puts [n, x.inspect, x.utc_offset, x.dst?, x.zone, x.utc.to_a, x.strftime("%G-%V %C %y %s %j %U"), x.xmlschema].join(" ") if x.year.abs < 2**60
+  y = x.year; m = r.rand(1..12); d = r.rand(1..28); h = r.rand(24)
+  l = Time.local(y, m, d, h, 30); puts [l.to_i, l, (l + 86400 * 100).to_s, l - x, (l <=> x)].join(" ")
+  w = Time.new(y, m, d, h, 0, 1.5r, "+09:30"); puts [w.to_r, w.inspect, w.round, Marshal.load(Marshal.dump(w)) == w, Marshal.dump(w).sum].join(" ")
+ } }
+p t { Time.at(2**62.5) }, t { Time.at(-1.0e20) }, t { Time.at(Rational(2**90, 2**7+1)) }, t { Time.utc(10**12, 2, 29).to_s }, t { Time.new("99999999999999-01-02 03:04:05Z") }
 ### reopen_standard_streams
 require "tempfile"
 def t1(flush)

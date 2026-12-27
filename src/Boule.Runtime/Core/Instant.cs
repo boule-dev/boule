@@ -6,10 +6,16 @@ namespace Boule.Runtime;
 /// An exact number of seconds since 1970, or between two moments. Ruby keeps any fraction, as in Time.at(1/3r), so .NET's
 /// DateTime, which counts tenths of a microsecond in the years 1 to 9999, is not enough.
 /// </summary>
+/// <param name="Seconds">Within Limit, so that the year fits into a long.</param>
 /// <param name="Rest">What is left below a nanosecond, in nanoseconds; null for nothing, which it nearly always is.</param>
-public readonly record struct Instant(long Seconds, int Nanoseconds, Instant.Fraction Rest = null) : IComparable<Instant>
+public readonly record struct Instant(Int128 Seconds, int Nanoseconds, Instant.Fraction Rest = null) : IComparable<Instant>
 {
     const long Billion = 1_000_000_000;
+
+    static readonly Int128 Limit = Int128.One << 86; // 2.5 * 10**18 years
+
+    static Int128 Checked(Int128 seconds) =>
+        seconds < Limit && seconds > -Limit ? seconds : throw RT.Err(RT.CRangeError, "argument out of Time range");
 
     /// <summary>In lowest terms, between 0 and 1.</summary>
     public sealed record Fraction(BigInteger Over, BigInteger Under);
@@ -19,12 +25,13 @@ public readonly record struct Instant(long Seconds, int Nanoseconds, Instant.Fra
     {
         var whole = Floor(over * Billion, under, out var rest);
         var seconds = Floor(whole, Billion, out var nanoseconds);
-        if (seconds < long.MinValue / 4 || seconds > long.MaxValue / 4) // room for time zones
-            throw RT.Err(RT.CRangeError, "argument out of Time range");
+        if (BigInteger.Abs(seconds) > (BigInteger)Limit)
+            seconds = (BigInteger)Limit; // for the error
+        var checkedSeconds = Checked((Int128)seconds);
         if (rest.IsZero)
-            return new((long)seconds, (int)nanoseconds);
+            return new(checkedSeconds, (int)nanoseconds);
         var g = BigInteger.GreatestCommonDivisor(rest, under);
-        return new((long)seconds, (int)nanoseconds, new(rest / g, under / g));
+        return new(checkedSeconds, (int)nanoseconds, new(rest / g, under / g));
     }
 
     static BigInteger Floor(BigInteger a, BigInteger b, out BigInteger rest)
@@ -56,7 +63,7 @@ public readonly record struct Instant(long Seconds, int Nanoseconds, Instant.Fra
         if (a.Rest == null && b.Rest == null)
         {
             int n = a.Nanoseconds + b.Nanoseconds; // below 2 billion
-            return n < Billion ? new(a.Seconds + b.Seconds, n) : new(a.Seconds + b.Seconds + 1, (int)(n - Billion));
+            return n < Billion ? new(Checked(a.Seconds + b.Seconds), n) : new(Checked(a.Seconds + b.Seconds + 1), (int)(n - Billion));
         }
         var (x, y) = (a.Ratio, b.Ratio);
         return Of(x.Over * y.Under + y.Over * x.Under, x.Under * y.Under);

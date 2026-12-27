@@ -89,14 +89,14 @@ public static partial class RT
             if (width > 1024L * 1024 * whole)
                 throw SystemError(34, "- " + Encoding.Latin1.GetString(format)); // ERANGE
 
-            void Number(long n, char usual, int digits)
+            void Number(Int128 n, char usual, int digits)
             {
                 if (noPadding)
                     digits = 1;
                 else if (width > 0)
                     digits = (int)width;
                 bool zeros = (pad == '\0' ? usual : pad) == '0';
-                var s = Math.Abs(n).ToString();
+                var s = Int128.Abs(n).ToString();
                 Ascii(
                     n >= 0 ? s.PadLeft(digits, zeros ? '0' : ' ')
                     : zeros ? "-" + s.PadLeft(digits - 1, '0')
@@ -255,7 +255,7 @@ public static partial class RT
             void Offset()
             {
                 bool utc = t.Mode == TimeObj.Modes.Utc;
-                long seconds = t.Offset.Round(0, MidpointRounding.AwayFromZero).Seconds;
+                long seconds = (long)t.Offset.Round(0, MidpointRounding.AwayFromZero).Seconds; // below a day
                 char sign = seconds < 0 || utc && noPadding ? '-' : '+';
                 seconds = Math.Abs(seconds);
                 int hours = (int)(seconds / 3600),
