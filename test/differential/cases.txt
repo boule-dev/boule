@@ -3636,3 +3636,74 @@ class Own; def instance_eval(*a) = Fiber.yield(a.size) + 1; end
 [-> { f { Fiber.yield 4; 5 } }, -> { h { Fiber.yield 4; 5 } }, -> { c(1) { Fiber.yield 4; 5 } }, -> { own("x") }].each { |x| fb = Fiber.new(&x); p [fb.resume, fb.resume(8)] }
 p f { @v }, h { self + 1 }, f { break 9 }, f { next 8 }, c(nil) { 1 }, (f("1") { } rescue $!.message), f("@v")
 def r; f { return 6 }; 0; end; p r
+### lazy_methods
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end
+class Y; include Enumerable; def each(*a); yield; yield 1; yield 2, 3; yield nil; yield [4, 5]; yield(*a) if a.any?; :done; end; def inspect = "Y"; end
+y = Y.new
+%i[map collect flat_map collect_concat select filter find_all filter_map reject take_while drop_while uniq with_index each_with_index].each do |m|
+  t { [m, y.lazy.__send__(m) { |*a| a }.to_a] }; t { [m, y.lazy.__send__(m) { |a, b| b }.to_a] }; t { [m, y.lazy.__send__(m) { |a| a }.to_a] }
+  t { [m, y.lazy.__send__(m).inspect[0, 45]] }
+  t { y.lazy.__send__(m) { |a, b| a }.each { |*q| p q } }
+  t { y.lazy.__send__(m) { |a, b| true }.map { |*q| q }.to_a }
+  t { (1..3).lazy.__send__(m) { |a, b| a }.inspect }; t { (1..3).lazy.__send__(m) { |a, b| a }.size }
+  t { (1..3).lazy.to_enum(m).inspect }
+  t { (1..3).lazy.to_enum(m).each { |a, b| a.odd? } }
+end
+t { y.lazy.zip([1, 2]).to_a }; t { y.lazy.zip([1, 2], 7..8).to_a }; t { y.lazy.zip([1, 2], 7..8).map { |*a| a }.to_a }; t { y.lazy.zip(3) }; t { y.lazy.zip([1]) { |x| p x } }
+t { y.lazy.zip }; t { y.lazy.zip.to_a }; t { (1..3).lazy.zip([4], 5..6) }
+t { y.lazy.compact.to_a }; t { y.lazy.uniq.to_a }; t { y.lazy.grep(Integer).to_a }; t { y.lazy.grep_v(nil) { |x| [x] }.to_a }; t { %w[a1 b c2].lazy.grep(/\d/) { $~[0] }.to_a }
+t { y.lazy.take(3).map { |*a| a }.to_a }; t { y.lazy.drop(2).map { |*a| a }.to_a }; t { y.lazy.each { |*a| p a } }; t { y.lazy.each(9).to_a }; t { y.lazy.each(9) { |*a| p a } }; t { y.lazy.each(8, 9) }
+t { y.lazy.eager }; t { y.lazy.eager.to_a }; t { (1..3).lazy.eager.size }; t { (1..3).lazy.eager.map { _1 * 2 } }; t { (1..3).lazy.eager.class }; t { (1..3).lazy.select { true }.eager.size }
+[0, 2, 5, 2.7, -1, "a", nil, 2**70].each { |n| t { (1..4).lazy.take(n).size }; t { (1..4).lazy.take(n) }; t { (1..4).lazy.take(n).to_a }; t { (1..4).lazy.drop(n).size }; t { (1..4).lazy.drop(n) }; t { (1..4).lazy.drop(n).to_a }; t { (1..4).lazy.with_index(n).to_a }; t { (1..4).lazy.with_index(n) } }
+t { (1..).lazy.take(3).size }; t { (1..).lazy.drop(3).size }; t { (1..Float::INFINITY).lazy.map { _1 }.size }; t { y.lazy.take(2).size }
+t { a = []; r = (1..4).lazy.map { |x| a << x; x }.take(2).to_a; [a, r] }; t { a = []; (1..4).lazy.map { |x| a << x; x }.take(0).to_a; a }; t { a = []; (1..4).lazy.map { |x| a << x; x }.take(2).drop(1).first(1); a }
+t { a = []; (1..4).lazy.map { |x| a << x; x }.take(5).first(2); a }; t { (1..4).lazy.take(2).take(1).to_a }; t { (1..4).lazy.take(2).flat_map { [_1] * 3 }.take(4).to_a }; t { (1..4).lazy.take(0).flat_map { [1] }.each { } }
+### lazy_new_and_others
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end
+class Y; include Enumerable; def each(*a); yield; yield 1; yield 2, 3; yield nil; yield [4, 5]; yield(*a) if a.any?; :done; end; def inspect = "Y"; end
+y = Y.new
+e = (1..5).lazy.drop(1).take(2).with_index(3).uniq
+t { [e.to_a, e.to_a, e.next, e.next, e.first, e.first(1), e.force] }; t { e.next }; t { e.rewind.next }; t { e.peek }
+t { Enumerator::Lazy.new([1, 2, 3], 5) { |y, x| y << x << x if x.odd? }.size }; t { Enumerator::Lazy.new([1, 2, 3], -> { 42 }) { |y, x| y << x << x if x.odd? }.size }; t { Enumerator::Lazy.new([1, 2, 3]) { |y, x| y << x << x if x.odd? }.map { _1 + 1 }.to_a }
+t { Enumerator::Lazy.new([1, 2]) { } }; t { Enumerator::Lazy.new([1, 2]) }; t { Enumerator::Lazy.new { } }; t { Enumerator::Lazy.new([1]) { |y, x| y.yield x, 2 }.map { |*a| a }.to_a }; t { Enumerator::Lazy.new(y) { |y, *x| y.yield(*x) }.each(1) { |*a| p a } }; t { Enumerator::Lazy.new([1]) { }.map { }.each { } }
+t { Enumerator::Lazy.new([1]) { }.freeze.__send__(:initialize, [1]) { } }
+%i[chunk slice_before slice_after].each { |m| t { (1..).lazy.__send__(m) { _1 % 3 == 0 }.first(2) }; t { (1..).lazy.__send__(m) { _1 % 3 == 0 }.class } }
+t { (1..).lazy.slice_when { |a, b| b % 3 == 0 }.map(&:sum).first(2) }; t { (1..).lazy.chunk_while { |a, b| b % 3 != 0 }.first(2) }; t { (1..).lazy.slice_before }; t { (1..).lazy.chunk_while }; t { (1..6).lazy.slice_before(3).to_a }; t { (1..3).lazy.chunk.inspect }; t { (1..3).lazy.chunk.size }
+t { (1..).lazy.each_slice(2).first(2) }; t { (1..3).lazy.each_slice(2).size }; t { (1..).lazy.each_cons(2).map(&:sum).first(2) }; t { (1..3).lazy.each_entry.class }; t { (1..3).lazy.with_object([]) }; t { (1..3).lazy.with_object([]).size }; t { (1..3).lazy.with_object([]).map { |a, b| b << a; b.size }.to_a }; t { (1..3).lazy.with_object([]) { |x, a| a << x } }; t { (1..3).lazy.each_with_object(:x) }
+t { (1..3).each_entry.with_object(1) }; t { (1..3).each.with_object(1).to_a }; t { (1..3).each.with_object(1).size }
+t { (1..3).lazy.group_by.class }; t { (1..3).lazy.to_enum(:foo, 1, a: 2) }; t { (1..3).lazy.to_enum(:each_slice, 2) { 7 }.size }; t { (1..3).lazy.enum_for("map") }; t { (1..3).lazy.to_enum(3) }; t { (1..3).lazy.to_enum(:each_slice, 2).map(&:sum).to_a }
+t { (1..3).lazy.lazy.equal?(1) }; t { l = (1..3).lazy; l.lazy.equal?(l) }; t { l = (1..3).lazy; l.each.equal?(l) }; t { l = (1..3).lazy.map { _1 }; l.each.equal?(l) }
+class SL < Enumerator::Lazy; end
+t { SL.new([1]) { |y, x| y << x } }
+t { (1..3).lazy.map(&-> x { x * 2 }).to_a }; t { [[1, 2]].lazy.map(&->(a, b) { a }).to_a }; t { [[1, 2]].each_entry.lazy.map(&->(a, b) { a }).to_a }; t { {a: 1}.lazy.map { |k, v| [k, v] }.to_a }; t { {a: 1}.lazy.select { |k, v| v == 1 }.to_h }; t { {a: 1, b: 2}.lazy.filter_map { |k, v| k if v > 1 }.to_a }; t { {a: 1}.lazy.reject { |k, v| v == 1 }.to_a }
+t { [1, 2].lazy.flat_map { |x| x == 1 ? nil : [] }.to_a }; t { o = Object.new; def o.to_ary = [7, 8]; [1].lazy.flat_map { o }.to_a }; t { [1].lazy.flat_map { {a: 1} }.to_a }; t { [1].lazy.flat_map { [[1, 2]] }.to_a }; t { [1].lazy.flat_map { y.lazy }.map { |*a| a }.to_a }
+t { (1..).lazy.map { |x| x * 2 }.include?(8) }; t { (1..).lazy.flat_map { |x| [x] * x }.uniq.reject(&:even?).with_index.first(3) }; t { (1..).lazy.zip(("a"..)).first(2) }; t { (1..).lazy.find { _1 > 3 } }
+t { (1..3).lazy.each_with_index { |x, i| p [x, i] } }; t { (1..3).lazy.with_index(1) { |x, i| p [x, i] }.map { _1 }.to_a }; t { (1..3).lazy.each_with_index.map { |x, i| x * i }.to_a }; t { (1..3).lazy.each_with_index.each { |x| p x } }
+### lazy_fibers_threads
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end
+class Y; include Enumerable; def each(*a); yield; yield 1; yield 2, 3; yield nil; yield [4, 5]; yield(*a) if a.any?; :done; end; def inspect = "Y"; end
+y = Y.new
+t { [1].each_slice(2).each(3) }; t { Enumerator.new { |y, *a| y << a }.each(1, 2).to_a }; t { Enumerator.new { |y, *a| y << a }.each(1).each(2) { |x| p x }.class }; t { Enumerator.new(-> { 3 }) { }.size }; t { "ab".to_enum(:each_char).size }; t { [1].to_enum(:x, k: 1) }; t { Enumerator.new { }.each(1).size }
+f = Fiber.new { (1..3).lazy.map { |x| Fiber.yield x; x }.select { |x| Fiber.yield(-x); true }.to_a }; 7.times { p f.resume }
+def r; (1..3).lazy.map { |x| return x }.to_a; end; t { r }; t { (1..3).lazy.map { |x| next 5 if x == 2; x }.to_a }; t { (1..3).lazy.map { break 3 }.to_a }; t { (1..3).lazy.map { raise "x" }.first }
+t { Enumerator::Lazy.private_instance_methods(false).sort.grep(/_enum/).size }; t { (1..3).lazy._enumerable_map { } }
+%i[map collect flat_map collect_concat select filter find_all filter_map reject take_while drop_while].each { |m| t { [1].lazy.__send__(m) } }
+l = (1..).lazy.map { |x| x * 2 }.select { |x| x % 3 == 0 }.with_index.zip(1..).uniq.take(200)
+want = l.to_a
+p 8.times.map { Thread.new { 20.times.all? { l.to_a == want } } }.map(&:value)
+%i[each_slice each_cons].each { |m| t { l.__send__(m, 2).first(1) } }
+t { ("a".."c").each.size }; t { (1..2.5).size }; t { (0.5..2).size }; t { (nil..1).size }; t { loop.size }; t { loop.lazy.take(4).size }
+module Enumerable; def map = :mine; def size = 77; def select = :mine; end
+class Enumerator::Lazy; def take(n) = :mine; def with_index(*) = :mine; end
+t { (1..3).lazy.map { |x| x + 1 }.select(&:even?).to_a }; t { (1..3).lazy.each_with_index.to_a }; t { (1..3).lazy.first(2) }; t { Y.new.lazy.size }
+### lazy_first_and_yielder
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end
+class Bare < BasicObject; include ::Enumerable; def each; yield 1; yield 2, 3; yield 4; end; end
+t { Bare.new.first }; t { Bare.new.first(2) }; t { Bare.new.first(0) }; t { Bare.new.lazy.map { |x| x }.first(2) }
+t { (1..4).lazy.chunk_while { |a, b| b == a + 1 }.inspect.scan("Lazy").size }; t { (1..4).lazy.chunk_while { |a, b| b != 3 }.map(&:sum).to_a }
+t { (1..4).lazy.slice_when { |a, b| b == 3 }.inspect.scan("Lazy").size }
+t { Enumerator::Lazy.new([[1, 2], [3]]) { |y, x| x.each(&y) }.to_a }; t { Enumerator.new { |y| [1, 2].each(&y); {a: 1}.each(&y) }.to_a }
+t { Enumerator.new { |y| y.to_proc.call(1, 2) }.each { |*a| p a }.class }; t { Enumerator.new { |y| y << y.to_proc.lambda? }.to_a }
+class Num; include Comparable; def <=>(o) = 0; end
+class Step < Num; def succ = self; end
+t { (Time.at(0)..Time.at(9)).size }; t { (Time.at(0)..).size }; t { (Num.new..Num.new).size }; t { (Step.new..Step.new).size }; t { ("a"..).size }; t { (1.5..).size }; t { (nil..nil).size }
