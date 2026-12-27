@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- For C extensions of gems. Not used by the command yet: docs/architecture.md, "Objects in C" -->
+  <ItemGroup>
+    <ProjectReference Include="../Boule.Runtime/Boule.Runtime.csproj" />
+  </ItemGroup>
+</Project>
