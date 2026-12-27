@@ -912,20 +912,24 @@ public sealed class Compiler
                 );
                 s.Env = et;
                 envs.Add((s, et));
-                s.EnvC = et.DefineDefaultConstructor(MethodAttributes.Public);
                 foreach (var v in s.Cap)
                     s.F[v] = et.DefineField("v_" + v, typeof(Slot), FieldAttributes.Public);
             }
         }
         foreach (var s in Sc.Values)
-            if (s.Env != null && s.NextEnv() is { } p)
-                s.EnvP = ((TypeBuilder)s.Env).DefineField(
-                    "p",
+            if (s.Env is TypeBuilder et)
+            {
+                if (s.NextEnv() is { Env: TypeBuilder outer })
+                    s.EnvP = et.DefineField("p", outer, FieldAttributes.Public);
+                else if (s.NextEnv() != null)
+                {
                     // .NET cannot find another dynamic assembly by the name in a field's signature, so an eval inside this
                     // eval could not use a field of the exact type
-                    p.Env is TypeBuilder ? p.Env : typeof(Env),
-                    FieldAttributes.Public
-                );
+                    et.SetParent(typeof(EvalEnv));
+                    s.EnvP = typeof(EvalEnv).GetField("p");
+                }
+                s.EnvC = et.DefineDefaultConstructor(MethodAttributes.Public);
+            }
     }
 
     readonly List<(Scope, TypeBuilder)> envs = new();
@@ -990,9 +994,9 @@ public sealed class Compiler
                 or CallNode
                 {
                     receiver: null or SelfNode,
-                    name: "private" or "public" or "protected" or "module_function" or "attr" or "attr_reader" or "attr_writer"
-                        or "attr_accessor" or "define_method" or "eval" or "binding"
+                    name: "eval" or "binding"
                 }
+            || x is CallNode setting && (SetsVisibility(setting) ?? MakesMethods(setting)) != null
         )
             NoteDefinition(s);
         if (x is CallNode called && (Evaluates(called) is not null || EvaluatesOn(called)))
@@ -1066,6 +1070,24 @@ public sealed class Compiler
     }
 
     const string TopLevel = "*toplevel";
+
+    /// <summary>For a bare private, public, protected or module_function, also through send: which one it is.</summary>
+    internal static string SetsVisibility(CallNode c) =>
+        OnSelf(c) is ("private" or "public" or "protected" or "module_function", 0) and var (name, _) && c.block == null ? name : null;
+
+    /// <summary>For a call that makes methods with the visibility of the code around it: attr_reader, define_method or the like.</summary>
+    internal static string MakesMethods(CallNode c) =>
+        OnSelf(c) is ("attr" or "attr_reader" or "attr_writer" or "attr_accessor" or "define_method", _) and var (name, _) ? name : null;
+
+    /// <summary>What a call without another receiver calls, also through send, and the number of arguments.</summary>
+    static (string Name, int Arguments) OnSelf(CallNode c)
+    {
+        var all = (c.arguments as ArgumentsNode)?.arguments ?? [];
+        return c.receiver is not (null or SelfNode) ? default
+            : c.name is not ("send" or "__send__") ? (c.name, all.Length)
+            : all is [SymbolNode or StringNode, ..] ? (Loader.NameIn(all[0]), all.Length - 1)
+            : default;
+    }
 
     /// <summary>
     /// For eval, binding and local_variables, which need the variables around the call: which one it is, and its arguments.
@@ -1491,7 +1513,7 @@ public sealed class Compiler
                 : FrameInfo.Encode(tables[0], tables[1], blocks, starts[0], starts[1])
         );
         var signature =
-            File != FrameInfo.Prelude && node is DefNode or BlockNode or LambdaNode ? new Signature(File, node is LambdaNode { OpenLine: not 0 and var opening } ? opening : node.Line, ParametersOf(prms)) : null;
+            File != FrameInfo.Prelude && node is DefNode or BlockNode or LambdaNode ? new Signature(File, node is LambdaNode { OpenLine: not 0 and var opening } ? opening : node.Line, node is DefNode def ? WordsOf(def) : ParametersOf(prms)) : null;
         if (save != null)
         {
             t.SetCustomAttribute(
@@ -1518,6 +1540,22 @@ public sealed class Compiler
                 Signature = signature,
             };
         return r;
+    }
+
+    /// <summary>The parameters of a method, and whether it uses a block.</summary>
+    internal static string WordsOf(DefNode method)
+    {
+        bool Uses(Node n)
+        {
+            if (n is null or DefNode or ClassNode or ModuleNode or SingletonClassNode)
+                return false;
+            bool uses = n is YieldNode or BlockParameterNode or ForwardingParameterNode or ForwardingArgumentsNode
+                or SuperNode { block: null } or ForwardingSuperNode { block: null };
+            n.Kids(k => uses |= Uses(k));
+            return uses;
+        }
+        var words = ParametersOf(method.parameters);
+        return Uses(method.parameters) || Uses(method.body) ? words : words == "" ? Signature.NoBlock : words + " " + Signature.NoBlock;
     }
 
     /// <summary>The parameters as Signature encodes them.</summary>
@@ -1848,11 +1886,19 @@ sealed partial class Fn
         g.Emit(Ldfld, ef);
         while (c != t)
         {
+            int steps = 0;
+            for (; c != t && c.EnvP.DeclaringType == typeof(EvalEnv); steps++)
+                c = c.NextEnv();
+            if (steps > 0)
+            {
+                I(steps);
+                g.Emit(Call, typeof(EvalEnv).GetMethod("Climb"));
+                g.Emit(Castclass, c.Env);
+                continue;
+            }
             var link = c.EnvP;
             g.Emit(Ldfld, link);
             c = c.NextEnv();
-            if (link.FieldType == typeof(Env))
-                g.Emit(Castclass, c.Env);
         }
     }
 
@@ -5808,6 +5854,14 @@ sealed partial class Fn
 
     bool unw;
 
+    /// <summary>The number of arguments and whether the block is passed on with &amp;, as one number. -1 if a splat decides the arguments.</summary>
+    static int ShapeOf(Node[] arguments, Node block)
+    {
+        if (arguments.Any(x => x is SplatNode or ForwardingArgumentsNode || x is KeywordHashNode h && h.elements.Any(e => e is AssocSplatNode)))
+            return -1;
+        return arguments.Sum(x => x is KeywordHashNode h ? 100 * h.elements.Length : 1) * 2 + (block is BlockArgumentNode ? 1 : 0);
+    }
+
     LocalBuilder BlkArg(Node b, out bool brk, bool literalOnly = false, bool late = false)
     {
         brk = false;
@@ -5935,16 +5989,29 @@ sealed partial class Fn
             return;
         }
         if (
-            c is { receiver: null or SelfNode, name: "attr" or "attr_reader" or "attr_writer" or "attr_accessor" or "define_method" }
+            Compiler.MakesMethods(c) is { } maker
             && !(s.N is DefNode && !s.Block)
             && visible.Add(c)
         )
         {
             CallE(c);
             Self();
-            Str(c.name);
+            Str(maker);
             Home();
             R("DefinedHere");
+            return;
+        }
+        if (Compiler.SetsVisibility(c) is { } visibility && C.File != FrameInfo.Prelude && visible.Add(c))
+        {
+            var method = s;
+            while (method.Block && method.P != null)
+                method = method.P;
+            CallE(c); // the class can have a method of its own with that name
+            Self();
+            Str(visibility);
+            Home();
+            I(method.N is not DefNode ? 2 : s.Block ? 1 : 0);
+            R("VisibilityAround");
             return;
         }
         if (c.receiver == null && c.block == null && av.Length == 0)
@@ -5955,15 +6022,6 @@ sealed partial class Fn
                 g.Emit(Ldnull);
                 g.Emit(Cgt_Un);
                 R("Bool");
-                return;
-            }
-            // in a method they could be anything, and would only change that call
-            if (c.name is "private" or "public" or "protected" or "module_function" && !(s.N is DefNode && !s.Block))
-            {
-                Home();
-                Str(c.name);
-                R("SetVis");
-                Nl();
                 return;
             }
             if (c.name == "__callee__")
@@ -6091,6 +6149,12 @@ sealed partial class Fn
             Guard(p, brk, () =>
             {
                 Look(c.name, r, fc, vc, fresh);
+                if (p != null && C.File != FrameInfo.Prelude)
+                {
+                    L(p);
+                    I(ShapeOf(av, c.block));
+                    R("Given");
+                }
                 L(r);
                 if (p == null)
                     g.Emit(Ldnull);
@@ -6162,6 +6226,12 @@ sealed partial class Fn
             Guard(p, brk, () =>
             {
                 Look(c.name, r, fc, vc, fresh);
+                if (p != null && C.File != FrameInfo.Prelude)
+                {
+                    L(p);
+                    I(ShapeOf(av, c.block));
+                    R("Given");
+                }
                 L(r);
                 if (p == null)
                     g.Emit(Ldnull);
@@ -6358,7 +6428,7 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, bool r
     protected override Code Load() => Compiler.CompileUnit(compiler, def, label, refined);
 
     protected override Signature Signature =>
-        compiler.File == FrameInfo.Prelude ? null : new(compiler.File, def.Line, Compiler.ParametersOf(def.parameters));
+        compiler.File == FrameInfo.Prelude ? null : new(compiler.File, def.Line, Compiler.WordsOf(def));
 
     protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, true);
 }

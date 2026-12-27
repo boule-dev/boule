@@ -336,3 +336,43 @@ class Integer; def to_ary = [self, self + 1]; end
 a, b = 5
 p a, b, [3].map { |c, d| d }
 2.times { |c, d| p d }
+
+### defined_blocks
+x=1
+def w(l) = puts("#{l} #{yield.inspect}")
+w(1) { defined?(begin; x; end) }
+w(2) { defined?((x;)) }
+w(3) { defined?((x)) }
+w(4) { defined?(p(&zz)) }
+w(5) { defined?(p(&:x)) }
+w(6) { defined?(p { zz }) }
+w(7) { defined?(zz { }) }
+w(8) { defined?(x.to_s { }) }
+w(9) { defined?(x.then { zz }.to_s) }
+w(10) { defined?(x.then { zz }.zz) }
+w(11) { defined?(begin; 1; ensure; 2; end) }
+w(12) { defined?(begin; zz; ensure; 2; end) }
+w(13) { defined?(begin; begin; zz; end; end) }
+w(14) { defined?((begin; zz; end)) }
+w(15) { defined?([begin; zz; end]) }
+w(16) { defined?(begin; zz; end.foo) }
+w(17) { defined?(begin; 1;; end.foo) }
+w(18) { defined?(begin; 1; 2; end.foo) }
+w(19) { defined?(begin; x; end.to_s) }
+w(20) { defined?(begin;  end.to_s) }
+w(21) { defined?(x.zz { }) }
+w(22) { defined?(x.zz { }.to_s) }
+w(23) { defined?(x.then(&nil)) }
+w(24) { defined?(x.then(&zz)) }
+w(25) { defined?(super { }) }
+w(26) { defined?(super(&zz)) }
+w(27) { defined?(x.to_s(&zz).to_s) }
+w(28) { defined?(->{}.to_s) }
+### match_operator_for_caller
+def m(x) = ("abc".send(:=~, x); $1)
+def n(x) = ("abc".method(:=~).call(x); $1)
+def o(x) = ("abc" !~ x; $1)
+def q(x) = ("abd" =~ /b(.)/; "abc" =~ x; $1)
+class Own; def =~(s) = (s =~ /a(.)/; 7); end
+p m(/b(.)/), n(/b(.)/), o(/b(.)/), q(/b(.)/), q(Own.new), "abc" =~ Own.new, "abc" !~ Own.new
+begin; "a" =~ "a"; rescue TypeError => e; p e.message; end

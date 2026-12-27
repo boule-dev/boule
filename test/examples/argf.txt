@@ -1,0 +1,7 @@
+1, line 1 of tea: Assam
+2, line 2 of tea: Darjeeling
+3, line 1 of coffee: Arabica
+4, line 2 of coffee: Robusta
+first: Assam
+next file: Arabica
+what is left: "Robusta\n"

@@ -638,6 +638,9 @@ public abstract class Code
     /// <summary>A copy for a block that runs as the body of a class, or in instance_eval; see RT.AsBody.</summary>
     internal bool IsBody;
 
+    /// <summary>Of a method: the code with its def, which a bare private in the method changes.</summary>
+    internal Code Body;
+
     /// <summary>The program in a file that load wrapped in a module.</summary>
     internal bool Wrapped;
 
@@ -895,6 +898,24 @@ public class Env
 
     /// <summary>The call is one of a lambda, so a return in a block inside it ends it.</summary>
     public bool Lambda;
+}
+
+/// <summary>The variables that code given to eval adds to a Binding.</summary>
+public class EvalEnv : Env
+{
+    /// <summary>Those around it. A field of its exact type would not do.</summary>
+    public Env p;
+
+    /// <summary>
+    /// The variables some steps further out. When a Binding has seen hundreds of evals, code that names the type of each step takes
+    /// long to compile.
+    /// </summary>
+    public static Env Climb(Env from, int steps)
+    {
+        for (; steps > 0; steps--)
+            from = System.Runtime.CompilerServices.Unsafe.As<EvalEnv>(from).p;
+        return from;
+    }
 }
 
 // A closure instance is the compiled block object itself: fields = captured env + self.
@@ -1327,6 +1348,7 @@ public sealed class LazyCode(LazyUnit u) : Code
         c.V = V;
         c.Cref = Cref;
         c.Refs = Refs;
+        c.Body = Body;
         c.MadeFrom = u;
         c.DefTarget = DefTarget;
         c.Arity = Arity;
@@ -2541,6 +2563,25 @@ public static partial class RT
             : Vis.Public;
     }
 
+    /// <summary>
+    /// After a bare private or the like in a method. It is for the code around the method, as if it were written there.
+    /// </summary>
+    /// <param name="place">Where the call is: 0 in a method, 1 in a block in a method, 2 outside of methods.</param>
+    [CompiledCode(16)]
+    public static Value VisibilityAround(Value result, Value self, string by, Code from, int place)
+    {
+        // A class can have its own, which probably calls Ruby's with super. Whether it does is not known here
+        if (place != 2 && (ClassOf(self).Find(by) is not { } m || m.Owner != CModule && m.Owner != Sing(Main)))
+            return result;
+        var around = place == 2 ? from : Lexical(from).Body;
+        if (around == null)
+            return result;
+        if (place == 0)
+            Warn($"calling {by} without arguments inside a method may not have the intended effect");
+        SetVis(around, by);
+        return result;
+    }
+
     [CompiledCode(1)]
     public static Value ArrAt(RArray a, int i) => a.Get(i);
 
@@ -2562,7 +2603,7 @@ public static partial class RT
         {
             var own = Lexical(around.Home).Clone();
             (own.DefTarget, own.Single, own.IsBody) = (c, c == null ? new(self) : null, true);
-            (own.VisGiven, own.DefVis, own.ModFunc) = (false, Vis.Public, false);
+            (own.VisGiven, own.DefVis, own.ModFunc, own.Body) = (false, Vis.Public, false, null);
             if (c != null)
                 (own.Cref, own.Owner) = (new Cref(c, own.Cref), c);
             else if (self.O is null or RSymbol or RBig || self.O == FloatTag)
@@ -3110,6 +3151,8 @@ public static partial class RT
             m.V = Vis.Private;
         if (c is Refinement)
             Refinements.NoteName(n);
+        if (preludeDone && m is not Undef && (Truthy(Verbose) || n is "object_id" or "__id__" or "__send__" or "initialize" && !Verbose.IsNil))
+            WarnOfRedefinition(c, n, m);
         c.M[n] = m;
         if (!Booted)
             return;
@@ -3387,6 +3430,7 @@ public static partial class RT
                 : DefineeOf(at);
         m.Cref = at.Cref;
         m.Refs = at.Refs;
+        m.Body = at.Body ?? at;
         m.V = DefaultVisibility(from, t);
         bool moduleFunction = at.ModFunc && from is not ProcMethod { IsBody: false };
         Def(t, n, m);
@@ -3401,6 +3445,7 @@ public static partial class RT
     {
         m.Cref = from.Cref;
         m.Refs = from.Refs;
+        m.Body = Lexical(from).Body ?? Lexical(from);
         m.DefTarget = DefineeOf(from); // a def in it does not define singleton methods
         Def(Sing(recv), n, m);
         Tell(Sing(recv), n, "added");

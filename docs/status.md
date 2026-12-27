@@ -8,7 +8,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2680 / 2692 (99.6%) |
+| language | 2687 / 2692 (99.8%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
 | **core/array** | 2836 / 2884 (98.3%) |
@@ -27,6 +27,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | core/regexp, core/symbol, core/rational, core/integer | 89% - 94% |
 | **core/float** | 256 / 261 (98.1%) |
 | core/kernel, core/module, core/complex, core/comparable, core/matchdata, core/exception | 62% - 93% |
+| **core/argf** | 109 / 109 (100%) |
 | **core/range** | 604 / 605 (99.8%) |
 | core/numeric, core/objectspace, core/gc | 88.4%, 70.2%, 53.7% |
 | **core/process**, **core/signal** | 252 / 269 (93.7%), 47 / 47 |
@@ -65,15 +66,13 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   does not do
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
   GB18030's four-byte characters
-- `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning when
-  a method is redefined or a block is passed to a method that ignores it (`:strict_unused_block`)
+- `inspect` always answers in UTF-8, whatever `Encoding.default_external` says
 - Syntax errors and warnings follow CRuby, but without colours on a terminal. An error in code for `eval` lacks the frame of
   `Kernel#eval` in its backtrace. A Symbol literal whose interpolated parts are all literals is only checked when it runs
 - `DATA` is a StringIO, not a File, and only exists for a program that runs from source, not from a DLL
 - Methods that CRuby writes in Ruby, such as `Kernel#tap`, have no `source_location` here. An attribute knows where it was defined only if `attr_reader` and the like were called without a receiver other than `self`
 - Regexes: `ß` / `ss` where case is ignored, `Regexp.timeout` and `Regexp.linear_time?`, and a match against text in an encoding other
   than UTF-8 converts all of it each time; `String#crypt`; pack's `p` and `P`
-- `$.` is not set by reading, and `ARGF` (`$<`) does not exist
 - `readline` at the end of a file leaves `$_` as it was, where CRuby sets it to nil. If a block comes from another method (`each(&b)`), a built-in
   method that calls one such as `scan` for an Enumerator sets the `$~` of that method. `count`, `sort` and other methods without a block, and `next`,
   do not set it when they run an Enumerator of `scan`. An alias of `$~` in another file only works for code compiled after it. `:match.to_proc.call`,
@@ -88,7 +87,8 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   code, such as reading a file or `sort`, only afterwards. If the main thread is in one, `exit` in another `Thread` ends the program after a
   second without the `ensure` blocks of the main thread. `Thread#priority` has no effect, and there is no `Thread#set_trace_func`
 - `Fiber#transfer` and `Fiber::Scheduler` do not exist
-- `private` called through `send` in a `Class.new { }` block does not act on the methods after it. `load(file, module)` ignores the module
+- A bare `private` in a class body acts on the methods after it even if the class has its own `self.private` that does not call `super`
+- `method(:private).call` does not act on the methods after it. `load(file, module)` ignores the module
 - Files using `eval` or `binding` cannot be saved to a DLL or cached. Those that give a string to `instance_eval`, `class_eval` or
   `module_eval` cannot be cached
 - Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,
@@ -131,8 +131,8 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
 - `IO.pipe`, `reopen`, `fcntl` and `ioctl` work on Linux only, `IO.select`, `IO#wait` and the `_nonblock` methods
-  not on Windows. If another thread closes an IO that `IO.select` waits for, `select` raises an IOError, where CRuby goes on waiting. There is no `ARGF`, but `gets`,
-  `readline` and `readlines` read the files named in `ARGV`. `Dir` lacks `chroot`, `fchdir` and `for_fd`
+  not on Windows. If another thread closes an IO that `IO.select` waits for, `select` raises an IOError, where CRuby goes on waiting. The option
+  `-i` is missing (`ARGF.inplace_mode=` works). `Dir` lacks `chroot`, `fchdir` and `for_fd`
 - `IO::Buffer`: a slice goes on working when its buffer is resized and still has these bytes, as in Ruby 4.1; in 4.0 that depends on whether the memory moved.
   An unknown encoding is an ArgumentError in `get_string`, where CRuby takes it for binary. `IO::Buffer.map` does not work on Windows
 - `Thread#raise` and `kill` reach a thread that waits for a file only on Linux, and not one that writes to a full `$stdout`

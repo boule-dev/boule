@@ -53,3 +53,175 @@ threads = 6.times.map { |t| Thread.new { until stop
 sleep 2
 stop = true
 p threads.map { |t| !!t.join(5) }
+
+### visibility_through_methods
+class Class; def mk(n) = define_method(n) { 1 }; def mk2(n) = class_eval("def #{n} = 1"); def mk3(n) = attr_reader(n); end
+module Kernel; def topdef = Object.send(:define_method, :tdx) { 1 }; end
+class A
+  def self.h(n) = define_method(n) { 1 }
+  def self.d = def zed = 1
+  def self.at(n) = attr_accessor(n)
+  def self.pv = private
+  private
+  mk :a; mk2 :b; mk3 :c; h :d; at :e; d
+  define_method(:f) { 1 }
+  attr_reader :g
+  class_eval { def i = 1 }
+  class_eval "def j = 1"
+  [1].each { def k = 1 }
+  [1].each { define_method(:l) { 1 } }
+  send(:define_method, :m) { 1 }
+  self.define_method(:n) { 1 }
+  def make; def inner = 1; end
+  alias q f
+  public
+end
+p A.private_instance_methods(false).sort, A.public_instance_methods(false).sort
+A.new.send(:make); p A.private_method_defined?(:inner)
+class O; def =~(x) = [:mine, x]; end
+p "s" =~ O.new, "s" !~ O.new, :s =~ O.new, nil =~ O.new, 1.then { |x| x =~ O.new rescue $!.class }
+begin; "s" =~ "s"; rescue => e; p e.class, e.message; end
+class String; def =~(o) = :own; end
+p "s" =~ /s/, /s/ =~ "s"
+
+### visibility_scopes
+$VERBOSE = nil
+class Module; def every = private; end
+class A
+  def self.pv = private
+  def self.pb = public
+  def self.pt = [1].each { protected }
+  def self.pd(n) = (private; define_method(n) { 1 })
+  def self.nested = pv
+  def a = 1
+  pv
+  def b = 1
+  define_method(:b2) { 1 }
+  attr_reader :b3
+  pb
+  def c = 1
+  pt
+  def d = 1
+  pb
+  every
+  def e = 1
+  nested
+  def f = 1
+  pb
+  pd :g
+  def h = 1
+  pb
+  send :private
+  def i = 1
+  public
+  send(:private); def j = 1
+  public
+  __send__(:private)
+  def k = 1
+  public
+  public_send(:private) rescue p $!.class
+  def l = 1
+  public
+  public
+  self.private
+  def n = 1
+  public
+  begin; Object.private; rescue NoMethodError => e; p e.message; end
+  def o = 1
+  public
+  [1].each { private }
+  def q = 1
+  public
+  class_eval { private; def r1 = 1 }
+  def r = 1
+end
+%i[public private protected].each { |v| p [v, A.send("#{v}_instance_methods", false).sort] }
+class B < A; pv; def x = 1; end
+p B.private_instance_methods(false)
+module MF
+  def self.mf = module_function
+  mf
+  def y = 1
+end
+p((MF.y rescue 0)); p MF.private_instance_methods
+C = Class.new { def self.pv = private; pv; def z = 1 }
+p C.private_instance_methods(false)
+class D; class << self; def pv = private; end; pv; def z = 1; end
+p D.private_instance_methods(false)
+class A; def dd = 1; pv; def ee = 1; end
+p A.public_method_defined?(:dd), A.private_method_defined?(:ee)
+
+### warn_visibility_in_method
+$stderr = $stdout
+class Module; def every = private; end
+class A
+  def self.pv = private
+  def self.pb = public
+  def self.pt = [1].each { protected }
+  def self.pd(n) = (private; define_method(n) { 1 })
+  def self.nested = pv
+  def a = 1
+  pv
+  def b = 1
+  define_method(:b2) { 1 }
+  attr_reader :b3
+  pb
+  def c = 1
+  pt
+  def d = 1
+  pb
+  every
+  def e = 1
+  nested
+  def f = 1
+  pb
+  pd :g
+  def h = 1
+  pb
+  send :private
+  def i = 1
+  public
+  send(:private); def j = 1
+  public
+  __send__(:private)
+  def k = 1
+  public
+  public_send(:private) rescue p $!.class
+  def l = 1
+  public
+  public
+  self.private
+  def n = 1
+  public
+  begin; Object.private; rescue NoMethodError => e; p e.message; end
+  def o = 1
+  public
+  [1].each { private }
+  def q = 1
+  public
+  class_eval { private; def r1 = 1 }
+  def r = 1
+end
+%i[public private protected].each { |v| p [v, A.send("#{v}_instance_methods", false).sort] }
+class B < A; pv; def x = 1; end
+p B.private_instance_methods(false)
+module MF
+  def self.mf = module_function
+  mf
+  def y = 1
+end
+p((MF.y rescue 0)); p MF.private_instance_methods
+C = Class.new { def self.pv = private; pv; def z = 1 }
+p C.private_instance_methods(false)
+class D; class << self; def pv = private; end; pv; def z = 1; end
+p D.private_instance_methods(false)
+class A; def dd = 1; pv; def ee = 1; end
+p A.public_method_defined?(:dd), A.private_method_defined?(:ee)
+
+### visibility_own_private
+class Q; def self.private(*a) = (p a; super); private; def x = 1; def y = 2; public :y; end
+p Q.private_instance_methods(false), Q.public_instance_methods(false)
+$stderr = $stdout
+$VERBOSE = true
+module M; def m = 1; module_function :m; def m = 2; end
+module N; module_function; def k = 1; def k = 2; end

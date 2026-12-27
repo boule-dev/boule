@@ -1078,6 +1078,12 @@ public static partial class RT
             CheckWritable(a.O);
             return Nil;
         });
+        D1(prim, "warn_of_unused_blocks", (s, a) =>
+        {
+            strictBlocks = Truthy(a);
+            WatchBlocks();
+            return Nil;
+        });
         D1(prim, "write_warning", (s, a) =>
         {
             WriteWarning(a);
@@ -1288,7 +1294,7 @@ public static partial class RT
         D0(K, "instance_variables_to_inspect", s => Nil);
         K.M["instance_variables_to_inspect"].V = Vis.Private;
         D1(K, "===", (s, a) => s.O is RObject ? Eq(s, a) : Same(s, a) || Truthy(Send(s, "==", a)));
-        D1(K, "=~", (s, a) => Nil);
+        D1(CNil, "=~", (s, a) => Nil);
         D1(K, "eql?", (s, a) =>
             s.O is RObject ? Same(s, a)
             : s.O == null || s.IsFlo || a.O == null || a.IsFlo ? Eql(s, a)
@@ -1528,6 +1534,8 @@ public static partial class RT
                 }
                 return a.Length == 0 ? Nil : a.Length == 1 ? a[0] : new RArray(a);
             });
+        foreach (var n in new[] { "private", "public", "protected" })
+            M.M[n].V = Vis.Private;
         DN(Sing(CModule), "nesting", (s, b, a) => new RArray());
         DN(M, "module_exec", (s, b, a) => InClass((RClass)s.O, b, a));
         DN(M, "deprecate_constant", (s, b, a) => s);
@@ -1540,10 +1548,16 @@ public static partial class RT
         DN(M, "module_function", (s, b, a) =>
         {
             foreach (var x in a is [{ O: RArray list }] ? list.ToArray() : a)
+            {
                 ModuleFunction((RClass)s.O, Str(x));
+                if (((RClass)s.O).Find(Str(x))?.Origin is { } made)
+                    aliased.TryAdd(made, made); // no warning if one of the two is defined again
+            }
             Invalidate(null);
             return a.Length == 0 ? Nil : a.Length == 1 ? a[0] : new RArray(a);
         });
+        M.M["module_function"].V = Vis.Private;
+        Def(CClass, "module_function", new Undef());
         DN(Sing(Main), "include", (s, b, a) => Send(CObject, "include", a));
         DN(Sing(Main), "public", (s, b, a) => Send(CObject, "public", a));
         DN(Sing(Main), "private", (s, b, a) => Send(CObject, "private", a));
@@ -1912,7 +1926,7 @@ public static partial class RT
                 RubyError Missing() => NameErr($"instance variable {name} not defined", s, RSymbol.Get(name));
             });
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
-            D1(CKernel, "!~", NotMatch);
+            D1(CKernel, "!~", (s, a) => !Truthy(MatchForCaller(s, a)));
             TakeCellOfCaller(CKernel, "!~");
             D0(CBasic, "__id__", s => Send(s, "object_id"));
         }
@@ -2191,11 +2205,8 @@ public static partial class RT
         DN(T, "__bs", (s, b, a) => S(s).Sub((int)a[0].N, (int)a[1].N));
         D1(T, "__clen", (s, a) => a.N >= S(s).L ? 1L : (long)S(s).CharLen((int)a.N));
         UseMatchOfCaller(T, "__at");
-        D1(T, "=~", (s, a) =>
-            a.O is RRegexp ? Send(a, "=~", s)
-            : a.O is RString ? throw Err(CTypeError, "type mismatch: String given")
-            : Nil
-        );
+        D1(T, "=~", (s, a) => a.O is RString ? throw Err(CTypeError, "type mismatch: String given") : MatchForCaller(a, s));
+        TakeCellOfCaller(T, "=~");
         DN(T, "match?", (s, b, a) =>
             Send(a[0].O is RString q ? Warned(NewRegexp(q, 0)) : a[0], "match?", [s, .. a[1..]])
         );
@@ -2280,7 +2291,7 @@ public static partial class RT
             lastM = lm;
             return r;
         });
-        UseMatchOfCaller(T, "=~", "__gs", "__scan", "__split_rx");
+        UseMatchOfCaller(T, "__gs", "__scan", "__split_rx");
     }
 
     static void Sym()

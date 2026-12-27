@@ -208,7 +208,11 @@ end
 module Warning
   @on = { deprecated: false, experimental: true, performance: false, strict_unused_block: false }
   def self.[](c); raise TypeError, "wrong argument type #{c.class} (expected Symbol)" unless c.is_a?(Symbol); @on.fetch(c) { raise ArgumentError, "unknown category: #{c}" }; end
-  def self.[]=(c, v); self[c]; @on[c] = v ? true : false; end
+  def self.[]=(c, v)
+    self[c]
+    Primitive.warn_of_unused_blocks(v) if c == :strict_unused_block
+    @on[c] = v ? true : false
+  end
   def self.categories; @on.keys; end
   def warn(message, category: nil)
     raise TypeError, "wrong argument type #{message.class} (expected String)" unless message.is_a?(String)
@@ -3525,6 +3529,165 @@ class Dir
     self
   end
   def children; names = []; each_child { |name| names << name }; names; end
+end
+# The class of ARGF. ArgumentFiles.cs has the rest, and renames it.
+class ArgumentFiles
+  include Enumerable
+  def to_s; "ARGF"; end
+  alias inspect to_s
+  def filename; __next; __name; end
+  alias path filename
+  def file; __next; __current; end
+  def to_io; __next; __current.public_send(:to_io); end
+  def fileno; __opened("no stream").public_send(:fileno); end
+  alias to_i fileno
+  def pos; __opened("no stream to tell").public_send(:pos); end
+  alias tell pos
+  def pos=(position); __opened("no stream to set position").public_send(:pos=, position); end
+  def seek(*args); __opened("no stream to seek").public_send(:seek, *args); end
+  def rewind
+    file = __opened("no stream to rewind")
+    lines = file.public_send(:lineno)
+    result = file.public_send(:rewind)
+    self.lineno -= lines
+    result
+  end
+  def __opened(message); __next ? __current : raise(ArgumentError, message); end
+
+  def eof?; __next; raise IOError, "ARGF is not opened for reading" unless __current; __current.public_send(:eof?); end
+  alias eof eof?
+  def closed?; __next; __current.public_send(:closed?); end
+  def close
+    __next
+    input = __input?
+    __leave
+    __restart if input
+    self.lineno = 0
+    self
+  end
+  def skip; __leave if __file?; self; end
+
+  def binmode; __binary; __next; __current.public_send(:binmode); self; end
+  def external_encoding; __next ? __current.public_send(:external_encoding) : @external || Encoding.default_external; end
+  def internal_encoding; __next ? __current.public_send(:internal_encoding) : @external ? @internal : Encoding.default_internal; end
+  def set_encoding(*args, **options)
+    __opened("no stream to set encoding").public_send(:set_encoding, *args, **options)
+    __encodings(options.empty? ? args : [*args, options])
+    @external = __current.public_send(:external_encoding)
+    @internal = __current.public_send(:internal_encoding)
+    self
+  end
+
+  # What the block gives for the current file, or for the next one that gives anything
+  def __first
+    while __next
+      result = yield __current
+      return result unless result.nil? && __file?
+      __leave
+    end
+  end
+  def getc; __first { |file| file.public_send(:getc) }; end
+  def getbyte; __first { |file| file.public_send(:getbyte) }; end
+  def readchar; getc || raise(EOFError, "end of file reached"); end
+  def readbyte; getbyte || raise(EOFError, "end of file reached"); end
+  def read(length = nil, buffer = nil)
+    raise ArgumentError, "negative length #{length} given" if length && length < 0
+    buffer&.clear
+    result = buffer
+    while __next
+      part = length ? __current.public_send(:read, length) : __current.public_send(:read)
+      if part && result
+        result << part
+      elsif part
+        result = part
+      end
+      if part.nil? || length.nil?
+        break if __input?
+        __leave
+      else
+        length -= part.bytesize
+        break if length <= 0
+      end
+    end
+    result
+  end
+  def readpartial(length, buffer = nil); __part(buffer, true) { |file| file.public_send(:readpartial, length) }; end
+  def read_nonblock(length, buffer = nil, exception: true)
+    raise ArgumentError, "expected true or false as exception: #{exception.inspect}" unless true == exception || false == exception
+    __part(buffer, exception) { |file| file.public_send(:read_nonblock, length, exception: exception) || raise(EOFError) }
+  end
+  def __part(buffer, exception)
+    if ended = !__next
+      exception = true # as in CRuby
+    else
+      begin
+        part = yield __current
+        return buffer && part != :wait_readable ? buffer.clear << part : part
+      rescue EOFError
+        ended = __input?
+        __leave unless ended
+        ended ||= argv.empty?
+      end
+    end
+    buffer&.clear
+    return buffer || +"" unless ended
+    exception ? raise(EOFError, "end of file reached") : nil
+  end
+  def readlines(*args, **options)
+    before = lineno
+    all = []
+    while __next
+      all.concat(__current.public_send(:readlines, *args, **options))
+      __input? ? __used : __leave
+      self.lineno = before + all.size
+    end
+    __restart
+    all
+  end
+  alias to_a readlines
+
+  # Not if the block went on to the next file
+  def __reads?(file); file.equal?(__current) && !(file.respond_to?(:closed?) && file.public_send(:closed?)); end
+  def __each_file
+    while __next
+      file = __current
+      yield file
+      __input? ? __used : __file? && file.equal?(__current) && __leave
+    end
+    self
+  end
+  def each_line(*args, **options)
+    return to_enum(:each_line, *args, **options) unless block_given?
+    __each_file do |file|
+      file.public_send(:each_line, *args, **options) do |line|
+        self.lineno += 1
+        yield line
+        break unless __reads?(file)
+      end
+    end
+  end
+  alias each each_line
+  def each_byte
+    return to_enum(:each_byte) unless block_given?
+    __each_file { |file| file.public_send(:each_byte) { |byte| yield byte; break unless __reads?(file) } }
+  end
+  def each_char
+    return to_enum(:each_char) unless block_given?
+    __each_file { |file| file.public_send(:each_char) { |char| yield char; break unless __reads?(file) } }
+  end
+  def each_codepoint
+    return to_enum(:each_codepoint) unless block_given?
+    __each_file { |file| file.public_send(:each_codepoint) { |code| yield code; break unless __reads?(file) } }
+  end
+
+  def to_write_io
+    __writer || raise(IOError, IO === __current && __current.closed? ? "closed stream" : "not opened for writing")
+  end
+  def write(*texts); to_write_io.public_send(:write, *texts); end
+  def print(*values); to_write_io.public_send(:print, *values); nil; end
+  def puts(*values); to_write_io.public_send(:puts, *values); nil; end
+  def printf(*values); to_write_io.public_send(:printf, *values); nil; end
+  def putc(char); to_write_io.public_send(:putc, char); char; end
 end
 class IO
   def self.new(*args, **options)

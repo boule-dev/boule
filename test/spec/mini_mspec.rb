@@ -204,6 +204,14 @@ class Object
 end
 class MockO; def initialize(n); @name = n; end; def inspect; "#<Mock #{@name}>"; end; end
 MockObject = MockO; class NumericMockObject < Numeric; def initialize(n = nil, **o); end; end
+# makes @argf, an ARGF for some files
+def argf(names)
+  @argf = ARGF.class.new(*names)
+  yield
+ensure
+  file = @argf.file
+  file.close unless file.nil? || file.closed? || file == STDIN
+end
 module MSpec; def self.method_missing(*a); nil; end; end
 class SpecVersion; def initialize(*a); end; end
 SPEC_TEMP_DIR = ENV["SPEC_TEMP_DIR"] rescue SPEC_TEMP_DIR = "/nonexistent"
