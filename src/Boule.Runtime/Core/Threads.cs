@@ -70,6 +70,9 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     /// <summary>The Thread that runs this. One that .NET started gets its object here.</summary>
     internal static ThreadObj Current => current ?? Adopt();
 
+    /// <summary>The same, or null in a thread that has not run Ruby code, such as the one of finalizers.</summary>
+    internal static ThreadObj Known => current;
+
     /// <summary>The one that starts the program.</summary>
     internal static ThreadObj Main;
 
@@ -341,6 +344,11 @@ public sealed class ThreadObj(RClass c) : RObject(c)
             WakeUp();
             permit = true;
             Monitor.Pulse(gate);
+            if (blocked)
+            {
+                State = States.Sleeps; // until it has seen this
+                bell?.Ring();
+            }
         }
     }
 
@@ -353,6 +361,54 @@ public sealed class ThreadObj(RClass c) : RObject(c)
         {
             counted = false;
             Interlocked.Increment(ref awake);
+        }
+    }
+
+    // ---- waiting in a call of the system
+
+    UnixStream.Alarm bell;
+    bool blocked;
+
+    /// <summary>Rings when Unpark is called between Block and Unblock. Its ends are null if there were no descriptors left.</summary>
+    internal UnixStream.Alarm Bell => bell is { Waits: not null } ? bell : bell = new();
+
+    /// <summary>
+    /// Comes before each call that waits for something outside the program. Does what other threads want, which can mean to throw.
+    /// The call has to end soon, or when Bell rings.
+    /// </summary>
+    internal void Block()
+    {
+        lock (gate)
+        {
+            blocked = true;
+            State = States.Sleeps;
+        }
+        Check(true);
+    }
+
+    /// <summary>Has to follow Block, also if that throws.</summary>
+    internal void Unblock()
+    {
+        lock (gate)
+        {
+            blocked = false;
+            State = States.Runs;
+        }
+    }
+
+    /// <summary>For what cannot be waited for together with Bell: tries it again and again.</summary>
+    /// <param name="done">Gets a number of milliseconds that it may wait itself.</param>
+    internal void WaitUntil(Func<int, bool> done)
+    {
+        try
+        {
+            do
+                Block();
+            while (!done(10));
+        }
+        finally
+        {
+            Unblock();
         }
     }
 

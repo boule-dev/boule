@@ -1232,6 +1232,7 @@ public static partial class RT
         });
         D1(K, "String", (s, a) => V(ToS(a)));
         D1(K, "Array", (s, a) => ToA(a));
+        DN(K, "test", (s, b, a) => TestFile(a));
         D0(K, "gc", s => Nil);
         Cl("Process", null, true);
         BootClocks();

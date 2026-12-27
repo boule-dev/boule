@@ -64,6 +64,17 @@ public static partial class RT
             }
         )
             constants.K[n] = (long)v;
+        if (OperatingSystem.IsLinux())
+        {
+            // these go to open(2) as they are; three depend on the processor
+            bool arm = RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.Arm;
+            constants.K["SYNC"] = constants.K["RSYNC"] = 0x101000L;
+            constants.K["DSYNC"] = 0x1000L;
+            constants.K["NOATIME"] = 0x40000L;
+            constants.K["NOFOLLOW"] = arm ? 0x8000L : 0x20000L;
+            constants.K["DIRECT"] = arm ? 0x10000L : 0x4000L;
+            constants.K["TMPFILE"] = arm ? 0x404000L : 0x410000L;
+        }
         constants.K["NULL"] = Frozen(new RString(OperatingSystem.IsWindows() ? "NUL" : "/dev/null"));
         file.K["SEPARATOR"] = file.K["Separator"] = Frozen(new RString("/"));
         file.K["ALT_SEPARATOR"] = Nil;
@@ -110,9 +121,17 @@ public static partial class RT
         DA(f, "realpath", 1, 2, (s, b, a) =>
         {
             var name = ToPath(a[0]);
-            var path = Expand(name, a.Length > 1 && !a[1].IsNil ? ToPath(a[1]) : null);
-            int error = name == "" ? 2 : StatusOf(path).Error; // ENOENT
-            return error == 0 ? new RString(RealPath(path)) : throw SystemError(error, "@ rb_check_realpath_internal - " + name);
+            var from = a.Length > 1 && !a[1].IsNil ? ToPath(a[1]) : null;
+            var (path, error, at) = name == "" ? (null, 2, null) : FollowLinks(name, from, false); // ENOENT
+            return error == 0
+                ? new RString(path)
+                : throw SystemError(error, error == 20 ? "@ realpath_rec - " + at : $"@ rb_check_realpath_internal - {(from == null || Path.IsPathRooted(name) ? "" : from + "/")}{name}");
+        });
+        DA(f, "realdirpath", 1, 2, (s, b, a) =>
+        {
+            var name = ToPath(a[0]);
+            var (path, error, at) = FollowLinks(name, a.Length > 1 && !a[1].IsNil ? ToPath(a[1]) : null, true);
+            return error == 0 ? new RString(path) : throw SystemError(error, "@ realpath_rec - " + at);
         });
         DA(f, "fnmatch", 2, 3, (s, b, a) =>
         {
@@ -124,35 +143,17 @@ public static partial class RT
         });
         Also(f, "fnmatch", "fnmatch?");
 
-        DA(f, "exist?", 1, 1, (s, b, a) => Exists(ToPath(a[0])));
-        DA(f, "file?", 1, 1, (s, b, a) => StatusOf(ToPath(a[0])).Kind == RegularFile);
-        DA(f, "directory?", 1, 1, (s, b, a) => Directory.Exists(ToPath(a[0])));
-        DA(f, "symlink?", 1, 1, (s, b, a) => StatusOf(ToPath(a[0]), false).Kind == Link);
-        foreach (var (n, mode) in new[] { ("readable?", 4), ("writable?", 2), ("executable?", 1) })
-            DA(f, n, 1, 1, (s, b, a) => MayAccess(ToPath(a[0]), mode));
-        DA(f, "size", 1, 1, (s, b, a) =>
-        {
-            var path = ToPath(a[0]);
-            var status = StatusOf(path);
-            return status.Error == 0 ? status.Size : throw SystemError(status.Error, "@ rb_file_s_size - " + path);
-        });
-        DA(f, "size?", 1, 1, (s, b, a) => StatusOf(ToPath(a[0])) is { Error: 0, Size: > 0 and var n } ? n : Nil);
-        DA(f, "zero?", 1, 1, (s, b, a) => StatusOf(ToPath(a[0])) is { Error: 0, Size: 0 });
-        Also(f, "zero?", "empty?");
-
-        var tests = Cl("FileTest", null, true);
-        foreach (var n in "directory? empty? executable? exist? file? readable? size size? symlink? writable? zero?".Split())
-            Def(Sing(tests), n, f.M[n].Clone());
+        DefineFileStatus(file, constants);
 
         DN(f, "delete", (s, b, a) =>
         {
             foreach (var path in Array.ConvertAll(a, ToPath))
             {
                 var detail = "@ apply2files - " + path;
-                var (error, kind, _) = StatusOf(path, false);
-                if (error != 0)
-                    throw SystemError(error, detail);
-                if (kind == Folder)
+                var status = FileStatus.Of(path, false);
+                if (status.Error != 0)
+                    throw SystemError(status.Error, detail);
+                if (status.Kind == FileStatus.Folder)
                     throw SystemError(21, detail); // EISDIR
                 Files(detail, () => File.Delete(path));
             }
@@ -189,28 +190,17 @@ public static partial class RT
         DA(f, "symlink", 2, 2, (s, b, a) =>
         {
             var (to, link) = (ToPath(a[0]), ToPath(a[1]));
-            var detail = StatusOf(link, false).Error == 0 ? "@ syserr_fail2_in - " + link : $"@ rb_file_s_symlink - ({to}, {link})";
+            var detail = FileStatus.Of(link, false).Error == 0 ? "@ syserr_fail2_in - " + link : $"@ rb_file_s_symlink - ({to}, {link})";
             Files(detail, () => File.CreateSymbolicLink(link, to));
             return 0L;
         });
         DA(f, "readlink", 1, 1, (s, b, a) =>
         {
             var path = ToPath(a[0]);
-            var (error, kind, _) = StatusOf(path, false);
-            return error == 0 && kind == Link
+            var status = FileStatus.Of(path, false);
+            return status.Kind == FileStatus.Link
                 ? new RString(new FileInfo(path).LinkTarget)
-                : throw SystemError(error == 0 ? 22 : error, "@ rb_readlink - " + path); // EINVAL
-        });
-        DA(f, "chmod", 1, -1, (s, b, a) =>
-        {
-            long mode = ToLong(a[0]);
-            foreach (var path in Array.ConvertAll(a[1..], ToPath))
-                Files("@ apply2files - " + path, () =>
-                {
-                    if (!OperatingSystem.IsWindows())
-                        File.SetUnixFileMode(path, (UnixFileMode)(mode & 0xfff));
-                });
-            return (long)a.Length - 1;
+                : throw SystemError(status.Error == 0 ? 22 : status.Error, "@ rb_readlink - " + path); // EINVAL
         });
     }
 
@@ -373,12 +363,14 @@ public static partial class RT
         return true;
     }
 
+    /// <summary>Whether opening this waits for somebody who opens the other end of a pipe, and there are threads that could interrupt it.</summary>
+    static bool MayWait(string path, int flags) =>
+        SlowCall.Useful && (flags & (ReadWrite | NonBlocking)) == 0 && FileStatus.Of(path).Kind == FileStatus.Pipe;
+
     static Stream OpenFile(string path, int flags, int mode)
     {
         var detail = "@ rb_sysopen - " + path;
         bool writes = (flags & (WriteOnly | ReadWrite)) != 0;
-        if (writes && Directory.Exists(path))
-            throw SystemError(21, detail); // EISDIR
         var access =
             (flags & ReadWrite) != 0 ? FileAccess.ReadWrite
             : writes ? FileAccess.Write
@@ -392,9 +384,11 @@ public static partial class RT
             bool collected = false;
             while (true)
             {
-                file = UnixOpen(path, flags | closeOnExec, mode);
-                // also after a success: the first call loads an assembly, which fails when there are no descriptors left
-                int error = Marshal.GetLastPInvokeError();
+                int Open() => UnixOpen(path, flags | closeOnExec, mode);
+                (file, int error) = MayWait(path, flags)
+                    ? SlowCall.Run(Open, opened => new Microsoft.Win32.SafeHandles.SafeFileHandle(opened, true).Dispose())
+                    // also after a success: the first call loads an assembly, which fails when there are no descriptors left
+                    : (Open(), Marshal.GetLastPInvokeError());
                 if (file >= 0)
                     break;
                 if (error != interrupted && !FreeDescriptors(error, ref collected))
@@ -402,6 +396,8 @@ public static partial class RT
             }
             return new UnixStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(file, true), access);
         }
+        if (writes && Directory.Exists(path))
+            throw SystemError(21, detail); // EISDIR
         var how = new FileStreamOptions
         {
             Access = access,
@@ -422,57 +418,10 @@ public static partial class RT
     internal static int Seek(long position) =>
         position is >= 0 and <= int.MaxValue ? (int)position : throw SystemError(22, ""); // EINVAL
 
-    static bool Exists(string path) => StatusOf(path).Error == 0;
-
-    // kinds of files, as in st_mode
-    const int Folder = 0x4000,
-        RegularFile = 0x8000,
-        Link = 0xA000,
-        OtherFile = 0;
-
-    /// <summary>The start of Linux's struct statx, which is the same on every processor.</summary>
-    [StructLayout(LayoutKind.Explicit, Size = 256)]
-    struct UnixStatus
-    {
-        [FieldOffset(28)]
-        public ushort Mode;
-
-        [FieldOffset(40)]
-        public long Size;
-    }
-
-    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
-    static extern int UnixStat(int directory, string path, int flags, uint wanted, out UnixStatus status);
-
-    /// <summary>What there is under a name. .NET cannot tell a device from a file, nor why there is nothing.</summary>
-    /// <param name="follow">Whether to look at what a symbolic link points to.</param>
-    /// <returns>The error number or 0, the kind and the size.</returns>
-    static (int Error, int Kind, long Size) StatusOf(string path, bool follow = true)
-    {
-        if (OperatingSystem.IsLinux())
-            return UnixStat(-100, path, follow ? 0 : 0x100, 0x201, out var status) == 0
-                ? (0, status.Mode & 0xF000, status.Size)
-                : (Marshal.GetLastPInvokeError(), 0, 0);
-        if (path == "")
-            return (2, 0, 0); // ENOENT
-        var file = new FileInfo(path);
-        if (file.LinkTarget != null && !follow)
-            return (0, Link, 0);
-        return file.Exists ? (0, path.StartsWith("/dev/") ? OtherFile : RegularFile, file.Length)
-            : Directory.Exists(path) ? (0, Folder, 0)
-            : (2, 0, 0);
-    }
+    static bool Exists(string path) => FileStatus.Of(path).Error == 0;
 
     [DllImport("libc", EntryPoint = "rename", SetLastError = true)]
     static extern int UnixRename(string from, string to);
-
-    [DllImport("libc", EntryPoint = "access", SetLastError = true)]
-    static extern int UnixAccess(string path, int mode);
-
-    static bool MayAccess(string path, int mode) =>
-        OperatingSystem.IsWindows()
-            ? Exists(path) && (mode != 2 || (File.GetAttributes(path) & FileAttributes.ReadOnly) == 0)
-            : UnixAccess(path, mode) == 0;
 
     static string JoinPaths(ReadOnlySpan<Value> parts)
     {

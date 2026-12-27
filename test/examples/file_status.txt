@@ -1,0 +1,17 @@
+file, 13 bytes, mode 100640, changed 2026-01-02 03:04:05 UTC
+true
+nil
+"file"
+"link"
+true
+true
+13
+"tea 3\nmilk 2\n"
+4
+"milk"
+copy.txt
+directory: 
+file: /copy.txt
+link: /latest
+file: /report.txt
+Errno::ENOENT

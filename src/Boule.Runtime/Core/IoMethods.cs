@@ -97,6 +97,20 @@ public static partial class RT
             : (wanted, known);
     }
 
+    /// <summary>What IO.copy_stream reads from or writes to: an IO, or the file with that name; null for other objects.</summary>
+    /// <returns>Also whether it was opened here.</returns>
+    static (IoObj Io, bool Opened) CopyEnd(Value v, int flags)
+    {
+        if (v.O is IoObj given)
+            return (given, false);
+        if (v.O is not RString && !Responds(v, "to_path"))
+            return (null, false);
+        if (v.O is not RString && TryConvert<IoObj>(v, "to_io", "IO")?.O is IoObj io)
+            return (io, false);
+        var path = ToPath(v);
+        return (new IoObj((RClass)CObject.K["File"].O, new IoFile(OpenFile(path, flags | NoControllingTerminal, DefaultPermissions), path)), true);
+    }
+
     static void CheckNewlines(bool reads, bool binary, REnc enc, REnc outside)
     {
         if (reads && !binary && outside == null && !(enc ?? DefaultExternal).AsciiCompatible)
@@ -467,6 +481,35 @@ public static partial class RT
             return LinesOf(from, rule);
         });
         // for foreach: the IO and the rule
+        DA(s1, "__copy_ends", 4, 4, (s, b, a) =>
+        {
+            // a negative number means the same as nil
+            static Value Number(Value v) => !v.IsNil && ToLong(v) is >= 0 and var n ? n : Nil;
+            var (length, offset) = (Number(a[2]), Number(a[3]));
+            var (from, opened) = CopyEnd(a[0], 0);
+            try
+            {
+                if (from != null)
+                    FileOf(from).CheckReadable();
+                var (to, openedToo) = CopyEnd(a[1], WriteOnly | Create | Truncate);
+                if (to != null)
+                    FileOf(to).CheckWritable();
+                return new RArray([from ?? Nil, to ?? Nil, length, offset, opened, openedToo]);
+            }
+            catch (RubyError) when (opened)
+            {
+                FileOf(from).Close();
+                throw;
+            }
+        });
+        D1(io, "__write_bytes", (s, a) =>
+        {
+            var f = FileOf(s);
+            var bytes = ((RString)a.O).Sp;
+            f.Write(bytes);
+            f.FlushOutput();
+            return (long)bytes.Length;
+        });
         DA(s1, "__open_lines", 2, 2, (s, b, a) =>
         {
             var given = ((RArray)a[0].O).ToArray();
@@ -791,13 +834,24 @@ public static partial class RT
             f.FlushOutput();
             if (OperatingSystem.IsWindows())
                 throw NotHere("flock");
-            while (WithHandle(f, handle => UnixLock(handle, operation) == 0 ? 0 : Marshal.GetLastPInvokeError()) is not 0 and var error)
+            bool waits = (operation & LockNoWait) == 0;
+            int error = WithHandle(f, handle =>
             {
-                if ((operation & LockNoWait) != 0 && error is 11 or 35) // EWOULDBLOCK, on macOS 35
-                    return false;
-                if (error != 4) // EINTR
-                    throw SystemError(error, "@ rb_file_flock - " + f.Path);
-            }
+                int Try(int how) => UnixLock(handle, how) == 0 ? 0 : Marshal.GetLastPInvokeError();
+                int error;
+                if (waits && SlowCall.Useful)
+                {
+                    error = Try(operation | LockNoWait);
+                    // whoever is interrupted has no lock, not even the one that this should have replaced: the system takes that first
+                    return error is 11 or 35 ? SlowCall.Run(() => UnixLock(handle, operation), _ => UnixLock(handle, Unlock)) is (< 0, var n) ? n : 0 : error;
+                }
+                while ((error = Try(operation)) == 4) { } // EINTR
+                return error;
+            });
+            if (!waits && error is 11 or 35) // EWOULDBLOCK, on macOS 35
+                return false;
+            if (error != 0)
+                throw SystemError(error, "@ rb_file_flock - " + f.Path);
             return 0L;
         });
 

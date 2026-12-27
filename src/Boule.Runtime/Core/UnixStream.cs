@@ -49,7 +49,7 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         Writable = 4; // POLLOUT
 
     /// <summary>A pipe that wakes those who wait. Closing its second end does that, for all of them and for good.</summary>
-    sealed class Alarm : IDisposable
+    internal sealed class Alarm : IDisposable
     {
         public readonly SafeFileHandle Waits,
             Rings;
@@ -64,6 +64,23 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
                 closeOnExec = 1;
             UnixControl(ends[0], setDescriptorFlags, closeOnExec);
             UnixControl(ends[1], setDescriptorFlags, closeOnExec);
+        }
+
+        int rung;
+
+        /// <summary>Wakes those who wait only once: until Quiet.</summary>
+        public void Ring()
+        {
+            if (Rings != null && Interlocked.Exchange(ref rung, 1) == 0) // or the pipe could become full
+                UnixWrite(Rings, ref MemoryMarshal.GetReference("!"u8), 1);
+        }
+
+        /// <summary>After Ring. Only for the one who waits, and only when poll says that there is something.</summary>
+        public void Quiet()
+        {
+            Span<byte> rings = stackalloc byte[64];
+            UnixRead(Waits, ref rings[0], rings.Length);
+            Volatile.Write(ref rung, 0);
         }
 
         public void Dispose()
@@ -99,10 +116,12 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         Interlocked.Exchange(ref alarm, null)?.Dispose();
     }
 
-    /// <summary>Waits until the descriptor can be read or written. False if Wake was called.</summary>
+    /// <summary>
+    /// Waits until the descriptor can be read or written. False if Wake was called. Thread#raise and kill make it throw.
+    /// </summary>
     unsafe bool WaitFor(short events)
     {
-        var files = stackalloc Waiting[2];
+        var files = stackalloc Waiting[3];
         files[0] = new() { File = (int)Handle.DangerousGetHandle(), Events = events };
         if (UnixPoll(files, 1, 0) > 0)
             return !woken;
@@ -112,13 +131,31 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
             if (Interlocked.CompareExchange(ref alarm, mine, null) != null)
                 mine.Dispose();
         }
-        var bell = alarm.Waits;
-        if (bell != null)
-            files[1] = new() { File = (int)bell.DangerousGetHandle(), Events = Readable };
-        while (!woken)
-            if (UnixPoll(files, bell == null ? 1u : 2u, bell == null ? 100 : -1) > 0)
-                return !woken;
-        return false;
+        var me = ThreadObj.Known;
+        var (bell, own) = (alarm.Waits, me?.Bell);
+        // poll passes over negative numbers
+        files[1] = new() { File = bell == null ? -1 : (int)bell.DangerousGetHandle(), Events = Readable };
+        files[2] = new() { File = own?.Waits == null ? -1 : (int)own.Waits.DangerousGetHandle(), Events = Readable };
+        int patience = bell == null || me != null && own.Waits == null ? 100 : -1;
+        try
+        {
+            while (!woken)
+            {
+                me?.Block();
+                int n = UnixPoll(files, 3, patience);
+                if (n <= 0)
+                    continue;
+                if (files[2].Seen != 0)
+                    own.Quiet();
+                if (files[0].Seen != 0 || files[1].Seen != 0)
+                    return !woken;
+            }
+            return false;
+        }
+        finally
+        {
+            me?.Unblock();
+        }
     }
 
     bool Waits => waits ??= !CanSeek;
@@ -162,16 +199,23 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         return 0;
     }
 
+    /// <summary>How much the last call of Write has written, for when it failed.</summary>
+    public int Written { get; private set; }
+
     /// <summary>Writes everything, unless another thread calls Wake.</summary>
     public override void Write(ReadOnlySpan<byte> from)
     {
         // a pipe that can be written has room for that much, so write does not wait, where nothing could wake it
         const int part = 4096;
+        Written = 0;
         while (!from.IsEmpty && (!Waits || WaitFor(Writable)))
         {
             var n = UnixWrite(Handle, ref MemoryMarshal.GetReference(from), Waits ? Math.Min(part, from.Length) : from.Length);
             if (n >= 0)
+            {
+                Written += (int)n;
                 from = from[(int)n..];
+            }
             else
                 Retry(Writable);
         }

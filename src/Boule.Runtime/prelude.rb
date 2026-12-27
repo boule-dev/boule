@@ -2396,6 +2396,38 @@ class IO
       end
     end
   end
+  def self.copy_stream(from, to, length = nil, offset = nil)
+    # source and target are nil for objects that only have methods like an IO
+    source, target, length, offset, ours, ours_too = __copy_ends(from, to, length, offset)
+    total = 0
+    begin
+      raise ArgumentError, "cannot specify src_offset for non-IO" if offset && !source
+      partial = source || from.respond_to?(:readpartial)
+      size = source && target ? 65536 : 16384
+      until length == 0
+        size = length if length && length < size
+        if !source
+          part = "".b
+          break if (partial ? from.readpartial(size, part) : from.read(size, part)).nil? && !partial
+        elsif offset
+          part = source.pread(size, offset)
+          offset += part.bytesize
+        else
+          part = source.readpartial(size)
+        end
+        written = target ? target.__write_bytes(part) : to.write(part)
+        total += written
+        length -= written if length
+        break if !partial && part.empty?
+      end
+    rescue EOFError
+      # the end of the source
+    ensure
+      source.close if ours
+      target.close if ours_too
+    end
+    total
+  end
   def self.foreach(*args, **options)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1..3)" if args.empty?
     return to_enum(:foreach, *args, **options) unless block_given?

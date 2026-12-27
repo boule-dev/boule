@@ -76,4 +76,59 @@ public static partial class RT
         }
         return real;
     }
+
+    /// <summary>The path without symbolic links, . and .., found step by step as the system does it, so a .. after a link leaves its target.</summary>
+    /// <param name="from">What a relative path starts from, by default the current directory.</param>
+    /// <param name="lastMayMiss">Whether the last part does not have to exist.</param>
+    /// <returns>The path, or an error number and where it happened.</returns>
+    static (string Path, int Error, string At) FollowLinks(string path, string from, bool lastMayMiss)
+    {
+        const int notFound = 2, // ENOENT
+            tooManyLinks = 40; // ELOOP, and also how many are too many
+        if (OperatingSystem.IsWindows())
+        {
+            path = Expand(path, from);
+            return Exists(path) || lastMayMiss && Directory.Exists(Path.GetDirectoryName(path)) ? (RealPath(path), 0, null) : (null, notFound, path);
+        }
+        lastMayMiss &= !path.EndsWith('/') && !path.EndsWith("/."); // what comes before that has to be a directory
+        var left = new Stack<string>();
+        var real = "";
+        void Add(string more)
+        {
+            if (more.StartsWith('/'))
+                real = "";
+            foreach (var part in more.Split('/').Reverse())
+                if (part is not ("" or "."))
+                    left.Push(part);
+        }
+
+        foreach (var start in new[] { path, from, Directory.GetCurrentDirectory() })
+            if (start != null)
+            {
+                Add(start); // on top of what follows it
+                if (start.StartsWith('/'))
+                    break;
+            }
+        for (int links = 0; left.TryPop(out var part); )
+        {
+            if (part == "..")
+            {
+                real = real[..Math.Max(0, real.LastIndexOf('/'))];
+                continue;
+            }
+            var next = $"{real}/{part}";
+            var status = FileStatus.Of(next, false);
+            if (status.Error == notFound && lastMayMiss && left.Count == 0)
+                return (next, 0, null);
+            if (status.Error != 0)
+                return (null, status.Error, next);
+            if (status.Kind != FileStatus.Link)
+                real = next;
+            else if (++links > tooManyLinks)
+                return (null, tooManyLinks, next);
+            else
+                Add(new FileInfo(next).LinkTarget);
+        }
+        return (real == "" ? "/" : real, 0, null);
+    }
 }
