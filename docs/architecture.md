@@ -50,6 +50,22 @@ plain `Value`s, protected in another way: see below.
   to set `ThreadObj.Foreign`.
 - Mutex and Monitor belong to a Fiber, as in CRuby. `RT.Context` identifies it.
 
+### Signals
+
+`Signals` has what `Signal.trap` sets. .NET reports a signal on a thread of its pool (`PosixSignalRegistration`), which only puts the number
+into the interrupts of the main thread. That runs the handler in `ThreadObj.Check`, between two steps of the program or in the middle of
+waiting, and then goes on. So whatever calls `Check` or `Block` may run any Ruby code. A handler can throw. Other signals wait until it is over,
+and it cannot lock a Mutex, because the code that it interrupts could have it. A lock of C# does not stop it, though: the same thread can take
+that twice. `IoFile` waits for input with its lock, and the handler may read from the same file, so afterwards it looks at its buffers again
+(`ThreadObj.Trapped`, `UnixStream.Overtaken`).
+
+- The `boule` command registers SIGINT, SIGTERM and the others for which CRuby raises an error just before the program starts, which takes 1 to 2 ms.
+  `RubyEngine` does not: signals belong to the .NET program, until Ruby code calls `trap`. Its handlers run on .NET's thread, because
+  the main thread may never run Ruby code again.
+- `Process.kill` with the own process does not go through the system if Ruby handles the signal, so the handler has run when it returns.
+- "IGNORE" is the system's `SIG_IGN`, which child processes inherit. .NET does not know of changes made with `sigaction`, so `Signals`
+  puts back .NET's handler before it registers one.
+
 ### Arrays and hashes shared by threads
 
 In CRuby a built-in method that runs no Ruby code cannot be interrupted by another thread, so programs push to one Array from several threads
@@ -379,8 +395,8 @@ invariant: `E(node)` starts with an empty evaluation stack, so a try block or an
 
 `exit` and `abort` raise `SystemExit`, so `ensure` runs and everything unwinds first. Then `RT.End` runs the blocks of
 `at_exit` and `END`, the newest first, prints the error that ended the program, and works out the exit status: that of the
-last error or `exit`, also one inside a block. A `SignalException` that nobody rescues gives 128 plus the number of the
-signal. In a `Thread`, an `exit` that nobody rescues does the same from that thread. `RubyEngine` hooks
+last error or `exit`, also one inside a block. After a `SignalException` that nobody rescues, the process ends itself with that signal, so
+that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same from that thread. `RubyEngine` hooks
 `AppDomain.ProcessExit` instead and leaves the exit code alone.
 
 `END { }` is compiled like a block, but has no variables of its own: `Scope.Shares` makes lookups by depth skip it.

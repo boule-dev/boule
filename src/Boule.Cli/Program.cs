@@ -153,6 +153,7 @@ static class Program
         // a saved program reports the source it was built from
         if (code.GetType().GetCustomAttribute<RubyFrameAttribute>() is { } origin)
             Backtrace.MainFile = origin.Info.File;
+        RT.CatchSignals();
         code.Call0(RT.Main, null);
 
         if (Environment.GetEnvironmentVariable("BOULE_TIME") != null)

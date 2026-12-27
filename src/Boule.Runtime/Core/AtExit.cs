@@ -75,7 +75,7 @@ public static partial class RT
             );
     }
 
-    static RubyError Exit(int status, Value message)
+    internal static RubyError Exit(int status, Value message)
     {
         var e = MkExc(CSystemExit, ToS(message));
         IvPut(e, StatusVar, (long)status);
@@ -127,6 +127,15 @@ public static partial class RT
             Environment.Exit(Finish(error));
     }
 
+    /// <summary>For what a handler of a signal throws in a program that embeds Ruby, where no Ruby code could rescue it.</summary>
+    internal static void EndWith(Exception error)
+    {
+        if (!IsExit(error))
+            WriteError(error);
+        else
+            Environment.Exit(IvAt(((RubyError)error).Exc, StatusVar) is { O: null } status ? (int)status.N : 1);
+    }
+
     /// <summary>Runs the at_exit blocks when a program that embeds Ruby ends. Its exit code stays its own.</summary>
     internal static void EndEmbedded()
     {
@@ -134,6 +143,8 @@ public static partial class RT
             return;
         processExiting = true;
         EnterFromHost();
+        if (Signals.RunExit() is { } trapped && !IsExit(trapped))
+            WriteError(trapped);
         RunAtExit(null);
         Out.TryFlush();
         IoFile.FlushAll();
@@ -168,15 +179,27 @@ public static partial class RT
 
     static int Finish(Exception error)
     {
+        ThreadObj.Current.DropInterrupts();
+        CurError = endedWith = error == null ? null : ErrorOf(error);
+        var trapped = Signals.RunExit();
         var last = RunAtExit(error);
         ThreadObj.KillOthers();
         if (error != null && !IsExit(error))
             WriteError(error);
+        if (trapped != null)
+        {
+            if (!IsExit(trapped))
+                WriteError(trapped);
+            last = trapped;
+        }
         Out.TryFlush();
         IoFile.FlushAll();
         // as if the signal had ended the program
         if ((SignalOf(error) ?? SignalOf(last)) is { } signal)
+        {
+            Signals.DieOf(signal);
             return 128 + signal;
+        }
         return last == null ? 0
             : !IsExit(last) ? ErrorOf(last) != null ? 1 : 2
             : IvAt(((RubyError)last).Exc, StatusVar) is { O: null } status ? (int)status.N

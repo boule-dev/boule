@@ -129,7 +129,12 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     }
 
     /// <summary>
-    /// Waits until the descriptor can be read or written. False if Wake was called. Thread#raise and kill make it throw.
+    /// Whether the last Read did nothing, because the handler of a signal ran while it waited, and may have read from here or closed this.
+    /// </summary>
+    public bool Overtaken { get; private set; }
+
+    /// <summary>
+    /// Waits until the descriptor can be read or written. False if Wake was called, or Overtaken. Thread#raise and kill make it throw.
     /// </summary>
     bool WaitFor(short events)
     {
@@ -147,11 +152,23 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         files[1] = NumberOf(alarm.Waits);
         int patience = alarm.Waits == null ? 100 : -1;
         long end = ThreadObj.In(Patience);
+        var me = ThreadObj.Known;
+        int trapped = me?.Trapped ?? 0;
         while (!woken)
-            if (Await(files, end, patience) > 0)
+        {
+            int n = Await(files, end, patience, me == null ? null : () => me.Trapped != trapped);
+            if (n > 0)
                 return !woken;
+            if (n < 0)
+            {
+                Overtaken = events == Readable;
+                if (Overtaken || Handle.IsClosed)
+                    return false;
+                trapped = me.Trapped;
+            }
             else if (ThreadObj.Over(end))
                 throw new TimeoutException();
+        }
         return false;
     }
 
@@ -230,12 +247,13 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
             throw Failure(error);
     }
 
-    /// <summary>Reads once. 0 at the end, or if another thread called Wake.</summary>
+    /// <summary>Reads once. 0 at the end, if another thread called Wake, or if this is Overtaken.</summary>
     public override int Read(Span<byte> to)
     {
+        Overtaken = false;
         if (to.IsEmpty)
             return 0;
-        while (!Waits || WaitFor(Readable))
+        while (!Overtaken && (!Waits || WaitFor(Readable)))
         {
             var n = UnixRead(Handle, ref MemoryMarshal.GetReference(to), to.Length);
             if (n >= 0)
@@ -318,8 +336,15 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
             part = 4096; // see Write
         bool waits = Waits && (UnixControl((int)Handle.DangerousGetHandle(), getFlags, 0) & NonBlocking) == 0;
         nuint total = 0;
-        while (!waits || WaitFor(write ? Writable : Readable))
+        while (true)
         {
+            if (waits && !WaitFor(write ? Writable : Readable))
+            {
+                ObjectDisposedException.ThrowIf(Handle.IsClosed, this); // by the handler of a signal
+                if (woken)
+                    break;
+                continue; // after another handler there is nothing to look at again
+            }
             nint now = (nint)(write && waits ? Math.Min(size, part) : size),
                 n = write ? UnixWrite(Handle, ref *at, now) : UnixRead(Handle, ref *at, now);
             if (n < 0 && Marshal.GetLastPInvokeError() is var error)
@@ -369,23 +394,24 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     /// <summary>How much the last call of Write has written, for when it failed.</summary>
     public int Written { get; private set; }
 
-    /// <summary>Writes everything, unless another thread calls Wake.</summary>
+    /// <summary>Writes everything, unless another thread calls Wake or the handler of a signal closes this.</summary>
     public override void Write(ReadOnlySpan<byte> from)
     {
         // a pipe that can be written has room for that much, so write does not wait, where nothing could wake it
         const int part = 4096;
-        Written = 0;
-        while (!from.IsEmpty && (!Waits || WaitFor(Writable)))
+        int done = Written = 0; // the handler of a signal may call this, too
+        while (!from.IsEmpty && !Handle.IsClosed && (!Waits || WaitFor(Writable)))
         {
             var n = UnixWrite(Handle, ref MemoryMarshal.GetReference(from), Waits ? Math.Min(part, from.Length) : from.Length);
             if (n >= 0)
             {
-                Written += (int)n;
+                Written = done += (int)n;
                 from = from[(int)n..];
             }
             else
                 Retry(Writable);
         }
+        Written = done;
     }
 
     public override long Seek(long offset, SeekOrigin origin)

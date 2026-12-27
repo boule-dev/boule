@@ -1,0 +1,8 @@
+before: DEFAULT
+worker: settings
+SIGTERM: finishing
+rescued SIGTERM (15)
+interrupted
+cleaned up
+still here
+the end

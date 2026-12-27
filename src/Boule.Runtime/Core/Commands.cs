@@ -419,10 +419,21 @@ public static partial class RT
         var info = new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, UseShellExecute = false };
         if (line != null)
             info.Arguments = line;
-        using var process = Process.Start(info);
+        var process = Process.Start(info);
         var output = new MemoryStream();
-        process.StandardOutput.BaseStream.CopyTo(output);
-        process.WaitForExit();
+        var over = Task.Factory.StartNew(
+            () =>
+            {
+                process.StandardOutput.BaseStream.CopyTo(output);
+                process.WaitForExit();
+            },
+            TaskCreationOptions.LongRunning
+        );
+        // a signal or Thread#raise ends this at once, while the command goes on
+        if (ThreadObj.Known is { } me)
+            me.WaitUntil(milliseconds => over.IsCompleted || ((IAsyncResult)over).AsyncWaitHandle.WaitOne(milliseconds));
+        over.GetAwaiter().GetResult();
+        using var ended = process;
         lastStatus = new StatusObj(process.Id, (process.ExitCode & 0xff) << 8);
         return new RString(output.ToArray());
     }

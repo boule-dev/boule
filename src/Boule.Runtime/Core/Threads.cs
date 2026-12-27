@@ -483,7 +483,7 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     /// <summary>What Thread#kill makes a thread throw. No rescue catches it, but ensure blocks run.</summary>
     static readonly object kill = new();
 
-    /// <summary>Errors to raise, kill, or an Action to run. Used with the lock on gate, except for its Count.</summary>
+    /// <summary>Errors to raise, kill, an Action to run, or the number of a signal. Used with the lock on gate, except for its Count.</summary>
     readonly List<object> pending = [];
 
     /// <summary>It should look at pending soon, and is counted in Interrupted.</summary>
@@ -508,6 +508,9 @@ public sealed class ThreadObj(RClass c) : RObject(c)
 
     /// <summary>Thread#raise, for another thread</summary>
     internal void Interrupt(RObject e) => Enqueue(e);
+
+    /// <summary>A signal that Ruby handles, for the main thread.</summary>
+    internal void Interrupt(int signal) => Enqueue(signal);
 
     /// <summary>Thread#kill</summary>
     internal void Kill()
@@ -589,12 +592,71 @@ public sealed class ThreadObj(RClass c) : RObject(c)
                 case Action act:
                     act();
                     break;
+                case int signal:
+                    RunTrap(signal);
+                    break;
                 case RObject e:
                     // CRuby asks a second time, in the thread that raises it
                     throw new RubyError(Send(e, "exception").O as RObject ?? e, false) { FromOutside = true };
                 default:
                     Die();
                     break;
+            }
+        }
+    }
+
+    /// <summary>The program ends already, so the errors that others wanted to raise here come too late. They are not to end an at_exit block.</summary>
+    internal void DropInterrupts()
+    {
+        while (HasPending)
+            try
+            {
+                Check(false);
+                return;
+            }
+            catch (Exception e) when (e is RubyError or Unwind) { }
+    }
+
+    /// <summary>It runs the handler of a signal. Meanwhile, others wait.</summary>
+    internal bool Traps { get; private set; }
+
+    /// <summary>
+    /// How many handlers it has run. Whoever calls Check or Block with a lock that the thread can take twice has to look at this
+    /// afterwards: a handler may have used the same object.
+    /// </summary>
+    internal int Trapped { get; private set; }
+
+    internal void RunTrap(int signal) => InTrap(() => Signals.Run(signal));
+
+    /// <summary>Runs the handler of a signal, wherever the thread is, which goes on as if nothing had happened.</summary>
+    internal void InTrap(Action run)
+    {
+        var (waits, state, woken, keeps, traps) = (blocked, State, Woken, KeepWoken, Traps);
+        Traps = true;
+        lock (gate)
+            (blocked, State) = (false, States.Runs);
+        try
+        {
+            run();
+        }
+        catch (RubyError e)
+        {
+            e.FromOutside = true;
+            throw;
+        }
+        finally
+        {
+            Traps = traps;
+            Trapped++;
+            Woken |= woken;
+            KeepWoken |= keeps;
+            lock (gate)
+            {
+                (blocked, State) = (waits, state);
+                // if the handler waited, it used up what was for the code that it interrupted, which so looks again whether it has to wait
+                permit = true;
+                if (pending.Count > 0)
+                    Flag();
             }
         }
     }
@@ -617,6 +679,8 @@ public sealed class ThreadObj(RClass c) : RObject(c)
 
     bool Allows(object what, bool blocking)
     {
+        if (what is int)
+            return !Traps;
         if (masks == null || what is Action)
             return true;
         // CRuby treats kill like an error of the class Integer

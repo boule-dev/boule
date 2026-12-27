@@ -46,8 +46,8 @@ static class SlowCall
         throw new InvalidOperationException("no free signal");
     });
 
-    /// <summary>Whether there is a reason to use this: other threads that could interrupt this one.</summary>
-    public static bool Useful => OperatingSystem.IsLinux() && RT.Threads && ThreadObj.Known != null;
+    /// <summary>Whether there is a reason to use this: other threads or signals that could interrupt this one.</summary>
+    public static bool Useful => OperatingSystem.IsLinux() && (RT.Threads || !RT.Embedded) && ThreadObj.Known != null;
 
     /// <param name="call">Returns a negative number if it fails, and leaves the reason in Marshal.GetLastPInvokeError.</param>
     /// <param name="undo">Gets the result if the call succeeds although the thread was interrupted.</param>
