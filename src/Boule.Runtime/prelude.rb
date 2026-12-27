@@ -95,6 +95,42 @@ class Fiber
     end
   end
 end
+class Proc
+  def >>(other)
+    raise TypeError, "callable object is expected" unless other.respond_to?(:call)
+    first = self
+    if lambda?
+      ->(*args, **options, &block) { other.__send__(:call, first.call(*args, **options, &block)) }
+    else
+      proc { |*args, **options, &block| other.__send__(:call, first.call(*args, **options, &block)) }
+    end
+  end
+  def <<(other)
+    raise TypeError, "callable object is expected" unless other.respond_to?(:call)
+    last = self
+    if !other.is_a?(Proc) || other.lambda?
+      ->(*args, **options, &block) { last.call(other.__send__(:call, *args, **options, &block)) }
+    else
+      proc { |*args, **options, &block| last.call(other.__send__(:call, *args, **options, &block)) }
+    end
+  end
+  def curry(arity = nil)
+    wanted = Primitive.curry_arity(self, arity)
+    all = self
+    collect =
+      if lambda?
+        ->(given) { ->(*args, &block) { (args = given + args).size < wanted ? collect.call(args) : all.call(*args, &block) } }
+      else
+        ->(given) { proc { |*args, &block| (args = given + args).size < wanted ? collect.call(args) : all.call(*args, &block) } }
+      end
+    collect.call([])
+  end
+end
+class Method
+  def >>(other); to_proc >> other; end
+  def <<(other); to_proc << other; end
+  def curry(arity = nil); to_proc.curry(arity); end
+end
 class NameError
   def initialize(message = nil, name = nil, receiver: (none = true)); super(message); @__name = name; @__receiver = receiver unless none; end
   def name; @__name; end
@@ -1782,9 +1818,6 @@ class Set
   def to_s; inspect; end
   def subset?(o); all? { |x| o.include?(x) }; end
 end
-# Methods are Procs so far. These have no objects, but programs compare with them: `when Proc, Method`
-class Method; class << self; undef_method :new, :allocate; end; end
-class UnboundMethod; class << self; undef_method :new, :allocate; end; end
 # Enough of Rational and Complex for the literals 3r and 2i and arithmetic with them
 class Rational < Numeric
   class << self; undef_method :new, :allocate; end

@@ -130,6 +130,8 @@ public static partial class RT
             return cost;
         switch (v.O)
         {
+            case MethodObj { Bound: true } m when BlockDelegates.IsDelegate(t):
+                return TryToNet(m.ToProc(), t, out result);
             case Proc p when BlockDelegates.IsDelegate(t):
             {
                 int fit = BlockDelegates.Cost(p, t);

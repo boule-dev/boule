@@ -530,6 +530,9 @@ public class DotNetTests
         Check("[1, 2, 3]", "l = $l.GetRange(0, 3); l.Sort { |a, b| a <=> b }; l.to_a");
         Check("[4, 2, 3]", "r = []; $l.ForEach { |x| r << x + 1 }; r");
         Check("2", "DotNet::System::Threading::Tasks::Task.run { 1 + 1 }.result");
+        // so are methods
+        Check("[1, 3]", "def small?(x) = x == 2; l = $l.GetRange(0, 3); l.RemoveAll(method(:small?)); l.Sort(&:<=>); l.to_a");
+        Assert.Equal(7, Ruby.Eval<Func<int, int>>("3.method(:+)")(4));
         // C# can keep them
         Assert.Equal(5, Ruby.Eval<Func<int, int>>("->(x) { x + 1 }")(4));
         Assert.True(Ruby.Eval<Predicate<string>>("proc { |x| x }")("x"));

@@ -161,10 +161,10 @@ public sealed class Refinements
         var all = c.Ancestors();
         var refined = home.Owner as Refinement;
         int at = Array.IndexOf(all, refined?.Target ?? home.CopiedFrom ?? home.Owner);
-        if (at < 0)
+        if (at < 0 && !RT.OnlyBound(c, home))
             return null;
         // from a refinement on to the class itself, with its prepended modules
-        at = refined != null ? Start(all, at) : at + 1;
+        at = refined != null && at >= 0 ? Start(all, at) : at + 1;
         var active = home.Refs != null && home.Refs.Now().Names.Contains(home.Name) ? home.Refs : null;
         return First(all, at, home.Name, active, home).Method;
     }
@@ -186,8 +186,9 @@ public sealed class Refinements
                 break;
             if (refined != null)
             {
-                // a super in a refinement has been to the classes that this one is prepended to
-                bool been = i == from && within != null;
+                // a super in a refinement has been to the classes that this one is prepended to,
+                // unless it is of a module that is only bound to the object: then nothing has been searched yet
+                bool been = i == from && within != null && Array.IndexOf(all, within) >= 0;
                 foreach (var (start, target) in refined)
                 {
                     if (start != i || been && target != within)

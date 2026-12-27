@@ -1,4 +1,4 @@
-interface 8, oldest 1
+interface 9, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
@@ -248,6 +248,8 @@ interface 8, oldest 1
 7 static Boule.Runtime.RT.LeaveBody(Boule.Runtime.Value) : Boule.Runtime.Value
 7 static Boule.Runtime.RT.LeavesBody(Boule.Runtime.Value) : System.Boolean
 8 static Boule.Runtime.RT.Poll() : System.Void
+9 Boule.Runtime.RubySignatureAttribute..ctor(System.Int32, System.String)
+9 static Boule.Runtime.RT.AttributesHere(Boule.Runtime.Value, Boule.Runtime.Value, System.String, Boule.Runtime.Code, System.Int32) : Boule.Runtime.Value
 abstract in Boule.Runtime.B0: ACall0
 abstract in Boule.Runtime.B0: Call0
 abstract in Boule.Runtime.B1: ACall1

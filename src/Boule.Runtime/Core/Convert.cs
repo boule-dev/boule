@@ -138,6 +138,7 @@ public static partial class RT
         readonly int min,
             max;
         readonly FN f;
+        private protected override object Function => f;
         public bool wantsHash; // a trailing object with to_hash counts as options
 
         public BiA(int min, int max, FN f)

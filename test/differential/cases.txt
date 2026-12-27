@@ -4339,3 +4339,163 @@ b = Buffer.new(2); t { w = Thread.new { 500.times { |i| b.put(i) } }; r = 500.ti
 a = [].extend(MonitorMixin); t { a.synchronize { a << 1; a.mon_synchronize { a.mon_locked? } } }; t { a.mon_exit }
 t { c = m.new_cond; m.synchronize { m.synchronize { c.wait(0.001); m.mon_owned? } } }; t { m.new_cond.wait }; t { m.new_cond.signal }
 t { n = 0; 6.times.map { Thread.new { 1000.times { m.synchronize { m.synchronize { n += 1 } } } } }.each(&:join); n }
+### method_parameters
+def t; r = yield; puts((r.is_a?(String) ? r : r.inspect).gsub(/0x\h+/, "0x")); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(/0x\h+/, "0x")}"; end
+class A; def f(a, (b, c), d=1, *e, g, h:, i: 2, **j, &k); end; def g(*, **, &); end; def h(...); end; def i(a, **nil); end; def z; end
+ def f2(a, ...) = 1
+ def self.s(x) = 1
+ define_method(:dm) { |a, b=2, *, (c,d)| }
+ define_method(:dn) { |a,| }
+ attr_accessor :acc
+ alias ff f
+ private def pv(q)=1
+end
+class B < A; def f(*) = super; end
+t { A.instance_method(:f).parameters }; t { A.instance_method(:g).parameters }; t { A.instance_method(:h).parameters }; t { A.instance_method(:i).parameters }
+t { A.instance_method(:dm).parameters }; t { A.instance_method(:dn).parameters }; t {A.instance_method(:acc=).parameters}; t {A.instance_method(:f2).parameters}
+t { proc { |a, (b, c), d=1, *e, g, h:, i: 2, **j, &k| }.parameters }
+t { proc { |a, (b, c), d=1, *e, g, h:, i: 2, **j, &k| }.parameters(lambda: true) }
+t { lambda { |a, (b, c)| }.parameters(lambda: false) }
+t { proc { |a,| }.parameters }; t { proc { |*,**| }.parameters }; t { proc { |(a,b)| }.parameters }; t { proc { _2 }.parameters }; t { lambda { _2 }.parameters }; t { proc { it }.parameters }; t { lambda { it }.parameters }; t { proc {||}.parameters }; t { proc{|a;b|}.parameters }
+t { proc{|**nil|}.parameters }; t { :upcase.to_proc.parameters }; t { :upcase.to_proc.parameters(lambda: false) }
+t { proc { |x, y=0| }.arity}
+t { method(:puts).parameters }; t { 1.method(:+).parameters }; t { 1.method(:+).to_proc.parameters }; t { [].method(:push).source_location }
+t { [].method(:each).source_location }; t { [].method(:map).inspect }; t { [].method(:push).inspect }; t { 1.method(:+).inspect }
+a = A.new; b = B.new
+strip = ->(s) { s.gsub(/0x\h+/, "0x") }
+t { strip[a.method(:f).inspect] }; t { strip[b.method(:f).inspect] }; t { strip[b.method(:g).inspect] }; t { strip[a.method(:ff).inspect] }; t { A.method(:s).inspect }; t { B.method(:s).inspect }; t { A.instance_method(:f) }; t { B.instance_method(:g) }; t { strip[a.method(:dm).inspect] }; t { strip[a.method(:h).inspect] }; t { strip[a.method(:acc).inspect] }; t { strip[a.method(:acc=).inspect] }
+def a.sing(x)=1
+t { strip[a.method(:sing).inspect] }; t { strip[a.method(:sing).unbind.inspect] }; t { strip[a.method(:g).inspect] }
+t { a.method(:sing).owner.inspect.gsub(/0x\h+/,"0x") }
+t { A.instance_method(:pv) }; t { A.public_instance_method(:pv) }; t { a.public_method(:pv) }; t { a.method(:nope) }; t { A.instance_method(:nope) }; t { Kernel.instance_method(:nope) }; t { a.singleton_method(:nope) }; t { A.method(:nope) }; t { a.method(5) }; t { a.method(nil) }; t { a.method("f").name }
+t { A.instance_method(:f).bind(3) }; t { A.instance_method(:z).bind_call(3) }; t { A.instance_method(:z).bind_call(b) }; t { A.instance_method(:z).bind_call }; t { Kernel.instance_method(:class).bind_call(3) }; t { Kernel.instance_method(:class).bind_call(BasicObject.new) }
+t { a.method(:f).unbind == A.instance_method(:f) }; t { a.method(:f) == a.method(:f) }; t { a.method(:f) == a.method(:ff) }; t { a.method(:f).hash == a.method(:f).hash }; t { a.method(:f).eql? a.method(:f) }; t { b.method(:g).unbind == A.instance_method(:g) }; t { B.instance_method(:g) == A.instance_method(:g) }; t { a.method(:ff).original_name }
+t { a.method(:f).dup.class }; t { a.method(:f).clone.class }; t { Method.new }; t { Method.allocate }; t { UnboundMethod.new }; t { a.method(:f).frozen? }
+t { b.method(:f).super_method.inspect.gsub(/0x\h+/,"0x") }; t { b.method(:f).super_method.super_method }; t { B.instance_method(:f).super_method }; t { a.method(:ff).super_method }
+t { (1.method(:+) >> 2.method(:*)).call(3) }; t { (1.method(:+) << 2.method(:*)).call(3) }; t { (1.method(:+) << 2.method(:*)).lambda? }; t { 1.method(:+) >> 3 }; t { 1.method(:+).curry[2] }; t { a.method(:f).curry(1) }; t { a.method(:i).curry(2) }
+t { 5.method(:+) === 3 }; t { 5.method(:+)[3] }; t { 5.method(:+).lambda? }; t { 5.method(:+).to_proc.lambda? }; t { strip[5.method(:+).to_proc.inspect] }; t { strip[a.method(:z).to_proc.inspect] }; t { strip[:a.to_proc.inspect] }; t { strip[proc{}.inspect] }; t { strip[lambda{}.inspect] }; t { strip[proc(&:a).inspect] }
+class RM; def respond_to_missing?(n, p) = n == :zork; def method_missing(n, *a) = [n, a]; end
+r = RM.new
+t { r.method(:zork).call(1, 2) }; t { r.method(:zork).arity }; t { r.method(:zork).parameters }; t { strip[r.method(:zork).inspect] }; t { r.method(:zork).source_location }; t { r.method(:zork).owner }; t { r.method(:zork).name }; t { r.method(:foo) }; t { r.method(:zork).unbind }; t { r.method(:zork) == r.method(:zork) }; t { r.method(:zork).super_method }
+class C2; ruby2_keywords def a(*x) = 1; ruby2_keywords def b(x) = 1; ruby2_keywords def c(*x, **y)=1; t { ruby2_keywords(:nope) }; t { ruby2_keywords }; t { ruby2_keywords(:a) }; end
+t { C2.instance_method(:a).parameters }
+t { proc { }.source_location }; t { method(:t).source_location }; t { a.method(:dm).source_location }; t { a.method(:acc).source_location }; t { :a.to_proc.source_location }; t { 5.method(:+).to_proc.source_location }; t { a.method(:f).to_proc.source_location }
+t { Struct.new(:q).instance_method(:q).parameters }; t { Struct.new(:q).instance_method(:q=).parameters }; t { Struct.new(:q).new(1).method(:q).arity }; t { Struct.new(:q).instance_method(:q=).arity }
+t { eval("proc { |a|\n}", nil, "zz.rb", 40).source_location }
+t { a.method(:z).unbind.bind(b).inspect.gsub(/0x\h+/,"0x") }; t { a.method(:z).receiver.equal?(a) }
+t { a.method(:method).call(:z).name }; t { [1,2].map(&2.method(:+)) }; t { Class.new { define_method(:q, A.instance_method(:z)) } }; t { Class.new(A) { define_method(:q, A.instance_method(:z)) }.new.method(:q).inspect.gsub(/0x\h+/,"0x") }
+t { Kernel.method(:puts).unbind }; t { Math.method(:sqrt) }; t { Kernel.instance_method(:puts) }; t { Class.instance_method(:new) }; t { Object.new.method(:tap).owner }; t { Comparable.instance_method(:clamp) }; t { [].method(:sum).unbind }
+t { a.method(:f).instance_variable_set(:@a, 1) }; t { Method.instance_method(:call) }; t { method(:method).unbind.bind_call(3, :+) }
+### method_objects
+def t; r = yield; puts((r.is_a?(String) ? r : r.inspect).gsub(/0x\h+/, "0x")); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(/0x\h+/, "0x")}"; end
+class A; attr_reader :a
+ attr_writer :b, :c
+ private
+ attr_accessor :d
+ def self.mk(n)
+   attr_reader n
+ end
+ mk(:e)
+ class << self; attr_accessor :cfg; end
+ class_eval { attr :f }
+end
+t { %i[a b= c= d d= e f].map { A.instance_method(_1).source_location.last } }; t { A.method(:cfg).source_location }; t { A.public_method_defined?(:d) }
+def attr(x) = x
+t { attr(:q) }
+# fibers through method objects
+class F; def y(a, k: 1) = Fiber.yield([a, k]); def e = yield(1); end
+o = F.new
+f = Fiber.new { [o.method(:y).call(1, k: 2), F.instance_method(:y).bind_call(o, 5), o.method(:y).to_proc.(6), (o.method(:y) >> o.method(:y)).call(8), o.method(:e).call { Fiber.yield 9 }, [3].map(&o.method(:y)), o.method(:y).curry[4], o.method(:y).unbind.bind(o)[7]] }
+t { 10.times.map { |i| f.resume(i) } }
+def brk = method(:brk2).call { |x| break x * 2 }
+def brk2 = (yield 4; 0)
+t { brk }; t { F.instance_method(:e).bind_call(o) { break 5 } }; t { [1,2].each(&method(:p)) }
+t { method(:brk2).call }
+# dup, clone, equality
+pr = proc { |x| x }
+t { [pr == pr.dup, pr.eql?(pr.clone), pr.hash == pr.dup.hash, pr.dup.frozen?, pr.freeze.clone.frozen?, pr.dup.call(4), {pr => 1}[pr.dup], pr == proc { |x| x }] }
+class MyProc < Proc; attr_reader :z; def initialize(z = 0) = (@z = z); end
+t { m = MyProc.new(3) { |a, b = 2| a }; [m.class, m.z, m.call(4), m.dup.class, m.parameters, m.arity, m.lambda?, m.to_proc.equal?(m), Proc.new(&m).class] }
+def mk = proc { return 1 }
+t { mk.dup.call }; def bk = proc { break 1 }; t { bk.dup.call }
+def dm; [1, 2].each(&proc { |x| return x }.dup); 0; end; dm
+t { Proc.new }; t { Proc.allocate }; t { MyProc.allocate }
+s = "a"; def s.q = 1; t { s.method(:q).clone.call }; t { m = s.method(:q); m.instance_variable_set(:@x, 1); [m.dup.instance_variable_get(:@x), m.clone.freeze.frozen?] }
+h = { s.method(:q) => 1 }; t { h[s.method(:q)] }; t { h[s.method(:q).unbind] }
+t { [[1, 2].method(:map) == [1, 2].method(:map), 1.method(:+) == 1.method(:+), 1.method(:+) == 1.0.method(:+)] }
+t { m = [].method(:push); m.call(1, 2); m.receiver }
+class P1; def hi(n) = "p#{n}"; end; class P2 < P1; def hi(n) = "c" + super; public :hi; end
+module Mo; def hi(n) = "m" + super; end; class P3 < P2; prepend Mo; end
+t { m = P3.new.method(:hi); r = []; while m; r << [m.owner, m.call(1), m.inspect[/: (.*) /, 1]]; m = m.super_method; end; r }
+t { P3.instance_method(:hi).super_method }; t { P3.instance_method(:hi).super_method.super_method.super_method }
+class P4 < P1; public :hi; alias h2 hi; end; t { m = P4.instance_method(:hi); [m, m.owner, m.super_method] }; t { m = P4.instance_method(:h2); [m, m.owner, m.name, m.original_name] }
+class P5 < P1; define_method(:hi, P1.instance_method(:hi)); define_method(:ho, P1.instance_method(:hi)); define_method(:hu, &P1.new.method(:hi)); end
+t { x = P5.new; [x.hi(1), x.ho(2), x.hu(3), x.method(:ho).name, x.method(:ho).original_name, x.method(:hu).arity, x.method(:hu).parameters] }
+t { P1.define_method(:zz, P2.instance_method(:hi)) }; o2 = Object.new; def o2.si = 1; t { P1.define_method(:zz, o2.method(:si)) }; t { P1.define_method(:zz, 3) }; t { o2.method(:si).unbind.bind(Object.new) }
+t { o2.define_singleton_method(:up, o2.method(:si)); o2.up }; t { o2.define_singleton_method(:up2) { |a| a }; o2.up2(3) }; t { o2.define_singleton_method(:l) }
+t { o2.define_singleton_method(:um, Object.instance_method(:inspect)); o2.um[0, 9] }
+module Ext; def ex = 1; end; o2.extend(Ext); t { o2.singleton_method(:ex).owner }; t { P1.singleton_method(:new) rescue $!.class }; class P1; def self.cs = 1; end; t { P2.singleton_method(:cs) }; t { P1.singleton_method(:cs).call }
+# kwargs
+def kw(*a, **k) = [a, k]
+t { method(:kw).call(1, a: 2) }; t { method(:kw).unbind.bind_call(self, { a: 1 }) }; t { method(:kw).to_proc.call(1, a: 2) }; t { (method(:kw) >> :itself.to_proc).call(1, z: 1) }
+def opt(a, b = a) = [a, b]
+t { method(:opt).to_proc.call([1, 2]) }; t { [[1, 2]].each_with_index.map(&method(:opt)) }; t { { a: 1 }.map(&method(:opt)) }; t { [[1, 2]].map(&method(:opt)) }; t { method(:opt).call }; t { { a: 1 }.each(&method(:opt)) }
+# to_proc in various places
+t { [3, 1].sort_by(&1.method(:-)) }; t { %w[1 2].map(&method(:Integer)) }; t { [1, 2].inject(&:+.to_proc) }; t { [1, 2].inject(&10.method(:+)) rescue $!.message }
+t { case 5; when 5.method(:==) then :y; end }; t { define_method(:tdm, &method(:kw)); tdm(1) }; t { o.instance_exec(4, &method(:opt)) }
+t { Method === method(:p) }; t { Proc === method(:p) }; t { method(:p).respond_to?(:lambda?) }; t { method(:p).is_a?(Proc) }; t { method(:p).frozen? }
+t { Hash.new(&method(:opt)) }; t { Hash.new(&method(:brk2)) }; t { [1].method(:each).unbind.bind({}) }
+t { [Kernel.instance_method(:Float), Kernel.instance_method(:warn), String.instance_method(:unpack), Array.instance_method(:pack), Array.instance_method(:first)].map { [_1.arity, _1.parameters] } }
+t { "x".method(:sub).arity }; t { [].method(:push).arity }; t { method(:define_method).owner rescue $!.message[0,30] }
+module Bs; def go = [:bs, super]; end; class Has; def go = :has; end; t { Bs.instance_method(:go).bind_call(Has.new) }; t { Bs.instance_method(:go).bind_call(Object.new) rescue $!.class }
+t { eval("def ev(a,\n b)\n end; method(:ev)").source_location }; t { eval("->(x){}").source_location }
+t { [1].each_with_index.method(:next).parameters }; t { method(:puts).unbind.inspect }; t { nil.method(:to_a).inspect }; t { Class.new.new.method(:to_s).inspect[/\).*/] }
+t { (->(x) { x } >> :upcase.to_proc << ->(y) { y * 2 }).call("a") }; t { f = proc { |a, b| [a, b] }; [(f >> f).lambda?, (f << f).lambda?, (f << ->(x) { x }).lambda?, (f >> ->(x) { x }).lambda?, f.curry.lambda?, f.curry[1].class, f.curry[1][2], f.curry(3)[1][2][3], ->(a, b) { a + b }.curry[1][2], ->(a, b) { }.curry(3)] }
+t { ->(a, b = 1) { [a, b] }.curry(2)[1][5] }; t { ->(a, b = 1) { [a, b] }.curry(3) }; t { ->(*a) { a }.curry(3)[1, 2][3] }; t { ->() { 7 }.curry[] }; t { proc { |x| x }.curry[].class }; t { ->(a, k:) { }.curry.arity }
+t { (->(x) { x } >> ->(y) { y }).parameters }; t { ->(a) { a }.curry.arity }; t { proc {}.curry.arity }
+t { UnboundMethod.instance_method(:bind_call).bind_call(Integer.instance_method(:+), 3, 4) }
+### method_bound_super
+def t; r = yield; puts((r.is_a?(String) ? r : r.inspect).gsub(/0x\h+/, "0x")); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(/0x\h+/, "0x")}"; end
+class A; def f(x) = x; def k = :ak; end
+class B; def f(x) = [:b, x]; end
+module MR; def k = [:mr]; end
+module Any
+  refine(Array) { def zork = 1 }
+  refine(B) { def f(x) = [:rb, super] }
+  refine(MR) { def k = [:rmr, super] }
+end
+using Any
+module M; def f(x) = [:M, super]; def g = defined?(super); def f2 = 1; def b(x) = [1].map { super(x) }; end
+t { M.instance_method(:f).bind_call(A.new, 1) }
+t { M.instance_method(:f).bind_call(B.new, 1) }
+t { M.instance_method(:g).bind_call(A.new) }
+t { MR.instance_method(:k).bind_call(A.new) }
+class C < B; def k = :ck; end; module Any; refine(C) { def k = [:rck, super] }; refine(B) { def k = [:rbk, super] }; end; class B; def k = :bk; end
+using Any
+t { MR.instance_method(:k).bind_call(B.new) }; t { MR.instance_method(:k).bind_call(C.new) }; t { C.new.k }
+t { M.instance_method(:f).bind(B.new).super_method }
+t { module Q; define_method(:z) { |x| [:z, super(x)] }; define_method(:f) { |x| [:z, super(x)] }; end; Q.instance_method(:f).bind_call(A.new, 1) }
+t { module MR; def k2 = 1; end; Object.new.instance_exec { MR.instance_method(:k).bind_call(self) } }
+module N; def f(x) = [:N, super]; end
+class A2 < A; include N; end
+t { N.instance_method(:f).bind(A2.new).super_method.owner }
+t { M.instance_method(:f).bind(A2.new).super_method }
+m = 1.method(:+); q = m.to_proc
+t { [m.to_proc == m.to_proc, q == q, q.dup == q, q.dup == m.to_proc, q.dup.hash == q.hash, :a.to_proc == :a.to_proc, :a.to_proc.dup == :a.to_proc] }
+t { Proc.instance_methods(false).grep(/curry/) }
+### method_arity
+p [proc{|x,y=0|}, lambda{|x,y=0|}, proc{|x:1|}, lambda{|x:1|}, proc{|x:|}, lambda{|x:|}, proc{|a,x:1|}, lambda{|a,x:1|}, proc{|a,b=1,x:|}, lambda{|a,b=1,x:|}, proc{|a,*b,x:|}, proc{|**k|}, lambda{|**k|}, proc{|*a|}, proc{|a,|}, proc{||}, proc{|(a,b),c|}, proc{|a,*b|}, proc{_2}, proc{it}, lambda{|a,**nil|}].map(&:arity)
+def a1(x:1);end;def a2(a,x:1);end;def a3(a,x:);end;def a4(...);end
+p [:a1,:a2,:a3,:a4].map{method(_1).arity}
+### stderr_ruby2_keywords
+def t; r = yield; puts((r.is_a?(String) ? r : r.inspect).gsub(/0x\h+/, "0x")); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(/0x\h+/, "0x")}"; end
+def b(*x, **k) = [x, k]
+class C2; ruby2_keywords def a(*x) = 1; ruby2_keywords def b(x) = 1; ruby2_keywords def c(*x, **y) = 1; ruby2_keywords def d(*x, y) = 1
+  t { ruby2_keywords(:nope) }; t { ruby2_keywords }; t { ruby2_keywords(:a, "a") }; end
+t { C2.instance_method(:a).parameters }; t { C2.instance_method(:a) }; t { ruby2_keywords(def tt(*a) = b(*a)) }; t { tt(k: 1) }; t { C2.ruby2_keywords(:a) }
+class R2; ruby2_keywords def a(*x) = b(*x); def b(*x, **k) = [x, k]; alias al a; define_method(:dm) { |*x| b(*x) }; ruby2_keywords :dm; def c(*x) = b(*x); alias c2 c; ruby2_keywords :c; attr_reader :r; ruby2_keywords :r; end
+class R3 < R2; ruby2_keywords :a; end
+t { r = R2.new; [r.a(1, k: 2), r.al(1, k: 2), r.dm(1, k: 2), r.c(k: 1), r.c2(k: 1), r.method(:a).call(1, k: 2)] }
+t { R2.ruby2_keywords(:a) }; t { R2.freeze.send(:ruby2_keywords, :a) }
+t { proc { |*a| b(*a) }.ruby2_keywords.call(1, k: 2) }; t { proc { |a| a }.ruby2_keywords.call(1) }; t { ->(*a, **k) { b(*a) }.ruby2_keywords.call(1, k: 2) }
+t { :a.to_proc.ruby2_keywords.class }; t { proc { |*a| }.freeze.ruby2_keywords }; t { proc { |*a| b(*a) }.ruby2_keywords.dup.call(k: 1) }

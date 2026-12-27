@@ -284,7 +284,7 @@ orders.to_dictionary(->(o) { o.id }) { |o| o.total }
 orders.FindAll { |o| o.total > 100 }               # not only for LINQ: List<T>.FindAll
 ```
 
-- A block, or a Proc or lambda as an argument, becomes the delegate that the method asks for. The block is for the last parameter that is
+- A block, or a Proc, lambda or Method as an argument, becomes the delegate that the method asks for. The block is for the last parameter that is
   a delegate. A method of a [Ruby project](#ruby-projects) that is declared to return `DotNet::System::Func[Int32, Int32]` can return a
   lambda. Delegates may have up to four parameters, without `ref` or `out`; expression trees, as in Entity Framework, are not possible.
 - Overloads are told apart by the number of block parameters: `where { |x, i| … }` gets the position too. Pairs of a dictionary and tuples

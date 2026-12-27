@@ -8,22 +8,22 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2677 / 2692 (99.4%) |
+| language | 2678 / 2692 (99.5%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
-| **core/array** | 2815 / 2884 (97.6%) |
-| **core/string** | 3853 / 3944 (97.7%) |
+| **core/array** | 2820 / 2884 (97.8%) |
+| **core/string** | 3857 / 3944 (97.8%) |
 | **core/time** | 626 / 643 (97.4%) |
 | **core/env**, **core/dir** | 97.5%, 94.2% |
 | **library/stringio** | 682 / 694 (98.3%) |
-| core/enumerable, core/regexp, core/symbol, core/rational | 87% - 93% |
-| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 61% - 88% |
+| core/enumerable, core/kernel, core/regexp, core/symbol, core/rational | 87% - 93% |
+| core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 61% - 87% |
 | core/enumerator | 278 / 414 (67.1%), of that `lazy` 195 / 201 |
+| **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |
 | core/io, core/file | 66% - 69% |
 | core/range | 54% |
 | core/fiber | 151 / 204 (74.0%), most of the rest is `transfer` and the scheduler |
 | **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 441 / 482 (91.5%) |
-| core/proc | 31% |
 | all selected areas | 15821 / 17640 (89.7%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
@@ -42,13 +42,14 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   they run in `cmd`, which is untested
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
   GB18030's four-byte characters
-- `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning when `ruby2_keywords`
-  does not apply to a method, a method is redefined, a block is passed to a method that ignores it (`:strict_unused_block`), or
+- `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning when
+  a method is redefined, a block is passed to a method that ignores it (`:strict_unused_block`), or
   `respond_to?` takes one parameter
 - Syntax errors and warnings follow CRuby, but without colours on a terminal. An error in code for `eval` lacks the frame of
   `Kernel#eval` in its backtrace. A Symbol literal whose interpolated parts are all literals is only checked when it runs
 - `DATA` is a StringIO, not a File, and only exists for a program that runs from source, not from a DLL
-- `Proc#parameters`, `Method#parameters` and `source_location` do not exist
+- Methods that CRuby writes in Ruby, such as `Kernel#tap`, have no `source_location` here. For a lambda whose parameters span several lines it is
+  the first line, not that of the `{`. An attribute knows where it was defined only if `attr_reader` and the like were called without a receiver other than `self`
 - Regexes: `ß` / `ss` where case is ignored, `Regexp.timeout` and `Regexp.linear_time?`, and a match against text in an encoding other
   than UTF-8 converts all of it each time; `String#crypt`; pack's `p` and `P`
 - `$.` is not set by reading, and `ARGF` (`$<`) does not exist
@@ -65,8 +66,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   second without the `ensure` blocks of the main thread. `Thread#priority` has no effect, and there is no `Thread#set_trace_func`
 - `Fiber#transfer` and `Fiber::Scheduler` do not exist
 - A signal such as Ctrl-C ends the program without `at_exit` blocks
-- Methods are Procs that know their receiver: the classes `Method` and `UnboundMethod` are there, but nothing is an instance of them. `private` called through `send` in a
-  `Class.new { }` block does not act on the methods after it. `load(file, module)` ignores the module
+- `private` called through `send` in a `Class.new { }` block does not act on the methods after it. `load(file, module)` ignores the module
 - Files using `eval` or `binding` cannot be saved to a DLL or cached. Those that give a string to `instance_eval`, `class_eval` or
   `module_eval` cannot be cached
 - Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,

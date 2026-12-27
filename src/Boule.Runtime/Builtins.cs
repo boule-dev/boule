@@ -284,16 +284,6 @@ public static partial class RT
             : BuiltinEql(a, b);
     }
 
-    /// <summary>Method objects are equal if they are for the same method, perhaps by another name, and the same receiver.</summary>
-    static bool SameMethod(Value a, Value b) =>
-        Same(a, b)
-        || a.O is CodeProc { C: { } m } x
-            && b.O is CodeProc { C: { } n } y
-            && m.Origin == n.Origin
-            && m.Owner == n.Owner
-            && x.Lambda == y.Lambda // Method or UnboundMethod
-            && Same(x.Recv, y.Recv);
-
     /// <summary>The method with which a subclass or a single object replaces that of String, Array or Hash.</summary>
     static Code Overridden(RBasic o, string n)
     {
@@ -328,8 +318,8 @@ public static partial class RT
             return HashEq(h1, h2, true);
         if (a.O is RRange r1 && b.O is RRange r2)
             return Eql(r1.A, r2.A) && Eql(r1.B, r2.B) && r1.Ex == r2.Ex;
-        if (a.O is CodeProc)
-            return SameMethod(a, b);
+        if (a.O is Proc p1)
+            return SameProc(p1, b);
         return a.O.Class == b.O.Class && Eq(a, b);
     }
 
@@ -422,8 +412,8 @@ public static partial class RT
             return b.V.GetHashCode();
         if (v.O is RRange r)
             return HashCode.Combine(HashOf(r.A), HashOf(r.B), r.Ex);
-        if (v.O is CodeProc { C: { } method })
-            return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(method.Origin);
+        if (v.O is Proc p)
+            return HashOf(p);
         if (v.O is RObject && v.O is not RClass)
         {
             var m = ClassOf(v).Find("hash");
@@ -818,6 +808,8 @@ public static partial class RT
                 return Copied(v, new RHash { Class = h.Class.Real() }, clone, freeze);
             case RClass c:
                 return CopyClass(c, clone, freeze);
+            case Proc p:
+                return Copied(v, CopyProc(p, p.Class.Real()), clone, freeze);
             case NetObject:
                 throw Err(CTypeError, $"allocator undefined for {ClassOf(v).Real().Label}");
             case RObject o:
@@ -829,6 +821,7 @@ public static partial class RT
                     TimeObj => new TimeObj(c),
                     RStruct r => new RStruct(c, r.Fields),
                     BindObj b => MkBind(b.Variables.Env, b.Variables.Scope, b.Self, b.Home, b.Blk, b.File, b.Line),
+                    MethodObj m => m.Copy(c),
                     _ => (RObject)AllocatorOf(c)?.Invoke(c) ?? new RObject(c),
                 };
                 CopyVariables(o, n);
@@ -877,6 +870,8 @@ public static partial class RT
         CTrue = Cl("TrueClass", CObject);
         CFalse = Cl("FalseClass", CObject);
         CProc = Cl("Proc", CObject);
+        CMethod = Cl("Method", CObject);
+        CUnboundMethod = Cl("UnboundMethod", CObject);
         CFiber = Cl("Fiber", CObject);
         CException = Cl("Exception", CObject);
         Sing(CException); // now, so that the classes below inherit from it
@@ -1095,16 +1090,6 @@ public static partial class RT
             || ClassOf(s).Find("respond_to_missing?") is { } m
                 && Truthy(m.CallN(s, null, [a[0], false]))
         ));
-        Def(K, "method", new Scoped(1, 1, (active, s, b, a) =>
-            new CodeProc
-            {
-                C = Resolve(s, Str(a[0]), true, false, active) is var m && m is not NoSuchMethod
-                    ? m
-                    : throw NameErr($"undefined method '{Str(a[0])}' for class '{Inspect(s.O as RClass ?? ClassOf(s))}'", s, a[0]),
-                Recv = s,
-                Lambda = true,
-            }
-        ));
         D1(K, "instance_variable_get", (s, a) => IvAt(s, IvName(s, a)));
         DN(K, "instance_variable_set", (s, b, a) =>
         {
@@ -1120,14 +1105,7 @@ public static partial class RT
                     .ToArray()
                 : []
         ));
-        DN(K, "define_singleton_method", (s, b, a) =>
-        {
-            var c = Sing(s);
-            var n = Str(a[0]);
-            Def(c, n, new ProcMethod(b ?? ToProc(a[1])));
-            Tell(c, n, "added");
-            return a[0];
-        });
+        DN(K, "define_singleton_method", (s, b, a) => DefineMethod(Sing(s), b, a));
         DN(K, "extend", (s, b, a) =>
             Mix(s, a, "extend_object", "extended", "Cannot extend object with refinement")
         );
@@ -1336,22 +1314,6 @@ public static partial class RT
         DN(Sing(CModule), "nesting", (s, b, a) => new RArray());
         DN(M, "module_exec", (s, b, a) => InClass((RClass)s.O, b, a));
         DN(M, "deprecate_constant", (s, b, a) => s);
-        DN(M, "ruby2_keywords", (s, b, a) =>
-        {
-            var c = (RClass)s.O;
-            foreach (var x in a)
-            {
-                var m = FindForChange(c, Str(x));
-                if (m is KeepKw || m.Owner != c)
-                    continue;
-                var k = new KeepKw(m);
-                k.SameAs(m);
-                var v = m.V;
-                Def(c, Str(x), k);
-                k.V = v;
-            }
-            return Nil;
-        });
         DefineRefinements();
         DN(CObject, "private", (s, b, a) => Nil);
         CObject.M["private"].Owner = CObject;
@@ -1402,12 +1364,6 @@ public static partial class RT
         );
         F1 md = (s, a) => ((RClass)s.O).Find(Str(a)) is { } m && m.V != Vis.Private;
         D1(M, "method_defined?", md);
-        Def(M, "instance_method", new Scoped(1, 1, (active, s, b, a) =>
-        {
-            var c = (RClass)s.O;
-            var m = active != null ? active.Find(c, Str(a[0])) : c.Find(Str(a[0]));
-            return new CodeProc { C = m ?? throw NoMethodToChange(c, Str(a[0])) };
-        }));
         DA(M, "const_defined?", 1, 2, (s, b, a) => HasConst((RClass)s.O, Str(a[0]), a.Length < 2 || Truthy(a[1])));
         D0(M, "hash", s => (long)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s.O));
         foreach (var n in new[] { "class_eval", "module_eval" })
@@ -1709,7 +1665,9 @@ public static partial class RT
                     ("methods", v => v != Vis.Private),
                 }
             )
-                DN(CKernel, n, (s, b, a) => names(ClassOf(s), true, f));
+                DN(CKernel, n, (s, b, a) =>
+                    n == "methods" && a.Length > 0 && !Truthy(a[0]) ? Send(s, "singleton_methods", a) : names(ClassOf(s), true, f)
+                );
             foreach (
                 var (n, f) in new (string, Func<Vis, bool>)[]
                 {
@@ -1774,19 +1732,6 @@ public static partial class RT
             });
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
             D1(CKernel, "!~", (s, a) => !Truthy(Send(s, "=~", a)));
-            DN(CKernel, "singleton_method", (s, b, a) =>
-                ClassOf(s).IsSing && ClassOf(s).M.TryGetValue(Str(a[0]), out var m)
-                    ? new CodeProc
-                    {
-                        C = m,
-                        Recv = s,
-                        Lambda = true,
-                    }
-                    : throw Err(
-                        CNameError,
-                        $"undefined singleton method '{Str(a[0])}' for {Inspect(s)}"
-                    )
-            );
             D0(CBasic, "__id__", s => Send(s, "object_id"));
         }
         RxB();
@@ -1803,48 +1748,11 @@ public static partial class RT
         HashB();
         StructB();
         var P = CProc;
-        foreach (var n in new[] { "call", "()", "yield", "===", "[]" })
-            Def(P, n, new ProcCall());
-        D0(P, "to_proc", s =>
-        {
-            if (s.O is not CodeProc { C: not null, FromMethod: false } method)
-                return s;
-            var p = (CodeProc)method.CloneP();
-            p.FromMethod = true;
-            return p;
-        });
+        Def(P, "call", new ProcCall());
+        Also(P, "call", "()", "yield", "===", "[]");
+        D0(P, "to_proc", s => s);
         D0(P, "lambda?", s => ((Proc)s.O).Lambda);
-        D0(P, "ruby2_keywords", s =>
-        {
-            Fz(s.O);
-            ((Proc)s.O).KeepKw = true;
-            return s;
-        });
-        D0(P, "arity", s =>
-        {
-            var q = (Proc)s.O;
-            if (q is CodeProc { C: { } cc })
-                return (long)cc.Arity;
-            return !q.Lambda && q.Arity < 0 && q is not CodeProc ? (long)q.Arity : q.Arity;
-        });
-        DN(Sing(P), "new", (s, b, a) =>
-            b ?? throw Err(CArgumentError, "tried to create Proc object without a block")
-        );
-        D1(P, "==", (s, a) => SameMethod(s, a));
-        D1(P, "eql?", (s, a) => SameMethod(s, a));
-        D0(P, "hash", s => (long)BuiltinHash(s));
-        D0(P, "unbind", s => new CodeProc { C = ((CodeProc)s.O).C });
-        D1(P, "bind", (s, a) =>
-            new CodeProc
-            {
-                C = ((CodeProc)s.O).C,
-                Recv = a,
-                Lambda = true,
-            }
-        );
-        D0(P, "owner", s => ((CodeProc)s.O).C is var c && c.Alias != null ? c.Alias.In : c.Owner);
-        D0(P, "name", s => RSymbol.Get(((CodeProc)s.O).C is var c && c.Alias != null ? c.Alias.Name : c.Name));
-        D0(P, "receiver", s => ((CodeProc)s.O).Recv);
+        DefineMethodObjects();
         D0(CRange, "first_", s => ((RRange)s.O).A);
         D0(CRange, "begin", s => ((RRange)s.O).A);
         D0(CRange, "end", s => ((RRange)s.O).B);
