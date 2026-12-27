@@ -25,10 +25,12 @@ public static partial class RT
     {
         if (Verbose.IsNil)
             return;
-        // where the program is, not the standard library
-        var at = Backtrace.Current(0).Find(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";
-        SendWarning($"{at}warning: {message}\n");
+        SendWarning($"{ProgramPlace()}warning: {message}\n");
     }
+
+    /// <summary>Where the program is, not the standard library, as it stands in front of a warning.</summary>
+    static string ProgramPlace() =>
+        Backtrace.Current(0).Find(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";
 
     /// <summary>A warning of a category that CRuby shows only if it is turned on.</summary>
     static void WarnAs(string category, string message)

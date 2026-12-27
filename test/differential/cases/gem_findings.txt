@@ -1,3 +1,36 @@
+### deprecate_constant
+Warning[:deprecated] = true; $stderr = $stdout
+module M; A = 1; B = 2; C = 3; class K; X = 5; def m = X; deprecate_constant :X; end; deprecate_constant :A, "B"; p deprecate_constant(:C); def self.a = A; end
+T = 9; Object.deprecate_constant :T
+3.times { M::A }; 3.times { M.a }
+def f = M::B
+f; f
+M::K.new.m; class M::K; X; end
+class Sub < M::K; end
+Sub::X
+Sub.const_get(:X)
+3.times { M.const_get(:B) }; Object.const_get("T"); M.const_get("C", false); Object.const_get("M::A")
+T
+::T
+p defined?(M::A), defined?(T), M.const_defined?(:A), M.constants, M.const_source_location(:A)[1]
+%i[private_constant public_constant deprecate_constant].each { |m| ["q", :"a b", "Q", 5, nil].each { |x| M.send(m, x) rescue p [m, x, $!.class, $!.message, ($!.name rescue 0)] }; p M.send(m) }
+M::A += 1
+M.const_set(:A, 7); M::A
+M.send(:remove_const, :A)
+M::A = 8; M::A
+M.private_constant :B; module M; B; end
+begin; M::B; rescue NameError; p $!.message; end
+Warning[:deprecated] = false; M::C; T; Warning[:deprecated] = true; $VERBOSE = nil; M::C
+$VERBOSE = false; M::C
+module N; include M; end
+N::C
+def Warning.warn(m, category: nil) = p([m, category])
+case 3 when M::C then 1 end
+begin; raise "x"; rescue M::K; rescue; end
+module M; deprecate_constant :K; end
+class M::K; end
+M::C ||= 5
+M.freeze; M.deprecate_constant(:C) rescue p $!.class
 ### array_function
 class T1; def to_ary = [1]; def to_a = [2]; end
 class T2; def to_ary = nil; def to_a = [2]; end

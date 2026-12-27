@@ -154,6 +154,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - `json` 2.18.3: a `to_json`, `on_load` or `as_json` cannot `Fiber.yield`
 - `zlib` is zlib 1.4 rewritten in C#, and compresses to the same bytes. `GzipReader#each_line` and the other `each` methods without a block remember their
   arguments, which CRuby forgets. An IO object whose `read` or `write` calls `Fiber.yield` does not work with `GzipReader` and `GzipWriter`
+- A constant after `deprecate_constant` warns once for each line that uses it, where CRuby warns once for each place in the line
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
 - `io/console` does not work on Windows, except for `getch` and `getpass` of a `StringIO`

@@ -1586,7 +1586,6 @@ public static partial class RT
             M.M[n].V = Vis.Private;
         DN(Sing(CModule), "nesting", (s, b, a) => new RArray());
         DN(M, "module_exec", (s, b, a) => InClass((RClass)s.O, b, a));
-        DN(M, "deprecate_constant", (s, b, a) => s);
         DefineRefinements();
         DN(CObject, "private", (s, b, a) => Nil);
         CObject.M["private"].Owner = CObject;
