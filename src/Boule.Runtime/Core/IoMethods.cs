@@ -678,12 +678,13 @@ public static partial class RT
             if (offset < 0)
                 throw SystemError(22, detail); // EINVAL
             f.CheckHasPositions(detail);
+            f.Inner.Flush(); // the buffer of a standard stream
             var bytes = Files(detail, () => WithHandle(f, handle =>
             {
                 // devices and what is in /proc have no size
                 long size = FileStatus.Of(handle).Size;
                 var part = new byte[size > 0 ? Math.Min(count, Math.Max(0, size - offset)) : Math.Min(count, 1 << 20)];
-                int n = ((UnixStream)f.Inner).ReadAt(part, offset);
+                int n = (f.Inner as UnixStream ?? new UnixStream(handle, FileAccess.Read)).ReadAt(part, offset);
                 return n == part.Length ? part : part[..n];
             }));
             return AtEndIfEmpty(buffer, bytes, count);

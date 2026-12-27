@@ -39,9 +39,15 @@ public static partial class RT
         : file.Inner is UnixStream unix && unix.Handle.Number == 0 && !unix.Handle.IsClosed ? "<STDIN>"
         : null;
 
-    static void CheckReopens(IoFile file, bool reads, bool writes)
+    /// <param name="all">Whether everything has to be possible still that was so before, or only what the standard stream is for.</param>
+    static void CheckReopens(IoFile file, bool reads, bool writes, bool all)
     {
-        if (StandardName(file) is { } name && (file.Reads && !reads || file.Writes && !writes))
+        if (
+            StandardName(file) is { } name
+            && (all ? file.Reads && !reads || file.Writes && !writes
+                : file.Inner is StandardStream ? !writes
+                : !reads)
+        )
             throw Err(CArgumentError, $"{file.Path ?? name} can't change access mode from \"{ModeName(file.Reads, file.Writes)}\" to \"{ModeName(reads, writes)}\"");
     }
 
@@ -82,6 +88,7 @@ public static partial class RT
         Replace();
         to.Terminal = to == Out && IsTerminal(number);
         to.SignalsUnread = false;
+        to.Allow(like.Reads ? FileAccess.ReadWrite : FileAccess.Write);
         to.Sync = like.Inner is StandardStream { Sync: var sync } ? sync : like.Sync;
         // to has the buffer
         var now = new IoFile(to, like.Path)
@@ -108,7 +115,7 @@ public static partial class RT
             var (mine, file) = (OpenFileOf(io), OpenFileOf(other));
             if (other == io || mine.Inner == file.Inner)
                 return io;
-            CheckReopens(mine, file.Reads, file.Writes);
+            CheckReopens(mine, file.Reads, file.Writes, false);
             if (file.Inner is StandardStream)
                 file.Inner.Flush();
             else
@@ -133,7 +140,7 @@ public static partial class RT
         }
         try
         {
-            CheckReopens(old, next.Reads, next.Writes);
+            CheckReopens(old, next.Reads, next.Writes, true);
             if (!given)
             {
                 (next.Enc, next.Outside, next.Conversion) = (old.Enc, old.Outside, old.Conversion);
