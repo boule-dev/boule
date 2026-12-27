@@ -1,0 +1,55 @@
+### visibility_copy
+class A; def m = 1; private :m; end
+class B < A; public :m; end
+p B.new.m; class A; def m = 2; end; p B.new.m
+class C < A; private :m; def x = m; end
+class A; def m = super rescue 9; end; p B.new.m, C.new.x
+module M; def k = 1; private :k; end; class D; include M; public :k; end; p D.new.k; module M; def k = 5; end; p D.new.k
+class A; undef_method :m; end; begin; p B.new.m; rescue NoMethodError => e; puts e.message; end
+p B.instance_method(:m).owner rescue p $!.class
+
+### visibility_copy_alias
+class Class; alias _rc remove_const; public :_rc; end
+class Q; Z = 1; end; Q._rc(:Z); p Q.constants
+class A; def m = 1; private :m; end
+class B < A; public :m; def m = 3; end
+class A; def m = 4; end; p B.new.m
+class C < A; private :m; public :m; end
+class A; def m = 5; end; p C.new.m; class C; remove_method :m; end; class A; def m = 6; end; p C.new.m, C.instance_methods(false)
+
+### visibility_copies_follow
+class A; def m = 1; def n = 2; end
+class B < A; public :m; private :n; end
+B2 = B.dup
+class A; def m = 3; private def n = 4; end
+p B.new.m, B2.new.m, (B.new.n rescue $!.class), B2.new.send(:n), B.instance_method(:m).owner
+class C < B; protected :m; end
+class A; def m = 5; end
+p C.new.send(:m), C.protected_instance_methods(false), (C.new.m rescue $!.class)
+class A; remove_method :m; end
+p((B.new.m rescue $!.class), B.method_defined?(:m))
+class A; def m = 6; end
+p B.new.m, C.new.send(:m)
+module M; private :puts; public :print; end
+module Kernel; def print(*) = :own; end
+p Object.new.extend(M).print
+class B; alias_method :mm, :m; end
+class A; def m = 7; end
+p B.new.mm, B.new.m
+all = 50.times.map { o = A.new; o.singleton_class.send(:private, :m); o }
+class A; def m = 8; end
+p all.map { |o| o.send(:m) }.uniq, (all[9].m rescue $!.class)
+
+### visibility_copy_of_object_method
+class Object; def zz2 = 2; end
+module Kernel; def zz1 = 1; private :zz2; end
+stop = false
+threads = 6.times.map { |t| Thread.new { until stop
+  case t % 3
+  when 0 then (Kernel.instance_method(:zz2) rescue 0)
+  when 1 then Object.method_defined?(:zz1); Object.new.respond_to?(:nope)
+  else Object.class_eval { define_method(:"other#{t}") { 1 } }
+  end; end } }
+sleep 2
+stop = true
+p threads.map { |t| !!t.join(5) }

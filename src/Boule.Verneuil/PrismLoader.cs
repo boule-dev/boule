@@ -231,8 +231,11 @@ public unsafe partial class Loader
     // line of an optional location, or 0
     int LocLine()
     {
-        if (d[p++] == 0)
-            return 0;
+        return d[p++] == 0 ? 0 : GivenLocLine();
+    }
+
+    int GivenLocLine()
+    {
         int start = (int)U();
         U();
         return Index(start) + 1 + l0;

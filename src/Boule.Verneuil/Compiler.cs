@@ -1491,7 +1491,7 @@ public sealed class Compiler
                 : FrameInfo.Encode(tables[0], tables[1], blocks, starts[0], starts[1])
         );
         var signature =
-            File != FrameInfo.Prelude && node is DefNode or BlockNode or LambdaNode ? new Signature(File, node.Line, ParametersOf(prms)) : null;
+            File != FrameInfo.Prelude && node is DefNode or BlockNode or LambdaNode ? new Signature(File, node is LambdaNode { OpenLine: not 0 and var opening } ? opening : node.Line, ParametersOf(prms)) : null;
         if (save != null)
         {
             t.SetCustomAttribute(
@@ -1629,6 +1629,14 @@ sealed class ShareableNode : Node
     public override void Kids(Action<Node> f) => f(Value);
 }
 
+/// <summary>A value that has been computed. Not a node of Prism.</summary>
+sealed class HeldNode : Node
+{
+    public LocalBuilder Value;
+
+    public override void Kids(Action<Node> f) { }
+}
+
 sealed partial class Fn
 {
     readonly Compiler C;
@@ -1695,7 +1703,7 @@ sealed partial class Fn
     /// </summary>
     void Mark(int at, Node n = null)
     {
-        if (at <= 0 || at == line)
+        if (at == 0 || at == line)
             return;
         line = at;
         Lines.Add((g.ILOffset, at));
@@ -2205,6 +2213,11 @@ sealed partial class Fn
             kw = p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode || fwd;
         var a = g.DeclareLocal(typeof(Value[]));
         var kh = g.DeclareLocal(V);
+        if (p.keyword_rest is NoKeywordsParameterNode)
+        {
+            g.Emit(Ldarg_3);
+            R("NoKeywords");
+        }
         g.Emit(Ldarg_3);
         if (s.Block)
             g.Emit(Ldarg_0);
@@ -2222,9 +2235,13 @@ sealed partial class Fn
         }
         else
             I(rest ? 1 : 0);
-        I(kw ? 1 : 0);
+        var needed = p.keywords.OfType<RequiredKeywordParameterNode>().Select(k => k.name).ToArray();
+        if (needed.Length > 0)
+            Str(string.Join(", ", needed));
+        else
+            I(kw ? 1 : 0);
         g.Emit(Ldloca, kh);
-        R("Bind");
+        R(needed.Length > 0 ? "BindNeeding" : "Bind");
         St(a);
         void El(Action ix, Node target)
         {
@@ -2322,7 +2339,8 @@ sealed partial class Fn
             Fr(t);
             StL("**fwd", 0, kh);
         }
-        foreach (var k in p.keywords)
+        // a missing one is an error before any default value runs
+        foreach (var k in p.keywords.OrderBy(k => k is OptionalKeywordParameterNode))
         {
             var nm = k is OptionalKeywordParameterNode ok
                 ? ok.name
@@ -2791,51 +2809,23 @@ sealed partial class Fn
                 RetN(x);
                 break;
             case NextNode x:
-            {
-                if (LoopIx() is >= 0 and var i)
+                if (LoopIx() is >= 0 and var ix && cx[ix].Val == null)
                 {
-                    if (cx[i].Val != null)
-                    {
-                        ArgV(x.arguments);
-                        St(cx[i].Val);
-                    }
-                    else if (x.arguments != null)
+                    if (x.arguments != null)
                         S(x.arguments);
-                    JumpOut(i + 1, cx[i].Nxt);
+                    JumpOut(ix + 1, cx[ix].Nxt);
+                    Dead();
                 }
                 else
                 {
                     ArgV(x.arguments);
-                    St(ret);
-                    JumpOut(0, retL);
+                    NextV();
                 }
-                Dead();
                 break;
-            }
             case BreakNode x:
-            {
-                if (LoopIx() is >= 0 and var i)
-                {
-                    ArgV(x.arguments);
-                    St(cx[i].Res);
-                    JumpOut(i + 1, cx[i].Brk);
-                    Dead();
-                }
-                else
-                {
-                    var t = T();
-                    ArgV(x.arguments);
-                    St(t);
-                    g.Emit(Ldarg_0);
-                    L(t);
-                    R("Break");
-                    St(ret);
-                    Fr(t);
-                    JumpOut(0, retL);
-                    Dead();
-                }
+                ArgV(x.arguments);
+                BreakV();
                 break;
-            }
             case ArgumentsNode x:
                 ArgV(x);
                 break;
@@ -2962,21 +2952,7 @@ sealed partial class Fn
                 Home();
                 R("RunBody");
                 Fr(t);
-                if (Compiler.IsInMethod(new Scope { N = x, P = s }) && Returns(x.body))
-                {
-                    var result = T();
-                    var goesOn = g.DefineLabel();
-                    St(result);
-                    L(result);
-                    R("LeavesBody");
-                    g.Emit(Brfalse, goesOn);
-                    L(result);
-                    R("UnwVal");
-                    RetV();
-                    g.MarkLabel(goesOn);
-                    L(result);
-                    Fr(result);
-                }
+                LeaveBody(x.body, Compiler.IsInMethod(new Scope { N = x, P = s }));
                 break;
             }
             case LambdaNode x:
@@ -3066,6 +3042,9 @@ sealed partial class Fn
                 break;
             case ShareableConstantNode x:
                 WriteShareable(x);
+                break;
+            case HeldNode x:
+                L(x.Value);
                 break;
             case ShareableNode x:
                 E(x.Value);
@@ -3311,7 +3290,7 @@ sealed partial class Fn
                 break;
             case SourceFileNode:
                 FileName();
-                R("StrV");
+                R((n.Flags & StringFlags.FROZEN) != 0 ? "StrV" : "FileLit");
                 break;
             case PreExecutionNode x:
                 E(x.statements);
@@ -3520,6 +3499,95 @@ sealed partial class Fn
         if (n is not (null or LambdaNode or DefNode or ClassNode or ModuleNode))
             n.Kids(k => found = found || Returns(k));
         return found;
+    }
+
+    /// <summary>What a break or next in a block or loop does with the value on the stack.</summary>
+    void BreakV()
+    {
+        if (LoopIx() is >= 0 and var i)
+        {
+            St(cx[i].Res);
+            JumpOut(i + 1, cx[i].Brk);
+        }
+        else
+        {
+            if (root.Block)
+            {
+                var t = T();
+                St(t);
+                g.Emit(Ldarg_0);
+                L(t);
+                R("Break");
+                Fr(t);
+            }
+            else
+            {
+                I(0);
+                R("LeaveLoop");
+            }
+            St(ret);
+            JumpOut(0, retL);
+        }
+        Dead();
+    }
+
+    void NextV()
+    {
+        if (LoopIx() is >= 0 and var i)
+        {
+            if (cx[i].Val != null)
+                St(cx[i].Val);
+            else
+                g.Emit(Pop);
+            JumpOut(i + 1, cx[i].Nxt);
+        }
+        else
+        {
+            if (InClassBody)
+            {
+                I(1);
+                R("LeaveLoop");
+            }
+            St(ret);
+            JumpOut(0, retL);
+        }
+        Dead();
+    }
+
+    bool InClassBody => !root.Block && root.N is ClassNode or ModuleNode or SingletonClassNode;
+
+    /// <summary>
+    /// After the body of a class, whose value is on the stack: goes on with a return, break or next in it, which is one in the code
+    /// around the class.
+    /// </summary>
+    void LeaveBody(Node body, bool returns)
+    {
+        returns = returns && Returns(body);
+        bool breaks = body != null && HasBreak(body),
+            nexts = body != null && HasNext(body);
+        if (!returns && !breaks && !nexts)
+            return;
+        var result = T();
+        St(result);
+        void Leave(Action test, Action leave)
+        {
+            var goesOn = g.DefineLabel();
+            L(result);
+            test();
+            g.Emit(Brfalse, goesOn);
+            L(result);
+            R("UnwVal");
+            leave();
+            g.MarkLabel(goesOn);
+        }
+        if (returns)
+            Leave(() => R("LeavesBody"), RetV);
+        if (breaks)
+            Leave(() => { I(0); R("LeavesLoop"); }, BreakV);
+        if (nexts)
+            Leave(() => { I(1); R("LeavesLoop"); }, NextV);
+        L(result);
+        Fr(result);
     }
 
     void RetN(ReturnNode x)
@@ -4645,6 +4713,18 @@ sealed partial class Fn
             arguments = new ArgumentsNode { arguments = [new GlobalVariableReadNode { name = "$." }] },
         };
 
+    /// <summary>Whether ! in front of this can only be the one of BasicObject, unless true, false or nil have their own.</summary>
+    static bool IsPlainNot(Node n) =>
+        n switch
+        {
+            ParenthesesNode { body: StatementsNode { body: [var x] } } => IsPlainNot(x),
+            AndNode x => IsPlainNot(x.left) && IsPlainNot(x.right),
+            OrNode x => IsPlainNot(x.left) && IsPlainNot(x.right),
+            CallNode { receiver: not null, block: null } x => Cmp.ContainsKey(x.name) || x.name is "nil?" or "is_a?" or "==" or "!=",
+            DefinedNode => true,
+            _ => false,
+        };
+
     void Cond(Node n, Label no)
     {
         Arrive(n);
@@ -4674,7 +4754,7 @@ sealed partial class Fn
         }
         if (n is TrueNode)
             return;
-        if (n is CallNode { name: "!", receiver: { } nr } && !s.Refined)
+        if (n is CallNode { name: "!", receiver: { } nr } && !s.Refined && (C.File == FrameInfo.Prelude || IsPlainNot(nr)))
         {
             var ok = g.DefineLabel();
             Cond(nr, ok);
@@ -4700,7 +4780,7 @@ sealed partial class Fn
             var l1 = g.DefineLabel();
             var l2 = g.DefineLabel();
             var ok = g.DefineLabel();
-            Mark(c.MsgLine > 0 ? c.MsgLine : c.Line);
+            Mark(c.MsgLine != 0 ? c.MsgLine : c.Line);
             IfRefined(l2);
             L(x);
             L(y);
@@ -5075,6 +5155,7 @@ sealed partial class Fn
             Fr(p);
         if (sv != null)
             Fr(sv);
+        LeaveBody(body, false);
     }
 
     void Defd(Node v)
@@ -5101,17 +5182,25 @@ sealed partial class Fn
             L(r);
             Fr(r);
         }
-        void Safe(Action a)
+        // The code can go to the label for nil.
+        void Safe(Action<Label> a)
         {
             var r = T();
+            var no = g.DefineLabel();
+            var done = g.DefineLabel();
             var outer = SaveError();
             var ex = g.DeclareLocal(typeof(Exception));
             var h = g.DefineLabel();
             var end = g.DefineLabel();
             cx.Add(new Ctx());
             g.BeginExceptionBlock();
-            a();
+            a(no);
             St(r);
+            g.Emit(Br, done);
+            g.MarkLabel(no);
+            Nl();
+            St(r);
+            g.MarkLabel(done);
             g.Emit(Leave, end);
             g.BeginCatchBlock(typeof(Exception));
             St(ex);
@@ -5129,44 +5218,89 @@ sealed partial class Fn
             L(r);
             Fr(r, outer);
         }
-        void Need(Node n, Action ok)
+        // Goes to no if something in n is not defined.
+        void Check(Node n, Label no)
         {
-            var t = T();
-            Defd(n);
-            St(t);
-            var no = g.DefineLabel();
-            var end = g.DefineLabel();
-            L(t);
-            R("Truthy");
-            g.Emit(Brfalse, no);
-            ok();
-            St(t);
-            g.Emit(Br, end);
-            g.MarkLabel(no);
-            Nl();
-            St(t);
-            g.MarkLabel(end);
-            L(t);
-            Fr(t);
+            switch (n)
+            {
+                case ArgumentsNode or ArrayNode or HashNode or KeywordHashNode or AssocNode or AssocSplatNode:
+                    n.Kids(x => Check(x, no));
+                    break;
+                case SplatNode { expression: { } x }:
+                    Check(x, no);
+                    break;
+                case ImplicitNode x:
+                    Check(x.value, no);
+                    break;
+                case BlockArgumentNode:
+                    break;
+                default:
+                    Defd(n);
+                    R("Truthy");
+                    g.Emit(Brfalse, no);
+                    break;
+            }
         }
-        void NeedAll(IEnumerable<Node> ns, Action ok)
+        // The value of a receiver, every call in it made once. Goes to no if something in it is not defined.
+        LocalBuilder Receiver(Node n, Label no)
         {
-            var l = ns.ToList();
-            if (l.Count == 0)
-                ok();
+            if (n is not CallNode { receiver: not null } x)
+            {
+                Check(n, no);
+                return ET(n);
+            }
+            var from = Receiver(x.receiver, no);
+            if (x.arguments != null)
+                Check(x.arguments, no);
+            Responds(from, x);
+            g.Emit(Brfalse, no);
+            var value = ET(
+                new CallNode
+                {
+                    Line = x.Line,
+                    MsgLine = x.MsgLine,
+                    Flags = x.Flags,
+                    receiver = new HeldNode { Line = x.receiver.Line, Value = from },
+                    name = x.name,
+                    arguments = x.arguments,
+                    block = x.block,
+                }
+            );
+            Fr(from);
+            return value;
+        }
+        void Responds(LocalBuilder r, CallNode x)
+        {
+            L(r);
+            Str(x.name);
+            if (s.Refined)
+            {
+                I(0);
+                RIn("DefdM");
+            }
             else
-                Need(l[0], () => NeedAll(l.Skip(1), ok));
+            {
+                Self();
+                R("MethodDefined");
+            }
         }
         switch (v)
         {
             case null:
                 O("nil");
                 break;
-            case ParenthesesNode { body: StatementsNode { body.Length: 1 } pb }:
+            case ParenthesesNode { body: StatementsNode { body.Length: 1 } pb } when (v.Flags & ParenthesesNodeFlags.MULTIPLE_STATEMENTS) == 0:
                 Defd(pb.body[0]);
                 break;
             case ParenthesesNode { body: null }:
+            case BeginNode { statements: null, rescue_clause: null, else_clause: null, ensure_clause: null }:
                 O("nil");
+                break;
+            case BeginNode { statements: StatementsNode { body: [var only] }, rescue_clause: null, else_clause: null, ensure_clause: null }:
+                Defd(only);
+                break;
+            case CallNode { block: BlockNode } or SuperNode { block: BlockNode } or ForwardingSuperNode { block: BlockNode }:
+                O("expression");
                 break;
             case TrueNode:
                 O("true");
@@ -5189,19 +5323,16 @@ sealed partial class Fn
                 );
                 break;
             case ConstantPathNode x:
-                Safe(() =>
-                    Need(x.parent, () =>
-                        If(
-                            () =>
-                            {
-                                E(x.parent);
-                                Str(x.name);
-                                R("ConstAtDefined");
-                            },
-                            "constant"
-                        )
-                    )
-                );
+                Safe(no =>
+                {
+                    var from = Receiver(x.parent, no);
+                    L(from);
+                    Str(x.name);
+                    R("ConstAtDefined");
+                    Fr(from);
+                    g.Emit(Brfalse, no);
+                    O("constant");
+                });
                 break;
             case NumberedReferenceReadNode or BackReferenceReadNode:
                 If(
@@ -5224,50 +5355,36 @@ sealed partial class Fn
                     "class variable"
                 );
                 break;
-            case ArrayNode x:
-                NeedAll(x.elements, () => O("expression"));
+            case ArrayNode or HashNode:
+                Safe(no =>
+                {
+                    Check(v, no);
+                    O("expression");
+                });
                 break;
             case CallNode { receiver: null } x when x.arguments != null:
-                Safe(() =>
-                    NeedAll(((ArgumentsNode)x.arguments).arguments, () =>
-                        If(
-                            () =>
-                            {
-                                Self();
-                                Str(x.name);
-                                I(1);
-                                RIn("DefdM");
-                            },
-                            "method"
-                        )
-                    )
-                );
+                Safe(no =>
+                {
+                    Check(x.arguments, no);
+                    Self();
+                    Str(x.name);
+                    I(1);
+                    RIn("DefdM");
+                    g.Emit(Brfalse, no);
+                    O("method");
+                });
                 break;
             case CallNode { receiver: not null } x:
-                Safe(() =>
-                    Need(x.receiver, () =>
-                        NeedAll((x.arguments as ArgumentsNode)?.arguments ?? [], () =>
-                            If(
-                                () =>
-                                {
-                                    E(x.receiver);
-                                    Str(x.name);
-                                    if (s.Refined)
-                                    {
-                                        I(0);
-                                        RIn("DefdM");
-                                    }
-                                    else
-                                    {
-                                        Self();
-                                        R("MethodDefined");
-                                    }
-                                },
-                                "method"
-                            )
-                        )
-                    )
-                );
+                Safe(no =>
+                {
+                    var from = Receiver(x.receiver, no);
+                    if (x.arguments != null)
+                        Check(x.arguments, no);
+                    Responds(from, x);
+                    Fr(from);
+                    g.Emit(Brfalse, no);
+                    O("method");
+                });
                 break;
             case LocalVariableReadNode:
                 O("local-variable");
@@ -5301,7 +5418,7 @@ sealed partial class Fn
                         Self();
                         Str(x.name);
                         I(1);
-                        RIn("MethDef");
+                        RIn("DefdM");
                     },
                     "method"
                 );
@@ -5672,25 +5789,20 @@ sealed partial class Fn
         return r;
     }
 
-    static bool HasBreak(Node n)
+    static bool HasBreak(Node n) => Has<BreakNode>(n);
+
+    static bool HasNext(Node n) => Has<NextNode>(n);
+
+    /// <summary>Whether there is a break or next that belongs to a loop or block around the node.</summary>
+    static bool Has<T>(Node n)
+        where T : Node
     {
-        if (n is BreakNode)
+        if (n is T)
             return true;
-        if (
-            n
-            is BlockNode
-                or LambdaNode
-                or PostExecutionNode
-                or DefNode
-                or WhileNode
-                or UntilNode
-                or ForNode
-                or ClassNode
-                or ModuleNode
-        )
+        if (n is BlockNode or LambdaNode or PostExecutionNode or DefNode or WhileNode or UntilNode or ForNode)
             return false;
         bool r = false;
-        n.Kids(k => r |= HasBreak(k));
+        n.Kids(k => r |= Has<T>(k));
         return r;
     }
 
@@ -5724,6 +5836,7 @@ sealed partial class Fn
                 if (literalOnly)
                     R("NotLiteral");
             }
+            unw = true; // the expression can have calls with blocks of its own
         }
         St(p);
         return p;
@@ -5782,7 +5895,7 @@ sealed partial class Fn
             Loop(c);
             return;
         }
-        int at = c.MsgLine > 0 ? c.MsgLine : c.Line; // operands may sit on other lines
+        int at = c.MsgLine != 0 ? c.MsgLine : c.Line; // operands may sit on other lines
         var av = (c.arguments as ArgumentsNode)?.arguments ?? [];
         bool plain = !av.Any(x => x is SplatNode or KeywordHashNode or ForwardingArgumentsNode);
         if (av.Length > 0 && av[^1] is ForwardingArgumentsNode && c.block == null)
@@ -5874,6 +5987,11 @@ sealed partial class Fn
                 if (s.Refined)
                 {
                     RIn("Not");
+                    return;
+                }
+                if (C.File != FrameInfo.Prelude)
+                {
+                    R("Not");
                     return;
                 }
                 R("Truthy");

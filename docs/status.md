@@ -8,7 +8,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2679 / 2692 (99.5%) |
+| language | 2680 / 2692 (99.6%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
 | **core/array** | 2836 / 2884 (98.3%) |
@@ -66,13 +66,11 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
   GB18030's four-byte characters
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says. No warning when
-  a method is redefined, a block is passed to a method that ignores it (`:strict_unused_block`), or
-  `respond_to?` takes one parameter
+  a method is redefined or a block is passed to a method that ignores it (`:strict_unused_block`)
 - Syntax errors and warnings follow CRuby, but without colours on a terminal. An error in code for `eval` lacks the frame of
   `Kernel#eval` in its backtrace. A Symbol literal whose interpolated parts are all literals is only checked when it runs
 - `DATA` is a StringIO, not a File, and only exists for a program that runs from source, not from a DLL
-- Methods that CRuby writes in Ruby, such as `Kernel#tap`, have no `source_location` here. For a lambda whose parameters span several lines it is
-  the first line, not that of the `{`. An attribute knows where it was defined only if `attr_reader` and the like were called without a receiver other than `self`
+- Methods that CRuby writes in Ruby, such as `Kernel#tap`, have no `source_location` here. An attribute knows where it was defined only if `attr_reader` and the like were called without a receiver other than `self`
 - Regexes: `ß` / `ss` where case is ignored, `Regexp.timeout` and `Regexp.linear_time?`, and a match against text in an encoding other
   than UTF-8 converts all of it each time; `String#crypt`; pack's `p` and `P`
 - `$.` is not set by reading, and `ARGF` (`$<`) does not exist

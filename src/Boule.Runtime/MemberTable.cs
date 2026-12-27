@@ -51,6 +51,14 @@ public sealed class MemberTable<T> : IEnumerable<KeyValuePair<string, T>>
             all[name] = new(all[name].Order, value);
     }
 
+    /// <summary>The same, unless the member has changed since then.</summary>
+    internal void Loaded(string name, T value, T instead)
+    {
+        lock (this)
+            if (all.TryGetValue(name, out var now) && ReferenceEquals(now.Value, instead))
+                all[name] = new(now.Order, value);
+    }
+
     public T this[string name]
     {
         get => all[name].Value;

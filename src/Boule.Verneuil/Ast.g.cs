@@ -108,7 +108,7 @@ public sealed class ItLocalVariableReadNode : Node {  public override void Kids(
 public sealed class ItParametersNode : Node {  public override void Kids(System.Action<Node> f){ } }
 public sealed class KeywordHashNode : Node { public Node[] @elements; public override void Kids(System.Action<Node> f){ foreach(var x in @elements) f(x); } }
 public sealed class KeywordRestParameterNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
-public sealed class LambdaNode : Node { public string[] @locals; public Node @parameters; public Node @body; public override void Kids(System.Action<Node> f){ if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
+public sealed class LambdaNode : Node { public int OpenLine; public string[] @locals; public Node @parameters; public Node @body; public override void Kids(System.Action<Node> f){ if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
 public sealed class LocalVariableAndWriteNode : Node { public Node @value; public string @name; public uint @depth; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
 public sealed class LocalVariableOperatorWriteNode : Node { public Node @value; public string @name; public string @binary_operator; public uint @depth; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
 public sealed class LocalVariableOrWriteNode : Node { public Node @value; public string @name; public uint @depth; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
@@ -260,7 +260,7 @@ case 88: { var n=new ItLocalVariableReadNode(); Pos(n); n.Flags=U(); return n; }
 case 89: { var n=new ItParametersNode(); Pos(n); n.Flags=U(); return n; }
 case 90: { var n=new KeywordHashNode(); Pos(n); n.Flags=U(); n.@elements=NA(); return n; }
 case 91: { var n=new KeywordRestParameterNode(); Pos(n); n.Flags=U(); n.@name=C(); OLoc(); Loc(); return n; }
-case 92: { var n=new LambdaNode(); Pos(n); n.Flags=U(); n.@locals=CA(); Loc(); Loc(); Loc(); n.@parameters=ON(); n.@body=ON(); return n; }
+case 92: { var n=new LambdaNode(); Pos(n); n.Flags=U(); n.@locals=CA(); Loc(); n.OpenLine=GivenLocLine(); Loc(); n.@parameters=ON(); n.@body=ON(); return n; }
 case 93: { var n=new LocalVariableAndWriteNode(); Pos(n); n.Flags=U(); Loc(); Loc(); n.@value=N(); n.@name=C(); n.@depth=U(); return n; }
 case 94: { var n=new LocalVariableOperatorWriteNode(); Pos(n); n.Flags=U(); Loc(); Loc(); n.@value=N(); n.@name=C(); n.@binary_operator=C(); n.@depth=U(); return n; }
 case 95: { var n=new LocalVariableOrWriteNode(); Pos(n); n.Flags=U(); Loc(); Loc(); n.@value=N(); n.@name=C(); n.@depth=U(); return n; }

@@ -135,8 +135,9 @@ public static partial class RT
     static void RemoveMethod(RClass c, string name)
     {
         Changing(c);
-        if (!c.M.Remove(name, out var old) || old is Undef)
+        if (!c.Has(name, out var old) || old is Undef)
             throw NameErr($"method '{name}' not defined in {c.Label}", c, RSymbol.Get(name));
+        c.M.Remove(name, out _);
         Invalidate(name);
         Tell(c, name, "removed");
     }
@@ -270,6 +271,12 @@ public static partial class RT
             ?? throw Err(CTypeError, $"wrong argument type {ClassOf(c).Real().Label} (expected Class or Module)");
     }
 
+    static void NotCyclic(RClass into, RClass module, string how)
+    {
+        if (Array.IndexOf(module.Ancestors(), into) >= 0)
+            throw Err(CArgumentError, $"cyclic {how} detected");
+    }
+
     static void DefineMixing()
     {
         var M = CModule;
@@ -279,6 +286,7 @@ public static partial class RT
         {
             var c = MixedInto(s, a);
             Changing(c);
+            NotCyclic(c, (RClass)s.O, "include");
             if (!c.Is((RClass)s.O))
             {
                 Mix(c, c.Inc, (RClass)s.O);
@@ -291,6 +299,7 @@ public static partial class RT
         {
             var c = MixedInto(s, a);
             Changing(c);
+            NotCyclic(c, (RClass)s.O, "prepend");
             Mix(c, c.Pre, (RClass)s.O);
             if (c == CInteger || c == CFloat || c == CArray)
                 RedefineOperators();
@@ -396,13 +405,9 @@ public static partial class RT
     {
         if (ClassOf(r).Find(n) is { } m)
             return m.V == Vis.Public || m.V == Vis.Protected && MayCall(m, self);
-        return r.O is RObject
+        return (OwnRespondTo(r) is not { } own || AskRespondTo(own, r, "respond_to_missing?"))
             && ClassOf(r).Find("respond_to_missing?") is { } missing
             && missing.Owner != CKernel
-            && (
-                OwnRespondTo(r) is not { } own
-                || Truthy(own.CallN(r, null, own.Arity == 1 ? [RSymbol.Get("respond_to_missing?")] : [RSymbol.Get("respond_to_missing?"), true]))
-            )
             && Truthy(missing.CallN(r, null, [RSymbol.Get(n), false]));
     }
 

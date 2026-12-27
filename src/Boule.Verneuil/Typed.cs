@@ -319,7 +319,7 @@ sealed partial class Fn
             E(n);
             return Known.Any;
         }
-        Mark(n is CallNode { MsgLine: > 0 } c ? c.MsgLine : n.Line);
+        Mark(n is CallNode { MsgLine: not 0 } c ? c.MsgLine : n.Line);
         if (op == "[]")
         {
             Element(left, right);

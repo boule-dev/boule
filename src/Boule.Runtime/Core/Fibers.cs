@@ -164,6 +164,8 @@ public sealed class FiberObj : RBasic
     public Value Resume(Value[] a)
     {
         CheckResumable();
+        if (t != null && a is [.., { O: RHash { IsKw: true } last }])
+            last.IsKw = false; // what Fiber.yield returns
         Value v =
             a.Length == 0 ? Nil
             : a.Length == 1 ? a[0]
@@ -277,7 +279,7 @@ public static partial class RT
             return Nil;
         });
         Def(own, "yield", new FiberYield());
-        DN(CFiber, "resume", (s, b, a) => F(s).Resume(a));
+        Def(CFiber, "resume", new PassesOn((s, b, a) => F(s).Resume(a)));
         Def(CFiber, "raise", new RaiseMethod());
         D0(CFiber, "kill", s => F(s).Kill() ? s : false);
         D0(CFiber, "alive?", s => !F(s).Done);

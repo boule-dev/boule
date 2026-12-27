@@ -97,7 +97,22 @@ public static partial class RT
         : v.O == FalseO ? "false"
         : ClassOf(v).Real().Label;
 
-    static Value Shift(Value a, long n) => n >= 0 ? Big(BI(a) << (int)n) : Big(BI(a) >> (int)-n);
+    static Value Shift(Value a, long n) =>
+        a.O == null && n <= 0 ? a.N >> (int)Math.Min(-n, 63)
+        : n < -int.MaxValue ? BI(a) < 0 ? -1 : 0
+        : n > int.MaxValue ? BI(a).IsZero ? 0 : throw Err(CRangeError, "shift width too big")
+        : n >= 0 ? Big(BI(a) << (int)n)
+        : Big(BI(a) >> (int)-n);
+
+    static Value Shift(Value a, Value by, bool right)
+    {
+        if (by.O == null && by.N is > -int.MaxValue and < int.MaxValue)
+            return Shift(a, right ? -by.N : by.N);
+        if (by.IsNil)
+            throw Err(CTypeError, "no implicit conversion of nil into Integer");
+        var n = BI(ToInteger(by));
+        return Shift(a, (long)BigInteger.Clamp(right ? -n : n, long.MinValue / 2, long.MaxValue / 2));
+    }
 
     static BigInteger FDiv(BigInteger a, BigInteger b)
     {
@@ -885,7 +900,8 @@ public static partial class RT
     static void SetVisibility(RClass c, string n, Vis v)
     {
         // methods of prepended modules do not count; one that is undefined here hides those of the superclass
-        if (!c.M.TryGetValue(n, out var old))
+        bool own = c.Has(n, out var old);
+        if (!own)
             old = c.FindAfter(c, n) ?? (c.IsMod ? CObject.Find(n) : null);
         if (old is null or Undef)
             throw NoMethodToChange(c, n);
@@ -895,6 +911,7 @@ public static partial class RT
             return;
         var m = old.Clone();
         m.V = v;
+        m.Follows = preludeDone && (!own || old.Follows);
         if (old.Owner != c)
             m.CopiedFrom ??= old.Owner;
         m.Owner = c;
@@ -1030,6 +1047,8 @@ public static partial class RT
         CRuntimeError = Cl("RuntimeError", CStandardError);
         CFrozenError = Cl("FrozenError", CRuntimeError);
         CLocalJump = Cl("LocalJumpError", CStandardError);
+        D0(CLocalJump, "reason", s => IvAt(s, "@reason"));
+        D0(CLocalJump, "exit_value", s => IvAt(s, "@exit_value"));
         CFiberError = Cl("FiberError", CStandardError);
         Cl("EOFError", Cl("IOError", CStandardError));
         CSyntaxError = Cl("SyntaxError", CScriptError);
@@ -1177,7 +1196,7 @@ public static partial class RT
         );
         D1(B, "==", (s, a) => s.O == a.O && s.N == a.N);
         D1(B, "equal?", (s, a) => s.O == a.O && s.N == a.N);
-        D1(B, "!=", (s, a) => !(s.O is RObject ? Truthy(Send(s, "==", a)) : Eq(s, a)));
+        D1(B, "!=", (s, a) => !(s.O == null || !OwnEq && (s.O.Class == CString || s.O.Class == CSymbol || s.O.Class == CArray || s.O.Class == CHash || s.IsNil) ? Eq(s, a) : Truthy(Send(s, "==", a))));
         D0(B, "!", s => !Truthy(s));
         Def(B, "__send__", new Send());
         TakeCellOfCaller(B, "__send__");
@@ -1268,7 +1287,7 @@ public static partial class RT
         });
         D0(K, "instance_variables_to_inspect", s => Nil);
         K.M["instance_variables_to_inspect"].V = Vis.Private;
-        D1(K, "===", (s, a) => Eq(s, a));
+        D1(K, "===", (s, a) => s.O is RObject ? Eq(s, a) : Same(s, a) || Truthy(Send(s, "==", a)));
         D1(K, "=~", (s, a) => Nil);
         D1(K, "eql?", (s, a) =>
             s.O is RObject ? Same(s, a)
@@ -1312,12 +1331,16 @@ public static partial class RT
                     .ToArray()
             )
         );
-        DN(K, "lambda", (s, b, a) =>
+        DA(K, "lambda", 0, 0, (s, b, a) =>
         {
+            if (b == null)
+                throw Err(CArgumentError, "tried to create Proc object without a block");
+            if (b is { Lambda: false, Known: true })
+                throw Err(CArgumentError, "the lambda method requires a literal block");
             b.Lambda = true;
             return b;
         });
-        DN(K, "proc", (s, b, a) => b);
+        DA(K, "proc", 0, 0, (s, b, a) => b ?? throw Err(CArgumentError, "tried to create Proc object without a block"));
         InitFeatures();
         F1 lvg = (s, a) =>
         {
@@ -1443,13 +1466,26 @@ public static partial class RT
                 ClsEval(c, b);
             return c;
         });
-        DN(Sing(CModule), "new", (s, b, a) =>
+        Def(Sing(CModule), "new", new PassesOn((s, b, a) =>
         {
             var c = new RClass(null, null, true);
-            if (b != null)
-                ClsEval(c, b);
+            if (s.O != CModule)
+                c.Class = (RClass)s.O;
+            if (ClassOf(c).Find("initialize") is { } own && own.Owner.Is(CModule) && own.Owner != CModule)
+                own.CallN(c, b, a);
+            else
+                Prepare(c, b, a);
             return c;
-        });
+        }));
+        static Value Prepare(Value s, Proc b, Value[] a)
+        {
+            if (a.Length > 0)
+                throw ArgErr(a.Length, 0);
+            if (b != null)
+                ClsEval((RClass)s.O, b);
+            return Nil;
+        }
+        DN(M, "initialize", Prepare);
         D0(M, "name", s => ((RClass)s.O).Name is { } n ? V(n) : Nil);
         F0 cs = s => V(((RClass)s.O).Label);
         D0(M, "to_s", cs);
@@ -1674,9 +1710,9 @@ public static partial class RT
         D1(N, "&", (s, a) => Big(BI(s) & BI(a)));
         D1(N, "|", (s, a) => Big(BI(s) | BI(a)));
         D1(N, "^", (s, a) => Big(BI(s) ^ BI(a)));
-        D1(N, "<<", (s, a) => Shift(s, Int(a)));
-        D1(N, ">>", (s, a) => Shift(s, -Int(a)));
-        D1(N, "[]", (s, a) => Big((BI(s) >> (int)a.N) & 1));
+        D1(N, "<<", (s, a) => Shift(s, a, false));
+        D1(N, ">>", (s, a) => Shift(s, a, true));
+        Def(N, "[]", new Bits());
         D1(N, "gcd", (s, a) => Big(BigInteger.GreatestCommonDivisor(BI(s), BI(a))));
         D1(N, "lcm", (s, a) =>
             Big(BigInteger.Abs(BI(s) * BI(a)) / BigInteger.GreatestCommonDivisor(BI(s), BI(a)))
@@ -1767,8 +1803,8 @@ public static partial class RT
                 var o = new RArray();
                 var seen = new HashSet<string>();
                 foreach (var k in inh ? c.Ancestors() : [c])
-                foreach (var (n, m) in k.M)
-                    if (seen.Add(n) && m is not Undef && f(m.V) && !m.Internal)
+                foreach (var (n, _) in k.M)
+                    if (seen.Add(n) && k.Has(n, out var m) && m is not Undef && f(m.V) && !m.Internal)
                         o.Push(RSymbol.Get(n));
                 return o;
             }
@@ -1856,13 +1892,10 @@ public static partial class RT
             D1(CKernel, "remove_instance_variable", (s, a) =>
             {
                 var name = IvName(s, a);
+                if (s.O == null || IsFrozen(s.O))
+                    throw FrozenErr(s);
                 if (s.O is not RObject o)
-                {
-                    if (s.O != null && IsFrozen(s.O))
-                        throw FrozenErr(s);
                     return OtherIv(s, all => all.Remove(name, out var old) ? old : (Value?)null) ?? throw Missing();
-                }
-                Fz(o);
                 Value v = Nil;
                 while (true)
                 {
@@ -1919,6 +1952,44 @@ public static partial class RT
     static readonly string[] keywords =
         ("__ENCODING__ __FILE__ __LINE__ BEGIN END alias and begin break case class def defined? do else elsif end ensure false for if in "
             + "module next nil not or redo rescue retry return self super then true undef unless until when while yield").Split(' ');
+
+    /// <summary>Integer#[]</summary>
+    sealed class Bits : Code
+    {
+        public Bits() => Arity = -1;
+
+        public override Value Call1(Value s, Proc b, Value x) =>
+            s.O == null && x.O == null && x.N is >= 0 and < 64 ? (s.N >> (int)x.N) & 1 : BitsOf(s, [x]);
+
+        public override Value CallN(Value s, Proc b, Value[] a) =>
+            a.Length is 1 or 2 ? BitsOf(s, a) : throw ArgErr(a.Length, "1..2");
+    }
+
+    static Value BitsOf(Value n, Value[] a)
+    {
+        BigInteger Right(Value by) => BI(Shift(n, by, true));
+        static BigInteger Mask(BigInteger length) => BI(Shift(1, Big(length), false)) - 1;
+        if (a.Length == 2)
+            return Big(Right(ToInteger(a[0])) & Mask(ToLong(a[1])));
+        if (a[0].O is not RRange r)
+        {
+            var at = BI(ToInteger(a[0]));
+            return at < 0 ? 0
+                : at > int.MaxValue ? BI(n) < 0 ? 1 : 0
+                : Big((BI(n) >> (int)at) & 1);
+        }
+        if (r.A.IsNil)
+        {
+            var end = BI(ToInteger(r.B)) + (r.Ex ? 0 : 1);
+            if (end > 0 && (BI(n) & Mask(end)) != 0)
+                throw Err(CArgumentError, "The beginless range for Integer#[] results in infinity");
+            return 0;
+        }
+        var from = ToInteger(r.A);
+        if (r.B.IsNil || BI(ToInteger(r.B)) is var to && to < BI(from))
+            return Big(Right(from));
+        return Big(Right(from) & Mask(to - BI(from) + (r.Ex ? 0 : 1)));
+    }
 
     static bool CanBeVariable(string name) =>
         name.Length > 0

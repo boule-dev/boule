@@ -146,7 +146,7 @@ class FrozenError
   def receiver; defined?(@__receiver) ? @__receiver : raise(ArgumentError, "no receiver is available"); end
 end
 class NoMethodError
-  def initialize(message = nil, name = nil, args = [], private_call = false, receiver: (none = true))
+  def initialize(message = nil, name = nil, args = nil, private_call = false, receiver: (none = true))
     super(message, name); @__args = args; @__private = private_call; @__receiver = receiver unless none
   end
   def args; @__args; end
@@ -432,7 +432,13 @@ module Enumerable
   def find_all; return to_enum(:find_all) { __esize } unless block_given?; r = []; __each_or_none { |x, n| r << x if (n.nil? ? yield : yield(x)) }; r; end
   def filter_map; return to_enum(:filter_map) { __esize } unless block_given?; r = []; each { |*x| v = yield(*x); r << v if v }; r; end
   def reject; return to_enum(:reject) { __esize } unless block_given?; r = []; __each_or_none { |x, n| r << x unless (n.nil? ? yield : yield(x)) }; r; end
-  def find(ifnone = nil); return to_enum(:find, ifnone) unless block_given?; __each_or_none { |x, n| return x if (n.nil? ? yield : yield(x)) }; ifnone&.call; end
+  def find(ifnone = nil, &b)
+    return to_enum(:find, ifnone) unless b
+    # a lambda gets several yielded values one by one, unlike in most other methods
+    return each { |*x| return x.size < 2 ? x[0] : x if yield(*x) } && ifnone&.call if b.lambda? && (b.arity > 1 || b.arity < -2)
+    __each_or_none { |x, n| return x if (n.nil? ? yield : yield(x)) }
+    ifnone&.call
+  end
   def detect(ifnone = nil, &b); b ? find(ifnone, &b) : to_enum(:detect, ifnone); end
   def find_index(v = (none = true; nil))
     return to_enum(:find_index) if none && !block_given?

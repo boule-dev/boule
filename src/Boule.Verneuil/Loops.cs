@@ -98,7 +98,7 @@ sealed partial class Fn
     /// <summary>A call with a block as a loop, and as a call for when that would not do the same.</summary>
     void Loop(CallNode c)
     {
-        int at = c.MsgLine > 0 ? c.MsgLine : c.Line;
+        int at = c.MsgLine != 0 ? c.MsgLine : c.Line;
         bool own = c.receiver == null || (c.Flags & CallNodeFlags.IGNORE_VISIBILITY) != 0;
         if (c.receiver == null)
             Self();
