@@ -1,6 +1,6 @@
 using System.Net.Sockets;
 using System.Runtime.ConstrainedExecution;
-using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
 
 namespace Boule.Runtime;
 
@@ -11,15 +11,46 @@ namespace Boule.Runtime;
 sealed class NetStream : UnixStream
 {
     readonly Socket socket;
-    readonly Closer closer;
+    readonly Closer closer; // null on Windows, where the socket goes with the descriptor that stands for it
 
     public NetStream(Socket socket)
-        : base(new(socket.Handle, false), FileAccess.ReadWrite)
+        : this(socket, DescriptorOf(socket)) { }
+
+    NetStream(Socket socket, Descriptor number)
+        : base(number, FileAccess.ReadWrite)
     {
         socket.Blocking = false; // otherwise .NET itself would wait
         this.socket = socket;
-        closer = new(socket);
+        if (!OperatingSystem.IsWindows())
+            closer = new(socket);
     }
+
+    /// <summary>For the descriptor of a socket, which belongs to it from now on. On Windows null if it is one of a file.</summary>
+    public static NetStream On(Descriptor number)
+    {
+        if (OperatingSystem.IsWindows())
+            return WindowsCalls.SocketOf(number.Number) is { } known ? new(known, number) : null;
+        var owner = new SafeSocketHandle(number.DangerousGetHandle(), true);
+        number.SetHandleAsInvalid(); // two owners would close it twice
+        try
+        {
+            return new NetStream(new Socket(owner));
+        }
+        catch
+        {
+            owner.Dispose();
+            throw;
+        }
+    }
+
+    static Descriptor DescriptorOf(Socket socket) => OperatingSystem.IsWindows() ? new(NumberFor(socket), true) : new((int)socket.Handle, false);
+
+    /// <summary>A new descriptor that stands for the socket on Windows. Who closes it closes the socket.</summary>
+    public static int NumberFor(Socket socket) =>
+        WindowsCalls.NumberFor(socket) is >= 0 and var number ? number : throw RT.SystemError(Marshal.GetLastPInvokeError(), "");
+
+    /// <summary>What Windows itself calls the socket that a descriptor stands for, or -1.</summary>
+    public static int SocketAt(int number) => OperatingSystem.IsWindows() && WindowsCalls.SocketOf(number) is { } socket ? (int)socket.Handle : -1;
 
     /// <summary>
     /// Closes a socket that nobody uses any more. The finalizers of .NET would cut the connection off, and what was written last could get
@@ -113,22 +144,26 @@ sealed class NetStream : UnixStream
         }
     }
 
-    internal override UnixStream Like(SafeFileHandle other, FileAccess access)
+    internal override UnixStream Like(Descriptor other, FileAccess access)
     {
-        var copy = new NetStream(new(new SafeSocketHandle(other.DangerousGetHandle(), true))) { Listens = Listens };
-        other.SetHandleAsInvalid(); // it belongs to the copy now
+        var copy = On(other);
+        copy.Listens = Listens;
         return copy;
     }
 
-    internal override SafeFileHandle HandOver()
+    internal override Descriptor HandOver()
     {
+        if (closer == null)
+            return Handle;
         CloseWhenLost(false);
-        return new(Handle.DangerousGetHandle(), true);
+        return new(Handle.Number, true);
     }
 
     internal override void CloseWhenLost(bool closes)
     {
-        if (closes)
+        if (closer == null)
+            base.CloseWhenLost(closes);
+        else if (closes)
             GC.ReRegisterForFinalize(closer);
         else
             GC.SuppressFinalize(closer);
@@ -144,6 +179,8 @@ sealed class NetStream : UnixStream
         // socket is not free, so this waits, too, but not forever: perhaps this is a signal handler, and the thread below it has the socket
         const int patience = 50; // milliseconds
         SpinWait.SpinUntil(() => Handle.IsClosed, patience);
+        if (closer == null)
+            return;
         if (Handle.IsClosed)
             closer.Close();
         else
@@ -156,7 +193,13 @@ sealed class NetStream : UnixStream
     }
 
     /// <summary>The number of the system. .NET has one name for some errors that differ, and none for others: these are EIO.</summary>
-    public static int NumberOf(SocketError error) => OperatingSystem.IsMacOS() ? NumberOnMac(error) : NumberOnLinux(error);
+    public static int NumberOf(SocketError error) =>
+        OperatingSystem.IsMacOS() ? NumberOnMac(error)
+        : !OperatingSystem.IsWindows() ? NumberOnLinux(error)
+        : error == SocketError.WouldBlock ? SystemCalls.Again
+        // .NET has its numbers from there, and 10004 to 10024 are the same as 4 to 24
+        : (int)error is > 10000 and <= 10024 and var number ? number - 10000
+        : (int)error;
 
     static int NumberOnMac(SocketError error) =>
         error switch

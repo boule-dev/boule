@@ -211,7 +211,8 @@ public static partial class RT
 
     /// <summary>Whether a name says where the file is, so that $LOAD_PATH does not matter.</summary>
     static bool IsExplicit(string name) =>
-        name.StartsWith('~') || Path.IsPathRooted(name) || name.StartsWith("./") || name.StartsWith("../");
+        name.StartsWith('~') || Path.IsPathRooted(name) || name.StartsWith("./") || name.StartsWith("../")
+        || OperatingSystem.IsWindows() && (name.StartsWith(@".\") || name.StartsWith(@"..\"));
 
     /// <summary>The directories of $LOAD_PATH, if they matter for this name. May call Ruby methods.</summary>
     static string[] LoadDirectories(string name) =>

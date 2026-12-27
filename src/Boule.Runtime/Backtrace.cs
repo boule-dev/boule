@@ -697,7 +697,7 @@ public static partial class RT
         D0(Sing(bt), "limit", s => (long)Backtrace.Limit);
         RubyFrame F(Value s) => ((LocationObj)s.O).Frame;
         D0(CLocation, "path", s => V(F(s).File));
-        D0(CLocation, "absolute_path", s => F(s).File is "-e" or "-" ? Nil : V(Path.GetFullPath(F(s).File)));
+        D0(CLocation, "absolute_path", s => F(s).File is "-e" or "-" ? Nil : V(Expand(F(s).File is ['~', ..] and var file ? "./" + file : F(s).File)));
         D0(CLocation, "lineno", s => (long)F(s).Line);
         D0(CLocation, "label", s => V(F(s).Label));
         D0(CLocation, "base_label", s =>

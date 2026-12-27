@@ -15,12 +15,18 @@ public static partial class RT
     // the flags of File.new
     internal const int WriteOnly = 1,
         ReadWrite = 2;
-    internal static readonly int Create = OperatingSystem.IsMacOS() ? 0x200 : 0x40,
-        Exclusive = OperatingSystem.IsMacOS() ? 0x800 : 0x80,
-        Truncate = OperatingSystem.IsMacOS() ? 0x400 : 0x200,
-        Append = OperatingSystem.IsMacOS() ? 8 : 0x400,
-        NonBlocking = OperatingSystem.IsMacOS() ? 4 : 0x800,
-        NoControllingTerminal = OperatingSystem.IsMacOS() ? 0x20000 : 0x100;
+    internal static readonly int Create = PerSystem(0x40, 0x200, 0x100),
+        Exclusive = PerSystem(0x80, 0x800, 0x400),
+        Truncate = PerSystem(0x200, 0x400, 0x200),
+        Append = PerSystem(0x400, 8, 8),
+        NonBlocking = PerSystem(0x800, 4, 0x800),
+        NoControllingTerminal = PerSystem(0x100, 0x20000, 0);
+
+    /// <summary>A number that is another one on each system.</summary>
+    internal static int PerSystem(int linux, int mac, int windows) =>
+        OperatingSystem.IsMacOS() ? mac
+        : OperatingSystem.IsWindows() ? windows
+        : linux;
 
     const int DefaultPermissions = 0x1B6; // 0666
 
@@ -48,7 +54,7 @@ public static partial class RT
                 ("FNM_DOTMATCH", DotMatch),
                 ("FNM_CASEFOLD", CaseFold),
                 ("FNM_EXTGLOB", ExtGlob),
-                ("FNM_SYSCASE", 0),
+                ("FNM_SYSCASE", OperatingSystem.IsWindows() ? CaseFold : 0),
                 ("FNM_SHORTNAME", 0),
                 ("RDONLY", 0),
                 ("WRONLY", WriteOnly),
@@ -57,9 +63,9 @@ public static partial class RT
                 ("EXCL", Exclusive),
                 ("TRUNC", Truncate),
                 ("APPEND", Append),
-                ("NONBLOCK", NonBlocking),
+                ("NONBLOCK", PerSystem(NonBlocking, NonBlocking, 1)),
                 ("NOCTTY", NoControllingTerminal),
-                ("BINARY", 0),
+                ("BINARY", PerSystem(0, 0, 0x8000)),
                 ("SHARE_DELETE", 0),
                 ("LOCK_SH", LockShared),
                 ("LOCK_EX", LockExclusive),
@@ -87,7 +93,7 @@ public static partial class RT
         }
         constants.K["NULL"] = Frozen(new RString(OperatingSystem.IsWindows() ? "NUL" : "/dev/null"));
         file.K["SEPARATOR"] = file.K["Separator"] = Frozen(new RString("/"));
-        file.K["ALT_SEPARATOR"] = Nil;
+        file.K["ALT_SEPARATOR"] = OperatingSystem.IsWindows() ? new RString("\\") { Frozen = true } : Nil;
         file.K["PATH_SEPARATOR"] = Frozen(new RString(Path.PathSeparator.ToString()));
 
         var f = Sing(file);
@@ -127,7 +133,7 @@ public static partial class RT
 
             static string Plain(string p) => p.StartsWith('~') ? "./" + p : p;
         });
-        DA(f, "absolute_path?", 1, 1, (s, b, a) => Path.IsPathRooted(ToPath(a[0])));
+        DA(f, "absolute_path?", 1, 1, (s, b, a) => ToPath(a[0]) is var path && (OperatingSystem.IsWindows() ? Path.IsPathFullyQualified(path) : Path.IsPathRooted(path)));
         DA(f, "realpath", 1, 2, (s, b, a) =>
         {
             var name = ToPath(a[0]);
@@ -165,7 +171,16 @@ public static partial class RT
                     throw SystemError(status.Error, detail);
                 if (status.Kind == FileStatus.Folder)
                     throw SystemError(21, detail); // EISDIR
-                Files(detail, () => File.Delete(path));
+                Files(
+                    detail,
+                    () =>
+                    {
+                        if (OperatingSystem.IsWindows())
+                            DeleteOnWindows(path);
+                        else
+                            File.Delete(path);
+                    }
+                );
             }
             return (long)a.Length;
         });
@@ -188,14 +203,9 @@ public static partial class RT
             if (!OperatingSystem.IsWindows())
                 // .NET's methods do not replace an empty directory, and copy to another file system
                 return UnixRename(from, to) == 0 ? 0L : throw SystemError(Marshal.GetLastPInvokeError(), detail);
-            Files(detail, () =>
-            {
-                if (Directory.Exists(from))
-                    Directory.Move(from, to);
-                else
-                    File.Move(from, to, true);
-            });
-            return 0L;
+            const uint replace = 1, // MOVEFILE_REPLACE_EXISTING
+                copy = 2; // MOVEFILE_COPY_ALLOWED: to another drive
+            return MoveFileExW(NameForWindows(from), NameForWindows(to), replace | copy) != 0 ? 0L : throw SystemError(new System.ComponentModel.Win32Exception(), detail);
         });
         DA(f, "symlink", 2, 2, (s, b, a) =>
         {
@@ -203,7 +213,17 @@ public static partial class RT
             var detail = FileStatus.Of(link, false).Error == 0 ? "@ syserr_fail2_in - " + link : $"@ rb_file_s_symlink - ({to}, {link})";
             if (to == "" && OperatingSystem.IsMacOS()) // which allows that, and .NET does not
                 return NativeFile.symlink(to, link) == 0 ? 0L : throw SystemError(Marshal.GetLastPInvokeError(), detail);
-            Files(detail, () => File.CreateSymbolicLink(link, to));
+            Files(
+                detail,
+                () =>
+                {
+                    // Windows has two kinds of links
+                    if (OperatingSystem.IsWindows() && Directory.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link)) ?? "", to)))
+                        Directory.CreateSymbolicLink(link, to);
+                    else
+                        File.CreateSymbolicLink(link, to);
+                }
+            );
             return 0L;
         });
         DA(f, "readlink", 1, 1, (s, b, a) =>
@@ -376,8 +396,8 @@ public static partial class RT
     static bool MayWait(string path, int flags) =>
         SlowCall.Useful && (flags & (ReadWrite | NonBlocking)) == 0 && FileStatus.Of(path).Kind == FileStatus.Pipe;
 
-    /// <summary>Opens a file, except on Windows, so that child processes do not inherit it.</summary>
-    internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenDescriptorOf(string path, int flags, int mode, string detail)
+    /// <summary>Opens a file so that child processes do not inherit it.</summary>
+    internal static Descriptor OpenDescriptorOf(string path, int flags, int mode, string detail)
     {
         const int interrupted = 4;
         int file;
@@ -386,7 +406,7 @@ public static partial class RT
         {
             int Open() => SystemCalls.Open(path, flags, mode);
             (file, int error) = MayWait(path, flags)
-                ? SlowCall.Run(Open, opened => new Microsoft.Win32.SafeHandles.SafeFileHandle(opened, true).Dispose())
+                ? SlowCall.Run(Open, opened => new Descriptor(opened, true).Dispose())
                 // also after a success: the first call loads an assembly, which fails when there are no descriptors left
                 : (Open(), Marshal.GetLastPInvokeError());
             if (file >= 0)
@@ -397,7 +417,7 @@ public static partial class RT
         return new(file, true);
     }
 
-    static Stream OpenFile(string path, int flags, int mode)
+    static UnixStream OpenFile(string path, int flags, int mode)
     {
         var detail = "@ rb_sysopen - " + path;
         bool writes = (flags & (WriteOnly | ReadWrite)) != 0;
@@ -405,30 +425,38 @@ public static partial class RT
             (flags & ReadWrite) != 0 ? FileAccess.ReadWrite
             : writes ? FileAccess.Write
             : FileAccess.Read;
-        if (!OperatingSystem.IsWindows())
-            // .NET cannot open a file for appending so that several writers do not overwrite each other
-            return new UnixStream(OpenDescriptorOf(path, flags, mode, detail), access);
-        if (writes && Directory.Exists(path))
-            throw SystemError(21, detail); // EISDIR
-        var how = new FileStreamOptions
-        {
-            Access = access,
-            Share = FileShare.ReadWrite | FileShare.Delete,
-            BufferSize = 0,
-            Mode =
-                !writes ? FileMode.Open
-                : (flags & (Create | Exclusive)) == (Create | Exclusive) ? FileMode.CreateNew
-                : (flags & Create) != 0 ? (flags & Truncate) != 0 ? FileMode.Create : FileMode.OpenOrCreate
-                : (flags & Truncate) != 0 ? FileMode.Truncate
-                : FileMode.Open,
-        };
-        return Files(detail, () => new FileStream(path, how));
+        // .NET cannot open a file for appending so that several writers do not overwrite each other
+        return new UnixStream(OpenDescriptorOf(path, flags, mode, detail), access);
     }
 
     internal static int Seek(long position) =>
         position is >= 0 and <= int.MaxValue ? (int)position : throw SystemError(22, ""); // EINVAL
 
     static bool Exists(string path) => FileStatus.Of(path).Error == 0;
+
+    /// <summary>For a file, an empty directory or a link. As in CRuby, a file that is read-only goes as well.</summary>
+    static void DeleteOnWindows(string path)
+    {
+        var attributes = File.GetAttributes(path);
+        if (attributes.HasFlag(FileAttributes.ReadOnly))
+            File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+        try
+        {
+            if (attributes.HasFlag(FileAttributes.Directory))
+                Directory.Delete(path);
+            else
+                File.Delete(path);
+        }
+        catch
+        {
+            if (attributes.HasFlag(FileAttributes.ReadOnly))
+                File.SetAttributes(path, attributes);
+            throw;
+        }
+    }
+
+    [DllImport("kernel32", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int MoveFileExW(string from, string to, uint flags);
 
     [DllImport("libc", EntryPoint = "rename", SetLastError = true)]
     static extern int UnixRename(string from, string to);
@@ -444,13 +472,13 @@ public static partial class RT
                 : ToPath(part, "string");
             if (first)
                 path.Append(text);
-            else if (text.StartsWith('/'))
+            else if (text != "" && separators.Contains(text[0]))
             {
-                while (path.Length > 0 && path[^1] == '/')
+                while (path.Length > 0 && separators.Contains(path[^1]))
                     path.Length--;
                 path.Append(text);
             }
-            else if (path.Length > 0 && path[^1] == '/')
+            else if (path.Length > 0 && separators.Contains(path[^1]))
                 path.Append(text);
             else
                 path.Append('/').Append(text);
@@ -459,12 +487,20 @@ public static partial class RT
         return path.ToString();
     }
 
-    static readonly char[] separators = OperatingSystem.IsWindows() ? ['/', '\\'] : ['/'];
+    static char[] separators => Separators.All;
+
+    /// <summary>A class of its own, because the first fields of RT need these before its later ones are there.</summary>
+    static class Separators
+    {
+        internal static readonly char[] All = OperatingSystem.IsWindows() ? ['/', '\\'] : ['/'];
+    }
 
     static bool IsDrive(string name) => OperatingSystem.IsWindows() && name is [_, ':'];
 
     static string BaseName(string path, string suffix)
     {
+        if (path.Length > 1 && IsDrive(path[..2]))
+            path = path[2..];
         var name = path.TrimEnd(separators);
         if (name == "")
             return path == "" ? "" : "/";
@@ -476,19 +512,35 @@ public static partial class RT
             : name;
     }
 
+    /// <summary>The length of //server/share at the start of a path of Windows, or 0.</summary>
+    static int ShareLength(string path)
+    {
+        if (!OperatingSystem.IsWindows() || path.Length < 3 || !separators.Contains(path[0]) || !separators.Contains(path[1]) || separators.Contains(path[2]))
+            return 0;
+        int share = path.IndexOfAny(separators, 2) + 1;
+        return share > 0 && path.IndexOfAny(separators, share) is > 0 and var end ? end : path.Length;
+    }
+
     static string DirName(string path)
     {
+        if (ShareLength(path) is > 0 and var share)
+        {
+            var inside = path[share..].TrimEnd(separators);
+            return path[..share] + inside[..Math.Max(0, inside.LastIndexOfAny(separators))].TrimEnd(separators);
+        }
+        if (path.Length > 2 && IsDrive(path[..2]) && path.IndexOfAny(separators) < 0)
+            return path[..2] + ".";
         var name = path.TrimEnd(separators);
         if (name == "")
             return path == "" ? "." : "/";
         if (IsDrive(name))
-            return name.Length < path.Length ? name + "/" : name + ".";
+            return name.Length < path.Length ? path[..3] : name + ".";
         int slash = name.LastIndexOfAny(separators);
         if (slash < 0)
             return ".";
         name = name[..slash].TrimEnd(separators);
         // several slashes at the start count as one
-        return IsDrive(name) ? name + "/" : name == "" ? "/" : name[0] == '/' ? "/" + name.TrimStart('/') : name;
+        return IsDrive(name) ? path[..3] : name == "" ? "/" : name[0] == '/' ? "/" + name.TrimStart('/') : name;
     }
 
     static string ExtName(string path)

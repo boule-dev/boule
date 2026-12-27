@@ -72,12 +72,14 @@ public static partial class RT
                 throw SystemError(2, "@ rb_dir_s_empty_p - " + path);
             return Directory.Exists(path) && EntriesOf(path).Length == 2;
         });
-        DA(d, "pwd", 0, 0, (s, b, a) => new RString(Files("@ rb_dir_getwd", Directory.GetCurrentDirectory)));
+        DA(d, "pwd", 0, 0, (s, b, a) => new RString(WithSlashes(Files("@ rb_dir_getwd", Directory.GetCurrentDirectory))));
         DA(d, "home", 0, 1, (s, b, a) =>
             new RString(
-                a.Length == 0 || a[0].IsNil
-                    ? Environment.GetEnvironmentVariable("HOME") ?? HomeOf("")
-                    : HomeOf(ToStr(a[0]).ToString())
+                WithSlashes(
+                    a.Length == 0 || a[0].IsNil
+                        ? Environment.GetEnvironmentVariable("HOME") ?? HomeOf("")
+                        : HomeOf(ToStr(a[0]).ToString())
+                )
             )
         );
         DA(d, "mkdir", 1, 2, (s, b, a) =>
@@ -93,7 +95,7 @@ public static partial class RT
             if (status.Kind != FileStatus.Folder)
                 throw SystemError(status.Error == 0 ? 20 : status.Error, "@ dir_s_rmdir - " + path); // ENOTDIR
             if (OperatingSystem.IsWindows())
-                Files("@ dir_s_rmdir - " + path, () => Directory.Delete(path));
+                Files("@ dir_s_rmdir - " + path, () => DeleteOnWindows(path));
             else if (UnixRmdir(path) != 0) // .NET would take "x/." for x
                 throw SystemError(Marshal.GetLastPInvokeError(), "@ dir_s_rmdir - " + path);
             return 0L;
@@ -227,16 +229,23 @@ public static partial class RT
     [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
     static extern int UnixMkdir(string path, int mode);
 
+    [DllImport("kernel32", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int CreateDirectoryW(string path, nint security);
+
+    /// <summary>Without the prefix, some functions of Windows only take short names.</summary>
+    static string NameForWindows(string path)
+    {
+        const int longest = 247; // MAX_PATH without a file name of the old kind
+        return path == "" || Path.GetFullPath(path) is var full && (full.Length <= longest || full.StartsWith(@"\\")) ? path : @"\\?\" + full;
+    }
+
     /// <summary>Unlike .NET's method, this fails if the directory exists: programs use it as a lock.</summary>
     static void MakeDirectory(string path, int mode)
     {
         if (OperatingSystem.IsWindows())
         {
-            if (Exists(path))
-                throw SystemError(17, "@ dir_s_mkdir - " + path); // EEXIST
-            if (Path.GetDirectoryName(Path.GetFullPath(path)) is { } parent && !Directory.Exists(parent))
-                throw SystemError(2, "@ dir_s_mkdir - " + path); // ENOENT
-            Files("@ dir_s_mkdir - " + path, () => Directory.CreateDirectory(path));
+            if (CreateDirectoryW(NameForWindows(path), 0) == 0)
+                throw SystemError(new System.ComponentModel.Win32Exception(), "@ dir_s_mkdir - " + path);
         }
         else if (UnixMkdir(path, mode) != 0)
             throw SystemError(Marshal.GetLastPInvokeError(), "@ dir_s_mkdir - " + path);

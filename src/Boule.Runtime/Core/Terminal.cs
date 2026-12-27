@@ -168,5 +168,5 @@ static unsafe class Terminal
     /// terminal, and then nothing to read is like the end of the input. Before any wait with poll one has to look here, because poll waits on.
     /// </summary>
     public static double? Patience(int file) =>
-        Get(file, out var mode) == 0 && (mode.Local & Lines) == 0 && mode.Least == 0 ? mode.Time / 10.0 : null;
+        !OperatingSystem.IsWindows() && Get(file, out var mode) == 0 && (mode.Local & Lines) == 0 && mode.Least == 0 ? mode.Time / 10.0 : null;
 }

@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace Boule.Runtime;
@@ -78,8 +77,7 @@ public static partial class RT
         {
             if (a.Length != 1)
                 throw ArgErr(a.Length, 1);
-            var command = ToStr(a[0]);
-            return !OperatingSystem.IsWindows() ? OutputOf(command) : CommandByNet(command.ToString());
+            return OutputOf(ToStr(a[0]));
         });
         Everywhere("system", (s, b, a) => RunAndWait(a));
         Everywhere("spawn", (s, b, a) => (long)Spawn(a));
@@ -98,6 +96,23 @@ public static partial class RT
         Missing(Sing(process), "fork");
         Missing(Sing(process), "_fork");
         Missing(Sing(process), "daemon");
+        if (OperatingSystem.IsWindows())
+        {
+            void NotOnWindows(RClass c, params string[] names)
+            {
+                foreach (var name in names)
+                {
+                    DN(c, name, (s, b, a) => throw NotHere(name));
+                    c.M[name].Unimplemented = true;
+                }
+            }
+            NotOnWindows(Sing((RClass)CObject.K["File"].O), "lchmod", "lchown", "lutime", "mkfifo");
+            NotOnWindows(
+                Sing(process),
+                "getpgid", "getpgrp", "setpgid", "setpgrp", "setsid", "getsid", "getpriority", "setpriority", "getrlimit", "setrlimit", "uid=", "gid=",
+                "euid=", "egid=", "groups", "groups=", "initgroups", "maxgroups", "maxgroups="
+            );
+        }
 
         DN(Sing(CIO), "__popen", (s, b, a) => Popen((RClass)s.O, a));
         // for the end of the block of popen: whether the thread was killed, which does not wait for the program
@@ -133,10 +148,10 @@ public static partial class RT
     /// <returns>The pid is 0 if there is nothing yet, and -1 after an error.</returns>
     static (int Pid, int Status, int Error) WaitFor(int pid, int flags)
     {
-        if (OperatingSystem.IsWindows())
-            throw NotHere("wait");
         while (true)
         {
+            if (OperatingSystem.IsWindows())
+                return Launch.Wait(pid, (flags & NoHang) == 0);
             int found = UnixWait(pid, out int status, flags | NoHang);
             if (found > 0)
             {
@@ -192,7 +207,7 @@ public static partial class RT
         {
             var all = new RArray();
             lastStatus = null;
-            while (!OperatingSystem.IsWindows())
+            while (true)
             {
                 var (pid, status, error) = WaitFor(-1, 0);
                 if (pid < 0)
@@ -200,7 +215,6 @@ public static partial class RT
                 lastStatus = new StatusObj(pid, status);
                 all.Push(new RArray([(long)pid, lastStatus]));
             }
-            return all;
         });
         D0(p, "last_status", s => lastStatus is { } status ? status : Nil);
     }
@@ -216,9 +230,8 @@ public static partial class RT
     /// <summary>Starts a program. If that fails, $? gets the status 127, as from a shell.</summary>
     static Launch.Outcome Start(Launch launch)
     {
-        if (OperatingSystem.IsWindows())
-            throw NotHere("spawn");
-        _ = childrenReady.Value;
+        if (!OperatingSystem.IsWindows())
+            _ = childrenReady.Value;
         launch.Prepare();
         // what this program wrote comes before what the other one writes
         Out.TryFlush();
@@ -252,8 +265,6 @@ public static partial class RT
     static Value Exec(Value[] a)
     {
         using var launch = Launch.Of(a, true);
-        if (OperatingSystem.IsWindows())
-            throw NotHere("exec");
         if (Embedded)
             throw Err(CNotImpl, "exec() would replace the .NET program that runs this. Use system or spawn");
         launch.Prepare();
@@ -327,7 +338,10 @@ public static partial class RT
             options = launch.TakeOptions(options);
         if (environment != null)
             launch.ChangeEnvironment(environment);
-        return new IoObj(c, StartWithPipes(launch, OpenMode.Of(options, a.Length > 1 ? a[1] : Nil)));
+        var mode = OpenMode.Of(options, a.Length > 1 ? a[1] : Nil);
+        if (OperatingSystem.IsWindows() && !mode.Binary)
+            mode = mode with { Universal = true }; // programs there end their lines with \r\n
+        return new IoObj(c, StartWithPipes(launch, mode));
     }
 
     /// <summary>Closes an IO. If popen made it, this waits for the program and sets $?.</summary>
@@ -369,50 +383,13 @@ public static partial class RT
         {
             var text = ReadIo(file, Nil, null);
             CloseIo(file);
-            return text;
+            // as in CRuby. Nearly every program there ends its lines this way
+            return OperatingSystem.IsWindows() && text.O is RString s && s.Sp.Contains((byte)'\r') ? Send(text, "gsub", V("\r\n"), V("\n")) : text;
         }
         catch
         {
             Abandon(file); // Thread#raise and kill, for example of a timeout, do not wait for the program
             throw;
         }
-    }
-
-    // ---- without posix_spawn: on Windows, only for `command`
-
-    /// <summary>What a command prints. Its input and standard error are those of this process.</summary>
-    static Value CommandByNet(string command)
-    {
-        Out.TryFlush();
-        if (command.Contains('\0'))
-            throw Err(CArgumentError, "string contains null byte");
-        if (string.IsNullOrWhiteSpace(command))
-        {
-            lastStatus = new StatusObj(0, 127 << 8);
-            throw Err((RClass)((RClass)CObject.K["Errno"].O).K["ENOENT"].O, "No such file or directory - ");
-        }
-        return Run("cmd.exe", "/c " + command);
-    }
-
-    static RString Run(string program, string arguments)
-    {
-        var info = new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, UseShellExecute = false };
-        var process = Process.Start(info);
-        var output = new MemoryStream();
-        var over = Task.Factory.StartNew(
-            () =>
-            {
-                process.StandardOutput.BaseStream.CopyTo(output);
-                process.WaitForExit();
-            },
-            TaskCreationOptions.LongRunning
-        );
-        // a signal or Thread#raise ends this at once, while the command goes on
-        if (ThreadObj.Known is { } me)
-            me.WaitUntil(milliseconds => over.IsCompleted || ((IAsyncResult)over).AsyncWaitHandle.WaitOne(milliseconds));
-        over.GetAwaiter().GetResult();
-        using var ended = process;
-        lastStatus = new StatusObj(process.Id, (process.ExitCode & 0xff) << 8);
-        return new RString(output.ToArray());
     }
 }

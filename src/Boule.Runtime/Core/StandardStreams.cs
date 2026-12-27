@@ -14,12 +14,10 @@ public sealed class StandardStream(Stream inner, string name, int size) : Stream
     public string Name => name;
 
     /// <summary>
-    /// Standard output or standard error of the process. On Unix not that of .NET, which writes to a descriptor of its own and hides errors.
+    /// Standard output or standard error of the process. Not that of .NET, which writes to a descriptor of its own and hides errors.
     /// </summary>
     public static Stream Open(int number) =>
-        !OperatingSystem.IsWindows() ? new UnixStream(new(number, false), FileAccess.Write) { Steady = true }
-        : number == 1 ? Console.OpenStandardOutput()
-        : Console.OpenStandardError();
+        new UnixStream(new(number, false), FileAccess.Write) { Steady = true };
 
     /// <summary>Whether this is a terminal, where everything appears at once.</summary>
     public bool Terminal { get; set; }

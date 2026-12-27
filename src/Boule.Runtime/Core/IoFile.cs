@@ -552,7 +552,7 @@ public sealed class IoFile : Stream
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             if (where == "io_fillbuf" && inner is UnixStream unix)
-                throw RT.SystemError(e, $"@ io_fillbuf - fd:{unix.Handle.DangerousGetHandle()} {Path}");
+                throw RT.SystemError(e, $"@ io_fillbuf - fd:{unix.Handle.Number} {Path}");
             throw Failed(e, where);
         }
         finally
@@ -590,13 +590,6 @@ public sealed class IoFile : Stream
         long n;
         try
         {
-            if (stream is FileStream) // on Windows
-            {
-                int part = (int)Math.Min(size, 1 << 30);
-                if (write)
-                    stream.Write(new ReadOnlySpan<byte>(at, part));
-                return write ? part : stream.Read(new Span<byte>(at, part));
-            }
             var unix = stream as UnixStream ?? new UnixStream(RT.HandleOf(stream), FileAccess.ReadWrite) { Steady = true };
             n = unix.Transfer(at, size, least, write);
         }
@@ -1206,7 +1199,7 @@ public sealed class IoFile : Stream
     bool? screen;
 
     /// <summary>Whether this is a terminal. What is written to one appears at once, as in CRuby.</summary>
-    bool IsScreen => screen ??= !Seekable && sink is UnixStream unix && RT.IsTerminal(unix.Handle);
+    bool IsScreen => screen ??= !Seekable && sink is UnixStream unix && SystemCalls.IsTerminal(unix.Handle);
 
     /// <summary>Writes in one piece, so that threads and processes do not mix theirs.</summary>
     void WriteLocked(ReadOnlySpan<RString> parts)

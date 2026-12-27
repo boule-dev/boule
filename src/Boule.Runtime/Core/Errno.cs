@@ -41,6 +41,21 @@ public static partial class RT
         102:EOPNOTSUPP 103:ENOPOLICY 104:ENOTRECOVERABLE 105:EOWNERDEAD 106:EQFULL 107:ENOTCAPABLE/ELAST
         """;
 
+    /// <summary>The same for Windows: those of sockets are Windows' own numbers, as in CRuby.</summary>
+    const string WindowsErrnoNames = """
+        0:NOERROR 1:EPERM 2:ENOENT 3:ESRCH 4:EINTR 5:EIO 6:ENXIO 7:E2BIG 8:ENOEXEC 9:EBADF 10:ECHILD
+        11:EAGAIN/EWOULDBLOCK 12:ENOMEM 13:EACCES 14:EFAULT 16:EBUSY 17:EEXIST 18:EXDEV 19:ENODEV 20:ENOTDIR 21:EISDIR
+        22:EINVAL 23:ENFILE 24:EMFILE 25:ENOTTY 27:EFBIG 28:ENOSPC 29:ESPIPE 30:EROFS 31:EMLINK 32:EPIPE 33:EDOM 34:ERANGE
+        36:EDEADLK/EDEADLOCK 38:ENAMETOOLONG 39:ENOLCK 40:ENOSYS 41:ENOTEMPTY 42:EILSEQ 104:EBADMSG 105:ECANCELED 111:EIDRM
+        120:ENODATA 121:ENOLINK 122:ENOMSG 124:ENOSR 125:ENOSTR 127:ENOTRECOVERABLE 129:ENOTSUP 132:EOVERFLOW 133:EOWNERDEAD
+        134:EPROTO 137:ETIME 139:ETXTBSY 10036:EINPROGRESS 10037:EALREADY 10038:ENOTSOCK 10039:EDESTADDRREQ 10040:EMSGSIZE
+        10041:EPROTOTYPE 10042:ENOPROTOOPT 10043:EPROTONOSUPPORT 10044:ESOCKTNOSUPPORT 10045:EOPNOTSUPP 10046:EPFNOSUPPORT
+        10047:EAFNOSUPPORT 10048:EADDRINUSE 10049:EADDRNOTAVAIL 10050:ENETDOWN 10051:ENETUNREACH 10052:ENETRESET
+        10053:ECONNABORTED 10054:ECONNRESET 10055:ENOBUFS 10056:EISCONN 10057:ENOTCONN 10058:ESHUTDOWN 10059:ETOOMANYREFS
+        10060:ETIMEDOUT 10061:ECONNREFUSED 10062:ELOOP 10064:EHOSTDOWN 10065:EHOSTUNREACH 10067:EPROCLIM 10068:EUSERS
+        10069:EDQUOT 10070:ESTALE 10071:EREMOTE
+        """;
+
     /// <summary>Those that Linux does not have.</summary>
     const string ForeignErrnoNames = """
         EAUTH EBADARCH EBADEXEC EBADMACHO EBADRPC ECAPMODE EDEVERR EDOOFUS EIPSEC ELAST ENEEDAUTH ENOATTR ENOPOLICY
@@ -54,7 +69,7 @@ public static partial class RT
         errnoClasses.Clear();
         var errno = Cl("Errno", null, true);
         var sys = Cl("SystemCallError", CStandardError);
-        foreach (var entry in (OperatingSystem.IsMacOS() ? MacErrnoNames : ErrnoNames).Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var entry in (OperatingSystem.IsMacOS() ? MacErrnoNames : OperatingSystem.IsWindows() ? WindowsErrnoNames : ErrnoNames).Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = entry.Split(':');
             long number = long.Parse(parts[0]);
@@ -68,7 +83,7 @@ public static partial class RT
         foreach (var n in ForeignErrnoNames.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
             if (!errno.K.ContainsKey(n))
                 errno.K[n] = errnoClasses[0];
-        if (OperatingSystem.IsMacOS())
+        if (!OperatingSystem.IsLinux())
             foreach (var entry in ErrnoNames.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
                 foreach (var n in entry[(entry.IndexOf(':') + 1)..].Split('/'))
                     if (!errno.K.ContainsKey(n))
@@ -105,7 +120,7 @@ public static partial class RT
                 number = a[1].IsNil ? Nil : ToLong(a[1]);
                 a = [a[0], .. a[2..]];
             }
-            var text = number.IsNil ? "unknown error" : Marshal.GetPInvokeErrorMessage((int)number.N);
+            var text = number.IsNil ? "unknown error" : SystemCalls.Message((int)number.N);
             if (a.Length > 1 && !a[1].IsNil)
                 text += " @ " + ToS(a[1]);
             if (a.Length > 0 && !a[0].IsNil)
@@ -122,7 +137,7 @@ public static partial class RT
     internal static RubyError SystemError(int number, string detail)
     {
         var type = errnoClasses.GetValueOrDefault(number, (RClass)CObject.K["SystemCallError"].O);
-        var e = Err(type, Marshal.GetPInvokeErrorMessage(number) + (detail == "" ? "" : " " + detail));
+        var e = Err(type, SystemCalls.Message(number) + (detail == "" ? "" : " " + detail));
         IvPut(e.Exc, "@__errno", (long)number);
         return e;
     }
@@ -130,24 +145,37 @@ public static partial class RT
     internal static RubyError SystemError(Exception e, string detail) => SystemError(ErrorNumber(e), detail);
 
     /// <summary>The number of the system error that an exception of .NET's file methods stands for.</summary>
-    static int ErrorNumber(Exception e) =>
+    internal static int ErrorNumber(Exception e) =>
         e switch
         {
+            System.ComponentModel.Win32Exception known when OperatingSystem.IsWindows() => FromWindows(known.NativeErrorCode),
             FileNotFoundException or DirectoryNotFoundException or ArgumentException => 2, // ENOENT; the argument is an empty name
             PathTooLongException => SystemCalls.NameTooLong,
-            IOException { HResult: > 0 and < 200 } => e.HResult,
-            UnauthorizedAccessException => e.InnerException is IOException { HResult: > 0 and < 200 } cause ? cause.HResult : 13, // EACCES
-            IOException when OperatingSystem.IsWindows() => (e.HResult & 0xFFFF) switch
-            {
-                17 => 18, // ERROR_NOT_SAME_DEVICE: EXDEV
-                32 or 33 => 13, // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION: EACCES
-                80 or 183 => 17, // ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS: EEXIST
-                112 => 28, // ERROR_DISK_FULL: ENOSPC
-                123 => 22, // ERROR_INVALID_NAME: EINVAL
-                145 => 39, // ERROR_DIR_NOT_EMPTY: ENOTEMPTY
-                267 => 20, // ERROR_DIRECTORY: ENOTDIR
-                _ => 5,
-            },
+            IOException { HResult: > 0 } => e.HResult,
+            UnauthorizedAccessException => e.InnerException is IOException { HResult: > 0 } cause ? cause.HResult : 13, // EACCES
+            IOException when OperatingSystem.IsWindows() => FromWindows(e.HResult & 0xFFFF),
+            _ => 5, // EIO
+        };
+
+    static int FromWindows(int error) =>
+        error switch
+        {
+            2 or 3 or 161 => 2, // ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_BAD_PATHNAME: ENOENT
+            5 => 13, // ERROR_ACCESS_DENIED: EACCES
+            4 => 24, // ERROR_TOO_MANY_OPEN_FILES: EMFILE
+            6 => 9, // ERROR_INVALID_HANDLE: EBADF
+            17 => 18, // ERROR_NOT_SAME_DEVICE: EXDEV
+            32 or 33 => 13, // ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION: EACCES
+            53 or 67 => 2, // ERROR_BAD_NETPATH, ERROR_BAD_NET_NAME: ENOENT
+            80 or 183 => 17, // ERROR_FILE_EXISTS, ERROR_ALREADY_EXISTS: EEXIST
+            109 or 232 or 233 => 32, // ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED: EPIPE
+            112 => 28, // ERROR_DISK_FULL: ENOSPC
+            87 or 123 => 22, // ERROR_INVALID_PARAMETER, ERROR_INVALID_NAME: EINVAL
+            145 => 41, // ERROR_DIR_NOT_EMPTY: ENOTEMPTY
+            206 => SystemCalls.NameTooLong, // ERROR_FILENAME_EXCED_RANGE
+            267 => 20, // ERROR_DIRECTORY: ENOTDIR
+            1314 => 1, // ERROR_PRIVILEGE_NOT_HELD: EPERM
+            1921 => SystemCalls.TooManyLinks, // ERROR_CANT_RESOLVE_FILENAME
             _ => 5, // EIO
         };
 
@@ -158,7 +186,7 @@ public static partial class RT
         {
             return f();
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or System.ComponentModel.Win32Exception)
         {
             throw SystemError(e, detail);
         }

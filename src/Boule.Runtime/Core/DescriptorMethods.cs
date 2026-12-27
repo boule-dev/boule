@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 
 namespace Boule.Runtime;
 
@@ -7,20 +6,18 @@ namespace Boule.Runtime;
 public static partial class RT
 {
     /// <summary>fcntl.</summary>
-    static int UnixControl(SafeFileHandle file, int command, nint argument) => Held(file, number => SystemCalls.Control(number, command, argument));
+    static int UnixControl(Descriptor file, int command, nint argument) => Held(file, number => SystemCalls.Control(number, command, argument));
 
     [DllImport("libc", EntryPoint = "posix_fadvise")]
-    static extern int UnixAdvise(SafeFileHandle file, long offset, long length, int advice);
+    static extern int UnixAdvise(Descriptor file, long offset, long length, int advice);
 
     const int GetDescriptorFlags = 1, // F_GETFD
         SetDescriptorFlags = 2, // F_SETFD
         CloseOnExec = 1; // FD_CLOEXEC
 
     /// <summary>A new pipe that child processes do not inherit: its end for reading and the one for writing.</summary>
-    internal static unsafe (SafeFileHandle Reads, SafeFileHandle Writes) OpenPipe()
+    internal static unsafe (Descriptor Reads, Descriptor Writes) OpenPipe()
     {
-        if (OperatingSystem.IsWindows())
-            throw NotHere("pipe");
         var ends = stackalloc int[2];
         bool collected = false;
         while (SystemCalls.Pipe(ends) != 0)
@@ -39,7 +36,7 @@ public static partial class RT
     static string StandardName(IoFile file) =>
         file.Inner == Out ? "<STDOUT>"
         : file.Inner == ErrorOut ? "<STDERR>"
-        : file.Inner is UnixStream unix && unix.Handle.DangerousGetHandle() == 0 && !unix.Handle.IsClosed ? "<STDIN>"
+        : file.Inner is UnixStream unix && unix.Handle.Number == 0 && !unix.Handle.IsClosed ? "<STDIN>"
         : null;
 
     static void CheckReopens(IoFile file, bool reads, bool writes)
@@ -52,11 +49,9 @@ public static partial class RT
     /// Makes the descriptor of an IO stand for what another one stands for. It keeps its number, so child processes see the change as well.
     /// </summary>
     /// <param name="like">What the IO is like afterwards. It keeps its own descriptor.</param>
-    static void ReplaceDescriptor(IoObj io, IoFile old, IoFile like, SafeFileHandle with)
+    static void ReplaceDescriptor(IoObj io, IoFile old, IoFile like, Descriptor with)
     {
-        if (OperatingSystem.IsWindows())
-            throw NotHere("reopen");
-        int number = (int)HandleOf(old).DangerousGetHandle();
+        int number = HandleOf(old).Number;
         bool standard = old.Inner is StandardStream;
         if (standard)
         {
@@ -155,7 +150,7 @@ public static partial class RT
     }
 
     /// <summary>fcntl and ioctl: the argument is a number, or a string that the system reads and changes.</summary>
-    static unsafe Value Control(IoFile file, Value argument, int room, Func<SafeFileHandle, nint, int> call)
+    static unsafe Value Control(IoFile file, Value argument, int room, Func<Descriptor, nint, int> call)
     {
         if (OperatingSystem.IsWindows())
             throw NotHere("fcntl");
@@ -194,21 +189,20 @@ public static partial class RT
             var (reads, writes) = OpenPipe();
             foreach (var end in new[] { reads, writes })
                 UnixStream.SetNonBlocking(end, true); // as in CRuby. What waits here looks with poll first
-            var numbers = new RArray([(long)reads.DangerousGetHandle(), (long)writes.DangerousGetHandle()]);
+            var numbers = new RArray([(long)reads.Number, (long)writes.Number]);
             reads.SetHandleAsInvalid();
             writes.SetHandleAsInvalid();
             return numbers;
         });
         DK(io, "reopen", (s, b, a) => Reopen((IoObj)s.O, a));
 
-        IEnumerable<SafeFileHandle> Handles(Value s)
+        IEnumerable<Descriptor> Handles(Value s)
         {
             var f = OpenFileOf(s);
             return f.Inner == f.Sink ? [HandleOf(f)] : [HandleOf(f), HandleOf(f.Sink)];
         }
-        static int Flags(SafeFileHandle handle) =>
-            OperatingSystem.IsWindows() ? throw NotHere("fcntl")
-            : UnixControl(handle, GetDescriptorFlags, 0) is >= 0 and var flags ? flags
+        static int Flags(Descriptor handle) =>
+            UnixControl(handle, GetDescriptorFlags, 0) is >= 0 and var flags ? flags
             : throw SystemError(Marshal.GetLastPInvokeError(), "");
         D0(io, "close_on_exec?", s => Handles(s).All(x => (Flags(x) & CloseOnExec) != 0));
         D1(io, "close_on_exec=", (s, a) =>
@@ -230,7 +224,7 @@ public static partial class RT
             const int usual = 256;
             // the number says how many bytes the system wants, if it is a new one
             int room = request > 0xFFFF ? Math.Max(usual, (int)(request >> 16 & 0x3FFF)) : usual;
-            return Control(OpenFileOf(s), a.Length > 1 ? a[1] : Nil, room, (handle, argument) => SystemCalls.DeviceControl((int)handle.DangerousGetHandle(), request, argument));
+            return Control(OpenFileOf(s), a.Length > 1 ? a[1] : Nil, room, (handle, argument) => SystemCalls.DeviceControl(handle.Number, request, argument));
         });
         DA(io, "advise", 1, 3, (s, b, a) =>
         {
