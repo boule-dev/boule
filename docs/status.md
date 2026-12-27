@@ -61,7 +61,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - `# shareable_constant_value` freezes constants, but there is no Ractor, so its error class has no constant
 - `fork`, `Process.daemon` and `IO.popen("-")` raise NotImplementedError, and `respond_to?(:fork)` is false: a copy of the process would have only
   one of the threads that .NET needs, so no Ruby code could run in it. `spawn`, `system`, `exec`, `IO.popen`, `Process.wait` and Open3 work on Linux
-  only, without the options `uid` and `gid`. Commands in backticks also run elsewhere; on Windows in `cmd`, which is untested
+  and macOS, without the options `uid` and `gid`; on macOS `spawn` has no `rlimit_*` options. With `umask:` or `rlimit_*`, and on macOS while `SIGUSR1` is ignored, a shell starts the program: a name given for `$0` is lost, and an emptied environment has `SHLVL`. On Windows only commands in backticks run, in `cmd`, which is untested
 - `exec` raises NotImplementedError in a .NET program that embeds Boule, because it would replace that program. Otherwise it first writes what is still in the buffers of `$stdout` and `$stderr`, which CRuby loses. If it fails, the redirections are undone, which CRuby
   does not do
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
@@ -112,7 +112,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   `rational` and the like are always there. Everything else is a LoadError.
   `digest` uses .NET's hash functions, which on Linux need the OpenSSL library (only `RMD160` does not)
   No C extensions; C libraries work through `ffi` and `fiddle`
-- Sockets work on Linux only; elsewhere they raise NotImplementedError. `read_nonblock` and `write_nonblock` make a socket non-blocking, as they do with
+- Sockets work on Linux and macOS; on Windows they raise NotImplementedError. `read_nonblock` and `write_nonblock` make a socket non-blocking, as they do with
   pipes, while CRuby on Linux leaves that as it was. `connect` to a UNIX socket whose queue is full waits for room, where CRuby returns as if it were connected
 - The command takes the options of `ruby` except `-i`, `-y`, `--dump` and `--copyright`. `--debug` is Boule's own, for debuggers; `-d` sets `$DEBUG`, but does not
   show each exception. Options for CRuby's JIT are ignored, also wrong ones. A few errors that come before the program runs start with its name instead of `boule:`
@@ -147,14 +147,14 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   arguments, which CRuby forgets. An IO object whose `read` or `write` calls `Fiber.yield` does not work with `GzipReader` and `GzipWriter`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
-- `IO.pipe`, `reopen`, `fcntl` and `ioctl` work on Linux only, `IO.select`, `IO#wait` and the `_nonblock` methods
-  not on Windows. If another thread closes an IO that `IO.select` waits for, `select` raises an IOError, where CRuby goes on waiting. The option
+- `IO.pipe`, `reopen`, `fcntl`, `ioctl`, `IO.select`, `IO#wait` and the `_nonblock` methods do not work on Windows. If another thread closes an IO that `IO.select` waits for, `select` raises an IOError, where CRuby goes on waiting. The option
   `-i` is missing (`ARGF.inplace_mode=` works). `Dir` lacks `chroot`, `fchdir` and `for_fd`
 - `IO::Buffer`: a slice goes on working when its buffer is resized and still has these bytes, as in Ruby 4.1; in 4.0 that depends on whether the memory moved.
   An unknown encoding is an ArgumentError in `get_string`, where CRuby takes it for binary. `IO::Buffer.map` does not work on Windows
-- `Thread#raise` and `kill` reach a thread that waits for a file only on Linux, and not one that writes to a full `$stdout`
+- .NET on macOS has no AES-CCM, and speaks TLS up to version 1.2 there
+- `Thread#raise` and `kill` reach a thread that waits for a file on Linux and macOS, and not one that writes to a full `$stdout`
 - On Windows a File cannot be made from a descriptor (`IO.new(5)`), copied with `dup` or locked with `flock`, and there is no `File.umask`,
-  `chown`, `mkfifo` or `lutime`. Outside Linux, `File::Stat` does not know `dev`, `ino`, `nlink`, `uid`, `gid`, `rdev`, `blksize` and `blocks`
+  `chown`, `mkfifo` or `lutime`. There `File::Stat` does not know `dev`, `ino`, `nlink`, `uid`, `gid`, `rdev`, `blksize` and `blocks`
   (they raise NotImplementedError), `ctime` is the time of the last write (on Windows that of creation), and constants such as `File::SYNC` and
   `File::NOFOLLOW` are missing
 - With `universal_newline`, `getc` turns `"\r\r"` into two line ends. CRuby drops one, and sometimes a character after a single `"\r"`

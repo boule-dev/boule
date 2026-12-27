@@ -357,10 +357,10 @@ extension. A program with the gem installed gets the same files: for engines it 
 
 ## Files and system errors
 
-- `Errno.cs` has the error numbers of Linux. .NET reports a failed file operation as an exception, and `RT.Files` turns it into the
+- `Errno.cs` has the error numbers of Linux and macOS, and `SystemCalls.cs` what else differs between their C libraries. .NET reports a failed file operation as an exception, and `RT.Files` turns it into the
   Errno exception that CRuby raises, with the same message. Use it around every call that touches a file.
 - `FileStatus` is what the system knows about a file. On Linux it comes from `statx`, because .NET cannot tell a device from a file, nor say
-  why there is nothing, and has no inode numbers or owners. Elsewhere it is filled from .NET, with those left out. `File::Stat`, `File.file?`
+  why there is nothing, and has no inode numbers or owners, on macOS from `stat`. On Windows it is filled from .NET, with those left out. `File::Stat`, `File.file?`
   and the rest share one table of questions in `StatMethods.cs`; `File.readable?` and the like ask the system instead, which knows more than the mode.
 - `RealPath` works on names that may not exist and is for Boule's own use. `FollowLinks` is `File.realpath`: it goes step by step and reports errors.
 - `Glob.cs` is a port of what CRuby's `dir.c` does, including the order of the results, because .NET's own search has other rules.
@@ -368,7 +368,7 @@ extension. A program with the gem installed gets the same files: for engines it 
 
 `IoFile` is an open file, and standard input. `IoObj.Stream` holds one, or a `StandardStream` for `$stdout` and `$stderr`.
 
-- It does the buffering and the encodings, and puts them on a .NET Stream without a buffer. On Linux that is `UnixStream`, which calls `read`
+- It does the buffering and the encodings, and puts them on a .NET Stream without a buffer. Except on Windows that is `UnixStream`, which calls `read`
   and `write` itself: a FileStream keeps a position of its own, does not append safely when several processes write, and hides the error number.
 - An `IoFile` has a lock for reading and one for writing. An operation on a file takes both, because they share the position; one on a pipe or
   terminal takes only the one it needs, so that a thread can write while another waits for input. No Ruby code may run under them, so
@@ -424,6 +424,7 @@ Sockets are in `Sockets.cs`, `SocketNames.cs` (names and addresses) and `socket.
   .NET has one error for several of the system. So where it can, a call that fails goes to the C library as well, for the right `Errno`.
 - .NET shuts a connection down if a socket is closed while a call is running, and its finalizer cuts it off. `NetStream` closes the socket only when no thread
   uses its `Handle`, and has a finalizer that runs after the one of `IoFile`, which writes what is left.
+- The numbers and structs of Linux and macOS differ. Those that programs see are in `socket_linux.rb` and `socket_macos.rb`, the others where they are used.
 - `poll` never says that a listening socket can be read or written, but `read` and `write` are errors at once. `IoFile.Listens` is for that.
 
 `openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in `lib/boule/openssl`, `OpenSsl.cs` (certificates), `Keys.cs`, `Ciphers.cs` and `Tls.cs`.
@@ -569,9 +570,9 @@ for a million rounds.
 - Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without
   `--compilebubblegenerics`, framework generics over `Value` still have to be JIT-compiled. This relies on an option .NET calls
   unsupported and needs the exact framework version, so it is only done for self-contained publishes.
-- crossgen2 runs on the machine that builds and makes code for the `RuntimeIdentifier`, linux-x64 or linux-arm64. The build also runs the
+- crossgen2 runs on the machine that builds and makes code for the `RuntimeIdentifier`, Linux or macOS on x64 or arm64. The build also runs the
   new `boule.dll`, to compile the prelude, so that one stays AnyCPU, uses the C libraries of the building machine and starts with
-  `prelude.deps.json`. The C libraries of the other architecture are put in at the end of the publish.
+  `prelude.deps.json`. The C libraries of the other platform are put in at the end of the publish.
 - The prelude and the library carry a stamp made of the Verneuil, Runtime and Loupe module ids, and are not used if it does not match. In
   published builds the .NET runtime itself refuses a mismatched prelude. For all other saved code see the next section.
 
