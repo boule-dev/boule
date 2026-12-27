@@ -1,0 +1,15 @@
+$ boule -e 'puts 6 * 7'
+42
+$ boule -r json -e 'puts JSON.generate([1, nil])'
+[1,null]
+$ boule -ne 'print if /error/'
+error 7
+error 5
+$ boule -lane 'BEGIN { sum = 0 }; sum += $F[1].to_i; END { puts sum }'
+54
+$ boule -s - -name=Ruby
+Hello, Ruby!
+$ boule -c -e 'puts 1'
+Syntax OK
+$ boule -e 'p $VERBOSE'
+nil

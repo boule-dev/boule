@@ -137,8 +137,25 @@ class Object
   def fixnum_max; 2**62 - 1; end
   def fixnum_min; -(2**62); end
   def fixture(f, *a); d = File.dirname(f); d = File.join(d, "fixtures") unless d.end_with?("/fixtures"); File.join(d, *a); end
-  def ruby_exe(*a, **o); raise SpecSkip; end
-  def ruby_cmd(*a, **o); raise SpecSkip; end
+  # these start another Ruby, which takes long: only with run.py --exe
+  def ruby_cmd(code, options: nil, args: nil, escape: nil, **)
+    raise SpecSkip unless exe = ENV["SPEC_RUBY_EXE"]
+    code = File.exist?(code) ? code : "-e '#{code.gsub("'") { "'\\''" }}'" if code
+    [exe, options, code, args].compact.join(" ")
+  end
+  def ruby_exe(code = :none, exit_status: 0, env: nil, dir: nil, **options)
+    raise SpecSkip unless exe = ENV["SPEC_RUBY_EXE"]
+    return exe.split if code == :none
+    old = (env || {}).to_h { |k, _| [k.to_s, ENV[k.to_s]] }
+    (env || {}).each { |k, v| ENV[k.to_s] = v }
+    command = ruby_cmd(code, **options)
+    out = dir ? Dir.chdir(dir) { `#{command}` } : `#{command}`
+    status = $?.signaled? && Symbol === exit_status ? Signal.signame($?.termsig).then { |x| :"SIG#{x}" } : $?.exitstatus
+    raise SpecExpectationNotMetError, "exit status #{status.inspect}, expected #{exit_status.inspect}: #{command}" if status != exit_status
+    out
+  ensure
+    old&.each { |k, v| ENV[k] = v }
+  end
   # run.py makes the directory and removes it afterwards
   def tmp(name, unique = true)
     if unique && !name.empty? then $tmps = $tmps.to_i + 1; at = (name.rindex("/") || -1) + 1; name = name[0, at] + "#{$tmps}-" + name[at..] end

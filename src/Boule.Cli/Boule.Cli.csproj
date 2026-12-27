@@ -2,7 +2,6 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>boule</AssemblyName>
-    <UseAppHost Condition="'$(RuntimeIdentifier)'==''">false</UseAppHost>
     <!-- with a RuntimeIdentifier too: the build itself runs boule.dll, also when it is for another architecture -->
     <PlatformTarget>AnyCPU</PlatformTarget>
     <!-- the machine that builds; crossgen2 runs on it, and can make code for the other architecture -->

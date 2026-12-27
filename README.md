@@ -18,11 +18,14 @@ eng/build-rbs.sh                        # the parser of RBS types, once
 dotnet build Boule.slnx -c Release
 
 alias boule="dotnet $PWD/src/Boule.Cli/bin/Release/net11.0/boule.dll"
-boule run app.rb
-boule build app.rb -o app.dll && boule run app.dll
-boule run --debug app.rb                # unoptimised, with symbols for a .NET debugger
-boule run -I lib app.rb                 # with lib in $LOAD_PATH, where require looks for files
+boule app.rb                            # takes the options of CRuby's `ruby`: -e, -r, -I, -n, -w...; boule -h shows them
+boule -r json -e 'puts JSON.generate([1, nil])'
+boule -ne 'print if /error/' app.log
+boule build app.rb -o app.dll && boule app.dll
+boule --debug app.rb                    # unoptimised, with symbols for a .NET debugger
 ```
+
+`boule run app.rb` is the same as `boule app.rb`, and also runs a file with the name of a command, such as `build`.
 
 Gems without C extensions work. Install them with CRuby's `bundle install` or `gem install`; then `require "bundler/setup"` or just `require` finds
 them. See [examples/gems](examples/gems) and the [limits](docs/status.md#known-gaps).
@@ -99,7 +102,8 @@ The tests compare against a real Ruby 4.0. Point `RUBY` at one:
 export RUBY="/path/to/ruby-4.0 --disable-gems"
 python3 test/differential/run.py
 python3 test/fuzz/run.py
-python3 test/spec/run.py --spec /path/to/ruby/spec language
+python3 test/spec/run.py --spec /path/to/ruby/spec language      # --exe command_line for the options of the command
+python3 test/cli/run.py                           # options of the command, RUBYOPT
 ```
 
 New differential snippets go in a file for their subject in `test/differential/cases/`, such as `range.txt`, not at the end of `cases.txt`.
@@ -124,6 +128,8 @@ Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
 | Variable | Effect |
 |---|---|
 | `RUBYLIB=<dir>:<dir>` | directories for `$LOAD_PATH`, after those of `-I` |
+| `RUBYOPT=<options>` | options such as `-w` and `-rset`, for every program |
+| `RUBYPATH=<dir>:<dir>` | where `boule -S` looks first |
 | `BOULE_CACHE=<dir>` | keep compiled files in `<dir>`, if it exists. Use a directory only you can write to: cached DLLs are executed |
 | `BOULE_REGEX_ENGINE` | `onig` (default), `auto` (use .NET's engine where semantics match), `nb` (.NET NonBacktracking; see the known .NET bug in docs) |
 | `BOULE_REGEX_TIER=<n>` | compile a regex to IL after `n` searches (default 200) |

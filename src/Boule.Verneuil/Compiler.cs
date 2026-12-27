@@ -137,7 +137,8 @@ public sealed class Compiler
 
     // Compile cache: key covers source, path and the exact compiler build. Code using eval/binding embeds compiler scopes and is not cached:
     // an empty file says so, or every run would try to save it again.
-    public static Code CompileFile(byte[] src, string file)
+    /// <param name="wrap">An option for the main program, as encoding; see Loader.Parse</param>
+    public static Code CompileFile(byte[] src, string file, byte wrap = 0, string encoding = null)
     {
         string p = null;
         if (cache != null && !WantsSymbols)
@@ -153,7 +154,8 @@ public sealed class Compiler
             }
             Mix(System.Text.Encoding.UTF8.GetBytes(file));
             Mix(System.Text.Encoding.UTF8.GetBytes(Stamp));
-            Mix([(byte)RT.WarningLevel, (byte)(ChecksTypes(file) ? 1 : 0)]);
+            Mix([(byte)RT.WarningLevel, (byte)(ChecksTypes(file) ? 1 : 0), wrap, (byte)(Loader.FrozenStrings switch { true => 1, false => 2, null => 0 })]);
+            Mix(System.Text.Encoding.UTF8.GetBytes(encoding ?? ""));
             Mix(src);
             p = Path.Combine(cache, "boule_" + h.ToString("x16") + ".dll");
             try
@@ -178,7 +180,7 @@ public sealed class Compiler
             }
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
-        var root = Loader.Parse(src, file, types: ChecksTypes(file));
+        var root = Loader.Parse(src, file, encoding: encoding, types: ChecksTypes(file), wrap: wrap);
         if (file == Backtrace.MainFile)
         {
             if (root.Data >= 0)
@@ -871,6 +873,14 @@ public sealed class Compiler
     {
         if (root is ProgramNode { Encoding: var encoding })
             enc = encoding;
+        // with -n and -p, the program is the body of a loop, but BEGIN is not
+        if (root is ProgramNode { statements: StatementsNode whole })
+            foreach (var loop in whole.body.OfType<WhileNode>().ToArray())
+                if (loop.statements is StatementsNode inner && inner.body.Any(n => n is PreExecutionNode))
+                {
+                    whole.body = [.. inner.body.Where(n => n is PreExecutionNode), .. whole.body];
+                    inner.body = [.. inner.body.Where(n => n is not PreExecutionNode)];
+                }
         if (root is ProgramNode { statements: StatementsNode all } && all.body.Any(n => n is PreExecutionNode))
             all.body = [.. all.body.Where(n => n is PreExecutionNode), .. all.body.Where(n => n is not PreExecutionNode)];
         if (root is ProgramNode { Refines: true } program)

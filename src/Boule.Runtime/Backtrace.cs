@@ -270,6 +270,9 @@ public static class Backtrace
 
     public static string MainFile;
 
+    /// <summary>How many lines of a trace a report shows after the first, from --backtrace-limit. All if negative.</summary>
+    public static int Limit = -1;
+
     public static void Register(Type t, FrameInfo info) => infos[t] = info;
 
     internal static FrameInfo Find(Type t) =>
@@ -497,6 +500,13 @@ public static class Backtrace
         const int head = 8,
             tail = 4;
         int n = bt?.Count ?? 0;
+        if (Limit >= 0 && n > Limit + 2)
+        {
+            for (int i = 1; i <= Limit; i++)
+                b.Append("\tfrom ").Append(bt[i]).Append('\n');
+            b.Append("\t ... ").Append(n - Limit - 1).Append(" levels...\n");
+            return;
+        }
         bool cut = e.Class.Is(RT.CSystemStackError) && n > head + tail + 5;
         for (int i = 1; i < n; i++)
         {
@@ -623,9 +633,10 @@ public static partial class RT
         CLocation = new RClass("Thread::Backtrace::Location", CObject);
         ((RClass)CObject.K["Thread"].O).K["Backtrace"] = bt;
         bt.K["Location"] = CLocation;
+        D0(Sing(bt), "limit", s => (long)Backtrace.Limit);
         RubyFrame F(Value s) => ((LocationObj)s.O).Frame;
         D0(CLocation, "path", s => V(F(s).File));
-        D0(CLocation, "absolute_path", s => V(Path.GetFullPath(F(s).File)));
+        D0(CLocation, "absolute_path", s => F(s).File is "-e" or "-" ? Nil : V(Path.GetFullPath(F(s).File)));
         D0(CLocation, "lineno", s => (long)F(s).Line);
         D0(CLocation, "label", s => V(F(s).Label));
         D0(CLocation, "base_label", s =>

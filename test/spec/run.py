@@ -3,7 +3,7 @@
 
 The score is: examples passing on Boule / examples the reference Ruby passes with the same mini harness.
 
-usage: run.py --spec <ruby/spec checkout> [language core/string library/stringio ...] [-v] [--files] [--match <regex>]
+usage: run.py --spec <ruby/spec checkout> [language core/string library/stringio ...] [--exe] [-v] [--files] [--match <regex>]
 The numbers in docs/status.md use ruby/spec b53ba1e221b8cfeb047f15ef0e6f2bf58a149364.
 """
 import argparse, collections, concurrent.futures as cf, os, pathlib, re, shutil, subprocess, sys, tempfile
@@ -13,16 +13,18 @@ from common import ARTIFACTS, BOULE, RUBY
 
 ap = argparse.ArgumentParser(); ap.add_argument("--spec", required=True); ap.add_argument("dirs", nargs="*", default=["language"]); ap.add_argument("-v", action="store_true")
 ap.add_argument("--files", action="store_true", help="failures per file"); ap.add_argument("--match", help="list failing examples in files matching this regex")
+ap.add_argument("--exe", action="store_true", help="also run examples that start another Ruby, such as those in command_line")
 o = ap.parse_args(); tree = ARTIFACTS / "spec"
 if tree.exists(): shutil.rmtree(tree)
-for d in ("language", "core", "library", "shared", "fixtures"): shutil.copytree(pathlib.Path(o.spec) / d, tree / d)
+for d in ("language", "core", "library", "shared", "fixtures", "command_line"): shutil.copytree(pathlib.Path(o.spec) / d, tree / d)
 shutil.copy(HERE / "mini_mspec.rb", tree / "spec_helper.rb"); (tree / "run").mkdir()
 files = sorted(str(p.relative_to(tree)) for d in (o.dirs or ["language"]) for p in (tree / d).rglob("*_spec.rb"))
 env = dict(os.environ, LC_ALL="C.UTF-8", DOTNET_GCHeapHardLimit="0x50000000")
 
 def examples(cmd, script):
+    env = dict(globals()["env"], SPEC_RUBY_EXE=" ".join(c for c in cmd if c != "run")) if o.exe else globals()["env"]
     with tempfile.TemporaryDirectory(prefix="spec", ignore_cleanup_errors=True) as tmp:
-        try: r = subprocess.run(cmd + [script], cwd=tree, env=dict(env, SPEC_TEMP_DIR=tmp), capture_output=True, timeout=15, stdin=subprocess.DEVNULL); text, err = r.stdout, r.stderr
+        try: r = subprocess.run(cmd + [script], cwd=tree, env=dict(env, SPEC_TEMP_DIR=tmp), capture_output=True, timeout=60 if o.exe else 15, stdin=subprocess.DEVNULL); text, err = r.stdout, r.stderr
         except subprocess.TimeoutExpired as e: text, err = e.stdout or b"", b"timeout"
     res = collections.defaultdict(list)
     for l in text.decode("utf8", "replace").splitlines():
@@ -41,7 +43,7 @@ def run(f):
 groups, why, dead = collections.OrderedDict(), collections.Counter(), []
 with cf.ThreadPoolExecutor(4) as pool:
     for f, (want, _), (got, err) in pool.map(run, files):
-        g = groups.setdefault("/".join(f.split("/")[:2]) if f.startswith(("core", "library")) else "language", [0, 0])
+        g = groups.setdefault("/".join(f.split("/")[:2]) if f.startswith(("core", "library", "command_line")) else "language", [0, 0])
         for name, results in want.items():
             for i, (passed, _) in enumerate(results):
                 if not passed: continue

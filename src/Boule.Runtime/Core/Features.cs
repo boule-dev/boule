@@ -112,6 +112,13 @@ public static partial class RT
     /// <param name="end">Where __END__ is.</param>
     public static void DefineData(byte[] source, int end)
     {
+        if (Backtrace.MainFile == "-e")
+            return;
+        if (Backtrace.MainFile == "-") // what follows is still there to be read
+        {
+            CObject.K["DATA"] = GvGet("$stdin");
+            return;
+        }
         Require(Nil, null, [new RString("stringio")]);
         int line = source.AsSpan(end).IndexOf((byte)'\n');
         var text = Frozen(new RString(source) { Enc = (REnc)Send(CEncoding, "default_external").O });
@@ -122,7 +129,7 @@ public static partial class RT
 
     /// <summary>Puts directories in front of $LOAD_PATH.</summary>
     public static void AddLoadPath(IEnumerable<string> directories) =>
-        loadPath.Splice(0, 0, [.. directories.Select(d => (Value)new RString(Expand(d)))]);
+        loadPath.Splice(0, 0, [.. directories.Select(d => (Value)new RString(d))]);
 
     // These three must keep a stack frame of their own: backtraces show them.
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -168,7 +175,7 @@ public static partial class RT
     static bool IsUnnamed(string file) => file.StartsWith("(eval at ", StringComparison.Ordinal);
 
     [CompiledCode(1)]
-    public static Value DirOf(string file) => new RString(DirectoryOf(file));
+    public static Value DirOf(string file) => new RString(file is "-e" or "-" && file == Backtrace.MainFile ? "." : DirectoryOf(file));
 
     static string startDirectory; // the main program may have a relative path
 
@@ -266,6 +273,26 @@ public static partial class RT
         return featureNames.Contains(name) ? (name, true) : (null, false);
     }
 
+    static bool withoutGems;
+    static (Value Module, Code Method) gems;
+
+    /// <summary>For --disable-gems: there is no Gem, and only $LOAD_PATH counts.</summary>
+    public static void WithoutGems()
+    {
+        withoutGems = true;
+        gems = (CObject.K["Gem"], CKernel.M["gem"]);
+        CObject.K.Remove("Gem");
+        CKernel.M.Remove("gem");
+    }
+
+    /// <summary>For a program that requires rubygems although it was started without.</summary>
+    static bool WithGems()
+    {
+        withoutGems = false;
+        (CObject.K["Gem"], CKernel.M["gem"]) = gems;
+        return true;
+    }
+
     [ThreadStatic]
     static bool findsGem;
 
@@ -277,7 +304,7 @@ public static partial class RT
     static bool ActivateGemFor(string name, out string extension)
     {
         extension = null;
-        if (Embedded || findsGem || IsExplicit(name))
+        if (Embedded || withoutGems || findsGem || IsExplicit(name))
             return false;
         findsGem = true;
         try
@@ -306,6 +333,8 @@ public static partial class RT
     /// <summary>Runs a file unless it has run before. Of several threads one runs it and the others wait.</summary>
     static bool RequireFile(string name)
     {
+        if (withoutGems && name is "rubygems" or "rubygems.rb" && Resolve(name, LoadDirectories(name)) is ("rubygems.rb", true))
+            return WithGems();
         var directories = LoadDirectories(name);
         bool searched = false;
         while (true)

@@ -42,7 +42,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
 The other areas in the table are not among them.
-The rest of `library`, `command_line` and `optional` were never run as a whole.
+The rest of `library` and `optional` were never run as a whole. `command_line`, with `--exe`: 124 of 128.
 
 Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 
@@ -114,6 +114,8 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   No C extensions; C libraries work through `ffi` and `fiddle`
 - Sockets work on Linux only; elsewhere they raise NotImplementedError. `read_nonblock` and `write_nonblock` make a socket non-blocking, as they do with
   pipes, while CRuby on Linux leaves that as it was. `connect` to a UNIX socket whose queue is full waits for room, where CRuby returns as if it were connected
+- The command takes the options of `ruby` except `-i`, `-y`, `--dump` and `--copyright`. `--debug` is Boule's own, for debuggers; `-d` sets `$DEBUG`, but does not
+  show each exception. Options for CRuby's JIT are ignored, also wrong ones. A few errors that come before the program runs start with its name instead of `boule:`
 - `openssl` has what HTTPS needs, for clients and servers, on .NET's `SslStream`: TLS 1.2 and 1.3 (older versions if a program asks and the system
   allows them), checking certificates, reading certificates and keys, RSA and ECDSA signatures, digests, HMAC, PBKDF2, HKDF, `BN` and ASN.1. Missing are
   making certificates, requests, CRLs and OCSP, `Cipher`, `PKCS7`, `PKCS12`, DH, DSA, Ed25519, writing encrypted keys, the digests SHA224 and SHA3, scrypt,

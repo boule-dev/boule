@@ -114,6 +114,20 @@ public static partial class RT
 
     static readonly SharedValue verbose = new();
 
+    public static void SetArguments(string[] all)
+    {
+        var encoding = (REnc)Send(CEncoding, "default_external").O;
+        CObject.K["ARGV"] = new RArray(all.Select(a => (Value)Frozen(new RString(a) { Enc = encoding })).ToArray());
+    }
+
+    /// <summary>What programs see of the options -a, -l and -p.</summary>
+    public static void SetSwitches(bool split, bool lines, bool print)
+    {
+        Define(["$-a"], () => split);
+        Define(["$-l"], () => lines);
+        Define(["$-p"], () => print);
+    }
+
     static void BootGlobals()
     {
         Verbose = false;
@@ -151,8 +165,7 @@ public static partial class RT
         });
         Define(["$-i"], Nil);
         Define(["$$"], () => (long)Environment.ProcessId);
-        foreach (var name in new[] { "$-a", "$-l", "$-p" })
-            Define([name], () => false);
+        SetSwitches(false, false, false);
         Define(["$*"], () => CObject.K.TryGetValue("ARGV", out var arguments) ? arguments : Nil);
         Define(["$<"], () => CObject.K.TryGetValue("ARGF", out var files) ? files : Nil);
         Define(["$FILENAME"], () => Send(argumentFiles, "filename"));

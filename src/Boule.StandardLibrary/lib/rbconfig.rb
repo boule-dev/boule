@@ -5,6 +5,10 @@ module RbConfig
   windows = !!File::ALT_SEPARATOR
   # the first way does not load the interop with .NET, which takes a while
   program = (File.readlink("/proc/self/exe") if File.symlink?("/proc/self/exe")) || DotNet::System::Environment.process_path || "boule"
+  if File.basename(program, ".exe") == "dotnet" # started with `dotnet boule.dll`: the program next to that, which has to find .NET, too
+    ENV["DOTNET_ROOT"] ||= File.dirname(program)
+    program = File.join(DotNet::System::AppContext.base_directory, windows ? "boule.exe" : "boule")
+  end
   CONFIG = {
     "MAJOR" => major,
     "MINOR" => minor,
@@ -38,7 +42,7 @@ module RbConfig
   MAKEFILE_CONFIG = CONFIG.dup
   TOPDIR = nil
 
-  # Boule's program. To run a file with it, pass "run" first.
+  # Boule's program, which takes the same options as CRuby's
   def self.ruby = File.join(CONFIG["bindir"], CONFIG["ruby_install_name"] + CONFIG["EXEEXT"])
   def self.config = CONFIG
   def self.expand(value, config = CONFIG) = value.gsub(/\$\((\w+)\)|\$\{(\w+)\}/) { config[$1 || $2].to_s }

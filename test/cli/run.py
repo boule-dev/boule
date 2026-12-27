@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Runs commands with the options of CRuby's `ruby` on Boule and on the reference Ruby, and compares output and exit status.
+
+usage: run.py
+"""
+import concurrent.futures as cf, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from common import BOULE, RUBY
+
+FILES = {
+    "d/lib1.rb": "puts :lib; $lib = 1\n",
+    "in": "a b c\nd e f\n",
+    "a.rb": "p $0, ARGV, __FILE__\n",
+    "s.rb": "p DATA.read, $0, __FILE__, __dir__\n__END__\nzz\n",
+    "w.rb": "#!/usr/bin/env ruby -w -Id\np $VERBOSE\nrequire 'lib1'\n",
+    "x.rb": "junk\n#!/usr/bin/ruby -w\np __LINE__, $VERBOSE, DATA.read\n__END__\nd\n",
+    "sh.rb": "#!/bin/sh\nexec ruby -x \"$0\"\n#!ruby\np __LINE__\n",
+    "none.rb": "#!/bin/sh\necho\n",
+    "bad.rb": "def (\n",
+    "level.rb": "#!ruby -w --enable=frozen-string-literal\np $VERBOSE, Warning[:deprecated], 'a'.frozen?\n",
+    "option.rb": "#!ruby -Z\n",
+    "heredoc.rb": "x = <<A\n__END__\nA\np x, gets\n__END__\nr1\n",
+    "skip.rb": "don't\n__END__\n#!ruby\np gets\n__END__\nr1\n",
+    "rest.rb": "p gets, $stdin.read\n__END__\nr1\nr2\n",
+    "plain.rb": "p 'a'.frozen?\n",
+}
+# [NAME=value ...] [arguments] [< standard input]
+COMMANDS = r"""
+a.rb 1 -x --y
+-- a.rb 1
+./a.rb 5
+-e 'p __FILE__, __dir__, $0, ARGV' a -b
+-e 'p 1' -e 'p __LINE__'
+-e 'require_relative "d/lib1"; p binding.source_location'
+-e 'p(eval("__FILE__"), TOPLEVEL_BINDING.local_variables); a = 1'
+-e 'p $LOAD_PATH.include?("."), $;, $-i'
+-e 'raise "x"'
+-e 'exit 3'
+-I d -r lib1 -e 'p $lib, $:.first'
+-Id -rlib1 -e 'p 2'
+-I /tmp:/usr -I /etc -e 'p $:.first(3)'
+RUBYLIB=/usr -I /tmp -e 'p $:.first(2)'
+-r ./d/lib1 -e 'p 1'
+-r
+-e
+-Z
+--nope
+nofile.rb
+d
+- 1 < s.rb
+< s.rb
+< rest.rb
+< heredoc.rb
+-x < skip.rb
+-ne 'print if /d/' < in
+-pe 'gsub(/[a-c]/) { $&.upcase }; sub("d", "X")' in
+-ne 'chomp; p $_; chop; p $_; p chomp("b")' in
+-e 'p respond_to?(:gsub, true), respond_to?(:chop, true)'
+-ne '$_ = nil; begin; chop; rescue TypeError => e; p e.message; end' in
+-l -0 -e 'p $\, $/, $/.encoding'
+-0x61 -e 1
+-0777 -ne 'p $_' in
+-00 -ne 'p $_' in
+-ne 'p $_' in
+-pe '$_.upcase!' < in
+-lpe '$_ = $_.size.to_s' < in
+-lane 'print $F.reverse.join(" ")' < in
+-F'b|e' -ane 'p $F' < in
+-lne 'p $_; END { p $. }' in in
+-0777 -ne 'p $_' < in
+-l -0141 -ne 'p $_' < in
+-00 -e 'p $/'
+-le 'print 1; print 2; p $\, $-l, $-a, $-p'
+-c a.rb
+-r./d/lib1 -c a.rb
+-x x.rb
+sh.rb
+none.rb
+w.rb
+-w -e 'p $VERBOSE, $-W, Warning[:deprecated]'
+-W0 -e 'p $VERBOSE, Warning[:deprecated], Warning[:experimental]; warn "x"'
+-W1 -e 'p $VERBOSE'
+-W -e 'p $VERBOSE'
+-w -W0 -e 'p $VERBOSE, Warning[:deprecated]'
+-W0 -w -e 'p $VERBOSE, Warning[:deprecated]'
+-W:no-deprecated -w -e 'p Warning[:deprecated]'
+-W:Deprecated -W0 -e 'p Warning[:deprecated]'
+-W:no-deprecated level.rb
+option.rb
+-I d -C d -e 'p $:.first.end_with?("/d/d")'
+RUBYLIB=d -e 'p $:.first'
+-E nope -e 1
+-E '' -e 1
+-E euc-jp -e 'p ARGV[0].encoding, ARGV[0].frozen?' x
+-Kuw -e 1
+--disable=g -e 'p defined?(Gem)'
+--enable=f-s plain.rb
+--enable=foo -e 'p 1'
+--enable= -e 'p 1'
+--disable-gems -e 'require "rubygems"; p defined?(Gem)'
+RUBYOPT=--enable=frozen-string-literal --disable=frozen-string-literal plain.rb
+RUBYOPT=--disable=frozen-string-literal --enable=frozen-string-literal plain.rb
+RUBYOPT=--disable-gems --enable-gems -e 'p defined?(Gem)'
+RUBYOPT=--enable-gems --disable-gems -e 'p defined?(Gem)'
+RUBYOPT=--backtrace-limit=1 --backtrace-limit=3 -e 'p Thread::Backtrace.limit'
+RUBYOPT=-W:no-deprecated -W:deprecated -e 'p Warning[:deprecated]'
+RUBYOPT=-W:no-deprecated -w -e 'p Warning[:deprecated]'
+RUBYOPT='-W0 --verbose' -e 'p $VERBOSE'
+RUBYOPT='-E euc-jp -E utf-8' -e 1
+RUBYOPT='-E euc-jp' -E utf-8 -e 'p Encoding.default_external'
+RUBYOPT=-Z -e 1
+-W:no-experimental -W:performance -e 'p Warning[:experimental], Warning[:performance]'
+-W:foo -e 1
+-C d -e 'p File.exist?("lib1.rb")'
+-E ascii-8bit:utf-8 -e 'p Encoding.default_external, Encoding.default_internal'
+-U -e 'p Encoding.default_internal'
+-Ku -e 'p __ENCODING__'
+--encoding=utf-8 -e 'p Encoding.default_external'
+--enable=frozen-string-literal -e 'p "a".frozen?, "a#{1}".frozen?'
+--disable-frozen-string-literal -e 'p "a".frozen?'
+--disable-gems -e 'p defined?(Gem)'
+--disable=gems -e 'gem "x"'
+--yjit -e 'p 1'
+PATH=. -S a.rb 1
+-S nofound
+RUBYOPT='-w -Id -rlib1' -e 'p $VERBOSE'
+RUBYOPT='-w -Id -rlib1' -rset -e 'p $lib'
+RUBYOPT='-w -Id -rlib1' --disable=rubyopt -e 'p $VERBOSE, $lib'
+RUBYOPT='w rlib1 -Id' -e 'p $VERBOSE'
+RUBYOPT='-r set -W0 r lib1 -I d' -e 'p $VERBOSE, $lib'
+RUBYOPT='-w - -W0' -e 'p $VERBOSE'
+RUBYOPT='-w -- -W0' -e 'p $VERBOSE'
+RUBYOPT='-e 1' -e 'p 2'
+RUBYOPT='-Ku' --backtrace-limit=1 -e 'def a(n) = n > 0 ? a(n - 1) : raise("x"); a 5'
+-s -e 'p $a_b, $c, ARGV' -- -a-b=1 -c d -e
+-s -e 1 -- -a.b
+-ne 'BEGIN { p 1 }; END { p $_ }' in
+-E utf-8 -E euc-jp -e 1
+RUBYOPT=--version -e 'p 2'
+RUBYOPT='--disable=gems -W0' -e 'p $VERBOSE, defined?(Gem)'
+RUBYOPT=-W0 -w -e 'p $VERBOSE'
+RUBYOPT=-d --disable=gems -e 'p $DEBUG, $VERBOSE'
+""".strip().splitlines()
+
+def absolute(command):
+    return [os.path.abspath(shutil.which(command[0]) or command[0]), *command[1:]]  # because of cwd and PATH
+
+ruby = absolute([a for a in RUBY if a != "--disable-gems"])
+boule = absolute([a for a in BOULE if a != "run"])
+
+def run(program, line, folder):
+    line, _, given = line.partition("< ") if re.search(r"(^| )< \S+$", line) else (line, "", "")
+    words = shlex.split(line)
+    env = {**os.environ, "LC_ALL": "C.UTF-8"}
+    while words and (found := re.fullmatch(r"([A-Z]+)=(.*)", words[0], re.S)):
+        env[found[1]] = found[2]
+        words.pop(0)
+    with open(folder / given if given else os.devnull) as stdin:
+        r = subprocess.run([*program, *words], stdin=stdin, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, cwd=folder, env=env, encoding="utf8", timeout=60)
+    name = re.escape(program[0] if program is ruby else "boule")
+    return re.sub(rf"^{name}: ", "ruby: ", r.stdout, flags=re.M), r.returncode
+
+with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
+    folder = pathlib.Path(folder)
+    for name, text in FILES.items():
+        (folder / name).parent.mkdir(exist_ok=True)
+        (folder / name).write_text(text)
+        (folder / name).chmod(0o755)
+    failed = 0
+    for line, want, got in pool.map(lambda c: (c, run(ruby, c, folder), run(boule, c, folder)), COMMANDS):
+        if want != got:
+            failed += 1
+            print(f"FAIL {line}\n  want {want}\n  got  {got}")
+    print(f"{len(COMMANDS) - failed}/{len(COMMANDS)} commands")
+    sys.exit(failed > 0)
