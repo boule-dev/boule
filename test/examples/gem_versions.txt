@@ -1,0 +1,10 @@
+$ boule app.rb
+warning: Gemfile.lock has versions that Boule cannot use: json 3.3.2 (Boule uses its own 2.18.3).
+{"version":"2.18.3"}
+
+$ boule -W0 app.rb
+{"version":"2.18.3"}
+
+$ boule app.rb
+{"version":"2.18.3"}
+

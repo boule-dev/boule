@@ -329,7 +329,9 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
   programs without gems do not pay for it. A `require` that finds nothing asks `Gem.try_activate`. That reads the first lines of the
   `.gemspec` files, which have the name, version and directories in a comment, and the rest only if somebody asks. Gems are looked for where `GEM_HOME` and `GEM_PATH` say, next to the `ruby` in `PATH`,
   and in the user's directories for Boule and for CRuby; if one is still missing, Boule asks that `ruby` once. `Boule::OWN_GEMS` lists the gems that Boule's standard
-  library contains.
+  library contains, and which of them win over an installed gem, because their C part is C# in Boule. That C# also serves newer versions of the gems with `:older`: the gem's
+  `require "psych.so"` finds Boule's `psych.so.rb`, since no gem has a compiled extension here. Before a gem gets `:older`, run the tests of its newest version.
+  Where a newer version calculates something else, the C# asks for the version (`BigDecimal.Newer`).
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.

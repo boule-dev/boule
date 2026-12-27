@@ -32,6 +32,33 @@ FILES = {
     "json/json.gemspec": GEMSPEC.format(name="json", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
     "json/lib/json.rb": "raise 'must not be loaded'\n",
     "json/ext/extconf.rb": "raise 'must not run'\n",
+    # libraries whose C part Boule has in C#: it fits newer versions of the gem, but not older ones
+    **{f"decimal/{v}/bigdecimal.gemspec": GEMSPEC.format(name="bigdecimal", version=v, more='s.extensions = ["ext/extconf.rb"]') for v in ("1.0.0", "99.0.0")},
+    **{f"decimal/{v}/lib/bigdecimal.rb": f"require 'bigdecimal.so'\nFROM_GEM = '{v}'\n" for v in ("1.0.0", "99.0.0")},
+    **{f"decimal/{v}/ext/extconf.rb": "raise 'must not run'\n" for v in ("1.0.0", "99.0.0")},
+    "decimal/wants.gemspec": GEMSPEC.format(name="wants", version="0.1.0", more='s.add_dependency "bigdecimal", "< 2"'),
+    "decimal/lib/wants.rb": "require 'bigdecimal'\n",
+    "decimal/app.rb": "require 'bigdecimal'\np defined?(FROM_GEM) && FROM_GEM, BigDecimal::VERSION, BigDecimal('1e-10').round(0, :up)\n",
+    "parser.rb": """require 'psych'
+class Again < Psych::Handler
+  attr_accessor :parser
+  def scalar(*) = @parser.parse('b')
+end
+handler = Again.new
+handler.parser = Psych::Parser.new(handler)
+begin
+  handler.parser.parse('a')
+rescue Psych::Exception => e
+  p e.class
+end
+class TooMuch
+  def external_encoding = Encoding::UTF_8
+  def read(size) = @done ? nil : (@done = true; "- a\\n#" + "\u3042" * size)
+end
+p Psych.load(TooMuch.new)
+""",
+    "new/Gemfile": "gem 'bigdecimal'\n",
+    "old/Gemfile": "gem 'bigdecimal', '< 2'\n",
     "signed/signed.gemspec": GEMSPEC.format(name="signed", version="1.0.0", more='s.cert_chain, s.signing_key = ["../gem-public_cert.pem"], "../gem-private_key.pem"'),
     "signed/lib/signed.rb": "SIGNED = true\n",
     "app/Gemfile": "source 'https://rubygems.org'\ngem 'hello'\n",
@@ -55,7 +82,8 @@ STEPS = [
     ("hello", "boule gem build hello.gemspec", 0, ["File: hello-1.2.0.gem"]),
     ("native", "boule gem build native.gemspec", 0, ["File: native-0.1.0.gem"]),
     ("json", "boule gem build json.gemspec", 0, ["File: json-99.0.0.gem"]),
-    (".", "boule gem install --local json/json-99.0.0.gem hello/hello-1.2.0.gem", 0, ["2 gems installed", "!WARNING", "!ERROR"]),
+    (".", "boule gem install --local json/json-99.0.0.gem hello/hello-1.2.0.gem", 0,
+     ["2 gems installed", "Boule cannot use json-99.0.0, and goes on with its own json 2.", "!C extension", "!ERROR"]),
     (".", "boule gem install --local native/native-0.1.0.gem", 0, ["native-0.1.0 has a C extension, which Boule cannot use", "1 gem installed"]),
     (".", "boule gem list", 0, ["hello (1.2.0)", "json (99.0.0, default: 2.", "bundler (default: 4.0."]),
     (".", "boule -e 'require \"hello\"; puts Hello.to(1)'", 0, ['{"hello":1}']),
@@ -69,8 +97,33 @@ STEPS = [
     (".", "boule -e 'require \"built\"'", 1, ["has a C extension, which Boule cannot load"]),
     ("newer", "boule gem build newer.gemspec", 0, ["File: newer-0.1.0.gem"]),
     (".", "boule gem install --local newer/newer-0.1.0.gem", 0, ["1 gem installed"]),
-    (".", "boule -e 'require \"newer\"; p NEWER, JSON::VERSION'", 0, ['"1"', '"2.']),
-    (".", "boule -e 'require \"json\"; gem \"json\"; require \"newer\"; p NEWER'", 0, ['"1"']),
+    (".", "boule -e 'require \"newer\"; p NEWER, JSON::VERSION'", 0, ['"1"', '"2.', "warning: a gem needs json (>= 50), but Boule uses its own json 2."]),
+    (".", "boule -e 'require \"json\"; gem \"json\"; require \"newer\"; p NEWER'", 0, ['"1"', "warning: a gem needs json (>= 50)"]),
+    ("decimal/99.0.0", "boule gem build bigdecimal.gemspec && boule gem install --local bigdecimal-99.0.0.gem", 0, ["1 gem installed", "!WARNING:  Boule", "!C extension"]),
+    ("decimal/1.0.0", "boule gem build bigdecimal.gemspec && boule gem install --local bigdecimal-1.0.0.gem", 0,
+     ["1 gem installed", "Boule cannot use bigdecimal-1.0.0, and goes on with its own bigdecimal 4."]),
+    ("decimal", "boule gem build wants.gemspec && boule gem install --local wants-0.1.0.gem", 0, ["1 gem installed"]),
+    ("decimal", "boule app.rb", 0, ["nil", '"4.', "0.0"]),
+    ("decimal", "boule -e 'gem \"bigdecimal\"; load \"app.rb\"'", 0, ['"99.0.0"\n"99.0.0"', "0.1e1"]),
+    ("decimal", "boule -e 'gem \"bigdecimal\", \"< 2\"'", 1, ["bigdecimal"]),
+    ("decimal", "boule -e 'require \"wants\"; load \"app.rb\"'", 0, ["warning: a gem needs bigdecimal (< 2), but Boule uses its own bigdecimal 4.", "nil", '"4.']),
+    ("decimal", "boule -e 'gem \"bigdecimal\"; require \"wants\"'", 1, ["because bigdecimal-99.0.0 conflicts with bigdecimal (< 2)"]),
+    # what the newest psych tests, and CRuby's own version gets wrong
+    (".", "boule parser.rb", 0, ["Psych::Exception", '["a"]']),
+    ("new", "boule bundle install --local", 0, ["Bundle complete!"]),
+    ("new", "boule -rbundler/setup ../decimal/app.rb", 0, ['"99.0.0"\n"99.0.0"', "!warning"]),
+    # for the warning about C extensions in the build of a Ruby project
+    ("new", "boule -rbundler/packing -e 'Bundler::Packing.gems(\"Gemfile\", []).each { p [it[2], it[5]] }'", 0, ['["bigdecimal-99.0.0", false]']),
+    ("new", "boule -rbigdecimal -rbundler/setup ../decimal/app.rb", 0,
+     ["nil", '"4.', "versions that come too late, after the libraries have been loaded: bigdecimal 99.0.0 (Boule uses its own 4."]),
+    ("decimal", "boule -rbigdecimal -e 'gem \"bigdecimal\"; load \"app.rb\"'", 0, ["nil", '"4.', "!warning"]),
+    ("decimal", "boule -rbigdecimal -e 'gem \"bigdecimal\", \"> 5\"'", 1, ["already activated bigdecimal-4."]),
+    ("old", "boule bundle install --local", 0, ["Bundle complete!"]),
+    ("old", "boule -rbundler/setup ../decimal/app.rb", 0,
+     ["nil", '"4.', "warning: Gemfile.lock has versions that Boule cannot use: bigdecimal 1.0.0 (Boule uses its own 4."]),
+    ("old", "boule -W0 -rbundler/setup ../decimal/app.rb", 0, ['"4.', "!warning"]),
+    ("old", "sed -i 's/bigdecimal (1.0.0)/logger (0.1.0)/; s/bigdecimal (< 2)/logger/' Gemfile.lock && echo 'gem \"logger\"' > Gemfile && boule -rbundler/setup -e 'require \"logger\"'", 0,
+     ["warning: Gemfile.lock has versions that are not installed: logger 0.1.0 (Boule uses its own 1.", "Run `boule bundle install`."]),
     (".", "boule bundle nope", 15, ['Could not find command "nope".', "!backtrace"]),
     (".", "boule -e 'require \"native\"'", 1, ["native-0.1.0 has a C extension, which Boule cannot load"]),
     (".", "boule gem contents hello", 0, ["gems/hello-1.2.0/lib/hello.rb"]),
@@ -78,7 +131,7 @@ STEPS = [
     ("app", "boule app.rb", 1, ["Run `boule bundle install` first"]),
     ("app", "boule bundle config set --local path vendor/bundle", 0, []),
     ("app", "boule bundle install --local", 0, ["Bundle complete! 1 Gemfile dependency"]),
-    ("app", "boule app.rb", 0, ['{"hello":"app"}', "/vendor/bundle/boule/4.0.0/gems/hello-1.2.0"]),
+    ("app", "boule app.rb", 0, ['{"hello":"app"}', "/vendor/bundle/boule/4.0.0/gems/hello-1.2.0", "Boule cannot use: json 99.0.0 (Boule uses its own 2."]),
     ("app", "boule bundle list", 0, ["* hello (1.2.0)", "* json (99.0.0)"]),
     ("app", "boule bundle exec hello you", 0, ['{"hello":"you"}', '"constant"']),
     ("app", "boule bundle exec boule -e 'require \"hello\"; puts Hello.to(2)'", 0, ['{"hello":2}']),

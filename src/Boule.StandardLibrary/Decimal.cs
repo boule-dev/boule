@@ -70,7 +70,7 @@ public sealed class BigDecimalObj : RObject
 
     static long WordOf(Int128 exponent) => (long)(exponent > 0 ? (exponent + WordDigits - 1) / WordDigits : exponent / WordDigits);
 
-    long Word => WordOf(Exponent);
+    internal long Word => WordOf(Exponent);
 
     /// <summary>How many words CRuby needs for it.</summary>
     internal int Words => IsNumber ? (int)((WordDigits * (Int128)Word - Exponent + Digits + WordDigits - 1) / WordDigits) : 1;
@@ -207,13 +207,25 @@ public sealed class BigDecimalObj : RObject
             : a.Whole.CompareTo(b.Whole * Power(a.Digits - b.Digits));
     }
 
-    internal static BigDecimalObj Add(BigDecimalObj a, BigDecimalObj b, int signOfB)
+    /// <param name="digits">How many will be kept, or 0 for all.</param>
+    internal static BigDecimalObj Add(BigDecimalObj a, BigDecimalObj b, int signOfB, long digits = 0)
     {
+        if (digits > 0)
+            (a, b) = (WithoutGap(a, b, digits), WithoutGap(b, a, digits));
         var low = Int128.Min(a.Low, b.Low);
         BigInteger x = a.Low == low ? a.Whole : a.Whole * Power(a.Low - low),
             y = b.Low == low ? b.Whole : b.Whole * Power(b.Low - low);
         var sum = a.Sign == signOfB ? x + y : x - y;
         return sum.IsZero ? PlusZero : Make(sum.Sign * a.Sign, BigInteger.Abs(sum), low, (Int128)Math.Max(a.Word, b.Word) + 1);
+    }
+
+    /// <summary>If x is far below all digits that count in a sum with y, it is only there for the rounding. A larger one does that, too, and does not need all the zeros
+    /// in between.</summary>
+    static BigDecimalObj WithoutGap(BigDecimalObj x, BigDecimalObj y, long digits)
+    {
+        const int enough = 1000;
+        var last = Int128.Min(y.Low, (Int128)y.Exponent - digits) - enough;
+        return x.Exponent < last ? new(x.Kind, BigInteger.One, 1, (long)last) : x;
     }
 
     internal static BigDecimalObj Multiply(BigDecimalObj a, BigDecimalObj b) =>
@@ -229,7 +241,9 @@ public sealed class BigDecimalObj : RObject
         var low = (word - words) * WordDigits;
         var shift = a.Low - b.Low - low;
         var quotient = shift >= 0 ? BigInteger.DivRem(a.Whole * Power(shift), b.Whole, out var rest) : BigInteger.DivRem(a.Whole, b.Whole * Power(-shift), out rest);
-        if (!rest.IsZero)
+        if (!rest.IsZero && BigDecimal.Newer)
+            (quotient, low) = (quotient * 10 + 1, low - 1); // for the rounding to see that there is more
+        else if (!rest.IsZero)
         {
             // and marks the word after those digits, if it could look like zero or half, for the rounding to see that there is more
             long below = (CountDigits(quotient) + WordDigits - 1) / WordDigits - 1 - last;
@@ -262,7 +276,7 @@ public sealed class BigDecimalObj : RObject
         if (!IsNumber || digits >= Digits)
             return this;
         // CRuby does not look at whole words that are missing on the left
-        if (digits - Exponent + WordDigits * (Int128)Word < 0 && mode is not (Rounding.Ceiling or Rounding.Floor))
+        if (digits - Exponent + WordDigits * (Int128)Word < 0 && mode is not (Rounding.Ceiling or Rounding.Floor) && !(mode == Rounding.Up && BigDecimal.Newer))
             return Zero(Sign);
         var cut = Digits - digits;
         BigInteger kept = BigInteger.Zero,

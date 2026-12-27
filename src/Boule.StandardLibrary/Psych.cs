@@ -6,6 +6,7 @@ namespace Boule.StandardLibrary;
 sealed class YamlParserObj(RClass c) : RObject(c)
 {
     public YamlParser Parser; // null before and after a text that has an error
+    public bool Parsing;
 }
 
 sealed class YamlEmitterObj : RObject
@@ -30,7 +31,7 @@ static class Psych
             var outside = Send(source, "external_encoding").O as REnc;
             return new YamlParser(
                 outside == REnc.Utf8 || outside == REnc.Ascii ? 1 : Utf16(outside),
-                size => Send(source, "read", (long)size) is { IsNil: false } part ? Bytes(ToStr(part)) : default
+                size => Send(source, "read", (long)size) is { IsNil: false } part ? Bytes(ToStr(part), size) : default
             );
         }
         var text = ToStr(source);
@@ -47,6 +48,20 @@ static class Psych
     }
 
     static ReadOnlyMemory<byte> Bytes(RString s) => s.B.AsMemory(0, s.L);
+
+    /// <summary>The program's read method may give more than it was asked for. The rest is lost, but no character is cut.</summary>
+    static ReadOnlyMemory<byte> Bytes(RString s, int size)
+    {
+        if (s.L > size)
+        {
+            if (s.Enc == REnc.Utf8)
+                while (size > 0 && (s.B[size] & 0xc0) == 0x80)
+                    size--;
+            else if (Utf16(s.Enc) != 0)
+                size &= ~1;
+        }
+        return s.B.AsMemory(0, Math.Min(size, s.L));
+    }
 
     static int Utf16(REnc encoding) =>
         encoding?.Name switch
@@ -78,6 +93,21 @@ static class Psych
     }
 
     static Value Parse(YamlParserObj self, Value handler, Value source, Value path)
+    {
+        if (self.Parsing)
+            throw Err(Module("Psych", "Exception"), "parser is already parsing, it cannot be reused from a handler callback");
+        self.Parsing = true;
+        try
+        {
+            return ParseAll(self, handler, source, path);
+        }
+        finally
+        {
+            self.Parsing = false;
+        }
+    }
+
+    static Value ParseAll(YamlParserObj self, Value handler, Value source, Value path)
     {
         var parser = self.Parser = Open(source);
         var inside = Send(CEncoding, "default_internal").O as REnc;

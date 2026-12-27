@@ -11,6 +11,9 @@ class Bundler::Runtime
     end
     @locked = Bundler::LockfileParser.new(File.read(lockfile, mode: "r:UTF-8"))
     @by_name = @locked.specs.group_by(&:name)
+    @unusable = {} # the gems for which Boule's own library is taken, and that one
+    @not_installed = {}
+    @too_late = {}
   end
 
   def dsl = @dsl ||= Bundler::Dsl.evaluate(gemfile)
@@ -47,6 +50,9 @@ class Bundler::Runtime
       visit.(x.name, x)
     end
     raise Bundler::GemNotFound, not_found(missing) unless missing.empty?
+    tell_replaced(@unusable, "Boule cannot use")
+    tell_replaced(@too_late, "come too late, after the libraries have been loaded")
+    tell_replaced(@not_installed, "are not installed", " Run `boule bundle install`.")
     order.compact.values
   end
 
@@ -148,7 +154,9 @@ class Bundler::Runtime
       missing << wanted
       return
     end
-    return [candidates.first.dependencies, Gem::Specification.__own(name)] if Gem::Specification.__only_own?(name)
+    own = Gem::Specification.__own(name)
+    return own_instead_of(candidates.first, own, @unusable) if Boule.__own_instead?(name, candidates.first.version)
+    return own_instead_of(candidates.first, own, @too_late) if !Gem.loaded_specs[name] && Gem::Specification.__own_loaded?(name)
     fitting = candidates.select { |x| x.platform.nil? || Gem::Platform.match_gem?(x.platform, name) }
     return if fitting.empty? # for other platforms
     # a variant for this platform has C extensions, so the general one goes first
@@ -156,11 +164,27 @@ class Bundler::Runtime
     fitting.each do |locked|
       spec = installed(locked) and return [locked.dependencies, spec]
     end
-    spec = Gem::Specification.__own(name) # a default gem, which only CRuby's own library has
-    return [fitting.first.dependencies, spec] if spec
+    # a default gem, which only CRuby's own library has
+    return own_instead_of(fitting.first, own, @not_installed) if own && own.version == fitting.first.version
     return find(name, wanted, missing) if !Bundler.settings.path && Gem.__ask_ruby
+    return own_instead_of(fitting.first, own, @not_installed) if own
     missing << fitting.first
     nil
+  end
+
+  def own_instead_of(locked, own, replaced)
+    replaced[locked] = own unless locked.version == own.version
+    [locked.dependencies, own]
+  end
+
+  # Warns once, and not again when somebody asks for the gems of other groups.
+  def tell_replaced(replaced, what, advice = nil)
+    @told ||= {}
+    new = replaced.reject { |locked, _| @told[locked.name] }
+    return if new.empty?
+    new.each_key { |locked| @told[locked.name] = true }
+    list = new.map { |locked, own| "#{locked.name} #{locked.version} (Boule uses its own #{own.version})" }
+    warn "warning: #{File.basename(lockfile)} has versions that #{what}: #{list.join(", ")}.#{advice}"
   end
 
   def installed(locked)
