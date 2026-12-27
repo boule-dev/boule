@@ -5,3 +5,49 @@ edges.each { |x| puts "#{x} #{-x} #{[x].inspect} #{Complex(x, 1)}" }
 random = Random.new(1)
 2000.times { puts random.rand * 10.0**random.rand(12..18) }
 2000.times { puts (random.rand * 10.0**random.rand(12..18)).floor(random.rand(3)).to_f }
+
+### exact_comparisons
+# an Integer beyond 2**53 is not rounded when it is compared with a Float
+B53 = 2**53
+N = [0, 1, -1, 7, B53 - 1, B53, B53 + 1, B53 + 2, B53 + 3, -B53 - 1, -B53, -B53 + 1, 2**62, 2**63 - 1, 2**63, 2**63 + 1, -2**63, -2**63 - 1, -2**63 + 1, 2**64 - 1, 2**64, 2**64 + 1, -2**64 - 1,
+  Float::MAX.to_i, Float::MAX.to_i + 1, Float::MAX.to_i - 1, -Float::MAX.to_i - 1, 2**1024, -2**1024, 2**2000]
+F = [0.0, -0.0, 0.5, 1.0, 7.0, 2.0**53, 2.0**53 - 1, 2.0**53 + 2, -2.0**53, 2.0**62, 2.0**63, -2.0**63, 2.0**64, (2.0**63).prev_float, (2.0**63).next_float, (-2.0**63).next_float, (-2.0**63).prev_float,
+  Float::MAX, -Float::MAX, Float::MIN, Float::INFINITY, -Float::INFINITY, Float::NAN]
+def ops(a, b)
+  r = [a < b, a <= b, a > b, a >= b, a == b, a != b, a <=> b, a === b, a.eql?(b), a.equal?(b) && false]
+  c = []
+  c << 1 if a < b; c << 2 if a <= b; c << 3 if a > b; c << 4 if a >= b; c << 5 if a == b; c << 6 if a != b; c << 7 unless a < b; c << 8 unless a <= b
+  s = [:<, :<=, :>, :>=, :==, :!=, :<=>].map { a.send(it, b) }
+  [r, c, s]
+end
+N.each { |n| F.each { |f| p [n, f, ops(n, f), ops(f, n)] } }
+F.each { |a| F.each { |b| p [a, b, ops(a, b)] } }
+N.each { |a| N.each { |b| p ops(a, b) } }
+all = N + F.reject(&:nan?)
+p N.map { |n| [n.finite?, n.infinite?] }, F.map(&:finite?)
+p all.max, all.min, all.sort.each_cons(2).all? { |a, b| (a <=> b) <= 0 }
+p N.map { |n| [n.between?(0.0, 2.0**53), n.clamp(-(2.0**53), 2.0**53), F.include?(n), F.index(n), F.count(n), (0..2.0**53).include?(n), (0.0..n).include?(2.0**53)] }
+p [[B53 + 1] <=> [2.0**53], [B53 + 1] == [2.0**53], { a: B53 + 1 } == { a: 2.0**53 }]
+p (case 2.0**53 when B53 + 1 then 1 when B53 then 2 end)
+
+# typed loops
+def a1(i, n, f) = (r = 0; while i < n; r += 1 if i > f; r += 10 if i >= f; r += 100 if i < f; r += 1000 if i <= f; r += 10000 if i == f; r += 100000 if i != f; i += 1; end; [r, i])
+def a2(i, f, z) = (r = 0; while f <= i; r += 1; f += 2.0; break if r > z; end; [r, f])
+def a3(xs, f, k) = (r = 0; i = 0; f += 0.0; while i < k; r += 1 if xs[i] > f; r += 100 if f >= xs[i]; r += 10000 if xs[i] == f; f += 1.0; f -= 1.0; i += 1; end; r)
+def a4(i, k) = (r = 0; j = 0; while j < k; r += 1 if i > 9007199254740992.0; r += 100 if i == 9007199254740992.0; r += 10000 if i < 1e3; i += 1; j += 1; end; r)
+def a5(f, k) = (r = 0; j = 0; while j < k; r += 1 if f < 9007199254740993; r += 100 if f == 9007199254740993; r += 10000 if f > 3; f += 1.0; j += 1; end; r)
+[2.0**53, 2.0**53 + 2, -2.0**53, 3.0, 2.0**63, Float::NAN, Float::INFINITY].each { |f|
+  [B53 - 4, -B53 - 4, 0, 2**63 - 9].each { |i| p a1(i, i + 8, f) }
+  p a3([B53 + 1, B53, 1, 2.5, 2**64, 2**53 + 1, -B53 - 1], f, 7), a5(f, 5) }
+p a2(B53 + 1, 2.0**53 - 6, 20), a2(2**63 - 1, 2.0**63, 20), a4(B53 - 3, 9), a4(-B53 - 3, 9), a4(0, 2000)
+100.times { |i| x = B53 + i; f = 2.0**53 + 50; puts i if x == f || (x > f) != (x - 50 > B53) }
+
+### complex_float_equality
+# Complex#== makes Floats of its parts, but <=> is exact
+i = 2**53 + 1
+f = 2.0**53
+p Complex(i, 0) == f, f == Complex(i, 0), Complex(i, 0) == Complex(f, 0), Complex(i, 1) == Complex(f, 1), Complex(0, i) == Complex(0, f)
+p Complex(2**64 + 1, 0) == 2.0**64, Complex(f, 0) == i, i == Complex(f, 0), Complex(Rational(i), 0) == f, Complex(i, 0) == i - 1
+p Complex(i, 0) <=> f, Complex(i, 0) <=> Complex(f, 0), Complex(f, 0) <=> i
+p Complex(2**2000, 0) == Float::INFINITY, Complex(Float::NAN, 0) == 1, Complex(1, 0) == 1.0, Complex(1, 2) == Complex(1.0, 2.0), Complex(1, 0) == 2.0
+p [Complex(i, 0)].include?(f)

@@ -217,6 +217,15 @@ public static partial class RT
                     return IntPow(a, b);
             }
         }
+        if (op is "<" or ">" or "<=" or ">=")
+            return CompareMixed(a, b) is { } order
+                && op switch
+                {
+                    "<" => order < 0,
+                    ">" => order > 0,
+                    "<=" => order <= 0,
+                    _ => order >= 0,
+                };
         double c = DD(a),
             d = DD(b);
         return op switch
@@ -226,10 +235,6 @@ public static partial class RT
             "*" => c * d,
             "/" => c / d,
             "%" => FMod(c, d),
-            "<" => c < d,
-            ">" => c > d,
-            "<=" => c <= d,
-            ">=" => c >= d,
             "**" when c < 0 && double.IsFinite(d) && d != Math.Floor(d) => Send(Send(a, "to_c"), "**", b),
             "**" => Math.Pow(c, d),
             _ => throw new Exception(op),
@@ -261,11 +266,13 @@ public static partial class RT
     {
         if (a.O == b.O && (a.N == b.N) && !a.IsFlo)
             return true;
+        if (HoldsNumber(a) && HoldsNumber(b))
+            return a.O != b.O || a.IsFlo ? EqFlo(a, b) : a.N == b.N;
         if (IsN(a) && IsN(b))
         {
             if (IsI(a) && IsI(b))
                 return BI(a) == BI(b);
-            return DD(a) == DD(b);
+            return CompareMixed(a, b) == 0;
         }
         if (IsN(a))
             return b.O is RObject and not RClass && Truthy(Send(b, "==", a));
@@ -748,15 +755,23 @@ public static partial class RT
 
     static Value Cmp(Value a, Value b)
     {
+        if (HoldsNumber(a) && HoldsNumber(b))
+        {
+            if (a.O == b.O && a.O == null)
+                return (long)a.N.CompareTo(b.N);
+            double x = Dn(a),
+                y = Dn(b);
+            return x < y ? -1L
+                : x > y ? 1L
+                : x != y ? Nil
+                : Math.Abs(x) < Precise ? 0L
+                : (long)CompareEqual(a, b);
+        }
         if (IsN(a) && IsN(b))
         {
             if (IsI(a) && IsI(b))
                 return (long)Math.Sign(BI(a).CompareTo(BI(b)));
-            double x = DD(a),
-                y = DD(b);
-            if (IsI(a) != IsI(b)) // a large Integer is an infinity as a double
-                (x, y) = (IsI(a) && double.IsInfinity(y) ? 0 : x, IsI(b) && double.IsInfinity(x) ? 0 : y);
-            return double.IsNaN(x) || double.IsNaN(y) ? Nil : (long)x.CompareTo(y);
+            return CompareMixed(a, b) is { } order ? (long)Math.Sign(order) : Nil;
         }
         if (IsN(a))
         {
@@ -1708,7 +1723,7 @@ public static partial class RT
                 IsI(s) && IsI(a) ? new RArray([a, s]) : new RArray([Send(s, "Float", a), DD(s)])
             );
             D0(c, "integer?", s => IsI(s));
-            D0(c, "finite?", s => double.IsFinite(DD(s)));
+            D0(c, "finite?", s => IsI(s) || double.IsFinite(s.D));
             D0(c, "inspect", s => AsciiStr(ToS(s)));
         }
         var N = CInteger;

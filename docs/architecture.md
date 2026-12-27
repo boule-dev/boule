@@ -249,6 +249,8 @@ the code.
   the statement and takes the value along.
 - What the code has to remember from one place to the next, such as the index of the loop, needs a local that both versions use: `Shared(node, …)`
   instead of `T()`. If you forget it, the ordinary version goes on with garbage.
+- Ruby compares an Integer and a Float exactly. The typed version compares doubles, so it leaves if the Integer is beyond 2**53 and might be
+  rounded (`CheckPrecise`). The ordinary one looks again only when the two are equal as doubles (`RT.CompareEqual`).
 - After code that could redefine `Integer#+` and the like, the typed version asks `RT.OperatorsChanged`.
 - A variable that a closure uses stays a `Value`. A loop inside `begin`/`rescue`/`ensure` is not typed, because an error would leave
   it without writing the variables back.

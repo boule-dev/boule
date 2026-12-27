@@ -2424,29 +2424,84 @@ public static partial class RT
     [CompiledCode(1)]
     public static bool NeFix(Value a, Value b) => a.N != b.N;
 
-    [MethodImpl(256)]
-    [CompiledCode(1)]
-    public static bool LtFlo(Value a, Value b) => Dn(a) < Dn(b);
+    // Ruby compares an Integer and a Float exactly. A large Integer is rounded when it becomes a double, but that never changes the order:
+    // at most, two different numbers become equal. So only equal ones need another look.
+
+    /// <summary>Up to here every Integer is a double, 2**53.</summary>
+    const double Precise = 1L << 53;
+
+    /// <summary>Compares numbers that are equal as doubles, of which the Integers have 64 bits.</summary>
+    [MethodImpl(8)]
+    static int CompareEqual(Value a, Value b) =>
+        a.O == b.O ? 0 // both are Floats
+        : a.O == null ? CompareExactly(a.N, b.D)
+        : -CompareExactly(b.N, a.D);
+
+    static int CompareExactly(long i, double d) => d >= 9223372036854775808.0 ? -1 : i.CompareTo((long)d);
+
+    /// <summary>Compares two numbers of which at least one is a Float. Null if that is NaN.</summary>
+    static int? CompareMixed(Value a, Value b)
+    {
+        if (a.IsFlo && !b.IsFlo)
+            return -CompareMixed(b, a);
+        double x = DD(a),
+            y = DD(b);
+        if (double.IsNaN(x) || double.IsNaN(y))
+            return null;
+        if (double.IsInfinity(y) && !a.IsFlo) // a very large Integer is infinite, too, as a double
+            return y > 0 ? -1 : 1;
+        return x != y || a.IsFlo ? x.CompareTo(y)
+            : a.O == null ? CompareExactly(a.N, y)
+            : BI(a).CompareTo(new BigInteger(y));
+    }
 
     [MethodImpl(256)]
     [CompiledCode(1)]
-    public static bool LeFlo(Value a, Value b) => Dn(a) <= Dn(b);
+    public static bool LtFlo(Value a, Value b)
+    {
+        double x = Dn(a),
+            y = Dn(b);
+        return x < y || x == y && Math.Abs(x) >= Precise && CompareEqual(a, b) < 0;
+    }
 
     [MethodImpl(256)]
     [CompiledCode(1)]
-    public static bool GtFlo(Value a, Value b) => Dn(a) > Dn(b);
+    public static bool LeFlo(Value a, Value b)
+    {
+        double x = Dn(a),
+            y = Dn(b);
+        return x < y || x == y && (Math.Abs(x) < Precise || CompareEqual(a, b) <= 0);
+    }
 
     [MethodImpl(256)]
     [CompiledCode(1)]
-    public static bool GeFlo(Value a, Value b) => Dn(a) >= Dn(b);
+    public static bool GtFlo(Value a, Value b)
+    {
+        double x = Dn(a),
+            y = Dn(b);
+        return x > y || x == y && Math.Abs(x) >= Precise && CompareEqual(a, b) > 0;
+    }
 
     [MethodImpl(256)]
     [CompiledCode(1)]
-    public static bool EqFlo(Value a, Value b) => Dn(a) == Dn(b);
+    public static bool GeFlo(Value a, Value b)
+    {
+        double x = Dn(a),
+            y = Dn(b);
+        return x > y || x == y && (Math.Abs(x) < Precise || CompareEqual(a, b) >= 0);
+    }
 
     [MethodImpl(256)]
     [CompiledCode(1)]
-    public static bool NeFlo(Value a, Value b) => Dn(a) != Dn(b);
+    public static bool EqFlo(Value a, Value b)
+    {
+        double x = Dn(a);
+        return x == Dn(b) && (Math.Abs(x) < Precise || CompareEqual(a, b) == 0);
+    }
+
+    [MethodImpl(256)]
+    [CompiledCode(1)]
+    public static bool NeFlo(Value a, Value b) => !EqFlo(a, b);
 
     [MethodImpl(256)]
     [CompiledCode(1)]
