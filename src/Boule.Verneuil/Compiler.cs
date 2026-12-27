@@ -2335,6 +2335,7 @@ sealed class Fn
                 break;
             case RedoNode:
             {
+                R("Poll");
                 if (LoopIx() is >= 0 and var i)
                     JumpOut(i + 1, cx[i].Redo);
                 else if (redoAt >= 0)
@@ -2347,6 +2348,7 @@ sealed class Fn
             case RetryNode:
             {
                 int i = cx.FindLastIndex(c => c.Rty);
+                R("Poll");
                 JumpOut(i + 1, cx[i].Entry, cx[i].Outer);
                 Dead();
                 break;
@@ -4246,6 +4248,7 @@ sealed class Fn
             g.Emit(Br, c.Nxt);
         g.MarkLabel(top);
         g.MarkLabel(c.Redo);
+        R("Poll");
         if (body != null)
             S(body);
         g.MarkLabel(c.Nxt);

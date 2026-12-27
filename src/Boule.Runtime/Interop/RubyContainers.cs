@@ -27,9 +27,17 @@ static class RubyContainer
             .MakeGenericMethod(of)
             .CreateDelegate<Func<RBasic, object>>();
 
-    static object List<T>(RBasic a) => new RubyList<T>((RArray)a);
+    static object List<T>(RBasic a)
+    {
+        ThreadObj.Foreign = true;
+        return new RubyList<T>((RArray)a);
+    }
 
-    static object Dictionary<K, V>(RBasic h) => new RubyDictionary<K, V>((RHash)h);
+    static object Dictionary<K, V>(RBasic h)
+    {
+        ThreadObj.Foreign = true;
+        return new RubyDictionary<K, V>((RHash)h);
+    }
 
     /// <summary>Converts an element when .NET reads it.</summary>
     public static T To<T>(Value v) =>

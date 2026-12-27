@@ -8,7 +8,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 
 | Area | Pass |
 |---|---|
-| language | 2676 / 2692 (99.4%) |
+| language | 2677 / 2692 (99.4%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
 | **core/array** | 2815 / 2884 (97.6%) |
@@ -17,16 +17,18 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/env**, **core/dir** | 97.5%, 94.2% |
 | **library/stringio** | 682 / 694 (98.3%) |
 | core/enumerable, core/regexp, core/symbol, core/rational | 87% - 93% |
-| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 60% - 87% |
+| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 61% - 88% |
 | core/enumerator | 278 / 414 (67.1%), of that `lazy` 195 / 201 |
 | core/io, core/file | 66% - 69% |
 | core/range | 54% |
-| core/fiber, core/proc | 28% - 39% |
-| all selected areas | 15712 / 17640 (89.1%) |
+| core/fiber | 151 / 204 (74.0%), most of the rest is `transfer` and the scheduler |
+| **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 441 / 482 (91.5%) |
+| core/proc | 31% |
+| all selected areas | 15821 / 17640 (89.7%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
-core/rational, core/complex, core/time, core/env, core/dir, core/io and core/file are not among them.
+core/rational, core/complex, core/time, core/env, core/dir, core/io, core/file and the classes for threads are not among them.
 The rest of `library`, `command_line` and `optional` were never run as a whole.
 
 Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
@@ -58,11 +60,13 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   build warns about each (BOULE0004)
 - `Fiber.yield` inside a string of code raises a `FiberError`
 - `Binding#local_variable_set` refuses names that are keywords
-- `exit` in a `Thread` ends the program without running the `ensure` blocks of the main thread. A signal such as Ctrl-C ends it without
-  `at_exit` blocks
+- `Thread#raise` and `Thread#kill` reach a thread that runs Ruby code or waits for another thread, but one that is in a long call of .NET
+  code, such as reading a file or `sort`, only afterwards. If the main thread is in one, `exit` in another `Thread` ends the program after a
+  second without the `ensure` blocks of the main thread. `Thread#priority` has no effect, and there is no `Thread#set_trace_func`
+- `Fiber#transfer` and `Fiber::Scheduler` do not exist
+- A signal such as Ctrl-C ends the program without `at_exit` blocks
 - Methods are Procs that know their receiver: the classes `Method` and `UnboundMethod` are there, but nothing is an instance of them. `private` called through `send` in a
   `Class.new { }` block does not act on the methods after it. `load(file, module)` ignores the module
-- `Fiber#raise` cannot raise in a Fiber that is waiting for the current one
 - Files using `eval` or `binding` cannot be saved to a DLL or cached. Those that give a string to `instance_eval`, `class_eval` or
   `module_eval` cannot be cached
 - Backtraces: errors raised by a C# builtin lack its own frame (`Integer#/`), `rescue in` and `ensure in` frames are not shown,
@@ -77,7 +81,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds `stringio`, `etc`, `rbconfig`, `ffi`, `fiddle`, and of CRuby's own files `cgi/escape`, `delegate`, `English`, `erb`, `find`,
+- The standard library: `require` finds `stringio`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, and of CRuby's own files `cgi/escape`, `delegate`, `English`, `erb`, `find`,
   `forwardable`, `optparse`, `pathname`, `prettyprint`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tsort` and `uri`; `set`,
   `rational` and the like are always there. Everything else is a LoadError, such as `json`, `date`, `time` (with `Time.parse`), `fileutils` and
   `strscan`. No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
@@ -90,7 +94,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - With `universal_newline`, `getc` turns `"\r\r"` into two line ends. CRuby drops one, and sometimes a character after a single `"\r"`
 - `ffi` and `fiddle`: Linux on x64 and arm64 only (arm64 tested in an emulator). No `long double`, no `ffi/tools`, and `Fiber.yield` in a block that C calls raises a `FiberError`. The
   gem's own specs (`test/ffi/run.py --spec`): 4968 pass, of 4996 on CRuby. Fiddle's tests (`--fiddle`): 192, of 214. The rest need parts of
-  Ruby outside FFI, such as `Thread.current`, `ObjectSpace.memsize_of` and `Marshal`, or symbols of CRuby itself
+  Ruby outside FFI, such as `ObjectSpace.memsize_of` and `Marshal`, or symbols of CRuby itself
 - `ObjectSpace` has only `define_finalizer` and `undefine_finalizer`. Finalizers run on a thread of their own, and not at exit
 - File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
 - Windows: tests have never run there. The messages of `Errno` exceptions are wrong, because .NET gives those of Windows' own error numbers
@@ -107,7 +111,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   runtime-async of .NET 11
 - Threads that change the same Array or Hash without a Mutex can lose elements, read values that nobody stored, get an error or hang.
   In CRuby each single operation is safe
-- `sort {}`, `scrub {}`, `unpack {}` and `Mutex#synchronize` are C#, so a Fiber cannot yield across them
+- `sort {}`, `scrub {}` and `unpack {}` are C#, so a Fiber cannot yield across them
 
 ## Performance
 

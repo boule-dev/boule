@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Boule;
+using Boule.Runtime;
 using Xunit;
 
 /// <summary>What happens when the program ends can only be seen from outside, so these tests start this assembly as a program.</summary>
@@ -50,6 +51,50 @@ public class AtExitTests
             case "directory":
                 ruby.Eval("puts $LOAD_PATH.class, require('set')");
                 return 0;
+            case "task":
+            case "timer":
+            case "array":
+                RT.Embedded = false; // as in a program of the boule command, which looks for deadlocks
+                ruby.SetGlobal("$net", new Later());
+                ruby.Eval(
+                    args[0] switch
+                    {
+                        "task" => """
+                        q = Queue.new
+                        DotNet::System::Threading::Tasks::Task.delay(300).continue_with { |t| q << 5 }
+                        p q.pop
+                        """,
+                        "timer" => """
+                        m, c, done = Mutex.new, ConditionVariable.new, false
+                        timer = DotNet::System::Threading::Timer.new(->(x) { m.synchronize { done = true; c.signal } }, nil, 300, -1)
+                        m.synchronize { c.wait(m) until done }
+                        p 5
+                        """,
+                        _ => """
+                        q = Queue.new
+                        $net.call([-> { q << 5 }])
+                        p q.pop
+                        """,
+                    }
+                );
+                return 0;
+            case "deadlock in handle_interrupt":
+            case "deadlock in wait":
+                RT.Embedded = false;
+                new Thread(() =>
+                {
+                    Thread.Sleep(1000);
+                    var start = Process.GetCurrentProcess().TotalProcessorTime; // after the start of the program
+                    Thread.Sleep(1000);
+                    Console.Write((Process.GetCurrentProcess().TotalProcessorTime - start).TotalMilliseconds < 300 ? "idle" : "busy");
+                    Environment.Exit(0);
+                }).Start();
+                ruby.Eval(
+                    args[0].EndsWith("wait")
+                        ? "m, c = Mutex.new, ConditionVariable.new; Thread.new { sleep 0.1; m.lock; c.signal; Queue.new.pop }; m.synchronize { c.wait(m) }"
+                        : "Thread.handle_interrupt(Exception => :never) { Queue.new.pop }"
+                );
+                return 1;
             default:
                 return 100;
         }
@@ -70,6 +115,25 @@ public class AtExitTests
         else
             Assert.Contains(error, errors);
         Assert.Equal(status, code);
+    }
+
+    /// <summary>Calls a lambda from an Array on another thread, later.</summary>
+    public class Later
+    {
+        public void Call(IList<object> blocks) =>
+            Task.Delay(300).ContinueWith(_ => ((RubyValue)blocks[0]).Call<object>("call"));
+    }
+
+    [Theory]
+    [InlineData("task", "5")]
+    [InlineData("timer", "5")]
+    [InlineData("array", "5")]
+    [InlineData("deadlock in handle_interrupt", "idle")]
+    [InlineData("deadlock in wait", "idle")]
+    public async Task WaitingIsOnlyADeadlockIfNothingCanEndIt(string how, string output)
+    {
+        var (code, printed, errors) = await Run(Environment.ProcessPath, "exec", typeof(AtExitTests).Assembly.Location, how);
+        Assert.Equal((0, output, ""), (code, printed.Trim(), errors));
     }
 
     [Fact]

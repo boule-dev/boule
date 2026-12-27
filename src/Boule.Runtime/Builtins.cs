@@ -829,7 +829,7 @@ public static partial class RT
                     TimeObj => new TimeObj(c),
                     RStruct r => new RStruct(c, r.Fields),
                     BindObj b => MkBind(b.Variables.Env, b.Variables.Scope, b.Self, b.Home, b.Blk, b.File, b.Line),
-                    _ => AllocatorOf(c)?.Invoke(c) ?? new RObject(c),
+                    _ => (RObject)AllocatorOf(c)?.Invoke(c) ?? new RObject(c),
                 };
                 CopyVariables(o, n);
                 Finalizers.Copy(o, n);
@@ -910,8 +910,6 @@ public static partial class RT
         Cl("SecurityError", CException);
         CNoMem = Cl("NoMemoryError", CException);
         Cl("Interrupt", Cl("SignalException", CException));
-        Cl("ThreadError", CStandardError);
-        Cl("ClosedQueueError", CStopIteration);
         BootEncoding();
         var P0 = Cl("Primitive", null, true); // conversions and checks for prelude.rb
         var prim = Sing(P0);
@@ -1251,11 +1249,6 @@ public static partial class RT
         D1(K, "String", (s, a) => V(ToS(a)));
         D1(K, "Array", (s, a) => ToA(a));
         D0(K, "gc", s => Nil);
-        DN(K, "sleep", (s, b, a) =>
-        {
-            Thread.Sleep((int)(DD(a[0]) * 1000));
-            return 0L;
-        });
         Cl("Process", null, true);
         BootClocks();
         DefineFinalizers();
@@ -1683,74 +1676,9 @@ public static partial class RT
             DN(M, n, (s, b, a) => Nil);
         DN(CClass, "inherited", (s, b, a) => Nil);
         InitStandardStreams();
-        var Th = Cl("Thread", CObject);
-        D0(Sing(Th), "pass", s =>
-        {
-            Thread.Yield();
-            return Nil;
-        });
-        DN(Sing(Th), "new", (s, b, a) =>
-        {
-            var t = new ThreadObj(Th);
-            t.T = new Thread(
-                () =>
-                {
-                    SetStack(16 << 20);
-                    try
-                    {
-                        t.V = b.CallN(b.Self, null, a);
-                    }
-                    catch (Exception e)
-                    {
-                        t.E = e;
-                    }
-                    if (t.E is { } error)
-                        EndFromThread(error);
-                },
-                16 << 20
-            )
-            {
-                IsBackground = true,
-            };
-            Threads = true;
-            t.T.Start();
-            return t;
-        });
-        F0 join = s =>
-        {
-            var t = (ThreadObj)s.O;
-            t.T.Join();
-            if (t.E is { } e)
-            {
-                t.E = null;
-                Rethrow(e);
-            }
-            return s;
-        };
-        D0(Th, "join", join);
-        D0(Th, "value", s =>
-        {
-            join(s);
-            return ((ThreadObj)s.O).V;
-        });
-        D0(Th, "alive?", s => ((ThreadObj)s.O).T.IsAlive);
-        var Mx = new RClass("Thread::Mutex", CObject);
-        Th.K["Mutex"] = CObject.K["Mutex"] = Mx;
-        DN(Mx, "lock", (s, b, a) =>
-        {
-            Monitor.Enter(s.O);
-            return s;
-        });
-        DN(Mx, "unlock", (s, b, a) =>
-        {
-            Monitor.Exit(s.O);
-            return s;
-        });
-        DN(Mx, "synchronize", (s, b, a) =>
-        {
-            lock (s.O)
-                return Un(b.Call0(b.Self, null));
-        });
+        BootFibers();
+        BootThreads();
+        BootThreadSync();
         {
             RArray names(RClass c, bool inh, Func<Vis, bool> f)
             {
@@ -1917,17 +1845,6 @@ public static partial class RT
         D0(P, "owner", s => ((CodeProc)s.O).C is var c && c.Alias != null ? c.Alias.In : c.Owner);
         D0(P, "name", s => RSymbol.Get(((CodeProc)s.O).C is var c && c.Alias != null ? c.Alias.Name : c.Name));
         D0(P, "receiver", s => ((CodeProc)s.O).Recv);
-        DN(Sing(CFiber), "new", (s, b, a) =>
-            new FiberObj
-            {
-                Body = b
-                    ?? throw Err(CArgumentError, "tried to create Proc object without a block"),
-            }
-        );
-        Def(Sing(CFiber), "yield", new FiberYield());
-        DN(CFiber, "resume", (s, b, a) => ((FiberObj)s.O).Resume(a));
-        Def(CFiber, "raise", new RaiseMethod());
-        D0(CFiber, "alive?", s => !((FiberObj)s.O).Done);
         D0(CRange, "first_", s => ((RRange)s.O).A);
         D0(CRange, "begin", s => ((RRange)s.O).A);
         D0(CRange, "end", s => ((RRange)s.O).B);

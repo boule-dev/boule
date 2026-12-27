@@ -4120,3 +4120,222 @@ F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }; F
  -> { it.seek 0 }, -> { it.puts "a" }, -> { it.eof? }, -> { it.gets }, -> { it.flush }].each_with_index do |op, i|
   p [i, 60.times.map { f = File.open(F, "r+"); t = Thread.new { begin; op.(f) while true; rescue => e; e.class; end }; sleep 0.0005; f.close; t.value }.uniq]
 end
+### threads
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end
+def asleep(th) = (Thread.pass until th.stop?; th)
+Thread.report_on_exception = false; def quiet(...) = Thread.new(...)
+def shown(o) = o.inspect.sub(/0x\h+/, "0x").sub(/ \S*\.rb:\d+/, " file")
+puts "- current and status"
+t { [Thread.current == Thread.main, Thread.current.status, Thread.list == [Thread.main], shown(Thread.current)] }
+th = asleep(Thread.new { Thread.stop; 5 }); t { [shown(th), th.status, th.alive?, Thread.list.size] }
+th.name = "worker"; t { shown(th) }; th.run; t { [th.value, shown(th), th.status, th.alive?, Thread.list.size] }
+th = quiet { raise "oops" }; t { th.join }; t { th.value }; t { th.status }
+t { Thread.new }; class Bare < Thread; def initialize; end; end; t { Bare.new { } }; t { Thread.start }; t { Thread.current.join }
+t { quiet { Thread.main.join }.join }; t { Thread.new(1, 2) { |a, b| a + b }.value }; t { Thread.new { sleep }.join(0.01) }
+t { Class.new(Thread) { def initialize(x); super() { x * 2 }; end }.new(4).value }; t { Thread.allocate.class }
+puts "- variables"
+t { Thread.current[:a] = 1; [Thread.current[:a], Thread.current["a"], Thread.current.key?(:a), Thread.current.keys.include?(:a), Thread.current[:zz]] }
+t { Fiber.new { Thread.current[:a] }.resume }; t { Thread.new { Thread.current[:a] }.value }; t { Thread.current[1] }
+t { Thread.current.fetch(:a) }; t { Thread.current.fetch(:zz) }; t { Thread.current.fetch(:zz, 2) }; t { Thread.current.fetch(:zz) { |k| k } }
+t { Thread.current.thread_variable_set(:v, 7); Fiber.new { Thread.current.thread_variable_get(:v) }.resume }
+t { [Thread.current.thread_variable?("v"), Thread.current.thread_variables, Thread.new { Thread.current.thread_variable_get(:v) }.value] }
+t { a = Thread.new { Thread.current[:x] = 3; Thread.stop }; asleep(a); r = a[:x]; a[:y] = 1; a.wakeup; a.join; [r, a[:y]] }
+puts "- raise and kill"
+t { a = asleep(quiet { sleep }); a.raise(ArgumentError, "hi"); a.join }
+t { a = quiet { loop { } }; a.raise("busy"); a.value }
+t { a = quiet { i = 0; i += 1 while true }; sleep 0.01; a.raise(IOError); a.value }
+def endless(n) = n < 2 ? n : endless(n - 1) + endless(n - 2)
+t { a = quiet { endless(90) }; sleep 0.01; a.raise(EncodingError, "recursion"); a.value }
+t { a = asleep(quiet { begin; sleep; rescue => e; [e.message, sleep(0)]; end }); a.raise("x"); a.value }
+t { log = []; a = asleep(Thread.new { begin; sleep; rescue Exception; log << 1; ensure; log << 2; end; log << 3 }); a.kill; a.join; [log, a.value, a.status] }
+t { log = []; f = Fiber.new { begin; Thread.exit; ensure; log << 1; end }; Thread.new { f2 = Fiber.new { begin; Thread.exit; ensure; log << 1; end }; f2.resume; log << 2 }.join; log }
+t { a = asleep(quiet { begin; Thread.exit; ensure; Thread.stop; end }); r = [a.status, shown(a)]; a.run; a.join; r << a.status }
+t { a = Thread.new { }; a.join; [a.raise("late"), a.kill == a] }; t { a = Thread.new { }; a.join; a.wakeup }
+t { [Queue.new, Mutex.new.tap(&:lock)].map { |x| a = asleep(quiet { x.is_a?(Queue) ? x.pop : x.lock }); a.raise("in #{x.class}"); begin; a.join; rescue => e; e.message; end } }
+puts "- handle_interrupt"
+t do
+  log = []; inside = false
+  a = quiet do
+    Thread.handle_interrupt(RuntimeError => :never) do
+      inside = true
+      begin
+        Thread.pass until Thread.pending_interrupt?
+        log << Thread.current.pending_interrupt?(RuntimeError) << Thread.current.pending_interrupt?(IOError)
+        Thread.handle_interrupt(RuntimeError => :immediate) { Thread.pass; log << :not_here }
+      rescue => e
+        log << e.message
+      end
+      :end
+    end
+  end
+  Thread.pass until inside; a.raise("one"); [a.value, log]
+end
+t { inside = false; a = quiet { Thread.handle_interrupt(RuntimeError => :on_blocking) { inside = true; Thread.pass until Thread.pending_interrupt?; begin; Queue.new.pop; rescue => e; e.message; end } }; Thread.pass until inside; a.raise("blocked"); a.value }
+t { Thread.handle_interrupt(RuntimeError => :sometimes) { } }; t { Thread.handle_interrupt(1) { } }; t { Thread.handle_interrupt(RuntimeError => :never) }
+puts "- groups"
+t { g = ThreadGroup.new; a = Thread.new { Thread.stop }; r = [a.group == ThreadGroup::Default]; g.add(a); r << (a.group == g) << (g.list == [a]); asleep(a).run; r }
+t { g = ThreadGroup.new; g.enclose; [g.enclosed?, g.add(Thread.new { })] }
+t { a = asleep(Thread.new { sleep }); r = a.backtrace.is_a?(Array); a.kill; a.join; [r, a.backtrace] }
+t { [sleep(0), sleep(0.001), sleep(1r / 1000)] }; t { sleep(-1) }; t { sleep("1") }
+### thread_deadlocks
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end
+def asleep(th) = (Thread.pass until th.stop?; th)
+Thread.report_on_exception = false; def quiet(...) = Thread.new(...)
+t { Queue.new.pop }; t { Thread.stop }; t { m = Mutex.new; m.lock; m.lock }
+t { a = Thread.new { sleep 0.02; :fine }; b = Thread.new { a.value }; b.value }
+### thread_deadlock_mutex
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end
+def asleep(th) = (Thread.pass until th.stop?; th)
+Thread.report_on_exception = false; def quiet(...) = Thread.new(...)
+t { m = Mutex.new; m.lock; quiet { m.lock }.join }
+### thread_deadlock_join
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end
+def asleep(th) = (Thread.pass until th.stop?; th)
+Thread.report_on_exception = false; def quiet(...) = Thread.new(...)
+t { a = quiet { Thread.stop }; a.join }
+### stderr_threads
+def shown = $stderr.string.gsub(/0x\h+/, "0x").gsub(/\S*\/(\w+\.rb)/, '\1')
+require "stringio"
+$stderr = StringIO.new
+a = Thread.new { raise ArgumentError, "report me" }
+begin; a.join; rescue => e; puts e.message; end
+a = Thread.new { Thread.current.report_on_exception = false; raise "not me" }
+begin; a.join; rescue => e; puts e.message; end
+class Unspeakable < StandardError; def message = raise("inner"); end
+a = Thread.new { raise Unspeakable }
+begin; a.join; rescue => e; p e.class; end
+class Slow < StandardError; def message = ($slow = true; sleep); end
+[:kill, :raise].each do |how|
+  $slow = false
+  a = Thread.new { raise Slow }
+  Thread.pass until $slow && a.stop?
+  a.send(how)
+  begin; p a.join(5) == a; rescue => e; p e.class; end
+end
+puts shown
+### uncaught_message_fails
+class Unspeakable < StandardError; def message = raise("inner"); end
+def m = raise(Unspeakable)
+m
+### uncaught_in_thread_abort
+Thread.report_on_exception = false
+Thread.abort_on_exception = true
+begin
+  Thread.new { raise "ends the program" }
+  sleep
+ensure
+  puts "ensure of main"
+end
+### thread_exit_status
+at_exit { puts "at_exit" }
+Thread.new { begin; sleep; ensure; puts "ensure of another"; end }
+Thread.pass until Thread.list.last.stop?
+begin
+  Thread.new { exit 7 }
+  sleep
+ensure
+  puts "ensure of main"
+end
+### thread_sync
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end
+def asleep(th) = (Thread.pass until th.stop?; th)
+puts "- names"
+p Mutex, Queue, SizedQueue, ConditionVariable, Thread::Mutex.equal?(Mutex), ClosedQueueError.ancestors.first(4), SizedQueue.superclass
+puts "- Mutex"
+m = Mutex.new
+t { [m.locked?, m.owned?, m.lock == m, m.locked?, m.owned?, m.try_lock, Thread.new { [m.owned?, m.try_lock] }.value, m.unlock == m, m.try_lock] }
+t { Thread.new { Thread.current.report_on_exception = false; m.unlock }.join }; m.unlock; t { m.unlock }; t { m.synchronize }
+t { m.synchronize { m.synchronize { } } }; t { m.locked? }
+t { m.synchronize { m.sleep(0.001) } }; t { m.sleep(0.001) }; t { m.synchronize { m.sleep(-1) } }
+t { Fiber.new { m.synchronize { Fiber.yield 1; 2 } }.then { |f| [f.resume, m.locked?, f.resume, m.locked?] } }
+t { m.lock; Fiber.new { m.lock }.resume }; m.unlock
+t { Thread.new { m.lock }.join; m.locked? }
+t { n = 0; 8.times.map { Thread.new { 2000.times { m.synchronize { n += 1 } } } }.each(&:join); n }
+t { m.synchronize { break 3 } }; t { m.locked? }; t { m.dup.locked? }
+puts "- Queue"
+q = Queue.new([1, 2])
+t { [q.size, q.length, q.empty?, q.pop, q.shift, q.empty?, q.num_waiting] }; t { q.pop(true) }; t { q.pop(timeout: 0.001) }; t { q.pop(true, timeout: 1) }; t { q.pop(timeout: "1") }
+t { q.push(1).equal?(q) && (q << {a: 1}).equal?(q) }; t { [q.deq, q.pop, q.enq(3).size, q.clear.size] }
+t { a = asleep(Thread.new { q.pop }); r = q.num_waiting; q << :x; [r, a.value] }
+t { a = asleep(Thread.new { q.pop }); q.close; [a.value, q.closed?, q.pop] }; t { q << 1 }; t { begin; q.freeze; rescue TypeError => e; e.message.sub(/0x\h+/, "0x"); end }; t { q.dup }; t { Queue.new(1) }; t { Queue.new(1..3).size }
+t { q = Queue.new; done = Queue.new; 4.times { Thread.new { while x = q.pop; done << x; end; done << nil } }; 5000.times { |i| q << i + 1 }; q.close; sum = ends = 0; while ends < 4; (x = done.pop) ? sum += x : ends += 1; end; sum }
+puts "- SizedQueue"
+s = SizedQueue.new(2)
+t { s << 1 << 2; [s.max, s.size] }; t { s.push(3, true) }; t { s.push(3, timeout: 0.001) }
+t { a = asleep(Thread.new { s << 3; :pushed }); [s.num_waiting, s.pop, a.value, s.pop, s.pop] }; t { SizedQueue.new(0) }; t { SizedQueue.new }
+t { s << 1 << 2; a = asleep(Thread.new { s << 3; :more }); s.max = 3; [a.value, s.size] }
+t { a = asleep(Thread.new { Thread.current.report_on_exception = false; s << 4 }); s.close; a.join }
+t { s = SizedQueue.new(3); made = Thread.new { 3000.times { |i| s << i }; s.close }; got = 3.times.map { Thread.new { n = 0; while x = s.pop; n += x; end; n } }; got.sum(&:value) }
+puts "- ConditionVariable"
+c = ConditionVariable.new
+t { ready = false; a = Thread.new { m.synchronize { c.wait(m) until ready; :go } }; asleep(a); m.synchronize { ready = true; c.signal }; a.value }
+t { m.synchronize { c.wait(m, 0.001) } }; t { c.signal.equal?(c) && c.broadcast.equal?(c) }; t { c.wait(m) }
+t { go = false; all = 5.times.map { Thread.new { m.synchronize { c.wait(m) until go }; 1 } }; all.each { |a| asleep(a) }; m.synchronize { go = true; c.broadcast }; all.sum(&:value) }
+t { c.marshal_dump }; t { c.dup }
+t = Thread.new { }.join
+["\u00e9", "ab", "a\xff".b, "caf\u00e9".encode("ISO-8859-1")].each { |n| t.name = n; s = t.to_s; p s.encoding, s.b[/@\S+/n] }
+begin; Thread.each_caller_location(1, foo: 1) { }; rescue ArgumentError => e; p e.message; end
+a = Thread.new { begin; sleep; rescue => e; [e.class, e.message, e.cause]; end }; asleep(a)
+begin; raise "cause"; rescue; a.raise(ArgumentError, "raised"); end; p a.value
+a = Thread.new { begin; sleep; rescue => e; e.cause; end }; asleep(a)
+begin; raise "cause"; rescue; a.raise(ArgumentError, "raised", cause: nil); end; p a.value
+on = true
+[-> { begin; raise "x"; rescue; retry; end }, -> { [1].each { redo if on } }, -> { while on; redo if on; end }].each do |endless|
+  a = Thread.new(&endless); sleep 0.03; a.kill; p a.join(5) == a
+end
+class Unspeakable < StandardError; def message = raise("inner"); end
+t { Unspeakable.new.full_message(highlight: false) }
+class Slow < StandardError; def message = ($slow = true; sleep); end
+[:kill, :raise].each do |how|
+  $slow = false
+  a = Thread.new { Thread.current.report_on_exception = false; loop { Slow.new.full_message(highlight: false) } }
+  Thread.pass until $slow && a.stop?
+  a.send(how); t { a.join(5) == a }
+end
+### exit_waits_for_masked_thread
+a = Thread.new { begin; Thread.handle_interrupt(Object => :never) { sleep 0.5 }; ensure; puts "ensure"; end }
+Thread.pass until a.stop?
+puts "end"
+### fiber_state
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+def shown(f) = f.inspect.sub(/0x\h+/, "0x").sub(/ \S*\.rb:\d+/, " file")
+f = Fiber.new { |x| [Fiber.current.equal?(f), shown(f), Fiber.yield(x)] }
+p shown(f); f.resume(1); p shown(f); p f.resume(2); p shown(f); p shown(Fiber.current)
+t { f.resume }; t { Fiber.current.resume }; t { g = Fiber.new { g.resume }; g.resume }; t { g = Fiber.new { Fiber.new { g.resume }.resume }; g.resume }
+t { g = Fiber.new { 1 }; Thread.new { Thread.current.report_on_exception = false; g.resume }.join }
+t { [Fiber.current.equal?(Fiber.current), Fiber.current.alive?, Thread.new { Fiber.current }.value.equal?(Fiber.current)] }
+t { Class.new(Fiber) { def initialize(x); @x = x; super() { @x * 2 }; end }.new(4).resume }; t { Fiber.new }; t { shown Fiber.new(1) { } }
+puts "- storage"
+Fiber[:a] = 1
+t { [Fiber[:a], Fiber["a"], Fiber.new { Fiber[:a] }.resume, Thread.new { Fiber[:a] }.value, [1].each.next && Fiber[:a]] }
+t { Fiber.new { Fiber[:a] = 2; Fiber[:b] = 3; Fiber[:a] }.resume }; t { [Fiber[:a], Fiber[:b]] }
+t { g = Fiber.new { Fiber.yield Fiber[:a]; Fiber[:a] }; r = [g.resume]; Fiber[:a] = 5; r << g.resume }
+t { Fiber.new(storage: {c: 1}) { [Fiber[:a], Fiber[:c], Fiber.current.storage] }.resume }; t { Fiber.new(storage: nil) { [Fiber[:a], Fiber.current.storage] }.resume }
+t { Fiber.new(storage: 1) { } }; t { Fiber.new(storage: {"a" => 1}) { } }; t { Fiber.new(storage: {a: 1}.freeze) { } }; t { Fiber[1] }; t { Fiber.new { }.storage }
+t { Fiber[:a] = nil; Fiber.current.storage }
+puts "- kill"
+t { log = []; g = Fiber.new { begin; Fiber.yield; ensure; log << 1; end; log << 2 }; g.resume; [g.kill.equal?(g), g.alive?, log] }
+t { g = Fiber.new { }; g.kill; g.resume }; t { g = Fiber.new { Fiber.current.kill; 1 }; [g.resume, g.alive?] }
+t { log = []; g = Fiber.new { begin; Fiber.new { g.kill; log << 1 }.resume; log << 2; ensure; log << 3; end }; g.resume; [log, g.alive?] }
+t { g = Fiber.new { begin; Fiber.yield; rescue => e; e.message; end }; g.resume; g.raise("from outside") }
+t { [Fiber.current.blocking?, Fiber.blocking?, Fiber.new { [Fiber.current.blocking?, Fiber.blocking?, Fiber.blocking { Fiber.blocking? }] }.resume, Fiber.new(blocking: true) { Fiber.blocking? }.resume] }
+f = Fiber.new { Fiber.yield }; f.resume; p f.kill.equal?(f), f.kill
+f = Fiber.new { }; f.resume; p f.kill.equal?(f), f.kill.equal?(f)
+f = Fiber.new { begin; Fiber.yield; ensure; Fiber.yield 5; end }; f.resume; p f.kill.equal?(f), f.alive?, f.kill, f.alive?
+### monitor
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+p require("monitor"), require("monitor")
+m = Monitor.new
+t { m.synchronize { m.synchronize { [m.mon_locked?, m.mon_owned?, Thread.new { [m.mon_owned?, m.try_enter] }.value] } } }; t { m.mon_locked? }; t { m.exit }
+t { [m.enter, m.try_enter, m.exit, m.mon_locked?, m.exit, m.mon_locked?] }
+t { Fiber.new { m.synchronize { Fiber.yield 1; 2 } }.then { |f| [f.resume, m.mon_locked?, f.resume, m.mon_locked?] } }
+class Buffer
+  include MonitorMixin
+  def initialize(max); super(); @max = max; @items = []; @filled = new_cond; @room = new_cond; end
+  def put(x) = synchronize { @room.wait_while { @items.size >= @max }; @items << x; @filled.signal }
+  def take = synchronize { @filled.wait_until { @items.any? }; x = @items.shift; @room.signal; x }
+end
+b = Buffer.new(2); t { w = Thread.new { 500.times { |i| b.put(i) } }; r = 500.times.map { b.take }; w.join; r == [*0...500] }
+a = [].extend(MonitorMixin); t { a.synchronize { a << 1; a.mon_synchronize { a.mon_locked? } } }; t { a.mon_exit }
+t { c = m.new_cond; m.synchronize { m.synchronize { c.wait(0.001); m.mon_owned? } } }; t { m.new_cond.wait }; t { m.new_cond.signal }
+t { n = 0; 6.times.map { Thread.new { 1000.times { m.synchronize { m.synchronize { n += 1 } } } } }.each(&:join); n }

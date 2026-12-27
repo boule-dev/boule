@@ -79,8 +79,14 @@ public static partial class RT
                 : v.IsFlo ? v.D
                 : v.O == TrueO ? true
                 : v.O == FalseO ? false
-                : new RubyValue(v),
+                : Give(v),
         };
+
+    static RubyValue Give(Value v)
+    {
+        ThreadObj.Foreign = true;
+        return new(v);
+    }
 
     /// <summary>Converts to a given .NET type. Returns the cost, or a negative number when there is no conversion.</summary>
     internal static int TryToNet(Value v, Type t, out object result)
@@ -90,7 +96,7 @@ public static partial class RT
             return NoWay;
         if (t == typeof(RubyValue))
         {
-            result = new RubyValue(v);
+            result = Give(v);
             return AsRubyValue;
         }
         if (t == typeof(object))

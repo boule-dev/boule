@@ -446,6 +446,8 @@ public static partial class RT
             own.CallN(copy, null, clone && !freeze.IsNil ? [from, Keywords("freeze", freeze)] : [from]);
         else if (c.Find("initialize_copy") is { } plain)
             plain.Call1(copy, null, from);
+        else
+            Send(copy, "initialize_copy", from); // undefined, so this raises an error
     }
 
     static RHash Keywords(string name, Value v)

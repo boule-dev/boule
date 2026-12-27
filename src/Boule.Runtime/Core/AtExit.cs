@@ -116,14 +116,15 @@ public static partial class RT
     }
 
     /// <summary>
-    /// Ends the program because of an exit in a Thread. False if this exception does not end it, or it is ending already.
+    /// Ends the program because of an exit in a Thread: the main thread raises it, too. If that does not react, because it is in a long
+    /// call of .NET code, the program ends without its ensure blocks.
     /// </summary>
-    static bool EndFromThread(Exception error)
+    internal static void EndFromThread(Exception error)
     {
-        if (Embedded || !IsExit(error) || Interlocked.Exchange(ref ending, 1) != 0)
-            return false;
-        Environment.Exit(Finish(error));
-        return true;
+        if (Embedded || ending != 0 || ThreadObj.RaisedInMain(((RubyError)error).Exc))
+            return;
+        if (Interlocked.Exchange(ref ending, 1) == 0)
+            Environment.Exit(Finish(error));
     }
 
     /// <summary>Runs the at_exit blocks when a program that embeds Ruby ends. Its exit code stays its own.</summary>
@@ -141,6 +142,7 @@ public static partial class RT
     static int Finish(Exception error)
     {
         var last = RunAtExit(error);
+        ThreadObj.KillOthers();
         if (error != null && !IsExit(error))
             WriteError(error);
         Out.TryFlush();
@@ -188,7 +190,7 @@ public static partial class RT
         string report;
         try
         {
-            report = ErrorOf(e) is { } o ? Backtrace.Report(o) : e + "\n";
+            report = ErrorOf(e) is { } o ? Backtrace.Report(o, true) : e + "\n";
         }
         catch (Exception) // the error's own message method raised
         {

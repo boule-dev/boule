@@ -31,7 +31,7 @@ public static partial class RT
     sealed class Loading
     {
         public readonly Thread By = Thread.CurrentThread;
-        public readonly ManualResetEventSlim Done = new();
+        public readonly OneTime Done = new();
         public bool ByAutoload;
         public readonly List<(RClass Class, string Name, Autoload Autoload)> Defined = [];
     }
@@ -319,9 +319,15 @@ public static partial class RT
                     Warn($"loading in progress, circular require considered harmful - {file}");
                 return false;
             }
-            other.Done.Wait();
-            lock (loadLock)
-                waiting.Remove(Thread.CurrentThread);
+            try
+            {
+                other.Done.Wait(ThreadObj.Never);
+            }
+            finally
+            {
+                lock (loadLock)
+                    waiting.Remove(Thread.CurrentThread);
+            }
         }
     }
 

@@ -187,6 +187,9 @@ public static class Backtrace
                     ?? x.GetCustomAttribute<BuiltinFrameAttribute>()?.Info
             );
 
+    /// <summary>The file and line where a block begins, or null.</summary>
+    internal static string PlaceOf(Proc block) => Find(block.GetType()) is { Builtin: false } i ? $"{i.File}:{i.LineAt(false, 0)}" : null;
+
     [UnsafeAccessor(
         UnsafeAccessorKind.Method,
         Name = "get_IsLastFrameFromForeignExceptionStackTrace"
@@ -267,7 +270,8 @@ public static class Backtrace
         ToRuby(Raw(new StackTrace(1, false), false)).Skip(skip).ToList();
 
     /// <summary>The report CRuby prints for an exception nobody rescued, with its causes.</summary>
-    public static string Report(RObject e)
+    /// <param name="final">Nobody could rescue what a message method raises, so it is left out of the report, as in CRuby.</param>
+    public static string Report(RObject e, bool final = false)
     {
         var b = new StringBuilder();
         List<string> trace = null;
@@ -277,7 +281,7 @@ public static class Backtrace
             if (trace != null && known != null && RT.EndsAtRescue(e))
                 Complete(known, trace);
             trace = known;
-            Report(e, trace, b);
+            Report(e, trace, b, final);
         }
         return b.ToString();
     }
@@ -293,10 +297,18 @@ public static class Backtrace
             trace.AddRange(next.Skip(at + 1));
     }
 
-    static void Report(RObject e, List<string> bt, StringBuilder b)
+    static void Report(RObject e, List<string> bt, StringBuilder b, bool final)
     {
         var name = e.Class.Real().Label;
-        var msg = RT.ToS(RT.Send(e, "message"));
+        string msg;
+        try
+        {
+            msg = RT.ToS(RT.Send(e, "message"));
+        }
+        catch (Exception) when (final)
+        {
+            msg = "";
+        }
         b.Append(bt is { Count: > 0 } ? bt[0] : MainFile ?? "boule").Append(": ");
         int nl = msg.IndexOf('\n');
         if (msg == "")
@@ -372,6 +384,7 @@ public static partial class RT
         IvAt(e, TraceVar).O switch
         {
             Trace t => t.Array,
+            RArray a when a.Sp is [{ O: LocationObj }, ..] => new RArray([.. a.Sp.ToArray().Select(x => V(ToS(x)))]),
             RArray a => a,
             _ => null,
         };
@@ -381,7 +394,12 @@ public static partial class RT
         var x = CException;
         D0(x, "backtrace", s => BacktraceOf((RObject)s.O) is { } a ? a : Nil);
         D0(x, "backtrace_locations", s =>
-            IvAt(s, TraceVar).O is Trace t ? Locations(t.Frames()) : Nil
+            IvAt(s, TraceVar).O switch
+            {
+                Trace t => Locations(t.Frames()),
+                RArray { Sp: [{ O: LocationObj }, ..] } given => given,
+                _ => Nil,
+            }
         );
         D1(x, "set_backtrace", (s, a) =>
         {
@@ -439,7 +457,7 @@ public static partial class RT
             length = long.MaxValue;
         if (a.Length > 0 && a[0].O is RRange r)
         {
-            start = Int(r.A);
+            start = r.A.IsNil ? 0 : Int(r.A);
             if (!r.B.IsNil)
             {
                 long end = Int(r.B);

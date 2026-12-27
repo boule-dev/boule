@@ -36,6 +36,20 @@ plain `Value`s: a program has to lock those itself.
   one free for longest, so that an object with ever new names does not grow forever. A thread that is still reading or assigning the old
   variable after 15 more removals could therefore hit the new one.
 
+### Threads that wait and interrupt each other
+
+- Whatever makes a thread wait for another one goes through `ThreadObj.Park`, in a loop that looks again at what it waits for. `Unpark` ends
+  it, so `Thread#raise`, `kill` and `wakeup` reach every such thread. Do not use the locks of .NET to wait for Ruby code.
+- `ThreadObj.Check` does what others want of a thread: raise, die, or tell its backtrace. It runs before and after waiting. In the middle of
+  code, `RT.Poll` calls it with the check of the stack (`RT.Chk`), in each round of a loop, and before `retry` and `redo`; as long as
+  nobody interrupts anybody, that is one read of a static field.
+- `Thread#kill` is an `Unwind`, like `break`: no `rescue` sees it, but `ensure` does.
+- `ThreadObj.awake` counts the threads that do not wait for another one. Whoever wakes a thread counts it before going to wait itself, so 0
+  is a deadlock, and the main thread gets a `fatal`. This is off once .NET code has a block or another object of Ruby,
+  C has a block, or a thread that Ruby did not start runs Ruby code, because those could wake one. Whatever hands Ruby code to others has
+  to set `ThreadObj.Foreign`.
+- Mutex and Monitor belong to a Fiber, as in CRuby. `RT.Context` identifies it.
+
 ## Methods and blocks
 
 Every method and block becomes a sealed class that overrides `Call0..3/CallN` **and** `ACall0..3/ACallN`.
