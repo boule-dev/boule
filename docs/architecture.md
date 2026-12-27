@@ -267,7 +267,8 @@ of `refine`. There every call goes through `RT.LookIn` instead of `RT.Look`. All
 ## Fibers
 
 The `ACall*` bodies are .NET runtime-async methods. Code inside a Fiber runs those, so `Fiber.yield` can suspend at any depth. A
-Fiber cannot suspend across an ordinary C# frame. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
+Fiber cannot suspend across an ordinary C# frame, nor across a Ruby method or block of more than `LargeMethod` bytes of IL (a `case` with 60 or more
+branches, for example): the async body of those only calls the ordinary one, because the JIT needs gigabytes for a real one. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
 both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose,
 or calling the block is the last thing it does: then `ACall*` only has to await that call, as in `HashFetch`.
 

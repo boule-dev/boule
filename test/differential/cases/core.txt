@@ -24,3 +24,16 @@ b = Bytes.new
 b.append_as_bytes("\u00e9" * 3)
 b[0, 1] = ""
 p b, b.encoding, b.size, String.new(capacity: 3).encoding, (String.new << "\u00e9").encoding
+### large_method_in_fiber
+branches = ->(last) { (0...90).map { |i| "when #{i} then [Array.new(1), Array.new(2), Array.new(3), #{last}]\n" }.join }
+eval "def big(x)\ncase x\n#{branches["x"]}end\nend\ndef yields(x)\ncase x\n#{branches["yield(x)"]}end\nend"
+Fiber.new { p big(5), yields(7) { |x| x + 1 } }.resume
+sum = ->(x) { "r = 0\n" + (0...200).map { |i| "r += [#{x}, #{i}, Array.new(1)].size\n" }.join + "r\n" }
+[sum[1], "def f(a, b = 2, *c, k: 3, &d)\n#{sum["yield + k"]}end\nf(1) { 1 }", "proc { |a, b| #{sum["a"]} }.call(1, 2)", "->(a) { #{sum["a"]} }[1]", "[1].each { |a| #{sum["a"]} }",
+ "for a in [1]\n#{sum["a"]}end", "class LargeBody\n#{sum[1]}end", "Object.define_method(:g) { #{sum["1"]} }; g"].each do |code|
+  p eval(code), Fiber.new { eval(code) }.resume
+end
+eval "def fails(x)\n#{sum["x"]}raise 'here'\nend\ndef callers\n#{sum["1"]}[caller_locations(1).size, caller(1, 1)]\nend", binding, "large.rb"
+trace = -> { begin fails(1) rescue $!.backtrace_locations.map(&:lineno) end + callers.flatten.grep(Integer) }
+def line(string) = string[/:(\d+):/, 1]
+2.times { p trace[], Fiber.new { trace[] }.resume, Fiber.new { line(callers.last.first) }.resume }
