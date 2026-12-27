@@ -27,7 +27,7 @@ boule --debug app.rb                    # unoptimised, with symbols for a .NET d
 
 `boule run app.rb` is the same as `boule app.rb`, and also runs a file with the name of a command, such as `build`.
 
-Gems without C extensions work. Boule comes with CRuby's RubyGems and Bundler to install them, so no CRuby is needed:
+Boule comes with CRuby's RubyGems and Bundler to install gems, so no CRuby is needed:
 
 ```sh
 boule gem install rake                  # everything that CRuby's `gem` and `bundle` do
@@ -37,6 +37,11 @@ boule bundle exec rake
 
 `require "bundler/setup"` or just `require` then finds them, also gems that an installed CRuby has. Gems go to `~/.local/share/gem/boule`, and their programs
 to `bin` in the directory that `boule gem env home` prints. These programs need `boule` in `PATH`. To type `gem` and `bundle` alone, put the directory `rubygems/bin` next to Boule into `PATH`.
+
+The C files of gems are compiled to .NET code if `clang` (up to version 22) and `make` are installed, on Linux with glibc 2.38 or newer and
+the `libstdc++` of GCC 13.2 or newer (Ubuntu 24.04, Debian 13). The first time, Boule downloads the rest of the compiler,
+about 70 MB, to `~/.local/share/boule`. Boule has a part of CRuby's C API so far: `racc`, `bcrypt` and `websocket-driver` work. Other gems are installed without their
+C extension, with a warning; many have Ruby code to use instead. See [examples/c_extension.rb](examples/c_extension.rb).
 See [examples/gems](examples/gems), [examples/installing_gems.rb](examples/installing_gems.rb) and the [limits](docs/status.md#known-gaps).
 
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:
@@ -100,7 +105,7 @@ See [docs/interop.md](docs/interop.md) and [examples](examples).
 | `src/Boule.Loupe` | Onigmo-compatible regex engine, with System.Text.RegularExpressions as an optional second engine |
 | `src/Boule.Hosting` | `RubyEngine`, for running Ruby inside a .NET program |
 | `src/Boule.Build` | builds Ruby projects into DLLs for C# and F#: RBS types, public classes |
-| `src/Boule.CApi` | the start of CRuby's C API, for gems with C extensions that were compiled to IL; `boule gem install` does not compile them yet |
+| `src/Boule.CApi` | the start of CRuby's C API, for the C extensions of gems, which `boule gem install` compiles to IL |
 | `src/Boule.Sdk` | the MSBuild SDK behind `.rbproj` |
 | `src/Boule.Cli` | the `boule` command |
 | `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects, `test/compat` old DLLs, `test/cache` the compile cache, `test/examples` the examples, `test/console` programs in a terminal, `test/ffi` calls to C, `test/capi` the C API and the lifetime of objects that C extensions use, `test/backtrace` backtraces of hot code |
@@ -117,7 +122,7 @@ python3 test/fuzz/run.py
 python3 test/spec/run.py --spec /path/to/ruby/spec language      # --exe command_line for the options of the command
 python3 test/console/run.py                       # io/console, in a terminal of its own
 python3 test/cli/run.py                           # options of the command, RUBYOPT
-python3 test/gems/run.py                          # boule gem and boule bundle, without a network
+python3 test/gems/run.py                          # boule gem and boule bundle, without a network; with BOULE_C_COMPILER, gems with C files, too
 ```
 
 New differential snippets go in a file for their subject in `test/differential/cases/`, such as `range.txt`, not at the end of `cases.txt`.

@@ -30,12 +30,27 @@ module Gem
     end)
   end
 
+  def self.boule_warn(message) = defined?(Bundler.ui) ? Bundler.ui.warn(message) : DefaultUserInteraction.ui.alert_warning(message)
+
   class Ext::Builder
     prepend(Module.new do
-      # Boule cannot load C extensions, so there is nothing to build. Boule has some of the libraries itself, and other gems have Ruby code for
-      # Rubies without extensions. For the rest, `require` tells what is missing.
+      # Boule has some of the libraries itself. Boule's C API is not complete, and other gems have Ruby code for Rubies without extensions, so a gem
+      # whose C files do not compile is installed all the same. `require` tells if something is missing.
       def build_extensions
         return if @spec.extensions.empty?
+        unless Boule::OWN_GEMS.dig(@spec.name, 1)
+          require "boule/c_compiler"
+          problem = Boule::CCompiler.problem
+          if problem && !problem.include?("XDG_DATA_HOME")
+            again = "\nAfterwards, `boule #{defined?(Bundler.ui) ? "bundle" : "gem"} pristine #{@spec.name}` compiles it."
+          end
+          begin
+            return super unless problem
+          rescue Ext::BuildError
+            problem = "its C files cannot be compiled for Boule, see #{File.join(@spec.extension_dir, "gem_make.out")}"
+          end
+          Gem.boule_warn("#{@spec.full_name} is installed without its C extension: #{problem}#{again}")
+        end
         FileUtils.mkdir_p(@spec.extension_dir)
         FileUtils.touch(@spec.gem_build_complete_path)
       end
@@ -47,13 +62,11 @@ module Gem
     # Gems for one platform have extensions that are built already
     built = spec.platform != Platform::RUBY && spec.files.any? { |x| x.end_with?(".so", ".bundle", ".dll") }
     own, wins = Boule::OWN_GEMS[spec.name]
-    message =
-      if Boule.__own_instead?(spec.name, spec.version)
-        "Boule cannot use #{spec.full_name}, and goes on with its own #{spec.name} #{own}." if spec.version != Version.new(own)
-      elsif (built || spec.extensions.any?) && !wins
-        "#{spec.full_name} has a C extension, which Boule cannot use. It is installed without it."
-      end
-    defined?(Bundler.ui) ? Bundler.ui.warn(message) : DefaultUserInteraction.ui.alert_warning(message) if message
+    if Boule.__own_instead?(spec.name, spec.version)
+      boule_warn("Boule cannot use #{spec.full_name}, and goes on with its own #{spec.name} #{own}.") if spec.version != Version.new(own)
+    elsif built && !wins
+      boule_warn("#{spec.full_name} has a C extension that was compiled for CRuby, which Boule cannot use. It is installed without it.")
+    end
     Installer.prepend(OwnLaunchers)
     true
   end

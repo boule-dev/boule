@@ -1,0 +1,15 @@
+$ boule gem build primes.gemspec
+  Successfully built RubyGem
+  Name: primes
+  Version: 1.0.0
+  File: primes-1.0.0.gem
+
+$ boule gem install --local primes-1.0.0.gem
+Building native extensions. This could take a while...
+Successfully installed primes-1.0.0
+1 gem installed
+
+$ boule app.rb
+2 3 5 7 11 13 17 19 23 29 31 37 41 43 47 
+no implicit conversion of String into Integer
+

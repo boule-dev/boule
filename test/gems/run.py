@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Runs `boule gem` and `boule bundle` (CRuby's RubyGems and Bundler) with small gems that are made here. Needs neither a network nor a CRuby.
 
-usage: run.py
+usage: run.py [c]       c: only the gems with C files
+
+With BOULE_C_COMPILER, the directory that eng/build-c-compiler.sh makes (artifacts/c-compiler/files), gems with C files are compiled, too. That needs clang and make.
 """
-import os, pathlib, shlex, subprocess, sys, tempfile
+import concurrent.futures, functools, http.server, os, pathlib, shlex, shutil, subprocess, sys, tarfile, tempfile, threading
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE, ROOT
 
@@ -75,6 +77,66 @@ p Psych.load(TooMuch.new)
 """,
     "new/Gemfile": "gem 'bigdecimal'\n",
     "old/Gemfile": "gem 'bigdecimal', '< 2'\n",
+    # a gem that is compiled. extconf.rb looks for things that are there and for some that are not
+    "counter/counter.gemspec": GEMSPEC.format(name="counter", version="0.1.0", more='s.extensions = ["ext/counter/extconf.rb"]'),
+    "counter/lib/counter.rb": "require 'counter/counter'\n",
+    "counter/ext/counter/extconf.rb": """require 'mkmf'
+p [have_header('ruby/encoding.h'), have_header('no.h'), have_func('rb_str_new'), have_func('rb_no'), have_func('strlcpy', 'string.h'),
+   have_library('m', 'floor'), have_library('nothing'), have_struct_member('struct tm', 'tm_year', 'time.h'), have_type('no_t'), have_macro('INT_MAX', 'limits.h')]
+p [check_sizeof('long'), check_sizeof('void *'), have_const('RUBY_API_VERSION_MAJOR', 'ruby/version.h')]
+$defs << '-DSTEP=2'
+create_makefile('counter/counter')
+""",
+    "counter/ext/counter/count.h": "long count(const char *s, long length, char c);\n",
+    "counter/ext/counter/count.c": "#include \"count.h\"\nlong count(const char *s, long length, char c) { long n = 0; while (length--) n += *s++ == c; return n; }\n",
+    "counter/ext/counter/counter.c": """#include <ruby.h>
+#include "count.h"
+static VALUE count_all(VALUE self, VALUE s, VALUE c) {
+    StringValue(s);
+    if (RSTRING_LEN(c) != 1) rb_raise(rb_eArgError, "%d characters", (int)RSTRING_LEN(c));
+    return LONG2NUM(STEP * count(RSTRING_PTR(s), RSTRING_LEN(s), *RSTRING_PTR(c)));
+}
+void Init_counter(void) { rb_define_module_function(rb_define_module("Counter"), "twice", count_all, 2); }
+""",
+    # an assembler file without code for this machine, as bcrypt has one
+    "counter/ext/counter/other.S": "#ifdef __i386__\nnop\n#endif\n.section .note.GNU-stack,\"\",%progbits\n",
+    # damaged lengths of what is after the extension
+    "damaged.rb": """file = Dir[Gem.user_dir + '/gems/counter-0.1.0/lib/counter/counter.so.dll'][0]
+data = File.binread(file)
+[[-5, 1], [1 << 40, 1], [1, 1 << 40]].each_with_index do |(length, n), i|
+  File.binwrite("damaged#{i}.so.dll", data[..-25] + [length, n].pack('q<2') + 'BOULE.SO')
+  require "./damaged#{i}"
+rescue LoadError => e
+  puts e.message[/^its end is damaged/]
+end
+""",
+    "broken/broken.gemspec": GEMSPEC.format(name="broken", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "broken/lib/broken.rb": "begin\n  require 'broken/broken'\nrescue LoadError\n  BROKEN = :ruby\nend\n",
+    "broken/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('broken/broken')\n",
+    "broken/ext/broken.c": "#include <ruby.h>\nvoid rb_not_there(void);\nvoid Init_broken(void) { rb_not_there(); }\n",
+    "compiled/Gemfile": "source 'https://rubygems.org'\ngem 'counter'\n",
+    "compiled/app.rb": "require 'bundler/setup'\nrequire 'counter'\np Counter.twice('abca', 'a')\n",
+    # the download of the compiler, with an archive that has only one file
+    "download.rb": """require 'boule/c_compiler'
+require 'digest'
+C = Boule::CCompiler
+platform = RbConfig::CONFIG['arch']
+file = "served/c-compiler-#{C::VERSION}-#{platform}.tar.gz"
+C::SUMS.clear
+puts C.problem
+C::SUMS[platform] = '0' * 64
+File.write(file, 'no archive')
+puts C.problem, Dir.exist?(C.directory)
+File.delete(file)
+require "fileutils"
+FileUtils.mkdir_p(old = "#{File.dirname(C.directory)}/new-old")
+File.utime(0, 0, old)
+C::SUMS[platform] = Digest::SHA256.file('served/archive').hexdigest
+puts C.problem
+File.rename('served/archive', file)
+p 3.times.map { Thread.new { C.problem } }.map(&:value)
+puts File.read("#{C.directory}/rilica/rilica.dll"), Dir.children(File.dirname(C.directory)).size
+""",
     "signed/signed.gemspec": GEMSPEC.format(name="signed", version="1.0.0", more='s.cert_chain, s.signing_key = ["../gem-public_cert.pem"], "../gem-private_key.pem"'),
     "signed/lib/signed.rb": "SIGNED = true\n",
     "app/Gemfile": "source 'https://rubygems.org'\ngem 'hello'\n",
@@ -100,7 +162,7 @@ STEPS = [
     ("json", "boule gem build json.gemspec", 0, ["File: json-99.0.0.gem"]),
     (".", "boule gem install --local json/json-99.0.0.gem hello/hello-1.2.0.gem", 0,
      ["2 gems installed", "Boule cannot use json-99.0.0, and goes on with its own json 2.", "!C extension", "!ERROR"]),
-    (".", "boule gem install --local native/native-0.1.0.gem", 0, ["native-0.1.0 has a C extension, which Boule cannot use", "1 gem installed"]),
+    (".", "BOULE_CLANG=no-clang boule gem install --local native/native-0.1.0.gem", 0, ["native-0.1.0 is installed without its C extension: clang is not installed", "`boule gem pristine native` compiles it", "1 gem installed"]),
     (".", "boule gem list", 0, ["hello (1.2.0)", "json (99.0.0, default: 2.", "bundler (default: 4.0."]),
     (".", "boule -e 'require \"hello\"; puts Hello.to(1)'", 0, ['{"hello":1}']),
     (".", "hello you", 0, ['{"hello":"you"}']),
@@ -109,8 +171,8 @@ STEPS = [
     ("hello", "boule gem install --local hello-1.3.0.gem", 0, ["Successfully installed hello-1.3.0"]),
     (".", "hello you && boule gem uninstall hello --version 1.3.0 && hello you", 0, ['{"hello":"you"}', "Successfully uninstalled hello-1.3.0"]),
     ("built", "boule gem build built.gemspec", 0, ["File: built-0.1.0-"]),
-    (".", "boule gem install --local built/built-0.1.0-*.gem", 0, ["has a C extension, which Boule cannot use", "1 gem installed"]),
-    (".", "boule -e 'require \"built\"'", 1, ["has a C extension, which Boule cannot load"]),
+    (".", "boule gem install --local built/built-0.1.0-*.gem", 0, ["has a C extension that was compiled for CRuby, which Boule cannot use", "1 gem installed"]),
+    (".", "boule -e 'require \"built\"'", 1, ["is installed without its C extension"]),
     ("newer", "boule gem build newer.gemspec", 0, ["File: newer-0.1.0.gem"]),
     (".", "boule gem install --local newer/newer-0.1.0.gem", 0, ["1 gem installed"]),
     (".", "boule -e 'require \"newer\"; p NEWER, JSON::VERSION'", 0, ['"1"', '"2.', "warning: a gem needs json (>= 50), but Boule uses its own json 2."]),
@@ -144,7 +206,7 @@ STEPS = [
     ("old", "sed -i 's/bigdecimal (1.0.0)/logger (0.1.0)/; s/bigdecimal (< 2)/logger/' Gemfile.lock && echo 'gem \"logger\"' > Gemfile && boule -rbundler/setup -e 'require \"logger\"'", 0,
      ["warning: Gemfile.lock has versions that are not installed: logger 0.1.0 (Boule uses its own 1.", "Run `boule bundle install`."]),
     (".", "boule bundle nope", 15, ['Could not find command "nope".', "!backtrace"]),
-    (".", "boule -e 'require \"native\"'", 1, ["native-0.1.0 has a C extension, which Boule cannot load"]),
+    (".", "boule -e 'require \"native\"'", 1, ["native-0.1.0 is installed without its C extension"]),
     (".", "boule gem contents hello", 0, ["gems/hello-1.2.0/lib/hello.rb"]),
     (".", "boule gem install --local nothing", 2, ["Could not find a valid gem 'nothing'"]),
     ("app", "boule app.rb", 1, ["Run `boule bundle install` first"]),
@@ -179,9 +241,47 @@ STEPS = [
     (".", "boule gem cert --add gem-public_cert.pem", 0, ["Added '/CN=me/DC=example/DC=com'"]),
     (".", "boule gem install --local -P HighSecurity signed/signed-1.0.0.gem", 0, ["1 gem installed"]),
     (".", "boule gem install --local -P HighSecurity json/json-99.0.0.gem", 1, ["unsigned gems are not allowed by the High Security policy"]),
+    (".", "BOULE_CLANG=bin/clang boule download.rb", 0,
+     ["there is no C compiler for", " is damaged\nfalse\n", "cannot be downloaded: 404", "[nil, nil, nil]\nthe compiler\n1\n"]),
+    (".", "sed -i s/22/99/ bin/clang; BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["clang 99 is too new"]),
+    (".", "sed -i s/99/22/ bin/clang; printf '#!/bin/sh\\necho glibc 2.36\\n' > bin/getconf; chmod +x bin/getconf; "
+     "PATH=$PWD/bin:$PATH BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["it needs Linux with glibc 2.38 or newer, and this is 2.36"]),
+    (".", "BOULE_CLANG=bin/clang boule -rfiddle -rboule/c_compiler -e 'def Fiddle.dlopen(x) = Fiddle::Handle.new(\"libm.so.6\"); puts Boule::CCompiler.problem'", 0,
+     ["it needs the libstdc++ of GCC 13.2 or newer, with GLIBCXX_3.4.32"]),
+    (".", "BOULE_C_COMPILER=$PWD boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["BOULE_C_COMPILER is no C compiler for Boule: /"]),
+    (".", "BOULE_C_COMPILER='a b' boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["a makefile cannot have the path a b"]),
+    (".", "mkdir 'c d'; cp bin/clang 'c d'; BOULE_CLANG='c d/clang' boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["a makefile cannot have the path c d/clang"]),
+    (".", "BOULE_C_COMPILER= XDG_DATA_HOME=\"$PWD/c d\" boule gem install --local native/native-0.1.0.gem", 0,
+     ["for good, and install the gem again", "1 gem installed", "!pristine"] if shutil.which("clang") and shutil.which("make") else ["is not installed"]),
+    (".", "MAKE=no-make boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["no-make is not installed"]),
+]
+# These run at the same time as the others, in a directory of their own
+C_STEPS = [
+    ("counter", "boule gem build counter.gemspec", 0, ["File: counter-0.1.0.gem"]),
+    (".", "boule gem install --local counter/counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING:  counter"]),
+    (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0,
+     ["[true, false, true, false, true, true, false, true, false, true]\n", "\n[8, 8, true]\n"]),
+    (".", "boule -e 'require \"counter\"; p Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["6\n#<ArgumentError: 2 characters>"]),
+    (".", "boule -e 'require \"counter/counter.so\"; p $LOADED_FEATURES.last[/counter.counter.*/]'", 0, ["counter/counter.so"]),
+    (".", "boule damaged.rb", 0, ["its end is damaged\n" * 3]),
+    (".", "BOULE_CLANG=no-clang boule gem pristine counter && boule -e 'require \"counter\"'", 1, ["counter-0.1.0 is installed without its C extension"]),
+    (".", "boule gem pristine counter && boule -e 'require \"counter\"; p Counter.twice(\"a\", \"a\")'", 0, ["\n2\n"]),
+    ("compiled", "boule bundle config set --local path vendor/bundle && boule bundle install --local", 0, ["Bundle complete!", "!without its C extension"]),
+    ("compiled", "boule app.rb && boule bundle exec boule app.rb", 0, ["4\n4\n"]),
+    ("broken", "boule gem build broken.gemspec", 0, ["File: broken-0.1.0.gem"]),
+    (".", "boule gem install --local broken/broken-0.1.0.gem", 0, ["broken-0.1.0 is installed without its C extension", "gem_make.out", "1 gem installed"]),
+    (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/broken-0.1.0/gem_make.out", 0, ["rb_not_there"]),
+    (".", "boule -e 'require \"broken\"; p BROKEN'", 0, [":ruby"]),
 ]
 
-with tempfile.TemporaryDirectory() as root:
+
+class Server(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *_):
+        pass
+
+
+def run(steps, root):
+    """How many steps failed"""
     root = pathlib.Path(root).resolve()
     for name, text in FILES.items():
         (root / "work" / name).parent.mkdir(parents=True, exist_ok=True)
@@ -195,16 +295,36 @@ with tempfile.TemporaryDirectory() as root:
     (root / "bin/boule").chmod(0o755)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("GEM", "BUNDLE", "RUBY", "XDG_"))}
     env |= {"HOME": str(root), "LC_ALL": "C.UTF-8", "PATH": f"{root}/bin:{root}/.local/share/gem/boule/4.0.0/bin:{env['PATH']}"}
+    (root / "work/compiled/vendor/cache").mkdir(parents=True)
+    (root / "work/bin").mkdir()
+    (root / "work/bin/clang").write_text("#!/bin/sh\necho clang version 22.1.0\n")
+    (root / "work/bin/clang").chmod(0o755)
+    (root / "work/served/rilica").mkdir(parents=True)
+    (root / "work/served/rilica/rilica.dll").write_text("the compiler\n")
+    with tarfile.open(root / "work/served/archive", "w:gz") as tar:
+        tar.add(root / "work/served/rilica", "rilica")
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Server, directory=root / "work/served"))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
     failed = 0
-    for directory, command, status, parts in STEPS:
+    for directory, command, status, parts in steps:
         if command == "boule bundle install --local" and directory == "app":
             for name in ("hello/hello-1.2.0.gem", "json/json-99.0.0.gem"):
                 (root / "work/app/vendor/cache" / pathlib.Path(name).name).write_bytes((root / "work" / name).read_bytes())
-        done = subprocess.run(command, shell=True, cwd=root / "work" / directory, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        if command.startswith("boule bundle") and directory == "compiled":
+            shutil.copy(root / "work/counter/counter-0.1.0.gem", root / "work/compiled/vendor/cache")
+        more = {"BOULE_C_COMPILER_URL": f"http://127.0.0.1:{server.server_port}", "BOULE_C_COMPILER": "", "no_proxy": "127.0.0.1"} if "/clang " in command else {}
+        done = subprocess.run(command, shell=True, cwd=root / "work" / directory, env=env | more, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, timeout=120, encoding="utf8", errors="backslashreplace")
         wrong = [p for p in parts if (p[1:] in done.stdout if p[0] == "!" else p not in done.stdout)]
         if done.returncode != status or wrong:
             failed += 1
             print(f"FAIL {directory}$ {command}\n  status {done.returncode}, expected {status}; wrong: {wrong}\n{done.stdout[:3000]}")
-print(f"{len(STEPS) - failed}/{len(STEPS)} commands")
+    return failed
+
+
+groups = [STEPS] * (sys.argv[1:] != ["c"]) + [C_STEPS] * bool(os.environ.get("BOULE_C_COMPILER"))
+with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b, concurrent.futures.ThreadPoolExecutor() as pool:
+    failed = sum(pool.map(run, groups, (a, b)))
+count = sum(map(len, groups))
+print(f"{count - failed}/{count} commands")
 sys.exit(failed > 0)

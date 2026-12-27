@@ -42,6 +42,7 @@ module RbConfig
     "EXEEXT" => windows ? ".exe" : "",
     "OBJEXT" => windows ? "obj" : "o",
     "DLEXT" => windows ? "dll" : os.start_with?("darwin") ? "dylib" : "so",
+    "DLEXT2" => "so.dll", # C extensions that were compiled for Boule
     "SOEXT" => windows ? "dll" : os.start_with?("darwin") ? "dylib" : "so",
     "PATH_SEPARATOR" => File::PATH_SEPARATOR,
     "SHELL" => windows ? ENV["COMSPEC"].to_s : "/bin/sh",
@@ -55,6 +56,18 @@ module RbConfig
   # Boule's program, which takes the same options as CRuby's
   def self.ruby = File.join(CONFIG["bindir"], CONFIG["ruby_install_name"] + CONFIG["EXEEXT"])
   def self.config = CONFIG
-  def self.expand(value, config = CONFIG) = value.gsub(/\$\((\w+)\)|\$\{(\w+)\}/) { config[$1 || $2].to_s }
+  # Changes the String itself. A name that has no value stays, and $(name:x=y) replaces x at the end of each word.
+  def self.expand(value, config = CONFIG)
+    expanded = value.gsub(/\$\$|\$\(([^()]+)\)|\$\{([^{}]+)\}/) do |all|
+      next "$" unless name = $1 || $2
+      name, from, to = name.match(/\A([^:]+)(?::(.*?)=(.*))?\z/)&.captures
+      next all unless found = name && config[name]
+      config[name] = false # it can refer to itself
+      config[name] = expand(found, config)
+      from ? found.gsub(/#{Regexp.quote(from)}(?=\s|\z)/) { to } : found
+    end
+    value.replace(expanded) unless expanded == value
+    value
+  end
   def self.fire_update!(...) = nil
 end
