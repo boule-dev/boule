@@ -11,7 +11,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | language | 2679 / 2692 (99.5%) |
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
-| **core/array** | 2826 / 2884 (98.0%) |
+| **core/array** | 2836 / 2884 (98.3%) |
 | **core/string** | 3860 / 3944 (97.9%) |
 | **core/time** | 627 / 643 (97.5%) |
 | **core/env**, **core/dir** | 97.5%, 94.2% |
@@ -21,21 +21,22 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **library/bigdecimal** | 337 / 337 (100%) |
 | **library/zlib**, **library/open3** | 148 / 148, 10 / 10 (100%) |
 | **library/logger**, **openstruct**, **timeout**, **tmpdir**, **pp**, **tempfile** | 100%, but tempfile 43 / 45 |
-| **core/marshal** | 498 / 504 (98.8%) |
+| **core/marshal** | 499 / 504 (99.0%) |
 | **core/set**, **core/data**, **core/math** | 100%, 98.9%, 100% |
-| **core/enumerable** | 472 / 491 (96.1%) |
+| **core/enumerable** | 473 / 491 (96.3%) |
 | core/regexp, core/symbol, core/rational, core/integer | 89% - 94% |
 | **core/float** | 256 / 261 (98.1%) |
 | core/kernel, core/module, core/complex, core/comparable, core/matchdata, core/exception | 62% - 93% |
-| core/numeric, core/range, core/objectspace, core/gc | 53% - 74% |
+| **core/range** | 604 / 605 (99.8%) |
+| core/numeric, core/objectspace, core/gc | 88.4%, 70.2%, 53.7% |
 | **core/process**, **core/signal** | 252 / 269 (93.7%), 47 / 47 |
-| **core/enumerator** | 396 / 414 (95.7%), all of the rest is `ArithmeticSequence` |
+| **core/enumerator** | 414 / 414 (100%) |
 | **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |
 | **core/file** | 861 / 888 (97.0%) |
 | **core/io** | 1577 / 1584 (99.6%) |
 | core/fiber | 151 / 204 (74.0%), most of the rest is `transfer` and the scheduler |
 | **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 452 / 482 (93.8%) |
-| all selected areas | 16773 / 17640 (95.1%) |
+| all selected areas | 16989 / 17640 (96.3%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
@@ -46,7 +47,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 
 ## Known gaps
 
-- Parts of Kernel, Module and Exception; `Enumerator::ArithmeticSequence`; Ractor; Ruby::Box
+- Parts of Kernel, Module and Exception; Ractor; Ruby::Box
 - `Process.setproctitle` changes nothing that `ps` shows
 - `Signal.trap` with a string of code sees the variables of the main program only if that mentions `TOPLEVEL_BINDING`. `trap("CHLD", "IGNORE")`
   runs no handler, but does not tell the system to forget processes that ended. SIGTERM ends a program also if it was ignored when the

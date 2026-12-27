@@ -825,7 +825,7 @@ public static partial class RT
         if (r.IsNil)
             throw Err(
                 CArgumentError,
-                $"comparison of {Named(p)} with {(q.O == null || q.IsNil || q.IsFlo ? Inspect(q) : Named(q))} failed"
+                $"comparison of {ClassOf(p).Real().Label} with {Shown(q)} failed"
             );
         return Truthy(Send(r, ">", 0L)) ? 1
             : Truthy(Send(r, "<", 0L)) ? -1

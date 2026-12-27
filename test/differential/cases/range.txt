@@ -1,0 +1,100 @@
+### range_ends
+def t; r = yield; r.inspect[0, 200]; rescue Exception => e; "#{e.class}: #{e.message}"; end
+class V; include Comparable; attr_reader :v; def initialize(v) = @v = v; def succ = V.new(@v + 1); def <=>(o) = V === o ? @v <=> o.v : nil; def +(o) = V.new(@v + (V === o ? o.v : o)); def inspect = "V#{@v}"; def to_s = "v#{@v}"; end
+INF = Float::INFINITY; T0 = Time.at(0).utc
+RANGES = [[nil, nil], [1, nil], [nil, 5], [1, 5], [5, 1], [1, 1], [1, 5.5], [1.0, 5], [nil, 2.5], [0.5, nil], [1r, 3], [1, 7/2r], ["a", "e"], ["a", nil], [nil, "c"], ["08", "11"], ["e", "a"], [:a, :d], [V.new(1), V.new(4)], [V.new(1), nil], [T0, T0 + 3], [2**64, 2**64 + 3], [nil, -2**64], [2**63 - 3, 2**63 - 1], [2**62 - 2, 2**62 + 2], [0, INF], [-INF, 0.0], [[1], [2]]].flat_map { |a, b| [Range.new(a, b), Range.new(a, b, true)] }
+def cut(e, n = 6) = [].tap { |a| e.each { |x| a << x; break if a.size >= n } }
+RANGES.each do |r|
+  puts "== #{r.inspect} #{r}"
+  bounded = !r.end.nil? && r.end != INF && !(Float === r.begin)
+  %i[begin end first last min max minmax size count].each { |m| puts "#{m} #{t { r.__send__(m) }}" }
+  [0, 2, -1, 10, nil, "x", 2.9].each { |n| puts "#{n.inspect} #{t { r.first(n) }} #{t { r.take(n) }} #{t { r.min(n) }} #{t { r.last(n) } if bounded || r.end.nil?} #{t { r.max(n) } if bounded || r.end.nil?}" }
+  puts t { r.min { |a, b| b <=> a } }, t { r.max { |a, b| b <=> a } }, t { r.minmax { |a, b| b <=> a } }, t { r.sum }, t { r.sum(0.5) }, t { r.sum(1r) } if bounded
+  puts t { cut(r) }, t { cut(r.enum_for(:reverse_each)) unless r.end == INF }, t { r.each.size }, t { r.reverse_each.size }
+  puts t { r.to_a }, t { r.entries }, t { r.to_set }, t { [*r] } if bounded || r.end.nil?
+end
+### range_cover
+def t; r = yield; r.inspect[0, 200]; rescue Exception => e; "#{e.class}: #{e.message}"; end
+class V; include Comparable; attr_reader :v; def initialize(v) = @v = v; def succ = V.new(@v + 1); def <=>(o) = V === o ? @v <=> o.v : nil; def +(o) = V.new(@v + (V === o ? o.v : o)); def inspect = "V#{@v}"; def to_s = "v#{@v}"; end
+INF = Float::INFINITY; T0 = Time.at(0).utc
+RANGES = [[nil, nil], [1, nil], [nil, 5], [1, 5], [5, 1], [1, 1], [1, 5.5], [1.0, 5], [nil, 2.5], [0.5, nil], [1r, 3], [1, 7/2r], ["a", "e"], ["a", nil], [nil, "c"], ["08", "11"], ["e", "a"], [:a, :d], [V.new(1), V.new(4)], [V.new(1), nil], [T0, T0 + 3], [2**64, 2**64 + 3], [nil, -2**64], [2**63 - 3, 2**63 - 1], [2**62 - 2, 2**62 + 2], [0, INF], [-INF, 0.0], [[1], [2]]].flat_map { |a, b| [Range.new(a, b), Range.new(a, b, true)] }
+def cut(e, n = 6) = [].tap { |a| e.each { |x| a << x; break if a.size >= n } }
+class I; def initialize(v) = @v = v; def to_int = @v; end
+RANGES.each do |r|
+  puts "== #{r.inspect}"
+  [nil, 0, 1, 3, 5, 5.5, "a", "c", "bb", "09", :b, V.new(2), V.new(4), T0 + 1, 2**64 + 1, 1/2r, I.new(3), [1, 5], Float::NAN, Object].each { |v| puts "#{t { r === v }} #{t { r.cover?(v) }} #{t { r.include?(v) } unless V === r.begin && r.end.nil?}" }
+  puts RANGES.map { |o| t { r.cover?(o) }[0] }.join, RANGES.map { |o| t { r.overlap?(o) }[0] }.join
+end
+puts t { (1..2).overlap?(3) }
+### range_step
+def t; r = yield; r.inspect[0, 200]; rescue Exception => e; "#{e.class}: #{e.message}"; end
+class V; include Comparable; attr_reader :v; def initialize(v) = @v = v; def succ = V.new(@v + 1); def <=>(o) = V === o ? @v <=> o.v : nil; def +(o) = V.new(@v + (V === o ? o.v : o)); def inspect = "V#{@v}"; def to_s = "v#{@v}"; end
+INF = Float::INFINITY; T0 = Time.at(0).utc
+RANGES = [[nil, nil], [1, nil], [nil, 5], [1, 5], [5, 1], [1, 1], [1, 5.5], [1.0, 5], [nil, 2.5], [0.5, nil], [1r, 3], [1, 7/2r], ["a", "e"], ["a", nil], [nil, "c"], ["08", "11"], ["e", "a"], [:a, :d], [V.new(1), V.new(4)], [V.new(1), nil], [T0, T0 + 3], [2**64, 2**64 + 3], [nil, -2**64], [2**63 - 3, 2**63 - 1], [2**62 - 2, 2**62 + 2], [0, INF], [-INF, 0.0], [[1], [2]]].flat_map { |a, b| [Range.new(a, b), Range.new(a, b, true)] }
+def cut(e, n = 6) = [].tap { |a| e.each { |x| a << x; break if a.size >= n } }
+RANGES.reject { |r| Time === r.begin }.each do |r|
+  puts "== #{r.inspect} #{t { r.step }} #{t { cut(r.step) }}"
+  [nil, 1, 2, -1, -2, 0, 0.5, -0.5, 0.0, 1/2r, INF, -INF, "a", "", :x, V.new(1), V.new(-1), [1]].each do |s|
+    next if r.end.nil? && String === r.begin && Integer === s && s <= 0 # never ends
+    next if Rational === s && Integer === r.begin && r.begin > 2**60 # CRuby computes the size with Floats, which are too coarse here
+    puts "#{s.inspect} #{t { x = r.step(s); [x.class, x, x.size] }} #{t { l = []; q = r.step(s) { |x| l << x; break if l.size > 7 }; [l, q.equal?(r)] }} #{t { r % s }} #{t { cut(r % s) }}"
+  end
+end
+### arithmetic_sequence
+def t; r = yield; r.inspect[0, 200]; rescue Exception => e; "#{e.class}: #{e.message}"; end
+INF = Float::INFINITY
+C = Enumerator::ArithmeticSequence
+all = [1.step(10, 3), 10.step(1, -4), 1.step(by: 2, to: 9), 1.step(to: 9, by: 2), 1.step, 1.step(by: -1), 1.0.step(2.0, 0.1), 1.step(2, 0.5), (1..10) % 3, (1...10) % 3, (1...10).step(3), (1..).step(2), (..5).step(2), (1.0...55.6).step(18.2), (1..5).step(1/2r), 1r.step(4, 1), (1..5).step(-1), (1...1).step(1), (0..10).step(INF), 1.step(INF, 2), (2**64..2**64 + 5).step(2)]
+all.each do |e|
+  puts "== #{e.inspect} #{e.class}"
+  puts [:begin, :end, :step, :exclude_end?, :size, :first, :last].map { |m| t { e.__send__(m) } }.join(" ")
+  [0, 1, 3, -1, "x"].each { |n| puts "#{t { e.first(n) }} #{t { e.take(n) }} #{t { e.last(n) }}" }
+  puts t { e.next }, t { e.lazy.map { |x| x * 2 }.first(2) }, t { e.each_slice(2).first(1) }, t { e.each {}.equal?(e) if e.end && e.end != INF }, t { all.map { |o| o == e }.index(true) }, t { all.map { |o| o.hash == e.hash }.index(true) }
+end
+puts t { C.new }, t { C.allocate }, t { 1.step(2).dup }, C.superclass
+a = (0..9).to_a
+[nil, 0, 3, 9, 10, 11, -1, -3, -10, -11].each { |b| [nil, 0, 5, 10, 12, -1, -4, -12].each { |e| [1, 2, 20, -1, -2, -30].each { |s| [true, false].each { |x| puts t { a[Range.new(b, e, x) % s] } unless b.nil? && e.nil? } } } }
+### numeric_step
+def t; r = yield; r.inspect[0, 200]; rescue Exception => e; "#{e.class}: #{e.message}"; end
+INF = Float::INFINITY
+[1, -3, 1.0, 1/3r, 2**63 - 2, 2**64, INF].each do |n|
+  [nil, 5, -4, 5.5, 7/2r, 2**63 + 3, INF, -INF, "5"].each do |l|
+    [nil, 1, 3, -2, 0, 0.0, 0.3, -1.5, 1/2r, INF, "1"].each do |s|
+      next if Integer === n && n > 2**60 && (Rational === l || Rational === s) # CRuby computes the size with Floats, which are too coarse here
+      puts "#{n} #{l.inspect} #{s.inspect} #{t { e = n.step(l, s); [e, e.size, e.first(3)] }} #{t { c = []; q = n.step(l, s) { |x| c << x; break :b if c.size > 4 }; [c, q] }} #{t { c = []; q = n.step(by: s, to: l) { |x| c << x; break :b if c.size > 4 }; [c, q] }}"
+    end
+    puts t { n.upto(l).size }, t { n.downto(l).size } if Integer === n
+  end
+end
+puts t { 1.step(3, 1, 2) }, t { 1.step(3, to: 4) }, t { 1.step(3, 1, by: 4) {} }, t { 1.step(x: 4) }, t { 1.step(x: 4, y: 1) }, t { 1.step(3, nil) {} }, t { 1.step(3, by: nil).to_a }, 5.times.size
+### range_bsearch
+def t; r = yield; r.inspect[0, 200]; rescue Exception => e; "#{e.class}: #{e.message}"; end
+class V; include Comparable; attr_reader :v; def initialize(v) = @v = v; def succ = V.new(@v + 1); def <=>(o) = V === o ? @v <=> o.v : nil; def +(o) = V.new(@v + (V === o ? o.v : o)); def inspect = "V#{@v}"; def to_s = "v#{@v}"; end
+INF = Float::INFINITY; T0 = Time.at(0).utc
+RANGES = [[nil, nil], [1, nil], [nil, 5], [1, 5], [5, 1], [1, 1], [1, 5.5], [1.0, 5], [nil, 2.5], [0.5, nil], [1r, 3], [1, 7/2r], ["a", "e"], ["a", nil], [nil, "c"], ["08", "11"], ["e", "a"], [:a, :d], [V.new(1), V.new(4)], [V.new(1), nil], [T0, T0 + 3], [2**64, 2**64 + 3], [nil, -2**64], [2**63 - 3, 2**63 - 1], [2**62 - 2, 2**62 + 2], [0, INF], [-INF, 0.0], [[1], [2]]].flat_map { |a, b| [Range.new(a, b), Range.new(a, b, true)] }
+def cut(e, n = 6) = [].tap { |a| e.each { |x| a << x; break if a.size >= n } }
+srand 1
+120.times do
+  a = rand(-50..50); b = a + rand(0..60); k = rand(a - 3..b + 3)
+  [a..b, a...b, a.., ..b, a * 1.5..b * 1.1, a * 1.5...b * 1.1, a.to_f.., ..b.to_f, a + 2**64..b + 2**64].each do |r|
+    tried = []
+    puts "#{r} #{t { r.bsearch { |v| tried << v; v >= k } }} #{tried} #{t { r.bsearch { |v| k <=> v } }} #{t { r.bsearch { |v| v > k ? -1.5 : v == k ? 0.0 : 2r } }}"
+  end
+end
+RANGES.each { |r| puts t { r.bsearch }, t { r.bsearch { "a" } } }
+### range_objects
+def t; r = yield; r.inspect[0, 200]; rescue Exception => e; "#{e.class}: #{e.message}"; end
+class Sub < Range; attr_reader :z; def initialize(a, b, c = false) = (super; @z = 9); end
+s = Sub.new(1, 4)
+p s, s.z, s.frozen?, s.dup.z, s.dup.class, s == (1..4), (1..4) == s, s.eql?(1..4), s.hash == (1..4).hash, s.to_a, s.step(2).to_a, s.sum
+class Own < Range; def each; yield 7; yield 8; end; end
+o = Own.new(1, 4)
+p o.to_a, o.first(1), o.last(1), o.sum { |x| x }, o.count, o.map { |x| x }, o.min(1), o.max, o.include?(7), o.entries, o.sort_by { |x| -x }, o.to_set, o.minmax, o.size
+puts t { Range.allocate }, t { r = Range.allocate; r.send(:initialize, 1, 2); r.send(:initialize, 1, 2) }, t { (1..2).send(:initialize, 1, 2) }, t { Range.new(1) }, t { Range.new(1, 2, 3, 4) }, t { Range.new(1, "a") }, t { Range.new(Object.new, 3) }, t { x = 1; y = "a"; x..y }, t { (1..2).dup.send(:initialize_copy, 3..4) }, t { Range.allocate.send(:initialize_copy, 3..4) }
+puts t { (1..2).instance_variable_set(:@a, 1) }, t { x = (1..2).dup; x.instance_variable_set(:@a, 1); x.dup.instance_variable_get(:@a) }, (1..2).dup.frozen?, (1..2).clone.frozen?
+f = Fiber.new { (1..5).step(2) { |x| Fiber.yield x }; ("a".."e").step(2) { |x| Fiber.yield x }; 1.step(2, 0.5) { |x| Fiber.yield x }; ((1..4) % 3).each { |x| Fiber.yield x }; (1..9).bsearch { |x| Fiber.yield x; x > 4 }; :done }
+r = []; r << f.resume while f.alive?; p r
+def m; ((1..9) % 4).each { |x| return x if x > 1 }; end; p m
+class Q; def <=>(o) = nil; end
+[nil, true, :a, "a", 1.5, 2**70, Q, [1]].each { |x| puts t { Q.new.extend(Comparable) < x }, t { 1 < x }, t { 1 + x }, t { 1.5 * x }, t { 1r + x }, t { [1, x].sort }, t { [1, x].max } }
+puts t { [1].max(-1) }, t { [1].min(-1) }

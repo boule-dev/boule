@@ -324,14 +324,29 @@ public sealed class RRange : RBasic
         B;
     public bool Ex;
 
+    /// <summary>Has its ends. Only one made by `allocate` lacks them at first; afterwards they never change.</summary>
+    internal bool Ready;
+
     public RRange(Value a, Value b, bool e)
         : base(CRange)
     {
-        A = a;
-        B = b;
-        Ex = e;
-        Frozen = true;
+        Set(a, b, e);
     }
+
+    internal RRange(RClass c)
+        : base(c)
+    {
+        A = B = Nil;
+    }
+
+    internal void Set(Value a, Value b, bool e)
+    {
+        (A, B, Ex, Ready) = (a, b, e, true);
+        // those of a subclass can have variables
+        Frozen = Class == CRange;
+    }
+
+    internal void Copy(RRange from) => (A, B, Ex, Ready) = (from.A, from.B, from.Ex, true);
 }
 
 public sealed class Cref
@@ -3468,7 +3483,11 @@ public static partial class RT
     public static Value ArrLit(Value[] a) => new RArray(a);
 
     [CompiledCode(1)]
-    public static Value RangeLit(Value a, Value b, bool e) => new RRange(a, b, e);
+    public static Value RangeLit(Value a, Value b, bool e)
+    {
+        CheckEnds(a, b);
+        return new RRange(a, b, e);
+    }
 
     [CompiledCode(1)]
     public static Value SymOf(Value s) => ToSymbol((RString)s.O);

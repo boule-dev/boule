@@ -223,13 +223,13 @@ module Comparable
   def >(o); __c(o) > 0; end
   def <=(o); __c(o) <= 0; end
   def >=(o); __c(o) >= 0; end
-  def __c(o); (self <=> o) || raise(ArgumentError, "comparison of #{self.class} with #{o.nil? || o.is_a?(Numeric) ? o.inspect : o.class} failed"); end
+  def __c(o); (self <=> o) || Primitive.cmp(nil, self, o); end
   def between?(a, b); self >= a && self <= b; end
   def clamp(a, b = nil); a, b = a.begin, a.end if b.nil?; return a if a && self < a; return b if b && self > b; self; end
 end
 class Integer
   def times
-    return to_enum(:times) unless block_given?
+    return to_enum(:times) { self < 0 ? 0 : self } unless block_given?
     i = 0
     while i < self
       yield i
@@ -238,7 +238,7 @@ class Integer
     self
   end
   def upto(n)
-    return to_enum(:upto, n) unless block_given?
+    return to_enum(:upto, n) { __steps_to(n, 1, false) } unless block_given?
     i = self
     while i <= n
       yield i
@@ -247,7 +247,7 @@ class Integer
     self
   end
   def downto(n)
-    return to_enum(:downto, n) unless block_given?
+    return to_enum(:downto, n) { __steps_to(n, -1, false) } unless block_given?
     i = self
     while i >= n
       yield i
@@ -270,23 +270,113 @@ class Integer
 end
 class Numeric
   def coerce(other); other.instance_of?(self.class) ? [other, self] : [Float(other), Float(self)]; end
-  def step(limit = nil, step = 1, by: nil, to: nil)
-    return to_enum(:step, limit || to, by || step) unless block_given?
-    step = by if by
-    limit = to if to
-    i = self
-    if step > 0
-      while limit.nil? || i <= limit
-        yield i
-        i += step
+  def step(limit = (no_limit = true; nil), step = (no_step = true; nil), **options, &b)
+    if options.empty?
+      # what most programs do, first
+      if block_given?
+        if Primitive.fixnum?(self) && (limit.nil? || Primitive.fixnum?(limit)) && (no_step || Primitive.fixnum?(step) && step != 0)
+          __integer_steps(limit, no_step ? 1 : step, &b)
+          return self
+        elsif is_a?(Float) && limit.is_a?(Float) && (no_step || step.is_a?(Float) && step != 0)
+          __float_steps(limit, no_step ? 1.0 : step, false, &b)
+          return self
+        end
       end
     else
-      while limit.nil? || i >= limit
-        yield i
-        i += step
+      unknown = options.keys - %i[by to]
+      raise ArgumentError, "unknown keyword#{"s" if unknown.size > 1}: #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
+      if options.key?(:to)
+        raise ArgumentError, "to is given twice" unless no_limit
+        limit = options[:to]
+      end
+      if options.key?(:by)
+        raise ArgumentError, "step is given twice" unless no_step
+        step = options[:by]
       end
     end
+    unless block_given?
+      args = no_limit ? [] : no_step ? [limit] : [limit, step]
+      step = 1 if step.nil?
+      raise ArgumentError, "step can't be 0" if step == 0
+      if (limit.nil? || limit.is_a?(Numeric)) && step.is_a?(Numeric)
+        return Enumerator::ArithmeticSequence.__of(self, :step, args, options, self, limit, step, false)
+      end
+      return to_enum(:step, limit, step) do
+        down = Numeric.__down?(step)
+        __steps_to(limit.nil? ? (down ? -Float::INFINITY : Float::INFINITY) : limit, step, false)
+      end
+    end
+    raise TypeError, "step must be numeric" if step.nil? && !no_step
+    raise ArgumentError, "step can't be 0" if step == 0
+    step = 1 if step.nil?
+    down = Numeric.__down?(step)
+    limit = down ? -Float::INFINITY : Float::INFINITY if limit.nil?
+    endless = limit.is_a?(Float) && limit.infinite? == (down ? -1 : 1)
+    i = self
+    if Primitive.fixnum?(i) && Primitive.fixnum?(step) && (endless || Primitive.fixnum?(limit))
+      __integer_steps(endless ? nil : limit, step, &b)
+    elsif i.is_a?(Float) || limit.is_a?(Float) || step.is_a?(Float)
+      __float_steps(limit, step, false, &b)
+    elsif down
+      until i < limit; yield i; i += step; end
+    else
+      until i > limit; yield i; i += step; end
+    end
     self
+  end
+  # a method of its own, because loops are faster in small methods
+  def __integer_steps(limit, step)
+    i = self
+    if limit.nil?
+      while true; yield i; i += step; end
+    elsif step > 0
+      while i <= limit; yield i; i += step; end
+    else
+      while i >= limit; yield i; i += step; end
+    end
+  end
+  def self.__down?(step)
+    raise TypeError, "0 can't be coerced into #{step.class}" unless step.respond_to?(:>)
+    !(step > 0)
+  end
+  # Computes each Float from the first one, so that errors do not add up. The last is never beyond the limit
+  def __float_steps(limit, step, without_end)
+    step = Primitive.double(step)
+    from = Primitive.double(self)
+    limit = limit.nil? ? (step < 0 ? -Float::INFINITY : Float::INFINITY) : Primitive.double(limit)
+    n = Primitive.float_steps(from, limit, step, without_end)
+    return if n.is_a?(Float) && n.nan?
+    if step.infinite?
+      yield from if n > 0
+    elsif step == 0
+      while true; yield from; end
+    else
+      i = 0
+      if step > 0
+        while i < n
+          x = i * step + from
+          yield x > limit ? limit : x
+          i += 1
+        end
+      else
+        while i < n
+          x = i * step + from
+          yield x < limit ? limit : x
+          i += 1
+        end
+      end
+    end
+  end
+  def self.__whole(n); n.is_a?(Float) && n.nan? ? n.floor : n; end # raises a FloatDomainError
+  # how many numbers there are from here to the limit
+  def __steps_to(limit, step, without_end)
+    return Numeric.__whole(Primitive.float_steps(self, limit, step, without_end)) if is_a?(Float) || limit.is_a?(Float) || step.is_a?(Float)
+    order = Primitive.cmp(step <=> 0, step, 0)
+    return Float::INFINITY if order == 0
+    return 0 if order < 0 ? self < limit : self > limit
+    n = (limit - self).div(step)
+    last = self + n * step
+    !without_end || (order < 0 ? limit < last : limit > last) ? n + 1 : n
   end
   def nonzero?; zero? ? nil : self; end
   # Integer and Float have their own; these are for the classes of a program, which define coerce, <=> and arithmetic
@@ -387,21 +477,27 @@ module Enumerable
       __each1 { |x| return x }
       return nil
     end
-    n = Primitive.int(n)
+    take(n)
+  end
+  Primitive.for_caller self, def take(n)
+    n = Primitive.long(n)
     raise ArgumentError, "attempt to take negative size" if n < 0
     r = []
     return r if n == 0
     __each1 { |x| r << x; break if r.size >= n }
     r
   end
-  def take(n); first(n); end
   def take_while; return to_enum(:take_while) unless block_given?; r = []; __each_or_none { |x, n| return r unless (true.equal?(n) ? yield(*x) : n.nil? ? yield : yield(x)); r << x }; r; end
   def drop(n); n = Primitive.int(n); raise ArgumentError, "attempt to drop negative size" if n < 0; __to_a.drop(n); end
   def drop_while; return to_enum(:drop_while) unless block_given?; r = []; d = true; __each_or_none { |x, n| d = false if d && !(n.nil? ? yield : yield(x)); r << x unless d }; r; end
   def group_by; return to_enum(:group_by) { __esize } unless block_given?; h = {}; __each_or_none { |x, n| k = (n.nil? ? yield : yield(x)); (h[k] ||= []) << x }; h; end
   def partition; return to_enum(:partition) { __esize } unless block_given?; a = []; b = []; __each_or_none { |x, n| (n.nil? ? yield : yield(x)) ? a << x : b << x }; [a, b]; end
-  def min(n = nil, &b); __to_a.min(n, &b); end
-  def max(n = nil, &b); __to_a.max(n, &b); end
+  def min(n = nil, &b); !n.nil? && (n = __extreme_count(n)) == 0 ? [] : __to_a.min(n, &b); end
+  def max(n = nil, &b); !n.nil? && (n = __extreme_count(n)) == 0 ? [] : __to_a.max(n, &b); end
+  def __extreme_count(n)
+    n = Primitive.long(n)
+    n < 0 ? raise(ArgumentError, "negative size (#{n})") : n
+  end
   def minmax(&b); __to_a.minmax(&b); end
   def min_by(n = nil); return to_enum(:min_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.first(n) if n; r = k = nil; f = true; __each_or_none { |x, n| v = (n.nil? ? yield : yield(x)); if f || Primitive.cmp(v <=> k, v, k) < 0 then r = x; k = v; f = false end }; r; end
   def max_by(n = nil); return to_enum(:max_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.reverse.first(n) if n; r = k = nil; f = true; __each_or_none { |x, n| v = (n.nil? ? yield : yield(x)); if f || Primitive.cmp(v <=> k, v, k) > 0 then r = x; k = v; f = false end }; r; end
@@ -916,7 +1012,7 @@ class Array
     self[i..] || []
   end
   def min(n = nil, &b)
-    return(b ? sort(&b) : sort).first(n) unless n.nil?
+    return(b ? sort(&b) : sort).first(__extreme_count(n)) unless n.nil?
     return __minmax(-1) unless b
     r = nil
     i = 0
@@ -929,7 +1025,7 @@ class Array
     r
   end
   def max(n = nil, &b)
-    return(b ? sort(&b) : sort).reverse.first(n) unless n.nil?
+    return(b ? sort(&b) : sort).reverse.first(__extreme_count(n)) unless n.nil?
     return __minmax(1) unless b
     r = nil
     i = 0
@@ -1042,7 +1138,11 @@ class Array
       a[0, n]
     end
   end
-  def __aref_seq(s); r = []; i = s.begin || 0; self[i..s.end]&.each_with_index { |x, k| r << x if k % s.step == 0 }; r; end
+  def __aref_seq(s)
+    r = Primitive.slice_steps(self, s.begin, s.end, s.step, s.exclude_end?)
+    raise RangeError, "#{s.inspect} out of range" if r == false
+    r
+  end
 end
 class Hash
   # Methods that share their work do it in one whose name starts with two underscores, so that a subclass can define one of them in
@@ -1243,69 +1343,128 @@ class Hash
   Primitive.same_methods(self, :update, :merge!)
 end
 class Range
+  def to_s; "#{self.begin}#{exclude_end? ? "..." : ".."}#{self.end}"; end
+  def __include_element?(v)
+    if String === self.begin && String === self.end
+      v = Primitive.try_str(v)
+      self.begin.upto(self.end, exclude_end?) { |x| return true if x == v }
+    else
+      each { |x| return true if x == v }
+    end
+    false
+  end
   def overlap?(o)
     raise TypeError, "wrong argument type #{o.class} (expected Range)" unless Range === o
-    !__empty? && !o.__empty? && __starts_before_end_of?(o) && o.__starts_before_end_of?(self)
+    a, b, x, y = self.begin, self.end, o.begin, o.end
+    return false if Range.__empty?(a, y, o.exclude_end?) || Range.__empty?(x, b, exclude_end?)
+    if !a.nil? && !x.nil?
+      c = a <=> x
+      return false if c.nil?
+      return true if Primitive.cmp(c, a, x) == 0
+    elsif a.nil? && x.nil? && !b.nil? && !y.nil?
+      return !(b <=> y).nil?
+    end
+    !Range.__empty?(a, b, exclude_end?) && !Range.__empty?(x, y, o.exclude_end?)
   end
-  def __empty?
-    return false if self.begin.nil? || self.end.nil?
-    c = self.begin <=> self.end
-    c.nil? || c > 0 || c == 0 && exclude_end?
+  def self.__empty?(from, to, without_end)
+    return false if from.nil? || to.nil?
+    c = from <=> to
+    c.nil? || (c = Primitive.cmp(c, from, to)) > 0 || c == 0 && without_end
   end
-  def __starts_before_end_of?(o)
-    return true if self.begin.nil? || o.end.nil?
-    c = self.begin <=> o.end
-    !c.nil? && (c < 0 || c == 0 && !o.exclude_end?)
-  end
+  # -1, 0, 1, or 2 if they cannot be compared
+  def self.__order(a, b); c = a <=> b; c.nil? ? 2 : Primitive.cmp(c, a, b); end
+  # The order in which the numbers are tried is that of CRuby
   def bsearch(&b)
     from, to = self.begin, self.end
     if from.is_a?(Float) || to.is_a?(Float)
-      raise TypeError, "can't do binary search for #{(from.is_a?(Numeric) || from.nil? ? to : from).class}" unless [from, to].all? { |x| x.nil? || x.is_a?(Numeric) }
-      return to_enum(:bsearch) unless b
-      return __bsearch_float(from.nil? ? -Float::INFINITY : from.to_f, to.nil? ? Float::INFINITY : to.to_f, &b)
+      return to_enum(:bsearch) unless block_given?
+      # Floats have the same order as their bits, apart from the sign
+      low = Float(from.nil? ? -Float::INFINITY : from).__place
+      high = Float(to.nil? ? Float::INFINITY : to).__place
+      return Range.__bsearch_float(low, high, exclude_end?, &b)
     end
     unless (from.is_a?(Integer) || from.nil?) && (to.is_a?(Integer) || to.nil?) && !(from.nil? && to.nil?)
-      raise TypeError, "can't do binary search for #{(from.nil? || from.is_a?(Integer) ? to : from).class}"
+      raise TypeError, "can't do binary search for #{from.class}"
     end
-    return to_enum(:bsearch) unless b
+    return to_enum(:bsearch) unless block_given?
+    without_end = exclude_end?
+    step = 1
     if to.nil?
-      step = 1
-      step *= 2 while __side(yield(from + step)) == 1
-      return __bsearch_integer(from, from + step, &b)
+      without_end = false
+      while true
+        to = from + step
+        s = Range.__side(yield(to))
+        return to if s == 0
+        break if s < 0
+        step *= 2
+        from = to
+      end
     elsif from.nil?
-      to -= 1 if exclude_end?
-      step = 1
-      step *= 2 until __side(yield(to - step)) == 1
-      return __bsearch_integer(to - step, to, &b)
+      without_end = false
+      while true
+        from = to - step
+        s = Range.__side(yield(from))
+        return from if s == 0
+        break if s > 0
+        step *= 2
+        to = from
+      end
     end
-    __bsearch_integer(from, exclude_end? ? to - 1 : to, &b)
+    Range.__bsearch(from, to, without_end, Primitive.fixnum?(from) && Primitive.fixnum?(to), &b)
   end
   # 1: look further up, -1: this one will do, or one further down, 0: found, -2: too high
-  def __side(r)
+  def self.__side(r)
     case r
     when true then -1
     when false, nil then 1
-    when Numeric then r == 0 ? 0 : r < 0 ? -2 : 1
+    when Numeric then (c = Primitive.cmp(r <=> 0, r, 0)) == 0 ? 0 : c < 0 ? -2 : 1
     else raise TypeError, "wrong argument type #{r.class} (must be numeric, true, false or nil)"
     end
   end
-  def __bsearch_integer(lo, hi)
+  # The same as __bsearch with the places of Floats, which are the fixnums in their order
+  def self.__bsearch_float(low, high, without_end)
     hit = nil
-    while lo <= hi
-      m = lo + (hi - lo) / 2
-      s = __side(yield(m))
-      return m if s == 0
-      hit = m if s == -1
-      s == 1 ? lo = m + 1 : hi = m - 1
+    high += 1 unless without_end
+    low -= 1
+    while (rest = high - low) > 1
+      m = low + rest / 2 # low + high can have more than 64 bits, which is slow
+      m += 1 if low < 0 && high >= 0 && rest.odd? && low + high < 0
+      x = Float.__at(m)
+      r = yield(x)
+      if true.equal?(r)
+        hit = x
+        high = m
+      elsif !r
+        low = m
+      else
+        s = __side(r)
+        return x if s == 0
+        s == 1 ? low = m : high = m
+      end
     end
     hit
   end
-  # Floats have the same order as their bits, apart from the sign
-  def __bsearch_float(from, to)
-    order = ->(x) { x == 0 ? 0 : x > 0 ? x.__bits : -(-x).__bits }
-    lo, hi = order[from], order[to]
-    hi -= 1 if exclude_end?
-    __bsearch_integer(lo, hi) { |i| yield(i < 0 ? -Float.__from_bits(-i) : Float.__from_bits(i)) }&.then { |i| i < 0 ? -Float.__from_bits(-i) : Float.__from_bits(i) }
+  # up: between a negative and a positive number, round the middle towards 0
+  def self.__bsearch(low, high, without_end, up)
+    hit = nil
+    high += 1 unless without_end
+    low -= 1
+    while low + 1 < high
+      sum = low + high
+      m = sum / 2
+      m += 1 if up && sum < 0 && sum.odd? && (low >= 0 || high >= 0)
+      r = yield(m)
+      if true.equal?(r)
+        hit = high = m
+      elsif !r
+        low = m
+      else
+        s = __side(r)
+        return m if s == 0
+        s == 1 ? low = m : high = m
+      end
+    end
+    hit
   end
   def each
     return to_enum(:each) { size } unless block_given?
@@ -1337,40 +1496,222 @@ class Range
     self
   end
   def reverse_each
-    return to_enum(:reverse_each) { size } unless block_given?
-    raise TypeError, "can't iterate from #{self.end.class}" if self.end.nil?
-    return super unless self.end.is_a?(Integer) && (self.begin.nil? || self.begin.is_a?(Integer))
-    i = exclude_end? ? self.end - 1 : self.end
-    while self.begin.nil? || i >= self.begin; yield i; i -= 1; end
+    return to_enum(:reverse_each) { __reverse_size } unless block_given?
+    from = self.begin
+    i = self.end
+    raise TypeError, "can't iterate from NilClass" if i.nil?
+    return super unless i.is_a?(Integer) && (from.nil? || from.is_a?(Integer))
+    i -= 1 if exclude_end?
+    if from.nil?
+      while true; yield i; i -= 1; end
+    end
+    while i >= from; yield i; i -= 1; end
     self
   end
-  def first(n = nil); n ? super(n) : self.begin; end
-  def last(n = nil); n ? to_a.last(n) : self.end; end
-  def size
-    b = self.begin
-    e = self.end
-    unless b.is_a?(Integer)
-      raise TypeError, "can't iterate from #{b.class}" unless b.respond_to?(:succ)
-      return nil
-    end
-    return Float::INFINITY if e.nil?
-    return nil unless e.is_a?(Numeric)
-    unless e.is_a?(Integer)
-      return e > 0 ? e : 0 if e.is_a?(Float) && e.infinite?
-      floor = e.floor
-      return floor < b ? 0 : floor - b + (exclude_end? && floor == e ? 0 : 1)
-    end
-    n = e - b
-    n += 1 unless exclude_end?
-    n < 0 ? 0 : n
+  def __reverse_size
+    from = self.begin
+    to = self.end
+    return Float::INFINITY if from.nil? && to.is_a?(Integer)
+    raise TypeError, "can't iterate from #{to.class}" if from.nil? || to.nil? || (from.is_a?(Integer) ? !to.is_a?(Numeric) : !from.respond_to?(:succ))
+    from.is_a?(Integer) ? from.__steps_to(to, 1, exclude_end?) : nil
   end
-  def count(*a, &b); a.empty? && !b && self.begin.is_a?(Integer) ? size : super; end
-  def __extent; return Float::INFINITY if self.end.nil?; n = self.end - self.begin; n += 1 unless exclude_end?; n < 0 ? 0 : n; end
-  def min(*a, &b); a.empty? && !b ? (__extent == 0 ? nil : self.begin) : super; end
-  def max(*a, &b); a.empty? && !b ? (__extent == 0 ? nil : exclude_end? ? self.end - 1 : self.end) : super; end
-  def sum(i = 0); return super unless !block_given? && self.begin.is_a?(Integer); n = size; i + n * (self.begin + max.to_i) / 2; end
-  def step(n); return to_enum(:step, n) unless block_given?; i = self.begin; while self.end.nil? || (exclude_end? ? i < self.end : i <= self.end); yield i; i += n; end; self; end
-  def %(n); step(n); end
+  def to_a
+    raise RangeError, "cannot convert endless range to an array" if self.end.nil?
+    __integers || super
+  end
+  def entries
+    raise RangeError, "cannot convert endless range to an array" if self.end.nil?
+    __integers || super
+  end
+  def __to_a(*a, **k); __integers || super; end
+  def to_set(*a, &b)
+    raise RangeError, "cannot convert endless range to a set" if self.end.nil?
+    super
+  end
+  def __first(n)
+    n = Primitive.long(n)
+    raise ArgumentError, "negative array size (or size too big)" if n < 0
+    r = []
+    each { |x| break if r.size >= n; r << x }
+    r
+  end
+  def first(n = (none = true; nil))
+    raise RangeError, "cannot get the first element of beginless range" if self.begin.nil?
+    none ? self.begin : __first(n)
+  end
+  def last(n = (none = true; nil))
+    from = self.begin
+    to = self.end
+    raise RangeError, "cannot get the last element of endless range" if to.nil?
+    return to if none
+    return to_a.last(n) unless to.is_a?(Integer) && (from.nil? || from.is_a?(Integer)) && __own_each?
+    to -= 1 if exclude_end?
+    return [] if from && to < from
+    n = Primitive.long(n)
+    raise ArgumentError, "negative array size" if n < 0
+    n = to - from + 1 if from && n > to - from
+    Array.new(n) { |i| to - n + 1 + i }
+  end
+  def size
+    from = self.begin
+    to = self.end
+    if from.is_a?(Integer)
+      if to.is_a?(Integer)
+        n = to - from
+        n += 1 unless exclude_end?
+        return n < 0 ? 0 : n
+      end
+      return Float::INFINITY if to.nil?
+      return from.__steps_to(to, 1, exclude_end?) if to.is_a?(Numeric)
+    end
+    raise TypeError, "can't iterate from #{from.class}" unless from.respond_to?(:succ)
+    nil
+  end
+  def count(*a, &b)
+    return super unless a.empty? && !b
+    return Float::INFINITY if self.begin.nil? || self.end.nil?
+    self.begin.is_a?(Integer) && size || super
+  end
+  def min(n = (none = true; nil), &b)
+    from = self.begin
+    to = self.end
+    return (exclude_end? ? from < to : from <= to) ? from : nil if none && !b && from.is_a?(Integer) && to.is_a?(Integer)
+    raise RangeError, "cannot get the minimum of beginless range" if from.nil?
+    if b
+      raise RangeError, "cannot get the minimum of endless range with custom comparison method" if to.nil?
+      return super
+    end
+    return first(n) unless none
+    c = to.nil? ? -1 : Primitive.cmp(from <=> to, from, to)
+    c > 0 || c == 0 && exclude_end? ? nil : from
+  end
+  def max(n = (none = true; nil), &b)
+    from = self.begin
+    to = self.end
+    if none && !b && from.is_a?(Integer) && to.is_a?(Integer)
+      to -= 1 if exclude_end?
+      return from <= to ? to : nil
+    end
+    raise RangeError, "cannot get the maximum of endless range" if to.nil?
+    if b || exclude_end? && !to.is_a?(Numeric)
+      raise RangeError, "cannot get the maximum of beginless range with custom comparison method" if from.nil?
+      return super
+    end
+    unless none
+      n = Primitive.long(n)
+      raise ArgumentError, "negative array size (or size too big)" if n < 0
+      r = []
+      reverse_each { |x| break if r.size >= n; r << x }
+      return r
+    end
+    c = from.nil? ? -1 : Primitive.cmp(from <=> to, from, to)
+    return nil if c > 0
+    return to unless exclude_end?
+    raise TypeError, "cannot exclude non Integer end value" unless to.is_a?(Integer)
+    return nil if c == 0
+    raise TypeError, "cannot exclude end value with non Integer begin value" unless from.nil? || from.is_a?(Integer)
+    to - 1
+  end
+  def minmax(&b)
+    return super if b
+    high = __send__(:max)
+    [__send__(:min), high]
+  end
+  def sum(i = 0)
+    from = self.begin
+    to = self.end
+    return super unless !block_given? && from.is_a?(Integer) && to.is_a?(Integer) && !i.is_a?(Float)
+    to -= 1 if exclude_end?
+    return i if to < from
+    n = (to - from + 1) * (to + from) / 2
+    return i + n if i.is_a?(Integer)
+    i, n = n.coerce(i)
+    i + n
+  end
+  def step(n = (none = true; nil), &b)
+    if block_given? && Primitive.fixnum?(n) && n != 0
+      from = self.begin
+      to = self.end
+      if Primitive.fixnum?(from) && Primitive.fixnum?(to)
+        to += n > 0 ? -1 : 1 if exclude_end?
+        from.__integer_steps(to, n, &b)
+        return self
+      end
+    end
+    __step(:step, none ? [] : [n], &b)
+  end
+  def %(n, &b); __step(:%, [n], &b); end
+  def __step(name, args, &b)
+    raise ArgumentError, "wrong number of arguments (given #{args.size}, expected 0..1)" if args.size > 1
+    from = self.begin
+    to = self.end
+    without_end = exclude_end?
+    number = from.is_a?(Numeric)
+    text = from.is_a?(Symbol) ? from.to_s : Primitive.try_str(from)
+    if !args.empty?
+      step = args[0]
+    elsif number || text || from.nil? && to.is_a?(Numeric)
+      step = 1
+    else
+      raise ArgumentError, "step is required for non-numeric ranges"
+    end
+    by_number = step.is_a?(Numeric)
+    raise ArgumentError, "step can't be 0" if by_number && number && step == 0
+    unless block_given?
+      if by_number && (number && (to.nil? || to.is_a?(Numeric)) || from.nil? && to.is_a?(Numeric))
+        return Enumerator::ArithmeticSequence.__of(self, name, args, {}, from, to, step, without_end)
+      end
+      raise ArgumentError, "#step for non-numeric beginless ranges is meaningless" if from.nil?
+      return to_enum(name, *args)
+    end
+    raise ArgumentError, "#step iteration for beginless ranges is meaningless" if from.nil?
+    x = from
+    if from.is_a?(Integer) && step.is_a?(Integer) && (to.nil? || to.is_a?(Integer))
+      if to.nil?
+        while true; yield x; x += step; end
+      elsif step < 0
+        to += 1 if without_end
+        while x >= to; yield x; x += step; end
+      else
+        to -= 1 if without_end
+        while x <= to; yield x; x += step; end
+      end
+    elsif number && by_number && (from.is_a?(Float) || to.is_a?(Float) || step.is_a?(Float))
+      from.__float_steps(to, step, without_end, &b)
+    elsif text && Primitive.fixnum?(step)
+      left = 1
+      symbol = from.is_a?(Symbol)
+      each = lambda do |s|
+        left -= 1
+        if left == 0
+          left = step
+          yield symbol ? s.to_sym : s
+        end
+      end
+      if to.nil?
+        while true; each.call(text); text = text.succ; end
+      else
+        text.upto(symbol ? to.to_s : to, without_end, &each)
+      end
+    elsif to.nil?
+      while true; yield x; x += step; end
+    elsif number && by_number && Range.__order(step, 0) < 0
+      while (c = Range.__order(to, x)) < 0 || c == 0 && !without_end
+        yield x
+        break if c == 0
+        x += step
+      end
+    elsif (way = Range.__order(from, to)) == 0
+      yield x unless without_end
+    elsif way == Range.__order(from, from + step)
+      while (c = Range.__order(x, to)) == way || c == 0 && !without_end
+        yield x
+        break if c == 0
+        x += step
+      end
+    end
+    self
+  end
 end
 class Regexp
   def self.try_convert(x)
@@ -2132,6 +2473,122 @@ class Enumerator
     def slice_after(*a, &b); Lazy.__of(super); end
   end
 end
+# What step and % of numbers and of ranges of numbers return without a block
+class Enumerator::ArithmeticSequence < Enumerator
+  Primitive.no_allocator(self)
+  class << self
+    undef_method :new
+    def __of(source, name, args, options, from, to, step, without_end)
+      Primitive.allocate(self).__setup(source, name, args, options, nil).__set(source, name, args, options, from, to, step, without_end)
+    end
+  end
+  def __set(source, name, args, options, from, to, step, without_end)
+    @__source = source
+    @__name = name
+    @__given = args
+    @__options = options
+    @__begin = from
+    @__end = to
+    @__step = step
+    @__without_end = without_end
+    self
+  end
+  def begin; @__begin; end
+  def end; @__end; end
+  def step; @__step; end
+  def exclude_end?; @__without_end; end
+  def __float?; @__begin.is_a?(Float) || @__end.is_a?(Float) || @__step.is_a?(Float); end
+  def ==(o)
+    Enumerator::ArithmeticSequence === o && [@__begin, @__end, @__step, @__without_end] == [o.begin, o.end, o.step, o.exclude_end?]
+  end
+  def hash; [@__without_end, @__begin, @__end, @__step].hash; end
+  def inspect
+    args = @__given.map(&:inspect)
+    @__options.each_pair { |k, v| args << "#{k}: #{v}" }
+    source = Range === @__source ? "(#{@__source})" : @__source
+    "(#{source}.#{@__name}#{"(#{args.join(", ")})" unless args.empty?})"
+  end
+  alias === ==
+  alias eql? ==
+  # the last element that is not beyond the end, and how many steps lead there. The number is negative if there are no elements
+  def __last
+    n = (@__end - @__begin).div(@__step).floor
+    last = @__begin + @__step * n
+    return [last, n] unless @__without_end && last == @__end
+    [last - @__step, n - 1]
+  end
+  def each(&b)
+    return self unless b
+    x = @__begin
+    step = @__step
+    if __float?
+      # a Float among the three makes all elements Floats
+      Primitive.double(x)
+      x.__float_steps(@__end, step, @__without_end, &b)
+    elsif @__end.nil?
+      if x.is_a?(Rational) && step.is_a?(Integer)
+        yield x
+        x = x.to_f + step # as in last
+      end
+      while true; yield x; x += step; end
+    elsif step == 0
+      while true; yield x; end
+    else
+      last = __last[0]
+      if step < 0
+        while x >= last; yield x; x += step; end
+      else
+        while x <= last; yield x; x += step; end
+      end
+    end
+    self
+  end
+  def size
+    if __float?
+      to = @__end.nil? ? (@__step < 0 ? -Float::INFINITY : Float::INFINITY) : @__end
+      return Numeric.__whole(Primitive.float_steps(@__begin, to, @__step, @__without_end))
+    end
+    return Float::INFINITY if @__end.nil? || @__step == 0
+    n = __last[1]
+    n < 0 ? 0 : n + 1
+  end
+  def first(n = (none = true; nil))
+    return __take(n) unless none
+    return nil if @__begin.nil?
+    return @__begin if @__end.nil?
+    c = Primitive.cmp(@__step <=> 0, @__step, 0)
+    c > 0 && @__begin > @__end || c < 0 && @__begin < @__end ? nil : @__begin
+  end
+  def __take(n)
+    return take(n) unless __float?
+    n = Primitive.long(n)
+    raise ArgumentError, "attempt to take negative size" if n < 0
+    return [] if n == 0
+    step = Primitive.double(@__step)
+    from = Primitive.double(@__begin)
+    to = @__end.nil? ? (step < 0 ? -Float::INFINITY : Float::INFINITY) : Primitive.double(@__end)
+    size = Primitive.float_steps(from, to, step, @__without_end)
+    n = size if n > size
+    return n > 0 ? [from] : [] if step.infinite?
+    Array.new(n) do |i|
+      x = i * step + from
+      (step >= 0 ? to < x : x < to) ? to : x
+    end
+  end
+  def last(n = (none = true; nil))
+    raise RangeError, "cannot get the last element of endless arithmetic sequence" if @__end.nil?
+    return none ? nil : [] if (@__end - @__begin).div(@__step) < 0
+    last, steps = __last
+    return last if none
+    n = Primitive.long(n)
+    n = steps + 1 if n > steps + 1
+    raise ArgumentError, "negative array size" if n < 0
+    x = last - @__step * n
+    # CRuby computes these with a function for Integers, which turns a Rational into a Float
+    x = last.to_f - (@__step * n).to_f if last.is_a?(Rational) || @__step.is_a?(Rational)
+    Array.new(n) { x += @__step }
+  end
+end
 module Boule::Interop
   module EnumerableLike
     include Enumerable
@@ -2628,11 +3085,11 @@ class Rational < Numeric
     when Float then [o, to_f]
     when Rational then [o, self]
     when Complex then o.imaginary.is_a?(Integer) && o.imaginary == 0 ? [Rational(o.real), self] : [o, Complex(self)]
-    else raise TypeError, "#{o.class} can't be coerced into Rational"
+    else raise TypeError, "#{Primitive.shown(o)} can't be coerced into Rational"
     end
   end
   def __coerced(op, o)
-    raise TypeError, "#{o.nil? ? "nil" : o.class} can't be coerced into Rational" unless o.respond_to?(:coerce)
+    raise TypeError, "#{Primitive.shown(o)} can't be coerced into Rational" unless o.respond_to?(:coerce)
     a, b = o.coerce(self)
     a.__send__(op, b)
   end
@@ -2764,7 +3221,7 @@ class Complex < Numeric
   end
   def __other(o)
     return o if o.is_a?(Complex)
-    raise TypeError, "#{o.nil? ? "nil" : o.class} can't be coerced into Complex" unless o.is_a?(Numeric)
+    raise TypeError, "#{Primitive.shown(o)} can't be coerced into Complex" unless o.is_a?(Numeric)
     Complex.__make(o, 0)
   end
   def -@; Complex.__make(-@__r, -@__i); end
@@ -2774,7 +3231,7 @@ class Complex < Numeric
   def eql?(o); o.is_a?(Complex) && @__r.eql?(o.real) && @__i.eql?(o.imaginary); end
   def hash; [Complex, @__r, @__i].hash; end
   def coerce(o)
-    raise TypeError, "#{o.class} can't be coerced into Complex" unless o.is_a?(Numeric)
+    raise TypeError, "#{Primitive.shown(o)} can't be coerced into Complex" unless o.is_a?(Numeric)
     [o.is_a?(Complex) ? o : Complex.__make(o, 0), self]
   end
   def abs; Math.hypot(@__r.to_f, @__i.to_f); end
@@ -2807,7 +3264,7 @@ class Complex < Numeric
 end
 class Integer
   def __coerced(op, o)
-    raise TypeError, "#{o.nil? ? "nil" : o.class} can't be coerced into Integer" unless o.respond_to?(:coerce)
+    raise TypeError, "#{Primitive.shown(o)} can't be coerced into Integer" unless o.respond_to?(:coerce)
     a, b = o.coerce(self)
     a.__send__(op, b)
   end
@@ -3270,6 +3727,8 @@ end
   [Numeric, %i[angle arg phase], %i[rect rectangular]],
   [Module, %i[class_eval module_eval], %i[class_exec module_exec]],
   [FalseClass, %i[^ |]],
+  [Range, %i[entries to_a]],
+  [Enumerator::ArithmeticSequence, %i[== === eql?]],
   [Set, %i[<< add], %i[=== include?], %i[inspect to_s]],
   [Encoding, %i[name to_s]],
   [Thread::Queue, %i[deq pop shift]],

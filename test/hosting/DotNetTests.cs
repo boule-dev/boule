@@ -459,6 +459,18 @@ public class DotNetTests
         Check("[:b]", Linq + "{ a: 1, b: 2 }.where { |k, v| k == :b }.map { |k, v| k }");
     }
 
+    [Theory]
+    [InlineData("DateTime", "new(2026, 1, 1)", "new(2026, 1, 9)", "new(2026, 1, 5)", "new(2026, 2, 1)")]
+    [InlineData("Decimal", "new(1)", "new(5)", "new(3)", "new(6)")]
+    [InlineData("TimeSpan", "from_hours(1)", "from_hours(3)", "from_hours(2)", "from_hours(4)")]
+    [InlineData("Version", "new(1, 0)", "new(2, 0)", "new(1, 5)", "new(2, 1)")]
+    public void RangesOfNetObjects(string type, string from, string to, string inside, string outside) =>
+        Check(
+            "[true, false, true, false, true, false, true, false, false, true]",
+            $"c = DotNet::System::{type}; a, b, x, y = c.{from}, c.{to}, c.{inside}, c.{outside}; r = a..b; "
+                + "%i[include? member? cover? ===].flat_map { |m| [r.__send__(m, x), r.__send__(m, y)] } + [(a...b).include?(b), (a..).include?(y)]"
+        );
+
     [Fact]
     public void LinqComparesKeysLikeRuby()
     {
