@@ -1,0 +1,73 @@
+### frozen_by_call
+def a = "a".freeze
+def b = 'a'.freeze
+p a.equal?(a), a.equal?(b), a.frozen?, a.encoding, a
+p "a".freeze().equal?(a), "\u0061".freeze.equal?(a), "a".freeze.freeze.equal?(a), eval('"a".freeze').equal?(a)
+p 3.times.map { "lit".freeze.object_id }.uniq.size, "\xff".freeze.equal?("\xff".freeze), "é".freeze.equal?("é".b.freeze)
+p Thread.new { "a".freeze.equal?(a) }.value, Fiber.new { "a".freeze.equal?(a) }.resume
+# these make a new String
+p ("a").freeze.equal?(a), "a".dup.freeze.equal?(a), "a"&.freeze.equal?(a), "a".itself.freeze.equal?(a), "#{}a".freeze.equal?(a), "a".send(:freeze).equal?(a)
+s = "a"
+p s.freeze.equal?(a), s.frozen?, "a".frozen?, {"a".freeze => 1}.keys[0].equal?(a)
+p (("a".freeze << "b") rescue $!.message), ("a".freeze(1) rescue $!.message), a
+i = 0
+seen = []
+while i < 3
+  seen << "in a loop".freeze
+  i += 1
+end
+p seen.all? { it.equal?(seen[0]) }
+
+### frozen_by_call_own_freeze
+def a = "a".freeze
+module Other; def freeze = :other; end
+class Object; def freeze = :object; end
+module Kernel; def freeze = :kernel; end
+class String; include Other; end
+p a, a.equal?("a".freeze), a.frozen?, "a".dup.freeze
+class String
+  def freeze = [:mine, frozen?]
+end
+p a, "b".freeze, 2.times.map { "c".freeze }
+class String; remove_method :freeze; end
+module First; def freeze = [:first, self]; end
+String.prepend First
+p a
+
+### frozen_by_call_freeze_elsewhere
+def a = "a".freeze
+before = a
+class Foo; def freeze = 5; end
+p a.equal?(before), a.equal?(a)
+p "b".dup.freeze, a.equal?(before)
+require "delegate"
+require "pathname"
+p a.equal?(before), Foo.new.freeze
+class MyString < String; def freeze = :sub; end
+p a.equal?(before), MyString.new("a").freeze
+def before.to_s = 1 rescue p $!.class
+"b".dup.define_singleton_method(:freeze) { 1 }
+p a.equal?(before), eval('"a".freeze').equal?(before)
+
+### frozen_by_call_refined
+module R
+  refine(String) { def freeze = [:refined, frozen?] }
+end
+module OfArray
+  refine(Array) { def freeze = :array }
+end
+def before = "a".freeze
+module In
+  using OfArray
+  def self.a = "a".freeze
+  p a, [].freeze
+end
+using R
+p "a".freeze, before
+
+### frozen_by_call_private_freeze
+def a = "a".freeze
+class String; private :freeze; end
+p((a rescue $!.class))
+class String; public :freeze; end
+p a

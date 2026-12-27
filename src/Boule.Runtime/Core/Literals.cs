@@ -96,6 +96,24 @@ public static partial class RT
             _ => [],
         };
 
+    /// <summary>Whether "a".freeze can give the same String each time, because the program has no String#freeze of its own.</summary>
+    /// <param name="active">The refinements of the code with the literal, or null.</param>
+    [CompiledCode(20)]
+    public static bool FreezesLiterals(Refinements active) => !freezeDefined || !OwnStringFreeze(active);
+
+    static bool OwnStringFreeze(Refinements active)
+    {
+        // a freeze of Object or of an included module comes after CRuby's String#freeze
+        foreach (var c in CString.Ancestors())
+        {
+            if (c.M.TryGetValue("freeze", out var m) && m != stringFreeze)
+                return true;
+            if (c == CString)
+                break;
+        }
+        return active?.FindRefined(CString, "freeze") != null;
+    }
+
     /// <summary>For `when *list` in a case without a subject.</summary>
     [CompiledCode(2)]
     public static bool AnyTruthy(Value list)

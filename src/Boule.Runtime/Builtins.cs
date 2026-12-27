@@ -948,12 +948,27 @@ public static partial class RT
         m.Owner = c;
         if (c is Refinement)
             Refinements.NoteName(n);
+        if (n == "freeze")
+            freezeDefined = true;
         c.M[n] = m;
         if (hooked && old.Owner != c)
         {
             Invalidate(null);
             Tell(c, n, "added");
         }
+    }
+
+    static Value FreezeSelf(Value s)
+    {
+        if (s.O is RString { Locked: true })
+            Fz(s.O);
+        if (s.O is RString text)
+            text.Freeze();
+        else if (s.O != null)
+            s.O.Frozen = true;
+        if (s.O?.Class is { IsSing: true } own && own.Attached == s.O)
+            own.Frozen = true;
+        return s;
     }
 
     static Value Copied(Value from, RBasic to, bool clone, Value freeze)
@@ -1262,18 +1277,8 @@ public static partial class RT
         D0(K, "class", s => ClassOf(s).Real());
         D0(K, "singleton_class", s => Sing(s));
         D0(K, "frozen?", s => s.O == null || IsFrozen(s.O));
-        D0(K, "freeze", s =>
-        {
-            if (s.O is RString { Locked: true })
-                Fz(s.O);
-            if (s.O is RString text)
-                text.Freeze();
-            else if (s.O != null)
-                s.O.Frozen = true;
-            if (s.O?.Class is { IsSing: true } own && own.Attached == s.O)
-                own.Frozen = true;
-            return s;
-        });
+        D0(K, "freeze", FreezeSelf);
+        D0(CString, "freeze", FreezeSelf); // of its own, as in CRuby: "a".freeze ignores a freeze that Object gets later
         D0(K, "nil?", s => s.IsNil);
         // objects that call this through super must not be asked for their own hash again
         D0(K, "hash", s => (long)(
