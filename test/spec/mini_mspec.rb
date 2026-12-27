@@ -158,7 +158,11 @@ class Object
     zone = name.dup; zone += "#{-offset}:00:00" if offset; old = ENV["TZ"]; ENV["TZ"] = zone + dst
     begin; yield; ensure; ENV["TZ"] = old; end
   end
-  def new_io(*a); raise SpecSkip; end
+  def new_fd(name, mode = "w:utf-8")
+    mode = mode[:mode] || mode[:flags] if mode.is_a?(Hash)
+    IO.sysopen(name, mode.is_a?(String) ? mode.split(":")[0] : mode)
+  end
+  def new_io(name, mode = "w:utf-8"); IO.new(new_fd(name, mode), mode); end
   def skip(*a); raise SpecSkip; end
   def flunk(m = "flunk"); raise SpecExpectationNotMetError, m; end
   def evaluate(str, desc = nil, &b); it("evaluates #{desc || str}") { eval str, binding; __ev = nil; instance_exec(&b) } if false; end

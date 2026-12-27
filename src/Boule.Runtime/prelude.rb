@@ -2235,3 +2235,83 @@ class Dir
   end
   def children; names = []; each_child { |name| names << name }; names; end
 end
+class IO
+  def self.new(*args, **options)
+    Primitive.warn "#{self}::new() does not take block; use #{self}::open() instead" if block_given?
+    super(*args, **options)
+  end
+  def self.for_fd(number, mode = nil, **options); new(number, mode, **options); end
+  def self.open(*args, **options)
+    io = new(*args, **options)
+    return io unless block_given?
+    begin
+      yield io
+    ensure
+      begin
+        io.__send__(:close)
+      rescue IOError => e
+        raise unless e.message == "closed stream"
+      end
+    end
+  end
+  def self.foreach(*args, **options)
+    raise ArgumentError, "wrong number of arguments (given 0, expected 1..3)" if args.empty?
+    return to_enum(:foreach, *args, **options) unless block_given?
+    io, rule = __open_lines(args, options)
+    begin
+      while $_ = line = io.__next_line(rule)
+        yield line
+      end
+    ensure
+      io.close
+    end
+    nil
+  end
+  def each_line(*args, **options)
+    return to_enum(:each_line, *args, **options) unless block_given?
+    rule = __line_rule(*args, **options)
+    while line = __next_line(rule)
+      yield line
+    end
+    self
+  end
+  def each_byte
+    return to_enum(:each_byte) unless block_given?
+    while byte = getbyte
+      yield byte
+    end
+    self
+  end
+  def each_char
+    return to_enum(:each_char) unless block_given?
+    while char = getc
+      yield char
+    end
+    self
+  end
+  def each_codepoint
+    return to_enum(:each_codepoint) unless block_given?
+    while char = getc
+      yield char.ord
+    end
+    self
+  end
+  alias each each_line
+end
+module Kernel
+  def open(*args, **options)
+    raise ArgumentError, "wrong number of arguments (given 0, expected 1..3)" if args.empty?
+    unless args[0].respond_to?(:to_open)
+      args[0] = File.path(args[0]) # an Integer is no descriptor here
+      return File.open(*args, **options) unless block_given?
+      return File.open(*args, **options) { |io| yield io }
+    end
+    io = args[0].__send__(:to_open, *args.drop(1), **options)
+    return io unless block_given?
+    begin
+      yield io
+    ensure
+      io.close if io.respond_to?(:close)
+    end
+  end
+end

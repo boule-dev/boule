@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 namespace Boule.Runtime;
 
-/// <summary>File's class methods. There are no open files yet, only methods that take a name.</summary>
+/// <summary>File's class methods. Those of an open file are in IoMethods.cs.</summary>
 public static partial class RT
 {
     // the flags of File.fnmatch and Dir.glob
@@ -18,14 +18,20 @@ public static partial class RT
         Create = 0x40,
         Exclusive = 0x80,
         Truncate = 0x200,
-        Append = 0x400;
+        Append = 0x400,
+        NonBlocking = 0x800,
+        NoControllingTerminal = 0x100;
+
+    const int DefaultPermissions = 0x1B6; // 0666
 
     static void BootFile()
     {
-        var file = Cl("File", Cl("IO", CObject));
+        CIO = Cl("IO", CObject);
+        var file = Cl("File", CIO);
         var constants = new RClass("File::Constants", null, true);
         file.K["Constants"] = constants;
-        var io = (RClass)CObject.K["IO"].O;
+        var io = CIO;
+        io.Inc.Add(CEnumerable);
         io.Inc.Add(constants); // File has them from there
         io.K["SEEK_SET"] = 0L;
         io.K["SEEK_CUR"] = 1L;
@@ -47,6 +53,14 @@ public static partial class RT
                 ("EXCL", Exclusive),
                 ("TRUNC", Truncate),
                 ("APPEND", Append),
+                ("NONBLOCK", NonBlocking),
+                ("NOCTTY", NoControllingTerminal),
+                ("BINARY", 0),
+                ("SHARE_DELETE", 0),
+                ("LOCK_SH", LockShared),
+                ("LOCK_EX", LockExclusive),
+                ("LOCK_NB", LockNoWait),
+                ("LOCK_UN", Unlock),
             }
         )
             constants.K[n] = (long)v;
@@ -145,6 +159,17 @@ public static partial class RT
             return (long)a.Length;
         });
         Also(f, "delete", "unlink");
+        DA(f, "truncate", 2, 2, (s, b, a) =>
+        {
+            var path = ToPath(a[0]);
+            long length = ToLong(a[1]);
+            var detail = "@ rb_file_s_truncate - " + path;
+            if (length < 0)
+                throw SystemError(22, detail); // EINVAL
+            using var file = OpenFile(path, WriteOnly, 0);
+            Files(detail, () => file.SetLength(length));
+            return 0L;
+        });
         DA(f, "rename", 2, 2, (s, b, a) =>
         {
             var (from, to) = (ToPath(a[0]), ToPath(a[1]));
@@ -187,75 +212,6 @@ public static partial class RT
                 });
             return (long)a.Length - 1;
         });
-        DA(f, "write", 2, 4, (s, b, a) =>
-        {
-            var options = Options(ref a);
-            var path = ToPath(a[0]);
-            Value offset = a.Length > 2 ? a[2] : Nil;
-            var mode = OpenMode.Of(options, Nil);
-            var text = a[1].O as RString ?? new RString(ToS(a[1]));
-            if (mode.External is { } enc && enc != REnc.Binary && text.Enc != enc && !(text.Ascii && enc.AsciiCompatible))
-                text = Transcode(text, text.Enc, enc, null);
-            int flags = mode.FlagsOr(WriteOnly | Create | (offset.IsNil ? Truncate : 0));
-            using var file = OpenFile(path, flags, options);
-            if (!file.CanWrite)
-                throw IoError("not opened for writing");
-            if (!offset.IsNil)
-                file.Position = Seek(ToLong(offset));
-            Files("@ fptr_finalize_flush - " + path, () =>
-            {
-                if ((flags & Append) == 0 || OperatingSystem.IsLinux())
-                    file.Write(text.Sp); // to append, Linux finds the end itself, also if others write there
-                else
-                    lock (appending)
-                    {
-                        file.Seek(0, SeekOrigin.End);
-                        file.Write(text.Sp);
-                    }
-            });
-            return (long)text.L;
-        });
-        DA(f, "read", 1, 4, (s, b, a) =>
-        {
-            var options = Options(ref a);
-            var path = ToPath(a[0]);
-            long length = a.Length > 1 && !a[1].IsNil ? ToLong(a[1]) : long.MaxValue,
-                offset = a.Length > 2 && !a[2].IsNil ? ToLong(a[2]) : 0;
-            if (offset < 0)
-                throw Err(CArgumentError, $"negative offset {offset} given");
-            if (length < 0)
-                throw Err(CArgumentError, $"negative length {length} given");
-            var mode = OpenMode.Of(options, Nil);
-            if (Directory.Exists(path))
-                throw SystemError(21, "@ io_fread - " + path); // EISDIR
-            if (length == long.MaxValue && offset == 0 && options == null)
-                return new RString(Files("@ rb_sysopen - " + path, () => File.ReadAllBytes(path)));
-            using var file = OpenFile(path, mode.FlagsOr(0), options);
-            if (!file.CanRead)
-                throw IoError("not opened for reading");
-            if (offset > 0)
-                file.Position = offset;
-            else if (mode.Marked && file.CanSeek && !ReadUpTo(file, 3).AsSpan().SequenceEqual(ByteOrderMark))
-                file.Position = 0;
-            var bytes = Files("@ io_fread - " + path, () => ReadUpTo(file, length));
-            if (length != long.MaxValue)
-                return bytes.Length == 0 && length > 0 ? Nil : new RString(bytes) { Enc = REnc.Binary };
-            return mode.Decode(bytes);
-        });
-    }
-
-    static ReadOnlySpan<byte> ByteOrderMark => [0xEF, 0xBB, 0xBF];
-
-    static byte[] ReadUpTo(Stream file, long length)
-    {
-        var all = new MemoryStream();
-        var part = new byte[Math.Min(length, 81920)];
-        while (length > 0 && file.Read(part, 0, (int)Math.Min(length, part.Length)) is > 0 and var n)
-        {
-            all.Write(part, 0, n);
-            length -= n;
-        }
-        return all.ToArray();
     }
 
     internal static RubyError IoError(string message) => Err((RClass)CObject.K["IOError"].O, message);
@@ -266,7 +222,9 @@ public static partial class RT
     /// <param name="External">The encoding in the file, or null.</param>
     /// <param name="Internal">The one that the program wants, or null.</param>
     /// <param name="Marked">Whether to skip a byte order mark.</param>
-    internal sealed record OpenMode(int? Mode, int More, REnc External, REnc Internal, bool Marked, bool Universal)
+    /// <param name="Universal">Whether \r\n and \r become \n.</param>
+    /// <param name="Conversion">The options for converting text, or null.</param>
+    internal sealed record OpenMode(int? Mode, int More, REnc External, REnc Internal, bool Marked, bool Universal, bool Binary, RHash Conversion)
     {
         public int? Flags => Mode == null && More == 0 ? null : FlagsOr(0);
 
@@ -296,18 +254,28 @@ public static partial class RT
             var wanted = Option("internal_encoding");
             if (!names.IsNil && !wanted.IsNil)
                 throw Err(CArgumentError, "encoding specified twice");
-            foreach (var name in new[] { "external_encoding", "encoding" })
-                if (Option(name) is { IsNil: false } given)
-                    names = names.IsNil ? given : throw Err(CArgumentError, "encoding specified twice");
-            bool marked = false;
-            if (names.O is RString { } text)
+            var both = Option("encoding");
+            var outer = Option("external_encoding");
+            if (!both.IsNil && !(outer.IsNil && wanted.IsNil))
             {
-                var parts = text.ToString().Split(':', 2);
-                if (parts.Length > 1 && parts[1] != "-")
-                    wanted = parts[1];
-                marked = parts[0].StartsWith("bom|", StringComparison.OrdinalIgnoreCase);
-                names = marked ? parts[0][4..] : parts[0];
+                Warn($"Ignoring encoding parameter '{ToS(both)}': {(outer.IsNil ? "internal" : "external")}_encoding is used");
+                both = Nil;
             }
+            if (outer.IsNil)
+                outer = both;
+            if (!outer.IsNil)
+                names = names.IsNil ? outer : throw Err(CArgumentError, "encoding specified twice");
+            REnc external = null,
+                inner = null;
+            bool marked = false;
+            if (names.O is RString text)
+                (external, inner, marked) = EncodingNames(text);
+            else if (!names.IsNil)
+                external = ToEnc(names);
+            if (!wanted.IsNil)
+                inner = TryStr(wanted)?.ToString() == "-" ? external ?? DefaultExternal : ToEnc(wanted);
+            bool isBinary = Truthy(binary) || kind?.Contains('b') == true;
+            CheckNewlineOptions(options, isBinary);
             int? flags =
                 mode.IsNil ? null
                 : kind != null ? ModeFlags(kind)
@@ -315,30 +283,59 @@ public static partial class RT
             return new(
                 flags,
                 Option("flags") is { IsNil: false } more ? (int)ToLong(more) : 0,
-                !names.IsNil ? ToEnc(names) : Truthy(binary) || kind?.Contains('b') == true ? REnc.Binary : null,
-                wanted.IsNil ? null : ToEnc(wanted),
+                external ?? (isBinary && inner == null ? REnc.Binary : null),
+                inner,
                 marked,
                 Truthy(plain) || kind?.Contains('t') == true
+                    || Truthy(Option("universal_newline")) || Option("newline").O == RSymbol.Get("universal"),
+                isBinary,
+                ConversionOf(options)
             );
         }
 
-        /// <summary>What a program gets that reads a whole file.</summary>
-        public RString Decode(byte[] bytes)
+        /// <summary>Raises if the options for line ends make no sense.</summary>
+        public static void CheckNewlineOptions(RHash options, bool binary)
         {
-            var text = new RString(bytes) { Enc = External ?? REnc.Utf8 };
-            if (Internal != null && Internal != text.Enc && text.Enc != REnc.Binary)
-                text = Transcode(text, text.Enc, Internal, null);
-            if (Universal && text.Enc.AsciiCompatible)
+            if (options == null)
+                return;
+            bool some = false;
+            foreach (var name in new[] { "universal_newline", "crlf_newline", "cr_newline", "lf_newline" })
+                some |= options.Try(RSymbol.Get(name), out var on) && Truthy(on);
+            if (options.Try(RSymbol.Get("newline"), out var newline) && !newline.IsNil)
             {
-                var lines = new List<byte>(text.L);
-                for (int i = 0; i < text.L; i++)
-                    if (text.B[i] != '\r')
-                        lines.Add(text.B[i]);
-                    else if (i + 1 == text.L || text.B[i + 1] != '\n')
-                        lines.Add((byte)'\n');
-                text = new RString([.. lines]) { Enc = text.Enc };
+                some = true;
+                if (newline.O is not RSymbol { Name: "universal" or "crlf" or "cr" or "lf" })
+                    throw Err(
+                        CArgumentError,
+                        "unexpected value for newline option" + (newline.O is RSymbol wrong ? ": " + wrong.Name : "")
+                    );
             }
-            return text;
+            if (some && binary)
+                throw Err(CArgumentError, "newline decorator with binary mode");
+        }
+
+        static readonly string[] conversions = ["invalid", "undef", "replace", "xml", "newline", "crlf_newline", "cr_newline", "lf_newline"];
+
+        static RString CopyOf(RString s) => new(s.Sp.ToArray()) { Enc = s.Enc };
+
+        static RHash ConversionOf(RHash options)
+        {
+            RHash some = null;
+            foreach (var name in conversions)
+                if (options != null && options.Try(RSymbol.Get(name), out var v) && !v.IsNil)
+                    // converted here, because no Ruby code may run during a conversion
+                    (some ??= new()).Set(RSymbol.Get(name), name == "replace" ? CopyOf(ToStr(v)) : v);
+            return some;
+        }
+
+        /// <summary>The parts of "bom|external:internal". The second one is null if there is none or it is the same.</summary>
+        public static (REnc External, REnc Internal, bool Marked) EncodingNames(RString names)
+        {
+            CheckEncodingName(names);
+            var parts = names.ToString().Split(':', 2);
+            bool marked = parts[0].StartsWith("bom|", StringComparison.OrdinalIgnoreCase);
+            var external = ToEnc(marked ? parts[0][4..] : parts[0]);
+            return (external, parts.Length < 2 ? null : parts[1] == "-" ? external : ToEnc(parts[1]), marked);
         }
 
         /// <summary>What "r+" and the like mean.</summary>
@@ -362,14 +359,22 @@ public static partial class RT
         }
     }
 
-    static readonly Lock appending = new();
-
     [DllImport("libc", EntryPoint = "open", SetLastError = true)]
     static extern int UnixOpen(string path, int flags, int mode);
 
-    static FileStream OpenFile(string path, int flags, RHash options)
+    /// <summary>After a failure to get a descriptor: closes files that nobody uses any more. False if that cannot help.</summary>
+    static bool FreeDescriptors(int error, ref bool collected)
     {
-        int mode = options != null && options.Try(RSymbol.Get("perm"), out var given) && !given.IsNil ? (int)ToLong(given) : 0x1B6; // 0666
+        if (collected || error is not (23 or 24)) // ENFILE, EMFILE
+            return false;
+        collected = true;
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        return true;
+    }
+
+    static Stream OpenFile(string path, int flags, int mode)
+    {
         var detail = "@ rb_sysopen - " + path;
         bool writes = (flags & (WriteOnly | ReadWrite)) != 0;
         if (writes && Directory.Exists(path))
@@ -384,10 +389,18 @@ public static partial class RT
             const int closeOnExec = 0x80000,
                 interrupted = 4;
             int file;
-            while ((file = UnixOpen(path, flags | closeOnExec, mode)) < 0)
-                if (Marshal.GetLastPInvokeError() is not interrupted and var error)
+            bool collected = false;
+            while (true)
+            {
+                file = UnixOpen(path, flags | closeOnExec, mode);
+                // also after a success: the first call loads an assembly, which fails when there are no descriptors left
+                int error = Marshal.GetLastPInvokeError();
+                if (file >= 0)
+                    break;
+                if (error != interrupted && !FreeDescriptors(error, ref collected))
                     throw SystemError(error, detail);
-            return new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(file, true), access, 0);
+            }
+            return new UnixStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(file, true), access);
         }
         var how = new FileStreamOptions
         {

@@ -267,6 +267,50 @@ public sealed class REnc : RObject
         return want;
     }
 
+    /// <summary>Whether the character at i is not complete, but more bytes could make it so.</summary>
+    public bool IsCut(byte[] b, int i, int end)
+    {
+        byte c = b[i];
+        int left = end - i;
+        switch (Kind)
+        {
+            case Shape8.Utf8:
+                return c >= 0x80 && Rune.DecodeFromUtf8(b.AsSpan(i, left), out _, out _) == OperationStatus.NeedMoreData;
+            case Shape8.Utf16:
+                return left < 2 || left < 4 && b[BigEndian ? i : i + 1] is >= 0xD8 and <= 0xDB;
+            case Shape8.Utf32:
+                return left < 4;
+            case Shape8.EucJp:
+                return left == 1 && c is 0x8E or >= 0xA1 and <= 0xFE || c == 0x8F && (left == 1 || left == 2 && b[i + 1] >= 0xA1);
+            case Shape8.ShiftJis:
+                return left == 1 && c is >= 0x81 and <= 0x9F or >= 0xE0 and <= 0xFC;
+            case Shape8.Double:
+                return left == 1 && c is >= 0x81 and <= 0xFE;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>How many bytes at the end are the start of a character that is not complete.</summary>
+    /// <param name="start">Where a character starts.</param>
+    public int CutTail(byte[] b, int start, int end)
+    {
+        if (Kind == Shape8.Single)
+            return 0;
+        int i = start;
+        if (Kind == Shape8.Utf8)
+        {
+            i = end - 1;
+            while (i > start && end - i < 4 && (b[i] & 0xC0) == 0x80)
+                i--;
+            return i >= start && IsCut(b, i, end) ? end - i : 0;
+        }
+        for (; i < end; i += Len(b, i, end, out _))
+            if (IsCut(b, i, end))
+                return end - i;
+        return 0;
+    }
+
     int Raw(byte[] b, int i, int n)
     {
         int v = 0;
@@ -410,16 +454,50 @@ public static partial class RT
         });
         D1(c, "find", (s, a) => ToEnc(a));
         DA(c, "compatible?", 2, 2, (s, b, a) => CompatibleEnc(a[0], a[1]) is { } e ? e : Nil);
-        Value external = REnc.Utf8,
-            inner = Nil;
-        D0(c, "default_external", s => external);
+        DefaultExternal = REnc.Utf8;
+        DefaultInternal = null;
+        D0(c, "default_external", s => DefaultExternal);
         D1(c, "default_external=", (s, a) =>
             a.IsNil
                 ? throw Err(CArgumentError, "default external can not be nil")
-                : external = ToEnc(a)
+                : DefaultExternal = ToEnc(a)
         );
-        D0(c, "default_internal", s => inner);
-        D1(c, "default_internal=", (s, a) => inner = a.IsNil ? a : ToEnc(a));
+        D0(c, "default_internal", s => DefaultInternal is { } enc ? enc : Nil);
+        D1(c, "default_internal=", (s, a) =>
+        {
+            DefaultInternal = a.IsNil ? null : ToEnc(a);
+            return a;
+        });
+    }
+
+    /// <summary>Encoding.default_external and default_internal, which may be null.</summary>
+    internal static REnc DefaultExternal,
+        DefaultInternal;
+
+    /// <summary>The encoding that a byte order mark at the start of a text stands for, or null, and the length of the mark.</summary>
+    internal static (REnc Enc, int Length) ByteOrderMark(ReadOnlySpan<byte> text) =>
+        text switch
+        {
+            [0xEF, 0xBB, 0xBF, ..] => (REnc.Utf8, 3),
+            [0xFF, 0xFE, 0, 0, ..] => (REnc.Find("UTF-32LE"), 4),
+            [0xFF, 0xFE, ..] => (REnc.Find("UTF-16LE"), 2),
+            [0xFE, 0xFF, ..] => (REnc.Find("UTF-16BE"), 2),
+            [0, 0, 0xFE, 0xFF, ..] => (REnc.Find("UTF-32BE"), 4),
+            _ => (null, 0),
+        };
+
+    /// <summary>Makes \r\n and \r into \n.</summary>
+    internal static byte[] UniversalNewlines(ReadOnlySpan<byte> text)
+    {
+        if (!text.Contains((byte)'\r'))
+            return text.ToArray();
+        var lines = new List<byte>(text.Length);
+        for (int i = 0; i < text.Length; i++)
+            if (text[i] != '\r')
+                lines.Add(text[i]);
+            else if (i + 1 == text.Length || text[i + 1] != '\n')
+                lines.Add((byte)'\n');
+        return [.. lines];
     }
 
     static REnc CompatibleEnc(Value a, Value b)
@@ -449,8 +527,16 @@ public static partial class RT
     {
         if (v.O is REnc e)
             return e;
-        var n = ToStr(v).ToString();
+        var name = ToStr(v);
+        CheckEncodingName(name);
+        var n = name.ToString();
         return REnc.Find(n) ?? throw Err(CArgumentError, "unknown encoding name - " + n);
+    }
+
+    static void CheckEncodingName(RString name)
+    {
+        if (!name.Enc.AsciiCompatible)
+            throw Err(CArgumentError, "invalid encoding name (non ASCII)");
     }
 
     public static RString AsciiStr(string s) => new(s) { Enc = REnc.Ascii };
@@ -465,8 +551,26 @@ public static partial class RT
     }
 
     /// <summary>Transcodes; handles invalid:, undef:, replace:, fallback:, xml: and newline options.</summary>
-    public static RString Transcode(RString s, REnc from, REnc to, RHash opt)
+    public static RString Transcode(RString s, REnc from, REnc to, RHash opt) => Transcode(s, from, to, opt, null);
+
+    /// <summary>Where a conversion met a character that it cannot convert.</summary>
+    internal sealed class BadCharacter
     {
+        public RubyError Error; // null if there was none
+        public int At,
+            Length;
+    }
+
+    /// <param name="bad">If not null, an error is not raised but stored here, and what was converted before is returned.</param>
+    internal static RString Transcode(RString s, REnc from, REnc to, RHash opt, BadCharacter bad)
+    {
+        bool Stop(RubyError error, int at, int length)
+        {
+            if (bad == null)
+                throw error;
+            (bad.Error, bad.At, bad.Length) = (error, at, length);
+            return true;
+        }
         Value O(string k) => opt != null && opt.Try(RSymbol.Get(k), out var v) ? v : Nil;
         bool badReplace = O("invalid").O == RSymbol.Get("replace"),
             undefReplace = O("undef").O == RSymbol.Get("replace");
@@ -478,7 +582,7 @@ public static partial class RT
         var fallback = undefReplace && !O("replace").IsNil ? Nil : O("fallback");
         var replacement = O("replace").IsNil ? null : ToStr(O("replace"));
         if (
-            from.Net == null
+            from.Net == null && from != REnc.Binary
             || to.Net == null
             || from.Dummy && from.Name is "UTF-7"
             || to.Dummy && to.Name is "UTF-7"
@@ -518,8 +622,8 @@ public static partial class RT
                 try
                 {
                     u =
-                        from == REnc.Binary && s.B[i] >= 0x80
-                            ? null
+                        from == REnc.Binary
+                            ? s.B[i] < 0x80 ? ((char)s.B[i]).ToString() : null
                             : from.Net.GetString(s.B, i, n);
                     undefined = u == null;
                 }
@@ -531,8 +635,8 @@ public static partial class RT
             {
                 if (from.Kind == REnc.Shape8.Utf8 && n == 1)
                     n = BadPrefix(s, i);
-                if (!badReplace)
-                    throw InvalidBytes(s, i, n, from, to);
+                if (!badReplace && Stop(InvalidBytes(s, i, n, from, to), i, n))
+                    break;
                 Replace();
                 i += n;
                 continue;
@@ -587,11 +691,11 @@ public static partial class RT
                 Put($"&#x{Rune.GetRuneAt(u, 0).Value:X};");
             else if (undefReplace)
                 Replace();
-            else
-                throw Undefined(ch, u, from, to);
+            else if (Stop(Undefined(ch, u, from, to), i, n))
+                break;
             i += n;
         }
-        if (xml.O == RSymbol.Get("attr"))
+        if (xml.O == RSymbol.Get("attr") && bad?.Error == null)
             Put("\"");
         var res = new RString(o.ToArray()) { Enc = to };
         var nl = O("newline");
@@ -613,6 +717,10 @@ public static partial class RT
     }
 
     // how many bytes of a broken UTF-8 sequence belong together ("\xE3\x81" + "a" is one error, not two)
+    /// <summary>How many bytes Transcode takes at once: a character, or what is wrong.</summary>
+    internal static int UnitLength(RString s, int i) =>
+        s.Enc.Len(s.B, i, s.L, out bool ok) is var n && !ok && n == 1 && s.Enc.Kind == REnc.Shape8.Utf8 ? BadPrefix(s, i) : n;
+
     static int BadPrefix(RString s, int i)
     {
         Rune.DecodeFromUtf8(s.B.AsSpan(i, s.L - i), out _, out int n);

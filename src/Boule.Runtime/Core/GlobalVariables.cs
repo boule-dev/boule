@@ -122,8 +122,7 @@ public static partial class RT
             outputSeparator = new(),
             outputField = new(),
             program = new(V("main")),
-            debug = new(false),
-            line = new(0L);
+            debug = new(false);
         Define(["$/", "$-0"], () => recordSeparator.Value, (name, v) =>
         {
             StringOnly(name, v);
@@ -139,7 +138,7 @@ public static partial class RT
                     ? v
                     : throw Err(CTypeError, $"value of {name} must be String or Regexp")
         );
-        Define(["$."], () => line.Value, (_, v) => line.Value = ToLong(v));
+        Define(["$."], () => lastLineNumber, (_, v) => lastLineNumber = ToLong(v));
         Define(["$DEBUG", "$-d"], () => debug.Value, (_, v) => debug.Value = v);
         Define(["$VERBOSE", "$-v", "$-w"], () => Verbose, (_, v) => Verbose = v.IsNil ? v : Truthy(v));
         Define(["$-W"], () => (long)WarningLevel);
@@ -154,7 +153,7 @@ public static partial class RT
             Define([name], () => false);
         Define(["$*"], () => CObject.K.TryGetValue("ARGV", out var arguments) ? arguments : Nil);
         Define(["$<"], () => CObject.K.TryGetValue("ARGF", out var files) ? files : Nil);
-        Define(["$FILENAME"], () => V("-"));
+        Define(["$FILENAME"], () => currentName.Value);
         Define(["$_"], () => lastLine?.Read() ?? Nil, (name, v) => (lastLine ??= new()).Write(name, v));
         Define(["$?"], () => lastStatus ?? Nil);
         Define(["$~"], () => LastMatch, (_, v) =>
