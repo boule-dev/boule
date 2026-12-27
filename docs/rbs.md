@@ -24,10 +24,10 @@ A DLL keeps what was chosen when it was built. The choice covers all files that 
 ## Which types count
 
 [Inline comments](https://github.com/ruby/rbs/blob/master/docs/inline.md) of a `def`: `#: (String) -> Integer` or `# @rbs` directly above it, or
-`#: Integer` behind it for what it returns. `# @rbs skip` leaves a method out. Files in `sig/` are not read, and neither are types of
+`#: Integer` behind it for what it returns. A `#:` can go on in lines that start with `#|`, as in Sorbet. `# @rbs skip` leaves a method out. Files in `sig/` are not read, and neither are types of
 attributes, variables, constants and blocks.
 
-A comment that is no valid type, or does not fit the parameters, is a warning (BOULE0006 in a `.rbproj`, where those of gems are not shown), and the method has no checks. The names in
+A comment that is no valid type, or does not fit the parameters, is a warning (BOULE0006 in a `.rbproj`), and the method has no checks. Those of gems are only shown if `$VERBOSE` was set to true before, and never in a build. The names in
 `(Integer price, String note)` may differ from those of the parameters, but not name another one: then the type is probably out of date.
 RDoc's `#:nodoc:` and the like are no types, and neither is `# @rbs override`.
 
@@ -38,7 +38,7 @@ RDoc's `#:nodoc:` and the like are no types, and neither is `# @rbs override`.
 - `Array[Integer]`: any Array. The elements are not looked at, as that would take long and they can change later. The same goes for all other type
   arguments, for tuples (`[Integer, String]`, an Array), records (a Hash) and `^(Integer) -> String` (a Proc).
 - Literals such as `:left | :right`, `singleton(Foo)`, `self`, `instance` and `bool` are compared as they are.
-- `untyped`, `void`, `top`, type parameters, interfaces (`_Each[T]`) and aliases (`string`) fit everything. The last three only exist in RBS.
+- `untyped`, `void`, `top`, type parameters (`# @rbs generic T` or `#: [T]` above the class), interfaces (`_Each[T]`) and aliases (`string`) fit everything. The last three only exist in RBS.
 - .NET types: objects of that type, and Ruby values that Boule converts to it.
 - A class that does not exist when the method is called has no instances, so nothing fits. The same goes for one that an `autoload` has not
   loaded yet. The check does not load it.

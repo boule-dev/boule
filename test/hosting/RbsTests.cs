@@ -92,6 +92,11 @@ public class RbsTests
     [InlineData("# @rbs generic T\n#: (T) -> T\ndef a(x) = x", "o.a(1)", "1")]
     [InlineData("# @rbs override\ndef a(x) = x", "o.a(1)", "1")]
     [InlineData("#: call-seq:\ndef a(x) = x", "o.a(1)", "1")]
+    [InlineData("#: (\n#|   Integer,\n#|   ?String? name\n#| ) -> Integer\ndef a(x, name = nil) = x", "o.a(1, 2)", "a: name has to be String?, not Integer")]
+    [InlineData("#: (Integer,\n#| ?k: Integer) ->\n#| String\ndef a(x, k: 1) = x", "o.a(1)", "a has to return String, not Integer")]
+    [InlineData("#: (Integer) -> void\n#: (String) ->\n#|  void\n# text\ndef a(x) = x", "o.a(:a)", "a: x has to be Integer | String, not Symbol")]
+    [InlineData("# @rbs %a{pure}\ndef a #: String\n1\nend", "o.a", "a has to return String, not Integer")]
+    [InlineData("# @rbs %a{pure} %a(b)\n#: () -> String\ndef a = 1", "o.a", "a has to return String, not Integer")]
     public void FindsTheComments(string methods, string call, string expected) => Assert.Equal(expected, Run(methods, call));
 
     /// <summary>Such methods become part of their callers, together with the checks.</summary>
@@ -176,6 +181,41 @@ public class RbsTests
         Assert.StartsWith("rbs.rb:11:in 'Object#rbs_line'", e.RubyBacktrace[0]);
         Assert.StartsWith("rbs.rb:14:", e.RubyBacktrace[1]);
     }
+
+    [Theory]
+    [InlineData("lib", false, true)]
+    [InlineData("gems/cart", false, true)] // a directory of the project
+    [InlineData("gems/cart-1.0/lib", false, false)]
+    [InlineData("gems/cart-1.0/lib", true, true)]
+    [InlineData("bundler/gems/cart-0123456789ab/lib", false, false)]
+    public void WarnsOfWrongTypesUnlessTheyAreInAGem(string directory, bool verbose, bool warns)
+    {
+        var root = Directory.CreateTempSubdirectory("boule").FullName;
+        try
+        {
+            var file = Path.Combine(Directory.CreateDirectory(Path.Combine(root, directory)).FullName, "cart.rb");
+            File.WriteAllText(file, "#: (Integer) ->\ndef rbs_wrong(x) = 1\n");
+            var printed = Ruby.Eval<string>(
+                $"require 'stringio'; old = $stderr, $VERBOSE; $stderr = StringIO.new; $VERBOSE = {(verbose ? "true" : "false")}\n"
+                    + $"begin; load '{file}'; $stderr.string; ensure; $stderr, $VERBOSE = old; end"
+            );
+            Assert.Equal(warns, printed.Contains("the types of rbs_wrong are not checked"));
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("#: [Value]\nclass In", "Value", true)]
+    [InlineData("#: [K = Hash[String, Integer], out V < Object]\n# text\nmodule In", "V", true)]
+    [InlineData("#: [A,\n#|  Value]\n\nclass In", "A", true)]
+    [InlineData("#: [A,\n#|  Value]\n\nclass In", "Value", true)]
+    [InlineData("#: [K = Hash[String, Integer], out V < Object]\nclass In", "Integer", false)]
+    [InlineData("#: [Value, String]\nattr_reader :a\nclass In", "Value", false)] // the type of an attribute
+    public void KnowsTheTypeParametersOfClasses(string declaration, string type, bool fits) =>
+        Assert.Equal(fits ? "1" : "TypeError", Run($"{declaration}\n#: ({type}) -> void\ndef self.b(x) = 1\nend", "o.class::In.b('') rescue $!.class"));
 
     [Fact]
     public void CanBeTurnedOff()

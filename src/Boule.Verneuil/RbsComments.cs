@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Boule.Verneuil;
 
@@ -6,7 +7,7 @@ namespace Boule.Verneuil;
 /// The comments of a file that hold RBS types: <c>#: (String) -> Integer</c> and <c># @rbs</c>. The rules for which comment belongs to
 /// which method are those of RBS::InlineParser. All lines are counted from 1 at the start of the source.
 /// </summary>
-sealed class RbsComments
+sealed partial class RbsComments
 {
     readonly byte[] source;
     readonly int[] lineStarts;
@@ -70,10 +71,17 @@ sealed class RbsComments
             int start = line++;
             if (!StartsAnnotation(text))
                 continue;
-            // an annotation goes on in the lines indented further
+            // an annotation goes on in the lines indented further, and as Sorbet has it, in those with #|
             var whole = new StringBuilder(Strip(text));
-            for (; line <= last && Strip(comments[line].Text) is var more && more.StartsWith(' '); line++)
+            for (; line <= last; line++)
+            {
+                var more = Strip(comments[line].Text);
+                if (text.StartsWith(':') && comments[line].Text.StartsWith('|'))
+                    more = " " + more[1..]; // everything stays where it was
+                else if (!more.StartsWith(' '))
+                    break;
                 whole.Append('\n').Append(more);
+            }
             if (Parse(whole.ToString(), start, false) is { } node)
                 all.Add((node, start));
         }
@@ -127,7 +135,9 @@ sealed class RbsComments
         return null;
     }
 
-    /// <summary>The type parameters that classes in this file declare with <c># @rbs generic T</c>.</summary>
+    /// <summary>
+    /// The type parameters that classes in this file declare with <c># @rbs generic T</c>, or as Sorbet has it with <c>#: [T]</c> above them.
+    /// </summary>
     public HashSet<string> TypeParameters()
     {
         var names = new HashSet<string>();
@@ -139,7 +149,56 @@ sealed class RbsComments
                         .SkipWhile(w => w is "unchecked" or "in" or "out")
                         .FirstOrDefault() ?? ""
                 );
+        foreach (var (line, c) in comments)
+            if (!c.Trailing && SorbetParameters().Match(c.Text + Continued(line)) is { Success: true } m && IsAboveModule(line))
+                foreach (var one in SplitList(m.Groups[1].Value))
+                    names.Add(ParameterName().Match(one).Groups[1].Value);
         return names;
+    }
+
+    /// <summary>What the lines with #| below add to an annotation.</summary>
+    string Continued(int line)
+    {
+        var more = new StringBuilder();
+        while (comments.TryGetValue(++line, out var c) && !c.Trailing && c.Text.StartsWith('|'))
+            more.Append(' ').Append(c.Text.AsSpan(1));
+        return more.ToString();
+    }
+
+    [GeneratedRegex(@"^:\s*\[(.*)\]\s*$", RegexOptions.Singleline)]
+    private static partial Regex SorbetParameters();
+
+    // `unchecked out Elem < Object = String`
+    [GeneratedRegex(@"^\s*(?:unchecked\s+)?(?:(?:in|out)\s+)?(\w*)")]
+    private static partial Regex ParameterName();
+
+    /// <summary>Above anything else, <c>#: [Integer, String]</c> is a type.</summary>
+    bool IsAboveModule(int line)
+    {
+        while (comments.TryGetValue(line, out var c) && !c.Trailing)
+            line++;
+        if (line > lineStarts.Length)
+            return false;
+        var code = source.AsSpan(lineStarts[line - 1]..).TrimStart(" \t\r\n"u8);
+        return code.StartsWith("class "u8) || code.StartsWith("module "u8);
+    }
+
+    /// <summary>The parts between the commas that are not in brackets.</summary>
+    static IEnumerable<string> SplitList(string list)
+    {
+        int depth = 0,
+            start = 0;
+        for (int i = 0; i < list.Length; i++)
+            if (list[i] is '[' or '(' or '{')
+                depth++;
+            else if (list[i] is ']' or ')' or '}')
+                depth--;
+            else if (list[i] == ',' && depth == 0)
+            {
+                yield return list[start..i];
+                start = i + 1;
+            }
+        yield return list[start..];
     }
 
     static string Strip(string comment) => comment.StartsWith(' ') ? comment[1..] : comment;
@@ -149,7 +208,12 @@ sealed class RbsComments
         || Strip(comment) is var s
             && s.StartsWith("@rbs")
             && (s.Length == 4 || !(char.IsLetterOrDigit(s[4]) || s[4] == '_'))
-            && s.AsSpan(4).Trim() is not "override"; // from rbs-inline: the type is that of the method in the superclass
+            && s.AsSpan(4).Trim() is not "override" // from rbs-inline: the type is that of the method in the superclass
+            && !OnlyNotes().IsMatch(s);
+
+    /// <summary>Such as <c>@rbs %a{pure}</c>, which says something else about the method than its type.</summary>
+    [GeneratedRegex(@"^@rbs(\s+%a(\{[^}]*\}|\([^)]*\)|\[[^\]]*\]|<[^>]*>|\|[^|]*\|))+\s*$")]
+    private static partial Regex OnlyNotes();
 
     /// <summary>Whether it is one for RDoc, such as <c>#:nodoc:</c> or <c>#: call-seq:</c>.</summary>
     static bool IsDirective(string comment)

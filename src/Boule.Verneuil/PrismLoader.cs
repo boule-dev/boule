@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using Boule.Runtime;
 
 namespace Boule.Verneuil;
@@ -32,6 +33,10 @@ public unsafe partial class Loader
     int l0;
     List<(int Start, int Length)> comments;
     List<Node> regexps; // the literals to check, or null
+
+    /// <summary>Where RubyGems and Bundler put gems: gems/rack-3.2.4/ and bundler/gems/rack-0123456789ab/.</summary>
+    [GeneratedRegex(@"[\\/](gems[\\/][^\\/]+-\d[^\\/]*|bundler[\\/]gems[\\/][^\\/]+)[\\/]")]
+    private static partial Regex InGem();
 
     /// <param name="comments">Receives where the comments are, in bytes.</param>
     /// <param name="known">The source was compiled before, so there is no need to check it.</param>
@@ -110,7 +115,8 @@ public unsafe partial class Loader
                 root,
                 source,
                 comments,
-                (at, text) => root.HasWarned |= !known && RT.WarnOfSource($"{file}:{at + line - 1}", text, false)
+                // who uses a gem cannot do anything about it
+                (at, text) => root.HasWarned |= !known && RT.WarnOfSource($"{file}:{at + line - 1}", text, onlyVerbose: file != null && InGem().IsMatch(file))
             );
         return root;
     }
