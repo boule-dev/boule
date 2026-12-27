@@ -394,6 +394,14 @@ extension. A program with the gem installed gets the same files: for engines it 
   next popen reaps them.
 - Methods that only raise NotImplementedError are marked `Code.Unimplemented`, and `respond_to?` does not see them.
 
+Sockets are in `Sockets.cs`, `SocketNames.cs` (names and addresses) and `socket.so.rb` of the standard library. CRuby's own `socket.rb` is on top.
+
+- The C# part, `Boule::Sock`, has system calls only and gives errors as negative numbers. Classes, conversions and error messages are in Ruby.
+- A socket is an `IoFile` with two streams for one descriptor, so a thread can read while another writes. Descriptors are always non-blocking, and what waits
+  goes through `WaitForIo`, so `Thread#raise`, `Timeout` and `close` end it.
+- `getaddrinfo` cannot be interrupted. It has a thread of its own, and whoever waits for it can leave.
+- `poll` never says that a listening socket can be read, but `read` is an error at once. `IoFile.Listens` is for that.
+
 `IO::Buffer` is in `BufferMemory.cs` and `BufferMethods.cs`.
 
 - A program may free or resize a buffer while another thread uses it. In CRuby its lock prevents that. Here `BufferPart`, which says what bytes a buffer has, is

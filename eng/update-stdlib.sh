@@ -15,6 +15,9 @@ lib/erb
 lib/fileutils.rb
 lib/find.rb
 lib/forwardable.rb
+lib/ipaddr.rb
+lib/net
+lib/open-uri.rb
 lib/open3.rb
 lib/open3/version.rb
 lib/optionparser.rb
@@ -24,6 +27,7 @@ lib/pathname.rb
 lib/pp.rb
 lib/prettyprint.rb
 lib/random
+lib/resolv.rb
 lib/rubygems/dependency.rb
 lib/rubygems/deprecate.rb
 lib/rubygems/errors.rb
@@ -62,6 +66,7 @@ cp "$WORK/pathname_builtin.rb" "$TO/pathname_builtin.rb"
 mkdir "$TO/strscan"
 cp "$WORK/ext/strscan/lib/strscan/strscan.rb" "$TO/strscan/strscan.rb"
 cp "$WORK/ext/date/lib/date.rb" "$TO/date.rb"
+cp "$WORK/ext/socket/lib/socket.rb" "$TO/socket.rb"
 cp -R "$WORK/ext/digest/lib/." "$TO"
 cp -R "$WORK/ext/digest/sha2/lib/." "$TO/digest"
 cp -R "$WORK/ext/psych/lib/." "$TO"

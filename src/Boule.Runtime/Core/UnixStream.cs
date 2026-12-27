@@ -108,6 +108,9 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     /// <summary>For standard output and error: Write is one call, and nothing interrupts it.</summary>
     public bool Steady { get; init; }
 
+    /// <summary>Whether this is a socket that waits for connections. Read then fails instead of waiting.</summary>
+    public bool Listens { get; set; }
+
     static IOException Failure(int error) => new(Marshal.GetPInvokeErrorMessage(error), error);
 
     /// <summary>Makes the threads that wait in Read and Write return, with nothing done. Until Resume, others do not wait either.</summary>
@@ -253,7 +256,7 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         Overtaken = false;
         if (to.IsEmpty)
             return 0;
-        while (!Overtaken && (!Waits || WaitFor(Readable)))
+        while (!Overtaken && (!Waits || Listens || WaitFor(Readable)))
         {
             var n = UnixRead(Handle, ref MemoryMarshal.GetReference(to), to.Length);
             if (n >= 0)
@@ -398,11 +401,14 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     public override void Write(ReadOnlySpan<byte> from)
     {
         // a pipe that can be written has room for that much, so write does not wait, where nothing could wake it
-        const int part = 4096;
+        const int part = 4096,
+            getFlags = 3;
+        // where write never waits, as with sockets, the system takes as much as it has room for
+        bool careful = from.Length > part && Waits && (UnixControl((int)Handle.DangerousGetHandle(), getFlags, 0) & NonBlocking) == 0;
         int done = Written = 0; // the handler of a signal may call this, too
         while (!from.IsEmpty && !Handle.IsClosed && (!Waits || WaitFor(Writable)))
         {
-            var n = UnixWrite(Handle, ref MemoryMarshal.GetReference(from), Waits ? Math.Min(part, from.Length) : from.Length);
+            var n = UnixWrite(Handle, ref MemoryMarshal.GetReference(from), careful ? Math.Min(part, from.Length) : from.Length);
             if (n >= 0)
             {
                 Written = done += (int)n;

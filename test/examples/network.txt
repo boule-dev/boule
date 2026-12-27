@@ -1,0 +1,6 @@
+tea -> aet
+bread -> daerb
+GET /menu?day=1
+POST /orders two teas
+404 Not Found: Net::HTTPNotFound
+Errno::ECONNREFUSED

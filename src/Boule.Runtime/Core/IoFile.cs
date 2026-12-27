@@ -191,6 +191,14 @@ public sealed class IoFile : Stream
         }
     }
 
+    /// <summary>For a socket that listens for connections: reading is an error at once, for which `poll` would wait forever.</summary>
+    internal void Listens()
+    {
+        foreach (var stream in Streams)
+            if (stream is UnixStream unix)
+                unix.Listens = true;
+    }
+
     public bool IsClosed => closed || Closing;
     bool Closing => Volatile.Read(ref closes) != 0;
     public REnc ReadEncoding => Enc ?? RT.DefaultExternal;
@@ -471,11 +479,41 @@ public sealed class IoFile : Stream
         }
     }
 
+    /// <summary>For a socket, where one descriptor is for both directions: what is left of it can only be written to.</summary>
+    /// <param name="shut">Tells the system. A thread that waits for input then gets the end of it.</param>
+    internal void EndReading(Action shut)
+    {
+        shut();
+        using (Hold(reading))
+        {
+            Reads = false;
+            raw.Clear();
+            text.Clear();
+            lastWasCr = false;
+        }
+    }
+
+    /// <summary>The same for the other direction, after writing what is still here.</summary>
+    internal void EndWriting(Action shut)
+    {
+        using (Hold(writing))
+            try
+            {
+                WritePending("fptr_finalize_flush");
+            }
+            finally
+            {
+                shut();
+                (Writes, pending) = (false, 0);
+                Forget();
+            }
+    }
+
     // ---- reading
 
     internal static RubyError ClosedElsewhere() => RT.IoError("stream closed in another thread");
 
-    static RubyError TimedOut() => RT.Err((RClass)RT.CIO.K["TimeoutError"].O, "Blocking operation timed out!");
+    internal static RubyError TimedOut() => RT.Err((RClass)RT.CIO.K["TimeoutError"].O, "Blocking operation timed out!");
 
     /// <summary>How many handlers of signals this thread has run. After another one, the buffers can have changed.</summary>
     static int Trapped => ThreadObj.Known?.Trapped ?? 0;
