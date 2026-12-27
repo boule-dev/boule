@@ -49,7 +49,13 @@ public static partial class RT
                 throw Err(CArgumentError, "couldn't find HOME environment -- expanding '~'");
             return Path.IsPathRooted(home) ? home : throw Err(CArgumentError, "non-absolute home");
         }
-        if (File.Exists("/etc/passwd"))
+        if (OperatingSystem.IsMacOS())
+        {
+            const int home = 5;
+            if (Users.Find(new RString(user), false).O is RArray found)
+                return found.ToArray()[home].O.ToString();
+        }
+        else if (File.Exists("/etc/passwd"))
             foreach (var line in File.ReadLines("/etc/passwd"))
                 if (line.Split(':') is { Length: > 5 } entry && entry[0] == user)
                     return entry[5];
@@ -84,7 +90,7 @@ public static partial class RT
     static (string Path, int Error, string At) FollowLinks(string path, string from, bool lastMayMiss)
     {
         const int notFound = 2, // ENOENT
-            tooManyLinks = 40; // ELOOP, and also how many are too many
+            tooManyLinks = 40;
         if (OperatingSystem.IsWindows())
         {
             path = Expand(path, from);
@@ -125,7 +131,7 @@ public static partial class RT
             if (status.Kind != FileStatus.Link)
                 real = next;
             else if (++links > tooManyLinks)
-                return (null, tooManyLinks, next);
+                return (null, SystemCalls.TooManyLinks, next);
             else
                 Add(new FileInfo(next).LinkTarget);
         }

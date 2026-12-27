@@ -1151,6 +1151,10 @@ public static partial class RT
             LoadLibrary(Str(a));
             return Nil;
         });
+        // for Etc on macOS
+        DA(prim, "find_user", 2, 2, (s, b, a) => Users.Find(a[0], Truthy(a[1])));
+        D1(prim, "all_users", (s, a) => Users.All(Truthy(a)));
+        D0(prim, "temporary_directory", s => Users.TemporaryDirectory() is { } path ? new RString(path) : Nil);
         D1(prim, "value_of_file", (s, a) => ValueOf(Str(a)));
         // methods that CRuby implements once compare equal, although their enumerators know the name they were called by
         DA(prim, "same_methods", 2, -1, (s, b, a) =>

@@ -97,6 +97,60 @@ static class Signals
             return [.. Enumerable.Range(1, Count - 1).Where(n => reactions[n] == Reaction.None)];
     }
 
+    // ---- SIGUSR1 on macOS, which .NET itself needs: see eng/macos-signals.c
+
+    /// <summary>The number of that signal, or 0 on other systems.</summary>
+    static readonly int shared = OperatingSystem.IsMacOS() ? 30 : 0;
+    static bool sharedInUse;
+
+    [DllImport("rbs", SetLastError = true)]
+    static extern int boule_react_to_usr1(int how);
+
+    [DllImport("libc", EntryPoint = "read", SetLastError = true)]
+    static extern nint UnixRead(int file, out byte to, nint count);
+
+    /// <summary>The signal if the program ignores it, which child processes cannot see: for the system there is still a handler. Otherwise 0.</summary>
+    internal static int IgnoredHere
+    {
+        get
+        {
+            lock (reactions)
+                return shared != 0 && sharedInUse && reactions[shared] == Reaction.Ignore ? shared : 0;
+        }
+    }
+
+    static void InstallShared(Reaction reaction)
+    {
+        const int byDefault = 0,
+            ignore = 1,
+            catches = 2;
+        int file = -1;
+        try
+        {
+            file = boule_react_to_usr1(
+                reaction switch
+                {
+                    Reaction.System => byDefault,
+                    Reaction.Catch => catches,
+                    _ => ignore,
+                }
+            );
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+        if (file < 0)
+            throw Failed(shared);
+        if (sharedInUse)
+            return;
+        sharedInUse = true;
+        new Thread(() =>
+        {
+            const int interrupted = 4; // EINTR
+            while (UnixRead(file, out _, 1) is var n && (n > 0 || n < 0 && Marshal.GetLastPInvokeError() == interrupted))
+                if (n > 0)
+                    Arrived(shared);
+        }) { IsBackground = true, Name = "SIGUSR1" }.Start();
+    }
+
     static RubyError Failed(int signal) => SystemError(22, "- SIG" + (SignalName(signal) ?? signal.ToString())); // EINVAL
 
     /// <summary>
@@ -109,6 +163,12 @@ static class Signals
     {
         if (SignalName(signal) is "KILL" or "STOP")
             throw Failed(signal);
+        if (signal == shared)
+        {
+            InstallShared(reaction);
+            reactions[signal] = reaction;
+            return;
+        }
         if (reaction is Reaction.System or Reaction.Catch && replaced[signal] is { } original)
         {
             UnixReact(signal, original, 0);
@@ -164,7 +224,7 @@ static class Signals
                 Replace(abort, ByDefault);
             for (int n = 1; n < Count; n++)
                 // a program that nohup starts goes on to ignore SIGHUP
-                if (SignalName(n) is { } name && caught.Contains(name) && registrations[n] == null)
+                if (SignalName(n) is { } name && caught.Contains(name) && registrations[n] == null && (n != shared || !sharedInUse))
                     if (IsIgnored(n))
                         reactions[n] = Reaction.Ignore;
                     else
@@ -194,19 +254,22 @@ static class Signals
 
     static void Arrived(int signal, PosixSignalContext context)
     {
-        context.Cancel = true;
+        context.Cancel = Arrived(signal);
+    }
+
+    /// <summary>False if the system is to do what it does by default.</summary>
+    static bool Arrived(int signal)
+    {
         long since = Interlocked.CompareExchange(ref waitingSince[signal], Stopwatch.GetTimestamp(), 0);
         // somebody presses Ctrl-C again, because the main thread is in a long call of .NET code and does not react. If it runs another
         // handler, it only has not got to this one yet
         if (since != 0 && ThreadObj.Main is not { Traps: true } && handlers[signal] == null && SignalName(signal) == "INT" && Stopwatch.GetElapsedTime(since).TotalSeconds > 1)
-        {
-            context.Cancel = false;
-            return;
-        }
+            return false;
         if (Embedded)
             RunHere(signal);
         else
             ThreadObj.Main?.Interrupt(signal);
+        return true;
     }
 
     /// <summary>In a .NET program the main thread may never run Ruby code again, so the handler runs here.</summary>
@@ -275,15 +338,20 @@ static class Signals
     /// <summary>For Process.kill with the own process: true if there is nothing left to do, because the program itself reacts, or ignores it.</summary>
     internal static bool SendToSelf(int signal)
     {
-        if (signal is <= 0 or >= Count || ThreadObj.Current != ThreadObj.Main)
+        if (signal is <= 0 or >= Count || ThreadObj.Current != ThreadObj.Main && signal != shared)
             return false;
         if (SignalName(signal) is "SEGV" or "BUS" or "KILL" or "ILL" or "FPE" or "STOP")
             return false;
         Reaction reaction;
         lock (reactions)
-            reaction = Embedded && registrations[signal] == null && reactions[signal] == Reaction.Catch ? Reaction.System : reactions[signal];
+        {
+            bool registered = signal == shared ? sharedInUse : registrations[signal] != null;
+            reaction = Embedded && !registered && reactions[signal] == Reaction.Catch ? Reaction.System : reactions[signal];
+        }
         if (reaction == Reaction.Catch)
             ThreadObj.Main.Interrupt(signal);
+        if (reaction == Reaction.System && signal == shared) // the handler would take it for one of .NET's own
+            DieOf(signal);
         return reaction != Reaction.System;
     }
 

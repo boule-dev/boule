@@ -6,20 +6,11 @@ namespace Boule.Runtime;
 /// <summary>IO methods that are about the descriptor: pipe, reopen, fcntl and the like.</summary>
 public static partial class RT
 {
-    [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
-    static extern int UnixControl(SafeFileHandle file, int command, nint argument);
-
-    [DllImport("libc", EntryPoint = "ioctl", SetLastError = true)]
-    static extern int UnixDeviceControl(SafeFileHandle file, nuint request, nint argument);
+    /// <summary>fcntl.</summary>
+    static int UnixControl(SafeFileHandle file, int command, nint argument) => SystemCalls.Control((int)file.DangerousGetHandle(), command, argument);
 
     [DllImport("libc", EntryPoint = "posix_fadvise")]
     static extern int UnixAdvise(SafeFileHandle file, long offset, long length, int advice);
-
-    [DllImport("libc", EntryPoint = "pipe2", SetLastError = true)]
-    static extern unsafe int UnixPipe(int* ends, int flags);
-
-    [DllImport("libc", EntryPoint = "dup3", SetLastError = true)]
-    static extern int UnixDupTo(SafeFileHandle from, SafeFileHandle to, int flags);
 
     const int GetDescriptorFlags = 1, // F_GETFD
         SetDescriptorFlags = 2, // F_SETFD
@@ -28,12 +19,11 @@ public static partial class RT
     /// <summary>A new pipe that child processes do not inherit: its end for reading and the one for writing.</summary>
     internal static unsafe (SafeFileHandle Reads, SafeFileHandle Writes) OpenPipe()
     {
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
             throw NotHere("pipe");
-        const int closeOnExec = 0x80000; // O_CLOEXEC
         var ends = stackalloc int[2];
         bool collected = false;
-        while (UnixPipe(ends, closeOnExec) != 0)
+        while (SystemCalls.Pipe(ends) != 0)
             if (Marshal.GetLastPInvokeError() is var error && !FreeDescriptors(error, ref collected))
                 throw SystemError(error, "");
         return (new(ends[0], true), new(ends[1], true));
@@ -64,7 +54,7 @@ public static partial class RT
     /// <param name="like">What the IO is like afterwards. It keeps its own descriptor.</param>
     static void ReplaceDescriptor(IoObj io, IoFile old, IoFile like, SafeFileHandle with)
     {
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
             throw NotHere("reopen");
         int number = (int)HandleOf(old).DangerousGetHandle();
         bool standard = old.Inner is StandardStream;
@@ -73,12 +63,11 @@ public static partial class RT
             old.FlushOutput();
             old.Inner.Flush();
         }
-        const int closeOnExec = 0x80000, // O_CLOEXEC
-            busy = 16; // EBUSY: another thread is opening this number
+        const int busy = 16; // EBUSY: another thread is opening this number
         void Replace() =>
             WithHandle(old, to =>
             {
-                while (UnixDupTo(with, to, number <= 2 ? 0 : closeOnExec) < 0)
+                while (SystemCalls.DupTo((int)with.DangerousGetHandle(), (int)to.DangerousGetHandle(), number <= 2) < 0)
                     if (Marshal.GetLastPInvokeError() is not (4 or busy) and var error)
                         throw SystemError(error, like.Path == null ? "" : "- " + like.Path);
                 return 0;
@@ -241,7 +230,7 @@ public static partial class RT
             const int usual = 256;
             // the number says how many bytes the system wants, if it is a new one
             int room = request > 0xFFFF ? Math.Max(usual, (int)(request >> 16 & 0x3FFF)) : usual;
-            return Control(OpenFileOf(s), a.Length > 1 ? a[1] : Nil, room, (handle, argument) => UnixDeviceControl(handle, request, argument));
+            return Control(OpenFileOf(s), a.Length > 1 ? a[1] : Nil, room, (handle, argument) => SystemCalls.DeviceControl((int)handle.DangerousGetHandle(), request, argument));
         });
         DA(io, "advise", 1, 3, (s, b, a) =>
         {

@@ -49,6 +49,9 @@ public static partial class RT
         public static extern int lchown(string path, uint user, uint group);
 
         [DllImport("libc", SetLastError = true)]
+        public static extern int symlink([MarshalAs(UnmanagedType.LPUTF8Str)] string to, [MarshalAs(UnmanagedType.LPUTF8Str)] string link);
+
+        [DllImport("libc", SetLastError = true)]
         public static extern int fchown(Microsoft.Win32.SafeHandles.SafeFileHandle file, uint user, uint group);
 
         [DllImport("libc", SetLastError = true)]
@@ -205,7 +208,7 @@ public static partial class RT
     ];
 
     static FileStatus StatusOf(IoFile file) =>
-        OperatingSystem.IsLinux() ? WithHandle(file, FileStatus.Of)
+        !OperatingSystem.IsWindows() ? WithHandle(file, FileStatus.Of)
         : file.Path is { } path ? FileStatus.Of(path)
         : throw NotHere("fstat");
 
@@ -492,7 +495,7 @@ public static partial class RT
                 return new RString("#<File::Stat: uninitialized>");
             var parts = fileNumbers
                 .Where(n => status.More != null || n.Name is "mode" or "size")
-                .Concat(fileTimes[..3])
+                .Concat(OperatingSystem.IsMacOS() ? fileTimes : fileTimes[..3])
                 .Select(n =>
                 {
                     var v = n.Of(status);

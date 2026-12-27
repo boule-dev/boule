@@ -127,12 +127,17 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     [DllImport("libc", EntryPoint = "gettid")]
     static extern int UnixThreadId();
 
+    [DllImport("libc", EntryPoint = "pthread_threadid_np")]
+    static extern int MacThreadId(nint thread, out ulong id);
+
     static long OwnId()
     {
         try
         {
             if (OperatingSystem.IsLinux())
                 return UnixThreadId();
+            if (OperatingSystem.IsMacOS() && MacThreadId(0, out ulong id) == 0)
+                return (long)id;
         }
         catch (EntryPointNotFoundException) { }
         return Environment.CurrentManagedThreadId;

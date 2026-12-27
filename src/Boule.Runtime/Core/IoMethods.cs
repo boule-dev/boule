@@ -6,12 +6,6 @@ namespace Boule.Runtime;
 /// <summary>IO and File objects, except for what takes a block, which is in prelude.rb.</summary>
 public static partial class RT
 {
-    [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
-    static extern int UnixControl(int file, int command, int argument);
-
-    [DllImport("libc", EntryPoint = "dup", SetLastError = true)]
-    static extern int UnixDup(SafeFileHandle file);
-
     [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
     static extern int UnixLock(SafeFileHandle file, int operation);
 
@@ -192,7 +186,7 @@ public static partial class RT
         if (OperatingSystem.IsWindows())
             throw NotHere("fcntl");
         const int getFlags = 3;
-        int open = number is < 0 or > int.MaxValue ? -1 : UnixControl((int)number, getFlags, 0);
+        int open = number is < 0 or > int.MaxValue ? -1 : SystemCalls.Control((int)number, getFlags, 0);
         if (open < 0)
             throw SystemError(9, ""); // EBADF
         (bool Reads, bool Writes) Access(int flags) => ((flags & WriteOnly) == 0, (flags & (WriteOnly | ReadWrite)) != 0);
@@ -240,11 +234,10 @@ public static partial class RT
 
     static SafeFileHandle CopyHandle(SafeFileHandle handle)
     {
-        const int duplicate = 1030; // F_DUPFD_CLOEXEC, on Linux
         bool collected = false;
         while (true)
         {
-            int number = OperatingSystem.IsLinux() ? UnixControl((int)handle.DangerousGetHandle(), duplicate, 0) : UnixDup(handle);
+            int number = UnixControl(handle, SystemCalls.DuplicateCloseOnExec, 0);
             if (number >= 0)
                 return new(number, true);
             int error = Marshal.GetLastPInvokeError();
@@ -886,12 +879,12 @@ public static partial class RT
                 {
                     error = Try(operation | LockNoWait);
                     // whoever is interrupted has no lock, not even the one that this should have replaced: the system takes that first
-                    return error is 11 or 35 ? SlowCall.Run(() => UnixLock(handle, operation), _ => UnixLock(handle, Unlock)) is (< 0, var n) ? n : 0 : error;
+                    return error == SystemCalls.Again ? SlowCall.Run(() => UnixLock(handle, operation), _ => UnixLock(handle, Unlock)) is (< 0, var n) ? n : 0 : error;
                 }
                 while ((error = Try(operation)) == 4) { } // EINTR
                 return error;
             });
-            if (!waits && error is 11 or 35) // EWOULDBLOCK, on macOS 35
+            if (!waits && error == SystemCalls.Again)
                 return false;
             if (error != 0)
                 throw SystemError(error, "@ rb_file_flock - " + f.Path);

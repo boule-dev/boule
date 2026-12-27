@@ -80,7 +80,7 @@ public static partial class RT
             if (a.Length != 1)
                 throw ArgErr(a.Length, 1);
             var command = ToStr(a[0]);
-            return OperatingSystem.IsLinux() ? OutputOf(command) : CommandByNet(command.ToString());
+            return !OperatingSystem.IsWindows() ? OutputOf(command) : CommandByNet(command.ToString());
         });
         Everywhere("system", (s, b, a) => RunAndWait(a));
         Everywhere("spawn", (s, b, a) => (long)Spawn(a));
@@ -134,7 +134,7 @@ public static partial class RT
     /// <returns>The pid is 0 if there is nothing yet, and -1 after an error.</returns>
     static (int Pid, int Status, int Error) WaitFor(int pid, int flags)
     {
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
             throw NotHere("wait");
         while (true)
         {
@@ -152,9 +152,9 @@ public static partial class RT
             const int all = 0, // P_ALL
                 one = 1, // P_PID
                 group = 2, // P_PGID
-                stopped = 2, // WSTOPPED
-                exited = 4, // WEXITED
-                keep = 0x1000000; // WNOWAIT
+                exited = 4; // WEXITED
+            int stopped = OperatingSystem.IsMacOS() ? 8 : 2, // WSTOPPED
+                keep = OperatingSystem.IsMacOS() ? 0x20 : 0x1000000; // WNOWAIT
             var (kind, id) =
                 pid > 0 ? (one, pid)
                 : pid == -1 ? (all, 0)
@@ -193,7 +193,7 @@ public static partial class RT
         {
             var all = new RArray();
             lastStatus = null;
-            while (OperatingSystem.IsLinux())
+            while (!OperatingSystem.IsWindows())
             {
                 var (pid, status, error) = WaitFor(-1, 0);
                 if (pid < 0)
@@ -210,15 +210,14 @@ public static partial class RT
 
     static readonly Lazy<bool> childrenReady = new(() =>
     {
-        const int childEnded = 17; // SIGCHLD
-        SlowCall.StopIgnoring(childEnded); // or the system would throw away how they ended
+        SlowCall.StopIgnoring(OperatingSystem.IsMacOS() ? 20 : 17); // or the system would throw away how they ended
         return true;
     });
 
     /// <summary>Starts a program. If that fails, $? gets the status 127, as from a shell.</summary>
     static Launch.Outcome Start(Launch launch)
     {
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
             throw NotHere("spawn");
         _ = childrenReady.Value;
         launch.Prepare();
@@ -254,7 +253,7 @@ public static partial class RT
     static Value Exec(Value[] a)
     {
         using var launch = Launch.Of(a, true);
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
             throw NotHere("exec");
         if (Embedded)
             throw Err(CNotImpl, "exec() would replace the .NET program that runs this. Use system or spawn");
