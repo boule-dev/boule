@@ -1,4 +1,7 @@
-namespace Boule.Runtime;
+using Boule.Runtime;
+using static Boule.Runtime.RT;
+
+namespace Boule.StandardLibrary;
 
 /// <summary>A StringIO. Copies made by dup share the string and the position, but are closed one by one.</summary>
 public sealed class StringIOObj(RClass c) : RObject(c)
@@ -25,8 +28,8 @@ public sealed class StringIOObj(RClass c) : RObject(c)
     public bool Writes => At.Writes && !ClosedWrite;
 }
 
-/// <summary>StringIO, except for what takes a block, which is in rubylib/stringio.rb. require "stringio" defines it.</summary>
-public static partial class RT
+/// <summary>StringIO, except for what takes a block, which is in lib/stringio.rb.</summary>
+static class StringIO
 {
     static StringIOObj Sio(Value v)
     {
@@ -334,27 +337,10 @@ public static partial class RT
             return io.Text == null || io.Position >= io.Text.L ? Nil : (long)io.Text.B[io.Position++];
     }
 
-    /// <summary>Sets DATA for a main program with __END__. In CRuby this is a File.</summary>
-    /// <param name="end">Where __END__ is.</param>
-    public static void DefineData(byte[] source, int end)
-    {
-        Require(Nil, null, [new RString("stringio")]);
-        int line = source.AsSpan(end).IndexOf((byte)'\n');
-        CObject.K["DATA"] = new StringIOObj((RClass)CObject.K["StringIO"].O)
-        {
-            At = new()
-            {
-                Text = Frozen(new RString(source)),
-                Enc = (REnc)Send(CEncoding, "default_external").O,
-                Position = line < 0 ? source.Length : end + line + 1,
-                Reads = true,
-            },
-        };
-    }
-
-    static void DefineStringIO()
+    public static void Define()
     {
         var c = Cl("StringIO", CObject);
+        c.Allocator = c => new StringIOObj(c);
         c.Inc.Add(CEnumerable);
         c.K["VERSION"] = Frozen(new RString("3.2.0"));
         c.K["MAX_LENGTH"] = (long)int.MaxValue;

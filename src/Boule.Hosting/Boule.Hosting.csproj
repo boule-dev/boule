@@ -5,5 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Verneuil/Boule.Verneuil.csproj" />
+    <!-- only loaded when Ruby requires a part of it that is C# -->
+    <ProjectReference Include="../Boule.StandardLibrary/Boule.StandardLibrary.csproj" />
   </ItemGroup>
 </Project>

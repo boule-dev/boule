@@ -44,9 +44,9 @@ public static partial class RT
     public static Value Big(BigInteger v) =>
         v >= long.MinValue && v <= long.MaxValue ? new Value((long)v) : new RBig(v);
 
-    static bool IsI(Value v) => v.O == null || v.O is RBig;
+    internal static bool IsI(Value v) => v.O == null || v.O is RBig;
 
-    static BigInteger BI(Value v) => v.O == null ? v.N : ((RBig)v.O).V;
+    internal static BigInteger BI(Value v) => v.O == null ? v.N : ((RBig)v.O).V;
 
     static bool IsN(Value v) => IsI(v) || v.IsFlo;
 
@@ -700,22 +700,22 @@ public static partial class RT
     [CompiledCode(1)]
     public static bool IsNil(Value v) => v.IsNil;
 
-    static RClass Cl(string n, RClass s, bool m = false)
+    internal static RClass Cl(string n, RClass s, bool m = false)
     {
         var c = new RClass(n, s, m);
         CObject.K[n] = c;
         return c;
     }
 
-    static void D0(RClass c, string n, F0 f) => Def(c, n, new Bi0(f));
+    internal static void D0(RClass c, string n, F0 f) => Def(c, n, new Bi0(f));
 
-    static void D1(RClass c, string n, F1 f) => Def(c, n, new Bi1(f));
+    internal static void D1(RClass c, string n, F1 f) => Def(c, n, new Bi1(f));
 
-    static void DN(RClass c, string n, FN f) => Def(c, n, new BiN(f));
+    internal static void DN(RClass c, string n, FN f) => Def(c, n, new BiN(f));
 
     static Value V(string s) => new RString(s);
 
-    static RString Frozen(RString s)
+    internal static RString Frozen(RString s)
     {
         s.Frozen = true;
         return s;
@@ -789,11 +789,10 @@ public static partial class RT
                 var n = o switch
                 {
                     IoObj io => new IoObj(c, io.Stream),
-                    StringIOObj => new StringIOObj(c),
                     TimeObj => new TimeObj(c),
                     RStruct r => new RStruct(c, r.Fields),
                     BindObj b => MkBind(b.Variables.Env, b.Variables.Scope, b.Self, b.Home, b.Blk, b.File, b.Line),
-                    _ => new RObject(c),
+                    _ => AllocatorOf(c)?.Invoke(c) ?? new RObject(c),
                 };
                 n.Shape = o.Shape;
                 for (int i = 0; i < n.Shape.Slots; i++)
@@ -915,9 +914,9 @@ public static partial class RT
             Warn(ToS(a));
             return Nil;
         });
-        D0(prim, "define_stringio", s =>
+        D1(prim, "load_library", (s, a) =>
         {
-            DefineStringIO();
+            LoadLibrary(Str(a));
             return Nil;
         });
         // methods that CRuby implements once compare equal, although their enumerators know the name they were called by

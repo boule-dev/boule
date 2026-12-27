@@ -10,7 +10,7 @@
       Include="microsoft.netcore.app.crossgen2.linux-x64"
       Version="[$(BundledNETCoreAppPackageVersion)]"
     />
-    <BouleAssembly Include="boule.dll;Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;boule.prelude.dll" />
+    <BouleAssembly Include="boule.dll;Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;Boule.StandardLibrary.dll;boule.prelude.dll" />
   </ItemGroup>
 
   <!-- build: compile prelude.rb to IL with the compiler that was just built -->

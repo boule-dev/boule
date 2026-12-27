@@ -316,7 +316,7 @@ public static partial class RT
     }
 
     /// <summary>What putc writes: the first character of a String, or a byte.</summary>
-    static RString CharOf(Value v) =>
+    internal static RString CharOf(Value v) =>
         v.O is RString s ? s.Sub(0, s.L == 0 ? 0 : s.CharLen(0)) : new RString([(byte)(ToLong(v) & 255)]);
 
     static Stream Writable(Value io) =>

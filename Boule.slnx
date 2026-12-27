@@ -5,6 +5,7 @@
     <Project Path="src/Boule.Hosting/Boule.Hosting.csproj" />
     <Project Path="src/Boule.Loupe/Boule.Loupe.csproj" />
     <Project Path="src/Boule.Runtime/Boule.Runtime.csproj" />
+    <Project Path="src/Boule.StandardLibrary/Boule.StandardLibrary.csproj" />
     <Project Path="src/Boule.Verneuil/Boule.Verneuil.csproj" />
   </Folder>
 </Solution>

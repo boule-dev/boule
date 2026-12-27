@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    What a program has to require. The Ruby files are found in the directory rubylib next to the program. If one needs C#, it calls
+    Primitive.load_library, which loads this assembly.
+  -->
+  <ItemGroup>
+    <ProjectReference Include="../Boule.Runtime/Boule.Runtime.csproj" />
+    <!-- a directory for each origin: lib is Boule's own, cruby has files of CRuby, unchanged; see docs/architecture.md -->
+    <None Include="lib/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="cruby/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

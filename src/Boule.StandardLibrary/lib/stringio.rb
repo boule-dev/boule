@@ -1,5 +1,5 @@
-# StringIO is in Core/StringIO.cs. Here is what takes a block, so that a Fiber can yield from it.
-Primitive.define_stringio
+# StringIO is in StringIO.cs. Here is what takes a block, so that a Fiber can yield from it.
+Primitive.load_library "StringIO"
 class StringIO
   def self.new(*args, **options)
     Primitive.warn "#{self}::new() does not take block; use #{self}::open() instead" if block_given?

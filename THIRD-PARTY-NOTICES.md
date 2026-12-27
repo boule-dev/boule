@@ -95,8 +95,8 @@ classes, nested repeat operators and warnings, and its loops follow `regexec.c`.
 
 ## Ruby
 
-`src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0; there
-`StringIO.cs` follows `stringio.c`, and `Strftime.cs` and `Time.cs` follow `strftime.c` and `time.c`. Ruby is distributed under its own
+`src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0,
+`src/Boule.StandardLibrary/StringIO.cs` follows `stringio.c`, and `Strftime.cs` and `Time.cs` in `Core` follow `strftime.c` and `time.c`. Ruby is distributed under its own
 license and this one:
 
 > Copyright (C) 1993-2013 Yukihiro Matsumoto. All rights reserved.
