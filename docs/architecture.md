@@ -212,6 +212,8 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
   class have C# fields, `Define` sets `RClass.Allocator`. It gets the class from `LibraryClass`, because the program may have begun it already. The assembly sees the internals of the runtime, so both are always released together.
 - `require "x.so"` also finds a Ruby file `x.so.rb`. So the unchanged Ruby files of a library that is partly in C, such as psych and bigdecimal, get
   Boule's file in place of the C part.
+- `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
+  copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.

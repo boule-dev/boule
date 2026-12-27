@@ -1,0 +1,11 @@
+4300 bytes become 75
+true
+example.txt, 2026-01-01 00:00:00 UTC
+1: first line
+2: second line
+3: 日本語
+hello
+1000 rows, finished: true
+Zlib::GzipFile::Error: not in gzip format
+3610a686
+62c0215
