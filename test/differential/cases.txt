@@ -3707,3 +3707,91 @@ t { Enumerator.new { |y| y.to_proc.call(1, 2) }.each { |*a| p a }.class }; t { E
 class Num; include Comparable; def <=>(o) = 0; end
 class Step < Num; def succ = self; end
 t { (Time.at(0)..Time.at(9)).size }; t { (Time.at(0)..).size }; t { (Num.new..Num.new).size }; t { (Step.new..Step.new).size }; t { ("a"..).size }; t { (1.5..).size }; t { (nil..nil).size }
+### module_copies
+M = Kernel.dup
+M.class_eval { undef_method :puts }
+puts "ok"
+module A; X = 1; class << self; def s = [:s, X]; end; def self.t = 2; def a = :a; private def b = 1; Y = [1]; private_constant :Y; end
+B = A.dup
+p B, B.s, B.t, B::X, B.instance_methods, B.private_instance_methods, A.dup.name.nil?
+B.module_eval { def a = :b; def self.t = 3 }
+class U; include A; end
+class V; include B; end
+p U.new.a, V.new.a, A.t, B.t
+begin; B::Y; rescue NameError => e; puts e.message; end
+class P; attr_accessor :v; def initialize(v) = @v = v; def self.make = new(9); def to_s = "P#{v}"; @ci = 4; class << self; attr_reader :ci; end; @@cv = 1; def cv = @@cv; end
+Q = P.dup
+p Q, Q.ci, Q.superclass, Q.new(1).cv, Q.make.is_a?(P)
+class Q; def to_s = "Q"; end
+puts P.new(1), Q.new(1)
+S2 = String.dup; s = S2.new("abc"); p s.upcase, s.class, s.is_a?(String)
+class W < Array; def hi = super_method rescue 1; end; w = W.clone.new([1,2]); p w, w.size
+f = P.clone; p f.frozen?, P.freeze.clone.frozen?, P.dup.frozen?, P.clone(freeze: false).frozen?
+class Par; def x = [:par]; end; class Ch < Par; def x = super + [:ch]; end; p Ch.dup.new.x
+begin; P.singleton_class.dup; rescue TypeError => e; p e.message; end
+begin; P.singleton_class.clone; rescue TypeError => e; p e.message; end
+module Hk; def self.initialize_copy(o); super; @from = o; end; def self.from = @from; end; p Hk.dup.from
+St = Struct.new(:a); T2 = St.dup; p T2.new(3).a, T2.new(3)
+module Inc; def z = 1; end; class Cc; include Inc; prepend Comparable; extend Inc; end; p Cc.dup.ancestors.drop(2).size, Cc.dup.new.z, Cc.dup.z
+### module_copies_scope
+class A; X = 1; @@c = 1; def x = X; def self.sx = X; def c = @@c; def c=(v); @@c = v; end; class In; def y = X; end; define_method(:dx) { X }; def bx = [1].map { X }; end
+a = A.new; p a.x, a.c, a.bx
+B = A.dup; b = B.new; b.c = 9
+p a.c, b.c, A.class_variable_get(:@@c), B.class_variable_get(:@@c)
+B.send(:remove_const, :X); B.const_set(:X, 2)
+2.times { p a.x, b.x, a.bx, b.bx, b.dx, B.sx, B::In.new.y }
+A.new.c = 5; p a.c, b.c
+module R; refine(String) { def shout = upcase + "!" }; end
+R2 = R.dup; using R2; p "a".shout, R2.refinements.size
+begin; BasicObject.dup; rescue TypeError => e; p e.message; end
+p A.clone(freeze: true).singleton_class.frozen?, A.clone.singleton_class.frozen?, Mutex, Thread::Mutex.new.class
+begin; Math.sqrt(-1); rescue Math::DomainError => e; p e.message, e.class.superclass; end
+### core_pathname
+p Pathname("/usr/lib") + "x", Pathname.new("a") <=> Pathname.new("a/b"), Pathname("a.rb").sub("a", "b"), Pathname("a.rb").sub(/a/) { $~[0].upcase }, Pathname("/a/../b/./c").cleanpath, Pathname("/a/b").relative_path_from(Pathname("/a/c")).to_s
+require "pathname"
+p Pathname("/etc").exist?, Pathname("x/y.rb").basename.to_s, Pathname("x/y.rb").extname
+### stdlib_etc_rbconfig
+require "etc"; p Etc.nprocessors.class, Etc.getpwnam("root").dir, Etc.getpwuid(0).name, Etc.getgrgid(0).name, Etc.systmpdir
+begin; Etc.getpwnam(1); rescue TypeError => e; puts e.message; end; begin; Etc.getpwnam('no such'); rescue ArgumentError => e; puts e.message; end
+require "rbconfig"; p RbConfig::CONFIG["host_os"], RbConfig::CONFIG["EXEEXT"], RbConfig::CONFIG["ruby_version"], RbConfig.ruby.class
+require "rbconfig/sizeof"; p RbConfig::SIZEOF["long"], RbConfig::LIMITS["INT_MAX"], RbConfig::LIMITS["FIXNUM_MIN"]
+p Random.urandom(4).size, Random.urandom(4).encoding, FileTest.exist?("/etc"), FileTest.directory?("/etc")
+### random_formatter
+require "securerandom"
+p Random.ancestors.include?(Random::Formatter), Random::Formatter.instance_methods(false).sort, SecureRandom.random_number.class, SecureRandom.random_number(0).class, SecureRandom.random_number(-3).class, SecureRandom.random_number(5..7).between?(5,7), SecureRandom.random_number(1.5).class,SecureRandom.random_number(10**40).class, SecureRandom.rand.class, SecureRandom.rand(3).class
+[0,-1,"a",nil].each { |x| p((SecureRandom.rand(x).class rescue $!)) }
+[0,-1,"a",nil, 3...3].each { |x| p((SecureRandom.random_number(x).class rescue $!)) }
+p Random.new(1).random_number(100), Random.new(1).rand(100), Random.new(3).random_number, Random.new(3).random_number(0), Random.new(3).random_number(-1), Random.random_number(3).class
+p [1,2,3].shuffle(random: SecureRandom).size, Random.new(5).hex(4), Random.new(5).alphanumeric(4), SecureRandom.random_number(1.0...2.0).class
+### integer_digits
+p 1234.digits, 0.digits, 1234.digits(100), (3**80).digits(2**40).size
+a = (3**5000).digits; p a.size, a.reverse.join.to_i == 3**5000, (7**300).digits(10**25).reverse.inject { |x, y| x * 10**25 + y } == 7**300
+p (2**64).digits(2).size, (2**64).digits(2**64), (2**64).digits(2**70), (10**40).digits.size, (2**64-1).digits(2**63), 0.digits(2**70), (2**128).digits(2**64), (2**64-1).digits.sum
+[[-1],[5,1],[5,-2],[5,"a"]].each { |x, *a| begin; x.digits(*a); rescue => e; p e; end }
+### ruby2_keywords_proc
+def t(*a, **k) = [a, k]
+l = lambda { |*a| t(*a) }.ruby2_keywords; p l.(1, x: 2), lambda { |*a| t(*a) }.(1, x: 2)
+class Q; define_method(:m, &lambda { |*a, &b| t(*a) }.ruby2_keywords); end; p Q.new.m(1, k: 3)
+### stdlib_delegate
+require "delegate"; class D < SimpleDelegator; def x = size + 1; end; p D.new([1,2]).x, D.new("a").upcase, D.new([1]) == [1]
+class E2 < DelegateClass(Array); def initialize = super([3]); end; p E2.new.first
+begin; D.new(3).foo; rescue NoMethodError => e; puts e.message; end
+require "delegate"; class Z; def f(a, k: 0) = [a, k]; def ==(o) = o.equal?(self); end
+d = SimpleDelegator.new(Z.new); p d.f(1, k: 2), DelegateClass(Z).new(Z.new).f(3, k: 4)
+### stdlib_forwardable_singleton
+require "forwardable"; class F; extend Forwardable; def_delegators :@a, :size, :<<; def_delegator :@a, :first, :one; def initialize = @a = [7]; end; f = F.new; f << 1; p f.size, f.one
+require "singleton"; class Si; include Singleton; end; p Si.instance.equal?(Si.instance); begin; Si.new; rescue NoMethodError => e; puts e.message; end
+### stdlib_erb_cgi
+require "erb"; puts ERB.new("<% 2.times do |i| -%>\nx<%= i %>\n<% end -%>\n", trim_mode: "-").result; p ERB::Util.h("<a>")
+require "find"; p Find.find("/etc/ssl").first; require "English"; "x" =~ /x/; p $MATCH, $PROGRAM_NAME.class
+### stdlib_optparse
+require "optparse"; o = {}; OptionParser.new { |x| x.banner = "B"; x.on("-n", "--num N", Integer, "num") { |v| o[:n] = v }; x.on("--[no-]v") { |v| o[:v] = v }; puts x.help }.parse!(%w[-n 3 --no-v rest]); p o
+begin; OptionParser.new { |x| x.on("-n N", Integer) }.parse(%w[-n z]); rescue OptionParser::InvalidArgument => e; puts e.message; end
+h = {}; OptionParser.new { |x| x.on("--name N"); x.on("-q") }.parse(%w[--name b -q], into: h); p h
+### stdlib_uri
+require "uri"; u = URI("http://u:p@a.com:81/p?q=1#f"); p u, u.host, u.port, URI.join("http://a/b/c", "../d").to_s, URI.encode_www_form(a: 1, b: "x y"), URI.decode_www_form("a=1&b=%20"), URI.encode_www_form_component("é "), URI.extract("see http://a.b/ ok") rescue p $!
+begin; URI("http://a b"); rescue URI::InvalidURIError => e; puts e.message; end
+### stdlib_small
+require "shellwords"; p "a 'b c' d".shellsplit, Shellwords.escape("a b"), %w[a b\ c].shelljoin
+require "tsort"; class Hash; include TSort; alias tsort_each_node each_key; def tsort_each_child(n, &b) = fetch(n).each(&b); end; p({1=>[2],2=>[3],3=>[]}.tsort)
+require "cgi"; p CGI.escapeHTML("<&>"), CGI.escape("a b&"), CGI.unescape("a+b"), CGI.unescapeHTML("&lt;&#65;")

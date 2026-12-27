@@ -1,0 +1,9 @@
+2 guests
+<ul>
+  <li><a href="https://example.com/?name=ada">Ada</a></li>
+  <li><a href="https://example.com/?name=bob+%3Cb%40example.com%3E">Bob &lt;b@example.com&gt;</a></li>
+</ul>
+["example.com", 8080, "/a/b", "c=1"]
+16
+/srv/app/public/logo.svg
+.svg

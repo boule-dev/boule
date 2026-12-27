@@ -5,15 +5,21 @@ namespace Boule.Runtime;
 /// <summary>Random: MT19937, so seeded sequences match CRuby.</summary>
 public sealed class RandomObj : RObject
 {
-    readonly uint[] mt = new uint[624];
+    readonly uint[] mt;
+    readonly Value source; // what gives the bytes, if they do not come from MT19937
     int at;
     public BigInteger Seed;
 
     public RandomObj(RClass c)
         : base(c)
     {
+        mt = new uint[624];
         Reset(NewSeed());
     }
+
+    /// <summary>For Random::Formatter: takes its numbers from the method `bytes` of an object such as SecureRandom.</summary>
+    internal RandomObj(RClass c, Value source)
+        : base(c) => this.source = source;
 
     public static BigInteger NewSeed() =>
         new(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16), isUnsigned: true);
@@ -66,6 +72,10 @@ public sealed class RandomObj : RObject
 
     public uint Next()
     {
+        if (mt == null)
+            return RT.Send(source, "bytes", 4).O is RString { L: 4 } four
+                ? BitConverter.ToUInt32(four.B)
+                : throw RT.Err(RT.CRangeError, "random data must be 4 bytes");
         if (at >= 624)
         {
             for (int i = 0; i < 624; i++)
@@ -246,9 +256,35 @@ public static partial class RT
         D1(c, "==", (s, a) => a.O is RandomObj o && o.Seed == R(s).Seed);
         var m = Sing(c);
         DA(m, "rand", 0, 1, (s, b, a) => Rand(DefaultRandom, a, false));
-        DA(m, "random_number", 0, 1, (s, b, a) => Rand(DefaultRandom, a, true));
+
+        var formatter = new RClass("Random::Formatter", null, true);
+        c.K["Formatter"] = formatter;
+        c.Inc.Add(formatter);
+        m.Inc.Add(formatter);
+        // unlike Random#rand, it gives a Float for limits that make no sense
+        static Value Number(Value s, Value[] a)
+        {
+            var r = s.O as RandomObj ?? (s.O == CObject.K["Random"].O ? DefaultRandom : new RandomObj(CObject, s));
+            var x = a.Length > 0 ? a[0] : Nil;
+            if (x.O is RString)
+                throw Err(CArgumentError, $"invalid argument - {ToS(x)}");
+            bool sensible = x switch
+            {
+                { IsNil: true } => false,
+                { IsFlo: true } => x.D > 0 && double.IsFinite(x.D),
+                { O: RRange g } => Truthy(Send(g.A, g.Ex ? "<" : "<=", g.B)),
+                _ => BI(ToInteger(x)).Sign > 0,
+            };
+            return sensible ? Rand(r, [x], false) : r.Real();
+        }
+        foreach (var n in new[] { "random_number", "rand" })
+            DA(formatter, n, 0, 1, (s, b, a) => Number(s, a));
         D1(m, "bytes", (s, a) => Bytes(DefaultRandom, a));
         D0(m, "seed", s => Big(DefaultRandom.Seed));
+        D1(m, "urandom", (s, a) =>
+            ToLong(a) is >= 0 and var n
+                ? new RString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(checked((int)n))) { Enc = REnc.Binary }
+                : throw Err(CArgumentError, "negative string size (or size too big)"));
         D0(m, "new_seed", s => Big(RandomObj.NewSeed()));
         FN srand = (s, b, a) =>
         {

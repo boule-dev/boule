@@ -48,6 +48,41 @@ public static partial class RT
 
     internal static BigInteger BI(Value v) => v.O == null ? v.N : ((RBig)v.O).V;
 
+    /// <summary>The digits of a number in any base, lowest first. A large number is split in half again and again.</summary>
+    static RArray Digits(BigInteger x, BigInteger radix)
+    {
+        if (x < radix)
+            return new RArray([Big(x)]);
+        var digits = new RArray();
+        if (x <= ulong.MaxValue)
+        {
+            ulong by = (ulong)radix;
+            for (ulong rest = (ulong)x; rest != 0; rest /= by)
+                digits.Push(Big(rest % by));
+            return digits;
+        }
+        var powers = new List<BigInteger>(); // radix ** (2 ** i)
+        for (var p = radix; p <= x; p *= p)
+            powers.Add(p);
+        Split(x, powers.Count - 1);
+        while (digits.L > 1 && digits.A[digits.L - 1] is { O: null, N: 0 })
+            digits.L--;
+        return digits;
+
+        // adds 2 ** (level + 1) digits
+        void Split(BigInteger part, int level)
+        {
+            if (level < 0)
+            {
+                digits.Push(Big(part));
+                return;
+            }
+            var high = BigInteger.DivRem(part, powers[level], out var low);
+            Split(low, level - 1);
+            Split(high, level - 1);
+        }
+    }
+
     static bool IsN(Value v) => IsI(v) || v.IsFlo;
 
     static double DD(Value v) =>
@@ -779,8 +814,8 @@ public static partial class RT
                 return Copied(v, new RArray { Class = a.Class.Real() }, clone, freeze);
             case RHash h:
                 return Copied(v, new RHash { Class = h.Class.Real() }, clone, freeze);
-            case RClass:
-                return v;
+            case RClass c:
+                return CopyClass(c, clone, freeze);
             case NetObject:
                 throw Err(CTypeError, $"allocator undefined for {ClassOf(v).Real().Label}");
             case RObject o:
@@ -794,9 +829,7 @@ public static partial class RT
                     BindObj b => MkBind(b.Variables.Env, b.Variables.Scope, b.Self, b.Home, b.Blk, b.File, b.Line),
                     _ => AllocatorOf(c)?.Invoke(c) ?? new RObject(c),
                 };
-                n.Shape = o.Shape;
-                for (int i = 0; i < n.Shape.Slots; i++)
-                    n.Slot(i).Set(o.Slot(i).Get());
+                CopyVariables(o, n);
                 Initialize(n, v, clone, freeze);
                 return n;
             }
@@ -859,6 +892,7 @@ public static partial class RT
         CStopIteration = Cl("StopIteration", CIndexError);
         CRangeError = Cl("RangeError", CStandardError);
         CFloatDomain = Cl("FloatDomainError", CRangeError);
+        CMath.K["DomainError"] = new RClass("Math::DomainError", CStandardError);
         CRuntimeError = Cl("RuntimeError", CStandardError);
         CFrozenError = Cl("FrozenError", CRuntimeError);
         CLocalJump = Cl("LocalJumpError", CStandardError);
@@ -1017,28 +1051,12 @@ public static partial class RT
             // singleton methods and extended modules come along
             if (s.O.Class.IsSing && s.O is not RClass)
             {
-                var from = s.O.Class;
-                var to = Sing(d);
-                foreach (var (n, m) in from.M)
-                {
-                    var copy = m.Clone();
-                    Def(to, n, copy);
-                    // super goes on from the same place
-                    copy.Name = m.Name;
-                    if (m.Owner != from)
-                        copy.Owner = m.Owner;
-                    copy.CopiedFrom = m.CopiedFrom == from ? to : m.CopiedFrom;
-                }
-                RClass[] included;
-                lock (from.M)
-                    included = [.. from.Inc];
-                foreach (var m in included)
-                    Mix(to, to.Inc, m);
-                foreach (var (n, v) in from.K)
-                    to.K[n] = v;
+                CopyMembers(s.O.Class, Sing(d));
                 Invalidate(null);
             }
             d.O.Frozen = freeze.IsNil ? s.O.Frozen : Truthy(freeze);
+            if (d.O.Class is { IsSing: true } single && single.Attached == d.O)
+                single.Frozen = d.O.Frozen;
             return d;
         });
         D0(K, "inspect", s =>
@@ -1530,9 +1548,18 @@ public static partial class RT
             Big(BigInteger.Abs(BI(s) * BI(a)) / BigInteger.GreatestCommonDivisor(BI(s), BI(a)))
         );
         D0(N, "bit_length", s => (long)BI(s).GetBitLength());
-        D0(N, "digits", s => new RArray(
-            BI(s).ToString().Reverse().Select(c => (Value)(long)(c - '0')).ToArray()
-        ));
+        DA(N, "digits", 0, 1, (s, b, a) =>
+        {
+            var x = BI(s);
+            var radix = a.Length == 0 ? 10 : BI(ToInteger(a[0]));
+            if (radix.Sign < 0)
+                throw Err(CArgumentError, "negative radix");
+            if (radix < 2)
+                throw Err(CArgumentError, $"invalid radix {radix}");
+            if (x.Sign < 0)
+                throw Err((RClass)CMath.K["DomainError"].O, "out of domain");
+            return Digits(x, radix);
+        });
         D0(N, "size", s => 8L);
         DN(N, "pow", (s, b, a) =>
             a.Length == 1 ? Num("**", s, a[0]) : Big(BigInteger.ModPow(BI(s), BI(a[0]), BI(a[1])))
@@ -1598,7 +1625,7 @@ public static partial class RT
             D1(Sing(CMath), n, (s, a) => f(DD(a)));
         D1(Sing(CMath), "sqrt", (s, a) =>
             DD(a) < 0
-                ? throw Err(CArgumentError, "Numerical argument is out of domain - \"sqrt\"")
+                ? throw Err((RClass)CMath.K["DomainError"].O, "Numerical argument is out of domain - sqrt")
                 : Math.Sqrt(DD(a))
         );
         DN(Sing(CMath), "log", (s, b, a) =>
@@ -1703,7 +1730,8 @@ public static partial class RT
             return ((ThreadObj)s.O).V;
         });
         D0(Th, "alive?", s => ((ThreadObj)s.O).T.IsAlive);
-        var Mx = Cl("Mutex", CObject);
+        var Mx = new RClass("Thread::Mutex", CObject);
+        Th.K["Mutex"] = CObject.K["Mutex"] = Mx;
         DN(Mx, "lock", (s, b, a) =>
         {
             Monitor.Enter(s.O);
@@ -1854,6 +1882,12 @@ public static partial class RT
             return p;
         });
         D0(P, "lambda?", s => ((Proc)s.O).Lambda);
+        D0(P, "ruby2_keywords", s =>
+        {
+            Fz(s.O);
+            ((Proc)s.O).KeepKw = true;
+            return s;
+        });
         D0(P, "arity", s =>
         {
             var q = (Proc)s.O;

@@ -59,7 +59,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - `Binding#local_variable_set` refuses names that are keywords
 - `exit` in a `Thread` ends the program without running the `ensure` blocks of the main thread. A signal such as Ctrl-C ends it without
   `at_exit` blocks
-- Methods are Procs that know their receiver: there are no classes `Method` and `UnboundMethod`. `private` called through `send` in a
+- Methods are Procs that know their receiver: the classes `Method` and `UnboundMethod` are there, but nothing is an instance of them. `private` called through `send` in a
   `Class.new { }` block does not act on the methods after it. `load(file, module)` ignores the module
 - `Fiber#raise` cannot raise in a Fiber that is waiting for the current one
 - Files using `eval` or `binding` cannot be saved to a DLL or cached. Those that give a string to `instance_eval`, `class_eval` or
@@ -76,8 +76,12 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds only `stringio`, and `set`, `rational` and the like, which are always there. Everything else is a
-  LoadError, such as `json`, `date` and `time` (with `Time.parse`). No RubyGems, and no C extensions
+- The standard library: `require` finds `stringio`, `etc`, `rbconfig`, and of CRuby's own files `cgi/escape`, `delegate`, `English`, `erb`, `find`,
+  `forwardable`, `optparse`, `pathname`, `prettyprint`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tsort` and `uri`; `set`,
+  `rational` and the like are always there. Everything else is a LoadError, such as `json`, `date`, `time` (with `Time.parse`), `fileutils` and
+  `strscan`. No RubyGems, and no C extensions
+- `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
+  `RbConfig.ruby` is the program `boule`, which needs `run` before the file
 - `File` works on names and whole files (`File.read`, `File.write`); there are no `File` objects, so no `File.open`, `File.stat` or
   `flock`. `IO` cannot read: no `gets`. `Dir` lacks `chroot`, `fchdir` and `for_fd`
 - File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost

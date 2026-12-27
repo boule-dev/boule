@@ -1,0 +1,79 @@
+namespace Boule.Runtime;
+
+/// <summary>dup and clone of classes and modules</summary>
+public static partial class RT
+{
+    /// <summary>
+    /// A class or module with the same methods, constants and modules, and without a name. What happens to the copy later does not
+    /// touch the original.
+    /// </summary>
+    static Value CopyClass(RClass from, bool clone, Value freeze)
+    {
+        if (from.IsSing)
+            throw Err(CTypeError, "can't copy singleton class");
+        if (from == CBasic)
+            throw Err(CTypeError, "can't copy the root class");
+        if (from is NetClass or NetNamespace or Refinement)
+            return from; // they stand for something that there is only once
+        var to = new RClass(null, from.Super, from.IsMod) { Fields = from.Fields, CopyOf = from.IsMod ? null : from };
+        if (from.Class.IsSing && from.Class.Attached == from)
+            CopyMembers(from.Class, Sing(to));
+        CopyMembers(from, to);
+        // the instance methods now belong to the copy, also when they look for constants and class variables
+        from.HasCopies = to.HasCopies = true;
+        foreach (var m in to.M.Values)
+            if (m is not ProcMethod)
+                m.Cref = Moved(m.Cref, from, to);
+        Interlocked.Increment(ref ConstEpoch);
+        Interlocked.Increment(ref classVariables);
+        to.Refines = from.Refines?.Copy();
+        if (from.Constants is { } constants)
+            to.Constants = new(constants);
+        CopyVariables(from, to);
+        Invalidate(null);
+        return Copied(from, to, clone, freeze);
+    }
+
+    /// <summary>The place of code, with one class in it replaced.</summary>
+    static Cref Moved(Cref at, RClass from, RClass to)
+    {
+        if (at == null)
+            return null;
+        var outer = Moved(at.P, from, to);
+        return at.C != from && outer == at.P ? at
+            : new Cref(at.C == from ? to : at.C, outer) { OnlyConstants = at.OnlyConstants, Unlisted = at.Unlisted };
+    }
+
+    static void CopyVariables(RObject from, RObject to)
+    {
+        to.Shape = from.Shape;
+        for (int i = 0; i < to.Shape.Slots; i++)
+            to.Slot(i).Set(from.Slot(i).Get());
+    }
+
+    /// <summary>Copies methods, constants and included and prepended modules. Invalidate afterwards.</summary>
+    static void CopyMembers(RClass from, RClass to)
+    {
+        foreach (var (n, m) in from.M)
+        {
+            var copy = m.Clone();
+            Def(to, n, copy);
+            // super goes on from the same place
+            copy.Name = m.Name;
+            copy.V = m.V;
+            if (m.Owner != from)
+                copy.Owner = m.Owner;
+            copy.CopiedFrom = m.CopiedFrom == from ? to : m.CopiedFrom;
+        }
+        RClass[] included,
+            prepended;
+        lock (from.M)
+            (included, prepended) = ([.. from.Inc], [.. from.Pre]);
+        foreach (var m in included)
+            Mix(to, to.Inc, m);
+        foreach (var m in prepended)
+            Mix(to, to.Pre, m);
+        foreach (var (n, v) in from.K)
+            to.K[n] = v;
+    }
+}

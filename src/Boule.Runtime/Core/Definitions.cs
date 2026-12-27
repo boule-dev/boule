@@ -440,7 +440,8 @@ public static partial class RT
     /// <summary>Lets a copy that dup or clone made take over from the original.</summary>
     static void Initialize(Value copy, Value from, bool clone, Value freeze)
     {
-        var c = ClassOf(from);
+        // a copied class has the singleton methods already, and super in them only works on their own class
+        var c = ClassOf(from.O is RClass ? copy : from);
         if (c.Find(clone ? "initialize_clone" : "initialize_dup") is { } own && own.Owner != CKernel)
             own.CallN(copy, null, clone && !freeze.IsNil ? [from, Keywords("freeze", freeze)] : [from]);
         else if (c.Find("initialize_copy") is { } plain)
