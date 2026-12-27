@@ -359,8 +359,8 @@ extension. A program with the gem installed gets the same files: for engines it 
 
 ## Objects in C
 
-`Boule.CApi` is the start of support for the C extensions of gems, through CRuby's C API. So far it has the part that everything else needs: how
-long an object lives that C refers to, and at which address. The functions of the API, and `require` of an extension, are not there yet.
+`Boule.CApi` is the start of support for the C extensions of gems, through CRuby's C API. The next section has the functions. Here is what they stand on: how
+long an object lives that C refers to, and at which address.
 
 C sees an object as a `VALUE`, an address. .NET moves objects and does not look into C's variables and structs. CRuby scans the C stack and asks
 the mark functions of the extensions. Boule can do the second, but not the first.
@@ -395,6 +395,33 @@ the mark functions of the extensions. Boule can do the second, but not the first
 
 `BOULE_CAPI_STRESS=1` collects after every call, which finds objects that are not kept. `test/capi` runs random programs that use objects as C does, with one
 and several threads.
+
+## C extensions
+
+An extension is compiled to IL, by clang and [Rilica](https://github.com/mayuki/Rilica), against CRuby's own headers. So C and C# call each other as .NET methods do,
+and an exception of Ruby is a .NET exception that passes the functions of C. `test/capi/extension/run.py` has the commands; `boule gem install` does not do it yet.
+
+- **Files.** `x.so.dll` stands for CRuby's `x.so`. `require` looks for it before `x.so`, and `Boule.CApi` is loaded with the first one. Next to it are
+  `Rilica.Runtime.dll` and `Rilica.LinuxSyscalls.dll`; the C library, musl, is in the extension. C sees 64-bit Linux on every system.
+- **`Api`** has the functions, under their names in C. Rilica binds them by name and by machine type, so a `VALUE`, an `ID`, a size and any pointer is a `long`.
+  Numbers have CRuby's `VALUE`s, because macros of `ruby.h` compute with them: Integers, most Floats (`Layout.TryFlonum`), `nil`, `true` and `false`. An `ID` is a
+  number of Boule's own (`Id`), except for operators with one character.
+- **`c/boule.c`** is compiled into every extension. It has what C# cannot offer: functions with a variable number of arguments, variables such as `rb_cObject`, and the calls of
+  function pointers. Extensions number their functions separately, so C# calls them through `boule_call_method` and the like of the same extension.
+- **`c/include`** comes before CRuby's headers and includes them. It replaces the macros that read `struct RString` and `struct RArray`. `RSTRING_PTR` is the place of
+  the bytes in .NET, so C can write there. `RARRAY_CONST_PTR` is a copy that lives until the call returns, and is brought up to date each time that C asks for it in the
+  same call: what C writes there is lost.
+- **A function that can run Ruby code** does so in an `Outside`, which releases the lock and tells `Handles`. It converts VALUEs before and after, not in there, since
+  another thread can be in C meanwhile.
+- **Flags and class in a slot** are what macros such as `OBJ_FROZEN`, `ENCODING_GET` and `CLASS_OF` read. They are right when C gets the object, and written again for the receiver
+  and the arguments of a method or block that C calls. If Ruby code freezes or changes *another* object that C holds in the same call, these macros give the old answer;
+  the functions, such as `rb_str_cat`, ask the object itself.
+- **A block of C** has the block of the method that it is written in (`CallFrame.Block`), and knows its own `rb_block_call`, which is what `rb_iter_break` ends.
+- **A file that cannot be loaded**, or needs a function that this Boule does not have, is a LoadError, because gems then use their Ruby code.
+- **`T_DATA`** is a `DataObject`. Its class creates it through `RClass.Allocator`, as `dup` and `allocate` do as well. Other objects with a class of C#, such as a Proc, are
+  also `T_DATA` for C, but have no struct.
+- **Missing:** `Fiber.yield` across a function of C raises FiberError, because C has no async variant. Methods in C do not show in backtraces.
+  `GC.start` does not call free functions; the next calls of C do.
 
 ## Files and system errors
 

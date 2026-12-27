@@ -18,6 +18,9 @@ sealed unsafe class DataObject(RClass c) : RObject(c)
     internal nint Mark,
         Free;
 
+    /// <summary>Mark is no function, but the address of a list: where the struct has its VALUEs, and -1 at the end (RUBY_REFERENCES).</summary>
+    internal bool HasPlaces;
+
     /// <summary>The extension that they belong to: the one that made this object.</summary>
     internal readonly ExtensionCode Code = Handles.Code;
 

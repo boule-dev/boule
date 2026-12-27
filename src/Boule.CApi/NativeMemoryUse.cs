@@ -51,5 +51,5 @@ static unsafe class NativeMemoryUse
         : NativeLibrary.GetExport(NativeLibrary.GetMainProgramHandle(), "malloc_usable_size")
     );
 
-    static nuint SizeOf(void* block) => sizeOf(block);
+    internal static nuint SizeOf(void* block) => sizeOf(block);
 }

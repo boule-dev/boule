@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
@@ -269,8 +270,8 @@ public static partial class RT
         // a Ruby file anywhere goes before a native library
         var names =
             ruby ? [name]
-            : native ? [Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb")] // psych.so.rb is psych.so for Boule
-            : new[] { name + ".rb", name + ".so" };
+            : native ? [Path.ChangeExtension(name, CompiledExtension), Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb")] // psych.so.rb is psych.so for Boule
+            : new[] { name + ".rb", name + CompiledExtension, name + ".so" };
         foreach (var n in names)
         {
             var places = Places(n, directories).ToArray();
@@ -345,6 +346,17 @@ public static partial class RT
         return true;
     }
 
+    /// <summary>The end of the name of a C extension that was compiled for Boule: x.so.dll does what x.so does in CRuby.</summary>
+    const string CompiledExtension = ".so.dll";
+
+    static Action<string> loadExtension;
+
+    static void LoadExtension(string file)
+    {
+        loadExtension ??= Assembly.Load("Boule.CApi").GetType("Boule.CApi.Extension").GetMethod("Load").CreateDelegate<Action<string>>();
+        loadExtension(file);
+    }
+
     /// <summary>Runs a file unless it has run before. Of several threads one runs it and the others wait.</summary>
     static bool RequireFile(string name)
     {
@@ -367,7 +379,7 @@ public static partial class RT
                     if (searched)
                         throw CannotLoad(name);
                 }
-                else if (!file.EndsWith(".rb"))
+                else if (!file.EndsWith(".rb") && !file.EndsWith(CompiledExtension))
                     throw Err(CLoadError, "Boule cannot load C extensions -- " + file);
                 else if (!loading.TryGetValue(file, out other))
                     loading[file] = mine = new() { ByAutoload = autoloading == name };
@@ -389,7 +401,10 @@ public static partial class RT
                 bool done = false;
                 try
                 {
-                    RunFile(file, name, null);
+                    if (file.EndsWith(CompiledExtension))
+                        LoadExtension(file);
+                    else
+                        RunFile(file, name, null);
                     done = true;
                 }
                 finally

@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Build/Boule.Build.csproj" />
+    <ProjectReference Include="../Boule.CApi/Boule.CApi.csproj" />
     <PackageDownload
       Condition="$(NativeRids.Contains(';$(BuildRid);'))"
       Include="microsoft.netcore.app.crossgen2.$(BuildRid)"

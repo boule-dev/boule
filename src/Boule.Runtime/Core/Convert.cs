@@ -104,7 +104,7 @@ public static partial class RT
             );
     }
 
-    static RubyError OutOfRange(double number, string type)
+    internal static RubyError OutOfRange(double number, string type)
     {
         var text = double.IsInfinity(number) ? number > 0 ? "Inf" : "-Inf" : number.ToString("g10", System.Globalization.CultureInfo.InvariantCulture);
         return Err(CRangeError, $"float {text} out of range of {type}");

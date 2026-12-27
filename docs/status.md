@@ -125,7 +125,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   because .NET does not have them. New RSA keys have a multiple of 8 bits. Several threads can write to one SSLSocket, where CRuby can raise an error.
   A server that refuses the certificate of a client closes the connection without saying why, and some error messages differ. Groups of ciphers such as
   `HIGH` stand for the usual selection
-- Gems: C extensions cannot be loaded. `boule gem install` and `boule bundle install` install a gem with one without building it, and `require` says so if the gem
+- Gems: C extensions of CRuby cannot be loaded. (Those compiled to IL can, with a small part of the C API, but nothing compiles them yet.) `boule gem install` and `boule bundle install` install a gem with one without building it, and `require` says so if the gem
   does not work without. That is so for `prism`, too, so `boule gem install` makes no documents with RDoc unless `--document` asks for them, and `ripper` is missing,
   which RSpec needs to show the source of a failing example. The commands are CRuby's RubyGems and Bundler, also for signed gems.
   In other programs, `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`. Their `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
