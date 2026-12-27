@@ -111,8 +111,11 @@ class Object
   def __vin(r, v); v = __ver(v); if r.is_a?(Range) then lo = r.begin; hi = r.end; (lo.nil? || lo == "" || (__ver(lo) <=> v) <= 0) && (hi.nil? || hi == "" || (r.exclude_end? ? (__ver(hi) <=> v) > 0 : (__ver(hi) <=> v) >= 0)) else (__ver(r) <=> v) <= 0 end; end
   def ruby_version_is(*r); m = r.any? { |x| __vin(x, "4.0.10") }; return m unless block_given?; yield if m; end
   def ruby_bug(b, r); yield unless __vin(r, "4.0.10"); end
-  def platform_is(*a, **o); m = (a.empty? || a.include?(:linux)) && (o.empty? || o[:c_long_size] == 64 || o[:pointer_size] == 64 || o[:wordsize] == 64); return m unless block_given?; yield if m; end
-  def platform_is_not(*a, **o); m = !(a.include?(:linux) || o[:c_long_size] == 64 || o[:pointer_size] == 64 || o[:wordsize] == 64); return m unless block_given?; yield if m; end
+  LONG = RUBY_PLATFORM =~ /mingw|mswin/ ? 32 : 64
+  def __platform(a) = a.any? { |s| Symbol === s && (s == :windows ? LONG == 32 : RUBY_PLATFORM.include?(s.to_s)) }
+  def __sizes(o) = o[:c_long_size] == LONG || o[:pointer_size] == 64 || o[:wordsize] == 64
+  def platform_is(*a, **o); m = (a.empty? || __platform(a)) && (o.empty? || __sizes(o)); return m unless block_given?; yield if m; end
+  def platform_is_not(*a, **o); m = !(__platform(a) || __sizes(o)); return m unless block_given?; yield if m; end
   def guard(c); yield if c.call; end
   def guard_not(c); yield unless c.call; end
   def as_user; yield; end

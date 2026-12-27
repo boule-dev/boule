@@ -61,8 +61,8 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - Rational and Complex have literals, conversions and arithmetic; some of their methods and corner cases are missing
 - `# shareable_constant_value` freezes constants, but there is no Ractor, so its error class has no constant
 - `fork`, `Process.daemon` and `IO.popen("-")` raise NotImplementedError, and `respond_to?(:fork)` is false: a copy of the process would have only
-  one of the threads that .NET needs, so no Ruby code could run in it. `spawn`, `system`, `exec`, `IO.popen`, `Process.wait` and Open3 work on Linux
-  and macOS, without the options `uid` and `gid`; on macOS `spawn` has no `rlimit_*` options. With `umask:` or `rlimit_*`, and on macOS while `SIGUSR1` is ignored, a shell starts the program: a name given for `$0` is lost, and an emptied environment has `SHLVL`. On Windows only commands in backticks run, in `cmd`, which is untested
+  one of the threads that .NET needs, so no Ruby code could run in it. `spawn`, `system`, `exec`, `IO.popen`, `Process.wait` and Open3 work,
+  without the options `uid` and `gid`; on macOS `spawn` has no `rlimit_*` options. With `umask:` or `rlimit_*`, and on macOS while `SIGUSR1` is ignored, a shell starts the program: a name given for `$0` is lost, and an emptied environment has `SHLVL`.
 - `exec` raises NotImplementedError in a .NET program that embeds Boule, because it would replace that program. Otherwise it first writes what is still in the buffers of `$stdout` and `$stderr`, which CRuby loses. If it fails, the redirections are undone, which CRuby
   does not do
 - Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
@@ -117,7 +117,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   state of 914 of 6 million tokens, all spaces and comments. Other files can have differences that these do not. A subclass of `Ripper` gets
   the same events in the same order as in CRuby, but `Ripper` reads the whole program before the first one. For a program with a syntax error it gets only the tokens and the
   errors, and there can be more or other errors and other tokens after the first. Warnings come with the token that they are about. `Ripper#state` in a parser event can differ, and `yydebug = true` prints nothing. `Prism::BACKEND` is `:FFI` (`:CEXT` in CRuby)
-- Sockets work on Linux and macOS; on Windows they raise NotImplementedError. `read_nonblock` and `write_nonblock` make a socket non-blocking, as they do with
+- Sockets: `read_nonblock` and `write_nonblock` make a socket non-blocking, as they do with
   pipes, while CRuby on Linux leaves that as it was. `connect` to a UNIX socket whose queue is full waits for room, where CRuby returns as if it were connected
 - The command takes the options of `ruby` except `-i`, `-y`, `--dump` and `--copyright`. `--debug` is Boule's own, for debuggers; `-d` sets `$DEBUG`, but does not
   show each exception. Options for CRuby's JIT are ignored, also wrong ones. A few errors that come before the program runs start with its name instead of `boule:`
@@ -157,17 +157,13 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   arguments, which CRuby forgets. An IO object whose `read` or `write` calls `Fiber.yield` does not work with `GzipReader` and `GzipWriter`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
-- `io/console` does not work on Windows.
-- `IO.pipe`, `reopen`, `fcntl`, `ioctl`, `IO.select`, `IO#wait` and the `_nonblock` methods do not work on Windows. If another thread closes an IO that `IO.select` waits for, `select` raises an IOError, where CRuby goes on waiting. The option
+- `io/console` does not work on Windows, except for `getch` and `getpass` of a `StringIO`
+- If another thread closes an IO that `IO.select` waits for, `select` raises an IOError, where CRuby goes on waiting. The option
   `-i` is missing (`ARGF.inplace_mode=` works). `Dir` lacks `chroot`, `fchdir` and `for_fd`
 - `IO::Buffer`: a slice goes on working when its buffer is resized and still has these bytes, as in Ruby 4.1; in 4.0 that depends on whether the memory moved.
   An unknown encoding is an ArgumentError in `get_string`, where CRuby takes it for binary. `IO::Buffer.map` does not work on Windows
 - .NET on macOS has no AES-CCM, and speaks TLS up to version 1.2 there
 - `Thread#raise` and `kill` reach a thread that waits for a file on Linux and macOS, and not one that writes to a full `$stdout`
-- On Windows a File cannot be made from a descriptor (`IO.new(5)`), copied with `dup` or locked with `flock`, and there is no `File.umask`,
-  `chown`, `mkfifo` or `lutime`. There `File::Stat` does not know `dev`, `ino`, `nlink`, `uid`, `gid`, `rdev`, `blksize` and `blocks`
-  (they raise NotImplementedError), `ctime` is the time of the last write (on Windows that of creation), and constants such as `File::SYNC` and
-  `File::NOFOLLOW` are missing
 - With `universal_newline`, `getc` turns `"\r\r"` into two line ends. CRuby drops one, and sometimes a character after a single `"\r"`
 - `ffi` and `fiddle`: Linux on x64 and arm64 only (arm64 tested in an emulator). No `long double`, no `ffi/tools`, and `Fiber.yield` in a block that C calls raises a `FiberError`. The
   gem's own specs (`test/ffi/run.py --spec`): 4968 pass, of 4996 on CRuby. Fiddle's tests (`--fiddle`): 192, of 214. The rest need parts of
@@ -175,7 +171,14 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - Finalizers run on a thread of their own, and not at exit
 - .NET itself needs descriptors to start a thread and to load a part of itself. A program that has used up all of them, and still holds them, can get other errors than `Errno::EMFILE`, or hang
 - File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
-- Windows: tests have never run there. The messages of `Errno` exceptions are wrong, because .NET gives those of Windows' own error numbers
+- Windows: tested in Wine only, never on Windows itself. As in CRuby there, `fork`, `File.mkfifo`, `lutime`, `Process.setrlimit`, process groups and the like
+  raise NotImplementedError, and only the signals INT, TERM, KILL, ABRT, FPE, ILL and SEGV exist. Different from CRuby:
+  - Files are not translated: text mode writes `"\n"`, not `"\r\n"`, and reads what is there. Only the output of backticks and `IO.popen` is, and the `newline` options work
+  - `fcntl`, `ioctl` and `IO::Buffer.map` raise NotImplementedError, and so does `spawn` with `umask:` or `rlimit_*`
+  - `Process::UID`, `GID` and `Sys` are missing, and so are `win32ole`, `win32/registry` and `Win32API`
+  - Descriptors that a program inherits are 0, 1 and 2 only
+  - `UNIXSocket.pair` and `Socket.pair` are made of two sockets that connect to each other
+  - A backslash that is the second byte of a character in Shift JIS or the like counts as a separator in paths
 - `Time`: no leap seconds, and nothing beyond about 70 billion years. A time zone comes from the system's zone files or a
   POSIX rule in `TZ`; where there are neither, as on Windows, from .NET, with its names instead of abbreviations such as `EST`
 - .NET interop: no creating of generic types, type arguments, expression trees, events, `ref`/`out`, operators or subclassing, and no

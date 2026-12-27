@@ -10,7 +10,8 @@ than 95% of those for String, Array and Hash, but much of the core library is st
 
 ## Build and run
 
-Needs the .NET 11 SDK, a C compiler and curl. Works on Linux and macOS, x64 and arm64.
+Needs the .NET 11 SDK, a C compiler and curl. Works on Linux and macOS, x64 and arm64, and on
+Windows, where it has only been tested in Wine so far.
 
 ```sh
 eng/build-prism.sh                      # the Ruby parser, once
@@ -59,6 +60,7 @@ dotnet publish src/Boule.Cli -c Release -r linux-arm64 --self-contained -o artif
 ```
 
 For macOS that compiler can be Zig: `CC="zig cc -target aarch64-macos" eng/build-prism.sh osx-arm64`, the same with `eng/build-rbs.sh`, then publish with `-r osx-arm64`.
+For Windows it is `CC="zig cc -target x86_64-windows-gnu"` with `win-x64`, or `aarch64-windows-gnu` with `win-arm64`. The program is then `boule.exe`.
 
 Each platform needs a directory of its own. On arm64 the start is only faster if the CPU has the LSE instructions, see
 [docs/status.md](docs/status.md#performance).
