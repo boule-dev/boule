@@ -406,9 +406,17 @@ Sockets are in `Sockets.cs`, `SocketNames.cs` (names and addresses) and `socket.
 - `getaddrinfo` cannot be interrupted. It has a thread of its own, and whoever waits for it can leave.
 - `poll` never says that a listening socket can be read, but `read` is an error at once. `IoFile.Listens` is for that.
 
-`openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in `lib/boule/openssl`, `OpenSsl.cs` (certificates and keys) and `Tls.cs`.
+`openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in `lib/boule/openssl`, `OpenSsl.cs` (certificates), `Keys.cs`, `Ciphers.cs` and `Tls.cs`.
 
 - Certificates and keys are DER in Ruby, read with the ASN.1 of `asn1.rb`. .NET gets the DER for each operation, so there is nothing to close.
+- A certificate, request or CRL keeps the DER it was read from until a field changes. Then `certificates.rb` puts it together from its fields again, in the same
+  bytes as OpenSSL. The snippets `openssl_making_certificates` and `openssl_extensions` compare them.
+- .NET encrypts a whole message at a time, while `Cipher#update` gives out what it can. So `CipherState` has the modes itself, on single blocks of .NET's AES and
+  triple DES, except CBC and ECB. GHASH takes the same time for all data, and tags are compared with `FixedTimeEquals`. ChaCha20-Poly1305 gives out text
+  before the tag is checked, too, so that `update` and `final` behave as in OpenSSL.
+- RSA with paddings that .NET does not have (PSS with any length of salt, none) uses the numbers of the key, with blinding. So does decryption with PKCS #1 padding:
+  a text whose padding is wrong gives other bytes instead of an error, the same as in OpenSSL from version 3.2 on (.NET raises an error). Otherwise a server that shows the
+  difference would let others decrypt what was sent to it.
 - `Tls` runs `SslStream` between two buffers in memory. An operation goes on until it needs bytes from the other end, and then says `:input`. `SSLSocket` in
   `ssl.rb` moves the encrypted bytes with `read_nonblock` and `write_nonblock` of the socket. So waiting, `Timeout`, `close` and the `_nonblock` methods work as
   for any IO. Reading or writing the socket and taking note of it must not be interrupted, or the stream is broken.

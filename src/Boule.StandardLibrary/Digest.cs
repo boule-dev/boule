@@ -27,7 +27,14 @@ abstract class Hashing
             "SHA256" => new NetHashing(HashAlgorithmName.SHA256, 64),
             "SHA384" => new NetHashing(HashAlgorithmName.SHA384, 128),
             "SHA512" => new NetHashing(HashAlgorithmName.SHA512, 128),
-            "RMD160" => new RipeMD160(),
+            "RMD160" or "RIPEMD160" => new RipeMD160(),
+            "SHA224" => new Sha224(),
+            "SHA512-224" => new Sha512Part(224),
+            "SHA512-256" => new Sha512Part(256),
+            "SHA3-224" => new Sha3(224),
+            "SHA3-256" => new Sha3(256),
+            "SHA3-384" => new Sha3(384),
+            "SHA3-512" => new Sha3(512),
             _ => null,
         };
 }

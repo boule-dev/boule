@@ -1,0 +1,333 @@
+### openssl_ciphers
+require "openssl"
+data = Random.new(5).bytes(1000)
+%w[
+  aes-128-cbc aes-128-ecb aes-128-ctr aes-128-cfb aes-128-cfb8 aes-128-ofb aes-128-gcm aes-128-ccm aes-192-cbc aes-192-ecb aes-192-ctr aes-192-cfb
+  aes-192-cfb8 aes-192-ofb aes-192-gcm aes-192-ccm aes-256-cbc aes-256-ecb aes-256-ctr aes-256-cfb aes-256-cfb8 aes-256-ofb aes-256-gcm aes-256-ccm
+  des-ede-cbc des-ede3-cbc des-ede3 des-ede3-cfb des-ede3-cfb8 des-ede3-ofb chacha20 chacha20-poly1305 aes256 des3 id-aes128-GCM
+].each do |n|
+  c = OpenSSL::Cipher.new(n)
+  key, iv = ("K7k".b * 30)[0, c.key_len], ("iv\xff".b * 20)[0, c.iv_len]
+  ccm = n =~ /ccm/i
+  [[1000], [3, 13, 16, 17, 951], [0, 1, 15, 984]].each do |parts|
+    parts = [500] if ccm
+    c = OpenSSL::Cipher.new(n).encrypt
+    c.key = key; c.iv = iv
+    (c.ccm_data_len = 500) if ccm
+    c.auth_data = "others" if c.authenticated?
+    at = 0
+    out = parts.map { |x| c.update(data.byteslice(at, x)).tap { at += x } }
+    out << c.final
+    tag = (ccm ? c.auth_tag(12) : c.auth_tag) if c.authenticated?
+    puts "#{n} #{out.map(&:bytesize)} #{OpenSSL::Digest.hexdigest("SHA256", out.join)[0, 16]} #{tag&.unpack1("H*")} #{c.name}"
+    d = OpenSSL::Cipher.new(n).decrypt
+    d.key = key; d.iv = iv
+    d.auth_tag = tag if tag
+    (d.ccm_data_len = 500) if ccm
+    d.auth_data = "others" if tag
+    e = out.join; at = 0
+    back = parts.map { |x| d.update(e.byteslice(at, x)).tap { at += x } }
+    (back << d.update(e.byteslice(at..))) if at < e.bytesize
+    back << d.final
+    puts "  #{back.map(&:bytesize)} #{back.join == data.byteslice(0, ccm ? 500 : 1000)}"
+  end
+end
+%w[SHA224 SHA512-224 SHA512-256 SHA3-224 SHA3-256 SHA3-384 SHA3-512 RIPEMD160 MD5].each do |n|
+  d = OpenSSL::Digest.new(n)
+  [0, 1, 55, 56, 63, 64, 111, 112, 119, 120, 127, 128, 135, 136, 137, 143, 144, 1000].each { |x| d << data[0, x]; print d.hexdigest[0, 8], " " }
+  puts d.name, d.digest_length, d.block_length, OpenSSL::HMAC.hexdigest(n, "key", "data")
+end
+p OpenSSL::KDF.scrypt("password", salt: "NaCl", N: 1024, r: 8, p: 16, length: 64).unpack1("H*")
+p OpenSSL::KDF.scrypt("a", salt: "b", N: 16, r: 3, p: 1, length: 40).unpack1("H*")
+def t(n) = (r = yield; puts "#{n}: #{r.inspect}") rescue puts("#{n}: #{$!.class}: #{$!.message[/\A[^:]*/]}")
+C = OpenSSL::Cipher
+t("name") { C.new("nope") }
+t("key") { C.new("aes-128-cbc").encrypt.key = "short" }
+t("iv") { C.new("aes-128-cbc").encrypt.iv = "short" }
+t("empty") { C.new("aes-128-cbc").encrypt.update("") }
+t("no key") { C.new("aes-128-cbc").encrypt.update("a") }
+t("padding") { c = C.new("aes-128-cbc").decrypt; c.key = "k" * 16; c.iv = "i" * 16; c.update("x" * 32) + c.final }
+t("length") { c = C.new("aes-128-cbc").decrypt; c.key = "k" * 16; c.iv = "i" * 16; c.update("x" * 31) + c.final }
+t("none") { c = C.new("aes-128-cbc").encrypt; c.key = "k" * 16; c.iv = "i" * 16; c.padding = 0; [(c.update("x" * 32) + c.final).bytesize, (c.reset; c.update("x"); c.final)] }
+%w[aes-256-gcm aes-256-ccm chacha20-poly1305].each do |n|
+  t("changed #{n}") do
+    c = C.new(n).encrypt; c.key = "k" * 32; c.iv = "i" * c.iv_len; c.ccm_data_len = 5 if n.end_with?("ccm"); c.auth_data = "a"
+    text = c.update("hello") + c.final
+    d = C.new(n).decrypt; d.key = "k" * 32; d.iv = "i" * c.iv_len; d.auth_tag = c.auth_tag.tap { |x| x.setbyte(0, x.getbyte(0) ^ 1) }
+    d.ccm_data_len = 5 if n.end_with?("ccm"); d.auth_data = "a"
+    d.update(text) + d.final
+  end
+end
+t("iv_len") { c = C.new("aes-128-gcm").encrypt; c.key = "k" * 16; c.iv_len = 20; c.iv = "i" * 20; c.auth_data = ""; [(c.update("abc") + c.final).unpack1("H*"), c.auth_tag.unpack1("H*"), c.iv_len] }
+
+### openssl_making_certificates
+require "openssl"
+include OpenSSL
+def t(n = nil)
+  v = yield
+  v = v.unpack1("H*") if String === v && !v.ascii_only?
+  puts "#{n} #{v.inspect.gsub(/#<OpenSSL::BN[^>]*>/, "BN").gsub(/:0x\h+/, "")}"
+rescue StandardError
+  puts "#{n} #{$!.class}: #{$!.message[/\A[^:]*/]}"
+end
+D = __dir__ + "/../../test/differential/certificates/"
+key, ec = %w[rsa good].map { |x| PKey.read(File.read(D + x + ".pem")) }
+c = X509::Certificate.new
+%i[version serial subject issuer not_before not_after signature_algorithm extensions public_key to_der tbs_bytes].each { |m| t(m) { c.__send__(m) } }
+t { c.version = -1 }; t { c.version = 5; c.version }; t { c.serial = -3; c.serial }; t { c.subject = "x" }; t { c.not_before = "x" }
+t { c.public_key = 5 }; t { c.verify(key) }; t { c.add_extension(1) }; t { c == c }
+t0 = Time.at(1_700_000_000)
+make = ->(k, sk, exts, issuer = nil, digest = "SHA256") {
+  c = X509::Certificate.new
+  c.version = 2; c.serial = 0x1234567890abcdef12
+  c.subject = X509::Name.parse("/C=TW/O=Test/CN=A b")
+  c.issuer = issuer ? issuer.subject : c.subject
+  c.public_key = k
+  c.not_before = t0; c.not_after = Time.at(3_000_000_000)
+  ef = X509::ExtensionFactory.new(issuer || c, c)
+  exts.each { |a| c.add_extension(ef.create_extension(*a)) }
+  c.sign(sk, digest)
+}
+ca = make.(key, key, [["basicConstraints", "CA:TRUE", true], ["keyUsage", "keyCertSign, cRLSign", true], ["subjectKeyIdentifier", "hash"], ["authorityKeyIdentifier", "keyid:always,issuer:always"]])
+puts ca.to_pem
+t { ca.verify(key) }; t { ca.verify(ec) }; t { ca.signature_algorithm }; t { ca.inspect }
+%w[SHA1 SHA224 SHA384 SHA512 MD5 SHA3-256].each { |d| x = make.(ec, key, [], ca, d); puts Digest::SHA256.hexdigest(x.to_der), x.signature_algorithm, x.verify(key) rescue puts(d) }
+%w[SHA1 SHA224 SHA256 SHA384 SHA512 SHA3-256].each { |d| x = make.(ec, ec, [], nil, d); puts x.signature_algorithm, x.verify(ec), x.tbs_bytes.unpack1("H*") rescue puts(d) }
+
+### openssl_extensions
+require "openssl"
+include OpenSSL
+def t(n = nil)
+  v = yield
+  v = v.unpack1("H*") if String === v && !v.ascii_only?
+  puts "#{n} #{v.inspect.gsub(/#<OpenSSL::BN[^>]*>/, "BN").gsub(/:0x\h+/, "")}"
+rescue StandardError
+  puts "#{n} #{$!.class}: #{$!.message[/\A[^:]*/]}"
+end
+D = __dir__ + "/../../test/differential/certificates/"
+key, ec = %w[rsa good].map { |x| PKey.read(File.read(D + x + ".pem")) }
+t0 = Time.at(1_700_000_000)
+make = ->(k, sk, exts, issuer = nil, digest = "SHA256") {
+  c = X509::Certificate.new
+  c.version = 2; c.serial = 0x1234567890abcdef12
+  c.subject = X509::Name.parse("/C=TW/O=Test/CN=A b")
+  c.issuer = issuer ? issuer.subject : c.subject
+  c.public_key = k
+  c.not_before = t0; c.not_after = Time.at(3_000_000_000)
+  ef = X509::ExtensionFactory.new(issuer || c, c)
+  exts.each { |a| c.add_extension(ef.create_extension(*a)) }
+  c.sign(sk, digest)
+}
+ca = make.(key, key, [["basicConstraints", "CA:TRUE", true], ["keyUsage", "keyCertSign, cRLSign", true], ["subjectKeyIdentifier", "hash"], ["authorityKeyIdentifier", "keyid:always,issuer:always"]])
+ef = X509::ExtensionFactory.new
+t { ef.subject_certificate }; t { ef.issuer_certificate = 1 }
+ef.issuer_certificate = ca; ef.subject_certificate = ca
+[["basicConstraints", "CA:FALSE"], ["basicConstraints", "CA:TRUE,pathlen:3"], ["basicConstraints", "critical,CA:true, pathlen:0"], ["basicConstraints", "CA:maybe"], ["basicConstraints", "x:1"], ["basicConstraints", "pathlen:2"],
+ ["keyUsage", "digitalSignature,nonRepudiation,keyEncipherment,dataEncipherment,keyAgreement,keyCertSign,cRLSign,encipherOnly,decipherOnly"], ["keyUsage", "Digital Signature, CRL Sign"], ["keyUsage", "foo"], ["keyUsage", ""],
+ ["extendedKeyUsage", "serverAuth, clientAuth,codeSigning,emailProtection,timeStamping,OCSPSigning,1.2.3.4"], ["extendedKeyUsage", "zork"],
+ ["subjectKeyIdentifier", "hash"], ["subjectKeyIdentifier", "01:02:0a"], ["subjectKeyIdentifier", "zz"], ["authorityKeyIdentifier", "keyid"], ["authorityKeyIdentifier", "issuer"], ["authorityKeyIdentifier", "keyid,issuer"], ["authorityKeyIdentifier", "issuer:always"], ["authorityKeyIdentifier", "keyid:always"], ["authorityKeyIdentifier", "x"],
+ ["subjectAltName", "DNS:example.com, DNS:*.a.b,IP:1.2.3.4,IP:::1,IP:2001:db8::5,email:a@b.c,URI:http://x.y/z?a=b,RID:1.2.3"], ["subjectAltName", "IP:1.2.3"], ["subjectAltName", "foo:bar"], ["subjectAltName", "DNS"], ["subjectAltName", "email:copy"], ["issuerAltName", "issuer:copy"], ["issuerAltName", "DNS:a"], 
+ ["crlDistributionPoints", "URI:http://a/b.crl"], ["crlDistributionPoints", "URI:http://a/b.crl,URI:http://c/d"], ["authorityInfoAccess", "OCSP;URI:http://o/,caIssuers;URI:http://i/"], ["authorityInfoAccess", "OCSP"],
+ ["nsComment", "Hello, world"], ["nsCertType", "client, server,objCA"], ["nsBaseUrl", "http://a"], 
+ ["1.2.3.4", "DER:0c0141"], ["1.2.3.4", "abc"], ["foo", "abc"], ["2.5.29.19", "CA:TRUE"], ["basicConstraints", "DER:30:00"], ["basicConstraints", "CA:TRUE", true], ["crlNumber", "5"], ["subjectAltName", "@x"]
+].each { |a| t(a.inspect) { e = ef.create_extension(*a); [e.to_der.unpack1("H*"), e.to_a, e.to_s] } }
+t { ef.create_extension("basicConstraints = critical, CA:TRUE").to_a }; t { ef.create_extension({ "oid" => "keyUsage", "value" => "cRLSign", "critical" => true }).to_a }
+t { X509::Extension.new("basicConstraints", "0\x00".b, true).to_a }
+mk = -> { c = X509::Certificate.new; c.version = 2; c.serial = 5; c.subject = c.issuer = X509::Name.parse("/CN=a/emailAddress=x@y.z"); c.public_key = key; c.not_before = 0; c.not_after = 2**31; c }
+a = mk.(); b = mk.(); b.public_key = ec; b.subject = X509::Name.parse("/CN=b")
+ef = X509::ExtensionFactory.new(a, b)
+%w[keyid issuer keyid,issuer keyid:always issuer:always keyid:always,issuer:always].each { |v| t(v) { ef.create_ext("authorityKeyIdentifier", v).to_a } }
+a.add_extension X509::ExtensionFactory.new(nil, a).create_ext("subjectKeyIdentifier", "hash"); ef.issuer_certificate = a
+%w[keyid issuer keyid,issuer keyid:always issuer:always keyid:always,issuer:always].each { |v| t(v) { ef.create_ext("authorityKeyIdentifier", v).to_a } }
+t { ef.create_ext("subjectKeyIdentifier", "hash").to_a }
+ef.subject_certificate = a
+t { ef.create_ext("subjectAltName", "email:copy,DNS:x").to_a }
+t { X509::ExtensionFactory.new.create_ext("subjectKeyIdentifier", "hash") }; t { X509::ExtensionFactory.new.create_ext("authorityKeyIdentifier", "keyid") }; t { X509::ExtensionFactory.new.create_ext("subjectAltName", "email:copy").to_a }
+[["2.5.29.31", "300f300da00ba0098207746573742e61"], ["2.5.29.32", "3006300406022a03"], ["2.5.29.32", "301d301b06022a033015301306082b0601050507020116076874743a2f2f61".sub("16076874743a2f2f61", "160768743a2f2f6161")], ["2.5.29.20", "02020102"], ["2.5.29.21", "0a0101"], ["2.5.29.21", "0a0109"], ["2.5.29.19", "0101"], ["2.5.29.19", "3000"], ["2.5.29.19", ""], ["1.2.3", "e38182410a"], ["2.5.29.15", "03020780"], ["2.5.29.15", "03020700"], ["2.5.29.17", "3000"], ["2.5.29.14", "0400"], ["2.5.29.35", "3002800161"], ["2.5.29.35", "3003800161"], ["2.5.29.35", "3003820105"], ["2.5.29.54", "020105"], ["2.5.29.17", "300ba4093007310530030c0161"], ["2.5.29.17", "300587030a0b0c"], ["2.16.840.1.113730.1.1", "030206c0"], ["2.16.840.1.113730.1.13", "16026162"], ["1.3.6.1.5.5.7.1.1", "3013301106082b060105050730018605687474703a"]].each { |o, v| t([o, v]) { X509::Extension.new(o, [v].pack("H*")).value } }
+t { X509::Extension.new("zork", "a") }; t { X509::Extension.new("nsComment", 5) }
+
+### openssl_requests_and_crls
+require "openssl"
+include OpenSSL
+def t(n = nil)
+  v = yield
+  v = v.unpack1("H*") if String === v && !v.ascii_only?
+  puts "#{n} #{v.inspect.gsub(/#<OpenSSL::BN[^>]*>/, "BN").gsub(/:0x\h+/, "")}"
+rescue StandardError
+  puts "#{n} #{$!.class}: #{$!.message[/\A[^:]*/]}"
+end
+D = __dir__ + "/../../test/differential/certificates/"
+key, ec = %w[rsa good].map { |x| PKey.read(File.read(D + x + ".pem")) }
+t0 = Time.at(1_700_000_000)
+make = ->(k, sk, exts, issuer = nil, digest = "SHA256") {
+  c = X509::Certificate.new
+  c.version = 2; c.serial = 0x1234567890abcdef12
+  c.subject = X509::Name.parse("/C=TW/O=Test/CN=A b")
+  c.issuer = issuer ? issuer.subject : c.subject
+  c.public_key = k
+  c.not_before = t0; c.not_after = Time.at(3_000_000_000)
+  ef = X509::ExtensionFactory.new(issuer || c, c)
+  exts.each { |a| c.add_extension(ef.create_extension(*a)) }
+  c.sign(sk, digest)
+}
+ca = make.(key, key, [["basicConstraints", "CA:TRUE", true], ["keyUsage", "keyCertSign, cRLSign", true], ["subjectKeyIdentifier", "hash"], ["authorityKeyIdentifier", "keyid:always,issuer:always"]])
+ef = X509::ExtensionFactory.new(ca, ca)
+r = X509::Request.new
+%i[version subject signature_algorithm attributes public_key to_der].each { |m| t(m) { r.__send__(m) } }
+r.version = 0; r.subject = X509::Name.parse("/CN=req"); r.public_key = key
+exts = ASN1::Set([ASN1::Sequence([ef.create_extension("keyUsage", "digitalSignature", true)])])
+r.add_attribute(X509::Attribute.new("extReq", exts)); r.add_attribute(X509::Attribute.new("challengePassword", ASN1::Set([ASN1::UTF8String("pw")])))
+r.sign(key, "SHA256"); puts r.to_pem; t { r.verify(key) }; t { r.verify(ec) }; t { r.signature_algorithm }
+r2 = X509::Request.new(r.to_pem); t { r2.attributes.map { |a| [a.oid, a.value.to_der, a.to_der] } }; t { r2 == r }; t { r2.subject }; t { r2.public_key.public_to_der == key.public_to_der }
+r2.attributes = [r2.attributes[0]]; t { r2.attributes.size }; t { r2.verify(key) }; t { r2.version }; t { X509::Request.new("x") }
+a = X509::Attribute.new("extReq", ASN1::Set([ASN1::Null(nil)])); t { X509::Attribute.new("extReq") }; t { X509::Attribute.new("extReq", 5) }; t { X509::Attribute.new("extReq", ASN1::Integer(1)) }; t { a.value }; t { a.to_der }; t { X509::Attribute.new("nope") }; t { a.value = 5 }; t { a.value = ASN1::Set([ASN1::Integer(1)]); a.to_der }; t { X509::Attribute.new(a.to_der).oid }
+l = X509::CRL.new
+%i[version issuer last_update next_update signature_algorithm revoked extensions].each { |m| t(m) { l.__send__(m) } }
+l.version = 1; l.issuer = ca.subject; l.last_update = t0; l.next_update = Time.at(3_000_000_000)
+v = X509::Revoked.new; %i[serial time extensions].each { |m| t(m) { v.__send__(m) } }
+v.serial = 77; v.time = t0; v.add_extension(X509::Extension.new("CRLReason", ASN1::Enumerated(1).to_der)); l.add_revoked(v)
+v = X509::Revoked.new; v.serial = 5; v.time = t0 + 5; l.add_revoked(v)
+ef.crl = l
+l.add_extension(X509::Extension.new("crlNumber", ASN1::Integer(3).to_der)); l.add_extension(ef.create_extension("authorityKeyIdentifier", "keyid:always"))
+l.sign(key, "SHA256"); puts l.to_pem; t { l.verify(key) }; t { l.verify(ec) }; t { l.revoked.map { |x| [x.serial, x.time, x.extensions.map(&:to_a), x.to_der] } }; t { l.extensions.map(&:to_a) }
+l2 = X509::CRL.new(l.to_pem); t { l2 == l }; t { l2.version }; t { l2.issuer }; t { [l2.last_update, l2.next_update] }; t { X509::CRL.new("x") }
+l2.version = 0; t { l2.verify(key) }
+t { X509::Certificate.new(ca.to_der).then { |x| x.serial = 5; [x.serial, x.verify(key), x.to_der == ca.to_der] } }
+t { Marshal.load(Marshal.dump(ca)) == ca }
+d = ca.dup; d.serial = 9; t { [ca.serial, d.serial] }
+t { ca.check_private_key(key) }; t { ca.check_private_key(ec) }
+mk = -> { c = X509::Certificate.new; c.version = 2; c.serial = 5; c.subject = c.issuer = X509::Name.parse("/CN=a/emailAddress=x@y.z"); c.public_key = key; c.not_before = 0; c.not_after = 2**31; c }
+a = mk.(); b = mk.(); b.public_key = ec; b.subject = X509::Name.parse("/CN=b")
+a.sign(key, "SHA256"); t { a.to_der }
+a.extensions = []; a.sign(key, "SHA256"); t { [a.to_der, a.extensions] }
+b.version = 0; b.sign(ec, "SHA256"); t { b.tbs_bytes }
+t { a.extensions = 5 }; t { a.extensions = [5] }; t { a.sign(PKey.read(key.public_to_der), "SHA256") }; t { a.sign(key, nil).signature_algorithm }; t { a.sign(5, "SHA256") }; t { a.sign(key, OpenSSL::Digest.new("SHA384")).signature_algorithm }
+l = X509::CRL.new; l.issuer = a.subject; l.last_update = 0; l.sign(key, "SHA256"); t { l.to_der }; l.version = 0; l.sign(key, "SHA256"); t { l.to_der }
+t { l.next_update = nil }; t { l.last_update = nil }; t { l.version = -1 }; t { l.version = 9 }; t { l.revoked = [5] }; t { l.issuer = 5 }; t { l.add_revoked(5) }
+r = X509::Request.new; r.subject = a.subject; r.public_key = key; t { r.sign(key, "SHA256").to_der }; r.version = 0; t { r.sign(key, "SHA256").to_der }
+t { r.version = -1 }; t { r.version = 1; r.version }; t { r.attributes = 5 }; t { r.attributes = [5] }; t { r.add_attribute(5) }; t { r.subject = 5 }; t { r.public_key = 5 }
+
+### openssl_key_operations
+require "openssl"
+include OpenSSL
+def t(n = nil)
+  v = yield
+  v = v.unpack1("H*") if String === v && !v.ascii_only?
+  puts "#{n} #{v.inspect.gsub(/#<OpenSSL::BN[^>]*>/, "BN").gsub(/:0x\h+/, "")}"
+rescue StandardError
+  puts "#{n} #{$!.class}: #{$!.message[/\A[^:]*/]}"
+end
+D = __dir__ + "/../../test/differential/certificates/"
+key, ec = %w[rsa good].map { |x| PKey.read(File.read(D + x + ".pem")) }
+OLD, NEW = <<~A, <<~B
+  -----BEGIN EC PRIVATE KEY-----
+  Proc-Type: 4,ENCRYPTED
+  DEK-Info: AES-128-CBC,236F818384302050C7029EC259D82B77
+
+  czDNcxD8ceBkS62L4sBsU6CCh413qeBXGnyY7VOwFJoBXPPBxp0loVizEPAhsQxQ
+  l1rGCur0Mn6ZlhDvvrTyidtfMqbelQPp1IF9wsdksZNF55QkU484/CmuC7Rz+K6o
+  yrDBrZJw9gubpklCeIe9m2OkxkE4beWektIJmIrZYsM=
+  -----END EC PRIVATE KEY-----
+A
+  -----BEGIN ENCRYPTED PRIVATE KEY-----
+  MIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBDJxjIkpJp6kyYjK13R
+  DEjRAgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQNFrQTG7Uiumzke9G
+  /7MoewSBkLaxMCPaeS0WswlHvJ9SOel0fCi+G2gRgFXNno2lPSClnB9zca59yYDe
+  80HaiQ1F3Abrm2tV19md6x+jYJA070RrOg8rYcyZpni2GIQbB/whJiwOKmXoR7Oq
+  EYpWR+BVnKlLV2RlC0wM8epEntuv4BM9Vjrzr1Uts8zaEeHX87LWe7BcpSvA/aSh
+  VoaPIfaWvw==
+  -----END ENCRYPTED PRIVATE KEY-----
+B
+[OLD, NEW].each { |pem| t { PKey.read(pem, "secret").to_der == ec.to_der }; t { PKey.read(pem) { "secret" }.private? }; t { PKey.read(pem, "wrong") } }
+[key, ec].each do |k|
+  t("written") { [k.to_pem("aes-256-cbc", "abc"), k.private_to_pem("aes-128-cbc", "abc"), k.private_to_der("aes-256-cbc", "abc")].map { |x| PKey.read(x, "abc").to_der == k.to_der } }
+  t("headers") { [k.to_pem("des3", "abc").lines[0, 3].map { |x| x[0, 22] }, k.private_to_pem("aes-128-cbc", "abc").lines[0]] }
+  t("raw") { s = k.sign_raw("SHA256", OpenSSL::Digest.digest("SHA256", "text")); [k.verify("SHA256", s, "text"), k.verify_raw("SHA256", s, OpenSSL::Digest.digest("SHA256", "text")), k.verify("SHA256", s, "Text")] }
+  t("inspect") { k.inspect[/type_name=\w+/] }
+end
+t("pss") { key.verify("SHA256", "Qi6NJ7OwZAyaL5ptk5/GEitv3mrr2lhFycin6ek+RBjjoFocld+CXIEhrRPgGBZ+EBv/hVqjPkArPW4o92q8Pc2pSftEas1Ud75U5C8AT1hmc6QWXqNCYnW8uhYSeTmXDV/sr1v0QrNSmdW+jgn00U/TF6cQ14ZjbF5ZVD7770URJh3/jlOTzzG+hSqN+R4jfzIFXwRaTq4jO2boAwRPWkSrT9NOWY1ZLXbqcHO9HI7EX7r1z8w5hGXIeY795v30PLjI7YPS3tHY7Df5tpBBqy/EYnbRR6rEpyNWnaq85bGSREIGVgngrhabaJeqcnJoMt4APs3gP01rtqaggiCNUA==".unpack1("m0"), "text", rsa_padding_mode: "pss", rsa_pss_saltlen: 20) }
+t("pss auto") { key.verify_pss("SHA256", "Qi6NJ7OwZAyaL5ptk5/GEitv3mrr2lhFycin6ek+RBjjoFocld+CXIEhrRPgGBZ+EBv/hVqjPkArPW4o92q8Pc2pSftEas1Ud75U5C8AT1hmc6QWXqNCYnW8uhYSeTmXDV/sr1v0QrNSmdW+jgn00U/TF6cQ14ZjbF5ZVD7770URJh3/jlOTzzG+hSqN+R4jfzIFXwRaTq4jO2boAwRPWkSrT9NOWY1ZLXbqcHO9HI7EX7r1z8w5hGXIeY795v30PLjI7YPS3tHY7Df5tpBBqy/EYnbRR6rEpyNWnaq85bGSREIGVgngrhabaJeqcnJoMt4APs3gP01rtqaggiCNUA==".unpack1("m0"), "text", salt_length: :auto, mgf1_hash: "SHA256") }
+t("pss length") { key.verify_pss("SHA256", "Qi6NJ7OwZAyaL5ptk5/GEitv3mrr2lhFycin6ek+RBjjoFocld+CXIEhrRPgGBZ+EBv/hVqjPkArPW4o92q8Pc2pSftEas1Ud75U5C8AT1hmc6QWXqNCYnW8uhYSeTmXDV/sr1v0QrNSmdW+jgn00U/TF6cQ14ZjbF5ZVD7770URJh3/jlOTzzG+hSqN+R4jfzIFXwRaTq4jO2boAwRPWkSrT9NOWY1ZLXbqcHO9HI7EX7r1z8w5hGXIeY795v30PLjI7YPS3tHY7Df5tpBBqy/EYnbRR6rEpyNWnaq85bGSREIGVgngrhabaJeqcnJoMt4APs3gP01rtqaggiCNUA==".unpack1("m0"), "text", salt_length: 21, mgf1_hash: "SHA256") }
+[:max, :digest, 0, 7].each { |n| t("pss #{n}") { s = key.sign_pss("SHA384", "text", salt_length: n, mgf1_hash: "SHA1"); key.verify_pss("SHA384", s, "text", salt_length: n == :max ? :auto : n, mgf1_hash: "SHA1") } }
+t("decrypt") { key.private_decrypt("TBqPqkiRU3EffFM/DMJy9/ConHRg0JWKNEqWUPEQ4ttLx0HfvM1jQK65gIeFt4plZR3qq/+qQ8DkgHoW80ubvk3gzcquLJVPI/esFNd98WrGpN/5cicriMTqc9cGcw6zuES3koCc7BPFOsqr+JHK3EQueYLtr9Fn8FZbZjNxykFqteQ91RsLrZTG5KXwVqBaPwvZPF7ZvoMeCfQJJauzRkTpHpgWMBTqeoHg8UZTE5yIroMiJkZLFWe85iselXQoav7uAGWU6WQlXRNN7BH4FnT2wamFhEGwU6VnvCIOR6fhblKx+1bKSNLSeMV8KBhhZ49CUEHu/2tkPxkV0UnazQ==".unpack1("m0")) }
+t("decrypt oaep") { key.decrypt("JswMiSJH8wacWTTFGKwhWYapKzMtgaPdZgy7iVSIMjSbxOMSI7b4KO5GcsQeCactiC7fBckQFG+x62FbA/4aosXInlxlvFCF/DMd+uMnL/jKE2LHsSY8Q2fujWAah4R7X2+JfMw2BOTglVsJqmy0IBwU1NyCPJ46y3jyybLya+MH/yAlCMIdPlaOdTB7a7ZUJayipG100V2EYDrtoCxjgi/ZGKJn+Ss3Ud3TiTLFglEw0PFp/13Jrvlnw+DxafI3nSz2AmDxeEIj0Xmhvt2RaZ/QYgAt5uz52YGadj9ozBEuGHcx8Rbb66IfprXhOpS1kW4E8Y95O16CbdSH6x7AYA==".unpack1("m0"), rsa_padding_mode: "oaep", rsa_oaep_md: "SHA256") }
+t("oaep") { key.private_decrypt(key.public_encrypt("text", PKey::RSA::PKCS1_OAEP_PADDING), PKey::RSA::PKCS1_OAEP_PADDING) }
+t("private") { [OpenSSL::Digest.hexdigest("SHA256", key.private_encrypt("text")), key.public_decrypt(key.private_encrypt("text"))] }
+t("recover") { key.verify_recover("SHA256", key.sign("SHA256", "text")) }
+t("too long") { key.public_encrypt("x" * 5000) }
+t("option") { key.sign("SHA256", "text", rsa_nope: "x") }
+t("derive") { o = PKey::EC.generate("prime256v1"); [ec.derive(o) == o.derive(ec), ec.dh_compute_key(o.public_key) == ec.derive(o), ec.derive(o).bytesize] }
+t("derive") { ec.derive(PKey::EC.generate("secp384r1")) }
+t("point") { q = ec.public_key; %i[compressed uncompressed hybrid].map { |f| PKey::EC::Point.new(ec.group, q.to_octet_string(f)) == q } }
+t("point") { PKey::EC::Point.new(ec.group, "\x04" + "a" * 64) }
+t("curve") { PKey::EC.generate("nope") }
+t("empty") { PKey::RSA.new }
+
+### openssl_refuses
+require "openssl"
+include OpenSSL
+def t(n)
+  puts "#{n} #{yield.inspect}"
+rescue StandardError
+  puts "#{n} #{$!.class}"
+end
+D = __dir__ + "/../../test/differential/certificates/"
+key, ec = %w[rsa good].map { |x| PKey.read(File.read(D + x + ".pem")) }
+
+# CCM: a tag that belongs to nothing but auth_data has to be checked, too
+c = Cipher.new("aes-128-ccm").decrypt
+c.auth_tag = "t" * 12
+c.key, c.iv, c.ccm_data_len, c.auth_data = "k" * 16, "i" * 7, 0, "forged"
+t("ccm") { c.final }
+# The counter of ChaCha20 has 64 bits
+c = Cipher.new("chacha20").encrypt
+c.key, c.iv = "k" * 32, "\xff\xff\xff\xff".b + "\0" * 12
+t("chacha20") { c.update("\0" * 192).unpack("H16x56" * 3) }
+c = Cipher.new("aes-128-ecb").encrypt
+c.key = "k" * 16
+c.update("abc")
+c.iv = ""
+t("ecb") { c.final.unpack1("H*") }
+
+# Wrong padding gives random bytes, always the same for one text
+["\0\1" + "A" * 120, "\0\2" + "A" * 254, "\0\2" + "AAA\0", "\0\2" + "A" * 7 + "\0", "\0\2" + "A" * 8 + "\0"].each_with_index do |front, i|
+  text = key.encrypt(front.b.ljust(256, "B"), rsa_padding_mode: "none")
+  t("decrypt #{i}") { found = key.private_decrypt(text); [found.bytesize, OpenSSL::Digest.hexdigest("SHA256", found)] }
+end
+t("decrypt short") { key.private_decrypt("short").unpack1("H*") }
+t("decrypt nothing") { key.private_decrypt("") }
+[:max, :digest, 7].each do |n|
+  made = key.sign_pss("SHA256", "text", salt_length: n, mgf1_hash: "SHA256")
+  t("pss #{n}") { %w[auto max digest 7].map { |x| key.verify("SHA256", made, "text", rsa_padding_mode: "pss", rsa_pss_saltlen: x) } }
+end
+["junk", "", ASN1.Sequence([ASN1.Integer(0), ASN1.Integer(1)]).to_der, ASN1.Sequence([ASN1.Integer(-1), ASN1.Integer(1)]).to_der].each do |x|
+  t("ecdsa") { ec.verify("SHA256", x, "text") }
+end
+der = ec.public_to_der
+der.setbyte(-1, der.getbyte(-1) ^ 1)
+t("not on the curve") { PKey.read(der) }
+
+# The algorithm is there twice in certificates and CRLs, and only one is signed
+certificate, crl, request = X509::Certificate.new, X509::CRL.new, X509::Request.new
+certificate.version, certificate.serial, crl.version = 2, 1, 1
+certificate.subject = certificate.issuer = crl.issuer = request.subject = X509::Name.parse("/CN=x")
+certificate.public_key = request.public_key = key
+certificate.not_before = crl.last_update = Time.at(0)
+certificate.not_after = crl.next_update = Time.at(2e9)
+certificate.add_extension(X509::ExtensionFactory.new.create_extension("basicConstraints", "CA:TRUE"))
+[certificate, crl, request].each do |made|
+  parts = ASN1.decode(made.sign(key, "SHA256").to_der)
+  [[], [ASN1.Null(nil)], [ASN1.Integer(1)]].each do |parameters|
+    parts.value[1] = ASN1.Sequence([ASN1.ObjectId("RSA-SHA256"), *parameters])
+    t(made.class) { made.class.new(parts.to_der).verify(key) }
+  end
+  # Bits of the signature that are marked as unused, and are 0 anyway
+  der = %w[SHA1 SHA224 SHA256 SHA384 SHA512].map { |hash| made.sign(key, hash).to_der }.find { |x| x.getbyte(-1).even? }
+  der.setbyte(-257, 1)
+  t("unused bits") { made.class.new(der).verify(key) }
+end
+t("broken extension") { X509::Certificate.new(certificate.to_der.sub("\x04\x05\x30\x03\x01\x01\xff".b, "\x05\x05\x30\x03\x01\x01\xff".b)) }
+
+%w[MD5 SHA224 SHA512-256 SHA3-256].each do |hash|
+  t(hash) { [KDF.pbkdf2_hmac("secret", salt: "salt", iterations: 3, length: 70, hash:), KDF.hkdf("secret", salt: "salt", info: "info", length: 70, hash:)].map { |x| x.unpack1("H*") } }
+end

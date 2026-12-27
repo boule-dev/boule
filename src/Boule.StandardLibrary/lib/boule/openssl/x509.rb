@@ -1,4 +1,4 @@
-# OpenSSL::X509: certificates and names are DER that Ruby takes apart. .NET checks chains and signatures.
+# OpenSSL::X509: names, and stores of certificates. .NET checks the chains.
 module OpenSSL
   module X509
     {
@@ -45,11 +45,6 @@ module OpenSSL
     class RequestError < OpenSSLError; end
     class RevokedError < OpenSSLError; end
     class StoreError < OpenSSLError; end
-
-    # These cannot be made yet
-    %w[Attribute CRL ExtensionFactory Request Revoked].each do |name|
-      const_set(name, Class.new { define_method(:initialize) { |*| raise NotImplementedError, "OpenSSL::X509::#{name} is not in Boule yet" } })
-    end
 
     class Name
       include Comparable
@@ -203,152 +198,6 @@ module OpenSSL
           ASN1::Set.new(parts.sort).to_der
         end
         sets.join.b
-      end
-    end
-
-    class Extension
-      def initialize(oid, value = (alone = true), critical = false)
-        if alone
-          whole = ASN1.decode(oid)
-          oid, *rest = whole.value
-          raise ExtensionError, "d2i_X509_EXTENSION" unless ASN1::ObjectId === oid && ASN1::OctetString === rest.last
-          @__oid, @__critical, @__value = oid.oid, rest.size > 1 && rest[0].value, rest.last.value
-        else
-          self.oid, self.value, self.critical = oid, value, critical
-        end
-      rescue ASN1::ASN1Error => e
-        raise ExtensionError, e.message
-      end
-
-      def oid = (Native.object(@__oid)&.at(1) || @__oid).dup
-      def value_der = @__value.dup
-      def critical? = @__critical
-
-      def oid=(oid)
-        @__oid = Native.oid(Primitive.str(oid))
-      end
-
-      def value=(value)
-        @__value = Native.der(value).b
-      end
-
-      def critical=(critical)
-        @__critical = !!critical
-      end
-
-      def to_der
-        ASN1::Sequence.new([ASN1::ObjectId.new(@__oid), *(ASN1::Boolean.new(true) if @__critical), ASN1::OctetString.new(@__value)]).to_der
-      end
-
-      # The value in words, for the kinds that most certificates have. Others are given as they are.
-      def value
-        case oid
-        when "basicConstraints"
-          ca, length = ASN1.decode(@__value).value.then { |x| ASN1::Boolean === x[0] ? [x[0].value, x[1]] : [false, x[0]] }
-          "CA:#{ca ? "TRUE" : "FALSE"}#{", pathlen:#{length.value.to_i}" if length}"
-        when "keyUsage"
-          bits = ASN1.decode(@__value).value.unpack1("B*")
-          ["Digital Signature", "Non Repudiation", "Key Encipherment", "Data Encipherment", "Key Agreement", "Certificate Sign", "CRL Sign",
-            "Encipher Only", "Decipher Only"].select.with_index { |_, i| bits[i] == "1" }.join(", ")
-        when "extendedKeyUsage" then ASN1.decode(@__value).value.map { |x| x.ln || x.oid }.join(", ")
-        when "subjectKeyIdentifier" then __hex(ASN1.decode(@__value).value)
-        when "authorityKeyIdentifier"
-          parts = ASN1.decode(@__value).value
-          key = parts.find { |x| x.tag == 0 }
-          return @__value.dup if parts.size != 1 || !key
-          __hex(key.value)
-        when "subjectAltName", "issuerAltName" then ASN1.decode(@__value).value.map { |x| __general_name(x) }.join(", ")
-        else @__value.dup
-        end
-      rescue ASN1::ASN1Error, NoMethodError
-        @__value.dup
-      end
-
-      private
-
-      def __hex(bytes) = bytes.unpack1("H*").upcase.scan(/../).join(":")
-
-      def __general_name(name)
-        case name.tag
-        when 1 then "email:#{name.value}"
-        when 2 then "DNS:#{name.value}"
-        when 4 then "DirName:#{Name.new(name.value[0].to_der).to_s(Name::COMPAT)}"
-        when 6 then "URI:#{name.value}"
-        when 7
-          case name.value.bytesize
-          when 4 then "IP Address:#{name.value.bytes.join(".")}"
-          when 16 then "IP Address:#{name.value.unpack("n8").map { |x| "%X" % x }.join(":")}"
-          else "IP Address:<invalid>"
-          end
-        when 8 then "Registered ID:#{Native.oid_of(name.value).then { |x| Native.object(x)&.at(2) || x }}"
-        else "othername:<unsupported>"
-        end
-      end
-    end
-
-    class Certificate
-      def self.load(text)
-        text = Primitive.str(text).b
-        ders = text.include?("-----BEGIN ") ? Native.pem_blocks(text, "CERTIFICATE", "X509 CERTIFICATE", "TRUSTED CERTIFICATE") : [text]
-        raise CertificateError, "PEM_read_bio_X509: no start line" if ders.empty?
-        ders.map { |der| new(der) }
-      end
-
-      def initialize(text = (none = true))
-        raise NotImplementedError, "making certificates is not in Boule yet, only reading them" if none
-        text = Native.contents(text)
-        @__der = (Native.pem_blocks(text, "CERTIFICATE", "X509 CERTIFICATE", "TRUSTED CERTIFICATE").first || text).b
-        raise CertificateError, "PEM_read_bio_X509: no start line (Expecting: CERTIFICATE)" unless @__der.start_with?("\x30".b)
-        begin
-          whole, stop = Native.read_one(@__der)
-          @__der = @__der.byteslice(0, stop)
-          body, @__algorithm, @__signature = whole.value
-          fields = body.value.dup
-          @__version = fields[0].tag_class == :CONTEXT_SPECIFIC ? fields.shift.value[0].value.to_i : 0
-          @__serial, _, @__issuer, @__times, @__subject, @__key, *rest = fields
-          raise ASN1::ASN1Error, "wrong tag" unless ASN1::BitString === @__signature && ASN1::Sequence === @__key && ASN1::Integer === @__serial
-          @__extensions = rest.find { |x| x.tag == 3 }&.value&.at(0)&.value || []
-          Native.certificate?(@__der) or raise ASN1::ASN1Error, "invalid certificate"
-        rescue ASN1::ASN1Error, NoMethodError
-          raise CertificateError, "PEM_read_bio_X509: ASN1 lib"
-        end
-      end
-
-      def initialize_copy(other) = self
-
-      def to_der = @__der.dup
-      def to_pem = Native.pem("CERTIFICATE", @__der)
-      alias to_s to_pem
-      def version = @__version
-      def serial = @__serial.value.dup
-      def signature_algorithm = @__algorithm.value[0].then { |x| x.ln || x.oid }
-      def subject = Name.new(@__subject.to_der)
-      def issuer = Name.new(@__issuer.to_der)
-      def not_before = @__times.value[0].value.dup
-      def not_after = @__times.value[1].value.dup
-      def extensions = @__extensions.map { |x| Extension.new(x.to_der) }
-      def tbs_bytes = Native.first_part(@__der)
-      def ==(other) = Certificate === other && @__der == other.to_der
-
-      def public_key
-        PKey.read(@__key.to_der)
-      rescue PKey::PKeyError => e
-        raise CertificateError, "X509_get_pubkey: #{e.message}"
-      end
-
-      def verify(key)
-        raise TypeError, "wrong argument type #{key.class} (expected OpenSSL::PKey::PKey)" unless PKey::PKey === key
-        digest = signature_algorithm[/sha\d+|md5/i]
-        return false if !digest || (@__algorithm.value[0].sn == "RSASSA-PSS")
-        key.verify(digest, @__signature.value, tbs_bytes)
-      rescue PKey::PKeyError, Digest::DigestError
-        false
-      end
-
-      def check_private_key(key) = public_key.public_to_der == key.public_to_der
-
-      %i[to_text version= serial= subject= issuer= not_before= not_after= public_key= sign extensions= add_extension].each do |method|
-        define_method(method) { |*| raise NotImplementedError, "OpenSSL::X509::Certificate##{method} is not in Boule yet" }
       end
     end
 
@@ -523,12 +372,16 @@ module OpenSSL
       Primitive.str(given)
     end
 
+    # Whether this can be DER. DER can have PEM in it, so this comes first.
+    def der?(text) = text.getbyte(0) == 0x30 && text.bytesize > 4 && part(text, 0)[2] <= text.bytesize
+
     def pem_blocks(text, *kinds)
+      return [] if der?(text)
       return [] unless text.b.include?("-----BEGIN ".b)
       text.b.scan(/-----BEGIN ([A-Z0-9 ]+)-----[ \t]*\r?\n(.*?)-----END \1-----/mn).filter_map { |kind, body| body.unpack1("m") if kinds.include?(kind) }
     end
 
-    def pem(kind, der) = "-----BEGIN #{kind}-----\n#{[der].pack("m48")}-----END #{kind}-----\n"
+    def pem(kind, der, headers = "") = "-----BEGIN #{kind}-----\n#{headers}#{[der].pack("m48")}-----END #{kind}-----\n"
 
     def read_one(der) = ASN1.const_get(:Reader).new(der, nil).read(0, der.bytesize)
 

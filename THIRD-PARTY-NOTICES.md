@@ -174,7 +174,7 @@ unchanged. Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say
 
 `src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0, `StringIO.cs`,
 `StringScanner.cs`, `JsonParser.cs` and `JsonGenerator.cs` in `src/Boule.StandardLibrary` follow `stringio.c`, `strscan.c`, and `parser.c`
-and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zlib.rb` follow `zlib.c`, `Sockets.cs`, `SocketNames.cs` and `lib/socket.so.rb` follow `ext/socket`, `OpenSsl.cs`, `Tls.cs`, `lib/openssl.so.rb` and
+and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zlib.rb` follow `zlib.c`, `Sockets.cs`, `SocketNames.cs` and `lib/socket.so.rb` follow `ext/socket`, `OpenSsl.cs`, `Keys.cs`, `Ciphers.cs`, `Tls.cs`, `lib/openssl.so.rb` and
 the files in `lib/boule/openssl` follow `ext/openssl`, `src/Boule.Cli/RubyOptions.cs` follows `ruby.c`, `Digest.cs`, `lib/digest.so.rb` and
 `lib/digest/bubblebabble.rb` follow `digest.c` and `bubblebabble.c`, `Date.cs`, `DateFormat.cs`,
 `DateReader.cs`, `lib/date_core.rb` and `lib/boule/date_parser.rb` there follow `date_core.c`, `date_strftime.c`,
@@ -208,6 +208,32 @@ the files in `lib/boule/openssl` follow `ext/openssl`, `src/Boule.Cli/RubyOption
 
 The files of [openssl](https://github.com/ruby/openssl) 4.0.2 in `src/Boule.StandardLibrary/cruby` and what follows its `ext/openssl` are copyright (C) 2000-2002
 by GOTOU Yuuzou, 2001-2002 by Michal Rokos, 2001-2007 by Technorama Ltd. and others, and distributed under Ruby's license and the one above.
+
+## BearSSL
+
+`GHash` in `src/Boule.StandardLibrary/Ciphers.cs` follows `ghash_ctmul64.c` of [BearSSL](https://bearssl.org) 0.6:
+
+> Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
+>
+> Permission is hereby granted, free of charge, to any person obtaining
+> a copy of this software and associated documentation files (the
+> "Software"), to deal in the Software without restriction, including
+> without limitation the rights to use, copy, modify, merge, publish,
+> distribute, sublicense, and/or sell copies of the Software, and to
+> permit persons to whom the Software is furnished to do so, subject to
+> the following conditions:
+>
+> The above copyright notice and this permission notice shall be
+> included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+> EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+> MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+> NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+> BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+> ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+> CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+> SOFTWARE.
 
 ## bigdecimal
 

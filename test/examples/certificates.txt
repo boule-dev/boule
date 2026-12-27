@@ -1,0 +1,6 @@
+/CN=localhost was signed by /O=Example/CN=Example CA
+  basicConstraints = critical, CA:FALSE
+  subjectAltName = DNS:localhost, IP Address:127.0.0.1
+  extendedKeyUsage = TLS Web Server Authentication
+Hello, Ruby
+revoked: [2], signed by the authority: true
