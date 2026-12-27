@@ -38,8 +38,6 @@ static class StringIO
         return io.At != null ? io : throw IoError("uninitialized stream");
     }
 
-    static RubyError AtEnd() => Err((RClass)CObject.K["EOFError"].O, "end of file reached");
-
     static StringIOObj.State Reading(Value v) => Sio(v).Reads ? Sio(v).At : throw IoError("not opened for reading");
 
     static StringIOObj.State Writing(Value v)
@@ -80,7 +78,7 @@ static class StringIO
         var mode = OpenMode.Of(options, a.Length > 1 ? a[1] : Nil);
         var enc = mode.Internal ?? mode.External; // as CRuby
         var text =
-            a.Length == 0 ? new RString([]) { Enc = (REnc)Send(CEncoding, "default_external").O }
+            a.Length == 0 ? new RString([]) { Enc = DefaultExternal }
             : a[0].IsNil ? null
             : ToStr(a[0]);
         int flags = mode.Flags ?? (text is { Frozen: true } ? 0 : ReadWrite);
@@ -211,26 +209,6 @@ static class StringIO
             return into;
         }
         return new RString(bytes) { Enc = length.IsNil ? EncodingOf(io) : REnc.Binary };
-    }
-
-    /// <summary>How to cut lines: the arguments of gets, each_line and readlines.</summary>
-    readonly record struct LineRule(RString Separator, long Limit, bool Chomp, bool Default);
-
-    static LineRule LineRuleOf(Value[] a)
-    {
-        bool chomp = false;
-        if (Options(ref a) is { } options)
-            chomp = options.Try(RSymbol.Get("chomp"), out var c) && Truthy(c);
-        if (a.Length > 2)
-            throw ArgErr(a.Length, "0..2");
-        var separator = GvGet("$/");
-        var limit = a.Length > 1 ? a[1] : Nil;
-        if (a.Length > 1 || a.Length == 1 && a[0].IsNil)
-            separator = a[0];
-        else if (a.Length == 1)
-            (separator, limit) = TryStr(a[0]) is { } given ? (given, Nil) : (separator, a[0]);
-        var s = separator.IsNil ? null : ToStr(separator);
-        return new(s, limit.IsNil ? -1 : ToLong(limit), chomp, s is { L: 1 } && s.B[0] == '\n');
     }
 
     /// <summary>How long a character is that starts with this byte, or 1.</summary>
@@ -639,7 +617,7 @@ static class StringIO
             Options(ref a);
             if (a.Length is 0 or > 2)
                 throw ArgErr(a.Length, "1..2");
-            Encode(s, a[0].IsNil ? (REnc)Send(CEncoding, "default_external").O : NamedEncoding(a[0]));
+            Encode(s, a[0].IsNil ? DefaultExternal : NamedEncoding(a[0]));
             return s;
         });
         D0(c, "set_encoding_by_bom", s =>
@@ -650,23 +628,15 @@ static class StringIO
         });
         static Value EncodeByMark(Value s, StringIOObj.State io)
         {
-            var (enc, n) = io.Text == null ? (null, 0) : (ReadOnlySpan<byte>)io.Text.Sp switch
-            {
-                [0xEF, 0xBB, 0xBF, ..] => ("UTF-8", 3),
-                [0xFF, 0xFE, 0, 0, ..] => ("UTF-32LE", 4),
-                [0xFF, 0xFE, ..] => ("UTF-16LE", 2),
-                [0xFE, 0xFF, ..] => ("UTF-16BE", 2),
-                [0, 0, 0xFE, 0xFF, ..] => ("UTF-32BE", 4),
-                _ => (null, 0),
-            };
+            var (enc, n) = io.Text == null ? (null, 0) : ByteOrderMark(io.Text.Sp);
             if (enc == null)
             {
                 io.Enc = null;
                 return Nil;
             }
             io.Position = n;
-            Encode(s, REnc.Find(enc));
-            return REnc.Find(enc);
+            Encode(s, enc);
+            return enc;
         }
     }
 }

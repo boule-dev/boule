@@ -135,6 +135,7 @@ public static partial class RT
         EnterFromHost();
         RunAtExit(null);
         Out.TryFlush();
+        IoFile.FlushAll();
     }
 
     static int Finish(Exception error)
@@ -143,6 +144,7 @@ public static partial class RT
         if (error != null && !IsExit(error))
             WriteError(error);
         Out.TryFlush();
+        IoFile.FlushAll();
         return last == null ? 0
             : !IsExit(last) ? ErrorOf(last) != null ? 1 : 2
             : IvAt(((RubyError)last).Exc, StatusVar) is { O: null } status ? (int)status.N

@@ -14,18 +14,19 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/array** | 2815 / 2884 (97.6%) |
 | **core/string** | 3853 / 3944 (97.7%) |
 | **core/time** | 626 / 643 (97.4%) |
-| **core/env**, **core/dir** | 97.5%, 93.5% |
+| **core/env**, **core/dir** | 97.5%, 94.2% |
 | **library/stringio** | 682 / 694 (98.3%) |
 | core/enumerable, core/regexp, core/symbol, core/rational | 87% - 93% |
-| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 60% - 86% |
+| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 60% - 87% |
 | core/enumerator | 278 / 414 (67.1%), of that `lazy` 195 / 201 |
+| core/io, core/file | 66% - 69% |
 | core/range | 54% |
-| core/fiber, core/proc, core/file | 28% - 39% |
-| all selected areas | 15659 / 17624 (88.9%) |
+| core/fiber, core/proc | 28% - 39% |
+| all selected areas | 15712 / 17640 (89.1%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
-core/rational, core/complex, core/time, core/env, core/dir and core/file are not among them.
+core/rational, core/complex, core/time, core/env, core/dir, core/io and core/file are not among them.
 The rest of `library`, `command_line` and `optional` were never run as a whole.
 
 Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
@@ -82,8 +83,11 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   `strscan`. No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
-- `File` works on names and whole files (`File.read`, `File.write`); there are no `File` objects, so no `File.open`, `File.stat` or
-  `flock`. `IO` cannot read: no `gets`. `Dir` lacks `chroot`, `fchdir` and `for_fd`
+- `File` and `IO` lack `stat`, `lstat`, times (`mtime`, `utime`), `chown`, `umask`, `link`, `mkfifo`, `realdirpath`, `reopen`, `select`,
+  `copy_stream`, `pipe`, `popen`, the `_nonblock` methods, `fcntl` and `IO::Buffer`. There is no `ARGF`, but `gets`, `readline` and
+  `readlines` read the files named in `ARGV`. `File.file?` and the like take a File, but no other IO. `Dir` lacks `chroot`, `fchdir` and `for_fd`
+- On Windows a File cannot be made from a descriptor (`IO.new(5)`), copied with `dup` or locked with `flock`
+- With `universal_newline`, `getc` turns `"\r\r"` into two line ends. CRuby drops one, and sometimes a character after a single `"\r"`
 - `ffi` and `fiddle`: Linux on x64 and arm64 only (arm64 tested in an emulator). No `long double`, no `ffi/tools`, and `Fiber.yield` in a block that C calls raises a `FiberError`. The
   gem's own specs (`test/ffi/run.py --spec`): 4968 pass, of 4996 on CRuby. Fiddle's tests (`--fiddle`): 192, of 214. The rest need parts of
   Ruby outside FFI, such as `Thread.current`, `ObjectSpace.memsize_of` and `Marshal`, or symbols of CRuby itself

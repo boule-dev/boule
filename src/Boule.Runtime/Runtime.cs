@@ -3237,6 +3237,8 @@ public static partial class RT
                 return new DirObj(c);
             if (k == CTime)
                 return new TimeObj(c);
+            if (k == CIO)
+                return new IoObj(c, null);
             if (k == CHash)
                 return new RHash { Class = c };
             if (

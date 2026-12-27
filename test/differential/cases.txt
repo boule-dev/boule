@@ -3809,3 +3809,259 @@ def try(how, times)
   p [$got.size > 50, $got.uniq.size == $got.size, ($got - $ids).size]
 end
 try(nil, 2); try(:dup, 0); try(:clone, 0)
+### file_lines
+def t; puts yield.inspect.gsub(F, "F"); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(F, "F").gsub(/fd:\d+/, "fd:N").sub(/ followed by "[^"]*"/, "")}"; end
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }
+def w(s, m = "wb") = File.open(F, m) { |x| x.write(s) }
+def r(m = "r", **o, &b) = File.open(F, m, **o, &b)
+# lines, all kinds, small and beyond the buffer
+texts = ["", "\n", "a", "a\n\n\nb\n\n", "\n\n\na\r\nb\r\n\r\nc\r", "é\nあい\n" * 3, "x" * 16383 + "\n" + "y" * 16384 + "\r\n" + "z" * 40000, "é" * 20000 + "\n" + "あ" * 9000, "ab--cd-e---f--"]
+texts.each_with_index do |s, i|
+  w(s)
+  [[], [nil], [""], ["--"], ["\n", 3], [nil, 4], ["", 5], [1], [16384], ["--", 2], ["b"], ["\r\n"]].each do |a|
+    [{}, { chomp: true }].each do |o|
+      t { x = r { |f| q = []; while l = f.gets(*a, **o); q << [l, f.lineno, f.pos]; end; q }; [i, a, x.size, x.hash == 0, x.first(3).map { |l, *k| [l.size, l[-8..] || l, *k] }, x.last(2).map { |l, *k| [l.size, l[-8..] || l, *k] }] }
+    end
+  end
+  t { r { |f| [f.each_char.to_a.join == s, f.eof?] } }
+  t { r { |f| n = 0; n += 1 while f.getc; n } }
+  t { r { |f| a = +"".b; while y = f.read(7); a << y; end; a == s.b } }
+end
+### file_encodings
+def t; puts yield.inspect.gsub(F, "F"); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(F, "F").gsub(/fd:\d+/, "fd:N").sub(/ followed by "[^"]*"/, "")}"; end
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }
+def w(s, m = "wb") = File.open(F, m) { |x| x.write(s) }
+def r(m = "r", **o, &b) = File.open(F, m, **o, &b)
+# wide and multibyte encodings, conversion
+%w[utf-16le utf-16be utf-32le shift_jis euc-jp gbk iso-8859-1 utf-8].each do |e|
+  s = "a日本\nb\r\n\nc本" ; s = "aé\nb\r\n\ncü" if e == "iso-8859-1"
+  w((s * 2500).encode(e))
+  t { [e, r("rb:#{e}") { |f| f.gets.encode("utf-8") }, r("rb:#{e}") { |f| f.each_line(chomp: e != "utf-16be").first(4).map { |l| l.encode("utf-8") } }] }
+  t { r("rb:#{e}") { |f| [f.getc.encode("utf-8"), f.getc.encode("utf-8"), f.gets("", chomp: true).encode("utf-8"), f.gets(3).encode("utf-8"), f.pos] } }
+  t { r("rb:#{e}:utf-8") { |f| f.read == s * 2500 } } 
+  t { r("rb:#{e}:utf-8") { |f| f.each_line.to_a == (s * 2500).lines } }
+  t { r("rb:#{e}:utf-8") { |f| [f.getc, f.getc, f.gets, f.gets, f.ungetc("ü"), f.getc, f.lineno, f.external_encoding, f.internal_encoding] } }
+  t { r("rb:#{e}:utf-8") { |f| f.getc; f.read(1) } } unless e == "utf-8"
+  t { r("r:#{e}") { |f| f.external_encoding } }
+  t { File.open(F, "w:#{e}") { |f| [f.write(s), f.external_encoding, f.pos] } + [File.binread(F)] }
+  t { File.open(F, "wb:#{e}") { |f| f.puts(s, 5, :x); f.pos } }
+  t { File.read(F, encoding: "#{e}:utf-8", mode: "rb") }
+end
+w("a\r\nb\rc\r\n" * 4000)
+t { r("rt") { |f| [f.gets, f.gets, f.getc, f.read.count("\n"), f.eof?] } }
+t { r("r", universal_newline: true) { |f| f.read == "a\nb\nc\n" * 4000 } }
+t { r("r", newline: :universal) { |f| f.gets } }
+t { r("rb", newline: :universal) { |f| f.gets } }
+t { r("r", newline: :foo) { |f| f.gets } }
+t { File.open(F, "w", newline: :crlf) { |f| f.puts "a", "b"; f.pos } }
+t { File.binread(F) }
+["\uFEFFhé", "hé", "\xEF\xBB", "", "\xFF\xFEa\0"].each { |s| w(s); t { r("r:BOM|utf-8") { |f| [f.pos, f.external_encoding, f.read] } }; t { r("rb:BOM|utf-16le:utf-8") { |f| [f.external_encoding, f.internal_encoding, (f.read rescue $!.class)] } }; t { r("rb") { |f| [f.set_encoding_by_bom, f.external_encoding, f.pos] } }; t { File.read(F, encoding: "bom|utf-8") } }
+w("\xff\xE3\x81a\xE3")
+t { r { |f| f.each_char.to_a } }
+t { r("r:utf-8:utf-16le") { |f| f.read } }
+t { r("r:utf-8:utf-16le", invalid: :replace) { |f| f.read } }
+t { r("r:utf-8:iso-8859-1", invalid: :replace, undef: :replace, replace: "?") { |f| f.gets } }
+### file_positions
+def t; puts yield.inspect.gsub(F, "F"); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(F, "F").gsub(/fd:\d+/, "fd:N").sub(/ followed by "[^"]*"/, "")}"; end
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }
+def w(s, m = "wb") = File.open(F, m) { |x| x.write(s) }
+def r(m = "r", **o, &b) = File.open(F, m, **o, &b)
+w("aé\nb\r\n\ncü\r\nd\n" * 3000)
+["r:utf-8:utf-16le", "r:utf-8:iso-8859-1", "rt", "rt:utf-8:iso-8859-1"].each do |m|
+  t { r(m) { |f| [f.getc, f.pos, f.gets, f.pos, f.gets, f.pos, f.read(3), f.pos, f.getbyte, f.gets, f.pos, f.readpartial(2), f.eof?] } } unless m[1] == "t"
+  t { r(m) { |f| 1500.times { f.gets }; [f.pos, f.gets, f.pos, f.seek(1, :CUR), f.gets, f.pos] } }
+  t { r(m) { |f| 14.times.map { [f.getc, f.pos] } } }
+  t { r(m) { |f| f.gets; f.ungetc("x"); [f.getc, f.pos, f.getc, f.pos] } }
+  t { r(m) { |f| f.gets; f.ungetc("x"); [(f.read(1) rescue $!.message), f.pos] } }
+  t { r(m) { |f| f.gets; f.rewind; [f.gets, f.lineno, f.pos] } }
+end
+### file_objects
+def t; puts yield.inspect.gsub(F, "F"); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(F, "F").gsub(/fd:\d+/, "fd:N").sub(/ followed by "[^"]*"/, "")}"; end
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }
+def w(s, m = "wb") = File.open(F, m) { |x| x.write(s) }
+def r(m = "r", **o, &b) = File.open(F, m, **o, &b)
+# reading and writing in turns
+w("0123456789\nabcdef\n")
+t { r("r+") { |f| [f.read(2), f.write("XY"), f.pos, f.gets, f.write("Z"), f.pos, f.seek(-2, IO::SEEK_END), f.read, f.pos] } }
+t { File.read(F) }
+t { r("a+") { |f| [f.read(2), f.write("END"), f.pos, f.rewind, f.read] } }
+t { r("r+") { |f| [f.truncate(5), f.size, f.read, f.truncate(8), f.read, f.write("q"), f.size] } }
+t { r("w+x") { } }
+t { r("r+") { |f| [f.sysread(2), f.sysseek(0), f.sysread(3), f.syswrite("--"), f.sysseek(0, IO::SEEK_CUR), f.gets, (f.sysread(1) rescue [$!.class, $!.message])] } }
+t { r { |f| f.getc; f.sysread(1) } }
+t { r { |f| f.getc; f.sysseek(0) } }
+t { r { |f| f.seek(-1) } }
+t { r { |f| f.pos = -1 } }
+t { r { |f| f.seek(0, 9) } }
+t { r { |f| f.seek(0, :FOO) } }
+t { r { |f| [f.seek(100), f.pos, f.eof?, f.read, f.read(1), f.gets, f.getc, f.getbyte] } }
+t { r { |f| f.seek(100); f.readline } }
+t { r { |f| f.seek(100); f.readchar } }
+t { r { |f| f.seek(100); f.readbyte } }
+t { r { |f| f.seek(100); f.readpartial(1) } }
+t { r { |f| [f.pread(3, 1), f.pos, f.pread(100, 2)] } }
+t { r { |f| f.pread(3, 1000) } }
+t { r { |f| f.pread(3, -1) } }
+t { r("r+") { |f| [f.pwrite("PP", 1), f.pos, f.read] } }
+t { r { |f| f.pwrite("a", 0) } }
+t { r { |f| b = +"buf"; [f.read(2, b), b, b.encoding, f.read(nil, b), b, b.encoding, f.read(1, b), b] } }
+t { r { |f| f.read(-1) } }
+t { r { |f| f.read(2, "x".freeze) } }
+t { r { |f| f.read("a") } }
+t { r { |f| f.ungetbyte(300); f.ungetbyte("hé"); f.ungetc(233); [f.getc, f.getc, f.getbyte, f.getbyte, f.getbyte, f.pos] } }
+t { r { |f| f.ungetc(nil) } }
+t { r { |f| f.ungetc(0xD800) } }
+t { r { |f| [f.lineno = 5, f.gets, f.lineno, $.] } }
+t { r { |f| g = f.dup; [f.getc, g.getc, f.gets, g.gets, f.close, g.closed?, g.path, g.inspect] } }
+t { r { |f| f.close; [f.close, f.closed?, f.inspect, f.path, (f.fileno rescue $!.message), (f.gets rescue $!.message), (f.pos rescue $!.message), (f.eof? rescue $!.message), (f.sync rescue $!.message), (f.puts rescue $!.message), (f.write("") rescue $!.message), (f.flush rescue $!.message), (f.size rescue $!.message), (f.lineno rescue $!.message), (f.tty? rescue $!.message), (f.external_encoding rescue $!.message), (f.each_line { } rescue $!.message), (f.dup rescue $!.message), (f << 1 rescue $!.message)] } }
+t { r { |f| [f.close_read, f.closed?] } }; t { r { |f| f.close_write } }; t { r("w") { |f| f.close_read } }; t { r("r+") { |f| f.close_read } }; t { r("w") { |f| [f.close_write, f.closed?] } }
+w("0123")
+t { a = r; b = r("r+"); x = [a.flock(File::LOCK_SH), b.flock(File::LOCK_EX | File::LOCK_NB), a.flock(File::LOCK_UN), b.flock(File::LOCK_EX | File::LOCK_NB)]; a.close; b.close; x }
+t { [File.new(F).read, File.open(F, File::RDONLY).read, File.open(F, "r", 0644).read, File.open(F, mode: "r").read, File.open(F, flags: File::RDONLY).read] }
+t { File.open(F, "q") }; t { File.open(F, "rw") }; t { File.open(F, "r", mode: "r") }; t { File.open(F, "r", 0644, perm: 0644) }; t { File.open }; t { File.open(F, "r", 0, 1) }; t { File.open(nil) }; t { File.open("a\0b") }; t { File.open(F, "rx") }; t { File.open(F, "r", foo: 1).class }
+t { IO.new(99) }; t { IO.new("a") }; t { IO.new }; t { IO.new(0, "w").class }; t { IO.new(IO.sysopen(F), "w") }; t { IO.for_fd(IO.sysopen(F), "r") { } .read }; t { IO.open(IO.sysopen(F)) { |f| f.gets } }; t { File.for_fd(IO.sysopen(F)).inspect.sub(/\d+/, "N") }
+t { IO.allocate.read }; t { IO.allocate.inspect.sub(/0x\h+/, "") }; t { File.allocate.write("a") }; t { File.new(F).send(:initialize, F) }
+class Log < File; def initialize(n) = super(n, "a"); def write(*a) = super(*a.map { |x| x.to_s.upcase }); end
+t { l = Log.new(F); l.puts("one", 2); l << "three"; l.print("x"); l.close; File.read(F) }
+t { Log.open(F) { |l| [l.class, l.write("a", "b")] } }
+t { [IO.read(F, 3), IO.read(F, 3, 2), IO.binread(F, 2).encoding, IO.write(F, "abc"), IO.write(F, "Z", 1), IO.read(F), File.binwrite(F, "é"), File.read(F, encoding: "ascii-8bit"), IO.readlines(F), File.write(F, "a", mode: "a"), File.read(F)] }
+t { File.read(F, -1) }; t { File.read(F, 1, -1) }; t { File.read(F, mode: "w") }; t { File.write(F, "a", mode: "r") }; t { File.read }; t { File.foreach }; t { File.foreach(F, 0) { } }; t { File.readlines(F, 0) }; t { File.foreach("/nonexist") { } }; t { File.foreach("/nonexist").class }
+t { $_ = 1; [File.foreach(F) { |l| p $_, $. }, $_] }
+t { IO.try_convert(1) }; t { x = Object.new; def x.to_io = STDIN; IO.try_convert(x) }
+t { IO.instance_methods(false).include?(:each) && IO.include?(Enumerable) && IO.include?(File::Constants) }
+t { File.new(F) { } .class }
+$stdout.sync = true; p $stdout.sync, $stdin.sync, STDERR.sync, STDIN.fileno, STDOUT.fileno, $stderr.fileno, STDIN.tty?
+t { STDOUT.read }; t { STDOUT.gets }; t { STDIN.write("a") }; t { STDIN.puts }; t { STDOUT.external_encoding }; t { STDIN.external_encoding }; t { $stdout.set_encoding("utf-16le").class; print "é"; $stdout.set_encoding(nil); $stdout.external_encoding }
+t { d = $stdout.dup; d.puts "dup"; d.close; d.closed? }
+t { File.open(F, "w") { |f| $stdout = f; puts "to file"; p 1; print "x"; $stdout = STDOUT }; File.read(F) }
+t { File.open(F, "w") { |f| $stdout = f }; begin; puts "a"; ensure; $stdout = STDOUT; end }
+t { open(F).read }; t { open(F, "w") { |f| f.write "k" } }; t { Kernel.open(F, &:read) }; t { x = Object.new; def x.to_open(*a) = a; open(x, 1, 2) }; t { open(5) }; t { open("|ls") }
+t { File.open(F) { |f| break f.read } }; t { File.open(F) { |f| f.close; 3 } }; t { File.open(F) { raise "x" } }
+t { File.open("/dev/null") { |f| [f.read, f.gets, f.eof?, f.size] } }; t { File.open("/dev/full", "w") { |f| f.write "a" } }; t { File.open("/dev/full", "w") { |f| f.sync = true; f.write "a" } }; t { File.write("/dev/full", "a") }
+t { File.truncate(F, 1); File.size(F) }
+STDOUT.close; p STDOUT.closed? rescue $stderr.puts($!.message)
+### file_threads
+# several threads on one file
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }
+f = F
+# without sync CRuby itself loses and mixes lines. Boule does not have RUBY_ENGINE
+File.open(f, "w") { |io| io.sync = true if defined?(RUBY_ENGINE); 8.times.map { |i| Thread.new { 2000.times { |j| io.write "#{i} #{j} #{"x" * (j % 50)}\n" } } }.each(&:join) }
+lines = File.readlines(f, chomp: true)
+p lines.size, lines.uniq.size, lines.all? { |l| l =~ /\A\d \d+ x*\z/ }
+50.times { io = File.open(f); t = 4.times.map { Thread.new { begin; 1000.times { io.gets }; :ok; rescue IOError => e; e.message; end } }; io.close; t.each { |x| r = x.value; raise r.to_s unless [:ok, "closed stream", "stream closed in another thread"].include?(r) } }
+File.open(f, "w") { }
+8.times.map { |i| Thread.new { File.open(f, "a") { |io| 200.times { |j| io.write("#{i}-#{j}\n"); io.flush } } } }.each(&:join)
+p File.readlines(f).uniq.size
+### stdin_gets
+# reads what follows __END__
+p $stdin.gets, gets, $_, $., STDIN.lineno, $stdin.getc, $stdin.readpartial(3), gets(chomp: true), gets(""), readline, $FILENAME
+p STDIN.fileno, $stdin.inspect, (STDIN.write("a") rescue $!.message)
+print "name? "; name = gets.chomp; puts "hi #{name}"
+while line = gets; break if line == "stop\n"; puts "#{$.}: #{line}"; end
+p $stdin.each_line(chomp: true).first(2), readlines(chomp: true), gets, $_, $stdin.eof?, $stdin.read, $stdin.read(1), (readline rescue [$!.class, $!.message])
+__END__
+first
+zweite Zeile
+héllo
+  chomped
+para 1
+para 1b
+
+
+
+after
+Davy
+one
+two
+stop
+x
+y
+last
+no newline
+### argv_gets
+# gets reads the files named in ARGV
+F = "/tmp/boule-file-#{$$}"; at_exit { File.delete(F + "a", F + "b") }
+File.write(F + "a", "1\n2"); File.write(F + "b", "3\n4\n")
+ARGV.replace [F + "a", F + "b", F + "missing"]
+p gets, $., $FILENAME == F + "a", gets, gets, $., $FILENAME == F + "b", ARGV.size
+p gets, (gets rescue $!.class)
+ARGV.replace [F + "a", F + "b"]; p readlines, ARGV, gets
+### file_convert_errors
+def t; puts yield.inspect.gsub(F, "F"); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(F, "F").gsub(/fd:\d+/, "fd:N").sub(/ followed by "[^"]*"/, "")}"; end
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }
+def w(s, m = "wb") = File.open(F, m) { |x| x.write(s) }
+def r(m = "r", **o, &b) = File.open(F, m, **o, &b)
+# what comes before and after a character that cannot be converted is still read
+w("one\ntwo\nth\xFFree\nfour\nfive\n".b)
+["r:utf-8:euc-jp", "r:utf-8:iso-8859-1", "rb:utf-8:utf-16le"].each do |m|
+  sep = "\n".encode(m[/\w+-?\w*\z/])
+  def f8(s) = s && s.encode("utf-8")
+  r(m) { |f| 7.times { t { f8(f.gets(sep)) } } }
+  r(m) { |f| 20.times { t { f8(f.getc) } } }
+  r(m) { |f| 3.times { t { f8(f.read) } } }
+  r(m) { |f| 2.times { t { f.gets(sep); f.pos } } }
+end
+w("caf\u00e9\nx\u3042y\nz\u3042\u3042\n" + "a\n" * 9000)
+r("r:utf-8:iso-8859-1") { |f| 8.times { t { f.gets } }; t { f.read.size } }
+r("rt:utf-8:iso-8859-1") { |f| 8.times { t { f.gets } }; t { f.eof? } }
+t { File.open(F, "w:iso-8859-1") { |f| (f.write("ab", "\u3042") rescue p $!.class); f.write "c" }; File.binread(F) }
+### file_read_then_write
+def t; puts yield.inspect.gsub(F, "F"); rescue Exception => e; puts "#{e.class}: #{e.message.gsub(F, "F").gsub(/fd:\d+/, "fd:N").sub(/ followed by "[^"]*"/, "")}"; end
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }
+def w(s, m = "wb") = File.open(F, m) { |x| x.write(s) }
+def r(m = "r", **o, &b) = File.open(F, m, **o, &b)
+["r+", "r+:utf-8:euc-jp", "rt+", "r+:utf-8:utf-16le"].each do |m|
+  sep = m =~ /16/ ? "\n".encode("utf-16le") : "\n"
+  [:write, :syswrite, :flush, :dup, :pwrite, :truncate].each do |how|
+    w("one\r\ntwo\r\nthree\r\nfour\r\n")
+    t { r(m) { |f| f.gets(sep); x = case how
+      when :flush then f.flush; f.sysseek(0, IO::SEEK_CUR)
+      when :dup then d = f.dup; y = d.gets(sep); d.close; y.encode("utf-8")
+      when :pwrite then f.pwrite("ZZ", 6)
+      when :truncate then f.truncate(7)
+      else f.send(how, "XX") end
+      [x, f.gets(sep)&.encode("utf-8")] } }
+    t { File.binread(F) }
+  end
+end
+w("a\n" * 5); t { r("r+") { |f| f.gets; f.truncate(0); f.read } }
+t { File.open("/dev/zero") { |f| f.pread(5, 3) } }; t { File.open("/proc/self/status") { |f| f.pread(5, 0) } }; t { File.open(F, "w") { }; r { |f| f.pread(5, 0) } }
+r = Object.new; def r.to_str = "?"; w("a\u3042b"); t { File.open(F, "r:utf-8:iso-8859-1", undef: :replace, replace: r) { |f| def r.to_str = raise; f.read } }
+$stderr = $stdout; class W; def write(x) = (STDOUT.print "[#{x}]"; x.size); end
+$stdout = W.new; puts "a"; $VERBOSE = true; puts "b"; Warning[:deprecated] = true; puts "c"; o = Object.new; def o.write(x) = STDOUT.print("<#{x}>"); def o.inspect = "O"; $stdout = o; puts "d"; $stdout = STDOUT
+### file_threads_wait
+# threads that wait for a pipe: another one can write to it or close it
+F = "/tmp/boule-fifo-#{$$}"; system("true") rescue 0
+`mkfifo #{F}`; at_exit { File.delete(F) }
+def wait(t) = (250.times { return true unless t.alive?; sleep 0.02 }; false)
+def try = (yield; rescue => e; "#{e.class}: #{e.message}")
+f = File.open(F, "r+"); f.sync = true
+reader = Thread.new { f.gets }; sleep 0.2
+writer = Thread.new { f.puts "hello"; f.lineno }
+p wait(writer), wait(reader) && reader.value
+reader = Thread.new { begin; f.gets; rescue => e; "#{e.class}: #{e.message}"; end }; sleep 0.2
+f.close; p wait(reader) && reader.value
+f = File.open(F, "r+"); f.sync = true
+writer = Thread.new { begin; 100.times { f.write "x" * 10000 }; rescue => e; "#{e.class}: #{e.message}"; end }; sleep 0.3
+closer = Thread.new { f.close; :closed }
+p wait(closer) && closer.value, wait(writer) && writer.value
+### file_threads_append
+# lines of several writers stay whole
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }
+4.times.map { |n| Thread.new { File.open(F, "a") { |f| f.sync = true; 2000.times { |i| f.puts "#{n}-#{i}" } } } }.each(&:join)
+l = File.readlines(F); p l.size, l.uniq.size, l.all?(/\A\d-\d+\n\z/)
+### stdout_threads
+# all the same, because their order varies
+$stdout.sync = true
+4.times.map { Thread.new { 2000.times { puts "a line" } } }.each(&:join)
+### file_descriptors
+# files that nobody uses any more are closed when there are no descriptors left
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }; File.write(F, "a\n")
+3000.times { File.open(F) }; 3000.times { File.open(F).gets }; p :ok
+### file_threads_close
+# another thread closes the file at any moment: always an IOError
+F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }; File.write(F, "abc\n" * 100)
+[-> { it.size }, -> { it.pread(2, 0) }, -> { it.pwrite("a", 0) }, -> { it.fdatasync }, -> { it.flock(1) }, -> { it.tty? }, -> { it.fileno }, -> { it.dup.close }, -> { it.pos }, -> { it.truncate(400) },
+ -> { it.seek 0 }, -> { it.puts "a" }, -> { it.eof? }, -> { it.gets }, -> { it.flush }].each_with_index do |op, i|
+  p [i, 60.times.map { f = File.open(F, "r+"); t = Thread.new { begin; op.(f) while true; rescue => e; e.class; end }; sleep 0.0005; f.close; t.value }.uniq]
+end

@@ -35,7 +35,8 @@ public static partial class RT
         System.Diagnostics.Debugger.IsAttached
             ? Console.OpenStandardOutput()
             : Stream.Synchronized(new BufferedStream(Console.OpenStandardOutput(), 65536)),
-        "<STDOUT>"
+        "<STDOUT>",
+        !Console.IsOutputRedirected
     );
 
     /// <summary>Ruby runs inside somebody else's program, which exit must not end.</summary>
@@ -824,7 +825,7 @@ public static partial class RT
                 var c = o.Class.Real();
                 var n = o switch
                 {
-                    IoObj io => new IoObj(c, io.Stream),
+                    IoObj => new IoObj(c, null),
                     TimeObj => new TimeObj(c),
                     RStruct r => new RStruct(c, r.Fields),
                     BindObj b => MkBind(b.Variables.Env, b.Variables.Scope, b.Self, b.Home, b.Blk, b.File, b.Line),
@@ -1681,8 +1682,6 @@ public static partial class RT
         foreach (var n in new[] { "included", "extended", "prepended", "method_added", "method_removed", "method_undefined" })
             DN(M, n, (s, b, a) => Nil);
         DN(CClass, "inherited", (s, b, a) => Nil);
-        if (!CObject.K.ContainsKey("IO"))
-            Cl("IO", CObject);
         InitStandardStreams();
         var Th = Cl("Thread", CObject);
         D0(Sing(Th), "pass", s =>

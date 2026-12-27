@@ -1,17 +1,26 @@
+using System.Buffers;
 using System.Text;
 
 namespace Boule.Runtime;
 
 /// <summary>Standard output or standard error. A write that fails is an Errno exception.</summary>
-public sealed class StandardStream(Stream inner, string name) : Stream
+/// <param name="terminal">Whether each line is to appear at once.</param>
+public sealed class StandardStream(Stream inner, string name, bool terminal = false) : Stream
 {
     volatile bool pending; // since the last flush
+
+    public string Name => name;
+
+    /// <summary>Whether the program wants everything to appear at once.</summary>
+    public volatile bool Sync;
 
     public override void Write(ReadOnlySpan<byte> text)
     {
         try
         {
             inner.Write(text);
+            if (Sync || terminal && text.Contains((byte)'\n'))
+                inner.Flush();
         }
         catch (IOException e)
         {
@@ -89,16 +98,17 @@ public sealed class StandardStream(Stream inner, string name) : Stream
     public override void SetLength(long value) => throw new NotSupportedException();
 }
 
-/// <summary>An IO that is one of the process's standard streams. Stream is null when it cannot be written to.</summary>
+/// <summary>An IO or a File.</summary>
 public sealed class IoObj(RClass c, Stream stream) : RObject(c)
 {
-    public readonly Stream Stream = stream;
+    /// <summary>A StandardStream, an IoFile, or null before initialize.</summary>
+    public Stream Stream = stream;
 }
 
 /// <summary>$stdout, $stderr and $stdin, and the methods that write to them.</summary>
 public static partial class RT
 {
-    public static readonly StandardStream ErrorOut = new(Console.OpenStandardError(), "<STDERR>"); // unbuffered
+    public static readonly StandardStream ErrorOut = new(Console.OpenStandardError(), "<STDERR>") { Sync = true }; // unbuffered
 
     static Code ioWrite, ioPuts;
 
@@ -149,7 +159,7 @@ public static partial class RT
         var firstStdout = new IoObj(io, Out);
         CObject.K["STDOUT"] = firstStdout;
         CObject.K["STDERR"] = stderr = firstStderr = new IoObj(io, ErrorOut);
-        CObject.K["STDIN"] = new IoObj(io, null);
+        CObject.K["STDIN"] = new IoObj(io, OpenStandardInput());
         Define(["$stdout", "$>"], () => stdout.Object, (name, io) =>
         {
             CheckOutput(name, io);
@@ -164,22 +174,21 @@ public static partial class RT
 
         DN(io, "flush", (s, b, a) =>
         {
-            (s.O as IoObj)?.Stream?.Flush();
+            IoOf(s).Stream.Flush();
             return s;
         });
-        DN(io, "sync=", (s, b, a) => a[0]);
-        D0(io, "sync", s => s.O is IoObj { Stream: var to } && to == ErrorOut);
-        D0(io, "fileno", s => s.O is not IoObj x ? Nil : x.Stream == null ? 0L : x.Stream == Out ? 1L : 2L);
-        Also(io, "fileno", "to_i");
-        D0(io, "tty?", s => s.O is IoObj x
-            && !(x.Stream == null ? Console.IsInputRedirected
-                : x.Stream == Out ? Console.IsOutputRedirected
-                : Console.IsErrorRedirected));
-        Also(io, "tty?", "isatty");
-        // what is written goes out as it is
-        D0(io, "external_encoding", s =>
-            s.O is IoObj { Stream: null } ? Send(CEncoding, "default_external") : Nil);
-        D0(io, "internal_encoding", s => Nil);
+        D1(io, "sync=", (s, a) =>
+        {
+            var file = OpenFileOf(s);
+            if (Truthy(a))
+                file.FlushOutput();
+            if (file.Inner is StandardStream standard)
+                standard.Sync = Truthy(a);
+            else
+                file.Sync = Truthy(a);
+            return a;
+        });
+        D0(io, "sync", s => OpenFileOf(s) is var file && file.Inner is StandardStream standard ? standard.Sync : file.Sync);
         D1(io, "<<", (s, a) =>
         {
             Write(OutputOf(s), a, false);
@@ -192,8 +201,10 @@ public static partial class RT
         });
         DN(io, "write", (s, b, a) =>
         {
-            var to = Writable(s);
-            if (to == ErrorOut && a.Length > 1) // unbuffered: all are converted first, then written in one piece
+            var to = IoOf(s).Stream;
+            if (to is IoFile file)
+                return a.Length == 0 ? 0L : file.WriteText(Array.ConvertAll(a, StrOf));
+            if (a.Length > 1 && to is StandardStream { Sync: true }) // all are converted first, then written in one piece
                 a = [new RString(a.SelectMany(x => Bytes(x).ToArray()).ToArray())];
             long n = 0;
             foreach (var x in a)
@@ -222,6 +233,7 @@ public static partial class RT
             Write(OutputOf(s), text, false);
             return Nil;
         });
+        DefineIo();
         ioWrite = io.M["write"];
         ioPuts = io.M["puts"];
         stdout = OutputOf(firstStdout);
@@ -246,6 +258,8 @@ public static partial class RT
             var to = Stdout();
             foreach (var x in a)
                 Write(to, Inspect(x), true);
+            if (a.Length > 0)
+                (to.Stream as IoFile)?.FlushOutput();
             return a.Length == 0 ? Nil
                 : a.Length == 1 ? a[0]
                 : new RArray(a);
@@ -318,9 +332,6 @@ public static partial class RT
     /// <summary>What putc writes: the first character of a String, or a byte.</summary>
     internal static RString CharOf(Value v) =>
         v.O is RString s ? s.Sub(0, s.L == 0 ? 0 : s.CharLen(0)) : new RString([(byte)(ToLong(v) & 255)]);
-
-    static Stream Writable(Value io) =>
-        (io.O as IoObj)?.Stream ?? throw Err((RClass)CObject.K["IOError"].O, "not opened for writing");
 
     /// <summary>Reports the error that ends the program to $stderr. Nobody can handle an error of its write method.</summary>
     static void ReportError(string text)
@@ -396,10 +407,22 @@ public static partial class RT
 
     static void Write(Output to, Value text, bool newline)
     {
-        if (to.Stream != null)
+        if (to.Stream is IoFile file)
+            file.WriteText([StrOf(text)], newline);
+        else if (to.Stream != null)
             Write(to.Stream, Bytes(text), newline);
         else if (newline && to.Object.O is NetObject) // several arguments mean a format to a TextWriter
             Send(to.Object, "write", ToS(text) + "\n");
+        else if (newline && ClassOf(to.Object) is var c && c.Find("write") is { Arity: 1 })
+        {
+            // CRuby also wants Warning[:deprecated]
+            if (Truthy(Verbose) && Truthy(Send(CObject.K["Warning"], "[]", RSymbol.Get("deprecated"))))
+                Warn(
+                    $"{(c.IsSing ? Inspect(to.Object) + "." : Inspect(c) + "#")}write is outdated interface which accepts just one argument"
+                );
+            Send(to.Object, "write", text);
+            Send(to.Object, "write", "\n");
+        }
         else if (newline)
             Send(to.Object, "write", text, "\n");
         else
@@ -409,18 +432,26 @@ public static partial class RT
     static void Write(Stream to, ReadOnlySpan<byte> text, bool newline)
     {
         if (to == ErrorOut)
+            Out.TryFlush(); // what was printed before an error message appears before it
+        if (!newline)
         {
-            // what was printed before an error message appears before it
-            Out.TryFlush();
-            // the line in one piece, so that threads and processes do not mix theirs
-            if (newline)
-            {
-                to.Write([.. text, (byte)'\n']);
-                return;
-            }
+            to.Write(text);
+            return;
         }
-        to.Write(text);
-        if (newline)
-            to.WriteByte(10);
+        // the line in one piece, so that threads and processes do not mix theirs
+        int length = text.Length + 1;
+        byte[] rented = length <= 512 ? null : ArrayPool<byte>.Shared.Rent(length);
+        Span<byte> line = rented ?? stackalloc byte[512];
+        text.CopyTo(line);
+        line[text.Length] = (byte)'\n';
+        try
+        {
+            to.Write(line[..length]);
+        }
+        finally
+        {
+            if (rented != null)
+                ArrayPool<byte>.Shared.Return(rented);
+        }
     }
 }

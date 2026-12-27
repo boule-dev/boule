@@ -1,0 +1,1047 @@
+using System.Buffers;
+
+namespace Boule.Runtime;
+
+/// <summary>
+/// An open file as an IO sees it: with buffers, encodings and a line number. Each operation takes one or both locks, and no Ruby code runs
+/// under them.
+/// It is a Stream so that puts and the like can write to it as they do to standard output.
+/// </summary>
+public sealed class IoFile : Stream
+{
+    /// <summary>Bytes that were read ahead.</summary>
+    sealed class Window
+    {
+        public byte[] B = [];
+        public int Start,
+            End;
+        public int Count => End - Start;
+        public Span<byte> Unread => B.AsSpan(Start, Count);
+
+        /// <summary>Makes room after the end.</summary>
+        public Span<byte> Room(int size)
+        {
+            if (Count == 0)
+                Start = End = 0;
+            if (B.Length - End < size)
+            {
+                var to = B.Length - Count >= size && Start >= B.Length / 2 ? B : new byte[Math.Max(Count + size, B.Length * 2)];
+                Unread.CopyTo(to);
+                (B, Start, End) = (to, 0, Count);
+            }
+            return B.AsSpan(End);
+        }
+
+        public void Add(ReadOnlySpan<byte> bytes)
+        {
+            bytes.CopyTo(Room(bytes.Length));
+            End += bytes.Length;
+        }
+
+        public void PutBack(ReadOnlySpan<byte> bytes)
+        {
+            if (Start < bytes.Length)
+            {
+                var to = new byte[bytes.Length + Count];
+                Unread.CopyTo(to.AsSpan(bytes.Length));
+                (B, Start, End) = (to, bytes.Length, to.Length);
+            }
+            Start -= bytes.Length;
+            bytes.CopyTo(B.AsSpan(Start));
+        }
+
+        public byte[] Take(int count)
+        {
+            var bytes = B[Start..(Start + count)];
+            Start += count;
+            return bytes;
+        }
+
+        public void Clear() => Start = End = 0;
+    }
+
+    const int BufferSize = 16384;
+
+    // For what is read and what is written. If both are needed, reading comes first. A pipe or terminal needs only one, so that a thread
+    // can write while another waits for input. In a file both share the position, but there nobody waits.
+    readonly Lock reading = new(),
+        writing = new();
+    readonly Stream inner;
+    readonly Window raw = new(); // as in the file
+    readonly Window text = new(); // converted; only used while Converts
+    readonly Window origin = new(); // what the bytes of text were made of, since text was last empty
+    long made; // the number of bytes that origin became. If text has more, the first ones come from ungetc
+    bool readsAll; // nothing will be left in text, so origin is not needed
+    bool lastWasCr; // the last character of the text so far is a \r, which is held back
+    byte[] output;
+    int pending; // in output
+
+    int closes; // 1 once Close was called
+    volatile bool closed;
+    bool readWaits, // while a thread is in a call of the system
+        writeWaits;
+    bool? seekable;
+    bool autoClose = true;
+
+    public readonly string Path; // null if it was opened by number
+    public readonly bool Reads,
+        Writes;
+    public bool Binary,
+        Sync,
+        Universal, // \r\n and \r become \n
+        AppendsLast; // whatever is written goes to the end of the file
+    public int Line;
+
+    /// <summary>
+    /// The encoding of what a program reads, or null for the default one. If Outside is not null, that is the one in the file, and what is
+    /// read and written is converted.
+    /// </summary>
+    public REnc Enc,
+        Outside;
+    public RHash Conversion; // options such as invalid: :replace, or null
+
+    readonly WeakReference<IoFile> self;
+
+    /// <summary>
+    /// Files with something to write when the program ends. The references also find files that nobody uses any more, but whose
+    /// finalizer has not run yet.
+    /// </summary>
+    static readonly HashSet<WeakReference<IoFile>> unwritten = [];
+
+    public IoFile(Stream inner, string path)
+    {
+        (this.inner, Path) = (inner, path);
+        (Reads, Writes) = (inner.CanRead, inner.CanWrite);
+        self = new(this, trackResurrection: true);
+        if (!Writes)
+            GC.SuppressFinalize(this); // the handle has a finalizer of its own
+    }
+
+    /// <summary>What an IO has after it was closed, if it was one of the standard streams.</summary>
+    public static IoFile Closed(string path) => new(Null, path) { closed = true };
+
+    ~IoFile() => TryFlush();
+
+    public Stream Inner => inner;
+    bool Seekable => seekable ??= Try("rb_io_tell", () => inner.CanSeek);
+    public bool HasUnwritten => pending > 0;
+
+    /// <summary>Whether closing this, or losing it, also closes the descriptor.</summary>
+    public bool AutoClose
+    {
+        get => autoClose;
+        set
+        {
+            if (value == autoClose)
+                return;
+            autoClose = value;
+            if (inner is UnixStream { Handle: var handle })
+                if (value)
+                    GC.ReRegisterForFinalize(handle);
+                else
+                    GC.SuppressFinalize(handle);
+        }
+    }
+
+    public bool IsClosed => closed || Closing;
+    bool Closing => Volatile.Read(ref closes) != 0;
+    public REnc ReadEncoding => Enc ?? RT.DefaultExternal;
+    bool Converts => Outside != null || Universal;
+    Window Input => Converts ? text : raw;
+
+    RubyError Failed(Exception e, string where) => RT.SystemError(e, $"@ {where}{(Path == null ? "" : " - " + Path)}");
+
+    T Try<T>(string where, Func<T> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (ObjectDisposedException)
+        {
+            throw ClosedElsewhere();
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            throw e is NotSupportedException ? RT.SystemError(29, Path == null ? "" : $"@ {where} - {Path}") : Failed(e, where); // ESPIPE
+        }
+    }
+
+    // ---- open and closed
+
+    public void CheckOpen()
+    {
+        if (IsClosed)
+            throw RT.IoError("closed stream");
+    }
+
+    void CheckReads()
+    {
+        CheckOpen();
+        if (!Reads)
+            throw RT.IoError("not opened for reading");
+        if (Volatile.Read(ref pending) > 0)
+            lock (writing)
+                WritePending();
+    }
+
+    void CheckReadsBytes()
+    {
+        CheckReads();
+        if ((text.Count > 0 || lastWasCr) && !Unconvert())
+            throw RT.IoError("byte oriented read for character buffered IO");
+    }
+
+    /// <summary>For methods that have more to check before they read.</summary>
+    public void CheckReadable() => CheckReads();
+
+    public void CheckWritable()
+    {
+        CheckOpen();
+        if (!Writes)
+            throw RT.IoError("not opened for writing");
+    }
+
+    /// <summary>Threads that wait for input or to write get an error.</summary>
+    public override void Close()
+    {
+        if (closed || Interlocked.Exchange(ref closes, 1) != 0)
+            return;
+        (inner as UnixStream)?.Wake();
+        if (!TryEnter(reading, ref readWaits))
+        {
+            CloseLater();
+            return;
+        }
+        try
+        {
+            if (!TryEnter(writing, ref writeWaits))
+            {
+                CloseLater();
+                return;
+            }
+            try
+            {
+                CloseNow();
+            }
+            finally
+            {
+                writing.Exit();
+            }
+        }
+        finally
+        {
+            reading.Exit();
+        }
+    }
+
+    /// <summary>False if the one who has the lock waits for something that may never come, and nothing wakes it.</summary>
+    bool TryEnter(Lock one, ref bool waits)
+    {
+        for (int tries = 0; !one.TryEnter(TimeSpan.FromMilliseconds(10)); tries++)
+            if (Volatile.Read(ref waits) && !Seekable && (inner is not UnixStream || tries > 100))
+                return false;
+        return true;
+    }
+
+    void CloseLater() =>
+        new Thread(() =>
+        {
+            lock (reading)
+                lock (writing)
+                    try
+                    {
+                        CloseNow();
+                    }
+                    catch (RubyError) { } // Close has returned
+        }) { IsBackground = true }.Start();
+
+    void CloseNow()
+    {
+        if (closed)
+            return;
+        try
+        {
+            (inner as UnixStream)?.Resume(); // for the last write
+            WritePending("fptr_finalize_flush");
+        }
+        finally
+        {
+            closed = true;
+            pending = 0;
+            Forget();
+            GC.SuppressFinalize(this);
+            if (autoClose && inner is not StandardStream)
+                inner.Dispose();
+        }
+    }
+
+    // ---- reading
+
+    internal static RubyError ClosedElsewhere() => RT.IoError("stream closed in another thread");
+
+    /// <summary>Reads once, which may wait. 0 at the end.</summary>
+    int ReadInner(Span<byte> to, string where)
+    {
+        int n;
+        Volatile.Write(ref readWaits, true);
+        try
+        {
+            if (!Seekable)
+                RT.Out.TryFlush(); // the question that this waits for an answer to
+            n = inner.Read(to);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (where == "io_fillbuf" && inner is UnixStream unix)
+                throw RT.SystemError(e, $"@ io_fillbuf - fd:{unix.Handle.DangerousGetHandle()} {Path}");
+            throw Failed(e, where);
+        }
+        finally
+        {
+            Volatile.Write(ref readWaits, false);
+        }
+        return Closing ? throw ClosedElsewhere() : n;
+    }
+
+    bool MoreRaw()
+    {
+        int n = ReadInner(raw.Room(Math.Max(BufferSize, raw.Count)), "io_fillbuf");
+        raw.End += n;
+        return n > 0;
+    }
+
+    /// <summary>Gets more of what Input has. False at the end.</summary>
+    bool More() => Converts ? MoreText() : MoreRaw();
+
+    bool MoreText()
+    {
+        int before = text.Count;
+        while (text.Count == before)
+        {
+            bool end = false;
+            if (raw.Count == 0 || Outside is { Dummy: true })
+                do
+                    end = !MoreRaw();
+                while (!end && Outside is { Dummy: true }); // it has a state, so it can only be converted as a whole
+            Convert(end);
+            if (text.Count == before && !end)
+                end = !MoreRaw(); // there is only a part of a character
+            if (end)
+            {
+                Convert(true);
+                return text.Count > before;
+            }
+        }
+        return true;
+    }
+
+    /// <param name="end">Whether nothing follows.</param>
+    void Convert(bool end)
+    {
+        int before = text.Count;
+        if (before == 0)
+        {
+            made = 0;
+            origin.Clear();
+            if (lastWasCr)
+                origin.Add("\r"u8);
+        }
+        int n = raw.Count - (end || Outside == null ? 0 : Outside.CutTail(raw.B, raw.Start, raw.End));
+        if (n > 0)
+        {
+            var some = new RString(raw.Take(n)) { Enc = Outside ?? ReadEncoding };
+            var given = some.Sp;
+            if (Outside != null)
+            {
+                var bad = new RT.BadCharacter();
+                some = RT.Transcode(some, Outside, ReadEncoding, Conversion, bad);
+                if (bad.Error != null)
+                {
+                    // the error is raised when the program gets there
+                    raw.PutBack(given[bad.At..]);
+                    given = given[..bad.At];
+                    if (bad.At == 0 && !lastWasCr)
+                    {
+                        raw.Start += bad.Length;
+                        text.Clear();
+                        origin.Clear();
+                        made = 0;
+                        throw bad.Error;
+                    }
+                    end = true; // for a \r before it
+                }
+            }
+            if (!readsAll)
+                origin.Add(given);
+            if (!Universal || !some.Enc.AsciiCompatible)
+                text.Add(some.Sp);
+            else
+            {
+                byte[] bytes = lastWasCr ? [(byte)'\r', .. some.Sp] : some.Sp.ToArray();
+                lastWasCr = bytes is [.., (byte)'\r'];
+                text.Add(RT.UniversalNewlines(lastWasCr ? bytes.AsSpan(..^1) : bytes));
+            }
+        }
+        if (end && lastWasCr)
+        {
+            text.Add("\n"u8);
+            lastWasCr = false;
+        }
+        made += text.Count - before;
+    }
+
+    /// <summary>Forgets the part of origin that the program has read as text.</summary>
+    /// <returns>Where the rest starts, which is a little later if the program has read only a part of a character.</returns>
+    int DropOrigin()
+    {
+        long used = made - text.Count;
+        var from = new RString(origin.B, origin.End) { Enc = Outside ?? ReadEncoding };
+        bool simple = ReadEncoding.AsciiCompatible && (Outside == null || Conversion == null && Outside.AsciiCompatible);
+        while (used > 0 && origin.Count > 0)
+        {
+            int i = origin.Start,
+                next = i + 1,
+                length = 1;
+            if (!simple || from.B[i] >= 0x80)
+            {
+                next = i + RT.UnitLength(from, i);
+                length = Outside == null ? next - i : RT.Transcode(from.Sub(i, next), Outside, ReadEncoding, Conversion).L;
+            }
+            // both characters of \r\n became one
+            if (Universal && next - i == 1 && from.B[i] == '\r' && next < from.L && from.B[next] == '\n')
+                next++;
+            if (length > used)
+                return next;
+            used -= length;
+            made -= length;
+            origin.Start = next;
+        }
+        return origin.Start;
+    }
+
+    /// <summary>
+    /// Turns the text that was not read yet into the bytes of the file again, for operations on bytes. CRuby converts one character after
+    /// the other, so there is nothing to undo there. False if that is impossible, because of ungetc.
+    /// </summary>
+    bool Unconvert()
+    {
+        if (text.Count > made)
+            return false;
+        raw.PutBack(origin.B.AsSpan(DropOrigin()..origin.End));
+        text.Clear();
+        origin.Clear();
+        made = 0;
+        lastWasCr = false;
+        return true;
+    }
+
+    RString Text(byte[] bytes, int length = -1) => new(bytes, length) { Enc = ReadEncoding };
+
+    /// <summary>Everything up to the end.</summary>
+    public RString ReadAll()
+    {
+        lock (reading)
+        {
+            CheckReads();
+            return ReadRest();
+        }
+    }
+
+    RString ReadRest()
+    {
+        if (Converts)
+        {
+            readsAll = true;
+            try
+            {
+                while (MoreText()) { }
+            }
+            finally
+            {
+                readsAll = false;
+                made = 0; // origin is not complete, which matters if there was an error
+            }
+            return Text(text.Take(text.Count));
+        }
+        long left = 0;
+        if (Seekable)
+            left = Math.Max(0, inner.Length - inner.Position);
+        // one more than there is, so that the last read finds the end
+        var bytes = new byte[left < 1024 ? raw.Count + 1024 : Math.Min(Array.MaxLength, raw.Count + left + 1)];
+        int length = raw.Count;
+        raw.Unread.CopyTo(bytes);
+        raw.Clear();
+        while (ReadInner(bytes.AsSpan(length), "io_fread") is > 0 and var n)
+            if ((length += n) == Array.MaxLength)
+                throw RT.Err(RT.CNoMem, "failed to allocate memory");
+            else if (length == bytes.Length)
+                Array.Resize(ref bytes, (int)Math.Min(Array.MaxLength, bytes.Length * 2L));
+        return Text(bytes.Length > length * 2L ? bytes[..length] : bytes, length);
+    }
+
+    /// <summary>That many bytes, or fewer at the end.</summary>
+    public byte[] ReadBytes(long count)
+    {
+        lock (reading)
+        {
+            CheckReadsBytes();
+            if (count <= raw.Count)
+                return raw.Take((int)count);
+            var all = new MemoryStream();
+            all.Write(raw.Take(raw.Count));
+            var part = new byte[Math.Min(count - all.Length, 1 << 20)];
+            while (count > all.Length && ReadInner(part.AsSpan(0, (int)Math.Min(part.Length, count - all.Length)), "io_fread") is > 0 and var n)
+                all.Write(part, 0, n);
+            return all.ToArray();
+        }
+    }
+
+    /// <summary>What is there, at least one byte unless it is the end.</summary>
+    /// <param name="unbuffered">Fail if something was read ahead, as sysread does.</param>
+    public byte[] ReadSome(long count, bool unbuffered)
+    {
+        lock (reading)
+        {
+            CheckReadsBytes();
+            if (raw.Count > 0 && unbuffered)
+                throw RT.IoError("sysread for buffered IO");
+            if (raw.Count > 0 || count == 0)
+                return raw.Take((int)Math.Min(count, raw.Count));
+            var bytes = new byte[Math.Min(count, 1 << 20)];
+            int n = ReadInner(bytes, unbuffered ? "rb_io_sysread" : "io_getpartial");
+            return n == bytes.Length ? bytes : bytes[..n];
+        }
+    }
+
+    /// <summary>The next byte, or -1.</summary>
+    public int NextByte()
+    {
+        lock (reading)
+        {
+            CheckReadsBytes();
+            return raw.Count > 0 || MoreRaw() ? raw.B[raw.Start++] : -1;
+        }
+    }
+
+    /// <summary>The next character, or null.</summary>
+    public RString NextChar()
+    {
+        lock (reading)
+        {
+            CheckReads();
+            var input = Input;
+            var enc = ReadEncoding;
+            if (input.Count == 0 && !More())
+                return null;
+            bool cut;
+            while ((cut = enc.IsCut(input.B, input.Start, input.End)) && More()) { }
+            return Text(input.Take(cut && !Converts ? input.Count : enc.Len(input.B, input.Start, input.End, out _)));
+        }
+    }
+
+    public bool AtEnd()
+    {
+        lock (reading)
+        {
+            CheckReads();
+            return raw.Count == 0 && text.Count == 0 && !lastWasCr && !MoreRaw();
+        }
+    }
+
+    /// <summary>The next line, or null. As CRuby's rb_io_getline_0.</summary>
+    internal RString NextLine(RT.LineRule rule)
+    {
+        lock (reading)
+        {
+            CheckReads();
+            var enc = ReadEncoding;
+            if (rule.Limit == 0)
+                return Text([]);
+            if (rule.Separator == null && rule.Limit < 0)
+            {
+                var rest = ReadRest();
+                if (rest.L == 0)
+                    return null;
+                Line++;
+                return rest;
+            }
+            bool paragraphs = rule.Separator is { L: 0 };
+            byte[] newline = enc.AsciiCompatible ? [(byte)'\n'] : enc.Encode('\n');
+            var separator =
+                rule.Separator == null ? []
+                : paragraphs ? [.. newline, .. newline]
+                : enc.AsciiCompatible ? rule.Separator.Sp
+                : RT.Transcode(rule.Separator, rule.Separator.Enc, enc, null).Sp;
+            if (paragraphs)
+                Skip(newline);
+
+            var input = Input;
+            int searched = 0;
+            while (true)
+            {
+                var unread = input.Unread;
+                int at = separator.IsEmpty ? -1 : FindSeparator(input, separator, searched, enc),
+                    end = at < 0 ? int.MaxValue : at + separator.Length;
+                if (rule.Limit > 0 && unread.Length >= rule.Limit && end > rule.Limit)
+                {
+                    // not in the middle of a character
+                    int cut = (int)rule.Limit;
+                    while (cut < unread.Length && cut < rule.Limit + 16 && enc.CutTail(input.B, input.Start, input.Start + cut) > 0)
+                        cut++;
+                    if (cut == unread.Length && enc.CutTail(input.B, input.Start, input.End) > 0 && More())
+                        continue;
+                    var part = Text(input.Take(cut)); // does not count as a line
+                    if (paragraphs)
+                        Skip(newline);
+                    return part;
+                }
+                if (at >= 0)
+                {
+                    int length = end;
+                    if (rule.Chomp)
+                    {
+                        length = at;
+                        if (!paragraphs && separator.SequenceEqual("\n"u8) && at > 0 && unread[at - 1] == '\r')
+                            length--;
+                    }
+                    var line = Text(input.B.AsSpan(input.Start, length).ToArray());
+                    input.Start += end;
+                    if (paragraphs)
+                        Skip(newline);
+                    Line++;
+                    return line;
+                }
+                searched = Math.Max(0, unread.Length - separator.Length + 1);
+                if (More())
+                    continue;
+                if (input.Count == 0)
+                    return null;
+                Line++;
+                return Text(input.Take(input.Count));
+            }
+        }
+    }
+
+    /// <summary>Where the separator is, counted from the first unread byte, or -1.</summary>
+    static int FindSeparator(Window input, ReadOnlySpan<byte> separator, int from, REnc enc)
+    {
+        var unread = input.Unread;
+        while (unread[from..].IndexOf(separator) is >= 0 and var at)
+        {
+            at += from;
+            if (enc.Kind is REnc.Shape8.Utf8 or REnc.Shape8.Single)
+                return at;
+            int p = 0;
+            while (p < at)
+                p += enc.Len(input.B, input.Start + p, input.End, out _);
+            if (p == at)
+                return at;
+            from = at + 1;
+        }
+        return -1;
+    }
+
+    void Skip(ReadOnlySpan<byte> newline)
+    {
+        var input = Input;
+        while (input.Count >= newline.Length || More())
+            if (input.Unread.StartsWith(newline))
+                input.Start += newline.Length;
+            else if (input.Count >= newline.Length)
+                return;
+    }
+
+    /// <summary>Makes bytes the next ones to be read.</summary>
+    /// <param name="character">Whether they are text, not bytes of the file.</param>
+    public void Unread(ReadOnlySpan<byte> bytes, bool character)
+    {
+        lock (reading)
+        {
+            if (character)
+                CheckReads();
+            else
+                CheckReadsBytes();
+            if (character && Converts)
+                Unconvert();
+            (character ? Input : raw).PutBack(bytes);
+        }
+    }
+
+    // ---- writing
+
+    /// <summary>Holds the locks for an operation that writes.</summary>
+    readonly ref struct Writer
+    {
+        readonly IoFile file;
+        readonly bool both;
+
+        public Writer(IoFile file)
+        {
+            file.CheckWritable();
+            this.file = file;
+            both = file.Reads && file.Seekable;
+            if (both)
+                file.reading.Enter();
+            file.writing.Enter();
+            try
+            {
+                file.CheckWritable();
+                if (both)
+                    file.Rewind();
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
+        }
+
+        public void Dispose()
+        {
+            file.writing.Exit();
+            if (both)
+                file.reading.Exit();
+        }
+    }
+
+    void WriteInner(ReadOnlySpan<byte> bytes, string where = "rb_sys_fail_on_write")
+    {
+        Volatile.Write(ref writeWaits, true);
+        try
+        {
+            // on Linux the system finds the end itself, also if others write there
+            if (!AppendsLast || OperatingSystem.IsLinux())
+                inner.Write(bytes);
+            else
+                lock (unwritten)
+                {
+                    inner.Seek(0, SeekOrigin.End);
+                    inner.Write(bytes);
+                }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw Failed(e, where);
+        }
+        finally
+        {
+            Volatile.Write(ref writeWaits, false);
+        }
+        if (inner is UnixStream { Woken: true })
+        {
+            pending = 0; // or Close would wait for the same
+            throw ClosedElsewhere();
+        }
+    }
+
+    void WritePending(string where = "rb_sys_fail_on_write")
+    {
+        if (pending == 0)
+            return;
+        WriteInner(output.AsSpan(0, pending), where);
+        pending = 0; // after a failure it stays for the next attempt
+    }
+
+    void Remember()
+    {
+        lock (unwritten)
+            unwritten.Add(self);
+    }
+
+    void Forget()
+    {
+        lock (unwritten)
+            unwritten.Remove(self);
+    }
+
+    /// <summary>Makes the position of the system that of the program, for others who use the same open file.</summary>
+    public void Settle()
+    {
+        FlushOutput();
+        if (Reads && Seekable)
+            lock (reading)
+            {
+                CheckOpen();
+                Rewind();
+            }
+    }
+
+    /// <summary>Fails if this cannot be written. What was read ahead may change, so it is forgotten.</summary>
+    public void StartWriting()
+    {
+        using var writer = new Writer(this);
+    }
+
+    public void Reencode(REnc enc, REnc outside, RHash conversion, bool universal)
+    {
+        lock (reading)
+            lock (writing)
+                (Enc, Outside, Conversion, Universal) = (enc, outside, conversion, universal);
+    }
+
+    /// <summary>Skips a byte order mark, and returns the encoding that it stands for, or null.</summary>
+    public REnc SkipMark()
+    {
+        lock (reading)
+        {
+            CheckReadsBytes();
+            while (raw.Count < 4 && (raw.Count == 0 || raw.B[raw.Start] is 0xEF or 0xFE or 0xFF or 0) && MoreRaw()) { }
+            var (enc, length) = RT.ByteOrderMark(raw.Unread);
+            raw.Start += length;
+            return enc;
+        }
+    }
+
+    /// <summary>Forgets what was read ahead and goes back to where the program is.</summary>
+    void Rewind()
+    {
+        if (text.Count > 0 || lastWasCr)
+            Unconvert();
+        if (raw.Count > 0 && Seekable)
+        {
+            Try("io_unread", () => inner.Seek(-raw.Count, SeekOrigin.Current));
+            raw.Clear();
+        }
+    }
+
+    /// <summary>Writes in one piece, so that threads and processes do not mix theirs.</summary>
+    void WriteLocked(ReadOnlySpan<RString> parts)
+    {
+        long total = 0;
+        foreach (var part in parts)
+            total += part.L;
+        if (!Sync && total <= BufferSize)
+        {
+            if (output == null)
+            {
+                output = new byte[BufferSize];
+                Remember();
+            }
+            if (pending + total > BufferSize)
+                WritePending();
+            foreach (var part in parts)
+            {
+                part.Sp.CopyTo(output.AsSpan(pending));
+                pending += part.L;
+            }
+            return;
+        }
+        WritePending();
+        if (parts.Length == 1 || total > Array.MaxLength)
+        {
+            foreach (var part in parts)
+                WriteInner(part.Sp);
+            return;
+        }
+        var all = ArrayPool<byte>.Shared.Rent((int)total);
+        try
+        {
+            int n = 0;
+            foreach (var part in parts)
+            {
+                part.Sp.CopyTo(all.AsSpan(n));
+                n += part.L;
+            }
+            WriteInner(all.AsSpan(0, n));
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(all);
+        }
+    }
+
+    public override void Write(ReadOnlySpan<byte> bytes)
+    {
+        using var writer = new Writer(this);
+        WriteLocked([new RString(bytes.ToArray())]);
+    }
+
+    /// <summary>The bytes that stand for a string in this file.</summary>
+    RString Encoded(RString s)
+    {
+        var enc = Outside ?? Enc;
+        bool other = enc != null && enc != REnc.Binary && s.Enc != enc && !(s.Ascii && enc.AsciiCompatible);
+        // the options may also change newlines
+        return other || Conversion != null ? RT.Transcode(s, s.Enc, other ? enc : s.Enc, Conversion) : s;
+    }
+
+    /// <summary>Writes strings in one piece, so that threads do not mix theirs. Returns the number of bytes.</summary>
+    public long WriteText(ReadOnlySpan<RString> parts, bool newline = false)
+    {
+        bool some = newline;
+        foreach (var part in parts)
+            some |= part.L > 0;
+        if (!some)
+            return 0; // also if this is closed, as in CRuby
+        using var writer = new Writer(this);
+        var all = new RString[parts.Length + (newline ? 1 : 0)];
+        long n = 0;
+        for (int i = 0; i < parts.Length; i++)
+        {
+            try
+            {
+                all[i] = Encoded(parts[i]);
+            }
+            catch (RubyError)
+            {
+                WriteLocked(all.AsSpan(0, i)); // as CRuby
+                throw;
+            }
+            n += all[i].L;
+        }
+        if (newline)
+            all[^1] = Encoded(lineEnd);
+        WriteLocked(all);
+        return n;
+    }
+
+    static readonly RString lineEnd = new("\n");
+
+    /// <summary>Writes without the buffer.</summary>
+    public void WriteNow(ReadOnlySpan<byte> bytes)
+    {
+        using var writer = new Writer(this);
+        WriteInner(bytes);
+    }
+
+    /// <summary>Like CRuby's, this also gives back what was read ahead.</summary>
+    public override void Flush() => Settle();
+
+    public void FlushOutput()
+    {
+        CheckOpen();
+        if (Volatile.Read(ref pending) > 0)
+            lock (writing)
+                WritePending();
+    }
+
+    /// <summary>For when nobody can handle a failure.</summary>
+    void TryFlush()
+    {
+        if (!writing.TryEnter(TimeSpan.FromSeconds(1)))
+            return;
+        try
+        {
+            if (!closed && pending > 0)
+                inner.Write(output.AsSpan(0, pending));
+        }
+        catch (Exception) { }
+        finally
+        {
+            pending = 0;
+            Forget();
+            writing.Exit();
+        }
+    }
+
+    /// <summary>Writes what is left in the files that the program did not close, before it ends.</summary>
+    public static void FlushAll()
+    {
+        WeakReference<IoFile>[] files;
+        lock (unwritten)
+            files = [.. unwritten];
+        foreach (var file in files)
+            if (file.TryGetTarget(out var open))
+                open.TryFlush();
+    }
+
+    // ---- the position
+
+    /// <summary>The position of the next byte that the program reads or writes.</summary>
+    public override long Position
+    {
+        get
+        {
+            FlushOutput();
+            if (!Seekable)
+                return Try("rb_io_tell", () => inner.Seek(0, SeekOrigin.Current)); // fails, without waiting for one who reads
+            lock (reading)
+            {
+                CheckOpen();
+                int rest = 0;
+                if ((text.Count > 0 || lastWasCr) && text.Count <= made)
+                {
+                    int at = DropOrigin();
+                    rest = origin.End - at;
+                    if (at > origin.Start && Unconvert()) // continue with a whole character
+                        rest = 0;
+                }
+                return Try("rb_io_tell", () => inner.Seek(0, SeekOrigin.Current)) - raw.Count - rest;
+            }
+        }
+        set => Seek(value, SeekOrigin.Begin);
+    }
+
+    public override long Seek(long offset, SeekOrigin from) => Seek(offset, from, "rb_io_seek");
+
+    /// <param name="where">The function of CRuby for the error message.</param>
+    public long Seek(long offset, SeekOrigin from, string where)
+    {
+        FlushOutput();
+        if (!Seekable)
+            return Try(where, () => inner.Seek(offset, from));
+        lock (reading)
+        {
+            CheckOpen();
+            if (text.Count > 0 || lastWasCr)
+                Unconvert();
+            if (from == SeekOrigin.Current)
+                offset -= raw.Count;
+            long position = Try(where, () => inner.Seek(offset, from));
+            raw.Clear();
+            text.Clear();
+            lastWasCr = false;
+            return position;
+        }
+    }
+
+    /// <summary>Moves the position of the system, without regard to the buffers.</summary>
+    public long SeekNow(long offset, SeekOrigin from)
+    {
+        lock (reading)
+        {
+            CheckOpen();
+            if (raw.Count > 0 || text.Count > 0)
+                throw RT.IoError("sysseek for buffered IO");
+            return Try("rb_io_sysseek", () => inner.Seek(offset, from));
+        }
+    }
+
+    public override long Length
+    {
+        get
+        {
+            FlushOutput();
+            return Seekable ? Try("rb_file_size", () => inner.Length) : 0;
+        }
+    }
+
+    public override void SetLength(long value)
+    {
+        using var writer = new Writer(this);
+        WritePending();
+        Try("rb_file_truncate", () =>
+        {
+            inner.SetLength(value);
+            return 0;
+        });
+    }
+
+    // ---- the rest of Stream
+
+    public override bool CanRead => Reads && !IsClosed;
+    public override bool CanWrite => Writes && !IsClosed;
+    public override bool CanSeek => !IsClosed && Seekable;
+
+    public override int Read(byte[] buffer, int offset, int count)
+    {
+        var bytes = ReadSome(count, false);
+        bytes.CopyTo(buffer, offset);
+        return bytes.Length;
+    }
+
+    public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+
+    public override void WriteByte(byte value) => Write([value]);
+}

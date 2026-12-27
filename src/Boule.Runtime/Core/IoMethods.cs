@@ -1,0 +1,806 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+namespace Boule.Runtime;
+
+/// <summary>IO and File objects, except for what takes a block, which is in prelude.rb.</summary>
+public static partial class RT
+{
+    [DllImport("libc", EntryPoint = "fcntl", SetLastError = true)]
+    static extern int UnixControl(int file, int command, int argument);
+
+    [DllImport("libc", EntryPoint = "dup", SetLastError = true)]
+    static extern int UnixDup(SafeFileHandle file);
+
+    [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
+    static extern int UnixLock(SafeFileHandle file, int operation);
+
+    [DllImport("libc", EntryPoint = "isatty")]
+    static extern int UnixIsTerminal(SafeFileHandle file);
+
+    // the operations of File#flock
+    const int LockShared = 1,
+        LockExclusive = 2,
+        LockNoWait = 4,
+        Unlock = 8;
+
+    static RClass CIO;
+
+    static long lastLineNumber; // $.
+
+    static IoObj IoOf(Value v)
+    {
+        var io = (IoObj)v.O;
+        return io.Stream != null ? io : throw IoError("uninitialized stream");
+    }
+
+    /// <summary>The file behind an IO. For standard output and error it is made on the spot, and has to be kept if it is changed.</summary>
+    static IoFile FileOf(Value v)
+    {
+        var stream = IoOf(v).Stream;
+        return stream as IoFile ?? new IoFile(stream, ((StandardStream)stream).Name) { Sync = true };
+    }
+
+    static void Keep(Value v, IoFile file)
+    {
+        ((IoObj)v.O).Stream = file;
+        stdout = OutputOf(stdout.Object);
+    }
+
+    static IoFile OpenFileOf(Value v)
+    {
+        var file = FileOf(v);
+        file.CheckOpen();
+        return file;
+    }
+
+    /// <summary>The descriptor of an IO that is a file or a pipe. Those of Windows have none.</summary>
+    static SafeFileHandle HandleOf(IoFile file) =>
+        file.Inner switch
+        {
+            UnixStream unix => unix.Handle,
+            FileStream net => net.SafeFileHandle,
+            StandardStream to => new SafeFileHandle(to == Out ? 1 : 2, false),
+            _ => throw NotHere("this operation on a standard stream"),
+        };
+
+    /// <summary>Uses the descriptor of an IO without its locks. If another thread closes the IO, the descriptor stays until this is done.</summary>
+    static T WithHandle<T>(IoFile file, Func<SafeFileHandle, T> use)
+    {
+        var handle = HandleOf(file);
+        bool held = false;
+        try
+        {
+            handle.DangerousAddRef(ref held);
+            return use(handle);
+        }
+        catch (ObjectDisposedException)
+        {
+            throw IoFile.ClosedElsewhere();
+        }
+        finally
+        {
+            if (held)
+                handle.DangerousRelease();
+        }
+    }
+
+    static RubyError NotHere(string name) => Err(CNotImpl, $"{name}() function is unimplemented on this machine");
+
+    /// <summary>The start of rb_io_ext_int_to_encs in CRuby: the values for IoFile.Enc and Outside.</summary>
+    static (REnc Enc, REnc Outside) EncodingsFor(REnc external, REnc wanted, bool marked = false)
+    {
+        var known = external ?? DefaultExternal;
+        wanted = known == REnc.Binary ? null : wanted ?? DefaultInternal;
+        return wanted == null || !marked && wanted == known
+            ? (external == null && wanted != known ? null : known, null)
+            : (wanted, known);
+    }
+
+    static void CheckNewlines(bool reads, bool binary, REnc enc, REnc outside)
+    {
+        if (reads && !binary && outside == null && !(enc ?? DefaultExternal).AsciiCompatible)
+            throw Err(CArgumentError, "ASCII incompatible encoding needs binmode");
+    }
+
+    static IoFile OpenIo(string path, OpenMode mode, int flags, int permissions)
+    {
+        bool reads = (flags & WriteOnly) == 0;
+        var (enc, outside) = EncodingsFor(mode.External, mode.Internal, mode.Marked);
+        CheckNewlines(reads, mode.Binary, enc, outside);
+        return Prepare(new IoFile(OpenFile(path, flags, permissions), path) { AppendsLast = (flags & Append) != 0 }, mode, enc, outside);
+    }
+
+    static IoFile Prepare(IoFile file, OpenMode mode, REnc enc, REnc outside)
+    {
+        (file.Enc, file.Outside, file.Binary, file.Universal, file.Conversion) = (enc, outside, mode.Binary, mode.Universal && file.Reads, mode.Conversion);
+        if (mode.Marked && file.Reads)
+            EncodeByMark(file);
+        return file;
+    }
+
+    /// <summary>Skips a byte order mark and uses the encoding that it stands for.</summary>
+    static REnc EncodeByMark(IoFile file)
+    {
+        var found = file.SkipMark();
+        if (found == null)
+            file.Outside = null;
+        else
+        {
+            SetEncodings(file, found, file.Outside == null ? null : file.Enc);
+            CheckNewlines(true, file.Binary, file.Enc, file.Outside);
+        }
+        return found;
+    }
+
+    /// <param name="wanted">What the program wants to read, or null for the same.</param>
+    static void SetEncodings(IoFile file, REnc external, REnc wanted)
+    {
+        if (wanted == null)
+            (file.Enc, file.Outside) = EncodingsFor(external, null);
+        else
+            (file.Enc, file.Outside) =
+                external == REnc.Binary ? (external, null)
+                : wanted == external ? (wanted, null)
+                : (wanted, external);
+    }
+
+    static void InitializeIo(IoObj io, Value[] a, bool file)
+    {
+        if (file && io.Stream != null)
+            throw Err(CRuntimeError, "reinitializing File");
+        var options = Keywords(ref a);
+        CheckCount(a, 1, file ? 3 : 2);
+        var givenMode = a.Length > 1 ? a[1] : Nil;
+        var permissions = a.Length > 2 ? a[2] : Nil;
+        if (!file || a.Length < 3 && (IsI(a[0]) || a[0].O is RObject and not RClass && Responds(a[0], "to_int")))
+        {
+            io.Stream = OpenDescriptor(ToLong(a[0]), OpenMode.Of(options, givenMode), options);
+            return;
+        }
+        var path = ToPath(a[0]);
+        var mode = OpenMode.Of(options, givenMode);
+        if (options != null && options.Try(RSymbol.Get("perm"), out var given) && !given.IsNil)
+            permissions = permissions.IsNil ? given : throw Err(CArgumentError, "perm specified twice");
+        io.Stream = OpenIo(path, mode, mode.FlagsOr(0), permissions.IsNil ? DefaultPermissions : (int)ToLong(permissions));
+    }
+
+    /// <summary>IO.new, which is for file descriptors that exist.</summary>
+    static IoFile OpenDescriptor(long number, OpenMode mode, RHash options)
+    {
+        if (OperatingSystem.IsWindows())
+            throw NotHere("fcntl");
+        const int getFlags = 3;
+        int open = number is < 0 or > int.MaxValue ? -1 : UnixControl((int)number, getFlags, 0);
+        if (open < 0)
+            throw SystemError(9, ""); // EBADF
+        (bool Reads, bool Writes) Access(int flags) => ((flags & WriteOnly) == 0, (flags & (WriteOnly | ReadWrite)) != 0);
+        var has = Access(open);
+        var wants = mode.Flags is { } flags ? Access(flags) : has;
+        if (wants.Reads && !has.Reads || wants.Writes && !has.Writes)
+            throw SystemError(22, ""); // EINVAL
+        var (enc, outside) = EncodingsFor(mode.External, mode.Internal, mode.Marked);
+        CheckNewlines(wants.Reads, mode.Binary, enc, outside);
+        var path = options != null && options.Try(RSymbol.Get("path"), out var given) && !given.IsNil ? ToStr(given).ToString() : null;
+        var access = !wants.Writes ? FileAccess.Read : wants.Reads ? FileAccess.ReadWrite : FileAccess.Write;
+        bool closes = options == null || !options.Try(RSymbol.Get("autoclose"), out var auto) || Truthy(auto);
+        var file = new IoFile(new UnixStream(new SafeFileHandle((nint)number, true), access), path) { AutoClose = closes && number > 2 };
+        return Prepare(file, mode, enc, outside);
+    }
+
+    static IoFile OpenStandardInput()
+    {
+        var stream = OperatingSystem.IsWindows()
+            ? Console.OpenStandardInput()
+            : new UnixStream(new SafeFileHandle(0, false), FileAccess.Read);
+        return new(stream, "<STDIN>") { AutoClose = false };
+    }
+
+    static void CopyIo(IoObj copy, IoObj from)
+    {
+        if (from.Stream is not IoFile { Inner: not StandardStream } file)
+        {
+            copy.Stream = IoOf(from).Stream is IoFile { IsClosed: false } own ? own.Inner : from.Stream;
+            return;
+        }
+        if (OperatingSystem.IsWindows())
+            throw NotHere("dup");
+        file.Settle();
+        const int duplicate = 1030; // F_DUPFD_CLOEXEC, on Linux
+        int number;
+        bool collected = false;
+        while (true)
+        {
+            (number, int error) = WithHandle(file, handle =>
+            {
+                int copied = OperatingSystem.IsLinux() ? UnixControl((int)handle.DangerousGetHandle(), duplicate, 0) : UnixDup(handle);
+                return (copied, Marshal.GetLastPInvokeError());
+            });
+            if (number >= 0)
+                break;
+            if (!FreeDescriptors(error, ref collected))
+                throw SystemError(error, "");
+        }
+        var access = !file.Writes ? FileAccess.Read : file.Reads ? FileAccess.ReadWrite : FileAccess.Write;
+        copy.Stream = new IoFile(new UnixStream(new SafeFileHandle(number, true), access), file.Path)
+        {
+            Enc = file.Enc,
+            Outside = file.Outside,
+            Conversion = file.Conversion,
+            Universal = file.Universal,
+            Binary = file.Binary,
+            Sync = file.Sync,
+            Line = file.Line,
+            AppendsLast = file.AppendsLast,
+        };
+    }
+
+    // ---- reading
+
+    internal static RubyError AtEnd() => Err((RClass)CObject.K["EOFError"].O, "end of file reached");
+
+    /// <summary>How to cut lines: the arguments of gets, each_line and readlines.</summary>
+    internal readonly record struct LineRule(RString Separator, long Limit, bool Chomp, bool Default);
+
+    internal static LineRule LineRuleOf(Value[] a)
+    {
+        var options = Options(ref a);
+        return LineRuleOf(a, options);
+    }
+
+    internal static LineRule LineRuleOf(Value[] a, RHash options)
+    {
+        bool chomp = options != null && options.Try(RSymbol.Get("chomp"), out var c) && Truthy(c);
+        if (a.Length > 2)
+            throw ArgErr(a.Length, "0..2");
+        var separator = GvGet("$/");
+        var limit = a.Length > 1 ? a[1] : Nil;
+        if (a.Length > 1 || a.Length == 1 && a[0].IsNil)
+            separator = a[0];
+        else if (a.Length == 1)
+            (separator, limit) = TryStr(a[0]) is { } given ? (given, Nil) : (separator, a[0]);
+        var s = separator.IsNil ? null : ToStr(separator);
+        return new(s, limit.IsNil ? -1 : ToLong(limit), chomp, s is { L: 1 } && s.B[0] == '\n');
+    }
+
+    /// <summary>The next line, which also sets $., or nil.</summary>
+    static Value LineOf(IoFile file, LineRule rule)
+    {
+        var line = file.NextLine(rule);
+        if (line == null)
+            return Nil;
+        lastLineNumber = file.Line;
+        return line;
+    }
+
+    static RArray LinesOf(IoFile file, LineRule rule)
+    {
+        var lines = new RArray();
+        while (LineOf(file, rule) is { IsNil: false } line)
+            lines.Push(line);
+        return lines;
+    }
+
+    /// <param name="a">With keywords, if there are any.</param>
+    static LineRule LineRuleFor(string method, Value[] a)
+    {
+        var options = Keywords(ref a);
+        var rule = LineRuleOf(a, options);
+        return rule.Limit == 0 ? throw Err(CArgumentError, $"invalid limit: 0 for {method}") : rule;
+    }
+
+    static LineRule GetsRule(Value[] a)
+    {
+        var options = Keywords(ref a);
+        return LineRuleOf(a, options);
+    }
+
+    /// <summary>What each_line and foreach hold while they yield lines.</summary>
+    sealed class LineRuleObj(LineRule rule) : RObject(CObject)
+    {
+        public readonly LineRule Rule = rule;
+    }
+
+    static long CountOf(Value v, string message = null)
+    {
+        long n = ToLong(v);
+        return n >= 0 ? n : throw Err(CArgumentError, message ?? $"negative length {n} given");
+    }
+
+    /// <summary>The string that a read method was given for its result, or null.</summary>
+    static RString BufferOf(Value[] a, int at)
+    {
+        if (a.Length <= at || a[at].IsNil)
+            return null;
+        var buffer = ToStr(a[at]);
+        Fz(buffer);
+        return buffer;
+    }
+
+    static RString Into(RString buffer, byte[] bytes)
+    {
+        if (buffer == null)
+            return new RString(bytes) { Enc = REnc.Binary };
+        buffer.Set(bytes);
+        return buffer;
+    }
+
+    /// <param name="length">nil for everything, or an Integer that is not negative.</param>
+    static Value ReadIo(IoFile file, Value length, RString buffer)
+    {
+        if (length.IsNil)
+        {
+            var all = file.ReadAll();
+            if (buffer == null)
+                return all;
+            buffer.Set(all);
+            return buffer;
+        }
+        long count = length.N;
+        var bytes = file.ReadBytes(count);
+        var text = Into(buffer, bytes);
+        return bytes.Length == 0 && count > 0 ? Nil : text;
+    }
+
+    static Value AtEndIfEmpty(RString buffer, byte[] bytes, long count)
+    {
+        var text = Into(buffer, bytes);
+        return bytes.Length == 0 && count > 0 ? throw AtEnd() : text;
+    }
+
+    static SeekOrigin Whence(Value[] a, int at)
+    {
+        if (a.Length <= at)
+            return SeekOrigin.Begin;
+        return a[at].O is not RSymbol name ? (SeekOrigin)ToLong(a[at]) // the system refuses other numbers
+            : name.Name switch
+            {
+                "SET" => SeekOrigin.Begin,
+                "CUR" => SeekOrigin.Current,
+                "END" => SeekOrigin.End,
+                _ => throw NoConversion(name, "Integer"),
+            };
+    }
+
+    // ---- methods that open a file by name, use it and close it
+
+    /// <summary>Opens a file for IO.read and the like, whose options are also those of File.open.</summary>
+    /// <param name="usual">The flags if the options have none.</param>
+    static IoFile OpenFor(Value name, RHash options, int usual, bool binary = false)
+    {
+        var path = ToPath(name);
+        Value givenMode = Nil,
+            permissions = Nil;
+        if (options != null && options.Try(RSymbol.Get("open_args"), out var list))
+        {
+            var given = ToAry(list).Sp.ToArray();
+            options = given is [.., { O: RHash }] ? Options(ref given) : null;
+            if (given.Length > 2)
+                throw ArgErr(given.Length, "0..2");
+            givenMode = given.Length > 0 ? given[0] : Nil;
+            permissions = given.Length > 1 ? given[1] : Nil;
+        }
+        var mode = OpenMode.Of(options, givenMode);
+        if (permissions.IsNil && options != null && options.Try(RSymbol.Get("perm"), out var perm))
+            permissions = perm;
+        var file = OpenIo(path, mode, mode.FlagsOr(usual), permissions.IsNil ? DefaultPermissions : (int)ToLong(permissions));
+        if (binary)
+            (file.Enc, file.Outside, file.Binary) = (REnc.Binary, null, true);
+        return file;
+    }
+
+    static Value ReadByName(Value[] a, bool binary)
+    {
+        var options = Keywords(ref a);
+        CheckCount(a, 1, binary ? 3 : 4);
+        if (a.Length == 4)
+            throw ArgErr(3, "0..2"); // what CRuby says
+        long offset = a.Length > 2 && !a[2].IsNil ? ToLong(a[2]) : 0;
+        if (offset < 0 && !binary)
+            throw Err(CArgumentError, $"negative offset {offset} given");
+        var length = a.Length > 1 && !a[1].IsNil ? CountOf(a[1]) : Nil;
+        using var file = OpenFor(a[0], options, 0, binary);
+        if (offset != 0)
+            file.Seek(offset, SeekOrigin.Begin);
+        return ReadIo(file, length, null);
+    }
+
+    static Value WriteByName(Value[] a, bool binary)
+    {
+        var options = Keywords(ref a);
+        CheckCount(a, 2, 3);
+        var offset = a.Length > 2 ? a[2] : Nil;
+        using var file = OpenFor(a[0], options, WriteOnly | Create | (offset.IsNil ? Truncate : 0), binary);
+        if (!offset.IsNil)
+            file.Seek(ToLong(offset), SeekOrigin.Begin);
+        long n = file.WriteText([StrOf(a[1])]);
+        file.Close(); // using would do the same, but not report a failure as clearly
+        return n;
+    }
+
+    static void DefineIo()
+    {
+        var io = CIO;
+        var file = (RClass)CObject.K["File"].O;
+        var s1 = Sing(io);
+        DK(io, "initialize", (s, b, a) =>
+        {
+            InitializeIo((IoObj)s.O, a, false);
+            return Nil;
+        });
+        DK(file, "initialize", (s, b, a) =>
+        {
+            InitializeIo((IoObj)s.O, a, true);
+            return Nil;
+        });
+        D1(io, "initialize_copy", (s, a) =>
+        {
+            CopyIo((IoObj)s.O, a.O as IoObj ?? throw Err(CTypeError, "initialize_copy should take same class object"));
+            return s;
+        });
+
+        DA(s1, "sysopen", 1, 3, (s, b, a) =>
+        {
+            var path = ToPath(a[0]);
+            var mode = OpenMode.Of(null, a.Length > 1 ? a[1] : Nil);
+            var stream = OpenFile(path, mode.FlagsOr(0), a.Length > 2 && !a[2].IsNil ? (int)ToLong(a[2]) : DefaultPermissions);
+            if (stream is not UnixStream unix)
+            {
+                stream.Dispose();
+                throw NotHere("sysopen");
+            }
+            long number = unix.Handle.DangerousGetHandle();
+            unix.Handle.SetHandleAsInvalid(); // it belongs to the program now
+            return number;
+        });
+        D1(s1, "try_convert", (s, a) => TryConvert<IoObj>(a, "to_io", "IO") ?? Nil);
+        DK(s1, "read", (s, b, a) => ReadByName(a, false));
+        DA(s1, "binread", 1, 3, (s, b, a) => ReadByName(a, true));
+        DK(s1, "write", (s, b, a) => WriteByName(a, false));
+        DK(s1, "binwrite", (s, b, a) => WriteByName(a, true));
+        DK(s1, "readlines", (s, b, a) =>
+        {
+            var options = Keywords(ref a);
+            CheckCount(a, 1, 3);
+            var rule = LineRuleFor("readlines", options == null ? a[1..] : [.. a[1..], options]);
+            using var from = OpenFor(a[0], options, 0);
+            return LinesOf(from, rule);
+        });
+        // for foreach: the IO and the rule
+        DA(s1, "__open_lines", 2, 2, (s, b, a) =>
+        {
+            var given = ((RArray)a[0].O).Sp.ToArray();
+            var options = (RHash)a[1].O;
+            CheckCount(given, 1, 3);
+            options.IsKw = true;
+            var rule = LineRuleFor("foreach", [.. given[1..], options]);
+            return new RArray([new IoObj((RClass)CObject.K["File"].O, OpenFor(given[0], options, 0)), new LineRuleObj(rule)]);
+        });
+
+        // open and closed
+        D0(io, "close", s =>
+        {
+            var self = IoOf(s);
+            if (self.Stream is IoFile open)
+                open.Close();
+            else
+            {
+                self.Stream.Flush();
+                Keep(s, IoFile.Closed(((StandardStream)self.Stream).Name));
+            }
+            return Nil;
+        });
+        D0(io, "closed?", s => IoOf(s).Stream is IoFile { IsClosed: true });
+        D0(io, "close_read", s =>
+        {
+            var f = FileOf(s);
+            if (!f.IsClosed && !f.Reads)
+                throw IoError("closing non-duplex IO for reading");
+            if (!f.IsClosed && f.Writes)
+                throw IoError("closing non-duplex IO for reading");
+            f.Close();
+            return Nil;
+        });
+        D0(io, "close_write", s =>
+        {
+            var f = FileOf(s);
+            if (!f.IsClosed && f.Reads)
+                throw IoError("closing non-duplex IO for writing");
+            return Send(s, "close");
+        });
+        D0(io, "autoclose?", s => OpenFileOf(s).AutoClose);
+        D1(io, "autoclose=", (s, a) =>
+        {
+            OpenFileOf(s).AutoClose = Truthy(a);
+            return a;
+        });
+        D0(io, "to_io", s => s);
+        D0(io, "pid", s =>
+        {
+            OpenFileOf(s);
+            return Nil;
+        });
+        D0(io, "fileno", s =>
+        {
+            var f = OpenFileOf(s);
+            return f.Path == "<STDIN>" && f.Inner is not UnixStream ? 0L : (long)HandleOf(f).DangerousGetHandle();
+        });
+        Also(io, "fileno", "to_i");
+        D0(io, "tty?", s =>
+        {
+            var f = OpenFileOf(s);
+            return f.Inner == Out ? !Console.IsOutputRedirected
+                : f.Inner == ErrorOut ? !Console.IsErrorRedirected
+                : f.Inner is UnixStream ? WithHandle(f, UnixIsTerminal) == 1
+                : f.Path == "<STDIN>" && !Console.IsInputRedirected;
+        });
+        Also(io, "tty?", "isatty");
+        D0(io, "path", s => FileOf(s).Path is { } path ? new RString(path) : Nil);
+        Also(io, "path", "to_path");
+        D0(io, "inspect", s =>
+        {
+            if (((IoObj)s.O).Stream == null)
+                return V(AnyS(s));
+            var f = FileOf(s);
+            var what = f.Path ?? (f.IsClosed ? "(closed)" : $"fd {HandleOf(f).DangerousGetHandle()}");
+            return V($"#<{ClassOf(s).Real().Label}:{what}{(f.IsClosed && f.Path != null ? " (closed)" : "")}>");
+        });
+
+        // reading
+        DA(io, "read", 0, 2, (s, b, a) =>
+        {
+            var length = a.Length > 0 && !a[0].IsNil ? CountOf(a[0]) : Nil;
+            return ReadIo(FileOf(s), length, BufferOf(a, 1));
+        });
+        DA(io, "readpartial", 1, 2, (s, b, a) =>
+        {
+            long count = CountOf(a[0]);
+            var buffer = BufferOf(a, 1);
+            return AtEndIfEmpty(buffer, FileOf(s).ReadSome(count, false), count);
+        });
+        DA(io, "sysread", 1, 2, (s, b, a) =>
+        {
+            long count = CountOf(a[0], "negative string size (or size too big)");
+            var buffer = BufferOf(a, 1);
+            return count == 0 ? buffer ?? Into(null, []) : AtEndIfEmpty(buffer, FileOf(s).ReadSome(count, true), count);
+        });
+        DA(io, "pread", 2, 3, (s, b, a) =>
+        {
+            long count = CountOf(a[0], "negative string size (or size too big)"),
+                offset = ToLong(a[1]);
+            var buffer = BufferOf(a, 2);
+            if (count == 0)
+                return buffer ?? Into(null, []);
+            var f = FileOf(s);
+            f.CheckReadable();
+            if (offset < 0)
+                throw SystemError(22, "@ rb_io_pread - " + f.Path); // EINVAL
+            var bytes = Files("@ rb_io_pread - " + f.Path, () => WithHandle(f, handle =>
+            {
+                // devices and what is in /proc have no size
+                long size = RandomAccess.GetLength(handle);
+                var part = new byte[size > 0 ? Math.Min(count, Math.Max(0, size - offset)) : Math.Min(count, 1 << 20)];
+                int n = f.Inner is UnixStream unix ? unix.ReadAt(part, offset) : RandomAccess.Read(handle, part, offset);
+                return n == part.Length ? part : part[..n];
+            }));
+            return AtEndIfEmpty(buffer, bytes, count);
+        });
+        DK(io, "gets", (s, b, a) =>
+        {
+            var line = LineOf(FileOf(s), GetsRule(a));
+            GvSet("$_", line);
+            return line;
+        });
+        DK(io, "readline", (s, b, a) =>
+        {
+            var line = LineOf(FileOf(s), GetsRule(a));
+            GvSet("$_", line);
+            return line.IsNil ? throw AtEnd() : line;
+        });
+        DK(io, "readlines", (s, b, a) =>
+        {
+            var rule = LineRuleFor("readlines", a);
+            return LinesOf(FileOf(s), rule);
+        });
+        // each_line calls this first, so that it fails before it has read anything
+        DK(io, "__line_rule", (s, b, a) =>
+        {
+            FileOf(s).CheckReadable();
+            return new LineRuleObj(LineRuleFor("each_line", a));
+        });
+        D1(io, "__next_line", (s, a) => LineOf(FileOf(s), ((LineRuleObj)a.O).Rule));
+        D0(io, "getc", s => FileOf(s).NextChar() is { } x ? x : Nil);
+        D0(io, "readchar", s => FileOf(s).NextChar() is { } x ? x : throw AtEnd());
+        D0(io, "getbyte", s => FileOf(s).NextByte() is >= 0 and var x ? (long)x : Nil);
+        D0(io, "readbyte", s => FileOf(s).NextByte() is >= 0 and var x ? (long)x : throw AtEnd());
+        D1(io, "ungetc", (s, a) =>
+        {
+            var f = FileOf(s);
+            f.CheckReadable();
+            var bytes = IsI(a)
+                ? f.ReadEncoding.Encode((long)BI(a)) ?? throw Err(CRangeError, $"invalid codepoint 0x{(uint)(BI(a) & uint.MaxValue):X} in {f.ReadEncoding.Name}")
+                : ToStr(a).Sp.ToArray();
+            f.Unread(bytes, true);
+            return Nil;
+        });
+        D1(io, "ungetbyte", (s, a) =>
+        {
+            var f = FileOf(s);
+            f.CheckReadable();
+            if (IsI(a))
+                f.Unread([(byte)(long)(BI(a) & 255)], false);
+            else if (!a.IsNil)
+                f.Unread(ToStr(a).Sp.ToArray(), false);
+            return Nil;
+        });
+        D0(io, "eof?", s => FileOf(s).AtEnd());
+        Also(io, "eof?", "eof");
+        D0(io, "lineno", s =>
+        {
+            var f = FileOf(s);
+            f.CheckReadable();
+            return (long)f.Line;
+        });
+        D1(io, "lineno=", (s, a) =>
+        {
+            var f = FileOf(s);
+            f.CheckReadable();
+            long line = ToLong(a);
+            f.Line = (int)line == line ? (int)line
+                : throw Err(CRangeError, $"integer {line} too {(line < 0 ? "small" : "big")} to convert to 'int'");
+            return a;
+        });
+
+        // writing; the rest is in StandardStreams.cs
+        D1(io, "syswrite", (s, a) =>
+        {
+            var text = StrOf(a);
+            var f = FileOf(s);
+            f.CheckWritable();
+            if (f.HasUnwritten)
+                Warn("syswrite for buffered IO");
+            f.WriteNow(text.Sp);
+            return (long)text.L;
+        });
+        DA(io, "pwrite", 2, 2, (s, b, a) =>
+        {
+            var text = StrOf(a[0]);
+            long offset = ToLong(a[1]);
+            var f = FileOf(s);
+            f.StartWriting();
+            var detail = "@ rb_io_pwrite - " + f.Path;
+            if (offset < 0)
+                throw SystemError(22, detail); // EINVAL
+            Files(detail, () => WithHandle(f, handle =>
+            {
+                RandomAccess.Write(handle, text.Sp, offset);
+                return 0;
+            }));
+            return (long)text.L;
+        });
+        foreach (var n in new[] { "fsync", "fdatasync" })
+            D0(io, n, s =>
+            {
+                var f = FileOf(s);
+                f.FlushOutput();
+                Files($"@ rb_io_{n} - {f.Path}", () => WithHandle(f, handle =>
+                {
+                    RandomAccess.FlushToDisk(handle);
+                    return 0;
+                }));
+                return 0L;
+            });
+
+        // the position
+        D0(io, "pos", s => FileOf(s).Position);
+        Also(io, "pos", "tell");
+        D1(io, "pos=", (s, a) => FileOf(s).Seek(ToLong(a), SeekOrigin.Begin, "rb_io_set_pos"));
+        DA(io, "seek", 1, 2, (s, b, a) =>
+        {
+            var from = Whence(a, 1);
+            FileOf(s).Seek(ToLong(a[0]), from);
+            return 0L;
+        });
+        D0(io, "rewind", s =>
+        {
+            var f = FileOf(s);
+            f.Seek(0, SeekOrigin.Begin);
+            f.Line = 0;
+            return 0L;
+        });
+        DA(io, "sysseek", 1, 2, (s, b, a) =>
+        {
+            var from = Whence(a, 1);
+            long offset = ToLong(a[0]);
+            var f = FileOf(s);
+            f.CheckOpen();
+            if (f.HasUnwritten)
+                Warn("sysseek for buffered IO");
+            return f.SeekNow(offset, from);
+        });
+
+        // encodings
+        D0(io, "binmode", s =>
+        {
+            var f = OpenFileOf(s);
+            f.Reencode(REnc.Binary, null, null, false);
+            f.Binary = true;
+            Keep(s, f);
+            return s;
+        });
+        D0(io, "binmode?", s => OpenFileOf(s).Binary);
+        D0(io, "external_encoding", s =>
+        {
+            var f = FileOf(s);
+            return (f.Outside ?? (f.Writes ? f.Enc : f.ReadEncoding)) is { } enc ? enc : Nil;
+        });
+        D0(io, "internal_encoding", s => FileOf(s) is { Outside: not null } f ? f.ReadEncoding : Nil);
+        DK(io, "set_encoding", (s, b, a) =>
+        {
+            var options = Keywords(ref a);
+            CheckCount(a, 1, 2);
+            var f = OpenFileOf(s);
+            var mode = OpenMode.Of(options, Nil);
+            REnc external = null,
+                wanted = null;
+            if (a.Length > 1 && !a[1].IsNil)
+            {
+                external = ToEnc(a[0]);
+                wanted = TryStr(a[1])?.ToString() == "-" ? external : ToEnc(a[1]);
+            }
+            else if (TryStr(a[0]) is { } names)
+                (external, wanted, _) = OpenMode.EncodingNames(names);
+            else if (!a[0].IsNil)
+                external = ToEnc(a[0]);
+            var next = new IoFile(Stream.Null, null);
+            SetEncodings(next, external, wanted);
+            CheckNewlines(f.Reads, f.Binary, next.Enc, next.Outside);
+            OpenMode.CheckNewlineOptions(options, f.Binary);
+            f.Reencode(next.Enc, next.Outside, mode.Conversion, f.Universal || mode.Universal);
+            Keep(s, f);
+            return s;
+        });
+        D0(io, "set_encoding_by_bom", s =>
+        {
+            var f = OpenFileOf(s);
+            if (!f.Binary)
+                throw Err(CArgumentError, "ASCII incompatible encoding needs binmode");
+            if (f.Outside != null)
+                throw Err(CArgumentError, "encoding conversion is set");
+            if (f.Enc != null && f.Enc != REnc.Binary)
+                throw Err(CArgumentError, $"encoding is set to {f.Enc.Name} already");
+            return f.Reads && EncodeByMark(f) is { } found ? found : Nil;
+        });
+
+        // File only
+        D0(file, "size", s =>
+        {
+            var f = OpenFileOf(s);
+            return f.Length;
+        });
+        D1(file, "truncate", (s, a) =>
+        {
+            long length = ToLong(a);
+            FileOf(s).SetLength(length);
+            return 0L;
+        });
+        D1(file, "flock", (s, a) =>
+        {
+            int operation = (int)ToLong(a);
+            var f = OpenFileOf(s);
+            f.FlushOutput();
+            if (OperatingSystem.IsWindows())
+                throw NotHere("flock");
+            while (WithHandle(f, handle => UnixLock(handle, operation) == 0 ? 0 : Marshal.GetLastPInvokeError()) is not 0 and var error)
+            {
+                if ((operation & LockNoWait) != 0 && error is 11 or 35) // EWOULDBLOCK, on macOS 35
+                    return false;
+                if (error != 4) // EINTR
+                    throw SystemError(error, "@ rb_file_flock - " + f.Path);
+            }
+            return 0L;
+        });
+
+        DefineArgumentFiles();
+    }
+}
