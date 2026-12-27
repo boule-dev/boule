@@ -70,6 +70,41 @@ public sealed class RandomObj : RObject
             mt[i] = 1812433253 * (mt[i - 1] ^ mt[i - 1] >> 30) + (uint)i;
     }
 
+    internal RandomObj Copy(RClass c)
+    {
+        var r = new RandomObj(c, source, mt == null ? null : [.. mt]);
+        (r.at, r.Seed) = (at, Seed);
+        return r;
+    }
+
+    RandomObj(RClass c, Value source, uint[] mt)
+        : base(c) => (this.source, this.mt) = (source, mt);
+
+    /// <summary>For Marshal: the state, how many of its numbers are left, and the seed.</summary>
+    internal RArray Dump() =>
+        new([
+            RT.Big(new BigInteger(System.Runtime.InteropServices.MemoryMarshal.AsBytes(mt.AsSpan()), isUnsigned: true)),
+            625L - at,
+            RT.Big(Seed),
+        ]);
+
+    internal void Load(Value[] dump)
+    {
+        if (dump.Length is 0 or > 3)
+            throw RT.Err(RT.CArgumentError, "wrong dump data");
+        var state = RT.BI(RT.ToInteger(dump[0]));
+        long left = dump.Length > 1 ? RT.ToLong(dump[1]) : 1;
+        if (left is < 1 or > 624)
+            throw RT.Err(RT.CArgumentError, "wrong value");
+        var seed = dump.Length > 2 ? RT.BI(RT.ToInteger(dump[2])) : 0;
+        // only the lowest bits count, without the sign. An Integer from damaged data may have many more
+        state = BigInteger.Abs(state) & (BigInteger.One << 32 * mt.Length) - 1;
+        Array.Clear(mt);
+        state.TryWriteBytes(System.Runtime.InteropServices.MemoryMarshal.AsBytes(mt.AsSpan()), out _, isUnsigned: true);
+        at = (int)(625 - left);
+        Seed = seed;
+    }
+
     public uint Next()
     {
         if (mt == null)

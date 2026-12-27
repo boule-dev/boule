@@ -652,7 +652,7 @@ public static partial class RT
         };
         DN(Sing(X), "new", create);
         DN(Sing(X), "compile", create);
-        D0(Sing(X), "allocate", s => new RRegexp(null) { Class = (RClass)s.O, Enc = REnc.Binary, Frozen = false });
+        X.Allocator = c => new RRegexp(null) { Class = c, Enc = REnc.Binary, Frozen = false };
         F1 escape = (s, a) => EscRx(a.O is RSymbol y ? SymStr(y) : ToStr(a));
         D1(Sing(X), "escape", escape);
         D1(Sing(X), "quote", escape);

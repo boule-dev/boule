@@ -2734,8 +2734,8 @@ public static partial class RT
         );
         if (key)
         {
-            IvPut(e, "@matchee", miss.A);
-            IvPut(e, "@key", miss.B);
+            IvPut(e, "@__matchee", miss.A);
+            IvPut(e, "@__key", miss.B);
         }
         throw new RubyError(e);
     }
@@ -3138,7 +3138,7 @@ public static partial class RT
         {
             if (k == CObject)
                 break;
-            if (k is NetClass || k == CStruct || k == CProc || k == CMethod || k == CUnboundMethod)
+            if (k is NetClass || k == CStruct || k == CData || k == CProc || k == CMethod || k == CUnboundMethod)
                 throw Err(CTypeError, $"allocator undefined for {c.Label}");
             if (k == CString)
                 return new RString([]) { Class = c };

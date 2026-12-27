@@ -1,0 +1,128 @@
+### marshal_formats
+S = Struct.new(:x, :y); D = Data.define(:p, :q); class Str < String; end; class Arr < Array; end; class Rx < Regexp; end
+class P; attr_accessor :a; def initialize(a) = @a = a; end; module M; end; module N; end
+s = "shared"
+[
+  nil, true, [0, 1, -1, 122, 123, -123, -124, 255, 256, -256, -257, 2**30 - 1, 2**30, -2**30, -2**30 - 1, 2**62, -2**64, 10**40],
+  [0.0, -0.0, 1.0, 1.5, 1e100, 1e-100, 1.0 / 3, Float::MAX, Float::EPSILON, 1e16, 1e22, 1e23, 0.001, 0.0001, 5e-324, 1.0 / 0, -1.0 / 0, 0.0 / 0],
+  ["", "é", "\xff".b, "\xff", "あ".encode("EUC-JP"), "あ".encode("EUC-JP"), "a".encode("US-ASCII"), "a".encode("UTF-16LE")],
+  [:a, :"é", :a, :"é", :[]=], [/a/, /é/i, /a.b/mx, /a/n], [1..2, 1...2, (1..), "a".."z"], [Rational(-1, 3), Complex(1.5, -2)],
+  {a: 1, "b" => [{2 => 3}], nil => nil}, Hash.new(5).merge!(1 => 2), {}.compare_by_identity.merge!(1 => 2), {}.compare_by_identity.tap { |h| h.default = 1 },
+  S.new(1, "a"), D.new(p: 1, q: [2]), Set[1, 2, [3]], Set[], [Str.new("ü"), Arr[1, 2], Rx.new("a")],
+  P.new(P.new("x")), P.new(1).extend(M, N), "s".dup.extend(M), [String, Comparable, M, Math::DomainError], Encoding::EUC_JP,
+  [s, s, {s => s}, 1.5, 1.5, 2**70, 2**40, s], [1].tap { |a| a << a }, "a".dup.tap { |x| x.instance_variable_set(:@iv, [1]) }, Random.new(42),
+  RuntimeError.new("a"), KeyError.new("m", receiver: 1, key: 2), SystemExit.new(3, "m"), (raise "x" rescue $!).tap { |e| e.set_backtrace(["a:1"]) }.class
+].each do |x|
+  d = Marshal.dump(x); p d
+  y = Marshal.load(d); p y.class, Exception === y || Marshal.dump(y) == d
+  p Marshal.load(d, freeze: true).frozen?
+end
+p Marshal::MAJOR_VERSION, Marshal::MINOR_VERSION, Marshal.method(:load).parameters, Marshal.method(:dump).arity
+### marshal_hooks
+def t = (p yield; rescue Exception; p $!.class, $!.message)
+class MD; attr_reader :v; def initialize(v) = @v = v; def marshal_dump = @v; def marshal_load(x); @v = x; end; end
+class UD; attr_reader :v; def initialize(v) = @v = v; def _dump(l) = "#{l}:#{@v}"; def self._load(s) = new(s); end
+class Both < MD; def _dump(l) = "never"; end
+class Hidden; private def marshal_dump = 7; private def marshal_load(x); @x = x; end; end
+class Late; def respond_to_missing?(m, all) = m == :_dump && all; def method_missing(m, *a) = m == :_dump ? "late" : super; end
+class NoString; def _dump(l) = 1; end; class Same; def marshal_dump = self; end; class NoLoad; def _dump(l) = ""; end
+t { d = Marshal.dump([MD.new([1, "é"]), MD.new(nil)]); p d; Marshal.load(d).map(&:v) }
+t { d = Marshal.dump([[UD.new(1)], UD.new("é")], 5); p d; x = Marshal.load(d); [x[0][0].v, x[1].v, x[1].v.encoding] }
+t { Marshal.dump(Both.new(1)) }; t { d = Marshal.dump(Hidden.new); p d; Marshal.load(d).instance_variables }; t { Marshal.dump(Late.new) }
+t { Marshal.dump(NoString.new) }; t { Marshal.dump(Same.new) }; t { Marshal.load(Marshal.dump(NoLoad.new)) }
+t { x = MD.new(nil); x.instance_variable_set(:@v, [x]); y = Marshal.load(Marshal.dump(x)); y.v[0].equal?(y) }
+t { x = MD.new(1).extend(Comparable); Marshal.load(Marshal.dump(x)).singleton_class.include?(Comparable) }
+t { a = []; x = Object.new; x.define_singleton_method(:marshal_dump) { a << 1; 1 }; class << x; self; end; Marshal.dump(x) }
+class Grow; def initialize(a) = @a = a; def marshal_dump = (@a << 1; 1); end
+t { a = []; a << Grow.new(a); Marshal.dump(a) }
+class More; def initialize(h) = @h = h; def marshal_dump = (@h[rand] = 1; 1); end
+t { h = {}; h[1] = More.new(h); Marshal.dump(h) }
+### marshal_proc_and_freeze
+r = []
+x = Marshal.load(Marshal.dump([1, "a", :b, {c: 2.5}, [nil, true], 1..2, 2**80, Set[1], String]), ->(y) { r << y.inspect; y }); p x, r
+p Marshal.load(Marshal.dump([1, "a", [2], {3 => 4}]), ->(y) { Integer === y ? y * 2 : y })
+x = Marshal.load(Marshal.dump(["a", "a", {"k" => "a"}, Object.new, String, "b".encode("EUC-JP"), [1.5, :a]]), freeze: true)
+p x.frozen?, x[0].equal?(x[1]), x[2]["k"].equal?(x[0]), x.map(&:frozen?), x[4].frozen?
+s = "x"; p Marshal.load(Marshal.dump([s, s]), ->(y) { y.is_a?(String) ? y.upcase : y })
+p Marshal.load(Marshal.dump([s, s]), ->(y) { y.is_a?(String) ? y.upcase : y }, freeze: true).map(&:frozen?)
+class R; attr_accessor :r; end; a = R.new; a.r = [a]; l = []; Marshal.load(Marshal.dump(a), ->(y) { l << y.class; y }); p l
+### marshal_errors
+def t = (p yield; rescue Exception; p $!.class, $!.message)
+S = Struct.new(:a, :b); x = Object.new; def x.foo = 1
+[Class.new.new, Class.new, Module.new, x, x.singleton_class, proc {}, method(:p), $stdout, Thread.current, Mutex.new, Queue.new, "a".match(/a/), Hash.new { 1 }, binding,
+ [1].each, ObjectSpace::WeakMap.new, Class.new(String).new("a")].each { |o| begin; Marshal.dump(o); rescue => e; p e.class, e.message.gsub(/0x\h+/, "0x"); end }
+["", "\x04", "\x04\b", "\x03\bi\0", "\x04\ti\0", "\x04\bz", "\x04\b[\a:\x06a", "\x04\b\"\xfa", "\x04\b[\xfa", "\x04\b@\x06", "\x04\b;\x06", "\x04\b\"\x04\xff\xff\xff\x3f", "\x04\b[\x04\xff\xff\xff\x3f",
+ "\x04\bo:\x06a\0", "\x04\bo:\vFoo::Ba\0", "\x04\bo:\vMath::Ba\0", "\x04\bo:\rMath::PI\0", "\x04\bo:\tMath\0", "\x04\bo:\vString\0", "\x04\bo:\fInteger\0", "\x04\bm\vString", "\x04\bc\vKernel", "\x04\bM\vKernel",
+ "\x04\bU:\rRational[\ai\ai\0", "\x04\bU:\rRational[\x06i\a", "\x04\bU:\rRationali\a", "\x04\bo:\bSet\0", "\x04\bI:\x06a\x06:\x06Ei\x06", "\x04\bIi\x06\x06:\x06ET", "\x04\bIi\x06\x06:\a@ai\x06",
+ "\x04\bu:\vObject\x06a", "\x04\bU:\vObject0", "\x04\bC:\vObject\"\x06a", "\x04\bf\b1.5", "\x04\bl+\a\x01\0\x01\0", "\x04\bl*\a", "\x04\bu:\rEncoding\x06z", "\x04\bu:\tTime\x06z",
+ "\x04\bU:\vRandom[\bi\0i\0i\a", "\x04\bS:\vObject\0", "\x04\bS:\x06S\x06:\x06ai\x06", "\x04\bS:\x06S\a:\x06ai\x06:\x06ci\x06", "\x04\bIc\vString\x06:\a@ai\x06"].each { |d| t { Marshal.load(d) } }
+t { Marshal.load }; t { Marshal.load("", a: 1) }; t { Marshal.load(nil) }; t { Marshal.dump }; t { Marshal.dump(1, nil) }; t { Marshal.dump(1, Object.new) }
+t { Marshal.dump([[1]], 2) }; t { Marshal.dump([[1]], 3) }
+### marshal_io
+require "stringio"
+objs = [1, "a" * 20000, [1, [2, 3.5], {a: "b"}], nil, {x: [1] * 3000}, :z]
+File.open("m.bin", "wb") { |io| objs.each { |o| p Marshal.dump(o, io).equal?(io) }; io.write "tail" }
+File.open("m.bin", "rb") { |io| objs.each { |o| p Marshal.load(io) == o, io.pos }; p io.read; Marshal.load(io) rescue p $! }
+class Log; attr_reader :l; def initialize(s) = (@s = StringIO.new(s); @l = []); def getbyte = @s.getbyte.tap { @l << :b }; def read(n) = @s.read(n).tap { @l << n }; end
+[[1, 2, 3], "abc", [1, "abc", {1 => "xx", 2 => [1.5, 2**70]}], {a: [:b, "c" * 9000]}].each { |o| l = Log.new(Marshal.dump(o)); p Marshal.load(l) == o, l.l }
+class W; attr_reader :l; def write(s) = ((@l ||= []) << s.bytesize; s.bytesize); end
+w = W.new; Marshal.dump(["a" * 5000] * 3 + ["b" * 9000, "c" * 5000, "d" * 5000], w); p w.l
+File.delete("m.bin")
+### marshal_time
+ENV["TZ"] = "Asia/Taipei"
+[Time.at(0).utc, Time.at(1, 123456789, :nsec), Time.at(1, Rational(1, 3)), Time.new(2020, 1, 2, 3, 4, 5, "+09:00"), Time.utc(-5000), Time.utc(99999), Time.utc(1900), Time.new(2020, 1, 1, 0, 0, Rational(61, 7), "-03:30:15")].each do |t|
+  d = Marshal.dump(t); p d; u = Marshal.load(d); p u == t, u.subsec == t.subsec, u.utc_offset, u.zone, u.utc?, u.strftime("%F %T.%N %z %Z"), (u + 1).zone, u.dup.zone, u.getlocal.zone
+end
+t = Time.at(5); t.instance_variable_set(:@a, 1); p Marshal.load(Marshal.dump(t)).instance_variables
+### marshal_state_of_builtin_objects
+require "date"
+class MarshalDay < Date; attr_accessor :note; end
+class MarshalMoment < DateTime; attr_accessor :note; end
+[MarshalDay.new(2020, 1, 2), MarshalMoment.new(2020, 1, 2, 3, 4, 5)].each do |x|
+  x.note = [1]
+  data = Marshal.dump(x)
+  p data
+  copy = Marshal.load(data)
+  p copy, copy.class, copy.note, copy.instance_variables, copy == x
+end
+p Date.new(2020, 1, 2).marshal_dump.instance_variables
+
+[["あ", "US-ASCII"], ["あ".encode("EUC-JP"), "ISO-8859-1"], ["é".encode("UTF-16LE"), "US-ASCII"], ["\xFF".b, "UTF-8"], ["\xFF".b, "EUC-JP"],
+ ["\xFF", "UTF-16LE"], ["\xE3\x81", "EUC-JP"], ["a\xE3b", "EUC-JP"]].each do |text, to|
+  text.encode(to)
+rescue EncodingError => e
+  p e.message, e.instance_variables
+  p Marshal.dump(e)[/(error_char|error_bytes).*?source_encodingI/mn].bytes.reject { _1 < 32 }.pack("C*").delete(";")
+  p Marshal.load(Marshal.dump(e)).message == e.message
+end
+begin
+  {}.fetch(:b)
+rescue KeyError => e
+  p Marshal.dump(e)[/key:.*receiver/mn]
+end
+
+class MarshalStatus < Process::Status; end
+status = Marshal.load("\x04\bo:\x12MarshalStatus\0")
+p status.class, status.pid, status.to_i, MarshalStatus.allocate.pid
+state = Random.new(3).send(:marshal_dump)
+[state[0], state[0] + (1 << 20000), -state[0], 0, -1].each do |bits|
+  random = Random.new(1)
+  random.send(:marshal_load, [bits, 1, 3])
+  p random.rand
+end
+p Marshal.load("\x04\bi\x06", false), Marshal.load("\x04\bi\x06", nil)
+
+### marshal_range_subclasses
+class RG < Range; end; module MX; end
+["\x04\bo:\aRG\b:\texclT:\nbegini\x06:\bendi\a", "\x04\bIo:\aRG\b:\texclF:\nbeginI\"\x06a\x06:\x06ET:\bend0\x06:\a@s@\x00",
+ "\x04\be:\aMXIo:\aRG\b:\texclF:\nbegini\x06:\bendi\a\x06:\a@ai\b"].each do |d|
+  x = Marshal.load(d); p x.class, x, x.frozen?, x.exclude_end?, x.instance_variables, x.singleton_class.include?(MX), Marshal.dump(x)
+  p x.instance_variable_get(:@s).equal?(x), Marshal.load(d, freeze: true).frozen?
+end
+begin; Marshal.load("\x04\bIo:\nRange\b:\texclF:\nbegini\x06:\bendi\a\x06:\a@ai\b"); rescue => e; p e.class, e.message; end
+### exception_details_are_hidden
+e = KeyError.new("m", receiver: 1, key: 2); p e.instance_variables, e.key, e.receiver, e.respond_to?(:key=)
+[KeyError.new, KeyError.new("m", key: nil)].each { |x| p((x.key rescue $!.message), (x.receiver rescue $!.message)) }
+begin; throw :nope, 1; rescue UncaughtThrowError => x; p x.tag, x.value, x.message, x.instance_variables; end
+p UncaughtThrowError.new(1, 2, "%p!").message, ("%{a}" % {} rescue [$!.key, $!.receiver]), ({a: 1}.fetch(:b) rescue $!.instance_variables)
+r = Random.new(3); r.rand; d = r.dup; p d.rand == r.rand, Regexp.new("a").dup, /a/.dup.frozen?, $?.class

@@ -451,6 +451,8 @@ public static partial class RT
         if (v.O is RObject && v.O is not RClass)
         {
             var m = ClassOf(v).Find("hash");
+            if (m == null) // a BasicObject
+                return IntHash(Send(v, "hash"));
             if (m.Owner != CKernel)
                 return IntHash(m.Call0(v, null));
         }
@@ -936,6 +938,12 @@ public static partial class RT
                     IoObj => new IoObj(c, null),
                     TimeObj => new TimeObj(c),
                     RStruct r => new RStruct(c, r.Fields),
+                    RandomObj r => r.Copy(c),
+                    StatusObj r => new StatusObj(c, r.Pid, r.Code),
+                    RRegexp r => new RRegexp(r.X)
+                    {
+                        Class = c, Source = r.Source, Enc = r.Enc, Options = r.Options, IsFixed = r.IsFixed, Frozen = false,
+                    },
                     BindObj b => MkBind(b.Variables.Env, b.Variables.Scope, b.Self, b.Home, b.Blk, b.File, b.Line),
                     MethodObj m => m.Copy(c),
                     _ => (RObject)AllocatorOf(c)?.Invoke(c) ?? new RObject(c),
@@ -1195,7 +1203,7 @@ public static partial class RT
                 return V("main");
             if (s.O is not RObject o || o.Shape.Names.Length == 0)
                 return V(AnyS(s));
-            IEnumerable<string> names = o.Shape.Names;
+            var names = o.Shape.Names.Where(n => n.StartsWith('@'));
             if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && choice.Owner != CKernel)
             {
                 var chosen = choice.Call0(s, null);
@@ -1242,7 +1250,7 @@ public static partial class RT
         D0(K, "instance_variables", s =>
         {
             var names = s.O is RObject o ? o.Shape.Names : OtherIv(s, all => all.Keys.ToArray()) ?? [];
-            return new RArray([.. names.Where(n => !n.StartsWith("@__")).Select(n => (Value)RSymbol.Get(n))]);
+            return new RArray([.. names.Where(n => n.StartsWith('@') && !n.StartsWith("@__")).Select(n => (Value)RSymbol.Get(n))]);
         });
         DN(K, "define_singleton_method", (s, b, a) => DefineMethod(Sing(s), b, a));
         DN(K, "extend", (s, b, a) =>
@@ -1847,6 +1855,8 @@ public static partial class RT
         StructB();
         DataB();
         SetB();
+        BootMarshal();
+        BootMarshalMethods();
         var P = CProc;
         Def(P, "call", new ProcCall());
         Also(P, "call", "()", "yield", "===", "[]");

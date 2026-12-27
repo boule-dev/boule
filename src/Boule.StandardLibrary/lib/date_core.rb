@@ -313,7 +313,11 @@ class Date
   PERIOD = 213447717 # CRuby keeps the days as a number of these periods and a rest
   private_constant :PERIOD
 
-  def marshal_dump = [*__day.divmod(PERIOD), __seconds, __nanoseconds, __offset, start]
+  def marshal_dump
+    data = [*__day.divmod(PERIOD), __seconds, __nanoseconds, __offset, start]
+    instance_variables.each { |name| data.instance_variable_set(name, instance_variable_get(name)) }
+    data
+  end
 
   def marshal_load(data)
     raise FrozenError.new("can't modify frozen #{self.class}: #{inspect}", receiver: self) if frozen?
@@ -334,6 +338,8 @@ class Date
     else
       raise TypeError, "invalid size"
     end
+    data.instance_variables.each { |name| instance_variable_set(name, data.instance_variable_get(name)) }
+    self
   end
 
   def to_time

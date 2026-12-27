@@ -204,6 +204,11 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
   error messages. Use `DA` to define a method with a checked argument count.
 - `Normalizer.cs` does Unicode normalization itself, because .NET needs ICU for it and Boule runs without. Its tables are
   generated from CRuby's by `tools/generate-normalization.rb`; run that again when the target Ruby moves to a new Unicode version.
+- `Marshal` follows `marshal.c`: the order in which objects get their numbers has to be the same, or links in the data point to the wrong
+  ones. Its data is not trusted. `Marshal.load` makes only what the C# code of a class can deal with: a plain `RObject` for `o`, unless the
+  class is in `opaque`, because CRuby keeps its state in C. Add a builtin class there whose objects are a plain `RObject` with
+  `@__` variables. Exceptions keep what CRuby hides in such variables, and `exceptionVariables` has their names in the data. To test a change,
+  damage dumps and load them: only Ruby exceptions may come out.
 - `Array.allocate` and friends create the right storage for subclasses; literals and results are always plain classes.
 
 ## require and autoload
