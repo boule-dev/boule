@@ -69,7 +69,7 @@ public static partial class RT
         };
 
     /// <summary>Uses the descriptor of an IO without its locks. If another thread closes the IO, the descriptor stays until this is done.</summary>
-    static T WithHandle<T>(IoFile file, Func<SafeFileHandle, T> use)
+    internal static T WithHandle<T>(IoFile file, Func<SafeFileHandle, T> use)
     {
         var handle = HandleOf(file);
         bool held = false;

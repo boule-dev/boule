@@ -1,0 +1,81 @@
+### socket_tcp
+require "socket"
+s = TCPServer.new("127.0.0.1", 0); port = s.addr[1]
+th = Thread.new { c = s.accept; l = c.gets; c.write "got #{l}"; [c.peeraddr[0], c.remote_address.ip_address, c.close] }
+c = TCPSocket.new("localhost", port)
+p c.peeraddr.values_at(0, 2, 3), c.sync, c.binmode?, c.remote_address.ip_port == port, c.puts("héllo"), c.read, th.value, c.close_write, c.closed?, c.close_read, c.closed?
+p (TCPSocket.new("127.0.0.1", 1) rescue [$!.class, $!.message]), (c.write("x") rescue $!), (s.gets rescue $!.class), (c.getpeereid rescue $!.class)
+s.close; p (s.accept rescue $!), (TCPServer.new("1.2.3.4", 0) rescue $!.class), TCPServer.open("127.0.0.1", 0) { |x| x.class }
+s = TCPServer.new("127.0.0.1", 0); p s.accept_nonblock(exception: false), (s.accept_nonblock rescue [$!.class, $!.is_a?(IO::WaitReadable), $!.message])
+c = TCPSocket.new("127.0.0.1", s.addr[1]); d = s.accept; big = "x" * 3_000_000; t = Thread.new { d.read.size }; p c.write(big), c.close, t.value
+p (Socket.tcp("127.0.0.1", 1, connect_timeout: 2) rescue $!.class), Socket.tcp("127.0.0.1", s.addr[1]) { |x| x.class }
+### socket_udp
+require "socket"
+u = UDPSocket.new; u.bind("127.0.0.1", 0); v = UDPSocket.new; v.connect("127.0.0.1", u.addr[1])
+p v.send("abc", 0), u.recvfrom(10).then { |a, b| [a, b[0], b[3]] }, v.send("truncated", 0, "127.0.0.1", u.addr[1]), u.recvmsg(4).then { |m, a, f| [m, a.ip_address, f == Socket::MSG_TRUNC] }
+p (u.recvfrom_nonblock(5) rescue $!.class), u.recvfrom_nonblock(5, exception: false), v.send("", 0), u.recv(5), IO.select([u], nil, nil, 0)
+### socket_unix
+require "socket"; require "tmpdir"
+a, b = UNIXSocket.pair; p a.write("hi"), b.recv(10), a.addr, b.recv_nonblock(1, exception: false), b.getpeereid == [Process.euid, Process.egid]
+r, w = IO.pipe; a.send_io(w); w.close; got = b.recv_io; got.write("through"); got.close; p r.read, got.class
+a.sendmsg("q", 0, nil, Socket::AncillaryData.unix_rights(r)); m = b.recvmsg(scm_rights: true); p m[0], m[3].unix_rights.size, m[3].cmsg_is?(:SOCKET, :RIGHTS)
+a.close; p b.recv(3), b.read, (b.write("x") rescue $!.class)
+Dir.mktmpdir { |d| Dir.chdir(d) { s = UNIXServer.new("k"); c = UNIXSocket.new("k"); e = s.accept; p s.path, c.peeraddr, e.addr, c.path; c.puts "line"; p e.gets, s.local_address.unix_path, File.socket?("k"), (UNIXServer.new("k") rescue $!) } }
+### socket_unix_full
+require "socket"; require "tmpdir"
+# CRuby says that it is connected when the queue is full, though it is not
+Dir.mktmpdir { |d| Dir.chdir(d) { to = Addrinfo.unix("k"); s = Socket.new(:UNIX, :STREAM); s.bind(to); s.listen(0); a = Socket.new(:UNIX, :STREAM); a.connect(to); b = Socket.new(:UNIX, :STREAM); b.timeout = 0.2
+p RUBY_ENGINE == "ruby" || (b.connect(to) rescue $!.class == IO::TimeoutError); b.timeout = nil; t = Thread.new { b.connect(to) }; t.join(0.1); s.accept; p t.value } }
+### socket_plain
+require "socket"
+s = Socket.new(:INET, :STREAM); s.setsockopt(:SOCKET, :REUSEADDR, true); s.bind(Addrinfo.tcp("127.0.0.1", 0)); s.listen(5)
+c = Socket.new(:INET, :STREAM); p s.getsockopt(:SOCKET, :REUSEADDR).bool, c.connect(s.local_address), (x, from = s.accept; [x.class, from.ip_address])
+p (c.connect_nonblock(s.local_address) rescue $!.class), c.shutdown(:WR), x.read, (c.write("a") rescue $!.class), c.getsockopt(:TCP, :NODELAY).inspect, c.setsockopt(Socket::Option.linger(true, 3)), c.getsockopt(:SOCKET, :LINGER)
+p (Socket.new(:FOO, :STREAM) rescue $!), (Socket.new(:INET, :BAR) rescue $!), (c.setsockopt(:SOCKET, :NOPE, 1) rescue $!), Socket.gethostname == `hostname`.chomp
+p Socket.sockaddr_in(80, "127.0.0.1"), Socket.unpack_sockaddr_in(Socket.sockaddr_in(80, "::1")), Socket.unpack_sockaddr_un(Socket.sockaddr_un("/tmp/x")), Socket.getservbyname("http"), Socket.getservbyport(443)
+p Socket.getifaddrs.any? { |i| i.addr&.ipv4_loopback? }, Socket.ip_address_list.map(&:class).uniq, Socket::Constants::AF_INET6, Socket.constants.size > 300
+### socket_addrinfo
+require "socket"
+l = [Addrinfo.tcp("127.0.0.1", 80), Addrinfo.udp("::1", 53), Addrinfo.unix("/a/b"), Addrinfo.new(["AF_INET", 80, "localhost", "127.0.0.1"]), Addrinfo.ip("::ffff:10.1.2.3"), Addrinfo.tcp("224.0.0.1", 1)]
+l.each { |a| p a, a.inspect_sockaddr, a.afamily, a.socktype, a.protocol, a.to_sockaddr, (a.ip_unpack rescue $!), (a.unix_path rescue $!), Marshal.load(Marshal.dump(a)) == a, a.ipv4_private?, a.ipv6_to_ipv4, a.ipv4_multicast? }
+p Addrinfo.getaddrinfo("127.0.0.1", "http", nil, :STREAM), (Addrinfo.tcp("no.such.host.invalid", 1) rescue $!.class), (Addrinfo.new(["AF_FOO", 1]) rescue $!), l[0].getnameinfo(3), l[0].family_addrinfo("1.2.3.4", 5)
+p Socket::Option.int(:INET, :SOCKET, :KEEPALIVE, 1), Socket::Option.linger(true, 10).linger, Socket::Option.new(:INET, :TCP, :NODELAY, [1].pack("i")).unpack("i"), Socket::AncillaryData.new(:INET, :TCP, :NODELAY, "")
+### socket_errors_and_threads
+require "socket"; require "timeout"
+s = TCPServer.new("127.0.0.1", 0); c = TCPSocket.new("127.0.0.1", s.addr[1]); d = s.accept
+p (Timeout.timeout(0.1) { c.read(1) } rescue $!.class), (Timeout.timeout(0.1) { s.accept } rescue $!.class), (c.timeout = 0.1; c.gets rescue $!.class)
+t = Thread.new { d.gets rescue $!.class }; Thread.pass until t.stop?; d.close; p t.value
+t = Thread.new { s.accept rescue $!.class }; Thread.pass until t.stop?; s.close; p t.value
+p SocketError.superclass, Socket::ResolutionError.superclass, BasicSocket.superclass, UNIXServer.superclass, BasicSocket.do_not_reverse_lookup
+### net_http
+require "net/http"; require "open-uri"; require "socket"
+server = TCPServer.new("127.0.0.1", 0); $base = "http://127.0.0.1:#{server.addr[1]}"
+Thread.new { loop { Thread.new(server.accept) { |c|
+  while (line = c.gets)
+    head = {}; while (h = c.gets.chomp) != ""; k, v = h.split(": ", 2); head[k.downcase] = v; end
+    body = head["content-length"] ? c.read(head["content-length"].to_i) : nil
+    case line
+    when /chunks/ then c.write "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n3;x=y\r\n you\r\n0\r\n\r\n"
+    when /moved/ then c.write "HTTP/1.1 302 Found\r\nLocation: /there\r\nContent-Length: 0\r\n\r\n"
+    when /slow/ then sleep
+    when /nothing/ then c.write "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\n\r\nno"
+    when /zipped/ then z = Zlib.gzip("zipped text"); c.write "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: #{z.size}\r\n\r\n#{z}"
+    else t = "#{line.chomp} #{body&.size} #{head["content-type"]} #{head["authorization"]}"; c.write "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nX-A: 1\r\nX-A: 2\r\nContent-Length: #{t.bytesize}\r\n\r\n#{t}"
+    end
+  end } } }
+uri = URI($base); puts Net::HTTP.get(URI("#$base/a?b=1")), Net::HTTP.get(URI("#$base/chunks")), Net::HTTP.get(URI("#$base/zipped"))
+Net::HTTP.start(uri.host, uri.port) do |h|
+  r = h.get("/x"); p r, r["x-a"], r.get_fields("X-A"), r.content_type, r.type_params, r.code, r.message, h.started?
+  p h.post("/p", "a=1").body, h.head("/h").body, h.get("/nothing").class, (h.get("/nothing").value rescue $!.message)
+  q = Net::HTTP::Put.new("/q", "Content-Type" => "a/b"); q.basic_auth("me", "secret"); q.body = "z" * 200_000; p h.request(q).body
+  q = Net::HTTP::Post.new("/m"); q.set_form([["f", StringIO.new("file"), { filename: "n.txt" }]], "multipart/form-data", boundary: "B"); p h.request(q).body
+  h.request_get("/chunks") { |x| x.read_body { |part| p part } }
+end
+p Net::HTTP.post_form(URI("#$base/f"), "a" => "1 2", "b" => "ü").body
+h = Net::HTTP.new(uri.host, uri.port); h.read_timeout = 0.2; h.max_retries = 0; p (h.get("/slow") rescue $!)
+p (Net::HTTP.get(URI("http://127.0.0.1:1/")) rescue $!.class), (Net::HTTP.get(URI("http://127.0.0.1:1/")) rescue $!.message)
+URI.open("#$base/moved") { |f| p f.read, f.status, f.content_type, f.charset, f.base_uri.path }; p (URI.open("#$base/nothing") rescue [$!.class, $!.message, $!.io.read])
+### ipaddr
+require "ipaddr"
+a = IPAddr.new("10.0.0.0/8"); p a, a.include?("10.2.3.4"), a === IPAddr.new("11.0.0.1"), a.to_range.last.to_s, IPAddr.new("::1").ipv6?, IPAddr.new("192.168.1.7").mask(24).to_s, a.prefix, IPAddr.new("1.2.3.4").reverse, IPAddr.new("1.2.3.4").to_i, IPAddr.new("::ffff:1.2.3.4").native.to_s
+p IPAddr.new("1.2.3.4").succ, [IPAddr.new("2.0.0.0"), IPAddr.new("1.0.0.0")].min, (IPAddr.new("300.1.1.1") rescue $!), IPAddr.new("fe80::1%eth0").zone_id, IPAddr.new("1.2.3.4").hton, IPAddr.new_ntoh("\x7f\0\0\1".b)

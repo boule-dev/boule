@@ -222,14 +222,27 @@ module Warning
   extend self
 end
 module Comparable
-  def ==(o); r = (self <=> o); !r.nil? && r == 0; end
   def <(o); __c(o) < 0; end
   def >(o); __c(o) > 0; end
   def <=(o); __c(o) <= 0; end
   def >=(o); __c(o) >= 0; end
   def __c(o); (self <=> o) || Primitive.cmp(nil, self, o); end
   def between?(a, b); self >= a && self <= b; end
-  def clamp(a, b = nil); a, b = a.begin, a.end if b.nil?; return a if a && self < a; return b if b && self > b; self; end
+  def clamp(min, max = (one = true; nil))
+    if one
+      raise TypeError, "wrong argument type #{min.class} (expected Range)" unless Range === min
+      raise ArgumentError, "cannot clamp with an exclusive range" if min.exclude_end? && !min.end.nil?
+      min, max = min.begin, min.end
+    end
+    return self < min ? min : self > max ? max : self if Integer === self && Integer === min && Integer === max && min <= max
+    raise ArgumentError, "min argument must be less than or equal to max argument" if !min.nil? && !max.nil? && ((min <=> max) || Primitive.cmp(nil, min, max)) > 0
+    unless min.nil?
+      way = __c(min)
+      return self if way == 0
+      return min if way < 0
+    end
+    !max.nil? && __c(max) > 0 ? max : self
+  end
 end
 class Integer
   def times

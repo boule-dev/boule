@@ -190,7 +190,7 @@ public static partial class RT
     }
 
     /// <summary>Waits for one IO. Returns the events that have come, or 0 if the time is over.</summary>
-    static int WaitForIo(Value io, int events, Value limit)
+    internal static int WaitForIo(Value io, int events, Value limit)
     {
         if (OperatingSystem.IsWindows())
             throw NotHere("wait");

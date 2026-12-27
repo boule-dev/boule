@@ -123,3 +123,10 @@ p Gem.loaded_specs.values.map(&:full_name).grep(/alpha|beta|zeta|here|other/).so
 Bundler.require; Bundler.require(:test, :off); p defined?(Zeta), require("zeta"), Zeta::V, defined?(Beta), require("beta")
 try { require "other" }; [["other"], ["zeta", "2.0"]].each { |a| begin; gem(*a); rescue LoadError; puts $!.class; end }
 p Bundler.definition.dependencies.map { |d| [d.name, d.groups, d.requirement.to_s] }, Bundler.locked_gems.specs.map(&:full_name).sort
+### gem_libraries_known
+# The gems among CRuby's default ones whose library Boule has: versions as here, and all are known to Gem
+have = %w[date delegate digest english erb etc fcntl fileutils find forwardable io-nonblock io-wait ipaddr json net-http net-protocol open-uri open3 optparse pp prettyprint psych
+  resolv ruby2_keywords securerandom shellwords singleton stringio strscan tempfile time timeout tmpdir tsort uri weakref yaml zlib bigdecimal logger ostruct pstore fiddle]
+have.each { |n| puts "#{n} #{Gem::Specification.find_all_by_name(n).map(&:version).min}" }
+lack = { "did_you_mean" => "did_you_mean", "error_highlight" => "error_highlight", "io-console" => "io/console", "openssl" => "openssl", "prism" => "prism", "syntax_suggest" => "syntax_suggest", "un" => "un" }
+p lack.select { |_, file| RUBY_ENGINE == "boule" && begin; require file; true; rescue LoadError; false; end }

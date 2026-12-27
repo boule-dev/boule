@@ -819,6 +819,33 @@ public static partial class RT
         }
     }
 
+    static readonly Site comparison = new() { Name = "<=>", Fcall = true };
+
+    /// <summary>A Comparable#== that is running, and the one around it</summary>
+    sealed record Comparing(Value A, Value B, Comparing Outer);
+
+    [ThreadStatic]
+    static Comparing comparing;
+
+    static bool ComparesEqual(Value a, Value b)
+    {
+        // Object#<=> calls == again, so a <=> that calls `super` comes back here
+        for (var c = comparing; c != null; c = c.Outer)
+            if (c.A.O == a.O && c.A.N == a.N && c.B.O == b.O && c.B.N == b.N)
+                return false;
+        var outer = comparing;
+        comparing = new(a, b, outer);
+        try
+        {
+            var r = Look(comparison, a).Call1(a, null, b);
+            return !r.IsNil && !Truthy(Send(r, ">", 0L)) && !Truthy(Send(r, "<", 0L));
+        }
+        finally
+        {
+            comparing = outer;
+        }
+    }
+
     internal static int CmpI(Value a, Value b)
     {
         var r = Cmp(a, b);
@@ -1798,6 +1825,7 @@ public static partial class RT
             D1(c, "^", (s, a) => t ^ Truthy(a));
         }
         DefineCopying();
+        D1(CComparable, "==", (s, a) => s.O == a.O && s.N == a.N || ComparesEqual(s, a));
         DN(CKernel, "respond_to_missing?", (s, b, a) => false);
         D1(CKernel, "initialize_copy", (s, a) =>
             ClassOf(s).Real() == ClassOf(a).Real()

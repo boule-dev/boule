@@ -105,13 +105,16 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `fcntl`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `digest`, `English`, `erb`, `fileutils`, `find`,
-  `forwardable`, `open3`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
+- The standard library: `require` finds `stringio`, `strscan`, `socket`, `monitor`, `etc`, `fcntl`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `digest`, `English`, `erb`, `fileutils`, `find`,
+  `forwardable`, `ipaddr`, `net/http`, `open3`, `open-uri`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `resolv`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
   `tmpdir`, `tsort`, `uri`,
   `yaml` and the gems `bigdecimal` 4.0.1, `logger` 1.7.0, `ostruct` 0.6.3 and `pstore` 0.2.1; `set`,
-  `rational` and the like are always there. Everything else is a LoadError, such as `socket` and `openssl`.
+  `rational` and the like are always there. Everything else is a LoadError, such as `openssl`. So `net/http` and
+  `open-uri` have no HTTPS yet.
   `digest` uses .NET's hash functions, which on Linux need the OpenSSL library (only `RMD160` does not)
   No C extensions; C libraries work through `ffi` and `fiddle`
+- Sockets work on Linux only; elsewhere they raise NotImplementedError. `read_nonblock` and `write_nonblock` make a socket non-blocking, as they do with
+  pipes, while CRuby on Linux leaves that as it was. `connect` to a UNIX socket whose queue is full waits for room, where CRuby returns as if it were connected
 - Gems: Boule finds installed ones (`require`, `gem`, `bundler/setup`, `Bundler.require`), but CRuby's `gem install` or `bundle install` has to install them.
   `Gem` and `Bundler` have what programs use while they run, not the commands. `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed

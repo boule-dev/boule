@@ -527,9 +527,11 @@ sealed class RxP
             _ => -1,
         };
 
+    RN withOptions; // the last group with options. A repetition of it stays apart from one inside, as another Regexp in #{} needs it
+
     RN Repeat(RN x, int lo, int hi, int mode)
     {
-        if (x is not RRep y || Operator(y.Lo, y.Hi, y.Mode) is not (>= 0 and var inner))
+        if (x is not RRep y || x == withOptions || Operator(y.Lo, y.Hi, y.Mode) is not (>= 0 and var inner))
             return new RRep(x, lo, hi, mode);
         int outer = Operator(lo, hi, mode);
         if (outer < 0)
@@ -753,14 +755,14 @@ sealed class RxP
                 case ')':
                     // isolated option applies to rest of enclosing group, alternation included
                     (ic, ml, ex, range) = (i, m, e, r);
-                    return AltRest();
+                    return withOptions = AltRest();
                 case ':':
                 {
                     var sv = (ic, ml, ex, range);
                     (ic, ml, ex, range) = (i, m, e, r);
                     var x = Alt();
                     (ic, ml, ex, range) = sv;
-                    return Close(x);
+                    return withOptions = Close(x);
                 }
                 default:
                     throw new RxError("undefined group option");

@@ -355,7 +355,7 @@ public static partial class RT
     static extern int UnixOpen(string path, int flags, int mode);
 
     /// <summary>After a failure to get a descriptor: closes files that nobody uses any more. False if that cannot help.</summary>
-    static bool FreeDescriptors(int error, ref bool collected)
+    internal static bool FreeDescriptors(int error, ref bool collected)
     {
         if (collected || error is not (23 or 24)) // ENFILE, EMFILE
             return false;
