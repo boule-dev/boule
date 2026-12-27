@@ -86,6 +86,7 @@ public static partial class RT
         {
             if (held)
                 handle.DangerousRelease();
+            GC.KeepAlive(file); // its finalizer closes a socket
         }
     }
 
@@ -257,7 +258,7 @@ public static partial class RT
     static IoFile LikeThe(IoFile file, SafeFileHandle handle, SafeFileHandle sink = null)
     {
         var access = !file.Writes || sink != null ? FileAccess.Read : file.Reads ? FileAccess.ReadWrite : FileAccess.Write;
-        var stream = new UnixStream(handle, access);
+        var stream = (file.Inner as UnixStream)?.Like(handle, access) ?? new UnixStream(handle, access);
         return new IoFile(stream, sink == null ? stream : new UnixStream(sink, FileAccess.Write), file.Path)
         {
             Flags = file.Flags,

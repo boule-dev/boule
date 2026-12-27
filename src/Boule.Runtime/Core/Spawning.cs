@@ -104,6 +104,7 @@ sealed unsafe class Launch : IDisposable
     readonly List<int> closed = [];
     readonly List<(int[] Targets, string Path, int Flags, int Mode)> files = [];
     readonly List<SafeHandle> held = []; // so that no other thread closes them meanwhile
+    readonly List<IoFile> used = []; // the same for the garbage collector: a socket is closed when its IoFile is lost
     readonly List<SafeHandle> own = []; // opened here
     readonly List<(int Resource, RT.Limits Limits)> limits = [];
     readonly HashSet<string> given = [];
@@ -327,6 +328,7 @@ sealed unsafe class Launch : IDisposable
             var file = RT.OpenFileOf(io);
             if (file.Duplex && file.Inner != file.Sink)
                 throw RT.Err(RT.CArgumentError, "duplex IO redirection");
+            used.Add(file);
             number = Hold(RT.HandleOf(file.Reads ? file.Inner : file.Sink));
         }
         else
@@ -411,6 +413,7 @@ sealed unsafe class Launch : IDisposable
         foreach (var handle in held)
             handle.DangerousRelease();
         held.Clear();
+        GC.KeepAlive(used);
         foreach (var handle in own)
             handle.Dispose();
         own.Clear();
