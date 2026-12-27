@@ -748,7 +748,7 @@ public static partial class RT
 
     internal static void DN(RClass c, string n, FN f) => Def(c, n, new BiN(f));
 
-    static Value V(string s) => new RString(s);
+    internal static Value V(string s) => new RString(s);
 
     internal static RString Frozen(RString s)
     {
@@ -798,11 +798,12 @@ public static partial class RT
                 foreach (var (n, x) in vars)
                     copy[n] = x;
         }
+        Finalizers.Copy(from.O, to);
         Initialize(to, from, clone, freeze);
         return to;
     }
 
-    static Value DupV(Value v) => DupV(v, false, Nil);
+    internal static Value DupV(Value v) => DupV(v, false, Nil);
 
     static Value DupV(Value v, bool clone, Value freeze)
     {
@@ -830,6 +831,7 @@ public static partial class RT
                     _ => AllocatorOf(c)?.Invoke(c) ?? new RObject(c),
                 };
                 CopyVariables(o, n);
+                Finalizers.Copy(o, n);
                 Initialize(n, v, clone, freeze);
                 return n;
             }
@@ -1030,9 +1032,11 @@ public static partial class RT
                 : HashOf(s)
         ));
         D0(K, "object_id", s =>
-            s.O == null
-                ? s.N * 2 + 1
-                : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s.O) * 8L
+            s.O == null ? s.N * 2 + 1
+            : s.IsNil ? 4
+            : s.O == TrueO ? 20
+            : s.O == FalseO ? 0
+            : IdOf(s.O)
         );
         D0(K, "to_s", s => s.O == Main ? V("main") : V(AnyS(s)));
         D0(K, "itself", s => s);
@@ -1253,6 +1257,7 @@ public static partial class RT
         });
         Cl("Process", null, true);
         BootClocks();
+        DefineFinalizers();
         var gc = Cl("GC", null, true);
         D0(Sing(gc), "start", s =>
         {

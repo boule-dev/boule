@@ -3160,17 +3160,17 @@ public static partial class RT
     public static void Fz(RBasic o)
     {
         if (o.Frozen)
-            throw FrozenErr(o);
+            throw FrozenErr(new Value(o));
     }
 
-    static RubyError FrozenErr(RBasic o)
+    static RubyError FrozenErr(Value o)
     {
         var e = MkExc(
             CFrozenError,
             $"can't modify frozen {ClassOf(o).Real().Label}: {Inspect(o)}"
-                + (o is RString { FromNet: true } ? " (a .NET string; change a copy, +str, or pass a RubyString)" : "")
+                + (o.O is RString { FromNet: true } ? " (a .NET string; change a copy, +str, or pass a RubyString)" : "")
         );
-        IvPut(e, "@__receiver", new Value(o));
+        IvPut(e, "@__receiver", o);
         return new(e);
     }
 

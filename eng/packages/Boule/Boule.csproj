@@ -15,7 +15,7 @@
     <None Include="$(MSBuildThisFileDirectory)../../../src/Boule.Hosting/bin/$(Configuration)/$(TargetFramework)/Boule.Hosting.xml" Pack="true" PackagePath="lib/$(TargetFramework)" />
     <None Include="$(Built)libprism.so" Pack="true" PackagePath="runtimes/linux-x64/native" />
     <None Include="$(Built)prelude.rb;$(Built)boule.prelude.dll" Pack="true" PackagePath="content" />
-    <None Include="$(Built)rubylib/**/*.rb" Pack="true" PackagePath="content/rubylib" />
+    <None Include="$(Built)rubylib/**/*.rb;$(Built)rubylib/**/*.conf" Pack="true" PackagePath="content/rubylib" />
     <None Include="build/Boule.targets" Pack="true" PackagePath="buildTransitive;build" />
     <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
   </ItemGroup>

@@ -107,13 +107,35 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
 - `src/Boule.StandardLibrary` is the part of the standard library that Boule has, Ruby files and C#. What is there without a `require` belongs in
   `Boule.Runtime`. The Ruby files are copied to the directory `rubylib` next to the runtime, which is the last entry of `$LOAD_PATH`, and are
   compiled when required. Each origin has a directory: `lib` is Boule's own, `cruby` has files of CRuby. Those are unchanged; one that
-  needs changes goes to `lib` and says so in a comment. Files of others are listed in `THIRD-PARTY-NOTICES.md`.
+  needs changes goes to `lib` and says so in a comment. `ffi` and `fiddle` are the gems of those names, [with changes](#ffi). Files of others are listed in `THIRD-PARTY-NOTICES.md`.
 - A Ruby file that needs C# starts with `Primitive.load_library "StringIO"`. That calls `Define()` of the class
   `Boule.StandardLibrary.StringIO`. The assembly is loaded by the first such call, so other programs do not pay for it. If the objects of a
   class have C# fields, `Define` sets `RClass.Allocator`. The assembly sees the internals of the runtime, so both are always released together.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.
+
+## FFI
+
+`require "ffi"` loads the Ruby files of the ffi gem 1.17.4, which are in `src/Boule.StandardLibrary/ffi`. The C# in `Foreign` replaces the gem's C
+extension. A program with the gem installed gets the same files: for engines it does not know, the gem's `ffi.rb` steps aside and requires
+`ffi.rb` again. `fiddle` has a backend that uses ffi, for Rubies other than CRuby, so it needs no C# of its own.
+
+- Changed in the gem's files: `types.rb` and `dynamic_library.rb` do not need `File.open` and `File.binread`; `platform.rb` asks `RUBY_PLATFORM`, not
+  `RbConfig`; `library.rb` and `variadic.rb` define methods with blocks, because files with strings of code cannot be cached; `ffi.rb` has
+  nothing about `fork`. Not included: `ffi/tools`, and `types.conf` of other platforms.
+- Changed in Fiddle: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks; `cparser.rb` reads `$~` before it calls
+  other methods, because `$~` belongs to the thread in Boule.
+- `FfiCompiler` emits a method for each signature that converts the arguments and calls the function with `calli`. The same signature in
+  another place shares it. A struct by value is a .NET struct with the same fields at the same offsets, from which the JIT works out the
+  registers.
+- A String is pinned, not copied, with a zero byte after its end. For `:pointer`, C may write into it.
+- A callback is a delegate. Exceptions cannot pass C code, so what a block raises (or `break`, `throw`) waits in `FfiThread.Raised`
+  until the call to C returns. Until then further callbacks return zero without running. If C calls from a thread of its own, the error is printed.
+- `FFI.errno` is saved after each call and put back before the next, because .NET calls C in between.
+- .NET cannot call functions with `...` on Unix. On x64 they need the number of vector registers in `al`, which a few bytes of machine code set
+  (`FfiVariadic`). This does not work where the system forbids new executable memory. On Linux arm64 such a call is like any other.
+- There is no lock like CRuby's, so other threads run during every call and `blocking: true` changes nothing.
 
 ## Files and system errors
 

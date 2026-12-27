@@ -32,7 +32,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 
 ## Known gaps
 
-- Much of Kernel, Module and Exception; `Enumerator::Chain`, `Product`, `produce`, `next_values` and `feed`; ObjectSpace; Ractor; Ruby::Box
+- Much of Kernel, Module and Exception; `Enumerator::Chain`, `Product`, `produce`, `next_values` and `feed`; most of ObjectSpace; Ractor; Ruby::Box
 - Rational and Complex have literals, conversions and arithmetic; some of their methods and corner cases are missing
 - `# shareable_constant_value` freezes constants, but there is no Ractor, so its error class has no constant
 - Commands in backticks work and set `$?`, but `system`, `spawn`, `exec`, `fork` and most of `Process::Status` do not exist. On Windows
@@ -76,14 +76,18 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds `stringio`, `etc`, `rbconfig`, and of CRuby's own files `cgi/escape`, `delegate`, `English`, `erb`, `find`,
+- The standard library: `require` finds `stringio`, `etc`, `rbconfig`, `ffi`, `fiddle`, and of CRuby's own files `cgi/escape`, `delegate`, `English`, `erb`, `find`,
   `forwardable`, `optparse`, `pathname`, `prettyprint`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tsort` and `uri`; `set`,
   `rational` and the like are always there. Everything else is a LoadError, such as `json`, `date`, `time` (with `Time.parse`), `fileutils` and
-  `strscan`. No RubyGems, and no C extensions
+  `strscan`. No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
 - `File` works on names and whole files (`File.read`, `File.write`); there are no `File` objects, so no `File.open`, `File.stat` or
   `flock`. `IO` cannot read: no `gets`. `Dir` lacks `chroot`, `fchdir` and `for_fd`
+- `ffi` and `fiddle`: Linux on x64 and arm64 only (arm64 tested in an emulator). No `long double`, no `ffi/tools`, and `Fiber.yield` in a block that C calls raises a `FiberError`. The
+  gem's own specs (`test/ffi/run.py --spec`): 4968 pass, of 4996 on CRuby. Fiddle's tests (`--fiddle`): 192, of 214. The rest need parts of
+  Ruby outside FFI, such as `Thread.current`, `ObjectSpace.memsize_of` and `Marshal`, or symbols of CRuby itself
+- `ObjectSpace` has only `define_finalizer` and `undefine_finalizer`. Finalizers run on a thread of their own, and not at exit
 - File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
 - Windows: tests have never run there. The messages of `Errno` exceptions are wrong, because .NET gives those of Windows' own error numbers
 - `Time`: no Marshal, no leap seconds, and nothing beyond about 70 billion years. A time zone comes from the system's zone files or a
