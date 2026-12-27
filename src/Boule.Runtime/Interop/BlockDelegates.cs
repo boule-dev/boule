@@ -117,7 +117,7 @@ sealed class BlockCall<A, B, C, D, R>(Proc block)
             switch (v.O)
             {
                 case RArray a:
-                    return (R)(object)Array.ConvertAll(a.A[..a.L], Any);
+                    return (R)(object)Array.ConvertAll(a.ToArray(), Any);
                 case RHash h:
                     return (R)(object)h.Items().Select(x => (object)new KeyValuePair<object, object>(Any(x.Item1), Any(x.Item2))).ToArray();
             }

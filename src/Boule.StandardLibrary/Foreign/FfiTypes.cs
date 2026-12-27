@@ -160,7 +160,7 @@ public sealed class FfiLayout(RClass c) : FfiType(c)
 
     public override void Flatten(int at, List<(int, Type)> into)
     {
-        foreach (var f in Fields.Sp)
+        foreach (var f in Fields.ToArray())
             ((FfiField)f.O).Type.Flatten(at + ((FfiField)f.O).Offset, into);
     }
 }

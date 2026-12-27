@@ -613,6 +613,29 @@ public class ContainerTests
     }
 
     [Fact]
+    public void ThreadsShareRubyContainers()
+    {
+        Ruby.Eval("$shared_a = []; $shared_h = {}; def add_shared(x) = ($shared_a << x; $shared_h[x] = -x)");
+        var a = Ruby.Eval<IList<long>>("$shared_a");
+        var h = Ruby.Eval<IDictionary<long, long>>("$shared_h");
+        Parallel.For(0, 20_000, i =>
+        {
+            if (i % 2 == 0)
+            {
+                a.Add(i);
+                h[i] = -i;
+            }
+            else
+                Ruby.Call("add_shared", (long)i);
+            Assert.Equal(-i, h[i]);
+        });
+        Assert.Equal(Enumerable.Range(0, 20_000).Select(i => (long)i), a.Order());
+        Assert.Equal(Enumerable.Range(0, 20_000).Select(i => (long)i), h.Keys.Order());
+        Parallel.For(0, 20_000, i => Assert.True(h.Remove(i)));
+        Assert.Empty(h);
+    }
+
+    [Fact]
     public void ReadsOnlyWhatIsNeeded()
     {
         var l = new Counting();

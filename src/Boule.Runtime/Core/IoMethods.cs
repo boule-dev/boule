@@ -373,7 +373,7 @@ public static partial class RT
             permissions = Nil;
         if (options != null && options.Try(RSymbol.Get("open_args"), out var list))
         {
-            var given = ToAry(list).Sp.ToArray();
+            var given = ToAry(list).ToArray();
             options = given is [.., { O: RHash }] ? Options(ref given) : null;
             if (given.Length > 2)
                 throw ArgErr(given.Length, "0..2");
@@ -469,7 +469,7 @@ public static partial class RT
         // for foreach: the IO and the rule
         DA(s1, "__open_lines", 2, 2, (s, b, a) =>
         {
-            var given = ((RArray)a[0].O).Sp.ToArray();
+            var given = ((RArray)a[0].O).ToArray();
             var options = (RHash)a[1].O;
             CheckCount(given, 1, 3);
             options.IsKw = true;

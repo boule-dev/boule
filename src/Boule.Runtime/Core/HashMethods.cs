@@ -77,26 +77,45 @@ public static partial class RT
     }
 
     /// <summary>Everything in a is also in b.</summary>
-    static bool Subset(RHash a, RHash b)
+    static bool Subset(RHash a, RHash b) =>
+        Whole(b, a, b =>
+        {
+            foreach (var (k, v) in a.Items())
+                if (!b.Try(k, out var w) || !Same(v, w) && !IsElement(v, w))
+                    return false;
+            return true;
+        });
+
+    /// <summary>Whole for a Hash.</summary>
+    /// <param name="other">What it is compared with.</param>
+    static T Whole<T>(RHash h, Value other, Func<RHash, T> read)
     {
-        foreach (var (k, v) in a.Items())
-            if (!b.Try(k, out var w) || !Same(v, w) && !Eq(v, w))
-                return false;
-        return true;
+        if (!Threads)
+            return read(h);
+        int seen = h.Version;
+        var found = read(h);
+        return h.IsStill(seen) || RunsRuby(h) || RunsRuby(other) ? found : read(h.Now);
     }
+
+    /// <summary>The values that these keys had at one time.</summary>
+    static Value?[] ValuesOf(RHash h, Value[] keys) =>
+        Whole(h, new RArray(keys), h => Array.ConvertAll(keys, k => h.Try(k, out var v) ? v : (Value?)null));
 
     static bool HashEq(RHash h, RHash k, bool eql) =>
         h.Count == k.Count
         && (
             h.Count == 0
             || h.ById == k.ById
-                && Nested(h, k, eql ? 3 : 2, true, () =>
+                && Nested(h, k, eql ? 3 : 2, true, () => Whole(k, h, k =>
                 {
-                    foreach (var (key, v) in h.Items())
-                        if (!k.Try(key, out var w) || !Same(v, w) && !(eql ? Eql(v, w) : Eq(v, w)))
+                    var all = h.Now;
+                    if (all.Count != k.Count)
+                        return false;
+                    foreach (var (key, v) in all.Items())
+                        if (!k.Try(key, out var w) || !Same(v, w) && !(eql ? Eql(v, w) : IsElement(v, w)))
                             return false;
                     return true;
-                })
+                }))
         );
 
     static Value HashDup(Value h, RClass c)
@@ -114,19 +133,11 @@ public static partial class RT
 
     static RArray List(RHash h, Func<RHash, int, Value> entry)
     {
+        h = h.Now;
         var r = new Value[h.Count];
         for (int n = 0, i = -1; (i = h.NextIndex(i)) >= 0; )
             r[n++] = entry(h, i);
         return new(r);
-    }
-
-    static bool DropNil(RHash h)
-    {
-        int n = h.Count;
-        for (int i = -1; (i = h.NextIndex(i)) >= 0; )
-            if (h.ValueAt(i).IsNil)
-                h.DelAt(i);
-        return h.Count != n;
     }
 
     /// <summary>Hash#initialize: Hash.new(default = nil, capacity: 0) { |hash, key| ... }</summary>
@@ -243,20 +254,21 @@ public static partial class RT
             }
             if (TryAry(a[0]) is { } pairs)
             {
-                for (int i = 0; i < pairs.L; i++)
+                for (int i = 0; pairs.TryGet(i, out var pair); i++)
                 {
                     var p =
-                        TryAry(pairs.A[i])
+                        TryAry(pair)
                         ?? throw Err(
                             CArgumentError,
-                            $"wrong element type {Named(pairs.A[i])} at {i} (expected array)"
+                            $"wrong element type {Named(pair)} at {i} (expected array)"
                         );
-                    if (p.L is not (1 or 2))
+                    var kv = p.Now;
+                    if (kv.Length is not (1 or 2))
                         throw Err(
                             CArgumentError,
-                            $"invalid number of elements ({p.L} for 1..2)"
+                            $"invalid number of elements ({kv.Length} for 1..2)"
                         );
-                    h.Set(p.A[0], p.L > 1 ? p.A[1] : Nil);
+                    h.Set(kv[0], kv.Length > 1 ? kv[1] : Nil);
                 }
                 return h;
             }
@@ -292,8 +304,6 @@ public static partial class RT
             var from = ToHash(a);
             if (h == from)
                 return s;
-            if (h.Iterating > 0)
-                throw Err(CRuntimeError, "can't replace hash during iteration");
             h.CopyTable(from);
             h.Def = from.Def;
             h.DefP = from.DefP;
@@ -310,14 +320,21 @@ public static partial class RT
         D0(c, "size", s => (long)Hs(s).Count);
         Also(c, "size", "length", "__size");
         D0(c, "empty?", s => Hs(s).Count == 0);
-        D0(c, "keys", s => List(Hs(s), (h, i) => h.KeyAt(i)));
-        D0(c, "values", s => List(Hs(s), (h, i) => h.ValueAt(i)));
+        D0(c, "keys", s => new RArray(Hs(s).Keys()));
+        D0(c, "values", s => new RArray(Hs(s).Values()));
         D0(c, "to_a", s => List(Hs(s), (h, i) => new RArray([h.KeyAt(i), h.ValueAt(i)])));
         D0(c, "to_hash", s => s);
         D1(c, "deconstruct_keys", (s, a) => s);
         D0(c, "inspect", s => V(Inspect(s)));
         Also(c, "inspect", "to_s");
-        DA(c, "values_at", 0, -1, (s, b, a) => ArrOf(a.Select(k => HashAref(Hs(s), k))));
+        DA(c, "values_at", 0, -1, (s, b, a) =>
+        {
+            var h = Hs(s);
+            if (!Threads)
+                return ArrOf(a.Select(k => HashAref(h, k)));
+            var found = ValuesOf(h, a);
+            return ArrOf(a.Select((k, i) => found[i] ?? HashAref(h, k)));
+        });
         DA(c, "dig", 1, -1, (s, b, a) =>
         {
             var v = Send(s, "[]", a[0]);
@@ -330,7 +347,7 @@ public static partial class RT
         D1(c, "value?", (s, a) =>
         {
             foreach (var (_, v) in Hs(s).Items())
-                if (Same(v, a) || Eq(v, a))
+                if (Same(v, a) || IsElement(v, a))
                     return true;
             return false;
         });
@@ -338,7 +355,7 @@ public static partial class RT
         D1(c, "key", (s, a) =>
         {
             foreach (var (k, v) in Hs(s).Items())
-                if (Same(v, a) || Eq(v, a))
+                if (Same(v, a) || IsElement(v, a))
                     return k;
             return Nil;
         });
@@ -369,9 +386,10 @@ public static partial class RT
         DA(c, "slice", 0, -1, (s, b, a) =>
         {
             var r = Hs(s).Like();
-            foreach (var k in a)
-                if (Hs(s).Try(k, out var v))
-                    r.Set(k, v);
+            var found = ValuesOf(Hs(s), a);
+            for (int i = 0; i < a.Length; i++)
+                if (found[i] is { } v)
+                    r.Set(a[i], v);
             return r;
         });
         DA(c, "except", 0, -1, (s, b, a) =>
@@ -392,7 +410,7 @@ public static partial class RT
         D0(c, "compact", s =>
         {
             var r = HashDup(s, s.O.Class.Real());
-            DropNil(Hs(r));
+            Hs(r).DelNils();
             return r;
         });
         D0(c, "__to_h", s => s.O.Class.Real() == CHash ? s : HashDup(s, CHash));
@@ -414,9 +432,7 @@ public static partial class RT
         {
             if (Hs(s).ById)
                 return s;
-            if (MutH(s).Iterating > 0)
-                throw Err(CRuntimeError, "compare_by_identity during iteration");
-            Hs(s).Rehash(true);
+            MutH(s).Rehash(true);
             return s;
         });
 
@@ -455,17 +471,12 @@ public static partial class RT
         D0(c, "shift", s =>
         {
             var h = MutH(s);
-            int i = h.NextIndex(-1);
-            if (i < 0)
-                return Nil;
-            var r = new RArray([h.KeyAt(i), h.ValueAt(i)]);
-            h.DelAt(i);
-            return r;
+            return h.TryShift(out var k, out var v) ? new RArray([k, v]) : Nil;
         });
-        D0(c, "compact!", s => DropNil(MutH(s)) ? s : Nil);
+        D0(c, "compact!", s => MutH(s).DelNils() ? s : Nil);
         D0(c, "rehash", s =>
         {
-            if (Hs(s).Iterating > 0)
+            if (Hs(s).Iterating) // even if it is frozen
                 throw Err(CRuntimeError, "rehash during iteration");
             var h = MutH(s);
             h.Rehash(h.ById);
@@ -475,28 +486,36 @@ public static partial class RT
         // ---- for prelude.rb. An index stays valid between __lock and __unlock
         D0(c, "__lock", s =>
         {
-            Hs(s).Iterating++;
+            Hs(s).BeginIteration();
             return Nil;
         });
         D0(c, "__unlock", s =>
         {
-            Hs(s).Iterating--;
+            Hs(s).EndIteration();
             return Nil;
         });
         D1(c, "__next", (s, i) => Hs(s).NextIndex((int)i.N) is >= 0 and var n ? (long)n : Nil);
         D1(c, "__k", (s, i) => Hs(s).KeyAt((int)i.N));
         D1(c, "__v", (s, i) => Hs(s).ValueAt((int)i.N));
         D1(c, "__pair", (s, i) =>
-            new RArray([Hs(s).KeyAt((int)i.N), Hs(s).ValueAt((int)i.N)])
+            Hs(s).At((int)i.N) is var (k, v) ? new RArray([k, v]) : Nil
         );
-        D1(c, "__index", (s, k) => Hs(s).IndexOf(k) is >= 0 and var n ? (long)n : Nil);
-        D1(c, "__del", (s, a) => MutH(s).Del(a));
+        // the value, or the second argument if there is no such key
+        DA(c, "__get", 2, 2, (s, b, a) => Hs(s).Try(a[0], out var v) ? v : a[1]);
+        D1(c, "__del", (s, k) => MutH(s).Del(k));
+        DA(c, "__take", 2, 2, (s, b, a) => MutH(s).TryDel(a[0], out var v) ? v : a[1]);
+        // whether the key is new; if not, its value stays
+        D1(c, "__add?", (s, k) => MutH(s).TryAdd(k, true));
         D1(c, "__del_at", (s, i) =>
         {
             MutH(s).DelAt((int)i.N);
             return Nil;
         });
-        DA(c, "__set_at", 2, 2, (s, b, a) => MutH(s).ValueAt((int)a[0].N) = a[1]);
+        DA(c, "__set_at", 2, 2, (s, b, a) =>
+        {
+            MutH(s).SetValueAt((int)a[0].N, a[1]);
+            return a[1];
+        });
         D0(c, "__own_each?", s => OwnEach(s, CHash));
         D0(c, "__like", s => Hs(s).Like());
         // the same entries in a plain Hash. Blocks may change the original while this one is iterated

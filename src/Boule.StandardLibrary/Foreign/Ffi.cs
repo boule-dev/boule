@@ -435,13 +435,13 @@ static unsafe partial class Ffi
             Value PutAll(Value s, long at, Value v)
             {
                 var m = Mem(s);
-                var all = v.O as RArray ?? throw Err(CTypeError, $"wrong argument type {Named(v)} (expected Array)");
-                if (all.L > 0)
-                    m.Check(at, (long)all.L * size, true);
+                var all = (v.O as RArray ?? throw Err(CTypeError, $"wrong argument type {Named(v)} (expected Array)")).ToArray();
+                if (all.Length > 0)
+                    m.Check(at, (long)all.Length * size, true);
                 else
                     m.CheckBounds(at, 0);
-                for (int i = 0; i < all.L; i++)
-                    WriteNative(k, m, at + (long)i * size, all.A[i]);
+                for (int i = 0; i < all.Length; i++)
+                    WriteNative(k, m, at + (long)i * size, all[i]);
                 return s;
             }
             foreach (var n in names)

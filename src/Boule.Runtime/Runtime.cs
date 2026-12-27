@@ -255,57 +255,6 @@ public sealed class RBig : RBasic
     }
 }
 
-public sealed class RArray : RBasic
-{
-    public Value[] A;
-    public int L;
-
-    public RArray(Value[] a, int l = -1)
-        : base(CArray)
-    {
-        A = a;
-        L = l < 0 ? a.Length : l;
-    }
-
-    public RArray()
-        : this([]) { }
-
-    public Span<Value> Sp => A.AsSpan(0, L);
-
-    public void Push(Value v)
-    {
-        if (L == A.Length)
-            Array.Resize(ref A, Math.Max(4, L * 2));
-        A[L++] = v;
-    }
-
-    public Value Get(long i)
-    {
-        if (i < 0)
-            i += L;
-        return (ulong)i < (ulong)L ? A[i] : Nil;
-    }
-
-    public void Set(long i, Value v)
-    {
-        if (i < 0)
-        {
-            i += L;
-            if (i < 0)
-                throw Err(CIndexError, $"index {i - L} too small for array; minimum: -{L}");
-        }
-        if (i >= L)
-        {
-            if (i >= A.Length)
-                Array.Resize(ref A, (int)Math.Max(i + 1, L * 2));
-            for (int k = L; k < i; k++)
-                A[k] = Nil;
-            L = (int)i + 1;
-        }
-        A[i] = v;
-    }
-}
-
 public sealed class VCmp : IEqualityComparer<Value>
 {
     public static readonly VCmp I = new();
@@ -917,7 +866,7 @@ public abstract class Proc : RBasic
             throw ArgErr(g, n);
     }
 
-    protected static Value At(RArray a, int i) => i < a.L ? a.A[i] : Nil;
+    protected static Value At(RArray a, int i) => a.Get(i);
 
     protected static Value At(Value[] a, int i) => i < a.Length ? a[i] : Nil;
 
@@ -1053,9 +1002,12 @@ public abstract class B2 : Proc
     public override Value Call1(Value s, Proc b, Value x)
     {
         L(1, 2);
-        return (x.O == null || Lambda ? null : TryAry(x)) is { } a
-            ? Call2(s, b, At(a, 0), At(a, 1))
-            : Call2(s, b, x, Nil);
+        if ((x.O == null || Lambda ? null : TryAry(x)) is not { } a)
+            return Call2(s, b, x, Nil);
+        if (!Threads)
+            return Call2(s, b, At(a, 0), At(a, 1));
+        var (y, z) = a.Pair();
+        return Call2(s, b, y, z);
     }
 
     public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
@@ -1081,9 +1033,10 @@ public abstract class B2 : Proc
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         L(1, 2);
-        return (x.O == null || Lambda ? null : TryAry(x)) is { } a
-            ? await ACall2(s, b, At(a, 0), At(a, 1))
-            : await ACall2(s, b, x, Nil);
+        if ((x.O == null || Lambda ? null : TryAry(x)) is not { } a)
+            return await ACall2(s, b, x, Nil);
+        var (y, z) = a.Pair();
+        return await ACall2(s, b, y, z);
     }
 
     public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z)
@@ -1935,6 +1888,9 @@ public sealed class RubyError : Exception
 {
     public RObject Exc;
 
+    /// <summary>Another thread raised it in this one, so it says nothing about what this one was doing.</summary>
+    internal bool FromOutside { get; init; }
+
     public RubyError(RObject e)
         : this(e, true) { }
 
@@ -2259,12 +2215,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value ArefFix(Value a, Value i)
     {
-        var r = Unsafe.As<RArray>(a.O);
-        var A = r.A;
-        long k = i.N;
-        if ((ulong)k < (ulong)r.L && (ulong)k < (ulong)A.Length)
-            return A[k];
-        return r.Get(k);
+        return Unsafe.As<RArray>(a.O).Get(i.N);
     }
 
     [MethodImpl(256)]
@@ -2272,14 +2223,9 @@ public static partial class RT
     public static void AsetFix(Value a, Value i, Value v)
     {
         var r = Unsafe.As<RArray>(a.O);
-        long k = i.N;
-        if (!r.Frozen && (ulong)k < (ulong)r.L)
-            r.A[k] = v;
-        else
-        {
+        if (r.Frozen)
             Fz(r);
-            r.Set(k, v);
-        }
+        r.Set(i.N, v);
     }
 
     [MethodImpl(256)]
@@ -2484,15 +2430,15 @@ public static partial class RT
     }
 
     [CompiledCode(1)]
-    public static Value ArrAt(RArray a, int i) => i < a.L ? a.A[i] : Nil;
+    public static Value ArrAt(RArray a, int i) => a.Get(i);
 
     [CompiledCode(1)]
     public static Value ArrMid(RArray a, int from, int post) =>
-        new RArray(from < a.L - post ? a.A[from..(a.L - post)] : []);
+        new RArray(a.Part(from, Math.Max(0, a.Count - post - from)) ?? []);
 
     [CompiledCode(1)]
     public static Value ArrPost(RArray a, int lefts, int k, int post) =>
-        ArrAt(a, Math.Max(a.L - post, lefts) + k);
+        ArrAt(a, Math.Max(a.Count - post, lefts) + k);
 
     /// <param name="around">What surrounds the call, if that is known.</param>
     /// <param name="via">The method that was called, as backtraces show it.</param>
@@ -2757,7 +2703,7 @@ public static partial class RT
         string message = miss.Message;
         if (message.Contains("{size}"))
             message = miss.B.O is RArray given
-                ? message.Replace("{size}", given.L.ToString())
+                ? message.Replace("{size}", given.Count.ToString())
                 : "{0} does not respond to #deconstruct";
         bool key = message.StartsWith("key not found");
         var e = MkExc(
@@ -2780,7 +2726,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static RArray PatArr(Value v, int n, bool rest)
     {
-        return DeconstructNow(v) is { } a && PatFits(a, n, rest) ? a : null;
+        return DeconstructNow(v)?.Settled is { } a && PatFits(a, n, rest) ? a : null;
     }
 
     static RArray DeconstructNow(Value v)
@@ -2801,14 +2747,14 @@ public static partial class RT
             return known;
         if (kept.O == FalseO)
             return null;
-        var a = active != null ? PatArrIn(v, 0, true, active) : DeconstructNow(v);
+        var a = active != null ? PatArrIn(v, 0, true, active) : DeconstructNow(v)?.Settled;
         kept = a ?? (Value)false;
         return a;
     }
 
     /// <summary>Whether an array pattern for n elements, or n and more, can match.</summary>
     [CompiledCode(2)]
-    public static bool PatFits(RArray a, int n, bool more) => a != null && (more ? a.L >= n : a.L == n);
+    public static bool PatFits(RArray a, int n, bool more) => a != null && (more ? a.Count >= n : a.Count == n);
 
     /// <summary>What respond_to?(name) returns, where the method itself is not asked unless the class has its own.</summary>
     static bool AnswersTo(Value v, string name) =>
@@ -3031,6 +2977,8 @@ public static partial class RT
                 Refinements.NoteOperator(refined);
             else
                 RedefineOperators();
+        else if (refined == null && n == "==" && (k == CString || k == CHash))
+            eqRedefined = true;
         Invalidate(n == "method_missing" ? null : n);
     }
 
@@ -3040,6 +2988,11 @@ public static partial class RT
         BopRedef = true;
         Refinements.NoteOperators();
     }
+
+    static bool eqRedefined;
+
+    /// <summary>Whether == of a number, String, Array or Hash was redefined.</summary>
+    internal static bool OwnEq => BopRedef || eqRedefined;
 
     static bool HasFastOperators(RClass c) =>
         c == CInteger || c == CFloat || c == CArray || c == CNumeric || c == CComparable;
@@ -3204,7 +3157,7 @@ public static partial class RT
     public static bool EnvIsLambda(Env env) => env.Lambda;
 
     [CompiledCode(1), MethodImpl(256)]
-    public static int ArrLen(RArray a) => a.L;
+    public static int ArrLen(RArray a) => a.Count;
 
     /// <summary>The class Object, where constants written with a leading :: are.</summary>
     [CompiledCode(1)]
@@ -3461,8 +3414,9 @@ public static partial class RT
     public static Value[] SplatArgs(Value[] a, Value v)
     {
         var more = ToA(v);
-        a = [.. a, .. more.Sp];
-        if (more.L > 0 && a[^1].O is RHash { WasKw: true } h)
+        int n = a.Length;
+        a = [.. a, .. more.Now];
+        if (a.Length > n && a[^1].O is RHash { WasKw: true } h)
         {
             var kw = new RHash { IsKw = true };
             kw.CopyTable(h);
@@ -3505,10 +3459,10 @@ public static partial class RT
         return new([v]);
     }
 
-    public static Value SplatDup(Value v) => new RArray(ToA(v).Sp.ToArray());
+    public static Value SplatDup(Value v) => new RArray(ToA(v).ToArray());
 
     [CompiledCode(1)]
-    public static RArray Masgn(Value v) => TryAry(v) ?? new([v]);
+    public static RArray Masgn(Value v) => TryAry(v)?.Settled ?? new([v]);
 
     public static RArray TryAry(Value v)
     {
@@ -3590,7 +3544,7 @@ public static partial class RT
             && (n + opt > 1 || n + opt == 1 && rest)
             && TryAry(a[0]) is { } ar
         )
-            a = ar.Sp.ToArray();
+            a = ar.ToArray();
         if (a.Length > 0 && a[^1].O is RHash { IsKw: true } h)
         {
             if (kw)
@@ -3891,7 +3845,7 @@ public static partial class RT
     {
         if (list.O is RArray a)
         {
-            foreach (var c in a.Sp)
+            foreach (var c in a.ToArray())
                 if (RescueMatch(c, exc))
                     return true;
             return false;
@@ -3933,7 +3887,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static bool CaseSplat(Value l, Value v)
     {
-        foreach (var p in ToA(l).Sp)
+        foreach (var p in ToA(l).ToArray())
             if (CaseEq(p, v))
                 return true;
         return false;

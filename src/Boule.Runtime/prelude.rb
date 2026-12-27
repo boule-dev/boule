@@ -443,6 +443,8 @@ module Enumerable
   end
 end
 class Array
+  # Another thread may remove elements while a block runs. So after `while i < size`, self[i] is nil if there is no longer an element
+  # or if it is nil, and __at tells which: Primitive.absent? is for what it returns then.
   def initialize(size = (none = true; nil), val = (noval = true; nil))
     return __init if none
     return(noval ? __init(size) : __init(size, val)) unless block_given? && !size.is_a?(Array) && (size.is_a?(Integer) || !size.respond_to?(:to_ary))
@@ -459,7 +461,9 @@ class Array
     return to_enum(:each) { size } unless block_given?
     i = 0
     while i < size
-      yield self[i]
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      yield x
       i += 1
     end
     self
@@ -469,7 +473,9 @@ class Array
   def __each_element
     i = 0
     while i < size
-      yield self[i]
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      yield x
       i += 1
     end
   end
@@ -488,7 +494,9 @@ class Array
     while i >= 0
       i = size - 1 if i >= size
       break if i < 0
-      yield self[i]
+      x = self[i]
+      next if !x && (x = __at(i)) && Primitive.absent?(x)
+      yield x
       i -= 1
     end
     self
@@ -499,7 +507,9 @@ class Array
       until empty?
         i = 0
         while i < size
-          yield self[i]
+          x = self[i]
+          break if !x && (x = __at(i)) && Primitive.absent?(x)
+          yield x
           i += 1
         end
       end
@@ -508,7 +518,9 @@ class Array
       while n > 0
         i = 0
         while i < size
-          yield self[i]
+          x = self[i]
+          break if !x && (x = __at(i)) && Primitive.absent?(x)
+          yield x
           i += 1
         end
         n -= 1
@@ -521,7 +533,9 @@ class Array
     r = []
     i = 0
     while i < size
-      r << yield(self[i])
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      r << yield(x)
       i += 1
     end
     r
@@ -532,7 +546,9 @@ class Array
     Primitive.check_frozen(self)
     i = 0
     while i < size
-      self[i] = yield(self[i])
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      self[i] = yield(x)
       i += 1
     end
     self
@@ -544,6 +560,7 @@ class Array
     i = 0
     while i < size
       x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
       r << x if yield(x)
       i += 1
     end
@@ -556,6 +573,7 @@ class Array
     i = 0
     while i < size
       x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
       r << x unless yield(x)
       i += 1
     end
@@ -568,6 +586,7 @@ class Array
     begin
       while i < size
         x = self[i]
+        break if !x && (x = __at(i)) && Primitive.absent?(x)
         keep = yield(x)
         i += 1
         if keep
@@ -576,14 +595,7 @@ class Array
         end
       end
     ensure
-      if i != j
-        while i < size
-          self[j] = self[i]
-          i += 1
-          j += 1
-        end
-        __trunc(j)
-      end
+      __cut(j, i - j) if i != j
     end
     i == j ? nil : self
   end
@@ -593,24 +605,26 @@ class Array
   def reject!; return to_enum(:reject!) { size } unless block_given?; __keep { |x| !yield(x) }; end
   def delete_if; return to_enum(:delete_if) { size } unless block_given?; __keep { |x| !yield(x) }; self; end
   def delete(v)
-    found = nil
-    hit = false
-    i = 0
-    while i < size
-      if self[i] == v
-        Primitive.check_frozen(self) unless hit
-        found = self[i]
-        hit = true
-        delete_at(i)
-      else
-        i += 1
+    found = __delete(v)
+    if found == false
+      found = nil
+      i = 0
+      while i < size
+        x = self[i]
+        break if !x && (x = __at(i)) && Primitive.absent?(x)
+        if x == v
+          Primitive.check_frozen(self) unless found
+          found = [x] if __delete_same(i, x)
+        else
+          i += 1
+        end
       end
     end
-    return(block_given? ? yield(v) : nil) unless hit
-    found
+    return found[0] if found
+    block_given? ? yield(v) : nil
   end
   def sort(&b); b ? __sortb(&b) : __sort; end
-  def sort!(&b); Primitive.check_frozen(self); replace(sort(&b)); end
+  def sort!(&b); Primitive.check_frozen(self); b ? replace(sort(&b)) : __sort!; end
   def sort_by; return to_enum(:sort_by) { size } unless block_given?; return super { |x| yield x } unless __own_each?; __sort_keys(map { |x| yield x }); end
   def sort_by!; return to_enum(:sort_by!) { size } unless block_given?; Primitive.check_frozen(self); replace(sort_by { |x| yield x }); end
   def uniq
@@ -619,22 +633,26 @@ class Array
     __each_element { |x| k = yield(x); seen[k] = x unless seen.key?(k) }
     seen.values
   end
-  def uniq!(&b); Primitive.check_frozen(self); r = uniq(&b); return nil if r.size == size; replace(r); end
+  def uniq!(&b); Primitive.check_frozen(self); return __uniq! unless b; r = uniq(&b); return nil if r.size == size; replace(r); end
   def find_index(v = (none = true; nil))
-    return to_enum(:find_index) if none && !block_given?
+    return __index(v) unless none
+    return to_enum(:find_index) unless block_given?
     i = 0
     while i < size
-      return i if none ? yield(self[i]) : self[i] == v
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      return i if yield(x)
       i += 1
     end
     nil
   end
   def index(*a, &b); a.empty? && !b ? to_enum(:index) : find_index(*a, &b); end
   def rindex(v = (none = true; nil))
-    return to_enum(:rindex) if none && !block_given?
+    return __rindex(v) unless none
+    return to_enum(:rindex) unless block_given?
     i = size - 1
     while i >= 0
-      return i if none ? yield(self[i]) : self[i] == v
+      return i if yield(self[i])
       i = size if i > size
       i -= 1
     end
@@ -645,6 +663,7 @@ class Array
     i = 0
     while i < size
       x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
       return x if yield(x)
       i += 1
     end
@@ -658,17 +677,21 @@ class Array
       i = size - 1 if i >= size
       break if i < 0
       x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
       return x if yield(x)
       i -= 1
     end
     ifnone&.call
   end
   def count(v = (none = true; nil))
-    return size if none && !block_given?
+    return __count(v) unless none
+    return size unless block_given?
     n = 0
     i = 0
     while i < size
-      n += 1 if none ? yield(self[i]) : self[i] == v
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      n += 1 if yield(x)
       i += 1
     end
     n
@@ -704,16 +727,18 @@ class Array
         to = from + len
       end
     end
+    return __fill(from, to, v) unless block_given?
     i = from
     while i < to
-      self[i] = block_given? ? yield(i) : v
+      self[i] = yield(i)
       i += 1
     end
     self
   end
   def fetch(i, d = (none = true; nil))
     n = i.is_a?(Integer) ? i : Primitive.int(i)
-    return self[n] if n < size && n >= -size
+    x = self[n]
+    return x if x || !Primitive.absent?(__at(n))
     return yield(i) if block_given?
     raise IndexError, "index #{n} outside of array bounds: #{-size}...#{size}" if none
     d
@@ -797,15 +822,27 @@ class Array
     from.each { |*x| r << (x.size > 1 ? x : x[0]); break if r.size >= n }
     r
   end
-  def take_while; return to_enum(:take_while) unless block_given?; i = 0; i += 1 while i < size && yield(self[i]); self[0, i]; end
-  def drop_while; return to_enum(:drop_while) unless block_given?; i = 0; i += 1 while i < size && yield(self[i]); self[i..]; end
+  def take_while
+    return to_enum(:take_while) unless block_given?
+    i = 0
+    __each_element { |x| break unless yield(x); i += 1 }
+    self[0, i]
+  end
+  def drop_while
+    return to_enum(:drop_while) unless block_given?
+    i = 0
+    __each_element { |x| break unless yield(x); i += 1 }
+    self[i..] || []
+  end
   def min(n = nil, &b)
     return(b ? sort(&b) : sort).first(n) unless n.nil?
     return __minmax(-1) unless b
     r = nil
     i = 0
     while i < size
-      r = self[i] if i == 0 || Primitive.cmp(yield(self[i], r), self[i], r) < 0
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      r = x if i == 0 || Primitive.cmp(yield(x, r), x, r) < 0
       i += 1
     end
     r
@@ -816,35 +853,46 @@ class Array
     r = nil
     i = 0
     while i < size
-      r = self[i] if i == 0 || Primitive.cmp(yield(self[i], r), self[i], r) > 0
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      r = x if i == 0 || Primitive.cmp(yield(x, r), x, r) > 0
       i += 1
     end
     r
   end
-  def minmax(&b); [min(&b), max(&b)]; end
+  def minmax(&b); b ? [min(&b), max(&b)] : (a = __settled; [a.__minmax(-1), a.__minmax(1)]); end
   def sum(init = 0); block_given? ? map { |x| yield x }.__sum(init) : __sum(init); end
   def any?(p = (none = true; nil))
+    return __true(true, 1) > 0 if none && !block_given?
     i = 0
     while i < size
-      return true if none ? (block_given? ? yield(self[i]) : self[i]) : p === self[i]
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      return true if none ? yield(x) : p === x
       i += 1
     end
     false
   end
   def all?(p = (none = true; nil))
+    return __true(false, 1) == 0 if none && !block_given?
     i = 0
     while i < size
-      return false unless none ? (block_given? ? yield(self[i]) : self[i]) : p === self[i]
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      return false unless none ? yield(x) : p === x
       i += 1
     end
     true
   end
   def none?(*a, &b); !any?(*a, &b); end
   def one?(p = (none = true; nil))
+    return __true(true, 2) == 1 if none && !block_given?
     n = 0
     i = 0
     while i < size
-      n += 1 if none ? (block_given? ? yield(self[i]) : self[i]) : p === self[i]
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      n += 1 if none ? yield(x) : p === x
       return false if n > 1
       i += 1
     end
@@ -852,9 +900,12 @@ class Array
   end
   def to_h
     h = {}
+    all = block_given? ? self : __settled
     i = 0
-    while i < size
-      x = block_given? ? yield(self[i]) : self[i]
+    while i < all.size
+      x = all[i]
+      break if !x && (x = all.__at(i)) && Primitive.absent?(x)
+      x = yield(x) if block_given?
       a = Primitive.try_ary(x) or raise TypeError, "wrong element type #{x.class} at #{i} (expected array)"
       raise ArgumentError, "wrong array length at #{i} (expected 2, was #{a.size})" unless a.size == 2
       h[a[0]] = a[1]
@@ -867,19 +918,23 @@ class Array
   # draws the same numbers in the same order as CRuby, so a seed gives the same sample
   def sample(n = (none = true; nil), random: nil)
     len = size
-    return(empty? ? nil : self[Primitive.random(random, len)]) if none
+    if none
+      return if len == 0
+      i = Primitive.random(random, len)
+      return self[i] || ((a = __pick(i)) ? a[0] : sample(random: random)) # another thread may have removed it
+    end
     n = Primitive.int(n)
     raise ArgumentError, "negative sample number" if n < 0
     n = len if n > len
     if n == 0
       []
     elsif n == 1
-      [self[Primitive.random(random, len)]]
+      __pick(Primitive.random(random, len)) || sample(n, random: random)
     elsif n == 2
       i = Primitive.random(random, len)
       j = Primitive.random(random, len - 1)
       j += 1 if j >= i
-      [self[i], self[j]]
+      __pick(i, j) || sample(n, random: random)
     elsif n <= 10
       picked = []
       sorted = []
@@ -893,9 +948,10 @@ class Array
         sorted.insert(at, k)
         picked << k
       end
-      picked.map { |x| self[x] }
+      __pick(*picked) || sample(n, random: random)
     else
       a = Array.new(self)
+      return sample(n, random: random) if a.size != len
       i = 0
       while i < n
         j = Primitive.random(random, len - i) + i
@@ -1040,10 +1096,12 @@ class Hash
   def delete_if(&b); return to_enum(:delete_if) { size } unless b; __retain(false, &b); self; end
   def delete(k)
     Primitive.check_frozen(self)
-    return yield(k) if block_given? && !__index(k)
-    __del(k)
+    return __del(k) unless block_given?
+    none = []
+    v = __take(k, none)
+    v.equal?(none) ? yield(k) : v
   end
-  def fetch_values(*ks); ks.map { |k| (i = __index(k)) ? __v(i) : block_given? ? yield(k) : __missing(k) }; end
+  def fetch_values(*ks); ks.map { |k| v = __get(k, ks); !v.equal?(ks) ? v : block_given? ? yield(k) : __missing(k) }; end
   def merge(*os, &b); dup.__merge(os, &b); end
   def update(*os, &b); __merge(os, &b); end
   def merge!(*os, &b); __merge(os, &b); end
@@ -1052,7 +1110,7 @@ class Hash
     os.__each_element do |o|
       next __update(o) unless block_given?
       o = Primitive.hash(o)
-      o.__each { |i| k = o.__k(i); v = o.__v(i); j = __index(k); __store(k, j ? yield(k, __v(j), v) : v) }
+      o.__each { |i| k = o.__k(i); v = o.__v(i); w = __get(k, os); __store(k, w.equal?(os) ? v : yield(k, w, v)) }
     end
     self
   end
@@ -1066,7 +1124,7 @@ class Hash
     return to_enum(:transform_keys) { size } if none && !block_given?
     map = Primitive.hash(map) unless none
     h = {}
-    __each { |i| k = __k(i); v = __v(i); j = map&.__index(k); h[j ? map.__v(j) : block_given? ? yield(k) : k] = v }
+    __each { |i| k = __k(i); v = __v(i); n = map ? map.__get(k, h) : h; h[!n.equal?(h) ? n : block_given? ? yield(k) : k] = v }
     h
   end
   def transform_keys!(map = (none = true; nil))
@@ -1077,8 +1135,8 @@ class Hash
     old = __copy
     old.__each do |i|
       k = old.__k(i)
-      j = map&.__index(k)
-      n = j ? map.__v(j) : block_given? ? yield(k) : k
+      n = map ? map.__get(k, done) : done
+      n = block_given? ? yield(k) : k if n.equal?(done)
       __del(k) unless done.key?(k)
       __store(n, old.__v(i))
       done[n] = true
@@ -1538,7 +1596,9 @@ class Enumerator
           elsif a = Primitive.try_ary(v)
             i = 0
             while i < a.size
-              down.call(a[i], false)
+              x = a[i]
+              break if !x && (x = a.__at(i)) && Primitive.absent?(x)
+              down.call(x, false)
               break if stop[0]
               i += 1
             end
@@ -1803,7 +1863,7 @@ class Set
   def self.[](*a); new(a); end
   def add(x); @h[x] = true; self; end
   def <<(x); add(x); end
-  def add?(x); include?(x) ? nil : add(x); end
+  def add?(x); @h.__add?(x) ? self : nil; end
   def delete(x); @h.delete(x); self; end
   def include?(x); @h.key?(x); end
   def ===(x); include?(x); end

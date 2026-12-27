@@ -314,8 +314,9 @@ public static partial class RT
                                 : ""
                         )
                 );
+            var elements = items.ToArray();
             lock (s.O)
-                foreach (var x in items.Sp)
+                foreach (var x in elements)
                     Q(s).Items.Enqueue(x);
             return Nil;
         });

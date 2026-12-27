@@ -83,7 +83,7 @@ public sealed class FfiFunction(RClass c) : FfiMemory(c)
     {
         Type = type;
         Proc = proc;
-        ThreadObj.Foreign = true; // C may call it on any thread
+        Threads = ThreadObj.Foreign = true; // C may call it on any thread
         Entry = type.Callback.Bind(new FfiCallback(type, proc));
         Address = Marshal.GetFunctionPointerForDelegate(Entry);
         (Size, Reads, AutoRelease) = (64, true, true);
@@ -898,7 +898,7 @@ static unsafe partial class Ffi
             if (a.Length > 2 && a[2].O is RHash options && options.Try(RSymbol.Get("enums"), out var enums))
                 t.Enums = enums;
             var types = a[1].O as RArray ?? throw Err(CTypeError, $"wrong argument type {Named(a[1])} (expected Array)");
-            t.Params = [.. types.Sp.ToArray().Select(v => TypeOf(v, "parameter"))];
+            t.Params = [.. types.ToArray().Select(v => TypeOf(v, "parameter"))];
             t.Returns = TypeOf(a[0], "return");
             t.TakesBlock = t.Params.Count(p => p.Kind == Native.Function) == 1;
             if (t.Params.Any(p => p.Kind == Native.Void))
@@ -964,7 +964,7 @@ static unsafe partial class Ffi
             v.Returns = TypeOf(a[2], "return");
             v.Function = FfiVariadic.For(Mem(a[0]).Address);
             var types = ToAry(a[1]);
-            var known = new RArray([.. types.Sp.ToArray().Where(t => TypeOf(t, "parameter").Kind != Native.VarArgs)]) { Frozen = true };
+            var known = new RArray([.. types.ToArray().Where(t => TypeOf(t, "parameter").Kind != Native.VarArgs)]) { Frozen = true };
             IvPut(v, "@fixed", known);
             IvPut(v, "@type_map", options.Try(RSymbol.Get("type_map"), out var map) ? map : Nil);
             return Nil;
@@ -972,11 +972,11 @@ static unsafe partial class Ffi
         DA(VI, "invoke", 2, 2, (s, b, a) =>
         {
             var v = (FfiVariadicInvoker)s.O;
-            var types = ToAry(a[0]);
-            var all = new FfiType[types.L];
+            var types = ToAry(a[0]).ToArray();
+            var all = new FfiType[types.Length];
             for (int i = 0; i < all.Length; i++)
             {
-                var t = types.A[i].O as FfiType ?? throw Err(CTypeError, "wrong type.  Expected (FFI::Type)");
+                var t = types[i].O as FfiType ?? throw Err(CTypeError, "wrong type.  Expected (FFI::Type)");
                 // C promotes these when it passes them to "..."
                 all[i] = t.Kind switch
                 {
@@ -987,7 +987,7 @@ static unsafe partial class Ffi
                 };
             }
             var signature = new FfiFunctionType(CFfiFunctionType) { Params = all, Returns = v.Returns, Enums = v.Enums };
-            var values = ToAry(a[1]).Sp.ToArray();
+            var values = ToAry(a[1]).ToArray();
             if (values.Length < all.Length && b != null)
                 values = [.. values, b];
             Array.Resize(ref values, all.Length);

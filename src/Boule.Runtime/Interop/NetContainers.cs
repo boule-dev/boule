@@ -369,10 +369,8 @@ public static partial class RT
                         for (int i = 0; i < n; i++)
                             items.Add(from[i]);
                     }
-                    list = new(new Value[items.Count]) { Frozen = source.Frozen };
-                    for (int i = 0; i < items.Count; i++)
-                        list.A[i] = ToRuby(items[i]);
-                    before = RT.Copy(list);
+                    before = [.. items.Select(ToRuby)];
+                    list = new([.. before]) { Frozen = source.Frozen };
                     return;
                 }
                 hash = new();
@@ -442,11 +440,12 @@ public static partial class RT
 
         void WriteList(bool replaced)
         {
+            var list = this.list.Now;
             int from = 0,
                 same = 0; // at the end
-            while (from < items.Count && from < list.L && Matches(items[from], list.A[from]))
+            while (from < items.Count && from < list.Length && Matches(items[from], list[from]))
                 from++;
-            if (from == items.Count && from == list.L)
+            if (from == items.Count && from == list.Length)
                 return;
             // the block may have changed the .NET list too, so what is there now counts
             var there = new List<object>(items.Count);
@@ -457,15 +456,15 @@ public static partial class RT
                 return Nil;
             });
             from = 0;
-            while (from < there.Count && from < list.L && Matches(there[from], list.A[from]))
+            while (from < there.Count && from < list.Length && Matches(there[from], list[from]))
                 from++;
             while (
                 same < there.Count - from
-                && same < list.L - from
-                && Matches(there[^(same + 1)], list.A[list.L - same - 1])
+                && same < list.Length - from
+                && Matches(there[^(same + 1)], list[list.Length - same - 1])
             )
                 same++;
-            var now = list.A[from..(list.L - same)].Select(Convert(type.Item, replaced)).ToArray();
+            var now = list[from..(list.Length - same)].ToArray().Select(Convert(type.Item, replaced)).ToArray();
             var old = there[from..^same];
             NetMethod.Guard(() =>
             {
@@ -510,6 +509,7 @@ public static partial class RT
 
         bool Unchanged()
         {
+            var hash = this.hash.Now;
             if (hash.Count != keys.Count)
                 return false;
             for (int i = hash.NextIndex(-1), j = 0; i >= 0; i = hash.NextIndex(i), j++)
@@ -1169,7 +1169,7 @@ public static partial class RT
         {
             try
             {
-                PutAll(s, Ar(a[0]).Sp);
+                PutAll(s, Ar(a[0]).Now);
             }
             // an error or a jump is on its way already
             catch (Exception e) when (!Truthy(a[1]) && e is not Unwind) { }

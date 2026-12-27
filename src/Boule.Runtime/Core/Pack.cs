@@ -113,7 +113,7 @@ public static partial class RT
         bool first = true,
             keep = true;
         Value Next() =>
-            next < src.L ? src.A[next++] : throw Err(CArgumentError, "too few arguments");
+            src.TryGet(next++, out var v) ? v : throw Err(CArgumentError, "too few arguments");
         foreach (var d in Directives(f, true))
         {
             // the result is UTF-8 when it starts with U, US-ASCII for the text formats, binary otherwise
@@ -165,7 +165,7 @@ public static partial class RT
                     break;
                 }
                 case 'U':
-                    for (int k = d.Star ? src.L - next : d.Count; k > 0; k--)
+                    for (int k = d.Star ? src.Count - next : d.Count; k > 0; k--)
                     {
                         long u =
                             PackInt(Next()) is var b && b >= 0 && b <= 0x7FFFFFFF
@@ -175,7 +175,7 @@ public static partial class RT
                     }
                     break;
                 case 'w':
-                    for (int k = d.Star ? src.L - next : d.Count; k > 0; k--)
+                    for (int k = d.Star ? src.Count - next : d.Count; k > 0; k--)
                     {
                         var b = BI(ToInteger(Next()));
                         if (b.Sign < 0)
@@ -251,7 +251,7 @@ public static partial class RT
                     throw Err(CNotImpl, "pack('p') needs raw pointers, which Boule does not have");
                 default:
                 {
-                    int n = d.Star ? src.L - next : d.Count;
+                    int n = d.Star ? src.Count - next : d.Count;
                     Span<byte> t = stackalloc byte[8];
                     for (; n > 0; n--)
                     {

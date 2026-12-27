@@ -481,7 +481,7 @@ public static partial class RT
         foreach (var part in parts)
         {
             var text = part.O is RArray a
-                ? Guarded(a, a, 100, null, () => JoinPaths(a.Sp)) ?? throw Err(CArgumentError, "recursive array")
+                ? Guarded(a, a, 100, null, () => JoinPaths(a.Now)) ?? throw Err(CArgumentError, "recursive array")
                 : ToPath(part, "string");
             if (first)
                 path.Append(text);

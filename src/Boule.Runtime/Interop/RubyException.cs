@@ -40,7 +40,7 @@ public sealed class RubyException : Exception
     }
 
     static string[] Lines(RObject e) =>
-        RT.BacktraceOf(e)?.Sp.ToArray().Select(RT.ToS).ToArray() ?? [];
+        RT.BacktraceOf(e)?.ToArray().Select(RT.ToS).ToArray() ?? [];
 
     /// <summary>Whether <c>rescue</c> with this class or module would have caught it, such as <c>"StandardError"</c>.</summary>
     public bool IsA(string className) => Exc.Class.Ancestors().Any(c => c.Name == className);

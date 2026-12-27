@@ -145,8 +145,8 @@ public static partial class RT
         D1(c, "%", (s, a) =>
             Format.Run(
                 S(s),
-                a.O is RArray l ? l.Sp.ToArray()
-                    : TryAry(a) is { } l2 ? l2.Sp.ToArray()
+                a.O is RArray l ? l.ToArray()
+                    : TryAry(a) is { } l2 ? l2.ToArray()
                     : [a]
             )
         );

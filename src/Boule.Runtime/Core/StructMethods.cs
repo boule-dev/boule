@@ -405,9 +405,9 @@ public static partial class RT
                 throw Err(CTypeError, $"wrong argument type {Named(keys)} (expected Array or nil)");
             var o = StructOf(s);
             var h = new RHash();
-            if (wanted.L <= o.Count)
-                for (int i = 0; i < wanted.L && FieldAt(o, wanted.A[i]) is >= 0 and var at; i++)
-                    h.Set(wanted.A[i], o.Slot(at).Get());
+            if (wanted.Count <= o.Count)
+                for (int i = 0; wanted.TryGet(i, out var name) && FieldAt(o, name) is >= 0 and var at; i++)
+                    h.Set(name, o.Slot(at).Get());
             return h;
         });
         DA(c, "values_at", 0, -1, (s, b, a) => StructValuesAt(StructOf(s), a));

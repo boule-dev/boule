@@ -302,7 +302,7 @@ public static partial class RT
         var text = new MemoryStream();
         if (!place.IsNil)
             text.Write(Bytes(place));
-        PutsAll(new(Nil, text, false, 0), messages.Sp.ToArray());
+        PutsAll(new(Nil, text, false, 0), messages.ToArray());
         var message = new RString(text.ToArray());
         var warning = CObject.K["Warning"];
         if (self.O == warning.O)
@@ -390,8 +390,8 @@ public static partial class RT
         {
             bool done = Guarded(a, a, 101, false, () =>
             {
-                for (int i = 0; i < a.L; i++)
-                    Puts(to, a.A[i]);
+                for (int i = 0; a.TryGet(i, out var x); i++)
+                    Puts(to, x);
                 return true;
             });
             if (!done)
