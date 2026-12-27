@@ -23,11 +23,20 @@ public enum LoopKind
     Count = 12,
     Find = 13,
     Sum = 14,
+    EachPair = 15,
+    EachKey = 16,
+    EachValue = 17,
+    TransformValues = 18,
+    EachWithObject = 19,
+    FilterMap = 20,
+
+    /// <summary>Goes over the indexes of the entries of a Hash.</summary>
+    Entries = 21,
 }
 
 public static partial class RT
 {
-    /// <summary>The methods of Array, Range and Integer that can become a loop.</summary>
+    /// <summary>The methods of Array, Hash, Range and Integer that can become a loop.</summary>
     public static readonly Dictionary<string, LoopKind> LoopMethods = new()
     {
         ["each"] = LoopKind.Each,
@@ -48,12 +57,22 @@ public static partial class RT
         ["find"] = LoopKind.Find,
         ["detect"] = LoopKind.Find,
         ["sum"] = LoopKind.Sum,
+        ["each_pair"] = LoopKind.EachPair,
+        ["each_key"] = LoopKind.EachKey,
+        ["each_value"] = LoopKind.EachValue,
+        ["transform_values"] = LoopKind.TransformValues,
+        ["each_with_object"] = LoopKind.EachWithObject,
+        ["filter_map"] = LoopKind.FilterMap,
+        // only in prelude.rb
+        ["__each1"] = LoopKind.Each,
+        ["__each_element"] = LoopKind.Each,
+        ["__each"] = LoopKind.Entries,
     };
 
     /// <summary>Marks these methods, before the program can replace them.</summary>
     static void NoteLoops()
     {
-        foreach (var c in new[] { CArray, CRange, CInteger })
+        foreach (var c in new[] { CArray, CHash, CRange, CInteger })
             foreach (var (name, kind) in LoopMethods)
                 if (c.Find(name) is { } m)
                     m.Loop = kind;
@@ -104,6 +123,121 @@ public static partial class RT
             site.LoopOver = over;
         return true;
     }
+
+    /// <summary>
+    /// The same for a loop that can also go over a Hash. Then h is the one to go over, and LoopEnd has to be called however the loop ends.
+    /// </summary>
+    [CompiledCode(13)]
+    public static bool LoopStartHash(
+        Site site,
+        Value r,
+        Value self,
+        Value end,
+        int kind,
+        out RArray a,
+        out RHash h,
+        out long i,
+        out long n
+    )
+    {
+        h = null;
+        if (r.O is not RHash x || x.Class != CHash)
+            return LoopStart(site, r, self, end, kind, out a, out i, out n);
+        a = null;
+        i = n = 0;
+        var m = site.Fcall ? Look(site, r) : LookFrom(site, r, self);
+        if ((int)m.Loop != kind || kind != (int)LoopKind.Each && !OwnEach(r, CHash))
+            return false;
+        if (site.LoopOver != CHash)
+            site.LoopOver = CHash;
+        if ((LoopKind)kind is LoopKind.Select or LoopKind.Reject or LoopKind.TransformValues)
+        {
+            // the block may change the original
+            h = new();
+            h.CopyTable(x);
+        }
+        else
+            h = x;
+        h.BeginIteration();
+        return true;
+    }
+
+    /// <summary>After a loop that may have gone over a Hash.</summary>
+    [CompiledCode(13)]
+    public static void LoopEnd(RHash h) => h?.EndIteration();
+
+    /// <summary>The index of the next entry of the Hash, i or a later one, -1 if there is none. Without a Hash, i.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(13)]
+    public static long LoopSeek(RHash h, long i) => h == null ? i : h.NextIndex((int)i - 1);
+
+    /// <summary>
+    /// The next element or entry for a block that takes it apart, if there is one: the key and value, or what is in the element.
+    /// </summary>
+    /// <param name="v">The element itself, nil for a Hash.</param>
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(13)]
+    public static bool LoopPair(RArray a, RHash h, long i, long n, out Value v, out Value first, out Value second)
+    {
+        if (h != null && i >= 0)
+        {
+            v = Nil;
+            (first, second) = h.At((int)i);
+            return true;
+        }
+        if (a != null && !Threads && a.TryGet((int)i, out var x) && x.O is RArray parts)
+        {
+            v = x;
+            first = parts.Get(0);
+            second = parts.Get(1);
+            return true;
+        }
+        return PairOf(a, h, i, n, out v, out first, out second);
+    }
+
+    static bool PairOf(RArray a, RHash h, long i, long n, out Value v, out Value first, out Value second)
+    {
+        first = second = v = Nil;
+        if (h != null)
+            return false;
+        if (a == null)
+        {
+            first = v = i;
+            return i < n;
+        }
+        if (!a.TryGet((int)i, out v))
+            return false;
+        var parts = v.O as RArray ?? Masgn(v);
+        (first, second) = Threads ? parts.Pair() : (parts.Get(0), parts.Get(1));
+        return true;
+    }
+
+    /// <summary>The element as one value.</summary>
+    [CompiledCode(13)]
+    public static Value LoopElement(RHash h, Value v, Value first, Value second) => h == null ? v : new RArray([first, second]);
+
+    /// <summary>For the result of select and reject.</summary>
+    [CompiledCode(13)]
+    public static RBasic LoopResult(Value r, RHash h) => h == null ? new RArray() : ((RHash)r.O).Like();
+
+    /// <summary>Adds the element v, or entry i.</summary>
+    [CompiledCode(13)]
+    public static void LoopKeep(RBasic all, RHash h, long i, Value v)
+    {
+        if (h == null)
+            ((RArray)all).Push(v);
+        else
+            ((RHash)all).AddFrom(h, (int)i, h.ValueAt((int)i));
+    }
+
+    /// <summary>For transform_values.</summary>
+    [CompiledCode(13)]
+    public static void LoopSetValue(RHash h, long i, Value v) => h.SetValueAt((int)i, v);
+
+    /// <summary>What *rest gets of an element that is taken apart.</summary>
+    [CompiledCode(13)]
+    public static RArray LoopRest(RArray parts, int from) => new(parts.ToArray()[Math.Min(from, parts.Count)..]);
+
+    [CompiledCode(13)]
+    public static int LoopParts(RArray parts) => parts.Count;
 
     /// <summary>The next of the elements or integers, if there is one.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(10)]
@@ -198,11 +332,24 @@ public static partial class RT
         // null if the loop has not run, which has to be a mistake; else whatever the last thread went over
         if (site.LoopOver is not { } over)
             yield break;
-        if (over.M.Original(site.Name, out _))
+        if (site.Name.StartsWith("__"))
+        {
+            if (site.Name == "__each1")
+                yield return $"{over.Name}#each";
+            yield break;
+        }
+        // some that CRuby has only in Enumerable are in Hash, too, to make them faster
+        bool own =
+            over == CHash
+                ? LoopMethods[site.Name] is LoopKind.Each or LoopKind.EachPair or LoopKind.EachKey or LoopKind.EachValue
+                    or LoopKind.TransformValues or LoopKind.Select or LoopKind.Reject or LoopKind.Any
+                : over.M.Original(site.Name, out _);
+        if (own)
             yield return $"{over.Name}#{site.Name}";
         else
         {
-            yield return $"{over.Name}#each";
+            if (over != CHash || LoopMethods[site.Name] != LoopKind.Sum) // which CRuby does in one go
+                yield return $"{over.Name}#each";
             yield return $"Enumerable#{site.Name}";
         }
     }

@@ -28,7 +28,7 @@ sealed class LoopPlan
     }
 
     /// <summary>Whether the block of a call becomes a loop.</summary>
-    public bool Expands(Node block) => loops.Contains(block);
+    public bool Expands(Node block) => block != null && loops.Contains(block);
 
     /// <summary>
     /// Whether a method makes the Env only when it makes a closure. Without this, a variable that a block uses would live in an Env
@@ -60,6 +60,8 @@ sealed class LoopPlan
             foreach (var b in all)
             {
                 loops.Add(b);
+                if (b is BlockArgumentNode)
+                    continue;
                 around.Add(compiler.Sc[b]);
                 around.Add(compiler.Sc[b].P);
             }
@@ -93,13 +95,14 @@ sealed class LoopPlan
             weight += n switch
             {
                 CallNode { block: BlockNode } => 4,
+                CallNode { block: BlockArgumentNode sym } x when Fits(x, sym) => 5,
                 CallNode or YieldNode or SuperNode or ForwardingSuperNode => 1,
                 CallOperatorWriteNode or CallAndWriteNode or CallOrWriteNode => 3,
                 IndexOperatorWriteNode or IndexAndWriteNode or IndexOrWriteNode => 3,
                 LocalVariableOperatorWriteNode or InstanceVariableOperatorWriteNode => 1,
                 _ => 0,
             };
-            if (n is CallNode { block: BlockNode b } c && Fits(c, b))
+            if (n is CallNode { block: { } b } c && Fits(c, b))
             {
                 if (c.receiver != null)
                     Visit(c.receiver);
@@ -122,21 +125,29 @@ sealed class LoopPlan
 
     bool Fits(ForNode x) => x.index is LocalVariableTargetNode or MultiTargetNode && Fits(x, x.statements);
 
-    bool Fits(CallNode c, BlockNode b)
+    bool Fits(CallNode c, Node b)
     {
         if (!RT.LoopMethods.TryGetValue(c.name, out var kind) || (c.Flags & CallNodeFlags.SAFE_NAVIGATION) != 0)
+            return false;
+        // the methods for prelude.rb itself, the only ones it needs loops for
+        if (c.name.StartsWith("__") != compiler.InPrelude)
             return false;
         var given = (c.arguments as ArgumentsNode)?.arguments ?? [];
         bool right = kind switch
         {
-            LoopKind.Upto => given.Length == 1,
+            LoopKind.Upto or LoopKind.EachWithObject => given.Length == 1,
             LoopKind.Inject or LoopKind.Sum => given.Length <= 1,
             _ => given.Length == 0,
         };
-        return right
-            && !given.Any(a => a is SplatNode or KeywordHashNode or ForwardingArgumentsNode)
-            && Parameters(b) != null
-            && Fits(b, b.body);
+        if (!right || given.Any(a => a is SplatNode or KeywordHashNode or ForwardingArgumentsNode))
+            return false;
+        if (b is BlockArgumentNode { expression: var name })
+            return name is SymbolNode;
+        // only one value can be taken apart
+        bool several = kind is LoopKind.EachWithIndex or LoopKind.EachWithObject or LoopKind.Inject;
+        return Parameters(b) is { } shape
+            && !(several && (shape.HasRest || shape.Optionals.Length > 0))
+            && Fits(b, ((BlockNode)b).body);
     }
 
     bool Fits(Node block, Node body) =>
@@ -178,33 +189,153 @@ sealed class LoopPlan
         return found;
     }
 
-    /// <summary>The names of the parameters, null if there are others than |a, b|.</summary>
-    public static string[] Parameters(BlockNode b)
+    // ---- parameters
+
+    /// <summary>The parameters of a block that takes no others than these, in this order. Each of Required can take a value apart.</summary>
+    public sealed record Shape(Node[] Required, OptionalParameterNode[] Optionals, RestParameterNode Rest, bool HasRest)
     {
-        switch (b.parameters)
+        /// <summary>One value for all of them is taken apart.</summary>
+        public bool TakesApart => Required.Length > 1 || HasRest || Optionals.Length > 0;
+
+        /// <summary>The name of a parameter that takes a value as it is, else null.</summary>
+        public string NameOf(int i) =>
+            Required[i] switch
+            {
+                RequiredParameterNode p => p.name,
+                LocalVariableTargetNode p => p.name,
+                _ => null,
+            };
+    }
+
+    /// <summary>Null if there are others.</summary>
+    public static Shape Parameters(Node block)
+    {
+        if (block is ForNode loop)
+            return new([loop.index], [], null, false);
+        switch (((BlockNode)block).parameters)
         {
             case null or BlockParametersNode { parameters: null }:
-                return [];
+                return new([], [], null, false);
             case ItParametersNode:
-                return ["it"];
+                return Simple(["it"]);
             case NumberedParametersNode n:
-                return [.. Enumerable.Range(1, n.maximum).Select(i => "_" + i)];
+                return Simple(Enumerable.Range(1, n.maximum).Select(i => "_" + i));
             case BlockParametersNode
             {
-                parameters: ParametersNode
-                {
-                    optionals: [],
-                    rest: null,
-                    posts: [],
-                    keywords: [],
-                    keyword_rest: null,
-                    block: null
-                } p
+                parameters: ParametersNode { posts: [], keywords: [], keyword_rest: null, block: null } p
             }:
-                var names = p.requireds.Select(r => (r as RequiredParameterNode)?.name).ToArray();
-                return names.Contains(null) || names.Distinct().Count() < names.Length ? null : names;
+                if (p.rest is not (null or RestParameterNode or ImplicitRestNode))
+                    return null;
+                // these are rare without a parameter before them, and then other rules hold
+                if (p.requireds.Length == 0 && (p.optionals.Length > 0 || p.rest != null))
+                    return null;
+                if (!p.requireds.All(IsTarget) || !p.optionals.All(o => IsSimple(((OptionalParameterNode)o).value)))
+                    return null;
+                var shape = new Shape(
+                    p.requireds,
+                    [.. p.optionals.Cast<OptionalParameterNode>()],
+                    p.rest as RestParameterNode,
+                    p.rest != null
+                );
+                var names = Names(shape).ToArray();
+                return names.Distinct().Count() < names.Length ? null : shape;
             default:
                 return null;
         }
+
+        static Shape Simple(IEnumerable<string> names) =>
+            new([.. names.Select(n => new RequiredParameterNode { name = n })], [], null, false);
+
+        static bool IsTarget(Node n) =>
+            n is RequiredParameterNode
+            || n is MultiTargetNode m
+                && m.lefts.All(IsTarget)
+                && (m.rights ?? []).All(IsTarget)
+                && m.rest is null or ImplicitRestNode or SplatNode { expression: null or RequiredParameterNode };
+
+        // a default value that can be computed anywhere
+        static bool IsSimple(Node n)
+        {
+            if (
+                n
+                is not (
+                    NilNode
+                    or TrueNode
+                    or FalseNode
+                    or SelfNode
+                    or IntegerNode
+                    or FloatNode
+                    or StringNode
+                    or SymbolNode
+                    or ArrayNode
+                    or HashNode { elements: [] }
+                    or LocalVariableReadNode
+                    or InstanceVariableReadNode
+                    or ConstantReadNode
+                )
+            )
+                return false;
+            bool simple = true;
+            n.Kids(k => simple = simple && IsSimple(k));
+            return simple;
+        }
     }
+
+    /// <summary>The names of all parameters, also inside of (a, b).</summary>
+    public static IEnumerable<string> Names(Shape shape)
+    {
+        IEnumerable<string> In(Node n) =>
+            n switch
+            {
+                RequiredParameterNode x => [x.name],
+                MultiTargetNode x => [.. x.lefts.SelectMany(In), .. In(x.rest), .. (x.rights ?? []).SelectMany(In)],
+                SplatNode x => In(x.expression),
+                _ => [],
+            };
+        return [
+            .. shape.Required.SelectMany(In),
+            .. shape.Optionals.Select(o => o.name),
+            .. shape.Rest?.name is { } rest ? new[] { rest } : [],
+        ];
+    }
+
+    /// <summary>
+    /// The parameters if one of them is the key of a Hash and the next one the value, null if not. A block with other parameters gets an
+    /// entry as an array.
+    /// </summary>
+    public static Node[] KeyAndValue(Node block, LoopKind kind)
+    {
+        if (block is BlockArgumentNode)
+            return null;
+        if (Parameters(block) is not { Optionals: [], HasRest: false, Required: var all })
+            return null;
+        static Node[] Both(Node n) =>
+            n is MultiTargetNode { lefts: [_, _] both, rest: null, rights: null or [] }
+            && both.All(x => x is RequiredParameterNode or LocalVariableTargetNode)
+                ? both
+                : null;
+        switch (kind)
+        {
+            case LoopKind.EachWithIndex or LoopKind.EachWithObject:
+                return all is [var entry, _] && Both(entry) is { } first ? [.. first, all[1]] : null;
+            case LoopKind.Inject:
+                return all is [_, var x] && Both(x) is { } second ? [all[0], .. second] : null;
+            case LoopKind.Times or LoopKind.Upto or LoopKind.EachIndex or LoopKind.EachKey or LoopKind.EachValue
+                or LoopKind.TransformValues or LoopKind.Entries:
+                return null;
+            default:
+                if (all is [_, _])
+                    return all;
+                // Hash#select and reject give the block two values, so (a, b) would take the key apart
+                return kind is not (LoopKind.Select or LoopKind.Reject) && all is [var one] ? Both(one) : null;
+        }
+    }
+
+    /// <summary>
+    /// Whether the loop can go over a Hash. That needs more code. The parameters tell: nobody takes elements apart that are no arrays.
+    /// </summary>
+    public static bool TakesHash(CallNode call) =>
+        RT.LoopMethods[call.name] is LoopKind.EachPair or LoopKind.EachKey or LoopKind.EachValue or LoopKind.TransformValues
+            or LoopKind.Entries
+        || !TypePlan.IsRange(call.receiver) && KeyAndValue(call.block, RT.LoopMethods[call.name]) != null;
 }

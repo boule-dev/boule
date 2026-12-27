@@ -122,10 +122,13 @@ sealed partial class Fn
         var site = C.LoopSite(c.block, c.name, own);
 
         // the addresses of these are taken, so the JIT would keep them in memory: the loop uses copies
+        bool hash = LoopPlan.TakesHash(c);
         LocalBuilder a0 = g.DeclareLocal(typeof(RArray)),
+            h0 = hash ? g.DeclareLocal(typeof(RHash)) : null,
             i0 = Long(),
             n0 = Long();
         LocalBuilder a = Shared(c.block, "a", typeof(RArray)),
+            h = hash ? Shared(c.block, "h", typeof(RHash)) : null,
             i = Shared(c.block, "i", typeof(long)),
             n = Shared(c.block, "n", typeof(long)),
             res = Shared(c.block, "result");
@@ -142,18 +145,35 @@ sealed partial class Fn
             Nl();
         I((int)kind);
         g.Emit(Ldloca, a0);
+        if (hash)
+            g.Emit(Ldloca, h0);
         g.Emit(Ldloca, i0);
         g.Emit(Ldloca, n0);
-        R("LoopStart");
+        R(hash ? "LoopStartHash" : "LoopStart");
         g.Emit(Brfalse, call);
-        foreach (var (from, to) in new[] { (a0, a), (i0, i), (n0, n) })
+        foreach (var (from, to) in new[] { (h0, h), (a0, a), (i0, i), (n0, n) })
         {
+            if (from == null)
+                continue;
             L(from);
             St(to);
         }
         // so it cannot be an Array
         bool integers = kind is LoopKind.Times or LoopKind.Upto || TypePlan.IsRange(c.receiver);
-        Twice(c.block, c, () => new BlockLoop(this, c.block, kind, at, site, integers, a, i, n, res).Emit(r, ts));
+        void Emit() => new BlockLoop(this, c.block, kind, at, site, integers, a, h, i, n, res).Emit(r, ts);
+        if (hash)
+            g.BeginExceptionBlock();
+        if (c.block is BlockArgumentNode)
+            Emit();
+        else
+            Twice(c.block, c, Emit);
+        if (hash)
+        {
+            g.BeginFinallyBlock();
+            L(h);
+            R("LoopEnd");
+            g.EndExceptionBlock();
+        }
         if (leaves)
         {
             L(res);
@@ -163,7 +183,7 @@ sealed partial class Fn
 
         g.MarkLabel(call);
         Arrive(c.block, Spot.Call);
-        var p = BlkArg(c.block, out bool brk, late: true);
+        var p = BlkArg(c.block, out bool brk, late: !C.InPrelude);
         Guard(
             p,
             brk,
@@ -191,6 +211,7 @@ sealed partial class Fn
     /// <summary>The loop itself.</summary>
     /// <param name="integers">It is known to go over integers.</param>
     /// <param name="a">The Array, null for integers.</param>
+    /// <param name="h">The Hash, null for anything else, and without a local if it cannot be one.</param>
     /// <param name="i">The index in there, or the integer.</param>
     /// <param name="n">The integer to stop at.</param>
     /// <param name="res">Gets the value of the call.</param>
@@ -202,16 +223,58 @@ sealed partial class Fn
         FieldBuilder site,
         bool integers,
         LocalBuilder a,
+        LocalBuilder h,
         LocalBuilder i,
         LocalBuilder n,
         LocalBuilder res
     )
     {
         readonly ILGenerator g = f.g;
+        readonly Node[] both = h == null ? null : LoopPlan.KeyAndValue(block, kind);
+        LocalBuilder key,
+            value; // of an entry, or the first two values of an element
+
+        /// <summary>Puts the element on the stack as one value.</summary>
+        void Whole(LocalBuilder x)
+        {
+            if (h != null)
+                f.L(h);
+            f.L(x);
+            if (h == null)
+                return;
+            f.L(key);
+            f.L(value);
+            f.R("LoopElement");
+        }
 
         /// <summary>Gets the next value, and leaves on the stack whether there is one.</summary>
         void Next(LocalBuilder x)
         {
+            if (h != null)
+            {
+                f.L(h);
+                f.L(i);
+                f.R("LoopSeek");
+                f.St(i);
+                LocalBuilder[] to = [x, key, value],
+                    all = [.. to.Select(_ => g.DeclareLocal(V))];
+                var some = g.DeclareLocal(typeof(bool));
+                f.L(a);
+                f.L(h);
+                f.L(i);
+                f.L(n);
+                foreach (var l in all)
+                    g.Emit(Ldloca, l);
+                f.R("LoopPair");
+                f.St(some);
+                for (int j = 0; j < 3; j++)
+                {
+                    f.L(all[j]);
+                    f.St(to[j]);
+                }
+                f.L(some);
+                return;
+            }
             if (kind == LoopKind.EachIndex)
             {
                 f.L(i);
@@ -278,10 +341,21 @@ sealed partial class Fn
                 f.St(res);
                 g.Emit(Br, c.Brk);
             }
+            if (h != null)
+                (key, value) = (f.Shared(block, "key"), f.Shared(block, "value"));
+
             void Keep()
             {
                 f.L(all);
-                f.L(kind is LoopKind.Map or LoopKind.Sum ? c.Val : x);
+                if (h != null && kind is LoopKind.Select or LoopKind.Reject)
+                {
+                    f.L(h);
+                    f.L(i);
+                    f.L(x);
+                    f.R("LoopKeep");
+                    return;
+                }
+                f.L(kind is LoopKind.Select or LoopKind.Reject ? x : c.Val);
                 f.R("LoopPush");
             }
             void Answer(bool yes)
@@ -292,7 +366,14 @@ sealed partial class Fn
 
             switch (kind)
             {
-                case LoopKind.Map or LoopKind.Select or LoopKind.Reject or LoopKind.Sum:
+                case LoopKind.Select or LoopKind.Reject when h != null:
+                    all = f.Shared(block, "all", typeof(RBasic));
+                    f.L(receiver);
+                    f.L(h);
+                    f.R("LoopResult");
+                    f.St(all);
+                    break;
+                case LoopKind.Map or LoopKind.Select or LoopKind.Reject or LoopKind.Sum or LoopKind.FilterMap:
                     all = f.Shared(block, "all", typeof(RArray));
                     f.R("LoopArray");
                     f.St(all);
@@ -313,7 +394,7 @@ sealed partial class Fn
                         Next(x);
                         g.Emit(Brfalse, done);
                         f.Increase(i);
-                        f.L(x);
+                        Whole(x);
                     }
                     f.St(sum);
                     break;
@@ -322,7 +403,31 @@ sealed partial class Fn
             g.MarkLabel(top);
             Next(x);
             g.Emit(Brfalse, done);
-            var given = new List<LocalBuilder> { x };
+            List<LocalBuilder> given;
+            if (kind == LoopKind.EachKey)
+                given = [key];
+            else if (kind == LoopKind.Entries)
+            {
+                f.L(i);
+                g.Emit(Newobj, VL);
+                f.St(x);
+                given = [x];
+            }
+            else if (kind is LoopKind.EachValue or LoopKind.TransformValues)
+                given = [value];
+            else if (both != null)
+                given = [key, value];
+            else
+            {
+                if (h != null)
+                {
+                    Whole(x);
+                    f.St(x);
+                }
+                given = [x];
+            }
+            if (kind == LoopKind.EachWithObject)
+                given.Add(arguments[0]);
             if (kind == LoopKind.EachWithIndex)
             {
                 index = f.Shared(block, "index");
@@ -333,13 +438,26 @@ sealed partial class Fn
             }
             if (kind == LoopKind.Inject)
                 given.Insert(0, sum);
-            f.InPlace(block, line, site, c, given, kind == LoopKind.EachWithIndex ? [i, count] : [i], TypePlan.IsUsed(kind));
+            if (block is BlockArgumentNode { expression: var name })
+                f.CallNamed(Nm(name), line, site, c, given, TypePlan.IsUsed(kind));
+            else
+            {
+                // the same as long, for parameters that are typed
+                var numbers = given.Select(l => l == x ? i : l == index ? count : null).ToArray();
+                f.InPlace(block, line, site, c, given, both, numbers, TypePlan.IsUsed(kind));
+            }
             switch (kind)
             {
                 case LoopKind.Map or LoopKind.Sum:
                     Keep();
                     break;
-                case LoopKind.Select:
+                case LoopKind.TransformValues:
+                    f.L(h);
+                    f.L(i);
+                    f.L(c.Val);
+                    f.R("LoopSetValue");
+                    break;
+                case LoopKind.Select or LoopKind.FilterMap:
                     When(c.Val, true, Keep);
                     break;
                 case LoopKind.Reject:
@@ -362,7 +480,7 @@ sealed partial class Fn
                     When(c.Val, false, () => Stop(() => Answer(false)));
                     break;
                 case LoopKind.Find:
-                    When(c.Val, true, () => Stop(() => f.L(x)));
+                    When(c.Val, true, () => Stop(() => Whole(x)));
                     break;
             }
             f.Increase(i);
@@ -371,7 +489,14 @@ sealed partial class Fn
             g.MarkLabel(done);
             switch (kind)
             {
-                case LoopKind.Map or LoopKind.Select or LoopKind.Reject:
+                case LoopKind.TransformValues:
+                    f.L(h);
+                    g.Emit(Newobj, VO);
+                    break;
+                case LoopKind.EachWithObject:
+                    f.L(arguments[0]);
+                    break;
+                case LoopKind.Map or LoopKind.Select or LoopKind.Reject or LoopKind.FilterMap:
                     f.L(all);
                     g.Emit(Newobj, VO);
                     break;
@@ -406,7 +531,7 @@ sealed partial class Fn
             f.St(res);
             g.MarkLabel(c.Brk);
             f.FreeShared(c.Val, x);
-            foreach (var t in new[] { index, sum })
+            foreach (var t in new[] { index, sum, key, value })
                 if (t != null)
                     f.FreeShared(t);
         }
@@ -414,9 +539,19 @@ sealed partial class Fn
 
     /// <summary>The code of a block as part of this method. Its value goes to c.Val.</summary>
     /// <param name="given">The arguments.</param>
+    /// <param name="targets">Where these go if that is known already, else null.</param>
     /// <param name="numbers">The same as long, for parameters that are typed.</param>
     /// <param name="used">Whether anybody wants that.</param>
-    void InPlace(Node block, int at, FieldBuilder site, Ctx c, List<LocalBuilder> given, LocalBuilder[] numbers, bool used)
+    void InPlace(
+        Node block,
+        int at,
+        FieldBuilder site,
+        Ctx c,
+        List<LocalBuilder> given,
+        Node[] targets,
+        LocalBuilder[] numbers,
+        bool used
+    )
     {
         var body = block is ForNode { statements: var all } ? all : ((BlockNode)block).body;
         var (outer, around) = (s, inBlock);
@@ -433,52 +568,89 @@ sealed partial class Fn
             g.Emit(Ldnull);
             St(h.Env);
         }
-        if (block is ForNode { index: LocalVariableTargetNode index } && TypedVariable(index.name, index.depth) is { } one)
-        {
-            L(numbers[0]);
-            Set(one);
-        }
-        else if (block is ForNode loop)
-            Assign(loop.index, given[0]);
-        else
-        {
-            var b = (BlockNode)block;
-            var names = LoopPlan.Parameters(b);
-            foreach (var l in b.locals.Except(names))
+        var shape = LoopPlan.Parameters(block);
+        if (block is BlockNode b)
+            foreach (var l in b.locals.Except(Enumerable.Range(0, shape.Required.Length).Select(shape.NameOf)))
             {
                 Nl();
                 St(Decl(l, s));
                 if (TypedVariable(l, 0) is { } v)
                     Unset(v);
             }
-            LocalBuilder parts = null;
-            if (given.Count == 1 && names.Length > 1)
+        LocalBuilder parts = null;
+        if (targets == null && given.Count == 1 && shape.TakesApart)
+        {
+            parts = g.DeclareLocal(typeof(RArray));
+            L(given[0]);
+            R("Masgn");
+            St(parts);
+        }
+        targets ??= shape.Required;
+        for (int i = 0; i < targets.Length; i++)
+        {
+            var (name, depth) = targets[i] switch
             {
-                parts = g.DeclareLocal(typeof(RArray));
-                L(given[0]);
-                R("Masgn");
-                St(parts);
-            }
-            for (int i = 0; i < names.Length; i++)
+                RequiredParameterNode p => (p.name, 0u),
+                LocalVariableTargetNode p => (p.name, p.depth),
+                _ => default,
+            };
+            if (name != null && parts == null && TypedVariable(name, depth) is { } v)
             {
-                if (TypedVariable(names[i], 0) is { } v)
-                {
-                    L(numbers[i]);
-                    Set(v);
-                    continue;
-                }
-                if (parts != null)
-                {
-                    L(parts);
-                    I(i);
-                    R("ArrAt");
-                }
-                else if (i < given.Count)
-                    L(given[i]);
-                else
-                    Nl();
-                St(Decl(names[i], s));
+                L(numbers[i]);
+                Set(v);
+                continue;
             }
+            LocalBuilder one;
+            if (parts != null)
+            {
+                L(parts);
+                I(i);
+                R("ArrAt");
+                St(one = T());
+            }
+            else if (i < given.Count)
+                one = given[i];
+            else
+            {
+                Nl();
+                St(one = T());
+            }
+            Assign(targets[i], one);
+            if (parts != null || i >= given.Count)
+                Fr(one);
+        }
+        for (int i = 0; i < shape.Optionals.Length; i++)
+        {
+            var o = shape.Optionals[i];
+            Label missing = g.DefineLabel(),
+                end = g.DefineLabel();
+            var one = T();
+            L(parts);
+            R("LoopParts");
+            I(targets.Length + i);
+            g.Emit(Ble, missing);
+            L(parts);
+            I(targets.Length + i);
+            R("ArrAt");
+            St(one);
+            g.Emit(Br, end);
+            g.MarkLabel(missing);
+            E(o.value);
+            St(one);
+            g.MarkLabel(end);
+            StL(o.name, 0, one);
+            Fr(one);
+        }
+        if (shape.Rest?.name is { } rest)
+        {
+            L(parts);
+            I(targets.Length + shape.Optionals.Length);
+            R("LoopRest");
+            g.Emit(Newobj, VO);
+            var one = T();
+            St(one);
+            StL(rest, 0, one);
+            Fr(one);
         }
         cx.Add(c);
         g.MarkLabel(c.Redo);
@@ -496,5 +668,34 @@ sealed partial class Fn
         StartBlock(around);
         line = 0;
         Mark(at);
+    }
+
+    /// <summary>What the Proc of &:name does: calls that method of the first argument with the others.</summary>
+    void CallNamed(string name, int at, FieldBuilder site, Ctx c, List<LocalBuilder> given, bool used)
+    {
+        var around = inBlock;
+        InlineBlocks.Add(new(around, at, "", C.KT.Name, site.Name));
+        StartBlock(InlineBlocks.Count - 1);
+        R("Poll");
+        if (given.Count == 2 && (Cmp.ContainsKey(name) || Ari.ContainsKey(name)))
+            Bin(name, given[0], given[1], false);
+        else
+        {
+            if (checksCalls)
+                R("Chk");
+            K(new Site(name, false, false, false)); // not even a protected method of self's own class
+            L(given[0]);
+            R("Look");
+            L(given[0]);
+            g.Emit(Ldnull);
+            foreach (var x in given.Skip(1))
+                L(x);
+            Inv(typeof(Code), given.Count - 1);
+        }
+        if (used)
+            St(c.Val);
+        else
+            g.Emit(Pop);
+        StartBlock(around);
     }
 }

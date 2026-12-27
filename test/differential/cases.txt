@@ -5658,3 +5658,135 @@ n.times do |i|
 end
 ### file_without_a_name
 File.open(Dir.pwd, File::RDWR | File::TMPFILE) { |f| p f.path, f.to_path, f.inspect[0, 10]; f.write "a"; f.rewind; p f.read }
+### loops_hash
+H = {a: 1, "b" => 2.5, 3 => [4, 5], nil => nil}
+def t(x)
+  r = []
+  x.each { |k, v| r << [k, v] }
+  x.each { |(k, v)| r << [v, k] }
+  r << x.map { |k, v| [v, k] } << x.collect { |(k, v)| v }
+  r << x.select { |k, v| v } << x.filter { |k, v| k } << x.reject { |k, v| v }
+  r << x.count { |k, v| k } << x.find { |k, v| v == 2.5 } << x.detect { |k, v| k == 77 }
+  r << x.any? { |k, v| k.nil? } << x.all? { |k, v| k }
+  r << x.each_with_index { |(k, v), i| r << [k, i, v] }
+  r << x.inject([]) { |a, (k, v)| a << v << k } << x.inject { |a, (k, v)| [a, k, v] }
+  r << x.each_with_object([]) { |(k, v), o| o.unshift(k, v) }
+  r << x.filter_map { |k, v| v && [k] } << x.sum([]) { |k, v| [k] }
+  r << (x.each { |k, v| break k if v == 2.5 })
+  for k, v in x do r << k << v end
+  r
+end
+def show(x) = puts(x.inspect)
+show t(H); show t(H.to_a); show t([[1, 2, 3], [4], 5, [], nil]); show t({}); show t([]); show t({z: 0}.compare_by_identity)
+def one(h)
+  r = []
+  r << h.each_pair { |k, v| r << k << v } << h.each_pair { |p| r << p } << h.each_key { |k| r << k } << h.each_value { |v| r << v }
+  r << h.transform_values { |v| [v] } << h.transform_values { |v| break 5 if v.nil?; v }
+  r << h.each_value { |a, b| r << a << b }
+  r << h.transform_values { |v| next 3 if v == 1; v.class }
+  r
+end
+show one(H)
+show((one([1]) rescue $!.class))
+def shapes(a)
+  r = []
+  a.each { |x, (y, z), w| r << [x, y, z, w] }
+  a.each { |x, y = 7, z = y| r << [x, y, z] }
+  a.each { |x, *y| r << [x, y] }
+  a.each { |x, | r << x }
+  a.each { |x, *| r << x }
+  a.each { |(x, *y), z| r << [x, y, z] }
+  a.map { |x, y = [], *z| r << [x, y, z] }
+  a.each_with_index { |(x, y), i| r << [x, y, i] }
+  a.each_with_index { |x, (i, j)| r << [x, i, j] }
+  a.each_with_index { |x, i, j| r << [x, i, j] }
+  a.each_with_object(9) { |x, i, j| r << [x, i, j] }
+  a.each_with_index { |x| r << x }
+  3.times { |i, j| r << i << j }
+  3.times { |i, j = 4, *k| r << i << j << k }
+  r
+end
+show shapes([[1, [2, 3], 4], [5], 6, nil, [[7, 8], 9]]); show shapes({a: 1, b: [2, 3]}); show shapes(1..3)
+def sym(a)
+  r = [a.map(&:to_s), a.select(&:frozen?), a.reject(&:nil?), a.sum("", &:to_s), a.inject(&:==), a.each(&:to_s), a.count(&:nil?), a.any?(&:nil?), a.all?(&:nil?), a.find(&:nil?), a.filter_map(&:to_s)]
+  r << (a.map(&:nope) rescue $!.message) << (a.map(&:puts) rescue $!.message[0, 30])
+  r << a.each_with_index(&:==) << a.each_with_object(1, &:==)
+end
+show sym([1, nil, "a", [1, 2]]); show sym(1..4); show [{a: 1, nil => 2}.map(&:first), {a: 1}.each(&:first), {a: 1}.any?(&:nil?), ({a: 1}.select(&:to_s) rescue $!.message)]; show sym([])
+p [1, 2, 3].inject(&:+), [1, 2, 3].inject(4, &:*), [[1, 2], [3]].map(&:size), 4.times.map(&:-@), 5.times(&:succ)
+### loops_hash_locks
+def lock(h) = h.each { |k, v| h[[k]] = 1 }
+p((lock({a: 1}) rescue [$!.class, $!.message]))
+def locked; h = {a: 1, b: 2}; (h.each { |k, v| raise "x" } rescue 0); h.each { |k, v| break }; h[:c] = 3; [1].each { h.each { |k, v| next if v == 1; h.delete(k) } }; h; end
+p locked
+def ret(h) = h.each { |k, v| h.each { |a, b| return [a, b, k] if b == 2 } }
+h = {a: 1, b: 2}; p ret(h); h[:q] = 1; p h
+def del(h) = h.each { |k, v| h.delete(:b); p k }
+del({a: 1, b: 2, c: 3})
+def redo1(h); n = 0; h.map { |k, v| n += 1; redo if n == 1; [k, v, n] }; end
+p redo1({a: 1, b: 2})
+def clos(h); f = []; h.each { |k, v| f << -> { [k, v] } }; f.map(&:call); end
+p clos({a: 1, b: 2})
+f = Fiber.new { {a: 1, b: 2}.each { |k, v| Fiber.yield k, v }; :end }; p f.resume, f.resume, f.resume
+class Sub < Hash; def each; yield 1, 2; end; end
+def sub(h) = h.map { |k, v| [k, v] }
+p sub(Sub.new), sub(Sub[1, 1])
+def types(h); s = 0; t = 0.5; h.each { |k, v| s = s * 2 + 1; t = t * 2.0 + s }; [s, t]; end
+p types({a: 1, b: 2}), types([1] * 70)
+def outer(h, n); s = 0; n.times { |i| s = s * 3 + i; h.each { |k, v| s += v * i } }; s; end
+p outer({a: 1, b: 2}, 5), outer({a: 1.5, b: 2}, 5), outer({a: 2**62}, 5)
+# a block that select calls gets two values, so this takes the key apart
+p({[1, 2] => 3}.select { |(k, v)| p [k, v] }, {[1, 2] => 3}.map { |(k, v)| [k, v] })
+class Integer; def each_pair; yield 8, 9; end; end
+def pairs(x) = x.each_pair { |k, v| p [k, v] }
+pairs(1); pairs({a: 1})
+def keys(h) = h.each_key { |k| p k }
+keys({a: 1})
+class Hash; def each_key; yield :mine; end; def each; yield [:own, 1]; end; end
+keys({a: 1}); p sub({a: 1}); p({a: 1}.each_with_index { |(k, v), i| p [k, v, i] })
+### loops_hash_backtraces
+def bt; yield; rescue => e; puts e.message, e.backtrace.map { |x| x[/in .*/] }.first(6), e.backtrace.map { |x| x[/:(\d+):/, 1] }.first(6).join(","); end
+h = {a: 1}
+bt { h.each { |k, v| raise "each" } }
+bt { h.each_pair { |k, v| raise "pair" } }
+bt { h.map { |k, v|
+  raise "map" } }
+bt { h.select { |k, v| raise "select" } }
+bt { h.any? { |k, v| raise "any" } }
+bt { h.each_value { |v| raise "value" } }
+bt { h.each_key { |v| raise "value" } }
+bt { h.transform_values { |v| raise "tv" } }
+bt { h.count { |k, v| raise "count" } }
+bt { h.find { |k, v| raise "find" } }
+bt { h.inject(0) { |a, (k, v)| raise "inject" } }
+bt { h.each_with_index { |(k, v), i| raise "ewi" } }
+bt { h.each_with_object(1) { |(k, v), i| raise "ewo" } }
+bt { h.filter_map { |k, v| raise "fm" } }
+bt { h.sum { |k, v| raise "sum" } }
+bt { h.reject { |k, v| raise "reject" } }
+bt { h.all? { |k, v| raise "all" } }
+bt { [1].map(&:nope) }
+bt { [1, 2].inject(&:nope) }
+bt { [nil, 2].inject(&:+) }
+bt { ["a"].each(&:to_sym).each(&:fetch) }
+bt { [1].each_with_object(1) { |a, b| raise "ewo" } }
+bt { [1].filter_map { |a| raise "fm" } }
+bt { (1..2).filter_map { |a| raise "fm" } }
+class Foo; def go = raise("go"); end
+bt { [Foo.new].map(&:go) }
+bt { [Foo.new].each { |x| [x].map(&:go) } }
+### loops_hash_threads
+# an entry cannot be torn, and an interrupted loop gives the Hash free
+h = {}; 100.times { |i| h[i] = [i, -i] }
+t = 3.times.map { |j| Thread.new { 300.times { |i| h[i % 100] = [i, -i] } } }
+r = 200.times.map { h.each { |k, (a, b)| break :torn if a != -b } }
+t.each(&:join); p r.none?(:torn)
+Thread.report_on_exception = false
+def running(code) = ($on = false; t = Thread.new { code.call }; Thread.pass until $on; sleep 0.002; t)
+g = {a: 1}
+[-> { g.each { |k, v| $on = true; redo } }, -> { g.map { |k, v| $on = true; loop { } } }, -> { [1].each { |x| $on = true; redo } }, -> { [[1, 2]].each { |a, b = 3| $on = true; redo } }].each do |code|
+  t = running(code); t.raise(IOError, "stop"); p((t.join rescue $!.message)); running(code).tap(&:kill).join
+  g[g.size] = 1; p g.size
+end
+f = Fiber.new { g.each { |k, v| Fiber.yield k }; g[:free] = 1; :done }
+p f.resume, ((g[:q] = 1) rescue $!.message); f.resume while f.alive?; p g.key?(:free)

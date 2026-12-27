@@ -90,7 +90,7 @@ public sealed class Compiler
 
     /// <summary>The call site of a loop; the same for both variants of a body, so backtraces need only one list of the blocks in it.</summary>
     internal FieldBuilder LoopSite(Node block, string name, bool ofSelf) =>
-        loopSites.TryGetValue(block, out var f) ? f : loopSites[block] = Const(new Site(name, ofSelf, false, false));
+        loopSites.TryGetValue(block, out var f) ? f : loopSites[block] = Const(InPrelude ? new Site(name) : new Site(name, ofSelf, false, false));
 
     readonly List<FieldBuilder> fields = new();
 
@@ -891,10 +891,12 @@ public sealed class Compiler
     readonly List<(Scope, TypeBuilder)> envs = new();
     internal LoopPlan Plan;
 
+    internal bool InPrelude => File == FrameInfo.Prelude;
+
     /// <summary>
     /// Not when stepping through the code in a debugger. The Binding of an eval and refinements need blocks that know their own state.
     /// </summary>
-    internal bool CanHaveLoops => File != FrameInfo.Prelude && B == null && !debug && !ScopedBlocks;
+    internal bool CanHaveLoops => B == null && !debug && !ScopedBlocks;
     static readonly Dictionary<Type, (FieldInfo, FieldInfo)> lv = new();
 
     void Walk(Node x, Scope s)
@@ -5498,7 +5500,7 @@ sealed partial class Fn
 
     void CallE(CallNode c)
     {
-        if (c.block is BlockNode && C.Plan.Expands(c.block))
+        if (C.Plan.Expands(c.block) && !(c.block is BlockArgumentNode && s.Refined))
         {
             Loop(c);
             return;
