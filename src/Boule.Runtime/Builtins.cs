@@ -605,33 +605,83 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value SrcEnc(string name) => REnc.Find(name) ?? REnc.Utf8;
 
-    [ThreadStatic]
-    static HashSet<object> insp;
-
     public static string Inspect(Value v)
     {
-        Chk();
-        // a Struct and a Set notice by themselves that they are being inspected
-        if (v.O is RArray or RHash || v.O is RObject and not (RClass or RStruct or SetObj))
+        if (ownInspect && ClassOf(v).Find("inspect") is { } m && !IsBuiltIn("inspect", m))
         {
-            insp ??= new(ReferenceEqualityComparer.Instance);
-            if (!insp.Add(v.O))
-                return v.O is RArray ? "[...]"
-                    : v.O is RHash ? "{...}"
-                    : $"#<{ClassOf(v).Real().Label} ...>";
-            try
-            {
-                return Insp0(v);
-            }
-            finally
-            {
-                insp.Remove(v.O);
-            }
+            Chk();
+            return ToS(m.Call0(v, null));
         }
-        return Insp0(v);
+        return BuiltinInspect(v);
     }
 
-    static string Insp0(Value v)
+    /// <summary>The program defines inspect for a type whose text is otherwise made here without a call.</summary>
+    static bool ownInspect;
+
+    static bool HasBuiltinInspect(RClass c) =>
+        c.IsMod || new[] { CArray, CHash, CString, CSymbol, CRange, CInteger, CFloat, CNil, CTrue, CFalse }.Any(c.Is);
+
+    static string BuiltinInspect(Value v)
+    {
+        Chk();
+        // Structs, Sets and what Kernel#inspect shows notice by themselves that they are being inspected. An inspect that a program
+        // defines has to do so on its own, as in CRuby.
+        string whenRecursive = v.O switch
+        {
+            RArray { Count: > 0 } => "[...]",
+            RHash { Count: > 0 } => "{...}",
+            NetObject => $"#<{ClassOf(v).Real().Label} ...>",
+            _ => null,
+        };
+        if (whenRecursive == null)
+            return InspectParts(v);
+        using var inspecting = new Inspecting(v.O);
+        return inspecting.Already ? whenRecursive : InspectParts(v);
+    }
+
+    /// <summary>
+    /// Marks an object as being inspected until it is disposed. The marks are where CRuby has them if the program made that Hash, because
+    /// pp puts its own marks there: Thread.current[:__recursive_key__][:inspect].
+    /// </summary>
+    readonly struct Inspecting : IDisposable
+    {
+        [ThreadStatic]
+        static HashSet<object> own;
+
+        readonly RBasic marked;
+        readonly RHash shared;
+
+        /// <summary>It was marked before, so it contains itself.</summary>
+        public readonly bool Already;
+
+        public Inspecting(RBasic o)
+        {
+            if (
+                ThreadObj.Known?.FiberOrRoot.Local("__recursive_key__").O is RHash operations
+                && operations.Try(RSymbol.Get("inspect"), out var marks)
+                && marks.O is RHash { ById: true, Frozen: false } hash
+            )
+            {
+                shared = hash;
+                Already = !hash.TryAdd(o, true);
+            }
+            else
+                Already = !(own ??= new(ReferenceEqualityComparer.Instance)).Add(o);
+            marked = Already ? null : o;
+        }
+
+        public void Dispose()
+        {
+            if (marked == null)
+                return;
+            if (shared != null)
+                shared.TryDel(marked, out _);
+            else
+                own.Remove(marked);
+        }
+    }
+
+    static string InspectParts(Value v)
     {
         switch (v.O)
         {
@@ -1157,6 +1207,9 @@ public static partial class RT
                         "Expected #instance_variables_to_inspect to return an Array or nil, but it returned " + ClassOf(chosen).Real().Label
                     );
             }
+            using var inspecting = new Inspecting(o);
+            if (inspecting.Already)
+                return V(AnyS(s)[..^1] + " ...>");
             var shown = string.Join(", ", names.Select(n => n + "=" + Inspect(IvAt(s, n))));
             return V(AnyS(s)[..^1] + (shown == "" ? "" : " ") + shown + ">");
         });
@@ -1439,7 +1492,7 @@ public static partial class RT
         );
         F1 md = (s, a) => ((RClass)s.O).Find(Str(a)) is { } m && m.V != Vis.Private;
         D1(M, "method_defined?", md);
-        DA(M, "const_defined?", 1, 2, (s, b, a) => HasConst((RClass)s.O, Str(a[0]), a.Length < 2 || Truthy(a[1])));
+        DA(M, "const_defined?", 1, 2, (s, b, a) => ConstDefined((RClass)s.O, a[0], a.Length < 2 || Truthy(a[1])));
         D0(M, "hash", s => (long)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s.O));
         foreach (var n in new[] { "class_eval", "module_eval" })
             Def(M, n, new Scoped(0, 3, (active, s, b, a) =>
@@ -1700,7 +1753,7 @@ public static partial class RT
                 var end = own.Real().Ancestors().First(); // the class, or a module prepended to it
                 foreach (var k in own.Ancestors().TakeWhile(k => k != end))
                 foreach (var n in names(k, false, v => v != Vis.Private).ToArray())
-                    if (!all.ToArray().Any(x => x.O == n.O) && own.Find(((RSymbol)n.O).Name) is not (null or Undef))
+                    if (!all.ToArray().Any(x => x.O == n.O) && own.Find(((RSymbol)n.O).Name) is not (null or Undef or { V: Vis.Private }))
                         all.Push(n);
                 return all;
             });
@@ -1808,7 +1861,7 @@ public static partial class RT
         F0 rs = s =>
             V(ToS(((RRange)s.O).A) + (((RRange)s.O).Ex ? "..." : "..") + ToS(((RRange)s.O).B));
         D0(CRange, "to_s", rs);
-        D0(CRange, "inspect", s => V(Inspect(s)));
+        D0(CRange, "inspect", s => V(BuiltinInspect(s)));
         F1 cov = (s, a) =>
         {
             var r = (RRange)s.O;
@@ -2147,7 +2200,7 @@ public static partial class RT
         });
         D0(Y, "to_sym", s => s);
         Def(Y, "to_proc", new Scoped(0, 0, (active, s, b, a) => CodeProc.FromSym(ToS(s), active)));
-        D0(Y, "inspect", s => V(Inspect(s)));
+        D0(Y, "inspect", s => V(BuiltinInspect(s)));
         D0(Y, "length", s => (long)SymStr((RSymbol)s.O).Chars());
         D0(Y, "size", s => (long)SymStr((RSymbol)s.O).Chars());
         D0(Y, "hash", s => (long)HashOf(s));

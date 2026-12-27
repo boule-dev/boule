@@ -208,6 +208,12 @@ and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zl
 [bigdecimal](https://github.com/ruby/bigdecimal) 4.0.1, unchanged. `BigDecimal.cs` and `Decimal.cs` in `src/Boule.StandardLibrary` follow its
 `bigdecimal.c`. It is copyright (C) 2002 by Shigeo Kobayashi and distributed under Ruby's license and the one above.
 
+## logger, ostruct
+
+`src/Boule.StandardLibrary/cruby/logger.rb`, the files in `cruby/logger` and `cruby/ostruct.rb` are copied from the gems
+[logger](https://github.com/ruby/logger) 1.7.0, copyright (C) 2000-2003, 2005, 2008, 2011 by NAKAMURA, Hiroshi, and
+[ostruct](https://github.com/ruby/ostruct) 0.6.3, unchanged. Both are distributed under Ruby's license and the one above for Ruby's files.
+
 ## zlib
 
 The files in `src/Boule.StandardLibrary/Compression` are [zlib](https://zlib.net) 1.4 (`deflate.c`, `trees.c`, `inflate.c`, `inftrees.c`, `inffast.c`,

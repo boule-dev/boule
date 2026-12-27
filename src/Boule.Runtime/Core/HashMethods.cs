@@ -325,7 +325,7 @@ public static partial class RT
         D0(c, "to_a", s => List(Hs(s), (h, i) => new RArray([h.KeyAt(i), h.ValueAt(i)])));
         D0(c, "to_hash", s => s);
         D1(c, "deconstruct_keys", (s, a) => s);
-        D0(c, "inspect", s => V(Inspect(s)));
+        D0(c, "inspect", s => V(BuiltinInspect(s)));
         Also(c, "inspect", "to_s");
         DA(c, "values_at", 0, -1, (s, b, a) =>
         {

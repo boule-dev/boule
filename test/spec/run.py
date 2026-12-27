@@ -30,7 +30,7 @@ def examples(cmd, script):
         if a[0] in ("PASS", "FAIL") and len(a) > 1: res[re.sub(r"#<(\w+):0x[^>]*>?", r"#<\1>", a[1])].append((a[0] == "PASS", a[2] if len(a) > 2 else ""))
     return res, err.decode("utf8", "replace")
 
-GEMS = ("library/bigdecimal/",) # come with Ruby as gems, which it does not find with --disable-gems
+GEMS = ("library/bigdecimal/", "library/logger/", "library/openstruct/") # come with Ruby as gems, which it does not find with --disable-gems
 
 def run(f):
     script = f"run/{f.replace('/', '_')}"

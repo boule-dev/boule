@@ -12,18 +12,23 @@ lib/cgi/util.rb
 lib/delegate.rb
 lib/erb.rb
 lib/erb
+lib/fileutils.rb
 lib/find.rb
 lib/forwardable.rb
 lib/optionparser.rb
 lib/optparse.rb
 lib/optparse
 lib/pathname.rb
+lib/pp.rb
 lib/prettyprint.rb
 lib/random
 lib/securerandom.rb
 lib/shellwords.rb
 lib/singleton.rb
+lib/tempfile.rb
 lib/time.rb
+lib/timeout.rb
+lib/tmpdir.rb
 lib/tsort.rb
 lib/uri.rb
 lib/uri
@@ -51,11 +56,15 @@ cp "$WORK/ext/strscan/lib/strscan/strscan.rb" "$TO/strscan/strscan.rb"
 cp "$WORK/ext/date/lib/date.rb" "$TO/date.rb"
 cp -R "$WORK/ext/psych/lib/." "$TO"
 cp -R "$WORK/ext/json/lib/." "$TO"
-# bigdecimal comes with Ruby as a gem (gems/bundled_gems has the version)
-BIGDECIMAL=4.0.1
-BIGDECIMAL_SHA256=68a6f373c9344a306444d71cd6af98049b3d8f0645290c7fa03984319ed9834c
-[ -f "$WORK/bigdecimal.tar.gz" ] || curl -fsSL -o "$WORK/bigdecimal.tar.gz" "https://codeload.github.com/ruby/bigdecimal/tar.gz/refs/tags/v$BIGDECIMAL"
-echo "$BIGDECIMAL_SHA256  $WORK/bigdecimal.tar.gz" | sha256sum -c - >/dev/null
-tar -xzf "$WORK/bigdecimal.tar.gz" -C "$TO" --strip-components=2 "bigdecimal-$BIGDECIMAL/lib"
+# Copies the files of a gem that comes with Ruby. gems/bundled_gems has the version of each.
+gem() {
+    archive=$WORK/$1-$2.tar.gz
+    [ -f "$archive" ] || curl -fsSL -o "$archive" "https://codeload.github.com/ruby/$1/tar.gz/refs/tags/v$2"
+    echo "$3  $archive" | sha256sum -c - >/dev/null
+    tar -xzf "$archive" -C "$TO" --strip-components=2 "$1-$2/lib"
+}
+gem bigdecimal 4.0.1 68a6f373c9344a306444d71cd6af98049b3d8f0645290c7fa03984319ed9834c
+gem logger 1.7.0 241567861c737e02c701f5409a0390d149d8a46d25ef1f665fc0d9ff1feb8e9f
+gem ostruct 0.6.3 6e8b67c721d01eedaa30ac373b580317f802a158059582df7332d91b4e27d952
 find "$TO" -type f ! -name '*.rb' -delete
 echo "copied Ruby $VERSION's library to src/Boule.StandardLibrary/cruby"

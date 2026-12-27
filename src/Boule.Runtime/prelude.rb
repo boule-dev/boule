@@ -1,6 +1,10 @@
 # Calls in this file find the methods that Boule comes with, even if the program has put others in their place.
 # docs/architecture.md, "Core classes", has the exceptions.
 module Kernel
+  def pp(*objects)
+    require "pp" # defines this method again
+    __send__(:pp, *objects)
+  end
   def warn(*messages, uplevel: nil, category: nil)
     unless category.nil?
       raise TypeError, "no implicit conversion of #{category.class} into Symbol" unless category.respond_to?(:to_sym)
