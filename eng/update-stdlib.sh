@@ -50,5 +50,6 @@ mkdir "$TO/strscan"
 cp "$WORK/ext/strscan/lib/strscan/strscan.rb" "$TO/strscan/strscan.rb"
 cp "$WORK/ext/date/lib/date.rb" "$TO/date.rb"
 cp -R "$WORK/ext/psych/lib/." "$TO"
+cp -R "$WORK/ext/json/lib/." "$TO"
 find "$TO" -type f ! -name '*.rb' -delete
 echo "copied Ruby $VERSION's library to src/Boule.StandardLibrary/cruby"

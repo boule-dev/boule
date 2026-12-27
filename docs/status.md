@@ -91,12 +91,14 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `find`,
+- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, `json`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `find`,
   `forwardable`, `optparse`, `pathname`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `time`, `tsort`, `uri`
   and `yaml` (not `yaml/store`, which needs `tmpdir`); `set`,
-  `rational` and the like are always there. Everything else is a LoadError, such as `json` and `fileutils`.
+  `rational` and the like are always there. Everything else is a LoadError, such as `fileutils`.
   No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
 - `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError. `Date._load` needs Marshal
+- `json` 2.18.3: a Float is always written with its shortest digits, where CRuby sometimes writes one more or another last digit. A `to_json`, `on_load` or
+  `as_json` cannot `Fiber.yield`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
 - `IO` lacks `reopen`, `select`, `pipe`, `popen`, the `_nonblock` methods, `fcntl` and `IO::Buffer`. There is no `ARGF`, but `gets`,

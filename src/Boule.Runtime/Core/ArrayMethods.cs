@@ -94,7 +94,7 @@ public static partial class RT
     ];
 
     /// <summary>Whether Boule comes with it, perhaps in prelude.rb, or it is a method of a .NET class.</summary>
-    static bool IsBuiltIn(string name, Code m) =>
+    internal static bool IsBuiltIn(string name, Code m) =>
         m is NetMethod || m.Owner.M.IsSealed && m.Owner.M.Original(name, out var original) && original.Origin == m.Origin;
 
     /// <summary>v == a, where v is an element.</summary>
