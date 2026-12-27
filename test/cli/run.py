@@ -23,12 +23,14 @@ FILES = {
     "skip.rb": "don't\n__END__\n#!ruby\np gets\n__END__\nr1\n",
     "rest.rb": "p gets, $stdin.read\n__END__\nr1\nr2\n",
     "plain.rb": "p 'a'.frozen?\n",
+    "~tilde.rb": "p caller_locations(0)[0].absolute_path == Dir.pwd + '/~tilde.rb'\n",
 }
 # [NAME=value ...] [arguments] [< standard input]
 COMMANDS = r"""
 a.rb 1 -x --y
 -- a.rb 1
 ./a.rb 5
+~tilde.rb
 -e 'p __FILE__, __dir__, $0, ARGV' a -b
 -e 'p 1' -e 'p __LINE__'
 -e 'require_relative "d/lib1"; p binding.source_location'

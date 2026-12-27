@@ -3739,7 +3739,7 @@ class IO
           part = source.pread(size, offset)
           offset += part.bytesize
         else
-          part = source.readpartial(size)
+          part = source.__read_bytes(size)
         end
         written = target ? target.__write_bytes(part) : to.write(part)
         total += written
@@ -3766,7 +3766,7 @@ class IO
   def self.pipe(*encodings, **options)
     raise ArgumentError, "wrong number of arguments (given #{encodings.size}, expected 0..2)" if encodings.size > 2
     reads, writes = __pipe
-    source = new(reads, "r")
+    source = new(reads, File::BINARY == 0 ? "r" : "rt") # on Windows, \r\n always becomes \n here
     target = new(writes, "w")
     source.set_encoding(*encodings, **options.except(:binmode, :textmode)) if encodings[0]
     if options[:binmode]

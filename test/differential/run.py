@@ -15,7 +15,9 @@ from common import ARTIFACTS, BOULE, RUBY, snippets
 
 cases = snippets()
 out = ARTIFACTS / "differential"; out.mkdir(parents=True, exist_ok=True)
-selected = sys.argv[1:] or [name for name in cases if os.path.exists("/dev/full") or not name.startswith("full_")]
+# a Mac has no /dev/full, and CRuby itself does not end in the other one there
+not_here = ("full_", "socket_without_descriptors") if sys.platform == "darwin" else ()
+selected = sys.argv[1:] or [name for name in cases if not name.startswith(not_here)]
 
 def run(name):
     path = out / f"{name}.rb"; path.write_text(cases[name], encoding="utf8")

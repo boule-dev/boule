@@ -21,22 +21,56 @@ public static partial class RT
         return Encoding.UTF8.GetString(s.Sp);
     }
 
+    /// <summary>A path of the system as Ruby shows it.</summary>
+    static string WithSlashes(string path) => OperatingSystem.IsWindows() ? path.Replace('\\', '/') : path;
+
     /// <summary>An absolute path without . and .. in it. Symbolic links stay.</summary>
     /// <param name="from">What a relative path starts from, by default the current directory.</param>
     internal static string Expand(string path, string from = null)
     {
         if (path.StartsWith('~'))
         {
-            int end = path.IndexOf('/');
+            int end = path.IndexOfAny(separators);
             var user = end < 0 ? path[1..] : path[1..end];
             path = HomeOf(user) + (end < 0 ? "" : path[end..]);
         }
         else if (!Path.IsPathRooted(path))
             path = $"{(from == null ? Directory.GetCurrentDirectory() : Expand(from))}/{path}";
-        path = Path.GetFullPath(path);
         if (OperatingSystem.IsWindows())
-            path = path.Replace('\\', '/');
+            return WithoutDots(path);
+        path = Path.GetFullPath(path);
         return path.Length > 1 ? path.TrimEnd('/') is { Length: > 0 } trimmed ? trimmed : "/" : path;
+    }
+
+    /// <summary>
+    /// An absolute path of Windows without . and .. in it. .NET's own GetFullPath gives devices such as NUL another name, and takes a dot away
+    /// from the end of every directory. CRuby does so only for the last name.
+    /// </summary>
+    static string WithoutDots(string path)
+    {
+        var (root, rest) = ("", path);
+        if (ShareLength(path) is > 0 and var share)
+            (root, rest) = (WithSlashes(path[..share]), path[share..]);
+        else if (path.Length > 1 && IsDrive(path[..2]))
+        {
+            (root, rest) = (path[..2], path[2..]);
+            if (rest == "" || !separators.Contains(rest[0]))
+                rest = Path.GetFullPath(root)[2..] + "/" + rest; // each drive has a current directory of its own
+        }
+        else
+            root = WithSlashes(Path.GetPathRoot(Directory.GetCurrentDirectory())).TrimEnd('/');
+        var names = new List<string>();
+        foreach (var name in rest.Split(separators, StringSplitOptions.RemoveEmptyEntries))
+            if (name != "..")
+            {
+                if (name != ".")
+                    names.Add(name);
+            }
+            else if (names.Count > 0)
+                names.RemoveAt(names.Count - 1);
+        if (names.Count > 0)
+            names[^1] = names[^1].TrimEnd(' ', '.');
+        return names.Count > 0 || IsDrive(root) ? root + "/" + string.Join('/', names) : root;
     }
 
     /// <summary>The home directory of a user, or of the one running the program if the name is empty.</summary>
@@ -68,6 +102,8 @@ public static partial class RT
     internal static string RealPath(string path)
     {
         var real = Expand(path);
+        if (OperatingSystem.IsWindows() && NameOnDisk(real) is { } known)
+            return known;
         for (int links = 0; links < 40; links++)
         {
             int end = 0;
@@ -83,6 +119,29 @@ public static partial class RT
             real = next;
         }
         return real;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle file, [System.Runtime.InteropServices.Out] char[] path, int room, uint flags);
+
+    /// <summary>
+    /// What Windows itself calls a file: without links, and with upper and lower case as they are there, so that a file with two spellings is
+    /// only required once. Null if it does not exist, or if the drive is one of the network, whose names are other ones.
+    /// </summary>
+    static string NameOnDisk(string path)
+    {
+        const string prefix = @"\\?\";
+        using var file = FileStatus.OpenToLook(path);
+        if (file.IsInvalid)
+            return null;
+        var name = new char[1024];
+        int length = GetFinalPathNameByHandleW(file, name, name.Length, 0);
+        if (length > name.Length)
+            length = GetFinalPathNameByHandleW(file, name = new char[length], length, 0);
+        var found = new string(name, 0, length);
+        return found.StartsWith(prefix, StringComparison.Ordinal) && found.Length > prefix.Length + 2 && IsDrive(found.Substring(prefix.Length, 2))
+            ? found[prefix.Length..].Replace('\\', '/')
+            : null;
     }
 
     /// <summary>The path without symbolic links, . and .., found step by step as the system does it, so a .. after a link leaves its target.</summary>

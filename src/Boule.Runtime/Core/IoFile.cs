@@ -2,6 +2,23 @@ using System.Buffers;
 
 namespace Boule.Runtime;
 
+/// <summary>What an IO in text mode does with line ends on Windows, as ECONV_*_NEWLINE_DECORATOR in CRuby. Elsewhere this is not used.</summary>
+[Flags]
+enum LineEnds
+{
+    /// <summary>Nothing.</summary>
+    Same,
+
+    /// <summary>Writes \n as \r\n. Reading makes \r\n into \n and ends at a Ctrl+Z, unless there is something else, too.</summary>
+    Returns,
+
+    /// <summary>Reading makes \r\n and \r into \n.</summary>
+    Universal,
+
+    /// <summary>What the options cr_newline and lf_newline do, which are in IoFile.Conversion.</summary>
+    Other = 4,
+}
+
 /// <summary>
 /// An open file as an IO sees it: with buffers, encodings and a line number. Each operation takes one or both locks, and no Ruby code runs
 /// under them, except for the handler of a signal while the main thread waits for the system. That can use the same file.
@@ -110,7 +127,22 @@ public sealed class IoFile : Stream
     /// </summary>
     public REnc Enc,
         Outside;
-    public RHash Conversion; // options such as invalid: :replace, or null
+    public RHash Conversion // options such as invalid: :replace, or null
+    {
+        get => conversion;
+        set => (conversion, readConversion, writeConversion) = (value, Without(value, "lf", "crlf", "cr"), Without(value, "universal"));
+    }
+    RHash conversion,
+        readConversion,
+        writeConversion;
+
+    /// <summary>For text mode on Windows.</summary>
+    internal LineEnds Ends;
+
+    /// <summary>For Windows: the system knows this as a binary file, so what is read or written in bytes does not change, also in text mode.</summary>
+    internal bool? BinaryDescriptor;
+
+    const byte EndMark = 26; // Ctrl+Z
 
     readonly WeakReference<IoFile> self;
 
@@ -198,7 +230,10 @@ public sealed class IoFile : Stream
     public bool IsClosed => closed || Closing;
     bool Closing => Volatile.Read(ref closes) != 0;
     public REnc ReadEncoding => Enc ?? RT.DefaultExternal;
-    bool Converts => Outside != null || Universal;
+
+    /// <summary>Whether this reads as the text mode of the C library of Windows.</summary>
+    bool ReadsReturns => Ends == LineEnds.Returns && Outside == null && Reads;
+    bool Converts => Outside != null || Universal || ReadsReturns;
     Window Input => Converts ? text : raw;
 
     RubyError Failed(Exception e, string where) => RT.SystemError(e, Path == null ? "" : $"@ {where} - {Path}");
@@ -221,6 +256,65 @@ public sealed class IoFile : Stream
         {
             throw e is NotSupportedException ? RT.SystemError(29, Path == null ? "" : $"@ {where} - {Path}") : Failed(e, where); // ESPIPE
         }
+    }
+
+    // ---- line ends on Windows
+
+    internal void EndLinesWith(LineEnds ends) => (Ends, Universal) = (ends, Reads && (ends & LineEnds.Universal) != 0);
+
+    bool HasBinaryDescriptor => BinaryDescriptor ??= FindBinaryDescriptor();
+
+    bool FindBinaryDescriptor()
+    {
+        if (sink is not UnixStream unix || Duplex)
+            return sink is not StandardStream;
+        if (unix is NetStream)
+            return true;
+        try
+        {
+            return unix.Handle.Number is not (1 or 2) && FileStatus.Of(unix.Handle).Kind == FileStatus.Pipe;
+        }
+        catch (ObjectDisposedException)
+        {
+            throw ClosedElsewhere();
+        }
+    }
+
+    /// <summary>Whether text gets another encoding or other line ends before the C library sees it in CRuby.</summary>
+    bool Encodes => Outside != null || Enc != null && Enc != REnc.Binary || Conversion != null || (Ends & ~LineEnds.Returns) != 0;
+
+    /// <summary>Whether what goes to the system as it is still gets the line ends of Windows.</summary>
+    bool WritesReturns =>
+        OperatingSystem.IsWindows() && !Binary && !(Reads && Ends == LineEnds.Same) && sink is not StandardStream { Returns: true } && !HasBinaryDescriptor;
+
+    /// <summary>For when CRuby calls binmode before the first conversion.</summary>
+    internal void StopTranslating()
+    {
+        if (!Encodes && Ends != LineEnds.Same)
+            (Ends, Binary) = (LineEnds.Same, true);
+    }
+
+    /// <summary>Whether bytes that are read also have other line ends.</summary>
+    bool TranslatesBytes => Ends != LineEnds.Same && !HasBinaryDescriptor;
+
+    /// <summary>Takes some of the bytes of the file, without the \r of line ends.</summary>
+    byte[] TakeTranslated(int count)
+    {
+        var some = raw.Take(count);
+        int end = Array.IndexOf(some, EndMark);
+        if (end >= 0)
+        {
+            raw.PutBack(some.AsSpan(end));
+            some = some[..end];
+        }
+        else if (some is [.., (byte)'\r'] && (raw.Count > 0 || MoreRaw()) && raw.B[raw.Start] == '\n')
+        {
+            if (some.Length > 1)
+                return RT.WithoutReturns(some.AsSpan(..^1)); // the \n comes next time
+            raw.Start++;
+            return "\n"u8.ToArray();
+        }
+        return RT.WithoutReturns(some);
     }
 
     // ---- the locks
@@ -268,7 +362,7 @@ public sealed class IoFile : Stream
     void CheckReadsBytes()
     {
         CheckReads();
-        if ((text.Count > 0 || lastWasCr) && !Unconvert())
+        if ((text.Count > 0 || lastWasCr) && !Unconvert() && !ReadsReturns)
             throw RT.IoError("byte oriented read for character buffered IO");
     }
 
@@ -360,6 +454,7 @@ public sealed class IoFile : Stream
                 (Reads, Writes) = (access != FileAccess.Write, access != FileAccess.Read);
                 (Path, Flags, Line, Sync, AppendsLast) = (like.Path, like.Flags, like.Line, like.Sync, like.AppendsLast);
                 (Enc, Outside, Conversion, Universal, Binary) = (like.Enc, like.Outside, like.Conversion, like.Universal, like.Binary);
+                (Ends, BinaryDescriptor) = (like.Ends, null);
                 var mine = ((UnixStream)inner).HandOver();
                 inner = sink = (like.inner as UnixStream)?.Like(mine, access) ?? new UnixStream(mine, access);
                 if (!autoClose)
@@ -552,7 +647,7 @@ public sealed class IoFile : Stream
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             if (where == "io_fillbuf" && inner is UnixStream unix)
-                throw RT.SystemError(e, $"@ io_fillbuf - fd:{unix.Handle.DangerousGetHandle()} {Path}");
+                throw RT.SystemError(e, $"@ io_fillbuf - fd:{unix.Handle.Number} {Path}");
             throw Failed(e, where);
         }
         finally
@@ -590,13 +685,6 @@ public sealed class IoFile : Stream
         long n;
         try
         {
-            if (stream is FileStream) // on Windows
-            {
-                int part = (int)Math.Min(size, 1 << 30);
-                if (write)
-                    stream.Write(new ReadOnlySpan<byte>(at, part));
-                return write ? part : stream.Read(new Span<byte>(at, part));
-            }
             var unix = stream as UnixStream ?? new UnixStream(RT.HandleOf(stream), FileAccess.ReadWrite) { Steady = true };
             n = unix.Transfer(at, size, least, write);
         }
@@ -644,6 +732,8 @@ public sealed class IoFile : Stream
                     end = !MoreRaw();
                 while (!end && Outside is { Dummy: true }); // it has a state, so it can only be converted as a whole
             Convert(end);
+            if (text.Count == before && AtEndMark)
+                return trapped != Trapped;
             if (text.Count == before && !end)
                 end = !MoreRaw(); // there is only a part of a character
             if (end)
@@ -654,6 +744,8 @@ public sealed class IoFile : Stream
         }
         return true;
     }
+
+    bool AtEndMark => raw.Count > 0 && raw.B[raw.Start] == EndMark && ReadsReturns;
 
     /// <param name="end">Whether nothing follows.</param>
     void Convert(bool end)
@@ -667,6 +759,8 @@ public sealed class IoFile : Stream
                 origin.Add("\r"u8);
         }
         int n = raw.Count - (end || Outside == null ? 0 : Outside.CutTail(raw.B, raw.Start, raw.End));
+        if (ReadsReturns && raw.Unread.IndexOf(EndMark) is >= 0 and var mark)
+            (n, end) = (mark, true);
         if (n > 0)
         {
             var some = new RString(raw.Take(n)) { Enc = Outside ?? ReadEncoding };
@@ -674,7 +768,7 @@ public sealed class IoFile : Stream
             if (Outside != null)
             {
                 var bad = new RT.BadCharacter();
-                some = RT.Transcode(some, Outside, ReadEncoding, Conversion, bad);
+                some = RT.Transcode(some, Outside, ReadEncoding, readConversion, bad);
                 if (bad.Error != null)
                 {
                     // the error is raised when the program gets there
@@ -693,18 +787,19 @@ public sealed class IoFile : Stream
             }
             if (!readsAll)
                 origin.Add(given);
-            if (!Universal || !some.Enc.AsciiCompatible)
+            if (!Universal && !ReadsReturns || !some.Enc.AsciiCompatible)
                 text.Add(some.Sp);
             else
             {
                 byte[] bytes = lastWasCr ? [(byte)'\r', .. some.Sp] : some.Sp.ToArray();
                 lastWasCr = bytes is [.., (byte)'\r'];
-                text.Add(RT.UniversalNewlines(lastWasCr ? bytes.AsSpan(..^1) : bytes));
+                var known = lastWasCr ? bytes.AsSpan(..^1) : bytes;
+                text.Add(Universal ? RT.UniversalNewlines(known) : RT.WithoutReturns(known));
             }
         }
         if (end && lastWasCr)
         {
-            text.Add("\n"u8);
+            text.Add(Universal ? "\n"u8 : "\r"u8);
             lastWasCr = false;
         }
         made += text.Count - before;
@@ -716,7 +811,9 @@ public sealed class IoFile : Stream
     {
         long used = made - text.Count;
         var from = new RString(origin.B, origin.End) { Enc = Outside ?? ReadEncoding };
-        bool simple = ReadEncoding.AsciiCompatible && (Outside == null || Conversion == null && Outside.AsciiCompatible);
+        bool Is(char c, int at) =>
+            at < from.L && (from.Enc.AsciiCompatible ? from.B[at] == c : from.Sp[at..].StartsWith(from.Enc.Encode(c)));
+        bool simple = ReadEncoding.AsciiCompatible && (Outside == null || readConversion == null && Outside.AsciiCompatible);
         while (used > 0 && origin.Count > 0)
         {
             int i = origin.Start,
@@ -725,11 +822,11 @@ public sealed class IoFile : Stream
             if (!simple || from.B[i] >= 0x80)
             {
                 next = i + RT.UnitLength(from, i);
-                length = Outside == null ? next - i : RT.Transcode(from.Sub(i, next), Outside, ReadEncoding, Conversion).L;
+                length = Outside == null ? next - i : RT.Transcode(from.Sub(i, next), Outside, ReadEncoding, readConversion).L;
             }
             // both characters of \r\n became one
-            if (Universal && next - i == 1 && from.B[i] == '\r' && next < from.L && from.B[next] == '\n')
-                next++;
+            if ((Universal || ReadsReturns) && Is('\r', i) && Is('\n', next))
+                next += next - i;
             if (length > used)
                 return next;
             used -= length;
@@ -805,9 +902,19 @@ public sealed class IoFile : Stream
         using (Hold(reading))
         {
             CheckReadsBytes();
+            var all = new MemoryStream();
+            if (text.Count > 0) // from ungetc
+            {
+                all.Write(text.Take((int)Math.Min(count, text.Count - made)));
+                if (all.Length == count)
+                    return all.ToArray();
+                Unconvert();
+                count -= all.Length;
+                all.Write(ReadBytes(count));
+                return all.ToArray();
+            }
             if (count <= raw.Count)
                 return raw.Take((int)count);
-            var all = new MemoryStream();
             all.Write(raw.Take(raw.Count));
             var part = new byte[Math.Min(count - all.Length, 1 << 20)];
             while (count > all.Length && ReadInner(part.AsSpan(0, (int)Math.Min(part.Length, count - all.Length)), "io_fread") is > 0 and var n)
@@ -818,10 +925,13 @@ public sealed class IoFile : Stream
 
     /// <summary>What is there, at least one byte unless it is the end.</summary>
     /// <param name="unbuffered">Fail if something was read ahead, as sysread does.</param>
-    public byte[] ReadSome(long count, bool unbuffered)
+    /// <param name="exact">As they are in the file, also in text mode.</param>
+    public byte[] ReadSome(long count, bool unbuffered, bool exact = false)
     {
         using (Hold(reading))
         {
+            if (!exact && TranslatesBytes)
+                return ReadTranslated(count, unbuffered);
             CheckReadsBytes();
             if (raw.Count > 0 && unbuffered)
                 throw RT.IoError("sysread for buffered IO");
@@ -833,6 +943,33 @@ public sealed class IoFile : Stream
         }
     }
 
+    byte[] ReadTranslated(long count, bool unbuffered)
+    {
+        if (ReadsReturns)
+        {
+            CheckReads();
+            if (text.Count > 0 && !unbuffered)
+                return text.Take((int)Math.Min(count, text.Count));
+        }
+        CheckReadsBytes();
+        if (unbuffered && (raw.Count > 0 || text.Count > 0))
+            throw RT.IoError("sysread for buffered IO");
+        if (count == 0)
+            return [];
+        int most = (int)Math.Min(count, 1 << 20);
+        if (raw.Count == 0)
+        {
+            int n = ReadInner(raw.Room(most)[..most], unbuffered ? "rb_io_sysread" : "io_getpartial");
+            raw.End += n;
+            if (n == 0)
+                return [];
+        }
+        var bytes = TakeTranslated(Math.Min(most, raw.Count));
+        if (unbuffered)
+            Rewind();
+        return bytes;
+    }
+
     /// <summary>
     /// What is there without waiting for more, which is nothing at the end. Null if there is nothing yet. Bytes that were read ahead come first.
     /// </summary>
@@ -840,6 +977,8 @@ public sealed class IoFile : Stream
     {
         using (Hold(reading))
         {
+            if (TranslatesBytes)
+                return ReadTranslated(count, false);
             CheckReadsBytes();
             if (raw.Count > 0 || count == 0)
                 return raw.Take((int)Math.Min(count, raw.Count));
@@ -869,6 +1008,11 @@ public sealed class IoFile : Stream
     {
         using (Hold(reading))
         {
+            if (ReadsReturns)
+            {
+                CheckReads();
+                return text.Count > 0 || MoreText() ? text.B[text.Start++] : -1;
+            }
             CheckReadsBytes();
             while (raw.Count == 0)
             {
@@ -876,6 +1020,8 @@ public sealed class IoFile : Stream
                     return -1;
                 CheckReadsBytes();
             }
+            if (Ends != LineEnds.Same && raw.B[raw.Start] is (byte)'\r' or EndMark && TranslatesBytes)
+                return TakeTranslated(1) is [var one] ? one : -1;
             return raw.B[raw.Start++];
         }
     }
@@ -903,7 +1049,7 @@ public sealed class IoFile : Stream
         using (Hold(reading))
         {
             CheckReads();
-            return raw.Count == 0 && text.Count == 0 && !lastWasCr && !MoreRaw();
+            return text.Count == 0 && !lastWasCr && (raw.Count == 0 && !MoreRaw() || AtEndMark);
         }
     }
 
@@ -1019,6 +1165,7 @@ public sealed class IoFile : Stream
     {
         using (Hold(reading))
         {
+            character |= ReadsReturns; // all of it is in the same buffer in CRuby
             if (character)
                 CheckReads();
             else
@@ -1171,11 +1318,19 @@ public sealed class IoFile : Stream
         using var writer = new Writer(this);
     }
 
-    public void Reencode(REnc enc, REnc outside, RHash conversion, bool universal)
+    internal void Reencode(REnc enc, REnc outside, RHash conversion, bool universal, LineEnds ends)
     {
         using (Hold(reading))
             using (Hold(writing))
-                (Enc, Outside, Conversion, Universal) = (enc, outside, conversion, universal);
+            {
+                if (Ends != LineEnds.Same && (text.Count > 0 || lastWasCr))
+                    Unconvert();
+                (Enc, Outside, Conversion) = (enc, outside, conversion);
+                if (OperatingSystem.IsWindows())
+                    EndLinesWith(ends);
+                else
+                    Universal = universal;
+            }
     }
 
     /// <summary>Skips a byte order mark, and returns the encoding that it stands for, or null.</summary>
@@ -1206,7 +1361,7 @@ public sealed class IoFile : Stream
     bool? screen;
 
     /// <summary>Whether this is a terminal. What is written to one appears at once, as in CRuby.</summary>
-    bool IsScreen => screen ??= !Seekable && sink is UnixStream unix && RT.IsTerminal(unix.Handle);
+    bool IsScreen => screen ??= !Seekable && sink is UnixStream unix && SystemCalls.IsTerminal(unix.Handle);
 
     /// <summary>Writes in one piece, so that threads and processes do not mix theirs.</summary>
     void WriteLocked(ReadOnlySpan<RString> parts)
@@ -1266,7 +1421,43 @@ public sealed class IoFile : Stream
         var enc = Duplex ? null : Outside ?? Enc; // the encodings of a popen are for reading, as in CRuby
         bool other = enc != null && enc != REnc.Binary && s.Enc != enc && !(s.Ascii && enc.AsciiCompatible);
         // the options may also change newlines
-        return other || Conversion != null ? RT.Transcode(s, s.Enc, other ? enc : s.Enc, Conversion) : s;
+        return other || Conversion != null ? RT.Transcode(s, s.Enc, other ? enc : s.Enc, writeConversion) : s;
+    }
+
+    /// <summary>The options without some line ends: universal ones are only for reading, and the others only for writing.</summary>
+    static RHash Without(RHash options, params string[] kinds)
+    {
+        bool Is(string name) =>
+            options.Try(RSymbol.Get(name), out var v)
+            && (name == "newline" ? v.O is RSymbol ends && kinds.Contains(ends.Name) : kinds.Contains(name.Replace("_newline", "")));
+        if (options == null || !RT.OpenMode.Conversions.Any(Is))
+            return options;
+        RHash others = null;
+        foreach (var name in RT.OpenMode.Conversions)
+            if (!Is(name) && options.Try(RSymbol.Get(name), out var v))
+                (others ??= new()).Set(RSymbol.Get(name), v);
+        return others;
+    }
+
+    /// <summary>Text as the file gets it on Windows.</summary>
+    /// <param name="n">What the program is told is written.</param>
+    RString WithLineEnds(RString s, ref long n)
+    {
+        bool encodes = !Duplex && Encodes;
+        if (encodes && sink is UnixStream)
+            BinaryDescriptor = true; // CRuby has converted it itself, and that goes on for what is written as it is
+        if (encodes ? Binary || (Ends & LineEnds.Returns) == 0 || sink is StandardStream { Returns: true } : !WritesReturns)
+        {
+            n += s.L;
+            return s;
+        }
+        if (!encodes && !s.Enc.AsciiCompatible)
+            throw RT.Err(RT.CArgumentError, "ASCII incompatible string written for text mode IO without encoding conversion: " + s.Enc.Name);
+        int before = s.L;
+        if (s.Sp.Contains((byte)'\n'))
+            s = new RString(RT.WithReturns(s.Sp, s.Enc)) { Enc = s.Enc };
+        n += encodes ? s.L : before;
+        return s;
     }
 
     /// <summary>Writes strings in one piece, so that threads do not mix theirs. Returns the number of bytes.</summary>
@@ -1285,16 +1476,24 @@ public sealed class IoFile : Stream
             try
             {
                 all[i] = Encoded(parts[i]);
+                if (OperatingSystem.IsWindows())
+                    all[i] = WithLineEnds(all[i], ref n);
+                else
+                    n += all[i].L;
             }
             catch (RubyError)
             {
                 WriteLocked(all.AsSpan(0, i)); // as CRuby
                 throw;
             }
-            n += all[i].L;
         }
         if (newline)
+        {
             all[^1] = Encoded(lineEnd);
+            long ignored = 0;
+            if (OperatingSystem.IsWindows())
+                all[^1] = WithLineEnds(all[^1], ref ignored);
+        }
         WriteLocked(all);
         return n;
     }
@@ -1305,6 +1504,11 @@ public sealed class IoFile : Stream
     public int WriteNow(ReadOnlySpan<byte> bytes)
     {
         using var writer = new Writer(this);
+        if (WritesReturns)
+        {
+            WriteInner(RT.WithReturns(bytes, REnc.Utf8), "rb_io_syswrite");
+            return bytes.Length;
+        }
         return WriteInner(bytes, "rb_io_syswrite", true);
     }
 
@@ -1313,6 +1517,11 @@ public sealed class IoFile : Stream
     {
         using var writer = new Writer(this);
         WritePending();
+        if (WritesReturns)
+        {
+            WriteInner(RT.WithReturns(bytes, REnc.Utf8));
+            return bytes.Length;
+        }
         if (sink is not UnixStream unix)
         {
             WriteInner(bytes);
@@ -1337,6 +1546,8 @@ public sealed class IoFile : Stream
         if (Volatile.Read(ref pending) > 0)
             using (Hold(writing))
                 WritePending();
+        if (sink is StandardStream standard)
+            standard.Flush(); // which has a buffer of its own
     }
 
     /// <summary>For when nobody can handle a failure.</summary>
@@ -1390,6 +1601,8 @@ public sealed class IoFile : Stream
                     if (at > origin.Start && Unconvert()) // continue with a whole character
                         rest = 0;
                 }
+                else if (text.Count > 0 && ReadsReturns) // from ungetc
+                    rest = origin.End - DropOrigin() + (int)(text.Count - made);
                 return Try("rb_io_tell", () => inner.Seek(0, SeekOrigin.Current)) - raw.Count - rest;
             }
         }

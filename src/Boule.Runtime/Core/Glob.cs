@@ -27,7 +27,8 @@ sealed class Glob
     /// <param name="from">The directory that relative patterns start from, or null for the current one.</param>
     public static List<string> Find(string pattern, int flags, string from, bool sort)
     {
-        flags &= ~8; // CRuby ignores FNM_CASEFOLD here
+        // CRuby ignores FNM_CASEFOLD here
+        flags = OperatingSystem.IsWindows() ? flags | 8 : flags & ~8;
         var found = new List<string>();
         foreach (var p in Braces(pattern, (flags & 1) == 0))
             new Glob(from, flags, sort, found).Run(p);

@@ -1,4 +1,4 @@
-# The numbers for IO#fcntl, as Linux has them on x64 and arm64, and as macOS has them.
+# The numbers for IO#fcntl, as Linux has them on x64 and arm64, as macOS has them, and as CRuby has them on Windows.
 module Fcntl
   VERSION = "1.3.0"
 
@@ -29,6 +29,12 @@ module Fcntl
     O_TRUNC = 0x400
     O_EXCL = 0x800
     O_NOCTTY = 0x20000
+  elsif RUBY_PLATFORM.include?("mingw")
+    O_NONBLOCK = 1
+    O_APPEND = 8
+    O_CREAT = 0x100
+    O_TRUNC = 0x200
+    O_EXCL = 0x400
   else
     F_GETLK = 5
     F_SETLK = 6

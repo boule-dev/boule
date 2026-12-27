@@ -1,6 +1,5 @@
 using System.Collections;
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 
 namespace Boule.Runtime;
 
@@ -8,7 +7,7 @@ namespace Boule.Runtime;
 /// A program to run, as spawn, system, exec, IO.popen and `command` take it. It is started with posix_spawn, because a copy of this process
 /// (fork) would have only one of the threads that .NET needs, so no Ruby code could run in it.
 /// </summary>
-sealed unsafe class Launch : IDisposable
+sealed unsafe partial class Launch : IDisposable
 {
     [DllImport("libc")]
     static extern int posix_spawn(out int pid, byte* path, void* actions, void* attributes, byte** arguments, byte** environment);
@@ -103,9 +102,9 @@ sealed unsafe class Launch : IDisposable
         childCopies = []; // [:child, number]: of what the child has after that
     readonly List<int> closed = [];
     readonly List<(int[] Targets, string Path, int Flags, int Mode)> files = [];
-    readonly List<SafeHandle> held = []; // so that no other thread closes them meanwhile
+    readonly List<Descriptor> held = []; // so that no other thread closes them meanwhile
     readonly List<IoFile> used = []; // the same for the garbage collector: a socket is closed when its IoFile is lost
-    readonly List<SafeHandle> own = []; // opened here
+    readonly List<Descriptor> own = []; // opened here
     readonly List<(int Resource, RT.Limits Limits)> limits = [];
     readonly HashSet<string> given = [];
     int? group;
@@ -176,7 +175,9 @@ sealed unsafe class Launch : IDisposable
     void SetProgram(RString file, RString[] words, bool commandLine)
     {
         Name = file ?? words[0];
-        if (!commandLine)
+        if (commandLine && OperatingSystem.IsWindows())
+            line = Name.ToString();
+        else if (!commandLine)
         {
             program = Name.Sp.ToArray();
             arguments = Array.ConvertAll(words, w => w.Sp.ToArray());
@@ -269,7 +270,11 @@ sealed unsafe class Launch : IDisposable
             case "in" or "out" or "err":
                 Redirect(key, value);
                 break;
-            case "pgroup":
+            case "new_pgroup" when OperatingSystem.IsWindows():
+                Once();
+                group = Flag() ? 0 : null;
+                break;
+            case "pgroup" when !OperatingSystem.IsWindows():
                 Once();
                 if (!RT.Truthy(value))
                     break;
@@ -338,7 +343,7 @@ sealed unsafe class Launch : IDisposable
 
     static RubyError WrongAction() => RT.Err(RT.CArgumentError, "wrong exec redirect action");
 
-    int Hold(SafeHandle handle)
+    int Hold(Descriptor handle)
     {
         bool done = false;
         try
@@ -350,7 +355,7 @@ sealed unsafe class Launch : IDisposable
             throw IoFile.ClosedElsewhere();
         }
         held.Add(handle);
-        return (int)handle.DangerousGetHandle();
+        return handle.Number;
     }
 
     void Redirect(Value key, Value value)
@@ -398,12 +403,12 @@ sealed unsafe class Launch : IDisposable
 
     /// <summary>Makes a pipe the standard input or output of the program.</summary>
     /// <returns>The other end, which is this process's.</returns>
-    public SafeFileHandle Pipe(int target)
+    public Descriptor Pipe(int target)
     {
         var (reads, writes) = RT.OpenPipe();
         var (theirs, ours) = target == 0 ? (reads, writes) : (writes, reads);
         own.Add(theirs);
-        copies.Add((target, (int)theirs.DangerousGetHandle()));
+        copies.Add((target, theirs.Number));
         UnixStream.SetNonBlocking(ours, true); // what waits here looks with poll first
         return ours;
     }
@@ -429,7 +434,7 @@ sealed unsafe class Launch : IDisposable
             int opened;
             var handle = RT.OpenDescriptorOf(path, flags, mode, "- " + path);
             own.Add(handle);
-            opened = (int)handle.DangerousGetHandle();
+            opened = handle.Number;
             foreach (int target in targets)
                 copies.Add((target, opened));
         }
@@ -476,7 +481,7 @@ sealed unsafe class Launch : IDisposable
                 int copy = fcntl(source, Duplicate, free);
                 if (copy < 0)
                     throw RT.SystemError(Marshal.GetLastPInvokeError(), "- dup");
-                own.Add(new SafeFileHandle(copy, true));
+                own.Add(new Descriptor(copy, true));
                 copies[i] = (target, copy);
             }
     }
@@ -492,7 +497,7 @@ sealed unsafe class Launch : IDisposable
                     number = childCopies[i].Source;
                 if (copies.FindIndex(c => c.Target == number) is >= 0 and var j)
                     number = copies[j].Source;
-                UnixStream.SetNonBlocking(new SafeFileHandle(number, false), false);
+                UnixStream.SetNonBlocking(new Descriptor(number, false), false);
             }
     }
 
@@ -588,6 +593,8 @@ sealed unsafe class Launch : IDisposable
     /// <summary>Starts the program. Prepare must have run.</summary>
     public Outcome Start()
     {
+        if (OperatingSystem.IsWindows())
+            return StartOnWindows();
         foreach (var (_, source) in copies)
             if (fcntl(source, GetFlags, 0) < 0)
                 return new(-1, BadFile, "dup2");
@@ -628,7 +635,7 @@ sealed unsafe class Launch : IDisposable
         return limits.Count > 0 ? Limit(pid) : new(pid, 0, null);
     }
 
-    SafeFileHandle gate, // where the shell reads a line before it goes on, and the other end
+    Descriptor gate, // where the shell reads a line before it goes on, and the other end
         gateOpens;
     int gateNumber; // what the shell knows it as
 
@@ -640,7 +647,7 @@ sealed unsafe class Launch : IDisposable
                 !closed.Contains(number)
                 && !copies.Exists(c => c.Target == number || c.Source == number)
                 && !childCopies.Exists(c => c.Target == number || c.Source == number)
-                && number != (int)gate.DangerousGetHandle()
+                && number != gate.Number
                 && fcntl(number, GetFlags, 0) != 0 // open, and children inherit it
             )
                 return number;
@@ -728,7 +735,7 @@ sealed unsafe class Launch : IDisposable
             }
         try
         {
-            RandomAccess.Write(gateOpens, "\n"u8, 0);
+            SystemCalls.Write(gateOpens, ref System.Runtime.InteropServices.MemoryMarshal.GetReference("\n"u8), 1);
         }
         catch (IOException) { } // somebody killed it already
         return new(pid, 0, null);
@@ -747,7 +754,7 @@ sealed unsafe class Launch : IDisposable
         try
         {
             if (gate != null)
-                Check(posix_spawn_file_actions_adddup2(actions, (int)gate.DangerousGetHandle(), gateNumber)); // first, because a copy may take the number
+                Check(posix_spawn_file_actions_adddup2(actions, gate.Number, gateNumber)); // first, because a copy may take the number
             foreach (var (target, source) in copies)
                 Check(posix_spawn_file_actions_adddup2(actions, source, target));
             foreach (int number in closed)
@@ -789,6 +796,8 @@ sealed unsafe class Launch : IDisposable
     /// <summary>Runs the program in place of this one. Returns only if that fails, and then everything is as before.</summary>
     public Outcome Replace()
     {
+        if (OperatingSystem.IsWindows())
+            return ReplaceOnWindows();
         foreach (var (_, source) in copies)
             if (fcntl(source, GetFlags, 0) < 0)
                 return new(-1, BadFile, "dup2");

@@ -1,23 +1,14 @@
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 
 namespace Boule.Runtime;
 
 /// <summary>IO and File objects, except for what takes a block, which is in prelude.rb.</summary>
 public static partial class RT
 {
-    [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
-    static extern int UnixLock(SafeFileHandle file, int operation);
-
-    [DllImport("libc", EntryPoint = "isatty")]
-    static extern int UnixIsTerminal(SafeFileHandle file);
-
-    internal static bool IsTerminal(SafeFileHandle file) => UnixIsTerminal(file) == 1;
-
-    static bool IsTerminal(int number) => IsTerminal(new SafeFileHandle(number, false));
+    static bool IsTerminal(int number) => SystemCalls.IsTerminal(new(number, false));
 
     // the operations of File#flock
-    const int LockShared = 1,
+    internal const int LockShared = 1,
         LockExclusive = 2,
         LockNoWait = 4,
         Unlock = 8;
@@ -36,12 +27,14 @@ public static partial class RT
     static IoFile FileOf(Value v)
     {
         var stream = IoOf(v).Stream;
-        return stream as IoFile ?? new IoFile(stream, ((StandardStream)stream).Name) { Sync = true };
+        return stream as IoFile ?? new IoFile(stream, ((StandardStream)stream).Name) { Sync = true, Ends = OperatingSystem.IsWindows() ? LineEnds.Returns : LineEnds.Same };
     }
 
     static void Keep(Value v, IoFile file)
     {
         ((IoObj)v.O).Stream = file;
+        if (file.Inner is StandardStream standard)
+            standard.Returns = false; // the file knows better
         stdout = OutputOf(stdout.Object);
     }
 
@@ -52,20 +45,19 @@ public static partial class RT
         return file;
     }
 
-    /// <summary>The descriptor of an IO that is a file or a pipe. Those of Windows have none.</summary>
-    static SafeFileHandle HandleOf(IoFile file) => HandleOf(file.Inner);
+    /// <summary>The descriptor of an IO that is a file or a pipe.</summary>
+    static Descriptor HandleOf(IoFile file) => HandleOf(file.Inner);
 
-    internal static SafeFileHandle HandleOf(Stream stream) =>
+    internal static Descriptor HandleOf(Stream stream) =>
         stream switch
         {
             UnixStream unix => unix.Handle,
-            FileStream net => net.SafeFileHandle,
-            StandardStream to => new SafeFileHandle(to == Out ? 1 : 2, false),
+            StandardStream to => new Descriptor(to == Out ? 1 : 2, false),
             _ => throw NotHere("this operation on a standard stream"),
         };
 
     /// <summary>Uses the descriptor of an IO without its locks. If another thread closes the IO, the descriptor stays until this is done.</summary>
-    internal static T WithHandle<T>(IoFile file, Func<SafeFileHandle, T> use)
+    internal static T WithHandle<T>(IoFile file, Func<Descriptor, T> use)
     {
         try
         {
@@ -79,13 +71,13 @@ public static partial class RT
     }
 
     /// <summary>Uses the number of a descriptor, which no other file gets until this is done.</summary>
-    internal static T Held<T>(SafeFileHandle handle, Func<int, T> use)
+    internal static T Held<T>(Descriptor handle, Func<int, T> use)
     {
         bool held = false;
         try
         {
             handle.DangerousAddRef(ref held);
-            return use((int)handle.DangerousGetHandle());
+            return use(handle.Number);
         }
         catch (ObjectDisposedException)
         {
@@ -130,6 +122,14 @@ public static partial class RT
             throw Err(CArgumentError, "ASCII incompatible encoding needs binmode");
     }
 
+    static void MakeBinary(Value io)
+    {
+        var file = OpenFileOf(io);
+        file.Reencode(REnc.Binary, null, null, false, LineEnds.Same);
+        file.Binary = true;
+        Keep(io, file);
+    }
+
     static IoFile OpenIo(string path, OpenMode mode, int flags, int permissions)
     {
         bool reads = (flags & WriteOnly) == 0;
@@ -143,6 +143,8 @@ public static partial class RT
     static IoFile Prepare(IoFile file, OpenMode mode, REnc enc, REnc outside)
     {
         (file.Enc, file.Outside, file.Binary, file.Universal, file.Conversion) = (enc, outside, mode.Binary, mode.Universal && file.Reads, mode.Conversion);
+        if (OperatingSystem.IsWindows())
+            file.EndLinesWith(mode.Ends(file.Reads, file.Writes, outside != null));
         if (mode.Marked && file.Reads)
             EncodeByMark(file);
         return file;
@@ -197,8 +199,6 @@ public static partial class RT
     /// <summary>IO.new, which is for file descriptors that exist.</summary>
     static IoFile OpenDescriptor(long number, OpenMode mode, RHash options)
     {
-        if (OperatingSystem.IsWindows())
-            throw NotHere("fcntl");
         const int getFlags = 3;
         int open = number is < 0 or > int.MaxValue ? -1 : SystemCalls.Control((int)number, getFlags, 0);
         if (open < 0)
@@ -213,7 +213,8 @@ public static partial class RT
         var path = options != null && options.Try(RSymbol.Get("path"), out var given) && !given.IsNil ? ToStr(given).ToString() : null;
         var access = !wants.Writes ? FileAccess.Read : wants.Reads ? FileAccess.ReadWrite : FileAccess.Write;
         bool closes = options == null || !options.Try(RSymbol.Get("autoclose"), out var auto) || Truthy(auto);
-        var file = new IoFile(new UnixStream(new SafeFileHandle((nint)number, true), access), path) 
+        var handle = new Descriptor((int)number, true);
+        var file = new IoFile(OperatingSystem.IsWindows() && NetStream.On(handle) is { } net ? net : new UnixStream(handle, access), path)
         {
             AutoClose = closes && number > 2,
             Flags = mode.Flags ?? open & (WriteOnly | ReadWrite | Append),
@@ -223,10 +224,10 @@ public static partial class RT
 
     static IoFile OpenStandardInput()
     {
-        var stream = OperatingSystem.IsWindows()
-            ? Console.OpenStandardInput()
-            : new UnixStream(new SafeFileHandle(0, false), FileAccess.Read);
-        return new(stream, "<STDIN>") { AutoClose = false };
+        var file = new IoFile(new UnixStream(new(0, false), FileAccess.Read), "<STDIN>") { AutoClose = false, BinaryDescriptor = true };
+        if (OperatingSystem.IsWindows())
+            file.EndLinesWith(LineEnds.Returns | LineEnds.Universal);
+        return file;
     }
 
     static void CopyIo(IoObj copy, IoObj from)
@@ -235,18 +236,16 @@ public static partial class RT
         if (file.Inner is StandardStream standard)
         {
             standard.Flush();
-            copy.Stream = OperatingSystem.IsWindows() ? standard : LikeThe(file, CopyHandle(HandleOf(standard)));
+            copy.Stream = LikeThe(file, CopyHandle(HandleOf(standard)));
             if (copy.Stream is IoFile { } copied)
                 copied.Sync = standard.Sync;
             return;
         }
-        if (OperatingSystem.IsWindows())
-            throw NotHere("dup");
         file.Settle();
         copy.Stream = LikeThe(file, WithHandle(file, handle => CopyHandle(handle)), file.Sink == file.Inner ? null : CopyHandle(HandleOf(file.Sink)));
     }
 
-    static SafeFileHandle CopyHandle(SafeFileHandle handle)
+    static Descriptor CopyHandle(Descriptor handle)
     {
         bool collected = false;
         while (true)
@@ -262,7 +261,7 @@ public static partial class RT
 
     /// <summary>An IoFile with other descriptors, which is otherwise like the given one.</summary>
     /// <param name="sink">Null, or the second descriptor if the file has two pipes.</param>
-    static IoFile LikeThe(IoFile file, SafeFileHandle handle, SafeFileHandle sink = null)
+    static IoFile LikeThe(IoFile file, Descriptor handle, Descriptor sink = null)
     {
         var access = !file.Writes || sink != null ? FileAccess.Read : file.Reads ? FileAccess.ReadWrite : FileAccess.Write;
         var stream = (file.Inner as UnixStream)?.Like(handle, access) ?? new UnixStream(handle, access);
@@ -276,6 +275,7 @@ public static partial class RT
             Conversion = file.Conversion,
             Universal = file.Universal,
             Binary = file.Binary,
+            Ends = file.Ends,
             Sync = file.Sync,
             Line = file.Line,
             AppendsLast = file.AppendsLast,
@@ -432,7 +432,10 @@ public static partial class RT
             permissions = perm;
         var file = OpenIo(path, mode, mode.FlagsOr(usual), permissions.IsNil ? DefaultPermissions : (int)ToLong(permissions));
         if (binary)
+        {
             (file.Enc, file.Outside, file.Binary) = (REnc.Binary, null, true);
+            file.EndLinesWith(LineEnds.Same);
+        }
         return file;
     }
 
@@ -448,7 +451,10 @@ public static partial class RT
         var length = a.Length > 1 && !a[1].IsNil ? CountOf(a[1]) : Nil;
         using var file = OpenFor(a[0], options, 0, binary);
         if (offset != 0)
+        {
+            file.StopTranslating();
             file.Seek(offset, SeekOrigin.Begin);
+        }
         return ReadIo(file, length, null);
     }
 
@@ -459,7 +465,10 @@ public static partial class RT
         var offset = a.Length > 2 ? a[2] : Nil;
         using var file = OpenFor(a[0], options, WriteOnly | Create | (offset.IsNil ? Truncate : 0), binary);
         if (!offset.IsNil)
+        {
+            file.StopTranslating();
             file.Seek(ToLong(offset), SeekOrigin.Begin);
+        }
         long n = file.WriteText([StrOf(a[1])]);
         file.Close(); // using would do the same, but not report a failure as clearly
         return n;
@@ -503,7 +512,7 @@ public static partial class RT
                 stream.Dispose();
                 throw NotHere("sysopen");
             }
-            long number = unix.Handle.DangerousGetHandle();
+            long number = unix.Handle.Number;
             unix.Handle.SetHandleAsInvalid(); // it belongs to the program now
             return number;
         });
@@ -533,7 +542,11 @@ public static partial class RT
                     FileOf(from).CheckReadable();
                 var (to, openedToo) = CopyEnd(a[1], WriteOnly | Create | Truncate);
                 if (to != null)
+                {
                     FileOf(to).CheckWritable();
+                    if (OperatingSystem.IsWindows())
+                        MakeBinary(to); // as in CRuby
+                }
                 return new RArray([from ?? Nil, to ?? Nil, length, offset, opened, openedToo]);
             }
             catch (RubyError) when (opened)
@@ -542,6 +555,7 @@ public static partial class RT
                 throw;
             }
         });
+        D1(io, "__read_bytes", (s, a) => FileOf(s).ReadSome(ToLong(a), false, true) is { Length: > 0 } bytes ? Into(null, bytes) : throw AtEnd());
         D1(io, "__write_bytes", (s, a) =>
         {
             var f = FileOf(s);
@@ -557,7 +571,7 @@ public static partial class RT
             CheckCount(given, 1, 3);
             options.IsKw = true;
             var rule = LineRuleFor("foreach", [.. given[1..], options]);
-            return new RArray([new IoObj((RClass)CObject.K["File"].O, OpenFor(given[0], options, 0)), new LineRuleObj(rule)]);
+            return new RArray([new IoObj((RClass)CObject.K["File"].O, OpenFor(given[0], options.Count > 0 ? options : null, 0)), new LineRuleObj(rule)]);
         });
 
         // open and closed
@@ -613,16 +627,13 @@ public static partial class RT
         D0(io, "fileno", s =>
         {
             var f = OpenFileOf(s);
-            return f.Path == "<STDIN>" && f.Inner is not UnixStream ? 0L : (long)HandleOf(f).DangerousGetHandle();
+            return (long)HandleOf(f).Number;
         });
         Also(io, "fileno", "to_i");
         D0(io, "tty?", s =>
         {
             var f = OpenFileOf(s);
-            return !OperatingSystem.IsWindows() ? WithHandle(f, UnixIsTerminal) == 1
-                : f.Inner == Out ? !Console.IsOutputRedirected
-                : f.Inner == ErrorOut ? !Console.IsErrorRedirected
-                : f.Path == "<STDIN>" && !Console.IsInputRedirected;
+            return WithHandle(f, SystemCalls.IsTerminal);
         });
         Also(io, "tty?", "isatty");
         D0(io, "path", s => FileOf(s).Path is { } path ? new RString(path) : Nil);
@@ -632,7 +643,7 @@ public static partial class RT
             if (((IoObj)s.O).Stream == null)
                 return V(AnyS(s));
             var f = FileOf(s);
-            var what = f.Path ?? (f.IsClosed ? "(closed)" : $"fd {HandleOf(f).DangerousGetHandle()}");
+            var what = f.Path ?? (f.IsClosed ? "(closed)" : $"fd {HandleOf(f).Number}");
             return V($"#<{ClassOf(s).Real().Label}:{what}{(f.IsClosed && f.Path != null ? " (closed)" : "")}>");
         });
 
@@ -670,9 +681,9 @@ public static partial class RT
             var bytes = Files(detail, () => WithHandle(f, handle =>
             {
                 // devices and what is in /proc have no size
-                long size = RandomAccess.GetLength(handle);
+                long size = FileStatus.Of(handle).Size;
                 var part = new byte[size > 0 ? Math.Min(count, Math.Max(0, size - offset)) : Math.Min(count, 1 << 20)];
-                int n = f.Inner is UnixStream unix ? unix.ReadAt(part, offset) : RandomAccess.Read(handle, part, offset);
+                int n = ((UnixStream)f.Inner).ReadAt(part, offset);
                 return n == part.Length ? part : part[..n];
             }));
             return AtEndIfEmpty(buffer, bytes, count);
@@ -766,7 +777,12 @@ public static partial class RT
             f.CheckHasPositions(detail);
             Files(detail, () => WithHandle(f, handle =>
             {
-                RandomAccess.Write(handle, text.Sp, offset);
+                unsafe
+                {
+                    fixed (byte* at = text.Sp)
+                        if (UnixStream.TransferAt(handle, at, (nuint)text.L, (nuint)text.L, offset, true) is < 0 and var error)
+                            throw new IOException(null, (int)-error);
+                }
                 return 0;
             }));
             return (long)text.L;
@@ -778,8 +794,9 @@ public static partial class RT
                 f.FlushOutput();
                 Files($"@ rb_io_{n} - {f.Path}", () => WithHandle(f, handle =>
                 {
-                    RandomAccess.FlushToDisk(handle);
-                    return 0;
+                    int error = SystemCalls.Sync(handle) == 0 ? 0 : Marshal.GetLastPInvokeError();
+                    // not every file is on a disk, or on one that can change
+                    return error is 0 or 22 or 30 ? 0 : throw new IOException(null, error); // EINVAL, EROFS
                 }));
                 return 0L;
             });
@@ -815,10 +832,7 @@ public static partial class RT
         // encodings
         D0(io, "binmode", s =>
         {
-            var f = OpenFileOf(s);
-            f.Reencode(REnc.Binary, null, null, false);
-            f.Binary = true;
-            Keep(s, f);
+            MakeBinary(s);
             return s;
         });
         D0(io, "binmode?", s => OpenFileOf(s).Binary);
@@ -849,7 +863,7 @@ public static partial class RT
             SetEncodings(next, external, wanted);
             CheckNewlines(f.Reads, f.Binary, next.Enc, next.Outside);
             OpenMode.CheckNewlineOptions(options, f.Binary);
-            f.Reencode(next.Enc, next.Outside, mode.Conversion, f.Universal || mode.Universal);
+            f.Reencode(next.Enc, next.Outside, mode.Conversion, f.Universal || mode.Universal, mode.EndsAfter(f.Ends, next.Outside != null));
             Keep(s, f);
             return s;
         });
@@ -882,18 +896,16 @@ public static partial class RT
             int operation = (int)ToLong(a);
             var f = OpenFileOf(s);
             f.FlushOutput();
-            if (OperatingSystem.IsWindows())
-                throw NotHere("flock");
             bool waits = (operation & LockNoWait) == 0;
             int error = WithHandle(f, handle =>
             {
-                int Try(int how) => UnixLock(handle, how) == 0 ? 0 : Marshal.GetLastPInvokeError();
+                int Try(int how) => SystemCalls.Lock(handle, how) == 0 ? 0 : Marshal.GetLastPInvokeError();
                 int error;
                 if (waits && SlowCall.Useful)
                 {
                     error = Try(operation | LockNoWait);
                     // whoever is interrupted has no lock, not even the one that this should have replaced: the system takes that first
-                    return error == SystemCalls.Again ? SlowCall.Run(() => UnixLock(handle, operation), _ => UnixLock(handle, Unlock)) is (< 0, var n) ? n : 0 : error;
+                    return error == SystemCalls.Again ? SlowCall.Run(() => SystemCalls.Lock(handle, operation), _ => SystemCalls.Lock(handle, Unlock)) is (< 0, var n) ? n : 0 : error;
                 }
                 while ((error = Try(operation)) == 4) { } // EINTR
                 return error;

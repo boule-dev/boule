@@ -1,5 +1,9 @@
 # What CRuby has in ext/socket/*.c. The system calls are in Sockets.cs, and the Ruby part of the library is CRuby's own socket.rb.
-require RUBY_PLATFORM.include?("darwin") ? "boule/socket_macos" : "boule/socket_linux"
+require case RUBY_PLATFORM
+        when /darwin/ then "boule/socket_macos"
+        when /mingw/ then "boule/socket_windows"
+        else "boule/socket_linux"
+        end
 
 class BasicSocket < IO; end
 class IPSocket < BasicSocket; end
@@ -39,13 +43,15 @@ module Boule
 
     # What differs between the systems. On macOS an address starts with its size and its family, a byte each, on Linux with the family alone.
     MAC = RUBY_PLATFORM.include?("darwin")
+    WINDOWS = RUBY_PLATFORM.include?("mingw")
     SOCKET = Socket::SOL_SOCKET
     NUMERIC = Socket::NI_NUMERICHOST | Socket::NI_NUMERICSERV
     PATH_ROOM = MAC ? 104 : 108 # in struct sockaddr_un
     CONTROL_HEAD = MAC ? 12 : 16 # the size of struct cmsghdr
     AGAIN = Errno::EAGAIN::Errno
-    LINK = MAC ? Socket::AF_LINK : Socket::AF_PACKET
-    TIME = MAC ? "ql" : "qq" # struct timeval
+    LINK = MAC ? Socket::AF_LINK : WINDOWS ? nil : Socket::AF_PACKET
+    LINGER = WINDOWS ? "SS" : "ii" # struct linger
+    TIME = MAC ? "ql" : WINDOWS ? "ll" : "qq" # struct timeval
 
     class << self
       # ---- numbers and names
@@ -129,7 +135,7 @@ module Boule
       def fail_with(error, what) = raise(SystemCallError.new(what, error))
 
       def fail_to_resolve(what, code, error)
-        fail_with(error, what) if code == Socket::EAI_SYSTEM && error != 0
+        fail_with(error, what) if !WINDOWS && code == Socket::EAI_SYSTEM && error != 0
         problem = Socket::ResolutionError.new("#{what}: #{gai_strerror(code)}")
         problem.instance_variable_set(:@error_code, code)
         raise problem
@@ -196,7 +202,7 @@ module Boule
         end
         found = getaddrinfo(name, service, family, type, protocol, flags, timeout)
         raise IO::TimeoutError, "user specified timeout for #{host} port #{port}" unless found
-        add_kinds(found, type) if MAC && Array === found[0]
+        add_kinds(found, type) if (MAC || WINDOWS) && Array === found[0]
         if Array === found[0]
           found.each { |parts| parts[3].bytesplice(2, 2, raw) } if raw
           return found
@@ -205,7 +211,7 @@ module Boule
         fail_to_resolve(what, *found)
       end
 
-      # macOS leaves the type and the protocol out if there is no service
+      # macOS and Windows leave the type and the protocol out if there is no service
       def add_kinds(found, type)
         found.each do |parts|
           parts[1] = type if parts[1] == 0
@@ -801,7 +807,7 @@ class Socket
 
       def linger(on, seconds)
         on = Integer.try_convert(on) || (on ? 1 : 0)
-        new(AF_UNSPEC, SOL_SOCKET, SO_LINGER, [on, Primitive.int(seconds)].pack("ii"))
+        new(AF_UNSPEC, SOL_SOCKET, SO_LINGER, [on, Primitive.int(seconds)].pack(Sock::LINGER))
       end
 
       def ipv4_multicast_loop(value) = int(AF_INET, IPPROTO_IP, IP_MULTICAST_LOOP, value)
@@ -825,7 +831,7 @@ class Socket
 
     def linger
       raise TypeError, "linger socket option expected" unless @level == SOL_SOCKET && @optname == SO_LINGER
-      on, seconds = __sized(8, "struct linger").unpack("ii")
+      on, seconds = __sized(Sock::WINDOWS ? 4 : 8, "struct linger").unpack(Sock::LINGER)
       [on == 0 ? false : on == 1 ? true : on, seconds]
     end
 
@@ -848,7 +854,7 @@ class Socket
       raise TypeError, "size differ.  expected as sizeof(#{type})=#{size} but #{@data.bytesize}"
     end
 
-    PEER = Sock::MAC ? nil : SO_PEERCRED
+    PEER = Sock::MAC || Sock::WINDOWS ? nil : SO_PEERCRED
     private_constant :PEER
 
     # struct xucred
@@ -871,8 +877,8 @@ class Socket
         when SO_ERROR then number && "#{SystemCallError.new(number).message} (#{number})"
         when SO_TYPE then number && (Sock.name("SOCK_", number) || number)
         when SO_LINGER
-          return if size != 8
-          on, seconds = @data.unpack("ii")
+          return if size != (Sock::WINDOWS ? 4 : 8)
+          on, seconds = @data.unpack(Sock::LINGER)
           "#{on == 0 ? "off" : on == 1 ? "on" : "on(#{on})"} #{seconds}sec"
         when SO_RCVTIMEO, SO_SNDTIMEO then size == 16 ? "%d.%06dsec" % @data.unpack(Sock::TIME) : nil
         when PEER then size == 12 ? "pid=%d euid=%d egid=%d (ucred)" % @data.unpack("III") : nil
@@ -914,7 +920,7 @@ class Socket
 
       def unix_rights(*files)
         files.each { |file| raise TypeError, "IO expected" unless IO === file }
-        result = new(AF_UNIX, SOL_SOCKET, SCM_RIGHTS, files.map(&:fileno).pack("i*"))
+        result = new(AF_UNIX, SOL_SOCKET, RIGHTS, files.map(&:fileno).pack("i*"))
         result.instance_variable_set(:@unix_rights, files)
         result
       end
@@ -938,10 +944,10 @@ class Socket
       end
     end
 
-    # macOS does not have these
-    NANOSECONDS = Sock::MAC ? nil : SCM_TIMESTAMPNS
-    CREDENTIALS = Sock::MAC ? nil : SCM_CREDENTIALS
-    private_constant :NANOSECONDS, :CREDENTIALS
+    # those that a system does not have are nil
+    RIGHTS, TIMESTAMP, NANOSECONDS, CREDENTIALS =
+      %i[SCM_RIGHTS SCM_TIMESTAMP SCM_TIMESTAMPNS SCM_CREDENTIALS].map { |name| Socket.const_get(name) if Socket.const_defined?(name) }
+    private_constant :RIGHTS, :TIMESTAMP, :NANOSECONDS, :CREDENTIALS
 
     def initialize(family, level, type, data)
       @family = Sock.family(family)
@@ -964,13 +970,13 @@ class Socket
     end
 
     def unix_rights
-      raise TypeError, "SCM_RIGHTS ancillary data expected" unless @level == SOL_SOCKET && @type == SCM_RIGHTS
+      raise TypeError, "SCM_RIGHTS ancillary data expected" unless @level == SOL_SOCKET && @type == RIGHTS
       @unix_rights
     end
 
     def timestamp
       if @level == SOL_SOCKET && @data.bytesize == 16
-        return Time.at(*@data.unpack(Sock::TIME)) if @type == SCM_TIMESTAMP
+        return Time.at(*@data.unpack(Sock::TIME)) if @type == TIMESTAMP
         return Time.at(*@data.unpack("qq"), :nsec) if @type == NANOSECONDS
       end
       raise TypeError, "timestamp ancillary data expected"
@@ -1005,9 +1011,9 @@ class Socket
       size = @data.bytesize
       if @level == SOL_SOCKET
         case @type
-        when SCM_TIMESTAMP then size == 16 ? timestamp.strftime("%F %T.%6N") : nil
+        when TIMESTAMP then size == 16 ? timestamp.strftime("%F %T.%6N") : nil
         when NANOSECONDS then size == 16 ? timestamp.strftime("%F %T.%9N") : nil
-        when SCM_RIGHTS then size > 0 && size % 4 == 0 ? @data.unpack("i*").join(" ") : nil
+        when RIGHTS then size > 0 && size % 4 == 0 ? @data.unpack("i*").join(" ") : nil
         when CREDENTIALS then size == 12 ? "pid=%d uid=%d gid=%d (ucred)" % @data.unpack("III") : nil
         end
       elsif @family == AF_INET && @level == IPPROTO_IP && @type == IP_PKTINFO && size == 12
@@ -1064,7 +1070,7 @@ class Socket
       @name, @flags = name, flags
       @addr, @netmask, other = addresses.map { |x| x && Addrinfo.new(x, Sock.family_of(x)) }
       @broadaddr = flags & IFF_BROADCAST != 0 ? other : nil
-      @dstaddr = flags & IFF_POINTOPOINT != 0 ? other : nil
+      @dstaddr = !Sock::WINDOWS && flags & IFF_POINTOPOINT != 0 ? other : nil
     end
   end
 end
@@ -1155,6 +1161,7 @@ end
 
 class UNIXSocket
   def getpeereid
+    raise NotImplementedError, "getpeereid() function is unimplemented on this machine" if Sock::WINDOWS
     # struct xucred of macOS, or struct ucred of Linux
     return Sock.check(Sock.getsockopt(self, 0, Socket::LOCAL_PEERCRED, 76), "getpeereid(3)").unpack("x4Ix4I") if Sock::MAC
     Sock.check(Sock.getsockopt(self, Sock::SOCKET, Socket::SO_PEERCRED, 12), "getsockopt(SO_PEERCRED)").unpack("@4II")

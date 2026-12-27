@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 
 namespace Boule.Runtime;
 
@@ -14,11 +13,11 @@ sealed class IoWait : IDisposable
     static readonly List<IoWait> all = [];
     static volatile bool some;
 
-    readonly List<(IoFile File, SafeFileHandle Handle, int Events)> wanted = [];
+    readonly List<(IoFile File, Descriptor Handle, int Events)> wanted = [];
     readonly ThreadObj thread = ThreadObj.Known;
 
     /// <returns>A number for Seen.</returns>
-    public int Add(IoFile file, SafeFileHandle handle, int events)
+    public int Add(IoFile file, Descriptor handle, int events)
     {
         bool held = false;
         try
@@ -64,7 +63,7 @@ sealed class IoWait : IDisposable
     {
         files = new UnixStream.Waiting[wanted.Count + 1];
         for (int i = 0; i < wanted.Count; i++)
-            files[i] = new() { File = (int)wanted[i].Handle.DangerousGetHandle(), Events = (short)wanted[i].Events };
+            files[i] = new() { File = wanted[i].Handle.Number, Events = (short)wanted[i].Events };
         lock (all)
         {
             all.Add(this);
@@ -123,7 +122,7 @@ public static partial class RT
 
     static RubyError WouldBlock(bool reads)
     {
-        var e = Err(reads ? readWouldBlock : writeWouldBlock, $"{Marshal.GetPInvokeErrorMessage(SystemCalls.Again)} - {(reads ? "read" : "write")} would block");
+        var e = Err(reads ? readWouldBlock : writeWouldBlock, $"{SystemCalls.Message(SystemCalls.Again)} - {(reads ? "read" : "write")} would block");
         IvPut(e.Exc, "@__errno", (long)SystemCalls.Again);
         return e;
     }
@@ -147,8 +146,6 @@ public static partial class RT
 
     static Value Select(Value[] a)
     {
-        if (OperatingSystem.IsWindows())
-            throw NotHere("select");
         var limit = a.Length > 3 ? a[3] : Nil;
         double seconds = limit.IsNil || limit.IsFlo && double.IsPositiveInfinity(limit.D) ? double.PositiveInfinity : Interval(limit);
         // the objects of the program, and their numbers in the IoWait
@@ -191,8 +188,6 @@ public static partial class RT
     /// <summary>Waits for one IO. Returns the events that have come, or 0 if the time is over.</summary>
     internal static int WaitForIo(Value io, int events, Value limit)
     {
-        if (OperatingSystem.IsWindows())
-            throw NotHere("wait");
         long end = limit.IsNil ? ThreadObj.Never : ThreadObj.In(Interval(limit));
         var file = OpenFileOf(io);
         using var wait = new IoWait();

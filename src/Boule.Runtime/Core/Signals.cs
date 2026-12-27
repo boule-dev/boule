@@ -21,7 +21,9 @@ static class Signals
     /// <summary>What Handlers has for trap("INT", "EXIT").</summary>
     static readonly object exit = new();
 
-    const int Count = 65; // NSIG
+    const int Count = 65, // NSIG
+        Interrupt = 2, // SIGINT
+        Terminate = 15; // SIGTERM
 
     static readonly Reaction[] reactions = new Reaction[Count]; // lock it to change anything here
 
@@ -197,9 +199,14 @@ static class Signals
             case Reaction.Catch when registrations[signal] == null:
                 if (IsIgnored(signal)) // .NET would leave it so
                     Replace(signal, ByDefault);
+                if (!Unix && signal is not (Interrupt or Terminate)) // only the program itself can send it
+                    break;
                 try
                 {
-                    registrations[signal] = PosixSignalRegistration.Create((PosixSignal)signal, c => Arrived(signal, c));
+                    registrations[signal] = PosixSignalRegistration.Create(
+                        Unix ? (PosixSignal)signal : signal == Interrupt ? PosixSignal.SIGINT : PosixSignal.SIGTERM,
+                        c => Arrived(signal, c)
+                    );
                 }
                 catch (Exception e) when (e is IOException or ArgumentException or PlatformNotSupportedException)
                 {
@@ -338,7 +345,7 @@ static class Signals
     /// <summary>For Process.kill with the own process: true if there is nothing left to do, because the program itself reacts, or ignores it.</summary>
     internal static bool SendToSelf(int signal)
     {
-        if (signal is <= 0 or >= Count || ThreadObj.Current != ThreadObj.Main && signal != shared)
+        if (signal is <= 0 or >= Count || Unix && ThreadObj.Current != ThreadObj.Main && signal != shared)
             return false;
         if (SignalName(signal) is "SEGV" or "BUS" or "KILL" or "ILL" or "FPE" or "STOP")
             return false;

@@ -478,7 +478,7 @@ public static partial class RT
         if (OperatingSystem.IsWindows())
             throw NotHere("map");
         bool alone = (wanted & BufferObj.Private) != 0;
-        NativeMemoryBlock Map(Microsoft.Win32.SafeHandles.SafeFileHandle handle) =>
+        NativeMemoryBlock Map(Descriptor handle) =>
             NativeMemoryBlock.Map(handle, offset, size, (wanted & BufferObj.ReadOnly) == 0, !alone)
             ?? throw SystemError(System.Runtime.InteropServices.Marshal.GetLastPInvokeError(), "- io_buffer_map_file:mmap");
         NativeMemoryBlock memory;
@@ -486,7 +486,7 @@ public static partial class RT
             memory = WithHandle(OpenFileOf(io), Map);
         else if (Responds(a[0], "fileno"))
         {
-            using var handle = new Microsoft.Win32.SafeHandles.SafeFileHandle(ToInt(Send(a[0], "fileno")), false);
+            using var handle = new Descriptor(ToInt(Send(a[0], "fileno")), false);
             memory = Map(handle);
         }
         else

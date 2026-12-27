@@ -6,7 +6,7 @@
     <PlatformTarget>AnyCPU</PlatformTarget>
     <!-- the machine that builds; crossgen2 runs on it, and can make code for the other architecture -->
     <BuildRid>$(NETCoreSdkPortableRuntimeIdentifier)</BuildRid>
-    <NativeRids>;linux-x64;linux-arm64;osx-x64;osx-arm64;</NativeRids>
+    <NativeRids>;linux-x64;linux-arm64;osx-x64;osx-arm64;win-x64;win-arm64;</NativeRids>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Build/Boule.Build.csproj" />
@@ -70,8 +70,9 @@
       <P>$([System.IO.Path]::GetFullPath('$(PublishDir)'))</P>
       <I>$([System.IO.Path]::GetFullPath('$(OutDir)'))</I>
       <Cg>$(NuGetPackageRoot)/microsoft.netcore.app.crossgen2.$(BuildRid)/$(BundledNETCoreAppPackageVersion)/tools/crossgen2</Cg>
+      <TargetSystem>$(RuntimeIdentifier.Split('-')[0].Replace('win', 'windows'))</TargetSystem>
       <Ours>@(BouleAssembly->'--inputbubbleref "$(I)%(Identity)" -r "$(I)%(Identity)"', ' ')</Ours>
-      <Bubble>--inputbubble --compilebubblegenerics $(Ours) --inputbubbleref "$(P)System*.dll" --inputbubbleref "$(P)Microsoft*.dll" -r "$(P)System*.dll" -r "$(P)Microsoft*.dll" --targetos $(RuntimeIdentifier.Split('-')[0]) --targetarch $(RuntimeIdentifier.Split('-')[1]) -O</Bubble>
+      <Bubble>--inputbubble --compilebubblegenerics $(Ours) --inputbubbleref "$(P)System*.dll" --inputbubbleref "$(P)Microsoft*.dll" -r "$(P)System*.dll" -r "$(P)Microsoft*.dll" --targetos $(TargetSystem) --targetarch $(RuntimeIdentifier.Split('-')[1]) -O</Bubble>
     </PropertyGroup>
     <Exec
       Command="&quot;$(Cg)&quot; &quot;$(I)%(BouleAssembly.Identity)&quot; $(Bubble) -o &quot;$(P)%(BouleAssembly.Identity)&quot;"
@@ -89,20 +90,22 @@
   <Target Name="FindNativeLibraries" BeforeTargets="PrepareForPublish" Condition="'$(RuntimeIdentifier)'!='' and '$(RuntimeIdentifier)'!='$(BuildRid)'">
     <Error
       Condition="!$(NativeRids.Contains(';$(RuntimeIdentifier);'))"
-      Text="Cannot publish for $(RuntimeIdentifier) on $(BuildRid). Only Linux and macOS, x64 and arm64, can be made on another machine."
+      Text="Cannot publish for $(RuntimeIdentifier) on $(BuildRid). Only Linux, macOS and Windows, x64 and arm64, can be made on another machine."
     />
     <PropertyGroup>
       <TargetNative>$(MSBuildThisFileDirectory)../../artifacts/native/$(RuntimeIdentifier)/</TargetNative>
+      <TargetPrefix Condition="!$(RuntimeIdentifier.StartsWith('win-'))">lib</TargetPrefix>
       <TargetExtension>so</TargetExtension>
       <TargetExtension Condition="$(RuntimeIdentifier.StartsWith('osx-'))">dylib</TargetExtension>
+      <TargetExtension Condition="$(RuntimeIdentifier.StartsWith('win-'))">dll</TargetExtension>
     </PropertyGroup>
     <Error
-      Condition="!Exists('$(TargetNative)libprism.$(TargetExtension)') or !Exists('$(TargetNative)librbs.$(TargetExtension)')"
+      Condition="!Exists('$(TargetNative)$(TargetPrefix)prism.$(TargetExtension)') or !Exists('$(TargetNative)$(TargetPrefix)rbs.$(TargetExtension)')"
       Text="The C libraries for $(RuntimeIdentifier) are missing. Run eng/build-prism.sh $(RuntimeIdentifier) and eng/build-rbs.sh $(RuntimeIdentifier) first."
     />
   </Target>
   <Target Name="PublishNativeLibraries" AfterTargets="Publish" Condition="'$(TargetNative)'!=''">
-    <Copy SourceFiles="$(TargetNative)libprism.$(TargetExtension);$(TargetNative)librbs.$(TargetExtension)" DestinationFolder="$(PublishDir)" />
+    <Copy SourceFiles="$(TargetNative)$(TargetPrefix)prism.$(TargetExtension);$(TargetNative)$(TargetPrefix)rbs.$(TargetExtension)" DestinationFolder="$(PublishDir)" />
   </Target>
 
   <!-- publish only copies files that are newer, so in the directory of another platform it would keep some of that one's -->

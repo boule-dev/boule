@@ -39,6 +39,9 @@ public static partial class RT
         [DllImport("libc")]
         public static extern uint umask(uint mask);
 
+        [DllImport("ucrtbase")]
+        public static extern uint _umask(uint mask);
+
         [DllImport("libc", SetLastError = true)]
         public static extern int faccessat(int directory, string path, int mode, int flags);
 
@@ -52,7 +55,7 @@ public static partial class RT
         public static extern int symlink([MarshalAs(UnmanagedType.LPUTF8Str)] string to, [MarshalAs(UnmanagedType.LPUTF8Str)] string link);
 
         [DllImport("libc", SetLastError = true)]
-        public static extern int fchown(Microsoft.Win32.SafeHandles.SafeFileHandle file, uint user, uint group);
+        public static extern int fchown(Descriptor file, uint user, uint group);
 
         [DllImport("libc", SetLastError = true)]
         public static extern int chmod(string path, uint mode);
@@ -61,7 +64,7 @@ public static partial class RT
         public static extern int lchmod(string path, uint mode);
 
         [DllImport("libc", SetLastError = true)]
-        public static extern int fchmod(Microsoft.Win32.SafeHandles.SafeFileHandle file, uint mode);
+        public static extern int fchmod(Descriptor file, uint mode);
 
         [DllImport("libc", SetLastError = true)]
         public static extern int link(string from, string to);
@@ -94,7 +97,7 @@ public static partial class RT
 
     static bool MayAccess(string path, int mode, bool real) =>
         OperatingSystem.IsWindows()
-            ? Exists(path) && (mode != MayWrite || (File.GetAttributes(path) & FileAttributes.ReadOnly) == 0)
+            ? FileStatus.Of(path) is { Error: 0 } status && (status.Mode & mode << 6) != 0
             : NativeFile.faccessat(NativeFile.CurrentDirectory, path, mode, real ? 0 : NativeFile.Effective) == 0;
 
     static bool IsInGroup(uint group)
@@ -111,7 +114,7 @@ public static partial class RT
     {
         if (s.More == null) // it is not known whose the file is
             return (s.Mode & mode << 6) != 0;
-        var user = real ? NativeFile.getuid() : NativeFile.geteuid();
+        var user = OperatingSystem.IsWindows() ? 0 : real ? NativeFile.getuid() : NativeFile.geteuid(); // CRuby's is 0 there, too
         return user == 0 ? mode != MayExecute || (s.Mode & 0x49) != 0
             : s.More.User == user ? (s.Mode & mode << 6) != 0
             : IsInGroup(s.More.Group) ? (s.Mode & mode << 3) != 0
@@ -203,14 +206,12 @@ public static partial class RT
         new("gid", s => (long)NumbersOf(s, "gid").Group),
         new("rdev", s => NumbersOf(s, "rdev").Is.Number),
         new("size", s => s.Size),
-        new("blksize", s => (long)NumbersOf(s, "blksize").BlockSize),
-        new("blocks", s => NumbersOf(s, "blocks").Blocks),
+        new("blksize", s => OperatingSystem.IsWindows() ? Nil : (long)NumbersOf(s, "blksize").BlockSize),
+        new("blocks", s => OperatingSystem.IsWindows() ? Nil : NumbersOf(s, "blocks").Blocks),
     ];
 
     static FileStatus StatusOf(IoFile file) =>
-        !OperatingSystem.IsWindows() ? WithHandle(file, FileStatus.Of)
-        : file.Path is { } path ? FileStatus.Of(path)
-        : throw NotHere("fstat");
+        WithHandle(file, FileStatus.Of);
 
     /// <summary>The status of the file with that name, or of an open IO.</summary>
     static FileStatus StatusOf(Value v) =>
@@ -264,15 +265,14 @@ public static partial class RT
                 a[2..],
                 path => NativeFile.utimensat(NativeFile.CurrentDirectory, path, times, follow ? 0 : NativeFile.NoFollow)
             );
-        if (!follow)
-            throw NotHere("lutime");
         DateTime At(int n) =>
             times == null ? DateTime.UtcNow : DateTime.UnixEpoch.AddSeconds(times[n].Seconds).AddTicks(times[n].Nanoseconds / 100);
         foreach (var path in Array.ConvertAll(a[2..], ToPath))
             Files("@ apply2files - " + path, () =>
             {
-                File.SetLastAccessTimeUtc(path, At(0));
-                File.SetLastWriteTimeUtc(path, At(1));
+                FileSystemInfo info = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+                info.LastAccessTimeUtc = At(0);
+                info.LastWriteTimeUtc = At(1);
             });
         return (long)a.Length - 2;
     }
@@ -379,7 +379,7 @@ public static partial class RT
             var (user, group) = (OwnerNumber(a[0]), OwnerNumber(a[1]));
             var open = OpenFileOf(s);
             if (OperatingSystem.IsWindows())
-                throw NotHere("chown");
+                return 0L; // CRuby does nothing there, either
             return WithHandle(open, h => NativeFile.fchown(h, user, group) == 0 ? 0 : Marshal.GetLastPInvokeError()) is not 0 and var error
                 ? throw SystemError(error, "@ rb_file_chown - " + open.Path)
                 : 0L;
@@ -396,17 +396,17 @@ public static partial class RT
         DA(f, "lchmod", 1, -1, (s, b, a) =>
         {
             uint mode = ToUInt(a[0]);
-            return OperatingSystem.IsWindows() ? throw NotHere("lchmod") : ToFiles(a[1..], path => NativeFile.lchmod(path, mode));
+            return ToFiles(a[1..], path => NativeFile.lchmod(path, mode));
         });
         DA(f, "chown", 2, -1, (s, b, a) =>
         {
             var (user, group) = (OwnerNumber(a[0]), OwnerNumber(a[1]));
-            return OperatingSystem.IsWindows() ? throw NotHere("chown") : ToFiles(a[2..], path => NativeFile.chown(path, user, group));
+            return ToFiles(a[2..], path => OperatingSystem.IsWindows() ? 0 : NativeFile.chown(path, user, group)); // CRuby does nothing there, either
         });
         DA(f, "lchown", 2, -1, (s, b, a) =>
         {
             var (user, group) = (OwnerNumber(a[0]), OwnerNumber(a[1]));
-            return OperatingSystem.IsWindows() ? throw NotHere("lchown") : ToFiles(a[2..], path => NativeFile.lchown(path, user, group));
+            return ToFiles(a[2..], path => NativeFile.lchown(path, user, group));
         });
         DA(f, "utime", 2, -1, (s, b, a) => SetTimes(a, true));
         DA(f, "lutime", 2, -1, (s, b, a) => SetTimes(a, false));
@@ -428,8 +428,6 @@ public static partial class RT
         {
             uint mode = a.Length > 1 ? ToUInt(a[1]) : DefaultPermissions;
             var path = ToPath(a[0]);
-            if (OperatingSystem.IsWindows())
-                throw NotHere("mkfifo");
             return NativeFile.mkfifo(path, mode) == 0
                 ? 0L
                 : throw SystemError(Marshal.GetLastPInvokeError(), "@ rb_file_s_mkfifo - " + path);
@@ -437,14 +435,12 @@ public static partial class RT
         DA(f, "umask", 0, 1, (s, b, a) =>
         {
             uint mask = a.Length > 0 ? ToUInt(a[0]) : 0;
-            if (OperatingSystem.IsWindows())
-                throw NotHere("umask");
             // there is only one per process, and no way to read it without changing it
             lock (f)
             {
-                uint old = NativeFile.umask(mask);
+                uint old = OperatingSystem.IsWindows() ? NativeFile._umask(mask) : NativeFile.umask(mask);
                 if (a.Length == 0)
-                    NativeFile.umask(old);
+                    _ = OperatingSystem.IsWindows() ? NativeFile._umask(old) : NativeFile.umask(old);
                 return (long)old;
             }
         });

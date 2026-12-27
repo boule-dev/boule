@@ -1167,6 +1167,7 @@ public static partial class RT
                                 or "universal_newline"
                                 or "crlf_newline"
                                 or "cr_newline"
+                                or "lf_newline"
                         }
                 );
         if (

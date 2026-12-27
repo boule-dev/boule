@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Net;
+using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using Boule.Runtime;
 using static Boule.Runtime.RT;
@@ -9,7 +10,7 @@ namespace Boule.StandardLibrary;
 // Names of hosts, services and network interfaces. The C library looks them up, so that its configuration counts.
 static unsafe partial class Sockets
 {
-    /// <summary>The struct addrinfo. macOS has the address and the name the other way round.</summary>
+    /// <summary>The struct addrinfo. macOS and Windows have the address and the name the other way round.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct AddressInfo
     {
@@ -21,8 +22,8 @@ static unsafe partial class Sockets
         readonly byte* first,
             second;
         public AddressInfo* Next;
-        public readonly byte* Address => mac ? second : first;
-        public readonly byte* Name => mac ? first : second;
+        public readonly byte* Address => mac || windows ? second : first;
+        public readonly byte* Name => mac || windows ? first : second;
     }
 
     /// <summary>The struct servent.</summary>
@@ -31,8 +32,9 @@ static unsafe partial class Sockets
     {
         public byte* Name;
         public byte** Others;
-        public int Port;
-        public byte* Protocol;
+        readonly nint first,
+            second; // the port and the protocol, on Windows the other way round
+        public readonly ushort Port => BinaryPrimitives.ReverseEndianness((ushort)(windows ? second : first));
     }
 
     /// <summary>The struct hostent.</summary>
@@ -41,9 +43,11 @@ static unsafe partial class Sockets
     {
         public byte* Name;
         public byte** Others;
-        public int Family,
-            Size;
+        readonly int first,
+            second;
         public byte** Addresses;
+        public readonly int Family => windows ? first & 0xffff : first;
+        public readonly int Size => windows ? first >> 16 : second;
     }
 
     /// <summary>The struct ifaddrs.</summary>
@@ -117,6 +121,22 @@ static unsafe partial class Sockets
     static Value Text(byte[] text) => text == null ? Nil : new RString(text) { Enc = REnc.Binary };
 
     /// <summary>
+    /// Whether .NET can start a thread, which takes two descriptors for a moment. Trying it is not the way to find out: with no descriptors left,
+    /// throwing an exception can go on forever, because the library that looks at the stack wants a pipe.
+    /// </summary>
+    static bool RoomForThread()
+    {
+        var ends = stackalloc int[2];
+        bool collected = false;
+        while (SystemCalls.Pipe(ends) != 0)
+            if (!FreeDescriptors(Marshal.GetLastPInvokeError(), ref collected))
+                return false;
+        SystemCalls.Close(ends[0]);
+        SystemCalls.Close(ends[1]);
+        return true;
+    }
+
+    /// <summary>
     /// Runs a call that may ask a server, and that nothing can interrupt, in a thread of its own. If the time is over, or something
     /// interrupts the one who waits, the call goes on, and nobody uses its result.
     /// </summary>
@@ -130,6 +150,11 @@ static unsafe partial class Sockets
         }
         long end = ThreadObj.In(seconds);
         var over = new ManualResetEventSlim();
+        if (!RoomForThread())
+        {
+            call(); // better than not at all
+            return true;
+        }
         new Thread(() =>
         {
             call();
@@ -161,7 +186,7 @@ static unsafe partial class Sockets
             fixed (byte* a = name)
             fixed (byte* b = port)
                 failure = UnixAddresses(a, b, &hints, &list);
-            error = Marshal.GetLastPInvokeError();
+            error = LastError();
             if (failure != 0)
                 return;
             for (var one = list; one != null; one = one->Next)
@@ -193,7 +218,7 @@ static unsafe partial class Sockets
                 b = stackalloc byte[room];
             fixed (byte* at = given)
                 failure = UnixNames(at, given.Length, a, room, b, room, flags);
-            error = Marshal.GetLastPInvokeError();
+            error = LastError();
             if (failure == 0)
                 (host, service) = (CText(a), CText(b));
         }
@@ -243,8 +268,39 @@ static unsafe partial class Sockets
         return Bytes(new(address, size));
     }
 
+    /// <summary>What .NET knows about the network interfaces, in the form that the others have.</summary>
+    static Value InterfacesOfNet()
+    {
+        const long up = 1, // IFF_UP
+            broadcast = 2, // IFF_BROADCAST
+            loopback = 4, // IFF_LOOPBACK
+            multicast = 0x10; // IFF_MULTICAST
+        static Value Text(IPAddress address) => address == null ? Nil : Bytes(BytesOf(new IPEndPoint(address, 0).Serialize()));
+        var all = new List<Value>();
+        foreach (var one in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            bool own = one.NetworkInterfaceType == NetworkInterfaceType.Loopback;
+            long flags = (one.OperationalStatus == OperationalStatus.Up ? up : 0) | (own ? loopback : broadcast) | (one.SupportsMulticast ? multicast : 0);
+            foreach (var address in one.GetIPProperties().UnicastAddresses)
+            {
+                bool old = address.Address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
+                IPAddress last = null;
+                if (old && !own)
+                {
+                    byte[] bytes = address.Address.GetAddressBytes(),
+                        mask = address.IPv4Mask.GetAddressBytes();
+                    last = new([.. bytes.Zip(mask, (x, y) => (byte)(x | ~y))]);
+                }
+                all.Add(new RArray([new RString(one.Name), flags, Text(address.Address), Text(old ? address.IPv4Mask : null), Text(last)]));
+            }
+        }
+        return new RArray([.. all]);
+    }
+
     static Value Interfaces()
     {
+        if (windows)
+            return InterfacesOfNet();
         Interface* list;
         if (UnixInterfaces(&list) < 0)
             return Failed();
@@ -255,6 +311,14 @@ static unsafe partial class Sockets
         return new RArray([.. all]);
     }
 
+    static int IndexOf(NetworkInterface one)
+    {
+        var properties = one.GetIPProperties();
+        return one.Supports(NetworkInterfaceComponent.IPv4) ? properties.GetIPv4Properties().Index
+            : one.Supports(NetworkInterfaceComponent.IPv6) ? properties.GetIPv6Properties().Index
+            : 0;
+    }
+
     static void DefineNames(Action<string, int, Func<Value[], Value>> does)
     {
         does("getaddrinfo", 7, a => AddressesOf(
@@ -263,7 +327,7 @@ static unsafe partial class Sockets
         // whether inet_pton takes it, which knows no short forms and no zones
         does("address?", 1, a => ToStr(a[0]).ToString() is var text && !text.AsSpan().ContainsAnyExcept(addressLetters) && IPAddress.TryParse(text, out var address)
             && (text.Contains(':') || address.ToString() == text));
-        does("gai_strerror", 1, a => new RString(Marshal.PtrToStringUTF8(UnixNameError((int)ToLong(a[0])))));
+        does("gai_strerror", 1, a => new RString(windows ? Marshal.GetPInvokeErrorMessage((int)ToLong(a[0])) : Marshal.PtrToStringUTF8(UnixNameError((int)ToLong(a[0])))));
         does("gethostname", 0, a =>
         {
             const int room = 1024;
@@ -275,7 +339,7 @@ static unsafe partial class Sockets
             fixed (byte* name = CText(a[0]))
             fixed (byte* protocol = CText(a[1]))
                 lock (structs)
-                    return UnixService(name, protocol) is var found && found == null ? Nil : (long)BinaryPrimitives.ReverseEndianness((ushort)found->Port);
+                    return UnixService(name, protocol) is var found && found == null ? Nil : (long)found->Port;
         });
         does("service_at", 2, a =>
         {
@@ -311,11 +375,15 @@ static unsafe partial class Sockets
         does("interfaces", 0, a => Interfaces());
         does("interface_number", 1, a =>
         {
+            if (windows)
+                return NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(x => x.Name == a[0].O.ToString()) is { } found ? (long)IndexOf(found) : 0L;
             fixed (byte* name = CText(a[0]))
                 return (long)UnixInterfaceNumber(name);
         });
         does("interface_name", 1, a =>
         {
+            if (windows)
+                return NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(x => IndexOf(x) == ToLong(a[0])) is { } found ? new RString(found.Name) : Nil;
             const int room = 16; // IFNAMSIZ
             var name = stackalloc byte[room];
             return Text(CText(UnixInterfaceName((uint)ToLong(a[0]), name)));

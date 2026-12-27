@@ -137,6 +137,9 @@ public static partial class RT
         throw Err(CArgumentError, $"unsupported signal '{(group ? "-" : "")}SIG{bare}'");
     }
 
+    [DllImport("kernel32")]
+    static extern int GenerateConsoleCtrlEvent(uint what, uint group);
+
     internal static void Kill(int signal, int pid)
     {
         if (!OperatingSystem.IsWindows())
@@ -144,6 +147,13 @@ public static partial class RT
             // a negative signal goes to the process group
             if (NativeProcess.kill(signal < 0 ? -pid : pid, Math.Abs(signal)) != 0)
                 throw SystemError(Marshal.GetLastPInvokeError(), "");
+            return;
+        }
+        if (signal == 2)
+        {
+            const uint pressed = 1; // CTRL_BREAK_EVENT, the only one that a process group gets
+            if (GenerateConsoleCtrlEvent(pressed, (uint)pid) == 0)
+                throw SystemError(1, ""); // EPERM
             return;
         }
         if (signal is not (0 or 9))
@@ -170,12 +180,12 @@ public static partial class RT
         var p = Sing(c);
         bool unix = !OperatingSystem.IsWindows();
         D0(p, "pid", s => (long)Environment.ProcessId);
+        D0(p, "ppid", s => unix ? (long)NativeProcess.getppid() : WindowsCalls.ParentProcess());
         // on Windows there are no such numbers, and CRuby answers 0
         void Id(string name, Func<int> read)
         {
             D0(p, name, s => unix ? (long)read() : 0L);
         }
-        Id("ppid", NativeProcess.getppid);
         Id("uid", NativeProcess.getuid);
         Id("euid", NativeProcess.geteuid);
         Id("gid", NativeProcess.getgid);
@@ -209,15 +219,11 @@ public static partial class RT
             c.K[name] = infinity;
         D1(p, "getrlimit", (s, a) =>
         {
-            if (Numbered.Resources.Length == 0)
-                throw Err(CNotImpl, "getrlimit() function is unimplemented on this machine");
             Checked(NativeProcess.getrlimit(ResourceFrom(a), out var limits), "- getrlimit");
             return new RArray([Big(limits.Current), Big(limits.Maximum)]);
         });
         DA(p, "setrlimit", 2, 3, (s, b, a) =>
         {
-            if (Numbered.Resources.Length == 0)
-                throw NotHere("setrlimit");
             int resource = ResourceFrom(a[0]);
             Checked(NativeProcess.setrlimit(resource, new() { Current = LimitFrom(a[1]), Maximum = LimitFrom(a[^1]) }), "- setrlimit");
             return Nil;

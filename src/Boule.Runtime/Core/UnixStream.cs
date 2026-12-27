@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 
 namespace Boule.Runtime;
 
@@ -7,27 +6,9 @@ namespace Boule.Runtime;
 /// A file descriptor, without a buffer. FileStream keeps a position of its own, which other descriptors of the same open file and
 /// child processes would not see, and hides error numbers. An IOException from here has the error number as its HResult.
 /// </summary>
-public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
+public class UnixStream(Descriptor file, FileAccess access) : Stream
 {
     const int Interrupted = 4;
-
-    [DllImport("libc", EntryPoint = "read", SetLastError = true)]
-    static extern nint UnixRead(SafeFileHandle file, ref byte to, nint count);
-
-    [DllImport("libc", EntryPoint = "write", SetLastError = true)]
-    static extern nint UnixWrite(SafeFileHandle file, ref byte from, nint count);
-
-    [DllImport("libc", EntryPoint = "lseek", SetLastError = true)]
-    static extern long UnixSeek(SafeFileHandle file, long offset, int whence);
-
-    [DllImport("libc", EntryPoint = "ftruncate", SetLastError = true)]
-    static extern int UnixTruncate(SafeFileHandle file, long length);
-
-    [DllImport("libc", EntryPoint = "pread", SetLastError = true)]
-    static extern nint UnixReadAt(SafeFileHandle file, ref byte to, nint count, long offset);
-
-    [DllImport("libc", EntryPoint = "pwrite", SetLastError = true)]
-    static extern nint UnixWriteAt(SafeFileHandle file, ref byte from, nint count, long offset);
 
     static int UnixControl(int file, int command, int argument) => SystemCalls.Control(file, command, argument);
 
@@ -51,7 +32,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     /// <summary>A pipe that wakes those who wait. Closing its second end does that, for all of them and for good.</summary>
     internal sealed class Alarm : IDisposable
     {
-        public readonly SafeFileHandle Waits,
+        public readonly Descriptor Waits,
             Rings;
 
         public unsafe Alarm()
@@ -68,14 +49,14 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         public void Ring()
         {
             if (Rings != null && Interlocked.Exchange(ref rung, 1) == 0) // or the pipe could become full
-                UnixWrite(Rings, ref MemoryMarshal.GetReference("!"u8), 1);
+                SystemCalls.Write(Rings, ref MemoryMarshal.GetReference("!"u8), 1);
         }
 
         /// <summary>After Ring. Only for the one who waits, and only when poll says that there is something.</summary>
         public void Quiet()
         {
             Span<byte> rings = stackalloc byte[64];
-            UnixRead(Waits, ref rings[0], rings.Length);
+            SystemCalls.Read(Waits, ref rings[0], rings.Length);
             Volatile.Write(ref rung, 0);
         }
 
@@ -90,7 +71,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     volatile bool woken;
     bool? waits; // whether reading and writing may wait: not for files
 
-    public readonly SafeFileHandle Handle = file;
+    public readonly Descriptor Handle = file;
 
     /// <summary>How many seconds Read and Write wait before they throw a TimeoutException.</summary>
     public double Patience = double.PositiveInfinity;
@@ -103,17 +84,17 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
 
     /// <summary>Reads once, as the system does it. A negative number is that of an error.</summary>
     protected virtual nint Take(Span<byte> to) =>
-        UnixRead(Handle, ref MemoryMarshal.GetReference(to), to.Length) is >= 0 and var n ? n : -Marshal.GetLastPInvokeError();
+        SystemCalls.Read(Handle, ref MemoryMarshal.GetReference(to), to.Length) is >= 0 and var n ? n : -Marshal.GetLastPInvokeError();
 
     /// <summary>Writes once, in the same way.</summary>
     protected virtual nint Give(ReadOnlySpan<byte> from) =>
-        UnixWrite(Handle, ref MemoryMarshal.GetReference(from), from.Length) is >= 0 and var n ? n : -Marshal.GetLastPInvokeError();
+        SystemCalls.Write(Handle, ref MemoryMarshal.GetReference(from), from.Length) is >= 0 and var n ? n : -Marshal.GetLastPInvokeError();
 
     /// <summary>A stream of the same kind for another descriptor that stands for the same.</summary>
-    internal virtual UnixStream Like(SafeFileHandle other, FileAccess access) => new(other, access);
+    internal virtual UnixStream Like(Descriptor other, FileAccess access) => new(other, access);
 
     /// <summary>The descriptor for somebody who closes it from now on, in place of this stream.</summary>
-    internal virtual SafeFileHandle HandOver() => Handle;
+    internal virtual Descriptor HandOver() => Handle;
 
     /// <summary>Whether the descriptor is closed when nobody uses this any more.</summary>
     internal virtual void CloseWhenLost(bool closes)
@@ -124,7 +105,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
             GC.SuppressFinalize(Handle);
     }
 
-    static IOException Failure(int error) => new(Marshal.GetPInvokeErrorMessage(error), error);
+    static IOException Failure(int error) => new(SystemCalls.Message(error), error);
 
     /// <summary>Makes the threads that wait in Read and Write return, with nothing done. Until Resume, others do not wait either.</summary>
     public void Wake()
@@ -159,7 +140,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         if (Listens)
             return !woken;
         Span<Waiting> files = stackalloc Waiting[3];
-        files[0] = new() { File = (int)Handle.DangerousGetHandle(), Events = events };
+        files[0] = new() { File = Handle.Number, Events = events };
         if (Poll(files[..1], 0) > 0)
             return !woken;
         if (alarm == null)
@@ -193,13 +174,15 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         return false;
     }
 
-    static Waiting NumberOf(SafeFileHandle alarm) =>
-        new() { File = alarm == null ? -1 : (int)alarm.DangerousGetHandle(), Events = Readable }; // poll passes over negative numbers
+    static Waiting NumberOf(Descriptor alarm) =>
+        new() { File = alarm == null ? -1 : alarm.Number, Events = Readable }; // poll passes over negative numbers
 
     static unsafe int Poll(Span<Waiting> files, int milliseconds)
     {
         if (OperatingSystem.IsMacOS())
             return Select(files, milliseconds);
+        if (OperatingSystem.IsWindows())
+            return WindowsCalls.Poll(files, milliseconds);
         fixed (Waiting* first = files)
             return UnixPoll(first, (nuint)files.Length, milliseconds);
     }
@@ -317,7 +300,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
             if (!Steady)
                 WaitFor(events);
             else
-                Poll([new() { File = (int)Handle.DangerousGetHandle(), Events = events }], -1);
+                Poll([new() { File = Handle.Number, Events = events }], -1);
         }
         else if (error != Interrupted)
             throw Failure(error);
@@ -340,7 +323,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     }
 
     /// <summary>Sets the flag O_NONBLOCK, which all have who share the open file, also in other processes.</summary>
-    public static bool SetNonBlocking(SafeFileHandle file, bool on) =>
+    public static bool SetNonBlocking(Descriptor file, bool on) =>
         RT.Held(
             file,
             number =>
@@ -375,7 +358,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     public int WriteOnce(ReadOnlySpan<byte> from)
     {
         const int getFlags = 3;
-        if (!Waits || (UnixControl((int)Handle.DangerousGetHandle(), getFlags, 0) & NonBlocking) == 0)
+        if (!Waits || (UnixControl(Handle.Number, getFlags, 0) & NonBlocking) == 0)
         {
             Write(from);
             return Written;
@@ -396,7 +379,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     {
         while (!to.IsEmpty)
         {
-            var n = UnixReadAt(Handle, ref MemoryMarshal.GetReference(to), to.Length, offset);
+            var n = SystemCalls.ReadAt(Handle, ref MemoryMarshal.GetReference(to), to.Length, offset);
             if (n >= 0)
                 return (int)n;
             if (Marshal.GetLastPInvokeError() is not Interrupted and var error)
@@ -413,7 +396,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     {
         const int getFlags = 3,
             part = 4096; // see Write
-        bool waits = Waits && (UnixControl((int)Handle.DangerousGetHandle(), getFlags, 0) & NonBlocking) == 0;
+        bool waits = Waits && (UnixControl(Handle.Number, getFlags, 0) & NonBlocking) == 0;
         nuint total = 0;
         if (!write)
             expired = false;
@@ -442,19 +425,12 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     }
 
     /// <summary>Like Transfer, but at a position in the file, which does not change that of the descriptor.</summary>
-    public static unsafe long TransferAt(SafeFileHandle file, byte* at, nuint size, nuint least, long position, bool write)
+    public static unsafe long TransferAt(Descriptor file, byte* at, nuint size, nuint least, long position, bool write)
     {
-        if (OperatingSystem.IsWindows())
-        {
-            int part = (int)Math.Min(size, 1 << 30);
-            if (write)
-                RandomAccess.Write(file, new ReadOnlySpan<byte>(at, part), position);
-            return write ? part : RandomAccess.Read(file, new Span<byte>(at, part), position);
-        }
         nuint total = 0;
         while (true)
         {
-            var n = write ? UnixWriteAt(file, ref *at, (nint)size, position) : UnixReadAt(file, ref *at, (nint)size, position);
+            var n = write ? SystemCalls.WriteAt(file, ref *at, (nint)size, position) : SystemCalls.ReadAt(file, ref *at, (nint)size, position);
             if (n < 0 && Marshal.GetLastPInvokeError() is var error)
             {
                 if (error == Interrupted)
@@ -480,7 +456,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         const int part = 4096,
             getFlags = 3;
         // where write never waits, as with sockets, the system takes as much as it has room for
-        bool careful = from.Length > part && Waits && (UnixControl((int)Handle.DangerousGetHandle(), getFlags, 0) & NonBlocking) == 0;
+        bool careful = from.Length > part && Waits && (UnixControl(Handle.Number, getFlags, 0) & NonBlocking) == 0;
         int done = Written = 0; // the handler of a signal may call this, too
         while (!from.IsEmpty && !Handle.IsClosed && (!Waits || WaitFor(Writable)))
         {
@@ -498,13 +474,13 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
 
     public override long Seek(long offset, SeekOrigin origin)
     {
-        long position = UnixSeek(Handle, offset, (int)origin);
+        long position = SystemCalls.Seek(Handle, offset, (int)origin);
         return position >= 0 ? position : throw Failure(Marshal.GetLastPInvokeError());
     }
 
     public override void SetLength(long value)
     {
-        while (UnixTruncate(Handle, value) != 0)
+        while (SystemCalls.Truncate(Handle, value) != 0)
             if (Marshal.GetLastPInvokeError() is not Interrupted and var error)
                 throw Failure(error);
     }
@@ -517,8 +493,16 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
 
     public override bool CanRead => (access & FileAccess.Read) != 0;
     public override bool CanWrite => (access & FileAccess.Write) != 0;
-    public override bool CanSeek => UnixSeek(Handle, 0, (int)SeekOrigin.Current) >= 0;
-    public override long Length => RandomAccess.GetLength(Handle);
+    public override bool CanSeek => SystemCalls.Seek(Handle, 0, (int)SeekOrigin.Current) >= 0;
+    public override long Length
+    {
+        get
+        {
+            var status = FileStatus.Of(Handle);
+            return status.Error == 0 ? status.Size : throw Failure(status.Error);
+        }
+    }
+
 
     public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
 

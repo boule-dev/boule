@@ -50,7 +50,7 @@ public static partial class RT
             ("BOOTTIME_ALARM", 9),
             ("TAI", 11),
         ]
-        : [("REALTIME", RealTime), ("MONOTONIC", Monotonic)];
+        : [("REALTIME", RealTime), ("MONOTONIC", Monotonic), ("PROCESS_CPUTIME_ID", WindowsProcess), ("THREAD_CPUTIME_ID", WindowsThread)];
 
     /// <summary>The time of day, to the nanosecond where the system can. .NET's own answer counts in steps of 100.</summary>
     static Instant Now => ReadClock(RealTime);
@@ -64,10 +64,21 @@ public static partial class RT
         {
             RealTime => (DateTime.UtcNow - DateTime.UnixEpoch).Ticks,
             1 => Stopwatch.GetElapsedTime(0).Ticks,
+            WindowsProcess => Environment.CpuUsage.TotalTime.Ticks,
+            WindowsThread => GetThreadTimes(GetCurrentThread(), out _, out _, out long system, out long user) ? system + user : 0,
             _ => throw SystemError(22, $"- clock_gettime({clock})"), // EINVAL
         };
         return new(ticks / TimeSpan.TicksPerSecond, (int)(ticks % TimeSpan.TicksPerSecond) * 100);
     }
+
+    const int WindowsProcess = 2, // the numbers that CRuby gives them there
+        WindowsThread = 3;
+
+    [DllImport("kernel32")]
+    static extern nint GetCurrentThread();
+
+    [DllImport("kernel32")]
+    static extern bool GetThreadTimes(nint thread, out long start, out long end, out long system, out long user);
 
     static Instant ClockResolution(int clock)
     {

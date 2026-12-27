@@ -133,6 +133,8 @@ public static partial class RT
             CObject.K["DATA"] = GvGet("$stdin");
             return;
         }
+        if (OperatingSystem.IsWindows())
+            source = [.. source.AsSpan(0, end), .. WithoutReturns(source.AsSpan(end))];
         Require(Nil, null, [new RString("stringio")]);
         int line = source.AsSpan(end).IndexOf((byte)'\n');
         var text = Frozen(new RString(source) { Enc = (REnc)Send(CEncoding, "default_external").O });
@@ -211,7 +213,8 @@ public static partial class RT
 
     /// <summary>Whether a name says where the file is, so that $LOAD_PATH does not matter.</summary>
     static bool IsExplicit(string name) =>
-        name.StartsWith('~') || Path.IsPathRooted(name) || name.StartsWith("./") || name.StartsWith("../");
+        name.StartsWith('~') || Path.IsPathRooted(name) || name.StartsWith("./") || name.StartsWith("../")
+        || OperatingSystem.IsWindows() && (name.StartsWith(@".\") || name.StartsWith(@"..\"));
 
     /// <summary>The directories of $LOAD_PATH, if they matter for this name. May call Ruby methods.</summary>
     static string[] LoadDirectories(string name) =>

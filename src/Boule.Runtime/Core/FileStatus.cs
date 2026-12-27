@@ -1,11 +1,10 @@
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 
 namespace Boule.Runtime;
 
 /// <summary>
 /// What the system knows about a file. On Linux it comes from statx, on macOS from stat: .NET cannot tell a device from a file, nor why there is nothing, and
-/// has no numbers of owners, links and devices. On Windows it is what .NET knows, and those numbers are missing.
+/// has no numbers of owners, links and devices. On Windows it comes from GetFileInformationByHandle, and from .NET where that is not allowed.
 /// </summary>
 public sealed class FileStatus
 {
@@ -97,7 +96,7 @@ public sealed class FileStatus
     static extern int UnixStatus(int directory, string path, int flags, uint wanted, out Statx status);
 
     [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
-    static extern int UnixStatus(SafeFileHandle file, string path, int flags, uint wanted, out Statx status);
+    static extern int UnixStatus(Descriptor file, string path, int flags, uint wanted, out Statx status);
 
     /// <summary>The struct stat of macOS, with 64 bits for the number of a file.</summary>
     [StructLayout(LayoutKind.Explicit, Size = 144)]
@@ -162,10 +161,10 @@ public sealed class FileStatus
     static extern int MacLinkStatusOnIntel(string path, out MacStat status);
 
     [DllImport("libc", EntryPoint = "fstat", SetLastError = true)]
-    static extern int MacStatus(SafeFileHandle file, out MacStat status);
+    static extern int MacStatus(Descriptor file, out MacStat status);
 
     [DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
-    static extern int MacStatusOnIntel(SafeFileHandle file, out MacStat status);
+    static extern int MacStatusOnIntel(Descriptor file, out MacStat status);
 
     /// <summary>A device, by its two numbers.</summary>
     public readonly record struct Device(uint Major, uint Minor)
@@ -194,7 +193,7 @@ public sealed class FileStatus
     /// <summary>Null if the file system does not record it.</summary>
     public Instant? Born { get; private init; }
 
-    /// <summary>Null on Windows.</summary>
+    /// <summary>Null if the system does not tell, on Windows.</summary>
     public Numbers More { get; private init; }
 
     /// <param name="follow">Whether to look at what a symbolic link points to.</param>
@@ -202,10 +201,10 @@ public sealed class FileStatus
         OperatingSystem.IsLinux()
             ? From(UnixStatus(CurrentDirectory, path, follow ? 0 : NoFollow, BasicParts | Birth, out var status), status)
             : OperatingSystem.IsMacOS() ? OfMac(path, follow)
-            : FromNet(path, follow);
+            : OfWindows(path, follow);
 
-    /// <summary>Not for Windows.</summary>
-    public static FileStatus Of(SafeFileHandle file) =>
+    public static FileStatus Of(Descriptor file) =>
+        OperatingSystem.IsWindows() ? OfWindows(file) :
         OperatingSystem.IsMacOS() ? FromMac(onArm ? MacStatus(file, out var mac) : MacStatusOnIntel(file, out mac), mac)
         : From(UnixStatus(file, "", EmptyPath, BasicParts | Birth, out var status), status);
 
@@ -258,6 +257,75 @@ public sealed class FileStatus
             };
     }
 
+    /// <summary>The struct BY_HANDLE_FILE_INFORMATION.</summary>
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    struct WindowsStat
+    {
+        public FileAttributes Attributes;
+        public long Born,
+            Accessed,
+            Modified;
+        public uint Volume,
+            SizeHigh,
+            SizeLow,
+            Links,
+            NumberHigh,
+            NumberLow;
+    }
+
+    [DllImport("kernel32", SetLastError = true)]
+    static extern bool GetFileInformationByHandle(nint file, out WindowsStat status);
+
+    [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string path, uint access, FileShare share, nint security, FileMode mode, uint flags, nint like);
+
+    [System.Runtime.Versioning.SupportedOSPlatform("windows")]
+    static FileStatus OfWindows(Descriptor file)
+    {
+        nint handle = WindowsCalls.HandleOf(file.Number);
+        const int badFile = 9; // EBADF
+        return handle == -1 ? new() { Error = badFile }
+            : WindowsCalls.SocketOf(file.Number) != null ? new() { Mode = Socket }
+            : GetFileInformationByHandle(handle, out var s) ? FromWindows(s, RegularFile | WindowsPermissions(s.Attributes, ""))
+            : new() { Mode = WindowsCalls.IsPipe(file.Number) ? Pipe : CharacterDevice };
+    }
+
+    /// <summary>Opens a file or directory of Windows, not to read it, but to ask about it.</summary>
+    internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenToLook(string path, bool follow = true)
+    {
+        const uint folders = 0x2000000, // FILE_FLAG_BACKUP_SEMANTICS, which opens these, too
+            links = 0x200000; // FILE_FLAG_OPEN_REPARSE_POINT
+        return CreateFileW(path, 0, FileShare.ReadWrite | FileShare.Delete, 0, FileMode.Open, follow ? folders : folders | links, 0);
+    }
+
+    static FileStatus OfWindows(string path, bool follow)
+    {
+        using var file = OpenToLook(path, follow);
+        if (file.IsInvalid || !GetFileInformationByHandle(file.DangerousGetHandle(), out var s))
+            return FromNet(path, follow);
+        int kind =
+            !follow && s.Attributes.HasFlag(FileAttributes.ReparsePoint) && new FileInfo(path).LinkTarget != null ? Link
+            : s.Attributes.HasFlag(FileAttributes.Directory) ? Folder
+            : RegularFile;
+        return FromWindows(s, kind | WindowsPermissions(s.Attributes, Path.GetExtension(path)));
+    }
+
+    static FileStatus FromWindows(in WindowsStat s, int mode)
+    {
+        static Instant At(long time) => InstantOf(DateTime.FromFileTimeUtc(time));
+        var on = new Device(s.Volume >> 16, s.Volume & 0xffff);
+        return new()
+        {
+            Mode = mode,
+            Size = (mode & 0xF000) == Folder ? 0 : (long)((ulong)s.SizeHigh << 32 | s.SizeLow),
+            Accessed = At(s.Accessed),
+            Modified = At(s.Modified),
+            Changed = At(s.Born), // as in CRuby
+            Born = At(s.Born),
+            More = new(on, on, (ulong)s.NumberHigh << 32 | s.NumberLow, s.Links, 0, 0, 0, 0),
+        };
+    }
+
     static FileStatus FromNet(string path, bool follow)
     {
         if (path == "")
@@ -278,7 +346,7 @@ public sealed class FileStatus
             : RegularFile;
         return new()
         {
-            Mode = kind | (OperatingSystem.IsWindows() ? WindowsPermissions(info) : (int)info.UnixFileMode),
+            Mode = kind | (OperatingSystem.IsWindows() ? WindowsPermissions(info.Attributes, info.Extension) : (int)info.UnixFileMode),
             Size = info is FileInfo { Exists: true } file ? file.Length : 0,
             Accessed = InstantOf(info.LastAccessTimeUtc),
             Modified = InstantOf(info.LastWriteTimeUtc),
@@ -288,9 +356,9 @@ public sealed class FileStatus
     }
 
     /// <summary>What CRuby makes up there.</summary>
-    static int WindowsPermissions(FileSystemInfo info) =>
-        (info.Attributes.HasFlag(FileAttributes.ReadOnly) ? 0x124 : 0x1A4) // 0444 and 0644
-        | (info is DirectoryInfo || info.Extension.ToLowerInvariant() is ".exe" or ".com" or ".bat" or ".cmd" ? 0x49 : 0); // 0111
+    static int WindowsPermissions(FileAttributes attributes, string extension) =>
+        (attributes.HasFlag(FileAttributes.ReadOnly) ? 0x124 : 0x1A4) // 0444 and 0644
+        | (attributes.HasFlag(FileAttributes.Directory) || extension.ToLowerInvariant() is ".exe" or ".com" or ".bat" or ".cmd" ? 0x49 : 0); // 0111
 
     static Instant InstantOf(DateTime time)
     {

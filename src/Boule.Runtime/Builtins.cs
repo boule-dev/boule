@@ -1774,7 +1774,13 @@ public static partial class RT
                 throw Err((RClass)CMath.K["DomainError"].O, "out of domain");
             return Digits(x, radix);
         });
-        D0(N, "size", s => s.O is RBig ? Math.Max(8, BigInteger.Abs(BI(s)).GetBitLength() + 7 >> 3) : 8);
+        // of a C long, which is small on Windows
+        long small = OperatingSystem.IsWindows() ? 4 : 8;
+        D0(N, "size", s =>
+            s.O is RBig ? Math.Max(8, BigInteger.Abs(BI(s)).GetBitLength() + 7 >> 3)
+            : s.N is >= -(1 << 30) and < 1 << 30 ? small
+            : 8
+        );
         DN(N, "pow", (s, b, a) =>
             a.Length == 1 ? Num("**", s, a[0]) : Big(BigInteger.ModPow(BI(s), BI(a[0]), BI(a[1])))
         );

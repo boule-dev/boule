@@ -170,6 +170,8 @@ static class Program
             if (args.Length == 0 && options.ShowVersion)
                 return Run(null, null, args, options);
             string file = args.Length == 0 || args[0] == "" ? "-" : options.Search ? RubyOptions.Find(args[0]) : args[0];
+            if (OperatingSystem.IsWindows())
+                file = file.Replace('\\', '/'); // `$0` and `__FILE__` have slashes, as CRuby's
             return Run(file, () => options.ReadFirstLine(ReadProgram(file, options), file), args.Length == 0 ? args : args[1..], options);
         }
         catch (RubyOptions.Mistake e)
@@ -257,6 +259,9 @@ static class Program
             return 0;
         }
         RT.CatchSignals();
+        // as in CRuby: many programs look there, also those that this one starts
+        if (OperatingSystem.IsWindows() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("HOME")))
+            Environment.SetEnvironmentVariable("HOME", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).Replace('\\', '/'));
         foreach (var library in options.Libraries)
             RT.Send(RT.Main, "require", new RString(library));
         var code = compiled ? LoadCompiled(file) : Compiler.CompileFile(source, file, (byte)options.Wrapped, options.Source);

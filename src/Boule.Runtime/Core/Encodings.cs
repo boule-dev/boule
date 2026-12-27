@@ -506,6 +506,49 @@ public static partial class RT
         return [.. lines];
     }
 
+    /// <summary>Makes \r\n into \n, as the C library of Windows does. Other \r stay.</summary>
+    internal static byte[] WithoutReturns(ReadOnlySpan<byte> text)
+    {
+        var lines = new byte[text.Length];
+        int length = 0;
+        while (true)
+        {
+            int at = text.IndexOf("\r\n"u8);
+            var part = at < 0 ? text : text[..at];
+            part.CopyTo(lines.AsSpan(length));
+            length += part.Length;
+            if (at < 0)
+                return length == lines.Length ? lines : lines[..length];
+            text = text[(at + 1)..];
+        }
+    }
+
+    /// <summary>Makes \n into \r\n, also if there is a \r before it.</summary>
+    internal static byte[] WithReturns(ReadOnlySpan<byte> text, REnc enc)
+    {
+        byte[] end = enc.AsciiCompatible ? [(byte)'\n'] : enc.Encode('\n'),
+            both = enc.AsciiCompatible ? [(byte)'\r', (byte)'\n'] : [.. enc.Encode('\r'), .. end];
+        var lines = new byte[text.Length + text.Count((byte)'\n') * end.Length];
+        int length = 0,
+            from = 0;
+        while (from < text.Length)
+        {
+            int at = text[from..].IndexOf(end);
+            // not between two characters of several bytes
+            for (int next; at >= 0 && at % end.Length != 0; at = next < 0 ? -1 : at + 1 + next)
+                next = text[(from + at + 1)..].IndexOf(end);
+            var part = at < 0 ? text[from..] : text.Slice(from, at);
+            part.CopyTo(lines.AsSpan(length));
+            length += part.Length;
+            if (at < 0)
+                break;
+            both.CopyTo(lines, length);
+            length += both.Length;
+            from += at + end.Length;
+        }
+        return length == lines.Length ? lines : lines[..length];
+    }
+
     static REnc CompatibleEnc(Value a, Value b)
     {
         if (a.O is RString x && b.O is RString y)
@@ -703,20 +746,17 @@ public static partial class RT
             Put("\"");
         var res = new RString(o.ToArray()) { Enc = to };
         var nl = O("newline");
-        if (Truthy(O("universal_newline")) || nl.O == RSymbol.Get("universal"))
-            res.Set(
-                Encoding.Latin1.GetBytes(
-                    Encoding.Latin1.GetString(res.Sp).Replace("\r\n", "\n").Replace('\r', '\n')
-                )
-            );
+        byte[] Changed(Func<string, string> change)
+        {
+            var known = to.AsciiCompatible ? Encoding.Latin1 : to.Net;
+            return known.GetBytes(change(known.GetString(res.Sp)));
+        }
+        if (Truthy(O("universal_newline")) || Truthy(O("lf_newline")) || nl.O is RSymbol { Name: "universal" or "lf" })
+            res.Set(Changed(t => t.Replace("\r\n", "\n").Replace('\r', '\n')));
         else if (Truthy(O("crlf_newline")) || nl.O == RSymbol.Get("crlf"))
-            res.Set(
-                Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(res.Sp).Replace("\n", "\r\n"))
-            );
+            res.Set(WithReturns(res.Sp, to));
         else if (Truthy(O("cr_newline")) || nl.O == RSymbol.Get("cr"))
-            res.Set(
-                Encoding.Latin1.GetBytes(Encoding.Latin1.GetString(res.Sp).Replace('\n', '\r'))
-            );
+            res.Set(Changed(t => t.Replace('\n', '\r')));
         return res;
     }
 
