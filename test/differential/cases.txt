@@ -3290,3 +3290,349 @@ p good, o.instance_variable_get(:@keep), (0...6).map { o.instance_variable_get("
 30.times { |i| o.set("@n#{i}", -i); o.set("@m#{39 - i}", i) }
 p o.instance_variables.size, (0...30).all? { |i| o.instance_variable_get("@n#{i}") == -i && o.instance_variable_get("@m#{39 - i}") == i }
 p o.instance_variable_get(:@m0), o.instance_variable_defined?(:@m0), o.instance_variable_get(:@k5), o.dup.instance_variables == o.instance_variables
+### regexp_syntax
+L=<<'E1'
+\k<0> (?<a>a)(?(a)a|b) (a)(?(<-1>)a|b) (a)(?('-1')a|b) (a)(?(01)a|b) (?<a>a)\1 (?<a>a)\k<1> (a)(?<a>a)\1 (a)(?<a>a)\k<1> (?<a+>a)\k<a+> (?<a+1>a)\k<a+1> (?<a-1>a)\k<a-1> (?<a+>a)(?(<a+>)a|b) (?<1a>a) (?<-a>a) (?<a>a)(?(1)a|b) (?<a>a)\g<1> (?<a (?<> \k<> \k<a \k<b> \g<b> \g<3> (a)\k<-2> (a)\k<2> (?<a>a)\k<a+0> (?(<x>)a|b) (?(1)a|b|c) (?(0)a) (?z) (?a-u) (?-a)  [[:foo:]] [[:alpha:] [[:al [[:foo] \p{Foo} \p{^Foo} \p \pL \xZ \x \u12 \u{110000} \ud800 \u{61 62} [\u{61 62}]+ [] [^] [a a{2}{3} a**  a+? \c \C- \M- a{100001} (?=a)* ?a *a +a (a (a)) \400 [b-a] [a-\d] [\d-a] \R \X \z \K \g \k (?<n>a)(?<n>b)\k<n> (?<n>a)(?<n>b)\g<n> (?<=a+) (?<=a|bc) (?<!a|bc)d (?<=(a|bc))d (?~a (?#a (?#a)b a|*  (?i-mx:a)B (?i)a|b \h+ \H [[:^alpha:]] [[:word:]] [[:punct:]] (?<a>.)\g<a> ((?i)a)b 
+E1
+$stderr = $stdout
+def t(n); r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end; puts "#{n}: #{r.inspect}"; end
+def m(src, s, o = 0); t("#{src.inspect} #{s.inspect}") { (r = Regexp.new(src, o).match(s)) && [r.to_a, r.begin(0), r.end(0)] }; end
+L.split.each { |x| t(x) { r = Regexp.new(x); [r, r.names, r.match("aA1 bBab-")&.to_a] } }
+m '(a\1?){2}', "aaaa"; m '(?:(\2)|(.))+', "aa"; m '(a|\2b|())*', "aaabbb"; m '^(?<mirror>(?:(?<f>.)\g<mirror>\k<f-0>)?)$', "abccba"; m '\A(?<p>|.|(?:(?<c>.)\g<p>\k<c+0>))\z', "reviver"
+m '(ab\1?c?){3}', "abababcabc"; m '(?<x>a)(?<x>b)\k<x>', "abab"; m '(?<a>x(?<b>.)\g<a>?\k<b+0>)', "x1x22 1"
+m '(?a)[[:alpha:]]+', "aあ"; m '(?u)\w+\s\d', "aあ\u3000３"; m '(?d)\w+', "aあ"; m '(?a)\b.', "あa"; m '(?a:\w)\W(?u:\w)', "aああ"; m '(?a)[^[:^digit:]]', "３3"; m '(?u)[\w]+[\S]', "あい う"; m '(?u)\W', "あ "; m '(?a)\Bあ', 'aあ'
+%w[Arabic Hangul Han Greek L Lu Emoji InBasicLatin In_CJK_Unified_Ideographs Age=5.0 Letter Punct Alnum Word Graph Print Cn Script=Han Grapheme_Cluster_Break=Extend XPosixPunct Any Assigned ASCII].each { |x| m "\\p{#{x}}+", "aé$ あ한字Ωى😀\u0301\u{e0fff}" }
+["e\u0301x", "\r\n", "🏳️‍🌈a", "👨‍👩‍👧‍👦", "🇹🇼🇯🇵", "한국", "각", "क्षि", "\u0600a", "\n", "\u0301"].each { |x| m '\X', x; t(x) { x.scan(/\X/) } }
+m "[é-ü]+", "aéü"; m '\xE3\x81\x82', "あ"; m '[\xE3\x81\x82-\xE3\x81\x86]+', "いう"; m '\xE3', "あ"; m '[\xff]', "あ"; m '\M-a', "a"; m '\cA\C-b', "\x01\x02"; m '\101\1', 'A'; m '\0', "\0"; m '\08', "\x008"
+m 'a # あ
+b', "ab", 2
+### regexp_warnings
+$VERBOSE=true; $stderr=$stdout
+["[a-[b]]","[a-[b]c]","[-a]","[a-]","[a&&-b]","[a-&&b]","[0-9-a]","[--z]","[]a]","[a[b-]c]","[\\w-a]","[a-\\w]","[[:alpha:]-a]","[aa]","[a-ca]","[\\d1]","[1\\d]","[1[:digit:]]","[[:digit:]1]","[éé]","[a[a]]","a]","[a[b]","[+--]","[!--x]","a**","a*+","a+*","a??","(?:a?)?","(?:a*)*","(?:a?)+","(?:a+)?","(?:a+)+","(?:a*?)+","(?:a??)*","(?:a+?)*","a?*","a{2}+","a{0,1}+","a{2}*","a{,3}?+","a*?+","(a*)*","(?:ab)**","a{0,}*","a?+?","a++*","\\y","\\é","[\\y]","a{1}{2}","\\8","\\-","\\_","(?<a>.)(.)"].each { |x| p((Regexp.new(x) rescue $!.message)) }
+p "aba".scan(/[a-[b]c]/)
+x = "]"; p(/a#{x}/)
+### regexp_encodings
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+[/a/, /a/n, /a/u, /a/e, /a/s, /é/, /\xff/n, /\u3042/, /\p{L}/, Regexp.new("a".encode("EUC-JP")), Regexp.new("う".encode("EUC-JP")), Regexp.new("a", Regexp::FIXEDENCODING), Regexp.new("a", Regexp::NOENCODING), Regexp.new("a", "mix")].each { |r| p [r.encoding, r.fixed_encoding?, r.options, r.source.encoding, r.inspect, r.to_s] }
+a = "\u3042い".encode("EUC-JP"); s = "\u3042い".encode("Shift_JIS")
+t { Regexp.new("い".encode("EUC-JP")).match(a).begin(0) }; t { Regexp.new("[ぁ-ん]+".encode("Windows-31J")).match(s)[0].encode("UTF-8") }
+t { a =~ /い/ }; t { a =~ /./ }; t { a.scan(/./).map(&:bytes) }; t { "a".encode("UTF-16LE") =~ /a/ }; t { "é" =~ /\xff/n }; t { "\xff".b =~ /\xff/n }; t { "\xff" =~ /a/ }
+t { Regexp.new("\xff") }; t { Regexp.new("\xff\\u3042".b) }; t { /a#{"é"}/ == /aé/ }; t { /a/ == /a/u }; t { /a/.eql?(/a/n) }; t { /a/.hash == /a/.hash }
+t { Regexp.union("é", /b/i, "c.d", :e) }; t { Regexp.union(/é/, Regexp.new("い".encode("EUC-JP"))) }; t { Regexp.union }; t { Regexp.union("a b") }; t { Regexp.escape("a\n é-#").encoding }; t { Regexp.escape("a\t b-") }
+t { /(?i-mx:a)/.to_s }; t { /(?i)a/.to_s }; t { Regexp.new("a/b\n\e").inspect }; t { /#{/a/i}b/ }; t { Regexp.new(/a/i).options }
+t { Regexp.allocate.source }; t { eval("/[a-\\d]/") }
+### regexp_file_eucjp
+# encoding: euc-jp
+r = /\xA4\xA2/
+p r.encoding, r.source.encoding, r =~ "x\xA4\xA2", "a".encoding, "a#{1}".encoding
+p "\xA4\xA2\xA4\xA4".scan(/./).map(&:bytes), "\xA4\xA2"[/[\xA4\xA1-\xA4\xF3]/].bytes, (r =~ "a")
+### regexp_same_name
+m = /%(?<w>\d+)|%x(?<w>\d+)/.match("%6d")
+p m["w"], m[:w], m.named_captures, m.begin(:w), m.values_at(:w), "%6d"[/%(?<w>\d+)|%x(?<w>\d+)/, "w"], "%x7".sub(/%(?<w>\d+)|%x(?<w>\d+)/, '<\k<w>>')
+p " ".b.encode("UTF-16LE").encoding, "é1".match(/\u{e9 31}?/)[0], "abc"[/(?=a+\Kb)?/]
+### autoload_private
+D = __dir__ + "/autoload_private_"
+{priv: "class Holder; Priv = 1; class Inner; X = 2; end; end", in2: "class Holder; class In2; Y = 3; end; end", top: "Top = :top", mo: "module Mo; end", non: "$x = 1"}.each { |n, s| File.write("#{D}#{n}.rb", s) }
+class Holder
+  autoload :Priv, "#{D}priv.rb"; private_constant :Priv
+  autoload :In2, "#{D}in2.rb"
+  autoload :Non, "#{D}non.rb"
+  autoload :Never, "#{D}never.rb"
+end
+p defined?(Holder::Priv), defined?(Holder::In2), Holder.constants.sort
+begin; Holder::Priv; rescue NameError => e; puts e.message; end
+p Holder.autoload?(:Priv) == "#{D}priv.rb"
+class Holder; class In2; p Y; Z = 1; end; end
+p Holder::In2::Z, Holder.const_defined?(:Priv), Holder.const_get(:Priv), Holder::Inner::X
+begin; Holder::Non; rescue NameError => e; puts e.message; end
+p defined?(Holder::Never); Holder.const_set(:Never, 5); p Holder::Never
+begin; Holder.send(:remove_const, :In2); Holder::In2; rescue NameError => e; puts e.message; end
+autoload :Top, "#{D}top.rb"
+class << Holder; def t = Top; end
+p Holder.t, Holder.t, Object.const_get(:Top, false), Holder.const_get("Inner::X")
+autoload :Mo, "#{D}mo.rb"
+begin; class Mo; end; rescue TypeError => e; puts e.message.lines[0]; end
+Object.autoload(:Zed, "#{D}zed.rb"); p Object.send(:remove_const, :Zed); p Object.const_defined?(:Zed)
+### regexp_loops
+# each of these takes a moment, or years
+[[/\A(a*|b)*c\z/, "ab" * 1000 + "cx"], [/\A(a*)*c\z/, "a" * 2000 + "x"], [/\A(a*b?)*c\z/, "ab" * 1000 + "x"], [/\A(\w*\s*)*!\z/, "ab " * 700 + "x"], [/\A((\w*),?)*!\z/, "ab," * 700 + "x"], [/\A(?:(a*|b){2,8})*c/, "ab" * 100], [/\A(?:(?:a?){20}b?)*c/, "a" * 300]].each { |r, s| p r.match?(s), s.sub("x", "c!").match(r)&.end(0) }
+p "aabab".match(/(a*|b)*/).to_a, "abab".match(/((a*)|(b))*/).to_a, "aabbb".match(/((a?)(b?))*?$/).to_a
+[/\A(?<x>a*|b)*c(?=y)/, /\A(?>(a*|b)*c)a/, /\A(?:(?>a*)b?|b)*c/, /\A(?:(?=a)(a*)|b(?<=b))*c/, /\A(?:(a*|b){0,3}|b)*c/].each { |r| p r.match("ab" * 1000 + "dx")&.end(0), r.match("ab" * 9 + "cy")&.to_a }
+p "a" * 600 =~ /\A(a?){500,}c/, ("a" * 600)[/\A(a?){500,}/].size, "abc"[/\A(?:(?>b*)ab)*c/], "abc"[/(?:(?>b*)ab)*c/]
+p "x" * 10 =~ /((?~ab){0,2}?)*?1/, "x" * 2000 =~ /(x|x\K)*1/, ("x" * 30 + "1").match(/(x|x\K)*1/).to_a, ("x" * 30 + "1").match(/(x\K|x)*1/).to_a, ("x" * 10 + "1").match(/((?~ab){0,2}?)*?1/).to_a
+# finding the next match in a binary string again and again
+s = ("ab 1\xff" * 4000).b; i = n = 0
+(i = $~.end(0); n += i) while s.index(/1/n, i)
+p i, n; s[-2] = "2"; p s.index(/1/n, s.size - 5), s.index(/2/n)
+e = "\u3042い1".encode("EUC-JP") * 40; p e.index(/1/, 4), e.index(/1/, 100); e.force_encoding("BINARY"); p e.index(/1/n, 100)
+# the first way fails so slowly that from then on no state is tried twice, which must not change what the second one finds
+['(([ab]|a*)+|(?:b)*){1,3}ab', '((a*)b|(b*|(a*))*)(?:b)*a*$', '(?:(a|b*)*)*(?:(b?)|(a*))+aa', '(?:((a)?|b*a*))*$', '(?:(^|b)*(ab)?)*c', '(((b)*|a?(a))+)+?$'].each do |x|
+  %w[aabbaab ba bb bbaab abab abc aabbaa].each { |s| p Regexp.new("\\A(?:(?:q*)*!|q*(?:#{x}))").match("q" * 3000 + s)&.then { |m| [m.end(0), *m.captures] } }
+end
+### regexp_mistakes
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+['(?<a>\g<a>)', '(?<a>|\g<a>a)', '(?<a>a|\g<a>a)', '(?<a>a|b\g<a>a)', '(?<a>b\g<a>?)', '(?<a>b\g<a>*c)', '(?<a>\g<b>)(?<b>\g<a>)', '(?<a>x?\g<a>|b)', '(?<a>(?=\g<a>)b)', '(?<a>b\g<a>)', '(?<a>\g<a>?b)', 'a{2,1}', 'a{2,1}?', '(?:ab){4,2}', '(?<!(a))b', '(?<=(a))b', '(?<!(?:a))b', '(?<!(?<x>a))b', '(?<!(?i:a))b', '(?<!(?=a))b', '(?<!^a)b', '(?<!a*)b', '(?<!(?>a))b', '(?<=(?=a))a', '(?<=(?!a))b', '(?<!\b)b', '(?~)', '(?~a)', '\g<0>', '(?:b\g<0>|a)', '(?<!a|(b))c', '(?<=\1)(a)', '(?<!(?:a|bc))d', '(?<=a|bc)d', '(?<=(?<!a)b)c', '(?<!(?<!a)b)c'].each { |x| t { r = Regexp.new(x); [r, "xaabbab".match(r)&.to_a, "xx"[r]] } }
+t { /a\/b/.to_s }; t { %r{a/b}.to_s }; t { Regexp.new("a/b").to_s }; t { /\xff/n.to_s.bytes }; t { Regexp.new("\xff".b).to_s }; t { /(?i:a\/b)/.to_s }
+$VERBOSE = true; $stderr = $stdout
+t { Regexp.new("]") }; t { Regexp.new("a]") }; t { Regexp.new("]]") }; t { Regexp.new("(])") }
+class RS < Regexp; attr_reader :z; def initialize(a, *r) = (@z = 1; super("x" + a, *r)); end
+t { RS.new("b") }; t { RS.new("b").z }; t { RS.new("b", 1).class }; t { RS.new("b") =~ "axb" }; t { RS.compile("a") }
+t { [Regexp.new("a"), /a/, /a#{1}/, RS.new("b"), Regexp.compile("a"), Regexp.union("a"), Regexp.union(/a/), /a/.dup, /a/.clone].map(&:frozen?) }
+t { Regexp.new("a").send(:initialize, "b") }; t { /a/.send(:initialize, "b") }; t { RS.allocate =~ "a" }; t { Regexp.new }; t { Regexp.new("a", 1, 2, 3) }
+### syntax_error_format
+B = binding
+def t(s, l = 1); eval(s, B, "f.rb", l); p :ok; rescue ScriptError, ArgumentError => e; puts "#{e.class}: #{e.message}"; p e.path if e.is_a?(SyntaxError); end
+["1 +", "foo(", "x = [1,\n2\n\n\n(\n", "def a; end; end; 5 5", "break", "p(\n\n)\n\n\n\n) + (", "retry", "$1=2", "@1", "def x(a,a);end", "\n\n\nx y z)\n\n\n\n1 1\n", "é é; #{"a" * 80} 1 2 3#{"b" * 100} 5 )", "あ = 1; い う え 1 2", "# encoding: foo\n1", "/(?<a>/", "/[a-\\d]/", "/[/; 1 2", "def f; class A; end; end", "BEGIN{ redo }", "'\xff", "a = 1\n" * 12 + "end", "1 1", "\n", "", "if 1", "{:\"\\xC3\" => 1}"].each { |s| t(s); t(s, 98) }
+t("(", -3); t("\n\n(", 99999); t("\n(\n\n\n\n)\n(", 998)
+["yield", "1.times { yield }", "class << self; yield; end", "module M; 1.times { yield }; end", "def fy; class << self; yield; end; end", "->{yield}", "def fz; def self.g; yield; end; end", "class (yield; Object)::Q; end"].each { |s| t(s) }
+def m = eval("yield + 1"); p m { 2 }
+### syntax_warnings
+$stderr = $stdout
+["case 1; when 1; when 1; end", "{a: 1, a: 2, 1.0 => 1, 1.0 => 2}", "1; 2", "x = 1 == 2; x == 3; 4", "if x = 1; end", "p((4..5) ? 1 : 0)", "p $4294967296", "p(-1.abs); p -1.abs", "def q(a); b = 1; end; undef q", "defined?(a / 2); 42", "\"a\"; 'b'; 3", "/[aa]/ =~ 'a'", "a = 1; a = a", "puts [1].map { |x| x } [0]", "if 1 then end", "while 'a'; break; end", "return; 5"].each { |s| [nil, false, true].each { |v| puts "#{v.inspect} #{s}"; $VERBOSE = v; begin; eval(s, binding, "f.rb", 3); rescue SyntaxError, NoMethodError => e; p e.class; end } }
+$VERBOSE = false
+def Warning.warn(m, **k) = print("[", m.chomp, "]\n")
+eval "case 1; when 2; when 2; end"; A1 = 1; A1 = 2; eval "/[a-\\w]/"
+### eval_encoding
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+["__ENCODING__", "'a'.encoding", "'a\#{1}'.encoding", "/a/.encoding", ":a.encoding", "'\\u3042'.encoding", "'\\xff'.encoding", "# encoding: EUC-JP\n__ENCODING__", "# encoding: us-ascii\n'a'.encoding"].each { |s| [Encoding::UTF_8, Encoding::US_ASCII, Encoding::BINARY, Encoding::EUC_JP, Encoding::Windows_31J].each { |e| t { eval(s.dup.force_encoding(e)) } } }
+t { eval("'い'".encode("EUC-JP")).bytes }; t { eval("1".encode("UTF-16LE")) }; t { eval("'\xA4\xA2'".b).encoding }; t { Object.new.instance_eval("[__ENCODING__, __FILE__]".encode("EUC-JP")).first }; t { eval(nil) }
+### symbol_encoding
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { "\xff".to_sym }; t { "a\xffb\n".intern }; t { "\xff".dup.force_encoding("EUC-JP").to_sym }; x = "\xE3\x81"; t { :"#{x}" }; t { %I[a #{x}] }
+p :"\0", :"a\x01\u0000b", :"\e\x7f", :"é\0", { "\0": 1, "a b": 2 }
+### flipflop_calls
+def m(a) = a.map { |x| (x==2)..(x==4) ? 1 : 0 }
+def n(a); r=[]; for x in a; r << (((x%3==0)...(x%3==0)) ? x : nil); end; r; end
+p m([1,2,3]), m([1,2,3]), n((1..12).to_a), n((1..12).to_a)
+class A; [1,2,3].each { |x| print((x==2..false) ? 1 : 0) }; end; puts
+def y; yield 2; yield 3; end
+2.times { y { |x| print((x==2..x==9) ? 1 : 0) } }; puts
+def rec(n); r = (n==3..n==1) ? 1 : 0; n>0 ? [r]+rec(n-1) : [r]; end
+p rec(5)
+$. = 3; p [(3..5) ? 1 : 0, (1...3) ? 1 : 0]
+### flipflop_eval
+b = binding; 3.times { |i| print eval("(i==1..false) ? 1 : 0") }; puts
+### return_in_singleton_class
+def a; class << self; return 5; p :no; end; p :no; end
+def b; [1,2].each { |x| class << self; [3].each { return 9 }; end; p :no }; 6; end
+def c; class << self; begin; return 7; ensure; p :ens; end; end; ensure p :ens2; end
+def d; x = proc { class << self; return 8; end; p :no }; x.call; 1; end
+def e; x = lambda { class << self; return 8; end; p :no }; [x.call, 1]; end
+def f; class << self; class << self; return 3; end; p :no; end; p :no; end
+def g; class << self; x = lambda { return 3 }; p x.(); define_singleton_method(:z) { return 4 }; p z; end; end
+def h; while true; v = class << self; 12; end; p v; v = [class << self; return 13, 14; end]; end; end
+p a, b, c, d, e, f, g, h
+define_method(:i) { class << self; return 8; end; p :no } rescue self.class.send(:define_method, :i) { class << self; return 8; end; p :no }
+p i
+begin; class << self; proc { return }.call; end; rescue LocalJumpError => x; puts x.message; end
+### data_end
+p DATA.pos, DATA.gets, DATA.read, DATA.eof?
+DATA.rewind; p DATA.gets, Object.const_defined?(:DATA)
+s = <<X
+__END__
+X
+p s
+__END__
+one é
+two
+__END__
+### warn
+$stderr = $stdout
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { warn "a", "b\n", ["c", ["d"]], nil, 3 }
+t { warn }
+t { warn [] }
+t { warn "" }
+t { warn nil }
+t { warn "x", category: :deprecated }
+t { warn "x", category: "experimental" }
+t { warn "x", category: :nope }
+t { warn "x", category: 5 }
+t { warn "x", categry: 5 }
+t { warn "x", {a: 1} }
+def f(n) = warn("up", uplevel: n)
+t { f 0 }; t { f 1 }; t { f 99 }; t { f(-1) }; t { f "a" }; t { f nil }; t { f 1.5 }
+t { warn "a", "b", uplevel: 0 }; t { warn uplevel: 0 }; t { warn "a\n", uplevel: 0 }
+t { warn "exp", uplevel: 0, category: :experimental }
+t { Warning.warn "a" }; t { Warning.warn "a\n" }; t { Warning.warn 5 }; t { Warning.warn "a\n", category: :deprecated }; t { Warning.warn "a\n", category: :zz }; t { Warning.warn "a\n", category: 5 };t { Warning.warn "a\n", category: nil }; t { Warning.warn }; t {Warning.warn "a", 1}; t{ Warning.warn "a\n", category: "experimental"}; t { Warning.warn "a\n", foo: 1 }
+Warning[:deprecated] = true
+t { warn "x", category: :deprecated }; t { Warning.warn "a\n", category: :deprecated }
+$VERBOSE = nil
+t { warn "x" }; t { warn "x", category: 5 }; t { warn "x", uplevel: -1 }; t { Warning.warn "still\n" }
+$VERBOSE = false
+module Warning; def self.warn(m, category: 9) = print("[#{m.inspect} #{category.inspect}]\n"); end
+t { warn "x" }; t { warn "x", category: :experimental }; t { warn 1, 2, uplevel: 0 }; t { X = 1; X = 2 }
+module Warning; def self.warn(m) = print("[#{m.inspect}]\n"); end
+t { warn "x" }; t { warn "x", category: :experimental }; t { warn "x", category: :performance }
+module Warning; def self.warn(*m) = print("[#{m.inspect}]\n"); end
+t { warn "x" }; t { warn "x", category: :experimental }
+module Warning; def self.warn(*m, **k) = print("[#{m.inspect} #{k}]\n"); end
+t { warn "x" }; t { warn "x", category: :experimental }; t { eval "5; 6"; $VERBOSE = true; eval "a = 5; 6" }
+t { Kernel.warn "k" }; t { Kernel.instance_method(:warn).bind(Warning).call("edge") }
+t { 5.warn }
+o = Object.new; def o.to_s = "obj"; t { warn o }; def o.to_ary = ["q", "r"]; t { warn o }
+### eval_forms
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first&.gsub(/0x\h+/, "0x")}"; end
+x = 5
+t { Kernel.eval("1+1") }
+t { send(:eval, "x") }
+t { Object.new.instance_eval("x") }
+t { String.class_eval("x") }
+t { b = binding; b.eval("zz = 3"); b.eval("zz") }
+t { b = binding; b.local_variable_set(:qq, 3); b.eval("qq") }
+def f(*) = eval("p(*)")
+t { f(1,2) }
+def f2(*,**,&) = eval("g2(*,**,&)")
+def g2(*a,**k,&b) = [a,k,b&.call]
+t { f2(1,a: 2){3} }
+t { module MM; module NN; $n = Module.nesting; end; end; $n }
+def f3(*) ; a=[1,2,3]; a[*] += 1; a; end
+t { eval "def f3(*) ; a=[1,2,3]; a[*] += 1; a; end; f3(1)" }
+def m; instance_eval("return 5"); 6; end
+t { m }
+def m2; [1].each { eval("return 7") }; 6; end
+t { m2 }
+t { eval("x = 9"); x }
+t { eval("nv = 9"); eval("nv") }
+t { b=binding; b.local_variables.include?(:x) && b.local_variable_get(:x) }
+t { b=binding; b.irb rescue 1 } if false
+t { o=Object.new; o.instance_eval("@a = x; def zip = 3"); [o.zip, o.instance_variable_get(:@a)] }
+t { Class.new.class_eval("def q; __FILE__; end; self", "ff", 7).new.q }
+t { method(:eval).call("1") }
+t { y=2; Object.new.instance_eval { eval("y + x") } }
+t { TOPLEVEL_BINDING.eval("x") }
+t { TOPLEVEL_BINDING.local_variables }
+t { eval("[__FILE__,__LINE__]", binding, "a", 4) }
+t { eval("[__FILE__,__LINE__]") }
+t { Object.new.instance_eval("[__FILE__,__LINE__]") }
+t { b=binding; b.eval("[__FILE__,__LINE__]") }
+t { b=binding; b.source_location }
+t { eval "BEGIN { $bb = 1 }; $bb" }
+def m3(a); String.class_eval("a + x rescue a"); end
+t { m3(3) }
+t { v = 1; [1,2].each { |i| Object.new.instance_eval("v += i") }; v }
+class QQ; K = :k; def z; Object.new.instance_eval("[K, self.class]"); end; end
+t { QQ.new.z }
+class QR; KR=1; end
+t { QR.class_eval("def zz = KR; KR") + QR.new.zz }
+t { b = binding; b.eval("a1 = 1; a2 = 2"); b.local_variables.first(3) + [b.local_variable_defined?(:a2)] }
+t { b = binding; b.eval("w = 1"); b.eval("pp1 = proc { w += 1 }"); b.eval("pp1.call; pp1.call; w") }
+t { b = binding; c = b.dup; b.eval("only = 1"); c.local_variable_defined?(:only) }
+t { Kernel.binding.local_variable_get(:x) }
+t { Kernel.local_variables.include?(:x) }
+t { __send__(:binding).local_variable_defined?(:x) }
+class HasB; def binding = :mine; def eval(x) = [:ev, x]; def go = [binding, eval("1")]; end
+t { HasB.new.go }
+t { eval("1", 5) }
+t { eval("1", nil, nil) }
+t { instance_eval("1", "f", 1, 2) }
+t { 5.instance_eval("self + x") }
+t { "a".instance_eval("break 3") }
+t { [1,2,3].each { |i| instance_eval("next") ; }; :n }
+def yy; instance_eval("yield 4"); end
+t { yy { |z| z * 2 } }
+t { binding.source_location == [__FILE__, __LINE__] }
+def f4(...) = eval("g2(...)")
+t { f4(1, k: 2) { 9 } }
+t { n = %w[instance_eval class_eval]; String.public_send(n[1], "self") }
+t { BasicObject.new.instance_eval("1 + x") }
+t { o = Object.new; def o.instance_eval(s) = [:own, s]; o.instance_eval("q") }
+t { "a".instance_eval }
+t { a = ["self", "ff"]; 3.instance_eval(*a) }
+### eval_scopes
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first&.gsub(/0x\h+/, "0x")}"; end
+T = :top; O1 = :top
+class RP; A = :rp; B = :rp; T = :rp; H = :rp; @@cv = :rp; end
+class RC < RP; A = :rc; C = :rc; T = :rc; @@cr = :rc; @@v = :rc; end
+class Outer; D = :outer; O1 = :outer; H = :outer
+class CP; H = :cp; Q = :cp; end
+class Caller < CP
+  A = :caller; B = :caller; C = :caller; D = :caller; T = :caller
+  @@v = :caller; @@w = :caller
+  R = RC.new
+  def self.ie(s) = R.instance_eval(s)
+  def self.ce(s) = RC.class_eval(s)
+  def self.ie5(s) = 5.instance_eval(s)
+  def self.iec(s) = RC.instance_eval(s)
+  def self.go
+    %w[A B C D T H Q O1 @@v @@w @@cv @@cr].each { |x| t { [x, :ie, ie(x)] }; t { [x, :ce, ce(x)] }; t { [x, :iec, iec(x)] } ; t { [x, :ie5, ie5(x)] } }
+  end
+end; end
+Outer::Caller.go
+class << Outer::Caller::R; S = :sing; A = :sing; end
+class Outer::Caller; t { ie("A") }; t { ie("S") }; t { ie("Module.nesting.size") }; t { ce("Module.nesting") }; t { iec("Module.nesting") }; t { ie5("Module.nesting") }; t { ie("NEWC = 1; NEWC") }; t { R.singleton_class.const_get(:NEWC) }; t { ie("def zz = A; zz") }; t { ie("@@v = 5; @@v") }; t { @@v } end
+class RC; t { @@v }; end
+t { "x".instance_eval("[__FILE__, __LINE__]", "ff", -98) }
+o = Object.new; def o.to_int = 15; def o.to_str = "strfile"
+t { "x".instance_eval("[__FILE__, __LINE__]", o, o) }
+t { "x".instance_eval("1", "f", 1) { } }; t { "x".instance_eval }; t { "x".instance_eval(1) }; t { "x".instance_eval("1", 2) }; t { "x".instance_eval("1", "f", "g") }; t { "x".instance_eval("1", 2,3,4) }
+t { String.class_eval("1", "f", 1) { } }; t { String.class_eval }; t { String.class_eval(1) }; t { String.module_eval("1", 2,3,4) }
+t { eval("[__FILE__, __LINE__]", nil, o, o) }; t { eval("__dir__", nil, "a/b.rb") }; t { eval("__dir__") }; t { binding.eval("__dir__") }; t { eval("__dir__", binding) }; t { eval("__dir__", TOPLEVEL_BINDING) }; t { "x".instance_eval("__dir__") }; t { "x".instance_eval("__dir__", "b.rb") }
+t { Kernel.eval("self") }; t { Kernel.instance_eval { eval "self" } }; t { 5.instance_eval { Kernel.eval("self") } }
+t { eval("# encoding: euc-jp\n__ENCODING__") }; t { eval("#!/bin/x\n# -*- coding: big5 -*-\n[__ENCODING__, 'a'.encoding]") }
+c = Class.new; c.class_eval("private\ndef a; end\n"); t { c.private_instance_methods(false) }
+c = Class.new { eval "private"; def b; end }; t { c.private_instance_methods(false) }
+c = Class.new { class_eval "private"; def b; end }; t { c.private_instance_methods(false) }
+c = Class.new { private; eval "def d; end" }; t { c.private_instance_methods(false) }
+c = Class.new { private; class_eval "def e; end" }; t { c.private_instance_methods(false) }
+c = Class.new { private; class_eval { def f; end } }; t { c.private_instance_methods(false) }
+c.class_eval { private; def g; end }; t { c.private_instance_methods(false) }
+def bb = binding
+t { bb.local_variable_set("1a", 1) }; t { bb.local_variable_set(:$x, 1) }; t { bb.local_variable_set("@x", 1) };  t { bb.local_variable_set(:~, 1) }; t { bb.local_variable_set("X", 1) }; t { bb.local_variable_set("é", 1) }; t { bb.local_variable_set("a b", 1) }; t { bb.local_variable_set("a=", 1) }; t{ bb.local_variable_set("_1", 1) }; t { bb.local_variable_get("_1") }
+begin; bb.eval("raise 'x'"); rescue => e; puts e.backtrace; end
+begin; "x".instance_eval("raise 'x'"); rescue => e; puts e.backtrace; end
+begin; String.class_eval("raise 'x'", "foo", 5); rescue => e; puts e.backtrace; end
+begin; eval("raise 'x'", nil, "foo", 5); rescue => e; puts e.backtrace; end
+begin; Kernel.eval("raise 'x'", bb, "foo", 5); rescue => e; puts e.backtrace; end
+### binding_details
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first&.gsub(/0x\h+/, "0x")}"; end
+["eval", "binding.eval", "\"x\".instance_eval"].each { |how| t { eval("#{how} %q(require_relative 'none')") } }
+t { proc { it; [binding.implicit_parameters, binding.implicit_parameter_get(:it)] }.call(7) }
+t { proc { _2; [binding.implicit_parameters, binding.implicit_parameter_get(:_1), proc { binding.implicit_parameters }.call] }.call(7, 8) }
+t { proc { b = binding; r = b.implicit_parameters; it; [r, b.local_variables] }.call(7) }
+t { proc { it; eval("it") }.call(7) }
+t { proc { it; eval("proc { it }.call(3)") }.call(7) }
+t { proc { _1; eval("_1") }.call(7) }
+t { proc { it; eval("it = 4; it") }.call(7) }
+t { proc { it; binding.local_variable_get(:it) }.call(7) }
+t { proc { it; binding.local_variable_defined?(:it) }.call(7) }
+t { proc { it; eval("instance_eval('it')") }.call(7) }
+t { proc { binding.implicit_parameter_get(:it) }.call(7) }
+t { binding.implicit_parameter_get(:x) }; t { binding.implicit_parameter_get(5) }
+module MA; A1 = 1; end; class MB; include MA; B1 = 2; end; class MC < MB; C1 = 3; end
+t { MC.constants }; t { MC.constants(false) }; t { MC.constants(nil) }; t { Class.new.constants }; t { Object.constants.include?(:MC) }
+p binding.eval("__FILE__"), binding.eval("__LINE__"), eval("__FILE__"), eval("__FILE__", binding)
+p Kernel.eval("[__FILE__, __LINE__]"), instance_eval("__FILE__"), Object.class_eval("__FILE__")
+p binding.eval("__FILE__", "x.rb"), binding.eval("[__FILE__, __LINE__]", "x.rb", 7), binding.eval("__dir__"), eval("__dir__"), eval("__method__")
+def m = binding
+p m.eval("[__FILE__, __method__]"), m.source_location, m.receiver
+### eval_other_calls
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first&.gsub(/0x\h+/, "0x")}"; end
+q = 3
+o = Object.new
+t { o&.instance_eval("q") }; t { nil&.instance_eval("q") }; t { nil&.instance_eval(raise) }; t { o.send(:instance_eval, "q") }; t { o.__send__(:instance_eval, "q") }; t { o.public_send(:instance_eval, "q") }
+t { o.instance_eval("q", &nil) }; t { String.send(:class_eval, "q") }; t { String&.module_eval("q") }; t { send(:instance_eval, "q") }; t { instance_eval("q") }
+t { o.instance_eval(&proc { |x| x.equal?(o) }) }; t { o.instance_eval("q", &proc { 1 }) }; t { String.class_eval("q", &proc { 1 }) }; t { o.send("instance_eval", "q") }; t { o.send(:instance_eval) }
+def r(o) = (o&.instance_eval("return 5"); 6)
+def r2(o) = (o.send(:instance_eval, "return 7"); 6)
+t { r(o) }; t { r(nil) }; t { r2(o) }
+class Own; def send(*a, &b) = [:send, a, b&.call]; def instance_eval(*a, &b) = [:own, a, b&.call]; private def class_eval(*a) = [:priv, a]; def go = class_eval("q"); end
+t { Own.new.send(:instance_eval, "q") { 1 } }; t { Own.new.send(:instance_eval, "q") }; t { Own.new.__send__(:instance_eval, "q") }; t { Own.new.instance_eval("q", &-> { 2 }) }; t { Own.new.class_eval("q") }; t { Own.new.go }; t { Own.new.public_send(:class_eval, "q") }; t { Own.new.__send__(:class_eval, "q") }; t { 5.class_eval("q") }
+def order(*x) = (print(x[0], " "); x[1])
+t { order(1, o).send(:instance_eval, order(2, "q"), &order(3, nil)) }
+b = binding
+8.times.map { |i| Thread.new { 40.times { |j| b.local_variable_set(:"t#{i}_#{j}", j) } } }.each(&:join)
+8.times.map { |i| Thread.new { 40.times { |j| b.eval("u#{i}_#{j} = #{j}; b.eval('w#{i}_#{j} = 1')") } } }.each(&:join)
+p b.local_variables.grep(/^[tuw]\d_/).size, b.local_variable_get(:t7_39), b.eval("u0_39 + t3_9")
+t { b.eval("nn = 1; raise 'x'") }; t { b.eval("nn") }; t { b.eval("1 +") }; t { b.local_variable_set(:after, 1) }; t { Thread.new { b.eval("oth = 1; oth") }.value }
+### eval_or_block
+# with a block these are calls like any other, so that a Fiber can wait in it
+class O; def initialize = @v = 3; end
+def f(*a, &b) = O.new.instance_eval(*a, &b)
+def h(*a, &b) = 5.send(:instance_eval, *a, &b)
+def c(o, *a, &b) = o&.instance_eval(*a, &b)
+def own(*a, &b) = Own.new.instance_eval(*a, &b)
+class Own; def instance_eval(*a) = Fiber.yield(a.size) + 1; end
+[-> { f { Fiber.yield 4; 5 } }, -> { h { Fiber.yield 4; 5 } }, -> { c(1) { Fiber.yield 4; 5 } }, -> { own("x") }].each { |x| fb = Fiber.new(&x); p [fb.resume, fb.resume(8)] }
+p f { @v }, h { self + 1 }, f { break 9 }, f { next 8 }, c(nil) { 1 }, (f("1") { } rescue $!.message), f("@v")
+def r; f { return 6 }; 0; end; p r

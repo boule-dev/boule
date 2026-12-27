@@ -232,14 +232,7 @@ public static partial class RT
         D0(c, "dump", s => Dump(S(s)));
         D0(c, "undump", s => Undump(S(s)));
         foreach (var n in new[] { "to_sym", "intern" })
-            D0(c, n, s =>
-                S(s).Valid
-                    ? RSymbol.Get(S(s).ToString())
-                    : throw Err(
-                        EncErr("CompatibilityError").Super,
-                        $"invalid symbol in encoding {S(s).Enc.Name} :{InspectStr(S(s))}"
-                    )
-            );
+            D0(c, n, s => ToSymbol(S(s)));
         D0(c, "+@", s => s.O.Frozen ? S(s).Sub(0, S(s).L) : s);
         foreach (var n in new[] { "-@", "dedup" })
             D0(c, n, s =>

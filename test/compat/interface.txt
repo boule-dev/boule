@@ -1,4 +1,4 @@
-interface 5, oldest 1
+interface 7, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
@@ -244,6 +244,9 @@ interface 5, oldest 1
 4 static Boule.Runtime.RT.OpenClassAt(Boule.Runtime.Value, System.Boolean, Boule.Runtime.Code, System.String, Boule.Runtime.Value, System.Boolean, System.Boolean, System.String) : Boule.Runtime.RClass
 5 static Boule.Runtime.RT.GetSlot(Boule.Runtime.Slot&) : Boule.Runtime.Value
 5 static Boule.Runtime.RT.SetSlot(Boule.Runtime.Slot&, Boule.Runtime.Value) : System.Void
+6 static Boule.Runtime.RT.RxOnceIn(Boule.Runtime.RxLitSite, System.String, System.String, System.Int32) : Boule.Runtime.Value
+7 static Boule.Runtime.RT.LeaveBody(Boule.Runtime.Value) : Boule.Runtime.Value
+7 static Boule.Runtime.RT.LeavesBody(Boule.Runtime.Value) : System.Boolean
 abstract in Boule.Runtime.B0: ACall0
 abstract in Boule.Runtime.B0: Call0
 abstract in Boule.Runtime.B1: ACall1

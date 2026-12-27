@@ -67,7 +67,13 @@ public sealed class CSet
             yield return (R[i], R[i + 1]);
     }
 
-    public CSet Not()
+    // the large ones come from UnicodeProperties and are used again
+    CSet not,
+        fold;
+
+    public CSet Not() => not ??= Inverted();
+
+    CSet Inverted()
     {
         var o = new List<(int, int)>();
         int p = 0;
@@ -88,262 +94,37 @@ public sealed class CSet
 
     public bool Ascii => R.Length == 0 || R[^1] < 128;
 
-    public CSet Fold()
+    public CSet Fold() => fold ??= Folded();
+
+    CSet Folded()
     {
         var o = Rs().ToList();
-        foreach (var (a, b) in Rs())
-            if (b - a < 5000)
+        if (o.Sum(r => r.Item2 - r.Item1 + 1) < 1000)
+            foreach (var (a, b) in Rs())
                 for (int i = a; i <= b; i++)
                     foreach (var f in RxP.Folds(i))
                         o.Add((f, f));
-            else
-                foreach (var c in Enumerable.Range(0, 26))
-                {
-                    if (Has('a' + c))
-                        o.Add(('A' + c, 'A' + c));
-                    if (Has('A' + c))
-                        o.Add(('a' + c, 'a' + c));
-                }
+        else
+            foreach (var (c, others) in RxP.AllFolds)
+                if (Has(c))
+                    foreach (int f in others)
+                        if (!Has(f))
+                            o.Add((f, f));
         return Of(o);
     }
 
-    static readonly Dictionary<string, CSet> props = new();
-
-    static CSet Scan(string k, Func<int, UnicodeCategory, bool> f)
-    {
-        lock (props)
-        {
-            if (props.TryGetValue(k, out var c))
-                return c;
-            var o = new List<(int, int)>();
-            int s = -1;
-            for (int i = 0; i <= 0x110000; i++)
-            {
-                bool h = i < 0x110000 && f(i, CharUnicodeInfo.GetUnicodeCategory(i));
-                if (h && s < 0)
-                    s = i;
-                else if (!h && s >= 0)
-                {
-                    o.Add((s, i - 1));
-                    s = -1;
-                }
-            }
-            return props[k] = Of(o);
-        }
-    }
-
-    static bool L(UnicodeCategory c) => c <= UnicodeCategory.OtherLetter;
-
-    static bool Mk(UnicodeCategory c) =>
-        c is >= UnicodeCategory.NonSpacingMark and <= UnicodeCategory.EnclosingMark;
-
-    static bool W(int i, UnicodeCategory c) =>
-        L(c)
-        || Mk(c)
-        || c
-            is UnicodeCategory.DecimalDigitNumber
-                or UnicodeCategory.LetterNumber
-                or UnicodeCategory.ConnectorPunctuation
-        || i is 0x200c or 0x200d && false;
-
-    static readonly string[] cats =
-    [
-        "Lu",
-        "Ll",
-        "Lt",
-        "Lm",
-        "Lo",
-        "Mn",
-        "Mc",
-        "Me",
-        "Nd",
-        "Nl",
-        "No",
-        "Zs",
-        "Zl",
-        "Zp",
-        "Cc",
-        "Cf",
-        "Cs",
-        "Co",
-        "Pc",
-        "Pd",
-        "Ps",
-        "Pe",
-        "Pi",
-        "Pf",
-        "Po",
-        "Sm",
-        "Sc",
-        "Sk",
-        "So",
-        "Cn",
-    ];
     public static CSet Digit = Of([('0', '9')]),
         Word = Of([('0', '9'), ('a', 'z'), ('A', 'Z'), ('_', '_')]),
         Space = Of([(9, 13), (32, 32)]),
         Hex = Of([('0', '9'), ('a', 'f'), ('A', 'F')]),
         All = Of([(0, 0x10FFFF)]),
         NoNL = Of([(0, 9), (11, 0x10FFFF)]);
-    public static CSet UWord => Scan("word", W);
+    public static CSet UWord => UnicodeProperties.Word;
 
-    public static CSet Prop(string n, bool err = true)
-    {
-        var k = n.ToLowerInvariant().Replace("_", "").Replace(" ", "").Replace("-", "");
-        switch (k)
-        {
-            case "alpha":
-            case "alphabetic":
-                return Scan("alpha", (i, c) =>
-                    L(c)
-                    || c is UnicodeCategory.LetterNumber
-                    || Mk(c)
-                        && c != UnicodeCategory.EnclosingMark
-                        && !(i is >= 0x300 and <= 0x344 or >= 0x346 and <= 0x36f)
-                );
-            case "digit":
-                return Scan("nd", (i, c) => c == UnicodeCategory.DecimalDigitNumber);
-            case "alnum":
-                return Prop("alpha").Or(Prop("digit"));
-            case "upper":
-            case "uppercase":
-                return Scan("up", (i, c) =>
-                    c == UnicodeCategory.UppercaseLetter || i is >= 0x2160 and <= 0x216f
-                );
-            case "lower":
-            case "lowercase":
-                return Scan("lo", (i, c) =>
-                    c == UnicodeCategory.LowercaseLetter || i is 0xaa or 0xba
-                );
-            case "space":
-            case "whitespace":
-                return Scan("sp", (i, c) =>
-                    i is >= 9 and <= 13 or 0x85
-                    || c
-                        is >= UnicodeCategory.SpaceSeparator
-                            and <= UnicodeCategory.ParagraphSeparator
-                );
-            case "blank":
-                return Scan("bl", (i, c) => i == 9 || c == UnicodeCategory.SpaceSeparator);
-            case "word":
-                return UWord;
-            case "punct":
-                return Scan("pu", (i, c) =>
-                    c
-                        is >= UnicodeCategory.ConnectorPunctuation
-                            and <= UnicodeCategory.OtherPunctuation
-                    || i is '$' or '+' or '<' or '=' or '>' or '^' or '`' or '|' or '~'
-                );
-            case "cntrl":
-                return Scan("cc", (i, c) => c == UnicodeCategory.Control);
-            case "xdigit":
-                return Hex;
-            case "ascii":
-                return Of([(0, 127)]);
-            case "any":
-                return All;
-            case "graph":
-                return Scan("gr", (i, c) =>
-                    c
-                        is not (
-                            UnicodeCategory.Control
-                            or UnicodeCategory.Surrogate
-                            or UnicodeCategory.OtherNotAssigned
-                            or >= UnicodeCategory.SpaceSeparator
-                            and <= UnicodeCategory.ParagraphSeparator
-                        )
-                    && i != 0x85
-                );
-            case "print":
-                return Scan("pr", (i, c) =>
-                    c
-                        is not (
-                            UnicodeCategory.Control
-                            or UnicodeCategory.Surrogate
-                            or UnicodeCategory.OtherNotAssigned
-                            or UnicodeCategory.LineSeparator
-                            or UnicodeCategory.ParagraphSeparator
-                        )
-                );
-            case "hiragana":
-                return Of([
-                    (0x3041, 0x3096),
-                    (0x309d, 0x309f),
-                    (0x1b001, 0x1b11f),
-                    (0x1f200, 0x1f200),
-                ]);
-            case "katakana":
-                return Of([
-                    (0x30a1, 0x30fa),
-                    (0x30fd, 0x30ff),
-                    (0x31f0, 0x31ff),
-                    (0x32d0, 0x32fe),
-                    (0x3300, 0x3357),
-                    (0xff66, 0xff6f),
-                    (0xff71, 0xff9d),
-                ]);
-            case "han":
-                return Of([
-                    (0x2e80, 0x2e99),
-                    (0x2e9b, 0x2ef3),
-                    (0x2f00, 0x2fd5),
-                    (0x3005, 0x3005),
-                    (0x3007, 0x3007),
-                    (0x3021, 0x3029),
-                    (0x3038, 0x303b),
-                    (0x3400, 0x4dbf),
-                    (0x4e00, 0x9fff),
-                    (0xf900, 0xfa6d),
-                    (0xfa70, 0xfad9),
-                    (0x20000, 0x323af),
-                ]);
-            case "latin":
-                return Scan("lat", (i, c) =>
-                    L(c)
-                    && (
-                        i < 0x250 && i != 0xb5
-                        || i is >= 0x1e00 and <= 0x1eff or >= 0xff21 and <= 0xff5a
-                    )
-                );
-            case "greek":
-                return Scan("grk", (i, c) =>
-                    L(c) && i is >= 0x370 and <= 0x3ff or >= 0x1f00 and <= 0x1ffe
-                );
-            case "cyrillic":
-                return Scan("cyr", (i, c) => i is >= 0x400 and <= 0x52f);
-        }
-        for (int i = 0; i < cats.Length; i++)
-            if (cats[i].ToLowerInvariant() == k)
-            {
-                int z = i;
-                return Scan("c" + k, (_, c) => (int)c == z);
-            }
-        if (k.Length == 1 && "lmnzcps".Contains(k))
-            return Scan("g" + k, (_, c) => cats[(int)c][0] == char.ToUpper(k[0]));
-        string[] lg =
-        [
-            "letter",
-            "l",
-            "mark",
-            "m",
-            "number",
-            "n",
-            "separator",
-            "z",
-            "other",
-            "c",
-            "punctuation",
-            "p",
-            "symbol",
-            "s",
-        ];
-        int j = Array.IndexOf(lg, k);
-        if (j >= 0 && j % 2 == 0)
-            return Prop(lg[j + 1]);
-        if (err)
-            throw new RxError("invalid character property name {" + n + "}");
-        return null;
-    }
+    /// <summary>Only its ASCII characters</summary>
+    public CSet InAscii() => And(ascii);
+
+    static readonly CSet ascii = Of([(0, 127)]);
 }
 
 abstract class RN
@@ -403,10 +184,13 @@ sealed class RAnc(char k) : RN
     public char K = k;
 }
 
-sealed class RRef(object id, bool ic) : RN
+sealed class RRef(object id, bool ic, int? level = null) : RN
 {
     public object Id = id;
     public bool IC = ic;
+
+    /// <summary>For \k<name+1>: the group as captured that many levels of recursion further in</summary>
+    public int? Level = level;
     public int[] Ns;
 }
 
@@ -428,8 +212,25 @@ sealed class RAbs(RN x) : RN
     public RN X = x;
 }
 
+/// <summary>
+/// What bytes written as \xE3 mean in a pattern: the code point of the character they encode, NeedsMore if they are only the start
+/// of one, or Invalid.
+/// </summary>
+public delegate int RxBytes(ReadOnlySpan<byte> bytes);
+
 sealed class RxP
 {
+    public const int NeedsMore = -1,
+        Invalid = -2;
+
+    static int Utf8(ReadOnlySpan<byte> bytes) =>
+        Rune.DecodeFromUtf8(bytes, out var c, out _) switch
+        {
+            OperationStatus.Done => c.Value,
+            OperationStatus.NeedMoreData => NeedsMore,
+            _ => Invalid,
+        };
+
     readonly int[] s;
     int p;
     bool ic,
@@ -437,8 +238,14 @@ sealed class RxP
         ex;
     public int NG;
     public readonly Dictionary<string, List<int>> Names = new();
-    readonly bool named;
-    bool au = false;
+    readonly bool named; // then ( ) does not capture
+    readonly RxBytes bytes;
+
+    /// <summary>(?a) is 'a', (?u) is 'u', and (?d), the default, is 'd'.</summary>
+    char range = 'd';
+
+    /// <summary>Whether the pattern has a group without a name, or refers to one by its number</summary>
+    public bool Numbered;
 
     static class FT
     {
@@ -482,6 +289,9 @@ sealed class RxP
         return d;
     }
 
+    /// <summary>The characters that have others for upper and lower case, and those</summary>
+    public static Dictionary<int, int[]> AllFolds => FT.T;
+
     public static int[] Folds(int c)
     {
         if (c < 128 && !char.IsAsciiLetter((char)c))
@@ -489,41 +299,14 @@ sealed class RxP
         return FT.T.TryGetValue(c, out var f) ? f : [];
     }
 
-    public RxP(string src, int fl)
+    public RxP(string src, int fl, RxBytes bytes = null, bool named = false)
     {
+        this.bytes = bytes ?? Utf8;
+        this.named = named;
         s = src.EnumerateRunes().Select(r => r.Value).ToArray();
         ic = (fl & 1) != 0;
         ex = (fl & 2) != 0;
         ml = (fl & 4) != 0;
-        named = HasNamed();
-    }
-
-    bool HasNamed()
-    {
-        bool cl = false;
-        for (int i = 0; i + 2 < s.Length; i++)
-        {
-            if (s[i] == '\\')
-            {
-                i++;
-                continue;
-            }
-            if (s[i] == '[')
-                cl = true;
-            else if (s[i] == ']')
-                cl = false;
-            else if (
-                !cl
-                && s[i] == '('
-                && s[i + 1] == '?'
-                && (
-                    s[i + 2] == '<' && i + 3 < s.Length && s[i + 3] is not ('=' or '!')
-                    || s[i + 2] == '\''
-                )
-            )
-                return true;
-        }
-        return false;
     }
 
     int Pk(int o = 0) => p + o < s.Length ? s[p + o] : -1;
@@ -560,10 +343,11 @@ sealed class RxP
         bool a = ic,
             b = ml,
             c = ex;
+        char d = range;
         var l = new List<RN> { Cat() };
         while (Eat('|'))
             l.Add(Cat());
-        (ic, ml, ex) = (a, b, c);
+        (ic, ml, ex, range) = (a, b, c, d);
         return l.Count == 1 ? l[0] : new RAlt(l);
     }
 
@@ -601,6 +385,9 @@ sealed class RxP
             var a = Atom();
             if (a == null)
                 continue;
+            if (before != null)
+                l.AddRange(before);
+            before = null;
             a = Quant(a);
             l.Add(a);
         }
@@ -612,6 +399,8 @@ sealed class RxP
                 o.Add(x);
         return o.Count == 1 ? o[0] : new RCat(o);
     }
+
+    IEnumerable<RN> before; // the characters of \u{...} before the last
 
     RN Quant(RN a)
     {
@@ -682,11 +471,9 @@ sealed class RxP
             else if (!iv && Eat('+'))
                 mode = 2;
             if (hi >= 0 && lo > hi)
-            {
-                (lo, hi) = (hi, lo);
-                if (iv)
-                    mode = 2;
-            }
+                throw new RxError("upper is smaller than lower in repeat range");
+            if (lo == 1 && hi == 1)
+                continue;
             if (a is RAnc)
             {
                 if (lo == 0)
@@ -695,8 +482,58 @@ sealed class RxP
                 }
                 continue;
             }
-            a = new RRep(a, lo, hi, mode);
+            a = Repeat(a, lo, hi, mode);
         }
+    }
+
+    static readonly string[] operators = ["?", "*", "+", "??", "*?", "+?"];
+
+    /// <summary>
+    /// What CRuby makes of (?:a?)* and the like, by the numbers of the inner and the outer operator: the inner one alone (-), another
+    /// operator, both as they are (=), or (?:a+)?? (!).
+    /// </summary>
+    static readonly string[][] nested =
+    [
+        ["-", "*", "*", "??", "*?", "="],
+        ["-", "-", "-", "!", "!", "-"],
+        ["*", "*", "-", "=", "!", "-"],
+        ["-", "*?", "*?", "-", "*?", "*?"],
+        ["-", "-", "-", "-", "-", "-"],
+        ["=", "=", "=", "*?", "*?", "-"],
+    ];
+
+    static int Operator(int lo, int hi, int mode) =>
+        mode == 2 ? -1
+        : (lo, hi) switch
+        {
+            (0, 1) => 3 * mode,
+            (0, -1) => 3 * mode + 1,
+            (1, -1) => 3 * mode + 2,
+            _ => -1,
+        };
+
+    RN Repeat(RN x, int lo, int hi, int mode)
+    {
+        if (x is not RRep y || Operator(y.Lo, y.Hi, y.Mode) is not (>= 0 and var inner))
+            return new RRep(x, lo, hi, mode);
+        int outer = Operator(lo, hi, mode);
+        if (outer < 0)
+            return new RRep(x, lo, hi > 1 && mode == 0 && inner is (1 or 2) ? Math.Max(lo, 1) : hi, mode);
+        var made = nested[inner][outer];
+        if (made == "-")
+            Warn($"regular expression has redundant nested repeat operator '{operators[inner]}'");
+        else if (made != "=")
+            Warn(
+                $"nested repeat operator '{operators[inner]}' and '{operators[outer]}' was replaced with "
+                    + $"'{(made == "!" ? "+ and ??" : made)}' in regular expression"
+            );
+        return made switch
+        {
+            "-" => x,
+            "=" => new RRep(x, lo, hi, mode),
+            "!" => new RRep(new RRep(y.X, 1, -1, 0), 0, 1, 1),
+            _ => new RRep(y.X, 0, made[0] == '?' ? 1 : -1, made.Length - 1),
+        };
     }
 
     int Num()
@@ -714,19 +551,54 @@ sealed class RxP
         while (p < s.Length && s[p] != c)
             b.Append(new Rune(s[p++]).ToString());
         if (!Eat(c))
-            throw new RxError("invalid group name <>");
+            throw new RxError("invalid character property name {" + b + "}");
         return b.ToString();
     }
 
-    static object Id(string n) => int.TryParse(n, out int i) ? i : n;
+    static bool IsDigit(int c) => c is >= '0' and <= '9';
 
-    object Rel(object o, string raw)
+    static RxError BadName(string name) => new($"invalid group name <{name}>");
+
+    RxError BadNameFrom(int start) => BadName(string.Concat(s[start..].Select(x => new Rune(x))));
+
+    /// <summary>The name of a group between &lt; or ' and its counterpart.</summary>
+    /// <param name="level">For \k and conditions: receives n for a name that ends in +n or -n.</param>
+    /// <returns>A string, or an int for a number that is not relative</returns>
+    object Name(int open, bool reference, Action<int> level = null)
     {
-        if (o is int i && raw[0] == '-')
-            return NG + 1 + i;
-        if (o is int j && raw[0] == '+')
-            return NG + j;
-        return o;
+        int close = open == '<' ? '>' : '\'',
+            start = p;
+        var b = new StringBuilder();
+        while (Pk() >= 0 && Pk() != close && Pk() != ')' && !(level != null && b.Length > 0 && Pk() is '+' or '-'))
+            b.Append(new Rune(s[p++]).ToString());
+        var name = b.ToString();
+        if (name == "")
+            throw new RxError("group name is empty");
+        if (level != null && Pk() is '+' or '-')
+        {
+            int sign = s[p++] == '-' ? -1 : 1;
+            int n = Num();
+            if (n < 0)
+                throw BadNameFrom(start);
+            level(sign * n);
+        }
+        if (!Eat(close))
+            throw level != null ? BadNameFrom(start) : BadName(name);
+        if (!IsDigit(name[0]) && name[0] != '-')
+            return name;
+        if (!reference || !int.TryParse(name, out int number) || number == 0)
+            throw level != null ? BadNameFrom(start) : BadName(name);
+        if (number < 0 && (number += NG + 1) <= 0)
+            throw new RxError("invalid backref number/name");
+        return Number(number);
+    }
+
+    object Number(int n)
+    {
+        if (named)
+            throw new RxError("numbered backref/call is not allowed. (use name)");
+        Numbered = true;
+        return n;
     }
 
     RN Atom()
@@ -754,6 +626,8 @@ sealed class RxP
             case '?':
                 throw new RxError("target of repeat operator is not specified");
             default:
+                if (c == ']' && p > 1)
+                    Warn("regular expression has ']' without escape");
                 return Ch(c);
         }
     }
@@ -770,6 +644,7 @@ sealed class RxP
         {
             if (named)
                 return Close(Alt());
+            Numbered = true;
             int n = ++NG;
             return Close(new RGrp(n, Alt()));
         }
@@ -781,8 +656,7 @@ sealed class RxP
                     p++;
                 p++;
             }
-            Close(null);
-            return null;
+            return Eat(')') ? null : throw new RxError("end pattern in group");
         }
         if (Eat(':'))
             return Close(Alt());
@@ -800,10 +674,7 @@ sealed class RxP
             return Close(new RLook(Alt(), 3));
         if (Pk() is '<' or '\'')
         {
-            int q = s[p++];
-            var nm = Until(q == '<' ? '>' : '\'');
-            if (nm == "" || char.IsDigit(nm[0]))
-                throw new RxError($"invalid group name <{nm}>");
+            var nm = (string)Name(s[p++], false);
             int n = ++NG;
             if (!Names.TryGetValue(nm, out var l))
                 Names[nm] = l = new();
@@ -812,17 +683,22 @@ sealed class RxP
         }
         if (Eat('('))
         {
-            int q = Pk();
-            string nm;
-            if (q is '<' or '\'')
+            object id;
+            if (IsDigit(Pk()))
             {
-                p++;
-                nm = Until(q == '<' ? '>' : '\'');
-                Close(null);
+                int n = Num();
+                if (Pk() != ')' || n == 0)
+                    throw BadName(n.ToString());
+                id = Number(n);
+                if (n > NG)
+                    throw new RxError("invalid backref number/name");
             }
+            else if (Pk() is '<' or '\'')
+                id = Name(s[p++], true, _ => { });
             else
-                nm = Until(')');
-            var id = Id(nm);
+                throw new RxError("invalid conditional pattern");
+            if (!Eat(')'))
+                throw new RxError("undefined group option");
             var x = Alt();
             if (x is RAlt { L.Count: > 2 })
                 throw new RxError("invalid conditional pattern");
@@ -834,6 +710,7 @@ sealed class RxP
         bool i = ic,
             m = ml,
             e = ex;
+        char r = range;
         for (; ; )
         {
             int c = p < s.Length ? s[p++] : -1;
@@ -854,21 +731,20 @@ sealed class RxP
                 case 'a':
                 case 'u':
                 case 'd':
-                    au = c == 'u';
+                    if (!on)
+                        throw new RxError("undefined group option");
+                    r = (char)c;
                     break;
                 case ')':
-                    (ic, ml, ex) = (i, m, e);
-
-                    { // isolated option applies to rest of enclosing group, alternation included
-                        var r = AltRest();
-                        return r;
-                    }
+                    // isolated option applies to rest of enclosing group, alternation included
+                    (ic, ml, ex, range) = (i, m, e, r);
+                    return AltRest();
                 case ':':
                 {
-                    var sv = (ic, ml, ex);
-                    (ic, ml, ex) = (i, m, e);
+                    var sv = (ic, ml, ex, range);
+                    (ic, ml, ex, range) = (i, m, e, r);
                     var x = Alt();
-                    (ic, ml, ex) = sv;
+                    (ic, ml, ex, range) = sv;
                     return Close(x);
                 }
                 default:
@@ -885,7 +761,67 @@ sealed class RxP
         return l.Count == 1 ? l[0] : new RAlt(l);
     }
 
-    int EscCh(int c, bool cls)
+    /// <summary>A byte that is not ASCII, together with the escaped bytes after it that belong to the same character</summary>
+    int Raw(int first)
+    {
+        var b = new List<byte> { (byte)first };
+        for (; ; )
+        {
+            int c = bytes(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(b));
+            if (c >= 0)
+                return c;
+            if (c == Invalid || Pk() != '\\')
+                throw new RxError(c == Invalid ? "invalid multibyte escape" : "too short escaped multibyte character");
+            p++;
+            b.Add((byte)Byte(p < s.Length ? s[p++] : -1));
+        }
+    }
+
+    /// <summary>The byte that \x, an octal number, \c, \C- or \M- stands for; c is the character after the backslash.</summary>
+    int Byte(int c)
+    {
+        switch (c)
+        {
+            case 'x':
+            {
+                int v = 0,
+                    n = 0;
+                for (; n < 2 && Pk() is >= 0 and < 128 && char.IsAsciiHexDigit((char)Pk()); n++)
+                    v = v * 16 + Convert.ToInt32(((char)s[p++]).ToString(), 16);
+                return n > 0 ? v : throw new RxError("invalid hex escape");
+            }
+            case >= '0' and <= '7':
+            {
+                int v = c - '0';
+                for (int n = 1; n < 3 && Pk() is >= '0' and <= '7'; n++)
+                    v = v * 8 + s[p++] - '0';
+                return v < 256 ? v : throw new RxError("invalid escape code");
+            }
+            case 'c':
+                return Modified("control") & 0x9f;
+            case 'C':
+                if (!Eat('-'))
+                    throw new RxError("too short control escape");
+                return Modified("control") & 0x9f;
+            case 'M':
+                if (!Eat('-'))
+                    throw new RxError("too short meta escape");
+                return Modified("meta") | 0x80;
+            default:
+                throw new RxError("invalid multibyte escape");
+        }
+    }
+
+    int Modified(string kind)
+    {
+        int c = p < s.Length && s[p] < 128 ? s[p++] : throw new RxError($"too short {kind} escape");
+        return c == '\\' ? EscCh(p < s.Length ? s[p++] : -1, true, true) : c & 255;
+    }
+
+    static int Scalar(int c) => c is > 0x10FFFF or >= 0xD800 and < 0xE000 ? throw new RxError("invalid Unicode range") : c;
+
+    /// <param name="asByte">Inside \c or \M-, where it does not make a character yet</param>
+    int EscCh(int c, bool cls, bool asByte = false)
     {
         switch (c)
         {
@@ -903,43 +839,13 @@ sealed class RxP
                 return 7;
             case 'e':
                 return 27;
-            case 'x':
+            case 'x' or 'c' or 'C' or 'M':
             {
-                int v = 0,
-                    n = 0;
-                while (n < 2 && Uri.IsHexDigit((char)Math.Max(0, Pk())))
-                {
-                    v = v * 16 + Convert.ToInt32(((char)s[p++]).ToString(), 16);
-                    n++;
-                }
-                if (n == 0)
-                    throw new RxError("invalid hex escape");
-                return v;
+                int v = Byte(c);
+                return v < 128 || asByte ? v : Raw(v);
             }
             case 'u':
             {
-                if (Eat('{'))
-                {
-                    int v = 0;
-                    while (Pk() != '}' && Pk() != ' ' && p < s.Length)
-                        v = v * 16 + Convert.ToInt32(((char)s[p++]).ToString(), 16);
-                    if (Pk() == ' ')
-                    {
-                        while (Pk() == ' ')
-                            p++;
-                        if (Pk() != '}')
-                        {
-                            s[p - 1] = '{';
-                            p -= 1;
-                            multi = true;
-                        }
-                        else
-                            p++;
-                    }
-                    else
-                        p++;
-                    return v;
-                }
                 int w = 0;
                 for (int i = 0; i < 4; i++)
                 {
@@ -947,30 +853,41 @@ sealed class RxP
                         throw new RxError("invalid Unicode escape");
                     w = w * 16 + Convert.ToInt32(((char)s[p++]).ToString(), 16);
                 }
-                return w;
+                return Scalar(w);
             }
-            case 'c':
-                return s[p++] & 31;
-            case 'C':
-                p++;
-                return s[p++] & 31;
             case >= '0' and <= '7' when cls || c == '0':
             {
-                int v = c - '0',
-                    n = 1;
-                while (n < 3 && Pk() is >= '0' and <= '7')
-                {
-                    v = v * 8 + s[p++] - '0';
-                    n++;
-                }
-                return v;
+                int v = Byte(c);
+                return v < 128 || asByte ? v : Raw(v);
             }
             default:
+                if (c is >= 0 and < 128 && char.IsAsciiLetter((char)c) && (cls || c is not ('g' or 'k')))
+                    Warn($"Unknown escape \\{(char)c} is ignored", true);
                 return c;
         }
     }
 
-    bool multi;
+    /// <summary>The characters of \u{...}, after the u.</summary>
+    List<int> UnicodeList()
+    {
+        void Spaces()
+        {
+            while (Pk() is ' ' or (>= '\t' and <= '\r'))
+                p++;
+        }
+
+        p++;
+        var list = new List<int>();
+        for (Spaces(); Pk() is >= 0 and < 128 && char.IsAsciiHexDigit((char)Pk()); Spaces())
+        {
+            int start = p,
+                code = 0;
+            while (Pk() is >= 0 and < 128 && char.IsAsciiHexDigit((char)Pk()))
+                code = p - start < 6 ? code << 4 | Convert.ToInt32(((char)s[p++]).ToString(), 16) : throw new RxError("invalid Unicode range");
+            list.Add(Scalar(code));
+        }
+        return list.Count > 0 && Eat('}') ? list : throw new RxError("invalid Unicode list");
+    }
 
     RN Esc()
     {
@@ -982,27 +899,15 @@ sealed class RxP
             case 'A':
             case 'z':
             case 'Z':
-            case 'b':
-            case 'B':
             case 'G':
             case 'K':
                 return new RAnc((char)c);
-            case 'd':
-                return new RSet(au ? CSet.Prop("digit") : CSet.Digit);
-            case 'D':
-                return new RSet((au ? CSet.Prop("digit") : CSet.Digit).Not());
-            case 'w':
-                return new RSet(au ? CSet.UWord : CSet.Word);
-            case 'W':
-                return new RSet((au ? CSet.UWord : CSet.Word).Not());
-            case 's':
-                return new RSet(CSet.Space);
-            case 'S':
-                return new RSet(CSet.Space.Not());
-            case 'h':
-                return new RSet(CSet.Hex);
-            case 'H':
-                return new RSet(CSet.Hex.Not());
+            case 'b':
+                return new RAnc(range == 'a' ? 'w' : 'b');
+            case 'B':
+                return new RAnc(range == 'a' ? 'W' : 'B');
+            case 'd' or 'D' or 'w' or 'W' or 's' or 'S' or 'h' or 'H':
+                return new RSet(Type(c));
             case 'R':
                 return new RLook(
                     new RAlt([
@@ -1012,222 +917,275 @@ sealed class RxP
                     4
                 );
             case 'X':
-                return new RAnc('X');
+                return new RLook(Grapheme.Value, 4);
             case 'p':
             case 'P':
-                return new RSet(ic ? PropC(c == 'P').Fold() : PropC(c == 'P'));
-            case 'k':
+                return Property(c, ic) is { } property ? new RSet(property) : Ch(c);
+            case 'k' when Pk() is '<' or '\'':
             {
-                int q = s[p++];
-                if (q is not ('<' or '\''))
-                    throw new RxError("invalid backref number/name");
-                var n = Until(q == '<' ? '>' : '\'');
-                return new RRef(Rel(Id(n), n), ic);
+                int? level = null;
+                var id = Name(s[p++], true, n => level = n);
+                return new RRef(id, ic, level);
             }
-            case 'g':
+            case 'g' when Pk() is '<' or '\'':
             {
                 int q = s[p++];
-                if (q is not ('<' or '\''))
-                    throw new RxError("undefined group option");
-                var n = Until(q == '<' ? '>' : '\'');
-                return new RCall(Rel(Id(n), n));
+                if (Pk() == '0' && Pk(1) == (q == '<' ? '>' : '\''))
+                {
+                    p += 2;
+                    return new RCall(0);
+                }
+                if (Pk() == '+' && IsDigit(Pk(1)))
+                {
+                    p++;
+                    return new RCall(NG + (int)Name(q, true));
+                }
+                return new RCall(Name(q, true));
             }
             case >= '1' and <= '9':
             {
                 int sv = p;
                 p--;
                 int n = Num();
-                if (!named && (n <= 9 || n <= NG))
-                    return new RRef(n, ic);
+                if (n <= 9 || n <= NG)
+                    return new RRef(Number(n), ic);
                 p = sv;
                 if (c <= '7')
                 {
-                    int v = c - '0',
-                        k = 1;
-                    while (k < 3 && Pk() is >= '0' and <= '7')
-                    {
-                        v = v * 8 + s[p++] - '0';
-                        k++;
-                    }
-                    return Ch(v);
+                    int v = Byte(c);
+                    return Ch(v < 128 ? v : Raw(v));
                 }
                 return Ch(c);
             }
-            default:
+            case 'u' when Pk() == '{':
             {
-                int v = EscCh(c, false);
-                if (c == 'u' && multi)
-                {
-                    multi = false;
-                    var l = new List<RN> { Ch(v) };
-                    while (true)
-                    {
-                        p++;
-                        int w = 0;
-                        while (Pk() != '}' && Pk() != ' ')
-                            w = w * 16 + Convert.ToInt32(((char)s[p++]).ToString(), 16);
-                        l.Add(Ch(w));
-                        if (Eat('}'))
-                            break;
-                    }
-                    return new RCat(l);
-                }
-                if (c == 'x' && v >= 128)
-                {
-                    var b = new List<byte> { (byte)v };
-                    while (Pk() == '\\' && Pk(1) == 'x')
-                    {
-                        p += 2;
-                        b.Add((byte)EscCh('x', false));
-                    }
-                    return new RLit(b.ToArray(), 1);
-                }
-                return Ch(v);
+                var all = UnicodeList();
+                before = all.Count == 1 ? null : all[..^1].Select(Ch);
+                return Ch(all[^1]); // what follows repeats only this one
             }
+            default:
+                return Ch(EscCh(c, false));
         }
     }
 
-    CSet PropC(bool neg)
+    /// <summary>\d, \w and so on. Only (?u) makes them match more than ASCII.</summary>
+    CSet Type(int c)
+    {
+        bool all = range == 'u';
+        var set = (c | 32) switch
+        {
+            'd' => all ? UnicodeProperties.Find("digit") : CSet.Digit,
+            'w' => all ? CSet.UWord : CSet.Word,
+            's' => all ? UnicodeProperties.Find("space") : CSet.Space,
+            _ => CSet.Hex,
+        };
+        return char.IsAsciiLetterUpper((char)c) ? set.Not() : set;
+    }
+
+    /// <summary>An extended grapheme cluster (UAX 29)</summary>
+    static readonly Lazy<RN> Grapheme = new(() =>
+    {
+        static string P(string value) => @"\p{Grapheme_Cluster_Break=" + value + "}";
+        const string joining = @"[\p{InCB=Extend}\p{InCB=Linker}]*";
+        return new RxP(
+            $@"\r\n|[{P("Control")}\r\n]|{P("Prepend")}*(?:"
+                + $@"{P("L")}*(?:{P("V")}+|{P("LV")}{P("V")}*|{P("LVT")}){P("T")}*|{P("L")}+|{P("T")}+|\p{{Regional_Indicator}}{{2}}"
+                + $@"|\p{{Extended_Pictographic}}(?:{P("Extend")}*\u200D\p{{Extended_Pictographic}})*"
+                + $@"|\p{{InCB=Consonant}}(?:{joining}\p{{InCB=Linker}}{joining}\p{{InCB=Consonant}})+"
+                + $@"|[^{P("Control")}\r\n])[{P("Extend")}{P("SpacingMark")}\u200D]*|(?m:.)",
+            0
+        ).Parse();
+    });
+
+    /// <summary>\p{...} or \P{...}; null for only the letter, which stands for itself.</summary>
+    /// <param name="folded">Whether case is ignored before a negation, as it is outside of brackets.</param>
+    CSet Property(int letter, bool folded = false)
     {
         if (!Eat('{'))
-            throw new RxError("invalid character property name {p}");
+        {
+            Warn($"invalid Unicode Property \\{(char)letter}");
+            return null;
+        }
+        bool neg = letter == 'P';
         if (Eat('^'))
             neg = !neg;
-        var c = CSet.Prop(Until('}'));
+        var name = Until('}');
+        var c = UnicodeProperties.Find(name) ?? throw new RxError("invalid character property name {" + name + "}");
+        if (folded)
+            c = c.Fold();
         return neg ? c.Not() : c;
     }
 
+    /// <summary>A character class, after its first bracket. It reads what CRuby reads, also where that is surprising.</summary>
     CSet Cls()
     {
         bool neg = Eat('^');
-        CSet acc = null;
-        var cur = new List<(int, int)>();
-        bool first = true;
+        CSet and = null; // what was before the last &&
+        var set = new List<(int, int)>();
+        var state = Place.Start;
+        bool type = false; // the last item was a type such as \d
+        int last = 0; // a character that may begin a range; it is not in the set yet
+
+        void Add(int from, int to)
+        {
+            if (!duplicate && set.Any(x => x.Item1 <= to && from <= x.Item2))
+                Duplicate();
+            set.Add((from, to));
+        }
+
+        void Duplicate()
+        {
+            duplicate = true;
+            Warn("character class has duplicated range", true);
+        }
+
+        void One(int c)
+        {
+            if (state == Place.Range)
+            {
+                if (last > c)
+                    throw new RxError("empty range in char class");
+                Add(last, c);
+                state = Place.AfterRange;
+            }
+            else
+            {
+                if (state == Place.Item && !type)
+                    Add(last, last);
+                if (state != Place.Item)
+                    state = Place.Item;
+            }
+            last = c;
+            type = false;
+        }
+
+        void Many(CSet c)
+        {
+            if (state == Place.Range)
+                throw new RxError("char-class value at end of range");
+            var ranges = c.Rs();
+            if (state == Place.Item && !type)
+                Add(last, last);
+            if (!duplicate && ranges.Any(x => x.Item1 < 128 && set.Any(y => y.Item1 <= Math.Min(x.Item2, 127) && x.Item1 <= y.Item2)))
+                Duplicate();
+            set.AddRange(ranges);
+            state = Place.Item;
+            type = true;
+        }
+
+        void Unescaped(char c) => Warn($"character class has '{c}' without escape");
+
+        if (Pk() == ']')
+        {
+            int end = p + 1;
+            while (end < s.Length && s[end] != ']')
+                end += s[end] == '\\' ? 2 : 1;
+            if (end >= s.Length)
+                throw new RxError("empty char-class");
+            Unescaped(']');
+            p++;
+            One(']');
+        }
         for (; ; )
         {
             if (p >= s.Length)
                 throw new RxError("premature end of char-class");
             int c = s[p++];
-            if (c == ']' && !first)
+            if (c == ']')
                 break;
-            if (c == ']' && first && !s.Skip(p).Contains(']'))
-                throw new RxError("empty char-class");
-            first = false;
-            if (c == '[' && Pk() == ':')
+            switch (c)
             {
-                int e = p;
-                while (e + 1 < s.Length && !(s[e] == ':' && s[e + 1] == ']' && e > p))
-                    e++;
-                if (e + 1 < s.Length)
-                {
-                    bool n = Pk(1) == '^';
-                    var nm = string.Concat(s[(p + (n ? 2 : 1))..e].Select(z => (char)z));
-                    var q = nm
-                        is "alpha"
-                            or "digit"
-                            or "alnum"
-                            or "upper"
-                            or "lower"
-                            or "space"
-                            or "blank"
-                            or "punct"
-                            or "cntrl"
-                            or "xdigit"
-                            or "graph"
-                            or "print"
-                            or "word"
-                            or "ascii"
-                        ? CSet.Prop(nm)
-                        : null;
-                    if (q != null)
+                case '-':
+                    bool end = Pk() == ']',
+                        before = Pk() == '&' && Pk(1) == '&';
+                    if (state == Place.Item && !end && !before)
                     {
-                        p = e + 2;
-                        cur.AddRange((n ? q.Not() : q).Rs());
-                        continue;
+                        if (type)
+                            throw new RxError("unmatched range specifier in char-class");
+                        state = Place.Range;
+                        break;
                     }
-                }
-            }
-            if (c == '[')
-            {
-                cur.AddRange(Cls().Rs());
-                continue;
-            }
-            if (c == '&' && Pk() == '&')
-            {
-                p++;
-                var x = CSet.Of(cur);
-                acc = acc == null ? x : acc.And(x);
-                cur.Clear();
-                continue;
-            }
-            if (c == '\\')
-            {
-                int d = s[p++];
-                CSet k = d switch
-                {
-                    'd' => CSet.Digit,
-                    'D' => CSet.Digit.Not(),
-                    'w' => CSet.Word,
-                    'W' => CSet.Word.Not(),
-                    's' => CSet.Space,
-                    'S' => CSet.Space.Not(),
-                    'h' => CSet.Hex,
-                    'H' => CSet.Hex.Not(),
-                    'p' or 'P' => PropC(d == 'P'),
-                    'R' => CSet.Of([('R', 'R')]),
-                    _ => null,
-                };
-                if (k != null)
-                {
-                    cur.AddRange(k.Rs());
-                    continue;
-                }
-                c = d == 'b' ? 8 : EscCh(d, true);
-                if (multi)
-                {
-                    multi = false;
-                    cur.Add((c, c));
-                    while (true)
+                    if (state == Place.Start ? Pk() == '-' || and != null : state == Place.Range || !end)
+                        Unescaped('-');
+                    One('-');
+                    break;
+                case '[' when Pk() == ':' && PosixEnd() is var close and > 0:
+                    bool not = Pk(1) == '^';
+                    var name = string.Concat(s[(p + (not ? 2 : 1))..close].Select(x => new Rune(x)));
+                    if (UnicodeProperties.Bracket(name) is { } known)
                     {
-                        p++;
-                        int w = 0;
-                        while (Pk() != '}' && Pk() != ' ')
-                            w = w * 16 + Convert.ToInt32(((char)s[p++]).ToString(), 16);
-                        cur.Add((w, w));
-                        if (Eat('}'))
-                            break;
+                        if (range == 'a')
+                            known = known.InAscii();
+                        p = close + 2;
+                        Many(not ? known.Not() : known);
+                        break;
                     }
-                    continue;
-                }
+                    if (name.Length <= 20 && !name.Contains(':'))
+                        throw new RxError("invalid POSIX bracket type");
+                    Unescaped('[');
+                    One('[');
+                    break;
+                case '[':
+                    set.AddRange(Cls().Rs());
+                    break;
+                case '&' when Eat('&'):
+                    if (state == Place.Item && !type)
+                        Add(last, last);
+                    and = and == null ? CSet.Of(set) : and.And(CSet.Of(set));
+                    set.Clear();
+                    state = Place.Start;
+                    break;
+                case '\\':
+                    int d = p < s.Length ? s[p++] : throw new RxError("too short escape sequence");
+                    if (d is 'd' or 'D' or 'w' or 'W' or 's' or 'S' or 'h' or 'H')
+                        Many(Type(d));
+                    else if (d is 'p' or 'P' && Property(d) is { } property)
+                        Many(property);
+                    else if (d == 'u' && Pk() == '{')
+                        foreach (int x in UnicodeList())
+                            One(x);
+                    else
+                        One(d == 'b' ? 8 : EscCh(d, true));
+                    break;
+                default:
+                    One(c);
+                    break;
             }
-            if (Pk() == '-' && Pk(1) != ']' && Pk(1) >= 0 && Pk(1) != '[')
-            {
-                int sv = p;
-                p++;
-                int d = s[p++];
-                if (d == '\\')
-                {
-                    d = s[p++];
-                    if (d is 'd' or 'w' or 's' or 'h' or 'D' or 'W' or 'S' or 'H' or 'p')
-                    {
-                        p = sv;
-                        cur.Add((c, c));
-                        continue;
-                    }
-                    d = d == 'b' ? 8 : EscCh(d, true);
-                }
-                if (d < c)
-                    throw new RxError("empty range in char class");
-                cur.Add((c, d));
-            }
-            else
-                cur.Add((c, c));
         }
-        var r = CSet.Of(cur);
-        if (acc != null)
-            r = acc.And(r);
+        if (state == Place.Item && !type)
+            Add(last, last);
+        var r = CSet.Of(set);
+        if (and != null)
+            r = and.And(r);
         return neg ? (ic ? r.Fold() : r).Not() : r;
     }
+
+    /// <summary>Where the :] of a [: is, or 0</summary>
+    int PosixEnd()
+    {
+        for (int i = p + 1; i + 1 < s.Length && s[i] != ']'; i++)
+            if (s[i] == ':' && s[i + 1] == ']')
+                return i;
+            else if (s[i] == '\\')
+                i++;
+        return 0;
+    }
+
+    /// <summary>Where the parser is in a character class.</summary>
+    enum Place
+    {
+        Start,
+        Item, // after a character or type
+        Range, // after a - that makes a range
+        AfterRange,
+    }
+
+    bool duplicate;
+
+    /// <summary>What to warn of, and whether only if $VERBOSE is true.</summary>
+    public readonly List<(string Text, bool Verbose)> Warnings = [];
+
+    void Warn(string text, bool verbose = false) => Warnings.Add((text, verbose));
 }
 
 enum Op : byte
@@ -1250,6 +1208,7 @@ enum Op : byte
     NegEnd,
     Back,
     Ref,
+    RefAt,
     Call,
     Ret,
     Cond,
@@ -1272,7 +1231,8 @@ sealed class In
         C;
     public byte[] Bs;
     public CSet S;
-    public int[] Ns;
+    public int[] Ns,
+        Own;
     public Rx Sub;
 }
 
@@ -1285,7 +1245,18 @@ public sealed class RxM
     public int P,
         From,
         Steps;
-    public ulong[] Memo;
+    public ulong[] Memo; // states that were tried, a bit for each instruction and position
+    public HashSet<(long, ulong, int, long)> Seen; // and those that need more to tell them apart
+    public bool Remembers;
+    int entries;
+
+    /// <summary>Numbers an entry into (?>...) or a lookaround, once tried states are remembered.</summary>
+    public void Enter(int[] g, int register)
+    {
+        if (Remembers)
+            SetR(g, register, ++entries);
+    }
+
     public long IS;
     public List<(int Ret, int Par, int[] Sv)> Fr = new();
     public int Cur = -1;
@@ -1301,6 +1272,8 @@ public sealed class RxM
         m.Cur = -1;
         m.Fr.Clear();
         m.Memo = null;
+        m.Seen = null;
+        m.Remembers = false;
         m.IS = 0;
         m.Steps = int.MinValue;
         return m;
@@ -1395,16 +1368,26 @@ public sealed class Rx
     RN root;
     readonly Dictionary<int, RGrp> grps = new();
 
-    public Rx(string src, int fl)
+    public Rx(string src, int fl, RxBytes bytes = null)
     {
         Src = src;
         Fl = fl;
-        var ps = new RxP(src, fl);
+        var ps = new RxP(src, fl, bytes);
         root = ps.Parse();
+        if (ps.Numbered && ps.Names.Count > 0) // groups without a name do not count then
+        {
+            ps = new RxP(src, fl, bytes, true);
+            root = ps.Parse();
+        }
         NG = ps.NG;
         Names = ps.Names;
+        if (ps.Warnings.Count > 0)
+            Warnings = ps.Warnings;
         Init();
     }
+
+    /// <summary>What to warn of when a program makes this pattern, and whether only if $VERBOSE is true; often null.</summary>
+    public readonly List<(string Text, bool Verbose)> Warnings;
 
     Rx(RN x, int ng, Dictionary<string, List<int>> nm)
     {
@@ -1428,7 +1411,8 @@ public sealed class Rx
         throw new RxError($"undefined name <{id}> reference");
     }
 
-    bool rec;
+    bool rec,
+        keeps; // it has a \K
 
     void Init()
     {
@@ -1437,6 +1421,8 @@ public sealed class Rx
         E(Op.Save, 0);
         Gen(root);
         E(Op.Save, 1);
+        if (keeps)
+            E(Op.Keep);
         E(Op.Match);
         if (calls.Count > 0)
         {
@@ -1444,7 +1430,10 @@ public sealed class Rx
             var need = new Queue<int>();
             int G(object id)
             {
-                int n = Res(id)[^1];
+                if (id is int number && number > NG)
+                    throw new RxError($"undefined group <{number}> reference");
+                if (Res(id) is not [var n])
+                    throw new RxError($"multiplex definition name <{id}> call");
                 if (!gpc.ContainsKey(n))
                 {
                     gpc[n] = -1;
@@ -1469,10 +1458,15 @@ public sealed class Rx
             }
             foreach (var (i, _) in calls)
                 i.A = gpc[i.B];
+            foreach (int n in gpc.Keys)
+                if (Recursion(n == 0 ? root : grps[n].X, n, [], true) != 0)
+                    throw new RxError("never ending recursion");
         }
         Code = c.ToArray();
+        // Whether the rest can match depends on nothing but the place in the pattern and in the text, and on what State tells
         simple =
             !rec
+            && Watch()
             && Code.All(i =>
                 i.O
                     is Op.Lit
@@ -1486,6 +1480,20 @@ public sealed class Rx
                         or Op.Star
                         or Op.Match
                         or Op.Anc
+                        or Op.EStart
+                        or Op.EEnd
+                        or Op.Atom
+                        or Op.Cut
+                        or Op.Look
+                        or Op.LookEnd
+                        or Op.NegBeg
+                        or Op.NegEnd
+                        or Op.Back
+                        or Op.CInit
+                        or Op.CInc
+                        or Op.CLoop
+                        or Op.Abs
+                        or Op.Keep
             );
         var fb = new bool[256];
         if (root is RLit l0)
@@ -1537,6 +1545,11 @@ public sealed class Rx
 
     static bool First(RN x, bool[] f)
     {
+        bool unknown()
+        {
+            Array.Fill(f, true);
+            return false;
+        }
         switch (x)
         {
             case RLit l:
@@ -1547,10 +1560,9 @@ public sealed class Rx
                 {
                     for (int i = a; i <= Math.Min(b, 127); i++)
                         f[i] = true;
-                    if (b > 127)
-                        for (int i = 0x80; i < 256; i++)
-                            f[i] = true;
                 }
+                if (s.S.Rs().Any(r => r.Item2 > 127))
+                    f.AsSpan(0x80).Fill(true);
                 return true;
             case RCat c:
                 foreach (var y in c.L)
@@ -1558,19 +1570,15 @@ public sealed class Rx
                     if (y is RAnc { K: 'K' } or RLook { K: not 4 })
                     {
                         if (y is RAnc)
-                            return false;
+                            return unknown();
                         continue;
                     }
                     if (y is RAnc)
                         continue;
                     if (First(y, f))
                         return true;
-                    if (y is not RRep and not RGrp and not RAlt)
-                        return false;
-                    if (y.Min > 0)
-                        return false;
-                    if (bad(y))
-                        return false;
+                    if (y is not (RRep or RGrp or RAlt or RLook { K: 4 }) || y.Min > 0 || bad(y))
+                        return unknown();
                 }
                 return false;
             case RAlt a:
@@ -1602,7 +1610,7 @@ public sealed class Rx
     static bool bad(RN x) =>
         x switch
         {
-            RRef or RCall or RCond or RAbs or RAnc { K: 'X' or 'K' } => true,
+            RRef or RCall or RCond or RAbs or RAnc { K: 'K' } => true,
             RCat c => c.L.Any(bad),
             RAlt a => a.L.Any(bad),
             RGrp g => bad(g.X),
@@ -1626,7 +1634,9 @@ public sealed class Rx
         return i;
     }
 
-    static (int, int) CharLen(RN x)
+    /// <summary>The fewest and most characters that something in a look-behind can match.</summary>
+    /// <param name="not">For (?<!...), which cannot contain groups</param>
+    static (int, int) CharLen(RN x, bool not)
     {
         switch (x)
         {
@@ -1640,7 +1650,7 @@ public sealed class Rx
                     b = 0;
                 foreach (var y in k.L)
                 {
-                    var (q, w) = CharLen(y);
+                    var (q, w) = CharLen(y, not);
                     a += q;
                     b += w;
                 }
@@ -1648,20 +1658,18 @@ public sealed class Rx
             }
             case RAlt k:
             {
-                var z = k.L.Select(CharLen).ToList();
+                var z = k.L.Select(y => CharLen(y, not)).ToList();
                 return (z.Min(v => v.Item1), z.Max(v => v.Item2));
             }
-            case RGrp g:
-                return CharLen(g.X);
+            case RGrp g when !not:
+                return CharLen(g.X, not);
             case RRep { Lo: var lo, Hi: var hi } r when hi == lo:
             {
-                var (q, w) = CharLen(r.X);
+                var (q, w) = CharLen(r.X, not);
                 return (q * lo, w * lo);
             }
-            case RAnc or RLook { K: not 4 }:
+            case RAnc or RLook { K: 2 or 3 }:
                 return (0, 0);
-            case RLook k:
-                return CharLen(k.X);
             default:
                 throw new RxError("invalid pattern in look-behind");
         }
@@ -1721,7 +1729,9 @@ public sealed class Rx
                 if (!gtmp.TryGetValue(g.N, out int tr))
                     gtmp[g.N] = tr = nr++;
                 E(Op.Save, tr);
+                open.Push(g.N);
                 Gen(g.X);
+                open.Pop();
                 E(Op.GEnd, g.N, tr);
                 break;
             }
@@ -1729,6 +1739,7 @@ public sealed class Rx
                 Rep(r);
                 break;
             case RAnc { K: 'K' }:
+                keeps = true;
                 E(Op.Save, 0);
                 break;
             case RAnc a:
@@ -1737,7 +1748,7 @@ public sealed class Rx
             case RLook k:
             {
                 int rg = nr;
-                nr += 2;
+                nr += 3;
                 if (k.K == 4)
                 {
                     E(Op.Atom, rg);
@@ -1759,7 +1770,7 @@ public sealed class Rx
                         : [k.X];
                     void one(RN y)
                     {
-                        var (a, b) = CharLen(y);
+                        var (a, b) = CharLen(y, neg);
                         if (a != b)
                             throw new RxError("invalid pattern in look-behind");
                         if (a > 0)
@@ -1795,8 +1806,10 @@ public sealed class Rx
             }
             case RRef r:
             {
-                var i = E(Op.Ref, r.IC ? 1 : 0);
+                var i = E(r.Level == null ? Op.Ref : Op.RefAt, r.IC ? 1 : 0, r.Level ?? 0);
                 i.Ns = Res(r.Id);
+                // inside the group itself it starts where the group started this time, but ends where it ended before
+                i.Own = i.Ns.Select(n => open.Contains(n) && gtmp.TryGetValue(n, out int start) ? start : 2 * n).ToArray();
                 break;
             }
             case RCall k:
@@ -1822,6 +1835,182 @@ public sealed class Rx
     }
 
     readonly Dictionary<int, int> gtmp = new();
+    readonly Stack<int> open = new();
+
+    /// <summary>The groups that can make another round of a loop worthwhile although it did not move.</summary>
+    static IEnumerable<int> GroupsIn(RN x) =>
+        x switch
+        {
+            RGrp g => GroupsIn(g.X).Prepend(g.N),
+            RCat a => a.L.SelectMany(GroupsIn),
+            RAlt a => a.L.SelectMany(GroupsIn),
+            RRep r => GroupsIn(r.X),
+            RLook { K: 4 } k => GroupsIn(k.X), // not those in (?=...), or CRuby would never end either
+            RCond k => GroupsIn(k.A).Concat(GroupsIn(k.B)),
+            RAbs a => GroupsIn(a.X),
+            _ => [],
+        };
+
+    const int Certain = 1, // every way through it calls the group again
+        AtOnce = 3; // and there is one that has not moved before
+
+    /// <summary>
+    /// Whether a group calls itself without end: subexp_inf_recursive_check in Onigmo's regcomp.c. 0 if there is a way out.
+    /// </summary>
+    /// <param name="inside">The groups around x that were entered on the way, by a call or not.</param>
+    /// <param name="start">Nothing before x has to match a character.</param>
+    int Recursion(RN x, int group, HashSet<int> inside, bool start)
+    {
+        int Enter(int n, RN body)
+        {
+            if (n == group)
+                return start ? AtOnce : Certain;
+            if (!inside.Add(n))
+                return 0;
+            int r = Recursion(body, group, inside, start);
+            inside.Remove(n);
+            return r;
+        }
+        switch (x)
+        {
+            case RCat a:
+            {
+                int all = 0;
+                foreach (var y in a.L)
+                {
+                    int r = Recursion(y, group, inside, start);
+                    if (r == AtOnce)
+                        return r;
+                    all |= r;
+                    start = start && y.Min == 0;
+                }
+                return all;
+            }
+            case RAlt a:
+            {
+                int all = Certain;
+                foreach (var y in a.L)
+                {
+                    int r = Recursion(y, group, inside, start);
+                    if (r == AtOnce)
+                        return r;
+                    all &= r;
+                }
+                return all;
+            }
+            case RRep r:
+                return Recursion(r.X, group, inside, start) is var n && n == Certain && r.Lo == 0 ? 0 : n;
+            case RLook k:
+                return Recursion(k.X, group, inside, start);
+            case RGrp g:
+                return Enter(g.N, g.X);
+            case RCall k:
+                return Res(k.Id)[0] is var called && called == 0 ? Enter(0, root) : Enter(called, grps[called].X);
+            default:
+                return 0;
+        }
+    }
+
+    int[] watched = []; // groups that decide whether a loop goes on after a round that did not move
+    (int Register, int[] Groups)[][] around; // the loops with such a check, and the watched groups, that an instruction is in
+
+    // For an instruction in (?>...) or a lookaround, the register with the number of this entry into it; -1 elsewhere. What is
+    // left out there would have ended the search inside, so it must not carry over to the next entry.
+    int[] inside;
+
+    // The counted loops that an instruction is in: the register with the count, and from when on more makes no difference
+    (int Register, int Most)[][] counting;
+
+    /// <summary>Prepares State.</summary>
+    /// <returns>false if there would be too much for one number</returns>
+    bool Watch()
+    {
+        if (Array.Exists(Code, i => i.O is Op.Atom or Op.Look or Op.NegBeg))
+        {
+            inside = new int[Code.Length];
+            var entered = new Stack<int>([-1]);
+            for (int k = 0; k < Code.Length; k++)
+            {
+                inside[k] = entered.Peek();
+                if (Code[k].O is Op.Atom or Op.Look or Op.NegBeg)
+                    entered.Push(Code[k].A + 2);
+                else if (Code[k].O is Op.Cut or Op.LookEnd or Op.NegEnd)
+                    entered.Pop();
+            }
+        }
+        if (Array.Exists(Code, i => i.O == Op.CInit))
+        {
+            counting = new (int, int)[Code.Length][];
+            var loops = new List<(int Register, int Most, int End)>();
+            for (int k = 0; k < Code.Length; k++)
+            {
+                loops.RemoveAll(o => o.End == k);
+                counting[k] = loops.Select(o => (o.Register, o.Most)).ToArray();
+                if (counting[k].Length > 3)
+                    return false;
+                if (Code[k].O == Op.CInit)
+                {
+                    var loop = Array.Find(Code, i => i.O == Op.CLoop && i.A == Code[k].A);
+                    loops.Add((loop.A, loop.C < 0 ? loop.B : int.MaxValue, loop.Ns[1]));
+                }
+            }
+        }
+        if (!Code.Any(i => i.O == Op.EEnd))
+            return true;
+        watched = Code.Where(i => i is { O: Op.EEnd, Ns: not null }).SelectMany(i => i.Ns).Distinct().ToArray();
+        around = new (int, int[])[Code.Length][];
+        var open = new List<(int Register, int[] Groups)>();
+        for (int k = 0; k < Code.Length; k++)
+        {
+            var i = Code[k];
+            around[k] = open.ToArray();
+            if (i.O == Op.EStart)
+                open.Add((i.A, Array.Find(Code, e => e.O == Op.EEnd && e.A == i.A)?.Ns ?? []));
+            else if (i.O == Op.Save && Array.Exists(Code, e => e.O == Op.GEnd && e.B == i.A && watched.Contains(e.A)))
+                open.Add((i.A, []));
+            else if (i.O is Op.EEnd or Op.GEnd)
+                open.RemoveAll(o => o.Register == (i.O == Op.EEnd ? i.A : i.B));
+        }
+        return watched.Length + around.Max(a => a.Length) <= 31;
+    }
+
+    /// <summary>Whether the match has been at this place in the pattern and in the text before, and notes it.</summary>
+    bool Tried(RxM m, int pc, int p, int len, int[] g)
+    {
+        m.Remembers = true;
+        long k = (long)pc * (len + 1) + p;
+        int entry = inside != null && inside[pc] >= 0 ? g[inside[pc]] : 0;
+        ulong state = around != null ? State(m, pc, p, g) : 0;
+        long counts = 0;
+        if (counting != null)
+            foreach (var (register, most) in counting[pc])
+                counts = counts << 20 | (long)(Math.Min(g[register], most) + 1); // at most 100000
+        if (state != 0 || entry != 0 || counts != 0)
+            return !(m.Seen ??= []).Add((k, state, entry, counts));
+        var memo = m.Memo ??= new ulong[((long)Code.Length * (len + 1) >> 6) + 1];
+        ref ulong bits = ref memo[k >> 6];
+        ulong bit = 1UL << (int)(k & 63);
+        bool tried = (bits & bit) != 0;
+        bits |= bit;
+        return tried;
+    }
+
+    /// <summary>
+    /// What else the rest of the match depends on, besides the place in the pattern and in the text: whether the loops around it
+    /// have moved in this round, and what the check at the end of a round will see of the groups.
+    /// </summary>
+    ulong State(RxM m, int pc, int p, int[] g)
+    {
+        ulong state = 0;
+        foreach (int n in watched)
+        {
+            int to = g[2 * n + 1];
+            state = state << 2 | (to < 0 || to != g[2 * n] ? 0u : to == p ? 1u : 2u);
+        }
+        foreach (var (register, groups) in around[pc])
+            state = state << 2 | (g[register] != p ? 0u : groups.Length == 0 ? 1u : (uint)(2 + Captured(m, register, groups, p, g)));
+        return state;
+    }
 
     static bool Disjoint(RN x, List<RN> l, int i)
     {
@@ -1833,7 +2022,7 @@ public sealed class Rx
         {
             if (
                 l[i]
-                    is RAnc { K: '^' or '$' or 'b' or 'B' or 'K' or 'Z' or 'X' or 'G' }
+                    is RAnc { K: '^' or '$' or 'b' or 'B' or 'w' or 'W' or 'K' or 'Z' or 'G' }
                         or RLook
                         or RRef
                         or RCall
@@ -1868,7 +2057,7 @@ public sealed class Rx
                 return;
             }
             int rg = nr;
-            nr += 2;
+            nr += 3;
             E(Op.Atom, rg);
             Rep(new RRep(r.X, r.Lo, r.Hi, 0));
             E(Op.Cut, rg);
@@ -1907,9 +2096,11 @@ public sealed class Rx
             E(Op.Jmp, top);
             ci.Ns[1] = c.Count;
             if (ee != null)
-                ee.B = top;
-            if (ee != null)
-                ee.C = 1;
+            {
+                ee.B = c.Count;
+                ee.C = r.Hi < 0 ? 2 : 1;
+                ee.Own = [r.Lo];
+            }
             return;
         }
         for (int i = 0; i < r.Lo; i++)
@@ -1935,7 +2126,10 @@ public sealed class Rx
             Gen(r.X);
             In e = null;
             if (nul)
+            {
                 e = E(Op.EEnd, ek);
+                e.Ns = GroupsIn(r.X).ToArray();
+            }
             E(Op.Jmp, top);
             int end = c.Count;
             if (e != null)
@@ -2140,7 +2334,8 @@ public sealed class Rx
     {
         int pc = 0;
         long steps = m.IS;
-        var memo = m.Memo;
+        long limit = len * 4L + 2000; // from then on, nothing is tried twice
+        var taken = (-1, -1);
         var code = Code;
         for (; ; )
         {
@@ -2197,6 +2392,12 @@ public sealed class Rx
                     pc = i.A;
                     break;
                 case Op.Jmp:
+                    // Before another round. What was just taken from the stack is noted already
+                    if (steps > limit && simple && i.A < pc && (pc, p) != taken && Tried(m, pc, p, len, g))
+                    {
+                        ok = false;
+                        break;
+                    }
                     pc = i.A;
                     break;
                 case Op.Save:
@@ -2206,6 +2407,18 @@ public sealed class Rx
                 case Op.GEnd:
                     m.GEnd(g, i.A, i.B, p);
                     pc++;
+                    break;
+                case Op.Star when steps > limit && simple && i.A != 2:
+                    // one character at a time, to stop where another way has been
+                    do
+                    {
+                        m.Push(pc + 1, p);
+                        int l = 1;
+                        if (p >= len || !i.S.Has(RxH.Ch(s, p, len, ref l)))
+                            break;
+                        p += l;
+                    } while (!Tried(m, pc, p, len, g));
+                    ok = false;
                     break;
                 case Op.Star:
                     p = RxH.Star(m, s, p, len, i.S, i.A == 2 ? -1 : pc + 1);
@@ -2221,10 +2434,10 @@ public sealed class Rx
                         break;
                     }
                     var f = m.Fr[m.Cur];
-                    m.Push(int.MinValue, m.Cur);
                     for (int k = 2 * (NG + 1); k < nr; k++)
                         if (g[k] != f.Sv[k - 2 * (NG + 1)])
                             m.SetR(g, k, f.Sv[k - 2 * (NG + 1)]);
+                    m.Push(int.MinValue, m.Cur);
                     m.Cur = f.Par;
                     pc = f.Ret;
                     break;
@@ -2254,7 +2467,6 @@ public sealed class Rx
                     if (m.Sp == 0)
                     {
                         m.IS = steps;
-                        m.Memo = memo;
                         return false;
                     }
                     int b = m.St[--m.Sp],
@@ -2264,16 +2476,11 @@ public sealed class Rx
                         m.Undo(a, b, g);
                         continue;
                     }
-                    if (simple && ++steps > len * 4 + 2000)
-                    {
-                        memo ??= new ulong[((long)code.Length * (len + 1) >> 6) + 1];
-                        long k = (long)a * (len + 1) + b;
-                        if ((memo[k >> 6] >> (int)(k & 63) & 1) != 0)
-                            continue;
-                        memo[k >> 6] |= 1UL << (int)(k & 63);
-                    }
+                    if (simple && ++steps > limit && Tried(m, a, b, len, g))
+                        continue;
                     p = b;
                     pc = a;
+                    taken = (a, b);
                     break;
                 }
             }
@@ -2288,12 +2495,14 @@ public sealed class Rx
             case Op.Anc:
                 return RxH.Anc((char)i.A, s, ref p, len, m.From) ? pc + 1 : -1;
             case Op.Atom:
+                m.Enter(g, i.A + 2);
                 m.SetR(g, i.A, m.Sp + 2);
                 return pc + 1;
             case Op.Cut:
                 m.Cut(g[i.A]);
                 return pc + 1;
             case Op.Look:
+                m.Enter(g, i.A + 2);
                 m.SetR(g, i.A + 1, p);
                 m.SetR(g, i.A, m.Sp + 2);
                 return pc + 1;
@@ -2302,6 +2511,7 @@ public sealed class Rx
                 p = g[i.A + 1];
                 return pc + 1;
             case Op.NegBeg:
+                m.Enter(g, i.A + 2);
                 m.SetR(g, i.A, m.Sp + 2);
                 m.Push(i.B, p);
                 return pc + 1;
@@ -2326,62 +2536,40 @@ public sealed class Rx
             {
                 for (int k = i.Ns.Length - 1; k >= 0; k--)
                 {
-                    int a = g[2 * i.Ns[k]],
+                    int a = g[i.Own[k]],
                         b = g[2 * i.Ns[k] + 1];
                     if (a < 0 || b < 0)
                         continue;
-                    var w = s.AsSpan(a, b - a);
-                    if (i.A == 0)
-                    {
-                        if (s.AsSpan(p, len - p).StartsWith(w))
-                        {
-                            p += w.Length;
-                            return pc + 1;
-                        }
-                    }
-                    else
-                    {
-                        int x = a,
-                            y = p;
-                        bool e = true;
-                        while (x < b)
-                        {
-                            if (y >= len)
-                            {
-                                e = false;
-                                break;
-                            }
-                            int l1 = 1,
-                                l2 = 1;
-                            int c1 = RxH.Ch(s, x, len, ref l1),
-                                c2 = RxH.Ch(s, y, len, ref l2);
-                            if (c1 != c2 && !RxP.Folds(c1).Contains(c2))
-                            {
-                                e = false;
-                                break;
-                            }
-                            x += l1;
-                            y += l2;
-                        }
-                        if (e)
-                        {
-                            p = y;
-                            return pc + 1;
-                        }
-                    }
+                    if (b <= a)
+                        return pc + 1;
+                    if (Again(s, a, b, ref p, len, i.A != 0))
+                        return pc + 1;
                 }
                 return -1;
+            }
+            case Op.RefAt:
+            {
+                var (a, b) = CapturedAt(m, i, g);
+                return a >= 0 && Again(s, a, b, ref p, len, i.A != 0) ? pc + 1 : -1;
             }
             case Op.Cond:
                 foreach (var n in i.Ns)
                     if (g[2 * n + 1] >= 0)
                         return pc + 1;
                 return i.B;
+            case Op.Keep:
+                if (g[0] > p) // \K in a lookahead
+                    m.SetR(g, 0, p);
+                return pc + 1;
             case Op.EStart:
                 m.SetR(g, i.A, p);
                 return pc + 1;
             case Op.EEnd:
-                return g[i.A] == p && i.C == 0 ? i.B : pc + 1;
+                if (g[i.A] != p || i.C == 1)
+                    return pc + 1;
+                if (i.C == 2) // with a count, which has the register before
+                    return g[i.A - 1] >= i.Own[0] ? i.B : pc + 1;
+                return i.Ns is { Length: > 0 } groups ? Captured(m, i.A, groups, p, g) switch { 0 => pc + 1, 1 => i.B, _ => -1 } : i.B;
             case Op.CInit:
                 m.SetR(g, i.A, 0);
                 return pc + 1;
@@ -2424,8 +2612,8 @@ public sealed class Rx
                     }
                     return false;
                 }
-                if (hit(p))
-                    return -1;
+                if (hit(p)) // CRuby allows nothing at all, but only at the end of the text
+                    return p == len ? pc + 1 : -1;
                 while (lim < len)
                 {
                     int nx = lim + RxH.Len(s, lim, len);
@@ -2442,6 +2630,91 @@ public sealed class Rx
             default:
                 throw new RxError("op " + i.O);
         }
+    }
+
+    /// <summary>Whether what lies between a and b comes again at p, which then moves behind it.</summary>
+    static bool Again(byte[] s, int a, int b, ref int p, int len, bool ignoreCase)
+    {
+        if (!ignoreCase)
+        {
+            if (!s.AsSpan(p, len - p).StartsWith(s.AsSpan(a, b - a)))
+                return false;
+            p += b - a;
+            return true;
+        }
+        int y = p;
+        for (int x = a; x < b; )
+        {
+            if (y >= len)
+                return false;
+            int l1 = 1,
+                l2 = 1;
+            int c1 = RxH.Ch(s, x, len, ref l1),
+                c2 = RxH.Ch(s, y, len, ref l2);
+            if (c1 != c2 && !RxP.Folds(c1).Contains(c2))
+                return false;
+            x += l1;
+            y += l2;
+        }
+        p = y;
+        return true;
+    }
+
+    /// <summary>
+    /// After a round of a loop that did not move: 1 if it is over, 0 if a group captured something new, so that a back-reference
+    /// can match now, or -1 to give this way up. The groups are those in the loop; the stack has what they were before.
+    /// </summary>
+    static int Captured(RxM m, int start, int[] groups, int p, int[] g)
+    {
+        int k = m.Sp - 2;
+        while (k >= 0 && m.St[k] != ~start)
+            k -= 2;
+        int result = 1;
+        for (k += 2; k >= 2 && k + 2 < m.Sp; k += 2)
+        {
+            int r = ~m.St[k];
+            if (r < 2 || (r & 1) != 0 || m.St[k + 2] != ~(r + 1) || Array.IndexOf(groups, r / 2) < 0)
+                continue;
+            int from = m.St[k + 1],
+                to = m.St[k + 3];
+            if (to < 0 || from != to)
+                return 0;
+            if (to != p)
+                result = -1;
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// What a group captured last at another level of recursion. Going back over the stack undoes the assignments in thought:
+    /// each entry has the value from before it.
+    /// </summary>
+    static (int, int) CapturedAt(RxM m, In i, int[] g)
+    {
+        int level = 0,
+            frame = m.Cur;
+        var now = new Dictionary<int, int>();
+        for (int k = m.Sp - 2; k >= 0; k -= 2)
+        {
+            int a = m.St[k],
+                before = m.St[k + 1];
+            if (a >= 0)
+                continue;
+            if (a == int.MinValue)
+            {
+                level += frame >= 0 && m.Fr[frame].Par == before ? -1 : 1;
+                frame = before;
+                continue;
+            }
+            int r = ~a;
+            if (r < 2 || Array.IndexOf(i.Ns, r / 2) < 0)
+                continue;
+            int value = now.TryGetValue(r, out int v) ? v : g[r];
+            now[r] = before;
+            if (level == i.B && (r & 1) != 0 && value >= 0)
+                return (now.GetValueOrDefault(r - 1, g[r - 1]), value);
+        }
+        return (-1, -1);
     }
 
     internal bool HasLazyCounter => Code.Any(i => i.O == Op.CLoop && i.Ns[0] == 1);
@@ -2530,10 +2803,12 @@ public static class RxH
         return p;
     }
 
-    static bool W(byte[] s, int p, int len)
+    static bool W(byte[] s, int p, int len, bool ascii)
     {
         if (p < 0 || p >= len)
             return false;
+        if (ascii)
+            return CSet.Word.Has(s[p]);
         int l = 1;
         int c = Ch(s, p, len, ref l);
         return c < 128 ? CSet.Word.Has(c) : CSet.UWord.Has(c);
@@ -2563,18 +2838,10 @@ public static class RxH
                 return p == len || p == len - 1 && s[p] == 10;
             case 'G':
                 return p == from;
-            case 'b':
-                return W(s, Prev(s, p), len) != W(s, p, len);
-            case 'B':
-                return W(s, Prev(s, p), len) == W(s, p, len);
-            case 'X':
-            {
-                if (p >= len)
-                    return false;
-                var str = Encoding.UTF8.GetString(s, p, Math.Min(len - p, 256));
-                p += Encoding.UTF8.GetByteCount(StringInfo.GetNextTextElement(str));
-                return true;
-            }
+            case 'b' or 'w':
+                return W(s, Prev(s, p), len, k == 'w') != W(s, p, len, k == 'w');
+            case 'B' or 'W':
+                return W(s, Prev(s, p), len, k == 'W') == W(s, p, len, k == 'W');
         }
         return false;
     }
@@ -2739,10 +3006,10 @@ sealed class RxNet
                     case 'Z':
                         b.Append("(?=\\n?\\z)");
                         return true;
-                    case 'b':
+                    case 'b' or 'w':
                         b.Append("\\b");
                         return true;
-                    case 'B':
+                    case 'B' or 'W':
                         b.Append("\\B");
                         return true;
                 }

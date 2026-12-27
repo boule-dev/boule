@@ -87,7 +87,7 @@ public sealed class RString : RBasic
     public bool Valid => Range != 3;
 
     /// <summary>One byte per character, so character and byte positions agree.</summary>
-    public bool OneByte => Range == 1 || enc != null && enc.Kind == REnc.Shape8.Single;
+    public bool OneByte => enc != null && enc.Kind == REnc.Shape8.Single || Range == 1;
 
     public void Touch()
     {

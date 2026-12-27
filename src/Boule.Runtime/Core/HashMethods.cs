@@ -27,7 +27,7 @@ public static partial class RT
             return;
         // where the program is, not the standard library
         var at = Backtrace.Current(0).Find(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";
-        WriteWarning($"{at}warning: {message}\n");
+        SendWarning($"{at}warning: {message}\n");
     }
 
     /// <summary>Runs the Hash#default a subclass may have overridden; null when it is the built-in one.</summary>

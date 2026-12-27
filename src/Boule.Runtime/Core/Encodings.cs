@@ -427,7 +427,7 @@ public static partial class RT
         static RString S(Value v) => v.O as RString ?? (v.O is RSymbol y ? SymStr(y) : null);
         if (S(a) is { } x && S(b) is { } y)
             return REnc.Compatible(x, y);
-        REnc E(Value v) => v.O as REnc ?? S(v)?.Enc ?? (v.O is RRegexp ? REnc.Utf8 : null);
+        REnc E(Value v) => v.O as REnc ?? S(v)?.Enc ?? (v.O as RRegexp)?.Enc;
         REnc p = E(a),
             q = E(b);
         if (p == null || q == null)
@@ -473,6 +473,8 @@ public static partial class RT
         var xml = O("xml");
         if (!xml.IsNil && xml.O is not RSymbol { Name: "text" or "attr" })
             throw Err(CArgumentError, $"unexpected value for xml option: {Inspect(xml)}");
+        if (from == REnc.Binary && s.Ascii)
+            from = REnc.Ascii;
         var fallback = undefReplace && !O("replace").IsNil ? Nil : O("fallback");
         var replacement = O("replace").IsNil ? null : ToStr(O("replace"));
         if (

@@ -334,6 +334,24 @@ public static partial class RT
             return io.Text == null || io.Position >= io.Text.L ? Nil : (long)io.Text.B[io.Position++];
     }
 
+    /// <summary>Sets DATA for a main program with __END__. In CRuby this is a File.</summary>
+    /// <param name="end">Where __END__ is.</param>
+    public static void DefineData(byte[] source, int end)
+    {
+        Require(Nil, null, [new RString("stringio")]);
+        int line = source.AsSpan(end).IndexOf((byte)'\n');
+        CObject.K["DATA"] = new StringIOObj((RClass)CObject.K["StringIO"].O)
+        {
+            At = new()
+            {
+                Text = Frozen(new RString(source)),
+                Enc = (REnc)Send(CEncoding, "default_external").O,
+                Position = line < 0 ? source.Length : end + line + 1,
+                Reads = true,
+            },
+        };
+    }
+
     static void DefineStringIO()
     {
         var c = Cl("StringIO", CObject);

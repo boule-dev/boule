@@ -189,10 +189,17 @@ invariant: `E(node)` starts with an empty evaluation stack, so a try block or an
 
 ## eval
 
-A scope that contains `eval`, `binding` or `local_variables` puts all its locals in an `Env`. The evaluated code is compiled as
-a block whose parent is that scope, and links straight to the live `Env`. So a `return` in it is one in a block: `EvalCall` gives the
+A scope that contains `eval`, `binding` or `local_variables` puts all its locals in an `Env`; so does one that gives an argument to
+`instance_eval`, `class_eval` or `module_eval`, which may be a string. `Compiler.Evaluates` and `EvaluatesString` tell which calls these are;
+at run time `RT.EvalHere` and `EvalOn` check that the method is really Ruby's own. The evaluated code is compiled as
+a block whose parent is that scope, and links straight to the live `Env`. So a `return` in it is one in a block: `EvalHere` gives the
 sentinel to the calling method, which passes it on. With a binding made elsewhere it becomes an exception, because the callers in
 between do not expect a sentinel.
+
+A Binding outlives the string: if that has variables of its own, its `Env` and scope become those of the Binding (`RT.Extend`), with the
+old ones as parent. Compiling holds the lock of the Binding until then, so that threads can add variables to the same one; the code
+itself runs without it. A main program that mentions `TOPLEVEL_BINDING` begins with a hidden call that gives its variables to it.
+`it` and `_1` are in the scope's names too, but `Scope.IsImplicit` keeps them apart from variables.
 
 ## Start-up
 
@@ -231,6 +238,12 @@ and replaces the saved DLLs.
 Pattern -> AST -> bytecode, interpreted at first and compiled to IL when hot. It works on UTF-8 bytes. Patterns without
 backreferences, lookaround, atomic groups or counters switch to memoisation after too many steps, which stops most ReDoS.
 The .NET engine is generated from the same AST, and only used for ASCII subjects and constructs with equal semantics.
+
+- Text in another encoding is converted to UTF-8 for a match, and the positions back (`RxText`). A byte that is no character becomes
+  a code point outside of Unicode's planes in use, so that `.` matches it but `\w` does not.
+- `\p{...}` comes from `UnicodeProperties.bin`, which `tools/generate-unicode-properties.rb` makes from Ruby's own table.
+- `Loader` checks each literal while it reads a file, because a mistake in one is a SyntaxError, and warns as CRuby does. A file with
+  warnings is not cached, so it warns each time. One in a DLL only warns when that is made.
 
 ## Ruby projects
 

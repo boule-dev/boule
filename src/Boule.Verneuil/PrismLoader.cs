@@ -27,23 +27,23 @@ public unsafe partial class Loader
     uint cpool;
     bool wantsTraces;
 
-    /// <summary>Set on the root node when the source mentions a method that needs complete backtraces.</summary>
-    public const uint WantsTraces = 0x80000000;
-
-    /// <summary>Set on the root node when the source calls refine, using or import_methods.</summary>
-    public const uint Refines = 0x40000000;
     string[] cc;
     int[] lines;
     int l0;
     List<(int Start, int Length)> comments;
+    List<Node> regexps; // the literals to check, or null
 
     /// <param name="comments">Receives where the comments are, in bytes.</param>
-    public static Node Parse(
+    /// <param name="known">The source was compiled before, so there is no need to check it.</param>
+    /// <param name="encoding">Of the source, if a comment in it does not say another. UTF-8 if null.</param>
+    public static ProgramNode Parse(
         byte[] source,
         string file,
         int line = 1,
-        List<string[]> scopes = null,
-        List<(int Start, int Length)> comments = null
+        List<(string[] Names, byte Forwarding)> scopes = null,
+        List<(int Start, int Length)> comments = null,
+        bool known = false,
+        string encoding = null
     )
     {
         var ms = new MemoryStream();
@@ -52,15 +52,17 @@ public unsafe partial class Loader
         bw.Write(fb.Length);
         bw.Write(fb);
         bw.Write(line);
-        bw.Write(0);
+        var name = Encoding.ASCII.GetBytes(encoding ?? "");
+        bw.Write(name.Length);
+        bw.Write(name);
         bw.Write(new byte[7]);
         bw.Write(scopes?.Count ?? 0);
         if (scopes != null)
-            foreach (var s in scopes)
+            foreach (var (names, forwarding) in scopes)
             {
-                bw.Write(s.Length);
-                bw.Write((byte)0);
-                foreach (var l in s)
+                bw.Write(names.Length);
+                bw.Write(forwarding);
+                foreach (var l in names)
                 {
                     var b0 = Encoding.UTF8.GetBytes(l);
                     bw.Write(b0.Length);
@@ -70,15 +72,16 @@ public unsafe partial class Loader
         bw.Write(0L);
         var opt = ms.ToArray();
         fixed (byte* od = opt)
-            return Parse0(source, file, od, line, comments);
+            return Parse0(source, file, od, line, comments, known);
     }
 
-    static Node Parse0(
+    static ProgramNode Parse0(
         byte[] source,
         string file,
         byte* od,
         int line,
-        List<(int Start, int Length)> comments
+        List<(int Start, int Length)> comments,
+        bool known
     )
     {
         Buf b = default;
@@ -95,6 +98,7 @@ public unsafe partial class Loader
             src = source,
             l0 = line - 1,
             comments = comments,
+            regexps = known ? null : [],
         }.Header(file);
     }
 
@@ -244,13 +248,15 @@ public unsafe partial class Loader
         n.Col = n.Start - lines[i] + 1;
         int end = n.Start + n.Len,
             eol = i + 1 < lines.Length ? lines[i + 1] - 1 : src.Length;
+        if (n is RegularExpressionNode or MatchLastLineNode)
+            regexps?.Add(n);
         n.EndCol = Math.Max(n.Col + 1, Math.Min(end, eol) - lines[i] + 1);
     }
 
-    Node Header(string file)
+    ProgramNode Header(string file)
     {
         p = 9;
-        Compiler.SourceEncoding = Encoding.ASCII.GetString(Str());
+        var sourceEncoding = Encoding.ASCII.GetString(Str());
         U();
         lines = new int[U()];
         for (int i = 0; i < lines.Length; i++)
@@ -267,35 +273,53 @@ public unsafe partial class Loader
             Loc();
             Loc();
         }
-        OLoc();
-        string err = null;
+        int data = -1; // where __END__ is
+        if (B() != 0)
+        {
+            data = (int)U();
+            U();
+        }
+        var errors = new SyntaxErrors(
+            src,
+            lines,
+            l0 + 1,
+            file,
+            REnc.Find(sourceEncoding) ?? REnc.Utf8
+        );
         for (uint n = U(); n > 0; n--)
         {
             U();
-            var m = Encoding.UTF8.GetString(Str());
-            int at = (int)U();
-            U();
-            B();
-            int li = Array.BinarySearch(lines, at);
-            err ??= $"{file}:{(li < 0 ? ~li - 1 : li) + 1 + l0}: {m}";
+            errors.Add(Encoding.UTF8.GetString(Str()), (int)U(), (int)U(), B());
         }
-        if (err != null)
-            throw RT.Err(RT.CSyntaxError, err);
+        bool hasWarned = false;
         for (uint n = U(); n > 0; n--)
         {
             U();
-            Str();
-            Loc();
-            B();
+            var text = Encoding.UTF8.GetString(Str());
+            int line = Index((int)U()) + 1 + l0;
+            U();
+            bool onlyVerbose = B() != 0;
+            if (regexps != null)
+                hasWarned |= RT.WarnOfSource($"{file}:{line}", text, onlyVerbose);
         }
+        if (errors.Error() is { } error)
+            throw error;
         cpool = U4();
         cc = new string[U()];
-        var root = N();
-        if (wantsTraces)
-            root.Flags |= WantsTraces;
+        var root = (ProgramNode)N();
+        (root.Encoding, root.Data, root.WantsTraces) = (sourceEncoding, data, wantsTraces);
+        foreach (var n in regexps ?? [])
+            hasWarned |= RT.CheckLiteral(
+                (n as RegularExpressionNode)?.unescaped ?? ((MatchLastLineNode)n).unescaped,
+                sourceEncoding,
+                Fn.RxF(n.Flags),
+                file,
+                n.Line
+            );
+        root.HasWarned = hasWarned;
         // the names alone are cheap to look for, and most files have none
-        if ((Contains("using"u8) || Contains("refine"u8) || Contains("import_methods"u8)) && CallsRefinements(root))
-            root.Flags |= Refines;
+        root.Refines =
+            (Contains("using"u8) || Contains("refine"u8) || Contains("import_methods"u8)) && CallsRefinements(root);
         return root;
     }
 

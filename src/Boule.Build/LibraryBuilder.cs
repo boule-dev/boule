@@ -93,7 +93,11 @@ public sealed class LibraryBuilder
             }
             catch (RubyError e)
             {
-                errors.Add(SyntaxError(full, RT.ExcMsg(e.Exc)));
+                errors.Add(
+                    SyntaxErrors.First(e) is var (line, column, text)
+                        ? new(full, line, column, text)
+                        : SyntaxError(full, RT.ExcMsg(e.Exc))
+                );
             }
         }
         if (errors.Count > 0) // types may need a constant from a file that cannot be read
@@ -114,8 +118,10 @@ public sealed class LibraryBuilder
             var il = new MemoryStream();
             try
             {
-                Compiler.CompileTo(program, file, il, $"{name}/{relative}", pdb: true, sourcePath: full);
+                Compiler.CompileTo(program, file, il, $"{name}/{relative}", pdb: true, sourcePath: full, exact: EmbedSource);
                 resources.Add((LibraryContents.IL + relative, il.ToArray()));
+                if (!EmbedSource)
+                    warnings.AddRange(Compiler.StringsWithoutVariables(program).Select(w => new BuildError(full, w.Line, 1, w.Warning, "BOULE0004")));
             }
             catch (Exception e) when (e is NotSupportedException or ImageFormatLimitationException)
             {
@@ -166,7 +172,7 @@ public sealed class LibraryBuilder
                 );
     }
 
-    // the parser reports "file:line: message"
+    // a mistake in a Regexp literal has the form "file:line: message"
     static BuildError SyntaxError(string file, string message)
     {
         var rest = message.StartsWith(file + ":") ? message[(file.Length + 1)..] : message;

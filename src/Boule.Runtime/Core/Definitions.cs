@@ -203,7 +203,8 @@ public static partial class RT
             return Send(module, "nesting");
         var l = new RArray();
         for (var c = from.Cref; c != null; c = c.P)
-            l.Push(c.C);
+            if (!c.Unlisted)
+                l.Push(c.C);
         return l;
     }
 
@@ -426,7 +427,7 @@ public static partial class RT
                     m.V = Vis.Private;
                 }
         var process = (RClass)CObject.K["Process"].O;
-        foreach (var name in new[] { "abort", "exit", "exit!" })
+        foreach (var name in new[] { "abort", "exit", "exit!", "fork", "spawn", "exec" })
             if (!Sing(process).M.ContainsKey(name))
                 Def(Sing(process), name, own.M[name].Clone());
         foreach (var name in new[] { "initialize_dup", "initialize_clone" })

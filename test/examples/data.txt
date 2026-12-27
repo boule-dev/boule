@@ -1,0 +1,5 @@
+apple     12
+pear      30
+plum       7
+total     49
+- Pears are in season.

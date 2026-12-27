@@ -142,7 +142,7 @@ public static partial class RT
         Define(["$."], () => line.Value, (_, v) => line.Value = ToLong(v));
         Define(["$DEBUG", "$-d"], () => debug.Value, (_, v) => debug.Value = v);
         Define(["$VERBOSE", "$-v", "$-w"], () => Verbose, (_, v) => Verbose = v.IsNil ? v : Truthy(v));
-        Define(["$-W"], () => Verbose.IsNil ? 0L : Truthy(Verbose) ? 2L : 1L);
+        Define(["$-W"], () => (long)WarningLevel);
         Define(["$0", "$PROGRAM_NAME"], () => program.Value, (_, v) =>
         {
             var s = ToStr(v);

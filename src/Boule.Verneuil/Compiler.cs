@@ -93,11 +93,15 @@ public sealed class Compiler
 
     public string File;
 
-    /// <summary>What the last parsed file declared in its encoding comment; picked up by the next Compiler.</summary>
-    [ThreadStatic]
-    public static string SourceEncoding;
-    internal string enc = SourceEncoding ?? "UTF-8";
+    internal string enc = "UTF-8";
     BindObj B;
+    internal bool InEval => B != null;
+
+    bool keep;
+    string via;
+
+    /// <summary>The binding that gets the variables of a scope.</summary>
+    internal BindObj KeptIn(Scope s) => keep && s.N is ProgramNode ? B : null;
     static readonly string cache = Environment.GetEnvironmentVariable("BOULE_CACHE");
     public static double ParseMs,
         EmitMs;
@@ -107,10 +111,8 @@ public sealed class Compiler
     // Compile cache: key covers source, path and the exact compiler build. Code using eval/binding embeds compiler scopes and is not cached.
     public static Code CompileFile(byte[] src, string file)
     {
-        if (CompileWithSymbols(src, file) is { } withSymbols)
-            return withSymbols;
         string p = null;
-        if (cache != null)
+        if (cache != null && !WantsSymbols)
         {
             ulong h = 14695981039346656037;
             void Mix(ReadOnlySpan<byte> d)
@@ -123,6 +125,7 @@ public sealed class Compiler
             }
             Mix(System.Text.Encoding.UTF8.GetBytes(file));
             Mix(System.Text.Encoding.UTF8.GetBytes(Stamp));
+            Mix([(byte)RT.WarningLevel]);
             Mix(src);
             p = Path.Combine(cache, "boule_" + h.ToString("x16") + ".dll");
             if (
@@ -139,19 +142,28 @@ public sealed class Compiler
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
         var root = Loader.Parse(src, file);
+        if (file == Backtrace.MainFile)
+        {
+            if (root.Data >= 0)
+                RT.DefineData(src, root.Data);
+            if (src.AsSpan().IndexOf("TOPLEVEL_BINDING"u8) >= 0)
+                KeepTopLevel(root);
+        }
         ParseMs += w.Elapsed.TotalMilliseconds;
+        if (CompileWithSymbols(root, src, file) is { } withSymbols)
+            return withSymbols;
         w.Restart();
         Code c;
         lock (typeof(Compiler))
             c = Compile(root, file);
         EmitMs += w.Elapsed.TotalMilliseconds;
-        if (p != null)
+        if (p != null && !root.HasWarned && root.Data < 0) // those have to be parsed every time
             try
             {
                 var tmp = p + "." + Environment.ProcessId + ".tmp";
                 using (var output = System.IO.File.Create(tmp))
                     lock (typeof(Compiler))
-                        CompileTo(root, file, output, Path.GetFileNameWithoutExtension(p));
+                        CompileTo(root, file, output, Path.GetFileNameWithoutExtension(p), exact: true);
                 System.IO.File.WriteAllBytes(p + ".src", src);
                 System.IO.File.Move(tmp, p, true);
             }
@@ -204,6 +216,7 @@ public sealed class Compiler
                         unitLabel = label,
                         save = save,
                         debug = debug,
+                        exact = exact,
                         Refined = IsRefined(d),
                         ScopedBlocks = ScopedBlocks,
                     }.Run(d)
@@ -236,9 +249,18 @@ public sealed class Compiler
         return (Code)((Holder)c.Run(root)).O2;
     }
 
-    public static Proc CompileEval(Node root, string file, BindObj b)
+    /// <param name="keep">The binding is to know the variables of the code afterwards.</param>
+    /// <param name="via">The method that was called to run it, as backtraces show it.</param>
+    public static Proc CompileEval(ProgramNode root, string file, BindObj b, string via, bool keep)
     {
-        var c = new Compiler { File = file, B = b, Refined = b.Home.Refs != null };
+        var c = new Compiler
+        {
+            File = file,
+            B = b,
+            Refined = b.Home.Refs != null,
+            via = via,
+            keep = b.Extends = keep && root.locals.Length > 0,
+        };
         return (Proc)((Holder)c.Run(root)).O2;
     }
 
@@ -355,12 +377,14 @@ public sealed class Compiler
     string sname,
         sourcePath;
     bool pdb,
-        debug;
+        debug,
+        exact;
     internal System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc => mod.Doc;
     internal bool ForStepping => debug;
 
     /// <param name="pdb">embed debug symbols</param>
     /// <param name="debug">also tell the JIT not to optimise, so a debugger can show every step and local</param>
+    /// <param name="exact">raise NotSupportedException also for a string given to instance_eval, which sees no local variables in a DLL</param>
     /// <param name="sourcePath">where a debugger finds the source, if not at <paramref name="file"/></param>
     public static void CompileTo(
         Node root,
@@ -370,7 +394,8 @@ public sealed class Compiler
         bool pdb = false,
         bool debug = false,
         string sourcePath = null,
-        bool refined = false
+        bool refined = false,
+        bool exact = false
     ) =>
         new Compiler
         {
@@ -381,6 +406,7 @@ public sealed class Compiler
             pdb = pdb || debug,
             debug = debug,
             Refined = refined,
+            exact = exact,
         }.Run(root);
 
     /// <summary>Set by `boule run --debug`; applies to required files too.</summary>
@@ -392,25 +418,34 @@ public sealed class Compiler
     /// </summary>
     public static bool Symbols;
 
+    static bool WantsSymbols => ForDebugger || Symbols;
+
     /// <summary>
     /// Compiles to a real in-memory assembly with symbols. Null if nobody asked for them or the code cannot be saved.
     /// </summary>
-    internal static Code CompileWithSymbols(byte[] src, string file, int line = 1, bool refined = false)
+    internal static Code CompileWithSymbols(
+        ProgramNode root,
+        byte[] src,
+        string file,
+        int line = 1,
+        bool refined = false
+    )
     {
-        if (!ForDebugger && !Symbols)
+        if (!WantsSymbols)
             return null;
         var output = new MemoryStream();
         try
         {
             lock (typeof(Compiler))
                 CompileTo(
-                    Loader.Parse(src, file, line),
+                    root,
                     file,
                     output,
                     "rb" + uid++,
                     pdb: true,
                     debug: ForDebugger,
-                    refined: refined
+                    refined: refined,
+                    exact: true
                 );
         }
         // or the code has more strings than fit into one assembly
@@ -504,9 +539,11 @@ public sealed class Compiler
 
     RBasic Run(Node root)
     {
+        if (root is ProgramNode { Encoding: var encoding })
+            enc = encoding;
         if (root is ProgramNode { statements: StatementsNode all } && all.body.Any(n => n is PreExecutionNode))
             all.body = [.. all.body.Where(n => n is PreExecutionNode), .. all.body.Where(n => n is not PreExecutionNode)];
-        if (root is ProgramNode program && (root.Flags & Loader.Refines) != 0)
+        if (root is ProgramNode { Refines: true } program)
         {
             ScopedBlocks = true;
             // a DLL has no source to compile a method again from, and the file probably imports its own
@@ -573,6 +610,11 @@ public sealed class Compiler
                         .Where(l => l != null && (char.IsLetter(l[0]) || l[0] == '_' || l[0] > 127))
                 )
                     s.Cap.Add(l);
+                if (pr is ItParametersNode)
+                {
+                    s.HasIt = true;
+                    s.Cap.Add("it");
+                }
                 if (s.N is DefNode { parameters: ParametersNode ap }) // for a super in the eval
                     s.Cap.UnionWith(ArgumentNames(ap));
                 s.Names = s.Cap.Where(l => l[0] != '*').ToArray();
@@ -723,7 +765,10 @@ public sealed class Compiler
             return;
         }
         if (x is ProgramNode)
+        {
             s = New(x, s, s != null);
+            s.All = keep;
+        }
         if (
             x
             is AliasMethodNode
@@ -736,7 +781,7 @@ public sealed class Compiler
                 }
         )
             NoteDefinition(s);
-        if (x is CallNode { receiver: null, name: "eval" or "binding" or "local_variables" })
+        if (x is CallNode called && (Evaluates(called) is not null || EvaluatesOn(called)))
             for (var q = s; q != null; q = q.Block ? q.P : null)
                 (q.All, q.Tag) = (true, true); // the code can also return from here
         if (x is ProgramNode) { }
@@ -782,12 +827,14 @@ public sealed class Compiler
         if (x is ReturnNode)
         {
             var q = s;
-            while (q.Block && !q.Lam)
+            while (q.Block && !q.Lam || IsInMethod(q))
             {
                 q = q.P;
                 q.Tag = true; // a block in between may turn out to be a lambda, or the body of define_method
             }
         }
+        if (x is FlipFlopNode flip)
+            FlipHome(s).Cap.Add(FlipName(flip));
         if (x is ItLocalVariableReadNode && VariablesAt(s, 0) is var block && block != s) // in a for loop
             block.Cap.Add("it");
         var t = x.GetType();
@@ -801,6 +848,107 @@ public sealed class Compiler
         }
         var ss = s;
         x.Kids(k => Walk(k, ss));
+    }
+
+    const string TopLevel = "*toplevel";
+
+    /// <summary>
+    /// For eval, binding and local_variables, which need the variables around the call: which one it is, and its arguments.
+    /// </summary>
+    internal static (string Name, Node[] Arguments)? Evaluates(CallNode c)
+    {
+        var all = (c.arguments as ArgumentsNode)?.arguments ?? [];
+        bool ofKernel = c.receiver is ConstantReadNode { name: "Kernel" } or ConstantPathNode { parent: null, name: "Kernel" };
+        var (name, rest) = (c.name, all);
+        if (c.name is "send" or "__send__" || ofKernel && c.name == "public_send")
+        {
+            if (all is not [SymbolNode or StringNode, ..])
+                return null;
+            (name, rest) = (Loader.NameIn(all[0]), all[1..]);
+        }
+        else if (c.receiver is not null && !ofKernel)
+            return null;
+        return name is "eval" or "binding" or "local_variables" or TopLevel
+            && (c.receiver is null or SelfNode || ofKernel)
+            && !rest.Any(x => x is SplatNode or KeywordHashNode or ForwardingArgumentsNode)
+            ? (ofKernel && name == "eval" ? "Kernel.eval" : name, rest)
+            : null;
+    }
+
+    /// <summary>
+    /// For a call that may give a string of code to instance_eval or the like: which one, the arguments, and send if it goes through that.
+    /// </summary>
+    internal static (string Name, Node[] Arguments, string Through)? EvaluatesString(CallNode c)
+    {
+        if (c.block is not (null or BlockArgumentNode) || (c.arguments as ArgumentsNode)?.arguments is not [_, ..] all)
+            return null;
+        var (name, rest, through) = (c.name, all, (string)null);
+        if (name is "send" or "__send__" or "public_send")
+        {
+            if (all is not [SymbolNode or StringNode, ..])
+                return null;
+            (name, rest, through) = (Loader.NameIn(all[0]), all[1..], name);
+        }
+        return name is "instance_eval" or "class_eval" or "module_eval"
+            && rest.Length > 0
+            && !rest.Any(x => x is KeywordHashNode or ForwardingArgumentsNode)
+            ? (name, rest, through)
+            : null;
+    }
+
+    /// <summary>Whether such a string sees the variables. In a DLL it does not.</summary>
+    internal bool EvaluatesOn(CallNode c)
+    {
+        if (EvaluatesString(c) is null)
+            return false;
+        if (exact)
+            throw new NotSupportedException(c.name);
+        return !Saving;
+    }
+
+    /// <summary>The calls that act differently in a DLL without its source, with what to say about each.</summary>
+    public static IEnumerable<(int Line, string Warning)> StringsWithoutVariables(Node root)
+    {
+        var found = new List<(int, string)>();
+        void Search(Node n)
+        {
+            if (n is CallNode c && EvaluatesString(c) is var (name, _, _))
+                found.Add((c.Line, $"a string given to {name} sees no local variables in a DLL without its source"));
+            n?.Kids(Search);
+        }
+        Search(root);
+        return found;
+    }
+
+    /// <summary>Lets TOPLEVEL_BINDING know the variables of the main program, if that mentions it.</summary>
+    static void KeepTopLevel(ProgramNode main) =>
+        ((StatementsNode)main.statements).body =
+        [
+            new CallNode { Line = 1, Flags = CallNodeFlags.VARIABLE_CALL, name = TopLevel },
+            .. ((StatementsNode)main.statements).body,
+        ];
+
+    /// <summary>The scope that keeps whether a flip-flop is on.</summary>
+    internal static Scope FlipHome(Scope s)
+    {
+        while (s.Block && s.N is not ProgramNode)
+            s = s.P;
+        return s;
+    }
+
+    internal static string FlipName(FlipFlopNode n) => "*flip" + n.Start;
+
+    /// <summary>Whether a scope is the body of a class << self that a return can leave.</summary>
+    internal static bool IsInMethod(Scope s)
+    {
+        if (s.N is not SingletonClassNode)
+            return false;
+        for (; s != null; s = s.P)
+            if (s.N is DefNode or LambdaNode or BlockNode)
+                return true;
+            else if (s.N is ClassNode or ModuleNode)
+                return false;
+        return false;
     }
 
     /// <summary>The blocks around a definition need their own place for it when they run as the body of a class: RT.AsBody.</summary>
@@ -1031,7 +1179,7 @@ public sealed class Compiler
             frames[t] = new FrameInfo(File, info.Item1, info.Item2)
             {
                 InEval = B != null,
-                EvalTop = B != null && node is ProgramNode,
+                EvaluatedBy = node is ProgramNode ? via : null,
             };
         return r;
     }
@@ -1061,6 +1209,7 @@ public sealed class Compiler
         : ps.keywords.Any(k => k is RequiredKeywordParameterNode) ? -2
         : ps.rest == null && ps.optionals.Length > 0
             ? ps.requireds.Length + ps.optionals.Length + ps.posts.Length
+        : ps.rest == null && (ps.keywords.Length > 0 || ps.keyword_rest is KeywordRestParameterNode) ? -3
         : -1;
 }
 
@@ -1379,7 +1528,7 @@ sealed class Fn
             _ => [],
         };
         Mark((s.N as Node)?.Line ?? 0, s.N as Node);
-        if (s.N is ProgramNode { Flags: var flags } && (flags & Loader.WantsTraces) != 0)
+        if (s.N is ProgramNode { WantsTraces: true })
             R("NeedTraces");
         if (isDef)
             R("Chk");
@@ -1404,7 +1553,7 @@ sealed class Fn
                 R("SetEnvLambda");
             }
         }
-        foreach (var l in locals.Concat(names).Distinct())
+        foreach (var l in locals.Concat(names).Concat(s.F.Keys.Where(k => k.StartsWith("*flip"))).Distinct())
         {
             if (s.F.ContainsKey(l))
                 continue; // a new Slot is nil
@@ -1418,6 +1567,13 @@ sealed class Fn
             St(t);
             StL(l, 0, t);
             Fr(t);
+        }
+        if (C.KeptIn(s) is { } binding)
+        {
+            K(binding);
+            L(env);
+            K(s);
+            g.Emit(Call, typeof(RT).GetMethod("Extend"));
         }
         // a default value can contain a block that returns, too
         void Run()
@@ -2266,6 +2422,21 @@ sealed class Fn
                 Home();
                 R("RunBody");
                 Fr(t);
+                if (Compiler.IsInMethod(new Scope { N = x, P = s }) && Returns(x.body))
+                {
+                    var result = T();
+                    var goesOn = g.DefineLabel();
+                    St(result);
+                    L(result);
+                    R("LeavesBody");
+                    g.Emit(Brfalse, goesOn);
+                    L(result);
+                    R("UnwVal");
+                    RetV();
+                    g.MarkLabel(goesOn);
+                    L(result);
+                    Fr(result);
+                }
                 break;
             }
             case LambdaNode x:
@@ -2295,9 +2466,19 @@ sealed class Fn
                 break;
             case RegularExpressionNode x:
                 K(new RxLitSite());
-                Str(System.Text.Encoding.UTF8.GetString(x.unescaped));
-                I(RxF(x.Flags));
-                R("RxOnce");
+                if (C.enc == "UTF-8" || System.Text.Ascii.IsValid(x.unescaped) && !x.unescaped.AsSpan().Contains((byte)'\\'))
+                {
+                    Str(System.Text.Encoding.UTF8.GetString(x.unescaped));
+                    I(RxF(x.Flags));
+                    R("RxOnce");
+                }
+                else
+                {
+                    Str(System.Text.Encoding.Latin1.GetString(x.unescaped));
+                    Str(C.enc);
+                    I(RxF(x.Flags));
+                    R("RxOnceIn");
+                }
                 break;
             case InterpolatedRegularExpressionNode x when (x.Flags & RegularExpressionFlags.ONCE) != 0:
             {
@@ -2352,6 +2533,9 @@ sealed class Fn
                 Str(x.Name);
                 I(x.How);
                 R("Shareable");
+                break;
+            case NumberedReferenceReadNode { number: 0 }: // too large, as the parser has warned
+                Nl();
                 break;
             case NumberedReferenceReadNode x:
                 I((int)x.number);
@@ -2461,28 +2645,34 @@ sealed class Fn
             }
             case FlipFlopNode x:
             {
-                var f = g.DeclareLocal(typeof(FlipSite));
-                K(new FlipSite());
-                St(f);
+                // CRuby keeps this for each call of the method, and blocks in it share it
+                var home = Compiler.FlipHome(s);
+                var state = home.F[Compiler.FlipName(x)];
+                void Set(int on)
+                {
+                    LoadEnv(home);
+                    g.Emit(Ldflda, state);
+                    I(on);
+                    R("Bool");
+                    R("SetSlot");
+                }
                 var on = g.DefineLabel();
                 var no = g.DefineLabel();
                 var end = g.DefineLabel();
                 var chk = g.DefineLabel();
                 var r = T();
-                L(f);
-                R("FlipIsOn");
+                LoadEnv(home);
+                g.Emit(Ldflda, state);
+                R("GetSlot");
+                R("Truthy");
                 g.Emit(Brtrue, chk);
-                Cond(x.left, no);
-                L(f);
-                I(1);
-                R("FlipSet");
+                Cond(Bound(x.left), no);
+                Set(1);
                 if ((x.Flags & RangeFlags.EXCLUDE_END) != 0)
                     g.Emit(Br, on);
                 g.MarkLabel(chk);
-                Cond(x.right, on);
-                L(f);
-                I(0);
-                R("FlipSet");
+                Cond(Bound(x.right), on);
+                Set(0);
                 g.MarkLabel(on);
                 I(1);
                 R("Bool");
@@ -2712,10 +2902,15 @@ sealed class Fn
             }
         );
 
-    static int RxF(uint f) =>
+    internal static int RxF(uint f) =>
         ((f & RegularExpressionFlags.IGNORE_CASE) != 0 ? 1 : 0)
         | ((f & RegularExpressionFlags.EXTENDED) != 0 ? 2 : 0)
-        | ((f & RegularExpressionFlags.MULTI_LINE) != 0 ? 4 : 0);
+        | ((f & RegularExpressionFlags.MULTI_LINE) != 0 ? 4 : 0)
+        | ((f & RegularExpressionFlags.ASCII_8BIT) != 0 ? 32 : 0)
+        // Regexp::FIXEDENCODING, and which one
+        | ((f & RegularExpressionFlags.EUC_JP) != 0 ? 16 | 1 << 8 : 0)
+        | ((f & RegularExpressionFlags.WINDOWS_31J) != 0 ? 16 | 2 << 8 : 0)
+        | ((f & RegularExpressionFlags.UTF_8) != 0 ? 16 | 3 << 8 : 0);
 
     void Dead() => Nl();
 
@@ -2770,9 +2965,28 @@ sealed class Fn
         }
     }
 
+    /// <summary>Whether a return in the code leaves it.</summary>
+    static bool Returns(Node n)
+    {
+        if (n is ReturnNode)
+            return true;
+        bool found = false;
+        if (n is not (null or LambdaNode or DefNode or ClassNode or ModuleNode))
+            n.Kids(k => found = found || Returns(k));
+        return found;
+    }
+
     void RetN(ReturnNode x)
     {
         ArgV(x.arguments);
+        RetV();
+    }
+
+    /// <summary>Returns the value on the stack.</summary>
+    void RetV()
+    {
+        if (!s.Block && Compiler.IsInMethod(s))
+            R("LeaveBody");
         if (!s.Block || s.Lam)
         {
             St(ret);
@@ -2804,10 +3018,17 @@ sealed class Fn
             R("EnvIsLambda");
             g.Emit(Brtrue, found);
         }
-        if (q.N is ClassNode or ModuleNode or SingletonClassNode || stray && q.N is ProgramNode)
+        bool leavesBody = Compiler.IsInMethod(q);
+        if (q.N is ClassNode or ModuleNode or SingletonClassNode && !leavesBody || stray && q.N is ProgramNode)
             R("NoReturn");
         LoadEnv(q);
         St(target);
+        if (leavesBody)
+        {
+            L(ret);
+            R("LeaveBody");
+            St(ret);
+        }
         g.MarkLabel(found);
         L(target);
         L(ret);
@@ -3308,6 +3529,15 @@ sealed class Fn
 
     void Interp(Node[] ps)
     {
+        if (C.enc != "UTF-8")
+        {
+            // literal parts are in the encoding of the file, and one that is empty gives it to a value that is alone
+            if (ps is [not StringNode])
+                ps = [new StringNode { Line = ps[0].Line, unescaped = [] }, .. ps];
+            Arr(ps.Length, i => Part(ps[i]));
+            R("StrCat");
+            return;
+        }
         Arr(
             ps.Length,
             i =>
@@ -3845,6 +4075,19 @@ sealed class Fn
         ["<<"] = "Shl",
         [">>"] = "Shr",
     };
+
+    /// <summary>An Integer literal in a flip-flop stands for a line number of the input.</summary>
+    static Node Bound(Node n) =>
+        n is not IntegerNode ? n
+        : new CallNode
+        {
+            Line = n.Line,
+            Col = n.Col,
+            EndCol = n.EndCol,
+            receiver = n,
+            name = "==",
+            arguments = new ArgumentsNode { arguments = [new GlobalVariableReadNode { name = "$." }] },
+        };
 
     void Cond(Node n, Label no)
     {
@@ -4740,7 +4983,7 @@ sealed class Fn
         // a yield, or a block handed on, can carry an outer break or return through this one
         if (n is ReturnNode or YieldNode or SuperNode or ForwardingSuperNode or BlockArgumentNode)
             return true;
-        if (n is CallNode { receiver: null, name: "eval" })
+        if (n is CallNode c && (Compiler.EvaluatesString(c) != null || Compiler.Evaluates(c) != null))
             return true;
         if (n is LambdaNode or PostExecutionNode or DefNode or ClassNode or ModuleNode)
             return false;
@@ -4832,6 +5075,24 @@ sealed class Fn
         L(r);
         Fr(r);
         Prop(p);
+    }
+
+    /// <summary>Makes a Binding of what is here.</summary>
+    void Bind(int line)
+    {
+        if (s.Env != null)
+            L(env);
+        else if (s.NextEnv() is { } outer)
+            LoadEnv(outer);
+        else
+            g.Emit(Ldnull);
+        K(s);
+        Self();
+        Home();
+        Blk();
+        Str(C.File);
+        I(line);
+        g.Emit(Call, typeof(RT).GetMethod("MkBind"));
     }
 
     void CallE(CallNode c)
@@ -4951,41 +5212,23 @@ sealed class Fn
                 return;
             }
         }
-        if (
-            c.receiver == null
-            && c.name is "eval" or "binding" or "local_variables"
-            && c.receiver == null
-            && plain
-        )
+        if (Compiler.Evaluates(c) is var (how, given))
         {
-            Args(av);
-            if (s.Env != null)
-                L(env);
-            else
-            {
-                var q = s.NextEnv();
-                if (q != null)
-                    LoadEnv(q);
-                else
-                    g.Emit(Ldnull);
-            }
-            K(s);
-            Self();
-            Home();
-            Blk();
-            g.Emit(Call, typeof(RT).GetMethod("MkBind"));
-            Str(c.name);
-            Str(C.File);
-            I(c.Line);
-            g.Emit(Call, typeof(RT).GetMethod("EvalCall"));
-            if (c.name == "eval")
+            Args(given);
+            Bind(c.Line);
+            Str(how);
+            g.Emit(Call, typeof(RT).GetMethod("EvalHere"));
+            if (how is "eval" or "Kernel.eval")
                 Prop(null);
             return;
         }
         if (c.receiver == null && c.name == "__dir__")
         {
             Str(C.File);
-            R("DirOf");
+            if (C.InEval)
+                g.Emit(Call, typeof(RT).GetMethod("DirOfEval"));
+            else
+                R("DirOf");
             return;
         }
         if (c.receiver == null && c.name == "require_relative" && av.Length == 1)
@@ -4993,7 +5236,10 @@ sealed class Fn
             var t = ET(av[0]);
             Str(C.File);
             L(t);
-            R("ReqRel");
+            if (C.InEval)
+                g.Emit(Call, typeof(RT).GetMethod("ReqRelOfEval"));
+            else
+                R("ReqRel");
             Fr(t);
             return;
         }
@@ -5018,7 +5264,8 @@ sealed class Fn
             g.Emit(Br, done);
             g.MarkLabel(go);
         }
-        if (plain && av.Length <= 3)
+        bool evaluates = C.EvaluatesOn(c); // perhaps, if there is no block
+        if (plain && av.Length <= 3 && !evaluates)
         {
             var ts = av.Select(ET).ToArray();
             var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
@@ -5063,6 +5310,37 @@ sealed class Fn
             }
             var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
             Mark(at);
+            var called = g.DefineLabel();
+            if (evaluates)
+            {
+                var (name, _, through) = Compiler.EvaluatesString(c).Value;
+                var other = g.DefineLabel();
+                void Names()
+                {
+                    L(r);
+                    Str(name);
+                    if (through == null)
+                        g.Emit(Ldnull);
+                    else
+                        Str(through);
+                }
+                if (p != null)
+                {
+                    L(p);
+                    g.Emit(Brtrue, other);
+                }
+                Names();
+                g.Emit(Call, typeof(RT).GetMethod("IsEvalOn"));
+                g.Emit(Brfalse, other);
+                Names();
+                L(a);
+                Bind(c.Line);
+                g.Emit(Call, typeof(RT).GetMethod("EvalOn"));
+                Prop(null);
+                St(res);
+                g.Emit(Br, called);
+                g.MarkLabel(other);
+            }
             Guard(p, brk, () =>
             {
                 Look(c.name, r, fc, vc, fresh);
@@ -5081,6 +5359,7 @@ sealed class Fn
                 Fr(written);
             }
             St(res);
+            g.MarkLabel(called);
         }
         g.MarkLabel(done);
         L(res);
@@ -5265,12 +5544,12 @@ public sealed class CompilerHost : ICompilerHost
 {
     public Code CompileFile(byte[] source, string file) => Compiler.CompileFile(source, file);
 
-    public Code CompileString(string source, string file, int line, bool refined)
+    public Code CompileString(byte[] source, string encoding, string file, int line, bool refined)
     {
-        var src = System.Text.Encoding.UTF8.GetBytes(source);
-        if (Compiler.CompileWithSymbols(src, file, line, refined) is { } withSymbols)
+        var root = Loader.Parse(source, file, line, [([], 0)], encoding: encoding);
+        CheckYields(root, source, file, false);
+        if (Compiler.CompileWithSymbols(root, source, file, line, refined) is { } withSymbols)
             return withSymbols;
-        var root = Loader.Parse(src, file, line);
         lock (typeof(Compiler))
             return Compiler.Compile(root, file, refined);
     }
@@ -5285,16 +5564,57 @@ public sealed class CompilerHost : ICompilerHost
             if (found == null)
                 n.Kids(Search);
         }
-        Search(Loader.Parse(source, file, line));
-        return new AstUnit(new Compiler { File = file }, found, label, true);
+        var root = Loader.Parse(source, file, line, known: true);
+        Search(root);
+        return new AstUnit(new Compiler { File = file, enc = root.Encoding }, found, label, true);
     }
 
-    public Proc CompileEval(string source, string file, int line, BindObj binding)
+    public Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep)
     {
         // Prism wants the enclosing scopes outermost first, plus an empty one for the eval itself.
-        var scopes = RT.Chain(binding.S).Select(q => q.Names).Append([]).ToList();
-        var root = Loader.Parse(System.Text.Encoding.UTF8.GetBytes(source), file, line, scopes);
+        var scopes = RT.Chain(binding.S).Select(q => (q.HasIt ? q.Names.Where(n => n != "it").ToArray() : q.Names, Forwarding(q.N))).Append(([], 0)).ToList();
+        var root = Loader.Parse(source, file, line, scopes, encoding: encoding);
+        var around = binding.S;
+        while (around.Block && around.P != null)
+            around = around.P;
+        CheckYields(root, source, file, around.N is DefNode);
         lock (typeof(Compiler))
-            return Compiler.CompileEval(root, file, binding);
+            return Compiler.CompileEval(root, file, binding, via, keep);
+    }
+
+    /// <summary>The parameters without a name that code inside a method can pass on, as Prism wants them.</summary>
+    static byte Forwarding(object scope)
+    {
+        if (scope is not DefNode { parameters: ParametersNode ps })
+            return 0;
+        if (ps.keyword_rest is ForwardingParameterNode)
+            return 8;
+        return (byte)(
+            (ps.rest is RestParameterNode { name: null } ? 1 : 0)
+            | (ps.keyword_rest is KeywordRestParameterNode { name: null } ? 2 : 0)
+            | (ps.block is BlockParameterNode { name: null } ? 4 : 0)
+        );
+    }
+
+    /// <summary>Prism does this for files, but it does not know what is around code for eval.</summary>
+    static void CheckYields(Node root, byte[] source, string file, bool inMethod)
+    {
+        if (source.AsSpan().IndexOf("yield"u8) >= 0)
+            Check(root, inMethod);
+
+        void Check(Node n, bool inMethod)
+        {
+            if (n is YieldNode && !inMethod)
+                throw new RubyError(RT.SyntaxError(new RString($"{file}:{n.Line}: Invalid yield"), file));
+            var outside = n switch // the rest is a scope of its own
+            {
+                DefNode d => d.receiver,
+                ClassNode c => c.superclass,
+                SingletonClassNode c => c.expression,
+                _ => null,
+            };
+            bool inside = n is DefNode || inMethod && n is not (ClassNode or ModuleNode or SingletonClassNode);
+            n.Kids(k => Check(k, k == outside ? inMethod : inside));
+        }
     }
 }

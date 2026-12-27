@@ -245,8 +245,11 @@ static class Program
     static int BuildFile(string source, string name, string output, bool pdb)
     {
         var bytes = new MemoryStream();
+        var program = Loader.Parse(File.ReadAllBytes(source), name);
+        foreach (var (line, warning) in Compiler.StringsWithoutVariables(program))
+            RT.WarnOfSource($"{name}:{line}", warning, false);
         Compiler.CompileTo(
-            Loader.Parse(File.ReadAllBytes(source), name),
+            program,
             name,
             bytes,
             Path.GetFileNameWithoutExtension(output),
