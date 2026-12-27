@@ -15,7 +15,7 @@ Thread.new do
     client = server.accept
     path = client.gets.split[1]
     nil until client.gets == "\r\n"
-    text = "You asked for #{path} over #{client.ssl_version}"
+    text = "You asked for #{path} over TLS"
     client.write "HTTP/1.1 200 OK\r\nContent-Length: #{text.bytesize}\r\nConnection: close\r\n\r\n#{text}"
     client.close
   rescue OpenSSL::SSL::SSLError, SystemCallError

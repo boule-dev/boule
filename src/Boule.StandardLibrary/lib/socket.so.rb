@@ -1,4 +1,6 @@
 # What CRuby has in ext/socket/*.c. The system calls are in Sockets.cs, and the Ruby part of the library is CRuby's own socket.rb.
+require RUBY_PLATFORM.include?("darwin") ? "boule/socket_macos" : "boule/socket_linux"
+
 class BasicSocket < IO; end
 class IPSocket < BasicSocket; end
 class TCPSocket < IPSocket; end
@@ -13,55 +15,8 @@ class Socket < BasicSocket
     def error_code = @error_code
   end
 
-  # Those of Linux. Of several names for one number, inspect shows the first.
   module Constants
-    {
-      AF_UNIX: 1, AF_INET: 2, AF_UNSPEC: 0, AF_AX25: 3, AF_IPX: 4, AF_APPLETALK: 5, AF_LOCAL: 1, AF_SNA: 22, AF_DECnet: 12, AF_ROUTE: 16,
-      AF_ISDN: 34, AF_MAX: 46, AF_PACKET: 17, AF_KEY: 15, AF_NETLINK: 16, AF_RDS: 21, AF_PPPOX: 24, AF_LLC: 26, AF_IB: 27, AF_MPLS: 28,
-      AF_CAN: 29, AF_TIPC: 30, AF_BLUETOOTH: 31, AF_ALG: 38, AF_VSOCK: 40, AF_KCM: 41, AF_XDP: 44, AF_INET6: 10, PF_UNIX: 1, PF_INET: 2,
-      PF_UNSPEC: 0, PF_INET6: 10, PF_AX25: 3, PF_IPX: 4, PF_APPLETALK: 5, PF_LOCAL: 1, PF_SNA: 22, PF_DECnet: 12, PF_ROUTE: 16, PF_ISDN: 34,
-      PF_MAX: 46, PF_PACKET: 17, PF_KEY: 15, PF_NETLINK: 16, PF_RDS: 21, PF_PPPOX: 24, PF_LLC: 26, PF_IB: 27, PF_MPLS: 28, PF_CAN: 29,
-      PF_TIPC: 30, PF_BLUETOOTH: 31, PF_ALG: 38, PF_VSOCK: 40, PF_KCM: 41, PF_XDP: 44, IPPROTO_IP: 0, IPPROTO_ICMP: 1, IPPROTO_IGMP: 2,
-      IPPROTO_TCP: 6, IPPROTO_EGP: 8, IPPROTO_PUP: 12, IPPROTO_UDP: 17, IPPROTO_IDP: 22, IPPROTO_TP: 29, IPPROTO_AH: 51, IPPROTO_DSTOPTS: 60,
-      IPPROTO_ESP: 50, IPPROTO_FRAGMENT: 44, IPPROTO_HOPOPTS: 0, IPPROTO_ICMPV6: 58, IPPROTO_IPV6: 41, IPPROTO_NONE: 59, IPPROTO_ROUTING: 43,
-      IPPROTO_RAW: 255, IP_TTL: 2, IP_OPTIONS: 4, IP_HDRINCL: 3, IP_TOS: 1, IP_RECVOPTS: 6, IP_RECVRETOPTS: 7, IP_RETOPTS: 7, IP_MINTTL: 21,
-      IP_RECVTTL: 12, IP_MULTICAST_IF: 32, IP_MULTICAST_TTL: 33, IP_MULTICAST_LOOP: 34, IP_ADD_MEMBERSHIP: 35, IP_DROP_MEMBERSHIP: 36,
-      IP_DEFAULT_MULTICAST_TTL: 1, IP_DEFAULT_MULTICAST_LOOP: 1, IP_MAX_MEMBERSHIPS: 20, IP_ROUTER_ALERT: 5, IP_PKTINFO: 8, IP_PKTOPTIONS: 9,
-      IP_MTU_DISCOVER: 10, IP_RECVERR: 11, IP_RECVTOS: 13, IP_MTU: 14, IP_FREEBIND: 15, IP_IPSEC_POLICY: 16, IP_XFRM_POLICY: 17,
-      IP_PASSSEC: 18, IP_TRANSPARENT: 19, IP_PMTUDISC_DONT: 0, IP_PMTUDISC_WANT: 1, IP_PMTUDISC_DO: 2, IP_UNBLOCK_SOURCE: 37,
-      IP_BLOCK_SOURCE: 38, IP_ADD_SOURCE_MEMBERSHIP: 39, IP_DROP_SOURCE_MEMBERSHIP: 40, IP_MSFILTER: 41, AI_PASSIVE: 1, AI_CANONNAME: 2,
-      AI_NUMERICHOST: 4, AI_NUMERICSERV: 1024, AI_ALL: 16, AI_ADDRCONFIG: 32, AI_V4MAPPED: 8, IPV6_RECVPKTINFO: 49, IPV6_PKTINFO: 50,
-      IPV6_JOIN_GROUP: 20, IPV6_LEAVE_GROUP: 21, IPV6_MTU_DISCOVER: 23, IPV6_MULTICAST_HOPS: 18, IPV6_UNICAST_HOPS: 16, IPV6_CHECKSUM: 7,
-      IPV6_MULTICAST_IF: 17, IPV6_MULTICAST_LOOP: 19, IPV6_HOPLIMIT: 52, IPV6_HOPOPTS: 54, IPV6_DONTFRAG: 62, IPV6_DSTOPTS: 59,
-      IPV6_RECVDSTOPTS: 58, IPV6_RECVERR: 25, IPV6_NEXTHOP: 9, IPV6_PATHMTU: 61, IPV6_RECVRTHDR: 56, IPV6_RECVTCLASS: 66,
-      IPV6_RECVHOPLIMIT: 51, IPV6_RECVHOPOPTS: 53, IPV6_RTHDR_TYPE_0: 0, IPV6_RECVPATHMTU: 60, IPV6_RTHDR: 57, IPV6_TCLASS: 67,
-      IPV6_RTHDRDSTOPTS: 55, IPV6_V6ONLY: 26, MSG_DONTWAIT: 64, MSG_OOB: 1, MSG_PEEK: 2, MSG_DONTROUTE: 4, MSG_EOR: 128, MSG_TRUNC: 32,
-      MSG_CTRUNC: 8, MSG_WAITALL: 256, MSG_PROXY: 16, MSG_FIN: 512, MSG_SYN: 1024, MSG_CONFIRM: 2048, MSG_RST: 4096, MSG_ERRQUEUE: 8192,
-      MSG_NOSIGNAL: 16384, MSG_MORE: 32768, MSG_FASTOPEN: 536870912, SOCK_STREAM: 1, SOCK_DGRAM: 2, SOCK_RAW: 3, SOCK_RDM: 4,
-      SOCK_SEQPACKET: 5, SOCK_PACKET: 10, SOCK_NONBLOCK: 2048, SOCK_CLOEXEC: 524288, SOL_IP: 0, SOL_TCP: 6, SOL_UDP: 17, SOL_SOCKET: 1,
-      IPPORT_RESERVED: 1024, IPPORT_USERRESERVED: 5000, INADDR_ANY: 0, INADDR_BROADCAST: 4294967295, INADDR_LOOPBACK: 2130706433,
-      INADDR_UNSPEC_GROUP: 3758096384, INADDR_ALLHOSTS_GROUP: 3758096385, INADDR_MAX_LOCAL_GROUP: 3758096639, INADDR_NONE: 4294967295,
-      MCAST_JOIN_GROUP: 42, MCAST_BLOCK_SOURCE: 43, MCAST_UNBLOCK_SOURCE: 44, MCAST_LEAVE_GROUP: 45, MCAST_JOIN_SOURCE_GROUP: 46,
-      MCAST_LEAVE_SOURCE_GROUP: 47, MCAST_MSFILTER: 48, MCAST_EXCLUDE: 0, MCAST_INCLUDE: 1, SO_DEBUG: 1, SO_REUSEADDR: 2, SO_REUSEPORT: 15,
-      SO_TYPE: 3, SO_DONTROUTE: 5, SO_BROADCAST: 6, SO_SNDBUF: 7, SO_RCVBUF: 8, SO_SNDBUFFORCE: 32, SO_RCVBUFFORCE: 33, SO_KEEPALIVE: 9,
-      SO_OOBINLINE: 10, SO_NO_CHECK: 11, SO_PRIORITY: 12, SO_LINGER: 13, SO_PASSCRED: 16, SO_PEERCRED: 17, SO_RCVLOWAT: 18, SO_SNDLOWAT: 19,
-      SO_RCVTIMEO: 20, SO_SNDTIMEO: 21, SO_ACCEPTCONN: 30, SO_SECURITY_AUTHENTICATION: 22, SO_SECURITY_ENCRYPTION_TRANSPORT: 23,
-      SO_SECURITY_ENCRYPTION_NETWORK: 24, SO_BINDTODEVICE: 25, SO_ATTACH_FILTER: 26, SO_DETACH_FILTER: 27, SO_GET_FILTER: 26, SO_PEERNAME: 28,
-      SO_TIMESTAMP: 29, SO_TIMESTAMPNS: 35, SO_PEERSEC: 31, SO_PASSSEC: 34, SO_MARK: 36, SO_TIMESTAMPING: 37, SO_PROTOCOL: 38, SO_DOMAIN: 39,
-      SO_RXQ_OVFL: 40, SO_WIFI_STATUS: 41, SO_PEEK_OFF: 42, SO_NOFCS: 43, SO_LOCK_FILTER: 44, SO_SELECT_ERR_QUEUE: 45, SO_BUSY_POLL: 46,
-      SO_MAX_PACING_RATE: 47, SO_BPF_EXTENSIONS: 48, SO_INCOMING_CPU: 49, SO_INCOMING_NAPI_ID: 56, SO_ERROR: 4, TCP_NODELAY: 1, TCP_MAXSEG: 2,
-      TCP_CORK: 3, TCP_DEFER_ACCEPT: 9, TCP_INFO: 11, TCP_KEEPCNT: 6, TCP_KEEPIDLE: 4, TCP_KEEPINTVL: 5, TCP_LINGER2: 8, TCP_MD5SIG: 14,
-      TCP_QUICKACK: 12, TCP_SYNCNT: 7, TCP_WINDOW_CLAMP: 10, TCP_FASTOPEN: 23, TCP_CONGESTION: 13, TCP_COOKIE_TRANSACTIONS: 15,
-      TCP_QUEUE_SEQ: 21, TCP_REPAIR: 19, TCP_REPAIR_OPTIONS: 22, TCP_REPAIR_QUEUE: 20, TCP_THIN_DUPACK: 17, TCP_THIN_LINEAR_TIMEOUTS: 16,
-      TCP_TIMESTAMP: 24, TCP_USER_TIMEOUT: 18, UDP_CORK: 1, EAI_AGAIN: -3, EAI_BADFLAGS: -1, EAI_FAIL: -4, EAI_FAMILY: -6, EAI_MEMORY: -10,
-      EAI_NODATA: -5, EAI_NONAME: -2, EAI_OVERFLOW: -12, EAI_SERVICE: -8, EAI_SOCKTYPE: -7, EAI_SYSTEM: -11, EAI_ADDRFAMILY: -9,
-      NI_MAXHOST: 1025, NI_MAXSERV: 32, NI_NOFQDN: 4, NI_NUMERICHOST: 1, NI_NAMEREQD: 8, NI_NUMERICSERV: 2, NI_DGRAM: 16, SHUT_RD: 0,
-      SHUT_WR: 1, SHUT_RDWR: 2, INET6_ADDRSTRLEN: 46, IFNAMSIZ: 16, INET_ADDRSTRLEN: 16, SCM_TIMESTAMPNS: 35, SCM_RIGHTS: 1,
-      SCM_TIMESTAMP: 29, SCM_CREDENTIALS: 2, SCM_WIFI_STATUS: 41, SCM_TIMESTAMPING: 37, IF_NAMESIZE: 16, IFF_ALLMULTI: 512,
-      IFF_DYNAMIC: 32768, IFF_AUTOMEDIA: 16384, IFF_DEBUG: 4, IFF_NOARP: 128, IFF_LOOPBACK: 8, IFF_BROADCAST: 2, IFF_PROMISC: 256,
-      IFF_NOTRAILERS: 32, IFF_POINTOPOINT: 16, IFF_MASTER: 1024, IFF_MULTICAST: 4096, IFF_RUNNING: 64, IFF_SLAVE: 2048, IFF_UP: 1,
-      IFF_PORTSEL: 8192, SOMAXCONN: 4096
-    }.each do |name, value|
+    Boule.const_get(:SOCKET_CONSTANTS).each do |name, value|
       const_set(name, value)
       Socket.const_set(name, value)
     end
@@ -81,6 +36,16 @@ module Boule
     OPTION_PREFIXES = { 0 => "IP_", 41 => "IPV6_", 6 => "TCP_", 17 => "UDP_" }.freeze
     OPTION_KINDS = { 0 => "IP", 41 => "IPv6", 6 => "TCP", 17 => "UDP" }.freeze
     private_constant :NAMES
+
+    # What differs between the systems. On macOS an address starts with its size and its family, a byte each, on Linux with the family alone.
+    MAC = RUBY_PLATFORM.include?("darwin")
+    SOCKET = Socket::SOL_SOCKET
+    NUMERIC = Socket::NI_NUMERICHOST | Socket::NI_NUMERICSERV
+    PATH_ROOM = MAC ? 104 : 108 # in struct sockaddr_un
+    CONTROL_HEAD = MAC ? 12 : 16 # the size of struct cmsghdr
+    AGAIN = Errno::EAGAIN::Errno
+    LINK = MAC ? Socket::AF_LINK : Socket::AF_PACKET
+    TIME = MAC ? "ql" : "qq" # struct timeval
 
     class << self
       # ---- numbers and names
@@ -108,33 +73,45 @@ module Boule
       def family_named(name) = named(name, FAMILIES)
       def family(given) = number(given, FAMILIES, "unknown socket domain")
       def type(given) = number(given, ["SOCK_"], "unknown socket type")
-      def ip?(family) = family == 2 || family == 10
+      def ip?(family) = family == 2 || family == Socket::AF_INET6
+
+      # A new struct sockaddr
+      def header(family, size) = MAC ? [size, family].pack("CC") : [family].pack("S")
+      def ipv4_address(bytes) = header(2, 16) + [bytes].pack("x2a4x8")
+      def ipv6_address(bytes, scope) = header(Socket::AF_INET6, 28) + [bytes, scope].pack("x6a16L")
 
       def level(family, given)
         name = Symbol === given ? given.name : String.try_convert(given)
         return Primitive.int(given) unless name
-        return 1 if name == "SOL_SOCKET" || name == "SOCKET"
+        return SOCKET if name == "SOL_SOCKET" || name == "SOCKET"
         ip?(family) && named(name, ["IPPROTO_"]) || raise(SocketError, "unknown protocol level: #{name}")
       end
 
       def option(family, level, given)
-        return number(given, ["SO_"], "unknown socket level option name") if level == 1
+        return number(given, ["SO_"], "unknown socket level option name") if level == SOCKET
         prefix = ip?(family) && OPTION_PREFIXES[level] or return Primitive.int(given)
         number(given, [prefix], "unknown #{OPTION_KINDS[level]} level option name")
       end
 
       def control_type(family, level, given)
-        return number(given, ["SCM_"], "unknown UNIX control message") if level == 1
+        return number(given, ["SCM_"], "unknown UNIX control message") if level == SOCKET
         prefix = ip?(family) && OPTION_PREFIXES[level] or return Primitive.int(given)
         number(given, [prefix], "unknown #{OPTION_KINDS[level]} control message")
+      end
+
+      # struct cmsghdr with data
+      def control(level, type, data)
+        head, unit = MAC ? ["Iii", 4] : ["Qii", 8]
+        [CONTROL_HEAD + data.bytesize, level, type].pack(head) << data.b << "\0" * (-data.bytesize % unit)
       end
 
       # How inspect of an option or a control message starts
       def describe(object, family, level, number, prefix, kind)
         text = "#<#{object.class}: #{short_name("AF_", family) || "family:#{family}"}"
-        name = short_name(prefix, number) if level == 1
-        name = short_name(OPTION_PREFIXES[level], number) if level != 1 && ip?(family) && OPTION_PREFIXES[level]
-        if level == 1
+        name = short_name(prefix, number) if level == SOCKET
+        name = short_name(OPTION_PREFIXES[level], number) if level != SOCKET && ip?(family) && OPTION_PREFIXES[level]
+        name = short_name("LOCAL_", number) if level != SOCKET && family == 1 && kind == "optname"
+        if level == SOCKET
           text << " SOCKET"
         else
           text << " " << (ip?(family) && short_name("IPPROTO_", level) || "#{"cmsg_" if kind == "cmsg_type"}level:#{level}")
@@ -171,7 +148,7 @@ module Boule
       # The String for a struct sockaddr that a program gives, perhaps as an Addrinfo
       def address(given) = Addrinfo === given ? given.to_sockaddr : Primitive.str(given)
 
-      def family_of(address) = address.bytesize < 2 ? 0 : address.unpack1("S")
+      def family_of(address) = address.bytesize < 2 ? 0 : MAC ? address.getbyte(1) : address.unpack1("S")
 
       def text(string, limit, kind)
         string = Primitive.str(string)
@@ -181,6 +158,8 @@ module Boule
       end
 
       SPECIAL_HOSTS = { "" => "0.0.0.0", "<any>" => "0.0.0.0", "<broadcast>" => "255.255.255.255" }.freeze
+
+      def special_host(name) = SPECIAL_HOSTS.fetch(name, name)
 
       # Asks for the addresses of a host and a service. Returns family, type, protocol, address and canonical name of each.
       # guess: takes only one type for a port number if none is given
@@ -211,8 +190,13 @@ module Boule
           raw = [service.to_i & 0xffff].pack("n") # the C library knows no ports for this type
           service = nil
         end
+        if MAC && name && service&.match?(/\A[-+]?0+\z/) # refused there, but the port of an address is 0 anyway
+          service = nil
+          flags &= ~Socket::AI_NUMERICSERV
+        end
         found = getaddrinfo(name, service, family, type, protocol, flags, timeout)
         raise IO::TimeoutError, "user specified timeout for #{host} port #{port}" unless found
+        add_kinds(found, type) if MAC && Array === found[0]
         if Array === found[0]
           found.each { |parts| parts[3].bytesplice(2, 2, raw) } if raw
           return found
@@ -221,18 +205,26 @@ module Boule
         fail_to_resolve(what, *found)
       end
 
+      # macOS leaves the type and the protocol out if there is no service
+      def add_kinds(found, type)
+        found.each do |parts|
+          parts[1] = type if parts[1] == 0
+          parts[2] = { Socket::SOCK_DGRAM => 17, Socket::SOCK_STREAM => 6 }.fetch(parts[1], 0) if parts[2] == 0
+        end
+      end
+
       # Host and service of an address
       def names_of(address, flags)
         found = getnameinfo(address, flags)
         Integer === found[0] ? fail_to_resolve("getnameinfo", *found) : found
       end
 
-      def ip_of(address) = names_of(address, 3)[0]
+      def ip_of(address) = names_of(address, NUMERIC)[0]
 
       # As IPSocket#addr has it
       def ip_array(address, numeric)
         family = family_of(address)
-        host, port = names_of(address, 3)
+        host, port = names_of(address, NUMERIC)
         name = getnameinfo(address, 0)[0] unless numeric
         name = host unless String === name
         [(name("AF_", family) || "unknown:#{family}").dup, port.to_i, name, host]
@@ -251,11 +243,12 @@ module Boule
 
       def unix_address(path)
         path = Primitive.str(path)
-        if path.bytesize > 108
-          raise ArgumentError, "too long unix socket path (#{path.bytesize} bytes given but 108 bytes max)"
+        if path.bytesize > PATH_ROOM
+          raise ArgumentError, "too long unix socket path (#{path.bytesize} bytes given but #{PATH_ROOM} bytes max)"
         end
+        return header(1, 2 + PATH_ROOM) + [path].pack("a#{PATH_ROOM}") if MAC
         # an abstract name, which starts with a zero, has a length; that of a file ends with a zero
-        path.empty? ? [1].pack("S") : path.start_with?("\0") ? [1].pack("S") + path.b : [1, path].pack("Sa108")
+        path.empty? ? [1].pack("S") : path.start_with?("\0") ? [1].pack("S") + path.b : [1, path].pack("Sa#{PATH_ROOM}")
       end
 
       # Without the zeros at the end
@@ -276,7 +269,7 @@ module Boule
           text << ":#{size > 4 ? port : "?"}" unless size > 4 && port == 0
           text << " (#{size} bytes for 16 bytes sockaddr_in)" if size != 16
           text
-        when 10
+        when Socket::AF_INET6
           return "too-short-AF_INET6-sockaddr #{size} bytes" if size < 28
           text = ip_of(address)
           port = address.byteslice(2, 2).unpack1("n")
@@ -288,7 +281,7 @@ module Boule
           return "empty-path-AF_UNIX-sockaddr" if path.empty?
           return "UNIX" + path.bytes.map { |b| ":%02x" % b }.join if path.match?(/[^!-~]/n)
           path.start_with?("/") ? path : "UNIX " + path
-        when 17 then describe_hardware(address)
+        when LINK then MAC ? describe_link(address) : describe_hardware(address)
         else (name = name("AF_", family)) ? "#{name} address format unknown" : "unknown address family #{family}"
         end
       end
@@ -314,6 +307,17 @@ module Boule
         "PACKET[#{parts.join(" ")}]"
       end
 
+      # struct sockaddr_dl
+      def describe_link(address)
+        size = address.bytesize
+        name_size, hardware_size, selector_size = address.byteslice(5, 3).unpack("C3").map(&:to_i)
+        text = +"LINK[" << (size > 8 ? address.byteslice(8, name_size) : "?")
+        hardware = address.byteslice(8 + name_size, hardware_size).to_s.bytes
+        text << " " << hardware.map { |b| "%02x" % b }.join(":") unless hardware.empty?
+        text << " (#{size} bytes for 20 bytes sockaddr_dl)" if size < 8 + name_size + hardware_size + selector_size
+        text << "]"
+      end
+
       # ---- sockets
 
       def prepared(socket)
@@ -328,9 +332,9 @@ module Boule
       def accepted(listener, type, exception, waits = true)
         file, address = accepted = accept(listener, waits, type && prepared(type.allocate))
         if !address
-          if !waits && [11, 71, 103].include?(-file) # EAGAIN, EPROTO, ECONNABORTED
+          if !waits && [AGAIN, Errno::EPROTO::Errno, Errno::ECONNABORTED::Errno].include?(-file)
             return :wait_readable if exception == false
-            raise IO::EAGAINWaitReadable, "accept(2) would block" if file == -11
+            raise IO::EAGAINWaitReadable, "accept(2) would block" if file == -AGAIN
             raise SystemCallError.new("accept(2) would block", -file).extend(IO::WaitReadable)
           end
           fail_with(-file, "accept(2)")
@@ -340,12 +344,12 @@ module Boule
 
       # Addrinfo for the other end, or for where a message came from
       def info(socket, address)
-        type = getsockopt(socket, 1, Socket::SO_TYPE, 4)
+        type = getsockopt(socket, SOCKET, Socket::SO_TYPE, 4)
         check(type, "getsockopt(SO_TYPE)")
         Addrinfo.new(address, family_of(address), type.unpack1("i"))
       end
 
-      def datagrams?(socket) = check(getsockopt(socket, 1, Socket::SO_TYPE, 4), "getsockopt(SO_TYPE)").unpack1("i") == Socket::SOCK_DGRAM
+      def datagrams?(socket) = check(getsockopt(socket, SOCKET, Socket::SO_TYPE, 4), "getsockopt(SO_TYPE)").unpack1("i") == Socket::SOCK_DGRAM
 
       # Yields the address to make what recvfrom returns with the data. Returns nil at the end.
       def receive(socket, length, flags, buffer, waits, exception = true)
@@ -353,7 +357,7 @@ module Boule
         buffer = Primitive.str(buffer) unless buffer.nil?
         data, address = recvfrom(socket, Primitive.int(length), flags.nil? ? 0 : Primitive.int(flags), waits)
         if Integer === data
-          if !waits && data == -11
+          if !waits && data == -AGAIN
             return :wait_readable if exception == false
             raise IO::EAGAINWaitReadable, "recvfrom(2) would block"
           end
@@ -415,7 +419,7 @@ module Boule
           result = open(prepared(socket), family, type, protocol, nil)
           what = "socket(2)"
           next if result < 0
-          setsockopt(socket, 1, Socket::SO_REUSEADDR, [1].pack("i"))
+          setsockopt(socket, SOCKET, Socket::SO_REUSEADDR, [1].pack("i"))
           result = bind(socket, address)
           what = "bind(2)"
           break if result >= 0
@@ -427,9 +431,9 @@ module Boule
 
       # UNIXSocket.new and UNIXServer.new
       def open_unix(socket, path, server)
-        path = File.path(path) unless String === path && (path.empty? || path.start_with?("\0"))
-        if path.bytesize > 108
-          raise ArgumentError, "too long unix socket path (#{path.bytesize}bytes given but 108bytes max)"
+        path = File.path(path) unless String === path && (path.empty? || !MAC && path.start_with?("\0")) # only Linux has names without a file
+        if path.bytesize > PATH_ROOM
+          raise ArgumentError, "too long unix socket path (#{path.bytesize}bytes given but #{PATH_ROOM}bytes max)"
         end
         address = unix_address(path)
         create(socket, 1, Socket::SOCK_STREAM, 0, "socket(2) for #{path}", server ? path : nil)
@@ -458,7 +462,7 @@ module Boule
 
       def interface(number, before, otherwise) = (name = interface_name(number)) ? before + name : "#{otherwise}#{number}"
       def ipv4(bytes) = bytes.unpack("C4").join(".")
-      def ipv6(bytes) = ip_of([10, bytes, 0].pack("Sx6a16L"))
+      def ipv6(bytes) = ip_of(ipv6_address(bytes, 0))
     end
   end
   private_constant :Sock
@@ -533,7 +537,7 @@ class BasicSocket
     family = __family
     level = Sock.level(family, level)
     name = Sock.option(family, level, name)
-    data = Sock.getsockopt(self, level, name, [1, 2, 9, 5, 6, 10].include?(name) ? 4 : 256)
+    data = Sock.getsockopt(self, level, name, !Sock::MAC && [1, 2, 9, 5, 6, 10].include?(name) ? 4 : 256)
     Socket::Option.new(family, level, name, Sock.check(data, "getsockopt(2)"))
   end
 
@@ -579,11 +583,11 @@ class BasicSocket
       level = Sock.level(family, level)
       type = Sock.control_type(family, level, type)
       data = Primitive.str(data)
-      control << [16 + data.bytesize, level, type].pack("Qii") << data.b << "\0" * (-data.bytesize % 8)
+      control << Sock.control(level, type, data)
     end
     address = Sock.address(address) unless address.nil?
     sent = Sock.sendmsg(self, message, flags.nil? ? 0 : Primitive.int(flags), address, control, waits)
-    if !waits && sent == -11
+    if !waits && sent == -Sock::AGAIN
       return :wait_writable if exception == false
       raise IO::EAGAINWaitWritable, "sendmsg(2) would block"
     end
@@ -596,7 +600,7 @@ class BasicSocket
     raise IOError, "recvmsg for buffered IO" if Sock.unread?(self)
     data, address, flags, controls = Sock.recvmsg(self, length, control_length, Primitive.int(flags), waits)
     if Integer === data
-      if !waits && data == -11
+      if !waits && data == -Sock::AGAIN
         return :wait_readable if exception == false
         raise IO::EAGAINWaitReadable, "recvmsg(2) would block"
       end
@@ -606,7 +610,7 @@ class BasicSocket
     family = __family
     controls.map! do |level, type, bytes|
       control = Socket::AncillaryData.new(family, level, type, bytes)
-      if level == 1 && type == 1
+      if level == Sock::SOCKET && type == 1
         rights ? control.instance_variable_set(:@unix_rights, __received(bytes)) : Sock.close_received(bytes)
       end
       control
@@ -649,7 +653,7 @@ class Socket
       found = Sock.resolve(name, nil, 0, SOCK_STREAM, 0, AI_CANONNAME)
       canonical = found[0][4]
       others = canonical && Sock.host_named(canonical)&.at(1) || []
-      [canonical || name, others, found[0][0], *found.map { |x| yield x[3] }]
+      [canonical || Sock.special_host(name), others, found[0][0], *found.map { |x| yield x[3] }]
     end
 
     def gethostbyaddr(address, family = nil)
@@ -721,7 +725,7 @@ class Socket
       address = Sock.address(address)
       raise ArgumentError, "too short sockaddr" if address.bytesize < 2
       raise ArgumentError, "not an AF_UNIX sockaddr" if Sock.family_of(address) != AF_UNIX
-      raise TypeError, "too long sockaddr_un - #{address.bytesize} longer than 110" if address.bytesize > 110
+      raise TypeError, "too long sockaddr_un - #{address.bytesize} longer than #{Sock::PATH_ROOM + 2}" if address.bytesize > Sock::PATH_ROOM + 2
       Sock.unix_path(address)
     end
 
@@ -771,11 +775,11 @@ class Socket
   def __connect_nonblock(address, exception)
     address = Sock.address(given = address)
     result = Sock.connect(self, address, nil, false)
-    if result == -115 # EINPROGRESS
+    if result == -Errno::EINPROGRESS::Errno
       return :wait_writable if exception == false
       raise IO::EINPROGRESSWaitWritable, "connect(2) would block"
     end
-    return 0 if result == -106 && exception == false # EISCONN
+    return 0 if result == -Errno::EISCONN::Errno && exception == false
     Sock.check(result, "connect(2) for #{__shown(given)}")
   end
 
@@ -844,6 +848,16 @@ class Socket
       raise TypeError, "size differ.  expected as sizeof(#{type})=#{size} but #{@data.bytesize}"
     end
 
+    PEER = Sock::MAC ? nil : SO_PEERCRED
+    private_constant :PEER
+
+    # struct xucred
+    def __peer(size)
+      version, user, count, *groups = @data.unpack("IIsx2I*")
+      return if size != 76 || version != 0
+      "version=0 euid=#{user}#{" groups=#{groups.first(count).join(",")}" if count > 0} (xucred)"
+    end
+
     # In words, or nil
     def __value
       size = @data.bytesize
@@ -860,10 +874,12 @@ class Socket
           return if size != 8
           on, seconds = @data.unpack("ii")
           "#{on == 0 ? "off" : on == 1 ? "on" : "on(#{on})"} #{seconds}sec"
-        when SO_RCVTIMEO, SO_SNDTIMEO then size == 16 ? "%d.%06dsec" % @data.unpack("qq") : nil
-        when SO_PEERCRED then size == 12 ? "pid=%d euid=%d egid=%d (ucred)" % @data.unpack("III") : nil
+        when SO_RCVTIMEO, SO_SNDTIMEO then size == 16 ? "%d.%06dsec" % @data.unpack(Sock::TIME) : nil
+        when PEER then size == 12 ? "pid=%d euid=%d egid=%d (ucred)" % @data.unpack("III") : nil
         end
-      when IPPROTO_IP then Sock.ip?(@family) ? __ip_value(size, number) : nil
+      when IPPROTO_IP
+        return __ip_value(size, number) if Sock.ip?(@family)
+        __peer(size) if Sock::MAC && @family == AF_UNIX && @optname == LOCAL_PEERCRED
       when IPPROTO_IPV6 then Sock.ip?(@family) ? __ipv6_value(size, number) : nil
       when IPPROTO_TCP then Sock.ip?(@family) && @optname == TCP_NODELAY ? number : nil
       end
@@ -922,6 +938,11 @@ class Socket
       end
     end
 
+    # macOS does not have these
+    NANOSECONDS = Sock::MAC ? nil : SCM_TIMESTAMPNS
+    CREDENTIALS = Sock::MAC ? nil : SCM_CREDENTIALS
+    private_constant :NANOSECONDS, :CREDENTIALS
+
     def initialize(family, level, type, data)
       @family = Sock.family(family)
       @level = Sock.level(@family, level)
@@ -949,8 +970,8 @@ class Socket
 
     def timestamp
       if @level == SOL_SOCKET && @data.bytesize == 16
-        return Time.at(*@data.unpack("qq")) if @type == SCM_TIMESTAMP
-        return Time.at(*@data.unpack("qq"), :nsec) if @type == SCM_TIMESTAMPNS
+        return Time.at(*@data.unpack(Sock::TIME)) if @type == SCM_TIMESTAMP
+        return Time.at(*@data.unpack("qq"), :nsec) if @type == NANOSECONDS
       end
       raise TypeError, "timestamp ancillary data expected"
     end
@@ -960,7 +981,7 @@ class Socket
         raise TypeError, "IP_PKTINFO ancillary data expected"
       end
       interface, local, address = @data.unpack("ia4a4")
-      local, address = [local, address].map { |x| Addrinfo.new([AF_INET, x].pack("Sx2a4x8"), PF_INET) }
+      local, address = [local, address].map { |x| Addrinfo.new(Sock.ipv4_address(x), PF_INET) }
       [address, interface, local]
     end
 
@@ -970,7 +991,7 @@ class Socket
       end
       address, interface = @data.unpack("a16I")
       near = address.getbyte(0) == 0xfe && address.getbyte(1) & 0xc0 == 0x80
-      [Addrinfo.new([AF_INET6, address, near ? interface : 0].pack("Sx6a16L"), PF_INET6), interface]
+      [Addrinfo.new(Sock.ipv6_address(address, near ? interface : 0), PF_INET6), interface]
     end
 
     def ipv6_pktinfo_addr = ipv6_pktinfo[0]
@@ -985,9 +1006,9 @@ class Socket
       if @level == SOL_SOCKET
         case @type
         when SCM_TIMESTAMP then size == 16 ? timestamp.strftime("%F %T.%6N") : nil
-        when SCM_TIMESTAMPNS then size == 16 ? timestamp.strftime("%F %T.%9N") : nil
+        when NANOSECONDS then size == 16 ? timestamp.strftime("%F %T.%9N") : nil
         when SCM_RIGHTS then size > 0 && size % 4 == 0 ? @data.unpack("i*").join(" ") : nil
-        when SCM_CREDENTIALS then size == 12 ? "pid=%d uid=%d gid=%d (ucred)" % @data.unpack("III") : nil
+        when CREDENTIALS then size == 12 ? "pid=%d uid=%d gid=%d (ucred)" % @data.unpack("III") : nil
         end
       elsif @family == AF_INET && @level == IPPROTO_IP && @type == IP_PKTINFO && size == 12
         interface, local, address = @data.unpack("ia4a4")
@@ -1017,19 +1038,18 @@ class Socket
       number == 0 ? raise(ArgumentError, "invalid interface name: #{@name}") : number
     end
 
+    # by the names that CRuby shows, in its order
     FLAGS = %w[
-      UP BROADCAST DEBUG LOOPBACK POINTOPOINT NOTRAILERS RUNNING NOARP PROMISC ALLMULTI MASTER SLAVE MULTICAST PORTSEL AUTOMEDIA DYNAMIC
-    ].freeze
-    SHOWN = %w[
-      UP BROADCAST DEBUG LOOPBACK POINTOPOINT RUNNING NOARP PROMISC NOTRAILERS ALLMULTI MASTER SLAVE MULTICAST PORTSEL AUTOMEDIA DYNAMIC
-    ].freeze
-    private_constant :FLAGS, :SHOWN
+      UP BROADCAST DEBUG LOOPBACK POINTOPOINT RUNNING NOARP PROMISC NOTRAILERS ALLMULTI SIMPLEX MASTER SLAVE MULTICAST PORTSEL AUTOMEDIA DYNAMIC
+    ].filter_map { |name| [name, Socket.const_get("IFF_#{name}")] if Socket.const_defined?("IFF_#{name}") }.freeze
+    private_constant :FLAGS
 
     def inspect
       text = "#<#{self.class} #{@name}"
       if @flags != 0
-        names = SHOWN.select { |name| @flags[FLAGS.index(name)] == 1 }
-        rest = @flags >> FLAGS.size << FLAGS.size
+        shown = FLAGS.select { |_, bit| @flags & bit != 0 }
+        names = shown.map(&:first)
+        rest = @flags & ~shown.sum(&:last)
         names << "0x#{rest.to_s(16)}" if rest != 0
         text << " " << names.join(",")
       end
@@ -1066,7 +1086,7 @@ class IPSocket
     return text if closed? || !text.end_with?(">")
     address = Sock.getsockname(self)
     return text unless String === address && Sock.ip?(Sock.family_of(address))
-    host, port = Sock.names_of(address, 3)
+    host, port = Sock.names_of(address, Sock::NUMERIC)
     "#{text.chop}, #{Sock.name("AF_", Sock.family_of(address))}, #{host}, #{port}>"
   end
 
@@ -1134,7 +1154,11 @@ class UDPSocket
 end
 
 class UNIXSocket
-  def getpeereid = Sock.check(Sock.getsockopt(self, 1, 17, 12), "getsockopt(SO_PEERCRED)").unpack("@4II")
+  def getpeereid
+    # struct xucred of macOS, or struct ucred of Linux
+    return Sock.check(Sock.getsockopt(self, 0, Socket::LOCAL_PEERCRED, 76), "getpeereid(3)").unpack("x4Ix4I") if Sock::MAC
+    Sock.check(Sock.getsockopt(self, Sock::SOCKET, Socket::SO_PEERCRED, 12), "getsockopt(SO_PEERCRED)").unpack("@4II")
+  end
 
   class << self
     def socketpair(type = Socket::SOCK_STREAM, protocol = 0, &)
@@ -1160,22 +1184,22 @@ class UNIXSocket
   def send_io(file)
     file = file.fileno if IO === file
     raise TypeError, "neither IO nor file descriptor" unless Integer === file
-    Sock.check(Sock.sendmsg(self, "\0", 0, nil, [20, 1, 1, file].pack("Qiiix4"), true), "sendmsg(2)")
+    Sock.check(Sock.sendmsg(self, "\0", 0, nil, Sock.control(Sock::SOCKET, 1, [file].pack("i")), true), "sendmsg(2)")
     nil
   end
 
   def recv_io(type = IO, mode = nil)
-    data, _, _, controls = Sock.recvmsg(self, 1, 24, 0, true)
+    data, _, _, controls = Sock.recvmsg(self, 1, Sock::MAC ? 16 : 24, 0, true)
     Sock.fail_with(-data, "recvmsg(2)") if Integer === data
     level, kind, bytes = controls[0]
     unless level
-      raise SocketError, "file descriptor was not passed (msg_controllen=0 smaller than sizeof(struct cmsghdr)=16)"
+      raise SocketError, "file descriptor was not passed (msg_controllen=0 smaller than sizeof(struct cmsghdr)=#{Sock::CONTROL_HEAD})"
     end
-    raise SocketError, "file descriptor was not passed (cmsg_level=#{level}, 1 expected)" if level != 1
+    raise SocketError, "file descriptor was not passed (cmsg_level=#{level}, #{Sock::SOCKET} expected)" if level != Sock::SOCKET
     raise SocketError, "file descriptor was not passed (cmsg_type=#{kind}, 1 expected)" if kind != 1
     if bytes.bytesize != 4
       Sock.close_received(bytes)
-      raise SocketError, "file descriptor was not passed (cmsg_len=#{16 + bytes.bytesize}, 20 expected)"
+      raise SocketError, "file descriptor was not passed (cmsg_len=#{Sock::CONTROL_HEAD + bytes.bytesize}, #{Sock::CONTROL_HEAD + 4} expected)"
     end
     file = bytes.unpack1("i")
     type.nil? ? file : mode.nil? ? type.for_fd(file) : type.for_fd(file, mode)
@@ -1231,7 +1255,7 @@ class Addrinfo
 
     # What inspect shows after the address: what the program asked for, unless the address says the same
     def __asked(host, port, address)
-      names = Sock.getnameinfo(address, 3)
+      names = Sock.getnameinfo(address, Sock::NUMERIC)
       if String === names[0]
         host = nil if host == names[0]
         port = nil if port == (Integer === port ? names[1].to_i : names[1])
@@ -1303,8 +1327,8 @@ class Addrinfo
   def unix_path
     raise SocketError, "need AF_UNIX address" unless unix?
     path = Sock.unix_path(__address)
-    return path if path.bytesize <= 108
-    raise SocketError, "too long AF_UNIX path (#{path.bytesize} bytes given but 108 bytes max)"
+    return path if path.bytesize <= Sock::PATH_ROOM
+    raise SocketError, "too long AF_UNIX path (#{path.bytesize} bytes given but #{Sock::PATH_ROOM} bytes max)"
   end
 
   def ipv4_private? = __ipv4 { |a| a >> 24 == 10 || a >> 20 == 0xac1 || a >> 16 == 0xc0a8 }
@@ -1326,7 +1350,7 @@ class Addrinfo
 
   def ipv6_to_ipv4
     return unless ipv6_v4mapped? || ipv6_v4compat?
-    Addrinfo.__send__(:__make, [Socket::AF_INET, @__address.byteslice(20, 4)].pack("Sx2a4x8"), Socket::PF_INET, @__type, @__protocol, @__name,
+    Addrinfo.__send__(:__make, Sock.ipv4_address(@__address.byteslice(20, 4)), Socket::PF_INET, @__type, @__protocol, @__name,
                       @__asked)
   end
 
@@ -1356,7 +1380,7 @@ class Addrinfo
       Sock.name(prefix, number) || raise(SocketError, "unknown #{kind}: #{number}")
     end
     name = Sock.name("AF_", family) || raise(SocketError, "unknown address family: #{family}")
-    [name, unix? ? unix_path : Sock.names_of(@__address, 3), *names, @__name, @__asked]
+    [name, unix? ? unix_path : Sock.names_of(@__address, Sock::NUMERIC), *names, @__name, @__asked]
   end
 
   def marshal_load(all)
@@ -1389,7 +1413,7 @@ class Addrinfo
 
   def __ip
     raise SocketError, "need IPv4 or IPv6 address" unless ip?
-    getnameinfo(3)
+    getnameinfo(Sock::NUMERIC)
   end
 
   def __ipv4 = ipv4? && yield(@__address.ljust(8, "\0").unpack1("@4N"))

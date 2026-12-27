@@ -9,7 +9,7 @@ namespace Boule.StandardLibrary;
 
 /// <summary>
 /// The calls for sockets, as singleton methods of the module Boule::Sock. The classes are in lib/socket.so.rb. An address is a String with
-/// the struct sockaddr. A call that fails returns the error number, negative. Only for Linux.
+/// the struct sockaddr. A call that fails returns the error number, negative. Not for Windows.
 /// .NET does what it can, so that this part can work on other systems, too. The C library does the rest with the same descriptor: what .NET
 /// has no method for, what it does slower, and where its answer is not the one of the system. When .NET fails, the C library often tries
 /// again, because .NET has one error for several of the system. .NET does not see what the C library did, such as listen, and then refuses
@@ -17,18 +17,21 @@ namespace Boule.StandardLibrary;
 /// </summary>
 static unsafe partial class Sockets
 {
-    const int CloseOnExec = 0x80000, // SOCK_CLOEXEC
-        NonBlocking = 0x800, // SOCK_NONBLOCK
-        DoNotWait = 0x40, // MSG_DONTWAIT
-        SocketLevel = 1, // SOL_SOCKET
-        ReuseAddress = 2, // SO_REUSEADDR
+    static readonly bool mac = OperatingSystem.IsMacOS();
+
+    const int CloseOnExec = 0x80000, // SOCK_CLOEXEC, only on Linux
+        NonBlocking = 0x800, // SOCK_NONBLOCK, only on Linux
         Interrupted = 4, // EINTR
-        Again = 11, // EAGAIN
         InvalidArgument = 22, // EINVAL
-        InProgress = 115, // EINPROGRESS
         Denied = 13, // EACCES
-        NotSocket = 88, // ENOTSOCK
         AddressSize = 2048; // more than any address has
+    static readonly int DoNotWait = mac ? 0x80 : 0x40, // MSG_DONTWAIT
+        SocketLevel = mac ? 0xffff : 1, // SOL_SOCKET
+        ReuseAddress = mac ? 4 : 2, // SO_REUSEADDR
+        Again = SystemCalls.Again,
+        InProgress = NetStream.NumberOf(SocketError.InProgress),
+        IsConnected = NetStream.NumberOf(SocketError.IsConnected),
+        NotSocket = NetStream.NumberOf(SocketError.NotSocket);
 
     [DllImport("libc", EntryPoint = "socket", SetLastError = true)]
     static extern int UnixSocket(int family, int type, int protocol);
@@ -70,7 +73,10 @@ static unsafe partial class Sockets
     static extern int UnixListen(int file, int waiting);
 
     [DllImport("libc", EntryPoint = "accept4", SetLastError = true)]
-    static extern int UnixAccept(int file, byte* address, int* size, int flags);
+    static extern int LinuxAccept(int file, byte* address, int* size, int flags);
+
+    [DllImport("libc", EntryPoint = "accept", SetLastError = true)]
+    static extern int MacAccept(int file, byte* address, int* size);
 
     [DllImport("libc", EntryPoint = "shutdown", SetLastError = true)]
     static extern int UnixShutdown(int file, int how);
@@ -78,7 +84,38 @@ static unsafe partial class Sockets
     [DllImport("libc", EntryPoint = "close")]
     static extern int UnixClose(int file);
 
-    /// <summary>The struct msghdr on 64-bit processors. The C library musl has smaller numbers, followed by zeros.</summary>
+    // These three make sockets that child processes do not inherit. macOS cannot do it at once, see SystemCalls.Pipe
+
+    static int NewSocket(int family, int type, int protocol) =>
+        mac ? NotInherited(UnixSocket(family, type, protocol)) : UnixSocket(family, type | CloseOnExec | NonBlocking, protocol);
+
+    static int NewPair(int family, int type, int protocol, int* ends)
+    {
+        if (!mac)
+            return UnixPair(family, type | CloseOnExec | NonBlocking, protocol, ends);
+        int result = UnixPair(family, type, protocol, ends);
+        if (result == 0)
+        {
+            NotInherited(ends[0]);
+            NotInherited(ends[1]);
+        }
+        return result;
+    }
+
+    static int UnixAccept(int file, byte* address, int* size) =>
+        mac ? NotInherited(MacAccept(file, address, size)) : LinuxAccept(file, address, size, CloseOnExec | NonBlocking);
+
+    static int NotInherited(int file)
+    {
+        if (file >= 0)
+            SystemCalls.CloseOnExec(file);
+        return file;
+    }
+
+    /// <summary>
+    /// The struct msghdr on 64-bit processors. The C library musl has smaller numbers, followed by zeros. So has macOS, but there the flags
+    /// follow ControlSize at once, in its upper half: see Finish.
+    /// </summary>
     [StructLayout(LayoutKind.Sequential)]
     struct Message
     {
@@ -89,6 +126,13 @@ static unsafe partial class Sockets
         public byte* Control;
         public nint ControlSize;
         public int Flags;
+
+        /// <summary>After recvmsg: puts the last two where Linux has them.</summary>
+        public void Finish()
+        {
+            if (mac)
+                (ControlSize, Flags) = ((nint)(uint)ControlSize, (int)(ControlSize >> 32));
+        }
     }
 
     /// <summary>The struct iovec.</summary>
@@ -145,7 +189,7 @@ static unsafe partial class Sockets
     sealed class Address(byte[] bytes) : EndPoint
     {
         public byte[] Bytes => bytes;
-        public override AddressFamily AddressFamily => bytes.Length < 2 ? AddressFamily.Unspecified : FamilyOf(BitConverter.ToUInt16(bytes));
+        public override AddressFamily AddressFamily => bytes.Length < 2 ? AddressFamily.Unspecified : FamilyOf(NumberOfFamily(bytes));
 
         public override SocketAddress Serialize()
         {
@@ -157,14 +201,23 @@ static unsafe partial class Sockets
         public override EndPoint Create(SocketAddress address) => new Address(BytesOf(address));
     }
 
-    static byte[] BytesOf(SocketAddress address) => address.Buffer.Span[..address.Size].ToArray();
+    static byte[] BytesOf(SocketAddress address)
+    {
+        var bytes = address.Buffer.Span[..address.Size].ToArray();
+        if (mac && bytes.Length is > 0 and < 256)
+            bytes[0] = (byte)bytes.Length; // .NET does not set it
+        return bytes;
+    }
+
+    /// <summary>The family in a struct sockaddr: on macOS after a byte with the size.</summary>
+    static int NumberOfFamily(ReadOnlySpan<byte> address) => mac ? address[1] : MemoryMarshal.Read<ushort>(address);
 
     static AddressFamily FamilyOf(int family) =>
         family switch
         {
             1 => AddressFamily.Unix,
             2 => AddressFamily.InterNetwork,
-            10 => AddressFamily.InterNetworkV6,
+            _ when family == (mac ? 30 : 10) => AddressFamily.InterNetworkV6,
             _ => AddressFamily.Unspecified,
         };
 
@@ -204,7 +257,7 @@ static unsafe partial class Sockets
                     return (new(known, (SocketType)type, (ProtocolType)protocol) { Blocking = false }, 0);
                 }
                 catch (SocketException) { }
-            int file = UnixSocket(family, type | CloseOnExec | NonBlocking, protocol);
+            int file = NewSocket(family, type, protocol);
             if (file >= 0)
                 return (Wrap(file), 0);
             int error = Marshal.GetLastPInvokeError();
@@ -234,7 +287,7 @@ static unsafe partial class Sockets
     /// <summary>The error of a connection that was being made, or 0.</summary>
     static int ErrorOf(int file)
     {
-        const int error = 4; // SO_ERROR
+        int error = mac ? 0x1007 : 4; // SO_ERROR
         int value = 0,
             size = sizeof(int);
         return UnixGetOption(file, SocketLevel, error, &value, &size) < 0 ? Marshal.GetLastPInvokeError() : value;
@@ -248,14 +301,16 @@ static unsafe partial class Sockets
     {
         WithHandle(OpenFileOf(socket), handle => UnixStream.SetNonBlocking(handle, true));
         long end = ThreadObj.In(timeout.IsNil ? double.PositiveInfinity : Interval(timeout));
-        while (true)
+        for (bool retried = false; ; retried = true)
         {
             int error = With(socket, file =>
             {
                 fixed (byte* at = address.Sp)
                     return UnixConnect(file, at, address.Sp.Length) == 0 ? 0 : Marshal.GetLastPInvokeError();
             });
-            if (error is not (InProgress or Interrupted or Again) || !waits)
+            if (retried && error == IsConnected) // on macOS
+                return 0L;
+            if (error != InProgress && error != Interrupted && error != Again || !waits)
                 return -(long)error;
             if (WaitForIo(socket, IoWait.Readable | IoWait.Writable, end == ThreadObj.Never ? Nil : ThreadObj.MillisecondsTo(end) / 1000.0) == 0)
                 return Nil;
@@ -379,14 +434,14 @@ static unsafe partial class Sockets
         if (begun == -Denied) // or EPERM
             fixed (byte* at = goal.Address.Sp)
                 begun = UnixConnect((int)net.Handle, at, goal.Address.Sp.Length) < 0 ? -Marshal.GetLastPInvokeError() : 0;
-        return (begun is -Interrupted or -Again ? InProgress : (int)-begun, "connect(2)");
+        return (begun == -Interrupted || begun == -Again ? InProgress : (int)-begun, "connect(2)");
     }
 
     static long Bind(Value socket, byte[] address)
     {
         long Unix(int file)
         {
-            fixed (byte* at = address)
+            fixed (byte* at = address.Length > 0 ? address : [0]) // macOS has another error for no address at all
                 return UnixBind(file, at, address.Length);
         }
         // .NET would set SO_REUSEADDR for TCP, and then two sockets can have the same address
@@ -426,7 +481,7 @@ static unsafe partial class Sockets
                 {
                     var from = stackalloc byte[AddressSize];
                     int size = AddressSize,
-                        file = UnixAccept(listener, from, &size, CloseOnExec | NonBlocking);
+                        file = UnixAccept(listener, from, &size);
                     if (file < 0)
                         return file;
                     net = Wrap(file);
@@ -519,9 +574,9 @@ static unsafe partial class Sockets
     /// <returns>The data, the address, the flags, and level, type and data of each control message.</returns>
     static Value ReceiveMessage(Value socket, long? limit, long? controlLimit, int flags, bool waits)
     {
-        const int peek = 2, // MSG_PEEK
-            closeOnExec = 0x40000000, // MSG_CMSG_CLOEXEC
-            controlCut = 8; // MSG_CTRUNC
+        const int peek = 2; // MSG_PEEK
+        int closeOnExec = mac ? 0 : 0x40000000, // MSG_CMSG_CLOEXEC
+            controlCut = mac ? 0x20 : 8; // MSG_CTRUNC
         if (limit < 0 || controlLimit < 0)
             throw Err(CArgumentError, "negative string size (or size too big)");
         byte[] bytes = new byte[limit ?? 4096],
@@ -548,6 +603,7 @@ static unsafe partial class Sockets
                         ControlSize = control.Length,
                     };
                     var got = UnixReceiveMessage(file, &filled, flags | DoNotWait | closeOnExec | (looks ? peek : 0));
+                    filled.Finish();
                     message = filled;
                     return got;
                 }
@@ -566,6 +622,10 @@ static unsafe partial class Sockets
                     (control, looks) = (new byte[control.Length * 2], true);
                 continue;
             }
+            if (mac)
+                foreach (var (level, type, data) in messages)
+                    foreach (int file in Received(level, type, data))
+                        NotInherited(file);
             return new RArray([
                 new RString(bytes, (int)Math.Min(n, bytes.Length)) { Enc = REnc.Binary },
                 Bytes(address.AsSpan(0, Math.Min(message.AddressSize, address.Length))),
@@ -575,19 +635,20 @@ static unsafe partial class Sockets
         }
     }
 
-    /// <summary>Each starts with the struct cmsghdr: its whole size, which 8 bytes have, the level and the type.</summary>
+    /// <summary>Each starts with the struct cmsghdr: its whole size, which 8 bytes have, on macOS 4, the level and the type.</summary>
     static List<(int Level, int Type, byte[] Data)> ControlMessages(ReadOnlySpan<byte> all)
     {
-        const int head = 16;
+        int unit = mac ? 4 : 8,
+            head = unit + 8;
         var found = new List<(int, int, byte[])>();
         while (all.Length >= head)
         {
-            long size = BinaryPrimitives.ReadInt64LittleEndian(all);
+            long size = mac ? BinaryPrimitives.ReadUInt32LittleEndian(all) : BinaryPrimitives.ReadInt64LittleEndian(all);
             if (size < head)
                 break;
             int end = (int)Math.Min(size, all.Length);
-            found.Add((BinaryPrimitives.ReadInt32LittleEndian(all[8..]), BinaryPrimitives.ReadInt32LittleEndian(all[12..]), all[head..end].ToArray()));
-            all = all[Math.Min(all.Length, (end + 7) & ~7)..];
+            found.Add((BinaryPrimitives.ReadInt32LittleEndian(all[unit..]), BinaryPrimitives.ReadInt32LittleEndian(all[(unit + 4)..]), all[head..end].ToArray()));
+            all = all[Math.Min(all.Length, (end + unit - 1) & -unit)..];
         }
         return found;
     }
@@ -595,10 +656,14 @@ static unsafe partial class Sockets
     /// <summary>Closes the descriptors that came with a message, if nobody wants them.</summary>
     static void CloseReceived(int level, int type, ReadOnlySpan<byte> data)
     {
+        foreach (int file in Received(level, type, data))
+            UnixClose(file);
+    }
+
+    static ReadOnlySpan<int> Received(int level, int type, ReadOnlySpan<byte> data)
+    {
         const int rights = 1; // SCM_RIGHTS
-        if (level == SocketLevel && type == rights)
-            foreach (int file in MemoryMarshal.Cast<byte, int>(data))
-                UnixClose(file);
+        return level == SocketLevel && type == rights ? MemoryMarshal.Cast<byte, int>(data) : [];
     }
 
     static Value OptionOf(Value socket, int level, int name, int room) =>
@@ -631,7 +696,7 @@ static unsafe partial class Sockets
         var c = Sing((RClass)((RClass)CObject.K["Boule"].O).K["Sock"].O);
 
         void Does(string name, int count, Func<Value[], Value> body) =>
-            DA(c, name, count, count, (s, b, a) => OperatingSystem.IsLinux() ? body(a) : throw NotHere(name));
+            DA(c, name, count, count, (s, b, a) => OperatingSystem.IsWindows() ? throw NotHere(name) : body(a));
         static int I(Value v) => (int)ToLong(v);
 
         // These attach the new descriptors to objects of Ruby. An exception from another thread could come before Ruby gets a number.
@@ -646,7 +711,7 @@ static unsafe partial class Sockets
         Does("open_pair", 5, a =>
         {
             var ends = stackalloc int[2];
-            if (UnixPair(I(a[2]), I(a[3]) | CloseOnExec | NonBlocking, I(a[4]), ends) < 0)
+            if (NewPair(I(a[2]), I(a[3]), I(a[4]), ends) < 0)
                 return Failed();
             Attach(a[0], ends[0], null);
             Attach(a[1], ends[1], null);
@@ -700,7 +765,7 @@ static unsafe partial class Sockets
         // what a descriptor stands for, or an error
         Does("type_of", 1, a =>
         {
-            const int type = 3; // SO_TYPE
+            int type = mac ? 0x1008 : 3; // SO_TYPE
             int value = 0,
                 size = sizeof(int);
             return UnixGetOption(I(a[0]), SocketLevel, type, &value, &size) < 0 ? Failed() : (long)value;
