@@ -2547,7 +2547,9 @@ sealed partial class Fn
                 R("Const");
                 var t = T();
                 St(t);
-                g.Emit(Br, end);
+                L(t);
+                R("Truthy");
+                g.Emit(Brtrue, end);
                 g.MarkLabel(no);
                 E(x.value);
                 St(t);
@@ -2570,7 +2572,9 @@ sealed partial class Fn
                 Str(x.name);
                 R("CvGet");
                 St(t);
-                g.Emit(Br, end);
+                L(t);
+                R("Truthy");
+                g.Emit(Brtrue, end);
                 g.MarkLabel(no);
                 E(x.value);
                 St(t);
