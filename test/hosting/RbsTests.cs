@@ -18,6 +18,19 @@ public class RbsTests
         );
 
     [Theory]
+    [InlineData("/g/gems/rack-3.2.4/lib/rack.rb", "rack")]
+    [InlineData("/g/gems/rack-3.2.4-x86_64-linux/lib/rack.rb", "rack")]
+    [InlineData("/g/gems/rack-3.2.4.pre1-java/rack.rb", "rack")]
+    [InlineData("/g/gems/rack-test-2.2.0/lib/rack.rb", "rack-test")]
+    [InlineData("/g/gems/foo-2d-1.0/lib/foo.rb", "foo-2d")]
+    [InlineData("/g/gems/foo-2-1.0/lib/foo.rb", "foo-2")]
+    [InlineData("/g/bundler/gems/rack-test-0123456789ab/lib/rack.rb", "rack-test")]
+    [InlineData("C:\\g\\gems\\rack-3.2.4\\lib\\rack.rb", "rack")]
+    [InlineData("/app/lib/rack.rb", null)]
+    [InlineData("/app/gems/rack/rack.rb", null)]
+    public void KnowsTheGemOfAFile(string file, string gem) => Assert.Equal(gem, GemDirectories.NameOf(file));
+
+    [Theory]
     // positional
     [InlineData("(Integer) -> void", "(x) = 1", "'a'", "a: x has to be Integer, not String")]
     [InlineData("(Integer) -> void", "(x) = 1", "nil", "a: x has to be Integer, not nil")]

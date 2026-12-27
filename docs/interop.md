@@ -142,6 +142,7 @@ a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usu
 - Types say what C# may pass, and what Ruby returns is checked on every call: a `RubyException` with a `TypeError` if it is something else,
   including nil where the type has no `?`. Methods [check their types](rbs.md) for Ruby callers too, unless the project says
   `<RbsChecks>false</RbsChecks>`. Then only the generated classes do, and it is an `InvalidCastException`.
+  `<RbsUncheckedGem Include="..." />` in an `ItemGroup` turns it off for one gem.
   Errors are the same as with `RubyEngine`, and all Ruby code shares the one `RubyEngine.Shared`.
 
 | RBS | parameter | return value |

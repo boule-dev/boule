@@ -36,6 +36,14 @@ FILES = {
     "app/app.rb": "require 'bundler/setup'\nrequire 'hello'\nputs Hello.to('app'), Gem.loaded_specs['hello'].full_gem_path.sub(Dir.pwd, '')\n",
     "path/Gemfile": "gem 'hello', path: '../hello'\ngem 'json'\n",
     "path/app.rb": "require 'bundler/setup'\nBundler.require\nputs Hello.to('path')\n",
+    # one directory with two gems, whose RBS types are wrong
+    "wrong/wrong.gemspec": GEMSPEC.format(name="wrong", version="1.0", more=""),
+    "wrong/lib/wrong.rb": "module Wrong\n  #: () -> Integer\n  def self.a = 'a'\nend\n",
+    "wrong/part/wrong-part.gemspec": GEMSPEC.format(name="wrong-part", version="1.0", more=""),
+    "wrong/part/lib/part.rb": "module Part\n  #: () -> Integer\n  def self.b = 'b'\nend\n",
+    "types/Gemfile": "path('../wrong') { gem 'wrong'; gem 'wrong-part' }\n",
+    "types/app.rb": "require 'wrong'\nrequire 'part'\nputs [-> { Wrong.a }, -> { Part.b }].map { |x| x.call rescue 'TypeError' }.join(' ')\n",
+    "types/inline.rb": "require 'bundler/inline'\ngemfile { path('../wrong') { gem 'wrong'; gem 'wrong-part' } }\nload 'app.rb'\n",
     "inline.rb": "require 'bundler/inline'\ngemfile { gem 'hello', path: 'hello'; gem 'json' }\nputs Hello.to('inline')\n",
 }
 # Each has a directory, a command, its exit status, and parts of what it prints (or, after !, what it does not print), in any order.
@@ -77,6 +85,18 @@ STEPS = [
     ("path", "boule bundle install --local", 0, ["Bundle complete! 2 Gemfile dependencies"]),
     ("path", "boule app.rb", 0, ['{"hello":"path"}']),
     (".", "boule inline.rb", 0, ['{"hello":"inline"}']),
+    ("types", "boule bundle install --local", 0, ["Bundle complete!"]),
+    ("types", "boule -rbundler/setup app.rb", 0, ["TypeError TypeError"]),
+    ("types", "boule --no-rbs-checks -rbundler/setup app.rb", 0, ["a b"]),
+    ("types", "boule run --no-rbs-checks=wrong --no-rbs-checks=unused -rbundler/setup app.rb", 0, ["a TypeError"]),
+    ("types", "boule --no-rbs-checks=wrong-part -rbundler/setup app.rb", 0, ["TypeError b"]),
+    ("types", "boule --no-rbs-checks=wrong --no-rbs-checks=wrong-part -rbundler/setup app.rb", 0, ["a b"]),
+    ("types", "boule --no-rbs-checks=wrong-part inline.rb", 0, ["TypeError b"]),
+    ("types", "boule --no-rbs-checks= app.rb", 1, ["missing gem name"]),
+    ("types", "RUBYOPT=--no-rbs-checks=wrong boule bundle exec boule app.rb", 0, ["a TypeError"]),
+    ("types", "boule build --no-rbs-checks=wrong app.rb -o app.dll && boule --no-rbs-checks=wrong -rbundler/setup app.dll", 0, ["a TypeError"]),
+    ("wrong", "boule gem build wrong.gemspec && boule gem install --local wrong-1.0.gem", 0, ["1 gem installed"]),
+    (".", "boule --no-rbs-checks=wrong -e 'require \"wrong\"; puts Wrong.a'", 0, ["a"]),
     (".", "boule gem uninstall --executables hello", 0, ["Successfully uninstalled hello-1.2.0"]),
     (".", "boule -e 'require \"hello\"'", 1, ["cannot load such file -- hello"]),
 ]

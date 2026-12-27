@@ -15,3 +15,12 @@ module Bundler::SharedHelpers
     def set_rubylib = nil
   end)
 end
+
+class Bundler::RubygemsIntegration
+  prepend(Module.new do
+    def mark_loaded(spec)
+      Primitive.gem_in_use(spec.name, spec.full_gem_path)
+      super
+    end
+  end)
+end

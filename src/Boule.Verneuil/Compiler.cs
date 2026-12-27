@@ -682,12 +682,21 @@ public sealed class Compiler
 
     public static void LeaveUnchecked(string directory) => unverified[directory] = true;
 
+    /// <summary>The names of gems whose methods do not check their types, although others do. To be set before any code runs.</summary>
+    public static readonly HashSet<string> UncheckedGems = [];
+
     /// <summary>Not those that Boule comes with: they are tested, and calls into them should not cost more.</summary>
-    public static bool ChecksTypes(string file) =>
-        RbsChecks
-        && file != FrameInfo.Prelude
-        && !RT.IsInLibrary(file)
-        && !unverified.Keys.Any(d => file.StartsWith(d, StringComparison.Ordinal));
+    public static bool ChecksTypes(string file)
+    {
+        const string eval = "(eval at "; // and the file with the call of eval
+        if (file.StartsWith(eval, StringComparison.Ordinal))
+            file = file[eval.Length..];
+        return RbsChecks
+            && file != FrameInfo.Prelude
+            && !RT.IsInLibrary(file)
+            && !unverified.Keys.Any(d => file.StartsWith(d, StringComparison.Ordinal))
+            && !(UncheckedGems.Count > 0 && GemDirectories.NameOf(file) is { } gem && UncheckedGems.Contains(gem));
+    }
 
     /// <summary>Set by `boule run --debug`; applies to required files too.</summary>
     public static bool ForDebugger;
