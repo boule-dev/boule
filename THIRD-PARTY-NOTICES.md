@@ -201,3 +201,9 @@ and `generator.c` of json, `Date.cs`, `DateFormat.cs`,
 > LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
 > OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 > SUCH DAMAGE.
+
+## bigdecimal
+
+`src/Boule.StandardLibrary/cruby/bigdecimal.rb` and the files in `cruby/bigdecimal` are copied from the gem
+[bigdecimal](https://github.com/ruby/bigdecimal) 4.0.1, unchanged. `BigDecimal.cs` and `Decimal.cs` in `src/Boule.StandardLibrary` follow its
+`bigdecimal.c`. It is copyright (C) 2002 by Shigeo Kobayashi and distributed under Ruby's license and the one above.

@@ -2220,14 +2220,13 @@ class Rational < Numeric
   end
   def %(o); divmod(o)[1]; end
   def modulo(o); self % o; end
-  def div(o); (self / o).floor; end
+  def div(o); raise ZeroDivisionError, "divided by 0" if o == 0; (self / o).floor; end
   def divmod(o)
     raise ZeroDivisionError, "divided by 0" if o == 0
     q = (self / o).floor
     [q, self - o * q]
   end
-  def remainder(o); self - o * (self / o).truncate; end
-  def fdiv(o); to_f / o; end
+  def fdiv(o); o == 0 ? to_f / 0.0 : (self / o).to_f; end
   def -@; Rational.__make(-@__n, @__d); end
   def +@; self; end
   def <=>(o)
@@ -2235,6 +2234,7 @@ class Rational < Numeric
     when Rational then @__n * o.denominator <=> o.numerator * @__d
     when Integer then @__n <=> o * @__d
     when Float then to_f <=> o
+    else o.respond_to?(:coerce) ? __coerced(:<=>, o) : nil
     end
   end
   def ==(o)
@@ -2252,6 +2252,7 @@ class Rational < Numeric
     when Integer then [Rational.__make(o, 1), self]
     when Float then [o, to_f]
     when Rational then [o, self]
+    when Complex then o.imaginary.is_a?(Integer) && o.imaginary == 0 ? [Rational(o.real), self] : [o, Complex(self)]
     else raise TypeError, "#{o.class} can't be coerced into Rational"
     end
   end
@@ -2429,14 +2430,30 @@ class Complex < Numeric
   I = __make(0, 1)
 end
 class Integer
-  def remainder(o); o.is_a?(Rational) ? to_r.remainder(o) : o.is_a?(Float) ? to_f.remainder(o) : (r = abs % o.abs; self < 0 ? -r : r); end
+  def __coerced(op, o)
+    raise TypeError, "#{o.nil? ? "nil" : o.class} can't be coerced into Integer" unless o.respond_to?(:coerce)
+    a, b = o.coerce(self)
+    a.__send__(op, b)
+  end
+  def remainder(o)
+    case o
+    when Integer then r = abs % o.abs; self < 0 ? -r : r
+    when Rational then to_r.remainder(o)
+    when Numeric
+      return __coerced(:remainder, o) if bit_length > 62 # CRuby has another function for these
+      r = self % o
+      return r unless r != 0 && (self < 0 && o > 0 || self > 0 && o < 0)
+      Float === o && o.infinite? ? self : r - o
+    else __coerced(:remainder, o)
+    end
+  end
   def numerator; self; end
   def denominator; 1; end
   def to_r; Rational.__make(self, 1); end
   def rationalize(*); to_r; end
 end
 class Float
-  def remainder(o); r = abs % o.abs; self < 0 ? -r : r; end
+  def quo(o); self / o; end
   def to_r
     raise FloatDomainError, to_s unless finite?
     f, e = Math.frexp(self)

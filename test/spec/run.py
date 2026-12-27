@@ -30,10 +30,13 @@ def examples(cmd, script):
         if a[0] in ("PASS", "FAIL") and len(a) > 1: res[re.sub(r"#<(\w+):0x[^>]*>?", r"#<\1>", a[1])].append((a[0] == "PASS", a[2] if len(a) > 2 else ""))
     return res, err.decode("utf8", "replace")
 
+GEMS = ("library/bigdecimal/",) # come with Ruby as gems, which it does not find with --disable-gems
+
 def run(f):
     script = f"run/{f.replace('/', '_')}"
     (tree / script).write_text(f'require_relative "../spec_helper"\nrequire_relative "../{f}"\n$stdout.print $out\n$stdout.flush\n')
-    return f, examples([os.path.abspath(c) if os.path.exists(c) else c for c in RUBY], script), examples([os.path.abspath(c) if os.path.exists(c) else c for c in BOULE], script)
+    ruby = [a for a in RUBY if a != "--disable-gems"] if f.startswith(GEMS) else RUBY
+    return f, examples([os.path.abspath(c) if os.path.exists(c) else c for c in ruby], script), examples([os.path.abspath(c) if os.path.exists(c) else c for c in BOULE], script)
 
 groups, why, dead = collections.OrderedDict(), collections.Counter(), []
 with cf.ThreadPoolExecutor(4) as pool:
