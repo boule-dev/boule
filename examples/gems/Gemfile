@@ -1,0 +1,7 @@
+source "https://rubygems.org"
+
+gem "greeting", path: "greeting"
+gem "json"
+
+# your gems, for example:
+# gem "rack", "~> 3.0"

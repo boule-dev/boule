@@ -215,6 +215,11 @@ and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zl
 [logger](https://github.com/ruby/logger) 1.7.0, copyright (C) 2000-2003, 2005, 2008, 2011 by NAKAMURA, Hiroshi,
 [ostruct](https://github.com/ruby/ostruct) 0.6.3 and [pstore](https://github.com/ruby/pstore) 0.2.1, unchanged. All are distributed under Ruby's license and the one above for Ruby's files.
 
+## RubyGems
+
+The files in `src/Boule.StandardLibrary/cruby/rubygems` are copied from [RubyGems](https://github.com/ruby/rubygems) 4.0 as Ruby 4.0.10 has them, unchanged. It is copyright (c) Chad Fowler,
+Rich Kilmer, Jim Weirich and others, and distributed under Ruby's license or the MIT license.
+
 ## zlib
 
 The files in `src/Boule.StandardLibrary/Compression` are [zlib](https://zlib.net) 1.4 (`deflate.c`, `trees.c`, `inflate.c`, `inftrees.c`, `inffast.c`,

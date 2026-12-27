@@ -107,7 +107,14 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   `yaml` and the gems `bigdecimal` 4.0.1, `logger` 1.7.0, `ostruct` 0.6.3 and `pstore` 0.2.1; `set`,
   `rational` and the like are always there. Everything else is a LoadError, such as `socket` and `openssl`.
   `digest` uses .NET's hash functions, which on Linux need the OpenSSL library (only `RMD160` does not)
-  No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
+  No C extensions; C libraries work through `ffi` and `fiddle`
+- Gems: Boule finds installed ones (`require`, `gem`, `bundler/setup`, `Bundler.require`), but CRuby's `gem install` or `bundle install` has to install them.
+  `Gem` and `Bundler` have what programs use while they run, not the commands. `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
+  does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
+  both without a platform and for this one, the first is taken, since the second contains a C extension. For `json`, `bigdecimal`, `date` and the other gems
+  with C code that Boule has in C#, its own version counts, whatever version `Gemfile.lock` names. In a
+  .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do.
+  `bundler/setup` does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself
 - `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError
 - `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`
 - `Marshal` reads and writes the same data as CRuby. A Symbol that is binary or in another encoding becomes one in UTF-8, because

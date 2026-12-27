@@ -1,0 +1,125 @@
+### gem_version_and_requirement
+a = %w[1.0 1.0.0 1 1.10 1.9 2.0.a 2.0.rc1 2.0 1.0-x 0.9.9.9].map { |v| Gem::Version.new(v) }
+p a.sort.map(&:to_s), a[0] == a[1], a[0].eql?(a[1]), a.map(&:prerelease?), a.map { |v| v.bump.to_s }, a.map { |v| v.release.to_s }, a[5].segments
+["~> 1.2", "~> 1.2.3", ">= 1", "!= 1.9", "< 2.0", "= 1.10", "> 2.a"].each { |r| r = Gem::Requirement.new(r); p r.to_s, a.select { |v| r === v }.map(&:to_s), r.prerelease? }
+p Gem::Requirement.new(">= 1", "< 3").to_s, Gem::Requirement.default.none?, (Gem::Version.new("x y") rescue $!.class), (Gem::Requirement.new("=> 1") rescue $!.message)
+p Gem::Dependency.new("a", "~> 1").match?("a", "1.5"), Gem::Platform.new("x86_64-linux") === Gem::Platform.new("x86_64-linux-gnu"), Gem::Platform.new("arm64-darwin-23").to_a, Gem::Version.new("1.2") <=> "1.3", defined?(Gem::Specification)
+### gem_installed_gems
+require "tmpdir"; Dir.chdir(D = File.realpath(Dir.mktmpdir))
+def file(path, text) = (path.split("/")[..-2].inject { |a, b| (Dir.mkdir(a) unless Dir.exist?(a)); "#{a}/#{b}" }.then { |d| Dir.mkdir(d) unless Dir.exist?(d) }; File.write(path, text))
+def installed(home, name, version, *needs, paths: ["lib"])
+  file("#{home}/specifications/#{name}-#{version}.gemspec", <<~SPEC)
+    # -*- encoding: utf-8 -*-
+    # stub: #{name} #{version} ruby #{paths.join("\0")}
+
+    Gem::Specification.new do |s|
+      s.name = "#{name}".freeze
+      s.version = "#{version}".freeze
+      s.require_paths = #{paths}
+      s.summary = "x"
+      s.authors = ["a"]
+      #{needs.map { |n, *r| "s.add_dependency(#{n.inspect}, #{r})" }.join("; ")}
+    end
+  SPEC
+  paths.each { |x| file("#{home}/gems/#{name}-#{version}/#{x}/#{name}.rb", "module #{name.capitalize}; V = #{version.inspect}; end; puts 'load #{name} #{version}'") }
+end
+def try; p yield; rescue LoadError => e; puts "#{e.class}: #{e.message.lines.first.sub(/among \d+/, "among N")}"; end
+installed("h", "zeta", "1.0"); installed("h", "zeta", "1.4"); installed("h", "zeta", "2.0"); installed("h", "alpha", "1.0", ["zeta", "~> 1.0"], paths: ["src", "lib"]); installed("h", "beta", "1.0", ["zeta", ">= 2"])
+ENV["GEM_HOME"] = ENV["GEM_PATH"] = "#{D}/h"; Gem.clear_paths
+p gem("alpha"), gem("alpha"), Gem.loaded_specs.slice("alpha", "zeta").transform_values { |s| s.version.to_s }
+p require("alpha"), Alpha::V, $LOAD_PATH.grep(/#{D}/).map { |x| x.delete_prefix(D) }.sort
+require "zeta"; p Zeta::V, Gem.loaded_specs["zeta"]&.full_name
+try { gem "zeta", "2.0" }; try { gem "beta" }; try { gem "nope" }; try { gem "beta", "> 3" }; try { require "nope" }
+p Gem::Specification.find_by_name("zeta", "< 1.3").version.to_s, Gem::Specification.find_all_by_name("zeta").map { |s| s.version.to_s }, Gem::Specification.find_by_name("beta").gem_dir.delete_prefix(D)
+begin; Gem::Specification.find_by_name("nope"); rescue Gem::MissingSpecError; p $!.class; end
+### gem_installed_by_require
+require "tmpdir"; Dir.chdir(D = File.realpath(Dir.mktmpdir))
+def file(path, text) = (path.split("/")[..-2].inject { |a, b| (Dir.mkdir(a) unless Dir.exist?(a)); "#{a}/#{b}" }.then { |d| Dir.mkdir(d) unless Dir.exist?(d) }; File.write(path, text))
+def installed(home, name, version, *needs, paths: ["lib"])
+  file("#{home}/specifications/#{name}-#{version}.gemspec", <<~SPEC)
+    # -*- encoding: utf-8 -*-
+    # stub: #{name} #{version} ruby #{paths.join("\0")}
+
+    Gem::Specification.new do |s|
+      s.name = "#{name}".freeze
+      s.version = "#{version}".freeze
+      s.require_paths = #{paths}
+      s.summary = "x"
+      s.authors = ["a"]
+      #{needs.map { |n, *r| "s.add_dependency(#{n.inspect}, #{r})" }.join("; ")}
+    end
+  SPEC
+  paths.each { |x| file("#{home}/gems/#{name}-#{version}/#{x}/#{name}.rb", "module #{name.capitalize}; V = #{version.inspect}; end; puts 'load #{name} #{version}'") }
+end
+def try; p yield; rescue LoadError => e; puts "#{e.class}: #{e.message.lines.first.sub(/among \d+/, "among N")}"; end
+installed("h", "zeta", "1.0"); installed("h", "zeta", "2.0"); installed("h", "alpha", "1.0", ["zeta", "~> 1.0"])
+ENV["GEM_HOME"] = ENV["GEM_PATH"] = "#{D}/h"; Gem.clear_paths
+p require("alpha"), require("zeta"), require("alpha"), Zeta::V, Gem.loaded_specs.keys & %w[alpha zeta]
+installed("h", "gamma", "1.0", ["delta"]); installed("h", "delta", "1", ["eps", "< 3"]); installed("h", "delta", "2", ["eps", "< 3"]); %w[1 2 3].each { |v| installed("h", "eps", v) }; Gem.refresh
+require "gamma"; p Gem.loaded_specs.keys & %w[gamma delta eps]; require "eps"; p Gem.loaded_specs.slice("delta", "eps").transform_values(&:full_name)
+installed("h", "two", "1", ["kappa", ">= 2", "< 4"], ["iota", ">= 1", "< 3"]); %w[2 3 4].each { |v| installed("h", "kappa", v) }; installed("h", "iota", "2"); Gem.refresh
+require "two"; p Gem.loaded_specs.keys & %w[two kappa iota]; require "kappa"; p Kappa::V, Gem.loaded_specs["iota"].full_name
+installed("h", "beta", "1.0.pre"); installed("h", "mu", "1"); installed("h", "mu", "2.a"); Gem.refresh; require "beta"; require "mu"; p Gem.loaded_specs.slice("beta", "mu").transform_values(&:full_name)
+### gem_bundler_setup
+require "tmpdir"; Dir.chdir(D = File.realpath(Dir.mktmpdir))
+def file(path, text) = (path.split("/")[..-2].inject { |a, b| (Dir.mkdir(a) unless Dir.exist?(a)); "#{a}/#{b}" }.then { |d| Dir.mkdir(d) unless Dir.exist?(d) }; File.write(path, text))
+def installed(home, name, version, *needs, paths: ["lib"])
+  file("#{home}/specifications/#{name}-#{version}.gemspec", <<~SPEC)
+    # -*- encoding: utf-8 -*-
+    # stub: #{name} #{version} ruby #{paths.join("\0")}
+
+    Gem::Specification.new do |s|
+      s.name = "#{name}".freeze
+      s.version = "#{version}".freeze
+      s.require_paths = #{paths}
+      s.summary = "x"
+      s.authors = ["a"]
+      #{needs.map { |n, *r| "s.add_dependency(#{n.inspect}, #{r})" }.join("; ")}
+    end
+  SPEC
+  paths.each { |x| file("#{home}/gems/#{name}-#{version}/#{x}/#{name}.rb", "module #{name.capitalize}; V = #{version.inspect}; end; puts 'load #{name} #{version}'") }
+end
+def try; p yield; rescue LoadError => e; puts "#{e.class}: #{e.message.lines.first.sub(/among \d+/, "among N")}"; end
+h = "b/ruby/#{RbConfig::CONFIG["ruby_version"]}"
+installed(h, "zeta", "1.0"); installed(h, "zeta", "2.0"); installed(h, "alpha", "1.0", ["zeta", ">= 1"]); installed(h, "beta", "0.1"); installed(h, "other", "3")
+file("here/lib/here.rb", "puts 'load here'"); File.write("here/here.gemspec", "Gem::Specification.new { |s| s.name = 'here'; s.version = '0.0.1'; s.summary = 'x'; s.authors = ['a']; s.files = []; s.add_dependency 'beta' }")
+File.write("Gemfile", <<~A); File.write("Gemfile.lock", <<~B)
+  source "https://rubygems.org"
+  gem "alpha"
+  gem "here", path: "here"
+  group(:test) { gem "beta", require: false }
+  group(:off) { gem "gone" }
+A
+  PATH
+    remote: here
+    specs:
+      here (0.0.1)
+        beta
+
+  GEM
+    remote: https://rubygems.org/
+    specs:
+      alpha (1.0)
+        zeta (>= 1)
+      beta (0.1)
+      gone (1)
+      zeta (1.0)
+
+  PLATFORMS
+    ruby
+
+  DEPENDENCIES
+    alpha
+    beta
+    gone
+    here!
+
+  BUNDLED WITH
+     4.0.0
+B
+ENV["BUNDLE_PATH"] = "b"; ENV["HOME"] = D; ENV["BUNDLE_FROZEN"] = "true"; ENV["BUNDLE_WITHOUT"] = "off"
+require "bundler/setup"
+p Gem.loaded_specs.values.map(&:full_name).grep(/alpha|beta|zeta|here|other/).sort, Bundler.root.to_s == D, Bundler.default_lockfile.basename.to_s
+Bundler.require; Bundler.require(:test, :off); p defined?(Zeta), require("zeta"), Zeta::V, defined?(Beta), require("beta")
+try { require "other" }; [["other"], ["zeta", "2.0"]].each { |a| begin; gem(*a); rescue LoadError; puts $!.class; end }
+p Bundler.definition.dependencies.map { |d| [d.name, d.groups, d.requirement.to_s] }, Bundler.locked_gems.specs.map(&:full_name).sort

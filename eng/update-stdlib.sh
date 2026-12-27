@@ -24,6 +24,12 @@ lib/pathname.rb
 lib/pp.rb
 lib/prettyprint.rb
 lib/random
+lib/rubygems/dependency.rb
+lib/rubygems/deprecate.rb
+lib/rubygems/errors.rb
+lib/rubygems/platform.rb
+lib/rubygems/requirement.rb
+lib/rubygems/version.rb
 lib/securerandom.rb
 lib/shellwords.rb
 lib/singleton.rb

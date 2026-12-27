@@ -2,8 +2,9 @@
 module RbConfig
   major, minor, teeny = RUBY_VERSION.split(".")
   cpu, os = RUBY_PLATFORM.split("-", 2)
-  windows = DotNet::System::OperatingSystem.is_windows
-  program = DotNet::System::Environment.process_path || "boule"
+  windows = !!File::ALT_SEPARATOR
+  # the first way does not load the interop with .NET, which takes a while
+  program = (File.readlink("/proc/self/exe") if File.symlink?("/proc/self/exe")) || DotNet::System::Environment.process_path || "boule"
   CONFIG = {
     "MAJOR" => major,
     "MINOR" => minor,
@@ -29,7 +30,7 @@ module RbConfig
     "DLEXT" => windows ? "dll" : os.start_with?("darwin") ? "dylib" : "so",
     "SOEXT" => windows ? "dll" : os.start_with?("darwin") ? "dylib" : "so",
     "PATH_SEPARATOR" => File::PATH_SEPARATOR,
-    "SHELL" => windows ? DotNet::System::Environment.get_environment_variable("COMSPEC").to_s : "/bin/sh",
+    "SHELL" => windows ? ENV["COMSPEC"].to_s : "/bin/sh",
     "ENABLE_SHARED" => "no",
     "UNICODE_VERSION" => "17.0.0",
     "UNICODE_EMOJI_VERSION" => "17.0"

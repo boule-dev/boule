@@ -24,6 +24,9 @@ boule run --debug app.rb                # unoptimised, with symbols for a .NET d
 boule run -I lib app.rb                 # with lib in $LOAD_PATH, where require looks for files
 ```
 
+Gems without C extensions work. Install them with CRuby's `bundle install` or `gem install`; then `require "bundler/setup"` or just `require` finds
+them. See [examples/gems](examples/gems) and the [limits](docs/status.md#known-gaps).
+
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:
 
 ```sh

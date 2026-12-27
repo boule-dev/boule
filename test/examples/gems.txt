@@ -1,0 +1,4 @@
+{"greeting":"Hello, gems!"}
+greeting 1.2.0: Says hello
+old
+rails is not part of the bundle. Add it to your Gemfile.
