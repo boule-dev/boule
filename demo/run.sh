@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the demo: demo/run.sh for all steps with a pause in between, demo/run.sh 3 for one.
 # The first run builds Boule and installs the gems of steps 5 and 6, so it needs the network.
-# With RUBY="/path/to/ruby-4.0 --yjit", steps 1, 3 and 4 also run on that Ruby, to compare.
+# With RUBY="/path/to/ruby-4.0 --yjit", steps 1, 3, 4 and 6 also run on that Ruby, to compare.
 set -e
 cd "$(dirname "$0")"
 rid=
@@ -53,6 +53,15 @@ step() {
        # in a container, a published port only reaches a server that listens on all addresses
        if [ -z "$HOST" ] && [ -f /.dockerenv ]; then HOST=0.0.0.0; fi
        export HOST="${HOST:-localhost}"
+       if [ -n "$RUBY" ]; then
+         # the same application on that Ruby, with gems of its own, on the next port
+         export BUNDLE_GEMFILE="$PWD/6_sinatra/Gemfile"
+         gems=$(cd .. && pwd)/artifacts/demo-cruby
+         BUNDLE_PATH=$gems $RUBY -e 'load Gem.bin_path("bundler", "bundle")' install
+         BUNDLE_PATH=$gems PORT=4568 $RUBY 6_sinatra/app.rb &
+         trap "kill $! 2>/dev/null" EXIT
+         trap 'exit 130' INT TERM
+       fi
        $boule run 6_sinatra/app.rb
        return ;;
     *) echo "usage: run.sh [1-6]" >&2; exit 2 ;;

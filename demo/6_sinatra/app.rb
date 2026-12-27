@@ -58,5 +58,5 @@ class Mandelbrot < Sinatra::Base
       chunk.("IDAT", Zlib::Deflate.deflate(pixels)) + chunk.("IEND", "".b)
   end
 
-  run! { puts "http://localhost:#{port}  (Ctrl-C to stop)" }
+  run! { puts "#{RUBY_ENGINE}: http://localhost:#{port}  (Ctrl-C to stop)" }
 end

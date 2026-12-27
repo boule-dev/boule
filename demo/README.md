@@ -6,13 +6,13 @@
 ```sh
 demo/run.sh                                         # 依序執行，每步之間按 Enter
 demo/run.sh 3                                       # 只跑一步
-RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4 步同時用 CRuby 跑一次來對照
+RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4、6 步同時用 CRuby 跑一次來對照
 ```
 
 第一次會先建置並安裝第 5、6 步的 gem，需要網路、.NET 11 SDK、C 編譯器和 curl，但不需要 CRuby。`run.sh` 會看 CPU：x64 和有 LSE 指令的 arm64 用預先編譯的版本；沒有 LSE 的 arm64（例如 Raspberry Pi 4）用一般建置，啟動會慢一點。
 只能在 Linux 上跑，第 3 步會讀 `/proc`。除非另外註明，下面的數字都是在 x64、4 核心的機器上量的。六步在 arm64 實機上也都跑過，那裡第一次執行含建置約 2 分鐘。第 5 步第一次也要另外建置約 40 秒，所以上台前請在要用的機器上整個跑一次，之後就不需要網路了。
 
-第 6 步會開 http://localhost:4567 。在 Docker 裡跑的話，容器要用 `-p 4567:4567` 啟動。其他容器環境偵測不到時，加上 `HOST=0.0.0.0`。
+第 6 步會開 http://localhost:4567 。在 Docker 裡跑的話，容器要用 `-p 4567:4567 -p 4568:4568` 啟動（4568 是 CRuby 的對照版）。其他容器環境偵測不到時，加上 `HOST=0.0.0.0`。
 
 ## 講解順序
 
@@ -57,7 +57,7 @@ RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4 步同時用
 - 先看 `Gemfile` 和 `app.rb`：就是一般的 Sinatra 程式。gem 是用 `boule bundle install` 從 rubygems.org 裝的，跑的是 CRuby 原本的 Bundler。
 - 打開 http://localhost:4567 。瀏覽器會同時要好幾張圖磚，每個請求是一條 Thread，全部用純 Ruby 計算，所以能看到圖磚一起長出來。
 - 重新整理幾次，頁面下方的秒數會從約 3 秒降到約 1 秒，因為 .NET 會把常跑的程式碼再最佳化。
-- 想對照的話：同樣的計算，CRuby 加 YJIT 約 13.5 秒，不加約 29 秒（x64、4 核心）。這也是浮點數迴圈，和第 4 步一樣，不要說成整體比較快。改成用 block 數質數的請求，4 個同時送時和 CRuby 差不多，一個一個送時反而比較慢。
+- 想對照的話：設了 `RUBY` 時，同一個 `app.rb` 會同時用 CRuby 開在 http://localhost:4568 ，標題會寫 `on ruby`。兩頁要一前一後打開，不要同時，否則會互搶 CPU。同樣的計算，CRuby 加 YJIT 約 14 秒，不加約 29 秒（x64、4 核心）。這也是浮點數迴圈，和第 4 步一樣，不要說成整體比較快。改成用 block 數質數的請求，4 個同時送時和 CRuby 差不多，一個一個送時反而比較慢。
 - 按 Ctrl-C 結束。
 
 ### 收尾（30 秒）
