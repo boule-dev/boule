@@ -77,6 +77,15 @@ public sealed class Compiler
     internal FieldBuilder Once(Node n) =>
         once.TryGetValue(n, out var f) ? f : once[n] = Const(new FlipSite());
 
+    readonly Dictionary<Node, FieldBuilder> onceRegexps = new();
+
+    /// <summary>Where a regexp literal with /o is kept; the same for every time that the literal is emitted.</summary>
+    internal FieldBuilder OnceRegexp(Node n) =>
+        onceRegexps.TryGetValue(n, out var f) ? f : onceRegexps[n] = Const(new RxLitSite());
+
+    /// <summary>What was decided about a loop for the first variant of a body, so the second one need not look again.</summary>
+    internal readonly Dictionary<Node, TypePlan> TypePlans = new();
+
     readonly Dictionary<Node, FieldBuilder> loopSites = new();
 
     /// <summary>The call site of a loop; the same for both variants of a body, so backtraces need only one list of the blocks in it.</summary>
@@ -1678,6 +1687,12 @@ sealed partial class Fn
 
     void LdL(string n, uint d)
     {
+        if (TypedVariable(n, d) is { } plain)
+        {
+            L(typed.Locals[plain].Value);
+            Wrap(plain.Type);
+            return;
+        }
         var q = At(d);
         if (q.F.TryGetValue(n, out var f))
         {
@@ -1714,6 +1729,8 @@ sealed partial class Fn
 
     void StL(string n, uint d, LocalBuilder v)
     {
+        if (TypedVariable(n, d) != null)
+            throw new InvalidOperationException($"TypePlan has missed an assignment to {n}, line {line}");
         var q = At(d);
         if (q.F.TryGetValue(n, out var f))
         {
@@ -2165,11 +2182,26 @@ sealed partial class Fn
     {
         if (n != null)
             Mark(n.Line, n);
+        Arrive(n);
         switch (n)
         {
+            case not null when typed is { IsTyped: true } && TypedStatement(n):
+                break;
             case StatementsNode x:
                 foreach (var y in x.body)
                     S(y);
+                break;
+            case BeginNode x when typed != null && TypePlan.IsPlain(x):
+                S(x.statements);
+                break;
+            case ElseNode x when typed != null:
+                S(x.statements);
+                break;
+            case IfNode x when typed != null:
+                If(x.predicate, x.statements, x.subsequent);
+                break;
+            case UnlessNode x when typed != null:
+                If(x.predicate, x.else_clause, x.statements);
                 break;
             case ParenthesesNode { body: { } x }:
                 S(x);
@@ -2184,6 +2216,7 @@ sealed partial class Fn
                 g.Emit(Pop);
                 break;
         }
+        Arrive(n, Spot.After);
     }
 
     void Nope(Node n)
@@ -2515,13 +2548,13 @@ sealed partial class Fn
                 E(x.statements);
                 break;
             case WhileNode x:
-                Loop(x.predicate, x.statements, false, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
+                Loop(x, x.predicate, x.statements, false, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
                 break;
             case UntilNode x:
-                Loop(x.predicate, x.statements, true, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
+                Loop(x, x.predicate, x.statements, true, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0);
                 break;
             case ForNode x when C.Plan.Expands(x):
-                Loop(new CallNode { Line = x.Line, receiver = x.collection, name = "each", block = x });
+                Loop(TypePlan.CallOf(x));
                 break;
             case ForNode x:
                 CallE(new CallNode { Line = x.Line, receiver = x.collection, name = "each", block = x });
@@ -2794,8 +2827,7 @@ sealed partial class Fn
                 break;
             case InterpolatedRegularExpressionNode x when (x.Flags & RegularExpressionFlags.ONCE) != 0:
             {
-                var site = new RxLitSite();
-                var kept = C.Const(site);
+                var kept = C.OnceRegexp(x);
                 var t = T();
                 var end = g.DefineLabel();
                 g.Emit(Ldsfld, kept);
@@ -4410,6 +4442,9 @@ sealed partial class Fn
 
     void Cond(Node n, Label no)
     {
+        Arrive(n);
+        if (typed is { IsTyped: true } && TypedCondition(n, no))
+            return;
         if (n is ParenthesesNode p && p.body is StatementsNode { body.Length: 1 } q)
         {
             Cond(q.body[0], no);
@@ -4498,6 +4533,19 @@ sealed partial class Fn
         g.Emit(Brfalse, no);
     }
 
+    /// <summary>If nobody uses the value.</summary>
+    void If(Node p, Node then, Node otherwise)
+    {
+        Label no = g.DefineLabel(),
+            end = g.DefineLabel();
+        Cond(p, no);
+        S(then);
+        g.Emit(Br, end);
+        g.MarkLabel(no);
+        S(otherwise);
+        g.MarkLabel(end);
+    }
+
     void If(Node p, Node a, Node b, bool neg)
     {
         var no = g.DefineLabel();
@@ -4515,7 +4563,16 @@ sealed partial class Fn
         Fr(t);
     }
 
-    void Loop(Node p, Node body, bool until, bool post)
+    void Loop(Node loop, Node p, Node body, bool until, bool post)
+    {
+        LocalBuilder result = null;
+        Twice(loop, null, () => result = LoopOnce(loop, p, body, until, post));
+        L(result);
+        FreeShared(result);
+    }
+
+    /// <summary>Returns where the value is.</summary>
+    LocalBuilder LoopOnce(Node loop, Node p, Node body, bool until, bool post)
     {
         var c = new Ctx
         {
@@ -4523,7 +4580,7 @@ sealed partial class Fn
             Brk = g.DefineLabel(),
             Nxt = g.DefineLabel(),
             Redo = g.DefineLabel(),
-            Res = T(),
+            Res = Shared(loop, "result"),
         };
         Nl();
         St(c.Res);
@@ -4551,8 +4608,7 @@ sealed partial class Fn
         }
         cx.RemoveAt(cx.Count - 1);
         g.MarkLabel(c.Brk);
-        L(c.Res);
-        Fr(c.Res);
+        return c.Res;
     }
 
     void Case(CaseNode x)

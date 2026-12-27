@@ -120,6 +120,29 @@ calls, `Loops.cs` emits them, and `RT.LoopMethods` lists the methods: `each`, `m
   `test/differential/cases.txt` are for this.
 - Not in code that uses refinements, in an `eval`, or under `boule run --debug`.
 
+## Typed loops
+
+A `Value` in a local takes 16 bytes and every operation has to look at its type. In a loop with enough arithmetic, `while` or a call that became a
+loop, variables that are always an Integer or always a Float become locals of type `long` and `double`. `TypePlan` decides which, `Typed.cs` emits
+the code.
+
+- The types are guesses, made from the literals assigned to a variable and from the arithmetic it is used in. No type is ever taken for
+  granted: the code checks each value that comes from somewhere else, and that a result fits into 64 bits.
+- So the loop is there twice, typed and ordinary. If a check fails, the typed one writes its variables back and jumps to the same place of the
+  ordinary one, which finishes the loop. It never returns to the typed one before the loop starts again.
+- They can only meet between statements and before conditions (`TypePlan.IsPlace`), where nothing is on the stack. A statement that has to
+  start over must not have had any effect: only pure code is computed directly (`TypePlan.IsPure`). For any other value, the way out is after
+  the statement and takes the value along.
+- What the code has to remember from one place to the next, such as the index of the loop, needs a local that both versions use: `Shared(node, …)`
+  instead of `T()`. If you forget it, the ordinary version goes on with garbage.
+- After code that could redefine `Integer#+` and the like, the typed version asks `RT.OperatorsChanged`.
+- A variable that a closure uses stays a `Value`. A loop inside `begin`/`rescue`/`ensure` is not typed, because an error would leave
+  it without writing the variables back.
+- It pays if a loop has at least two operations on plain numbers per round and at least as many as calls. Otherwise the method only gets larger
+  and the JIT optimises less. Two versions take about 0.25 ms more per loop to compile from source.
+- `BOULE_TYPES=0` compiles without typed loops, `BOULE_TYPES=all` makes them wherever it is possible. A program has to do the same with all
+  three. Run `test/differential/run.py` with `all`, too, when you change anything here.
+
 ## Refinements
 
 Only code that refinements can reach pays for them. `Loader` looks for calls of `refine`, `using` or `import_methods`, and in a file that

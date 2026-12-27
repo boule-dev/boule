@@ -5010,3 +5010,86 @@ def cap; a = 1; [1,2].each { |x| a += x; eval("a") }; a; end
 p cap
 def vars; r = []; 3.times { |i; a| r << a; a = i; b ||= i; r << b << binding.local_variables.size if false }; r; end
 p vars
+### loops_typed_overflow
+def pow(n); a = 1; i = 0; while i < n; a = a * 3 + i; i += 1; end; a; end
+p pow(5), pow(39), pow(41), pow(60)
+def fib(n); a, b = 0, 1; n.times { a, b = b, a + b }; [a, b]; end
+p fib(10), fib(91), fib(92), fib(120)
+def down(n); a = -1; i = 0; while i < n; a = a * 2 - i; i += 1; end; a; end
+p down(3), down(61), down(64), down(70)
+def min; a = -2**62 * 2; b = 1; 3.times { |i| b = a / (i - 1) if i == 0; b = b - i + -a }; b; end
+p min
+def shift(n); s = 0; x = 1 << 40; i = 0; while i < n; s += x >> i; s ^= i & 7 | 1; i += 1; end; s; end
+p shift(5), shift(70), (i = 0; s = 0; (s += 5 >> i - 2; i += 1) while i < 5; s)
+def divs(a, b); q = r = 0; -4.upto(4) { |i| q = q * 10 + (a + i) / b; r = r * 10 + (a + i) % b }; [q, r]; end
+p divs(3, 2), divs(3, -2), divs(-7, 5), (divs(1, 0) rescue $!.message)
+def collatz(n); c = 0; until n == 1; n = n % 2 == 0 ? n / 2 : 3 * n + 1; c += 1; end; c; end
+p collatz(27), collatz(2**70)
+### loops_typed_changes
+def add(list, s); list.each { |x| s = s + x * 2 }; s; end
+p add([1, 2, 3], 0), add([1, 2.5, 3], 0), add([1.5, 2], 0.0), add([1, 2r], 0), add([1, 2**70, 3], 1), add([0.5, 1i], 1.0)
+p((add([1, nil], 0) rescue $!.message), (add([1.0, "a"], 0.0) rescue $!.message), (add([1], nil) rescue $!.message))
+class Money; attr_reader :v; def initialize(v) = @v = v; def coerce(o) = [Money.new(o), self]; def +(o) = Money.new(@v + (Money === o ? o.v : o)); def *(o) = Money.new(@v * o); end
+p add([1, Money.new(5), 3], 0).v, add([1.5, Money.new(5), 3], 0.0).v
+def once(log); s = 0; i = 0; while i < 4; s += (log << i; i == 2 ? 0.5 : i); i += 1; s = s * 2 + 1; end; [s, log]; end
+p once([])
+def turns(n); x = 0; y = 1.0; n.times { |i| y = y * 0.5 + i; x = x + 1; x = x * 1.5 if i == 3; y = y.to_i if i == 5 }; [x, y]; end
+p turns(3), turns(5), turns(8)
+def both(n); a = 1; b = 1.0; i = 0; while i < n; a = b = i + 1 if i > 1; a, b = b, a; i += 1; end; [a, b, i]; end
+p both(1), both(2), both(3), both(6)
+def late(n); n.times { |i| if i % 2 == 0 then t = i * 2 end; p t; t = 1.5 if i == 2; u = t; p u }; n = 0; (z = n * 2 + 1; n += 1) while n < 3; z; end
+p late(4)
+def never(n); i = 5; while i < n; q = i * 2 + 1; i += 1; end; q; end
+p never(5), never(6)
+def index(a, k); s = 0; i = 0; while i < k; s += a[i] * a[-i - 1] + i; i += 1; end; s; end
+p index([1, 2, 3], 3), index([1.5, 2, 3], 3), index({0 => 1, 1 => 2, -1 => 3, -2 => 4}, 2), (index([1, 2], 3) rescue $!.message), index("ab", 0)
+### loops_typed_floats
+def nan(x); n = 0; i = 0; while i < 3; n += 1 if x < 1.0; n += 10 if x >= 1.0; n += 100 if x != x; n += 1000 unless x <= 1.0; n += 10000 if x == x * 1.0; x = x * 2.0; i += 1; end; n; end
+p nan(0.3), nan(Float::NAN), nan(Float::INFINITY), nan(-0.0)
+def zero; a = 0.0; i = 0; while i < 3; a = -a; i += 1; end; b = -0.0; 2.times { b = b * 1.0 }; [a, b, 1 / b]; end
+p zero
+def zdiv; x = 1.0; r = []; 3.times { |i| r << x / i; x = -x / 0.0 if i == 1; x = x * 2.0 + 1.0 }; r; end
+p zdiv
+def mix(n); s = 0.0; i = 0; while i < n; s += i * 0.1 + i; s -= 1 if i > 2; i += 1; end; s; end
+p mix(6), (2.0..4.0).step(0.5).sum
+def exact(big); s = 1.0; i = big; j = 0; while j < 3; s = s + i; i += 1; j += 1; end; [s, i, i == s, i < s]; end
+p exact(2**53), exact(2**53 + 1), exact(2**62 * 2 - 2)
+def cmp(a, b); n = 0; i = 0; while i < 1; n += 1 if a < b; n += 2 if a == b; n += 4 if a > b; i += 1; a = a + 0; b = b + 0.0; end; n; end
+p cmp(2**53, 2.0**53), cmp(2**52 + 1, 2.0**52), cmp(3, Float::NAN)
+def mandel(cr, ci); x = y = 0.0; n = 0; while x * x + y * y < 4.0 && n < 50; x, y = x * x - y * y + cr, 2.0 * x * y + ci; n += 1; end; n; end
+p mandel(0.0, 0.0), mandel(0.5, 0.5), mandel(-1, 0.3), mandel(2**70, 0)
+### loops_typed_others
+def ops(n); s = 0; i = 0; while i < n; s = s * 2 + i; change if i == 3; i += 1; end; s; end
+def change = nil
+p ops(6)
+def change = Integer.class_eval { alias_method :plus, :+; def +(o) = plus(o).plus(100); def restore = nil }
+r = ops(6)
+Integer.class_eval { alias_method :+, :plus }
+p r, 1 + 1
+def jumps(a); s = 0; k = 0; a.each { |x| k += 1; next if x * 2 == 4; redo if k == 3; break s * 10 + x if x > 3; s = s * 3 + x }; end
+p jumps([1, 2, 3]), jumps([1, 2, 3, 4, 5])
+def ret(a); s = 1; a.each { |x| s = s * x + 1; return [s, x] if s > 10 }; s; end
+p ret([1, 2]), ret([2, 3, 4])
+def saved; s = 0; i = 0; begin; while true; s += i * 2; i += 1; raise "x" if i > 3; end; rescue; p [s, i]; end; begin; 5.times { |j| s = s * 2 + j; break if j == 3 }; ensure; p s; end; end
+saved
+def shared(n); s = 1; f = -> { s }; n.times { |i| s = s * 2 + i; p f.call if i == 2 }; [s, f.call]; end
+p shared(4)
+def made(n); s = 1; f = nil; n.times { |i| s = s * 2 + i; f ||= -> { s += 1 } if i == 1; f&.call }; s; end
+p made(4)
+def bind(n); s = 1; i = 0; while i < n; s = s * 2 + i; i += 1; end; binding.local_variable_get(:s); end
+p bind(4)
+def yields(n); s = 0; f = 0.5; i = 0; while i < n; s = s * 2 + i; f = f * 2.0 + s; yield s, f; i += 1; end; [s, f]; end
+p yields(3) { |a, b| p [a, b] }
+e = Enumerator.new { |y| a = 0; b = 1; while true; y << a; a, b = b, a + b; end }
+p e.take(95).last(3), e.next, e.next, e.next, e.next
+def nested(n); t = 0; n.times { |i| f = 0.0; i.upto(n) { |j| f += i * j * 0.5; t += i * j }; k = 0; while k < i; t -= k * 2; k += 1; end; p f }; t; end
+p nested(4)
+def lines(n); s = 1; i = 0; while i < n; s = s * 2 + i
+i += 1
+s += nil if i == 3
+end; s; end
+begin; lines(4); rescue => e; p e.message, __LINE__ - e.backtrace_locations[0].lineno; end
+t = Thread.new { a = 0; b = 1.0; while true; a = (a + 3) * 5 % 1000; b = b * 0.5 + a; end }
+sleep 0.05; t.raise("stop"); p((t.join rescue $!.message))
+t = Thread.new { a = 0; b = 1; while true; a = (a + b) % 7 * 2; end }
+sleep 0.05; t.kill; p t.join.equal?(t), t.alive?
