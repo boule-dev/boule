@@ -170,6 +170,29 @@ Integer.
   `test/differential` are for this.
 - Not in code that uses refinements, in an `eval`, or under `boule run --debug`.
 
+## Methods with a yield
+
+A method of the program that yields, such as `def each = @items.each { |x| yield x }`, becomes part of the method that calls it, and the block of the
+call with it. `KnownMethod` decides which methods suit, `LoopPlan.Find` picks one for a call, `Callees.cs` emits the code.
+
+- Which method a call finds is only known when it runs. So the compiler guesses: it remembers the methods with a yield or a `&block` of every
+  file it compiles (`KnownMethod.Note`), and takes one with the same name whose parameters fit, for a call on `self` one of the same class first.
+- The code looks the method up as for an ordinary call and compares: `RT.Runs` with the def it was compiled from, in a DLL with the class of the
+  method. If it is another one, because the object is of another class or the method was replaced, the ordinary call follows.
+  So a wrong guess costs the time to compile, nothing else. A DLL only uses methods of its own file.
+- A method suits if it gives the block something in exactly one place: one `yield`, or one call of a loop method with `&block`
+  (`@items.each(&block)`). What only happens without a block, such as `return to_enum(:each) unless block_given?`, is left out first. It can have
+  optional parameters, but no rest and no keywords, and nothing that depends on being a method of its own: `super`, `binding`, a `def`, a lambda.
+  `rescue` and `ensure` are fine. The blocks in it have to be loops.
+- Nor does one become part of another if it needs a `$~` of its own (see "`$~` and `$_`") or if RBS types are checked when it is called.
+- Each call gets a copy of the method's AST (`KnownMethod.CopyFor`), so its variables are apart from others, also if a method is part of itself.
+- While the code of the method is emitted, `Fn.callee` is set: `self`, the home for constants and class variables, and the file are then those of the
+  method, and `return` jumps to its end. `Outside` switches back for the block. If a loop in the method has to call something with the
+  block, for example because `@items` is no Array, `MakeBlock` makes an object of it.
+- Backtraces show the method and the block as if they had been called (`InlineBlock`), with their own files.
+- The methods in one that has become part of another stay calls, and all of it together has to stay small (`LoopPlan.MethodLimit`).
+- `BOULE_YIELD=0` compiles without this. The snippets `yield_*` in `test/differential/cases.txt` are for it.
+
 ## Typed loops
 
 A `Value` in a local takes 16 bytes and every operation has to look at its type. In a loop with enough arithmetic, `while` or a call that became a

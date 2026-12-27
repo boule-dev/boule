@@ -277,11 +277,58 @@ public class HostingTests
         Assert.Equal("rules.rb:12:in 'Object#lines_inner'", RubyException.BacktraceOf(plain)[0]);
     }
 
+    [Fact]
+    public void AMethodWithAYieldStillChecksItsTypes()
+    {
+        Ruby.Eval("#: (Integer) { (untyped) -> untyped } -> String\ndef typed_yield(x) = yield(x)", "typed_yield.rb");
+        Ruby.Eval("def typed_caller(x) = typed_yield(x) { |y| y == 1 ? 'one' : y }", "typed_caller.rb");
+        Assert.Equal("one", Ruby.Call("typed_caller", 1).ToString());
+        Assert.Contains("String, not Integer", Assert.Throws<RubyException>(() => Ruby.Call("typed_caller", 2)).Message);
+        Assert.Contains("Integer, not Float", Assert.Throws<RubyException>(() => Ruby.Call("typed_caller", 1.5)).Message);
+    }
+
+    [Fact]
+    public void AMethodOfAnotherFileKeepsItsFileInTracesWhenItBecomesPartOfItsCaller()
+    {
+        FormatException Error(int argument, params string[] lines)
+        {
+            FormatException thrown = null;
+            var trace = TraceOf(() =>
+            {
+                Ruby.Eval("def lines_yielding(x)\n DotNet::System::Int32.parse('no') if x == 1\n yield x\nend", "yielding.rb");
+                Ruby.Eval("def lines_calling(x)\n lines_yielding(x) do |y|\n  DotNet::System::Int32.parse('no')\n end\nend", "calling.rb");
+                try
+                {
+                    Ruby.Call("lines_calling", argument);
+                }
+                catch (FormatException e)
+                {
+                    thrown = e;
+                    throw;
+                }
+            });
+            HasLines(trace, lines);
+            return thrown;
+        }
+        Assert.Equal(
+            ["yielding.rb:2:in 'Object#lines_yielding'", "calling.rb:2:in 'Object#lines_calling'"],
+            RubyException.BacktraceOf(Error(1, "in yielding.rb:line 2")).Take(2)
+        );
+        Assert.Equal(
+            [
+                "calling.rb:3:in 'block in Object#lines_calling'",
+                "yielding.rb:3:in 'Object#lines_yielding'",
+                "calling.rb:2:in 'Object#lines_calling'",
+            ],
+            RubyException.BacktraceOf(Error(2, "in calling.rb:line 3")).Take(3)
+        );
+    }
+
     [Theory]
     [InlineData("def self.ml_two(a, b) = DotNet::System::Int32.parse('no')\nml_two(\n 1,\n 2\n)", 2)]
     [InlineData("def self.ml_boom = DotNet::System::Int32.parse('no')\nself\n .itself\n .ml_boom\n .itself", 4)]
     [InlineData("def self.ml_kw(a:, b:) = DotNet::System::Int32.parse('no')\n1\nml_kw(\n a: 1,\n b: 2)", 3)]
-    [InlineData("def self.ml_blk = yield\nx = 1\nml_blk do\n x\n DotNet::System::Int32.parse(\n 'no')\nend", 3)]
+    [InlineData("def self.ml_blk(&b) = b.call\nx = 1\nml_blk do\n x\n DotNet::System::Int32.parse(\n 'no')\nend", 3)]
     [InlineData("class Plus\n def +(o) = DotNet::System::Int32.parse('no')\nend\nx = Plus.new +\n 1 +\n 2", 4)]
     public void CallsOverSeveralLinesHaveTheLineRubyGives(string code, int line)
     {

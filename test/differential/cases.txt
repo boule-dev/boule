@@ -5975,3 +5975,246 @@ begin; Thread.new { sleep 0.2; Process.kill(:TERM, $$) }; t = Process.clock_gett
 trap(:EXIT) { puts "trap"; exit 4 }
 at_exit { p $! }
 raise "x" rescue p $!
+### yield_blocks
+# behaviour of methods with a yield that become part of their caller
+class Box
+  def initialize(*a) = @a = a
+  def each(&b); return to_enum(:each) unless b; @a.each(&b); self; end
+  def anon(&) = @a.each(&)
+  def pick(&b) = @a.find(&b)
+  def every(from = 0, step = from + 1); i = from; while i < @a.size; yield @a[i], i; i += step; end; :end; end
+  def guarded; @open = true; yield self; ensure; @open = false; end
+  def open? = @open
+  def saved; yield; rescue ArgumentError => e; [:saved, e.message]; else; :fine; end
+  def wrap; @a.each { |x| yield x }; :wrapped; end
+  def pairs; @a.each_with_index { |x, i| next if i == 1; yield [x, i] }; end
+  def early; @a.each { |x| }; return :early if @a.empty?; yield @a[0]; end
+  def self.with(x) = yield(x * 2)
+  def name = (yield; __method__)
+  def noargs = yield
+end
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+b = Box.new(1, 2, 3)
+2.times do
+  t { s = 0; [b.each { |x| s += x }.equal?(b), s] }
+  t { b.each { |x| break x * 10 if x == 2 } }
+  t { r = []; b.each { |x| next if x == 2; r << x }; r }
+  t { r = []; b.anon { |x| r << x }; r }
+  t { b.pick { |x| x > 1 } }
+  t { b.pick { |x| break :out if x > 1 } }
+  t { r = []; [b.every { |x, i| r << [x, i] }, r] }
+  t { r = []; [b.every(1) { |x, i| r << [x, i] }, r] }
+  t { r = []; [b.every(0, 2) { |x| r << x }, r] }
+  t { b.every(0, 2, 3) { |x| x } }
+  t { [b.guarded { |x| x.open? }, b.open?] }
+  t { [b.guarded { |x| break x.open? }, b.open?] }
+  t { b.guarded { raise "in" } }
+  t { b.open? }
+  t { b.saved { raise ArgumentError, "bad" } }
+  t { b.saved { 1 } }
+  t { b.saved { break 7 } }
+  t { r = []; [b.wrap { |x| r << x }, r] }
+  t { b.wrap { |x| break x if x == 2 } }
+  t { r = []; b.pairs { |x, i| r << [i, x] }; r }
+  t { Box.new.early { 1 } }
+  t { b.early { |x| x + 5 } }
+  t { Box.with(4) { |x| x + 1 } }
+  t { b.name { 1 } }
+  t { b.noargs { |x, y| [x, y] } }
+  t { b.noargs { |x = 5, *r| [x, r] } }
+end
+def leave(b) = (b.each { |x| b.guarded { return [:left, x, b.open?] } }; 0)
+2.times { p leave(b), b.open? }
+def nested(b) = (r = []; b.each { |x| b.each { |y| b.every(1) { |z| r << x * 100 + y * 10 + z } } }; r)
+2.times { p nested(b) }
+def closures(b) = (f = []; b.wrap { |x| y = x * 2; f << -> { y += 1 } }; f.map(&:call) + f.map(&:call))
+2.times { p closures(b) }
+# other things to go over than an Array
+class Own; def each; yield :a; yield :b; end; def find = (each { |x| return x if yield x }; nil); end
+class Box; def swap(x) = @a = x; end
+c = Box.new; c.swap(Own.new)
+def through(c) = (r = []; [c.each { |x| r << x }.class, r])
+def through_wrap(c) = (r = []; [c.wrap { |x| r << x }, r])
+def through_break(c) = [c.each { |x| break x }, c.wrap { |x| break [x] }, c.pick { |x| break x }, c.anon { |x| break x if x == :b }]
+def through_return(c) = c.wrap { |x| return [:ret, x] }
+def through_return2(c) = c.each { |x| return [:ret2, x] }
+def through_next(c) = c.pick { |x| next x == :b }
+2.times { p through(c), through_wrap(c), through_break(c), through_return(c), through_return2(c), through_next(c) }
+d = Box.new; d.swap({k: 1, l: 2})
+def hash(d) = (r = []; d.each { |k, v| r << [k, v] }; d.wrap { |x| r << x }; r)
+2.times { p hash(d) }
+# replaced methods
+def go(b) = (r = []; b.each { |x| r << x }; r)
+p go(b)
+class Box; def each; yield 42; end; end
+p go(b)
+class Sub < Box; def each; yield 43; super; end; end
+p go(Sub.new(1)), go([1, 2]), go(5..6), go({a: 1})
+o = Object.new; def o.each = yield(44)
+p go(o)
+class Box; private def each = yield(45); end
+begin; go(b); rescue NoMethodError => e; puts e.message; end
+f = Fiber.new { b.wrap { |x| Fiber.yield x }; :done }; p f.resume, f.resume, f.resume, f.resume
+x = 10; p Box.with(1) { |y; x| x = y }, x
+### yield_backtraces
+class Box
+  def initialize(*a) = @a = a
+  def each(&b) = @a.each(&b)
+  def wrap
+    @a.each do |x|
+      yield x
+    end
+  end
+  def one(x)
+    raise "mine" if x == 1
+    yield x
+  end
+end
+def show; yield; rescue => e; puts e.message, e.backtrace, "--"; end
+def a(b)
+  b.each do |x|
+    raise "a"
+  end
+end
+def w(b)
+  b.wrap { |x|
+    raise "w" }
+end
+def o(b, n)
+  b.one(n) {
+    [1].map { raise "o" } }
+end
+def c(b) = b.wrap { puts caller(0) }
+b = Box.new(3)
+2.times do
+  show { a(b) }; show { w(b) }; show { o(b, 1) }; show { o(b, 2) }; c(b)
+  show { b.wrap { |x| b.each { |y| b.one(2) { raise "deep" } } } }
+end
+### yield_methods
+# frozen_string_literal: true
+module Outer
+  K = :outer_k
+  class Box
+    K2 = 2
+    @@count = 0
+    def lit = yield("lit".frozen?, "a#{1}b".frozen?)
+    def const = yield(K, K2, Module.nesting)
+    def cv; @@count += 1; yield @@count; end
+    def here = yield(__FILE__, __LINE__, __dir__, __method__)
+    def cur; x = 1; yield binding.local_variables; end
+    def secret = :s
+    private :secret
+    def priv = yield(secret, self.secret)
+    def boom(x) = yield(Integer(x))
+    def rel; yield 1; end
+    def refi = yield(1.twice) rescue yield(:no)
+    def ver; yield caller(0, 3), caller_locations(1, 1)[0].path; end
+    def w1; x = "abc"; yield x; x << "d" rescue p($!.class); x; end
+    def heredoc = yield(<<~T)
+      a
+        b
+    T
+    def once = (yield(@once ||= Object.new).equal?(@once))
+    def defd = defined?(@zzz).nil? ? yield(1) : 0
+    def many(a, b = a + 1, c = [a, b]); yield a, b, c; end
+    def kw = yield(1, k: 2)
+    def spl = yield(*[1, 2])
+    def lamb; f = ->(x) { x + 1 }; yield f.(1); end
+    def pro; yield; yield; end
+    def alias_me = yield(:orig)
+    alias aliased alias_me
+    def nested; [1, 2].each { |x| [3].each { |y| yield x + y } }; end
+    def thr = Thread.new { 1 }.value.then { |v| yield v }
+    def ret2; [1, 2].each { |x| yield x; return x if x == 1 }; end
+    def ens; yield 1; ensure; $e = [$!.class, @@count]; end
+    def loopit; loop { yield }; end
+    def cas(x); case x when Integer then yield :i else yield :o end; end
+    def str; yield "é".encoding, "é".bytesize; end
+  end
+end
+K = :main_k
+B = Outer::Box
+def show(b)
+  b.lit { |*a| p a, "lit".frozen? }
+  b.const { |a, c, n| p a, c, n, K }
+  b.cv { |a| p a }
+  b.here { |f, l, d, m| p File.basename(f), l, File.basename(d), m, __method__, __LINE__, File.basename(__FILE__) }
+  b.cur { |x| p x }
+  b.priv { |*x| p x }
+  begin; b.boom("1") { |x| raise "in" }; rescue => e; puts e.message, e.backtrace; end
+  b.rel { |x| p x }
+  b.refi { |x| p x }
+  b.ver { |x, y| puts x, y }
+  p b.w1 { |x| x << "e" rescue p $!.class }
+  b.heredoc { |x| p x }
+  p b.once { |x| x }
+  p b.defd { |x| x }
+  b.many(1) { |*x| p x }; b.many(1, 5) { |*x| p x }; b.many(1, 5, 6) { |*x| p x }
+  begin; b.many { |*x| p x }; rescue ArgumentError => e; puts e.message; end
+  b.kw { |x, k: 0| p x, k }; b.spl { |x, y| p x, y }; b.lamb { |x| p x }
+  n = 0; b.pro { n += 1 }; p n
+  b.aliased { |x| p x }; b.alias_me { |x| p x }
+  b.nested { |x| p x }; b.thr { |x| p x }; p b.ret2 { |x| p x }
+  begin; b.ens { raise ArgumentError }; rescue => e; p e, $e; end
+  p b.loopit { break 5 }; b.cas(1) { |x| p x }; b.cas("") { |x| p x }
+  p b.loopit { raise StopIteration, "s" }
+  b.str { |*x| p x }
+  p b.ens { next 5 }, $e
+end
+2.times { show(B.new) }
+class Sub < B; K2 = 3; def secret = :sub; def many(*) = super; def spl; super { |x, y| p [:sup, x, y] }; end; end
+show(Sub.new)
+b = B.new
+def b.lit = yield(:single)
+b.lit { |x| p x }
+p b.public_send(:lit) { |x| x }, b.method(:alias_me).call { |x| x }
+%w[a b].each { |x| b.define_singleton_method(x) { |&k| k.(x) } }
+b.a { |x| p x }
+def rec(n, &b) = n == 0 ? 0 : (yield n; rec(n - 1, &b))
+rec(3) { |x| p x }
+def tree(t) = t.is_a?(Array) ? t.each { |x| tree(x) { |y| yield y } } : yield(t)
+tree([1, [2, [3]]]) { |x| p x }
+def self.over; yield 1; end
+over { |x| p x; def self.over; yield 2; end }
+over { |x| p x }
+over { |x| p x }
+### yield_fallback
+class A; def each(&b) = [1, 2].each(&b); def ok = yield(4); end
+if false
+  class A; def zz; yield 1; end; def ok; yield 2; end; end
+end
+class Own; def each; yield 5; yield 6; end; end
+def f(x) = x.each { |v| A.new.each { |w| p [v, w] }; A.new.ok { |z| p z }; (A.new.zz { |v| p v } rescue p $!.message) }
+f(Own.new); f([1]); f({a: 1})
+### yield_refinements
+module R; refine Integer do; def twice = self * 2; def +(o) = 99; end; end
+class A
+  def a = yield(1 + 1)
+end
+class B0
+  using R
+  def b = yield(1 + 1)
+  def c = yield(3.twice)
+end
+def go(x) = x.a { |v| p v, 1 + 1 }
+def go2(x) = (x.b { |v| p v }; x.c { |v| p v })
+2.times { go A.new; go2 B0.new }
+if false
+  class A; def zz; yield 1; end; end
+end
+def go3(x) = x.zz { |v| p v }
+class A; def zz2 = 5; end
+go3(A.new) rescue puts $!.message
+def out = [1].each { return go3(A.new) { 5 } } 
+out rescue puts $!.message
+### yield_match
+class C
+  def initialize(a) = @a = a
+  def each(&b) = @a.each(&b)
+  def sets(s) = (s =~ /\w/; yield 1)
+  def reads(s); if s =~ /(\d+)/ then yield $1, $~[0] end; $~ && $~[0]; end
+end
+def through(x) = ("ab" =~ /b/; x.each { |v| p $~ && $~[0]; "c" =~ /c/ }; p $~[0])
+def set(x) = ("ab" =~ /b/; x.sets("z") { p $~[0] }; p $&)
+def read(x) = ("ab" =~ /b/; p x.reads("q12") { |a, b| p a, b, $&; "d" =~ /d/ }; p $&)
+2.times { through(C.new([1, 2])); through(C.new(1..2)); through(C.new({a: 1})); set(C.new(0)); read(C.new(0)) }

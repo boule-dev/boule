@@ -32,13 +32,14 @@ public sealed class RubySignatureAttribute(int line, string parameters) : Attrib
     public string Parameters => parameters;
 }
 
-/// <summary>A call whose block became part of the method around it, as a loop. Backtraces still show both.</summary>
-/// <param name="Outer">The index of the loop around it, -1 if there is none.</param>
+/// <summary>A block, or a method with a yield, that became part of the method around it. Backtraces still show both.</summary>
+/// <param name="Outer">The index of the one around it, -1 if there is none.</param>
 /// <param name="Line">Where the call is.</param>
 /// <param name="Label">The block. Empty for &amp;:name, which has no frame of its own.</param>
-/// <param name="SiteType">The class with the call site.</param>
+/// <param name="SiteType">The class with the call site. Empty for a method of the program and for what it yields to.</param>
 /// <param name="SiteField">Its field.</param>
-public readonly record struct InlineBlock(int Outer, int Line, string Label, string SiteType, string SiteField);
+/// <param name="File">Where the code in it is from, if not from the file of the method around.</param>
+public readonly record struct InlineBlock(int Outer, int Line, string Label, string SiteType, string SiteField, string File = null);
 
 /// <summary>Shows a method written in C# in backtraces. Its Call methods must not be inlined, or they have no frame.</summary>
 [AttributeUsage(AttributeTargets.Class)]
@@ -117,6 +118,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
             }
             Table(syncBlocks);
             Table(asyncBlocks);
+            if (blocks.Any(b => b.File != null))
+                foreach (var b in blocks)
+                    w.Write(b.File ?? "");
         }
         return s.ToArray();
     }
@@ -150,6 +154,10 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
             }
             syncBlocks = Table();
             asyncBlocks = Table();
+            if (r.BaseStream.Position < lines.Length)
+                for (int i = 0; i < all.Length; i++)
+                    if (r.ReadString() is { Length: > 0 } from)
+                        all[i] = all[i] with { File = from };
             blocks = all;
         }
         Volatile.Write(ref sync, first);
@@ -347,7 +355,7 @@ public static class Backtrace
         foreach (var e in entries)
         {
             IEnumerable<string> LoopsOf(InlineBlock b) =>
-                RT.LoopFrames((Site)e.Body.Assembly.GetType(b.SiteType).GetField(b.SiteField).GetValue(null));
+                b.SiteType == "" ? [] : RT.LoopFrames((Site)e.Body.Assembly.GetType(b.SiteType).GetField(b.SiteField).GetValue(null));
             if (e.Info.Internal)
             {
                 if (!e.Info.Builtin)
@@ -359,24 +367,25 @@ public static class Backtrace
                 continue;
             }
             int line = e.Info.LineAt(e.Async, e.Offset);
-            void Add(string label)
+            void Add(string label, string file)
             {
+                file ??= e.Info.File;
                 foreach (var p in pending)
-                    r.Add(new(e.Info.File, line, p));
+                    r.Add(new(file, line, p));
                 pending.Clear();
-                r.Add(new(e.Info.File, line, label));
+                r.Add(new(file, line, label));
             }
             foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
             {
                 if (b.Label != "")
-                    Add(b.Label);
+                    Add(b.Label, b.File);
                 pending.AddRange(LoopsOf(b));
                 line = b.Line;
             }
             var label = e.Info.Label;
             if (label.EndsWith("<main>") && e.Info.File != MainFile && !e.Info.InEval)
                 label = label.Replace("<main>", "<top (required)>");
-            Add(label);
+            Add(label, null);
             if (e.Info.EvaluatedBy is { } via)
                 pending.Add(via);
         }

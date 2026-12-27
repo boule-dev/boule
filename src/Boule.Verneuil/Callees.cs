@@ -1,0 +1,241 @@
+using System.Reflection.Emit;
+using Boule.Runtime;
+using static System.Reflection.Emit.OpCodes;
+
+namespace Boule.Verneuil;
+
+// Methods with a yield that become part of the method that calls them, together with the block; LoopPlan decides which
+sealed partial class Fn
+{
+    /// <summary>The method whose code is being emitted, if it is not the one that this all belongs to.</summary>
+    Callee callee;
+
+    sealed class Callee
+    {
+        /// <summary>The block of the call.</summary>
+        public Node Given;
+
+        /// <summary>The call in the method that passes the block on, if it does not yield itself.</summary>
+        public CallNode Pass;
+        public LocalBuilder Self,
+            Home,
+            Result;
+        public Label End;
+
+        /// <summary>How much of cx is around the call.</summary>
+        public int Depth;
+
+        /// <summary>The scope and the file with the call.</summary>
+        public Scope Outside;
+        public string OutsideFile;
+
+        /// <summary>The block as an object, which is only needed for a call that gets it. Each has a new one.</summary>
+        public LocalBuilder Block;
+
+        /// <summary>It has just been made, for the next call.</summary>
+        public bool HasBlock;
+        public bool Breaks;
+    }
+
+    readonly string ownFile;
+
+    /// <summary>The file of the code here, null if it is the one of this method.</summary>
+    string FileHere => C.File == ownFile ? null : C.File;
+
+    void CallFound(FieldBuilder site, bool own, LocalBuilder r, LocalBuilder p, LocalBuilder[] ts, LocalBuilder method = null)
+    {
+        if (method != null)
+            L(method);
+        else
+        {
+            g.Emit(Ldsfld, site);
+            L(r);
+            if (!own)
+                Self();
+            R(own ? "Look" : "LookFrom");
+        }
+        GiveCell();
+        L(r);
+        L(p);
+        foreach (var t in ts)
+            L(t);
+        Inv(typeof(Code), ts.Length);
+    }
+
+    /// <summary>A call with a block: as the code of the method, if there is one, else as an ordinary call.</summary>
+    void CallMethod(CallNode c, LoopPlan.Callee method, FieldBuilder site, bool own, LocalBuilder r, LocalBuilder[] ts, LocalBuilder result)
+    {
+        var end = g.DefineLabel();
+        LocalBuilder found = null;
+        if (method != null)
+        {
+            var other = g.DefineLabel();
+            found = g.DeclareLocal(typeof(Code));
+            g.Emit(Ldsfld, site);
+            L(r);
+            if (!own)
+                Self();
+            R(own ? "Look" : "LookFrom");
+            St(found);
+            L(found);
+            if (C.Saving)
+                g.Emit(Isinst, C.ClassOf(method.Method.Def));
+            else
+            {
+                K(method.Method.Def);
+                g.Emit(Call, typeof(RT).GetMethod(nameof(RT.Runs)));
+            }
+            g.Emit(Brfalse, other);
+            MethodInPlace(c, method, found, r, ts, result);
+            g.Emit(Br, end);
+            g.MarkLabel(other);
+        }
+        var p = BlkArg(c.block, out bool brk, late: !C.InPrelude);
+        Guard(p, brk, () => CallFound(site, own, r, p, ts, found));
+        St(result);
+        g.MarkLabel(end);
+    }
+
+    void MethodInPlace(CallNode c, LoopPlan.Callee method, LocalBuilder home, LocalBuilder r, LocalBuilder[] ts, LocalBuilder result)
+    {
+        var d = method.Def;
+        var (at, around, outer) = (line, inBlock, callee);
+        callee = new()
+        {
+            Given = c.block,
+            Pass = method.Pass,
+            Self = r,
+            Home = home,
+            Result = result,
+            End = g.DefineLabel(),
+            Depth = cx.Count,
+            Outside = s,
+            OutsideFile = C.File,
+            Breaks = ((BlockNode)c.block).body is { } body && HasBreak(body),
+        };
+        var me = callee;
+        s = C.Sc[d];
+        C.File = method.Method.File;
+        InlineBlocks.Add(new(around, at, method.Method.Label, "", "", FileHere));
+        StartBlock(InlineBlocks.Count - 1);
+        line = 0;
+        Mark(d.Line, d);
+        if (!here.TryGetValue(s, out var h))
+            here[s] = h = new Here { Lazy = s.Env != null };
+        if (h.Lazy)
+        {
+            h.Env ??= g.DeclareLocal(s.Env);
+            g.Emit(Ldnull);
+            St(h.Env);
+        }
+        var ps = d.parameters as ParametersNode;
+        var required = (ps?.requireds ?? []).Select(p => ((RequiredParameterNode)p).name).ToArray();
+        foreach (var l in d.locals.Except(required))
+        {
+            Nl();
+            St(Decl(l, s));
+        }
+        for (int i = 0; i < required.Length; i++)
+            StL(required[i], 0, ts[i]);
+        for (int i = 0; i < (ps?.optionals.Length ?? 0); i++)
+        {
+            var o = (OptionalParameterNode)ps.optionals[i];
+            var given = required.Length + i < ts.Length ? ts[required.Length + i] : ET(o.value);
+            StL(o.name, 0, given);
+            if (!ts.Contains(given))
+                Fr(given);
+        }
+        E(d.body);
+        St(result);
+        g.MarkLabel(me.End);
+        (s, callee, C.File) = (me.Outside, outer, me.OutsideFile);
+        StartBlock(around);
+        line = 0;
+        Mark(at);
+    }
+
+    /// <summary>Emits code of the method around a callee.</summary>
+    void Outside(Callee from, Action code)
+    {
+        if (from == null)
+        {
+            code();
+            return;
+        }
+        var (scope, file) = (s, C.File);
+        (callee, s, C.File) = (null, from.Outside, from.OutsideFile);
+        code();
+        (callee, s, C.File) = (from, scope, file);
+    }
+
+    void YieldInPlace(YieldNode y, Node[] arguments)
+    {
+        var me = callee;
+        var given = arguments.Select(ET).ToList();
+        Mark(y.Line);
+        var at = line;
+        var c = new Ctx
+        {
+            Loop = true,
+            Brk = me.End,
+            Depth = me.Depth,
+            Nxt = g.DefineLabel(),
+            Redo = g.DefineLabel(),
+            Res = me.Result,
+            Val = T(),
+        };
+        Outside(me, () => InPlace(me.Given, at, null, c, given, null, new LocalBuilder[given.Count], true));
+        L(c.Val);
+        Fr(c.Val);
+        Fr([.. given]);
+    }
+
+    /// <summary>Puts the block that a callee was given on the stack, as an object for a call.</summary>
+    void MakeBlock()
+    {
+        var me = callee;
+        Outside(me, () => MkProc(me.Given, late: true));
+        me.Block ??= g.DeclareLocal(typeof(Proc));
+        me.HasBlock = true;
+        St(me.Block);
+        L(me.Block);
+    }
+
+    /// <summary>Emits a call that has this object, and what a break in there does: it leaves the callee.</summary>
+    void GuardBlock(Callee me, Action call)
+    {
+        me.HasBlock = false;
+        if (!me.Breaks)
+        {
+            call();
+            return;
+        }
+        LocalBuilder value = T(),
+            left = g.DeclareLocal(typeof(bool));
+        Label end = g.DefineLabel(),
+            on = g.DefineLabel();
+        I(1);
+        St(left);
+        JumpTarget(
+            () => L(me.Block),
+            "KillP",
+            value,
+            end,
+            () =>
+            {
+                call();
+                St(value);
+                I(0);
+                St(left);
+            }
+        );
+        L(left);
+        g.Emit(Brfalse, on);
+        L(value);
+        St(me.Result);
+        JumpOut(me.Depth, me.End);
+        g.MarkLabel(on);
+        L(value);
+        Fr(value);
+    }
+}

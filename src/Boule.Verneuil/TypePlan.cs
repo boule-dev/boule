@@ -168,7 +168,7 @@ sealed class TypePlan
             case UntilNode x:
                 While(x.predicate, x.statements, (x.Flags & LoopFlags.BEGIN_MODIFIER) != 0, s);
                 return;
-            case CallNode { block: BlockNode b } x when compiler.Plan.Expands(b) && !LoopPlan.TakesHash(x):
+            case CallNode { block: BlockNode b } x when compiler.Plan.Expands(b) && compiler.Plan.IsLoop(b) && !LoopPlan.TakesHash(x):
                 Expression(x.receiver, s);
                 Expression(x.arguments, s);
                 others.Add((x, s)); // looks for the method
