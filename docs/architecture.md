@@ -321,7 +321,9 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
   Boule's file in place of the C part.
 - `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
   copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
-- `ripper` is not CRuby's, which is a C extension around CRuby's own parser, and does not need the library `prism`.
+- `prism` is Prism's own Ruby library, the version that comes with CRuby. Its `prism/ffi.rb`, which needs the ffi gem and C headers, is replaced by one
+  that calls the C library through `Prism.cs`. That is the same library, in the same version, as Boule's compiler uses.
+- `ripper` is not CRuby's, which is a C extension around CRuby's own parser, and does not load the library `prism`, so that a program can use any version of that.
   Ruby 4.1 does the same with a copy of Prism of its own. `Ripper.cs` calls the C library that Boule's compiler uses. `lib/ripper/syntax.rb` reads what that
   returns into the private module `Ripper::Syntax`, whose nodes, in `nodes.rb`, `tools/generate-ripper-nodes.py` makes from the same `config.yml` as `Ast.g.cs`. `walker.rb` walks the
   tree and lists the parser's events in the order of CRuby's, each with the token after which it is due and whether the parser has to see the next token to know that.
@@ -640,6 +642,8 @@ for a million rounds.
   them complete. The source is still there: for `import_methods`, for `--debug`, for a DLL with another stamp, and for the few files that use `eval`
   with a binding or give `class_eval` a string, which cannot be saved. The build lists those. Changing a file in `rubylib` has no effect
   otherwise, so change it in `src` and build.
+- The files of `prism` are in a DLL of their own, `boule.syntax.dll`, and those of RubyGems and Bundler in `boule.rubygems.dll`. Publishing makes no native
+  code for these two, which would be many times as large, so loading them takes longer.
 - The class of a block that has become a loop is only compiled if the loop cannot be used (see "Loops").
 - A `def` is only registered when executed. Its IL is generated (or its type loaded) when a call first resolves to it.
 - Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without

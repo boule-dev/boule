@@ -1,0 +1,5 @@
+defines greet in line 2
+calls puts in line 4
+calls greet in line 7
+comment: # Says hello
+error: unexpected end-of-input; expected a `)` to close the arguments (line 1)

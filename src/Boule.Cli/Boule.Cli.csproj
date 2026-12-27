@@ -50,7 +50,10 @@
   <Target Name="BuildRubyLibrary" AfterTargets="FindRubyLibrary" Inputs="$(OutDir)boule.prelude.dll;@(RubyLibrary)" Outputs="$(OutDir)boule.rubylib.dll">
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)rubylib&quot; &quot;$(OutDir)boule.rubylib.dll&quot;" />
   </Target>
-  <Target Name="BuildOriginalGems" AfterTargets="BuildRubyLibrary" Inputs="$(OutDir)boule.prelude.dll;@(OriginalGems)" Outputs="$(OutDir)boule.rubygems.dll">
+  <Target Name="BuildSyntaxLibrary" AfterTargets="BuildRubyLibrary" Inputs="$(OutDir)boule.prelude.dll;@(RubyLibrary)" Outputs="$(OutDir)boule.syntax.dll">
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)rubylib&quot; &quot;$(OutDir)boule.syntax.dll&quot;" />
+  </Target>
+  <Target Name="BuildOriginalGems" AfterTargets="BuildSyntaxLibrary" Inputs="$(OutDir)boule.prelude.dll;@(OriginalGems)" Outputs="$(OutDir)boule.rubygems.dll">
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)rubygems&quot; &quot;$(OutDir)boule.rubygems.dll&quot; gems:" />
   </Target>
 
@@ -75,7 +78,8 @@
       StandardOutputImportance="low"
     />
     <!-- not native: that would be 200 MB instead of 16, and save the commands gem and bundle 0.3 to 0.6 seconds -->
-    <Copy SourceFiles="$(I)boule.rubygems.dll" DestinationFolder="$(P)" />
+    <!-- the same for prism: 62 MB less, and about 160 ms more to load it -->
+    <Copy SourceFiles="$(I)boule.rubygems.dll;$(I)boule.syntax.dll" DestinationFolder="$(P)" />
   </Target>
 
   <!--

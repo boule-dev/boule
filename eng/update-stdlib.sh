@@ -83,6 +83,15 @@ gem bigdecimal 4.0.1 68a6f373c9344a306444d71cd6af98049b3d8f0645290c7fa03984319ed
 gem logger 1.7.0 241567861c737e02c701f5409a0390d149d8a46d25ef1f665fc0d9ff1feb8e9f
 gem ostruct 0.6.3 6e8b67c721d01eedaa30ac373b580317f802a158059582df7332d91b4e27d952
 gem pstore 0.2.1 f3cdb80bbd281d57997e16b3aac6c0b0db7d33275849ccb638b6fa210410c541
+# Prism's own Ruby files. Part of them is generated, so the source code of Ruby does not have them. lib/prism/ffi.rb takes the place of
+# the one left out. The version is that of eng/build-prism.sh.
+PRISM=1.8.2
+mkdir -p "$WORK/prism"
+[ -f "$WORK/prism/prism.gem" ] || curl -fsSL -o "$WORK/prism/prism.gem" "https://rubygems.org/downloads/prism-$PRISM.gem"
+echo "de088096c9a0e1f298edf2b2a84740ed54d56b5d60b88536f40831599d1116ef  $WORK/prism/prism.gem" | sha256sum -c - >/dev/null
+tar -xf "$WORK/prism/prism.gem" -C "$WORK/prism" data.tar.gz
+tar -xzf "$WORK/prism/data.tar.gz" -C "$TO" --strip-components=1 lib
+rm "$TO/prism/ffi.rb"
 find "$TO" -type f ! -name '*.rb' -delete
 echo "copied Ruby $VERSION's library to src/Boule.StandardLibrary/cruby"
 # RubyGems and Bundler as a whole, for the commands `boule gem` and `boule bundle`. The pages of bundler/man are there as .ronn, too.

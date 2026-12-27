@@ -368,13 +368,15 @@ static class Program
 
     static int BuildRubyLibrary(string directory, string output, string prefix = "")
     {
+        string assembly = Path.GetFileNameWithoutExtension(output);
         var files = Directory
             .EnumerateFiles(directory, "*", SearchOption.AllDirectories)
             .Where(f => Path.GetExtension(f) is ".rb" or ".gemspec")
             .Select(f => (prefix + Path.GetRelativePath(directory, f).Replace('\\', '/'), File.ReadAllBytes(f)))
+            .Where(f => Bootstrap.InSyntaxLibrary(f.Item1) == (assembly == "boule.syntax"))
             .OrderBy(f => f.Item1, StringComparer.Ordinal);
         var bytes = new MemoryStream();
-        foreach (var (file, problem) in Compiler.CompileLibrary(files, bytes, Path.GetFileNameWithoutExtension(output)))
+        foreach (var (file, problem) in Compiler.CompileLibrary(files, bytes, assembly))
             Console.WriteLine($"{file} is compiled when required: {problem}");
         File.WriteAllBytes(output, bytes.ToArray());
         return 0;

@@ -106,7 +106,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds `stringio`, `strscan`, `socket`, `monitor`, `etc`, `fcntl`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, `ripper`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `digest`, `English`, `erb`, `fileutils`, `find`,
+- The standard library: `require` finds `stringio`, `strscan`, `socket`, `monitor`, `etc`, `fcntl`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, `prism` 1.8.2, `ripper`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `digest`, `English`, `erb`, `fileutils`, `find`,
   `forwardable`, `ipaddr`, `net/http`, `open3`, `open-uri`, `openssl`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `resolv`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
   `tmpdir`, `tsort`, `uri`,
   `yaml` and the gems `bigdecimal` 4.0.1, `logger` 1.7.0, `ostruct` 0.6.3 and `pstore` 0.2.1; `set`,
@@ -117,7 +117,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   lines), `Ripper.sexp` and `sexp_raw` differed for one, which has `a === b != c`: CRuby's Ripper does not accept that, though CRuby itself does. `Ripper.lex` differed for 192, in the
   state of 914 of 6 million tokens, all spaces and comments. Other files can have differences that these do not. A subclass of `Ripper` gets
   the same events in the same order as in CRuby, but `Ripper` reads the whole program before the first one. For a program with a syntax error it gets only the tokens and the
-  errors, and there can be more or other errors and other tokens after the first. Warnings come with the token that they are about. `Ripper#state` in a parser event can differ, and `yydebug = true` prints nothing
+  errors, and there can be more or other errors and other tokens after the first. Warnings come with the token that they are about. `Ripper#state` in a parser event can differ, and `yydebug = true` prints nothing. `Prism::BACKEND` is `:FFI` (`:CEXT` in CRuby)
 - Sockets work on Linux and macOS; on Windows they raise NotImplementedError. `read_nonblock` and `write_nonblock` make a socket non-blocking, as they do with
   pipes, while CRuby on Linux leaves that as it was. `connect` to a UNIX socket whose queue is full waits for room, where CRuby returns as if it were connected
 - The command takes the options of `ruby` except `-i`, `-y`, `--dump` and `--copyright`. `--debug` is Boule's own, for debuggers; `-d` sets `$DEBUG`, but does not
@@ -132,12 +132,12 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   A server that refuses the certificate of a client closes the connection without saying why, and some error messages differ. Groups of ciphers such as
   `HIGH` stand for the usual selection
 - Gems: C extensions of CRuby cannot be loaded. (Those compiled to IL can, with a small part of the C API, but nothing compiles them yet.) `boule gem install` and `boule bundle install` install a gem with one without building it, and `require` says so if the gem
-  does not work without. That is so for `prism`, too, so `boule gem install` makes no documents with RDoc unless `--document` asks for them. The commands are CRuby's RubyGems and Bundler, also for signed gems.
+  does not work without. Boule does not come with RDoc, so `boule gem install` makes no documents unless `--document` asks for them. The commands are CRuby's RubyGems and Bundler, also for signed gems.
   In other programs, `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`. Their `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
   both without a platform and for this one, the first is taken, since the second contains a C extension. An installed `psych`, `bigdecimal` or `fiddle`
   is used if it is newer than Boule's, together with the C# that Boule has in place of its C code. It takes longer to start, because its Ruby files are not compiled in advance.
-  A newer `pathname` or `set` can be activated, too, but as in CRuby 4.0, `Set` and most of `Pathname` are part of Ruby itself and stay the same. Of `json`, `date` and the other gems
+  A newer `pathname` or `set` can be activated, too, but as in CRuby 4.0, `Set` and most of `Pathname` are part of Ruby itself and stay the same. Of `json`, `date`, `prism` and the other gems
   with C code that Boule has in C#, only its own version works. If `Gemfile.lock` names another version than the one that is used, there is a warning. As with all libraries that Boule has,
   `require` alone finds its own version; a newer one needs a Gemfile or `gem`. In a
   .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do. A Ruby project (`.rbproj`) packs the gems of its
@@ -224,7 +224,7 @@ An empty .NET program takes 20 ms. Ruby loads RubyGems by default and Boule has 
 `ruby` flatters Boule. Precompiled code needs more calls than JIT-compiled code before it reaches its best tier.
 
 `require` of the standard library, on top of that (x64, median of 15, published build; CRuby in brackets): `ffi` 16 ms (8), `fiddle` 22 ms (2), `erb` 11 ms (3),
-`optparse` and `uri` together 50 ms (14), `Pathname` 25 ms (built in), `ripper` 60 ms (6). `pathname_builtin.rb`, `erb.rb`, `forwardable.rb` and `delegate.rb` are still compiled at run time.
+`optparse` and `uri` together 50 ms (14), `Pathname` 25 ms (built in), `prism` 180 ms (31; without native code, which would take 62 MB more), `ripper` 60 ms (6). `pathname_builtin.rb`, `erb.rb`, `forwardable.rb` and `delegate.rb` are still compiled at run time.
 
 On one linux-arm64 machine (4 CPUs, mean of 10), `puts 1` takes 39 ms in the published build and 122 ms with `dotnet boule.dll`. The tests
 have run on arm64 in an emulator only. While an empty program runs, .NET compiles 61 methods in the published build, the same as on x64, and
