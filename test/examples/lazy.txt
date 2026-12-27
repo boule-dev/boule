@@ -1,0 +1,12 @@
+even squares: 4 16 36 64 100
+before: []
+result: [6, 12], looked at [1, 2, 3, 4]
+1. disk 1
+2. disk 2
+3. disk 0
+a) page 1, line 2
+b) page 2, line 1
+c) page 2, line 2
+[[30, 60], [90, 120], [150, 180]]
+["1", "1", "2", "2", "3"]
+[4, 6, 8, 10]

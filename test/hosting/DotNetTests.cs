@@ -699,6 +699,17 @@ public class DotNetTests
         Check("[0, 1, 2]", "f = Fiber.new { $e.each { |x| Fiber.yield x } }; [f.resume, f.resume, f.resume]");
         Check("[0, 1]", "n = $e.each; [n.next, n.next]");
         Check("[0, 2, 4]", "$e.lazy.select(&:even?).first(3)");
+        Check("[[0, 0], [1, 10]]", "$e.lazy.flat_map { |x| [x, x] }.uniq.map { |x| [x, x * 10] }.first(2)");
+    }
+
+    [Fact]
+    public void LazyReadsTheListAsItIsThen()
+    {
+        var list = new List<int> { 1 };
+        Ruby.SetGlobal("$l", list);
+        Ruby.Eval("$lazy = $l.lazy; $doubled = $lazy.map { |x| x * 2 }");
+        list.Add(2);
+        Check("[[1, 2], [2, 4], 2]", "[$lazy.to_a, $doubled.to_a, $lazy.size]");
     }
 
     [Fact]

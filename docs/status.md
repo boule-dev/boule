@@ -18,9 +18,10 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **library/stringio** | 682 / 694 (98.3%) |
 | core/enumerable, core/regexp, core/symbol, core/rational | 87% - 93% |
 | core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 60% - 86% |
-| core/range | 53% |
-| core/enumerator, core/fiber, core/proc, core/file | 28% - 39% |
-| all selected areas | 15505 / 17624 (88.0%) |
+| core/enumerator | 278 / 414 (67.1%), of that `lazy` 195 / 201 |
+| core/range | 54% |
+| core/fiber, core/proc, core/file | 28% - 39% |
+| all selected areas | 15659 / 17624 (88.9%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
@@ -31,7 +32,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 
 ## Known gaps
 
-- Much of Kernel, Module, Enumerator and Exception; ObjectSpace; Ractor; Ruby::Box
+- Much of Kernel, Module and Exception; `Enumerator::Chain`, `Product`, `produce`, `next_values` and `feed`; ObjectSpace; Ractor; Ruby::Box
 - Rational and Complex have literals, conversions and arithmetic; some of their methods and corner cases are missing
 - `# shareable_constant_value` freezes constants, but there is no Ractor, so its error class has no constant
 - Commands in backticks work and set `$?`, but `system`, `spawn`, `exec`, `fork` and most of `Process::Status` do not exist. On Windows

@@ -20,7 +20,7 @@ module Kernel
   end
   def display(o = $stdout); o.write(self); nil; end
   def loop
-    return to_enum(:loop) unless block_given?
+    return to_enum(:loop) { Float::INFINITY } unless block_given?
     begin
       while true
         yield
@@ -226,6 +226,12 @@ module Enumerable
   def include?(v); __each1 { |x| return true if x == v }; false; end
   def member?(v); __each1 { |x| return true if x == v }; false; end
   def first(n = (none = true; nil))
+    # not is_a?, which a class on BasicObject lacks
+    if Enumerator::Lazy === self
+      # it stops by itself, which is much faster than a break out of the blocks of all its steps
+      a = take(none ? 1 : n).__to_a
+      return none ? a[0] : a
+    end
     if none
       __each1 { |x| return x }
       return nil
@@ -302,7 +308,7 @@ module Enumerable
     n ? a.cycle(n - 1, &b) : a.cycle(&b)
     nil
   end
-  def lazy; Enumerator::Lazy.new(self); end
+  def lazy; Enumerator::Lazy.__of(self); end
   def compact; __to_a.compact; end
   def grep(p); r = []; __each1 { |x| r << (block_given? ? yield(x) : x) if p === x }; r; end
   def grep_v(p); r = []; __each1 { |x| r << (block_given? ? yield(x) : x) unless p === x }; r; end
@@ -1014,7 +1020,7 @@ class Hash
 end
 class Range
   def each
-    return to_enum(:each) unless block_given?
+    return to_enum(:each) { size } unless block_given?
     i = self.begin
     e = self.end
     if e.nil?
@@ -1049,10 +1055,28 @@ class Range
   end
   def first(n = nil); n ? super(n) : self.begin; end
   def last(n = nil); n ? to_a.last(n) : self.end; end
-  def size; return Float::INFINITY if self.end.nil?; n = self.end - self.begin; n += 1 unless exclude_end?; n < 0 ? 0 : n; end
+  def size
+    b = self.begin
+    e = self.end
+    unless b.is_a?(Integer)
+      raise TypeError, "can't iterate from #{b.class}" unless b.respond_to?(:succ)
+      return nil
+    end
+    return Float::INFINITY if e.nil?
+    return nil unless e.is_a?(Numeric)
+    unless e.is_a?(Integer)
+      return e > 0 ? e : 0 if e.is_a?(Float) && e.infinite?
+      floor = e.floor
+      return floor < b ? 0 : floor - b + (exclude_end? && floor == e ? 0 : 1)
+    end
+    n = e - b
+    n += 1 unless exclude_end?
+    n < 0 ? 0 : n
+  end
   def count(*a, &b); a.empty? && !b && self.begin.is_a?(Integer) ? size : super; end
-  def min(*a, &b); a.empty? && !b ? (size == 0 ? nil : self.begin) : super; end
-  def max(*a, &b); a.empty? && !b ? (size == 0 ? nil : exclude_end? ? self.end - 1 : self.end) : super; end
+  def __extent; return Float::INFINITY if self.end.nil?; n = self.end - self.begin; n += 1 unless exclude_end?; n < 0 ? 0 : n; end
+  def min(*a, &b); a.empty? && !b ? (__extent == 0 ? nil : self.begin) : super; end
+  def max(*a, &b); a.empty? && !b ? (__extent == 0 ? nil : exclude_end? ? self.end - 1 : self.end) : super; end
   def sum(i = 0); return super unless !block_given? && self.begin.is_a?(Integer); n = size; i + n * (self.begin + max.to_i) / 2; end
   def step(n); return to_enum(:step, n) unless block_given?; i = self.begin; while self.end.nil? || (exclude_end? ? i < self.end : i <= self.end); yield i; i += n; end; self; end
   def %(n); step(n); end
@@ -1310,22 +1334,25 @@ class Enumerator
     def <<(x); @b.call(x); self; end
     def yield(*x); @b.call(*x); end
     def call(*x); @b.call(*x); end
+    def to_proc; method(:yield).to_proc; end
   end
   def initialize(size = nil, &b)
     raise ArgumentError, "no block given" unless b
     @b = b
+    @args = []
     @size = size
   end
   def self.__make(o, m, args, kw, size); allocate.__setup(o, m, args, kw, size); end
   def __setup(o, m, args, kw, size); @o = o; @m = m; @args = args; @kw = kw; @size = size; self; end
+  def __with(more); @args += more; @f = @buf = @done = @size = nil; self; end
   def each(*a, &b)
-    return a.empty? ? self : Enumerator.__make(@o, @m, @args + a, @kw, @size) unless b
-    return @b.call(Yielder.new(&b), *a) if @b
+    return a.empty? ? self : dup.__with(a) unless b
+    return @b.call(Yielder.new(&b), *@args, *a) if @b
     @kw.empty? ? @o.__send__(@m, *@args, *a, &b) : @o.__send__(@m, *@args, *a, **@kw, &b)
   end
-  def with_index(off = 0); off = off.nil? ? 0 : Primitive.int(off); return to_enum(:with_index, off) { size } unless block_given?; i = off - 1; each { |x| yield(x, i += 1) }; end
-  def each_with_index(&b); return to_enum(:with_index, 0) unless b; with_index(0, &b); end
-  def with_object(o); each { |x| yield x, o }; o; end
+  def with_index(off = 0); off = off.nil? ? 0 : Primitive.int(off); return to_enum(:with_index, off) { size } unless block_given?; i = off - 1; __each1 { |x| yield(x, i += 1) }; end
+  def each_with_index; return to_enum(:each_with_index) { size } unless block_given?; i = -1; __each1 { |x| yield(x, i += 1) }; end
+  def with_object(o); return to_enum(:with_object, o) { size } unless block_given?; __each1 { |x| yield x, o }; o; end
   def __fill
     return if @buf
     @f ||= Fiber.new { r = each { |*x| Fiber.yield([x.size > 1 ? x : x[0]]) }; @done = [r]; nil }
@@ -1336,20 +1363,205 @@ class Enumerator
   def next; __fill; v = @buf[0]; @buf = nil; v; end
   def peek; __fill; @buf[0]; end
   def rewind; @f = @buf = @done = nil; self; end
-  def size; @size.is_a?(Proc) ? (@o ? @o.instance_exec(*@args, &@size) : @size.call) : @size; end
-  def inspect; @b ? "#<Enumerator: #<Enumerator::Generator>:each>" : "#<Enumerator: #{@o.inspect}:#{@m}#{@args.empty? ? "" : "(" + @args.map(&:inspect).join(", ") + ")"}>"; end
-  class Lazy
-    include Enumerable
-    def initialize(src, &step); @src = src; @step = step; end
-    def each(&b); s = @step; s ? @src.each { |x| s.call(b, x) } : @src.each(&b); self; end
-    def map(&f); Lazy.new(self) { |y, x| y.call(f.call(x)) }; end
-    def select(&f); Lazy.new(self) { |y, x| y.call(x) if f.call(x) }; end
-    def reject(&f); Lazy.new(self) { |y, x| y.call(x) unless f.call(x) }; end
-    def take_while(&f); s = self; Lazy.new(Enumerator.new { |y| s.each { |x| break unless f.call(x); y << x } }); end
-    def first(n = nil); return super() unless n; r = []; return r if n == 0; each { |x| r << x; break if r.size >= n }; r; end
-    def take(n); s = self; Lazy.new(Enumerator.new { |y| i = 0; s.each { |x| break if i >= n; y << x; i += 1; break if i >= n } }); end
-    def force; to_a; end
+  def size; @size.respond_to?(:call) ? @size.__send__(:call, *@args, **(@kw || {})) : @size; end
+  def inspect; __show(@b ? "#<Enumerator::Generator>" : @o.inspect, @m || :each, @args); end
+  def __show(source, name, args)
+    return "#<#{self.class}: uninitialized>" unless args
+    args = args.map(&:inspect)
+    @kw&.each_pair { |k, v| args << "#{k}: #{v.inspect}" }
+    "#<#{self.class}: #{source}#{":#{name}" if name}#{"(#{args.join(", ")})" unless args.empty?}>"
+  end
+  # Made by Enumerable#lazy, by to_enum, by new, or by adding a step to another Lazy. The last kind has @__steps, and @__base is what
+  # they start from. A step is [name, arguments, size, make]: size computes the new size from the old one, or is nil if that is not
+  # possible; make is called each time an iteration starts, so that every iteration counts for itself. It gets the step that
+  # follows and returns a lambda that handles one element: (value, many), where many says that value holds several yielded values.
+  # A step ends the iteration by setting stop[0]; what follows has then seen its last element.
+  class Lazy < Enumerator
+    # what to_enum(:map) and the like call: the methods that are not lazy
+    %i[map collect flat_map collect_concat select find_all filter filter_map reject grep grep_v zip take take_while drop drop_while uniq
+       with_index each_with_index].each do |n|
+      # these two would call the lazy method
+      alias_method(:"_enumerable_#{n}", { filter: :select, collect_concat: :flat_map }.fetch(n, n))
+      private(:"_enumerable_#{n}")
+    end
+    def self.__of(source); __make(source, :each, [], {}, proc { source.__esize }).__unnamed; end
+    def __unnamed; @__unnamed = true; self; end
+    def initialize(source, size = nil, &b)
+      raise ArgumentError, "tried to call lazy new without a block" unless b
+      Primitive.check_frozen(self)
+      super(size) { |y, *a| source.each(*a) { |*x| b.call(y, *x) }; nil }
+      @__source = [source]
+      self
+    end
+    def __chain(base, steps); @__base = base; @__steps = steps; @args = []; self; end
+    def __add(name, args, size, &make)
+      step = [name, args, size, make]
+      Lazy.allocate.__chain(@__steps ? @__base : self, @__steps ? @__steps + [step] : [step])
+    end
+    def each(*a, &b)
+      return super unless b && @__steps
+      # take(0) does not even start
+      @__steps.__each_element { |s| return if s[0] == :take && s[1][0] == 0 }
+      stop = [false]
+      down = ->(v, many) { b.call(v) }
+      @__steps.reverse_each { |s| down = s[3].call(down, stop) }
+      @__base.__each_many do |x, many|
+        down.call(x, many)
+        break if stop[0]
+      end
+      nil
+    end
+    def size
+      return super unless @__steps
+      n = @__base.size
+      @__steps.__each_element { |s| return nil unless s[2]; n = s[2].call(n) }
+      n
+    end
+    def inspect
+      return __show(@__source[0].inspect, :each, @args) if @__source
+      return __show(@o.inspect, @__unnamed ? nil : @m, @args) unless @__steps
+      s = @__base.instance_of?(Lazy) ? @__base.inspect : "#<#{self.class}: #{@__base.inspect}>"
+      @__steps.__each_element { |x| s = __show(s, x[0], x[1]) }
+      s
+    end
+    def to_enum(m = :each, *args, **kw, &size)
+      m = Primitive.name(m)
+      m = :"_enumerable_#{m}" if Lazy.private_method_defined?(:"_enumerable_#{m}")
+      Lazy.__make(self, m, args, kw, size)
+    end
+    def enum_for(m = :each, *args, **kw, &size); to_enum(m, *args, **kw, &size); end
     def lazy; self; end
+    def eager; Enumerator.__make(self, :each, [], {}, proc { __esize }); end
+    def force(*a, **kw); to_a(*a, **kw); end
+
+    def __map(name, f)
+      raise ArgumentError, "tried to call lazy map without a block" unless f
+      __add(name, [], :itself.to_proc) { |down| ->(v, many) { down.call(many ? f.call(*v) : f.call(v), false) } }
+    end
+    def map(&f); __map(:map, f); end
+    def collect(&f); __map(:collect, f); end
+    def __flat_map(name, f)
+      raise ArgumentError, "tried to call lazy flat_map without a block" unless f
+      __add(name, [], nil) do |down, stop|
+        lambda do |v, many|
+          v = many ? f.call(*v) : f.call(v)
+          if !v.is_a?(Array) && v.respond_to?(:force) && v.respond_to?(:each)
+            v.each do |*x|
+              x.size > 1 ? down.call(x, true) : down.call(x[0], false)
+              break if stop[0]
+            end
+          elsif a = Primitive.try_ary(v)
+            i = 0
+            while i < a.size
+              down.call(a[i], false)
+              break if stop[0]
+              i += 1
+            end
+          else
+            down.call(v, false)
+          end
+        end
+      end
+    end
+    def flat_map(&f); __flat_map(:flat_map, f); end
+    def collect_concat(&f); __flat_map(:collect_concat, f); end
+    def __select(name, f)
+      raise ArgumentError, "tried to call lazy select without a block" unless f
+      __add(name, [], nil) { |down| ->(v, many) { down.call(v, many) if f.call(v) } }
+    end
+    def select(&f); __select(:select, f); end
+    def filter(&f); __select(:filter, f); end
+    def find_all(&f); __select(:find_all, f); end
+    def filter_map(&f)
+      raise ArgumentError, "tried to call lazy filter_map without a block" unless f
+      __add(:filter_map, [], nil) { |down| ->(v, many) { v = many ? f.call(*v) : f.call(v); down.call(v, false) if v } }
+    end
+    def reject(&f)
+      raise ArgumentError, "tried to call lazy reject without a block" unless f
+      __add(:reject, [], nil) { |down| ->(v, many) { down.call(v, many) unless f.call(v) } }
+    end
+    def grep(pattern, &f)
+      __add(:grep, [pattern], nil) { |down| ->(v, many) { f ? down.call(f.call(v), false) : down.call(v, many) if pattern === v } }
+    end
+    def grep_v(pattern, &f)
+      __add(:grep_v, [pattern], nil) { |down| ->(v, many) { f ? down.call(f.call(v), false) : down.call(v, many) unless pattern === v } }
+    end
+    def zip(*others, &b)
+      return super if b
+      arrays = others.map { |x| Primitive.try_ary(x) || break }
+      return __zip_arrays(arrays) if arrays
+      others.__each_element { |x| raise TypeError, "wrong argument type #{x.class} (must respond to :each)" unless x.respond_to?(:each) || Primitive.try_ary(x) }
+      __add(:zip, others, :itself.to_proc) do |down|
+        nexts = nil
+        lambda do |v, many|
+          nexts ||= others.map { |x| x.__send__(:to_enum) }
+          down.call([v] + nexts.map { |e| begin; e.__send__(:next); rescue StopIteration; nil; end }, many)
+        end
+      end
+    end
+    def __zip_arrays(arrays)
+      __add(:zip, arrays, :itself.to_proc) do |down|
+        i = -1
+        ->(v, many) { i += 1; down.call([v] + arrays.map { |a| a[i] }, many) }
+      end
+    end
+    def take(n)
+      n = Primitive.long(n)
+      raise ArgumentError, "attempt to take negative size" if n < 0
+      __add(:take, [n], ->(size) { size.nil? || size.is_a?(Integer) && size < n ? size : n }) do |down, stop|
+        left = n
+        ->(v, many) { left -= 1; down.call(v, many); stop[0] = true if left == 0 }
+      end
+    end
+    def take_while(&f)
+      raise ArgumentError, "tried to call lazy take_while without a block" unless f
+      __add(:take_while, [], nil) { |down, stop| ->(v, many) { (many ? f.call(*v) : f.call(v)) ? down.call(v, many) : stop[0] = true } }
+    end
+    def drop(given)
+      n = Primitive.long(given)
+      raise ArgumentError, "attempt to drop negative size" if n < 0
+      __add(:drop, [given], ->(size) { size && (size.is_a?(Integer) && size < n ? 0 : size - n) }) do |down|
+        left = n
+        ->(v, many) { left > 0 ? left -= 1 : down.call(v, many) }
+      end
+    end
+    def drop_while(&f)
+      raise ArgumentError, "tried to call lazy drop_while without a block" unless f
+      __add(:drop_while, [], nil) do |down|
+        dropping = true
+        ->(v, many) { down.call(v, many) unless dropping &&= many ? f.call(*v) : f.call(v) }
+      end
+    end
+    def uniq(&f)
+      __add(:uniq, [], nil) do |down|
+        seen = {}
+        lambda do |v, many|
+          k = f ? f.call(v) : v
+          next if seen.key?(k)
+          seen[k] = true
+          down.call(v, many)
+        end
+      end
+    end
+    def compact; __add(:compact, [], nil) { |down| ->(v, many) { down.call(v, many) unless nil.equal?(v) } }; end
+    def __with_index(name, from, f)
+      __add(name, [from], :itself.to_proc) do |down|
+        i = from
+        lambda do |v, many|
+          at = i
+          f&.call(v, at)
+          i = Primitive.long(at) + 1
+          f ? down.call(v, false) : down.call([v, at], true)
+        end
+      end
+    end
+    def with_index(from = 0, &f); __with_index(:with_index, from.nil? ? 0 : from, f); end
+    def each_with_index(&f); f ? super : __with_index(:each_with_index, 0, nil); end
+    def chunk(*a, &b); Lazy.__of(super); end
+    def chunk_while(*a, &b); super; end # lazy because slice_when is
+    def slice_when(*a, &b); Lazy.__of(super); end
+    def slice_before(*a, &b); Lazy.__of(super); end
+    def slice_after(*a, &b); Lazy.__of(super); end
   end
 end
 module Boule::Interop

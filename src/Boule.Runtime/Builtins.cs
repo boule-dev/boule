@@ -880,6 +880,7 @@ public static partial class RT
         var P0 = Cl("Primitive", null, true); // conversions and checks for prelude.rb
         var prim = Sing(P0);
         D1(prim, "int", (s, a) => ToInteger(a));
+        D1(prim, "long", (s, a) => ToLong(a));
         D1(prim, "str", (s, a) => ToStr(a));
         D1(prim, "try_str", (s, a) => TryStr(a) is { } x ? x : Nil);
         D1(prim, "ary", (s, a) => ToAry(a));
