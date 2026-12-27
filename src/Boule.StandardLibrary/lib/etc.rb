@@ -1,4 +1,4 @@
-# Users and groups, from the files where Unix keeps them. Those of a directory service are missing.
+# Users and groups, from the files where Unix keeps them. Those of a directory service are missing. On macOS the system knows them.
 module Etc
   VERSION = "1.4.6"
   Passwd = Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell)
@@ -6,7 +6,7 @@ module Etc
 
   class << self
     def nprocessors = DotNet::System::Environment.processor_count
-    def systmpdir = windows? ? DotNet::System::IO::Path.get_temp_path.to_s.dup : +"/tmp"
+    def systmpdir = windows? ? DotNet::System::IO::Path.get_temp_path.to_s.dup : (mac? && Primitive.temporary_directory) || +"/tmp"
     def sysconfdir = windows? ? ENV["PROGRAMDATA"] : +"/etc"
 
     def getlogin
@@ -16,24 +16,24 @@ module Etc
 
     def getpwnam(name)
       name = Primitive.str(name)
-      __users.find { |u| u.name == name } || raise(ArgumentError, "can't find user for #{name}")
+      __user(name) || raise(ArgumentError, "can't find user for #{name}")
     end
 
     def getgrnam(name)
       name = Primitive.str(name)
-      __groups.find { |g| g.name == name } || raise(ArgumentError, "can't find group for #{name}")
+      __group(name) || raise(ArgumentError, "can't find group for #{name}")
     end
 
     # without an argument, the user that runs the program
     def getpwuid(uid = nil)
-      return __users.find { |u| u.name == getlogin } unless uid
+      return __user(mac? ? Process.uid : getlogin) unless uid
       uid = Primitive.int(uid)
-      __users.find { |u| u.uid == uid } || raise(ArgumentError, "can't find user for #{uid}")
+      __user(uid) || raise(ArgumentError, "can't find user for #{uid}")
     end
 
     def getgrgid(gid = nil)
       gid = gid ? Primitive.int(gid) : getpwuid&.gid
-      __groups.find { |g| g.gid == gid } || raise(ArgumentError, "can't find group for #{gid}")
+      __group(gid) || raise(ArgumentError, "can't find group for #{gid}")
     end
 
     def passwd
@@ -68,13 +68,28 @@ module Etc
 
     def windows? = DotNet::System::OperatingSystem.is_windows
 
+    def mac? = DotNet::System::OperatingSystem.is_mac_os
+
+    # by name or number
+    def __user(who)
+      return (found = Primitive.find_user(who, false)) && Passwd.new(*found) if mac?
+      __users.find { |u| who == (Integer === who ? u.uid : u.name) }
+    end
+
+    def __group(who)
+      return (found = Primitive.find_user(who, true)) && Group.new(*found) if mac?
+      __groups.find { |g| who == (Integer === who ? g.gid : g.name) }
+    end
+
     def __users
+      return Primitive.all_users(false).map { |parts| Passwd.new(*parts) } if mac?
       __lines("/etc/passwd").map do |name, passwd, uid, gid, gecos, dir, shell|
         Passwd.new(name, passwd, uid.to_i, gid.to_i, gecos, dir, shell)
       end
     end
 
     def __groups
+      return Primitive.all_users(true).map { |parts| Group.new(*parts) } if mac?
       __lines("/etc/group").map { |name, passwd, gid, members| Group.new(name, passwd, gid.to_i, members.to_s.split(",")) }
     end
 

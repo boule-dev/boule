@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 namespace Boule.Runtime;
 
 /// <summary>
-/// A call of Linux that may wait for long and cannot be waited for with poll, such as flock. It runs in a thread of its own, so that
+/// A call of the system that may wait for long and cannot be waited for with poll, such as flock. It runs in a thread of its own, so that
 /// Thread#raise and kill reach the one that wants it. They end the call with a signal, as CRuby does.
 /// </summary>
 static class SlowCall
@@ -14,7 +14,10 @@ static class SlowCall
     [DllImport("libc", EntryPoint = "pthread_kill")]
     static extern int UnixSignal(nint thread, int signal);
 
-    /// <summary>The struct sigaction of glibc and musl on 64-bit processors.</summary>
+    /// <summary>
+    /// The struct sigaction of glibc and musl on 64-bit processors. On macOS only the handler is in the same place, and zeros are right for
+    /// the rest.
+    /// </summary>
     [StructLayout(LayoutKind.Explicit, Size = 152)]
     internal struct Reaction
     {
@@ -38,8 +41,8 @@ static class SlowCall
     {
         // a handler has to be a C function. abs has the right parameter, and does nothing
         var handler = NativeLibrary.GetExport(NativeLibrary.Load("libc", typeof(SlowCall).Assembly, null), "abs");
-        const int first = 40, // .NET and the C library use some of the first real-time signals
-            last = 64;
+        // .NET and the C library use some of the first real-time signals. macOS has none, and there CRuby uses SIGVTALRM
+        var (first, last) = OperatingSystem.IsMacOS() ? (26, 26) : (40, 64);
         for (int n = first; n <= last; n++)
             if (UnixReact(n, 0, out var before) == 0 && before.Handler == 0 && UnixReact(n, new Reaction { Handler = handler }, 0) == 0)
                 return n;
@@ -47,7 +50,7 @@ static class SlowCall
     });
 
     /// <summary>Whether there is a reason to use this: other threads or signals that could interrupt this one.</summary>
-    public static bool Useful => OperatingSystem.IsLinux() && (RT.Threads || !RT.Embedded) && ThreadObj.Known != null;
+    public static bool Useful => !OperatingSystem.IsWindows() && (RT.Threads || !RT.Embedded) && ThreadObj.Known != null;
 
     /// <param name="call">Returns a negative number if it fails, and leaves the reason in Marshal.GetLastPInvokeError.</param>
     /// <param name="undo">Gets the result if the call succeeds although the thread was interrupted.</param>
@@ -101,18 +104,24 @@ static class SlowCall
     }
 
     /// <summary>Lets a signal do what it does when nobody asked for something else.</summary>
-    internal static Changed WithDefault(int signal)
+    internal static Changed WithDefault(int signal) => With(signal, 0);
+
+    /// <summary>Lets the system ignore a signal.</summary>
+    internal static Changed Ignoring(int signal) => With(signal, Ignored);
+
+    static Changed With(int signal, nint handler)
     {
         UnixReact(signal, 0, out var before);
-        UnixReact(signal, new Reaction(), 0);
+        UnixReact(signal, new Reaction { Handler = handler }, 0);
         return new(signal, before);
     }
+
+    const nint Ignored = 1; // SIG_IGN
 
     /// <summary>Undoes that the parent process let this one ignore a signal.</summary>
     internal static void StopIgnoring(int signal)
     {
-        const nint ignored = 1; // SIG_IGN
-        if (UnixReact(signal, 0, out var before) == 0 && before.Handler == ignored)
+        if (UnixReact(signal, 0, out var before) == 0 && before.Handler == Ignored)
             UnixReact(signal, new Reaction(), 0);
     }
 }

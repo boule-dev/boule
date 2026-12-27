@@ -410,9 +410,31 @@ sealed record Prime(BigInteger P, BigInteger A, BigInteger B, int Size)
             {
                 return null;
             }
+            catch (PlatformNotSupportedException) // macOS, which has only these
+            {
+                return oid switch
+                {
+                    "1.2.840.10045.3.1.7" => Known(
+                        BigInteger.Pow(2, 256) - BigInteger.Pow(2, 224) + BigInteger.Pow(2, 192) + BigInteger.Pow(2, 96) - 1,
+                        "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b"
+                    ),
+                    "1.3.132.0.34" => Known(
+                        BigInteger.Pow(2, 384) - BigInteger.Pow(2, 128) - BigInteger.Pow(2, 96) + BigInteger.Pow(2, 32) - 1,
+                        "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef"
+                    ),
+                    "1.3.132.0.35" => Known(
+                        BigInteger.Pow(2, 521) - 1,
+                        "0051953eb9618e1c9a1f929a21a0b68540eea2da725b99b315f3b8b489918ef109e156193951ec7e937b1652c0bd3bb1bf073573df883d2c34f1ef451fd46b503f00"
+                    ),
+                    _ => null,
+                };
+            }
         var curve = all.Curve;
         return curve.Prime == null ? null : new(Number(curve.Prime), Number(curve.A), Number(curve.B), curve.Prime.Length);
     }
+
+    /// <summary>One of NIST's curves, P-256, P-384 or P-521. All have a = -3.</summary>
+    static Prime Known(BigInteger p, string b) => new(p, p - 3, Number(Convert.FromHexString(b)), b.Length / 2);
 
     static BigInteger Number(byte[] bytes) => new(bytes, true, true);
 

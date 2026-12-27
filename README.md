@@ -10,7 +10,7 @@ than 95% of those for String, Array and Hash, but much of the core library is st
 
 ## Build and run
 
-Needs the .NET 11 SDK, a C compiler and curl. Works on Linux, x64 and arm64.
+Needs the .NET 11 SDK, a C compiler and curl. Works on Linux and macOS, x64 and arm64.
 
 ```sh
 eng/build-prism.sh                      # the Ruby parser, once
@@ -42,7 +42,7 @@ See [examples/gems](examples/gems), [examples/installing_gems.rb](examples/insta
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:
 
 ```sh
-dotnet publish src/Boule.Cli -c Release -r linux-x64 --self-contained -o artifacts/dist      # on an arm64 machine: -r linux-arm64
+dotnet publish src/Boule.Cli -c Release -r linux-x64 --self-contained -o artifacts/dist      # or linux-arm64, osx-arm64, osx-x64: that of the machine
 artifacts/dist/boule run app.rb
 ```
 
@@ -52,6 +52,8 @@ Either machine can also publish for the other, given a C cross compiler such as 
 eng/build-prism.sh linux-arm64 && eng/build-rbs.sh linux-arm64       # CC names the compiler if it is not aarch64-linux-gnu-gcc
 dotnet publish src/Boule.Cli -c Release -r linux-arm64 --self-contained -o artifacts/dist-arm64
 ```
+
+For macOS that compiler can be Zig: `CC="zig cc -target aarch64-macos" eng/build-prism.sh osx-arm64`, the same with `eng/build-rbs.sh`, then publish with `-r osx-arm64`.
 
 Each platform needs a directory of its own. On arm64 the start is only faster if the CPU has the LSE instructions, see
 [docs/status.md](docs/status.md#performance).

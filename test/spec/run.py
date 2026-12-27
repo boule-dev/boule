@@ -21,9 +21,15 @@ shutil.copy(HERE / "mini_mspec.rb", tree / "spec_helper.rb"); (tree / "run").mkd
 files = sorted(str(p.relative_to(tree)) for d in (o.dirs or ["language"]) for p in (tree / d).rglob("*_spec.rb"))
 env = dict(os.environ, LC_ALL="C.UTF-8", DOTNET_GCHeapHardLimit="0x50000000")
 
+class TemporaryDirectory(tempfile.TemporaryDirectory): # ignore_cleanup_errors is new in Python 3.10, and macOS has 3.9
+    def cleanup(self):
+        try: super().cleanup()
+        except OSError: pass
+    def __exit__(self, *_): self.cleanup()
+
 def examples(cmd, script):
     env = dict(globals()["env"], SPEC_RUBY_EXE=" ".join(c for c in cmd if c != "run")) if o.exe else globals()["env"]
-    with tempfile.TemporaryDirectory(prefix="spec", ignore_cleanup_errors=True) as tmp:
+    with TemporaryDirectory(prefix="spec") as tmp:
         try: r = subprocess.run(cmd + [script], cwd=tree, env=dict(env, SPEC_TEMP_DIR=tmp), capture_output=True, timeout=60 if o.exe else 15, stdin=subprocess.DEVNULL); text, err = r.stdout, r.stderr
         except subprocess.TimeoutExpired as e: text, err = e.stdout or b"", b"timeout"
     res = collections.defaultdict(list)

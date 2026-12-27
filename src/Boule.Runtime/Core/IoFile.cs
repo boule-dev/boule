@@ -1086,8 +1086,8 @@ public sealed class IoFile : Stream
         {
             if (once && to is UnixStream unix)
                 n = unix.WriteOnce(bytes);
-            // on Linux the system finds the end itself, also if others write there
-            else if (!AppendsLast || OperatingSystem.IsLinux())
+            // except on Windows the system finds the end itself, also if others write there
+            else if (!AppendsLast || !OperatingSystem.IsWindows())
                 to.Write(bytes);
             else
                 lock (unwritten)

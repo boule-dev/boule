@@ -9,9 +9,7 @@ namespace Boule.Runtime;
 /// </summary>
 public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
 {
-    const int Interrupted = 4,
-        Again = 11,
-        MacAgain = 35;
+    const int Interrupted = 4;
 
     [DllImport("libc", EntryPoint = "read", SetLastError = true)]
     static extern nint UnixRead(SafeFileHandle file, ref byte to, nint count);
@@ -31,11 +29,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     [DllImport("libc", EntryPoint = "pwrite", SetLastError = true)]
     static extern nint UnixWriteAt(SafeFileHandle file, ref byte from, nint count, long offset);
 
-    [DllImport("libc", EntryPoint = "pipe")]
-    static extern unsafe int UnixPipe(int* ends);
-
-    [DllImport("libc", EntryPoint = "fcntl")]
-    static extern int UnixControl(int file, int command, int argument);
+    static int UnixControl(int file, int command, int argument) => SystemCalls.Control(file, command, argument);
 
     /// <summary>The struct pollfd.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -63,13 +57,9 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         public unsafe Alarm()
         {
             var ends = stackalloc int[2];
-            if (UnixPipe(ends) != 0)
+            if (SystemCalls.Pipe(ends) != 0)
                 return; // no descriptors left: then WaitFor looks now and then
             (Waits, Rings) = (new(ends[0], true), new(ends[1], true));
-            const int setDescriptorFlags = 2,
-                closeOnExec = 1;
-            UnixControl(ends[0], setDescriptorFlags, closeOnExec);
-            UnixControl(ends[1], setDescriptorFlags, closeOnExec);
         }
 
         int rung;
@@ -205,8 +195,64 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
 
     static unsafe int Poll(Span<Waiting> files, int milliseconds)
     {
+        if (OperatingSystem.IsMacOS())
+            return Select(files, milliseconds);
         fixed (Waiting* first = files)
             return UnixPoll(first, (nuint)files.Length, milliseconds);
+    }
+
+    /// <summary>The variant without a limit for the numbers of descriptors.</summary>
+    [DllImport("libc", EntryPoint = "select$DARWIN_EXTSN", SetLastError = true)]
+    static extern unsafe int MacSelect(int count, uint* read, uint* write, uint* urgent, long* time);
+
+    /// <summary>
+    /// The same for macOS with select, as in CRuby. Its poll does not tell about the end of a named pipe, has one answer for a descriptor that
+    /// is there twice, and cannot wait for some devices.
+    /// </summary>
+    static unsafe int Select(Span<Waiting> files, int milliseconds)
+    {
+        const int bits = 32,
+            enough = 96, // words on the stack, for 1024 descriptors
+            invalid = 0x20, // POLLNVAL
+            badDescriptor = 9, // EBADF
+            getDescriptorFlags = 1; // F_GETFD
+        int count = 0;
+        foreach (ref var file in files)
+        {
+            file.Seen = 0;
+            count = Math.Max(count, file.File + 1);
+        }
+        int words = (count + bits - 1) / bits;
+        Span<uint> sets = words * 3 <= enough ? stackalloc uint[enough] : new uint[words * 3];
+        sets.Clear();
+        ReadOnlySpan<short> kinds = [Readable, Writable, Urgent];
+        foreach (var file in files)
+            for (int kind = 0; kind < kinds.Length; kind++)
+                if (file.File >= 0 && (file.Events & kinds[kind]) != 0)
+                    sets[kind * words + file.File / bits] |= 1u << file.File % bits;
+        var time = stackalloc long[2]; // struct timeval, whose second part has 32 bits
+        (time[0], time[1]) = (milliseconds / 1000, milliseconds % 1000 * 1000);
+        int result;
+        fixed (uint* first = sets)
+            result = MacSelect(count, first, first + words, first + 2 * words, milliseconds < 0 ? null : time);
+        int error = result < 0 ? Marshal.GetLastPInvokeError() : 0;
+        if (result == 0 || error != 0 && error != badDescriptor)
+            return result;
+        int ready = 0;
+        foreach (ref var file in files)
+        {
+            if (file.File < 0)
+                continue;
+            if (error != 0)
+                file.Seen = (short)(SystemCalls.Control(file.File, getDescriptorFlags, 0) < 0 ? invalid : 0);
+            else
+                for (int kind = 0; kind < kinds.Length; kind++)
+                    if ((file.Events & kinds[kind]) != 0 && (sets[kind * words + file.File / bits] >> file.File % bits & 1) != 0)
+                        file.Seen |= kinds[kind];
+            if (file.Seen != 0)
+                ready++;
+        }
+        return ready;
     }
 
     /// <summary>
@@ -262,7 +308,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     /// <summary>After a call that failed: returns if it is to be tried again.</summary>
     void Retry(int error, short events)
     {
-        if (error == (OperatingSystem.IsMacOS() ? MacAgain : Again))
+        if (error == SystemCalls.Again)
         {
             // whoever shares the terminal or pipe with this process made it non-blocking, or this process itself for read_nonblock
             if (!Steady)
@@ -291,17 +337,20 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     }
 
     /// <summary>Sets the flag O_NONBLOCK, which all have who share the open file, also in other processes.</summary>
-    public static bool SetNonBlocking(SafeFileHandle file, bool on)
-    {
-        const int getFlags = 3,
-            setFlags = 4;
-        int number = (int)file.DangerousGetHandle();
-        int flags = UnixControl(number, getFlags, 0);
-        int wanted = on ? flags | NonBlocking : flags & ~NonBlocking;
-        return flags >= 0 && (flags == wanted || UnixControl(number, setFlags, wanted) >= 0);
-    }
+    public static bool SetNonBlocking(SafeFileHandle file, bool on) =>
+        RT.Held(
+            file,
+            number =>
+            {
+                const int getFlags = 3,
+                    setFlags = 4;
+                int flags = UnixControl(number, getFlags, 0);
+                int wanted = on ? flags | NonBlocking : flags & ~NonBlocking;
+                return flags >= 0 && (flags == wanted || UnixControl(number, setFlags, wanted) >= 0);
+            }
+        );
 
-    static readonly int NonBlocking = OperatingSystem.IsMacOS() ? 4 : 0x800;
+    static readonly int NonBlocking = RT.NonBlocking;
 
     /// <summary>Reads what is there, without waiting. 0 at the end, -1 if there is nothing yet.</summary>
     public int ReadNow(Span<byte> to)
@@ -336,7 +385,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
 
     static int Now(nint result) =>
         result >= 0 ? (int)result
-        : -result == (OperatingSystem.IsMacOS() ? MacAgain : Again) ? -1
+        : -result == SystemCalls.Again ? -1
         : throw Failure((int)-result);
 
     /// <summary>Reads once, somewhere else than at the position.</summary>

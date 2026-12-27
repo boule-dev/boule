@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -80,7 +79,7 @@ public static partial class RT
             if (a.Length != 1)
                 throw ArgErr(a.Length, 1);
             var command = ToStr(a[0]);
-            return OperatingSystem.IsLinux() ? OutputOf(command) : CommandByNet(command.ToString());
+            return !OperatingSystem.IsWindows() ? OutputOf(command) : CommandByNet(command.ToString());
         });
         Everywhere("system", (s, b, a) => RunAndWait(a));
         Everywhere("spawn", (s, b, a) => (long)Spawn(a));
@@ -134,7 +133,7 @@ public static partial class RT
     /// <returns>The pid is 0 if there is nothing yet, and -1 after an error.</returns>
     static (int Pid, int Status, int Error) WaitFor(int pid, int flags)
     {
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
             throw NotHere("wait");
         while (true)
         {
@@ -152,9 +151,9 @@ public static partial class RT
             const int all = 0, // P_ALL
                 one = 1, // P_PID
                 group = 2, // P_PGID
-                stopped = 2, // WSTOPPED
-                exited = 4, // WEXITED
-                keep = 0x1000000; // WNOWAIT
+                exited = 4; // WEXITED
+            int stopped = OperatingSystem.IsMacOS() ? 8 : 2, // WSTOPPED
+                keep = OperatingSystem.IsMacOS() ? 0x20 : 0x1000000; // WNOWAIT
             var (kind, id) =
                 pid > 0 ? (one, pid)
                 : pid == -1 ? (all, 0)
@@ -193,7 +192,7 @@ public static partial class RT
         {
             var all = new RArray();
             lastStatus = null;
-            while (OperatingSystem.IsLinux())
+            while (!OperatingSystem.IsWindows())
             {
                 var (pid, status, error) = WaitFor(-1, 0);
                 if (pid < 0)
@@ -210,15 +209,14 @@ public static partial class RT
 
     static readonly Lazy<bool> childrenReady = new(() =>
     {
-        const int childEnded = 17; // SIGCHLD
-        SlowCall.StopIgnoring(childEnded); // or the system would throw away how they ended
+        SlowCall.StopIgnoring(OperatingSystem.IsMacOS() ? 20 : 17); // or the system would throw away how they ended
         return true;
     });
 
     /// <summary>Starts a program. If that fails, $? gets the status 127, as from a shell.</summary>
     static Launch.Outcome Start(Launch launch)
     {
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
             throw NotHere("spawn");
         _ = childrenReady.Value;
         launch.Prepare();
@@ -254,7 +252,7 @@ public static partial class RT
     static Value Exec(Value[] a)
     {
         using var launch = Launch.Of(a, true);
-        if (!OperatingSystem.IsLinux())
+        if (OperatingSystem.IsWindows())
             throw NotHere("exec");
         if (Embedded)
             throw Err(CNotImpl, "exec() would replace the .NET program that runs this. Use system or spawn");
@@ -380,7 +378,7 @@ public static partial class RT
         }
     }
 
-    // ---- without posix_spawn: on Windows and macOS, only for `command`
+    // ---- without posix_spawn: on Windows, only for `command`
 
     /// <summary>What a command prints. Its input and standard error are those of this process.</summary>
     static Value CommandByNet(string command)
@@ -389,36 +387,16 @@ public static partial class RT
         if (command.Contains('\0'))
             throw Err(CArgumentError, "string contains null byte");
         if (string.IsNullOrWhiteSpace(command))
-            throw Failed("ENOENT", "");
-        if (OperatingSystem.IsWindows())
-            return Run("cmd.exe", [], "/c " + command);
-        // like CRuby, without a shell unless the command needs one, so that a program that is not there is an error
-        if (
-            command.AsSpan().IndexOfAny("*?{}[]<>()~&|\\$;'`\"\n#=%") >= 0
-            || command.Split((char[])null, StringSplitOptions.RemoveEmptyEntries) is not [var name, .. var arguments]
-            || shellWords.Contains(name)
-        )
-            return Run("/bin/sh", ["-c", command]);
-        var program = FindProgram(name);
-        try
         {
-            return Run(program, arguments);
+            lastStatus = new StatusObj(0, 127 << 8);
+            throw Err((RClass)((RClass)CObject.K["Errno"].O).K["ENOENT"].O, "No such file or directory - ");
         }
-        catch (Win32Exception e) when (e.NativeErrorCode == 8) // ENOEXEC: a script that does not say what runs it
-        {
-            return Run("/bin/sh", [program, .. arguments]);
-        }
-        catch (Win32Exception e) // another user's program, or a script for an interpreter that is not there
-        {
-            throw Failed(e.NativeErrorCode == 13 ? "EACCES" : "ENOENT", name);
-        }
+        return Run("cmd.exe", "/c " + command);
     }
 
-    static RString Run(string program, string[] arguments, string line = null)
+    static RString Run(string program, string arguments)
     {
         var info = new ProcessStartInfo(program, arguments) { RedirectStandardOutput = true, UseShellExecute = false };
-        if (line != null)
-            info.Arguments = line;
         var process = Process.Start(info);
         var output = new MemoryStream();
         var over = Task.Factory.StartNew(
@@ -437,42 +415,4 @@ public static partial class RT
         lastStatus = new StatusObj(process.Id, (process.ExitCode & 0xff) << 8);
         return new RString(output.ToArray());
     }
-
-    /// <summary>
-    /// The file that a command names. Process.Start would also look beside this program and in the current directory, and before the PATH.
-    /// </summary>
-    [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]
-    static string FindProgram(string name)
-    {
-        string error = "ENOENT";
-        var places = name.Contains('/')
-            ? [name]
-            : (Environment.GetEnvironmentVariable("PATH") ?? "/usr/local/bin:/usr/bin:/bin")
-                .Split(':')
-                .Select(d => Path.Combine(d == "" ? "." : d, name));
-        const UnixFileMode executable = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
-        foreach (var path in places)
-            if (File.Exists(path) && (File.GetUnixFileMode(path) & executable) != 0)
-                return Path.GetFullPath(path);
-            else if (name.Contains('/') && Path.Exists(path))
-                error = "EACCES";
-        throw Failed(error, name);
-    }
-
-    static RubyError Failed(string error, string program)
-    {
-        lastStatus = new StatusObj(0, 127 << 8);
-        return Err(
-            (RClass)((RClass)CObject.K["Errno"].O).K[error].O,
-            $"{(error == "ENOENT" ? "No such file or directory" : "Permission denied")} - {program}"
-        );
-    }
-
-    // commands of the shell itself
-    static readonly HashSet<string> shellWords =
-    [
-        ".", ":", "break", "case", "cd", "continue", "do", "done", "elif", "else", "esac", "eval", "exec", "exit", "export", "fi",
-        "for", "if", "in", "read", "readonly", "return", "set", "shift", "then", "times", "trap", "umask", "unset", "until", "wait",
-        "while",
-    ];
 }

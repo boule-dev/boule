@@ -123,9 +123,8 @@ public static partial class RT
 
     static RubyError WouldBlock(bool reads)
     {
-        const int again = 11; // EAGAIN
-        var e = Err(reads ? readWouldBlock : writeWouldBlock, $"{Marshal.GetPInvokeErrorMessage(OperatingSystem.IsMacOS() ? 35 : again)} - {(reads ? "read" : "write")} would block");
-        IvPut(e.Exc, "@__errno", (long)again);
+        var e = Err(reads ? readWouldBlock : writeWouldBlock, $"{Marshal.GetPInvokeErrorMessage(SystemCalls.Again)} - {(reads ? "read" : "write")} would block");
+        IvPut(e.Exc, "@__errno", (long)SystemCalls.Again);
         return e;
     }
 

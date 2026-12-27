@@ -100,7 +100,11 @@ sealed class NetStream : UnixStream
         try
         {
             Hold(ref held);
-            int n = socket.Send(from, SocketFlags.None, out var error);
+            int n;
+            SocketError error;
+            do
+                n = socket.Send(from, SocketFlags.None, out error);
+            while (error == SocketError.ProtocolType && OperatingSystem.IsMacOS()); // as in CRuby: the other end is just closing it
             return error == SocketError.Success ? n : -NumberOf(error);
         }
         finally
@@ -151,8 +155,43 @@ sealed class NetStream : UnixStream
             }) { IsBackground = true }.Start();
     }
 
-    /// <summary>The number on Linux. .NET has one name for some errors that differ, and none for others: these are EIO.</summary>
-    public static int NumberOf(SocketError error) =>
+    /// <summary>The number of the system. .NET has one name for some errors that differ, and none for others: these are EIO.</summary>
+    public static int NumberOf(SocketError error) => OperatingSystem.IsMacOS() ? NumberOnMac(error) : NumberOnLinux(error);
+
+    static int NumberOnMac(SocketError error) =>
+        error switch
+        {
+            SocketError.WouldBlock => 35,
+            SocketError.InProgress or SocketError.IOPending => 36,
+            SocketError.AlreadyInProgress => 37,
+            SocketError.NotSocket => 38,
+            SocketError.DestinationAddressRequired => 39,
+            SocketError.MessageSize => 40,
+            SocketError.ProtocolType => 41,
+            SocketError.ProtocolOption => 42,
+            SocketError.ProtocolNotSupported => 43,
+            SocketError.SocketNotSupported => 44,
+            SocketError.OperationNotSupported => 45,
+            SocketError.ProtocolFamilyNotSupported => 46,
+            SocketError.AddressFamilyNotSupported => 47,
+            SocketError.AddressAlreadyInUse => 48,
+            SocketError.AddressNotAvailable => 49,
+            SocketError.NetworkDown => 50,
+            SocketError.NetworkUnreachable => 51,
+            SocketError.NetworkReset => 52,
+            SocketError.ConnectionAborted => 53,
+            SocketError.ConnectionReset => 54,
+            SocketError.NoBufferSpaceAvailable => 55,
+            SocketError.IsConnected => 56,
+            SocketError.NotConnected => 57,
+            SocketError.TimedOut => 60,
+            SocketError.ConnectionRefused => 61,
+            SocketError.HostDown => 64,
+            SocketError.HostUnreachable => 65,
+            _ => NumberOnLinux(error), // the first 34 are the same
+        };
+
+    static int NumberOnLinux(SocketError error) =>
         error switch
         {
             SocketError.Success => 0,

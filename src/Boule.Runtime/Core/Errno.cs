@@ -25,6 +25,22 @@ public static partial class RT
         133:EHWPOISON 134:EFTYPE
         """;
 
+    /// <summary>The same for macOS.</summary>
+    const string MacErrnoNames = """
+        0:NOERROR 1:EPERM 2:ENOENT 3:ESRCH 4:EINTR 5:EIO 6:ENXIO 7:E2BIG 8:ENOEXEC 9:EBADF 10:ECHILD 11:EDEADLK
+        12:ENOMEM 13:EACCES 14:EFAULT 15:ENOTBLK 16:EBUSY 17:EEXIST 18:EXDEV 19:ENODEV 20:ENOTDIR 21:EISDIR 22:EINVAL
+        23:ENFILE 24:EMFILE 25:ENOTTY 26:ETXTBSY 27:EFBIG 28:ENOSPC 29:ESPIPE 30:EROFS 31:EMLINK 32:EPIPE 33:EDOM
+        34:ERANGE 35:EAGAIN/EWOULDBLOCK 36:EINPROGRESS 37:EALREADY 38:ENOTSOCK 39:EDESTADDRREQ 40:EMSGSIZE 41:EPROTOTYPE
+        42:ENOPROTOOPT 43:EPROTONOSUPPORT 44:ESOCKTNOSUPPORT 45:ENOTSUP 46:EPFNOSUPPORT 47:EAFNOSUPPORT 48:EADDRINUSE
+        49:EADDRNOTAVAIL 50:ENETDOWN 51:ENETUNREACH 52:ENETRESET 53:ECONNABORTED 54:ECONNRESET 55:ENOBUFS 56:EISCONN
+        57:ENOTCONN 58:ESHUTDOWN 59:ETOOMANYREFS 60:ETIMEDOUT 61:ECONNREFUSED 62:ELOOP 63:ENAMETOOLONG 64:EHOSTDOWN
+        65:EHOSTUNREACH 66:ENOTEMPTY 67:EPROCLIM 68:EUSERS 69:EDQUOT 70:ESTALE 71:EREMOTE 72:EBADRPC 73:ERPCMISMATCH
+        74:EPROGUNAVAIL 75:EPROGMISMATCH 76:EPROCUNAVAIL 77:ENOLCK 78:ENOSYS 79:EFTYPE 80:EAUTH 81:ENEEDAUTH 82:EPWROFF
+        83:EDEVERR 84:EOVERFLOW 85:EBADEXEC 86:EBADARCH 87:ESHLIBVERS 88:EBADMACHO 89:ECANCELED 90:EIDRM 91:ENOMSG
+        92:EILSEQ 93:ENOATTR 94:EBADMSG 95:EMULTIHOP 96:ENODATA 97:ENOLINK 98:ENOSR 99:ENOSTR 100:EPROTO 101:ETIME
+        102:EOPNOTSUPP 103:ENOPOLICY 104:ENOTRECOVERABLE 105:EOWNERDEAD 106:EQFULL 107:ENOTCAPABLE/ELAST
+        """;
+
     /// <summary>Those that Linux does not have.</summary>
     const string ForeignErrnoNames = """
         EAUTH EBADARCH EBADEXEC EBADMACHO EBADRPC ECAPMODE EDEVERR EDOOFUS EIPSEC ELAST ENEEDAUTH ENOATTR ENOPOLICY
@@ -38,7 +54,7 @@ public static partial class RT
         errnoClasses.Clear();
         var errno = Cl("Errno", null, true);
         var sys = Cl("SystemCallError", CStandardError);
-        foreach (var entry in ErrnoNames.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
+        foreach (var entry in (OperatingSystem.IsMacOS() ? MacErrnoNames : ErrnoNames).Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
         {
             var parts = entry.Split(':');
             long number = long.Parse(parts[0]);
@@ -48,8 +64,15 @@ public static partial class RT
             foreach (var n in names)
                 errno.K[n] = c;
         }
+        // every name exists everywhere: those that the system does not have are Errno::NOERROR
         foreach (var n in ForeignErrnoNames.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
-            errno.K[n] = errnoClasses[0];
+            if (!errno.K.ContainsKey(n))
+                errno.K[n] = errnoClasses[0];
+        if (OperatingSystem.IsMacOS())
+            foreach (var entry in ErrnoNames.Split((char[])null, StringSplitOptions.RemoveEmptyEntries))
+                foreach (var n in entry[(entry.IndexOf(':') + 1)..].Split('/'))
+                    if (!errno.K.ContainsKey(n))
+                        errno.K[n] = errnoClasses[0];
 
         // SystemCallError.new(2) makes an Errno::ENOENT
         DN(Sing(sys), "new", (s, b, a) =>
@@ -111,7 +134,7 @@ public static partial class RT
         e switch
         {
             FileNotFoundException or DirectoryNotFoundException or ArgumentException => 2, // ENOENT; the argument is an empty name
-            PathTooLongException => 36, // ENAMETOOLONG
+            PathTooLongException => SystemCalls.NameTooLong,
             IOException { HResult: > 0 and < 200 } => e.HResult,
             UnauthorizedAccessException => e.InnerException is IOException { HResult: > 0 and < 200 } cause ? cause.HResult : 13, // EACCES
             IOException when OperatingSystem.IsWindows() => (e.HResult & 0xFFFF) switch

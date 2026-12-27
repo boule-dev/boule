@@ -14,13 +14,13 @@ public static partial class RT
 
     // the flags of File.new
     internal const int WriteOnly = 1,
-        ReadWrite = 2,
-        Create = 0x40,
-        Exclusive = 0x80,
-        Truncate = 0x200,
-        Append = 0x400,
-        NonBlocking = 0x800,
-        NoControllingTerminal = 0x100;
+        ReadWrite = 2;
+    internal static readonly int Create = OperatingSystem.IsMacOS() ? 0x200 : 0x40,
+        Exclusive = OperatingSystem.IsMacOS() ? 0x800 : 0x80,
+        Truncate = OperatingSystem.IsMacOS() ? 0x400 : 0x200,
+        Append = OperatingSystem.IsMacOS() ? 8 : 0x400,
+        NonBlocking = OperatingSystem.IsMacOS() ? 4 : 0x800,
+        NoControllingTerminal = OperatingSystem.IsMacOS() ? 0x20000 : 0x100;
 
     const int DefaultPermissions = 0x1B6; // 0666
 
@@ -38,6 +38,8 @@ public static partial class RT
         io.K["SEEK_END"] = 2L;
         if (OperatingSystem.IsLinux())
             (io.K["SEEK_DATA"], io.K["SEEK_HOLE"]) = (3L, 4L);
+        else if (OperatingSystem.IsMacOS())
+            (io.K["SEEK_DATA"], io.K["SEEK_HOLE"]) = (4L, 3L);
         foreach (
             var (n, v) in new[]
             {
@@ -76,6 +78,12 @@ public static partial class RT
             constants.K["NOFOLLOW"] = arm ? 0x8000L : 0x20000L;
             constants.K["DIRECT"] = arm ? 0x10000L : 0x4000L;
             constants.K["TMPFILE"] = arm ? 0x404000L : 0x410000L;
+        }
+        else if (OperatingSystem.IsMacOS())
+        {
+            constants.K["SYNC"] = 0x80L;
+            constants.K["DSYNC"] = 0x400000L;
+            constants.K["NOFOLLOW"] = 0x100L;
         }
         constants.K["NULL"] = Frozen(new RString(OperatingSystem.IsWindows() ? "NUL" : "/dev/null"));
         file.K["SEPARATOR"] = file.K["Separator"] = Frozen(new RString("/"));
@@ -193,6 +201,8 @@ public static partial class RT
         {
             var (to, link) = (ToPath(a[0]), ToPath(a[1]));
             var detail = FileStatus.Of(link, false).Error == 0 ? "@ syserr_fail2_in - " + link : $"@ rb_file_s_symlink - ({to}, {link})";
+            if (to == "" && OperatingSystem.IsMacOS()) // which allows that, and .NET does not
+                return NativeFile.symlink(to, link) == 0 ? 0L : throw SystemError(Marshal.GetLastPInvokeError(), detail);
             Files(detail, () => File.CreateSymbolicLink(link, to));
             return 0L;
         });
@@ -351,9 +361,6 @@ public static partial class RT
         }
     }
 
-    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
-    static extern int UnixOpen(string path, int flags, int mode);
-
     /// <summary>After a failure to get a descriptor: closes files that nobody uses any more. False if that cannot help.</summary>
     internal static bool FreeDescriptors(int error, ref bool collected)
     {
@@ -369,16 +376,15 @@ public static partial class RT
     static bool MayWait(string path, int flags) =>
         SlowCall.Useful && (flags & (ReadWrite | NonBlocking)) == 0 && FileStatus.Of(path).Kind == FileStatus.Pipe;
 
-    /// <summary>Opens a file on Linux, so that child processes do not inherit it.</summary>
+    /// <summary>Opens a file, except on Windows, so that child processes do not inherit it.</summary>
     internal static Microsoft.Win32.SafeHandles.SafeFileHandle OpenDescriptorOf(string path, int flags, int mode, string detail)
     {
-        const int closeOnExec = 0x80000,
-            interrupted = 4;
+        const int interrupted = 4;
         int file;
         bool collected = false;
         while (true)
         {
-            int Open() => UnixOpen(path, flags | closeOnExec, mode);
+            int Open() => SystemCalls.Open(path, flags, mode);
             (file, int error) = MayWait(path, flags)
                 ? SlowCall.Run(Open, opened => new Microsoft.Win32.SafeHandles.SafeFileHandle(opened, true).Dispose())
                 // also after a success: the first call loads an assembly, which fails when there are no descriptors left
@@ -399,7 +405,7 @@ public static partial class RT
             (flags & ReadWrite) != 0 ? FileAccess.ReadWrite
             : writes ? FileAccess.Write
             : FileAccess.Read;
-        if (OperatingSystem.IsLinux())
+        if (!OperatingSystem.IsWindows())
             // .NET cannot open a file for appending so that several writers do not overwrite each other
             return new UnixStream(OpenDescriptorOf(path, flags, mode, detail), access);
         if (writes && Directory.Exists(path))
@@ -416,8 +422,6 @@ public static partial class RT
                 : (flags & Truncate) != 0 ? FileMode.Truncate
                 : FileMode.Open,
         };
-        if (!OperatingSystem.IsWindows() && writes && (flags & Create) != 0)
-            how.UnixCreateMode = (UnixFileMode)(mode & 0xfff);
         return Files(detail, () => new FileStream(path, how));
     }
 

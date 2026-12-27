@@ -31,14 +31,26 @@ public static partial class RT
         DefineString("DESCRIPTION", $"boule {EngineVersion} ({RubyVersion}) [{platform}]");
     }
 
-    /// <summary>CPU and operating system under the names CRuby uses, without macOS's Darwin version.</summary>
+    [DllImport("libc")]
+    static extern unsafe int sysctlbyname(string name, byte* value, ref nuint size, nint next, nuint nextSize);
+
+    /// <summary>The version of macOS's kernel up to the first point, which is another one than that of macOS. CRuby has that of the machine it was built on.</summary>
+    static unsafe string DarwinVersion()
+    {
+        const int room = 64;
+        var text = stackalloc byte[room];
+        nuint size = room;
+        return sysctlbyname("kern.osrelease", text, ref size, 0, 0) == 0 ? Marshal.PtrToStringUTF8((nint)text).Split('.')[0] : "";
+    }
+
+    /// <summary>CPU and operating system under the names CRuby uses.</summary>
     static string Platform()
     {
         var arch = RuntimeInformation.ProcessArchitecture;
         if (OperatingSystem.IsWindows())
             return arch == Architecture.Arm64 ? "aarch64-mingw-ucrt" : "x64-mingw-ucrt";
         if (OperatingSystem.IsMacOS())
-            return arch == Architecture.Arm64 ? "arm64-darwin" : "x86_64-darwin";
+            return (arch == Architecture.Arm64 ? "arm64-darwin" : "x86_64-darwin") + DarwinVersion();
         var cpu = arch switch
         {
             Architecture.X64 => "x86_64",
