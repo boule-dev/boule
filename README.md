@@ -100,10 +100,10 @@ See [docs/interop.md](docs/interop.md) and [examples](examples).
 | `src/Boule.Loupe` | Onigmo-compatible regex engine, with System.Text.RegularExpressions as an optional second engine |
 | `src/Boule.Hosting` | `RubyEngine`, for running Ruby inside a .NET program |
 | `src/Boule.Build` | builds Ruby projects into DLLs for C# and F#: RBS types, public classes |
-| `src/Boule.CApi` | the start of CRuby's C API, for gems with C extensions; the command does not use it yet |
+| `src/Boule.CApi` | the start of CRuby's C API, for gems with C extensions that were compiled to IL; `boule gem install` does not compile them yet |
 | `src/Boule.Sdk` | the MSBuild SDK behind `.rbproj` |
 | `src/Boule.Cli` | the `boule` command |
-| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects, `test/compat` old DLLs, `test/cache` the compile cache, `test/examples` the examples, `test/ffi` calls to C, `test/capi` the lifetime of objects that C extensions use, `test/backtrace` backtraces of hot code |
+| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects, `test/compat` old DLLs, `test/cache` the compile cache, `test/examples` the examples, `test/ffi` calls to C, `test/capi` the C API and the lifetime of objects that C extensions use, `test/backtrace` backtraces of hot code |
 | `bench` | benchmarks |
 
 ## Test
@@ -127,6 +127,7 @@ New differential snippets go in a file for their subject in `test/differential/c
 dotnet test test/hosting -c Release
 dotnet test test/library -c Release
 dotnet test test/capi -c Release
+python3 test/capi/extension/run.py                # C API against CRuby; needs RUBY, clang and Rilica, see the start of the file
 python3 test/examples/run.py                      # runs examples/ and compares the output
 eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally
 python3 test/ffi/run.py                           # calls C libraries; --spec also runs the specs of the ffi gem

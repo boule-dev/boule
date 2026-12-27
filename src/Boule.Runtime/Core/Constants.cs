@@ -196,7 +196,7 @@ public static partial class RT
             : throw NameErr($"wrong constant name {n}", c, name);
     }
 
-    static Value ConstGet(RClass c, Value name, bool inherit)
+    internal static Value ConstGet(RClass c, Value name, bool inherit)
     {
         if (name.O is not (RSymbol or RString))
             name = V(Str(name));
@@ -225,7 +225,7 @@ public static partial class RT
         return TryNetConst(c, n, out var own) || TryOwnConst(c, n, out own) ? own : MissingConst(c, n, null);
     }
 
-    static bool ConstDefined(RClass c, Value name, bool inherit)
+    internal static bool ConstDefined(RClass c, Value name, bool inherit)
     {
         var path = name.O is RSymbol ? Str(name) : ToStr(name).ToString();
         string[] parts = name.O is RSymbol ? [path] : path.Split("::"); // only a String can be a path

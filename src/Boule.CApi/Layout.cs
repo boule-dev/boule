@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Boule.Runtime;
 
@@ -27,13 +28,44 @@ static unsafe class Layout
             RClass c => c.IsMod ? 3u : 2u,
             RBig => 10,
             BoxedFloat => 4,
+            RMatch => 13,
             RRegexp => 6,
-            RStruct => 9,
+            RStruct or RRange => 9,
             IoObj => 11,
-            _ => 1,
+            _ => OthersOf(o),
         };
         return o.Frozen ? type | Frozen : type;
     }
+
+    static readonly RClass rational = (RClass)RT.CObject.K["Rational"].O,
+        complex = (RClass)RT.CObject.K["Complex"].O,
+        enumerator = (RClass)RT.CObject.K["Enumerator"].O;
+    static readonly object env = RT.CObject.K["ENV"].O;
+
+    /// <summary>What CRuby writes in C with a struct is T_DATA. In Boule these have a class of C# or are written in Ruby.</summary>
+    static ulong OthersOf(RBasic o) =>
+        o is not RObject { IsPlain: true } ? 12u
+        : o.Class.Is(rational) ? 15u
+        : o.Class.Is(complex) ? 14u
+        : o.Class.Is(enumerator) || o == env ? 12u
+        : 1u;
+
+    /// <summary>rb_type</summary>
+    internal static int TypeOf(ulong value) =>
+        IsObject(value) ? (int)*(ulong*)value & 0x1f
+        : (value & 1) != 0 ? 0x15
+        : value switch { 0 => 0x13, 4 => 0x11, 0x14 => 0x12, _ => (value & 3) == 2 ? 4 : 0x14 };
+
+    /// <summary>Most Floats fit into a VALUE: CRuby's "flonum" has three bits of the exponent less.</summary>
+    internal static bool TryFlonum(double d, out ulong value)
+    {
+        ulong bits = BitConverter.DoubleToUInt64Bits(d);
+        value = bits == 0 ? 0x8000000000000002 : BitOperations.RotateLeft(bits, 3) & ~3UL | 2;
+        return bits == 0 || bits != 0x3000000000000000 && ((bits >> 60) & 7) is 3 or 4;
+    }
+
+    internal static double Flonum(ulong value) =>
+        value == 0x8000000000000002 ? 0.0 : BitConverter.UInt64BitsToDouble(BitOperations.RotateRight(2 - (value >> 63) | value & ~3UL, 3));
 
     internal static nint DataOf(byte* slot) => *(nint*)(slot + DataAt);
 

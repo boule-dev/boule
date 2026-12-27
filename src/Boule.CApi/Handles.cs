@@ -202,6 +202,14 @@ static unsafe class Handles
         At<int>(slot, Index) = c.Count;
         c.Held[c.Count++] = (o, (nint)slot);
         // What Ruby code can change without C's knowledge. An object gets it anew in each call
+        Describe(slot, o);
+    }
+
+    /// <summary>C, or Ruby code that it called, has changed something that the flags tell.</summary>
+    internal static void Refresh(byte* slot) => Describe(slot, Target(slot));
+
+    static void Describe(byte* slot, RBasic o)
+    {
         At<ulong>(slot, Flags) = Layout.FlagsOf(o);
         At<nint>(slot, Klass) = OfClass(o.Class);
     }
@@ -337,7 +345,7 @@ static unsafe class Handles
     internal static byte* Bytes(byte* slot, RString s)
     {
         var all = s.B;
-        if (all.Length == s.L || all[s.L] != 0)
+        if (all.Length == s.L || all[s.L] != 0 || s.Shared && !s.Frozen) // C may write there, which must not show in others
         {
             if (all.Length == s.L || s.Shared)
             {
@@ -401,9 +409,15 @@ static unsafe class Handles
     /// <summary>The same for a number that may be no VALUE at all.</summary>
     internal static void MarkMaybe(ulong value)
     {
-        if (Layout.IsObject(value) && value % Size == 0 && chunks.Contains((nint)(value & ~(ulong)(ChunkSize - 1))) && At<nint>((byte*)value, Handle) != 0)
+        if (PeekMaybe(value) != null)
             Mark(value);
     }
+
+    /// <summary>The object, if the number is the VALUE of one.</summary>
+    internal static RBasic PeekMaybe(ulong value) =>
+        Layout.IsObject(value) && value % Size == 0 && chunks.Contains((nint)(value & ~(ulong)(ChunkSize - 1))) && At<nint>((byte*)value, Handle) != 0
+            ? Target((byte*)value)
+            : null;
 
     internal static void Died(DataObject d)
     {
@@ -435,7 +449,11 @@ static unsafe class Handles
                 data[n++] = p;
                 marks.Clear();
                 if (d.Mark != 0 && Layout.DataOf(slot) is not 0 and var at)
-                    d.Code.Call(d.Mark, at);
+                    if (d.HasPlaces)
+                        for (var place = (nint*)d.Mark; *place != -1; place++)
+                            Mark(*(ulong*)(at + *place));
+                    else
+                        d.Code.Call(d.Mark, at);
                 found.Add((d, marks.Count == 0 ? [] : [.. marks]));
                 total += marks.Count;
             }

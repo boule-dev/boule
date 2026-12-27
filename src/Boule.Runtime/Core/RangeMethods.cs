@@ -118,7 +118,7 @@ public static partial class RT
         public override Task<Value> ACallN(Value s, Proc b, Value[] a) => a.Length == 1 ? ACall1(s, b, a[0]) : throw ArgErr(a.Length, 1);
     }
 
-    static double ToDouble(Value v) =>
+    internal static double ToDouble(Value v) =>
         v.O is RString || v.IsNil || v.O == TrueO || v.O == FalseO
             ? throw Err(CTypeError, $"no implicit conversion to float from {(v.O is RString ? "string" : Inspect(v))}")
             : DD(v);

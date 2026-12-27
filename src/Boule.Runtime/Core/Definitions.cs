@@ -26,7 +26,7 @@ public static partial class RT
     static bool hooked; // the program defines one of hookNames
 
     /// <summary>Tells the program about a method that was added, removed or undefined, if it wants to know.</summary>
-    static void Tell(RClass c, string name, string what)
+    internal static void Tell(RClass c, string name, string what)
     {
         if (!hooked || c is Refinement)
             return;
