@@ -96,6 +96,8 @@ static unsafe partial class Sockets
     [DllImport("libc", EntryPoint = "if_indextoname")]
     static extern byte* UnixInterfaceName(uint number, byte* name);
 
+    static readonly System.Buffers.SearchValues<char> addressLetters = System.Buffers.SearchValues.Create("0123456789abcdefABCDEF:.");
+
     /// <summary>The functions that return a struct use the same one for each call.</summary>
     static readonly Lock structs = new();
 
@@ -254,6 +256,9 @@ static unsafe partial class Sockets
         does("getaddrinfo", 7, a => AddressesOf(
             a[0], a[1], (int)ToLong(a[2]), (int)ToLong(a[3]), (int)ToLong(a[4]), (int)ToLong(a[5]), a[6].IsNil ? double.PositiveInfinity : Interval(a[6])));
         does("getnameinfo", 2, a => NamesOf((RString)a[0].O, (int)ToLong(a[1])));
+        // whether inet_pton takes it, which knows no short forms and no zones
+        does("address?", 1, a => ToStr(a[0]).ToString() is var text && !text.AsSpan().ContainsAnyExcept(addressLetters) && IPAddress.TryParse(text, out var address)
+            && (text.Contains(':') || address.ToString() == text));
         does("gai_strerror", 1, a => new RString(Marshal.PtrToStringUTF8(UnixNameError((int)ToLong(a[0])))));
         does("gethostname", 0, a =>
         {
