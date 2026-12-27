@@ -89,9 +89,9 @@ public static partial class RT
         DA(d, "rmdir", 1, 1, (s, b, a) =>
         {
             var path = ToPath(a[0]);
-            var (error, kind, _) = StatusOf(path, false);
-            if (error != 0 || kind != Folder)
-                throw SystemError(error == 0 ? 20 : error, "@ dir_s_rmdir - " + path); // ENOTDIR
+            var status = FileStatus.Of(path, false);
+            if (status.Kind != FileStatus.Folder)
+                throw SystemError(status.Error == 0 ? 20 : status.Error, "@ dir_s_rmdir - " + path); // ENOTDIR
             Files("@ dir_s_rmdir - " + path, () => Directory.Delete(path));
             return 0L;
         });
