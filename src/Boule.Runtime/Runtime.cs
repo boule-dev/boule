@@ -3381,7 +3381,7 @@ public static partial class RT
             if (k is NetClass || k == CStruct || k == CData || k == CProc || k == CMethod || k == CUnboundMethod)
                 throw Err(CTypeError, $"allocator undefined for {c.Label}");
             if (k == CString)
-                return new RString([]) { Class = c };
+                return new RString([]) { Class = c, Enc = REnc.Binary };
             if (k == CArray)
                 return new RArray { Class = c };
             if (k == CObject.K.GetValueOrDefault("Random").O)
