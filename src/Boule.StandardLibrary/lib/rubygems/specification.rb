@@ -113,7 +113,7 @@ class Gem::Specification
   def datadir = File.join(full_gem_path, "data", name)
   def cache_file = File.join(@base_dir.to_s, "cache", file_name)
 
-  # The directories for $LOAD_PATH. Those of compiled C extensions are missing, because Boule cannot load any.
+  # The directories for $LOAD_PATH. Compiled C extensions are in them, because RubyGems copies them there.
   def full_require_paths = @own ? [] : require_paths.map { |x| File.join(full_gem_path, x) }
   alias load_paths full_require_paths
 
@@ -126,7 +126,7 @@ class Gem::Specification
 
   # Whether `require file` finds something in this gem
   def contains_requirable_file?(file)
-    names = file.end_with?(".rb", ".so") ? [file] : ["#{file}.rb", "#{file}.so"]
+    names = file.end_with?(".rb") ? [file] : file.end_with?(".so") ? [file, "#{file}.dll"] : ["#{file}.rb", "#{file}.so.dll", "#{file}.so"]
     full_require_paths.any? { |d| names.any? { |n| File.file?(File.join(d, n)) } }
   end
 

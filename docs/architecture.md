@@ -426,10 +426,19 @@ and several threads.
 ## C extensions
 
 An extension is compiled to IL, by clang and [Rilica](https://github.com/mayuki/Rilica), against CRuby's own headers. So C and C# call each other as .NET methods do,
-and an exception of Ruby is a .NET exception that passes the functions of C. `test/capi/extension/run.py` has the commands; `boule gem install` does not do it yet.
+and an exception of Ruby is a .NET exception that passes the functions of C.
 
-- **Files.** `x.so.dll` stands for CRuby's `x.so`. `require` looks for it before `x.so`, and `Boule.CApi` is loaded with the first one. Next to it are
-  `Rilica.Runtime.dll` and `Rilica.LinuxSyscalls.dll`; the C library, musl, is in the extension. C sees 64-bit Linux on every system.
+- **`boule gem install`** runs the `extconf.rb` of a gem as CRuby does. `lib/mkmf.rb` only sets what CRuby's own `mkmf`, copied unchanged, reads in `RbConfig`: `CC` is clang, which writes bitcode,
+  and the linker is `lib/boule/link_extension.rb`. This calls Rilica inside the process of Boule, so the command `dotnet` is not needed. mkmf believes that it compiles for another machine,
+  and then finds out sizes and constants without running a program.
+- **`CCompiler`** (`lib/boule/c_compiler.rb`) has the settings, and downloads an archive with Rilica, libLLVM, musl and CRuby's headers. `eng/build-c-compiler.sh` makes it. Its version and
+  the checksum of each archive are in that file, so a copy of Boule always uses the same compiler. `BOULE_C_COMPILER` names a directory to use instead, `BOULE_C_COMPILER_URL` another place
+  to download from, with the same checksum, and `BOULE_CLANG` another clang. Rilica cannot read the bitcode of a clang that is newer than its libLLVM.
+  The archive has the other libraries that libLLVM needs, but not `libstdc++` and `libgcc_s`, so that nothing in it is under the GPL. .NET needs these two as well, so they are there; `problem` looks whether `libstdc++` is new enough.
+- **When the C files do not compile**, the gem is installed without them. Nothing says beforehand which functions a gem needs, and many gems have Ruby code to use instead.
+- **Installed extensions stay** when Boule changes. So a function of `Api` keeps its name and types, and what `c/boule.c` exports and calls keeps its form.
+- **Files.** `x.so.dll` stands for CRuby's `x.so`. `require` looks for it before `x.so`, and `Boule.CApi` is loaded with the first one. The two
+  assemblies that it needs, `Rilica.Runtime.dll` and `Rilica.LinuxSyscalls.dll`, are at the end of the same file, or next to it; the C library, musl, is in the extension. C sees 64-bit Linux on every system.
 - **`Api`** has the functions, under their names in C. Rilica binds them by name and by machine type, so a `VALUE`, an `ID`, a size and any pointer is a `long`.
   Numbers have CRuby's `VALUE`s, because macros of `ruby.h` compute with them: Integers, most Floats (`Layout.TryFlonum`), `nil`, `true` and `false`. An `ID` is a
   number of Boule's own (`Id`), except for operators with one character.

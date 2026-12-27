@@ -68,7 +68,7 @@ sealed class GemPacker
         {
             if (gem.Native)
                 warnings.Add(
-                    new(null, 0, 0, $"the gem {gem.FullName} has a C extension, which Boule cannot load. It only works if it can do without", "BOULE0005")
+                    new(null, 0, 0, $"the gem {gem.FullName} has a C extension, which is not packed. It only works if it can do without", "BOULE0005")
                 );
             files.Add(($"specifications/{gem.FullName}.gemspec", Encoding.UTF8.GetBytes(gem.Description)));
             var ruby = new List<string>();

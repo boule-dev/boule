@@ -40,7 +40,7 @@ module Gem
     def freebsd_platform? = RUBY_PLATFORM.include?("freebsd")
     def platforms = @platforms ||= [Gem::Platform::RUBY, Gem::Platform.local]
     attr_writer :platforms
-    def suffixes = @suffixes ||= ["", ".rb", ".#{RbConfig::CONFIG["DLEXT"]}"].freeze
+    def suffixes = @suffixes ||= ["", ".rb", *RbConfig::CONFIG.values_at("DLEXT", "DLEXT2").map { |x| ".#{x}" }].freeze
     def suffix_pattern = "{#{suffixes.join(",")}}"
     def source_date_epoch_string = ENV["SOURCE_DATE_EPOCH"] || "315619200"
     def source_date_epoch = Time.at(source_date_epoch_string.to_i).utc.freeze

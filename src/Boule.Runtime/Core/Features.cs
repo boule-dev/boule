@@ -222,7 +222,7 @@ public static partial class RT
 
     static RubyError CannotLoad(string name, string extension = null)
     {
-        var note = extension == null ? "" : $" ({extension} has a C extension, which Boule cannot load)";
+        var note = extension == null ? "" : $" ({extension} is installed without its C extension)";
         var e = Err(CLoadError, "cannot load such file -- " + name + note);
         IvPut(e.Exc, "@path", name);
         return e;

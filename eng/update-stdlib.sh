@@ -61,6 +61,8 @@ for file in $FILES; do
     mkdir -p "$(dirname "$to")"
     cp -R "$WORK/$file" "$to"
 done
+# Boule's own mkmf.rb sets the compiler and then loads this one
+cp "$WORK/lib/mkmf.rb" "$TO/boule_mkmf.rb"
 # Pathname is part of Ruby's core, but written in Ruby
 cp "$WORK/pathname_builtin.rb" "$TO/pathname_builtin.rb"
 mkdir "$TO/strscan"

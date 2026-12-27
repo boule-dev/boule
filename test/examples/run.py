@@ -21,6 +21,9 @@ for p in sorted((ROOT / "examples").iterdir()):
 class Failed(Exception):
     pass
 
+# what an example needs that not every machine has
+NEEDS = {"c_extension": ("BOULE_C_COMPILER, see test/gems/run.py", lambda: os.environ.get("BOULE_C_COMPILER"))}
+
 def run(*command):
     """Exit code, standard output and standard error. The output is not changed in any way, line ends included."""
     # a group of its own, because dotnet run starts the program as another process, which would survive it
@@ -70,6 +73,9 @@ for name in sys.argv[1:] or list(examples):
         paths = examples.get(name, [])
         if len(paths) != 1:
             raise Failed(f"{len(paths)} examples have this name, expected 1")
+        if name in NEEDS and not NEEDS[name][1]():
+            print(f"skip {name}: needs {NEEDS[name][0]}", flush=True)
+            continue
         check(name, paths[0])
         print(f"ok   {name}", flush=True)
     except Failed as e:

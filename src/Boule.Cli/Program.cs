@@ -43,7 +43,8 @@ static class Program
           --no-rbs-checks[=<gem>] Boule's own, see below
         The environment variables RUBYOPT, RUBYLIB and RUBYPATH work as in CRuby.
 
-        boule gem and boule bundle are CRuby's RubyGems and Bundler, for gems without C extensions.
+        boule gem and boule bundle are CRuby's RubyGems and Bundler. They compile C extensions if clang and make are installed;
+        gems that need more of CRuby's C API than Boule has are installed without.
 
         Methods with an RBS type raise a TypeError when an argument or what they return does not fit it. --no-rbs-checks turns that off,
         and --no-rbs-checks=<gem> only for one gem. It can be given several times, for more gems.

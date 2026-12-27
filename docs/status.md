@@ -112,7 +112,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   `yaml` and the gems `bigdecimal` 4.0.1, `logger` 1.7.0, `ostruct` 0.6.3 and `pstore` 0.2.1; `set`,
   `rational` and the like are always there. Everything else is a LoadError.
   `digest` uses .NET's hash functions, which on Linux need the OpenSSL library (only `RMD160` does not)
-  No C extensions; C libraries work through `ffi` and `fiddle`
+  C libraries also work through `ffi` and `fiddle`
 - `ripper` works with the parser of Boule, which is Prism, not with CRuby's older one. Compared with CRuby over 6,621 files (gems, the standard library, ruby/spec and Boule; 849,000
   lines), `Ripper.sexp` and `sexp_raw` differed for one, which has `a === b != c`: CRuby's Ripper does not accept that, though CRuby itself does. `Ripper.lex` differed for 192, in the
   state of 914 of 6 million tokens, all spaces and comments. Other files can have differences that these do not. A subclass of `Ripper` gets
@@ -131,8 +131,10 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   because .NET does not have them. New RSA keys have a multiple of 8 bits. Several threads can write to one SSLSocket, where CRuby can raise an error.
   A server that refuses the certificate of a client closes the connection without saying why, and some error messages differ. Groups of ciphers such as
   `HIGH` stand for the usual selection
-- Gems: C extensions of CRuby cannot be loaded. (Those compiled to IL can, with a small part of the C API, but nothing compiles them yet.) `boule gem install` and `boule bundle install` install a gem with one without building it, and `require` says so if the gem
-  does not work without. Boule does not come with RDoc, so `boule gem install` makes no documents unless `--document` asks for them. The commands are CRuby's RubyGems and Bundler, also for signed gems.
+- Gems: C extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile them to IL instead, with clang (up to version 22), `make` and an archive that they
+  download the first time. That works on Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer. Boule has about 140 functions of the C API; `racc`, `bcrypt` and `websocket-driver` work. A gem that needs
+  others, C++, or a C library of the system is installed without its extension, with a warning, and `require` says so if the gem
+  does not work without. After a temporary problem, such as a missing clang, `boule gem pristine NAME` compiles it. Boule does not come with RDoc, so `boule gem install` makes no documents unless `--document` asks for them. The commands are CRuby's RubyGems and Bundler, also for signed gems.
   In other programs, `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`. Their `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
   both without a platform and for this one, the first is taken, since the second contains a C extension. An installed `psych`, `bigdecimal` or `fiddle`
@@ -141,7 +143,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   with C code that Boule has in C#, only its own version works. If `Gemfile.lock` names another version than the one that is used, there is a warning. As with all libraries that Boule has,
   `require` alone finds its own version; a newer one needs a Gemfile or `gem`. In a
   .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do. A Ruby project (`.rbproj`) packs the gems of its
-  Gemfile into the DLL, but `boule build app.rb -o app.dll` does not.
+  Gemfile into the DLL, without compiled C extensions, but `boule build app.rb -o app.dll` does not.
   `bundler/setup` does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself
 - `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError
 - `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`

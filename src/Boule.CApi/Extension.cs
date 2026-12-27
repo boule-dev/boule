@@ -1,4 +1,6 @@
 using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using Boule.Runtime;
@@ -7,7 +9,8 @@ namespace Boule.CApi;
 
 /// <summary>
 /// A C extension that Rilica has compiled to IL, together with c/boule.c: `x.so.dll` stands for the `x.so` of CRuby. The assembly has the functions of C as
-/// static methods of its class Exports. It calls <see cref="Api"/> directly.
+/// static methods of its class Exports. It calls <see cref="Api"/> directly. After the end of the assembly, the file has the two of Rilica that it needs
+/// (lib/boule/link_extension.rb writes them).
 /// </summary>
 sealed unsafe class Extension : ExtensionCode
 {
@@ -36,6 +39,7 @@ sealed unsafe class Extension : ExtensionCode
         Extension code;
         try
         {
+            LoadNeeded(file);
             var exports = new Context(file).LoadFromAssemblyPath(file).GetExportedTypes().FirstOrDefault(t => t.Name == "Exports")
                 ?? throw new BadImageFormatException("it is no extension for Boule");
             code = new Extension(exports);
@@ -71,14 +75,53 @@ sealed unsafe class Extension : ExtensionCode
 
     static RubyError Broken(Exception e, string file) => RT.Err(RT.CLoadError, $"{e.Message} - {file}");
 
+    /// <summary>Each of them is followed by its length, and all by their number and a mark.</summary>
+    static void LoadNeeded(string file)
+    {
+        using var f = File.OpenRead(file);
+        using var reader = new BinaryReader(f);
+        long end = f.Length - 16;
+        if (end < 0)
+            return;
+        f.Position = end;
+        long n = reader.ReadInt64();
+        if (!reader.ReadBytes(8).AsSpan().SequenceEqual("BOULE.SO"u8))
+            return;
+        var all = new List<MemoryStream>();
+        for (; n > 0; n--)
+        {
+            f.Position = Math.Max(0, end - 8);
+            long length = reader.ReadInt64();
+            if (length < 0 || length > end - 8)
+                throw new BadImageFormatException("its end is damaged");
+            f.Position = end -= 8 + length;
+            all.Add(new MemoryStream(reader.ReadBytes(checked((int)length))));
+        }
+        all.Reverse(); // the first is needed by the second
+        lock (Context.Shared)
+            foreach (var one in all)
+            {
+                using var pe = new PEReader(one, PEStreamOptions.LeaveOpen);
+                var metadata = pe.GetMetadataReader();
+                if (Context.Loaded(metadata.GetString(metadata.GetAssemblyDefinition().Name)) != null)
+                    continue;
+                one.Position = 0;
+                AssemblyLoadContext.Default.LoadFromStream(one);
+            }
+    }
+
     /// <summary>Every extension can have files of its own next to it, but the API is the one that is running.</summary>
     sealed class Context(string file) : AssemblyLoadContext(Path.GetFileName(file))
     {
+        internal static readonly object Shared = new();
+
+        internal static Assembly Loaded(string name) => Default.Assemblies.FirstOrDefault(a => a.GetName().Name == name);
+
         readonly string directory = Path.GetDirectoryName(file);
 
         protected override Assembly Load(AssemblyName name)
         {
-            if (Default.Assemblies.FirstOrDefault(a => a.GetName().Name == name.Name) is { } loaded)
+            if (Loaded(name.Name) is { } loaded)
                 return loaded;
             var beside = Path.Combine(directory, name.Name + ".dll");
             return File.Exists(beside) ? Default.LoadFromAssemblyPath(beside) : null;
