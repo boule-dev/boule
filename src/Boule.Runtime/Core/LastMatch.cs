@@ -232,15 +232,17 @@ public static partial class RT
         var (last, line, used, callers) = (lastM, LastLine, usedCell, CallersCell);
         var (match, itsLine) = (used?.Match, used?.Line);
         CallersCell = null;
+        bool finished = false;
         try
         {
             run();
+            finished = true;
         }
         finally
         {
             lastM = used?.Match == match ? last : used.Match;
             LastLine = used == null || Same(used.Line, itsLine.Value) ? line : used.Line;
-            (usedCell, CallersCell) = (used, callers);
+            (usedCell, CallersCell) = (used, finished ? callers : null); // the call that would take it does not happen after an exception
         }
 
         static bool Same(Value a, Value b) => a.O == b.O && a.N == b.N;

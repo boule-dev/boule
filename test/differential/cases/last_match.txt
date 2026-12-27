@@ -161,4 +161,25 @@ def match_often
 end
 trap("USR1", method(:handler))
 match_often
+# an error in a handler can come when a method such as index has just been called, and the next one must not take over what that was given
+def without_match = ("k9".index(/(k)/); nil)
+def interrupted_often
+  wrong = 0
+  done = false
+  trap("USR1") { if $active then $active = false; raise "from the handler" end }
+  sender = Thread.new { 300.times { Process.kill("USR1", $$); sleep 0.0007 }; done = true; while $active; Process.kill("USR1", $$); sleep 0.001; end }
+  until done
+    begin
+      $active = true
+      while true; "abc".index(/z/); "abc".index(/z/); "abc".index(/z/); "abc".index(/z/); end
+    rescue RuntimeError
+      "m5" =~ /(\d)/
+      without_match
+      wrong += 1 if $1 != "5"
+    end
+  end
+  sender.join
+  p wrong
+end
+interrupted_often
 trap("USR1", "DEFAULT")
