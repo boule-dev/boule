@@ -337,7 +337,7 @@ sealed partial class Fn
             var c = new Ctx
             {
                 Loop = true,
-                Brk = from?.End ?? g.DefineLabel(),
+                Brk = from?.Left ?? g.DefineLabel(),
                 Depth = from?.Depth,
                 Nxt = g.DefineLabel(),
                 Redo = g.DefineLabel(),

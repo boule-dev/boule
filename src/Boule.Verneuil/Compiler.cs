@@ -2044,11 +2044,39 @@ sealed partial class Fn
 
     void Check(string type, string of, LocalBuilder v, bool each = false)
     {
+        var fits = g.DefineLabel();
+        if (!each)
+            CheckHere(type, v, fits);
         L(v);
         K(new TypeSite(of, type));
         Home();
         Self();
         R(each ? "CheckTypes" : "CheckType");
+        g.MarkLabel(fits);
+    }
+
+    /// <summary>What can be seen from the value alone, so that no site has to be loaded.</summary>
+    void CheckHere(string type, LocalBuilder v, Label fits)
+    {
+        var tests = type.Split('\n')[1..];
+        void Holds(string method)
+        {
+            L(v);
+            R(method);
+            g.Emit(Brtrue, fits);
+        }
+        if (tests.Contains("CInteger") || tests.Contains("C::Integer"))
+            Holds("HoldsInteger");
+        if (tests.Contains("CFloat") || tests.Contains("C::Float"))
+            Holds("HoldsFloat");
+    }
+
+    void CheckReturned(LocalBuilder v)
+    {
+        if (Types is not { Returns: { } returns })
+            return;
+        Mark(((DefNode)s.N).Line, s.N as Node);
+        Check(returns, "", v);
     }
 
     void LoadEnv(Scope t)
@@ -2395,11 +2423,7 @@ sealed partial class Fn
         else
             Run();
         g.MarkLabel(retL);
-        if (Types is { Returns: { } returns })
-        {
-            Mark(((DefNode)s.N).Line, s.N as Node);
-            Check(returns, "", ret);
-        }
+        CheckReturned(ret);
         L(ret);
         g.Emit(Ret);
     }
@@ -6033,7 +6057,7 @@ sealed partial class Fn
             L(t);
             R("UnwVal");
             St(m.Result);
-            JumpOut(m.Depth, m.End);
+            JumpOut(m.Depth, m.Left);
             g.MarkLabel(on);
         }
         var sv = T();

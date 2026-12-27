@@ -18,7 +18,7 @@ public sealed class TypeSite(string what, string type)
     internal bool KnowsIntegers;
 
     /// <summary>Whether self itself fits.</summary>
-    bool knowsSelf;
+    internal bool KnowsSelf;
 
     RClass[] others = [],
         modules = []; // which are themselves of a type such as singleton(Foo)
@@ -49,8 +49,6 @@ public sealed class TypeSite(string what, string type)
     {
         if (RT.IsUnw(v)) // on its way to somewhere else
             return;
-        if (knowsSelf && v.O == self.O && v.N == self.N)
-            return;
         var c = RT.ClassOf(v);
         if (others.Length > 0 && Array.IndexOf(others, c.Real()) >= 0 || v.O is RClass m && Array.IndexOf(modules, m) >= 0)
             return;
@@ -65,7 +63,7 @@ public sealed class TypeSite(string what, string type)
             if (byClass)
                 Remember(v, c);
             else if (alternative is [{ Kind: 'I' }])
-                knowsSelf = true;
+                KnowsSelf = true;
             else if (alternative is [{ Kind: 'M' }] && modules.Length < Most)
                 modules = [.. modules, (RClass)v.O];
             return;
@@ -164,6 +162,9 @@ public sealed class TypeSite(string what, string type)
             switch (Kind)
             {
                 case 'C':
+                    // the code of a method looks at small Integers and Floats itself, whatever the name means there
+                    if (Path is "Integer" or "::Integer" && v.O is null or RBig || Path is "Float" or "::Float" && v.IsFlo)
+                        return true;
                     var c = Find(home).Class;
                     if (c != null && RT.ClassOf(v).Is(c))
                         return true;
@@ -277,7 +278,8 @@ public static partial class RT
     public static void CheckType(Value v, TypeSite s, Code home, Value self)
     {
         if (v.O == null ? !s.KnowsIntegers : v.O.Class != s.Known && v.O.Class != s.Known2)
-            s.Check(v, home, self);
+            if (!(s.KnowsSelf && v.O == self.O && v.N == self.N))
+                s.Check(v, home, self);
     }
 
     /// <summary>The same for each of the values that * or ** has collected.</summary>
