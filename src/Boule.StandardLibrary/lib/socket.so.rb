@@ -180,6 +180,8 @@ module Boule
         string
       end
 
+      SPECIAL_HOSTS = { "" => "0.0.0.0", "<any>" => "0.0.0.0", "<broadcast>" => "255.255.255.255" }.freeze
+
       # Asks for the addresses of a host and a service. Returns family, type, protocol, address and canonical name of each.
       # guess: takes only one type for a port number if none is given
       def resolve(host, port, family = 0, type = 0, protocol = 0, flags = 0, timeout: nil, guess: false, what: "getaddrinfo")
@@ -190,7 +192,7 @@ module Boule
           flags |= Socket::AI_NUMERICHOST
         else
           name = text(host, Socket::NI_MAXHOST, "hostname")
-          if (special = { "" => "0.0.0.0", "<any>" => "0.0.0.0", "<broadcast>" => "255.255.255.255" }[name])
+          if (special = SPECIAL_HOSTS[name])
             name = special
             flags |= Socket::AI_NUMERICHOST
           end
@@ -372,11 +374,18 @@ module Boule
         end
         start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
         limit = all || resolving
-        goals = resolve(host, port, 0, Socket::SOCK_STREAM, 0, fallback ? Socket::AI_ADDRCONFIG : 0, timeout: limit,
-                                                                                                     what: fallback ? "getaddrinfo(3)" : "getaddrinfo")
-        locals = resolve(local_host, local_port, 0, Socket::SOCK_STREAM, timeout: limit) if local_host || local_port
-        if fallback # the families take turns
-          first, second = goals.partition { |goal| goal[0] == goals[0][0] }
+        given = Integer === host || host && (SPECIAL_HOSTS.key?(host) || address?(host))
+        fallback &&= !given && local_port.to_s.to_i <= 0 # two connections cannot have the same port
+        find_locals = -> { resolve(local_host, local_port, 0, Socket::SOCK_STREAM, timeout: limit) if local_host || local_port }
+        locals = find_locals.() if fallback
+        families = locals ? locals.map(&:first).uniq : []
+        family = fallback && families.size == 1 ? families[0] : 0
+        what = fallback && family == 0 ? "getaddrinfo(3)" : "getaddrinfo"
+        goals = resolve(host, port, family, Socket::SOCK_STREAM, timeout: limit, what:)
+        locals = find_locals.() unless fallback
+        if fallback # the families take turns. IPv6 is first, so that without it the error is that of IPv4
+          first, second = goals.partition { |goal| goal[0] == Socket::AF_INET6 }
+          first, second = second, first if first.empty?
           goals = first.zip(second).flatten(1).compact + (second[first.size..] || [])
         end
         goals = goals.filter_map do |family, type, protocol, address|
