@@ -10,7 +10,7 @@ than 95% of those for String, Array and Hash, but much of the core library is st
 
 ## Build and run
 
-Needs the .NET 11 SDK, a C compiler and curl. Only linux-x64 has been tried.
+Needs the .NET 11 SDK, a C compiler and curl. Works on Linux, x64 and arm64 (arm64 is only tested in an emulator).
 
 ```sh
 eng/build-prism.sh                      # the Ruby parser, once
@@ -27,9 +27,19 @@ boule run -I lib app.rb                 # with lib in $LOAD_PATH, where require 
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:
 
 ```sh
-dotnet publish src/Boule.Cli -c Release -r linux-x64 --self-contained -o artifacts/dist
+dotnet publish src/Boule.Cli -c Release -r linux-x64 --self-contained -o artifacts/dist      # on an arm64 machine: -r linux-arm64
 artifacts/dist/boule run app.rb
 ```
+
+Either machine can also publish for the other, given a C cross compiler such as `gcc-aarch64-linux-gnu` for the two parsers:
+
+```sh
+eng/build-prism.sh linux-arm64 && eng/build-rbs.sh linux-arm64       # CC names the compiler if it is not aarch64-linux-gnu-gcc
+dotnet publish src/Boule.Cli -c Release -r linux-arm64 --self-contained -o artifacts/dist-arm64
+```
+
+Each platform needs a directory of its own. On arm64 the start is only faster if the CPU has the LSE instructions, see
+[docs/status.md](docs/status.md#performance).
 
 ## Ruby and .NET together
 

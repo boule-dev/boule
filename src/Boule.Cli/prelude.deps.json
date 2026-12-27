@@ -1,0 +1,17 @@
+{
+  "runtimeTarget": { "name": ".NETCoreApp,Version=v11.0" },
+  "targets": {
+    ".NETCoreApp,Version=v11.0": {
+      "boule/0.0.0": {
+        "runtime": {
+          "boule.dll": {},
+          "Boule.Verneuil.dll": {},
+          "Boule.Runtime.dll": {},
+          "Boule.Loupe.dll": {},
+          "Boule.StandardLibrary.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": { "boule/0.0.0": { "type": "project", "serviceable": false, "sha512": "" } }
+}

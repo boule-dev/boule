@@ -3,15 +3,31 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>boule</AssemblyName>
     <UseAppHost Condition="'$(RuntimeIdentifier)'==''">false</UseAppHost>
+    <!-- with a RuntimeIdentifier too: the build itself runs boule.dll, also when it is for another architecture -->
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <!-- the machine that builds; crossgen2 runs on it, and can make code for the other architecture -->
+    <BuildRid>$(NETCoreSdkPortableRuntimeIdentifier)</BuildRid>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Build/Boule.Build.csproj" />
     <PackageDownload
-      Include="microsoft.netcore.app.crossgen2.linux-x64"
+      Condition="'$(BuildRid)'=='linux-x64' or '$(BuildRid)'=='linux-arm64'"
+      Include="microsoft.netcore.app.crossgen2.$(BuildRid)"
       Version="[$(BundledNETCoreAppPackageVersion)]"
     />
+    <None Update="prelude.deps.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
     <BouleAssembly Include="boule.dll;Boule.Verneuil.dll;Boule.Runtime.dll;Boule.Loupe.dll;Boule.StandardLibrary.dll;boule.prelude.dll;boule.rubylib.dll" />
   </ItemGroup>
+
+  <!--
+    how the build runs the boule.dll it just built: on the SDK's own runtime, and with a list of our assemblies only, because
+    with a RuntimeIdentifier boule.deps.json names a runtime that this machine may not be able to load
+  -->
+  <Target Name="SetRunHere" BeforeTargets="BuildPrelude">
+    <PropertyGroup>
+      <RunHere>--runtimeconfig &quot;$(MSBuildProjectDirectory)/prelude.runtimeconfig.json&quot; --depsfile &quot;$(OutDir)prelude.deps.json&quot;</RunHere>
+    </PropertyGroup>
+  </Target>
 
   <!-- build: compile prelude.rb to IL with the compiler that was just built -->
   <Target
@@ -20,7 +36,7 @@
     Inputs="$(OutDir)boule.dll;$(OutDir)Boule.Verneuil.dll;$(OutDir)Boule.Runtime.dll;$(OutDir)Boule.Loupe.dll;$(OutDir)prelude.rb"
     Outputs="$(OutDir)boule.prelude.dll"
   >
-    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec --runtimeconfig &quot;$(MSBuildProjectDirectory)/prelude.runtimeconfig.json&quot; &quot;$(OutDir)boule.dll&quot; build-prelude &quot;$(OutDir)boule.prelude.dll&quot;" />
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; build-prelude &quot;$(OutDir)boule.prelude.dll&quot;" />
   </Target>
 
   <!-- the same for the Ruby files of the standard library, with the prelude that was just built -->
@@ -30,7 +46,7 @@
     </ItemGroup>
   </Target>
   <Target Name="BuildRubyLibrary" AfterTargets="FindRubyLibrary" Inputs="$(OutDir)boule.prelude.dll;@(RubyLibrary)" Outputs="$(OutDir)boule.rubylib.dll">
-    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec --runtimeconfig &quot;$(MSBuildProjectDirectory)/prelude.runtimeconfig.json&quot; &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)rubylib&quot; &quot;$(OutDir)boule.rubylib.dll&quot;" />
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)rubylib&quot; &quot;$(OutDir)boule.rubylib.dll&quot;" />
   </Target>
 
   <!--
@@ -40,18 +56,51 @@
   <Target
     Name="AotPublish"
     AfterTargets="Publish"
-    Condition="'$(SelfContained)'=='true' and '$(RuntimeIdentifier)'=='linux-x64'"
+    Condition="'$(SelfContained)'=='true' and ('$(RuntimeIdentifier)'=='linux-x64' or '$(RuntimeIdentifier)'=='linux-arm64')"
   >
     <PropertyGroup>
       <P>$([System.IO.Path]::GetFullPath('$(PublishDir)'))</P>
       <I>$([System.IO.Path]::GetFullPath('$(OutDir)'))</I>
-      <Cg>$(NuGetPackageRoot)/microsoft.netcore.app.crossgen2.linux-x64/$(BundledNETCoreAppPackageVersion)/tools/crossgen2</Cg>
+      <Cg>$(NuGetPackageRoot)/microsoft.netcore.app.crossgen2.$(BuildRid)/$(BundledNETCoreAppPackageVersion)/tools/crossgen2</Cg>
       <Ours>@(BouleAssembly->'--inputbubbleref "$(I)%(Identity)" -r "$(I)%(Identity)"', ' ')</Ours>
-      <Bubble>--inputbubble --compilebubblegenerics $(Ours) --inputbubbleref "$(P)System*.dll" --inputbubbleref "$(P)Microsoft*.dll" -r "$(P)System*.dll" -r "$(P)Microsoft*.dll" --targetos linux --targetarch x64 -O</Bubble>
+      <Bubble>--inputbubble --compilebubblegenerics $(Ours) --inputbubbleref "$(P)System*.dll" --inputbubbleref "$(P)Microsoft*.dll" -r "$(P)System*.dll" -r "$(P)Microsoft*.dll" --targetos linux --targetarch $(RuntimeIdentifier.Substring(6)) -O</Bubble>
     </PropertyGroup>
     <Exec
       Command="&quot;$(Cg)&quot; &quot;$(I)%(BouleAssembly.Identity)&quot; $(Bubble) -o &quot;$(P)%(BouleAssembly.Identity)&quot;"
       StandardOutputImportance="low"
+    />
+  </Target>
+
+  <!--
+    publish for another architecture: the build needs the C libraries of this machine, because it runs Boule, and what is
+    published needs those of the other
+  -->
+  <Target Name="FindNativeLibraries" BeforeTargets="PrepareForPublish" Condition="'$(RuntimeIdentifier)'!='' and '$(RuntimeIdentifier)'!='$(BuildRid)'">
+    <Error
+      Condition="'$(RuntimeIdentifier)'!='linux-x64' and '$(RuntimeIdentifier)'!='linux-arm64'"
+      Text="Cannot publish for $(RuntimeIdentifier) on $(BuildRid). Only linux-x64 and linux-arm64 can be made on another machine."
+    />
+    <PropertyGroup>
+      <TargetNative>$(MSBuildThisFileDirectory)../../artifacts/native/$(RuntimeIdentifier)/</TargetNative>
+    </PropertyGroup>
+    <Error
+      Condition="!Exists('$(TargetNative)libprism.so') or !Exists('$(TargetNative)librbs.so')"
+      Text="The C libraries for $(RuntimeIdentifier) are missing. Run eng/build-prism.sh $(RuntimeIdentifier) and eng/build-rbs.sh $(RuntimeIdentifier) first."
+    />
+  </Target>
+  <Target Name="PublishNativeLibraries" AfterTargets="Publish" Condition="'$(TargetNative)'!=''">
+    <Copy SourceFiles="$(TargetNative)libprism.so;$(TargetNative)librbs.so" DestinationFolder="$(PublishDir)" />
+  </Target>
+
+  <!-- publish only copies files that are newer, so in the directory of another platform it would keep some of that one's -->
+  <Target Name="CheckPublishDirectory" BeforeTargets="PrepareForPublish" Condition="'$(RuntimeIdentifier)'!='' and Exists('$(PublishDir)boule.deps.json')">
+    <PropertyGroup>
+      <Published>$([System.IO.File]::ReadAllText('$([System.IO.Path]::GetFullPath('$(PublishDir)boule.deps.json'))'))</Published>
+      <AnyPlatform>Version=$(TargetFrameworkVersion)/</AnyPlatform>
+    </PropertyGroup>
+    <Error
+      Condition="$(Published.Contains('$(AnyPlatform)')) and !$(Published.Contains('$(AnyPlatform)$(RuntimeIdentifier)&quot;'))"
+      Text="$(PublishDir) has a build for another platform. Delete it, or publish $(RuntimeIdentifier) to a directory of its own."
     />
   </Target>
 
