@@ -9,7 +9,7 @@ namespace Boule.StandardLibrary;
 // Names of hosts, services and network interfaces. The C library looks them up, so that its configuration counts.
 static unsafe partial class Sockets
 {
-    /// <summary>The struct addrinfo.</summary>
+    /// <summary>The struct addrinfo. macOS has the address and the name the other way round.</summary>
     [StructLayout(LayoutKind.Sequential)]
     struct AddressInfo
     {
@@ -18,9 +18,11 @@ static unsafe partial class Sockets
             Type,
             Protocol,
             Size;
-        public byte* Address,
-            Name;
+        readonly byte* first,
+            second;
         public AddressInfo* Next;
+        public readonly byte* Address => mac ? second : first;
+        public readonly byte* Name => mac ? first : second;
     }
 
     /// <summary>The struct servent.</summary>
@@ -222,11 +224,13 @@ static unsafe partial class Sockets
         ]);
     }
 
-    /// <summary>The struct sockaddr has no size of its own on Linux, only a family.</summary>
+    /// <summary>The struct sockaddr has no size of its own on Linux, only a family. On macOS its first byte is the size, unless that is 0.</summary>
     static Value AddressAt(byte* address)
     {
         if (address == null)
             return Nil;
+        if (mac)
+            return Bytes(new(address, Math.Max((int)address[0], 2)));
         const int hardwareSize = 11, // sll_halen
             hardware = 12; // sll_addr
         int size = *(ushort*)address switch

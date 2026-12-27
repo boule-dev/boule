@@ -1,4 +1,4 @@
-You asked for /tea over TLSv1.3
+You asked for /tea over TLS
 /O=Boule example/CN=localhost, valid until 2126
 certificate verify failed (self-signed certificate)
 a9f74d1ec36ebdeb2da3f6e5868090cd2a2d20b3dcca7b62f60304b1d3d9ef42
