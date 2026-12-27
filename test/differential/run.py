@@ -3,6 +3,7 @@
 Snippets named uncaught* or stderr* must also write the same to standard error.
 Those named debug* run with --debug.
 Those named full_stdout* or full_stderr* run with that stream on a full disk (/dev/full), and the other one is compared.
+Those named gem_* use gems that come with Ruby, which it does not find with --disable-gems.
 Those named stdin* read on standard input what follows __END__. For all others it is empty.
 
 usage: run.py [snippet name ...]
@@ -26,8 +27,9 @@ def run(name):
     with open("/dev/full", "w") as full:
         if name.startswith("full_"): streams[name.split("_")[1]] = full
         boule = BOULE + ["--debug"] if name.startswith("debug") else BOULE
+        ruby = [a for a in RUBY if a != "--disable-gems"] if name.startswith("gem_") else RUBY
         stdin = cases[name].partition("\n__END__\n")[2] if name.startswith("stdin") else ""
-        return name, *(subprocess.run(c + [str(path)], **streams, input=stdin, encoding="utf8", errors="backslashreplace", timeout=60) for c in (RUBY, boule))
+        return name, *(subprocess.run(c + [str(path)], **streams, input=stdin, encoding="utf8", errors="backslashreplace", timeout=60) for c in (ruby, boule))
 
 passed = lines_ok = lines = 0
 with cf.ThreadPoolExecutor(4) as pool:

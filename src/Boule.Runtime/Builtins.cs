@@ -109,7 +109,7 @@ public static partial class RT
         return !r.IsZero && (r.Sign < 0) != (b.Sign < 0) ? q - 1 : q;
     }
 
-    static (Value, Value) Coerced(Value a, Value b) =>
+    internal static (Value, Value) Coerced(Value a, Value b) =>
         Send(b, "coerce", a).O is RArray { Count: 2 } pair
             ? (pair.Get(0), pair.Get(1))
             : throw Err(CTypeError, "coerce must return [x, y]");
@@ -121,6 +121,15 @@ public static partial class RT
             return Nil;
         var (x, y) = Coerced(a, b);
         return Send(x, "<=>", y);
+    }
+
+    /// <summary>An operator of a number with an operand that has its own idea of numbers.</summary>
+    internal static Value WithOther(string op, Value a, Value b)
+    {
+        if (b.O == null || ClassOf(b).Find("coerce") == null)
+            throw Err(CTypeError, $"{Kind(b)} can't be coerced into {Kind(a)}");
+        var (x, y) = Coerced(a, b);
+        return Send(x, op, y);
     }
 
     static Value IntPow(Value a, Value b)
@@ -144,10 +153,7 @@ public static partial class RT
         if (!IsN(b))
         {
             if (b.O != null && ClassOf(b).Find("coerce") != null)
-            {
-                var (x, y) = Coerced(a, b);
-                return Send(x, op, y);
-            }
+                return WithOther(op, a, b);
             if (op is "<" or ">" or "<=" or ">=")
                 throw Err(
                     CArgumentError,
@@ -216,11 +222,25 @@ public static partial class RT
         };
     }
 
+    static RArray FloatDivMod(double x, double y)
+    {
+        if (y == 0)
+            throw Err(CZeroDiv, "divided by 0");
+        double rest = double.IsInfinity(y) && !double.IsInfinity(x) ? x : x % y,
+            quotient = double.IsInfinity(x) && double.IsFinite(y) ? x : Math.Round((x - rest) / y, MidpointRounding.AwayFromZero);
+        if (y * rest < 0)
+            (rest, quotient) = (rest + y, quotient - 1);
+        return new RArray([FloorOf(quotient), rest]);
+    }
+
+    static Value FloorOf(double x) => double.IsFinite(x) ? Big(new BigInteger(Math.Floor(x))) : throw Err(CFloatDomain, FloS(x));
+
     static double FMod(double a, double b)
     {
-        var r = Math.IEEERemainder(a, b);
-        r = a % b;
-        return r != 0 && (r < 0) != (b < 0) ? r + b : r;
+        if (b == 0)
+            throw Err(CZeroDiv, "divided by 0");
+        var r = a % b; // .NET gives a for an infinite b, as Ruby does
+        return b * r < 0 ? r + b : r;
     }
 
     public static bool Eq(Value a, Value b)
@@ -1481,14 +1501,23 @@ public static partial class RT
             D0(c, "zero?", s => DD(s) == 0);
             D0(c, "positive?", s => DD(s) > 0);
             D0(c, "negative?", s => DD(s) < 0);
-            D1(c, "fdiv", (s, a) => DD(s) / DD(a));
+            D1(c, "fdiv", (s, a) =>
+                IsN(a) ? DD(s) / DD(a)
+                : IsI(s) ? Send(WithOther("fdiv", s, a), "to_f")
+                : WithOther("/", s, a)
+            );
             D1(c, "divmod", (s, a) =>
-                IsI(s) && IsI(a)
-                    ? new RArray([Num("/", s, a), Num("%", s, a)])
-                    : new RArray([Big(new BigInteger(Math.Floor(DD(s) / DD(a)))), Num("%", s, a)])
+                !IsN(a) ? WithOther("divmod", s, a)
+                : IsI(s) && IsI(a) ? new RArray([Num("/", s, a), Num("%", s, a)])
+                : FloatDivMod(DD(s), DD(a))
             );
             D1(c, "div", (s, a) =>
-                IsI(s) && IsI(a) ? Num("/", s, a) : Big(new BigInteger(Math.Floor(DD(s) / DD(a))))
+                !IsN(a) ? IsI(s) ? WithOther("div", s, a)
+                    : Truthy(Send(a, "==", 0L)) ? throw Err(CZeroDiv, "divided by 0")
+                    : Send(WithOther("/", s, a), "floor")
+                : IsI(s) && IsI(a) ? Num("/", s, a)
+                : DD(a) == 0 ? throw Err(CZeroDiv, "divided by 0")
+                : FloorOf(DD(s) / DD(a))
             );
             D1(c, "coerce", (s, a) =>
                 IsI(s) && IsI(a) ? new RArray([a, s]) : new RArray([Send(s, "Float", a), DD(s)])

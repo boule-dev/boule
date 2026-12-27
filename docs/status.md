@@ -18,9 +18,11 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **library/stringio** | 682 / 694 (98.3%) |
 | **library/stringscanner** | 162 / 162 (100%) |
 | **library/date**, **datetime**, **time** | 529 / 529 (100%) |
+| **library/bigdecimal** | 337 / 337 (100%) |
 | **core/set**, **core/data**, **core/math** | 100%, 98.9%, 100% |
-| core/enumerable, core/regexp, core/symbol, core/rational | 89% - 94% |
-| core/kernel, core/module, core/integer, core/float, core/complex, core/comparable, core/matchdata, core/exception | 62% - 85% |
+| core/enumerable, core/regexp, core/symbol, core/rational, core/integer | 89% - 94% |
+| **core/float** | 256 / 261 (98.1%) |
+| core/kernel, core/module, core/complex, core/comparable, core/matchdata, core/exception | 62% - 93% |
 | core/numeric, core/range, core/objectspace, core/gc | 53% - 74% |
 | core/process, core/signal | 43%, 21% |
 | core/enumerator | 283 / 414 (68.4%), of that `lazy` 200 / 201 |
@@ -92,11 +94,12 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
 - The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, `json`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `find`,
-  `forwardable`, `optparse`, `pathname`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `time`, `tsort`, `uri`
-  and `yaml` (not `yaml/store`, which needs `tmpdir`); `set`,
+  `forwardable`, `optparse`, `pathname`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `time`, `tsort`, `uri`,
+  `yaml` (not `yaml/store`, which needs `tmpdir`) and the gem `bigdecimal` 4.0.1; `set`,
   `rational` and the like are always there. Everything else is a LoadError, such as `fileutils`.
   No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
 - `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError. `Date._load` needs Marshal
+- `BigDecimal` cannot be written with Marshal, which is missing
 - `json` 2.18.3: a Float is always written with its shortest digits, where CRuby sometimes writes one more or another last digit. A `to_json`, `on_load` or
   `as_json` cannot `Fiber.yield`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.

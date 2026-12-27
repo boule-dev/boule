@@ -51,5 +51,11 @@ cp "$WORK/ext/strscan/lib/strscan/strscan.rb" "$TO/strscan/strscan.rb"
 cp "$WORK/ext/date/lib/date.rb" "$TO/date.rb"
 cp -R "$WORK/ext/psych/lib/." "$TO"
 cp -R "$WORK/ext/json/lib/." "$TO"
+# bigdecimal comes with Ruby as a gem (gems/bundled_gems has the version)
+BIGDECIMAL=4.0.1
+BIGDECIMAL_SHA256=68a6f373c9344a306444d71cd6af98049b3d8f0645290c7fa03984319ed9834c
+[ -f "$WORK/bigdecimal.tar.gz" ] || curl -fsSL -o "$WORK/bigdecimal.tar.gz" "https://codeload.github.com/ruby/bigdecimal/tar.gz/refs/tags/v$BIGDECIMAL"
+echo "$BIGDECIMAL_SHA256  $WORK/bigdecimal.tar.gz" | sha256sum -c - >/dev/null
+tar -xzf "$WORK/bigdecimal.tar.gz" -C "$TO" --strip-components=2 "bigdecimal-$BIGDECIMAL/lib"
 find "$TO" -type f ! -name '*.rb' -delete
 echo "copied Ruby $VERSION's library to src/Boule.StandardLibrary/cruby"

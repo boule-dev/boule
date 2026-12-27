@@ -5446,3 +5446,43 @@ p writers.map(&:value); done = true; p readers.map(&:value)
 scenes.call
 ### no_new
 [Integer, Float, Symbol, NilClass, TrueClass, FalseClass].each { |c| begin; p c.respond_to?(:new); c.new; rescue NoMethodError => e; puts e.message; end; begin; c.allocate; rescue TypeError => e; puts e.message; end }
+### gem_bigdecimal
+require "bigdecimal"
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+z, o, i, n = BigDecimal(0), BigDecimal(1), BigDecimal::INFINITY, BigDecimal::NAN
+v = %w[0 -0 1 -1 1.5 -2.5 0.1 123456789 1000000000 0.000000001 -98765.4321 3e20 7e-20 999999999.999999999 Infinity -Infinity NaN].map { |s| BigDecimal(s) }
+v.product(v + [3, -7, 10**20, 0.25, 1.0 / 0, 2/3r]).each { |a, b| puts %i[+ - * / quo % remainder div divmod <=> == < >=].map { |m| begin; a.send(m, b).inspect; rescue => e; "#{e.class} #{e.message}"; end }.join(" ") }
+v.product([3, -7, 10**20, 0.25, 2/3r]).each { |a, b| puts %i[+ - * / % div divmod fdiv <=> == <].map { |m| begin; b.send(m, a).inspect; rescue => e; "#{e.class}"; end }.join(" ") }
+v.product([1, 5, 9, 10, 18, 30]).each { |a, d| puts %i[add sub mult div].map { |m| a.send(m, BigDecimal("7.123456789123"), d) }.join(" ") }
+%i[up down half_up half_down ceil floor half_even truncate banker ceiling default].each { |m| puts v.reject(&:infinite?).flat_map { |a| [-10, -9, -1, 0, 1, 9].map { |d| a.round(d, m) } }.join(" ") }
+v.each { |a| puts [a.precision, a.scale, a.precision_scale, a.n_significant_digits, a.exponent, a.split, a.sign, a._dump, a.fix, a.frac, -a, a.abs, a.nonzero?, a.finite?, a.to_f, a._decimal_shift(5), a.hash == (a * 1).hash].inspect; t { a.to_i }; t { a.to_r }; t { a.floor }; t { a.ceil(1) } }
+t { o + nil }; t { o + "1" }; t { o.add("1", 1) }; t { o < nil }; t { o == nil }; t { o <=> "x" }; t { o > "x" }; t { o.coerce(nil) }; t { o.divmod("x") }; t { o.mult(1, -1) }; t { o.round(1, 9) }; t { o.round(1, :x) }; t { o.round(half: 5) }; t { 7.div(o + 1) }; t { { o => 1 }[BigDecimal("1.0")] }
+t { BigDecimal.new(1) }; t { BigDecimal.allocate }; t { o.dup.equal?(o) }; t { Math.sqrt(o * 4) }; t { Rational(o / 4) }; t { "%.3f %d" % [o / 3, o] }; t { [3, o, 0.5, 2r].sort }; t { o + 1i }; t { BigDecimal(2)**0.5 }; t { BigDecimal(3)**-2 }; t { BigDecimal(-8)**3 }; t { BigDecimal(2).sqrt(30) }; t { BigDecimal(-1).sqrt(2) }
+t { BigDecimal.mode(BigDecimal::ROUND_MODE, :up) }; t { o.div(3, 5) }; t { Thread.new { BigDecimal.mode(BigDecimal::ROUND_MODE) }.value }; t { BigDecimal.save_rounding_mode { BigDecimal.mode(BigDecimal::ROUND_MODE, :down); o.div(3, 5) } }; t { BigDecimal.mode(BigDecimal::ROUND_MODE, 20) }; t { BigDecimal.mode(BigDecimal::ROUND_MODE, :half_up) }
+t { BigDecimal.limit(7) }; t { [o / 3, o + BigDecimal("1.23456789"), BigDecimal("1.23456789") * 1] }; t { BigDecimal.save_limit { BigDecimal.limit(2); o / 3 } }; t { BigDecimal.limit(0) }
+BigDecimal.mode(BigDecimal::EXCEPTION_ALL, true); t { o / 0 }; t { z / 0 }; t { i + 1 }; t { i - i }; t { n + 1 }; t { n * 1 }; t { BigDecimal("1e400").to_f }; t { BigDecimal("-1e-400").to_f }; t { BigDecimal("1e99999999999999999999") }; t { BigDecimal("1e9223372036854775000")**2 }; t { BigDecimal("1e-9223372036854775000")**2 }; t { i.divmod(o) }
+### gem_quo_and_remainder
+require "bigdecimal"
+i, b = Float::INFINITY, BigDecimal("Infinity")
+x = [0.1, -7.5, 0.0, Float::NAN, i, 3r/7, -7r/2, 5, -5, 2**70, BigDecimal("1.25"), BigDecimal("-3")]
+y = [2, -3, 0.3, -0.3, i, -i, Float::NAN, 1r/3, -1r/3, BigDecimal("3"), BigDecimal("-0.7"), b, -b, BigDecimal("NaN")]
+x.product(y) { |x, y| p [x, y, *%i[quo remainder].map { |m| begin; x.send(m, y); rescue => e; e.class; end }] }
+### gem_bigdecimal_text
+require "bigdecimal/util"
+def t; r = yield; puts "#{r.inspect} #{r.to_s("F")}"; rescue => e; puts "#{e.class}: #{e.message}"; end
+["1", " 12.5 ", "1_000.5", "1__0", "_1", "1_", ".5", "5.", "-.5e1", "1e", "1e-", "1d3", "1E+2", "0x1", "#5", "1.2.3", "1 2", "", "+Infinity", "-Infinity x", "NaN ", "007.700", "1e_2", "1e2_0", "1._5"].each { |s| puts s.inspect; t { BigDecimal(s) }; t { BigDecimal.interpret_loosely(s) }; t { s.to_d } }
+[nil, true, [], 1r, 1i, 1 + 0i, "1\0", :a].each { |x| t { BigDecimal(x) } }; t { BigDecimal(1/3r, 5) }; t { BigDecimal(0.1, 20) }; t { BigDecimal(1, -1) }; t { BigDecimal(1, exception: 5) }; p BigDecimal("x", exception: false), BigDecimal(nil, exception: false)
+[0.1, 1e23, 5e-324, 1.7976931348623157e308, 123456789.125, -0.0, 0.1 + 0.2].each { |f| t { BigDecimal(f, 0) }; t { BigDecimal(f, 5) }; t { f.to_d(3) } }
+x = BigDecimal("-1234567.891011"); y = BigDecimal("1234567890123e20"); z = BigDecimal("0.00000000012345678901")
+["", "F", "E", "3F", "3E", "+", " F", "+5F", " 4E", "10f", "x"].each { |f| puts [x, y, z, -x, BigDecimal(0), BigDecimal::INFINITY, BigDecimal::NAN].map { |a| a.to_s(f) }.join("|") }
+p x.to_s.encoding, x.to_digits, y.to_digits, x.to_d.equal?(x), 5.to_d, nil.to_d, BigDecimal._load(x._dump) == x, x.to_s(4), 1.5r.to_d(3)
+### gem_bigmath
+require "bigdecimal/math"
+x = BigDecimal("0.7"); [10, 40].each { |n| p BigMath.PI(n), BigMath.E(n), BigMath.log(x, n), BigMath.exp(x * 9, n), BigMath.sin(x * 9, n), BigMath.cos(x, n), BigMath.atan(x, n), BigMath.sqrt(x, n), (x * 9).power(x, n) }
+### float_divmod
+v = [0.0, -0.0, 1.0, -4.2, 4.2, 1e300, 1.0 / 0, -1.0 / 0, 0.0 / 0, 7, -7, 10**20]
+v.product(v).each { |x, y| next if x.is_a?(Integer) && y.is_a?(Integer); puts %i[% divmod div remainder fdiv].map { |m| begin; x.send(m, y).inspect; rescue => e; "#{e.class} #{e.message}"; end }.join(" ") }
+### numbers_with_coerce
+class Meters < Numeric; attr_reader :v; def initialize(v) = @v = v; def coerce(o) = [Meters.new(o), self]; %i[+ / div divmod fdiv <=> % remainder].each { |m| define_method(m) { |o| "#{m} #{v} #{o.v}" } }; def ==(o) = false; def inspect = "#{v}m"; end
+[7, 7.5, 7/2r].each { |x| %i[+ / div divmod % <=>].each { |m| begin; p x.send(m, Meters.new(2)); rescue => e; puts "#{e.class}: #{e.message}"; end } }
+p 7.5.fdiv(Meters.new(2)), Meters.new(3).fdiv(Meters.new(4)), Meters.new(1).inspect, (3/4r).coerce(Complex(5)), (3/4r).coerce(Complex(5, 1)), (7/2r).fdiv(1/3r), (-7/2r).remainder(2), (7/2r).remainder(-2), 7.remainder(-2.5)
