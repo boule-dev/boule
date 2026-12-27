@@ -49,7 +49,8 @@ public static class PackedGems
     /// <param name="key">Names the content.</param>
     /// <param name="files">What Pack returned.</param>
     /// <param name="compiled">Gives the code of a Ruby file, by the gem's full name, the path in the gem, and the path on the disk.</param>
-    public static void Add(string assembly, string key, Func<Stream> files, IReadOnlyList<Gem> gems, Func<string, string, string, Code> compiled)
+    /// <returns>The directory they were unpacked to.</returns>
+    public static string Add(string assembly, string key, Func<Stream> files, IReadOnlyList<Gem> gems, Func<string, string, string, Code> compiled)
     {
         var place = RT.RealPath(Unpack($"{assembly}-{key}", files));
         lock (known)
@@ -77,6 +78,7 @@ public static class PackedGems
             RT.AddLoadPath(directories);
         }
         RT.TellGem();
+        return place;
     }
 
     /// <summary>Makes one stream of files. The paths begin with gems or specifications, like those of an installation.</summary>

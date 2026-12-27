@@ -38,6 +38,16 @@ public sealed class RubyEngine
     }
 
     /// <summary>
+    /// Whether Ruby methods with an RBS type raise a TypeError when an argument or what they return is not of that type. On by default;
+    /// applies to code compiled from then on, so set it before loading any. DLLs built from Ruby projects keep what their project says.
+    /// </summary>
+    public bool RbsChecks
+    {
+        get => Compiler.RbsChecks;
+        set => Compiler.RbsChecks = value;
+    }
+
+    /// <summary>
     /// Runs Ruby code and returns the value of its last expression. Methods, classes and globals it defines stay; its local
     /// variables do not.
     /// </summary>

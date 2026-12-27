@@ -15,7 +15,7 @@
 
 ## RBS
 
-`src/Boule.Build/RbsSchema.g.cs` is generated from the `config.yml` of [RBS](https://github.com/ruby/rbs) 4.4.0, and
+`src/Boule.Verneuil/RbsSchema.g.cs` is generated from the `config.yml` of [RBS](https://github.com/ruby/rbs) 4.4.0, and
 `eng/build-rbs.sh` builds the `librbs` library that ships with Boule. RBS is available under the Ruby license or this one, which
 Boule uses:
 

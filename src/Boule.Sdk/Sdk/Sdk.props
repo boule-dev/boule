@@ -7,6 +7,7 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <EnableDefaultRubyItems Condition="'$(EnableDefaultRubyItems)' == ''">true</EnableDefaultRubyItems>
     <EmbedRubySource Condition="'$(EmbedRubySource)' == ''">true</EmbedRubySource>
+    <RbsChecks Condition="'$(RbsChecks)' == ''">true</RbsChecks>
     <!-- what these would write is C#; the compiler gets the values as options instead -->
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>

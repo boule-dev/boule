@@ -485,6 +485,17 @@ for a million rounds.
 - The prelude and the library carry a stamp made of the Verneuil, Runtime and Loupe module ids, and are not used if it does not match. In
   published builds the .NET runtime itself refuses a mismatched prelude. For all other saved code see the next section.
 
+## RBS types
+
+The Loader reads the RBS comments of a file, if it can have any, and gives each `DefNode` its `MethodTypes`; see [rbs.md](rbs.md) for the rules.
+
+- `Fn.Check` emits a call of `RT.CheckType` where a parameter gets its argument, and at the end of the body for the result, behind the place where all
+  `return`s meet. Code that puts the body of a method elsewhere has to do the same.
+- A `TypeSite` holds the type as text, which a DLL can store. The classes in it are looked up from the method's `Cref` when a value of a
+  class comes that the site does not know yet. It remembers classes that fit; for the first two the check is a comparison.
+- `Compiler.ChecksTypes` decides by file. A library DLL notes the choice for files that have to be compiled from source.
+- `LibraryBuilder` replaces short names of .NET types by the full ones, as the file with the constant may not have run.
+
 ## Compatibility of compiled code
 
 A DLL made from Ruby runs on later versions of Boule without being compiled again. From version 1.0 on this holds within a major
@@ -537,5 +548,5 @@ directory named after its hash, and the compiled files are registered in `RT.Pac
 cannot know that directory. It calls its file `/_gems/<assembly>/<gem>/...`, and `PackedGems.Locate` translates that wherever the runtime gets a file name from
 compiled code: `__dir__`, `require_relative`, backtraces. `__FILE__` is compiled as the `__dir__` of a path below the file.
 
-Which comment belongs to which method follows `RBS::InlineParser`; the comments themselves
+Which comment belongs to which method follows `RBS::InlineParser` (`RbsComments`); the comments themselves
 are parsed by RBS's own C parser, whose syntax tree `RbsAnnotation` decodes with a table generated from RBS's `config.yml`.

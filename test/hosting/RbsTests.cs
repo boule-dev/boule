@@ -1,0 +1,158 @@
+using Boule.Runtime;
+using Xunit;
+
+namespace Boule.Tests;
+
+/// <summary>Methods check their RBS types when they run.</summary>
+[Collection("Ruby")]
+public class RbsTests
+{
+    static readonly RubyEngine Ruby = RubyEngine.Shared;
+    static int count;
+
+    /// <summary>Runs code in a class of its own.</summary>
+    static string Run(string methods, string call) =>
+        Ruby.Eval<string>(
+            $"class Rbs{Interlocked.Increment(ref count)}\n{methods}\nend\no = Rbs{count}.new\n"
+                + $"begin; ({call}).inspect; rescue Exception => e; e.class == TypeError ? e.message : e.class.name + \": \" + e.message; end"
+        );
+
+    [Theory]
+    // positional
+    [InlineData("(Integer) -> void", "(x) = 1", "'a'", "a: x has to be Integer, not String")]
+    [InlineData("(Integer) -> void", "(x) = 1", "nil", "a: x has to be Integer, not nil")]
+    [InlineData("(Integer) -> void", "(x) = 1", "2**70", "1")]
+    [InlineData("(Float) -> void", "(x) = 1", "1", "a: x has to be Float, not Integer")]
+    [InlineData("(Numeric) -> void", "(x) = 1", "1", "1")]
+    [InlineData("(Integer?) -> void", "(x) = 1", "nil", "1")]
+    [InlineData("(bool) -> void", "(x) = 1", "nil", "a: x has to be bool, not nil")]
+    [InlineData("(Integer | String) -> void", "(x) = 1", ":a", "a: x has to be Integer | String, not Symbol")]
+    [InlineData("(Integer, ?String) -> void", "(x, y = nil) = 1", "1", "1")] // the default value is not checked
+    [InlineData("(Integer, ?String) -> void", "(x, y = nil) = 1", "1, nil", "a: y has to be String, not nil")]
+    [InlineData("(Integer, *String) -> void", "(x, *y) = 1", "1, 'a', 2", "a: *y has to be String, not Integer")]
+    [InlineData("(Integer, *String, Symbol) -> void", "(x, *y, z) = 1", "1, 'a', 2", "a: z has to be Symbol, not Integer")]
+    [InlineData("(Integer, *String, Symbol) -> void", "(x, *y, z) = 1", "1, 'a', :b", "1")]
+    [InlineData("(Integer, String) -> void", "(*x) = 1", "1, :a", "a: *x has to be Integer | String, not Symbol")]
+    // keywords and blocks
+    [InlineData("(k: Integer) -> void", "(k:) = 1", "k: 'a'", "a: k: has to be Integer, not String")]
+    [InlineData("(?k: Integer) -> void", "(k: nil) = 1", "", "1")]
+    [InlineData("(k: Integer, **String) -> void", "(k:, **m) = 1", "k: 1, z: 2", "a: **m has to be String, not Integer")]
+    [InlineData("() { () -> void } -> void", "(&b) = 1", "", "a: &b has to be a block, not nil")]
+    [InlineData("() ?{ () -> void } -> void", "(&b) = 1", "", "1")]
+    // results
+    [InlineData("() -> Integer", " = 'a'", "", "a has to return Integer, not String")]
+    [InlineData("() -> nil", " = 1", "", "a has to return nil, not Integer")]
+    [InlineData("() -> void", " = 1", "", "1")]
+    [InlineData("(Integer) -> Integer", "(x)\n[1].each { return 'a' }\nend", "1", "a has to return Integer, not String")]
+    // other types
+    [InlineData("(:a | 1 | \"b\") -> void", "(x) = 1", ":b", "a: x has to be :a | 1 | \"b\", not :b")]
+    [InlineData("(:a | 1 | \"b\") -> void", "(x) = 1", "'b'", "1")]
+    [InlineData("(singleton(Numeric)) -> void", "(x) = 1", "Integer", "1")]
+    [InlineData("(singleton(Numeric)) -> void", "(x) = 1", "String", "a: x has to be singleton(Numeric), not class String")]
+    [InlineData("(Array[Integer]) -> void", "(x) = 1", "['a']", "1")] // only the class counts
+    [InlineData("(Array[Integer]) -> void", "(x) = 1", "{}", "a: x has to be Array[Integer], not Hash")]
+    [InlineData("([Integer, String]) -> void", "(x) = 1", "1", "a: x has to be [Integer, String], not Integer")]
+    [InlineData("({ a: Integer }) -> void", "(x) = 1", "{}", "1")]
+    [InlineData("(^(Integer) -> void) -> void", "(x) = 1", "1", "a: x has to be Proc, not Integer")]
+    [InlineData("(Comparable & Numeric) -> void", "(x) = 1", "'a'", "a: x has to be Comparable & Numeric, not String")]
+    [InlineData("() -> self", " = 1", "", "a has to return self, not Integer")]
+    [InlineData("() -> self", " = dup", "", "")]
+    [InlineData("[T] (T) -> T", "(x) = x", "1", "1")]
+    [InlineData("(_Each[Integer]) -> void", "(x) = 1", "1", "1")] // interfaces only exist in RBS
+    [InlineData("(Rather::Unlikely) -> void", "(x) = 1", "1", "a: x has to be Rather::Unlikely, not Integer (there is no Rather::Unlikely)")]
+    [InlineData("(DotNet::System::DateTime) -> void", "(x) = 1", "DotNet::System::DateTime.Now", "1")]
+    [InlineData("(DotNet::System::DateTime) -> void", "(x) = 1", "'a'", "a: x has to be DotNet::System::DateTime, not \"a\"")]
+    [InlineData("(DotNet::System::Collections::Generic::List[Integer]) -> void", "(x) = 1", "'a'", "a: x has to be DotNet::System::Collections::Generic::List[Integer], not String")]
+    [InlineData("(RubyString) -> void", "(x) = 1", "'a'", "1")]
+    // the names of parameters
+    [InlineData("(Integer n, ?String s) -> void", "(x, y = nil) = 1", "'a'", "a: x has to be Integer, not String")]
+    [InlineData("(Integer x, String z) -> void", "(x, y, z = nil) = 1", "'a', 1, 1", "1")] // one is missing in the type
+    // several signatures
+    [InlineData("(Integer) -> String\n#: (String) -> Integer", "(x) = x", "1", "1")]
+    [InlineData("(Integer) -> String\n#: (String) -> Integer", "(x) = x", ":a", "a: x has to be Integer | String, not Symbol")]
+    public void ChecksEachValue(string type, string method, string arguments, string expected)
+    {
+        var result = Run($"#: {type}\ndef a{method}", $"o.a({arguments})");
+        Assert.Contains(expected, result);
+        if (!expected.StartsWith("a"))
+            Assert.DoesNotContain("has to", result);
+    }
+
+    [Theory]
+    [InlineData("# @rbs x: Integer\ndef a(x) = 1", "o.a('')", "a: x has to be Integer, not String")]
+    [InlineData("# @rbs return: Integer\ndef a = ''", "o.a", "a has to return Integer, not String")]
+    [InlineData("# @rbs *x: Integer\ndef a(*x) = 1", "o.a('')", "a: *x has to be Integer, not String")]
+    [InlineData("# @rbs skip\n#: () -> Integer\ndef a = ''", "o.a", "\"\"")]
+    [InlineData("def a #: Integer\n''\nend", "o.a", "a has to return Integer, not String")]
+    [InlineData("def a(x,\n y #: String\n) #: Integer\n''\nend", "o.a(1, 2)", "a has to return Integer, not String")]
+    [InlineData("#: () -> Integer\n\ndef a = ''", "o.a", "\"\"")] // there is a line between them
+    [InlineData("def a #:nodoc:\n''\nend", "o.a", "\"\"")]
+    [InlineData("#: () -> Integer\nprivate def a = ''\ndef b = a", "o.b", "a has to return Integer, not String")]
+    [InlineData("#: () -> Integer\ndef a = ''", "Fiber.new { o.a }.resume", "a has to return Integer, not String")]
+    [InlineData("# @rbs generic T\n#: (T) -> T\ndef a(x) = x", "o.a(1)", "1")]
+    [InlineData("# @rbs override\ndef a(x) = x", "o.a(1)", "1")]
+    [InlineData("#: call-seq:\ndef a(x) = x", "o.a(1)", "1")]
+    public void FindsTheComments(string methods, string call, string expected) => Assert.Equal(expected, Run(methods, call));
+
+    [Fact]
+    public void AClassThatReplacesAnotherCounts() =>
+        Assert.Equal(
+            "[1, 1]",
+            Run("class In; end\n#: (In) -> void\ndef a(x) = 1", "[o.a(o.class::In.new), (o.class.send(:remove_const, :In); o.class.const_set(:In, Class.new)).new.then { o.a(_1) }]")
+        );
+
+    [Fact]
+    public void DoesNotLoadClasses()
+    {
+        const string Methods = "autoload :Later, '/no/such/file'\n#: (Later | Integer) -> void\ndef a(x) = 1";
+        Assert.Equal("1", Run(Methods, "o.a(1)"));
+        Assert.Equal("a: x has to be Later | Integer, not nil (Later is not loaded yet)", Run(Methods, "o.a(nil)"));
+    }
+
+    [Fact]
+    public void TellsClassesOfTheSameNameApart() =>
+        Assert.Matches(
+            @"^a: x has to be String, not ::String \(String is Rbs\d+::String here\)$",
+            Run("class String; end\n#: (String) -> void\ndef a(x) = 1", "o.a('')")
+        );
+
+    [Fact]
+    public void ErrorsDoNotCallInspect() =>
+        Assert.Matches(
+            @"^a: x has to be singleton\(Integer\), not class Rbs\d+::In$",
+            Run("class In; def self.inspect = raise('no'); end\n#: (singleton(Integer)) -> void\ndef a(x) = 1", "o.a(o.class::In)")
+        );
+
+    [Fact]
+    public void RemembersManyClasses() =>
+        Assert.Equal(
+            "[40, \"a: x has to be Base, not String\", 1]",
+            Run(
+                "class Base; end\nmodule Mark; end\n#: (Base) -> void\ndef a(x) = 1\n#: (Mark) -> void\ndef b(x) = 1\ndef no(m) = (b(m); 0) rescue 1",
+                "all = Array.new(40) { Class.new(o.class::Base) }; [2.times.map { all.sum { |c| o.a(c.new) } }.last, "
+                    + "(o.a('') rescue $!.message), (o.b(''.dup.extend(o.class::Mark)); o.no(''))]"
+            )
+        );
+
+    [Fact]
+    public void ErrorsNameTheMethodAndItsLine()
+    {
+        var e = Assert.Throws<RubyException>(() => Ruby.Eval("#: (Integer) -> void\ndef rbs_line(x)\n  1\nend\nrbs_line('')", "rbs.rb", 10));
+        Assert.StartsWith("rbs.rb:11:in 'Object#rbs_line'", e.RubyBacktrace[0]);
+        Assert.StartsWith("rbs.rb:14:", e.RubyBacktrace[1]);
+    }
+
+    [Fact]
+    public void CanBeTurnedOff()
+    {
+        Ruby.RbsChecks = false;
+        try
+        {
+            Assert.Equal("\"\"", Run("#: () -> Integer\ndef a = ''", "o.a"));
+        }
+        finally
+        {
+            Ruby.RbsChecks = true;
+        }
+    }
+}

@@ -90,6 +90,8 @@ sealed class ExportedType(string name, string path)
 /// <param name="warning">The code of a warning; none for an error.</param>
 sealed class BuildError(string file, int line, int column, string message, string warning = null) : Exception(message)
 {
+    public bool IsAt(string otherFile, int otherLine) => file == otherFile && line == otherLine;
+
     public override string ToString()
     {
         var kind = warning != null ? "warning " + warning : "error BOULE0001";
@@ -111,17 +113,12 @@ sealed class ExportReader
 
     readonly string path;
     readonly byte[] source;
-    readonly int[] lineStarts;
-    readonly Dictionary<int, Comment> comments = new(); // by line
+    readonly RbsComments comments;
     readonly TypeNames names;
     readonly ExportedType root;
     readonly List<BuildError> errors,
         warnings;
     readonly HashSet<DefNode> considered = [];
-
-    /// <param name="Text">Without the #.</param>
-    /// <param name="Trailing">Whether code stands before it on its line.</param>
-    readonly record struct Comment(int Column, string Text, bool Trailing);
 
     ExportReader(
         string path,
@@ -135,23 +132,7 @@ sealed class ExportReader
     {
         (this.path, this.source, this.names, this.root) = (path, source, names, root);
         (this.errors, this.warnings) = (errors, warnings);
-        var starts = new List<int> { 0 };
-        for (int i = 0; i < source.Length; i++)
-            if (source[i] == '\n')
-                starts.Add(i + 1);
-        lineStarts = starts.ToArray();
-        foreach (var (start, length) in found)
-        {
-            if (source[start] != '#') // =begin
-                continue;
-            int line = LineAt(start),
-                first = lineStarts[line - 1];
-            comments[line] = new(
-                start - first,
-                Encoding.UTF8.GetString(source, start + 1, length - 1),
-                source.AsSpan(first, start - first).ContainsAnyExcept(" \t"u8)
-            );
-        }
+        comments = new(source, found);
     }
 
     /// <param name="path">Shown in errors.</param>
@@ -170,12 +151,6 @@ sealed class ExportReader
         var reader = new ExportReader(path, source, comments, names, root, errors, warnings);
         reader.Body(((ProgramNode)program).statements, Scope.Top);
         reader.WarnAboutOthers(program, false);
-    }
-
-    int LineAt(int offset)
-    {
-        int i = Array.BinarySearch(lineStarts, offset);
-        return i < 0 ? ~i : i + 1;
     }
 
     void Body(Node body, Scope scope)
@@ -310,17 +285,8 @@ sealed class ExportReader
     /// <summary>A comment belongs to a method only when no line is between them.</summary>
     void WarnAboutGap(DefNode def)
     {
-        int line = def.Line - 1;
-        while (line > 0 && source.AsSpan(lineStarts[line - 1]..lineStarts[line]).Trim(" \t\r\n"u8).IsEmpty)
-            line--;
-        if (line == def.Line - 1)
-            return;
-        for (; comments.TryGetValue(line, out var c) && !c.Trailing; line--)
-            if (StartsAnnotation(c.Text))
-            {
-                Warn(line, $"this comment does not apply to {def.name}, as there is an empty line between them");
-                return;
-            }
+        if (comments.BeforeGap(def) is { } line)
+            Warn(line, $"this comment does not apply to {def.name}, as there is an empty line between them");
     }
 
     void Warn(int line, string message) => warnings.Add(new(path, line, 1, message, "BOULE0002"));
@@ -645,7 +611,7 @@ sealed class ExportReader
             case "Types::Bases::Void" or "Types::Bases::Nil" when isReturn:
                 return new(NetKind.Void);
             case "Types::ClassInstance":
-                var name = names.Resolve(NameOf(type), scope);
+                var name = names.Resolve(RbsComments.NameOf(type), scope);
                 var of = type.List("args");
                 // the same type as parameter and result, so that what one method returns fits another
                 NetType Element(RbsNode t) =>
@@ -696,89 +662,30 @@ sealed class ExportReader
     static NetType OrNil(NetType t) =>
         t.Kind is NetKind.RubyValue or NetKind.Void ? t : t with { Nullable = true };
 
-    /// <summary>The annotations above a definition, with their lines.</summary>
-    List<(RbsNode Node, int Line)> Annotations(Node definition)
-    {
-        var all = new List<(RbsNode, int)>();
-        int last = definition.Line - 1,
-            first = last;
-        if (!comments.TryGetValue(last, out var bottom) || bottom.Trailing)
-            return all;
-        while (comments.TryGetValue(first - 1, out var c) && !c.Trailing && c.Column == bottom.Column)
-            first--;
-        for (int line = first; line <= last; )
-        {
-            var text = comments[line].Text;
-            int start = line++;
-            if (!StartsAnnotation(text))
-                continue;
-            // an annotation goes on in the lines indented further
-            var whole = new StringBuilder(Strip(text));
-            for (; line <= last && Strip(comments[line].Text) is var more && more.StartsWith(' '); line++)
-                whole.Append('\n').Append(more);
-            if (Parse(whole.ToString(), start, false) is { } node)
-                all.Add((node, start));
-        }
-        return all;
-    }
+    List<(RbsNode Node, int Line)> Annotations(Node definition) => Located(() => comments.Above(definition));
 
-    static string Strip(string comment) => comment.StartsWith(' ') ? comment[1..] : comment;
+    (RbsNode, int)? TrailingType(DefNode def) => Located(() => comments.Behind(def));
 
-    static bool StartsAnnotation(string comment) =>
-        comment.StartsWith(':')
-        || Strip(comment) is var s
-            && s.StartsWith("@rbs")
-            && (s.Length == 4 || !(char.IsLetterOrDigit(s[4]) || s[4] == '_'));
-
-    /// <summary>The return type in <c>def self.pi #: Float</c>.</summary>
-    (RbsNode, int)? TrailingType(DefNode def)
-    {
-        int header = def.parameters is { } p ? LineAt(p.Start + p.Len) : def.Line,
-            end = LineAt(def.Start + def.Len);
-        foreach (int line in new[] { header, end })
-            if (
-                comments.TryGetValue(line, out var c)
-                && c.Trailing
-                && c.Text.StartsWith(':')
-                && Parse(c.Text, line, true) is { Kind: "AST::Ruby::Annotations::NodeTypeAssertion" } a
-            )
-                return (a.Node("type"), line);
-        return null;
-    }
-
-    RbsNode Parse(string text, int line, bool trailing)
+    T Located<T>(Func<T> read)
     {
         try
         {
-            var node = RbsAnnotation.Parse(text, trailing);
-            if (node != null)
-                node.Text = text;
-            return node;
+            return read();
         }
         catch (RbsSyntaxException e)
         {
-            var before = text[..Math.Min(e.Position, text.Length)];
-            throw Error(line + before.Count(c => c == '\n'), "RBS syntax error: " + e.Message);
+            throw Error(e.Line, "RBS syntax error: " + e.Message);
         }
-    }
-
-    /// <summary>The name of a class as written, such as <c>DotNet::System::DateTime</c>.</summary>
-    static string NameOf(RbsNode type)
-    {
-        var space = type.Node("name").Node("namespace");
-        return ((bool)space["absolute"] ? "::" : "")
-            + string.Concat(((object[])space["path"]).Select(s => s + "::"))
-            + type.Node("name")["name"];
     }
 
     static string TextOf(RbsNode type)
     {
         var name = type.Kind[(type.Kind.LastIndexOf(':') + 1)..];
-        return type.Kind == "Types::ClassInstance" && NameOf(type) is var s
+        return type.Kind == "Types::ClassInstance" && RbsComments.NameOf(type) is var s
             ? type.List("args").Length > 0 ? s + "[...]" : s
             : name.ToLowerInvariant();
     }
 
     BuildError Error(int line, string message) =>
-        new(path, line, comments.TryGetValue(line, out var c) ? c.Column + 1 : 1, message);
+        new(path, line, comments.ColumnAt(line), message);
 }

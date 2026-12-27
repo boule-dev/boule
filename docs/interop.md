@@ -139,8 +139,9 @@ a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usu
   loads, wait for a thread that calls its own library: both would wait forever, as in a static constructor in C#. When two threads
   load libraries that use each other, one of them sees the other library as far as it is defined, instead of waiting forever.
 - A process can only load one Ruby DLL of each name, also with several `AssemblyLoadContext`s.
-- Types say what C# may pass, and what Ruby returns is checked on every call: `InvalidCastException` if it is something else,
-  including nil where the type has no `?`.
+- Types say what C# may pass, and what Ruby returns is checked on every call: a `RubyException` with a `TypeError` if it is something else,
+  including nil where the type has no `?`. Methods [check their types](rbs.md) for Ruby callers too, unless the project says
+  `<RbsChecks>false</RbsChecks>`. Then only the generated classes do, and it is an `InvalidCastException`.
   Errors are the same as with `RubyEngine`, and all Ruby code shares the one `RubyEngine.Shared`.
 
 | RBS | parameter | return value |
@@ -195,7 +196,7 @@ DateTime monday = Calendar.NextDay(DateTime.Today, DayOfWeek.Monday);
   way to write `T[]`; that is `DotNet::System::Array[T]`, so `DotNet::System::Array[DotNet::System::Byte]` is `byte[]`.
 - Objects go by reference, structs are copied, as always in .NET. Numbers, strings and `bool` are converted as in
   [Conversions](#conversions): with `DotNet::System::Int32`, C# sees an `int` and Ruby an Integer. If Ruby returns one that does not
-  fit, it is an `InvalidCastException`.
+  fit, it is a `TypeError`.
 - `DotNet::System::String` is a `string` without the second overload for `RubyString`. `DotNet::System::Object` as a return type
   is `object`, where `untyped` is a `RubyValue`.
 - A Ruby Array returned as `List[T]` or `Array[T]` is copied. As an interface such as `IReadOnlyList[T]`, and as plain `Array[T]`, it is

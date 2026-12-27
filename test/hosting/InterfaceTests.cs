@@ -112,7 +112,7 @@ public class InterfaceTests
     {
         var saved = new MemoryStream();
         lock (typeof(Compiler))
-            Compiler.CompileTo(Loader.Parse(System.Text.Encoding.UTF8.GetBytes(source), "case.rb"), "case.rb", saved, name);
+            Compiler.CompileTo(Loader.Parse(System.Text.Encoding.UTF8.GetBytes(source), "case.rb", types: true), "case.rb", saved, name);
         saved.Position = 0;
         return saved;
     }

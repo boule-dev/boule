@@ -61,7 +61,7 @@ public sealed class ConstantPathWriteNode : Node { public Node @target; public N
 public sealed class ConstantReadNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
 public sealed class ConstantTargetNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
 public sealed class ConstantWriteNode : Node { public string @name; public Node @value; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
-public sealed class DefNode : Node { public string @name; public Node @receiver; public Node @parameters; public Node @body; public string[] @locals; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
+public sealed class DefNode : Node { public string @name; public Node @receiver; public Node @parameters; public Node @body; public string[] @locals; internal MethodTypes Types; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
 public sealed class DefinedNode : Node { public Node @value; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
 public sealed class ElseNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
 public sealed class EmbeddedStatementsNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
