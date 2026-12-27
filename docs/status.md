@@ -151,8 +151,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   there are no others, and loses bytes that are not UTF-8. The messages of Boule's own exceptions are UTF-8, where some of CRuby's are US-ASCII, so the bytes
   differ. With `freeze: true`, equal Strings are one object within one `load` only, not shared with other calls or with literals.
   A `marshal_dump`, `_load` or the like cannot `Fiber.yield`
-- `json` 2.18.3: a Float is always written with its shortest digits, where CRuby sometimes writes one more or another last digit. A `to_json`, `on_load` or
-  `as_json` cannot `Fiber.yield`
+- `json` 2.18.3: a `to_json`, `on_load` or `as_json` cannot `Fiber.yield`
 - `zlib` is zlib 1.4 rewritten in C#, and compresses to the same bytes. `GzipReader#each_line` and the other `each` methods without a block remember their
   arguments, which CRuby forgets. An IO object whose `read` or `write` calls `Fiber.yield` does not work with `GzipReader` and `GzipWriter`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
