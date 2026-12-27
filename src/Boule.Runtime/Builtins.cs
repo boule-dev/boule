@@ -886,6 +886,7 @@ public static partial class RT
         D1(prim, "hash", (s, a) => ToHash(a));
         D1(prim, "try_ary", (s, a) => TryAry(a) is { } x ? x : Nil);
         D1(prim, "name", (s, a) => RSymbol.Get(Str(a)));
+        DN(prim, "packed", (s, b, a) => new PackedBlock((Proc)a[0].O, Truthy(a[1])));
         D1(prim, "check_frozen", (s, a) =>
         {
             Fz(a.O);

@@ -169,7 +169,9 @@ class Numeric
 end
 module Enumerable
   # each may yield several values; most methods see them as one array
-  def __each1; each { |*x| yield(x.size > 1 ? x : x[0]) }; end
+  def __each1(&b); each(&Primitive.packed(b, false)); end
+  # the block also learns whether there were several
+  def __each_many(&b); each(&Primitive.packed(b, true)); end
   def __esize; respond_to?(:size) ? __send__(:size) : nil; end
   def to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]) }; r; end
   # what each yields. Array and Hash answer faster unless the program has changed each
