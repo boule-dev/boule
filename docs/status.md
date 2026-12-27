@@ -136,14 +136,19 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   A server that refuses the certificate of a client closes the connection without saying why, and some error messages differ. Groups of ciphers such as
   `HIGH` stand for the usual selection
 - Gems: C extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile them to IL instead, with clang (up to version 22), `make` and an archive that they
-  download the first time. That works on Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer. Boule has about 260 functions of the C API; `racc`, `bcrypt`, `websocket-driver`, `msgpack` and `rbs` work.
+  download the first time. That works on Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer. Boule has about 330 functions of the C API; `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri` work.
+  A C library that a gem brings along, such as libxml2 in `nokogiri`, is compiled as well; `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`). Libraries of the system are not used, not even if they are installed,
+  and neither are environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`. Such a library has a C library of its own:
+  it sees the environment variables as they were when the extension was loaded, and only the changes of the current directory that Ruby makes.
   C code may cast a function for `rb_ensure`, `rb_protect`, `rb_define_method` and the like, but if it calls a function itself through a pointer of another type, that raises an error.
   If more than 0.1 s pass in C between `rb_str_modify_expand` and `rb_str_set_len`, what other threads append to the same String in that time is lost; CRuby lets them wait. A gem that needs
-  others, C++, or a C library of the system is installed without its extension, with a warning, and `require` says so if the gem
+  others, C++, or a C library that it does not bring along is installed without its extension, with a warning, and `require` says so if the gem
   does not work without. After a temporary problem, such as a missing clang, `boule gem pristine NAME` compiles it. Boule does not come with RDoc, so `boule gem install` makes no documents unless `--document` asks for them. The commands are CRuby's RubyGems and Bundler, also for signed gems.
   In other programs, `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`. Their `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
-  both without a platform and for this one, the first is taken, since the second contains a C extension. An installed `psych`, `bigdecimal` or `fiddle`
+  both without a platform and for this one, the first is taken, since the second contains a C extension. `boule gem install` and `boule bundle install` also choose the general variant
+  if the one for this platform is for CRuby, which they see by an upper limit of its `required_ruby_version`; those with a program or a C library, such as `tailwindcss-ruby`, have none. Bundler adds the general variant to `Gemfile.lock`,
+  and leaves the others there. If the file must not change (`BUNDLE_FROZEN`), the variant for CRuby is installed without its extension, with a warning. An installed `psych`, `bigdecimal` or `fiddle`
   is used if it is newer than Boule's, together with the C# that Boule has in place of its C code. It takes longer to start, because its Ruby files are not compiled in advance.
   A newer `io-console` is that C# with the methods that version 0.9 added.
   A newer `json` is used if its C files are compiled for Boule, which `boule gem install` and `boule bundle install` do. It has what is new in that version, but takes 1.2 to 4.5 times as long

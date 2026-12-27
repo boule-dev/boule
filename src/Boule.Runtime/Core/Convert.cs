@@ -23,8 +23,8 @@ public static partial class RT
             && (r.Owner == CKernel ? Truthy(r.CallN(v, null, [RSymbol.Get(n), true])) : AskRespondTo(r, v, n));
     }
 
-    /// <summary>Calls a conversion method if the value has it; null result when it does not or answers nil.</summary>
-    internal static Value? TryConvert<T>(Value v, string method, string type)
+    /// <summary>Calls a conversion method if the value has it; null result when it does not or, if <paramref name="nilFits"/>, answers nil.</summary>
+    internal static Value? TryConvert<T>(Value v, string method, string type, bool nilFits = true)
         where T : RBasic
     {
         if (v.O is T)
@@ -51,13 +51,13 @@ public static partial class RT
             }
         else
             return null;
-        if (r.IsNil)
+        if (r.IsNil && nilFits)
             return null;
         return r.O is T
             ? r
             : throw Err(
                 CTypeError,
-                $"can't convert {Named(v)} to {type} ({Named(v)}#{method} gives {Named(r)})"
+                $"can't convert {Named(v)} to {type} ({Named(v)}#{method} gives {ClassOf(r).Real().Label})"
             );
     }
 
@@ -105,7 +105,7 @@ public static partial class RT
             ? r
             : throw Err(
                 CTypeError,
-                $"can't convert {Named(v)} to Integer ({Named(v)}#to_int gives {Named(r)})"
+                $"can't convert {Named(v)} to Integer ({Named(v)}#to_int gives {ClassOf(r).Real().Label})"
             );
     }
 

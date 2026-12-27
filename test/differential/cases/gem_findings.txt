@@ -12,7 +12,7 @@ Sub.const_get(:X)
 3.times { M.const_get(:B) }; Object.const_get("T"); M.const_get("C", false); Object.const_get("M::A")
 T
 ::T
-p defined?(M::A), defined?(T), M.const_defined?(:A), M.constants, M.const_source_location(:A)[1]
+p defined?(M::A), defined?(T), M.const_defined?(:A), M.constants.sort, M.const_source_location(:A)[1]
 %i[private_constant public_constant deprecate_constant].each { |m| ["q", :"a b", "Q", 5, nil].each { |x| M.send(m, x) rescue p [m, x, $!.class, $!.message, ($!.name rescue 0)] }; p M.send(m) }
 M::A += 1
 M.const_set(:A, 7); M::A

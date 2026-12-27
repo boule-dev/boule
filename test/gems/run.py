@@ -93,20 +93,35 @@ p [have_header('ruby/encoding.h'), have_header('no.h'), have_func('rb_str_new'),
    have_library('m', 'floor'), have_library('nothing'), have_struct_member('struct tm', 'tm_year', 'time.h'), have_type('no_t'), have_macro('INT_MAX', 'limits.h')]
 p [check_sizeof('long'), check_sizeof('void *'), have_const('RUBY_API_VERSION_MAJOR', 'ruby/version.h')]
 $defs << '-DSTEP=2'
+# a C library that the gem brings along, and what its configure would ask
+cc = RbConfig::CONFIG['CC']
+build = File.expand_path('built')
+Dir.mkdir(build)
+{ 'has' => 'strlcpy', 'hasnot' => 'no_such' }.each { |name, f| File.write("#{build}/#{name}.c", "char #{f}(); int main(void) { return #{f}(); }\\n") }
+p %w[has hasnot].map { |x| system("cd #{build} && #{cc} #{x}.c -o #{x} -lm 2>#{x}.log") }, File.executable?("#{build}/has"), File.read("#{build}/hasnot.log")
+system("cd #{build} && #{cc} -O2 -c #{File.expand_path($srcdir)}/library/square.c -o square.o && ar rc libsquare.a square.o") or raise
+p have_library('square', 'square'), find_library('square', 'square', build), have_library('square', 'cube')
+$objs = %w[counter.o count.o other.o]
 create_makefile('counter/counter')
 """,
     "counter/ext/counter/count.h": "long count(const char *s, long length, char c);\n",
     "counter/ext/counter/count.c": "#include \"count.h\"\nlong count(const char *s, long length, char c) { long n = 0; while (length--) n += *s++ == c; return n; }\n",
+    "counter/ext/counter/library/square.c": "long square(long n) { return n * n; }\n",
     "counter/ext/counter/counter.c": """#include <ruby.h>
 #include "count.h"
+long square(long);
+static VALUE square_of(VALUE self, VALUE n) { return LONG2NUM(square(NUM2LONG(n))); }
 static VALUE count_all(VALUE self, VALUE s, VALUE c) {
     StringValue(s);
     if (RSTRING_LEN(c) != 1) rb_raise(rb_eArgError, "%d characters", (int)RSTRING_LEN(c));
     return LONG2NUM(STEP * count(RSTRING_PTR(s), RSTRING_LEN(s), *RSTRING_PTR(c)));
 }
-void Init_counter(void) { rb_define_module_function(rb_define_module("Counter"), "twice", count_all, 2); }
+void Init_counter(void) {
+    rb_define_module_function(rb_define_module("Counter"), "twice", count_all, 2);
+    rb_define_module_function(rb_define_module("Counter"), "square", square_of, 1);
+}
 """,
-    # an assembler file without code for this machine, as bcrypt has one
+    # an assembler file without code for this machine, as bcrypt has one in $objs
     "counter/ext/counter/other.S": "#ifdef __i386__\nnop\n#endif\n.section .note.GNU-stack,\"\",%progbits\n",
     # damaged lengths of what is after the extension
     "damaged.rb": """file = Dir[Gem.user_dir + '/gems/counter-0.1.0/lib/counter/counter.so.dll'][0]
@@ -122,6 +137,26 @@ end
     "broken/lib/broken.rb": "begin\n  require 'broken/broken'\nrescue LoadError\n  BROKEN = :ruby\nend\n",
     "broken/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('broken/broken')\n",
     "broken/ext/broken.c": "#include <ruby.h>\nvoid rb_not_there(void);\nvoid Init_broken(void) { rb_not_there(); }\n",
+    # one that needs xz, as nokogiri does, and one with a library that is compiled for this machine
+    "needy/needy.gemspec": GEMSPEC.format(name="NAME", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "needy/ext/extconf.rb": """require 'mkmf'
+abort 'tar (child): xz: Cannot exec: not found' if ENV['WHAT'] == 'xz'
+File.binwrite('plain.o', "\\x7fELF".ljust(64, "\\0"))
+system('ar rc libplain.a plain.o') or raise
+$LIBPATH << Dir.pwd
+$libs = '-lplain'
+create_makefile('needy')
+""",
+    "needy/ext/needy.c": "#include <ruby.h>\nvoid Init_needy(void) {}\n",
+    # what clang gives its linker: files of the system with and without a directory
+    "needy/linker.rb": """require 'boule/c_compiler'
+C = Boule::CCompiler
+File.write('main.c', 'int main(void) { return 0; }')
+system(C.clang, *C.flags, '-flto', '-c', 'main.c', '-o', 'main.o') or raise
+p system(ld = C.linker, '-m', 'aarch64linux', '-o', 'main', '/usr/lib/aarch64-linux-gnu/Scrt1.o', 'crti.o', 'main.o', '-lc')
+def C.link = 'another'
+p C.linker == ld
+""",
     "compiled/Gemfile": "source 'https://rubygems.org'\ngem 'counter'\n",
     "compiled/app.rb": "require 'bundler/setup'\nrequire 'counter'\np Counter.twice('abca', 'a')\n",
     # the download of the compiler, with an archive that has only one file
@@ -144,6 +179,44 @@ puts C.problem
 File.rename('served/archive', file)
 p 3.times.map { Thread.new { C.problem } }.map(&:value)
 puts File.read("#{C.directory}/rilica/rilica.dll"), Dir.children(File.dirname(C.directory)).size
+""",
+    # a server like rubygems.org. Its gem `variant` has a C extension for CRuby on this platform, and `tool` only a program
+    "index.rb": """require 'rubygems/package'
+require 'fileutils'
+require 'digest'
+local = Gem::Platform.local
+everything = { 'variant' => %w[1.0.0 1.1.0], 'tool' => %w[1.0.0] }
+FileUtils.mkdir_p(%w[served/gems served/info served/quick/Marshal.4.8 making/lib])
+versions = everything.map do |name, numbers|
+  lines = numbers.product(['ruby', local]).map do |version, platform|
+    File.write("making/lib/#{name}.rb", "#{name.upcase} = '#{version} #{platform == local ? :local : :general}'\n")
+    spec = Gem::Specification.new(name, version) do |s|
+      s.summary, s.authors, s.license, s.homepage = 'A test', ['Boule'], 'MIT', 'https://example.com'
+      s.platform, s.files = platform, ["lib/#{name}.rb"]
+      s.required_ruby_version = name == 'variant' && platform == local ? ['>= 3.0', '< 4.1.dev'] : '>= 3.0'
+      if s.required_ruby_version.requirements.size == 2
+        s.files << 'lib/variant.so'
+        File.write('making/lib/variant.so', '')
+      end
+    end
+    file = Dir.chdir('making') { Gem::Package.build(spec) }
+    FileUtils.mv("making/#{file}", 'served/gems')
+    File.binwrite("served/quick/Marshal.4.8/#{spec.full_name}.gemspec.rz", Gem.deflate(Marshal.dump(spec)))
+    needs = spec.required_ruby_version.requirements.map { |x| x.join(' ') }.join('&')
+    "#{spec.full_name.delete_prefix("#{name}-")} |checksum:#{Digest::SHA256.file("served/gems/#{file}").hexdigest},ruby:#{needs}"
+  end
+  File.write("served/info/#{name}", info = ['---', *lines, ''].join("\n"))
+  "#{name} #{lines.map { |x| x[/\\S+/] }.join(',')} #{Digest::MD5.hexdigest(info)}\n"
+end
+File.write('served/versions', "created_at: 2026-01-01T00:00:00Z\n---\n#{versions.join}")
+%w[new_lock old_lock frozen_lock].each do |x|
+  FileUtils.mkdir_p(x)
+  File.write("#{x}/Gemfile", "source ENV['SERVER']\ngem 'variant'\ngem 'tool'\n")
+  File.write("#{x}/app.rb", "require 'bundler/setup'\nrequire 'variant'\nrequire 'tool'\np VARIANT, TOOL\n")
+  next if x == 'new_lock' # the others were written by CRuby
+  File.write("#{x}/Gemfile.lock", "GEM\n  remote: #{ENV['SERVER']}/\n  specs:\n    tool (1.0.0-#{local})\n    variant (1.0.0-#{local})\n\n" \\
+    "PLATFORMS\n  #{local}\n\nDEPENDENCIES\n  tool\n  variant\n\nBUNDLED WITH\n  4.0.0\n")
+end
 """,
     "signed/signed.gemspec": GEMSPEC.format(name="signed", version="1.0.0", more='s.cert_chain, s.signing_key = ["../gem-public_cert.pem"], "../gem-private_key.pem"'),
     "signed/lib/signed.rb": "SIGNED = true\n",
@@ -197,6 +270,14 @@ STEPS = [
     ("decimal", "boule -e 'gem \"bigdecimal\", \"< 2\"'", 1, ["bigdecimal"]),
     ("decimal", "boule -e 'require \"wants\"; load \"app.rb\"'", 0, ["warning: a gem needs bigdecimal (< 2), but Boule uses its own bigdecimal 4.", "nil", '"4.']),
     ("decimal", "boule -e 'gem \"bigdecimal\"; require \"wants\"'", 1, ["because bigdecimal-99.0.0 conflicts with bigdecimal (< 2)"]),
+    # The variant for CRuby is not taken if there is a general one. The one with only a program is
+    (".", "boule -rboule/original_rubygems index.rb && boule gem install --clear-sources --source $SERVER variant tool", 0, ["Successfully installed variant-1.1.0\n", "Successfully installed tool-1.0.0-", "2 gems installed", "!WARNING"]),
+    (".", "boule -e 'require \"variant\"; require \"tool\"; p VARIANT, TOOL'", 0, ['"1.1.0 general"\n"1.0.0 local"\n']),
+    ("new_lock", "export BUNDLE_PATH=vendor; boule bundle install && boule app.rb && cat Gemfile.lock", 0, ["Bundle complete!", "!compiled for CRuby", '"1.1.0 general"\n"1.0.0 local"\n', "variant (1.1.0)", "variant (1.1.0-"]),
+    ("old_lock", "export BUNDLE_PATH=vendor; boule bundle install && boule app.rb && cat Gemfile.lock", 0, ["Bundle complete!", "!compiled for CRuby", '"1.0.0 general"\n"1.0.0 local"\n', "variant (1.0.0)", "variant (1.0.0-"]),
+    ("frozen_lock", "export BUNDLE_PATH=vendor BUNDLE_FROZEN=true; boule bundle install && boule app.rb", 0,
+     ["compiled for CRuby, which Boule cannot use", "`boule bundle lock --add-platform ruby` adds it to Gemfile.lock", '"1.0.0 local"\n"1.0.0 local"\n']),
+    ("frozen_lock", "export BUNDLE_PATH=vendor; boule bundle lock --add-platform ruby && BUNDLE_FROZEN=true boule bundle install && BUNDLE_FROZEN=true boule app.rb", 0, ["!compiled for CRuby", '"1.0.0 general"\n"1.0.0 local"\n']),
     # what the newest psych tests, and CRuby's own version gets wrong
     (".", "boule parser.rb", 0, ["Psych::Exception", '["a"]']),
     ("new", "boule bundle install --local", 0, ["Bundle complete!"]),
@@ -276,12 +357,12 @@ C_STEPS = [
     ("counter", "boule gem build counter.gemspec", 0, ["File: counter-0.1.0.gem"]),
     (".", "boule gem install --local counter/counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING:  counter"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0,
-     ["[true, false, true, false, true, true, false, true, false, true]\n", "\n[8, 8, true]\n"]),
-    (".", "boule -e 'require \"counter\"; p Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["6\n#<ArgumentError: 2 characters>"]),
+     ["[true, false, true, false, true, true, false, true, false, true]\n", "\n[8, 8, true]\n", "\n[true, false]\ntrue\n\"undefined symbol: no_such\\n", "\nfalse\ntrue\nfalse\n"]),
+    (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
     (".", "boule -e 'require \"counter/counter.so\"; p $LOADED_FEATURES.last[/counter.counter.*/]'", 0, ["counter/counter.so"]),
     (".", "boule damaged.rb", 0, ["its end is damaged\n" * 3]),
     (".", "BOULE_CLANG=no-clang boule gem pristine counter && boule -e 'require \"counter\"'", 1, ["counter-0.1.0 is installed without its C extension"]),
-    (".", "boule gem pristine counter && boule -e 'require \"counter\"; p Counter.twice(\"a\", \"a\")'", 0, ["\n2\n"]),
+    (".", "CC=no-cc CFLAGS=--no-such LIBS=-lnothing boule gem pristine counter && boule -e 'require \"counter\"; p Counter.twice(\"a\", \"a\")'", 0, ["\n2\n"]),
     ("compiled", "boule bundle config set --local path vendor/bundle && boule bundle install --local", 0, ["Bundle complete!", "!without its C extension"]),
     ("compiled", "boule app.rb && boule bundle exec boule app.rb", 0, ["4\n4\n"]),
     # Boule's own json is used until a newer one is compiled
@@ -301,6 +382,10 @@ C_STEPS = [
     ("compiled_json/app", "boule -rbundler/setup -rjson -e 'p JSON::VERSION'", 0, ["are not compiled for Boule: json 98.0.0 (Boule uses its own 2.", '"2.']),
     ("broken", "boule gem build broken.gemspec", 0, ["File: broken-0.1.0.gem"]),
     (".", "boule gem install --local broken/broken-0.1.0.gem", 0, ["broken-0.1.0 is installed without its C extension", "gem_make.out", "1 gem installed"]),
+    ("needy", "for x in xz machine; do sed s/NAME/needy-$x/ needy.gemspec > $x.gemspec; WHAT=$x boule gem build $x.gemspec; done", 0, ["File: needy-xz-0.1.0.gem", "File: needy-machine-0.1.0.gem"]),
+    ("needy", "WHAT=xz boule gem install --local needy-xz-0.1.0.gem", 0, ["because the program xz is not installed (on Debian and Ubuntu, it is in the package xz-utils)", "`boule gem pristine needy-xz` compiles it"]),
+    ("needy", "WHAT=machine boule gem install --local needy-machine-0.1.0.gem", 0, ["because cannot find -lplain, compiled for Boule: ", "libplain.a is machine code of this system"]),
+    ("needy", "boule linker.rb", 0, ["true\nfalse\n"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/broken-0.1.0/gem_make.out", 0, ["rb_not_there"]),
     (".", "boule -e 'require \"broken\"; p BROKEN'", 0, [":ruby"]),
 ]
@@ -336,6 +421,7 @@ def run(steps, root):
         tar.add(root / "work/served/rilica", "rilica")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Server, directory=root / "work/served"))
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    env |= {"SERVER": f"http://127.0.0.1:{server.server_port}", "no_proxy": "127.0.0.1"}
     failed = 0
     for directory, command, status, parts in steps:
         if command.endswith("boule bundle install --local") and directory == "app":
@@ -343,7 +429,7 @@ def run(steps, root):
                 (root / "work/app/vendor/cache" / pathlib.Path(name).name).write_bytes((root / "work" / name).read_bytes())
         if command.startswith("boule bundle") and directory == "compiled":
             shutil.copy(root / "work/counter/counter-0.1.0.gem", root / "work/compiled/vendor/cache")
-        more = {"BOULE_C_COMPILER_URL": f"http://127.0.0.1:{server.server_port}", "BOULE_C_COMPILER": "", "no_proxy": "127.0.0.1"} if "/clang " in command else {}
+        more = {"BOULE_C_COMPILER_URL": env["SERVER"], "BOULE_C_COMPILER": ""} if "/clang " in command else {}
         done = subprocess.run(command, shell=True, cwd=root / "work" / directory, env=env | more, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, timeout=120, encoding="utf8", errors="backslashreplace")
         wrong = [p for p in parts if (p[1:] in done.stdout if p[0] == "!" else p not in done.stdout)]

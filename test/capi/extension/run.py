@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Compiles api_test.c and calls_test.c for CRuby and for Boule, and compares what api_test.rb and calls_test.rb print. usage: run.py [NAME SOURCE.c... -- OUTPUT [clang options]]
+Compiles each *_test.c for CRuby and for Boule, and compares what its *_test.rb prints. usage: run.py [NAME SOURCE.c... -- OUTPUT [clang options]]
 
 With arguments it only compiles an extension of others for Boule: OUTPUT/NAME.so.dll, with what it needs next to it.
 
@@ -57,7 +57,7 @@ def main():
         for d in ("ruby", "boule"):
             (t / d).mkdir()
         failed = False
-        for test in ("api_test", "calls_test"):
+        for test in ("api_test", "calls_test", "arguments_test"):
             run("cc", "-shared", "-fPIC", "-w", *headers(), HERE / f"{test}.c", "-o", t / f"ruby/{test}.so")
             compile_for_boule(test, [HERE / f"{test}.c"], t / "boule")
 

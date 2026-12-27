@@ -17,7 +17,12 @@ static unsafe class NativeMemoryUse
 
     internal static bool IsOver => used > limit;
 
-    internal static void Collected() => limit = Math.Max(Least, Volatile.Read(ref used) * 2);
+    /// <param name="partly">Calls that are over soon still keep some. If that raised the limit as much, there would be more to keep each time.</param>
+    internal static void Collected(bool partly)
+    {
+        long now = Volatile.Read(ref used);
+        limit = Math.Max(now + Least, partly ? now + now / 4 : now * 2);
+    }
 
     static nint Count(void* block)
     {

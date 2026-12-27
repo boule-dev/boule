@@ -1,0 +1,30 @@
+### kernel_hash
+p Hash(nil), Hash([]), Hash({ a: 1 }), Kernel.Hash({})
+class Pairs; def to_hash = { b: 2 }; end
+p Hash(Pairs.new)
+h = { c: 3 }
+p Hash(h).equal?(h)
+[5, "a", [1], Object].each { |x| Hash(x) rescue p $! }
+class NoHash; def to_hash = 5; end
+Hash(NoHash.new) rescue p $!
+p Kernel.private_instance_methods.include?(:Hash)
+
+### kernel_conversions_of_a_hash
+p((Integer({ a: 1 }) rescue $!), (Float({ a: 1 }) rescue $!))
+p Integer("x", exception: false), Float("x", exception: false), Integer("z", 36), Integer("1f", 16, exception: false)
+s = "text"
+p String(s).equal?(s), String(1).encoding, String(nil), String(:a), String(1..2)
+class Texty; def to_str = "str"; def to_s = "s"; end
+p String(Texty.new)
+[5, nil, :a, "sub"].each { |x| o = Object.new; o.define_singleton_method(:to_s) { x }; p((String(o) rescue $!.message.sub(/0x\h+/, ""))) }
+class YesArray; def to_ary = true; def to_a = true; def to_hash = false; def to_proc = nil; end
+p(([].concat(YesArray.new) rescue $!), (Array(YesArray.new) rescue $!), (Hash(YesArray.new) rescue $!), ([1].each(&YesArray.new) rescue $!))
+class OnlyToA; def to_a = true; end
+p((Array(OnlyToA.new) rescue $!))
+class Wrong < Numeric; def to_i = nil; def to_f = true; end
+p((Integer(Wrong.new) rescue $!), (Float(Wrong.new) rescue $!), (format("%d", Wrong.new) rescue $!), (format("%f", Wrong.new) rescue $!))
+p((String(BasicObject.new) rescue $!))
+class Hidden; private def to_s = "hidden"; end
+p((String(Hidden.new) rescue $!.class))
+class Gone; undef to_s; end
+p((String(Gone.new) rescue $!))

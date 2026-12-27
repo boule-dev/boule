@@ -36,6 +36,31 @@ module Gem
 
   def self.boule_warn(message) = defined?(Bundler.ui) ? Bundler.ui.warn(message) : DefaultUserInteraction.ui.alert_warning(message)
 
+  # Whether this variant of a gem, for one platform, has a C extension that was compiled for CRuby. The index does not say which files a gem has, but such
+  # a gem fits only the versions of Ruby that it was compiled for, so it has an upper limit. Those with a program or a C library have none.
+  def self.boule_for_cruby?(spec)
+    return false if spec.platform == Platform::RUBY || !Platform.match_spec?(spec) || Boule.__own_instead?(spec.name, spec.version)
+    spec.required_ruby_version&.requirements&.any? { |operator, _| operator.start_with?("<", "~>") } || false
+  end
+
+  class Resolver::InstallerSet
+    prepend(Module.new do
+      # The general variant of the same version is compiled for Boule, so the one for CRuby is left out. Not if a file or another platform is asked for.
+      def find_all(request)
+        found = super
+        return found unless Gem.platforms.include?(Platform::RUBY) && Gem.platforms.include?(Platform.local)
+        general = found.select { |x| x.platform == Platform::RUBY }.map(&:version)
+        newest = general.max
+        found.reject do |x|
+          next if !general.include?(x.version) || x.source.is_a?(Source::SpecificFile)
+          # An old kind of server has to be asked about each version, so that is only done for one
+          next if x.is_a?(Resolver::IndexSpecification) && x.version != newest
+          Gem.boule_for_cruby?(x)
+        end
+      end
+    end)
+  end
+
   class Ext::Builder
     prepend(Module.new do
       # Boule has some of the libraries itself. Boule's C API is not complete, and other gems have Ruby code for Rubies without extensions, so a gem
@@ -51,8 +76,10 @@ module Gem
           end
           begin
             return super unless problem
-          rescue Ext::BuildError
-            problem = "its C files cannot be compiled for Boule, see #{File.join(@spec.extension_dir, "gem_make.out")}"
+          rescue Ext::BuildError => e
+            reason = e.message.match?(/\bxz(?:cat)?\b.*not found/) ? "the program xz is not installed (on Debian and Ubuntu, it is in the package xz-utils)" : e.message[/^cannot (?:find -l|link ).*/]
+            problem = "its C files cannot be compiled for Boule#{", because #{reason}" if reason}, see #{File.join(@spec.extension_dir, "gem_make.out")}"
+            again = "\nAfterwards, `boule #{defined?(Bundler.ui) ? "bundle" : "gem"} pristine #{@spec.name}` compiles it." if reason&.include?("xz")
           end
           Gem.boule_warn("#{@spec.full_name} is installed without its C extension: #{problem}#{again}#{"\nUntil then, Boule goes on with its own #{@spec.name} #{own}." if wins}")
         end
@@ -71,7 +98,9 @@ module Gem
     if Boule.__own_instead?(spec.name, spec.version)
       boule_warn("Boule cannot use #{spec.full_name}, and goes on with its own #{spec.name} #{own}.") if spec.version != Version.new(own)
     elsif built && !wins
-      boule_warn("#{spec.full_name} has a C extension that was compiled for CRuby, which Boule cannot use. It is installed without it.")
+      # Otherwise Bundler takes the general variant. This one may have other dependencies, so it has to be in Gemfile.lock
+      frozen = "\nIf there is a variant that can be compiled, `boule bundle lock --add-platform ruby` adds it to Gemfile.lock." if defined?(Bundler.ui) && Bundler.frozen_bundle?
+      boule_warn("#{spec.full_name} has a C extension that was compiled for CRuby, which Boule cannot use. It is installed without it.#{frozen}")
     end
     Installer.prepend(OwnLaunchers)
     true

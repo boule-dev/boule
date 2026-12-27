@@ -443,7 +443,9 @@ the mark functions of the extensions. Boule can do the second, but not the first
 - **`Collect` can run while other calls are suspended**: C called Ruby code, and that calls C again, or another thread does. Such a call may have
   taken an object from a struct that does not mention it any more. What the structs drop is therefore kept by every suspended call that could have
   seen it (`Frame.Extra`), which is each one that was not yet suspended when C first saw the object (`Born`, `Left`, both by `clock`).
-  When the call returns, it may have stored the object somewhere, so that goes to `recent`.
+  When the call returns, it may have stored the object somewhere, so that goes to `passed`. The next `Collect` gives it to the calls that are suspended then. With
+  several threads there are always some, so an object is passed on only twice (`MostPassed`) if C has not used it since and no struct mentions it: C would have to pass it
+  from call to call through structs all the time and never call a function with it.
 - **`Collect` replaces the old references only when it has asked all mark functions.** .NET can collect at any time, and C may have moved the last
   `VALUE` from a struct that comes late to one that came early.
 - **Free functions** run on a thread of the program, not on that of the finalizers, which only put the object into a queue. Objects that die together can
@@ -472,11 +474,17 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   the checksum of each archive are in that file, so a copy of Boule always uses the same compiler. `BOULE_C_COMPILER` names a directory to use instead, `BOULE_C_COMPILER_URL` another place
   to download from, with the same checksum, and `BOULE_CLANG` another clang. Rilica cannot read the bitcode of a clang that is newer than its libLLVM.
   The archive has the other libraries that libLLVM needs, but not `libstdc++` and `libgcc_s`, so that nothing in it is under the GPL. .NET needs these two as well, so they are there; `problem` looks whether `libstdc++` is new enough.
+- **C libraries that a gem brings along**, such as libxml2, have a `configure` that asks clang for programs, only to see whether they can be linked. `CC` therefore names a linker (`CCompiler.linker`),
+  which calls `link_extension.rb --program`. `ProgramCheck` reads the names in the bitcode with libLLVM and says which functions there are not. That is much faster than compiling to IL, and `configure` runs none
+  of these programs because it is told that it compiles for another machine. pkg-config finds nothing of the system, whose libraries are machine code.
+  `mkmf.rb` also removes `CC`, `CFLAGS` and the like from the environment, since `configure` would prefer them.
+- **Variants of a gem for one platform** contain extensions for CRuby. `Gem.boule_for_cruby?` (`rubygems/defaults/boule.rb`) recognizes them, and `Bundler::GeneralVariant` (`boule/original_bundler.rb`) takes the general one of the same version instead.
 - **When the C files do not compile**, the gem is installed without them. Nothing says beforehand which functions a gem needs, and many gems have Ruby code to use instead.
 - **Installed extensions stay** when Boule changes. So a function of `Api` keeps its name and types, and what `c/boule.c` exports and calls keeps its form. A new export is missing in the old ones.
   `test/capi/signatures.py` compares the types with CRuby's headers, since Rilica only looks at names.
 - **Files.** `x.so.dll` stands for CRuby's `x.so`. `require` looks for it before `x.so`, and `Boule.CApi` is loaded with the first one. The two
   assemblies that it needs, `Rilica.Runtime.dll` and `Rilica.LinuxSyscalls.dll`, are at the end of the same file, or next to it; the C library, musl, is in the extension. C sees 64-bit Linux on every system.
+  This C library has a current directory of its own, so `Dir.chdir` tells each extension (`RT.AfterChdir`).
 - **`Api`** has the functions, under their names in C. Rilica binds them by name, and their machine types have to fit: a `VALUE`, an `ID`, a size and any pointer is a `long`.
   Numbers have CRuby's `VALUE`s, because macros of `ruby.h` compute with them: Integers, most Floats (`Layout.TryFlonum`), `nil`, `true` and `false`. An `ID` is a
   number of Boule's own (`Id`), except for operators with one character.

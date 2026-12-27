@@ -141,7 +141,7 @@ public static partial class RT
                         Warn("conflicting chdir during another chdir block");
                 if (File.Exists(path))
                     throw SystemError(20, "@ chdir_path - " + path); // ENOTDIR
-                Files("@ chdir_path - " + path, () => Directory.SetCurrentDirectory(path));
+                Files("@ chdir_path - " + path, () => GoTo(path));
                 if (nested)
                 {
                     chdirBlocks++;
@@ -156,7 +156,7 @@ public static partial class RT
             lock (chdirLock)
             {
                 chdirBlocks--;
-                Files("@ chdir_restore - " + path, () => Directory.SetCurrentDirectory(path));
+                Files("@ chdir_restore - " + path, () => GoTo(path));
             }
             return Nil;
         });
@@ -184,6 +184,15 @@ public static partial class RT
     static readonly Lock chdirLock = new();
     static int chdirBlocks; // how many chdir { } are running
     static Thread chdirBy;
+
+    /// <summary>The C library of extensions has a current directory of its own.</summary>
+    internal static Action<string> AfterChdir;
+
+    static void GoTo(string path)
+    {
+        Directory.SetCurrentDirectory(path);
+        AfterChdir?.Invoke(Directory.GetCurrentDirectory());
+    }
 
     static string EnvText(Value v, string what)
     {

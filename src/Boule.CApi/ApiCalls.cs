@@ -30,8 +30,14 @@ sealed class CallFrame
     /// </summary>
     internal Value Error;
 
+    /// <summary>The method that this is or is written in, for super. Null in Init_x.</summary>
+    internal Code Home;
+
     /// <summary>The receiver of the method. 0 in Init_x and in a block.</summary>
     internal long Self;
+
+    /// <summary>The last argument is a Hash of keywords.</summary>
+    internal bool Named;
 
     CallFrame(Proc block, CBlock running, string method)
     {
@@ -89,11 +95,15 @@ sealed class CMethod(ExtensionCode code, nint function, int arity, string name) 
 
     public override Value CallN(Value s, Proc b, Value[] a)
     {
+        bool named = false;
         if (a.Length > 0 && a[^1].O is RHash { IsKw: true } keywords)
-            a = keywords.Count == 0 ? a[..^1] : [.. a[..^1], Plain(keywords)];
+        {
+            named = keywords.Count > 0;
+            a = named ? [.. a[..^1], Plain(keywords)] : a[..^1];
+        }
         if (arity >= 0 && a.Length != arity)
             throw ArgErr(a.Length, arity);
-        return ((Extension)code).Call(function, arity, a, s, b, name, Cast);
+        return ((Extension)code).Call(function, arity, a, s, b, name, this, named);
     }
 
     static RHash Plain(RHash keywords)
@@ -108,6 +118,10 @@ sealed class CBlock(ExtensionCode code, nint function, long data) : MN
 {
     readonly Proc outer = CallFrame.Current.Block;
     readonly string method = CallFrame.Current.Method;
+
+    /// <summary>For super: the method it is written in, and its receiver.</summary>
+    internal readonly Code Home = CallFrame.Current.Home;
+    internal readonly Value Receiver = CallFrame.Current.Running?.Receiver ?? (CallFrame.Current.Self == 0 ? Nil : Api.ToRuby(CallFrame.Current.Self));
 
     /// <summary>The thread whose rb_block_call it belongs to, while that runs.</summary>
     internal ThreadObj Iterates;
@@ -137,6 +151,27 @@ public static unsafe partial class Api
         Refresh(n, arguments);
         return v;
     }
+
+    public static int rb_keyword_given_p() => CallFrame.Current.Named ? 1 : 0;
+
+    public static long rb_call_super(int n, long arguments)
+    {
+        var frame = CallFrame.Current;
+        if (frame.Home == null)
+            throw Err(CRuntimeError, "super called outside of method");
+        var (self, a) = (frame.Running?.Receiver ?? ToRuby(frame.Self), ToRuby(n, (long*)arguments));
+        Value v;
+        using (new Outside())
+            v = Un(SuperM(self, frame.Home).CallN(self, frame.Block, a));
+        Refresh(n, (long*)arguments);
+        return ToC(v);
+    }
+
+    /// <summary>Calls initialize, with the block of the method in C.</summary>
+    public static void rb_obj_call_init(long o, int n, long a) => rb_obj_call_init_kw(o, n, a, 0);
+
+    public static void rb_obj_call_init_kw(long o, int n, long a, int keywords) =>
+        Call(o, Id.Of(RSymbol.Get("initialize")), CallFrame.Current.Block, n, (long*)a, keywords != 0);
 
     /// <summary>The last argument is a Hash with keywords.</summary>
     static void AsKeywords(Value[] a)

@@ -1501,7 +1501,7 @@ public static partial class RT
         }
         DA(K, "Integer", 1, 3, (s, b, a) =>
         {
-            var opt = Options(ref a);
+            var opt = a.Length > 1 ? Options(ref a) : null;
             return Quietly(opt, () =>
             {
                 if (a.Length < 2 || a[1].IsNil)
@@ -1517,11 +1517,18 @@ public static partial class RT
         });
         DA(K, "Float", 1, 2, (s, b, a) =>
         {
-            var opt = Options(ref a);
+            var opt = a.Length > 1 ? Options(ref a) : null;
             return Quietly(opt, () => KernelFloat(a[0]));
         });
-        D1(K, "String", (s, a) => V(ToS(a)));
+        D1(K, "String", (s, a) =>
+            TryStrItself(a) ?? (a.O is not RObject ? StrOf(a) : TryConvert<RString>(a, "to_s", "String", nilFits: false) ?? throw Err(CTypeError, $"can't convert {ClassOf(a).Real().Label} into String")));
         D1(K, "Array", (s, a) => TryAry(a) ?? ToA(a));
+        D1(K, "Hash", (s, a) =>
+            a.IsNil || a.O is RArray { Count: 0 }
+                ? new RHash()
+            : ClassOf(a).Is(CHash)
+                ? a // also a .NET dictionary, which to_hash copies
+                : TryConvert<RHash>(a, "to_hash", "Hash") ?? throw Err(CTypeError, $"can't convert {ClassOf(a).Real().Label} into Hash"));
         DN(K, "test", (s, b, a) => TestFile(a));
         D0(K, "gc", s => Nil);
         Cl("Process", null, true);

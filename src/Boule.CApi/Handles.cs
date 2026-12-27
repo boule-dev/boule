@@ -48,8 +48,8 @@ static unsafe class Handles
         public int Start; // its part of Held
         public long Left = long.MaxValue; // when it called Ruby code; not while C runs
 
-        /// <summary>What nothing else keeps alive any more, but C may have in a variable.</summary>
-        public HashSet<RBasic> Extra;
+        /// <summary>What nothing else keeps alive any more, but C may have in a variable. With the number for `passed`.</summary>
+        public Dictionary<RBasic, int> Extra;
     }
 
     /// <summary>What a thread has in C.</summary>
@@ -75,6 +75,13 @@ static unsafe class Handles
     static readonly List<RBasic> recent = [];
     static int round = 1;
     static long recentBytes;
+
+    /// <summary>
+    /// What was in Extra of calls that are over, which may have stored it. The number says how many times in a row the mark functions did not mention it, and C
+    /// did not use it either. With several threads there is always another call that could have it, and after that one the next, so this must end.
+    /// </summary>
+    static readonly Dictionary<RBasic, int> passed = new(ReferenceEqualityComparer.Instance);
+    const int MostPassed = 2;
 
     /// <summary>A function of an extension is called. Only the thread that has the lock may use this class.</summary>
     internal static void Enter(ExtensionCode code)
@@ -116,9 +123,8 @@ static unsafe class Handles
         }
         c.Count = f.Start;
         if (f.Extra != null)
-            foreach (var o in f.Extra) // C can have stored it before it returned
-                if (Find(o) is var slot && slot != null && Remember(o, slot))
-                    recentLimit++; // it is no new object, so no reason to collect sooner
+            foreach (var (o, times) in f.Extra) // C can have stored it before it returned
+                AddOnce(passed, o, times);
         f.Extra = null;
         if (c.Depth == 0)
             callers--;
@@ -132,6 +138,13 @@ static unsafe class Handles
             SeenString.Forget(); // Collect runs C as well
             ExtensionLock.Release();
         }
+    }
+
+    static void AddOnce(Dictionary<RBasic, int> all, RBasic o, int times)
+    {
+        ref int now = ref CollectionsMarshal.GetValueRefOrAddDefault(all, o, out bool known);
+        if (!known || times < now)
+            now = times;
     }
 
     static bool Remember(RBasic o, byte* slot)
@@ -179,7 +192,7 @@ static unsafe class Handles
         var o = Target((byte*)value);
         if (o is null)
             Gone(value);
-        if (o is DataObject)
+        if (o is DataObject || RT.Threads) // with threads, `passed` has to know what C uses
             Hold(o, (byte*)value);
         return o;
     }
@@ -457,20 +470,32 @@ static unsafe class Handles
             Forget(count);
 
             // from here on, nothing of the extensions runs until all is in place
-            bool inside = callers > 0;
-            if (inside)
+            int extra = 0;
+            if (callers > 0)
             {
                 KeepForFrames(roots, marks);
                 foreach (var (d, marked) in found)
                     KeepForFrames(d.Marked, marked);
+                // What is mentioned now goes to the calls only when the structs drop it
+                var mentioned = new HashSet<RBasic>(marks, ReferenceEqualityComparer.Instance);
+                foreach (var (_, marked) in found)
+                    mentioned.UnionWith(marked);
                 foreach (var o in recent)
-                    KeepForFrames(o);
+                    if (!mentioned.Contains(o))
+                        KeepForFrames(o, 1);
+                foreach (var (o, times) in passed)
+                    if (times < MostPassed && !mentioned.Contains(o) && Find(o) is var slot && slot != null && At<int>(slot, Round) != round)
+                        KeepForFrames(o, times + 1);
+                foreach (var c in contexts)
+                    for (int i = 0; i < c.Depth; i++)
+                        extra += c.Frames[i].Extra?.Count ?? 0;
             }
             roots = [.. marks];
             foreach (var (d, marked) in found)
                 d.Marked = marked;
             found.Clear();
             recent.Clear();
+            passed.Clear();
             recentBytes = 0;
             bool back = InUse(dying);
             round++; // what dies from here on has not been seen since
@@ -489,11 +514,11 @@ static unsafe class Handles
                 slotLimit = Math.Max(65536, 2 * used.Count);
                 if (full)
                 {
-                    NativeMemoryUse.Collected();
+                    NativeMemoryUse.Collected(extra > 0);
                     pinnedLimit = Math.Max(LeastPinned, 2 * pinnedBytes);
                 }
             }
-            recentLimit = Math.Max(4096, data.Count + total);
+            recentLimit = Math.Max(4096, data.Count - extra + total); // those will be gone soon
         }
         finally
         {
@@ -520,10 +545,10 @@ static unsafe class Handles
             still.Add(o);
         foreach (var o in before)
             if (!still.Contains(o))
-                KeepForFrames(o);
+                KeepForFrames(o, 1);
     }
 
-    static void KeepForFrames(RBasic o)
+    static void KeepForFrames(RBasic o, int times)
     {
         var slot = Find(o);
         if (slot == null)
@@ -532,7 +557,7 @@ static unsafe class Handles
         foreach (var c in contexts)
             for (int i = 0; i < c.Depth; i++)
                 if (born <= c.Frames[i].Left)
-                    (c.Frames[i].Extra ??= new(ReferenceEqualityComparer.Instance)).Add(o);
+                    AddOnce(c.Frames[i].Extra ??= new(ReferenceEqualityComparer.Instance), o, times);
     }
 
     /// <summary>

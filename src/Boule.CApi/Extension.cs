@@ -47,6 +47,7 @@ sealed unsafe class Extension : ExtensionCode
         try
         {
             LoadNeeded(file);
+            RT.AfterChdir ??= ChangeDirectory;
             var exports = new Context(file).LoadFromAssemblyPath(file).GetExportedTypes().FirstOrDefault(t => t.Name == "Exports")
                 ?? throw new BadImageFormatException("it is no extension for Boule");
             code = new Extension(exports);
@@ -117,6 +118,14 @@ sealed unsafe class Extension : ExtensionCode
             }
     }
 
+    /// <summary>The C library that all extensions share took the current directory when the first one started.</summary>
+    static void ChangeDirectory(string path)
+    {
+        var host = Context.Loaded("Rilica.LinuxSyscalls")?.GetType("Rilica.LinuxSyscalls.LinuxSyscallHost");
+        if (host?.GetProperty("Default").GetValue(null) is { } current)
+            host.GetProperty("CurrentDirectory").SetValue(current, path);
+    }
+
     /// <summary>Every extension can have files of its own next to it, but the API is the one that is running.</summary>
     sealed class Context(string file) : AssemblyLoadContext(Path.GetFileName(file))
     {
@@ -181,7 +190,7 @@ sealed unsafe class Extension : ExtensionCode
     }
 
     [SkipLocalsInit]
-    internal Value Call(nint function, int arity, Value[] a, Value self, Proc given = null, string name = null, bool cast = false)
+    internal Value Call(nint function, int arity, Value[] a, Value self, Proc given = null, string name = null, Code home = null, bool named = false)
     {
         CallFrame.Enter(given, name);
         Handles.Enter(this);
@@ -191,8 +200,10 @@ sealed unsafe class Extension : ExtensionCode
             Convert(a, values);
             if (arity == -2)
                 values[0] = Api.ToC(new RArray(a));
-            long receiver = CallFrame.Current.Self = Api.ToC(self);
-            return Api.ToRuby(cast ? Cast(function, arity, a.Length, values, receiver) : method((void*)function, arity, a.Length, values, receiver));
+            var frame = CallFrame.Current;
+            (frame.Home, frame.Named) = (home, named);
+            long receiver = frame.Self = Api.ToC(self);
+            return Api.ToRuby(home is CMethod { Cast: true } ? Cast(function, arity, a.Length, values, receiver) : method((void*)function, arity, a.Length, values, receiver));
         }
         finally
         {
@@ -219,6 +230,7 @@ sealed unsafe class Extension : ExtensionCode
     internal Value CallBlock(nint function, long about, Value[] a, Proc given, Proc outer, string name, CBlock running)
     {
         CallFrame.Enter(outer, name, running);
+        CallFrame.Current.Home = running.Home;
         Handles.Enter(this);
         try
         {

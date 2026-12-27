@@ -3927,7 +3927,7 @@ public static partial class RT
             if (!q.IsNil)
                 throw Err(
                     CTypeError,
-                    $"can't convert {Kind(v)} to Array ({Kind(v)}#to_a gives {Kind(q)})"
+                    $"can't convert {Kind(v)} to Array ({Kind(v)}#to_a gives {ClassOf(q).Real().Label})"
                 );
         }
         return new([v]);
@@ -4118,7 +4118,7 @@ public static partial class RT
             throw Err(CTypeError, $"no implicit conversion of {Kind(v)} into Proc");
         return Send(v, "to_proc") is { O: Proc made }
             ? made
-            : throw Err(CTypeError, $"can't convert {Kind(v)} to Proc ({Kind(v)}#to_proc gives {Kind(Send(v, "to_proc"))})");
+            : throw Err(CTypeError, $"can't convert {Kind(v)} to Proc ({Kind(v)}#to_proc gives {ClassOf(Send(v, "to_proc")).Real().Label})");
     }
 
     [MethodImpl(256)]

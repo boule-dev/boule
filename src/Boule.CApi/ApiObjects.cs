@@ -294,6 +294,47 @@ public static unsafe partial class Api
 
     public static long rb_io_flush(long io) => Invoke(io, "flush");
 
+    // ---- the functions of Kernel, which convert more than rb_convert_type does
+
+    static long Kernel(string function, long v) => Invoke(ToC(CObject.K["Kernel"].O), function, v);
+
+    public static long rb_Integer(long v) => Kernel("Integer", v);
+
+    public static long rb_Float(long v) => Kernel("Float", v);
+
+    public static long rb_String(long v) => Kernel("String", v);
+
+    public static long rb_Array(long v) => Kernel("Array", v);
+
+    public static long rb_Hash(long v)
+    {
+        long hash = rb_check_hash_type(v); // Kernel#Hash would return a .NET dictionary as it is, which C cannot use as a Hash
+        return ToRuby(hash).IsNil ? Kernel("Hash", v) : hash;
+    }
+
+    // ---- Thread and Range
+
+    public static long rb_thread_current() => Invoke(ToC(CObject.K["Thread"].O), "current");
+
+    public static long rb_thread_local_aref(long thread, long id) => Invoke(thread, "[]", rb_id2sym(id));
+
+    public static long rb_thread_local_aset(long thread, long id, long v) => Invoke(thread, "[]=", rb_id2sym(id), v);
+
+    /// <summary>1 if it is a Range.</summary>
+    public static int rb_range_values(long range, long from, long to, long exclusive)
+    {
+        long Of(string method) => rb_check_funcall(range, Id.Of(RSymbol.Get(method)), 0, 0);
+
+        var o = ToRuby(range);
+        long a, b, x;
+        if (o.O is RRange r)
+            (a, b, x) = (ToC(r.A), ToC(r.B), r.Ex ? Qtrue : Qfalse);
+        else if (ClassOf(o).Label == "Enumerator::ArithmeticSequence" || (a = Of("begin")) == Qundef || (b = Of("end")) == Qundef || (x = Of("exclude_end?")) == Qundef)
+            return 0;
+        (*(long*)from, *(long*)to, *(int*)exclusive) = (a, b, (x & ~Qnil) != 0 ? 1 : 0);
+        return 1;
+    }
+
     // ---- Struct
 
     /// <summary>For rb_struct_define and rb_struct_define_under.</summary>
