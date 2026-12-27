@@ -315,11 +315,21 @@ static class StringIO
             return io.Text == null || io.Position >= io.Text.L ? Nil : (long)io.Text.B[io.Position++];
     }
 
+    /// <summary>A module under IO for classes that are like an IO, where a library can add methods. Ruby code cannot write its name.</summary>
+    internal static RClass Generic(string name)
+    {
+        if (!CIO.K.TryGetValue(name, out var module))
+            CIO.K[name] = module = new RClass("IO::" + name, null, true);
+        return (RClass)module.O;
+    }
+
     public static void Define()
     {
         var c = LibraryClass("StringIO", CObject);
         c.Allocator = c => new StringIOObj(c);
         c.Inc.Add(CEnumerable);
+        c.Inc.Add(Generic("generic_readable"));
+        c.Inc.Add(Generic("generic_writable"));
         c.K["VERSION"] = Frozen(new RString("3.2.0"));
         c.K["MAX_LENGTH"] = (long)int.MaxValue;
 

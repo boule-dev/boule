@@ -487,6 +487,12 @@ and an exception of Ruby is a .NET exception that passes the functions of C. `te
   interrupt it without losing a status. All children are reaped there.
 - A popen `IoFile` knows its process (`Child`), and closing it waits. `popened` remembers the processes of IOs that nobody closes, and the
   next popen reaps them.
+- What the program writes to a terminal goes there at once, also without a line end (`IoFile.IsScreen`, `StandardStream.Terminal`).
+- A terminal can be set up so that `read` returns without input, after some time or at once (`VMIN` 0, as in `getch(min: 0)`). `poll` does not know that and
+  would wait on. So `UnixStream` asks `Terminal.Patience` before it waits. If the IO has a `timeout`, too, the shorter one ends the wait. CRuby only
+  looks at `timeout` then.
+- `Terminal.cs` has the numbers and structs of terminals, `Console.cs` and `lib/io/console.rb` of the standard library have `io/console`. `test/console` runs it in a
+  pseudoterminal and compares with CRuby what the terminal shows and the modes in which it is left.
 - Methods that only raise NotImplementedError are marked `Code.Unimplemented`, and `respond_to?` does not see them.
 
 Sockets are in `Sockets.cs`, `SocketNames.cs` (names and addresses) and `socket.so.rb` of the standard library. CRuby's own `socket.rb` is on top.

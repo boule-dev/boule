@@ -1,0 +1,1 @@
+This program has no terminal, for example because it runs in a pipeline.
