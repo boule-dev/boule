@@ -701,6 +701,7 @@ The Loader reads the RBS comments of a file, if it can have any, and gives each 
   class comes that the site does not know yet. It remembers classes that fit; for the first two the check is a comparison.
 - `Compiler.ChecksTypes` decides by file. A library DLL notes the choice for files that have to be compiled from source.
   For gems that are not to be checked, `GemDirectories` finds the gem of a file: `Gem` and `Bundler` tell it the directory of each gem in use.
+- A type in an installed gem that names no class is only found when a value does not fit. The site keeps nothing about it, as the class may come later.
 - `LibraryBuilder` replaces short names of .NET types by the full ones, as the file with the constant may not have run.
 
 ## Compatibility of compiled code

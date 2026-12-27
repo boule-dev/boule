@@ -34,6 +34,10 @@ public static partial class GemDirectories
         return Installed().Match(file) is { Success: true } found ? found.Groups["name"].Value : null;
     }
 
+    /// <summary>Whether a file is from a gem that somebody else wrote. One with `path:` is taken for a part of the project, unless it is packed into a DLL.</summary>
+    public static bool IsInstalled(string file) =>
+        file != null && (file.StartsWith(PackedGems.Prefix, StringComparison.Ordinal) || Installed().IsMatch(file));
+
     /// <summary>
     /// Where RubyGems and Bundler put gems, for files that a program finds without them: gems/rack-3.2.4-java/ and bundler/gems/rack-0123456789ab/. A
     /// name can contain a hyphen and a digit, too, so what follows it has to be a whole version, and a platform starts with a letter.

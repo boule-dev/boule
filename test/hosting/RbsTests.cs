@@ -220,6 +220,87 @@ public class RbsTests
         }
     }
 
+    /// <summary>Runs code of a file in a directory, where it is the body of a class.</summary>
+    static string RunFrom(string directory, string methods, string call)
+    {
+        var root = Directory.CreateTempSubdirectory("boule").FullName;
+        try
+        {
+            var file = Path.Combine(Directory.CreateDirectory(Path.Combine(root, directory)).FullName, "cart.rb");
+            var name = $"Rbs{Interlocked.Increment(ref count)}";
+            File.WriteAllText(file, $"class {name}\n{methods}\nend\n");
+            return Ruby.Eval<string>($"load '{file}'; o = {name}.new; begin; ({call}).inspect; rescue TypeError => e; e.message; end");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+
+    [Theory]
+    // a type that does not exist: only this place is not checked
+    [InlineData("(Unlikely) -> void", "1", "1")]
+    [InlineData("(Unlikely?) -> void", "1", "1")]
+    [InlineData("(Integer | Unlikely) -> void", "''", "1")]
+    [InlineData("(Array[Integer] | Rather::Unlikely) -> void", "''", "1")]
+    [InlineData("(Unlikely[Integer]) -> void", "1", "1")]
+    [InlineData("(singleton(Unlikely)) -> void", "Integer", "1")]
+    [InlineData("(DotNet::System::Unlikely) -> void", "1", "1")]
+    [InlineData("(untyped) -> Unlikely", "1", "1")]
+    [InlineData("(Unlikely) -> String", "1", "a has to return String, not Integer")]
+    [InlineData("(String) -> Unlikely", "1", "a: x has to be String, not Integer")]
+    // others
+    [InlineData("(String) -> void", "1", "a: x has to be String, not Integer")]
+    [InlineData("(Wait) -> void", "1", "a: x has to be Wait, not Integer (Wait is not loaded yet)")]
+    [InlineData("(Wait::Unlikely) -> void", "1", "1")] // which cannot be known
+    [InlineData("(DotNet::System::Collections::Generic::List[Integer]) -> void", "1", "*")]
+    public void LeavesOutTypesThatDoNotExistInGems(string type, string argument, string result)
+    {
+        var methods = $"autoload :Wait, '/no/such/file'\n#: {type}\ndef a(x) = 1";
+        var got = RunFrom("gems/cart-1.0/lib", methods, $"o.a({argument})");
+        if (result == "*")
+            Assert.StartsWith("a: x has to be", got);
+        else
+            Assert.Equal(result, got);
+        if (type.Contains("Unlikely"))
+            Assert.Contains(" has to ", RunFrom("gems/cart/lib", methods, $"o.a({argument})")); // of the project
+    }
+
+    [Theory]
+    [InlineData("nil", false)]
+    [InlineData("false", false)]
+    [InlineData("true", true)]
+    public void WarnsOnceOfEachTypeThatDoesNotExistInAGem(string verbose, bool warns)
+    {
+        // small and called in several places, so its code is in all of these, too
+        var methods = "#: (Unlikely, Integer | Rather::Unlikely | No) -> Unlikely\ndef a(x, y)\n  1\nend\n"
+            + "def b = a(1, 2)\ndef c = [1, 2].each { a(1, '') }\ndef d = 200.times.map { Thread.new { 3.times { a(1, '') } } }.each(&:join)";
+        var printed = RunFrom(
+            "gems/cart-1.0/lib",
+            methods,
+            $"(require 'stringio'; old = $stderr, $VERBOSE; $stderr = StringIO.new; $VERBOSE = {verbose}\n"
+                + "begin; o.b; o.c; o.d; Fiber.new { o.b; o.c }.resume; o.a(1, 2); $stderr.string.gsub(/^.*\\//, ''); ensure; $stderr, $VERBOSE = old; end)"
+        );
+        string[] expected =
+        [
+            "cart.rb:3: warning: RBS: there is no Rather::Unlikely and no No; y of a is not checked until it exists",
+            "cart.rb:3: warning: RBS: there is no Unlikely; what a returns is not checked until it exists",
+            "cart.rb:3: warning: RBS: there is no Unlikely; x of a is not checked until it exists",
+        ];
+        Assert.Equal(warns ? expected : [], printed.Trim('"').Split("\\n", StringSplitOptions.RemoveEmptyEntries).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void ChecksTypesInGemsOnceTheyExist() =>
+        Assert.Equal(
+            "[1, 1, \"a: x has to be Later, not Integer\", 1]",
+            RunFrom(
+                "gems/cart-1.0/lib",
+                "#: (Later) -> void\ndef a(x) = 1",
+                "r = [o.a(1), o.a(1)]; c = o.class.const_set(:Later, Class.new); [*r, (o.a(1) rescue $!.message), o.a(c.new)]"
+            )
+        );
+
     [Theory]
     [InlineData("#: [Value]\nclass In", "Value", true)]
     [InlineData("#: [K = Hash[String, Integer], out V < Object]\n# text\nmodule In", "V", true)]
