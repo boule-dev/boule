@@ -84,8 +84,8 @@ public static partial class RT
     /// </summary>
     static readonly HashSet<string> opaque =
     [
-        "Enumerator", "Enumerator::Yielder", "Enumerator::Generator", "Rational", "Complex", "Binding", "MatchData", "Module",
-        "Encoding", "Thread::Backtrace::Location",
+        "Enumerator", "Enumerator::Yielder", "Enumerator::Generator", "Enumerator::Producer", "Rational", "Complex", "Binding", "MatchData",
+        "Module", "Encoding", "Thread::Backtrace::Location",
     ];
 
     static bool IsOpaque(RClass c)

@@ -2783,6 +2783,22 @@ public static partial class RT
                     && missing.Owner != CKernel
                     && Truthy(missing.CallN(v, null, [RSymbol.Get(name), false]));
 
+    /// <summary>
+    /// Whether an object has a method, also a private one. Works for a BasicObject. For methods that CRuby calls only if there is one.
+    /// </summary>
+    static bool Answers(Value v, string name)
+    {
+        var own = OwnRespondTo(v);
+        if (own != null && !Truthy(own.CallN(v, null, own.Arity == 1 ? [RSymbol.Get(name)] : [RSymbol.Get(name), true])))
+            return false;
+        var c = ClassOf(v);
+        return c.Find(name) != null
+            || c.Find("respond_to_missing?") is { } missing
+                && missing.Owner != CKernel
+                && Truthy(missing.CallN(v, null, [RSymbol.Get(name), true]))
+            || own != null && c.Find("method_missing") is { } any && any.Owner != CBasic;
+    }
+
     /// <summary>The respond_to? of a class or object that replaces the one of Kernel, otherwise null.</summary>
     static Code OwnRespondTo(Value v) =>
         ClassOf(v).Find("respond_to?") is { } m && m.Owner != CKernel ? m : null;

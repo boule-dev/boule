@@ -1,0 +1,9 @@
+7 days: Mon Tue Wed Thu Fri Sat Sun
+1=Mon 2=Tue 3=Wed 4=Thu 5=Fri 6=Sat 7=Sun 
+[1, 2, 3, 10, 20, 21]
+A1 A2 B1 B2 
+[[1, :top], [1, :bottom], [2, :top]]
+powers: 1 2 4 8 16 32 64 128
+collatz: 6 3 10 5 16 8 4 2 1
+[1, 2, 3, 4, 5, 8, 9]
+5 15 35
