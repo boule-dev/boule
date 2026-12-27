@@ -1,0 +1,324 @@
+### raw
+p slave.echo?
+p slave.raw { |io| p io.equal?(slave), slave.echo?; slave.print "def\n"; p master.gets; :result }
+p slave.echo?
+slave.print "ghi\n"
+p master.gets
+### raw_bang
+p slave.raw!.equal?(slave)
+slave.print "foo\n"
+p master.gets
+p slave.cooked!.equal?(slave)
+slave.print "foo\n"
+p master.gets, slave.echo?
+### cooked
+slave.raw do
+  p slave.echo?
+  slave.cooked { p slave.echo?; slave.print "def\n"; p master.gets }
+  p slave.echo?
+end
+p slave.echo?
+### echo
+master.print "a\n"
+sleep 0.1
+p master.gets, slave.gets
+slave.echo = false
+p slave.echo?
+master.print "b\n"
+slave.print "c\n"
+p master.gets, slave.gets
+slave.echo = 1
+p slave.echo?
+slave.noecho { p slave.echo? }
+p slave.echo?, (slave.echo = nil)
+### getch_min
+p slave.getch(min: 0)
+p slave.raw(min: 0) { slave.read(3) }
+master.print "xyz"
+sleep 0.1
+p slave.getch(min: 0), slave.getch, slave.getch(min: 1)
+p slave.getch(min: 0)
+Thread.new { sleep 0.1; master.print "é" }
+p slave.getch
+### getch_time
+t = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+p slave.getch(min: 0, time: 0.3)
+p (Process.clock_gettime(Process::CLOCK_MONOTONIC) - t).between?(0.25, 1)
+Thread.new { sleep 0.2; master.print "ab" }
+p slave.getch(min: 0, time: 2), slave.getch(time: 1)
+p slave.getch(min: 0, time: 1r / 10)
+p slave.raw(min: 2) { Thread.new { master.print "1"; sleep 0.1; master.print "2" }; slave.readpartial(10) }
+### raw_min_reads
+slave.raw(min: 0, time: 0.1) do
+  p slave.gets, slave.read, slave.getbyte, slave.eof?
+  (slave.readpartial(3)) rescue p $!.class
+  p slave.read(0), slave.each_char.to_a
+  master.print "q"
+  p slave.getc, slave.getc
+end
+### timeout_wins
+slave.timeout = 0.1
+slave.getch(min: 0, time: 5) rescue p $!.class
+p slave.echo?
+### getch_thread
+t = Thread.new { slave.getch }
+sleep 0.2
+p slave.echo?
+t.kill.join
+p slave.echo?
+t = Thread.new { slave.getch rescue p $!.class }
+sleep 0.2
+t.raise "x"
+t.join
+p slave.echo?
+### getch_screen
+#> "ready", "a"
+#> "ready", "\x03"
+#> "ready", "\x1b[A"
+3.times { print "ready\r\n"; p $stdin.getch }
+p $stdin.getch(min: 0), IO.console.getch(min: 0), $stdin.getch, $stdin.getch(min: 0)
+### getch_intr
+#> "ready", "\x03"
+puts "ready"
+begin
+  $stdin.getch(intr: true)
+rescue Interrupt
+  p $!.class
+end
+p $stdin.echo?
+### interrupted
+#> "ready", "\x03"
+begin
+  $stdin.noecho { puts "ready"; sleep }
+ensure
+  p $stdin.echo?
+  exit! 3
+end
+### bad_options
+def try = p((yield))
+def try
+  p yield
+rescue Exception => e
+  puts "#{e.class}: #{e.message}"
+end
+try { slave.raw(bad: 0) {} }
+try { slave.raw(1) {} }
+try { slave.raw! 2 }
+try { slave.getch(intr: 3) }
+try { slave.getch(min: "x") }
+try { slave.getch(time: "x") }
+try { slave.getch(min: 2**40) }
+try { slave.getpass(1) }
+try { slave.getpass("a\0b") }
+try { slave.console_mode = 3 }
+try { slave.winsize = 3 }
+try { slave.winsize = [1, 2, 3] }
+try { slave.winsize = nil }
+try { slave.winsize = [1, "a"] }
+try { slave.goto(1) }
+try { slave.goto(nil, 1) }
+try { slave.goto(2**32, 1) }
+try { slave.cursor = 3 }
+try { slave.cursor = [1] }
+try { slave.erase_line(3) }
+try { slave.erase_line(-1) }
+try { slave.erase_line("a") }
+try { slave.erase_screen(4) }
+try { slave.cursor_up(nil) }
+try { slave.scroll_forward("1") }
+try { slave.pressed?(1) }
+try { slave.check_winsize_changed {} }
+try { IO.console(1) }
+try { IO.console(nil) }
+try { IO.console(:nope) }
+try { IO::ConsoleMode.new }
+p slave.respond_to?(:pressed?), slave.respond_to?(:check_winsize_changed)
+### raised_inside
+begin
+  slave.raw { raise "x" }
+rescue => e
+  p e, slave.echo?
+end
+p catch(:a) { slave.raw { throw :a, 5 } }, slave.echo?
+p [1].each { slave.raw { break 7 } }, slave.echo?
+### closed_inside
+begin
+  slave.raw { slave.close; 3 }
+rescue => e
+  p e
+end
+begin
+  slave.echo?
+rescue => e
+  p e
+end
+### not_a_terminal
+null = File.open(IO::NULL, "r+")
+r, w = IO.pipe
+[[null, "null"], [r, "pipe"]].each do |io, name|
+  [:raw!, :cooked!, :echo?, :console_mode, :winsize, :iflush, :oflush, :ioflush, :beep, :ttyname, :getch, :cursor, :raw, :noecho].each do |method|
+    p [name, method, io.__send__(method) { 1 }]
+  rescue SystemCallError, IOError => e
+    puts "#{name} #{method} #{e.class}: #{e.message.sub(/\d+/, "N")}"
+  end
+  begin
+    io.echo = true
+  rescue => e
+    p e
+  end
+  begin
+    io.winsize = [1, 2]
+  rescue => e
+    p e
+  end
+end
+### mode
+mode = slave.console_mode
+p mode.class, mode, IO::ConsoleMode::VERSION, IO::ConsoleMode::VERSION.frozen?, mode.methods(false), IO::ConsoleMode.instance_methods(false).sort
+raw = mode.raw
+p raw.class, raw.equal?(mode), mode.raw!.equal?(mode)
+slave.console_mode = raw
+p slave.echo?
+mode = mode.dup
+mode.echo = true
+slave.console_mode = mode
+p slave.echo?
+slave.console_mode = raw.raw(min: 0)
+p slave.getc
+p mode.raw(intr: true, time: 1).class
+### winsize
+p slave.winsize, (slave.winsize = [80, 25]), slave.winsize, master.winsize
+master.winsize = [100, 40, 1, 2]
+p slave.winsize
+slave.winsize = [-1, 65537]
+p slave.winsize
+slave.winsize = [nil, 3.7]
+p slave.winsize
+p $stdout.winsize, $stdin.winsize, IO.console.winsize
+### size
+require "io/console/size"
+p IO.console_size, IO.default_console_size
+### flush
+master.print "a"
+p slave.iflush.equal?(slave)
+master.print "b\n"
+p slave.gets
+master.print "a"
+p slave.ioflush.equal?(slave), slave.oflush.equal?(slave)
+master.print "b\n"
+p slave.gets
+### controls
+slave.raw!
+{ goto: [2, 3], goto_column: [4], cursor_up: [1], cursor_down: [2], cursor_left: [3], cursor_right: [4], erase_line: [1], erase_screen: [3],
+  scroll_forward: [2], scroll_backward: [3], clear_screen: [], beep: [] }.each do |name, arguments|
+  p slave.__send__(name, *arguments).equal?(slave)
+  sleep 0.02 # until all of it is there
+  p master.readpartial(100)
+end
+p (slave.cursor = [1, 2])
+sleep 0.1
+p master.readpartial(100)
+slave.cursor_up(-2)
+slave.cursor_down(0)
+slave.scroll_forward(-1)
+slave.scroll_forward(0)
+slave.goto(-1, -5)
+slave.goto(1.9, 2)
+slave.erase_line(nil)
+sleep 0.1
+p master.readpartial(100)
+### cursor
+#> "\x1b[6n", "\x1b[12;34R"
+#> "\x1b[6n", "\x1b[12R"
+#> "\x1b[6n", "\x1b[1;2;3R"
+#> "\x1b[6n", "x"
+#> "\x1b[6n", "\x1b[5;6x"
+#> "\x1b[6n", "\x1b[;R"
+6.times { p IO.console.cursor }
+### getpass
+#> "> ", "secret\n"
+#> "again", "asdf\x04\x04"
+#> "stdin", "s p\r\n"
+#> "third", "\x04"
+p IO.console.getpass("> ")
+p IO.console.getpass("again")
+p $stdin.getpass("stdin")
+p $stdin.gets
+p $stdin.getpass("third")
+### getpass_interrupted
+#> "> ", "sec\x03"
+begin
+  IO.console.getpass("> ")
+rescue Interrupt
+  p $stdin.echo?
+end
+### getpass_nil
+#> "ready", "x\n"
+print "ready"
+p $stdin.getpass
+### console
+c = IO.console
+p c, c.class, c.sync, c.equal?(IO.console), c.equal?(File.console), c.fileno > 2, c.tty?, c.lineno, c.close_on_exec?
+c.close
+p IO.console.equal?(c), IO.console.closed?
+p IO.console(:close), IO.console(:tty?), IO.console(:clone, freeze: true).frozen?
+p IO.console(:winsize), IO.console(:puts, 1, 2)
+### subclass
+class Mine < File; end
+p Mine.console.class
+p IO.console.class
+### detached
+Process.setsid rescue p $!
+p IO.console.class
+### ttyname
+p $stdin.ttyname == $stdout.ttyname, $stdin.ttyname.start_with?("/dev/"), $stdin.ttyname.frozen?, $stdin.ttyname.encoding, slave.ttyname != $stdin.ttyname
+### popen
+IO.popen("cat", "r+") do |io|
+  io.echo? rescue p $!.class
+  io.raw { } rescue p $!
+end
+### stringio
+require "stringio"
+io = StringIO.new(+"abc\ndef\nghi")
+p StringIO.ancestors.take(4), io.getch, io.getpass, io.getpass("x"), io.string
+io.getch(min: 1) rescue p $!
+io.getpass(1) rescue p $!
+io.getpass(1, 2) rescue p $!
+io.getpass("a\0") rescue p $!
+p StringIO.new.getpass, StringIO.new.getch
+### left_raw
+$stdin.raw!
+### left_noecho
+$stdin.echo = false
+system("true")
+`true`
+### fiber
+f = Fiber.new { slave.raw { Fiber.yield slave.echo?; 3 } }
+p f.resume, slave.echo?, f.resume, slave.echo?
+### methods
+p (IO.instance_methods(false) & %i[raw raw! cooked cooked! getch echo= echo? console_mode console_mode= noecho winsize winsize= iflush oflush ioflush
+  beep goto cursor cursor= cursor_up cursor_down cursor_left cursor_right goto_column erase_line erase_screen scroll_forward scroll_backward
+  clear_screen pressed? check_winsize_changed getpass ttyname]).size
+p IO.constants.grep(/Con/), IO.console.singleton_methods, $".grep(/console/).size
+p %i[raw getch getpass winsize= goto].map { |m| IO.instance_method(m).arity }, IO.method(:console).arity
+### switch
+#> "ready", "a"
+# children share the terminal
+$stdin.raw { system("stty -a | grep -o -- -icanon"); puts "ready\r"; p $stdin.getc }
+system("stty -a | grep -o -- icanon")
+### written_at_once
+#> "a", "1"
+#> "b", "2"
+#> "c", "3"
+#> "d", "4"
+# also without a newline, or somebody would wait for a question that does not appear
+r = Thread.new { 4.times.map { IO.select([$stdin]); $stdin.raw { $stdin.sysread(1) } } }
+$stdin.raw!
+print "a"
+sleep 0.3
+$stderr.print "b"
+sleep 0.3
+File.open("/dev/tty", "w") { |f| f.write "c"; sleep 0.3 }
+$stdout.dup.print "d"
+p r.value
+$stdin.cooked!

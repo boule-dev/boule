@@ -39,6 +39,22 @@ FILES = {
     "decimal/wants.gemspec": GEMSPEC.format(name="wants", version="0.1.0", more='s.add_dependency "bigdecimal", "< 2"'),
     "decimal/lib/wants.rb": "require 'bigdecimal'\n",
     "decimal/app.rb": "require 'bigdecimal'\np defined?(FROM_GEM) && FROM_GEM, BigDecimal::VERSION, BigDecimal('1e-10').round(0, :up)\n",
+    "console/io-console.gemspec": GEMSPEC.format(name="io-console", version="0.9.6", more='s.extensions = ["ext/extconf.rb"]'),
+    "console/ext/extconf.rb": "raise 'must not run'\n",
+    "console/app.rb": """gem 'io-console'
+require 'io/console'
+r, w = IO.pipe
+p IO::Console::Mode
+begin
+  r.console_input_events
+rescue NotImplementedError => e
+  p e.class
+end
+p IO::Console::VERSION, r.input_pending?, w.write('a'), r.input_pending?, r.tty?(:any), (r.tty?(:x) rescue $!.message)
+mode = IO::Console::Mode.allocate
+mode.min, mode.time = 300, 0.5
+p mode.min, mode.time, mode.echo?, mode.raw(time: 100).time, IO.instance_method(:hide_cursor).arity
+""",
     "parser.rb": """require 'psych'
 class Again < Psych::Handler
   attr_accessor :parser
@@ -100,6 +116,9 @@ STEPS = [
     (".", "boule -e 'require \"newer\"; p NEWER, JSON::VERSION'", 0, ['"1"', '"2.', "warning: a gem needs json (>= 50), but Boule uses its own json 2."]),
     (".", "boule -e 'require \"json\"; gem \"json\"; require \"newer\"; p NEWER'", 0, ['"1"', "warning: a gem needs json (>= 50)"]),
     ("decimal/99.0.0", "boule gem build bigdecimal.gemspec && boule gem install --local bigdecimal-99.0.0.gem", 0, ["1 gem installed", "!WARNING:  Boule", "!C extension"]),
+    ("console", "boule gem build io-console.gemspec && boule gem install --local io-console-0.9.6.gem", 0, ["1 gem installed", "!WARNING:  Boule"]),
+    ("console", "boule app.rb", 0, ['IO::Console::Mode\nNotImplementedError\n"0.9.6"\nfalse\n1\ntrue\nfalse\n"unknown tty type: :x"\n255\n(1/2)\nfalse\n(51/2)\n0\n']),
+    ("console", "boule -rio/console -e 'p IO::ConsoleMode::VERSION, $stdin.respond_to?(:input_pending?)'", 0, ['"0.8.2"', "false"]),
     ("decimal/1.0.0", "boule gem build bigdecimal.gemspec && boule gem install --local bigdecimal-1.0.0.gem", 0,
      ["1 gem installed", "Boule cannot use bigdecimal-1.0.0, and goes on with its own bigdecimal 4."]),
     ("decimal", "boule gem build wants.gemspec && boule gem install --local wants-0.1.0.gem", 0, ["1 gem installed"]),

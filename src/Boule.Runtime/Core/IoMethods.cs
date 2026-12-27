@@ -12,7 +12,9 @@ public static partial class RT
     [DllImport("libc", EntryPoint = "isatty")]
     static extern int UnixIsTerminal(SafeFileHandle file);
 
-    static bool IsTerminal(int number) => UnixIsTerminal(new(number, false)) == 1;
+    internal static bool IsTerminal(SafeFileHandle file) => UnixIsTerminal(file) == 1;
+
+    static bool IsTerminal(int number) => IsTerminal(new SafeFileHandle(number, false));
 
     // the operations of File#flock
     const int LockShared = 1,

@@ -358,7 +358,8 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
   and in the user's directories for Boule and for CRuby; if one is still missing, Boule asks that `ruby` once. `Boule::OWN_GEMS` lists the gems that Boule's standard
   library contains, and which of them win over an installed gem, because their C part is C# in Boule. That C# also serves newer versions of the gems with `:older`: the gem's
   `require "psych.so"` finds Boule's `psych.so.rb`, since no gem has a compiled extension here. Before a gem gets `:older`, run the tests of its newest version.
-  Where a newer version calculates something else, the C# asks for the version (`BigDecimal.Newer`).
+  Where a newer version calculates something else, the C# asks for the version (`BigDecimal.Newer`). `io-console` has nothing but C,
+  so `lib/boule/newer_console.rb` adds what is new in version 0.9.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.
@@ -505,6 +506,12 @@ and an exception of Ruby is a .NET exception that passes the functions of C. `te
   interrupt it without losing a status. All children are reaped there.
 - A popen `IoFile` knows its process (`Child`), and closing it waits. `popened` remembers the processes of IOs that nobody closes, and the
   next popen reaps them.
+- What the program writes to a terminal goes there at once, also without a line end (`IoFile.IsScreen`, `StandardStream.Terminal`).
+- A terminal can be set up so that `read` returns without input, after some time or at once (`VMIN` 0, as in `getch(min: 0)`). `poll` does not know that and
+  would wait on. So `UnixStream` asks `Terminal.Patience` before it waits. If the IO has a `timeout`, too, the shorter one ends the wait. CRuby only
+  looks at `timeout` then.
+- `Terminal.cs` has the numbers and structs of terminals, `Console.cs` and `lib/io/console.rb` of the standard library have `io/console`. `test/console` runs it in a
+  pseudoterminal and compares with CRuby what the terminal shows and the modes in which it is left.
 - Methods that only raise NotImplementedError are marked `Code.Unimplemented`, and `respond_to?` does not see them.
 
 Sockets are in `Sockets.cs`, `SocketNames.cs` (names and addresses) and `socket.so.rb` of the standard library. CRuby's own `socket.rb` is on top.

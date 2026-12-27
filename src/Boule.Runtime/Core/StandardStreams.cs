@@ -21,7 +21,7 @@ public sealed class StandardStream(Stream inner, string name, int size) : Stream
         : number == 1 ? Console.OpenStandardOutput()
         : Console.OpenStandardError();
 
-    /// <summary>Whether each line is to appear at once.</summary>
+    /// <summary>Whether this is a terminal, where everything appears at once.</summary>
     public bool Terminal { get; set; }
 
     /// <summary>Whether a program that does not rescue Errno::EPIPE ends as if by SIGPIPE, as CRuby's STDOUT does until it is reopened.</summary>
@@ -44,7 +44,7 @@ public sealed class StandardStream(Stream inner, string name, int size) : Stream
                 }
                 text.CopyTo(buffer.AsSpan(count));
                 count += text.Length;
-                if (Sync || Terminal && text.Contains((byte)'\n'))
+                if (Sync || Terminal)
                     Empty();
             }
             catch (IOException e)

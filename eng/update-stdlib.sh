@@ -65,6 +65,8 @@ done
 cp "$WORK/pathname_builtin.rb" "$TO/pathname_builtin.rb"
 mkdir "$TO/strscan"
 cp "$WORK/ext/strscan/lib/strscan/strscan.rb" "$TO/strscan/strscan.rb"
+mkdir -p "$TO/io/console"
+cp "$WORK/ext/io/console/lib/console/size.rb" "$TO/io/console/size.rb"
 cp "$WORK/ext/date/lib/date.rb" "$TO/date.rb"
 cp "$WORK/ext/socket/lib/socket.rb" "$TO/socket.rb"
 cp -R "$WORK/ext/openssl/lib/." "$TO"

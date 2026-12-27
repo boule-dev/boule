@@ -149,8 +149,10 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     /// </summary>
     public bool Overtaken { get; private set; }
 
+    bool expired; // the terminal is set up not to wait longer for input
+
     /// <summary>
-    /// Waits until the descriptor can be read or written. False if Wake was called, or Overtaken. Thread#raise and kill make it throw.
+    /// Waits until the descriptor can be read or written. False if Wake was called, Overtaken or expired. Thread#raise and kill make it throw.
     /// </summary>
     bool WaitFor(short events)
     {
@@ -169,7 +171,8 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         // Wake takes the alarm away only when no thread is here
         files[1] = NumberOf(alarm.Waits);
         int patience = alarm.Waits == null ? 100 : -1;
-        long end = ThreadObj.In(Patience);
+        double limit = events == Readable && Terminal.Patience(files[0].File) is { } least && least < Patience ? least : double.PositiveInfinity;
+        long end = ThreadObj.In(Math.Min(limit, Patience));
         var me = ThreadObj.Known;
         int trapped = me?.Trapped ?? 0;
         while (!woken)
@@ -185,7 +188,7 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
                 trapped = me.Trapped;
             }
             else if (ThreadObj.Over(end))
-                throw new TimeoutException();
+                return double.IsFinite(limit) ? !(expired = true) : throw new TimeoutException();
         }
         return false;
     }
@@ -320,13 +323,13 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
             throw Failure(error);
     }
 
-    /// <summary>Reads once. 0 at the end, if another thread called Wake, or if this is Overtaken.</summary>
+    /// <summary>Reads once. 0 at the end, if another thread called Wake, if this is Overtaken, or if a terminal does not wait.</summary>
     public override int Read(Span<byte> to)
     {
-        Overtaken = false;
+        Overtaken = expired = false;
         if (to.IsEmpty)
             return 0;
-        while (!Overtaken && (!Waits || WaitFor(Readable)))
+        while (!Overtaken && !expired && (!Waits || WaitFor(Readable)))
         {
             var n = Take(to);
             if (n >= 0)
@@ -412,12 +415,14 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
             part = 4096; // see Write
         bool waits = Waits && (UnixControl((int)Handle.DangerousGetHandle(), getFlags, 0) & NonBlocking) == 0;
         nuint total = 0;
+        if (!write)
+            expired = false;
         while (true)
         {
             if (waits && !WaitFor(write ? Writable : Readable))
             {
                 ObjectDisposedException.ThrowIf(Handle.IsClosed, this); // by the handler of a signal
-                if (woken)
+                if (woken || expired && !write)
                     break;
                 continue; // after another handler there is nothing to look at again
             }

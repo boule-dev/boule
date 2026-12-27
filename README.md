@@ -103,7 +103,7 @@ See [docs/interop.md](docs/interop.md) and [examples](examples).
 | `src/Boule.CApi` | the start of CRuby's C API, for gems with C extensions that were compiled to IL; `boule gem install` does not compile them yet |
 | `src/Boule.Sdk` | the MSBuild SDK behind `.rbproj` |
 | `src/Boule.Cli` | the `boule` command |
-| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects, `test/compat` old DLLs, `test/cache` the compile cache, `test/examples` the examples, `test/ffi` calls to C, `test/capi` the C API and the lifetime of objects that C extensions use, `test/backtrace` backtraces of hot code |
+| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects, `test/compat` old DLLs, `test/cache` the compile cache, `test/examples` the examples, `test/console` programs in a terminal, `test/ffi` calls to C, `test/capi` the C API and the lifetime of objects that C extensions use, `test/backtrace` backtraces of hot code |
 | `bench` | benchmarks |
 
 ## Test
@@ -115,6 +115,7 @@ export RUBY="/path/to/ruby-4.0 --disable-gems"
 python3 test/differential/run.py
 python3 test/fuzz/run.py
 python3 test/spec/run.py --spec /path/to/ruby/spec language      # --exe command_line for the options of the command
+python3 test/console/run.py                       # io/console, in a terminal of its own
 python3 test/cli/run.py                           # options of the command, RUBYOPT
 python3 test/gems/run.py                          # boule gem and boule bundle, without a network
 ```
