@@ -1733,6 +1733,9 @@ class Set
   def to_s; inspect; end
   def subset?(o); all? { |x| o.include?(x) }; end
 end
+# Methods are Procs so far. These have no objects, but programs compare with them: `when Proc, Method`
+class Method; class << self; undef_method :new, :allocate; end; end
+class UnboundMethod; class << self; undef_method :new, :allocate; end; end
 # Enough of Rational and Complex for the literals 3r and 2i and arithmetic with them
 class Rational < Numeric
   class << self; undef_method :new, :allocate; end

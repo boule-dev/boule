@@ -1,0 +1,45 @@
+# How Ruby was built. There is no C compiler or directory of Ruby's here, so only what tells programs where they run.
+module RbConfig
+  major, minor, teeny = RUBY_VERSION.split(".")
+  cpu, os = RUBY_PLATFORM.split("-", 2)
+  windows = DotNet::System::OperatingSystem.is_windows
+  program = DotNet::System::Environment.process_path || "boule"
+  CONFIG = {
+    "MAJOR" => major,
+    "MINOR" => minor,
+    "TEENY" => teeny,
+    "PATCHLEVEL" => RUBY_PATCHLEVEL.to_s,
+    "RUBY_PROGRAM_VERSION" => RUBY_VERSION,
+    "ruby_version" => "#{major}.#{minor}.0",
+    "RUBY_API_VERSION" => "#{major}.#{minor}",
+    "RUBY_BASE_NAME" => "ruby",
+    "RUBY_INSTALL_NAME" => File.basename(program, ".exe"),
+    "ruby_install_name" => File.basename(program, ".exe"),
+    "bindir" => File.dirname(program),
+    "rubylibdir" => File.expand_path(__dir__),
+    "arch" => RUBY_PLATFORM,
+    "platform" => RUBY_PLATFORM,
+    "host_cpu" => cpu,
+    "target_cpu" => cpu,
+    "host_os" => os,
+    "target_os" => os,
+    "build_os" => os,
+    "EXEEXT" => windows ? ".exe" : "",
+    "OBJEXT" => windows ? "obj" : "o",
+    "DLEXT" => windows ? "dll" : os.start_with?("darwin") ? "dylib" : "so",
+    "SOEXT" => windows ? "dll" : os.start_with?("darwin") ? "dylib" : "so",
+    "PATH_SEPARATOR" => File::PATH_SEPARATOR,
+    "SHELL" => windows ? DotNet::System::Environment.get_environment_variable("COMSPEC").to_s : "/bin/sh",
+    "ENABLE_SHARED" => "no",
+    "UNICODE_VERSION" => "17.0.0",
+    "UNICODE_EMOJI_VERSION" => "17.0"
+  }
+  MAKEFILE_CONFIG = CONFIG.dup
+  TOPDIR = nil
+
+  # Boule's program. To run a file with it, pass "run" first.
+  def self.ruby = File.join(CONFIG["bindir"], CONFIG["ruby_install_name"] + CONFIG["EXEEXT"])
+  def self.config = CONFIG
+  def self.expand(value, config = CONFIG) = value.gsub(/\$\((\w+)\)|\$\{(\w+)\}/) { config[$1 || $2].to_s }
+  def self.fire_update!(...) = nil
+end

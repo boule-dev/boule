@@ -71,6 +71,9 @@ public sealed class Refinements
     internal Refinements()
         : this(new(), null) { }
 
+    /// <summary>For a copy of the module. It has the same refinements.</summary>
+    internal Refinements Copy() => new(new(table), outer);
+
     internal Refinements Within(Refinements around) => new(table, around);
 
     /// <summary>With more refinements in front, for `using`.</summary>

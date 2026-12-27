@@ -70,6 +70,12 @@ public static partial class RT
                 return Resolve(name, directories) is not ({ } file, _) ? Nil
                     : new RArray([RSymbol.Get(file.EndsWith(".rb") ? "rb" : "so"), new RString(file)]);
         });
+        // here from the start in CRuby, but few programs use them
+        CObject.K["Pathname"] = new Autoload(Path.Combine(Library, "boule", "pathname.rb"));
+        CObject.K["RbConfig"] = new Autoload(Path.Combine(Library, "rbconfig.rb"));
+        foreach (var kernel in new[] { CKernel, Sing(CKernel) })
+            D1(kernel, "Pathname", (s, a) => ConstGet(CObject, RSymbol.Get("Pathname"), true) is var c && ClassOf(a).Is((RClass)c.O) ? a : Send(c, "new", a));
+        CKernel.M["Pathname"].V = Vis.Private;
         DA(CKernel, "require", 1, 1, Require);
         DA(CKernel, "load", 1, 2, Load);
     }

@@ -95,6 +95,9 @@ classes, nested repeat operators and warnings, and its loops follow `regexec.c`.
 
 ## Ruby
 
+The files in `src/Boule.StandardLibrary/cruby` are copied from [Ruby](https://github.com/ruby/ruby) 4.0.10 by `eng/update-stdlib.sh`,
+unchanged. Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say so at the top.
+
 `src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0,
 `src/Boule.StandardLibrary/StringIO.cs` follows `stringio.c`, and `Strftime.cs` and `Time.cs` in `Core` follow `strftime.c` and `time.c`. Ruby is distributed under its own
 license and this one:

@@ -452,8 +452,14 @@ public class RClass : RObject
     /// <summary>Makes the objects of this class and its subclasses, for a class of the standard library whose objects are not plain RObjects.</summary>
     internal Func<RClass, RObject> Allocator;
 
+    /// <summary>The class that dup or clone made this one from. Its objects are of the same kind.</summary>
+    internal RClass CopyOf;
+
     /// <summary>The refinements that `refine` made in this module. They are active in its blocks.</summary>
     internal Refinements Refines;
+
+    /// <summary>It was copied, or is a copy, so another class has methods with the same code.</summary>
+    internal bool HasCopies;
 
     /// <summary>What `using` with this module activates, those that must go in front last. Throws if it cannot be used.</summary>
     internal virtual IEnumerable<Refinement> ForUsing() =>
@@ -872,6 +878,9 @@ public abstract class Proc : RBasic
 
     /// <summary>Where a break out of this block can work.</summary>
     public readonly int Context = RT.Context;
+
+    /// <summary>Marked by ruby2_keywords, like a method that is a KeepKw.</summary>
+    internal bool KeepKw;
 
     protected Proc()
         : base(CProc) { }
@@ -1875,8 +1884,10 @@ public sealed class ConstSite(string name)
     public int Epoch = -1;
     public Value V;
 
-    /// <summary>Used instead inside of class &lt;&lt; object, where the same code belongs to a different class for each object.</summary>
-    internal KnownConst InSingleton;
+    /// <summary>
+    /// Used instead inside of class &lt;&lt; object and of a class that was copied, where the same code belongs to several classes.
+    /// </summary>
+    internal KnownConst InClass;
 }
 
 /// <summary>The value of a constant for code in one place.</summary>
@@ -3210,12 +3221,12 @@ public static partial class RT
             throw Err(CNoMethodError, "undefined method 'new' for " + Desc(c));
         if (c.Fields != null)
             return new RStruct(c, c.Fields);
-        for (var k = c; k != null; k = k.Super)
+        for (var k = c; k != null; k = k.CopyOf ?? k.Super)
         {
             if (k == CObject)
                 break;
             if (k is NetClass || k == CStruct)
-                throw Err(CTypeError, $"allocator undefined for {c.Name}");
+                throw Err(CTypeError, $"allocator undefined for {c.Label}");
             if (k == CString)
                 return new RString([]) { Class = c };
             if (k == CArray)
@@ -3236,14 +3247,14 @@ public static partial class RT
                 || k == CTrue
                 || k == CFalse
             )
-                throw Err(CTypeError, $"allocator undefined for {c.Name}");
+                throw Err(CTypeError, $"allocator undefined for {c.Label}");
         }
         return AllocatorOf(c)?.Invoke(c) ?? new RObject(c);
     }
 
     static Func<RClass, RObject> AllocatorOf(RClass c)
     {
-        for (; c != null; c = c.Super)
+        for (; c != null; c = c.CopyOf ?? c.Super)
             if (c.Allocator is { } allocate)
                 return allocate;
         return null;
@@ -3370,11 +3381,11 @@ public static partial class RT
     static Value ConstSlow(ConstSite s, Code home)
     {
         int e = ConstEpoch;
-        if (s.InSingleton is { } known && known.Cref == home.Cref && known.Epoch == e)
+        if (s.InClass is { } known && known.Cref == home.Cref && known.Epoch == e)
             return known.V;
-        bool inSingleton = false;
+        bool shared = false;
         for (var c = home.Cref; c != null; c = c.P)
-            inSingleton |= c.C.IsSing;
+            shared |= c.C.IsSing || c.C.HasCopies;
         for (var c = home.Cref; c != null; c = c.P)
             if (TryOwnConst(c.C, s.Name, out var v))
                 return Remember(v);
@@ -3385,8 +3396,8 @@ public static partial class RT
         {
             if (Volatile.Read(ref undisclosed) > 0)
                 return v; // maybe only for this thread
-            if (inSingleton)
-                s.InSingleton = new(home.Cref, e, v);
+            if (shared)
+                s.InClass = new(home.Cref, e, v);
             else
             {
                 s.V = v;
@@ -3672,7 +3683,7 @@ public static partial class RT
             else
             {
                 h.IsKw = false;
-                h.WasKw = h.KeepKw && rest && post == 0 && a.Length > n + opt;
+                h.WasKw = (h.KeepKw || blk is { KeepKw: true }) && rest && post == 0 && a.Length > n + opt;
             }
         }
         if (kw && kwh.O == null)

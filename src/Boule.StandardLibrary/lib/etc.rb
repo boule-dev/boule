@@ -1,0 +1,86 @@
+# Users and groups, from the files where Unix keeps them. Those of a directory service are missing.
+module Etc
+  VERSION = "1.4.6"
+  Passwd = Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell)
+  Group = Struct.new(:name, :passwd, :gid, :mem)
+
+  class << self
+    def nprocessors = DotNet::System::Environment.processor_count
+    def systmpdir = windows? ? DotNet::System::IO::Path.get_temp_path.to_s.dup : +"/tmp"
+    def sysconfdir = windows? ? ENV["PROGRAMDATA"] : +"/etc"
+
+    def getlogin
+      name = DotNet::System::Environment.user_name.to_s
+      name.empty? ? ENV["USER"] : name.dup
+    end
+
+    def getpwnam(name)
+      name = Primitive.str(name)
+      __users.find { |u| u.name == name } || raise(ArgumentError, "can't find user for #{name}")
+    end
+
+    def getgrnam(name)
+      name = Primitive.str(name)
+      __groups.find { |g| g.name == name } || raise(ArgumentError, "can't find group for #{name}")
+    end
+
+    # without an argument, the user that runs the program
+    def getpwuid(uid = nil)
+      return __users.find { |u| u.name == getlogin } unless uid
+      uid = Primitive.int(uid)
+      __users.find { |u| u.uid == uid } || raise(ArgumentError, "can't find user for #{uid}")
+    end
+
+    def getgrgid(gid = nil)
+      gid = gid ? Primitive.int(gid) : getpwuid&.gid
+      __groups.find { |g| g.gid == gid } || raise(ArgumentError, "can't find group for #{gid}")
+    end
+
+    def passwd
+      return getpwent unless block_given?
+      __users.each { |u| yield u }
+      nil
+    end
+
+    def group
+      return getgrent unless block_given?
+      __groups.each { |g| yield g }
+      nil
+    end
+
+    def getpwent = (@users ||= __users.each).next rescue nil
+    def getgrent = (@groups ||= __groups.each).next rescue nil
+    def setpwent = @users = nil
+    def endpwent = @users = nil
+    def setgrent = @groups = nil
+    def endgrent = @groups = nil
+
+    def uname
+      os = DotNet::System::OperatingSystem
+      { sysname: os.is_windows ? "Windows" : os.is_mac_os ? "Darwin" : "Linux",
+        nodename: DotNet::System::Environment.machine_name.to_s,
+        release: DotNet::System::Environment.os_version.version.to_s,
+        version: DotNet::System::Environment.os_version.version_string.to_s,
+        machine: RUBY_PLATFORM[/\A[^-]+/] }
+    end
+
+    private
+
+    def windows? = DotNet::System::OperatingSystem.is_windows
+
+    def __users
+      __lines("/etc/passwd").map do |name, passwd, uid, gid, gecos, dir, shell|
+        Passwd.new(name, passwd, uid.to_i, gid.to_i, gecos, dir, shell)
+      end
+    end
+
+    def __groups
+      __lines("/etc/group").map { |name, passwd, gid, members| Group.new(name, passwd, gid.to_i, members.to_s.split(",")) }
+    end
+
+    def __lines(file)
+      return [] unless File.exist?(file)
+      File.read(file).lines(chomp: true).reject { |l| l.empty? || l.start_with?("#") }.map { |l| l.split(":", -1) }
+    end
+  end
+end

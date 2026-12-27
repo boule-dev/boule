@@ -126,6 +126,10 @@ public static partial class RT
         DA(f, "zero?", 1, 1, (s, b, a) => StatusOf(ToPath(a[0])) is { Error: 0, Size: 0 });
         Also(f, "zero?", "empty?");
 
+        var tests = Cl("FileTest", null, true);
+        foreach (var n in "directory? empty? executable? exist? file? readable? size size? symlink? writable? zero?".Split())
+            Def(Sing(tests), n, f.M[n].Clone());
+
         DN(f, "delete", (s, b, a) =>
         {
             foreach (var path in Array.ConvertAll(a, ToPath))
