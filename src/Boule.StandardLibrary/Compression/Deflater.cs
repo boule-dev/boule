@@ -353,7 +353,9 @@ sealed partial class Deflater : ZCodec
         else if (wrap == 2)
         {
             byte effort = (byte)(level == 9 ? 2 : strategy >= HuffmanOnly || level < 2 ? 4 : 0);
-            ReadOnlySpan<byte> header = [31, 139, 8, 0, 0, 0, 0, 0, effort, 3];
+            // the last one is the system, as zlib has it
+            byte system = OperatingSystem.IsWindows() ? (byte)10 : OperatingSystem.IsMacOS() ? (byte)19 : (byte)3;
+            ReadOnlySpan<byte> header = [31, 139, 8, 0, 0, 0, 0, 0, effort, system];
             header.CopyTo(PendingEnd);
             pendingCount += header.Length;
             Adler = 0;

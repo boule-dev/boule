@@ -85,7 +85,7 @@ public static partial class RT
         DA(d, "mkdir", 1, 2, (s, b, a) =>
         {
             var path = ToPath(a[0]);
-            MakeDirectory(path, a.Length > 1 && !a[1].IsNil ? (int)ToLong(a[1]) : 511); // 0777
+            MakeDirectory(path, a.Length > 1 ? (int)ToMode(a[1]) : 511); // 0777
             return 0L;
         });
         DA(d, "rmdir", 1, 1, (s, b, a) =>
@@ -122,8 +122,9 @@ public static partial class RT
                 var pattern = p.O is RString s0 ? s0 : Responds(p, "to_path") ? ToStr(Send(p, "to_path")) : ToStr(p);
                 if (pattern.Sp.Contains((byte)0))
                     throw Err(CArgumentError, "nul-separated glob pattern is deprecated");
-                foreach (var path in Glob.Find(pattern.ToString(), flags, from, Truthy(a[3])))
-                    found.Add(new RString(path));
+                var e = pattern.Enc == REnc.Ascii ? REnc.Utf8 : pattern.Enc;
+                foreach (var path in Glob.Find(ToPath(pattern), flags, from, Truthy(a[3])))
+                    found.Add(OperatingSystem.IsLinux() ? new RString(path) { Enc = e } : PathIn(path, e));
             }
             return new RArray([.. found]);
         });

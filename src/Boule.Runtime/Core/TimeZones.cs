@@ -28,6 +28,8 @@ public abstract class TimeZone
             if (known is { } last && last.Item1 == name)
                 return last.Item2;
             var zone = Load(name);
+            if (OperatingSystem.IsMacOS())
+                zone = new MacZone(zone);
             known = new(name, zone);
             return zone;
         }
@@ -90,6 +92,15 @@ public abstract class TimeZone
             bool dst = zone.IsDaylightSavingTime(at);
             return new((int)zone.GetUtcOffset(at).TotalSeconds, dst, dst ? zone.DaylightName : zone.StandardName);
         }
+    }
+
+    /// <summary>
+    /// CRuby does not ask the C library of macOS about times that need more than 32 bits. For those before 1901 it takes
+    /// what the zone had in 1970.
+    /// </summary>
+    sealed class MacZone(TimeZone zone) : TimeZone
+    {
+        public override ZonePeriod At(long utc) => zone.At(utc < int.MinValue ? 0 : utc);
     }
 
     /// <summary>A compiled zone file (RFC 9636).</summary>
@@ -197,9 +208,11 @@ public abstract class TimeZone
 
         public static readonly Rule Utc = Broken("UTC");
 
-        /// <summary>What the C library makes of a name it does not know: UTC under that name.</summary>
+        /// <summary>What the C library makes of a name it does not know: UTC under that name, or on macOS under its own.</summary>
         public static Rule Broken(string name)
         {
+            if (OperatingSystem.IsMacOS())
+                name = "UTC";
             int n = name.TakeWhile(char.IsAsciiLetter).Count();
             return new() { standard = new(0, false, n >= 3 ? name[..n] : "") };
         }
@@ -235,6 +248,9 @@ public abstract class TimeZone
             long year = Math.Max(1970, RT.CivilDate(RT.FloorDiv(utc + standard.Offset, 86400)).Year);
             long from = start.In(year) - standard.Offset,
                 to = end.In(year) - summer.Offset;
+            // the one of macOS has standard time until the first change in 1970, also where that ends the summer
+            if (year == 1970 && OperatingSystem.IsMacOS() && utc < Math.Min(from, to))
+                return standard;
             return (from < to ? from <= utc && utc < to : utc < to || from <= utc) ? summer : standard;
         }
 

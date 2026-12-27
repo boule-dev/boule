@@ -9,7 +9,10 @@ public static partial class RT
     internal static string ToPath(Value v) => ToPath(v, "path name");
 
     /// <param name="what">What it is in the error message.</param>
-    static string ToPath(Value v, string what)
+    static string ToPath(Value v, string what) => ToPath(v, what, out _);
+
+    /// <param name="given">The encoding of the path that the program gave.</param>
+    static string ToPath(Value v, string what, out REnc given)
     {
         if (v.O is not RString && Responds(v, "to_path"))
             v = Send(v, "to_path");
@@ -18,7 +21,34 @@ public static partial class RT
             throw Err(EncErr("CompatibilityError"), $"path name must be ASCII-compatible ({s.Enc.Label}): {InspectStr(s)}");
         if (s.Sp.Contains((byte)0))
             throw Err(CArgumentError, $"{what} contains null byte");
+        given = s.Enc;
+        // these systems have names in Unicode. On Linux they are only bytes
+        if (!OperatingSystem.IsLinux() && !s.Ascii && s.Enc != REnc.Utf8 && s.Enc != REnc.Binary)
+            try
+            {
+                s = Transcode(s, s.Enc, REnc.Utf8, null);
+            }
+            catch (RubyError) { } // CRuby takes the bytes as they are then
         return Encoding.UTF8.GetString(s.Sp);
+    }
+
+    /// <summary>A path of the system for a program that gave one in another encoding. It stays in UTF-8 if that cannot write it.</summary>
+    static RString PathIn(string path, REnc e)
+    {
+        var s = new RString(path);
+        if (e == REnc.Utf8)
+            return s;
+        if (!s.Ascii && e != REnc.Binary)
+            try
+            {
+                return Transcode(s, REnc.Utf8, e, null);
+            }
+            catch (RubyError)
+            {
+                return s;
+            }
+        s.Enc = e;
+        return s;
     }
 
     /// <summary>A path of the system as Ruby shows it.</summary>

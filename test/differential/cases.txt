@@ -2610,7 +2610,7 @@ t { ENV.reject! { false } }; t { ENV.delete_if { |k, v| k == "A" }.equal?(ENV) }
 ### require_files
 root = "/tmp/boule-require-#{rand(1 << 60)}"
 def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
-Dir.mkdir(root); $:.unshift(root); at_exit { Dir.children(root).each { |f| File.delete("#{root}/#{f}") }; Dir.rmdir(root) }
+Dir.mkdir(root); root = File.realpath(root); $:.unshift(root); at_exit { Dir.children(root).each { |f| File.delete("#{root}/#{f}") }; Dir.rmdir(root) }
 file = ->(name, text) { File.write("#{root}/#{name}", text) }
 file["a.rb", "$a = $a.to_i + 1; A_CONSTANT = 1 unless defined?(A_CONSTANT)"]
 t { require "a" }; t { require "a.rb" }; t { require "#{root}/a" }; t { $a }; t { load "a.rb" }; t { $a }; t { $".last.delete_prefix(root) }
@@ -2772,6 +2772,8 @@ zones.each{|z| ENV["TZ"]=z
      [true,false].each{|dst| a=Time.local(w.sec,w.min,w.hour,w.day,w.mon,w.year,0,0,dst,nil); out << [z,w.to_s,dst,"->",a.to_s,a.zone]}}}
    end; prev=x}}
 }
+# CRuby guesses here what macOS does not tell it about times after 2038
+out.reject! { |z, *r| r[0].to_s.start_with?("2050") || z == "Africa/Casablanca" && r.any?(/\A20[4-9]|\A2[1-9]/) } if RUBY_PLATFORM.include?("darwin")
 puts out.map(&:inspect)
 ### strftime
 def t; yield; rescue Exception; $!.class.inspect; end
