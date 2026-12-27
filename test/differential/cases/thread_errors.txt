@@ -1,0 +1,59 @@
+### thread_raise_and_mutex
+# whoever gets a Mutex or an item of a Queue has the errors that were raised before the other thread let go of it
+Thread.report_on_exception = false
+def often(name)
+  late = 0
+  2000.times do
+    begin
+      late += 1 if yield(Thread.current)
+    rescue RuntimeError
+    end
+    begin
+      i = 0
+      i += 1 while i < 20
+    rescue RuntimeError # only if it was late
+    end
+  end
+  puts "#{name}: #{late}"
+end
+often("Mutex") do |main|
+  m = Mutex.new; done = started = false
+  Thread.new { started = true; m.synchronize { main.raise "x" unless done; done = true } }
+  Thread.pass until started
+  m.synchronize { was = done; done = true; was }
+end
+often("Queue") { |main| q = Queue.new; Thread.new { main.raise "x"; q << 1 }; q.pop }
+often("Queue that has something") { |main| q = Queue.new; Thread.new { main.raise "x"; q << 1 }; Thread.pass while q.empty?; q.pop(true) }
+often("SizedQueue") { |main| q = SizedQueue.new(1); q << 1; Thread.new { main.raise "x"; q.pop }; q << 2 }
+# an error that handle_interrupt holds back does not keep anybody from getting the Mutex
+m = Mutex.new; q = Queue.new([1]); main = Thread.current
+begin
+  Thread.handle_interrupt(RuntimeError => :never) do
+    Thread.new { main.raise "held back" }.join
+    p m.synchronize { 1 }, q.pop, m.locked?
+  end
+rescue => e
+  p e.message, m.locked?
+end
+begin
+  Thread.handle_interrupt(RuntimeError => :on_blocking) do
+    Thread.new { main.raise "when it waits" }.join
+    p m.synchronize { 2 }, (q << 3).pop
+    q.pop
+  end
+rescue => e
+  p e.message, m.locked?, q.num_waiting
+end
+### timeout_short
+require "timeout"
+r = Random.new(2); other = 0
+4000.times do
+  begin
+    Timeout.timeout(r.rand * 0.0003 + 0.00001) { i = 0; i += 1 while i < 2000 }
+  rescue Timeout::Error
+    nil
+  end
+rescue Exception
+  other += 1
+end
+p other

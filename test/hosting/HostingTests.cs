@@ -458,6 +458,45 @@ public class HostingTests
                 .Inspect()
         );
 
+    /// <summary>Not a differential test, because CRuby wakes nobody else then.</summary>
+    [Fact]
+    public void AnErrorInAThreadThatAQueueWakesLetsTheNextOneGoOn() =>
+        Assert.Equal(
+            "[0, 0]",
+            Ruby.Eval(
+                    """
+                    often = lambda do |queue, wait, wake, ready|
+                      random = Random.new(5)
+                      5000.times.count do
+                        q = queue.call
+                        got = Queue.new
+                        threads = 3.times.map do
+                          Thread.new do
+                            wait.call(q)
+                            got << 1
+                          rescue RuntimeError
+                          end
+                        end
+                        Thread.pass until q.num_waiting == 3
+                        rounds = random.rand(400)
+                        other = Thread.new { i = 0; i += 1 while i < rounds; threads[0].raise "x" }
+                        wake.call(q)
+                        other.join
+                        threads[0].join
+                        lost = !got.pop(timeout: 0.2) && ready.call(q)
+                        threads.each(&:kill)
+                        lost
+                      end
+                    end
+                    [
+                      often.call(-> { Queue.new }, -> q { q.pop }, -> q { q << 1 }, -> q { !q.empty? }),
+                      often.call(-> { SizedQueue.new(1) << 0 }, -> q { q << 1 }, -> q { q.pop }, -> q { q.empty? }),
+                    ]
+                    """
+                )
+                .Inspect()
+        );
+
     [Fact]
     public void VisibilityChangesBeforeAWrongNameStay() =>
         Assert.Equal(
