@@ -357,6 +357,45 @@ extension. A program with the gem installed gets the same files: for engines it 
   (`FfiVariadic`). This does not work where the system forbids new executable memory. On Linux arm64 such a call is like any other.
 - There is no lock like CRuby's, so other threads run during every call and `blocking: true` changes nothing.
 
+## Objects in C
+
+`Boule.CApi` is the start of support for the C extensions of gems, through CRuby's C API. So far it has the part that everything else needs: how
+long an object lives that C refers to, and at which address. The functions of the API, and `require` of an extension, are not there yet.
+
+C sees an object as a `VALUE`, an address. .NET moves objects and does not look into C's variables and structs. CRuby scans the C stack and asks
+the mark functions of the extensions. Boule can do the second, but not the first.
+
+- **Slots.** A `VALUE` is the address of a slot, 64 bytes of native memory that begin like `struct RBasic` and, for a `T_DATA`, like
+  `struct RTypedData`, because macros of `ruby.h` read those fields. The slot has a weak `GCHandle` to the object. A hash table by identity
+  finds the slot of an object; a field in `RBasic` would make every String and Array larger, also in programs without extensions.
+- **An object keeps its slot until .NET has collected it**, also when only Ruby refers to it. C keeps `VALUE`s that it knows to be alive for another
+  reason, such as those of a constant or an instance variable.
+- **During a call, everything that C has seen stays alive** (`Context.Held`): it can be in a variable. So one long call that makes many objects frees
+  them only when it returns.
+- **Afterwards, what the mark functions mention stays alive.** `Collect` calls them all and puts what they mention into `DataObject.Marked`, an
+  ordinary reference, so that .NET finds cycles between Ruby objects and structs. Between two collections everything that C has seen is kept
+  (`recent`), because C can store a `VALUE` without telling anyone. `Collect` costs as much as there are objects with structs, so it runs after about as many
+  new ones.
+- **`Collect` can run while other calls are suspended**: C called Ruby code, and that calls C again, or another thread does. Such a call may have
+  taken an object from a struct that does not mention it any more. What the structs drop is therefore kept by every suspended call that could have
+  seen it (`Frame.Extra`), which is each one that was not yet suspended when C first saw the object (`Born`, `Left`, both by `clock`).
+  When the call returns, it may have stored the object somewhere, so that goes to `recent`.
+- **`Collect` replaces the old references only when it has asked all mark functions.** .NET can collect at any time, and C may have moved the last
+  `VALUE` from a struct that comes late to one that came early.
+- **Free functions** run on a thread of the program, not on that of the finalizers, which only put the object into a queue. Objects that die together can
+  refer to each other, and a mark function reads the structs of others. So `Bury` waits until all that died together are in the queue and frees
+  all or none. None if C has seen one of them again, through a pointer that keeps nothing alive. The wait happens under `ExtensionLock`: a finalizer
+  in C# must not wait for something that needs C.
+- **Bytes of a String** are pinned from the first `RSTRING_PTR` until the string dies or gets other bytes, with a zero after them.
+  A dead string is unpinned by `Sweep`, which therefore also runs when much is pinned.
+- **`ExtensionLock`** is CRuby's GVL, for C code only: extensions rely on being alone. It is free while C calls Ruby code. A program with one thread
+  never takes it.
+- **`NativeMemoryUse`** counts what `xmalloc` hands out. .NET sees only a small object that owns a large struct and would collect far too late.
+- **`ExtensionCode`** goes with every function pointer. Extensions that are compiled to IL each have their own numbers for functions.
+
+`BOULE_CAPI_STRESS=1` collects after every call, which finds objects that are not kept. `test/capi` runs random programs that use objects as C does, with one
+and several threads.
+
 ## Files and system errors
 
 - `Errno.cs` has the error numbers of Linux and macOS, and `SystemCalls.cs` what else differs between their C libraries. .NET reports a failed file operation as an exception, and `RT.Files` turns it into the

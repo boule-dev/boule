@@ -1,0 +1,689 @@
+using System.Runtime.InteropServices;
+using Boule;
+using Boule.CApi;
+using Boule.Runtime;
+using Xunit;
+
+/// <summary>
+/// Random programs that use objects as C extensions do: in variables, in structs with a mark function, in arrays of Ruby, through calls back
+/// into Ruby and from several threads. They keep a number with each VALUE, so an object that was lost or mixed up is noticed.
+/// </summary>
+public unsafe class LifetimeTests
+{
+    const int Fields = 4;
+
+    [StructLayout(LayoutKind.Sequential)]
+    struct Field
+    {
+        public ulong Value;
+        public long Number;
+        public byte* Bytes; // from RSTRING_PTR
+    }
+
+    static long numbers,
+        freed,
+        tooEarly, // objects that a mark function found freed
+        made;
+
+    sealed class TestCode : ExtensionCode
+    {
+        public bool CollectsInMark, // as another thread can make .NET do at any time
+            UsesObjectsInMark, // like rb_check_typeddata
+            FailsToMark, // after it has used one
+            FailsToFree;
+
+        internal override void Call(nint function, nint data)
+        {
+            if (function == 2 && FailsToFree)
+            {
+                FailsToFree = false;
+                throw new InvalidOperationException("dfree failed");
+            }
+            if (function == 1 && CollectsInMark)
+                CollectAll();
+            if (function == 1 && UsesObjectsInMark && ((Field*)data)->Value is not 0 and var v)
+                Handles.Object(v);
+            if (function == 1 && FailsToMark)
+                throw new InvalidOperationException("dmark failed");
+            MarkOrFree(function, data);
+        }
+    }
+
+    static readonly TestCode code = new();
+
+    static void MarkOrFree(nint function, nint data)
+    {
+        if (function == 2)
+        {
+            new Span<Field>((void*)data, Fields).Fill(new Field { Value = 0xdead00, Number = -1 }); // for whoever still reads it
+            Interlocked.Increment(ref freed);
+            return;
+        }
+        for (int i = 0; i < Fields; i++)
+        {
+            ulong v = ((Field*)data)[i].Value;
+            Handles.Mark(v);
+            // like Nokogiri's node sets, which read the nodes of the document that they keep alive
+            if (v != 0 && Handles.PeekForMark(v) is null)
+                Interlocked.Increment(ref tooEarly);
+        }
+    }
+
+    sealed class Numbered(long n) : RBasic(RT.CObject)
+    {
+        public readonly long N = n;
+    }
+
+    /// <summary>Holds up the finalizers of others.</summary>
+    sealed class Slow
+    {
+        ~Slow() => Thread.Sleep(1);
+    }
+
+    /// <summary>What the Ruby program of a run refers to.</summary>
+    sealed class Shared
+    {
+        public readonly RBasic[] Objects = new RBasic[20];
+        public readonly long[] Numbers = new long[20];
+    }
+
+    /// <summary>One thread of it.</summary>
+    sealed class Program(int seed, Shared shared)
+    {
+        readonly Random R = new(seed);
+        readonly RBasic[] Objects = shared.Objects;
+        readonly long[] Numbers = shared.Numbers;
+
+        static long NumberOf(RBasic o) =>
+            o switch
+            {
+                RString s => BitConverter.ToInt64(s.B),
+                Numbered n => n.N,
+                DataObject d => ((long*)Layout.DataOf(d.Slot))[Fields * 3],
+                _ => -2,
+            };
+
+        static void Check(Field f)
+        {
+            Assert.Equal(f.Number, NumberOf(Handles.Object(f.Value)));
+            Assert.Equal((ulong)Handles.Of(Handles.Object(f.Value)), f.Value);
+            if (f.Bytes != null)
+                Assert.Equal(f.Number, *(long*)f.Bytes);
+        }
+
+        Field New()
+        {
+            long n = Interlocked.Increment(ref numbers);
+            if (n % 100 == 0)
+                _ = new Slow();
+            switch (R.Next(3))
+            {
+                case 0:
+                    var s = new RString([.. BitConverter.GetBytes(n), .. new byte[R.Next(100)]]);
+                    var slot = Handles.Of(s);
+                    return new Field { Value = (ulong)slot, Number = n, Bytes = R.Next(2) == 0 ? null : Handles.Bytes(slot, s) };
+                case 1:
+                    return new Field { Value = (ulong)Handles.Of(new Numbered(n)), Number = n };
+                default:
+                    var d = new DataObject(RT.CObject) { Mark = 1, Free = 2 };
+                    var at = (long*)NativeMemory.AllocZeroed(Fields * 24 + 8);
+                    at[Fields * 3] = n;
+                    Layout.SetData(Handles.Of(d), 1, (nint)at);
+                    Interlocked.Increment(ref made);
+                    return new Field { Value = (ulong)d.Slot, Number = n };
+            }
+        }
+
+        /// <summary>A C function.</summary>
+        public void Call(int depth)
+        {
+            Handles.Enter(code);
+            try
+            {
+                var locals = new List<Field>();
+                for (int steps = R.Next(1, 30); steps > 0; steps--)
+                {
+                    Field Any() => locals[R.Next(locals.Count)];
+                    Field* Struct()
+                    {
+                        for (int i = 0; i < 5 && locals.Count > 0; i++)
+                            if (Handles.Object(Any().Value) is DataObject d)
+                                return (Field*)Layout.DataOf(d.Slot);
+                        return null;
+                    }
+                    int at = R.Next(Objects.Length);
+                    switch (R.Next(10))
+                    {
+                        case 0:
+                            locals.Add(New());
+                            break;
+                        case 1 or 2: // an argument, or the result of a call
+                            lock (shared)
+                                if (Objects[at] != null)
+                                    locals.Add(new Field { Value = (ulong)Handles.Of(Objects[at]), Number = Numbers[at] });
+                            break;
+                        case 3 or 4 when Struct() is var from && from != null: // reads a struct, without any call of the API
+                            if (from[at % Fields].Value != 0)
+                                locals.Add(from[at % Fields]);
+                            break;
+                        case 5 when Struct() is var to && to != null:
+                            to[at % Fields] = R.Next(4) == 0 ? default : Any();
+                            break;
+                        case 6 when Struct() is var a && a != null && Struct() is var b && b != null: // from one struct to another
+                            (a[at % Fields], b[at / Fields % Fields]) = (default, a[at % Fields]);
+                            break;
+                        case 7 when locals.Count > 0:
+                            Check(Any());
+                            break;
+                        case 8 when locals.Count > 0:
+                            var f = Any();
+                            lock (shared)
+                                (Objects[at], Numbers[at]) = (Handles.Object(f.Value), f.Number);
+                            break;
+                        case 9 when depth < 4:
+                            Handles.Leave();
+                            try
+                            {
+                                Ruby(depth + 1);
+                            }
+                            finally
+                            {
+                                Handles.Return();
+                            }
+                            break;
+                    }
+                }
+                foreach (var f in locals)
+                    Check(f);
+            }
+            finally
+            {
+                Handles.Exit();
+            }
+        }
+
+        public void Ruby(int depth)
+        {
+            for (int n = R.Next(4); n > 0; n--)
+                Call(depth);
+            lock (shared)
+                Objects[R.Next(Objects.Length)] = null;
+            if (R.Next(100) == 0)
+                GC.Collect(R.Next(3));
+        }
+    }
+
+    static LifetimeTests()
+    {
+        _ = RubyEngine.Shared;
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(1, true)]
+    [InlineData(4, false)]
+    [InlineData(4, true)]
+    public void ObjectsLiveAsLongAsCNeedsThem(int threads, bool stress)
+    {
+        Handles.Stress = stress;
+        (made, freed, tooEarly) = (0, 0, 0);
+        Run(threads);
+        for (int i = 0; i < 20 && freed < made; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            Handles.Stress = true;
+            Handles.Enter(code);
+            Handles.Exit();
+        }
+        Handles.Stress = false;
+        Assert.True(made > 1000);
+        Assert.Equal(0, tooEarly);
+        Assert.Equal(made, freed);
+        GC.Collect();
+        Assert.InRange(Handles.Counts().Slots, 0, 100);
+        Assert.Equal(0, Handles.Counts().Data);
+    }
+
+    static void InC(Action body)
+    {
+        Handles.Enter(code);
+        try
+        {
+            body();
+        }
+        finally
+        {
+            Handles.Exit();
+        }
+    }
+
+    [Fact]
+    public void BytesOfAStringStayInPlaceUntilItGetsOthers() =>
+        InC(() =>
+        {
+            var s = new RString("hello"u8.ToArray());
+            var slot = Handles.Of(s);
+            var at = Handles.Bytes(slot, s);
+            Assert.Equal("hello\0"u8, new ReadOnlySpan<byte>(at, 6));
+            GC.Collect();
+            Assert.True(at == Handles.Bytes(slot, s));
+            at[0] = (byte)'j';
+            Assert.Equal((byte)'j', s.B[0]);
+
+            s.B = "other bytes"u8.ToArray();
+            s.L = 5; // no room for a zero without changing the space
+            Assert.Equal("other\0"u8, new ReadOnlySpan<byte>(Handles.Bytes(slot, s), 6));
+
+            var shared = "one two"u8.ToArray();
+            var part = new RString(shared) { L = 3, Shared = true };
+            Assert.Equal("one\0"u8, new ReadOnlySpan<byte>(Handles.Bytes(Handles.Of(part), part), 4));
+            Assert.Equal("one two"u8, shared); // whoever else has them sees no zero
+        });
+
+    [Fact]
+    public void VariablesOfCKeepObjects()
+    {
+        var variable = (ulong*)NativeMemory.AllocZeroed(8);
+        Handles.AddVariable((nint)variable);
+        InC(() => *variable = (ulong)Handles.Of(new Numbered(42)));
+        Handles.Stress = true;
+        for (int i = 0; i < 3; i++)
+        {
+            InC(() => { });
+            GC.Collect();
+        }
+        InC(() => Assert.Equal(42, ((Numbered)Handles.Object(*variable)).N));
+        Handles.RemoveVariable((nint)variable);
+        InC(() => { });
+        Handles.Stress = false;
+        GC.Collect();
+        Assert.Null(Handles.PeekForMark(*variable));
+        NativeMemory.Free(variable);
+    }
+
+    [Fact]
+    public void AnyNumberCanBeMarked() =>
+        InC(() =>
+        {
+            var random = new Random(1);
+            for (int i = 0; i < 1000; i++)
+                Handles.MarkMaybe((ulong)random.NextInt64()); // rb_gc_mark_maybe, of memory that may not exist
+        });
+
+    [Fact]
+    public void ManyStructsStartACollection()
+    {
+        for (int i = 0; i < 300; i++)
+            InC(() =>
+            {
+                var d = new DataObject(RT.CObject) { Free = -1 }; // RUBY_DEFAULT_FREE
+                Layout.SetData(Handles.Of(d), 1, NativeMemoryUse.AllocateZeroed(1 << 20));
+            });
+        Assert.InRange(NativeMemoryUse.Used, 0, 150 << 20);
+    }
+
+    // ---- single cases that random programs do not reach
+
+    static void CollectAll()
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+    }
+
+    /// <summary>All mark functions are asked, after a call that does nothing.</summary>
+    static void Look()
+    {
+        Handles.Stress = true;
+        try
+        {
+            InC(() => { });
+        }
+        finally
+        {
+            Handles.Stress = false;
+        }
+    }
+
+    /// <summary>Everything dead is freed, also of earlier tests. What the test then frees is counted from 0.</summary>
+    static long FreeAll()
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            Look();
+            CollectAll();
+        }
+        return Interlocked.Exchange(ref freed, 0);
+    }
+
+    static void InRuby(Action body)
+    {
+        Handles.Leave();
+        try
+        {
+            body();
+        }
+        finally
+        {
+            Handles.Return();
+        }
+    }
+
+    static void OnAnotherThread(Action body)
+    {
+        Exception error = null;
+        var t = new Thread(() =>
+        {
+            try
+            {
+                body();
+            }
+            catch (Exception e)
+            {
+                error = e;
+            }
+        });
+        t.Start();
+        t.Join();
+        if (error != null)
+            throw new Exception("the other thread failed", error);
+    }
+
+    static ulong NewNumber(long n) => (ulong)Handles.Of(new Numbered(n));
+
+    static ulong NewStruct()
+    {
+        var slot = Handles.Of(new DataObject(RT.CObject) { Mark = 1, Free = 2 });
+        Layout.SetData(slot, 1, (nint)NativeMemory.AllocZeroed(Fields * 24));
+        return (ulong)slot;
+    }
+
+    /// <summary>The first field of a struct, which C reads and writes without the API.</summary>
+    static ref ulong In(ulong value) => ref ((Field*)Layout.DataOf((byte*)value))->Value;
+
+    static long? NumberAt(ulong value) => (Handles.PeekForMark(value) as Numbered)?.N;
+
+    static bool IsStruct(ulong value) => Handles.PeekForMark(value) is DataObject; // in a method of its own, whose variables keep nothing alive
+
+    /// <summary>A struct that the Ruby program refers to, and its VALUE.</summary>
+    static (RBasic Keep, ulong Value) KeptStruct()
+    {
+        RBasic keep = null;
+        ulong value = 0;
+        InC(() =>
+        {
+            value = NewStruct();
+            keep = Handles.PeekForMark(value);
+        });
+        return (keep, value);
+    }
+
+    [Fact]
+    public void ASuspendedCallKeepsWhatItReadWhateverOtherCallsSaw()
+    {
+        RT.Threads = true;
+        var (keep, d) = KeptStruct();
+        using var stored = new ManualResetEventSlim();
+        using var seen = new ManualResetEventSlim();
+        using var removed = new ManualResetEventSlim();
+        long? found = null;
+        var reader = new Thread(() =>
+        {
+            stored.Wait();
+            InC(() =>
+            {
+                ulong variable = In(d);
+                InRuby(() =>
+                {
+                    InC(() => Handles.Of(Handles.Object(In(d)))); // this call began later, and ends first
+                    seen.Set();
+                    removed.Wait();
+                });
+                found = NumberAt(variable);
+            });
+        });
+        reader.Start();
+        OnAnotherThread(() =>
+            InC(() =>
+            {
+                In(d) = NewNumber(7);
+                InRuby(() =>
+                {
+                    stored.Set();
+                    seen.Wait();
+                });
+                In(d) = 0;
+            })
+        );
+        Look();
+        CollectAll();
+        removed.Set();
+        reader.Join();
+        Assert.Equal(7, found);
+        GC.KeepAlive(keep);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WhatMovesWhileNetCollectsStaysAlive(bool toVariable)
+    {
+        var (first, from) = KeptStruct();
+        var (second, to) = KeptStruct();
+        var variable = (ulong*)NativeMemory.AllocZeroed(8);
+        Handles.AddVariable((nint)variable);
+        InC(() => In(from) = NewNumber(8));
+        Look();
+        InC(() =>
+        {
+            (toVariable ? ref *variable : ref In(to)) = In(from);
+            In(from) = 0;
+        });
+        code.CollectsInMark = true;
+        Look();
+        code.CollectsInMark = false;
+        Assert.Equal(8, NumberAt(toVariable ? *variable : In(to)));
+        Handles.RemoveVariable((nint)variable);
+        NativeMemory.Free(variable);
+        GC.KeepAlive((first, second));
+    }
+
+    [Fact]
+    public void ACallCanStoreWhatOnlyItKept()
+    {
+        RT.Threads = true;
+        var (first, from) = KeptStruct();
+        var (second, to) = KeptStruct();
+        InC(() => In(from) = NewNumber(9));
+        Look();
+        InC(() =>
+        {
+            ulong variable = In(from);
+            InRuby(() =>
+            {
+                OnAnotherThread(() =>
+                {
+                    InC(() => In(from) = 0);
+                    Look();
+                });
+                CollectAll();
+            });
+            Assert.Equal(9, NumberAt(variable));
+            In(to) = variable;
+        });
+        CollectAll();
+        Look();
+        CollectAll();
+        Assert.Equal(9, NumberAt(In(to)));
+        GC.KeepAlive((first, second));
+    }
+
+    [Fact]
+    public void ACallKeepsWhatItReadAfterRubyCodeMadeIt()
+    {
+        var (keep, d) = KeptStruct();
+        InC(() =>
+        {
+            InRuby(() => InC(() => In(d) = NewNumber(10)));
+            ulong variable = In(d);
+            InRuby(() =>
+            {
+                InC(() => In(d) = 0);
+                Look();
+                CollectAll();
+            });
+            Assert.Equal(10, NumberAt(variable));
+        });
+        GC.KeepAlive(keep);
+    }
+
+    [Fact]
+    public void ALongCallDoesNotKeepWhatCameLater()
+    {
+        var (keep, d) = KeptStruct();
+        InC(() =>
+            InRuby(() =>
+            {
+                long before = GC.GetTotalMemory(true);
+                for (int i = 0; i < 500; i++)
+                {
+                    InC(() => In(d) = (ulong)Handles.Of(new RString(new byte[100_000])));
+                    Look();
+                }
+                Assert.InRange(GC.GetTotalMemory(true) - before, long.MinValue, 10_000_000); // of 50 MB
+            })
+        );
+        GC.KeepAlive(keep);
+    }
+
+    [Fact]
+    public void DeadStringsAreNotKeptInPlace()
+    {
+        long before = GC.GetTotalMemory(true);
+        for (int i = 0; i < 1000; i++)
+            InC(() =>
+            {
+                var s = new RString(new byte[1 << 20]);
+                Handles.Bytes(Handles.Of(s), s);
+            });
+        Assert.InRange(GC.GetTotalMemory(true) - before, long.MinValue, 200L << 20);
+    }
+
+    [Fact]
+    public void MarkFunctionsCanUseObjects()
+    {
+        FreeAll();
+        var (keep, d) = KeptStruct();
+        code.UsesObjectsInMark = true;
+        for (int i = 0; i < 20; i++)
+        {
+            InC(() => In(d) = NewStruct());
+            Look();
+        }
+        Assert.Equal(19, FreeAll());
+        code.UsesObjectsInMark = false;
+        GC.KeepAlive(keep);
+    }
+
+    [Fact]
+    public void AFailingMarkFunctionKeepsNothing()
+    {
+        FreeAll();
+        var (keep, d) = KeptStruct();
+        InC(() => In(d) = NewStruct());
+        code.UsesObjectsInMark = code.FailsToMark = true;
+        for (int i = 0; i < 3; i++)
+            Assert.Throws<InvalidOperationException>(Look);
+        code.UsesObjectsInMark = code.FailsToMark = false;
+        In(d) = 0;
+        Assert.Equal(1, FreeAll());
+        GC.KeepAlive(keep);
+    }
+
+    /// <summary>C keeps a pointer that it does not mark, as caches do that dfree clears, and uses it before dfree has run.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADeadStructThatCFindsAgainLivesOnWithAllItMentions(bool inStruct)
+    {
+        FreeAll();
+        var (keep, d) = KeptStruct();
+        ulong found = 0;
+        InC(() =>
+        {
+            found = NewStruct();
+            In(found) = NewStruct();
+        });
+        Look();
+        CollectAll(); // both wait for their dfree now
+        InC(() =>
+        {
+            if (inStruct)
+                In(d) = found;
+            else
+                Handles.Object(found);
+        });
+        Look();
+        Assert.Equal(0, freed);
+        Assert.True(IsStruct(In(found)));
+
+        In(d) = 0;
+        Assert.Equal(2, FreeAll());
+        GC.KeepAlive(keep);
+    }
+
+    [Fact]
+    public void AFailingFreeFunctionDoesNotStopTheOthers()
+    {
+        FreeAll();
+        InC(() =>
+        {
+            for (int i = 0; i < 10; i++)
+                NewStruct();
+        });
+        Look();
+        CollectAll();
+        code.FailsToFree = true;
+        Assert.Throws<InvalidOperationException>(Look);
+        Assert.Equal(9, freed);
+        Look();
+    }
+
+    [Fact]
+    public void AStructThatCNeverSawJustDies()
+    {
+        InC(() => _ = new DataObject(RT.CObject) { Mark = 1, Free = 2 });
+        CollectAll();
+        Look();
+    }
+
+    static void Run(int threads)
+    {
+        Exception error = null;
+        var shared = new Shared();
+        RT.Threads = threads > 1;
+        var all = Enumerable
+            .Range(0, threads)
+            .Select(i => new Thread(() =>
+            {
+                try
+                {
+                    var p = new Program(i + 1, shared);
+                    for (int n = 0; n < 1000 / threads && error == null; n++)
+                        p.Ruby(0);
+                }
+                catch (Exception e)
+                {
+                    error ??= e;
+                }
+            }))
+            .ToList();
+        all.ForEach(t => t.Start());
+        all.ForEach(t => t.Join());
+        if (error != null)
+            throw new Exception("a run failed", error);
+    }
+}

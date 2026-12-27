@@ -1,0 +1,632 @@
+using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using Boule.Runtime;
+
+namespace Boule.CApi;
+
+/// <summary>
+/// The objects that C knows, each by the address of a slot in native memory. An object keeps its slot for as long as it lives, whoever keeps it
+/// alive. docs/architecture.md has the rules, "Objects in C".
+/// </summary>
+static unsafe class Handles
+{
+    // A slot begins like CRuby's struct RBasic, and for a DataObject like RTypedData, because macros of ruby.h read those fields. The rest is ours.
+    internal const int Size = 64;
+    const int Flags = 0,
+        Klass = 8,
+        Born = 16, // when C first saw the object, by clock
+        Pin = 40, // the GCHandle that keeps the bytes of a string in place
+        Index = 48, // where Held has it
+        Round = 52, // the last one that kept it
+        Handle = 56; // a weak GCHandle
+
+    const int ChunkSize = 1 << 18; // also its alignment
+    static readonly HashSet<nint> chunks = [];
+    static byte* fresh,
+        end;
+    static readonly Stack<nint> free = new();
+    static readonly List<nint> used = [];
+
+    /// <summary>Slots by the identity of the object, with open addressing. An object has no field for this: every program would pay for it.</summary>
+    static nint[] table = new nint[1024];
+    static int swept; // slots in use after the last sweep
+
+    [MethodImpl(256)]
+    static ref T At<T>(byte* slot, int offset)
+        where T : unmanaged => ref *(T*)(slot + offset);
+
+    [MethodImpl(256)]
+    static RBasic Target(byte* slot) => Unsafe.As<RBasic>(GCHandle.FromIntPtr(At<nint>(slot, Handle)).Target);
+
+    // ---- calls into C
+
+    /// <summary>One call of a C function by the program.</summary>
+    sealed class Frame
+    {
+        public ExtensionCode Code;
+        public int Start; // its part of Held
+        public long Left = long.MaxValue; // when it called Ruby code; not while C runs
+
+        /// <summary>What nothing else keeps alive any more, but C may have in a variable.</summary>
+        public HashSet<RBasic> Extra;
+    }
+
+    /// <summary>What a thread has in C.</summary>
+    sealed class Context
+    {
+        /// <summary>Every object that C has seen since the outermost call, so that its variables can refer to it.</summary>
+        public (RBasic Object, nint Slot)[] Held = new (RBasic, nint)[256];
+        public int Count;
+        public readonly List<Frame> Frames = [new Frame()];
+        public int Depth;
+        public readonly Thread Thread = Thread.CurrentThread;
+    }
+
+    [ThreadStatic]
+    static Context current;
+    static readonly List<Context> contexts = [];
+    static int callers; // threads that are in C, or in Ruby code that C called
+
+    /// <summary>Counts calls into C and back. A call that was already suspended when C first saw an object cannot have it in a variable.</summary>
+    static long clock;
+
+    /// <summary>What C has seen in calls that are over. It may have stored any of it, which its mark functions will tell.</summary>
+    static readonly List<RBasic> recent = [];
+    static int round = 1;
+    static long recentBytes;
+
+    /// <summary>A function of an extension is called. Only the thread that has the lock may use this class.</summary>
+    internal static void Enter(ExtensionCode code)
+    {
+        ExtensionLock.Take();
+        var c = current ?? Begin();
+        if (c.Depth == c.Frames.Count)
+            c.Frames.Add(new Frame());
+        if (c.Depth == 0)
+            callers++;
+        var f = c.Frames[c.Depth++];
+        clock++;
+        (f.Code, f.Start, f.Left) = (code, c.Count, long.MaxValue);
+    }
+
+    /// <summary>The extension that is running: every call of the API comes from it.</summary>
+    internal static ExtensionCode Code => current.Frames[current.Depth - 1].Code;
+
+    [MethodImpl(8)]
+    static Context Begin()
+    {
+        contexts.RemoveAll(c => !c.Thread.IsAlive);
+        contexts.Add(current = new Context());
+        return current;
+    }
+
+    /// <summary>C has returned, and its result has been converted.</summary>
+    internal static void Exit()
+    {
+        var c = current;
+        var f = c.Frames[--c.Depth];
+        for (int i = f.Start; i < c.Count; i++)
+        {
+            var o = c.Held[i].Object;
+            if (Remember(o, (byte*)c.Held[i].Slot) && o is RString s)
+                recentBytes += s.L;
+            c.Held[i] = default;
+        }
+        c.Count = f.Start;
+        if (f.Extra != null)
+            foreach (var o in f.Extra) // C can have stored it before it returned
+                if (Find(o) is var slot && slot != null && Remember(o, slot))
+                    recentLimit++; // it is no new object, so no reason to collect sooner
+        f.Extra = null;
+        if (c.Depth == 0)
+            callers--;
+        try
+        {
+            if (recent.Count >= recentLimit || recentBytes > 64 << 20 || deaths >= 256 || NativeMemoryUse.IsOver || pinnedBytes > pinnedLimit || Stress)
+                Collect();
+        }
+        finally
+        {
+            ExtensionLock.Release();
+        }
+    }
+
+    static bool Remember(RBasic o, byte* slot)
+    {
+        if (At<int>(slot, Round) == round)
+            return false;
+        At<int>(slot, Round) = round;
+        recent.Add(o);
+        return true;
+    }
+
+    /// <summary>C calls something that can run Ruby code: other threads may enter C meanwhile.</summary>
+    internal static void Leave()
+    {
+        var c = current;
+        c.Frames[c.Depth - 1].Left = ++clock;
+        ExtensionLock.Release();
+    }
+
+    internal static void Return()
+    {
+        ExtensionLock.Take();
+        var c = current;
+        c.Frames[c.Depth - 1].Left = long.MaxValue;
+    }
+
+    // ---- objects and slots
+
+    /// <summary>The slot of an object that C gets to see.</summary>
+    [MethodImpl(256)]
+    internal static byte* Of(RBasic o)
+    {
+        var slot = Find(o);
+        if (slot == null)
+            slot = Add(o);
+        Hold(o, slot);
+        return slot;
+    }
+
+    /// <summary>The object that C means.</summary>
+    [MethodImpl(256)]
+    internal static RBasic Object(ulong value)
+    {
+        var o = Target((byte*)value);
+        if (o is null)
+            Gone(value);
+        if (o is DataObject)
+            Hold(o, (byte*)value);
+        return o;
+    }
+
+    static void Gone(ulong value) =>
+        throw new InvalidOperationException($"a C extension used the object 0x{value:x} after the last reference to it was gone");
+
+    [MethodImpl(256)]
+    static void Hold(RBasic o, byte* slot)
+    {
+        var c = current;
+        uint i = At<uint>(slot, Index);
+        if (i < (uint)c.Count && c.Held[i].Object == o)
+            return;
+        Hold(c, o, slot);
+    }
+
+    [MethodImpl(8)]
+    static void Hold(Context c, RBasic o, byte* slot)
+    {
+        if (c.Count == c.Held.Length)
+            Array.Resize(ref c.Held, c.Count * 2);
+        At<int>(slot, Index) = c.Count;
+        c.Held[c.Count++] = (o, (nint)slot);
+        // What Ruby code can change without C's knowledge. An object gets it anew in each call
+        At<ulong>(slot, Flags) = Layout.FlagsOf(o);
+        At<nint>(slot, Klass) = OfClass(o.Class);
+    }
+
+    static RClass lastClass;
+    static nint lastClassSlot;
+
+    /// <summary>A class lives as long as its objects, so nobody has to hold it for them.</summary>
+    static nint OfClass(RClass k)
+    {
+        if (k == lastClass)
+            return lastClassSlot;
+        var slot = Find(k);
+        if (slot == null)
+        {
+            slot = Add(k);
+            At<ulong>(slot, Flags) = Layout.FlagsOf(k);
+            if (k.Class != null)
+                At<nint>(slot, Klass) = OfClass(k.Class);
+        }
+        lastClass = k;
+        return lastClassSlot = (nint)slot;
+    }
+
+    static byte* Find(RBasic o)
+    {
+        var t = table;
+        for (int i = RuntimeHelpers.GetHashCode(o) & t.Length - 1; ; i = i + 1 & t.Length - 1)
+        {
+            var slot = (byte*)t[i];
+            if (slot == null || Target(slot) == o)
+                return slot;
+        }
+    }
+
+    [MethodImpl(8)]
+    static byte* Add(RBasic o)
+    {
+        if (used.Count >= Math.Max(8192, 2 * swept))
+            Sweep();
+        if (used.Count * 2 >= table.Length)
+            Rebuild(table.Length * 2);
+        byte* slot;
+        if (free.TryPop(out var p))
+        {
+            slot = (byte*)p;
+            var handle = GCHandle.FromIntPtr(At<nint>(slot, Handle));
+            handle.Target = o;
+        }
+        else
+        {
+            if (fresh == end)
+            {
+                fresh = (byte*)NativeMemory.AlignedAlloc(ChunkSize, ChunkSize);
+                NativeMemory.Clear(fresh, ChunkSize);
+                end = fresh + ChunkSize;
+                chunks.Add((nint)fresh);
+            }
+            slot = fresh;
+            fresh += Size;
+            // also finds an object that waits for its finalizer: C can still have it, and then it lives on
+            At<nint>(slot, Handle) = GCHandle.ToIntPtr(GCHandle.Alloc(o, GCHandleType.WeakTrackResurrection));
+        }
+        At<long>(slot, Born) = clock;
+        used.Add((nint)slot);
+        Insert(table, slot, o);
+        if (o is DataObject d)
+        {
+            d.Slot = slot;
+            data.Add((nint)slot);
+        }
+        return slot;
+    }
+
+    static void Insert(nint[] t, byte* slot, RBasic o)
+    {
+        int i = RuntimeHelpers.GetHashCode(o) & t.Length - 1;
+        while (t[i] != 0)
+            i = i + 1 & t.Length - 1;
+        t[i] = (nint)slot;
+    }
+
+    static void Rebuild(int size)
+    {
+        var t = new nint[size];
+        foreach (var slot in used)
+            if (Target((byte*)slot) is { } o)
+                Insert(t, (byte*)slot, o);
+        table = t;
+    }
+
+    /// <summary>Takes back the slots of objects that .NET has collected.</summary>
+    static void Sweep()
+    {
+        int n = 0;
+        pinnedBytes = 0;
+        foreach (var p in CollectionsMarshal.AsSpan(used))
+        {
+            var slot = (byte*)p;
+            var (handle, pin) = (At<nint>(slot, Handle), At<nint>(slot, Pin)); // making one takes longer than all the rest
+            var bytes = pin == 0 ? default : GCHandle.FromIntPtr(pin);
+            if (Target(slot) != null)
+            {
+                used[n++] = p;
+                if (pin != 0)
+                    pinnedBytes += Unsafe.As<byte[]>(bytes.Target)?.Length ?? 0; // null: from who had the slot before
+                continue;
+            }
+            if (pin != 0)
+                bytes.Target = null;
+            NativeMemory.Clear(slot, Size);
+            (At<nint>(slot, Handle), At<nint>(slot, Pin)) = (handle, pin);
+            free.Push(p);
+        }
+        CollectionsMarshal.SetCount(used, n);
+        data.RemoveAll(p => Target((byte*)p) == null); // before something else gets the slot
+        swept = n;
+        Rebuild(Math.Max(1024, (int)System.Numerics.BitOperations.RoundUpToPowerOf2((uint)n * 4)));
+    }
+
+    // ---- bytes of strings
+
+    const long LeastPinned = 64 << 20;
+
+    /// <summary>What the pins keep, also after the string has died, until the next sweep.</summary>
+    static long pinnedBytes,
+        pinnedLimit = LeastPinned;
+
+    /// <summary>
+    /// The address of a string's bytes, with a zero after them. It stays valid until the string gets other bytes or dies, as in CRuby: C may keep
+    /// it for as long as it keeps the string.
+    /// </summary>
+    internal static byte* Bytes(byte* slot, RString s)
+    {
+        var all = s.B;
+        if (all.Length == s.L || all[s.L] != 0)
+        {
+            if (all.Length == s.L || s.Shared)
+            {
+                var copy = GC.AllocateUninitializedArray<byte>(s.L + 1);
+                s.Sp.CopyTo(copy);
+                s.B = all = copy;
+                s.Shared = false;
+            }
+            all[s.L] = 0;
+        }
+        ref nint pin = ref At<nint>(slot, Pin);
+        if (pin == 0)
+            pin = GCHandle.ToIntPtr(GCHandle.Alloc(null, GCHandleType.Pinned));
+        var handle = GCHandle.FromIntPtr(pin);
+        var before = Unsafe.As<byte[]>(handle.Target);
+        if (before != all)
+        {
+            handle.Target = all;
+            pinnedBytes += all.Length - (before?.Length ?? 0);
+        }
+        return (byte*)handle.AddrOfPinnedObject();
+    }
+
+    // ---- what the structs of C mention
+
+    static readonly List<nint> data = [];
+    static readonly ConcurrentQueue<DataObject> died = new();
+    static int deaths; // since the last look at them
+    static int recentLimit = 4096,
+        slotLimit = 65536;
+
+    /// <summary>For tests: look at everything after every call.</summary>
+    internal static bool Stress = Environment.GetEnvironmentVariable("BOULE_CAPI_STRESS") == "1";
+
+    /// <summary>Addresses of variables of C, from rb_gc_register_address.</summary>
+    static readonly List<nint> variables = [];
+    static RBasic[] roots = [];
+    static readonly HashSet<RBasic> permanent = new(ReferenceEqualityComparer.Instance);
+
+    internal static void AddVariable(nint address) => variables.Add(address);
+
+    internal static void RemoveVariable(nint address) => variables.Remove(address);
+
+    internal static void KeepForever(RBasic o) => permanent.Add(o);
+
+    /// <summary>The object of a VALUE, for something in .NET that keeps it alive.</summary>
+    internal static RBasic PeekForMark(ulong value) => Target((byte*)value);
+
+    static List<RBasic> marks;
+
+    /// <summary>What the mark functions have mentioned, until it is in all the objects: C can have moved it from one struct to another.</summary>
+    static readonly List<(DataObject Object, RBasic[] Marked)> found = [];
+
+    /// <summary>A mark function mentions a VALUE.</summary>
+    internal static void Mark(ulong value)
+    {
+        if (Layout.IsObject(value) && Target((byte*)value) is { } o)
+            marks.Add(o);
+    }
+
+    /// <summary>The same for a number that may be no VALUE at all.</summary>
+    internal static void MarkMaybe(ulong value)
+    {
+        if (Layout.IsObject(value) && value % Size == 0 && chunks.Contains((nint)(value & ~(ulong)(ChunkSize - 1))) && At<nint>((byte*)value, Handle) != 0)
+            Mark(value);
+    }
+
+    internal static void Died(DataObject d)
+    {
+        died.Enqueue(d);
+        Interlocked.Increment(ref deaths);
+    }
+
+    /// <summary>
+    /// Asks all mark functions which objects their structs mention. Until now everything that C has seen since the last time was kept; now only
+    /// what they mention is. It costs as much as there are objects of C, so it happens after about as many new ones.
+    /// </summary>
+    static void Collect()
+    {
+        if (marks != null)
+            return; // a mark or free function called back
+        List<DataObject> dying = [];
+        int count = current.Count;
+        try
+        {
+            marks = [];
+            dying = Dying();
+            int n = 0,
+                total = 0;
+            foreach (var p in CollectionsMarshal.AsSpan(data)) // a mark function cannot make objects
+            {
+                var slot = (byte*)p;
+                if (Target(slot) is not DataObject d || d.Slot != slot)
+                    continue;
+                data[n++] = p;
+                marks.Clear();
+                if (d.Mark != 0 && Layout.DataOf(slot) is not 0 and var at)
+                    d.Code.Call(d.Mark, at);
+                found.Add((d, marks.Count == 0 ? [] : [.. marks]));
+                total += marks.Count;
+            }
+            CollectionsMarshal.SetCount(data, n);
+            marks.Clear();
+            foreach (var v in variables)
+                Mark(*(ulong*)v);
+            Forget(count);
+
+            // from here on, nothing of the extensions runs until all is in place
+            bool inside = callers > 0;
+            if (inside)
+            {
+                KeepForFrames(roots, marks);
+                foreach (var (d, marked) in found)
+                    KeepForFrames(d.Marked, marked);
+                foreach (var o in recent)
+                    KeepForFrames(o);
+            }
+            roots = [.. marks];
+            foreach (var (d, marked) in found)
+                d.Marked = marked;
+            found.Clear();
+            recent.Clear();
+            recentBytes = 0;
+            bool back = InUse(dying);
+            round++; // what dies from here on has not been seen since
+            Bury(dying, back);
+
+            bool full = NativeMemoryUse.IsOver || pinnedBytes > pinnedLimit;
+            if (full || used.Count > slotLimit)
+            {
+                // .NET sees neither the slots nor the structs, only a few small objects, so it would wait far too long
+                GC.Collect(full ? 2 : 1);
+                GC.WaitForPendingFinalizers();
+                dying = Dying();
+                Bury(dying, InUse(dying));
+                GC.Collect(full ? 2 : 1); // what only those mentioned
+                Sweep();
+                slotLimit = Math.Max(65536, 2 * used.Count);
+                if (full)
+                {
+                    NativeMemoryUse.Collected();
+                    pinnedLimit = Math.Max(LeastPinned, 2 * pinnedBytes);
+                }
+            }
+            recentLimit = Math.Max(4096, data.Count + total);
+        }
+        finally
+        {
+            marks = null;
+            found.Clear();
+            // these two only do something if a mark function has failed
+            Forget(count);
+            Bury(dying, true);
+        }
+    }
+
+    /// <summary>
+    /// C code that is in the middle of a call can have an object in a variable that it took from a struct. If the struct does not mention it
+    /// any more, the call keeps it.
+    /// </summary>
+    static void KeepForFrames(RBasic[] before, List<RBasic> now) => KeepForFrames(before, CollectionsMarshal.AsSpan(now));
+
+    static void KeepForFrames(RBasic[] before, ReadOnlySpan<RBasic> now)
+    {
+        if (before.Length == 0 || before.AsSpan().SequenceEqual(now))
+            return;
+        var still = new HashSet<RBasic>(now.Length, ReferenceEqualityComparer.Instance);
+        foreach (var o in now)
+            still.Add(o);
+        foreach (var o in before)
+            if (!still.Contains(o))
+                KeepForFrames(o);
+    }
+
+    static void KeepForFrames(RBasic o)
+    {
+        var slot = Find(o);
+        if (slot == null)
+            return; // it was freed
+        long born = At<long>(slot, Born);
+        foreach (var c in contexts)
+            for (int i = 0; i < c.Depth; i++)
+                if (born <= c.Frames[i].Left)
+                    (c.Frames[i].Extra ??= new(ReferenceEqualityComparer.Instance)).Add(o);
+    }
+
+    /// <summary>
+    /// The data objects that .NET has found dead. Those that died together can refer to each other, and a mark function reads the structs of others, so
+    /// either all of them are freed or none.
+    /// </summary>
+    static List<DataObject> Dying()
+    {
+        deaths = 0;
+        var all = new List<DataObject>();
+        int n = died.Count;
+        // When n stays the same, the finalizers of all that died with one of the first n have run
+        for (int before = 0, tries = 0; n != before; tries++)
+        {
+            if (tries == 10)
+                return all; // the next time will do
+            before = n;
+            GC.WaitForPendingFinalizers();
+            n = died.Count;
+        }
+        while (n-- > 0 && died.TryDequeue(out var d))
+        {
+            d.Dying = true;
+            all.Add(d);
+        }
+        return all;
+    }
+
+    /// <summary>Whether C has found one of them again, through a pointer that does not keep it alive.</summary>
+    static bool InUse(List<DataObject> dying)
+    {
+        if (dying.Count == 0)
+            return false;
+        foreach (var d in dying)
+            if (At<int>(d.Slot, Round) == round)
+                return true;
+        foreach (var c in contexts)
+            for (int i = 0; i < c.Count; i++)
+                if (c.Held[i].Object is DataObject { Dying: true })
+                    return true;
+        foreach (var p in data)
+            if (Target((byte*)p) is DataObject { Dying: false } d && d.Marked.AsSpan().ContainsAnyDying())
+                return true;
+        return roots.AsSpan().ContainsAnyDying();
+    }
+
+    static bool ContainsAnyDying(this Span<RBasic> objects)
+    {
+        foreach (var o in objects)
+            if (o is DataObject { Dying: true })
+                return true;
+        return false;
+    }
+
+    /// <summary>Calls the free functions of data objects that are gone.</summary>
+    /// <param name="back">They are not: one is in use again, and with it whatever it refers to. Those that nobody uses come here a second time.</param>
+    static void Bury(List<DataObject> dying, bool back)
+    {
+        Exception error = null;
+        int count = current.Count;
+        foreach (var d in dying)
+        {
+            d.Dying = false;
+            if (back)
+            {
+                GC.ReRegisterForFinalize(d);
+                continue;
+            }
+            var at = Layout.DataOf(d.Slot);
+            var handle = GCHandle.FromIntPtr(At<nint>(d.Slot, Handle));
+            handle.Target = null; // the next sweep gets the slot
+            d.Slot = null;
+            d.Marked = [];
+            if (at == 0 || d.Free == 0)
+                continue;
+            try
+            {
+                if (d.Free == -1)
+                    NativeMemoryUse.Free(at);
+                else
+                    d.Code.Call(d.Free, at);
+            }
+            catch (Exception e)
+            {
+                error ??= e; // the others have to be freed nevertheless
+            }
+        }
+        dying.Clear();
+        Forget(count);
+        if (error != null)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+    }
+
+    /// <summary>What a mark or free function has seen is in none of its variables any more.</summary>
+    static void Forget(int count)
+    {
+        var c = current;
+        Array.Clear(c.Held, count, c.Count - count);
+        c.Count = count;
+    }
+
+    /// <summary>For tests and ObjectSpace: slots in use, data objects.</summary>
+    internal static (int Slots, int Data) Counts()
+    {
+        Sweep();
+        return (used.Count, data.Count);
+    }
+}

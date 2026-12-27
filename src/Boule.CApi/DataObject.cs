@@ -1,0 +1,30 @@
+using Boule.Runtime;
+
+namespace Boule.CApi;
+
+/// <summary>An object with a struct of C (T_DATA).</summary>
+sealed unsafe class DataObject(RClass c) : RObject(c)
+{
+    /// <summary>What it looks like to C. The struct's address is in there, because C sets it without telling.</summary>
+    internal byte* Slot;
+
+    /// <summary>The objects that its struct mentioned when its mark function ran last. They live as long as this one.</summary>
+    internal RBasic[] Marked = [];
+
+    /// <summary>It is dead, and freed next unless C turns out to use it again.</summary>
+    internal bool Dying;
+
+    /// <summary>dmark and dfree, as C passed them.</summary>
+    internal nint Mark,
+        Free;
+
+    /// <summary>The extension that they belong to: the one that made this object.</summary>
+    internal readonly ExtensionCode Code = Handles.Code;
+
+    // dfree is code of the extension, which runs on the threads of the program and not on this one
+    ~DataObject()
+    {
+        if (Slot != null) // else C has never seen it
+            Handles.Died(this);
+    }
+}
