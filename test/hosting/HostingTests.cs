@@ -212,8 +212,8 @@ public class HostingTests
     }
 
     const string Failing = """
-        def lines_inner(x)
-          y = x + 1
+        def lines_inner(x, z = 1) # so that it stays a method of its own
+          y = x + z
           DotNet::System::Int32.parse("no") if y > 0
         end
 
@@ -278,6 +278,28 @@ public class HostingTests
     }
 
     [Fact]
+    public void ASmallMethodIsInTheTraceOfItsCaller()
+    {
+        FormatException thrown = null;
+        var trace = TraceOf(() =>
+        {
+            Ruby.Eval("def lines_small = DotNet::System::Int32.parse('no')\ndef lines_large\n  lines_small\nend", "small.rb");
+            try
+            {
+                Ruby.Call("lines_large");
+            }
+            catch (FormatException e)
+            {
+                thrown = e;
+                throw;
+            }
+        });
+        HasLines(trace, "in small.rb:line 1");
+        Assert.DoesNotContain("in small.rb:line 3", trace);
+        Assert.Equal(["small.rb:1:in 'Object#lines_small'", "small.rb:3:in 'Object#lines_large'"], RubyException.BacktraceOf(thrown).Take(2));
+    }
+
+    [Fact]
     public void AMethodWithAYieldStillChecksItsTypes()
     {
         Ruby.Eval("#: (Integer) { (untyped) -> untyped } -> String\ndef typed_yield(x) = yield(x)", "typed_yield.rb");
@@ -325,8 +347,8 @@ public class HostingTests
     }
 
     [Theory]
-    [InlineData("def self.ml_two(a, b) = DotNet::System::Int32.parse('no')\nml_two(\n 1,\n 2\n)", 2)]
-    [InlineData("def self.ml_boom = DotNet::System::Int32.parse('no')\nself\n .itself\n .ml_boom\n .itself", 4)]
+    [InlineData("def self.ml_two(a, b, *) = DotNet::System::Int32.parse('no')\nml_two(\n 1,\n 2\n)", 2)]
+    [InlineData("def self.ml_boom(*) = DotNet::System::Int32.parse('no')\nself\n .itself\n .ml_boom\n .itself", 4)]
     [InlineData("def self.ml_kw(a:, b:) = DotNet::System::Int32.parse('no')\n1\nml_kw(\n a: 1,\n b: 2)", 3)]
     [InlineData("def self.ml_blk(&b) = b.call\nx = 1\nml_blk do\n x\n DotNet::System::Int32.parse(\n 'no')\nend", 3)]
     [InlineData("class Plus\n def +(o) = DotNet::System::Int32.parse('no')\nend\nx = Plus.new +\n 1 +\n 2", 4)]

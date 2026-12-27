@@ -1085,6 +1085,8 @@ public sealed class Compiler
 
     readonly List<(Scope, TypeBuilder)> envs = new();
     internal LoopPlan Plan;
+    SmallMethods small;
+    internal SmallMethods Small => small ??= new(this);
 
     internal bool InPrelude => File == FrameInfo.Prelude;
 
@@ -6424,30 +6426,35 @@ sealed partial class Fn
             var ts = av.Select(ET).ToArray();
             var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
             Mark(at);
-            Guard(p, brk, () =>
+            if (c.block == null && !attr && !fresh && SmallMethod(c) is { } small)
+                CallMethod(c, small, C.Const(new Site(c.name, fc, vc, false)), fc, r, ts, res);
+            else
             {
-                Look(c.name, r, fc, vc, fresh);
-                if (p != null && C.File != FrameInfo.Prelude)
+                Guard(p, brk, () =>
                 {
-                    L(p);
-                    I(ShapeOf(av, c.block));
-                    R("Given");
+                    Look(c.name, r, fc, vc, fresh);
+                    if (p != null && C.File != FrameInfo.Prelude)
+                    {
+                        L(p);
+                        I(ShapeOf(av, c.block));
+                        R("Given");
+                    }
+                    L(r);
+                    if (p == null)
+                        g.Emit(Ldnull);
+                    else
+                        L(p);
+                    foreach (var t in ts)
+                        L(t);
+                    Inv(typeof(Code), ts.Length);
+                });
+                if (attr)
+                {
+                    g.Emit(Pop);
+                    L(ts[^1]);
                 }
-                L(r);
-                if (p == null)
-                    g.Emit(Ldnull);
-                else
-                    L(p);
-                foreach (var t in ts)
-                    L(t);
-                Inv(typeof(Code), ts.Length);
-            });
-            if (attr)
-            {
-                g.Emit(Pop);
-                L(ts[^1]);
+                St(res);
             }
-            St(res);
             Fr(ts);
         }
         else

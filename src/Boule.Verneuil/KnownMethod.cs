@@ -5,17 +5,17 @@ using Boule.Runtime;
 namespace Boule.Verneuil;
 
 /// <summary>
-/// A method of the program that gives its block a value in one place. It can become part of a method that calls it, and the block with it.
-/// See "Methods with a yield" in docs/architecture.md.
+/// A method of the program that can become part of a method that calls it. Either it gives its block a value in one place, and the block comes
+/// with it, or it is small and has no block. See "Methods with a yield" and "Small methods" in docs/architecture.md.
 /// </summary>
-sealed class KnownMethod(DefNode def, string label, string file, string encoding)
+sealed class KnownMethod(DefNode def, string label, string file, string encoding, bool small)
 {
     /// <summary>For comparing with the ordinary calls: BOULE_YIELD=0 turns this off.</summary>
     static readonly bool on = Environment.GetEnvironmentVariable("BOULE_YIELD") != "0";
 
     // Any of them can be the one that a call finds, but looking at many takes time.
     const int PerName = 4,
-        Names = 5000;
+        Names = 10_000;
 
     static readonly Dictionary<string, List<KnownMethod>> all = [];
 
@@ -27,14 +27,21 @@ sealed class KnownMethod(DefNode def, string label, string file, string encoding
     public string File => file;
     public string Encoding => encoding;
 
+    /// <summary>See <see cref="SmallMethods"/>.</summary>
+    bool Small => small;
+
     /// <summary>The methods in a program that may be suitable.</summary>
     static IEnumerable<KnownMethod> In(ProgramNode program, string file)
     {
         List<KnownMethod> found = [];
         void Search(Node n, Scope s)
         {
-            if (n is DefNode d && (TakesBlock(d) || Yields(d.body)))
-                found.Add(new(d, Compiler.DefLabel(d, s), file, program.Encoding));
+            if (n is DefNode d)
+            {
+                bool takesBlock = TakesBlock(d) || Yields(d.body);
+                if (takesBlock ? on : SmallMethods.Suits(d))
+                    found.Add(new(d, Compiler.DefLabel(d, s), file, program.Encoding, !takesBlock));
+            }
             if (n is ProgramNode or ClassNode or ModuleNode or SingletonClassNode or DefNode or BlockNode or LambdaNode)
                 s = new Scope { N = n, P = s, Block = n is BlockNode or LambdaNode };
             n.Kids(k => Search(k, s));
@@ -49,7 +56,7 @@ sealed class KnownMethod(DefNode def, string label, string file, string encoding
     /// <param name="known">Where a DLL keeps them. It cannot use the methods of other files.</param>
     public static void Note(ProgramNode program, string file, Dictionary<string, List<KnownMethod>> known = null)
     {
-        if (!on)
+        if (!on && !SmallMethods.On)
             return;
         known ??= all;
         foreach (var m in In(program, file))
@@ -58,22 +65,23 @@ sealed class KnownMethod(DefNode def, string label, string file, string encoding
                 known.Clear();
             if (!known.TryGetValue(m.Def.name, out var same))
                 known[m.Def.name] = same = [];
-            if (same.Count == PerName)
-                same.RemoveAt(0);
+            if (same.Count(x => x.Small == m.Small) == PerName)
+                same.Remove(same.First(x => x.Small == m.Small));
             same.Add(m);
         }
     }
 
     /// <summary>The methods that a call may find, the most likely one first.</summary>
     /// <param name="from">The label of the method with the call.</param>
-    public static IEnumerable<KnownMethod> For(CallNode c, string from, Dictionary<string, List<KnownMethod>> known = null)
+    /// <param name="small">Those without a block, else those with one.</param>
+    public static IEnumerable<KnownMethod> For(CallNode c, string from, Dictionary<string, List<KnownMethod>> known = null, bool small = false)
     {
-        if (!on || !(known ?? all).TryGetValue(c.name, out var same))
+        if (!(known ?? all).TryGetValue(c.name, out var same))
             return [];
         static string ClassOf(string label) => label?[..(label.LastIndexOfAny(['#', '.']) + 1)];
         var own = c.receiver is null or SelfNode ? ClassOf(from) : null;
         // the latest definition is the one that counts if a method is defined twice
-        return same.AsEnumerable().Reverse().OrderByDescending(m => own is { Length: > 0 } && ClassOf(m.Label) == own);
+        return same.Where(m => m.Small == small).Reverse().OrderByDescending(m => own is { Length: > 0 } && ClassOf(m.Label) == own);
     }
 
     /// <summary>What is left of the method if there is a block. Null if it does too much with it to be suitable.</summary>
@@ -94,7 +102,15 @@ sealed class KnownMethod(DefNode def, string label, string file, string encoding
     YieldNode yields; // in there
     CallNode passes;
 
-    /// <summary>A copy of the method for one call, or null if the call does not suit it.</summary>
+    /// <summary>A copy of a small method for one call, or null if the call does not suit it.</summary>
+    public DefNode CopyFor(CallNode c)
+    {
+        int given = (c.arguments as ArgumentsNode)?.arguments.Length ?? 0,
+            wanted = (def.parameters as ParametersNode)?.requireds.Length ?? 0;
+        return given == wanted ? (DefNode)Copy(def, (_, made) => made) : null;
+    }
+
+    /// <summary>The same for one with a block.</summary>
     /// <param name="yield">The yield in it, if there is one.</param>
     /// <param name="pass">Else the call that gets the block, as in `@items.each(&amp;block)`.</param>
     public DefNode CopyFor(CallNode c, out YieldNode yield, out CallNode pass)
