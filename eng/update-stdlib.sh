@@ -23,6 +23,7 @@ lib/random
 lib/securerandom.rb
 lib/shellwords.rb
 lib/singleton.rb
+lib/time.rb
 lib/tsort.rb
 lib/uri.rb
 lib/uri
@@ -45,5 +46,6 @@ done
 cp "$WORK/pathname_builtin.rb" "$TO/pathname_builtin.rb"
 mkdir "$TO/strscan"
 cp "$WORK/ext/strscan/lib/strscan/strscan.rb" "$TO/strscan/strscan.rb"
+cp "$WORK/ext/date/lib/date.rb" "$TO/date.rb"
 find "$TO" -type f ! -name '*.rb' -delete
 echo "copied Ruby $VERSION's library to src/Boule.StandardLibrary/cruby"

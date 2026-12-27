@@ -5304,3 +5304,80 @@ p nil.foo; nil.define_singleton_method(:bar) { 4 }; p nil.bar
 begin; 1.extend(M); rescue => e; p e; end
 begin; :a.extend(M); rescue => e; p e; end
 begin; Object.new.freeze.extend(M); rescue => e; puts e.message.sub(/0x\h+/, ""); end
+### date_calendar
+require "date"
+[Date::ITALY, Date::ENGLAND, Date::JULIAN, Date::GREGORIAN].each do |start|
+  srand 1
+  300.times do
+    y, m, d, w, wd, yd = rand < 0.3 ? [1582, 1752, 2020, 2026].sample : rand(-6000..6000), rand(-14..14), rand(-33..33), rand(-55..55), rand(-8..8), rand(-370..370)
+    made = [-> { Date.new(y, m, d, start) }, -> { Date.ordinal(y, yd, start) }, -> { Date.commercial(y, w, wd, start) }].map { |f| f.call.jd rescue nil }
+    x = Date.jd(rand < 0.5 ? [2299161, 2361222].sample + rand(-400..400) : rand(-3000000..3000000), start)
+    puts [*made, Date.valid_date?(y, m, d, start), x, x.yday, x.wday, x.cwyear, x.cweek, x.cwday, x.leap?, x.julian?, x.strftime("%U %W"), x >> rand(-50..50)].join(" ")
+  end
+end
+### date_strftime
+require "date"
+[Date.new(-1, 1, 1), DateTime.new(12345, 2, 3, 4, 5, 6.5r, "-3:45"), DateTime.new(2026, 12, 27, 23, 59, 58.123456789r, "+08:00")].each do |x|
+  "AaBbhCcDdeFGgHIjkLlMmNnPpQRrSsTtUuVvWwXxYyZz%+".each_char do |f|
+    puts ["", "-", "^", "#", "_", "0", "10", "010", "_12", "-5", "E", "O", "0-", ":", "::", ":::", "::::", "1_"].map { |flags| x.strftime("%#{flags}#{f}") }.inspect
+  end
+end
+def t; p yield; rescue Exception; puts "#{$!.class}: #{$!.message}"; end
+t { Date.new(2026).strftime("%5000Y").size }; t { Date.new(2026).strftime("%50000Y") }; t { Date.new(2026).strftime("日%Y\0%m%") }; t { Date.new(2026).strftime("%Y".encode("UTF-16LE")) }
+### date_last_match
+require "date"
+%w[_parse parse _iso8601 iso8601 _rfc3339 _xmlschema _rfc2822 _httpdate _jisx0301].each do |name|
+  "due 2026-12-27 for Ann" =~ /due (\S+) for (\w+)/
+  found = Date.send(name, $1) rescue $!.class
+  p [name, found.class, $1, $2]
+end
+"a b" =~ /(b)/; Date.parse("zz") rescue 0; p $1
+DateTime.new(2001, 1, 1, 0, 0, 0, "+9"); p $1; DateTime.strptime("2001-01-01T00:00:00+09:00"); p $1; DateTime.parse("2001-01-01T00:00:00 JST"); p $1
+require "delegate"; p $1
+class Appointment < DateTime; end
+p Appointment.now.class, Appointment.now(Date::JULIAN).start, DateTime.now.class
+def t; p yield; rescue Exception; puts "#{$!.class}: #{$!.message}"; end
+t { Date._parse("1", limit: "a") }; t { Date._parse("1", limit: 1.5) }; p DateTime.new(2001, 1, 1, 0, 0, Rational(3, 2_000_000_000))
+["+8+12u", "+08x", "+8x12", "+12_3", "+12+4", "+1a3b5c", "+ 6", "+-6", "+ 7:_x", "GMT+ 52..t-"].each { |zone| p DateTime.new(2001, 1, 1, 0, 0, 0, zone).to_s }
+### date_methods
+require "date"
+def t; p yield; rescue Exception; puts "#{$!.class}: #{$!.message}"; end
+d = Date.new(2026, 12, 27); dt = DateTime.new(2026, 12, 27, 23, 59, 58.123456789r, "+08:00")
+%i[jd mjd ld year mon mday yday wday cwyear cweek cwday ajd amjd start day_fraction next asctime iso8601 rfc3339 rfc2822 httpdate jisx0301 to_date to_datetime england julian inspect].each { |m| p d.send(m), dt.send(m) }
+p dt.hour, dt.sec_fraction, dt.zone, dt.offset, dt.iso8601(3), dt.jisx0301(9), dt.new_offset, dt.new_offset("-05:30"), dt.new_offset(0.5), dt.to_time, d + 0.5, d + 1/3r, d - 1.5, dt - d, d << 10, d.next_year(2)
+p (d..d + 3).to_a.size, (d...d + 60).step(20).to_a, d.upto(d + 2).map(&:day), d.downto(d - 2).map(&:day), d.step(d - 7, -3).map(&:to_s), [d, d - 1].min, { d => 1 }[Date.new(2026, 12, 27)], d == dt, d === dt, d.eql?(dt), d <=> 2461402, d.frozen?
+p (d => { year:, wday: }; [year, wday]), (dt => { hour:, zone: }; [hour, zone]), d.deconstruct_keys([:day, :x]), d.marshal_dump, Date.allocate.marshal_load([3, 1721187, 5, 0, 60, 2299161.0]), Date.allocate
+t { Date.new(2026, 2, 29) }; t { Date.new(2026, 2.5, 3) }; t { Date.new(2026, 2, 3.5) }; t { Date.civil(2026, 2, 3.5) }; t { Date.new(2026, 1, "x") }; t { Date.new(1, 2, 3, 4, 5) }; t { d + nil }; t { d >> nil }; t { d - "x" }; t { d <=> "x" }; t { d == nil }; t { d.hour }
+t { DateTime.new(2026, 1, 2.5) }; t { DateTime.new(2026, 1, 2.5, 3) }; t { DateTime.new(2026, 1, 2, 24) }; t { DateTime.new(2026, 1, 2, 24, 1) }; t { DateTime.new(2026, 1, 2, -1, -1, -1) }; t { DateTime.new(2026, 1, 2, 3, 4, 5, "+9.5") }; t { DateTime.new(2026, 1, 2, 3, 4, 5, "x") }
+class Birthday < Date; def initialize(name) = (super(2026, 1, 2); @name = name); attr_reader :name; end
+p Birthday.new("Ann"), Birthday.new("Ann").name, Birthday.new("Ann") + 1, (Birthday.new("Ann") + 1).name
+p Date::JULIAN <=> Date::Infinity.new, Date::Infinity.new > 3, d.infinite?, Date.gregorian_leap?(1900), Date.julian_leap?(1900), Date.instance_method(:initialize).owner
+### date_parse
+require "date"
+def t(s) = (r = yield; puts "#{s} #{(Hash === r ? r.sort_by { |k, _| k } : r).inspect}")
+rescue_all = ->(s, &f) { t(s, &f) rescue puts("#{s} #{$!.class}: #{$!.message}") }
+dates = ["2026-12-27", "27/12/2026", "2026/1", "27.1.26", "Dec 27, 2026", "27th December '26", "3 jan 5 b.c.", "Sat Aug 28 1999", "H31.04.30", "27-Dec-2026", "dec-27", "'99", "1999-W05-6", "-w-3", "--12-27", "--1227", "2026-361", "20261227", "261227", "27", "3rd", "20261227101112.25", "112.5", "20361", "-20261227", "Monday", "12345678", "日本2026年12月27日", "x", ""]
+times = ["10:20", "10:20:30.125", "10h20m30s", "10:20pm", "12am", "T10:20:30Z", "10:20 -0830", "10:20 JST", "10:20 Eastern Daylight Time", "10:20 utc+9", "10:20+9.123456789", "7", "[9:JST]"]
+(dates + times + dates.flat_map { |d| times.map { |x| "#{d} #{x}" } }).each { |s| rescue_all.(s) { Date._parse(s) } }
+dates.each { |d| rescue_all.(d) { Date._parse(d, false) }; next if ["--1227", "--12-27", "-w-3", "27", "3rd", "Monday", "dec-27", "112.5"].include?(d); rescue_all.(d) { Date.parse(d) }; rescue_all.(d) { DateTime.parse(d + " 10:20:30.5 +0900") } }
+["2026-12-27T10:20:30+09:00", "20261227T102030Z", "26-12-27", "2026-361", "26361", "2026-W52-7", "2026W527", "10:20:30,5", "1020", "2026", "--1227", "Sun, 27 Dec 2026 10:20:30 +0900", "27 Dec 49 10:20 est", "Sun, 27 Dec 2026 10:20:30 GMT", "Sunday, 27-Dec-26 10:20:30 GMT", "Sun Dec 27 10:20:30 2026", "R08.12.27T10:20:30.5+0900", "31.04.30", "---27Z"].each { |s| %i[_iso8601 _rfc3339 _xmlschema _rfc2822 _httpdate _jisx0301].each { |m| t(s) { Date.send(m, s) } } }
+[["2026-12-27", "%F"], ["12/27/69", "%D"], ["2026-W52-7", "%G-W%V-%u"], ["52 0 2026", "%U %w %Y"], ["1700000000.25", "%s.%N"], ["-1500", "%Q"], ["Sun 27 december 2026", "%a %d %b %Y"], ["2012", "%C%y"], ["202612270304", "%Y%m%d%H%M"], ["12:30 p.m.", "%I:%M %p"], ["2026-12-27T10:20:30-05:00", "%FT%T%:z"], ["10:20 Eastern Standard Time x", "%R %Z"], ["%x", "%%x"], ["2026-13", "%Y-%m"], ["27", "%Ed"], ["2026 366", "%Y %j"], ["", "%Y"]].each { |s, f| rescue_all.([s, f]) { Date._strptime(s, f) }; rescue_all.([s, f]) { DateTime.strptime(s, f) } if s[/20[12]/] }
+rescue_all.(1) { Date.parse("1" * 129) }; rescue_all.(2) { Date._parse("1" * 129, limit: nil).size }; rescue_all.(3) { Date.parse(nil) }; rescue_all.(4) { Date.iso8601(nil) }; rescue_all.(5) { Date.parse("2026-1-1".encode("UTF-16LE")) }
+### time_parse
+require "time"; ENV["TZ"] = "Asia/Taipei"
+now = Time.new(2020, 2, 29, 1, 2, 3, "+09:00")
+["2026-12-27 10:20:30", "2026-12-27T10:20:30Z", "2026-12-27T10:20:30.123456789+09:00", "10:20", "12/27", "2026-12-27 10:20 EST", "2026-12-27 24:00", "2026-12-27 23:59:60", "2026-13-01", "20261227T102030", "2026-12-27 10:20 -00:00", "10:20:30 +0900", "Sun, 27 Dec 2026 10:20:30 +0900", "Sun, 27 Dec 2026 10:20:30 GMT", "Sunday, 27-Dec-26 10:20:30 GMT", "27 Dec 26 10:20 EST", "2026-02-30T00:00:00Z", "x"].each do |s|
+  [-> { Time.parse(s, now) }, -> { Time.iso8601(s) }, -> { Time.rfc2822(s) }, -> { Time.httpdate(s) }].each { |f| r = f.call; puts "#{s}: #{r.inspect} #{r.zone.inspect}" rescue puts "#{s}: #{$!.class}: #{$!.message}" }
+end
+[["2026-12-27 10:20:30 +0900", "%F %T %z"], ["1700000000 +0900", "%s %z"], ["27 Dec", "%d %b"], ["2026 361", "%Y %j"], ["2026-W52-7", "%G-W%V-%u"], ["12:30 pm", "%I:%M %p"]].each { |s, f| p Time.strptime(s, f, now) }
+x = Time.new(2026, 12, 27, 10, 20, 30.5r, "+09:00"); p x.rfc2822, x.httpdate, x.iso8601(3), x.to_date, x.to_datetime, x.utc.rfc2822, Time.at(1.5).to_datetime, Date.new(2026, 1, 2).to_time, Date.new(1500, 1, 2).to_time
+### range_of_own_objects
+class Step; include Comparable; attr_reader :v; def initialize(v) = @v = v; def succ = Step.new(@v + 1); def <=>(o) = Step === o ? @v <=> o.v : nil; end
+p (Step.new(1)..Step.new(3)).map(&:v), (Step.new(1)...Step.new(3)).map(&:v), (Step.new(3)..Step.new(1)).map(&:v), ("08".."11").to_a, ("y"..."ab").to_a, (:a..:c).to_a
+[1.5..3, 1.5.., Time.at(0)..Time.at(1)].each { |r| begin; r.each { break }; rescue TypeError => e; puts e.message; end }
+### infinity_compared
+class Endless; def initialize(sign) = @sign = sign; def infinite? = @sign; end
+[Float::INFINITY, -Float::INFINITY, 1.0, Float::NAN].each { |f| p [Endless.new(1), Endless.new(-1), Endless.new(nil), 3, 10**400, -10**400, 1/2r, "x", nil].map { |o| f <=> o } }
+### rational_of_text
+["1.5", ".52", "1.", ".", "-.5e1", "1_0/3", "1e2", "", "x"].each { |s| begin; p Rational(s); rescue ArgumentError => e; puts e.message; end }
+"abc" =~ /b/; Rational("1.5"); "1/3".to_r; "1+2i".to_c; Complex("1+2i"); p $~

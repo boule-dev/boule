@@ -1283,6 +1283,7 @@ class Range
     return to_enum(:each) { size } unless block_given?
     i = self.begin
     e = self.end
+    raise TypeError, "can't iterate from #{i.class}" unless i.respond_to?(:succ)
     if e.nil?
       while true; yield i; i = i.succ; end
     elsif i.is_a?(Integer)
@@ -1294,12 +1295,14 @@ class Range
         yield i
         i += 1
       end
+    elsif i.is_a?(String)
+      i.upto(e, exclude_end?) { |x| yield x }
+    elsif i.is_a?(Symbol)
+      i.to_s.upto(e.to_s, exclude_end?) { |x| yield x.to_sym }
     else
-      return self if (i <=> e) > 0 && i.size >= e.size
-      while true
-        break if exclude_end? && i == e
+      until (order = i <=> e).nil? || order > 0 || order == 0 && exclude_end?
         yield i
-        break if i == e || i.size > e.size
+        break if order == 0
         i = i.succ
       end
     end
@@ -1571,7 +1574,7 @@ class String
       end
     else
       n = self <=> last
-      return self if n > 0 && size >= last.size || exclusive && n == 0
+      return self if n > 0 || exclusive && n == 0
       s = String.new(self)
       stop = last.succ
       while exclusive ? s != last : true
@@ -2459,11 +2462,11 @@ class NilClass
 end
 class String
   def to_r
-    m = /\A\s*([-+]?\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?(?:[eE][-+]?\d+)?(?:\/\d+(?:_\d+)*)?)/.match(self)
+    m = /\A\s*([-+]?\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?(?:[eE][-+]?\d+)?(?:\/\d+(?:_\d+)*)?)/.__match_at(self, 0)
     m ? Rational(m[1]) : Rational.__make(0, 1)
   end
   def to_c
-    m = /\A\s*(?:[-+]?[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?i|[-+]?\d[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?(?:[-+][\d._]*(?:e[-+]?\d+)?(?:\/\d+)?i)?)/i.match(self)
+    m = /\A\s*(?:[-+]?[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?i|[-+]?\d[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?(?:[-+][\d._]*(?:e[-+]?\d+)?(?:\/\d+)?i)?)/i.__match_at(self, 0)
     m ? Complex(m[0]) : Complex.rect(0, 0)
   end
 end
@@ -2481,7 +2484,7 @@ module Kernel
     when Float then x.to_r
     when nil then raise TypeError, "can't convert nil into Rational"
     when String
-      m = /\A\s*([-+]?\d+(?:_\d+)*)(?:\.(\d+(?:_\d+)*))?(?:[eE]([-+]?\d+))?(?:\/(\d+(?:_\d+)*))?\s*\z/.match(x) or raise ArgumentError, "invalid value for convert(): #{x.inspect}"
+      m = /\A\s*([-+]?(?:\d+(?:_\d+)*|(?=\.)))(?:\.(\d+(?:_\d+)*)?)?(?:[eE]([-+]?\d+))?(?:\/(\d+(?:_\d+)*))?\s*\z/.__match_at(x, 0) or raise ArgumentError, "invalid value for convert(): #{x.inspect}"
       f = (m[2] || "").delete("_")
       r = Rational.__make((m[1] + f).to_i, 10**f.size)
       r *= Rational.__make(10, 1)**m[3].to_i if m[3]
@@ -2494,10 +2497,10 @@ module Kernel
   def Complex(a, b = (none = true; 0), exception: true)
     raise TypeError, "can't convert nil into Complex" if a.nil? || b.nil?
     if a.is_a?(String)
-      m = /\A\s*([-+]?[\d._]+(?:e[-+]?\d+)?(?:\/\d+)?(?![\d._]*i))?(?:([-+]?[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?)i)?\s*\z/i.match(a)
+      m = /\A\s*([-+]?[\d._]+(?:e[-+]?\d+)?(?:\/\d+)?(?![\d._]*i))?(?:([-+]?[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?)i)?\s*\z/i.__match_at(a, 0)
       raise ArgumentError, "invalid value for convert(): #{a.inspect}" unless m && (m[1] || m[2])
       a = __real_part(m[1] || "0")
-      b = m[2] ? __real_part(m[2] =~ /\d/ ? m[2] : m[2] + "1") : 0
+      b = m[2] ? __real_part(m[2].match?(/\d/) ? m[2] : m[2] + "1") : 0
     end
     return a if none && a.is_a?(Complex)
     return Complex.rect(a, b) if a.is_a?(Numeric) && a.real? && b.is_a?(Numeric) && b.real?
