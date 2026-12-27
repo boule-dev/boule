@@ -9,6 +9,7 @@ module RbConfig
     ENV["DOTNET_ROOT"] ||= File.dirname(program)
     program = File.join(DotNet::System::AppContext.base_directory, windows ? "boule.exe" : "boule")
   end
+  program = program.tr(File::ALT_SEPARATOR, "/") if windows
   CONFIG = {
     "MAJOR" => major,
     "MINOR" => minor,
@@ -30,7 +31,7 @@ module RbConfig
     "vendorlibdir" => File.join(File.dirname(__dir__), "rubygems", "vendor_ruby"),
     "mandir" => File.join(File.dirname(__dir__), "rubygems", "man"),
     "ridir" => File.join(File.dirname(__dir__), "rubygems", "ri"),
-    "sysconfdir" => windows ? ENV["ProgramData"].to_s : "/etc",
+    "sysconfdir" => windows ? ENV["ProgramData"].to_s.tr("\\", "/") : "/etc",
     "arch" => RUBY_PLATFORM,
     "platform" => RUBY_PLATFORM,
     "host_cpu" => cpu,

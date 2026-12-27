@@ -1,4 +1,5 @@
-# Users and groups, from the files where Unix keeps them. Those of a directory service are missing. On macOS the system knows them.
+# Users and groups, from the files where Unix keeps them. Those of a directory service are missing. On macOS the system knows them, and on
+# Windows there are none.
 module Etc
   VERSION = "1.4.6"
   Passwd = Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell)
@@ -6,8 +7,8 @@ module Etc
 
   class << self
     def nprocessors = DotNet::System::Environment.processor_count
-    def systmpdir = windows? ? DotNet::System::IO::Path.get_temp_path.to_s.dup : (mac? && Primitive.temporary_directory) || +"/tmp"
-    def sysconfdir = windows? ? ENV["PROGRAMDATA"] : +"/etc"
+    def systmpdir = windows? ? DotNet::System::IO::Path.get_temp_path.to_s.tr("\\", "/").chomp("/") : (mac? && Primitive.temporary_directory) || +"/tmp"
+    def sysconfdir = windows? ? ENV["PROGRAMDATA"].to_s.tr("\\", "/") : +"/etc"
 
     def getlogin
       name = DotNet::System::Environment.user_name.to_s
@@ -16,24 +17,24 @@ module Etc
 
     def getpwnam(name)
       name = Primitive.str(name)
-      __user(name) || raise(ArgumentError, "can't find user for #{name}")
+      __user(name) || __unknown("can't find user for #{name}")
     end
 
     def getgrnam(name)
       name = Primitive.str(name)
-      __group(name) || raise(ArgumentError, "can't find group for #{name}")
+      __group(name) || __unknown("can't find group for #{name}")
     end
 
     # without an argument, the user that runs the program
     def getpwuid(uid = nil)
       return __user(mac? ? Process.uid : getlogin) unless uid
       uid = Primitive.int(uid)
-      __user(uid) || raise(ArgumentError, "can't find user for #{uid}")
+      __user(uid) || __unknown("can't find user for #{uid}")
     end
 
     def getgrgid(gid = nil)
       gid = gid ? Primitive.int(gid) : getpwuid&.gid
-      __group(gid) || raise(ArgumentError, "can't find group for #{gid}")
+      __group(gid) || __unknown("can't find group for #{gid}")
     end
 
     def passwd
@@ -93,8 +94,11 @@ module Etc
       __lines("/etc/group").map { |name, passwd, gid, members| Group.new(name, passwd, gid.to_i, members.to_s.split(",")) }
     end
 
+    # CRuby on Windows knows no users, and answers nil
+    def __unknown(message) = windows? ? nil : raise(ArgumentError, message)
+
     def __lines(file)
-      return [] unless File.exist?(file)
+      return [] if windows? || !File.exist?(file)
       File.read(file).lines(chomp: true).reject { |l| l.empty? || l.start_with?("#") }.map { |l| l.split(":", -1) }
     end
   end
