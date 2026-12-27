@@ -739,7 +739,16 @@ public static partial class RT
             : throw NameErr($"'{Str(v)}' is not allowed as an instance variable name", s, v);
 
     [CompiledCode(1)]
-    public static bool IvDef(Value s, string n) => s.O is RObject o && o.Shape.Idx.ContainsKey(n);
+    public static bool IvDef(Value s, string n) => s.O is RObject o ? o.Shape.Idx.ContainsKey(n) : OtherIv(s, all => all.ContainsKey(n));
+
+    /// <summary>Asks for the instance variables of what is not an RObject, such as a String.</summary>
+    static T OtherIv<T>(Value s, Func<Dictionary<string, Value>, T> ask)
+    {
+        if (s.O == null || !side.TryGetValue(s.O, out var all))
+            return default;
+        lock (all)
+            return ask(all);
+    }
 
     [CompiledCode(1)]
     public static bool GvDef(string n) => G.TryGetValue(n, out var variable) && variable.Defined;
@@ -1045,6 +1054,7 @@ public static partial class RT
         Def(K, "send", new Send());
         Def(K, "public_send", new Send { OnlyPublic = true });
         Def(K, "raise", new RaiseMethod());
+        Also(K, "raise", "fail");
         D0(K, "class", s => ClassOf(s).Real());
         D0(K, "singleton_class", s => Sing(s));
         D0(K, "frozen?", s => s.O == null || s.O.Frozen);
@@ -1142,14 +1152,11 @@ public static partial class RT
             return a[1];
         });
         D1(K, "instance_variable_defined?", (s, a) => IvDef(s, IvName(s, a)));
-        D0(K, "instance_variables", s => new RArray(
-            s.O is RObject o
-                ? o
-                    .Shape.Names.Where(n => !n.StartsWith("@__"))
-                    .Select(n => (Value)RSymbol.Get(n))
-                    .ToArray()
-                : []
-        ));
+        D0(K, "instance_variables", s =>
+        {
+            var names = s.O is RObject o ? o.Shape.Names : OtherIv(s, all => all.Keys.ToArray()) ?? [];
+            return new RArray([.. names.Where(n => !n.StartsWith("@__")).Select(n => (Value)RSymbol.Get(n))]);
+        });
         DN(K, "define_singleton_method", (s, b, a) => DefineMethod(Sing(s), b, a));
         DN(K, "extend", (s, b, a) =>
             Mix(s, a, "extend_object", "extended", "Cannot extend object with refinement")
@@ -1704,7 +1711,11 @@ public static partial class RT
             {
                 var name = IvName(s, a);
                 if (s.O is not RObject o)
-                    throw Missing();
+                {
+                    if (s.O != null)
+                        Fz(s.O);
+                    return OtherIv(s, all => all.Remove(name, out var old) ? old : (Value?)null) ?? throw Missing();
+                }
                 Fz(o);
                 Value v = Nil;
                 while (true)
@@ -1719,7 +1730,7 @@ public static partial class RT
                     if (o.Reshape(from, from.Without(name)))
                         return v;
                 }
-                RubyError Missing() => Err(CNameError, $"instance variable {name} not defined for {AnyS(s)}");
+                RubyError Missing() => NameErr($"instance variable {name} not defined", s, RSymbol.Get(name));
             });
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
             D1(CKernel, "!~", (s, a) => !Truthy(Send(s, "=~", a)));

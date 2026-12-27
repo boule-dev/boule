@@ -92,7 +92,8 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
 - The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `rbconfig`, `ffi`, `fiddle`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `find`,
-  `forwardable`, `optparse`, `pathname`, `prettyprint`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `time`, `tsort` and `uri`; `set`,
+  `forwardable`, `optparse`, `pathname`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `time`, `tsort`, `uri`
+  and `yaml` (not `yaml/store`, which needs `tmpdir`); `set`,
   `rational` and the like are always there. Everything else is a LoadError, such as `json` and `fileutils`.
   No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
 - `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError. `Date._load` needs Marshal

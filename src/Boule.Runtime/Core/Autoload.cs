@@ -41,7 +41,7 @@ public static partial class RT
     }
 
     /// <summary>A constant of just this class. Loads the file that defines it if need be.</summary>
-    static bool TryOwnConst(RClass c, string n, out Value v)
+    internal static bool TryOwnConst(RClass c, string n, out Value v)
     {
         Autoload tried = null;
         while (c.K.TryGetValue(n, out v))
