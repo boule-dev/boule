@@ -80,3 +80,15 @@ Process.setrlimit(:NOFILE, 256, Process.getrlimit(:NOFILE)[1]); p 600.times.coun
 ### process_status_marshal
 system("exit 3"); s = $?; x = Marshal.load(Marshal.dump(s)); p x == s, x.frozen?, x.exitstatus, x.pid == s.pid, Process::Status.allocate
 system("kill -9 $$"); x = Marshal.load(Marshal.dump($?)); p x.termsig, x.exitstatus, x.to_i, x == $?
+### signal_to_own_group
+$stdout.sync = true
+Process.setpgid(0, 0)
+%w[USR1 USR2 TERM].each do |name|
+  got = 0
+  trap(name) { |n| got += 1; p Signal.signame(n) }
+  Process.kill(name, 0); sleep 0.01 until got == 1
+  Process.kill("-" + name, Process.getpgrp); sleep 0.01 until got == 2
+  Process.kill(name, -Process.getpgrp); sleep 0.01 until got == 3
+  trap(name, "IGNORE")
+  Process.kill(name, 0)
+end
