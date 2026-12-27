@@ -174,7 +174,8 @@ unchanged. Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say
 
 `src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0, `StringIO.cs`,
 `StringScanner.cs`, `JsonParser.cs` and `JsonGenerator.cs` in `src/Boule.StandardLibrary` follow `stringio.c`, `strscan.c`, and `parser.c`
-and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zlib.rb` follow `zlib.c`, `Date.cs`, `DateFormat.cs`,
+and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zlib.rb` follow `zlib.c`, `Digest.cs`, `lib/digest.so.rb` and
+`lib/digest/bubblebabble.rb` follow `digest.c` and `bubblebabble.c`, `Date.cs`, `DateFormat.cs`,
 `DateReader.cs`, `lib/date_core.rb` and `lib/boule/date_parser.rb` there follow `date_core.c`, `date_strftime.c`,
 `date_strptime.c`, `date_parse.c` and `zonetab.list`, and in `Core` `Strftime.cs`, `Time.cs`, `MathMethods.cs`,
 `MarshalWriter.cs`, `MarshalReader.cs` and `MarshalMethods.cs` follow `strftime.c`, `time.c`, `math.c` and `marshal.c`. Ruby is distributed under its own license and this one:
@@ -208,11 +209,11 @@ and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zl
 [bigdecimal](https://github.com/ruby/bigdecimal) 4.0.1, unchanged. `BigDecimal.cs` and `Decimal.cs` in `src/Boule.StandardLibrary` follow its
 `bigdecimal.c`. It is copyright (C) 2002 by Shigeo Kobayashi and distributed under Ruby's license and the one above.
 
-## logger, ostruct
+## logger, ostruct, pstore
 
-`src/Boule.StandardLibrary/cruby/logger.rb`, the files in `cruby/logger` and `cruby/ostruct.rb` are copied from the gems
-[logger](https://github.com/ruby/logger) 1.7.0, copyright (C) 2000-2003, 2005, 2008, 2011 by NAKAMURA, Hiroshi, and
-[ostruct](https://github.com/ruby/ostruct) 0.6.3, unchanged. Both are distributed under Ruby's license and the one above for Ruby's files.
+`src/Boule.StandardLibrary/cruby/logger.rb`, the files in `cruby/logger`, `cruby/ostruct.rb` and `cruby/pstore.rb` are copied from the gems
+[logger](https://github.com/ruby/logger) 1.7.0, copyright (C) 2000-2003, 2005, 2008, 2011 by NAKAMURA, Hiroshi,
+[ostruct](https://github.com/ruby/ostruct) 0.6.3 and [pstore](https://github.com/ruby/pstore) 0.2.1, unchanged. All are distributed under Ruby's license and the one above for Ruby's files.
 
 ## zlib
 

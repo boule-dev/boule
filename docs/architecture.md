@@ -250,6 +250,7 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
   Boule's file in place of the C part.
 - `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
   copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
+- `Digest` leaves the hash functions to .NET, except RIPEMD-160, which .NET does not have. The class directly below `Digest::Base` decides by its name which one it is.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.

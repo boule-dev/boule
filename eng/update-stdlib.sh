@@ -56,6 +56,8 @@ cp "$WORK/pathname_builtin.rb" "$TO/pathname_builtin.rb"
 mkdir "$TO/strscan"
 cp "$WORK/ext/strscan/lib/strscan/strscan.rb" "$TO/strscan/strscan.rb"
 cp "$WORK/ext/date/lib/date.rb" "$TO/date.rb"
+cp -R "$WORK/ext/digest/lib/." "$TO"
+cp -R "$WORK/ext/digest/sha2/lib/." "$TO/digest"
 cp -R "$WORK/ext/psych/lib/." "$TO"
 cp -R "$WORK/ext/json/lib/." "$TO"
 # Copies the files of a gem that comes with Ruby. gems/bundled_gems has the version of each.
@@ -68,5 +70,6 @@ gem() {
 gem bigdecimal 4.0.1 68a6f373c9344a306444d71cd6af98049b3d8f0645290c7fa03984319ed9834c
 gem logger 1.7.0 241567861c737e02c701f5409a0390d149d8a46d25ef1f665fc0d9ff1feb8e9f
 gem ostruct 0.6.3 6e8b67c721d01eedaa30ac373b580317f802a158059582df7332d91b4e27d952
+gem pstore 0.2.1 f3cdb80bbd281d57997e16b3aac6c0b0db7d33275849ccb638b6fa210410c541
 find "$TO" -type f ! -name '*.rb' -delete
 echo "copied Ruby $VERSION's library to src/Boule.StandardLibrary/cruby"

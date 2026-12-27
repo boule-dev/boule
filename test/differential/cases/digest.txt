@@ -1,0 +1,49 @@
+### digest_values
+require "digest"; require "digest/bubblebabble"
+def try; yield; rescue ScriptError, StandardError => e; "#{e.class}: #{e.message}"; end
+all = [Digest::MD5, Digest::SHA1, Digest::RMD160, Digest::SHA256, Digest::SHA384, Digest::SHA512]
+all.each { |c| p c, c.ancestors.take(4), c.hexdigest(""), c.hexdigest("abc"), c.digest("é"), c.base64digest("x"), c.bubblebabble("abc"), c.new.block_length, c.new.digest_length }
+# all the lengths around the end of a block, given at once and in parts
+r = Random.new(1); text = r.bytes(1000)
+all.each { |c| p (0..300).map { |n| c.digest(text[0, n]) }.join.then { |x| c.hexdigest(x) }, [1, 7, 63, 64, 65, 127, 128, 129].map { |n| d = c.new; (0...1000).step(n) { |i| d << text[i, n] }; d.hexdigest == c.hexdigest(text) } }
+p Digest::SHA2.new.inspect, Digest::SHA2.new(384).update("a").hexdigest, (Digest::SHA2.new(512) << "a").clone.hexdigest, try { Digest::SHA2.new(1) }, Digest::SHA2.hexdigest("a", 384)
+p Digest.hexencode("\x00\xffé"), Digest.hexencode("").encoding, Digest::MD5.digest("").encoding, Digest::MD5.hexdigest("").encoding, Digest::MD5.base64digest("").encoding, Digest::VERSION
+p (0..9).map { |n| Digest.bubblebabble("\x01\x9c\xf0\x33ab\x7f\x80\xffz".b[0, n]) }, Digest(:SHA256), Digest("MD5"), try { Digest(:Nope) }, try { Digest::Nope }
+### digest_objects
+require "digest"; require "tempfile"
+def try; yield; rescue ScriptError, StandardError => e; "#{e.class}: #{e.message}"; end
+d = Digest::MD5.new; p d, d.update("a").equal?(d), (d << "b").to_s, d.hexdigest, d.size, d.length, d.digest("x"), d, d << "q", d.hexdigest!, d, d.digest!, d.reset.equal?(d)
+d << "a"; e = d.dup; e << "b"; p d == Digest::MD5.new.update("a"), d == e, d == Digest::MD5.hexdigest("a"), d == "a", d == nil, d == Digest::SHA1.new, d.new == Digest::MD5.new, d.base64digest, d.base64digest("b"), d
+p try { Digest::Base.new }, try { Class.new(Digest::Base).new }, try { d.dup.send(:initialize_copy, Digest::SHA1.new) }, try { d.dup.send(:initialize_copy, 5) }, try { d << nil }, try { Digest::MD5.digest }, try { Digest::MD5.digest(1) }, try { Digest::MD5.new(1) }, try { d.finish }, try { Marshal.dump(d) }
+class Mine < Digest::MD5; end; p Mine.new.update("a"), Mine.hexdigest("a"), Mine.new == Digest::MD5.new
+class Sum < Digest::Class
+  def initialize(start = 0) = (@start = @sum = start)
+  def reset = (@sum = @start; self)
+  def update(s) = (@sum += s.sum; self)
+  alias << update
+  private def finish = [@sum].pack("N")
+end
+p Sum.new, Sum.hexdigest("ab"), Sum.hexdigest("ab", 5), Sum.new.update("a").digest_length, Sum.new == Sum.new, try { Sum.new.block_length }, Sum.new(1).base64digest, try { Digest::Class.new.update("a") }, try { Digest::Class.new.digest }, try { Digest::Instance.instance_method(:reset).bind_call(Sum.new) }
+Tempfile.create { |f| f.write("x" * 40_000); f.flush; p Digest::SHA256.file(f.path), Digest::SHA256.file(f.path).hexdigest == Digest::SHA256.hexdigest("x" * 40_000), Digest::MD5.new.file(f.path).size }
+p try { Digest::MD5.file("/nope") }, Digest::MD5.new.frozen?, d.freeze.hexdigest, Digest::Instance.instance_methods.sort, Digest::MD5.instance_methods(false)
+### gem_pstore
+require "pstore"; require "tmpdir"; Dir.chdir(Dir.mktmpdir)
+def try; yield; rescue StandardError => e; "#{e.class}: #{e.message}"; end
+s = PStore.new("a.store"); P = Struct.new(:x, :y)
+p s.transaction { s[:a] = [1, "é", 2.5, nil]; s["b"] = {k: P.new(1, :z)}; s.keys }, File.size("a.store"), Marshal.load(File.binread("a.store"))
+p s.transaction(true) { [s[:a], s["b"], s[:c], s.key?(:a), s.root?(:c), s.roots, s.fetch(:c, 9), try { s.fetch(:c) }, try { s[:x] = 1 }, try { s.delete(:a) }] }
+p s.transaction { s[:a] = 0; s.abort; 1 }, s.transaction { s[:c] = 3; s.commit; s[:c] = 4 }, s.transaction(true) { [s[:a], s[:c]] }
+p try { s[:a] }, try { s.transaction { s.transaction { } } }, try { s.transaction { s[:a] = 7; raise "no" } }, s.transaction(true) { s[:a] }, s.transaction { s.delete(:a) }, s.transaction(true) { s.keys }
+s.ultra_safe = true; s.transaction { s[:big] = "x" * 10_000 }; p s.transaction(true) { s[:big].size }, Dir.children(".").sort; s.transaction { s.delete(:big) }; p File.size("a.store"), s.path
+p try { PStore.new("nope/x") }, try { File.write("bad", Marshal.dump([1])); PStore.new("bad").transaction { } }, try { File.write("bad", "zz"); PStore.new("bad").transaction(true) { } }, PStore.new("none").transaction(true) { |x| x.keys }, File.exist?("none")
+t = PStore.new("t", true); 4.times.map { |i| Thread.new { 25.times { t.transaction { t[:n] = (t[:n] || 0) + 1 } } } }.each(&:join); p t.transaction(true) { t[:n] }
+8.times.map { |i| Thread.new { u = PStore.new("u"); 10.times { u.transaction { u[:n] = (u[:n] || 0) + 1 } } } }.each(&:join); p PStore.new("u").then { |u| u.transaction(true) { u[:n] } }
+### gem_yaml_store
+require "yaml/store"; require "tmpdir"; Dir.chdir(Dir.mktmpdir)
+def try; yield; rescue StandardError => e; "#{e.class}: #{e.message}"; end
+s = YAML::Store.new("a.yml", indentation: 4)
+p s.transaction { s["people"] = [{"name" => "é", "age" => 3}]; s[:sym] = {"deep" => {"er" => [1.5, nil, true]}}; s.keys }; puts File.read("a.yml")
+p s.transaction(true) { [s["people"], s[:sym]] }, s.transaction { s.delete("people") }; puts File.read("a.yml")
+File.write("b.yml", "x: 1\ny: [2, 3]\n"); b = YAML::Store.new("b.yml"); p b.transaction { b["x"] += 1; b["y"] }, b.transaction { }; puts File.read("b.yml")
+File.write("c.yml", ""); c = YAML::Store.new("c.yml"); p c.transaction(true) { c.keys }, c.transaction { c.keys }, File.read("c.yml"), YAML::Store.ancestors.take(2)
+File.write("d.yml", "- 1\n"); p try { YAML::Store.new("d.yml").transaction { } }; File.write("d.yml", "x: !ruby/object:Object {}\n"); p try { YAML::Store.new("d.yml").transaction { } }

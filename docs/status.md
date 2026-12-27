@@ -101,11 +101,12 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   (it needs the source), unless the method is in a file that calls `import_methods` or in code that refinements can reach. It
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
-- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `fcntl`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `English`, `erb`, `fileutils`, `find`,
+- The standard library: `require` finds `stringio`, `strscan`, `monitor`, `etc`, `fcntl`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `digest`, `English`, `erb`, `fileutils`, `find`,
   `forwardable`, `open3`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
   `tmpdir`, `tsort`, `uri`,
-  `yaml` (not `yaml/store`, which needs `pstore`) and the gems `bigdecimal` 4.0.1, `logger` 1.7.0 and `ostruct` 0.6.3; `set`,
-  `rational` and the like are always there. Everything else is a LoadError, such as `pstore`.
+  `yaml` and the gems `bigdecimal` 4.0.1, `logger` 1.7.0, `ostruct` 0.6.3 and `pstore` 0.2.1; `set`,
+  `rational` and the like are always there. Everything else is a LoadError, such as `socket` and `openssl`.
+  `digest` uses .NET's hash functions, which on Linux need the OpenSSL library (only `RMD160` does not)
   No RubyGems, and no C extensions; C libraries work through `ffi` and `fiddle`
 - `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError
 - `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`
