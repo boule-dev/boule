@@ -8,7 +8,8 @@ demo/run.sh 3                                       # 只跑一步
 RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4 步同時用 CRuby 跑一次來對照
 ```
 
-第一次會先建置，需要 .NET 11 SDK、C 編譯器和 curl。只在 linux-x64 試過，第 3 步會讀 `/proc`。上台前請先整個跑過一次。
+第一次會先建置，需要 .NET 11 SDK、C 編譯器和 curl。`run.sh` 會看 CPU 架構：x64 用預先編譯的版本，arm64 用一般建置，啟動會慢一點。
+只能在 Linux 上跑，第 3 步會讀 `/proc`。下面的數字都是在 x64 上量的，arm64 只在模擬器上試過，所以上台前請在要用的機器上整個跑一次。
 
 ## 講解順序
 
