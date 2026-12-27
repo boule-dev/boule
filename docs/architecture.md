@@ -144,6 +144,22 @@ extension. A program with the gem installed gets the same files: for engines it 
 - `Glob.cs` is a port of what CRuby's `dir.c` does, including the order of the results, because .NET's own search has other rules.
 - `Dir.mkdir` calls the C library: .NET's version does not fail if the directory exists, and programs use that as a lock.
 
+`IoFile` is an open file, and standard input. `IoObj.Stream` holds one, or a `StandardStream` for `$stdout` and `$stderr`.
+
+- It does the buffering and the encodings, and puts them on a .NET Stream without a buffer. On Linux that is `UnixStream`, which calls `read`
+  and `write` itself: a FileStream keeps a position of its own, does not append safely when several processes write, and hides the error number.
+- An `IoFile` has a lock for reading and one for writing. An operation on a file takes both, because they share the position; one on a pipe or
+  terminal takes only the one it needs, so that a thread can write while another waits for input. No Ruby code may run under them, so
+  convert arguments (`to_s`, `to_str`, `to_int`) before. Methods that take a block are in `prelude.rb` and call one that reads a single line,
+  so a Fiber can wait in the block and other threads can read.
+- `close` wakes the threads that wait in a pipe or terminal: `UnixStream` waits with `poll` for the descriptor and for a pipe of its own, which
+  `Wake` closes. Such a stream writes 4096 bytes at a time, because more could wait in `write`, where nothing can wake it.
+- When the encoding of the file differs from the one the program wants, the buffer holds converted text. CRuby then refuses to read bytes. Here
+  `Unconvert` finds the bytes that belong to the text not read yet, so that `pos`, `seek` and `read(n)` are right.
+- What `puts` writes, line end included, is one call of `write` if the file has `sync` or is full, so that lines of several writers stay whole.
+- If there are no descriptors left, `FreeDescriptors` runs the garbage collector, which closes files that nobody uses any more, as in CRuby.
+- Nothing closes a file that the program forgets. Its unwritten data is written by a finalizer or, at exit, by `IoFile.FlushAll`.
+
 ## Time
 
 `TimeObj` is a moment (`Instant`) and a way to show it: UTC, local, a fixed offset or a time zone object. .NET's own types were not enough:
