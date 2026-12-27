@@ -294,6 +294,11 @@ extension. A program with the gem installed gets the same files: for engines it 
   and `$stderr` the `StandardStream` stays, because the runtime writes to it as well.
 - On Unix, `$stdout` and `$stderr` write to descriptors 1 and 2 themselves. .NET's console streams use a copy of the descriptor and ignore a closed
   pipe. What .NET code prints with `Console` therefore still goes to the old place after a `reopen`.
+- When the encoding of the file differs from the one the program wants, the buffer holds converted text. CRuby then refuses to read bytes. Here
+  `Unconvert` finds the bytes that belong to the text not read yet, so that `pos`, `seek` and `read(n)` are right.
+- What `puts` writes, line end included, is one call of `write` if the file has `sync` or is full, so that lines of several writers stay whole.
+- If there are no descriptors left, `FreeDescriptors` runs the garbage collector, which closes files that nobody uses any more, as in CRuby.
+- Nothing closes a file that the program forgets. Its unwritten data is written by a finalizer or, at exit, by `IoFile.FlushAll`.
 
 `Launch` (`Spawning.cs`) starts programs for `spawn`, `system`, `exec`, `IO.popen` and backticks; `Commands.cs` has the methods, `$?` and waiting.
 
@@ -311,11 +316,17 @@ extension. A program with the gem installed gets the same files: for engines it 
 - A popen `IoFile` knows its process (`Child`), and closing it waits. `popened` remembers the processes of IOs that nobody closes, and the
   next popen reaps them.
 - Methods that only raise NotImplementedError are marked `Code.Unimplemented`, and `respond_to?` does not see them.
-- When the encoding of the file differs from the one the program wants, the buffer holds converted text. CRuby then refuses to read bytes. Here
-  `Unconvert` finds the bytes that belong to the text not read yet, so that `pos`, `seek` and `read(n)` are right.
-- What `puts` writes, line end included, is one call of `write` if the file has `sync` or is full, so that lines of several writers stay whole.
-- If there are no descriptors left, `FreeDescriptors` runs the garbage collector, which closes files that nobody uses any more, as in CRuby.
-- Nothing closes a file that the program forgets. Its unwritten data is written by a finalizer or, at exit, by `IoFile.FlushAll`.
+
+`IO::Buffer` is in `BufferMemory.cs` and `BufferMethods.cs`.
+
+- A program may free or resize a buffer while another thread uses it. In CRuby its lock prevents that. Here `BufferPart`, which says what bytes a buffer has, is
+  immutable, and `BufferBytes`, through which everything goes, keeps the memory until it is disposed. So a thread gets an error, but never reads
+  memory that belongs to somebody else. Take a buffer's `Part` once and use that one: the next look can give another size.
+- Small buffers are arrays. From 1 MB on they are native memory, which `free` gives back at once. A mapped file is an `mmap` of its own.
+- A slice knows its buffer and an offset, no address, and looks every time whether the buffer still has these bytes.
+- While `IO::Buffer.for` lets a block change a String, the String has `Locked` and also `Frozen`, so that the check in every method that changes strings
+  needs no second flag. `RT.IsFrozen` knows the difference: `frozen?`, instance variables and singleton methods ask it.
+- `read` and `write` go past the buffers of the `IoFile`, but take its locks, wait like other reads, and give errors as negative numbers.
 
 ## Time
 

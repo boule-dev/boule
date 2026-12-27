@@ -3176,6 +3176,53 @@ class IO
   end
   alias each each_line
 end
+class IO::Buffer
+  def self.for(string)
+    buffer, locked = __for(string, block_given?)
+    return buffer unless block_given?
+    begin
+      yield buffer
+    ensure
+      __unlock(locked)
+      buffer.free
+    end
+  end
+  def self.string(length)
+    string = __string(length)
+    raise LocalJumpError, "no block given" unless block_given?
+    self.for(string) { |buffer| yield buffer }
+    string
+  end
+  def locked
+    __lock
+    begin
+      raise LocalJumpError, "no block given" unless block_given?
+      yield self
+    ensure
+      __unlock
+    end
+  end
+  def each(*types)
+    return to_enum(:each, *types) unless block_given?
+    type, offset, count, size = __elements(*types)
+    while count > 0
+      yield offset, __get_value(type, offset)
+      offset += size
+      count -= 1
+    end
+    self
+  end
+  def each_byte(*range)
+    return to_enum(:each_byte, *range) unless block_given?
+    offset, count = __bytes(*range)
+    while count > 0
+      yield __get_value(:U8, offset)
+      offset += 1
+      count -= 1
+    end
+    self
+  end
+end
 module Kernel
   def open(*args, **options)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1..3)" if args.empty?

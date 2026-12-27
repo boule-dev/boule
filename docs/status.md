@@ -32,7 +32,7 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/enumerator** | 396 / 414 (95.7%), all of the rest is `ArithmeticSequence` |
 | **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |
 | **core/file** | 861 / 888 (97.0%) |
-| core/io | 1350 / 1584 (85.2%), most of the rest is `IO::Buffer` |
+| **core/io** | 1577 / 1584 (99.6%) |
 | core/fiber | 151 / 204 (74.0%), most of the rest is `transfer` and the scheduler |
 | **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 452 / 482 (93.8%) |
 | all selected areas | 16773 / 17640 (95.1%) |
@@ -116,9 +116,11 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   arguments, which CRuby forgets. An IO object whose `read` or `write` calls `Fiber.yield` does not work with `GzipReader` and `GzipWriter`
 - `Etc` knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`. `Pathname` lacks what `File` lacks.
   `RbConfig.ruby` is the program `boule`, which needs `run` before the file
-- `IO` lacks `IO::Buffer`. `IO.pipe`, `reopen`, `fcntl` and `ioctl` work on Linux only, `IO.select`, `IO#wait` and the `_nonblock` methods
+- `IO.pipe`, `reopen`, `fcntl` and `ioctl` work on Linux only, `IO.select`, `IO#wait` and the `_nonblock` methods
   not on Windows. If another thread closes an IO that `IO.select` waits for, `select` raises an IOError, where CRuby goes on waiting. There is no `ARGF`, but `gets`,
   `readline` and `readlines` read the files named in `ARGV`. `Dir` lacks `chroot`, `fchdir` and `for_fd`
+- `IO::Buffer`: a slice goes on working when its buffer is resized and still has these bytes, as in Ruby 4.1; in 4.0 that depends on whether the memory moved.
+  An unknown encoding is an ArgumentError in `get_string`, where CRuby takes it for binary. `IO::Buffer.map` does not work on Windows
 - `Thread#raise` and `kill` reach a thread that waits for a file only on Linux, and not one that writes to a full `$stdout`
 - On Windows a File cannot be made from a descriptor (`IO.new(5)`), copied with `dup` or locked with `flock`, and there is no `File.umask`,
   `chown`, `mkfifo` or `lutime`. Outside Linux, `File::Stat` does not know `dev`, `ino`, `nlink`, `uid`, `gid`, `rdev`, `blksize` and `blocks`

@@ -233,11 +233,11 @@ public static partial class RT
         D0(c, "undump", s => Undump(S(s)));
         foreach (var n in new[] { "to_sym", "intern" })
             D0(c, n, s => ToSymbol(S(s)));
-        D0(c, "+@", s => s.O.Frozen ? S(s).Sub(0, S(s).L) : s);
+        D0(c, "+@", s => S(s).IsFrozen ? S(s).Sub(0, S(s).L) : s);
         foreach (var n in new[] { "-@", "dedup" })
             D0(c, n, s =>
             {
-                if (s.O.Frozen)
+                if (S(s).IsFrozen)
                     return s;
                 var r = S(s).Sub(0, S(s).L);
                 r.Frozen = true;

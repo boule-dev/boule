@@ -1173,9 +1173,11 @@ public static partial class RT
         Also(K, "raise", "fail");
         D0(K, "class", s => ClassOf(s).Real());
         D0(K, "singleton_class", s => Sing(s));
-        D0(K, "frozen?", s => s.O == null || s.O.Frozen);
+        D0(K, "frozen?", s => s.O == null || IsFrozen(s.O));
         D0(K, "freeze", s =>
         {
+            if (s.O is RString { Locked: true })
+                Fz(s.O);
             if (s.O != null)
                 s.O.Frozen = true;
             if (s.O?.Class is { IsSing: true } own && own.Attached == s.O)
@@ -1216,7 +1218,7 @@ public static partial class RT
                 CopyMembers(s.O.Class, Sing(d));
                 Invalidate(null);
             }
-            d.O.Frozen = freeze.IsNil ? s.O.Frozen : Truthy(freeze);
+            d.O.Frozen = freeze.IsNil ? s.O.Frozen && s.O is not RString { Locked: true } : Truthy(freeze);
             if (d.O.Class is { IsSing: true } single && single.Attached == d.O)
                 single.Frozen = d.O.Frozen;
             return d;
@@ -1838,8 +1840,8 @@ public static partial class RT
                 var name = IvName(s, a);
                 if (s.O is not RObject o)
                 {
-                    if (s.O != null)
-                        Fz(s.O);
+                    if (s.O != null && IsFrozen(s.O))
+                        throw FrozenErr(s);
                     return OtherIv(s, all => all.Remove(name, out var old) ? old : (Value?)null) ?? throw Missing();
                 }
                 Fz(o);
@@ -1865,6 +1867,7 @@ public static partial class RT
         RxB();
         BootBacktrace();
         BootCommands();
+        BootBuffer();
         BootAtExit();
         BootInterop();
         BootRandom();

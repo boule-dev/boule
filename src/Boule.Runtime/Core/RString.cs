@@ -20,6 +20,14 @@ public sealed class RString : RBasic
 
     /// <summary>.NET has passed it as a RubyString, and gets that object back.</summary>
     internal bool Held;
+
+    /// <summary>
+    /// An IO::Buffer changes this string, so nobody else may. Frozen is set as well, because every method that changes a string looks at that.
+    /// </summary>
+    internal bool Locked;
+
+    /// <summary>What frozen? says.</summary>
+    internal bool IsFrozen => Frozen && !Locked;
     REnc enc;
     int range; // 0 unknown, 1 ASCII only, 2 valid, 3 broken
     int chars = -1;

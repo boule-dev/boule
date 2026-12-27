@@ -277,7 +277,14 @@ public static partial class RT
     /// <summary>A C unsigned int, for which negative numbers are fine, too.</summary>
     internal static uint ToUInt(Value v)
     {
-        long n = ToLong(v);
+        if (v.O is RBig { V: var big })
+            throw Err(
+                CRangeError,
+                big >= long.MinValue && big <= ulong.MaxValue
+                    ? $"integer {big} too big to convert to 'unsigned int'"
+                    : "bignum too big to convert into 'unsigned long'"
+            );
+        long n = !v.IsNil ? ToLong(v) : throw Err(CTypeError, "no implicit conversion of nil into Integer");
         return n is >= int.MinValue and <= uint.MaxValue
             ? (uint)n
             : throw Err(CRangeError, $"integer {n} too {(n < 0 ? "small" : "big")} to convert to 'unsigned int'");
