@@ -5486,3 +5486,175 @@ v.product(v).each { |x, y| next if x.is_a?(Integer) && y.is_a?(Integer); puts %i
 class Meters < Numeric; attr_reader :v; def initialize(v) = @v = v; def coerce(o) = [Meters.new(o), self]; %i[+ / div divmod fdiv <=> % remainder].each { |m| define_method(m) { |o| "#{m} #{v} #{o.v}" } }; def ==(o) = false; def inspect = "#{v}m"; end
 [7, 7.5, 7/2r].each { |x| %i[+ / div divmod % <=>].each { |m| begin; p x.send(m, Meters.new(2)); rescue => e; puts "#{e.class}: #{e.message}"; end } }
 p 7.5.fdiv(Meters.new(2)), Meters.new(3).fdiv(Meters.new(4)), Meters.new(1).inspect, (3/4r).coerce(Complex(5)), (3/4r).coerce(Complex(5, 1)), (7/2r).fdiv(1/3r), (-7/2r).remainder(2), (7/2r).remainder(-2), 7.remainder(-2.5)
+### zlib_compression
+require "zlib"
+R = Random.new(5); words = Array.new(300) { (0...R.rand(2..9)).map { (97 + R.rand(26)).chr }.join }
+texts = ["", "a", "hello hello hello", "\0" * 100000, R.bytes(70000), Array.new(20000) { words[R.rand(300)] }.join(" "), (0..20000).to_a.join(",")]
+texts.each_with_index { |t, i| [-1, 0, 1, 3, 4, 6, 9].each { |l| (0..4).each { |s| w, m = [[15, 8], [9, 1], [-12, 9], [31, 5]][(l + s) % 4]
+  z = Zlib::Deflate.new(l, w, m, s); r = z.deflate(t, Zlib::FINISH); x = Zlib::Inflate.new(w)
+  puts "#{i} #{l} #{s} #{w} #{r.bytesize} #{Zlib.crc32(r)} #{z.adler} #{z.data_type} #{x.inflate(r) == t.b} #{x.finished?} #{x.adler}" } } }
+z = Zlib::Deflate.new; x = Zlib::Inflate.new; z.set_dictionary(words.join); x.add_dictionary(words.join)
+texts.each_with_index { |t, i| a = z.deflate(t[0, t.size / 2], [2, 3, 0, 1][i % 4]); z << t[t.size / 2..]; z = z.dup if i == 3; a << z.flush(2 + i % 2); z.avail_out = 200000; z.params(i, i % 5); a << z.flush_next_out
+  b = a.bytes.each_slice(777).map { |c| x.inflate(c.pack("C*")) }.join; p [a.bytesize, Zlib.crc32(a), b.b == t.b, z.total_in, z.total_out, z.avail_out, x.total_in, x.data_type, x.adler] }
+damaged = Zlib.deflate(texts[5]); 60.times { |i| d = damaged.dup; d.setbyte(R.rand(d.size), R.rand(256)); x = Zlib::Inflate.new; begin; x.inflate(d); rescue Zlib::Error => e; p [e.class, e.message, x.total_in, x.total_out, x.sync(damaged), x.avail_in]; end }
+### zlib_arguments
+require "zlib"; require "stringio"
+F = "#{Dir.pwd}/zlib-#{Process.pid}.gz"
+def t(n = nil)
+  r = yield
+  puts "#{n} #{r.inspect.gsub(/0x\h+/, "0x").gsub(F, "F")[0, 300]}"
+rescue Exception
+  puts "#{n} #{$!.class}: #{$!.message.lines.first.to_s.chomp[0, 200].gsub(/0x\h+/, "0x")}"
+end
+Z = Zlib
+t(1) { Z::ZStream.new }; t(2) { Z::GzipFile.new }; t(3) { Z::Deflate.allocate.deflate("a") }; t(4) { Z::Inflate.allocate }
+t(5) { Z.deflate }; t(6) { Z.deflate(1) }; t(7) { Z.deflate("a", 10) }; t(8) { Z.deflate("a", "x") }; t(9) { Z.inflate }; t(10) { Z.inflate(nil) }
+t(11) { Z.inflate("") }; t(12) { Z.inflate("abc") }; t(13) { Z::Deflate.new(1,2,3,4,5) }; t(14) { Z::Deflate.new(1,100) }; t(15) { Z::Inflate.new(7) }
+t(16) { Z.crc32("a", -1) }; t(17) { Z.crc32("a", 2**64) }; t(18) { Z.adler32("a", 2**63) }; t(19) { Z.crc32(nil, 7) }; t(20) { Z.adler32(nil, 7) }; t(21) { Z.crc32(5) }
+t(22) { Z.adler32_combine(1, 2, -1) }; t(23) { Z.crc32_combine(1, 2, -1) }; t(24) { Z.crc32_combine(2**65, 2, 1) }; t(25) { Z.crc_table.size }
+t(26) { Z.gzip("a", foo: 1) }; t(27) { Z.gzip }; t(28) { Z.gzip("abc", level: 9).then { Z.gunzip(_1) } }; t(29) { Z.gunzip("") }; t(30) { Z.gunzip(5) }; t(31) { Z.gunzip("x" * 30) }
+t(32) { Z.gzip("a", {level: 1}).bytesize }; t(33) { Z.gzip("a", level: 11) }
+t(34) { Z::GzipReader.new }; t(35) { Z::GzipReader.new(5) }; t(36) { Z::GzipReader.new(StringIO.new("")) }; t(37) { Z::GzipWriter.new }; t(38) { Z::GzipWriter.new(1, 2, 3, 4) }
+t(39) { g = Z::GzipWriter.new(nil); g.write "a"; g.close }
+t(40) { Z::GzipReader.open("/nonexistent") }; t(41) { Z::GzipReader.open("/etc/passwd") }
+t(42) { z = Z::Deflate.new; z.close; [z.closed?, z.ended?, z.avail_out, z.avail_in, z.inspect] }; t(43) { z = Z::Deflate.new; z.close; z.total_in }; t(44) { z = Z::Deflate.new; z.close; z.close }
+t(45) { Z::Inflate.new.inspect }; t(46) { Z::Inflate.new.instance_variables }; t(47) { Z::Inflate.new.dup.inflate("a") }
+t(48) { Z::Deflate.instance_methods(false).sort }; t(49) { Z::Inflate.instance_methods(false).sort }; t(50) { Z::ZStream.instance_methods(false).sort }
+t(51) { Z::GzipFile.instance_methods(false).sort }; t(52) { Z::GzipWriter.instance_methods(false).sort }; t(53) { Z::GzipReader.instance_methods(false).sort - [] }
+t(54) { Z.singleton_methods.sort }; t(55) { [Z::Deflate, Z::Inflate, Z::GzipFile, Z::GzipWriter, Z::GzipReader].map { _1.singleton_methods(false).sort } }; t(56) { Z.private_instance_methods(false).sort }
+t(57) { Z.constants.sort.map { [_1, Z.const_get(_1)] }.reject { Module === _2 } }
+puts Z.constants.sort.inspect, Z::GzipFile.constants.sort.inspect
+t(58) { Z::GzipReader.ancestors.take(3) }
+t(59) { z = Z::Deflate.new; r = []; z.deflate("a" * 10) { z.deflate("b") }; z.finish { |x| r << (begin; z << "x"; rescue => e; e.class; end) }; r }
+t(60) { z = Z::Deflate.new; z.deflate(Random.new(1).bytes(100000)) { z.deflate("b") } }
+t(61) { z = Z::Deflate.new; z.deflate(Random.new(1).bytes(100000)) { z << "b" } }
+t(62) { z = Z::Deflate.new; r = z.deflate(Random.new(1).bytes(100000)) { break 7 }; [r, z.avail_in, z.total_in, z.finish.bytesize, z.finished?] }
+t(63) { z = Z::Deflate.new; z.deflate("abc", nil).bytesize }; t(64) { z = Z::Deflate.new; z.deflate(nil).bytesize }; t(65) { Z::Deflate.new.deflate("a", 99) }; t(66) { Z::Deflate.new.deflate }
+t(67) { z = Z::Deflate.new; z.flush; z.flush }; t(68) { z = Z::Deflate.new; z.finish; z.deflate("x") }; t(69) { z = Z::Deflate.new; z.finish; z.finish }
+t(70) { d = Z.deflate("abc" * 5000); b = +"x"; z = Z::Inflate.new; r = z.inflate(d, buffer: b); [r.equal?(b), b.bytesize, b.encoding, r.class] }
+t(71) { Z::Inflate.new.inflate(Z.deflate("a"), foo: 1) }; t(72) { Z::Inflate.new.inflate(Z.deflate("a"), buffer: "a".freeze) }; t(73) { Z::Inflate.new.inflate }
+t(74) { d = Z.deflate("\0" * 100_000); b = +""; n = []; Z::Inflate.new.inflate(d, buffer: b) { |x| n << [x.equal?(b), x.bytesize] }; n }
+t(75) { n = []; [Z.inflate(Z.deflate("\0" * 100_000)) { n << _1.bytesize }, n] }; t(76) { n = []; [Z.deflate(Random.new(1).bytes(50000)) { n << _1.bytesize }, n] }
+t(77) { Z::Inflate.new.sync_point? }; t(78) { Z::Inflate.new.sync("a") }; t(79) { Z::Inflate.new.sync("\0\0\xff\xff".b) }; t(80) { Z::Inflate.new.set_dictionary("a") }; t(81) { Z::Inflate.new(-15).set_dictionary("a") }
+t(83) { z = Z::Deflate.new; z.avail_out = 5; z.avail_out }
+io = StringIO.new
+t(84) { g = Z::GzipWriter.new(io); g.mtime = Time.at(5); g.mtime }; t(85) { g = Z::GzipWriter.new(io); g.mtime = -1; g.mtime.to_i }; t(86) { g = Z::GzipWriter.new(io); g.mtime = "12"; g.mtime.to_i }; t(87) { g = Z::GzipWriter.new(io); g.orig_name = 5 }
+t(88) { g = Z::GzipWriter.new(io); g.putc("") }; t(89) { g = Z::GzipWriter.new(io); g.putc(nil) }; t(90) { g = Z::GzipWriter.new(io); g.print }; t(91) { g = Z::GzipWriter.new(io); g.puts; g.pos }; t(92) { g = Z::GzipWriter.new(io); g.printf }; t(93) { g = Z::GzipWriter.new(io); [(g << 5).equal?(g), g.write, g.write(1, :a, nil)] }
+t(94) { g = Z::GzipWriter.new(io); g.path }; t(95) { Z::GzipWriter.open("#{F}") { |g| g.write "hi"; [g.path, g.class, g.to_io.class] } }; t(96) { Z::GzipReader.open("#{F}") { |g| [g.path, g.read] } }; t(97) { Z::GzipReader.open("#{F}", &:read) }
+t(98) { Z::GzipReader.wrap(File.open("#{F}")) { |g| [g.closed?, g.each_char.to_a, g.each_byte.class] } }; t(99) { Z::GzipFile.wrap(1) }; t(100) { Z::GzipWriter.wrap(StringIO.new) { 5 } }
+t(101) { Z::GzipReader.zcat }; t(102) { Z::GzipReader.zcat(StringIO.new("")) }; t(103) { a = []; [Z::GzipReader.zcat(StringIO.new(Z.gzip("a\nb") + Z.gzip("c\n"))) { a << _1 }, a] }
+g = Z::GzipReader.new(StringIO.new(Z.gzip("a\nb\nc\n" * 100)))
+t(104) { g.read(-1) }; t(105) { g.readpartial(-1) }; t(106) { g.readpartial(5, 5) }; t(108) { g.gets(1, 2) }; t(109) { g.gets("a", 2, 3) }; t(110) { g.gets(:a) }; t(111) { g.ungetc(nil) }; t(112) { g.ungetbyte(nil) }; t(113) { g.ungetbyte("ab"); g.getc }; t(114) { g.ungetc(300); g.getbyte }
+t(115) { g.each.class }; t(116) { g.each_line.first(2) }; t(117) { g.lazy.map(&:chomp).first(3) }; t(118) { g.lineno = nil }; t(119) { g.read(3, "abcdefg".freeze) }; t(120) { g.external_encoding }; t(121) { g.each_with_index.first(2) }
+t(122) { g.sync = 1; g.sync }; t(123) { g.gets(nil, 4) }; t(124) { g.gets("b\nc", 100) }; t(125) { g.readlines("").size }; t(126) { g.readline }; t(127) { g.mtime.class }; t(128) { g.read(5) }; t(129) { g.read }; t(130) { g.readpartial(1) }; t(131) { g.rewind; g.gets }
+t(132) { Z::GzipFile::Error.new("x").inspect }; t(133) { begin; Z::GzipReader.new(StringIO.new("notgzipdata!")); rescue => e; [e.input, e.inspect, e.message]; end }
+t(134) { Z::GzipReader.new(StringIO.new(Z.gzip("é")), external_encoding: "nope") }; t(135) { Z::GzipReader.new(StringIO.new(Z.gzip("é")), mode: 5, foo: 1).read }; t(136) { Z::GzipReader.new(StringIO.new(Z.gzip("\xE9")), external_encoding: "ISO-8859-1", internal_encoding: "UTF-8").read }
+t(137) { Z::GzipReader.new(StringIO.new(Z.gzip("a\u3042")), external_encoding: "UTF-8", internal_encoding: "ISO-8859-1").read }; t(138) { Z::GzipReader.new(StringIO.new(Z.gzip("a\u3042")), external_encoding: "UTF-8", internal_encoding: "ISO-8859-1", undef: :replace).read }
+t(139) { [Z::ZLIB_VERSION.frozen?, Z::VERSION.frozen?, Z.zlib_version.frozen?] }; t(140) { Z::Deflate.new.params(20, 1) }; t(141) { z = Z::Deflate.new; z.set_dictionary("abc").inspect + z.adler.to_s }; t(142) { z = Z::Deflate.new; z.deflate("a", 2); z.set_dictionary("abc") }
+t(143) { [Z.deflate("a").encoding, Z.gzip("a").encoding, Z.gunzip(Z.gzip("a")).encoding, Z.inflate(Z.deflate("a")).encoding] }
+t(144) { z = Z::Inflate.new; z.inflate(Z.deflate("abc") + "xyz"); [z.finished?, z.avail_in, z.flush_next_out, z.inflate("more"), z.finish] }
+t(145) { r = Z::Deflate.new; r2 = r.dup; r << "a"; [r2.finish, r.finish] }; t(146) { Z::Deflate.new.send(:initialize_copy, 5) }
+t(147) { class Sub < Z::GzipWriter; def close = (puts "closing"; super); end; Sub.wrap(StringIO.new) { 1 } }
+t(148) { e = Enumerator.new { |y| Z.inflate(Z.deflate("\0" * 100_000)) { |p| y << p.bytesize } }; [e.next, e.next, e.next] }
+t(149) { f = Fiber.new { Z::Deflate.new.deflate(Random.new(3).bytes(70000), Z::FINISH) { |p| Fiber.yield p.bytesize }; :done }; [f.resume, f.resume, f.resume, f.resume, f.resume, f.resume] }
+File.delete(F)
+### zlib_gzip_files
+require "zlib"; require "stringio"
+n = 50
+R = Random.new(3)
+def lines(size)
+  s = +""
+  s << ["", "\n", "a", "é€", "😀", "line of text", "xx\n\n", "\n\n\n", "日本語", "ab" * R.rand(500)][R.rand(10)] << (R.rand(3) == 0 ? "\n" : "") while s.bytesize < size
+  s
+end
+def show(s) = String === s && s.bytesize > 60 ? [s.bytesize, Zlib.crc32(s), s.encoding.to_s, s.valid_encoding?] : String === s ? [s, s.encoding.to_s] : s
+def try
+  yield
+rescue Exception
+  [$!.class, $!.message, $!.inspect[0, 80], ($!.input&.bytesize if $!.respond_to?(:input))]
+end
+class Slow # an IO that gives little at a time
+  def initialize(s) = @io = StringIO.new(s)
+  def read(n, *b) = (r = @io.read(R.rand(1..n)); b[0] ? r && b[0].replace(r) : r)
+  def seek(*a) = @io.seek(*a)
+end
+def stat(g) = try { [g.pos, g.tell, g.lineno, g.eof?, g.crc, g.level, g.os_code, g.orig_name, g.comment, g.mtime.to_i, g.sync, g.external_encoding.to_s, g.closed?] }
+n.times do |i|
+  io = StringIO.new("".b)
+  io << "head" if (head = R.rand(4) == 0)
+  text = "".b
+  opt = [{}, {}, {}, {external_encoding: "UTF-16LE", internal_encoding: "UTF-8"}, {encoding: "ISO-8859-1:UTF-8"}, {external_encoding: "BINARY"}, {external_encoding: "EUC-JP"}, {encoding: "UTF-8"}][R.rand(8)]
+  puts "== #{i} #{opt}"
+  members = R.rand(3) == 0 ? 2 : 1
+  members.times do
+    g = R.rand(2) == 0 ? Zlib::GzipWriter.new(io, R.rand(-1..9), R.rand(0..4), **opt) : Zlib::GzipWriter.new(io, **opt)
+    g.mtime = R.rand(1000000000)
+    g.orig_name = "näme\0rest" if R.rand(2) == 0
+    g.comment = "x" * R.rand(3000) if R.rand(3) == 0
+    R.rand(0..6).times do
+      t = lines([3, 50, 3000, 30000][R.rand(4)])
+      p try { show case R.rand(9)
+        when 0, 1, 2 then g.write(t, "x", 1)
+        when 3 then g << t << :sym; 1
+        when 4 then g.puts(t, [1, [nil, 2]])
+        when 5 then g.print(t, 1)
+        when 6 then g.printf("%s-%05d", t, 7)
+        when 7 then g.putc(R.rand(2) == 0 ? "é" : 300)
+        when 8 then g.flush([nil, 2, 3, 0][R.rand(4)]); 5
+      end }
+      g.sync = R.rand(3) == 0
+      p try { [g.pos, g.tell, g.crc, g.level, g.sync] }
+      p try { g.mtime = 5 }
+    end
+    p show(R.rand(2) == 0 ? g.finish.string : g.close.string)
+    io = StringIO.new(io.string, "ab")
+  end
+  data = io.string
+  data << "after it" if R.rand(3) == 0
+  if R.rand(4) == 0
+    R.rand(1..2).times { data.setbyte(R.rand(data.bytesize), R.rand(256)) }
+  end
+  data = data.byteslice(0, R.rand(data.bytesize)) if R.rand(6) == 0
+  p [:gunzip, try { show Zlib.gunzip(data) }] unless data.bytesize < 1000
+  p [:zcat, try { show Zlib::GzipReader.zcat(StringIO.new(data)) }]
+  src = R.rand(2) == 0 ? StringIO.new(data) : Slow.new(data)
+  src.read(4) if head && StringIO === src
+  g = try { Zlib::GzipReader.new(src, **opt) }
+  p g if Array === g
+  next if Array === g
+  p stat(g)
+  buf = +""
+  R.rand(1..30).times do
+    sep = ["\n", "", nil, "ab", "xx\n", "é"][R.rand(6)]
+    lim = [nil, nil, 0, 1, 2, 3, 5, 100, 5000][R.rand(9)]
+    k = R.rand(22)
+    r = try { show case k
+      when 0, 1 then g.gets
+      when 2 then g.gets(sep)
+      when 3 then lim && sep && lim < sep.bytesize ? 1 : g.gets(sep, lim)
+      when 4 then lim && lim > 0 ? g.gets(lim) : g.gets
+      when 5 then g.getc
+      when 6 then g.getbyte
+      when 7 then g.read(lim || 20000)
+      when 8 then g.read(50, buf).then { [_1.equal?(buf), buf] }
+      when 9 then g.readpartial(R.rand(1..5000))
+      when 10 then g.ungetc("é\n")
+      when 11 then g.ungetbyte(65)
+      when 12 then g.readline
+      when 13 then g.readchar
+      when 14 then g.readbyte
+      when 15 then x = 0; (g.each_line { x += 1; break x if x == 5 }).class
+      when 16 then g.each_char.first(3)
+      when 17 then g.each_byte.first(3)
+      when 18 then g.ungetc("zz" * 100)
+      when 19 then R.rand(6) == 0 ? g.read : g.eof?
+      when 20 then R.rand(8) == 0 ? g.rewind : g.lineno = 77
+      when 21 then R.rand(8) == 0 ? show(g.readlines(sep).join("|").b) : $_
+    end }
+    p [k, sep, lim, r, stat(g)]
+    p [:unused, try { show g.unused }] if R.rand(6) == 0
+  end
+  p try { show g.read }, try { show g.unused }, stat(g), try { g.close.class }, try { g.close }, stat(g)
+end
+### file_without_a_name
+File.open(Dir.pwd, File::RDWR | File::TMPFILE) { |f| p f.path, f.to_path, f.inspect[0, 10]; f.write "a"; f.rewind; p f.read }
