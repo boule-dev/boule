@@ -194,7 +194,8 @@ call with it. `KnownMethod` decides which methods suit, `LoopPlan.Find` picks on
   (`@items.each(&block)`). What only happens without a block, such as `return to_enum(:each) unless block_given?`, is left out first. It can have
   optional parameters, but no rest and no keywords, and nothing that depends on being a method of its own: `super`, `binding`, a `def`, a lambda.
   `rescue` and `ensure` are fine. The blocks in it have to be loops.
-- Nor does one become part of another if it needs a `$~` of its own (see "`$~` and `$_`") or if RBS types are checked when it is called.
+- Nor does one become part of another if it needs a `$~` of its own (see "`$~` and `$_`").
+- If the method has RBS types, their checks come along. A `break` in the block jumps past the check of what the method returns (`Callee.Left`).
 - Each call gets a copy of the method's AST (`KnownMethod.CopyFor`), so its variables are apart from others, also if a method is part of itself.
 - While the code of the method is emitted, `Fn.callee` is set: `self`, the home for constants and class variables, and the file are then those of the
   method, and `return` jumps to its end. `Outside` switches back for the block. If a loop in the method has to call something with the
@@ -523,7 +524,7 @@ for a million rounds.
 The Loader reads the RBS comments of a file, if it can have any, and gives each `DefNode` its `MethodTypes`; see [rbs.md](rbs.md) for the rules.
 
 - `Fn.Check` emits a call of `RT.CheckType` where a parameter gets its argument, and at the end of the body for the result, behind the place where all
-  `return`s meet. Code that puts the body of a method elsewhere has to do the same.
+  `return`s meet. Code that puts the body of a method elsewhere has to do the same. For `Integer` and `Float` the IL looks at the value itself first.
 - A `TypeSite` holds the type as text, which a DLL can store. The classes in it are looked up from the method's `Cref` when a value of a
   class comes that the site does not know yet. It remembers classes that fit; for the first two the check is a comparison.
 - `Compiler.ChecksTypes` decides by file. A library DLL notes the choice for files that have to be compiled from source.

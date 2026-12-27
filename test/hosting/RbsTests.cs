@@ -94,6 +94,31 @@ public class RbsTests
     [InlineData("#: call-seq:\ndef a(x) = x", "o.a(1)", "1")]
     public void FindsTheComments(string methods, string call, string expected) => Assert.Equal(expected, Run(methods, call));
 
+    /// <summary>Such methods become part of their callers, together with the checks.</summary>
+    [Theory]
+    [InlineData("(Integer) { (Integer) -> untyped } -> Integer", "(x) = yield(x)", "o.a('') { 1 }", "a: x has to be Integer, not String")]
+    [InlineData("(Integer) { (Integer) -> untyped } -> Integer", "(x) = yield(x)", "o.a(1) { 'a' }", "a has to return Integer, not String")]
+    [InlineData("(Integer) { (Integer) -> untyped } -> Integer", "(x) = yield(x)", "o.a(1) { break 'a' }", "\"a\"")]
+    [InlineData("(Integer) { (Integer) -> untyped } -> Integer", "(x) = yield(x)", "o.a(1) { |x| x + 1 }", "2")]
+    [InlineData("(?Integer) { () -> untyped } -> void", "(x = nil) = yield", "o.a(nil) { 1 }", "a: x has to be Integer, not nil")]
+    [InlineData("(?Integer) { () -> untyped } -> void", "(x = nil) = yield", "o.a { 1 }", "1")]
+    [InlineData("() { () -> untyped } -> Integer", "\nyield\n[1].each { return 'a' }\nend", "o.a { 1 }", "a has to return Integer, not String")]
+    [InlineData("() { () -> untyped } -> self", " = yield", "o.a { o }.equal?(o)", "true")]
+    [InlineData("() { () -> untyped } -> self", " = yield", "o.a { 1 }", "a has to return self, not Integer")]
+    [InlineData("() { (Integer) -> void } -> Integer", "(&b) = [1, 2].each(&b)", "o.a { 1 }", "a has to return Integer, not Array")]
+    [InlineData("() { (Integer) -> void } -> Integer", "(&b) = [1, 2].each(&b)", "o.a { |x| break x.to_s }", "\"1\"")]
+    [InlineData("(In) { () -> void } -> void", "(x) = yield\nclass In; end", "o.a(o.class::In.new) { 1 }", "1")]
+    public void ChecksMethodsWithABlock(string type, string method, string call, string expected) =>
+        Assert.Equal(expected, Run($"#: {type}\ndef a{method}", call));
+
+    [Fact]
+    public void ErrorsInAMethodWithABlockNameItsLine()
+    {
+        var e = Assert.Throws<RubyException>(() => Ruby.Eval("#: () { () -> void } -> Integer\ndef rbs_block\n  yield\nend\nrbs_block { '' }", "rbs.rb", 10));
+        Assert.StartsWith("rbs.rb:11:in 'Object#rbs_block'", e.RubyBacktrace[0]);
+        Assert.StartsWith("rbs.rb:14:", e.RubyBacktrace[1]);
+    }
+
     [Fact]
     public void AClassThatReplacesAnotherCounts() =>
         Assert.Equal(
@@ -115,6 +140,16 @@ public class RbsTests
             @"^a: x has to be String, not ::String \(String is Rbs\d+::String here\)$",
             Run("class String; end\n#: (String) -> void\ndef a(x) = 1", "o.a('')")
         );
+
+    [Theory]
+    [InlineData("(Integer) -> void", "(x) = 1", "1", "1")]
+    [InlineData("(Integer) -> void", "(x) = 1", "2**70", "1")]
+    [InlineData("(*Integer) -> void", "(*x) = 1", "1, 2**70", "1")]
+    [InlineData("(**Float) -> void", "(**x) = 1", "k: 1.5", "1")]
+    [InlineData("(Integer | nil) -> void", "(x) = 1", "o.class::Integer.new", "1")]
+    [InlineData("(Integer) -> void", "(x) = 1", "1.5", "a: x has to be Integer, not Float")]
+    public void NumbersFitEvenIfAClassHasTheirName(string type, string method, string arguments, string expected) =>
+        Assert.Equal(expected, Run($"class Integer; end\nclass Float; end\n#: {type}\ndef a{method}", $"o.a({arguments})"));
 
     [Fact]
     public void ErrorsDoNotCallInspect() =>

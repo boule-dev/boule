@@ -25,3 +25,50 @@ p Fiber.new { t.rest(1, Fiber.yield(5), a: "x") }.then { |f| [f.resume, f.resume
 #:nodoc:
 def nodoc = 1 #:nodoc:
 p nodoc
+### rbs_types_with_a_yield
+class Box
+  #: (*untyped) -> void
+  def initialize(*a) = @a = a
+  #: () { (Integer) -> void } -> self
+  def each(&b)
+    @a.each(&b)
+    self
+  end
+  #: (Integer, ?Integer) { (Integer, Integer) -> void } -> Symbol
+  def every(from, step = "3".to_i)
+    i = from
+    while i < @a.size
+      yield @a[i], i
+      i += step
+    end
+    :end
+  end
+  #: (Integer) { (Integer) -> bool } -> Integer?
+  def find(from)
+    @a.each { |x| return x if x > from && yield(x) }
+    nil
+  end
+  #: (Float) { (Float) -> Float } -> Float
+  def self.twice(x) = yield(x) * 2.0
+  #: () { (Box) -> void } -> instance
+  def me = (yield self; self)
+end
+b = Box.new(1, 2, 3, 4)
+def all(b) = (r = []; [b.each { |x| r << x }.equal?(b), r])
+# a break is not what the method returns, so its value can be of any type
+def out(b) = b.each { |x| break "b#{x}" if x == 2 }
+def out2(b) = b.every(0) { break 1.5 }
+def out3 = Box.twice(1.0) { break :out }
+def every(b) = (r = []; [b.every(1) { |x, i| r << x + i }, b.every(0, 2) { |x, i| r << x * i }, r])
+def find(b) = [b.find(1) { |x| x.even? }, b.find(9) { |x| raise }, b.find(0) { next false }]
+def twice = Box.twice(1.5) { |x| x + 1 }
+def me(b) = b.me { |x| p x.equal?(b) }.equal?(b)
+def leave(b) = (b.each { |x| b.find(x) { return [x, _1] } }; 0)
+def closures(b) = (f = []; b.each { |x| f << -> { x += 1 } }; f.map(&:call) + f.map(&:call))
+def test(b) = p(all(b), out(b), out2(b), out3, every(b), find(b), twice, me(b), leave(b), closures(b))
+2.times { test(b) }
+# each has to call something with the block if @a is no Array
+class Own; def each; yield 1; yield 2; end; end
+class Box; def swap(x) = (@a = x; self); end
+b.swap(Own.new)
+2.times { p all(b), out(b) }

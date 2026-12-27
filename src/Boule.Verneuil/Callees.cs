@@ -20,7 +20,10 @@ sealed partial class Fn
         public LocalBuilder Self,
             Home,
             Result;
-        public Label End;
+
+        /// <summary>Where a return goes, and where a break in the block does, past the check of what the method returns.</summary>
+        public Label End,
+            Left;
 
         /// <summary>How much of cx is around the call.</summary>
         public int Depth;
@@ -108,6 +111,7 @@ sealed partial class Fn
             Home = home,
             Result = result,
             End = g.DefineLabel(),
+            Left = g.DefineLabel(),
             Depth = cx.Count,
             Outside = s,
             OutsideFile = C.File,
@@ -135,12 +139,20 @@ sealed partial class Fn
             Nl();
             St(Decl(l, s));
         }
+        // the types are known by the parameters of the def that this is a copy of
+        var typed = method.Method.Def.parameters as ParametersNode;
         for (int i = 0; i < required.Length; i++)
+        {
+            Check(typed.requireds[i], required[i], ts[i]);
             StL(required[i], 0, ts[i]);
+        }
         for (int i = 0; i < (ps?.optionals.Length ?? 0); i++)
         {
             var o = (OptionalParameterNode)ps.optionals[i];
-            var given = required.Length + i < ts.Length ? ts[required.Length + i] : ET(o.value);
+            bool isGiven = required.Length + i < ts.Length;
+            var given = isGiven ? ts[required.Length + i] : ET(o.value);
+            if (isGiven)
+                Check(typed.optionals[i], o.name, given);
             StL(o.name, 0, given);
             if (!ts.Contains(given))
                 Fr(given);
@@ -148,6 +160,8 @@ sealed partial class Fn
         E(d.body);
         St(result);
         g.MarkLabel(me.End);
+        CheckReturned(result);
+        g.MarkLabel(me.Left);
         (s, callee, C.File) = (me.Outside, outer, me.OutsideFile);
         StartBlock(around);
         line = 0;
@@ -177,7 +191,7 @@ sealed partial class Fn
         var c = new Ctx
         {
             Loop = true,
-            Brk = me.End,
+            Brk = me.Left,
             Depth = me.Depth,
             Nxt = g.DefineLabel(),
             Redo = g.DefineLabel(),
@@ -233,7 +247,7 @@ sealed partial class Fn
         g.Emit(Brfalse, on);
         L(value);
         St(me.Result);
-        JumpOut(me.Depth, me.End);
+        JumpOut(me.Depth, me.Left);
         g.MarkLabel(on);
         L(value);
         Fr(value);

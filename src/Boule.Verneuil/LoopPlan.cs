@@ -130,8 +130,8 @@ sealed class LoopPlan
             return null;
         foreach (var method in KnownMethod.For(c, compiler.UnitLabel, compiler.Known))
         {
-            // checks of types, and a $~ for each call, are only in a method of its own
-            if (method.Def.Types != null || Compiler.IsForCaller(method.Def))
+            // a $~ for each call is only in a method of its own
+            if (Compiler.IsForCaller(method.Def))
                 continue;
             if (method.Encoding != compiler.enc || method.CopyFor(c, out var yield, out var pass) is not { } def)
                 continue;

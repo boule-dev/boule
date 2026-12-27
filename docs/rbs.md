@@ -34,7 +34,7 @@ RDoc's `#:nodoc:` and the like are no types, and neither is `# @rbs override`.
 ## What fits
 
 - A class or module: its instances and those of subclasses, as with `is_a?`. An Integer is no `Float`, and nil only fits `T?`, `nil` and
-  unions with it.
+  unions with it. An Integer or a Float always fits the type of that name, even where the program has a class of its own with the name.
 - `Array[Integer]`: any Array. The elements are not looked at, as that would take long and they can change later. The same goes for all other type
   arguments, for tuples (`[Integer, String]`, an Array), records (a Hash) and `^(Integer) -> String` (a Proc).
 - Literals such as `:left | :right`, `singleton(Foo)`, `self`, `instance` and `bool` are compared as they are.
