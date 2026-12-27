@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Boule.Runtime;
 using static Boule.Runtime.RT;
@@ -6,8 +8,12 @@ using static Boule.Runtime.RT;
 namespace Boule.StandardLibrary;
 
 /// <summary>
-/// The system calls for sockets, as singleton methods of the module Boule::Sock. The classes are in lib/socket.so.rb. An address is
-/// a String with the struct sockaddr. A call that fails returns the error number, negative. Only for Linux.
+/// The calls for sockets, as singleton methods of the module Boule::Sock. The classes are in lib/socket.so.rb. An address is a String with
+/// the struct sockaddr. A call that fails returns the error number, negative. Only for Linux.
+/// .NET does what it can, so that this part can work on other systems, too. The C library does the rest with the same descriptor: what .NET
+/// has no method for, what it does slower, and where its answer is not the one of the system. When .NET fails, the C library often tries
+/// again, because .NET has one error for several of the system. .NET does not see what the C library did, such as listen, and then refuses
+/// what depends on it.
 /// </summary>
 static unsafe partial class Sockets
 {
@@ -15,9 +21,13 @@ static unsafe partial class Sockets
         NonBlocking = 0x800, // SOCK_NONBLOCK
         DoNotWait = 0x40, // MSG_DONTWAIT
         SocketLevel = 1, // SOL_SOCKET
+        ReuseAddress = 2, // SO_REUSEADDR
         Interrupted = 4, // EINTR
         Again = 11, // EAGAIN
+        InvalidArgument = 22, // EINVAL
         InProgress = 115, // EINPROGRESS
+        Denied = 13, // EACCES
+        NotSocket = 88, // ENOTSOCK
         AddressSize = 2048; // more than any address has
 
     [DllImport("libc", EntryPoint = "socket", SetLastError = true)]
@@ -32,12 +42,6 @@ static unsafe partial class Sockets
     [DllImport("libc", EntryPoint = "bind", SetLastError = true)]
     static extern int UnixBind(int file, byte* address, int size);
 
-    [DllImport("libc", EntryPoint = "listen", SetLastError = true)]
-    static extern int UnixListen(int file, int waiting);
-
-    [DllImport("libc", EntryPoint = "accept4", SetLastError = true)]
-    static extern int UnixAccept(int file, byte* address, int* size, int flags);
-
     [DllImport("libc", EntryPoint = "getsockname", SetLastError = true)]
     static extern int UnixLocalName(int file, byte* address, int* size);
 
@@ -48,7 +52,7 @@ static unsafe partial class Sockets
     static extern int UnixGetOption(int file, int level, int name, void* value, int* size);
 
     [DllImport("libc", EntryPoint = "setsockopt", SetLastError = true)]
-    static extern int UnixSetOption(int file, int level, int name, void* value, int size);
+    static extern int UnixSetOption(int file, int level, int name, byte* value, int size);
 
     [DllImport("libc", EntryPoint = "recvfrom", SetLastError = true)]
     static extern nint UnixReceive(int file, byte* to, nint count, int flags, byte* address, int* size);
@@ -61,6 +65,12 @@ static unsafe partial class Sockets
 
     [DllImport("libc", EntryPoint = "sendmsg", SetLastError = true)]
     static extern nint UnixSendMessage(int file, Message* message, int flags);
+
+    [DllImport("libc", EntryPoint = "listen", SetLastError = true)]
+    static extern int UnixListen(int file, int waiting);
+
+    [DllImport("libc", EntryPoint = "accept4", SetLastError = true)]
+    static extern int UnixAccept(int file, byte* address, int* size, int flags);
 
     [DllImport("libc", EntryPoint = "shutdown", SetLastError = true)]
     static extern int UnixShutdown(int file, int how);
@@ -94,41 +104,132 @@ static unsafe partial class Sockets
     static Value Failed() => -(long)Marshal.GetLastPInvokeError();
 
     /// <summary>Uses the descriptor of a socket. Another thread that closes the socket meanwhile does not take it away.</summary>
-    static T With<T>(Value socket, Func<int, T> use) => WithHandle(OpenFileOf(socket), handle => use((int)handle.DangerousGetHandle()));
+    static T With<T>(Value socket, Func<int, T> use) =>
+        StreamOf(socket) is { } stream ? stream.Use(net => use((int)net.Handle)) : WithHandle(OpenFileOf(socket), handle => use((int)handle.DangerousGetHandle()));
 
-    /// <summary>A call that does not wait. When it would have to, this waits, and then calls again.</summary>
+    /// <summary>Null after `reopen` with something else than a socket.</summary>
+    static NetStream StreamOf(Value socket) => OpenFileOf(socket).Inner as NetStream;
+
+    /// <summary>A call of .NET. It gives 0 or more, or the error as a negative number.</summary>
+    static long Net(Socket socket, Func<Socket, long> call)
+    {
+        try
+        {
+            return call(socket);
+        }
+        catch (SocketException e)
+        {
+            return -NetStream.NumberOf(e.SocketErrorCode);
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException and not ObjectDisposedException)
+        {
+            return -InvalidArgument; // .NET has checked what the system would refuse, such as accept without listen
+        }
+    }
+
+    static long Net(Value socket, Func<Socket, long> call) => StreamOf(socket)?.Use(net => Net(net, call)) ?? -NotSocket;
+
+    /// <summary>A call of .NET. If it fails, the C library does it again, and may tell a better error.</summary>
+    static long Net(Value socket, Action<Socket> call, Func<int, long> again) =>
+        StreamOf(socket)?.Use(net => Net(net, call) is < 0 ? again((int)net.Handle) is >= 0 and var n ? n : -(long)Marshal.GetLastPInvokeError() : 0)
+        ?? -NotSocket;
+
+    static long Net(Socket socket, Action<Socket> call) =>
+        Net(socket, x =>
+        {
+            call(x);
+            return 0;
+        });
+
+    /// <summary>An address that .NET passes on as it is.</summary>
+    sealed class Address(byte[] bytes) : EndPoint
+    {
+        public byte[] Bytes => bytes;
+        public override AddressFamily AddressFamily => bytes.Length < 2 ? AddressFamily.Unspecified : FamilyOf(BitConverter.ToUInt16(bytes));
+
+        public override SocketAddress Serialize()
+        {
+            var address = new SocketAddress(AddressFamily, Math.Max(2, bytes.Length));
+            bytes.CopyTo(address.Buffer);
+            return address;
+        }
+
+        public override EndPoint Create(SocketAddress address) => new Address(BytesOf(address));
+    }
+
+    static byte[] BytesOf(SocketAddress address) => address.Buffer.Span[..address.Size].ToArray();
+
+    static AddressFamily FamilyOf(int family) =>
+        family switch
+        {
+            1 => AddressFamily.Unix,
+            2 => AddressFamily.InterNetwork,
+            10 => AddressFamily.InterNetworkV6,
+            _ => AddressFamily.Unspecified,
+        };
+
+    /// <summary>A call of the C library that does not wait. When it would have to, this waits, and then calls again.</summary>
     /// <param name="events">What to wait for, or 0 to return then, too.</param>
-    static long Call(Value socket, int events, Func<int, long> call)
+    static long Call(Value socket, int events, Func<int, long> call) =>
+        Repeat(socket, events, () => With(socket, file => call(file) is >= 0 and var n ? n : -(long)Marshal.GetLastPInvokeError()));
+
+    /// <summary>The same for a call of .NET.</summary>
+    static long CallNet(Value socket, int events, Func<Socket, long> call) => Repeat(socket, events, () => Net(socket, call));
+
+    static long Repeat(Value socket, int events, Func<long> call)
     {
         while (true)
         {
-            var (result, error) = With(socket, file => (call(file), Marshal.GetLastPInvokeError()));
-            if (result >= 0)
-                return result;
-            if (error == Interrupted)
+            long result = call();
+            if (result == -Interrupted)
                 continue;
-            if (error != Again || events == 0)
-                return -error;
+            if (result != -Again || events == 0)
+                return result;
             var timeout = OpenFileOf(socket).Timeout;
             if (WaitForIo(socket, events, Truthy(timeout) ? timeout : Nil) == 0)
                 throw IoFile.TimedOut();
         }
     }
 
-    static int Create(int family, int type, int protocol)
+    /// <summary>A new socket, or null and the number of the error.</summary>
+    static (Socket Made, int Error) Create(int family, int type, int protocol)
     {
-        int Try() => UnixSocket(family, type | CloseOnExec | NonBlocking, protocol);
-        int file = Try();
         bool collected = false;
-        return file < 0 && FreeDescriptors(Marshal.GetLastPInvokeError(), ref collected) ? Try() : file;
+        while (true)
+        {
+            // an IPv6 socket of .NET would not take IPv4 connections, whatever the settings of the system say
+            if (FamilyOf(family) is (AddressFamily.Unix or AddressFamily.InterNetwork) and var known)
+                try
+                {
+                    return (new(known, (SocketType)type, (ProtocolType)protocol) { Blocking = false }, 0);
+                }
+                catch (SocketException) { }
+            int file = UnixSocket(family, type | CloseOnExec | NonBlocking, protocol);
+            if (file >= 0)
+                return (Wrap(file), 0);
+            int error = Marshal.GetLastPInvokeError();
+            if (!FreeDescriptors(error, ref collected))
+                return (null, error);
+        }
     }
 
-    /// <summary>Makes a new IO stand for a descriptor.</summary>
-    static void Attach(Value socket, int file, string path)
+    /// <summary>A Socket for a descriptor that it closes.</summary>
+    static Socket Wrap(int file) => new(new SafeSocketHandle(file, true)) { Blocking = false };
+
+    /// <summary>The descriptor of a socket, for somebody who closes it from now on.</summary>
+    static int Release(Socket net)
     {
-        var stream = new UnixStream(new((nint)file, true), FileAccess.ReadWrite);
-        ((IoObj)socket.O).Stream = new IoFile(stream, path) { Binary = true, Sync = true, Enc = REnc.Binary };
+        int file = (int)net.Handle;
+        net.SafeHandle.SetHandleAsInvalid();
+        GC.SuppressFinalize(net);
+        return file;
     }
+
+    /// <summary>Makes a new IO stand for a socket.</summary>
+    static void Attach(Value socket, Socket net, string path) =>
+        ((IoObj)socket.O).Stream = new IoFile(new NetStream(net), path) { Binary = true, Sync = true, Enc = REnc.Binary };
+
+    static void Attach(Value socket, int file, string path) => Attach(socket, Wrap(file), path);
 
     /// <summary>The error of a connection that was being made, or 0.</summary>
     static int ErrorOf(int file)
@@ -139,6 +240,9 @@ static unsafe partial class Sockets
         return UnixGetOption(file, SocketLevel, error, &value, &size) < 0 ? Marshal.GetLastPInvokeError() : value;
     }
 
+    /// <summary>
+    /// By the C library: .NET refuses a second attempt with the same socket, and confuses errors of UNIX sockets.
+    /// </summary>
     /// <returns>0, an error number, or null if the time is over.</returns>
     static Value Connect(Value socket, RString address, Value timeout, bool waits)
     {
@@ -164,6 +268,10 @@ static unsafe partial class Sockets
         }
     }
 
+    /// <summary>The same with .NET.</summary>
+    static int ErrorOf(Socket net) =>
+        NetStream.NumberOf((SocketError)(int)net.GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.Error));
+
     /// <summary>One of the addresses that ConnectFirst may use.</summary>
     readonly record struct Goal(int Family, int Type, int Protocol, RString Address, RString Local);
 
@@ -184,14 +292,14 @@ static unsafe partial class Sockets
         });
         long end = ThreadObj.In(seconds),
             nextStart = ThreadObj.Never;
-        var begun = new List<(int File, int Position)>();
+        var begun = new List<(Socket Net, int Position)>();
         Value failure = Nil;
         int next = 0;
         void Fail(int error, int position, string call) => failure = new RArray([-(long)error, (long)position, new RString(call)]);
-        Value Done(int file, int position)
+        Value Done(Socket net, int position)
         {
-            begun.RemoveAll(x => x.File == file);
-            Attach(socket, file, null);
+            begun.RemoveAll(x => x.Net == net);
+            Attach(socket, net, null);
             return new RArray([0L, (long)position, Nil]);
         }
         try
@@ -202,22 +310,22 @@ static unsafe partial class Sockets
                 {
                     int position = next++;
                     var goal = goals[position];
-                    int file = Create(goal.Family, goal.Type, goal.Protocol);
-                    if (file < 0)
+                    var (net, refused) = Create(goal.Family, goal.Type, goal.Protocol);
+                    if (net == null)
                     {
-                        Fail(Marshal.GetLastPInvokeError(), position, "socket(2)");
+                        Fail(refused, position, "socket(2)");
                         continue;
                     }
-                    begun.Add((file, position));
-                    var (error, call) = Begin(file, goal);
+                    begun.Add((net, position));
+                    var (error, call) = Begin(net, goal);
                     if (error == 0)
-                        return Done(file, position);
+                        return Done(net, position);
                     if (error == InProgress)
                         nextStart = ThreadObj.In(headStart);
                     else
                     {
                         Fail(error, position, call);
-                        UnixClose(file);
+                        net.Dispose();
                         begun.RemoveAt(begun.Count - 1);
                     }
                 }
@@ -225,7 +333,7 @@ static unsafe partial class Sockets
                     return failure;
                 var files = new UnixStream.Waiting[begun.Count + 1];
                 for (int i = 0; i < begun.Count; i++)
-                    files[i] = new() { File = begun[i].File, Events = UnixStream.Writable };
+                    files[i] = new() { File = (int)begun[i].Net.Handle, Events = UnixStream.Writable };
                 bool more = next < goals.Length && nextStart != ThreadObj.Never && (end == ThreadObj.Never || nextStart < end);
                 if (UnixStream.Await(files, more ? nextStart : end) == 0)
                 {
@@ -237,68 +345,103 @@ static unsafe partial class Sockets
                 {
                     if (files[i].Seen == 0)
                         continue;
-                    var (file, position) = begun[i];
-                    int error = ErrorOf(file);
+                    var (net, position) = begun[i];
+                    int error = ErrorOf(net);
                     if (error == 0)
-                        return Done(file, position);
+                        return Done(net, position);
                     Fail(error, position, "connect(2)");
-                    UnixClose(file);
+                    net.Dispose();
                     begun.RemoveAt(i);
                 }
             }
         }
         finally
         {
-            foreach (var (file, _) in begun)
-                UnixClose(file);
+            foreach (var (net, _) in begun)
+                net.Dispose();
         }
     }
 
-    static (int Error, string Call) Begin(int file, Goal goal)
+    static (int Error, string Call) Begin(Socket net, Goal goal)
     {
         if (goal.Local != null)
         {
-            const int reuseAddress = 2; // SO_REUSEADDR
-            int on = 1;
-            UnixSetOption(file, SocketLevel, reuseAddress, &on, sizeof(int));
-            fixed (byte* at = goal.Local.Sp)
-                if (UnixBind(file, at, goal.Local.Sp.Length) < 0)
-                    return (Marshal.GetLastPInvokeError(), "bind(2)");
+            // .NET's own option for this sets SO_REUSEPORT, too
+            long bound = Net(net, x =>
+            {
+                x.SetRawSocketOption(SocketLevel, ReuseAddress, BitConverter.GetBytes(1));
+                x.Bind(new Address(goal.Local.Sp.ToArray()));
+            });
+            if (bound < 0)
+                return ((int)-bound, "bind(2)");
         }
-        fixed (byte* at = goal.Address.Sp)
+        long begun = Net(net, x => x.Connect(new Address(goal.Address.Sp.ToArray())));
+        if (begun == -Denied) // or EPERM
+            fixed (byte* at = goal.Address.Sp)
+                begun = UnixConnect((int)net.Handle, at, goal.Address.Sp.Length) < 0 ? -Marshal.GetLastPInvokeError() : 0;
+        return (begun is -Interrupted or -Again ? InProgress : (int)-begun, "connect(2)");
+    }
+
+    static long Bind(Value socket, byte[] address)
+    {
+        long Unix(int file)
         {
-            int error = UnixConnect(file, at, goal.Address.Sp.Length) == 0 ? 0 : Marshal.GetLastPInvokeError();
-            return (error == Interrupted ? InProgress : error, "connect(2)");
+            fixed (byte* at = address)
+                return UnixBind(file, at, address.Length);
         }
+        // .NET would set SO_REUSEADDR for TCP, and then two sockets can have the same address
+        return StreamOf(socket)?.Use(net => net.ProtocolType == ProtocolType.Tcp && !Reuses(net)) == true
+            ? Call(socket, 0, Unix)
+            : Net(socket, net => net.Bind(new Address(address)), Unix);
+    }
+
+    static bool Reuses(Socket net)
+    {
+        int value = 0;
+        net.GetRawSocketOption(SocketLevel, ReuseAddress, new Span<byte>(&value, sizeof(int)));
+        return value != 0;
     }
 
     /// <param name="made">What stands for the connection, or nil for its descriptor</param>
     static Value Accept(Value socket, bool waits, Value made)
     {
         WithHandle(OpenFileOf(socket), handle => UnixStream.SetNonBlocking(handle, true));
-        var address = new byte[AddressSize];
-        int size = 0;
         bool collected = false;
         while (true)
         {
-            long file = Call(socket, waits ? IoWait.Readable : 0, listener =>
+            Socket net = null;
+            byte[] address = null;
+            long result = CallNet(socket, waits ? IoWait.Readable : 0, listener =>
             {
-                int room = address.Length;
-                fixed (byte* at = address)
-                {
-                    int accepted = UnixAccept(listener, at, &room, CloseOnExec | NonBlocking);
-                    size = Math.Min(room, address.Length);
-                    return accepted;
-                }
+                // Accept has no other way to say that nobody is there than an exception, which takes long
+                if (!listener.Poll(0, SelectMode.SelectRead))
+                    return (int)listener.GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.AcceptConnection) != 0 ? -Again : -InvalidArgument;
+                net = listener.Accept();
+                var from = net.RemoteEndPoint;
+                address = from is Address known ? known.Bytes : BytesOf(from.Serialize());
+                return 0;
             });
-            if (file >= 0)
+            if (result == -InvalidArgument) // .NET did not see how it began to listen, or it does not
+                result = Call(socket, waits ? IoWait.Readable : 0, listener =>
+                {
+                    var from = stackalloc byte[AddressSize];
+                    int size = AddressSize,
+                        file = UnixAccept(listener, from, &size, CloseOnExec | NonBlocking);
+                    if (file < 0)
+                        return file;
+                    net = Wrap(file);
+                    address = new Span<byte>(from, Math.Min(size, AddressSize)).ToArray();
+                    return 0;
+                });
+            if (result == 0)
             {
-                if (!made.IsNil)
-                    Attach(made, (int)file, null);
-                return new RArray([made.IsNil ? file : made, Bytes(address.AsSpan(0, size))]);
+                if (made.IsNil)
+                    return new RArray([(long)Release(net), Bytes(address)]);
+                Attach(made, net, null);
+                return new RArray([made, Bytes(address)]);
             }
-            if (!waits || !FreeDescriptors((int)-file, ref collected))
-                return file;
+            if (!waits || !FreeDescriptors((int)-result, ref collected))
+                return result;
         }
     }
 
@@ -494,10 +637,10 @@ static unsafe partial class Sockets
         // These attach the new descriptors to objects of Ruby. An exception from another thread could come before Ruby gets a number.
         Does("open", 5, a =>
         {
-            int file = Create(I(a[1]), I(a[2]), I(a[3]));
-            if (file < 0)
-                return Failed();
-            Attach(a[0], file, a[4].IsNil ? null : a[4].O.ToString());
+            var (made, error) = Create(I(a[1]), I(a[2]), I(a[3]));
+            if (made == null)
+                return -(long)error;
+            Attach(a[0], made, a[4].IsNil ? null : a[4].O.ToString());
             return 0L;
         });
         Does("open_pair", 5, a =>
@@ -519,15 +662,11 @@ static unsafe partial class Sockets
         Does("connect", 4, a => Connect(a[0], (RString)a[1].O, a[2], Truthy(a[3])));
         Does("connect_first", 4, a =>
             ConnectFirst(a[0], (RArray)a[1].O, a[2].IsNil ? double.PositiveInfinity : Interval(a[2]), a[3].IsNil ? double.PositiveInfinity : Interval(a[3])));
-        Does("bind", 2, a => With(a[0], file =>
-        {
-            var address = (RString)a[1].O;
-            fixed (byte* at = address.Sp)
-                return UnixBind(file, at, address.Sp.Length) < 0 ? Failed() : 0L;
-        }));
+        Does("bind", 2, a => Bind(a[0], ((RString)a[1].O).Sp.ToArray()));
         Does("listen", 2, a =>
         {
-            var result = With(a[0], file => UnixListen(file, I(a[1])) < 0 ? Failed() : 0L);
+            int length = ToInt(a[1]);
+            long result = Net(a[0], net => net.Listen(length), file => UnixListen(file, length));
             OpenFileOf(a[0]).Listens();
             return result;
         });
@@ -535,12 +674,15 @@ static unsafe partial class Sockets
         Does("getsockname", 1, a => NameOf(a[0], UnixLocalName));
         Does("getpeername", 1, a => NameOf(a[0], UnixPeerName));
         Does("getsockopt", 4, a => OptionOf(a[0], I(a[1]), I(a[2]), I(a[3])));
-        Does("setsockopt", 4, a => With(a[0], file =>
+        Does("setsockopt", 4, a =>
         {
-            var value = (RString)a[3].O;
-            fixed (byte* at = value.Sp)
-                return UnixSetOption(file, I(a[1]), I(a[2]), at, value.Sp.Length) < 0 ? Failed() : 0L;
-        }));
+            var (level, name, value) = (I(a[1]), I(a[2]), (RString)a[3].O);
+            return Net(a[0], net => net.SetRawSocketOption(level, name, value.Sp), file =>
+            {
+                fixed (byte* at = value.Sp)
+                    return UnixSetOption(file, level, name, at, value.Sp.Length);
+            });
+        });
         Does("shutdown", 2, a => With(a[0], file => UnixShutdown(file, I(a[1])) < 0 ? Failed() : 0L));
         Does("close_one", 2, a => Shut(a[0], I(a[1])));
         Does("unread?", 1, a => OpenFileOf(a[0]).HasUnread);

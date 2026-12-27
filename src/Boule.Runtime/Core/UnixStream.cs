@@ -7,7 +7,7 @@ namespace Boule.Runtime;
 /// A file descriptor, without a buffer. FileStream keeps a position of its own, which other descriptors of the same open file and
 /// child processes would not see, and hides error numbers. An IOException from here has the error number as its HResult.
 /// </summary>
-public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
+public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
 {
     const int Interrupted = 4,
         Again = 11,
@@ -108,8 +108,31 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     /// <summary>For standard output and error: Write is one call, and nothing interrupts it.</summary>
     public bool Steady { get; init; }
 
-    /// <summary>Whether this is a socket that waits for connections. Read then fails instead of waiting.</summary>
+    /// <summary>Whether this is a socket that waits for connections. Read and Write then fail instead of waiting.</summary>
     public bool Listens { get; set; }
+
+    /// <summary>Reads once, as the system does it. A negative number is that of an error.</summary>
+    protected virtual nint Take(Span<byte> to) =>
+        UnixRead(Handle, ref MemoryMarshal.GetReference(to), to.Length) is >= 0 and var n ? n : -Marshal.GetLastPInvokeError();
+
+    /// <summary>Writes once, in the same way.</summary>
+    protected virtual nint Give(ReadOnlySpan<byte> from) =>
+        UnixWrite(Handle, ref MemoryMarshal.GetReference(from), from.Length) is >= 0 and var n ? n : -Marshal.GetLastPInvokeError();
+
+    /// <summary>A stream of the same kind for another descriptor that stands for the same.</summary>
+    internal virtual UnixStream Like(SafeFileHandle other, FileAccess access) => new(other, access);
+
+    /// <summary>The descriptor for somebody who closes it from now on, in place of this stream.</summary>
+    internal virtual SafeFileHandle HandOver() => Handle;
+
+    /// <summary>Whether the descriptor is closed when nobody uses this any more.</summary>
+    internal virtual void CloseWhenLost(bool closes)
+    {
+        if (closes)
+            GC.ReRegisterForFinalize(Handle);
+        else
+            GC.SuppressFinalize(Handle);
+    }
 
     static IOException Failure(int error) => new(Marshal.GetPInvokeErrorMessage(error), error);
 
@@ -141,6 +164,8 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     /// </summary>
     bool WaitFor(short events)
     {
+        if (Listens)
+            return !woken;
         Span<Waiting> files = stackalloc Waiting[3];
         files[0] = new() { File = (int)Handle.DangerousGetHandle(), Events = events };
         if (Poll(files[..1], 0) > 0)
@@ -235,9 +260,8 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     bool Waits => waits ??= !Steady && !CanSeek;
 
     /// <summary>After a call that failed: returns if it is to be tried again.</summary>
-    void Retry(short events)
+    void Retry(int error, short events)
     {
-        int error = Marshal.GetLastPInvokeError();
         if (error == (OperatingSystem.IsMacOS() ? MacAgain : Again))
         {
             // whoever shares the terminal or pipe with this process made it non-blocking, or this process itself for read_nonblock
@@ -256,12 +280,12 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         Overtaken = false;
         if (to.IsEmpty)
             return 0;
-        while (!Overtaken && (!Waits || Listens || WaitFor(Readable)))
+        while (!Overtaken && (!Waits || WaitFor(Readable)))
         {
-            var n = UnixRead(Handle, ref MemoryMarshal.GetReference(to), to.Length);
+            var n = Take(to);
             if (n >= 0)
                 return (int)n;
-            Retry(Readable);
+            Retry((int)-n, Readable);
         }
         return 0;
     }
@@ -283,14 +307,14 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     public int ReadNow(Span<byte> to)
     {
         SetNonBlocking(Handle, true);
-        return Now(UnixRead(Handle, ref MemoryMarshal.GetReference(to), to.Length));
+        return Now(Take(to));
     }
 
     /// <summary>Writes as much as there is room for, without waiting. -1 if there is none.</summary>
     public int WriteNow(ReadOnlySpan<byte> from)
     {
         SetNonBlocking(Handle, true);
-        return Now(UnixWrite(Handle, ref MemoryMarshal.GetReference(from), from.Length));
+        return Now(Give(from));
     }
 
     /// <summary>
@@ -312,8 +336,8 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
 
     static int Now(nint result) =>
         result >= 0 ? (int)result
-        : Marshal.GetLastPInvokeError() is var error && error == (OperatingSystem.IsMacOS() ? MacAgain : Again) ? -1
-        : throw Failure(error);
+        : -result == (OperatingSystem.IsMacOS() ? MacAgain : Again) ? -1
+        : throw Failure((int)-result);
 
     /// <summary>Reads once, somewhere else than at the position.</summary>
     public int ReadAt(Span<byte> to, long offset)
@@ -348,14 +372,12 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
                     break;
                 continue; // after another handler there is nothing to look at again
             }
-            nint now = (nint)(write && waits ? Math.Min(size, part) : size),
-                n = write ? UnixWrite(Handle, ref *at, now) : UnixRead(Handle, ref *at, now);
-            if (n < 0 && Marshal.GetLastPInvokeError() is var error)
-            {
-                if (error == Interrupted)
-                    continue;
-                return -error;
-            }
+            int now = (int)Math.Min(size, (nuint)(write && waits ? part : 1 << 30));
+            nint n = write ? Give(new(at, now)) : Take(new(at, now));
+            if (n == -Interrupted)
+                continue;
+            if (n < 0)
+                return n;
             total += (nuint)n;
             at += n;
             size -= (nuint)n;
@@ -408,14 +430,14 @@ public sealed class UnixStream(SafeFileHandle file, FileAccess access) : Stream
         int done = Written = 0; // the handler of a signal may call this, too
         while (!from.IsEmpty && !Handle.IsClosed && (!Waits || WaitFor(Writable)))
         {
-            var n = UnixWrite(Handle, ref MemoryMarshal.GetReference(from), careful ? Math.Min(part, from.Length) : from.Length);
+            var n = Give(careful ? from[..Math.Min(part, from.Length)] : from);
             if (n >= 0)
             {
                 Written = done += (int)n;
                 from = from[(int)n..];
             }
             else
-                Retry(Writable);
+                Retry((int)-n, Writable);
         }
         Written = done;
     }

@@ -414,11 +414,17 @@ extension. A program with the gem installed gets the same files: for engines it 
 
 Sockets are in `Sockets.cs`, `SocketNames.cs` (names and addresses) and `socket.so.rb` of the standard library. CRuby's own `socket.rb` is on top.
 
-- The C# part, `Boule::Sock`, has system calls only and gives errors as negative numbers. Classes, conversions and error messages are in Ruby.
+- The C# part, `Boule::Sock`, has only the calls for sockets and gives errors as negative numbers. Classes, conversions and error messages are in Ruby.
 - A socket is an `IoFile` with two streams for one descriptor, so a thread can read while another writes. Descriptors are always non-blocking, and what waits
   goes through `WaitForIo`, so `Thread#raise`, `Timeout` and `close` end it.
 - `getaddrinfo` cannot be interrupted. It has a thread of its own, and whoever waits for it can leave.
-- `poll` never says that a listening socket can be read, but `read` is an error at once. `IoFile.Listens` is for that.
+- What .NET can do is done by its `Socket`: making sockets, `bind`, `listen`, `accept`, the connection of `TCPSocket.new`, options, reading and writing
+  (`NetStream`). The C library gets the same descriptor for the rest: `poll`; messages with descriptors; `socketpair`; UDP, for which .NET needs two calls
+  instead of one; `Socket#connect`, which .NET does not allow twice; `getsockname` and `shutdown`, for which .NET hides errors; names, and new IPv6 sockets.
+  .NET has one error for several of the system. So where it can, a call that fails goes to the C library as well, for the right `Errno`.
+- .NET shuts a connection down if a socket is closed while a call is running, and its finalizer cuts it off. `NetStream` closes the socket only when no thread
+  uses its `Handle`, and has a finalizer that runs after the one of `IoFile`, which writes what is left.
+- `poll` never says that a listening socket can be read or written, but `read` and `write` are errors at once. `IoFile.Listens` is for that.
 
 `openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in `lib/boule/openssl`, `OpenSsl.cs` (certificates), `Keys.cs`, `Ciphers.cs` and `Tls.cs`.
 

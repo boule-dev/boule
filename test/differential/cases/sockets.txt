@@ -79,3 +79,59 @@ URI.open("#$base/moved") { |f| p f.read, f.status, f.content_type, f.charset, f.
 require "ipaddr"
 a = IPAddr.new("10.0.0.0/8"); p a, a.include?("10.2.3.4"), a === IPAddr.new("11.0.0.1"), a.to_range.last.to_s, IPAddr.new("::1").ipv6?, IPAddr.new("192.168.1.7").mask(24).to_s, a.prefix, IPAddr.new("1.2.3.4").reverse, IPAddr.new("1.2.3.4").to_i, IPAddr.new("::ffff:1.2.3.4").native.to_s
 p IPAddr.new("1.2.3.4").succ, [IPAddr.new("2.0.0.0"), IPAddr.new("1.0.0.0")].min, (IPAddr.new("300.1.1.1") rescue $!), IPAddr.new("fe80::1%eth0").zone_id, IPAddr.new("1.2.3.4").hton, IPAddr.new_ntoh("\x7f\0\0\1".b)
+
+### socket_descriptors
+require "socket"; require "timeout"
+def t(n); r=begin; Timeout.timeout(8) { yield }; rescue Exception => e; "#{e.class}: #{e.message}"; end; puts "#{n}: #{r.inspect}"; end
+def pair; s = TCPServer.new("127.0.0.1", 0); c = TCPSocket.new("127.0.0.1", s.addr[1]); [c, s.accept, s]; end
+def err; yield; rescue SystemCallError, IOError => e; "#{e.class}: #{e.message}"; end
+t("lost") { s = TCPServer.new("127.0.0.1", 0); 50.times { x = TCPSocket.new("127.0.0.1", s.addr[1]); x.sync = false; x.write("last words"); x = nil }; l = 50.times.map { s.accept }; 5.times { GC.start; sleep 0.05 }; l[0, 40].map { IO.select([_1], nil, nil, 1) ? _1.read : "none" }.tally.keys }
+t("big") { c, a, _ = pair; th = Thread.new { a.read.size }; c.write("y" * 3_000_000); c.close; th.value }
+t("child") { c, a, _ = pair; pid = spawn("sleep 0.3; echo hi", out: c); th = Thread.new { err { c.read } }; sleep 0.1; c.close; r = [th.value, a.read]; Process.wait pid; r }
+t("cat") { c, a, _ = pair; pid = spawn("cat", in: a, out: a); a.close; c.write "abc"; c.close_write; r = c.read; Process.wait pid; r }
+t("dup") { c, a, _ = pair; d = c.dup; c.close; d.write "q"; d.close; [d.class, a.read] }
+t("reopen") { c, a, _ = pair; c2, a2, _ = pair; c.reopen(c2); c.write "z"; c.close; c2.close; [a.read, a2.read] }
+t("reopen as a file") { c, a, _ = pair; c.reopen(File.open("/dev/null")); [c.read, a.read] }
+t("file as a socket") { c, a, _ = pair; f = File.open("/dev/null", "w"); f.reopen(c); f.write "via"; f.close; c.close; a.read }
+t("for_fd") { c, a, _ = pair; d = TCPSocket.for_fd(c.fileno); d.autoclose = false; d.write "k"; d = nil; GC.start; sleep 0.1; GC.start; c.write "l"; c.close; a.read }
+t("autoclose") { c, a, _ = pair; n = c.fileno; c.autoclose = false; c = nil; 3.times { GC.start; sleep 0.05 }; i = IO.for_fd(n); i.write "m"; i.close; a.read }
+t("accept for_fd") { s = TCPServer.new("127.0.0.1", 0); d = TCPServer.for_fd(s.fileno); d.autoclose = false; c = TCPSocket.new("127.0.0.1", s.addr[1]); x = d.accept; [x.remote_address.ip_port == c.local_address.ip_port, x.peeraddr[3]] }
+t("accept for_fd unix") { n = "\0boule-1-#{$$}"; s = UNIXServer.new(n); d = Socket.for_fd(s.fileno); d.autoclose = false; c = UNIXSocket.new(n); x, ad = d.accept; [ad.unix_path, ad.to_sockaddr.size] }
+t("sysaccept") { s = Socket.tcp_server_sockets("127.0.0.1", 0)[0]; c = TCPSocket.new("127.0.0.1", s.local_address.ip_port); n, ad = s.sysaccept; GC.start; i = Socket.for_fd(n); c.write "s"; c.close; [n.class, ad.ip_address, i.read] }
+t("listen without bind") { s = Socket.new(:INET, :STREAM); r = s.listen(1); c = TCPSocket.new("127.0.0.1", s.local_address.ip_port); x, ad = s.accept; [r, ad.ip_port == c.local_address.ip_port] }
+t("accept without listen") { s = Socket.new(:INET, :STREAM); s.bind(Addrinfo.tcp("127.0.0.1", 0)); [err { s.accept }, err { Socket.new(:INET, :STREAM).accept }] }
+t("accept udp") { s = Socket.new(:INET, :DGRAM); [err { s.listen 1 }, err { s.accept }] }
+t("read listener") { s = Socket.new(:INET, :STREAM); s.listen 1; [err { s.sysread 1 }, err { s.syswrite "x" }] }
+t("bind twice") { s = Socket.new(:INET, :STREAM); s.bind(Addrinfo.tcp("127.0.0.1", 0)); err { s.bind(Addrinfo.tcp("127.0.0.1", 0)) } }
+t("bind bad") { [err { TCPServer.new("192.0.2.77", 0) }, err { Socket.new(:INET, :STREAM).bind(Socket.sockaddr_un("/tmp/zz1")) }, err { Socket.new(:UNIX, :STREAM).bind(Addrinfo.tcp("127.0.0.1", 0)) }, err { Socket.new(:INET, :STREAM).bind("") }, err { Socket.new(:UNIX, :STREAM).bind(Socket.sockaddr_un("/tmp/no-such/x")) }] }
+t("seqpacket") { n = "\0boule-2-#{$$}"; s = Socket.new(:UNIX, :SEQPACKET); s.bind(Socket.sockaddr_un(n)); s.listen 1; c = Socket.new(:UNIX, :SEQPACKET); c.connect(Socket.sockaddr_un(n)); x, _ = s.accept; c.send "ab", 0; c.send "cd", 0; [x.recv(9), x.recv(9)] }
+t("kinds") { [err { Socket.new(16, 3, 0).class }, err { Socket.new(99, 1, 0) }, err { Socket.new(2, 77, 0) }, err { Socket.new(2, 1, 99) }] }
+t("reset") { c, a, _ = pair; a.setsockopt(:SOCKET, :LINGER, [1, 0].pack("ii")); a.close; sleep 0.05; [err { c.read }, err { c.shutdown }] }
+t("options") { s = Socket.new(:INET, :STREAM); s.setsockopt(:SOCKET, :LINGER, Socket::Option.linger(true, 3).data); [s.getsockopt(:SOCKET, :LINGER).linger, err { s.setsockopt(:SOCKET, 999, 1) }, err { s.getsockopt(77, 1) }, err { s.setsockopt(:SOCKET, :KEEPALIVE, "") }] }
+t("pass") { x, y = UNIXSocket.pair; c, a, _ = pair; x.send_io c; d = y.recv_io(TCPSocket); d.write "p"; d.close; c.close; a.read }
+t("both families") { s = begin; Socket.new(:INET6, :STREAM); rescue Errno::EAFNOSUPPORT; next; end; s.bind(Addrinfo.tcp("::", 0)); s.listen 1; [s.getsockopt(:IPV6, :V6ONLY).bool, err { TCPSocket.new("127.0.0.1", s.local_address.ip_port).class }] }
+
+### socket_same_address
+require "socket"
+def failure = (yield; nil) rescue $!.class
+taken = Socket.new(:INET, :STREAM, 6)
+taken.bind(Addrinfo.tcp("127.0.0.1", 0))
+p taken.getsockopt(:SOCKET, :REUSEADDR).int, failure { Socket.new(:INET, :STREAM, 6).bind(taken.local_address) }
+servers = Array.new(2) { TCPServer.new("127.0.0.1", 0) }
+client = Socket.tcp("127.0.0.1", servers[0].addr[1], "127.0.0.1", 0)
+p failure { Socket.tcp("127.0.0.1", servers[1].addr[1], "127.0.0.1", client.local_address.ip_port) }
+local = TCPSocket.new("127.0.0.1", servers[0].addr[1], "127.0.0.1", 0)
+p %i[REUSEADDR REUSEPORT].map { |name| local.getsockopt(:SOCKET, name).int }
+again = servers[0].dup
+p failure { again.sysread(1) }, failure { servers[0].listen(2**31) }
+
+### socket_reopened_as_file
+require "socket"
+def failure = yield rescue $!.class
+socket = UNIXSocket.pair[0]
+socket.reopen(File.open("/dev/null"))
+p failure { socket.local_address }, failure { socket.send("x", 0) }, failure { socket.recv(1) }, failure { socket.shutdown }
+p failure { socket.setsockopt(:SOCKET, :KEEPALIVE, 1) }, socket.read, socket.close_write, socket.close
+server = TCPServer.new("127.0.0.1", 0)
+server.reopen(File.open("/dev/null"))
+p failure { server.accept }, failure { server.listen(1) }

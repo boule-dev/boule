@@ -170,11 +170,7 @@ public sealed class IoFile : Stream
                 return;
             autoClose = value;
             foreach (var stream in Streams)
-                if (stream is UnixStream { Handle: var handle })
-                    if (value)
-                        GC.ReRegisterForFinalize(handle);
-                    else
-                        GC.SuppressFinalize(handle);
+                (stream as UnixStream)?.CloseWhenLost(value);
         }
     }
 
@@ -364,7 +360,10 @@ public sealed class IoFile : Stream
                 (Reads, Writes) = (access != FileAccess.Write, access != FileAccess.Read);
                 (Path, Flags, Line, Sync, AppendsLast) = (like.Path, like.Flags, like.Line, like.Sync, like.AppendsLast);
                 (Enc, Outside, Conversion, Universal, Binary) = (like.Enc, like.Outside, like.Conversion, like.Universal, like.Binary);
-                inner = sink = new UnixStream(((UnixStream)inner).Handle, access);
+                var mine = ((UnixStream)inner).HandOver();
+                inner = sink = (like.inner as UnixStream)?.Like(mine, access) ?? new UnixStream(mine, access);
+                if (!autoClose)
+                    ((UnixStream)inner).CloseWhenLost(false);
                 foreach (var stream in old[1..]) // the other pipe of a popen
                     stream.Dispose();
                 Duplex = false;
