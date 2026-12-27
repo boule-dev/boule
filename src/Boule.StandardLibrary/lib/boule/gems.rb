@@ -126,6 +126,18 @@ module Gem
       loaded_specs.each_value.find { |s| name.start_with?("#{s.name.tr("-", "_")}_") && !s.extensions.empty? }&.full_name
     end
 
+    # The gems in DLLs that were built from Ruby projects are in use from the start.
+    def __add_packed
+      Primitive.packed_gems.group_by(&:first).each do |place, gems|
+        path.unshift(place) unless path.include?(place)
+        names = gems.map(&:last)
+        Gem::Specification.installed([place]).each do |spec|
+          loaded_specs[spec.name] ||= spec if !spec.default_gem? && names.include?(spec.full_name)
+        end
+      end
+      Gem::Specification.reset
+    end
+
     # Kernel#gem
     def __gem(name, requirements)
       raise ArgumentError, "Gem name argument (nil) must be a String" if name.nil?
@@ -206,3 +218,5 @@ module Gem
     end
   end
 end
+
+Gem.__add_packed unless Primitive.packed_gems.empty?

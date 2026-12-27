@@ -8,6 +8,7 @@
     <BouleArguments>$(IntermediateOutputPath)$(MSBuildProjectName).boule.rsp</BouleArguments>
   </PropertyGroup>
   <ItemGroup>
+    <_BouleGemfile Include="$(Gemfile);$(Gemfile).lock" Condition="'$(Gemfile)' != ''" />
     <FileWrites Include="$(BouleArguments)" />
   </ItemGroup>
 
@@ -23,6 +24,8 @@
       <_BouleArgument Include="--root;$(MSBuildProjectDirectory)" />
       <_BouleArgument Include="--main;$(RubyMain)" Condition="'$(RubyMain)' != ''" />
       <_BouleArgument Include="--no-source" Condition="'$(EmbedRubySource)' != 'true'" />
+      <_BouleArgument Include="--gemfile;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(Gemfile)'))" Condition="'$(Gemfile)' != ''" />
+      <_BouleArgument Include="--without;$(BundleWithout.Replace(';', ','))" Condition="'$(Gemfile)' != ''" />
       <_BouleArgument Include="--net-rbs;$(_BouleNetTypesRbs)" Condition="'$(_BouleNetTypesRbs)' != ''" />
       <_BouleArgument Include="--version;$(AssemblyVersion)" Condition="'$(AssemblyVersion)' != ''" />
       <_BouleArgument Include="--file-version;$(FileVersion)" Condition="'$(FileVersion)' != ''" />
@@ -39,7 +42,7 @@
   <Target
     Name="CoreCompile"
     DependsOnTargets="FindReferenceAssembliesForReferences;WriteBouleArguments"
-    Inputs="@(RubyCompile);@(ReferencePathWithRefAssemblies);$(BouleArguments);$(BouleCompiler);$(MSBuildAllProjects)"
+    Inputs="@(RubyCompile);@(_BouleGemfile);@(ReferencePathWithRefAssemblies);$(BouleArguments);$(BouleCompiler);$(MSBuildAllProjects)"
     Outputs="@(IntermediateAssembly);$(_BouleNetTypesRbs)"
   >
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build --library &quot;@$(BouleArguments)&quot;" />

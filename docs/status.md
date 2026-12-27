@@ -113,7 +113,8 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
   both without a platform and for this one, the first is taken, since the second contains a C extension. For `json`, `bigdecimal`, `date` and the other gems
   with C code that Boule has in C#, its own version counts, whatever version `Gemfile.lock` names. In a
-  .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do.
+  .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do. A Ruby project (`.rbproj`) packs the gems of its
+  Gemfile into the DLL, but `boule build app.rb -o app.dll` does not.
   `bundler/setup` does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself
 - `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError
 - `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`

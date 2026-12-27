@@ -112,6 +112,8 @@ sealed class RubyLibrary
                 var code = new Lazy<Code>(() => Compiled(root, file), LazyThreadSafetyMode.PublicationOnly);
                 RT.Pack(root + file, () => code.Value);
             }
+            if (read.Gems.Count > 0)
+                PackedGems.Add(name, read.GemsKey, () => assembly.GetManifestResourceStream(LibraryContents.GemFiles), read.Gems, CompiledGem);
             contents = read;
         }
         HostCall.Run(root + contents.Main, static main => RT.LoadFile(main, true));
@@ -136,6 +138,17 @@ sealed class RubyLibrary
                 RT.CLoadError,
                 $"{assembly.GetName().Name}.dll {problem}, and does not contain its source"
             );
+    }
+
+    Code CompiledGem(string gem, string file, string path)
+    {
+        if (assembly.GetManifestResourceStream($"{LibraryContents.GemIL}{gem}/{file}") is { } il)
+        {
+            var context = AssemblyLoadContext.GetLoadContext(assembly) ?? AssemblyLoadContext.Default;
+            if (Bootstrap.TryLoad(context, PackedGems.Decompress(il), out _) is { } code)
+                return SavedUnit.WithSource(code, () => (File.ReadAllBytes(path), 1));
+        }
+        return RT.Host.CompileFile(File.ReadAllBytes(path), path);
     }
 
     byte[] Resource(string name)
@@ -188,13 +201,20 @@ sealed class LibraryContents
 {
     public const string ResourceName = "boule/library",
         IL = "boule/il/",
-        Source = "boule/source/";
-    const byte Version = 1;
+        Source = "boule/source/",
+        GemIL = "boule/gems/il/",
+        GemFiles = "boule/gems/files";
+    const byte Version = 2,
+        WithoutGems = 1; // which older versions of Boule can read
 
     /// <summary>Relative to the project, with forward slashes.</summary>
     public string Main;
     public List<string> Files = [];
     public List<(string Module, string Method, int Least, int Most)> Exports = [];
+    public List<PackedGems.Gem> Gems = [];
+
+    /// <summary>A hash of GemFiles</summary>
+    public string GemsKey;
 
     /// <summary>
     /// The directory the files seem to be in, for <c>__FILE__</c>, <c>require_relative</c> and backtraces. Starts like the paths
@@ -207,7 +227,7 @@ sealed class LibraryContents
         var bytes = new MemoryStream();
         using (var w = new BinaryWriter(bytes, Encoding.UTF8))
         {
-            w.Write(Version);
+            w.Write(Gems.Count > 0 ? Version : WithoutGems);
             w.Write(Main);
             w.Write(Files.Count);
             Files.ForEach(w.Write);
@@ -219,20 +239,50 @@ sealed class LibraryContents
                 w.Write(least);
                 w.Write(most);
             }
+            if (Gems.Count > 0)
+            {
+                w.Write(GemsKey);
+                w.Write(Gems.Count);
+                foreach (var gem in Gems)
+                {
+                    w.Write(gem.Name);
+                    w.Write(gem.Version);
+                    w.Write(gem.FullName);
+                    foreach (var list in new[] { gem.RequirePaths, gem.Files })
+                    {
+                        w.Write(list.Length);
+                        Array.ForEach(list, w.Write);
+                    }
+                }
+            }
         }
         return bytes.ToArray();
+    }
+
+    static string[] Strings(BinaryReader r)
+    {
+        var all = new string[r.ReadInt32()];
+        for (int i = 0; i < all.Length; i++)
+            all[i] = r.ReadString();
+        return all;
     }
 
     public static LibraryContents Read(byte[] bytes)
     {
         using var r = new BinaryReader(new MemoryStream(bytes), Encoding.UTF8);
-        if (r.ReadByte() != Version)
+        var version = r.ReadByte();
+        if (version is not (WithoutGems or Version))
             throw new NotSupportedException("this DLL needs a newer version of Boule");
         var c = new LibraryContents { Main = r.ReadString() };
         for (int n = r.ReadInt32(); n > 0; n--)
             c.Files.Add(r.ReadString());
         for (int n = r.ReadInt32(); n > 0; n--)
             c.Exports.Add((r.ReadString(), r.ReadString(), r.ReadInt32(), r.ReadInt32()));
+        if (version == WithoutGems)
+            return c;
+        c.GemsKey = r.ReadString();
+        for (int n = r.ReadInt32(); n > 0; n--)
+            c.Gems.Add(new(r.ReadString(), r.ReadString(), r.ReadString(), Strings(r), Strings(r)));
         return c;
     }
 }

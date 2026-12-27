@@ -1081,6 +1081,7 @@ public static partial class RT
             Warn(ToS(a));
             return Nil;
         });
+        D0(prim, "packed_gems", s => PackedGems.Added());
         D1(prim, "load_library", (s, a) =>
         {
             LoadLibrary(Str(a));

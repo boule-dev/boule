@@ -779,4 +779,147 @@ public sealed class BuilderTests : IDisposable
         var library = Load();
         Parallel.For(0, 8, _ => Assert.Equal(1L, Call(library, "M" + name, "Loads")));
     }
+
+    void Write(string path, string text)
+    {
+        path = Path.Combine(directory, path);
+        Directory.CreateDirectory(Path.GetDirectoryName(path));
+        File.WriteAllText(path, text);
+    }
+
+    /// <summary>A gem in the project's directory, for `path:`. The names of gems and modules are different in each test, because all share one process.</summary>
+    void WriteGem(string gem, string version, string code)
+    {
+        Write(
+            $"{gem}/{gem}.gemspec",
+            $"Gem::Specification.new {{ |s| s.name = '{gem}'; s.version = '{version}'; s.summary = 'x'; s.authors = ['a']; s.files = Dir['{{lib,data,spec}}/**/*'] }}"
+        );
+        Write($"{gem}/lib/{gem}.rb", code);
+        Write("Gemfile", $"source 'https://rubygems.org'\ngem '{gem}', path: '{gem}'\ngroup(:test) {{ gem 'missing' }}\n");
+        Write(
+            "Gemfile.lock",
+            $"PATH\n  remote: {gem}\n  specs:\n    {gem} ({version})\n\nGEM\n  remote: https://rubygems.org/\n  specs:\n    missing (1.0)\n\n"
+                + $"PLATFORMS\n  ruby\n\nDEPENDENCIES\n  {gem}!\n  missing\n\nBUNDLED WITH\n  4.0.20\n"
+        );
+    }
+
+    void InGemDirectory(Action test)
+    {
+        const string variable = "BOULE_GEM_DIRECTORY";
+        Environment.SetEnvironmentVariable(variable, Path.Combine(directory, "unpacked"));
+        try
+        {
+            test();
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(variable, null);
+        }
+    }
+
+    [Fact]
+    public void PacksGemsWithTheirData() =>
+        InGemDirectory(() =>
+        {
+            string gem = "gem_" + name.ToLowerInvariant(),
+                module = "G" + name;
+            WriteGem(
+                gem,
+                "1.5",
+                $$"""
+                module {{module}}
+                  autoload :Late, "{{gem}}/late"
+                  Dir[File.join(__dir__, "{{gem}}/parts/*.rb")].sort.each { |f| require f }
+                  def self.all
+                    x = 5
+                    [__FILE__, __dir__, File.read(File.expand_path("../data/a.txt", __dir__)), Late::X, $part, eval("x + 1"), method(:all).source_location,
+                     caller_locations(0, 1).first.path == __FILE__, Gem.loaded_specs["{{gem}}"].version.to_s, Gem.loaded_specs["{{gem}}"].full_gem_path]
+                  end
+                end
+                """
+            );
+            Write($"{gem}/lib/{gem}/late.rb", $"module {module}::Late; X = File.basename(__FILE__); end");
+            Write($"{gem}/lib/{gem}/parts/one.rb", "$part = __method__.inspect + File.basename(__dir__)");
+            Write($"{gem}/lib/{gem}/template.rb", "class <%= name %>");
+            Write($"{gem}/data/a.txt", "data");
+            Write($"{gem}/spec/a_spec.rb", "raise");
+            Write($"{gem}/config/secret.txt", "not in the .gemspec");
+            foreach (var license in new[] { "LICENSE.txt", "LICENSE-APACHE-2.0", "COPYING.LESSER", "license.key", "licenses_private.yml", "LICENSE-key.txt" })
+                Write($"{gem}/{license}", "");
+            var log = Build(
+                $"require 'bundler/setup'\nrequire '{gem}'\nmodule M{name}\n  #: () -> String\n  def self.all = {module}.all.inspect\nend",
+                b =>
+                {
+                    b.Gemfile = Path.Combine(directory, "Gemfile");
+                    b.Files.Add(Path.Combine(directory, $"{gem}/lib/{gem}/template.rb")); // the project's files, which the gem's are not
+                }
+            );
+            Assert.Equal("", log);
+            Directory.Move(Path.Combine(directory, gem), Path.Combine(directory, "gone"));
+
+            var all = (string)Call(Load(), "M" + name, "All");
+            var place = Path.Combine(Assert.Single(Directory.GetDirectories(Path.Combine(directory, "unpacked"))), "gems", gem + "-1.5");
+            var file = $"{place}/lib/{gem}.rb";
+            Assert.Equal($"[\"{file}\", \"{place}/lib\", \"data\", \"late.rb\", \"nilparts\", 6, [\"{file}\", 4], true, \"1.5\", \"{place}\"]", all);
+            Assert.Equal(["COPYING.LESSER", "LICENSE-APACHE-2.0", "LICENSE.txt", "data", "lib"], Directory.GetFileSystemEntries(place).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        });
+
+    [Fact]
+    public void PacksTheGemAroundTheProject() =>
+        InGemDirectory(() =>
+        {
+            var gem = "gem_" + name.ToLowerInvariant();
+            WriteGem(gem, "1.0", "$around = 1");
+            Write($"{gem}/{gem}.gemspec", $"Gem::Specification.new {{ |s| s.name = '{gem}'; s.version = '1.0'; s.require_paths = ['lib', 'ext/more'] }}");
+            Write($"{gem}/ext/more/{gem}_more.rb", "$around += 1");
+            Write($"{gem}/secret.txt", "");
+            Write($"{gem}/app/a.rb", $"require '{gem}_more' if require '{gem}'\nmodule M{name}\n  #: () -> Integer\n  def self.around = $around\nend");
+            var log = Build(
+                "",
+                b =>
+                {
+                    b.Gemfile = Path.Combine(directory, "Gemfile");
+                    b.Root = Path.Combine(directory, gem, "app");
+                    b.Files.Clear();
+                    b.Files.Add(Path.Combine(directory, gem, "app/a.rb"));
+                }
+            );
+            Assert.Equal("", log);
+            Assert.Equal(2L, Call(Load(), "M" + name, "Around"));
+            var place = Path.Combine(Assert.Single(Directory.GetDirectories(Path.Combine(directory, "unpacked"))), "gems", gem + "-1.0");
+            Assert.Equal(["ext", "lib"], Directory.GetFileSystemEntries(place).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        });
+
+    [Fact]
+    public void RefusesTwoVersionsOfAGem() =>
+        InGemDirectory(() =>
+        {
+            var gem = "gem_" + name.ToLowerInvariant();
+            string code = $"require '{gem}'\nmodule M{name}\n  #: () -> Integer\n  def self.one = $one\nend";
+            void Configure(LibraryBuilder b) => b.Gemfile = Path.Combine(directory, "Gemfile");
+            WriteGem(gem, "1.0", "$one = 1");
+            Assert.Equal("", Build(code, Configure));
+            Assert.Equal(1L, Call(Load(), "M" + name, "One"));
+
+            using var other = new BuilderTests();
+            other.WriteGem(gem, "2.0", "$one = 2");
+            Assert.Equal("", other.Build(code.Replace(name, other.name), b => b.Gemfile = Path.Combine(other.directory, "Gemfile")));
+            var e = Assert.Throws<InvalidOperationException>(() => Call(other.Load(), "M" + other.name, "One"));
+            Assert.Contains($"{gem}-1.0 of {name}.dll is already in use", e.Message);
+        });
+
+    [Fact]
+    public void ReportsMissingGems()
+    {
+        WriteGem("gem_" + name.ToLowerInvariant(), "1.0", "");
+        var log = Build(
+            "module M; end",
+            b =>
+            {
+                b.Gemfile = Path.Combine(directory, "Gemfile");
+                b.WithoutGroups = [];
+            }
+        );
+        Assert.StartsWith("Gemfile : error BOULE0001: Could not find missing-1.0 in locally installed gems.", log);
+    }
 }

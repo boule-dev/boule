@@ -504,5 +504,12 @@ The .NET engine is generated from the same AST, and only used for ASCII subjects
   file uses `eval`, or when the IL does not fit this version of Boule.
 
 The first call loads the project: its files are registered in `RT.Packed` under `/_/<assembly>/` and the main one is run, so
-`require_relative` works as on disk. Which comment belongs to which method follows `RBS::InlineParser`; the comments themselves
+`require_relative` works as on disk.
+
+Gems of a Gemfile are resources too: the compiled Ruby files, each compressed, and one archive of all files (`GemPacker`, `PackedGems`). The archive is unpacked once, into a
+directory named after its hash, and the compiled files are registered in `RT.Packed` under their paths there, so `Dir` and `File` find what `require` runs. Compiled code
+cannot know that directory. It calls its file `/_gems/<assembly>/<gem>/...`, and `PackedGems.Locate` translates that wherever the runtime gets a file name from
+compiled code: `__dir__`, `require_relative`, backtraces. `__FILE__` is compiled as the `__dir__` of a path below the file.
+
+Which comment belongs to which method follows `RBS::InlineParser`; the comments themselves
 are parsed by RBS's own C parser, whose syntax tree `RbsAnnotation` decodes with a table generated from RBS's `config.yml`.

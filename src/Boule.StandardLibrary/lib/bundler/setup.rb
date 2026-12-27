@@ -1,6 +1,7 @@
 require "bundler"
 
-if Bundler.__gemfile
+# in a DLL built from a Ruby project the gems are there already
+if Primitive.packed_gems.empty? && Bundler.__gemfile
   begin
     Bundler.setup
   rescue Bundler::BundlerError => e

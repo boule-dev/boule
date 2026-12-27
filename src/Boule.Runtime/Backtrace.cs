@@ -56,7 +56,7 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>Ends the name of a body's async variant, the one Fibers run.</summary>
     public const string AsyncSuffix = " (fiber)";
 
-    public readonly string File = file,
+    public readonly string File = PackedGems.Locate(file),
         Label = label;
     (int Offset, int Line)[] sync,
         async;

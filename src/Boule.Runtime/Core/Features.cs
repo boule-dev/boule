@@ -171,7 +171,7 @@ public static partial class RT
     static string startDirectory; // the main program may have a relative path
 
     /// <summary>The directory that a Ruby file is really in, even if it was found through a symbolic link.</summary>
-    static string DirectoryOf(string file) => DirName(RealPath(Expand(file, startDirectory)));
+    static string DirectoryOf(string file) => DirName(RealPath(Expand(PackedGems.Locate(file), startDirectory)));
 
     /// <summary>Runs a Ruby file for a .NET program.</summary>
     /// <param name="once">Not again if it has run before.</param>

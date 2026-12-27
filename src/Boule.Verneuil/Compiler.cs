@@ -3171,6 +3171,10 @@ sealed partial class Fn
                 Str(C.enc);
                 R("SrcEnc");
                 break;
+            case SourceFileNode when C.File.StartsWith(PackedGems.Prefix, StringComparison.Ordinal):
+                Str(C.File + "/-"); // the directory of that is the file itself, where it really is
+                R("DirOf");
+                break;
             case SourceFileNode:
                 FileName();
                 R("StrV");

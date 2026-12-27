@@ -1,0 +1,8 @@
+source "https://rubygems.org"
+
+# Usually gems come from rubygems.org, and CRuby's `bundle install` installs them. This one is a directory, so there is nothing to install.
+gem "dishes", path: "dishes"
+
+group :development, :test do
+  gem "json" # these groups stay out of the DLL
+end
