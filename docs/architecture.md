@@ -625,8 +625,10 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
   Ruby backtraces show `block in foo` and `Array#each` all the same. .NET stack traces do not.
 - `raise` does not walk the stack unless some loaded source mentions `backtrace`, `backtrace_locations`, `full_message` or `$@`.
   Otherwise the exception's own .NET trace is used, which is complete for an error nobody rescues.
-- A resumed Fiber's callers are not on the physical stack. Their frames come from the exception's own trace, which .NET extends
-  as the exception passes through each awaiting method.
+- A resumed Fiber's callers are not on the physical stack: .NET keeps them in a list and runs each when the one before has returned.
+  For an exception that nobody rescues at once, it adds them to the trace as the exception passes. `caller` and `backtrace` take them from
+  that list (`WaitingCallers`). It is internal to .NET, so they are missing if a later version changes it; the snippets
+  `fiber_callers` notice that. Nothing is noted when a Fiber yields, so only who asks pays.
 - Frames from `prelude.rb` take the position of the Ruby code that called them, like CRuby's C methods.
 - `boule build` embeds a portable PDB. `boule run --debug` compiles the file to an unoptimised assembly with symbols, so .NET
   debuggers can bind to the Ruby source. `RubyEngine.LineNumbersInStackTraces` does the same, but optimised.

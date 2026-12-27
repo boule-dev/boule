@@ -41,3 +41,66 @@ p $!
 f = Fiber.new { begin; begin; raise "f"; rescue; Fiber.yield; ensure; p $!; end; ensure; p $!; end }
 f.resume
 f.kill
+
+### fiber_callers
+# after Fiber.yield the callers are not on the .NET stack
+def show(name) = puts("#{name}:", caller_locations(1).map { "  #{it.lineno} #{it.label}" })
+def later(name)
+  Fiber.yield
+  show(name)
+end
+def run(&block)
+  f = Fiber.new(&block)
+  f.resume while f.alive?
+end
+def deep(n) = n == 0 ? later(:recursion) : deep(n - 1)
+class Items
+  include Enumerable
+  def each
+    yield 1
+    Fiber.yield
+    yield 2
+  end
+end
+run { deep(3) }
+run { [3].map { |x| later(:map) } }
+run { { a: 1 }.each { |k, v| later(:hash) } }
+run { Items.new.map { |x| later([:own, x]) } }
+run { [1].each(&proc { later(:proc) }) }
+run { send(:later, :send) }
+run { catch(:a) { later(:catch); throw :a } }
+run { loop { later(:loop); break } }
+run { begin; later(:begin); ensure; later(:ensure); end }
+run { begin; raise "a"; rescue; later(:rescue); end }
+run do
+  inner = Fiber.new { later(:inner) }
+  later(:outer)
+  inner.resume
+  later(:between)
+  inner.resume
+  later(:after)
+end
+Thread.new { run { later(:thread) } }.join
+
+def rescues
+  Fiber.yield
+  raise "here"
+rescue => e
+  puts e.backtrace, e.backtrace_locations.size
+end
+run { [1].each { rescues } }
+def raises
+  Fiber.yield
+  raise "there"
+end
+run do
+  [1].each { raises }
+rescue => e
+  puts e.backtrace
+  later(:rescued)
+  begin
+    raise e
+  rescue => again
+    puts again.backtrace
+  end
+end
