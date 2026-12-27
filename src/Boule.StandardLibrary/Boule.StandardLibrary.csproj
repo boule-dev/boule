@@ -5,8 +5,10 @@
   -->
   <ItemGroup>
     <ProjectReference Include="../Boule.Runtime/Boule.Runtime.csproj" />
-    <!-- a directory for each origin: lib is Boule's own, cruby has files of CRuby, unchanged; see docs/architecture.md -->
+    <!-- a directory for each origin: lib is Boule's own, cruby has files of CRuby, unchanged, ffi and fiddle those of the gems; see docs/architecture.md -->
     <None Include="lib/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="ffi/**/*.rb;ffi/**/*.conf" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
+    <None Include="fiddle/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="cruby/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

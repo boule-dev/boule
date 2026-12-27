@@ -8,7 +8,7 @@
       Visible="false"
     />
     <None
-      Include="$(MSBuildThisFileDirectory)../content/rubylib/**/*.rb"
+      Include="$(MSBuildThisFileDirectory)../content/rubylib/**/*.rb;$(MSBuildThisFileDirectory)../content/rubylib/**/*.conf"
       Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest"
       Visible="false"
