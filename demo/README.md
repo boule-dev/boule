@@ -10,7 +10,7 @@ RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4 步同時用
 ```
 
 第一次會先建置並安裝第 5、6 步的 gem，需要網路、.NET 11 SDK、C 編譯器和 curl，但不需要 CRuby。`run.sh` 會看 CPU：x64 和有 LSE 指令的 arm64 用預先編譯的版本；沒有 LSE 的 arm64（例如 Raspberry Pi 4）用一般建置，啟動會慢一點。
-只能在 Linux 上跑，第 3 步會讀 `/proc`。下面的數字都是在 x64 上量的，arm64 只在模擬器上試過，所以上台前請在要用的機器上整個跑一次，之後就不需要網路了。
+只能在 Linux 上跑，第 3 步會讀 `/proc`。除非另外註明，下面的數字都是在 x64、4 核心的機器上量的。六步在 arm64 實機上也都跑過，那裡第一次執行含建置約 2 分鐘。第 5 步第一次也要另外建置約 40 秒，所以上台前請在要用的機器上整個跑一次，之後就不需要網路了。
 
 第 6 步會開 http://localhost:4567 。在 Docker 裡跑的話，容器要用 `-p 4567:4567` 啟動。其他容器環境偵測不到時，加上 `HOST=0.0.0.0`。
 
@@ -35,14 +35,14 @@ RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4 步同時用
 
 ### 3. 十萬個 Fiber（45 秒）`3_fibers.rb`
 
-- 十萬個 Fiber 同時活著，約 0.2 秒、190 MB，整個程式只有 10 條左右的作業系統執行緒。
+- 十萬個 Fiber 同時活著，約 0.2 秒、190 MB，整個程式只有 10 條左右的作業系統執行緒。arm64 實機約 0.4 秒、205 MB。
 - 同一台 Linux 上，CRuby 會停在 `can't allocate fiber stack`，因為它的每個 Fiber 都要一塊自己的 stack，而系統預設限制了記憶體區塊的數量。這個限制可以調高，也因系統而異，所以請說「預設設定下」。
 - 給 .NET 的人：Fiber 建立在 .NET 11 的 runtime-async 上。
 
 ### 4. 沒有 GVL（60 秒）`4_threads.rb`
 
 - 純 Ruby 的 Mandelbrot，同樣的工作分給 1 條和 4 條 Thread。
-- 4 核心的機器上，Boule 快了 2.6 到 3.4 倍，CRuby 沒有變快。
+- 4 核心的機器上，Boule 快了 2.5 到 3 倍，CRuby 沒有變快。設了 `RUBY` 時，CRuby 這一步要跑半分鐘以上。
 - 只比較「1 條和 4 條」。不要拿這個例子說 Boule 整體比 CRuby 快：浮點數迴圈剛好是 Boule 的強項，20 個測試平均起來約是 YJIT 的 0.9 倍（數字來自 docs/status.md，這次沒有重測）。
 
 ### 5. 讓 C# 用你寫的 Ruby，連 gem 一起（75 秒）`5_library`
@@ -56,7 +56,7 @@ RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4 步同時用
 
 - 先看 `Gemfile` 和 `app.rb`：就是一般的 Sinatra 程式。gem 是用 `boule bundle install` 從 rubygems.org 裝的，跑的是 CRuby 原本的 Bundler。
 - 打開 http://localhost:4567 。瀏覽器會同時要好幾張圖磚，每個請求是一條 Thread，全部用純 Ruby 計算，所以能看到圖磚一起長出來。
-- 重新整理幾次，頁面下方的秒數會從約 2.6 秒降到約 1 秒，因為 .NET 會把常跑的程式碼再最佳化。
+- 重新整理幾次，頁面下方的秒數會從約 3 秒降到約 1 秒，因為 .NET 會把常跑的程式碼再最佳化。
 - 想對照的話：同樣的計算，CRuby 加 YJIT 約 13.5 秒，不加約 29 秒（x64、4 核心）。這也是浮點數迴圈，和第 4 步一樣，不要說成整體比較快。改成用 block 數質數的請求，4 個同時送時和 CRuby 差不多，一個一個送時反而比較慢。
 - 按 Ctrl-C 結束。
 

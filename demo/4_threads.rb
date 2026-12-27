@@ -1,29 +1,29 @@
 # The same Ruby work in one Thread and in four. There is no GVL.
-WIDTH, HEIGHT, LIMIT = 78, 24, 200_000
+WIDTH, HEIGHT, LIMIT = 78, 24, 600_000
 
-def row(y)
+def row(y, limit)
   ci = y * 2.4 / HEIGHT - 1.2
   Array.new(WIDTH) do |x|
     cr = x * 3.2 / WIDTH - 2.2
     zr = zi = 0.0
     n = 0
-    while n < LIMIT && zr * zr + zi * zi < 4.0
+    while n < limit && zr * zr + zi * zi < 4.0
       zr, zi = zr * zr - zi * zi + cr, 2.0 * zr * zi + ci
       n += 1
     end
-    n == LIMIT ? "#" : " .:-=+*%"[n.bit_length.clamp(0, 7)]
+    n == limit ? "#" : " .:-=+*%"[n.bit_length.clamp(0, 7)]
   end.join
 end
 
-def draw(threads)
+def draw(threads, limit = LIMIT)
   start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
   # every Thread draws its own rows and returns them
-  parts = Array.new(threads) { |t| Thread.new { (t...HEIGHT).step(threads).map { |y| [y, row(y)] } } }
+  parts = Array.new(threads) { |t| Thread.new { (t...HEIGHT).step(threads).map { |y| [y, row(y, limit)] } } }
   rows = parts.flat_map(&:value).sort.map(&:last)
   [rows, Process.clock_gettime(Process::CLOCK_MONOTONIC) - start]
 end
 
-draw(1)                                  # warm up
+2.times { draw(4, LIMIT / 10) }           # warm up
 one, one_time = draw(1)
 four, four_time = draw(4)
 puts four

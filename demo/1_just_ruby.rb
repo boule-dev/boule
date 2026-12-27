@@ -1,15 +1,15 @@
 # Nothing here knows about .NET. CRuby 4.0 prints exactly the same.
-Gem = Struct.new(:name, :carats, :color)
+Jewel = Struct.new(:name, :carats, :color)
 
-GEMS = [
-  Gem.new("Star of India", 563, :blue),
-  Gem.new("Sunrise Ruby", 25, :red),
-  Gem.new("Boule", 200, :red),
+JEWELS = [
+  Jewel.new("Star of India", 563, :blue),
+  Jewel.new("Sunrise Ruby", 25, :red),
+  Jewel.new("Boule", 200, :red),
 ]
 
 # pattern matching
-def describe(gem)
-  case gem
+def describe(jewel)
+  case jewel
   in { name: /ruby/i => name }               then "#{name} says so itself"
   in { color: :red, carats: 100.. => carats } then "#{carats} carats, surely synthetic"
   in { color: }                              then "just #{color}"
@@ -46,7 +46,7 @@ end
 
 puts Html.build {
   ul class: "gems" do
-    GEMS.sort_by(&:carats).each { li describe(it), title: it.name.shout }
+    JEWELS.sort_by(&:carats).each { li describe(it), title: it.name.shout }
   end
 }
 
