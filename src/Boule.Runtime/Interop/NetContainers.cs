@@ -660,7 +660,7 @@ public static partial class RT
         static bool IsEnumerator(Value r, Borrowed on) =>
             r.O is RObject and not NetObject
             && r.O.Class.Name == "Enumerator"
-            && IvAt(r, "@o").O == on.Copy;
+            && IvAt(r, "@__o").O == on.Copy;
 
         Value Result(Value s, Borrowed on, Value r)
         {

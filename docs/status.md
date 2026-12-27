@@ -23,18 +23,19 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **library/logger**, **openstruct**, **timeout**, **tmpdir**, **pp**, **tempfile** | 100%, but tempfile 43 / 45 |
 | **core/marshal** | 498 / 504 (98.8%) |
 | **core/set**, **core/data**, **core/math** | 100%, 98.9%, 100% |
-| core/enumerable, core/regexp, core/symbol, core/rational, core/integer | 89% - 94% |
+| **core/enumerable** | 472 / 491 (96.1%) |
+| core/regexp, core/symbol, core/rational, core/integer | 89% - 94% |
 | **core/float** | 256 / 261 (98.1%) |
 | core/kernel, core/module, core/complex, core/comparable, core/matchdata, core/exception | 62% - 93% |
 | core/numeric, core/range, core/objectspace, core/gc | 53% - 74% |
 | core/process, core/signal | 43%, 21% |
-| core/enumerator | 283 / 414 (68.4%), of that `lazy` 200 / 201 |
+| **core/enumerator** | 396 / 414 (95.7%), all of the rest is `ArithmeticSequence` |
 | **core/method**, **core/unboundmethod**, **core/proc** | 174 / 175, 85 / 85, 174 / 180 |
 | **core/file** | 855 / 888 (96.3%) |
 | core/io | 1326 / 1584 (83.7%), most of the rest is `IO::Buffer` |
 | core/fiber | 151 / 204 (74.0%), most of the rest is `transfer` and the scheduler |
 | **core/thread**, core/mutex, core/queue, core/sizedqueue, core/conditionvariable, core/threadgroup | 452 / 482 (93.8%) |
-| all selected areas | 16215 / 17640 (91.9%) |
+| all selected areas | 16773 / 17640 (95.1%) |
 
 The selected areas are language and array, basicobject, class, comparable, enumerable, enumerator, exception, false, fiber,
 float, hash, integer, kernel, matchdata, method, module, nil, proc, range, regexp, string, struct, symbol and true under core.
@@ -45,7 +46,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 
 ## Known gaps
 
-- Parts of Kernel, Module and Exception; `Enumerator::Chain`, `Product`, `produce`, `next_values` and `feed`; Ractor; Ruby::Box
+- Parts of Kernel, Module and Exception; `Enumerator::ArithmeticSequence`; Ractor; Ruby::Box
 - `Signal.trap` does not exist (`Signal.list`, `Signal.signame` and `Process.kill` do). Of Process, groups, priorities, `setrlimit` and
   starting other processes are missing
 - `ObjectSpace.each_object` only knows classes and modules, and `count_objects` is missing. `GC.stat` has only the numbers that .NET's collector can

@@ -47,8 +47,9 @@ module Kernel
     leave = Primitive.find_catch(tag) or raise UncaughtThrowError.new(tag, value, "uncaught throw %p")
     leave.call(value)
   end
-  def to_enum(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
-  def enum_for(m = :each, *args, **kw, &size); Enumerator.__make(self, m, args, kw, size); end
+  # a Chain has no `next`, so its methods without a block give an Enumerator over an Enumerator
+  def to_enum(m = :each, *args, **kw, &size); Enumerator.__make(Enumerator::Chain === self ? Enumerator.__make(self, :each, [], {}, proc { self.size }) : self, Symbol === m ? m : Primitive.name(m), args, kw, size); end
+  def enum_for(m = :each, *args, **kw, &size); Enumerator.__make(Enumerator::Chain === self ? Enumerator.__make(self, :each, [], {}, proc { self.size }) : self, Symbol === m ? m : Primitive.name(m), args, kw, size); end
 end
 class Thread
   def fetch(name, default = (none = true))
@@ -314,14 +315,18 @@ class Numeric
   def denominator; to_r.denominator; end
 end
 module Enumerable
-  # each may yield several values; most methods see them as one array
+  # each may yield several values; most methods see them as one array, or nil if there is none
   def __each1(&b); each(&Primitive.packed(b, false)); end
   # the block also learns whether there were several
   def __each_many(&b); each(&Primitive.packed(b, true)); end
+  # For methods that call their own block without a value if each yields none. The block gets a second value: nil for none, true for
+  # several, anything else for one, because a loop has the index there. Optional parameters or |*x| would be much slower.
+  def __each_or_none(*a, &b); each(*a, &Primitive.packed(b, true)); end
+  def chain(*others); Enumerator::Chain.__of([self, *others]); end
   def __esize; respond_to?(:size) ? __send__(:size) : nil; end
-  def to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]) }; r; end
+  def to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]); nil }; r; end
   # what each yields. Array and Hash answer faster unless the program has changed each
-  def __to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]) }; r; end
+  def __to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]); nil }; r; end
   def entries(*a); __to_a(*a); end
   def map; return to_enum(:map) { __esize } unless block_given?; r = []; each { |*x| r << yield(*x) }; r; end
   def collect; return to_enum(:collect) { __esize } unless block_given?; r = []; each { |*x| r << yield(*x) }; r; end
@@ -332,12 +337,12 @@ module Enumerable
     r
   end
   def collect_concat(&b); b ? flat_map(&b) : to_enum(:collect_concat) { __esize }; end
-  def select; return to_enum(:select) { __esize } unless block_given?; r = []; __each1 { |x| r << x if yield(x) }; r; end
+  def select; return to_enum(:select) { __esize } unless block_given?; r = []; __each_or_none { |x, n| r << x if (n.nil? ? yield : yield(x)) }; r; end
   def filter(&b); b ? select(&b) : to_enum(:filter) { __esize }; end
-  def find_all; return to_enum(:find_all) { __esize } unless block_given?; r = []; __each1 { |x| r << x if yield(x) }; r; end
+  def find_all; return to_enum(:find_all) { __esize } unless block_given?; r = []; __each_or_none { |x, n| r << x if (n.nil? ? yield : yield(x)) }; r; end
   def filter_map; return to_enum(:filter_map) { __esize } unless block_given?; r = []; each { |*x| v = yield(*x); r << v if v }; r; end
-  def reject; return to_enum(:reject) { __esize } unless block_given?; r = []; __each1 { |x| r << x unless yield(x) }; r; end
-  def find(ifnone = nil); return to_enum(:find, ifnone) unless block_given?; __each1 { |x| return x if yield(x) }; ifnone&.call; end
+  def reject; return to_enum(:reject) { __esize } unless block_given?; r = []; __each_or_none { |x, n| r << x unless (n.nil? ? yield : yield(x)) }; r; end
+  def find(ifnone = nil); return to_enum(:find, ifnone) unless block_given?; __each_or_none { |x, n| return x if (n.nil? ? yield : yield(x)) }; ifnone&.call; end
   def detect(ifnone = nil, &b); b ? find(ifnone, &b) : to_enum(:detect, ifnone); end
   def find_index(v = (none = true; nil))
     return to_enum(:find_index) if none && !block_given?
@@ -347,7 +352,7 @@ module Enumerable
   end
   def each_with_index(*a); return to_enum(:each_with_index, *a) { __esize } unless block_given?; i = 0; each(*a) { |*x| yield((x.size > 1 ? x : x[0]), i); i += 1 }; self; end
   def each_with_object(o); return to_enum(:each_with_object, o) { __esize } unless block_given?; __each1 { |x| yield x, o }; o; end
-  def each_entry(*a); return to_enum(:each_entry, *a) { __esize } unless block_given?; each(*a) { |*x| yield(x.size > 1 ? x : x[0]) }; self; end
+  def each_entry(*a); return to_enum(:each_entry, *a) { __esize } unless block_given?; __each_or_none(*a) { |x, n| n.nil? ? yield : yield(x) }; self; end
   def reverse_each(*a); return to_enum(:reverse_each, *a) { __esize } unless block_given?; __to_a(*a).reverse_each { |x| yield x }; self; end
   def inject(init = (none = true; nil), op = (noop = true; nil), &b)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1..2)" if none && !b
@@ -390,20 +395,31 @@ module Enumerable
     r
   end
   def take(n); first(n); end
-  def take_while; return to_enum(:take_while) unless block_given?; r = []; __each1 { |x| return r unless yield(x); r << x }; r; end
+  def take_while; return to_enum(:take_while) unless block_given?; r = []; __each_or_none { |x, n| return r unless (true.equal?(n) ? yield(*x) : n.nil? ? yield : yield(x)); r << x }; r; end
   def drop(n); n = Primitive.int(n); raise ArgumentError, "attempt to drop negative size" if n < 0; __to_a.drop(n); end
-  def drop_while; return to_enum(:drop_while) unless block_given?; r = []; d = true; __each1 { |x| d = false if d && !yield(x); r << x unless d }; r; end
-  def group_by; return to_enum(:group_by) { __esize } unless block_given?; h = {}; __each1 { |x| (h[yield(x)] ||= []) << x }; h; end
-  def partition; return to_enum(:partition) { __esize } unless block_given?; a = []; b = []; __each1 { |x| yield(x) ? a << x : b << x }; [a, b]; end
+  def drop_while; return to_enum(:drop_while) unless block_given?; r = []; d = true; __each_or_none { |x, n| d = false if d && !(n.nil? ? yield : yield(x)); r << x unless d }; r; end
+  def group_by; return to_enum(:group_by) { __esize } unless block_given?; h = {}; __each_or_none { |x, n| k = (n.nil? ? yield : yield(x)); (h[k] ||= []) << x }; h; end
+  def partition; return to_enum(:partition) { __esize } unless block_given?; a = []; b = []; __each_or_none { |x, n| (n.nil? ? yield : yield(x)) ? a << x : b << x }; [a, b]; end
   def min(n = nil, &b); __to_a.min(n, &b); end
   def max(n = nil, &b); __to_a.max(n, &b); end
   def minmax(&b); __to_a.minmax(&b); end
-  def min_by(n = nil); return to_enum(:min_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.first(n) if n; r = k = nil; f = true; __each1 { |x| v = yield(x); if f || Primitive.cmp(v <=> k, v, k) < 0 then r = x; k = v; f = false end }; r; end
-  def max_by(n = nil); return to_enum(:max_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.reverse.first(n) if n; r = k = nil; f = true; __each1 { |x| v = yield(x); if f || Primitive.cmp(v <=> k, v, k) > 0 then r = x; k = v; f = false end }; r; end
+  def min_by(n = nil); return to_enum(:min_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.first(n) if n; r = k = nil; f = true; __each_or_none { |x, n| v = (n.nil? ? yield : yield(x)); if f || Primitive.cmp(v <=> k, v, k) < 0 then r = x; k = v; f = false end }; r; end
+  def max_by(n = nil); return to_enum(:max_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.reverse.first(n) if n; r = k = nil; f = true; __each_or_none { |x, n| v = (n.nil? ? yield : yield(x)); if f || Primitive.cmp(v <=> k, v, k) > 0 then r = x; k = v; f = false end }; r; end
   def minmax_by(&b); return to_enum(:minmax_by) { __esize } unless b; [min_by(&b), max_by(&b)]; end
   def sort(&b); __to_a.sort(&b); end
-  def sort_by; return to_enum(:sort_by) { __esize } unless block_given?; a = __to_a; k = []; a.__each_element { |x| k << yield(x) }; a.__sort_keys(k); end
-  def uniq(&b); __to_a.uniq(&b); end
+  def sort_by; return to_enum(:sort_by) { __esize } unless block_given?; a = []; k = []; __each_or_none { |x, n| a << x; k << (n.nil? ? yield : yield(x)) }; a.__sort_keys(k); end
+  def uniq
+    return __to_a.uniq unless block_given?
+    seen = {}
+    r = []
+    each do |*x|
+      k = yield(*x)
+      next if seen.key?(k)
+      seen[k] = true
+      r << (x.size > 1 ? x : x[0])
+    end
+    r
+  end
   def tally(h = nil)
     if h
       h = Primitive.hash(h)
@@ -469,12 +485,12 @@ module Enumerable
     Enumerator.new { |y| c = nil; e.__each1 { |x| if c.nil? then c = [x] elsif b.call(c.last, x) then y << c; c = [x] else c << x end }; y << c if c }
   end
   def slice_before(p = (none = true; nil), &b)
-    raise ArgumentError, none ? "wrong number of arguments (given 0, expected 1)" : "both pattern and block are given" if none == !b
+    raise ArgumentError, none ? "wrong number of arguments (given 0, expected 1)" : "wrong number of arguments (given 1, expected 0)" if !none != !b
     e = self
-    Enumerator.new { |y| c = nil; e.__each1 { |x| if c.nil? then c = [x] elsif none ? b.call(x) : p === x then y << c; c = [x] else c << x end }; y << c if c }
+    Enumerator.new { |y| c = nil; e.__each1 { |x| split = none ? b.call(x) : p === x; if c.nil? then c = [x] elsif split then y << c; c = [x] else c << x end }; y << c if c }
   end
   def slice_after(p = (none = true; nil), &b)
-    raise ArgumentError, none ? "wrong number of arguments (given 0, expected 1)" : "both pattern and block are given" if none == !b
+    raise ArgumentError, none ? "wrong number of arguments (given 0, expected 1)" : "both pattern and block are given" if !none != !b
     e = self
     Enumerator.new { |y| c = []; e.__each1 { |x| c << x; if none ? b.call(x) : p === x then y << c; c = [] end }; y << c unless c.empty? }
   end
@@ -1615,47 +1631,300 @@ class Symbol
 end
 class Enumerator
   include Enumerable
+  # What the block of Enumerator.new gets: << and yield call the block that iterates
   class Yielder
-    def initialize(&b); @b = b; end
-    def <<(x); @b.call(x); self; end
-    def yield(*x); @b.call(*x); end
-    def call(*x); @b.call(*x); end
+    def initialize(&b)
+      raise LocalJumpError, "no block given" unless b
+      @__b = b
+    end
+    def __missing; raise ArgumentError, "uninitialized yielder"; end
+    def <<(x); (@__b || __missing).call(x); self; end
+    def yield(*x, **kw); b = @__b || __missing; kw.empty? ? b.call(*x) : b.call(*x, **kw); end
     def to_proc; method(:yield).to_proc; end
   end
-  def initialize(size = nil, &b)
+  # What an Enumerator made by Enumerator.new iterates over
+  class Generator
+    include Enumerable
+    def initialize(b = (none = true; nil), &given)
+      Primitive.check_frozen(self)
+      if none
+        raise LocalJumpError, "no block given" unless given
+        b = given
+      else
+        raise TypeError, "wrong argument type #{b.class} (expected Proc)" unless Proc === b
+        Primitive.warn "given block not used" if given
+      end
+      @__b = b
+    end
+    def each(*a, &b)
+      raise ArgumentError, "uninitialized generator" unless @__b
+      b ||= ->(*) { raise LocalJumpError, "no block given (yield)" }
+      @__b.call(Yielder.new(&b), *a)
+    end
+  end
+  # What an Enumerator made by Enumerator.produce iterates over
+  class Producer
+    def __setup(first, b); @__first = first; @__b = b; self; end
+    # first holds the initial value, or nothing
+    def each
+      raise LocalJumpError, "no block given" unless block_given?
+      raise ArgumentError, "uninitialized producer" unless @__b
+      begin
+        x = nil
+        yield x = @__first[0] unless @__first.empty?
+        while true
+          yield x = @__b.call(x)
+        end
+      rescue StopIteration => e
+        e.result
+      end
+    end
+  end
+  def self.produce(*first, size: Float::INFINITY, &b)
     raise ArgumentError, "no block given" unless b
-    @b = b
-    @args = []
-    @size = size
+    raise ArgumentError, "wrong number of arguments (given #{first.size}, expected 0..1)" if first.size > 1
+    Enumerator.__make(Producer.allocate.__setup(first, b), :each, [], {}, __feasible_size(size))
   end
+  def self.product(*enums, **unknown, &b)
+    e = Product.new(*enums, **unknown)
+    return e unless b
+    e.__run(&b)
+    nil
+  end
+  def self.__feasible_size(n)
+    n.nil? || n.respond_to?(:call) || Float::INFINITY.equal?(n) || Float === n && n == Float::INFINITY ? n : Primitive.int(n)
+  end
+  def self.__size_of(o); Primitive.answers?(o, :size) ? o.__send__(:size) : nil; end
   def self.__make(o, m, args, kw, size); allocate.__setup(o, m, args, kw, size); end
-  def __setup(o, m, args, kw, size); @o = o; @m = m; @args = args; @kw = kw; @size = size; self; end
-  def __with(more); @args += more; @f = @buf = @done = @size = nil; self; end
+
+  def initialize(size = nil, &b)
+    raise ArgumentError, "tried to create Proc object without a block" unless b
+    Primitive.check_frozen(self)
+    __setup(Generator.new(&b), :each, [], {}, Enumerator.__feasible_size(size))
+  end
+  # Iterating means calling method m of o. size is the size, or something to call for it.
+  # Of an external iteration, @__f is the Fiber, @__buf what peek has read ahead, @__fed holds the value of feed, and
+  # @__stop is the StopIteration once it has ended. What is yielded is always kept as an array of all values.
+  def __setup(o, m, args, kw, size)
+    @__o = o
+    @__m = m
+    @__args = args
+    @__kw = kw
+    @__size = size
+    self
+  end
+  def initialize_copy(o)
+    return self if equal?(o)
+    __check_copy(o)
+    @__f = @__buf = @__fed = @__stop = nil
+    __setup(*o.__parts)
+  end
+  private :initialize_copy
+  def __check_copy(o)
+    Primitive.check_frozen(self)
+    raise TypeError, "initialize_copy should take same class object" unless self.class.equal?(o.class)
+  end
+  def __parts
+    raise ArgumentError, "uninitialized enumerator" unless @__m
+    raise TypeError, "can't copy execution context" if @__f
+    [@__o, @__m, @__args, @__kw, @__size]
+  end
+  def __with(more); @__args += more; @__size = nil; self; end
   def each(*a, &b)
-    return a.empty? ? self : dup.__with(a) unless b
-    return @b.call(Yielder.new(&b), *@args, *a) if @b
-    @kw.empty? ? @o.__send__(@m, *@args, *a, &b) : @o.__send__(@m, *@args, *a, **@kw, &b)
+    raise ArgumentError, "uninitialized enumerator" unless @__m
+    e = a.empty? ? self : dup.__with(a)
+    b ? e.__run(&b) : e
   end
-  def with_index(off = 0); off = off.nil? ? 0 : Primitive.int(off); return to_enum(:with_index, off) { size } unless block_given?; i = off - 1; __each1 { |x| yield(x, i += 1) }; end
-  def each_with_index; return to_enum(:each_with_index) { size } unless block_given?; i = -1; __each1 { |x| yield(x, i += 1) }; end
-  def with_object(o); return to_enum(:with_object, o) { size } unless block_given?; __each1 { |x| yield x, o }; o; end
-  def __fill
-    return if @buf
-    @f ||= Fiber.new { r = each { |*x| Fiber.yield([x.size > 1 ? x : x[0]]) }; @done = [r]; nil }
-    v = @done ? nil : @f.resume
-    raise StopIteration.new("iteration reached an end").__set(@done[0]) if @done
-    @buf = v
+  # each, whatever a subclass has made of it
+  def __run(&b)
+    raise ArgumentError, "uninitialized enumerator" unless @__m
+    @__kw.empty? ? @__o.__send__(@__m, *@__args, &b) : @__o.__send__(@__m, *@__args, **@__kw, &b)
   end
-  def next; __fill; v = @buf[0]; @buf = nil; v; end
-  def peek; __fill; @buf[0]; end
-  def rewind; @f = @buf = @done = nil; self; end
-  def size; @size.respond_to?(:call) ? @size.__send__(:call, *@args, **(@kw || {})) : @size; end
-  def inspect; __show(@b ? "#<Enumerator::Generator>" : @o.inspect, @m || :each, @args); end
+  def __run1(&b); __run(&Primitive.packed(b, false)); end
+  def with_index(off = (none = true; nil))
+    return none ? to_enum(:with_index) { size } : to_enum(:with_index, off) { size } unless block_given?
+    i = (off.nil? ? 0 : Primitive.int(off)) - 1
+    __run1 { |x| yield(x, i += 1) }
+  end
+  def each_with_index; return to_enum(:each_with_index) { size } unless block_given?; i = -1; __run1 { |x| yield(x, i += 1) }; end
+  def with_object(o); return to_enum(:with_object, o) { size } unless block_given?; __run1 { |x| yield x, o }; o; end
+  def each_with_object(o); return to_enum(:each_with_object, o) { size } unless block_given?; __run1 { |x| yield x, o }; o; end
+  def __advance
+    __start unless @__f
+    @__f.resume || raise(@__stop)
+  end
+  def __start
+    raise ArgumentError, "uninitialized enumerator" unless @__m
+    raise StopIteration.new(@__stop.message).__set(@__stop.result), cause: @__stop if @__stop
+    @__f = Fiber.new do
+      r = each do |*x|
+        Fiber.yield(x)
+        if f = @__fed
+          @__fed = nil
+          f[0]
+        end
+      end
+      @__fed = nil
+      @__stop = StopIteration.new("iteration reached an end").__set(r)
+      nil
+    ensure
+      @__f = nil # after an error the next call starts from the beginning
+    end
+  end
+  def next_values
+    v = @__buf
+    @__buf = nil # raises if frozen
+    v || __advance
+  end
+  def next; v = next_values; v.size > 1 ? v : v[0]; end
+  def __peek
+    raise ArgumentError, "uninitialized enumerator" unless @__m
+    Primitive.check_frozen(self)
+    @__buf ||= __advance
+  end
+  def peek_values; __peek.dup; end
+  def peek; v = __peek; v.size > 1 ? v.dup : v[0]; end
+  def feed(v)
+    raise ArgumentError, "uninitialized enumerator" unless @__m
+    Primitive.check_frozen(self)
+    raise TypeError, "feed value already set" if @__fed
+    @__fed = [v]
+    nil
+  end
+  def rewind
+    raise ArgumentError, "uninitialized enumerator" unless @__m
+    Primitive.check_frozen(self)
+    @__o.__send__(:rewind) if Primitive.answers?(@__o, :rewind)
+    @__f = @__buf = @__fed = @__stop = nil
+    self
+  end
+  def size
+    raise ArgumentError, "uninitialized enumerator" unless @__m
+    @__size.respond_to?(:call) ? @__size.__send__(:call, *@__args, **@__kw) : @__size
+  end
+  def +(o); Chain.__of([self, o]); end
+  def inspect; __inspect(@__m) { __show(@__o.inspect, @__m, @__args) }; end
+  # for objects that can contain themselves
+  def __inspect(ready)
+    return "#<#{self.class}: uninitialized>" unless ready
+    return "#<#{self.class}: ...>" unless Primitive.enter_inspect(self)
+    begin
+      yield
+    ensure
+      Primitive.leave_inspect(self)
+    end
+  end
   def __show(source, name, args)
-    return "#<#{self.class}: uninitialized>" unless args
-    args = args.map(&:inspect)
-    @kw&.each_pair { |k, v| args << "#{k}: #{v.inspect}" }
+    args += [@__kw] unless @__kw.nil? || @__kw.empty?
+    last = args[-1]
+    named = Hash === last && !last.empty? && last.keys.all?(Symbol)
+    args = (named ? args[0...-1] : args).map(&:inspect)
+    last.each_pair { |k, v| args << "#{k}: #{v.inspect}" } if named
     "#<#{self.class}: #{source}#{":#{name}" if name}#{"(#{args.join(", ")})" unless args.empty?}>"
+  end
+  Primitive.hide_variables(Yielder, Generator, Producer)
+  # Several enumerables, one after the other. CRuby raises TypeError for with_index and the like with a block, here they work.
+  class Chain < Enumerator
+    def self.__of(enums)
+      c = Chain.allocate.__fill(enums)
+      enums.__each_element { |e| return c.lazy if Lazy === e }
+      c
+    end
+    def initialize(*enums)
+      Primitive.check_frozen(self)
+      __fill(enums)
+    end
+    # @__at holds the index of the last one that was begun. It is an array because it changes in a frozen Chain, too.
+    def __fill(enums, at = -1); @__enums = enums.freeze; @__at = [at]; self; end
+    def __enums; @__enums or raise ArgumentError, "uninitialized chain"; end
+    def __at; @__at[0]; end
+    def initialize_copy(o)
+      return self if equal?(o)
+      __check_copy(o)
+      __fill(o.__enums, o.__at)
+    end
+    private :initialize_copy
+    def each(*a, &b)
+      return to_enum(:each, *a) { a.empty? ? size : nil } unless b
+      __run(*a, &b)
+    end
+    def __run(*a, &b)
+      enums = __enums
+      i = 0
+      while i < enums.size
+        @__at[0] = i
+        enums[i].each(*a, &b)
+        i += 1
+      end
+      self
+    end
+    def size
+      total = 0
+      __enums.__each_element do |e|
+        n = Enumerator.__size_of(e)
+        return n if n.nil? || Float === n && n.infinite?
+        return nil unless Integer === n
+        total += n
+      end
+      total
+    end
+    def rewind
+      enums = __enums
+      while (i = @__at[0]) >= 0
+        enums[i].__send__(:rewind) if Primitive.answers?(enums[i], :rewind)
+        @__at[0] = i - 1
+      end
+      self
+    end
+    def inspect; __inspect(@__enums) { "#<#{self.class}: #{@__enums.inspect}>" }; end
+    undef_method :feed, :next, :next_values, :peek, :peek_values
+  end
+  # All combinations of the elements of several enumerables
+  class Product < Enumerator
+    def initialize(*enums, **unknown)
+      raise ArgumentError, "unknown keyword#{"s" if unknown.size > 1}: #{unknown.keys.map(&:inspect).join(", ")}" unless unknown.empty?
+      Primitive.check_frozen(self)
+      __fill(enums)
+    end
+    def __fill(enums); @__enums = enums.freeze; self; end
+    def __enums; @__enums or raise ArgumentError, "uninitialized product"; end
+    def initialize_copy(o)
+      return self if equal?(o)
+      __check_copy(o)
+      __fill(o.__enums)
+    end
+    private :initialize_copy
+    def each(&b); b ? __run(&b) : to_enum(:each) { size }; end
+    def __run(&b); __nest(__enums, 0, [], b); end
+    def __nest(enums, i, row, b)
+      if i < enums.size
+        enums[i].__send__(:each_entry) { |x| row[i] = x; __nest(enums, i + 1, row, b) }
+      else
+        b.call(row.dup)
+      end
+      self
+    end
+    def size
+      sizes = []
+      __enums.__each_element do |e|
+        n = Enumerator.__size_of(e)
+        return 0 if 0.equal?(n)
+        sizes << n
+      end
+      total = 1
+      sizes.__each_element do |n|
+        return n if n.nil? || Float === n && n.infinite?
+        return nil unless Integer === n
+        total *= n
+      end
+      total
+    end
+    def rewind
+      __enums.__each_element { |e| e.__send__(:rewind) if Primitive.answers?(e, :rewind) }
+      self
+    end
+    def inspect; __inspect(@__enums) { "#<#{self.class}: #{@__enums.inspect}>" }; end
+    undef_method :feed, :next, :next_values, :peek, :peek_values
   end
   # Made by Enumerable#lazy, by to_enum, by new, or by adding a step to another Lazy. The last kind has @__steps, and @__base is what
   # they start from. A step is [name, arguments, size, make]: size computes the new size from the old one, or is nil if that is not
@@ -1675,17 +1944,16 @@ class Enumerator
     def initialize(source, size = nil, &b)
       raise ArgumentError, "tried to call lazy new without a block" unless b
       Primitive.check_frozen(self)
-      super(size) { |y, *a| source.each(*a) { |*x| b.call(y, *x) }; nil }
       @__source = [source]
-      self
+      __setup(Generator.new { |y, *a| source.each(*a) { |*x| b.call(y, *x) }; nil }, :each, [], {}, size)
     end
-    def __chain(base, steps); @__base = base; @__steps = steps; @args = []; self; end
+    def __chain(base, steps); @__base = base; @__steps = steps; __setup(nil, :each, [], {}, nil); end
     def __add(name, args, size, &make)
       step = [name, args, size, make]
       Lazy.allocate.__chain(@__steps ? @__base : self, @__steps ? @__steps + [step] : [step])
     end
-    def each(*a, &b)
-      return super unless b && @__steps
+    def __run(&b)
+      return super unless @__steps
       # take(0) does not even start
       @__steps.__each_element { |s| return if s[0] == :take && s[1][0] == 0 }
       stop = [false]
@@ -1703,9 +1971,10 @@ class Enumerator
       @__steps.__each_element { |s| return nil unless s[2]; n = s[2].call(n) }
       n
     end
-    def inspect
-      return __show(@__source[0].inspect, :each, @args) if @__source
-      return __show(@o.inspect, @__unnamed ? nil : @m, @args) unless @__steps
+    def inspect; __inspect(@__m) { __describe }; end
+    def __describe
+      return __show(@__source[0].inspect, :each, @__args) if @__source
+      return __show(@__o.inspect, @__unnamed ? nil : @__m, @__args) unless @__steps
       s = @__base.instance_of?(Lazy) ? @__base.inspect : "#<#{self.class}: #{@__base.inspect}>"
       @__steps.__each_element { |x| s = __show(s, x[0], x[1]) }
       s
@@ -2856,6 +3125,7 @@ end
   [Encoding, %i[name to_s]],
   [Thread::Queue, %i[deq pop shift]],
   [Thread::SizedQueue, %i[<< enq push]],
+  [Enumerator, %i[each_with_object with_object]],
   [Enumerator::Lazy, %i[_enumerable_collect _enumerable_map], %i[_enumerable_filter _enumerable_find_all _enumerable_select],
     %i[chunk chunk_while slice_after slice_before slice_when], %i[collect map], %i[collect_concat flat_map], %i[enum_for to_enum],
     %i[filter find_all select]],

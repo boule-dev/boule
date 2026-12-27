@@ -197,6 +197,11 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
 - `Enumerable` gets several yielded values as one array through `PackedBlock` (`__each1`), which allocates nothing for a single value.
 - A chain of `Enumerator::Lazy` methods is one object: the source and a list of steps. Each iteration makes new lambdas from the steps, so
   counters and the like belong to that iteration, and several threads can use the same chain.
+- An `Enumerator` calls a method of an object, whatever made it: `Enumerator.new` has a `Generator` for that, `produce` a `Producer`. `__run` does
+  what `each` does, for methods such as `with_index` that ignore an `each` of a subclass. `next` runs `each` in a Fiber.
+  Three things differ from CRuby on purpose: `with_index`, `with_object` and the like with a block work on a `Chain` and a `Product`, where CRuby raises
+  TypeError; the `size` of a method without a block, such as `chain.map.size`, is known there, where CRuby has nil or raises TypeError; and
+  `Enumerator.produce({a: 1})` starts with that Hash, which CRuby takes for keywords.
 - A C# method that should show up in backtraces is a class with `[BuiltinFrame("Hash#fetch")]`, whose `Call*` are not inlined.
 - The fields of a Struct are the first slots of its object, in front of the instance variables, so reading one costs no lookup.
   `StructFields` describes them for all objects of a class.

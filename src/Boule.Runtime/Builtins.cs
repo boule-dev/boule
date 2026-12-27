@@ -605,6 +605,8 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value SrcEnc(string name) => REnc.Find(name) ?? REnc.Utf8;
 
+    static RClass[] hidesVariables = [];
+
     public static string Inspect(Value v)
     {
         if (ownInspect && ClassOf(v).Find("inspect") is { } m && !IsBuiltIn("inspect", m))
@@ -656,11 +658,7 @@ public static partial class RT
 
         public Inspecting(RBasic o)
         {
-            if (
-                ThreadObj.Known?.FiberOrRoot.Local("__recursive_key__").O is RHash operations
-                && operations.Try(RSymbol.Get("inspect"), out var marks)
-                && marks.O is RHash { ById: true, Frozen: false } hash
-            )
+            if (Shared() is { } hash)
             {
                 shared = hash;
                 Already = !hash.TryAdd(o, true);
@@ -668,6 +666,20 @@ public static partial class RT
             else
                 Already = !(own ??= new(ReferenceEqualityComparer.Instance)).Add(o);
             marked = Already ? null : o;
+        }
+
+        static RHash Shared() =>
+            ThreadObj.Known?.FiberOrRoot.Local("__recursive_key__").O is RHash operations
+            && operations.Try(RSymbol.Get("inspect"), out var marks)
+            && marks.O is RHash { ById: true, Frozen: false } hash
+                ? hash
+                : null;
+
+        /// <summary>For prelude.rb, which cannot dispose the struct.</summary>
+        internal static void Leave(RBasic o)
+        {
+            Shared()?.TryDel(o, out _);
+            own?.Remove(o);
         }
 
         public void Dispose()
@@ -1094,6 +1106,20 @@ public static partial class RT
             return Nil;
         });
         D1(prim, "find_catch", (s, a) => FindCatch(a));
+        // classes of prelude.rb whose objects do not show their @__ variables in Kernel#inspect
+        DN(prim, "hide_variables", (s, b, a) =>
+        {
+            hidesVariables = [.. a.Select(c => (RClass)c.O)];
+            return Nil;
+        });
+        // enter_inspect says no if the object is being inspected already, otherwise leave_inspect has to follow
+        D1(prim, "enter_inspect", (s, a) => !new Inspecting(a.O).Already);
+        D1(prim, "leave_inspect", (s, a) =>
+        {
+            Inspecting.Leave(a.O);
+            return Nil;
+        });
+        DA(prim, "answers?", 2, 2, (s, b, a) => Answers(a[0], ((RSymbol)a[1].O).Name));
         DA(prim, "cmp", 3, 3, (s, b, a) => (long)SortResult(a[0], a[1], a[2]));
         DA(prim, "random", 2, 2, (s, b, a) => DrawBelow(a[1].N, a[0]));
         NilO.Class = CNil;
@@ -1202,6 +1228,8 @@ public static partial class RT
             if (s.O is not RObject o || o.Shape.Names.Length == 0)
                 return V(AnyS(s));
             var names = o.Shape.Names.Where(n => n.StartsWith('@'));
+            if (hidesVariables.Any(ClassOf(s).Is))
+                names = names.Where(n => !n.StartsWith("@__"));
             if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && choice.Owner != CKernel)
             {
                 var chosen = choice.Call0(s, null);

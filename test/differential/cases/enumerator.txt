@@ -1,0 +1,131 @@
+### enumerator_chain
+def try; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end
+c = [1].each + [2, 3]
+p c, c.to_a, c.size, (c + (4..5)).to_a, c + (4..5)
+p c.with_index, c.with_index(1).to_a, c.each(1), c.each(1).size, c.map { |x| x * 2 }, c.lazy.map { |x| x + 1 }.first(2)
+p try { c.next }, try { c.peek }, c.each.next, c.dup.to_a, c.freeze.to_a, c.rewind.equal?(c)
+p [1].chain([2].lazy), [1].lazy + [2], [1].lazy.map { |x| x + 1 }.chain([5]).map { |x| x * 2 }.to_a, [1].lazy.eager + [2]
+p try { Enumerator::Chain.allocate.each {} }, try { Enumerator::Chain.allocate.size }, Enumerator::Chain.allocate, Enumerator::Chain.new
+p Enumerator::Chain.new([1], 1..).size, Enumerator::Chain.new([1], loop, nil).size, Enumerator::Chain.new([1], 5.0).size
+a = [1]; a << (r = Enumerator::Chain.new(a)); p r
+o = Object.new; def o.each(*a) = yield(*a, :o); def o.rewind = puts("rewind")
+e = Enumerator::Chain.new(o, [9].each)
+p try { e.each(1, 2) { |*x| p x } }
+e.each { |*x| p x }; e.rewind; e.rewind
+p e.each { |x| break x }, ({ a: 1 }).chain([[:b, 2]]).to_h
+### enumerator_product
+def try; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end
+e = Enumerator.product([1, 2], 3..4)
+p e, e.to_a, e.size, e.each.next, e.with_index, e.each { |x, y| print x, y, " " }.equal?(e)
+p Enumerator.product.to_a, Enumerator.product([1]) { |x| p x }, Enumerator.product(1.., 1...1).size, Enumerator.product(1.., [1]).first(2)
+p Enumerator.product(nil, [1]).size, Enumerator::Product.new([1, 2].each_slice(1), [[1, 2]].each).to_a
+p try { Enumerator.product([1], a: 1) }, try { Enumerator::Product.new([1], a: 1, "b": 2) }, Enumerator.product([1], { a: 1 }).to_a
+p try { e.next }, try { Enumerator.product(1).to_a }, try { Enumerator::Product.allocate.each {} }, try { e.each(1) {} }
+p e.dup.to_a == e.to_a, try { e.send(:initialize_copy, [].each) }, Enumerator.product([1, 2], [3, 4]) { |x, y| break x + y }
+f = Fiber.new { Enumerator.product([1, 2], [3]) { |x| Fiber.yield x }; :end }
+p f.resume, f.resume, f.resume
+### enumerator_produce
+def try; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end
+e = Enumerator.produce(1) { |x| raise StopIteration if x > 3; x + 1 }
+p e.to_a, e.size, e.take(2), e.lazy.map { |x| x * 2 }.first(2), e.next, e.next, e.inspect.sub(/0x\h+/, "")
+p Enumerator.produce([0, 1]) { |a, b| [b, a + b] }.take(8).map(&:first), Enumerator.produce { |x| (x || 0) + 1 }.first(3), Enumerator.produce(nil) { 1 }.first(2)
+p Enumerator.produce(1, size: 3, &:succ).size, Enumerator.produce(1, size: -> { 4 }, &:succ).size, Enumerator.produce(1, size: nil, &:succ).size, Enumerator.produce(1, size: 2.5, &:succ).size
+p try { Enumerator.produce }, try { Enumerator.produce(1, 2) {} }, try { Enumerator.produce(1, a: 1) {} }, try { Enumerator.produce(1, size: "a") {} }
+p Enumerator.produce(1) { raise StopIteration }.each {}
+### enumerator_external
+def try; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end
+o = Object.new
+def o.each; r = [yield, yield(1), yield(1, 2), yield(nil), yield([1, 2])]; p r; :done; end
+e = o.to_enum
+p e.peek_values, e.next_values, e.peek_values, e.next, e.peek_values, e.peek, e.next_values, e.next_values, e.next_values
+p try { e.next_values }, try { e.peek }, try { e.next }
+begin; e.next; rescue StopIteration => x; p x.result, x.cause.class, x.cause.result; end
+e = [1, 2, 3].map
+e.next; p e.feed(:a); e.next; e.feed :b; p try { e.feed :c }; e.next; e.feed :c
+begin; e.next; rescue StopIteration => x; p x.result; end
+e = o.to_enum; e.next; e.feed 1; e.rewind; 5.times { e.next }; p try { e.next }
+e = Enumerator.new { |y| p y.yield(1), y.yield(2, 3); y << 4 << 5; :r }
+p e.next, e.next, e.next; e.feed 9; p e.next, try { e.next }, e.to_a
+e = Enumerator.new { |y| y << 1; raise "oops" }
+p Array.new(4) { try { e.next } }
+### enumerator_copies
+def try; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end
+e = [1, 2].each
+p e.dup.next; e.next
+p try { e.dup }, try { e.clone }, try { e.each(1) }
+e.next; try { e.next }; p e.dup.next, e.rewind.dup.next
+p try { e.send(:initialize_copy, 3) }, e.send(:initialize_copy, e).equal?(e), try { Enumerator.allocate.dup }
+f = [1, 2].each; f.peek; f.freeze
+p try { f.next }, try { f.peek }, try { f.rewind }, try { f.feed 1 }, f.to_a, f.size
+%i[next peek size rewind each next_values peek_values].each { |m| p try { Enumerator.allocate.send(m) } }
+class Doubled < Enumerator
+  def initialize(x); @args = x; @size = 7; super() { |y| y << x << @args }; end
+  def each(&b) = b ? super() { |x| b.(x * 2) } : self
+end
+d = Doubled.new(4); p d.to_a, d.next, d.size, d.instance_variables, d.with_index.to_a, d.map { _1 }, d.with_object(1).to_a
+### enumerator_inspect_and_size
+def try; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end
+p [1].to_enum(:x, 1, { a: 2, "b" => 3 }), [1].to_enum(:x, { a: 2 }), [1].to_enum(:x, "a b": 1, c: 2), [1].to_enum(:x, {}), [1].to_enum("y")
+p [1].each.with_index, [1].each.with_index(nil), [1].each.with_index("a"), [1].each.each_with_object(2), try { [1].each.with_index("a") {} }
+p try { [1].to_enum(3) }, try { [1].to_enum(nil) }, try { Enumerator.new }, try { Enumerator.new(:x) {} }, Enumerator.new(3.7) {}.size, Enumerator.new(-> { 5 }) {}.size
+a = [1]; a << (e = a.each); p e
+puts Enumerator.new {}.inspect.gsub(/0x\h+/, "")
+p Enumerator::Generator.new { |y, *a| y.yield(*a); y << 0 }.each(1, 2) { |*x| p x }.class, Enumerator::Generator.new { |y| y << 1 << 2 }.map { |x| x + 1 }
+p try { Enumerator::Generator.new }, try { Enumerator::Generator.new(1) }, try { Enumerator::Yielder.allocate << 1 }, try { Enumerator::Yielder.new }
+Enumerator.new { |y| y.yield(1, a: 2) }.tap { |g| g.each { |x, a: 0| p [x, a] }; p g.next, g.next_values }
+p Enumerator.instance_method(:with_object) == Enumerator.instance_method(:each_with_object)
+p [Enumerator::Chain, Enumerator::Product].map { |c| [c.instance_methods(false).sort, c.private_instance_methods(false).sort] }
+### enumerator_answers
+def try; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end
+class A; def initialize; @__a = 1; @b = 2; end; end
+puts A.new.inspect.sub(/0x\h+/, "")
+class Hidden; private def each = yield(7); end
+p Hidden.new.to_enum.to_a, try { Enumerator::Chain.new(Hidden.new).to_a }.sub(/#<.*>/, "")
+class Liar; def respond_to?(*) = true; def each = yield(1); end
+p Enumerator::Chain.new(Liar.new).size, Liar.new.to_enum.rewind.next
+class Proxy; def respond_to?(*) = true; def method_missing(m, *) = m == :size ? 4 : super; end
+p Enumerator::Chain.new(Proxy.new).size
+p try { [1].slice_after(1) {} }, try { [1].slice_before(1) {} }, try { [1].slice_after }, try { [1].slice_before }
+### enumerable_leaving_blocks
+o = Object.new
+class << o; include Enumerable; def each(*a); yield; yield 1, 2; yield 3; a.each { |x| yield x }; :end; end; end
+def leave(o, m, *a) = o.__send__(m, *a) { |*x| return [:returned, x] }
+all = { each_slice: [2], each_cons: [2], each_with_object: [0], inject: [], chunk_while: nil, slice_when: nil }
+%i[each_entry select reject find find_index partition group_by min_by max_by minmax_by sort_by take_while drop_while uniq map flat_map filter_map
+   each_with_index each_with_object each_slice each_cons inject reverse_each cycle any? all? none? one? count to_h].each do |m|
+  a = all[m] || []
+  [o, [3, 4], { a: 1, b: 2 }, 5..7, [3, 4].each, Enumerator.new { |y| y << 3 << 4 }].each do |r|
+    p [m, r.__send__(m, *a) { |*x| break [:broke, x] }, leave(r, m, *a)] unless r == o && m == :cycle
+  end
+end
+p [3, 4].each_entry { |x| break x }, [3, 4].each_entry.first, [3, 4].each_entry.find { true }, [3, 4].each_entry.include?(3), [3, 4].each_entry.first(1)
+p ([3, 4].each_entry + [1]).first(1), o.each_entry(8, 9).to_a, o.each_entry(8) { |x| break x if x == 8 }, [3, 4].each_entry { |x| next }
+p [3, 4].each_entry.next, Enumerator.product([1, 2], [3]) { |x| break x }, ([1].each + [2]).each { |x| break x }, Enumerator.produce(1, &:succ).each { |x| break x if x > 3 }
+f = Fiber.new { [3, 4].each_entry { |x| Fiber.yield x }; :end }; p f.resume, f.resume, f.resume
+p catch(:out) { o.each_entry { |x| throw :out, x if x } }, (o.each_entry { |x| raise "x" if x } rescue $!.message)
+### enumerable_yields_nothing
+o = Object.new
+class << o; include Enumerable; def each; yield; yield 1; yield 1, 2; yield nil; end; end
+%i[select filter find_all reject each_entry group_by partition min_by max_by sort_by drop_while find uniq map flat_map each_with_index inject].each do |m|
+  r = []; o.__send__(m) { |*a| r << a; false }; p [m, r]
+end
+r = []; o.take_while { |*a| r << a }; p r
+r = []; p [1, 2, 3].slice_before { |x| r << x; x == 2 }.to_a, r
+### enumerator_pp
+require "pp"
+pp [1].each, [3].chain([4]), Enumerator.product([1]), [[1].each], [1].lazy.map {}
+a = [1]; a << a.each; pp a
+a = [1]; a << Enumerator::Chain.new(a); pp a, a[1]
+p a, a[1], a[1]
+### enumerator_marshal
+def try
+  p yield
+rescue TypeError, ArgumentError => e
+  puts "#{e.class}: #{e.message}"
+end
+try { Marshal.dump(Enumerator.produce(1, &:succ)) }
+try { Marshal.dump([1].each + [2]) }
+try { Marshal.dump(Enumerator.product([1])) }
+%w[Enumerator Enumerator::Yielder Enumerator::Generator Enumerator::Producer Enumerator::Chain Enumerator::Product Enumerator::Lazy].each do |name|
+  try { Marshal.load("\x04\bo:#{(name.size + 5).chr}#{name}\0").class }
+end

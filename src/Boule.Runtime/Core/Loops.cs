@@ -65,6 +65,7 @@ public static partial class RT
         ["filter_map"] = LoopKind.FilterMap,
         // only in prelude.rb
         ["__each1"] = LoopKind.Each,
+        ["__each_or_none"] = LoopKind.EachWithIndex,
         ["__each_element"] = LoopKind.Each,
         ["__each"] = LoopKind.Entries,
     };
@@ -334,7 +335,7 @@ public static partial class RT
             yield break;
         if (site.Name.StartsWith("__"))
         {
-            if (site.Name == "__each1")
+            if (site.Name is "__each1" or "__each_or_none")
                 yield return $"{over.Name}#each";
             yield break;
         }
