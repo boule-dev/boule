@@ -174,7 +174,8 @@ unchanged. Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say
 
 `src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0, `StringIO.cs`,
 `StringScanner.cs`, `JsonParser.cs` and `JsonGenerator.cs` in `src/Boule.StandardLibrary` follow `stringio.c`, `strscan.c`, and `parser.c`
-and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zlib.rb` follow `zlib.c`, `Sockets.cs`, `SocketNames.cs` and `lib/socket.so.rb` follow `ext/socket`, `Digest.cs`, `lib/digest.so.rb` and
+and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zlib.rb` follow `zlib.c`, `Sockets.cs`, `SocketNames.cs` and `lib/socket.so.rb` follow `ext/socket`, `OpenSsl.cs`, `Tls.cs`, `lib/openssl.so.rb` and
+the files in `lib/boule/openssl` follow `ext/openssl`, `Digest.cs`, `lib/digest.so.rb` and
 `lib/digest/bubblebabble.rb` follow `digest.c` and `bubblebabble.c`, `Date.cs`, `DateFormat.cs`,
 `DateReader.cs`, `lib/date_core.rb` and `lib/boule/date_parser.rb` there follow `date_core.c`, `date_strftime.c`,
 `date_strptime.c`, `date_parse.c` and `zonetab.list`, and in `Core` `Strftime.cs`, `Time.cs`, `MathMethods.cs`,
@@ -202,6 +203,11 @@ and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zl
 > LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY
 > OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 > SUCH DAMAGE.
+
+## openssl
+
+The files of [openssl](https://github.com/ruby/openssl) 4.0.2 in `src/Boule.StandardLibrary/cruby` and what follows its `ext/openssl` are copyright (C) 2000-2002
+by GOTOU Yuuzou, 2001-2002 by Michal Rokos, 2001-2007 by Technorama Ltd. and others, and distributed under Ruby's license and the one above.
 
 ## bigdecimal
 

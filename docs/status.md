@@ -106,15 +106,21 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   cannot take any with `BOULE_EAGER`. `using` through a name that is only known at run time, as in `send(name, M)`, raises
   NotImplementedError
 - The standard library: `require` finds `stringio`, `strscan`, `socket`, `monitor`, `etc`, `fcntl`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, and of CRuby's own files `cgi/escape`, `date`, `delegate`, `digest`, `English`, `erb`, `fileutils`, `find`,
-  `forwardable`, `ipaddr`, `net/http`, `open3`, `open-uri`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `resolv`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
+  `forwardable`, `ipaddr`, `net/http`, `open3`, `open-uri`, `openssl`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `resolv`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`,
   `tmpdir`, `tsort`, `uri`,
   `yaml` and the gems `bigdecimal` 4.0.1, `logger` 1.7.0, `ostruct` 0.6.3 and `pstore` 0.2.1; `set`,
-  `rational` and the like are always there. Everything else is a LoadError, such as `openssl`. So `net/http` and
-  `open-uri` have no HTTPS yet.
+  `rational` and the like are always there. Everything else is a LoadError.
   `digest` uses .NET's hash functions, which on Linux need the OpenSSL library (only `RMD160` does not)
   No C extensions; C libraries work through `ffi` and `fiddle`
 - Sockets work on Linux only; elsewhere they raise NotImplementedError. `read_nonblock` and `write_nonblock` make a socket non-blocking, as they do with
   pipes, while CRuby on Linux leaves that as it was. `connect` to a UNIX socket whose queue is full waits for room, where CRuby returns as if it were connected
+- `openssl` has what HTTPS needs, for clients and servers, on .NET's `SslStream`: TLS 1.2 and 1.3 (older versions if a program asks and the system
+  allows them), checking certificates, reading certificates and keys, RSA and ECDSA signatures, digests, HMAC, PBKDF2, HKDF, `BN` and ASN.1. Missing are
+  making certificates, requests, CRLs and OCSP, `Cipher`, `PKCS7`, `PKCS12`, DH, DSA, Ed25519, writing encrypted keys, the digests SHA224 and SHA3, scrypt,
+  and choosing the ALPN protocol or the certificate in a callback. They raise NotImplementedError or are not defined. A TLS session cannot be read or set, and
+  none is resumed. Several threads can write to one SSLSocket, where CRuby can raise an error.
+  A server that refuses the certificate of a client closes the connection without saying why, and some error messages differ. Groups of ciphers such as
+  `HIGH` stand for the usual selection
 - Gems: Boule finds installed ones (`require`, `gem`, `bundler/setup`, `Bundler.require`), but CRuby's `gem install` or `bundle install` has to install them.
   `Gem` and `Bundler` have what programs use while they run, not the commands. `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and
   does not resolve anything itself. In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does. If a gem is installed
