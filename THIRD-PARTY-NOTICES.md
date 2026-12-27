@@ -100,6 +100,22 @@ with small changes that [architecture.md](docs/architecture.md#ffi) lists. Fiddl
 > OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 > SUCH DAMAGE.
 
+## psych and libyaml
+
+`YamlScanner.cs`, `YamlParser.cs` and `YamlEmitter.cs` in `src/Boule.StandardLibrary` follow
+[libyaml](https://github.com/yaml/libyaml) 0.2.6. `cruby/psych.rb` and `cruby/psych` there are Ruby's psych, unchanged, and `Psych.cs`
+follows its C files. Both are distributed under this license:
+
+> Copyright (c) 2017-2020 Ingy döt Net\
+> Copyright (c) 2006-2016 Kirill Simonov\
+> Copyright (c) 2009 Aaron Patterson, et al. (psych)
+>
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
 ## Unicode data
 
 `src/Boule.Runtime/Core/NormalizationData.g.cs` is generated from the normalization tables of Ruby 4.0.10, and

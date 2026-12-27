@@ -28,6 +28,8 @@ lib/tsort.rb
 lib/uri.rb
 lib/uri
 lib/weakref.rb
+lib/yaml.rb
+lib/yaml
 "
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$ROOT/artifacts/ruby-$VERSION
@@ -47,5 +49,6 @@ cp "$WORK/pathname_builtin.rb" "$TO/pathname_builtin.rb"
 mkdir "$TO/strscan"
 cp "$WORK/ext/strscan/lib/strscan/strscan.rb" "$TO/strscan/strscan.rb"
 cp "$WORK/ext/date/lib/date.rb" "$TO/date.rb"
+cp -R "$WORK/ext/psych/lib/." "$TO"
 find "$TO" -type f ! -name '*.rb' -delete
 echo "copied Ruby $VERSION's library to src/Boule.StandardLibrary/cruby"

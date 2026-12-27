@@ -241,7 +241,7 @@ public static partial class RT
         // a Ruby file anywhere goes before a native library
         var names =
             ruby ? [name]
-            : native ? [Path.ChangeExtension(name, ".so")]
+            : native ? [Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb")] // psych.so.rb is psych.so for Boule
             : new[] { name + ".rb", name + ".so" };
         foreach (var n in names)
         {

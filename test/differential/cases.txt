@@ -5381,3 +5381,25 @@ class Endless; def initialize(sign) = @sign = sign; def infinite? = @sign; end
 ### rational_of_text
 ["1.5", ".52", "1.", ".", "-.5e1", "1_0/3", "1e2", "", "x"].each { |s| begin; p Rational(s); rescue ArgumentError => e; puts e.message; end }
 "abc" =~ /b/; Rational("1.5"); "1/3".to_r; "1+2i".to_c; Complex("1+2i"); p $~
+### yaml_load
+require "yaml"
+def t; p yield; rescue Exception; puts "#{$!.class}: #{$!.message}"; end
+["1", "0x1f", "0o17", "017", "1_000", "1,000", "1.5", "1e3", "-.inf", ".nan", "~", "null", "yes", "Off", "y", "true", ":a", ":'a b'", "'1'", "2026-12-27", "2026-12-27 10:20:30 +09:00", "190:20:30", "!!str 12", "!!int '12'", "!!float 3", "!!set {a, b}", "!!binary aGVsbG8=", "=", "<<", "- - 1\n  - 2\n- {a: [b, c], ? d : e}", "a: |2-\n   x\n   y\n\nb: >+\n  p\n  q\n\n", "\"\\u65e5\\x41\\n\\\n   z\"", "--- a\n...\n--- b\n", "%YAML 1.1\n%TAG ! tag:x,2026:\n---\n!a b", "# only", "", "\uFEFFa: 1", "a: 1\na: 2"].each { |s| t { YAML.load(s, permitted_classes: [Date, Time, Symbol]) } }
+["a: b: c", "[1, 2", "{a: 1", "\t- x", "a\n b: c", "'x", "\"\\q\"", "*x", "&a", "- a\nb", "%YAML 2.0\n---\n", "a: @x", "a: `x`", "!<x", "|x", "\x01", "a: !b!c d", "&a &b c"].each { |s| t { YAML.load(s) }; t { YAML.parse(s, filename: "f.yml") && 0 } }
+t { YAML.load("a: &x [1]\nb: *x") }; t { YAML.load("a: &x [1]\nb: *x", aliases: true) }; t { YAML.load("- !ruby/object:Object {}") }; t { YAML.unsafe_load("- !ruby/regexp /a/i\n- !ruby/range 1..2\n- !ruby/class String\n- !ruby/sym x") }; t { YAML.load("a: {b: c}", symbolize_names: true, freeze: true) }
+t { YAML.load_stream("--- 1\n--- 2\n") }; t { YAML.safe_load(":a") }; t { YAML.load("", fallback: 5) }; t { YAML.load("a: 1".encode("UTF-16LE")) }; t { YAML.unsafe_load("--- !ruby/object:Nope {a: 1}") }; t { YAML.load(nil) }
+begin; YAML.load("a: [\nb", filename: "x.yml"); rescue Psych::SyntaxError => e; p e.file, e.line, e.column, e.offset, e.problem, e.context; end
+### yaml_dump
+require "yaml"
+class Pet; def initialize(n) = (@name = n; @toys = [n, n]); attr_reader :name; end
+class Coded; def encode_with(c) = c["x"] = 1; def init_with(c) = @y = c["x"]; end
+shared = [1]; own = "text"; own.instance_variable_set(:@note, 5); loop_ = []; loop_ << loop_
+[nil, true, 1, 1.5, 1e20, -Float::INFINITY, Float::NAN, :a, :"a b", 1..2, /a\/b/mi, 3r, 2i, "", " a", "a ", "yes", "null", "1", "1.0", "0x1", "a: b", "a #b", "#a", "- a", "?", "!x", "&x", "*x", "%x", "@x", "'x", "\"x", "a\nb", "a\n", "\na", "a\n\n", "  a\nb", "a\tb", "日本", "\u0001", "\xff", "a" * 100, "word " * 30, "2026-12-27", "=", "<<", "~", "x\r\ny", "\u2028", [], {}, [[]], [{}], [[1, [2]], { a: [1], "b" => { 1 => nil } }], [shared, shared], loop_, own, Pet.new("Tom"), Coded.new, Struct.new(:a).new(1).to_h, ArgumentError.new("bad"), String, Time.utc(2026, 12, 27, 1, 2, 3.5r)].each { |o| puts YAML.dump(o) rescue puts "#{$!.class}: #{$!.message}" }
+p YAML.unsafe_load(YAML.dump(Pet.new("Tom"))).name, YAML.unsafe_load(YAML.dump(own)).instance_variable_get(:@note), YAML.unsafe_load(YAML.dump(Coded.new)).instance_variables
+x = { "k" => ["a", { "b" => "c d " * 30 }], :s => "two\nlines" }
+puts x.to_yaml(indentation: 4, line_width: 40), x.to_yaml(canonical: true), x.to_yaml(header: true, line_width: -1), YAML.dump_stream(1, [2]), YAML.dump("a", nil, version: [1, 1]), YAML.safe_dump({ "a" => 1 }), YAML.dump({ a: 1 }, stringify_names: true)
+begin; YAML.safe_dump(Pet.new("Tom")); rescue => e; puts e.class, e.message; end
+puts YAML.parse_stream("# c\na: [1, 'x', \"y\"]\nb: {c: &d e, f: *d}\n").to_yaml
+### ivars_of_builtin_objects
+[+"s", [1], { a: 1 }].each { |o| o.instance_variable_set(:@b, 2); o.instance_variable_set(:@a, 1); p o.instance_variables, o.instance_variable_defined?(:@a), o.remove_instance_variable(:@b), o.instance_variables; begin; o.remove_instance_variable(:@z); rescue NameError => e; puts e.message; p e.name; end }
+begin; fail ArgumentError, "x"; rescue => e; p e; end
