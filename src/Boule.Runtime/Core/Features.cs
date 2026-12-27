@@ -133,6 +133,8 @@ public static partial class RT
             CObject.K["DATA"] = GvGet("$stdin");
             return;
         }
+        if (OperatingSystem.IsWindows())
+            source = [.. source.AsSpan(0, end), .. WithoutReturns(source.AsSpan(end))];
         Require(Nil, null, [new RString("stringio")]);
         int line = source.AsSpan(end).IndexOf((byte)'\n');
         var text = Frozen(new RString(source) { Enc = (REnc)Send(CEncoding, "default_external").O });

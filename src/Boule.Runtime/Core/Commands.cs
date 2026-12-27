@@ -309,7 +309,10 @@ public static partial class RT
             ReapLost();
             lock (popened)
                 popened.Add((new(file), outcome.Pid));
-            return Prepare(file, mode, enc, outside);
+            Prepare(file, mode, enc, outside);
+            if ((file.Ends & LineEnds.Returns) != 0 && file.Reads)
+                file.EndLinesWith(file.Ends | LineEnds.Universal);
+            return file;
         }
         catch
         {
@@ -339,8 +342,6 @@ public static partial class RT
         if (environment != null)
             launch.ChangeEnvironment(environment);
         var mode = OpenMode.Of(options, a.Length > 1 ? a[1] : Nil);
-        if (OperatingSystem.IsWindows() && !mode.Binary)
-            mode = mode with { Universal = true }; // programs there end their lines with \r\n
         return new IoObj(c, StartWithPipes(launch, mode));
     }
 
@@ -383,8 +384,7 @@ public static partial class RT
         {
             var text = ReadIo(file, Nil, null);
             CloseIo(file);
-            // as in CRuby. Nearly every program there ends its lines this way
-            return OperatingSystem.IsWindows() && text.O is RString s && s.Sp.Contains((byte)'\r') ? Send(text, "gsub", V("\r\n"), V("\n")) : text;
+            return text;
         }
         catch
         {

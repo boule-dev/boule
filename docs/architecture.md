@@ -549,6 +549,9 @@ On Windows the same code runs, and `SystemCalls` sends its calls to `WindowsCall
 - Errors of the system become numbers of the C library as in CRuby (`FromWindows` in `Errno.cs`).
 - `WindowsLaunch.cs` starts programs with .NET's `Process`, which takes handles for the three standard streams. As in CRuby, `cmd` gets a line with one of its own
   commands or characters in it, and other lines are run directly.
+- Line ends: `IoFile.Ends` says what happens to them, from the mode and the options of the file (`OpenMode.Ends`). CRuby leaves some of it to the C library and does the rest
+  as an encoding conversion, with different results: only the former ends at Ctrl+Z and leaves a single `\r` alone (`Returns`), and only the latter takes any `\r` as a line end
+  (`Universal`). `Descriptor` never translates. `IoFile` does both, and knows from `HasBinaryDescriptor` where the C library would not, as for pipes and sockets.
 - Paths: `\` separates names as well as `/`, and what Ruby gives out has `/`. `Expand` does not use .NET's `GetFullPath`, which renames devices and takes away dots.
 - The number that ends a killed program is all that is left, so `Process::Status#signaled?` is false.
 

@@ -27,12 +27,14 @@ public static partial class RT
     static IoFile FileOf(Value v)
     {
         var stream = IoOf(v).Stream;
-        return stream as IoFile ?? new IoFile(stream, ((StandardStream)stream).Name) { Sync = true };
+        return stream as IoFile ?? new IoFile(stream, ((StandardStream)stream).Name) { Sync = true, Ends = OperatingSystem.IsWindows() ? LineEnds.Returns : LineEnds.Same };
     }
 
     static void Keep(Value v, IoFile file)
     {
         ((IoObj)v.O).Stream = file;
+        if (file.Inner is StandardStream standard)
+            standard.Returns = false; // the file knows better
         stdout = OutputOf(stdout.Object);
     }
 
@@ -120,6 +122,14 @@ public static partial class RT
             throw Err(CArgumentError, "ASCII incompatible encoding needs binmode");
     }
 
+    static void MakeBinary(Value io)
+    {
+        var file = OpenFileOf(io);
+        file.Reencode(REnc.Binary, null, null, false, LineEnds.Same);
+        file.Binary = true;
+        Keep(io, file);
+    }
+
     static IoFile OpenIo(string path, OpenMode mode, int flags, int permissions)
     {
         bool reads = (flags & WriteOnly) == 0;
@@ -133,6 +143,8 @@ public static partial class RT
     static IoFile Prepare(IoFile file, OpenMode mode, REnc enc, REnc outside)
     {
         (file.Enc, file.Outside, file.Binary, file.Universal, file.Conversion) = (enc, outside, mode.Binary, mode.Universal && file.Reads, mode.Conversion);
+        if (OperatingSystem.IsWindows())
+            file.EndLinesWith(mode.Ends(file.Reads, file.Writes, outside != null));
         if (mode.Marked && file.Reads)
             EncodeByMark(file);
         return file;
@@ -212,7 +224,10 @@ public static partial class RT
 
     static IoFile OpenStandardInput()
     {
-        return new(new UnixStream(new(0, false), FileAccess.Read), "<STDIN>") { AutoClose = false };
+        var file = new IoFile(new UnixStream(new(0, false), FileAccess.Read), "<STDIN>") { AutoClose = false, BinaryDescriptor = true };
+        if (OperatingSystem.IsWindows())
+            file.EndLinesWith(LineEnds.Returns | LineEnds.Universal);
+        return file;
     }
 
     static void CopyIo(IoObj copy, IoObj from)
@@ -260,6 +275,7 @@ public static partial class RT
             Conversion = file.Conversion,
             Universal = file.Universal,
             Binary = file.Binary,
+            Ends = file.Ends,
             Sync = file.Sync,
             Line = file.Line,
             AppendsLast = file.AppendsLast,
@@ -416,7 +432,10 @@ public static partial class RT
             permissions = perm;
         var file = OpenIo(path, mode, mode.FlagsOr(usual), permissions.IsNil ? DefaultPermissions : (int)ToLong(permissions));
         if (binary)
+        {
             (file.Enc, file.Outside, file.Binary) = (REnc.Binary, null, true);
+            file.EndLinesWith(LineEnds.Same);
+        }
         return file;
     }
 
@@ -432,7 +451,10 @@ public static partial class RT
         var length = a.Length > 1 && !a[1].IsNil ? CountOf(a[1]) : Nil;
         using var file = OpenFor(a[0], options, 0, binary);
         if (offset != 0)
+        {
+            file.StopTranslating();
             file.Seek(offset, SeekOrigin.Begin);
+        }
         return ReadIo(file, length, null);
     }
 
@@ -443,7 +465,10 @@ public static partial class RT
         var offset = a.Length > 2 ? a[2] : Nil;
         using var file = OpenFor(a[0], options, WriteOnly | Create | (offset.IsNil ? Truncate : 0), binary);
         if (!offset.IsNil)
+        {
+            file.StopTranslating();
             file.Seek(ToLong(offset), SeekOrigin.Begin);
+        }
         long n = file.WriteText([StrOf(a[1])]);
         file.Close(); // using would do the same, but not report a failure as clearly
         return n;
@@ -517,7 +542,11 @@ public static partial class RT
                     FileOf(from).CheckReadable();
                 var (to, openedToo) = CopyEnd(a[1], WriteOnly | Create | Truncate);
                 if (to != null)
+                {
                     FileOf(to).CheckWritable();
+                    if (OperatingSystem.IsWindows())
+                        MakeBinary(to); // as in CRuby
+                }
                 return new RArray([from ?? Nil, to ?? Nil, length, offset, opened, openedToo]);
             }
             catch (RubyError) when (opened)
@@ -526,6 +555,7 @@ public static partial class RT
                 throw;
             }
         });
+        D1(io, "__read_bytes", (s, a) => FileOf(s).ReadSome(ToLong(a), false, true) is { Length: > 0 } bytes ? Into(null, bytes) : throw AtEnd());
         D1(io, "__write_bytes", (s, a) =>
         {
             var f = FileOf(s);
@@ -541,7 +571,7 @@ public static partial class RT
             CheckCount(given, 1, 3);
             options.IsKw = true;
             var rule = LineRuleFor("foreach", [.. given[1..], options]);
-            return new RArray([new IoObj((RClass)CObject.K["File"].O, OpenFor(given[0], options, 0)), new LineRuleObj(rule)]);
+            return new RArray([new IoObj((RClass)CObject.K["File"].O, OpenFor(given[0], options.Count > 0 ? options : null, 0)), new LineRuleObj(rule)]);
         });
 
         // open and closed
@@ -802,10 +832,7 @@ public static partial class RT
         // encodings
         D0(io, "binmode", s =>
         {
-            var f = OpenFileOf(s);
-            f.Reencode(REnc.Binary, null, null, false);
-            f.Binary = true;
-            Keep(s, f);
+            MakeBinary(s);
             return s;
         });
         D0(io, "binmode?", s => OpenFileOf(s).Binary);
@@ -836,7 +863,7 @@ public static partial class RT
             SetEncodings(next, external, wanted);
             CheckNewlines(f.Reads, f.Binary, next.Enc, next.Outside);
             OpenMode.CheckNewlineOptions(options, f.Binary);
-            f.Reencode(next.Enc, next.Outside, mode.Conversion, f.Universal || mode.Universal);
+            f.Reencode(next.Enc, next.Outside, mode.Conversion, f.Universal || mode.Universal, mode.EndsAfter(f.Ends, next.Outside != null));
             Keep(s, f);
             return s;
         });

@@ -246,8 +246,46 @@ public static partial class RT
     /// <param name="Marked">Whether to skip a byte order mark.</param>
     /// <param name="Universal">Whether \r\n and \r become \n.</param>
     /// <param name="Conversion">The options for converting text, or null.</param>
-    internal sealed record OpenMode(int? Mode, int More, REnc External, REnc Internal, bool Marked, bool Universal, bool Binary, RHash Conversion)
+    /// <param name="Text">Whether text mode was asked for, or there are options but no mode, which is the same for CRuby on Windows.</param>
+    /// <param name="Chosen">The line ends that the options want, or null.</param>
+    internal sealed record OpenMode(int? Mode, int More, REnc External, REnc Internal, bool Marked, bool Universal, bool Binary, RHash Conversion, bool Text, LineEnds? Chosen)
     {
+        /// <summary>For Windows: which line ends a file opened this way has. As rb_io_extract_modeenc.</summary>
+        public LineEnds Ends(bool reads, bool writes, bool converts)
+        {
+            if (Binary)
+                return LineEnds.Same;
+            var ends =
+                (!reads ? 0 : Text ? LineEnds.Universal : LineEnds.Returns)
+                | (writes ? LineEnds.Returns : 0);
+            return EndsAfter(ends, converts);
+        }
+
+        /// <param name="converts">Whether what is read gets another encoding.</param>
+        public LineEnds EndsAfter(LineEnds ends, bool converts) =>
+            Chosen ?? (converts && (ends & LineEnds.Returns) != 0 ? ends | LineEnds.Universal : ends);
+
+        static LineEnds? ChosenEnds(RHash options)
+        {
+            if (options == null)
+                return null;
+            if (options.Try(RSymbol.Get("newline"), out var one) && one.O is RSymbol name)
+                return name.Name switch
+                {
+                    "universal" => LineEnds.Universal,
+                    "crlf" => LineEnds.Returns,
+                    _ => LineEnds.Other,
+                };
+            LineEnds? ends = null;
+            foreach (var (option, stands) in new[]
+            {
+                ("universal_newline", LineEnds.Universal), ("crlf_newline", LineEnds.Returns), ("cr_newline", LineEnds.Other), ("lf_newline", LineEnds.Other),
+            })
+                if (options.Try(RSymbol.Get(option), out var on) && !on.IsNil)
+                    ends = (ends ?? 0) | (Truthy(on) ? stands : 0);
+            return ends;
+        }
+
         public int? Flags => Mode == null && More == 0 ? null : FlagsOr(0);
 
         public int FlagsOr(int usual) => (Mode ?? usual) | More;
@@ -296,22 +334,27 @@ public static partial class RT
                 external = ToEnc(names);
             if (!wanted.IsNil)
                 inner = TryStr(wanted)?.ToString() == "-" ? external ?? DefaultExternal : ToEnc(wanted);
-            bool isBinary = Truthy(binary) || kind?.Contains('b') == true;
-            CheckNewlineOptions(options, isBinary);
             int? flags =
                 mode.IsNil ? null
                 : kind != null ? ModeFlags(kind)
                 : (int)ToLong(mode);
+            int more = Option("flags") is { IsNil: false } others ? (int)ToLong(others) : 0;
+            const int binaryFlag = 0x8000;
+            bool isBinary = Truthy(binary) || kind?.Contains('b') == true
+                || OperatingSystem.IsWindows() && ((flags ?? 0) & binaryFlag | more & binaryFlag) != 0;
+            CheckNewlineOptions(options, isBinary);
+            bool isText = Truthy(plain) || kind?.Contains('t') == true;
             return new(
                 flags,
-                Option("flags") is { IsNil: false } more ? (int)ToLong(more) : 0,
+                more,
                 external ?? (isBinary && inner == null ? REnc.Binary : null),
                 inner,
                 marked,
-                Truthy(plain) || kind?.Contains('t') == true
-                    || Truthy(Option("universal_newline")) || Option("newline").O == RSymbol.Get("universal"),
+                ChosenEnds(options) is { } chosen ? (chosen & LineEnds.Universal) != 0 : isText,
                 isBinary,
-                ConversionOf(options)
+                ConversionOf(options),
+                isText || options != null && flags == null && more == 0,
+                ChosenEnds(options)
             );
         }
 
@@ -336,19 +379,22 @@ public static partial class RT
                 throw Err(CArgumentError, "newline decorator with binary mode");
         }
 
-        static readonly string[] conversions = ["invalid", "undef", "replace", "xml", "newline", "crlf_newline", "cr_newline", "lf_newline"];
+        internal static readonly string[] Conversions = ["invalid", "undef", "replace", "xml", "newline", "crlf_newline", "cr_newline", "lf_newline"];
 
         static RString CopyOf(RString s) => new(s.Sp.ToArray()) { Enc = s.Enc };
 
         static RHash ConversionOf(RHash options)
         {
             RHash some = null;
-            foreach (var name in conversions)
-                if (options != null && options.Try(RSymbol.Get(name), out var v) && !v.IsNil)
+            foreach (var name in Conversions)
+                if (options != null && options.Try(RSymbol.Get(name), out var v) && !v.IsNil && !IsForWindows(name, v))
                     // converted here, because no Ruby code may run during a conversion
                     (some ??= new()).Set(RSymbol.Get(name), name == "replace" ? CopyOf(ToStr(v)) : v);
             return some;
         }
+
+        /// <summary>IoFile itself writes the line ends of Windows there.</summary>
+        static bool IsForWindows(string option, Value v) => OperatingSystem.IsWindows() && (option == "crlf_newline" || v.O is RSymbol { Name: "crlf" });
 
         /// <summary>The parts of "bom|external:internal". The second one is null if there is none or it is the same.</summary>
         public static (REnc External, REnc Internal, bool Marked) EncodingNames(RString names)

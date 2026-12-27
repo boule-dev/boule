@@ -99,3 +99,18 @@ f = File.open(__FILE__).freeze; begin; f.reopen(__FILE__); rescue => e; p e.clas
 [[r, :read_nonblock, 1], [w, :write_nonblock, "a"]].each { |io, m, x| [{ foo: 1 }, { foo: 1, bar: 2, exception: false }].each { |o| io.send(m, x, **o) rescue p $!.class, $!.message } }
 f = File.open("#{dir}/x", "w+"); f << "abc"; f.flush; f.reopen(__FILE__, "r"); p File.read("#{dir}/x"), f.gets, f.path == __FILE__; begin; f << "x"; rescue => e; p e.message; end
 f.reopen("#{dir}/x", "a"); f << "def"; f = nil; GC.start; p File.read("#{dir}/x").size >= 3
+### newline_options
+f = "/tmp/boule-newline-#{$$}"; at_exit { File.delete(f) }
+[{ newline: :lf }, { lf_newline: true }, { newline: :universal }, { universal_newline: true }, { newline: :crlf }, { crlf_newline: true }, { newline: :cr }].each do |o|
+  File.write(f, "a\nb\r\nc", **o); p o, File.binread(f), "a\nb\r\nc\r".encode(**o), "a\nb\r\n".encode("utf-16le", **o)
+  File.binwrite(f, "a\nb\r\nc\r"); p File.read(f, **o), File.open(f, **o) { |io| io.gets; [io.pos, io.read] }
+end
+%w[r rt rb].each { |m| p File.open(f, m) { |io| [io.getc, io.readline, io.each_char.to_a, io.eof?] } }
+File.open(f, "wb", crlf_newline: true) { it.puts "x", "y" } rescue p $!.class, $!.message
+File.binwrite(f, "a\r\nb\r\xE9"); %w[r r:iso-8859-1:utf-8 rt rt:iso-8859-1:utf-8].each { |m| [:lf, :universal, :crlf, :cr].each { p File.read(f, mode: m, newline: it) } }
+[:lf_newline, :universal_newline, :crlf_newline].each { |o| p File.read(f, mode: "r:iso-8859-1:utf-8", o => true); File.write("#{f}x", "a\r\nb\u00E9", mode: "w:iso-8859-1:utf-8", o => true); p File.binread("#{f}x"); File.delete("#{f}x") }
+p File.open(f, "w", newline: :universal, external_encoding: "utf-16le") { it.write "a\n" }, File.binread(f)
+### stdout_to_file
+f = "/tmp/boule-stdout-#{$$}"; at_exit { File.delete(f) }
+old = $stdout.dup; $stdout.reopen(f, "w"); puts "a"; $stdout.flush; a = File.read(f); print "b"; $stdout.flush; b = File.read(f)
+$stdout.reopen(old); p a, b; $stdout.set_encoding("utf-16le:utf-8") rescue p $!; $stdout.set_encoding(nil); puts "end"

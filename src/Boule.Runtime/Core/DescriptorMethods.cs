@@ -91,6 +91,7 @@ public static partial class RT
             Outside = like.Outside,
             Conversion = like.Conversion,
             Binary = like.Binary,
+            Ends = like.Ends,
             Line = like.Line,
             Flags = like.Flags,
         };
@@ -136,7 +137,7 @@ public static partial class RT
             if (!given)
             {
                 (next.Enc, next.Outside, next.Conversion) = (old.Enc, old.Outside, old.Conversion);
-                (next.Binary, next.Universal) = (old.Binary, old.Universal);
+                (next.Binary, next.Universal, next.Ends) = (old.Binary, old.Universal, old.Ends);
                 next.Sync = old.Inner is StandardStream { Sync: var sync } ? sync : old.Sync;
             }
             next.Line = old.Line;

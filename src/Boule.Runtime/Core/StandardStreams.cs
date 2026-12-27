@@ -28,8 +28,13 @@ public sealed class StandardStream(Stream inner, string name, int size) : Stream
     /// <summary>Whether the program wants everything to appear at once.</summary>
     public volatile bool Sync;
 
+    /// <summary>Whether this writes \n as \r\n.</summary>
+    public volatile bool Returns = OperatingSystem.IsWindows();
+
     public override void Write(ReadOnlySpan<byte> text)
     {
+        if (Returns && text.Contains((byte)'\n'))
+            text = RT.WithReturns(text, REnc.Utf8);
         lock (gate)
             try
             {

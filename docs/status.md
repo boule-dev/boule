@@ -173,7 +173,9 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
 - File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
 - Windows: tested in Wine only, never on Windows itself. As in CRuby there, `fork`, `File.mkfifo`, `lutime`, `Process.setrlimit`, process groups and the like
   raise NotImplementedError, and only the signals INT, TERM, KILL, ABRT, FPE, ILL and SEGV exist. Different from CRuby:
-  - Files are not translated: text mode writes `"\n"`, not `"\r\n"`, and reads what is there. Only the output of backticks and `IO.popen` is, and the `newline` options work
+  - Line ends are as in CRuby, compared with its 4.0.10 for Windows in Wine: text mode writes `"\n"` as `"\r\n"`, reads it back as `"\n"` and ends at Ctrl+Z, and `"b"` and
+    `binmode` stop that. Not the same: `pos` after `ungetc` with an encoding to convert from, text that the program wants in UTF-16 or UTF-32 (`"r:utf-8:utf-16le"`) keeps its `"\r"`,
+    and what is written before `binmode` but not flushed still gets `"\r\n"`
   - `fcntl`, `ioctl` and `IO::Buffer.map` raise NotImplementedError, and so does `spawn` with `umask:` or `rlimit_*`
   - `Process::UID`, `GID` and `Sys` are missing, and so are `win32ole`, `win32/registry` and `Win32API`
   - Descriptors that a program inherits are 0, 1 and 2 only
