@@ -34,6 +34,12 @@ p (c.connect_nonblock(s.local_address) rescue $!.class), c.shutdown(:WR), x.read
 p (Socket.new(:FOO, :STREAM) rescue $!), (Socket.new(:INET, :BAR) rescue $!), (c.setsockopt(:SOCKET, :NOPE, 1) rescue $!), Socket.gethostname == `hostname`.chomp
 p Socket.sockaddr_in(80, "127.0.0.1"), Socket.unpack_sockaddr_in(Socket.sockaddr_in(80, "::1")), Socket.unpack_sockaddr_un(Socket.sockaddr_un("/tmp/x")), Socket.getservbyname("http"), Socket.getservbyport(443)
 p Socket.getifaddrs.any? { |i| i.addr&.ipv4_loopback? }, Socket.ip_address_list.map(&:class).uniq, Socket::Constants::AF_INET6, Socket.constants.size > 300
+### socket_without_descriptors
+require "socket"
+Process.setrlimit(:NOFILE, 300)
+600.times { UNIXSocket.pair }; puts "pair"
+s = TCPServer.new("127.0.0.1", 0); 600.times { c = TCPSocket.new("127.0.0.1", s.addr[1]); s.accept }; puts "accept"
+
 ### socket_addrinfo
 require "socket"
 l = [Addrinfo.tcp("127.0.0.1", 80), Addrinfo.udp("::1", 53), Addrinfo.unix("/a/b"), Addrinfo.new(["AF_INET", 80, "localhost", "127.0.0.1"]), Addrinfo.ip("::ffff:10.1.2.3"), Addrinfo.tcp("224.0.0.1", 1)]

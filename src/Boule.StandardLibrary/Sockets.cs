@@ -721,8 +721,10 @@ static unsafe partial class Sockets
         Does("open_pair", 5, a =>
         {
             var ends = stackalloc int[2];
-            if (NewPair(I(a[2]), I(a[3]), I(a[4]), ends) < 0)
-                return Failed();
+            bool collected = false;
+            while (NewPair(I(a[2]), I(a[3]), I(a[4]), ends) < 0)
+                if (!FreeDescriptors(Marshal.GetLastPInvokeError(), ref collected))
+                    return Failed();
             Attach(a[0], ends[0], null);
             Attach(a[1], ends[1], null);
             return 0L;

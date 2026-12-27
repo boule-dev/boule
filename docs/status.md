@@ -173,6 +173,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   gem's own specs (`test/ffi/run.py --spec`): 4968 pass, of 4996 on CRuby. Fiddle's tests (`--fiddle`): 192, of 214. The rest need parts of
   Ruby outside FFI, such as `ObjectSpace.memsize_of`, or symbols of CRuby itself
 - Finalizers run on a thread of their own, and not at exit
+- .NET itself needs descriptors to start a thread and to load a part of itself. A program that has used up all of them, and still holds them, can get other errors than `Errno::EMFILE`, or hang
 - File names, `ENV` and program arguments are strings of .NET, so bytes in them that are not UTF-8 are lost
 - Windows: tests have never run there. The messages of `Errno` exceptions are wrong, because .NET gives those of Windows' own error numbers
 - `Time`: no leap seconds, and nothing beyond about 70 billion years. A time zone comes from the system's zone files or a

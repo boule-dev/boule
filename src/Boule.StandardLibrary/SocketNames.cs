@@ -117,6 +117,22 @@ static unsafe partial class Sockets
     static Value Text(byte[] text) => text == null ? Nil : new RString(text) { Enc = REnc.Binary };
 
     /// <summary>
+    /// Whether .NET can start a thread, which takes two descriptors for a moment. Trying it is not the way to find out: with no descriptors left,
+    /// throwing an exception can go on forever, because the library that looks at the stack wants a pipe.
+    /// </summary>
+    static bool RoomForThread()
+    {
+        var ends = stackalloc int[2];
+        bool collected = false;
+        while (SystemCalls.Pipe(ends) != 0)
+            if (!FreeDescriptors(Marshal.GetLastPInvokeError(), ref collected))
+                return false;
+        UnixClose(ends[0]);
+        UnixClose(ends[1]);
+        return true;
+    }
+
+    /// <summary>
     /// Runs a call that may ask a server, and that nothing can interrupt, in a thread of its own. If the time is over, or something
     /// interrupts the one who waits, the call goes on, and nobody uses its result.
     /// </summary>
@@ -130,6 +146,11 @@ static unsafe partial class Sockets
         }
         long end = ThreadObj.In(seconds);
         var over = new ManualResetEventSlim();
+        if (!RoomForThread())
+        {
+            call(); // better than not at all
+            return true;
+        }
         new Thread(() =>
         {
             call();
