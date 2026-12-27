@@ -150,6 +150,7 @@ public static partial class RT
     /// <summary>Hash#initialize: Hash.new(default = nil, capacity: 0) { |hash, key| ... }</summary>
     sealed class HashInit : Code
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
         {
             var h = MutH(s);
@@ -176,6 +177,7 @@ public static partial class RT
 
     sealed class HashAset : M2
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call2(Value s, Proc b, Value k, Value v)
         {
             if (v.O is RHash h)

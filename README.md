@@ -100,7 +100,7 @@ See [docs/interop.md](docs/interop.md) and [examples](examples).
 | `src/Boule.Build` | builds Ruby projects into DLLs for C# and F#: RBS types, public classes |
 | `src/Boule.Sdk` | the MSBuild SDK behind `.rbproj` |
 | `src/Boule.Cli` | the `boule` command |
-| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects, `test/compat` old DLLs, `test/cache` the compile cache, `test/examples` the examples, `test/ffi` calls to C |
+| `test` | differential tests, regex fuzzing and the ruby/spec runner, all judged by a reference Ruby; `test/hosting` covers .NET interop, `test/library` Ruby projects, `test/compat` old DLLs, `test/cache` the compile cache, `test/examples` the examples, `test/ffi` calls to C, `test/backtrace` backtraces of hot code |
 | `bench` | benchmarks |
 
 ## Test
@@ -128,6 +128,7 @@ eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built l
 python3 test/ffi/run.py                           # calls C libraries; --spec also runs the specs of the ffi gem
 python3 test/compat/run.py                        # DLLs that earlier versions of Boule made
 python3 test/cache/run.py                         # the compile cache, BOULE_CACHE
+python3 test/backtrace/run.py                     # backtraces of hot code; a number adds that many random programs
 python3 test/library/steep.py                      # RBS of .NET types; needs "gem install steep"
 ```
 

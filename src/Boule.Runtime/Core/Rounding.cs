@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
 
@@ -26,11 +27,14 @@ public static partial class RT
         public RoundCode(Rounding how, Func<Value, Rounding, int, Value> round) =>
             (this.how, this.round, MaxArgs) = (how, round, 1);
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call0(Value s, Proc b) => round(s, how, 0);
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call1(Value s, Proc b, Value digits) =>
             digits.O == null ? round(s, how, Digits(digits)) : CallN(s, b, [digits]);
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
         {
             var options = how == Rounding.Up ? Options(ref a) : null;

@@ -80,6 +80,7 @@ public static partial class RT
         public override Value CallN(Value s, Proc b, Value[] a) =>
             Plain(s, a) is { O: not null } o ? o : new New().CallN(s, b, Keywords(s, a));
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
             Plain(s, a) is { O: not null } o ? o : await new New().ACallN(s, b, Keywords(s, a));
     }
@@ -142,6 +143,7 @@ public static partial class RT
         public override Value CallN(Value s, Proc b, Value[] a) =>
             a.Length == 0 ? s : new New().CallN(s.O.Class.Real(), null, Changed(s, a));
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
             a.Length == 0 ? s : await new New().ACallN(s.O.Class.Real(), null, Changed(s, a));
     }

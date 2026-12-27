@@ -412,8 +412,9 @@ public static class Backtrace
         : owner.Name == null || owner.HasTemporaryName ? method.Name
         : $"{owner.Name}#{method.Name}";
 
+    // Skipping .NET frames by number would skip Ruby ones, too, once the JIT has inlined some
     public static List<RubyFrame> Current(int skip) =>
-        ToRuby(Raw(new StackTrace(1, false), false)).Skip(skip).ToList();
+        ToRuby(Raw(new StackTrace(false), false)).Skip(skip).ToList();
 
     /// <summary>The report CRuby prints for an exception nobody rescued, with its causes.</summary>
     /// <param name="options">for detailed_message, which a program may define; highlight is one of them</param>
@@ -548,7 +549,7 @@ public static partial class RT
             t.Thrown.Add(thrown);
             // walking a stack that has just overflowed would take seconds
             if (Backtrace.Wanted && !e.Class.Is(CSystemStackError))
-                t.Captured = new StackTrace(2, false);
+                t.Captured = new StackTrace(false);
             IvPut(e, TraceVar, t);
         }
     }

@@ -71,14 +71,17 @@ public class RStruct : RObject
 [StackTraceHidden]
 sealed class StructReader(int field) : M0
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b) => RT.StructOf(s).Slot(field).Get();
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
 }
 
 [StackTraceHidden]
 sealed class StructWriter(int field) : M1
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         var o = RT.StructOf(s);
@@ -88,6 +91,7 @@ sealed class StructWriter(int field) : M1
         return x;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x) => Call1(s, b, x);
 }
 

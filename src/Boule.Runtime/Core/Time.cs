@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
 
@@ -603,6 +604,7 @@ public static partial class RT
     /// <summary>A method that takes keyword arguments, which it gets apart from the others.</summary>
     sealed class WithKeywords(string[] known, Func<Value, Value[], Func<string, Value?>, Value> f) : Code
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
         {
             RHash given = null;

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
 
@@ -239,7 +240,21 @@ public static partial class RT
     // not one of the usual delegates, because it has to know keywords from a Hash
     sealed class RaiseMethod : MN
     {
-        public override Value CallN(Value s, Proc b, Value[] a) =>
+        // Each throws by itself, because .NET takes about 0.4 us longer for each method that an exception leaves
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call0(Value s, Proc b) => RaiseFor(s, []);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call1(Value s, Proc b, Value x) => RaiseFor(s, [x]);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call2(Value s, Proc b, Value x, Value y) => RaiseFor(s, [x, y]);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value CallN(Value s, Proc b, Value[] a) => RaiseFor(s, a);
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static Value RaiseFor(Value s, Value[] a) =>
             s.O switch
             {
                 FiberObj fiber => fiber.Raise(a),

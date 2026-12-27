@@ -715,15 +715,19 @@ public abstract class Code
     internal virtual Code ForPrelude => this;
 
     [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual Value Call0(Value s, Proc b) => CallN(s, b, []);
 
     [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual Value Call1(Value s, Proc b, Value x) => CallN(s, b, [x]);
 
     [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual Value Call2(Value s, Proc b, Value x, Value y) => CallN(s, b, [x, y]);
 
     [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual Value Call3(Value s, Proc b, Value x, Value y, Value z) =>
         CallN(s, b, [x, y, z]);
 
@@ -731,19 +735,24 @@ public abstract class Code
     public abstract Value CallN(Value s, Proc b, Value[] a);
 
     [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
 
     [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACall1(Value s, Proc b, Value x) => Call1(s, b, x);
 
     [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACall2(Value s, Proc b, Value x, Value y) => Call2(s, b, x, y);
 
     [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
         Call3(s, b, x, y, z);
 
     [CompiledCode(1)]
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
 
     object origin;
@@ -781,6 +790,7 @@ public abstract class Code
 
 public sealed class Undef : Code
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => Nil;
 }
 
@@ -793,12 +803,14 @@ public abstract class M0 : Code
         Arity = 0;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         Ck(a, 0);
         return Call0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         Ck(a, 0);
@@ -815,12 +827,14 @@ public abstract class M1 : Code
         Arity = 1;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         Ck(a, 1);
         return Call1(s, b, a[0]);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         Ck(a, 1);
@@ -837,12 +851,14 @@ public abstract class M2 : Code
         Arity = 2;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         Ck(a, 2);
         return Call2(s, b, a[0], a[1]);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         Ck(a, 2);
@@ -859,12 +875,14 @@ public abstract class M3 : Code
         Arity = 3;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         Ck(a, 3);
         return Call3(s, b, a[0], a[1], a[2]);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         Ck(a, 3);
@@ -876,13 +894,17 @@ public abstract class M3 : Code
 [CompiledCode(1)]
 public abstract class MN : Code
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => await ACallN(s, b, []);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x) => await ACallN(s, b, [x]);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y) =>
         await ACallN(s, b, [x, y]);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
         await ACallN(s, b, [x, y, z]);
 }
@@ -995,48 +1017,56 @@ public abstract class Proc : RBasic
 [CompiledCode(1)]
 public abstract class B0 : Proc
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         L(1, 0);
         return Call0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         L(2, 0);
         return Call0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 0);
         return Call0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         L(a.Length, 0);
         return Call0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         L(1, 0);
         return await ACall0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y)
     {
         L(2, 0);
         return await ACall0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 0);
         return await ACall0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         L(a.Length, 0);
@@ -1053,48 +1083,56 @@ public abstract class B1 : Proc
         Arity = 1;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b)
     {
         L(0, 1);
         return Call1(s, b, Nil);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         L(2, 1);
         return Call1(s, b, x);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 1);
         return Call1(s, b, x);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         L(a.Length, 1);
         return Call1(s, b, At(a, 0));
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b)
     {
         L(0, 1);
         return await ACall1(s, b, Nil);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y)
     {
         L(2, 1);
         return await ACall1(s, b, x);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 1);
         return await ACall1(s, b, x);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         L(a.Length, 1);
@@ -1111,12 +1149,14 @@ public abstract class B2 : Proc
         Arity = 2;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b)
     {
         L(0, 2);
         return Call2(s, b, Nil, Nil);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         L(1, 2);
@@ -1128,12 +1168,14 @@ public abstract class B2 : Proc
         return Call2(s, b, y, z);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 2);
         return Call2(s, b, x, y);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (a.Length == 1)
@@ -1142,12 +1184,14 @@ public abstract class B2 : Proc
         return Call2(s, b, At(a, 0), At(a, 1));
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b)
     {
         L(0, 2);
         return await ACall2(s, b, Nil, Nil);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         L(1, 2);
@@ -1157,12 +1201,14 @@ public abstract class B2 : Proc
         return await ACall2(s, b, y, z);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 2);
         return await ACall2(s, b, x, y);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         if (a.Length == 1)
@@ -1176,22 +1222,30 @@ public abstract class B2 : Proc
 [CompiledCode(1)]
 public abstract class BN : Proc
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b) => CallN(s, b, []);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x) => CallN(s, b, [x]);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call2(Value s, Proc b, Value x, Value y) => CallN(s, b, [x, y]);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call3(Value s, Proc b, Value x, Value y, Value z) =>
         CallN(s, b, [x, y, z]);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => await ACallN(s, b, []);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x) => await ACallN(s, b, [x]);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y) =>
         await ACallN(s, b, [x, y]);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
         await ACallN(s, b, [x, y, z]);
 }
@@ -1231,9 +1285,11 @@ public sealed class CodeProc : BN
             site = new Site { Name = n },
         };
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x) =>
         Sym ? Target(x).Call0(x, b) : C.Call1(Recv, b, x);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (!Sym)
@@ -1242,9 +1298,11 @@ public sealed class CodeProc : BN
         return Target(r).CallN(r, b, q);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x) =>
         Sym ? await Target(x).ACall0(x, b) : await C.ACall1(Recv, b, x);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         if (!Sym)
@@ -1365,67 +1423,81 @@ public sealed class LazyCode(LazyUnit u) : Code
         return r = c;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => Real().CallN(s, b, a);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
         await Real().ACallN(s, b, a);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => await Real().ACall0(s, b);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x) =>
         await Real().ACall1(s, b, x);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y) =>
         await Real().ACall2(s, b, x, y);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
         await Real().ACall3(s, b, x, y, z);
 }
 
 public sealed class BodyCode : Code
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => Nil;
 }
 
 [StackTraceHidden]
 public sealed class ProcCall : MN
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b)
     {
         var p = (Proc)s.O;
         return Un(p.Call0(p.Self, b));
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         var p = (Proc)s.O;
         return Un(p.Call1(p.Self, b, x));
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         var p = (Proc)s.O;
         return Un(p.Call2(p.Self, b, x, y));
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         var p = (Proc)s.O;
         return Un(p.CallN(p.Self, b, a));
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b)
     {
         var p = (Proc)s.O;
         return Un(await p.ACall0(p.Self, b));
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         var p = (Proc)s.O;
         return Un(await p.ACall1(p.Self, b, x));
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var p = (Proc)s.O;
@@ -1474,17 +1546,23 @@ public sealed class ProcMethod : MN
         return c;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b) => Un(P.Call0(s, b));
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x) => Un(P.Call1(s, b, x));
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => Un(P.CallN(s, b, a));
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => Un(await P.ACall0(s, b));
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x) =>
         Un(await P.ACall1(s, b, x));
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
         Un(await P.ACallN(s, b, a));
 }
@@ -1502,6 +1580,7 @@ public sealed class AttrR : M0
         iv = "@" + n;
     }
 
+    // may be inlined, because it never raises nor calls anything of the program
     public override Value Call0(Value s, Proc b)
     {
         var o = s.O;
@@ -1516,6 +1595,7 @@ public sealed class AttrR : M0
         return o is null or RObject ? Nil : IvAt(s, iv);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
 }
 
@@ -1531,12 +1611,14 @@ public sealed class AttrW : M1
         iv = new IvSite("@" + n);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         IvSet(iv, s, x);
         return x;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x) => Call1(s, b, x);
 }
 
@@ -1547,6 +1629,7 @@ public sealed class New : MN
 
     static Value Al(Value s) => Alloc((RClass)s.O);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b)
     {
         var o = Al(s);
@@ -1554,6 +1637,7 @@ public sealed class New : MN
         return o;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         var o = Al(s);
@@ -1561,6 +1645,7 @@ public sealed class New : MN
         return o;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         var o = Al(s);
@@ -1568,6 +1653,7 @@ public sealed class New : MN
         return o;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
     {
         var o = Al(s);
@@ -1575,6 +1661,7 @@ public sealed class New : MN
         return o;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         var o = Al(s);
@@ -1584,6 +1671,7 @@ public sealed class New : MN
 
     static Site IS(Value s) => S((RClass)s.O);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b)
     {
         var o = Al(s);
@@ -1591,6 +1679,7 @@ public sealed class New : MN
         return o;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         var o = Al(s);
@@ -1598,6 +1687,7 @@ public sealed class New : MN
         return o;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y)
     {
         var o = Al(s);
@@ -1605,6 +1695,7 @@ public sealed class New : MN
         return o;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var o = Al(s);
@@ -1646,8 +1737,10 @@ public sealed class Missing : MN
         return [RSymbol.Get(n), .. a];
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => For(s).CallN(s, b, A(a));
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
         await For(s).ACallN(s, b, A(a));
 }
@@ -1677,8 +1770,10 @@ public sealed class KeepKw : MN
         return [.. a[..^1], kw];
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => m.CallN(s, b, A(a));
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
         await m.ACallN(s, b, A(a));
 }
@@ -1710,6 +1805,7 @@ public sealed class Send : MN, ICallerAware
         return (m, a[1..]);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         var (c, q) = R(s, a);
@@ -1719,6 +1815,7 @@ public sealed class Send : MN, ICallerAware
         return v;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var (c, q) = R(s, a);
@@ -1744,6 +1841,7 @@ public sealed class InstExec : MN, ICallerAware
 
     Value[] A(Value s, Value[] a) => Eval ? [s] : a;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) =>
         b == null
             ? (
@@ -1757,6 +1855,7 @@ public sealed class InstExec : MN, ICallerAware
             : Eval && a.Length > 0 ? throw ArgErr(a.Length, 0)
             : Un(OnSingleton(b, s).CallN(s, null, A(s, a)));
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
         Un(await OnSingleton(b, s).ACallN(s, null, A(s, a)));
 }
@@ -1769,6 +1868,7 @@ public sealed class Bi0(F0 f) : M0
 {
     private protected override object Function => f;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b) => f(s);
 }
 
@@ -1776,6 +1876,7 @@ public sealed class Bi1(F1 f) : M1
 {
     private protected override object Function => f;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x) => f(s, x);
 }
 
@@ -1783,6 +1884,7 @@ public sealed class BiN(FN f) : Code
 {
     private protected override object Function => f;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (a.Length > 0 && a[^1].O is RHash h)
@@ -1794,6 +1896,7 @@ public sealed class BiN(FN f) : Code
 /// <summary>The same for one that passes its arguments on to a block, where keywords stay keywords.</summary>
 public sealed class PassesOn(FN f) : Code
 {
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => f(s, b, a);
 }
 

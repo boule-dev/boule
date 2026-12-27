@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Boule.Loupe;
 
@@ -2016,9 +2017,11 @@ public static partial class RT
     {
         public Bits() => Arity = -1;
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value Call1(Value s, Proc b, Value x) =>
             s.O == null && x.O == null && x.N is >= 0 and < 64 ? (s.N >> (int)x.N) & 1 : BitsOf(s, [x]);
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a) =>
             a.Length is 1 or 2 ? BitsOf(s, a) : throw ArgErr(a.Length, "1..2");
     }

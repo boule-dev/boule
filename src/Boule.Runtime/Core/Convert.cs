@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
 
@@ -167,6 +168,7 @@ public static partial class RT
             MaxArgs = max;
         }
 
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
         {
             if (a.Length < min || max >= 0 && a.Length > max)
@@ -199,6 +201,7 @@ public static partial class RT
 
     sealed class BiK(FN f) : Code
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a) => f(s, b, a);
     }
 

@@ -223,6 +223,7 @@ public sealed class FiberYield : MN
         : a.Length == 1 ? a[0]
         : new RArray(a);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) =>
         throw Err(
             CFiberError,
@@ -231,6 +232,7 @@ public sealed class FiberYield : MN
                 : "can't yield across a native (non-async) frame"
         );
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         var f = CurFiber ?? throw Err(CFiberError, "can't yield from root fiber");
@@ -239,6 +241,7 @@ public sealed class FiberYield : MN
         return f.Resumed();
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var f = CurFiber ?? throw Err(CFiberError, "can't yield from root fiber");

@@ -486,11 +486,17 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
 
 ## Line numbers and backtraces
 
-- Each emitted body keeps an IL offset to line table. A nop marks every line change, because the JIT always maps nops back to
-  IL. Nothing is maintained while the program runs. In-memory code registers its table with `Backtrace`, saved assemblies
+- Each emitted body keeps an IL offset to line table. A nop marks every line change, so that each line has an offset of its own.
+  Nothing is maintained while the program runs. In-memory code registers its table with `Backtrace`, saved assemblies
   carry it in `RubyFrameAttribute`.
+- When the JIT optimises, it notes the IL offset only where the stack is empty and after a call that returns nothing (nops do not
+  count), and it moves a call into the next statement if only that one uses its value. `BodyWriter` therefore puts a call of
+  `GC.KeepAlive(null)` before a call that has no place of its own and after one that returns a `Value`. In optimised code that costs
+  one instruction at most.
 - Bodies are `NoInlining`: an inlined body has no stack frame, so hot code would report wrong lines. Devirtualisation is what
   matters for speed. Of ten benchmarks only a loop around a nearly empty block got slower (11.9 to 16.3 ms).
+- The `Call*` and `ACall*` methods of builtin methods are `NoInlining` too: if the JIT inlines one that raises or calls something else, the
+  Ruby method that calls it loses its place. `test/hosting/InliningTests.cs` checks this.
 - A block that is part of a method (see "Loops") has no frame of its own. The table also tells from which offset on the code belongs to which block, so
   Ruby backtraces show `block in foo` and `Array#each` all the same. .NET stack traces do not.
 - `raise` does not walk the stack unless some loaded source mentions `backtrace`, `backtrace_locations`, `full_message` or `$@`.

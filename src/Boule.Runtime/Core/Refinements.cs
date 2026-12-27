@@ -355,6 +355,7 @@ public sealed class Scoped : MN, ICallerAware
         return c;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (a.Length < min || max >= 0 && a.Length > max)
@@ -363,6 +364,7 @@ public sealed class Scoped : MN, ICallerAware
     }
 
     // as for other built-in methods, a Fiber cannot be suspended in it
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
 }
 
@@ -381,6 +383,7 @@ public sealed class Using : MN, ICallerAware
         return c;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (a.Length != 1)
@@ -413,6 +416,7 @@ public sealed class Using : MN, ICallerAware
         return s;
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
 }
 
@@ -444,12 +448,14 @@ public sealed class InjectIn : MN
         };
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         (b, a) = With(b, a);
         return all.CallN(s, b, a);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         (b, a) = With(b, a);
