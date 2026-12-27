@@ -121,6 +121,7 @@ Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
 | `BOULE_REGEX_TIER=<n>` | compile a regex to IL after `n` searches (default 200) |
 | `BOULE_EAGER=1` | compile all methods up front |
 | `BOULE_LOOPS=0` | call the blocks of `each`, `map` and the like instead of making loops of them, for comparing |
+| `BOULE_TYPES=0` | keep all local variables of loops as ordinary values instead of plain numbers, for comparing |
 | `BOULE_TIME=1`, `BOULE_TRACE=1` | print start-up timings, .NET stack traces |
 
 ## Debug

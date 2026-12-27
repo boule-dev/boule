@@ -104,9 +104,19 @@ sealed partial class Fn
             Self();
         else
             E(c.receiver);
-        var r = T();
+        var r = Shared(c.block, "receiver");
         St(r);
-        var ts = ((c.arguments as ArgumentsNode)?.arguments ?? []).Select(ET).ToArray();
+        var ts = ((c.arguments as ArgumentsNode)?.arguments ?? [])
+            .Select(
+                (n, i) =>
+                {
+                    E(n);
+                    var t = Shared(c.block, "argument" + i);
+                    St(t);
+                    return t;
+                }
+            )
+            .ToArray();
         Mark(at);
         var kind = RT.LoopMethods[c.name];
         var site = C.LoopSite(c.block, c.name, own);
@@ -115,12 +125,14 @@ sealed partial class Fn
         LocalBuilder a0 = g.DeclareLocal(typeof(RArray)),
             i0 = Long(),
             n0 = Long();
-        LocalBuilder a = g.DeclareLocal(typeof(RArray)),
-            i = Long(),
-            n = Long();
-        var call = g.DefineLabel();
+        LocalBuilder a = Shared(c.block, "a", typeof(RArray)),
+            i = Shared(c.block, "i", typeof(long)),
+            n = Shared(c.block, "n", typeof(long)),
+            res = Shared(c.block, "result");
+        // the typed version of a loop around this one leaves the call to the ordinary version
+        bool leaves = typed is { IsTyped: true } && typed.Plan.IsPlace(c.block);
+        var call = leaves ? Exit(c.block, Spot.Call) : g.DefineLabel();
         var end = g.DefineLabel();
-        var res = T();
         g.Emit(Ldsfld, site);
         L(r);
         Self();
@@ -140,13 +152,17 @@ sealed partial class Fn
             St(to);
         }
         // so it cannot be an Array
-        bool integers =
-            kind is LoopKind.Times or LoopKind.Upto
-            || c.receiver is RangeNode or ParenthesesNode { body: StatementsNode { body: [RangeNode] } };
-        new BlockLoop(this, c.block, kind, at, site, integers, a, i, n, res).Emit(r, ts);
+        bool integers = kind is LoopKind.Times or LoopKind.Upto || TypePlan.IsRange(c.receiver);
+        Twice(c.block, c, () => new BlockLoop(this, c.block, kind, at, site, integers, a, i, n, res).Emit(r, ts));
+        if (leaves)
+        {
+            L(res);
+            return;
+        }
         g.Emit(Br, end);
 
         g.MarkLabel(call);
+        Arrive(c.block, Spot.Call);
         var p = BlkArg(c.block, out bool brk, late: true);
         Guard(
             p,
@@ -168,8 +184,8 @@ sealed partial class Fn
         St(res);
         g.MarkLabel(end);
         L(res);
-        Fr(ts);
-        Fr(res, r);
+        FreeShared(ts);
+        FreeShared(res, r);
     }
 
     /// <summary>The loop itself.</summary>
@@ -246,9 +262,9 @@ sealed partial class Fn
                 Nxt = g.DefineLabel(),
                 Redo = g.DefineLabel(),
                 Res = res,
-                Val = f.T(),
+                Val = f.Shared(block, "block value"),
             };
-            var x = f.T();
+            var x = f.Shared(block, "x");
             LocalBuilder all = null, // the result of map and the like
                 count = null,
                 index = null,
@@ -277,15 +293,17 @@ sealed partial class Fn
             switch (kind)
             {
                 case LoopKind.Map or LoopKind.Select or LoopKind.Reject or LoopKind.Sum:
-                    all = g.DeclareLocal(typeof(RArray));
+                    all = f.Shared(block, "all", typeof(RArray));
                     f.R("LoopArray");
                     f.St(all);
                     break;
                 case LoopKind.EachWithIndex or LoopKind.Count:
-                    count = f.Long(0);
+                    count = f.Shared(block, "count", typeof(long));
+                    f.LoadLong(0);
+                    f.St(count);
                     break;
                 case LoopKind.Inject:
-                    sum = f.T();
+                    sum = f.Shared(block, "sum");
                     if (arguments.Length > 0)
                         f.L(arguments[0]);
                     else // starts with the first element, if there is one
@@ -307,7 +325,7 @@ sealed partial class Fn
             var given = new List<LocalBuilder> { x };
             if (kind == LoopKind.EachWithIndex)
             {
-                index = f.T();
+                index = f.Shared(block, "index");
                 f.L(count);
                 g.Emit(Newobj, VL);
                 f.St(index);
@@ -315,8 +333,7 @@ sealed partial class Fn
             }
             if (kind == LoopKind.Inject)
                 given.Insert(0, sum);
-            bool used = kind is not (LoopKind.Each or LoopKind.Times or LoopKind.Upto or LoopKind.EachWithIndex or LoopKind.EachIndex);
-            f.InPlace(block, line, site, c, given, used);
+            f.InPlace(block, line, site, c, given, kind == LoopKind.EachWithIndex ? [i, count] : [i], TypePlan.IsUsed(kind));
             switch (kind)
             {
                 case LoopKind.Map or LoopKind.Sum:
@@ -388,32 +405,40 @@ sealed partial class Fn
             }
             f.St(res);
             g.MarkLabel(c.Brk);
-            f.Fr(c.Val, x);
+            f.FreeShared(c.Val, x);
             foreach (var t in new[] { index, sum })
                 if (t != null)
-                    f.Fr(t);
+                    f.FreeShared(t);
         }
     }
 
     /// <summary>The code of a block as part of this method. Its value goes to c.Val.</summary>
+    /// <param name="given">The arguments.</param>
+    /// <param name="numbers">The same as long, for parameters that are typed.</param>
     /// <param name="used">Whether anybody wants that.</param>
-    void InPlace(Node block, int at, FieldBuilder site, Ctx c, List<LocalBuilder> given, bool used)
+    void InPlace(Node block, int at, FieldBuilder site, Ctx c, List<LocalBuilder> given, LocalBuilder[] numbers, bool used)
     {
         var body = block is ForNode { statements: var all } ? all : ((BlockNode)block).body;
         var (outer, around) = (s, inBlock);
         s = C.Sc[block];
-        var h = here[s] = new Here { Lazy = s.Env != null };
+        if (!here.TryGetValue(s, out var h))
+            here[s] = h = new Here { Lazy = s.Env != null };
         InlineBlocks.Add(new(around, at, Compiler.Label(s), C.KT.Name, site.Name));
         StartBlock(InlineBlocks.Count - 1);
         line = 0;
         Mark(block.Line, block);
         if (h.Lazy) // each round has variables of its own
         {
-            h.Env = g.DeclareLocal(s.Env);
+            h.Env ??= g.DeclareLocal(s.Env);
             g.Emit(Ldnull);
             St(h.Env);
         }
-        if (block is ForNode loop)
+        if (block is ForNode { index: LocalVariableTargetNode index } && TypedVariable(index.name, index.depth) is { } one)
+        {
+            L(numbers[0]);
+            Set(one);
+        }
+        else if (block is ForNode loop)
             Assign(loop.index, given[0]);
         else
         {
@@ -423,6 +448,8 @@ sealed partial class Fn
             {
                 Nl();
                 St(Decl(l, s));
+                if (TypedVariable(l, 0) is { } v)
+                    Unset(v);
             }
             LocalBuilder parts = null;
             if (given.Count == 1 && names.Length > 1)
@@ -434,6 +461,12 @@ sealed partial class Fn
             }
             for (int i = 0; i < names.Length; i++)
             {
+                if (TypedVariable(names[i], 0) is { } v)
+                {
+                    L(numbers[i]);
+                    Set(v);
+                    continue;
+                }
                 if (parts != null)
                 {
                     L(parts);

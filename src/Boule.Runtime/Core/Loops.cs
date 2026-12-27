@@ -130,6 +130,68 @@ public static partial class RT
     [CompiledCode(10)]
     public static Value LoopSum(RArray all, Value start) => Sum(all, start);
 
+    // ---- for loops with variables that are plain long or double
+
+    /// <summary>The program has replaced an operator of Integer, Float or Array.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static bool OperatorsChanged() => BopRedef;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static bool HoldsInteger(Value v) => v.O == null;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static bool HoldsFloat(Value v) => v.O == FloatTag;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static bool HoldsNumber(Value v) => v.O == null || v.O == FloatTag;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static long IntegerOf(Value v) => v.N;
+
+    /// <summary>Of an Integer or Float.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static double FloatOf(Value v) => Dn(v);
+
+    // whether the result fits into 64 bits; else it is not for the loop to compute
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static bool AddFits(long a, long b)
+    {
+        long r = a + b;
+        return ((a ^ r) & (b ^ r)) >= 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static bool SubtractFits(long a, long b)
+    {
+        long r = a - b;
+        return ((a ^ b) & (a ^ r)) >= 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static bool MultiplyFits(long a, long b) => Math.BigMul(a, b, out long low) == low >> 63;
+
+    /// <summary>Not if b is 0 or -1.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static bool DivideFits(long a, long b) => (ulong)(b + 1) > 1;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static bool ShiftFits(long a, long b) => (ulong)b < 64;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static long DivideIntegers(long a, long b)
+    {
+        long q = a / b;
+        return (a ^ b) < 0 && q * b != a ? q - 1 : q;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining), CompiledCode(12)]
+    public static long ModuloIntegers(long a, long b)
+    {
+        long r = a % b;
+        return r != 0 && (r ^ b) < 0 ? r + b : r;
+    }
+
     /// <summary>The methods that a backtrace shows for a loop, innermost first.</summary>
     internal static IEnumerable<string> LoopFrames(Site site)
     {
