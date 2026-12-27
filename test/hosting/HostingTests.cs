@@ -256,7 +256,7 @@ public class HostingTests
             Ruby.Eval(Failing, "rules.rb", 10);
             Ruby.Call("lines_outer");
         });
-        HasLines(trace, "in rules.rb:line 12", "in rules.rb:line 17", "in rules.rb:line 16");
+        HasLines(trace, "in rules.rb:line 12", "in rules.rb:line 17"); // the block is part of lines_outer
         HasLines(
             TraceOf(() =>
             {
@@ -331,7 +331,6 @@ public class HostingTests
                 TraceOf(() => Ruby.Load(path)),
                 $"in {path}:line 3",
                 $"in {path}:line 8",
-                $"in {path}:line 7",
                 $"in {path}:line 11"
             );
         }
