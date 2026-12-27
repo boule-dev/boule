@@ -741,6 +741,7 @@ sealed unsafe class Launch : IDisposable
         byte* actions = stackalloc byte[size],
             attributes = stackalloc byte[size];
         using var block = new Block();
+        using var alone = SystemCalls.AloneOnMac();
         posix_spawn_file_actions_init(actions);
         posix_spawnattr_init(attributes);
         try
@@ -819,6 +820,7 @@ sealed unsafe class Launch : IDisposable
                 dup2(source, target);
         }
         using var block = new Block();
+        using var alone = SystemCalls.AloneOnMac();
         try
         {
             if (group is { } g && setpgid(0, g) != 0)

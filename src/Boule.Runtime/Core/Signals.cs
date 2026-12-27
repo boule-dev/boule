@@ -355,6 +355,19 @@ static class Signals
         return reaction != Reaction.System;
     }
 
+    /// <summary>
+    /// After a signal to the group of this process, or all of them: SIGUSR1 on macOS comes from the process itself then, so the handler took it
+    /// for one of .NET's own.
+    /// </summary>
+    internal static void SentToGroup(int signal, int target)
+    {
+        if (signal == shared && shared != 0 && (target == 0 || target == -getpgrp()))
+            SendToSelf(signal);
+    }
+
+    [DllImport("libc")]
+    static extern int getpgrp();
+
     static readonly string[] reserved = ["SEGV", "BUS", "ILL", "FPE", "VTALRM"];
 
     internal static Value Trap(Value[] a, Proc block)

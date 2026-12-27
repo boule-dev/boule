@@ -69,14 +69,20 @@ static class SystemCalls
     public static int Open(string path, int flags, int mode) =>
         onStack ? MacOpen(path, flags | closeOnExec, 0, 0, 0, 0, 0, 0, mode) : UnixOpen(path, flags | closeOnExec, mode);
 
+    static readonly Lock starts = new();
+
     /// <summary>
-    /// A new pipe that child processes do not inherit. macOS cannot do both at once, so there a program that another thread starts at that
-    /// very moment may inherit it.
+    /// macOS cannot make a descriptor and keep child processes from inheriting it at once. So nobody starts a program between the two: what
+    /// starts one and what makes a descriptor both hold this. It is not for calls that wait.
     /// </summary>
+    public static Lock.Scope AloneOnMac() => mac ? starts.EnterScope() : default;
+
+    /// <summary>A new pipe that child processes do not inherit.</summary>
     public static unsafe int Pipe(int* ends)
     {
         if (!mac)
             return LinuxPipe(ends, closeOnExec);
+        using var alone = AloneOnMac();
         if (MacPipe(ends) is not 0 and var failed)
             return failed;
         for (int i = 0; i < 2; i++)
@@ -84,11 +90,12 @@ static class SystemCalls
         return 0;
     }
 
-    /// <summary>dup2, with the same limit on macOS.</summary>
+    /// <summary>dup2.</summary>
     public static int DupTo(int from, int to, bool inherited)
     {
         if (!mac)
             return LinuxDupTo(from, to, inherited ? 0 : closeOnExec);
+        using var alone = AloneOnMac();
         int result = MacDupTo(from, to);
         if (result >= 0 && !inherited)
             CloseOnExec(to);

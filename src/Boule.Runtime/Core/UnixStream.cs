@@ -337,15 +337,18 @@ public class UnixStream(SafeFileHandle file, FileAccess access) : Stream
     }
 
     /// <summary>Sets the flag O_NONBLOCK, which all have who share the open file, also in other processes.</summary>
-    public static bool SetNonBlocking(SafeFileHandle file, bool on)
-    {
-        const int getFlags = 3,
-            setFlags = 4;
-        int number = (int)file.DangerousGetHandle();
-        int flags = UnixControl(number, getFlags, 0);
-        int wanted = on ? flags | NonBlocking : flags & ~NonBlocking;
-        return flags >= 0 && (flags == wanted || UnixControl(number, setFlags, wanted) >= 0);
-    }
+    public static bool SetNonBlocking(SafeFileHandle file, bool on) =>
+        RT.Held(
+            file,
+            number =>
+            {
+                const int getFlags = 3,
+                    setFlags = 4;
+                int flags = UnixControl(number, getFlags, 0);
+                int wanted = on ? flags | NonBlocking : flags & ~NonBlocking;
+                return flags >= 0 && (flags == wanted || UnixControl(number, setFlags, wanted) >= 0);
+            }
+        );
 
     static readonly int NonBlocking = RT.NonBlocking;
 

@@ -7,7 +7,7 @@ namespace Boule.Runtime;
 public static partial class RT
 {
     /// <summary>fcntl.</summary>
-    static int UnixControl(SafeFileHandle file, int command, nint argument) => SystemCalls.Control((int)file.DangerousGetHandle(), command, argument);
+    static int UnixControl(SafeFileHandle file, int command, nint argument) => Held(file, number => SystemCalls.Control(number, command, argument));
 
     [DllImport("libc", EntryPoint = "posix_fadvise")]
     static extern int UnixAdvise(SafeFileHandle file, long offset, long length, int advice);
@@ -65,9 +65,9 @@ public static partial class RT
         }
         const int busy = 16; // EBUSY: another thread is opening this number
         void Replace() =>
-            WithHandle(old, to =>
+            WithHandle(old, _ =>
             {
-                while (SystemCalls.DupTo((int)with.DangerousGetHandle(), (int)to.DangerousGetHandle(), number <= 2) < 0)
+                while (Held(with, from => SystemCalls.DupTo(from, number, number <= 2)) < 0)
                     if (Marshal.GetLastPInvokeError() is not (4 or busy) and var error)
                         throw SystemError(error, like.Path == null ? "" : "- " + like.Path);
                 return 0;

@@ -230,7 +230,10 @@ public static partial class RT
             int signal = SignalNumber(a[0]);
             foreach (var pid in a[1..].Select(ToInt))
                 if (pid != Environment.ProcessId || !Signals.SendToSelf(signal))
+                {
                     Kill(signal, pid);
+                    Signals.SentToGroup(signal < 0 ? -signal : signal, signal < 0 ? -pid : pid);
+                }
             ThreadObj.CheckCurrent();
             return (long)a.Length - 1;
         });

@@ -65,12 +65,25 @@ public static partial class RT
     /// <summary>Uses the descriptor of an IO without its locks. If another thread closes the IO, the descriptor stays until this is done.</summary>
     internal static T WithHandle<T>(IoFile file, Func<SafeFileHandle, T> use)
     {
-        var handle = HandleOf(file);
+        try
+        {
+            var handle = HandleOf(file);
+            return Held(handle, _ => use(handle));
+        }
+        finally
+        {
+            GC.KeepAlive(file); // its finalizer closes a socket
+        }
+    }
+
+    /// <summary>Uses the number of a descriptor, which no other file gets until this is done.</summary>
+    internal static T Held<T>(SafeFileHandle handle, Func<int, T> use)
+    {
         bool held = false;
         try
         {
             handle.DangerousAddRef(ref held);
-            return use(handle);
+            return use((int)handle.DangerousGetHandle());
         }
         catch (ObjectDisposedException)
         {
@@ -80,7 +93,6 @@ public static partial class RT
         {
             if (held)
                 handle.DangerousRelease();
-            GC.KeepAlive(file); // its finalizer closes a socket
         }
     }
 

@@ -84,15 +84,19 @@ static unsafe partial class Sockets
     [DllImport("libc", EntryPoint = "close")]
     static extern int UnixClose(int file);
 
-    // These three make sockets that child processes do not inherit. macOS cannot do it at once, see SystemCalls.Pipe
+    // These three make sockets that child processes do not inherit. macOS cannot do it at once, see SystemCalls.AloneOnMac
 
-    static int NewSocket(int family, int type, int protocol) =>
-        mac ? NotInherited(UnixSocket(family, type, protocol)) : UnixSocket(family, type | CloseOnExec | NonBlocking, protocol);
+    static int NewSocket(int family, int type, int protocol)
+    {
+        using var alone = SystemCalls.AloneOnMac();
+        return mac ? NotInherited(UnixSocket(family, type, protocol)) : UnixSocket(family, type | CloseOnExec | NonBlocking, protocol);
+    }
 
     static int NewPair(int family, int type, int protocol, int* ends)
     {
         if (!mac)
             return UnixPair(family, type | CloseOnExec | NonBlocking, protocol, ends);
+        using var alone = SystemCalls.AloneOnMac();
         int result = UnixPair(family, type, protocol, ends);
         if (result == 0)
         {
@@ -102,8 +106,11 @@ static unsafe partial class Sockets
         return result;
     }
 
-    static int UnixAccept(int file, byte* address, int* size) =>
-        mac ? NotInherited(MacAccept(file, address, size)) : LinuxAccept(file, address, size, CloseOnExec | NonBlocking);
+    static int UnixAccept(int file, byte* address, int* size)
+    {
+        using var alone = SystemCalls.AloneOnMac();
+        return mac ? NotInherited(MacAccept(file, address, size)) : LinuxAccept(file, address, size, CloseOnExec | NonBlocking);
+    }
 
     static int NotInherited(int file)
     {
@@ -254,6 +261,7 @@ static unsafe partial class Sockets
             if (FamilyOf(family) is (AddressFamily.Unix or AddressFamily.InterNetwork) and var known)
                 try
                 {
+                    using var alone = SystemCalls.AloneOnMac();
                     return (new(known, (SocketType)type, (ProtocolType)protocol) { Blocking = false }, 0);
                 }
                 catch (SocketException) { }
@@ -471,7 +479,8 @@ static unsafe partial class Sockets
                 // Accept has no other way to say that nobody is there than an exception, which takes long
                 if (!listener.Poll(0, SelectMode.SelectRead))
                     return (int)listener.GetSocketOption(SocketOptionLevel.Socket, SocketOptionName.AcceptConnection) != 0 ? -Again : -InvalidArgument;
-                net = listener.Accept();
+                using (SystemCalls.AloneOnMac()) // .NET cannot do it at once, either
+                    net = listener.Accept();
                 var from = net.RemoteEndPoint;
                 address = from is Address known ? known.Bytes : BytesOf(from.Serialize());
                 return 0;
@@ -602,9 +611,14 @@ static unsafe partial class Sockets
                         Control = more,
                         ControlSize = control.Length,
                     };
+                    using var alone = SystemCalls.AloneOnMac();
                     var got = UnixReceiveMessage(file, &filled, flags | DoNotWait | closeOnExec | (looks ? peek : 0));
                     filled.Finish();
                     message = filled;
+                    if (mac && got >= 0)
+                        foreach (var (level, type, data) in ControlMessages(control.AsSpan(0, (int)message.ControlSize)))
+                            foreach (int received in Received(level, type, data))
+                                NotInherited(received);
                     return got;
                 }
             });
@@ -622,10 +636,6 @@ static unsafe partial class Sockets
                     (control, looks) = (new byte[control.Length * 2], true);
                 continue;
             }
-            if (mac)
-                foreach (var (level, type, data) in messages)
-                    foreach (int file in Received(level, type, data))
-                        NotInherited(file);
             return new RArray([
                 new RString(bytes, (int)Math.Min(n, bytes.Length)) { Enc = REnc.Binary },
                 Bytes(address.AsSpan(0, Math.Min(message.AddressSize, address.Length))),
