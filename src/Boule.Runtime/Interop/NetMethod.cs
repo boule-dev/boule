@@ -400,7 +400,7 @@ public static partial class RT
         var known = IvAt(o, TraceVar);
         if (o.Frozen || !known.IsNil && known.O is not Trace { Over: true })
             return;
-        var t = new Trace { Captured = Backtrace.Wanted ? new StackTrace(false) : null };
+        var t = new Trace { Captured = Backtrace.Wanted ? CallStack.Now() : null };
         t.Thrown.Add(e);
         IvPut(o, TraceVar, t);
     }

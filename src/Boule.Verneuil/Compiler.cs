@@ -5434,7 +5434,8 @@ sealed partial class Fn
             L(ex);
             g.Emit(Brfalse, failed);
             L(ex);
-            R("SetError");
+            L(outer);
+            R("SetErrorOrRestore");
             g.MarkLabel(failed);
             cx.Add(new Ctx { Outer = outer });
             S(ens);

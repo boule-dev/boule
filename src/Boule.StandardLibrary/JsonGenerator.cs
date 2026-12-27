@@ -634,7 +634,7 @@ sealed class JsonWriter
         catch (RubyError e) when (e.Exc.Class.Is((RClass)CObject.K["StandardError"].O))
         {
             var outer = SaveError();
-            SetError(e); // the cause of the other one
+            SetErrorOrRestore(e, outer); // the cause of the other one
             try
             {
                 throw Error(s, Send(e.Exc, "message"));

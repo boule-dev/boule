@@ -237,9 +237,8 @@ public readonly record struct RubyFrame(string File, int Line, string Label)
 /// <summary>What is known about where an exception was raised. Turned into Ruby frames only when somebody asks.</summary>
 public sealed class Trace : RBasic
 {
-    // A StackTrace taken at the raise covers every caller. An exception's own trace covers raise to rescue, costs nothing
-    // extra, and is the only source for callers that a resumed Fiber no longer has on the physical stack.
-    public StackTrace Captured;
+    // A stack taken at the raise covers every caller. An exception's own trace covers raise to rescue and costs nothing extra.
+    internal CallStack Captured;
     public readonly List<Exception> Thrown = new();
 
     /// <summary>The .NET exception has been caught, so when it is seen again somebody has thrown it anew.</summary>
@@ -257,11 +256,11 @@ public sealed class Trace : RBasic
     {
         if (frames != null)
             return frames;
-        var raw = Captured == null ? [] : Backtrace.Raw(Captured, false);
+        var raw = Captured == null ? [] : Backtrace.Raw(Captured.Running, Captured.Waiting, false);
         var own = new List<Backtrace.Entry>();
         foreach (var e in Thrown)
         {
-            var part = Backtrace.Raw(new StackTrace(e, false), true);
+            var part = Backtrace.Raw(new(e, false), null, true);
             if (own.Count == 0)
                 own = part;
             else
@@ -362,12 +361,14 @@ public static class Backtrace
             : null;
 
     /// <summary>The Ruby activations in a .NET stack trace, innermost first, up to the enclosing Fiber's start.</summary>
-    public static List<Entry> Raw(StackTrace st, bool fromException)
+    /// <param name="waiting">From the CallStack.</param>
+    internal static List<Entry> Raw(StackTrace st, List<Exception> waiting, bool fromException)
     {
         var r = new List<Entry>();
+        int dispatchers = 0;
         bool seam = false,
             inPiece = false; // then the next frame of the same body is what called the piece
-        foreach (var f in st.GetFrames())
+        foreach (var f in waiting == null ? st.GetFrames() : WithWaiting())
         {
             var m = f.GetMethod();
             var t = m?.DeclaringType;
@@ -394,6 +395,17 @@ public static class Backtrace
                 }
         }
         return r;
+
+        IEnumerable<StackFrame> WithWaiting()
+        {
+            foreach (var f in st.GetFrames())
+            {
+                yield return f;
+                if (dispatchers < waiting.Count && WaitingCallers.IsDispatcher(f.GetMethod()))
+                    foreach (var caller in new StackTrace(waiting[dispatchers++], false).GetFrames())
+                        yield return caller;
+            }
+        }
     }
 
     public static List<RubyFrame> ToRuby(List<Entry> entries)
@@ -458,8 +470,11 @@ public static class Backtrace
         : $"{owner.Name}#{method.Name}";
 
     // Skipping .NET frames by number would skip Ruby ones, too, once the JIT has inlined some
-    public static List<RubyFrame> Current(int skip) =>
-        ToRuby(Raw(new StackTrace(false), false)).Skip(skip).ToList();
+    public static List<RubyFrame> Current(int skip)
+    {
+        var stack = CallStack.Now();
+        return ToRuby(Raw(stack.Running, stack.Waiting, false)).Skip(skip).ToList();
+    }
 
     /// <summary>The report CRuby prints for an exception nobody rescued, with its causes.</summary>
     /// <param name="options">for detailed_message, which a program may define; highlight is one of them</param>
@@ -594,7 +609,7 @@ public static partial class RT
             t.Thrown.Add(thrown);
             // walking a stack that has just overflowed would take seconds
             if (Backtrace.Wanted && !e.Class.Is(CSystemStackError))
-                t.Captured = new StackTrace(false);
+                t.Captured = CallStack.Now();
             IvPut(e, TraceVar, t);
         }
     }

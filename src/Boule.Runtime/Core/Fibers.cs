@@ -81,6 +81,9 @@ public sealed class FiberObj : RBasic
 
     internal bool Root => Body == null;
 
+    /// <summary>The body, once the Fiber has yielded. Its callers in there are not on the stack then, see WaitingCallers.</summary>
+    internal Task Suspended => t;
+
     internal bool Current => CurFiber == this || CurFiber == null && ThreadObj.Current.Root == this;
 
     public override string ToString() =>
