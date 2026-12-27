@@ -2412,9 +2412,14 @@ public static partial class RT
     public static unsafe void Chk()
     {
         byte b;
-        if ((nint)(&b) < lim)
+        // The first test is for the main thread, which then need not read a [ThreadStatic]
+        if ((nuint)((nint)(&b) - mainLow) >= mainSize && (nint)(&b) < lim)
             Deep();
     }
+
+    // The part of the main thread's stack that Ruby code may use
+    static nint mainLow;
+    static nuint mainSize;
 
     // Set on threads that belong to the embedding program, whose stack size is unknown.
     [ThreadStatic]
@@ -2445,6 +2450,18 @@ public static partial class RT
         byte b;
         lim = (nint)(&b) - (nint)(size - (size >> 3) - 65536);
         HostCall.StartInRuby();
+    }
+
+    /// <summary>
+    /// SetStack for the thread that runs the program. It must live as long as the process: once a thread has ended, another one can
+    /// get the same addresses, and Chk would not see how deep that one is.
+    /// </summary>
+    public static unsafe void SetMainStack(long size)
+    {
+        SetStack(size);
+        byte b;
+        mainLow = lim;
+        mainSize = (nuint)((nint)(&b) - lim);
     }
 
     [MethodImpl(256)]
