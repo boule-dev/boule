@@ -10,7 +10,7 @@ than 95% of those for String, Array and Hash, but much of the core library is st
 
 ## Build and run
 
-Needs the .NET 11 SDK, a C compiler and curl. Works on Linux, x64 and arm64 (arm64 is only tested in an emulator).
+Needs the .NET 11 SDK, a C compiler and curl. Works on Linux, x64 and arm64.
 
 ```sh
 eng/build-prism.sh                      # the Ruby parser, once

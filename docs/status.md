@@ -149,6 +149,18 @@ Start-up, best of 15, published build:
 An empty .NET program takes 20 ms. Ruby loads RubyGems by default and Boule has no equivalent yet, so the comparison with plain
 `ruby` flatters Boule. Precompiled code needs more calls than JIT-compiled code before it reaches its best tier.
 
+`require` of the standard library, on top of that (x64, median of 15, published build; CRuby in brackets): `ffi` 16 ms (8), `fiddle` 22 ms (2), `erb` 11 ms (3),
+`optparse` and `uri` together 50 ms (14), `Pathname` 25 ms (built in). `pathname_builtin.rb`, `erb.rb`, `forwardable.rb` and `delegate.rb` are still compiled at run time.
+
+On one linux-arm64 machine (4 CPUs, mean of 10), `puts 1` takes 39 ms in the published build and 122 ms with `dotnet boule.dll`. The tests
+have run on arm64 in an emulator only. While an empty program runs, .NET compiles 61 methods in the published build, the same as on x64, and
+624 without native code.
+
+.NET 11 uses native code made ahead of time, its own included, only on arm64 CPUs with the LSE instructions (`grep -c atomics /proc/cpuinfo`
+is not 0). Without them, as on a Raspberry Pi 3 or 4, programs work, but start as slowly as without native code.
+
+Unexplained: the first regex use in a process costs about 5 ms.
+
 ## Things that were tried and rejected
 
 - **DLR CallSite**: about 2.5x slower than an inline cache in emitted IL.
@@ -159,14 +171,3 @@ An empty .NET program takes 20 ms. Ruby loads RubyGems by default and Boule has 
   on `"_bAcab _Ba"` gives index 9; the correct answer is 4.
 - **Exceptions for `break`**: 40x slower than the sentinel.
 - **Avoiding delegates for builtins**: suspected of slowing start-up; registering 1,100 takes under 2 ms.
-
-`require` of the standard library, on top of that (x64, median of 15, published build; CRuby in brackets): `ffi` 16 ms (8), `fiddle` 22 ms (2), `erb` 11 ms (3),
-`optparse` and `uri` together 50 ms (14), `Pathname` 25 ms (built in). `pathname_builtin.rb`, `erb.rb`, `forwardable.rb` and `delegate.rb` are still compiled at run time.
-
-linux-arm64 has only run in an emulator, which cannot measure time. While an empty program runs, .NET compiles 61 methods in the
-published build, the same as on x64, and 624 without native code.
-
-.NET 11 uses native code made ahead of time, its own included, only on arm64 CPUs with the LSE instructions (`grep -c atomics /proc/cpuinfo`
-is not 0). Without them, as on a Raspberry Pi 3 or 4, programs work, but start as slowly as without native code.
-
-Unexplained: the first regex use in a process costs about 5 ms.
