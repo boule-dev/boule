@@ -10,7 +10,7 @@ module Gem
   def self.default_bindir = File.join(default_dir, "bin")
   def self.default_specifications_dir = File.join(RbConfig::CONFIG["rubylibprefix"], "specifications", "default")
 
-  # RDoc needs the C extension of prism, so it could not make documents.
+  # Boule does not come with RDoc, so most could not make documents.
   def self.platform_defaults = { "install" => "--no-document", "update" => "--no-document" }
 
   Specification.singleton_class.prepend(Module.new do

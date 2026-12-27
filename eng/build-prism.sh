@@ -1,5 +1,6 @@
 #!/bin/sh
-# Builds the Prism parser as a shared library into artifacts/native. The version must match src/Boule.Verneuil/Ast.g.cs.
+# Builds the Prism parser as a shared library into artifacts/native. The version must match src/Boule.Verneuil/Ast.g.cs
+# and lib/ripper/nodes.rb of the standard library, which tools/generate-ast.py and tools/generate-ripper-nodes.py make.
 # For another architecture: eng/build-prism.sh linux-arm64 (or linux-x64), into artifacts/native/linux-arm64. CC names the cross compiler.
 # For macOS osx-arm64 or osx-x64. On another system that takes Zig: CC="zig cc -target aarch64-macos" eng/build-prism.sh osx-arm64
 set -eu

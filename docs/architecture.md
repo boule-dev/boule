@@ -267,7 +267,8 @@ of `refine`. There every call goes through `RT.LookIn` instead of `RT.Look`. All
 ## Fibers
 
 The `ACall*` bodies are .NET runtime-async methods. Code inside a Fiber runs those, so `Fiber.yield` can suspend at any depth. A
-Fiber cannot suspend across an ordinary C# frame. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
+Fiber cannot suspend across an ordinary C# frame, nor across a Ruby method or block of more than `LargeMethod` bytes of IL (a `case` with 60 or more
+branches, for example): the async body of those only calls the ordinary one, because the JIT needs gigabytes for a real one. That is why iterators live in `prelude.rb`: compiled by Verneuil, they get
 both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose,
 or calling the block is the last thing it does: then `ACall*` only has to await that call, as in `HashFetch`.
 
@@ -320,6 +321,14 @@ or calling the block is the last thing it does: then `ACall*` only has to await 
   Boule's file in place of the C part.
 - `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
   copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
+- `prism` is Prism's own Ruby library, the version that comes with CRuby. Its `prism/ffi.rb`, which needs the ffi gem and C headers, is replaced by one
+  that calls the C library through `Prism.cs`. That is the same library, in the same version, as Boule's compiler uses.
+- `ripper` is not CRuby's, which is a C extension around CRuby's own parser, and does not load the library `prism`, so that a program can use any version of that.
+  Ruby 4.1 does the same with a copy of Prism of its own. `Ripper.cs` calls the C library that Boule's compiler uses. `lib/ripper/syntax.rb` reads what that
+  returns into the private module `Ripper::Syntax`, whose nodes, in `nodes.rb`, `tools/generate-ripper-nodes.py` makes from the same `config.yml` as `Ast.g.cs`. `walker.rb` walks the
+  tree and lists the parser's events in the order of CRuby's, each with the token after which it is due and whether the parser has to see the next token to know that.
+  `events.rb` then calls the handlers, tokens and events in turn. `tokens.rb` makes `Ripper.lex` of the tokens. It and the walk began as `Prism::Translation::Ripper` of
+  Prism 2.3.0. A `Ripper` itself has only the variable `@__events`, so a subclass can have any names. To compare it with CRuby's, log all events of many files with both.
 - `Digest` leaves the hash functions to .NET, except RIPEMD-160, which .NET does not have. The class directly below `Digest::Base` decides by its name which one it is.
 - `boule gem` and `boule bundle` run CRuby's RubyGems and Bundler, which are in `src/Boule.StandardLibrary/rubygems` with their files unchanged, and next to `rubylib` in the output.
   Only `boule/original_rubygems.rb` puts them into `$LOAD_PATH`, and takes the small `Gem` away. `rubygems/defaults/boule.rb` has what is different on Boule: where gems go,
@@ -633,6 +642,8 @@ for a million rounds.
   them complete. The source is still there: for `import_methods`, for `--debug`, for a DLL with another stamp, and for the few files that use `eval`
   with a binding or give `class_eval` a string, which cannot be saved. The build lists those. Changing a file in `rubylib` has no effect
   otherwise, so change it in `src` and build.
+- The files of `prism` are in a DLL of their own, `boule.syntax.dll`, and those of RubyGems and Bundler in `boule.rubygems.dll`. Publishing makes no native
+  code for these two, which would be many times as large, so loading them takes longer.
 - The class of a block that has become a loop is only compiled if the loop cannot be used (see "Loops").
 - A `def` is only registered when executed. Its IL is generated (or its type loaded) when a call first resolves to it.
 - Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without

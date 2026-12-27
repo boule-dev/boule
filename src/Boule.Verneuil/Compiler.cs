@@ -1614,6 +1614,7 @@ public sealed class Compiler
         var starts = new List<(int, int)>[2];
         List<InlineBlock> blocks = null;
         var label = Label(s);
+        MethodBuilder large = null; // the ordinary body, if it is large
         foreach (var asy in new[] { false, true })
         {
             var sig = new List<Type> { V, typeof(Proc) };
@@ -1647,9 +1648,24 @@ public sealed class Compiler
                     | MethodImplAttributes.NoInlining
                     | (asy ? MethodImplAttributes.Async : 0)
             );
-            var fn = new Fn(this, mb.GetILGenerator(), asy, s, ef);
+            var g = mb.GetILGenerator();
+            // At each call the async body keeps all that the JIT has not found out to be unused, and in a large method that is
+            // everything: megabytes of code, minutes and gigabytes to make them. So there it only calls the other body, and
+            // Fiber.yield raises a FiberError in that.
+            if (asy && large != null)
+            {
+                for (int i = 0; i <= sig.Count; i++)
+                    g.Emit(Ldarg, (short)i);
+                g.Emit(Call, large);
+                g.Emit(Ret);
+                (tables[1], starts[1]) = ([], []);
+                break;
+            }
+            var fn = new Fn(this, g, asy, s, ef);
             tables[asy ? 1 : 0] = fn.Lines;
             fn.Body(ps, names, simple, body);
+            if (g.ILOffset > LargeMethod)
+                large = mb;
             starts[asy ? 1 : 0] = fn.BlockStarts;
             blocks = fn.InlineBlocks; // both variants have the same ones
         }
@@ -1699,6 +1715,12 @@ public sealed class Compiler
             };
         return r;
     }
+
+    /// <summary>
+    /// In bytes of IL. A `case` with 65 branches that each make four objects is that large. The first call of such a method in a Fiber
+    /// took more than 10 s and 600 MB with an async body.
+    /// </summary>
+    const int LargeMethod = 20_000;
 
     /// <summary>The parameters of a method, and whether it uses a block.</summary>
     internal static string WordsOf(DefNode method)

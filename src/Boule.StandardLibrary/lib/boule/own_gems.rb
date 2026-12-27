@@ -10,7 +10,7 @@ module Boule
     "ipaddr" => ["1.2.8", false], "json" => ["2.18.3", true], "logger" => ["1.7.0", false], "net-http" => ["0.9.1", false],
     "net-protocol" => ["0.2.2", false], "open-uri" => ["0.5.0", false], "open3" => ["0.2.1", false], "openssl" => ["4.0.2", true],
     "optparse" => ["0.8.1", false], "ostruct" => ["0.6.3", false], "pathname" => ["0.4.0", :older], "pp" => ["0.6.3", false], "prettyprint" => ["0.2.0", false],
-    "pstore" => ["0.2.1", false], "psych" => ["5.3.1", :older], "resolv" => ["0.7.2", false], "ruby2_keywords" => ["0.0.5", false],
+    "prism" => ["1.8.2", true], "pstore" => ["0.2.1", false], "psych" => ["5.3.1", :older], "resolv" => ["0.7.2", false], "ruby2_keywords" => ["0.0.5", false],
     "securerandom" => ["0.4.1", false], "set" => ["1.1.2", :older], "shellwords" => ["0.2.2", false], "singleton" => ["0.3.0", false],
     "stringio" => ["3.2.0", true], "strscan" => ["3.1.6", true], "tempfile" => ["0.3.1", false], "time" => ["0.4.2", false],
     "timeout" => ["0.6.0", false], "tmpdir" => ["0.3.1", false], "tsort" => ["0.2.0", false], "uri" => ["1.1.1", false],

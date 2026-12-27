@@ -69,6 +69,19 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
 
     public bool Internal => File == Prelude;
 
+    /// <summary>Whether the async body only calls the ordinary one, as in a very large method. It has no lines then.</summary>
+    public bool OnlyCalls
+    {
+        get
+        {
+            if (Internal || Builtin)
+                return false;
+            if (Volatile.Read(ref sync) == null)
+                Decode();
+            return async.Length == 0 && sync.Length > 0;
+        }
+    }
+
     /// <summary>A method in C#, where one Call method may call another.</summary>
     public bool Builtin => lines == null;
 
@@ -318,6 +331,15 @@ public static class Backtrace
 
     static bool canTellRethrows = true;
 
+    static bool IsAsync(MethodBase m) => m.Name.EndsWith(FrameInfo.AsyncSuffix);
+
+    /// <summary>What keeps the running Fiber from suspending, if it is a method or block that is too large. Null if it is C#.</summary>
+    internal static string TooLargeToSuspend() =>
+        new StackTrace(1, false).GetFrames().Select(f => f.GetMethod()).FirstOrDefault(m => m != null && IsAsync(m)) is { } m
+        && Find(m.DeclaringType) is { OnlyCalls: true } info
+            ? info.Label
+            : null;
+
     /// <summary>The Ruby activations in a .NET stack trace, innermost first, up to the enclosing Fiber's start.</summary>
     public static List<Entry> Raw(StackTrace st, bool fromException)
     {
@@ -331,11 +353,11 @@ public static class Backtrace
                 break;
             if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
                 r.Add(new(native, null, false, 0));
-            else if (Find(t) is { } info)
+            else if (Find(t) is { } info && !(IsAsync(m) && info.OnlyCalls))
             {
                 // ensure and unmatched rescue rethrow, which lists the same activation twice
                 if (!((seam || info.Builtin) && r.Count > 0 && r[^1].Info == info))
-                    r.Add(new(info, t, m.Name.EndsWith(FrameInfo.AsyncSuffix), f.GetILOffset()));
+                    r.Add(new(info, t, IsAsync(m), f.GetILOffset()));
                 seam = false;
             }
             if (fromException && canTellRethrows)

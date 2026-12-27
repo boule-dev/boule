@@ -3,9 +3,12 @@
 ## Prism
 
 `src/Boule.Verneuil/Ast.g.cs` is generated from the `config.yml` of [Prism](https://github.com/ruby/prism) 1.8.2, and
-`eng/build-prism.sh` builds the `libprism` library that ships with Boule. Prism is distributed under this license:
+`eng/build-prism.sh` builds the `libprism` library that ships with Boule. `src/Boule.StandardLibrary/cruby/prism.rb` and `cruby/prism` there are
+its Ruby files, unchanged. `lib/prism/ffi.rb` there is partly from the same version. The files in `lib/ripper` except `events.rb`, `pattern.rb` and `syntax.rb` are from
+Prism 2.3.0, with changes, and `nodes.rb` there is generated from the `config.yml` of 1.8.2. Prism is distributed under this license. Its first line is the one in 1.8.2, the second the one in 2.3.0:
 
 > Copyright 2022-present, Shopify Inc.
+> Copyright 2022-present, Ruby developers
 >
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 >

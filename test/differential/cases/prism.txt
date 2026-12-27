@@ -1,0 +1,27 @@
+### ripper_then_prism
+require "ripper"; require "prism"
+class Ripper; class Node; end; class Location; end; end
+p Ripper.sexp("a.b { c }"), Ripper.lex("a # b").size, Prism.parse("a.b { c }").value.statements.body[0].name, Prism.lex("a # b").value.size
+p Prism.parse("a").value.is_a?(Object), Ripper.ancestors, Prism::Token.instance_methods(false).include?(:value)
+### prism_then_ripper
+require "prism"; require "ripper"
+class Ripper; class Node; end; class Location; end; end
+p Ripper.sexp("a.b { c }"), Ripper.lex("a # b").size, Prism.parse("a.b { c }").value.statements.body[0].name, Prism.lex("a # b").value.size
+p Prism.parse("a").value.is_a?(Object), Ripper.ancestors, Prism::Token.instance_methods(false).include?(:value)
+### prism_parse
+require "prism"
+p Prism::VERSION
+r = Prism.parse("# hi\na = 1\nputs a, b do |x| x + 1 end\n__END__\ndata", filepath: "f.rb", line: 3)
+puts r.value.inspect; p r.success?, r.comments.map(&:slice), r.data_loc.slice, r.value.statements.body[1].location.start_line
+p Prism.lex("a + 'b'").value.map { |t, s| [t.type, t.value, s] }, Prism.parse_comments("a # b").map(&:slice), Prism.parse_lex("a").value.map(&:class)
+r = Prism.parse("a = \nfoo("); p r.errors.map { [it.type, it.message, it.location.start_line] }, r.failure?
+p Prism.parse_success?("a"), Prism.parse_failure?("a ="), Prism.parse("a", scopes: [[:a]]).value.statements.body[0].class, Prism.parse("a", version: "3.4.0").success?
+[->{ Prism.parse("a", version: "2.0") }, ->{ Prism.parse_file("/nowhere/x.rb") }, ->{ Prism.parse_file("/tmp") }].each { it.call rescue p $!.class, $!.message }
+[{ foo: 1 }, { "line" => 1 }, { line: nil, freeze: nil }].each { |options| p Prism.parse("a", **options).success? rescue p $!.class, $!.message }
+p Prism::StringQuery.new("Foo").constant?, Prism::StringQuery.new("foo").local?, Prism::StringQuery.new("foo=").method_name?, Prism::StringQuery.new("1").local?
+p Prism.dump("a").bytesize, Prism.load("a", Prism.dump("a")).value.class, Prism.dump("a").encoding
+class Calls < Prism::Visitor; def names = @names ||= []; def visit_call_node(n) = (names << n.name; super); end
+c = Calls.new; Prism.parse("a.b(c { d })").value.accept(c); p c.names
+require "stringio"; s = StringIO.new("a <<E\n__END__\nE\nb\n__END__\nrest\n"); p Prism.parse_stream(s).value.statements.body.size, s.read
+p Prism::Pattern.new("CallNode[name: :b]").scan(Prism.parse("a.b; c").value).map(&:slice), Prism.parse("a = 'é'").value.location.end_character_offset
+p Prism.parse(__FILE__ ? "\xff".b : "", encoding: "BINARY").errors.size, Prism.lex_compat("a b").value.size

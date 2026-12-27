@@ -1,0 +1,159 @@
+### ripper_sexp
+require "ripper"
+def show(s) = [Ripper.sexp(s), Ripper.sexp_raw(s)].each { p it }
+["a = 1; b(a, *c, d: 2, &e)", "def f(a, b = 1, *c, d, e:, g: 2, **h, &i) = a", "x ? y : z", "a&.b ||= c", "%w[a b #{c}]; %W[a #{b}c]; %i[a b]; %I[a #{b}]",
+ "<<~A\n  x\n    \#{y}\n  z\nA\n", "case [1, {a: 2}] in [Integer => a, {b:}] if a then 1 else 2 end", "case a when 1, *b then 2 end", "class A < B; include C; end",
+ "class << self; def x; end; end", "begin; a; rescue B, C => e; d; else f; ensure g; end", "a, (b, *c), d.e = 1, 2", "-> (x; y) { x }", "f { |a, (b, c), *d| }; g { _1 }; h { it }",
+ "/a\#{b}/mx =~ c", "a if b; c while d; begin; e; end until f", "for a, b in c do d end", "undef a, :b; alias c d; alias $e $f", "BEGIN { a }; END { b }",
+ "`ls \#{a}`; ?a; :\"b\#{c}\"; 1r + 2i - -3.0", "return 1, 2; yield a; super; super(1); redo", "a[1, 2] += 3; a::B = 4; ::C", "p(...)", "", "# only a comment", "a rescue b", "not a and b or !c",
+ "__FILE__; __LINE__; __ENCODING__", "a = b = 1, 2", "private def x = 1", "f a do |b| c end", "a in {b: 1 | 2, **nil}; a => [*, 3, *]"].each { show it }
+### ripper_semicolons
+# where Ripper sees an empty statement before the first one
+require "ripper"
+bodies = ["x", ";x", "\nx", "\n;x", ";;x", ";\nx", "\n\nx", "\n;;x", " # c;\nx", " # c\n;x", "; # c\nx", "\n# c\n;x", ";# a\n# b;\n;x", "\n=begin\n;\n=end\nx", "\r\nx", ";\r\n;x"]
+heads = [["if a", "end"], ["if a then", "end"], ["unless a", "end"], ["while a", "end"], ["until a do", "end"], ["for a in b", "end"], ["case a when b", "end"], ["case a when b then", "end"],
+  ["case a; in b", "end"], ["case a; in b then", "end"], ["def m", "end"], ["def m()", "end"], ["def m(a)", "end"], ["def m a", "end"], ["class A", "end"], ["class A < B", "end"], ["class << a", "end"],
+  ["module A", "end"], ["begin", "end"], ["begin; rescue", "end"], ["begin; rescue A", "end"], ["begin; rescue A then", "end"], ["begin; ensure", "end"], ["if a; b; else", "end"], ["m {", "}"], ["m { |a|", "}"],
+  ["m do", "end"], ["m do |a|", "end"], ["->{", "}"], ["(", ")"], ["", ""], ["BEGIN {", "}"], ["\"\#{", "}\""], ["def m; rescue; else", "end"]]
+heads.each do |head, tail|
+  puts head
+  bodies.each { |body| puts Ripper.sexp("#{head}#{body.start_with?("x") ? " " : ""}#{body}\n#{tail}").inspect }
+end
+### ripper_lex
+require "ripper"
+["def m(a) nil end", "a = <<A + <<~B # x\n a\n\#{b}\nA\n  c\nB\nd # e\n  # f\n  .g\n", "class A # b\n  # c\n\n  # d\n  e\nend\n", "alias a b\nundef c\n:d if e\n", "/a/ =~ b\n/\#{c}/x\n",
+ "a \\\n  b\n", "%w[a\n b]\n", "=begin\nx\n=end\na\n__END__\nb\n", "\uFEFFa = 1 # é\n", "x = [1, # a\n  2]\n", "{a: 1, \"b\": 2}\n", "a # b\n&& c\n", "  "].each do |s|
+  puts "#{s.inspect}:"
+  Ripper.lex(s).each { p it }
+  p Ripper.tokenize(s).join == s
+end
+### ripper_unfinished
+require "ripper"
+p Ripper.sexp("a ="), Ripper.sexp_raw("def"), Ripper.tokenize("def a(1"), Ripper.new("1 +").tap(&:parse).error?
+begin; Ripper.lex("a b c 1 2", raise_errors: true); rescue SyntaxError => e; p e.class; end
+### ripper_string_parts
+require "ripper"
+["\"a\#$%b\"", "/[!\#$%]/", "'a\#$%'", "%W[a\#$%b \#{c}\#@ d]", "\"\\\#$%\\n\#$% \#{a}\"", "<<A\nx \#$% \#{y}\nz\nA\n", "<<'A'\nx \#$%\nA\n",
+ "<<~A\n  x \#$% y\n    \#{z}\nA\n", "f <<~X\n  a\n  \#{b}\nX\n", "f <<~X\n    a\n  \#{b} \#{c}\n\n  \#$c d\nX\n", "f <<~X\n\#{b}\n  a\nX\n", "f <<~X\n\t\#{b}\n\t a\nX\n",
+ "<<~A\na \\\n  b\#{c}d \\\n  e\\\\\n  f\nA\n", "<<-A\na \\\n b\#{c}d \\\n e\nf \\\ng\nA\n", "<<~'A'\na \\\n b\nA\n", "<<~A\n  \\\n  a\nA\n", "<<~A\n  a \\\n  \#{b}\\\n  c\nA\n",
+ "[:Vπ, :πV, :V=]", "alias :a :b; undef :\"a\" , c", "alias $a $b", "yield 1", "proc { break }", "while 1; break; end"].each do |source|
+  p Ripper.sexp(source), Ripper.sexp_raw(source), Ripper.lex(source)
+end
+### ripper_encodings
+require "ripper"
+def strings(x) = x.is_a?(Array) ? x.flat_map { |y| strings(y) } : x.is_a?(String) ? [[x, x.encoding]] : []
+["# encoding: binary\nx = 'é' # é", "x = 'é'".b, "# encoding: euc-jp\nx = '\xA4\xA2'", "# encoding: us-ascii\nx = 'a'"].each do |source|
+  p strings(Ripper.sexp(source)), strings(Ripper.lex(source)), Ripper.lex(source).map(&:first), source.encoding
+end
+[nil, 1, :a, Object.new].each { |x| %i[sexp lex tokenize new].each { |m| Ripper.send(m, x) rescue p $!.class, $!.message } }
+### ripper_events
+require "ripper"
+class Names < Ripper
+  attr_reader :names
+  def on_ident(name) = ((@names ||= []) << [name, lineno, column]; name)
+  def on_def(name, parameters, body) = [:def, name]
+  def on_program(statements) = :done
+  def on_magic_comment(name, value) = p([name, value])
+  def on_heredoc_dedent(value, width) = p([value, width])
+end
+n = Names.new("# frozen_string_literal: true\ndef a(b)\n  c <<~X\n    y\n  X\nend", "n.rb", 5); p n.parse, n.names, n.filename, n.error?
+class Upper < Ripper::Filter
+  def on_kw(token, data) = data << token.upcase
+  def on_default(event, token, data) = data << token
+  def on_comment(token, data) = data << "(#{lineno}:#{column} #{state})"
+end
+puts Upper.new("def a # hi\n  true\nend\n").parse(+"")
+class Builder < Ripper::SexpBuilderPP; end
+p Builder.new("a.b(1)").parse
+p Ripper.slice("a = foo(1)", "ident $(lparen int)", 1), Ripper.token_match("a + b", "ident sp op").string
+p Ripper::PARSER_EVENTS.size, Ripper::SCANNER_EVENTS.size, Ripper::EVENTS.sort.take(5), Ripper::Version, Ripper.lex_state_name(3), Ripper::EXPR_VALUE
+s = +"  \t  a"; p Ripper.dedent_string(s, 9), s
+p Ripper.lex("a")[0][3].allbits?(Ripper::EXPR_CMDARG), Ripper::Lexer.new("a b").parse.map(&:tok), Ripper::Lexer.new("a =").tap(&:parse).errors.any?
+require "stringio"; p Ripper.sexp(StringIO.new("a\nb")), Ripper.instance_method(:parse).arity
+p Class.new(Ripper).new("a").respond_to?(:on_ident), Ripper.private_method_defined?(:on_ident)
+### ripper_alone
+# a part of the class of its own, and nothing else that shows
+require "ripper"
+p defined?(Prism), Ripper.ancestors, Ripper.constants.sort, Ripper::Filter.superclass
+p((Ripper::Syntax rescue $!.class))
+puts [[1, "é = 1"], [-3, "a\nb"], [40, "x\n"]].map { |line, code| [Ripper.sexp(code, "f", line), Ripper.lex(code, "f", line).map(&:first)].inspect }
+p Ripper.sexp("0x1_0000_0000_0000_0000 + 1.5e3 - 3ri; " + "a" * 300 + " = 1").dig(1, 0, 3), Ripper.sexp("x" * 70_000 + "\n;b").dig(1, 1)
+s = "a".freeze; Ripper.sexp(s); Ripper.lex(s); p s
+%i[sexp lex tokenize].each { |m| Ripper.__send__(m, "a = 1".encode("UTF-16LE")) rescue p $!.class, $!.message }
+### ripper_event_order
+# every event in the order of CRuby, the tokens with their places
+require "ripper"
+class Log < Ripper
+  attr_reader :log
+  SCANNER_EVENTS.each { |name| define_method("on_#{name}") { |text| (@log ||= []) << "#{name}(#{text.dump[1..-2]} #{lineno}:#{column})"; name } }
+  PARSER_EVENTS.each { |name| define_method("on_#{name}") { |*values| (@log ||= []) << "#{name}(#{values.flatten.join(" ")})"; name } }
+end
+["[1].x { next }", "a ? foo : b", "class @a::B;end", "class a::B;end", "class a.b::B;end", "module self::B;end", "class self::B::C;end", "class A::B;end", "nil::A",
+ "self::A=1", "@a::A=1", "A::B=1", "f(a,)", "f(a: 1,)", "f(a,b: 1,)", "f(*a,)", "{a: 1,}", "{a: 1,\n}", "[a,]", "[a: 1,]", "[*a,]", "a[1,]", "a[1,]=2", "f(a: 1,\n)",
+ "f(a, # c\n)", "x.a X do end", "x.a.b do end.c X {1}", "super {1}", "super(1) {2}", "super 1 do 2 end", "super() {}", "super do end", "yield()", "yield(1)", "yield",
+ "yield 1", "yield [1]", "(a,b),c=1", "((a,b),c)=1", "a,(b,c)=1", "(a,b)=1", "a,*b,(c,d)=1", "for (a,b) in c do end", "for a,(b,c) in c do end",
+ "def f((a,b),(*c,d),(e,(f,*g)))end", "x{|(a,b),(*c,d),(e,(f,*)),*g|}", "x{|a,|}", "x{|a=nil,b=@c,d=e,f=1|}", "x{|a:nil,b:@c,d: e|}", "->(a=nil,b:@c){}", "x{|*a,b;c,d|}",
+ "case a\nin [b,c] then 1\nin {d:,e: f} then 2\nin [g,*h,i]\n3\nin X(y) then 4\nin x if y\nin nil|1 => z\nin 1.. then 5\nin ^b then 2\nin ^@b then 2\nin ^(1+2) then 3\nin {a:, **nil}\nin {a:, **r}\nin X[a]\nin [*,x,*]\nin a,\n 1\nin A::B\nin 'x'\nin \"y\": 1\nelse 6 end",
+ "a => b", "a => {b:}", "a in b\nc", "a in [b]\nc", "a => b,c", "if a in b then 1 end", "a = <<~X\nX\n", "a = <<~X\n  b \#{c}\n    d\nX\n", "f(<<A, <<B)\na\nA\nb\nB\n",
+ "<<~`A`\n x\nA\n", "<<-A.b\n  x\n  A\n", "a <<~X do\n b\nX\n c\nend", "def a.b = 1", "def a() = b 1", "def a = begin; 1; end", "private def a = 1\n",
+ "def a(...) = b(...)", "def a(*, **, &) = b(*, **, &)", "def a(b, ...)\nb(b, ...)\nend", "def self.a;end", "def (a).b;end", "def @a.b;end", "a rescue b", "a = b rescue c",
+ "a += b rescue c", "begin; a; rescue; b; else; c; ensure; d; end", "begin;rescue A, *B => e then;end", "begin;rescue *A;end", "begin;rescue A,B;end",
+ "def a\n1\nrescue => @b\n2\nend", "a ? b : c", "a&.b", "a&.b = 1", "a::b", "a::b 1", "a.()", "a::()", "a.b += 1", "a[1] ||= 2", "A::B ||= 1", "::A ||= 2", "::A = 1",
+ "-> {}", "->(a) do end", "-> a, b { a }", "!a", "not a", "not(a)", "not()", "-a", "-1", "a !~ b", "defined? a", "defined?(a)", "undef a, :b", "alias a b", "alias $a $b",
+ "BEGIN{a}\nb", "END{a}\nb", "__END__\nx", "a\n__END__\nx", "%w[a b]", "%w[]", "%w[ a\n b ]", "%W[a\#{b}c d]", "%i[a b]", "%I[a \#{b}]", "%w[a\nb].c", "/a\#{b}/x", "//",
+ "`a\#{b}`", "%q(a)", "'a' \"b\" 'c'", "\"a\" \\\n\"b\"", "?a", "\"\#@a \#$b \#@@c\"", "\"\"", "''", ":\"a\#{b}\"", ":\"\"", "%s(a)", "{\"a\": 1, \"b\#{c}\": 2}",
+ "while a do b end", "while a\nb end", "until a; end", "a while b", "begin;a;end while b", "a until b", "loop do break 1, 2 end", "return", "return 1", "return 1, 2",
+ "return a b do end", "retry", "a\n  .b\n  # c\n  .d\n", "a # x\n  .b\n", "a\n  # c\n\nb\n", "a\n# c\n  # d\nb", "a\n=begin\nx\n=end\nb\n", "a &&\nb", "a\n  && b",
+ "a\n  # x\n  || b\n", "if a # c\nb\nend # d\n", ";;a;;b;;", "class A;;b;end", "def a;;b;;end", "begin;;end", "(;a)", "(a;)", "()", "((a))", "a b, c do |d| e end",
+ "a b { c }, d", "a(b) { |c| d }.e f do g end", "a b: 1 do end", "p(a b)", "puts [1].map { |x| x }, 2", "a, b = c, d", "a, b = *c", "a = *b, c", "a = 1, 2",
+ "a.b, c[1], D, @e = 1", "a = b = c", "a = b c", "1.2r + 3i", "$1; $~; __FILE__; __LINE__; __ENCODING__", "case\nwhen a then b\nwhen c, *d\ne\nelse\nend",
+ "case a; when 1; end", "if a then elsif b then c else end", "unless a; b; else c; end", "a if b unless c", "class << self; a; end", "class A < B\nend",
+ "class A < B; c; end", "module A; end", "a..b", "a..", "(..a)", "a...b", "if a..b then end", "{**a}", "{a:, b:}", "{a => b}", "f(**a)", "f(&a)", "f a, &b", "a.b c, &d",
+ "f(a => b)", "f a => b", "x = y {}", "it", "a.b { }.c", "a = if b then c end\n"].each { |source| log = Log.new(source); log.parse; puts source.inspect, log.log.join(" ") }
+### ripper_subclass
+# a subclass can have any names of its own
+require "ripper"
+code = "a\n b(1) { |x| x.y 2 }\nclass C; def m(z) = z; end\n"
+expected = Ripper::SexpBuilder.new(code).parse
+p %i[visit bounds result source run walk order reduce call dispatch warn tokens node location value values error handler].reject { |name|
+  Class.new(Ripper::SexpBuilder) { define_method(name) { |*| :own } }.new(code).parse == expected
+}
+p %i[@source @result @lineno @column @state @token @done @handler @reductions @error @parser].reject { |name|
+  Class.new(Ripper::SexpBuilder) { define_method(:initialize) { |*a| super(*a); instance_variable_set(name, :own) } }.new(code).parse == expected
+}
+class Seen < Ripper
+  def on_ident(name) = p([name, lineno, column, state, token, error?, end_seen?])
+  def on_vcall(name) = p([:vcall, lineno, column, state])
+  def on_sp(text) = p([:sp, text])
+  def on_nl(text) = p([:nl, lineno, column])
+  def on___end__(text) = p([text, end_seen?])
+  def on_arg_ambiguous(text) = p([:ambiguous, text, lineno, column])
+  def on_magic_comment(name, value) = p([name, value, lineno])
+  def on_comment(text) = p([text, lineno])
+  def warning(format, *values) = p([format, *values])
+end
+s = Seen.new("# a: b\nc -1 # d\ne &f\ng.h\n__END__\ni\n")
+p [s.lineno, s.column, s.state, s.token, s.encoding, s.error?, s.end_seen?], s.parse, [s.lineno, s.column, s.state, s.token, s.encoding, s.error?, s.end_seen?], s.parse
+p s.yydebug, s.yydebug = 1, s.yydebug, s.debug_output == $stdout, s.debug_output = $stderr, s.debug_output == $stderr
+p Ripper.new("yield").tap(&:parse).error?, Ripper.new("next").parse, Ripper::SexpBuilder.new("yield(1); redo; retry").parse, Ripper.sexp("yield(1)")
+["# coding: nonsense\n1", "#!ruby\n# é encoding: b-c d\n1"].each { |c| %i[sexp lex].each { |m| Ripper.__send__(m, c) rescue puts $!.class, $!.message } }
+p Ripper.lex("a\n  && b\n\tor c\n  # d\n\n"), (Ripper.coerce_source("a") rescue $!.class), (Ripper.allocate.parse rescue $!.message)
+begin; Class.new(Ripper) { def on_ident(name) = raise("in the handler") }.new("a").parse; rescue => e; p e.message; end
+
+### ripper_changed_builder
+# a handler that a program replaces is called, wherever it is defined
+require "ripper"
+%i[sexp sexp_raw].each { |m| p Ripper.__send__(m, "\uFEFFa = 1; b\nc") }
+def seen = ($seen = []).tap { yield }
+public_handler = Module.new { def on_sp(text) = ($seen << text; super) }
+private_handler = Module.new { private def on_comment(text) = ($seen << text; super) }
+[Ripper::SexpBuilder, Ripper::SexpBuilderPP].each do |builder|
+  p seen { builder.new("a # b").extend(public_handler, private_handler).parse }
+  p seen { b = builder.new("a b"); class << b; private def on_sp(text) = ($seen << text; super); end; b.parse }
+end
+class Ripper::SexpBuilder
+  def on_sp(text) = ($seen << text; super)
+  def on_ident(text) = [text, state.to_i, lineno, token]
+end
+Ripper::SexpBuilderPP.prepend(private_handler)
+p seen { p Ripper.sexp_raw("a b") }, seen { p Ripper.sexp("a # b") }

@@ -227,8 +227,8 @@ public sealed class FiberYield : MN
     public override Value CallN(Value s, Proc b, Value[] a) =>
         throw Err(
             CFiberError,
-            CurFiber == null
-                ? "can't yield from root fiber"
+            CurFiber == null ? "can't yield from root fiber"
+                : Backtrace.TooLargeToSuspend() is { } label ? $"can't yield in '{label}', which is too large for that; divide it into smaller methods"
                 : "can't yield across a native (non-async) frame"
         );
 
