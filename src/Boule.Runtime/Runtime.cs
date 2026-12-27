@@ -628,6 +628,8 @@ public enum Vis : byte
 [StackTraceHidden]
 public abstract class Code
 {
+    /// <summary>The def that it was compiled from, unless it came from a DLL.</summary>
+    public object Def;
     public RClass DefTarget;
     public Vis DefVis;
     public bool ModFunc;
@@ -2377,6 +2379,10 @@ public static partial class RT
             return e.T;
         return Poly(s, r, c, e);
     }
+
+    /// <summary>Whether a method comes from a def that has become part of its caller.</summary>
+    [MethodImpl(256)]
+    public static bool Runs(Code m, object def) => m.Def == def;
 
     [MethodImpl(8)]
     static Code Poly(Site s, Value r, RClass c, Entry e)

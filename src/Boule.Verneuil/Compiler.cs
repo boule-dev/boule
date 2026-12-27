@@ -243,7 +243,70 @@ public sealed class Compiler
         public ModuleBuilder M;
         public int N;
         public System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc; // only when a PDB is wanted
+
+        /// <summary>Other files, whose methods have become part of this code.</summary>
+        public readonly Dictionary<string, System.Diagnostics.SymbolStore.ISymbolDocumentWriter> Others = new();
         public LateBlocks Late;
+
+        /// <summary>For a DLL, the methods that can become part of others in the same file.</summary>
+        public Dictionary<string, List<KnownMethod>> Known;
+
+        /// <summary>For a DLL, the classes of methods, some before they are compiled.</summary>
+        public Dictionary<DefNode, TypeBuilder> Methods = new();
+    }
+
+    /// <summary>The methods that can become part of this code, null for those that all files share.</summary>
+    internal Dictionary<string, List<KnownMethod>> Known => mod.Known;
+
+    internal string UnitLabel => unitLabel;
+
+    /// <summary>The class of a method, for code that has to recognise it.</summary>
+    internal TypeBuilder ClassOf(DefNode d)
+    {
+        if (!mod.Methods.TryGetValue(d, out var t))
+        {
+            t = mod.Methods[d] = NewType(d.name, null);
+            Types.Remove(t); // whoever compiles the method completes it
+        }
+        return t;
+    }
+
+    /// <summary>A def in code that is left out is never compiled, but something may ask for its class.</summary>
+    void CompleteMethods()
+    {
+        foreach (var t in mod.Methods.Values.Where(t => !t.IsCreated()))
+            t.CreateType();
+    }
+
+    readonly Dictionary<Node, string> files = new(); // where code is from, if not from File
+
+    /// <summary>Adds the scopes of a method that becomes part of this code.</summary>
+    internal void AddCallee(DefNode copy, KnownMethod method)
+    {
+        var outer = unit;
+        unit = copy;
+        Walk(copy, null);
+        unit = outer;
+        Sc[copy].Label = method.Label;
+        if (method.File == File)
+            return;
+        void Search(Node n)
+        {
+            if (Sc.ContainsKey(n))
+                files[n] = method.File;
+            n.Kids(Search);
+        }
+        Search(copy);
+    }
+
+    internal void RemoveCallee(DefNode copy)
+    {
+        void Remove(Node n)
+        {
+            Sc.Remove(n);
+            n.Kids(Remove);
+        }
+        Remove(copy);
     }
 
     /// <summary>
@@ -260,6 +323,12 @@ public sealed class Compiler
     Node late;
     string lateName;
 
+    readonly Dictionary<Node, FieldBuilder> lateBlocks = new();
+
+    /// <summary>Such a block of a program that is compiled from source.</summary>
+    internal FieldBuilder LateBlockField(Node block) =>
+        lateBlocks.TryGetValue(block, out var f) ? f : lateBlocks[block] = Const(new AstBlock(this, block));
+
     /// <summary>The name of a class that the DLL gets for such a block.</summary>
     internal string LateBlockName(Node block)
     {
@@ -273,7 +342,7 @@ public sealed class Compiler
     Compiler ForLateBlock(Node block) =>
         new()
         {
-            File = File,
+            File = files.GetValueOrDefault(block, File),
             enc = enc,
             mod = mod,
             unit = unit,
@@ -308,12 +377,14 @@ public sealed class Compiler
             return null;
         var name = sname + ".blocks";
         var (assembly, module) = NewModule(name, mod.Late);
+        (module.Known, module.Methods) = (mod.Known, mod.Methods);
         for (int i = 0; i < blocks.Count; i++) // these can have more
         {
             var c = blocks[i].From.ForLateBlock(blocks[i].Block);
             (c.mod, c.lateName) = (module, blocks[i].Name);
             c.Run(blocks[i].Block);
         }
+        CompleteMethods();
         var bytes = new MemoryStream();
         using (var packed = new System.IO.Compression.BrotliStream(bytes, System.IO.Compression.CompressionLevel.SmallestSize))
             AssemblyWriter.Write((PersistedAssemblyBuilder)assembly, packed, name, pdb, publicReferences: true);
@@ -347,26 +418,32 @@ public sealed class Compiler
     internal bool IsRefined(Node scope) => Refined || refinedParts?.Contains(scope) == true;
     internal TypeBuilder TopT;
 
-    internal string SubUnit(DefNode d, string label) =>
-        (string)
-            (
-                (Holder)
-                    new Compiler
-                    {
-                        File = File,
-                        enc = enc,
-                        mod = mod,
-                        unit = d,
-                        unitLabel = label,
-                        save = save,
-                        debug = debug,
-                        exact = exact,
-                        library = library,
-                        Refined = IsRefined(d),
-                        ScopedBlocks = ScopedBlocks,
-                        KeepsAll = KeepsAll,
-                    }.Run(d)
-            ).O2;
+    /// <summary>Compiles a method into a DLL, once for both variants of the code around it, and returns the name of its class.</summary>
+    internal string SubUnit(DefNode d, string label)
+    {
+        if (!subUnits.TryGetValue(d, out var name))
+        {
+            var c = new Compiler
+            {
+                File = File,
+                enc = enc,
+                mod = mod,
+                unit = d,
+                unitLabel = label,
+                save = save,
+                debug = debug,
+                exact = exact,
+                library = library,
+                Refined = IsRefined(d),
+                ScopedBlocks = ScopedBlocks,
+                KeepsAll = KeepsAll,
+            };
+            subUnits[d] = name = (string)((Holder)c.Run(d)).O2;
+        }
+        return name;
+    }
+
+    readonly Dictionary<DefNode, string> subUnits = new();
 
     public static Code CompileUnit(Compiler from, DefNode d, string label, bool refined)
     {
@@ -385,6 +462,8 @@ public sealed class Compiler
                 KeepsAll = from.KeepsAll,
             };
             var r = (Code)((Holder)c.Run(d)).O2;
+            if (!refined && !from.ScopedBlocks)
+                r.Def = d;
             EmitMs += w.Elapsed.TotalMilliseconds;
             return r;
         }
@@ -774,12 +853,19 @@ public sealed class Compiler
                 )
             );
         if (pdb && sourcePath != "")
-            mod.Doc = mod.M.DefineDocument(
-                System.IO.File.Exists(sourcePath) ? Path.GetFullPath(sourcePath) : sourcePath, // code from a string has any name
-                new Guid("4d5b5a3c-0a0d-4a8e-9a54-7c1f2f0a9e01") // "Ruby"; debuggers only use it to pick a highlighter
-            );
+            mod.Doc = Document(mod.M, sourcePath);
         return (ab, mod);
     }
+
+    static System.Diagnostics.SymbolStore.ISymbolDocumentWriter Document(ModuleBuilder m, string path) =>
+        m.DefineDocument(
+            System.IO.File.Exists(path) ? Path.GetFullPath(path) : path, // code from a string has any name
+            new Guid("4d5b5a3c-0a0d-4a8e-9a54-7c1f2f0a9e01") // "Ruby"; debuggers only use it to pick a highlighter
+        );
+
+    /// <summary>The file of a method that has become part of this code, for the PDB.</summary>
+    internal System.Diagnostics.SymbolStore.ISymbolDocumentWriter DocumentOf(string path) =>
+        mod.Others.TryGetValue(path, out var d) ? d : mod.Others[path] = Document(mod.M, path);
 
     RBasic Run(Node root)
     {
@@ -805,6 +891,12 @@ public sealed class Compiler
         if (late == null)
         {
             K = M.DefineType("K$" + n++, TypeAttributes.Public | TypeAttributes.BeforeFieldInit);
+            if (root is ProgramNode methods && CanHaveLoops && !InPrelude)
+            {
+                if (save != null)
+                    mod.Known = new();
+                KnownMethod.Note(methods, File, mod.Known);
+            }
             FindScopes(root);
         }
         else // many of these can be needed, and each class costs about 0.4 ms, so this one has the constants in it
@@ -850,6 +942,8 @@ public sealed class Compiler
             if (t == top.Item1)
                 tt = ct;
         }
+        if (root is ProgramNode)
+            CompleteMethods();
         var kt = K.CreateType();
         if (save != null)
         {
@@ -1477,9 +1571,14 @@ public sealed class Compiler
                         ? new[] { typeof(M0), typeof(M1), typeof(M2), typeof(M3) }[np]
                         : typeof(MN)
             );
-        var t = node == late ? K : NewType(name, bt);
+        TypeBuilder t;
         if (node == late)
-            t.SetParent(bt);
+            t = K;
+        else if (save != null && node is DefNode method)
+            Types.Add(t = ClassOf(method));
+        else
+            t = NewType(name, bt);
+        t.SetParent(bt);
         var cb = t.DefineDefaultConstructor(MethodAttributes.Public);
         if (!simple)
         { // arity
@@ -1742,6 +1841,7 @@ sealed partial class Fn
             Res,
             Pend,
             Outer; // $! to restore when leaving, in the code that handles an error
+        public int? Depth; // how much of cx is still there after a break, if not all around this
         public List<(int, Label, LocalBuilder)> J = new();
     }
 
@@ -1763,6 +1863,7 @@ sealed partial class Fn
     public Fn(Compiler c, ILGenerator il, bool a, Scope sc, FieldBuilder e)
     {
         C = c;
+        ownFile = c.File;
         g = il;
         A = a;
         s = root = sc;
@@ -1784,12 +1885,16 @@ sealed partial class Fn
         line = at;
         Lines.Add((g.ILOffset, at));
         // a PDB can hold no larger lines or columns
-        if (C.Doc != null && at < 0xfeefee)
+        if (C.Doc is { } doc && at < 0xfeefee)
+        {
+            if (FileHere is { } other)
+                doc = C.DocumentOf(other);
             if (at == (n?.Line ?? 0) && n.EndCol < 0x10000)
-                g.MarkSequencePoint(C.Doc, at, n.Col, at, n.EndCol);
+                g.MarkSequencePoint(doc, at, n.Col, at, n.EndCol);
             // the place of a call in an expression over several lines: right for stack traces, an extra stop for a debugger
             else if (!C.ForStepping)
-                g.MarkSequencePoint(C.Doc, at, 1, at, 2);
+                g.MarkSequencePoint(doc, at, 1, at, 2);
+        }
         g.Emit(Nop);
     }
 
@@ -1820,10 +1925,21 @@ sealed partial class Fn
 
     void I(int i) => g.Emit(Ldc_I4, i);
 
-    void Self() => g.Emit(Ldarg_1);
+    void Self()
+    {
+        if (callee != null)
+            L(callee.Self);
+        else
+            g.Emit(Ldarg_1);
+    }
 
     void Home()
     {
+        if (callee != null)
+        {
+            L(callee.Home);
+            return;
+        }
         g.Emit(Ldarg_0);
         if (root.Block)
             R("BlockHome");
@@ -1866,6 +1982,11 @@ sealed partial class Fn
 
     void Blk()
     {
+        if (callee != null)
+        {
+            MakeBlock();
+            return;
+        }
         if (root.Block)
         {
             g.Emit(Ldarg_0);
@@ -3634,7 +3755,7 @@ sealed partial class Fn
         if (LoopIx() is >= 0 and var i)
         {
             St(cx[i].Res);
-            JumpOut(i + 1, cx[i].Brk);
+            JumpOut(cx[i].Depth ?? i + 1, cx[i].Brk);
         }
         else
         {
@@ -3726,6 +3847,13 @@ sealed partial class Fn
     /// <summary>Returns the value on the stack.</summary>
     void RetV()
     {
+        if (callee != null)
+        {
+            St(callee.Result);
+            JumpOut(callee.Depth, callee.End);
+            Dead();
+            return;
+        }
         if (!root.Block && Compiler.IsInMethod(root))
             R("LeaveBody");
         if (!root.Block || root.Lam)
@@ -5834,7 +5962,7 @@ sealed partial class Fn
         if (late && (C.Lazy || C.Saving))
         {
             if (C.Lazy)
-                K(new AstBlock(C, b));
+                g.Emit(Ldsfld, C.LateBlockField(b));
             else
                 g.Emit(Ldsfld, C.Const(new SavedBlock(C.LateBlockName(b), default)));
             if (C.Sc[b].NextEnv() is { } around)
@@ -5867,7 +5995,10 @@ sealed partial class Fn
         }
         Self();
         Home();
-        Blk();
+        if (callee != null && (Compiler.PartsOf(b).Body is not { } body || !HasRet(body))) // then it does not use the block of the method
+            g.Emit(Ldnull);
+        else
+            Blk();
         R(C.ScopedBlocks || C.Sc[b].Refined || C.Sc[b].Defines ? "InitProcIn" : "InitProc");
     }
 
@@ -5891,6 +6022,19 @@ sealed partial class Fn
             St(t);
             g.Emit(Br, ok);
             g.MarkLabel(up);
+        }
+        if (callee is { Block: not null, Breaks: true } m) // out of the block that it was given
+        {
+            var on = g.DefineLabel();
+            L(t);
+            L(m.Block);
+            R("UnwFor");
+            g.Emit(Brfalse, on);
+            L(t);
+            R("UnwVal");
+            St(m.Result);
+            JumpOut(m.Depth, m.End);
+            g.MarkLabel(on);
         }
         var sv = T();
         L(t);
@@ -5979,6 +6123,11 @@ sealed partial class Fn
 
     void Guard(LocalBuilder p, bool brk, Action call, bool sup = false)
     {
+        if (callee is { HasBlock: true })
+        {
+            GuardBlock(callee, () => Guard(p, brk, call, sup));
+            return;
+        }
         bool u = unw || sup && p == null;
         if (!brk)
         {
@@ -6025,6 +6174,11 @@ sealed partial class Fn
 
     void CallE(CallNode c)
     {
+        if (callee != null && c == callee.Pass)
+        {
+            Loop(c, callee);
+            return;
+        }
         if (C.Plan.Expands(c.block) && !(c.block is BlockArgumentNode && s.Refined))
         {
             Loop(c);
@@ -6338,6 +6492,11 @@ sealed partial class Fn
     void Yield(YieldNode y)
     {
         var av = (y.arguments as ArgumentsNode)?.arguments ?? [];
+        if (callee != null)
+        {
+            YieldInPlace(y, av);
+            return;
+        }
         var p = g.DeclareLocal(typeof(Proc));
         if (av.Length <= 3 && !av.Any(x => x is SplatNode or KeywordHashNode))
         {

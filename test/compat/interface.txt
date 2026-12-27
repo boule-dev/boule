@@ -1,4 +1,4 @@
-interface 17, oldest 1
+interface 18, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void

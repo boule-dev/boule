@@ -95,46 +95,62 @@ sealed partial class Fn
         St(i);
     }
 
-    /// <summary>A call with a block as a loop, and as a call for when that would not do the same.</summary>
-    void Loop(CallNode c)
+    /// <summary>
+    /// A call with a block as a loop, or as the code of the method that it probably finds, and as a call for when that would not do the same.
+    /// </summary>
+    /// <param name="from">If the call passes on the block of the method that it is in, which has become part of this one.</param>
+    void Loop(CallNode c, Callee from = null)
     {
+        var block = from?.Given ?? c.block;
+        Node key = from == null ? block : c; // both calls have the same block
         int at = c.MsgLine != 0 ? c.MsgLine : c.Line;
         bool own = c.receiver == null || (c.Flags & CallNodeFlags.IGNORE_VISIBILITY) != 0;
         if (c.receiver == null)
             Self();
         else
             E(c.receiver);
-        var r = Shared(c.block, "receiver");
+        var r = Shared(key, "receiver");
         St(r);
         var ts = ((c.arguments as ArgumentsNode)?.arguments ?? [])
             .Select(
                 (n, i) =>
                 {
                     E(n);
-                    var t = Shared(c.block, "argument" + i);
+                    var t = Shared(key, "argument" + i);
                     St(t);
                     return t;
                 }
             )
             .ToArray();
         Mark(at);
-        var kind = RT.LoopMethods[c.name];
-        var site = C.LoopSite(c.block, c.name, own);
+        var kind = RT.LoopMethods.GetValueOrDefault(c.name);
+        bool isLoop = from != null || C.Plan.IsLoop(block);
+        var site = C.LoopSite(key, c.name, own);
+        var method = from == null ? C.Plan.CalleeOf(block) : null;
+        if (!isLoop)
+        {
+            var value = Shared(key, "result");
+            CallMethod(c, method, site, own, r, ts, value);
+            L(value);
+            FreeShared(ts);
+            FreeShared(value, r);
+            return;
+        }
 
         // the addresses of these are taken, so the JIT would keep them in memory: the loop uses copies
-        bool hash = LoopPlan.TakesHash(c);
+        bool hash = LoopPlan.TakesHash(c, block);
         LocalBuilder a0 = g.DeclareLocal(typeof(RArray)),
             h0 = hash ? g.DeclareLocal(typeof(RHash)) : null,
             i0 = Long(),
             n0 = Long();
-        LocalBuilder a = Shared(c.block, "a", typeof(RArray)),
-            h = hash ? Shared(c.block, "h", typeof(RHash)) : null,
-            i = Shared(c.block, "i", typeof(long)),
-            n = Shared(c.block, "n", typeof(long)),
-            res = Shared(c.block, "result");
+        LocalBuilder a = Shared(key, "a", typeof(RArray)),
+            h = hash ? Shared(key, "h", typeof(RHash)) : null,
+            i = Shared(key, "i", typeof(long)),
+            n = Shared(key, "n", typeof(long)),
+            res = Shared(key, "result");
         // the typed version of a loop around this one leaves the call to the ordinary version
-        bool leaves = typed is { IsTyped: true } && typed.Plan.IsPlace(c.block);
-        var call = leaves ? Exit(c.block, Spot.Call) : g.DefineLabel();
+        bool leaves = typed is { IsTyped: true } && typed.Plan.IsPlace(block);
+        var call = leaves ? Exit(block, Spot.Call) : g.DefineLabel();
         var end = g.DefineLabel();
         g.Emit(Ldsfld, site);
         L(r);
@@ -151,22 +167,22 @@ sealed partial class Fn
         g.Emit(Ldloca, n0);
         R(hash ? "LoopStartHash" : "LoopStart");
         g.Emit(Brfalse, call);
-        foreach (var (from, to) in new[] { (h0, h), (a0, a), (i0, i), (n0, n) })
+        foreach (var (source, to) in new[] { (h0, h), (a0, a), (i0, i), (n0, n) })
         {
-            if (from == null)
+            if (source == null)
                 continue;
-            L(from);
+            L(source);
             St(to);
         }
         // so it cannot be an Array
         bool integers = kind is LoopKind.Times or LoopKind.Upto || TypePlan.IsRange(c.receiver);
-        void Emit() => new BlockLoop(this, c.block, kind, at, site, integers, a, h, i, n, res).Emit(r, ts);
+        void Emit() => new BlockLoop(this, block, kind, at, site, integers, a, h, i, n, res, from).Emit(r, ts);
         if (hash)
             g.BeginExceptionBlock();
-        if (c.block is BlockArgumentNode)
+        if (block is BlockArgumentNode)
             Emit();
         else
-            Twice(c.block, c, Emit);
+            Twice(block, c, Emit);
         if (hash)
         {
             g.BeginFinallyBlock();
@@ -182,27 +198,24 @@ sealed partial class Fn
         g.Emit(Br, end);
 
         g.MarkLabel(call);
-        Arrive(c.block, Spot.Call);
-        var p = BlkArg(c.block, out bool brk, late: !C.InPrelude);
-        Guard(
-            p,
-            brk,
-            () =>
-            {
-                g.Emit(Ldsfld, site);
-                L(r);
-                if (!own)
-                    Self();
-                R(own ? "Look" : "LookFrom");
-                GiveCell();
-                L(r);
-                L(p);
-                foreach (var t in ts)
-                    L(t);
-                Inv(typeof(Code), ts.Length);
-            }
-        );
-        St(res);
+        Arrive(block, Spot.Call);
+        if (from == null)
+            CallMethod(c, method, site, own, r, ts, res);
+        else
+        {
+            MakeBlock();
+            var p = g.DeclareLocal(typeof(Proc));
+            St(p);
+            GuardBlock(
+                from,
+                () =>
+                {
+                    CallFound(site, own, r, p, ts);
+                    Prop(null);
+                }
+            );
+            St(res);
+        }
         g.MarkLabel(end);
         L(res);
         FreeShared(ts);
@@ -216,6 +229,7 @@ sealed partial class Fn
     /// <param name="i">The index in there, or the integer.</param>
     /// <param name="n">The integer to stop at.</param>
     /// <param name="res">Gets the value of the call.</param>
+    /// <param name="from">The method with the call, if the block is not from there but was given to it.</param>
     sealed class BlockLoop(
         Fn f,
         Node block,
@@ -227,7 +241,8 @@ sealed partial class Fn
         LocalBuilder h,
         LocalBuilder i,
         LocalBuilder n,
-        LocalBuilder res
+        LocalBuilder res,
+        Callee from
     )
     {
         readonly ILGenerator g = f.g;
@@ -322,10 +337,11 @@ sealed partial class Fn
             var c = new Ctx
             {
                 Loop = true,
-                Brk = g.DefineLabel(),
+                Brk = from?.End ?? g.DefineLabel(),
+                Depth = from?.Depth,
                 Nxt = g.DefineLabel(),
                 Redo = g.DefineLabel(),
-                Res = res,
+                Res = from?.Result ?? res,
                 Val = f.Shared(block, "block value"),
             };
             var x = f.Shared(block, "x");
@@ -334,13 +350,14 @@ sealed partial class Fn
                 index = null,
                 sum = null; // what inject has so far
             Label top = g.DefineLabel(),
-                done = g.DefineLabel();
+                done = g.DefineLabel(),
+                over = from == null ? c.Brk : g.DefineLabel();
 
             void Stop(Action result)
             {
                 result();
                 f.St(res);
-                g.Emit(Br, c.Brk);
+                g.Emit(Br, over);
             }
             if (h != null)
                 (key, value) = (f.Shared(block, "key"), f.Shared(block, "value"));
@@ -445,7 +462,7 @@ sealed partial class Fn
             {
                 // the same as long, for parameters that are typed
                 var numbers = given.Select(l => l == x ? i : l == index ? count : null).ToArray();
-                f.InPlace(block, line, site, c, given, both, numbers, TypePlan.IsUsed(kind));
+                f.Outside(from, () => f.InPlace(block, line, site, c, given, both, numbers, TypePlan.IsUsed(kind)));
             }
             switch (kind)
             {
@@ -530,7 +547,7 @@ sealed partial class Fn
                     break;
             }
             f.St(res);
-            g.MarkLabel(c.Brk);
+            g.MarkLabel(over);
             f.FreeShared(c.Val, x);
             foreach (var t in new[] { index, sum, key, value })
                 if (t != null)
@@ -539,6 +556,7 @@ sealed partial class Fn
     }
 
     /// <summary>The code of a block as part of this method. Its value goes to c.Val.</summary>
+    /// <param name="site">Of the call that gives the block its values. Null if that is a yield.</param>
     /// <param name="given">The arguments.</param>
     /// <param name="targets">Where these go if that is known already, else null.</param>
     /// <param name="numbers">The same as long, for parameters that are typed.</param>
@@ -559,7 +577,7 @@ sealed partial class Fn
         s = C.Sc[block];
         if (!here.TryGetValue(s, out var h))
             here[s] = h = new Here { Lazy = s.Env != null };
-        InlineBlocks.Add(new(around, at, Compiler.Label(s), C.KT.Name, site.Name));
+        InlineBlocks.Add(new(around, at, Compiler.Label(s), site == null ? "" : C.KT.Name, site?.Name ?? "", FileHere));
         StartBlock(InlineBlocks.Count - 1);
         line = 0;
         Mark(block.Line, block);
@@ -675,7 +693,7 @@ sealed partial class Fn
     void CallNamed(string name, int at, FieldBuilder site, Ctx c, List<LocalBuilder> given, bool used)
     {
         var around = inBlock;
-        InlineBlocks.Add(new(around, at, "", C.KT.Name, site.Name));
+        InlineBlocks.Add(new(around, at, "", C.KT.Name, site.Name, FileHere));
         StartBlock(InlineBlocks.Count - 1);
         R("Poll");
         if (given.Count == 2 && (Cmp.ContainsKey(name) || Ari.ContainsKey(name)))

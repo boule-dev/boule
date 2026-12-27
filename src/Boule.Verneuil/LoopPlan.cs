@@ -15,8 +15,18 @@ sealed class LoopPlan
     // a method that stays small with it. In a large block the call around it hardly matters anyway. Counted by Weight.
     const int Limit = 40;
 
+    // The same for a method that moves there, too, with its own blocks. The code of a call that was there before goes away for it.
+    const int MethodLimit = 60;
+
+    /// <summary>A method that becomes part of the one that calls it, and the block with it.</summary>
+    /// <param name="Def">A copy of the method for this call.</param>
+    /// <param name="Yield">Where it gives the block something. Null if it only passes it on:</param>
+    /// <param name="Pass">the call that gets it, a loop.</param>
+    public sealed record Callee(KnownMethod Method, DefNode Def, YieldNode Yield, CallNode Pass);
+
     readonly Compiler compiler;
     readonly HashSet<Node> loops = [];
+    readonly Dictionary<Node, Callee> callees = []; // null if there is none
     readonly HashSet<Scope> around = [];
 
     /// <param name="root">The program or the def to compile. The scopes in it must be known.</param>
@@ -29,6 +39,12 @@ sealed class LoopPlan
 
     /// <summary>Whether the block of a call becomes a loop.</summary>
     public bool Expands(Node block) => block != null && loops.Contains(block);
+
+    /// <summary>Whether the call of an expanded block can be a loop itself. Else there is only a method for it, see CalleeOf.</summary>
+    public bool IsLoop(Node block) => alone.Contains(block);
+
+    /// <summary>The method that a call with this block may find, if it becomes part of the method around the call.</summary>
+    public Callee CalleeOf(Node block) => block == null ? null : callees.GetValueOrDefault(block);
 
     /// <summary>
     /// Whether a method makes the Env only when it makes a closure. Without this, a variable that a block uses would live in an Env
@@ -46,32 +62,119 @@ sealed class LoopPlan
         foreach (var block in blocks)
         {
             List<Node> all = [block],
-                others = [];
+                others = [],
+                ofCallees = [],
+                without = [];
             int more = 0;
             for (int i = 0; i < all.Count; i++)
-                more += Weigh(all[i], all, others);
-            if (weight + more > Limit || body is not (DefNode or BlockNode or ForNode or LambdaNode) && HasReturn(block))
             {
+                var b = all[i];
+                if (CalleeOf(b) is { } callee)
+                {
+                    List<Node> own = [callee.Def];
+                    int extra = 6;
+                    for (int j = 0; j < own.Count; j++)
+                        extra += Weigh(own[j], own, others, inCallee: true);
+                    // half of it, because it is instead of a call
+                    if (weight + more + extra <= MethodLimit && weight + more + extra / 2 <= Limit)
+                    {
+                        more += extra / 2;
+                        ofCallees.AddRange(own);
+                    }
+                    else
+                    {
+                        Forget(b);
+                        without.Add(b);
+                    }
+                }
+                if (alone.Contains(b) || CalleeOf(b) != null)
+                    more += Weigh(b, all, others);
+                else
+                {
+                    all.RemoveAt(i--);
+                    others.Add(b);
+                }
+            }
+            if (
+                all is not [var first, ..]
+                || first != block
+                || weight + more > Limit
+                || body is not (DefNode or BlockNode or ForNode or LambdaNode) && HasReturn(block)
+            )
+            {
+                Forget(block);
+                without.ForEach(b => callees.Remove(b)); // there may be more room for them now
+                callees[block] = null;
                 Method(block);
                 continue;
             }
             weight += more;
             others.ForEach(Method);
-            foreach (var b in all)
+            foreach (var b in all.Concat(ofCallees))
             {
-                loops.Add(b);
+                if (b is not DefNode)
+                    loops.Add(b);
                 if (b is BlockArgumentNode)
                     continue;
                 around.Add(compiler.Sc[b]);
-                around.Add(compiler.Sc[b].P);
+                if (compiler.Sc[b].P is { } outer)
+                    around.Add(outer);
             }
         }
     }
 
+    /// <summary>Finds a method that a call may run and that can become part of the code around it, with the block.</summary>
+    Callee Find(CallNode c, BlockNode block)
+    {
+        if ((c.Flags & CallNodeFlags.SAFE_NAVIGATION) != 0 || compiler.InPrelude || !Fits(block, block.body) || Parameters(block) is not { } shape)
+            return null;
+        foreach (var method in KnownMethod.For(c, compiler.UnitLabel, compiler.Known))
+        {
+            // checks of types, and a $~ for each call, are only in a method of its own
+            if (method.Def.Types != null || Compiler.IsForCaller(method.Def))
+                continue;
+            if (method.Encoding != compiler.enc || method.CopyFor(c, out var yield, out var pass) is not { } def)
+                continue;
+            if (pass != null ? !Fits(pass, block) : shape is not { HasRest: false, Optionals: [] } && ((yield.arguments as ArgumentsNode)?.arguments ?? []).Length != 1)
+                continue;
+            compiler.AddCallee(def, method);
+            // a closure in it would need the block of the call as one, too
+            if (!compiler.Sc[def].HasCell && HasPlainBlocks(def.body))
+                return new(method, def, yield, pass);
+            compiler.RemoveCallee(def);
+        }
+        return null;
+    }
+
+    /// <summary>Whether the code of a callee has no blocks but loops.</summary>
+    bool HasPlainBlocks(Node n)
+    {
+        bool plain =
+            n switch
+            {
+                CallNode { block: BlockNode b } c => Fits(c, b),
+                ForNode loop => Fits(loop),
+                _ => true,
+            };
+        n.Kids(k => plain = plain && HasPlainBlocks(k));
+        return plain;
+    }
+
+    void Forget(Node block)
+    {
+        if (CalleeOf(block) is not { } callee)
+            return;
+        compiler.RemoveCallee(callee.Def);
+        callees[block] = null;
+    }
+
+    readonly HashSet<Node> alone = []; // blocks that can be loops also without a callee
+
     /// <summary>About how much a body asks of the JIT, without the blocks in it.</summary>
     /// <param name="blocks">Gets the blocks that could become loops.</param>
     /// <param name="methods">Gets the other code in it that has a class of its own.</param>
-    int Weigh(Node body, List<Node> blocks, List<Node> methods)
+    /// <param name="inCallee">It is itself part of a callee. Those in there stay calls.</param>
+    int Weigh(Node body, List<Node> blocks, List<Node> methods, bool inCallee = false)
     {
         int weight = 0;
         void Visit(Node n)
@@ -84,6 +187,7 @@ sealed class LoopPlan
                     Visit(loop.collection);
                     if (Fits(loop))
                     {
+                        alone.Add(n);
                         blocks.Add(n);
                         return;
                     }
@@ -102,13 +206,17 @@ sealed class LoopPlan
                 LocalVariableOperatorWriteNode or InstanceVariableOperatorWriteNode => 1,
                 _ => 0,
             };
+            if (n is CallNode { block: BlockNode own } call && !inCallee && !callees.ContainsKey(own))
+                callees[own] = Find(call, own);
             if (n is CallNode { block: { } b } c && Fits(c, b))
+                alone.Add(b);
+            if (n is CallNode { block: { } block } with && (alone.Contains(block) || CalleeOf(block) != null))
             {
-                if (c.receiver != null)
-                    Visit(c.receiver);
-                if (c.arguments != null)
-                    Visit(c.arguments);
-                blocks.Add(b);
+                if (with.receiver != null)
+                    Visit(with.receiver);
+                if (with.arguments != null)
+                    Visit(with.arguments);
+                blocks.Add(block);
                 return;
             }
             n.Kids(Visit);
@@ -334,8 +442,9 @@ sealed class LoopPlan
     /// <summary>
     /// Whether the loop can go over a Hash. That needs more code. The parameters tell: nobody takes elements apart that are no arrays.
     /// </summary>
-    public static bool TakesHash(CallNode call) =>
+    /// <param name="block">If it is not the one of the call.</param>
+    public static bool TakesHash(CallNode call, Node block = null) =>
         RT.LoopMethods[call.name] is LoopKind.EachPair or LoopKind.EachKey or LoopKind.EachValue or LoopKind.TransformValues
             or LoopKind.Entries
-        || !TypePlan.IsRange(call.receiver) && KeyAndValue(call.block, RT.LoopMethods[call.name]) != null;
+        || !TypePlan.IsRange(call.receiver) && KeyAndValue(block ?? call.block, RT.LoopMethods[call.name]) != null;
 }
