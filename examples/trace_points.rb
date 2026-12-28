@@ -47,3 +47,21 @@ TracePoint.new(:class) { |t| puts "class #{t.self}" }.enable do
     class Cart; end
   end
 end
+
+# which lines run, here those of one method, and what its variables are then
+def discount(price)
+  if price > 100
+    price *= 0.9
+  end
+  price.round
+end
+
+TracePoint.new(:line) { |t| puts "line #{t.lineno}, price = #{t.binding.local_variable_get(:price)}" }.enable(target: method(:discount)) do
+  discount(200)
+  discount(50)
+end
+
+# what each run of a block returns
+TracePoint.new(:b_return) { |t| puts "block => #{t.return_value}" }.enable(target: (double = proc { |x| x * 2 })) do
+  [1, 2].map(&double)
+end

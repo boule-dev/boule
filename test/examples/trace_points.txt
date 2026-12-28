@@ -6,3 +6,10 @@ line 15: only 70 left
 check ran 5 times, balance 65
 class Shop
 class Shop::Cart
+line 53, price = 200
+line 54, price = 200
+line 56, price = 180.0
+line 53, price = 50
+line 56, price = 50
+block => 2
+block => 4

@@ -10,10 +10,10 @@ for i,n in enumerate(c["nodes"],1):
     fs=n.get("fields") or []
     msg=n["name"]=="CallNode" # the line of `.name` in a call chain, for backtraces
     opening=n["name"]=="LambdaNode" # the line of its do or {, which can be below that of ->
-    ends=n["name"] in ("DefNode","BlockNode","LambdaNode","ClassNode","ModuleNode","SingletonClassNode") # the line of its end, for TracePoint
+    ends=n["name"] in ("DefNode","BlockNode","LambdaNode","ForNode","ClassNode","ModuleNode","SingletonClassNode") # the line of its end, for TracePoint
     decl=("public int LastLine; " if ends else "")+("public int MsgLine; " if msg else "public int OpenLine; " if opening else "")+" ".join("public %s @%s;"%(T[f["type"]],f["name"]) for f in fs if f["type"] in T)
     if n["name"]=="ProgramNode":
-        decl+=" public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks;" # what the Loader finds out
+        decl+=" public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint;" # what the Loader finds out
     if n["name"]=="DefNode":
         decl+=" internal MethodTypes Types;" # from its RBS comments, if they are to be checked
     kids="".join(("if(@%s!=null) f(@%s); "%(f["name"],f["name"]) if f["type"]!="node[]" else "foreach(var x in @%s) f(x); "%f["name"]) for f in fs if f["type"].startswith("node"))

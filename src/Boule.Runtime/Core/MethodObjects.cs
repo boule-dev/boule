@@ -7,7 +7,10 @@ namespace Boule.Runtime;
 /// <summary>What the source says about a method or block.</summary>
 /// <param name="Parameters">Encoded, see Decode. Null in a DLL from before this was saved.</param>
 /// <param name="LastLine">Where it ends. 0 if that is not known.</param>
-public sealed record Signature(string File, int Line, string Parameters, int LastLine = 0)
+/// <param name="Events">
+/// Null for code without probes for TracePoint. Otherwise the lines that have an event, then b if there is a block in it and r if there is a rescue.
+/// </param>
+public sealed record Signature(string File, int Line, string Parameters, int LastLine = 0, string Events = null)
 {
     /// <summary>
     /// The parameters are words, separated by spaces: a letter for the kind and then the name, if there is one. Verneuil writes them.

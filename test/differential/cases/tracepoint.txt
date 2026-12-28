@@ -366,3 +366,268 @@ e.next
 e.next
 trace.disable
 seen.each { |line, fiber| puts "#{line} #{names[fiber] || :enum}" }
+### trace_lines
+def work(n)
+  sum = 0
+  if n > 1
+    sum += n
+  elsif n == 1
+    sum -= 1
+  else
+    sum = 5
+  end
+  i = 0
+  while i < 2
+    i += 1
+    next if i == 1
+    sum += i
+  end
+  sum = [
+    sum,
+    n
+  ].sum
+  case n
+  when 0 then sum += 1
+  when 1
+    sum += 2
+  end
+  begin
+    raise "x" if n == 2
+    sum += 3
+  rescue => e
+    sum += 4
+  else
+    sum += 5
+  ensure
+    sum += 6
+  end
+  return sum if n == 1
+  sum * 2
+end
+def lines(n)
+  seen = []
+  TracePoint.new(:line) { |t| seen << t.lineno if t.method_id == :work }.enable { work(n) }
+  puts "#{n}: #{seen.join(" ")}"
+end
+work(1)
+3.times { |n| lines(n) }
+before = 0
+TracePoint.new(:line) { before += 1 }
+work(2)
+p before
+### trace_blocks
+def three = yield(1, 2)
+def through(&block) = three(&block)
+def early
+  [1, 2, 3].each { |x| return x * 10 if x == 2 }
+  nil
+end
+seen = []
+trace = TracePoint.new(:b_call, :b_return) do |t|
+  seen << [t.event, t.lineno, t.method_id, t.parameters, *(t.return_value.inspect if t.event == :b_return)]
+end
+def show(seen) = (seen.each { |x| p x }; seen.clear)
+trace.enable(target_thread: Thread.current)
+three { |a, b| a + b }
+through do |a, b = 5, *c, k: 1, &d|
+  next a if b == 2
+  0
+end
+three { break 7 }
+[3, 4].map { |x| x * 2 }
+{ a: 1 }.each { |k, v| [k, v] }
+1.upto(2) { _1 }
+l = ->(x) { return x + 1 }
+l.(4)
+early
+for i in 1..2 do i end
+begin
+  three { raise "x" }
+rescue => e
+  e
+end
+Fiber.new { Fiber.yield 1; 2 }.then { |f| f.resume; f.resume }
+trace.disable
+show(seen)
+### trace_targets
+def outer(x)
+  y = x + 1
+  [y].each do |z|
+    z += 1
+    z
+  end
+  y
+end
+def other = outer(1)
+def show(events, **where)
+  seen = []
+  TracePoint.new(*events) { |t| seen << [t.event, t.lineno, t.method_id] }.enable(**where) { other; yield if block_given? }
+  puts seen.map(&:inspect).join(" ")
+end
+show([:line], target: method(:outer))
+show([:line, :call, :return, :b_call, :b_return], target: method(:outer))
+show([:line], target: method(:outer), target_line: 4)
+show([:line], target: method(:outer), target_line: 2)
+block = proc { |x|
+  x + 1
+}
+show([:line, :b_call, :b_return], target: block) { block.call(1) }
+def failing
+  yield
+rescue => e
+  puts "#{e.class}: #{e.message}"
+end
+failing { TracePoint.new(:line) { }.enable(target: method(:outer), target_line: 100) { } }
+failing { TracePoint.new(:call) { }.enable(target: method(:outer), target_line: 2) { } }
+failing { TracePoint.new(:line) { }.enable(target_line: 2) { } }
+failing { TracePoint.new(:b_call) { }.enable(target: method(:other)) { } }
+failing { TracePoint.new(:line) { }.enable(target: 5) { } }
+failing { TracePoint.new(:line) { }.enable(target: method(:puts)) { } }
+### trace_binding
+class Point
+  def initialize(x, y)
+    @x = x
+    sum = x + y
+    [1].each { |k| sum += k }
+    @sum = sum
+  end
+end
+TracePoint.new(:line, :return, :b_call) do |t|
+  next unless t.path == __FILE__ && t.defined_class == Point
+  b = t.binding
+  p [t.event, t.lineno, b.local_variables.first(4).to_h { |n| [n, b.local_variable_get(n)] }, b.receiver.instance_variables]
+end.enable { Point.new(1, 2) }
+def change
+  a = 1
+  a
+end
+TracePoint.new(:line) { |t| t.binding.local_variable_set(:a, 5) if t.lineno == 18 }.enable { p change }
+TracePoint.new(:c_call) { |t| p t.binding }.enable { "a".upcase }
+### trace_on_while_running
+def loop_with(trace)
+  n = 0
+  3.times do |i|
+    trace.enable if i == 1
+    n += i
+  end
+  n
+end
+def step(x)
+  x + 1
+end
+100.times { step(1) }
+seen = []
+trace = TracePoint.new(:line) { |t| seen << t.lineno if t.method_id == :step }
+loop_with(trace)
+step(1)
+trace.disable
+step(1)
+p seen
+Kernel.eval("step(\n2)")
+trace.enable { eval("def late\n  1 + 1\n  2\nend") }
+late
+trace = TracePoint.new(:line) { |t| seen << [t.lineno, t.method_id] if t.method_id == :late }.enable { late }
+p seen
+### trace_everything
+def add(a, b)
+  a + b
+end
+events = []
+trace = TracePoint.new { |t| events << [t.event, t.lineno] if t.path == __FILE__ }
+trace.enable
+class Later
+  def call = [1].each { |x| x }
+end
+add(1, 2)
+Later.new.call
+trace.disable
+events.each { |e| p e unless e[0].to_s.start_with?("c_") }
+### trace_refined
+require "tsort"
+module Louder
+  refine(String) { def shout = upcase + "!" }
+  refine(Integer) { def +(other) = 100 }
+end
+using Louder
+def greet(name)
+  n = 1 + 1
+  [name.shout, n].map do |x|
+    x
+  end
+end
+module Sorts
+  refine(Hash) do
+    import_methods TSort
+    def tsort_each_node(&) = each_key(&)
+    def tsort_each_child(n, &) = fetch(n).each(&)
+  end
+end
+using Sorts
+graph = { 1 => [2], 2 => [] }
+p greet("a"), graph.tsort
+seen = []
+trace = TracePoint.new(:line, :b_call) { |t| seen << [t.event, t.lineno] if t.path == __FILE__ && t.method_id == :greet }
+trace.enable { p greet("b"), graph.tsort }
+p seen
+### trace_target_with_threads
+class Work
+  def one(n) = [n].each { |x| x + 1 }
+  def two(n)
+    n + 1
+  end
+end
+work = Work.new
+stop = false
+errors = Queue.new
+threads = 3.times.map do
+  Thread.new do
+    until stop
+      work.one(1)
+      work.two(1)
+    end
+  rescue Exception => e
+    errors << e
+  end
+end
+wrong = 0
+400.times do |i|
+  name = i.even? ? :one : :two
+  trace = TracePoint.new(:line, :call, :return) { |t| wrong += 1 if t.method_id != name }
+  trace.enable(target: work.method(name))
+  sleep 0.001 if i % 100 == 0
+  trace.disable
+end
+stop = true
+threads.each(&:join)
+p errors.size, wrong
+### trace_started_in_a_method
+$trace = TracePoint.new(:line) { |t| ($seen ||= []) << [t.lineno, t.method_id] if t.path == __FILE__ }
+def work(x)
+  y = x + 1
+  y * 2
+end
+def direct
+  $trace.enable
+  a = 1
+  work(a)
+  $trace.disable
+end
+work(1)
+direct
+p $seen
+def make = proc { |x|
+  x + 1
+}
+$seen.clear
+block = make
+$trace.enable(target: block) { block.call(1) }
+p $seen
+### trace_binding_of_calls
+def call_me(a)
+  b = a * 2
+  b
+end
+TracePoint.new(:call, :return) { |t| p [t.event, t.lineno, t.binding.local_variables, t.binding.local_variable_get(:b)] }.enable { call_me(4) }
+### trace_names_in_euc
+eval("# encoding: euc-jp\ndef names\n  あ = 1\n  い = 2\n  p binding.local_variables.size\n  [1].each { あ += 1; い += 5 }\n  p あ, い\nend".encode("EUC-JP"))
+names

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
@@ -27,20 +28,65 @@ enum TraceEvents
     OfMethods = call | @return,
     OfBuiltIns = c_call | c_return,
     OfThreads = thread_begin | thread_end,
-    NotYet = line | b_call | b_return,
+    OfBlocks = b_call | b_return,
+
+    /// <summary>Only code with probes has these.</summary>
+    OfProbes = line | OfBlocks,
+
+    /// <summary>What a TracePoint for one method or block can wait for.</summary>
+    OfTargets = OfProbes | OfMethods | rescue,
 }
 
 sealed class TracePointObj(RClass c) : RObject(c)
 {
     internal TraceEvents Events;
     internal Proc Block;
-    internal volatile bool On;
 
-    /// <summary>The only thread whose events count, or null.</summary>
+    /// <summary>What it waits for while it is on, otherwise null.</summary>
+    internal volatile TraceWait Now;
+    internal bool On => Now != null;
+
+    /// <summary>The only thread whose events count, or null. For TraceWait.</summary>
     internal ThreadObj Thread;
 
-    /// <summary>What the only method whose events count has in common with its copies, or null. See Code.Origin.</summary>
-    internal object Target;
+    /// <summary>The only method or block whose events count, or null. For TraceWait.</summary>
+    internal TraceTarget Target;
+}
+
+/// <summary>
+/// A TracePoint that is on. Never changed, because other threads can still use it after `disable`: they must not see it with the target of
+/// another `enable`, or without one.
+/// </summary>
+sealed record TraceWait(TracePointObj Point, TraceEvents Events, TraceTarget Target, ThreadObj Thread);
+
+/// <summary>The code whose events a TracePoint waits for: a method or a block, and all that is written inside it.</summary>
+/// <param name="Method">What a method has in common with its copies, see Code.Origin. Null for a block.</param>
+/// <param name="Line">The only line whose events count, or 0.</param>
+sealed record TraceTarget(object Method, Type Block, Signature Place, int Line)
+{
+    readonly ConcurrentDictionary<Type, bool> known = new();
+    readonly int depth = Block == null ? 0 : DepthOf(Block);
+
+    internal bool Has(Code method) => Method != null && method?.Origin == Method;
+
+    /// <param name="body">The Code or Proc with a probe.</param>
+    internal bool HasBody(object body) => body is Code method && Has(method) || Has(body.GetType());
+
+    /// <summary>Whether the code of a class is inside. Which class it is in does not tell, because a method with probes has other ones.</summary>
+    bool Has(Type code) =>
+        code == Block
+        || known.GetOrAdd(code, t => Backtrace.SignatureOf(t) is { } at && Has(at.File, at.Line, at.LastLine) && (at.Line != Place.Line || at.LastLine != Place.LastLine || DepthOf(t) > depth));
+
+    internal bool Has(string file, int first, int last) => file == Place.File && first >= Place.Line && Math.Max(first, last) <= Math.Max(Place.Line, Place.LastLine);
+
+    /// <summary>How many blocks there are around it, for those that begin and end in the same line.</summary>
+    static int DepthOf(Type code)
+    {
+        var label = Backtrace.Find(code)?.Label ?? "";
+        return label.StartsWith("block (") ? int.Parse(label.AsSpan(7, label.IndexOf(' ', 7) - 7))
+            : label.StartsWith("block in ") ? 1
+            : 0;
+    }
 }
 
 /// <summary>What happens in a thread while the blocks of TracePoints run for it. One for each thread, used again for each event.</summary>
@@ -55,10 +101,15 @@ sealed class TraceState
     internal RObject Error;
     internal RString Script;
 
-    // Null and 0 if only the stack tells, which takes long and which few blocks ask for
+    // Null and 0 if only the body or the stack tells, which takes longer and which few blocks ask for
     internal string File;
     internal int Line;
     internal RubyFrame? Frame;
+
+    // For code with probes
+    internal object Body; // the Code or Proc
+    internal Env Variables;
+    internal Proc Given;
 }
 
 /// <summary>
@@ -263,7 +314,9 @@ public static partial class RT
     static TraceEvents traced;
 
     /// <summary>The TracePoints that are on, the newest first. Replaced, never changed.</summary>
-    static volatile TracePointObj[] tracePoints = [];
+    static volatile TraceWait[] tracePoints = [];
+    /// <summary>The line of a breakpoint, if no TracePoint waits for the events of other lines. Otherwise 0.</summary>
+    static volatile int onlyLine;
     static readonly Lock tracePointsLock = new();
 
     [ThreadStatic]
@@ -275,7 +328,8 @@ public static partial class RT
     /// <summary>Runs the blocks for an event. Only to be called if Traces says that there can be any.</summary>
     /// <param name="file">Null if the stack has to tell the place.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static void Trace(TraceEvents e, Value self, Code method, string file, int line, Value? result = null, RObject error = null, RString script = null)
+    internal static void Trace(TraceEvents e, Value self, Code method, string file, int line, Value? result = null, RObject error = null, RString script = null,
+        object body = null, Env variables = null, Proc given = null)
     {
         var state = traceState ??= new();
         // The block itself does not cause events. And if it had no room it would raise another error in each method that a SystemStackError leaves
@@ -285,6 +339,7 @@ public static partial class RT
         var (outerError, match, lastLineRead, hasLine, cell, callersCell, from) = (CurError, lastM, lastLine, hasLastLine, usedCell, CallersCell, call);
         (state.Self, state.Method, state.File, state.Line, state.Result) = (self, method, file, line, result ?? Nil);
         (state.Error, state.Script, state.Frame) = (error, script, null);
+        (state.Body, state.Variables, state.Given) = (body, variables, given);
         state.Event = e;
         CurError = null;
         try
@@ -301,30 +356,101 @@ public static partial class RT
         {
             state.Event = 0;
             (state.Self, state.Method, state.Result, state.Error, state.Script) = (default, null, default, null, null);
+            (state.Body, state.Variables, state.Given) = (null, null, null);
             (CurError, lastM, lastLine, hasLastLine, usedCell, CallersCell, call) = (outerError, match, lastLineRead, hasLine, cell, callersCell, from);
         }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    static void RunTrace(TracePointObj t, TraceState state, TraceEvents e, Code method)
+    static void RunTrace(TraceWait t, TraceState state, TraceEvents e, Code method)
     {
         if (
             (t.Events & e) != 0
-            && t.On
+            && t.Point.Now == t
             && (t.Thread == null || t.Thread == state.Thread)
-            && (t.Target == null || method != null && t.Target == method.Origin)
+            && (t.Target == null || IsWithin(t.Target, state))
         )
-            Un(t.Block.Call1(t.Block.Self, null, new(t)));
+            Un(t.Point.Block.Call1(t.Point.Block.Self, null, new(t.Point)));
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool IsWithin(TraceTarget target, TraceState now) =>
+        target.Line != 0 ? now.Event == TraceEvents.line && now.Line == target.Line && target.HasBody(now.Body)
+        : (now.Event & TraceEvents.OfMethods) != 0 && target.Has(now.Method) || (
+            now.Body != null ? target.HasBody(now.Body)
+            : now.Event == TraceEvents.rescue && PlaceOf(now) is { } at && target.Has(at.File, at.Line, at.Line)
+        );
+
+    // ---- probes in compiled code
+
+    /// <summary>Whether to call the methods below.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool Tracing() => traced != 0;
+
+    /// <summary>Whether code that is about to be compiled needs probes, even if it does not mention TracePoint itself.</summary>
+    public static bool WantsProbes => Traces(TraceEvents.OfProbes) && tracePoints.Any(t => t.Target == null && (t.Events & TraceEvents.OfProbes) != 0);
+
+    /// <summary>Before the first statement of a line.</summary>
+    /// <param name="body">The Code or Proc.</param>
+    /// <param name="given">The block of the method. Not used if the body is a Proc.</param>
+    /// <param name="variables">Null if a Binding could not find them.</param>
+    [CompiledCode]
+    public static void TraceLine(int line, Value self, object body, Proc given, Env variables)
+    {
+        if (Traces(TraceEvents.line) && (onlyLine == 0 || onlyLine == line))
+            Trace(TraceEvents.line, self, MethodOf(body), null, line, body: body, variables: variables, given: given);
+    }
+
+    /// <summary>When a method or block has its arguments.</summary>
+    [CompiledCode]
+    public static void TraceStart(Value self, object body, Proc given, Env variables)
+    {
+        var e = body is Proc ? TraceEvents.b_call : TraceEvents.call;
+        if (Traces(e))
+            Trace(e, self, MethodOf(body), null, 0, body: body, variables: variables, given: given);
+    }
+
+    /// <summary>When a method or block ends, in whatever way.</summary>
+    /// <param name="line">Where an error, a jump or a `return` ended it, 0 if it ran to its end.</param>
+    [CompiledCode]
+    public static void TraceEnd(Value result, int line, Value self, object body, Proc given, Env variables)
+    {
+        var e = body is Proc ? TraceEvents.b_return : TraceEvents.@return;
+        if (Traces(e))
+            Trace(e, self, MethodOf(body), null, line, IsUnw(result) ? Nil : result, body: body, variables: variables, given: given);
+    }
+
+    /// <summary>The method that code belongs to. Null in the body of a class and outside of methods.</summary>
+    static Code MethodOf(object body)
+    {
+        var home = body as Code ?? (body as Proc)?.Home;
+        return home is ProcMethod || home is { Name: not null, Owner: not null } ? home : null;
+    }
+
+    static readonly ConditionalWeakTable<LazyUnit, LazyUnit> withProbes = new();
+
+    /// <summary>The method with probes, if some TracePoint needs them and there is source for it.</summary>
+    static Code Probed(Code m)
+    {
+        if (
+            m.Source is not { } unit
+            || !tracePoints.Any(t => (t.Events & (unit.WantsProbes ? TraceEvents.OfProbes | TraceEvents.OfMethods : TraceEvents.OfProbes)) != 0 && (t.Target == null || t.Target.Has(m)))
+            || withProbes.GetValue(unit, u => u.ForTracePoint() ?? u) is var other && other == unit
+        )
+            return m;
+        return m.CompiledFrom(other);
     }
 
     /// <summary>Whether a method counts as one in C, whose calls are c_call: it is C# or from prelude.rb, or attr_reader and the like made it.</summary>
     static bool IsBuiltIn(Code m) => m is AttrR or AttrW || SignatureOf(m) == null;
 
+    const TraceEvents ChangesCalls = TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.OfProbes;
+
     /// <summary>What a call has to use for a method that was looked up.</summary>
     /// <param name="fromProgram">The program calls it, not a method that Boule comes with. Only then do built-in methods count.</param>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Code WithTrace(Code m, bool fromProgram) =>
-        (traced & (TraceEvents.OfMethods | TraceEvents.OfBuiltIns)) == 0 ? m : TracedIfWanted(m, fromProgram);
+        (traced & ChangesCalls) == 0 ? m : TracedIfWanted(m, fromProgram);
 
     /// <summary>What a method in C# has to use for a method that it found itself, without a call site.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -340,7 +466,10 @@ public static partial class RT
         // operators. Without it, test-unit uses assertions of its own, but only if power_assert says so
         if (builtIn && m.Name == "__id__")
             return m;
+        if (!builtIn && Traces(TraceEvents.OfProbes | TraceEvents.OfMethods))
+            m = Probed(m);
         return builtIn ? fromProgram && Traces(TraceEvents.OfBuiltIns) ? new TracedCode(m, true) : m
+            : m is not (ProcMethod or KeepKw { Method: ProcMethod }) && SignatureOf(m).Events != null ? m // it tells itself
             : Traces(TraceEvents.OfMethods) ? new TracedCode(m, false)
             : m;
     }
@@ -355,13 +484,15 @@ public static partial class RT
         {
             if (t.On == on)
                 return on;
-            t.On = on;
-            var others = tracePoints.Where(x => x != t);
-            tracePoints = on ? [t, .. others] : [.. others];
+            var others = tracePoints.Where(x => x.Point != t);
+            t.Now = on ? new(t, t.Events, t.Target, t.Thread) : null;
+            tracePoints = on ? [t.Now, .. others] : [.. others];
             var before = traced;
             traced = tracePoints.Aggregate(TraceEvents.None, (all, x) => all | x.Events);
+            var lines = tracePoints.Where(x => (x.Events & TraceEvents.line) != 0).Select(x => x.Target?.Line ?? 0).Distinct().ToArray();
+            onlyLine = lines is [var one] ? one : 0;
             // Call sites have to look again. Those that looked while this ran notice that the epoch is another one
-            if (((before ^ traced) & (TraceEvents.OfMethods | TraceEvents.OfBuiltIns)) != 0)
+            if (((before ^ traced) & ChangesCalls) != 0 || (t.Events & TraceEvents.OfProbes) != 0) // others may have wanted them for one method
                 Invalidate(null);
             return !on;
         }
@@ -377,6 +508,12 @@ public static partial class RT
     {
         if ((now.Event & TraceEvents.OfThreads) != 0)
             return null;
+        if (now.File == null && now.Body != null && Backtrace.SignatureOf(now.Body.GetType()) is { } at)
+        {
+            now.File = at.File;
+            if (now.Line == 0)
+                now.Line = (now.Event & (TraceEvents.call | TraceEvents.b_call)) != 0 ? at.Line : Math.Max(at.Line, at.LastLine);
+        }
         if (now.File != null)
             return new(now.File, now.Line, null);
         if (now.Frame == null)
@@ -391,7 +528,7 @@ public static partial class RT
     /// <summary>The method around the place of an event that has none of its own, such as raise: its name, and the class it is in.</summary>
     static (string Name, RClass In) MethodAround(TraceState now)
     {
-        if ((now.Event & (TraceEvents.OfThreads | TraceEvents.@class | TraceEvents.end)) != 0 || PlaceOf(now) is not { Label: { } label })
+        if (now.Body != null || (now.Event & (TraceEvents.OfThreads | TraceEvents.@class | TraceEvents.end)) != 0 || PlaceOf(now) is not { Label: { } label })
             return default;
         label = label[(label.LastIndexOf(" in ") is >= 0 and var at ? at + 4 : 0)..];
         if (label.StartsWith('<'))
@@ -418,7 +555,8 @@ public static partial class RT
             return $"#<TracePoint:{now.Event} {Inspect(now.Self)}>";
         var method = (now.Event & (TraceEvents.OfMethods | TraceEvents.OfBuiltIns)) != 0 ? $" '{now.Method.Name}'" : "";
         var place = PlaceOf(now);
-        return $"#<TracePoint:{now.Event}{method} {place?.File}:{place?.Line ?? 0}>";
+        var inside = now is { Event: TraceEvents.line, Method: { } m } ? $" in '{m.Name}'" : "";
+        return $"#<TracePoint:{now.Event}{method} {place?.File}:{place?.Line ?? 0}{inside}>";
     }
 
     static TraceEvents EventsNamed(Value v)
@@ -434,7 +572,8 @@ public static partial class RT
         {
             "a_call" => TraceEvents.call | TraceEvents.b_call | TraceEvents.c_call,
             "a_return" => TraceEvents.@return | TraceEvents.b_return | TraceEvents.c_return,
-            var s when s is not (nameof(TraceEvents.None) or nameof(TraceEvents.OfMethods) or nameof(TraceEvents.OfBuiltIns) or nameof(TraceEvents.OfThreads) or nameof(TraceEvents.NotYet))
+            var s when s is not (nameof(TraceEvents.None) or nameof(TraceEvents.OfMethods) or nameof(TraceEvents.OfBuiltIns) or nameof(TraceEvents.OfThreads) or nameof(TraceEvents.OfBlocks)
+                    or nameof(TraceEvents.OfProbes) or nameof(TraceEvents.OfTargets))
                 && Enum.IsDefined(typeof(TraceEvents), s) => Enum.Parse<TraceEvents>(s),
             var s => throw Err(CArgumentError, "unknown event: " + s),
         };
@@ -448,8 +587,6 @@ public static partial class RT
             events = (TraceEvents)(((int)TraceEvents.script_compiled << 1) - 1);
         if (block == null)
             throw Err(CArgumentError, "must be called with a block");
-        if ((events & TraceEvents.NotYet) != 0)
-            throw Err(CNotImpl, $"TracePoint does not support these events yet: {events & TraceEvents.NotYet}");
         return new((RClass)c.O) { Events = events, Block = block };
     }
 
@@ -457,9 +594,8 @@ public static partial class RT
     /// <param name="thread">True if the program does not say.</param>
     static bool EnableTrace(TracePointObj t, Value target, Value line, Value thread, bool withBlock)
     {
-        if (!line.IsNil)
-            throw target.IsNil ? Err(CArgumentError, "only target_line is specified")
-                : Err(CArgumentError, "target_line is specified, but line event is not specified");
+        if (!line.IsNil && target.IsNil)
+            throw Err(CArgumentError, "only target_line is specified");
         if (thread.O == TrueO)
             thread = withBlock && target.IsNil ? new(ThreadObj.Current) : Nil;
         else if (!thread.IsNil && thread.O is not ThreadObj)
@@ -468,21 +604,38 @@ public static partial class RT
         {
             if (t.On)
                 throw Err(CArgumentError, "can't nest-enable a targeting TracePoint");
-            var origin = target.O switch
-            {
-                MethodObj m when !IsBuiltIn(m.Code) => m.Code.Origin,
-                Proc p and not CodeProc => p,
-                _ => throw Err(CArgumentError, "specified target is not supported"),
-            };
-            if (origin is Proc || (t.Events & TraceEvents.OfMethods) == 0)
-                throw Err(CArgumentError, "can not enable any hooks");
-            t.Target = origin;
+            if (!line.IsNil && (t.Events & TraceEvents.line) == 0)
+                throw Err(CArgumentError, "target_line is specified, but line event is not specified");
+            t.Target = TargetOf(t.Events, target, line.IsNil ? null : ToLong(line));
         }
         else if (t is { On: true, Target: not null })
             throw Err(CArgumentError, "can't nest-enable a targeting TracePoint");
         if (!t.On)
             t.Thread = thread.O as ThreadObj;
         return SetTrace(t, true);
+    }
+
+    static TraceTarget TargetOf(TraceEvents events, Value of, long? line)
+    {
+        var code = (of.O as MethodObj)?.Code;
+        var block = of.O as Proc ?? (code as ProcMethod)?.Block;
+        if (code != null ? IsBuiltIn(code) : block is null or CodeProc)
+            throw Err(CArgumentError, "specified target is not supported");
+        var at = code != null && block == null ? code.Source?.ForTracePoint()?.Signature ?? SignatureOf(code) : SignatureOf(block);
+        if (at.Events == null && (events & TraceEvents.OfProbes) != 0)
+            throw Err(CNotImpl, block != null ? "this block was compiled without events; lambda, proc and blocks outside of methods have them in a file that mentions TracePoint"
+                : "there is no source to compile this method with events from");
+        var parts = (at.Events ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var possible = code != null ? TraceEvents.OfMethods : TraceEvents.None;
+        if (parts.Contains("b"))
+            possible |= TraceEvents.OfBlocks;
+        if (parts.Contains("r") || at.Events == null)
+            possible |= TraceEvents.rescue;
+        if (line is { } l ? parts.Contains(l.ToString()) : parts.Any(p => char.IsDigit(p[0])))
+            possible |= TraceEvents.line;
+        if ((events & possible) == 0)
+            throw Err(CArgumentError, "can not enable any hooks");
+        return new(code?.Origin, block?.GetType(), at, (int)(line ?? 0));
     }
 
     static bool DisableTrace(TracePointObj t, bool withBlock)
@@ -539,7 +692,7 @@ public static partial class RT
         D0(c, "inspect", s => V(InspectTrace(T(s))));
         D0(c, "event", s => RSymbol.Get(TraceNow.Event.ToString()));
         D0(c, "path", s => PlaceOf(TraceNow) is { } at ? V(at.File) : Nil);
-        D0(c, "lineno", s => (long)(PlaceOf(TraceNow)?.Line ?? 0));
+        D0(c, "lineno", s => (long)(TraceNow is { Body: not null, Line: > 0 and var line } ? line : PlaceOf(TraceNow)?.Line ?? 0));
         D0(c, "method_id", s => (TraceNow.Method?.Name ?? MethodAround(TraceNow).Name) is { } n ? RSymbol.Get(n) : Nil);
         D0(c, "callee_id", s => (TraceNow.Method is { } m ? m.Alias?.Name ?? m.Name : MethodAround(TraceNow).Name) is { } n ? RSymbol.Get(n) : Nil);
         D0(c, "defined_class", s => (TraceNow.Method is { } m ? m.CopiedFrom ?? m.Owner : MethodAround(TraceNow).In) is { } k ? k : Nil);
@@ -548,14 +701,19 @@ public static partial class RT
                 ? TraceNow.Self
                 : throw Err(CNotImpl, $"TracePoint#self is not known for {TraceNow.Event}")
         );
-        // The variables of a method are not kept where a Binding could find them. nil is what CRuby gives for c_call
+        // Only code with probes tells where its variables are. nil is what CRuby gives for c_call
         D0(c, "binding", s =>
         {
-            _ = TraceNow;
-            return Nil;
+            var now = TraceNow;
+            if (now.Body == null)
+                return Nil;
+            var home = now.Body as Code ?? ((Proc)now.Body).Home;
+            return MkBind(now.Variables, ScopeOf(now.Variables) ?? new Scope { Rebuilt = true }, now.Self, home, now.Body is Proc p ? p.OuterBlk : now.Given, PlaceOf(now)?.File, now.Line);
         });
-        D0(c, "parameters", s => Pairs(ParametersOf(TraceOf(TraceEvents.OfMethods | TraceEvents.OfBuiltIns).Method)));
-        D0(c, "return_value", s => TraceOf(TraceEvents.@return | TraceEvents.c_return).Result);
+        D0(c, "parameters", s =>
+            TraceOf(TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.OfBlocks) is { Body: Proc p } ? Pairs(ParametersOf(p, p.Lambda)) : Pairs(ParametersOf(TraceNow.Method))
+        );
+        D0(c, "return_value", s => TraceOf(TraceEvents.@return | TraceEvents.c_return | TraceEvents.b_return).Result);
         D0(c, "raised_exception", s => TraceOf(TraceEvents.raise | TraceEvents.rescue).Error);
         D0(c, "eval_script", s => TraceOf(TraceEvents.script_compiled).Script is { } script ? script : Nil);
         D0(c, "instruction_sequence", s =>
