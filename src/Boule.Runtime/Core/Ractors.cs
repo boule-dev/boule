@@ -4,8 +4,8 @@ using static Boule.Runtime.RT;
 namespace Boule.Runtime;
 
 /// <summary>
-/// A Ractor: a Thread with a mailbox, and those that it starts. What it holds is separate from others only because messages are
-/// copied, and because its block cannot see the variables around it. Lock it to use the ports, the monitors and the end.
+/// A Ractor: a Thread with a mailbox, and those that it starts. What it holds is separate from others only because messages are copied or
+/// moved, and because its block cannot see the variables around it. Lock it to use the ports, the monitors and the end.
 /// </summary>
 public sealed class RactorObj : RObject
 {
@@ -66,7 +66,7 @@ public sealed class RactorObj : RObject
         try
         {
             foreach (var x in a)
-                DefaultPort.Send(x);
+                DefaultPort.Send(x, false);
             Leader = new ThreadObj(CThread);
             Leader.Start(block, a, this);
         }
@@ -105,7 +105,7 @@ public sealed class RactorObj : RObject
                 monitors.Add(port);
                 return true;
             }
-        port.Send(ExitToken);
+        port.Send(ExitToken, false);
         return false;
     }
 
@@ -224,9 +224,10 @@ public sealed class PortObj : RObject
         }
     }
 
-    internal void Send(Value v)
+    internal void Send(Value v, bool move)
     {
-        if (!TrySend(Messages.Copy(v)))
+        v = move ? Messages.Move(v) : Messages.Copy(v);
+        if (!TrySend(v))
             throw Err(RactorError("ClosedError"), "The port was already closed");
     }
 
@@ -258,7 +259,8 @@ public static partial class RT
     static RClass ractor;
     static int warnedOfRactors;
 
-    internal static RClass CRactorPort;
+    internal static RClass CRactorPort,
+        CMovedObject;
 
     /// <summary>
     /// It and all that is in it is made when a program first asks for the constant, so that the start of others takes no longer.
@@ -286,6 +288,12 @@ public static partial class RT
         }
     }
 
+    /// <summary>For a moved object that a builtin method got as an argument.</summary>
+    internal static RubyError NoConversionOfMoved(RShared o) =>
+        Err(CTypeError, $"no implicit conversion of Ractor::MovedObject into {(o is RArray ? "Array" : o is RHash ? "Hash" : "String")}");
+
+    internal static RubyError MovedError() => Err(RactorError("MovedError"), "can not send any methods to a moved object");
+
     /// <summary>The value of the only keyword that a method knows, and whether it is there.</summary>
     static (Value Value, bool Given) OnlyKeyword(ref Value[] a, string name)
     {
@@ -302,17 +310,24 @@ public static partial class RT
         RClass Inner(string name, RClass super) => (RClass)(c.K[name] = new RClass("Ractor::" + name, super)).O;
         var error = Inner("Error", (RClass)CObject.K["RuntimeError"].O);
         D0(Inner("RemoteError", error), "ractor", s => IvAt(s, "@ractor"));
+        Inner("MovedError", error);
         Inner("ClosedError", CStopIteration);
         Inner("UnsafeError", error);
         Inner("IsolationError", error);
+
+        var moved = CMovedObject = Inner("MovedObject", CBasic);
+        foreach (var n in new[] { "method_missing", "==", "!", "!=", "__send__", "__id__", "equal?", "instance_eval", "instance_exec" })
+            DN(moved, n, (s, b, a) => throw MovedError());
 
         var port = CRactorPort = Inner("Port", CObject);
         port.Allocator = k => new PortObj(k, RactorObj.Current);
         static PortObj P(Value v) => v.O as PortObj ?? throw Err(CTypeError, $"wrong argument type {ClassOf(v).Real().Label} (expected Ractor::Port)");
         D0(port, "receive", s => RactorObj.Wait([P(s)]).What);
-        D1(port, "send", (s, a) =>
+        DK(port, "send", ["move"], (s, a, option) =>
         {
-            P(s).Send(a);
+            if (a.Length != 1)
+                throw ArgErr(a.Length, 1);
+            P(s).Send(a[0], Truthy(option("move") ?? Nil));
             return s;
         });
         Also(port, "send", "<<");
@@ -430,9 +445,11 @@ public static partial class RT
             }
         });
 
-        D1(c, "send", (s, a) =>
+        DK(c, "send", ["move"], (s, a, option) =>
         {
-            R(s).DefaultPort.Send(a);
+            if (a.Length != 1)
+                throw ArgErr(a.Length, 1);
+            R(s).DefaultPort.Send(a[0], Truthy(option("move") ?? Nil));
             return s;
         });
         Also(c, "send", "<<");

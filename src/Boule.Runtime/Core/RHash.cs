@@ -86,6 +86,14 @@ public sealed class RHash : RShared
             }
     }
 
+    /// <summary>Its contents belong to another one now.</summary>
+    protected override void Forget()
+    {
+        (e, buckets, bits, used, head, DefP) = ([], null, 0, 0, 0, null);
+        Count = 0;
+        def = default;
+    }
+
     public RHash()
         : base(RT.CHash)
     {

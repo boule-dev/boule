@@ -80,6 +80,9 @@ public sealed class RArray : RShared
 
     public int Count => count;
 
+    /// <summary>Its contents belong to another one now.</summary>
+    protected override void Forget() => (items, count) = ([], 0);
+
     // ---- reading
     /// <summary>The element, or nil if there is none. A negative index counts from the end.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

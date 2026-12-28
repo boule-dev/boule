@@ -39,7 +39,7 @@ public class RBasic
     internal ref ulong Word => ref Unsafe.As<uint, ulong>(ref id);
 
     /// <summary>For a copy that nobody else knows yet.</summary>
-    private protected void ForgetId() => Word &= ~(RT.IdBits | RT.SharedBit);
+    internal void ForgetId() => Word &= ~(RT.IdBits | RT.SharedBit);
 
     /// <summary>
     /// Whether Ractor.shareable? has found out that it is. That never changes, because such objects are frozen. Only if one thread changes an object

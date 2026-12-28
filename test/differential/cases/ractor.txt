@@ -9,7 +9,7 @@ def t(name)
   end
   puts "#{name}: #{shown.gsub(/0x\h+/, "0x")}"
 end
-def through(object) = Ractor::Port.new.then { |port| port << object; port.receive }
+def through(object, **) = Ractor::Port.new.then { |port| port.send(object, **); port.receive }
 ### ractor_outer_variables
 a = 1
 t("read") { Ractor.new { a } }
@@ -139,6 +139,45 @@ t("error") { begin; raise "x"; rescue => e; end; y = through(e); [y.message, y.c
 t("Proc") { through(proc {}) }
 t("Thread") { through(Thread.current) }
 t("Method") { through(1.method(:+)) }
+### ractor_moves
+def move(x) = through(x, move: true)
+t("Array") { x = [1, [2]]; y = move(x); [y, y.class, (x.size rescue $!)] }
+t("inner objects") { inner = [2]; y = move([inner]); [y, (inner.size rescue $!)] }
+t("String") { x = +"ab"; y = move(x); [y, (x.size rescue $!)] }
+t("Hash") { x = { a: +"b" }; y = move(x); [y, (x[:a] rescue $!)] }
+t("frozen things that hold others") { x = [+"a"].freeze; y = move(x); [y.frozen?, y] }
+t("shareable") { x = "a".freeze; [move(x).equal?(x), x] }
+t("object") { x = Struct.new(:a).new(1); y = move(x); [y.a, (x.a rescue $!)] }
+t("instance variables") { x = +"a"; x.instance_variable_set(:@a, 1); move(x).instance_variable_get(:@a) }
+t("singleton method") { x = Object.new; def x.hello = :hello; move(x).hello }
+class Job
+  attr_accessor :id, :result, :error
+  def initialize(id) = @id = id
+end
+Many = Struct.new(*:a..:l)
+class Failure < StandardError
+  def initialize = 12.times { instance_variable_set("@v#{it}", it) }
+end
+t("more variables than most of its class") do
+  500.times { Job.new(it) }
+  x = Job.new(501); x.result = :ok; x.error = +"e"
+  y = move(x)
+  [y.id, y.result, y.error, (x.error rescue $!)]
+end
+t("many members") { x = Many.new(*1..12); y = move(x); [y.to_a, (x.l rescue $!)] }
+t("many variables of an error") { y = move(Failure.new); y.instance_variables.map { y.instance_variable_get(it) } }
+t("variables of a Regexp and an IO") { [Regexp.new("a"), File.open(File::NULL)].map { |x| 3.times { x.instance_variable_set("@v#{it}", it) }; y = move(x); y.instance_variables.map { y.instance_variable_get(it) } } }
+t("as a key") { x = [1, +"a"]; move(x); { x => 1 } }
+t("uniq") { x = [1, +"a"]; move(x); [x, x].uniq }
+t("cycle") { x = []; x << x; y = move(x); y[0].equal?(y) }
+t("as an argument") { x = [1]; move(x); [0].concat(x) }
+t("String as an argument") { x = +"a"; move(x); "a" + x }
+t("==") { x = [1]; move(x); x == x }
+t("bind_call") { x = [1]; move(x); Array.instance_method(:size).bind_call(x) }
+t("===") { x = [1]; move(x); [Array === x, Ractor::MovedObject === x] }
+t("all or nothing") { x = [+"a", proc {}]; (move(x) rescue puts $!.message); x[0] }
+t("Thread") { move(Thread.current) }
+t("Ractor#send") { x = [1]; Ractor.current.send(x, move: true); [Ractor.receive, (x[0] rescue $!.class)] }
 ### ractor_shareable
 class Plain
   attr_accessor :list
@@ -156,6 +195,11 @@ class NotFrozen
   def freeze = self
 end
 t("freeze that does not") { Ractor.make_shareable(NotFrozen.new) }
+### ractor_names
+t("error classes") { [Ractor::Error, Ractor::RemoteError, Ractor::MovedError, Ractor::ClosedError, Ractor::UnsafeError, Ractor::IsolationError, Ractor::MovedObject].map(&:superclass) }
+t("constants") { Ractor.constants.sort }
+t("class methods") { Ractor.singleton_methods(false).sort }
+t("methods") { [Ractor.instance_methods(false).sort, Ractor.private_instance_methods(false).sort, Ractor::Port.instance_methods(false).sort] }
 ### ractor_shareable_procs
 t("read") { v = 1; Ractor.shareable_proc { v }.call }
 t("write") { v = 1; Ractor.shareable_proc { v = 2 }.call }

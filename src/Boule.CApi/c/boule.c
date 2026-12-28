@@ -1051,11 +1051,75 @@ static int maybe_wait(int error, VALUE io, int event, VALUE timeout, const char 
 int rb_io_maybe_wait_readable(int error, VALUE io, VALUE timeout) { return maybe_wait(error, io, RUBY_IO_READABLE, timeout, "readable"); }
 int rb_io_maybe_wait_writable(int error, VALUE io, VALUE timeout) { return maybe_wait(error, io, RUBY_IO_WRITABLE, timeout, "writable"); }
 
-/* Boule has no Ractors, so there is one value for each key */
-struct rb_ractor_local_key_struct { void *value; };
-rb_ractor_local_key_t rb_ractor_local_storage_ptr_newkey(const struct rb_ractor_local_storage_type *type) { return ZALLOC(struct rb_ractor_local_key_struct); }
-void *rb_ractor_local_storage_ptr(rb_ractor_local_key_t key) { return key->value; }
-void rb_ractor_local_storage_ptr_set(rb_ractor_local_key_t key, void *value) { key->value = value; }
+/* ---- Ractors. Each keeps the values of extensions among its own, under names that Ruby code does not use. Each extension has a copy of this file,
+   so only the address of a key, which is never freed, is different in all of them */
+
+static VALUE ractor_class(void)
+{
+  static VALUE c;
+  return c ? c : (c = rb_path2class("Ractor"));
+}
+struct rb_ractor_local_key_struct { VALUE name; rb_data_type_t type; };
+static rb_ractor_local_key_t local_key(const struct rb_ractor_local_storage_type *type)
+{
+  struct rb_ractor_local_key_struct *key = ZALLOC(struct rb_ractor_local_key_struct);
+  char name[40];
+  snprintf(name, sizeof name, " extension %lx", (unsigned long)key);
+  key->name = ID2SYM(rb_intern(name));
+  key->type.wrap_struct_name = "ractor_local";
+  if (type) { key->type.function.dmark = type->mark; key->type.function.dfree = type->free; }
+  return key;
+}
+static VALUE local_get(rb_ractor_local_key_t key) { return rb_funcall(ractor_class(), rb_intern("[]"), 1, key->name); }
+static void local_set(rb_ractor_local_key_t key, VALUE v) { rb_funcall(ractor_class(), rb_intern("[]="), 2, key->name, v); }
+
+/* An object owns the pointer, so it is freed some time after the Ractor has ended */
+rb_ractor_local_key_t rb_ractor_local_storage_ptr_newkey(const struct rb_ractor_local_storage_type *type) { return local_key(type); }
+void *rb_ractor_local_storage_ptr(rb_ractor_local_key_t key)
+{
+  VALUE owner = local_get(key);
+  return NIL_P(owner) ? NULL : RTYPEDDATA_GET_DATA(owner);
+}
+void rb_ractor_local_storage_ptr_set(rb_ractor_local_key_t key, void *value)
+{
+  VALUE owner = local_get(key);
+  if (NIL_P(owner)) local_set(key, TypedData_Wrap_Struct(rb_cObject, &key->type, value));
+  else RTYPEDDATA_DATA(owner) = value;
+}
+
+/* In an Array, which tells whether there is one */
+rb_ractor_local_key_t rb_ractor_local_storage_value_newkey(void) { return local_key(NULL); }
+bool rb_ractor_local_storage_value_lookup(rb_ractor_local_key_t key, VALUE *value)
+{
+  VALUE kept = local_get(key);
+  if (NIL_P(kept)) return false;
+  *value = rb_ary_entry(kept, 0);
+  return true;
+}
+VALUE rb_ractor_local_storage_value(rb_ractor_local_key_t key)
+{
+  VALUE value = Qnil;
+  rb_ractor_local_storage_value_lookup(key, &value);
+  return value;
+}
+void rb_ractor_local_storage_value_set(rb_ractor_local_key_t key, VALUE value) { local_set(key, rb_ary_new_from_args(1, value)); }
+
+VALUE rb_ractor_make_shareable(VALUE v) { return rb_funcall(ractor_class(), rb_intern("make_shareable"), 1, v); }
+VALUE rb_ractor_make_shareable_copy(VALUE v)
+{
+  VALUE options = rb_hash_new(), a[2] = {v, options};
+  rb_hash_aset(options, ID2SYM(rb_intern("copy")), Qtrue);
+  return rb_funcallv_kw(ractor_class(), rb_intern("make_shareable"), 2, a, RB_PASS_KEYWORDS);
+}
+bool rb_ractor_shareable_p_continue(VALUE v) { return RTEST(rb_funcall(ractor_class(), rb_intern("shareable?"), 1, v)); }
+
+/* All Ractors have the same ones */
+VALUE rb_ractor_stdin(void) { return rb_gv_get("$stdin"); }
+VALUE rb_ractor_stdout(void) { return rb_gv_get("$stdout"); }
+VALUE rb_ractor_stderr(void) { return rb_gv_get("$stderr"); }
+void rb_ractor_stdin_set(VALUE io) { rb_gv_set("$stdin", io); }
+void rb_ractor_stdout_set(VALUE io) { rb_gv_set("$stdout", io); }
+void rb_ractor_stderr_set(VALUE io) { rb_gv_set("$stderr", io); }
 
 VALUE rb_fiber_scheduler_current(void) { return Qnil; } /* Boule has none */
 

@@ -3,12 +3,14 @@ using static Boule.Runtime.RT;
 
 namespace Boule.Runtime;
 
-/// <summary>What happens to objects on the way from one Ractor to another: those that cannot be shared are copied.</summary>
+/// <summary>What happens to objects on the way from one Ractor to another: those that cannot be shared are copied or moved.</summary>
 static class Messages
 {
     static readonly Func<object, object> shallow = typeof(object)
         .GetMethod(nameof(MemberwiseClone), BindingFlags.Instance | BindingFlags.NonPublic)
         .CreateDelegate<Func<object, object>>();
+
+    // ---- copies
 
     internal static Value Copy(Value v) => Sharing.IsShareable(v) ? v : Copy(v, new(ReferenceEqualityComparer.Instance));
 
@@ -90,5 +92,66 @@ static class Messages
         h.Clear();
         foreach (var (key, value) in items)
             h.Set(by(key), by(value));
+    }
+
+    // ---- moving
+
+    internal static Value Move(Value v)
+    {
+        if (Sharing.IsShareable(v))
+            return v;
+        CheckMovable(v, Sharing.Seen()); // first, so that an error leaves everything as it is
+        return Move(v, new(ReferenceEqualityComparer.Instance));
+    }
+
+    static void CheckMovable(Value v, HashSet<object> seen)
+    {
+        if (Sharing.IsShareable(v) || !seen.Add(v.O))
+            return;
+        if (v.O is Trace) // the backtrace of an error
+            throw Err(RactorError("Error"), "can not move Thread::Backtrace object.");
+        if (!CanMove(v.O))
+            throw Err(RactorError("Error"), $"can not move {ClassOf(v).Real().Label} object.");
+        foreach (var x in Sharing.Parts(v))
+            CheckMovable(x, seen);
+    }
+
+    static bool CanMove(RBasic o) =>
+        o is RShared or RRange or RStruct or RRegexp or RMatch or IoObj
+        || o is NetObject net && NetSharing.Of(net) == NetPassing.Copied
+        || o is RObject { IsPlain: true } && !Sharing.IsEnumerator(o);
+
+    static Value Move(Value v, Dictionary<object, Value> made)
+    {
+        if (v.O != null && made.TryGetValue(v.O, out var known)) // before the other question: a moved object can be shared
+            return known;
+        if (Sharing.IsShareable(v))
+            return v;
+        var old = v.O;
+        Threads = true;
+        var moved = old is RShared contents ? contents.MoveOut() : (RBasic)shallow(old);
+        moved.ForgetId();
+        made[old] = moved;
+        if (moved.Class is { IsSing: true } single && single.Attached == old)
+            single.Attached = moved;
+        if (side.TryGetValue(old, out var vars))
+        {
+            side.Add(moved, vars);
+            side.Remove(old);
+        }
+        // The old one keeps its .NET type, and nothing else
+        old.Class = CMovedObject;
+        if (old is RObject o)
+        {
+            o.Frozen = true;
+            o.ForgetSlots();
+            if (o is not RStruct)
+                o.Shape = Shape.Root;
+        }
+        bool frozen = moved.Frozen;
+        moved.Frozen = false;
+        Replace(moved, x => Move(x, made));
+        moved.Frozen = frozen;
+        return moved;
     }
 }

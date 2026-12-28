@@ -514,7 +514,7 @@ What a [Ractor](../examples/ractors.rb) gets for an object of .NET depends on it
 | Type | |
 |---|---|
 | enum, and `readonly struct` with only numbers, strings and such structs, like `Guid` or `DateTime` | the same object. It is frozen from the start, like an Integer, so it has no instance variables or singleton methods |
-| another struct with only those, like `System.Drawing.Size` | a copy |
+| another struct with only those, like `System.Drawing.Size` | a copy, or moved |
 | all others: classes, and structs that refer to one or have a pointer | `Ractor::Error` |
 
 `Ractor.make_shareable(object)` allows any object, for example a `ConcurrentDictionary`. Ruby then treats it as frozen, but .NET can still change what is in it,
