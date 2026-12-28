@@ -86,6 +86,38 @@ input = Array.new(102400) { |i| i % 251 }.pack('C*')
   raise step.to_s if digest.digest != Digest::BLAKE3.digest(input)
 end
 """,
+    "strscan/strscan.gemspec": GEMSPEC.format(name="strscan", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "strscan/ext/extconf.rb": "raise 'must not run'\n",
+    # as in the gem
+    "strscan/lib/strscan.rb": "case RUBY_ENGINE\nwhen 'ruby'\n  require 'strscan.so'\n  require_relative 'strscan/strscan'\nelse\n  raise NotImplementedError, \"Unknown Ruby: #{RUBY_ENGINE}\"\nend\n",
+    "strscan/other/mine/strscan.rb": "require 'mine/strscan/strscan'\n",
+    "strscan/other/mine/strscan/strscan.rb": "$mine = 1\n",
+    "strscan/lib/strscan/strscan.rb": "class StringScanner\n  def scan_integer(base: 10) = \"the gem's\"\nend\n",
+    # with "newer" it prints what strscan 3.2.1 does in CRuby, and without, what 3.1.6 does
+    "strscan/app.rb": """gem 'strscan' if ARGV[0] == 'newer'
+require 'strscan'
+puts StringScanner::Version
+p StringScanner.new('0').scan_integer
+
+def try(name)
+  puts "#{name}: #{yield.inspect}"
+rescue => e
+  puts "#{name}: #{e.class}, #{e.message}"
+end
+
+def scanner(text, pattern = nil, **) = StringScanner.new(text, **).tap { |s| s.scan(pattern) if pattern }
+
+japanese = "\\u3042b".encode('EUC-JP')
+try('integer') { scanner('0x1f', /.*/).integer_at(0, 16) }
+try('size') { s = scanner('abc', /(a)(b)/); s.scan('c'); s.size }
+try('within') { s = scanner(japanese); s.pos = 1; s.scan(japanese.byteslice(1))&.b }
+try('UTF-8') { s = scanner("\\u3042"); s.get_byte; s.scan(/.+/).bytesize }
+try('text') { scanner("\\u3042\\u3044".encode('EUC-JP')).exist?("\\xA2\\xA4".dup.force_encoding('EUC-JP')) }
+try('copy') { scanner('b', /(?<x>b)/).dup[:x] }
+try('again') { s = scanner('abc', /a/); s.send(:initialize, 'xyz'); [s.pos, s.matched] }
+try('shorter') { s = scanner(+'abc', /abc/); s.string.replace('x'); s.matched_size }
+try('constants') { StringScanner.constants.sort }
+""",
     "zlib/zlib.gemspec": GEMSPEC.format(name="zlib", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
     "zlib/ext/extconf.rb": "raise 'must not run'\n",
     # with "newer" it uses the gem. What it prints for that is what zlib 3.3.3 does, by its own tests
@@ -413,6 +445,18 @@ STEPS = [
       'wrong header: Zlib::GzipFile::Error, multi-part gzip file is not supported\nbuffer: ""\n'
       'characters: Encoding::UndefinedConversionError, "\\x82" from ASCII-8BIT to UTF-8\nseparator: 4\nbusy: false\nparams: true\n'
       'empty: ["abcabc"]\nafter the end: ""\nrest: 40000\n']),
+    ("strscan", "boule gem build strscan.gemspec && boule gem install --local strscan-99.0.0.gem", 0, ["1 gem installed", "!WARNING:  Boule"]),
+    ("strscan", "boule app.rb newer", 0,
+     ['99.0.0\n"the gem\'s"\ninteger: 31\nsize: 1\nwithin: nil\nUTF-8: 2\ntext: nil\ncopy: "b"\nagain: [0, nil]\nshorter: 1\nconstants: [:Error, :Version]\n']),
+    ("strscan", "boule app.rb", 0,
+     ["3.1.6\n0\ninteger: NoMethodError, undefined method 'integer_at' for an instance of StringScanner\nsize: 3\nwithin: \"\\xA2\"\nUTF-8: 2\ntext: 3\n"
+      "copy: IndexError, undefined group name reference: x\nagain: [1, \"x\"]\nshorter: 3\nconstants: [:Error, :Id, :Version]\n"]),
+    ("strscan", "boule -e 'gem \"strscan\"; p require(\"strscan.rb\"), require(\"strscan\"), StringScanner::Version'", 0, ['true\nfalse\n"99.0.0"\n']),
+    # where characters begin is remembered, but not when the text changes
+    ("strscan", "boule -e 'gem \"strscan\"; require \"strscan\"; t = \"漢字漢字\".encode(\"EUC-JP\"); s = StringScanner.new(t); s.pos = 4; "
+     "p s.check(t.byteslice(4, 2))&.bytesize; t.replace(\"a漢字漢b\".encode(\"EUC-JP\")); p s.check(t.byteslice(4, 2))'", 0, ["2\nnil\n"]),
+    # another library with such names is not the gem
+    ("strscan", "boule -Iother -e 'p require(\"mine/strscan\"), require_relative(\"other/mine/strscan\"), $mine'", 0, ["true\nfalse\n1\n"]),
     ("decimal/1.0.0", "boule gem build bigdecimal.gemspec && boule gem install --local bigdecimal-1.0.0.gem", 0,
      ["1 gem installed", "Boule cannot use bigdecimal-1.0.0, and goes on with its own bigdecimal 4."]),
     ("decimal", "boule gem build wants.gemspec && boule gem install --local wants-0.1.0.gem", 0, ["1 gem installed"]),

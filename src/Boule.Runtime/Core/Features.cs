@@ -366,10 +366,16 @@ public static partial class RT
                     return (file, true);
             foreach (var file in places)
                 if (IsFile(file) && !IsHidden(file, name))
-                    return (file, featureFiles.Contains(RealPath(file)));
+                    return name is ("strscan" or "strscan.rb") && OnlyChoosesEngine(file) ? Resolve("strscan.so", directories) : (file, featureFiles.Contains(RealPath(file)));
         }
         return featureNames.Contains(name) ? (name, true) : (null, false);
     }
+
+    /// <summary>
+    /// Whether a file is lib/strscan.rb of the gem from 3.1.8 on. It only requires what fits RUBY_ENGINE, and raises an error for one that it does not
+    /// know. For Boule that would be strscan.so, which is taken instead, and requires strscan/strscan.rb of the gem.
+    /// </summary>
+    static bool OnlyChoosesEngine(string file) => IsFile(file[..^3] + "/strscan.rb");
 
     static bool withoutGems;
     static (Value Module, Code Method) gems;

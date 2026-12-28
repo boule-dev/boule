@@ -2547,7 +2547,10 @@ public sealed class Rx
         try
         {
             int p = start,
-                tries = 0;
+                tries = 0,
+                whole = start; // if it starts within a character, the bytes before this are characters of their own
+            while (whole < len && (s[whole] & 0xC0) == 0x80)
+                whole++;
             for (; ; )
             {
                 if (pre != null)
@@ -2571,7 +2574,7 @@ public sealed class Rx
                 if (anchA && p >= 0 || p >= len)
                     return false;
                 p++;
-                while (p < len && (s[p] & 0xC0) == 0x80)
+                while (p < len && p > whole && (s[p] & 0xC0) == 0x80)
                     p++;
             }
         }
@@ -2851,11 +2854,9 @@ public sealed class Rx
                 int q = p;
                 for (int k = 0; k < i.A; k++)
                 {
-                    if (q == m.Origin)
+                    q = RxH.Prev(s, q, m.Origin);
+                    if (q < 0)
                         return -1;
-                    q--;
-                    while (q > m.Origin && (s[q] & 0xC0) == 0x80)
-                        q--;
                 }
                 p = q;
                 return pc + 1;
@@ -3080,7 +3081,8 @@ public static class RxH
             return r.Value;
         }
         l = 1;
-        return 0x110000 + b;
+        // From within a character, StringScanner sees each byte as a character that is in no class but the negated ones: nothing in Unicode is there.
+        return (b & 0xC0) == 0x80 ? 0xE1000 + b : 0x110000 + b;
     }
 
     public static int Star(RxM m, byte[] s, int p, int len, CSet c, int back)
@@ -3144,14 +3146,14 @@ public static class RxH
     }
 
     /// <summary>Where the character before p starts, or -1.</summary>
-    static int Prev(byte[] s, int p, int origin)
+    internal static int Prev(byte[] s, int p, int origin)
     {
         if (p == origin)
             return -1;
-        p--;
-        while (p > origin && (s[p] & 0xC0) == 0x80)
-            p--;
-        return p;
+        int start = p - 1;
+        while (start > origin && (s[start] & 0xC0) == 0x80)
+            start--;
+        return (s[start] & 0xC0) == 0x80 ? p - 1 : start; // the text can begin within a character
     }
 
     public static bool Anc(char k, byte[] s, int p, int len, int from, int origin)
