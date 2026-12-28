@@ -33,7 +33,7 @@ If that fails, because of C++, a library of the system, or file numbers of the s
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits
   the system that it was compiled on. If C++ or C crashes, so does the program.
 - **`BOULE_C_EXTENSIONS`** set to `il` or `native` allows only one of the two, for `boule gem install` as well as `boule gem pristine NAME`, which compiles again.
-- **A gem that can do without a library**, such as `puma` without OpenSSL, compiles to IL without it. For HTTPS in `puma`: `BOULE_C_EXTENSIONS=native boule gem install puma`.
+- **A gem that can do without a library**, such as `puma` without OpenSSL, becomes machine code if the system has the library with its development package, and IL without it otherwise.
 - **When it does not work**: a gem that needs other functions, or a library that is not installed, is installed without its extension, with a warning, and `require` says so if the gem does not work without.
   After a temporary problem, such as a missing clang, `boule gem pristine NAME` compiles it.
 

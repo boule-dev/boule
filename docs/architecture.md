@@ -653,6 +653,8 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - **Extensions that are machine code** (`NativeExtension`) are for gems that need libraries of the system or C++: Rilica can use neither.
   They are also for gems that ask for the number of a file (`rb_io_descriptor`): the C library of IL counts its files itself, so `poll` there would watch another file or none.
   `link_extension.rb` refuses to link these to IL.
+  And they are for gems that look for a library which the system has, even if they can do without: `mkmf.rb` stops then, or `puma` would be without SSL and nobody would notice.
+  If machine code does not work for these, they become IL without the library.
   .NET's OpenSSL is loaded before the first of them, because only one libssl of a name can be in a process, and .NET ends the process if it gets one that does not suit it.
   The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
   - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so

@@ -309,6 +309,21 @@ create_makefile('{name}')
 int OPENSSL_init_ssl(unsigned long, const void *);
 void Init_{name}(void) {{ rb_define_global_const("SSL", INT2FIX(OPENSSL_init_ssl(0, 0))); }}
 """ for name in ("oldssl", "newssl")},
+    "chooser/chooser.gemspec": GEMSPEC.format(name="chooser", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "chooser/ext/extconf.rb": "require 'mkmf'\n$defs << '-DHAVE_LIBCHOSEN' if have_library('chosen', 'chosen')\nhave_library('nowhere')\npkg_config('packed')\ncreate_makefile('chooser')\n",
+    "chooser/ext/chooser.c": """#include <ruby.h>
+#ifdef BROKEN
+#error broken
+#endif
+#ifdef HAVE_LIBCHOSEN
+int chosen(void);
+#else
+static int chosen(void) { return 1; }
+#endif
+void Init_chooser(void) { rb_define_global_const("CHOSEN", INT2FIX(chosen())); }
+""",
+    "chooser/bin/pkg-config": "#!/bin/sh\n[ \"$PKG_CONFIG_PATH\" = here ]\n",
+    "chooser/system/chosen.c": "int chosen(void) { return 2; }\n",
     "waiter/waiter.gemspec": GEMSPEC.format(name="waiter", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "waiter/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('waiter')\n",
     "waiter/ext/waiter.c": """#include <ruby.h>
@@ -655,6 +670,15 @@ NATIVE_STEPS = [
      ["waiter-0.1.0 is installed without its C extension", "rb_io_descriptor is for the file numbers of the system, which only machine code can use"]),
     ("waiter", "boule gem pristine waiter", 0, ["waiter-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
     (".", "boule -e 'require \"waiter\"; r, w = IO.pipe; p Waiter.readable(r); w << 1; w.flush; p Waiter.readable(r)'", 0, ["0\n1\n"]),
+    # a library that the gem can do without: machine code if the system has it
+    ("chooser", "boule gem build chooser.gemspec && boule gem install --local chooser-0.1.0.gem && boule -e 'require \"chooser\"; p CHOSEN'", 0, ["1 gem installed", "!machine code", "!WARNING", "1\n"]),
+    ("chooser", "cd system && cc -c -fPIC chosen.c && ar rcs libchosen.a chosen.o", 0, []),
+    ("chooser", "LIBRARY_PATH=$PWD/system boule gem pristine chooser && boule -e 'require \"chooser\"; p CHOSEN'", 0, ["cannot be compiled to IL, so it is compiled to machine code", "!WARNING", "2\n"]),
+    ("chooser", "BOULE_C_EXTENSIONS=il LIBRARY_PATH=$PWD/system boule gem pristine chooser && boule -e 'require \"chooser\"; p CHOSEN'", 0, ["!machine code", "!WARNING", "1\n"]),
+    ("chooser", "CC='cc -DBROKEN' LIBRARY_PATH=$PWD/system boule gem pristine chooser && boule -e 'require \"chooser\"; p CHOSEN'", 0,
+     ["compiled to IL without the library chosen, because machine code does not work", "!WARNING", "1\n"]),
+    ("chooser", "chmod +x bin/pkg-config; CC=no-cc PATH=\"$PWD/bin:$PATH\" PKG_CONFIG_PATH=here boule gem pristine chooser && boule -e 'require \"chooser\"; p CHOSEN'", 0,
+     ["compiled to IL without the library packed, because it cannot be compiled to machine code: no-cc is not installed", "!WARNING", "1\n"]),
     # a gem that could be IL, with the options of the user
     ("counter", "boule gem build counter.gemspec && BOULE_C_EXTENSIONS=native BOULE_CLANG=no-clang CC='cc -DNOTHING' boule gem install --local counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING"]),
     (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
