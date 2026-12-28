@@ -1,0 +1,5 @@
+#!/usr/bin/env ruby
+require_relative "../lib/words"
+
+ARGV.each { |name| puts "Hello #{name}!" }
+puts "Greeted #{Words.count(ARGV.join(" "))}."

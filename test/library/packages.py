@@ -3,6 +3,7 @@
 incremental builds, error positions, and a Ruby library that is itself installed from a package."""
 import os
 import pathlib
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -81,6 +82,14 @@ FILES = {
     # without IL, as it uses binding
     "evals/Evals.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="evals.rb" /></ItemGroup>',
     "evals/evals.rb": '# a comment\nx = 1\nprint eval("x + 1"), __FILE__ == $0, binding.local_variables, TOPLEVEL_BINDING.local_variables, DATA.read\n__END__\n!',
+    # several programs
+    "many/Many.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="bin/*" Exclude="bin/*.sh" />'
+    '<RubyEntry Include="lib/three.rb" Launcher="more/3" /></ItemGroup>',
+    "many/bin/one": '#!/usr/bin/env ruby\na = 1\np [:one, __FILE__ == $0, TOPLEVEL_BINDING.local_variables, DATA.read, ARGV]\n'
+    'load File.join(__dir__, "two.rb")\np TOPLEVEL_BINDING.local_variables\n__END__\n1',
+    "many/bin/two.rb": "b = 1\np [:two, __FILE__ == $0, TOPLEVEL_BINDING.local_variables, DATA.read]\n__END__\n2",
+    "many/bin/three.sh": "#!/bin/sh\n",
+    "many/lib/three.rb": "p [:three, File.basename($0), defined?(DATA)]\n",
     # C# can use a program like a library
     "both/Both.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="both.rb" /></ItemGroup>',
     "both/both.rb": 'require_relative "lib/names"\nmodule Both\n  #: () -> String\n  def self.name = Names::DEFAULT\nend\n'
@@ -159,7 +168,7 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
 
     code, output = dotnet("build", "tool")
     check("a program in Ruby with a gem", code == 0, output)
-    program = root / "tool/bin/Debug/net11.0/Tool"
+    program = root / "tool/bin/Debug/net11.0/bin/tool"
 
     def ends(argument, status, out, err=""):
         # from another directory, as the program must find its files anyway
@@ -183,13 +192,38 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     ends("deep", 0, "9000\nbye nil\n")
     if os.name != "nt":
         ends("term", 9, "bye #<SystemExit: exit>\n")
+    runs("the first of several programs", "many", '[:one, true, [:a], "1", []]\n[:two, false, [:a], ""]\n[:a]')
+    many = root / "many/bin/Debug/net11.0"
+    for launcher, expected in [
+        ("bin/one", '[:one, true, [:a], "1", ["x"]]\n[:two, false, [:a], ""]\n[:a]\n'),
+        ("bin/two", '[:two, true, [:b], "2"]\n'),
+        ("more/3", '[:three, "three.rb", nil]\n'),
+    ]:
+        r = subprocess.run([many / launcher, "x"], cwd="/", env=env, capture_output=True, text=True)
+        check(f"  its launcher {launcher}", r.stdout + r.stderr == expected, r.stdout + r.stderr)
+    end = ".exe" if os.name == "nt" else ""
+    renamed = shutil.copy(many / ("bin/one" + end), many / ("bin/renamed" + end))
+    r = subprocess.run([renamed], env=env, capture_output=True, text=True)
+    check("  a renamed launcher runs nothing", (r.returncode, r.stdout) == (1, "") and "bin/renamed: this launcher was renamed" in r.stderr, r.stdout + r.stderr)
+    code, output = dotnet(str(many / "Many.dll"))
+    check("  dotnet Many.dll runs the first", code == 0 and output.startswith("[:one, true"), output)
+    check("  and no other", not list(many.glob("Many")) + list(many.glob("Many.exe")) + list(many.glob("bin/three*")))
+    for entry, expected in [("bin/two.rb", "[:two, true"), ("./bin/two.rb", "[:two, true"), ("more/3", "[:three"), ("bin/four", "bin/four is no RubyEntry of the project. There is bin/one, bin/two.rb, lib/three.rb")]:
+        code, output = dotnet("run", "--no-build", "--project", "many", "-p:RubyEntry=" + entry)
+        check(f"  dotnet run -p:RubyEntry={entry}", expected in output, output)
+    code, output = dotnet("publish", "many", "--no-restore", "-o", "many/out")
+    check("  published", code == 0 and all((root / "many/out" / x).exists() for x in ("bin/one", "bin/two", "more/3")) or os.name == "nt", output)
+    write("many/Many.rbproj", FILES["many/Many.rbproj"].replace(' Exclude="bin/*.sh"', ""))
+    code, output = dotnet("build", "many", "--no-restore")
+    check("  a shell script is none", code != 0 and "three.sh(1,1): error BOULE0001: this is not a Ruby program. Leave it out" in output, output)
+
     runs("a program that uses eval", "evals", "2true[:x][:x]!")
     runs("C# calls methods of a program, whose main part does not run", "usesboth", "none")
     runs("which it does otherwise", "both", "main")
 
     for name, change, message in [
         ("without an entry", ('Include="both.rb"', 'Remove="both.rb"'), "Which file does the program start with?"),
-        ("with two", ('"both.rb"', '"both.rb;lib/names.rb"'), "only have one RubyEntry so far, not both.rb, lib/names.rb"),
+        ("with two launchers of one name", ('"both.rb" />', '"both.rb" /><RubyEntry Include="lib/names.rb" Launcher="both" />'), "the launcher both of lib/names.rb is already that of both.rb"),
         ("that is not there", ('"both.rb"', '"bin/both"'), "there is no such file; RubyEntry in the project"),
         ("that is a library", ("<OutputType>Exe</OutputType>", ""), "A library has no RubyEntry"),
     ]:

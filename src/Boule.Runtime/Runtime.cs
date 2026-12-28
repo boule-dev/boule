@@ -3289,6 +3289,8 @@ public static partial class RT
     {
         if (how == TopLevel)
         {
+            if (PackedGems.Locate(b.File) != Backtrace.MainFile) // another entry of the program, which this one requires
+                return Nil;
             var top = (BindObj)CObject.K["TOPLEVEL_BINDING"].O;
             (top.Variables, top.Home, top.File, top.Line) = (b.Variables, b.Home, b.File, b.Line);
             return Nil;

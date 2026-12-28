@@ -1,0 +1,6 @@
+This is all.rb, with 2 words.
+Hello Ruby!
+Hello .NET!
+Greeted 2 words.
+3 words
+bin/count needs something to count: exit status 2

@@ -24,7 +24,6 @@ public static class RubyProgram
             RT.SetArguments(RT.ArgumentsAsGiven(args));
             RT.CatchSignals();
             RT.SetHome();
-            RubyLibrary.Of(generated.Assembly).RunAsProgram();
-            return 0;
+            return RubyLibrary.Of(generated.Assembly).RunAsProgram();
         });
 }

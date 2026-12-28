@@ -50,7 +50,8 @@ static class Program
 
         options of build --library, which makes a DLL that C# and F# can reference:
           --main <file.rb>       the file to run first, by default the one named like the DLL
-          --entry <file.rb>      makes a program instead, which is what this file does
+          --entry <file.rb>      makes a program instead, which is what this file does; several of them make several programs
+          --launcher <path>      what runs the --entry before it, relative to the DLL; by default its path without .rb
           --root <directory>     what require_relative and __FILE__ start from, by default the current directory
           --gemfile <file>       packs the gems of a Gemfile into the DLL
           --without <groups>     groups of the Gemfile to leave out, by default development,test
@@ -306,7 +307,10 @@ static class Program
                     library.Main = value;
                     return true;
                 case "--entry":
-                    library.Entry = value;
+                    library.Entries.Add(new(value));
+                    return true;
+                case "--launcher" when library.Entries.Count > 0: // of the entry before it
+                    library.Entries[^1] = library.Entries[^1] with { Launcher = value };
                     return true;
                 case "--root":
                     library.Root = value;

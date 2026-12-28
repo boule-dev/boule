@@ -17,8 +17,14 @@ public sealed class LibraryBuilder
     /// <summary>The project's directory. Files keep their path relative to it.</summary>
     public string Root = ".";
 
-    /// <summary>For a program: the file that it runs, like CRuby's `ruby`. The DLL then has a Main method.</summary>
-    public string Entry;
+    /// <summary>For a program: the files that it can start with, like CRuby's `ruby`. The DLL then has a Main method.</summary>
+    public List<Entry> Entries = [];
+
+    /// <param name="File">A Ruby file of the project.</param>
+    /// <param name="Launcher">
+    /// The program that runs it: a path relative to the DLL, without .exe. By default that of the file in the project, without .rb.
+    /// </param>
+    public sealed record Entry(string File, string Launcher = null);
 
     /// <summary>For a library: the file to run first; it requires the others. By default the one named like the DLL.</summary>
     public string Main;
@@ -89,7 +95,9 @@ public sealed class LibraryBuilder
             .OrderBy(f => f.Relative, StringComparer.Ordinal)
             .ToList();
         contents.Files = [.. paths.Select(f => f.Relative)];
-        contents.Main = FindMain(root, name, contents.Files);
+        foreach (var entry in Entries)
+            contents.Entries.Add(FindEntry(root, name, entry, contents));
+        contents.Main = Entries.Count > 0 ? contents.Entries[0].File : FindMain(root, name, contents.Files);
 
         var references = FindReferences().ToList();
         using var context = new MetadataLoadContext(new PathAssemblyResolver(references), "System.Runtime");
@@ -103,10 +111,15 @@ public sealed class LibraryBuilder
             if (!File.Exists(full))
             {
                 errors.Add(new(full, 0, 0, (Directory.Exists(full) ? "this is a directory, not a file" : "there is no such file")
-                    + (Entry != null && relative == contents.Main ? "; RubyEntry in the project names the file that the program starts with" : "")));
+                    + (contents.Entries.Any(e => e.File == relative) ? "; RubyEntry in the project names the files that the program starts with" : "")));
                 continue;
             }
             var source = File.ReadAllBytes(full);
+            if (contents.Entries.Any(e => e.File == relative) && IsForAnotherProgram(source))
+            {
+                errors.Add(new(full, 1, 1, $"this is not a Ruby program. Leave it out: <RubyEntry Include=\"...\" Exclude=\"{relative}\" />"));
+                continue;
+            }
             var comments = new List<(int, int)>();
             try
             {
@@ -155,11 +168,11 @@ public sealed class LibraryBuilder
                             : type
                 );
 
-            var file = (Entry != null ? LibraryContents.ProgramRoot(name) : LibraryContents.VirtualRoot(name)) + relative;
-            if (Entry != null && relative == contents.Main)
+            var file = (Entries.Count > 0 ? LibraryContents.ProgramRoot(name) : LibraryContents.VirtualRoot(name)) + relative;
+            if (contents.Entries.Any(e => e.File == relative))
             {
                 if (program.Data >= 0)
-                    resources.Add((LibraryContents.Data, source[program.Data..]));
+                    resources.Add((LibraryContents.Data + relative, source[program.Data..]));
                 Compiler.KeepTopLevel(program, source);
             }
             var il = new MemoryStream();
@@ -188,7 +201,7 @@ public sealed class LibraryBuilder
             return null;
         gems?.Pack(contents, resources, warnings);
         resources.Add((LibraryContents.ResourceName, contents.Write()));
-        var assembly = types.Emit(new AssemblyName(name) { Version = System.Version.Parse(Version) }, exports, Entry != null, out var main);
+        var assembly = types.Emit(new AssemblyName(name) { Version = System.Version.Parse(Version) }, exports, Entries.Count > 0, out var main);
         return Write(assembly, context, resources, main);
     }
 
@@ -200,15 +213,48 @@ public sealed class LibraryBuilder
             : relative;
     }
 
+    static string PartOf(string root, string file, List<string> files)
+    {
+        var relative = RelativeTo(root, Path.Combine(root, file));
+        return files.Contains(relative) ? relative : throw new BuildError(null, 0, 0, $"the main file {file} is not part of the project");
+    }
+
+    /// <summary>Whether the file names another program than ruby or boule in its first line, such as a shell script in bin.</summary>
+    static bool IsForAnotherProgram(ReadOnlySpan<byte> source)
+    {
+        var line = source[..(source.IndexOf((byte)'\n') is >= 0 and var end ? end : source.Length)];
+        return line.StartsWith("#!"u8) && line.IndexOf("ruby"u8) < 0 && line.IndexOf("boule"u8) < 0;
+    }
+
+    /// <param name="contents">With the entries before it.</param>
+    static (string Launcher, string File) FindEntry(string root, string name, Entry entry, LibraryContents contents)
+    {
+        var file = PartOf(root, entry.File, contents.Files);
+        var launcher = (entry.Launcher ?? (file.EndsWith(".rb") ? file[..^3] : file)).Replace('\\', '/');
+        var problem =
+            launcher.Split('/').Any(part => part.Trim() is "" or "." or "..") || Path.IsPathRooted(launcher) ? "has to be a path inside the program's directory"
+            : contents.Entries.Find(e => e.Launcher.Equals(launcher, StringComparison.OrdinalIgnoreCase)).File is { } other ? $"is already that of {other}"
+            : contents.Entries.Any(e => IsBelow(launcher, e.Launcher) || IsBelow(e.Launcher, launcher)) || contents.Files.Any(f => IsBelow(f, launcher))
+                ? "would be where the program has a directory"
+            : new[] { ".dll", ".deps.json", ".runtimeconfig.json" }.Any(end => launcher.Equals(name + end, StringComparison.OrdinalIgnoreCase))
+                ? "is the name of another file of the program"
+            : null;
+        return problem == null
+            ? (launcher, file)
+            : throw new BuildError(
+                null,
+                0,
+                0,
+                $"the launcher {launcher} of {file} {problem}. Give it another name: <RubyEntry Include=\"{file}\" Launcher=\"...\" />"
+            );
+
+        static bool IsBelow(string path, string directory) => path.StartsWith(directory + "/", StringComparison.OrdinalIgnoreCase);
+    }
+
     string FindMain(string root, string name, List<string> files)
     {
-        if ((Entry ?? Main) is { } given)
-        {
-            var main = RelativeTo(root, Path.Combine(root, given));
-            return files.Contains(main)
-                ? main
-                : throw new BuildError(null, 0, 0, $"the main file {given} is not part of the project");
-        }
+        if (Main != null)
+            return PartOf(root, Main, files);
         static string Plain(string s) => s.Replace("_", "").Replace("-", "").Replace(".", "").ToLowerInvariant();
         return files.Count == 1
             ? files[0]

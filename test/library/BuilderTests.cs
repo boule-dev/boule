@@ -96,15 +96,53 @@ public sealed class BuilderTests : IDisposable
     {
         Assert.Empty(Build("X = 1"));
         Assert.Null(Load().EntryPoint);
-        Assert.Empty(Build("X = 1", b => b.Entry = b.Files[0]));
+        Assert.Empty(Build("X = 1", b => b.Entries.Add(new(b.Files[0]))));
         Assert.Equal(typeof(int), Load().EntryPoint.ReturnType);
     }
 
     [Fact]
     public void AProgramStartsWithAnyOfItsFiles()
     {
-        Assert.Empty(Build("X = 1", b => b.Entry = "bin/tool", ("bin/tool", "Y = 1")));
-        Assert.Contains("the main file bin/other is not part of the project", Build("X = 1", b => b.Entry = "bin/other"));
+        Assert.Empty(Build("X = 1", b => b.Entries.Add(new("bin/tool")), ("bin/tool", "Y = 1")));
+        Assert.Contains("the main file bin/other is not part of the project", Build("X = 1", b => b.Entries.Add(new("bin/other"))));
+    }
+
+    [Theory]
+    [InlineData("bin/tool", null, "bin/tool.rb", null, "the launcher bin/tool of bin/tool.rb is already that of bin/tool. Give it another name")]
+    [InlineData("bin/tool", "tool", "bin/tool.rb", "Tool", "the launcher Tool of bin/tool.rb is already that of bin/tool")]
+    [InlineData("bin/tool", "a", "bin/tool.rb", "a/b", "the launcher a/b of bin/tool.rb would be where the program has a directory")]
+    [InlineData("bin/tool", "a/b/c", "bin/tool.rb", "a/b", "the launcher a/b of bin/tool.rb would be where the program has a directory")]
+    [InlineData("bin/tool", "bin", "bin/tool.rb", null, "the launcher bin of bin/tool would be where the program has a directory")]
+    [InlineData("bin/tool", "../tool", "bin/tool.rb", null, "the launcher ../tool of bin/tool has to be a path inside the program's directory")]
+    [InlineData("bin/tool", "/tool", "bin/tool.rb", null, "the launcher /tool of bin/tool has to be a path inside the program's directory")]
+    [InlineData("bin/tool", " ", "bin/tool.rb", null, "of bin/tool has to be a path inside the program's directory")]
+    [InlineData("bin/tool", "a", "bin/tool.rb", "b/a", null)]
+    [InlineData("bin/tool", "a", "bin/tool", "b", null)]
+    public void LaunchersNeedDifferentPlaces(string file1, string launcher1, string file2, string launcher2, string problem)
+    {
+        var errors = Build("X = 1", b => b.Entries.AddRange([new(file1, launcher1), new(file2, launcher2)]), ("bin/tool", "Y = 1"), ("bin/tool.rb", "Z = 1"));
+        if (problem == null)
+            Assert.Empty(errors);
+        else
+            Assert.Contains(problem, errors);
+    }
+
+    [Fact]
+    public void AnEntryIsARubyProgram()
+    {
+        string Try(string source) => Build("X = 1", b => b.Entries.Add(new("bin/tool")), ("bin/tool", source));
+        Assert.Contains("bin/tool(1,1): error BOULE0001: this is not a Ruby program. Leave it out", Try("#!/bin/sh\necho ruby"));
+        Assert.Contains("this is not a Ruby program", Try("#!/bin/sh"));
+        Assert.Empty(Try("#!/usr/bin/env -S ruby -w\nX = 1"));
+        Assert.Empty(Try("#!/usr/bin/env boule\nX = 1"));
+    }
+
+    [Theory]
+    [InlineData(".dll")]
+    [InlineData(".runtimeconfig.json")]
+    public void ALauncherDoesNotReplaceAFileOfTheProgram(string end)
+    {
+        Assert.Contains("is the name of another file of the program", Build("X = 1", b => b.Entries.Add(new(b.Files[0], name + end))));
     }
 
     [Theory]
