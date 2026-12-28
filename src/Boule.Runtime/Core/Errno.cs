@@ -120,14 +120,20 @@ public static partial class RT
                 number = a[1].IsNil ? Nil : ToLong(a[1]);
                 a = [a[0], .. a[2..]];
             }
-            var text = number.IsNil ? "unknown error" : SystemCalls.Message((int)number.N);
+            var text = new RString(number.IsNil ? "unknown error" : SystemCalls.Message((int)number.N));
             if (a.Length > 1 && !a[1].IsNil)
-                text += " @ " + ToS(a[1]);
+                Add(" @ ", a[1].O as RString ?? new RString(ToS(a[1])));
             if (a.Length > 0 && !a[0].IsNil)
-                text += " - " + ToStr(a[0]);
+                Add(" - ", ToStr(a[0]));
             IvPut((RObject)s.O, "@__msg", text);
             IvPut((RObject)s.O, "@__errno", number);
             return Nil;
+
+            void Add(string between, RString part)
+            {
+                var both = REnc.Compatible(text, part) ?? part.Enc;
+                text = new RString([.. text.Sp, .. System.Text.Encoding.ASCII.GetBytes(between), .. part.Sp]) { Enc = both };
+            }
         });
         D0(sys, "errno", s => IvAt(s, "@__errno"));
     }
@@ -137,7 +143,11 @@ public static partial class RT
     internal static RubyError SystemError(int number, string detail)
     {
         var type = errnoClasses.GetValueOrDefault(number, (RClass)CObject.K["SystemCallError"].O);
-        var e = Err(type, SystemCalls.Message(number) + (detail == "" ? "" : " " + detail));
+        var e = Err(type, "");
+        var text = new RString(SystemCalls.Message(number) + (detail == "" ? "" : " " + detail));
+        if (rareEncoding is { } rare && !text.Ascii)
+            text.Enc = rare;
+        IvPut(e.Exc, "@__msg", text);
         IvPut(e.Exc, "@__errno", (long)number);
         return e;
     }

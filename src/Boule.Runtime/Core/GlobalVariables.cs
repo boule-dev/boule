@@ -121,8 +121,23 @@ public static partial class RT
     public static void SetArguments(string[] all)
     {
         var encoding = (REnc)Send(CEncoding, "default_external").O;
-        CObject.K["ARGV"] = new RArray(all.Select(a => (Value)Frozen(new RString(a) { Enc = encoding })).ToArray());
+        CObject.K["ARGV"] = new RArray(all.Select(a => (Value)Frozen(RawText.ToRuby(a, encoding))).ToArray());
     }
+
+    /// <summary>.NET replaces what is not UTF-8, such as in the names of old files. The system still has the bytes.</summary>
+    public static string[] ArgumentsAsGiven(string[] all)
+    {
+        const char replaced = '\uFFFD';
+        if (!all.Any(a => a.Contains(replaced)))
+            return all;
+        // those of the program are the last ones
+        var last = ProcessTitle.Arguments().TakeLast(all.Length).ToArray();
+        // they are others if this program was not started with them
+        return last.Length == all.Length && all.Zip(last).All(x => x.First == x.Second || x.First.Contains(replaced)) ? last : all;
+    }
+
+    /// <summary>The bytes of such an argument.</summary>
+    public static byte[] BytesOf(string argument) => RawText.Bytes(argument);
 
     /// <summary>What programs see of the options -a, -l and -p.</summary>
     public static void SetSwitches(bool split, bool lines, bool print)

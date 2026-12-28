@@ -746,6 +746,8 @@ public static partial class RT
     {
         var name = ToStr(v);
         CheckEncodingName(name);
+        if (name.Sp.Contains((byte)0))
+            throw Err(CArgumentError, "invalid encoding name (NUL byte)");
         return name.ToString();
     }
 

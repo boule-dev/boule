@@ -1,5 +1,6 @@
-using System.Collections;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
+using Boule.Runtime;
 
 namespace Boule.CApi;
 
@@ -7,16 +8,16 @@ namespace Boule.CApi;
 /// The environment variables of the system's C library, which libraries such as libpq read. .NET copies them when the program starts, and
 /// changes only its copy.
 /// </summary>
-static unsafe class NativeEnvironment
+static unsafe partial class NativeEnvironment
 {
-    [DllImport("libc", EntryPoint = "setenv")]
-    static extern int SetInC([MarshalAs(UnmanagedType.LPUTF8Str)] string name, [MarshalAs(UnmanagedType.LPUTF8Str)] string value, int overwrite);
+    [LibraryImport("libc", EntryPoint = "setenv")]
+    private static partial int SetInC([MarshalUsing(typeof(RawText))] string name, [MarshalUsing(typeof(RawText))] string value, int overwrite);
 
-    [DllImport("libc", EntryPoint = "unsetenv")]
-    static extern int RemoveInC([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [LibraryImport("libc", EntryPoint = "unsetenv")]
+    private static partial int RemoveInC([MarshalUsing(typeof(RawText))] string name);
 
-    [DllImport("libc", EntryPoint = "getenv")]
-    static extern byte* GetInC([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+    [LibraryImport("libc", EntryPoint = "getenv")]
+    private static partial byte* GetInC([MarshalUsing(typeof(RawText))] string name);
 
     /// <summary>For macOS, where only the program itself can name `environ`.</summary>
     [DllImport("libc", EntryPoint = "_NSGetEnviron")]
@@ -33,13 +34,13 @@ static unsafe class NativeEnvironment
     /// <summary>Tells C what has changed before the first extension was loaded.</summary>
     internal static void Update()
     {
-        var now = Environment.GetEnvironmentVariables();
+        var now = EnvironmentVariables.All().ToDictionary(v => v.Name, v => v.Value);
         foreach (var name in Names())
-            if (!now.Contains(name))
+            if (!now.ContainsKey(name))
                 RemoveInC(name);
-        foreach (DictionaryEntry e in now)
-            if (Marshal.PtrToStringUTF8((nint)GetInC((string)e.Key)) != (string)e.Value)
-                SetInC((string)e.Key, (string)e.Value, 1);
+        foreach (var (name, value) in now)
+            if (RawText.Of(GetInC(name)) != value)
+                SetInC(name, value, 1);
     }
 
     static List<string> Names()
@@ -50,7 +51,7 @@ static unsafe class NativeEnvironment
             : null;
         if (at != null)
             for (var p = *at; p != null && *p != null; p++)
-                if (Marshal.PtrToStringUTF8((nint)(*p)) is var text && text.IndexOf('=') is > 0 and var end)
+                if (RawText.Of(*p) is var text && text.IndexOf('=') is > 0 and var end)
                     names.Add(text[..end]);
         return names;
     }

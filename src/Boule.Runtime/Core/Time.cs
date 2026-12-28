@@ -830,7 +830,7 @@ public static partial class RT
         )
             DA(c, name, 0, 1, (s, b, a) =>
             {
-                long digits = a.Length == 0 ? 0 : ToLong(a[0]);
+                long digits = a.Length == 0 || a[0].IsNil ? 0 : ToLong(a[0]);
                 if (digits < 0)
                     throw Err(CArgumentError, "negative ndigits given");
                 return Alike(T(s), T(s).At.Round((int)Math.Min(digits, int.MaxValue), mode));

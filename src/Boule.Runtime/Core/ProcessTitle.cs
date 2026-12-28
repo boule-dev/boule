@@ -47,6 +47,39 @@ static unsafe class ProcessTitle
         }
     }
 
+    /// <summary>
+    /// What this process was started with, in the form of <see cref="RawText"/>, and before that what started .NET. Empty if the system does not tell.
+    /// Only right until there is a new title.
+    /// </summary>
+    public static List<string> Arguments()
+    {
+        var all = new List<string>();
+        if (OperatingSystem.IsMacOS())
+        {
+            byte** arg = *_NSGetArgv();
+            for (int i = 0, count = *_NSGetArgc(); i < count && arg[i] != null; i++)
+                all.Add(RawText.Of(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(arg[i])));
+        }
+        else if (OperatingSystem.IsLinux())
+        {
+            ReadOnlySpan<byte> bytes;
+            try
+            {
+                bytes = File.ReadAllBytes("/proc/self/cmdline");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return all;
+            }
+            while (bytes.IndexOf((byte)0) is >= 0 and var end) // each ends in \0
+            {
+                all.Add(RawText.Of(bytes[..end]));
+                bytes = bytes[(end + 1)..];
+            }
+        }
+        return all;
+    }
+
     static void FindOnLinux()
     {
         string stat;

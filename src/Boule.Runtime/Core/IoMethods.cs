@@ -112,8 +112,9 @@ public static partial class RT
             return (null, false);
         if (v.O is not RString && TryConvert<IoObj>(v, "to_io", "IO")?.O is IoObj io)
             return (io, false);
-        var path = ToPath(v);
-        return (new IoObj((RClass)CObject.K["File"].O, new IoFile(OpenFile(path, flags | NoControllingTerminal, DefaultPermissions), path)), true);
+        var path = ToPath(v, out var encoding);
+        var file = new IoFile(OpenFile(path, flags | NoControllingTerminal, DefaultPermissions), path) { PathEncoding = encoding };
+        return (new IoObj((RClass)CObject.K["File"].O, file), true);
     }
 
     static void CheckNewlines(bool reads, bool binary, REnc enc, REnc outside)
@@ -189,11 +190,13 @@ public static partial class RT
             io.Stream = OpenDescriptor(ToLong(a[0]), OpenMode.Of(options, givenMode), options);
             return;
         }
-        var path = ToPath(a[0]);
+        var path = ToPath(a[0], out var encoding);
         var mode = OpenMode.Of(options, givenMode);
         if (options != null && options.Try(RSymbol.Get("perm"), out var given) && !given.IsNil)
             permissions = permissions.IsNil ? given : throw Err(CArgumentError, "perm specified twice");
-        io.Stream = OpenIo(path, mode, mode.FlagsOr(0), permissions.IsNil ? DefaultPermissions : (int)ToLong(permissions));
+        var opened = OpenIo(path, mode, mode.FlagsOr(0), permissions.IsNil ? DefaultPermissions : (int)ToLong(permissions));
+        opened.PathEncoding = encoding;
+        io.Stream = opened;
     }
 
     /// <summary>IO.new, which is for file descriptors that exist.</summary>
@@ -636,7 +639,7 @@ public static partial class RT
             return WithHandle(f, SystemCalls.IsTerminal);
         });
         Also(io, "tty?", "isatty");
-        D0(io, "path", s => FileOf(s).Path is { } path ? new RString(path) : Nil);
+        D0(io, "path", s => FileOf(s) is { Path: { } path } file ? RawText.ToRuby(path, file.PathEncoding) : Nil);
         Also(io, "path", "to_path");
         D0(io, "inspect", s =>
         {
@@ -644,7 +647,10 @@ public static partial class RT
                 return V(AnyS(s));
             var f = FileOf(s);
             var what = f.Path ?? (f.IsClosed ? "(closed)" : $"fd {HandleOf(f).Number}");
-            return V($"#<{ClassOf(s).Real().Label}:{what}{(f.IsClosed && f.Path != null ? " (closed)" : "")}>");
+            var text = new RString($"#<{ClassOf(s).Real().Label}:{what}{(f.IsClosed && f.Path != null ? " (closed)" : "")}>");
+            if (text.Ascii)
+                text.Enc = REnc.Binary; // as in CRuby
+            return text;
         });
 
         // reading
@@ -853,11 +859,15 @@ public static partial class RT
                 wanted = null;
             if (a.Length > 1 && !a[1].IsNil)
             {
-                external = ToEnc(a[0]);
-                wanted = TryStr(a[1])?.ToString() == "-" ? external : ToEnc(a[1]);
+                external = Named(a[0]);
+                wanted = TryStr(a[1])?.ToString() == "-" ? external : Named(a[1]);
+                if (external == null)
+                    (external, wanted) = (wanted, null); // as in CRuby
+
+                static REnc Named(Value v) => v.O is REnc known ? known : OpenMode.KnownEncoding(EncodingName(v));
             }
             else if (TryStr(a[0]) is { } names)
-                (external, wanted, _) = OpenMode.EncodingNames(names);
+                (external, wanted, _) = OpenMode.EncodingNames(names.Sp.IndexOf((byte)0) is >= 0 and var end ? names.Sub(0, end) : names);
             else if (!a[0].IsNil)
                 external = ToEnc(a[0]);
             var next = new IoFile(Stream.Null, null);

@@ -39,7 +39,7 @@ sealed class Glob
     {
         if (pattern == "")
         {
-            if (from != null && Directory.Exists(from))
+            if (from != null && IsDirectory(from))
                 found.Add("");
             return;
         }
@@ -58,7 +58,7 @@ sealed class Glob
         if (absolute && parts is [{ Text: "" }]) // "/"
             found.Add("/");
         else
-            Search(absolute ? "/" : "", false, [0], true, false);
+            Search(absolute ? "/" : "", false, [0], absolute || from == null || IsDirectory(from), false);
     }
 
     /// <summary>Goes on in a directory, or with a file that may be the end of the search.</summary>
@@ -126,7 +126,7 @@ sealed class Glob
         {
             var to = before + group.Key;
             var next = group.Select(i => i + 1).ToList();
-            bool directory = Directory.Exists(On(to));
+            bool directory = IsDirectory(On(to));
             // nothing between two slashes stays as it is
             if (directory || next.Contains(parts.Length) && !wantsDirectory && IsThere(On(to)))
                 Search(to, true, next, directory, deeper);
@@ -135,7 +135,9 @@ sealed class Glob
 
     string On(string path) => from == null ? path : Path.Combine(from, path);
 
-    static bool IsThere(string path) => File.Exists(path) || new FileInfo(path).LinkTarget != null;
+    static bool IsDirectory(string path) => FileStatus.Of(path).Kind == FileStatus.Folder;
+
+    static bool IsThere(string path) => FileStatus.Of(path, false).Error == 0;
 
     readonly record struct Entry(string Name, bool IsDirectory, bool IsLink);
 
@@ -145,6 +147,28 @@ sealed class Glob
     {
         path = On(path);
         Entry[] entries;
+        if (!OperatingSystem.IsWindows())
+        {
+            try
+            {
+                using var directory = UnixFiles.OpenDirectory(path == "" ? "." : path, "");
+                entries = [.. UnixFiles.Entries(directory, false).Select(Known)];
+            }
+            catch (RubyError e) when (!e.FromOutside)
+            {
+                return [];
+            }
+            if (sort)
+                Array.Sort(entries, (a, b) => RawText.Compare(a.Name, b.Name));
+            return entries;
+
+            Entry Known(UnixFiles.Entry e)
+            {
+                var full = path == "" || path.EndsWith('/') ? path + e.Name : $"{path}/{e.Name}";
+                bool link = e.IsLink || !e.IsKnown && FileStatus.Of(full, false).Kind == FileStatus.Link;
+                return new(e.Name, e.IsDirectory || (link || !e.IsKnown) && IsDirectory(full), link);
+            }
+        }
         try
         {
             entries =

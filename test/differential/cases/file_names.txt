@@ -1,0 +1,35 @@
+### file_names_bytes
+Dir.chdir(Dir.mkdir("/tmp/boule_names_#{$$}") && "/tmp/boule_names_#{$$}")
+names = ["caf\xE9".b, "\xFF\xFE".b, "日本".b, "\xED\xA0\x80".b, "\u{1F600}".b]
+names.select! { |n| File.write(n, "x" * n.size) rescue false } # macOS takes only UTF-8
+p names.size; names.each { |n| Dir.mkdir(n + ".d"); File.symlink(n, n + ".l") }
+p Dir.children(".").sort, Dir.entries(".").size, Dir.glob("*").map(&:b).sort, Dir["*.d/"].size, Dir.glob("caf\xE9*".b).sort
+names.each { |n| p File.size(n), File.exist?(n + ".d"), File.readlink(n + ".l").b == n, File.expand_path(n).b.end_with?(n), File.basename(n + ".d", ".d").b == n }
+p Dir.children(".", encoding: "iso-8859-1").map(&:encoding).uniq, Dir.new(".", encoding: "binary").children.map(&:encoding).uniq
+Dir.chdir(names[0] + ".d") { p Dir.pwd.b.end_with?(names[0] + ".d"), Dir.children("..").size; puts IO.popen(["pwd"], &:read).b == Dir.pwd.b + "\n" }
+begin; File.open("no\xFF"); rescue => e; p e.message.b; end
+names.each { |n| File.rename(n, n + "2"); File.delete(n + "2", n + ".l"); Dir.rmdir(n + ".d") }
+p Dir.empty?("."); Dir.chdir("/"); Dir.rmdir("/tmp/boule_names_#{$$}")
+### argument_bytes
+require "rbconfig"; puts IO.popen([RbConfig.ruby, "-e", "p ARGV, ARGV.map(&:b), ARGV.map(&:encoding), ARGV.map(&:valid_encoding?)", "arg\xE9", "\xFF", "", "\uFFFD", "日本"], &:read)
+### env_bytes
+ENV["BOULE_ODD"] = "a\xFFb"; p ENV["BOULE_ODD"], ENV.fetch("BOULE_ODD").valid_encoding?, ENV.value?("a\xFFb"), ENV.key("a\xFFb")
+p IO.popen({ "BOULE_C" => "\xE9" }, ["printenv", "BOULE_ODD", "BOULE_C"], &:read).b
+p ENV.delete("BOULE_ODD").bytes, ENV["BOULE_ODD"]
+["", "a=b", "a\0b", nil, 1].each { |k| begin; ENV[k] = "x"; p :ok; rescue => e; p e.class, e.message; end }
+begin; ENV.fetch("BOULE_NONE"); rescue KeyError => e; p e.message, e.receiver.equal?(ENV), e.key; end
+### dir_descriptors
+Dir.mkdir(d = "/tmp/boule_dirs_#{$$}"); Dir.mkdir("#{d}/in"); File.write("#{d}/in/f", ""); Dir.chdir(d)
+x = Dir.new("in"); p x.fileno.class, x.children, x.path, Dir.glob("*", base: x)
+y = Dir.for_fd(IO.sysopen("in")); p y.path, y.children, y.read.class; y.close; p y.close
+Dir.fchdir(x.fileno) { p Dir.pwd.end_with?("/in"), File.exist?("f") }; x.chdir { p File.exist?("f") }; p File.exist?("f")
+x.close; [-> { x.read }, -> { x.fileno }, -> { Dir.glob("*", base: x) }, -> { Dir.fchdir(-1) }, -> { Dir.children }, -> { Dir.new(".", foo: 1) }].each { |c| begin; p c.call; rescue Exception => e; p e.class, e.message; end }
+File.delete("in/f"); Dir.rmdir("in"); Dir.chdir("/"); Dir.rmdir(d)
+### open_mode_encodings
+f = "/tmp/boule_modes_#{$$}"; File.write(f, "\xEF\xBB\xBFab"); $stderr = $stdout
+["r:nope", "r:utf-8:nope", "r:bom|utf-8", "r:bom|iso-8859-1", "r:BOM|UTF-8:iso-8859-1", "rb:nope", "r:internal", "r:utf-8:-"].each { |m| File.open(f, m) { |io| p [m, io.external_encoding, io.internal_encoding, io.read.size] } }
+[{ external_encoding: "nope" }, { encoding: "nope" }, { mode: :r }].each { |o| begin; File.open(f, **o) { |io| p io.external_encoding }; rescue => e; p e.class, e.message; end }
+File.open(f, "r+") { |io| io.ungetbyte("zz"); io.write("Q"); io.rewind; p io.read(1), io.inspect.encoding, io.send(:timeout=, 2).equal?(io); begin; File.open(f) { |r| r.write }; rescue IOError => e; p e.message; end }
+File.delete(f)
+### env_odd_names
+require "rbconfig"; puts IO.popen({ "N\xE9" => "1" }, [RbConfig.ruby, "-e", %q(k = ENV.keys.map(&:b); p k.count("N\xE9".b), k.grep(/\AN\xEF/n), ENV["N\xE9"]; ENV["N\xE9"] = nil; p ENV.keys.map(&:b).grep(/\AN\xE9/n))], &:read)

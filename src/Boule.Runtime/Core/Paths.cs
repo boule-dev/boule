@@ -6,13 +6,23 @@ namespace Boule.Runtime;
 public static partial class RT
 {
     /// <summary>A file name argument: a String, or whatever to_path or to_str makes one of.</summary>
-    internal static string ToPath(Value v) => ToPath(v, "path name");
-
-    /// <param name="what">What it is in the error message.</param>
-    static string ToPath(Value v, string what) => ToPath(v, what, out _);
+    internal static string ToPath(Value v) => ToPath(v, out _);
 
     /// <param name="given">The encoding of the path that the program gave.</param>
-    static string ToPath(Value v, string what, out REnc given)
+    static string ToPath(Value v, out REnc given)
+    {
+        var s = PathArgument(v);
+        given = s.Enc;
+        // these systems have names in Unicode. On Linux they are only bytes
+        if (!OperatingSystem.IsLinux() && !s.Ascii && s.Enc != REnc.Utf8 && s.Enc != REnc.Binary)
+            s = Converted(s, REnc.Utf8);
+        NoteEncoding(s);
+        return OperatingSystem.IsWindows() ? Encoding.UTF8.GetString(s.Sp) : RawText.Of(s);
+    }
+
+    /// <summary>The String that a file name argument stands for, to read it only.</summary>
+    /// <param name="what">What it is in the error message.</param>
+    static RString PathArgument(Value v, string what = "path name")
     {
         if (v.O is not RString && CallIfAnswers(v, "to_path") is { } path)
             v = path;
@@ -21,32 +31,61 @@ public static partial class RT
             throw Err(EncErr("CompatibilityError"), $"path name must be ASCII-compatible ({s.Enc.Label}): {InspectStr(s)}");
         if (s.Sp.Contains((byte)0))
             throw Err(CArgumentError, $"{what} contains null byte");
-        given = s.Enc;
-        // these systems have names in Unicode. On Linux they are only bytes
-        if (!OperatingSystem.IsLinux() && !s.Ascii && s.Enc != REnc.Utf8 && s.Enc != REnc.Binary)
-            try
-            {
-                s = Transcode(s, s.Enc, REnc.Utf8, null);
-            }
-            catch (RubyError) { } // CRuby takes the bytes as they are then
-        return Encoding.UTF8.GetString(s.Sp);
+        // as in CRuby, only if there is a default_internal
+        return DefaultInternal != null && OperatingSystem.IsLinux() && s.Enc != FileNameEncoding && s.Enc != REnc.Binary && !s.Ascii
+            ? Converted(s, FileNameEncoding)
+            : s;
     }
 
-    /// <summary>A path of the system for a program that gave one in another encoding. It stays in UTF-8 if that cannot write it.</summary>
+    /// <summary>The String in another encoding, or as it is if that cannot write it.</summary>
+    static RString Converted(RString s, REnc to)
+    {
+        try
+        {
+            return Transcode(s, s.Enc, to, null);
+        }
+        catch (RubyError e) when (!e.FromOutside)
+        {
+            return s;
+        }
+    }
+
+    /// <summary>The encoding that the names of files are taken to have.</summary>
+    static REnc FileNameEncoding => OperatingSystem.IsLinux() ? DefaultExternal : REnc.Utf8;
+
+    /// <summary>The encoding of the last path if it is a rare one: then an error about it has it, too.</summary>
+    [ThreadStatic]
+    static REnc rareEncoding;
+
+    static void NoteEncoding(RString path)
+    {
+        var rare = path.Enc == REnc.Utf8 || path.Ascii ? null : path.Enc;
+        if (rareEncoding != rare)
+            rareEncoding = rare;
+    }
+
+    /// <summary>A name or value that the system gave, in default_internal if there is one that can write it.</summary>
+    static RString FromSystem(string text, REnc encoding)
+    {
+        var s = new RString(text);
+        bool ascii = s.Ascii;
+        s.Enc = encoding == REnc.Ascii && !ascii ? REnc.Binary : encoding;
+        if (DefaultInternal is not { } wanted || wanted == s.Enc || s.Enc == REnc.Binary)
+            return s;
+        if (!ascii || !s.Enc.AsciiCompatible)
+            return Converted(s, wanted);
+        s.Enc = wanted;
+        return s;
+    }
+
+    /// <summary>A path of the system for a program that gave one in another encoding. It stays as it is if that cannot write it.</summary>
     static RString PathIn(string path, REnc e)
     {
-        var s = new RString(path);
-        if (e == REnc.Utf8)
+        var s = RawText.ToRuby(path, FileNameEncoding);
+        if (e == s.Enc)
             return s;
         if (!s.Ascii && e != REnc.Binary)
-            try
-            {
-                return Transcode(s, REnc.Utf8, e, null);
-            }
-            catch (RubyError)
-            {
-                return s;
-            }
+            return Converted(s, e);
         s.Enc = e;
         return s;
     }
@@ -54,22 +93,105 @@ public static partial class RT
     /// <summary>A path of the system as Ruby shows it.</summary>
     static string WithSlashes(string path) => OperatingSystem.IsWindows() ? path.Replace('\\', '/') : path;
 
+    static string CurrentDirectory() => WithSlashes(OperatingSystem.IsWindows() ? Directory.GetCurrentDirectory() : UnixFiles.CurrentDirectory());
+
     /// <summary>An absolute path without . and .. in it. Symbolic links stay.</summary>
     /// <param name="from">What a relative path starts from, by default the current directory.</param>
     internal static string Expand(string path, string from = null)
     {
-        if (path.StartsWith('~'))
+        path = FullPath(path, from, true);
+        return path.StartsWith("//") && !OperatingSystem.IsWindows() ? "/" + path.TrimStart('/') : path;
+    }
+
+    /// <summary>The same for File.expand_path, which leaves several slashes at the start.</summary>
+    /// <param name="home">Whether ~ at the start stands for a home directory.</param>
+    static string FullPath(string path, string from, bool home)
+    {
+        string start;
+        int next = 0;
+        if (home && path.StartsWith('~'))
         {
-            int end = path.IndexOfAny(separators);
-            var user = end < 0 ? path[1..] : path[1..end];
-            path = HomeOf(user) + (end < 0 ? "" : path[end..]);
+            next = path.IndexOfAny(separators) is >= 0 and var end ? end : path.Length;
+            start = HomeOf(path[1..next]);
         }
-        else if (!Path.IsPathRooted(path))
-            path = $"{(from == null ? Directory.GetCurrentDirectory() : Expand(from))}/{path}";
+        else if (OperatingSystem.IsWindows() ? Path.IsPathRooted(path) : path.StartsWith('/'))
+        {
+            while (next < path.Length && path[next] == '/')
+                next++;
+            start = path[..next];
+        }
+        else
+            start = from == null ? CurrentDirectory() : FullPath(from, null, home);
+        return OperatingSystem.IsWindows()
+            ? WithoutDots(home && path.StartsWith('~') ? start + path[next..] : Path.IsPathRooted(path) ? path : $"{start}/{path}")
+            : WithNames(start, path.AsSpan(next));
+    }
+
+    /// <summary>Goes on from an absolute path with the names in another one, of which . and .. are not names.</summary>
+    static string WithNames(string start, ReadOnlySpan<char> names)
+    {
+        int length = start.Length + 1 + names.Length;
+        var path = length <= 512 ? stackalloc char[length] : new char[length];
+        start.CopyTo(path);
+        int root = start.AsSpan().IndexOfAnyExcept('/') is >= 0 and var first ? first : start.Length,
+            end = root + start.AsSpan(root).TrimEnd('/').Length;
+        foreach (var range in names.Split('/'))
+        {
+            var name = names[range];
+            if (name is "" or ".")
+                continue;
+            if (name is "..")
+            {
+                if (end == root)
+                    continue;
+                int last = path[root..end].LastIndexOf('/');
+                if (last < 0)
+                    root = end = 1; // CRuby leaves only one slash then
+                else
+                    end = root + path.Slice(root, last).TrimEnd('/').Length;
+                continue;
+            }
+            if (end > root)
+                path[end++] = '/';
+            name.CopyTo(path[end..]);
+            end += name.Length;
+        }
+        return end == start.Length && path[..end].SequenceEqual(start) ? start : path[..end].ToString();
+    }
+
+    /// <summary>File.expand_path and File.absolute_path.</summary>
+    static RString FullPath(Value[] a, bool home)
+    {
+        var name = PathArgument(a[0]);
+        var from = a.Length > 1 && !a[1].IsNil ? PathArgument(a[1]) : null;
         if (OperatingSystem.IsWindows())
-            return WithoutDots(path);
-        path = Path.GetFullPath(path);
-        return path.Length > 1 ? path.TrimEnd('/') is { Length: > 0 } trimmed ? trimmed : "/" : path;
+        {
+            var given = home && name.Ascii && name.Sp.StartsWith((byte)'~') ? REnc.Utf8 : from == null ? name.Enc : REnc.Need(name, from);
+            return PathIn(FullPath(InUnicode(name), from == null ? null : InUnicode(from), home), given);
+        }
+        return RawText.ToRuby(FullPath(RawText.Of(name), from == null ? null : RawText.Of(from), home), EncodingOf(name, from));
+
+        // the current directory can have characters that the encoding of the argument does not have
+        static string InUnicode(RString path) => RawText.Of(path.Ascii || path.Enc == REnc.Utf8 || path.Enc == REnc.Binary ? path : Converted(path, REnc.Utf8));
+
+        // that of both parts of the result, which need to go together
+        REnc EncodingOf(RString path, RString from)
+        {
+            bool atHome = home && path.Sp.StartsWith((byte)'~');
+            if (path.Sp.StartsWith((byte)'/') || path.Enc == FileNameEncoding && (from == null || from.Enc == path.Enc))
+                return path.Enc;
+            var start =
+                atHome ? RawText.ToRuby(FullPath("~", null, true), FileNameEncoding)
+                : from == null ? RawText.ToRuby(CurrentDirectory(), FileNameEncoding)
+                : new RString(from.Sp.ToArray()) { Enc = EncodingOf(from, null) };
+            if (atHome && path.Enc != start.Enc && !path.Ascii)
+                throw Err(EncErr("CompatibilityError"), $"incompatible character encodings: {path.Enc.Label} and {start.Enc.Label}");
+            var both = REnc.Need(atHome || from != null ? start : path, atHome || from != null ? path : start);
+            return atHome ? start.Enc
+                : both != REnc.Ascii ? both
+                : path.Enc == REnc.Ascii ? start.Enc
+                : path.Enc;
+        }
     }
 
     /// <summary>
@@ -108,11 +230,9 @@ public static partial class RT
     {
         if (user == "")
         {
-            var home = Environment.GetEnvironmentVariable("HOME");
-            if (string.IsNullOrEmpty(home))
+            var home = EnvironmentVariables.Get("HOME");
+            if (home == null || home == "" && OperatingSystem.IsWindows())
                 home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (home == "")
-                throw Err(CArgumentError, "couldn't find HOME environment -- expanding '~'");
             return Path.IsPathRooted(home) ? home : throw Err(CArgumentError, "non-absolute home");
         }
         if (OperatingSystem.IsMacOS())
@@ -125,7 +245,9 @@ public static partial class RT
             foreach (var line in File.ReadLines("/etc/passwd"))
                 if (line.Split(':') is { Length: > 5 } entry && entry[0] == user)
                     return entry[5];
-        throw Err(CArgumentError, $"user {user} doesn't exist");
+        var e = Err(CArgumentError, "");
+        IvPut(e.Exc, "@__msg", new RString($"user {user} doesn't exist"));
+        throw e;
     }
 
     /// <summary>The path with all symbolic links resolved. What does not exist stays as it is.</summary>
@@ -141,7 +263,7 @@ public static partial class RT
             while (next == null && end < real.Length)
             {
                 end = real.IndexOf('/', end + 1) is > 0 and var slash ? slash : real.Length;
-                if (new FileInfo(real[..end]).LinkTarget is { } target)
+                if (LinkTarget(real[..end]) is { } target)
                     next = Expand(target, Path.GetDirectoryName(real[..end])) + real[end..];
             }
             if (next == null)
@@ -150,6 +272,9 @@ public static partial class RT
         }
         return real;
     }
+
+    /// <summary>What a symbolic link points to, or null if it is not one.</summary>
+    static string LinkTarget(string path) => OperatingSystem.IsWindows() ? new FileInfo(path).LinkTarget : UnixFiles.LinkTarget(path);
 
     [System.Runtime.InteropServices.DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     static extern int GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle file, [System.Runtime.InteropServices.Out] char[] path, int room, uint flags);
@@ -199,7 +324,7 @@ public static partial class RT
                     left.Push(part);
         }
 
-        foreach (var start in new[] { path, from, Directory.GetCurrentDirectory() })
+        foreach (var start in new[] { path, from, CurrentDirectory() })
             if (start != null)
             {
                 Add(start); // on top of what follows it
@@ -224,7 +349,7 @@ public static partial class RT
             else if (++links > tooManyLinks)
                 return (null, SystemCalls.TooManyLinks, next);
             else
-                Add(new FileInfo(next).LinkTarget);
+                Add(LinkTarget(next));
         }
         return (real == "" ? "/" : real, 0, null);
     }

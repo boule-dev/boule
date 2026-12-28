@@ -126,7 +126,7 @@ public sealed class RString : RShared
 
     /// <summary>In UTF-8. For a name, or a message with names in it, use NameText.Text.</summary>
     public RString(string s)
-        : this(System.Text.Encoding.UTF8.GetBytes(s)) { }
+        : this(RawText.Bytes(s)) { }
 
     /// <summary>For Settled.</summary>
     RString(RClass c, byte[] b, int l, byte encoding, int facts, int version)

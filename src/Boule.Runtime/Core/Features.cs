@@ -48,14 +48,8 @@ public static partial class RT
 
     static void InitFeatures()
     {
-        try
-        {
-            startDirectory = Directory.GetCurrentDirectory();
-        }
-        catch (IOException)
-        {
-            startDirectory = "/"; // it has been deleted
-        }
+        // there are no classes for errors yet. / if it has been deleted
+        startDirectory = OperatingSystem.IsWindows() ? CurrentDirectory() : UnixFiles.FindCurrentDirectory() ?? "/";
         // Boule's own part of the standard library
         loadPath = new RArray([new RString(Library)]);
         features = new RArray();
@@ -191,7 +185,7 @@ public static partial class RT
     public static Value Load(Value s, Proc b, Value[] a)
     {
         var name = ToPath(a[0]);
-        var file = Places(name, [.. LoadDirectories(name), Directory.GetCurrentDirectory()]).FirstOrDefault(f => IsFile(f) && !IsHidden(f, name))
+        var file = Places(name, [.. LoadDirectories(name), CurrentDirectory()]).FirstOrDefault(f => IsFile(f) && !IsHidden(f, name))
             ?? throw CannotLoad(name);
         var wrap = a.Length < 2 || !Truthy(a[1]) ? null
             : a[1].O is RClass { IsMod: true } m ? m
@@ -258,7 +252,23 @@ public static partial class RT
         return true;
     }
 
-    static bool IsFile(string path) => Packed.ContainsKey(path) || File.Exists(path);
+    /// <summary>The same as File.ReadAllBytes, also if the name or that of the current directory is not UTF-8.</summary>
+    public static byte[] ReadFile(string path)
+    {
+        if (OperatingSystem.IsWindows() || path.StartsWith('/') && RawText.IsPlain(path))
+            return File.ReadAllBytes(path);
+        int number = SystemCalls.Open(path, 0, 0);
+        if (number < 0)
+            throw new FileNotFoundException();
+        using var file = new FileStream(new Microsoft.Win32.SafeHandles.SafeFileHandle(number, true), FileAccess.Read);
+        var all = new MemoryStream();
+        file.CopyTo(all);
+        return all.ToArray();
+    }
+
+    static bool IsFile(string path) =>
+        Packed.ContainsKey(path)
+        || (OperatingSystem.IsWindows() ? File.Exists(path) : FileStatus.Of(path) is { Error: 0 } status && status.Kind != FileStatus.Folder);
 
     /// <summary>Whether a name says where the file is, so that $LOAD_PATH does not matter.</summary>
     static bool IsExplicit(string name) =>
@@ -570,7 +580,7 @@ public static partial class RT
         byte[] source;
         try
         {
-            source = File.ReadAllBytes(file);
+            source = ReadFile(file);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

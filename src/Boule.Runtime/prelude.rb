@@ -3802,7 +3802,7 @@ class << ENV
     v = self[name]
     return v unless v.nil?
     return yield(name) if block_given?
-    raise KeyError.new("key not found: #{name.inspect}", receiver: self, key: name) if none
+    raise KeyError.new("key not found: \"#{name}\"", receiver: self, key: name) if none
     default
   end
   def delete(name)
@@ -3813,8 +3813,8 @@ class << ENV
     v
   end
   def key?(name); !self[name].nil?; end
-  def value?(value); value = Primitive.try_str(value); value && values.include?(value); end
-  def key(value); value = Primitive.str(value); each { |k, v| return k if v == value }; nil; end
+  def value?(value); value = Primitive.try_str(value); value && !Primitive.env_name_of(value).nil?; end
+  def key(value); Primitive.env_name_of(Primitive.str(value)); end
   def values; __pairs.map { |_, v| v }; end
   def size; keys.size; end
   def empty?; keys.empty?; end
@@ -3827,7 +3827,7 @@ class << ENV
   def to_s; "ENV"; end
   def inspect; to_hash.inspect; end
   def assoc(name); name = Primitive.str(name); v = self[name]; v && [name, v]; end
-  def rassoc(value); value = Primitive.try_str(value); value && __pairs.find { |_, v| v == value }; end
+  def rassoc(value); value = Primitive.try_str(value); name = value && Primitive.env_name_of(value); name && [name, value]; end
   def values_at(*names); names.map { |n| self[n] }; end
   def slice(*names); names.each_with_object({}) { |n, h| v = self[n]; h[n] = v unless v.nil? }; end
   def except(*names); to_hash.except(*names); end
@@ -3844,7 +3844,11 @@ class << ENV
   def replace(hash)
     hash = Primitive.hash(hash)
     old = keys
-    hash.each { |k, v| self[k] = Primitive.str(v); old.delete(k) }
+    hash.each do |k, v|
+      self[k] = Primitive.str(v)
+      k = Primitive.str(k).b # only its bytes count
+      old.reject! { |name| name.b == k }
+    end
     old.__each_element { |k| self[k] = nil }
     self
   end
@@ -3888,12 +3892,12 @@ class Dir
     end
   end
   def self.each_child(path, encoding: nil)
-    return to_enum(:each_child, path, encoding: encoding) unless block_given?
+    return encoding ? to_enum(:each_child, path, encoding: encoding) : to_enum(:each_child, path) unless block_given?
     children(path, encoding: encoding).__each_element { |name| yield name }
     nil
   end
   def self.foreach(path, encoding: nil)
-    return to_enum(:foreach, path, encoding: encoding) unless block_given?
+    return encoding ? to_enum(:foreach, path, encoding: encoding) : to_enum(:foreach, path) unless block_given?
     entries(path, encoding: encoding).__each_element { |name| yield name }
     nil
   end
@@ -3915,19 +3919,27 @@ class Dir
       __leave_chdir(before)
     end
   end
-  def chdir
-    return Dir.chdir(path) unless block_given?
-    before = Dir.pwd
-    Dir.__chdir(path, true)
+  def self.fchdir(number)
+    return __fchdir(number, false) unless block_given?
+    before = new(".")
     begin
-      yield
-    ensure
+      __fchdir(number, true)
       begin
-        Dir.__leave_chdir(before)
-      rescue Errno::ENOENT
-        # it has been deleted; CRuby still holds it open
+        yield
+      ensure
+        __leave_fchdir(before.fileno)
       end
+    ensure
+      before.close
     end
+  end
+  def chdir
+    if File::ALT_SEPARATOR # Windows has no descriptors for directories
+      return Dir.chdir(path) unless block_given?
+      return Dir.chdir(path) { yield }
+    end
+    return Dir.fchdir(fileno) unless block_given?
+    Dir.fchdir(fileno) { yield }
   end
   def each
     return to_enum(:each) unless block_given?

@@ -75,12 +75,13 @@ public static partial class RT
     /// <summary>From now on $stdout is a new file with this name. The old one can still be read.</summary>
     static void Overwrite(ArgumentFiles all, string path)
     {
+        var files = CObject.K["File"];
         if (all.Backup != "")
-            File.Move(path, path + all.Backup, true);
+            Send(files, "rename", new RString(path), new RString(path + all.Backup));
         else
-            File.Delete(path);
+            Send(files, "delete", new RString(path));
         all.Before = GvGet("$stdout");
-        all.Writer = Send(CObject.K["File"], "open", new RString(path), new RString("w"));
+        all.Writer = Send(files, "open", new RString(path), new RString("w"));
         GvSet("$stdout", all.Writer);
     }
 
