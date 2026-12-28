@@ -790,7 +790,7 @@ public static partial class RT
             DN(own, n, (s, b, a) => Send(wrap, n, a));
             own.M[n].V = Vis.Private;
         }
-        own.Inc.AddRange(Sing(Main).Inc);
+        own.Inc.AddRange(Sing(Main).Inc.All);
         Include(own, wrap);
         Invalidate(null);
         code.Cref = new Cref(wrap, null);

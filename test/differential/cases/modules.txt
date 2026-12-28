@@ -102,3 +102,37 @@ class A
   end
 end
 A.new.go
+### module_there_twice
+# the superclass gets the module again later: super must not find the same method for ever
+class C0; end
+class C2 < C0; end
+module M0; end; module M1; end; module M3; end; module M4; end; module M5; end
+C0.prepend(M5); Object.include(M3)
+module M4; def fb = [11, (super rescue :ns)]; end
+M1.prepend(M4); M0.prepend(M1); M5.include(M0); M3.include(M4); C2.include(M5)
+p C2.new.fb
+### module_there_twice_with_probes
+def t(n)=(r=begin; yield; rescue Exception=>e; e.class; end; puts "#{n}: #{r.inspect}")
+class C0; end
+class C1 < C0; end
+class C2 < C0; end
+class C3 < C0; end
+class C4 < C1; end
+module M0; end
+module M1; end
+module M2; end
+module M3; end
+module M4; end
+module M5; end
+OB=[C0.new,C1.new,C2.new,C3.new,C4.new,Object.new]
+def probe(k)=(A2.each{|c| t("#{k} #{c}"){[c.ancestors.take_while{|x| x!=Object}.map(&:to_s).map{|s|s.sub(/0x\h+/,'')}, %i[fa fb fc].map{|f| (c.instance_method(f).owner.to_s.sub(/0x\h+/,'') rescue nil)}]}}; OB.each_with_index{|o,j| t("#{k} o#{j}"){[%i[fa fb fc].map{|f| (o.__send__(f) rescue $!.class)}, o.singleton_class.ancestors.size, M2.map{|m| o.is_a?(m)}, M2.map{|m| m===o}]}})
+A2=[C0,C1,C2,C3,C4,M0,M1,M2,M3,M4,M5]; M2=[M0,M1,M2,M3,M4,M5]
+t("s3"){ C0.prepend(M5); 0 }
+t("s4"){ Object.include(M3); 0 }
+t("s11"){ M4.class_eval{def fb = [11, (super rescue :ns)]}; 0 }
+t("s27"){ M1.prepend(M4); 0 }
+t("s30"){ M0.prepend(M1); 0 }
+t("s38"){ M5.include(M0); 0 }
+t("s73"){ M3.include(M4); 0 }
+t("s75"){ C2.include(M5); 0 }
+probe(75)
