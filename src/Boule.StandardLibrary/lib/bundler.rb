@@ -31,7 +31,6 @@ module Bundler
   end
 
   ORIGINAL_ENV = ENV.to_h.freeze
-  private_constant :ORIGINAL_ENV
 
   class << self
     # Puts the gems of all groups into $LOAD_PATH, or only of those given. After all groups there is nothing to add: those that are left out,

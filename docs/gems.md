@@ -29,7 +29,7 @@ If that fails, because of C++, a library of the system, or file numbers of the s
 
 - **Needed**: Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`. An archive with the rest is downloaded the first time.
   For machine code also `cc`, for C++ `c++`, and the development packages of the libraries that the gem needs.
-- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl` and `nio4r`, and with that `puma`. Boule has about 460 functions of the C API.
+- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl` and `nio4r`, and with that `puma`. Boule has about 465 functions of the C API. `sqlite3` needs `pkg-config` on the machine: without it the extension is not compiled, but the gem still counts as installed, with only a warning.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits
@@ -51,6 +51,14 @@ Differences while C code runs:
 - If more than 0.1 s pass in C between `rb_str_modify_expand` and `rb_str_set_len`, what other threads append to the same String in that time is lost; CRuby lets them wait.
 
 [architecture.md](architecture.md#c-extensions) says how all this works. C libraries can also be called through `ffi` and `fiddle`, without a compiler.
+
+## concurrent-ruby and Rails
+
+`concurrent-ruby` chooses its classes by `RUBY_ENGINE` and does not know Boule. Boule adds to the gem when it is loaded, so `Concurrent.on_cruby?` is true and its classes are those for CRuby, with
+the parts replaced that rely on CRuby's lock ([architecture.md](architecture.md#concurrent-ruby)). `concurrent-ruby-ext` is not used. `RUBY_ENGINE` stays `"boule"`.
+
+With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations with `sqlite3`, and pages and JSON from `puma`. It needs `RUBYOPT=--no-rbs-checks=zeitwerk`, since a type in `zeitwerk` 2.8 is wrong
+([rbs.md](rbs.md)). It takes much longer to start than in CRuby, because all files are compiled each time; `BOULE_CACHE` helps.
 
 ## Newer versions of gems that Boule has itself
 

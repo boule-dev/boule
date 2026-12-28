@@ -68,6 +68,9 @@ def content_of(f, size)
   end
 end
 
+# As for the linker of the system. pkg-config therefore leaves out the -L of these directories, and mini_portile2 adds that of each library it compiles
+directories.concat(ENV["LIBRARY_PATH"].to_s.split(":").reject(&:empty?))
+
 machine_code = "is machine code of this system, which Boule cannot use"
 (libraries - known).uniq.each do |l|
   all = directories.map { |d| "#{d}/lib#{l}.a" }.select { |f| File.exist?(f) }

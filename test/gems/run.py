@@ -228,6 +228,61 @@ class TooMuch
 end
 p Psych.load(TooMuch.new)
 """,
+    # how the gem concurrent-ruby asks for the engine, and what it has for CRuby
+    "concurrent/lib/concurrent/utility/engine.rb": """module Concurrent
+  module Utility
+    module EngineDetector
+      def on_cruby? = RUBY_ENGINE == 'ruby'
+    end
+  end
+  extend Utility::EngineDetector
+end
+""",
+    "concurrent/lib/concurrent/synchronization.rb": """require 'concurrent/utility/engine'
+module Concurrent
+  module Extensions
+    def allow_c_extensions? = Concurrent.on_cruby?
+    def load_native_extensions = raise('must not run')
+  end
+  extend Extensions
+  load_native_extensions
+  module Synchronization
+    def self.full_memory_barrier = raise('must not run')
+    module Volatile
+      def self.included(base) = base.extend(ClassMethods)
+      module ClassMethods
+        def attr_volatile(*) = raise('must not run')
+      end
+    end
+  end
+end
+""",
+    "concurrent/app.rb": """require 'concurrent/synchronization'
+class Flags
+  include Concurrent::Synchronization::Volatile
+  Primitive = nil
+  p attr_volatile(:a, :b)
+end
+flags = Flags.new
+flags.a = flags.b = 1
+p flags.a, flags.b, flags.instance_variables, Concurrent::Synchronization.full_memory_barrier
+p RUBY_ENGINE, Concurrent.on_cruby?, Concurrent.allow_c_extensions?
+""",
+    # a version that knows Boule
+    "concurrent/newer/concurrent/utility/engine.rb": """module Concurrent
+  module Utility
+    module EngineDetector
+      def on_boule? = true
+      def on_cruby? = false
+    end
+  end
+  extend Utility::EngineDetector
+end
+""",
+    # files of other programs with the same name
+    "concurrent/none/concurrent/utility/engine.rb": "",
+    "concurrent/class/concurrent/utility/engine.rb": "class Concurrent; def self.on_cruby? = :own; end\n",
+    "concurrent/own/concurrent/utility/engine.rb": "module Concurrent; def self.on_cruby? = :own; end\n",
     "new/Gemfile": "gem 'bigdecimal'\n",
     "old/Gemfile": "gem 'bigdecimal', '< 2'\n",
     # a gem that is compiled. extconf.rb looks for things that are there and for some that are not
@@ -245,6 +300,10 @@ Dir.mkdir(build)
 { 'has' => 'strlcpy', 'hasnot' => 'no_such' }.each { |name, f| File.write("#{build}/#{name}.c", "char #{f}(); int main(void) { return #{f}(); }\\n") }
 p %w[has hasnot].map { |x| system("cd #{build} && #{cc} #{x}.c -o #{x} -lm 2>#{x}.log") }, File.executable?("#{build}/has"), File.read("#{build}/hasnot.log")
 system("cd #{build} && #{cc} -O2 -c #{File.expand_path($srcdir)}/library/square.c -o square.o && ar rc libsquare.a square.o") or raise
+# mini_portile2 names the directories of its libraries like this, and pkg-config then leaves them out
+ENV['LIBRARY_PATH'] = build
+p with_ldflags('-lsquare') { try_link(MAIN_DOES_NOTHING) }
+ENV.delete('LIBRARY_PATH')
 p have_library('square', 'square'), find_library('square', 'square', build), have_library('square', 'cube')
 $objs = %w[counter.o count.o other.o]
 p RbConfig::CONFIG['host_cpu'], File.basename(File.dirname(Gem.user_dir))
@@ -445,7 +504,7 @@ end
     "path/Gemfile": "gem 'hello', path: '../hello'\ngem 'json'\n",
     "path/probe.rb": "#!/usr/bin/env ruby\nbegin; require 'logger'; rescue LoadError => e; puts e.message; end\nrequire 'boule/c_compiler'\n"
         "p [true, false].include?(Boule::CCompiler.new_stdcxx?)\n",
-    "path/app.rb": "require 'bundler/setup'\nBundler.require\nputs Hello.to('path')\n",
+    "path/app.rb": "require 'bundler/setup'\nBundler.require\nputs Hello.to('path'), Bundler::ORIGINAL_ENV['HOME'] == ENV['HOME']\n",
     # one directory with two gems, whose RBS types are wrong
     "wrong/wrong.gemspec": GEMSPEC.format(name="wrong", version="1.0", more=""),
     "wrong/lib/wrong.rb": "module Wrong\n  #: () -> Integer\n  def self.a = 'a'\nend\n",
@@ -532,6 +591,12 @@ STEPS = [
     ("frozen_lock", "export BUNDLE_PATH=vendor BUNDLE_FROZEN=true; boule bundle install && boule app.rb", 0,
      ["compiled for CRuby, which Boule cannot use", "`boule bundle lock --add-platform ruby` adds it to Gemfile.lock", '"1.0.0 local"\n"1.0.0 local"\n']),
     ("frozen_lock", "export BUNDLE_PATH=vendor; boule bundle lock --add-platform ruby && BUNDLE_FROZEN=true boule bundle install && BUNDLE_FROZEN=true boule app.rb", 0, ["!compiled for CRuby", '"1.0.0 general"\n"1.0.0 local"\n']),
+    ("concurrent", "boule -Ilib app.rb", 0, ["[:a, :a=, :b, :b=]\n1\n1\n[:@volatile_b, :@volatile_a]\nnil\n\"boule\"\ntrue\nfalse\n"]),
+    ("concurrent", "boule -Ilib -e 'autoload :Concurrent, \"concurrent/synchronization\"; p Concurrent.on_cruby?'", 0, ["true\n"]),
+    ("concurrent", "boule -Inewer -e 'require \"concurrent/utility/engine\"; p Concurrent.on_cruby?, Concurrent.singleton_methods(false)'", 0, ["false\n[]\n"]),
+    ("concurrent", "for d in none class own; do boule -I$d -e 'p require(\"concurrent/utility/engine\"), defined?(Concurrent) && Concurrent.on_cruby?'; done", 0, ["true\nnil\ntrue\n:own\ntrue\n:own\n"]),
+    # RubyGems requires monitor, so gems do without
+    (".", "boule -e 'p Monitor.new.synchronize { 1 }, MonitorMixin' && boule --disable-gems -e 'p defined?(Monitor), defined?(MonitorMixin)'", 0, ["1\nMonitorMixin\nnil\nnil\n"]),
     # what the newest psych tests, and CRuby's own version gets wrong
     (".", "boule parser.rb", 0, ["Psych::Exception", '["a"]']),
     ("new", "boule bundle install --local", 0, ["Bundle complete!"]),
@@ -570,7 +635,7 @@ STEPS = [
     (".", "boule -e 'require \"json/ext/parser\"; p JSON::Ext::ParserConfig' && boule -e 'require \"json/ext/generator\"; p JSON::Ext::Generator'", 0,
      ["JSON::Ext::ParserConfig\nJSON::Ext::Generator\n"]),
     ("path", "boule bundle install --local", 0, ["Bundle complete! 2 Gemfile dependencies"]),
-    ("path", "boule app.rb", 0, ['{"hello":"path"}']),
+    ("path", "boule app.rb", 0, ['{"hello":"path"}\ntrue\n']),
     # bundled gems have to be in the Gemfile, default gems do not
     ("path", "boule -rbundler/setup -e 'require \"optparse\"; begin; require \"logger\"; rescue LoadError => e; puts e.message; end'", 0,
         ["-e:1: warning: logger used to be loaded from the standard library", "You can add logger to your Gemfile", "cannot load such file -- logger"]),
@@ -624,7 +689,7 @@ C_STEPS = [
     ("counter", "boule gem build counter.gemspec", 0, ["File: counter-0.1.0.gem"]),
     (".", "boule gem install --local counter/counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING:  counter"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0,
-     ["[true, false, true, false, true, true, false, true, false, true]\n", "\n[8, 8, true]\n", "\n[true, false]\ntrue\n\"undefined symbol: no_such\\n", "\nfalse\ntrue\nfalse\n", "\"aarch64\"\n\"boule\"\n"]),
+     ["[true, false, true, false, true, true, false, true, false, true]\n", "\n[8, 8, true]\n", "\n[true, false]\ntrue\n\"undefined symbol: no_such\\n", "\ntrue\n", "\nfalse\ntrue\nfalse\n", "\"aarch64\"\n\"boule\"\n"]),
     (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
     (".", "boule -e 'require \"counter/counter.so\"; p $LOADED_FEATURES.last[/counter.counter.*/]'", 0, ["counter/counter.so"]),
     (".", "boule damaged.rb", 0, ["its end is damaged\n" * 3]),
@@ -702,6 +767,8 @@ NATIVE_STEPS = [
     ("counter", "boule gem build counter.gemspec && BOULE_C_EXTENSIONS=native BOULE_CLANG=no-clang CC='cc -DNOTHING' boule gem install --local counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING"]),
     (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
     (".", "head -c 4 ../.local/share/gem/boule/4.0.0/gems/counter-0.1.0/lib/counter/counter.so.dll; grep -a DNOTHING ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0, ["ELF", "cc -DNOTHING"]),
+    # the gems that extconf.rb finds are Boule's, although RUBY_ENGINE is "ruby" there
+    (".", "tail -n +4 ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0, ["\n\"boule\"\n"]),
     # the extension gets .NET's OpenSSL
     ("oldssl", "boule gem build oldssl.gemspec && boule gem install --local oldssl-0.1.0.gem && "
      "boule -e 'require \"oldssl\"; require \"digest\"; p SSL, Digest::SHA256.hexdigest(\"a\")[0, 6], Random.new_seed.class'", 0, ['1\n"ca9781"\nInteger\n']),

@@ -75,6 +75,8 @@ public static partial class RT
         CObject.K["Pathname"] = new Autoload(Path.Combine(Library, "boule", "pathname.rb"));
         CObject.K["Gem"] = new Autoload(Path.Combine(Library, "boule", "gems.rb"));
         CObject.K["RbConfig"] = new Autoload(Path.Combine(Library, "rbconfig.rb"));
+        foreach (var name in monitors) // RubyGems requires it, so many gems do without
+            CObject.K[name] = new Autoload(Path.Combine(Library, "monitor.rb"));
         foreach (var kernel in new[] { CKernel, Sing(CKernel) })
             D1(kernel, "Pathname", (s, a) => ConstGet(CObject, RSymbol.Get("Pathname"), true) is var c && ClassOf(a).Is((RClass)c.O) ? a : Send(c, "new", a));
         CKernel.M["Pathname"].V = Vis.Private;
@@ -411,6 +413,8 @@ public static partial class RT
     /// </summary>
     static bool OnlyChoosesEngine(string file) => IsFile(file[..^3] + "/strscan.rb");
 
+    static readonly string[] monitors = ["Monitor", "MonitorMixin"];
+
     static bool withoutGems;
     static (Value Module, Code Method) gems;
 
@@ -420,6 +424,8 @@ public static partial class RT
         withoutGems = true;
         gems = (CObject.K["Gem"], CKernel.M["gem"]);
         CObject.K.Remove("Gem");
+        foreach (var name in monitors)
+            CObject.K.Remove(name);
         CKernel.M.Remove("gem");
     }
 
@@ -505,6 +511,17 @@ public static partial class RT
         loadExtension(file);
     }
 
+    /// <summary>The file in which the gem concurrent-ruby asks for the engine. It does not know Boule, which adds what it needs.</summary>
+    const string ConcurrentRubyEngine = "/concurrent/utility/engine.rb";
+
+    /// <summary>Whether that file has just run, and not one of another program with the same name: it defines a module and extends Concurrent with it.</summary>
+    static bool HasConcurrentRuby()
+    {
+        static RClass Module(RClass c, string n) => c != null && PeekOwnConst(c, n, out var v) && v.O is RClass { IsMod: true } m ? m : null;
+        var gem = Module(CObject, "Concurrent");
+        return Module(Module(gem, "Utility"), "EngineDetector") is { } detector && ClassOf(gem).Is(detector);
+    }
+
     /// <summary>Runs a file unless it has run before. Of several threads one runs it and the others wait.</summary>
     static bool RequireFile(string name)
     {
@@ -564,6 +581,8 @@ public static partial class RT
                         LoadExtension(file);
                     else
                         RunFile(file, name, null);
+                    if (file.EndsWith(ConcurrentRubyEngine, StringComparison.Ordinal) && HasConcurrentRuby())
+                        RequireFile(InLibrary("boule/concurrent_ruby.rb"));
                     done = true;
                 }
                 finally

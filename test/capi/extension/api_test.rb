@@ -232,3 +232,15 @@ t { T.ary_sum(Array.new(3000) { _1 }) }
 t { T.ary_doubled((1..300).to_a).sum(&:to_i) }
 t { T.ary_doubled(%w[a b c]) }
 t { o = T.edges_new("abc"); 1000.times { T.edges_new("d") }; GC.start; T.edges_get(o) }
+t { o = Object.new; [T.variables_defined(o), T.variables(o), T.variables_defined(o), o.instance_variable_set(:@a, nil), T.variables_defined(o)] }
+t { o = Object.new; T.variables(o); o.remove_instance_variable(:@a); T.variables_defined(o) }
+t { [T.variables_defined("a"), T.variables_defined(1), T.variables_defined(Class.new { @a = 1 })] }
+t { [T.apply([3, 1], :push, [2, 5]), T.apply([3, 1], :sort, []), T.apply(self, :format, ["%d-%s", 1, "x"])] }
+t { T.apply([1], :first, [1, 2]) }
+t { T.apply([1], :nothing, []) }
+t { a = +"a"; b = T.str_plus(a, "\u00e9"); [a, b, b.encoding, b.frozen?] }
+t { T.str_plus("a", 1) }
+t { s = Class.new(String) { def +(other) = :own }; r = T.str_plus(s.new("a"), s.new("b")); [r, r.class] }
+t { T.str_plus("a", Struct.new(:to_str).new("b")) }
+t { T.str_plus("\u00e9", "\xE9".b) }
+t { ["", "abc", "\u00e9", "a".encode("UTF-16LE"), "a".b, "\xFF".b, "a".dup.force_encoding("ISO-2022-JP")].map { T.str_ascii_only(_1) } }

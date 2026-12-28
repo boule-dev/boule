@@ -4,6 +4,10 @@ p a.sort.map(&:to_s), a[0] == a[1], a[0].eql?(a[1]), a.map(&:prerelease?), a.map
 ["~> 1.2", "~> 1.2.3", ">= 1", "!= 1.9", "< 2.0", "= 1.10", "> 2.a"].each { |r| r = Gem::Requirement.new(r); p r.to_s, a.select { |v| r === v }.map(&:to_s), r.prerelease? }
 p Gem::Requirement.new(">= 1", "< 3").to_s, Gem::Requirement.default.none?, (Gem::Version.new("x y") rescue $!.class), (Gem::Requirement.new("=> 1") rescue $!.message)
 p Gem::Dependency.new("a", "~> 1").match?("a", "1.5"), Gem::Platform.new("x86_64-linux") === Gem::Platform.new("x86_64-linux-gnu"), Gem::Platform.new("arm64-darwin-23").to_a, Gem::Version.new("1.2") <=> "1.3", defined?(Gem::Specification)
+### gem_monitor
+p defined?(Monitor), defined?(MonitorMixin), Monitor.new.synchronize { 1 }, require("monitor")
+class Counter; include MonitorMixin; def add = synchronize { synchronize { @n = @n.to_i + 1 } }; end
+c = Counter.new; 4.times.map { Thread.new { 100.times { c.add } } }.each(&:join); p c.add
 ### gem_installed_gems
 require "tmpdir"; Dir.chdir(D = File.realpath(Dir.mktmpdir))
 def file(path, text) = (path.split("/")[..-2].inject { |a, b| (Dir.mkdir(a) unless Dir.exist?(a)); "#{a}/#{b}" }.then { |d| Dir.mkdir(d) unless Dir.exist?(d) }; File.write(path, text))

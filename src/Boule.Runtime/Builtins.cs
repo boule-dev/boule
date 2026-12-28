@@ -1559,6 +1559,17 @@ public static partial class RT
             HideLibraries([.. ((RArray)a[0].O).ToArray().Select(Str)], [.. ((RArray)a[1].O).ToArray().Select(Str)], a[2]);
             return Nil;
         });
+        // for what several threads use without a lock: the order in which others see what this thread writes and reads
+        D0(prim, "full_barrier", s =>
+        {
+            Interlocked.MemoryBarrier();
+            return Nil;
+        });
+        D0(prim, "read_barrier", s =>
+        {
+            Volatile.ReadBarrier();
+            return Nil;
+        });
         D0(prim, "loads_extensions", s => LoadsExtensions);
         D1(prim, "load_library", (s, a) =>
         {
