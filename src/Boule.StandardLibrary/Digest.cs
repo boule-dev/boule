@@ -71,7 +71,16 @@ static class Digest
         while (c.Super != baseClass)
             c = c.Super;
         const string prefix = "Digest::";
-        return c.Name?.StartsWith(prefix) == true ? Hashing.Create(c.Name[prefix.Length..]) : null;
+        return c.Name?.StartsWith(prefix) == true ? Create(c.Name[prefix.Length..]) : null;
+
+        static Hashing Create(string name) =>
+            name switch
+            {
+                // of digest 3.3, and not for OpenSSL::Digest
+                "BLAKE3" => new Blake3(),
+                "CRC32" => new Crc32Hashing(),
+                _ => Hashing.Create(name),
+            };
     }
 
     public static void Define()
