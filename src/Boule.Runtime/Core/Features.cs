@@ -163,7 +163,7 @@ public static partial class RT
     public static Value Load(Value s, Proc b, Value[] a)
     {
         var name = ToPath(a[0]);
-        var file = Places(name, [.. LoadDirectories(name), Directory.GetCurrentDirectory()]).FirstOrDefault(IsFile)
+        var file = Places(name, [.. LoadDirectories(name), Directory.GetCurrentDirectory()]).FirstOrDefault(f => IsFile(f) && !IsHidden(f, name))
             ?? throw CannotLoad(name);
         var wrap = a.Length < 2 || !Truthy(a[1]) ? null
             : a[1].O is RClass { IsMod: true } m ? m
@@ -270,6 +270,34 @@ public static partial class RT
         featureFiles.Add(RealPath(file));
     }
 
+    /// <summary>What a program under Bundler can and cannot require</summary>
+    /// <param name="Hidden">Libraries of Boule that are not found, because CRuby has them as gems that the Gemfile has to name</param>
+    /// <param name="Watched">Those that are found, but with a warning</param>
+    /// <param name="Warn">A Proc that gets the name of a file that is missing or watched</param>
+    sealed record Bundle(string[] Hidden, string[] Watched, Value Warn);
+
+    static volatile Bundle bundle;
+
+    static void HideLibraries(string[] hidden, string[] watched, Value warn) => bundle = warn.IsNil ? null : new(hidden, watched, warn);
+
+    /// <summary>The files of a gem are all in a directory with its name, or in one file.</summary>
+    static string LibraryOf(string file) => file.Split('/', '.')[0];
+
+    /// <summary>Whether a file that was found in $LOAD_PATH belongs to a library that the Gemfile has to name</summary>
+    static bool IsHidden(string file, string name) =>
+        bundle is { } b && !IsExplicit(name) && file.StartsWith(Library + "/", StringComparison.Ordinal)
+        && b.Hidden.Contains(LibraryOf(file[(Library.Length + 1)..]));
+
+    /// <summary>CRuby gives its warning before it looks for the file, also if that has been loaded.</summary>
+    static bool IsWatched(string name) =>
+        bundle is { } b && !IsExplicit(name) && LibraryOf(name) is var library && (b.Watched.Contains(library) || b.Hidden.Contains(library));
+
+    static void WarnOfBundle(string name)
+    {
+        if (bundle is { } b && !IsExplicit(name))
+            Send(b.Warn, "call", new RString(name));
+    }
+
     /// <summary>Finds what require means by a name.</summary>
     /// <returns>The file, null if there is none, and whether it has been loaded.</returns>
     static (string File, bool Loaded) Resolve(string name, string[] directories)
@@ -291,7 +319,7 @@ public static partial class RT
                 if (featureNames.Contains(FeatureOf(file)))
                     return (file, true);
             foreach (var file in places)
-                if (IsFile(file))
+                if (IsFile(file) && !IsHidden(file, name))
                     return (file, featureFiles.Contains(RealPath(file)));
         }
         return featureNames.Contains(name) ? (name, true) : (null, false);
@@ -396,6 +424,9 @@ public static partial class RT
     {
         if (withoutGems && name is "rubygems" or "rubygems.rb" && Resolve(name, LoadDirectories(name)) is ("rubygems.rb", true))
             return WithGems();
+        bool warned = IsWatched(name);
+        if (warned)
+            WarnOfBundle(name);
         var directories = LoadDirectories(name);
         bool searched = false;
         while (true)
@@ -425,7 +456,11 @@ public static partial class RT
             if (file == null)
             {
                 if (!ActivateGemFor(name, out var extension))
+                {
+                    if (!warned)
+                        WarnOfBundle(name);
                     throw CannotLoad(name, extension);
+                }
                 searched = true;
                 directories = LoadDirectories(name);
                 continue;

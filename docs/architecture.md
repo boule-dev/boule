@@ -414,7 +414,9 @@ of `Boule.StandardLibrary` runs, downloads them from rubygems.org, compares the 
 
 - The gems stay in `artifacts/gems/cache`. To build without a network, put them there first, or keep that directory in a CI system.
 - The tool does nothing if neither the list, the patches nor the tool itself have changed.
-- `kind` is what the gem is in CRuby 4.0.10: `default` or `bundled`. `extra` is what CRuby does not have as a gem, and `tool` is only for `rubygems-update`.
+- `kind` is what the gem is in CRuby 4.0.10: `default` or `bundled`. Under Bundler, `require` finds a bundled gem only if the Gemfile
+  or one of its gems names it, as in CRuby (`Boule.__only_bundle`, also for CRuby's own Bundler). CRuby's `bundled_gems.rb`, unchanged, then says what to add. Programs without Bundler, and DLLs that were built from a
+  Ruby project, find all of them. `extra` is what CRuby does not have as a gem, and `tool` is only for `rubygems-update`.
 - An entry without `sha256` is not downloaded: the library is all C in CRuby and C# here, or CRuby has changed it and it is in `cruby` (`cgi`, `pathname`). Its version is what RubyGems and Bundler are told.
 - `without` is a regular expression for files in the gem's `lib` that are left out.
 - `patches/<name>.patch` changes a gem, as `diff -u` writes it, with paths from the gem's `lib`. It has to fit exactly, otherwise the build fails. The one of `timeout` is a change that CRuby 4.0.10 has and

@@ -1308,6 +1308,11 @@ public static partial class RT
             GemDirectories.Add(Str(a[0]), Str(a[1]));
             return Nil;
         });
+        DA(prim, "hide_libraries", 3, 3, (s, b, a) =>
+        {
+            HideLibraries([.. ((RArray)a[0].O).ToArray().Select(Str)], [.. ((RArray)a[1].O).ToArray().Select(Str)], a[2]);
+            return Nil;
+        });
         D0(prim, "loads_extensions", s => LoadsExtensions);
         D1(prim, "load_library", (s, a) =>
         {

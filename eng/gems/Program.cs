@@ -148,8 +148,9 @@ void Write(string file, byte[] bytes)
 void WriteList(Gem[] gems)
 {
     string versions = string.Join(", ", gems.Where(g => g.Kind != "tool").Select(g => $"\"{g.Name}\" => \"{g.Version}\""));
+    string bundled = string.Join(" ", gems.Where(g => g.Kind == "bundled").Select(g => g.Name));
     Write("rubylib/boule/gem_versions.rb", Encoding.UTF8.GetBytes(
-        $"# made by the build from eng/gems/gems.json\nmodule Boule\n  GEM_VERSIONS = {{ {versions} }}.freeze\nend\n"));
+        $"# made by the build from eng/gems/gems.json\nmodule Boule\n  GEM_VERSIONS = {{ {versions} }}.freeze\n  BUNDLED_GEMS = %w[{bundled}].freeze\nend\n"));
 }
 
 // A gem is a tar file, with the files in another one.

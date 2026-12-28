@@ -93,10 +93,9 @@ module Boule
     end
 
     def new_stdcxx?
-      require "fiddle"
-      Fiddle.dlopen("libstdc++.so.6")[STDCXX_SYMBOL]
-      true
-    rescue Fiddle::DLError
+      require "ffi" # not fiddle, which a Gemfile has to name
+      !FFI::DynamicLibrary.open("libstdc++.so.6", FFI::DynamicLibrary::RTLD_LAZY).find_symbol(STDCXX_SYMBOL).nil?
+    rescue LoadError
       false
     end
 

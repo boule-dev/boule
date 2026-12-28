@@ -9,6 +9,7 @@ unless $LOAD_PATH.include?(lib = File.join(RbConfig::CONFIG["rubylibprefix"], "l
   $LOADED_FEATURES.reject! { |file| small.match?(file) }
   %i[Gem Bundler].each { |name| Object.__send__(:remove_const, name) if Object.const_defined?(name) }
   CROSS_COMPILING = nil unless defined?(CROSS_COMPILING) # as in CRuby's rbconfig.rb
+  Primitive.hide_libraries([], [], nil) # what the program had to do without, under Bundler
   $LOAD_PATH.unshift(lib)
   require "rubygems"
   if Gem.win_platform?

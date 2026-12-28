@@ -23,6 +23,7 @@ module RbConfig
     "ruby_install_name" => File.basename(program, ".exe"),
     "bindir" => File.dirname(program),
     "rubylibdir" => File.expand_path(__dir__),
+    "rubyarchdir" => File.join(File.expand_path(__dir__), RUBY_PLATFORM),
     # where CRuby has directories with files of other programs, which there are none of here
     "rubylibprefix" => File.join(File.dirname(__dir__), "rubygems"),
     "libdir" => File.join(File.dirname(__dir__), "rubygems"),

@@ -25,7 +25,7 @@ module Gem
     attr_reader :loaded_specs
 
     # The gems that `gem` and `require` may use, or nil for all that are installed. Set by Bundler.
-    attr_accessor :__bundle
+    attr_reader :__bundle
 
     def ruby_version = @ruby_version ||= Gem::Version.new(RUBY_VERSION.dup)
     def rubygems_version = @rubygems_version ||= Gem::Version.new(VERSION)
@@ -107,6 +107,13 @@ module Gem
       true
     rescue SystemCallError
       false
+    end
+
+    # The gems of the Gemfile, by name
+    def __bundle=(bundle)
+      require "boule/own_gems"
+      @__bundle = bundle
+      bundle ? Boule.__only_bundle(bundle.keys) : Primitive.hide_libraries([], [], nil)
     end
 
     # Finds the best installed gem for a file, for a `require` that found nothing. True if there is one, and its files are now in $LOAD_PATH.

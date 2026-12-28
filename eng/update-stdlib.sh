@@ -6,6 +6,7 @@ set -eu
 VERSION=4.0.10
 SHA256=a11470ef967d8c026ff7e50dc834cacd8da86d142081bc341f2b7250ff665c22
 FILES="
+lib/bundled_gems.rb
 lib/cgi.rb
 lib/cgi/escape.rb
 lib/cgi/util.rb
