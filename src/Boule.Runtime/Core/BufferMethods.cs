@@ -611,7 +611,7 @@ public static partial class RT
         {
             var size = a.Length > 0 ? Natural(a[0], "Size") : defaultSize;
             B(s).Allocate(size, a.Length > 1 ? FlagsFrom(a[1]) : FlagsForSize(size));
-            return Nil;
+            return s;
         });
         c.M["initialize"].V = Vis.Private;
         D1(c, "initialize_copy", (s, a) =>

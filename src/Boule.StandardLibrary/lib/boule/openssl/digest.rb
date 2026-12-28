@@ -52,6 +52,7 @@ module OpenSSL
       @name = Native.digest_name(name)
       @__hash = Native.hash_new(@name)
       update(data) unless data.nil?
+      self
     end
 
     def initialize_copy(other)
@@ -81,6 +82,7 @@ module OpenSSL
       @__inner.update(bytes.map { |b| b ^ 0x36 }.pack("C*"))
       @__outer.update(bytes.map { |b| b ^ 0x5c }.pack("C*"))
       @__now = @__inner.dup
+      self
     end
 
     def initialize_copy(other)

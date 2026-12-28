@@ -1,0 +1,32 @@
+### super_in_initialize_gives_self
+require "stringio"; require "strscan"; require "date"; require "socket"; require "digest"
+def t(c, *a, **k, &b)
+  $v = nil
+  s = Class.new(c) { define_method(:initialize) { |*x, **y, &z| $v = super(*x, **y, &z) } }.new(*a, **k, &b)
+  p [c, $v.equal?(s)]
+end
+[StandardError, KeyError, NameError, NoMethodError, FrozenError, Errno::ENOENT, SystemExit, NoMatchingPatternKeyError].each { |c| t c, "a" }
+t KeyError, "a", receiver: 1, key: 2; t FrozenError, "a", receiver: 1; t NameError, "a", :b, receiver: 1; t NoMatchingPatternKeyError, "a", matchee: 1, key: 2; t UncaughtThrowError, 1, 2, "a"
+t StringIO; t StringIO, "abc"; t StringScanner, "abc"; t Queue; t Queue, [1]; t SizedQueue, 2; t Regexp, "a"; t Random, 1; t Dir, "."; t File, __FILE__
+t(Thread) { }; t(Fiber) { }; t(Enumerator) { }; t(Enumerator::Yielder) { }
+File.open(__FILE__) { |f| t IO, f.fileno, autoclose: false }
+t Time; t Time, 2026, 1, 2; t Date, 2026; t Date, 2026, 1, 2; t DateTime, 2026; t Digest::MD5
+t Socket, :INET, :STREAM; t UDPSocket; t TCPServer, "127.0.0.1", 0; t Addrinfo, ["AF_INET", 80, "a", "127.0.0.1"]; t Addrinfo, Socket.sockaddr_in(80, "127.0.0.1")
+### super_in_initialize_of_libraries
+require "zlib"; require "openssl"; require "stringio"; require "pty"
+def t(c, *a)
+  $v = nil
+  s = Class.new(c) { define_method(:initialize) { |*x| $v = super(*x) } }.new(*a)
+  p [c, $v.equal?(s)]
+end
+t Zlib::Deflate; t Zlib::Inflate; t Zlib::GzipWriter, StringIO.new; t PTY::ChildExited; t ARGF.class, "a"
+t OpenSSL::BN, 1; t OpenSSL::Digest, "SHA256"; t OpenSSL::HMAC, "a", "SHA256"; t OpenSSL::Cipher, "AES-128-CBC"; t OpenSSL::Cipher::AES128, :CBC
+t OpenSSL::ASN1::Integer, 1; t OpenSSL::ASN1::BitString, "a"; t OpenSSL::ASN1::EndOfContent; t OpenSSL::ASN1::ASN1Data, "a", 1, :UNIVERSAL
+t OpenSSL::X509::Certificate; t OpenSSL::X509::CRL; t OpenSSL::X509::Request; t OpenSSL::X509::Revoked; t OpenSSL::X509::Store; t OpenSSL::X509::ExtensionFactory
+t OpenSSL::X509::Name; t OpenSSL::X509::Name, [["CN", "a"]]; t OpenSSL::X509::Extension, "keyUsage", "a"
+class Sum < OpenSSL::Digest; def initialize = super("SHA256").update("a"); end
+p Sum.new.hexdigest
+### string_io_with_initialize_of_its_own
+require "stringio"
+class Buffer < StringIO; def initialize = super.binmode; end
+b = Buffer.new; b << "é"; p b.string.encoding, b.string.bytesize

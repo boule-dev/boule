@@ -14,6 +14,7 @@ module OpenSSL
         else
           self.oid, self.value, self.critical = oid, value, critical
         end
+        self
       rescue ASN1::ASN1Error
         raise ExtensionError, "nested asn1 error (Type=X509_EXTENSION)"
       end
@@ -64,6 +65,7 @@ module OpenSSL
         self.subject_certificate = subject unless subject.nil?
         self.subject_request = request unless request.nil?
         self.crl = crl unless crl.nil?
+        self
       end
 
       def issuer_certificate=(certificate)

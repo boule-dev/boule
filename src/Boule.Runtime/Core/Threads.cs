@@ -1023,7 +1023,7 @@ public static partial class RT
             if (t.T != null)
                 throw ThreadError("already initialized thread");
             t.Start(b, a);
-            return Nil;
+            return s;
         }));
         DefOwn(own, "new", new PassesOn((s, b, a) =>
         {

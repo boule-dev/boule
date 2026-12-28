@@ -535,12 +535,12 @@ public static partial class RT
         DK(io, "initialize", (s, b, a) =>
         {
             InitializeIo((IoObj)s.O, a, false);
-            return Nil;
+            return s;
         });
         DK(file, "initialize", (s, b, a) =>
         {
             InitializeIo((IoObj)s.O, a, true);
-            return Nil;
+            return s;
         });
         D1(io, "initialize_copy", (s, a) =>
         {

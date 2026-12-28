@@ -287,7 +287,7 @@ static class Zlib
         DA(c, "initialize", 0, 4, (s, b, a) =>
         {
             Any(s).Codec = NewDeflater(Or(At(a, 0), -1), Or(At(a, 1), 15), Or(At(a, 2), 8), Or(At(a, 3), 0));
-            return Nil;
+            return s;
         });
         D1(c, "initialize_copy", (s, a) =>
         {
@@ -338,7 +338,7 @@ static class Zlib
         DA(c, "initialize", 0, 1, (s, b, a) =>
         {
             Any(s).Codec = Inflater.Create(Or(At(a, 0), 15)) ?? throw ZlibStream.Error(ZResult.StreamError);
-            return Nil;
+            return s;
         });
         D1(Sing(c), "__inflate", (s, a) =>
         {

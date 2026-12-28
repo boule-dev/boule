@@ -148,7 +148,7 @@ public static partial class RT
         DN(c, "initialize", (s, b, a) =>
         {
             All(s).Own = new RArray(a);
-            return Nil;
+            return s;
         });
         D1(c, "initialize_copy", (s, a) =>
         {

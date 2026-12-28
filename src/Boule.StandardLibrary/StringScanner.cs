@@ -327,7 +327,7 @@ static class StringScanner
                 s.Position = 0;
                 s.Forget();
             }
-            return Nil;
+            return self;
         });
         D1(c, "initialize_copy", (self, other) =>
         {

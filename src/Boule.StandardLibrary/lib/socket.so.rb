@@ -787,6 +787,7 @@ class Socket
 
   def initialize(family, type, protocol = nil)
     Sock.create(self, Sock.family(family), Sock.type(type), protocol.nil? ? 0 : Primitive.int(protocol))
+    self
   end
 
   def connect(address)
@@ -860,6 +861,7 @@ class Socket
       @level = Sock.level(@family, level)
       @optname = Sock.option(@family, @level, name)
       @data = Primitive.str(data)
+      self
     end
 
     attr_reader :family, :level, :optname, :data
@@ -995,6 +997,7 @@ class Socket
       @level = Sock.level(@family, level)
       @type = Sock.control_type(@family, @level, type)
       @data = Primitive.str(data)
+      self
     end
 
     attr_reader :family, :level, :type, :data
@@ -1155,11 +1158,12 @@ class TCPSocket
                  fast_fallback: nil, test_mode_settings: nil)
     fast_fallback = Socket.tcp_fast_fallback if fast_fallback.nil?
     Sock.open_tcp(self, host, port, local_host, local_port, resolv_timeout, connect_timeout, open_timeout, fast_fallback)
+    self
   end
 end
 
 class TCPServer
-  def initialize(host = nil, port) = Sock.open_server(self, host, port)
+  def initialize(host = nil, port) = (Sock.open_server(self, host, port); self)
   def accept = Sock.accepted(self, TCPSocket, true)[0]
   def sysaccept = Sock.accepted(self, nil, true)[0]
   def listen(waiting) = Sock.check(Sock.listen(self, Primitive.int(waiting)), "listen(2)")
@@ -1171,7 +1175,7 @@ class TCPServer
 end
 
 class UDPSocket
-  def initialize(family = Socket::AF_INET) = Sock.create(self, Sock.family(family), Socket::SOCK_DGRAM, 0, "socket(2) - udp")
+  def initialize(family = Socket::AF_INET) = (Sock.create(self, Sock.family(family), Socket::SOCK_DGRAM, 0, "socket(2) - udp"); self)
 
   def connect(host, port) = __each(host, port, "connect(2)") { |address| Sock.connect(self, address, timeout, true) || Sock.timed_out(address) }
   def bind(host, port) = __each(host, port, "bind(2)") { |address| Sock.bind(self, address) }
@@ -1215,7 +1219,7 @@ class UNIXSocket
     alias pair socketpair
   end
 
-  def initialize(path) = Sock.open_unix(self, path, false)
+  def initialize(path) = (Sock.open_unix(self, path, false); self)
 
   def path
     fileno
@@ -1255,7 +1259,7 @@ class UNIXSocket
 end
 
 class UNIXServer
-  def initialize(path) = Sock.open_unix(self, path, true)
+  def initialize(path) = (Sock.open_unix(self, path, true); self)
   def accept = Sock.accepted(self, UNIXSocket, true)[0]
   def sysaccept = Sock.accepted(self, nil, true)[0]
   def listen(waiting) = Sock.check(Sock.listen(self, Primitive.int(waiting)), "listen(2)")
@@ -1320,7 +1324,10 @@ class Addrinfo
     type = type.nil? ? 0 : Sock.type(type)
     protocol = protocol.nil? ? 0 : Primitive.int(protocol)
     parts = Array.try_convert(address)
-    return __set(Primitive.str(address).b, family, type, protocol) unless parts
+    unless parts
+      __set(Primitive.str(address).b, family, type, protocol)
+      return self
+    end
     name = Primitive.str(parts[0])
     case Sock.family_named(name) || raise(SocketError, "unknown address family: #{name}")
     when Socket::AF_INET, Socket::AF_INET6
@@ -1337,6 +1344,7 @@ class Addrinfo
       __set(Sock.unix_address(parts[1]), Socket::PF_UNIX, Socket::SOCK_STREAM, 0)
     else raise SocketError, "unexpected address family"
     end
+    self
   end
 
   def pfamily = (__address; @__family)

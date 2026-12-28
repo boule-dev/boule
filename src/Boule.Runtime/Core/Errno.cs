@@ -127,7 +127,7 @@ public static partial class RT
                 Add(" - ", ToStr(a[0]));
             IvPut((RObject)s.O, "@__msg", text);
             IvPut((RObject)s.O, "@__errno", number);
-            return Nil;
+            return s;
 
             void Add(string between, RString part)
             {

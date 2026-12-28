@@ -36,6 +36,7 @@ module OpenSSL
       @__cipher = Native.cipher_new(family, mode)
       @__has_key = false
       @__tag_len = nil
+      self
     end
 
     def initialize_copy(other)

@@ -751,7 +751,7 @@ static class GzipFile
             gz.Stream.Closed = Closed; // by another thread
             gz.Io = a[0];
             Prepare(s, gz, options);
-            return Nil;
+            return s;
         });
         static GzipObj Unwritten(Value s) => Open(s) is { HeaderDone: false } gz ? gz : throw Error("header is already written");
         static RString UpToZero(Value v)
@@ -833,7 +833,7 @@ static class GzipFile
             gz.Io = a[0];
             ReadHeader(gz);
             Prepare(s, gz, options);
-            return Nil;
+            return s;
         });
         D0(c, "rewind", s =>
         {

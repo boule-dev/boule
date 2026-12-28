@@ -77,6 +77,7 @@ module OpenSSL
 
       def security_level=(level)
         raise NotImplementedError, "another security level than 2 is not in Boule" if Primitive.int(level) != 2
+        self
       end
 
       def min_version=(version)
@@ -211,6 +212,7 @@ module OpenSSL
         @__out = "".b
         @__started = false
         super()
+        self
       end
 
       def hostname=(name)

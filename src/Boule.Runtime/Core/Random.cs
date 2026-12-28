@@ -337,7 +337,7 @@ public static partial class RT
         {
             if (a.Length > 0)
                 R(s).Reset(Seed(a[0]));
-            return Nil;
+            return s;
         });
         DA(c, "rand", 0, 1, (s, b, a) => Rand(R(s), a, false));
         D1(c, "bytes", (s, a) => Bytes(R(s), a));

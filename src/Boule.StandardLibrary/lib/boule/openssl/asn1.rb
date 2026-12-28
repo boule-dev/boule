@@ -21,6 +21,7 @@ module OpenSSL
       def initialize(value, tag, tag_class)
         raise ASN1Error, "invalid tag class" unless Symbol === tag_class
         @tag, @value, @tag_class, @indefinite_length = tag, value, tag_class, false
+        self
       end
 
       def to_der
@@ -73,6 +74,7 @@ module OpenSSL
           raise ASN1Error, "invalid tag class" unless Symbol === tag_class
         end
         @tag, @value, @tagging, @tag_class, @indefinite_length = tag, value, tagging, tag_class, false
+        self
       end
     end
     private_constant :Tagging
@@ -147,6 +149,7 @@ module OpenSSL
       def initialize(...)
         super
         @unused_bits = 0
+        self
       end
 
       private def __body
@@ -205,6 +208,7 @@ module OpenSSL
 
       def initialize(text, block)
         @text, @block = text, block
+        self
       end
 
       # The object at a position, and where it ends

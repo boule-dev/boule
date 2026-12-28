@@ -10,6 +10,7 @@ module PTY
     def initialize(message = nil, status = nil)
       super(message)
       @status = status
+      self
     end
   end
 

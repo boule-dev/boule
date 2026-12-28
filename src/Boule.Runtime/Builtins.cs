@@ -2091,7 +2091,7 @@ public static partial class RT
         DA(X, "initialize", 0, 1, (s, b, a) =>
         {
             IvPut((RObject)s.O, "@__msg", a.Length > 0 ? a[0] : Nil);
-            return Nil;
+            return s;
         });
         D0(X, "message", s => Send(s, "to_s"));
         D0(X, "to_s", s => IvAt((RObject)s.O, "@__msg") is { O: RString } text ? text : V(ExcMsg((RObject)s.O)));
