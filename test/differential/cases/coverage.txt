@@ -1,0 +1,384 @@
+### coverage_modes
+require "coverage"
+require "tmpdir"
+def show(result)
+  result.each do |kind, found|
+    puts kind
+    next p(found) if found.is_a?(Array)
+    found = found.sort_by { |key, _| key.map(&:to_s) } if kind == :methods # CRuby finds them in the order of its heap
+    found.each { |key, value| puts "  #{key.inspect} => #{value.inspect}" }
+  end
+end
+SOURCE = <<'RUBY'
+def foo(x, y = 3)
+  if x > 1 then :a
+  else
+    :b
+  end
+end
+class A
+  def bar; yield; end
+  define_method(:baz) { |q|
+    q&.succ
+  }
+  alias qux bar
+end
+3.times { |i| foo(i) }
+a = A.new
+a.bar do
+  1
+end
+a.baz(1); a.baz(nil); a.qux { }
+i = 0
+while i < 4
+  i += 1
+end
+case i
+when 3 then p 3
+when 4
+  :four
+else 5
+end
+case [1, i]
+in [Integer => n, 5] then 1
+in [_, z] unless z == 9
+  begin
+    raise "x"
+  rescue => e
+    e.message
+  ensure
+    :done
+  end
+end
+puts(<<~T) unless i.zero?
+  #{i}
+  x
+T
+[1,
+ 2, i].each do |x| x end
+RUBY
+Dir.mktmpdir do |dir|
+  File.write(file = "#{dir}/a.rb", SOURCE)
+  [:all, { lines: true }, nil, { oneshot_lines: true }, { branches: true }, { methods: true }].each do |mode|
+    puts "== #{mode.inspect}"
+    mode ? Coverage.start(mode) : Coverage.start
+    load file
+    result = Coverage.result.fetch(file)
+    mode ? show(result) : p(result)
+  end
+end
+### coverage_methods
+require "coverage"
+require "tmpdir"
+def show(result)
+  result.each do |kind, found|
+    puts kind
+    next p(found) if found.is_a?(Array)
+    found = found.sort_by { |key, _| key.map(&:to_s) } if kind == :methods # CRuby finds them in the order of its heap
+    found.each { |key, value| puts "  #{key.inspect.gsub(/0x\h+/, "")} => #{value.inspect}" }
+  end
+end
+SOURCE = <<'RUBY'
+module Named
+  def of_module = 1
+  module_function def both = 2
+end
+class First
+  def one = 1
+  alias two one
+  attr_reader :none
+  def self.make = new
+  def inherited_later = 1
+end
+class Second < First
+  include Named
+  alias three one
+  alias other of_module
+  private :inherited_later
+  def call_it = inherited_later
+  alias four one
+  private :four
+  define_method(:five) { |x = 1| x }
+  define_method(:six, &->(x) { x })
+  define_method(:seven, First.instance_method(:one))
+end
+second = Second.make
+second.one; second.two; second.three; second.other; second.of_module; second.call_it; second.five; second.six(1); second.seven
+Named.both
+def second.own = 1
+second.own
+def recursive(n) = n.zero? ? 0 : recursive(n - 1)
+recursive(5)
+def fails = raise("x")
+fails rescue 0
+begin
+  recursive
+rescue ArgumentError
+end
+RUBY
+Dir.mktmpdir do |dir|
+  File.write(file = "#{dir}/a.rb", SOURCE)
+  Coverage.start(methods: true)
+  load file
+  show Coverage.result.fetch(file)
+end
+### coverage_flow
+require "coverage"
+require "tmpdir"
+def show(result)
+  result.each do |kind, found|
+    puts kind
+    next p(found) if found.is_a?(Array)
+    found = found.sort_by { |key, _| key.map(&:to_s) } if kind == :methods # CRuby finds them in the order of its heap
+    found.each { |key, value| puts "  #{key.inspect} => #{value.inspect}" }
+  end
+end
+SOURCE = <<'RUBY'
+def many
+  yield 1
+  yield 2
+ensure
+  $z = 1
+end
+many { |x|
+  next if x == 1
+  break
+}
+for q in 1..3 do
+  q if q > 2
+end
+[1, nil, 3].each do |x|
+  if x
+    case x
+    when 1, "a"
+    else
+      x
+    end
+  end
+end
+x = if $z then 1 else 2 end
+y = (x == 1 and $z) ? 3 : 4
+z = begin
+  Integer("q")
+rescue ArgumentError
+  retry if (x += 1) < 4
+  5
+else
+  6
+end
+until (x -= 1) < 0 do end
+begin x += 1 end while x < 3
+case "abc" when /b/, "z" then 1 end
+case when x > 10 then 1 when x then 2 end
+case {a: 1, b: [2, 3]}
+in {a: 5} then 0
+in {a: Integer => m, b: [*, 3]} if m == 1
+  m
+end
+unless x
+  1
+end
+nil&.foo; 1&.succ
+f = Fiber.new do
+  if x
+    Fiber.yield 1
+  end
+  2
+end
+f.resume; f.resume
+4.times.map { |i| Thread.new { 1000.times { x if i > 1 } } }.each(&:join)
+true ? 1 : 2
+if false
+  never
+end
+BEGIN { 1 }
+RUBY
+Dir.mktmpdir do |dir|
+  File.write(file = "#{dir}/a.rb", SOURCE)
+  Coverage.start(lines: true, branches: true)
+  load file
+  show Coverage.result.fetch(file)
+end
+### coverage_states
+require "coverage"
+require "tmpdir"
+def show(result)
+  result.each do |kind, found|
+    puts kind
+    next p(found) if found.is_a?(Array)
+    found = found.sort_by { |key, _| key.map(&:to_s) } if kind == :methods # CRuby finds them in the order of its heap
+    found.each { |key, value| puts "  #{key.inspect} => #{value.inspect}" }
+  end
+end
+def try
+  p yield
+rescue => e
+  puts "#{e.class}: #{e.message}"
+end
+Dir.mktmpdir do |dir|
+  File.write(file = "#{dir}/a.rb", "def a(x)\n  x ? 1 :\n    2\nend\na(1)\n")
+  p Coverage.running?
+  try { Coverage.result }
+  try { Coverage.resume }
+  try { Coverage.start(1) }
+  try { Coverage.start({}) }
+  try { Coverage.result }
+  try { Coverage.setup(lines: true, oneshot_lines: true) }
+  try { Coverage.setup(:all) }
+  p Coverage.running?
+  try { Coverage.suspend }
+  load file
+  p Coverage.peek_result.fetch(file)
+  Coverage.resume
+  try { Coverage.resume }
+  try { Coverage.start(lines: true) }
+  a(nil)
+  a(nil)
+  Coverage.suspend
+  a(1)
+  show Coverage.result(stop: false, clear: true).fetch(file)
+  Coverage.resume
+  a(nil)
+  try { Coverage.result(stop: true, clear: false).fetch(file)[:lines] }
+  a(nil)
+  try { Coverage.peek_result }
+  p Coverage.line_stub(file)
+  p %i[lines oneshot_lines branches methods eval all other].map { |mode| Coverage.supported?(mode) }
+  try { Coverage.supported?("lines") }
+end
+### coverage_eval
+require "coverage"
+require "tmpdir"
+def show(result)
+  result.each do |kind, found|
+    puts kind
+    next p(found) if found.is_a?(Array)
+    found = found.sort_by { |key, _| key.map(&:to_s) } if kind == :methods # CRuby finds them in the order of its heap
+    found.each { |key, value| puts "  #{key.inspect} => #{value.inspect}" }
+  end
+end
+Coverage.start(eval: true, lines: true, branches: true, methods: true)
+eval("def a(x)\n  x && 1 ? 2 : 3\nend\na(1)\n", nil, "one.rb", 1)
+eval("a(nil)\n\na(2)\n", nil, "one.rb", 3)
+2.times { eval("1\n[1, :a]\n", binding, "two.rb") }
+eval("[1, :a]", nil, "three.rb")
+eval("1\n2\n", nil, "four.rb", -1)
+Coverage.result.each { |file, result| puts "== #{file}"; show result }
+Dir.mktmpdir do |dir|
+  File.write(file = "#{dir}/a.rb", "class Evaled\n  class_eval <<~INNER, __FILE__, __LINE__ + 1\n    def b\n      1\n    end\n  INNER\nend\nEvaled.new.b\n")
+  Coverage.start(:all) if false
+  Coverage.start(lines: true, methods: true)
+  load file
+  show Coverage.result.fetch(file)
+end
+### coverage_in_a_tracepoint
+require "coverage"
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  File.write(file = "#{dir}/a.rb", "def in_block(x)\n  x ? 1 : 2\nend\ndef traced = 1\n")
+  Coverage.start(:all)
+  load file
+  TracePoint.new(:call) { in_block(1) }.enable { traced }
+  in_block(nil)
+  result = Coverage.result.fetch(file)
+  p result[:lines], result[:branches], result[:methods].sort_by { |key, _| key[1] }
+end
+### coverage_eval_without_a_name
+require "coverage"
+def one = 1
+b = binding
+[{ eval: true, lines: true }, { eval: true, branches: true, methods: true }].each do |mode|
+  [
+    -> { eval("one\none") },
+    -> { b.eval("one ? 1 : 2\none\none\n") },
+    -> { instance_eval("one") },
+    -> { Object.class_eval("def unnamed\n  1\nend\nnew.send(:unnamed)") },
+    -> { eval("[1,\n2]") },
+    -> { instance_eval("one ? 1 : 2\none\n") },
+    -> { b.dup.local_variable_set(:unknown, 1) },
+    -> { eval("one\none", nil, "named.rb") },
+    -> { eval("one", nil, "early.rb", 0) },
+    -> { eval("one\none\none\none", nil, "early.rb", -2) },
+    -> { eval("one\none\none\none", nil, "early.rb", -3) },
+  ].each do |code|
+    Coverage.start(mode)
+    code.call
+    result = Coverage.result
+    result.each_value { |found| found[:methods]&.select! { |_, count| count > 0 } } # those of before are there until they are collected
+    p result.transform_keys { |file| file[/\(eval at|.*rb/] }
+  end
+end
+### coverage_defined
+require "coverage"
+source = "def inner(a) = [defined?(a&.to_s&.size), defined?(a&.to_s&.nope&.x), defined?(a&.to_s), defined?([a&.to_s])]\n"
+Coverage.start(eval: true, branches: true)
+eval(source, nil, "defined.rb")
+p inner(1), inner(nil), inner("")
+puts Coverage.result["defined.rb"][:branches].to_a.map(&:inspect)
+[nil, true, 1, "lines"].each do |kind|
+  Coverage.supported?(kind)
+rescue TypeError => e
+  puts e.message
+end
+### coverage_with_tracepoint
+require "coverage"
+require "tmpdir"
+source = <<'RUBY'
+def before(x)
+  y = x ? 1 : 2
+  [1, 2].each do |z|
+    z&.succ if y > 1
+  end
+  5
+  :last
+end
+def literal
+  5
+
+  nil
+end
+define_method_here = Class.new do
+  define_method(:made) do |x|
+    x || 3
+  end
+  def self.of_class = 1
+end
+KEPT = define_method_here
+i = 0
+while i < 3
+  i += 1
+end
+begin
+  before(nil)
+ensure
+  before(1)
+end
+RUBY
+all = { lines: true, branches: true, methods: true }
+Dir.mktmpdir do |dir|
+  run = ->(name, text, mode, events, &around) do
+    File.write(file = "#{dir}/#{name}.rb", text)
+    seen = []
+    here = TracePoint.new(*events) { |t| seen << [t.event, t.lineno] if t.path == file }
+    Coverage.start(mode)
+    around.(here, -> { load file })
+    [before(1), before(nil), literal, KEPT.new.made(nil), KEPT.of_class] # compiled again without the TracePoint, or as it was
+    result = Coverage.result.fetch(file)
+    puts "== #{name} #{mode} #{events}", result[:lines].inspect, result[:oneshot_lines].inspect
+    result[:branches]&.each { |key, value| puts "  #{key} #{value}" }
+    # those that were never called can be from the class of the file before
+    p result[:methods]&.filter_map { |key, count| [key[1..], count] if count > 0 }&.sort_by(&:to_s), seen
+    Object.send(:remove_const, :KEPT)
+  end
+  [[:line], [:b_call, :b_return], [:line, :call, :return]].each do |events|
+    [all, { oneshot_lines: true }].each do |mode|
+      # on while the file is loaded
+      run.("during", source, mode, events) { |trace, code| trace.enable { code.call } }
+      # the methods are there already and get their events afterwards
+      run.("after", source, mode, events) { |trace, code| code.call; trace.enable; before(nil); literal; trace.disable }
+      # the file itself mentions it
+      run.("mentions", source + "# TracePoint\n", mode, events) { |trace, code| code.call; trace.enable; before(nil); literal; trace.disable }
+    end
+  end
+  run.("target", source, all, [:line]) { |trace, code| code.call; trace.enable(target: method(:before)) { before(1); literal } }
+end

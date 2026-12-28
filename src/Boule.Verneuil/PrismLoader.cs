@@ -259,19 +259,32 @@ public unsafe partial class Loader
     }
 
     // line of an optional location, or 0
-    int LocLine()
+    int LocLine(out int end)
     {
-        return d[p++] == 0 ? 0 : GivenLocLine();
+        end = 0;
+        return d[p++] == 0 ? 0 : GivenLocLine(out end);
     }
 
-    int GivenLocLine()
+    int GivenLocLine() => GivenLocLine(out _);
+
+    int GivenLocLine(out int end)
     {
         int start = (int)U();
-        U();
+        end = start + (int)U();
         return Index(start) + 1 + l0;
     }
 
     int LastLineOf(Node n) => Index(n.Start + n.Len - 1) + 1 + l0;
+
+    /// <summary>Where a call ends for the library `coverage`: without its block, and as in CRuby also without empty parentheses.</summary>
+    int EndOfCall(CallNode n, int message)
+    {
+        int closing = 0;
+        if (d[p++] != 0)
+            GivenLocLine(out closing);
+        int arguments = n.arguments is { } x ? Math.Max(closing, x.Start + x.Len) : 0;
+        return message == 0 ? closing : Math.Max(arguments, message);
+    }
 
     void Pos(Node n)
     {
@@ -356,7 +369,7 @@ public unsafe partial class Loader
         cc = new string[U()];
         this.encoding = REnc.Find(sourceEncoding) ?? REnc.Utf8;
         var root = (ProgramNode)N();
-        (root.Encoding, root.Data, root.WantsTraces, root.MentionsTracePoint) = (sourceEncoding, data, wantsTraces, mentionsTracePoint);
+        (root.Encoding, root.Data, root.WantsTraces, root.MentionsTracePoint, root.LineStarts) = (sourceEncoding, data, wantsTraces, mentionsTracePoint, lines);
         foreach (var n in regexps ?? [])
             hasWarned |= RT.CheckLiteral(
                 (n as RegularExpressionNode)?.unescaped ?? ((MatchLastLineNode)n).unescaped,

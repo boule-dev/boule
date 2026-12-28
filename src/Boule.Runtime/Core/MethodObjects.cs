@@ -12,6 +12,9 @@ namespace Boule.Runtime;
 /// </param>
 public sealed record Signature(string File, int Line, string Parameters, int LastLine = 0, string Events = null)
 {
+    /// <summary>Set if the library `coverage` counts the calls.</summary>
+    public CoveredMethod Covered { get; init; }
+
     /// <summary>
     /// The parameters are words, separated by spaces: a letter for the kind and then the name, if there is one. Verneuil writes them.
     /// </summary>

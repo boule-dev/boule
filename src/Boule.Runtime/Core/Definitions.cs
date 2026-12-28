@@ -222,7 +222,10 @@ public static partial class RT
                 (copy.Name, copy.Alias) = (first, new(name, c));
         }
         else
-            Def(c, name, new ProcMethod(a.Length == 2 ? (Proc)a[1].O : b));
+        {
+            var block = a.Length == 2 ? (Proc)a[1].O : b;
+            Def(c, name, CoveredFile.NotesMethods && SignatureOf(block)?.Covered != null ? new CountedProcMethod(block) : new ProcMethod(block));
+        }
         Tell(c, name, "added");
         return RSymbol.Get(name);
     }

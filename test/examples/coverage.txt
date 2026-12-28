@@ -1,0 +1,24 @@
+0
+12
+12
+
+How often each line has run:
+  1 | def ticket(age, member: false)
+  3 |   if age < 6
+  1 |     0
+  2 |   elsif member
+  0 |     8
+    |   else
+  2 |     12
+    |   end
+    | end
+    | 
+  1 | def refund(price) = price / 2
+    | 
+  1 | puts ticket(4), ticket(30), ticket(41)
+
+Branches that never ran:
+  then in line 5, of the if in line 4
+
+Methods that were never called:
+  Object#refund in line 11
