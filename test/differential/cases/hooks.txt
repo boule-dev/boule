@@ -72,3 +72,23 @@ p unknown, o.hidden
 class BasicObject; alias method_missing __first; end
 failing { unknown }
 failing { o.hidden }
+
+### respond_to_with_refinements_and_missing_functions
+module R; refine(String) { def zz = 1 }; end
+using R
+p Process.respond_to?(:fork) == Process.public_send(:respond_to?, :fork), "".respond_to?(:zz), "".respond_to?(:size), "".respond_to?(:puts), "".respond_to?(:puts, true)
+p "".respond_to?(:nope), Process.respond_to?(:nope)
+module Kernel; def respond_to_missing?(n, all) = n == :zork; end
+p defined?("".zork), defined?("".zork2)
+
+### object_constants_are_its_own
+p Object.constants.grep(/::|Primitive/), GC.constants.include?(:Profiler), GC::Profiler.name
+
+### a_module_named_like_an_internal_one
+p defined?(Primitive), Object.constants.include?(:Primitive)
+class Primitive; def a = 1; end
+p Primitive.new.a, ::Primitive, Object.const_get(:Primitive)
+Object.send(:remove_const, :Primitive)
+Primitive = 5
+p Primitive, [3, 1].sort_by { it }, [1, 2].each_slice(1).to_a, "3".to_i.clamp(1, 2)
+require "stringio"; p StringIO.new("a\nb").readlines

@@ -15,11 +15,11 @@ for i,n in enumerate(c["nodes"],1):
     if n["name"]=="ProgramNode":
         decl+=" public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint; internal int[] LineStarts;" # what the Loader finds out
     if n["name"]=="DefNode":
-        decl+=" internal MethodTypes Types;" # from its RBS comments, if they are to be checked
+        decl+=" internal MethodTypes Types; internal bool NamesakeUsesBlock;" # from its RBS comments, if they are to be checked
     kids="".join(("if(@%s!=null) f(@%s); "%(f["name"],f["name"]) if f["type"]!="node[]" else "foreach(var x in @%s) f(x); "%f["name"]) for f in fs if f["type"].startswith("node"))
     o.append("public sealed class %s : Node { %s public override void Kids(System.Action<Node> f){ %s} }"%(n["name"],decl,kids))
     body=("n.LastLine=LastLineOf(n); " if ends else "")+("Skip4(); " if n["name"]=="DefNode" else "")+"n.Flags=U(); "+"".join(("n.@%s=%s; "%(f["name"],R[f["type"]]) if f["type"] in T else "n.MsgLine=LocLine(out int message); " if msg and f["name"]=="message_loc" else "n.EndOfCall=EndOfCall(n,message); " if msg and f["name"]=="closing_loc" else "n.OpenLine=GivenLocLine(); " if opening and f["name"]=="opening_loc" else R[f["type"]]+"; ") for f in fs)
-    cases.append("case %d: { var n=new %s(); Pos(n); %sreturn n; }"%(i,n["name"],body))
+    cases.append("case %d: { var n=new %s(); Pos(n); %s%sreturn n; }"%(i,n["name"],body,"defs.Add(n); " if n["name"]=="DefNode" else ""))
 o.append("public partial class Loader { public Node N(int t){ switch(t){\n"+"\n".join(cases)+"\ndefault: throw new System.Exception(\"node type \"+t); } } }")
 o.append("// %d nodes"%len(c["nodes"]))
 open(sys.argv[2],"w").write("\n".join(o))

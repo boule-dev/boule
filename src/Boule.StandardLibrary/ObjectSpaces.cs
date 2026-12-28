@@ -86,7 +86,7 @@ static class ObjectSpaces
         long size = SizeOf(start) + (start is RObject { SizeOutside: var outside } ? outside : 0);
         var seen = new HashSet<object>(ReferenceEqualityComparer.Instance) { start };
         var others = new List<RBasic>();
-        var primitive = CObject.K["Primitive"].O; // not for programs
+        var primitive = CPrimitive; // not for programs
         var next = new Queue<object>();
         void Found(object o)
         {

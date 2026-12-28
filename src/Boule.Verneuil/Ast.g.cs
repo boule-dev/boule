@@ -61,7 +61,7 @@ public sealed class ConstantPathWriteNode : Node { public Node @target; public N
 public sealed class ConstantReadNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
 public sealed class ConstantTargetNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
 public sealed class ConstantWriteNode : Node { public string @name; public Node @value; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
-public sealed class DefNode : Node { public int LastLine; public string @name; public Node @receiver; public Node @parameters; public Node @body; public string[] @locals; internal MethodTypes Types; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
+public sealed class DefNode : Node { public int LastLine; public string @name; public Node @receiver; public Node @parameters; public Node @body; public string[] @locals; internal MethodTypes Types; internal bool NamesakeUsesBlock; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
 public sealed class DefinedNode : Node { public Node @value; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
 public sealed class ElseNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
 public sealed class EmbeddedStatementsNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
@@ -213,7 +213,7 @@ case 41: { var n=new ConstantPathWriteNode(); Pos(n); n.Flags=U(); n.@target=N()
 case 42: { var n=new ConstantReadNode(); Pos(n); n.Flags=U(); n.@name=C(); return n; }
 case 43: { var n=new ConstantTargetNode(); Pos(n); n.Flags=U(); n.@name=C(); return n; }
 case 44: { var n=new ConstantWriteNode(); Pos(n); n.Flags=U(); n.@name=C(); Loc(); n.@value=N(); Loc(); return n; }
-case 45: { var n=new DefNode(); Pos(n); n.LastLine=LastLineOf(n); Skip4(); n.Flags=U(); n.@name=C(); Loc(); n.@receiver=ON(); n.@parameters=ON(); n.@body=ON(); n.@locals=CA(); Loc(); OLoc(); OLoc(); OLoc(); OLoc(); OLoc(); return n; }
+case 45: { var n=new DefNode(); Pos(n); n.LastLine=LastLineOf(n); Skip4(); n.Flags=U(); n.@name=C(); Loc(); n.@receiver=ON(); n.@parameters=ON(); n.@body=ON(); n.@locals=CA(); Loc(); OLoc(); OLoc(); OLoc(); OLoc(); OLoc(); defs.Add(n); return n; }
 case 46: { var n=new DefinedNode(); Pos(n); n.Flags=U(); OLoc(); n.@value=N(); OLoc(); Loc(); return n; }
 case 47: { var n=new ElseNode(); Pos(n); n.Flags=U(); Loc(); n.@statements=ON(); OLoc(); return n; }
 case 48: { var n=new EmbeddedStatementsNode(); Pos(n); n.Flags=U(); Loc(); n.@statements=ON(); Loc(); return n; }

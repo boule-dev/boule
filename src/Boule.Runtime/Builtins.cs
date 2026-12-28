@@ -1166,6 +1166,12 @@ public static partial class RT
     [CompiledCode(1)]
     public static bool IsNil(Value v) => v.IsNil;
 
+    /// <summary>Conversions and checks for prelude.rb and the library. Only they can mention it, and a program can have a Primitive of its own.</summary>
+    internal static RClass CPrimitive;
+
+    /// <summary>Not for programs, so it is no part of the interface for compiled code.</summary>
+    public static Value PrimitiveModule() => CPrimitive;
+
     internal static RClass Cl(string n, RClass s, bool m = false)
     {
         var c = new RClass(n, s, m);
@@ -1458,8 +1464,8 @@ public static partial class RT
         CNoMem = Cl("NoMemoryError", CException);
         Cl("Interrupt", Cl("SignalException", CException));
         BootEncoding();
-        var P0 = Cl("Primitive", null, true); // conversions and checks for prelude.rb
-        var prim = Sing(P0);
+        CPrimitive = new("Primitive", null, true);
+        var prim = Sing(CPrimitive);
         D1(prim, "int", (s, a) => ToInteger(a));
         D1(prim, "long", (s, a) => ToLong(a));
         D1(prim, "str", (s, a) => ToStrItself(a));

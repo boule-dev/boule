@@ -612,12 +612,12 @@ public static partial class RT
         D0(own, "blocking?", s => CurFiber is { Blocking: false } ? false : 1L);
         BootSchedulers(own);
 
-        D1(Sing((RClass)CObject.K["Primitive"].O), "shares_match", (s, a) =>
+        D1(Sing(CPrimitive), "shares_match", (s, a) =>
         {
             F(a).SharesMatch = true;
             return a;
         });
-        D1(Sing((RClass)CObject.K["Primitive"].O), "set_blocking", (s, a) =>
+        D1(Sing(CPrimitive), "set_blocking", (s, a) =>
         {
             if (CurFiber is not { } f)
                 return true;

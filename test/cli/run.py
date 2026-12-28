@@ -3,7 +3,7 @@
 
 usage: run.py
 """
-import concurrent.futures as cf, os, pathlib, re, shlex, shutil, subprocess, sys, tempfile
+import concurrent.futures as cf, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE, RUBY
 
@@ -28,6 +28,8 @@ FILES = {
     "error_option.rb": "#!ruby --disable=did_you_mean\nputs (1.tims rescue $!.detailed_message)\n",
     "no_end.rb": "class Dog\n  def bark\n    puts 'woof'\n\n  def sit\n    puts 'sat'\n  end\nend\n",
     "~tilde.rb": "p caller_locations(0)[0].absolute_path == Dir.pwd + '/~tilde.rb'\n",
+    "ignored_child.rb": 'trap("CHLD") { $ended = true }\np system("exit 3"), $?.exitstatus\nsleep 0.1\np $ended\n',
+    "ignored.rb": "def int = (system('kill -INT %d' % $$); sleep 2)\np trap('INT') { throw :trapped }\ncatch(:trapped) { int; p :nothing }\ntrap('INT', 'DEFAULT')\nbegin; int; p :nothing; rescue Interrupt => e; p e; end\n",
 }
 # [NAME=value ...] [arguments] [< standard input]
 COMMANDS = r"""
@@ -206,6 +208,13 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if (want := run(ruby, "error_dll.rb", folder)) != (got := run(boule, "error_dll.dll", folder)):
         failed += 1
         print(f"FAIL error_dll.rb from a DLL\n  want {want}\n  got  {got}")
-    count = len(COMMANDS) + 1
+    # as a shell script does for what it starts with &
+    for number, name in ((signal.SIGINT, "ignored.rb"), (signal.SIGCHLD, "ignored_child.rb")):
+        before = signal.signal(number, signal.SIG_IGN)
+        if (want := run(ruby, name, folder)) != (got := run(boule, name, folder)):
+            failed += 1
+            print(f"FAIL {name}, started with {number.name} ignored\n  want {want}\n  got  {got}")
+        signal.signal(number, before)
+    count = len(COMMANDS) + 3
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)

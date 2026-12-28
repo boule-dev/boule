@@ -84,7 +84,7 @@ public static partial class RT
     }
 
     /// <summary>Where the files of Boule's own standard library are.</summary>
-    static readonly string Library = Expand(Path.Combine(AppContext.BaseDirectory, "rubylib"));
+    public static readonly string Library = Expand(Path.Combine(AppContext.BaseDirectory, "rubylib"));
 
     /// <summary>Where the files of CRuby's RubyGems and Bundler are. Only the commands gem and bundle have its lib in $LOAD_PATH.</summary>
     static readonly string OriginalGems = Expand(Path.Combine(AppContext.BaseDirectory, "rubygems"));

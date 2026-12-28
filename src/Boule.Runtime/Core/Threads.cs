@@ -1173,7 +1173,7 @@ public static partial class RT
 
         BootTracePoints();
         // for Thread.handle_interrupt in prelude.rb
-        var prim = (RClass)CObject.K["Primitive"].O;
+        var prim = CPrimitive;
         D1(Sing(prim), "push_interrupt_mask", (s, a) =>
         {
             var kinds = a;

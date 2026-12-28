@@ -1927,7 +1927,16 @@ public sealed class Compiler
     /// <summary>The parameters of a method, and whether it uses a block.</summary>
     internal static string WordsOf(DefNode method)
     {
-        bool Uses(Node n)
+        var words = ParametersOf(method.parameters);
+        if (UsesBlock(method))
+            return words;
+        var no = method.NamesakeUsesBlock ? Signature.NoBlockHere : Signature.NoBlock;
+        return words == "" ? no : words + " " + no;
+    }
+
+    internal static bool UsesBlock(DefNode method)
+    {
+        static bool Uses(Node n)
         {
             if (n is null or DefNode or ClassNode or ModuleNode or SingletonClassNode)
                 return false;
@@ -1936,8 +1945,7 @@ public sealed class Compiler
             n.Kids(k => uses |= Uses(k));
             return uses;
         }
-        var words = ParametersOf(method.parameters);
-        return Uses(method.parameters) || Uses(method.body) ? words : words == "" ? Signature.NoBlock : words + " " + Signature.NoBlock;
+        return Uses(method.parameters) || Uses(method.body);
     }
 
     /// <summary>The lines in the code that have events, for TracePoint#enable with a target, and a letter for each kind of the others.</summary>
@@ -3223,6 +3231,9 @@ sealed partial class Fn
                 Home();
                 Str(x.name);
                 R("CvGet");
+                break;
+            case ConstantReadNode { name: "Primitive" } when C.InPrelude || C.library || C.File.StartsWith(RT.Library + "/", StringComparison.Ordinal):
+                g.Emit(Call, typeof(RT).GetMethod(nameof(RT.PrimitiveModule))); // not from Method, which wants a member that programs can use
                 break;
             case ConstantReadNode x:
                 K(new ConstSite(x.name));

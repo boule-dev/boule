@@ -52,7 +52,7 @@ sealed partial class Fn
     /// <summary>The file of the code here, null if it is the one of this method.</summary>
     string FileHere => C.File == ownFile ? null : C.File;
 
-    void CallFound(FieldBuilder site, bool own, LocalBuilder r, LocalBuilder p, LocalBuilder[] ts, LocalBuilder method = null)
+    void CallFound(CallNode c, FieldBuilder site, bool own, LocalBuilder r, LocalBuilder p, LocalBuilder[] ts, LocalBuilder method = null)
     {
         if (method != null)
             L(method);
@@ -63,6 +63,12 @@ sealed partial class Fn
             if (!own)
                 Self();
             R(own ? "Look" : "LookFrom");
+        }
+        if (p != null && !C.InPrelude)
+        {
+            L(p);
+            I(ShapeOf(c.arguments is ArgumentsNode { arguments: var all } ? all : [], c.block));
+            R("Given");
         }
         GiveCell();
         L(r);
@@ -118,7 +124,7 @@ sealed partial class Fn
             g.MarkLabel(other);
         }
         var p = BlkArg(c.block, out bool brk, late: !C.InPrelude);
-        Guard(p, brk, () => CallFound(site, own, r, p, ts, found));
+        Guard(p, brk, () => CallFound(c, site, own, r, p, ts, found));
         St(result);
         g.MarkLabel(end);
     }

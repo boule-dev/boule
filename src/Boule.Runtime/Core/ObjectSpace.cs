@@ -315,7 +315,7 @@ public static partial class RT
 
     static void BootGcProfiler(RClass gc)
     {
-        var c = Cl("GC::Profiler", null, true);
+        var c = new RClass("GC::Profiler", null, true);
         gc.K["Profiler"] = c;
         var own = Sing(c);
         D0(own, "enabled?", s => GcProfiler.On);
@@ -412,7 +412,7 @@ public static partial class RT
         var seen = new HashSet<RClass>(ReferenceEqualityComparer.Instance);
         var found = new RArray();
         var next = new Stack<RClass>();
-        var ours = CObject.K["Primitive"].O; // for prelude.rb, not for programs
+        var ours = CPrimitive; // for prelude.rb, not for programs
         void Visit(RClass x)
         {
             if (x is NetClass or NetNamespace || x == ours || x.IsSing && x.Attached == ours || !seen.Add(x))
