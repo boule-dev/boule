@@ -746,6 +746,9 @@ for a million rounds.
   otherwise, so change it in `src` and build.
 - The files of `prism` are in a DLL of their own, `boule.syntax.dll`, and those of RubyGems and Bundler in `boule.rubygems.dll`. Publishing makes no native
   code for these two, which would be many times as large, so loading them takes longer.
+- More than half of the time for `puts 1` is .NET loading types. Generic types over tuples are the worst, because .NET has no precompiled code for
+  them, so code that runs at every start should avoid them.
+- Precompiled code needs more calls than JIT-compiled code before it reaches its best tier.
 - The class of a block that has become a loop is only compiled if the loop cannot be used (see "Loops").
 - A `def` is only registered when executed. Its IL is generated (or its type loaded) when a call first resolves to it.
 - Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without
