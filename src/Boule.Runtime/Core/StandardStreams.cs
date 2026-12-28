@@ -421,7 +421,7 @@ public static partial class RT
     public static void Report(string text)
     {
         Out.TryFlush();
-        ErrorOut.TryWrite(Encoding.UTF8.GetBytes(text));
+        ErrorOut.TryWrite(RawText.Bytes(text));
     }
 
     static ReadOnlySpan<byte> Bytes(Value v) => v.O is RString s ? s.Sp : ownToS ? StrOf(v).Sp : Encoding.UTF8.GetBytes(ToS(v));

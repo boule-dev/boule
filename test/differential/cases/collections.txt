@@ -214,3 +214,6 @@ class L; include Enumerable; def initialize(*a) = @a = a; def each = (@a.each { 
 n = Float::NAN; D = Data.define(:a); S = Struct.new(:a)
 p L.new(n).count(n), L.new(n).find_index(n), L.new(n).include?(n), D.new(a: n) == D.new(a: n), D.new(a: n).eql?(D.new(a: n)), S.new(n).eql?(S.new(n)), [1, n].each_entry.count(n), (1..2).each_entry.find_index(n)
 k = ("\u3042b" * 40).encode("EUC-JP"); Encoding.default_external = "EUC-JP"; begin; {}.fetch(k); rescue => e; p e.message.b.size, e.message.encoding, e.message.b[-12..]; end
+### sort_by_changed_array
+a = [3, 1, 2]; p a.sort_by { |x| a << 0 if a.size < 5; x }, a; a = [3, 1, 2]; p a.sort_by { |x| a.clear if x == 1; x }, a
+a = [3, 1, 2]; p a.sort_by { |x| a[0] = 9; x }; p a.sort_by! { |x| -x }, [].sort_by { 1 }, [[1, 2], [0, 5]].sort_by { |x, y| y }, [[1, 2], [0, 5]].sort_by { |x| x }

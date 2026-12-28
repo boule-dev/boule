@@ -46,3 +46,6 @@ t = ((0..0x24F).to_a + (0x390..0x3ff).to_a + (0x1fd0..0x1fe4).to_a + [0x212A, 0x
 ['[\w]', '[\W]', '[^\W]', '[[:ascii:]]', '[^[:ascii:]]', '[[:^ascii:]]', '\p{ASCII}', '\P{ASCII}', '[\p{ASCII}]', '[[:word:]]', '[[:alpha:]]', '[s\w]', '[\u017f]', '[\u017f\w]', '[k&&\w]', '[kx&&\w]', '[ks&&[:lower:]]',
   '[^[^s\w]]', '[a[^\w]]', '[[^k]&&\w]', '[[^a-z]]', '[^[^a-z]]', '[[a-z]&&[^b]]', '[[^A-Y]&&[a-z]]', '[a-z&&[^\W]&&[k-s]]', '(?a:[[:alpha:]])', '(?u:[\w&&[^s]])', '[\u0390]', '\u1fe3', '[\ua7d2\u{16ebb}]', '[\u212a[:digit:]]'].each { |s|
   a = t.scan(/#{s}/i); p [s, a.size, a.sum(&:ord), a.grep(/[\u017f\u212a]/)] }
+### sub_numbers_with_names
+p "ab".gsub(/(?<n>.)/, "\\1\\0"), "ab".sub(/(?<n>.)/, "<\\1\\2\\k<n>>"), "ab".gsub(/(?<n>.)(.)/, "\\1-\\2"), "ab".sub(/(?<n>a)|(?<m>b)/, "\\1\\9"), "ab".gsub(/(.)/, "\\1\\1"), "ab".sub(/(?<n>.)/, "\\+\\&\\'")
+["\\k<x>", "\\k<n", "\\k", "\\kn", "\\k<1>"].each { |t| begin; p "ab".sub(/(?<n>.)/, t); rescue => e; p e.class, e.message; end }

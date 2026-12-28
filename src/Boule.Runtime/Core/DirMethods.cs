@@ -165,7 +165,7 @@ public static partial class RT
                 if (pattern.Sp.Contains((byte)0))
                     throw Err(CArgumentError, "nul-separated glob pattern is deprecated");
                 var e = pattern.Enc == REnc.Ascii ? FileNameEncoding : pattern.Enc;
-                foreach (var path in Glob.Find(ToPath(pattern), flags, from, Truthy(a[3])))
+                foreach (var path in Glob.Find(ToPath(pattern), OperatingSystem.IsLinux() ? e : REnc.Utf8, flags, from, Truthy(a[3])))
                     found.Add(OperatingSystem.IsLinux() ? FromSystem(path, e) : PathIn(path, e));
             }
             return new RArray([.. found]);

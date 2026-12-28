@@ -57,7 +57,7 @@ public static partial class RT
     [ThreadStatic]
     static REnc rareEncoding;
 
-    static void NoteEncoding(RString path)
+    internal static void NoteEncoding(RString path)
     {
         var rare = path.Enc == REnc.Utf8 || path.Ascii ? null : path.Enc;
         if (rareEncoding != rare)

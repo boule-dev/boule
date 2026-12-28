@@ -642,27 +642,38 @@ public static partial class RT
             return new RArray(x);
         });
         D0(c, "__own_each?", s => OwnEach(s, CArray));
-        // sorts by an array of keys computed beforehand
+        // sorts by an array of keys computed beforehand. sort_by has made both, so nothing changes them
         D1(c, "__sort_keys", (s, a) =>
         {
-            var x = Copy(Ar(s));
-            var keys = Copy(Ar(a));
-            if (keys.Length != x.Length)
-                throw Err(CRuntimeError, "array modified during sort_by");
-            var pairs = new (Value K, int I)[x.Length];
-            for (int i = 0; i < x.Length; i++)
-                pairs[i] = (keys[i], i);
-            if (keys.All(k => k.O == null) && !BopRedef)
-                Array.Sort(pairs, (p, q) =>
-                    p.K.N != q.K.N ? p.K.N.CompareTo(q.K.N) : p.I.CompareTo(q.I)
-                );
-            else
+            var x = Ar(s).Now;
+            var keys = Ar(a).Now;
+            var result = new Value[x.Length];
+            if (!BopRedef && AreIntegers(keys))
             {
-                var order = Enumerable.Range(0, x.Length).Select(i => new Value((long)i)).ToArray();
-                MergeSort(order, (p, q) => CmpI(keys[p.N], keys[q.N]));
-                return ArrOf(order.Select(i => x[i.N]));
+                var pairs = new (long Key, int I)[x.Length];
+                for (int i = 0; i < x.Length; i++)
+                    pairs[i] = (keys[i].N, i);
+                Array.Sort(pairs, static (p, q) => p.Key != q.Key ? p.Key.CompareTo(q.Key) : p.I.CompareTo(q.I));
+                for (int i = 0; i < result.Length; i++)
+                    result[i] = x[pairs[i].I];
+                return new RArray(result);
             }
-            return ArrOf(pairs.Select(p => x[p.I]));
+            var (all, by) = (x.ToArray(), keys.ToArray());
+            var order = new Value[all.Length];
+            for (int i = 0; i < order.Length; i++)
+                order[i] = (long)i;
+            MergeSort(order, (p, q) => CmpI(by[p.N], by[q.N]));
+            for (int i = 0; i < result.Length; i++)
+                result[i] = all[order[i].N];
+            return new RArray(result);
+
+            static bool AreIntegers(ReadOnlySpan<Value> keys)
+            {
+                foreach (var key in keys)
+                    if (key.O != null)
+                        return false;
+                return true;
+            }
         });
         DA(c, "__minmax", 1, 1, (s, b, a) =>
         {
