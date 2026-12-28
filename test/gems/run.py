@@ -73,6 +73,68 @@ input = Array.new(102400) { |i| i % 251 }.pack('C*')
   raise step.to_s if digest.digest != Digest::BLAKE3.digest(input)
 end
 """,
+    "zlib/zlib.gemspec": GEMSPEC.format(name="zlib", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "zlib/ext/extconf.rb": "raise 'must not run'\n",
+    # with "newer" it uses the gem. What it prints for that is what zlib 3.3.3 does, by its own tests
+    "zlib/app.rb": """gem 'zlib' if ARGV[0] == 'newer'
+require 'zlib'
+require 'stringio'
+puts Zlib::VERSION
+
+def try(name)
+  puts "#{name}: #{yield.inspect}"
+rescue => e
+  puts "#{name}: #{e.class}, #{e.message}"
+end
+
+def reader(text, **options) = Zlib::GzipReader.new(StringIO.new(Zlib.gzip(text)), **options)
+
+try('dump') { Zlib.load(Zlib.dump('abc')) }
+try('flush') { z = Zlib::Deflate.new; Zlib.inflate(z.deflate('abc', Zlib::SYNC_FLUSH) + z.flush + z.finish) }
+try('dictionary') do
+  z = Zlib::Deflate.new
+  z.set_dictionary('hello')
+  bytes = z.deflate('hello', Zlib::FINISH).each_char
+  z = Zlib::Inflate.new
+  z.add_dictionary('hello')
+  bytes.map { |x| z.inflate(x) }.join
+end
+header = "\\x1F\\x8B\\x08\\x02\\0\\0\\0\\0\\0\\x03".b
+try('header') { Zlib.gunzip(header + [Zlib.crc32(header) & 0xFFFF].pack('v') + Zlib.gzip('abc')[10..]) }
+try('wrong header') { Zlib.gunzip(header + 'xx' + Zlib.gzip('abc')[10..]) }
+try('buffer') { buffer = +''; reader('abc').read(nil, buffer); buffer }
+try('limit') { reader('abc').readlines(0).size } if ARGV[0] == 'newer' # endless otherwise
+japanese = "\\x82\\xA0\\x81\\x40@".b
+try('characters') { reader(japanese, external_encoding: 'Shift_JIS', internal_encoding: 'UTF-8').each_char.map { |x| x.encode('UTF-8', invalid: :replace).ord } }
+try('separator') { reader(japanese, external_encoding: 'Shift_JIS').gets('@').bytesize }
+try('busy') { z = Zlib::Deflate.new; z.deflate(Random.new(0).bytes(50_000)) { z.avail_out = 10; break z.finished? } }
+try('input') { s = Zlib.deflate('abc'); Zlib::Inflate.new.inflate(s, buffer: s) } if ARGV[0] == 'newer'
+# these are right with both
+try('params') do
+  data = Random.new(0).bytes(20_000)
+  z = Zlib::Deflate.new
+  out = z.deflate(data)
+  z.avail_out = 1
+  z.params(1, Zlib::FILTERED) { |part| out << part }
+  Zlib.inflate(out << z.finish) == data
+end
+try('empty') do
+  z = Zlib::Deflate.new
+  z.set_dictionary('abc')
+  bytes = z.deflate('abcabc', Zlib::FINISH)
+  z = Zlib::Inflate.new
+  begin
+    z.inflate(bytes)
+  rescue Zlib::NeedDict
+    z.set_dictionary('abc')
+  end
+  parts = []
+  z.inflate('') { |x| parts << x }
+  parts
+end
+try('after the end') { z = Zlib::Inflate.new; z.inflate(Zlib.deflate('abc') + 'more', buffer: +''); z.inflate(''); z.finish } # differs
+try('rest') { z = Zlib::Inflate.new; s = Zlib.deflate('ab' * 20_000); n = 0; z.inflate(s) { |x| n += x.size; break }; n + z.inflate('').size }
+""",
     "console/app.rb": """gem 'io-console'
 require 'io/console'
 r, w = IO.pipe
@@ -292,6 +354,18 @@ STEPS = [
       "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444\naae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63\n"
       "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085\n"]),
     (".", "boule -rdigest -retc -e 'p Digest::VERSION, Etc::VERSION, (require \"digest/crc32\" rescue 0)'", 1, ["cannot load such file -- digest/crc32"]),
+    ("zlib", "boule gem build zlib.gemspec && boule gem install --local zlib-99.0.0.gem", 0, ["1 gem installed", "!WARNING:  Boule"]),
+    ("zlib", "boule app.rb newer", 0,
+     ['99.0.0\ndump: "abc"\nflush: "abc"\ndictionary: "hello"\nheader: "abc"\nwrong header: Zlib::GzipFile::Error, header crc mismatch\n'
+      'buffer: "abc"\nlimit: ArgumentError, invalid limit: 0 for readlines\ncharacters: [12354, 12288, 64]\nseparator: 5\n'
+      'busy: Zlib::InProgressError, zlib stream is in progress\ninput: ArgumentError, cannot inflate into the input string\n'
+      'params: true\nempty: ["abcabc"]\nafter the end: "more"\nrest: 40000\n']),
+    ("zlib", "boule app.rb", 0,
+     ['3.2.3\ndump: NoMethodError, undefined method \'dump\' for module Zlib\nflush: Zlib::BufError, buffer error\n'
+      'dictionary: Zlib::BufError, buffer error\nheader: Zlib::GzipFile::Error, multi-part gzip file is not supported\n'
+      'wrong header: Zlib::GzipFile::Error, multi-part gzip file is not supported\nbuffer: ""\n'
+      'characters: Encoding::UndefinedConversionError, "\\x82" from ASCII-8BIT to UTF-8\nseparator: 4\nbusy: false\nparams: true\n'
+      'empty: ["abcabc"]\nafter the end: ""\nrest: 40000\n']),
     ("decimal/1.0.0", "boule gem build bigdecimal.gemspec && boule gem install --local bigdecimal-1.0.0.gem", 0,
      ["1 gem installed", "Boule cannot use bigdecimal-1.0.0, and goes on with its own bigdecimal 4."]),
     ("decimal", "boule gem build wants.gemspec && boule gem install --local wants-0.1.0.gem", 0, ["1 gem installed"]),
