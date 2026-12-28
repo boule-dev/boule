@@ -462,6 +462,7 @@ public static class Backtrace
         [nameof(RT.Require)] = new(FrameInfo.Prelude, "Kernel#require", null),
         [nameof(RT.ReqRel)] = new(FrameInfo.Prelude, "Kernel#require_relative", null),
         [nameof(RT.Load)] = new(FrameInfo.Prelude, "Kernel#load", null),
+        [nameof(RT.EvalByPublicSend)] = new(FrameInfo.Prelude, "Kernel#public_send", null),
         [nameof(RT.DivSlow)] = new(FrameInfo.Prelude, "Integer#/", null),
         [nameof(RT.ModSlow)] = new(FrameInfo.Prelude, "Integer#%", null),
     };

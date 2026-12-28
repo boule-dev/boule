@@ -43,6 +43,16 @@ with tempfile.TemporaryDirectory() as t:
     runs = twice("binding", "x = 1\nputs binding.local_variable_get(:x)\n", "1\n")
     check("binding: never from the cache", not any(hit for _, hit in runs), runs)
 
+    # the string sees the variables, which a DLL cannot hold either
+    source = "X = 1\ndef a = (x = 2; %s)\ndef b = (%s; 6)\np a, b\n"
+    for name, call in (("method_eval", "method(:eval).call('%s')"), ("splat_eval", "eval(*['%s'])"), ("alias_eval", "my_eval('%s')")):
+        alias = "alias my_eval eval\n" if "alias" in name else ""
+        runs = twice(name, alias + source % (call % "[x, X]", call % "return 5"), "[2, 1]\n5\n")
+        check(f"{name}: never from the cache", not any(hit for _, hit in runs), runs)
+
+    # it sees none here, so the cache makes no difference
+    twice("sent_eval", "X = 1\ndef a(m) = (x = 2; send(m, 'X') + send(m, 'defined?(x) ? 9 : 1'))\np a(:eval)\n", "2\n")
+
     # whose class only shows when the program runs
     twice("backtrace", "module A; end\ndef A.x = [1].each { raise 'y' }\nbegin\n  A.x\nrescue => e\n  puts e.backtrace_locations.map(&:label)\nend\n", "block in A.x\nArray#each\nA.x\n<main>\n")
 

@@ -384,6 +384,8 @@ public unsafe partial class Loader
         // the names alone are cheap to look for, and most files have none
         root.Refines =
             (Contains("using"u8) || Contains("refine"u8) || Contains("import_methods"u8)) && CallsRefinements(root);
+        if (Contains("eval"u8) && Contains("alias"u8))
+            NoteAliases(root);
         root.AsksBlocks = (Contains("binding"u8) || Contains("set_trace_func"u8)) && AsksBlocks(root);
         return root;
     }
@@ -420,6 +422,33 @@ public unsafe partial class Loader
             || n is CallNode { name: "set_trace_func" };
         n.Kids(k => found = found || AsksBlocks(k));
         return found;
+    }
+
+    /// <summary>Marks the calls of names that the file gives to eval and the like.</summary>
+    static void NoteAliases(Node root)
+    {
+        var known = new Dictionary<string, string>();
+        void Search(Node n)
+        {
+            var (name, of) = n switch
+            {
+                AliasMethodNode a => (a.new_name, a.old_name),
+                CallNode { name: "alias_method", arguments: ArgumentsNode { arguments: [var a, var b] } } => (a, b),
+                _ => default,
+            };
+            if (of != null && NameIn(name) is { } made && NameIn(of) is { } old && RT.RunsCode(old))
+                known[made] = old;
+            n.Kids(Search);
+        }
+        void Mark(Node n)
+        {
+            if (n is CallNode c && known.TryGetValue(c.name, out var old))
+                c.RunsCode = old;
+            n.Kids(Mark);
+        }
+        Search(root);
+        if (known.Count > 0)
+            Mark(root);
     }
 
     /// <summary>The value of a String or Symbol literal, otherwise null.</summary>

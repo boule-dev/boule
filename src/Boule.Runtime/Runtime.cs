@@ -242,7 +242,10 @@ public sealed class RSymbol : RBasic
         Name = n;
         Text = NameText.Of(n);
         Frozen = true;
+        RunsCode = RT.RunsCode(n);
     }
+
+    internal readonly bool RunsCode; // see RT.RunsCode
 
     RString shown;
 
@@ -2402,6 +2405,7 @@ public sealed class Scope
     public bool Rebuilt;
     public bool HasIt; // "it" is there, but as the parameter and not a variable
     public string Label; // set for a def: Foo#bar
+    public int Blocks; // if there are no scopes for them: how many are around the code
     public string Place; // of a def, if the source does not tell its class: MethodPlaces
 
     /// <summary>Whether it is a parameter such as _1, which nobody declared and which is not a variable.</summary>
@@ -3220,12 +3224,17 @@ public static partial class RT
             Line = line,
         };
 
+    /// <summary>What a string of code can know about the place of the call that runs it, except for the variables: constants, where def and @@a belong, the block.</summary>
+    [CompiledCode]
+    public static BindObj PlaceForEval(Value self, Code home, Proc blk, string file, int line, string label, int blocks) =>
+        MkBind(null, new Scope { Rebuilt = true, Label = MethodPlaces.Shown(label, home.GetType().Assembly), Blocks = blocks }, self, home, blk, file, line);
+
     /// <summary>One without variables, for a call that the compiler did not recognise, such as method(:binding).call.</summary>
     static BindObj MkBind(Value self, Refinements active = null)
     {
         var home = new BodyCode { Refs = active };
         var at = Backtrace.Current(0) is [var f, ..] ? f : default;
-        return MkBind(null, new Scope(), self, home, null, at.File ?? "(eval)", at.Line);
+        return MkBind(null, new Scope { Rebuilt = true }, self, home, null, at.File ?? "(eval)", at.Line);
     }
 
     /// <summary>
@@ -3337,33 +3346,85 @@ public static partial class RT
     /// <summary>The name of the call that the compiler adds to a main program that mentions TOPLEVEL_BINDING.</summary>
     const string TopLevel = "*toplevel";
 
+    /// <summary>Whether it is the name of a method that takes a string of code, unless the program has its own.</summary>
+    public static bool RunsCode(string name) => name is "eval" or "instance_eval" or "class_eval" or "module_eval";
+
+    /// <summary>For the first argument of send: the name, if it is one of those, else null.</summary>
+    [CompiledCode]
+    public static string SentEval(Value name) =>
+        name.O is RSymbol symbol ? symbol.RunsCode ? symbol.Name : null
+        : name.O is RString text && text.Sp.Length is >= 4 and <= 13 && text.ToString() is var s && RunsCode(s) ? s
+        : null;
+
+    [CompiledCode]
+    public static string SentEvalIn(Value[] arguments) => arguments.Length > 0 ? SentEval(arguments[0]) : null;
+
+    static bool TakesCode(Code m) => m is InstanceEval or Scoped { RunsCode: true };
+
+    /// <summary>What method(:eval) gives. It runs the code as if it was called in the place of b.</summary>
+    [CompiledCode]
+    public static Value MethodToEval(Value receiver, BindObj b)
+    {
+        var found = Send(receiver, "method", RSymbol.Get("eval"));
+        if (found.O is not MethodObj { Wrapped: null, Code: var m } method || !TakesCode(m))
+            return found;
+        var here = new Scoped(0, -1, (_, s, _, a) => Un(EvalWith(m, s, a, b)))
+        {
+            Name = m.Name,
+            Owner = m.Owner,
+            V = m.V,
+            Alias = m.Alias,
+            CopiedFrom = m.CopiedFrom,
+            Arity = m.Arity,
+        };
+        here.SameAs(m);
+        return new MethodObj(method.Class, here, method.From, method.Receiver);
+    }
+
     /// <summary>Whether receiver.instance_eval and the like are Ruby's own, and not methods of the program.</summary>
     /// <param name="through">send and the like, or null</param>
+    [CompiledCode]
     public static bool IsEvalOn(Value receiver, string name, string through)
     {
         var c = ClassOf(receiver);
         if (through != null && c.Find(through)?.Owner is var sender && sender != CKernel && sender != CBasic)
             return false;
         var m = c.Find(name);
-        return m is InstanceEval || receiver.O is RClass && name != "instance_eval" && m?.Owner == CModule;
+        return TakesCode(m) && (m.V == Vis.Public || through != "public_send");
     }
 
     /// <summary>Such a call without a block, so with a string of code.</summary>
     /// <param name="a">With the name, if it goes through send.</param>
+    [CompiledCode]
     public static Value EvalOn(Value receiver, string name, string through, Value[] a, BindObj b)
     {
-        if (through != null)
-            a = a[1..];
-        return name == "instance_eval"
+        var method = ClassOf(receiver).Find(name);
+        return through == "public_send" ? EvalByPublicSend(method, receiver, a[1..], b) : EvalWith(method, receiver, through != null ? a[1..] : a, b);
+    }
+
+    /// <summary>The only one of these that is in backtraces.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static Value EvalByPublicSend(Code method, Value receiver, Value[] a, BindObj b)
+    {
+        var result = EvalWith(method, receiver, a, b);
+        return result;
+    }
+
+    /// <param name="b">Made for this call, or for method(:eval).</param>
+    static Value EvalWith(Code method, Value receiver, Value[] a, BindObj b)
+    {
+        if (method.Name == "eval")
+            return Evaluate(a, MkBind(b.E, b.S, receiver, b.Home, b.Blk, b.File, b.Line), "eval");
+        return method is InstanceEval
             ? EvalIn(receiver, receiver.O is RClass ? Sing(receiver) : null, a, b.Home.Refs, b, "BasicObject#instance_eval")
-            : EvalIn(receiver, (RClass)receiver.O, a, b.Home.Refs, b, "Module#" + name);
+            : EvalIn(receiver, (RClass)receiver.O, a, b.Home.Refs, b, "Module#" + method.Name);
     }
 
     /// <summary>The methods of Kernel, when the compiler did not recognise the call and their variables are not known.</summary>
     static void DefineEval()
     {
         foreach (var (name, min, max) in new[] { ("eval", 1, 4), ("binding", 0, 0), ("local_variables", 0, 0) })
-            DefOwn(CKernel, name, new Scoped(min, max, (active, s, b, a) => Un(Evaluate(a, MkBind(s, active), name))));
+            DefOwn(CKernel, name, new Scoped(min, max, (active, s, b, a) => Un(Evaluate(a, MkBind(s, active), name))) { RunsCode = name == "eval" });
         // nobody but the compiler knows the block of the caller, so this is only there to be found
         D0(CKernel, "block_given?", s => throw Err(CNotImpl, "block_given? only works when it is called by its own name"));
     }

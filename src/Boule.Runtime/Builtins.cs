@@ -2087,7 +2087,7 @@ public static partial class RT
                 b == null ? EvalIn(s, (RClass)s.O, a, active)
                 : a.Length > 0 ? throw ArgErr(a.Length, 0)
                 : ClsEval((RClass)s.O, b)
-            ));
+            ) { RunsCode = true });
         DefOwn(M, "class_exec", new PassesOn((s, b, a) => InClass((RClass)s.O, b ?? throw Err(CLocalJump, "no block given"), a)));
         // Exception
         var X = CException;

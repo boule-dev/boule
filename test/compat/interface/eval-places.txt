@@ -1,0 +1,6 @@
+static Boule.Runtime.RT.EvalOn(Boule.Runtime.Value, System.String, System.String, Boule.Runtime.Value[], Boule.Runtime.BindObj) : Boule.Runtime.Value
+static Boule.Runtime.RT.IsEvalOn(Boule.Runtime.Value, System.String, System.String) : System.Boolean
+static Boule.Runtime.RT.MethodToEval(Boule.Runtime.Value, Boule.Runtime.BindObj) : Boule.Runtime.Value
+static Boule.Runtime.RT.PlaceForEval(Boule.Runtime.Value, Boule.Runtime.Code, Boule.Runtime.Proc, System.String, System.Int32, System.String, System.Int32) : Boule.Runtime.BindObj
+static Boule.Runtime.RT.SentEval(Boule.Runtime.Value) : System.String
+static Boule.Runtime.RT.SentEvalIn(Boule.Runtime.Value[]) : System.String

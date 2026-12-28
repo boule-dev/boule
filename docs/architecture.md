@@ -969,6 +969,12 @@ a block whose parent is that scope, and links straight to the live `Env`. So a `
 sentinel to the calling method, which passes it on. With a binding made elsewhere it becomes an exception, because the callers in
 between do not expect a sentinel.
 
+A call such as `send(name, code)` may turn out to be one of these only when it runs, and most never do, so its locals stay where they are. If the
+name is `eval` or the like (`RT.SentEval`, a look at a field of the Symbol), the code gets the place of the call without the variables (`RT.PlaceForEval`):
+constants, `@@a`, `def`, `yield` and the label in backtraces work, and a `return` is a LocalJumpError. In a DLL, where the scopes of the compiler are missing, a string for
+`instance_eval` or `eval(*a)` gets the same. Calls of a name that the same file gives to `eval` with `alias` or `alias_method` count as calls of `eval`
+(`Loader.NoteAliases`); from another file they know nothing of the place.
+
 A Binding outlives the string: if that has variables of its own, its `Env` and scope become those of the Binding (`RT.Extend`), with the
 old ones as parent. Compiling holds the lock of the Binding until then, so that threads can add variables to the same one; the code
 itself runs without it. A main program that mentions `TOPLEVEL_BINDING` begins with a hidden call that gives its variables to it.

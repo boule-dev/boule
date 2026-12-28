@@ -762,6 +762,8 @@ public sealed class BuilderTests : IDisposable
             { "'x'&.instance_eval('n')", "instance_eval" },
             { "'x'.send(:instance_eval, 'n')", "instance_eval" },
             { "('x'.instance_eval('return 5'); 6)", "instance_eval" },
+            { "method(:eval).call('n')", "eval" },
+            { "eval(*['n'])", "eval" },
         };
 
     string UsingString(string code) => $"module M{name}\n  #: (Integer) -> Integer\n  def self.one(n) =\n    {code}\nend";
@@ -785,7 +787,7 @@ public sealed class BuilderTests : IDisposable
         );
         var library = Load();
         if (code.Contains("return"))
-            Assert.Equal(6L, Call(library, "M" + name, "One", 5L)); // it ends only the string
+            Assert.Contains("unexpected return", Assert.Throws<RubyException>(() => Call(library, "M" + name, "One", 5L)).Message);
         else
             Assert.Contains("'n'", Assert.Throws<RubyException>(() => Call(library, "M" + name, "One", 5L)).Message);
     }

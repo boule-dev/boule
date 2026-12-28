@@ -339,6 +339,9 @@ public sealed class Scoped : MN, ICallerAware
     internal override Delegate Frame => f;
     internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
+    /// <summary>eval, class_eval or module_eval, which can take a string of code</summary>
+    internal bool RunsCode { get; init; }
+
     public Scoped(int min, int max, RefinedFn f)
     {
         this.min = min;
