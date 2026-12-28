@@ -674,7 +674,8 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - **A file that cannot be loaded**, or needs a function that this Boule does not have, is a LoadError, because gems then use their Ruby code.
 - **`T_DATA`** is a `DataObject`. Its class creates it through `RClass.Allocator`, as `dup` and `allocate` do as well. Other objects with a class of C#, such as a Proc, are
   also `T_DATA` for C, but have no struct.
-- **Missing:** `Fiber.yield` across a function of C raises FiberError, because C has no async variant. Methods in C do not show in backtraces.
+- **Missing:** `Fiber.yield` across a function of C raises FiberError, because C has no async variant. A Fiber scheduler is not asked for
+  what waits inside of such a function, so the whole thread waits: `MessagePack::Unpacker#read` of a pipe never returns if another Fiber of the thread is to write to it. Methods in C do not show in backtraces.
   `GC.start` does not call free functions; the next calls of C do.
 
 ## Files and system errors

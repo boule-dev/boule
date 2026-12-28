@@ -39,6 +39,12 @@ public static partial class RT
     /// <summary>Whether it is the singleton class of a number: Numeric has a singleton_method_added of its own, which refuses.</summary>
     static bool IsOfNumber(RClass c) => c.IsSing && c.Attached is not RClass && ClassOf(new Value(c.Attached)).Is(CNumeric);
 
+    /// <summary>
+    /// Whether a method is one that home has had from the start, or a copy of it, as public and alias make. Not if the program has opened that class and
+    /// defined its own.
+    /// </summary>
+    static bool IsFirst(Code m, RClass home) => m.Owner == home && (!home.M.Changed || home.M.Original(m.Name, out var first) && first.Origin == m.Origin);
+
     /// <summary>Tells the program about a method that was added, removed or undefined, if it wants to know.</summary>
     internal static void Tell(RClass c, string name, string what)
     {
@@ -48,7 +54,7 @@ public static partial class RT
         var hook = ClassOf(to).Find((c.IsSing ? "singleton_method_" : "method_") + what);
         if (hook == null)
             Send(to, (c.IsSing ? "singleton_method_" : "method_") + what, RSymbol.Get(name)); // method_missing, or an error
-        else if (hook.Owner != CBasic && hook.Owner != CModule)
+        else if (!IsFirst(hook, CBasic) && !IsFirst(hook, CModule))
             hook.Traced().Call1(to, null, RSymbol.Get(name));
     }
 
@@ -405,7 +411,7 @@ public static partial class RT
     static Code MissingOr(Value r, string n, bool fcall, bool vcall, Code hidden)
     {
         var mm = ClassOf(r).Find("method_missing");
-        if (mm != null && mm.Owner != CBasic)
+        if (mm != null && !IsFirst(mm, CBasic))
             return new Missing(n, mm);
         return new NoSuchMethod(n, fcall, vcall, hidden);
     }
@@ -442,7 +448,7 @@ public static partial class RT
             return m.V == Vis.Public || m.V == Vis.Protected && MayCall(m, self);
         return (OwnRespondTo(r) is not { } own || AskRespondTo(own, r, "respond_to_missing?"))
             && ClassOf(r).Find("respond_to_missing?") is { } missing
-            && missing.Owner != CKernel
+            && !IsFirst(missing, CKernel)
             && Truthy(missing.Traced().CallN(r, null, [RSymbol.Get(n), false]));
     }
 

@@ -21,7 +21,7 @@ public static partial class RT
     }
 
     /// <summary>The respond_to_missing? of a class or object that replaces the one of Kernel, otherwise null.</summary>
-    static Code OwnMissing(Value v) => ClassOf(v).Find("respond_to_missing?") is { } m && m.Owner != CKernel ? m.Traced() : null;
+    static Code OwnMissing(Value v) => ClassOf(v).Find("respond_to_missing?") is { } m && !IsFirst(m, CKernel) ? m.Traced() : null;
 
     /// <summary>
     /// Calls a method, also a private one, if the object has it or its method_missing knows it, as rb_check_funcall. Null if not. For conversions
@@ -43,7 +43,7 @@ public static partial class RT
         var missing = OwnMissing(v);
         if (missing != null && !Truthy(missing.CallN(v, null, [RSymbol.Get(method), true])))
             return null;
-        if (c.Find("method_missing") is not { } any || any.Owner == CBasic)
+        if (c.Find("method_missing") is not { } any || IsFirst(any, CBasic))
             return null;
         try
         {
@@ -59,8 +59,8 @@ public static partial class RT
     static bool HasNoHooks(RClass c)
     {
         int epoch = MethodEpoch;
-        if (c.Find("respond_to?") is not { } a || a.Owner != CKernel || c.Find("respond_to_missing?") is not { } b || b.Owner != CKernel
-            || c.Find("method_missing") is not { } m || m.Owner != CBasic)
+        if (c.Find("respond_to?") is not { } a || !IsFirst(a, CKernel) || c.Find("respond_to_missing?") is not { } b || !IsFirst(b, CKernel)
+            || c.Find("method_missing") is not { } m || !IsFirst(m, CBasic))
             return false;
         c.PlainConversions = epoch;
         return true;

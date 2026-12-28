@@ -394,7 +394,7 @@ public static partial class RT
     static RClass LookupClass(Value v) => v.O is RClass c ? Sing(c) : ClassOf(v);
 
     static bool IsMissing(Value s, Value name, bool all) =>
-        ClassOf(s).Find("respond_to_missing?") is { } m && m.Owner != CKernel && Truthy(m.Traced().CallN(s, null, [name, all]));
+        ClassOf(s).Find("respond_to_missing?") is { } m && !IsFirst(m, CKernel) && Truthy(m.Traced().CallN(s, null, [name, all]));
 
     /// <summary>Kernel#method and public_method</summary>
     internal static Value MethodOf(Value s, Value given, bool onlyPublic, Refinements active)

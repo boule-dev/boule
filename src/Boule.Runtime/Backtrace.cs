@@ -787,7 +787,7 @@ public static partial class RT
     /// <summary>What detailed_message returns if that is a String or has to_str. Null also if the program has undefined it.</summary>
     internal static RString DetailedMessage(RObject e, RHash options)
     {
-        if (ClassOf(e).Find("detailed_message") == null && ClassOf(e).Find("method_missing")?.Owner == CBasic)
+        if (ClassOf(e).Find("detailed_message") == null && ClassOf(e).Find("method_missing") is { } any && IsFirst(any, CBasic))
             return null;
         return TryStr(Send(e, "detailed_message", options));
     }
