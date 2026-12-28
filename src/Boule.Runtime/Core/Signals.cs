@@ -90,6 +90,20 @@ static class Signals
     }
 
     /// <summary>
+    /// .NET installs no handler for a signal that was ignored when the program started, as a shell script does for SIGINT of what it starts with an ampersand.
+    /// It is the same function for all signals, so it is taken from another one.
+    /// </summary>
+    static void LetNetHandle(int signal)
+    {
+        if (!Unix || UnixReact(signal, 0, out var now) != 0 || now.Handler is not (ByDefault or Ignored))
+            return;
+        // It always has one for SIGCONT, once there is a registration
+        int other = Array.FindIndex(registrations, r => r != null && r != registrations[signal]);
+        if (UnixReact(other > 0 ? other : SignalNumber(new RString("CONT")), 0, out now) == 0 && now.Handler is not (ByDefault or Ignored))
+            UnixReact(signal, now, 0);
+    }
+
+    /// <summary>
     /// The signals that this process ignores although the program did not ask for that, like SIGPIPE, which .NET ignores. Where CRuby has a
     /// handler that does nothing, a new program gets the default.
     /// </summary>
@@ -197,7 +211,7 @@ static class Signals
                     Replace(signal, ByDefault);
                 break;
             case Reaction.Catch when registrations[signal] == null:
-                if (IsIgnored(signal)) // .NET would leave it so
+                if (IsLeft(signal) && IsIgnored(signal)) // else .NET takes the ended processes from Process.wait, as the system does if this is ignored
                     Replace(signal, ByDefault);
                 if (!Unix && signal is not (Interrupt or Terminate)) // only the program itself can send it
                     break;
@@ -212,6 +226,7 @@ static class Signals
                 {
                     throw Failed(signal);
                 }
+                LetNetHandle(signal);
                 break;
         }
         reactions[signal] = reaction;
