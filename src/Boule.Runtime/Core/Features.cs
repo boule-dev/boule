@@ -257,8 +257,20 @@ public static partial class RT
         return true;
     }
 
-    /// <summary>The same as File.ReadAllBytes, also if the name or that of the current directory is not UTF-8.</summary>
+    /// <summary>The same as File.ReadAllBytes, also for files that are only in the program, and if the name or that of the current directory is not UTF-8.</summary>
     public static byte[] ReadFile(string path)
+    {
+        try
+        {
+            return ReadFromDisk(path);
+        }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException && PackedFiles.Find(path)?.Source != null)
+        {
+            return PackedFiles.Read(path) ?? throw new FileNotFoundException();
+        }
+    }
+
+    static byte[] ReadFromDisk(string path)
     {
         if (OperatingSystem.IsWindows() || path.StartsWith('/') && RawText.IsPlain(path))
             return File.ReadAllBytes(path);
@@ -293,9 +305,10 @@ public static partial class RT
         }
     }
 
-    static bool IsFile(string path) =>
+    public static bool IsFile(string path) =>
         Packed.ContainsKey(path)
-        || (OperatingSystem.IsWindows() ? File.Exists(path) : FileStatus.Of(path) is { Error: 0 } status && status.Kind != FileStatus.Folder);
+        || (OperatingSystem.IsWindows() ? File.Exists(path) : FileStatus.Of(path) is { Error: 0 } status && status.Kind != FileStatus.Folder)
+        || PackedFiles.Find(path)?.Source != null;
 
     /// <summary>Whether a name says where the file is, so that $LOAD_PATH does not matter.</summary>
     static bool IsExplicit(string name) =>

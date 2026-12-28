@@ -9,10 +9,11 @@
     <!-- as for the command boule: Ruby has its own rules for text, and .NET would not start on a Linux without ICU -->
     <InvariantGlobalization Condition="'$(InvariantGlobalization)' == '' and '$(OutputType)' == 'Exe'">true</InvariantGlobalization>
     <!--
-      Native code for Boule and the program: they start in about half the time. Not for a single file, where it would also be made for .NET and the whole
-      standard library, which takes a minute, and leaves files in obj that a later publish without PublishSingleFile would use and crash
+      Native code for Boule and the program: they start in about half the time. Not for .NET itself, which has some already: .NET would do that for a single file,
+      which takes a minute, and leaves files in obj that a later publish without PublishSingleFile would use and crash
     -->
-    <PublishReadyToRun Condition="'$(PublishReadyToRun)' == '' and '$(OutputType)' == 'Exe' and '$(RuntimeIdentifier)' != '' and '$(PublishSingleFile)' != 'true'">true</PublishReadyToRun>
+    <PublishReadyToRun Condition="'$(PublishReadyToRun)' == '' and '$(OutputType)' == 'Exe' and '$(RuntimeIdentifier)' != ''">true</PublishReadyToRun>
+    <PublishReadyToRunComposite Condition="'$(PublishReadyToRunComposite)' == '' and '$(OutputType)' == 'Exe'">false</PublishReadyToRunComposite>
     <BundleWithout Condition="'$(BundleWithout)' == ''">development;test</BundleWithout>
   </PropertyGroup>
   <ItemGroup>

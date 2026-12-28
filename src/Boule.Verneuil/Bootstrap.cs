@@ -11,6 +11,7 @@ public static class Bootstrap
 
     public static void Boot()
     {
+        ProgramFiles.Open();
         RT.Host = new CompilerHost();
         RT.Boot();
         RT.Booted = true;
@@ -18,15 +19,15 @@ public static class Bootstrap
 
     public static void LoadPrelude()
     {
-        var compiled = Path.Combine(AppContext.BaseDirectory, "boule.prelude.dll");
-        var code = File.Exists(compiled) ? TryLoadPrelude(compiled) : null;
+        var compiled = Beside("boule.prelude.dll");
+        var code = compiled != null ? TryLoadPrelude(compiled) : null;
         if (code == null)
         {
-            if (File.Exists(compiled))
+            if (compiled != null)
                 Console.Error.WriteLine(
                     "warning: boule.prelude.dll is from another build; compiling prelude.rb instead"
                 );
-            code = RT.Host.CompileFile(File.ReadAllBytes(PreludeSource), FrameInfo.Prelude);
+            code = RT.Host.CompileFile(RT.ReadFile(PreludeSource), FrameInfo.Prelude);
         }
         code.Call0(RT.Main, null);
         RT.BootContainers();
@@ -39,10 +40,29 @@ public static class Bootstrap
         RT.Start();
     }
 
-    /// <summary>The prelude uses more of the runtime than other code may, so it has to come from the same build.</summary>
-    static Code TryLoadPrelude(string path)
+    /// <summary>An assembly next to the program, or inside if that is a single file.</summary>
+    static Assembly Beside(string dll)
     {
-        var assembly = AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+        var path = Path.Combine(AppContext.BaseDirectory, dll);
+        if (File.Exists(path))
+            return AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
+#pragma warning disable IL3000 // it is empty in a single file
+        if (typeof(Bootstrap).Assembly.Location != "")
+            return null;
+#pragma warning restore IL3000
+        try
+        {
+            return Assembly.Load(Path.GetFileNameWithoutExtension(dll));
+        }
+        catch (FileNotFoundException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The prelude uses more of the runtime than other code may, so it has to come from the same build.</summary>
+    static Code TryLoadPrelude(Assembly assembly)
+    {
         if (assembly.GetType(Compiler.Stamp) == null)
             return null;
         RT.Prelude = assembly.ManifestModule;
@@ -59,8 +79,7 @@ public static class Bootstrap
 
     static Lazy<Assembly> CompiledLibrary(string dll) => new(() =>
     {
-        var path = Path.Combine(AppContext.BaseDirectory, dll);
-        var assembly = File.Exists(path) ? AssemblyLoadContext.Default.LoadFromAssemblyPath(path) : null;
+        var assembly = Beside(dll);
         return assembly?.GetType(Compiler.Stamp) == null ? null : assembly; // it uses more of the runtime than other code may, too
     });
 

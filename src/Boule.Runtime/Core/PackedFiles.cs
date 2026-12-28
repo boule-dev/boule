@@ -79,6 +79,9 @@ public static partial class PackedFiles
         return found?.Source != null && name is "" or "." ? null : found; // a file is no directory
     }
 
+    /// <summary>What is in a file that is not on the disk, or null.</summary>
+    public static byte[] Read(string path) => Find(path)?.Source?.Invoke();
+
     static int LastSlash(string path) => OperatingSystem.IsWindows() ? path.AsSpan().LastIndexOfAny('/', '\\') : path.LastIndexOf('/');
 
     /// <summary>Null if the current directory has been deleted.</summary>

@@ -233,6 +233,52 @@
       <ResolvedFileToPublish Include="@(_BouleHost)" RelativePath="$(AssemblyName)$(_NativeExecutableExtension)" CopyToPublishDirectory="Always" IsKeyOutput="True" />
     </ItemGroup>
   </Target>
+  <!--
+    .NET leaves everything but assemblies next to a single file. Here the standard library, data files, gems and Boule's own native libraries go into an assembly,
+    unless they say ExcludeFromSingleFile, or .NET is to unpack everything at the start
+  -->
+  <Target
+    Name="FindFilesOfSingleFile"
+    DependsOnTargets="_HandleFileConflictsForPublish"
+    Condition="'$(OutputType)' == 'Exe' and '$(PublishSingleFile)' == 'true' and '$(IncludeAllContentForSelfExtract)' != 'true'"
+  >
+    <PropertyGroup>
+      <_BouleFiles>$(IntermediateOutputPath)boule.files.dll</_BouleFiles>
+      <_BouleFileList>$(IntermediateOutputPath)boule.files.txt</_BouleFileList>
+    </PropertyGroup>
+    <ItemGroup>
+      <_BouleInside Remove="@(_BouleInside)" />
+      <_BouleInside Include="@(ResolvedFileToPublish)" Condition="$([MSBuild]::ValueOrDefault('%(ResolvedFileToPublish.RelativePath)', '').Replace('\', '/').StartsWith('vendor/boule/gems/'))" />
+      <_BouleInside Include="@(ResolvedFileToPublish)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '^(libprism|librbs|prism|rbs)\.(so|dylib|dll)$'))" />
+      <_BouleInside
+        Include="@(ResolvedFileToPublish)"
+        Condition="'%(ResolvedFileToPublish.ExcludeFromSingleFile)' != 'true' and '%(Extension)' != '.dll' and '%(Extension)' != '.exe' and '%(Extension)' != '.pdb'
+          and '%(ResolvedFileToPublish.AssetType)' != 'native' and '%(ResolvedFileToPublish.AssetType)' != 'runtime' and '%(ResolvedFileToPublish.IsKeyOutput)' != 'true'
+          and !$([MSBuild]::ValueOrDefault('%(ResolvedFileToPublish.RelativePath)', '').EndsWith('.deps.json')) and !$([MSBuild]::ValueOrDefault('%(ResolvedFileToPublish.RelativePath)', '').EndsWith('.runtimeconfig.json'))"
+      />
+      <!-- what the project lists as Content is data, even if it is named like a part of the program -->
+      <_BouleNoContent Remove="@(_BouleNoContent)" />
+      <_BouleNoContent Include="@(ResolvedFileToPublish)" Exclude="@(ContentWithTargetPath->'%(FullPath)')" />
+      <_BouleListed Remove="@(_BouleListed)" />
+      <_BouleListed Include="@(ResolvedFileToPublish)" Exclude="@(_BouleNoContent);@(_BouleInside)" />
+      <_BouleInside Include="@(_BouleListed)" Condition="'%(_BouleListed.ExcludeFromSingleFile)' != 'true'" />
+      <ResolvedFileToPublish Remove="@(_BouleInside)" />
+      <ResolvedFileToPublish Include="$(_BouleFiles)" RelativePath="boule.files.dll" CopyToPublishDirectory="Always" />
+      <FileWrites Include="$(_BouleFiles);$(_BouleFileList)" />
+    </ItemGroup>
+    <WriteLinesToFile File="$(_BouleFileList)" Lines="@(_BouleInside->'%(FullPath)%0A%(RelativePath)', '%0A')" Overwrite="true" WriteOnlyWhenDifferent="true" />
+  </Target>
+  <Target
+    Name="PackFilesOfSingleFile"
+    BeforeTargets="_ComputeFilesToBundle"
+    DependsOnTargets="FindFilesOfSingleFile"
+    Condition="'$(OutputType)' == 'Exe' and '$(PublishSingleFile)' == 'true' and '$(IncludeAllContentForSelfExtract)' != 'true'"
+    Inputs="@(_BouleInside);$(_BouleFileList);$(BouleCompiler)"
+    Outputs="$(_BouleFiles)"
+  >
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build-files &quot;$(_BouleFiles)&quot; &quot;$(_BouleFileList)&quot;" StandardErrorImportance="high" />
+  </Target>
+
   <!-- not before it is made: .NET looks for the .deps.json with the name of this file -->
   <Target Name="NameSingleFile" AfterTargets="GenerateSingleFileBundle" Condition="'$(OutputType)' == 'Exe' and '$(_BouleSingleFile)' != ''">
     <PropertyGroup>
@@ -282,7 +328,7 @@
   <Target Name="MakeRubyDirectories" AfterTargets="CopyFilesToOutputDirectory" DependsOnTargets="FindRubyDirectories" Condition="'$(OutputType)' == 'Exe'">
     <MakeDir Directories="@(_RubyDirectory->'$(OutDir)%(Identity)')" />
   </Target>
-  <Target Name="MakePublishedRubyDirectories" AfterTargets="PrepareForPublish" DependsOnTargets="FindRubyDirectories" Condition="'$(OutputType)' == 'Exe'">
+  <Target Name="MakePublishedRubyDirectories" AfterTargets="PrepareForPublish" DependsOnTargets="FindRubyDirectories" Condition="'$(OutputType)' == 'Exe' and ('$(PublishSingleFile)' != 'true' or '$(IncludeAllContentForSelfExtract)' == 'true')">
     <MakeDir Directories="@(_RubyDirectory->'$(PublishDir)%(Identity)')" />
   </Target>
 </Project>

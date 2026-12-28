@@ -28,7 +28,6 @@ static unsafe partial class Sockets
     {
         if (!windows)
             return;
-        NativeLibrary.SetDllImportResolver(typeof(Sockets).Assembly, (name, assembly, path) => name == "libc" ? NativeLibrary.Load("ws2_32") : 0);
         _ = Socket.OSSupportsIPv4; // .NET calls WSAStartup then
     }
 

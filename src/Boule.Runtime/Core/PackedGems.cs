@@ -77,7 +77,7 @@ public static class PackedGems
     static string FindBeside(string assembly)
     {
         var place = Path.Combine(BaseDirectory, BesideProgram);
-        return Directory.Exists(place) ? place
+        return Directory.Exists(place) || PackedFiles.Find(place) != null ? place
             : throw new DirectoryNotFoundException($"{assembly}.dll needs the directory {place} with its gems. Copy the whole directory that the build made, not only some files");
     }
 
@@ -146,6 +146,15 @@ public static class PackedGems
         return output.ToArray();
     }
 
+    /// <param name="length">What comes out of it.</param>
+    internal static byte[] Decompress(Stream from, int length)
+    {
+        using var all = new BrotliStream(from, CompressionMode.Decompress);
+        var bytes = new byte[length];
+        all.ReadExactly(bytes);
+        return bytes;
+    }
+
     public static MemoryStream Decompress(Stream from)
     {
         using var all = new BrotliStream(from, CompressionMode.Decompress);
@@ -154,6 +163,11 @@ public static class PackedGems
         output.Position = 0;
         return output;
     }
+
+    /// <summary>Writes a file to where unpacked gems are, for those who can only use one on the disk.</summary>
+    /// <param name="key">Names the content.</param>
+    internal static string UnpackOne(string file, string key, byte[] bytes) =>
+        Path.Combine(Unpack($"{Path.GetFileNameWithoutExtension(file)}-{key}", () => new MemoryStream(Pack([(file, bytes)]))), file);
 
     static string Unpack(string name, Func<Stream> files)
     {

@@ -1570,7 +1570,7 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
         var attribute = (RubyFrameAttribute)Attribute.GetCustomAttribute(type, typeof(RubyFrameAttribute));
         var frame = attribute.Info;
         if (attribute is LibraryFrameAttribute)
-            return Host.CompileMethod(File.ReadAllBytes(frame.File), frame.File, 1, place, frame.Label);
+            return Host.CompileMethod(ReadFile(frame.File), frame.File, 1, place, frame.Label);
         if (!sources.TryGetValue(assembly, out var source))
             throw Err(
                 CNotImpl,

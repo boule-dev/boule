@@ -72,10 +72,21 @@ def check(name, path):
         for project in projects:
             shutil.rmtree(project.parent / "obj", ignore_errors=True)
         # built separately, because dotnet run mixes what the build prints with what the program prints
-        code, out, err = run("dotnet", "build", programs[0], "-c", "Release", "-warnaserror")
-        if code:
-            raise Failed(out + err)
-        code, out, err = run("dotnet", "run", "--no-build", "-c", "Release", "--project", programs[0])
+        if "<PublishSingleFile>true<" in programs[0].read_text(encoding="utf8"):
+            with tempfile.TemporaryDirectory() as directory:
+                code, out, err = run("dotnet", "publish", programs[0], "--use-current-runtime", "--self-contained", "-o", directory, "-warnaserror")
+                if code:
+                    raise Failed(out + err)
+                # the .pdb files are those of Boule's own projects, which the package does not have
+                files = [p for p in pathlib.Path(directory).rglob("*") if p.is_file() and p.suffix != ".pdb"]
+                if len(files) != 1:
+                    raise Failed(f"{len(files)} files, expected 1: {files[:9]}")
+                code, out, err = run(files[0])
+        else:
+            code, out, err = run("dotnet", "build", programs[0], "-c", "Release", "-warnaserror")
+            if code:
+                raise Failed(out + err)
+            code, out, err = run("dotnet", "run", "--no-build", "-c", "Release", "--project", programs[0])
     else:
         code, out, err = run(*BOULE, path)
     if code or err:

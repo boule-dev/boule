@@ -137,11 +137,21 @@ the program are also compiled to native code, which halves the time to start (`-
 larger; `<PublishReadyToRunRubyLibrary>false</PublishReadyToRunRubyLibrary>` in the project leaves that part out. C# programs that are published with `PublishReadyToRun` get the same.
 [examples/program](../examples/program) is a program.
 
-`-p:PublishSingleFile=true` puts the DLLs and .NET into one file, **but about 400 files stay next to it**, mostly the standard library in `rubylib`, and the program needs them: copy
-the whole directory here, too. There can only be one `RubyEntry` then, with a launcher that is not in a directory. Such a program starts more slowly.
-`-p:IncludeAllContentForSelfExtract=true` makes it really one file, which unpacks itself into a directory when it first
-runs, `~/.net` or `DOTNET_BUNDLE_EXTRACT_BASE_DIR`. That has to be writable, and there `File.join(__dir__, "../x")` only finds files if the directory of the Ruby file has data files too;
-`File.expand_path("../x", __dir__)` always does.
+`-p:PublishSingleFile=true` makes **one file with everything**: .NET, Boule, the standard library, data files and gems, also those with C extensions. See
+[examples/single_file](../examples/single_file).
+
+- There can only be one `RubyEntry`, with a launcher that is not in a directory, such as `<RubyEntry Include="bin/rails" Launcher="rails" />`. The file can be renamed and copied anywhere.
+- The program starts as fast as one in a directory, and writes nothing to the disk on Linux, so it also runs where it cannot write. On macOS and Windows it writes native libraries, which the
+  system only loads from the disk, once into a directory of the user, where Boule also unpacks gems (`BOULE_GEM_DIRECTORY`).
+- **`Dir` and `File` see the data files and gems inside** as if they were next to the program, and can read them but not change them. If there is a file of the same name on the disk, they take that one,
+  so a file next to the program can replace a configuration inside. Boule's own native libraries always come from the
+  inside. The directories are not on the disk: `Dir.chdir` into one fails, and new files need a directory that is there. Use
+  `File.expand_path("../x", __dir__)` for them and not `File.join(__dir__, "../x")`, for which the system looks for `__dir__` itself.
+- Other programs, and C extensions that open files themselves such as SQLite, do not see what is inside. `ExcludeFromSingleFile="true"` at the `Content` leaves files next to the program.
+  A gem that starts a program of its own, or whose C extension needs a library next to it, does not work inside.
+- Native libraries of NuGet packages stay next to the program, unless the project has `IncludeNativeLibrariesForSelfExtract`, as for all .NET programs.
+- `-p:EnableCompressionInSingleFile=true` makes the file less than half as large, but it starts more slowly and needs about 200 MB more memory.
+- `-p:IncludeAllContentForSelfExtract=true` makes a file that unpacks itself into `~/.net` or `DOTNET_BUNDLE_EXTRACT_BASE_DIR` when it first runs, for programs that need all their files on the disk.
 
 Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse one that was downloaded.
 

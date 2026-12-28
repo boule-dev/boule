@@ -55,7 +55,7 @@ sealed unsafe partial class NativeExtension : Extension
     internal static bool Is(string file)
     {
         var start = new byte[4];
-        using var f = File.OpenRead(file);
+        using var f = Extension.Read(file);
         f.ReadAtLeast(start, 4, false);
         return start.AsSpan().SequenceEqual("\u007fELF"u8) || BitConverter.ToUInt32(start) == 0xFEEDFACF; // Mach-O
     }
@@ -68,6 +68,7 @@ sealed unsafe partial class NativeExtension : Extension
             RT.AfterEnv = NativeEnvironment.Set;
         }
         bool available = openSsl.Value;
+        file = ProgramFiles.Loadable(file);
         try
         {
             return new(NativeLibrary.Load(file), name);
