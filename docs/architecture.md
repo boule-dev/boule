@@ -63,6 +63,8 @@ plain `Value`s, protected in another way: see below.
   `Timeout` relies on that: it raises with a Mutex locked, and a block that is done locks the same one before it goes on. So `MutexObj.Lock` and
   `QueueObj.Enter` look for errors once they have the lock, and give it back first.
 - Mutex and Monitor belong to a Fiber, as in CRuby. `RT.Context` identifies it.
+- The end of the program sends `Thread#kill` to all threads once more, also to those that were killed before. An error in an `ensure` can have
+  replaced the first one, and then the thread goes on.
 
 ### Signals
 
@@ -76,6 +78,13 @@ that twice. `IoFile` waits for input with its lock, and the handler may read fro
 - The `boule` command registers SIGINT, SIGTERM and the others for which CRuby raises an error just before the program starts, which takes 1 to 2 ms.
   `RubyEngine` does not: signals belong to the .NET program, until Ruby code calls `trap`. Its handlers run on .NET's thread, because
   the main thread may never run Ruby code again.
+- While a handler runs, what other threads raise in the main thread and their `Thread#kill` wait in `ThreadObj.held`: until the handler ends or waits
+  for something, 100 ms at most. Else an error that comes together with a signal, such as that of a `Timeout`, would end the handler before its
+  first line, and the signal would be lost. The threads of CRuby take turns, which has almost the same effect. The same goes for an `exception`
+  method written in Ruby (`Timeout::ExitException` has one), as another error in there would replace the one to be raised.
+- One gap is left, which CRuby has as well: an error that arrives while another one is on its way out can replace it, if the first one passes
+  an `ensure` that runs code. `Timeout` has such an `ensure`. .NET needs longer to unwind (about 35 us, CRuby 7), so it happens more often here.
+  It cannot be closed by holding errors back there, because `Timeout` relies on its error arriving before its block is left.
 - `Process.kill` with the own process does not go through the system if Ruby handles the signal, so the handler has run when it returns.
 - "IGNORE" is the system's `SIG_IGN`, which child processes inherit. .NET does not know of changes made with `sigaction`, so `Signals`
   puts back .NET's handler before it registers one.

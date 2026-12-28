@@ -1,0 +1,37 @@
+### signal_and_timeout
+# a handler runs though an error comes at the same time
+require "timeout"
+queue = Queue.new
+runs = 0
+trap(:USR2) { runs += 1 }
+sent = false
+sender = Thread.new { 300.times { Process.kill(:USR2, $$); sleep 0.003 }; sleep 0.05; sent = true }
+until sent
+  begin
+    Timeout.timeout(0.001) { queue.pop }
+  rescue Timeout::Error
+  end
+end
+p runs
+### kill_replaced_by_an_error
+# another error takes the place of the kill
+$stdout.sync = true
+t = Thread.new do
+  begin
+    begin
+      sleep
+    ensure
+      raise "x"
+    end
+  rescue
+  end
+  begin
+    sleep
+  ensure
+    puts "ends"
+  end
+end
+Thread.pass until t.stop?
+t.kill
+sleep 0.05
+p t.alive?
