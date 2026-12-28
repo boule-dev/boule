@@ -24,7 +24,7 @@ public static partial class RT
     enum AutoloadState
     {
         Waiting,
-        Running, // by this thread
+        Running, // by this Fiber
         Over, // the file has run without defining the constant
     }
 
@@ -34,7 +34,7 @@ public static partial class RT
         lock (loadLock)
         {
             var (file, loaded) = Resolve(a.Path, directories);
-            if (file != null && loading.TryGetValue(file, out by) && by.By == Thread.CurrentThread)
+            if (file != null && loading.TryGetValue(file, out by) && by.IsMine)
                 return AutoloadState.Running;
             by = null;
             return loaded ? AutoloadState.Over : AutoloadState.Waiting;

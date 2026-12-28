@@ -680,8 +680,18 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - **A file that cannot be loaded**, or needs a function that this Boule does not have, is a LoadError, because gems then use their Ruby code.
 - **`T_DATA`** is a `DataObject`. Its class creates it through `RClass.Allocator`, as `dup` and `allocate` do as well. Other objects with a class of C#, such as a Proc, are
   also `T_DATA` for C, but have no struct.
-- **Missing:** `Fiber.yield` across a function of C raises FiberError, because C has no async variant. A Fiber scheduler is not asked for
-  what waits inside of such a function, so the whole thread waits: `MessagePack::Unpacker#read` of a pipe never returns if another Fiber of the thread is to write to it. Methods in C do not show in backtraces.
+- **C in a Fiber.** C has no async variant, so what it calls cannot leave its stack to let other Fibers run. If the thread has a Fiber scheduler, a Fiber that is not a blocking one therefore
+  goes to the stack of another .NET thread before it calls C (`FiberStack` in `Core/FiberStacks.cs`), and the thread that runs the Fibers waits meanwhile. So only one of the two ever runs, and for Ruby they are the same
+  Thread. What Ruby code below C does with `Fiber.yield`, `sleep` or a pipe then works as elsewhere: the function of C waits on that stack, and the others go on.
+  - The Fiber stays there until it next lets another one run, so many short calls in a row change the thread once, for about 2 µs, and 20 µs if all processors are busy. A stack goes back to a pool when nothing of C is
+    on it any more, preferably to the same Fiber later, since C libraries keep some things for each thread. After 5 seconds without work its .NET thread ends.
+  - `RT.OfThread` carries over what is `[ThreadStatic]` and belongs to the Ruby Thread. **A new field of that kind has to be added there**, unless it belongs to a method that runs.
+    What asks who owns something compares `ThreadObj.Current`, and maybe the Fiber, never `Thread.CurrentThread`.
+  - `CMethod.ACallN` and `CBlock.ACallN` are where a Fiber changes over, and `Api.RunHere` is where C calls Ruby.
+  - .NET cannot throw a stack away. At the end of a Ruby Thread, Fibers that still wait in C therefore end as with `Fiber#kill`, and their `ensure` blocks run, other than in CRuby. Before that, a Fiber that waits in C is
+    never collected, even if the program has lost it, and keeps its .NET thread.
+  - Without a scheduler all this is off, and costs a look at `FiberStack.Wanted`. `Fiber.yield` across a function of C is a FiberError then.
+- **Missing:** C that itself waits, such as in `read`, stops all Fibers of its thread, as in CRuby. Methods in C do not show in backtraces.
   `GC.start` does not call free functions; the next calls of C do.
 
 ## Files and system errors

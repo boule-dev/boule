@@ -141,6 +141,12 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     /// <summary>The Mutexes it holds, linked by MutexObj.Next. Only the thread itself uses this.</summary>
     internal MutexObj Held;
 
+    /// <summary>For FiberStack: this .NET thread runs code of t.</summary>
+    internal static void Impersonate(ThreadObj t) => current = t;
+
+    /// <summary>The Fibers that wait below a function of C, each on a stack of its own.</summary>
+    internal HashSet<FiberObj> InC { get; } = [];
+
     static ThreadObj Adopt()
     {
         current = new ThreadObj(CThread) { T = Thread.CurrentThread, NativeId = OwnId() };
@@ -246,6 +252,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         {
             error ??= e;
         }
+        FiberStack.EndAll(this);
         bool exits = error != null && IsExit(error);
         try
         {

@@ -349,7 +349,10 @@ public static partial class RT
                 CheckScheduler(a);
             CloseScheduler();
             if (!a.IsNil)
+            {
                 PrepareForSchedulers();
+                FiberStack.Wanted = true;
+            }
             return ThreadObj.Current.Scheduler = a;
         });
         D0(own, "scheduler", s => ThreadObj.Current.Scheduler);

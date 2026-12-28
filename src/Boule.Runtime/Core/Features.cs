@@ -32,7 +32,9 @@ public static partial class RT
     /// <summary>A file that require is running. The thread that started it does not wait for it.</summary>
     sealed class Loading
     {
-        public readonly Thread By = Thread.CurrentThread;
+        public readonly ThreadObj By = ThreadObj.Current;
+        readonly FiberObj fiber = CurFiber; // null for the root Fiber
+        public bool IsMine => By == ThreadObj.Current && fiber == CurFiber;
         public readonly OneTime Done = new();
         public bool ByAutoload;
         public readonly List<(RClass Class, string Name, Autoload Autoload)> Defined = [];
@@ -41,7 +43,7 @@ public static partial class RT
     // these are used only while loadLock is held
     static readonly Lock loadLock = new();
     static readonly Dictionary<string, Loading> loading = [];
-    static readonly Dictionary<Thread, Loading> waiting = [];
+    static readonly Dictionary<ThreadObj, Loading> waiting = [];
     static readonly HashSet<string> featureNames = [];
     static readonly HashSet<string> featureFiles = []; // the same without symbolic links
     static Value[] knownFeatures; // what $LOADED_FEATURES had when the sets were made
@@ -462,7 +464,7 @@ public static partial class RT
     /// <summary>Whether waiting for a file would never end, since the thread loading it waits, maybe through others, for this one.</summary>
     static bool WouldDeadlock(Loading other)
     {
-        while (other.By != Thread.CurrentThread)
+        while (other.By != ThreadObj.Current)
             if (!waiting.TryGetValue(other.By, out other))
                 return false;
         return true;
@@ -535,7 +537,9 @@ public static partial class RT
                 else if (!loading.TryGetValue(file, out other))
                     loading[file] = mine = new() { ByAutoload = autoloading == name };
                 else if (!WouldDeadlock(other))
-                    waiting[Thread.CurrentThread] = other;
+                    waiting[ThreadObj.Current] = other;
+                else if (other.By == ThreadObj.Current && !other.IsMine) // that Fiber waits in the file, and only goes on after this one
+                    throw ThreadError("deadlock; lock already owned by another fiber belonging to the same thread");
                 else
                     other = null;
             }
@@ -588,7 +592,7 @@ public static partial class RT
             finally
             {
                 lock (loadLock)
-                    waiting.Remove(Thread.CurrentThread);
+                    waiting.Remove(ThreadObj.Current);
             }
         }
     }
