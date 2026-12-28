@@ -1,9 +1,10 @@
 using System.Buffers;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Boule.Runtime;
 
-/// <summary>A Ruby encoding: how to split bytes into characters, and how to get to Unicode and back.</summary>
+/// <summary>A Ruby encoding: how to split bytes into characters. Transcoder has the tables to get to other encodings.</summary>
 public sealed class REnc : RObject
 {
     public enum Shape8
@@ -12,9 +13,7 @@ public sealed class REnc : RObject
         Utf8,
         Utf16,
         Utf32,
-        EucJp,
-        ShiftJis,
-        Double, // two-byte sets with lead bytes 0x81-0xFE
+        Table, // the bytes of a character are described by a table
     }
 
     public readonly string Name;
@@ -22,12 +21,25 @@ public sealed class REnc : RObject
     public readonly Shape8 Kind;
     public readonly bool BigEndian,
         Dummy,
-        AsciiCompatible,
-        Unicode;
-    readonly string netName;
-    System.Text.Encoding net;
+        AsciiCompatible;
 
-    REnc(string name, Shape8 kind, string netName, bool big, bool dummy, params string[] aliases)
+    /// <summary>Whether the numbers of its characters are Unicode code points.</summary>
+    public readonly bool Unicode;
+
+    /// <summary>How many bytes a character has at most.</summary>
+    public readonly int MaxLength;
+
+    /// <summary>
+    /// For Shape8.Table: the states of a small machine, separated by |, with the bytes that each accepts, as ranges in hexadecimal. A
+    /// character ends there, or goes on with the state after the colon. They are those of CRuby's enc/*.c.
+    /// </summary>
+    readonly string states;
+    sbyte[] machine;
+
+    const sbyte End = -1,
+        Wrong = -2;
+
+    REnc(string name, Shape8 kind, bool big, bool dummy, string[] aliases, string states, int max)
         : base(RT.CEncoding)
     {
         Name = name;
@@ -35,9 +47,10 @@ public sealed class REnc : RObject
         Aliases = aliases;
         BigEndian = big;
         Dummy = dummy;
-        this.netName = netName;
+        this.states = states;
+        MaxLength = max;
         AsciiCompatible = !dummy && kind is not (Shape8.Utf16 or Shape8.Utf32);
-        Unicode = kind is Shape8.Utf8 or Shape8.Utf16 or Shape8.Utf32;
+        Unicode = kind is Shape8.Utf8 or Shape8.Utf16 or Shape8.Utf32 || states == Cesu8;
     }
 
     public static readonly List<REnc> All = new();
@@ -46,256 +59,285 @@ public sealed class REnc : RObject
     internal static readonly REnc[] ByNumber = new REnc[256];
     internal byte Number;
 
-    static readonly Dictionary<string, REnc> byName = new(StringComparer.OrdinalIgnoreCase);
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, REnc> byName = new(StringComparer.OrdinalIgnoreCase);
     public static REnc Utf8,
         Binary,
         Ascii;
 
-    static REnc Add(
-        string name,
-        Shape8 kind = Shape8.Single,
-        string net = null,
-        bool big = false,
-        bool dummy = false,
-        params string[] aliases
-    )
+    static REnc Add(string name, Shape8 kind = Shape8.Single, bool big = false, bool dummy = false, string states = null, int max = 1, string[] aliases = null)
     {
-        var e = new REnc(name, kind, net ?? name, big, dummy, aliases);
+        var e = new REnc(name, kind, big, dummy, aliases ?? [], states, max);
+        ByNumber[e.Number = checked((byte)(All.Count + 1))] = e;
         All.Add(e);
-        ByNumber[e.Number = checked((byte)All.Count)] = e;
         byName[name] = e;
-        foreach (var a in aliases)
+        foreach (var a in e.Aliases)
             byName[a] = e;
         return e;
     }
 
-    /// <summary>Creates the encoding objects. CEncoding must exist.</summary>
+    const string EucJp = "00-7F A1-FE:1 8E:1 8F:2|A1-FE|A1-FE:1",
+        ShiftJis = "00-7F A1-DF 81-9F:1 E0-FC:1|40-7E 80-FC",
+        Big5 = "00-7F A1-FE:1|40-7E A1-FE",
+        EucKr = "00-7F A1-FE:1|A1-FE",
+        EmacsMule = "00-7F 81-8F:1 90-99:2 9A-9B:3 9C:4 9D:5|A0-FF|A0-FF:1|E0-EF:1|F0-F4:2|F5-FE:2",
+        Cesu8 = "00-7F C2-DF:1 E0:2 E1-EC:3 ED:4 EE-EF:3|80-BF|A0-BF:1|80-BF:1|80-9F:1 A0-AF:5|80-BF:6|ED:7|B0-BF:1";
+
+    /// <summary>Creates the encoding objects, in the order of CRuby. CEncoding must exist.</summary>
     public static void Boot()
     {
+        static void Single(params ReadOnlySpan<string> names)
+        {
+            foreach (var name in names)
+                Add(name);
+        }
+        static void Same(string prefix, string alias, params ReadOnlySpan<string> numbers)
+        {
+            foreach (var n in numbers)
+                Add(prefix + n, aliases: [alias + n]);
+        }
+        static void Table(string name, string states, int max, params string[] aliases) =>
+            Add(name, Shape8.Table, states: states, max: max, aliases: aliases);
+        static void Utf8Like(string name, params string[] aliases) => Add(name, Shape8.Utf8, max: 4, aliases: aliases);
+
         Binary = Add("ASCII-8BIT", aliases: ["BINARY"]);
-        Utf8 = Add("UTF-8", Shape8.Utf8, aliases: ["CP65001"]);
-        Ascii = Add("US-ASCII", net: "us-ascii", aliases: ["ASCII", "ANSI_X3.4-1968", "646"]);
-        Add("Big5", Shape8.Double, "big5", aliases: ["CP950"]);
-        Add("GBK", Shape8.Double, "gb2312", aliases: ["CP936"]);
-        Add("GB2312", Shape8.Double, "gb2312", aliases: ["EUC-CN", "eucCN"]);
-        Add("GB18030", Shape8.Double, "gb18030");
-        Add("EUC-KR", Shape8.Double, "euc-kr", aliases: ["eucKR"]);
-        Add("CP949", Shape8.Double, "ks_c_5601-1987");
-        Add("EUC-TW", Shape8.Double, "x-euc-tw", aliases: ["eucTW"]);
-        Add("EUC-JP", Shape8.EucJp, "euc-jp", aliases: ["eucJP"]);
-        Add("Emacs-Mule", Shape8.Single, "none");
-        Add("stateless-ISO-2022-JP", Shape8.Single);
-        Add("Shift_JIS", Shape8.ShiftJis, "shift_jis");
-        Add(
-            "Windows-31J",
-            Shape8.ShiftJis,
-            "shift_jis",
-            aliases: ["CP932", "csWindows31J", "SJIS", "PCK"]
-        );
-        for (int i = 1; i <= 16; i++)
-            if (i != 12)
-                Add("ISO-8859-" + i, net: "iso-8859-" + i, aliases: ["ISO8859-" + i]);
-        foreach (var n in new[] { 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258 })
-            Add("Windows-" + n, net: "windows-" + n, aliases: ["CP" + n]);
-        foreach (
-            var n in new[]
-            {
-                437,
-                720,
-                737,
-                775,
-                850,
-                852,
-                855,
-                857,
-                860,
-                861,
-                862,
-                863,
-                864,
-                865,
-                866,
-                869,
-            }
-        )
-            Add(
-                (n is 850 or 852 or 855 ? "CP" : "IBM") + n,
-                net: "cp" + n,
-                aliases: [(n is 850 or 852 or 855 ? "IBM" : "CP") + n]
-            );
-        Add("Windows-874", net: "windows-874", aliases: ["CP874"]);
-        Add("TIS-620", net: "windows-874");
-        Add("KOI8-R", net: "koi8-r", aliases: ["CP878"]);
-        Add("KOI8-U", net: "koi8-u");
-        Add("macRoman", net: "macintosh");
-        Add("UTF-16LE", Shape8.Utf16, "utf-16");
-        Add("UTF-16BE", Shape8.Utf16, "utf-16BE", big: true, aliases: ["UCS-2BE"]);
-        Add("UTF-32LE", Shape8.Utf32, "utf-32", aliases: ["UCS-4LE"]);
-        Add("UTF-32BE", Shape8.Utf32, "utf-32BE", big: true, aliases: ["UCS-4BE"]);
-        Add("UTF-16", Shape8.Single, "utf-16BE", dummy: true);
-        Add("UTF-32", Shape8.Single, "utf-32BE", dummy: true);
-        Add("UTF-7", Shape8.Single, "utf-7", dummy: true, aliases: ["CP65000"]);
-        Add("ISO-2022-JP", Shape8.Single, "iso-2022-jp", dummy: true, aliases: ["ISO2022-JP"]);
-        Add("UTF8-MAC", Shape8.Utf8, "utf-8", aliases: ["UTF-8-MAC", "UTF-8-HFS"]);
+        Utf8 = Add("UTF-8", Shape8.Utf8, max: 4, aliases: ["CP65001"]);
+        Ascii = Add("US-ASCII", aliases: ["ASCII", "ANSI_X3.4-1968", "646"]);
+        Add("UTF-16BE", Shape8.Utf16, big: true, max: 4, aliases: ["UCS-2BE"]);
+        Add("UTF-16LE", Shape8.Utf16, max: 4);
+        Add("UTF-32BE", Shape8.Utf32, big: true, max: 4, aliases: ["UCS-4BE"]);
+        Add("UTF-32LE", Shape8.Utf32, max: 4, aliases: ["UCS-4LE"]);
+        Add("UTF-16", dummy: true);
+        Add("UTF-32", dummy: true);
+        Utf8Like("UTF8-MAC", "UTF-8-MAC", "UTF-8-HFS");
+        Table("EUC-JP", EucJp, 3, "eucJP");
+        Table("Windows-31J", ShiftJis, 2, "CP932", "csWindows31J", "SJIS", "PCK");
+        Table("Big5", Big5, 2);
+        Table("Big5-HKSCS", Big5, 2, "Big5-HKSCS:2008");
+        Table("Big5-UAO", Big5, 2);
+        Table("CESU-8", Cesu8, 6);
+        Table("CP949", "00-80 81-FE:1|41-5A 61-7A 81-FE", 2);
+        Table("Emacs-Mule", EmacsMule, 4);
+        Table("EUC-KR", EucKr, 2, "eucKR");
+        Table("EUC-TW", "00-7F A1-FE:1 8E:2|A1-FE|A1-B0:3|A1-FE:1", 4, "eucTW");
+        Table("GB18030", "00-7F 81-FE:1|40-7E 80-FE 30-39:2|81-FE:3|30-39", 4);
+        Table("GBK", "00-80 81-FE:1|40-7E 80-FE", 2, "CP936");
+        Same("ISO-8859-", "ISO8859-", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "13", "14", "15", "16");
+        Add("KOI8-R", aliases: ["CP878"]);
+        Single("KOI8-U");
+        Table("Shift_JIS", ShiftJis, 2);
+        Same("Windows-", "CP", "1250", "1251", "1252", "1253", "1254", "1257");
+        Same("IBM", "CP", "437", "720", "737", "775");
+        Same("CP", "IBM", "850");
+        Single("IBM852", "CP852", "IBM855", "CP855");
+        Same("IBM", "CP", "857", "860", "861", "862", "863", "864", "865", "866", "869");
+        Same("Windows-", "CP", "1258");
+        Single("GB1988", "macCentEuro", "macCroatian", "macCyrillic", "macGreek", "macIceland");
+        Single("macRoman", "macRomania", "macThai", "macTurkish", "macUkraine");
+        Table("CP950", Big5, 2);
+        Table("CP951", Big5, 2);
+        Add("IBM037", dummy: true, aliases: ["ebcdic-cp-us"]);
+        Table("stateless-ISO-2022-JP", EmacsMule, 4);
+        Table("eucJP-ms", EucJp, 3, "euc-jp-ms");
+        Table("CP51932", EucJp, 3);
+        Table("EUC-JIS-2004", EucJp, 3, "EUC-JISX0213");
+        Table("GB2312", EucKr, 2, "EUC-CN", "eucCN");
+        Table("GB12345", EucKr, 2);
+        Add("ISO-2022-JP", dummy: true, aliases: ["ISO2022-JP"]);
+        Add("ISO-2022-JP-2", dummy: true, aliases: ["ISO2022-JP2"]);
+        Add("CP50220", dummy: true);
+        Add("CP50221", dummy: true);
+        Same("Windows-", "CP", "1256", "1255");
+        Single("TIS-620");
+        Same("Windows-", "CP", "874");
+        Table("MacJapanese", ShiftJis, 2, "MacJapan");
+        Add("UTF-7", dummy: true, aliases: ["CP65000"]);
+        Utf8Like("UTF8-DoCoMo");
+        Table("SJIS-DoCoMo", ShiftJis, 2);
+        Utf8Like("UTF8-KDDI");
+        Table("SJIS-KDDI", ShiftJis, 2);
+        Add("ISO-2022-JP-KDDI", dummy: true);
+        Table("stateless-ISO-2022-JP-KDDI", EmacsMule, 4);
+        Utf8Like("UTF8-SoftBank");
+        Table("SJIS-SoftBank", ShiftJis, 2);
         foreach (var e in All)
         {
-            foreach (var n in e.Aliases.Prepend(e.Name))
-            {
-                var c = n.Replace('-', '_').Replace('.', '_');
-                if (!char.IsLetter(c[0]))
-                    continue;
-                RT.CEncoding.K[char.ToUpperInvariant(c[0]) + c[1..]] = e;
-                RT.CEncoding.K[c.ToUpperInvariant()] = e;
-            }
+            AddConstants(e.Name, e);
+            foreach (var name in e.Aliases)
+                AddConstants(name, e);
         }
+    }
+
+    /// <summary>Windows-31J becomes Windows_31J and WINDOWS_31J, as set_encoding_const does it.</summary>
+    static void AddConstants(string name, REnc e)
+    {
+        if (char.IsAsciiDigit(name[0]))
+            return;
+        var valid = name.Replace('-', '_').Replace('.', '_').Replace(':', '_');
+        // eucJP becomes EucJP, but euc-jp-ms only EUC_JP_MS
+        if (name.AsSpan().ContainsAnyInRange('A', 'Z'))
+            RT.CEncoding.K[char.ToUpperInvariant(valid[0]) + valid[1..]] = e;
+        RT.CEncoding.K[valid.ToUpperInvariant()] = e;
     }
 
     public static REnc Find(string name) =>
-        name.ToLowerInvariant() switch
-        {
-            "locale" or "external" or "filesystem" => Utf8,
-            "internal" => RT.Send(RT.CEncoding, "default_internal").O as REnc ?? Binary,
-            _ => byName.GetValueOrDefault(name),
-        };
+        byName.TryGetValue(name, out var e) ? e
+        : name.Equals("locale", StringComparison.OrdinalIgnoreCase) ? RT.LocaleEncoding
+        : name.Equals("external", StringComparison.OrdinalIgnoreCase) || name.Equals("filesystem", StringComparison.OrdinalIgnoreCase)
+            ? RT.DefaultExternal
+        : name.Equals("internal", StringComparison.OrdinalIgnoreCase) ? RT.DefaultInternal
+        : null;
+
+    /// <summary>The encoding with this name, made if there is none: some transcoders lead to what is only a name.</summary>
+    internal static REnc Named(string name)
+    {
+        if (Find(name) is { } known)
+            return known;
+        lock (All)
+            return Find(name) ?? Add(name, dummy: true);
+    }
 
     public string Label => this == Binary ? "BINARY (ASCII-8BIT)" : Name;
 
-    /// <summary>The .NET encoding with exception fallbacks, or null when .NET has none.</summary>
-    public System.Text.Encoding Net
+    // ---- to UTF-8 and back, for the parts of the runtime that work with Unicode
+
+    /// <summary>A text of this encoding in UTF-8, or null if it cannot be converted.</summary>
+    public byte[] ToUtf8(ReadOnlySpan<byte> text) =>
+        Kind == Shape8.Utf8 ? System.Text.Unicode.Utf8.IsValid(text) ? text.ToArray() : null
+        : AsciiCompatible && System.Text.Ascii.IsValid(text) ? text.ToArray()
+        : Converter.ConvertAll(Name, "UTF-8", text);
+
+    /// <summary>A text in UTF-8 in this encoding, or null if it cannot be converted.</summary>
+    public byte[] FromUtf8(ReadOnlySpan<byte> text) =>
+        Kind == Shape8.Utf8 || AsciiCompatible && System.Text.Ascii.IsValid(text) ? text.ToArray() : Converter.ConvertAll("UTF-8", Name, text);
+
+    /// <summary>The text as a .NET string, or null if it cannot be converted.</summary>
+    internal string Decode(ReadOnlySpan<byte> text)
     {
-        get
-        {
-            if (net != null)
-                return net;
-            var ef = EncoderFallback.ExceptionFallback;
-            var df = DecoderFallback.ExceptionFallback;
+        if (Kind is Shape8.Utf16 or Shape8.Utf32)
             try
             {
-                net = Kind switch
-                {
-                    Shape8.Utf8 => new UTF8Encoding(false, true),
-                    Shape8.Utf16 => new UnicodeEncoding(BigEndian, false, true),
-                    Shape8.Utf32 => new UTF32Encoding(BigEndian, false, true),
-                    _ when netName.StartsWith("cp") && int.TryParse(netName[2..], out int page) =>
-                        CodePagesEncodingProvider.Instance.GetEncoding(page, ef, df),
-                    _ => CodePagesEncodingProvider.Instance.GetEncoding(netName, ef, df)
-                        ?? System.Text.Encoding.GetEncoding(netName, ef, df),
-                };
+                return (
+                    Kind == Shape8.Utf16 ? new UnicodeEncoding(BigEndian, false, true) : (Encoding)new UTF32Encoding(BigEndian, false, true)
+                ).GetString(text);
             }
-            catch (Exception e) when (e is ArgumentException or NotSupportedException)
+            catch (DecoderFallbackException)
             {
                 return null;
             }
-            return net;
+        return ToUtf8(text) is { } bytes ? Encoding.UTF8.GetString(bytes) : null;
+    }
+
+    // ---- characters
+
+    sbyte[] Machine
+    {
+        get
+        {
+            var known = Volatile.Read(ref machine);
+            if (known != null)
+                return known;
+            var all = states.Split('|');
+            known = new sbyte[all.Length * 256];
+            known.AsSpan().Fill(Wrong);
+            for (int state = 0; state < all.Length; state++)
+                foreach (var part in all[state].Split(' '))
+                {
+                    int colon = part.IndexOf(':');
+                    var range = colon < 0 ? part : part[..colon];
+                    int from = System.Convert.ToInt32(range[..2], 16),
+                        to = System.Convert.ToInt32(range[^2..], 16);
+                    known.AsSpan(state * 256 + from, to - from + 1).Fill(colon < 0 ? End : (sbyte)(part[colon + 1] - '0'));
+                }
+            Volatile.Write(ref machine, known);
+            return known;
         }
     }
+
+    /// <summary>Length of the character at i, 0 if it is broken, or -1 if more bytes could complete it.</summary>
+    int Precise(ReadOnlySpan<byte> b)
+    {
+        switch (Kind)
+        {
+            case Shape8.Utf8:
+                return Rune.DecodeFromUtf8(b, out _, out int n) switch
+                {
+                    OperationStatus.Done => n,
+                    OperationStatus.NeedMoreData => -1,
+                    _ => 0,
+                };
+            case Shape8.Utf16:
+                if (b.Length < 2)
+                    return -1;
+                byte high = b[BigEndian ? 0 : 1];
+                if (high is < 0xD8 or > 0xDF)
+                    return 2;
+                if (high > 0xDB)
+                    return 0;
+                int next = BigEndian ? 2 : 3;
+                return b.Length <= next ? -1
+                    : b[next] is < 0xDC or > 0xDF ? 0
+                    : b.Length < 4 ? -1
+                    : 4;
+            case Shape8.Utf32:
+                return b.Length < 4 ? -1
+                    : Raw(b[..4]) is <= 0x10FFFF and var code && Rune.IsValid((int)code) ? 4
+                    : 0;
+            case Shape8.Table:
+                var m = Machine;
+                int state = 0;
+                for (int i = 0; i < b.Length; i++)
+                    if ((state = m[state * 256 + b[i]]) < 0)
+                        return state == End ? i + 1 : 0;
+                return -1;
+            default:
+                return this != Ascii || b[0] < 0x80 ? 1 : 0;
+        }
+    }
+
+    /// <summary>The bytes that a character has at least; the length of all is a multiple of it.</summary>
+    public int MinLength =>
+        Kind switch
+        {
+            Shape8.Utf16 => 2,
+            Shape8.Utf32 => 4,
+            _ => 1,
+        };
 
     /// <summary>Length of the character at i. Never 0 and never past end; ok is false for a broken one.</summary>
     public int Len(byte[] b, int i, int end, out bool ok)
     {
-        ok = true;
-        byte c = b[i];
-        switch (Kind)
+        if (b[i] < 0x80 && AsciiCompatible)
         {
-            case Shape8.Utf8:
-                if (c < 0x80)
-                    return 1;
-                var st = Rune.DecodeFromUtf8(b.AsSpan(i, end - i), out _, out int n);
-                if (st == OperationStatus.Done)
-                    return n;
-                ok = false;
-                return 1;
-            case Shape8.Utf16:
-                if (end - i < 2)
-                {
-                    ok = false;
-                    return end - i;
-                }
-                byte hi = b[BigEndian ? i : i + 1];
-                if (hi is < 0xD8 or > 0xDF)
-                    return 2;
-                if (
-                    hi < 0xDC
-                    && end - i >= 4
-                    && b[BigEndian ? i + 2 : i + 3] is >= 0xDC and <= 0xDF
-                )
-                    return 4;
-                ok = false;
-                return hi < 0xDC && end - i < 4 ? end - i : 2;
-            case Shape8.Utf32:
-                if (end - i < 4)
-                {
-                    ok = false;
-                    return end - i;
-                }
-                ok = Rune.IsValid(Raw(b, i, 4));
-                return 4;
-            case Shape8.EucJp:
-                if (c < 0x80)
-                    return 1;
-                int want =
-                    c == 0x8F ? 3
-                    : c == 0x8E || c is >= 0xA1 and <= 0xFE ? 2
-                    : 0;
-                return Multi(b, i, end, want, x => x is >= 0xA1 and <= 0xFE, out ok);
-            case Shape8.ShiftJis:
-                if (c < 0x80 || c is >= 0xA1 and <= 0xDF)
-                    return 1;
-                return Multi(
-                    b,
-                    i,
-                    end,
-                    c is >= 0x81 and <= 0xFC && c != 0xA0 ? 2 : 0,
-                    x => x is >= 0x40 and <= 0xFC and not 0x7F,
-                    out ok
-                );
-            case Shape8.Double:
-                return c < 0x80
-                    ? 1
-                    : Multi(b, i, end, c is >= 0x81 and <= 0xFE ? 2 : 0, x => x >= 0x40, out ok);
-            default:
-                ok = this != Ascii || c < 0x80;
-                return 1;
-        }
-    }
-
-    static int Multi(byte[] b, int i, int end, int want, Func<byte, bool> trail, out bool ok)
-    {
-        ok = false;
-        if (want == 0)
+            ok = true;
             return 1;
-        for (int k = 1; k < want; k++)
-        {
-            if (i + k >= end || !trail(b[i + k]))
-                return 1;
         }
-        ok = true;
-        return want;
+        int n = Precise(b.AsSpan(i, end - i));
+        ok = n > 0;
+        return ok ? n : Math.Min(MinLength, end - i);
     }
 
     /// <summary>Whether the character at i is not complete, but more bytes could make it so.</summary>
-    public bool IsCut(byte[] b, int i, int end)
+    public bool IsCut(byte[] b, int i, int end) => (b[i] >= 0x80 || !AsciiCompatible) && Precise(b.AsSpan(i, end - i)) < 0;
+
+    /// <summary>
+    /// How many bytes belong together where a character is broken: as many as could have been the start of one, so that E3 81 before
+    /// an "a" is one error in UTF-8, and not two.
+    /// </summary>
+    public int BrokenLength(byte[] b, int i, int end)
     {
-        byte c = b[i];
-        int left = end - i;
-        switch (Kind)
-        {
-            case Shape8.Utf8:
-                return c >= 0x80 && Rune.DecodeFromUtf8(b.AsSpan(i, left), out _, out _) == OperationStatus.NeedMoreData;
-            case Shape8.Utf16:
-                return left < 2 || left < 4 && b[BigEndian ? i : i + 1] is >= 0xD8 and <= 0xDB;
-            case Shape8.Utf32:
-                return left < 4;
-            case Shape8.EucJp:
-                return left == 1 && c is 0x8E or >= 0xA1 and <= 0xFE || c == 0x8F && (left == 1 || left == 2 && b[i + 1] >= 0xA1);
-            case Shape8.ShiftJis:
-                return left == 1 && c is >= 0x81 and <= 0x9F or >= 0xE0 and <= 0xFC;
-            case Shape8.Double:
-                return left == 1 && c is >= 0x81 and <= 0xFE;
-            default:
-                return false;
-        }
+        int unit = MinLength,
+            all = Math.Min(MaxLength, end - i);
+        if (IsCut(b, i, end))
+            return end - i;
+        if (all > unit * 2)
+            for (int n = all - unit; n > unit; n -= unit)
+                if (IsCut(b, i, i + n))
+                    return n;
+        return Math.Min(unit, end - i);
     }
+
+    /// <summary>The length of a character, or of what belongs together where it is broken.</summary>
+    internal int UnitLength(byte[] b, int i, int end) => Len(b, i, end, out bool ok) is var n && ok ? n : BrokenLength(b, i, end);
 
     /// <summary>How many bytes at the end are the start of a character that is not complete.</summary>
     /// <param name="start">Where a character starts.</param>
@@ -317,20 +359,16 @@ public sealed class REnc : RObject
         return 0;
     }
 
-    int Raw(byte[] b, int i, int n)
+    long Raw(ReadOnlySpan<byte> b)
     {
-        int v = 0;
-        for (int k = 0; k < n; k++)
-            v =
-                v << 8
-                | b[
-                    BigEndian || Kind is not (Shape8.Utf16 or Shape8.Utf32) ? i + k : i + n - 1 - k
-                ];
+        long v = 0;
+        for (int k = 0; k < b.Length; k++)
+            v = v << 8 | b[BigEndian || Kind is not (Shape8.Utf16 or Shape8.Utf32) ? k : b.Length - 1 - k];
         return v;
     }
 
     /// <summary>The number String#ord returns: a Unicode code point, or the character's bytes read as one integer.</summary>
-    public int Code(byte[] b, int i, int n)
+    public long Code(byte[] b, int i, int n)
     {
         switch (Kind)
         {
@@ -341,8 +379,16 @@ public sealed class REnc : RObject
                 int hi = b[BigEndian ? i : i + 1] << 8 | b[BigEndian ? i + 1 : i],
                     lo = b[BigEndian ? i + 2 : i + 3] << 8 | b[BigEndian ? i + 3 : i + 2];
                 return 0x10000 + ((hi - 0xD800) << 10) + (lo - 0xDC00);
+            case Shape8.Table when Unicode:
+                return n switch
+                {
+                    2 => (b[i] & 0x1F) << 6 | b[i + 1] & 0x3F,
+                    3 => (b[i] & 0x0F) << 12 | (b[i + 1] & 0x3F) << 6 | b[i + 2] & 0x3F,
+                    6 => 0x10000 + ((b[i + 1] & 0x0F) << 16 | (b[i + 2] & 0x3F) << 10 | (b[i + 4] & 0x0F) << 6 | b[i + 5] & 0x3F),
+                    _ => b[i],
+                };
             default:
-                return Raw(b, i, n);
+                return Raw(b.AsSpan(i, n));
         }
     }
 
@@ -351,32 +397,25 @@ public sealed class REnc : RObject
     {
         if (code < 0 || code > uint.MaxValue)
             return null;
-        switch (Kind)
+        if (Unicode)
         {
-            case Shape8.Utf8:
-            case Shape8.Utf16:
-            case Shape8.Utf32:
-                return code <= 0x10FFFF && Rune.IsValid((int)code)
-                    ? Net.GetBytes(new Rune((int)code).ToString())
-                    : null;
-            default:
-                if (code < 0x100)
-                    return
-                        Kind != Shape8.Single
-                            && code >= 0x80
-                            && !(Kind == Shape8.ShiftJis && code is >= 0xA1 and <= 0xDF)
-                        || this == Ascii && code >= 0x80
-                        ? null
-                        : [(byte)code];
-                if (Kind == Shape8.Single)
-                    return null;
-                var l = new List<byte>();
-                for (int s = 24; s >= 0; s -= 8)
-                    if (code >> s != 0)
-                        l.Add((byte)(code >> s));
-                var a = l.ToArray();
-                return Len(a, 0, a.Length, out bool ok) == a.Length && ok ? a : null;
+            if (code > 0x10FFFF || !Rune.IsValid((int)code))
+                return null;
+            var text = new Rune((int)code).ToString();
+            return Kind switch
+            {
+                Shape8.Utf8 => Encoding.UTF8.GetBytes(text),
+                Shape8.Utf16 => (BigEndian ? Encoding.BigEndianUnicode : Encoding.Unicode).GetBytes(text),
+                Shape8.Utf32 => new UTF32Encoding(BigEndian, false).GetBytes(text),
+                _ => FromUtf8(Encoding.UTF8.GetBytes(text)),
+            };
         }
+        var l = new List<byte>();
+        for (int s = 24; s >= 0; s -= 8)
+            if (code >> s != 0 || s == 0)
+                l.Add((byte)(code >> s));
+        var a = l.ToArray();
+        return Len(a, 0, a.Length, out bool ok) == a.Length && ok ? a : null;
     }
 
     /// <summary>The encoding two strings can be combined in, or null.</summary>
@@ -431,21 +470,13 @@ public static partial class RT
         D0(CEncoding, "inspect", s =>
             V($"#<Encoding:{E(s).Label}{(E(s).Dummy ? " (dummy)" : "")}>")
         );
-        D0(CEncoding, "names", s => new RArray(
-            E(s)
-                .Aliases.Prepend(E(s).Name)
-                .Concat(E(s) == REnc.Utf8 ? ["locale", "external", "filesystem"] : [])
-                .Select(n => (Value)AsciiStr(n))
-                .ToArray()
-        ));
+        D0(CEncoding, "names", s => new RArray([.. E(s).Aliases.Prepend(E(s).Name).Concat(Roles(E(s))).Select(n => (Value)AsciiStr(n))]));
         D0(CEncoding, "dummy?", s => E(s).Dummy);
         D0(CEncoding, "ascii_compatible?", s => E(s).AsciiCompatible);
         var c = Sing(CEncoding);
         D0(c, "list", s => new RArray(REnc.All.Select(e => (Value)e).ToArray()));
         D0(c, "name_list", s => new RArray(
-            REnc.All.SelectMany(e => e.Aliases.Prepend(e.Name))
-                .Select(n => (Value)AsciiStr(n))
-                .ToArray()
+            [.. REnc.All.SelectMany(e => e.Aliases.Prepend(e.Name)).Concat(["locale", "external", "filesystem", "internal"]).Select(n => (Value)AsciiStr(n))]
         ));
         D0(c, "aliases", s =>
         {
@@ -453,11 +484,13 @@ public static partial class RT
             foreach (var e in REnc.All)
             foreach (var a in e.Aliases)
                 h.Set(AsciiStr(a), AsciiStr(e.Name));
-            h.Set(AsciiStr("locale"), AsciiStr("UTF-8"));
-            h.Set(AsciiStr("external"), AsciiStr("UTF-8"));
+            foreach (var role in new[] { "locale", "external", "filesystem", "internal" })
+                if (REnc.Find(role) is { } e)
+                    h.Set(AsciiStr(role), AsciiStr(e.Name));
             return h;
         });
-        D1(c, "find", (s, a) => ToEnc(a));
+        D1(c, "find", (s, a) => a.O is not REnc && REnc.Find(EncodingName(a)) == null && EncodingName(a) == "internal" ? Nil : ToEnc(a));
+        D0(c, "locale_charmap", s => AsciiStr(localeCharmap.Value));
         DA(c, "compatible?", 2, 2, (s, b, a) => CompatibleEnc(a[0], a[1]) is { } e ? e : Nil);
         DefaultExternal = REnc.Utf8;
         DefaultInternal = null;
@@ -473,11 +506,51 @@ public static partial class RT
             DefaultInternal = a.IsNil ? null : ToEnc(a);
             return a;
         });
+        CEncoding.K["UNICODE_VERSION"] = new RString("17.0.0") { Enc = REnc.Ascii, Frozen = true };
+        BootConverter();
     }
 
     /// <summary>Encoding.default_external and default_internal, which may be null.</summary>
     internal static REnc DefaultExternal,
         DefaultInternal;
+
+    static IEnumerable<string> Roles(REnc e) => new[] { "locale", "external", "filesystem", "internal" }.Where(role => REnc.Find(role) == e);
+
+    // ---- the locale. Unlike in CRuby, it does not decide about default_external, which is UTF-8 without a locale, too
+
+    internal static REnc LocaleEncoding => REnc.Find(localeCharmap.Value) ?? REnc.Ascii;
+
+    static readonly Lazy<string> localeCharmap = new(() =>
+    {
+        if (OperatingSystem.IsWindows())
+            return "CP" + GetACP();
+        bool mac = OperatingSystem.IsMacOS();
+        try
+        {
+            nint locale = newlocale(mac ? 2 : 1, "", 0); // LC_CTYPE_MASK
+            if (locale == 0)
+                return mac ? "US-ASCII" : "ANSI_X3.4-1968"; // it is not installed, so C stays
+            var name = Marshal.PtrToStringAnsi(nl_langinfo_l(mac ? 0 : 14, locale)); // CODESET
+            freelocale(locale);
+            return name;
+        }
+        catch (EntryPointNotFoundException)
+        {
+            return "UTF-8";
+        }
+    });
+
+    [DllImport("kernel32")]
+    static extern uint GetACP();
+
+    [DllImport("libc")]
+    static extern nint newlocale(int mask, string name, nint based);
+
+    [DllImport("libc")]
+    static extern nint nl_langinfo_l(int item, nint locale);
+
+    [DllImport("libc")]
+    static extern void freelocale(nint locale);
 
     /// <summary>The encoding that a byte order mark at the start of a text stands for, or null, and the length of the mark.</summary>
     internal static (REnc Enc, int Length) ByteOrderMark(ReadOnlySpan<byte> text) =>
@@ -573,10 +646,15 @@ public static partial class RT
     {
         if (v.O is REnc e)
             return e;
+        var n = EncodingName(v);
+        return REnc.Find(n) ?? throw Err(CArgumentError, "unknown encoding name - " + n);
+    }
+
+    static string EncodingName(Value v)
+    {
         var name = ToStr(v);
         CheckEncodingName(name);
-        var n = name.ToString();
-        return REnc.Find(n) ?? throw Err(CArgumentError, "unknown encoding name - " + n);
+        return name.ToString();
     }
 
     static void CheckEncodingName(RString name)
@@ -590,250 +668,11 @@ public static partial class RT
     /// <summary>A symbol's text as a string: US-ASCII when it can be.</summary>
     public static RString SymStr(RSymbol y)
     {
+        if (y.Text is { } text)
+            return text.Sub(0, text.L);
         var s = new RString(y.Name);
         if (s.Ascii)
             s.Enc = REnc.Ascii;
         return s;
-    }
-
-    /// <summary>Transcodes; handles invalid:, undef:, replace:, fallback:, xml: and newline options.</summary>
-    public static RString Transcode(RString s, REnc from, REnc to, RHash opt) => Transcode(s, from, to, opt, null);
-
-    /// <summary>Where a conversion met a character that it cannot convert.</summary>
-    internal sealed class BadCharacter
-    {
-        public RubyError Error; // null if there was none
-        public int At,
-            Length;
-    }
-
-    /// <param name="bad">If not null, an error is not raised but stored here, and what was converted before is returned.</param>
-    internal static RString Transcode(RString s, REnc from, REnc to, RHash opt, BadCharacter bad)
-    {
-        bool Stop(RubyError error, int at, int length)
-        {
-            if (bad == null)
-                throw error;
-            (bad.Error, bad.At, bad.Length) = (error, at, length);
-            return true;
-        }
-        Value O(string k) => opt != null && opt.Try(RSymbol.Get(k), out var v) ? v : Nil;
-        bool badReplace = O("invalid").O == RSymbol.Get("replace"),
-            undefReplace = O("undef").O == RSymbol.Get("replace");
-        var xml = O("xml");
-        if (!xml.IsNil && xml.O is not RSymbol { Name: "text" or "attr" })
-            throw Err(CArgumentError, $"unexpected value for xml option: {Inspect(xml)}");
-        if (from == REnc.Binary && s.Ascii)
-            from = REnc.Ascii;
-        var fallback = undefReplace && !O("replace").IsNil ? Nil : O("fallback");
-        var replacement = O("replace").IsNil ? null : ToStr(O("replace"));
-        if (
-            from.Net == null && from != REnc.Binary
-            || to.Net == null
-            || from.Dummy && from.Name is "UTF-7"
-            || to.Dummy && to.Name is "UTF-7"
-        )
-            throw Err(
-                EncErr("ConverterNotFoundError"),
-                $"code converter not found ({from.Name} to {to.Name})"
-            );
-        var o = new MemoryStream();
-        void Put(string t) => o.Write(to.Net.GetBytes(t));
-        void Replace()
-        {
-            if (replacement != null)
-                o.Write(
-                    replacement.Enc == to || replacement.Ascii && to.AsciiCompatible
-                        ? replacement.Sp
-                        : Transcode(replacement, replacement.Enc, to, null).Sp
-                );
-            else
-                Put(to.Unicode ? "\uFFFD" : "?");
-        }
-        if (to.Name is "UTF-16" or "UTF-32")
-            Put("\uFEFF");
-        if (from.Dummy)
-        {
-            Put(from.Net.GetString(s.Sp));
-            return new RString(o.ToArray()) { Enc = to };
-        }
-        if (xml.O == RSymbol.Get("attr"))
-            Put("\"");
-        for (int i = 0; i < s.L; )
-        {
-            int n = from.Len(s.B, i, s.L, out bool ok);
-            string u = null;
-            bool undefined = false;
-            if (ok)
-                try
-                {
-                    u =
-                        from == REnc.Binary
-                            ? s.B[i] < 0x80 ? ((char)s.B[i]).ToString() : null
-                            : from.Net.GetString(s.B, i, n);
-                    undefined = u == null;
-                }
-                catch (DecoderFallbackException)
-                {
-                    undefined = true;
-                }
-            if (!ok)
-            {
-                if (from.Kind == REnc.Shape8.Utf8 && n == 1)
-                    n = BadPrefix(s, i);
-                if (!badReplace && Stop(InvalidBytes(s, i, n, from, to), i, n))
-                    break;
-                Replace();
-                i += n;
-                continue;
-            }
-            if (
-                u != null
-                && !xml.IsNil
-                && u is "&" or "<" or ">" or "\""
-                && (u != "\"" || xml.O == RSymbol.Get("attr"))
-            )
-            {
-                Put(
-                    u switch
-                    {
-                        "&" => "&amp;",
-                        "<" => "&lt;",
-                        ">" => "&gt;",
-                        _ => "&quot;",
-                    }
-                );
-                i += n;
-                continue;
-            }
-            if (!undefined)
-                try
-                {
-                    Put(u);
-                    i += n;
-                    continue;
-                }
-                catch (EncoderFallbackException) { }
-            var ch = s.Sub(i, i + n);
-            if (!fallback.IsNil)
-            {
-                var by = fallback.O is Proc ? "call" : "[]";
-                if (!Responds(fallback, by))
-                    throw Undefined(ch, u, from, to);
-                var r = Send(fallback, by, ch);
-                if (r.IsNil)
-                    throw Undefined(ch, u, from, to);
-                var rs = ToStr(r);
-                try
-                {
-                    o.Write(rs.Enc == to || rs.Ascii ? rs.Sp : Transcode(rs, rs.Enc, to, null).Sp);
-                }
-                catch (RubyError e) when (e.Exc.Class == EncErr("UndefinedConversionError"))
-                {
-                    throw Err(CArgumentError, "too big fallback string");
-                }
-            }
-            else if (!xml.IsNil && u != null)
-                Put($"&#x{Rune.GetRuneAt(u, 0).Value:X};");
-            else if (undefReplace)
-                Replace();
-            else if (Stop(Undefined(ch, u, from, to), i, n))
-                break;
-            i += n;
-        }
-        if (xml.O == RSymbol.Get("attr") && bad?.Error == null)
-            Put("\"");
-        var res = new RString(o.ToArray()) { Enc = to };
-        var nl = O("newline");
-        byte[] Changed(Func<string, string> change)
-        {
-            var known = to.AsciiCompatible ? Encoding.Latin1 : to.Net;
-            return known.GetBytes(change(known.GetString(res.Sp)));
-        }
-        if (Truthy(O("universal_newline")) || Truthy(O("lf_newline")) || nl.O is RSymbol { Name: "universal" or "lf" })
-            res.Set(Changed(t => t.Replace("\r\n", "\n").Replace('\r', '\n')));
-        else if (Truthy(O("crlf_newline")) || nl.O == RSymbol.Get("crlf"))
-            res.Set(WithReturns(res.Sp, to));
-        else if (Truthy(O("cr_newline")) || nl.O == RSymbol.Get("cr"))
-            res.Set(Changed(t => t.Replace('\n', '\r')));
-        return res;
-    }
-
-    // how many bytes of a broken UTF-8 sequence belong together ("\xE3\x81" + "a" is one error, not two)
-    /// <summary>How many bytes Transcode takes at once: a character, or what is wrong.</summary>
-    internal static int UnitLength(RString s, int i) =>
-        s.Enc.Len(s.B, i, s.L, out bool ok) is var n && !ok && n == 1 && s.Enc.Kind == REnc.Shape8.Utf8 ? BadPrefix(s, i) : n;
-
-    static int BadPrefix(RString s, int i)
-    {
-        Rune.DecodeFromUtf8(s.B.AsSpan(i, s.L - i), out _, out int n);
-        return Math.Max(1, n);
-    }
-
-    static string Hex(ReadOnlySpan<byte> b)
-    {
-        var t = new StringBuilder("\"");
-        foreach (var x in b)
-            t.Append("\\x").Append(x.ToString("X2"));
-        return t.Append('"').ToString();
-    }
-
-    static RubyError InvalidBytes(RString s, int i, int n, REnc from, REnc to)
-    {
-        var bad = Hex(s.B.AsSpan(i, n));
-        var after = i + n < s.L ? $" followed by {Hex(s.B.AsSpan(i + n, 1))}" : "";
-        if (after != "" && s.B[i + n] is >= 0x20 and < 0x7F)
-            after = $" followed by \"{(char)s.B[i + n]}\"";
-        var needMore =
-            i + n >= s.L && from.Kind == REnc.Shape8.Utf8 && s.B[i] >= 0xC2 && s.B[i] <= 0xF4;
-        var e = Err(
-            EncErr("InvalidByteSequenceError"),
-            needMore ? $"incomplete {bad} on {from.Name}" : $"{bad}{after} on {from.Name}"
-        );
-        var bytes = s.Sub(i, i + n);
-        bytes.Enc = REnc.Binary;
-        Value next = Nil;
-        if (after != "")
-        {
-            var following = s.Sub(i + n, i + n + 1);
-            following.Enc = REnc.Binary;
-            next = following;
-        }
-        IvPut(e.Exc, "@__error_bytes", bytes);
-        IvPut(e.Exc, "@__readagain_bytes", next);
-        IvPut(e.Exc, "@__incomplete_input", needMore);
-        PutEncodings(e.Exc, from, from == REnc.Utf8 ? to : REnc.Utf8);
-        return e;
-    }
-
-    /// <summary>
-    /// The character ch, which is u, does not exist in the other encoding. CRuby converts through UTF-8,
-    /// so the character and the encodings are those of the step that fails.
-    /// </summary>
-    static RubyError Undefined(RString ch, string u, REnc from, REnc to)
-    {
-        var what = u != null ? $"U+{Rune.GetRuneAt(u, 0).Value:X4}" : Hex(ch.Sp);
-        var path = $"from {from.Name} to {to.Name}";
-        var (source, destination) = (from, to);
-        if (from != REnc.Utf8 && to != REnc.Utf8)
-        {
-            (source, destination) = u != null ? (REnc.Utf8, to) : (from, REnc.Utf8);
-            path = $"to {destination.Name} in conversion from {from.Name} to UTF-8 to {to.Name}";
-            if (u != null)
-                ch = new RString(Encoding.UTF8.GetBytes(u)) { Enc = REnc.Utf8 };
-        }
-        var e = Err(EncErr("UndefinedConversionError"), $"{what} {path}");
-        IvPut(e.Exc, "@__error_char", ch);
-        PutEncodings(e.Exc, source, destination);
-        return e;
-    }
-
-    static void PutEncodings(RObject e, REnc source, REnc destination)
-    {
-        static RString Name(REnc x) => new(Encoding.ASCII.GetBytes(x.Name)) { Enc = REnc.Binary };
-        IvPut(e, "@__source_encoding_name", Name(source));
-        IvPut(e, "@__destination_encoding_name", Name(destination));
-        IvPut(e, "@__source_encoding", source);
-        IvPut(e, "@__destination_encoding", destination);
     }
 }

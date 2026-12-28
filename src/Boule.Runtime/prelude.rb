@@ -1952,26 +1952,26 @@ class String
     if r.is_a?(Regexp)
       s = Primitive.settled(self)
       m = r.match(s)
-      return [String.new(s), "", ""] unless m
+      return [String.new(s), s.__bs(0, 0), s.__bs(0, 0)] unless m
       return [m.pre_match, m[0], m.post_match]
     end
     r = r.respond_to?(:to_str) ? Primitive.str(r) : raise(TypeError, "type mismatch: #{r.class} given")
     s = Primitive.settled(self)
     r = Primitive.settled(r)
-    i = s.byteindex(r) or return [String.new(s), "", ""]
+    i = s.byteindex(r) or return [String.new(s), s.__bs(0, 0), s.__bs(0, 0)]
     [s.__bs(0, i), String.new(r), s.__bs(i + r.bytesize, s.bytesize)]
   end
   Primitive.for_caller self, def rpartition(r)
     if r.is_a?(Regexp)
       s = Primitive.settled(self)
       m = s.__last_match(r, s.bytesize)
-      return ["", "", String.new(s)] unless m
+      return [s.__bs(0, 0), s.__bs(0, 0), String.new(s)] unless m
       return [m.pre_match, m[0], m.post_match]
     end
     r = r.respond_to?(:to_str) ? Primitive.str(r) : raise(TypeError, "type mismatch: #{r.class} given")
     s = Primitive.settled(self)
     r = Primitive.settled(r)
-    i = s.byterindex(r) or return ["", "", String.new(s)]
+    i = s.byterindex(r) or return [s.__bs(0, 0), s.__bs(0, 0), String.new(s)]
     [s.__bs(0, i), String.new(r), s.__bs(i + r.bytesize, s.bytesize)]
   end
   def each_char; return to_enum(:each_char) { size } unless block_given?; a = __chars; i = 0; while i < a.size; yield a[i]; i += 1; end; self; end
@@ -1997,6 +1997,7 @@ class String
   def upto(last, exclusive = false)
     return to_enum(:upto, last, exclusive) unless block_given?
     last = Primitive.str(last)
+    __check_encoding(last)
     if size == 1 && last.size == 1 && ascii_only? && last.ascii_only?
       a = ord
       b = last.ord
@@ -2030,7 +2031,7 @@ class String
   def freeze; super; end
 end
 class Symbol
-  def intern; self; end
+  include Comparable
   %i[capitalize downcase upcase swapcase].each { |n| define_method(n) { |*a| to_s.__send__(n, *a).to_sym } }
   %i[succ next].each { |n| define_method(n) { to_s.succ.to_sym } }
   Primitive.for_caller self, def [](*a); to_s[*a]; end
@@ -2039,8 +2040,8 @@ class Symbol
   Primitive.for_caller self, def match(*a, &b); to_s.match(*a, &b); end
   Primitive.for_caller self, def start_with?(*a); to_s.start_with?(*a); end
   %i[match? end_with?].each { |n| define_method(n) { |*a| to_s.__send__(n, *a) } }
-  def casecmp(o); o.is_a?(Symbol) ? to_s.casecmp(o.to_s) : nil; end
-  def casecmp?(o); o.is_a?(Symbol) ? to_s.casecmp?(o.to_s) : nil; end
+  def casecmp(o); Symbol === o ? to_s.casecmp(o.to_s) : nil; end
+  def casecmp?(o); Symbol === o ? to_s.casecmp?(o.to_s) : nil; end
   def empty?; to_s.empty?; end
   def encoding; to_s.encoding; end
   alias id2name to_s
@@ -3392,10 +3393,6 @@ class String
     m = /\A\s*([-+]?\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?(?:[eE][-+]?\d+)?(?:\/\d+(?:_\d+)*)?)/.__match_at(self, 0)
     m ? Rational(m[1]) : Rational.__make(0, 1)
   end
-  def to_c
-    m = /\A\s*(?:[-+]?[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?i|[-+]?\d[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?(?:[-+][\d._]*(?:e[-+]?\d+)?(?:\/\d+)?i)?)/i.__match_at(self, 0)
-    m ? Complex(m[0]) : Complex.rect(0, 0)
-  end
 end
 module Kernel
   def Rational(a, b = 1, exception: true)
@@ -3422,22 +3419,27 @@ module Kernel
     end
   end
   def Complex(a, b = (none = true; 0), exception: true)
-    raise TypeError, "can't convert nil into Complex" if a.nil? || b.nil?
-    if a.is_a?(String)
-      m = /\A\s*([-+]?[\d._]+(?:e[-+]?\d+)?(?:\/\d+)?(?![\d._]*i))?(?:([-+]?[\d._]*(?:e[-+]?\d+)?(?:\/\d+)?)i)?\s*\z/i.__match_at(a, 0)
-      raise ArgumentError, "invalid value for convert(): #{a.inspect}" unless m && (m[1] || m[2])
-      a = __real_part(m[1] || "0")
-      b = m[2] ? __real_part(m[2].match?(/\d/) ? m[2] : m[2] + "1") : 0
+    if a.nil? || b.nil?
+      return unless exception
+      raise TypeError, "can't convert nil into Complex"
     end
-    return a if none && a.is_a?(Complex)
-    return Complex.rect(a, b) if a.is_a?(Numeric) && a.real? && b.is_a?(Numeric) && b.real?
-    raise TypeError, "can't convert #{a.class} into Complex" unless a.is_a?(Numeric) && b.is_a?(Numeric)
-    a + b * Complex::I
-  rescue StandardError
-    exception ? raise : nil
+    a = __complex_from(a, exception) || return if a.is_a?(String)
+    b = __complex_from(b, exception) || return if b.is_a?(String)
+    begin
+      return a if none && a.is_a?(Complex)
+      return Complex.rect(a, b) if a.is_a?(Numeric) && a.real? && b.is_a?(Numeric) && b.real?
+      raise TypeError, "can't convert #{a.class} into Complex" unless a.is_a?(Numeric) && b.is_a?(Numeric)
+      a + b * Complex::I
+    rescue StandardError
+      exception ? raise : nil
+    end
   end
-  def __real_part(s); s.include?("/") ? __to_rational(s) : s.match?(/[.e]/i) ? s.to_f : s.to_i; end
-  private :Rational, :Complex, :__to_rational, :__real_part
+  def __complex_from(s, exception)
+    s.__to_c || exception && raise(ArgumentError, "invalid value for convert(): #{s.inspect}")
+  rescue ArgumentError, EncodingError
+    raise if exception
+  end
+  private :Rational, :Complex, :__to_rational, :__complex_from
 end
 
 ENV = Object.new

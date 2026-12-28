@@ -332,6 +332,16 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
   error messages. Use `DA` to define a method with a checked argument count.
 - `Normalizer.cs` does Unicode normalization itself, because .NET needs ICU for it and Boule runs without. Its tables are
   generated from CRuby's by `tools/generate-normalization.rb`; run that again when the target Ruby moves to a new Unicode version.
+- `Transcoder.cs` converts text with the tables that CRuby has compiled, so that every byte and every error is the same. `TranscoderState.cs` has
+  the encodings that need more than a table, such as ISO-2022-JP, and `Converter.cs` puts several steps in a row, as `rb_econv_t` does. The tables are in
+  `Transcoders.bin`, which `tools/generate-transcoders.rb` makes from the source archive of CRuby; run it again when the target Ruby changes. Each file
+  of tables is only unpacked when a conversion needs it. .NET's own encodings are not used, because their tables and errors differ.
+- An `REnc` knows how long the characters of its encoding are from a small state machine. To add an encoding, add it to the list in `Encodings.cs` in CRuby's
+  order, which `Encoding.list` shows, and to the end of the one in `NameText.cs`: DLLs have the numbers of that one in them, so they never change.
+- Names of methods, variables and symbols are .NET strings. `NameText` says how one in another encoding than UTF-8 looks: it is another string than the
+  same name in UTF-8, as in CRuby. Make a name from a String with `Str` or `NameText.Name`, not with `ToString()`, and get a symbol's bytes with
+  `SymStr`. A String with a name in it, such as an error message, comes from `V` or `NameText.Text`, but text from .NET goes through `new RString(text)`: it can
+  look like such a name when a surrogate pair was cut. Character codes are `long`, as some encodings have characters of four bytes.
 - `Marshal` follows `marshal.c`: the order in which objects get their numbers has to be the same, or links in the data point to the wrong
   ones. Its data is not trusted. `Marshal.load` makes only what the C# code of a class can deal with: a plain `RObject` for `o`, unless the
   class is in `opaque`, because CRuby keeps its state in C. Add a builtin class there whose objects are a plain `RObject` with

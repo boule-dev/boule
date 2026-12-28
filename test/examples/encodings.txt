@@ -1,0 +1,14 @@
+23 bytes in UTF-8, 16 in Shift_JIS
+true
+9
+U+20AC from UTF-8 to ISO-8859-1
+€
+10 ?
+10 EUR
+10 &#x20AC; &lt; 20 &#x20AC;
+caf? au lait
+caf� au lait
+"日本語\nテキスト\n"
+no → (U+2192)
+naïve -> simple
+[[#<Encoding:ISO-8859-1>, #<Encoding:UTF-8>], [#<Encoding:UTF-8>, #<Encoding:EUC-JP>], "crlf_newline"]

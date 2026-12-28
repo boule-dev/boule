@@ -248,8 +248,8 @@ public unsafe partial class Loader
         int len = (int)BitConverter.ToUInt32(d, o + 4);
         var s =
             (st & 0x80000000) != 0
-                ? Encoding.UTF8.GetString(d, (int)(st & 0x7fffffff), len)
-                : Encoding.UTF8.GetString(src, (int)st, len);
+                ? Text(d.AsSpan((int)(st & 0x7fffffff), len))
+                : Text(src.AsSpan((int)st, len));
         if (s is "backtrace" or "backtrace_locations" or "full_message" or "$@")
             wantsTraces = true;
         return cc[i - 1] = string.Intern(s);
@@ -320,6 +320,11 @@ public unsafe partial class Loader
         return (sourceEncoding, data);
     }
 
+    REnc encoding; // of the source
+
+    /// <summary>A name in the source.</summary>
+    string Text(Span<byte> name) => NameText.Name(name, encoding);
+
     ProgramNode Header(string file)
     {
         var (sourceEncoding, data) = Start();
@@ -350,6 +355,7 @@ public unsafe partial class Loader
             throw error;
         cpool = U4();
         cc = new string[U()];
+        this.encoding = REnc.Find(sourceEncoding) ?? REnc.Utf8;
         var root = (ProgramNode)N();
         (root.Encoding, root.Data, root.WantsTraces) = (sourceEncoding, data, wantsTraces);
         foreach (var n in regexps ?? [])

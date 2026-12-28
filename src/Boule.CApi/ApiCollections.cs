@@ -110,7 +110,7 @@ public static unsafe partial class Api
         ToRuby(v).O switch
         {
             RString s => Encodings.IndexOf(s.Enc),
-            RSymbol s => System.Text.Ascii.IsValid(s.Name) ? 2 : 1,
+            RSymbol s => Encodings.IndexOf(SymStr(s).Enc),
             RRegexp r => Encodings.IndexOf(r.Enc),
             _ => -1,
         };
@@ -126,16 +126,8 @@ public static unsafe partial class Api
     /// <summary>The least and the largest number of bytes that a character has.</summary>
     public static int boule_enc_lengths(int i)
     {
-        var (least, most) = Encodings.At(i).Kind switch
-        {
-            REnc.Shape8.Utf8 => (1, 4),
-            REnc.Shape8.Utf16 => (2, 4),
-            REnc.Shape8.Utf32 => (4, 4),
-            REnc.Shape8.EucJp => (1, 3),
-            REnc.Shape8.ShiftJis or REnc.Shape8.Double => (1, Encodings.At(i).Name == "GB18030" ? 4 : 2),
-            _ => (1, 1),
-        };
-        return least << 8 | most;
+        var e = Encodings.At(i);
+        return e.MinLength << 8 | e.MaxLength;
     }
 
     // ---- arrays

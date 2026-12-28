@@ -176,7 +176,7 @@ public static partial class RT
     static Value SetAutoload(RClass c, Value[] a)
     {
         var n = Str(a[0]);
-        if (n == "" || !char.IsUpper(n, 0) && char.GetUnicodeCategory(n, 0) != System.Globalization.UnicodeCategory.TitlecaseLetter)
+        if (!StartsWithUpper(n))
             throw Err(CNameError, "autoload must be constant name: " + n);
         var path = ToPath(a[1]);
         if (path == "")

@@ -313,7 +313,7 @@ public static partial class RT
         });
 
         static RSymbol key(Value v) =>
-            v.O as RSymbol ?? (TryStr(v) is { } s ? RSymbol.Get(s.ToString()) : null) ?? throw Err(CTypeError, $"{Inspect(v)} is not a symbol nor a string");
+            v.O as RSymbol ?? (TryStr(v) is { } s ? RSymbol.Of(s) : null) ?? throw Err(CTypeError, $"{Inspect(v)} is not a symbol nor a string");
         D1(own, "[]", (s, a) => key(a) is var k && Now().Storage is { } all && all.Try(k, out var v) ? v : Nil);
         DA(own, "[]=", 2, 2, (s, b, a) =>
         {

@@ -132,7 +132,7 @@ public static partial class RT
             string name = null;
             if (a.Length > 0 && a[0].O is not RSymbol)
             {
-                name = a[0].IsNil ? null : ToStr(a[0]).ToString();
+                name = a[0].IsNil ? null : Str(ToStr(a[0]));
                 a = a[1..];
             }
             var members = new RSymbol[a.Length];
@@ -148,7 +148,7 @@ public static partial class RT
                 members[i] = m;
             }
             var parent = (RClass)s.O;
-            if (name != null && !(name.Length > 0 && char.IsUpper(name[0]) && PlainName(name)))
+            if (name != null && !(StartsWithUpper(name) && PlainName(name)))
                 throw NameErr($"identifier {name} needs to be constant", parent, V(name));
             var c = NewClass(null, parent, false);
             if (name != null)
@@ -273,7 +273,7 @@ public static partial class RT
         if (key.O is RSymbol y)
             return o.Fields.IndexOf(y);
         if (key.O is RString s)
-            return o.Fields.IndexOf(RSymbol.Get(s.ToString()));
+            return o.Fields.IndexOf(RSymbol.Of(s));
         long i = ToLong(key);
         if (i < 0)
             i += o.Count;

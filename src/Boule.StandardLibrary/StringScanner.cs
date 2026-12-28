@@ -285,7 +285,7 @@ static class StringScanner
         D0(c, "rest", s => Scanner(s).Part(Math.Min(Scanner(s).Position, Scanner(s).Text.L), Scanner(s).Text.L));
         D0(c, "rest_size", s => (long)Math.Max(0, Scanner(s).Rest));
         D0(c, "fixed_anchor?", s => Scanner(s).FixedAnchor);
-        D0(c, "inspect", s => new RString(Inspect((StringScannerObj)s.O)));
+        D0(c, "inspect", s => NameText.Text(Inspect((StringScannerObj)s.O)));
 
         // matching here
         D1(c, "scan", (s, a) => Scan(s, a, moves: true, text: true, here: true));

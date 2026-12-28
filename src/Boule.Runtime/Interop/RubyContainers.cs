@@ -220,7 +220,7 @@ sealed class RubyDictionary<K, V>(RHash h)
         }
         if (h.Try(k, out v))
             return true;
-        if (k.O is not RString s || RSymbol.Known(s.ToString()) is not { } y || !h.Try(y, out v))
+        if (k.O is not RString s || RSymbol.Known(NameText.Name(s)) is not { } y || !h.Try(y, out v))
             return false;
         k = y;
         return true;

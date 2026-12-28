@@ -199,6 +199,32 @@ classes, nested repeat operators and warnings, and its loops follow `regexec.c`.
 > OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 > SUCH DAMAGE.
 
+## Tables for encodings
+
+`src/Boule.Runtime/Core/Transcoders.bin` is generated from the conversion tables of Ruby 4.0.10 (`enc/trans`). Ruby made them from tables of others, which
+have these notices.
+
+GB 2312 and GB 12345:
+
+> This mapping data was created from files provided by Unicode, Inc. (The Unicode Consortium). The files were used to create a product supporting Unicode, as explicitly permitted in the files' copyright notices. Please note that Unicode, Inc. never made any claims as to fitness of these files for any particular purpose, and has ceased to publish the files many years ago.
+
+JIS X 0201, JIS X 0208 and JIS X 0212:
+
+> © 2015 Unicode®, Inc.
+>
+> For terms of use, see http://www.unicode.org/terms_of_use.html
+
+JIS X 0213:
+
+> Copyright (C) 2001 earthian@tama.or.jp, All Rights Reserved.
+> Copyright (C) 2001 I'O, All Rights Reserved.
+> Copyright (C) 2006 Project X0213, All Rights Reserved.
+> You can use, modify, distribute this table freely.
+
+Big5 and Big5-HKSCS:
+
+> Copyright (C) 2001-2005, International Business Machines Corporation and others. All Rights Reserved.
+
 ## Ruby
 
 The files in `src/Boule.StandardLibrary/cruby` are copied from [Ruby](https://github.com/ruby/ruby) 4.0.10 by `eng/update-stdlib.sh`,
@@ -211,7 +237,8 @@ the files in `lib/boule/openssl` follow `ext/openssl`, `src/Boule.Cli/RubyOption
 `lib/digest/bubblebabble.rb` follow `digest.c` and `bubblebabble.c`, `Date.cs`, `DateFormat.cs`,
 `DateReader.cs`, `lib/date_core.rb` and `lib/boule/date_parser.rb` there follow `date_core.c`, `date_strftime.c`,
 `date_strptime.c`, `date_parse.c` and `zonetab.list`, and in `Core` `Strftime.cs`, `Time.cs`, `MathMethods.cs`,
-`MarshalWriter.cs`, `MarshalReader.cs` and `MarshalMethods.cs` follow `strftime.c`, `time.c`, `math.c` and `marshal.c`. Ruby is distributed under its own license and this one:
+`MarshalWriter.cs`, `MarshalReader.cs`, `MarshalMethods.cs`, `ComplexParser.cs`, `Transcoder.cs`, `TranscoderState.cs`, `Converter.cs` and `ConverterMethods.cs` follow
+`strftime.c`, `time.c`, `math.c`, `marshal.c`, `complex.c`, `transcode.c` and `enc/trans/*.trans`. Ruby is distributed under its own license and this one:
 
 > Copyright (C) 1993-2013 Yukihiro Matsumoto. All rights reserved.
 >

@@ -89,7 +89,7 @@ public struct Value
 
     public static implicit operator Value(bool b) => new(b ? TrueO : FalseO);
 
-    public static implicit operator Value(string s) => new(new RString(s));
+    public static implicit operator Value(string s) => new(NameText.Text(s));
 }
 
 /// <summary>
@@ -220,12 +220,17 @@ public partial class RObject : RBasic
 
 public sealed class RSymbol : RBasic
 {
+    /// <summary>See <see cref="NameText"/> for a name that is in another encoding than UTF-8.</summary>
     public readonly string Name;
+
+    /// <summary>The bytes, only if they are not ASCII and in another encoding than UTF-8. Never changes.</summary>
+    internal readonly RString Text;
 
     RSymbol(string n)
         : base(CSymbol)
     {
         Name = n;
+        Text = NameText.Of(n);
         Frozen = true;
     }
 
@@ -236,6 +241,8 @@ public sealed class RSymbol : RBasic
 
     /// <summary>The symbol if there is one already. Symbols are never freed, so looking for one should not make it.</summary>
     public static RSymbol Known(string s) => t.GetValueOrDefault(s);
+
+    internal static RSymbol Of(RString s) => Get(NameText.Name(s));
 
     internal static IEnumerable<RSymbol> All => t.Values;
 }
@@ -3863,7 +3870,7 @@ public static partial class RT
 
     static RSymbol ToSymbol(RString s) =>
         s.Valid
-            ? RSymbol.Get(s.ToString())
+            ? RSymbol.Of(s)
             : throw Err(
                 EncErr("CompatibilityError").Super,
                 $"invalid symbol in encoding {s.Enc.Name} :{InspectStr(s)}"
@@ -4404,7 +4411,7 @@ public static partial class RT
             _ when ErrorOf(e) is { } known => known,
             InvalidCastException or NullReferenceException => MkExc(
                 CTypeError,
-                "no implicit conversion (" + e.Message + ")"
+                "no implicit conversion (" + NameText.Plain(e.Message) + ")"
             ),
             DivideByZeroException => MkExc(CZeroDiv, "divided by 0"),
             IndexOutOfRangeException => MkExc(CArgumentError, "wrong number of arguments"),
@@ -4412,8 +4419,8 @@ public static partial class RT
                 CNoMem ?? CStandardError,
                 "failed to allocate memory"
             ),
-            IOException or UnauthorizedAccessException => SystemError(e, "- " + e.Message).Exc,
-            _ => MkExc(CStandardError, "[internal] " + e.GetType().Name + ": " + e.Message),
+            IOException or UnauthorizedAccessException => SystemError(e, "- " + NameText.Plain(e.Message)).Exc,
+            _ => MkExc(CStandardError, "[internal] " + e.GetType().Name + ": " + NameText.Plain(e.Message)),
         };
         if (x == null)
             Rethrow(e);
@@ -4456,7 +4463,7 @@ public static partial class RT
         if (pat.O is RRegexp rr)
         {
             if (v.O is RSymbol ys)
-                v = new RString(ys.Name);
+                v = SymStr(ys);
             if (v.O is not RString rs)
             {
                 LastMatch = Nil;

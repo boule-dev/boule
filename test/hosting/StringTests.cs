@@ -22,6 +22,36 @@ public class StringTests
         RubyString Itself(RubyString s);
     }
 
+    public class Cut
+    {
+        public override string ToString() => "🐁🐁"[1..3];
+    }
+
+    /// <summary>The middle of two emoji looks like a name in another encoding (NameText), but must not become one.</summary>
+    [Theory]
+    [InlineData("😀😀")]
+    [InlineData("🐁🐁")]
+    public void ACutNetStringLosesOnlyTheCutCharacters(string emoji)
+    {
+        Assert.Equal("[#<Encoding:UTF-8>, [65533, 65533, 233]]", Ruby.Eval("->(s) { [s.encoding, s.codepoints].inspect }").Call<string>("call", emoji[1..3] + "é"));
+        Assert.Equal("[65533, 65533]", Ruby.Eval("->(s) { s.to_s.codepoints.inspect }").Call<string>("call", new Cut()));
+        Assert.Equal("[65533, 65533]", Ruby.Eval("->(s) { s.inspect[/: (.*)>/, 1].codepoints.inspect }").Call<string>("call", new Cut()));
+        Assert.Equal("[65533, 65533]", Ruby.Eval("->(s) { s.message.codepoints.inspect }").Call<string>("call", new Exception(emoji[1..3])));
+    }
+
+    /// <summary>DLLs have the numbers in them, so this test must not be changed for another encoding.</summary>
+    [Fact]
+    public void TheNumbersOfEncodingsInNamesStay()
+    {
+        Ruby.Eval("nil");
+        var numbered = Boule.Runtime.NameText.Encodings;
+        Assert.Equal(["ASCII-8BIT", "UTF-8", "US-ASCII"], numbered[..3]);
+        Assert.Equal(("ISO-8859-1", "Shift_JIS", "SJIS-SoftBank"), (numbered[22], numbered[39], numbered[102]));
+        Assert.Equal("963B0519C4BA2DB3", Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.ASCII.GetBytes(string.Join(' ', numbered[..103]))))[..16]);
+        // a new encoding goes at the end of the list
+        Assert.Equal(Boule.Runtime.REnc.All.Select(e => e.Name).Order(), numbered.Order());
+    }
+
     [Fact]
     public void ANetStringIsFrozen()
     {

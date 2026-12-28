@@ -49,11 +49,11 @@ public sealed class RubyValue : IEquatable<RubyValue>
         where T : class => RubyProxy.Create<T>(Inner, false);
 
     /// <summary>The result of Ruby's <c>inspect</c>.</summary>
-    public string Inspect() => RT.ToS(HostCall.Run(Inner, static v => new RString(RT.Inspect(v))));
+    public string Inspect() => RT.ToS(HostCall.Run(Inner, static v => NameText.Text(RT.Inspect(v))));
 
     /// <summary>The result of Ruby's <c>to_s</c>.</summary>
     public override string ToString() =>
-        RT.ToS(HostCall.Run(Inner, static v => new RString(RT.ToS(v))));
+        RT.ToS(HostCall.Run(Inner, static v => NameText.Text(RT.ToS(v))));
 
     /// <summary>Compares with Ruby's <c>eql?</c>, the equality Hash keys use.</summary>
     public bool Equals(RubyValue other) =>

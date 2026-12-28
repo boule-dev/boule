@@ -345,18 +345,9 @@ static class GzipFile
 
     static RClass CEncodingError => (RClass)CObject.K["EncodingError"].O;
 
-    static int LongestChar(REnc enc) =>
-        enc.Kind switch
-        {
-            REnc.Shape8.Single => 1,
-            REnc.Shape8.EucJp => 3,
-            REnc.Shape8.ShiftJis or REnc.Shape8.Double => 2,
-            _ => 4,
-        };
-
     static Value ReadChar(GzipObj gz)
     {
-        while (!gz.Stream.Finished && gz.Stream.Filled < LongestChar(gz.Enc))
+        while (!gz.Stream.Finished && gz.Stream.Filled < gz.Enc.MaxLength)
             ReadMore(gz, Nil);
         if (AtEnd(gz))
         {
@@ -364,7 +355,7 @@ static class GzipFile
             return Nil;
         }
         // as in CRuby, the encoding that the program wants also decides how long the character is
-        var next = gz.Stream.Output[..Math.Min(gz.Stream.Filled, 4)].ToArray();
+        var next = gz.Stream.Output[..Math.Min(gz.Stream.Filled, gz.Enc.MaxLength)].ToArray();
         return Converted(gz, Take(gz, gz.Enc.Len(next, 0, next.Length, out _), null));
     }
 
@@ -475,7 +466,7 @@ static class GzipFile
             searched = Math.Max(most - end.Length + 1, 0);
             ReadMore(gz, Nil);
         }
-        if (size == limit && LongestChar(gz.Enc) > 1 && (gz.Stream.Filled > size || !gz.Stream.Finished))
+        if (size == limit && gz.Enc.MaxLength > 1 && (gz.Stream.Filled > size || !gz.Stream.Finished))
             size = CharEnd(gz, size);
         gz.Line++;
         var line = Read(gz, size, Nil);
@@ -500,7 +491,7 @@ static class GzipFile
             int n = Fill(gz, limit, Nil);
             if (n <= 0)
                 return Nil;
-            n = LongestChar(gz.Enc) > 1 && n >= limit && !AtEnd(gz) ? CharEnd(gz, n) : limit;
+            n = gz.Enc.MaxLength > 1 && n >= limit && !AtEnd(gz) ? CharEnd(gz, n) : limit;
             text = Converted(gz, Take(gz, n, null));
         }
         gz.Line++;

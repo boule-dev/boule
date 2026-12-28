@@ -204,7 +204,7 @@ public static partial class RT
             (c.Name, c.HasTemporaryName) = (null, false);
             return;
         }
-        var n = ToStr(name).ToString();
+        var n = Str(ToStr(name));
         if (n == "")
             throw Err(CArgumentError, "empty class/module name");
         if (n.Split("::").All(x => x == "" || char.IsUpper(x[0]) && PlainName(x)))
@@ -212,15 +212,16 @@ public static partial class RT
         (c.Name, c.HasTemporaryName) = (n, true);
     }
 
+    static bool StartsWithUpper(string name) =>
+        NameText.Shown(name) is not "" and var s
+        && char.GetUnicodeCategory(s, 0) is System.Globalization.UnicodeCategory.UppercaseLetter or System.Globalization.UnicodeCategory.TitlecaseLetter;
+
     static string ConstantName(RClass c, Value name)
     {
         var n = Str(name);
         // the first letter has to be one that has a lower case
         return
-            n.Length > 0
-            && (char.IsUpper(n[0]) || char.GetUnicodeCategory(n, 0) is System.Globalization.UnicodeCategory.UppercaseLetter
-                or System.Globalization.UnicodeCategory.TitlecaseLetter)
-            && n.All(x => x == '_' || x > 127 || char.IsAsciiLetterOrDigit(x))
+            StartsWithUpper(n) && n.All(x => x == '_' || x > 127 || char.IsAsciiLetterOrDigit(x))
             ? n
             : throw NameErr($"wrong constant name {n}", c, name);
     }
@@ -261,7 +262,7 @@ public static partial class RT
 
     internal static bool ConstDefined(RClass c, Value name, bool inherit)
     {
-        var path = name.O is RSymbol ? Str(name) : ToStr(name).ToString();
+        var path = Str(name.O is RSymbol ? name : ToStr(name));
         string[] parts = name.O is RSymbol ? [path] : path.Split("::"); // only a String can be a path
         int first = parts.Length > 1 && parts[0] == "" ? 1 : 0;
         if (first == 1)

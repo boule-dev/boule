@@ -11,7 +11,7 @@ namespace Boule.Runtime;
 [method: CompiledCode(1)]
 public class RubyFrameAttribute(string file, string label, byte[] lines) : Attribute
 {
-    public virtual FrameInfo Info => new(file, label, lines);
+    public virtual FrameInfo Info => new(file, NameText.Restored(label), lines);
 }
 
 /// <summary>The same for a file of the standard library, with its path in there.</summary>
@@ -20,7 +20,7 @@ public sealed class LibraryFrameAttribute(string file, string label, byte[] line
     readonly string label = label;
     readonly byte[] lines = lines;
     readonly string file = file;
-    public override FrameInfo Info => new(RT.InLibrary(file), label, lines);
+    public override FrameInfo Info => new(RT.InLibrary(file), NameText.Restored(label), lines);
 }
 
 /// <summary>Attached to the same classes, except those of the prelude: what `parameters` and `source_location` answer.</summary>
@@ -29,7 +29,7 @@ public sealed class LibraryFrameAttribute(string file, string label, byte[] line
 public sealed class RubySignatureAttribute(int line, string parameters) : Attribute
 {
     public int Line => line;
-    public string Parameters => parameters;
+    public string Parameters => NameText.Restored(parameters);
 }
 
 /// <summary>A block, or a method with a yield, that became part of the method around it. Backtraces still show both.</summary>
@@ -146,7 +146,7 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
             {
                 w.Write7BitEncodedInt(b.Outer + 1);
                 w.Write7BitEncodedInt(b.Line);
-                w.Write(b.Label);
+                w.Write(NameText.Stored(b.Label));
                 w.Write(b.SiteType);
                 w.Write(b.SiteField);
             }
@@ -184,7 +184,7 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
             for (int i = 0; i < all.Length; i++)
             {
                 var (outer, line) = (r.Read7BitEncodedInt() - 1, r.Read7BitEncodedInt());
-                all[i] = new(outer, line, r.ReadString(), r.ReadString(), r.ReadString());
+                all[i] = new(outer, line, NameText.Restored(r.ReadString()), r.ReadString(), r.ReadString());
             }
             syncBlocks = Table();
             asyncBlocks = Table();

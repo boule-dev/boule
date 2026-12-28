@@ -462,7 +462,7 @@ public static partial class RT
                 Write(to, "[...]", true);
             return;
         }
-        var s = (v.O as RString)?.Settled ?? new RString(ToS(v));
+        var s = (v.O as RString)?.Settled ?? NameText.Text(ToS(v));
         if (s.L == 0)
             Write(to, "\n", false);
         else

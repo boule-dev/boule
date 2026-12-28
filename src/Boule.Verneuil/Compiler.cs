@@ -1711,14 +1711,14 @@ public sealed class Compiler
                     library
                         ? typeof(LibraryFrameAttribute).GetConstructors()[0]
                         : Constructor(typeof(RubyFrameAttribute), typeof(string), typeof(string), typeof(byte[])),
-                    [File, info.Item1, info.Item2]
+                    [File, NameText.Stored(label), info.Item2]
                 )
             );
             if (signature != null)
                 t.SetCustomAttribute(
                     new CustomAttributeBuilder(
                         Constructor(typeof(RubySignatureAttribute), typeof(int), typeof(string)),
-                        [signature.Line, signature.Parameters]
+                        [signature.Line, NameText.Stored(signature.Parameters)]
                     )
                 );
         }
@@ -2897,7 +2897,7 @@ sealed partial class Fn
                 }
                 break;
             case SymbolNode x:
-                Sym(System.Text.Encoding.UTF8.GetString(x.unescaped));
+                Sym(Nm(x));
                 break;
             case InterpolatedStringNode { parts: [StringNode first, ..] } x // "a" "b" under # frozen_string_literal: true
                 when (x.Flags & InterpolatedStringNodeFlags.FROZEN) != 0
@@ -3851,7 +3851,13 @@ sealed partial class Fn
 
     void Dead() => Nl();
 
-    static string Nm(Node n) => System.Text.Encoding.UTF8.GetString(((SymbolNode)n).unescaped);
+    string Nm(Node n) =>
+        NameText.Name(
+            ((SymbolNode)n).unescaped,
+            (n.Flags & SymbolFlags.FORCED_BINARY_ENCODING) != 0 ? REnc.Binary
+                : (n.Flags & SymbolFlags.FORCED_UTF8_ENCODING) != 0 ? REnc.Utf8
+                : REnc.Find(C.enc) ?? REnc.Utf8
+        );
 
     void NmE(Node n)
     {
@@ -6770,7 +6776,7 @@ sealed partial class Fn
                         {
                             key = new SymbolNode
                             {
-                                unescaped = System.Text.Encoding.UTF8.GetBytes(nm),
+                                unescaped = RT.SymStr(RSymbol.Get(nm)).Sp.ToArray(),
                             },
                             value = Lv(nm),
                         }

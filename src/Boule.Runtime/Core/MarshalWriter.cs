@@ -216,7 +216,7 @@ public static partial class RT
                 return;
             }
             var text = SymStr(y);
-            var enc = text.Ascii ? null : text.Enc;
+            var enc = text.Ascii || text.Enc == REnc.Binary ? null : text.Enc;
             if (enc != null)
                 Byte('I');
             Byte(':');

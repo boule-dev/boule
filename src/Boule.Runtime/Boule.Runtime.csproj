@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
+    <EmbeddedResource Include="Core/Transcoders.bin" LogicalName="Transcoders.bin" />
     <ProjectReference Include="../Boule.Loupe/Boule.Loupe.csproj" />
     <None Include="prelude.rb" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

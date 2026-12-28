@@ -58,7 +58,7 @@ public sealed class RubyModule
     public static object Symbol(string name)
     {
         _ = RubyEngine.Shared; // symbols need their class
-        return name == null ? null : new RubyValue(RSymbol.Get(name));
+        return name == null ? null : new RubyValue(RSymbol.Get(NameText.Plain(name)));
     }
 
     [StackTraceHidden]

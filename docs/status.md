@@ -12,7 +12,8 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **core/hash** | 552 / 554 (99.6%) |
 | **core/struct** | 168 / 168 (100%) |
 | **core/array** | 2836 / 2884 (98.3%) |
-| **core/string** | 3860 / 3944 (97.9%) |
+| **core/string** | 3900 / 3944 (98.9%) |
+| **core/encoding**, **core/symbol** | 636 / 636 (100%), 267 / 269 (99.3%) |
 | **core/time** | 627 / 643 (97.5%) |
 | **core/env**, **core/dir** | 97.5%, 94.2% |
 | **library/stringio** | 682 / 694 (98.3%) |
@@ -22,10 +23,10 @@ ruby/spec at `b53ba1e`, run with `test/spec/mini_mspec.rb`. The denominator is w
 | **library/zlib**, **library/open3** | 148 / 148, 10 / 10 (100%) |
 | **library/ripper** | 2 / 2 (100%) |
 | **library/logger**, **openstruct**, **timeout**, **tmpdir**, **pp**, **tempfile** | 100%, but tempfile 43 / 45 |
-| **core/marshal** | 499 / 504 (99.0%) |
+| **core/marshal** | 504 / 504 (100%) |
 | **core/set**, **core/data**, **core/math** | 100%, 98.9%, 100% |
 | **core/enumerable** | 473 / 491 (96.3%) |
-| core/regexp, core/symbol, core/rational, core/integer | 89% - 94% |
+| core/regexp, core/rational, core/integer | 89% - 94% |
 | **core/float** | 256 / 261 (98.1%) |
 | core/kernel, core/module, core/complex, core/comparable, core/matchdata, core/exception | 62% - 93% |
 | **core/argf** | 109 / 109 (100%) |
@@ -65,8 +66,11 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   without the options `uid` and `gid`; on macOS `spawn` has no `rlimit_*` options. With `umask:` or `rlimit_*`, and on macOS while `SIGUSR1` is ignored, a shell starts the program: a name given for `$0` is lost, and an emptied environment has `SHLVL`.
 - `exec` raises NotImplementedError in a .NET program that embeds Boule, because it would replace that program. Otherwise it first writes what is still in the buffers of `$stdout` and `$stderr`, which CRuby loses. If it fails, the redirections are undone, which CRuby
   does not do
-- Strings carry an encoding and transcode through .NET. Missing: Encoding::Converter, EUC-TW, Emacs-Mule, UTF-7 and
-  GB18030's four-byte characters
+- All 103 encodings and their conversions are those of CRuby. A few things differ on purpose:
+  - Some steps of a conversion copy characters unchanged, for example those to CESU-8, UTF8-MAC and the encodings of Japanese mobile phones. CRuby loses the first
+    bytes of a character there if it comes in two pieces, as in `"aéa".encode("CESU-8", xml: :text)`. Boule keeps them
+  - `valid_encoding?` looks at the bytes that `encode` made. CRuby takes all of them for valid
+  - `Encoding.default_external` is UTF-8 whatever the locale says. `Encoding.find("locale")` follows the locale
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says
 - Syntax errors and warnings follow CRuby, but without colours on a terminal. An error in code for `eval` lacks the frame of
   `Kernel#eval` in its backtrace. A Symbol literal whose interpolated parts are all literals is only checked when it runs
@@ -147,8 +151,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   `bundler/setup` does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself
 - `Date` and `DateTime`: years up to 10^15 only, beyond them a RangeError
 - `block_given?` works only under its own name, not through `alias`, `send` or `Kernel.block_given?`
-- `Marshal` reads and writes the same data as CRuby. A Symbol that is binary or in another encoding becomes one in UTF-8, because
-  there are no others, and loses bytes that are not UTF-8. The messages of Boule's own exceptions are UTF-8, where some of CRuby's are US-ASCII, so the bytes
+- `Marshal` reads and writes the same data as CRuby. The messages of Boule's own exceptions are UTF-8, where some of CRuby's are US-ASCII, so the bytes
   differ. A `marshal_dump`, `_load` or the like cannot `Fiber.yield`
 - `json` 2.18.3: a `to_json`, `on_load` or `as_json` cannot `Fiber.yield`
 - `zlib` is zlib 1.4 rewritten in C#, and compresses to the same bytes. `GzipReader#each_line` and the other `each` methods without a block remember their
