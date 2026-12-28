@@ -289,9 +289,8 @@ public static partial class RT
                 throw Err(CTypeError, $"wrong argument type {ClassOf(m).Real().Label} (expected Module)");
         foreach (var m in Enumerable.Reverse(modules)) // the first goes in front
         {
-            ClassOf(m).Find(how).Traced().Call1(m, null, to);
-            if (ClassOf(m).Find(done) is { } hook)
-                hook.Traced().Call1(m, null, to);
+            foreach (var name in new[] { how, done })
+                (ClassOf(m).Find(name) ?? MissingOr(m, name, true, false, null)).Traced().Call1(m, null, to);
         }
         return to;
     }
@@ -418,26 +417,26 @@ public static partial class RT
     /// <summary>Takes the place of a method that is not there or cannot be called: method_missing, or an error.</summary>
     static Code MissingOr(Value r, string n, bool fcall, bool vcall, Code hidden)
     {
+        var why =
+            hidden != null ? hidden.V == Vis.Protected ? Missing.Reason.Protected : Missing.Reason.Private
+            : vcall ? Missing.Reason.Variable
+            : Missing.Reason.Undefined;
         var mm = ClassOf(r).Find("method_missing");
         if (mm != null && !IsFirst(mm, CBasic))
-            return new Missing(n, mm);
-        return new NoSuchMethod(n, fcall, vcall, hidden);
+            return new Missing(n, mm, why);
+        return new NoSuchMethod(n, why, fcall);
     }
 
     /// <summary>What a Symbol as a block calls instead of a protected method, whoever calls it.</summary>
     internal static Code NotCallable(Value r, string n, Code hidden) => MissingOr(r, n, false, false, hidden);
 
     /// <summary>Raises when it is called, because the error has the arguments.</summary>
-    sealed class NoSuchMethod(string n, bool fcall, bool vcall, Code hidden) : MN
+    sealed class NoSuchMethod(string n, Missing.Reason why, bool fcall) : MN
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value RawN(Value s, Proc b, Value[] a) => throw Error(s, a);
 
-        internal RubyError Error(Value r, Value[] a) =>
-            hidden != null
-                ? NoMethodErr($"{(hidden.V == Vis.Protected ? "protected" : "private")} method '{n}' called for {Desc(r)}", r, RSymbol.Get(n), a)
-            : vcall ? NameErr($"undefined local variable or method '{n}' for {Desc(r)}", r, RSymbol.Get(n))
-            : NoMethodErr($"undefined method '{n}' for {Desc(r)}", r, RSymbol.Get(n), a, fcall);
+        internal RubyError Error(Value r, Value[] a) => Missing.Error(why, r, n, RSymbol.Get(n), a, fcall);
     }
 
     /// <summary>What super calls if there is nothing to call. It raises when it is called, as the error has the arguments.</summary>
@@ -461,7 +460,7 @@ public static partial class RT
     }
 
     /// <summary>A NameError or NoMethodError that knows what its message is about.</summary>
-    static RubyError NameErr(string message, Value receiver, Value name, RClass c = null)
+    internal static RubyError NameErr(string message, Value receiver, Value name, RClass c = null)
     {
         var e = MkExc(c ?? CNameError, message);
         IvPut(e, "@__name", name);
@@ -469,7 +468,7 @@ public static partial class RT
         return new(e);
     }
 
-    static RubyError NoMethodErr(string message, Value receiver, Value name, Value[] args, bool own = false)
+    internal static RubyError NoMethodErr(string message, Value receiver, Value name, Value[] args, bool own = false)
     {
         var e = NameErr(message, receiver, name, CNoMethodError);
         IvPut(e.Exc, "@__args", new RArray([.. args]));

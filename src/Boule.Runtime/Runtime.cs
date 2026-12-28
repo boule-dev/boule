@@ -2211,32 +2211,55 @@ public sealed class Missing : MN
 {
     readonly string n;
     readonly Code mm;
-    readonly bool bySuper;
+    readonly Reason why;
 
     [ThreadStatic]
-    static bool lastBySuper;
+    static Reason last;
+
+    /// <summary>Why there was nothing to call, for the message of the error.</summary>
+    internal enum Reason : byte
+    {
+        Undefined,
+        Private,
+        Protected,
+        Variable, // or a method: a name alone
+        Super,
+    }
 
     /// <param name="m">The method_missing to call. If null, the one that the object has then.</param>
-    public Missing(string n, Code m, bool bySuper = false)
+    public Missing(string n, Code m)
+        : this(n, m, Reason.Undefined) { }
+
+    internal Missing(string n, Code m, Reason why)
     {
         this.n = n;
         mm = m;
-        this.bySuper = bySuper;
+        this.why = why;
     }
 
-    /// <summary>Whether it was a super that found no method, for the message of the error.</summary>
-    public static bool TakeBySuper()
+    /// <summary>The error of BasicObject#method_missing, if the method_missing of a program calls super.</summary>
+    internal static RubyError Error(Value s, Value name, Value[] a)
     {
-        bool last = lastBySuper;
-        lastBySuper = false;
-        return last;
+        var why = last;
+        last = Reason.Undefined;
+        return Error(why, s, RT.ToS(name), name, a, false);
     }
+
+    internal static RubyError Error(Reason why, Value s, string n, Value name, Value[] a, bool fcall) =>
+        why switch
+        {
+            Reason.Variable => RT.NameErr($"undefined local variable or method '{n}' for {RT.Desc(s)}", s, name),
+            Reason.Private => RT.NoMethodErr($"private method '{n}' called for {RT.Desc(s)}", s, name, a),
+            Reason.Protected => RT.NoMethodErr($"protected method '{n}' called for {RT.Desc(s)}", s, name, a),
+            Reason.Super => RT.NoMethodErr($"super: no superclass method '{n}' for {RT.Desc(s)}", s, name, a),
+            _ => RT.NoMethodErr($"undefined method '{n}' for {RT.Desc(s)}", s, name, a, fcall),
+        };
 
     Code For(Value s) => WithTrace(mm ?? ClassOf(s).Find("method_missing"), false);
 
     Value[] A(Value[] a)
     {
-        lastBySuper = bySuper;
+        last = why;
         return RT.Joined([RSymbol.Get(n)], a);
     }
 
@@ -5030,7 +5053,7 @@ public static partial class RT
                 $"self has wrong type to call super in this context: {ClassOf(self).Real().Label} (expected {Inspect(owner)})"
             );
         if (ClassOf(self).Find("method_missing") is { } mm && !IsFirst(mm, CBasic))
-            return new Missing(home.Name, mm, true);
+            return new Missing(home.Name, mm, Missing.Reason.Super);
         return new NoSuperMethod(home.Name);
     }
 

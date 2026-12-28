@@ -78,3 +78,17 @@ end
 b = binding
 b.eval("[1]") << 2
 p b.eval("[1]"), b.eval("q = 5"), b.eval("5"), b.eval("q"), b.local_variables.size
+
+### nesting_of_binding
+module N1
+  Y = 1
+end
+class N2
+  Z = 1
+  class N3
+    include N1
+    Object.new.instance_eval { $b = binding }
+    p ::Module.nesting, ::Module.constants.include?(:Z)
+  end
+end
+p $b.eval("::Module.nesting"), $b.eval("Module.nesting.find { |m| m.const_defined?('Y') }"), $b.eval("::Module.constants.include?(:Z)")

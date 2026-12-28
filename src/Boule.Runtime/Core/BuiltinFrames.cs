@@ -17,6 +17,7 @@ static class BuiltinFrames
     [
         "Kernel#raise", "Kernel#fail", "Kernel#caller", "Kernel#caller_locations", "Kernel#__method__", "Kernel#__callee__", "Kernel#__dir__",
         "Kernel#binding", "Class#new", "IO.new", "Module#const_missing", "Thread#backtrace", "Thread#backtrace_locations",
+        "BasicObject#method_missing",
     ];
 
     /// <summary>Methods that CRuby has in another place.</summary>
