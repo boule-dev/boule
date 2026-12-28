@@ -7,7 +7,7 @@ namespace Boule.Runtime;
 /// What the system knows about a file. On Linux it comes from statx, on macOS from stat: .NET cannot tell a device from a file, nor why there is nothing, and
 /// has no numbers of owners, links and devices. On Windows it comes from GetFileInformationByHandle, and from .NET where that is not allowed.
 /// </summary>
-public sealed partial class FileStatus
+public sealed unsafe partial class FileStatus
 {
     // kinds of files, as in st_mode
     public const int Pipe = 0x1000,
@@ -94,10 +94,10 @@ public sealed partial class FileStatus
         EmptyPath = 0x1000; // AT_EMPTY_PATH: the descriptor itself
 
     [LibraryImport("libc", EntryPoint = "statx", SetLastError = true)]
-    private static partial int UnixStatus(int directory, [MarshalUsing(typeof(RawText))] string path, int flags, uint wanted, out Statx status);
+    private static partial int UnixStatus(int directory, [MarshalUsing(typeof(RawText))] string path, int flags, uint wanted, Statx* status);
 
     [LibraryImport("libc", EntryPoint = "statx", SetLastError = true)]
-    private static partial int UnixStatus(Descriptor file, [MarshalUsing(typeof(RawText))] string path, int flags, uint wanted, out Statx status);
+    private static partial int UnixStatus(Descriptor file, [MarshalUsing(typeof(RawText))] string path, int flags, uint wanted, Statx* status);
 
     /// <summary>The struct stat of macOS, with 64 bits for the number of a file.</summary>
     [StructLayout(LayoutKind.Explicit, Size = 144)]
@@ -150,16 +150,16 @@ public sealed partial class FileStatus
     static readonly bool onArm = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
     [LibraryImport("libc", EntryPoint = "stat", SetLastError = true)]
-    private static partial int MacStatus([MarshalUsing(typeof(RawText))] string path, out MacStat status);
+    private static partial int MacStatus([MarshalUsing(typeof(RawText))] string path, MacStat* status);
 
     [LibraryImport("libc", EntryPoint = "stat$INODE64", SetLastError = true)]
-    private static partial int MacStatusOnIntel([MarshalUsing(typeof(RawText))] string path, out MacStat status);
+    private static partial int MacStatusOnIntel([MarshalUsing(typeof(RawText))] string path, MacStat* status);
 
     [LibraryImport("libc", EntryPoint = "lstat", SetLastError = true)]
-    private static partial int MacLinkStatus([MarshalUsing(typeof(RawText))] string path, out MacStat status);
+    private static partial int MacLinkStatus([MarshalUsing(typeof(RawText))] string path, MacStat* status);
 
     [LibraryImport("libc", EntryPoint = "lstat$INODE64", SetLastError = true)]
-    private static partial int MacLinkStatusOnIntel([MarshalUsing(typeof(RawText))] string path, out MacStat status);
+    private static partial int MacLinkStatusOnIntel([MarshalUsing(typeof(RawText))] string path, MacStat* status);
 
     [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
     private static partial int MacStatus(Descriptor file, out MacStat status);
@@ -200,14 +200,26 @@ public sealed partial class FileStatus
     /// <param name="follow">Whether to look at what a symbolic link points to.</param>
     public static FileStatus Of(string path, bool follow = true) =>
         OperatingSystem.IsLinux()
-            ? From(UnixStatus(CurrentDirectory, path, follow ? 0 : NoFollow, BasicParts | Birth, out var status), status)
+            ? OfLinux(path, follow)
             : OperatingSystem.IsMacOS() ? OfMac(path, follow)
             : OfWindows(path, follow);
 
     public static FileStatus Of(Descriptor file) =>
         OperatingSystem.IsWindows() ? OfWindows(file) :
         OperatingSystem.IsMacOS() ? FromMac(onArm ? MacStatus(file, out var mac) : MacStatusOnIntel(file, out mac), mac)
-        : From(UnixStatus(file, "", EmptyPath, BasicParts | Birth, out var status), status);
+        : OfLinux(file);
+
+    static FileStatus OfLinux(string path, bool follow)
+    {
+        Statx status;
+        return From(UnixStatus(CurrentDirectory, path, follow ? 0 : NoFollow, BasicParts | Birth, &status), status);
+    }
+
+    static FileStatus OfLinux(Descriptor file)
+    {
+        Statx status;
+        return From(UnixStatus(file, "", EmptyPath, BasicParts | Birth, &status), status);
+    }
 
     static FileStatus From(int result, in Statx s) =>
         result != 0
@@ -236,8 +248,8 @@ public sealed partial class FileStatus
     {
         MacStat status;
         int result = follow
-            ? onArm ? MacStatus(path, out status) : MacStatusOnIntel(path, out status)
-            : onArm ? MacLinkStatus(path, out status) : MacLinkStatusOnIntel(path, out status);
+            ? onArm ? MacStatus(path, &status) : MacStatusOnIntel(path, &status)
+            : onArm ? MacLinkStatus(path, &status) : MacLinkStatusOnIntel(path, &status);
         return FromMac(result, status);
     }
 

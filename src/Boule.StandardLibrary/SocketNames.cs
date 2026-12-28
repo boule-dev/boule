@@ -214,13 +214,13 @@ static unsafe partial class Sockets
         void Ask()
         {
             const int room = 1025; // NI_MAXHOST
-            byte* a = stackalloc byte[room],
-                b = stackalloc byte[room];
-            fixed (byte* at = given)
+            fixed (byte* at = given, a = new byte[room], b = new byte[room])
+            {
                 failure = UnixNames(at, given.Length, a, room, b, room, flags);
-            error = LastError();
-            if (failure == 0)
-                (host, service) = (CText(a), CText(b));
+                error = LastError();
+                if (failure == 0)
+                    (host, service) = (CText(a), CText(b));
+            }
         }
         if ((flags & numericHost) != 0)
             Ask();

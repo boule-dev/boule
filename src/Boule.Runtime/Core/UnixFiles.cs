@@ -9,7 +9,8 @@ namespace Boule.Runtime;
 /// </summary>
 static unsafe partial class UnixFiles
 {
-    const int TooSmall = 34; // ERANGE
+    const int TooSmall = 34, // ERANGE
+        Usual = 512; // bytes that are enough for most paths
 
     static readonly bool mac = OperatingSystem.IsMacOS(),
         intelMac = mac && RuntimeInformation.ProcessArchitecture != Architecture.Arm64;
@@ -80,31 +81,26 @@ static unsafe partial class UnixFiles
     /// <summary>The same, or null if it cannot be found, such as when it has been deleted.</summary>
     public static string FindCurrentDirectory()
     {
-        const int usual = 512;
-        byte* small = stackalloc byte[usual];
-        if (getcwd(small, usual) != null)
-            return RawText.Of(small);
-        for (int size = usual * 8; Marshal.GetLastPInvokeError() == TooSmall; size *= 2)
-            fixed (byte* large = new byte[size])
-                if (getcwd(large, (nuint)size) != null)
-                    return RawText.Of(large);
+        int size = Usual;
+        do
+        {
+            fixed (byte* text = new byte[size])
+                if (getcwd(text, (nuint)size) != null)
+                    return RawText.Of(text);
+            size *= 4;
+        } while (Marshal.GetLastPInvokeError() == TooSmall);
         return null;
     }
 
     /// <summary>What a symbolic link points to, or null if it is not one.</summary>
     public static string LinkTarget(string path)
     {
-        const int usual = 512;
-        byte* small = stackalloc byte[usual];
-        nint length = readlink(path, small, usual);
-        if (length < usual)
-            return length < 0 ? null : RawText.Of(new ReadOnlySpan<byte>(small, (int)length));
-        for (int size = usual * 8; ; size *= 2)
-            fixed (byte* large = new byte[size])
+        for (int size = Usual; ; size *= 4)
+            fixed (byte* text = new byte[size])
             {
-                length = readlink(path, large, (nuint)size);
+                nint length = readlink(path, text, (nuint)size);
                 if (length < size)
-                    return length < 0 ? null : RawText.Of(new ReadOnlySpan<byte>(large, (int)length));
+                    return length < 0 ? null : RawText.Of(new ReadOnlySpan<byte>(text, (int)length));
             }
     }
 

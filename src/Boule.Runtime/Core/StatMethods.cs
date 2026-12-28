@@ -74,7 +74,7 @@ public static partial class RT
         public static partial int mkfifo([MarshalUsing(typeof(RawText))] string path, uint mode);
 
         [LibraryImport("libc", SetLastError = true)]
-        public static partial int utimensat(int directory, [MarshalUsing(typeof(RawText))] string path, Moment[] times, int flags);
+        public static unsafe partial int utimensat(int directory, [MarshalUsing(typeof(RawText))] string path, Moment* times, int flags);
 
         [DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         public static extern bool CreateHardLinkW(string name, string existing, nint unused);
@@ -264,7 +264,14 @@ public static partial class RT
         if (!OperatingSystem.IsWindows())
             return ToFiles(
                 a[2..],
-                path => NativeFile.utimensat(NativeFile.CurrentDirectory, path, times, follow ? 0 : NativeFile.NoFollow)
+                path =>
+                {
+                    unsafe
+                    {
+                        fixed (NativeFile.Moment* first = times)
+                            return NativeFile.utimensat(NativeFile.CurrentDirectory, path, first, follow ? 0 : NativeFile.NoFollow);
+                    }
+                }
             );
         DateTime At(int n) =>
             times == null ? DateTime.UtcNow : DateTime.UnixEpoch.AddSeconds(times[n].Seconds).AddTicks(times[n].Nanoseconds / 100);

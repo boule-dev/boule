@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Boule.Runtime;
@@ -179,6 +180,7 @@ public class UnixStream(Descriptor file, FileAccess access) : Stream
     static Waiting NumberOf(Descriptor alarm) =>
         new() { File = alarm == null ? -1 : alarm.Number, Events = Readable }; // poll passes over negative numbers
 
+    [MethodImpl(MethodImplOptions.NoInlining)] // because of `fixed`: the callers have stackalloc
     static unsafe int Poll(Span<Waiting> files, int milliseconds)
     {
         if (OperatingSystem.IsMacOS())
@@ -197,7 +199,7 @@ public class UnixStream(Descriptor file, FileAccess access) : Stream
     /// The same for macOS with select, as in CRuby. Its poll does not tell about the end of a named pipe, has one answer for a descriptor that
     /// is there twice, and cannot wait for some devices.
     /// </summary>
-    static unsafe int Select(Span<Waiting> files, int milliseconds)
+    static int Select(Span<Waiting> files, int milliseconds)
     {
         const int bits = 32,
             enough = 96, // words on the stack, for 1024 descriptors
@@ -218,11 +220,7 @@ public class UnixStream(Descriptor file, FileAccess access) : Stream
             for (int kind = 0; kind < kinds.Length; kind++)
                 if (file.File >= 0 && (file.Events & kinds[kind]) != 0)
                     sets[kind * words + file.File / bits] |= 1u << file.File % bits;
-        var time = stackalloc long[2]; // struct timeval, whose second part has 32 bits
-        (time[0], time[1]) = (milliseconds / 1000, milliseconds % 1000 * 1000);
-        int result;
-        fixed (uint* first = sets)
-            result = MacSelect(count, first, first + words, first + 2 * words, milliseconds < 0 ? null : time);
+        int result = Select(count, sets, words, milliseconds);
         int error = result < 0 ? Marshal.GetLastPInvokeError() : 0;
         if (result == 0 || error != 0 && error != badDescriptor)
             return result;
@@ -241,6 +239,14 @@ public class UnixStream(Descriptor file, FileAccess access) : Stream
                 ready++;
         }
         return ready;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)] // because of `fixed`: the caller has stackalloc
+    static unsafe int Select(int count, Span<uint> sets, int words, int milliseconds)
+    {
+        (long Seconds, long Microseconds) time = (milliseconds / 1000, milliseconds % 1000 * 1000); // struct timeval, whose second part has 32 bits
+        fixed (uint* first = sets)
+            return MacSelect(count, first, first + words, first + 2 * words, milliseconds < 0 ? null : (long*)&time);
     }
 
     /// <summary>
