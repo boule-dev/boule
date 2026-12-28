@@ -13,14 +13,14 @@ sealed partial class Fn
         leaves; // the value of a break in a block
 
     /// <summary>
-    /// Whether a method of a file that mentions TracePoint gets probes before a TracePoint is on: because it may run already when that happens,
+    /// Whether a method of a file that mentions TracePoint or set_trace_func gets probes before a TracePoint is on: because it may run already when that happens,
     /// or because it makes a Proc that can be a target. The others get them when they are looked up, and are as fast as in other files until then.
     /// </summary>
     internal static bool NeedsProbesAtOnce(Node n)
     {
         bool found =
             n is ConstantReadNode { name: "TracePoint" } or ConstantPathNode { name: "TracePoint" } or LambdaNode
-                or CallNode { name: "enable" or "disable" }
+                or CallNode { name: "enable" or "disable" or "set_trace_func" }
                 or CallNode { name: "proc" or "lambda" or "new" or "define_method", block: BlockNode };
         n.Kids(k => found = found || NeedsProbesAtOnce(k));
         return found;
