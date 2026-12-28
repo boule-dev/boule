@@ -4337,6 +4337,16 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value ArrLit(Value[] a) => new RArray(a);
 
+    /// <param name="numbers">two characters for each, the lower 16 bits first</param>
+    [CompiledCode]
+    public static Value IntArrLit(string numbers)
+    {
+        var all = new Value[numbers.Length / 2];
+        for (int i = 0; i < all.Length; i++)
+            all[i] = (long)(numbers[2 * i] | numbers[2 * i + 1] << 16);
+        return new RArray(all);
+    }
+
     [CompiledCode(1)]
     public static Value RangeLit(Value a, Value b, bool e)
     {

@@ -3186,6 +3186,14 @@ sealed partial class Fn
             case EmbeddedVariableNode x:
                 E(x.variable);
                 break;
+            // data for the DLL instead of code for the JIT: the parsers that Ragel generates have tables of 200,000 numbers
+            case ArrayNode { elements.Length: >= 16 } x when Array.TrueForAll(x.elements, IsSmallInteger):
+                g.Emit(
+                    Ldstr,
+                    string.Concat(x.elements.Select(e => (int)((IntegerNode)e).value).SelectMany(i => new[] { (char)i, (char)(i >> 16) }))
+                );
+                R("IntArrLit");
+                break;
             case ArrayNode x:
                 Args(pieces?.Divided(x) ?? x.elements);
                 R("ArrLit");
@@ -4978,6 +4986,8 @@ sealed partial class Fn
         L(l);
         R("KwArgs");
     }
+
+    static bool IsSmallInteger(Node n) => n is IntegerNode x && x.value >= int.MinValue && x.value <= int.MaxValue;
 
     static bool IsLit(Node n) =>
         n is NilNode or IntegerNode or FloatNode or SymbolNode or TrueNode or FalseNode or SelfNode;

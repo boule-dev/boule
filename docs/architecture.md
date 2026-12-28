@@ -975,6 +975,9 @@ for a million rounds.
 Code that is only a literal, or an Array of them, is not compiled: `CompileEval` gives the value itself. Not while a TracePoint waits for lines. Data that was written as Ruby code has thousands of these.
 `it` and `_1` are in the scope's names too, but `Scope.IsImplicit` keeps them apart from variables.
 
+An Array of 16 or more Integers of at most 32 bits is a string in the DLL, from which `IntArrLit` makes a new Array each time. As code, the tables of the parsers in the gem mail, 400,000 numbers, took the JIT
+half of the time that Rails needs to start from a DLL. Arrays of other literals stay code: in the gems of Rails they have 9,000 elements in all.
+
 ## Coverage
 
 `coverage` is in C# (`CoveredFile`), without a cost for programs that do not use it: a file that is loaded while `Coverage` is set up is compiled with calls that count, and not with
