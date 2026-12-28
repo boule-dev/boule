@@ -3030,19 +3030,22 @@ class << Process
   end
 end
 module ObjectSpace
-  def self.each_object(c = nil, &b)
-    return to_enum(:each_object, c) unless b
-    raise NotImplementedError, "ObjectSpace.each_object only finds classes and modules" if c.nil?
-    found = __classes(c)
+  def self.each_object(*c, &b)
+    ::Kernel.raise ArgumentError, "wrong number of arguments (given #{c.size}, expected 0..1)" if c.size > 1
+    return to_enum(:each_object, *c) unless b
+    found = __classes(c.empty? ? Object : c[0])
     found.each(&b)
     found.size
   end
+  private def each_object(...) = ObjectSpace.each_object(...)
   class WeakMap
-    def __each; raise LocalJumpError, "no block given" unless block_given?; __pairs.each { |k, v| yield k, v }; self; end
-    def each(&b); __each(&b); end
-    def each_pair(&b); __each(&b); end
-    def each_key; raise LocalJumpError, "no block given" unless block_given?; keys.each { |k| yield k }; self; end
-    def each_value; raise LocalJumpError, "no block given" unless block_given?; values.each { |v| yield v }; self; end
+    # without a block, an empty one raises no error
+    def __check(block) = block || size == 0 || raise(LocalJumpError, "no block given")
+    private :__check
+    def each(&b); __check(b); __pairs.each { |k, v| yield k, v }; self; end
+    alias each_pair each
+    def each_key(&b); __check(b); keys.each { |k| yield k }; self; end
+    def each_value(&b); __check(b); values.each { |v| yield v }; self; end
     def delete(k)
       return block_given? ? yield(k) : nil unless key?(k)
       v = self[k]

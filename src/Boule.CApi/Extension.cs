@@ -201,6 +201,21 @@ unsafe class Extension : ExtensionCode
         }
     }
 
+    internal override long SizeOf(nint function, nint data)
+    {
+        CallFrame.Enter(null, null);
+        Handles.Enter(this);
+        try
+        {
+            return Any(function, 1, data);
+        }
+        finally
+        {
+            Handles.Exit();
+            CallFrame.Exit();
+        }
+    }
+
     // While C is running and has called the API, which calls C at once: it is still the same call
 
     internal long Call(nint function, long a) => Any(function, 1, a);

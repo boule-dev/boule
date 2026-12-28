@@ -22,15 +22,22 @@ static class Finalizers
     static readonly BlockingCollection<(Value Block, long Id)> due = [];
     static int started;
 
-    public static void Add(RBasic o, Value block)
+    /// <returns>The one that is there, if it is equal.</returns>
+    public static Value Add(RBasic o, Value block)
     {
         RT.Threads = true;
         if (Interlocked.Exchange(ref started, 1) == 0)
             new Thread(Run) { IsBackground = true, Name = "Ruby finalizers" }.Start();
         var blocks = watched.GetValue(o, static o => new(RT.IdOf(o))).Blocks;
+        Value[] before;
         lock (blocks)
-            if (!blocks.Exists(b => b.O == block.O))
-                blocks.Add(block);
+            before = [.. blocks];
+        foreach (var known in before)
+            if (known.O == block.O || RT.Truthy(RT.Send(known, "==", block)))
+                return known;
+        lock (blocks)
+            blocks.Add(block);
+        return block;
     }
 
     /// <summary>For dup and clone.</summary>
@@ -90,8 +97,7 @@ public static partial class RT
             var call = a.Length > 1 ? a[1] : b ?? throw Err(CArgumentError, "tried to create Proc object without a block");
             if (!Responds(call, "call"))
                 throw Err(CArgumentError, $"wrong type argument {ClassOf(call).Name} (should be callable)");
-            Finalizers.Add(Watched(a[0]), call);
-            return new RArray([0, call]);
+            return new RArray([0, Finalizers.Add(Watched(a[0]), call)]);
         });
         DA(space, "undefine_finalizer", 1, 1, (s, b, a) =>
         {

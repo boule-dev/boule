@@ -33,6 +33,19 @@ sealed unsafe class DataObject(RClass c) : RObject(c)
     /// <summary>The extension that they belong to: the one that made this object.</summary>
     internal readonly ExtensionCode Code = Handles.Code;
 
+    /// <summary>What its type says about it (dsize).</summary>
+    public override long SizeOutside
+    {
+        get
+        {
+            if (Slot == null || (Api.DataType*)Layout.TypeOf(Slot) is var type && (type == null || type->Size == 0) || Layout.DataOf(Slot) is 0)
+                return 0;
+            long size = Code.SizeOf(type->Size, Layout.DataOf(Slot));
+            GC.KeepAlive(this);
+            return size;
+        }
+    }
+
     // dfree is code of the extension, which runs on the threads of the program and not on this one
     ~DataObject()
     {

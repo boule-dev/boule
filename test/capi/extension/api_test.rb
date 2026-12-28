@@ -164,6 +164,8 @@ t { T.as_other(c) }
 t { T.as_other(5) }
 t { T.as_parent(T.other_new) }
 t { Class.new(T::Counter).new.add }
+require "objspace"
+t { c = T::Counter.new; size = ObjectSpace.memsize_of(c); 3.times { c.add }; ObjectSpace.memsize_of(c) - size } # its type tells the size
 t { T::Counter.allocate.add }
 t { T::Counter.instance_method(:add).bind_call(Object.new) }
 t { c.add(1) }
