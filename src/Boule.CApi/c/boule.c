@@ -156,7 +156,11 @@ VALUE boule_call_method(void *f, int arity, int argc, const VALUE *a, VALUE self
 
 /* Calls a function whatever arguments and result it has: those that are too many are left out, and missing ones are 0, as on a real machine. There is an
    empty function of each type to compare with, since only Rilica's table knows the type of f. */
+#ifdef BOULE_NATIVE /* the machine does as is said above by itself */
+#define boule_same_type(f, g) 1
+#else
 int boule_same_type(void *f, void *g);
+#endif
 #define TYPES(X) \
   X(0, (void), ()) \
   X(1, (VALUE x), (a[0])) \
@@ -182,6 +186,9 @@ VALUE boule_call_any(void *f, int n, const VALUE *given)
 {
   VALUE a[6] = {0};
   for (int i = 0; i < n && i < 6; i++) a[i] = given[i];
+#ifdef BOULE_NATIVE
+  return ((VALUE (*)(VALUE, VALUE, VALUE, VALUE, VALUE, VALUE))f)(a[0], a[1], a[2], a[3], a[4], a[5]);
+#endif
   switch (n) { /* the usual ones first */
     case 1: if (boule_same_type(f, value_1)) return ((VALUE (*)(VALUE))f)(a[0]); break;
     case 2: if (boule_same_type(f, value_2)) return ((VALUE (*)(VALUE, VALUE))f)(a[0], a[1]); break;

@@ -3,9 +3,11 @@
 #define BOULE_RARRAY_H
 #include_next <ruby/internal/core/rarray.h>
 
+RBIMPL_SYMBOL_EXPORT_BEGIN()
 long boule_ary_len(VALUE);
 /* A copy that lives until C returns to Ruby. What is written into it does not reach the Array. */
 const VALUE *boule_ary_ptr(VALUE);
+RBIMPL_SYMBOL_EXPORT_END()
 static inline int boule_ary_lenint(VALUE a) { return rb_long2int(boule_ary_len(a)); }
 
 #undef RARRAY_LEN

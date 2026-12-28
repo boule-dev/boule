@@ -12,16 +12,20 @@ namespace Boule.CApi;
 /// static methods of its class Exports. It calls <see cref="Api"/> directly. After the end of the assembly, the file has the two of Rilica that it needs
 /// (lib/boule/link_extension.rb writes them).
 /// </summary>
-sealed unsafe class Extension : ExtensionCode
+unsafe class Extension : ExtensionCode
 {
     readonly delegate*<void*, int, int, void*, long, long> method;
     readonly delegate*<void*, long, long, int, void*, long, long> block;
     readonly delegate*<void*, void*, void> data;
     readonly delegate*<void*, int, void*, long> any;
+    readonly nint start,
+        initialize;
     readonly FieldInfo tableField;
     int* table;
 
-    Extension(Type exports)
+    protected Extension() { }
+
+    Extension(Type exports, string name)
     {
         method = (delegate*<void*, int, int, void*, long, long>)Function(exports, "boule_call_method");
         block = (delegate*<void*, long, long, int, void*, long, long>)Function(exports, "boule_call_block");
@@ -30,6 +34,8 @@ sealed unsafe class Extension : ExtensionCode
         if (exports.GetMethod("boule_call_any") != null)
             any = (delegate*<void*, int, void*, long>)Function(exports, "boule_call_any");
         tableField = exports.Assembly.GetType(exports.Namespace + ".State")?.GetField("Table", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+        start = Function(exports, "boule_start");
+        initialize = Function(exports, "Init_" + name);
     }
 
     static nint Function(Type exports, string name)
@@ -41,18 +47,11 @@ sealed unsafe class Extension : ExtensionCode
     /// <summary>Runs Init_x. If the file is no extension that works with this Boule, that is a LoadError: gems then use Ruby code instead.</summary>
     public static void Load(string file)
     {
-        nint start,
-            initialize;
         Extension code;
         try
         {
-            LoadNeeded(file);
-            RT.AfterChdir ??= ChangeDirectory;
-            var exports = new Context(file).LoadFromAssemblyPath(file).GetExportedTypes().FirstOrDefault(t => t.Name == "Exports")
-                ?? throw new BadImageFormatException("it is no extension for Boule");
-            code = new Extension(exports);
-            start = Function(exports, "boule_start");
-            initialize = Function(exports, "Init_" + Path.GetFileName(file)[..^".so.dll".Length]);
+            var name = Path.GetFileName(file)[..^".so.dll".Length];
+            code = NativeExtension.Is(file) ? NativeExtension.Open(file, name) : Open(file, name);
         }
         catch (Exception e) when (IsBroken(e))
         {
@@ -62,8 +61,7 @@ sealed unsafe class Extension : ExtensionCode
         Handles.Enter(code);
         try
         {
-            ((delegate*<void>)start)();
-            ((delegate*<void>)initialize)();
+            code.Start();
         }
         catch (Exception e) when (IsBroken(e))
         {
@@ -76,9 +74,35 @@ sealed unsafe class Extension : ExtensionCode
         }
     }
 
+    static Extension Open(string file, string name)
+    {
+        LoadNeeded(file);
+        RT.AfterChdir ??= ChangeDirectory;
+        var exports = new Context(file).LoadFromAssemblyPath(file).GetExportedTypes().FirstOrDefault(t => t.Name == "Exports")
+            ?? throw new BadImageFormatException("it is no extension for Boule");
+        return new Extension(exports, name);
+    }
+
+    internal virtual void Start()
+    {
+        ((delegate*<void>)start)();
+        ((delegate*<void>)initialize)();
+    }
+
+    // How a function of C is called. One that is machine code has another way
+
+    protected virtual long Method(nint f, int arity, int n, long* a, long self) => method((void*)f, arity, n, a, self);
+
+    protected virtual long Block(nint f, long first, long about, int n, long* a, long given) => block((void*)f, first, about, n, a, given);
+
+    protected virtual long Any(nint f, int n, long* a) =>
+        any != null ? any((void*)f, n, a) : n == 1 ? method((void*)f, 0, 0, null, a[0]) : method((void*)f, n - 1, n - 1, a + 1, a[0]);
+
+    protected virtual void Data(nint f, nint at) => data((void*)f, (void*)at);
+
     /// <summary>Not an assembly, one that is missing, or a function that Boule does not have.</summary>
     static bool IsBroken(Exception e) =>
-        e is BadImageFormatException or IOException or UnauthorizedAccessException or TypeLoadException or MissingMemberException or OverflowException
+        e is BadImageFormatException or DllNotFoundException or IOException or UnauthorizedAccessException or TypeLoadException or MissingMemberException or OverflowException
         || e is TypeInitializationException or TargetInvocationException && IsBroken(e.InnerException);
 
     static RubyError Broken(Exception e, string file) => RT.Err(RT.CLoadError, $"{e.Message} - {file}");
@@ -144,7 +168,7 @@ sealed unsafe class Extension : ExtensionCode
         }
     }
 
-    internal override void Call(nint function, nint at) => data((void*)function, (void*)at);
+    internal override void Call(nint function, nint at) => Data(function, at);
 
     /// <summary>For ruby_vm_at_exit.</summary>
     internal void Run(nint function)
@@ -153,7 +177,7 @@ sealed unsafe class Extension : ExtensionCode
         Handles.Enter(this);
         try
         {
-            data((void*)function, null);
+            Data(function, 0);
         }
         finally
         {
@@ -178,11 +202,11 @@ sealed unsafe class Extension : ExtensionCode
     long Any(nint function, int n, long a, long b = 0, long c = 0)
     {
         var all = stackalloc long[] { a, b, c };
-        return any != null ? any((void*)function, n, all) : n == 1 ? method((void*)function, 0, 0, null, a) : method((void*)function, n - 1, n - 1, all + 1, a);
+        return Any(function, n, all);
     }
 
     /// <summary>The table of Rilica has 16 bytes for each function: the address and the number of its type.</summary>
-    internal bool SameType(long function, long other)
+    internal virtual bool SameType(long function, long other)
     {
         if (table == null) // it is filled when the first function runs
             table = (int*)(nint)tableField.GetValue(null);
@@ -203,7 +227,7 @@ sealed unsafe class Extension : ExtensionCode
             var frame = CallFrame.Current;
             (frame.Home, frame.Named) = (home, named);
             long receiver = frame.Self = Api.ToC(self);
-            return Api.ToRuby(home is CMethod { Cast: true } ? Cast(function, arity, a.Length, values, receiver) : method((void*)function, arity, a.Length, values, receiver));
+            return Api.ToRuby(home is CMethod { Cast: true } ? Cast(function, arity, a.Length, values, receiver) : Method(function, arity, a.Length, values, receiver));
         }
         finally
         {
@@ -223,7 +247,7 @@ sealed unsafe class Extension : ExtensionCode
             all[0] = self;
             new ReadOnlySpan<long>(values, n).CopyTo(new Span<long>(all + 1, n));
         }
-        return any((void*)function, arity == -1 ? 3 : n + 1, all);
+        return Any(function, arity == -1 ? 3 : n + 1, all);
     }
 
     [SkipLocalsInit]
@@ -237,7 +261,7 @@ sealed unsafe class Extension : ExtensionCode
             var values = stackalloc long[a.Length + 1];
             Convert(a, values);
             long first = a.Length > 0 ? values[0] : Api.ToC(RT.Nil);
-            return Api.ToRuby(block((void*)function, first, about, a.Length, values, Api.ToC(given == null ? RT.Nil : (Value)given)));
+            return Api.ToRuby(Block(function, first, about, a.Length, values, Api.ToC(given == null ? RT.Nil : (Value)given)));
         }
         finally
         {

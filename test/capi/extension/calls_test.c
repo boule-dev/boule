@@ -346,6 +346,9 @@ static VALUE splat(VALUE self, VALUE v) { return rb_yield_splat(v); }
 static VALUE member(VALUE self, VALUE o) { return rb_struct_getmember(o, rb_intern("nothing")); }
 static VALUE includes(VALUE self, VALUE c, VALUE m) { rb_include_module(c, m); return Qnil; }
 
+/* a C function for every other call */
+static VALUE through_c(VALUE self, VALUE n) { return rb_funcall(self, rb_intern("through_ruby"), 1, n); }
+
 #define DEFINE(name, arity) rb_define_module_function(module, #name, name, arity)
 
 void Init_calls_test(void)
@@ -370,5 +373,5 @@ void Init_calls_test(void)
   DEFINE(cast_ensure, 2); DEFINE(cast_rescue, 1); DEFINE(cast_protect, 1); DEFINE(cast_foreach, 1); DEFINE(cast_block, 1);
   rb_define_module_function(module, "constant", (VALUE (*)(VALUE))constant, 0);
   DEFINE(errinfo, 0); DEFINE(reraises, 1); DEFINE(errinfo_inside, 2); DEFINE(second_error, 2);
-  DEFINE(prefixes, 2); DEFINE(pointers, 0); DEFINE(splat, 1); DEFINE(member, 1); DEFINE(includes, 2);
+  DEFINE(prefixes, 2); DEFINE(pointers, 0); DEFINE(splat, 1); DEFINE(member, 1); DEFINE(includes, 2); DEFINE(through_c, 1);
 }

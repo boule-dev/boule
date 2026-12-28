@@ -201,6 +201,23 @@ end
 t { T.check_call(OnlyMissing.new, :to_str) }
 t { T.check_call(OnlyMissing.new, :to_int) }
 t { T.converts(OnlyMissing.new) }
+
+def T.through_ruby(n) = n == 0 ? raise("at the end") : through_c(n - 1)
+t { T.through_c(3) }
+begin
+  T.through_c(3)
+rescue => e
+  # CRuby lists the C functions too, Boule does not
+  p e.backtrace.grep(/through_ruby/).size
+end
+t { T.through_c(1500) }
+t { catch(:done) { T.define_singleton_method(:through_ruby) { |n| n == 0 ? throw(:done, 5) : through_c(n - 1) }; T.through_c(1500) } }
+def T.through_ruby(n) = through_c(n)
+begin # this takes minutes when the error gets slower with every C function that it leaves
+  T.through_c(0)
+rescue SystemStackError => e
+  p e.class
+end
 $stdout.sync = false
 $stdout.write "buffered, "
 at_exit { puts "at_exit" }

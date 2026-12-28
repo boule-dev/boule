@@ -1,0 +1,124 @@
+using System.Runtime.InteropServices;
+using Boule.Runtime;
+
+namespace Boule.CApi;
+
+/// <summary>
+/// A C extension that is machine code, together with c/boule.c, c/native.c and c/native_api.c: for gems that need libraries of the system or C++. The file has the same
+/// name as one that is IL. It calls <see cref="Api"/> through <see cref="NativeApi"/>.
+/// </summary>
+sealed unsafe class NativeExtension : Extension
+{
+    readonly delegate* unmanaged<nint, int, int, long*, long, int*, long> method;
+    readonly delegate* unmanaged<nint, long, long, int, long*, long, int*, long> block;
+    readonly delegate* unmanaged<nint, int, long*, int*, long> any;
+    readonly delegate* unmanaged<nint, nint, int*, long> data;
+    readonly delegate* unmanaged[SuppressGCTransition]<void> letWait;
+    readonly nint start,
+        initialize;
+
+    [ThreadStatic]
+    static Exception waiting;
+
+    /// <summary>The one whose C function runs. That is not always Handles.Code: a free function runs after the method.</summary>
+    [ThreadStatic]
+    static NativeExtension running;
+
+    /// <summary>struct boule_function</summary>
+    struct Function
+    {
+        public byte* Name;
+        public nint Address;
+    }
+
+    NativeExtension(nint library, string name)
+    {
+        nint Export(string f) => NativeLibrary.TryGetExport(library, f, out nint p) ? p : throw new BadImageFormatException($"it has no {f}");
+        method = (delegate* unmanaged<nint, int, int, long*, long, int*, long>)Export("boule_enter_method");
+        block = (delegate* unmanaged<nint, long, long, int, long*, long, int*, long>)Export("boule_enter_block");
+        any = (delegate* unmanaged<nint, int, long*, int*, long>)Export("boule_enter_any");
+        data = (delegate* unmanaged<nint, nint, int*, long>)Export("boule_enter_data");
+        letWait = (delegate* unmanaged[SuppressGCTransition]<void>)Export("boule_let_wait");
+        start = Export("boule_start");
+        initialize = Export("Init_" + name);
+        for (var f = (Function*)Export("boule_functions"); f->Name != null; f++)
+        {
+            var function = Marshal.PtrToStringUTF8((nint)f->Name);
+            f->Address = NativeApi.All.TryGetValue(function, out nint address) ? address : throw new BadImageFormatException($"this Boule has no {function}");
+        }
+    }
+
+    /// <summary>Every system has its own kind of file, but none begins like a .NET assembly, except on Windows.</summary>
+    internal static bool Is(string file)
+    {
+        var start = new byte[4];
+        using var f = File.OpenRead(file);
+        f.ReadAtLeast(start, 4, false);
+        return start.AsSpan().SequenceEqual("\u007fELF"u8) || BitConverter.ToUInt32(start) == 0xFEEDFACF; // Mach-O
+    }
+
+    internal static NativeExtension Open(string file, string name) => new(NativeLibrary.Load(file), name);
+
+    internal override void Start()
+    {
+        Data(start, 0);
+        Data(initialize, 0);
+    }
+
+    /// <summary>A function of the API has failed. C learns that when it returns, and then leaves.</summary>
+    internal static void Wait(Exception e)
+    {
+        waiting = e;
+        running.letWait();
+    }
+
+    NativeExtension Enter()
+    {
+        var outer = running;
+        running = this;
+        return outer;
+    }
+
+    /// <param name="outer">What ran before</param>
+    static long Checked(long result, int failed, NativeExtension outer)
+    {
+        running = outer;
+        if (failed != 0)
+        {
+            var e = waiting;
+            waiting = null;
+            RT.ThrowAgain(e);
+        }
+        return result;
+    }
+
+    protected override long Method(nint f, int arity, int n, long* a, long self)
+    {
+        int failed;
+        var outer = Enter();
+        return Checked(method(f, arity, n, a, self, &failed), failed, outer);
+    }
+
+    protected override long Block(nint f, long first, long about, int n, long* a, long given)
+    {
+        int failed;
+        var outer = Enter();
+        return Checked(block(f, first, about, n, a, given, &failed), failed, outer);
+    }
+
+    protected override long Any(nint f, int n, long* a)
+    {
+        int failed;
+        var outer = Enter();
+        return Checked(any(f, n, a, &failed), failed, outer);
+    }
+
+    protected override void Data(nint f, nint at)
+    {
+        int failed;
+        var outer = Enter();
+        Checked(data(f, at, &failed), failed, outer);
+    }
+
+    internal override bool SameType(long function, long other) => true; // the machine does not mind
+}

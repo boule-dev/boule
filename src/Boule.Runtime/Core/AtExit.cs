@@ -204,7 +204,14 @@ public static partial class RT
         if (atVeryEnd.Count > 0)
             Out.TryFlush(); // C has a buffer of its own
         while (atVeryEnd.TryPop(out var action))
-            action();
+            try
+            {
+                action();
+            }
+            catch (Exception e)
+            {
+                WriteError(e); // the others run nevertheless
+            }
         Out.TryFlush();
         IoFile.FlushAll();
         // as if the signal had ended the program
