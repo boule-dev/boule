@@ -10,7 +10,7 @@ RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4、7 步同�
 ```
 
 第一次會先建置並安裝第 5 到 7 步的 gem，需要網路、.NET 11 SDK、C 編譯器和 curl，但不需要 CRuby。第 6 步還需要 Linux（glibc 2.38 以上，例如 Ubuntu 24.04、Debian 13）、`clang`、`make` 和 `xz`；少了任何一樣，`run.sh` 會說明並跳過這一步，所以在 Mac 上會跳過。`run.sh` 會看作業系統和 CPU：Mac、x64 和有 LSE 指令的 arm64 用預先編譯的版本；沒有 LSE 的 arm64（例如 Raspberry Pi 4）用一般建置，啟動會慢一點。
-Linux 和 macOS 都能跑。除非另外註明，下面的數字都是在 x64、4 核心的機器上量的。除了新加的第 6 步，其他步驟在 Mac（M1 Max）和 Linux arm64 實機上也都跑過，在後者第一次執行含建置約 2 分鐘。第 5 步第一次也要另外建置約 40 秒，所以上台前請在要用的機器上整個跑一次，之後就不需要網路了。
+Linux 和 macOS 都能跑。除非另外註明，下面的數字都是在 x64、4 核心的機器上量的。七步在 Linux arm64 實機上也都跑過，Mac（M1 Max）上則是第 6 步以外都跑過。在 Linux arm64 上，第一次執行含建置約 2 分鐘。第 5 步第一次也要另外建置約 40 秒，所以上台前請在要用的機器上整個跑一次，之後就不需要網路了。
 
 Mac 上如果有 LuLu 之類的防火牆，要先放行：第一次建置時 `dotnet` 會連 nuget.org，安裝第 5、7 步的 gem 時 `boule` 會連 rubygems.org。
 
@@ -58,7 +58,7 @@ Mac 上如果有 LuLu 之類的防火牆，要先放行：第一次建置時 `do
 
 - 先看 `Gemfile`：`nokogiri` 和 `bcrypt`，都是用 C 寫的 gem。`boule bundle install` 會把它們的 C 程式碼，連同 nokogiri 附的 libxml2，編譯成 .NET 的程式碼。
 - 執行 `app.rb`：libxml2 修好沒關的 HTML 標籤，CSS 和 XPath 都能用，bcrypt 也能驗證密碼。
-- 最後印出的 `nokogiri.so.dll` 就是重點：原本的 `.so` 變成了 .NET 的 DLL。
+- 最後兩行的 `nokogiri.so.dll` 和 `bcrypt_ext.so.dll` 就是重點：原本的 `.so` 變成了 .NET 的 DLL。
 - 安裝約 1 分鐘，請事先跑過，不要在台上等。
 - 給 .NET 的人：C 是先由 clang 編譯，再用 [Rilica](https://github.com/mayuki/Rilica) 轉成 IL。
 
