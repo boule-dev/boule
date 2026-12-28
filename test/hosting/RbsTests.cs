@@ -237,6 +237,12 @@ public class RbsTests
         }
     }
 
+    const string OfTheGem = """
+
+        This type is in the gem cart. If it is wrong, turn off all checks before any Ruby code is loaded:
+        RubyEngine.Shared.RbsChecks = false;
+        """;
+
     [Theory]
     // a type that does not exist: only this place is not checked
     [InlineData("(Unlikely) -> void", "1", "1")]
@@ -261,9 +267,13 @@ public class RbsTests
         if (result == "*")
             Assert.StartsWith("a: x has to be", got);
         else
-            Assert.Equal(result, got);
-        if (type.Contains("Unlikely"))
-            Assert.Contains(" has to ", RunFrom("gems/cart/lib", methods, $"o.a({argument})")); // of the project
+            Assert.Equal(result.Contains(" has to ") ? result + OfTheGem : result, got);
+        if (type.Contains("Unlikely")) // of the project
+        {
+            var message = RunFrom("gems/cart/lib", methods, $"o.a({argument})");
+            Assert.Contains(" has to ", message);
+            Assert.DoesNotContain("gem", message);
+        }
     }
 
     [Theory]
@@ -297,7 +307,7 @@ public class RbsTests
             RunFrom(
                 "gems/cart-1.0/lib",
                 "#: (Later) -> void\ndef a(x) = 1",
-                "r = [o.a(1), o.a(1)]; c = o.class.const_set(:Later, Class.new); [*r, (o.a(1) rescue $!.message), o.a(c.new)]"
+                "r = [o.a(1), o.a(1)]; c = o.class.const_set(:Later, Class.new); [*r, (o.a(1) rescue $!.message.lines(chomp: true)[0]), o.a(c.new)]"
             )
         );
 

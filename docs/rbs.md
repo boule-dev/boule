@@ -19,12 +19,14 @@ To CRuby such types are comments. A program whose types are wrong runs there and
 | command line | `boule run --no-rbs-checks app.rb`, `boule build --no-rbs-checks app.rb` |
 | .NET program | `RubyEngine.Shared.RbsChecks = false` before it loads any Ruby code |
 
-Gems are checked like the program itself. If the types of one are wrong, leave out only that gem:
+Gems are checked like the program itself. If the types of one are wrong, leave out only that gem. The `TypeError` names the gem and has the lines to paste:
 
 | | |
 |---|---|
 | Ruby project | `<ItemGroup><RbsUncheckedGem Include="zeitwerk" /></ItemGroup>` in the `.rbproj`, one for each gem |
 | command line | `boule run --no-rbs-checks=zeitwerk app.rb`, once for each gem. `boule build --library` has the option, too |
+
+A .NET program that loads the source of a gem while it runs, not from a DLL, can only turn all checks off.
 
 Boule itself leaves out gems that would not do their work otherwise, whatever the options say. The list is `WrongTypes.cs` in `src/Boule.Verneuil`:
 

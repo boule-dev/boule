@@ -45,6 +45,9 @@ public static class PackedGems
         return end > 0 && places.TryGetValue(file[Prefix.Length..end], out var place) ? place + "/gems" + file[end..] : file;
     }
 
+    /// <summary>Whether a file was unpacked from a DLL, or is code that such a file gave to eval.</summary>
+    internal static bool Contain(string file) => places.Values.Any(place => file.Contains(place + "/gems/", StringComparison.Ordinal));
+
     /// <summary>Puts gems into $LOAD_PATH.</summary>
     /// <param name="key">Names the content.</param>
     /// <param name="files">What Pack returned.</param>
