@@ -14,6 +14,15 @@ sealed unsafe class DataObject(RClass c) : RObject(c)
     /// <summary>It is dead, and freed next unless C turns out to use it again.</summary>
     internal bool Dying;
 
+    /// <summary>How many times it was dead and was not freed, since C has seen it.</summary>
+    internal int Returns;
+
+    /// <summary>The number of the thread whose C code used it last.</summary>
+    internal int User;
+
+    /// <summary>When C can have used it last, by the clock of Handles.</summary>
+    internal long LastSeen;
+
     /// <summary>dmark and dfree, as C passed them.</summary>
     internal nint Mark,
         Free;

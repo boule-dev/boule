@@ -105,7 +105,7 @@ def main():
         for kind, compile_it in (("boule", compile_for_boule), ("native", compile_native)):
             compile_it("gc_errors_test", [HERE / "gc_errors_test.c"], t / kind)
             r = subprocess.run([*BOULE, str(HERE / "gc_errors_test.rb"), str(t / kind)], capture_output=True, text=True)
-            right = r.returncode == 0 and r.stdout == "in free, in mark\n" and "Unhandled" not in r.stderr
+            right = r.returncode == 0 and r.stdout == "in free, in mark\nfine\n3\n" and "Unhandled" not in r.stderr
             print(f"ok   gc_errors_test, {kind}" if right else f"FAIL gc_errors_test, {kind}: {r.stdout}{r.stderr}")
             failed |= not right
 

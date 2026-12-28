@@ -46,6 +46,11 @@ static unsafe class Handles
     {
         public ExtensionCode Code;
         public int Start; // its part of Held
+        public long Began; // by clock
+
+        /// <summary>C was called again meanwhile, by the same thread.</summary>
+        public bool Nested;
+
         public long Left = long.MaxValue; // when it called Ruby code; not while C runs
 
         /// <summary>What nothing else keeps alive any more, but C may have in a variable. With the number for `passed`.</summary>
@@ -71,6 +76,12 @@ static unsafe class Handles
     /// <summary>Counts calls into C and back. A call that was already suspended when C first saw an object cannot have it in a variable.</summary>
     static long clock;
 
+    /// <summary>
+    /// When a thread last used a struct that another one had used before. Two calls that pass something to each other through a struct both have to use one, and the
+    /// second does it while the first is running or later.
+    /// </summary>
+    static long shared = -1;
+
     /// <summary>What C has seen in calls that are over. It may have stored any of it, which its mark functions will tell.</summary>
     static readonly List<RBasic> recent = [];
     static int round = 1;
@@ -90,11 +101,13 @@ static unsafe class Handles
         var c = current ?? Begin();
         if (c.Depth == c.Frames.Count)
             c.Frames.Add(new Frame());
+        clock++;
         if (c.Depth == 0)
             callers++;
+        else
+            c.Frames[c.Depth - 1].Nested = true;
         var f = c.Frames[c.Depth++];
-        clock++;
-        (f.Code, f.Start, f.Left) = (code, c.Count, long.MaxValue);
+        (f.Code, f.Start, f.Began, f.Left, f.Nested) = (code, c.Count, clock, long.MaxValue, false);
     }
 
     /// <summary>How many functions of C this thread is in.</summary>
@@ -133,8 +146,21 @@ static unsafe class Handles
             callers--;
         try
         {
-            if (recent.Count >= recentLimit || recentBytes > 64 << 20 || deaths >= 256 || NativeMemoryUse.IsOver || pinnedBytes > pinnedLimit || Stress)
-                Collect();
+            if (wanted)
+            {
+                wanted = false;
+                Collect(true);
+            }
+            else if (
+                recent.Count >= recentLimit
+                || recentBytes > 64 << 20
+                || deaths >= 256
+                || NativeMemoryUse.IsOver
+                || pinnedBytes > pinnedLimit
+                || --untilLook <= 0 && IsTime()
+                || Stress
+            )
+                Collect(false);
         }
         finally
         {
@@ -142,6 +168,30 @@ static unsafe class Handles
             ExtensionLock.Release();
         }
     }
+
+    static bool wanted;
+
+    /// <summary>For GC.start: frees all that is dead, also what C has seen a moment ago.</summary>
+    internal static void CollectAll()
+    {
+        Enter(null);
+        wanted = true;
+        Exit();
+    }
+
+    static int collections;
+
+    /// <summary>
+    /// .NET has collected since the last time, so there may be dead objects. A struct can own something scarce, such as a connection to a database, that nobody
+    /// counts. Not if there are many structs and little is new: each is asked.
+    /// </summary>
+    static bool IsTime()
+    {
+        untilLook = 64;
+        return GC.CollectionCount(0) != collections && (recent.Count + deaths) * 8L >= data.Count;
+    }
+
+    static int untilLook; // calls
 
     static void AddOnce(Dictionary<RBasic, int> all, RBasic o, int times)
     {
@@ -223,6 +273,12 @@ static unsafe class Handles
             Array.Resize(ref c.Held, c.Count * 2);
         At<int>(slot, Index) = c.Count;
         c.Held[c.Count++] = (o, (nint)slot);
+        if (o is DataObject d && d.User != c.Thread.ManagedThreadId)
+        {
+            if (d.User != 0)
+                shared = clock;
+            d.User = c.Thread.ManagedThreadId;
+        }
         // What Ruby code can change without C's knowledge. An object gets it anew in each call
         Describe(slot, o);
     }
@@ -271,7 +327,8 @@ static unsafe class Handles
     [MethodImpl(8)]
     static byte* Add(RBasic o)
     {
-        if (used.Count >= Math.Max(8192, 2 * swept))
+        // Not while Collect goes through `data`: a mark function that raises makes an exception
+        if (marks == null && used.Count >= Math.Max(8192, 2 * swept))
             Sweep();
         if (used.Count * 2 >= table.Length)
             Rebuild(table.Length * 2);
@@ -443,10 +500,12 @@ static unsafe class Handles
     /// Asks all mark functions which objects their structs mention. Until now everything that C has seen since the last time was kept; now only
     /// what they mention is. It costs as much as there are objects of C, so it happens after about as many new ones.
     /// </summary>
-    static void Collect()
+    /// <param name="all">Whether to look for dead objects at once.</param>
+    static void Collect(bool all)
     {
         if (marks != null)
             return; // a mark or free function called back
+        collections = GC.CollectionCount(0);
         List<DataObject> dying = [];
         Exception error = null;
         int count = current.Count;
@@ -455,13 +514,17 @@ static unsafe class Handles
             marks = [];
             dying = Dying();
             int n = 0,
-                total = 0;
-            foreach (var p in CollectionsMarshal.AsSpan(data)) // a mark function cannot make objects
+                total = 0,
+                known = data.Count;
+            for (int i = 0; i < known; i++) // what a mark function makes comes after these
             {
+                var p = data[i];
                 var slot = (byte*)p;
                 if (Target(slot) is not DataObject d || d.Slot != slot)
                     continue;
                 data[n++] = p;
+                if (At<int>(slot, Round) == round)
+                    d.Returns = 0;
                 marks.Clear();
                 if (d.Mark != 0 && Layout.DataOf(slot) is not 0 and var at)
                     if (d.HasPlaces)
@@ -480,54 +543,46 @@ static unsafe class Handles
                 found.Add((d, marks.Count == 0 ? [] : [.. marks]));
                 total += marks.Count;
             }
-            CollectionsMarshal.SetCount(data, n);
+            data.RemoveRange(n, known - n);
             marks.Clear();
             foreach (var v in variables)
                 Mark(*(ulong*)v);
             Forget(count);
 
             // from here on, nothing of the extensions runs until all is in place
-            int extra = 0;
-            if (callers > 0)
-            {
-                KeepForFrames(roots, marks);
-                foreach (var (d, marked) in found)
-                    KeepForFrames(d.Marked, marked);
-                // What is mentioned now goes to the calls only when the structs drop it
-                var mentioned = new HashSet<RBasic>(marks, ReferenceEqualityComparer.Instance);
-                foreach (var (_, marked) in found)
-                    mentioned.UnionWith(marked);
-                foreach (var o in recent)
-                    if (!mentioned.Contains(o))
-                        KeepForFrames(o, 1);
-                foreach (var (o, times) in passed)
-                    if (times < MostPassed && !mentioned.Contains(o) && Find(o) is var slot && slot != null && At<int>(slot, Round) != round)
-                        KeepForFrames(o, times + 1);
-                foreach (var c in contexts)
-                    for (int i = 0; i < c.Depth; i++)
-                        extra += c.Frames[i].Extra?.Count ?? 0;
-            }
+            int extra = callers > 0 ? KeepForFrames() : 0;
             roots = [.. marks];
             foreach (var (d, marked) in found)
                 d.Marked = marked;
             found.Clear();
+            PassOn(dying);
             recent.Clear();
             passed.Clear();
             recentBytes = 0;
-            bool back = InUse(dying);
+            FindUsed(dying);
             round++; // what dies from here on has not been seen since
-            Bury(dying, back);
+            Bury(dying);
 
-            bool full = NativeMemoryUse.IsOver || pinnedBytes > pinnedLimit;
+            bool full = all || NativeMemoryUse.IsOver || pinnedBytes > pinnedLimit;
             if (full || used.Count > slotLimit)
             {
                 // .NET sees neither the slots nor the structs, only a few small objects, so it would wait far too long
-                GC.Collect(full ? 2 : 1);
-                GC.WaitForPendingFinalizers();
-                dying = Dying();
-                Bury(dying, InUse(dying));
-                GC.Collect(full ? 2 : 1); // what only those mentioned
-                Sweep();
+                for (int generation = full ? 2 : 1; generation <= 2; generation++)
+                {
+                    GC.Collect(generation);
+                    GC.WaitForPendingFinalizers();
+                    dying = Dying();
+                    PassOn(dying);
+                    FindUsed(dying);
+                    bool some = dying.Count > 0;
+                    Bury(dying);
+                    if (some)
+                        GC.Collect(generation); // what only those mentioned
+                    Sweep();
+                    // Calls of several threads keep things for so long that they are old when they die. Without a look at those, the limit would double each time
+                    if (used.Count <= slotLimit / 2)
+                        break;
+                }
                 slotLimit = Math.Max(65536, 2 * used.Count);
                 if (full)
                 {
@@ -543,10 +598,42 @@ static unsafe class Handles
             found.Clear();
             // these two only do something if this has failed
             Forget(count);
-            Bury(dying, true);
+            foreach (var d in dying)
+                d.Dying = false;
+            Bury(dying);
         }
         if (error != null)
             RT.ThrowAgain(error);
+    }
+
+    /// <summary>
+    /// Gives the suspended calls all that C has seen or dropped since the last time, unless a struct still mentions it. Returns how much they have now.
+    /// Not a part of Collect: there, .NET would keep all of `mentioned` alive while it collects.
+    /// </summary>
+    [MethodImpl(8)]
+    static int KeepForFrames()
+    {
+        FindSeen();
+        KeepForFrames(roots, marks);
+        foreach (var (d, marked) in found)
+            KeepForFrames(d.Marked, marked);
+        // What is mentioned now goes to the calls only when the structs drop it or die. Those that C cannot have read do not count: they can have died long ago, and
+        // PassOn does not know then that these calls have it
+        var mentioned = new HashSet<RBasic>(marks, ReferenceEqualityComparer.Instance);
+        foreach (var (d, marked) in found)
+            if (!d.Dying && d.LastSeen == clock)
+                mentioned.UnionWith(marked);
+        foreach (var o in recent)
+            if (!mentioned.Contains(o))
+                KeepForFrames(o, 1);
+        foreach (var (o, times) in passed)
+            if (times < MostPassed && !mentioned.Contains(o) && Find(o) is var slot && slot != null && At<int>(slot, Round) != round)
+                KeepForFrames(o, times + 1);
+        int all = 0;
+        foreach (var c in contexts)
+            for (int i = 0; i < c.Depth; i++)
+                all += c.Frames[i].Extra?.Count ?? 0;
+        return all;
     }
 
     /// <summary>
@@ -567,7 +654,9 @@ static unsafe class Handles
                 KeepForFrames(o, 1);
     }
 
-    static void KeepForFrames(RBasic o, int times)
+    /// <param name="until">Not for calls that began later.</param>
+    /// <param name="nestedOnly">Only for calls during which their thread called C again.</param>
+    static void KeepForFrames(RBasic o, int times, long until = long.MaxValue, bool nestedOnly = false)
     {
         var slot = Find(o);
         if (slot == null)
@@ -575,13 +664,77 @@ static unsafe class Handles
         long born = At<long>(slot, Born);
         foreach (var c in contexts)
             for (int i = 0; i < c.Depth; i++)
-                if (born <= c.Frames[i].Left)
-                    AddOnce(c.Frames[i].Extra ??= new(ReferenceEqualityComparer.Instance), o, times);
+            {
+                var f = c.Frames[i];
+                if (born > f.Left || f.Began > until || nestedOnly && !f.Nested)
+                    continue;
+                AddOnce(f.Extra ??= new(ReferenceEqualityComparer.Instance), o, times);
+                if (o is DataObject d)
+                    d.LastSeen = clock;
+            }
+    }
+
+    /// <summary>
+    /// Finds the structs that C can have read since the last time: those that it has seen, and what they mention. Not all that any struct mentions, since .NET
+    /// has not found all dead ones yet.
+    /// </summary>
+    static void FindSeen()
+    {
+        var next = new Stack<DataObject>();
+        void Look(RBasic o)
+        {
+            if (o is DataObject d && d.LastSeen != clock)
+            {
+                d.LastSeen = clock;
+                next.Push(d);
+            }
+        }
+        foreach (var o in recent)
+            Look(o);
+        foreach (var o in passed.Keys)
+            Look(o);
+        foreach (var o in roots)
+            Look(o);
+        foreach (var c in contexts)
+        {
+            for (int i = 0; i < c.Count; i++)
+                Look(c.Held[i].Object);
+            for (int i = 0; i < c.Depth; i++)
+                if (c.Frames[i].Extra is { } extra)
+                    foreach (var o in extra.Keys)
+                        Look(o);
+        }
+        while (next.TryPop(out var d))
+            foreach (var o in d.Marked.AsSpan())
+                Look(o);
+    }
+
+    /// <summary>
+    /// What dead structs mention goes to the calls that are suspended: one can have read it from another struct, before C moved it to the one that is dead now. That takes
+    /// a second call which moved it, by the same thread or by one that uses the same structs, and the first has begun before C could use the dead struct for the last time.
+    /// For all other calls this would only keep what is dead, and with several threads there is always some call.
+    /// Dead structs can mention each other, and then they return because of this. That must end as well.
+    /// </summary>
+    static void PassOn(List<DataObject> dying)
+    {
+        var began = long.MaxValue;
+        var nested = false;
+        foreach (var c in contexts)
+            if (c.Depth > 0)
+                (began, nested) = (Math.Min(began, c.Frames[0].Began), nested || c.Frames[0].Nested);
+        // A call that has been running for long can pass something to one that has only begun.
+        var all = shared >= began;
+        if (!all && !nested)
+            return;
+        foreach (var d in dying)
+            if (d.LastSeen >= began && d.Returns < MostPassed)
+                foreach (var o in d.Marked)
+                    KeepForFrames(o, 1, d.LastSeen, nestedOnly: !all);
     }
 
     /// <summary>
     /// The data objects that .NET has found dead. Those that died together can refer to each other, and a mark function reads the structs of others, so
-    /// either all of them are freed or none.
+    /// they have to be here together.
     /// </summary>
     static List<DataObject> Dying()
     {
@@ -605,46 +758,61 @@ static unsafe class Handles
         return all;
     }
 
-    /// <summary>Whether C has found one of them again, through a pointer that does not keep it alive.</summary>
-    static bool InUse(List<DataObject> dying)
+    /// <summary>
+    /// Some of them are not dead: C has found one again, through a pointer that does not keep it alive, or a suspended call can have it in a variable. Those and all
+    /// that they mention are not Dying any more. A mark function can read the structs of what it mentions.
+    /// </summary>
+    static void FindUsed(List<DataObject> dying)
     {
         if (dying.Count == 0)
-            return false;
+            return;
+        var used = new Stack<DataObject>();
+        void Look(RBasic o)
+        {
+            if (o is DataObject { Dying: true } d)
+            {
+                d.Dying = false;
+                used.Push(d);
+            }
+        }
         foreach (var d in dying)
             if (At<int>(d.Slot, Round) == round)
-                return true;
+                Look(d);
         foreach (var c in contexts)
+        {
             for (int i = 0; i < c.Count; i++)
-                if (c.Held[i].Object is DataObject { Dying: true })
-                    return true;
+                Look(c.Held[i].Object);
+            for (int i = 0; i < c.Depth; i++)
+                if (c.Frames[i].Extra is { } extra)
+                    foreach (var o in extra.Keys)
+                        Look(o);
+        }
+        foreach (var o in roots)
+            Look(o);
         foreach (var p in data)
-            if (Target((byte*)p) is DataObject { Dying: false } d && d.Marked.AsSpan().ContainsAnyDying())
-                return true;
-        return roots.AsSpan().ContainsAnyDying();
-    }
-
-    static bool ContainsAnyDying(this Span<RBasic> objects)
-    {
-        foreach (var o in objects)
-            if (o is DataObject { Dying: true })
-                return true;
-        return false;
+            if (Target((byte*)p) is DataObject { Dying: false } d)
+                foreach (var o in d.Marked)
+                    Look(o);
+        while (used.TryPop(out var d))
+            foreach (var o in d.Marked)
+                Look(o);
     }
 
     /// <summary>Calls the free functions of data objects that are gone.</summary>
-    /// <param name="back">They are not: one is in use again, and with it whatever it refers to. Those that nobody uses come here a second time.</param>
-    static void Bury(List<DataObject> dying, bool back)
+    /// <param name="dying">Those that are not Dying any more are used again. They come here a second time when they are really dead.</param>
+    static void Bury(List<DataObject> dying)
     {
         Exception error = null;
         int count = current.Count;
         foreach (var d in dying)
         {
-            d.Dying = false;
-            if (back)
+            if (!d.Dying)
             {
+                d.Returns++;
                 GC.ReRegisterForFinalize(d);
                 continue;
             }
+            d.Dying = false;
             var at = Layout.DataOf(d.Slot);
             var handle = GCHandle.FromIntPtr(At<nint>(d.Slot, Handle));
             handle.Target = null; // the next sweep gets the slot

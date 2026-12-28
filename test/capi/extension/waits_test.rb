@@ -104,7 +104,8 @@ IO.pipe do |r, w|
   t(:timeout) { Timeout.timeout(0.05) { T.wait_for(r, IO::READABLE, nil) } }
 end
 t(:no_event) { T.wait_for(IO.pipe[0], 0, 0) }
-t(:bad_descriptor) { [T.wait_for_number(987, 1, 10), T.wait_for_number(-1, 1, 1)] }
+# CRuby on macOS does not notice that 987 is not open, and waits
+t(:bad_descriptor) { [(T.wait_for_number(987, 1, 10) unless RUBY_PLATFORM.include?("darwin")), T.wait_for_number(-1, 1, 1)] }
 t { T.wait_for_descriptor(5, 1, 1) }
 t(:closed) { r, w = IO.pipe; r.close; w.close; T.wait_for(r, IO::READABLE, 1) }
 

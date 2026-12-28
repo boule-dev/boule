@@ -57,6 +57,7 @@ unsafe class Extension : ExtensionCode
         {
             throw Broken(e, file);
         }
+        RT.CollectInC ??= CollectAll;
         CallFrame.Enter(null, null);
         Handles.Enter(code);
         try
@@ -70,6 +71,20 @@ unsafe class Extension : ExtensionCode
         finally
         {
             Handles.Exit();
+            CallFrame.Exit();
+        }
+    }
+
+    /// <summary>For GC.start. A free function can use the API.</summary>
+    static void CollectAll()
+    {
+        CallFrame.Enter(null, null);
+        try
+        {
+            Handles.CollectAll();
+        }
+        finally
+        {
             CallFrame.Exit();
         }
     }
