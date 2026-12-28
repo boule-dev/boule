@@ -236,3 +236,35 @@ seen = Queue.new
 ids = Thread.new { make(seen) }.value
 100.times { GC.start; break unless seen.empty?; sleep 0.05 }
 p seen.empty?, ids.include?(seen.pop)
+
+### objspace_allocations
+require "objspace"
+def i(o) = [ObjectSpace.allocation_class_path(o), ObjectSpace.allocation_method_id(o), ObjectSpace.allocation_sourceline(o), ObjectSpace.allocation_sourcefile(o)&.then { File.basename(_1) }, ObjectSpace.allocation_generation(o).class]
+class Foo
+  attr_reader :b
+  def initialize; @b = "x" * 3; end
+  def bar; Object.new; end
+  def self.sing; [0]; end
+end
+before = [0]
+ObjectSpace.trace_object_allocations do
+  a = "lit"; b = [1, 2]; c = Foo.new; d = c.bar; e = Foo.sing; f = [1].map { |x| x.to_s }
+  [a, b, c, c.b, d, e, f[0], before, 1, nil].each { |o| p i(o) }
+end
+p i([1]), ObjectSpace.trace_object_allocations { 5 }, ObjectSpace.trace_object_allocations_start, ObjectSpace.trace_object_allocations_stop, ObjectSpace.trace_object_allocations_clear
+begin; ObjectSpace.trace_object_allocations; rescue LocalJumpError => e; p e.message; end
+s = ObjectSpace.trace_object_allocations { "abc" }
+puts ObjectSpace.dump(s)[/"file".*"generation"/]
+
+### objspace_dump_all
+require "objspace"; require "json"; require "tempfile"
+text = "abcxyz"
+all = ObjectSpace.dump_all(output: :string)
+p all.lines.all? { |l| JSON.parse(l)["type"] }, all.include?('"value":"abcxyz"')
+f = ObjectSpace.dump_all
+f.rewind
+p f.class, f.read.include?("abcxyz")
+before = GC.count
+$new = ObjectSpace.trace_object_allocations { ["qqq"] }
+p ObjectSpace.dump_all(output: :string, since: before).lines.map { |l| JSON.parse(l) }.find { |o| o["value"] == "qqq" }.values_at("type", "line")
+begin; ObjectSpace.dump_all(output: 3); rescue ArgumentError => e; p e.message; end

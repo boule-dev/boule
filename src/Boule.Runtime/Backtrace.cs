@@ -306,6 +306,9 @@ public readonly record struct RubyFrame(string File, int Line, string Label, int
     /// <summary>Null if the code is from a method that became part of another one.</summary>
     internal FrameInfo Info { get; init; }
 
+    /// <summary>One that Boule comes with, which has the place of its caller.</summary>
+    internal bool BuiltIn { get; init; }
+
     public override string ToString() => Line == 0 ? $"{File}:in '{Label}'" : $"{File}:{Line}:in '{Label}'";
 }
 
@@ -472,7 +475,8 @@ public static class Backtrace
     /// <summary>The Ruby activations in a .NET stack trace, innermost first, up to the enclosing Fiber's start.</summary>
     /// <param name="below">Leaves out all up to this method of RT.</param>
     /// <param name="fibers">How many Fibers to leave out before.</param>
-    internal static List<Entry> Raw(CallStack stack, bool fromException = false, string below = null, int fibers = 0)
+    /// <param name="innermost">Stops at the first method or block of a program.</param>
+    internal static List<Entry> Raw(CallStack stack, bool fromException = false, string below = null, int fibers = 0, bool innermost = false)
     {
         var (st, waiting, scheduled) = stack;
         var r = new List<Entry>();
@@ -505,6 +509,8 @@ public static class Backtrace
                 // ensure and unmatched rescue rethrow, which lists the same activation twice
                 if (!((seam || inPiece || info.Builtin) && r.Count > 0 && r[^1].Info == info))
                     r.Add(new(info, t, async, FrameInfo.OffsetIn(piece, f.GetILOffset())));
+                if (innermost && !info.Internal)
+                    break;
                 seam = false;
                 inPiece = piece > 0;
             }
@@ -592,7 +598,7 @@ public static class Backtrace
                 var info = file == null ? e.Info : null;
                 file ??= e.Info.File;
                 foreach (var p in pending)
-                    r.Add(new(file, line, p, node, e.Info.InEval) { Info = info });
+                    r.Add(new(file, line, p, node, e.Info.InEval) { Info = info, BuiltIn = true });
                 pending.Clear();
                 r.Add(new(file, line, label, node, e.Info.InEval) { Info = info });
             }
@@ -650,6 +656,9 @@ public static class Backtrace
         var stack = CallStack.Now();
         return ToRuby(Raw(stack)).Skip(skip).ToList();
     }
+
+    /// <summary>The innermost method or block of a program, and in front of it what it called of Boule's own.</summary>
+    internal static List<RubyFrame> Innermost() => ToRuby(Raw(CallStack.Now(), innermost: true));
 
     /// <summary>What a Fiber waits in, or runs.</summary>
     internal static List<RubyFrame> Of(FiberObj f)

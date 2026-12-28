@@ -25,9 +25,6 @@
 
 require 'objspace.so'
 
-# Changed from CRuby's: this comes before Kernel#p changes, because it raises NotImplementedError here
-ObjectSpace.trace_object_allocations_start
-
 module Kernel
   remove_method :p
   define_method(:p) do |*objs|
@@ -42,5 +39,7 @@ module Kernel
     end
   end
 end
+
+ObjectSpace.trace_object_allocations_start
 
 warn "objspace/trace is enabled"

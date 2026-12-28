@@ -54,11 +54,17 @@ public class RBasic
     /// <summary>Only while no other thread can do the same.</summary>
     private protected void Mark(byte mark, bool on) => Small = (byte)(on ? Small | mark : Small & ~mark);
 
-    public RBasic() { }
+    public RBasic()
+    {
+        if (Allocations.Wanted)
+            Allocations.Made(this);
+    }
 
     public RBasic(RClass c)
     {
         Class = c;
+        if (Allocations.Wanted)
+            Allocations.Made(this);
     }
 }
 
