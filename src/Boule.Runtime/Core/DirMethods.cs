@@ -35,7 +35,7 @@ public static partial class RT
             else
                 self.File = UnixFiles.OpenDirectory(path, DirInitialize + path);
             (self.IsOpen, self.Path, self.PathEncoding, self.Names) = (true, path, encoding, names);
-            return Nil;
+            return s;
         });
         DA(dir, "read", 0, 0, (s, b, a) =>
         {

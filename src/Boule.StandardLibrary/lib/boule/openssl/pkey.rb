@@ -136,6 +136,7 @@ module OpenSSL
       def initialize(key = (none = true), password = nil, &)
         raise ArgumentError, "OpenSSL::PKey::RSA.new cannot be called without arguments; pkeys are immutable with OpenSSL 3.0" if none
         __keep(*Native.key_of(key, password, KIND, &))
+        self
       end
 
       def oid = "rsaEncryption"
@@ -185,6 +186,7 @@ module OpenSSL
 
         def initialize(name)
           @curve_name = Native.object(Primitive.str(name))&.at(1) or raise Error, "unknown curve name (#{name})"
+          self
         end
 
         def to_der = ASN1::ObjectId.new(@curve_name).to_der
@@ -207,12 +209,13 @@ module OpenSSL
         def initialize(group, bytes = nil)
           if Point === group
             @group, @__bytes = group.group, group.to_octet_string(:uncompressed)
-            return
+            return self
           end
           raise TypeError, "wrong argument type #{group.class} (expected OpenSSL/EC_GROUP)" unless Group === group
           @group = group
           bytes = BN === bytes ? bytes.to_s(2) : Primitive.str(bytes || "\0")
           @__bytes = bytes == "\0" ? "\0".b : Native.point(Native.oid(group.curve_name), bytes) || raise(Error, "EC_POINT_oct2point: invalid encoding")
+          self
         end
 
         def to_octet_string(form)
@@ -253,6 +256,7 @@ module OpenSSL
         raise ArgumentError, "OpenSSL::PKey::EC.new cannot be called without arguments; pkeys are immutable with OpenSSL 3.0" if none
         raise NotImplementedError, "OpenSSL::PKey::EC with a curve and no key is not in Boule yet" if Group === key || (name = String.try_convert(key)) && Native.curve?(name)
         __keep(*Native.key_of(key, password, KIND, &))
+        self
       end
 
       def oid = "id-ecPublicKey"

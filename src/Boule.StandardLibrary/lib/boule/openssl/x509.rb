@@ -62,7 +62,7 @@ module OpenSSL
 
       def initialize(given = nil, template = nil)
         @__entries = []
-        return if given.nil?
+        return self if given.nil?
         if list = Array.try_convert(given)
           template = OBJECT_TYPE_TEMPLATE if template.nil?
           list.each do |oid, value, type|
@@ -71,6 +71,7 @@ module OpenSSL
         else
           __read(Native.der(given))
         end
+        self
       end
 
       def initialize_copy(other)
@@ -212,6 +213,7 @@ module OpenSSL
         @__trusted = Native.new_store
         @error = @error_string = @chain = @__time = @__purpose = nil
         @__default = false
+        self
       end
 
       def initialize_copy(_) = raise(TypeError, "allocator undefined for OpenSSL::X509::Store")
@@ -289,6 +291,7 @@ module OpenSSL
         @error, @error_depth = V_OK, 0
         @verify_callback = store.verify_callback
         @__time, @__purpose = store.instance_variable_get(:@__time), store.instance_variable_get(:@__purpose)
+        self
       end
 
       def error=(error)

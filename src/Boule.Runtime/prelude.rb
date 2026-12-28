@@ -166,17 +166,17 @@ class Method
   def curry(arity = nil); to_proc.curry(arity); end
 end
 class NameError
-  def initialize(message = nil, name = nil, receiver: (none = true)); super(message); @__name = name; @__receiver = receiver unless none; end
+  def initialize(message = nil, name = nil, receiver: (none = true)); super(message); @__name = name; @__receiver = receiver unless none; self; end
   def name; @__name; end
   def receiver; defined?(@__receiver) ? @__receiver : raise(ArgumentError, "no receiver is available"); end
 end
 class FrozenError
-  def initialize(message = nil, receiver: (none = true)); super(message); @__receiver = receiver unless none; end
+  def initialize(message = nil, receiver: (none = true)); super(message); @__receiver = receiver unless none; self; end
   def receiver; defined?(@__receiver) ? @__receiver : raise(ArgumentError, "no receiver is available"); end
 end
 class NoMethodError
   def initialize(message = nil, name = nil, args = nil, private_call = false, receiver: (none = true))
-    super(message, name); @__args = args; @__private = private_call; @__receiver = receiver unless none
+    super(message, name); @__args = args; @__private = private_call; @__receiver = receiver unless none; self
   end
   def args; @__args; end
   def private_call?; @__private ? true : false; end
@@ -184,7 +184,7 @@ end
 class StopIteration; def result; @__result; end; def __set(r); @__result = r; self; end; end
 class UncaughtThrowError
   # the message is a format for the tag
-  def initialize(tag, value, *message); super(*message); @__tag = tag; @__value = value; end
+  def initialize(tag, value, *message); super(*message); @__tag = tag; @__value = value; self; end
   def to_s; format(super, @__tag); end
   def tag; @__tag; end
   def value; @__value; end
@@ -221,6 +221,7 @@ class NoMatchingPatternKeyError
     super(message)
     @__matchee = matchee unless no_matchee
     @__key = key unless no_key
+    self
   end
   def key; defined?(@__key) ? @__key : raise(ArgumentError, "no key is available"); end
   def matchee; defined?(@__matchee) ? @__matchee : raise(ArgumentError, "no matchee is available"); end
@@ -230,6 +231,7 @@ class KeyError
     super(message)
     @__receiver = receiver unless no_receiver
     @__key = key unless no_key
+    self
   end
   def key; defined?(@__key) ? @__key : raise(ArgumentError, "no key is available"); end
   def receiver; defined?(@__receiver) ? @__receiver : raise(ArgumentError, "no receiver is available"); end
@@ -2193,6 +2195,7 @@ class Enumerator
     def initialize(&b)
       raise LocalJumpError, "no block given" unless b
       @__b = b
+      self
     end
     def __missing; raise ArgumentError, "uninitialized yielder"; end
     def <<(x); (@__b || __missing).call(x); self; end
@@ -2212,6 +2215,7 @@ class Enumerator
         Primitive.warn "given block not used" if given
       end
       @__b = b
+      self
     end
     def each(*a, &b)
       raise ArgumentError, "uninitialized generator" unless @__b

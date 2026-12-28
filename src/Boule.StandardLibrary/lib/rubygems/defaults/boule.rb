@@ -92,12 +92,17 @@ module Gem
           temporary = problem && !problem.include?("XDG_DATA_HOME")
           unless problem
             before = boule_files
+            missing = second && Boule::CCompiler.problem(second)
             begin
-              return boule_compile(first, &)
+              boule_compile(first, second && (missing ? "none" : second), &)
+              if missing && (library = File.binread(File.join(@spec.extension_dir, "gem_make.out"))[/^the library (\S+) of the system is left out/, 1])
+                say "#{@spec.full_name} is compiled to IL without the library #{library}, because it cannot be compiled to machine code: #{missing}"
+              end
+              return
             rescue Ext::BuildError => e
               problem, temporary = boule_reason(e)
               if second && !temporary
-                if (missing = Boule::CCompiler.problem(second))
+                if missing
                   problem, temporary = "#{problem}. It cannot be compiled to machine code either: #{missing}", true
                 else
                   say "#{@spec.full_name} cannot be compiled to IL, so it is compiled to machine code"
@@ -109,7 +114,18 @@ module Gem
                     return boule_compile(second, &)
                   rescue Ext::BuildError => e
                     problem, temporary = boule_reason(e)
-                    File.binwrite(log, "Compiled to IL:\n\n".b + il + "\nCompiled to machine code:\n\n".b + File.binread(log))
+                    both = "Compiled to IL:\n\n".b + il + "\nCompiled to machine code:\n\n".b + File.binread(log)
+                    if (library = il[/^cannot link the library (\S+) of the system to IL/, 1])
+                      # It may do without
+                      FileUtils.rm_rf(boule_files - before)
+                      begin
+                        boule_compile(first, &)
+                        return say("#{@spec.full_name} is compiled to IL without the library #{library}, because machine code does not work")
+                      rescue Ext::BuildError
+                        nil # the reason why machine code does not work says more
+                      end
+                    end
+                    File.binwrite(log, both)
                   end
                 end
               end
@@ -127,8 +143,9 @@ module Gem
       def boule_files = [@gem_dir, @spec.extension_dir].flat_map { |x| Dir.glob("**/*", File::FNM_DOTMATCH, base: x).map { |y| File.join(x, y) } }
 
       # Bundler installs several gems at once, so this is not in ENV
-      def boule_compile(kind)
-        Thread.current.thread_variable_set(:boule_c_extensions, kind)
+      def boule_compile(kind, other = nil)
+        # With another kind to go on with, IL stops at a library that only the other one can use
+        Thread.current.thread_variable_set(:boule_c_extensions, { "BOULE_C_EXTENSIONS" => kind, "BOULE_C_SYSTEM_LIBRARIES" => other })
         yield
       ensure
         Thread.current.thread_variable_set(:boule_c_extensions, nil)
@@ -155,7 +172,7 @@ module Gem
     singleton_class.prepend(Module.new do
       def run(command, results, command_name = nil, dir = Dir.pwd, env = {}, &)
         kind = Thread.current.thread_variable_get(:boule_c_extensions)
-        super(command, results, command_name, dir, kind ? env.merge("BOULE_C_EXTENSIONS" => kind) : env, &)
+        super(command, results, command_name, dir, kind ? env.merge(kind) : env, &)
       end
     end)
   end

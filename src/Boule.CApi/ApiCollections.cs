@@ -416,6 +416,8 @@ public static unsafe partial class Api
         return at < 0 || n < 0 || at > a.Count ? Qnil : ToC(new RArray(a.Part(at, n)));
     }
 
+    public static long rb_ary_includes(long a, long item) => Invoke(a, "include?", item);
+
     public static long rb_ary_join(long a, long separator) => Invoke(a, "join", separator);
 
     // ---- hashes

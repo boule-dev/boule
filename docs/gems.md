@@ -23,16 +23,17 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 ## C extensions
 
 Extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile the C files to IL instead.
-If that fails, because of C++ or a library of the system, they start again and compile to machine code.
+If that fails, because of C++, a library of the system, or file numbers of the system in C (`rb_io_descriptor`), they start again and compile to machine code.
 
 - **Needed**: Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`. An archive with the rest is downloaded the first time.
   For machine code also `cc`, for C++ `c++`, and the development packages of the libraries that the gem needs.
-- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy` and `openssl`. Boule has about 460 functions of the C API.
+- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl` and `nio4r`, and with that `puma`. Boule has about 460 functions of the C API.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits
   the system that it was compiled on. If C++ or C crashes, so does the program.
 - **`BOULE_C_EXTENSIONS`** set to `il` or `native` allows only one of the two, for `boule gem install` as well as `boule gem pristine NAME`, which compiles again.
+- **A gem that can do without a library**, such as `puma` without OpenSSL, becomes machine code if the system has the library with its development package, and IL without it otherwise.
 - **When it does not work**: a gem that needs other functions, or a library that is not installed, is installed without its extension, with a warning, and `require` says so if the gem does not work without.
   After a temporary problem, such as a missing clang, `boule gem pristine NAME` compiles it.
 

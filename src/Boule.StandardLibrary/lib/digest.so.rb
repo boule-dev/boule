@@ -44,7 +44,7 @@ module Digest
   class Class
     include Instance
 
-    def initialize = nil
+    def initialize = self
 
     def self.digest(string = (none = true; nil), *arguments)
       raise ArgumentError, "no data given" if none

@@ -38,6 +38,7 @@ module OpenSSL
         when BN then value.to_i
         else Native.parse_number(Primitive.str(value), Primitive.int(base))
         end
+      self
     end
 
     class << self

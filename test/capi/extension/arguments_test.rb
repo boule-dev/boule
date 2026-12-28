@@ -92,3 +92,4 @@ t { T.text }
 t { [T.thread_variable(5), Thread.current[:mine], Thread.new { [Thread.current[:mine], T.thread_variable(6)] }.value, Thread.current[:mine]] }
 t { Dir.chdir(__dir__) { T.opens("arguments_test.rb") } }
 t { T.opens("arguments_test.rb/none") }
+t { [1, 1.0, 2, "a", nil].map { |v| T.includes([1, :b, "a"], v) } }

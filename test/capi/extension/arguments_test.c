@@ -151,6 +151,8 @@ static VALUE opens(VALUE self, VALUE path)
   return rb_str_new_cstr(line);
 }
 
+static VALUE includes(VALUE self, VALUE a, VALUE v) { return rb_ary_includes(a, v); }
+
 #define DEFINE(name, arity) rb_define_module_function(module, #name, name, arity)
 
 void Init_arguments_test(void)
@@ -165,5 +167,5 @@ void Init_arguments_test(void)
   DEFINE(scan, -1); DEFINE(scan_kw, -1); DEFINE(keywords, 3); DEFINE(extract, 1); DEFINE(starts, -1); DEFINE(starts_kw, -1); DEFINE(needs_block, 0);
   DEFINE(table, 1); DEFINE(text_table, 1);
   DEFINE(range_part, 3); DEFINE(range_ends, 1); DEFINE(to_kernel, 2); DEFINE(external, 1); DEFINE(defaults, 0); DEFINE(converted, 3); DEFINE(enc_append, 2);
-  DEFINE(lists, 1); DEFINE(text, 0); DEFINE(thread_variable, 1); DEFINE(opens, 1);
+  DEFINE(lists, 1); DEFINE(text, 0); DEFINE(thread_variable, 1); DEFINE(opens, 1); DEFINE(includes, 2);
 }

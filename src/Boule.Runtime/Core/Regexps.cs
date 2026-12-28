@@ -691,7 +691,7 @@ public static partial class RT
                 throw Err(CTypeError, "already initialized regexp");
             var made = Create(a);
             (r.X, r.Source, r.Enc, r.Options, r.IsFixed) = (made.X, made.Source, made.Enc, made.Options, made.IsFixed);
-            return Nil;
+            return s;
         });
         X.M["initialize"].V = Vis.Private;
         FN create = (s, b, a) =>

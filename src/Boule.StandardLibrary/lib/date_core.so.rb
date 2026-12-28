@@ -212,9 +212,10 @@ class Date
 
   # A fraction of a day is checked but left out, as in CRuby. Date.civil keeps it.
   def initialize(year = -4712, month = 1, day = 1, start = ITALY)
-    return if __set_civil(year, month, day, start)
+    return self if __set_civil(year, month, day, start)
     date = Date.civil(year, month, day, start)
     __set(date.jd, 0, 0, 0, date.start)
+    self
   end
 
   def ajd = Rational(2 * __day - 1, 2) + __time_of_day
@@ -522,6 +523,7 @@ class DateTime < Date
   def initialize(...)
     date = DateTime.civil(...)
     __set(date.__day, date.__seconds, date.__nanoseconds, date.__offset, date.start)
+    self
   end
 
   def sec_fraction = Rational(__nanoseconds, 1_000_000_000)

@@ -142,7 +142,7 @@ module OpenSSL
       def initialize(text = (none = true))
         @version, @__serial, @__extensions = 0, 0, []
         @__issuer = @__subject = Name.new.to_der
-        return if none
+        return self if none
         __open(text) do |fields|
           @version = fields[0].tag_class == :CONTEXT_SPECIFIC ? fields.shift.value[0].value.to_i : 0
           serial, algorithm, issuer, times, subject, key, *rest = fields
@@ -154,6 +154,7 @@ module OpenSSL
           @__extensions = (rest.find { |x| x.tag == 3 }&.value&.at(0)&.value || []).map { |x| Extension.new(x.to_der) }
           Native.certificate?(@__der) or raise ASN1::ASN1Error, "invalid certificate"
         end
+        self
       end
 
       def serial = BN.new(@__serial)
@@ -241,11 +242,12 @@ module OpenSSL
 
       def initialize(text = (none = true))
         @__attributes, @__subject = [], Name.new.to_der
-        return if none
+        return self if none
         __open(text) do |version, subject, key, attributes|
           @__version, @__subject, @__public = version.value.to_i, subject.to_der, key.to_der
           @__attributes = (attributes&.value || []).map { |x| Attribute.new(x.to_der) }
         end
+        self
       end
 
       def version = @__version || -1
@@ -309,6 +311,7 @@ module OpenSSL
         else
           self.oid, self.value = oid, value
         end
+        self
       end
 
       def oid = (Native.object(@__oid)&.at(1) || @__oid).dup
@@ -343,7 +346,7 @@ module OpenSSL
 
       def initialize(text = (none = true))
         @__revoked, @__extensions, @__issuer = [], [], Name.new.to_der
-        return if none
+        return self if none
         __open(text) do |fields|
           @__version = fields.shift.value.to_i if ASN1::Integer === fields[0]
           algorithm, issuer, @__from, *rest = fields
@@ -353,6 +356,7 @@ module OpenSSL
           @__revoked = rest.shift.value.map { |x| Revoked.new.tap { |made| made.__send__(:__read, x) } } if ASN1::Sequence === rest[0]
           @__extensions = (rest[0]&.value&.at(0)&.value || []).map { |x| Extension.new(x.to_der) }
         end
+        self
       end
 
       def version = @__version || 0
@@ -421,6 +425,7 @@ module OpenSSL
 
       def initialize(*)
         @__serial, @__extensions = 0, []
+        self
       end
 
       def initialize_copy(_)

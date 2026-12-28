@@ -592,7 +592,7 @@ public static partial class RT
                 f.InheritStorage(Now());
             else
                 SetStorage(f, storage);
-            return Nil;
+            return s;
         });
         Def(own, "yield", new FiberYield());
         Def(CFiber, "resume", new FiberResume());

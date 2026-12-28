@@ -331,7 +331,7 @@ static class StringIO
         DN(c, "initialize", (s, b, a) =>
         {
             OpenStringIO((StringIOObj)s.O, a);
-            return Nil;
+            return s;
         });
         static Value ShareWith(Value s, Value other)
         {

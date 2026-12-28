@@ -481,7 +481,7 @@ public static partial class RT
         DA(c, "initialize", 0, 1, (s, b, a) =>
         {
             if (a.Length == 0)
-                return Nil;
+                return s;
             var items =
                 a[0].O as RArray
                 ?? (Responds(a[0], "to_a") ? Send(a[0], "to_a").O as RArray : null)
@@ -498,12 +498,12 @@ public static partial class RT
             lock (s.O)
                 foreach (var x in elements)
                     Q(s).Items.Enqueue(x);
-            return Nil;
+            return s;
         });
         DA(sized, "initialize", 1, 1, (s, b, a) =>
         {
             ((QueueObj)s.O).Max = Limit(a[0]);
-            return Nil;
+            return s;
         });
         D0(sized, "max", s => Q(s).Max);
         D1(sized, "max=", (s, a) =>

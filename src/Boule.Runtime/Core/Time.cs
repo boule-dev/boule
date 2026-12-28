@@ -709,7 +709,7 @@ public static partial class RT
                 SetFromText(t, text, zone, option("precision") ?? 9L);
             else
                 SetFromWall(t, WallOf(a[..Math.Min(a.Length, 6)]), zone);
-            return Nil;
+            return s;
         });
         static void SetNow(TimeObj t, Value zone)
         {
