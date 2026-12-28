@@ -155,7 +155,7 @@ static class Program
         var options = new RubyOptions();
         try
         {
-            args = options.Read(args);
+            args = options.Read(RT.ArgumentsAsGiven(args));
             if (options.Help)
             {
                 Console.WriteLine(Usage);
@@ -166,7 +166,7 @@ static class Program
                 (Environment.GetEnvironmentVariable("RUBYLIB") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             );
             if (options.Code != null)
-                return Run("-e", () => Encoding.UTF8.GetBytes(options.Code.ToString()), args, options);
+                return Run("-e", () => RT.BytesOf(options.Code.ToString()), args, options);
             if (args.Length == 0 && options.ShowVersion)
                 return Run(null, null, args, options);
             string file = args.Length == 0 || args[0] == "" ? "-" : options.Search ? RubyOptions.Find(args[0]) : args[0];
@@ -210,7 +210,7 @@ static class Program
         }
         try
         {
-            return File.ReadAllBytes(file);
+            return RT.ReadFile(file);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

@@ -1,14 +1,19 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 
 namespace Boule.Runtime;
 
-/// <summary>An open directory. All its entries are read at once.</summary>
+/// <summary>An open directory. All its entries are read at once, when the first one is wanted.</summary>
 public sealed class DirObj(RClass c) : RObject(c)
 {
-    public string Path;
-    public string[] Entries; // null when closed
-    public int Position;
-    public REnc Names; // the encoding of the names, or null
+    internal Descriptor File; // null on Windows
+    internal bool IsOpen;
+    internal string Path; // null if it was opened by number
+    internal REnc PathEncoding;
+    internal string[] Entries; // null before that
+    internal bool Again; // whether it was read before
+    internal int Position;
+    internal REnc Names; // the encoding of the names, or null
 }
 
 /// <summary>Dir and ENV, except for what takes a block, which is in prelude.rb.</summary>
@@ -18,19 +23,29 @@ public static partial class RT
     {
         var dir = Cl("Dir", CObject);
         var d = Sing(dir);
-        DA(dir, "initialize", 1, 2, (s, b, a) =>
+        DN(dir, "initialize", (s, b, a) =>
         {
             var self = (DirObj)s.O;
-            self.Names = NameEncoding(ref a);
-            self.Path = ToPath(a[0]);
-            self.Entries = EntriesOf(self.Path);
-            self.Position = 0;
+            var names = TakeEncoding(ref a);
+            var path = ToPath(a[0], out var encoding);
+            CloseDir(self);
+            self.Path = null;
+            if (OperatingSystem.IsWindows())
+                self.Entries = EntriesOf(path, DirInitialize + path);
+            else
+                self.File = UnixFiles.OpenDirectory(path, DirInitialize + path);
+            (self.IsOpen, self.Path, self.PathEncoding, self.Names) = (true, path, encoding, names);
             return Nil;
         });
         DA(dir, "read", 0, 0, (s, b, a) =>
         {
             var self = OpenDir(s);
-            return self.Position < self.Entries.Length ? EntryName(self.Entries[self.Position++], self.Names) : Nil;
+            var entries = EntriesOf(self);
+            int at = Interlocked.Increment(ref self.Position) - 1;
+            if (at < entries.Length)
+                return FromSystem(entries[at], self.Names ?? FileNameEncoding);
+            self.Position = entries.Length;
+            return Nil;
         });
         DA(dir, "pos", 0, 0, (s, b, a) => (long)OpenDir(s).Position);
         DA(dir, "pos=", 1, 1, (s, b, a) =>
@@ -46,51 +61,76 @@ public static partial class RT
         DA(dir, "rewind", 0, 0, (s, b, a) =>
         {
             var self = OpenDir(s);
-            self.Entries = EntriesOf(self.Path); // what was added since then shows
-            self.Position = 0;
+            lock (self)
+                (self.Entries, self.Position) = (null, 0); // what was added since then shows
             return s;
         });
         DA(dir, "close", 0, 0, (s, b, a) =>
         {
-            ((DirObj)s.O).Entries = null;
+            CloseDir((DirObj)s.O);
             return Nil;
         });
-        DA(dir, "path", 0, 0, (s, b, a) => ((DirObj)s.O).Path is { } path ? new RString(path) : Nil);
+        DA(dir, "path", 0, 0, (s, b, a) => (DirObj)s.O is { Path: { } path } self ? RawText.ToRuby(path, self.PathEncoding) : Nil);
         DA(dir, "inspect", 0, 0, (s, b, a) =>
-            V(((DirObj)s.O).Path is { } path ? $"#<{ClassOf(s).Real().Name}:{path}>" : AnyS(s))
+            ((DirObj)s.O).Path is { } path ? new RString($"#<{ClassOf(s).Real().Name}:{path}>") : V(AnyS(s))
         );
         Also(dir, "pos", "tell");
         Also(dir, "path", "to_path");
+        DA(dir, "fileno", 0, 0, (s, b, a) => OpenDir(s).File is { } file ? (long)file.Number : throw NotHere("fileno"));
 
-        DA(d, "entries", 1, 2, (s, b, a) => List(a, true));
-        DA(d, "children", 1, 2, (s, b, a) => List(a, false));
-        DA(d, "exist?", 1, 1, (s, b, a) => Directory.Exists(ToPath(a[0])));
+        DA(d, "for_fd", 1, 1, (s, b, a) =>
+        {
+            if (OperatingSystem.IsWindows())
+                throw NotHere("for_fd");
+            int number = ToInt(a[0]);
+            const int notDirectory = 20; // ENOTDIR
+            using (var borrowed = new Descriptor(number, false))
+                if (FileStatus.Of(borrowed) is { Kind: not FileStatus.Folder } other)
+                    throw SystemError(other.Error == 0 ? notDirectory : other.Error, "- fdopendir");
+            return new DirObj((RClass)s.O) { File = new Descriptor(number, true), IsOpen = true };
+        });
+        DA(d, "chroot", 1, 1, (s, b, a) =>
+        {
+            if (OperatingSystem.IsWindows())
+                throw NotHere("chroot");
+            var path = DirectoryArgument(a[0]);
+            return UnixFiles.chroot(path) == 0 ? 0L : throw SystemError(Marshal.GetLastPInvokeError(), "@ dir_s_chroot - " + path);
+        });
+        DN(d, "entries", (s, b, a) => List(a, true));
+        DN(d, "children", (s, b, a) => List(a, false));
+        DA(d, "exist?", 1, 1, (s, b, a) => StatusOf(a[0]).Kind == FileStatus.Folder);
         DA(d, "empty?", 1, 1, (s, b, a) =>
         {
             var path = ToPath(a[0]);
-            if (!Exists(path))
-                throw SystemError(2, "@ rb_dir_s_empty_p - " + path);
-            return Directory.Exists(path) && EntriesOf(path).Length == 2;
+            var status = FileStatus.Of(path);
+            const int notDirectory = 20; // ENOTDIR
+            var detail = "@ rb_dir_s_empty_p - " + path;
+            return status.Error is not (0 or notDirectory) ? throw SystemError(status.Error, detail)
+                : status.Kind == FileStatus.Folder && EntriesOf(path, detail).All(IsSpecial);
         });
-        DA(d, "pwd", 0, 0, (s, b, a) => new RString(WithSlashes(Files("@ rb_dir_getwd", Directory.GetCurrentDirectory))));
+        DA(d, "pwd", 0, 0, (s, b, a) =>
+        {
+            var path = Files("@ rb_dir_getwd", CurrentDirectory);
+            return RawText.ToRuby(path, FileNameEncoding == REnc.Ascii ? REnc.Binary : FileNameEncoding);
+        });
         DA(d, "home", 0, 1, (s, b, a) =>
-            new RString(
+            RawText.ToRuby(
                 WithSlashes(
-                    a.Length == 0 || a[0].IsNil
-                        ? Environment.GetEnvironmentVariable("HOME") ?? HomeOf("")
-                        : HomeOf(ToStr(a[0]).ToString())
-                )
+                    a.Length > 0 && !a[0].IsNil && UserName(a[0]) is not "" and var user ? HomeOf(user)
+                        : EnvironmentVariables.Get("HOME") ?? HomeOf("")
+                ),
+                FileNameEncoding
             )
         );
         DA(d, "mkdir", 1, 2, (s, b, a) =>
         {
-            var path = ToPath(a[0]);
+            var path = DirectoryArgument(a[0]);
             MakeDirectory(path, a.Length > 1 ? (int)ToMode(a[1]) : 511); // 0777
             return 0L;
         });
         DA(d, "rmdir", 1, 1, (s, b, a) =>
         {
-            var path = ToPath(a[0]);
+            var path = DirectoryArgument(a[0]);
             var status = FileStatus.Of(path, false);
             if (status.Kind != FileStatus.Folder)
                 throw SystemError(status.Error == 0 ? 20 : status.Error, "@ dir_s_rmdir - " + path); // ENOTDIR
@@ -106,6 +146,8 @@ public static partial class RT
         DA(d, "__glob", 4, 4, (s, b, a) =>
         {
             int flags = (int)ToLong(a[1]);
+            if (a[2].O is DirObj)
+                OpenDir(a[2]);
             var from = a[2].IsNil ? null : ToPath(a[2]);
             if (from == "")
                 from = null;
@@ -122,9 +164,9 @@ public static partial class RT
                 var pattern = p.O is RString s0 ? s0.Settled : Responds(p, "to_path") ? ToStr(Send(p, "to_path")) : ToStr(p);
                 if (pattern.Sp.Contains((byte)0))
                     throw Err(CArgumentError, "nul-separated glob pattern is deprecated");
-                var e = pattern.Enc == REnc.Ascii ? REnc.Utf8 : pattern.Enc;
+                var e = pattern.Enc == REnc.Ascii ? FileNameEncoding : pattern.Enc;
                 foreach (var path in Glob.Find(ToPath(pattern), flags, from, Truthy(a[3])))
-                    found.Add(OperatingSystem.IsLinux() ? new RString(path) { Enc = e } : PathIn(path, e));
+                    found.Add(OperatingSystem.IsLinux() ? FromSystem(path, e) : PathIn(path, e));
             }
             return new RArray([.. found]);
         });
@@ -132,22 +174,15 @@ public static partial class RT
         {
             var path = ToPath(a[0]);
             bool nested = Truthy(a[1]);
-            lock (chdirLock)
-            {
-                if (chdirBlocks > 0)
-                    if (chdirBy != Thread.CurrentThread)
-                        throw Err(CRuntimeError, "conflicting chdir during another chdir block");
-                    else if (!nested)
-                        Warn("conflicting chdir during another chdir block");
-                if (File.Exists(path))
-                    throw SystemError(20, "@ chdir_path - " + path); // ENOTDIR
-                Files("@ chdir_path - " + path, () => GoTo(path));
-                if (nested)
-                {
-                    chdirBlocks++;
-                    chdirBy = Thread.CurrentThread;
-                }
-            }
+            ChangeDirectory(nested, () => GoTo(path, nested ? "@ dir_chdir0 - " + path : "@ chdir_path - " + path));
+            return 0L;
+        });
+        DA(d, "__fchdir", 2, 2, (s, b, a) =>
+        {
+            if (OperatingSystem.IsWindows())
+                throw NotHere("fchdir");
+            int directory = ToInt(a[0]);
+            ChangeDirectory(Truthy(a[1]), () => GoTo(directory));
             return 0L;
         });
         DA(d, "__leave_chdir", 1, 1, (s, b, a) =>
@@ -156,29 +191,39 @@ public static partial class RT
             lock (chdirLock)
             {
                 chdirBlocks--;
-                Files("@ chdir_restore - " + path, () => GoTo(path));
+                GoTo(path, "@ dir_chdir0 - " + path);
+            }
+            return Nil;
+        });
+        DA(d, "__leave_fchdir", 1, 1, (s, b, a) =>
+        {
+            int directory = ToInt(a[0]);
+            lock (chdirLock)
+            {
+                chdirBlocks--;
+                GoTo(directory);
             }
             return Nil;
         });
 
         var prim = Sing((RClass)CObject.K["Primitive"].O);
-        D1(prim, "env", (s, a) => Environment.GetEnvironmentVariable(EnvText(a, "name")) is { } v ? EnvValue(v) : Nil);
+        D1(prim, "env", (s, a) => EnvironmentVariables.Get(EnvText(a, "name")) is { } v ? EnvValue(v) : Nil);
         DA(prim, "set_env", 2, 2, (s, b, a) =>
         {
             var name = EnvText(a[0], "name");
             var value = a[1].IsNil ? null : EnvText(a[1], "value");
             if (name == "" || name.Contains('='))
                 return value == null ? Nil : throw SystemError(22, $"- setenv({name})"); // EINVAL
-            Environment.SetEnvironmentVariable(name, value);
+            EnvironmentVariables.Set(name, value);
             AfterEnv?.Invoke(name, value);
             return a[1];
         });
-        DA(prim, "env_names", 0, 0, (s, b, a) =>
+        DA(prim, "env_names", 0, 0, (s, b, a) => new RArray(Array.ConvertAll(EnvironmentVariables.Names(), n => (Value)EnvValue(n))));
+        D1(prim, "env_name_of", (s, a) =>
         {
-            // .NET has them in no particular order
-            var names = Environment.GetEnvironmentVariables().Keys.Cast<string>().ToArray();
-            Array.Sort(names, string.CompareOrdinal);
-            return new RArray(Array.ConvertAll(names, n => (Value)EnvValue(n)));
+            // only the bytes count
+            var value = RawText.Of(ToStr(a));
+            return EnvironmentVariables.Names().FirstOrDefault(n => EnvironmentVariables.Get(n) == value) is { } name ? EnvValue(name) : Nil;
         });
     }
 
@@ -192,10 +237,43 @@ public static partial class RT
     /// <summary>.NET has a copy of the environment, which C libraries of the system do not see. The value is null if the variable is gone.</summary>
     internal static Action<string, string> AfterEnv;
 
-    static void GoTo(string path)
+    /// <param name="nested">Whether the change is for a block.</param>
+    static void ChangeDirectory(bool nested, Action change)
     {
-        Directory.SetCurrentDirectory(path);
-        AfterChdir?.Invoke(Directory.GetCurrentDirectory());
+        lock (chdirLock)
+        {
+            if (chdirBlocks > 0)
+                if (chdirBy != Thread.CurrentThread)
+                    throw Err(CRuntimeError, "conflicting chdir during another chdir block");
+                else if (!nested)
+                    Warn("conflicting chdir during another chdir block"); // where the other one is would cost a backtrace for each
+            change();
+            if (nested)
+            {
+                chdirBlocks++;
+                chdirBy = Thread.CurrentThread;
+            }
+        }
+    }
+
+    static void GoTo(string path, string detail)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            if (File.Exists(path))
+                throw SystemError(20, detail); // ENOTDIR
+            Files(detail, () => Directory.SetCurrentDirectory(path));
+        }
+        else if (UnixFiles.chdir(path) != 0)
+            throw SystemError(Marshal.GetLastPInvokeError(), detail);
+        AfterChdir?.Invoke(CurrentDirectory());
+    }
+
+    static void GoTo(int directory)
+    {
+        if (UnixFiles.fchdir(directory) != 0)
+            throw SystemError(Marshal.GetLastPInvokeError(), "- fchdir");
+        AfterChdir?.Invoke(CurrentDirectory());
     }
 
     static string EnvText(Value v, string what)
@@ -205,43 +283,108 @@ public static partial class RT
             throw Err(CArgumentError, $"bad environment variable {what}: ASCII incompatible encoding: {s.Enc.Name}");
         return s.Sp.Contains((byte)0)
             ? throw Err(CArgumentError, $"bad environment variable {what}: contains null byte")
-            : s.ToString();
+            : RawText.Of(s);
     }
 
-    static RString EnvValue(string text) => Frozen(new RString(text));
+    static RString EnvValue(string text)
+    {
+        // a program that runs without a locale gets UTF-8, as default_external does. Windows has them in Unicode
+        var encoding = OperatingSystem.IsWindows() || System.Text.Ascii.IsValid(text) || LocaleEncoding == REnc.Ascii ? REnc.Utf8 : LocaleEncoding;
+        return Frozen(FromSystem(text, encoding));
+    }
 
-    static DirObj OpenDir(Value v) =>
-        (DirObj)v.O is { Entries: not null } open ? open : throw Err((RClass)CObject.K["IOError"].O, "closed directory");
+    static DirObj OpenDir(Value v) => (DirObj)v.O is { IsOpen: true } open ? open : throw IoError("closed directory");
 
-    static REnc NameEncoding(ref Value[] a) =>
-        Options(ref a) is { } o && o.Try(RSymbol.Get("encoding"), out var e) && !e.IsNil ? ToEnc(e) : null;
+    static void CloseDir(DirObj directory)
+    {
+        lock (directory)
+        {
+            var file = directory.File;
+            (directory.IsOpen, directory.File, directory.Entries, directory.Position) = (false, null, null, 0);
+            if (file == null)
+                return;
+            int number = file.Number;
+            file.SetHandleAsInvalid();
+            if (SystemCalls.Close(number) != 0)
+                throw SystemError(Marshal.GetLastPInvokeError(), "- closedir");
+        }
+    }
 
-    static RString EntryName(string name, REnc encoding) =>
-        encoding == null ? new RString(name) : new RString(name) { Enc = encoding };
+    static string[] EntriesOf(DirObj directory)
+    {
+        lock (directory)
+        {
+            if (directory.Entries != null)
+                return directory.Entries;
+            if (!directory.IsOpen)
+                throw IoError("closed directory");
+            bool again = directory.Again;
+            directory.Again = true;
+            return directory.Entries =
+                directory.File is { } file ? NamesOf(UnixFiles.Entries(file, again)) : EntriesOf(directory.Path, DirInitialize + directory.Path);
+        }
+    }
+
+    static string[] NamesOf(List<UnixFiles.Entry> entries) => [.. entries.Select(e => e.Name)];
+
+    /// <summary>Takes the option encoding from the arguments, which leaves the path.</summary>
+    static REnc TakeEncoding(ref Value[] a)
+    {
+        var options = Options(ref a);
+        if (a.Length != 1)
+            throw ArgErr(a.Length, 1);
+        REnc encoding = null;
+        foreach (var (key, value) in options?.Items() ?? [])
+            if (key.O is not RSymbol { Name: "encoding" })
+                throw Err(CArgumentError, "unknown keyword: " + Inspect(key));
+            else if (!value.IsNil)
+                encoding = ToEnc(value);
+        return encoding;
+    }
 
     static RArray List(Value[] a, bool special)
     {
-        var encoding = NameEncoding(ref a);
-        if (a.Length == 0)
-            throw ArgErr(0, 1);
-        return new([.. EntriesOf(ToPath(a[0])).Skip(special ? 0 : 2).Select(n => (Value)EntryName(n, encoding))]);
+        var encoding = TakeEncoding(ref a) ?? FileNameEncoding;
+        var path = ToPath(a[0]);
+        return new([.. EntriesOf(path, DirInitialize + path).Where(n => special || !IsSpecial(n)).Select(n => (Value)FromSystem(n, encoding))]);
     }
 
-    /// <summary>The names in a directory, with . and .. first.</summary>
-    static string[] EntriesOf(string path)
+    /// <summary>A path without the slashes at the end.</summary>
+    static string DirectoryArgument(Value v) =>
+        ToPath(v) is var path && path.TrimEnd(separators) is { Length: > 0 } trimmed && !IsDrive(trimmed) ? trimmed : path;
+
+    static string UserName(Value v)
     {
+        var name = ToStr(v);
+        if (!name.Enc.AsciiCompatible)
+            throw Err(EncErr("CompatibilityError"), "ASCII incompatible encoding: " + name.Enc.Label);
+        return name.Sp.Contains((byte)0) ? throw Err(CArgumentError, "string contains null byte") : RawText.Of(name);
+    }
+
+    static bool IsSpecial(string name) => name is "." or "..";
+
+    const string DirInitialize = "@ dir_initialize - ";
+
+    /// <summary>The names in a directory, with . and ..</summary>
+    static string[] EntriesOf(string path, string detail)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            using var directory = UnixFiles.OpenDirectory(path, detail);
+            return NamesOf(UnixFiles.Entries(directory, false));
+        }
         if (File.Exists(path))
-            throw SystemError(20, "@ dir_initialize - " + path); // ENOTDIR
-        return Files("@ dir_initialize - " + path, () =>
+            throw SystemError(20, detail); // ENOTDIR
+        return Files(detail, () =>
             (string[])[".", "..", .. Directory.EnumerateFileSystemEntries(path == "" ? throw new FileNotFoundException() : path).Select(Path.GetFileName)]
         );
     }
 
-    [DllImport("libc", EntryPoint = "rmdir", SetLastError = true)]
-    static extern int UnixRmdir(string path);
+    [LibraryImport("libc", EntryPoint = "rmdir", SetLastError = true)]
+    private static partial int UnixRmdir([MarshalUsing(typeof(RawText))] string path);
 
-    [DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
-    static extern int UnixMkdir(string path, int mode);
+    [LibraryImport("libc", EntryPoint = "mkdir", SetLastError = true)]
+    private static partial int UnixMkdir([MarshalUsing(typeof(RawText))] string path, int mode);
 
     [DllImport("kernel32", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     static extern int CreateDirectoryW(string path, nint security);

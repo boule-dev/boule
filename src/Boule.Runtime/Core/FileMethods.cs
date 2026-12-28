@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 
 namespace Boule.Runtime;
 
@@ -97,14 +98,24 @@ public static partial class RT
         file.K["PATH_SEPARATOR"] = Frozen(new RString(Path.PathSeparator.ToString()));
 
         var f = Sing(file);
-        DN(f, "join", (s, b, a) => new RString(JoinPaths(a)));
-        DA(f, "basename", 1, 2, (s, b, a) => new RString(BaseName(ToPath(a[0]), a.Length > 1 ? ToStr(a[1]).ToString() : null)));
+        DN(f, "join", (s, b, a) => JoinPaths(a));
+        DA(f, "basename", 1, 2, (s, b, a) =>
+        {
+            var suffix = a.Length > 1 ? ToStr(a[1]) : null;
+            if (suffix != null)
+                PathArgument(suffix, "string");
+            var path = PathArgument(a[0]);
+            if (suffix != null && REnc.Compatible(path, suffix) == null)
+                suffix = null;
+            return FromParts(BaseName(ToParts(path), suffix == null ? null : ToParts(suffix)), path.Enc);
+        });
         DA(f, "dirname", 1, 2, (s, b, a) =>
         {
             long level = a.Length > 1 ? ToLong(a[1]) : 1;
             if (level < 0)
                 throw Err(CArgumentError, $"negative level: {level}");
-            var path = ToPath(a[0]);
+            var name = PathArgument(a[0]);
+            var path = ToParts(name);
             for (; level > 0; level--)
             {
                 var up = DirName(path);
@@ -112,48 +123,50 @@ public static partial class RT
                     break;
                 path = up;
             }
-            return new RString(path);
+            return FromParts(path, name.Enc);
         });
-        DA(f, "extname", 1, 1, (s, b, a) => new RString(ExtName(ToPath(a[0]))));
+        DA(f, "extname", 1, 1, (s, b, a) =>
+        {
+            var path = PathArgument(a[0]);
+            var name = ExtName(ToParts(path));
+            return FromParts(name, name == "" ? REnc.Binary : path.Enc);
+        });
         DA(f, "split", 1, 1, (s, b, a) =>
         {
-            var path = ToPath(a[0]);
-            return new RArray([new RString(DirName(path)), new RString(BaseName(path, null))]);
+            var name = PathArgument(a[0]);
+            var path = ToParts(name);
+            return new RArray([FromParts(DirName(path), name.Enc), FromParts(BaseName(path, null), name.Enc)]);
         });
-        DA(f, "path", 1, 1, (s, b, a) => new RString(ToPath(a[0])));
-        DA(f, "expand_path", 1, 2, (s, b, a) =>
-            new RString(Expand(ToPath(a[0]), a.Length > 1 && !a[1].IsNil ? ToPath(a[1]) : null))
-        );
-        DA(f, "absolute_path", 1, 2, (s, b, a) =>
+        DA(f, "path", 1, 1, (s, b, a) =>
         {
-            // like expand_path, but ~ is an ordinary character
-            var path = ToPath(a[0]);
-            var from = a.Length > 1 && !a[1].IsNil ? ToPath(a[1]) : null;
-            return new RString(Expand(Plain(path), from == null ? null : Plain(from)));
-
-            static string Plain(string p) => p.StartsWith('~') ? "./" + p : p;
+            var path = PathArgument(a[0]);
+            return Frozen(new RString(path.Sp.ToArray()) { Enc = path.Enc });
         });
+        DA(f, "expand_path", 1, 2, (s, b, a) => FullPath(a, true));
+        DA(f, "absolute_path", 1, 2, (s, b, a) => FullPath(a, false));
         DA(f, "absolute_path?", 1, 1, (s, b, a) => ToPath(a[0]) is var path && (OperatingSystem.IsWindows() ? Path.IsPathFullyQualified(path) : Path.IsPathRooted(path)));
         DA(f, "realpath", 1, 2, (s, b, a) =>
         {
-            var name = ToPath(a[0], "path name", out var given);
+            var name = ToPath(a[0], out var given);
             var from = a.Length > 1 && !a[1].IsNil ? ToPath(a[1]) : null;
             var (path, error, at) = name == "" ? (null, 2, null) : FollowLinks(name, from, false); // ENOENT
             if (error != 0)
                 throw SystemError(error, error == 20 ? "@ realpath_rec - " + at : $"@ rb_check_realpath_internal - {(from == null || Path.IsPathRooted(name) ? "" : from + "/")}{name}");
             var real = PathIn(path, given);
             // outside Windows this one has the encoding even if that cannot write the path
-            return !OperatingSystem.IsWindows() && real.Enc != given && new RString(path) { Enc = given } is { Valid: true } forced ? forced : real;
+            return !OperatingSystem.IsWindows() && real.Enc != given && RawText.ToRuby(path, given) is { Valid: true } forced ? forced
+                : !OperatingSystem.IsWindows() && !real.Valid ? RawText.ToRuby(path, REnc.Binary)
+                : real;
         });
         DA(f, "realdirpath", 1, 2, (s, b, a) =>
         {
-            var name = ToPath(a[0], "path name", out var given);
+            var name = ToPath(a[0], out var given);
             var (path, error, at) = FollowLinks(name, a.Length > 1 && !a[1].IsNil ? ToPath(a[1]) : null, true);
             return error == 0 ? PathIn(path, given) : throw SystemError(error, "@ realpath_rec - " + at);
         });
         DA(f, "fnmatch", 2, 3, (s, b, a) =>
         {
-            var (pattern, name) = (ToStr(a[0]).ToString(), ToPath(a[1]));
+            var (pattern, name) = (RawText.Of(ToStr(a[0])), ToPath(a[1]));
             int flags = a.Length > 2 ? (int)ToLong(a[2]) : 0;
             return ((flags & ExtGlob) != 0 ? Glob.Braces(pattern, (flags & NoEscape) == 0) : [pattern]).Any(p =>
                 Glob.Matches(p, name, flags)
@@ -173,16 +186,10 @@ public static partial class RT
                     throw SystemError(status.Error, detail);
                 if (status.Kind == FileStatus.Folder)
                     throw SystemError(21, detail); // EISDIR
-                Files(
-                    detail,
-                    () =>
-                    {
-                        if (OperatingSystem.IsWindows())
-                            DeleteOnWindows(path);
-                        else
-                            File.Delete(path);
-                    }
-                );
+                if (OperatingSystem.IsWindows())
+                    Files(detail, () => DeleteOnWindows(path));
+                else if (UnixFiles.unlink(path) != 0)
+                    throw SystemError(Marshal.GetLastPInvokeError(), detail);
             }
             return (long)a.Length;
         });
@@ -194,6 +201,8 @@ public static partial class RT
             var detail = "@ rb_file_s_truncate - " + path;
             if (length < 0)
                 throw SystemError(22, detail); // EINVAL
+            if (!OperatingSystem.IsWindows())
+                return UnixFiles.truncate(path, length) == 0 ? 0L : throw SystemError(Marshal.GetLastPInvokeError(), detail);
             using var file = OpenFile(path, WriteOnly, 0);
             Files(detail, () => file.SetLength(length));
             return 0L;
@@ -213,14 +222,14 @@ public static partial class RT
         {
             var (to, link) = (ToPath(a[0]), ToPath(a[1]));
             var detail = FileStatus.Of(link, false).Error == 0 ? "@ syserr_fail2_in - " + link : $"@ rb_file_s_symlink - ({to}, {link})";
-            if (to == "" && OperatingSystem.IsMacOS()) // which allows that, and .NET does not
+            if (!OperatingSystem.IsWindows())
                 return NativeFile.symlink(to, link) == 0 ? 0L : throw SystemError(Marshal.GetLastPInvokeError(), detail);
             Files(
                 detail,
                 () =>
                 {
                     // Windows has two kinds of links
-                    if (OperatingSystem.IsWindows() && Directory.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link)) ?? "", to)))
+                    if (Directory.Exists(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(link)) ?? "", to)))
                         Directory.CreateSymbolicLink(link, to);
                     else
                         File.CreateSymbolicLink(link, to);
@@ -232,8 +241,8 @@ public static partial class RT
         {
             var path = ToPath(a[0]);
             var status = FileStatus.Of(path, false);
-            return status.Kind == FileStatus.Link
-                ? new RString(new FileInfo(path).LinkTarget)
+            return status.Kind == FileStatus.Link && LinkTarget(path) is { } target
+                ? RawText.ToRuby(target, FileNameEncoding)
                 : throw SystemError(status.Error == 0 ? 22 : status.Error, "@ rb_readlink - " + path); // EINVAL
         });
     }
@@ -309,7 +318,7 @@ public static partial class RT
             int? flags =
                 mode.IsNil ? null
                 : kind != null ? ModeFlags(kind)
-                : (int)ToLong(mode);
+                : (int)ToLong(mode.O is null || Responds(mode, "to_int") ? mode : ToStr(mode));
             if (twice)
                 throw Err(CArgumentError, "mode specified twice");
             var (binary, plain) = (Option("binmode"), Option("textmode"));
@@ -337,7 +346,9 @@ public static partial class RT
             REnc external = null,
                 inner = null;
             bool marked = false;
-            if (names.O is RString text)
+            if (!outer.IsNil && Option("external_encoding").IsNil == false)
+                external = ToEnc(outer);
+            else if (names.O is RString text)
                 (external, inner, marked) = EncodingNames(text);
             else if (!names.IsNil)
                 external = ToEnc(names);
@@ -352,7 +363,7 @@ public static partial class RT
             return new(
                 flags,
                 more,
-                external ?? (isBinary && inner == null ? REnc.Binary : null),
+                external ?? (isBinary && names.IsNil && inner == null ? REnc.Binary : null),
                 inner,
                 marked,
                 ChosenEnds(options) is { } chosen ? (chosen & LineEnds.Universal) != 0 : isText,
@@ -405,10 +416,32 @@ public static partial class RT
         public static (REnc External, REnc Internal, bool Marked) EncodingNames(RString names)
         {
             CheckEncodingName(names);
-            var parts = names.ToString().Split(':', 2);
-            bool marked = parts[0].StartsWith("bom|", StringComparison.OrdinalIgnoreCase);
-            var external = ToEnc(marked ? parts[0][4..] : parts[0]);
-            return (external, parts.Length < 2 ? null : parts[1] == "-" ? external : ToEnc(parts[1]), marked);
+            var text = names.ToString();
+            if (text.Contains('\0'))
+                throw Err(CArgumentError, "string contains null byte");
+            int colon = text.LastIndexOf(':');
+            var (outer, inner) = colon < 0 ? (text, null) : (text[..colon], text[(colon + 1)..]);
+            bool marked = outer.StartsWith("bom|", StringComparison.OrdinalIgnoreCase);
+            if (marked)
+            {
+                outer = outer[4..];
+                if (!outer.StartsWith("utf-", StringComparison.OrdinalIgnoreCase))
+                {
+                    Warn($"BOM with non-UTF encoding {outer} is nonsense");
+                    marked = false;
+                }
+            }
+            var external = KnownEncoding(outer);
+            return (external, inner == null ? null : inner == "-" ? external ?? DefaultExternal : KnownEncoding(inner), marked);
+        }
+
+        /// <summary>The encoding with that name. As in CRuby, a name that nobody knows is no error here: null.</summary>
+        public static REnc KnownEncoding(string name)
+        {
+            var found = REnc.Find(name);
+            if (found == null && !name.Equals("internal", StringComparison.OrdinalIgnoreCase))
+                Warn($"Unsupported encoding {name} ignored");
+            return found;
         }
 
         /// <summary>What "r+" and the like mean.</summary>
@@ -509,34 +542,69 @@ public static partial class RT
     [DllImport("kernel32", SetLastError = true, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     static extern int MoveFileExW(string from, string to, uint flags);
 
-    [DllImport("libc", EntryPoint = "rename", SetLastError = true)]
-    static extern int UnixRename(string from, string to);
+    [LibraryImport("libc", EntryPoint = "rename", SetLastError = true)]
+    private static partial int UnixRename([MarshalUsing(typeof(RawText))] string from, [MarshalUsing(typeof(RawText))] string to);
 
-    static string JoinPaths(ReadOnlySpan<Value> parts)
+    static RString JoinPaths(ReadOnlySpan<Value> parts)
     {
-        var path = new System.Text.StringBuilder();
-        bool first = true;
+        RString path = null;
         foreach (var part in parts)
         {
-            var text = part.O is RArray a
+            var next = part.O is RArray a
                 ? Guarded(a, a, 100, null, () => JoinPaths(a.Now)) ?? throw Err(CArgumentError, "recursive array")
-                : ToPath(part, "string");
-            if (first)
-                path.Append(text);
-            else if (text != "" && separators.Contains(text[0]))
+                : PathArgument(part, "string");
+            if (path == null)
             {
-                while (path.Length > 0 && separators.Contains(path[^1]))
-                    path.Length--;
-                path.Append(text);
+                path = new RString(next.Sp.ToArray()) { Enc = next.Enc };
+                continue;
             }
-            else if (path.Length > 0 && separators.Contains(path[^1]))
-                path.Append(text);
-            else
-                path.Append('/').Append(text);
-            first = false;
+            var encoding = REnc.Need(path, next);
+            if (encoding == REnc.Ascii && path.Enc != REnc.Ascii)
+                encoding = path.Enc;
+            ReadOnlySpan<byte> before = path.Sp,
+                after = next.Sp;
+            if (after.Length > 0 && Separators.Has(after[0]))
+                while (EndsPart(before, path.Enc))
+                    before = before[..^1];
+            bool separate = !(after.Length > 0 && Separators.Has(after[0])) && !EndsPart(before, path.Enc);
+            path = new RString([.. before, .. separate ? "/"u8 : default, .. after]) { Enc = encoding };
         }
-        return path.ToString();
+        return path ?? new RString([]) { Enc = REnc.Binary };
     }
+
+    static bool EndsPart(ReadOnlySpan<byte> path, REnc encoding) =>
+        path.Length > 0 && Separators.Has(path[^1]) && (path[^1] == '/' || encoding.CharacterStart(path, path.Length - 1) == path.Length - 1);
+
+    /// <summary>
+    /// A path to take apart, in the form of <see cref="RawText"/>. In encodings such as Windows-31J the second byte of a character can be a \,
+    /// which separates nothing. It becomes <see cref="NoSeparator"/>.
+    /// </summary>
+    static string ToParts(RString path)
+    {
+        var bytes = path.Sp;
+        if (!OperatingSystem.IsWindows() || path.Ascii || path.Enc.MaxLength == 1 || path.Enc == REnc.Utf8 || !bytes.Contains((byte)'\\'))
+            return RawText.Of(path);
+        var text = new System.Text.StringBuilder();
+        int done = 0;
+        for (int i = 0; i < bytes.Length; i++)
+            if (bytes[i] == '\\' && path.Enc.CharacterStart(bytes, i) != i)
+            {
+                text.Append(RawText.Of(bytes[done..i])).Append(NoSeparator);
+                done = i + 1;
+            }
+        return text.Append(RawText.Of(bytes[done..])).ToString();
+    }
+
+    /// <summary>A part of such a path.</summary>
+    static RString FromParts(string path, REnc encoding)
+    {
+        if (!path.Contains(NoSeparator))
+            return RawText.ToRuby(path, encoding);
+        var parts = Array.ConvertAll(path.Split(NoSeparator), RawText.Bytes);
+        return new RString(parts.Skip(1).Aggregate(parts[0], (all, part) => [.. all, (byte)'\\', .. part])) { Enc = encoding };
+    }
+
+    const char NoSeparator = '\uDC5C'; // no text from RawText has it
 
     static char[] separators => Separators.All;
 
@@ -544,6 +612,8 @@ public static partial class RT
     static class Separators
     {
         internal static readonly char[] All = OperatingSystem.IsWindows() ? ['/', '\\'] : ['/'];
+
+        internal static bool Has(byte b) => b == '/' || b == '\\' && OperatingSystem.IsWindows();
     }
 
     static bool IsDrive(string name) => OperatingSystem.IsWindows() && name is [_, ':'];

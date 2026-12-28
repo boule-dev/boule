@@ -322,7 +322,7 @@ public static partial class RT
             var f = FileOf(s);
             (f.Timeout, f.Patience) = (a, seconds);
             Keep(s, f);
-            return a;
+            return s;
         });
     }
 }

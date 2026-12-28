@@ -239,7 +239,7 @@ sealed unsafe partial class Launch : IDisposable
             var name = Text(key);
             if (name.Sp.Contains((byte)'='))
                 throw RT.Err(RT.CArgumentError, "environment name contains a equal : " + name);
-            changes.Add((name.ToString(), value.IsNil ? null : Text(value).Sp.ToArray()));
+            changes.Add((RawText.Of(name), value.IsNil ? null : Text(value).Sp.ToArray()));
         }
     }
 
@@ -524,21 +524,21 @@ sealed unsafe partial class Launch : IDisposable
     {
         if (changes != null && changes.FindLast(c => c.Name == name) is { Value: { } value })
             return value;
-        return Environment.GetEnvironmentVariable(name) is { } text ? System.Text.Encoding.UTF8.GetBytes(text) : null;
+        return EnvironmentVariables.Get(name) is { } text ? RawText.Bytes(text) : null;
     }
 
     byte[][] FullEnvironment()
     {
         var all = new Dictionary<string, byte[]>();
         if (!cleanEnvironment)
-            foreach (DictionaryEntry x in Environment.GetEnvironmentVariables())
-                all[(string)x.Key] = System.Text.Encoding.UTF8.GetBytes((string)x.Value!);
+            foreach (var (name, value) in EnvironmentVariables.All())
+                all[name] = RawText.Bytes(value);
         foreach (var (name, value) in changes ?? [])
             if (value == null)
                 all.Remove(name);
             else
                 all[name] = value;
-        return [.. all.Select(x => (byte[])[.. System.Text.Encoding.UTF8.GetBytes(x.Key), (byte)'=', .. x.Value])];
+        return [.. all.Select(x => (byte[])[.. RawText.Bytes(x.Key), (byte)'=', .. x.Value])];
     }
 
     /// <summary>The file of the program, or null.</summary>
@@ -553,7 +553,7 @@ sealed unsafe partial class Launch : IDisposable
         {
             var folder = places.AsSpan(place);
             byte[] file = folder.IsEmpty ? [.. "./"u8, .. program] : [.. folder, (byte)'/', .. program];
-            if (access([.. file, 0], Executable) == 0 && File.Exists(System.Text.Encoding.UTF8.GetString(file)))
+            if (access([.. file, 0], Executable) == 0 && FileStatus.Of(RawText.Of(file)) is { Error: 0, Kind: not FileStatus.Folder })
                 return file;
         }
         return null;
@@ -647,7 +647,7 @@ sealed unsafe partial class Launch : IDisposable
         if (result == NotExecutable) // a script that does not say what runs it
             result = Spawn(shell, [shell, file, .. words[1..]], ref pid);
         if (result != 0)
-            return directory != null && File.Exists(directory) ? new(-1, 20, directory) // ENOTDIR
+            return directory != null && FileStatus.Of(directory) is { Error: 0, Kind: not FileStatus.Folder } ? new(-1, 20, directory) // ENOTDIR
                 : directory != null && access(Directory0, Executable) != 0 ? new(-1, Marshal.GetLastPInvokeError(), directory)
                 : group > 0 && result is 1 or 3 ? new(-1, result, "setpgid") // EPERM, ESRCH
                 : Failure(result);
@@ -746,16 +746,17 @@ sealed unsafe partial class Launch : IDisposable
         return script.ToArray();
     }
 
-    byte[] Directory0 => [.. System.Text.Encoding.UTF8.GetBytes(directory), 0];
+    byte[] Directory0 => RawText.ForC(directory);
 
     /// <summary>The error that running a file would give, as far as that can be seen before.</summary>
     int Missing(byte[] file)
     {
-        var path = System.Text.Encoding.UTF8.GetString(file);
+        var path = RawText.Of(file);
         if (directory != null)
             path = Path.Combine(directory, path);
-        return !Path.Exists(path) ? NotFound
-            : Directory.Exists(path) || access([.. System.Text.Encoding.UTF8.GetBytes(path), 0], Executable) != 0 ? NotAllowed
+        var status = FileStatus.Of(path);
+        return status.Error != 0 ? NotFound
+            : status.Kind == FileStatus.Folder || access(RawText.ForC(path), Executable) != 0 ? NotAllowed
             : 0;
     }
 
@@ -834,7 +835,7 @@ sealed unsafe partial class Launch : IDisposable
                 foreach (int number in Others())
                     Check(posix_spawn_file_actions_addclose(actions, number));
             if (directory != null)
-                Check(posix_spawn_file_actions_addchdir_np(actions, block.Text(System.Text.Encoding.UTF8.GetBytes(directory))));
+                Check(posix_spawn_file_actions_addchdir_np(actions, block.Text(RawText.Bytes(directory))));
             const short setGroup = 2,
                 setDefault = 4;
             if (group is { } g)
@@ -931,10 +932,10 @@ sealed unsafe partial class Launch : IDisposable
             }
             if (directory != null)
             {
-                var before = System.Text.Encoding.UTF8.GetBytes(Directory.GetCurrentDirectory());
+                var before = RawText.ForC(UnixFiles.CurrentDirectory());
                 if (chdir(Directory0) != 0)
                     return new(-1, Marshal.GetLastPInvokeError(), directory);
-                undo.Push(() => chdir([.. before, 0]));
+                undo.Push(() => chdir(before));
             }
             foreach (int signal in Signals.IgnoredUnasked())
             {

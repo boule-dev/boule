@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 using Microsoft.Win32.SafeHandles;
 
 namespace Boule.Runtime;
@@ -7,7 +8,7 @@ namespace Boule.Runtime;
 /// The C library, as far as files are concerned, and what differs in it: numbers, and functions that only some systems have. What fails leaves
 /// its error number in Marshal.GetLastPInvokeError.
 /// </summary>
-static class SystemCalls
+static partial class SystemCalls
 {
     static readonly bool mac = OperatingSystem.IsMacOS();
 
@@ -165,11 +166,11 @@ static class SystemCalls
     [DllImport("libc", EntryPoint = "ioctl", SetLastError = true)]
     static extern int MacDeviceControl(int file, nuint request, nint c, nint d, nint e, nint f, nint g, nint h, nint argument);
 
-    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
-    static extern int UnixOpen(string path, int flags, nint mode);
+    [LibraryImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static partial int UnixOpen([MarshalUsing(typeof(RawText))] string path, int flags, nint mode);
 
-    [DllImport("libc", EntryPoint = "open", SetLastError = true)]
-    static extern int MacOpen(string path, int flags, nint c, nint d, nint e, nint f, nint g, nint h, nint mode);
+    [LibraryImport("libc", EntryPoint = "open", SetLastError = true)]
+    private static partial int MacOpen([MarshalUsing(typeof(RawText))] string path, int flags, nint c, nint d, nint e, nint f, nint g, nint h, nint mode);
 
     [DllImport("libc", EntryPoint = "pipe", SetLastError = true)]
     static extern unsafe int MacPipe(int* ends);

@@ -265,7 +265,12 @@ public static partial class RT
         {
             var to = IoOf(s).Stream;
             if (to is IoFile file)
-                return a.Length == 0 ? 0L : file.WriteText(Array.ConvertAll(a, StrOf));
+            {
+                if (a.Length > 0)
+                    return file.WriteText(Array.ConvertAll(a, StrOf));
+                file.CheckWritable();
+                return 0L;
+            }
             if (a.Length > 1 && to is StandardStream { Sync: true }) // all are converted first, then written in one piece
                 a = [new RString(a.SelectMany(x => Bytes(x).ToArray()).ToArray())];
             long n = 0;

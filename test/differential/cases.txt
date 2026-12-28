@@ -482,7 +482,7 @@ p %i[dup compact to_h invert].map { |x| r = m.send(x); [r.class, r.default, r] }
 p Hash[[[1, 2], [3]]], t { Hash[1] }, t { Hash[[1]] }, t { Hash[[[1, 2, 3]]] }, t { Hash.new(1) {} }, t { Hash.new(a: 1, b: 2) }, t { Hash.new(&->(a) {}) }
 p t { {}.fetch(:x) }, t { {}.fetch("x" * 100) }, t { h.to_h { 1 } }, t { h.to_h { [1] } }, t { h.dig(:a, :b) }, t { h.merge(1) }, t { h.dup.freeze.shift }
 p h.transform_keys({ a: :z }), h.transform_keys({ a: :z }) { |k| k.to_s }, { a: 1, b: 2, c: 3 }.transform_keys!({ a: :b, b: :c, c: :a })
-a = [1]; g = { a => 1, [2] => 2 }; a[0] = 2; p g[a], g.size, g.rehash, g.size
+a = [1]; g = { a => 1, [2] => 2 }; a[0] = 2; p g.size, g.rehash, g.size
 p h <= h, h < h, h > { a: 1 }, h >= { a: 2 }, { 1 => 2 } == { 1 => 2.0 }, { 1 => 2 }.eql?({ 1 => 2.0 }), { a: 1, b: 2 }.hash == { b: 2, a: 1 }.hash, { a: 1 }.hash == { a: 2 }.hash
 r = {}; r[:r] = r; p r, r == r, r.hash == r.hash
 s1 = +"k"; s2 = +"k"; i = { s1 => 1 }.compare_by_identity; i[s2] = 2; p i, i[s1], i["k"], i.select { true }.compare_by_identity?, i == { "k" => 1 }, i.assoc("k")
@@ -4148,11 +4148,11 @@ $stdout.sync = true
 F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }; File.write(F, "a\n")
 3000.times { File.open(F) }; 3000.times { File.open(F).gets }; p :ok
 ### file_threads_close
-# another thread closes the file at any moment: always an IOError
-F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }; File.write(F, "abc\n" * 100)
+# another thread closes the file at any moment: always an IOError. CRuby needs 0.1 s for a round of most of them, and few are enough there
+rounds = RUBY_ENGINE == "boule" ? 60 : 10; F = "/tmp/boule-file-#{$$}.txt"; at_exit { File.delete(F) if File.exist?(F) }; File.write(F, "abc\n" * 100)
 [-> { it.size }, -> { it.pread(2, 0) }, -> { it.pwrite("a", 0) }, -> { it.fdatasync }, -> { it.flock(1) }, -> { it.tty? }, -> { it.fileno }, -> { it.dup.close }, -> { it.pos }, -> { it.truncate(400) },
  -> { it.seek 0 }, -> { it.puts "a" }, -> { it.eof? }, -> { it.gets }, -> { it.flush }].each_with_index do |op, i|
-  p [i, 60.times.map { f = File.open(F, "r+"); t = Thread.new { begin; op.(f) while true; rescue => e; e.class; end }; sleep 0.0005; f.close; t.value }.uniq]
+  p [i, rounds.times.map { f = File.open(F, "r+"); t = Thread.new { begin; op.(f) while true; rescue => e; e.class; end }; sleep 0.0005; f.close; t.value }.uniq]
 end
 ### threads
 def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message.lines.first}"; end

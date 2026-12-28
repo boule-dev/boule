@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 
 namespace Boule.Runtime;
 
@@ -11,7 +12,7 @@ public sealed class StatObj(RClass c) : RObject(c)
 /// <summary>File::Stat, and the methods of File that ask for or change what the system knows about a file.</summary>
 public static partial class RT
 {
-    static class NativeFile
+    static partial class NativeFile
     {
         /// <summary>The struct timespec of 64-bit systems.</summary>
         [StructLayout(LayoutKind.Sequential)]
@@ -42,38 +43,38 @@ public static partial class RT
         [DllImport("ucrtbase")]
         public static extern uint _umask(uint mask);
 
-        [DllImport("libc", SetLastError = true)]
-        public static extern int faccessat(int directory, string path, int mode, int flags);
+        [LibraryImport("libc", SetLastError = true)]
+        public static partial int faccessat(int directory, [MarshalUsing(typeof(RawText))] string path, int mode, int flags);
 
-        [DllImport("libc", SetLastError = true)]
-        public static extern int chown(string path, uint user, uint group);
+        [LibraryImport("libc", SetLastError = true)]
+        public static partial int chown([MarshalUsing(typeof(RawText))] string path, uint user, uint group);
 
-        [DllImport("libc", SetLastError = true)]
-        public static extern int lchown(string path, uint user, uint group);
+        [LibraryImport("libc", SetLastError = true)]
+        public static partial int lchown([MarshalUsing(typeof(RawText))] string path, uint user, uint group);
 
-        [DllImport("libc", SetLastError = true)]
-        public static extern int symlink([MarshalAs(UnmanagedType.LPUTF8Str)] string to, [MarshalAs(UnmanagedType.LPUTF8Str)] string link);
+        [LibraryImport("libc", SetLastError = true)]
+        public static partial int symlink([MarshalUsing(typeof(RawText))] string to, [MarshalUsing(typeof(RawText))] string link);
 
         [DllImport("libc", SetLastError = true)]
         public static extern int fchown(Descriptor file, uint user, uint group);
 
-        [DllImport("libc", SetLastError = true)]
-        public static extern int chmod(string path, uint mode);
+        [LibraryImport("libc", SetLastError = true)]
+        public static partial int chmod([MarshalUsing(typeof(RawText))] string path, uint mode);
 
-        [DllImport("libc", SetLastError = true)]
-        public static extern int lchmod(string path, uint mode);
+        [LibraryImport("libc", SetLastError = true)]
+        public static partial int lchmod([MarshalUsing(typeof(RawText))] string path, uint mode);
 
         [DllImport("libc", SetLastError = true)]
         public static extern int fchmod(Descriptor file, uint mode);
 
-        [DllImport("libc", SetLastError = true)]
-        public static extern int link(string from, string to);
+        [LibraryImport("libc", SetLastError = true)]
+        public static partial int link([MarshalUsing(typeof(RawText))] string from, [MarshalUsing(typeof(RawText))] string to);
 
-        [DllImport("libc", SetLastError = true)]
-        public static extern int mkfifo(string path, uint mode);
+        [LibraryImport("libc", SetLastError = true)]
+        public static partial int mkfifo([MarshalUsing(typeof(RawText))] string path, uint mode);
 
-        [DllImport("libc", SetLastError = true)]
-        public static extern int utimensat(int directory, string path, Moment[] times, int flags);
+        [LibraryImport("libc", SetLastError = true)]
+        public static partial int utimensat(int directory, [MarshalUsing(typeof(RawText))] string path, Moment[] times, int flags);
 
         [DllImport("kernel32", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         public static extern bool CreateHardLinkW(string name, string existing, nint unused);

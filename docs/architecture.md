@@ -643,6 +643,10 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - `FileStatus` is what the system knows about a file. On Linux it comes from `statx`, because .NET cannot tell a device from a file, nor say
   why there is nothing, and has no inode numbers or owners, on macOS from `stat`. On Windows it is filled from .NET and the handle of the file. `File::Stat`, `File.file?`
   and the rest share one table of questions in `StatMethods.cs`; `File.readable?` and the like ask the system instead, which knows more than the mode.
+- Names of files are bytes on Unix, and .NET replaces what is not UTF-8, so that it would use another file. `RawText` keeps such bytes in a C# string, as characters from U+DC80 to
+  U+DCFF. Get a path with `ToPath`, give it to C functions with `[MarshalUsing(typeof(RawText))]`, and show it to the program with `new RString(path)` or `RawText.ToRuby`, which make the bytes again.
+  A method of .NET that takes a path is right only for names that Boule chose itself. `UnixFiles` has those that Boule needs instead, such as for the entries of a directory.
+- `EnvironmentVariables` is `ENV`. .NET keeps the variables, so that C# code sees them, and this class what .NET loses: their order, and names and values that are not UTF-8.
 - `RealPath` works on names that may not exist and is for Boule's own use. `FollowLinks` is `File.realpath`: it goes step by step and reports errors.
 - `Glob.cs` is a port of what CRuby's `dir.c` does, including the order of the results, because .NET's own search has other rules.
 - `Dir.mkdir` calls the C library: .NET's version does not fail if the directory exists, and programs use that as a lock.

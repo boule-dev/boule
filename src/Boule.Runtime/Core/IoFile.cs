@@ -103,6 +103,7 @@ public sealed class IoFile : Stream
     int child;
 
     public string Path { get; private set; } // null if it was opened by number
+    public REnc PathEncoding { get; set; } = REnc.Utf8;
     public bool Reads { get; private set; }
     public bool Writes { get; private set; }
 
@@ -452,7 +453,7 @@ public sealed class IoFile : Stream
                 (made, readsAll, lastWasCr, seekable, screen) = (0, false, false, null, null);
                 bool wrote = Writes;
                 (Reads, Writes) = (access != FileAccess.Write, access != FileAccess.Read);
-                (Path, Flags, Line, Sync, AppendsLast) = (like.Path, like.Flags, like.Line, like.Sync, like.AppendsLast);
+                (Path, PathEncoding, Flags, Line, Sync, AppendsLast) = (like.Path, like.PathEncoding, like.Flags, like.Line, like.Sync, like.AppendsLast);
                 (Enc, Outside, Conversion, Universal, Binary) = (like.Enc, like.Outside, like.Conversion, like.Universal, like.Binary);
                 (Ends, BinaryDescriptor) = (like.Ends, null);
                 var mine = ((UnixStream)inner).HandOver();
@@ -1353,7 +1354,10 @@ public sealed class IoFile : Stream
             Unconvert();
         if (raw.Count > 0 && Seekable)
         {
-            Try("io_unread", () => inner.Seek(-raw.Count, SeekOrigin.Current));
+            // ungetc and ungetbyte can put more in front than there is before this place. It is gone then, as in CRuby
+            long at = Try("io_unread", () => inner.Position);
+            if (at >= raw.Count)
+                Try("io_unread", () => inner.Seek(-raw.Count, SeekOrigin.Current));
             raw.Clear();
         }
     }

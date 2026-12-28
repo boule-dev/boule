@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
 
 namespace Boule.Runtime;
 
@@ -6,7 +7,7 @@ namespace Boule.Runtime;
 /// What the system knows about a file. On Linux it comes from statx, on macOS from stat: .NET cannot tell a device from a file, nor why there is nothing, and
 /// has no numbers of owners, links and devices. On Windows it comes from GetFileInformationByHandle, and from .NET where that is not allowed.
 /// </summary>
-public sealed class FileStatus
+public sealed partial class FileStatus
 {
     // kinds of files, as in st_mode
     public const int Pipe = 0x1000,
@@ -92,11 +93,11 @@ public sealed class FileStatus
         NoFollow = 0x100, // AT_SYMLINK_NOFOLLOW
         EmptyPath = 0x1000; // AT_EMPTY_PATH: the descriptor itself
 
-    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
-    static extern int UnixStatus(int directory, string path, int flags, uint wanted, out Statx status);
+    [LibraryImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static partial int UnixStatus(int directory, [MarshalUsing(typeof(RawText))] string path, int flags, uint wanted, out Statx status);
 
-    [DllImport("libc", EntryPoint = "statx", SetLastError = true)]
-    static extern int UnixStatus(Descriptor file, string path, int flags, uint wanted, out Statx status);
+    [LibraryImport("libc", EntryPoint = "statx", SetLastError = true)]
+    private static partial int UnixStatus(Descriptor file, [MarshalUsing(typeof(RawText))] string path, int flags, uint wanted, out Statx status);
 
     /// <summary>The struct stat of macOS, with 64 bits for the number of a file.</summary>
     [StructLayout(LayoutKind.Explicit, Size = 144)]
@@ -148,23 +149,23 @@ public sealed class FileStatus
     // on Intel, the functions with the plain names fill an older struct
     static readonly bool onArm = RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
 
-    [DllImport("libc", EntryPoint = "stat", SetLastError = true)]
-    static extern int MacStatus(string path, out MacStat status);
+    [LibraryImport("libc", EntryPoint = "stat", SetLastError = true)]
+    private static partial int MacStatus([MarshalUsing(typeof(RawText))] string path, out MacStat status);
 
-    [DllImport("libc", EntryPoint = "stat$INODE64", SetLastError = true)]
-    static extern int MacStatusOnIntel(string path, out MacStat status);
+    [LibraryImport("libc", EntryPoint = "stat$INODE64", SetLastError = true)]
+    private static partial int MacStatusOnIntel([MarshalUsing(typeof(RawText))] string path, out MacStat status);
 
-    [DllImport("libc", EntryPoint = "lstat", SetLastError = true)]
-    static extern int MacLinkStatus(string path, out MacStat status);
+    [LibraryImport("libc", EntryPoint = "lstat", SetLastError = true)]
+    private static partial int MacLinkStatus([MarshalUsing(typeof(RawText))] string path, out MacStat status);
 
-    [DllImport("libc", EntryPoint = "lstat$INODE64", SetLastError = true)]
-    static extern int MacLinkStatusOnIntel(string path, out MacStat status);
+    [LibraryImport("libc", EntryPoint = "lstat$INODE64", SetLastError = true)]
+    private static partial int MacLinkStatusOnIntel([MarshalUsing(typeof(RawText))] string path, out MacStat status);
 
-    [DllImport("libc", EntryPoint = "fstat", SetLastError = true)]
-    static extern int MacStatus(Descriptor file, out MacStat status);
+    [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
+    private static partial int MacStatus(Descriptor file, out MacStat status);
 
-    [DllImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
-    static extern int MacStatusOnIntel(Descriptor file, out MacStat status);
+    [LibraryImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
+    private static partial int MacStatusOnIntel(Descriptor file, out MacStat status);
 
     /// <summary>A device, by its two numbers.</summary>
     public readonly record struct Device(uint Major, uint Minor)
