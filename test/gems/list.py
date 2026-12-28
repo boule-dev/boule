@@ -37,7 +37,7 @@ def check(name, files=FILES, patch=PATCH, wants=None, error=None, cached=True, i
             run = subprocess.run(["dotnet", TOOL, source, cache, output], capture_output=True, text=True, env=OFFLINE)
         found = {str(x.relative_to(output)): x.read_text() for x in output.rglob("*") if x.is_file() and x.name not in ("stamp", "gem_versions.rb")} if wants else None
         versions = (output / "rubylib/boule/gem_versions.rb").read_text() if wants else ""
-        ok = found == wants and (not wants or 'GEM_VERSIONS = { "pen" => "1.0", "ink" => "2.0" }' in versions) and run.returncode == bool(error) and (error or "") in run.stderr
+        ok = found == wants and (not wants or 'GEM_VERSIONS = { "pen" => "1.0", "ink" => "2.0" }' in versions and "BUNDLED_GEMS = %w[ink]" in versions) and run.returncode == bool(error) and (error or "") in run.stderr
         failed += not ok
         print("ok  " if ok else "FAIL", name, "" if ok else f"\n{run.stdout}{run.stderr}{found}")
 

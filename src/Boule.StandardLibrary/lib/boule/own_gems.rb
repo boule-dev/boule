@@ -16,6 +16,26 @@ module Boule
   # The version of each library that Boule has itself, from eng/gems/gems.json, and whether it wins
   OWN_GEMS = GEM_VERSIONS.to_h { |name, version| [name, [version, WINNERS.fetch(name, false)]] }.freeze
 
+  # What `require` gives a warning about under Bundler if the Gemfile does not name it: it is a bundled gem from Ruby 4.1 on
+  SOON_BUNDLED_GEMS = %w[tsort].freeze
+  private_constant :SOON_BUNDLED_GEMS
+
+  # For a program under Bundler, with the names of its gems. As in CRuby, those of Boule's libraries that are bundled gems there can only be
+  # required if they are among them. For any other file that is missing or that CRuby has a warning about, CRuby's own code says what to add.
+  def self.__only_bundle(names)
+    specs = names.to_h { |name| [name, true] }
+    Primitive.hide_libraries(BUNDLED_GEMS - names, SOON_BUNDLED_GEMS - names, lambda do |feature|
+      require "bundled_gems" unless defined?(Gem::BUNDLED_GEMS)
+      # This block is in the place of the `require` that CRuby's Bundler defines: `warning?` skips as many methods to find a gem that it can blame.
+      message = Gem::BUNDLED_GEMS.warning?(feature, specs: specs) or next
+      frames = caller_locations
+      requires = frames.index { |x| x.base_label != "require" } || 0
+      # RubyGems has a `require` around this one, which makes `warning?` blame the wrong gem. Its `warn` counts methods differently, so the line is found here
+      message = message.sub(/^Also please contact .*/, "").chomp if requires > 1
+      Kernel.warn("#{frames[requires].path}:#{frames[requires].lineno}: warning: #{message}")
+    end)
+  end
+
   # Whether Boule's own library is used even if this version of the gem is installed
   def self.__own_instead?(name, version)
     own, wins = OWN_GEMS[name]

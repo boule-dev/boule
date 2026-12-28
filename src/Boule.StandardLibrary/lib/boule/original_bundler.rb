@@ -18,6 +18,13 @@ end
 
 class Bundler::RubygemsIntegration
   prepend(Module.new do
+    # For programs that `bundle exec` runs in the same process, and for bundler/inline
+    def replace_entrypoints(specs)
+      require "bundled_gems"
+      Gem::BUNDLED_GEMS.define_singleton_method(:replace_require) { |bundle| Boule.__only_bundle(bundle.map(&:name)) }
+      super
+    end
+
     def mark_loaded(spec)
       Primitive.gem_in_use(spec.name, spec.full_gem_path)
       super

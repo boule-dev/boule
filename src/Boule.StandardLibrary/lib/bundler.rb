@@ -1,5 +1,7 @@
 # Bundler, as far as programs use it while they run. It reads Gemfile and Gemfile.lock and finds the gems that `boule bundle install`
 # or CRuby's has installed. It installs and changes nothing.
+require "rubygems" unless defined?(Gem) # with --disable-gems
+
 module Bundler
   autoload :Dsl, "#{__dir__}/bundler/dsl.rb"
   autoload :Dependency, "#{__dir__}/bundler/dsl.rb"

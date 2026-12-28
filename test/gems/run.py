@@ -333,6 +333,8 @@ end
     "app/Gemfile": "source 'https://rubygems.org'\ngem 'hello'\n",
     "app/app.rb": "require 'bundler/setup'\nrequire 'hello'\nputs Hello.to('app'), Gem.loaded_specs['hello'].full_gem_path.sub(Dir.pwd, '')\n",
     "path/Gemfile": "gem 'hello', path: '../hello'\ngem 'json'\n",
+    "path/probe.rb": "#!/usr/bin/env ruby\nbegin; require 'logger'; rescue LoadError => e; puts e.message; end\nrequire 'boule/c_compiler'\n"
+        "p [true, false].include?(Boule::CCompiler.new_stdcxx?)\n",
     "path/app.rb": "require 'bundler/setup'\nBundler.require\nputs Hello.to('path')\n",
     # one directory with two gems, whose RBS types are wrong
     "wrong/wrong.gemspec": GEMSPEC.format(name="wrong", version="1.0", more=""),
@@ -342,7 +344,7 @@ end
     "types/Gemfile": "path('../wrong') { gem 'wrong'; gem 'wrong-part' }\n",
     "types/app.rb": "require 'wrong'\nrequire 'part'\nputs [-> { Wrong.a }, -> { Part.b }].map { |x| x.call rescue 'TypeError' }.join(' ')\n",
     "types/inline.rb": "require 'bundler/inline'\ngemfile { path('../wrong') { gem 'wrong'; gem 'wrong-part' } }\nload 'app.rb'\n",
-    "inline.rb": "require 'bundler/inline'\ngemfile { gem 'hello', path: 'hello'; gem 'json' }\nputs Hello.to('inline')\n",
+    "inline.rb": "require 'bundler/inline'\ngemfile { gem 'hello', path: 'hello'; gem 'json' }\nputs Hello.to('inline')\nbegin; require 'logger'; rescue LoadError => e; puts e.message; end\n",
 }
 # Each has a directory, a command, its exit status, and parts of what it prints (or, after !, what it does not print), in any order.
 STEPS = [
@@ -447,7 +449,18 @@ STEPS = [
      ["JSON::Ext::ParserConfig\nJSON::Ext::Generator\n"]),
     ("path", "boule bundle install --local", 0, ["Bundle complete! 2 Gemfile dependencies"]),
     ("path", "boule app.rb", 0, ['{"hello":"path"}']),
-    (".", "boule inline.rb", 0, ['{"hello":"inline"}']),
+    # bundled gems have to be in the Gemfile, default gems do not
+    ("path", "boule -rbundler/setup -e 'require \"optparse\"; begin; require \"logger\"; rescue LoadError => e; puts e.message; end'", 0,
+        ["-e:1: warning: logger used to be loaded from the standard library", "You can add logger to your Gemfile", "cannot load such file -- logger"]),
+    ("path", "boule -e 'require \"logger\"; p Logger::VERSION'", 0, ['"1.', "!warning"]),
+    ("path", "boule -rbundler/setup -e 'require \"tsort\"; load \"logger.rb\"'", 1,
+        ["-e:1: warning: tsort was loaded from the standard library, but will no longer be part of the default gems", "cannot load such file -- logger.rb"]),
+    # as `bundle exec` does for the programs that it starts, such as the linker of C extensions
+    ("path", "RUBYOPT=-rbundler/setup boule --disable-gems -e 'require \"hello\"; puts Hello.to(\"no gems\")'", 0, ['{"hello":"no gems"}']),
+    # a program that `bundle exec` runs in the same process, and the part of mkmf that needs a library to be there
+    ("path", "chmod +x probe.rb && boule bundle exec ./probe.rb", 0,
+        ["probe.rb:2: warning: logger used to be loaded from the standard library", "cannot load such file -- logger", "\ntrue"]),
+    (".", "boule inline.rb", 0, ['{"hello":"inline"}', "inline.rb:4: warning: logger used to be loaded", "cannot load such file -- logger"]),
     ("types", "boule bundle install --local", 0, ["Bundle complete!"]),
     ("types", "boule -rbundler/setup app.rb", 0, ["TypeError TypeError"]),
     ("types", "boule --no-rbs-checks -rbundler/setup app.rb", 0, ["a b"]),
@@ -473,7 +486,7 @@ STEPS = [
     (".", "sed -i s/22/99/ bin/clang; BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["clang 99 is too new"]),
     (".", "sed -i s/99/22/ bin/clang; printf '#!/bin/sh\\necho glibc 2.36\\n' > bin/getconf; chmod +x bin/getconf; "
      "PATH=$PWD/bin:$PATH BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["it needs Linux with glibc 2.38 or newer, and this is 2.36"]),
-    (".", "BOULE_CLANG=bin/clang boule -rfiddle -rboule/c_compiler -e 'def Fiddle.dlopen(x) = Fiddle::Handle.new(\"libm.so.6\"); puts Boule::CCompiler.problem'", 0,
+    (".", "BOULE_CLANG=bin/clang boule -rffi -rboule/c_compiler -e 'class << FFI::DynamicLibrary; alias old open; def open(x, y) = old(\"libm.so.6\", y); end; puts Boule::CCompiler.problem'", 0,
      ["it needs the libstdc++ of GCC 13.2 or newer, with GLIBCXX_3.4.32"]),
     (".", "BOULE_C_COMPILER=$PWD boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["BOULE_C_COMPILER is no C compiler for Boule: /"]),
     (".", "BOULE_C_COMPILER='a b' boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["a makefile cannot have the path a b"]),
