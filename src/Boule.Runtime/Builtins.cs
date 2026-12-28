@@ -2025,7 +2025,7 @@ public static partial class RT
         foreach (var n in new[] { "private", "public", "protected" })
             M.M[n].V = Vis.Private;
         DN(Sing(CModule), "nesting", (s, b, a) => new RArray());
-        DN(M, "module_exec", (s, b, a) => InClass((RClass)s.O, b ?? throw Err(CLocalJump, "no block given"), a));
+        DefOwn(M, "module_exec", new PassesOn((s, b, a) => InClass((RClass)s.O, b ?? throw Err(CLocalJump, "no block given"), a)));
         DefineRefinements();
         DN(CObject, "private", (s, b, a) => Nil);
         CObject.M["private"].Owner = CObject;
@@ -2091,7 +2091,7 @@ public static partial class RT
                 : a.Length > 0 ? throw ArgErr(a.Length, 0)
                 : ClsEval((RClass)s.O, b)
             ));
-        DN(M, "class_exec", (s, b, a) => InClass((RClass)s.O, b ?? throw Err(CLocalJump, "no block given"), a));
+        DefOwn(M, "class_exec", new PassesOn((s, b, a) => InClass((RClass)s.O, b ?? throw Err(CLocalJump, "no block given"), a)));
         // Exception
         var X = CException;
         DA(X, "initialize", 0, 1, (s, b, a) =>
