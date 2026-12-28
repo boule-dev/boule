@@ -520,7 +520,7 @@ public class RClass : RObject
 
     /// <summary>How many slots new objects have room for.</summary>
     internal readonly SlotEstimate Room = new();
-    public Dictionary<string, Code> Cache = new();
+    readonly Dictionary<string, Code> Cache = new();
     public Site InitSite;
 
     /// <summary>Made after the start, so by the program.</summary>
@@ -700,7 +700,94 @@ public class RClass : RObject
         return m;
     }
 
+    /// <summary>What Find has found for a name while MethodEpoch had this value.</summary>
+    sealed record Found(string Name, int Epoch, Code Method);
+
+    // in front of Cache: read without a lock. A name is at its place or the one next to it. Null until something is looked for
+    Found[] recent;
+
+    /// <summary>By what is in the name, because a String gives another string of .NET each time.</summary>
+    static int PlaceOf(string n, Found[] all)
+    {
+        // four characters at once, the last ones again if there are not enough; string.GetHashCode takes several times as long
+        var bytes = MemoryMarshal.AsBytes(n.AsSpan());
+        ulong mixed = (uint)bytes.Length;
+        if (bytes.Length >= 8)
+        {
+            for (int i = 0; i < bytes.Length - 8; i += 8)
+                mixed = BitOperations.RotateLeft((mixed ^ MemoryMarshal.Read<ulong>(bytes[i..])) * 0x9E3779B97F4A7C15, 29);
+            mixed ^= MemoryMarshal.Read<ulong>(bytes[^8..]);
+        }
+        else
+            foreach (char c in n)
+                mixed = mixed << 16 | c;
+        return (int)(mixed * 0x9E3779B97F4A7C15 >> 48) & (all.Length - 1);
+    }
+
     public Code Find(string n)
+    {
+        int epoch = Volatile.Read(ref MethodEpoch); // before looking: a change from now on makes what is found stale again
+        if (Volatile.Read(ref recent) is { } all)
+        {
+            int at = PlaceOf(n, all);
+            if (Volatile.Read(ref all[at]) is { } first && first.Name == n && first.Epoch == epoch)
+                return first.Method;
+            if (Volatile.Read(ref all[at ^ 1]) is { } second && second.Name == n && second.Epoch == epoch)
+                return second.Method;
+        }
+        var m = FindInCache(n);
+        Remember(new(n, epoch, m));
+        return m;
+    }
+
+    void Remember(Found found)
+    {
+        var all = Volatile.Read(ref recent);
+        if (all == null)
+            Volatile.Write(ref recent, all = new Found[16]);
+        if (Put(all, found))
+            return;
+        if (all.Length < 1024)
+        {
+            // three names in use for two places: more places. What another thread adds to the old ones meanwhile is only looked for again
+            var more = new Found[all.Length * 2];
+            foreach (var old in all)
+                if (old?.Epoch == found.Epoch)
+                    Put(more, old);
+            Volatile.Write(ref recent, all = more);
+            if (Put(all, found))
+                return;
+        }
+        Volatile.Write(ref all[PlaceOf(found.Name, all)], found);
+    }
+
+    static bool Put(Found[] all, Found found)
+    {
+        int at = PlaceOf(found.Name, all);
+        foreach (int place in (ReadOnlySpan<int>)[at, at ^ 1])
+            if (Volatile.Read(ref all[place]) is not { } other || other.Epoch != found.Epoch || other.Name == found.Name)
+            {
+                Volatile.Write(ref all[place], found);
+                return true;
+            }
+        return false;
+    }
+
+    /// <summary>From now on, Find returns the loaded method instead of the one that only knows how to load it.</summary>
+    internal void Loaded(string n, LazyCode lazy, Code m)
+    {
+        lock (M)
+            if (Cache.GetValueOrDefault(n) == lazy) // not redefined meanwhile
+                Cache[n] = m;
+        if (Volatile.Read(ref recent) is not { } all)
+            return;
+        int at = PlaceOf(n, all);
+        foreach (int place in (ReadOnlySpan<int>)[at, at ^ 1])
+            if (Volatile.Read(ref all[place])?.Name == n)
+                Volatile.Write(ref all[place], null);
+    }
+
+    Code FindInCache(string n)
     {
         RClass found = null;
         int epoch;
@@ -726,7 +813,7 @@ public class RClass : RObject
         // Without the lock: this looks at other classes, among them Object for a module that Object includes, and a thread that
         // looks for a method of Object locks the two the other way round
         if (!found.Has(n, out var copy))
-            return Find(n); // removed meanwhile, so another class may have it
+            return FindInCache(n); // removed meanwhile, so another class may have it
         if (copy is Undef)
             copy = null;
         lock (M)
@@ -1569,7 +1656,7 @@ public sealed class CodeProc : BN
     {
         if (a.Length == 0)
             throw Err(CArgumentError, "no receiver given");
-        return (a[0], a[1..]);
+        return (a[0], RT.Copied(a.AsSpan(1)));
     }
 
     public static CodeProc FromSym(string n, Refinements active = null) =>
@@ -2150,7 +2237,7 @@ public sealed class Missing : MN
     Value[] A(Value[] a)
     {
         lastBySuper = bySuper;
-        return [RSymbol.Get(n), .. a];
+        return RT.Joined([RSymbol.Get(n)], a);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2183,7 +2270,7 @@ public sealed class KeepKw : MN
         // Bind knows which parameter it goes to
         var kw = new RHash { IsKw = true, KeepKw = true };
         kw.CopyTable(h);
-        return [.. a[..^1], kw];
+        return RT.Joined(a.AsSpan(..^1), [kw]);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2217,7 +2304,7 @@ public class Send : MN, ICallerAware
         var m = Resolve(s, n, !OnlyPublic, false, Refs, OnlyPublic);
         if (m is ICallerAware aware && (Refs != null || caller != null))
             m = aware.For(Refs, caller);
-        return (WithTrace(m, true), a[1..]);
+        return (WithTrace(m, true), RT.Copied(a.AsSpan(1)));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -3951,10 +4038,7 @@ public static partial class RT
         if (t is LazyCode lz)
         {
             t = lz.Real();
-            var c = ClassOf(r);
-            lock (c.M)
-                if (c.Cache.GetValueOrDefault(n) == lz) // not redefined meanwhile
-                    c.Cache[n] = t;
+            ClassOf(r).Loaded(n, lz, t);
         }
         if (t != null && (t.V == Vis.Public || fcall || t.V == Vis.Protected && !onlyPublic))
             return active != null && IsBuiltInInject(t)
@@ -4621,12 +4705,38 @@ public static partial class RT
                 $"invalid symbol in encoding {s.Enc.Name} :{InspectStr(s)}"
             );
 
+    /// <summary>These values as an array. For arguments and other small arrays, instead of a[1..] and the like.</summary>
+    internal static Value[] Copied(ReadOnlySpan<Value> a) => Joined(a, []);
+
+    /// <summary>
+    /// The values of both, one after the other. For arguments and other small arrays, instead of [.. a, .. b]: .NET copies
+    /// references with a call, which costs more than a few elements, and in its last tier many times as much on some processors.
+    /// </summary>
+    internal static Value[] Joined(ReadOnlySpan<Value> a, ReadOnlySpan<Value> b)
+    {
+        int n = a.Length + b.Length;
+        if (n == 0)
+            return [];
+        var all = new Value[n];
+        if (n > 16)
+        {
+            a.CopyTo(all);
+            b.CopyTo(all.AsSpan(a.Length));
+            return all;
+        }
+        for (int i = 0; i < a.Length; i++)
+            all[i] = a[i];
+        for (int i = 0; i < b.Length; i++)
+            all[a.Length + i] = b[i];
+        return all;
+    }
+
     [CompiledCode(1)]
     public static Value[] AppArgs(Value[] a, Value v)
     {
         if (a.Length > 0 && a[^1].O is RHash h)
             h.IsKw = false; // not the last argument after all
-        return [.. a, v];
+        return Joined(a, [v]);
     }
 
     [CompiledCode(1)]
@@ -4634,7 +4744,7 @@ public static partial class RT
     {
         var more = ToA(v);
         int n = a.Length;
-        a = [.. a, .. more.Now];
+        a = Joined(a, more.Now);
         if (a.Length > n && a[^1].O is RHash { WasKw: true } h)
         {
             var kw = new RHash { IsKw = true };
@@ -4706,7 +4816,7 @@ public static partial class RT
     public static Value[] KwArgs(Value[] a)
     {
         if (a.Length > 0 && a[^1].O is RHash { IsKw: true, Count: 0 })
-            return a[..^1];
+            return Copied(a.AsSpan(..^1));
         return a;
     }
 
@@ -4742,7 +4852,7 @@ public static partial class RT
                 foreach (var (k, v) in h.Items())
                     c.Set(k, v);
                 kwh = c;
-                a = a[..^1];
+                a = Copied(a.AsSpan(..^1));
             }
             else
             {
@@ -4755,7 +4865,7 @@ public static partial class RT
         if (blk != null && !blk.Lambda)
         {
             if (!rest && a.Length > n + opt)
-                a = a[..(n + opt)];
+                a = Copied(a.AsSpan(..(n + opt)));
             if (a.Length < n)
             {
                 int l = a.Length;
@@ -4804,7 +4914,7 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static Value RestOf(Value[] a, int from, int post) =>
-        new RArray(from < a.Length - post ? a[from..(a.Length - post)] : []);
+        new RArray(from < a.Length - post ? Copied(a.AsSpan(from..(a.Length - post))) : []);
 
     [CompiledCode(1)]
     public static bool KwTake(Value h, string n, out Value v)
@@ -5243,7 +5353,10 @@ public static partial class RT
         Resolve(r, n, true, false).CallN(r, null, a);
 
     [CompiledCode(1)]
-    public static bool CaseEq(Value pat, Value v) => caseEqRedefined ? Truthy(Send(pat, "===", v)) : BuiltinCaseEq(pat, v);
+    public static bool CaseEq(Value pat, Value v) =>
+        pat.O is RClass k && (caseEqRedefined || k.Class.IsSing) && k.Class.Find("===") is { } own && IsFirst(own, CModule) ? ClassOf(v).Is(k)
+        : caseEqRedefined ? Truthy(Send(pat, "===", v))
+        : BuiltinCaseEq(pat, v);
 
     static bool BuiltinCaseEq(Value pat, Value v)
     {
