@@ -974,6 +974,8 @@ garbage collection happens in between, it takes what was there before for an obj
 
 `break`, and `return` from a block, travel back as a sentinel return value (`UnwObj`) that `yield` sites check. They become
 exceptions (`Unwind`) only when they have to cross C# code. C# code that calls a block must pass the result through `RT.Un`.
+A call without a block does not check. So a method may return the jump of a block only if that is the block it was called with. If it had the block from
+elsewhere, as in `each(&@block)`, `RT.JumpFrom` throws.
 Only at run time is it known whether a block is a lambda, so `return` looks for the nearest call marked `Env.Lambda` around it.
 
 A jump exists only while its target is running on the same stack: `RT.Break` and `RT.Return` raise `LocalJumpError` otherwise.

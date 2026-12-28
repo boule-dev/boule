@@ -6782,7 +6782,9 @@ sealed partial class Fn
         g.MarkLabel(none);
     }
 
-    void Prop(LocalBuilder p)
+    /// <param name="p">The block of the call, if a break in it can end the call.</param>
+    /// <param name="other">A block that the call got with &amp;, which need not be the one of this method.</param>
+    void Prop(LocalBuilder p, LocalBuilder other = null)
     {
         var t = T();
         St(t);
@@ -6815,6 +6817,18 @@ sealed partial class Fn
             St(m.Result);
             JumpOut(m.Depth, m.Left);
             g.MarkLabel(on);
+        }
+        if (other != null)
+        {
+            // whoever called this method looks for a jump only if the block came from there
+            L(t);
+            L(other);
+            if (callee != null)
+                g.Emit(Ldnull);
+            else
+                Blk();
+            R("JumpFrom");
+            St(t);
         }
         var sv = T();
         L(t);
@@ -6857,7 +6871,8 @@ sealed partial class Fn
         return r;
     }
 
-    bool unw;
+    bool unw,
+        foreign; // the block came with &
 
     /// <summary>The number of arguments and whether the block is passed on with &amp;, as one number. -1 if a splat decides the arguments.</summary>
     static int ShapeOf(Node[] arguments, Node block)
@@ -6871,6 +6886,7 @@ sealed partial class Fn
     {
         brk = false;
         unw = b != null;
+        foreign = b is BlockArgumentNode { expression: not null };
         if (b == null)
             return null;
         var p = g.DeclareLocal(typeof(Proc));
@@ -6896,6 +6912,7 @@ sealed partial class Fn
                     R("NotLiteral");
             }
             unw = true; // the expression can have calls with blocks of its own
+            foreign = ba.expression != null;
         }
         St(p);
         return p;
@@ -6909,11 +6926,12 @@ sealed partial class Fn
             return;
         }
         bool u = unw || sup && p == null;
+        var other = foreign ? p : null;
         if (!brk)
         {
             call();
             if (u)
-                Prop(null);
+                Prop(null, other);
             return;
         }
         var r = T();
