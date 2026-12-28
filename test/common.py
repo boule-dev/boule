@@ -5,6 +5,7 @@ ARTIFACTS = ROOT / "artifacts"
 
 # Override with e.g. BOULE="artifacts/dist/boule run" or RUBY="/opt/ruby-4.0/bin/ruby".
 BOULE = shlex.split(os.environ.get("BOULE", f"dotnet {ROOT}/src/Boule.Cli/bin/Release/net11.0/boule.dll run"))
+os.environ.setdefault("BOULE_CACHE", "off")  # so that no test depends on an earlier run
 RUBY = shlex.split(os.environ.get("RUBY", "ruby --disable-gems"))
 
 def snippets():

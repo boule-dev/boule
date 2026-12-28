@@ -78,6 +78,7 @@ static class Program
             return 0;
         }
         int status = RT.RunProgram(() => Command(args));
+        CompileCache.Stop();
         if (Compiler.Unsup.Count > 0)
             RT.Report("unsupported nodes: " + string.Join(",", Compiler.Unsup) + "\n");
         return status;
@@ -212,6 +213,7 @@ static class Program
         }
         Bootstrap.LoadPrelude();
         Compiler.ForDebugger = options.ForDebugger;
+        CompileCache.Start(RT.StackSize);
         var prelude = clock.Elapsed.TotalMilliseconds - boot;
         RT.AddLoadPath(options.Directories);
         if (options.Switches)

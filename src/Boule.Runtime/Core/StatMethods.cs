@@ -101,6 +101,11 @@ public static partial class RT
             ? FileStatus.Of(path) is { Error: 0 } status && (status.Mode & mode << 6) != 0
             : NativeFile.faccessat(NativeFile.CurrentDirectory, path, mode, real ? 0 : NativeFile.Effective) == 0;
 
+    /// <summary>Whether a file belongs to the user and, if asked, others cannot write to it.</summary>
+    public static bool IsOwn(string path, bool alone = false) =>
+        OperatingSystem.IsWindows()
+        || FileStatus.Of(path) is { Error: 0, More: { } more } status && more.User == NativeFile.geteuid() && (!alone || (status.Mode & 0x12) == 0);
+
     static bool IsInGroup(uint group)
     {
         if (group == NativeFile.getgid() || group == NativeFile.getegid())

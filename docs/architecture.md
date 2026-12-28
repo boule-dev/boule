@@ -1025,6 +1025,19 @@ the cache of compiled code. `Counting.cs` emits these, `CoveragePlan` says where
 - The prelude and the library carry a stamp made of the Verneuil, Runtime and Loupe module ids, and are not used if it does not match. In
   published builds the .NET runtime itself refuses a mismatched prelude. For all other saved code see the next section.
 
+### Compile cache
+
+`CompileCache` keeps each file as a DLL. Its name covers the path, the source, the options and the build of Boule, and next to it is the source, which `Load` compares. Files with `eval` or `binding` have an
+empty DLL.
+
+- Making a DLL takes longer than compiling the file for one run: for all of Rails 15 s. So a thread of its own does it while the program goes on, and stops when the program ends; the next run does the rest. It begins after
+  half a second, takes small files first, and parses each again, because the program changes the tree that it has. `Compiler` therefore has no static state that a DLL needs without a lock. With one CPU the thread
+  rests four times as long as it works. `rails runner` took 17.8 s the first time instead of 16.4, and about 9 from the second on.
+- Each build has a directory of its own. The first save of a run removes those that have not changed for 30 days, and any with more than 500 MB, instead of keeping track of what is used. It also removes temporary files older than an hour, which `exec` and SIGKILL can leave behind.
+- The directory has to belong to the user and must not be writable by others, because what is in it is executed. A run that finds none at its start loads nothing from one that comes later. The home directory has to belong to the user, too: `sudo` can leave that of somebody else.
+- Every write goes to a file of its own that is then renamed, so processes do not disturb each other. Whatever goes wrong, the program runs without the cache, and saves nothing more after a write has failed.
+- `-e` and standard input are not saved, but what they require is. A .NET program that uses `Boule.Hosting` has no cache.
+
 ## RBS types
 
 The Loader reads the RBS comments of a file, if it can have any, and gives each `DefNode` its `MethodTypes`; see [rbs.md](rbs.md) for the rules.
