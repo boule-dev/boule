@@ -1,10 +1,13 @@
 # Third-party notices
 
+The build takes many Ruby files of Boule's standard library from the gems that `eng/gems/gems.json` lists, and puts the licence files of each gem into
+`licenses/<gem>` next to the compiled Boule and in the NuGet package. Only forwardable has none in its gem: it is a part of Ruby, under [the same license](#ruby).
+
 ## Prism
 
 `src/Boule.Verneuil/Ast.g.cs` is generated from the `config.yml` of [Prism](https://github.com/ruby/prism) 1.8.2, and
-`eng/build-prism.sh` builds the `libprism` library that ships with Boule. `src/Boule.StandardLibrary/cruby/prism.rb` and `cruby/prism` there are
-its Ruby files, unchanged. `lib/prism/ffi.rb` there is partly from the same version. The files in `lib/ripper` except `events.rb`, `pattern.rb` and `syntax.rb` are from
+`eng/build-prism.sh` builds the `libprism` library that ships with Boule. The build adds
+its Ruby files from the gem, unchanged. `lib/prism/ffi.rb` there is partly from the same version. The files in `lib/ripper` except `events.rb`, `pattern.rb` and `syntax.rb` are from
 Prism 2.3.0, with changes, and `nodes.rb` there is generated from the `config.yml` of 1.8.2. Prism is distributed under this license. Its first line is the one in 1.8.2, the second the one in 2.3.0:
 
 > Copyright 2022-present, Shopify Inc.
@@ -76,7 +79,7 @@ Boule uses:
 
 ## ffi
 
-`src/Boule.StandardLibrary/ffi` has the Ruby files of the [ffi](https://github.com/ffi/ffi) gem 1.17.4, with small changes that
+Boule contains the Ruby files of the [ffi](https://github.com/ffi/ffi) gem 1.17.4, with small changes that
 [architecture.md](docs/architecture.md#ffi) lists. They are distributed under this license:
 
 > Copyright (c) 2008-2016, Ruby FFI project contributors
@@ -106,7 +109,7 @@ Boule uses:
 
 ## Fiddle
 
-`src/Boule.StandardLibrary/fiddle` has the Ruby files of [Fiddle](https://github.com/ruby/fiddle) 1.1.8, the version that comes with Ruby 4.0.10,
+Boule contains the Ruby files of [Fiddle](https://github.com/ruby/fiddle) 1.1.8, the version that comes with Ruby 4.0.10,
 with small changes that [architecture.md](docs/architecture.md#ffi) lists. Fiddle is available under the Ruby license or this one, which Boule uses:
 
 > Copyright (C) 1993-2013 Yukihiro Matsumoto. All rights reserved.
@@ -135,7 +138,7 @@ with small changes that [architecture.md](docs/architecture.md#ffi) lists. Fiddl
 ## psych and libyaml
 
 `YamlScanner.cs`, `YamlParser.cs` and `YamlEmitter.cs` in `src/Boule.StandardLibrary` follow
-[libyaml](https://github.com/yaml/libyaml) 0.2.6. `cruby/psych.rb` and `cruby/psych` there are Ruby's psych, unchanged, and `Psych.cs`
+[libyaml](https://github.com/yaml/libyaml) 0.2.6. The Ruby files of psych are from the gem, unchanged, and `Psych.cs`
 follows its C files. Both are distributed under this license:
 
 > Copyright (c) 2017-2020 Ingy döt Net\
@@ -228,7 +231,8 @@ Big5 and Big5-HKSCS:
 ## Ruby
 
 The files in `src/Boule.StandardLibrary/cruby` are copied from [Ruby](https://github.com/ruby/ruby) 4.0.10 by `eng/update-stdlib.sh`,
-unchanged. Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say so at the top.
+unchanged. The gems that the build adds, except those named elsewhere in this file, are parts of Ruby, too; `timeout` has a change that
+Ruby 4.0.10 made (`eng/gems/patches/timeout.patch`). Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say so at the top.
 
 `src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0, `StringIO.cs`,
 `StringScanner.cs`, `JsonParser.cs` and `JsonGenerator.cs` in `src/Boule.StandardLibrary` follow `stringio.c`, `strscan.c`, and `parser.c`
@@ -265,7 +269,7 @@ the files in `lib/boule/openssl` follow `ext/openssl`, `src/Boule.Cli/RubyOption
 
 ## openssl
 
-The files of [openssl](https://github.com/ruby/openssl) 4.0.2 in `src/Boule.StandardLibrary/cruby` and what follows its `ext/openssl` are copyright (C) 2000-2002
+The files of [openssl](https://github.com/ruby/openssl) 4.0.2 that the build adds and what follows its `ext/openssl` are copyright (C) 2000-2002
 by GOTOU Yuuzou, 2001-2002 by Michal Rokos, 2001-2007 by Technorama Ltd. and others, and distributed under Ruby's license and the one above.
 
 ## BearSSL
@@ -296,23 +300,22 @@ by GOTOU Yuuzou, 2001-2002 by Michal Rokos, 2001-2007 by Technorama Ltd. and oth
 
 ## bigdecimal
 
-`src/Boule.StandardLibrary/cruby/bigdecimal.rb` and the files in `cruby/bigdecimal` are copied from the gem
+The build adds the Ruby files of the gem
 [bigdecimal](https://github.com/ruby/bigdecimal) 4.0.1, unchanged. `BigDecimal.cs` and `Decimal.cs` in `src/Boule.StandardLibrary` follow its
 `bigdecimal.c`. It is copyright (C) 2002 by Shigeo Kobayashi and distributed under Ruby's license and the one above.
 
 ## logger, ostruct, pstore
 
-`src/Boule.StandardLibrary/cruby/logger.rb`, the files in `cruby/logger`, `cruby/ostruct.rb` and `cruby/pstore.rb` are copied from the gems
+The build adds the Ruby files of the gems
 [logger](https://github.com/ruby/logger) 1.7.0, copyright (C) 2000-2003, 2005, 2008, 2011 by NAKAMURA, Hiroshi,
 [ostruct](https://github.com/ruby/ostruct) 0.6.3 and [pstore](https://github.com/ruby/pstore) 0.2.1, unchanged. All are distributed under Ruby's license and the one above for Ruby's files.
 
 ## RubyGems
 
-The files in `src/Boule.StandardLibrary/cruby/rubygems` are copied from [RubyGems](https://github.com/ruby/rubygems) 4.0 as Ruby 4.0.10 has them, unchanged. It is copyright (c) Chad Fowler,
+The build adds all of [RubyGems](https://github.com/ruby/rubygems) and Bundler 4.0.20 from the gem `rubygems-update`, unchanged. RubyGems is copyright (c) Chad Fowler,
 Rich Kilmer, Jim Weirich and others, and distributed under Ruby's license or the MIT license.
 
-`src/Boule.StandardLibrary/rubygems` has all of RubyGems and [Bundler](https://github.com/ruby/rubygems) 4.0.20 as in Ruby 4.0.10. `eng/update-stdlib.sh` copies them; it changes only
-the first lines of the programs in `bin` and `exe`. The files in `specifications` come from the gems they describe. Portions of Bundler are copyright
+`eng/update-stdlib.sh` copies the programs in `src/Boule.StandardLibrary/rubygems` from Ruby 4.0.10 and changes only their first lines. The files in `specifications` there come from the gems they describe. Portions of Bundler are copyright
 (c) 2010-2019 André Arko and (c) 2009 Engine Yard, and it is distributed under the MIT license below. The directories `vendor` contain parts of Ruby (see above), and these libraries, also under the MIT license:
 
 - [connection_pool](https://github.com/mperham/connection_pool) 2.5.4, copyright (c) 2011 Mike Perham

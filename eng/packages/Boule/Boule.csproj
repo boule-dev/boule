@@ -17,6 +17,7 @@
     <None Include="$(Built)prelude.rb;$(Built)boule.prelude.dll;$(Built)boule.rubylib.dll;$(Built)boule.syntax.dll" Pack="true" PackagePath="content" />
     <None Include="$(Built)rubylib/**/*.rb;$(Built)rubylib/**/*.conf" Pack="true" PackagePath="content/rubylib" />
     <None Include="build/Boule.targets" Pack="true" PackagePath="buildTransitive;build" />
+    <None Include="$(Built)licenses/**/*" Pack="true" PackagePath="licenses" />
     <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>

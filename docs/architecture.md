@@ -369,8 +369,9 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
 - Files inside a DLL (`RT.Packed`) come before those on disk.
 - `src/Boule.StandardLibrary` is the part of the standard library that Boule has, Ruby files and C#. What is there without a `require` belongs in
   `Boule.Runtime`. The Ruby files are copied to the directory `rubylib` next to the runtime, which is the last entry of `$LOAD_PATH`.
-  [The build compiles them](#start-up). Each origin has a directory: `lib` is Boule's own, `cruby` has files of CRuby. Those are unchanged; one that
-  needs changes goes to `lib` and says so in a comment. `ffi` and `fiddle` are the gems of those names, [with changes](#ffi). Files of others are listed in `THIRD-PARTY-NOTICES.md`.
+  [The build compiles them](#start-up). They come from three places. `lib` is Boule's own. `cruby` has files of CRuby that are in no gem, copied by
+  `eng/update-stdlib.sh`. Those are unchanged; one that needs changes goes to `lib` and says so in a comment. All others are [unpacked from gems](#gems-of-the-standard-library)
+  by the build. Files of others are listed in `THIRD-PARTY-NOTICES.md`.
 - A Ruby file that needs C# starts with `Primitive.load_library "StringIO"`. That calls `Define()` of the class
   `Boule.StandardLibrary.StringIO`. The assembly is loaded by the first such call, so other programs do not pay for it. If the objects of a
   class have C# fields, `Define` sets `RClass.Allocator`. It gets the class from `LibraryClass`, because the program may have begun it already. The assembly sees the internals of the runtime, so both are always released together.
@@ -387,11 +388,11 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
   `events.rb` then calls the handlers, tokens and events in turn. `tokens.rb` makes `Ripper.lex` of the tokens. It and the walk began as `Prism::Translation::Ripper` of
   Prism 2.3.0. A `Ripper` itself has only the variable `@__events`, so a subclass can have any names. To compare it with CRuby's, log all events of many files with both.
 - `Digest` leaves the hash functions to .NET, except RIPEMD-160, which .NET does not have. The class directly below `Digest::Base` decides by its name which one it is.
-- `boule gem` and `boule bundle` run CRuby's RubyGems and Bundler, which are in `src/Boule.StandardLibrary/rubygems` with their files unchanged, and next to `rubylib` in the output.
+- `boule gem` and `boule bundle` run CRuby's RubyGems and Bundler, whose files the build takes unchanged from the gem `rubygems-update` and puts next to `rubylib` in the output. Only their programs and the `.gemspec` files of Boule's libraries are in `src/Boule.StandardLibrary/rubygems`.
   Only `boule/original_rubygems.rb` puts them into `$LOAD_PATH`, and takes the small `Gem` away. `rubygems/defaults/boule.rb` has what is different on Boule: where gems go,
   C extensions, and that Boule's own libraries win over gems of the same name with a C part. The build compiles these files into `boule.rubygems.dll`, together with the
   `.gemspec` files of Boule's libraries, since compiling them each time took half a second. The DLL has no native code, which would be 200 MB. Programs that `bundle exec` starts get the small `bundler/setup`.
-- For all other programs, `Gem` and `Bundler` are Boule's own, small versions in `lib`; only what computes with versions is RubyGems' own code, in `cruby/rubygems`. `Gem` is an autoload, so
+- For all other programs, `Gem` and `Bundler` are Boule's own, small versions in `lib`; only what computes with versions is RubyGems' own code, from `rubygems-update`. `Gem` is an autoload, so
   programs without gems do not pay for it. A `require` that finds nothing asks `Gem.try_activate`. That reads the first lines of the
   `.gemspec` files, which have the name, version and directories in a comment, and the rest only if somebody asks. Gems are looked for where `GEM_HOME` and `GEM_PATH` say, next to the `ruby` in `PATH`,
   and in the user's directories for Boule and for CRuby; if one is still missing, Boule asks that `ruby` once. `Boule::OWN_GEMS` lists the gems that Boule's standard
@@ -405,16 +406,34 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.
 
+## Gems of the standard library
+
+`eng/gems/gems.json` lists the gems that Boule comes with, in the versions of CRuby 4.0.10. Their files are not in the repository. The tool in `eng/gems`, which the build
+of `Boule.StandardLibrary` runs, downloads them from rubygems.org, compares the SHA-256 and unpacks them to `artifacts/gems/files`: the Ruby files, and the licences, which go to
+`licenses` in the output and in the NuGet package (the gem `forwardable` has none, see `THIRD-PARTY-NOTICES.md`). Only a build needs this. Whoever runs Boule or uses the packages does not download anything.
+
+- The gems stay in `artifacts/gems/cache`. To build without a network, put them there first, or keep that directory in a CI system.
+- The tool does nothing if neither the list, the patches nor the tool itself have changed.
+- `kind` is what the gem is in CRuby 4.0.10: `default` or `bundled`. `extra` is what CRuby does not have as a gem, and `tool` is only for `rubygems-update`.
+- An entry without `sha256` is not downloaded: the library is all C in CRuby and C# here, or CRuby has changed it and it is in `cruby` (`cgi`, `pathname`). Its version is what RubyGems and Bundler are told.
+- `without` is a regular expression for files in the gem's `lib` that are left out.
+- `patches/<name>.patch` changes a gem, as `diff -u` writes it, with paths from the gem's `lib`. It has to fit exactly, otherwise the build fails. The one of `timeout` is a change that CRuby 4.0.10 has and
+  the gem does not. For `ffi` and `fiddle` see [below](#ffi). In a few other files CRuby has different comments than the gem.
+- The build makes `boule/gem_versions.rb` from the list, for `lib/boule/own_gems.rb`, which says which libraries win over an installed gem.
+
+To update a gem, change its version and `sha256`, build, and run `eng/default-gems.rb`. The C# for a gem can depend on the version: `BigDecimal.cs` and `lib/bigdecimal.so.rb` name the one in the list, and
+the version of `prism` is also in `eng/build-prism.sh`.
+
 ## FFI
 
-`require "ffi"` loads the Ruby files of the ffi gem 1.17.4, which are in `src/Boule.StandardLibrary/ffi`. The C# in `Foreign` replaces the gem's C
+`require "ffi"` loads the Ruby files of the ffi gem. Those that differ are in `eng/gems/patches/ffi.patch`. The C# in `Foreign` replaces the gem's C
 extension. A program with the gem installed gets the same files: for engines it does not know, the gem's `ffi.rb` steps aside and requires
 `ffi.rb` again. `fiddle` has a backend that uses ffi, for Rubies other than CRuby, so it needs no C# of its own.
 
 - Changed in the gem's files: `types.rb` and `dynamic_library.rb` do not need `File.open` and `File.binread`; `platform.rb` asks `RUBY_PLATFORM`, not
   `RbConfig`; `library.rb` and `variadic.rb` define methods with blocks, because files with strings of code cannot be cached; `ffi.rb` has
   nothing about `fork`. Not included: `ffi/tools`, and `types.conf` of platforms on which Boule does not run.
-- Changed in Fiddle: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks.
+- Changed in Fiddle, in `fiddle.patch`: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks.
 - `FfiCompiler` emits a method for each signature that converts the arguments and calls the function with `calli`. The same signature in
   another place shares it. A struct by value is a .NET struct with the same fields at the same offsets, from which the JIT works out the
   registers.

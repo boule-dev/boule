@@ -3,14 +3,26 @@
     What a program has to require. The Ruby files are found in the directory rubylib next to the program. If one needs C#, it calls
     Primitive.load_library, which loads this assembly.
   -->
+  <PropertyGroup>
+    <GemsTool>$(MSBuildThisFileDirectory)../../eng/gems/</GemsTool>
+    <GemsDirectory>$(MSBuildThisFileDirectory)../../artifacts/gems/</GemsDirectory>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Runtime/Boule.Runtime.csproj" />
-    <!-- a directory for each origin: lib is Boule's own, cruby has files of CRuby, unchanged, ffi and fiddle those of the gems; see docs/architecture.md -->
+    <!-- lib is Boule's own, cruby has files of CRuby that are in no gem, unchanged; the target UnpackGems adds those of the gems. See docs/architecture.md -->
     <None Include="lib/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
-    <None Include="ffi/**/*.rb;ffi/**/*.conf" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
-    <None Include="fiddle/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
     <None Include="cruby/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
-    <!-- CRuby's RubyGems and Bundler, for the commands gem and bundle. Programs have the smaller ones of lib. -->
+    <!-- for the commands gem and bundle, which use CRuby's RubyGems and Bundler. Programs have the smaller ones of lib. -->
     <None Include="rubygems/**/*" CopyToOutputDirectory="PreserveNewest" Link="rubygems/%(RecursiveDir)%(Filename)%(Extension)" />
+    <ProjectReference Include="$(GemsTool)Gems.csproj" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" GlobalPropertiesToRemove="Configuration;RuntimeIdentifier;SelfContained" OutputItemType="GemsProgram" />
   </ItemGroup>
+
+  <!-- Downloads the gems of eng/gems/gems.json, once, and unpacks them. The files are only known after that, so they are not in the ItemGroup above. -->
+  <Target Name="UnpackGems" BeforeTargets="AssignTargetPaths" DependsOnTargets="ResolveProjectReferences">
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec &quot;@(GemsProgram)&quot; &quot;$(GemsTool.TrimEnd('/'))&quot; &quot;$(GemsDirectory)cache&quot; &quot;$(GemsDirectory)files&quot;" />
+    <ItemGroup>
+      <GemFile Include="$(GemsDirectory)files/**/*" Exclude="$(GemsDirectory)files/stamp" />
+      <None Include="@(GemFile)" CopyToOutputDirectory="PreserveNewest" Link="%(RecursiveDir)%(Filename)%(Extension)" />
+    </ItemGroup>
+  </Target>
 </Project>

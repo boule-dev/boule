@@ -1,0 +1,241 @@
+--- a/ffi/dynamic_library.rb
++++ b/ffi/dynamic_library.rb
+@@ -104,7 +104,7 @@
+       # LoadError for C ext & JRuby, RuntimeError for TruffleRuby
+       rescue LoadError, RuntimeError => ex
+         if ex.message =~ /(([^ \t()])+\.so([^ \t:()])*):([ \t])*(invalid ELF header|file too short|invalid file format)/
+-          if File.binread($1) =~ /(?:GROUP|INPUT) *\( *([^ \)]+)/
++          if File.read($1, encoding: Encoding::BINARY) =~ /(?:GROUP|INPUT) *\( *([^ \)]+)/
+             return try_load($1, flags, errors)
+           end
+         end
+--- a/ffi/ffi.rb
++++ b/ffi/ffi.rb
+@@ -48,62 +48,3 @@
+ require 'ffi/enum'
+ require 'ffi/version'
+ require 'ffi/function'
+-
+-module FFI
+-  module ModernForkTracking
+-    def _fork
+-      pid = super
+-      if pid == 0
+-        FFI._async_cb_dispatcher_atfork_child
+-      end
+-      pid
+-    end
+-  end
+-
+-  module LegacyForkTracking
+-    module KernelExt
+-      def fork
+-        if block_given?
+-          super do
+-            FFI._async_cb_dispatcher_atfork_child
+-            yield
+-          end
+-        else
+-          pid = super
+-          FFI._async_cb_dispatcher_atfork_child if pid.nil?
+-          pid
+-        end
+-      end
+-    end
+-
+-    module KernelExtPrivate
+-      include KernelExt
+-      private :fork
+-    end
+-
+-    module IOExt
+-      def popen(*args)
+-        return super unless args[0] == '-'
+-
+-        super(*args) do |pipe|
+-          FFI._async_cb_dispatcher_atfork_child if pipe.nil?
+-          yield pipe
+-        end
+-      end
+-      ruby2_keywords :popen if respond_to?(:ruby2_keywords)
+-    end
+-  end
+-
+-  if Process.respond_to?(:_fork)
+-    # The nice Ruby 3.1+ way of doing things
+-    ::Process.singleton_class.prepend(ModernForkTracking)
+-  elsif Process.respond_to?(:fork)
+-    # Barf. Old CRuby.
+-    # Most of the inspiration for how to do this was stolen from ActiveSupport.
+-    ::Object.prepend(LegacyForkTracking::KernelExtPrivate)
+-    ::Object.singleton_class.prepend(LegacyForkTracking::KernelExt)
+-    ::Kernel.prepend(LegacyForkTracking::KernelExtPrivate)
+-    ::Kernel.singleton_class.prepend(LegacyForkTracking::KernelExt)
+-    ::IO.singleton_class.prepend(LegacyForkTracking::IOExt)
+-  end
+-end
+--- a/ffi/library.rb
++++ b/ffi/library.rb
+@@ -287,13 +287,9 @@
+       if type.is_a?(Class) && type < FFI::Struct
+         # If it is a global struct, just attach directly to the pointer
+         s = s = type.new(address) # Assigning twice to suppress unused variable warning
+-        self.module_eval(<<-code, __FILE__, __LINE__)
+-          @ffi_gsvars = {} unless defined?(@ffi_gsvars)
+-          @ffi_gsvars[#{mname.inspect}] = s
+-          def self.#{mname}
+-            @ffi_gsvars[#{mname.inspect}]
+-          end
+-        code
++        @ffi_gsvars = {} unless defined?(@ffi_gsvars)
++        @ffi_gsvars[mname] = s
++        define_singleton_method(mname) { s }
+ 
+       else
+         sc = Class.new(FFI::Struct)
+@@ -302,16 +298,10 @@
+         #
+         # Attach to this module as mname/mname=
+         #
+-        self.module_eval(<<-code, __FILE__, __LINE__)
+-          @ffi_gvars = {} unless defined?(@ffi_gvars)
+-          @ffi_gvars[#{mname.inspect}] = s
+-          def self.#{mname}
+-            @ffi_gvars[#{mname.inspect}][:gvar]
+-          end
+-          def self.#{mname}=(value)
+-            @ffi_gvars[#{mname.inspect}][:gvar] = value
+-          end
+-        code
++        @ffi_gvars = {} unless defined?(@ffi_gvars)
++        @ffi_gvars[mname] = s
++        define_singleton_method(mname) { s[:gvar] }
++        define_singleton_method(:"#{mname}=") { |value| s[:gvar] = value }
+ 
+       end
+ 
+--- a/ffi/platform.rb
++++ b/ffi/platform.rb
+@@ -28,7 +28,6 @@
+ # OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.#
+ 
+-require 'rbconfig'
+ require_relative 'compat'
+ 
+ module FFI
+@@ -37,7 +36,7 @@
+   # This module defines different constants and class methods to play with
+   # various platforms.
+   module Platform
+-    OS = FFI.make_shareable(case RbConfig::CONFIG['host_os'].downcase
++    OS = FFI.make_shareable(case RUBY_PLATFORM[/-(.*)/, 1].downcase
+     when /linux/
+       "linux"
+     when /darwin/
+@@ -55,12 +54,12 @@
+     when /mingw|mswin/
+       "windows"
+     else
+-      RbConfig::CONFIG['host_os'].downcase
++      RUBY_PLATFORM[/-(.*)/, 1].downcase
+     end)
+ 
+-    OSVERSION = RbConfig::CONFIG['host_os'].gsub(/[^\d]/, '').to_i
++    OSVERSION = RUBY_PLATFORM[/-(.*)/, 1].gsub(/[^\d]/, '').to_i
+ 
+-    CPU = FFI.make_shareable(RbConfig::CONFIG['host_cpu'])
++    CPU = FFI.make_shareable(RUBY_PLATFORM[/[^-]+/])
+ 
+     ARCH = FFI.make_shareable(case CPU.downcase
+     when /amd64|x86_64|x64/
+@@ -82,7 +81,7 @@
+         "arm"
+       end
+     else
+-      RbConfig::CONFIG['host_cpu']
++      RUBY_PLATFORM[/[^-]+/]
+     end)
+ 
+     private
+@@ -134,8 +133,7 @@
+     end)
+ 
+     LIBC = FFI.make_shareable(if IS_WINDOWS
+-      crtname = RbConfig::CONFIG["RUBY_SO_NAME"][/msvc\w+/] || 'ucrtbase'
+-      "#{crtname}.dll"
++      'ucrtbase.dll'
+     elsif IS_GNU
+       GNU_LIBC
+     elsif OS == 'cygwin'
+--- a/ffi/types.rb
++++ b/ffi/types.rb
+@@ -205,7 +205,7 @@
+ 
+   # Load all the platform dependent types
+   begin
+-    File.open(File.join(Platform::CONF_DIR, 'types.conf'), "r") do |f|
++    File.read(File.join(Platform::CONF_DIR, 'types.conf')).then do |f|
+       prefix = "rbx.platform.typedef."
+       f.each_line { |line|
+         if line.index(prefix) == 0
+--- a/ffi/variadic.rb
++++ b/ffi/variadic.rb
+@@ -52,19 +52,11 @@
+     #
+     def attach(mod, mname)
+       invoker = self
+-      params = "*args"
+-      call = "call"
+       mname = mname.to_sym
+-      mod.module_eval <<-code, __FILE__, __LINE__
+-        @ffi_functions = {} unless defined?(@ffi_functions)
+-        @ffi_functions[#{mname.inspect}] = invoker
+-
+-        def self.#{mname}(#{params})
+-          @ffi_functions[#{mname.inspect}].#{call}(#{params})
+-        end
+-
+-        define_method(#{mname.inspect}, &method(#{mname.inspect}))
+-      code
++      functions = mod.instance_variable_get(:@ffi_functions) || mod.instance_variable_set(:@ffi_functions, {})
++      functions[mname] = invoker
++      mod.define_singleton_method(mname) { |*args, &block| invoker.call(*args, &block) }
++      mod.define_method(mname) { |*args, &block| invoker.call(*args, &block) }
+       invoker
+     end
+ 
+--- a/ffi.rb
++++ b/ffi.rb
+@@ -1,27 +1,4 @@
+-if RUBY_ENGINE == 'ruby'
+-  begin
+-    require RUBY_VERSION.split('.')[0, 2].join('.') + '/ffi_c'
+-  rescue Exception
+-    require 'ffi_c'
+-  end
+-
+-  require 'ffi/ffi'
+-
+-elsif RUBY_ENGINE == 'jruby' && (RUBY_ENGINE_VERSION.split('.').map(&:to_i) <=> [9, 2, 20]) >= 0
+-  JRuby::Util.load_ext("org.jruby.ext.ffi.FFIService")
+-  require 'ffi/ffi'
+-
+-elsif RUBY_ENGINE == 'truffleruby' && (RUBY_ENGINE_VERSION.split('.').map(&:to_i) <=> [20, 1, 0]) >= 0
+-  require 'truffleruby/ffi_backend'
+-  require 'ffi/ffi'
+-
+-else
+-  # Remove the ffi gem dir from the load path, then reload the internal ffi implementation
+-  $LOAD_PATH.delete(File.dirname(__FILE__))
+-  $LOAD_PATH.delete(File.join(File.dirname(__FILE__), 'ffi'))
+-  unless $LOADED_FEATURES.nil?
+-    $LOADED_FEATURES.delete(__FILE__)
+-    $LOADED_FEATURES.delete('ffi.rb')
+-  end
+-  require 'ffi.rb'
+-end
++# The files in ffi/ are those of the ffi gem (see THIRD-PARTY-NOTICES.md); docs/architecture.md lists what was changed.
++# A program that has the gem installed gets here as well: the gem's own ffi.rb asks for the version of the Ruby implementation.
++require "ffi_c"
++require "ffi/ffi"
