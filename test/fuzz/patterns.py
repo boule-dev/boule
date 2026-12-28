@@ -41,11 +41,11 @@ def alt(d,st): return "|".join(cat(d,st) for _ in range(random.choice([1,1,1,2,3
 SU=["a","b","c","A","B","é","É","台","😀","1","2","_"," ","\n","ab"]
 def q(s): return '"'+s.replace("\\","\\\\").replace('"','\\"').replace("\n","\\n").replace("#","\\#")+'"'
 def emit(put):
-    put("P = [")
-    for _ in range(N): put(q(alt(2,[0]))+",")
-    put("]\nS = [")
-    for i in range(12): put(q("".join(random.choice(SU if i%2 else ["a","b","c","A","B","1","_"," ","\n","ab"]) for _ in range(random.randint(0,12))))+",")
-    put("""]
+    patterns=[alt(2,[0]) for _ in range(N)]
+    subjects=["".join(random.choice(SU if i%2 else ["a","b","c","A","B","1","_"," ","\n","ab"]) for _ in range(random.randint(0,12))) for i in range(12)]
+    put(program(patterns,subjects))
+def program(patterns,subjects):
+    return "\n".join(["P = [",*(q(p)+"," for p in patterns),"]\nS = [",*(q(s)+"," for s in subjects),"""]
 Regexp.timeout = 2 if RUBY_ENGINE == "ruby"
 P.each_with_index { |p, i|
   begin
@@ -56,4 +56,23 @@ P.each_with_index { |p, i|
   o = "#{i}"
   S.each { |s| m = begin; r.match(s); rescue Regexp::TimeoutError; o << " T"; next; end; if m then o << " " << (0...m.size).map { |k| m.byteoffset(k).join(",") }.join(";") else o << " -" end }
   puts o
-}""")
+}"""])
+
+def generate_nested(seed,n):
+    """Like generate, but with many loops, lookarounds and (?>...) inside each other, for what the engine remembers of them."""
+    r=random.Random(seed)
+    def atom(d):
+        x=r.random()
+        if d<=0 or x<.4: return r.choice(["a","b","c","[ab]",".","a","b","é"])
+        for limit,start in (.5,"(?:"),(.56,"("),(.68,"(?="),(.78,"(?!"),(.93,"(?>"):
+            if x<limit: return start+alt(d-1)+")"
+        return r.choice(["(?<=a)","(?<!b)","(?<=ab|c)","(?<!a|bc)","(?<=[ab]b)"]) if x<.96 else r.choice(["^","$","\\b","\\B"])
+    def cat(d):
+        o=""
+        for _ in range(r.randint(1,4)):
+            a=atom(d); o+=a
+            if a not in ("^","$","\\b","\\B") and r.random()<.5: o+=r.choice(["*","+","?","*?","+?","*+","++","{2}","{1,3}","{2,}","{0,2}"])
+        return o
+    def alt(d): return "|".join(cat(d) for _ in range(r.choice([1,1,2,3])))
+    subjects=["".join(r.choice("aaabbcé \n" if i%2 else "aab") for _ in range(r.randint(3,14))) for i in range(8)]
+    return program([alt(3) for _ in range(n)],subjects)

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Text;
 using Boule.Loupe;
 
@@ -540,6 +541,7 @@ public static partial class RT
 
     static RRegexp Union(Value[] all)
     {
+        all = Array.ConvertAll(all, v => v.O is RRegexp or RString or RSymbol ? v : TryConvert<RRegexp>(v, "to_regexp", "Regexp") ?? v);
         if (all.Length == 0)
             return MkRx("(?!)", 0);
         if (all.Length == 1)
@@ -581,6 +583,41 @@ public static partial class RT
     static Value GroupName(RRegexp r, string name) =>
         System.Text.Ascii.IsValid(name) || r.Enc.FromUtf8(Encoding.UTF8.GetBytes(name)) is not { } bytes ? V(name) : new RString(bytes) { Enc = r.Enc };
 
+    static bool SameRegexp(RRegexp a, RRegexp b) =>
+        a == b
+        || a.IsFixed == b.IsFixed
+            && (a.Options & EmbeddedOptions) == (b.Options & EmbeddedOptions)
+            && a.Enc == b.Enc
+            && a.Source.Sp.SequenceEqual(b.Source.Sp);
+
+    // ---- timeouts, which Loupe counts as Stopwatch does and CRuby in nanoseconds
+
+    /// <summary>For a timeout in seconds, or nil: how long that is, or 0 for no limit.</summary>
+    static long TimeoutOf(Value v)
+    {
+        if (v.IsNil)
+            return 0;
+        if (!ClassOf(v).Is(CNumeric))
+            throw Err(CTypeError, v.O is RString ? "no implicit conversion to float from string" : $"can't convert {Named(v)} into Float");
+        double seconds = KernelFloat(v);
+        if (seconds <= 0)
+            throw Err(CArgumentError, $"invalid timeout: {Str(Send(v, "to_s"))}");
+        return (long)Math.Clamp(seconds * Stopwatch.Frequency, 1, long.MaxValue / 4);
+    }
+
+    static Value TimeoutValue(long timeout) => timeout == 0 ? Nil : (double)timeout / Stopwatch.Frequency;
+
+    /// <summary>Takes timeout: off the arguments; null if it isn't there.</summary>
+    static Value? TimeoutOption(ref Value[] a)
+    {
+        if (Options(ref a) is not { } options)
+            return null;
+        Value? timeout = null;
+        foreach (var (key, value) in options.Items())
+            timeout = key.O == RSymbol.Get("timeout") ? value : throw Err(CArgumentError, $"unknown keyword: {Str(Inspect(key))}");
+        return timeout;
+    }
+
     static int RegexpOptions(Value v)
     {
         if (v.O is not RString s)
@@ -592,7 +629,7 @@ public static partial class RT
                 'i' => 1,
                 'x' => 2,
                 'm' => 4,
-                _ => throw Err(CArgumentError, $"unknown regexp option{(s.L > 1 ? "s" : "")}: {s}"),
+                _ => throw Err(CArgumentError, $"unknown regexp option: {s}"),
             };
         return options;
     }
@@ -611,7 +648,14 @@ public static partial class RT
         static RRegexp R(Value v) => v.O is RRegexp { X: not null } r ? r : throw Err(CTypeError, "uninitialized Regexp");
         static RRegexp Create(Value[] a)
         {
-            Options(ref a); // timeout: is not supported
+            var timeout = TimeoutOption(ref a);
+            var r = Untimed(a);
+            if (timeout is { IsNil: false } t)
+                r.X = r.X.WithTimeout(TimeoutOf(t));
+            return r;
+        }
+        static RRegexp Untimed(Value[] a)
+        {
             if (a.Length is 0 or > 2)
                 throw ArgErr(a.Length, "1..2");
             if (a[0].O is RRegexp given)
@@ -651,6 +695,16 @@ public static partial class RT
         DN(Sing(X), "new", create);
         DN(Sing(X), "compile", create);
         X.Allocator = c => new RRegexp(null) { Class = c, Enc = REnc.Binary, Frozen = false };
+        var timeoutError = new RClass("Regexp::TimeoutError", CRegexpError);
+        CRegexp.K["TimeoutError"] = timeoutError;
+        D0(Sing(X), "timeout", s => TimeoutValue(Rx.DefaultTimeout));
+        D1(Sing(X), "timeout=", (s, a) =>
+        {
+            Rx.DefaultTimeout = TimeoutOf(a);
+            return a;
+        });
+        D0(X, "timeout", s => TimeoutValue(R(s).X.Timeout));
+        DN(Sing(X), "linear_time?", (s, b, a) => Create(a).X.Linear);
         F1 escape = (s, a) => EscRx(a.O is RSymbol y ? SymStr(y) : ToStr(a));
         D1(Sing(X), "escape", escape);
         D1(Sing(X), "quote", escape);
@@ -717,14 +771,7 @@ public static partial class RT
         D0(X, "fixed_encoding?", s => R(s).IsFixed);
         D0(X, "to_s", s => RxToS(R(s)));
         D0(X, "inspect", s => RegexpInspect(R(s).Source, R(s).Enc, R(s).Options));
-        F1 eq = (s, a) =>
-            s.O == a.O
-            || a.O is RRegexp { X: not null } q
-                && R(s) is var r
-                && q.IsFixed == r.IsFixed
-                && (q.Options & EmbeddedOptions) == (r.Options & EmbeddedOptions)
-                && q.Enc == r.Enc
-                && q.Source.Sp.SequenceEqual(r.Source.Sp);
+        F1 eq = (s, a) => s.O == a.O || a.O is RRegexp { X: not null } q && SameRegexp(q, R(s));
         D1(X, "==", eq);
         D1(X, "eql?", eq);
         D0(X, "hash", s => (long)HashCode.Combine(R(s).X.Src, R(s).Options & EmbeddedOptions));
