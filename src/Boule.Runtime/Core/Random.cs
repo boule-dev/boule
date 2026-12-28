@@ -134,13 +134,17 @@ public sealed class RandomObj : RObject
         return (a * 67108864.0 + b) * (1.0 / 9007199254740992.0);
     }
 
-    /// <summary>From 0 to 1, where 1 is possible.</summary>
-    public double RealTo1()
+    /// <summary>From 0.0 to 1.0, which is only possible if it is not excluded.</summary>
+    internal double Real(bool withoutEnd)
     {
-        ulong x = (ulong)Next() << 32;
-        x |= Next();
-        return (double)Math.BigMul(x, (1ul << 53) | 1, out _) * (1.0 / 9007199254740992.0);
+        if (withoutEnd)
+            return Real();
+        ulong a = Next(),
+            both = a << 32 | Next();
+        return (ulong)((UInt128)both * ((UInt128)1 << 53 | 1) >> 64) * (1.0 / 9007199254740992.0);
     }
+
+    internal bool HasStateOf(RandomObj other) => at == other.at && Seed == other.Seed && mt.AsSpan().SequenceEqual(other.mt);
 
     public ulong UpTo(ulong limit)
     {
@@ -236,80 +240,85 @@ public static partial class RT
     static void BootRandom()
     {
         var c = Cl("Random", CObject);
-        c.K["DEFAULT"] = c;
-        static RubyError Bad(Value v) => Err(CArgumentError, $"invalid argument - {Inspect(v)}");
-        static RubyError NoSuchNumber() => Err((RClass)((RClass)CObject.K["Errno"].O).K["EDOM"].O, "Numerical argument out of domain");
+        static RubyError Bad(Value v) => Err(CArgumentError, $"invalid argument - {ToS(v)}");
+        static RubyError OutOfDomain() => Err((RClass)((RClass)CObject.K["Errno"].O).K["EDOM"].O, "Numerical argument out of domain");
+        static double Finite(double x) => double.IsFinite(x) ? x : throw OutOfDomain();
+        static Value? AsInteger(Value v) => IsI(v) ? v : v.IsFlo || CallIfAnswers(v, "to_int") is not { } i || !IsI(i) ? (Value?)null : i;
+        static double? AsFloat(Value v) => v.IsFlo ? v.D : ClassOf(v).Is(CNumeric) ? KernelFloat(v) : null;
+
+        // a number in a Range of anything that has - and +; nil if it is empty
+        static Value InRange(RandomObj r, RRange range)
+        {
+            if (range.A.IsNil || range.B.IsNil)
+                throw OutOfDomain();
+            if (IsFix(range.A) && IsFix(range.B) && range.A.IsInt && range.B.IsInt)
+            {
+                long first = range.A.N,
+                    end = range.B.N;
+                if (first >= int.MinValue && end <= int.MaxValue)
+                    return end - (range.Ex ? 1 : 0) - first is >= 0 and var most ? first + (long)r.UpTo((ulong)most) : Nil;
+            }
+            var size = Send(range.B, "-", range.A);
+            Value part;
+            if (AsInteger(size) is { } whole)
+            {
+                var last = BI(whole) - (range.Ex ? 1 : 0);
+                if (last.Sign < 0)
+                    return Nil;
+                part = Big(r.UpTo(last));
+            }
+            else if (AsFloat(size) is { } max)
+            {
+                if (double.IsNaN(max))
+                    throw OutOfDomain();
+                if (double.IsInfinity(max))
+                {
+                    // the size is too large for a Float: with halves
+                    double low = Finite(KernelFloat(range.A)) / 2,
+                        high = Finite(KernelFloat(range.B)) / 2;
+                    return high > low ? (r.Real(range.Ex) - 0.5) * (high - low) * 2 + (high + low) : Nil;
+                }
+                if (max < 0 || max == 0 && range.Ex)
+                    return Nil;
+                double x = max == 0 ? 0 : r.Real(range.Ex) * max;
+                if (AsFloat(range.A) is { } from)
+                    return x + from;
+                part = x;
+            }
+            else
+                return Nil;
+            return Send(range.A, "+", part);
+        }
+
+        // what Random#rand and Random::Formatter have in common: nil for a limit that makes no sense, null for something else
+        static Value? Below(RandomObj r, Value limit)
+        {
+            if (limit.IsNil)
+                return Nil;
+            if (AsInteger(limit) is { } whole)
+                return BI(whole) is { Sign: > 0 } n ? Big(r.UpTo(n - 1)) : Nil;
+            if (AsFloat(limit) is { } max)
+                return Finite(max) < 0 ? Nil : max == 0 ? r.Real() : r.Real() * max;
+            return limit.O is RRange range && (range.B.IsNil || Responds(range.B, "-")) ? InRange(r, range) : (Value?)null;
+        }
+
         // Kernel#rand is lenient where Random#rand raises
         static Value Rand(RandomObj r, Value[] a, bool kernel)
         {
-            if (a.Length == 0 || kernel && (a[0].IsNil || a[0].O == FalseO))
+            if (a.Length == 0 || kernel && a[0].IsNil)
                 return r.Real();
-            var x = a[0];
-            if (x.O is RRange g)
+            var limit = a[0];
+            if (!kernel)
             {
-                if (g.A.IsNil || g.B.IsNil)
-                    throw NoSuchNumber();
-                if (!IsI(g.A) || !IsI(g.B))
-                {
-                    var number = Between(r, g);
-                    return number.IsNil && !kernel ? throw Bad(x) : number;
-                }
-                var from = BI(ToInteger(g.A));
-                var span = BI(ToInteger(g.B)) - from - (g.Ex ? 1 : 0);
-                if (span.Sign < 0)
-                    return kernel ? Nil : throw Bad(x);
-                return Big(from + r.UpTo(span));
+                if (Below(r, limit) is { } x)
+                    return x.IsNil ? throw Bad(limit) : x;
+                ToLong(limit); // raises the error
+                return false;
             }
-            if (x.IsFlo && !kernel)
-                return x.D > 0 && double.IsFinite(x.D) ? r.Real() * x.D : throw Bad(x);
-            if (!kernel && x.IsNil)
-                throw Bad(x);
-            var n = BI(ToInteger(x));
-            if (kernel)
-                n = BigInteger.Abs(n);
-            if (n.IsZero && kernel)
-                return r.Real();
-            return n.Sign > 0 ? Big(r.UpTo(n - 1)) : throw Bad(x);
-        }
-        // for limits of any class with - and +
-        static Value Between(RandomObj r, RRange g)
-        {
-            if (!Responds(g.B, "-"))
-                throw NoConversion(g, "Integer");
-            var size = Send(g.B, "-", g.A);
-            Value v;
-            if (size.IsFlo || !Responds(size, "to_int"))
-            {
-                double most = KernelFloat(size),
-                    middle = 0;
-                if (double.IsNaN(most))
-                    throw NoSuchNumber();
-                bool wide = double.IsInfinity(most); // too far apart for a Float
-                if (wide)
-                {
-                    double from = KernelFloat(g.A) / 2,
-                        to = KernelFloat(g.B) / 2;
-                    if (!double.IsFinite(from) || !double.IsFinite(to))
-                        throw NoSuchNumber();
-                    (most, middle) = (to - from, to + from);
-                }
-                if (most < 0 || g.Ex && most == 0)
-                    return Nil;
-                double part = most == 0 ? 0 : g.Ex ? r.Real() : r.RealTo1();
-                if (wide)
-                    return (part - 0.5) * most * 2 + middle;
-                if (IsN(g.A))
-                    return part * most + DD(g.A);
-                v = part * most;
-            }
-            else
-            {
-                var most = BI(ToInteger(size)) - (g.Ex ? 1 : 0);
-                if (most.Sign < 0)
-                    return Nil;
-                v = Big(r.UpTo(most));
-            }
-            return Send(g.A, "+", v);
+            if (limit.O is RRange range && (range.B.IsNil || Responds(range.B, "-")))
+                return InRange(r, range);
+            var n = BigInteger.Abs(BI(ToInteger(limit)));
+            return n.IsZero ? r.Real() : Big(r.UpTo(n - 1));
         }
         static Value Bytes(RandomObj r, Value n)
         {
@@ -322,18 +331,25 @@ public static partial class RT
             }
             return new RString(o) { Enc = REnc.Binary };
         }
+        static BigInteger Seed(Value v) => v.IsNil ? throw NoConversion(v, "Integer") : BI(ToInteger(v));
         RandomObj R(Value s) => (RandomObj)s.O;
         DA(c, "initialize", 0, 1, (s, b, a) =>
         {
             if (a.Length > 0)
-                R(s).Reset(BI(ToInteger(a[0])));
+                R(s).Reset(Seed(a[0]));
             return Nil;
         });
         DA(c, "rand", 0, 1, (s, b, a) => Rand(R(s), a, false));
         D1(c, "bytes", (s, a) => Bytes(R(s), a));
         D0(c, "seed", s => Big(R(s).Seed));
-        D1(c, "==", (s, a) => a.O is RandomObj o && o.Seed == R(s).Seed);
+        D1(c, "==", (s, a) => a.O is RandomObj o && ClassOf(a).Real() == ClassOf(s).Real() && o.HasStateOf(R(s)));
         var m = Sing(c);
+        D0(c, "state", s => R(s).Dump().Get(0));
+        D0(c, "left", s => R(s).Dump().Get(1));
+        D0(m, "state", s => DefaultRandom.Dump().Get(0));
+        D0(m, "left", s => DefaultRandom.Dump().Get(1));
+        foreach (var holder in new[] { c, m })
+            holder.M["state"].V = holder.M["left"].V = Vis.Private;
         DA(m, "rand", 0, 1, (s, b, a) => Rand(DefaultRandom, a, false));
 
         var formatter = new RClass("Random::Formatter", null, true);
@@ -344,17 +360,10 @@ public static partial class RT
         static Value Number(Value s, Value[] a)
         {
             var r = s.O as RandomObj ?? (s.O == CObject.K["Random"].O ? DefaultRandom : new RandomObj(CObject, s));
-            var x = a.Length > 0 ? a[0] : Nil;
-            if (x.O is RString)
-                throw Err(CArgumentError, $"invalid argument - {ToS(x)}");
-            bool sensible = x switch
-            {
-                { IsNil: true } => false,
-                { IsFlo: true } => x.D > 0 && double.IsFinite(x.D),
-                { O: RRange g } => Truthy(Send(g.A, g.Ex ? "<" : "<=", g.B)),
-                _ => BI(ToInteger(x)).Sign > 0,
-            };
-            return sensible ? Rand(r, [x], false) : r.Real();
+            return a.Length == 0 ? r.Real()
+                : Below(r, a[0]) is not { } x ? throw Bad(a[0])
+                : x.IsNil ? r.Real()
+                : x;
         }
         foreach (var n in new[] { "random_number", "rand" })
             DA(formatter, n, 0, 1, (s, b, a) => Number(s, a));
@@ -368,7 +377,7 @@ public static partial class RT
         FN srand = (s, b, a) =>
         {
             var old = DefaultRandom.Seed;
-            DefaultRandom.Reset(a.Length > 0 ? BI(ToInteger(a[0])) : RandomObj.NewSeed());
+            DefaultRandom.Reset(a.Length > 0 ? Seed(a[0]) : RandomObj.NewSeed());
             return Big(old);
         };
         DA(m, "srand", 0, 1, srand);

@@ -147,27 +147,47 @@ public static partial class RT
         return !r.IsZero && (r.Sign < 0) != (b.Sign < 0) ? q - 1 : q;
     }
 
-    internal static (Value, Value) Coerced(Value a, Value b) =>
-        Send(b, "coerce", a).O is RArray { Count: 2 } pair
+    internal static (Value, Value) Coerced(Value a, Value b) => PairOf(Send(b, "coerce", a));
+
+    static (Value, Value) PairOf(Value coerced) =>
+        coerced.O is RArray { Count: 2 } pair
             ? (pair.Get(0), pair.Get(1))
             : throw Err(CTypeError, "coerce must return [x, y]");
+
+    /// <summary>What coerce of the right operand makes of both, or null if it has no such method.</summary>
+    static (Value, Value)? TryCoerced(Value a, Value b) =>
+        !IsN(b) && CallIfAnswers(b, "coerce", a) is { } pair ? PairOf(pair) : null;
 
     /// <summary>For Integer and Float with something else on the right.</summary>
     static Value CompareCoerced(Value a, Value b)
     {
-        if (b.O is not RObject || ClassOf(b).Find("coerce") == null)
+        if (IsN(b) || CallIfAnswers(b, "coerce", a) is not { IsNil: false } pair)
             return Nil;
-        var (x, y) = Coerced(a, b);
+        var (x, y) = PairOf(pair);
         return Send(x, "<=>", y);
     }
 
     /// <summary>An operator of a number with an operand that has its own idea of numbers.</summary>
     internal static Value WithOther(string op, Value a, Value b)
     {
-        if (b.O == null || ClassOf(b).Find("coerce") == null)
-            throw Err(CTypeError, $"{Shown(b)} can't be coerced into {Kind(a)}");
-        var (x, y) = Coerced(a, b);
+        var (x, y) = TryCoerced(a, b) ?? throw NotCoerced(a, b);
         return Send(x, op, y);
+    }
+
+    static RubyError NotCoerced(Value a, Value b) => Err(CTypeError, $"{Shown(b)} can't be coerced into {Kind(a)}");
+
+    /// <summary>&, | and ^</summary>
+    static Value BitOperator(string op, Value a, Value b)
+    {
+        if (IsI(b))
+        {
+            BigInteger x = BI(a),
+                y = BI(b);
+            return Big(op == "&" ? x & y : op == "|" ? x | y : x ^ y);
+        }
+        // Float has coerce, but not these operators
+        var (left, right) = b.IsFlo ? throw NotCoerced(a, b) : TryCoerced(a, b) ?? throw NotCoerced(a, b);
+        return CallIfAnswers(left, op, right) ?? throw NotCoerced(a, b);
     }
 
     static Value IntPow(Value a, Value b)
@@ -181,23 +201,120 @@ public static partial class RT
         if (x.IsZero)
             return y.IsZero ? 1L : 0L;
         // a BigInteger has at most 2**31 bits
-        return y <= int.MaxValue && x.GetBitLength() * (long)y <= int.MaxValue
-            ? Big(BigInteger.Pow(x, (int)y))
-            : throw Err(CArgumentError, "exponent is too large");
+        if (y > int.MaxValue || x.GetBitLength() * (long)y > int.MaxValue)
+            throw Err(CArgumentError, "exponent is too large");
+        // powers of two only need a shift
+        int zeros = (int)BigInteger.TrailingZeroCount(x),
+            power = (int)y;
+        var odd = x >> zeros;
+        return Big(odd.IsOne ? BigInteger.One << zeros * power : BigInteger.Pow(x, power));
+    }
+
+    /// <summary>pow with a modulus</summary>
+    static Value IntPow(Value a, Value b, Value modulus)
+    {
+        if (!IsI(b))
+            throw Err(CTypeError, "Integer#pow() 2nd argument not allowed unless a 1st argument is integer");
+        BigInteger x = BI(a),
+            y = BI(b);
+        if (y.Sign < 0)
+            throw Err(CRangeError, "Integer#pow() 1st argument cannot be negative when 2nd argument specified");
+        if (!IsI(modulus))
+            throw Err(CTypeError, "Integer#pow() 2nd argument not allowed unless all arguments are integers");
+        if (x.IsZero && !y.IsZero)
+            return 0L;
+        var m = BI(modulus);
+        if (m.IsZero)
+            throw Err(CZeroDiv, "divided by 0");
+        var rest = BigInteger.ModPow(x, y, m);
+        // it has the sign of the modulus, as %
+        return Big(!rest.IsZero && rest.Sign != m.Sign ? rest + m : rest);
+    }
+
+    /// <summary>The square root, rounded down.</summary>
+    static BigInteger SquareRoot(BigInteger x)
+    {
+        if (x <= ulong.MaxValue)
+        {
+            ulong n = (ulong)x,
+                root = (ulong)Math.Sqrt(n);
+            while ((UInt128)root * root > n)
+                root--;
+            while ((UInt128)(root + 1) * (root + 1) <= n)
+                root++;
+            return root;
+        }
+        // starts with the root of the upper half, which is a little too large, and halves the error each time
+        int half = (int)(x.GetBitLength() / 4);
+        for (var r = SquareRoot(x >> 2 * half) + 1 << half; ; )
+        {
+            var next = r + x / r >> 1;
+            if (next >= r)
+                return r;
+            r = next;
+        }
+    }
+
+    /// <summary>An Integer in a base from 2 to 36.</summary>
+    static RString IntegerText(Value v, int radix)
+    {
+        if (radix is < 2 or > 36)
+            throw Err(CArgumentError, $"invalid radix {radix}");
+        const string digits = "0123456789abcdefghijklmnopqrstuvwxyz";
+        if (radix == 10)
+            return AsciiStr(BI(v).ToString());
+        if (v.O == null)
+        {
+            Span<char> text = stackalloc char[65];
+            int at = text.Length;
+            ulong rest = v.N < 0 ? 0 - (ulong)v.N : (ulong)v.N;
+            do
+                text[--at] = digits[(int)(rest % (uint)radix)];
+            while ((rest /= (uint)radix) != 0);
+            if (v.N < 0)
+                text[--at] = '-';
+            return AsciiStr(text[at..].ToString());
+        }
+        var x = BI(v);
+        var all = Digits(BigInteger.Abs(x), radix).ToArray();
+        var shown = new System.Text.StringBuilder(all.Length + 1);
+        if (x.Sign < 0)
+            shown.Append('-');
+        for (int i = all.Length; i-- > 0; )
+            shown.Append(digits[(int)all[i].N]);
+        return AsciiStr(shown.ToString());
+    }
+
+    /// <summary>A Complex from its absolute value and its angle divided by pi, which is exact for quarters of a turn.</summary>
+    static Value PolarPi(double size, double angle)
+    {
+        double whole = Math.Truncate(angle),
+            part = angle - whole;
+        Value real,
+            imaginary;
+        if (Math.Abs(part) == 0.5)
+        {
+            bool turned = whole / 2 != Math.Truncate(whole / 2);
+            (real, imaginary) = (0.0, part < 0 != turned ? -size : size);
+        }
+        else
+            (real, imaginary) = (size * Math.Cos(angle * Math.PI), size * Math.Sin(angle * Math.PI));
+        return Send(CObject.K["Complex"], "__make", real, imaginary);
     }
 
     static Value Num(string op, Value a, Value b)
     {
         if (!IsN(b))
         {
-            if (b.O != null && ClassOf(b).Find("coerce") != null)
+            if (op == "*" && a.O == null && b.O is RObject && ClassOf(b).Real() == CObject.K["Complex"].O)
+                return Send(b, op, a); // not with a Complex for a, whose 0i would count
+            if (op is not ("<" or ">" or "<=" or ">="))
                 return WithOther(op, a, b);
-            if (op is "<" or ">" or "<=" or ">=")
-                throw Err(
-                    CArgumentError,
-                    $"comparison of {ClassOf(a).Real().Label} with {Shown(b)} failed"
-                );
-            throw Err(CTypeError, $"{Shown(b)} can't be coerced into {Kind(a)}");
+            return CallIfAnswers(b, "coerce", a) is { IsNil: false } pair
+                && PairOf(pair) is var (x, y)
+                && Send(x, op, y) is { IsNil: false } result
+                ? result
+                : throw Err(CArgumentError, $"comparison of {ClassOf(a).Real().Label} with {Shown(b)} failed");
         }
         if (IsI(a) && IsI(b))
         {
@@ -259,7 +376,8 @@ public static partial class RT
             "*" => c * d,
             "/" => c / d,
             "%" => FMod(c, d),
-            "**" when c < 0 && double.IsFinite(d) && d != Math.Floor(d) => Send(Send(a, "to_c"), "**", b),
+            "**" when c < 0 && d != Math.Floor(d) => PolarPi(Math.Pow(-c, d), d),
+            "**" when a is { O: null, N: 0 } && double.IsNaN(d) => 0.0,
             "**" => Math.Pow(c, d),
             _ => throw new Exception(op),
         };
@@ -1298,6 +1416,11 @@ public static partial class RT
         D1(prim, "shared?", (s, a) => ((RString)a.O).Settled != a.O);
         DA(prim, "replace_settled", 3, 3, (s, b, a) => ((RString)a[0].O).TryReplace((RString)a[1].O, (RString)a[2].O));
         D1(prim, "pattern", (s, a) => PatternOf(a));
+        D1(prim, "class_of", (s, a) => ClassOf(a).Real());
+        DA(prim, "with_other", 3, 3, (s, b, a) => WithOther(Str(a[0]), a[1], a[2]));
+        DA(prim, "coerced", 2, 2, (s, _, a) => TryCoerced(a[0], a[1]) is var (x, y) ? new RArray([x, y]) : throw NotCoerced(a[0], a[1]));
+        DA(prim, "compare_coerced", 2, 2, (s, b, a) => CompareCoerced(a[0], a[1]));
+        D1(prim, "half_mode", (s, a) => RSymbol.Get(HalfMode(a).ToString().ToLowerInvariant()));
         D1(prim, "text_or_regexp", (s, a) => a.O is RRegexp ? a : TryStrItself(a) ?? throw NoPattern(a));
         D1(prim, "ary", (s, a) => ToAry(a));
         D1(prim, "hash", (s, a) => ToHash(a));
@@ -1955,24 +2078,10 @@ public static partial class RT
             );
             D0(c, "integer?", s => IsI(s));
             D0(c, "finite?", s => IsI(s) || double.IsFinite(s.D));
-            D0(c, "inspect", s => AsciiStr(ToS(s)));
         }
         var N = CInteger;
-        DN(N, "to_s", (s, b, a) =>
-        {
-            if (a.Length == 0 || a[0].N == 10)
-                return AsciiStr(BI(s).ToString());
-            var x = BigInteger.Abs(BI(s));
-            if (x.IsZero)
-                return V("0");
-            var sb = "";
-            while (x > 0)
-            {
-                sb = "0123456789abcdefghijklmnopqrstuvwxyz"[(int)(x % a[0].N)] + sb;
-                x /= a[0].N;
-            }
-            return V((BI(s).Sign < 0 ? "-" : "") + sb);
-        });
+        DA(N, "to_s", 0, 1, (s, b, a) => IntegerText(s, a.Length == 0 ? 10 : ToInt(a[0])));
+        Also(N, "to_s", "inspect");
         foreach (var n in new[] { "to_i", "to_int", "ord" })
             Def(N, n, new Bi0(s => s).Apart());
         DA(N, "chr", 0, 1, (s, b, a) =>
@@ -1981,7 +2090,7 @@ public static partial class RT
             if (v.Sign < 0 || v > uint.MaxValue)
                 throw Err(
                     CRangeError,
-                    v <= long.MaxValue
+                    BigInteger.Abs(v) < 1L << 62
                         ? $"{v} out of char range"
                         : "bignum out of char range"
                 );
@@ -2000,15 +2109,16 @@ public static partial class RT
         D0(N, "next", s => Num("+", s, 1L));
         D0(N, "pred", s => Num("-", s, 1L));
         D0(N, "~", s => Big(-BI(s) - 1));
-        D1(N, "&", (s, a) => Big(BI(s) & BI(a)));
-        D1(N, "|", (s, a) => Big(BI(s) | BI(a)));
-        D1(N, "^", (s, a) => Big(BI(s) ^ BI(a)));
+        D1(N, "&", (s, a) => BitOperator("&", s, a));
+        D1(N, "|", (s, a) => BitOperator("|", s, a));
+        D1(N, "^", (s, a) => BitOperator("^", s, a));
         D1(N, "<<", (s, a) => Shift(s, a, false));
         D1(N, ">>", (s, a) => Shift(s, a, true));
         Def(N, "[]", new Bits());
-        D1(N, "gcd", (s, a) => Big(BigInteger.GreatestCommonDivisor(BI(s), BI(a))));
+        static BigInteger Whole(Value v) => IsI(v) ? BI(v) : throw Err(CTypeError, "not an integer");
+        D1(N, "gcd", (s, a) => Big(BigInteger.GreatestCommonDivisor(BI(s), Whole(a))));
         D1(N, "lcm", (s, a) =>
-            Big(BigInteger.Abs(BI(s) * BI(a)) / BigInteger.GreatestCommonDivisor(BI(s), BI(a)))
+            Whole(a).IsZero || BI(s).IsZero ? 0L : Big(BigInteger.Abs(BI(s) * BI(a)) / BigInteger.GreatestCommonDivisor(BI(s), BI(a)))
         );
         D0(N, "bit_length", s => (long)BI(s).GetBitLength());
         DA(N, "digits", 0, 1, (s, b, a) =>
@@ -2030,21 +2140,23 @@ public static partial class RT
             : s.N is >= -(1 << 30) and < 1 << 30 ? small
             : 8
         );
-        DN(N, "pow", (s, b, a) =>
-            a.Length == 1 ? Num("**", s, a[0]) : Big(BigInteger.ModPow(BI(s), BI(a[0]), BI(a[1])))
-        );
-        DN(Sing(N), "sqrt", (s, b, a) =>
+        DA(N, "pow", 1, 2, (s, b, a) => a.Length == 1 ? Num("**", s, a[0]) : IntPow(s, a[0], a[1]));
+        D1(Sing(N), "sqrt", (s, a) =>
         {
-            var x = BI(a[0]);
-            var r = (BigInteger)Math.Sqrt((double)x);
-            while (r * r > x)
-                r--;
-            while ((r + 1) * (r + 1) <= x)
-                r++;
-            return Big(r);
+            var x = a.IsNil ? throw NoConversion(a, "Integer") : BI(ToInteger(a));
+            return x.Sign < 0
+                ? throw Err((RClass)CMath.K["DomainError"].O, "Numerical argument is out of domain - \"isqrt\"")
+                : Big(SquareRoot(x));
         });
         var F = CFloat;
         D0(F, "to_s", s => AsciiStr(FloS(s.D)));
+        Also(F, "to_s", "inspect");
+        Also(F, "fdiv", "quo");
+        // Rational and Complex have their own; objects of a program's classes are equal if == says so and both are such objects
+        D1(CNumeric, "eql?", (s, a) =>
+            s.O is RObject && !IsN(s) ? a.O is RObject and not RClass && !IsN(a) && Eq(s, a)
+                : s.IsFlo ? a.IsFlo && s.D == a.D
+                : Eql(s, a));
         F0 toi = s =>
             double.IsFinite(s.D) ? Big(new BigInteger(s.D)) : throw Err(CFloatDomain, FloS(s.D));
         D0(F, "to_i", toi);

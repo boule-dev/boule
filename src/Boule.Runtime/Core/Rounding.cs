@@ -52,7 +52,12 @@ public static partial class RT
     /// <summary>The option half: of round, for numbers in the middle: "up", "even" or "down".</summary>
     static Rounding HalfMode(RHash options)
     {
-        if (options == null || !options.Try(RSymbol.Get("half"), out var v) || v.IsNil)
+        return options != null && options.Try(RSymbol.Get("half"), out var v) ? HalfMode(v) : Rounding.Up;
+    }
+
+    static Rounding HalfMode(Value v)
+    {
+        if (v.IsNil)
             return Rounding.Up;
         var mode = v.O is RSymbol or RString ? Str(v) : null;
         return mode switch
