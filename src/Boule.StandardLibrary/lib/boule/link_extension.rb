@@ -17,6 +17,9 @@ until ARGV.empty?
   when /\A-L(.+)/ then directories << $1
   when /\A-l(.+)/ then libraries << $1
   when "-I", "-isystem", "-include", "-D", "-U" then compile << a << ARGV.shift
+  # What clang says when it starts this as its linker, for a configure script
+  when "-m", "-z", "-dynamic-linker", "-plugin", "-soname", "-rpath" then ARGV.shift
+  when %r{(?:\A|/)[SM]?crt\w+\.o\z} then nil # from the system's directories if it has them
   when /\A-Wl,/, "-shared", /\A-rdynamic/ then nil
   when /\A-/ then compile << a
   else objects << a
@@ -30,13 +33,50 @@ def run(*command)
   exit(1) unless $?.success?
 end
 
-(libraries - known).each do |l|
-  found = directories.map { |d| "#{d}/lib#{l}.a" }.find { |f| File.exist?(f) } or abort("cannot find -l#{l}, compiled to bitcode")
-  objects << found
+# What an object file or an archive has: :bitcode, :machine_code or nil. An assembler file for other processors makes an object file without any code
+def content(file)
+  File.open(file, "rb") do |f|
+    unless f.read(8) == "!<arch>\n"
+      f.rewind
+      return content_of(f, File.size(file))
+    end
+    found = nil
+    while (header = f.read(60))
+      size = header[48, 10].to_i
+      start = f.pos
+      unless header.start_with?("/ ", "// ", "/SYM64/") # the index and the long names
+        found = content_of(f, size) || found
+        break if found == :bitcode
+      end
+      f.seek(start + size + size % 2)
+    end
+    found
+  end
 end
 
+def content_of(f, size)
+  return if size == 0
+  start = f.pos
+  head = f.read([64, size].min)
+  return :bitcode if head.start_with?("BC\xC0\xDE".b, "\xDE\xC0\x17\x0B".b)
+  return :machine_code unless head.start_with?("\x7FELF\x02\x01".b) && head.size == 64 # 64 bits, little endian
+  at, section_size, sections = head.unpack("@40Q<@58S<S<")
+  f.seek(start + at)
+  :machine_code if sections.times.any? do
+    type, flags, length = f.read(section_size).unpack("@4L<Q<@32Q<")
+    flags.anybits?(2) && type != 7 && length > 0 # what is loaded and is no note
+  end
+end
+
+machine_code = "is machine code of this system, which Boule cannot use"
+(libraries - known).uniq.each do |l|
+  all = directories.map { |d| "#{d}/lib#{l}.a" }.select { |f| File.exist?(f) }
+  objects << (all.find { |f| content(f) != :machine_code } or abort("cannot find -l#{l}, compiled for Boule#{": #{all[0]} #{machine_code}" if all[0]}"))
+end
+objects.each { |f| abort("cannot link #{f}: it #{machine_code}") if File.file?(f) && !f.match?(/\.c\z/i) && content(f) == :machine_code }
+
 # Some functions of the API are in C. A program that only looks for another one does without them, because compiling them takes a moment
-own = File.read("#{C::OWN}/boule.c").scan(/\brb_\w+/)
+own = %w[boule.c st.c].flat_map { |f| File.read("#{C::OWN}/#{f}").scan(/\brb_\w+/) }
 needs_own = !program || objects.any? { |o| o.match?(/\.c\z/i) && File.read(o).scan(/\brb_\w+/).intersect?(own) }
 
 Dir.mktmpdir("boule") do |t|
@@ -52,27 +92,34 @@ Dir.mktmpdir("boule") do |t|
   musl = "#{C.directory}/musl/lib"
   rilica = "#{C.directory}/rilica"
   boule = File.dirname(C::OWN)
-  exports = program ? %w[main] : %w[boule_start boule_call_method boule_call_block boule_call_data boule_call_any] << "Init_#{File.basename(output, ".so.dll")}"
+  strings = ->(all) { DotNet::System::Linq::Enumerable.to_array(all) }
+  if program
+    check = DotNet::System::Reflection::Assembly.load("Boule.CApi").get_type("Boule.CApi.ProgramCheck")
+    missing = check.get_method("Missing").invoke(nil, [rilica, strings.(objects), strings.(["#{musl}/libc.a"])])
+    missing.each { |name| $stderr.puts "undefined symbol: #{name}" }
+    exit(1) unless missing.to_a.empty?
+    File.write(output, "#!/bin/sh\necho 'It was only looked whether this can be linked' >&2\nexit 1\n") # configure wants a file
+    File.chmod(0755, output)
+    exit
+  end
+  exports = %w[boule_start boule_call_method boule_call_block boule_call_data boule_call_any] << "Init_#{File.basename(output, ".so.dll")}"
   made = "#{t}/#{File.basename(output, ".so.dll")}.so.dll"
   # Its program is a .NET assembly, so it runs in here: nobody needs the command dotnet
   arguments = [
-    "compile", *objects, "#{musl}/crt1-reactor.o", "#{musl}/libc.a", "--address-model", "host",
-    *("--lto" unless program), *exports.flat_map { |e| ["--export", e] },
+    "compile", *objects, "#{musl}/crt1-reactor.o", "#{musl}/libc.a", "--address-model", "host", "--lto", *exports.flat_map { |e| ["--export", e] },
     *["#{boule}/Boule.CApi.dll", "#{boule}/Boule.Runtime.dll", "#{rilica}/Rilica.LinuxSyscalls.dll"].flat_map { |r| ["--reference", r] },
     "--start", "Rilica.LinuxSyscalls.LibraryStart,Rilica.LinuxSyscalls", "--import", "env=Boule.CApi.Api,Boule.CApi", "-o", made
   ]
   program_class = DotNet::System::Reflection::Assembly.load("Boule.CApi").get_type("Boule.CApi.RilicaProgram")
-  status = program_class.get_method("Run").invoke(nil, [rilica, DotNet::System::Linq::Enumerable.to_array(arguments)])
+  status = program_class.get_method("Run").invoke(nil, [rilica, strings.(arguments)])
   exit(1) unless status == 0 && File.exist?(made)
-  unless program
-    # The two assemblies that it needs go to its end, so that it is one file, as mkmf expects. Boule.CApi.Extension reads them
-    File.open(made, "ab") do |f|
-      %w[Rilica.Runtime.dll Rilica.LinuxSyscalls.dll].each do |name|
-        needed = File.binread("#{rilica}/#{name}")
-        f.write(needed, [needed.bytesize].pack("q<"))
-      end
-      f.write([2].pack("q<"), "BOULE.SO")
+  # The two assemblies that it needs go to its end, so that it is one file, as mkmf expects. Boule.CApi.Extension reads them
+  File.open(made, "ab") do |f|
+    %w[Rilica.Runtime.dll Rilica.LinuxSyscalls.dll].each do |name|
+      needed = File.binread("#{rilica}/#{name}")
+      f.write(needed, [needed.bytesize].pack("q<"))
     end
+    f.write([2].pack("q<"), "BOULE.SO")
   end
   require "fileutils"
   FileUtils.mv(made, output)

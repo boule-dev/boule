@@ -96,6 +96,8 @@ t { T.hash_all(Hash.new(5), nil) }
 
 ["def", "é", "", "\xff"].each { |s| t { T.str_all(s) } }
 t { T.interned.map { [_1, _1.encoding] unless _1 == true } }
+["", "a", "é", "\xff"].each { |x| t(x.bytes) { T.interned_bytes(x).map { [_1, _1.encoding] } } }
+t { [T.interned[0].equal?(-"a"), T.interned[2].equal?(T.interned[2]), T.interned[2].equal?(-"c\u00e9")] }
 t { T.formats("a\"é") }
 t { ["aéあ", "\xffa", "aé".encode("UTF-16LE"), "é".b].map { T.lengths(_1) } }
 t { T.formats(nil) }

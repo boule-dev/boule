@@ -9,6 +9,7 @@ module Boule
     GLIBC = "2.38" # the oldest that libLLVM and the libraries next to it work with
     STDCXX = "3.4.32" # the version of libstdc++ that they need: GLIBCXX_3.4.32, of GCC 13.2. It is that of the system, which .NET needs as well
     STDCXX_SYMBOL = "_ZSt21ios_base_library_initv" # which is new in it
+    ODD = /[^[:word:]\/.+@%,:~-]/ # what a path in a makefile cannot have
     SUMS = { # of the archives, by the platform
       "x86_64-linux" => "32a84e27e5abd33d816804c2d6f9d2dd890edb1aa8e0925a018e8fc478b2efa9",
       "aarch64-linux" => "edd3b0d7a17b4023122be0fe561613012438b45da8aad22e4ec8ab2b473cfe3d"
@@ -30,7 +31,10 @@ module Boule
     def given = ENV["BOULE_C_COMPILER"].then { |x| x unless x.to_s.empty? }
 
     def directory
-      return given if given
+      given || downloaded
+    end
+
+    def downloaded
       data = ENV["XDG_DATA_HOME"].to_s
       data = File.join(Dir.home, ".local", "share") if data.empty?
       File.join(data, "boule", "c-compiler", "#{VERSION}-#{RbConfig::CONFIG["arch"]}")
@@ -47,7 +51,7 @@ module Boule
       return "it needs Linux with glibc #{GLIBC} or newer#{", and this is #{glibc}" if glibc}" unless glibc && Gem::Version.new(glibc) >= Gem::Version.new(GLIBC)
       return "it needs the libstdc++ of GCC 13.2 or newer, with GLIBCXX_#{STDCXX}, and the one of this system is older" unless new_stdcxx?
       # Makefiles, and mkmf with them, cannot cope with spaces and the like
-      odd = [clang, directory, OWN, RbConfig.ruby].find { |x| x.match?(/[^[:word:]\/.+@%,:~-]/) }
+      odd = [clang, directory, OWN, RbConfig.ruby].find { |x| x.match?(ODD) }
       # The gems of the user are in XDG_DATA_HOME, too, so the one that was installed now is not there afterwards
       other = ". Set XDG_DATA_HOME to another place for good, and install the gem again" if odd == directory && !given
       return "a makefile cannot have the path #{odd}#{other}" if odd
@@ -116,12 +120,33 @@ module Boule
       ["--target=#{TARGET}", "-fno-pic", "-nostdinc", "-isystem", "#{resources}/include", "-isystem", "#{directory}/musl/include", "-I#{OWN}/include"]
     end
 
+    # A program that clang starts to link, for the `configure` of C libraries that gems bring along. Such a script only looks which functions there are,
+    # and cannot run what it has linked, as when it compiles for another machine. Returns nil if there is no place for it.
+    def linker
+      text = "#!/bin/sh\nexec #{link} --program \"$@\"\n"
+      require "digest"
+      place = File.join(File.dirname(downloaded), "ld-#{Digest::SHA256.hexdigest(text)[0, 16]}")
+      return if place.match?(ODD) # as with BOULE_C_COMPILER, when nothing else is there
+      unless File.executable?(place)
+        require "fileutils"
+        FileUtils.mkdir_p(File.dirname(place))
+        File.write(made = "#{place}.#{$$}", text)
+        File.chmod(0755, made)
+        File.rename(made, place)
+      end
+      place
+    rescue SystemCallError
+      nil
+    end
+
+    def link = "#{RbConfig.ruby} --disable-gems #{File.join(__dir__, "link_extension.rb")}"
+
     # The settings of rbconfig.rb that mkmf needs. The makefile compiles with clang to bitcode, and link_extension.rb does the rest.
     def config
-      ruby = RbConfig.ruby
-      link = "#{ruby} --disable-gems #{File.join(__dir__, "link_extension.rb")}"
+      ld = linker
       {
-        "CC" => [clang, *flags, "-flto"].join(" "), # bitcode. With -emit-llvm the file would be x.bc, but mkmf looks for x.o
+        "CC" => [clang, *flags, "-flto", *(["-Wno-unused-command-line-argument", "--ld-path=#{ld}"] if ld)].join(" "), # bitcode. With -emit-llvm the file would be x.bc, but mkmf looks for x.o
+        "host" => TARGET, "host_alias" => TARGET, # for configure
         "CXX" => "false", # C++ needs a library that is not there
         "CPP" => [clang, *flags, "-E"].join(" "),
         "GCC" => "yes",

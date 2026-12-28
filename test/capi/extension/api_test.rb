@@ -169,7 +169,7 @@ t { T::Counter.instance_method(:add).bind_call(Object.new) }
 t { c.add(1) }
 count = ENV["BOULE_CAPI_STRESS"] ? 200 : 10_000
 count.times { x = T::Counter.new; x.object = "#{x.add}"; x.object = x }
-3.times { GC.start; T.memory }
+50.times { |i| GC.start; T.memory; break if i > 1 && T.counter_count < count * 0.9; sleep 0.01 } # on a busy machine, finalizers run later
 t("freed") { T.counter_count < count * 0.9 }
 t { T.memory }
 t { T.memory_overflow }

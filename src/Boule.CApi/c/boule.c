@@ -285,6 +285,8 @@ VALUE rb_str_vcatf(VALUE s, const char *format, va_list l)
     for (; *p && strchr("hlqjzt", *p); p++) {
       if (*p != 'h')
         longs++;
+      else if (p[-1] == 'h')
+        continue; /* hh is the same as h in Ruby */
       if (n < 60)
         spec[n++] = *p;
     }
@@ -523,10 +525,169 @@ long boule_enc_strlen(const char *p, long n, int index);
 long rb_enc_strlen(const char *p, const char *end, rb_encoding *e) { return boule_enc_strlen(p, end - p, rb_enc_to_index(e)); }
 #undef rb_intern3
 ID rb_intern3(const char *p, long n, rb_encoding *e) { return rb_sym2id(rb_str_intern(rb_enc_str_new(p, n, e))); }
-VALUE rb_enc_interned_str(const char *p, long n, rb_encoding *e) { return rb_str_to_interned_str(rb_enc_str_new(p, n, e ? e : encoding(2))); }
+VALUE rb_enc_interned_str(const char *p, long n, rb_encoding *e) { return rb_str_to_interned_str(rb_enc_str_new(p, n, e ? e : encoding(0))); } /* BINARY */
 VALUE rb_enc_interned_str_cstr(const char *p, rb_encoding *e) { return rb_enc_interned_str(p, strlen(p), e); }
-VALUE rb_interned_str(const char *p, long n) { return rb_enc_interned_str(p, n, 0); }
+VALUE rb_interned_str(const char *p, long n)
+{
+  for (long i = 0; i < n; i++)
+    if (p[i] & 0x80)
+      return rb_enc_interned_str(p, n, encoding(0)); /* BINARY */
+  return rb_enc_interned_str(p, n, encoding(2)); /* US-ASCII */
+}
 VALUE rb_interned_str_cstr(const char *p) { return rb_interned_str(p, strlen(p)); }
+
+int boule_default_encoding(int internal);
+rb_encoding *rb_default_internal_encoding(void) { return encoding(boule_default_encoding(1)); }
+rb_encoding *rb_default_external_encoding(void) { return encoding(boule_default_encoding(0)); }
+VALUE rb_enc_default_internal(void) { return rb_enc_from_encoding(rb_default_internal_encoding()); }
+VALUE rb_enc_default_external(void) { return rb_enc_from_encoding(rb_default_external_encoding()); }
+VALUE rb_enc_str_buf_cat(VALUE s, const char *p, long n, rb_encoding *e) { return rb_str_append(s, rb_enc_str_new(p, n, e)); }
+VALUE boule_str_convert(VALUE s, int from, int to);
+VALUE rb_str_conv_enc(VALUE s, rb_encoding *from, rb_encoding *to)
+{
+  return to ? boule_str_convert(s, rb_enc_to_index(from ? from : rb_enc_get(s)), rb_enc_to_index(to)) : s;
+}
+#undef rb_external_str_new_with_enc
+VALUE rb_external_str_new_with_enc(const char *p, long n, rb_encoding *e)
+{
+  VALUE s = rb_enc_str_new(p, n, e);
+  if (p && e == encoding(2) && rb_enc_str_coderange(s) != ENC_CODERANGE_7BIT) return rb_str_new(p, n);
+  return p && e != encoding(0) ? rb_str_conv_enc(s, e, rb_default_internal_encoding()) : s;
+}
+#undef rb_external_str_new
+#undef rb_external_str_new_cstr
+VALUE rb_external_str_new(const char *p, long n) { return rb_external_str_new_with_enc(p, n, rb_default_external_encoding()); }
+VALUE rb_external_str_new_cstr(const char *p) { return rb_external_str_new(p, strlen(p)); }
+
+/* ---- arguments */
+
+NORETURN(static void keyword_error(const char *what, VALUE keys));
+static void keyword_error(const char *what, VALUE keys)
+{
+  VALUE list = rb_ary_new();
+  for (long i = 0; i < RARRAY_LEN(keys); i++) rb_ary_push(list, rb_inspect(rb_ary_entry(keys, i)));
+  rb_raise(rb_eArgError, "%s keyword%s: %"PRIsVALUE, what, RARRAY_LEN(keys) == 1 ? "" : "s", rb_ary_join(list, rb_str_new(", ", 2)));
+}
+
+/* Takes the known keywords out of the Hash if there is a place for the values */
+static int keyword(VALUE hash, ID name, VALUE *value)
+{
+  VALUE v = hash ? rb_hash_lookup2(hash, ID2SYM(name), Qundef) : Qundef;
+  if (value) {
+    *value = v;
+    if (v != Qundef) rb_hash_delete(hash, ID2SYM(name));
+  }
+  return v != Qundef;
+}
+static int add_key(VALUE k, VALUE v, VALUE keys) { rb_ary_push(keys, k); return ST_CONTINUE; }
+
+int rb_get_kwargs(VALUE hash, const ID *names, int required, int optional, VALUE *values)
+{
+  int found = 0, rest = optional < 0;
+  if (rest) optional = -1 - optional;
+  if (NIL_P(hash)) hash = 0;
+  VALUE keys = rb_ary_new();
+  for (int i = 0; i < required; i++)
+    if (keyword(hash, names[i], values ? values + i : 0)) found++;
+    else rb_ary_push(keys, ID2SYM(names[i]));
+  if (RARRAY_LEN(keys)) keyword_error("missing", keys);
+  for (int i = required; i < required + optional; i++) found += keyword(hash, names[i], values ? values + i : 0);
+  if (!rest && hash && RHASH_SIZE(hash) > (unsigned)(values ? 0 : found)) {
+    if (!values)
+      for (int i = 0; i < required + optional; i++) rb_hash_delete(hash, ID2SYM(names[i]));
+    rb_hash_foreach(hash, add_key, keys);
+    keyword_error("unknown", keys);
+  }
+  return found;
+}
+
+static int by_symbol(VALUE k, VALUE v, VALUE parts)
+{
+  VALUE *part = (VALUE *)parts + !SYMBOL_P(k);
+  if (!*part) *part = rb_hash_new();
+  rb_hash_aset(*part, k, v);
+  return ST_CONTINUE;
+}
+VALUE rb_extract_keywords(VALUE *hash)
+{
+  VALUE parts[2] = {0, 0}, all = *hash;
+  if (!RHASH_EMPTY_P(all)) rb_hash_foreach(all, by_symbol, (VALUE)parts);
+  *hash = parts[1];
+  return RHASH_EMPTY_P(all) ? all : parts[0];
+}
+
+/* For a format that the compiler does not know. With one that it does, the header has a function that it expands */
+#undef rb_scan_args
+#undef rb_scan_args_kw
+static int scan_args(int keywords, int argc, const VALUE *argv, const char *format, va_list l)
+{
+#define DIGIT(n) (*p >= '0' && *p <= '9' ? *p++ - '0' : (n))
+#define IS(c) (*p == (c) ? p++, 1 : 0)
+#define NEXT(v) do { VALUE *to = va_arg(l, VALUE *), given = (v); if (to) *to = given; } while (0)
+  const char *p = format;
+  int lead = DIGIT(0), optional = DIGIT(0), splat = IS('*'), trail = DIGIT(0), hash = IS(':'), block = IS('&'), i = 0;
+  if (*p) rb_fatal("bad scan arg format: %s", format);
+  VALUE options = Qnil;
+  if (hash && argc && rb_scan_args_keyword_p(keywords, argv[argc - 1])) options = rb_hash_dup(argv[--argc]);
+  rb_check_arity(argc, lead + trail, splat ? UNLIMITED_ARGUMENTS : lead + trail + optional);
+  while (lead--) NEXT(argv[i++]);
+  while (optional--) NEXT(i < argc - trail ? argv[i++] : Qnil);
+  if (splat) {
+    int n = argc - i - trail;
+    NEXT(rb_ary_new_from_values(n, argv + i));
+    i += n;
+  }
+  while (trail--) NEXT(argv[i++]);
+  if (hash) NEXT(options);
+  if (block) NEXT(rb_block_given_p() ? rb_block_proc() : Qnil);
+  return argc;
+}
+int rb_scan_args(int argc, const VALUE *argv, const char *format, ...)
+{
+  va_list l;
+  va_start(l, format);
+  argc = scan_args(RB_SCAN_ARGS_PASS_CALLED_KEYWORDS, argc, argv, format, l);
+  va_end(l);
+  return argc;
+}
+int rb_scan_args_kw(int keywords, int argc, const VALUE *argv, const char *format, ...)
+{
+  va_list l;
+  va_start(l, format);
+  argc = scan_args(keywords, argc, argv, format, l);
+  va_end(l);
+  return argc;
+}
+
+int rb_range_values(VALUE range, VALUE *from, VALUE *to, int *exclusive);
+VALUE rb_range_beg_len(VALUE range, long *begin, long *length, long all, int how)
+{
+  VALUE b, e;
+  int exclusive;
+  if (!rb_range_values(range, &b, &e, &exclusive)) return Qfalse;
+  long from = NIL_P(b) ? 0 : NUM2LONG(b), to = NIL_P(e) ? -1 : NUM2LONG(e);
+  if (from < 0) from += all;
+  if (to < 0) to += all;
+  if ((NIL_P(e) || !exclusive) && to < LONG_MAX) to++;
+  int limited = how == 0 || how == 2;
+  if (from < 0 || (limited && from > all)) {
+    if (how) rb_raise(rb_eRangeError, "%+"PRIsVALUE" out of range", range);
+    return Qnil;
+  }
+  if (limited && to > all) to = all;
+  *begin = from;
+  *length = to > from ? to - from : 0;
+  return Qtrue;
+}
+
+#undef rb_str_cat_cstr
+#undef rb_str_cat2
+VALUE rb_str_cat_cstr(VALUE s, const char *p) { return rb_str_cat(s, p, strlen(p)); }
+VALUE rb_str_cat2(VALUE s, const char *p) { return rb_str_cat_cstr(s, p); }
+void rb_need_block(void) { if (!rb_block_given_p()) rb_raise(rb_eLocalJumpError, "no block given"); }
+void rb_memerror(void) { rb_raise(rb_eNoMemError, "failed to allocate memory"); }
+
+#include "st.c"
 
 /* ---- the GVL */
 

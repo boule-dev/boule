@@ -583,6 +583,41 @@ public unsafe class LifetimeTests
         GC.KeepAlive(keep);
     }
 
+    /// <summary>With several threads in C, there is always another call that could have an object.</summary>
+    [Fact]
+    public void CallsThatAlwaysOverlapDoNotKeepObjectsForever()
+    {
+        RT.Threads = true;
+        long before = GC.GetTotalMemory(true);
+        Thread last = null;
+        ManualResetEventSlim goOn = null;
+        for (int i = 0; i < 300; i++)
+        {
+            using var inside = new ManualResetEventSlim();
+            var end = new ManualResetEventSlim();
+            var thread = new Thread(() =>
+                InC(() =>
+                {
+                    Handles.Of(new RString(new byte[100_000]));
+                    InRuby(() =>
+                    {
+                        inside.Set();
+                        end.Wait();
+                    });
+                })
+            );
+            thread.Start();
+            inside.Wait();
+            goOn?.Set();
+            last?.Join();
+            (last, goOn) = (thread, end);
+            Look();
+        }
+        Assert.InRange(GC.GetTotalMemory(true) - before, long.MinValue, 10_000_000); // of 30 MB
+        goOn.Set();
+        last.Join();
+    }
+
     [Fact]
     public void DeadStringsAreNotKeptInPlace()
     {

@@ -130,7 +130,39 @@ public static unsafe partial class Api
 
     public static long rb_str_intern(long v) => ToC(SymOf(String(v)));
 
-    public static long rb_str_to_interned_str(long v) => rb_str_new_frozen(v);
+    /// <summary>The same object as String#-@ returns.</summary>
+    public static long rb_str_to_interned_str(long v) => ToC(Intern((RString)ToRuby(rb_str_new_frozen(v)).O));
+
+    /// <summary>-1 for none.</summary>
+    public static int boule_default_encoding(int inside) => (inside != 0 ? DefaultInternal : DefaultExternal) is { } e ? Encodings.IndexOf(e) : -1;
+
+    /// <summary>For rb_str_conv_enc: the String itself if it needs no conversion or cannot be converted.</summary>
+    public static long boule_str_convert(long v, int from, int to)
+    {
+        var (s, source, target) = (String(v), Encodings.At(from), Encodings.At(to));
+        if (source == target)
+            return v;
+        var copy = new RString([.. s.Sp, 0], s.L) { Enc = source };
+        if (target == REnc.Binary || target.AsciiCompatible && copy.Ascii)
+        {
+            if (s.Enc == target)
+                return v;
+            copy.Enc = target;
+            return ToC(copy);
+        }
+        try
+        {
+            using (new Outside())
+                copy = (RString)Send(copy, "encode", target).O;
+        }
+        catch (RubyError e) when (e.Exc.Class.Is((RClass)CObject.K["EncodingError"].O))
+        {
+            return v;
+        }
+        return ToC(copy);
+    }
+
+    public static long rb_str_split(long v, long separator) => Invoke(v, "split", ToC(new RString(Text(separator))));
 
     public static long rb_str_encode(long v, long to, int flags, long options)
     {
@@ -291,6 +323,10 @@ public static unsafe partial class Api
     public static long rb_ary_entry(long a, long i) => ToC(Array(a).Get(i));
 
     public static void rb_ary_store(long a, long i, long v) => Writable(Array(a)).Set(i, ToRuby(v));
+
+    public static long rb_assoc_new(long a, long b) => ToC(new RArray(new[] { ToRuby(a), ToRuby(b) }));
+
+    public static long rb_ary_delete_at(long a, long i) => Invoke(a, "delete_at", ToC(i));
 
     public static long rb_ary_dup(long a) => ToC(new RArray(Array(a).ToArray()));
 

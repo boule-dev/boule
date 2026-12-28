@@ -158,6 +158,12 @@ static VALUE interned(VALUE self)
   return rb_ary_new_from_args(6, rb_interned_str("a", 1), rb_interned_str_cstr("b"), rb_enc_interned_str("c\xc3\xa9", 3, u), rb_enc_interned_str_cstr("d", u),
     ID2SYM(rb_intern3("e\xc3\xa9", 3, u)), OBJ_FROZEN(rb_interned_str("x", 1)) ? Qtrue : Qfalse);
 }
+static VALUE interned_bytes(VALUE self, VALUE v)
+{
+  const char *p = StringValueCStr(v);
+  long n = RSTRING_LEN(v);
+  return rb_ary_new_from_args(4, rb_interned_str(p, n), rb_interned_str_cstr(p), rb_enc_interned_str(p, n, 0), rb_enc_interned_str_cstr(p, 0));
+}
 static VALUE lengths(VALUE self, VALUE s) { const char *p = RSTRING_PTR(s); return LONG2NUM(rb_enc_strlen(p, p + RSTRING_LEN(s), rb_enc_get(s))); }
 static VALUE formats(VALUE self, VALUE o)
 {
@@ -357,7 +363,7 @@ void Init_calls_test(void)
   DEFINE(check_call, 2); DEFINE(responds, 2); DEFINE(new_instance, -1); DEFINE(new_instance_kw, -1); DEFINE(this_func, 0); DEFINE(requires, 0);
   DEFINE(proc_new, 1); DEFINE(proc_call, 2); DEFINE(block_proc, 0); DEFINE(yields_values, 0); DEFINE(stops, 2); DEFINE(sized, -1); DEFINE(unsized, 0);
   DEFINE(foreach, 2); DEFINE(hash_all, 2);
-  DEFINE(str_all, 1); DEFINE(interned, 0); DEFINE(formats, 1); DEFINE(lengths, 1); DEFINE(encode, 3); DEFINE(enc_index, 2); DEFINE(numbers, 3); DEFINE(floats, 2);
+  DEFINE(str_all, 1); DEFINE(interned, 0); DEFINE(interned_bytes, 1); DEFINE(formats, 1); DEFINE(lengths, 1); DEFINE(encode, 3); DEFINE(enc_index, 2); DEFINE(numbers, 3); DEFINE(floats, 2);
   DEFINE(big, 1); DEFINE(big_ll, 1); DEFINE(big_ull, 1);
   DEFINE(checked, 1); DEFINE(converts, 1); DEFINE(class_names, 1); DEFINE(from_path, 1); DEFINE(aliased, 2); DEFINE(single, 1); DEFINE(same_symbol, 1);
   DEFINE(nan_same, 1); DEFINE(writes, 2); DEFINE(structs, 0); DEFINE(memory, 1); DEFINE(at_exit_too, 0);

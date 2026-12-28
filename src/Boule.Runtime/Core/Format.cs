@@ -675,7 +675,7 @@ public static partial class RT
                 if (m == "to_i")
                     throw Err(
                         CTypeError,
-                        $"can't convert {Named(v)} to Integer ({Named(v)}#to_i gives {Named(r)})"
+                        $"can't convert {Named(v)} to Integer ({Named(v)}#to_i gives {ClassOf(r).Real().Label})"
                     );
             }
         if (TryStr(v) is { } t)
@@ -703,7 +703,7 @@ public static partial class RT
                 ? r.D
                 : throw Err(
                     CTypeError,
-                    $"can't convert {Named(v)} to Float ({Named(v)}#to_f gives {Named(r)})"
+                    $"can't convert {Named(v)} to Float ({Named(v)}#to_f gives {ClassOf(r).Real().Label})"
                 );
         }
         throw Err(CTypeError, $"can't convert {Named(v)} into Float");
