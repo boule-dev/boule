@@ -68,7 +68,8 @@ def main():
         for d in ("ruby", "boule", "native"):
             (t / d).mkdir()
         failed = False
-        sources = {test: next(HERE.glob(f"{test}.c*")) for test in ("api_test", "calls_test", "arguments_test", "texts_test", "cxx_test")}
+        # gc_errors_test has a run of its own below, without CRuby
+        sources = {source.stem: source for source in sorted(HERE.glob("*_test.c*")) if source.stem != "gc_errors_test"}
         for test, source in sources.items():
             run("c++" if source.suffix == ".cc" else "cc", "-shared", "-fPIC", "-w", *headers(), source, "-o", t / f"ruby/{test}.so")
             compile_native(test, [source], t / "native")
@@ -90,8 +91,10 @@ def main():
             for test, name, want, got in compared:
                 want = want.result()
                 different = list(difflib.unified_diff(want, got.result(), "CRuby", "Boule" + name, lineterm=""))
+                if want[-1] != "exit code 0" or len(want) < 10:
+                    different = [f"FAIL {test}: CRuby does not run it to its end, or it prints fewer than 10 lines, so there is nothing to compare", *want[-5:]]
                 print("\n".join(different) if different else f"ok   {test}, {len(want)} lines{name}")
-                failed |= bool(different) or len(want) < (100 if sources[test].suffix == ".c" else 20)
+                failed |= bool(different)
 
         # CRuby does not survive these errors
         for kind, compile_it in (("boule", compile_for_boule), ("native", compile_native)):

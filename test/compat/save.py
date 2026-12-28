@@ -37,4 +37,6 @@ with tempfile.TemporaryDirectory() as work:
     with tarfile.open(target / "dlls.tar.gz", "w:gz") as tar:
         for name in sorted({name for _, name in kept}):
             tar.add(work / f"{name}.dll", f"{name}.dll")
+# InterfaceTests wants these in the DLLs
+(target / "members.txt").write_text("".join(p.read_text(encoding="utf8") for p in sorted(HERE.glob("interface/*.txt"))), encoding="utf8")
 print(f"{len(kept)} runs of {len({name for _, name in kept})} DLLs saved in {target.relative_to(ROOT)}")

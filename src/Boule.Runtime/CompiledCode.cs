@@ -6,14 +6,20 @@ namespace Boule.Runtime;
 /// Marks what compiled Ruby code uses of the runtime. DLLs that exist already keep using it, so from version 1.0 on such a member
 /// must neither change its signature nor its meaning, and can only go with a new major version. To replace one, add another
 /// member and move the old one to a file Compat.cs. On a class the mark stands for its constructor without parameters.
-/// test/compat/interface.txt lists them all.
+/// test/compat/interface.txt and the files in test/compat/interface list them all.
 /// </summary>
-/// <param name="since">The number of the interface that was the first to have it.</param>
+/// <param name="since">The number of the interface that was the first to have it, up to 21. Members that are newer have no number.</param>
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method | AttributeTargets.Constructor)]
-public sealed class CompiledCodeAttribute(int since) : Attribute
+public sealed class CompiledCodeAttribute(int since = 0) : Attribute
 {
-    /// <summary>Goes up by one when members are added.</summary>
-    public const int Current = 22;
+    /// <summary>The last number that was given by hand. It stays as it is.</summary>
+    public const int LastByHand = 21;
+
+    /// <summary>
+    /// Goes up by one with each line in test/compat/interface, which the build counts. So branches that add members at the same time do not
+    /// have to agree on a number.
+    /// </summary>
+    public const int Current = LastByHand + BuildInfo.InterfaceLines;
 
     /// <summary>The oldest interface whose DLLs still run. Becomes Current when a member is changed or removed.</summary>
     public const int Oldest = 1;

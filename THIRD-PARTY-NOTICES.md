@@ -234,15 +234,34 @@ The files in `src/Boule.StandardLibrary/cruby` are copied from [Ruby](https://gi
 unchanged. The gems that the build adds, except those named elsewhere in this file, are parts of Ruby, too; `timeout` has a change that
 Ruby 4.0.10 made (`eng/gems/patches/timeout.patch`). Files in `src/Boule.StandardLibrary/lib` that are based on Ruby's say so at the top.
 
-`src/Boule.Runtime/Core/Glob.cs` follows `dir.c` of [Ruby](https://github.com/ruby/ruby) 4.0, `StringIO.cs`,
-`StringScanner.cs`, `JsonParser.cs` and `JsonGenerator.cs` in `src/Boule.StandardLibrary` follow `stringio.c`, `strscan.c`, and `parser.c`
-and `generator.c` of json, `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs` and `lib/zlib.so.rb` follow `zlib.c`, `Sockets.cs`, `SocketNames.cs` and `lib/socket.so.rb` follow `ext/socket`, `OpenSsl.cs`, `Keys.cs`, `Ciphers.cs`, `Tls.cs`, `lib/openssl.so.rb` and
-the files in `lib/boule/openssl` follow `ext/openssl`, `src/Boule.Cli/RubyOptions.cs` follows `ruby.c`, `Digest.cs`, `lib/digest.so.rb` and
-`lib/digest/bubblebabble.rb` follow `digest.c` and `bubblebabble.c`, `Date.cs`, `DateFormat.cs`,
-`DateReader.cs`, `lib/date_core.so.rb` and `lib/boule/date_parser.rb` there follow `date_core.c`, `date_strftime.c`,
-`date_strptime.c`, `date_parse.c` and `zonetab.list`, and in `Core` `Strftime.cs`, `Time.cs`, `MathMethods.cs`,
-`MarshalWriter.cs`, `MarshalReader.cs`, `MarshalMethods.cs`, `ComplexParser.cs`, `Transcoder.cs`, `TranscoderState.cs`, `Converter.cs` and `ConverterMethods.cs` follow
-`strftime.c`, `time.c`, `math.c`, `marshal.c`, `complex.c`, `transcode.c` and `enc/trans/*.trans`. Ruby is distributed under its own license and this one:
+These files follow C files of Ruby 4.0. There is a line for each subject, sorted by name, so that new ones do not all go to the same place.
+
+In `src/Boule.Runtime/Core`:
+
+- `ComplexParser.cs`: `complex.c`
+- `Glob.cs`: `dir.c`
+- `MarshalWriter.cs`, `MarshalReader.cs`, `MarshalMethods.cs`: `marshal.c`
+- `MathMethods.cs`: `math.c`
+- `Strftime.cs`: `strftime.c`
+- `Time.cs`: `time.c`
+- `Transcoder.cs`, `TranscoderState.cs`, `Converter.cs`, `ConverterMethods.cs`: `transcode.c` and `enc/trans/*.trans`
+
+In `src/Boule.Cli`:
+
+- `RubyOptions.cs`: `ruby.c`
+
+In `src/Boule.StandardLibrary`:
+
+- `Date.cs`, `DateFormat.cs`, `DateReader.cs`, `lib/date_core.so.rb`, `lib/boule/date_parser.rb`: `date_core.c`, `date_strftime.c`, `date_strptime.c`, `date_parse.c` and `zonetab.list`
+- `Digest.cs`, `lib/digest.so.rb`, `lib/digest/bubblebabble.rb`: `digest.c` and `bubblebabble.c`
+- `JsonParser.cs`, `JsonGenerator.cs`: `parser.c` and `generator.c` of json
+- `OpenSsl.cs`, `Keys.cs`, `Ciphers.cs`, `Tls.cs`, `lib/openssl.so.rb`, the files in `lib/boule/openssl`: `ext/openssl`
+- `Sockets.cs`, `SocketNames.cs`, `lib/socket.so.rb`: `ext/socket`
+- `StringIO.cs`: `stringio.c`
+- `StringScanner.cs`: `strscan.c`
+- `Zlib.cs`, `ZlibStream.cs`, `GzipFile.cs`, `lib/zlib.so.rb`: `zlib.c`
+
+Ruby is distributed under its own license and this one:
 
 > Copyright (C) 1993-2013 Yukihiro Matsumoto. All rights reserved.
 >

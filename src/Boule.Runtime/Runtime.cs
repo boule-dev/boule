@@ -3806,7 +3806,7 @@ public static partial class RT
     }
 
     /// <summary>For a def whose class only shows when it runs: see MethodPlaces.</summary>
-    [CompiledCode(22)]
+    [CompiledCode]
     public static Code Placed(Code method, string place)
     {
         method.Place = place;

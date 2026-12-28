@@ -38,6 +38,15 @@ public class InterfaceTests
         + $"({string.Join(", ", m.GetParameters().Select(p => Name(p.ParameterType)))})"
         + (m is MethodInfo f ? " : " + Name(f.ReturnType) : "");
 
+    /// <summary>The lines of the files in test/compat/interface, which the build counts.</summary>
+    static string[] ListedSince() =>
+        [
+            .. Directory
+                .GetFiles(Path.Combine(Root(), "test/compat/interface"), "*.txt")
+                .SelectMany(File.ReadAllLines)
+                .Where(l => l.Trim() != ""),
+        ];
+
     static List<string> Lines()
     {
         var lines = new List<string>();
@@ -59,7 +68,7 @@ public class InterfaceTests
             );
             if (marked.Count == 0)
                 continue;
-            lines.AddRange(marked.Select(m => $"{m.Mark.Since} {Signature(m.Member)}"));
+            lines.AddRange(marked.Select(m => (m.Mark.Since > 0 ? $"{m.Mark.Since} " : "") + Signature(m.Member)));
             if (type.IsValueType)
                 lines.Add($"struct {type.FullName}");
             // the classes in a DLL cannot implement what is added later
@@ -70,42 +79,56 @@ public class InterfaceTests
         return [.. lines.Distinct().Order(StringComparer.Ordinal)];
     }
 
+    /// <summary>
+    /// The lists only grow, because their length gives the number of the interface. A member that goes, before version 1.0, gets
+    /// another line, with "gone " before it.
+    /// </summary>
     [Fact]
     public void ListIsUpToDate()
     {
-        var path = Path.Combine(Root(), "test/compat/interface.txt");
-        var header = $"interface {CompiledCodeAttribute.Current}, oldest {CompiledCodeAttribute.Oldest}";
-        var now = Lines().Prepend(header).ToArray();
-        bool update = Environment.GetEnvironmentVariable("UPDATE_INTERFACE") != null;
-        if (File.Exists(path))
+        const string Gone = "gone ";
+        const int LastByHand = CompiledCodeAttribute.LastByHand;
+        var byHand = File.ReadAllLines(Path.Combine(Root(), "test/compat/interface.txt"));
+        Assert.Equal($"interface {LastByHand}, oldest 1", byHand[0]); // this file does not change any more
+        var since = ListedSince();
+        int number = LastByHand + since.Length;
+        var count = byHand.Skip(1).Concat(since).CountBy(l => l).ToDictionary();
+        var before = count.Keys.Where(l => !l.StartsWith(Gone) && count[l] > count.GetValueOrDefault(Gone + l)).ToList();
+        var now = Lines();
+        Assert.All(
+            now.Where(l => char.IsDigit(l[0])),
+            l => Assert.True(int.Parse(l.Split(' ')[0]) <= LastByHand, $"new members have [CompiledCode] without a number: {l}")
+        );
+        var gone = before.Except(now).ToList();
+        var added = now.Except(before).ToList();
+        // two branches may have added the same member, each in a file of its own
+        var lines = gone.SelectMany(l => Enumerable.Repeat(Gone + l, count[l] - count.GetValueOrDefault(Gone + l))).Concat(added).ToList();
+        int after = number + lines.Count;
+        Assert.True(
+            gone.Count == 0 && !added.Exists(l => l.StartsWith("abstract")) || CompiledCodeAttribute.Oldest > number,
+            "DLLs that exist already need these members as they were. Keep them, in a file Compat.cs if they are no longer used. "
+                + "If only your branch has them, delete its file in test/compat/interface and make it again. "
+                + $"Before version 1.0, CompiledCodeAttribute.Oldest can become {after} instead:\n"
+                + string.Join("\n", gone.Concat(added.Where(l => l.StartsWith("abstract"))))
+        );
+        Assert.True(
+            CompiledCodeAttribute.Oldest >= 1 && CompiledCodeAttribute.Oldest <= after,
+            $"CompiledCodeAttribute.Oldest cannot be higher than the number of the interface, {after}. If a member only got another meaning, "
+                + "raise that number with a line of your own; see test/compat/interface/README.md"
+        );
+        if (after == number)
         {
-            var before = File.ReadAllLines(path);
-            int last = int.Parse(before[0].Split(' ', ',')[1]);
-            var gone = before.Skip(1).Except(now).ToList();
-            var added = now.Skip(1).Except(before).ToList();
-            Assert.True(
-                gone.Count == 0 && !added.Exists(l => l.StartsWith("abstract")) || CompiledCodeAttribute.Oldest > last,
-                "DLLs that exist already need these members as they were. Keep them, in a file Compat.cs if they are no longer used. "
-                    + $"Before version 1.0, CompiledCodeAttribute.Oldest can become {last + 1} instead:\n"
-                    + string.Join("\n", gone.Concat(added.Where(l => l.StartsWith("abstract"))))
-            );
-            Assert.True(
-                added.TrueForAll(l => !char.IsDigit(l[0]) || int.Parse(l.Split(' ')[0]) > last),
-                $"these members are new, so they need [CompiledCode({last + 1})], and CompiledCodeAttribute.Current as well:\n"
-                    + string.Join("\n", added)
-            );
-            Assert.True(
-                update || now.SequenceEqual(before),
-                "test/compat/interface.txt is not up to date; run this test with UPDATE_INTERFACE=1 and commit it"
-            );
+            Assert.True(number == CompiledCodeAttribute.Current, "test/compat/interface has changed since the last build; build again");
+            return;
         }
-        else
-            Assert.True(update, "test/compat/interface.txt is missing");
-        if (update)
-            File.WriteAllLines(path, now);
-        foreach (var line in now.Skip(1).Where(l => char.IsDigit(l[0])))
-            Assert.InRange(int.Parse(line.Split(' ')[0]), 1, CompiledCodeAttribute.Current);
-        Assert.InRange(CompiledCodeAttribute.Oldest, 1, CompiledCodeAttribute.Current);
+        var name = Environment.GetEnvironmentVariable("UPDATE_INTERFACE") ?? "";
+        Assert.True(
+            name.Length > 1 && name.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-'),
+            "test/compat/interface is not up to date. Run this test with UPDATE_INTERFACE=<subject of the change>, which writes a file "
+                + "of that name there, then build again and commit it:\n"
+                + string.Join("\n", lines)
+        );
+        File.AppendAllLines(Path.Combine(Root(), $"test/compat/interface/{name}.txt"), lines);
     }
 
     static MemoryStream Compile(string source, string name)
@@ -243,7 +266,7 @@ public class InterfaceTests
 
     /// <summary>
     /// Otherwise nobody notices when a member gets another meaning. New members, which no saved DLL can have, need a snippet in
-    /// test/differential, so that the next DLLs have it.
+    /// test/differential, so that the next DLLs have it. save.py puts the list of the members there were next to the DLLs.
     /// </summary>
     [Fact]
     public void SavedDllsUseEveryMember()
@@ -263,11 +286,19 @@ public class InterfaceTests
         }
         Assert.InRange(newest, CompiledCodeAttribute.Oldest, CompiledCodeAttribute.Current);
         var current = CompiledCases().SelectMany(Used).Cast<MethodBase>().Select(Signature).ToHashSet();
+        var listedThen = Directory
+            .GetFiles(Path.Combine(Root(), "test/compat"), "members.txt", SearchOption.AllDirectories)
+            .SelectMany(File.ReadAllLines)
+            .ToHashSet();
         var missing = Lines()
-            .Where(l => char.IsDigit(l[0]))
-            .Select(l => l.Split(' ', 2))
-            .Where(l => !saved.Contains(l[1]) && !(int.Parse(l[0]) > newest && current.Contains(l[1])))
-            .Select(l => l[1])
+            .Where(l => !l.StartsWith("struct ") && !l.StartsWith("abstract in "))
+            .Select(l =>
+            {
+                var number = char.IsDigit(l[0]) ? l.Split(' ')[0] : "";
+                return (Name: l[number.Length..].TrimStart(), Old: number != "" ? int.Parse(number) <= newest : listedThen.Contains(l));
+            })
+            .Where(m => !saved.Contains(m.Name) && (m.Old || !current.Contains(m.Name)))
+            .Select(m => m.Name)
             .Except(NotTried);
         Assert.Empty(missing);
     }
