@@ -116,10 +116,11 @@ def stmt(vs, d, ind):
 
 
 print("""NOTES = []
-def note(t) = NOTES << t.take_while { |l| !l.include?("run_all") }.map { |l| l.sub(/^.*:(?=\\d+:)/, "") }.join(" < ")
-def probe = (note(caller(0)); 3)
-def probe1(x) = (note(caller(1)); x.is_a?(Integer) ? x % 50 : 1)
-def fail0(x) = (begin; x.zork; rescue => e; note(e.backtrace); end; 2)
+# with the number of the node that each call is, which tells the calls of a line apart
+def note(t) = NOTES << t.take_while { |l| !l.to_s.include?("run_all") }.map { |l| l.to_s.sub(/^.*:(?=\\d+:)/, "") + " @#{Primitive.node_id(l)}" }.join(" < ")
+def probe = (note(caller_locations(0)); 3)
+def probe1(x) = (note(caller_locations(1)); x.is_a?(Integer) ? x % 50 : 1)
+def fail0(x) = (begin; x.zork; rescue => e; note(e.backtrace_locations); end; 2)
 class K; attr_reader :v; def initialize(v)
   probe
   @v = v; end; end
@@ -155,7 +156,7 @@ for i in range(r.randint(2, 4)):
     names.append((f"m{i}", a, b))
 print("\n".join(out))
 calls = "; ".join(f"{n}({', '.join('1' * a)})" for n, a, b in names)
-print(f"def run_all\n  {calls}\nrescue => e # such as an Array where only numbers go\n  note(e.backtrace)\nend")
+print(f"def run_all\n  {calls}\nrescue => e # such as an Array where only numbers go\n  note(e.backtrace_locations)\nend")
 print("""def go
   NOTES.clear
   if ENV["HOT_FIBER"] then Fiber.new { run_all }.resume else run_all end

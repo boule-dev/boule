@@ -1,0 +1,33 @@
+undefined method 'first' for nil (NoMethodError)
+
+try { puts soup.title.upcase + soup.ingredients.first.upcase }
+                                               ^^^^^^
+
+nil can't be coerced into Integer (TypeError)
+
+try { portions + soup.ingredients }
+                 ^^^^^^^^^^^^^^^^
+
+undefined method 'titel' for an instance of Recipe (NoMethodError)
+
+try { soup.titel }
+          ^^^^^^
+Did you mean?  title
+
+undefined local variable or method 'portoins' for main (NameError)
+
+try { portoins * 2 }
+      ^^^^^^^^
+Did you mean?  portions
+
+uninitialized constant Recipie (NameError)
+
+try { Recipie.new("Salad") }
+      ^^^^^^^
+Did you mean?  Recipe
+
+key not found: :suger (KeyError)
+Did you mean?  :sugar
+
+Unknown command instal. Did you mean install?
+line 35, columns 12 to 17: soup.title.sise

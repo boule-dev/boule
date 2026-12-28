@@ -1,0 +1,6 @@
+--- a/error_highlight.rb
++++ b/error_highlight.rb
+@@ -1,2 +1,3 @@
++require "boule/error_highlight"
+ require_relative "error_highlight/base"
+ require_relative "error_highlight/core_ext"

@@ -104,6 +104,7 @@ sealed class RubyOptions
             return;
         fromEnvironment = true;
         var (before, frozen, withGems, limit) = (categories.ToArray(), frozenStrings, gems, backtraceLimit);
+        var given = new Dictionary<string, bool>(helpers);
         var encodings = (Source, External, Internal);
         Source = External = Internal = null;
         var words = text.Split([' ', '\t', '\n', '\v', '\f', '\r'], StringSplitOptions.RemoveEmptyEntries);
@@ -121,6 +122,8 @@ sealed class RubyOptions
         // the command line counts more
         foreach (var (category, on) in before)
             categories[category] = on;
+        foreach (var (library, on) in given)
+            helpers[library] = on;
         (frozenStrings, gems, backtraceLimit) = (frozen ?? frozenStrings, withGems ?? gems, limit ?? backtraceLimit);
         (Source, External, Internal) = (encodings.Source ?? Source, encodings.External ?? External, encodings.Internal ?? Internal);
     }
@@ -375,6 +378,9 @@ sealed class RubyOptions
         "gems", "error_highlight", "did_you_mean", "syntax_suggest", "rubyopt", "frozen_string_literal", "yjit", "zjit",
     ];
 
+    /// <summary>Whether the libraries that add to error messages are wanted, if the options say so.</summary>
+    Dictionary<string, bool> helpers = [];
+
     /// <param name="given">May be shortened, each of its words too</param>
     void Feature(string given, bool on)
     {
@@ -389,8 +395,12 @@ sealed class RubyOptions
             case "frozen_string_literal":
                 frozenStrings = on;
                 break;
+            case ("error_highlight" or "did_you_mean") and var library:
+                helpers[library] = on;
+                break;
             case "all":
                 gems = frozenStrings = readsEnvironment = on;
+                helpers["error_highlight"] = helpers["did_you_mean"] = on;
                 break;
             case null:
                 Console.Error.WriteLine($"boule: warning: unknown argument for --{(on ? "enable" : "disable")}: '{given}'");
@@ -453,6 +463,7 @@ sealed class RubyOptions
             hasWarnings = warned = false; // these count more than the others
             // as in CRuby, only these say something else than the command line
             var (before, frozen, withGems, version) = (categories.ToArray(), frozenStrings, gems, ShowVersion);
+            var given = new Dictionary<string, bool>(helpers);
             try
             {
                 Read(text[(options + 1)..].Split((char[])null, StringSplitOptions.RemoveEmptyEntries));
@@ -464,7 +475,7 @@ sealed class RubyOptions
             categories.Clear();
             foreach (var (category, on) in before)
                 categories[category] = on;
-            (frozenStrings, gems, ShowVersion) = (frozen, withGems, version);
+            (frozenStrings, gems, ShowVersion, helpers) = (frozen, withGems, version, given);
         }
         // empty lines instead of what is skipped, so that the others keep their numbers
         int skipped = source.AsSpan(0, begin).Count((byte)'\n');
@@ -533,6 +544,7 @@ sealed class RubyOptions
         RT.SetSwitches(Wrapped.HasFlag(Wrap.Split), Wrapped.HasFlag(Wrap.Lines), Wrapped.HasFlag(Wrap.Print));
         if (gems == false)
             RT.WithoutGems();
+        RT.UseMessageHelpers(library => gems != false && helpers.GetValueOrDefault(library, true));
         Loader.FrozenStrings = frozenStrings;
         Backtrace.Limit = backtraceLimit ?? -1;
         if (Wrapped.HasFlag(Wrap.Loop))

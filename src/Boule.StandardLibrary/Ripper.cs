@@ -4,7 +4,7 @@ using static Boule.Runtime.RT;
 
 namespace Boule.StandardLibrary;
 
-/// <summary>The parser for lib/ripper/syntax.rb. It is the C library of Prism that Boule itself reads its programs with, see PrismLoader.</summary>
+/// <summary>The parser for lib/boule/syntax.rb. It is the C library of Prism that Boule itself reads its programs with, see PrismLoader.</summary>
 static unsafe class Ripper
 {
     /// <summary>pm_buffer_t</summary>
@@ -48,7 +48,7 @@ static unsafe class Ripper
 
     public static void Define()
     {
-        var native = Sing((RClass)((RClass)((RClass)CObject.K["Ripper"].O).K["Syntax"].O).K["Native"].O);
+        var native = Sing((RClass)((RClass)((RClass)CObject.K["Boule"].O).K["Syntax"].O).K["Native"].O);
         Serializer parse = pm_serialize_parse,
             lex = pm_serialize_lex;
         DA(native, "parse", 2, 2, (s, b, a) => Serialize(parse, a[0], a[1]));

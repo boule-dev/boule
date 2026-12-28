@@ -7,8 +7,8 @@ The build takes many Ruby files of Boule's standard library from the gems that `
 
 `src/Boule.Verneuil/Ast.g.cs` is generated from the `config.yml` of [Prism](https://github.com/ruby/prism) 1.8.2, and
 `eng/build-prism.sh` builds the `libprism` library that ships with Boule. The build adds
-its Ruby files from the gem, unchanged. `lib/prism/ffi.rb` there is partly from the same version. The files in `lib/ripper` except `events.rb`, `pattern.rb` and `syntax.rb` are from
-Prism 2.3.0, with changes, and `nodes.rb` there is generated from the `config.yml` of 1.8.2. Prism is distributed under this license. Its first line is the one in 1.8.2, the second the one in 2.3.0:
+its Ruby files from the gem, unchanged. `lib/prism/ffi.rb` there is partly from the same version. The files in `lib/ripper` except `events.rb` and `pattern.rb` are from
+Prism 2.3.0, with changes, and `lib/boule/syntax/nodes.rb` is generated from the `config.yml` of 1.8.2. Prism is distributed under this license. Its first line is the one in 1.8.2, the second the one in 2.3.0:
 
 > Copyright 2022-present, Shopify Inc.
 > Copyright 2022-present, Ruby developers
@@ -374,3 +374,9 @@ The files in `src/Boule.StandardLibrary/Compression` are [zlib](https://zlib.net
 >
 > Jean-loup Gailly        Mark Adler
 > jloup@gzip.org          madler@alumni.caltech.edu
+
+## did_you_mean, error_highlight
+
+The build adds the Ruby files of the gems [did_you_mean](https://github.com/ruby/did_you_mean) 2.0.0, copyright (c) 2014-2016 Yuki Nishijima, and
+[error_highlight](https://github.com/ruby/error_highlight) 0.7.2, copyright (c) 2021 Yusuke Endoh, with one more line each. Both are distributed under the MIT license, which is in
+`licenses` next to the compiled Boule.

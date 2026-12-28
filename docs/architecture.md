@@ -391,11 +391,17 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
 - `prism` is Prism's own Ruby library, the version that comes with CRuby. Its `prism/ffi.rb`, which needs the ffi gem and C headers, is replaced by one
   that calls the C library through `Prism.cs`. That is the same library, in the same version, as Boule's compiler uses.
 - `ripper` is not CRuby's, which is a C extension around CRuby's own parser, and does not load the library `prism`, so that a program can use any version of that.
-  Ruby 4.1 does the same with a copy of Prism of its own. `Ripper.cs` calls the C library that Boule's compiler uses. `lib/ripper/syntax.rb` reads what that
-  returns into the private module `Ripper::Syntax`, whose nodes, in `nodes.rb`, `tools/generate-ripper-nodes.py` makes from the same `config.yml` as `Ast.g.cs`. `walker.rb` walks the
+  Ruby 4.1 does the same with a copy of Prism of its own. `Ripper.cs` calls the C library that Boule's compiler uses. `lib/boule/syntax.rb` reads what that
+  returns into the module `Boule::Syntax`, whose nodes, in `boule/syntax/nodes.rb`, `tools/generate-syntax-nodes.py` makes from the same `config.yml` as `Ast.g.cs`. `walker.rb` walks the
   tree and lists the parser's events in the order of CRuby's, each with the token after which it is due and whether the parser has to see the next token to know that.
   `events.rb` then calls the handlers, tokens and events in turn. `tokens.rb` makes `Ripper.lex` of the tokens. It and the walk began as `Prism::Translation::Ripper` of
   Prism 2.3.0. A `Ripper` itself has only the variable `@__events`, so a subclass can have any names. To compare it with CRuby's, log all events of many files with both.
+- `did_you_mean` and `error_highlight`, which add to the messages of errors, are CRuby's. CRuby loads them at every start. Here they wait until there is a message to
+  show, or the program names one of them (`MessageHelpers.cs`), because loading them takes longer than starting does. Both are loaded together, so that their methods come in
+  the same order as in CRuby. Only `NameError.ancestors` and the like can tell that they are not there yet. A program that .NET hosts gets neither.
+  Their patches add one line each, for `lib/boule/did_you_mean.rb` and `error_highlight.rb`. Those have, for these libraries alone, what Boule lacks: a `Ractor` with nothing but
+  its settings, and of `RubyVM` the syntax tree for a place in a backtrace. [Its number](#line-numbers-and-backtraces) comes from `Primitive.node_id`, and
+  `Boule::Syntax` finds the node. The library `prism` could do that, too, but takes much longer to load.
 - `Digest` leaves the hash functions to .NET, except RIPEMD-160, which .NET does not have. The class directly below `Digest::Base` decides by its name which one it is.
 - `boule gem` and `boule bundle` run CRuby's RubyGems and Bundler, whose files the build takes unchanged from the gem `rubygems-update` and puts next to `rubylib` in the output. Only their programs and the `.gemspec` files of Boule's libraries are in `src/Boule.StandardLibrary/rubygems`.
   Only `boule/original_rubygems.rb` puts them into `$LOAD_PATH`, and takes the small `Gem` away. `rubygems/defaults/boule.rb` has what is different on Boule: where gems go,
@@ -748,6 +754,9 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
 - Each emitted body keeps an IL offset to line table. A nop marks every line change, so that each line has an offset of its own.
   Nothing is maintained while the program runs. In-memory code registers its table with `Backtrace`, saved assemblies
   carry it in `RubyFrameAttribute`.
+- A second table has the syntax node of each call, by the number that Prism gives every node when it parses a file. Parsing the same file again gives the same numbers, so
+  that is all `error_highlight` needs to mark the call in the line. A line can have many calls, and an operator, an index or a constant is one, too. In the parts of
+  `A::B::C` it is the whole path, as in CRuby. DLLs of older versions do not have this table, and nothing is marked in their code.
 - When the JIT optimises, it notes the IL offset only where the stack is empty and after a call that returns nothing (nops do not
   count), and it moves a call into the next statement if only that one uses its value. `BodyWriter` therefore puts a call of
   `GC.KeepAlive(null)` before a call that has no place of its own and after one that returns a `Value`. In optimised code that costs

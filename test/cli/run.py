@@ -23,6 +23,9 @@ FILES = {
     "skip.rb": "don't\n__END__\n#!ruby\np gets\n__END__\nr1\n",
     "rest.rb": "p gets, $stdin.read\n__END__\nr1\nr2\n",
     "plain.rb": "p 'a'.frozen?\n",
+    "error.rb": "$stdout.sync = true\ndef far_away = 1\nbegin\n  far_awya.foo\nrescue NameError => e\n  puts e.detailed_message, defined?(ErrorHighlight).inspect, defined?(DidYouMean).inspect\nend\nnil.foo\n",
+    "error_dll.rb": "total = 1\nputs((totl rescue $!.detailed_message))\ndef sum = (numbers = [1]; numbrs)\nputs((sum rescue $!.detailed_message))\n",
+    "error_option.rb": "#!ruby --disable=did_you_mean\nputs (1.tims rescue $!.detailed_message)\n",
     "~tilde.rb": "p caller_locations(0)[0].absolute_path == Dir.pwd + '/~tilde.rb'\n",
 }
 # [NAME=value ...] [arguments] [< standard input]
@@ -142,6 +145,21 @@ RUBYOPT=--version -e 'p 2'
 RUBYOPT='--disable=gems -W0' -e 'p $VERBOSE, defined?(Gem)'
 RUBYOPT=-W0 -w -e 'p $VERBOSE'
 RUBYOPT=-d --disable=gems -e 'p $DEBUG, $VERBOSE'
+error.rb
+--disable-did_you_mean error.rb
+--disable-error_highlight error.rb
+--disable=did_you_mean,error_highlight error.rb
+--disable=did,err error.rb
+--disable-gems error.rb
+--disable-all error.rb
+--disable-all --enable=gems,did_you_mean error.rb
+--disable=gems --enable=error_highlight error.rb
+error_option.rb
+--enable=did_you_mean error_option.rb
+RUBYOPT=--disable=error_highlight error.rb
+RUBYOPT=--disable=error_highlight --enable=error_highlight error.rb
+-e '[1, 2].sun'
+-ne 'puts $_.upcsae' in
 """.strip().splitlines()
 
 def absolute(command):
@@ -173,5 +191,10 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
         if want != got:
             failed += 1
             print(f"FAIL {line}\n  want {want}\n  got  {got}")
-    print(f"{len(COMMANDS) - failed}/{len(COMMANDS)} commands")
+    run(boule, "build error_dll.rb -o error_dll.dll", folder)
+    if (want := run(ruby, "error_dll.rb", folder)) != (got := run(boule, "error_dll.dll", folder)):
+        failed += 1
+        print(f"FAIL error_dll.rb from a DLL\n  want {want}\n  got  {got}")
+    count = len(COMMANDS) + 1
+    print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)

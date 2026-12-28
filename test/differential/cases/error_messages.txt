@@ -1,0 +1,156 @@
+### gem_error_places
+# The part of the line that error_highlight marks, in every kind of node that it knows, and where the calls stand in a method, a block or an operator.
+def show
+  yield
+rescue Exception => e
+  puts e.detailed_message(highlight: false), "--"
+end
+class Box
+  attr_accessor :value
+  def initialize(value = nil) = @value = value
+  def deep = @value.first.second(1).third
+  def index = @value[0][1]
+  def store = @value[0][1] = 2
+end
+box = Box.new
+other = nil
+show { box.value.upcase }
+show { box&.value.upcase(1) { 2 } }
+show { box.deep }
+show { Box.new([nil]).deep }
+show { Box.new([nil]).index }
+show { Box.new([nil]).store }
+show { box.nothing = 1 }
+show { box.value += 1 }
+show { box.value.count ||= 1 }
+show { other[1] += 1 }
+show { other + 1 }
+show { 1 + other }
+show { 1 + [2,
+  nil].first(1).first + other }
+show { +other }
+show { !other.foo }
+show { box.value
+  .upcase
+  .downcase }
+show { [1, 2].each { |x| x.foo } }
+show { [3].map { it.foo(it) } }
+show { "a#{other.foo}b" }
+show { "#{box.value.to_s}#{other.foo}" }
+show { Box::Missing }
+show { Box::Missing::More }
+show { Missing::More }
+show { Box::Missing ||= Nothing }
+show { Integer("x") }
+show { [1].first("a") }
+show { 1.upto }
+show { box.instance_eval { value.foo } }
+show { not_there }
+show { not_there() }
+show { self.not_there }
+show { raise ArgumentError, "bad" }
+show { raise "not marked" }
+show { box.value.each do |x| x end }
+show { "あいう".foo; 1 }
+show { other.日本 }
+show { a, b.c = other.foo, 1 }
+show { a, *other.rest = 1, 2 }
+show { eval("other.foo") }
+show { eval("1 +\n  other.foo + 2", binding, "somewhere.rb", 7) }
+### gem_error_suggestions
+# What did_you_mean suggests
+def show
+  yield
+rescue Exception => e
+  puts e.detailed_message(highlight: false), "--"
+end
+class Person
+  LONG_NAME = 1
+  def initialize = @first_name = "a"
+  attr_reader :first_name
+  def show_name = frist_name
+  def look = @frist_name.upcase
+  def self.create_all = 1
+  class Address; end
+  private def secret_word = 1
+end
+some_value = 1
+show { some_valeu }
+show { [1].each { |element| elemnt } }
+show { Person.new.frist_name }
+show { Person.new.show_name }
+show { Person.new.look }
+show { Person.new.secret_wrod }
+show { Person.craete_all }
+show { Person::LONG_NAEM }
+show { Person::Adress }
+show { Persn }
+show { [].frist }
+show { "".upcsae }
+show { nil.to_ss }
+show { { first: 1, second: 2 }.fetch(:frist) }
+show { ENV.fetch("PAHT") }
+show { require "jsno" }
+show { require_relative "error_mesages" }
+show { @@some = 1; @@smoe }
+show { case { name: 1 }; in { nmae: }; end }
+show { raise NameError.new("own", :own) }
+show { eval("inner_value = 1; inner_valeu") }
+begin
+  Person.new.frist_name
+rescue NameError => e
+  p e.message, e.name, e.receiver.class, e.corrections, e.spell_checker.class
+end
+p DidYouMean::SpellChecker.new(dictionary: %w[email fail eval]).correct("meail")
+p DidYouMean::Levenshtein.distance("kitten", "sitting"), DidYouMean::JaroWinkler.distance("abc", "abd").round(4)
+### gem_error_messages_own
+# A program's own detailed_message and settings
+class Quiet < NameError
+  def detailed_message(highlight: false, **) = "own: " + super
+end
+def show
+  yield
+rescue Exception => e
+  puts e.detailed_message(highlight: false), "--"
+end
+show { raise Quiet.new("text", :puts) }
+show { 1.foo }
+puts (begin 1.tims; rescue => e; e.detailed_message(highlight: true); end).dump
+puts (begin 1.tims; rescue => e; e.detailed_message(error_highlight: false, did_you_mean: false); end)
+puts (begin 1.tims; rescue => e; e.full_message(highlight: false, order: :top); end).sub(__dir__, "")
+p NameError.ancestors.first(3), TypeError.ancestors.first(2), defined?(DidYouMean), defined?(ErrorHighlight)
+class Simple
+  def self.message_for(spot) = "\n[#{spot[:snippet].strip}|#{spot[:first_column]}|#{spot[:last_column]}]"
+end
+ErrorHighlight.formatter = Simple
+show { 1.foo }
+p require("did_you_mean"), require("error_highlight"), DidYouMean.formatter
+### gem_error_messages_order
+# The first use of either library loads both, in CRuby's order
+p DidYouMean::VERSION, ErrorHighlight.respond_to?(:spot)
+p NameError.ancestors.first(3)
+p $LOADED_FEATURES.grep(%r{(?<!boule)/(did_you_mean|error_highlight)\.rb}).map { File.basename(it) }
+### gem_error_messages_singleton
+# An object with a class of its own is shown by its address. A string of code given to instance_eval makes no such class, unless the code or the program needs one.
+class Item; end
+def show(o) = puts((o.foo rescue $!.message.gsub(/0x\h+/, "0x")))
+def made(code = "1") = Item.new.tap { it.instance_eval(code) }
+show made
+show made.clone
+show made.dup
+show made.tap { |o| o.instance_eval("2") }
+show made("[1].each { |x| x }; eval('1')")
+show Item.new.tap { |o| o.send(:instance_eval, "1") }
+show (+"text").tap { |o| o.instance_eval("1") }
+show [].tap { |o| o.instance_eval("1") }
+puts((Item.new.instance_eval("foo") rescue $!.message))
+puts((made.instance_eval { foo } rescue $!.message))
+puts((made("instance_eval('foo')") rescue $!.message))
+["def w; end", "def self.w; end", "alias w hash", "undef hash", "X = 1", "singleton_class"].each { |code| show made(code) }
+show made("def w; end").clone
+show made("def w; end").dup
+show made.tap(&:singleton_class)
+show made.tap { |o| o.extend(Comparable) }
+show made.tap { |o| o.define_singleton_method(:w) {} }
+show made.tap { |o| o.singleton_methods }
+show made.tap { |o| o.singleton_class; o.instance_eval("1") }

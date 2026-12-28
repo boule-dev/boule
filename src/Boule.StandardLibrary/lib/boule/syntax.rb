@@ -1,8 +1,9 @@
 # frozen_string_literal: true
 
-class Ripper
+module Boule
   # The syntax tree and the tokens of a program, from the C library of Prism that Boule's compiler uses, too. It has nothing to
   # do with the library `prism`, of which a program can load any version. nodes.rb, which is generated, has the nodes.
+  # `ripper` and error_highlight use it.
   module Syntax # :nodoc:
     # The code and where its lines begin. All offsets, columns and lengths are in bytes.
     class Source
@@ -21,6 +22,7 @@ class Ripper
 
       def encoding = @code.encoding
       def slice(offset, length) = @code.byteslice(offset, length)
+      def lines = @code.lines
       def line(offset) = @start_line + index(offset)
       def column(offset) = offset - @offsets[index(offset)]
 
@@ -43,22 +45,33 @@ class Ripper
       def start_line = @source.line(@start_offset)
       def end_line = @source.line(end_offset)
       def start_column = @source.column(@start_offset)
+      def end_column = @source.column(end_offset)
       def join(last) = Location.new(@source, @start_offset, last.end_offset - @start_offset)
       def copy(start_offset: @start_offset, length: @length) = Location.new(@source, start_offset, length)
+      def chop = copy(length: [@length - 1, 0].max)
+
+      # Up to the end of the next +string+ on the same line.
+      def adjoin(string)
+        rest = @source.slice(end_offset, @source.code.bytesize)[/.*/]
+        index = rest.byteindex(string) or raise "Could not find #{string}"
+        copy(length: @length + index + string.bytesize)
+      end
     end
 
     class Node
       # The number of its class is read before.
-      attr_reader :location
+      attr_reader :node_id, :location
 
       def initialize(loader, has_length = false)
-        loader.varuint # a number for each node
+        @node_id = loader.varuint
         @location = loader.location
         loader.skip(4) if has_length
         @flags = loader.varuint
       end
 
       def slice = @location.slice
+      def script_lines = @location.source.lines
+      def type = event.name.delete_prefix("visit_").to_sym
       def start_offset = @location.start_offset
       def end_offset = @location.end_offset
 
@@ -98,6 +111,7 @@ class Ripper
     end
 
     def self.parse(code, line = 1) = Loader.new(code, Native.parse(code, options(code, line))).tree
+    def self.find(id, code) = Finder.new(id, code, Native.parse(code, options(code, 1))).found
     def self.lex(code, line = 1) = Loader.new(code, Native.lex(code, options(code, line))).tokens
 
     # Reads what the C library writes, see docs/serialization.md of Prism.
@@ -112,7 +126,7 @@ class Ripper
       end
 
       def tree
-        raise "libprism is of another version than ripper/nodes.rb" if read(HEADER.bytesize) != HEADER
+        raise "libprism is of another version than boule/syntax/nodes.rb" if read(HEADER.bytesize) != HEADER
 
         result = surroundings
         pool = uint32
@@ -225,9 +239,31 @@ class Ripper
         @bytes.byteslice(@position - count, count)
       end
     end
+
+    # Finds the node with a number.
+    class Finder < Loader
+      def initialize(id, code, bytes)
+        super(code, bytes)
+        @id = id
+      end
+
+      def found
+        tree
+        @found
+      end
+
+      def node = noted(super)
+      def optional_node = noted(super)
+
+      private
+
+      def noted(node)
+        @found = node if node && node.node_id == @id
+        node
+      end
+    end
   end
   Primitive.load_library "Ripper"
-  private_constant :Syntax
 end
 
-require_relative "nodes"
+require_relative "syntax/nodes"

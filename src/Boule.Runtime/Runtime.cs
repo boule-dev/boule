@@ -427,6 +427,9 @@ public class RClass : RObject
     public bool IsMod,
         IsSing;
     public RBasic Attached;
+
+    /// <summary>A singleton class that instance_eval made for a string of code, and that the program did not ask for: CRuby makes none.</summary>
+    internal bool Unasked;
     public readonly MemberTable<Code> M = new();
     public readonly MemberTable<Value> K = new();
     public List<RClass> Inc = new(),
@@ -2156,6 +2159,10 @@ public interface ICompilerHost
 
     /// <summary>The def that starts at a byte of the source, with calls that see refinements.</summary>
     LazyUnit CompileMethod(byte[] source, string file, int line, int start, string label);
+
+    /// <summary>The local variables that a node of a file can use, by Prism's number of that.</summary>
+    /// <param name="ofProgram">The file is the program.</param>
+    string[] VariablesAt(string file, int node, bool ofProgram);
 }
 
 public sealed class Scope
@@ -2927,7 +2934,7 @@ public static partial class RT
             else
             {
                 own.Cref = new Cref(ClassOf(self).Real(), own.Cref) { OnlyConstants = true, Unlisted = true };
-                var single = Sing(self);
+                var single = SingToEval(self);
                 own.Cref = new Cref(single, own.Cref) { OnlyConstants = !single.IsSing }; // nil, true and false have a class of their own
             }
             var inside = MkBind(around.E, around.S, self, own, around.Blk, around.File, around.Line);
@@ -3463,7 +3470,7 @@ public static partial class RT
             return active != null && IsBuiltInInject(t)
                 ? new InjectIn(t, active)
                 : t;
-        return MissingOr(r, n, vcall, t);
+        return MissingOr(r, n, fcall, vcall, t);
     }
 
     public static string Desc(Value r, bool byClass = false) =>
@@ -3474,7 +3481,7 @@ public static partial class RT
         : r.O == Main ? "main"
         : r.O is Refinement f ? "module " + f.Label
         : r.O is RClass c ? (c.IsMod ? "module " : "class ") + NameNow(c)
-        : r.O?.Class is { IsSing: true } ? AnyS(r)
+        : r.O?.Class is { IsSing: true, Unasked: false } ? AnyS(r)
         : "an instance of " + NameNow(ClassOf(r).Real());
 
     /// <summary>The name of a class for a message. The program may have its own method name.</summary>
@@ -3528,6 +3535,8 @@ public static partial class RT
             return;
         if (hookNames.Contains(n))
             hooked = true;
+        if (n == "detailed_message" && c != CException && m is not Undef) // it is to come after those that CRuby has from the start
+            PrepareForOverride();
         // AppendLine and append_line are one method, also after Ruby redefines it
         if (NetClass.Twin(c, n) is { } twin && c.M.GetValueOrDefault(twin) is null or NetMethod or { Linked: true })
         {
@@ -3687,7 +3696,11 @@ public static partial class RT
             return v.O.Class; // there is only one of each
         var o = v.O;
         if (o.Class.IsSing && o.Class.Attached == o)
+        {
+            if (o.Class.Unasked)
+                o.Class.Unasked = false;
             return o.Class;
+        }
         if (o is RString { Frozen: true } text && interned.Has(text))
             throw Err(CTypeError, "can't define singleton");
         lock (singletons)
@@ -3710,6 +3723,16 @@ public static partial class RT
             Interlocked.Increment(ref MethodEpoch);
             return s;
         }
+    }
+
+    /// <summary>The singleton class as the scope of a string given to instance_eval.</summary>
+    static RClass SingToEval(Value v)
+    {
+        if (v.O.Class is { IsSing: true } known && known.Attached == v.O)
+            return known;
+        var made = Sing(v);
+        made.Unasked = made.IsSing;
+        return made;
     }
 
     public static Value Alloc(RClass c)

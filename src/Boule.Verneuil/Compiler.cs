@@ -124,6 +124,7 @@ public sealed class Compiler
 
     bool keep;
     string via;
+    Func<int, string[]> variablesAt; // for code given to eval
 
     /// <summary>The binding that gets the variables of a scope.</summary>
     internal BindObj KeptIn(Scope s) => keep && s.N is ProgramNode ? B : null;
@@ -141,8 +142,53 @@ public sealed class Compiler
     // Compile cache: key covers source, path and the exact compiler build. Code using eval/binding embeds compiler scopes and is not cached:
     // an empty file says so, or every run would try to save it again.
     /// <param name="wrap">An option for the main program, as encoding; see Loader.Parse</param>
+    /// <summary>The program, to parse it again.</summary>
+    static (byte[] Source, byte Wrap, string Encoding) main;
+
+    /// <summary>The local variables that a node can use, by Prism's number of that.</summary>
+    /// <param name="ofProgram">The file is the program, which may come from standard input or -e, and with options that change it.</param>
+    public static string[] VariablesAt(string file, int node, bool ofProgram) =>
+        VariablesAt(
+            ofProgram && main.Source != null ? Loader.Parse(main.Source, file, encoding: main.Encoding, wrap: main.Wrap, known: true)
+                : System.IO.File.Exists(file) ? Loader.Parse(System.IO.File.ReadAllBytes(file), file, known: true) // also a program that runs from a DLL
+                : null,
+            node,
+            []
+        );
+
+    internal static string[] VariablesAt(Node root, int node, IEnumerable<string> around)
+    {
+        string[] found = null;
+        void Search(Node n, IEnumerable<string> outer)
+        {
+            if (n.Id == node)
+                found = [.. outer];
+            var own = n switch
+            {
+                BlockNode b => b.locals.Concat(outer),
+                LambdaNode l => l.locals.Concat(outer),
+                ProgramNode p => p.locals.Concat(outer),
+                DefNode d => d.locals,
+                ClassNode c => c.locals,
+                ModuleNode m => m.locals,
+                SingletonClassNode c => c.locals,
+                _ => outer,
+            };
+            n.Kids(k =>
+            {
+                if (found == null)
+                    Search(k, own);
+            });
+        }
+        if (root != null)
+            Search(root, around);
+        return found ?? [];
+    }
+
     public static Code CompileFile(byte[] src, string file, byte wrap = 0, string encoding = null)
     {
+        if (file == Backtrace.MainFile)
+            main = (src, wrap, encoding);
         string p = null;
         if (cache != null && !WantsSymbols)
         {
@@ -443,6 +489,7 @@ public sealed class Compiler
                 Refined = IsRefined(d),
                 ScopedBlocks = ScopedBlocks,
                 KeepsAll = KeepsAll,
+                variablesAt = variablesAt,
             };
             subUnits[d] = name = (string)((Holder)c.Run(d)).O2;
         }
@@ -467,6 +514,7 @@ public sealed class Compiler
                 Refined = refined,
                 ScopedBlocks = from.ScopedBlocks,
                 KeepsAll = from.KeepsAll,
+                variablesAt = from.variablesAt,
             };
             var r = (Code)((Holder)c.Run(d)).O2;
             if (!refined && !from.ScopedBlocks)
@@ -484,7 +532,8 @@ public sealed class Compiler
 
     /// <param name="keep">The binding is to know the variables of the code afterwards.</param>
     /// <param name="via">The method that was called to run it, as backtraces show it.</param>
-    public static Proc CompileEval(ProgramNode root, string file, BindObj b, string via, bool keep)
+    /// <param name="variablesAt">For FrameInfo</param>
+    public static Proc CompileEval(ProgramNode root, string file, BindObj b, string via, bool keep, Func<int, string[]> variablesAt = null)
     {
         var c = new Compiler
         {
@@ -493,6 +542,7 @@ public sealed class Compiler
             Refined = b.Home.Refs != null,
             via = via,
             keep = b.Extends = keep && root.locals.Length > 0,
+            variablesAt = variablesAt,
         };
         return (Proc)((Holder)c.Run(root)).O2;
     }
@@ -1690,6 +1740,7 @@ public sealed class Compiler
         Done[node] = r = (t, cb, ef);
         var tables = new List<(int, int)>[2];
         var starts = new List<(int, int)>[2];
+        var nodes = new List<(int, int)>[2];
         List<InlineBlock> blocks = null;
         var label = Label(s);
         MethodBuilder large = null; // the ordinary body, if it is large
@@ -1745,11 +1796,13 @@ public sealed class Compiler
                     g.Emit(Ldarg, (short)i);
                 g.Emit(Call, large);
                 g.Emit(Ret);
-                (tables[1], starts[1]) = ([], []);
+                (tables[1], starts[1], nodes[1]) = ([], [], []);
                 break;
             }
             var fn = new Fn(this, new(g), asy, s, ef, pieces);
             tables[asy ? 1 : 0] = fn.Lines;
+            nodes[asy ? 1 : 0] = fn.Nodes;
+            fn.StartNodes(node);
             fn.Body(ps, names, simple, body);
             if (g.ILOffset > Pieces.Limit)
                 large = mb;
@@ -1757,8 +1810,12 @@ public sealed class Compiler
             if (pieces == null)
                 blocks = fn.InlineBlocks; // both variants have the same ones
             else
+            {
                 foreach (var (index, lines) in pieces.Lines)
                     tables[1].AddRange(lines.Select(x => (FrameInfo.OffsetIn(index, x.Offset), x.Line)));
+                foreach (var (index, there) in pieces.Nodes)
+                    nodes[1].AddRange(there.Select(x => (FrameInfo.OffsetIn(index, x.Offset), x.Node)));
+            }
         }
         if (ef != null && File != FrameInfo.Prelude && CellHome(s) is { HasCell: true } home && home != s)
         {
@@ -1775,7 +1832,7 @@ public sealed class Compiler
             FrameLabel(s),
             File == FrameInfo.Prelude
                 ? FrameInfo.Encode([], [])
-                : FrameInfo.Encode(tables[0], tables[1], blocks, starts[0], starts[1])
+                : FrameInfo.Encode(tables[0], tables[1], blocks, starts[0], starts[1], nodes[0], nodes[1])
         );
         var signature =
             File != FrameInfo.Prelude && node is DefNode or BlockNode or LambdaNode ? new Signature(File, node is LambdaNode { OpenLine: not 0 and var opening } ? opening : node.Line, node is DefNode def ? WordsOf(def) : ParametersOf(prms)) : null;
@@ -1803,6 +1860,7 @@ public sealed class Compiler
                 InEval = B != null,
                 EvaluatedIn = B == null ? null : Backtrace.ProgramOf(B.Home),
                 EvaluatedBy = node is ProgramNode ? via : null,
+                VariablesAt = variablesAt,
                 Signature = signature,
             };
         return r;
@@ -2008,6 +2066,11 @@ sealed partial class Fn
     }
 
     public readonly List<(int Offset, int Line)> Lines = new();
+    public List<(int Offset, int Node)> Nodes => g.Nodes;
+
+    /// <summary>The first node is that of the method or block itself, which FrameInfo.Node gives.</summary>
+    public void StartNodes(Node n) => g.Nodes.Add((0, g.Node = n.Id));
+
     int line;
 
     /// <summary>
@@ -2842,6 +2905,8 @@ sealed partial class Fn
 
     void Drop(Node n)
     {
+        int outer = g.Node;
+        g.Node = n?.Id ?? outer;
         if (n != null)
             Mark(n.Line, n);
         Arrive(n);
@@ -2879,6 +2944,7 @@ sealed partial class Fn
                 break;
         }
         Arrive(n, Spot.After);
+        g.Node = outer;
     }
 
     void Nope(Node n)
@@ -2912,6 +2978,23 @@ sealed partial class Fn
     }
 
     void Value(Node n)
+    {
+        int outer = g.Node;
+        if (n != null && !(inPath && n is ConstantPathNode or ConstantReadNode))
+            g.Node = n.Id;
+        var around = inPath;
+        inPath = IsPath(n);
+        ValueOf(n);
+        inPath = around;
+        g.Node = outer;
+    }
+
+    /// <summary>The parts of A::B::C belong to the whole, because CRuby finds such a constant at once.</summary>
+    bool inPath;
+
+    static bool IsPath(Node n) => n is ConstantPathNode { parent: null or ConstantReadNode } || n is ConstantPathNode { parent: ConstantPathNode p } && IsPath(p);
+
+    void ValueOf(Node n)
     {
         if (n != null)
             Mark(n.Line, n);
@@ -5289,6 +5372,8 @@ sealed partial class Fn
             var l2 = g.DefineLabel();
             var ok = g.DefineLabel();
             Mark(c.MsgLine != 0 ? c.MsgLine : c.Line);
+            int outer = g.Node;
+            g.Node = c.Id;
             IfRefined(l2);
             L(x);
             L(y);
@@ -5317,6 +5402,7 @@ sealed partial class Fn
             Inv(typeof(Code), 1);
             R("Truthy");
             g.Emit(Brfalse, no);
+            g.Node = outer;
             g.MarkLabel(ok);
             Fr(y, x);
             return;
@@ -7099,6 +7185,8 @@ public sealed class CompilerHost : ICompilerHost
             return Compiler.Compile(root, file, refined);
     }
 
+    public string[] VariablesAt(string file, int node, bool ofProgram) => Compiler.VariablesAt(file, node, ofProgram);
+
     public LazyUnit CompileMethod(byte[] source, string file, int line, int start, string label)
     {
         DefNode found = null;
@@ -7124,7 +7212,11 @@ public sealed class CompilerHost : ICompilerHost
             around = around.P;
         CheckYields(root, source, file, around.N is DefNode || around.Rebuilt);
         lock (typeof(Compiler))
-            return Compiler.CompileEval(root, file, binding, via, keep);
+            return Compiler.CompileEval(root, file, binding, via, keep, node =>
+            {
+                var again = Loader.Parse(source, file, line, scopes, encoding: encoding, known: true);
+                return Compiler.VariablesAt(again, node, scopes.SelectMany(s => s.Item1));
+            });
     }
 
     /// <summary>The parameters without a name that code inside a method can pass on, as Prism wants them.</summary>

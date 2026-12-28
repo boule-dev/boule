@@ -25,7 +25,10 @@ def run(name):
     with open("/dev/full" if name.startswith("full_") else os.devnull, "w") as full:
         if name.startswith("full_"): streams[name.split("_")[1]] = full
         boule = BOULE + ["--debug"] if name.startswith("debug") else BOULE
-        ruby = [a for a in RUBY if a != "--disable-gems"] if name.startswith("gem_") else RUBY
+        with_gems = name.startswith("gem_")
+        ruby = [a for a in RUBY if a != "--disable-gems"] if with_gems else RUBY
+        if not with_gems and "--disable-gems" in RUBY:  # without gems, Ruby also has none of the libraries that add to error messages
+            boule = boule + ["--disable=did_you_mean,error_highlight"]
         stdin = cases[name].partition("\n__END__\n")[2] if name.startswith("stdin") else ""
         def result(c):
             try: return subprocess.run(c + [str(path)], **streams, input=stdin, encoding="utf8", errors="backslashreplace", timeout=60)

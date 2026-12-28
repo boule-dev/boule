@@ -855,7 +855,7 @@ def attempt(block)
   ENV["HOT_FIBER"] ? Fiber.new { block.call }.resume : block.call
   "nothing raised"
 rescue Exception => e
-  lines = e.message.include?("|") ? e.message.split("|") : e.backtrace
+  lines = e.message.include?("|") ? e.message.split("|") : e.backtrace_locations&.map { |l| "#{l} @#{Primitive.node_id(l)}" } || e.backtrace
   lines.take_while { |l| !l.include?("attempt") }.map { |l| l.sub(/\A.*\/(?=[^\/]*:\d+:in)/, "") }.join(" < ")
 end
 

@@ -226,7 +226,7 @@ public static partial class RT
             return (long)DefaultRandom.UpTo((ulong)(n - 1));
         var rand = ClassOf(generator).Find("rand");
         if (rand is not { V: Vis.Public })
-            rand = MissingOr(generator, "rand", false, rand);
+            rand = MissingOr(generator, "rand", false, false, rand);
         long r = ToLong(rand.CallN(generator, null, [n]));
         return r >= 0 && r < n
             ? r
