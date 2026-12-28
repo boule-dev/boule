@@ -1,0 +1,17 @@
+PATH
+  remote: gems/stars
+  specs:
+    stars (1.0.0)
+
+GEM
+  remote: https://rubygems.org/
+  specs:
+
+PLATFORMS
+  ruby
+
+DEPENDENCIES
+  stars!
+
+BUNDLED WITH
+  4.0.20

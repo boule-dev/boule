@@ -155,12 +155,30 @@ Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse 
 
   `dotnet run` and `dotnet Report.dll` start the first one, and `dotnet run -p:RubyEntry=tools/import.rb` another. A launcher only works where it is and with its name, not renamed or copied to another
   directory; a link to it does. See [examples/several_programs](../examples/several_programs).
-- `__dir__` and `require_relative` start from the directory of the program. Files that the program reads have to be copied there, with
-  `<None Include="texts/**" CopyToOutputDirectory="PreserveNewest" />`.
-- It only finds its own gems, those of its `Gemfile`, not what is installed on the machine. `RUBYOPT` and `RUBYLIB` do not matter.
+- `__dir__` and `require_relative` start from the directory of the program. **Files that the program reads** are listed as `Content`, and are copied to the same place there:
+
+  ```xml
+  <Content Include="config/**;public/**" Exclude="**/*.key;**/.env*" />
+  ```
+
+  - All files that `Include` matches are copied, and nothing is left out by itself. **Name files with secrets in `Exclude`**, and what else does not belong into the program, such as `**/.DS_Store`.
+    The build says so if files named `*.key` or `.env*` are copied. It does not recognize others with secrets.
+  - Ruby files are in the DLL and not on the disk. A program that looks for them there, as with `Dir["app/**/*.rb"]`, lists them as `Content` too. It still runs what is in the DLL. With
+    `<EmbedRubySource>false</EmbedRubySource>` those files are empty.
+  - A launcher cannot be where there is a data file or directory: with `Content` in `report/`, `report.rb` needs another `Launcher`.
+- **Gems**: the gems of a `Gemfile` next to the project file are copied to `vendor/boule/gems` in the program's directory, with the gems that they need, and the program finds no others, whatever is
+  installed on the machine. Which gems and files these are is the same as [for a library](#exported-methods). Install them with `boule bundle install`, which also compiles C extensions.
+  - `require` finds the gems without Bundler. `bundler/setup` and `Bundler.require` work as well. What the `Gemfile` says is decided when the program is built, also conditions such as
+    `if ENV["X"]` in it, and it does not run again. A copy of it is next to the program, for programs that look for one.
+  - C extensions work. The build warns about one that is not compiled for Boule (BOULE0005). Some are compiled to .NET code, which runs everywhere, others to machine code, for which the build says
+    `machine code for linux-x64 is in the C extensions of ...`. Build such a program on the system it is for; with another `-r` the build warns (BOULE0008). It also needs the
+    libraries of the system that the extension uses.
+  - The rest of `vendor` belongs to the project, which can have `Content` there.
+  - The program writes nothing when it starts, so its directory can be read-only.
+- `RUBYOPT` and `RUBYLIB` do not matter.
 - C# can reference it like a library. The first call then runs the file too, so what only the program should do belongs into `if __FILE__ == $0`.
   The build copies its data files to the C# program, but does not make the directories of its Ruby files there, so find data with `File.expand_path("../data/x", __dir__)`, not with
-  `File.join`.
+  `File.join`. It can only reference one program: the files of two would be in the same place.
 - MSBuild leaves out everything in a directory `bin`, because it writes there itself. Only a `RubyEntry` there is part of the program. If `.gitignore` has `bin/`, as is usual for .NET,
   git needs `!/bin/` and `/bin/*/` after it.
 
@@ -177,15 +195,15 @@ Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse 
 - Each optional parameter gives one more overload, and Ruby computes the default. Several RBS signatures give overloads too.
 - All `.rb` files below the project are in the DLL. The one named like the project runs first, on the first call, and
   requires the others; `<RubyMain>` names a different one. If it raises, the next call tries again.
-- **Gems**: with a `Gemfile` next to the project file, its gems are packed into the DLL, all their files included, and the gems that they need. Run CRuby's
+- **Gems**: with a `Gemfile` next to the project file, its gems are packed into the DLL, all their files included, and the gems that they need ([a program](#programs) has them next to it instead). Run CRuby's
   `bundle install` before the build. The machine that runs the DLL needs neither Ruby nor the gems. A `require` in the project finds them, and `bundler/setup` is not
   needed. The groups `development` and `test` stay out; `<BundleWithout>` names others, and `<PackGems>false</PackGems>` packs nothing.
   Not packed are the directories `test`, `spec`, `ext`, `doc` and the like of each gem, and gems that Boule has itself, such as `json`, `date`, `stringio`, `openssl` and `prism` in any version. Of a gem with `path:` or
-  `git:`, only the files that its `.gemspec` lists are packed, or if it lists none, those in its `require_paths` and `bindir`, and always its `LICENSE`, `COPYING` and `NOTICE` (also as `LICENSE.txt` or `LICENSE-MIT`, but not `license.key`). C extensions do not work; the
+  `git:`, only the files that its `.gemspec` lists are packed, or if it lists none, those in its `require_paths` and `bindir`, and always its `LICENSE`, `COPYING` and `NOTICE` (also as `LICENSE.txt` or `LICENSE-MIT`, but not `license.key`). C extensions do not work in a library; the
   build warns about them (BOULE0005), and if Boule uses its own version of a gem instead of the one in `Gemfile.lock` (BOULE0007; `<NoWarn>$(NoWarn);BOULE0007</NoWarn>` turns that off). Many gems read their own files by path, so the first run writes the gems to `boule/gems` in the user's local application data
   (`~/.local/share` on Linux), or to where `BOULE_GEM_DIRECTORY` says; without a writable place there, to a temporary directory at each start.
-  Nothing removes old versions from there. If files are missing there, delete the directory, and the next run writes it again. The build does not notice when a gem
-  changes but its version does not, as with `path:`; use `dotnet build --no-incremental` then. Two DLLs with different versions of one gem cannot be used in the same process. See [examples/packed_gems](../examples/packed_gems).
+  Nothing removes old versions from there. If files are missing there, delete the directory, and the next run writes it again. The build does not notice a new
+  file in a gem with `path:`, or that only the permissions of one changed; use `dotnet build --no-incremental` then. Two DLLs with different versions of one gem cannot be used in the same process. See [examples/packed_gems](../examples/packed_gems).
 - While one thread runs a library's files for the first time, others that call the same library wait. So a file must not, while it
   loads, wait for a thread that calls its own library: both would wait forever, as in a static constructor in C#. When two threads
   load libraries that use each other, one of them sees the other library as far as it is defined, instead of waiting forever.

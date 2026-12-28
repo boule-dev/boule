@@ -54,6 +54,9 @@ static class Program
           --launcher <path>      what runs the --entry before it, relative to the DLL; by default its path without .rb
           --root <directory>     what require_relative and __FILE__ start from, by default the current directory
           --gemfile <file>       packs the gems of a Gemfile into the DLL
+          --gems <directory>     for a program: writes the gems into this empty directory instead; they belong into vendor/boule/gems next to the DLL
+          --gem-list <file>      writes the names of all files that the gems consist of, for build systems
+          --runtime <name>       what a program is for, such as linux-x64; warns about gems with machine code for another system
           --without <groups>     groups of the Gemfile to leave out, by default development,test
           --reference <path>     a .NET reference assembly, or a directory of them
           --net-rbs <file.rbs>   write RBS declarations of the .NET types used, for tools such as Steep
@@ -322,6 +325,15 @@ static class Program
                     return true;
                 case "--gemfile":
                     library.Gemfile = value;
+                    return true;
+                case "--gems":
+                    library.GemDirectory = value;
+                    return true;
+                case "--gem-list":
+                    library.GemList = value;
+                    return true;
+                case "--runtime":
+                    library.RuntimeIdentifier = value;
                     return true;
                 case "--without":
                     library.WithoutGroups = [.. value.Split([';', ',', ' ', ':'], StringSplitOptions.RemoveEmptyEntries)];

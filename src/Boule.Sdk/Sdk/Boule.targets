@@ -5,6 +5,8 @@
   <PropertyGroup>
     <BouleCompiler Condition="'$(BouleCompiler)' == ''">$(MSBuildThisFileDirectory)../tools/boule.dll</BouleCompiler>
     <_BouleNetTypesRbs Condition="'$(NetTypesRbs)' != ''">$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(NetTypesRbs)'))</_BouleNetTypesRbs>
+    <BouleGemDirectory>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)gems/'))</BouleGemDirectory>
+    <_BouleGemList>$(IntermediateOutputPath)$(MSBuildProjectName).gems.txt</_BouleGemList>
     <BouleArguments>$(IntermediateOutputPath)$(MSBuildProjectName).boule.rsp</BouleArguments>
   </PropertyGroup>
   <ItemGroup>
@@ -30,6 +32,9 @@
       <_BouleArgument Include="--no-source" Condition="'$(EmbedRubySource)' != 'true'" />
       <_BouleArgument Include="--gemfile;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(Gemfile)'))" Condition="'$(Gemfile)' != ''" />
       <_BouleArgument Include="--without;$(BundleWithout.Replace(';', ','))" Condition="'$(Gemfile)' != ''" />
+      <_BouleArgument Include="--gems;$(BouleGemDirectory)" Condition="'$(Gemfile)' != '' and '$(OutputType)' == 'Exe'" />
+      <_BouleArgument Include="--gem-list;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(_BouleGemList)'))" Condition="'$(Gemfile)' != ''" />
+      <_BouleArgument Include="--runtime;$(RuntimeIdentifier)" Condition="'$(RuntimeIdentifier)' != ''" />
       <_BouleArgument Include="--no-rbs-checks" Condition="'$(RbsChecks)' != 'true'" />
       <_BouleArgument Include="@(RbsUncheckedGem->'--no-rbs-checks=%(Identity)')" />
       <_BouleArgument Include="--net-rbs;$(_BouleNetTypesRbs)" Condition="'$(_BouleNetTypesRbs)' != ''" />
@@ -45,13 +50,95 @@
     <WriteLinesToFile File="$(BouleArguments)" Lines="$(_BouleLines)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 
+  <!-- the last build has written which files its gems consist of. One can change without Gemfile.lock, as when a C extension is compiled again -->
+  <Target Name="ReadGemList" Condition="'$(Gemfile)' != ''">
+    <ReadLinesFromFile File="$(_BouleGemList)" Condition="Exists('$(_BouleGemList)')">
+      <Output TaskParameter="Lines" ItemName="_BouleGemfile" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <FileWrites Include="$(_BouleGemList)" />
+    </ItemGroup>
+  </Target>
+
   <Target
     Name="CoreCompile"
-    DependsOnTargets="FindReferenceAssembliesForReferences;WriteBouleArguments"
+    DependsOnTargets="FindReferenceAssembliesForReferences;WriteBouleArguments;ReadGemList"
     Inputs="@(RubyCompile);@(_BouleGemfile);@(ReferencePathWithRefAssemblies);$(BouleArguments);$(BouleCompiler);$(MSBuildAllProjects)"
     Outputs="@(IntermediateAssembly);$(_BouleNetTypesRbs)"
   >
-    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build --library &quot;@$(BouleArguments)&quot;" />
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build --library &quot;@$(BouleArguments)&quot;" StandardErrorImportance="high" />
+  </Target>
+
+  <!-- the data files of a program -->
+  <Target Name="ChooseContent" BeforeTargets="AssignTargetPaths" DependsOnTargets="FindLaunchers" Condition="'$(OutputType)' == 'Exe'">
+    <ItemGroup>
+      <Content Include="$(Gemfile)" Link="Gemfile" CopyToOutputDirectory="PreserveNewest" Condition="'$(Gemfile)' != ''" />
+      <Content Include="$(Gemfile).lock" Link="Gemfile.lock" CopyToOutputDirectory="PreserveNewest" Condition="'$(Gemfile)' != ''" />
+
+      <_BouleSecret Include="@(Content)" Condition="'%(Content.CopyToOutputDirectory)' != 'Never' and ('%(Extension)' == '.key' or $([System.String]::Copy('%(Filename)%(Extension)').StartsWith('.env')))" />
+
+      <!-- its launcher is there instead -->
+      <_BouleInPlace Include="@(_BouleEntry)" Condition="'%(_BouleEntry.File)' == '%(_BouleEntry.Launcher)'" />
+      <Content Remove="@(_BouleInPlace)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+    </ItemGroup>
+    <Message Importance="high" Condition="'@(_BouleSecret)' != ''" Text="$(MSBuildProjectName) : the program comes with files that may be secrets: @(_BouleSecret, ', '). Exclude at the Content leaves them out." />
+
+    <!-- Ruby files in the DLL can also be on the disk, for programs that look at their names. They are empty there if the project does not want to show its source -->
+    <ItemGroup>
+      <_BouleOther Include="@(Content)" />
+      <_BouleOther Remove="@(RubyCompile)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+      <_BouleHidden Include="@(Content)" />
+      <_BouleHidden Remove="@(_BouleOther)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+      <Content Remove="@(_BouleHidden)" MatchOnMetadata="FullPath" MatchOnMetadataOptions="PathLike" />
+      <_BouleHidden>
+        <Link>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '%(FullPath)'))</Link>
+        <!-- not PreserveNewest, which would keep the source of an earlier build if that is newer than the empty file -->
+        <CopyToOutputDirectory Condition="'%(_BouleHidden.CopyToOutputDirectory)' == 'PreserveNewest'">IfDifferent</CopyToOutputDirectory>
+      </_BouleHidden>
+      <Content Include="@(_BouleHidden)" Condition="'$(EmbedRubySource)' == 'true'" />
+      <Content Include="@(_BouleHidden->'$(IntermediateOutputPath)empty.rb')" Condition="'$(EmbedRubySource)' != 'true'" />
+      <FileWrites Include="$(IntermediateOutputPath)empty.rb" Condition="'$(EmbedRubySource)' != 'true'" />
+    </ItemGroup>
+    <Touch Files="$(IntermediateOutputPath)empty.rb" AlwaysCreate="true" Condition="'$(EmbedRubySource)' != 'true' and !Exists('$(IntermediateOutputPath)empty.rb')" />
+  </Target>
+  <Target Name="CheckContent" AfterTargets="AssignTargetPaths" Condition="'$(OutputType)' == 'Exe'">
+    <ItemGroup>
+      <_BouleData Remove="@(_BouleData)" />
+      <_BouleData Include="@(ContentWithTargetPath);@(_NoneWithTargetPath)" />
+      <_BouleData Remove="@(_BouleEntry->'%(Made)')" />
+    </ItemGroup>
+    <PropertyGroup>
+      <_BouleContent>;@(_BouleData->'%(TargetPath)');</_BouleContent>
+      <_BouleContent>$(_BouleContent.Replace('\', '/').ToLowerInvariant())</_BouleContent>
+    </PropertyGroup>
+    <ItemGroup>
+      <_BouleEntry>
+        <Place>;$([System.String]::Copy('%(_BouleEntry.Launcher)').Replace('\', '/').ToLowerInvariant())</Place>
+      </_BouleEntry>
+    </ItemGroup>
+    <Error
+      Condition="'@(_BouleEntry)' != '' and ($(_BouleContent.Contains('%(_BouleEntry.Place);')) or $(_BouleContent.Contains('%(_BouleEntry.Place)/')))"
+      Text="The launcher %(_BouleEntry.Launcher) of %(_BouleEntry.File) would be where the program has a data file or a directory with some. Give it another name: &lt;RubyEntry Include=&quot;%(_BouleEntry.File)&quot; Launcher=&quot;...&quot; /&gt;."
+    />
+  </Target>
+
+  <!-- the compiler has written the gems of a program by now. Their files are not known before -->
+  <Target
+    Name="AddGems"
+    BeforeTargets="GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems"
+    DependsOnTargets="AssignTargetPaths"
+    Condition="'$(OutputType)' == 'Exe' and '$(Gemfile)' != ''"
+  >
+    <ItemGroup>
+      <_BouleGem Remove="@(_BouleGem)" />
+      <_BouleGem Include="$(BouleGemDirectory)**/*" />
+      <ContentWithTargetPath Include="@(_BouleGem->'%(FullPath)')" TargetPath="vendor/boule/gems/%(_BouleGem.RecursiveDir)%(_BouleGem.Filename)%(_BouleGem.Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <!-- compiled extensions end in .dll, but have to stay files -->
+      <ContentWithTargetPath Condition="$([System.String]::Copy('%(ContentWithTargetPath.TargetPath)').StartsWith('vendor/boule/gems/')) and '$(IncludeAllContentForSelfExtract)' != 'true'">
+        <ExcludeFromSingleFile>true</ExcludeFromSingleFile>
+      </ContentWithTargetPath>
+      <FileWrites Include="@(_BouleGem)" />
+    </ItemGroup>
   </Target>
 
   <!-- a program has one launcher for each RubyEntry, where .NET would make a single one with the name of the DLL -->

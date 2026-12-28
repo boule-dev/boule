@@ -99,6 +99,7 @@ module Bundler
 
     # The Gemfile of this directory or of one around it, or nil
     def __gemfile
+      return __program_gemfile if __program_gemfile
       given = ENV["BUNDLE_GEMFILE"].to_s
       return File.expand_path(given) unless given.empty?
       directory = Dir.pwd
@@ -110,9 +111,17 @@ module Bundler
       end
     end
 
+    # That of a program built from a Ruby project. The build has found its gems, and they are in use from the start. Without `bundle` it was
+    # built without gems (PackGems), and a Gemfile there is only a data file.
+    def __program_gemfile
+      return @program_gemfile if defined?(@program_gemfile)
+      directory = Primitive.program_directory
+      @program_gemfile = directory && File.file?("#{directory}/vendor/boule/gems/bundle") ? "#{directory}/Gemfile" : nil
+    end
+
     # These are what the program itself gets as a Pathname, whose class takes a moment to load.
     def __gemfile! = __gemfile || raise(GemfileNotFound, "Could not locate Gemfile")
-    def __lockfile = ENV["BUNDLE_LOCKFILE"].to_s.then { |given| given.empty? ? __lockfile_for(__gemfile!) : File.expand_path(given) }
+    def __lockfile = ENV["BUNDLE_LOCKFILE"].to_s.then { |given| given.empty? || __program_gemfile ? __lockfile_for(__gemfile!) : File.expand_path(given) }
     def __bundle_path
       @bundle_path ||=
         if (path = settings.path)

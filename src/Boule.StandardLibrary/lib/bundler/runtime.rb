@@ -18,10 +18,11 @@ class Bundler::Runtime
   end
 
   def dsl = @dsl ||= Bundler::Dsl.evaluate(gemfile)
-  def dependencies = dsl.dependencies
+  def dependencies = built_in? ? built.first : dsl.dependencies
 
   # The groups of `bundle config set without` and the like, and optional ones, are not installed.
   def requested_groups
+    return dependencies.flat_map(&:groups).uniq if built_in?
     settings = Bundler.settings
     all = dependencies.flat_map(&:groups).uniq
     only = settings.groups(:only)
@@ -34,6 +35,7 @@ class Bundler::Runtime
   # The gems of some groups and those that they need, these first. Raises an error if any is not installed. Gives warnings to the block, or
   # without one, prints them.
   def specs_for(groups, &warn)
+    return Gem.loaded_specs.values if built_in?
     warn ||= ->(text) { Kernel.warn "warning: #{text}" }
     check_ruby
     groups = groups.empty? ? requested_groups : groups.map(&:to_sym)
@@ -61,6 +63,11 @@ class Bundler::Runtime
   end
 
   def setup(*groups)
+    if built_in?
+      Gem.add_to_load_path(*(built.last - $LOAD_PATH))
+      ENV["BUNDLE_GEMFILE"] = gemfile
+      return self
+    end
     specs = specs_for(groups)
     bundle = Gem.__bundle || {}
     specs.each do |spec|
@@ -113,6 +120,23 @@ class Bundler::Runtime
   def locked_gems = locked
 
   private
+
+  # Whether the gems of this Gemfile are next to the program, which was built from a Ruby project
+  def built_in? = gemfile == Bundler.__program_gemfile
+
+  # The gems that the Gemfile named when the program was built, and the directories for $LOAD_PATH if the program is a gem itself (`gemspec`).
+  # Bundler::Packing.list has written it.
+  def built
+    @built ||= begin
+      lines = File.readlines(File.join(root, "vendor/boule/gems/bundle"), chomp: true, mode: "r:UTF-8").map { |x| x.split("\t") }
+      gems = lines.select { |x| x[0] == "gem" }.map do |_, name, requirement, groups, how, *files|
+        options = { "group" => groups.split(",").map(&:to_sym) }
+        options["require"] = files.map { |x| x == "true" ? true : x } if how == "require"
+        Bundler::Dependency.new(name, requirement.split(","), options)
+      end
+      [gems, lines.select { |x| x[0] == "path" }.map { |x| File.join(root, x[1]) }]
+    end
+  end
 
   # Boule is an engine of its own, but what is for CRuby (`engine: "ruby"`) is for Boule, too.
   def check_ruby

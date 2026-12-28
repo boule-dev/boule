@@ -24,6 +24,12 @@
     <RubyCompile Include="@(RubyEntry)" Exclude="@(RubyCompile)" />
     <None Remove="@(RubyCompile)" />
   </ItemGroup>
+  <!-- data files of a program, unless they say CopyToOutputDirectory="Never" -->
+  <ItemDefinitionGroup Condition="'$(OutputType)' == 'Exe'">
+    <Content>
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
+  </ItemDefinitionGroup>
   <!-- the version of Boule this SDK was packed with; inside Boule's repository the projects are referenced instead -->
   <Import Project="$(MSBuildThisFileDirectory)Boule.Version.props" Condition="Exists('$(MSBuildThisFileDirectory)Boule.Version.props')" />
   <ItemGroup Condition="'$(BouleVersion)' != ''">

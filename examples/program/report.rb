@@ -2,6 +2,7 @@
 #
 #   dotnet run --project examples/program -- 3
 #   dotnet publish examples/program -c Release -r linux-x64 --self-contained    # runs on machines without .NET and Ruby
+require "stars" # a gem, which the program brings along
 require_relative "lib/table"
 
 at_exit { puts "Done." }

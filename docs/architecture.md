@@ -1116,5 +1116,11 @@ directory named after its hash, and the compiled files are registered in `RT.Pac
 cannot know that directory. It calls its file `/_gems/<assembly>/<gem>/...`, and `PackedGems.Locate` translates that wherever the runtime gets a file name from
 compiled code: `__dir__`, `require_relative`, backtraces. `__FILE__` is compiled as the `__dir__` of a path below the file.
 
+For a program, the files of its gems are not in the DLL but next to it, in `vendor/boule/gems` with the layout of `GEM_HOME` (`--gems`, `PackedGems.BesideProgram`), with the C extensions that RubyGems has compiled.
+The DLL has the compiled Ruby files all the same. `Boule.targets` adds the directory to MSBuild's `ContentWithTargetPath` after the compiler has written it, and what goes there with
+`Content` before. `Bundler` takes the program's own `Gemfile` there, before `BUNDLE_GEMFILE` and the current directory, and uses the gems that the DLL has registered (`built_in?` in `lib/bundler/runtime.rb`).
+It does not run that `Gemfile`, which may read files that are not there, but reads `vendor/boule/gems/bundle`, where the build has written what it said. The same file tells the build that the directory is its own and may be
+cleaned. `--gem-list` writes the names of all files that the gems came from, which `CoreCompile` takes as inputs, so a gem whose C extension was compiled again is copied again.
+
 Which comment belongs to which method follows `RBS::InlineParser` (`RbsComments`); the comments themselves
 are parsed by RBS's own C parser, whose syntax tree `RbsAnnotation` decodes with a table generated from RBS's `config.yml`.
