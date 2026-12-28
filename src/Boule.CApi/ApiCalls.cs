@@ -252,6 +252,14 @@ public static unsafe partial class Api
 
     public static long rb_funcallv(long receiver, long id, int n, long a) => ToC(Call(receiver, id, null, n, (long*)a));
 
+    /// <summary>With the arguments in an Array</summary>
+    public static long rb_apply(long receiver, long id, long arguments)
+    {
+        var all = System.Array.ConvertAll(Array(arguments).ToArray(), ToC);
+        fixed (long* a = all)
+            return rb_funcallv(receiver, id, all.Length, (long)a);
+    }
+
     public static long rb_funcallv_public(long receiver, long id, int n, long a)
     {
         var name = Id.At(id).Symbol;

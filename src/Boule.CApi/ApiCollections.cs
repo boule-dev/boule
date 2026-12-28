@@ -352,6 +352,9 @@ public static unsafe partial class Api
     /// <summary>The Encoding object.</summary>
     public static long boule_encoding(int i) => ToC(Encodings.At(i));
 
+    /// <summary>A new String with both. Does not call +, which a subclass may have made with this function.</summary>
+    public static long rb_str_plus(long v, long more) => ToC(RString.Sum(String(v), String(rb_string_value((long)&more))));
+
     /// <summary>The number of an encoding with this name, or -1.</summary>
     public static int rb_enc_find_index(long name) => REnc.Find(Text(name)) is { } e ? Encodings.IndexOf(e) : -1;
 
@@ -370,6 +373,8 @@ public static unsafe partial class Api
         var s = String(v).Settled;
         return s.Ascii ? 1 << 20 : s.Valid ? 2 << 20 : 3 << 20;
     }
+
+    public static int rb_enc_str_asciionly_p(long v) => String(v).Settled.Ascii ? 1 : 0;
 
     /// <summary>The least and the largest number of bytes that a character has.</summary>
     public static int boule_enc_lengths(int i)

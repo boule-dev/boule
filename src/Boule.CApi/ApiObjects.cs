@@ -223,6 +223,9 @@ public static unsafe partial class Api
         return v;
     }
 
+    /// <summary>Qtrue or Qfalse</summary>
+    public static long rb_ivar_defined(long o, long id) => ToC(IvDef(ToRuby(o), Id.At(id).Symbol.Name));
+
     public static long rb_iv_get(long o, long name) => rb_ivar_get(o, Id.Of(RSymbol.Get(Text(name))));
 
     public static long rb_iv_set(long o, long name, long v) => rb_ivar_set(o, Id.Of(RSymbol.Get(Text(name))), v);

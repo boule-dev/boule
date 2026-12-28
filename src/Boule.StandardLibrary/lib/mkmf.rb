@@ -11,6 +11,7 @@ Object.__send__(:remove_const, :CROSS_COMPILING) if defined?(CROSS_COMPILING)
 CROSS_COMPILING = Boule::CCompiler.native? ? nil : true
 # Some gems, such as stringio, only compile their C files for an engine called "ruby", and otherwise install nothing without a word. What they mean is
 # one with CRuby's C API, and Boule has that. If too much of it is missing, the C files do not compile, and `gem install` says so.
+Gem.path if defined?(Gem) # which is loaded late, and keeps the real name for the directories
 Object.__send__(:remove_const, :RUBY_ENGINE)
 RUBY_ENGINE = "ruby"
 if Boule::CCompiler.native?

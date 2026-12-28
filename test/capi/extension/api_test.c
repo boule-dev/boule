@@ -210,6 +210,14 @@ static VALUE variables(VALUE self, VALUE o)
   return rb_ary_new_from_args(3, rb_iv_get(o, "@a"), rb_ivar_get(o, id_hidden), rb_iv_get(o, "@none"));
 }
 
+static VALUE variables_defined(VALUE self, VALUE o)
+{
+  return rb_ary_new_from_args(3, rb_ivar_defined(o, rb_intern("@a")), rb_ivar_defined(o, id_hidden), rb_ivar_defined(o, rb_intern("@none")));
+}
+static VALUE apply(VALUE self, VALUE receiver, VALUE name, VALUE arguments) { return rb_apply(receiver, SYM2ID(name), arguments); }
+static VALUE str_plus(VALUE self, VALUE a, VALUE b) { return rb_str_plus(a, b); }
+static VALUE str_ascii_only(VALUE self, VALUE s) { return INT2FIX(rb_enc_str_asciionly_p(s)); }
+
 /* ---- structs of C */
 
 typedef struct { long count; VALUE object; char *text; } counter;
@@ -415,5 +423,6 @@ void Init_api_test(void)
   DEFINE(each_wrapped, 1); DEFINE(given_in_block, 1); DEFINE(outer_break, 1); DEFINE(inner_each, 2); DEFINE(exception_new, 1);
   DEFINE(frozen_after, 1); DEFINE(encoding_after, 1); DEFINE(class_after, 1); DEFINE(yield_freezes, 1); DEFINE(downcase, 1);
   DEFINE(widths, 1); DEFINE(char_lengths, 1); DEFINE(symbol, 1); DEFINE(standard, 0); DEFINE(ary_sum, 1); DEFINE(ary_doubled, 1);
+  DEFINE(variables_defined, 1); DEFINE(apply, 3); DEFINE(str_plus, 2); DEFINE(str_ascii_only, 1);
   DEFINE(edges_new, 1); DEFINE(edges_get, 1);
 }
