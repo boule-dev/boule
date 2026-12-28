@@ -472,3 +472,60 @@ scheduled do
     p((TCPSocket.new("127.0.0.1", TCPServer.open("127.0.0.1", 0) { it.addr[1] }) rescue $!.class))
   end
 end
+### scheduler_standard_output
+# another Fiber of the same thread reads what this one writes
+class Writes < Small
+  def io_write(io, buffer, length, offset)
+    $log << [io.fileno, buffer.size] if $log && io.fileno < 3
+    Fiber.blocking { buffer.write(io, 0, offset) }
+  end
+end
+$log = []
+real = STDOUT.dup
+scheduled(Writes) do
+  Fiber.schedule { $stdout.puts "one"; $stdout.flush; $stdout.write "two\n"; puts "three"; $stdout.flush; $stdout.flush }
+end
+seen, $log = $log, nil
+p seen
+[false, true].each do |sync|
+  r, w = IO.pipe
+  w.nonblock = true
+  STDOUT.reopen(w)
+  STDOUT.sync = sync
+  w.close
+  got = nil
+  scheduled(Writes) do
+    2.times do |f|
+      Fiber.schedule do
+        20.times { |i| puts "#{f}:#{i}:#{"x" * 9000}"; print f, ":", i, ":y\n"; $stdout << "#{f}:#{i}:" + "z" * 99_000 + "\n" }
+        $stdout.flush
+        STDOUT.reopen(real) if (@done = @done.to_i + 1) == 2
+      end
+    end
+    Fiber.schedule { got = r.read }
+  end
+  @done = 0
+  p got.size, got.lines.grep_v(/\A(\d:\d+:(y|x{9000}|z{99000})\n)\z/).size unless sync
+  p got.scan(/(\d):(\d+):/).group_by(&:first).sort.map { |f, all| [f, all.map { it[1].to_i } == (0..19).flat_map { |i| [i] * 3 }] } unless sync
+  p got.count("x"), got.count("z"), got.count("y")
+end
+### scheduler_long_line
+# other Fibers use standard output while one is in the middle of a line
+real = STDOUT.dup
+{
+  warn: -> { warn "" }, system: -> { system "true" }, flush: -> { STDOUT.fsync rescue 0 }, sync: -> { STDOUT.sync = true }, dup: -> { STDOUT.dup.close },
+  write: -> { STDOUT.syswrite "S\n" rescue 0 }, close: -> { STDOUT.close },
+}.each do |name, use|
+  r, w = IO.pipe
+  STDOUT.reopen(w)
+  $stderr = StringIO.new if name == :warn
+  STDOUT.sync = false
+  w.close
+  got = Thread.new { sleep 0.05; r.read }
+  scheduled do
+    Fiber.schedule { puts "A" * 200_000; puts "tail" rescue 0 }
+    Fiber.schedule { puts "B" * 10; use.call; puts "after" rescue 0 }
+  end
+  STDOUT.reopen(real)
+  real.puts "#{name} #{got.value.lines.map { [it[0], it.size] }.sort - [["t", 5]]}"
+end

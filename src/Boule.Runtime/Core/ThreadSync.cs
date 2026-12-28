@@ -27,6 +27,36 @@ public sealed class MutexObj(RClass c) : RObject(c)
 
     internal bool Owned => Volatile.Read(ref owner) == Context;
 
+    /// <summary>The Turns of something that Fibers write to, made when a Fiber needs it.</summary>
+    internal static MutexObj OfTurns(ref MutexObj turns) =>
+        Volatile.Read(ref turns) ?? Interlocked.CompareExchange(ref turns, new(RT.CMutex) { InOrder = true }, null) ?? turns;
+
+    /// <summary>
+    /// Waits, in a thread that has no scheduler, while a Fiber is in the middle of a write. If the Fiber is one of the same thread, it cannot go on
+    /// meanwhile, so nothing waits for it. Those in line go first, as they can have older lines from the buffer, but not for ever.
+    /// </summary>
+    /// <param name="exit">Gives up the lock on writing, which the caller has.</param>
+    /// <param name="enter">Takes it again.</param>
+    internal static void AwaitTurn(MutexObj turns, Action exit, Action enter)
+    {
+        for (int turn = 0; !turns.Owned && WouldWait.Current == null && ThreadObj.Known is { Traps: false } me; turn++)
+        {
+            bool first = turns.IsAwaitedIn(me);
+            if (!(turns.Locked ? !turns.IsHeldBy(me) : turns.Awaited && !first && turn < 100))
+                return;
+            exit();
+            try
+            {
+                turns.Lock(first: first);
+                turns.Unlock();
+            }
+            finally
+            {
+                enter();
+            }
+        }
+    }
+
     internal bool TryLock() => TryLock(ThreadObj.Current);
 
     /// <param name="place">Where the caller is in the line, if it waits.</param>

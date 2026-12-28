@@ -142,6 +142,22 @@ sealed class FiberWaits(Value scheduler, Value blocker, FiberObj fiber) : IWaits
     }
 }
 
+/// <summary>What a Fiber can write to in several steps, between which its scheduler waits.</summary>
+interface IWrites
+{
+    /// <summary>A Fiber has this from the moment when its write has to wait for the scheduler until all of it is written.</summary>
+    MutexObj Turns { get; }
+
+    /// <summary>Writes what there is room for. Has to run in an Attempt.</summary>
+    int WriteSome(ReadOnlySpan<byte> bytes);
+
+    /// <summary>Ends a write. After an error, what came from the buffer goes back there, before what has come since.</summary>
+    void Finish(WouldWait.Rest rest);
+
+    /// <summary>The error for a write that failed.</summary>
+    Exception Failed(IOException e);
+}
+
 /// <summary>
 /// Thrown instead of waiting for a file, if a scheduler can do that. The method that needed the file then waits with the scheduler and runs
 /// again, so whatever it has read by then has to go back into the buffer or into Attempt.Partial. A write does not run again: what is left of it
@@ -210,17 +226,22 @@ sealed class WouldWait(int events) : Exception
 
         internal readonly List<Rest> Unwritten = [];
 
-        internal Rest RestOf(IoFile file) => Unwritten.Find(x => x.File == file);
+        /// <summary>Whether something else has to be written there before.</summary>
+        internal bool GoesLast(IWrites file, MutexObj turns) =>
+            RestOf(file) != null || turns is { Owned: false } others && (others.Locked || others.Awaited);
+
+        internal Rest RestOf(IWrites file) => Unwritten.Find(x => x.File == file);
 
         /// <summary>Leaves bytes for later. The caller has the lock on writing.</summary>
-        internal void Leave(IoFile file, ReadOnlySpan<byte> bytes, bool buffered)
+        internal void Leave(IWrites file, ReadOnlySpan<byte> bytes, bool buffered)
         {
             if (RestOf(file) is not { } rest)
             {
                 Unwritten.Add(rest = new(file) { HasTurn = file.Turns.TryLock() });
                 // Already here, so that nobody writes what comes into the buffer from now on before this
                 if (!rest.HasTurn)
-                    file.Turns.StandInLine(rest.Place = new(RT.SchedulerNow, file.Turns, FiberObj.Now));
+                    file.Turns.StandInLine(rest.Place = new(RT.SchedulerNow, file.Turns, rest.Fiber));
+                (file as StandardStream)?.Await(rest);
             }
             rest.Add(bytes.ToArray(), buffered);
         }
@@ -233,12 +254,17 @@ sealed class WouldWait(int events) : Exception
     }
 
     /// <summary>What a method has left to write to a file.</summary>
-    internal sealed class Rest(IoFile file)
+    internal sealed class Rest(IWrites file)
     {
         readonly Queue<(byte[] Bytes, bool Buffered)> parts = [];
         int done; // of the first part
 
-        internal IoFile File => file;
+        internal IWrites File => file;
+
+        internal FiberObj Fiber { get; } = FiberObj.Now;
+
+        /// <summary>Whether io_write has the bytes, so that nobody else knows how many are left.</summary>
+        internal volatile bool GivenAway;
 
         /// <summary>Whether this Fiber has file.Turns.</summary>
         internal bool HasTurn;
@@ -260,6 +286,8 @@ sealed class WouldWait(int events) : Exception
 
         internal void Skip(int count)
         {
+            if (Bytes == null)
+                return; // a StandardStream has written it meanwhile
             if ((done += count) < parts.Peek().Bytes.Length)
                 return;
             parts.Dequeue();
@@ -778,27 +806,35 @@ public static partial class RT
         var file = rest.File;
         try
         {
-            if ((io.O as IoObj)?.Stream != file)
-                io = Array.Find([stdout.Object, stderr], x => (x.O as IoObj)?.Stream == file) is { O: not null } known ? known : new IoObj(CIO, file);
+            if (!WritesTo(io))
+                io = Array.Find([stdout.Object, stderr], WritesTo) is { O: not null } known ? known : new IoObj(CIO, (Stream)file);
             if (!rest.HasTurn)
                 await file.Turns.LockAsync(scheduler, place: rest.Place);
             rest.HasTurn = true;
             bool writes = Responds(scheduler, "io_write");
-            var attempt = new WouldWait.Attempt(file);
+            var attempt = new WouldWait.Attempt(file as IoFile);
             while (rest.Bytes is { } bytes)
             {
                 long n;
                 if (writes)
                 {
-                    n = await Transfer(scheduler, "io_write", io, bytes, rest.Start);
+                    rest.GivenAway = true;
+                    try
+                    {
+                        n = await Transfer(scheduler, "io_write", io, bytes, rest.Start);
+                    }
+                    finally
+                    {
+                        rest.GivenAway = false;
+                    }
                     if (n < 0)
-                        throw SystemError((int)-n, "");
+                        throw file.Failed(new IOException(SystemCalls.Message((int)-n), (int)-n));
                 }
                 else
                 {
                     WouldWait.Run(attempt, () => (long)file.WriteSome(bytes.AsSpan(rest.Start)), out var written);
                     n = ToLong(written);
-                    if (n == 0 && await WaitFor(scheduler, io, IoWait.Writable, file.Timeout) is var seen && !Truthy(seen))
+                    if (n == 0 && await WaitFor(scheduler, io, IoWait.Writable, OpenFileOf(io).Timeout) is var seen && !Truthy(seen))
                         throw GivesUp(seen, IoWait.Writable);
                 }
                 rest.Skip((int)Math.Min(n, bytes.Length - rest.Start));
@@ -806,14 +842,15 @@ public static partial class RT
         }
         finally
         {
-            if (rest.TakeBuffered() is { Length: > 0 } buffered)
-                file.PutBack(buffered);
+            file.Finish(rest);
             if (rest.HasTurn)
             {
                 FiberWaits.Later(file.Turns.Unlock);
                 await FiberWaits.TellAsync();
             }
         }
+
+        bool WritesTo(Value io) => io.O is IoObj { Stream: var stream } && (stream == file || stream is IoFile { Inner: StandardStream inner } && inner == file);
     }
 
     /// <summary>Lets a scheduler wait for the file that a method of an IO needs.</summary>

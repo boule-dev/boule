@@ -5,10 +5,10 @@ namespace Boule.Runtime;
 
 /// <summary>Standard output or standard error. A write that fails is an Errno exception.</summary>
 /// <param name="size">How many bytes wait in a buffer until there are more, or until somebody calls Flush.</param>
-public sealed class StandardStream(Stream inner, string name, int size) : Stream
+public sealed class StandardStream(Stream inner, string name, int size) : Stream, IWrites
 {
     readonly Lock gate = new();
-    readonly byte[] buffer = new byte[size];
+    byte[] buffer = new byte[size]; // longer if something has to stay there
     volatile int count; // in the buffer
 
     public string Name => name;
@@ -38,13 +38,15 @@ public sealed class StandardStream(Stream inner, string name, int size) : Stream
         lock (gate)
             try
             {
-                if (text.Length > buffer.Length - count)
+                if (text.Length > size - count)
                     Empty();
-                if (text.Length > buffer.Length)
+                if (text.Length > size && AwaitTurn())
                 {
-                    inner.Write(text);
+                    Give(text, false);
                     return;
                 }
+                if (text.Length > buffer.Length - count)
+                    Array.Resize(ref buffer, count + text.Length);
                 text.CopyTo(buffer.AsSpan(count));
                 count += text.Length;
                 if (Sync || Terminal)
@@ -57,23 +59,142 @@ public sealed class StandardStream(Stream inner, string name, int size) : Stream
     }
 
     /// <summary>What could not be written stays in the buffer for the next attempt, as in CRuby.</summary>
-    void Empty()
+    /// <param name="all">Otherwise only what there is room for, if a scheduler would have to wait.</param>
+    void Empty(bool all = true)
     {
-        if (count == 0)
+        if (!AwaitTurn() || count == 0 || !all && WouldWait.Current != null && unfinished.Count > 0)
             return;
         try
         {
-            inner.Write(buffer, 0, count);
+            Give(buffer.AsSpan(0, count), true, all);
             count = 0;
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or WouldWait)
         {
-            int done = Math.Min(inner is UnixStream unix ? unix.Written : 0, count);
+            int done = Math.Min(written, count);
             buffer.AsSpan(done, count - done).CopyTo(buffer);
             count -= done;
-            throw;
+            if (e is IOException)
+                throw;
         }
     }
+
+    int written; // by the last Give
+
+    /// <summary>Writes. In a Fiber with a scheduler what there is no room for is left to that.</summary>
+    /// <param name="buffered">Whether the bytes come from the buffer.</param>
+    /// <param name="all">Otherwise this throws if there is no room.</param>
+    void Give(ReadOnlySpan<byte> bytes, bool buffered, bool all = true)
+    {
+        written = 0;
+        var attempt = WouldWait.Current;
+        var to = inner as UnixStream;
+        if (attempt != null && to != null)
+        {
+            if (all && (attempt.Writes || attempt.GoesLast(this, turns)))
+            {
+                attempt.Leave(this, bytes, buffered);
+                return;
+            }
+            to = Patient(to);
+        }
+        try
+        {
+            (to ?? inner).Write(bytes);
+        }
+        catch (WouldWait) when (all)
+        {
+            attempt.Leave(this, bytes[to.Written..], buffered);
+        }
+        finally
+        {
+            written = to?.Written ?? 0;
+        }
+    }
+
+    /// <summary>The same descriptor for writes that notice when there is no room.</summary>
+    static UnixStream Patient(UnixStream to) => new(to.Handle, FileAccess.Write);
+
+    MutexObj turns;
+
+    MutexObj IWrites.Turns => MutexObj.OfTurns(ref turns);
+
+    readonly List<WouldWait.Rest> unfinished = []; // what Fibers have left to write, in the order of their turns
+    bool kept; // whether something is in the buffer that should be written already
+
+    /// <summary>Remembers what a Fiber has left to write. The caller has the lock.</summary>
+    internal void Await(WouldWait.Rest rest) => unfinished.Add(rest);
+
+    void IWrites.Finish(WouldWait.Rest rest)
+    {
+        lock (gate)
+        {
+            unfinished.Remove(rest);
+            if (rest.TakeBuffered() is { Length: > 0 } buffered)
+            {
+                byte[] all = [.. buffered, .. buffer.AsSpan(0, count)];
+                count = all.Length;
+                Array.Resize(ref all, Math.Max(size, count));
+                buffer = all;
+            }
+            if (!kept || unfinished.Count > 0)
+                return;
+            kept = false;
+        }
+        TryFlush();
+    }
+
+    /// <summary>
+    /// Waits, in a thread that has no scheduler, until Fibers of others have written what they have left. Those of the same thread cannot go on
+    /// meanwhile, so this does it for them: otherwise the caller would write into the middle of a line. The caller has the lock.
+    /// </summary>
+    /// <returns>False if it has to stay in the buffer, as only the scheduler knows how much is left.</returns>
+    bool AwaitTurn()
+    {
+        if (unfinished.Count == 0 || WouldWait.Current != null)
+            return true;
+        MutexObj.AwaitTurn(turns, gate.Exit, gate.Enter);
+        while (unfinished is [var rest, ..])
+        {
+            if (rest.Fiber.Thread is { Ended: false } other && other != ThreadObj.Current)
+                return true;
+            if (rest.GivenAway)
+                return !(kept = true);
+            while (rest.Bytes is { } bytes)
+                try
+                {
+                    inner.Write(bytes.AsSpan(rest.Start));
+                    rest.Skip(bytes.Length - rest.Start);
+                }
+                catch (IOException)
+                {
+                    rest.Skip((inner as UnixStream)?.Written ?? 0);
+                    throw;
+                }
+            unfinished.RemoveAt(0);
+        }
+        return true;
+    }
+
+    int IWrites.WriteSome(ReadOnlySpan<byte> bytes)
+    {
+        lock (gate)
+        {
+            var to = Patient((UnixStream)inner);
+            try
+            {
+                to.Write(bytes);
+            }
+            catch (WouldWait) { }
+            catch (IOException e)
+            {
+                throw Failed(e);
+            }
+            return to.Written;
+        }
+    }
+
+    Exception IWrites.Failed(IOException e) => Failed(e);
 
     public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
 
@@ -100,7 +221,7 @@ public sealed class StandardStream(Stream inner, string name, int size) : Stream
         try
         {
             lock (gate)
-                Empty();
+                Empty(false);
         }
         catch (IOException) { }
     }

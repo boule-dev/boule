@@ -384,13 +384,16 @@ method if there is no scheduler, so a program without one pays only for that loo
 - **Files.** The methods of IO stay ordinary C#. `WithFile` runs one with a `WouldWait.Attempt` set. Where it would wait for the file, it throws `WouldWait` instead and leaves what it
   has read in the buffer. Then `WithFile` calls `io_wait` and runs the method again from the start. So a method that is run in this way must not lose anything before it waits: what it cannot put
   back it keeps in the `Attempt` (`readlines`), as well as what would take too long to copy each time (`Partial`). If the scheduler has `io_read` or `io_write`, those get an `IO::Buffer`.
-- **Writes.** A write does not run again. What there is no room for goes into `Unwritten`, and `WriteRest` writes it. Until then the Fiber has `IoFile.Turns`, so what others write
+- **Writes.** A write does not run again. What there is no room for goes into `Unwritten`, and `WriteRest` writes it. Until then the Fiber has the `Turns` of the file, so what others write
   comes after it. `Turns` goes to those that wait in the order in which they came, because what one has taken from the buffer can have older lines of the others. If an error ends the write, the rest is lost, as in CRuby, except for what came from the buffer. Otherwise `close` and the end of the program would wait for it.
+  Standard output and error are no `IoFile` but a `StandardStream`, which does the same (`IWrites`). Its usual write is a single call that waits; only in a Fiber with a scheduler does it look for room first.
+  What a waiting Fiber has not written yet (`WouldWait.Rest`) stays with the stream. If another Fiber of the thread does something there that cannot wait, such as `warn`, `system` or `close`, it first writes that rest
+  (`AwaitTurn`), so nothing gets into the middle of a line.
 - **Processes.** `Process.wait`, `system`, backquotes and `popen` call `process_wait`.
 - **Closing.** `IO#close` interrupts the Fibers that wait for the file with `fiber_interrupt`, and closes it when they have left it.
 - **The end.** `CloseScheduler` runs `scheduler_close`, or `close`, at the end of the thread, before `at_exit` in the main one.
 
-Other than in CRuby: `io_wait` gets the `timeout` of the IO, not nil. Writing to `$stdout` never asks the scheduler, so it can stop the whole thread, and `read_nonblock` does not call `io_read`. `io_pread`, `io_pwrite`, `io_close` and
+Other than in CRuby: `io_wait` gets the `timeout` of the IO, not nil. `read_nonblock` does not call `io_read`. `io_pread`, `io_pwrite`, `io_close` and
 `blocking_operation_wait` are never called, and `IO::Buffer#read` and `write` do not ask the scheduler. Names of hosts are looked up without letting others go on, unless the scheduler has `address_resolve`.
 
 ### Large methods in a Fiber
