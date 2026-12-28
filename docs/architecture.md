@@ -810,6 +810,16 @@ Boule's own `openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in
   needs no second flag. `RT.IsFrozen` knows the difference: `frozen?`, instance variables and singleton methods ask it.
 - `read` and `write` go past the buffers of the `IoFile`, but take its locks, wait like other reads, and give errors as negative numbers.
 
+### Memory for C functions
+
+A method has either `stackalloc` or `fixed`, never both. .NET 11.0.1 does not clear the place of a `fixed` variable on the stack before it clears the memory of the `stackalloc`. If a
+garbage collection happens in between, it takes what was there before for an object, and the process crashes. This is rare, and it can hit any thread that calls such a method.
+
+- Give a C function the address of a local variable (`&status`), or pin arrays for all that it needs (`fixed (byte* a = given, b = new byte[room])`).
+- The code that .NET generates for `[LibraryImport]` has both if one parameter is a name of a file (`RawText` has a `stackalloc`) and another one is `ref`, `out` or an array. Make that one a pointer.
+- If a method with `stackalloc` calls one with `fixed`, directly or through others, one on the way is `NoInlining`, or the JIT can make one method of them.
+- `PinnedTests` in test/hosting looks for this in the IL of Boule's own assemblies.
+
 ## Time
 
 `TimeObj` is a moment (`Instant`) and a way to show it: UTC, local, a fixed offset or a time zone object. .NET's own types were not enough:

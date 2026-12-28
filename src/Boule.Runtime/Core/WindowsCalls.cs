@@ -307,6 +307,7 @@ static unsafe class WindowsCalls
 
     // ---- reading and writing
 
+    [MethodImpl(MethodImplOptions.NoInlining)] // because of `fixed`: callers have stackalloc
     public static nint Read(int file, ref byte to, nint count)
     {
         if (neverWaits[file] && KindOf(file) == Pipes && !CanRead(HandleOf(file)))
@@ -315,6 +316,7 @@ static unsafe class WindowsCalls
             return Checked(_read(file, at, (uint)Math.Min(count, int.MaxValue)));
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)] // because of `fixed`: callers have stackalloc
     public static nint Write(int file, ref byte from, nint count)
     {
         fixed (byte* at = &from)

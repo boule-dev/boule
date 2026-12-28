@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace Boule.Runtime;
@@ -167,6 +168,7 @@ static unsafe class Terminal
     /// How many seconds a call of read waits at most, or null if it waits until there is something. A program can set that up for its
     /// terminal, and then nothing to read is like the end of the input. Before any wait with poll one has to look here, because poll waits on.
     /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)] // because of `fixed` in Get and Mode: the caller has stackalloc
     public static double? Patience(int file) =>
         !OperatingSystem.IsWindows() && Get(file, out var mode) == 0 && (mode.Local & Lines) == 0 && mode.Least == 0 ? mode.Time / 10.0 : null;
 }
