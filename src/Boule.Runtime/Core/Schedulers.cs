@@ -478,7 +478,7 @@ public static partial class RT
                 (CMutex, ["unlock"]),
                 ((RClass)CThread.K["ConditionVariable"].O, ["signal", "broadcast"]),
                 (queue, ["push", "enq", "<<", "close", "clear"]),
-                ((RClass)CThread.K["SizedQueue"].O, ["max="]),
+                ((RClass)CThread.K["SizedQueue"].O, ["max=", "close", "clear"]),
             }
         )
             foreach (var name in names)

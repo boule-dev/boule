@@ -545,16 +545,32 @@ public static class Backtrace
         if (builtin)
             return called is "Integer#/" or "Integer#%" && caller.StartsWith("Integer#");
         static bool Iterates(string label) => label.StartsWith("Array#") || label.StartsWith("Hash#") || label.StartsWith("Enumerable#") || label.StartsWith("Enumerator#");
+        if (called == "Enumerable#sort_by")
+            return caller is "Enumerable#min_by" or "Enumerable#max_by"; // with a number
         return Iterates(caller)
             && Iterates(called)
             && called[(called.IndexOf('#') + 1)..]
-                is not ("each" or "each_pair" or "inspect" or "to_s" or "to_a" or "to_ary" or "to_h" or "==" or "eql?" or "hash" or "<=>" or "join");
+                is not ("each" or "each_pair" or "inspect" or "to_s" or "to_a" or "to_ary" or "to_h" or "sort_by" or "==" or "eql?" or "hash" or "<=>" or "join");
     }
+
+    /// <summary>What Array#sort_by does after its block has given the keys. It has no line of its own.</summary>
+    internal const string SortKeys = "Array#__sort_keys";
+
+    /// <summary>Innermost first. Hash and Array have some methods of Enumerable, to make them faster.</summary>
+    static string[] InCRuby(string label, bool sorts) =>
+        label switch
+        {
+            "Hash#collect" or "Hash#count" or "Hash#find" or "Hash#map" or "Hash#partition" => ["Hash#each", "Enumerable" + label[4..]],
+            "Hash#sum" => ["Enumerable#sum"], // in one go
+            "Array#sort_by" => sorts ? ["Enumerable#sort_by"] : ["Array#each", "Enumerable#sort_by"],
+            _ => [label],
+        };
 
     public static List<RubyFrame> ToRuby(List<Entry> entries)
     {
         var r = new List<RubyFrame>();
         var pending = new List<string>(); // prelude frames waiting for the position of their caller
+        bool sorts = false;
         foreach (var e in entries)
         {
             IEnumerable<string> LoopsOf(InlineBlock b) =>
@@ -565,11 +581,13 @@ public static class Backtrace
                     foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
                         pending.AddRange(LoopsOf(b));
                 var name = e.Info.Label;
+                sorts |= name == SortKeys;
                 if (name.StartsWith("block ") || name.Contains("__") || name[0] == '<' || BuiltinFrames.Hidden.Contains(name))
                     continue;
                 if (pending.Count > 0 && (pending[^1] == name && e.Info.Builtin || StandsFor(name, pending[^1], e.Info.Builtin)))
                     pending.RemoveAt(pending.Count - 1);
-                pending.Add(name);
+                pending.AddRange(InCRuby(name, sorts));
+                sorts = false;
                 continue;
             }
             int line = e.Info.LineAt(e.Async, e.Offset),
