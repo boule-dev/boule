@@ -835,11 +835,10 @@ public static partial class RT
             {
                 var f = FileOf(s);
                 f.FlushOutput();
-                Files($"@ rb_io_{n} - {f.Path}", () => WithHandle(f, handle =>
+                Files(f.Path == null ? "" : $"@ rb_io_{n} - {f.Path}", () => WithHandle(f, handle =>
                 {
                     int error = SystemCalls.Sync(handle) == 0 ? 0 : Marshal.GetLastPInvokeError();
-                    // not every file is on a disk, or on one that can change
-                    return error is 0 or 22 or 30 ? 0 : throw new IOException(null, error); // EINVAL, EROFS
+                    return error == 0 ? 0 : throw new IOException(null, error);
                 }));
                 return 0L;
             });

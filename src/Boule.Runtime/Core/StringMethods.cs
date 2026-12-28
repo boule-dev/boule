@@ -2114,10 +2114,10 @@ public static partial class RT
                 else if (strict)
                     return null;
             }
-            else if (radix == 0)
+            else if (radix <= 0)
                 want = 8;
         }
-        if (want == 0)
+        if (want is 0 or 1)
             want = 10;
         int start = i;
         long small = 0;

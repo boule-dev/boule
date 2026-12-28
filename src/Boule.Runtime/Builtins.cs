@@ -1882,18 +1882,28 @@ public static partial class RT
         DA(K, "Integer", 1, 3, (s, b, a) =>
         {
             var opt = a.Length > 1 ? Options(ref a) : null;
+            // errors of the radix come even with exception: false
+            long radix = a.Length < 2 ? 0 : ToLong(a[1]);
+            if (a[0].O is RString || a.Length > 1 && Responds(a[0], "to_str"))
+                CheckRadix();
+            else if (radix == 0 && a.Length == 2)
+                a = [a[0]]; // as without one
             return Quietly(opt, a[0], () =>
             {
-                if (a.Length < 2 || a[1].IsNil)
+                if (a.Length < 2)
                     return KernelInteger(a[0]);
                 var t = TryStr(a[0])
                     ?? throw Err(CArgumentError, "base specified for non string value");
-                long radix = ToLong(a[1]);
-                if (radix == 1 || Math.Abs(radix) > 36)
-                    throw Err(CArgumentError, $"invalid radix {radix}");
+                CheckRadix();
                 return ParseInteger(t, (int)radix, true)
                     ?? throw Err(CArgumentError, $"invalid value for Integer(): {InspectStr(t)}");
             }, "to_int", "to_i");
+
+            void CheckRadix()
+            {
+                if (radix == 1 || radix is > 36 or < -36)
+                    throw Err(CArgumentError, $"invalid radix {(radix < 0 ? -radix : radix)}");
+            }
         });
         DA(K, "Float", 1, 2, (s, b, a) =>
         {
@@ -2234,8 +2244,7 @@ public static partial class RT
         // where a Float is among all Floats in their order, with 0.0 at 0. That is what its bits say, apart from the sign
         D0(CFloat, "__place", s => s.D == 0 ? 0 : s.D > 0 ? BitConverter.DoubleToInt64Bits(s.D) : -BitConverter.DoubleToInt64Bits(-s.D));
         D1(Sing(CFloat), "__at", (s, a) => a.N < 0 ? -BitConverter.Int64BitsToDouble(-a.N) : BitConverter.Int64BitsToDouble(a.N));
-        var nilStr = AsciiStr("");
-        nilStr.Frozen = true;
+        var nilStr = Intern(Frozen(AsciiStr("")));
         D0(CNil, "to_s", s => nilStr);
         D0(CNil, "to_a", s => new RArray());
         D0(CNil, "to_i", s => 0L);
@@ -2248,7 +2257,7 @@ public static partial class RT
         foreach (var c in new[] { CTrue, CFalse })
         {
             bool t = c == CTrue;
-            var name = Frozen(new RString(t ? "true" : "false") { Enc = REnc.Ascii });
+            var name = Intern(Frozen(AsciiStr(t ? "true" : "false")));
             D0(c, "to_s", s => name);
             D0(c, "inspect", s => AsciiStr(t ? "true" : "false"));
             D1(c, "&", (s, a) => t && Truthy(a));

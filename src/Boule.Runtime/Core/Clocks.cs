@@ -52,6 +52,8 @@ public static partial class RT
         ]
         : [("REALTIME", RealTime), ("MONOTONIC", Monotonic), ("PROCESS_CPUTIME_ID", WindowsProcess), ("THREAD_CPUTIME_ID", WindowsThread)];
 
+    static readonly int ClockOfProcess = Array.Find(clocks, c => c.Name == "PROCESS_CPUTIME_ID").Id;
+
     /// <summary>The time of day, to the nanosecond where the system can. .NET's own answer counts in steps of 100.</summary>
     static Instant Now => ReadClock(RealTime);
 
@@ -111,24 +113,30 @@ public static partial class RT
         foreach (var (name, id) in clocks)
             process.K["CLOCK_" + name] = (long)id;
         // clocks that CRuby offers under a name of its own: how they are read, and their steps in nanoseconds
-        (int Clock, int Step) Named(Value v) =>
+        (int Clock, int Step) Named(Value v, string by) =>
             (v.O as RSymbol)?.Name switch
             {
+                "CLOCK_REALTIME" => (RealTime, 1),
+                "CLOCK_MONOTONIC" => (Monotonic, 1),
+                "CLOCK_PROCESS_CPUTIME_ID" => (ClockOfProcess, 1),
+                "CLOCK_THREAD_CPUTIME_ID" => (Array.Find(clocks, c => c.Name == "THREAD_CPUTIME_ID").Id, 1),
                 "GETTIMEOFDAY_BASED_CLOCK_REALTIME" => (RealTime, 1000),
                 "TIME_BASED_CLOCK_REALTIME" => (RealTime, 1_000_000_000),
-                "GETRUSAGE_BASED_CLOCK_PROCESS_CPUTIME_ID" or "CLOCK_BASED_CLOCK_PROCESS_CPUTIME_ID" => (2, 1000),
+                "GETRUSAGE_BASED_CLOCK_PROCESS_CPUTIME_ID" or "CLOCK_BASED_CLOCK_PROCESS_CPUTIME_ID" => (ClockOfProcess, 1000),
+                "TIMES_BASED_CLOCK_MONOTONIC" => (Monotonic, 10_000_000),
+                "TIMES_BASED_CLOCK_PROCESS_CPUTIME_ID" => (ClockOfProcess, 10_000_000),
                 null => ((int)ToLong(v), 1),
-                _ => throw SystemError(22, $"- clock_gettime({Inspect(v)})"), // EINVAL
+                _ => throw SystemError(22, $"- {by}({Inspect(v)})"), // EINVAL
             };
         DA(Sing(process), "clock_gettime", 1, 2, (s, b, a) =>
         {
-            var (clock, step) = Named(a[0]);
+            var (clock, step) = Named(a[0], "clock_gettime");
             var t = ReadClock(clock);
             return InUnit(new(t.Seconds, t.Nanoseconds / step * step), a.Length > 1 ? a[1] : Nil);
         });
         DA(Sing(process), "clock_getres", 1, 2, (s, b, a) =>
         {
-            var (clock, step) = Named(a[0]);
+            var (clock, step) = Named(a[0], "clock_getres");
             var t = step == 1 ? ClockResolution(clock) : new(step / 1_000_000_000, step % 1_000_000_000);
             return InUnit(t, a.Length > 1 ? a[1] : Nil);
         });

@@ -1,0 +1,51 @@
+### integer_with_nil_base
+p((Integer("5", nil) rescue $!), (Integer("z", nil, exception: false) rescue $!), (Integer(5.5, nil) rescue $!), (Integer(5, 2) rescue $!), Integer("z", 10, exception: false))
+### small_radix_of_integer
+["5", "010", "0x1f", "-0b11", " 7", "z", "", "0", 5, nil, 5.5, Class.new { def to_str = "12" }.new].each do |x|
+  p([0, 1, -1, 16, -16, 36, -36, 37].map { |r| [(Integer(x, r) rescue $!.message), (Integer(x, r, exception: false) rescue $!.message)] })
+end
+### floats_as_index
+f = 2.0**63
+[[1], "abc"].each { |x| [-f, f, -f * 4, Float::NAN].each { |i| p((x[i] rescue $!), (x.slice(i, 1) rescue $!), (x[0, i] rescue $!)) } }
+p(([1].at(-f) rescue $!), ([1].dig(-f) rescue $!), ([1].fetch(-f) rescue $!), ([1].delete_at(-f) rescue $!), ([1].values_at(-f) rescue $!))
+### clocks_by_name
+%i[CLOCK_REALTIME CLOCK_MONOTONIC CLOCK_PROCESS_CPUTIME_ID CLOCK_THREAD_CPUTIME_ID TIMES_BASED_CLOCK_MONOTONIC TIMES_BASED_CLOCK_PROCESS_CPUTIME_ID CLOCK_NOPE].each do |c|
+  p((Process.clock_getres(c) rescue $!), (Process.clock_gettime(c).class rescue $!))
+end
+p Process.clock_gettime(:CLOCK_MONOTONIC) - Process.clock_gettime(Process::CLOCK_MONOTONIC) < 1
+### fsync_of_what_has_no_disk
+r, w = IO.pipe
+p((w.fsync rescue $!), (r.fsync rescue $!), (w.fdatasync rescue $!), (File.open("/dev/null", "w") { |f| f.fsync } rescue $!))
+File.open(__FILE__) { |f| p f.fsync, f.fdatasync }
+### fill_with_a_block_that_changes_the_array
+a = [1, 2, 3]; p a.fill { |i| a.clear if i == 1; i }
+a = [1, 2, 3]; p a.fill(1) { |i| a.clear if i == 1; i }
+a = [1, 2, 3]; p a.fill { |i| a << 9 if i == 1; i }
+a = [1]; a.fill(3, 2) { |i| p a.size; break }; p a
+### fiber_yield_in_each_of_an_enumerator
+o = Object.new
+def o.each; yield 1; Fiber.yield; Fiber.yield(5); Fiber.yield(5, 6); yield 2; end
+e = o.to_enum
+7.times { p((e.next rescue $!)) }
+e = o.to_enum
+e.next; p e.peek; p e.next
+### cause_of_an_error_from_a_thread
+Thread.report_on_exception = false
+def t = Thread.new { raise "in" }
+begin; begin; raise "outer"; rescue; t.value; end; rescue => e; p e.cause; end
+begin; begin; raise "outer"; rescue; t.join; end; rescue => e; p e.cause; end
+x = Thread.new { begin; raise "a"; rescue; raise "b"; end }
+2.times { begin; begin; raise "outer"; rescue; x.value; end; rescue => e; p e.cause; end }
+### no_singleton_class_for_shared_strings
+p((nil.to_s.singleton_class rescue $!), (true.to_s.singleton_class rescue $!), (false.to_s.singleton_class rescue $!), ("abz".freeze.singleton_class rescue $!))
+p nil.to_s.equal?(-""), (def (nil.to_s).x = 1) rescue p $!
+### exit_now_without_status
+at_exit { p 1 }
+exit!
+### count_and_delete_in_long_strings
+s = "hello world\n" * 20; u = "héllo wörld " * 20; b = "\xff\x00az".b * 40
+[s, u, b].each do |x|
+  p x.count("l"), x.count("a-l"), x.count("^a-l"), x.count("a-z", "^l"), x.count("\n"), x.count(""), x.count("lo", "o"), x.count("\\-l")
+  p x.delete("l"), x.delete("^l"), x.squeeze, x.squeeze("l"), x.squeeze("a-k"), x.delete("Z").equal?(x), x.dup.delete!("Z"), x.delete("a-y").encoding
+end
+p s.count("é"), s.delete("é") == s, ("aa" * 40).squeeze, ("a" * 63 + "bb").squeeze!, ("ab" * 40).squeeze!

@@ -22,7 +22,7 @@ public static partial class RT
         DA(CKernel, "exit", 0, 1, (s, b, a) => throw Exit(ExitStatus(a), "exit"));
         DA(CKernel, "exit!", 0, 1, (s, b, a) =>
         {
-            int status = ExitStatus(a);
+            int status = a.Length == 0 ? 1 : ExitStatus(a);
             // in an embedding program, Environment.Exit would come back for the blocks
             Interlocked.Exchange(ref ending, 1);
             Out.TryFlush();
