@@ -2587,7 +2587,7 @@ public static partial class RT
             }
             byte c = s[++i];
             if (c is >= (byte)'0' and <= (byte)'9')
-                put(m.Grp(c - '0'));
+                put(c > '0' && m.R.X.Names.Count > 0 ? Nil : m.Grp(c - '0')); // groups with names have no numbers here
             else if (c == '&')
                 put(m.Grp(0));
             else if (c == '`')
@@ -2601,9 +2601,11 @@ public static partial class RT
             else if (c == 'k' && i + 1 < s.Length && s[i + 1] == '<')
             {
                 int e = s[i..].IndexOf((byte)'>');
+                if (e < 0)
+                    throw Err(CRuntimeError, "invalid group name reference format");
                 var name = s[(i + 2)..(i + e)];
                 var n = m.R.Enc.Decode(name) ?? Encoding.UTF8.GetString(name);
-                put(int.TryParse(n, out int k) ? m.Grp(k) : MName(m, n));
+                put(MName(m, n));
                 i += e;
             }
             else
