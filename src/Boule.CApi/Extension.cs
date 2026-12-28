@@ -221,6 +221,8 @@ unsafe class Extension : ExtensionCode
             RT.CallersCell = null;
         CallFrame.Enter(given, name);
         Handles.Enter(this);
+        Value result;
+        bool unnoticed;
         try
         {
             var values = stackalloc long[a.Length + 1];
@@ -232,13 +234,19 @@ unsafe class Extension : ExtensionCode
             if (cell != null)
                 frame.Cell = cell;
             long receiver = frame.Self = Api.ToC(self);
-            return Api.ToRuby(home is CMethod { Cast: true } ? Cast(function, arity, a.Length, values, receiver) : Method(function, arity, a.Length, values, receiver));
+            result = Api.ToRuby(home is CMethod { Cast: true } ? Cast(function, arity, a.Length, values, receiver) : Method(function, arity, a.Length, values, receiver));
+            unnoticed = frame.Unnoticed;
         }
         finally
         {
             Handles.Exit();
             CallFrame.Exit();
         }
+        // As CRuby does when a method of C returns, so what another thread raises replaces the result. If it came while C had the lock, where threads of CRuby
+        // cannot raise anything, the caller gets the result first
+        if (unnoticed)
+            RT.Poll();
+        return result;
     }
 
     long Cast(nint function, int arity, int n, long* values, long self)

@@ -39,6 +39,9 @@ sealed class CallFrame
     /// <summary>The last argument is a Hash of keywords.</summary>
     internal bool Named;
 
+    /// <summary>Another thread wanted something of this one while C waited without the lock, and C goes on without a look at it.</summary>
+    internal bool Unnoticed;
+
     MatchCell cell;
 
     /// <summary>

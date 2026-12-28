@@ -30,6 +30,9 @@ static unsafe class NativeMemoryUse
         return (nint)block;
     }
 
+    /// <summary>What an extension has allocated or freed in another way.</summary>
+    internal static void Adjust(long bytes) => Interlocked.Add(ref used, bytes);
+
     internal static nint Allocate(nuint size) => Count(NativeMemory.Alloc(Math.Max(size, 1)));
 
     internal static nint AllocateZeroed(nuint size) => Count(NativeMemory.AllocZeroed(Math.Max(size, 1)));

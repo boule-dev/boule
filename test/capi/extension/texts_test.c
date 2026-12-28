@@ -97,14 +97,27 @@ static VALUE regexps(VALUE self, VALUE s, VALUE options)
 /* ---- IO */
 
 static VALUE name_of(rb_encoding *e) { return e ? rb_str_new_cstr(rb_enc_name(e)) : Qnil; }
+/* The numbers are not the same on all systems, and those of IL are always Linux's */
+static VALUE names_of(int flags)
+{
+  VALUE all = rb_str_new_cstr((flags & O_ACCMODE) == O_RDWR ? "RDWR" : (flags & O_ACCMODE) == O_WRONLY ? "WRONLY" : "RDONLY");
+  if (flags & O_APPEND) rb_str_cat_cstr(all, " APPEND");
+  if (flags & O_CREAT) rb_str_cat_cstr(all, " CREAT");
+  if (flags & O_TRUNC) rb_str_cat_cstr(all, " TRUNC");
+  if (flags & O_EXCL) rb_str_cat_cstr(all, " EXCL");
+  int rest = flags & ~(O_ACCMODE | O_APPEND | O_CREAT | O_TRUNC | O_EXCL | O_CLOEXEC);
+  return rest ? rb_sprintf("%s and %x", StringValueCStr(all), rest) : all;
+}
 static VALUE mode(VALUE self, VALUE given, VALUE options)
 {
+  VALUE original = given;
   int flags;
   enum rb_io_mode how;
   struct rb_io_encoding e = {0};
   VALUE permissions = Qnil;
   rb_io_extract_modeenc(&given, &permissions, options, &flags, &how, &e);
-  return rb_ary_new_from_args(8, given, permissions, INT2FIX(flags & ~O_CLOEXEC), rb_sprintf("%x", (int)how), name_of(e.enc), name_of(e.enc2), rb_sprintf("%x", e.ecflags), e.ecopts);
+  if (FIXNUM_P(given)) given = given == original || FIX2INT(given) == flags ? ID2SYM(rb_intern("the_flags")) : rb_str_append(rb_str_new_cstr("other flags: "), names_of(FIX2INT(given)));
+  return rb_ary_new_from_args(8, given, permissions, names_of(flags), rb_sprintf("%x", (int)how), name_of(e.enc), name_of(e.enc2), rb_sprintf("%x", e.ecflags), e.ecopts);
 }
 static VALUE writes(VALUE self, VALUE io, VALUE all)
 {
@@ -128,7 +141,8 @@ static VALUE kept_frozen(VALUE self) { return RBOOL(OBJ_FROZEN(kept)); }
 static VALUE fails(VALUE self, VALUE how, VALUE number, VALUE text)
 {
   const char *p = NIL_P(text) ? 0 : StringValueCStr(text);
-  int n = NUM2INT(number);
+  static const int numbers[] = {ENOENT, EINVAL, EACCES, EAGAIN, EDEADLK, ECONNREFUSED, ETIMEDOUT, ENOTEMPTY, ENAMETOOLONG};
+  int n = numbers[NUM2INT(number)];
   switch (FIX2INT(how)) {
     case 0: rb_syserr_fail(n, p);
     case 1: rb_syserr_fail_str(n, text);

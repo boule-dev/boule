@@ -49,6 +49,17 @@ static class ExtensionLock
         }
     }
 
+    internal static bool IsWanted => line.Count > 0;
+
+    /// <summary>Lets others have the lock, which this thread has just released. Otherwise it would take it again before they wake up.</summary>
+    internal static void LetOthersTake()
+    {
+        var spin = new SpinWait();
+        long end = Environment.TickCount64 + 5;
+        while (line.Count > 0 && Volatile.Read(ref taken) == 0 && Environment.TickCount64 < end)
+            spin.SpinOnce();
+    }
+
     internal static void Release()
     {
         if (!mine)

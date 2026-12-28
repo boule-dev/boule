@@ -704,6 +704,9 @@ void rb_syserr_fail_str(int number, VALUE message) { rb_exc_raise(rb_syserr_new_
 void rb_syserr_fail(int number, const char *message) { rb_exc_raise(rb_syserr_new(number, message)); }
 
 #undef errno /* ruby.h makes it a call of this */
+#ifdef __APPLE__
+#define __errno_location __error
+#endif
 extern int *__errno_location(void);
 int *rb_errno_ptr(void) { return __errno_location(); }
 int rb_errno(void) { return *rb_errno_ptr(); }
@@ -952,14 +955,22 @@ void rb_memerror(void) { rb_raise(rb_eNoMemError, "failed to allocate memory"); 
 
 void boule_leave(void);
 void boule_return(void);
+int boule_wait_begin(void *unblock, void *data, int fail);
+void boule_wait_end(int check);
 
-void *rb_thread_call_without_gvl(void *(*f)(void *), void *data, rb_unblock_function_t *unblock, void *more)
+void *rb_nogvl(void *(*f)(void *), void *data, rb_unblock_function_t *unblock, void *more, int flags)
 {
-  boule_leave();
+  int fail = flags & RB_NOGVL_INTR_FAIL;
+  if (!boule_wait_begin((void *)unblock, more, fail)) return NULL;
   void *result = f(data);
-  boule_return();
+  int number = rb_errno();
+  boule_wait_end(!fail);
+  rb_errno_set(number);
   return result;
 }
+
+void *rb_thread_call_without_gvl(void *(*f)(void *), void *data, rb_unblock_function_t *unblock, void *more) { return rb_nogvl(f, data, unblock, more, 0); }
+void *rb_thread_call_without_gvl2(void *(*f)(void *), void *data, rb_unblock_function_t *unblock, void *more) { return rb_nogvl(f, data, unblock, more, RB_NOGVL_INTR_FAIL); }
 
 void *rb_thread_call_with_gvl(void *(*f)(void *), void *data)
 {
@@ -967,6 +978,69 @@ void *rb_thread_call_with_gvl(void *(*f)(void *), void *data)
   void *result = f(data);
   boule_leave();
   return result;
+}
+
+long boule_wait_for_file(int file, int events, double seconds);
+int rb_wait_for_single_fd(int file, int events, struct timeval *t)
+{
+  int result = boule_wait_for_file(file, events, t ? t->tv_sec + t->tv_usec / 1e6 : -1);
+  if (result < 0) rb_errno_set(EBADF);
+  return result;
+}
+int rb_thread_wait_fd(int file) { return rb_wait_for_single_fd(file, RUBY_IO_READABLE, NULL); }
+int rb_thread_fd_writable(int file) { return rb_wait_for_single_fd(file, RUBY_IO_WRITABLE, NULL); }
+VALUE rb_fiber_scheduler_current(void) { return Qnil; } /* Boule has none */
+
+/* ---- other functions that are methods of Ruby */
+
+#define CALL(receiver, name, ...) rb_funcall(receiver, rb_intern(name), __VA_ARGS__)
+
+void rb_define_attr(VALUE module, const char *name, int read, int write)
+{
+  VALUE s = ID2SYM(rb_intern(name));
+  if (read) CALL(module, "attr_reader", 1, s);
+  if (write) CALL(module, "attr_writer", 1, s);
+}
+
+VALUE rb_eval_string(const char *code) { return CALL(CALL(rb_const_get(rb_cObject, rb_intern("TOPLEVEL_BINDING")), "dup", 0), "eval", 2, rb_str_new_cstr(code), rb_str_new_cstr("eval")); }
+
+VALUE rb_ary_each(VALUE a)
+{
+  for (long i = 0; i < RARRAY_LEN(a); i++) rb_yield(rb_ary_entry(a, i));
+  return a;
+}
+
+int rb_locale_encindex(void) { return rb_enc_to_index(rb_default_external_encoding()); }
+VALUE boule_known_symbol(VALUE s);
+VALUE rb_check_symbol_cstr(const char *p, long n, rb_encoding *e) { return boule_known_symbol(rb_enc_str_new(p, n, e)); }
+
+struct timespec rb_time_timespec(VALUE time)
+{
+  if (RTEST(rb_obj_is_kind_of(time, rb_cTime))) return (struct timespec){NUM2LONG(CALL(time, "to_i", 0)), NUM2LONG(CALL(time, "nsec", 0))};
+  if (RB_INTEGER_TYPE_P(time)) return (struct timespec){NUM2LONG(time), 0};
+  if (RB_FLOAT_TYPE_P(time)) {
+    double x = RFLOAT_VALUE(time);
+    if (!(x > -9.2e18 && x < 9.2e18)) rb_raise(rb_eRangeError, "%f out of Time range", x);
+    struct timespec t = {(long)x, 0};
+    double rest = x - t.tv_sec;
+    t.tv_nsec = rest * 1e9 + (rest < 0 ? -0.5 : 0.5);
+    if (t.tv_nsec < 0) t.tv_nsec += 1000000000, t.tv_sec--;
+    if (t.tv_nsec >= 1000000000) t.tv_nsec -= 1000000000, t.tv_sec++;
+    return t;
+  }
+  VALUE one = INT2FIX(1), parts = rb_check_funcall(time, rb_intern("divmod"), 1, &one);
+  if (parts == Qundef || NIL_P(parts = rb_check_array_type(parts))) rb_raise(rb_eTypeError, "can't convert %"PRIsVALUE" into time", rb_obj_class(time));
+  return (struct timespec){NUM2LONG(rb_ary_entry(parts, 0)), NUM2LONG(CALL(rb_ary_entry(parts, 1), "*", 1, INT2FIX(1000000000)))};
+}
+
+/* offset: INT_MAX for local time, INT_MAX - 1 for UTC */
+VALUE rb_time_timespec_new(const struct timespec *t, int offset)
+{
+  VALUE time = CALL(rb_cTime, "at", 3, LONG2NUM(t->tv_sec), LONG2NUM(t->tv_nsec), ID2SYM(rb_intern("nsec")));
+  if (offset == INT_MAX) return time;
+  if (offset == INT_MAX - 1) return CALL(time, "utc", 0);
+  if (offset <= -86400 || offset >= 86400) rb_raise(rb_eArgError, "utc_offset out of range");
+  return CALL(time, "localtime", 1, INT2NUM(offset));
 }
 
 /* ---- what CRuby has as a macro as well, or as another name */

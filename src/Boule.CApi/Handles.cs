@@ -97,6 +97,9 @@ static unsafe class Handles
         (f.Code, f.Start, f.Left) = (code, c.Count, long.MaxValue);
     }
 
+    /// <summary>How many functions of C this thread is in.</summary>
+    internal static int Depth => current.Depth;
+
     /// <summary>The extension that is running: every call of the API comes from it.</summary>
     internal static ExtensionCode Code => current.Frames[current.Depth - 1].Code;
 

@@ -391,7 +391,7 @@ public static partial class RT
         ClassOf(s).Find("respond_to_missing?") is { } m && m.Owner != CKernel && Truthy(m.Traced().CallN(s, null, [name, all]));
 
     /// <summary>Kernel#method and public_method</summary>
-    static Value MethodOf(Value s, Value given, bool onlyPublic, Refinements active)
+    internal static Value MethodOf(Value s, Value given, bool onlyPublic, Refinements active)
     {
         var n = Str(given);
         var c = ClassOf(s);

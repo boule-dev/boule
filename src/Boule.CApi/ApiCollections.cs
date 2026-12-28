@@ -88,6 +88,13 @@ public static unsafe partial class Api
         Resize(v, s, -1, StringSize(s.L + more) - s.L);
     }
 
+    /// <summary>How many bytes C can write before it has to ask for more.</summary>
+    public static long rb_str_capacity(long v)
+    {
+        var s = String(v);
+        return Math.Max(s.L, (RT.Threads ? SeenString.Of(v, s).Capacity : s.B.Length) - 1); // without the zero
+    }
+
     /// <summary>Writes the zero after the bytes again, as long as a character, also if the String is frozen.</summary>
     public static void boule_str_terminate(long v) => Resize(v, String(v), (int)boule_str_len(v), -1);
 

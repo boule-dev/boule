@@ -395,13 +395,49 @@ public static unsafe partial class Api
         return ToRuby(hash).IsNil ? Kernel("Hash", v) : hash;
     }
 
-    // ---- Thread and Range
+    // ---- what CRuby has functions for, and Boule only methods
 
-    public static long rb_thread_current() => Invoke(ToC(CObject.K["Thread"].O), "current");
+    // These do not call what a class has instead of the method of that name
 
-    public static long rb_thread_local_aref(long thread, long id) => Invoke(thread, "[]", rb_id2sym(id));
+    public static long rb_ary_concat(long a, long b)
+    {
+        RArray more;
+        using (new Outside())
+            more = ToAry(ToRuby(b));
+        Writable(Array(a)).Push(more.ToArray());
+        return a;
+    }
 
-    public static long rb_thread_local_aset(long thread, long id, long v) => Invoke(thread, "[]=", rb_id2sym(id), v);
+    public static long rb_mod_ancestors(long module) => ToC(new RArray([.. Module(module).Ancestors()]));
+
+    public static long rb_obj_dup(long v)
+    {
+        using (new Outside())
+            return ToC(DupV(ToRuby(v)));
+    }
+
+    public static long rb_obj_method(long v, long name)
+    {
+        using (new Outside())
+            return ToC(MethodOf(ToRuby(v), ToRuby(name), false, null));
+    }
+
+    public static int rb_obj_method_arity(long v, long id) => (int)rb_num2int(Invoke(rb_obj_method(v, rb_id2sym(id)), "arity"));
+
+    public static long rb_sym_to_s(long v) => Invoke(v, "to_s");
+
+    public static long rb_big_cmp(long a, long b) => Invoke(a, "<=>", b);
+
+    /// <summary>Whether it is a power of 2, or the negative of one.</summary>
+    public static int rb_absint_singlebit_p(long v) =>
+        ToInteger(ToRuby(v)) is var n && (n.O is RBig big ? System.Numerics.BigInteger.Abs(big.V).IsPowerOfTwo : System.Numerics.BitOperations.IsPow2(unchecked((ulong)(n.N < 0 ? -n.N : n.N)))) ? 1 : 0;
+
+    /// <summary>The Symbol if there is one of that name already.</summary>
+    public static long boule_known_symbol(long s) => RSymbol.Known(NameText.Name(String(s))) is { } known ? ToC(known) : ToC(Nil);
+
+    public static void rb_gc_adjust_memory_usage(long n) => NativeMemoryUse.Adjust(n);
+
+    // ---- Range
 
     /// <summary>1 if it is a Range.</summary>
     public static int rb_range_values(long range, long from, long to, long exclusive)

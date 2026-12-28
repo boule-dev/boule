@@ -385,10 +385,6 @@ public static unsafe partial class Api
         if (IsObject(v))
             Handles.KeepForever(Peek(v));
     }
-
-    public static void boule_leave() => Handles.Leave();
-
-    public static void boule_return() => Handles.Return();
 }
 
 /// <summary>A name as C has it: a number.</summary>

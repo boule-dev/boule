@@ -565,6 +565,9 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   same call: what C writes there is lost.
 - **A function that can run Ruby code** does so in an `Outside`, which releases the lock and tells `Handles`. It converts VALUEs before and after, not in there, since
   another thread can be in C meanwhile.
+- **C without the lock** (`rb_nogvl`, `rb_thread_call_without_gvl`, `ApiThreads.cs`). The function runs in C between `boule_wait_begin` and `boule_wait_end`, so no frame of C# is around it. `Waiting` holds the
+  function that ends it, and `ThreadObj.EndOfWait` calls that when another thread wants something from this one. This happens under a lock, since the data of C is gone when the wait has ended.
+  `RUBY_UBF_IO` sends a signal every 10 ms until the call returns, as CRuby does. `rb_thread_check_ints` also lets others have the lock of the extensions: C code can loop with it for a long time.
 - **Extensions that are machine code** (`NativeExtension`) are for gems that need libraries of the system or C++: Rilica can use neither.
   The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
   - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so
@@ -572,8 +575,10 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   - `c/native.c`: neither an exception of .NET nor `longjmp` may pass functions of the other side. So `NativeApi` catches the exception and says that it waits, the function in C jumps to where C was entered,
     and C# throws it again there. `rb_raise` skips the destructors of C++, as it does in CRuby. An exception of C++ that nobody catches ends the program, there as well.
   - `boule gem install` tries IL first. If a gem fails, `Ext::Builder` (`rubygems/defaults/boule.rb`) removes all files that this has made and starts again with `extconf.rb`, since what that finds out is different:
-    now the libraries of the system count. Gems from one git repository share its directory, so they are compiled one after the other, and what was there before stays. `BOULE_C_EXTENSIONS` tells the programs that it starts which of the two it is, and `CCompiler.native_config` has the settings. mkmf puts options after CRuby's
+    now the libraries of the system count. Gems from one git repository share its directory, so they are compiled one after the other, and what was there before stays.
+    `BOULE_C_EXTENSIONS` tells the programs that it starts which of the two it is, and `CCompiler.native_config` has the settings. mkmf puts options after CRuby's
     headers, and Boule's have to come first, so they are in `CC`. `mkmf.rb` compiles Boule's part (`boule_api.o`) once for each `extconf.rb`; it is linked into the extension and into what `have_func` tries.
+  - `NativeEnvironment` passes changes of `ENV` on with `setenv`, since .NET keeps a copy of its own and libraries such as libpq read the environment. It starts with the first extension of this kind.
 
   Each call of the API takes about 20 ns more than in IL, where the JIT can often inline it.
 - **Flags and class in a slot** are what macros such as `RB_BUILTIN_TYPE`, `ENCODING_GET` and `CLASS_OF` read. They are right when C gets the object, and written again for the receiver
