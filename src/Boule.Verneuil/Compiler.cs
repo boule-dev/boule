@@ -478,6 +478,9 @@ public sealed class Compiler
     /// <summary>What to count for the library `coverage`, or null.</summary>
     internal CoveragePlan Counts { get; private set; }
 
+    /// <summary>The nodes that begin with an event of a line, for code with probes, and that line.</summary>
+    internal IReadOnlyDictionary<Node, int> EventLines { get; private set; }
+
     internal bool IsRefined(Node scope) => Refined || refinedParts?.Contains(scope) == true;
     internal TypeBuilder TopT;
 
@@ -976,6 +979,8 @@ public sealed class Compiler
             KeepsAll = true;
         if (root is ProgramNode { MentionsTracePoint: var mentions } && !InPrelude && !library && (mentions || RT.WantsProbes))
             Probes = true;
+        if (Probes)
+            EventLines = CoveragePlan.LinesOf(late ?? root);
         AssemblyBuilder ab = null;
         if (mod == null)
             (ab, mod) = NewModule(save != null ? sname : "rb" + uid++, new());
@@ -1868,7 +1873,7 @@ public sealed class Compiler
         if (Probes && node is ForNode loop)
             signature = new(File, loop.Line, "o", loop.LastLine);
         if (Probes && signature != null)
-            signature = signature with { Events = EventsIn(node) };
+            signature = signature with { Events = EventsIn(node, EventLines) };
         if (save != null)
         {
             t.SetCustomAttribute(
@@ -1935,15 +1940,15 @@ public sealed class Compiler
     }
 
     /// <summary>The lines in the code that have events, for TracePoint#enable with a target, and a letter for each kind of the others.</summary>
-    internal static string EventsIn(Node code)
+    internal static string EventsIn(Node code, IReadOnlyDictionary<Node, int> lines)
     {
         var found = new SortedSet<int>();
         bool blocks = code is BlockNode or LambdaNode or ForNode,
             rescues = false;
         void Search(Node n)
         {
-            if (Fn.BeginsLine(n))
-                found.Add(Fn.FirstLine(n));
+            if (lines.TryGetValue(n, out int line))
+                found.Add(line);
             blocks |= n is BlockNode or LambdaNode or ForNode;
             rescues |= n is RescueNode or RescueModifierNode;
             n.Kids(Search);
@@ -2988,9 +2993,6 @@ sealed partial class Fn
         if (n != null)
             Mark(n.Line, n);
         Announce(n);
-        if (C.Probes && n != null && HasNoCode(n))
-            return;
-        Probe(n);
         Arrive(n);
         switch (n)
         {
@@ -3084,7 +3086,6 @@ sealed partial class Fn
         if (n != announced)
             Count(n);
         announced = null;
-        Probe(n);
         switch (n)
         {
             case null:
@@ -4194,6 +4195,7 @@ sealed partial class Fn
                 var t = T();
                 St(t);
                 Leaves(t);
+                NoteReturn();
                 g.Emit(Ldarg_0);
                 L(t);
                 R("Break");
@@ -5449,7 +5451,6 @@ sealed partial class Fn
 
     void Cond(Node n, Label no)
     {
-        Probe(n);
         Announce(n);
         Condition(n, no);
         announced = null;
@@ -5815,8 +5816,6 @@ sealed partial class Fn
         g.EndExceptionBlock();
         cx.RemoveAt(cx.Count - 1);
         g.MarkLabel(H);
-        int probedBefore = probed;
-        probed = 0; // as if this were a method of its own, like in CRuby
         cx.Add(rty);
         var ev = T();
         L(ex);
@@ -5876,7 +5875,6 @@ sealed partial class Fn
         RestoreError(outer);
         g.Emit(Br, end);
         cx.RemoveAt(cx.Count - 1);
-        probed = probedBefore;
         g.MarkLabel(El);
         if (els != null)
         {
@@ -7367,7 +7365,7 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, string
 
     protected override Signature Signature =>
         compiler.File == FrameInfo.Prelude ? null
-        : signature ??= new(compiler.File, def.Line, Compiler.WordsOf(def), def.LastLine, probes ? Compiler.EventsIn(def) : null) { Covered = compiler.Counts?.MethodOf(def) };
+        : signature ??= new(compiler.File, def.Line, Compiler.WordsOf(def), def.LastLine, probes ? Compiler.EventsIn(def, CoveragePlan.LinesOf(def)) : null) { Covered = compiler.Counts?.MethodOf(def) };
 
     Signature signature;
 

@@ -646,3 +646,115 @@ trace.enable do
   binding.eval("[1]", "literal.rb", 5)
 end
 p seen
+### trace_lines_of_statements
+# CRuby has the event at the first instruction after a statement begins, so its line can be another one, or it is missing
+class Q
+  def initialize = @i = 1
+  def several(b) = (return (b;
+    b.to_s) if b; 5)
+  def conditional(b)
+    a = (b ?
+      b.to_s : 1) if b
+    (b ?
+      b : 2.to_s); a.to_s
+  end
+  def no_value(b)
+    case
+    when b.nil? then 1
+    when b == 1
+      b.to_s
+    end
+  end
+  def unused(b)
+    defined?(b)
+    if b
+      b
+    else
+      nil
+    end
+    b.to_s
+    @i
+  end
+  def errors(b)
+    begin
+      raise "x" if b
+      b.to_s
+    rescue => e
+      e.message
+    else
+      b.inspect
+    ensure
+      b.hash
+    end
+  end
+  def loops(b)
+    n = 0
+    while (n += 1) < 3
+      b.to_s
+    end
+    begin
+      n += 1
+    end while n < 5
+    [b,
+      n].each do |v|
+      v.to_s
+      break if v
+    end
+  end
+  def matches(b)
+    case b
+    in Integer | nil
+      b.to_s
+    in String
+      b.size
+    end
+    { a: b.to_s,
+      b: 1 }
+  end
+end
+(Q.instance_methods(false) - [:initialize]).sort.each do |m|
+  [nil, 1, "s"].each do |b|
+    events = []
+    TracePoint.new(:line, :b_return) { |t| events << [t.event == :line ? :l : :r, t.lineno] }.enable(target: Q.instance_method(m)) { Q.new.send(m, b) }
+    p [m, b, events]
+  end
+end
+def line?(m, line) = TracePoint.new(:line) { }.enable(target: Q.instance_method(m), target_line: line) { true } rescue false
+p (1..70).select { |line| Q.instance_methods(false).any? { |m| line?(m, line) } }
+### trace_lines_of_empty_when
+# nobody uses the values, so only the jump to the end of the case is left. Coverage counts the same lines
+require "coverage"; require "tempfile"
+file = Tempfile.create(["w", ".rb"]); file.write(<<~'R'); file.close
+  def skips(x)
+    case x
+    when Integer
+      nil
+    when "a",
+         "b"
+      true
+    when *[:z]
+      x
+    when :skip then nil
+    else
+      nil
+    end
+    case
+    when x == 1
+      nil
+    when x == "a" then nil
+    end
+    case x
+    in Integer
+      nil
+    in String then 1
+    else
+      nil
+    end
+    x.to_s
+  end
+R
+Coverage.start(lines: true); load file.path
+lines = []; trace = TracePoint.new(:line) { |t| lines << t.lineno if t.path == file.path }
+[1, "a", "b", :z, :skip, nil].each { |x| lines.clear; trace.enable { skips(x) }; p [x, lines] }
+p Coverage.result[file.path]
+File.unlink(file.path)

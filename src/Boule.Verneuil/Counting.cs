@@ -17,7 +17,10 @@ sealed partial class Fn
 
     void Count(Node n)
     {
-        if (n == null || C.Counts is not { } counts || !counts.Lines.TryGetValue(n, out int line) || (CoveredFile.Mode & CoveredFile.Modes.Lines) == 0)
+        if (n == null)
+            return;
+        Probe(n);
+        if (C.Counts is not { } counts || !counts.Lines.TryGetValue(n, out int line) || (CoveredFile.Mode & CoveredFile.Modes.Lines) == 0)
             return;
         K(counts.File);
         I(line);

@@ -113,11 +113,27 @@ sealed class CoveragePlan
         return plan;
     }
 
+    /// <summary>The lines alone, for the events of a TracePoint, which CRuby has at the same places.</summary>
+    /// <param name="code">A program, a method or a block.</param>
+    public static Dictionary<Node, int> LinesOf(Node code)
+    {
+        if (code is ProgramNode program)
+            return Of(program, 1).Lines;
+        var plan = new CoveragePlan(null, 1);
+        if (code is BlockNode block)
+            plan.Block(block, block.parameters, block.body);
+        else
+            plan.Add(code, false);
+        return plan.Lines;
+    }
+
     /// <summary>Where a node is, as CRuby gives it: lines from 1, columns in bytes from 0.</summary>
     public CodePlace PlaceOf(Node n) => PlaceOf(n.Start, n.Start + n.Len);
 
     CodePlace PlaceOf(int start, int end)
     {
+        if (starts == null)
+            return default;
         var (line, column) = At(start);
         var (lastLine, lastColumn) = At(end);
         return new(line, column, lastLine, lastColumn);
@@ -137,7 +153,7 @@ sealed class CoveragePlan
         var (outer, line) = (code, last);
         (code, last) = ([], 0);
         add();
-        Code(At(n.Start + n.Len).Item1); // at the end it leaves
+        Code(starts != null ? At(n.Start + n.Len).Item1 : n is DefNode method ? method.LastLine : n is BlockNode block ? block.LastLine : n.Line); // at the end it leaves
         Finish();
         (code, last) = (outer, line);
     }
@@ -821,7 +837,7 @@ sealed class CoveragePlan
                 Code(clause.Line);
             if (clause.statements != null || !dropped)
                 Add(clause.statements, dropped);
-            Jump(x, end);
+            Jump(x.predicate != null ? clause : x, end); // CRuby gives it the line of the `when` only then
             bool reached = x.predicate != null;
             if (!reached)
                 foreach (var c in clause.conditions)
