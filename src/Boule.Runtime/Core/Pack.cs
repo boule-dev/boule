@@ -32,8 +32,9 @@ public static partial class RT
         public bool Signed => C is 'c' or 's' or 'i' or 'l' or 'q' or 'j';
     }
 
-    static IEnumerable<Directive> Directives(string f, bool pack)
+    static IEnumerable<Directive> Directives(RString format, bool pack)
     {
+        var f = Encoding.Latin1.GetString(format.Sp);
         for (int i = 0; i < f.Length; )
         {
             char c = f[i++];
@@ -78,14 +79,16 @@ public static partial class RT
                 }
                 count = (int)n;
             }
-            if (!"aAZbBhHcCsSiIlLqQjJnNvVUwmMuxX@eEfFdDgGpP".Contains(c) && !(c == '^' && !pack))
+            else if (c == '@' && !pack && i < f.Length)
+                count = 0; // but 1 at the end of the format, as in CRuby
+            if (!"aAZbBhHcCsSiIlLqQjJnNvVUwmMuxX@eEfFdDgGpP".Contains(c))
             {
                 var shown = c is >= ' ' and < (char)127 ? c.ToString() : $"\\x{(int)c:x2}";
                 throw Err(
                     CArgumentError,
                     c == '%'
                         ? "% is not supported"
-                        : $"unknown {(pack ? "pack" : "unpack")} directive '{shown}' in '{f.Replace("\0", "\\x00")}'"
+                        : $"unknown {(pack ? "pack" : "unpack")} directive '{shown}' in '{Escaped(format, InspectEncoding, false)}'"
                 );
             }
             yield return new(c, count, star, has, native, big, little);
@@ -98,7 +101,6 @@ public static partial class RT
         if (a.Length != 1)
             throw ArgErr(a.Length, 1);
         var fs = ToStr(a[0]);
-        var f = Encoding.Latin1.GetString(fs.Sp);
         var o = new MemoryStream();
         RString buffer = null;
         if (opt != null && opt.Try(RSymbol.Get("buffer"), out var bv) && !bv.IsNil)
@@ -112,9 +114,10 @@ public static partial class RT
         var enc = REnc.Ascii;
         bool first = true,
             keep = true;
+        PackedPointers pointers = null;
         Value Next() =>
             src.TryGet(next++, out var v) ? v : throw Err(CArgumentError, "too few arguments");
-        foreach (var d in Directives(f, true))
+        foreach (var d in Directives(fs, true))
         {
             // the result is UTF-8 when it starts with U, US-ASCII for the text formats, binary otherwise
             if (d.C == 'U')
@@ -144,31 +147,32 @@ public static partial class RT
                     var s = v.IsNil ? new RString([]) : ToStr(v);
                     int per = d.C is 'b' or 'B' ? 8 : 2,
                         bits = 8 / per,
-                        n = d.Star ? s.L : d.Count;
+                        count = d.Star ? s.L : d.Count,
+                        n = Math.Min(count, s.L);
                     for (int k = 0; k < n; k += per)
                     {
                         int x = 0;
-                        for (int j = 0; j < per; j++)
+                        for (int j = 0; j < per && k + j < n; j++)
                         {
-                            int digit = k + j < s.L && k + j < n ? s.B[k + j] : 0;
+                            int digit = s.B[k + j];
                             digit =
                                 per == 8 ? digit & 1
-                                : char.IsAsciiLetter((char)digit) ? (digit & 7) + 9 & 15
+                                : char.IsAsciiLetter((char)digit) ? (digit & 15) + 9 & 15
                                 : digit & 15;
                             x |= digit << bits * (d.C is 'b' or 'h' ? j : per - 1 - j);
                         }
-                        if (k < (s.L + per - 1) / per * per || k < n && (k + per <= n || k < s.L))
-                            o.WriteByte((byte)x);
-                        else if (k < n)
-                            o.WriteByte(0);
+                        o.WriteByte((byte)x);
                     }
+                    // as CRuby counts the zeros, which are too many for b and B
+                    for (int k = count <= s.L ? 0 : per == 8 ? (count - s.L + 1) / 2 : (count + 1) / 2 - (s.L + 1) / 2; k > 0; k--)
+                        o.WriteByte(0);
                     break;
                 }
                 case 'U':
                     for (int k = d.Star ? src.Count - next : d.Count; k > 0; k--)
                     {
                         long u =
-                            PackInt(Next()) is var b && b >= 0 && b <= 0x7FFFFFFF
+                            PackInt(Next()) is var b && (long.MinValue <= b && b <= long.MaxValue ? b : throw Err(CRangeError, "bignum too big to convert into 'long'")) >= 0 && b <= 0x7FFFFFFF
                                 ? (long)b
                                 : throw Err(CRangeError, "pack(U): value out of range");
                         o.Write(LooseUtf8(u));
@@ -177,7 +181,7 @@ public static partial class RT
                 case 'w':
                     for (int k = d.Star ? src.Count - next : d.Count; k > 0; k--)
                     {
-                        var b = BI(ToInteger(Next()));
+                        var b = PackInt(Next());
                         if (b.Sign < 0)
                             throw Err(CArgumentError, "can't compress negative numbers");
                         var l = new List<byte> { (byte)(b & 127) };
@@ -248,7 +252,21 @@ public static partial class RT
                     o.Position = o.Length;
                     break;
                 case 'p' or 'P':
-                    throw Err(CNotImpl, "pack('p') needs raw pointers, which Boule does not have");
+                    for (int n = d.C == 'P' ? 1 : d.Star ? src.Count - next : d.Count; n > 0; n--)
+                    {
+                        var v = Next();
+                        long address = 0;
+                        pointers ??= new();
+                        if (!v.IsNil)
+                        {
+                            var text = ToStrItself(v);
+                            if (d.C == 'P' && !d.Star && text.L < d.Count)
+                                throw Err(CArgumentError, $"too short buffer for P({text.L} for {d.Count})");
+                            address = pointers.Add(text);
+                        }
+                        o.Write(BitConverter.GetBytes(address).AsSpan(0, IntPtr.Size)); // little-endian, like all systems that .NET runs on here
+                    }
+                    break;
                 default:
                 {
                     int n = d.Star ? src.Count - next : d.Count;
@@ -293,12 +311,15 @@ public static partial class RT
         if (buffer != null)
         {
             buffer.Set(r);
+            pointers?.BelongTo(buffer);
             return buffer;
         }
-        return new RString(r) { Enc = enc };
+        var packed = new RString(r) { Enc = enc };
+        pointers?.BelongTo(packed);
+        return packed;
     }
 
-    static BigInteger PackInt(Value v) => BI(ToInteger(v));
+    static BigInteger PackInt(Value v) => v.IsNil ? throw NoConversion(v, "Integer") : BI(ToInteger(v));
 
     static double PackFloat(Value v)
     {
@@ -368,15 +389,17 @@ public static partial class RT
     /// <summary>unpack1, or unpack without a block.</summary>
     static Value Unpack1(RString s, Value[] a, bool one = true) =>
         Threads && a.Length == 2 && a[0].O is RString && a[1].O is RHash h && h.Try(RSymbol.Get("offset"), out var at) && IsI(at) || a is [{ O: RString }]
-            ? s.Glance((a, one), static (s, x) => Unpack(s, x.a, null, x.one))
-            : Unpack(s.Settled, a, null, one);
+            ? s.Glance((s, a, one), static (now, x) => Unpack(now, x.s, x.a, null, x.one))
+            : Unpack(s.Settled, s, a, null, one);
 
-    static Value Unpack(RString s, Value[] a, Proc block, bool one)
+    /// <param name="s">The contents</param>
+    /// <param name="packed">The string itself, for p and P</param>
+    static Value Unpack(RString s, RString packed, Value[] a, Proc block, bool one)
     {
         var opt = Options(ref a);
         if (a.Length != 1)
             throw ArgErr(a.Length, 1);
-        var f = Encoding.Latin1.GetString(ToStr(a[0]).Sp);
+        var f = ToStr(a[0]);
         int p = 0;
         if (opt != null && opt.Try(RSymbol.Get("offset"), out var ov))
         {
@@ -387,12 +410,14 @@ public static partial class RT
                 throw Err(CArgumentError, "offset outside of string");
             p = (int)off;
         }
-        int start = p;
         var r = new RArray();
         foreach (var d in Directives(f, false))
         {
-            foreach (var v in UnpackOne(s, d, start, x => p = x, p))
+            foreach (var v in UnpackOne(s, packed, d, x => p = x, p))
             {
+                // nil stands for what is missing at the end, which only an Array has
+                if (v.IsNil && (one || block != null) && d.C is not ('p' or 'P'))
+                    continue;
                 if (one)
                     return v;
                 if (block != null)
@@ -404,7 +429,7 @@ public static partial class RT
         return one || block != null ? Nil : r;
     }
 
-    static List<Value> UnpackOne(RString s, Directive d, int start, Action<int> move, int p)
+    static List<Value> UnpackOne(RString s, RString packed, Directive d, Action<int> move, int p)
     {
         var o = new List<Value>();
         int left = s.L - p;
@@ -577,7 +602,7 @@ public static partial class RT
             }
             case 'X':
             {
-                int n = d.Star ? 0 : d.Count;
+                int n = d.Star ? left : d.Count;
                 if (n > p)
                     throw Err(CArgumentError, "X outside of string");
                 move(p - n);
@@ -585,17 +610,38 @@ public static partial class RT
             }
             case '@':
             {
-                long to = start + (long)(d.Star ? left : d.Count);
+                // from the start of the string, even with an offset
+                int to = d.Star ? left : d.Count;
                 if (to > s.L)
                     throw Err(CArgumentError, "@ outside of string");
-                move((int)to);
+                move(to);
                 break;
             }
-            case '^':
-                o.Add((long)p);
-                break;
             case 'p' or 'P':
-                throw Err(CNotImpl, "unpack('p') needs raw pointers, which Boule does not have");
+            {
+                int all = left / IntPtr.Size,
+                    n = d.C == 'P' ? Math.Min(all, 1) : d.Star ? all : Math.Min(d.Count, all);
+                for (; n > 0; n--, p += IntPtr.Size)
+                {
+                    long address = IntPtr.Size == 8 ? BitConverter.ToInt64(s.B, p) : BitConverter.ToInt32(s.B, p);
+                    if (address == 0)
+                    {
+                        o.Add(Nil);
+                        continue;
+                    }
+                    var pointers = PackedPointers.Of(packed);
+                    var text = pointers.At(address);
+                    int length = d.Star ? left : d.Count;
+                    if (d.C == 'P' && length < text.L)
+                    {
+                        text = Bin(text.Settled.B[..length]);
+                        pointers.BelongTo(text);
+                    }
+                    o.Add(text);
+                }
+                move(p);
+                break;
+            }
             default:
             {
                 int size =
@@ -671,7 +717,7 @@ public static partial class RT
             n = 0;
         foreach (var c in s)
         {
-            if (c == '=')
+            if (c == '=' && n % 4 >= 2) // before that it is one of the characters to leave out
                 break;
             int v = V(c);
             if (v < 0)

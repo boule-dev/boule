@@ -707,7 +707,8 @@ sealed partial class Fn
                 R("Chk");
             K(new Site(name, false, false, false)); // not even a protected method of self's own class
             L(given[0]);
-            R("Look");
+            Nl();
+            R("LookFrom");
             L(given[0]);
             g.Emit(Ldnull);
             foreach (var x in given.Skip(1))

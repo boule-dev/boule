@@ -419,7 +419,7 @@ public static partial class RT
         ErrorOut.TryWrite(Encoding.UTF8.GetBytes(text));
     }
 
-    static ReadOnlySpan<byte> Bytes(Value v) => v.O is RString s ? s.Sp : Encoding.UTF8.GetBytes(ToS(v));
+    static ReadOnlySpan<byte> Bytes(Value v) => v.O is RString s ? s.Sp : ownToS ? StrOf(v).Sp : Encoding.UTF8.GetBytes(ToS(v));
 
     /// <summary>For print: $_ if there are no arguments, $, between them and $\ at the end.</summary>
     static void Print(Output to, Value[] values)
@@ -466,7 +466,7 @@ public static partial class RT
                 Write(to, "[...]", true);
             return;
         }
-        var s = (v.O as RString)?.Settled ?? NameText.Text(ToS(v));
+        var s = v.O is RString || ownToS ? StrOf(v) : NameText.Text(ToS(v));
         if (s.L == 0)
             Write(to, "\n", false);
         else

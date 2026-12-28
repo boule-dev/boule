@@ -650,9 +650,9 @@ public static partial class RT
     {
         if (v.O is RString s)
             return s.Settled;
-        if (v.O is RSymbol y)
+        if (v.O is RSymbol y && !ownToS)
             return SymStr(y);
-        if (v.O is RObject)
+        if (v.O is RObject || ownToS)
             return (Send(v, "to_s").O as RString)?.Settled ?? NameText.Text(AnyS(v));
         var t = NameText.Text(ToS(v));
         if (t.Ascii)

@@ -1,0 +1,181 @@
+### string_methods
+def e; r = yield; p r; rescue Exception => x; puts "#{x.class}: #{x.message.gsub(/0x\h+/, "0x")}"; end
+# modified in the block
+def m(n, *a, &c) = e { s = +"hello"; r = s.send(n, *a) { |x| c.(s); "x" }; [r, s, r.equal?(s)] }
+[[:sub, /./], [:sub, "l"], [:sub!, /./], [:sub!, "l"], [:gsub, /l/], [:gsub, "l"], [:gsub!, /l/], [:gsub!, "l"]].each do |a|
+  m(*a) { |s| s << "x" }; m(*a) { |s| s.replace("world") }; m(*a) { |s| s.setbyte(0, 65) }; m(*a) { |s| s.clear }; m(*a) { |s| s.freeze }; m(*a) { |s| s.upcase! }
+  h = Hash.new { |_, k| $s << "y"; "z" }; e { $s = +"hello"; [$s.send(*a, h), $s] }
+end
+e { s = +"hello"; s.scan(/l/) { s << "x" } }; e { s = +"hello"; s.scan("l") { s.clear } }; e { s = +"a b c"; s.split(" ") { s << "x" } ; s }
+e { s = +"a\nb\nc"; s.each_line { s << "x" }; s }; e { s = +"abc"; s.each_char { |c| s << "x" if s.size < 6 }; s }; e { s = +"abc"; n = 0; s.each_byte { |c| n += 1; s << "x" if s.size < 6 }; n }
+# []=
+class Late; def initialize(v) = @v = v; def to_str = (puts "to_str"; @v); end
+e { s = +"abc"; s[/x/] = Late.new("q") }; e { s = +"abc"; s[/b/, 3] = Late.new("q") }; e { s = +"abc"; s[/b/] = Late.new("q"); s }; e { s = +"abc"; s[/b/, -1] = "x" }; e { s = +"abc"; s[/(b)/, -1] = "x"; s }
+e { s = +"abc"; s[/(b)/, -2] = "x"; s }; e { s = +"abc"; s[/(b)|c/, 1] = "x"; s }; e { s = +"abc"; s[/(x)|c/, 1] = "x"; s }; e { s = +"abc"; s[/(?<n>b)/, "n"] = "xx"; s }; e { s = +"abc"; s[/(?<n>b)/, :m] = "xx"; s }; e { s = +"abc"; s[/b/, 1, 2] = 3 }; e { s = +"abc"; s[/b/, "x"] = Late.new("q") }
+e { s = +"abc"; s["x"] = Late.new("q") }; e { s = +"abc"; s[5] = Late.new("q") }; e { s = +"abc"; s[5, 1] = Late.new("q") }; e { s = +"abc"; s[1, -1] = Late.new("q") }; e { s = +"abc"; s[5..6] = Late.new("q") }; e { s = +"abc"; s[1] = nil }; e { s = +"abc"; s["b"] = nil }
+e { s = +"abc"; s[Late.new("b")] = "zz"; s }; e { s = +"abc"; s[1.9] = "zz"; s }; e { s = +"abc"; s[nil] = "zz"; s }; e { s = +"あい"; s[/あ/] = "\xff".b }; e { s = +"abc"; s[/b/] = "あ".encode("EUC-JP"); s.encoding }
+# match
+class Rx < Regexp; def match(*a) = [:m, *a]; end
+e { "abc".match(Rx.new("b")) }; e { "abc".match(Rx.new("b"), 1) }; e { "abc".match(Rx.new("b")) { 5 } }; e { "abc".match }; e { "abc".match(/b/, 1, 2) }; e { :abc.match(Rx.new("b"), 1) }; e { "abc".match(/b/) { |x| x[0] * 2 } }; e { "abc".match(/z/) { 1 } }
+e { "abc".match(Late.new("b")) }; e { "abc".match(5) }; e { "abc".match(nil) }; e { "abc".match?(nil) }; e { "abc".match("b"); $~ }
+# \G
+e { "hello hello".rindex(/\Ghello/, 6) }; e { "hello hello".rindex(/\Gx/) }; e { "hello".rindex(/\G/, 3) }; e { "helloYOLO.".rindex(/\GYOLO/, 5) }; e { "helloYOLO.".byterindex(/\GYOLO/, 5) }; e { "helloYOLO.".rindex(/\GYOLO/, 7) }; e { "ab".rindex(/(?<=\Ga)b/) }; e { "ababab".rpartition(/\Gab/) }; e { "ababab".rindex(/\Gab|b/, 3) }
+e { "helloYOLO.".index(/\GYOLO/, 5) }; e { "helloYOLO.".byteindex(/\GYOLO/, 5) }; e { "あいあ".rindex(/\Gあ/) }; e { "あいあ".rindex(/\Gあ/, 2) }
+# casecmp
+class NoS; def respond_to?(*) = false; end
+e { "a".casecmp(1) }; e { "a".casecmp?(1) }; e { "a".casecmp(nil) }; e { "a".casecmp?(nil) }; e { "a".casecmp(:a) }; e { "a".casecmp(Late.new("A")) }; e { "a".casecmp?(Late.new("A")) }; e { "a".casecmp(Late.new(1)) }; e { "a".casecmp(Object.new) }; e { :a.casecmp("a") }; e { :a.casecmp?(:A) }; e { "あ".casecmp?("あ".encode("EUC-JP")) }; e { "\xff".casecmp?("a") }; e { "\xff".casecmp("a") }
+# lines
+["hello\nworld\r\n\r\n\nand\nuniverse\n\r\n\n", "a\n\n\nb\n\n", "\n\na\n\nb", "\r\n\r\na\r\n\r\nb", "a\n\r\nb", "a\r\n\nb\n", "a\r\n\r\n", "a\r\rb", "\n", "", "a\n", "a\n\n", "あ\n\nい\n\n\n", "a\r\n\r\r\n\nb"].each { |s| e { s.lines("") }; e { s.lines("", chomp: true) }; e { s.each_line("\n", chomp: true).to_a }; e { s.lines("\r\n", chomp: true) }; e { s.lines("a", chomp: true) } }
+e { "a\nb".lines(nil) }; e { "a\nb".lines(nil, chomp: true) }; e { "a\nb".lines(chomp: nil) }; e { "a\nb".lines(foo: 1) }; e { "a\nb".lines(1) }; e { "a\nb".lines("a", "b") }; e { "".lines(1) }; e { "a\nb".each_line(1) }; e { "a\nb".each_line(1) {} }; e { s = "a\nb"; s.each_line(nil) { |l| p l.equal?(s) }.equal?(s) }
+e { "a\n\nb".encode("UTF-16LE").lines("".encode("UTF-16LE")).map(&:bytes) }; e { "a\nb".encode("UTF-16LE").lines.map(&:bytes) }; e { "a\nb".encode("UTF-16LE").lines("\n") }
+# others
+e { s = "a".freeze; s.scrub!.equal?(s) }; e { "\xff".freeze.scrub! }; e { s = +"a"; s.scrub!.equal?(s) }; e { "".freeze.scrub! }; e { "a".freeze.scrub!(1) }; e { "a".scrub(1) }; e { "\xff".scrub(1) }; e { "\xff".scrub(nil) }; e { "\xff".scrub { nil } }; e { "\xff".scrub { 1 } }; e { "\xff".scrub("あ".encode("EUC-JP")) }; e { "abc\u3042\x81".scrub("*") { "z" } }
+e { s = +""; s.succ!.equal?(s) }; e { "".freeze.succ! }; e { s = +""; s.next! }
+a = "lit"; e { (+a).equal?(a) }; e { b = :s.to_s; (+b).equal?(b) }; e { a << "x"; a }; e { (+"q").equal?("q") }; e { b = 1.to_s; (+b).equal?(b) }; e { :abc.name.equal?(:abc.name) }; e { :abc.name.frozen? }; e { :abc.name.encoding }; e { :"あ".name.equal?(:"あ".name) }; e { nil.to_s.equal?(nil.to_s) }; e { "abc".to_sym.name.equal?(:abc.name) }
+class Pro; def pub = 1; def pro = 2; def pri = 3; protected :pro; private :pri; def t = [self].map(&:pro); def u = [self].map(&:pri); end
+e { [Pro.new].map(&:pub) }; e { Pro.new.t }; e { Pro.new.u }; e { :pro.to_proc.call(Pro.new) }; e { :nope.to_proc.call(1) }; e { :to_s.to_proc.call }; e { :to_s.to_proc.arity }; e { :to_s.to_proc.lambda? }; e { :to_s.to_proc.parameters }; e { :+.to_proc.call(1, 2) }; e { :to_s.to_proc.inspect[/Proc|lambda|to_s/] }; e { :to_s.to_proc.frozen? } ; e { :to_s.to_proc.source_location }; e { :each.to_proc.call([1,2]) { |x| p x } }
+# upto
+[["a", "e"], ["9", "11"], ["25", "5"], ["09", "11"], ["Zzz", "AAAa"], ["a", "a"], ["b", "a"], ["", ""], ["", "a"], ["a", ""], ["a8", "b6"], ["\u{3b1}", "\u{3b4}"], ["あ", "お"], ["y", "ab"], ["1.48", "1.55"], ["a", "\u3042"], ["\u3041", "\u3043"], ["0", "A"], ["9", "a"], ["-1", "1"], ["a.b", "a.d"], ["\x7f", "\x80"], ["99999999999999999998", "100000000000000000001"], ["1", "a1"]].each { |x, y| e { r = []; x.upto(y) { |q| r << q; break if r.size > 40 }; [r.size, r.first(3), r.last] }; e { r = []; x.upto(y, true) { |q| r << q; break if r.size > 40 }; [r.size, r.first(3), r.last] } }
+e { "a".upto("c").size }; e { "a".upto(1) {} }; e { "1".upto("3").map(&:encoding) }; e { "a".encode("EUC-JP").upto("b".encode("EUC-JP")).map(&:encoding) }; e { ("a".."c").step(2).to_a }; e { "\u07ff".succ }; e { "\u9995".succ }
+class SubS < String; end; e { SubS.new("a").upto("c").map(&:class) }; e { SubS.new("aa").upto("ac").map(&:class) }; e { SubS.new("a").upto("c") {}.class }
+e { ("a".."zz").include?("b!") }; e { ("a".."\u9995").include?("b") }; e { ("a".."c").include?("bb") }; e { ("a".."c") === "bb" }
+# crypt
+e { "secret".crypt("ab") }; e { "".crypt("aA") }; e { "mypassword".crypt("a./") }; e { "L_ongerthan8".crypt("zz") }; e { "a\0b".crypt("ab") }; e { "a".crypt("a") }; e { "a".crypt("a\0") }; e { "a".crypt("") }; e { "a".crypt(1) }; e { "a".crypt(Late.new("aa")) }; e { SubS.new("a").crypt("aa").class }; e { "a".crypt("aa").encoding }; e { "あいう".crypt("x/") }; e { "a".crypt(SubS.new("ab")).class }
+e { "secret".crypt("_J9..rasm") }; e { "a".crypt("**") }; e { "a".crypt("a:") }; e { "a".crypt("\xff\xff") }; e { "a".crypt("ab".encode("UTF-16LE")) }
+# interpolation
+class Integer; def to_s(*) = "I"; end; e { "#{1}" }; e { "#{1}x#{2**70}" }; class Float; def to_s = "F"; end; e { "#{1.5}" }; class Symbol; def to_s = "S"; end; e { "#{:a}" }; class NilClass; def to_s = "N"; end; e { "a#{nil}" }; class TrueClass; def to_s = 5; end; e { "#{true}"[0, 7] }; class String; def to_s = "Q"; end; e { "#{"z"}" }
+
+### pack_pointers_and_positions
+%w[^ * # [ ] @ !].each { |c| p [c].pack("H"), [c].pack("h"), [c+c].pack("H2") }
+("0".."z").each { |c| print [c].pack("H").unpack1("C"), " ", [c].pack("h").unpack1("C"), "," }
+p ["abc"].pack("H5"), ["abc"].pack("h9"), ["1010"].pack("b9"), ["1010"].pack("B20"), [""].pack("H3"), [nil].pack("H3")
+p [1,2,3].pack("CX*C"), [1,2].pack("C@*C"), [1,2].pack("C@5C"), [1,2].pack("C@C")
+def e; p yield; rescue => x; p x.class, x.message; end
+e { "abcdef".unpack("CCX*C") }; e { "abcd".unpack("C2X*C") } ; e { "abc".unpack("C3X*C") }; e { "abcdef".unpack("C@*C") }; e { "abcdef".unpack("C@C") }
+e { "abcdef".unpack("C@2C", offset: 2) }; e { "abcdef".unpack("CX2C", offset: 2) }; e { "abcdef".unpack("C@*C", offset: 2) }; e { "abcdef".unpack("Cx*C") }
+s = "hello"; x = [s].pack("p"); e { x.size }; e { x.unpack("p") }; e { x.unpack1("p").equal?(s) }; e { x.dup.unpack("p") }; e { String.new(x).unpack("p") }; e { (x+"").unpack("p") }; e { x.b.unpack("p") }; e { x.byteslice(0,8).unpack("p") }
+e { x.instance_variables }; e { [s, nil].pack("p*").unpack("p*") }; e { [s, nil].pack("p*").unpack("P3") }; e { ["a\0b"].pack("P3").unpack("P3") }; e { ["a\0b"].pack("P3").unpack("p") }; e { ["a\0b"].pack("P").unpack("P*") }; e { ["ab"].pack("P3") }; e { [nil].pack("P").unpack("P") }
+e { "12345678".unpack("p") }; e { "1234".unpack("p") }; e { "1234".unpack("P") }; e { ("\0"*8).unpack("p") }; e { [1].pack("p") }; e { [s].pack("p").frozen? }; e { [].pack("p") }; e { [s,s].pack("p2").unpack("p*") }; e { [s].pack("p", buffer: +"abcdefgh").unpack("x8p") }; e { x.unpack("P*") } ; e { x.unpack("P2").first.encoding }; e { [s].pack("P0").size }; e { [s].pack("P*").size }; e { ["あ"].pack("p").unpack1("p").encoding }
+y = [s].pack("p"); s << " world" * 100; e { y.unpack("p") }
+y = +"abcdefgh"; y.replace(x); e { y.unpack("p") }; e { Marshal.load(Marshal.dump(x)).unpack("p") }
+
+### string_changed_in_block
+def e; r = yield; p r; rescue Exception => x; puts "#{x.class}: #{x.message}"; end
+[" ", "b", /b/, "", //, / /, nil].each { |q| [0, 2].each { |l| e { s = +"a b c b d"; r = []; s.split(q, l) { |x| r << x; s << "x" }; r } } }
+e { s = +"abc"; s.each_grapheme_cluster { s << "x" }; s }; e { s = +"abc"; s.each_codepoint { |c| s << "x" if s.size < 6 }; s }; e { s = +"a\nb"; s.lines { s.clear } }; e { s = +"a\nb"; s.each_line { s.clear } }; e { s = +"a\n\nb"; s.each_line("") { s.clear } }
+e { "hello".sub(/l/) { "x" =~ /x/; "y" }; $~ }; e { "hello".gsub(/l/) { "x" =~ /x/; "y" }; $~ }; e { "hello".sub!(/l/) { "x" =~ /x/; "y" }; $~ }; e { "hello".sub(/z/) { 1 }; $~ }; e { "hello".sub("l", "l" => 5) }; e { "hello".sub(/(l)/, Hash.new { |_, k| k * 2 }) }
+e { "hello".sub(1) }; e { "hello".sub(/l/) }; e { "hello".sub!(/l/) }; e { "hello".sub!(/l/, 1) }; e { "hello".freeze.sub!(/z/, "a") }; e { "hello".freeze.sub!(/z/) { } }; e { "hello".freeze.gsub!(/z/, "a") }; e { "hello".sub!(nil, "a") }; e { "hello".sub!(/l/, nil) }
+class S2 < String; end; e { S2.new("hello").sub(/l/) { 1 }.class }; e { S2.new("hello").sub(/l/, "x").class }; e { S2.new("hello").sub!(/l/) { 1 }.class }; e { "h\u3042".sub(/h/) { "\xff".b } }; e { "h\u3042".sub(/h/) { "\u3042".encode("EUC-JP") } }; e { "hx".sub(/h/) { "\u3042".encode("EUC-JP") }.encoding }; e { "hx".sub(/x/) { "\xff".b }.encoding }; e { "hx".gsub(/x/) { "\xff".b }.encoding }; e { "hx".gsub(/h/) { "\xff".b }.encoding }; e { "hx".b.sub(/h/) { "あ" }.encoding }
+e { "あい".sub("い") { |m| m * 2 } }; e { "あい".sub(/$/) { "x" } }; e { "".sub(/^/) { "x" } }; e { "a.b".sub(".") { "x" } }; e { "abc".gsub(/b/, "b" => nil) }; e { "abc".gsub(/[ac]/, "a" => 1, "c" => :z) }
+module Pre; def to_s = "P"; end; class NilClass; prepend Pre; end; e { "a#{nil}" }; e { [nil].join }; e { nil.to_s }
+e { puts :a, 1, nil }; class Integer; def to_s(*) = "I"; end; e { puts 1 }; e { [1, [2]].join("-") }; e { "a" + 1.to_s }; e { $stdout.print 1, "\n" }; e { String(1) }; e { "%s" % 1 }; e { :"a#{1}" }; e { 1.inspect }; e { [1].inspect }; e { `echo #{1}` }; e { /#{1}/ }; e { $stdout << 1 << "\n"; nil }; e { Array(1).to_s }; e { warn 1 }; e { raise "#{1}" }
+
+### symbol_block_protected
+def e; r = yield; p r; rescue Exception => x; puts "#{x.class}: #{x.message}"; end
+class Pro; def pro = 2; protected :pro; def t = [self].map(&:pro); def u = [self].each(&:pro).size; def v = yield(self); def w = v(&:pro); def x = [self, self].sum(&:pro); def z = :pro.to_proc.call(self); def ok = [self].map { _1.pro }; end
+%i[t u w x z ok].each { |m| e { Pro.new.send(m) } }
+
+### string_positions_checked_first
+class Late; def initialize(v) = @v = v; def to_str = (puts "to_str"; @v); end
+def e; r = yield; p r; rescue Exception => x; puts "#{x.class}: #{x.message}"; end
+e { s = +"abc"; s["x"] = Late.new("q") }; puts 1; e { s = +"abc"; s[5] = Late.new("q") }; puts 2; e { s = +"abc"; s[5, 1] = Late.new("q") };puts 3;  e { s = +"abc"; s[1, -1] = Late.new("q") }; puts 4; e { s = +"abc"; s[5..6] = Late.new("q") }; e { s=+"abc"; s[Object.new]=Late.new("q") }; e { "a,b".split(1) }; e { "a".gsub(nil, "") }; e { "a".scan(1) }; e { "a".gsub(Late.new(1), "") }; e { "abc".gsub(Late.new("b"), "x") }
+
+### literals_and_unary_plus
+def e; r = yield; p r; rescue Exception => x; puts "#{x.class}: #{x.message}"; end
+# literals: when does +@ copy?
+e { a = "l"; [(+a).equal?(a), a.dup.then { (+_1).equal?(_1) }, String.new(a).then { (+_1).equal?(_1) }] }
+e { a = "l"; a << "x"; (+a).equal?(a) }; e { a = "l"; a.setbyte(0, 66); (+a).equal?(a) }; e { a = "l"; a.replace("q"); (+a).equal?(a) }; e { a = "l"; a.size; a.ascii_only?; (+a).equal?(a) }; e { a = "é"; a.size; a.valid_encoding?; (+a).equal?(a) }; e { a = "l"; a.upcase!; (+a).equal?(a) }; e { a = "l"; a.force_encoding("BINARY"); (+a).equal?(a) }; e { a = "l"; a.concat; (+a).equal?(a) }; e { a = "l"; a.clear; (+a).equal?(a) }; e { a = "abc"; a[1] = "z"; (+a).equal?(a) }; e { a = "abc"; a.insert(1, "z"); (+a).equal?(a) }; e { a = "abc"; a.sub!("b", "c"); (+a).equal?(a) }
+e { a = "#{1}"; (+a).equal?(a) }; e { a = "a#{1}"; (+a).equal?(a) }; e { a = :s.to_s; a << "x"; (+a).equal?(a) }; e { a = "x" * 100; (+a).equal?(a) }; e { a = "l"; b = +a; b << "z"; [a, b] }; e { a = 'a' "b"; (+a).equal?(a) }; e { a = <<~X; (+a).equal?(a) }
+  heredoc
+X
+e { a = "l"; (-a).equal?(a) }; e { a = "l"; a.frozen? }; e { a = "\xff"; (+a).equal?(a) }; e { %w[a].then { |x| (+x[0]).equal?(x[0]) } }; e { a = "あ" * 1; 3.times { a.size }; (+a).equal?(a) }; e { a = __FILE__; (+a).equal?(a) }; e { a = "l"; a.encode!("UTF-16LE"); (+a).equal?(a) }; e { a = "l"; a.succ!; (+a).equal?(a) }
+# succ
+["\u07ff", "\uffff", "\u{10ffff}", "\ud7ff", "あ", "ん\u{7f}", "\x7f", "\u0080", "é", "-", "--", "<<koala>>", "***", "\xff".b, "\x00\xff".b, "\xfe".b, "\u07ff\u07ff", "\u00a0\x7f", "\x7f\u07ff", "🎉", "\u{ffff}\u{10ffff}"].each { |s| e { s.succ }; e { s.succ.succ.bytes } }
+["\u07ff", "あ", "\uffff", "\u{ffff}", "\ud7ff", "-", "\u{1ffff}", "\u{10ffff}"].each { |s| %w[UTF-16LE UTF-16BE UTF-32BE UTF-32LE].each { |c| e { s.encode(c).succ.bytes } } }
+["あ", "ん", "ー", "漢", "〜"].each { |s| %w[EUC-JP Shift_JIS].each { |c| e { s.encode(c).succ.bytes }; e { s.encode(c).succ.succ.succ.bytes } } }; e { "\xfe\xfe".dup.force_encoding("EUC-JP").succ.bytes }; e { "\xa1\xfe".dup.force_encoding("EUC-JP").succ.bytes }; e { "\x81\xfc".dup.force_encoding("Shift_JIS").succ.bytes }; e { "\x8f\xa1\xfe".dup.force_encoding("EUC-JP").succ.bytes }; e { "\x8e\xdf".dup.force_encoding("EUC-JP").succ.bytes }; e { "\x81\x30\x81\x30".dup.force_encoding("GB18030").succ.bytes }; e { "\xa1\xfe".dup.force_encoding("GB18030").succ.bytes }; e { "\xff".dup.force_encoding("UTF-8").succ }; e { "a\xff".dup.succ }; e { "\xff\xff".dup.succ.bytes }; e { "あ\xff".succ.bytes }; e { "\xfe".dup.succ.bytes }; e { "\xff-".succ.bytes }
+
+### string_succ_every_character
+# every character: which one follows, alone and after a letter
+require "digest"
+def go(name, all) = puts("#{name} #{all.size} #{Digest::SHA256.hexdigest(all.join("\n"))[0, 16]}")
+chars = [*0..0x31ff, *0xa000..0x10000, *0x1d000..0x1efff, *0x1ff00..0x20100, *0x10ff00..0x10ffff].reject { |c| c.between?(0xd800, 0xdfff) }.map { |c| [c].pack("U") }
+chars.each_slice(0x4000) { |s| go("%05x" % s[0].ord, s.map { |c| c.succ.b }); go("z", s.map { |c| (c + "z").succ.b }); go("Az9", s.map { |c| ("Az9" + c).succ.b }) }
+%w[UTF-8 US-ASCII BINARY ISO-8859-1 ISO-8859-5 ISO-8859-15 Windows-1251 IBM437 EUC-JP Shift_JIS].each { |e| go(e, (0..255).map { |c| [c].pack("C").force_encoding(e).succ.b + "|" + [97, c, 122].pack("C*").force_encoding(e).succ.b }) }
+%w[EUC-JP Shift_JIS EUC-KR Big5 GBK].each { |e| go(e, (0..0xffff).step(7).map { |c| [c].pack("n").force_encoding(e).succ.b }) }
+chars.each_slice(0x10000) { |s| %w[UTF-16LE UTF-32BE].each { |e| go(e, s.map { |c| c.encode(e).succ.b }) } }
+
+### symbol_inspect_encoding
+[:a, :+, :"\u00e9", :"a b", :"", :a?, nil, true, false].each { |x| p x.inspect.encoding, x.to_s.encoding }
+%w[ISO-8859-1 US-ASCII EUC-JP].each { |e| v, $VERBOSE = $VERBOSE, nil; Encoding.default_external = e; [:a, :"\u00e9", :"a b", :"\u00e9 b", nil].each { |x| p [x.inspect.encoding, x.inspect.b] } }
+
+### regexp_options_hash
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+class R2 < Regexp; def initialize(*a, **k) = super; end
+h = {timeout: 3.0}
+t { Regexp.new("a", {foo: 1}) }; t { Regexp.new("a", h) }; t { Regexp.new("a", **h).timeout }; t { Regexp.new("a", **{}) }
+t { R2.new("a", timeout: 2).timeout }; t { R2.new("a", 1, **h).timeout }; t { Regexp.compile("a", timeout: 4).timeout }
+t { Regexp.linear_time?("a", timeout: 1) }; t { Regexp.new("a", 1, {timeout: 1}) }; t { Regexp.new(timeout: 1) }; t { h }
+
+### string_edges
+# text with invalid bytes, other encodings and positions at the ends
+def t; r = begin; yield; rescue Exception => e; "#{e.class}: #{e.message}"; end; p r; end
+%w[À Àb Àc].each { |s| t { s.crypt("ab") }; t { s.crypt("_J9..rasm") } }
+t { s = +"abc"; s[3] = "d"; s }; t { s = +"abc"; s[4] = "d"; s }; t { s = +""; s[0] = "d"; s }; t { s = +""; s[1] = "d"; s }; t { s = +"abc"; s[-4] = "d"; s }
+t { s = +"abc"; s[3, 1] = "d"; s }
+[/b/, "b"].each { |r| [-3, -2, -1, -4, 0, 1, 2, 3, 4].each { |i| t { "abc".match?(r, i) }; t { :abc.match?(r, i) }; t { r.match?("añb", i) } if Regexp === r } }
+t { "abc".match?(/b/, nil) }; t { "abc".match?(/b/, "x") }; t { /a/.match?(nil, 1) }; t { /a/.match?(nil, "x") }; t { "a".match?(/a/, 1.9) }; t { "a".match? }; t { "a".match?(/a/, 1, 2) }; t { /a/.match? }
+%w[NC NN Na @2C w C@ x2C qqC U mC pC].each { |f| t { "ab".unpack1(f) }; t { "ab".unpack(f) }; t { a = []; "ab".unpack(f) { |x| a << x }; a } unless f == "pC" }
+t { "".unpack("@") }; t { "ab".unpack("a^") }; t { "ab".unpack("@") }
+t { "\x8f\xaa\xc4".dup.force_encoding("EUC-JP").upcase(:turkic).b }
+t { "\x81\x30\x81\x30i".dup.force_encoding("GB18030").upcase(:turkic).b }
+t { "\x00\x00\x11\x00i\x00\x00\x00".dup.force_encoding("UTF-32LE").upcase(:turkic).b }
+t { "\x00\x00\x11\x00i\x00\x00\x00".dup.force_encoding("UTF-32LE").upcase(:ascii).b }
+t { "Привет".encode("Windows-1251").upcase.encode("UTF-8") }
+t { "straße ñ".encode("ISO-8859-1").upcase.encode("UTF-8") }
+t { "ßi".encode("UTF-16LE").upcase(:ascii).encode("UTF-8") }
+t { x = "É".encode("Windows-1252"); [x.casecmp?("é".encode("Windows-1252")), x.casecmp("é".encode("Windows-1252"))] }
+t { s = "b".dup.prepend("a".encode("US-ASCII")); [s, s.encoding] }
+t { s = "".dup.prepend("a".encode("US-ASCII")); [s, s.encoding] }
+t { s = "b".encode("US-ASCII").prepend("é"); [s, s.encoding] }
+t { "a".encode("UTF-16LE").ljust(1).b }; t { "a".encode("UTF-16LE").ljust(3).b }; t { "a".encode("UTF-16LE").center(4, "b") }; t { "a".rjust(2, "") }; t { "a".encode("UTF-32BE").rjust(3).b }
+t { "\xffabca".sub("a", "y") }; t { "\xffabca".gsub("a", "y") }; t { s = +"\xffabca"; s.gsub!("a") { "z" }; s }; t { s = +"\xffabca"; s.sub!("a", "\\0\\0"); s }; t { "\xffabca".gsub("a", { "a" => "h" }) }; t { "\xffa".sub(/a/, "") }; t { "a\xff".sub("\xff", "") }; t { "a\xffb".gsub("\xff", "") }
+t { "\xffabca".index("a") }; t { "\xffabca".match("a") }; t { "\xffabca".scan("a") }; t { "\xffab".partition("a") }; t { "\xffab".rpartition("a") }; t { "\xffab".split("a") }; t { "\xffab" =~ /a/ }; t { "\xffab".match?("a") }; t { "\xe3a\x81".sub("a", "") }; t { "é".sub("\xa9", "x") };t { "éa".gsub("\xc3", "x") }
+["a\xff\xa1", "a\xa1\xa1", "\xa1\xa1", "é\xa1", "a\xe3\x81", "é", "a\xf0\x9f\x98", "a\xc3\xa9\xa9", "\xff", "a\xff\xff", "a\xf0\x9f\x98\x80\x80\x80"].each { |s| t { s.chop }; t { s = s.dup; s.chop!; s } }
+[-5, -4, 4, 5].each { |i| t { (+"abc").insert(i, "x") } }
+t { "a" * -1 }; t { [nil].pack("N") }; t { [nil].pack("C") }; t { [nil].pack("U") }; t { [nil].pack("w") }; t { [nil].pack("e") }; t { ["a"].pack("N") }
+%w[to_i hex oct to_f to_c].each { |m| t { "12".encode("UTF-16LE").send(m) }; t { "12".encode("UTF-32BE").send(m) }; t { "12\xff".send(m) }; t { "\xff".send(m) } }
+
+### string_case_every_character
+require "digest"
+[*0..0x2fff, *0xa000..0xd7ff, *0xf900..0x1ffff].each_slice(0x1000) { |s| t = s.map { |c| [c].pack("U") }
+  puts "%x %s" % [s[0], [[:upcase], [:downcase], [:swapcase], [:capitalize], [:downcase, :fold], [:upcase, :turkic], [:downcase, :turkic], [:swapcase, :turkic], [:capitalize, :turkic]].map { |m| Digest::SHA256.hexdigest(t.map { |c| c.send(*m) }.join(" "))[0, 8] }.join(" ")] }
+%w[1 2 3 4 5 6 7 8 9 10 11 13 14 15 16].map { "ISO-8859-#{_1}" }.+(%w[Windows-1250 Windows-1251 Windows-1252 Windows-1254 KOI8-R IBM437 EUC-JP]).each { |e| t = (0..255).map { [_1].pack("C").force_encoding(e) }
+  puts "#{e} #{%i[upcase downcase swapcase capitalize].map { |m| t.map { |c| c.send(m).b rescue "-" }.join(" ").unpack1("H*").then { Digest::SHA256.hexdigest(_1)[0, 8] } }.join(" ")}" }
+
+### interpolation_of_own_to_s_in_a_module
+# the method comes into a module that is there already
+m = Module.new
+Integer.prepend(m)
+def f(x) = "a#{x}b"
+p f(1)
+m.define_method(:to_s) { |*| "L" }
+p f(1), "#{1}", [1].join, f(:a)
+n = Module.new { def to_s = "Later" }
+o = Module.new
+Symbol.prepend(o)
+p f(:a)
+o.include(n)
+p f(:a)
+
+### plus_literal
+def f = +"lit"
+a = f; p a, a.frozen?, a.equal?(+a), f.equal?(f); a << "x"; p a, f
+class String; alias old +@; def +@ = "mine"; end
+p +"a", f
+
+### pack_messages_and_base64
+["a=b", "abcd=ef", "=", "==ab", "a==b", "ab=c", "abc=d", "ab==cd", "abc", "ab", "a", "YWJj=", "YW=Jj", "=YWJj", "Y=WJj", "YWJjZA==YWJj", "a\nb=c"].each { |s| p s.unpack("m"), (s.unpack("m0") rescue $!.message) }
+["a\n^", "^\u3042", "^\0", "^\xff", "^\"\t", "^\\\n", "\u3042", "^\e\\"].each { |f| p(([1].pack(f) rescue $!.message)); p(("a".unpack(f) rescue $!.message)) }
+[2**64, 2**63, 2**32, -1, -2**70].each { |n| p(([n].pack("U") rescue $!.message)) }
+["", "abc"].each { |s| ["@", "@ ", "a@", "a@a", "@1a", "@*a"].each { |f| p((s.unpack(f) rescue $!.message)) } }
+%i[upcase downcase swapcase capitalize].each { |m| ["\x81a", "\xe3\x81A"].each { |s| p((s.send(m, :ascii) rescue $!.message)); %w[US-ASCII UTF8-MAC EUC-JP].each { |e| x = s.dup.force_encoding(e); p((x.send(m) rescue $!.message), (x.send(m, :ascii) rescue $!.message)) } } }

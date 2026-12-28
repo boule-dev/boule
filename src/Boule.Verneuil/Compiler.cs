@@ -3050,7 +3050,7 @@ sealed partial class Fn
                 }
                 var enc = EncodingOf(x);
                 K(x.unescaped);
-                if (enc == "UTF-8")
+                if (enc == "UTF-8" && (x.Flags & StringFlags.MUTABLE) == 0) // # frozen_string_literal: false
                     R("StrLit");
                 else
                 {
@@ -3061,14 +3061,16 @@ sealed partial class Fn
             case SymbolNode x:
                 Sym(Nm(x));
                 break;
-            case InterpolatedStringNode { parts: [StringNode first, ..] } x // "a" "b" under # frozen_string_literal: true
-                when (x.Flags & InterpolatedStringNodeFlags.FROZEN) != 0
-                    && x.parts.All(q => q is StringNode && q.Flags == first.Flags):
+            case InterpolatedStringNode { parts: [StringNode first, ..] } x // "a" "b"
+                when x.parts.All(q => q is StringNode && q.Flags == first.Flags):
                 E(
                     new StringNode
                     {
                         Line = x.Line,
-                        Flags = first.Flags | StringFlags.FROZEN,
+                        Flags =
+                            first.Flags
+                            | ((x.Flags & InterpolatedStringNodeFlags.FROZEN) != 0 ? StringFlags.FROZEN : 0)
+                            | ((x.Flags & InterpolatedStringNodeFlags.MUTABLE) != 0 ? StringFlags.MUTABLE : 0),
                         unescaped = x.parts.SelectMany(q => ((StringNode)q).unescaped).ToArray(),
                     }
                 );
@@ -3338,6 +3340,8 @@ sealed partial class Fn
                 Case(x);
                 break;
             case CallNode x:
+                if (x is { name: "+@", receiver: StringNode { Flags: var flags } literal } && (flags & StringFlags.FROZEN) == 0)
+                    literal.Flags |= StringFlags.MUTABLE; // then String#+@ returns it instead of a copy
                 CallE(x);
                 break;
             case YieldNode x:

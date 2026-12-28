@@ -812,8 +812,7 @@ public static partial class RT
                 enc = shown.Enc;
                 return NameText.Name(shown);
             case RSymbol y:
-                if (!IsWritable(y))
-                    enc = InspectEncoding;
+                enc = IsWritable(y) ? y.Text?.Enc ?? (System.Text.Ascii.IsValid(y.Name) ? REnc.Ascii : REnc.Utf8) : InspectEncoding;
                 return InspectSymbol(y);
             case RArray a:
             {
@@ -1153,6 +1152,8 @@ public static partial class RT
                     copy[n] = x;
         }
         Finalizers.Copy(from.O, to);
+        if (to is RString text)
+            PackedPointers.Copy((RString)from.O, text);
         Initialize(to, from, clone, freeze);
         return to;
     }
@@ -1296,6 +1297,8 @@ public static partial class RT
         D1(prim, "settled", (s, a) => a.O is RString text ? text.Settled : a);
         D1(prim, "shared?", (s, a) => ((RString)a.O).Settled != a.O);
         DA(prim, "replace_settled", 3, 3, (s, b, a) => ((RString)a[0].O).TryReplace((RString)a[1].O, (RString)a[2].O));
+        D1(prim, "pattern", (s, a) => PatternOf(a));
+        D1(prim, "text_or_regexp", (s, a) => a.O is RRegexp ? a : TryStrItself(a) ?? throw NoPattern(a));
         D1(prim, "ary", (s, a) => ToAry(a));
         D1(prim, "hash", (s, a) => ToHash(a));
         D1(prim, "try_ary", (s, a) => TryAry(a) is { } x ? x : Nil);
@@ -2055,7 +2058,7 @@ public static partial class RT
         D0(CNil, "to_i", s => 0L);
         D0(CNil, "to_f", s => 0.0);
         D0(CNil, "to_h", s => new RHash());
-        D0(CNil, "inspect", s => V("nil"));
+        D0(CNil, "inspect", s => AsciiStr("nil"));
         D1(CNil, "&", (s, a) => false);
         D1(CNil, "|", (s, a) => Truthy(a));
         Also(CNil, "|", "^");
@@ -2064,7 +2067,7 @@ public static partial class RT
             bool t = c == CTrue;
             var name = Frozen(new RString(t ? "true" : "false") { Enc = REnc.Ascii });
             D0(c, "to_s", s => name);
-            D0(c, "inspect", s => V(t ? "true" : "false"));
+            D0(c, "inspect", s => AsciiStr(t ? "true" : "false"));
             D1(c, "&", (s, a) => t && Truthy(a));
             D1(c, "|", (s, a) => t || Truthy(a));
             D1(c, "^", (s, a) => t ^ Truthy(a));
@@ -2532,6 +2535,11 @@ public static partial class RT
     {
         var T = CString;
         D1(T, "__rx", (s, a) => ToRx(a));
+        D0(T, "__need_valid", s =>
+        {
+            NeedValid(S(s));
+            return Nil;
+        });
         DN(T, "__at", (s, b, a) => RxMatch((RRegexp)a[0].O, S(s), (int)a[1].N) is { } m ? m : Nil);
         D1(T, "__prev", (s, a) => (long)S(s).PrevChar((int)a.N));
         D1(T, "__boff", (s, a) => (long)S(s).ByteOff((int)a.N));
@@ -2540,8 +2548,8 @@ public static partial class RT
         UseMatchOfCaller(T, "__at");
         D1(T, "=~", (s, a) => a.O is RString ? throw Err(CTypeError, "type mismatch: String given") : MatchForCaller(a, s));
         TakeCellOfCaller(T, "=~");
-        DN(T, "match?", (s, b, a) =>
-            Send(a[0].O is RString q ? Warned(NewRegexp(q, 0)) : a[0], "match?", [s, .. a[1..]])
+        DA(T, "match?", 1, 2, (s, b, a) =>
+            Send(PatternOf(a[0]), "match?", [s, .. a[1..]])
         );
         DN(T, "__gs", (s, b, a) =>
         {
@@ -2631,17 +2639,12 @@ public static partial class RT
     {
         var Y = CSymbol;
         D0(Sing(Y), "all_symbols", s => new RArray([.. RSymbol.All.Select(x => (Value)x)]));
-        D0(Y, "to_s", s => SymStr((RSymbol)s.O));
-        D0(Y, "name", s =>
-        {
-            var n = SymStr((RSymbol)s.O);
-            n.Frozen = true;
-            return n;
-        });
+        D0(Y, "to_s", s => SymStr((RSymbol)s.O).AsLiteral());
+        D0(Y, "name", s => ((RSymbol)s.O).Shown);
         D0(Y, "to_sym", s => s);
         Also(Y, "to_sym", "intern");
         DefOwn(Y, "to_proc", new Scoped(0, 0, (active, s, b, a) => CodeProc.FromSym(ToS(s), active)));
-        D0(Y, "inspect", s => V(BuiltinInspect(s)));
+        D0(Y, "inspect", s => InspectContainer(s));
         D0(Y, "length", s => (long)SymStr((RSymbol)s.O).Chars());
         D0(Y, "size", s => (long)SymStr((RSymbol)s.O).Chars());
         D0(Y, "hash", s => (long)HashOf(s));

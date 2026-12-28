@@ -234,6 +234,21 @@ public sealed class RSymbol : RBasic
         Frozen = true;
     }
 
+    RString shown;
+
+    /// <summary>What Symbol#name returns, always the same object.</summary>
+    internal RString Shown
+    {
+        get
+        {
+            if (Volatile.Read(ref shown) is { } known)
+                return known;
+            var name = RT.SymStr(this);
+            name.Frozen = true;
+            return Interlocked.CompareExchange(ref shown, name, null) ?? name;
+        }
+    }
+
     static readonly System.Collections.Concurrent.ConcurrentDictionary<string, RSymbol> t = new();
 
     [CompiledCode(1)]
@@ -283,6 +298,9 @@ public sealed class RRegexp : RObject
 
     /// <summary>Whether it can only be applied to text in Enc, or to ASCII</summary>
     public bool IsFixed;
+
+    /// <summary>Made from a String that is to be found as it is, also in text with invalid bytes</summary>
+    internal bool IsText;
 
     public RRegexp(Rx x)
         : base(CRegexp)
@@ -1363,7 +1381,11 @@ public sealed class CodeProc : BN
     Refinements active; // for a symbol where refinements are
 
     [MethodImpl(256)]
-    Code Target(Value r) => active == null ? Look(site, r) : LookOn(site, r, active, null);
+    Code Target(Value r)
+    {
+        var m = active == null ? Look(site, r) : LookOn(site, r, active, null);
+        return m.V == Vis.Protected ? NotCallable(r, site.Name, m) : m;
+    }
 
     (Value, Value[]) Split(Value[] a)
     {
@@ -3565,6 +3587,8 @@ public static partial class RT
         else if (n == "freeze")
             freezeDefined = true;
         Invalidate(n == "method_missing" ? null : n);
+        if (n == "to_s" && (k.IsMod || HasPlainToS(k)))
+            LookForOwnToS();
     }
 
     /// <summary>From now on, compiled code calls the methods for operators on numbers and arrays.</summary>
@@ -3572,6 +3596,24 @@ public static partial class RT
     {
         BopRedef = true;
         Refinements.NoteOperators();
+    }
+
+    /// <summary>Whether an object of a class whose to_s Boule normally does not call has got another one.</summary>
+    static bool ownToS;
+
+    static RClass[] WithPlainToS => [CInteger, CFloat, CSymbol, CNil, CTrue, CFalse];
+    static Code[] plainToS; // Boule's own methods
+
+    static bool HasPlainToS(RClass c) => Array.IndexOf(WithPlainToS, c) >= 0;
+
+    /// <summary>After a to_s has come or gone in one of these classes or in a module, or a module has got into another.</summary>
+    static void LookForOwnToS()
+    {
+        if (ownToS || plainToS == null)
+            return;
+        var classes = WithPlainToS;
+        for (int i = 0; i < classes.Length; i++)
+            ownToS |= classes[i].Find("to_s") != plainToS[i];
     }
 
     static bool eqRedefined,
@@ -3582,8 +3624,9 @@ public static partial class RT
     /// <summary>Forgets what the prelude has defined.</summary>
     public static void ForgetRedefined()
     {
-        BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = false;
+        BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = ownToS = false;
         stringFreeze = CString.M["freeze"];
+        plainToS = Array.ConvertAll(WithPlainToS, c => c.Find("to_s"));
     }
 
     static Code stringFreeze; // Boule's own String#freeze
@@ -4040,10 +4083,10 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static Value StrLitIn(byte[] b, string enc) =>
-        new RString(b.AsSpan().ToArray()) { Enc = REnc.Find(enc) ?? REnc.Utf8 };
+        new RString(b.AsSpan().ToArray()) { Enc = enc == "UTF-8" ? REnc.Utf8 : REnc.Find(enc) ?? REnc.Utf8 };
 
     [CompiledCode(1)]
-    public static Value StrLit(byte[] b) => new RString(b.AsSpan().ToArray());
+    public static Value StrLit(byte[] b) => new RString(b.AsSpan().ToArray()).AsLiteral();
 
     [CompiledCode(1)]
     public static Value StrCat(Value[] p)
@@ -4058,6 +4101,7 @@ public static partial class RT
                 Part(s, r);
             else if (
                 v.O == null
+                && !ownToS
                 && System.Buffers.Text.Utf8Formatter.TryFormat(v.N, digits, out int n)
             )
                 s.Append(digits[..n]);
@@ -4751,7 +4795,7 @@ public static partial class RT
     static readonly ConcurrentDictionary<string, RString> shared = new();
 
     [CompiledCode(15)]
-    public static Value FileLit(string s) => new RString(s);
+    public static Value FileLit(string s) => new RString(s).AsLiteral();
 
     [CompiledCode(1)]
     public static void AliasM(Code from, string n, string o) => Alias(DefineeOf(from), n, o);

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text;
+using Characters = Boule.Loupe.CSet;
 
 namespace Boule.Runtime;
 
@@ -117,19 +118,17 @@ public static partial class RT
         });
         D1(c, "casecmp", (s, a) =>
         {
-            var (str, o) = Together(s, a);
-            if (REnc.Compatible(str, o) == null)
+            if (TryStrItself(a) is not { } other)
                 return Nil;
-            return (long)
-                Math.Sign(AsciiCase(str, false).Sp.SequenceCompareTo(AsciiCase(o, false).Sp));
+            var (str, o) = Together(s, other);
+            return REnc.Compatible(str, o) == null ? Nil : (long)Math.Sign(AsciiCase(str, false).Sp.SequenceCompareTo(AsciiCase(o, false).Sp));
         });
         D1(c, "casecmp?", (s, a) =>
         {
-            var (str, o) = Together(s, a);
-            if (REnc.Compatible(str, o) == null)
+            if (TryStrItself(a) is not { } other)
                 return Nil;
-            return ChangeCase(str, Case.Fold, [])
-                .Sp.SequenceEqual(ChangeCase(o, Case.Fold, []).Sp);
+            var (str, o) = Together(s, other);
+            return REnc.Compatible(str, o) == null ? Nil : ChangeCase(str, Case.Fold, []).Sp.SequenceEqual(ChangeCase(o, Case.Fold, []).Sp);
         });
 
         // ---- building
@@ -138,7 +137,7 @@ public static partial class RT
         {
             long n = ToLong(a);
             if (n < 0)
-                throw Err(CArgumentError, "argument must be non-negative");
+                throw Err(CArgumentError, "negative argument");
             var str = S(s);
             if (n * (double)str.L > int.MaxValue - 100)
                 throw Err(CArgumentError, "argument too big");
@@ -215,7 +214,7 @@ public static partial class RT
             if (a.Length == 0)
                 return s;
             var before = a.Length == 1 ? ToStr(a[0]) : Joined(str, Array.ConvertAll(a, x => (Value)ToStr(x)));
-            str.Update(str => Concat(before, str));
+            str.Update(str => Spliced(str, 0, 0, before));
             return s;
         });
         DA(c, "insert", 2, 2, (s, b, a) =>
@@ -227,7 +226,7 @@ public static partial class RT
             {
                 int n = str.Chars();
                 if (i > n || i < -n - 1)
-                    throw Err(CIndexError, $"index {i} out of string");
+                    throw Err(CIndexError, $"index {(i < 0 ? i + 1 : i)} out of string");
                 return Spliced(str, str.ByteOff((int)(i < 0 ? i + n + 1 : i)), 0, t);
             });
             return s;
@@ -253,7 +252,7 @@ public static partial class RT
         D0(c, "undump", s => Undump(S(s)));
         foreach (var n in new[] { "to_sym", "intern" })
             D0(c, n, s => ToSymbol(S(s)));
-        D0(c, "+@", s => ((RString)s.O).IsFrozen ? S(s).Copy() : s);
+        D0(c, "+@", s => ((RString)s.O).IsFrozen || ((RString)s.O).IsUntouchedLiteral ? S(s).Copy() : s);
         foreach (var n in new[] { "-@", "dedup" })
             D0(c, n, Interned(s =>
             {
@@ -439,11 +438,24 @@ public static partial class RT
         DA(c, "__aset", 2, 3, (s, b, a) =>
         {
             var str = Mut(s);
-            var t = ToStr(a[^1]);
             var result = a[^1];
             a = [.. a];
             bool plain = Settle(a);
-            str.Update(str =>
+            // as in CRuby, to_str comes after all checks but that of a number that is too big
+            if (result.O is not RString)
+                Place(str.Settled, early: true);
+            var t = ToStr(result);
+            str.Update(
+                str =>
+                {
+                    var (at, length) = Place(str);
+                    return Spliced(str, at, length, t);
+                },
+                plain
+            );
+            return result;
+
+            (int At, int Length) Place(RString str, bool early = false)
             {
                 long i,
                     n = 1;
@@ -455,14 +467,12 @@ public static partial class RT
                     if (n < 0)
                         throw Err(CIndexError, $"negative length {n}");
                     if (i > len || i < -len)
-                        throw Err(CIndexError, $"index {i} out of string");
+                        return early ? default : throw Err(CIndexError, $"index {i} out of string");
                 }
                 else if (a[0].O is RString f)
                 {
                     int at = str.Find(f, 0);
-                    if (at < 0)
-                        throw Err(CIndexError, "string not matched");
-                    return Spliced(str, at, f.L, t);
+                    return at < 0 ? throw Err(CIndexError, "string not matched") : (at, f.L);
                 }
                 else if (a[0].O is RRange r)
                 {
@@ -473,16 +483,15 @@ public static partial class RT
                 else
                 {
                     i = ToLong(a[0]);
-                    if (i >= len && !(i == 0 && len == 0) || i < -len)
-                        throw Err(CIndexError, $"index {i} out of string");
+                    if (i > len || i < -len)
+                        return early ? default : throw Err(CIndexError, $"index {i} out of string");
                 }
                 if (i < 0)
                     i += len;
                 int from = str.ByteOff((int)i),
                     to = str.ByteOff((int)Math.Min(i + n, len));
-                return Spliced(str, from, to - from, t);
-            }, plain);
-            return result;
+                return (from, to - from);
+            }
         });
         D1(c, "include?", (s, a) =>
         {
@@ -580,14 +589,19 @@ public static partial class RT
             if (a.Length > 1)
                 throw ArgErr(a.Length, "0..1");
             var sep = a.Length > 0 ? a[0] : GvGet("$/");
-            return new RArray(
-                Lines(
-                        S(s),
-                        sep.IsNil ? null : ToStr(sep),
-                        opt != null && opt.Try(RSymbol.Get("chomp"), out var ch) && Truthy(ch)
-                    )
-                    .ToArray()
-            );
+            var chomp = Nil;
+            if (opt != null)
+                foreach (var (k, v) in opt.Items())
+                    chomp = k.O == RSymbol.Get("chomp") ? v : throw Err(CArgumentError, $"unknown keyword: {Inspect(k)}");
+            if (sep.IsNil)
+                return new RArray([s]);
+            var str = S(s);
+            if (str.L == 0)
+                return new RArray();
+            var t = ToStr(sep);
+            if (a.Length > 0)
+                REnc.Need(str, t);
+            return new RArray([.. t.L == 0 ? Paragraphs(str, Truthy(chomp)) : Lines(str, t, Truthy(chomp))]);
         });
 
         // ---- changing
@@ -618,8 +632,15 @@ public static partial class RT
             }
             return s.New(r);
         });
-        Bang(c, "succ", 0, 0, (s, a) => Succ(s));
-        Bang(c, "next", 0, 0, (s, a) => Succ(s));
+        foreach (var n in new[] { "succ", "next" })
+        {
+            D0(c, n, s => Succ(S(s)) ?? S(s).Copy());
+            D0(c, n + "!", s =>
+            {
+                Mut(s).Update(Succ);
+                return s;
+            });
+        }
         foreach (
             var (n, l, r) in new[]
             {
@@ -641,7 +662,13 @@ public static partial class RT
         {
             if (s.L == 0)
                 return null;
-            int p = s.PrevChar(s.L);
+            int p = s.L - 1;
+            if (s.Enc.Kind == REnc.Shape8.Utf8)
+                // all bytes that only continue a character go with what is before them, even if they are too many
+                while (p > 0 && (s.B[p] & 0xC0) == 0x80)
+                    p--;
+            else
+                p = s.PrevChar(s.L);
             if (s.Enc.AsciiCompatible)
             {
                 if (s.B[s.L - 1] == '\n' && s.L > 1 && s.B[s.L - 2] == '\r')
@@ -699,10 +726,10 @@ public static partial class RT
             long radix = a.Length > 0 ? ToLong(a[0]) : 10;
             if (radix < 0 || radix == 1 || radix > 36)
                 throw Err(CArgumentError, $"invalid radix {radix}");
-            return ParseInteger(S(s), (int)radix, false) ?? 0L;
+            return ParseInteger(NeedAscii(S(s)), (int)radix, false) ?? 0L;
         });
-        D0(c, "hex", s => ParseInteger(S(s), 16, false) ?? 0L);
-        D0(c, "oct", s => ParseInteger(S(s), -8, false) ?? 0L);
+        D0(c, "hex", s => ParseInteger(NeedAscii(S(s)), 16, false) ?? 0L);
+        D0(c, "oct", s => ParseInteger(NeedAscii(S(s)), -8, false) ?? 0L);
         D0(c, "to_f", s => ParseFloat(NeedAscii(S(s)), false) ?? 0.0);
         D0(c, "to_c", s => ParseComplex(NeedAscii(S(s)), false));
         D0(c, "__to_c", s => ParseComplex(NoNull(NeedAscii(S(s))), true));
@@ -711,12 +738,19 @@ public static partial class RT
             REnc.Need(S(s), S(a));
             return s;
         });
-        DA(c, "unpack", 1, 2, (s, b, a) => b == null ? Unpack1((RString)s.O, a, false) : Unpack(S(s), a, b, false));
+        DA(c, "unpack", 1, 2, (s, b, a) => b == null ? Unpack1((RString)s.O, a, false) : Unpack(S(s), (RString)s.O, a, b, false));
         DA(c, "unpack1", 1, 2, (s, b, a) => Unpack1((RString)s.O, a));
         D1(c, "crypt", (s, a) =>
         {
-            ToStr(a);
-            throw Err(CNotImpl, "String#crypt is not available");
+            var salt = ToStr(a);
+            var str = S(s);
+            foreach (var t in new[] { str, salt })
+                if (!t.Enc.AsciiCompatible)
+                    throw Err(CArgumentError, $"wide char encoding: {t.Enc.Label}");
+            NoNull(str);
+            if (salt.L < 2 || salt.B[0] == 0 || salt.B[1] == 0)
+                throw Err(CArgumentError, "salt too short (need >=2 bytes)");
+            return new RString(UnixCrypt.Hash(str.Sp, salt.Sp)) { Enc = REnc.Binary };
         });
     }
 
@@ -785,7 +819,7 @@ public static partial class RT
                     REnc.Need(str, t);
                     return str.Sp.StartsWith(t.Sp) && str.OnBoundary(t.L);
                 });
-            var m = MatchAt(x, S(s), 0);
+            var m = MatchAt(x, S(s), 0, 0);
             lastM = m;
             return m != null;
         }
@@ -1072,32 +1106,48 @@ public static partial class RT
 
     static IEnumerable<Value> Lines(RString s, RString sep, bool chomp)
     {
-        if (sep == null)
-        {
-            yield return s.Sub(0, s.L);
-            yield break;
-        }
-        bool para = sep.L == 0;
-        var t = para ? sep.New("\n\n"u8.ToArray()) : sep;
-        if (!s.Enc.AsciiCompatible && t.Ascii)
-            t = Transcode(t, REnc.Utf8, s.Enc, null);
+        var t = !s.Enc.AsciiCompatible && sep.Ascii ? Transcode(sep, REnc.Utf8, s.Enc, null) : sep;
         for (int i = 0; i < s.L; )
         {
             int at = s.Find(t, i),
                 end = at < 0 ? s.L : at + t.L;
             var line = s.Sub(i, end);
-            if (chomp)
-                line = para
-                    ? at < 0
-                        ? line.Sub(0, line.L)
-                        : s.Sub(i, at)
-                    : line.Sub(0, ChompLen(line, sep));
-            yield return line;
+            yield return chomp ? line.Sub(0, ChompLen(line, sep)) : line;
             i = end;
-            // a paragraph ends with two newlines however many follow
-            while (para && i < s.L && s.B[i] == '\n')
-                i++;
         }
+    }
+
+    /// <summary>Lines with "" as the separator. A paragraph ends with two or more newlines, each maybe after a "\r", but only has the first two.</summary>
+    static IEnumerable<Value> Paragraphs(RString s, bool chomp)
+    {
+        long Code(int i) => i < s.L ? One(s, i) : -1;
+        int start = 0, // or -1: between paragraphs
+            afterLine = -1, // the end of the last newline
+            lineEnd = 0; // and where it starts
+        for (int i = 0; i < s.L; )
+        {
+            int text = i;
+            if (Code(i) == '\r') // and one more character, as in CRuby, even if it is not a newline
+                i += s.CharLen(i);
+            bool newline = Code(i) == '\n';
+            i += i < s.L ? s.CharLen(i) : 0;
+            if (!newline)
+            {
+                if (start < 0)
+                    start = text;
+            }
+            else if (start < 0)
+                continue;
+            else if (text == afterLine)
+            {
+                yield return s.Sub(start, chomp ? lineEnd : i);
+                start = -1;
+            }
+            else
+                (afterLine, lineEnd) = (i, text);
+        }
+        if (start >= 0)
+            yield return s.Sub(start, s.L);
     }
 
     static IEnumerable<Value> SplitStr(RString s, Value pat, long lim)
@@ -1181,10 +1231,8 @@ public static partial class RT
 
     static Value Pad(RString s, long width, RString pad, int where)
     {
-        pad ??= AsciiStr(" ");
-        if (pad.L == 0)
-            throw Err(CArgumentError, "zero width padding");
-        var e = REnc.Need(s, pad);
+        var e = pad == null ? s.Enc : pad.L == 0 ? throw Err(CArgumentError, "zero width padding") : REnc.Need(s, pad);
+        pad ??= AsciiStr(" "); // one byte, also for UTF-16
         long n = width - s.Chars();
         if (n <= 0)
             return s.Sub(0, s.L);
@@ -1344,8 +1392,8 @@ public static partial class RT
                     : ascii || how == Case.Fold ? "too many options"
                     : "invalid second argument"
             );
-        if (!s.Valid && !ascii && s.Enc.Unicode)
-            throw Err(CArgumentError, $"input string invalid");
+        if (!s.Valid && !((s.Enc.MaxLength == 1 || ascii && s.Enc == REnc.Utf8) && (!ascii || how is Case.Up or Case.Down)))
+            throw Err(CArgumentError, "input string invalid");
         if (s.Ascii && !turkic && how != Case.Swap)
         {
             var o = new byte[s.L];
@@ -1358,7 +1406,10 @@ public static partial class RT
                 Ascii.ToLower(s.Sp[first1..], o.AsSpan(first1), out _);
             return s.New(o);
         }
-        bool wide = !ascii && !s.Ascii && s.Enc.Unicode;
+        // other encodings than these have only the case of ASCII, as in CRuby
+        var letters = ascii || s.Enc.Unicode ? null : s.Enc.Letters;
+        bool wide = !ascii && (s.Enc.Unicode || letters != null);
+        turkic &= wide;
         var r = new List<byte>(s.L + 8);
         bool first = true;
         for (int i = 0; i < s.L; )
@@ -1366,26 +1417,30 @@ public static partial class RT
             int n = s.CharLen(i);
             bool up = how == Case.Up || how == Case.Capital && first,
                 swap = how == Case.Swap;
-            if (n == 1 && s.B[i] < 0x80 && !turkic)
+            if (!wide && s.Enc.Unicode && !s.Enc.AsciiCompatible && s.Enc.Code(s.B, i, n) is var small && small < 0x80)
+                r.AddRange(s.Enc.Encode(ChangedAscii((byte)small, up, swap)));
+            else if (n == 1 && s.B[i] < 0x80 && !turkic)
+                r.Add(ChangedAscii(s.B[i], up, swap));
+            else if (wide)
             {
-                byte b = s.B[i];
-                bool lower = b is >= (byte)'a' and <= (byte)'z',
-                    upper = b is >= (byte)'A' and <= (byte)'Z';
-                r.Add(lower && (up || swap) || upper && (swap || !up) ? (byte)(b ^ 0x20) : b);
-            }
-            else if (wide || turkic || !s.Enc.AsciiCompatible)
-            {
-                int c = (int)s.Enc.Code(s.B, i, n);
-                foreach (
-                    var x in Cased(
-                        c,
-                        up || swap && !IsUpper(c),
-                        how == Case.Fold,
-                        turkic,
-                        how == Case.Capital && first
-                    )
-                )
-                    r.AddRange(s.Enc.Encode(x) ?? s.B[i..(i + n)]);
+                int c = letters == null ? (int)s.Enc.Code(s.B, i, n) : letters[s.B[i]];
+                var changed =
+                    c < 0 ? []
+                    : turkic && CaseMapping.Turkic(c, up || swap && c == 'i') is { } special ? special
+                    : swap ? CaseMapping.Swap(c)
+                    : how == Case.Fold ? CaseMapping.Fold(c)
+                    : how == Case.Capital && first ? CaseMapping.Title(c)
+                    : up ? CaseMapping.Upper(c)
+                    : CaseMapping.Lower(c);
+                if (letters != null && c == 0x130 && !up && !turkic)
+                    changed = ['i']; // without the dot above, which these encodings do not have
+                if (letters == null)
+                    foreach (var x in changed)
+                        r.AddRange(s.Enc.Encode(x) ?? s.B[i..(i + n)]);
+                else if (c >= 0 && changed.All(x => Array.IndexOf(letters, x) >= 0))
+                    r.AddRange(changed.Select(x => (byte)Array.IndexOf(letters, x)));
+                else
+                    r.Add(s.B[i]);
             }
             else
                 r.AddRange(s.B.AsSpan(i, n));
@@ -1395,133 +1450,175 @@ public static partial class RT
         return s.New(r.ToArray());
     }
 
-    static bool IsUpper(int c) => Rune.IsUpper(new Rune(c));
-
-    static IEnumerable<int> Cased(int c, bool up, bool fold, bool turkic, bool title)
+    static byte ChangedAscii(byte b, bool up, bool swap)
     {
-        if (turkic)
-            switch (c)
-            {
-                case 'i' when up:
-                    return [0x130];
-                case 'I' when !up:
-                    return [0x131];
-                case 0x130 when !up:
-                    return ['i'];
-            }
-        switch (c)
-        {
-            case 0xDF when up:
-                return title ? ['S', 's'] : ['S', 'S'];
-            case 0xDF or 0x1E9E when fold:
-                return ['s', 's'];
-            case 0x130 when !up:
-                return ['i', 0x307];
-            case 0x149 when up:
-                return [0x2BC, 'N'];
-            case >= 0xFB00 and <= 0xFB06 when up || fold:
-                var t = c switch
-                {
-                    0xFB00 => "ff",
-                    0xFB01 => "fi",
-                    0xFB02 => "fl",
-                    0xFB03 => "ffi",
-                    0xFB04 => "ffl",
-                    _ => "st",
-                };
-                return (
-                    fold ? t
-                    : title ? char.ToUpperInvariant(t[0]) + t[1..]
-                    : t.ToUpperInvariant()
-                ).Select(x => (int)x);
-            case 0x3C2 when fold:
-                return [0x3C3];
-            case >= 0x1C4 and <= 0x1CC when title:
-                return
-                [
-                    c <= 0x1C6 ? 0x1C5
-                    : c <= 0x1C9 ? 0x1C8
-                    : 0x1CB,
-                ];
-            case >= 0x1F1 and <= 0x1F3 when title:
-                return [0x1F2];
-        }
-        var r = new Rune(c);
-        return [(up ? Rune.ToUpperInvariant(r) : Rune.ToLowerInvariant(r)).Value];
+        bool lower = b is >= (byte)'a' and <= (byte)'z',
+            upper = b is >= (byte)'A' and <= (byte)'Z';
+        return lower && (up || swap) || upper && (swap || !up) ? (byte)(b ^ 0x20) : b;
     }
 
+    /// <summary>The next string, or null for an empty one.</summary>
     static RString Succ(RString s)
     {
         if (s.L == 0)
             return null;
         var r = s.Sp.ToArray();
-        static bool Digit(byte c) => c is >= (byte)'0' and <= (byte)'9';
-        static bool Alpha(byte c) => (c | 0x20) is >= 'a' and <= 'z';
-        int last = -1,
-            i = r.Length - 1;
-        // in some encodings, letters and digits are the second byte of other characters
-        var starts = s.Enc.Kind == REnc.Shape8.Table ? new bool[r.Length + 1] : null;
-        for (int k = 0; starts != null && k <= r.Length; k += k < r.Length ? s.CharLen(k) : 1)
-            starts[k] = true;
-        for (; i >= 0; i--)
+        int last = -1; // where the last letter or digit is that has started again
+        byte[] more = [1];
+        if (s.Ascii)
         {
-            byte c = r[i];
-            if (starts != null && !(starts[i] && starts[i + 1]))
-                continue;
-            if (!Digit(c) && !Alpha(c))
-                continue;
-            // a gap between a letter and a digit stops the carry: "a-9" -> "a-10"
-            if (last >= 0 && last - i > 1 && (Alpha(r[last]) ? Digit(c) : Alpha(c)))
-                break;
-            last = i;
-            if (c is not ((byte)'9' or (byte)'z' or (byte)'Z'))
+            static bool Digit(byte c) => char.IsAsciiDigit((char)c);
+            static bool Alpha(byte c) => char.IsAsciiLetter((char)c);
+            for (int i = r.Length - 1; i >= 0; i--)
             {
-                r[i]++;
-                return s.New(r);
-            }
-            r[i] =
-                c == '9' ? (byte)'0'
-                : c == 'z' ? (byte)'a'
-                : (byte)'A';
-        }
-        if (last >= 0)
-            return s.New([.. r[..last], r[last] == '0' ? (byte)'1' : r[last], .. r[last..]]);
-        // no letters or digits: count up in character codes
-        if (s.Enc.Unicode && s.Valid)
-        {
-            var codes = Codes(s).ToArray();
-            for (int k = codes.Length - 1; k >= 0; k--)
-            {
-                long n = codes[k] + 1;
-                if (n == 0xD800)
-                    n = 0xE000;
-                if (n <= 0x10FFFF)
+                byte c = r[i];
+                if (!Digit(c) && !Alpha(c))
+                    continue;
+                // a gap between a letter and a digit stops the carry: "a-9" -> "a-10"
+                if (last >= 0 && last - i > 1 && (Alpha(r[last]) ? Digit(c) : Alpha(c)))
+                    break;
+                last = i;
+                if (c is not ((byte)'9' or (byte)'z' or (byte)'Z'))
                 {
-                    codes[k] = n;
-                    var o = new List<byte>();
-                    foreach (var x in codes)
-                        PutCode(s, o, x);
-                    return s.New(o.ToArray());
+                    r[i]++;
+                    return s.New(r);
                 }
-                codes[k] = 1;
+                r[i] =
+                    c == '9' ? (byte)'0'
+                    : c == 'z' ? (byte)'a'
+                    : (byte)'A';
+            }
+            if (last >= 0)
+                more = [r[last] == '0' ? (byte)'1' : r[last]];
+        }
+        else
+        {
+            bool gap = false;
+            for (int end = r.Length, i; end > 0; end = i)
+            {
+                i = s.PrevChar(end);
+                if (gap && last >= 0 && (char.IsAsciiLetter((char)r[last]) ? char.IsAsciiDigit((char)r[i]) : char.IsAsciiDigit((char)r[last]) && char.IsAsciiLetter((char)r[i])))
+                    break;
+                if (!IsCharacter(s.Enc, r, i, end))
+                    continue;
+                var found = NextLetterOrDigit(s.Enc, r.AsSpan(i, end - i), ref more);
+                if (found == Neighbor.Next)
+                    return s.New(r);
+                gap = found == Neighbor.None;
+                if (found == Neighbor.First)
+                    last = i;
             }
         }
-        if (s.Enc.Kind == REnc.Shape8.Table && s.Valid && s.PrevChar(r.Length) is var start && r.Length - start > 1)
+        if (last < 0)
         {
-            // the next character of the same length
-            var next = r.AsSpan(start).ToArray();
-            for (i = next.Length - 1; i >= 0; )
-                if (++next[i] == 0)
-                    i--;
-                else if (s.Enc.Len(next, 0, next.Length, out bool ok) == next.Length && ok)
-                    return s.New([.. r[..start], .. next]);
-                else
-                    i = next.Length - 1;
+            // no letters or digits: the next characters of the same lengths
+            last = 0;
+            for (int end = r.Length, i; end > 0; end = i)
+            {
+                i = s.PrevChar(end);
+                if (!IsCharacter(s.Enc, r, i, end))
+                    continue;
+                var character = r.AsSpan(i, end - i);
+                if (Step(s.Enc, character, true))
+                    return s.New(r);
+                if (!IsCharacter(s.Enc, r, i, end))
+                    Step(s.Enc, character, true);
+                if (!s.Enc.AsciiCompatible)
+                    more = character.ToArray();
+                last = i;
+            }
         }
-        for (i = r.Length - 1; i >= 0; i--)
-            if (++r[i] != 0)
-                return s.New(r);
-        return s.New([1, .. r]);
+        return s.New([.. r[..last], .. more, .. r[last..]]);
+    }
+
+    static bool IsCharacter(REnc e, byte[] b, int from, int to) => e.Len(b, from, to, out bool ok) == to - from && ok;
+
+    enum Neighbor
+    {
+        Next, // the character is the next one now
+        First, // it was the last one of its kind, and is the first one now
+        None, // no letter or digit, or one that has no neighbours
+    }
+
+    /// <param name="more">What to put before it if it is the first one now</param>
+    static Neighbor NextLetterOrDigit(REnc e, Span<byte> character, ref byte[] more)
+    {
+        var old = character.ToArray();
+        Characters kind =
+            IsKind(e, old, Characters.Digits) ? Characters.Digits
+            : IsKind(e, old, Characters.Letters) ? Characters.Letters
+            : null;
+        if (kind == null)
+            return Neighbor.None;
+        // twice, because U+03A2 between the Greek capital letters does not exist
+        for (int tries = 0; tries < 2; tries++)
+            if (Step(e, character, true) && IsKind(e, character.ToArray(), kind))
+                return Neighbor.Next;
+        old.CopyTo(character);
+        for (int range = 1; ; range++)
+        {
+            var before = character.ToArray();
+            if (Step(e, character, false) && IsKind(e, character.ToArray(), kind))
+                continue;
+            before.CopyTo(character);
+            if (range == 1)
+                return Neighbor.None;
+            more = before;
+            if (kind == Characters.Digits)
+                Step(e, more, true);
+            return Neighbor.First;
+        }
+    }
+
+    static bool IsKind(REnc e, byte[] character, Characters kind)
+    {
+        long code = e.Code(character, 0, character.Length);
+        if (code < 0x80)
+            return e != REnc.Binary && e != REnc.Ascii ? kind.Has((int)code) : char.IsAsciiLetterOrDigit((char)code) && kind.Has((int)code);
+        return e.Unicode ? kind.Has((int)code)
+            : (e.Name.StartsWith("ISO-8859") || e.Name.StartsWith("Windows-125") || e.Name.StartsWith("KOI8")) // CRuby knows the letters of no others
+                && e.Kind == REnc.Shape8.Single && e.Decode(character) is [var letter] && kind.Has((int)letter);
+    }
+
+    /// <summary>
+    /// Makes the next character of the same length in this encoding, or the one before. If there is none, returns false, and all bytes are the lowest or
+    /// highest ones, or as they were if every character of the encoding has several.
+    /// </summary>
+    static bool Step(REnc e, Span<byte> character, bool up)
+    {
+        if (!e.AsciiCompatible && e.Unicode)
+        {
+            var old = character.ToArray();
+            long code = e.Code(old, 0, old.Length) + (up ? 1 : -1);
+            if (code < 0 || e.Encode(code) is not { } next || next.Length != old.Length || !IsCharacter(e, next, 0, next.Length))
+                return false;
+            next.CopyTo(character);
+            return true;
+        }
+        byte end = up ? (byte)0xFF : (byte)0;
+        while (true)
+        {
+            int i = character.Length - 1;
+            for (; i >= 0 && character[i] == end; i--)
+                character[i] = (byte)~end;
+            if (i < 0)
+                return false;
+            character[i] += up ? (byte)1 : (byte)0xFF;
+            var now = character.ToArray();
+            int length = e.Len(now, 0, now.Length, out bool ok);
+            if (ok && length == now.Length)
+                return true;
+            // those that begin in the same way do not need to be tried
+            if (ok)
+                character[length..].Fill(end);
+            else if (i < now.Length - 1 && !e.IsCut(now, 0, now.Length))
+            {
+                int begin = now.Length - 1;
+                while (begin > 0 && !(e.Len(now, 0, begin, out ok) > 0 && ok) && !e.IsCut(now, 0, begin))
+                    begin--;
+                character[(begin + 1)..].Fill(end);
+            }
+        }
     }
 
     /// <summary>The character selectors of count, delete, squeeze and tr: "a-z", "^0-9", "\\-".</summary>
@@ -1742,6 +1839,8 @@ public static partial class RT
             bool special = e.AsciiCompatible || e.Unicode;
             if (quoted && special && c == '#' && i < s.L && One(s, i) is '{' or '$' or '@' && c == '#')
                 Put("\\#");
+            else if (!quoted && (c is 0 or 0x7F))
+                Put(c == 0 ? "\\0" : "\\c?");
             else if ((quoted && special || c is not ('"' or '\\')) && Escape((int)c) is { } x)
                 Put(x);
             else if (c is >= 0x20 and < 0x7F && special)

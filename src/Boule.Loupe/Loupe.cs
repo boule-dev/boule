@@ -21,6 +21,10 @@ public sealed class CSet
         A1;
     public int[] R = []; // R: sorted [lo,hi] pairs covering everything, ASCII duplicated into A0/A1
 
+    /// <summary>The characters of [[:alpha:]] and [[:digit:]] in Unicode.</summary>
+    public static CSet Letters => field ??= UnicodeProperties.Bracket("alpha");
+    public static CSet Digits => field ??= UnicodeProperties.Bracket("digit");
+
     public static CSet Of(IEnumerable<(int, int)> rs)
     {
         var l = rs.Where(x => x.Item1 <= x.Item2).OrderBy(x => x.Item1).ToList();
@@ -2528,20 +2532,21 @@ public sealed class Rx
     }
 
     /// <summary>A match that starts exactly at p, in a text that begins at origin; or null.</summary>
-    public int[] MatchAt(byte[] s, int len, int p, int origin = 0)
+    /// <param name="from">Where the search has started, for \G. By default at p.</param>
+    public int[] MatchAt(byte[] s, int len, int p, int origin = 0, int from = -1)
     {
         // what a scanner tries mostly fails here
         if (pre != null ? !s.AsSpan(p, len - p).StartsWith(pre) : first != null && (p >= len || !first.Contains(s[p])))
             return null;
         CountUse();
         var g = new int[nr];
-        return MatchAt(s, len, p, g, origin, Deadline) ? g : null;
+        return MatchAt(s, len, p, g, origin, Deadline, from) ? g : null;
     }
 
-    bool MatchAt(byte[] s, int len, int p, int[] g, int origin, long deadline)
+    bool MatchAt(byte[] s, int len, int p, int[] g, int origin, long deadline, int from = -1)
     {
         var m = RxM.Rent();
-        m.From = p;
+        m.From = from < 0 ? p : from;
         m.Origin = origin;
         m.Deadline = deadline;
         m.Free = (int)Math.Min(FreeSteps(len), int.MaxValue);

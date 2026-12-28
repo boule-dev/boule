@@ -115,8 +115,9 @@ readonly struct RxText
         return Original(x, x.Match(B, L, Place(from)));
     }
 
-    public int[] MatchAt(Rx x, int at, int origin = 0) =>
-        places == null ? x.MatchAt(B, L, at, origin) : Original(x, x.MatchAt(B, L, Place(at), Place(origin)));
+    /// <param name="from">Where the search has started</param>
+    public int[] MatchAt(Rx x, int at, int origin, int from) =>
+        places == null ? x.MatchAt(B, L, at, origin, from) : Original(x, x.MatchAt(B, L, Place(at), Place(origin), Place(from)));
 
     /// <summary>Like Match, but what is before that position does not belong to the text.</summary>
     public int[] MatchRest(Rx x, int from) => Original(x, x.MatchRest(B, L, places == null ? from : Place(from)));
@@ -367,6 +368,13 @@ public static partial class RT
         return Warned(RegexpLiteral(source, f));
     }
 
+    /// <summary>The Regexp that String#match and match? use.</summary>
+    static RRegexp PatternOf(Value v) =>
+        v.O as RRegexp
+        ?? (TryStr(v) is { } source ? Warned(NewRegexp(source, 0)) : throw NoPattern(v));
+
+    static RubyError NoPattern(Value v) => Err(CTypeError, $"wrong argument type {Kind(v)} (expected Regexp)");
+
     static void NeedValid(RString s)
     {
         if (!s.Valid && s.Enc != REnc.Binary)
@@ -376,7 +384,8 @@ public static partial class RT
     /// <summary>The text of s, after checking that r can be applied to it.</summary>
     static RxText TextFor(RRegexp r, RString s)
     {
-        NeedValid(s);
+        if (!r.IsText)
+            NeedValid(s);
         if (r.X == null)
             throw Err(CTypeError, "uninitialized Regexp");
         if (r.Enc != s.Enc && !(s.Ascii && (r.Enc == REnc.Ascii || r.Enc.AsciiCompatible)))
@@ -403,7 +412,7 @@ public static partial class RT
     }
 
     /// <summary>A match that starts exactly there.</summary>
-    static RMatch MatchAt(RRegexp r, RString s, int at) => TextFor(r, s).MatchAt(r.X, at) is { } g ? new(r, s, g) : null;
+    static RMatch MatchAt(RRegexp r, RString s, int at, int from) => TextFor(r, s).MatchAt(r.X, at, 0, from) is { } g ? new(r, s, g) : null;
 
     /// <summary>For StringScanner: the groups of a match from a position on, or null.</summary>
     /// <param name="here">Whether it must start exactly there.</param>
@@ -411,14 +420,21 @@ public static partial class RT
     internal static int[] Scan(RRegexp r, RString s, int at, bool here, bool alone)
     {
         var text = TextFor(r, s);
-        return here ? text.MatchAt(r.X, at, alone ? at : 0)
+        return here ? text.MatchAt(r.X, at, alone ? at : 0, at)
             : alone ? text.MatchRest(r.X, at)
             : text.Match(r.X, at);
     }
 
     static RRegexp ToRx(Value v) =>
         v.O as RRegexp
-        ?? (v.O is RString s ? NewRegexp(EscRx(s.Settled), 0) : throw Err(CTypeError, $"wrong argument type {Kind(v)} (expected Regexp)"));
+        ?? (v.O is RString s ? OfText(s.Settled) : throw NoPattern(v));
+
+    static RRegexp OfText(RString s)
+    {
+        var r = NewRegexp(EscRx(s), 0);
+        r.IsText = true;
+        return r;
+    }
 
     /// <summary>Regexp.escape</summary>
     static RString EscRx(RString s)
@@ -607,11 +623,12 @@ public static partial class RT
 
     static Value TimeoutValue(long timeout) => timeout == 0 ? Nil : (double)timeout / Stopwatch.Frequency;
 
-    /// <summary>Takes timeout: off the arguments; null if it isn't there.</summary>
+    /// <summary>Takes timeout: off the arguments; null if it isn't there. A Hash in braces is the argument for the options.</summary>
     static Value? TimeoutOption(ref Value[] a)
     {
-        if (Options(ref a) is not { } options)
+        if (a.Length == 0 || a[^1].O is not RHash { IsKw: true } options)
             return null;
+        a = a[..^1];
         Value? timeout = null;
         foreach (var (key, value) in options.Items())
             timeout = key.O == RSymbol.Get("timeout") ? value : throw Err(CArgumentError, $"unknown keyword: {Str(Inspect(key))}");
@@ -666,7 +683,7 @@ public static partial class RT
             }
             return Warned(NewRegexp(ToStr(a[0]), a.Length > 1 ? RegexpOptions(a[1]) : 0));
         }
-        DN(X, "initialize", (s, b, a) =>
+        DK(X, "initialize", (s, b, a) =>
         {
             var r = (RRegexp)s.O;
             Fz(r);
@@ -692,8 +709,8 @@ public static partial class RT
             r.Class = c;
             return r;
         };
-        DN(Sing(X), "new", create);
-        DN(Sing(X), "compile", create);
+        DK(Sing(X), "new", create);
+        DK(Sing(X), "compile", create);
         X.Allocator = c => new RRegexp(null) { Class = c, Enc = REnc.Binary, Frozen = false };
         var timeoutError = new RClass("Regexp::TimeoutError", CRegexpError);
         CRegexp.K["TimeoutError"] = timeoutError;
@@ -704,7 +721,7 @@ public static partial class RT
             return a;
         });
         D0(X, "timeout", s => TimeoutValue(R(s).X.Timeout));
-        DN(Sing(X), "linear_time?", (s, b, a) => Create(a).X.Linear);
+        DK(Sing(X), "linear_time?", (s, b, a) => Create(a).X.Linear);
         F1 escape = (s, a) => EscRx(a.O is RSymbol y ? SymStr(y) : ToStr(a));
         D1(Sing(X), "escape", escape);
         D1(Sing(X), "quote", escape);
@@ -731,9 +748,8 @@ public static partial class RT
             var m = RxMatch(R(s), Subj(a), 0);
             return m == null ? Nil : (long)m.CO(m.G[0]);
         });
-        DA(X, "__match_at", 2, 2, (s, b, a) =>
-            MatchAt(R(s), Subj(a[0]), (int)a[1].N) is { } m ? m : Nil
-        );
+        // text, position, where the search has started
+        DA(X, "__match_at", 3, 3, (s, b, a) => MatchAt(R(s), Subj(a[0]), (int)a[1].N, (int)a[2].N) is { } m ? m : Nil);
         DN(X, "__match", (s, b, a) =>
         {
             if (a[0].IsNil)
@@ -754,12 +770,22 @@ public static partial class RT
             }
             return m;
         });
-        DN(X, "match?", (s, b, a) =>
+        DA(X, "match?", 1, 2, (s, b, a) =>
         {
+            long at = a.Length > 1 ? ToLong(a[1]) : 0;
             if (a[0].IsNil)
                 return false;
             var q = Subj(a[0]);
-            return RxMatch(R(s), q, a.Length > 1 ? q.ByteOff((int)a[1].N) : 0, false) != null;
+            if (at != 0)
+            {
+                int n = q.Chars();
+                if (at < 0)
+                    at += n;
+                if (at < 0 || at > n)
+                    return false;
+                at = q.ByteOff((int)at);
+            }
+            return RxMatch(R(s), q, (int)at, false) != null;
         });
         D1(X, "===", (s, a) => BuiltinCaseEq(s, a));
         UseMatchOfCaller(X, "=~", "__match", "===");
