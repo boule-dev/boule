@@ -666,21 +666,16 @@ public static partial class RT
             return ParseInteger(s, 0, true)
                 ?? throw Err(CArgumentError, $"invalid value for Integer(): {InspectStr(s)}");
         }
-        foreach (var m in new[] { "to_int", "to_i" })
-            if (Responds(v, m))
-            {
-                var r = Send(v, m);
-                if (IsI(r))
-                    return r;
-                if (m == "to_i")
-                    throw Err(
-                        CTypeError,
-                        $"can't convert {Named(v)} to Integer ({Named(v)}#to_i gives {ClassOf(r).Real().Label})"
-                    );
-            }
+        try
+        {
+            if (CallIfAnswers(v, "to_int") is { } whole && IsI(whole))
+                return whole;
+        }
+        catch (RubyError) { } // CRuby tries the others then
         if (TryStr(v) is { } t)
             return KernelInteger(t);
-        throw Err(CTypeError, $"can't convert {Named(v)} into Integer");
+        var r = CallIfAnswers(v, "to_i") ?? throw Err(CTypeError, $"can't convert {Named(v)} into Integer");
+        return IsI(r) ? r : throw Err(CTypeError, $"can't convert {Named(v)} to Integer ({Named(v)}#to_i gives {ClassOf(r).Real().Label})");
     }
 
     /// <summary>Kernel#Float without options.</summary>
@@ -696,16 +691,13 @@ public static partial class RT
             return ParseFloat(s, true)?.D
                 ?? throw Err(CArgumentError, $"invalid value for Float(): {InspectStr(s)}");
         }
-        if (v.O is RObject && Responds(v, "to_f") && (ClassOf(v).Is(CNumeric) || true))
-        {
-            var r = Send(v, "to_f");
+        if (v.O is RObject && CallIfAnswers(v, "to_f") is { } r)
             return r.IsFlo
                 ? r.D
                 : throw Err(
                     CTypeError,
                     $"can't convert {Named(v)} to Float ({Named(v)}#to_f gives {ClassOf(r).Real().Label})"
                 );
-        }
         throw Err(CTypeError, $"can't convert {Named(v)} into Float");
     }
 }

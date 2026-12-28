@@ -111,15 +111,9 @@ public static partial class RT
         {
             if (a.O is RString)
                 return Cmp(s, a);
-            if (
-                a.O == null
-                || a.O is not RObject
-                || ClassOf(a).Find("<=>") is not { } m
-                || m.Owner == CKernel && !Responds(a, "to_str")
-            )
-                return Nil;
-            var r = Send(a, "<=>", s);
-            return r.IsNil ? r : Send(0L, "-", r);
+            if (TryStrItself(a) is { } text)
+                return Cmp(s, text);
+            return Guarded(s.O, a.O, 4, Nil, () => Send(a, "<=>", s)) is { IsNil: false } r ? -(long)SortResult(r, s, a) : Nil;
         });
         D1(c, "casecmp", (s, a) =>
         {
@@ -1719,16 +1713,20 @@ public static partial class RT
             _ => null,
         };
 
-    public static RString InspectStr(RString s)
+    /// <summary>The encoding in which inspect methods show what they can.</summary>
+    static REnc InspectEncoding => (DefaultInternal ?? DefaultExternal ?? REnc.Utf8) is { AsciiCompatible: true } enc ? enc : REnc.Ascii;
+
+    public static RString InspectStr(RString s) => Escaped(s, InspectEncoding, true);
+
+    /// <param name="quoted">With quotes around it, and with a backslash before those inside.</param>
+    static RString Escaped(RString s, REnc to, bool quoted)
     {
         s = s.Settled;
         var e = s.Enc ?? REnc.Utf8;
-        var to = DefaultInternal ?? DefaultExternal ?? REnc.Utf8;
-        if (!to.AsciiCompatible)
-            to = REnc.Ascii;
         var o = new RString(new byte[s.L + 2], 0) { Enc = to };
         void Put(string text) => o.Append(Encoding.ASCII.GetBytes(text));
-        o.Append("\""u8);
+        if (quoted)
+            o.Append("\""u8);
         for (int i = 0; i < s.L; )
         {
             int n = e.Len(s.B, i, s.L, out bool ok);
@@ -1742,9 +1740,9 @@ public static partial class RT
             }
             long c = e.Code(s.B, at, n);
             bool special = e.AsciiCompatible || e.Unicode;
-            if (special && c == '#' && i < s.L && One(s, i) is '{' or '$' or '@' && c == '#')
+            if (quoted && special && c == '#' && i < s.L && One(s, i) is '{' or '$' or '@' && c == '#')
                 Put("\\#");
-            else if ((special || c is not ('"' or '\\')) && Escape((int)c) is { } x)
+            else if ((quoted && special || c is not ('"' or '\\')) && Escape((int)c) is { } x)
                 Put(x);
             else if (c is >= 0x20 and < 0x7F && special)
                 o.Append([(byte)c]);
@@ -1755,7 +1753,8 @@ public static partial class RT
             else
                 Put(n > 1 ? $"\\x{{{c:X}}}" : $"\\x{c:X2}");
         }
-        o.Append("\""u8);
+        if (quoted)
+            o.Append("\""u8);
         return o;
     }
 

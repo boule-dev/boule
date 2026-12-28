@@ -12,15 +12,58 @@ public static partial class RT
     /// <summary>How they name something that does not go together with a number: a small value itself, otherwise its class.</summary>
     static string Shown(Value v) => v.O == null || v.IsFlo || v.O is RSymbol || v.IsNil || v.O == TrueO || v.O == FalseO ? Inspect(v) : Kind(v);
 
+    /// <summary>Whether an object has a public method, as rb_respond_to: its own respond_to? decides if it has one.</summary>
     internal static bool Responds(Value v, string n)
     {
-        var m = ClassOf(v).Find(n);
-        if (m != null)
-            return m.V == Vis.Public;
-        if (v.O is not RObject || ClassOf(v).Find("respond_to?") is not { } r)
+        if (v.O is RObject && OwnRespondTo(v) is { } own)
+            return Truthy(own.CallN(v, null, [RSymbol.Get(n)]));
+        return ClassOf(v).Find(n) is { } m ? m.V == Vis.Public : v.O is RObject && OwnMissing(v) is { } missing && Truthy(missing.CallN(v, null, [RSymbol.Get(n), false]));
+    }
+
+    /// <summary>The respond_to_missing? of a class or object that replaces the one of Kernel, otherwise null.</summary>
+    static Code OwnMissing(Value v) => ClassOf(v).Find("respond_to_missing?") is { } m && m.Owner != CKernel ? m : null;
+
+    /// <summary>
+    /// Calls a method, also a private one, if the object has it or its method_missing knows it, as rb_check_funcall. Null if not. For conversions
+    /// such as to_int and others that an object may have.
+    /// </summary>
+    internal static Value? CallIfAnswers(Value v, string method, params Value[] args)
+    {
+        var c = ClassOf(v);
+        if (c.PlainConversions == MethodEpoch)
+            return c.Find(method) != null ? Send(v, method, args) : (Value?)null;
+        if (v.O is RObject && HasNoHooks(c))
+            return c.Find(method) != null ? Send(v, method, args) : (Value?)null;
+        if (AllowsConversion(v, method) == false)
+            return null;
+        if (c.Find(method) != null)
+            return Send(v, method, args);
+        if (v.O is not RObject)
+            return null;
+        var missing = OwnMissing(v);
+        if (missing != null && !Truthy(missing.CallN(v, null, [RSymbol.Get(method), true])))
+            return null;
+        if (c.Find("method_missing") is not { } any || any.Owner == CBasic)
+            return null;
+        try
+        {
+            return Send(v, method, args);
+        }
+        catch (RubyError e) when (missing == null && e.Exc.Class.Is(CNoMethodError)) // an object that says it has the method means the error
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Whether a class has none of the methods that decide about conversions, as most. Remembered until a method is defined.</summary>
+    static bool HasNoHooks(RClass c)
+    {
+        int epoch = MethodEpoch;
+        if (c.Find("respond_to?") is not { } a || a.Owner != CKernel || c.Find("respond_to_missing?") is not { } b || b.Owner != CKernel
+            || c.Find("method_missing") is not { } m || m.Owner != CBasic)
             return false;
-        return (r.Owner != CKernel || ClassOf(v).Find("respond_to_missing?")?.Owner != CKernel)
-            && (r.Owner == CKernel ? Truthy(r.CallN(v, null, [RSymbol.Get(n), true])) : AskRespondTo(r, v, n));
+        c.PlainConversions = epoch;
+        return true;
     }
 
     /// <summary>Calls a conversion method if the value has it; null result when it does not or, if <paramref name="nilFits"/>, answers nil.</summary>
@@ -31,27 +74,7 @@ public static partial class RT
             return v;
         if ((v.O == null || v.IsFlo) && !(anyToAry && method == "to_ary"))
             return null;
-        Value r;
-        if (AllowsConversion(v, method) == false)
-            return null;
-        if (ClassOf(v).Find(method) != null) // a private one, too
-            r = Send(v, method);
-        else if (
-            ClassOf(v).Find("method_missing") is { } mm
-            && mm.Owner != CBasic
-            && (ClassOf(v).Find("respond_to_missing?") is not { } rm || rm.Owner == CKernel || Truthy(rm.CallN(v, null, [RSymbol.Get(method), true])))
-        )
-            try
-            {
-                r = Send(v, method);
-            }
-            catch (RubyError e) when (e.Exc.Class.Is(CNoMethodError))
-            {
-                return null;
-            }
-        else
-            return null;
-        if (r.IsNil && nilFits)
+        if (CallIfAnswers(v, method) is not { } r || r.IsNil && nilFits)
             return null;
         return r.O is T
             ? r
@@ -97,10 +120,9 @@ public static partial class RT
             v.O is RString or RSymbol or RArray or RHash
             || v.O == TrueO
             || v.O == FalseO
-            || !Responds(v, "to_int")
+            || CallIfAnswers(v, "to_int") is not { } r
         )
             throw NoConversion(v, "Integer");
-        var r = Send(v, "to_int");
         return IsI(r)
             ? r
             : throw Err(

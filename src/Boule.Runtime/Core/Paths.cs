@@ -14,8 +14,8 @@ public static partial class RT
     /// <param name="given">The encoding of the path that the program gave.</param>
     static string ToPath(Value v, string what, out REnc given)
     {
-        if (v.O is not RString && Responds(v, "to_path"))
-            v = Send(v, "to_path");
+        if (v.O is not RString && CallIfAnswers(v, "to_path") is { } path)
+            v = path;
         var s = ToStr(v);
         if (!s.Enc.AsciiCompatible)
             throw Err(EncErr("CompatibilityError"), $"path name must be ASCII-compatible ({s.Enc.Label}): {InspectStr(s)}");

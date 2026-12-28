@@ -316,7 +316,7 @@ public static partial class RT
                     for (int j = i; j < x.Count; j++)
                         if (
                             !Same(x.Slot(j).Get(), y.Slot(j).Get())
-                            && !(eql ? Eql(x.Slot(j).Get(), y.Slot(j).Get()) : Eq(x.Slot(j).Get(), y.Slot(j).Get()))
+                            && !(eql ? Eql(x.Slot(j).Get(), y.Slot(j).Get()) : IsElement(x.Slot(j).Get(), y.Slot(j).Get()))
                         )
                             return false;
                     return true;
@@ -431,9 +431,8 @@ public static partial class RT
             var v = i < 0 ? Nil : o.Slot(i).Get();
             if (a.Length == 1 || v.IsNil)
                 return v;
-            return Responds(v, "dig")
-                ? Send(v, "dig", a[1..])
-                : throw Err(CTypeError, $"{Named(v)} does not have #dig method");
+            return CallIfAnswers(v, "dig", a[1..])
+                ?? throw Err(CTypeError, $"{Named(v)} does not have #dig method");
         });
     }
 }

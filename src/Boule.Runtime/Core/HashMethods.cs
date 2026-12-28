@@ -79,7 +79,9 @@ public static partial class RT
     static RubyError KeyErr(Value receiver, Value key)
     {
         var s = Inspect(key);
-        var e = MkExc(CKeyError, "key not found: " + (s.Length > 65 ? s[..62] + "..." : s));
+        if (s.Length > 65 && NameText.Text(s) is var text && text.Chars() > 65) // a name has more chars than characters
+            s = NameText.Name(text.Sub(0, text.ByteOff(62))) + "...";
+        var e = MkExc(CKeyError, "key not found: " + s);
         IvPut(e, "@__key", key);
         IvPut(e, "@__receiver", receiver);
         return new(e);
@@ -336,7 +338,7 @@ public static partial class RT
         D0(c, "to_a", s => List(Hs(s), (h, i) => new RArray([h.KeyAt(i), h.ValueAt(i)])));
         D0(c, "to_hash", s => s);
         D1(c, "deconstruct_keys", (s, a) => s);
-        D0(c, "inspect", s => V(BuiltinInspect(s)));
+        D0(c, "inspect", s => InspectContainer(s));
         Also(c, "inspect", "to_s");
         DA(c, "values_at", 0, -1, (s, b, a) =>
         {
@@ -351,9 +353,8 @@ public static partial class RT
             var v = Send(s, "[]", a[0]);
             if (a.Length == 1 || v.IsNil)
                 return v;
-            return Responds(v, "dig")
-                ? Send(v, "dig", a[1..])
-                : throw Err(CTypeError, $"{Named(v)} does not have #dig method");
+            return CallIfAnswers(v, "dig", a[1..])
+                ?? throw Err(CTypeError, $"{Named(v)} does not have #dig method");
         });
         D1(c, "value?", (s, a) =>
         {

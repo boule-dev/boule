@@ -178,7 +178,7 @@ public static partial class RT
         D1(c, "==", (s, a) => Eq(s, a));
         D1(c, "eql?", (s, a) => Eql(s, a));
         D0(c, "hash", s => (long)HashOf(s));
-        D0(c, "inspect", s => V(BuiltinInspect(s)));
+        D0(c, "inspect", s => InspectContainer(s));
         Def(c, "===", new Bi1((s, a) => Covers(Rn(s), a)).Apart());
         Def(c, "cover?", new Bi1((s, a) => a.O is RRange o ? CoversRange(Rn(s), o) : Covers(Rn(s), a)).Apart());
         Def(c, "include?", new RangeInclude());
