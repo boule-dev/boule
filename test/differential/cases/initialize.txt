@@ -30,3 +30,16 @@ p Sum.new.hexdigest
 require "stringio"
 class Buffer < StringIO; def initialize = super.binmode; end
 b = Buffer.new; b << "é"; p b.string.encoding, b.string.bytesize
+
+### clone_copies_singleton_methods_first
+def t(n) = puts("#{n}: #{(begin; yield; rescue Exception => e; e.class; end).inspect}")
+module Hi; def hi = :hi; end
+module Copying; def initialize_copy(o) = (p [:copying, hi]; super); end
+[+"abc", [1], {b: 1}, Set[1], Object.new].each { |a| t(a.class) { a.extend(Hi, Copying); [a.clone.hi, a.dup.respond_to?(:hi)] } }
+t("own") { a = Object.new; def a.initialize_copy(o) = p([:own, o.equal?(self), singleton_methods]); a.clone; a.dup; 1 }
+t("initialize_clone") { a = Object.new; def a.initialize_clone(o, freeze: nil) = (p [freeze, frozen?]; super); a.clone(freeze: true).frozen? }
+t("frozen") { a = Object.new; def a.x = 1; a.freeze; c = a.clone; [c.frozen?, c.singleton_class.frozen?, c.x, (def c.y = 1)] }
+t("not frozen") { a = Object.new; def a.x = 1; a.freeze; c = a.clone(freeze: false); def c.y = 2; [c.x, c.y, a.respond_to?(:y)] }
+t("defines") { a = Object.new; def a.x = 1; def a.initialize_copy(o) = (def self.x = 2); [a.clone.x, a.x] }
+t("Struct") { s = Struct.new(:a).new([1]); def s.initialize_copy(o) = (super; self.a = tag); def s.tag = :t; [s.clone.a, s.dup.a] }
+t("undef") { a = Object.new; class << a; undef initialize_copy; end; a.clone }

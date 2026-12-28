@@ -170,3 +170,17 @@ class C
   define_method(:d) { [Kernel.__method__, [1].map { Kernel.__method__ }] }
 end
 p C.new.a, C.new.b, C.new.d, Kernel.__method__
+
+### keywords_through_class_exec
+block = proc { |*a, k: false, **o| [a, k, o] }
+hash = {k: 1}
+flagged = Hash.ruby2_keywords_hash({k: 1, z: 2})
+[:class_exec, :module_exec, :instance_exec].each do |name|
+  p Object.send(name, k: 1, &block), Object.send(name, 7, k: 1, z: 2, &block), Object.send(name, hash, &block), Object.send(name, 3, **{}, &block)
+  p Object.send(name, *[flagged], &block), flagged, Object.send(name, k: 1) { |a| a }
+end
+p Object.class_exec(1, k: 1, &lambda { |a, k:| [a, k] })
+p Object.class_exec(**hash) { |**o| o[:q] = 1 }, hash
+p Class.new { def self.class_exec(...) = super }.class_exec(1, k: 2, &block)
+f = Fiber.new { Object.class_exec(1, k: 1) { |a, k: 0| Fiber.yield k; [a, k] } }
+p f.resume, f.resume

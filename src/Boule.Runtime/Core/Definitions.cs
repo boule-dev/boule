@@ -521,8 +521,13 @@ public static partial class RT
     /// <summary>Lets a copy that dup or clone made take over from the original.</summary>
     static void Initialize(Value copy, Value from, bool clone, Value freeze)
     {
-        // a copied class has the singleton methods already, and super in them only works on their own class
-        var c = ClassOf(from.O is RClass ? copy : from);
+        // singleton methods and extended modules come along, and initialize_copy can use them
+        if (clone && from.O.Class is { IsSing: true, Unasked: false } single && from.O is not RClass)
+        {
+            CopyMembers(single, Sing(copy));
+            Invalidate(null);
+        }
+        var c = ClassOf(copy);
         if (c.Find(clone ? "initialize_clone" : "initialize_dup") is { } own && own.Owner != CKernel)
             own.Traced().CallN(copy, null, clone && !freeze.IsNil ? [from, Keywords("freeze", freeze)] : [from]);
         else if (c.Find("initialize_copy") is { } plain)
