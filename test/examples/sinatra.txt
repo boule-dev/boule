@@ -1,0 +1,12 @@
+GET /
+<p>Nobody was here.</p>
+POST /
+303
+GET /
+<li>Ada &lt;3</li>
+POST / without a name
+422 Who are you?
+GET /style.css
+200 text/css;charset=utf-8
+GET /app.rb
+404

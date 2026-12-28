@@ -2,10 +2,15 @@ bin/
 # the programs of a Ruby project, but not the directories that .NET makes there
 !/examples/several_programs/bin/
 /examples/several_programs/bin/*/
+!/examples/rails/bin/
+/examples/rails/bin/*/
 !/src/Boule.StandardLibrary/rubygems/**/bin/
 obj/
 # what `boule build` makes
 /examples/*/out/
+/examples/rails/storage/
+/examples/rails/tmp/
+/examples/rails/log/
 artifacts/
 *.user
 .vs/

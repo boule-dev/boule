@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs everything in examples/ and compares what it prints with the .txt file of the same name next to this script.
-An example is a .rb file, a directory with a main.rb, one with a .rbproj for `boule build`, or one with one C#, F#, VB or
+An example is a .rb file, a directory with a main.rb, one with a .rbproj for `boule build` (and a try.rb, if it is a server), or one with one C#, F#, VB or
 Ruby program somewhere in it that the .NET SDK builds. It must build without warnings, print the same every time, and print nothing to standard error. An example without a .txt file fails, so none is left out.
 
 usage: run.py [example name ...]
@@ -27,11 +27,14 @@ NEEDS = {x: ("BOULE_C_COMPILER, see test/gems/run.py", lambda: os.environ.get("B
 # it only works in a Boule that brings its own .NET
 PUBLISHED = ROOT / "artifacts/dist" / ("boule.exe" if os.name == "nt" else "boule")
 NEEDS["convert"] = ("artifacts/dist, see README.md", PUBLISHED.exists)
+# these install gems from rubygems.org, too
+for x in ("sinatra", "rails"):
+    NEEDS[x] = ("artifacts/dist, see README.md, and BOULE_C_COMPILER, see test/gems/run.py", lambda: PUBLISHED.exists() and os.environ.get("BOULE_C_COMPILER"))
 
-def run(*command):
+def run(*command, **more):
     """Exit code, standard output and standard error. The output is not changed in any way, line ends included."""
     # a group of its own, because dotnet run starts the program as another process, which would survive it
-    with subprocess.Popen([str(c) for c in command], cwd=ROOT, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    with subprocess.Popen([str(c) for c in command], cwd=ROOT, env=ENV | more, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           start_new_session=True) as process:
         try:
             out, err = process.communicate(timeout=TIMEOUT)
@@ -50,11 +53,16 @@ def check(name, path):
         with tempfile.TemporaryDirectory() as directory:
             # a copy, because Directory.Build.props of this repository is not for it, and boule build warns about that
             shutil.copytree(path, f"{directory}/project", ignore=shutil.ignore_patterns("out"))
-            code, out, err = run(PUBLISHED, "build", f"{directory}/project/{standalone[0].name}", "-o", f"{directory}/program")
-            if code or err:
+            gems = {"GEM_HOME": str(ROOT / "artifacts/example-gems"), "BUNDLE_SILENCE_ROOT_WARNING": "true"}
+            if (path / "Gemfile").exists():
+                code, out, err = run(PUBLISHED, "bundle", "install", **gems, BUNDLE_GEMFILE=f"{directory}/project/Gemfile", BUNDLE_FROZEN="true")
+                if code:
+                    raise Failed(out + err)
+            code, out, err = run(PUBLISHED, "build", f"{directory}/project/{standalone[0].name}", "-o", f"{directory}/program", **gems)
+            if code or re.search("warning|error", err):
                 raise Failed(out + err)
             launcher = re.search(r"Start it with (.*?)(?: or |$)", out, re.M)[1]
-            code, out, err = run(launcher)
+            code, out, err = run(PUBLISHED, path / "try.rb", f"{directory}/program") if (path / "try.rb").exists() else run(launcher)
     elif path.is_dir():
         projects = list(path.rglob("*.*proj"))
         programs = [p for p in projects if re.search("<OutputType>Exe<", p.read_text(encoding="utf8"))]
