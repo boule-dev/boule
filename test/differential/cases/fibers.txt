@@ -230,3 +230,198 @@ at_exit { puts "at_exit" }
 r = Fiber.current
 begin; Fiber.new { begin; r.kill; ensure; puts "in"; end }.resume; rescue Exception; puts "rescued"; ensure; puts "ensure"; end
 puts "no"
+### fiber_yield_in_builtins
+# Every method of this class suspends the Fiber, and most of what calls them is written in C#
+class Slow
+  attr_reader :n
+  def initialize(n = 1) = @n = n
+  def slow(v) = (Fiber.yield("#{caller_locations(1, 1)[0].base_label} #{n}"); v)
+  def to_s = slow("s#{n}")
+  def inspect = slow("i#{n}")
+  def hash = slow(n)
+  def eql?(o) = n == o.n
+  def <=>(o) = slow(n <=> o.n)
+  def ===(o) = slow(o == n)
+end
+class Shown; def initialize(x) = (@x = x; @y = 2); end
+class Failing < StandardError; def to_s = (Fiber.yield("message"); "failed"); end
+Pair = Struct.new(:a, :b)
+Point = Data.define(:x, :y)
+def t(name)
+  f = Fiber.new { yield }
+  steps = []
+  while f.alive?
+    r = f.resume
+    steps << r if f.alive?
+  end
+  steps = "waits" if name in /^(sort|min|max)/ and !steps.empty? # Boule compares other ones
+  puts "#{name}: #{r.inspect} #{steps}".gsub(/0x\h+/, "XX")
+rescue Exception => e
+  puts "#{name}: #{e.class} #{e.message} #{steps}"
+end
+def s(n = 1) = Slow.new(n)
+wait = proc { |*a| Fiber.yield(a.size); a[-1] }
+t("string") { "a#{s}b#{1}c#{s(2)}" }
+t("symbol") { :"a#{s}" }
+t("regexp") { /a#{s}/ }
+t("to_s gives no string") { o = Object.new; def o.to_s = (Fiber.yield 1; 2); "#{o}".sub(/0x\h+/, "") }
+t("default") { Hash.new(&wait)[5] }
+t("default +=") { h = Hash.new { |x, k| Fiber.yield k; 3 }; h[1] += 1; h[1] ||= 7; h }
+t("default dig") { Hash.new { |x, k| Fiber.yield k; [k] }.dig(4, 0) }
+t("default values_at") { Hash.new(&wait).values_at(1, 2) }
+t("default()") { Hash.new(&wait).default(3) }
+t("own default") { h = Class.new(Hash) { def default(k = nil) = (Fiber.yield k; 8) }.new; h[1] }
+t("key literal") { { s => 1, s(2) => 2, s => 3 }.size }
+t("key []") { h = {}; h[s] = 1; [h[s], h[s(2)], h.key?(s), h.fetch(1, 0)] }
+t("key in array") { h = {}; h[[s, [s(2)]]] = 1; h[[s, [s(2)]]] }
+t("key delete") { h = { s => 1 }; [h.delete(s), h.size] }
+t("by identity") { h = {}.compare_by_identity; h[s] = 1; h.size }
+t("inspect") { [s, [s(2)], { s(3) => s(4), a: 1 }].inspect }
+t("inspect twice") { x = s; [x, x].inspect }
+t("inspect itself") { a = [s]; a << a; a.inspect }
+t("inspect struct") { Pair.new(s, [s(2)]).inspect }
+t("inspect data") { Point.new(x: s, y: 1).inspect }
+t("inspect range") { class Slow; def <=>(o) = n <=> o.n; end; (s..s(2)).inspect }
+class Slow; def <=>(o) = slow(n <=> o.n); end
+t("inspect object") { Shown.new(s).inspect }
+t("array to_s") { [s].to_s }
+t("p") { p s, [s(2)] }
+t("puts") { puts s, [s(2), [s(3)]] }
+t("print") { print s; puts }
+t("join") { [s, [s(2)], 3].join("-") }
+t("String") { String(s) }
+t("message") { raise Failing rescue $!.message }
+t("sort") { [s(3), s(1), s(2)].sort.map(&:n) }
+t("sort!") { a = [s(3), s(1), s(2)]; a.sort!; a.map(&:n) }
+t("sort block") { [3, 1, 2].sort { |a, b| Fiber.yield([a, b]); b <=> a } }
+t("sort many") { (1..20).to_a.reverse.sort { |a, b| Fiber.yield if a == 20; a <=> b } }
+t("sort bad") { [1, 2].sort { Fiber.yield 1; nil } }
+t("sort_by") { [3, 1, 2].sort_by { |x| s(x) } }
+t("min max") { a = [s(3), s(1), s(2)]; [a.min.n, a.max.n, a.minmax.map(&:n)] }
+t("max block") { [3, 1, 2].max { |a, b| Fiber.yield 0; a <=> b } }
+t("case") { case 5 when s then 1 when s(5) then 2 end }
+t("case proc") { case 5 when proc { |x| Fiber.yield x; true } then 1 end }
+t("case list") { case 5 when *[s, s(5)], 9 then 1 end }
+t("class_eval") { Class.new.class_eval { Fiber.yield 1; def x = 1; instance_methods(false) } }
+t("class_exec") { Class.new.class_exec(4) { |x| Fiber.yield x; x } }
+t("Class.new") { Class.new { Fiber.yield 1; def x = 1 }.new.x }
+t("Module.new") { Module.new { |m| Fiber.yield m.class; def x = 1 }.instance_methods }
+t("Struct.new") { Struct.new(:a) { Fiber.yield 1; def x = a }.new(3).x }
+t("Data.define") { Data.define(:a) { Fiber.yield 1; def x = a }.new(a: 3).x }
+t("break") { [1].each { Class.new { Fiber.yield 1; break 5 } } }
+### fiber_callers_in_builtins
+def l = p(caller.map { _1[/in '(.*)'/, 1] })
+class K; def to_s = (l; "k"); def inspect = (l; "k"); def hash = (l; 1); def <=>(o) = (l; 0); end
+Fiber.new do
+  k = K.new
+  "#{k}"
+  [k].join
+  [k].inspect
+  { a: 1 }.key?(k)
+  [k, K.new].sort
+  Hash.new { l }.default(1)
+  [2, 1].sort { l; 0 }
+  [1, 2].max { l; 0 }
+  K.class_eval { l }
+  K.class_exec { l }
+  case 1 when proc { l } then 1 end
+end.resume
+### fiber_changes_in_builtins
+# another Fiber changes what the method works with while it waits
+def go(f) = (f.resume; yield; f.resume)
+a = [3, 1, 2]
+p go(Fiber.new { a.sort { |x, y| Fiber.yield if a.size == 3; x <=> y } }) { a << 9 } rescue p $!
+p a
+class W; def inspect = (Fiber.yield; "w"); def hash = (Fiber.yield; 1); end
+b = [W.new, 1]
+p go(Fiber.new { b.inspect }) { b << 2 }
+h = {}
+w = W.new
+f = Fiber.new { h[w] = 1; h.size }
+f.resume
+h.freeze
+p((f.resume rescue $!.class))
+### fiber_asks_once
+# In a Fiber, C# asks the objects first. That must be the same calls in the same order as without one
+class T
+  def initialize(n) = @n = n
+  def to_s = (print "s#{@n} "; "t#{@n}")
+  def inspect = (print "i#{@n} "; "I#{@n}")
+  def hash = (print "h#{@n} "; 1)
+end
+class Str < T; def to_str = (print "str "; "S"); end
+class Ary < T; def to_ary = (print "ary "; [1, 2]); end
+class Some; def initialize = (@a = T.new(8); @b = T.new(9)); def instance_variables_to_inspect = [:@b]; private :instance_variables_to_inspect; end
+class Bad; def to_s = raise("bad"); end
+def t(name) = Fiber.new { puts "#{name}: #{yield.inspect}" rescue puts "#{name}: #{$!.class} #{$!.message}" }.resume
+a, b = T.new(1), T.new(2)
+t("puts") { puts [a, [b]], a }
+t("puts bad") { puts [a, Bad.new] }
+t("puts to_ary") { puts Ary.new(3), [Ary.new(4)] }
+t("puts itself") { x = [a]; x << x; puts x }
+t("print") { print [a], b }
+t("print with $,") { $, = ","; $\ = ".\n"; print a, b, 5; $, = $\ = nil }
+t("join") { [a, Str.new(3), Ary.new(4)].join("-") }
+t("join bad") { [a].join(5) }
+t("some variables") { Some.new.inspect.sub(/0x\h+/, "") }
+t("frozen") { { 1 => 1 }.freeze[a] = 1 }
+t("empty") { [{}.key?(a), {}[a], {}.dig(a), {}.fetch(a, 0)] }
+t("each other") { x = []; y = [x]; x << y; { 1 => 2 }.key?(x) }
+t("each other <=>") { x = []; y = []; x << y; y << x; [x <=> y, x <=> x, [x] <=> [y, 1], [x, 2] <=> [y, 1]] }
+class Sub < Array; def hash = (print "sub "; super); def <=>(o) = (print "<=> "; super); def inspect = super; def join(*) = super; def to_s = super; end
+t("super") { x = Sub[a]; [x.hash == [T.new(5)].hash, x <=> [3], [x] <=> [[3]], { x => 1 }.size, x.inspect, x.join, x.to_s] }
+t("too many") { { 1 => 1 }.key?(a, 2) }
+t("too many 2") { [a].inspect(1) }
+t("too many 3") { {}.default(1, 2) }
+t("too many 4") { RuntimeError.new("x").message(1) }
+t("too few") { {}.dig }
+class Num < StandardError; def to_s = 5; end
+t("message") { Num.new.message }
+# answers are not for others that run meanwhile
+class Count; def initialize = @n = 0; def to_s = "c#{@n += 1}"; end
+class Log; def initialize(o) = @o = o; def write(*x) = (STDOUT.write([@o].join, *x); 1); end
+c = Count.new
+Fiber.new { $stdout = Log.new(c); puts c, c; $stdout = STDOUT }.resume
+class Raw; def write(*x) = (STDOUT.puts "write #{x.map(&:class)}"; 1); end
+Fiber.new { $stdout = Raw.new; print a, 1; puts a; $stdout.print(a) rescue p $!.class; $stdout = STDOUT }.resume
+### fiber_yield_in_builtins_2
+class S
+  attr_reader :n
+  def initialize(n = 1) = @n = n
+  def slow(x) = (Fiber.yield; x)
+  def hash = slow(1)
+  def eql?(o) = n == o.n
+  def <=>(o) = slow(n <=> o.n)
+  def to_s = slow("s#{n}")
+end
+def s(n = 1) = S.new(n)
+def t(name)
+  f = Fiber.new { yield }
+  n = -1
+  (r = f.resume; n += 1) while f.alive?
+  puts "#{name}: #{r.inspect} #{n}"
+rescue Exception => e
+  puts "#{name}: #{e.class} #{e.message}"
+end
+t("fetch") { { s => 1 }.fetch(s) }
+t("fetch default") { { s => 1 }.fetch(s(2), 5) }
+t("fetch block") { { s => 1 }.fetch(s(2)) { Fiber.yield; 6 } }
+t("Set.new") { Set.new([s, s, s(2)]).size }
+t("Set[]") { Set[s, s(2)].size }
+t("Set") { x = Set.new([1]); x << s; [x.add?(s), x.include?(s), x.delete(s).size] }
+t("merge") { { s => 1 }.merge({ s => 2, s(2) => 3 }).values }
+t("merge block") { { 1 => 1 }.merge({ 1 => 2 }) { |_, a, b| Fiber.yield; a + b } }
+t("slice") { { s => 1, s(2) => 2 }.slice(s(2), s(3)).values }
+t("except") { { s => 1, s(2) => 2 }.except(s).values }
+t("invert") { { 1 => s }.invert.values }
+t("fetch_values") { { s => 1 }.fetch_values(s) }
+t("array hash") { [s].hash == [s(2)].hash }
+t("sort arrays") { [[1, s(2)], [1, s(1)], [0, 5]].sort.map { |a, b| [a, b.is_a?(S) ? b.n : b] } }
+t("sort_by arrays") { [2, 1].sort_by { [s(_1), 1] } }
+t("array <=>") { [[s] <=> [s(2)], [s] <=> [s, 1], [s] <=> 5] }
+class Array
+  alias old_inspect inspect
+  def inspect = "A" + old_inspect
+end
+class I; def inspect = (Fiber.yield; "i"); end
+t("alias") { [I.new].inspect }

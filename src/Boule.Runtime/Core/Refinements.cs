@@ -337,6 +337,7 @@ public sealed class Scoped : MN, ICallerAware
         max;
     readonly RefinedFn f;
     internal override Delegate Frame => f;
+    internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
     public Scoped(int min, int max, RefinedFn f)
     {
@@ -366,9 +367,9 @@ public sealed class Scoped : MN, ICallerAware
 
     RubyError Wrong(int given) => RT.WrongCount(this, given, max < 0 ? $"{min}+" : min == max ? min : $"{min}..{max}");
 
-    // as for other built-in methods, a Fiber cannot be suspended in it
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+        b != null && a.Length == 0 && Waiting is { } w ? await w(s, b, a) : CallN(s, b, a);
 }
 
 /// <summary>Module#using and main.using, which change the code that calls them.</summary>

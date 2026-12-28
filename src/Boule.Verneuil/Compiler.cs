@@ -4768,6 +4768,11 @@ sealed partial class Fn
         E(n);
         if (s.Refined)
             RIn("Part");
+        if (A && (n is SelfNode || !IsLit(n))) // here the call can suspend, in StrCat it cannot
+        {
+            R("PartAsync");
+            g.Emit(Call, Aw);
+        }
     }
 
     void Interp(Node[] ps)
@@ -4894,7 +4899,23 @@ sealed partial class Fn
                 L(h);
                 L(k);
                 L(v);
-                R("HashPut");
+                if (A && !(a.key is StringNode || a.key is not SelfNode && IsLit(a.key)))
+                {
+                    Label plain = g.DefineLabel(),
+                        end = g.DefineLabel();
+                    L(k);
+                    R("HashesInRuby");
+                    g.Emit(Brfalse, plain);
+                    R("HashPutAsync");
+                    g.Emit(Call, Aw);
+                    g.Emit(Pop);
+                    g.Emit(Br, end);
+                    g.MarkLabel(plain);
+                    R("HashPut");
+                    g.MarkLabel(end);
+                }
+                else
+                    R("HashPut");
                 Fr(v, k);
             }
             else
@@ -6195,6 +6216,47 @@ sealed partial class Fn
 
     /// <summary>CaseEq or CaseSplat, for the pattern and the value on the stack.</summary>
     void Compare(string how)
+    {
+        if (!A)
+        {
+            CompareHere(how);
+            return;
+        }
+        LocalBuilder v = T(),
+            pattern = T();
+        Label here = g.DefineLabel(),
+            end = g.DefineLabel();
+        int splat = how == "CaseSplat" ? 1 : 0;
+        St(v);
+        St(pattern);
+        L(pattern);
+        I(splat);
+        R("CaseWaits");
+        g.Emit(Brfalse, here);
+        L(pattern);
+        L(v);
+        if (s.Refined)
+            Refs();
+        else
+            g.Emit(Ldnull);
+        if (HasCell)
+            LoadCell();
+        else
+            Nl();
+        I(splat);
+        R("CaseAsync");
+        g.Emit(Call, Aw);
+        R("Truthy");
+        g.Emit(Br, end);
+        g.MarkLabel(here);
+        L(pattern);
+        L(v);
+        CompareHere(how);
+        g.MarkLabel(end);
+        Fr(v, pattern);
+    }
+
+    void CompareHere(string how)
     {
         if (!HasCell)
         {

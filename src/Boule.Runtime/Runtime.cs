@@ -848,24 +848,45 @@ public abstract class Code
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public virtual async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
+    public virtual async Task<Value> ACall0(Value s, Proc b) =>
+        Waiting is { } w && Suspends(s, 0, default) ? await w(s, b, []) : Call0(s, b);
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public virtual async Task<Value> ACall1(Value s, Proc b, Value x) => Call1(s, b, x);
+    public virtual async Task<Value> ACall1(Value s, Proc b, Value x) =>
+        Waiting is { } w && Suspends(s, 1, x) ? await w(s, b, [x]) : Call1(s, b, x);
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public virtual async Task<Value> ACall2(Value s, Proc b, Value x, Value y) => Call2(s, b, x, y);
+    public virtual async Task<Value> ACall2(Value s, Proc b, Value x, Value y) =>
+        Waiting is { } w && Suspends(s, 2, x) ? await w(s, b, [x, y]) : Call2(s, b, x, y);
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
     public virtual async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
-        Call3(s, b, x, y, z);
+        Waiting is { } w && Suspends(s, 3, x) ? await w(s, b, [x, y, z]) : Call3(s, b, x, y, z);
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public virtual async Task<Value> ACallN(Value s, Proc b, Value[] a) => CallN(s, b, a);
+    public virtual async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+        Waiting is { } w && Suspends(s, a.Length, a.Length > 0 ? a[0] : default) ? await w(s, b, a) : CallN(s, b, a);
+
+    /// <summary>For a built-in method: what it does in a Fiber instead. See InFiber.</summary>
+    internal virtual Waiting Waiting
+    {
+        get => null;
+        set => throw new InvalidOperationException($"{GetType().Name} {Owner?.Name}#{Name}");
+    }
+
+    /// <summary>Whether Waiting has something to do, for one that costs much more than the usual method. Gets the first argument, too.</summary>
+    internal Func<Value, Value, bool> Needed;
+
+    /// <summary>Whether to call Waiting. Not with a wrong number of arguments: the usual method finds that.</summary>
+    private protected bool Suspends(Value s, int count, Value first) =>
+        (Arity >= 0 ? count == Arity : count >= -Arity - 1 && (MaxArgs < 0 || count <= MaxArgs)) && (Needed ?? CopyOf?.Needed)?.Invoke(s, first) != false;
+
+    /// <summary>For a copy, such as an alias: the first one. It can get its Waiting later.</summary>
+    protected Code CopyOf { get; private set; }
 
     object origin;
 
@@ -878,7 +899,12 @@ public abstract class Code
     /// <summary>For a built-in method: the function that is in stack traces.</summary>
     internal virtual Delegate Frame => null;
 
-    public virtual Code Clone() => ((Code)MemberwiseClone()).SameAs(this);
+    public virtual Code Clone()
+    {
+        var copy = (Code)MemberwiseClone();
+        copy.CopyOf = CopyOf ?? this;
+        return copy.SameAs(this);
+    }
 
     public Code SameAs(Code m)
     {
@@ -2008,6 +2034,7 @@ public sealed class Bi0(F0 f) : M0
 {
     private protected override object Function => f;
     internal override Delegate Frame => f;
+    internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b) => f(s);
@@ -2017,6 +2044,7 @@ public sealed class Bi1(F1 f) : M1
 {
     private protected override object Function => f;
     internal override Delegate Frame => f;
+    internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x) => f(s, x);
@@ -2026,6 +2054,7 @@ public sealed class BiN(FN f) : Code
 {
     private protected override object Function => f;
     internal override Delegate Frame => f;
+    internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
@@ -2040,6 +2069,7 @@ public sealed class BiN(FN f) : Code
 public sealed class PassesOn(FN f) : Code
 {
     internal override Delegate Frame => f;
+    internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => f(s, b, a);

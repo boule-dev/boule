@@ -1,0 +1,5 @@
+static Boule.Runtime.RT.CaseAsync(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Refinements, Boule.Runtime.Value, System.Boolean) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.CaseWaits(Boule.Runtime.Value, System.Boolean) : System.Boolean
+static Boule.Runtime.RT.HashPutAsync(Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.HashesInRuby(Boule.Runtime.Value) : System.Boolean
+static Boule.Runtime.RT.PartAsync(Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>
