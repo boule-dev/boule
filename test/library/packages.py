@@ -52,6 +52,42 @@ FILES = {
     "words/Program.cs": "System.Console.WriteLine(Split.Count(\"a 'b c'\"));",
     "split/Split.rbproj": RUBY % "",
     "split/split.rb": 'require "shellwords"\nmodule Split\n  #: (String) -> Integer\n  def self.count(x) = x.shellsplit.size\nend\n',
+    # a program in Ruby. Its gem is a directory, so nothing needs to be downloaded
+    "tool/Tool.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="bin/tool" />'
+    '<None Include="texts/**" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>',
+    "tool/Gemfile": 'source "https://rubygems.org"\ngem "dishes", path: "dishes"\n',
+    "tool/Gemfile.lock": "PATH\n  remote: dishes\n  specs:\n    dishes (1.2.0)\n\nGEM\n  remote: https://rubygems.org/\n  specs:\n\n"
+    "PLATFORMS\n  ruby\n\nDEPENDENCIES\n  dishes!\n\nBUNDLED WITH\n  4.0.20\n",
+    "tool/dishes/dishes.gemspec": 'Gem::Specification.new do |s|\n  s.name = "dishes"\n  s.version = "1.2.0"\n  s.summary = "x"\n'
+    '  s.authors = ["x"]\n  s.files = ["lib/dishes.rb"]\nend\n',
+    "tool/dishes/lib/dishes.rb": 'module Dishes\n  def self.all = ["soup"]\nend\n',
+    "tool/bin/tool": '#!/usr/bin/env ruby\nrequire "dishes"\nrequire_relative "../lib/greet"\nat_exit { puts "bye #{$!.inspect}" }\nlocal = 1\n'
+    "case ARGV[0]\n"
+    'when "facts"\n'
+    "  p ARGV, __FILE__ == $0, __dir__ == File.dirname(File.expand_path($0)), TOPLEVEL_BINDING.local_variables, DATA.read, self.to_s\n"
+    '  p Dishes.all, Greet.new.to_s, caller_locations(0).first.lineno\n  begin; require "nosuch"; rescue LoadError; puts $!.message; end\n'
+    'when "files" then print File.read(File.join(__dir__, "../texts/note.txt")), Dir.children(File.join(__dir__, "../texts")), "\\n"\n'
+    'when "twice" then 2.times { load File.join(__dir__, "../lib/twice.rb") }\n'
+    # GEM_HOME has a gem that the program does not have
+    'when "gems" then p Gem::Specification.map(&:name).include?("other"), (begin; gem "other"; rescue LoadError; $!.class; end)\n'
+    'when "exit" then exit 3\nwhen "raise" then raise "boom"\nwhen "abort" then abort "stop"\n'
+    'when "thread" then Thread.new { exit 4 }.join\nwhen "deep" then def f(n) = n == 0 ? 0 : 1 + f(n - 1); p f(9_000)\n'
+    'when "term" then trap("TERM") { exit 9 }; Process.kill(:TERM, $$); sleep 5\nend\n__END__\nsome data\n',
+    "tool/texts/note.txt": "a note\n",
+    "installed_gems/specifications/other-1.0.gemspec": 'Gem::Specification.new do |s|\n  s.name = "other"\n  s.version = "1.0"\nend\n',
+    "installed_gems/gems/other-1.0/lib/other.rb": "",
+    "tool/lib/twice.rb": "TWICE = 1\n",
+    "tool/lib/greet.rb": 'class Greet\n  def to_s = "hello from #{File.basename(__FILE__)}"\nend\n',
+    # without IL, as it uses binding
+    "evals/Evals.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="evals.rb" /></ItemGroup>',
+    "evals/evals.rb": '# a comment\nx = 1\nprint eval("x + 1"), __FILE__ == $0, binding.local_variables, TOPLEVEL_BINDING.local_variables, DATA.read\n__END__\n!',
+    # C# can use a program like a library
+    "both/Both.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="both.rb" /></ItemGroup>',
+    "both/both.rb": 'require_relative "lib/names"\nmodule Both\n  #: () -> String\n  def self.name = Names::DEFAULT\nend\n'
+    'puts "main" if __FILE__ == $0\n',
+    "both/lib/names.rb": 'module Names\n  DEFAULT = "none"\nend\n',
+    "usesboth/usesboth.csproj": PROGRAM % '<ItemGroup><ProjectReference Include="../both/Both.rbproj" /></ItemGroup>',
+    "usesboth/Program.cs": "System.Console.WriteLine(Both.Name());",
     "installed/installed.csproj": PROGRAM % '<ItemGroup><PackageReference Include="Tax" Version="1.0.0" /></ItemGroup>',
     "installed/Program.cs": "System.Console.WriteLine(Tax.On(40));",
 }
@@ -120,6 +156,46 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     (root / "words/bin/Debug/net11.0/rubylib/shellwords.rb").write_text("raise 'compiled again'")
     code, output = dotnet("words/bin/Debug/net11.0/words.dll")
     check("does not compile it", code == 0 and output.strip() == "2", output)
+
+    code, output = dotnet("build", "tool")
+    check("a program in Ruby with a gem", code == 0, output)
+    program = root / "tool/bin/Debug/net11.0/Tool"
+
+    def ends(argument, status, out, err=""):
+        # from another directory, as the program must find its files anyway
+        r = subprocess.run([program, argument], cwd="/", env={**env, "GEM_HOME": str(root / "installed_gems")}, capture_output=True, text=True)
+        ok = r.returncode == status and r.stdout == out and (err in r.stderr if err else r.stderr == "")
+        check(f"  and how it ends: {argument}", ok, f"{r.returncode}\n{r.stdout}{r.stderr}")
+
+    ends(
+        "facts",
+        0,
+        '["facts"]\ntrue\ntrue\n[:local]\n"some data\\n"\n"main"\n["soup"]\n"hello from greet.rb"\n9\ncannot load such file -- nosuch\nbye nil\n',
+    )
+    ends("files", 0, 'a note\n["note.txt"]\nbye nil\n')
+    places = root / "tool/bin/Debug/net11.0/lib/twice.rb"
+    ends("twice", 0, "bye nil\n", f"{places}:1: warning: previous definition of TWICE was here")
+    ends("gems", 0, "false\nGem::MissingSpecError\nbye nil\n")
+    ends("exit", 3, "bye #<SystemExit: exit>\n")
+    ends("raise", 1, "bye #<RuntimeError: boom>\n", "/tool/bin/Debug/net11.0/bin/tool:15:in '<main>': boom (RuntimeError)")
+    ends("abort", 1, "bye #<SystemExit: stop>\n", "stop\n")
+    ends("thread", 4, "bye #<SystemExit: exit>\n")
+    ends("deep", 0, "9000\nbye nil\n")
+    if os.name != "nt":
+        ends("term", 9, "bye #<SystemExit: exit>\n")
+    runs("a program that uses eval", "evals", "2true[:x][:x]!")
+    runs("C# calls methods of a program, whose main part does not run", "usesboth", "none")
+    runs("which it does otherwise", "both", "main")
+
+    for name, change, message in [
+        ("without an entry", ('Include="both.rb"', 'Remove="both.rb"'), "Which file does the program start with?"),
+        ("with two", ('"both.rb"', '"both.rb;lib/names.rb"'), "only have one RubyEntry so far, not both.rb, lib/names.rb"),
+        ("that is not there", ('"both.rb"', '"bin/both"'), "there is no such file; RubyEntry in the project"),
+        ("that is a library", ("<OutputType>Exe</OutputType>", ""), "A library has no RubyEntry"),
+    ]:
+        write("both/Both.rbproj", FILES["both/Both.rbproj"].replace(*change))
+        code, output = dotnet("build", "both", "--no-restore")
+        check(f"a program {name} is an error", code != 0 and message in output, output)
 
     code, output = dotnet("pack", "tax", "-o", "out")
     check("dotnet pack", code == 0, output)

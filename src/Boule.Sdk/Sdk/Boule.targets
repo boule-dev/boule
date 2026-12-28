@@ -18,10 +18,15 @@
   <!-- only changes when an option or the list of files does, which then makes CoreCompile run -->
   <Target Name="WriteBouleArguments" DependsOnTargets="GetAssemblyVersion">
     <Error Condition="'@(RubyCompile)' == ''" Text="The project has no .rb files." />
-    <Error Condition="'$(OutputType)' != 'Library'" Text="A Ruby project can only be a library so far; remove OutputType." />
+    <Error Condition="'$(OutputType)' != 'Library' and '$(OutputType)' != 'Exe'" Text="A Ruby project is a library or a program: OutputType is Library or Exe, not $(OutputType)." />
+    <Error Condition="'$(OutputType)' == 'Exe' and '@(RubyEntry)' == ''" Text="Which file does the program start with? Add it to an ItemGroup of the project, such as &lt;RubyEntry Include=&quot;main.rb&quot; /&gt;." />
+    <Error Condition="'$(OutputType)' == 'Exe' and '@(RubyEntry->Count())' &gt; '1'" Text="A program can only have one RubyEntry so far, not @(RubyEntry, ', ')." />
+    <Error Condition="'$(OutputType)' == 'Exe' and '$(RubyMain)' != ''" Text="RubyMain is for libraries. A program starts with its RubyEntry." />
+    <Error Condition="'$(OutputType)' == 'Library' and '@(RubyEntry)' != ''" Text="A library has no RubyEntry. Set OutputType to Exe for a program, or RubyMain for the file that a library runs first." />
     <ItemGroup>
       <_BouleArgument Include="-o;@(IntermediateAssembly->'%(FullPath)')" />
       <_BouleArgument Include="--root;$(MSBuildProjectDirectory)" />
+      <_BouleArgument Include="@(RubyEntry->'--entry;%(FullPath)')" />
       <_BouleArgument Include="--main;$(RubyMain)" Condition="'$(RubyMain)' != ''" />
       <_BouleArgument Include="--no-source" Condition="'$(EmbedRubySource)' != 'true'" />
       <_BouleArgument Include="--gemfile;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(Gemfile)'))" Condition="'$(Gemfile)' != ''" />
@@ -48,5 +53,21 @@
     Outputs="@(IntermediateAssembly);$(_BouleNetTypesRbs)"
   >
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build --library &quot;@$(BouleArguments)&quot;" />
+  </Target>
+
+  <!--
+    the Ruby files of a program seem to be next to it. Their directories have to exist, or the system would not find
+    File.join(__dir__, "../data/x"): it follows .. only from a directory that is there
+  -->
+  <Target Name="FindRubyDirectories" Condition="'$(OutputType)' == 'Exe'">
+    <ItemGroup>
+      <_RubyDirectory Include="$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '%(RubyCompile.RootDir)%(RubyCompile.Directory)'))" />
+    </ItemGroup>
+  </Target>
+  <Target Name="MakeRubyDirectories" AfterTargets="CopyFilesToOutputDirectory" DependsOnTargets="FindRubyDirectories" Condition="'$(OutputType)' == 'Exe'">
+    <MakeDir Directories="@(_RubyDirectory->'$(OutDir)%(Identity)')" />
+  </Target>
+  <Target Name="MakePublishedRubyDirectories" AfterTargets="PrepareForPublish" DependsOnTargets="FindRubyDirectories" Condition="'$(OutputType)' == 'Exe'">
+    <MakeDir Directories="@(_RubyDirectory->'$(PublishDir)%(Identity)')" />
   </Target>
 </Project>

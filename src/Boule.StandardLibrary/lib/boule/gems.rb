@@ -98,7 +98,7 @@ module Gem
 
     # Asks CRuby's `gem` where gems are. That takes a moment, so it is for when one is missing. True if there are new places.
     def __ask_ruby
-      return false if @asked || ENV["GEM_HOME"] || ENV["GEM_PATH"]
+      return false if @asked || ENV["GEM_HOME"] || ENV["GEM_PATH"] || Primitive.ignores_installed_gems
       @asked = true
       ruby = __program("ruby") or return false
       found = IO.respond_to?(:popen) ? IO.popen({ "RUBYOPT" => nil }, [ruby, "-e", "puts Gem.path"], &:read) : `ruby -e "puts Gem.path" 2>#{File::NULL}`
@@ -215,6 +215,7 @@ module Gem
     def find_paths(env = ENV)
       home, path = env["GEM_HOME"].to_s, env["GEM_PATH"].to_s
       @dir = home.empty? ? user_dir : File.expand_path(home)
+      return [] if env.equal?(ENV) && Primitive.ignores_installed_gems # unless the program asks for a place with Gem.paths=
       found = path.split(File::PATH_SEPARATOR).map { |x| File.expand_path(x) }
       # GEM_PATH replaces the places that everybody uses, unless it ends with a colon
       found.push(user_dir, __user_dir("ruby"), *system_dir) if path.empty? || path.end_with?(File::PATH_SEPARATOR)

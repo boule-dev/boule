@@ -262,6 +262,7 @@ public class InterfaceTests
     [
         "static Boule.Runtime.RT.NotSupported(System.String) : System.Void",
         "static Boule.Runtime.RT.SetError(System.Exception) : System.Void", // came and went between two sets of saved DLLs
+        "static Boule.CompilerServices.RubyProgram.Run(System.Type, System.String[]) : System.Int32", // runs a whole process; test/library/packages.py does that
     ];
 
     /// <summary>

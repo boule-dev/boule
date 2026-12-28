@@ -6,11 +6,22 @@
     <!-- the gems of a Gemfile go into the DLL, unless PackGems is false -->
     <Gemfile Condition="'$(Gemfile)' == '' and Exists('$(MSBuildProjectDirectory)/Gemfile')">Gemfile</Gemfile>
     <Gemfile Condition="'$(PackGems)' == 'false'" />
+    <!-- as for the command boule: Ruby has its own rules for text, and .NET would not start on a Linux without ICU -->
+    <InvariantGlobalization Condition="'$(InvariantGlobalization)' == '' and '$(OutputType)' == 'Exe'">true</InvariantGlobalization>
+    <!--
+      Native code for Boule and the program: they start in about half the time. Not for a single file, where it would also be made for .NET and the whole
+      standard library, which takes a minute, and leaves files in obj that a later publish without PublishSingleFile would use and crash
+    -->
+    <PublishReadyToRun Condition="'$(PublishReadyToRun)' == '' and '$(OutputType)' == 'Exe' and '$(RuntimeIdentifier)' != '' and '$(PublishSingleFile)' != 'true'">true</PublishReadyToRun>
     <BundleWithout Condition="'$(BundleWithout)' == ''">development;test</BundleWithout>
   </PropertyGroup>
   <ItemGroup Condition="'$(EnableDefaultRubyItems)' == 'true'">
     <!-- vendor/bundle is where Bundler installs gems for a single project -->
     <RubyCompile Include="**/*.rb" Exclude="vendor/bundle/**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- a program may start with a file without .rb, or in bin, which .NET leaves out -->
+    <RubyCompile Include="@(RubyEntry)" Exclude="@(RubyCompile)" />
     <None Remove="@(RubyCompile)" />
   </ItemGroup>
   <!-- the version of Boule this SDK was packed with; inside Boule's repository the projects are referenced instead -->

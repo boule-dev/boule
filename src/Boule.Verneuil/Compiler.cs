@@ -240,8 +240,7 @@ public sealed class Compiler
         {
             if (root.Data >= 0)
                 RT.DefineData(src, root.Data);
-            if (Mentions(src, "TOPLEVEL_BINDING"u8))
-                KeepTopLevel(root);
+            KeepTopLevel(root, src);
         }
         ParseMs += w.Elapsed.TotalMilliseconds;
         var counts = CoveragePlan.For(root, file);
@@ -1423,12 +1422,16 @@ public sealed class Compiler
     }
 
     /// <summary>Lets TOPLEVEL_BINDING know the variables of the main program, if that mentions it.</summary>
-    static void KeepTopLevel(ProgramNode main) =>
+    public static void KeepTopLevel(ProgramNode main, ReadOnlySpan<byte> source)
+    {
+        if (!Mentions(source, "TOPLEVEL_BINDING"u8))
+            return;
         ((StatementsNode)main.statements).body =
         [
-            new CallNode { Line = 1, Flags = CallNodeFlags.VARIABLE_CALL, name = TopLevel },
+            new CallNode { Line = 1, Col = 1, EndCol = 2, Flags = CallNodeFlags.VARIABLE_CALL, name = TopLevel },
             .. ((StatementsNode)main.statements).body,
         ];
+    }
 
     /// <summary>The scope that keeps whether a flip-flop is on.</summary>
     internal static Scope FlipHome(Scope s)
@@ -3978,7 +3981,7 @@ sealed partial class Fn
                 Str(C.enc);
                 R("SrcEnc");
                 break;
-            case SourceFileNode when C.File.StartsWith(PackedGems.Prefix, StringComparison.Ordinal):
+            case SourceFileNode when PackedGems.IsPlaceholder(C.File):
                 Str(C.File + "/-"); // the directory of that is the file itself, where it really is
                 R("DirOf");
                 break;

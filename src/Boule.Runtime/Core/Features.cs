@@ -538,6 +538,9 @@ public static partial class RT
     static readonly string[] monitors = ["Monitor", "MonitorMixin"];
 
     static bool withoutGems;
+
+    /// <summary>For a program that was built from a project: what is installed on the machine does not matter, as in one that embeds Ruby.</summary>
+    public static bool IgnoresInstalledGems;
     static (Value Module, Code Method) gems;
 
     /// <summary>For --disable-gems: there is no Gem, and only $LOAD_PATH counts.</summary>
@@ -570,7 +573,7 @@ public static partial class RT
     static bool ActivateGemFor(string name, out string extension)
     {
         extension = null;
-        if (Embedded || withoutGems || findsGem || IsExplicit(name))
+        if (Embedded || IgnoresInstalledGems || withoutGems || findsGem || IsExplicit(name))
             return false;
         findsGem = true;
         try

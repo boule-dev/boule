@@ -97,19 +97,43 @@ sealed class RubyLibrary
 
     void Run()
     {
+        var root = Register();
+        HostCall.Run(root + contents.Main, static main => RT.LoadFile(main, true));
+        Check();
+    }
+
+    /// <summary>
+    /// Runs the main file as the main program. Other threads that call the library do not wait until that ends, but see what is defined so far.
+    /// </summary>
+    public void RunAsProgram()
+    {
+        var root = Register();
+        loaded = true;
+        Backtrace.MainFile = root + contents.Main;
+        var code = Compiled(root, contents.Main, out bool saved);
+        if (saved && Resource(LibraryContents.Data) is { } data) // the compiler does it for a file without IL
+            RT.DefineData(data, 0);
+        code.Call0(RT.Main, null);
+    }
+
+    /// <summary>Tells the runtime about the files in the DLL.</summary>
+    /// <returns>The directory they seem to be in, with a slash.</returns>
+    string Register()
+    {
         var name = assembly.GetName().Name;
         if (byName.GetOrAdd(name, this) != this)
             throw new InvalidOperationException(
                 $"another {name}.dll built from Ruby is already loaded in this process"
             );
-        var root = LibraryContents.VirtualRoot(name);
+        // C# can use a program like a library
+        var root = assembly.EntryPoint == null ? LibraryContents.VirtualRoot(name) : PackedGems.AddProgram(name) + "/";
         if (contents == null)
         {
             var read = LibraryContents.Read(Resource(LibraryContents.ResourceName));
             foreach (var file in read.Files)
             {
                 // an assembly can only be loaded once, but a file that failed may run again
-                var code = new Lazy<Code>(() => Compiled(root, file), LazyThreadSafetyMode.PublicationOnly);
+                var code = new Lazy<Code>(() => Compiled(root, file, out _), LazyThreadSafetyMode.PublicationOnly);
                 RT.Pack(root + file, () => code.Value);
             }
             List<string> directories = [root];
@@ -128,12 +152,13 @@ sealed class RubyLibrary
             }
             contents = read;
         }
-        HostCall.Run(root + contents.Main, static main => RT.LoadFile(main, true));
-        Check();
+        return root;
     }
 
-    Code Compiled(string root, string file)
+    // saved: whether its IL was used, and not its source
+    Code Compiled(string root, string file, out bool saved)
     {
+        saved = true;
         string problem = null;
         if (Resource(LibraryContents.IL + file) is { } il)
         {
@@ -144,6 +169,7 @@ sealed class RubyLibrary
                     : SavedUnit.WithSource(code, () => (Resource(LibraryContents.Source + file), 1));
         }
         // it does not fit this version of Boule, or the file uses eval
+        saved = false;
         return Resource(LibraryContents.Source + file) is { } source
             ? RT.Host.CompileFile(source, root + file)
             : throw RT.Err(
@@ -214,6 +240,7 @@ sealed class LibraryContents
     public const string ResourceName = "boule/library",
         IL = "boule/il/",
         Source = "boule/source/",
+        Data = "boule/data", // what a program finds in DATA, from the line __END__ on
         GemIL = "boule/gems/il/",
         GemFiles = "boule/gems/files";
     const byte Version = 2,
@@ -239,6 +266,9 @@ sealed class LibraryContents
     /// .NET puts into deterministic builds.
     /// </summary>
     public static string VirtualRoot(string assembly) => $"/_/{assembly}/";
+
+    /// <summary>The same for a program, whose files seem to be next to its DLL, wherever that is.</summary>
+    public static string ProgramRoot(string assembly) => $"{PackedGems.ProgramPrefix}{assembly}/";
 
     public byte[] Write()
     {

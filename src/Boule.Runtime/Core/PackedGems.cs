@@ -16,12 +16,21 @@ public static class PackedGems
     /// </summary>
     public const string Prefix = "/_gems/";
 
+    /// <summary>The same for the files of a program that was built from a Ruby project: ProgramPrefix + assembly + / + path.</summary>
+    public const string ProgramPrefix = "/_app/";
+
+    /// <summary>Whether compiled code only knows a name for its file, and has to pass it through Locate.</summary>
+    public static bool IsPlaceholder(string file) =>
+        file.StartsWith(Prefix, StringComparison.Ordinal) || file.StartsWith(ProgramPrefix, StringComparison.Ordinal);
+
     /// <param name="Name">Its name and version.</param>
     /// <param name="RequirePaths">Relative to the gem, for $LOAD_PATH.</param>
     /// <param name="Files">The Ruby files that are compiled, relative to the gem.</param>
     public sealed record Gem(string Name, string Version, string FullName, string[] RequirePaths, string[] Files);
 
     static readonly ConcurrentDictionary<string, string> places = new(); // by assembly
+
+    static readonly ConcurrentDictionary<string, string> programs = new(); // the same for programs
 
     static readonly Dictionary<string, (string FullName, string Assembly)> known = []; // by name. Lock it
 
@@ -36,14 +45,21 @@ public static class PackedGems
 
     public static string NameOf(string assembly, string gem, string file) => $"{Prefix}{assembly}/{gem}/{file}";
 
-    /// <summary>Where a file really is, if it belongs to a packed gem, or the same name.</summary>
+    /// <summary>Where a file really is, if it belongs to a packed gem or a program, or the same name.</summary>
     internal static string Locate(string file)
     {
-        if (file == null || !file.StartsWith(Prefix, StringComparison.Ordinal))
+        if (file == null || !IsPlaceholder(file))
             return file;
-        int end = file.IndexOf('/', Prefix.Length);
-        return end > 0 && places.TryGetValue(file[Prefix.Length..end], out var place) ? place + "/gems" + file[end..] : file;
+        bool gem = file.StartsWith(Prefix, StringComparison.Ordinal);
+        int start = (gem ? Prefix : ProgramPrefix).Length,
+            end = file.IndexOf('/', start);
+        return end > 0 && (gem ? places : programs).TryGetValue(file[start..end], out var place) ? place + (gem ? "/gems" : "") + file[end..] : file;
     }
+
+    /// <summary>Says where the files of a program seem to be: next to its DLL, where the build also copies its data files.</summary>
+    /// <returns>The directory.</returns>
+    public static string AddProgram(string assembly) =>
+        programs.GetOrAdd(assembly, static _ => RT.RealPath(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)).TrimEnd('/'));
 
     /// <summary>Whether a file was unpacked from a DLL, or is code that such a file gave to eval.</summary>
     internal static bool Contain(string file) => places.Values.Any(place => file.Contains(place + "/gems/", StringComparison.Ordinal));

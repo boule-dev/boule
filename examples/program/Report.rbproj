@@ -1,0 +1,15 @@
+<!-- outside this repository, once the packages exist: <Project Sdk="Boule.Sdk/0.0.1"> and no imports -->
+<Project>
+  <Import Project="../../eng/Ruby.props" />
+  <PropertyGroup>
+    <!-- a program instead of a DLL for C# -->
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the file that the program starts with -->
+    <RubyEntry Include="report.rb" />
+    <!-- Ruby files are compiled into the program, others are copied next to it -->
+    <None Include="texts/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Import Project="../../src/Boule.Sdk/Sdk/Sdk.targets" />
+</Project>
