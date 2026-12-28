@@ -35,6 +35,15 @@ public static unsafe partial class Api
         return rb_class_new_instance(1, (long)&message, c);
     }
 
+    /// <summary>With an error number of Linux, for which C was compiled.</summary>
+    public static long rb_syserr_new_str(int number, long message)
+    {
+        var text = ToRuby(message);
+        using (new Outside())
+            text = LinuxError(number, text);
+        return ToC(text);
+    }
+
     public static void rb_exc_raise(long e) =>
         throw (ToRuby(e).O is RObject o && o.Class.Is(CException) ? new RubyError(o) : Err(CTypeError, "exception class/object expected"));
 
@@ -177,6 +186,18 @@ public static unsafe partial class Api
         if (always != 0 || Truthy(Verbose))
             Warn(text);
     }
+
+    /// <summary>For rb_category_warn and rb_category_warning. The program can turn each kind of these warnings on and off.</summary>
+    public static void boule_category_warn(long message, int category, int always)
+    {
+        var kind = category is > 0 and < 5 ? RSymbol.Get(categories[category]) : throw Err(CArgumentError, $"unknown category: {category}");
+        var text = String(message).ToString();
+        using var _ = new Outside();
+        if ((always != 0 ? !Verbose.IsNil : Truthy(Verbose)) && Truthy(Send(CObject.K["Warning"], "[]", kind)))
+            Warn(text, kind);
+    }
+
+    static readonly string[] categories = [null, "deprecated", "experimental", "performance", "strict_unused_block"];
 
     /// <summary>The function runs when the program ends, after the blocks of at_exit.</summary>
     public static void ruby_vm_at_exit(long function)

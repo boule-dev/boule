@@ -294,6 +294,74 @@ public sealed class REnc : RObject
         }
     }
 
+    /// <summary>The length of the character at the start, -1 if it is broken, or -1 - n if at least n more bytes could complete it. As Onigmo.</summary>
+    internal int CharacterLength(ReadOnlySpan<byte> b)
+    {
+        int n = b.IsEmpty ? -1 : Precise(b);
+        if (n >= 0)
+            return n > 0 ? n : -1;
+        if (b.IsEmpty)
+            return -1 - MinLength;
+        return b.Length - 1 - Kind switch
+        {
+            Shape8.Utf8 => b[0] >= 0xF0 ? 4 : b[0] >= 0xE0 ? 3 : 2,
+            Shape8.Utf16 => b.Length < 2 ? 2 : 4,
+            Shape8.Utf32 => 4,
+            _ => b.Length + Missing(b),
+        };
+    }
+
+    /// <summary>The least number of bytes that complete a character which starts with these.</summary>
+    int Missing(ReadOnlySpan<byte> b)
+    {
+        var m = Machine;
+        int state = 0;
+        foreach (byte x in b)
+            state = m[state * 256 + x];
+        HashSet<int> states = [state];
+        for (int n = 1; ; n++)
+        {
+            HashSet<int> next = [];
+            foreach (int s in states)
+                foreach (int to in m.AsSpan(s * 256, 256))
+                    if (to == End)
+                        return n;
+                    else if (to >= 0)
+                        next.Add(to);
+            states = next;
+        }
+    }
+
+    /// <summary>Where the character starts that the byte at `at` belongs to.</summary>
+    internal int CharacterStart(ReadOnlySpan<byte> b, int at)
+    {
+        if (at <= 0 || Kind == Shape8.Single || at >= b.Length && MinLength == 1)
+            return at;
+        int i = at;
+        switch (Kind)
+        {
+            case Shape8.Utf8:
+                while (i > 0 && (b[i] & 0xC0) == 0x80)
+                    i--;
+                return i;
+            case Shape8.Utf16:
+                i &= ~1;
+                // not even CRuby looks whether the first half is there
+                int first = BigEndian ? i : i + 1;
+                return i >= 2 && first < b.Length && b[first] is >= 0xDC and <= 0xDF ? i - 2 : i;
+            case Shape8.Utf32:
+                return i & ~3;
+            default:
+                for (i = 0; ; )
+                {
+                    int length = CharacterLength(b[i..]);
+                    if (length < -1 || i + Math.Max(1, length) > at) // the rest is the start of one character
+                        return i;
+                    i += Math.Max(1, length);
+                }
+        }
+    }
+
     /// <summary>The bytes that a character has at least; the length of all is a multiple of it.</summary>
     public int MinLength =>
         Kind switch
@@ -621,7 +689,7 @@ public static partial class RT
         return length == lines.Length ? lines : lines[..length];
     }
 
-    static REnc CompatibleEnc(Value a, Value b)
+    internal static REnc CompatibleEnc(Value a, Value b)
     {
         if (a.O is RString x && b.O is RString y)
             return REnc.Compatible(x, y);

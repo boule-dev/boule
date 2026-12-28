@@ -216,6 +216,9 @@ unsafe class Extension : ExtensionCode
     [SkipLocalsInit]
     internal Value Call(nint function, int arity, Value[] a, Value self, Proc given = null, string name = null, Code home = null, bool named = false)
     {
+        var cell = RT.CallersCell;
+        if (cell != null)
+            RT.CallersCell = null;
         CallFrame.Enter(given, name);
         Handles.Enter(this);
         try
@@ -226,6 +229,8 @@ unsafe class Extension : ExtensionCode
                 values[0] = Api.ToC(new RArray(a));
             var frame = CallFrame.Current;
             (frame.Home, frame.Named) = (home, named);
+            if (cell != null)
+                frame.Cell = cell;
             long receiver = frame.Self = Api.ToC(self);
             return Api.ToRuby(home is CMethod { Cast: true } ? Cast(function, arity, a.Length, values, receiver) : Method(function, arity, a.Length, values, receiver));
         }
@@ -255,6 +260,7 @@ unsafe class Extension : ExtensionCode
     {
         CallFrame.Enter(outer, name, running);
         CallFrame.Current.Home = running.Home;
+        CallFrame.Current.Cell = (MatchCell)RT.CellHere(running.Cell).O;
         Handles.Enter(this);
         try
         {

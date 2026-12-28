@@ -229,7 +229,8 @@ static unsafe class Handles
 
     static void Describe(byte* slot, RBasic o)
     {
-        At<ulong>(slot, Flags) = Layout.FlagsOf(o);
+        ulong own = o is DataObject ? At<ulong>(slot, Flags) & Layout.UserFlags : 0;
+        At<ulong>(slot, Flags) = Layout.FlagsOf(o) | own;
         At<nint>(slot, Klass) = OfClass(o.Class);
     }
 
@@ -277,6 +278,7 @@ static unsafe class Handles
             slot = (byte*)p;
             var handle = GCHandle.FromIntPtr(At<nint>(slot, Handle));
             handle.Target = o;
+            At<ulong>(slot, Flags) = 0;
         }
         else
         {

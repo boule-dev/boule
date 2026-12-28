@@ -142,6 +142,17 @@ public static partial class RT
         return e;
     }
 
+    static Dictionary<int, string> linuxErrors;
+
+    /// <summary>For code in C, which has the error numbers of Linux on every system: the exception for one.</summary>
+    internal static Value LinuxError(int number, Value message)
+    {
+        if (OperatingSystem.IsLinux())
+            return Send(CObject.K["SystemCallError"], "new", message, number);
+        linuxErrors ??= ErrnoNames.Split((char[])null, StringSplitOptions.RemoveEmptyEntries).Select(e => e.Split(':', '/')).ToDictionary(e => int.Parse(e[0]), e => e[1]);
+        return linuxErrors.TryGetValue(number, out var name) ? Send(((RClass)CObject.K["Errno"].O).K[name], "new", message) : Send(CObject.K["SystemCallError"], "new", message);
+    }
+
     internal static RubyError SystemError(Exception e, string detail) => SystemError(ErrorNumber(e), detail);
 
     /// <summary>The number of the system error that an exception of .NET's file methods stands for.</summary>

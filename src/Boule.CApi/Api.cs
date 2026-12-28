@@ -233,6 +233,9 @@ public static unsafe partial class Api
         return bytes;
     }
 
+    /// <summary>For numbers that are at least 0.</summary>
+    public static long rb_int_positive_pow(long x, long n) => ToC(Big(System.Numerics.BigInteger.Pow(x, checked((int)n))));
+
     public static double rb_num2dbl(long v)
     {
         var n = ToRuby(v);

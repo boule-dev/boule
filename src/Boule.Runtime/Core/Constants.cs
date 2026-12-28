@@ -334,7 +334,7 @@ public static partial class RT
         }
     }
 
-    static void HideConstants(RClass c, Value[] names, bool hide) => MarkConstants(c, names, x => x with { Hidden = hide });
+    internal static void HideConstants(RClass c, Value[] names, bool hide) => MarkConstants(c, names, x => x with { Hidden = hide });
 
     /// <summary>For private_constant and the like.</summary>
     static void MarkConstants(RClass c, Value[] names, Func<ConstantInfo, ConstantInfo> mark)

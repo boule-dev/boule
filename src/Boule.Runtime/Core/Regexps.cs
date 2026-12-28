@@ -155,8 +155,8 @@ public static partial class RT
     /// <param name="source">In UTF-8</param>
     public static RRegexp MkRx(string source, int options) => NewRegexp(new RString(source), options);
 
-    static RubyError BadRegexp(string message, RString source) =>
-        Err(CRegexpError, $"{message}: {Str(RegexpInspect(source, source.Enc, 0))}");
+    static RubyError BadRegexp(string message, RString source, int options) =>
+        Err(CRegexpError, $"{message}: {Str(RegexpInspect(source, source.Enc, options & EmbeddedOptions))}");
 
     public static RRegexp NewRegexp(RString source, int options)
     {
@@ -164,13 +164,13 @@ public static partial class RT
         if ((options & NoEncoding) != 0 && enc != REnc.Binary)
         {
             if (!source.Ascii)
-                throw BadRegexp("/.../n has a non escaped non ASCII character in non ASCII-8BIT script", source);
+                throw BadRegexp("/.../n has a non escaped non ASCII character in non ASCII-8BIT script", source, options);
             enc = REnc.Binary;
         }
         if (enc.Dummy)
-            throw BadRegexp("can't make regexp with dummy encoding", source);
+            throw BadRegexp("can't make regexp with dummy encoding", source, options);
         if (!source.Valid)
-            throw BadRegexp("invalid multibyte character", source);
+            throw BadRegexp("invalid multibyte character", source, options);
         var text = RxText.Of(source).ToString();
         REnc needed;
         try
@@ -179,12 +179,12 @@ public static partial class RT
         }
         catch (RxError e)
         {
-            throw BadRegexp(e.Message, source);
+            throw BadRegexp(e.Message, source, options);
         }
         if (needed != null)
         {
             if (needed != enc && (options & FixedEncoding) != 0 || needed != REnc.Binary && (options & NoEncoding) != 0)
-                throw BadRegexp("incompatible character encoding", source);
+                throw BadRegexp("incompatible character encoding", source, options);
             enc = needed;
         }
         else if ((options & FixedEncoding) == 0)
@@ -208,11 +208,11 @@ public static partial class RT
         }
         catch (RxError e)
         {
-            throw BadRegexp(e.Message, source);
+            throw BadRegexp(e.Message, source, options);
         }
         catch (Exception e) when (e is IndexOutOfRangeException or ArgumentException or FormatException)
         {
-            throw BadRegexp("invalid regexp", source);
+            throw BadRegexp("invalid regexp", source, options);
         }
     }
 
@@ -344,7 +344,7 @@ public static partial class RT
                 enc = REnc.Binary;
             }
             if (!part.Valid)
-                throw BadRegexp("invalid multibyte character", part);
+                throw BadRegexp("invalid multibyte character", part, 0);
             try
             {
                 if (!IsPlain(part.Sp, enc) && NeededEncoding(RxText.Of(part).ToString(), enc) is { } e)
@@ -356,7 +356,7 @@ public static partial class RT
             }
             catch (RxError e)
             {
-                throw BadRegexp(e.Message, part);
+                throw BadRegexp(e.Message, part, 0);
             }
             if (source.L == 0)
                 source.Enc = enc;

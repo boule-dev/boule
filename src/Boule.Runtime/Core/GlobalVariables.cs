@@ -132,10 +132,13 @@ public static partial class RT
         Define(["$-p"], () => print);
     }
 
+    /// <summary>What $/ is until the program changes it.</summary>
+    internal static RString Newline => field ??= new("\n") { Frozen = true };
+
     static void BootGlobals()
     {
         Verbose = false;
-        Value newline = new RString("\n") { Frozen = true };
+        Value newline = Newline;
         SharedValue recordSeparator = new(newline),
             fieldSeparator = new(),
             outputSeparator = new(),

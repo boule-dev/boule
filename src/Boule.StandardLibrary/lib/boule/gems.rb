@@ -16,6 +16,8 @@ module Gem
   end
 
   Exception = Class.new(RuntimeError)
+  ENGINE = RUBY_ENGINE # mkmf changes it
+  private_constant :ENGINE
   @loaded_specs = {}
   @lock = Mutex.new
   @asked = false
@@ -31,7 +33,7 @@ module Gem
     def rubygems_version = @rubygems_version ||= Gem::Version.new(VERSION)
     def ruby_api_version = RbConfig::CONFIG["ruby_version"]
     alias extension_api_version ruby_api_version
-    def ruby_engine = RUBY_ENGINE
+    def ruby_engine = ENGINE
     def ruby = RbConfig.ruby
     def target_rbconfig = RbConfig::CONFIG
     def win_platform? = !!File::ALT_SEPARATOR
@@ -77,7 +79,7 @@ module Gem
     end
     alias refresh clear_paths
 
-    def user_dir = __user_dir(RUBY_ENGINE)
+    def user_dir = __user_dir(ENGINE)
 
     # Where the gems are that the user has installed for a Ruby
     def __user_dir(engine)

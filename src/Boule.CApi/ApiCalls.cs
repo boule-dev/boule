@@ -39,6 +39,18 @@ sealed class CallFrame
     /// <summary>The last argument is a Hash of keywords.</summary>
     internal bool Named;
 
+    MatchCell cell;
+
+    /// <summary>
+    /// The $~ and $_ that C sees and that the methods in C# which it calls set: those of the Ruby method that called C. If that one does not use them, nor
+    /// anybody else can see them.
+    /// </summary>
+    internal MatchCell Cell
+    {
+        get => cell ??= new();
+        set => cell = value;
+    }
+
     CallFrame(Proc block, CBlock running, string method)
     {
         (Block, Running, Method) = (block, running, method);
@@ -93,6 +105,13 @@ sealed class CMethod(ExtensionCode code, nint function, int arity, string name) 
     /// <summary>The function has other arguments or another result than the arity says.</summary>
     internal bool Cast;
 
+    /// <summary>It can set $~ and $_ of its caller.</summary>
+    internal CMethod Marked()
+    {
+        UsesMatch = TakesCell = true;
+        return this;
+    }
+
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         bool named = false;
@@ -123,6 +142,9 @@ sealed class CBlock(ExtensionCode code, nint function, long data) : MN
     internal readonly Code Home = CallFrame.Current.Home;
     internal readonly Value Receiver = CallFrame.Current.Running?.Receiver ?? (CallFrame.Current.Self == 0 ? Nil : Api.ToRuby(CallFrame.Current.Self));
 
+    /// <summary>The $~ and $_ of the call that it is written in.</summary>
+    internal readonly MatchCell Cell = CallFrame.Current.Cell;
+
     /// <summary>The thread whose rb_block_call it belongs to, while that runs.</summary>
     internal ThreadObj Iterates;
 
@@ -146,11 +168,30 @@ public static unsafe partial class Api
             AsKeywords(a);
         Value v;
         using (new Outside())
-            v = Un(Look(site, r).CallN(r, block, a));
+            v = Un(Run(Look(site, r), r, block, a));
         Refresh(receiver);
         Refresh(n, arguments);
         return v;
     }
+
+    /// <summary>Calls a method that C has looked up, with the $~ and $_ of C if it uses them.</summary>
+    static Value Run(Code method, Value receiver, Proc block, Value[] a)
+    {
+        if (!NeedsCell(method))
+            return method.CallN(receiver, block, a);
+        Value cell = CallFrame.Current.Cell;
+        bool keep = UseCell(method, cell);
+        var v = method.CallN(receiver, block, a);
+        if (keep)
+            KeepMatch(cell);
+        return v;
+    }
+
+    public static long rb_funcallv_kw(long receiver, long id, int n, long a, int keywords) =>
+        ToC(Call(receiver, id, null, n, (long*)a, keywords == PassKeywords ? CallFrame.Current.Named : keywords != 0));
+
+    /// <summary>RB_PASS_CALLED_KEYWORDS</summary>
+    const int PassKeywords = 2;
 
     public static int rb_keyword_given_p() => CallFrame.Current.Named ? 1 : 0;
 
@@ -162,7 +203,7 @@ public static unsafe partial class Api
         var (self, a) = (frame.Running?.Receiver ?? ToRuby(frame.Self), ToRuby(n, (long*)arguments));
         Value v;
         using (new Outside())
-            v = Un(SuperM(self, frame.Home).CallN(self, frame.Block, a));
+            v = Un(Run(SuperM(self, frame.Home), self, frame.Block, a));
         Refresh(n, (long*)arguments);
         return ToC(v);
     }

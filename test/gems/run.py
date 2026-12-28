@@ -186,7 +186,13 @@ p %w[has hasnot].map { |x| system("cd #{build} && #{cc} #{x}.c -o #{x} -lm 2>#{x
 system("cd #{build} && #{cc} -O2 -c #{File.expand_path($srcdir)}/library/square.c -o square.o && ar rc libsquare.a square.o") or raise
 p have_library('square', 'square'), find_library('square', 'square', build), have_library('square', 'cube')
 $objs = %w[counter.o count.o other.o]
-create_makefile('counter/counter')
+p RbConfig::CONFIG['host_cpu'], File.basename(File.dirname(Gem.user_dir))
+# as stringio does it: other engines should have a library of their own
+if RUBY_ENGINE == 'ruby'
+  create_makefile('counter/counter')
+else
+  File.write('Makefile', dummy_makefile('').join)
+end
 """,
     "counter/ext/counter/count.h": "long count(const char *s, long length, char c);\n",
     "counter/ext/counter/count.c": "#include \"count.h\"\nlong count(const char *s, long length, char c) { long n = 0; while (length--) n += *s++ == c; return n; }\n",
@@ -487,7 +493,7 @@ C_STEPS = [
     ("counter", "boule gem build counter.gemspec", 0, ["File: counter-0.1.0.gem"]),
     (".", "boule gem install --local counter/counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING:  counter"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0,
-     ["[true, false, true, false, true, true, false, true, false, true]\n", "\n[8, 8, true]\n", "\n[true, false]\ntrue\n\"undefined symbol: no_such\\n", "\nfalse\ntrue\nfalse\n"]),
+     ["[true, false, true, false, true, true, false, true, false, true]\n", "\n[8, 8, true]\n", "\n[true, false]\ntrue\n\"undefined symbol: no_such\\n", "\nfalse\ntrue\nfalse\n", "\"aarch64\"\n\"boule\"\n"]),
     (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
     (".", "boule -e 'require \"counter/counter.so\"; p $LOADED_FEATURES.last[/counter.counter.*/]'", 0, ["counter/counter.so"]),
     (".", "boule damaged.rb", 0, ["its end is damaged\n" * 3]),

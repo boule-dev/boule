@@ -437,6 +437,10 @@ public static partial class RT
             Write(to, end, false);
     }
 
+    internal static void PutsTo(Value io, Value[] values) => PutsAll(OutputOf(io), values);
+
+    internal static void PrintTo(Value io, Value[] values) => Print(OutputOf(io), values);
+
     static void PutsAll(Output to, Value[] values)
     {
         if (values.Length == 0)

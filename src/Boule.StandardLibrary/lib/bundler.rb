@@ -52,7 +52,7 @@ module Bundler
     def current_ruby = @current_ruby ||= CurrentRuby.new
     def rubygems = Gem
     def frozen_bundle? = true
-    def ruby_scope = "#{RUBY_ENGINE}/#{Gem.ruby_api_version}"
+    def ruby_scope = "#{Gem.ruby_engine}/#{Gem.ruby_api_version}"
     def user_home = Pathname.new(Dir.home)
     def local_platform = Gem::Platform.local
 
@@ -116,7 +116,7 @@ module Bundler
       @bundle_path ||=
         if (path = settings.path)
           path = File.expand_path(path, File.dirname(__gemfile!))
-          Gem.__version_directory(File.join(path, [RUBY_ENGINE, "ruby"].find { |x| File.directory?(File.join(path, x)) } || RUBY_ENGINE))
+          Gem.__version_directory(File.join(path, [Gem.ruby_engine, "ruby"].find { |x| File.directory?(File.join(path, x)) } || Gem.ruby_engine))
         else
           Gem.dir
         end
