@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Text;
 using Boule.Runtime;
 using Boule.StandardLibrary.Compression;
 using static Boule.Runtime.RT;
@@ -43,7 +42,7 @@ static class GzipFile
     public const byte Unix = 3;
     const int ReadSize = 2048;
 
-    const byte MultiPart = 2, // flags in the header
+    const byte HasHeaderSum = 2, // flags in the header. The older zlib takes this one for a file of several parts
         Extra = 4,
         HasName = 8,
         HasComment = 16,
@@ -67,7 +66,17 @@ static class GzipFile
 
     static RString Binary(byte[] bytes) => new(bytes) { Enc = REnc.Binary };
 
-    static GzipObj Open(Value v) => v.O is GzipObj { Stream.Codec: not null } gz ? gz : throw Error("closed gzip stream");
+    static RubyError Closed() => Error("closed gzip stream");
+
+    static GzipObj Open(Value v)
+    {
+        var gz = v.O is GzipObj { Stream.Codec: not null } open ? open : throw Closed();
+        gz.Stream.CheckIdle();
+        return gz;
+    }
+
+    /// <summary>The encoding of the data. The older zlib looks for characters in the encoding that the program sees instead.</summary>
+    static REnc DataEncoding(GzipObj gz) => Zlib.Newer ? gz.Inside ?? gz.Enc : gz.Enc;
 
     // ---- writing
 
@@ -113,9 +122,12 @@ static class GzipFile
     {
         if (gz.Stream.Filled == 0)
             return;
-        Send(gz.Io, "write", gz.Stream.Take());
-        if (gz.Sync && Responds(gz.Io, "flush"))
-            Send(gz.Io, "flush");
+        var io = gz.Io;
+        if (gz.Stream.Codec == null)
+            throw Closed(); // another thread did it
+        Send(io, "write", gz.Stream.Take());
+        if (gz.Sync && Responds(io, "flush"))
+            Send(io, "flush");
     }
 
     static void Write(GzipObj gz, ReadOnlySpan<byte> data)
@@ -125,7 +137,14 @@ static class GzipFile
         if (data.Length > 0 || gz.Sync)
         {
             gz.Crc = Checksum.Crc32(gz.Crc, data);
-            gz.Stream.Run(data, gz.Sync ? ZFlush.Sync : ZFlush.None);
+            try
+            {
+                gz.Stream.Run(data, gz.Sync ? ZFlush.Sync : ZFlush.None);
+            }
+            catch (RubyError) when (gz.Closing) // in another thread
+            {
+                throw Closed();
+            }
         }
         PassOn(gz);
     }
@@ -182,30 +201,49 @@ static class GzipFile
         if (s.Input[2] != 8)
             throw Error($"unsupported compression method {s.Input[2]}");
         byte flags = s.Input[3];
-        if ((flags & MultiPart) != 0)
+        if ((flags & HasHeaderSum) != 0 && !Zlib.Newer)
             throw Error("multi-part gzip file is not supported");
         if ((flags & Encrypted) != 0)
             throw Error("encrypted gzip file is not supported");
         if ((flags & UnknownFlags) != 0)
-            throw Error($"unknown flags 0x{(int)(sbyte)flags:x2}");
+            throw Error($"unknown flags 0x{(Zlib.Newer ? flags : (int)(sbyte)flags):x2}");
         gz.Level =
             (s.Input[8] & Fastest) != 0 ? 1
             : (s.Input[8] & Slowest) != 0 ? 9
             : -1;
         gz.Time = BinaryPrimitives.ReadUInt32LittleEndian(s.Input[4..]);
         gz.System = s.Input[9];
-        s.Discard(10);
+        uint sum = 0;
+        void Skip(int length)
+        {
+            sum = Checksum.Crc32(sum, s.Input[..length]);
+            s.Discard(length);
+        }
+        Skip(10);
         if ((flags & Extra) != 0)
         {
             NeedMore(gz, 2);
             int length = 2 + BinaryPrimitives.ReadUInt16LittleEndian(s.Input);
             NeedMore(gz, length);
-            s.Discard(length);
+            Skip(length);
         }
         if ((flags & HasName) != 0)
+        {
             gz.Name = ReadText(gz);
+            Skip(gz.Name.L + 1);
+        }
         if ((flags & HasComment) != 0)
+        {
             gz.Comment = ReadText(gz);
+            Skip(gz.Comment.L + 1);
+        }
+        if ((flags & HasHeaderSum) != 0)
+        {
+            NeedMore(gz, 2);
+            if (BinaryPrimitives.ReadUInt16LittleEndian(s.Input) != (ushort)sum)
+                throw Error("header crc mismatch");
+            s.Discard(2);
+        }
         if (s.Pending > 0)
             s.Run([], ZFlush.Sync);
     }
@@ -216,7 +254,7 @@ static class GzipFile
             throw Error("unexpected end of file");
     }
 
-    /// <summary>A text in the header, which ends with a zero.</summary>
+    /// <summary>A text in the header, which ends with a zero. It stays in the input.</summary>
     static RString ReadText(GzipObj gz)
     {
         int from = 0;
@@ -225,11 +263,7 @@ static class GzipFile
             NeedMore(gz, from + 1);
             int end = gz.Stream.Input[from..].IndexOf((byte)0);
             if (end >= 0)
-            {
-                var text = Binary(gz.Stream.Input[..(from + end)].ToArray());
-                gz.Stream.Discard(from + end + 1);
-                return text;
-            }
+                return Binary(gz.Stream.Input[..(from + end)].ToArray());
             from = gz.Stream.Pending;
         }
     }
@@ -313,9 +347,15 @@ static class GzipFile
             CheckFooter(gz, buffer);
             var into = buffer.O as RString ?? Binary([]);
             into.Set([]);
+            if (Zlib.Newer)
+                into.Relabel(gz.Enc);
             return into;
         }
-        return Converted(gz, Take(gz, gz.Stream.Filled, null));
+        var text = Converted(gz, Take(gz, gz.Stream.Filled, null));
+        if (!Zlib.Newer || buffer.O is not RString given) // the older zlib does not use the buffer then
+            return text;
+        given.Set(text);
+        return given;
     }
 
     /// <summary>A text that was read, in the encoding that the program wants.</summary>
@@ -347,40 +387,62 @@ static class GzipFile
 
     static Value ReadChar(GzipObj gz)
     {
-        while (!gz.Stream.Finished && gz.Stream.Filled < gz.Enc.MaxLength)
+        var encoding = DataEncoding(gz);
+        while (!gz.Stream.Finished && gz.Stream.Filled < encoding.MaxLength)
             ReadMore(gz, Nil);
         if (AtEnd(gz))
         {
             CheckFooter(gz, Nil);
             return Nil;
         }
-        // as in CRuby, the encoding that the program wants also decides how long the character is
-        var next = gz.Stream.Output[..Math.Min(gz.Stream.Filled, gz.Enc.MaxLength)].ToArray();
-        return Converted(gz, Take(gz, gz.Enc.Len(next, 0, next.Length, out _), null));
+        var next = gz.Stream.Output[..Math.Min(gz.Stream.Filled, encoding.MaxLength)].ToArray();
+        return Converted(gz, Take(gz, encoding.Len(next, 0, next.Length, out _), null));
+    }
+
+    /// <summary>Where the character starts that has the byte at this place.</summary>
+    /// <param name="known">Where a character before it starts.</param>
+    static int CharStart(GzipObj gz, int place, int known = 0)
+    {
+        var text = gz.Stream.Output;
+        var encoding = DataEncoding(gz);
+        if (encoding.Kind == REnc.Shape8.Utf8)
+        {
+            while (place > 0 && (text[place] & 0xC0) == 0x80)
+                place--;
+            return place;
+        }
+        var all = text[known..Math.Min(place + encoding.MaxLength, text.Length)].ToArray();
+        int start = 0;
+        for (int next = 0; next <= place - known; )
+            next += encoding.Len(all, start = next, all.Length, out _);
+        return known + start;
     }
 
     /// <summary>Where the character ends that has the last one of n bytes.</summary>
     static int CharEnd(GzipObj gz, int n)
     {
-        var text = gz.Stream.Output;
-        int start = n - 1;
-        if (gz.Enc.Kind == REnc.Shape8.Utf8)
-            while (start > 0 && (text[start] & 0xC0) == 0x80)
-                start--;
-        else
+        var encoding = DataEncoding(gz);
+        int start = CharStart(gz, n - 1);
+        while (true)
         {
-            var all = text.ToArray();
-            for (int next = start = 0; next < n; )
-                next += gz.Enc.Len(all, start = next, all.Length, out _);
+            var text = gz.Stream.Output;
+            var rest = text[start..Math.Min(start + Math.Max(encoding.MaxLength, 4), text.Length)].ToArray();
+            int length = encoding.Len(rest, 0, rest.Length, out bool ok);
+            if (ok)
+                return start + length;
+            if (!encoding.IsCut(rest, 0, rest.Length))
+                return n;
+            if (encoding.Kind == REnc.Shape8.Utf8)
+            {
+                int missing = (rest[0] < 0xE0 ? 2 : rest[0] < 0xF0 ? 3 : 4) - rest.Length;
+                // the older zlib does not see that some of the character may be here already
+                return Fill(gz, (Zlib.Newer ? text.Length : n) + missing, Nil) is > 0 and var end ? end : n;
+            }
+            if (!Zlib.Newer)
+                return n;
+            if (Fill(gz, text.Length + 1, Nil) == text.Length)
+                return text.Length; // the data ends here
         }
-        var rest = text[start..Math.Min(start + 4, text.Length)].ToArray();
-        int length = gz.Enc.Len(rest, 0, rest.Length, out bool ok);
-        if (ok)
-            return start + length;
-        if (gz.Enc.Kind != REnc.Shape8.Utf8 || Rune.DecodeFromUtf8(rest, out _, out _) != System.Buffers.OperationStatus.NeedMoreData)
-            return n;
-        int missing = (rest[0] < 0xE0 ? 2 : rest[0] < 0xF0 ? 3 : 4) - rest.Length;
-        return Fill(gz, n + missing, Nil) is > 0 and var end ? end : n;
     }
 
     static void SkipLineBreaks(GzipObj gz)
@@ -399,6 +461,18 @@ static class GzipFile
             if (n >= 0)
                 return;
         }
+    }
+
+    /// <summary>A limit of 0 would give empty lines without end, which the older zlib does.</summary>
+    static void CheckLimit(Value[] a, string method)
+    {
+        if (!Zlib.Newer || a.Length is 0 or > 2)
+            return;
+        var limit = Zlib.At(a, 1);
+        if (limit.IsNil && !a[0].IsNil && TryStr(a[0]) == null)
+            limit = a[0];
+        if (!limit.IsNil && ToLong(limit) == 0)
+            throw Err(CArgumentError, $"invalid limit: 0 for {method}");
     }
 
     static Value ReadLine(GzipObj gz, Value[] a)
@@ -428,7 +502,8 @@ static class GzipFile
         if (separator.IsNil)
             return ReadLimited(gz, limit);
 
-        ReadOnlySpan<byte> end = ((RString)separator.O).Sp;
+        var given = (RString)separator.O;
+        ReadOnlySpan<byte> end = given.Settled.Sp;
         bool paragraph = end.Length == 0;
         if (paragraph)
         {
@@ -437,25 +512,37 @@ static class GzipFile
         }
         else
             end = end.ToArray(); // reading may run Ruby code
-        while (gz.Stream.Filled < end.Length)
+        bool shortLimit = Zlib.Newer && limit > 0 && limit < end.Length; // the older zlib gives more than the limit then
+        int least = shortLimit ? limit : end.Length;
+        while (gz.Stream.Filled < least)
         {
             if (gz.Stream.Finished)
             {
                 if (gz.Stream.Filled > 0)
                     gz.Line++;
-                return Read(gz, end.Length, Nil);
+                return Read(gz, least, Nil);
             }
             ReadMore(gz, Nil);
         }
+        var encoding = DataEncoding(gz);
         int searched = 0,
-            size;
-        while (true)
+            known = 0, // where a character starts
+            size = limit;
+        while (!shortLimit)
         {
+            if (Zlib.Newer && !paragraph && !given.Settled.Sp.SequenceEqual(end))
+                throw Err(CRuntimeError, "rs modified");
             int most = limit > 0 ? Math.Min(gz.Stream.Filled, limit) : gz.Stream.Filled,
                 at = gz.Stream.Output[searched..most].IndexOf(end);
             if (at >= 0)
             {
-                size = searched + at + end.Length;
+                at += searched;
+                if (Zlib.Newer && encoding.MaxLength > 1 && (known = CharStart(gz, at, known)) != at)
+                {
+                    searched = at + 1; // it is inside a character
+                    continue;
+                }
+                size = at + end.Length;
                 break;
             }
             if (most == limit || gz.Stream.Finished)
@@ -463,10 +550,10 @@ static class GzipFile
                 size = most;
                 break;
             }
-            searched = Math.Max(most - end.Length + 1, 0);
+            searched = Math.Max(most - end.Length + 1, searched);
             ReadMore(gz, Nil);
         }
-        if (size == limit && gz.Enc.MaxLength > 1 && (gz.Stream.Filled > size || !gz.Stream.Finished))
+        if (size == limit && encoding.MaxLength > 1 && (gz.Stream.Filled > size || !gz.Stream.Finished))
             size = CharEnd(gz, size);
         gz.Line++;
         var line = Read(gz, size, Nil);
@@ -491,7 +578,7 @@ static class GzipFile
             int n = Fill(gz, limit, Nil);
             if (n <= 0)
                 return Nil;
-            n = gz.Enc.MaxLength > 1 && n >= limit && !AtEnd(gz) ? CharEnd(gz, n) : limit;
+            n = DataEncoding(gz).MaxLength > 1 && n >= limit && !AtEnd(gz) ? CharEnd(gz, n) : limit;
             text = Converted(gz, Take(gz, n, null));
         }
         gz.Line++;
@@ -533,6 +620,7 @@ static class GzipFile
         if (!gz.Closing)
         {
             gz.Closing = true;
+            bool later = false;
             try
             {
                 if (gz.Reads)
@@ -546,9 +634,16 @@ static class GzipFile
                     PassOn(gz);
                 }
             }
+            catch (RubyError e) when (Zlib.Newer && e.Exc.Class == ZlibStream.Named("InProgressError"))
+            {
+                // another thread began to write meanwhile. The program can close it again
+                (gz.Closing, later) = (false, true);
+                throw;
+            }
             finally
             {
-                gz.Stream.Close();
+                if (!later)
+                    gz.Stream.Close();
             }
         }
         (gz.Io, gz.Name, gz.Comment) = (Nil, null, null);
@@ -627,7 +722,7 @@ static class GzipFile
         D0(c, "orig_name", s => Open(s).Name is { } name ? Send(name, "dup") : Nil);
         D0(c, "comment", s => Open(s).Comment is { } comment ? Send(comment, "dup") : Nil);
         foreach (var name in new[] { "close", "__close" }) // a subclass may have its own close
-            D0(c, name, s => ((GzipObj)s.O).Stream.Codec == null ? Nil : Close((GzipObj)s.O, true));
+            D0(c, name, s => ((GzipObj)s.O).Stream.Codec == null ? Nil : Close(Open(s), true));
         D0(c, "finish", s => Close(Open(s), false));
         D0(c, "closed?", s => ((GzipObj)s.O).Io.IsNil);
         D0(c, "sync", s => Open(s).Sync);
@@ -653,6 +748,7 @@ static class GzipFile
             var gz = (GzipObj)s.O;
             gz.Level = Zlib.Or(Zlib.At(a, 1), -1);
             gz.Stream = Zlib.Deflating(gz.Level, -15, 8, Zlib.Or(Zlib.At(a, 2), 0));
+            gz.Stream.Closed = Closed; // by another thread
             gz.Io = a[0];
             Prepare(s, gz, options);
             return Nil;
@@ -733,6 +829,7 @@ static class GzipFile
                 throw ArgErr(a.Length, 1);
             var gz = (GzipObj)s.O;
             gz.Stream.Codec = Inflater.Create(-15);
+            gz.Stream.Closed = Closed;
             gz.Io = a[0];
             ReadHeader(gz);
             Prepare(s, gz, options);
@@ -749,6 +846,7 @@ static class GzipFile
         D0(c, "unused", s =>
         {
             var gz = (GzipObj)s.O;
+            gz.Stream.CheckIdle();
             if (gz.Stream.Codec == null || !AtEnd(gz))
                 return Nil;
             CheckFooter(gz, Nil);
@@ -827,6 +925,11 @@ static class GzipFile
             return PutBack(s, text.Sp);
         });
         DN(c, "__gets", (s, b, a) => ReadLine(Open(s), a));
+        DN(c, "__check_limit", (s, b, a) =>
+        {
+            CheckLimit(a, "each_line");
+            return Nil;
+        });
         DN(c, "gets", (s, b, a) =>
         {
             var line = ReadLine(Open(s), a);
@@ -843,12 +946,13 @@ static class GzipFile
         UseMatchOfCaller(c, "gets", "readline");
         DN(c, "readlines", (s, b, a) =>
         {
+            CheckLimit(a, "readlines");
             var lines = new RArray();
             while (ReadLine(Open(s), a) is { IsNil: false } line)
                 lines.Push(line);
             return lines;
         });
-        D0(c, "external_encoding", s => Open(s).Enc);
+        D0(c, "external_encoding", s => DataEncoding(Open(s)));
         D0(c, "__read_all", s => ReadAll(Open(s), Nil));
     }
 }

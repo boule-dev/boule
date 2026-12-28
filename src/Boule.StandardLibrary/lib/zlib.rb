@@ -1,5 +1,9 @@
 # Zlib is in Zlib.cs and GzipFile.cs. Here are the classes and constants, and what takes a block, so that a Fiber can yield from it.
 module Zlib
+  # that of the gem in use, if there is one. A newer one than 3.2.3 changes what the C# does
+  gem = Gem.loaded_specs["zlib"] if !Object.autoload?(:Gem) && defined?(Gem) || !Primitive.packed_gems.empty?
+  VERSION = gem ? gem.version.to_s.dup : +"3.2.3" # not frozen, as in CRuby
+
   class Error < StandardError; end
   class StreamEnd < Error; end
   class NeedDict < Error; end
@@ -80,6 +84,11 @@ module Zlib
   def self.deflate(source, level = nil, &block) = Deflate.deflate(source, level, &block)
   def self.inflate(source, &block) = Inflate.inflate(source, &block)
 
+  if VERSION != "3.2.3"
+    singleton_class.alias_method :dump, :deflate
+    singleton_class.alias_method :load, :inflate
+  end
+
   class ZStream
     def finish(&block) = block ? __each_part("", FINISH, &block) : __run("", FINISH)
 
@@ -125,6 +134,18 @@ module Zlib
       flush = SYNC_FLUSH if flush.nil?
       block ? __each_part("", flush, &block) : __run("", flush)
     end
+
+    def params(level, strategy)
+      first = true
+      while part = __params(level, strategy, first, block_given?)
+        first = false
+        begin
+          yield part
+        ensure
+          __end_part
+        end
+      end
+    end
   end
 
   class Inflate
@@ -144,11 +165,12 @@ module Zlib
         next __inflate(*args, **options) unless block_given?
         source = __inflate_parts(*args, **options)
         if !finished?
-          __each_part(source, SYNC_FLUSH) { |part| yield part } unless source == ""
+          __each_part(source, SYNC_FLUSH) { |part| yield part } unless source == "" && !__waits?
           __pass_input
         elsif source
           self << source
-          next "".b
+          next "".b unless __gives_rest?
+          yield __take
         else
           yield __take
         end
@@ -216,6 +238,7 @@ module Zlib
 
     def each(*args)
       return to_enum(:each, *args) unless block_given?
+      __check_limit(*args)
       while line = __gets(*args)
         yield line
       end

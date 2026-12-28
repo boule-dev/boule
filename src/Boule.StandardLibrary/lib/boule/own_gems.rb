@@ -15,7 +15,7 @@ module Boule
     "securerandom" => ["0.4.1", false], "set" => ["1.1.2", :older], "shellwords" => ["0.2.2", false], "singleton" => ["0.3.0", false],
     "stringio" => ["3.2.0", true], "strscan" => ["3.1.6", true], "tempfile" => ["0.3.1", false], "time" => ["0.4.2", false],
     "timeout" => ["0.6.0", false], "tmpdir" => ["0.3.1", false], "tsort" => ["0.2.0", false], "uri" => ["1.1.1", false],
-    "weakref" => ["0.1.4", false], "yaml" => ["0.4.0", false], "zlib" => ["3.2.3", true]
+    "weakref" => ["0.1.4", false], "yaml" => ["0.4.0", false], "zlib" => ["3.2.3", :older]
   }.freeze
 
   # Whether Boule's own library is used even if this version of the gem is installed

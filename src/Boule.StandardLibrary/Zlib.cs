@@ -10,6 +10,9 @@ public sealed class ZStreamObj(RClass c, bool inflates) : RObject(c)
     internal readonly ZlibStream Stream = new();
     internal readonly bool Inflates = inflates;
 
+    /// <summary>From the Adler-32 of a dictionary to the dictionary. Null if it does not inflate.</summary>
+    internal readonly RHash Dictionaries = inflates ? new RHash() : null;
+
     /// <summary>The Mutex that deflate and inflate hold.</summary>
     internal RBasic Lock;
 }
@@ -20,8 +23,10 @@ public sealed class ZStreamObj(RClass c, bool inflates) : RObject(c)
 /// </summary>
 static class Zlib
 {
-    const string Version = "3.2.3",
-        LibraryVersion = "1.4";
+    const string LibraryVersion = "1.4";
+
+    /// <summary>A newer gem than the one in CRuby 4.0.10 is in use. This is 3.3, which corrects some mistakes.</summary>
+    internal static bool Newer;
 
     public static int Or(Value v, int usual) => v.IsNil ? usual : ToInt(v);
 
@@ -31,7 +36,14 @@ static class Zlib
 
     static ZlibStream Ready(Value v) => Any(v) is { Codec: not null } s ? s : throw ZlibStream.NotReady();
 
-    static RHash Dictionaries(Value v) => ((ZStreamObj)v.O).Inflates ? IvAt(v, "@dictionaries").O as RHash : null;
+    static ZlibStream Idle(Value v)
+    {
+        var s = Ready(v);
+        s.CheckIdle();
+        return s;
+    }
+
+    static RHash Dictionaries(Value v) => ((ZStreamObj)v.O).Dictionaries;
 
     public static ZlibStream Deflating(int level, int windowBits = 15, int memoryLevel = 8, int strategy = 0) =>
         new() { Codec = NewDeflater(level, windowBits, memoryLevel, strategy) };
@@ -81,14 +93,30 @@ static class Zlib
     }
 
     /// <summary>Takes the output buffer that inflate(buffer:) was given, or forgets the last one.</summary>
-    static void UseBuffer(ZlibStream s, RHash options)
+    static void UseBuffer(ZlibStream s, RHash options, ref Value source)
     {
         var buffer = Nil;
         if (options != null)
             foreach (var (key, value) in options.Items())
                 buffer = key.O == RSymbol.Get("buffer") ? value : throw Err(CArgumentError, $"unknown keyword: {Inspect(key)}");
         var given = buffer.IsNil ? null : ToStrItself(buffer);
-        if (given == s.Given)
+        if (Newer)
+        {
+            if (!source.IsNil)
+                source = ToStrItself(source);
+            if (given != null)
+            {
+                if (given == source.O)
+                    throw Err(CArgumentError, "cannot inflate into the input string");
+                Fz(given);
+            }
+            if (given != s.Given)
+                s.MoveTo(given);
+            return;
+        }
+        bool same = given == s.Given && (given != null || !s.WasGiven);
+        s.WasGiven = given != null;
+        if (same)
             return;
         if (given != null)
         {
@@ -98,6 +126,9 @@ static class Zlib
         s.DropOutput();
         s.Given = given;
     }
+
+    /// <summary>Whether there is input left, which an empty String is enough to go on with.</summary>
+    static bool Waits(ZlibStream s) => (Newer ? s.Pending : s.Codec.AvailIn) > 0;
 
     static void InflateMore(Value self, Value source)
     {
@@ -110,7 +141,7 @@ static class Zlib
         }
         if (source.IsNil)
             s.Run([], ZFlush.Finish, Dictionaries(self));
-        else if (ToStr(source) is var text && (text.L > 0 || s.Codec.AvailIn > 0))
+        else if (ToStr(source) is var text && (text.L > 0 || Waits(s)))
             s.Run(text.Sp, ZFlush.Sync, Dictionaries(self));
     }
 
@@ -129,10 +160,10 @@ static class Zlib
         if (a.Length != 1)
             throw ArgErr(a.Length, 1);
         var s = Ready(self);
-        UseBuffer(s, options);
+        UseBuffer(s, options, ref a[0]);
         bool wasFinished = s.Finished;
         InflateMore(self, a[0]);
-        if (wasFinished && !a[0].IsNil)
+        if (wasFinished && !a[0].IsNil && !(Newer && s.Given != null))
         {
             if (s.Given == null)
                 return new RString([]) { Enc = REnc.Binary };
@@ -147,7 +178,7 @@ static class Zlib
     public static void Define()
     {
         var zlib = (RClass)CObject.K["Zlib"].O;
-        zlib.K["VERSION"] = new RString(Version);
+        Newer = zlib.K["VERSION"].O.ToString() != "3.2.3";
         zlib.K["ZLIB_VERSION"] = new RString(LibraryVersion);
         foreach (var on in new[] { zlib, Sing(zlib) })
         {
@@ -155,7 +186,13 @@ static class Zlib
             DA(on, "adler32", 0, 2, (s, b, a) => (long)Adler(a));
             DA(on, "crc32", 0, 2, (s, b, a) => (long)Sum(a, 0, (sum, bytes, n) => Checksum.Crc32(sum, bytes.AsSpan(0, n))));
             DA(on, "adler32_combine", 3, 3, (s, b, a) => (long)Checksum.CombineAdler32(ToUInt(a[0]), ToUInt(a[1]), ToLong(a[2])));
-            DA(on, "crc32_combine", 3, 3, (s, b, a) => (long)Checksum.CombineCrc32(ToUInt(a[0]), ToUInt(a[1]), ToLong(a[2])));
+            DA(on, "crc32_combine", 3, 3, (s, b, a) =>
+            {
+                long length = ToLong(a[2]);
+                if (Newer && length < 0)
+                    throw Err(CArgumentError, "negative length");
+                return (long)Checksum.CombineCrc32(ToUInt(a[0]), ToUInt(a[1]), length);
+            });
             D0(on, "crc_table", s =>
             {
                 var table = new RArray();
@@ -180,7 +217,9 @@ static class Zlib
         D1(c, "avail_out=", (s, a) =>
         {
             int size = ToInt(a);
-            Ready(s).GiveRoom(size >= 0 ? size : throw Err(CArgumentError, "negative string size (or size too big)"));
+            if (size < 0)
+                throw Err(CArgumentError, Newer ? "negative size" : "negative string size (or size too big)");
+            Idle(s).GiveRoom(size);
             return a;
         });
         D0(c, "avail_in", s => (long)Any(s).Pending);
@@ -195,7 +234,7 @@ static class Zlib
         foreach (var name in new[] { "close", "end" })
             D0(c, name, s =>
             {
-                Ready(s).Close();
+                Idle(s).Close();
                 return Nil;
             });
         D0(c, "reset", s =>
@@ -203,10 +242,18 @@ static class Zlib
             Ready(s).Reset();
             return Nil;
         });
-        D0(c, "flush_next_in", s => Any(s).TakeInput());
+        D0(c, "flush_next_in", s =>
+        {
+            Any(s).CheckIdle();
+            return Any(s).TakeInput();
+        });
 
         // for the methods in lib/zlib.rb
-        D0(c, "__take", s => Any(s).Take());
+        D0(c, "__take", s =>
+        {
+            Any(s).CheckIdle();
+            return Any(s).Take();
+        });
         DA(c, "__run", 2, 2, (s, b, a) =>
         {
             Run(s, a[0], (ZFlush)Or(a[1], 0));
@@ -263,9 +310,11 @@ static class Zlib
             Run(s, a, ZFlush.None);
             return s;
         });
-        DA(c, "params", 2, 2, (s, b, a) =>
+        // level, strategy, whether it is the first call, whether there is a block
+        DA(c, "__params", 4, 4, (s, b, a) => Ready(s).SetParameters(Or(a[0], -1), Or(a[1], 0), Truthy(a[2]), Truthy(a[3])) is { } part ? part : Nil);
+        D0(c, "__end_part", s =>
         {
-            Ready(s).SetParameters(Or(a[0], -1), Or(a[1], 0));
+            Any(s).EndPart();
             return Nil;
         });
         D1(c, "set_dictionary", SetDictionary);
@@ -282,7 +331,8 @@ static class Zlib
         c.Allocator = c =>
         {
             var o = new ZStreamObj(c, true);
-            IvPut(o, "@dictionaries", new RHash());
+            if (!Newer)
+                IvPut(o, "@dictionaries", o.Dictionaries);
             return o;
         };
         DA(c, "initialize", 0, 1, (s, b, a) =>
@@ -300,7 +350,7 @@ static class Zlib
         });
         D1(c, "add_dictionary", (s, a) =>
         {
-            Send(IvAt(s, "@dictionaries"), "[]=", (long)Adler([a]), a);
+            Send(Dictionaries(s), "[]=", (long)Adler([a]), a);
             return s;
         });
         DN(c, "__inflate", (s, b, a) => InflateSome(s, a));
@@ -310,9 +360,11 @@ static class Zlib
             var options = Options(ref a);
             if (a.Length != 1)
                 throw ArgErr(a.Length, 1);
-            UseBuffer(Ready(s), options);
+            UseBuffer(Ready(s), options, ref a[0]);
             return a[0].IsNil ? Nil : ToStrItself(a[0]);
         });
+        D0(c, "__waits?", s => Waits(Ready(s)));
+        D0(c, "__gives_rest?", s => Newer && Any(s).Given != null);
         D0(c, "__pass_input", s =>
         {
             PassInput(Ready(s));
@@ -325,7 +377,7 @@ static class Zlib
             return s;
         });
         D1(c, "sync", (s, a) => Ready(s).Synchronize(ToStr(a)));
-        D0(c, "sync_point?", s => ((Inflater)Ready(s).Codec).AtSyncPoint);
+        D0(c, "sync_point?", s => ((Inflater)Idle(s).Codec).AtSyncPoint);
         D1(c, "set_dictionary", SetDictionary);
     }
 }

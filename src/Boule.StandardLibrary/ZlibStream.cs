@@ -23,6 +23,9 @@ sealed class ZlibStream
     int busy; // 1 while a thread uses the codec
     ZCodec used; // that it uses. Another thread may close the stream meanwhile
 
+    /// <summary>What to raise if the stream has been closed.</summary>
+    public Func<RubyError> Closed = NotReady;
+
     // what the codec has not read yet
     byte[] input = [];
     int inputStart,
@@ -34,8 +37,13 @@ sealed class ZlibStream
         outputEnd,
         capacity; // of Ruby's String, which decides about the room
 
-    /// <summary>The String that the caller gave for the output.</summary>
+    /// <summary>The String that the caller gave for the output. Until all of the output is taken, it shows what there is.</summary>
     public RString Given;
+
+    /// <summary>
+    /// The last inflate was given a String. The older zlib forgets the output at the next one without, even what came after that String was taken.
+    /// </summary>
+    public bool WasGiven;
 
     /// <summary>How much the codec may write.</summary>
     public int Room;
@@ -139,6 +147,7 @@ sealed class ZlibStream
     /// <summary>Writes something that does not come from the codec.</summary>
     public void Write(ReadOnlySpan<byte> data)
     {
+        Adopt();
         if (output == null)
             (capacity, Room) = (data.Length, 0);
         else if (capacity < Filled + data.Length)
@@ -148,6 +157,30 @@ sealed class ZlibStream
         Reserve(data.Length);
         data.CopyTo(output.AsSpan(outputEnd));
         outputEnd += data.Length;
+        Show();
+    }
+
+    /// <summary>The program may have changed the String that it gave, and this is the output then.</summary>
+    void Adopt()
+    {
+        if (Given == null)
+            return;
+        var now = Given.Settled.Sp;
+        if (now.SequenceEqual(Output))
+            return;
+        output = now.ToArray();
+        (outputStart, outputEnd, capacity, Room) = (0, output.Length, output.Length, 0);
+    }
+
+    void Show() => Given?.Set(Output.ToArray());
+
+    /// <summary>Gives the output another String, or none. What the program has not got yet stays.</summary>
+    public void MoveTo(RString given)
+    {
+        Adopt();
+        Given = given;
+        Room = 0;
+        Show();
     }
 
     /// <summary>Puts something in front of the output.</summary>
@@ -167,13 +200,9 @@ sealed class ZlibStream
 
     public RString Take()
     {
-        RString s;
-        if (Given != null)
-        {
-            s = Given;
-            s.Set(Output.ToArray());
-        }
-        else
+        Adopt();
+        var s = Given;
+        if (s == null)
             s = outputStart == 0 && output != null ? Binary(output, outputEnd) : Binary(Output.ToArray());
         DropOutput();
         return s;
@@ -181,7 +210,7 @@ sealed class ZlibStream
 
     public void DropOutput()
     {
-        output = null;
+        (output, Given) = (null, null);
         outputStart = outputEnd = Room = 0;
     }
 
@@ -221,6 +250,7 @@ sealed class ZlibStream
     {
         Occupy();
         (this.flush, this.parts, over, given) = (flush, parts, false, false);
+        Adopt();
         Append(data);
     }
 
@@ -228,13 +258,22 @@ sealed class ZlibStream
     void Occupy()
     {
         if (Interlocked.Exchange(ref busy, 1) != 0)
-            throw Err(Named("InProgressError"), "zlib stream is in progress");
+            throw InProgress();
         used = Codec;
         if (used != null)
             return;
         Volatile.Write(ref busy, 0);
-        throw NotReady();
+        throw Closed();
     }
+
+    /// <summary>For what the older zlib allowed while the codec is in use.</summary>
+    public void CheckIdle()
+    {
+        if (Zlib.Newer && Volatile.Read(ref busy) != 0)
+            throw InProgress();
+    }
+
+    static RubyError InProgress() => Err(Named("InProgressError"), "zlib stream is in progress");
 
     /// <summary>For what changes the codec in one step.</summary>
     public T With<T>(Func<ZCodec, T> change)
@@ -255,9 +294,16 @@ sealed class ZlibStream
     /// <summary>After Next has returned null, or if the block is left before that.</summary>
     public void Stop()
     {
-        if (given)
-            NextPart(); // it has been used
+        EndPart();
+        Show();
         Volatile.Write(ref busy, 0);
+    }
+
+    /// <summary>After a part has been used, or if the block is left before that.</summary>
+    public void EndPart()
+    {
+        if (given)
+            NextPart();
     }
 
     void NextPart()
@@ -283,13 +329,17 @@ sealed class ZlibStream
             if (result == ZResult.StreamEnd)
                 Finished = over = true;
             else if (result == ZResult.NeedDict && dictionaries != null && dictionaries.Try(used.Adler, out var known) && !known.IsNil)
+            {
                 Check(used.SetDictionary(ToStr(known).Sp), used);
+                over = Zlib.Newer && used.AvailIn == 0; // the older zlib raises a BufError then
+            }
             else if (result is not (ZResult.Ok or ZResult.BufError))
                 throw Error(result, used.Message);
             else if (Room > 0 || used is Inflater && used.AvailIn == 0)
             {
                 over = true;
-                if (result == ZResult.BufError)
+                // a second flush has nothing to do, which is an error only in the older zlib
+                if (result == ZResult.BufError && !(Zlib.Newer && used is Deflater && used.AvailIn == 0))
                     throw Error(result, used.Message);
             }
             else if (MoreRoom() is { } part)
@@ -330,18 +380,35 @@ sealed class ZlibStream
         }
     }
 
-    public void SetParameters(int level, int strategy) =>
+    /// <summary>
+    /// Changes the parameters, for which the codec first writes what it has. Returns a part for the block, or null when it is done.
+    /// </summary>
+    /// <param name="first">Whether this is the first call. The next ones go on after a part.</param>
+    public RString SetParameters(int level, int strategy, bool first, bool parts) =>
         With(codec =>
         {
+            this.parts = parts;
+            if (given)
+                NextPart();
+            else if (first && Room == 0 && MoreRoom() is { } pending)
+                return pending;
             while (true)
             {
                 Reserve(Room);
+                // what is left of the input is not for the codec yet
+                (codec.Input, codec.NextIn, codec.AvailIn) = ([], 0, 0);
                 (codec.Output, codec.NextOut, codec.AvailOut) = (output, outputEnd, Room);
                 var result = ((Deflater)codec).SetParameters(level, strategy);
                 (outputEnd, Room) = (codec.NextOut, codec.AvailOut);
                 if (result != ZResult.BufError)
-                    return Check(result, codec);
-                GiveMoreRoom();
+                {
+                    Check(result, codec);
+                    return null;
+                }
+                if (WarningLevel == 2)
+                    Warn("deflateParams() returned Z_BUF_ERROR");
+                if (MoreRoom() is { } part)
+                    return part;
             }
         });
 
@@ -380,7 +447,7 @@ sealed class ZlibStream
     public void Reset()
     {
         With(codec => Check(codec.Reset(), codec));
-        (Finished, Given) = (false, null);
+        (Finished, Given, WasGiven) = (false, null, false);
         DropOutput();
         ForgetInput();
     }
