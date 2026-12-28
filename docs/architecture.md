@@ -385,8 +385,8 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
 - `prism` is Prism's own Ruby library, the version that comes with CRuby. Its `prism/ffi.rb`, which needs the ffi gem and C headers, is replaced by one
   that calls the C library through `Prism.cs`. That is the same library, in the same version, as Boule's compiler uses.
 - `ripper` is not CRuby's, which is a C extension around CRuby's own parser, and does not load the library `prism`, so that a program can use any version of that.
-  Ruby 4.1 does the same with a copy of Prism of its own. `Ripper.cs` calls the C library that Boule's compiler uses. `lib/ripper/syntax.rb` reads what that
-  returns into the private module `Ripper::Syntax`, whose nodes, in `nodes.rb`, `tools/generate-ripper-nodes.py` makes from the same `config.yml` as `Ast.g.cs`. `walker.rb` walks the
+  Ruby 4.1 does the same with a copy of Prism of its own. `Ripper.cs` calls the C library that Boule's compiler uses. `lib/boule/syntax.rb` reads what that
+  returns into the module `Boule::Syntax`, whose nodes, in `boule/syntax/nodes.rb`, `tools/generate-syntax-nodes.py` makes from the same `config.yml` as `Ast.g.cs`. `walker.rb` walks the
   tree and lists the parser's events in the order of CRuby's, each with the token after which it is due and whether the parser has to see the next token to know that.
   `events.rb` then calls the handlers, tokens and events in turn. `tokens.rb` makes `Ripper.lex` of the tokens. It and the walk began as `Prism::Translation::Ripper` of
   Prism 2.3.0. A `Ripper` itself has only the variable `@__events`, so a subclass can have any names. To compare it with CRuby's, log all events of many files with both.
