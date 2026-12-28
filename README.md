@@ -144,7 +144,7 @@ python3 test/examples/run.py                      # runs examples/ and compares 
 eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally
 python3 test/ffi/run.py                           # calls C libraries; --spec also runs the specs of the ffi gem
 python3 test/compat/run.py                        # DLLs that earlier versions of Boule made
-python3 test/cache/run.py                         # the compile cache, BOULE_CACHE
+python3 test/cache/run.py                         # the compile cache
 python3 test/backtrace/run.py                     # backtraces of hot code; a number adds that many random programs
 python3 test/library/steep.py                      # RBS of .NET types; needs "gem install steep"
 ```
@@ -158,7 +158,7 @@ Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
 | `RUBYLIB=<dir>:<dir>` | directories for `$LOAD_PATH`, after those of `-I` |
 | `RUBYOPT=<options>` | options such as `-w` and `-rset`, for every program |
 | `RUBYPATH=<dir>:<dir>` | where `boule -S` looks first |
-| `BOULE_CACHE=<dir>` | keep compiled files in `<dir>`, if it exists. Use a directory only you can write to: cached DLLs are executed |
+| `BOULE_CACHE=<dir>`, `BOULE_CACHE=off` | keep compiled files in `<dir>`, if it exists, instead of `~/.cache/boule` ([below](#compile-cache)), or nowhere. Use a directory only you can write to: cached DLLs are executed |
 | `BOULE_REGEX_ENGINE` | `onig` (default), `auto` (use .NET's engine where semantics match), `nb` (.NET NonBacktracking; see the known .NET bug in docs) |
 | `BOULE_REGEX_TIER=<n>` | compile a regex to IL after `n` searches (default 200) |
 | `BOULE_EAGER=1` | compile all methods up front |
@@ -167,6 +167,12 @@ Set `BOULE="artifacts/dist/boule run"` to test the published build instead.
 | `BOULE_TYPES=0` | keep all local variables of loops as ordinary values instead of plain numbers, for comparing |
 | `BOULE_PIECES=1` | divide the code that Fibers run into as many .NET methods as possible, for tests |
 | `BOULE_TIME=1`, `BOULE_TRACE=1` | print start-up timings, .NET stack traces |
+
+## Compile cache
+
+Programs that run for more than half a second keep their compiled files, so that the next start is faster. They are in `~/.cache/boule`, on macOS in
+`~/Library/Caches/boule`, or on both in `$XDG_CACHE_HOME/boule` if that is set, and on Windows in `%LOCALAPPDATA%\boule\cache`. You can delete the directory at any time. Saving happens beside the
+program and ends with it, so a large program can need a few runs until all is saved. With `BOULE_CACHE=<dir>` the first run saves everything, which suits an image for a container.
 
 ## Debug
 

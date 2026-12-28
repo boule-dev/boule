@@ -112,7 +112,7 @@ public static partial class RT
         return Nil;
     }
 
-    const int StackSize = 256 << 20;
+    public const int StackSize = 256 << 20;
 
     /// <summary>Runs a whole program on a thread with a large stack, because Ruby code recurses much deeper than the default one allows.</summary>
     /// <returns>The exit status.</returns>

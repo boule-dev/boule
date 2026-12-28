@@ -59,7 +59,7 @@ public sealed class Compiler
     // a type of our own as the key: for a tuple of two references, .NET would compile the comparer at every start
     readonly record struct MethodName(Type Type, string Name);
 
-    static readonly Dictionary<MethodName, MethodInfo> methods = new();
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<MethodName, MethodInfo> methods = new(); // CompileCache compiles beside the program
 
     // A class can have 65,535 fields. The async body of a large method does without rather than take the last ones.
     const int MostConstants = 50_000;
@@ -134,19 +134,12 @@ public sealed class Compiler
 
     /// <summary>The binding that gets the variables of a scope.</summary>
     internal BindObj KeptIn(Scope s) => keep && s.N is ProgramNode ? B : null;
-    static readonly string cache = CacheDirectory();
-
-    /// <summary>Null without a cache, also if there is no such directory.</summary>
-    static string CacheDirectory() =>
-        Environment.GetEnvironmentVariable("BOULE_CACHE") is { Length: > 0 } given && Directory.Exists(given) ? Path.GetFullPath(given) : null;
 
     public static double ParseMs,
         EmitMs;
     public static bool Hit;
     public static bool NoLazy = Environment.GetEnvironmentVariable("BOULE_EAGER") != null;
 
-    // Compile cache: key covers source, path and the exact compiler build. Code using eval/binding embeds compiler scopes and is not cached:
-    // an empty file says so, or every run would try to save it again.
     /// <param name="wrap">An option for the main program, as encoding; see Loader.Parse</param>
     /// <summary>The program, to parse it again.</summary>
     static (byte[] Source, byte Wrap, string Encoding) main;
@@ -195,44 +188,11 @@ public sealed class Compiler
     {
         if (file == Backtrace.MainFile)
             main = (src, wrap, encoding);
-        string p = null;
-        if (cache != null && !WantsSymbols && !RT.WantsProbes && !CoveredFile.IsSetUp)
+        var p = WantsSymbols || RT.WantsProbes || CoveredFile.IsSetUp ? null : CompileCache.PlaceFor(src, file, wrap, encoding);
+        if (p != null && CompileCache.Load(ref p, src) is { } saved)
         {
-            ulong h = 14695981039346656037;
-            void Mix(ReadOnlySpan<byte> d)
-            {
-                foreach (var x in d)
-                {
-                    h ^= x;
-                    h *= 1099511628211;
-                }
-            }
-            Mix(System.Text.Encoding.UTF8.GetBytes(file));
-            Mix(System.Text.Encoding.UTF8.GetBytes(Stamp));
-            Mix([(byte)RT.WarningLevel, (byte)(ChecksTypes(file) ? 1 : 0), wrap, (byte)(Loader.FrozenStrings switch { true => 1, false => 2, null => 0 })]);
-            Mix(System.Text.Encoding.UTF8.GetBytes(encoding ?? ""));
-            Mix(src);
-            p = Path.Combine(cache, "boule_" + h.ToString("x16") + ".dll");
-            try
-            {
-                if (System.IO.File.Exists(p + ".src") && !System.IO.File.ReadAllBytes(p + ".src").AsSpan().SequenceEqual(src))
-                    p = null;
-                else if (System.IO.File.Exists(p) && System.IO.File.Exists(p + ".src"))
-                {
-                    if (new FileInfo(p).Length == 0)
-                        p = null;
-                    else
-                    {
-                        var asm = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(p);
-                        Hit = true;
-                        return SavedUnit.WithSource((Code)Activator.CreateInstance(asm.GetType("top")), () => (src, 1));
-                    }
-                }
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                p = null; // it may belong to another user
-            }
+            Hit = true;
+            return SavedUnit.WithSource(saved, () => (src, 1));
         }
         var w = System.Diagnostics.Stopwatch.StartNew();
         var root = Loader.Parse(src, file, encoding: encoding, types: ChecksTypes(file), wrap: wrap);
@@ -240,7 +200,8 @@ public sealed class Compiler
         {
             if (root.Data >= 0)
                 RT.DefineData(src, root.Data);
-            KeepTopLevel(root, src);
+            if (KeepTopLevel(root, src))
+                p = null;
         }
         ParseMs += w.Elapsed.TotalMilliseconds;
         var counts = CoveragePlan.For(root, file);
@@ -252,46 +213,8 @@ public sealed class Compiler
             c = Compile(root, file, counts: counts);
         EmitMs += w.Elapsed.TotalMilliseconds;
         if (p != null && !root.HasWarned && root.Data < 0) // those have to be parsed every time
-        {
-            var output = new MemoryStream();
-            try
-            {
-                lock (typeof(Compiler))
-                    CompileTo(root, file, output, Path.GetFileNameWithoutExtension(p), exact: true);
-            }
-            catch (Exception e)
-                when (e is NotSupportedException or System.Reflection.Metadata.ImageFormatLimitationException)
-            {
-                output.SetLength(0);
-            }
-            SaveInCache(p, output.ToArray(), src);
-        }
+            CompileCache.Save(new(p, src, file, wrap, encoding));
         return c;
-    }
-
-    /// <summary>Both files get their names when they are complete, the DLL last, because a run uses them if both are there.</summary>
-    static void SaveInCache(string p, byte[] dll, byte[] src)
-    {
-        string end = "." + Environment.ProcessId + ".tmp",
-            newDll = p + end,
-            newSrc = p + ".src" + end;
-        try
-        {
-            System.IO.File.WriteAllBytes(newDll, dll);
-            System.IO.File.WriteAllBytes(newSrc, src);
-            System.IO.File.Move(newSrc, p + ".src", true);
-            System.IO.File.Move(newDll, p, true);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentOutOfRangeException) // the last: over `ulimit -f`
-        {
-            // the program can run without a cache, but what was written may fill the disk
-            foreach (var left in (string[])[newDll, newSrc])
-                try
-                {
-                    System.IO.File.Delete(left);
-                }
-                catch (Exception again) when (again is IOException or UnauthorizedAccessException) { }
-        }
     }
 
     // Lazy units: a def is registered as (AST, module) and only turned into IL when a call site first resolves to it.
@@ -445,7 +368,9 @@ public sealed class Compiler
         }
         CompleteMethods();
         var bytes = new MemoryStream();
-        using (var packed = new System.IO.Compression.BrotliStream(bytes, System.IO.Compression.CompressionLevel.SmallestSize))
+        // for a program, the smallest size would take longer than everything else together
+        var level = library ? System.IO.Compression.CompressionLevel.SmallestSize : System.IO.Compression.CompressionLevel.Fastest;
+        using (var packed = new System.IO.Compression.BrotliStream(bytes, level))
             AssemblyWriter.Write((PersistedAssemblyBuilder)assembly, packed, name, pdb, publicReferences: true);
         return bytes.ToArray();
     }
@@ -1176,7 +1101,7 @@ public sealed class Compiler
     /// Not when stepping through the code in a debugger, or for TracePoint. The Binding of an eval and refinements need blocks that know their own state.
     /// </summary>
     internal bool CanHaveLoops => B == null && !debug && !ScopedBlocks && !Probes && Counts == null;
-    static readonly Dictionary<Type, (FieldInfo, FieldInfo)> lv = new();
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, (FieldInfo, FieldInfo)> lv = new();
 
     void Walk(Node x, Scope s)
     {
@@ -1422,15 +1347,17 @@ public sealed class Compiler
     }
 
     /// <summary>Lets TOPLEVEL_BINDING know the variables of the main program, if that mentions it.</summary>
-    public static void KeepTopLevel(ProgramNode main, ReadOnlySpan<byte> source)
+    /// <returns>Whether it does.</returns>
+    public static bool KeepTopLevel(ProgramNode main, ReadOnlySpan<byte> source)
     {
         if (!Mentions(source, "TOPLEVEL_BINDING"u8))
-            return;
+            return false;
         ((StatementsNode)main.statements).body =
         [
             new CallNode { Line = 1, Col = 1, EndCol = 2, Flags = CallNodeFlags.VARIABLE_CALL, name = TopLevel },
             .. ((StatementsNode)main.statements).body,
         ];
+        return true;
     }
 
     /// <summary>The scope that keeps whether a flip-flop is on.</summary>
@@ -1885,7 +1812,7 @@ public sealed class Compiler
                     library
                         ? typeof(LibraryFrameAttribute).GetConstructors()[0]
                         : Constructor(typeof(RubyFrameAttribute), typeof(string), typeof(string), typeof(byte[])),
-                    [File, NameText.Stored(label), info.Item2]
+                    [File, NameText.Stored(info.Item1), info.Item2]
                 )
             );
             if (signature != null)
@@ -3047,7 +2974,8 @@ sealed partial class Fn
 
     void Nope(Node n)
     {
-        Compiler.Unsup.Add(n.GetType().Name);
+        lock (Compiler.Unsup)
+            Compiler.Unsup.Add(n.GetType().Name);
         Str("unsupported syntax: " + n.GetType().Name + " (line " + n.Line + ")");
         R("NotSupported");
         Nl();

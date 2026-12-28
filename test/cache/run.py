@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""The compile cache, BOULE_CACHE: what a run leaves there, and that the next run uses it. usage: run.py  (set BOULE as in test/common.py)"""
-import os, pathlib, resource, subprocess, sys, tempfile
+"""The compile cache: what a run leaves there, and that the next run uses it. First in a directory that BOULE_CACHE names, then in the
+default one. usage: run.py  (set BOULE as in test/common.py)"""
+import os, pathlib, resource, subprocess, sys, tempfile, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE
 
@@ -41,6 +42,9 @@ with tempfile.TemporaryDirectory() as t:
     # binding needs the compiler's scopes, which a DLL cannot hold
     runs = twice("binding", "x = 1\nputs binding.local_variable_get(:x)\n", "1\n")
     check("binding: never from the cache", not any(hit for _, hit in runs), runs)
+
+    # whose class only shows when the program runs
+    twice("backtrace", "module A; end\ndef A.x = [1].each { raise 'y' }\nbegin\n  A.x\nrescue => e\n  puts e.backtrace_locations.map(&:label)\nend\n", "block in A.x\nArray#each\nA.x\n<main>\n")
 
     # one of them can be saved, the other cannot
     (t / "other.rb").write_text("def other = eval('1 + 1')\n")
@@ -86,5 +90,102 @@ with tempfile.TemporaryDirectory() as t:
             run(script, cache)
             next(f for f in cache.iterdir() if f.suffix == ending).chmod(0)
             check(f"{name}: not used", not run(script, cache))
+
+    # ---- the default directory
+    home = t / "home"
+    home.mkdir()
+    base = {k: v for k, v in os.environ.items() if k not in ("BOULE_CACHE", "XDG_CACHE_HOME", "RUBYOPT")} | {"BOULE_TIME": "1"}
+    usual = home / ("Library/Caches" if sys.platform == "darwin" else ".cache") / "boule"
+    other = t / "library.rb"
+    slow = t / "slow.rb"  # programs save nothing in their first half second, and then beside the program
+    slow.write_text("require_relative 'library'\nputs answer\nsleep 1.5\n")
+
+    def start(program=slow, **env):
+        env = {k: str(v) for k, v in {**base, "HOME": home, **env}.items() if v is not None}
+        return subprocess.Popen([*BOULE, str(program)], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+    def end(name, process, want="1\n"):
+        out, err = process.communicate()
+        check(f"{name}: output", (process.returncode, out, err.count("\n")) == (0, want, 1), out + err)
+        return "cache hit" in err
+
+    def saved(directory=usual):
+        return sorted(p for p in directory.rglob("*") if p.is_file())
+
+    other.write_text("def answer = 1\n")
+    end("a short program", start(script), "2\n")
+    end("switched off", start(BOULE_CACHE="off"))
+    end("switched off with an empty name", start(BOULE_CACHE=""))
+    end("no home directory", start(HOME=None))
+    end("a home directory that does not exist", start(HOME=t / "nobody"))
+    check("nothing saved by these", not list(home.iterdir()) and not (t / "nobody").exists(), list(home.iterdir()))
+
+    hits = [end("by default", start()) for _ in range(2)]
+    check("by default: compiled, then from the cache", hits == [False, True], hits)
+    check("by default: a DLL and its source for each file", sorted(p.suffix for p in saved()) == [".dll"] * 2 + [".src"] * 2, saved())
+    check("by default: only for the user", usual.stat().st_mode & 0o777 == 0o700, oct(usual.stat().st_mode))
+    end("XDG_CACHE_HOME", start(XDG_CACHE_HOME=t / "xdg"))
+    check("XDG_CACHE_HOME: used", len(saved(t / "xdg/boule")) == 4)
+
+    other.write_text("def answer = 2\n")
+    counts = [end("a changed file", start(), "2\n") and len(saved()) for _ in range(2)]
+    check("a changed file: compiled again", counts == [6, 6], counts)
+
+    for p in saved():
+        p.unlink()
+    end("DLLs", start(), "2\n")
+    dlls = {p: p.stat().st_size for p in saved() if p.suffix == ".dll"}
+    for name, damage in (("cut off", lambda b: b[:1000]), ("overwritten", lambda b: b[:600] + b"\xff" * 2000 + b[2600:])):
+        for p in dlls:
+            p.write_bytes(damage(p.read_bytes()))
+        hits = [end(f"DLLs {name}", start(), "2\n") for _ in range(2)]
+        check(f"DLLs {name}: written again", hits == [False, True] and all(p.stat().st_size == size for p, size in dlls.items()), hits)
+
+    # another build, or options that change the code
+    end("another build", start(BOULE_LOOPS="0"), "2\n")
+    check("another build: a directory of its own", len(list(usual.iterdir())) == 2, list(usual.iterdir()))
+
+    old, recent, large = usual / "old", usual / "recent", usual / "large"
+    for directory in (old, recent, large):
+        directory.mkdir()
+        with open(directory / "x.dll", "wb") as f:
+            f.truncate(600_000_000 if directory == large else 10)
+    os.utime(old, (0, time.time() - 40 * 86400))
+    abandoned, unfinished = (next(iter(dlls)).parent / f"{name}.dll.0.tmp" for name in ("abandoned", "unfinished"))
+    abandoned.touch()
+    unfinished.touch()
+    os.utime(abandoned, (0, time.time() - 7200))
+    other.write_text("def answer = 3\n")
+    end("room", start(), "3\n")
+    check("room: made", (old.exists(), recent.exists(), large.exists()) == (False, True, False), list(usual.iterdir()))
+    check("room: only old temporary files removed", (abandoned.exists(), unfinished.exists()) == (False, True))
+    unfinished.unlink()
+
+    other.write_text("def answer = 4\n")
+    for process in [start() for _ in range(8)]:
+        end("many at the same time", process, "4\n")
+    check("many at the same time: no temporary files", all(p.suffix in (".dll", ".src") for p in saved()), saved())
+    check("many at the same time: from the cache", end("many at the same time", start(), "4\n"))
+
+    usual.chmod(0o777)
+    check("others can write there: not used", not end("others can write there", start(), "4\n"))
+    usual.chmod(0o700)
+    # one that only comes when the program runs may be somebody else's
+    late = t / "late"
+    late.mkdir()
+    slow.write_text(f"File.rename('{usual.as_posix()}', '{late.as_posix()}/boule')\nrequire_relative 'library'\nputs answer\n")
+    check("a directory that comes later: not used", not end("a directory that comes later", start(XDG_CACHE_HOME=late), "4\n"))
+    (late / "boule").rename(usual)
+    slow.write_text("require_relative 'library'\nputs answer\nsleep 1.5\n")
+
+    if os.geteuid() == 0:
+        os.chown(usual, 1, 1)
+        check("it belongs to somebody else: not used", not end("it belongs to somebody else", start(), "4\n"))
+
+    if pathlib.Path("/dev/full").exists():
+        end("a cache directory that cannot be made", start(XDG_CACHE_HOME="/dev/full"), "4\n")
+
+    process = subprocess.run([*BOULE, "-e", "sleep 1; eval 'puts 5'"], env={**base, "HOME": str(home), "XDG_CACHE_HOME": str(t / "one-off")}, capture_output=True, text=True)
+    check("-e: not saved", process.stdout == "5\n" and not (t / "one-off").exists(), process.stdout + process.stderr)
 
 sys.exit(failed > 0)
