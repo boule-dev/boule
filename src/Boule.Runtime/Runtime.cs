@@ -1608,6 +1608,13 @@ public sealed class LazyCode(LazyUnit u) : Code
         return r = c;
     }
 
+    public override Code Clone()
+    {
+        var c = (LazyCode)base.Clone();
+        c.r = null; // what changes in the copy, such as its visibility, has to be in what it makes
+        return c;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => Real().CallN(s, b, a);
 

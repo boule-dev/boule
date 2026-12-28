@@ -254,3 +254,11 @@ class Meta < Module; def initialize(x) = (super() { define_method(:q) { x } }); 
 class D; include Meta.new(5); end; p D.new.q
 class E; class << self; def inherited(c); super; p :e; end; end; end; Class.new(E); p E.public_methods(false).include?(:inherited)
 t { Class.new(A) { |c| p c.superclass } .name }
+### visibility_of_a_used_alias
+class A; def one = 1; alias two one; end
+A.new.two # its code is there now
+class B < A; private :two; def call = two; end
+class C < A; protected :two; end
+class D < A; private :two; public :two; end
+[B, C, D].each { |c| p((c.new.two rescue $!.class), (c.new.public_send(:two) rescue $!.class), c.new.respond_to?(:two)) }
+p B.new.call
