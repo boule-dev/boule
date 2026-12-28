@@ -56,6 +56,10 @@ RDoc's `#:nodoc:` and the like are no types, and neither is `# @rbs override`.
 - .NET types: objects of that type, and Ruby values that Boule converts to it.
 - A class that does not exist when the method is called has no instances, so nothing fits. The same goes for one that an `autoload` has not
   loaded yet. The check does not load it.
+  In an installed gem, a type that does not exist fits everything instead, so only that parameter or result is not checked.
+  Once the class exists, it is. If `$VERBOSE` is true (`-w`), there is one warning for each such place, when a value first
+  gets there. A class that waits for its `autoload` exists. Gems with `path:` count as part of the project, unless they are
+  packed into a DLL.
 
 `*args: Integer` is about each argument, `**options` about each value. A default value is not checked, only what a caller passes.
 A block that the type requires has to be given if the method names it (`&block`); otherwise `yield` complains as always.

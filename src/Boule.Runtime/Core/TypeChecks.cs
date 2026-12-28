@@ -20,6 +20,10 @@ public sealed class TypeSite(string what, string type)
     /// <summary>Whether self itself fits.</summary>
     internal bool KnowsSelf;
 
+    /// <summary>Whether the method is from an installed gem: 1 or 2 for yes or no, and 0 until a value does not fit. One byte, as threads share it.</summary>
+    byte inGem;
+    bool warned;
+
     RClass[] others = [],
         modules = []; // which are themselves of a type such as singleton(Foo)
 
@@ -68,7 +72,32 @@ public sealed class TypeSite(string what, string type)
                 modules = [.. modules, (RClass)v.O];
             return;
         }
+        // Who runs the program cannot correct the types of a gem. The class may still come, so the next value is looked at again.
+        if (inGem == 0)
+            inGem = (byte)(GemDirectories.IsInstalled(Backtrace.FileOf(home)) ? 1 : 2);
+        if (inGem == 1 && Alternatives.Any(a => a.Any(t => t.IsUnknown(home))))
+        {
+            if (!warned && RT.WarningLevel == 2)
+                Warn(home);
+            return;
+        }
         Fail(v, home);
+    }
+
+    /// <summary>What was printed, as the code of a method can exist several times, each with sites of its own.</summary>
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> warnings = new();
+
+    void Warn(Code home)
+    {
+        warned = true;
+        var unknown = Alternatives.SelectMany(a => a).Where(t => t.IsUnknown(home)).Select(t => t.Path).Distinct().ToArray();
+        if (unknown.Length == 0) // another thread has just defined it
+            return;
+        var at = Backtrace.SignatureOf(home.GetType());
+        var place = $"{at?.File}:{at?.Line}";
+        var text = $"RBS: there is no {string.Join(" and no ", unknown)}; {(what == "" ? $"what {home.Name} returns" : $"{what} of {home.Name}")} is not checked until it exists";
+        if (warnings.TryAdd(place + text, true))
+            RT.WarnOfSource(place, text, onlyVerbose: true);
     }
 
     void Remember(Value v, RClass c)
@@ -119,8 +148,9 @@ public sealed class TypeSite(string what, string type)
 
     /// <param name="Class">Null if there is no such class.</param>
     /// <param name="Space">Where the last name was looked for, null if not even that exists.</param>
-    /// <param name="Waits">Whether an autoload would define it.</param>
-    readonly record struct Found(RClass Class, RClass Space = null, bool Waits = false);
+    /// <param name="Waits">Whether an autoload would define it, or what it is in.</param>
+    /// <param name="Exists">Whether there is a class although it cannot be had: it is not loaded yet, or has type arguments.</param>
+    readonly record struct Found(RClass Class, RClass Space = null, bool Waits = false, bool Exists = false);
 
     /// <summary>One of the tests that <see cref="Encode"/> describes.</summary>
     sealed class Test
@@ -199,7 +229,7 @@ public sealed class TypeSite(string what, string type)
         /// <summary>Only the class counts: elements may change later, and looking at them all takes long.</summary>
         bool Generic(Value v, Code home)
         {
-            var (c, space, _) = Find(home);
+            var (c, space, _, _) = Find(home);
             if (c is not (null or NetClass))
                 return RT.ClassOf(v).Is(c);
             if (c == null && space is not NetNamespace)
@@ -218,6 +248,9 @@ public sealed class TypeSite(string what, string type)
                     return true;
             return target.GetType().GetInterfaces().Any(Is);
         }
+
+        /// <summary>Whether it is about a class that does not exist, as far as can be known without loading anything.</summary>
+        public bool IsUnknown(Code home) => Path != null && Find(home) is { Class: null, Exists: false };
 
         /// <summary>Looks Path up from the code of the method.</summary>
         public Found Find(Code home)
@@ -256,13 +289,13 @@ public sealed class TypeSite(string what, string type)
                 }
                 catch (RubyError e) when (e.Exc.Class == RT.CNotImpl) // the name of a generic .NET type without its arguments
                 {
-                    return new(null, space);
+                    return new(null, space, Exists: i == names.Length - 1);
                 }
                 if (!found)
                     return new(Path == "RubyString" ? RT.CString : null, space); // see "Strings" in interop.md
                 at = v.O as RClass;
                 if (at == null)
-                    return new(null, space, v.O is Autoload);
+                    return new(null, space, v.O is Autoload, v.O is Autoload && i == names.Length - 1);
             }
             return new(at, space);
         }

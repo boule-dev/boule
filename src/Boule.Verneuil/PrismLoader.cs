@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using Boule.Runtime;
 
 namespace Boule.Verneuil;
@@ -33,10 +32,6 @@ public unsafe partial class Loader
     int l0;
     List<(int Start, int Length)> comments;
     List<Node> regexps; // the literals to check, or null
-
-    /// <summary>Where RubyGems and Bundler put gems: gems/rack-3.2.4/ and bundler/gems/rack-0123456789ab/.</summary>
-    [GeneratedRegex(@"[\\/](gems[\\/][^\\/]+-\d[^\\/]*|bundler[\\/]gems[\\/][^\\/]+)[\\/]")]
-    private static partial Regex InGem();
 
     /// <summary>Whether string literals are frozen in files that do not say it: --enable=frozen-string-literal</summary>
     public static bool? FrozenStrings;
@@ -115,7 +110,7 @@ public unsafe partial class Loader
                 source,
                 comments,
                 // who uses a gem cannot do anything about it
-                (at, text) => root.HasWarned |= !known && RT.WarnOfSource($"{file}:{at + line - 1}", text, onlyVerbose: file != null && InGem().IsMatch(file))
+                (at, text) => root.HasWarned |= !known && RT.WarnOfSource($"{file}:{at + line - 1}", text, onlyVerbose: GemDirectories.IsInstalled(file))
             );
         return root;
     }

@@ -946,6 +946,31 @@ public sealed class BuilderTests : IDisposable
         });
 
     [Fact]
+    public void PackedGemsMayNameTypesThatDoNotExist() =>
+        InGemDirectory(() =>
+        {
+            string gem = "gem_" + name.ToLowerInvariant(),
+                module = "G" + name;
+            WriteGem(gem, "1.0", $"require '{gem}/late'\nmodule {module}\n  #: (Unlikely, Integer) -> void\n  def self.a(x, y) = 1\nend");
+            // binding needs the source when it runs
+            Write($"{gem}/lib/{gem}/late.rb", $"module {module}\n  #: (Unlikely, Integer) -> void\n  def self.b(x, y) = binding.local_variables.size\nend");
+            var log = Build(
+                $"require '{gem}'\nmodule M{name}\n  #: () -> String\n"
+                    + $"  def self.all = [[{module}, :a], [{module}, :b]].map {{ |m, n| [1, ''].map {{ |y| m.send(n, 1, y) rescue 0 }} }}.inspect\n  #: () -> String\n"
+                    + "  def self.warned\n    require 'stringio'\n    old = $stderr, $VERBOSE\n    $stderr, $VERBOSE = StringIO.new, true\n    all\n    $stderr.string\n"
+                    + "  ensure\n    $stderr, $VERBOSE = old\n  end\nend",
+                b => b.Gemfile = Path.Combine(directory, "Gemfile")
+            );
+            Assert.Equal("", log);
+            var library = Load();
+            Assert.Equal("[[1, 0], [2, 0]]", Call(library, "M" + name, "All"));
+            var warnings = ((string)Call(library, "M" + name, "Warned")).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            Assert.Equal(2, warnings.Length);
+            Assert.EndsWith($"/gems/{gem}-1.0/lib/{gem}.rb:4: warning: RBS: there is no Unlikely; x of a is not checked until it exists", warnings[0]);
+            Assert.EndsWith($"/gems/{gem}-1.0/lib/{gem}/late.rb:3: warning: RBS: there is no Unlikely; x of b is not checked until it exists", warnings[1]);
+        });
+
+    [Fact]
     public void PacksTheGemAroundTheProject() =>
         InGemDirectory(() =>
         {
