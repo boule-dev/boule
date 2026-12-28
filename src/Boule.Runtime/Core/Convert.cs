@@ -21,7 +21,7 @@ public static partial class RT
     }
 
     /// <summary>The respond_to_missing? of a class or object that replaces the one of Kernel, otherwise null.</summary>
-    static Code OwnMissing(Value v) => ClassOf(v).Find("respond_to_missing?") is { } m && m.Owner != CKernel ? m : null;
+    static Code OwnMissing(Value v) => ClassOf(v).Find("respond_to_missing?") is { } m && m.Owner != CKernel ? m.Traced() : null;
 
     /// <summary>
     /// Calls a method, also a private one, if the object has it or its method_missing knows it, as rb_check_funcall. Null if not. For conversions

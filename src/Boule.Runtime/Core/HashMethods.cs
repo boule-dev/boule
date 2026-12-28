@@ -56,7 +56,7 @@ public static partial class RT
         int epoch = MethodEpoch;
         var m = h.Class.Find("default");
         if (m.Owner != CHash || m is not BiA)
-            return m;
+            return m.Traced();
         plainDefault = new(h.Class, epoch);
         return null;
     }

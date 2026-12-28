@@ -197,6 +197,8 @@ public sealed class ThreadObj(RClass c) : RObject(c)
         try
         {
             Check(true);
+            if (Traces(TraceEvents.thread_begin))
+                Trace(TraceEvents.thread_begin, new(this), null, null, 0);
             result = body.CallN(body.Self, null, a);
         }
         catch (Unwind e) when (IsKill(e)) { }
@@ -207,6 +209,8 @@ public sealed class ThreadObj(RClass c) : RObject(c)
         bool exits = error != null && IsExit(error);
         try
         {
+            if (Traces(TraceEvents.thread_end))
+                Trace(TraceEvents.thread_end, new(this), null, null, 0);
             if (error != null && !exits && Reports)
                 ReportDeath(this, error);
         }
@@ -1061,6 +1065,7 @@ public static partial class RT
                 to[VariableName(a[0])] = a[1];
         }
 
+        BootTracePoints();
         // for Thread.handle_interrupt in prelude.rb
         var prim = (RClass)CObject.K["Primitive"].O;
         D1(Sing(prim), "push_interrupt_mask", (s, a) =>

@@ -35,7 +35,7 @@ public static partial class RT
         if (hook == null)
             Send(to, (c.IsSing ? "singleton_method_" : "method_") + what, RSymbol.Get(name)); // method_missing, or an error
         else if (hook.Owner != CBasic && hook.Owner != CModule)
-            hook.Call1(to, null, RSymbol.Get(name));
+            hook.Traced().Call1(to, null, RSymbol.Get(name));
     }
 
     /// <summary>Raises if methods, constants and class variables of c cannot change.</summary>
@@ -256,9 +256,9 @@ public static partial class RT
                 throw Err(CTypeError, $"wrong argument type {ClassOf(m).Real().Label} (expected Module)");
         foreach (var m in Enumerable.Reverse(modules)) // the first goes in front
         {
-            ClassOf(m).Find(how).Call1(m, null, to);
+            ClassOf(m).Find(how).Traced().Call1(m, null, to);
             if (ClassOf(m).Find(done) is { } hook)
-                hook.Call1(m, null, to);
+                hook.Traced().Call1(m, null, to);
         }
         return to;
     }
@@ -418,7 +418,7 @@ public static partial class RT
         return (OwnRespondTo(r) is not { } own || AskRespondTo(own, r, "respond_to_missing?"))
             && ClassOf(r).Find("respond_to_missing?") is { } missing
             && missing.Owner != CKernel
-            && Truthy(missing.CallN(r, null, [RSymbol.Get(n), false]));
+            && Truthy(missing.Traced().CallN(r, null, [RSymbol.Get(n), false]));
     }
 
     /// <summary>A NameError or NoMethodError that knows what its message is about.</summary>
@@ -487,9 +487,9 @@ public static partial class RT
         // a copied class has the singleton methods already, and super in them only works on their own class
         var c = ClassOf(from.O is RClass ? copy : from);
         if (c.Find(clone ? "initialize_clone" : "initialize_dup") is { } own && own.Owner != CKernel)
-            own.CallN(copy, null, clone && !freeze.IsNil ? [from, Keywords("freeze", freeze)] : [from]);
+            own.Traced().CallN(copy, null, clone && !freeze.IsNil ? [from, Keywords("freeze", freeze)] : [from]);
         else if (c.Find("initialize_copy") is { } plain)
-            plain.Call1(copy, null, from);
+            plain.Traced().Call1(copy, null, from);
         else
             Send(copy, "initialize_copy", from); // undefined, so this raises an error
     }

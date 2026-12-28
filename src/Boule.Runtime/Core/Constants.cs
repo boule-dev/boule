@@ -96,7 +96,7 @@ public static partial class RT
         hiddenIn = hidden;
         try
         {
-            return ClassOf(c).Find("const_missing") is { } missing ? missing.Call1(c, null, RSymbol.Get(n)) : throw NoConst(c, n);
+            return ClassOf(c).Find("const_missing") is { } missing ? missing.Traced().Call1(c, null, RSymbol.Get(n)) : throw NoConst(c, n);
         }
         finally
         {
@@ -195,7 +195,7 @@ public static partial class RT
     static void TellConstant(RClass c, string n)
     {
         if (hooked && ClassOf(c).Find("const_added") is { } hook && hook.Owner != CModule)
-            hook.Call1(c, null, RSymbol.Get(n));
+            hook.Traced().Call1(c, null, RSymbol.Get(n));
     }
 
     /// <summary>[file, line] of a constant, [] if Boule defines it, nil if there is none.</summary>

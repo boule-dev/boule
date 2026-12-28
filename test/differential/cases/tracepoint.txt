@@ -1,0 +1,368 @@
+### trace_calls
+class Animal
+  attr_accessor :name
+  def initialize(name)
+    @name = name
+  end
+  def speak
+    sound
+  end
+  alias talk speak
+  def self.make(name) = new(name)
+end
+class Dog < Animal
+  def sound
+    "woof"
+  end
+  def speak
+    super
+  end
+  define_method(:twice) { |x| x }
+end
+def trace(*events, **options, &block)
+  log = []
+  tp = TracePoint.new(*events) do |t|
+    log << [t.event, t.lineno, t.path == __FILE__, t.method_id, t.callee_id, t.defined_class, t.self.class, *(t.return_value.then { |v| v.is_a?(Animal) ? v.class : v } if t.event.end_with?("return"))]
+  end
+  result = tp.enable(**options, &block)
+  puts log.map(&:inspect), "=> #{result.inspect}", ""
+end
+dog = Dog.new("Rex")
+trace(:call, :return) { dog.speak }
+trace(:call, :return) { dog.talk; Dog.make("a").name; dog.twice(3) }
+trace(:c_call, :c_return) { dog.name = "b"; dog.name }
+trace(:c_call, :c_return) { [3, 1, 2].max; "abc".upcase }
+trace(:call) { [dog].each(&:sound); dog.send(:sound); dog.public_send(:sound); dog.method(:sound).call; dog.method(:sound).to_proc.call; dog.method(:sound).unbind.bind_call(dog) }
+trace(:call, :return, target: dog.method(:sound)) { dog.speak }
+trace(:call, target: Animal.instance_method(:speak)) { dog.speak; dog.talk }
+
+### trace_leaving
+# return comes however the method ends
+def log(*events)
+  all = []
+  TracePoint.new(*events) { |t| all << [t.event, t.method_id, (t.return_value if t.event == :return)] }.enable { yield }
+  p all
+end
+def each_two; yield 1; yield 2; end
+def fails = raise("no")
+def thrower = throw(:done, 5)
+def early(x)
+  return :small if x < 3
+  :large
+end
+log(:call, :return) { each_two { |x| break x } }
+log(:call, :return) { fails rescue 0 }
+log(:call, :return) { catch(:done) { thrower } }
+log(:call, :return) { early(1); early(9) }
+log(:call, :return) { [1, 2].each { |x| early(x) } }
+f = Fiber.new { each_two { |x| Fiber.yield x }; :end }
+log(:call, :return) { p f.resume, f.resume, f.resume }
+def missing_one = nobody
+def method_missing(name, *) = name == :nobody ? 7 : super
+log(:call, :return) { missing_one }
+
+### trace_inside_out
+# methods that are inside others, and loops, before, during and after
+class Box
+  def initialize(w) = @w = w
+  def area = @w * @w
+  def each; yield self; end
+end
+def sum(boxes) = boxes.sum { |b| b.area }
+def all(boxes)
+  t = 0
+  boxes.each { |b| b.each { |c| t += c.area } }
+  t
+end
+boxes = [Box.new(1), Box.new(2)]
+50.times { sum(boxes); all(boxes) }
+count = Hash.new(0)
+tp = TracePoint.new(:call, :c_call) { |t| count[t.method_id] += 1 }
+p tp.enabled?, tp.enable, tp.enable, tp.enabled?
+p sum(boxes), all(boxes)
+p tp.disable, tp.disable
+p count.slice(:sum, :all, :area, :each)
+p sum(boxes), all(boxes), count.slice(:sum, :all, :area, :each)
+
+### trace_errors
+log = []
+tp = TracePoint.new(:raise, :rescue) { |t| log << [t.event, t.lineno, t.raised_exception] }
+def deep(h)
+  h.fetch(:a)
+end
+class Inner; def self.go = raise(ArgumentError, "x"); end
+tp.enable do
+  begin
+    deep({})
+  rescue KeyError
+  end
+  Inner.go rescue 0
+  begin
+    begin
+      raise "first"
+    rescue TypeError
+    end
+  rescue => e
+    begin; raise e; rescue IOError, RuntimeError; end
+  end
+  begin
+    1 / 0
+  rescue *[IndexError, ZeroDivisionError]
+    p $!
+  end
+end
+puts log.map(&:inspect)
+# the block leaves $! and $~ alone
+"abc" =~ /b/
+TracePoint.new(:call, :raise) { "zzz" =~ /z+/; raise("inner") rescue 0 }.enable do
+  def plain = $~
+  plain
+  begin; raise "outer"; rescue; p $!; end
+  p $~[0]
+  "a-b".gsub(/-/) { plain; $&.inspect }.then { puts _1 }
+end
+
+### trace_rescue_lines
+lines = []
+TracePoint.new(:rescue) { |t| lines << t.lineno }.enable do
+  begin
+    raise "a"
+  rescue
+  end
+  begin
+    raise "a"
+  rescue TypeError,
+      RuntimeError => e
+
+    2
+  end
+  x = (raise "q" rescue
+    3)
+  x = begin
+    raise "b"
+  rescue IOError
+  rescue *[StandardError]
+    begin
+      4
+    end
+  else
+    5
+  ensure
+    6
+  end
+end
+p lines
+
+### trace_classes
+log = []
+TracePoint.new(:class, :end) { |t| log << [t.event, t.lineno, t.self, t.method_id] }.enable do
+  class First
+    module Inside; end
+    class << self
+      def x = 1
+    end
+  end
+  class First < Object
+  end
+  Class.new { def y = 1 }
+end
+puts log.map(&:inspect)
+
+### trace_code
+log = []
+TracePoint.new(:script_compiled) { |t| log << [t.event, t.lineno, t.method_id, t.eval_script] }.enable do
+  eval("1 + 1")
+  Object.new.instance_eval("self")
+  Object.class_eval("2")
+  eval("(") rescue 0
+rescue SyntaxError
+end
+puts log.map(&:inspect)
+
+### trace_threads
+log = Queue.new
+tp = TracePoint.new(:thread_begin, :thread_end, :call) { |t| log << [t.event, t.path && t.method_id, t.self.class] }
+def work = 1
+tp.enable(target_thread: nil) { Thread.new { work }.join }
+p log.size.times.map { log.pop }
+tp.enable { Thread.new { work }.join; work }
+p log.size.times.map { log.pop }
+started, go = Queue.new, Queue.new
+t = Thread.new { started << 1; go.pop; work }
+started.pop
+tp.enable(target_thread: t) { work; go << 1; t.join }
+p log.size.times.map { log.pop }
+
+### trace_methods
+# what TracePoint itself answers
+def try
+  yield.inspect
+rescue Exception => e
+  "#{e.class}: #{e.message}"
+end
+def foo(a, b = 1, *c, d:, &e) = 1
+tp = TracePoint.new(:call) { }
+puts tp.inspect, try { tp.enable { tp.inspect } }, try { tp.lineno }, try { tp.event }, try { tp.self }
+puts try { TracePoint.new(:call) }, try { TracePoint.new(:nothing) { } }, try { TracePoint.new(3) { } }
+puts try { TracePoint.allow_reentry { } }, try { TracePoint.allocate }
+puts try { tp.enable { :result } }, try { tp.disable { :other } }, try { TracePoint.new("call") { } .enabled? }
+puts try { tp.enable(target: 3) { } }, try { tp.enable(target: [].method(:push)) { } }, try { tp.enable(target: proc { }) { } }
+puts try { tp.enable(target_line: 3) { } }, try { tp.enable(target: method(:foo), target_line: 3) { } }, try { tp.enable(target_thread: 3) { } }
+puts try { tp.enable(target: method(:foo)) { tp.enable { } } }, try { tp.enable(target: method(:foo)) { tp.disable { } } }, try { tp.enable { tp.enable(target: method(:foo)) { } } }
+p tp.enabled?
+def ask(event, *names)
+  answers = nil
+  TracePoint.new(event) { |t| answers ||= names.map { |n| try { t.public_send(n) } } }.enable { yield }
+  puts answers
+end
+ask(:call, :parameters, :return_value, :raised_exception, :eval_script) { foo(1, d: 2) }
+ask(:return, :parameters, :return_value, :raised_exception) { foo(1, d: 2) }
+ask(:raise, :parameters, :return_value, :raised_exception, :method_id, :defined_class) { raise "x" rescue 0 }
+ask(:call, :inspect) { foo(1, d: 2) }
+ask(:return, :inspect) { foo(1, d: 2) }
+ask(:c_call, :inspect) { [1].max }
+ask(:raise, :inspect) { raise "x" rescue 0 }
+ask(:class, :inspect) { eval("class Q; end", TOPLEVEL_BINDING, "here", 4) }
+begin
+  TracePoint.new(:call) { raise "from the block" }.enable { foo(1, d: 2) }
+rescue => e
+  p e
+end
+p try { foo(1, d: 2) }
+
+### trace_nested
+order = []
+def one = 1
+def two = one
+outer = TracePoint.new(:call) { |t| order << [:outer, t.method_id] if t.path == __FILE__ } # TracePoint#enable itself is a call there
+inner = TracePoint.new(:call) { |t| order << [:inner, t.method_id]; one }
+outer.enable { inner.enable { two }; one }
+p order
+order.clear
+again = TracePoint.new(:call) { |t| order << t.method_id; TracePoint.allow_reentry { one } if t.method_id == :two }
+again.enable { two }
+p order
+order.clear
+stops = TracePoint.new(:call) { |t| order << t.method_id; stops.disable }
+stops.enable { two; two }
+p order, stops.enabled?
+
+### trace_endless
+def endless(n) = endless(n + 1) + 1
+calls = 0
+TracePoint.new(:call) { calls += 1 }.enable do
+  endless(0)
+rescue SystemStackError => e
+  p e.class
+end
+p calls > 1000
+def fine = 1
+seen = 0
+TracePoint.new(:call, :return) { seen += 1 }.enable { fine }
+p seen
+### trace_called_by_builtins
+class Key
+  attr_reader :v
+  def initialize(v) = @v = v
+  def <=>(o) = v <=> o.v
+  def eql?(o) = v == o.v
+  def hash = 1
+  def inspect = "key"
+  def self.inherited(c) = nil
+  def self.method_added(m) = nil
+  def self.const_missing(n) = 1
+end
+class Failure < StandardError
+  def self.===(e) = true
+end
+module Mixed
+  def self.included(b) = nil
+  def self.extended(b) = nil
+  def self.prepended(b) = nil
+end
+def calls(name)
+  seen = []
+  TracePoint.new(:call) { |t| seen << t.method_id if t.path == __FILE__ }.enable { yield }
+  puts "#{name}: #{seen.tally}"
+end
+a, b, c = Key.new(1), Key.new(2), Key.new(3)
+calls("sort") { [c, a, b].sort }
+calls("max") { [a, b].max }
+calls("sort_by") { [1, 2].sort_by { |x| x == 1 ? b : a } }
+calls("cover") { (a..c).cover?(b) }
+calls("Hash") { { a => 1 }[Key.new(1)] }
+calls("uniq") { [a, Key.new(1)].uniq }
+calls("array hash") { [a].hash }
+calls("p") { p a }
+calls("array inspect") { [a].inspect }
+calls("rescue") { begin; raise "x"; rescue Failure; end }
+calls("hooks") { Class.new(Key) { def added = 1; include Mixed; extend Mixed; prepend Mixed } }
+calls("constant") { Key::None }
+### trace_class_ends_with_an_error
+seen = []
+TracePoint.new(:class, :end) { |t| seen << [t.event, t.self.name] }.enable do
+  begin
+    class Broken; raise "x"; end
+  rescue
+    nil
+  end
+  class Outer
+    catch(:done) do
+      module Inner; throw :done; end
+    end
+  end
+end
+puts seen.map(&:inspect)
+### trace_hidden_errors
+def raised(name)
+  seen = []
+  TracePoint.new(:raise) { |t| seen << t.raised_exception.class }.enable { yield rescue nil }
+  puts "#{name}: #{seen}"
+end
+class Odd
+  def to_i = raise("odd")
+end
+raised("Integer") { Integer("z", exception: false) }
+raised("Integer nil") { Integer(nil, exception: false) }
+raised("Integer object") { Integer(Object.new, exception: false) }
+raised("Integer raises") { Integer(Odd.new, exception: false) }
+raised("Float") { Float("z", exception: false) }
+raised("Rational") { Rational("z", exception: false) }
+raised("Complex") { Complex("z", exception: false) }
+raised("after") { Integer("z") }
+raised("Rational raises") { Rational("z") if Rational("1/3", exception: false) }
+p Rational("z", exception: false), Rational("1/3", exception: false)
+### trace_fiber_switch
+seen = []
+trace = TracePoint.new(:fiber_switch){ |t| seen << [t.lineno, Fiber.current.object_id]}
+names = {}
+f=Fiber.new { |x| names[Fiber.current.object_id]=:f
+ y=Fiber.yield 1
+ g=Fiber.new { names[Fiber.current.object_id]=:g
+   Fiber.yield 5
+   6}
+ g.resume
+ g.resume
+ begin
+  Fiber.yield 2
+ rescue => e
+  3
+ end}
+h=Fiber.new { names[Fiber.current.object_id]=:h
+ k=Fiber.new { names[Fiber.current.object_id]=:k
+  h.transfer(3)
+  9}
+ k.transfer
+ 4}
+names[Fiber.current.object_id]=:root
+trace.enable
+f.resume(0)
+f.resume(1)
+f.raise("x")
+h.transfer
+[1,2].each_entry.next
+e = [1, 2].each
+e.next
+e.next
+trace.disable
+seen.each { |line, fiber| puts "#{line} #{names[fiber] || :enum}" }

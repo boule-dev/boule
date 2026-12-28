@@ -30,7 +30,7 @@ public sealed class BackReferenceReadNode : Node { public string @name; public o
 public sealed class BeginNode : Node { public Node @statements; public Node @rescue_clause; public Node @else_clause; public Node @ensure_clause; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); if(@rescue_clause!=null) f(@rescue_clause); if(@else_clause!=null) f(@else_clause); if(@ensure_clause!=null) f(@ensure_clause); } }
 public sealed class BlockArgumentNode : Node { public Node @expression; public override void Kids(System.Action<Node> f){ if(@expression!=null) f(@expression); } }
 public sealed class BlockLocalVariableNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
-public sealed class BlockNode : Node { public string[] @locals; public Node @parameters; public Node @body; public override void Kids(System.Action<Node> f){ if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
+public sealed class BlockNode : Node { public int LastLine; public string[] @locals; public Node @parameters; public Node @body; public override void Kids(System.Action<Node> f){ if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
 public sealed class BlockParameterNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
 public sealed class BlockParametersNode : Node { public Node @parameters; public Node[] @locals; public override void Kids(System.Action<Node> f){ if(@parameters!=null) f(@parameters); foreach(var x in @locals) f(x); } }
 public sealed class BreakNode : Node { public Node @arguments; public override void Kids(System.Action<Node> f){ if(@arguments!=null) f(@arguments); } }
@@ -42,7 +42,7 @@ public sealed class CallTargetNode : Node { public Node @receiver; public string
 public sealed class CapturePatternNode : Node { public Node @value; public Node @target; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); if(@target!=null) f(@target); } }
 public sealed class CaseMatchNode : Node { public Node @predicate; public Node[] @conditions; public Node @else_clause; public override void Kids(System.Action<Node> f){ if(@predicate!=null) f(@predicate); foreach(var x in @conditions) f(x); if(@else_clause!=null) f(@else_clause); } }
 public sealed class CaseNode : Node { public Node @predicate; public Node[] @conditions; public Node @else_clause; public override void Kids(System.Action<Node> f){ if(@predicate!=null) f(@predicate); foreach(var x in @conditions) f(x); if(@else_clause!=null) f(@else_clause); } }
-public sealed class ClassNode : Node { public string[] @locals; public Node @constant_path; public Node @superclass; public Node @body; public string @name; public override void Kids(System.Action<Node> f){ if(@constant_path!=null) f(@constant_path); if(@superclass!=null) f(@superclass); if(@body!=null) f(@body); } }
+public sealed class ClassNode : Node { public int LastLine; public string[] @locals; public Node @constant_path; public Node @superclass; public Node @body; public string @name; public override void Kids(System.Action<Node> f){ if(@constant_path!=null) f(@constant_path); if(@superclass!=null) f(@superclass); if(@body!=null) f(@body); } }
 public sealed class ClassVariableAndWriteNode : Node { public string @name; public Node @value; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
 public sealed class ClassVariableOperatorWriteNode : Node { public string @name; public Node @value; public string @binary_operator; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
 public sealed class ClassVariableOrWriteNode : Node { public string @name; public Node @value; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
@@ -61,7 +61,7 @@ public sealed class ConstantPathWriteNode : Node { public Node @target; public N
 public sealed class ConstantReadNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
 public sealed class ConstantTargetNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
 public sealed class ConstantWriteNode : Node { public string @name; public Node @value; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
-public sealed class DefNode : Node { public string @name; public Node @receiver; public Node @parameters; public Node @body; public string[] @locals; internal MethodTypes Types; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
+public sealed class DefNode : Node { public int LastLine; public string @name; public Node @receiver; public Node @parameters; public Node @body; public string[] @locals; internal MethodTypes Types; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
 public sealed class DefinedNode : Node { public Node @value; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
 public sealed class ElseNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
 public sealed class EmbeddedStatementsNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
@@ -108,7 +108,7 @@ public sealed class ItLocalVariableReadNode : Node {  public override void Kids(
 public sealed class ItParametersNode : Node {  public override void Kids(System.Action<Node> f){ } }
 public sealed class KeywordHashNode : Node { public Node[] @elements; public override void Kids(System.Action<Node> f){ foreach(var x in @elements) f(x); } }
 public sealed class KeywordRestParameterNode : Node { public string @name; public override void Kids(System.Action<Node> f){ } }
-public sealed class LambdaNode : Node { public int OpenLine; public string[] @locals; public Node @parameters; public Node @body; public override void Kids(System.Action<Node> f){ if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
+public sealed class LambdaNode : Node { public int LastLine; public int OpenLine; public string[] @locals; public Node @parameters; public Node @body; public override void Kids(System.Action<Node> f){ if(@parameters!=null) f(@parameters); if(@body!=null) f(@body); } }
 public sealed class LocalVariableAndWriteNode : Node { public Node @value; public string @name; public uint @depth; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
 public sealed class LocalVariableOperatorWriteNode : Node { public Node @value; public string @name; public string @binary_operator; public uint @depth; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
 public sealed class LocalVariableOrWriteNode : Node { public Node @value; public string @name; public uint @depth; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); } }
@@ -120,7 +120,7 @@ public sealed class MatchPredicateNode : Node { public Node @value; public Node 
 public sealed class MatchRequiredNode : Node { public Node @value; public Node @pattern; public override void Kids(System.Action<Node> f){ if(@value!=null) f(@value); if(@pattern!=null) f(@pattern); } }
 public sealed class MatchWriteNode : Node { public Node @call; public Node[] @targets; public override void Kids(System.Action<Node> f){ if(@call!=null) f(@call); foreach(var x in @targets) f(x); } }
 public sealed class MissingNode : Node {  public override void Kids(System.Action<Node> f){ } }
-public sealed class ModuleNode : Node { public string[] @locals; public Node @constant_path; public Node @body; public string @name; public override void Kids(System.Action<Node> f){ if(@constant_path!=null) f(@constant_path); if(@body!=null) f(@body); } }
+public sealed class ModuleNode : Node { public int LastLine; public string[] @locals; public Node @constant_path; public Node @body; public string @name; public override void Kids(System.Action<Node> f){ if(@constant_path!=null) f(@constant_path); if(@body!=null) f(@body); } }
 public sealed class MultiTargetNode : Node { public Node[] @lefts; public Node @rest; public Node[] @rights; public override void Kids(System.Action<Node> f){ foreach(var x in @lefts) f(x); if(@rest!=null) f(@rest); foreach(var x in @rights) f(x); } }
 public sealed class MultiWriteNode : Node { public Node[] @lefts; public Node @rest; public Node[] @rights; public Node @value; public override void Kids(System.Action<Node> f){ foreach(var x in @lefts) f(x); if(@rest!=null) f(@rest); foreach(var x in @rights) f(x); if(@value!=null) f(@value); } }
 public sealed class NextNode : Node { public Node @arguments; public override void Kids(System.Action<Node> f){ if(@arguments!=null) f(@arguments); } }
@@ -151,7 +151,7 @@ public sealed class RetryNode : Node {  public override void Kids(System.Action<
 public sealed class ReturnNode : Node { public Node @arguments; public override void Kids(System.Action<Node> f){ if(@arguments!=null) f(@arguments); } }
 public sealed class SelfNode : Node {  public override void Kids(System.Action<Node> f){ } }
 public sealed class ShareableConstantNode : Node { public Node @write; public override void Kids(System.Action<Node> f){ if(@write!=null) f(@write); } }
-public sealed class SingletonClassNode : Node { public string[] @locals; public Node @expression; public Node @body; public override void Kids(System.Action<Node> f){ if(@expression!=null) f(@expression); if(@body!=null) f(@body); } }
+public sealed class SingletonClassNode : Node { public int LastLine; public string[] @locals; public Node @expression; public Node @body; public override void Kids(System.Action<Node> f){ if(@expression!=null) f(@expression); if(@body!=null) f(@body); } }
 public sealed class SourceEncodingNode : Node {  public override void Kids(System.Action<Node> f){ } }
 public sealed class SourceFileNode : Node { public byte[] @filepath; public override void Kids(System.Action<Node> f){ } }
 public sealed class SourceLineNode : Node {  public override void Kids(System.Action<Node> f){ } }
@@ -182,7 +182,7 @@ case 10: { var n=new BackReferenceReadNode(); Pos(n); n.Flags=U(); n.@name=C(); 
 case 11: { var n=new BeginNode(); Pos(n); n.Flags=U(); OLoc(); n.@statements=ON(); n.@rescue_clause=ON(); n.@else_clause=ON(); n.@ensure_clause=ON(); OLoc(); return n; }
 case 12: { var n=new BlockArgumentNode(); Pos(n); n.Flags=U(); n.@expression=ON(); Loc(); return n; }
 case 13: { var n=new BlockLocalVariableNode(); Pos(n); n.Flags=U(); n.@name=C(); return n; }
-case 14: { var n=new BlockNode(); Pos(n); n.Flags=U(); n.@locals=CA(); n.@parameters=ON(); n.@body=ON(); Loc(); Loc(); return n; }
+case 14: { var n=new BlockNode(); Pos(n); n.LastLine=LastLineOf(n); n.Flags=U(); n.@locals=CA(); n.@parameters=ON(); n.@body=ON(); Loc(); Loc(); return n; }
 case 15: { var n=new BlockParameterNode(); Pos(n); n.Flags=U(); n.@name=C(); OLoc(); Loc(); return n; }
 case 16: { var n=new BlockParametersNode(); Pos(n); n.Flags=U(); n.@parameters=ON(); n.@locals=NA(); OLoc(); OLoc(); return n; }
 case 17: { var n=new BreakNode(); Pos(n); n.Flags=U(); n.@arguments=ON(); Loc(); return n; }
@@ -194,7 +194,7 @@ case 22: { var n=new CallTargetNode(); Pos(n); n.Flags=U(); n.@receiver=N(); Loc
 case 23: { var n=new CapturePatternNode(); Pos(n); n.Flags=U(); n.@value=N(); n.@target=N(); Loc(); return n; }
 case 24: { var n=new CaseMatchNode(); Pos(n); n.Flags=U(); n.@predicate=ON(); n.@conditions=NA(); n.@else_clause=ON(); Loc(); Loc(); return n; }
 case 25: { var n=new CaseNode(); Pos(n); n.Flags=U(); n.@predicate=ON(); n.@conditions=NA(); n.@else_clause=ON(); Loc(); Loc(); return n; }
-case 26: { var n=new ClassNode(); Pos(n); n.Flags=U(); n.@locals=CA(); Loc(); n.@constant_path=N(); OLoc(); n.@superclass=ON(); n.@body=ON(); Loc(); n.@name=C(); return n; }
+case 26: { var n=new ClassNode(); Pos(n); n.LastLine=LastLineOf(n); n.Flags=U(); n.@locals=CA(); Loc(); n.@constant_path=N(); OLoc(); n.@superclass=ON(); n.@body=ON(); Loc(); n.@name=C(); return n; }
 case 27: { var n=new ClassVariableAndWriteNode(); Pos(n); n.Flags=U(); n.@name=C(); Loc(); Loc(); n.@value=N(); return n; }
 case 28: { var n=new ClassVariableOperatorWriteNode(); Pos(n); n.Flags=U(); n.@name=C(); Loc(); Loc(); n.@value=N(); n.@binary_operator=C(); return n; }
 case 29: { var n=new ClassVariableOrWriteNode(); Pos(n); n.Flags=U(); n.@name=C(); Loc(); Loc(); n.@value=N(); return n; }
@@ -213,7 +213,7 @@ case 41: { var n=new ConstantPathWriteNode(); Pos(n); n.Flags=U(); n.@target=N()
 case 42: { var n=new ConstantReadNode(); Pos(n); n.Flags=U(); n.@name=C(); return n; }
 case 43: { var n=new ConstantTargetNode(); Pos(n); n.Flags=U(); n.@name=C(); return n; }
 case 44: { var n=new ConstantWriteNode(); Pos(n); n.Flags=U(); n.@name=C(); Loc(); n.@value=N(); Loc(); return n; }
-case 45: { var n=new DefNode(); Pos(n); Skip4(); n.Flags=U(); n.@name=C(); Loc(); n.@receiver=ON(); n.@parameters=ON(); n.@body=ON(); n.@locals=CA(); Loc(); OLoc(); OLoc(); OLoc(); OLoc(); OLoc(); return n; }
+case 45: { var n=new DefNode(); Pos(n); n.LastLine=LastLineOf(n); Skip4(); n.Flags=U(); n.@name=C(); Loc(); n.@receiver=ON(); n.@parameters=ON(); n.@body=ON(); n.@locals=CA(); Loc(); OLoc(); OLoc(); OLoc(); OLoc(); OLoc(); return n; }
 case 46: { var n=new DefinedNode(); Pos(n); n.Flags=U(); OLoc(); n.@value=N(); OLoc(); Loc(); return n; }
 case 47: { var n=new ElseNode(); Pos(n); n.Flags=U(); Loc(); n.@statements=ON(); OLoc(); return n; }
 case 48: { var n=new EmbeddedStatementsNode(); Pos(n); n.Flags=U(); Loc(); n.@statements=ON(); Loc(); return n; }
@@ -260,7 +260,7 @@ case 88: { var n=new ItLocalVariableReadNode(); Pos(n); n.Flags=U(); return n; }
 case 89: { var n=new ItParametersNode(); Pos(n); n.Flags=U(); return n; }
 case 90: { var n=new KeywordHashNode(); Pos(n); n.Flags=U(); n.@elements=NA(); return n; }
 case 91: { var n=new KeywordRestParameterNode(); Pos(n); n.Flags=U(); n.@name=C(); OLoc(); Loc(); return n; }
-case 92: { var n=new LambdaNode(); Pos(n); n.Flags=U(); n.@locals=CA(); Loc(); n.OpenLine=GivenLocLine(); Loc(); n.@parameters=ON(); n.@body=ON(); return n; }
+case 92: { var n=new LambdaNode(); Pos(n); n.LastLine=LastLineOf(n); n.Flags=U(); n.@locals=CA(); Loc(); n.OpenLine=GivenLocLine(); Loc(); n.@parameters=ON(); n.@body=ON(); return n; }
 case 93: { var n=new LocalVariableAndWriteNode(); Pos(n); n.Flags=U(); Loc(); Loc(); n.@value=N(); n.@name=C(); n.@depth=U(); return n; }
 case 94: { var n=new LocalVariableOperatorWriteNode(); Pos(n); n.Flags=U(); Loc(); Loc(); n.@value=N(); n.@name=C(); n.@binary_operator=C(); n.@depth=U(); return n; }
 case 95: { var n=new LocalVariableOrWriteNode(); Pos(n); n.Flags=U(); Loc(); Loc(); n.@value=N(); n.@name=C(); n.@depth=U(); return n; }
@@ -272,7 +272,7 @@ case 100: { var n=new MatchPredicateNode(); Pos(n); n.Flags=U(); n.@value=N(); n
 case 101: { var n=new MatchRequiredNode(); Pos(n); n.Flags=U(); n.@value=N(); n.@pattern=N(); Loc(); return n; }
 case 102: { var n=new MatchWriteNode(); Pos(n); n.Flags=U(); n.@call=N(); n.@targets=NA(); return n; }
 case 103: { var n=new MissingNode(); Pos(n); n.Flags=U(); return n; }
-case 104: { var n=new ModuleNode(); Pos(n); n.Flags=U(); n.@locals=CA(); Loc(); n.@constant_path=N(); n.@body=ON(); Loc(); n.@name=C(); return n; }
+case 104: { var n=new ModuleNode(); Pos(n); n.LastLine=LastLineOf(n); n.Flags=U(); n.@locals=CA(); Loc(); n.@constant_path=N(); n.@body=ON(); Loc(); n.@name=C(); return n; }
 case 105: { var n=new MultiTargetNode(); Pos(n); n.Flags=U(); n.@lefts=NA(); n.@rest=ON(); n.@rights=NA(); OLoc(); OLoc(); return n; }
 case 106: { var n=new MultiWriteNode(); Pos(n); n.Flags=U(); n.@lefts=NA(); n.@rest=ON(); n.@rights=NA(); OLoc(); OLoc(); Loc(); n.@value=N(); return n; }
 case 107: { var n=new NextNode(); Pos(n); n.Flags=U(); n.@arguments=ON(); Loc(); return n; }
@@ -303,7 +303,7 @@ case 131: { var n=new RetryNode(); Pos(n); n.Flags=U(); return n; }
 case 132: { var n=new ReturnNode(); Pos(n); n.Flags=U(); Loc(); n.@arguments=ON(); return n; }
 case 133: { var n=new SelfNode(); Pos(n); n.Flags=U(); return n; }
 case 134: { var n=new ShareableConstantNode(); Pos(n); n.Flags=U(); n.@write=N(); return n; }
-case 135: { var n=new SingletonClassNode(); Pos(n); n.Flags=U(); n.@locals=CA(); Loc(); Loc(); n.@expression=N(); n.@body=ON(); Loc(); return n; }
+case 135: { var n=new SingletonClassNode(); Pos(n); n.LastLine=LastLineOf(n); n.Flags=U(); n.@locals=CA(); Loc(); Loc(); n.@expression=N(); n.@body=ON(); Loc(); return n; }
 case 136: { var n=new SourceEncodingNode(); Pos(n); n.Flags=U(); return n; }
 case 137: { var n=new SourceFileNode(); Pos(n); n.Flags=U(); n.@filepath=FStr(); return n; }
 case 138: { var n=new SourceLineNode(); Pos(n); n.Flags=U(); return n; }

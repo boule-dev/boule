@@ -89,6 +89,35 @@ class Thread
     end
   end
 end
+class TracePoint
+  def self.allow_reentry
+    state = Primitive.allow_trace
+    begin
+      raise ArgumentError, "no block given" unless block_given?
+      yield
+    ensure
+      Primitive.forbid_trace(state)
+    end
+  end
+  def enable(target: nil, target_line: nil, target_thread: true)
+    before = Primitive.enable_trace(self, target, target_line, target_thread, block_given?)
+    return before unless block_given?
+    begin
+      yield
+    ensure
+      Primitive.disable_trace(self, false) unless before
+    end
+  end
+  def disable
+    before = Primitive.disable_trace(self, block_given?)
+    return before unless block_given?
+    begin
+      yield
+    ensure
+      Primitive.resume_trace(self) if before
+    end
+  end
+end
 class Fiber
   def self.blocking
     fiber = current
@@ -3436,6 +3465,15 @@ module Kernel
     else
       return Rational.__make(a, alone ? 1 : b) if Integer === a && (alone || Integer === b)
     end
+    return __rational_of(a, b, alone, true) if exception
+    before = Primitive.hide_raises(a, b)
+    begin
+      __rational_of(a, b, alone, false)
+    ensure
+      Primitive.show_raises(before)
+    end
+  end
+  def __rational_of(a, b, alone, exception)
     if a.nil? || b.nil? && !alone
       return unless exception
       raise TypeError, "can't convert nil into Rational"
@@ -3534,7 +3572,7 @@ module Kernel
   rescue ArgumentError
     raise if exception
   end
-  private :Rational, :Complex, :__rational_part, :__string_to_r, :__scaled, :__complex_from
+  private :Rational, :Complex, :__rational_of, :__rational_part, :__string_to_r, :__scaled, :__complex_from
 end
 
 ENV = Object.new

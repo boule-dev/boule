@@ -30,6 +30,12 @@ public sealed class LibraryFrameAttribute(string file, string label, byte[] line
 [method: CompiledCode(9)]
 public sealed class RubySignatureAttribute(int line, string parameters) : Attribute
 {
+    [CompiledCode]
+    public RubySignatureAttribute(int line, string parameters, int lastLine)
+        : this(line, parameters) => LastLine = lastLine;
+
+    /// <summary>0 if it is the first line, and in a DLL from before this was saved.</summary>
+    public int LastLine { get; }
     public int Line => line;
     public string Parameters => NameText.Restored(parameters);
 }
@@ -422,7 +428,7 @@ public static class Backtrace
         if (info.Signature != null)
             return info.Signature;
         var saved = t.GetCustomAttribute<RubySignatureAttribute>();
-        return info.Signature = new(info.File, saved?.Line ?? info.LineAt(false, 0), saved?.Parameters);
+        return info.Signature = new(info.File, saved?.Line ?? info.LineAt(false, 0), saved?.Parameters, saved?.LastLine ?? 0);
     }
 
     /// <summary>The same for code around a string for eval: the file with that.</summary>
@@ -463,8 +469,9 @@ public static class Backtrace
 
     /// <summary>The Ruby activations in a .NET stack trace, innermost first, up to the enclosing Fiber's start.</summary>
     /// <param name="waiting">From the CallStack.</param>
+    /// <param name="below">Leaves out all up to this method of RT.</param>
     /// <param name="fibers">How many Fibers to leave out before.</param>
-    internal static List<Entry> Raw(StackTrace st, List<Exception> waiting, bool fromException, int fibers = 0)
+    internal static List<Entry> Raw(StackTrace st, List<Exception> waiting, bool fromException, string below = null, int fibers = 0)
     {
         var r = new List<Entry>();
         int dispatchers = 0;
@@ -474,6 +481,12 @@ public static class Backtrace
         {
             var m = f.GetMethod();
             var t = m?.DeclaringType;
+            if (below != null)
+            {
+                if (t == typeof(RT) && m.Name == below)
+                    below = null;
+                continue;
+            }
             if (t == typeof(FiberObj) && m.Name == nameof(FiberObj.Step) && fibers-- == 0)
                 break;
             if (fibers > 0)
@@ -598,6 +611,13 @@ public static class Backtrace
     internal static string LabelOf(RClass owner, string name) =>
         (owner.IsSing ? owner.Attached as RClass : owner) is { Name: { } c, HasTemporaryName: false } ? $"{c}{(owner.IsSing ? '.' : '#')}{name}" : name;
 
+    /// <summary>The Ruby code that has led to the call of a method of RT.</summary>
+    internal static List<RubyFrame> CallersOf(string method)
+    {
+        var stack = CallStack.Now();
+        return ToRuby(Raw(stack.Running, stack.Waiting, false, method));
+    }
+
     // Skipping .NET frames by number would skip Ruby ones, too, once the JIT has inlined some
     public static List<RubyFrame> Current(int skip)
     {
@@ -613,7 +633,7 @@ public static class Backtrace
         if (f.IsOnStack(out int above))
         {
             var stack = CallStack.All();
-            return ToRuby(Raw(stack.Running, stack.Waiting ?? [], false, above));
+            return ToRuby(Raw(stack.Running, stack.Waiting ?? [], false, fibers: above));
         }
         return f.Suspended is { IsCompleted: false } body ? ToRuby(Raw(WaitingCallers.OfSuspended(body), null, false)) : [];
     }
@@ -765,6 +785,23 @@ public static partial class RT
     }
 
     internal static void NoteRaise(RObject e, RubyError thrown)
+    {
+        NoteTrace(e, thrown);
+        TraceRaise(e);
+    }
+
+    /// <summary>The errors of this thread are only how a method finds out that it has to return nil.</summary>
+    [ThreadStatic]
+    static bool hidesRaises;
+
+    /// <summary>For TracePoint. Not if the stack has overflowed, as there is no room for more calls.</summary>
+    static void TraceRaise(RObject e)
+    {
+        if (Traces(TraceEvents.raise) && !hidesRaises && !e.Class.Is(CSystemStackError))
+            Trace(TraceEvents.raise, Nil, null, null, 0, error: e);
+    }
+
+    static void NoteTrace(RObject e, RubyError thrown)
     {
         if (e.Frozen)
             return;

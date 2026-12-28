@@ -284,9 +284,16 @@ public sealed class FiberObj : RBasic
     bool ended; // that error ended another Fiber
     bool killed;
 
+    static void TraceSwitch()
+    {
+        if (Traces(TraceEvents.fiber_switch))
+            Trace(TraceEvents.fiber_switch, Nil, null, null, 0);
+    }
+
     /// <summary>What the method returns that this Fiber waited in.</summary>
     internal Value GoOn()
     {
+        TraceSwitch();
         if (killed)
         {
             (thrown, ended) = (null, false);
@@ -387,6 +394,7 @@ public sealed class FiberObj : RBasic
             if (!begun)
             {
                 begun = true;
+                TraceSwitch();
                 var a = arguments;
                 arguments = null;
                 t = Body.ACallN(Body.Self, null, a);

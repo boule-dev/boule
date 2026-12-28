@@ -295,6 +295,26 @@ of `refine`. There every call goes through `RT.LookIn` instead of `RT.Look`. All
 - `import_methods` compiles the method again so that its calls see refinements.
 - `RClass.ForUsing` says what `using` activates. Another kind of class can override it and fill a `Refinement` with `RT.Def`.
 
+## TracePoint
+
+`traced` holds the events that some TracePoint waits for, None nearly always. Without a TracePoint it is only read where that costs nothing: at a `raise`,
+in a `rescue`, for the body of a class, at the start and end of a thread, when a Fiber is resumed, after `eval` or `require` has compiled something, and when a call site has to look up its method.
+
+- For `call`, `return`, `c_call` and `c_return`, a lookup gives the call site a `TracedCode`, which reports the call and then makes it. `enable` and `disable`
+  reset all call sites, as a redefined method does for some, so both kinds of method go away again. Compiled code does not change, which is why this works for DLLs and the standard library,
+  and code in a loop or a small method inside another one makes the ordinary call, because it finds a method that it does not know.
+- `c_call` is for the methods that Boule comes with, in C# or `prelude.rb`, if the program calls them. What they call among themselves is not reported.
+  Nor are calls that are compiled to something else: operators of numbers, `[]` of an Array, `block_given?`, `binding`, `eval`, `send`.
+- The place of a `call` or `return` comes from the signature of the method; `return` has the line of its `end`, also if a `return` further up ended it. For all other events the stack tells it, only when the
+  block asks, which takes about 13 us.
+- A block runs with a state for its thread (`TraceState`), and as long as that is in use its own calls cause no events. `$!`, `$~` and `$_` are put back afterwards.
+- At the end of a full stack no block runs (`HasRoom`), so after a SystemStackError some events of `return` are missing.
+- `binding` is nil: the variables of a method are only kept where a Binding could find them if the method asks for it. `self` is not known for `raise`, `rescue` and `fiber_switch`.
+- `caller` in a block begins with the block and then has the place of the call, because the event of a `call` comes before the method begins. In CRuby the method that is called is between them.
+- An error that a block raises at `thread_end` is lost. In CRuby it becomes the error of `Thread#value`. `Fiber.yield` in a block is a FiberError.
+- C# that looks up a method itself, without a call site, has to use `Traced()` for the call, or a method of the program has no events there.
+- To look for mistakes, run the snippets of `test/differential` with `-r` and a file that switches on a TracePoint for everything. They have to print the same, except for the names of loops in backtraces (as with `BOULE_LOOPS=0`).
+
 ## Fibers
 
 The `ACall*` bodies are .NET runtime-async methods. Code inside a Fiber runs those, so `Fiber.yield` can suspend at any depth. A
