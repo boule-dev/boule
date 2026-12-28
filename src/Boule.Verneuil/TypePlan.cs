@@ -559,11 +559,11 @@ sealed class TypePlan
     public static bool IsComparison(string op) => op is "<" or "<=" or ">" or ">=" or "==" or "!=";
 
     /// <summary>The operand of a unary minus.</summary>
-    public static Node Negated(Node n) => n is CallNode { name: "-@", receiver: { } x, arguments: null, block: null } ? x : null;
+    public static Node Negated(Node n) => n is CallNode { name: "-@", receiver: { } x, arguments: null, block: null, Reported: false } ? x : null;
 
     /// <summary>The parts of a call with one ordinary argument.</summary>
     public static (Node Left, string Name, Node Right)? Binary(Node n) =>
-        n is CallNode { receiver: { } left, block: null, arguments: ArgumentsNode { arguments: [var right] } } c
+        n is CallNode { receiver: { } left, block: null, arguments: ArgumentsNode { arguments: [var right] }, Reported: false } c
         && right is not (SplatNode or KeywordHashNode or ForwardingArgumentsNode)
         && (c.Flags & (CallNodeFlags.SAFE_NAVIGATION | CallNodeFlags.ATTRIBUTE_WRITE)) == 0
             ? (left, c.name, right)

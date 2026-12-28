@@ -808,7 +808,12 @@ public static partial class RT
         public Code Program()
         {
             if (!file.EndsWith(CompiledExtension))
-                return CodeOf(file, name);
+            {
+                if (!IsPowerAssert(file))
+                    return CodeOf(file, name);
+                LoadPowerAssert(file);
+                return null;
+            }
             LoadExtension(file);
             return null;
         }

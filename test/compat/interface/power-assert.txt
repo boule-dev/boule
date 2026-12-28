@@ -1,0 +1,2 @@
+static Boule.Runtime.RT.IsRecorded(Boule.Runtime.Proc, System.Int32) : System.Boolean
+static Boule.Runtime.RT.Record(Boule.Runtime.Value, System.String, System.Int32) : System.Void

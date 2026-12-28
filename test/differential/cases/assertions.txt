@@ -1,0 +1,67 @@
+### assertion_blocks
+# The compiler puts a check after each call in the block of an `assert` without a receiver, for the gem power_assert. The block has to do the same as without
+def assert = p(yield)
+def is_asserted_by(&block) = p(block.call)
+class Money
+  attr_accessor :cents
+  def initialize(cents) = @cents = cents
+  def ==(other) = other.is_a?(Money) && cents == other.cents
+  def [](*places) = places.sum + cents
+  def []=(place, value)
+    @cents = place + value
+    :ignored
+  end
+  def ! = :not
+  def call(x) = x + cents
+  def coerce(other) = [Money.new(other), self]
+  def +(other) = Money.new(cents + (other.is_a?(Money) ? other.cents : other))
+end
+a = [3, 1, 2]
+m = Money.new(5)
+n = nil
+i = 4
+assert { a.sort == [1, 2, 3] && a.first > 2 }
+assert { i + 1 == 5 and not i - 4 != 0 }
+assert { i < 3 || i.zero? || a[1] == 1.0 }
+assert { n&.foo.nil? }
+assert { a&.size }
+assert { m == Money.new(5) }
+assert { !m }
+assert { not(i > 3) }
+assert { m[1, 2] + m[3] }
+assert { m[1] = 2 }
+assert { (m.cents = 7) + m.cents }
+assert { m.cents += 1 }
+assert { m.(2) - -m.cents }
+assert { (1 + m).cents }
+assert { a.map { |x| x * 2 }.select(&:even?).sum }
+assert { a.each_with_index.to_a.dig(0, 1) }
+assert { t = 0; a.each { |x| t += x }; t }
+assert { x = 0; while x < 10 do x += a[0] end; x }
+assert { i > 3 ? "#{i}#{i.succ}" : -i }
+assert { case i when 1..3 then 1 when Integer then a.last else 0 end }
+assert { a.each { |x| break x + 10 if x == 1 } }
+assert { Integer("x") rescue $!.class }
+assert { "ab" =~ /b/ and $~[0] }
+assert { block_given? }
+assert { binding.local_variables.include?(:i) }
+assert { __method__.inspect }
+assert { a.frozen? }
+is_asserted_by { i * 2.5 <= 10 }
+assert do
+  a.push(4).size ==
+    i
+end
+def early(x)
+  assert { return x + 1 }
+  0
+end
+p early(1)
+def error = assert { [1, 2].fetch(5) }
+begin
+  error
+rescue IndexError => e
+  puts e.message, e.backtrace_locations.map(&:lineno).uniq.size
+end
+def assert(x = 0) = x
+p assert(3), assert

@@ -18,8 +18,9 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 - `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`.
 - `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and does not resolve anything itself. It does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself.
 - In a .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do.
-- `require "power_assert"` is a LoadError, because it needs `RubyVM::InstructionSequence`. `test-unit` works without it: a failing `assert { }` says `<false> is not true.` and does not show the values.
-  `debug` needs the same.
+- `power_assert` works from version 3.0 on, and so `test-unit` shows the values in a failing `assert { a.size == b }`. Values are only known in blocks of methods named `assert` and `is_asserted_by`;
+  for others the message is the code alone. The operator of `a.b += 1` has no value. Older versions are a LoadError, and `test-unit` then says `<false> is not true.`
+- `debug` cannot work, because it needs `RubyVM::InstructionSequence`.
 - A Ruby project (`.rbproj`) packs the gems of its Gemfile into the DLL, without compiled C extensions ([interop.md](interop.md#ruby-projects)). `boule build app.rb -o app.dll` does not.
 
 ## C extensions

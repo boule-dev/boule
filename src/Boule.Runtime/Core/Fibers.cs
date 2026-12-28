@@ -42,6 +42,12 @@ public sealed class FiberObj : RBasic
 
     /// <summary>The $~ of a method around it belongs to this Fiber, too: for those that Enumerator#next makes.</summary>
     internal bool SharesMatch;
+
+    /// <summary>Gets what the calls in the block of an assertion give, see PowerAssert.cs.</summary>
+    internal Proc Recorder;
+
+    /// <summary>The block of the assertion, until it starts.</summary>
+    internal Proc Recorded;
     internal FiberObj Resumer => prev;
     internal int ResumedIn { get; private set; }
     bool Root => Body == null;

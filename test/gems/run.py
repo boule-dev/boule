@@ -334,6 +334,116 @@ eval(source.to_str) rescue p Boule.error_place($!.backtrace_locations[0], source
     # files of other programs with the same name, and a version of Rails that has nothing of this
     "rails/none/action_view/template.rb": "",
     "rails/none/action_dispatch/middleware/exception_wrapper.rb": "module ActionDispatch; class ExceptionWrapper; end; end\n",
+    # what the gem power_assert asks RubyVM for, and how it gets and shows the values of calls
+    "power/lib/power_assert.rb": """seen = nil
+TracePoint.new(:c_return) { |tp| seen = tp.callee_id }.enable { __id__ }
+raise LoadError, 'TracePoint' unless seen == :__id__
+raise LoadError, 'RubyVM' unless defined?(RubyVM::InstructionSequence)
+require 'power_assert/context'
+module PowerAssert
+  class << self
+    CLEAR = RubyVM::InstructionSequence.compile('using PowerAssert.const_get(:Empty)')
+    Configuration = Struct.new(:lazy_inspection, :parser)
+    def configuration = @configuration ||= Configuration.new(false, :ripper)
+    def start(code, assertion_method: nil, source_binding: TOPLEVEL_BINDING)
+      CLEAR.eval
+      yield Context.new(code, assertion_method, source_binding)
+    end
+  end
+end
+""",
+    "power/lib/power_assert/enable_tracepoint_events.rb": "RubyVM::InstructionSequence.compile_option = { specialized_instruction: false }\n",
+    "power/lib/power_assert/context.rb": """require 'power_assert/enable_tracepoint_events'
+module PowerAssert
+  InspectedValue = Struct.new(:inspect)
+  SafeInspectable = Struct.new(:value) { def inspect = value.inspect }
+  class Parser
+    attr_reader :line
+    def initialize(line, path, lineno, binding, method, code)
+      RubyVM::InstructionSequence.compile(line)
+      @line = "#{File.basename(path)}:#{lineno} #{line.strip} #{method}"
+    rescue SyntaxError
+      @line = 'no program'
+    end
+    def method_id_set = Hash.new { |_, name| name != :skipped }
+  end
+  class Context
+    Value = Struct.new(:name, :value, :lineno, :column)
+    def initialize(code, method, binding)
+      @assertion_proc = code.respond_to?(:to_proc) ? code.to_proc : binding.eval("Proc.new {#{code}}")
+    end
+    def message = @message ||= [@parser&.line, *@return_values&.map { |x| "#{x.name}=#{x.value.inspect}" }].join(' ')
+    def yield
+      @fired = true
+      invoke_yield(&@assertion_proc)
+    end
+    private
+    def fired? = @fired
+    def invoke_yield = raise('must not run')
+  end
+end
+""",
+    "power/app.rb": """require 'power_assert'
+def assert(code = nil, &block)
+  PowerAssert.start(code || block, assertion_method: __method__, source_binding: binding) { |pa| begin; pa.yield; ensure; puts pa.message; end }
+end
+def other(&block) = PowerAssert.start(block, assertion_method: __method__) { |pa| pa.yield; puts pa.message }
+def skipped = 1
+def inner(x)
+  assert { x.succ == 0 }
+  x
+end
+a = [1, 2]
+assert { a.size + skipped == 3 && !a.empty? }
+assert { a[0] < 2 || a.last }
+assert { nil&.size; a.push(3).size; a }
+assert { inner(7) - 1 }
+assert { a.map { |x| x * 2 }.sum }
+assert {
+  a.first.
+    succ }
+assert { 1.no_method } rescue p $!.class
+other { a.size }
+self.assert { a.last }
+assert { false }
+assert { a[0] += 1 }
+assert { x = 0; while x < 3 do x = x.succ end; x.pred }
+require_relative 'other'
+assert { Other.help(a.size).succ }
+begin
+  assert { a.fetch(9) }
+rescue IndexError => e
+  puts e.backtrace.grep(/rubylib|invoke_yield/).map { |l| l[/power.*/] }
+end
+assert '2 + 2 == 5'
+fibers = [1, 2].map do |i|
+  Fiber.new do
+    assert { i + Fiber.yield }
+  end
+end
+fibers.each(&:resume)
+fibers.each { |f| f.resume(10) }
+p (8.times.map { |i| Thread.new { 100.times.all? { |j| PowerAssert.start(proc { 0 }, assertion_method: :assert) { |pa| pa.yield; pa.message.include?('proc') } } } }.all?(&:value))
+p defined?(RubyVM), (PowerAssert::RubyVM rescue $!.class), $".grep(/power_assert.rb/).size
+""",
+    # a file with an `assert` that yields, whose code the compiler puts in place of the call
+    "power/expanded.rb": """require 'power_assert'
+def assert(&block) = PowerAssert.start(block, assertion_method: __method__) { |pa| pa.yield; p pa.message }
+def assert = yield if false
+i = 1
+assert { i.succ }
+assert { i }
+""",
+    # an assertion without the gem, while one with it runs
+    "power/other.rb": """module Other
+  def self.assert = yield
+  def self.help(x) = assert { x.succ.pred }
+end
+""",
+    # an older version, which is built in another way, and another file of this name
+    "power/old/power_assert.rb": "require 'power_assert/context'\n",
+    "power/old/power_assert/context.rb": "module PowerAssert; class Context; def initialize(code, method) = nil; end; end\n",
+    "power/own/power_assert.rb": "OWN = defined?(RubyVM).inspect\n",
     "new/Gemfile": "gem 'bigdecimal'\n",
     "old/Gemfile": "gem 'bigdecimal', '< 2'\n",
     # a gem that is compiled. extconf.rb looks for things that are there and for some that are not
@@ -648,6 +758,20 @@ STEPS = [
     ("concurrent", "for d in none class own; do boule -I$d -e 'p require(\"concurrent/utility/engine\"), defined?(Concurrent) && Concurrent.on_cruby?'; done", 0, ["true\nnil\ntrue\n:own\ntrue\n:own\n"]),
     ("rails", "boule -Ilib app.rb", 0, ['{first_lineno: 3, first_column: 19, last_column: 25, snippet: "a = 1; a.to_s; post.title; a\\n"}\nnil\nnil\nnil\nnil\nnil\nnil\nTypeError\nTypeError\nTypeError\n[3, 5]\n']),
     ("rails", "boule -Inone -e 'p require(\"action_view/template\"), require(\"action_dispatch/middleware/exception_wrapper\")'", 0, ["true\ntrue\n"]),
+    ("power", "boule -Ilib app.rb", 0, [
+        "app.rb:12 assert { a.size + skipped == 3 && !a.empty? } assert size=2 +=3 ===true empty?=false !=true\n",
+        "app.rb:13 assert { a[0] < 2 || a.last } assert []=1 <=true\n",
+        "app.rb:14 assert { nil&.size; a.push(3).size; a } assert push=[1, 2, 3] size=3\n",
+        "app.rb:8 assert { x.succ == 0 } assert succ=8 ===false\napp.rb:15 assert { inner(7) - 1 } assert inner=7 -=6\n",
+        "app.rb:16 assert { a.map { |x| x * 2 }.sum } assert map=[2, 4, 6] sum=12\nno program first=1\napp.rb:20 assert { 1.no_method } rescue p $!.class assert\nNoMethodError\napp.rb:21 other { a.size } other\n",
+        "app.rb:22 self.assert { a.last } assert\n\napp.rb:24 assert { a[0] += 1 } assert\napp.rb:25 assert { x = 0; while x < 3 do x = x.succ end; x.pred } assert pred=2\n",
+        "app.rb:27 assert { Other.help(a.size).succ } assert size=3 help=3 succ=4\napp.rb:29 assert { a.fetch(9) } assert\npower/lib/power_assert/context.rb:29:in 'PowerAssert::Context#invoke_yield'\n",
+        "2 + 2 == 5 assert +=4 ===false\n",
+        "app.rb:36 assert { i + Fiber.yield } assert yield=10 +=11\napp.rb:36 assert { i + Fiber.yield } assert yield=10 +=12\ntrue\nnil\nNameError\n2\n",
+    ]),
+    ("power", "boule -Ilib expanded.rb", 0, ['"expanded.rb:5 assert { i.succ } assert succ=2"\n""\n']),
+    ("power", "boule -Iold -e 'require \"power_assert\"'", 1, ["Boule does not know this version of power_assert (LoadError)"]),
+    ("power", "boule -Iown -e 'require \"power_assert\"; puts OWN, defined?(PowerAssert).inspect'", 0, ["nil\nnil\n"]),
     # RubyGems requires monitor, so gems do without
     (".", "boule -e 'p Monitor.new.synchronize { 1 }, MonitorMixin' && boule --disable-gems -e 'p defined?(Monitor), defined?(MonitorMixin)'", 0, ["1\nMonitorMixin\nnil\nnil\n"]),
     # what the newest psych tests, and CRuby's own version gets wrong

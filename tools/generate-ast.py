@@ -11,11 +11,13 @@ for i,n in enumerate(c["nodes"],1):
     msg=n["name"]=="CallNode" # the line of `.name` in a call chain, for backtraces
     opening=n["name"]=="LambdaNode" # the line of its do or {, which can be below that of ->
     ends=n["name"] in ("DefNode","BlockNode","LambdaNode","ForNode","ClassNode","ModuleNode","SingletonClassNode") # the line of its end, for TracePoint
-    decl=("public int LastLine; " if ends else "")+("public int MsgLine,EndOfCall; public string RunsCode; " if msg else "public int OpenLine; " if opening else "")+" ".join("public %s @%s;"%(T[f["type"]],f["name"]) for f in fs if f["type"] in T)
+    decl=("public int LastLine; " if ends else "")+("public int MsgLine,EndOfCall; public string RunsCode; public bool Reported; " if msg else "public int OpenLine; " if opening else "")+" ".join("public %s @%s;"%(T[f["type"]],f["name"]) for f in fs if f["type"] in T)
     if n["name"]=="ProgramNode":
         decl+=" public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint; internal int[] LineStarts;" # what the Loader finds out
     if n["name"]=="DefNode":
         decl+=" internal MethodTypes Types; internal bool NamesakeUsesBlock;" # from its RBS comments, if they are to be checked
+    if n["name"]=="BlockNode":
+        decl+=" public int? FirstCall;" # of an assertion: the line where it calls a method first, or 0
     kids="".join(("if(@%s!=null) f(@%s); "%(f["name"],f["name"]) if f["type"]!="node[]" else "foreach(var x in @%s) f(x); "%f["name"]) for f in fs if f["type"].startswith("node"))
     o.append("public sealed class %s : Node { %s public override void Kids(System.Action<Node> f){ %s} }"%(n["name"],decl,kids))
     body=("n.LastLine=LastLineOf(n); " if ends else "")+("Skip4(); " if n["name"]=="DefNode" else "")+"n.Flags=U(); "+"".join(("n.@%s=%s; "%(f["name"],R[f["type"]]) if f["type"] in T else "n.MsgLine=LocLine(out int message); " if msg and f["name"]=="message_loc" else "n.EndOfCall=EndOfCall(n,message); " if msg and f["name"]=="closing_loc" else "n.OpenLine=GivenLocLine(); " if opening and f["name"]=="opening_loc" else R[f["type"]]+"; ") for f in fs)
