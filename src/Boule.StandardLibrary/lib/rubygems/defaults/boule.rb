@@ -87,7 +87,7 @@ module Gem
         own, wins = Boule::OWN_GEMS[@spec.name]
         if !wins || wins == :compiled && !Boule.__own_instead?(@spec.name, @spec.version)
           require "boule/c_compiler"
-          first, second = Boule::CCompiler.kinds
+          first, second = @spec.name == Boule::C_LIBRARY_GEM ? "library" : Boule::CCompiler.kinds
           problem = Boule::CCompiler.problem(first)
           temporary = problem && !problem.include?("XDG_DATA_HOME")
           unless problem
