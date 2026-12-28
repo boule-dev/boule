@@ -255,6 +255,7 @@ In `src/Boule.StandardLibrary`:
 - `Date.cs`, `DateFormat.cs`, `DateReader.cs`, `lib/date_core.so.rb`, `lib/boule/date_parser.rb`: `date_core.c`, `date_strftime.c`, `date_strptime.c`, `date_parse.c` and `zonetab.list`
 - `Digest.cs`, `lib/digest.so.rb`, `lib/digest/bubblebabble.rb`: `digest.c` and `bubblebabble.c`
 - `Escapes.cs`: `ext/cgi/escape/escape.c` and `ext/erb/escape/escape.c`
+- `Etc.cs`, `lib/etc.so.rb`: `ext/etc/etc.c`
 - `JsonParser.cs`, `JsonGenerator.cs`: `parser.c` and `generator.c` of json
 - `OpenSsl.cs`, `Keys.cs`, `Ciphers.cs`, `Tls.cs`, `lib/openssl.so.rb`, the files in `lib/boule/openssl`: `ext/openssl`
 - `Sockets.cs`, `SocketNames.cs`, `lib/socket.so.rb`: `ext/socket`
