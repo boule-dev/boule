@@ -259,14 +259,14 @@ public static partial class RT
             D0(c, n, s => ToSymbol(S(s)));
         D0(c, "+@", s => ((RString)s.O).IsFrozen ? S(s).Copy() : s);
         foreach (var n in new[] { "-@", "dedup" })
-            D0(c, n, s =>
+            D0(c, n, Interned(s =>
             {
                 if (((RString)s.O).IsFrozen)
                     return s;
                 var r = S(s).Copy();
                 r.Frozen = true;
                 return r;
-            });
+            }));
         D0(c, "b", s => new RString(S(s).Sp.ToArray()) { Enc = REnc.Binary });
         D0(c, "__bytes", s => new RArray(S(s).Sp.ToArray().Select(x => (Value)(long)x).ToArray()));
         D0(c, "__chars", s => new RArray(EachChar(S(s)).ToArray()));

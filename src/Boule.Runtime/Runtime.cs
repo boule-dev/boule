@@ -3199,8 +3199,13 @@ public static partial class RT
     public static bool PatOnly(Value h, int n) => ((RHash)h.O).Count == n;
 
     [CompiledCode(1)]
-    public static Value ConstTry(Value c, string n) =>
-        TryOwnConst((RClass)c.O, n, out var v) ? v : Nil;
+    public static Value ConstTry(Value c, string n)
+    {
+        if (!TryOwnConst((RClass)c.O, n, out var v))
+            return Nil;
+        Used((RClass)c.O, n);
+        return v;
+    }
 
     [CompiledCode(1)]
     public static Value RatLit(Value n, Value d) => Send(CObject.K["Rational"], "__make", n, d);
@@ -3706,7 +3711,10 @@ public static partial class RT
             shared |= c.C.IsSing || c.C.HasCopies;
         for (var c = home.Cref; c != null; c = c.P)
             if (TryOwnConst(c.C, s.Name, out var v))
+            {
+                Used(c.C, s.Name);
                 return Remember(v);
+            }
         // reopening a .NET namespace does not hide Ruby's own constants
         return Remember(ConstIn(home.Cref?.C is { } k and not NetNamespace ? k : CObject, s.Name));
 
@@ -3732,7 +3740,8 @@ public static partial class RT
             || c is NetClass t && t.TryResolve(n, out v);
     }
 
-    public static bool TryConst(RClass c, string n, out Value v)
+    /// <param name="once">See Used.</param>
+    public static bool TryConst(RClass c, string n, out Value v, bool once = true)
     {
         // DotNet::System::String must not find Ruby's String
         if (TryNetConst(c, n, out v))
@@ -3741,12 +3750,20 @@ public static partial class RT
             return false;
         // an included .NET namespace is searched where any other module would be
         foreach (var a in c.Ancestors())
-            if (TryOwnConst(a, n, out v) || a is NetNamespace && TryNetConst(a, n, out v))
+            if (TryOwnConst(a, n, out v))
+            {
+                Used(a, n, once);
+                return true;
+            }
+            else if (a is NetNamespace && TryNetConst(a, n, out v))
                 return true;
         if (!c.Is(CObject))
             foreach (var a in CObject.Ancestors())
                 if (TryOwnConst(a, n, out v))
+                {
+                    Used(a, n, once);
                     return true;
+                }
         v = default;
         return false;
     }
@@ -3765,10 +3782,12 @@ public static partial class RT
     }
 
     [CompiledCode(1)]
-    public static Value ConstIn(Value c, string n)
+    public static Value ConstIn(Value c, string n) => ConstIn(c, n, true);
+
+    static Value ConstIn(Value c, string n, bool once)
     {
         var k = ModuleOf(c);
-        if (TryConst(k, n, out var v))
+        if (TryConst(k, n, out var v, once))
             return v;
         return MissingConst(k.IsSing && k.Attached is not RClass ? k.Real() : k, n, null);
     }

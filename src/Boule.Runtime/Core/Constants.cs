@@ -7,7 +7,26 @@ public static partial class RT
 {
     /// <param name="Place">Where it was assigned, "file:line", or null.</param>
     /// <param name="Hidden">private_constant</param>
-    internal sealed record ConstantInfo(string Place, bool Hidden);
+    /// <param name="Deprecated">Not null after deprecate_constant: the places, "file:line", that have been warned about.</param>
+    internal sealed record ConstantInfo(string Place, bool Hidden, ConcurrentDictionary<string, bool> Deprecated = null);
+
+    static bool anyDeprecated; // whether there has been a deprecate_constant
+
+    /// <summary>To call after a constant of just this class has been found for a program that uses it. Warns if it is deprecated.</summary>
+    /// <param name="once">Whether one warning for each line is enough. CRuby gives one for each place in the code, because its caches do not look again.</param>
+    static void Used(RClass c, string n, bool once = true)
+    {
+        if (anyDeprecated && c.Constants?.GetValueOrDefault(n)?.Deprecated is { } places)
+            WarnDeprecated(c, n, once ? places : null);
+    }
+
+    static void WarnDeprecated(RClass c, string n, ConcurrentDictionary<string, bool> places)
+    {
+        if (Verbose.IsNil || !Truthy(Send(CObject.K["Warning"], "[]", RSymbol.Get("deprecated"))))
+            return;
+        if (places == null || places.TryAdd(ProgramPlace(), true))
+            WarnAs("deprecated", $"constant {(c == CObject ? "::" : "")}{ShownName(c, n)} is deprecated");
+    }
 
     /// <summary>The module whose private constant a const_missing on its way is about, for the message.</summary>
     [ThreadStatic]
@@ -26,7 +45,8 @@ public static partial class RT
     /// </summary>
     /// <param name="hidden">Set if it is private there.</param>
     /// <param name="load">Whether to run the file of an autoload; without it only the result counts, not v.</param>
-    static bool TryConstAt(RClass c, string n, out Value v, out RClass hidden, bool load = true)
+    /// <param name="once">See Used.</param>
+    static bool TryConstAt(RClass c, string n, out Value v, out RClass hidden, bool load = true, bool once = true)
     {
         hidden = null;
         if (TryNetConst(c, n, out v))
@@ -44,7 +64,11 @@ public static partial class RT
                 return false;
             }
             if (load ? TryOwnConst(a, n, out v) : HasOwnConst(a, n))
+            {
+                if (load)
+                    Used(a, n, once);
                 return true;
+            }
             if (a is NetNamespace && TryNetConst(a, n, out v))
                 return true;
         }
@@ -55,10 +79,12 @@ public static partial class RT
 
     /// <summary>c::n</summary>
     [CompiledCode(4)]
-    public static Value ConstAt(Value c, string n)
+    public static Value ConstAt(Value c, string n) => ConstAt(c, n, true);
+
+    static Value ConstAt(Value c, string n, bool once)
     {
         var k = ModuleOf(c);
-        return TryConstAt(k, n, out var v, out var hidden) ? v : MissingConst(k, n, hidden);
+        return TryConstAt(k, n, out var v, out var hidden, once: once) ? v : MissingConst(k, n, hidden);
     }
 
     /// <summary>For defined?(c::n)</summary>
@@ -104,10 +130,13 @@ public static partial class RT
         }
         if (v.O is RClass { Name: null } or RClass { HasTemporaryName: true })
             NameClass(c, n, (RClass)v.O);
-        c.Constants[n] = new(place, IsHidden(c, n));
+        c.Constants[n] = InfoAt(c, n, place);
         SetOwnConst(c, n, v);
         TellConstant(c, n);
     }
+
+    /// <summary>A new value leaves a constant private or deprecated.</summary>
+    static ConstantInfo InfoAt(RClass c, string n, string place) => (c.Constants.GetValueOrDefault(n) ?? new(null, false)) with { Place = place };
 
     /// <summary>
     /// Names a class after the first constant it is assigned to. In a module that has no name itself this is only for the time
@@ -215,14 +244,19 @@ public static partial class RT
                 at = v.O as RClass ?? throw Err(CTypeError, $"{path} does not refer to class/module");
                 if (parts[i] == "")
                     throw NameErr($"wrong constant name {path}", c, name);
-                v = i == 0 ? ConstGet(at, V(parts[i]), inherit) : ConstAt(at, ConstantName(at, V(parts[i])));
+                v = i == 0 ? ConstGet(at, V(parts[i]), inherit) : ConstAt(at, ConstantName(at, V(parts[i])), false);
             }
             return v;
         }
         var n = ConstantName(c, name);
         if (inherit)
-            return ConstIn(c, n);
-        return TryNetConst(c, n, out var own) || TryOwnConst(c, n, out own) ? own : MissingConst(c, n, null);
+            return ConstIn(c, n, false);
+        if (TryNetConst(c, n, out var own))
+            return own;
+        if (!TryOwnConst(c, n, out own))
+            return MissingConst(c, n, null);
+        Used(c, n, false);
+        return own;
     }
 
     internal static bool ConstDefined(RClass c, Value name, bool inherit)
@@ -250,18 +284,21 @@ public static partial class RT
         }
     }
 
-    static Value HideConstants(RClass c, Value[] names, bool hide)
+    static void HideConstants(RClass c, Value[] names, bool hide) => MarkConstants(c, names, x => x with { Hidden = hide });
+
+    /// <summary>For private_constant and the like.</summary>
+    static void MarkConstants(RClass c, Value[] names, Func<ConstantInfo, ConstantInfo> mark)
     {
+        Changing(c);
         foreach (var x in names)
         {
-            var n = ConstantName(c, x);
-            if (!c.K.ContainsKey(n))
-                throw NameErr($"constant {FullName(c, n)} not defined", c, RSymbol.Get(n));
+            var n = Str(x);
+            if (!c.K.ContainsKey(n) || n[0] == '@')
+                throw NameErr($"constant {FullName(c, n)} not defined", c, x);
             c.Constants ??= new();
-            c.Constants[n] = new(c.Constants.GetValueOrDefault(n)?.Place, hide);
+            c.Constants[n] = mark(c.Constants.GetValueOrDefault(n) ?? new(null, false));
         }
         Interlocked.Increment(ref ConstEpoch);
-        return Nil;
     }
 
     static void DefineConstantMethods()
@@ -300,8 +337,24 @@ public static partial class RT
                     .ToArray()
             );
         });
-        DN(M, "private_constant", (s, b, a) => HideConstants((RClass)s.O, a, true));
-        DN(M, "public_constant", (s, b, a) => HideConstants((RClass)s.O, a, false));
+        DN(M, "private_constant", (s, b, a) =>
+        {
+            HideConstants((RClass)s.O, a, true);
+            return s;
+        });
+        DN(M, "public_constant", (s, b, a) =>
+        {
+            HideConstants((RClass)s.O, a, false);
+            return s;
+        });
+        DN(M, "deprecate_constant", (s, b, a) =>
+        {
+            var c = (RClass)s.O;
+            MarkConstants(c, a, x => x with { Deprecated = x.Deprecated ?? new() });
+            anyDeprecated = true;
+            Interlocked.Increment(ref ConstEpoch);
+            return s;
+        });
         D1(M, "const_missing", (s, a) => throw NoConst((RClass)s.O, Str(a)));
         D1(M, "remove_const", (s, a) =>
         {
@@ -310,6 +363,7 @@ public static partial class RT
             Changing(c);
             if (!c.K.Remove(n, out var v))
                 throw NameErr($"constant {FullName(c, n)} not defined", c, RSymbol.Get(n));
+            Used(c, n, false);
             c.Constants?.TryRemove(n, out _);
             Interlocked.Increment(ref ConstEpoch);
             return v.O is Autoload unused ? unused.Defined ?? Nil : v;
@@ -459,7 +513,11 @@ public static partial class RT
                 hiddenIn = null;
             }
         }
-        bool found = TryOwnConst(at, n, out var old) || TryNetConst(at, n, out old);
+        bool found = TryOwnConst(at, n, out var old);
+        if (found)
+            Used(at, n);
+        else
+            found = TryNetConst(at, n, out old);
         if (hasSup && sup.O is not RClass { IsMod: false })
             throw Err(CTypeError, $"superclass must be an instance of Class (given {Desc(sup, true)})");
         if (found)
@@ -481,7 +539,8 @@ public static partial class RT
             SetOwnConst(at, n, c);
         else if (!at.K.TryAdd(n, c)) // another thread was faster
             return OpenClassAt(scope, hasScope, from, n, sup, hasSup, mod, place);
-        (at.Constants ??= new())[n] = new(place, false);
+        at.Constants ??= new();
+        at.Constants[n] = InfoAt(at, n, place);
         Interlocked.Increment(ref ConstEpoch);
         TellConstant(at, n);
         if (!mod)

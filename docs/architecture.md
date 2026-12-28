@@ -512,7 +512,8 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - An `IoFile` can have a second stream to write to, for the two pipes of a child process. Each lock belongs to one of them.
 - `reopen` makes the descriptor stand for another open file (`dup3`) and keeps its number, so C libraries and child processes see the change
   too. The `IoFile` stays and changes under its locks (`Become`), so threads that write meanwhile, as in log rotation, notice nothing. For `$stdout`
-  and `$stderr` the `StandardStream` stays, because the runtime writes to it as well.
+  and `$stderr` the `StandardStream` stays, because the runtime writes to it as well, and only what the program may do with it changes (`Allow`). It has a buffer
+  of its own, which it empties before it reads or moves the position.
 - On Unix, `$stdout` and `$stderr` write to descriptors 1 and 2 themselves. .NET's console streams use a copy of the descriptor and ignore a closed
   pipe. What .NET code prints with `Console` therefore still goes to the old place after a `reopen`.
 - When the encoding of the file differs from the one the program wants, the buffer holds converted text. CRuby then refuses to read bytes. Here

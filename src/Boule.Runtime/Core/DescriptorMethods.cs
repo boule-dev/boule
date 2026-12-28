@@ -39,9 +39,10 @@ public static partial class RT
         : file.Inner is UnixStream unix && unix.Handle.Number == 0 && !unix.Handle.IsClosed ? "<STDIN>"
         : null;
 
+    /// <summary>A standard stream that has been reopened with more than it needs may lose that again.</summary>
     static void CheckReopens(IoFile file, bool reads, bool writes)
     {
-        if (StandardName(file) is { } name && (file.Reads && !reads || file.Writes && !writes))
+        if (StandardName(file) is { } name && !(file.Inner is StandardStream ? writes : reads))
             throw Err(CArgumentError, $"{file.Path ?? name} can't change access mode from \"{ModeName(file.Reads, file.Writes)}\" to \"{ModeName(reads, writes)}\"");
     }
 
@@ -82,6 +83,7 @@ public static partial class RT
         Replace();
         to.Terminal = to == Out && IsTerminal(number);
         to.SignalsUnread = false;
+        to.Allow(like.Reads ? FileAccess.ReadWrite : FileAccess.Write);
         to.Sync = like.Inner is StandardStream { Sync: var sync } ? sync : like.Sync;
         // to has the buffer
         var now = new IoFile(to, like.Path)

@@ -1237,7 +1237,7 @@ public static partial class RT
         CObject.K["ARGV"] = new RArray();
         var K = CKernel;
         var B = CBasic; // Kernel
-        DN(B, "initialize", (s, b, a) => Nil);
+        D0(B, "initialize", s => Nil);
         DN(B, "method_missing", (s, b, a) =>
             throw NoMethodErr(
                 $"{(Missing.TakeBySuper() ? "super: no superclass" : "undefined")} method '{ToS(a[0])}' for {Desc(s)}",
@@ -1487,7 +1487,7 @@ public static partial class RT
             return Quietly(opt, () => KernelFloat(a[0]));
         });
         D1(K, "String", (s, a) => V(ToS(a)));
-        D1(K, "Array", (s, a) => ToA(a));
+        D1(K, "Array", (s, a) => TryAry(a) ?? ToA(a));
         DN(K, "test", (s, b, a) => TestFile(a));
         D0(K, "gc", s => Nil);
         Cl("Process", null, true);
@@ -1586,7 +1586,6 @@ public static partial class RT
             M.M[n].V = Vis.Private;
         DN(Sing(CModule), "nesting", (s, b, a) => new RArray());
         DN(M, "module_exec", (s, b, a) => InClass((RClass)s.O, b, a));
-        DN(M, "deprecate_constant", (s, b, a) => s);
         DefineRefinements();
         DN(CObject, "private", (s, b, a) => Nil);
         CObject.M["private"].Owner = CObject;
@@ -1650,7 +1649,7 @@ public static partial class RT
         DN(M, "class_exec", (s, b, a) => InClass((RClass)s.O, b, a));
         // Exception
         var X = CException;
-        DN(X, "initialize", (s, b, a) =>
+        DA(X, "initialize", 0, 1, (s, b, a) =>
         {
             IvPut((RObject)s.O, "@__msg", a.Length > 0 ? a[0] : Nil);
             return Nil;

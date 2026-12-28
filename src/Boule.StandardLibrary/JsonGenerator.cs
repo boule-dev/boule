@@ -1,6 +1,5 @@
 using System.Buffers;
 using System.Buffers.Text;
-using System.Globalization;
 using System.Text;
 using Boule.Runtime;
 using static Boule.Runtime.RT;
@@ -396,7 +395,7 @@ sealed class JsonWriter
         Add(CheckString(Send(o, "to_s")));
     }
 
-    /// <summary>The shortest digits that give the same Float again. Other than Float#to_s it writes 1e+20 and 100000000000000000.0.</summary>
+    /// <summary>Other than Float#to_s it writes 1e+20 and 100000000000000000.0, and sometimes another last digit.</summary>
     void AddFloat(double x)
     {
         if (x == 0)
@@ -409,34 +408,8 @@ sealed class JsonWriter
             Add('-');
             x = -x;
         }
-        Span<byte> number = stackalloc byte[32],
-            digits = stackalloc byte[32];
-        x.TryFormat(number, out int size, "R", CultureInfo.InvariantCulture);
-        number = number[..size];
-        // the value is digits * 10**scale
-        int scale = 0,
-            count = 0;
-        if (number.IndexOf((byte)'E') is >= 0 and var e)
-        {
-            Utf8Parser.TryParse(number[(e + (number[e + 1] == '+' ? 2 : 1))..], out scale, out _);
-            number = number[..e];
-        }
-        bool fraction = false;
-        foreach (byte digit in number)
-            if (digit == '.')
-                fraction = true;
-            else
-            {
-                if (count > 0 || digit != '0')
-                    digits[count++] = digit;
-                if (fraction)
-                    scale--;
-            }
-        while (digits[count - 1] == '0')
-        {
-            count--;
-            scale++;
-        }
+        Span<byte> digits = stackalloc byte[18];
+        int count = JsonDigits.Of(x, digits, out int scale);
         digits = digits[..count];
 
         int exponent = scale + count - 1;

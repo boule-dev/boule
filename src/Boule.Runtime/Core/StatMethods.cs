@@ -231,7 +231,7 @@ public static partial class RT
     {
         const long billion = 1_000_000_000;
         if (v.O is TimeObj t)
-            return new() { Seconds = t.At.Seconds, Nanoseconds = t.At.Nanoseconds };
+            return new() { Seconds = Big(t.At.Seconds) is { O: null, N: var n } ? n : throw Err(CArgumentError, "time out of system range"), Nanoseconds = t.At.Nanoseconds };
         if (IsI(v))
             return new() { Seconds = ToLong(v) };
         if (v.IsFlo)

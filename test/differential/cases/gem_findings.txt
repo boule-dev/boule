@@ -1,0 +1,158 @@
+### deprecate_constant
+Warning[:deprecated] = true; $stderr = $stdout
+module M; A = 1; B = 2; C = 3; class K; X = 5; def m = X; deprecate_constant :X; end; deprecate_constant :A, "B"; p deprecate_constant(:C); def self.a = A; end
+T = 9; Object.deprecate_constant :T
+3.times { M::A }; 3.times { M.a }
+def f = M::B
+f; f
+M::K.new.m; class M::K; X; end
+class Sub < M::K; end
+Sub::X
+Sub.const_get(:X)
+3.times { M.const_get(:B) }; Object.const_get("T"); M.const_get("C", false); Object.const_get("M::A")
+T
+::T
+p defined?(M::A), defined?(T), M.const_defined?(:A), M.constants, M.const_source_location(:A)[1]
+%i[private_constant public_constant deprecate_constant].each { |m| ["q", :"a b", "Q", 5, nil].each { |x| M.send(m, x) rescue p [m, x, $!.class, $!.message, ($!.name rescue 0)] }; p M.send(m) }
+M::A += 1
+M.const_set(:A, 7); M::A
+M.send(:remove_const, :A)
+M::A = 8; M::A
+M.private_constant :B; module M; B; end
+begin; M::B; rescue NameError; p $!.message; end
+Warning[:deprecated] = false; M::C; T; Warning[:deprecated] = true; $VERBOSE = nil; M::C
+$VERBOSE = false; M::C
+module N; include M; end
+N::C
+def Warning.warn(m, category: nil) = p([m, category])
+case 3 when M::C then 1 end
+begin; raise "x"; rescue M::K; rescue; end
+module M; deprecate_constant :K; end
+class M::K; end
+M::C ||= 5
+M.freeze; M.deprecate_constant(:C) rescue p $!.class
+### array_function
+class T1; def to_ary = [1]; def to_a = [2]; end
+class T2; def to_ary = nil; def to_a = [2]; end
+class T3; def to_ary = 3; end
+class T4; def to_a = nil; end
+class T5; def to_a = 5; end
+class T6; def method_missing(n, *a) = n == :to_ary ? [7] : super; def respond_to_missing?(n, p) = n == :to_ary; end
+class T7; private def to_ary = [8]; end
+class T8; private def to_a = [9]; end
+class T9 < BasicObject; def to_ary = [1]; end
+[T1, T2, T3, T4, T5, T6, T7, T8, T9].each { |c| x = c.new; p [c, (begin; r = Array(x); r.size == 1 && !(Integer === r[0]) ? :self : r; rescue => e; [e.class, e.message]; end)]
+  p [:splat, (begin; r = [*x]; r.size == 1 && !(Integer === r[0]) ? :self : r; rescue => e; [e.class, e.message]; end)] unless c == T9 }
+p Array(nil), Array({a: 1}), Array(1..3), Array("a"), Array([1])
+class Array2 < Array; end
+p Array(Array2[1]).class
+### interned_strings
+# frozen_string_literal: true
+a = "foo"; b = "foo"
+p a.equal?(b), a.equal?(-a), a.equal?(-+"foo"), (-+"foo").equal?(-+"foo"), eval("# frozen_string_literal: true\n'foo'").equal?(a)
+class Sub < String; end
+s = Sub.new("foo"); t = -s
+p t.class, t.equal?(s), t.frozen?, (-s).equal?(t), s.frozen?
+u = +"foo"; u.instance_variable_set(:@a, 1); v = -u
+p v.equal?(u), v.instance_variables, v.equal?(a), v.frozen?
+u.freeze; p((-u).equal?(u))
+begin; def u.x = 1; rescue => e; p e.class; end
+w = +"foo"; def w.x = 1; p((-w).equal?(a), ((-w).x rescue :no))
+p((-"foo".dup.b).equal?(a), (-"foo".dup.b).encoding, (-"foo".dup.force_encoding("US-ASCII")).equal?(-"foo".dup.b))
+p "é".dup.dedup.equal?("é"), -"\xff".dup == "\xff", (-"".dup).equal?("")
+x = +"new one"; x.freeze; p((-x).equal?(x), (-+"new one").equal?(x))
+y = +"zz1"; z = -y; p z.equal?(y), y.frozen?, y << "a", z
+p "foo".freeze.equal?(a), (+"foo").freeze.equal?(a)
+p Marshal.load(Marshal.dump(["foo", "é", "\xff".b]), freeze: true).map { |s| s.equal?(-s.dup) }, Marshal.load(Marshal.dump([Sub.new("foo"), "foo"]), freeze: true).map(&:class), String.new("foo").-@.encoding
+require "json"; j = JSON.parse('["foo", {"b": "foo"}]', freeze: true); p j[0].equal?(a), j[1]["b"].equal?(a)
+### interned_strings_threads
+all = 4.times.map { Thread.new { 5.times.map { (0...3000).map { |i| -"text #{i}" } }.last } }.map(&:value)
+p (0...3000).all? { |i| all.all? { |x| x[i].equal?(all[0][i]) && x[i] == "text #{i}" } }
+50_000.times { |i| -"gone #{i}" }; GC.start; p (0...3000).all? { |i| all[0][i].equal?(-"text #{i}") }
+### json_floats
+require "json"; r = Random.new(5); sum = 0
+20_000.times do |i|
+  x = [->{ [r.rand(2**64)].pack("Q").unpack1("d") }, -> { r.rand * 1000 }, -> { r.rand(10**9) / 1000.0 }, -> { r.rand * 10.0**r.rand(-20..25) }, -> { 2.0**r.rand(-1074..1023) * (r.rand(3) == 0 ? -1 : 1) }][i % 5].()
+  next unless x.finite?
+  t = JSON.generate(x); sum = (sum * 31 + t.sum) % 2**61; puts t if i % 100 < 5; p [x, t] if t.to_f != x
+end
+p sum, JSON.generate([5e-324, 2.2250738585072014e-308, 1.7976931348623157e308, 1e23, 9e15, 1e15, 1e14, 0.1 + 0.2, 100.0, -0.0, 123456789012345680.0, 1e-7, 5e-5])
+### time_far
+[2**63, -2**63, 2**63 - 1, 2**64, -2**64, 2**70, 10**20].each { |n| p((Time.at(n).utc rescue [$!.class, $!.message])) }
+p Time.at(2**63).to_i, Time.at(-2**63, in: "+09:00"), Time.at(2**63, 5, :nsec).utc.nsec, (Time.at(2**63) - Time.at(0)), Time.at(2**63.0) rescue p $!
+t = Time.at(2**63).utc; p t.year, t.yday, t.wday, t + 1, t.strftime("%s %Y-%m-%d"), t.to_r, Marshal.load(Marshal.dump(t)) == t rescue p $!
+p Time.utc(10**9), Time.utc(-10**9, 2, 3), Time.utc(300_000_000_000).to_i rescue p $!
+def t = yield rescue [$!.class, $!.message]
+r = Random.new(3)
+["UTC", "Asia/Taipei"].each { |z| ENV["TZ"] = z
+ 170.times { |i| n = r.rand(-(2**(20 + i % 66))..2**(20 + i % 66)); x = Time.at(n)
+  puts [n, x.inspect, x.utc_offset, x.dst?, x.zone, x.utc.to_a, x.strftime("%G-%V %C %y %s %j %U"), x.xmlschema].join(" ") if x.year.abs < 2**60
+  y = x.year; m = r.rand(1..12); d = r.rand(1..28); h = r.rand(24)
+  l = Time.local(y, m, d, h, 30); puts [l.to_i, l, (l + 86400 * 100).to_s, l - x, (l <=> x)].join(" ")
+  w = Time.new(y, m, d, h, 0, 1.5r, "+09:30"); puts [w.to_r, w.inspect, w.round, Marshal.load(Marshal.dump(w)) == w, Marshal.dump(w).sum].join(" ")
+ } }
+p t { Time.at(2**62.5) }, t { File.utime(Time.at(2**63), 0, __FILE__) }, t { Time.at(-1.0e20) }, t { Time.at(Rational(2**90, 2**7+1)) }, t { Time.utc(10**12, 2, 29).to_s }, t { Time.new("99999999999999-01-02 03:04:05Z") }
+### reopen_standard_streams
+require "tempfile"
+def t1(flush)
+  t = Tempfile.new("out"); o = $stdout.dup
+  $stdout.reopen t
+  $stdout.puts "x"
+  system "echo hi"
+  $stdout.puts "y"
+  $stdout.flush if flush
+  yield t if block_given?
+  s = File.read(t.path)
+  $stdout.reopen o
+  p s, t.pos, File.read(t.path)
+end
+t1(true); t1(false)
+t1(true) { $stdout.rewind }
+t1(true) { |t| t.read }
+def with(io, *a)
+  o = io.dup; io.reopen(*a); r = begin; yield; rescue => e; [e.class, e.message.sub(/\/tmp\S*/, "F")]; end; io.reopen(o); r
+end
+f = Tempfile.new("q").path
+R = []
+R << with($stdout, f, "w") { $stdout.puts "abc"; [$stdout.pos, ($stdout.read rescue $!.class), $stdout.rewind, $stdout.write("X"), $stdout.pos, File.read(f)] }
+R << with($stdout, f, "w+") { $stdout.puts "abc\ndef"; $stdout.rewind; [$stdout.gets, $stdout.puts("12"), $stdout.read, $stdout.pos, $stdout.eof?, $stdout.seek(-2, IO::SEEK_END), $stdout.read, $stdout.lineno] rescue $! }
+R << File.read(f)
+R << with($stdout, f, "a+") { $stdout.print "end"; $stdout.rewind; [$stdout.readline, $stdout.print("more"), $stdout.pos, File.size(f)] }
+R << File.read(f)
+R << with($stderr, f, "r+") { warn "W"; $stderr.puts "é"; $stderr.pos = 1; [$stderr.getc, $stderr.read(3), $stderr.pos, $stderr.sync] }
+R << with($stdout, File.open(f, "r+")) { $stdout.seek(2); print "zz"; [$stdout.tell, $stdout.sysseek(0), $stdout.sysread(4), $stdout.pread(2, 1)] }
+R << File.read(f)
+R << with($stdout, f, "w+") { system "echo one"; $stdout.puts "two"; system "echo three"; $stdout.flush; $stdout.rewind; [$stdout.readlines, $stdout.class, $stdout.path == f] }
+R << with($stdout, f, "w+") { $stdout.write "a" * 100_000; $stdout.rewind; $stdout.read.size }
+R << with($stdout, f, "w+") { $stdout.puts "k"; $stdout.rewind; $stdout.ungetc "é"; [$stdout.read, $stdout.isatty, $stdout.fileno, $stdout.stat.size, $stdout.binmode.pos, $stdout.fsync] }
+R << with($stdout, f, "w+") { $stdout.puts "abc"; [$stdout.pwrite("X", 1), $stdout.pread(3, 0), $stdout.tell] }
+%w[w+ a+ r+].product(%w[w a w+]) { |a, b| R << with($stdout, f, a) { $stdout.reopen(f, b); $stdout.print "k"; $stdout.flush; File.read(f) } << with($stderr, f, a) { $stderr.reopen(f, b); $stderr.print "k"; $stderr.flush; File.read(f) } }
+r, w = IO.pipe; R << with($stdout, w) { $stdout.rewind }
+R.each { |x| p x }
+### initialize_arguments
+def t2 = (begin; p yield.class; rescue ArgumentError => e; p e.message; end)
+class A; end
+class B; def initialize(*a) = super; end
+class B0; def initialize(*a, **k, &b) = super(); end
+class C; def self.new(*a) = super; end
+class C1; def self.new(*a) = allocate.tap { |x| x.send(:initialize, *a) }; end
+class D < BasicObject; def initialize(a) = super(a); def class = :D; end
+class E; def initialize(a, k: 1) = super(a, k: k); end
+class F; def self.allocate = super; end
+class G < Struct.new(:a); def initialize(a) = super(a); end
+class H < String; def initialize(a, b) = super(a); end
+class I < Module; def initialize(a) = super(); end
+class J < Module; def initialize(a) = super(a); end
+class K < Exception; def initialize(*a) = super; end
+class L < Comparable.class; end rescue p $!
+module M; def initialize(*a) = super; end
+class N; include M; end
+class O; def initialize(a) = super; undef_method :to_s; end
+class P; def self.new(*a) = super; def initialize(*a) = super; end
+class Q < Numeric; def initialize(*a) = super; end
+class R < Data.define(:x); def initialize(x:) = super(x: x); end
+t2 { A.new }; t2 { A.new(1) }; t2 { A.new(1, 2) }; t2 { A.new(a: 1) }; t2 { A.new(**{}) }; t2 { A.allocate.send(:initialize) }; t2 { A.allocate.send(:initialize, 1) }; t2 { Class.new.allocate.send(:initialize, 1) }
+t2 { B.new }; t2 { B.new(1) }; t2 { B0.new(1, k: 2) }; t2 { C.new }; t2 { C.new(1) }; t2 { C1.new }; t2 { C1.new(1) }; t2 { D.new(1) }; t2 { E.new(1) }; t2 { F.new(1) }
+t2 { G.new(1) }; t2 { H.new("a", 1) }; t2 { I.new(1) }; t2 { J.new(1) }; t2 { K.new(1, 2) }; t2 { K.new(1) }; t2 { N.new }; t2 { N.new(1) }; t2 { O.new(1) }; t2 { P.new(1) }; t2 { P.new }; t2 { Q.new }; t2 { Q.new(1) }; t2 { R.new(1) }
+t2 { Object.new(1) }; t2 { BasicObject.new(1) }; t2 { Object.new.send(:initialize, 1) }; t2 { nil.send(:initialize, 1) }; t2 { 5.send(:initialize, 1) }; t2 { :a.send(:initialize) }
+t2 { Object.instance_method(:initialize).bind_call(Object.new, 1) }; p BasicObject.instance_method(:initialize).arity, BasicObject.instance_method(:initialize).parameters, A.instance_method(:initialize).arity, A.method(:new).arity
