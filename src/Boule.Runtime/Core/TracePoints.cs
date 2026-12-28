@@ -651,6 +651,67 @@ public static partial class RT
         return was;
     }
 
+    /// <summary>The TracePoint that calls the Proc of set_trace_func, or null.</summary>
+    static TracePointObj traceFunction;
+    static readonly Lock traceFunctionLock = new();
+
+    static Value SetTraceFunction(Value function)
+    {
+        if (!function.IsNil && function.O is not Proc)
+            throw Err(CTypeError, "trace_func needs to be Proc");
+        lock (traceFunctionLock)
+        {
+            if (traceFunction != null)
+                SetTrace(traceFunction, false);
+            traceFunction = null;
+            if (function.O is not Proc f)
+                return function;
+            var events = TraceEvents.line | TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.@class | TraceEvents.end | TraceEvents.raise;
+            traceFunction = new(CTracePoint) { Events = events, Block = new TraceFunction(f) };
+            SetTrace(traceFunction, true);
+            return function;
+        }
+    }
+
+    /// <summary>The block of a TracePoint that calls a Proc as set_trace_func has to.</summary>
+    [StackTraceHidden]
+    sealed class TraceFunction(Proc function) : BN
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value CallN(Value self, Proc b, Value[] a)
+        {
+            var now = TraceNow;
+            var at = PlaceOf(now);
+            var c = ClassOfTrace(now);
+            return function.CallN(function.Self, null, [
+                V(now.Event.ToString().Replace('_', '-')),
+                at is { } place ? V(place.File) : Nil,
+                (long)LineOf(now),
+                NameOfTrace(now),
+                BindingOf(now),
+                c.O is RClass { IsSing: true } own ? own.Attached : c,
+            ]);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Task<Value> ACallN(Value self, Proc b, Value[] a) => Task.FromResult(CallN(self, b, a));
+    }
+
+    static int LineOf(TraceState now) => now is { Body: not null, Line: > 0 and var line } ? line : PlaceOf(now)?.Line ?? 0;
+
+    static Value NameOfTrace(TraceState now) => (now.Method?.Name ?? MethodAround(now).Name) is { } n ? RSymbol.Get(n) : Nil;
+
+    static Value ClassOfTrace(TraceState now) => (now.Method is { } m ? m.CopiedFrom ?? m.Owner : MethodAround(now).In) is { } k ? k : Nil;
+
+    /// <summary>Only code with probes tells where its variables are. nil is what CRuby gives for c_call.</summary>
+    static Value BindingOf(TraceState now)
+    {
+        if (now.Body == null)
+            return Nil;
+        var home = now.Body as Code ?? ((Proc)now.Body).Home;
+        return MkBind(now.Variables, ScopeOf(now.Variables) ?? new Scope { Rebuilt = true }, now.Self, home, now.Body is Proc p ? p.OuterBlk : now.Given, PlaceOf(now)?.File, now.Line);
+    }
+
     static void BootTracePoints()
     {
         var c = CTracePoint = Cl("TracePoint", CObject);
@@ -663,6 +724,8 @@ public static partial class RT
             SetTrace(t, true);
             return t;
         });
+
+        D1(CKernel, "set_trace_func", (s, a) => SetTraceFunction(a));
 
         var prim = Sing(CPrimitive);
         // Rational(x, exception: false) has no events for the errors that it hides, but a method of the program can raise others
@@ -695,24 +758,16 @@ public static partial class RT
         D0(c, "inspect", s => V(InspectTrace(T(s))));
         D0(c, "event", s => RSymbol.Get(TraceNow.Event.ToString()));
         D0(c, "path", s => PlaceOf(TraceNow) is { } at ? V(at.File) : Nil);
-        D0(c, "lineno", s => (long)(TraceNow is { Body: not null, Line: > 0 and var line } ? line : PlaceOf(TraceNow)?.Line ?? 0));
-        D0(c, "method_id", s => (TraceNow.Method?.Name ?? MethodAround(TraceNow).Name) is { } n ? RSymbol.Get(n) : Nil);
+        D0(c, "lineno", s => (long)LineOf(TraceNow));
+        D0(c, "method_id", s => NameOfTrace(TraceNow));
         D0(c, "callee_id", s => (TraceNow.Method is { } m ? m.Alias?.Name ?? m.Name : MethodAround(TraceNow).Name) is { } n ? RSymbol.Get(n) : Nil);
-        D0(c, "defined_class", s => (TraceNow.Method is { } m ? m.CopiedFrom ?? m.Owner : MethodAround(TraceNow).In) is { } k ? k : Nil);
+        D0(c, "defined_class", s => ClassOfTrace(TraceNow));
         D0(c, "self", s =>
             (TraceNow.Event & (TraceEvents.raise | TraceEvents.rescue | TraceEvents.fiber_switch)) == 0
                 ? TraceNow.Self
                 : throw Err(CNotImpl, $"TracePoint#self is not known for {TraceNow.Event}")
         );
-        // Only code with probes tells where its variables are. nil is what CRuby gives for c_call
-        D0(c, "binding", s =>
-        {
-            var now = TraceNow;
-            if (now.Body == null)
-                return Nil;
-            var home = now.Body as Code ?? ((Proc)now.Body).Home;
-            return MkBind(now.Variables, ScopeOf(now.Variables) ?? new Scope { Rebuilt = true }, now.Self, home, now.Body is Proc p ? p.OuterBlk : now.Given, PlaceOf(now)?.File, now.Line);
-        });
+        D0(c, "binding", s => BindingOf(TraceNow));
         D0(c, "parameters", s =>
             TraceOf(TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.OfBlocks) is { Body: Proc p } ? Pairs(ParametersOf(p, p.Lambda)) : Pairs(ParametersOf(TraceNow.Method))
         );

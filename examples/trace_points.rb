@@ -65,3 +65,8 @@ end
 TracePoint.new(:b_return) { |t| puts "block => #{t.return_value}" }.enable(target: (double = proc { |x| x * 2 })) do
   [1, 2].map(&double)
 end
+
+# set_trace_func is the older way: one Proc for all events
+set_trace_func(proc { |event, _, line, name, _, owner| puts "#{event} #{owner}##{name}, line #{line}" if name == :discount && event != "line" })
+discount(200)
+set_trace_func(nil)

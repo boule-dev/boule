@@ -758,3 +758,52 @@ lines = []; trace = TracePoint.new(:line) { |t| lines << t.lineno if t.path == f
 [1, "a", "b", :z, :skip, nil].each { |x| lines.clear; trace.enable { skips(x) }; p [x, lines] }
 p Coverage.result[file.path]
 File.unlink(file.path)
+### trace_func
+class Traced
+  def twice(x)
+    y = x * 2
+    raise "odd" if x.odd?
+    y
+  end
+  def self.own = :own
+end
+log = []
+set_trace_func(proc { |event, file, line, id, binding, c| log << [event, File.basename(file) == File.basename(__FILE__), line, id, binding&.local_variables&.first(2), c] if [Traced, nil].include?(c) && event != "raise" })
+Traced.new.twice(2)
+Traced.own
+class Traced
+  Q = 1
+end
+set_trace_func(nil)
+log.each { |e| e[4] = nil if e[3].nil?; p e }
+log = []
+set_trace_func(proc { |event, _, line, id, _, c| log << [event, line, id, c] if %w[raise c-call c-return].include?(event) && id != :set_trace_func && (id == :upcase || event == "raise") })
+Traced.new.twice(3) rescue 0
+"a".upcase
+set_trace_func(nil)
+p log
+### trace_func_settings
+p set_trace_func(nil), [3, "x", :p].map { |x| set_trace_func(x) rescue [$!.class, $!.message] }
+p((set_trace_func rescue [$!.class, $!.message]))
+f, g = [], []
+second = proc { |*, id, _, _| g << id if id == :upcase }
+p set_trace_func(proc { |*, id, _, _| f << id if id == :upcase }).class
+"a".upcase
+p set_trace_func(second).equal?(second)
+"a".upcase
+Thread.new { "a".upcase }.join
+set_trace_func(nil)
+"a".upcase
+p f, g
+set_trace_func(lambda { |event, file, line, id, binding, c| g << event if id == :downcase })
+"a".downcase
+set_trace_func(nil)
+p g.last(2)
+p Kernel.private_instance_methods(false).include?(:set_trace_func), Kernel.public_methods(false).include?(:set_trace_func), Kernel.respond_to?(:set_trace_func)
+### trace_func_variables_outside_of_methods
+seen = []
+set_trace_func proc { |event, file, line, id, given, c| seen << [line, given.local_variables.include?(:late) && given.local_variable_get(:late)] if event == "line" }
+late = 1
+late = 2
+set_trace_func nil
+p seen

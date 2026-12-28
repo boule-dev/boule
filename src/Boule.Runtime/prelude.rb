@@ -3060,7 +3060,7 @@ module ObjectSpace
   def self.each_object(*c, &b)
     ::Kernel.raise ArgumentError, "wrong number of arguments (given #{c.size}, expected 0..1)" if c.size > 1
     return to_enum(:each_object, *c) unless b
-    found = __classes(c.empty? ? Object : c[0])
+    found = __objects(c.empty? ? Object : c[0])
     found.each(&b)
     found.size
   end

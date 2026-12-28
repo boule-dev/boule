@@ -4,7 +4,8 @@ a number needs 0 bytes of its own
 [Track, "Blue in Green"]
 {"type" => "STRING", "value" => "Blue", "encoding" => "UTF-8"}
 [Single, Song, Track]
+Evening, Morning (2 places)
 Track: played
 collections: true, time: Float
-count_objects() function is unimplemented on this machine: .NET has no way to find all objects of a program
+count_objects() function is unimplemented on this machine: .NET does not keep objects in slots by type
 count_objects: false

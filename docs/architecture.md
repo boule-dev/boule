@@ -319,6 +319,7 @@ in a `rescue`, for the body of a class, at the start and end of a thread, when a
 - C# that looks up a method itself, without a call site, has to use `Traced()` for the call, or a method of the program has no events there.
 - `__id__` never causes a `c_call` or `c_return`. The gem power_assert calls it to find out whether TracePoint is complete, and would then need `RubyVM::InstructionSequence`
   and events for operators. Now `require "power_assert"` is a LoadError, as on other Rubies without them, and test-unit has a simpler `assert { }`.
+- `set_trace_func` is a TracePoint whose block (`TraceFunction`) calls the Proc with the six arguments. It always needs the line, so each `c-call` has the cost of asking the stack.
 - To look for mistakes, run the snippets of `test/differential` with `-r` and a file that switches on a TracePoint for everything. They have to print the same, except for the names of loops in backtraces (as with `BOULE_LOOPS=0`).
 
 ### Lines and blocks
@@ -326,8 +327,8 @@ in a `rescue`, for the body of a class, at the start and end of a thread, when a
 `line`, `b_call`, `b_return`, `binding` and a TracePoint with a target need probes in the compiled code (`Probes.cs`): `if (RT.Tracing()) RT.TraceLine(...)` before the first statement of each line,
 and the same at the start and in a `finally` at the end of methods and blocks. In all code they would cost 5% and up to 30% in loops, so only this code has them:
 
-- Files that mention the constant `TracePoint`: the top level, the bodies of classes and the blocks in them, which may run already when it is enabled. Of the methods in such a file only
-  those that mention it, call `enable` or `disable`, or make a Proc (`Fn.NeedsProbesAtOnce`). The others are as fast as elsewhere, and get probes when they are looked up.
+- Files that mention the constant `TracePoint` or `set_trace_func`: the top level, the bodies of classes and the blocks in them, which may run already when it is enabled. Of the methods in such a file only
+  those that mention one of them, call `enable` or `disable`, or make a Proc (`Fn.NeedsProbesAtOnce`). The others are as fast as elsewhere, and get probes when they are looked up.
 - What is compiled while a TracePoint without a target waits for these events. The cache for compiled files is not used then.
 - Methods that are called after `enable`. The lookup compiles them again from the source (`LazyUnit.ForTracePoint`), those in the compile cache, the standard library and DLLs that have their
   source embedded, too: `SavedUnit` knows the place in the source. `boule build` embeds none, so its DLLs have no events of lines and blocks, and a target in them is a NotImplementedError.
@@ -460,7 +461,11 @@ false, as in CRuby for functions that a system lacks. No method returns a number
 
 - `GC.stat`, `GC.config` and `GC::Profiler` only have what `GC.GetGCMemoryInfo` and the counters of .NET give. The profiler gets its records from an
   object whose finalizer runs after each collection, so when several follow each other at once, it can miss some.
-- .NET has no list of its objects. `ObjectSpace.each_object` finds classes, singleton classes and modules, of which the runtime has weak lists; for others it raises.
+- `ObjectSpace.each_object` finds classes, singleton classes and modules in weak lists that the runtime has. For all other objects `HeapWalk.cs` asks .NET, which tells only a profiler
+  (`ICorProfilerInfo15::EnumerateGCHeapObjects`). So the first call sends .NET the request that diagnostic tools send, over its socket or pipe, but to its own process: load librbs as
+  a profiler. `eng/heap-walk.c` there asks for no events, so programs do not get slower, also afterwards. .NET stops all threads and calls it for each object; it makes
+  a weak handle for those that derive from `RBasic`, because objects move once the threads go on. If diagnostics are off (`DOTNET_EnableDiagnostics=0`) or a profiler is there already, it is a NotImplementedError.
+  A full collection comes first. Left out are objects without a class or shape (internal ones, or another thread is just making them), numbers that are no objects, and Symbols.
 - `ObjectSpace.memsize_of` (`ObjectSpaces.cs`) measures: it makes an uninitialized object of the .NET type and looks how many bytes the thread has allocated. To that
   it adds what only this object uses, which it finds through the fields (reflection): arrays, collections and small objects of the runtime. It stops at other objects
   of Ruby, which are what `reachable_objects_from` returns. An RBasic without a class, such as the `Trace` of an error, and the hash in a Set are not among them, but what

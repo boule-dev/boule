@@ -52,6 +52,8 @@ static unsafe class EnvironmentVariables
 
     static void Store(string name, string value)
     {
+        if (name == "TMPDIR")
+            _ = HeapWalk.StartingDirectory.Value;
         bool keepsName = RawText.IsPlain(name);
         if (keepsName)
             Environment.SetEnvironmentVariable(name, value);

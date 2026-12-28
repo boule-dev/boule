@@ -249,7 +249,7 @@ public unsafe partial class Loader
                 : Text(src.AsSpan((int)st, len));
         if (s is "backtrace" or "backtrace_locations" or "full_message" or "$@")
             wantsTraces = true;
-        mentionsTracePoint |= s == "TracePoint";
+        mentionsTracePoint |= s is "TracePoint" or "set_trace_func";
         return cc[i - 1] = string.Intern(s);
     }
 
@@ -384,7 +384,7 @@ public unsafe partial class Loader
         // the names alone are cheap to look for, and most files have none
         root.Refines =
             (Contains("using"u8) || Contains("refine"u8) || Contains("import_methods"u8)) && CallsRefinements(root);
-        root.AsksBlocks = Contains("binding"u8) && AsksBlocks(root);
+        root.AsksBlocks = (Contains("binding"u8) || Contains("set_trace_func"u8)) && AsksBlocks(root);
         return root;
     }
 
@@ -412,11 +412,12 @@ public unsafe partial class Loader
         return found;
     }
 
-    /// <summary>Whether it calls `binding` on something, which may be a block. Without a receiver it is Kernel's.</summary>
+    /// <summary>Whether it calls `binding` on something, which may be a block. Without a receiver it is Kernel's. set_trace_func gives one to its Proc.</summary>
     static bool AsksBlocks(Node n)
     {
         bool found = n is CallNode { receiver: not (null or SelfNode) } c && CalledName(c) == "binding" && (Compiler.Evaluates(c) == null || Compiler.AsksOther(c))
-            || n is BlockArgumentNode { expression: SymbolNode name } && NameIn(name) == "binding";
+            || n is BlockArgumentNode { expression: SymbolNode name } && NameIn(name) == "binding"
+            || n is CallNode { name: "set_trace_func" };
         n.Kids(k => found = found || AsksBlocks(k));
         return found;
     }

@@ -273,7 +273,7 @@ static class ObjectSpaces
         {
             var c = a.Length == 0 || a[0].IsNil ? CObject : a[0].O as RClass ?? throw Err(CTypeError, "class or module required");
             long all = 0;
-            foreach (var x in ClassesOfKind(c).ToArray())
+            foreach (var x in ObjectsOfKind(c).ToArray())
                 all += Explore(x.O).Size;
             return all;
         });
@@ -289,12 +289,12 @@ static class ObjectSpaces
         });
         Impossible(
             space,
-            NoWalk,
+            NoSlots,
             "_dump_all", "_dump_shapes", "reachable_objects_from_root", "count_objects_size", "count_symbols", "count_nodes", "count_tdata_objects", "count_imemo_objects"
         );
         // CRuby's objspace.rb defines these two later, and they would first make a file for the result. So others go in front of them
         var front = (RClass)Send(CModule, "new").O;
-        Impossible(front, NoWalk, "dump_all", "dump_shapes");
+        Impossible(front, NoSlots, "dump_all", "dump_shapes");
         Send(space, "prepend", front);
         Impossible(space, "that would make all programs slower", "trace_object_allocations", "trace_object_allocations_start", "trace_object_allocations_stop");
     }
