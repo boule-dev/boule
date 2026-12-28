@@ -26,7 +26,13 @@ Gems are checked like the program itself. If the types of one are wrong, leave o
 | Ruby project | `<ItemGroup><RbsUncheckedGem Include="zeitwerk" /></ItemGroup>` in the `.rbproj`, one for each gem |
 | command line | `boule run --no-rbs-checks=zeitwerk app.rb`, once for each gem. `boule build --library` has the option, too |
 
-The name is that of the gem, as in the Gemfile, and has to be the whole name: `rack` does not include `rack-test`, nor other gems that `rack` needs. A gem that the
+Boule itself leaves out gems that would not do their work otherwise, whatever the options say. The list is `WrongTypes.cs` in `src/Boule.Verneuil`:
+
+| Gem | Why |
+|---|---|
+| `prism` (seen in 2.3.0) | The types leave out `ErrorRecoveryNode`, which stands for the wrong part of a program with a syntax error. `irb` also calls a visitor with a node that does not fit the type |
+
+The name for the options is that of the gem, as in the Gemfile, and has to be the whole name: `rack` does not include `rack-test`, nor other gems that `rack` needs. A gem that the
 program does not use does not matter. Boule knows the name of a gem from Bundler or RubyGems, also with `path:` and `git:`. If a program adds a
 gem to `$LOAD_PATH` itself, the directory has to be named as RubyGems (`gems/rack-3.2.4`) or Bundler (`bundler/gems/rack-0123456789ab`) does.
 Programs that another one starts do not get its options, as in CRuby. Put them into `RUBYOPT` for that, for example for `boule bundle exec`:

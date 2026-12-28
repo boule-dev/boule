@@ -769,7 +769,8 @@ public sealed class Compiler
             && file != FrameInfo.Prelude
             && !RT.IsInLibrary(file)
             && !unverified.Keys.Any(d => file.StartsWith(d, StringComparison.Ordinal))
-            && !(UncheckedGems.Count > 0 && GemDirectories.NameOf(file) is { } gem && UncheckedGems.Contains(gem));
+            && !(UncheckedGems.Count > 0 && GemDirectories.NameOf(file) is { } gem && UncheckedGems.Contains(gem))
+            && !WrongTypes.AreInGemOf(file);
     }
 
     /// <summary>Set by `boule run --debug`; applies to required files too.</summary>
