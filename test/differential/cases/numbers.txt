@@ -40,3 +40,13 @@ t { Complex(2**70, 3) / Complex(2**69, 1) }; t { Complex(1, -0.0) + Complex(0, 0
 t { (-7/3r).rationalize(0.0) }; t { (-7/3r).rationalize(1/100r) }; t { (7/3r).rationalize(0.01) }; t { (-7/3r).rationalize(0.3) }
 c = Class.new { def coerce(o) = raise("called") }.new
 t { Float::NAN <=> c }; t { 1.0 <=> c }
+### numbers_without_singleton_methods
+class N < Numeric; end
+begin; def (n = N.new).foo; end; rescue => e; p e.class, e.message; end
+p n.singleton_methods
+begin; N.new.define_singleton_method(:x) {}; rescue => e; p e.class, e.message; end
+begin; class << 3.5; def x; end; end; rescue => e; p e.class; end
+def N.ok = 1; p N.ok
+class O; def singleton_method_added(n) = p(n); end; def (O.new).z; end
+begin; def (N.new).foo; end; rescue => e; p e.message; end
+begin; class << N.new; attr_reader :q; end; rescue => e; p e.message; end
