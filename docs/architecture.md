@@ -839,14 +839,16 @@ version; until then the interface may still change.
   old one is fine.
 - `CompiledCodeAttribute.Current` goes up when members are added. A DLL notes that number (`CompiledFor`). If it is higher than
   `Current` or lower than `Oldest`, the IL does not run; the source is compiled instead, if it is in the DLL.
+- Nobody chooses that number: the build adds the lines of the files in `test/compat/interface` to 21, the last one given by hand. So branches that add members at the
+  same time, each in a file of its own, neither conflict nor take the same number, and what is merged has a higher one than each of them.
 - IL refers to the `System.Runtime` that Boule itself was compiled for, not to `System.Private.CoreLib`, whose contents .NET may move.
 - A fix in the runtime reaches old DLLs at once. One in the compiler needs the DLL to be built again.
 
-Two tests guard this. `InterfaceTests` compares the marked members with `test/compat/interface.txt`; after an addition, run it with
-`UPDATE_INTERFACE=1`. Every member has to be used by a saved DLL, and a new one by a snippet in `test/differential`, so that
+Two tests guard this. `InterfaceTests` compares the marked members with `test/compat/interface.txt` and `test/compat/interface/*.txt`; after an addition, run it with
+`UPDATE_INTERFACE=<subject>`, which writes `interface/<subject>.txt`, and build again. Every member has to be used by a saved DLL, and a new one by a snippet in `test/differential`, so that
 the next DLLs have it. `test/compat/run.py` runs DLLs saved by earlier versions, also inside a Fiber, and compares what they print.
 Save new ones with `test/compat/save.py` for each stable release. Before 1.0, a change that breaks the interface raises `Oldest`
-and replaces the saved DLLs.
+and replaces the saved DLLs. What is gone stays in the list and gets a second line, `gone ...`, so that the number still goes up.
 
 ## Regex (Loupe)
 

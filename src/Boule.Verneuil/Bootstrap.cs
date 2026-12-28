@@ -98,8 +98,9 @@ public static class Bootstrap
         }
         return assembly.GetCustomAttribute<CompiledForAttribute>()?.Version switch
         {
-            > CompiledCodeAttribute.Current => "needs a newer version of Boule",
-            < CompiledCodeAttribute.Oldest => "was built by a version of Boule that is too old for this one",
+            // conditions, not patterns: C# would refuse those while Oldest is raised and the new lines of test/compat/interface are not written yet
+            { } n when n > CompiledCodeAttribute.Current => "needs a newer version of Boule",
+            { } n when n < CompiledCodeAttribute.Oldest => "was built by a version of Boule that is too old for this one",
             null when assembly.GetManifestResourceInfo("boule/library") != null =>
                 "is a library for .NET programs, not a program",
             // before there was a CompiledFor
