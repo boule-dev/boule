@@ -645,7 +645,7 @@ public static partial class RT
             DK(sized, n, ["timeout"], Push, PushAsync);
         }
 
-        D0(c, "close", s =>
+        static Value Close(Value s)
         {
             var q = Q(s);
             lock (q)
@@ -656,9 +656,11 @@ public static partial class RT
             }
             FiberWaits.Tell();
             return s;
-        });
+        }
+        D0(c, "close", s => Close(s));
+        D0(sized, "close", s => Close(s));
         D0(c, "closed?", s => Q(s).Closed);
-        D0(c, "clear", s =>
+        static Value Clear(Value s)
         {
             var q = Q(s);
             lock (q)
@@ -668,16 +670,20 @@ public static partial class RT
             }
             FiberWaits.Tell();
             return s;
-        });
+        }
+        D0(c, "clear", s => Clear(s));
+        D0(sized, "clear", s => Clear(s));
         D0(c, "empty?", s => Q(s).Items.Count == 0);
         D0(c, "length", s => (long)Q(s).Items.Count);
         Also(c, "length", "size");
-        D0(c, "num_waiting", s =>
+        static Value Waiting(Value s)
         {
             var q = Q(s);
             lock (q)
                 return (long)(q.Takers.Count + q.Givers.Count);
-        });
+        }
+        D0(c, "num_waiting", s => Waiting(s));
+        D0(sized, "num_waiting", s => Waiting(s));
         D0(c, "freeze", s => throw Err(CTypeError, $"cannot freeze {Inspect(s)}"));
     }
 }

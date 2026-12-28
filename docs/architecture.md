@@ -679,7 +679,8 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - **A file that cannot be loaded**, or needs a function that this Boule does not have, is a LoadError, because gems then use their Ruby code.
 - **`T_DATA`** is a `DataObject`. Its class creates it through `RClass.Allocator`, as `dup` and `allocate` do as well. Other objects with a class of C#, such as a Proc, are
   also `T_DATA` for C, but have no struct.
-- **Missing:** `Fiber.yield` across a function of C raises FiberError, because C has no async variant. Methods in C do not show in backtraces.
+- **Missing:** `Fiber.yield` across a function of C raises FiberError, because C has no async variant. A Fiber scheduler is not asked for
+  what waits inside of such a function, so the whole thread waits: `MessagePack::Unpacker#read` of a pipe never returns if another Fiber of the thread is to write to it. Methods in C do not show in backtraces.
   `GC.start` does not call free functions; the next calls of C do.
 
 ## Files and system errors
@@ -895,6 +896,10 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
   (`MethodPlaces`). If it runs for several classes, the backtrace has only the name of the method.
 - A block or a method that is part of another method (see "Loops" and "Small methods") has no frame of its own. The table also tells from which offset on the code belongs to which block, so
   Ruby backtraces show `block in foo` and `Array#each` all the same. .NET stack traces do not.
+  The methods of the prelude have this table for their loops only, as in `Array#each` below `Enumerable#partition`. Hash and Array have some methods that
+  CRuby has only in Enumerable. `Backtrace.InCRuby` gives them CRuby's names.
+- `caller(2)` leaves out the same lines that `caller(0)` begins with. In CRuby the code of a `rescue`, or of an `ensure` after an error, still counts as a level of its own there,
+  though it has had no line since Ruby 3.4. So a method called in a `rescue` gets the method with that `rescue` from both `caller(1)` and `caller(2)` in CRuby. This is not copied.
 - `raise` does not walk the stack unless some loaded source mentions `backtrace`, `backtrace_locations`, `full_message` or `$@`.
   Otherwise the exception's own .NET trace is used, which is complete for an error nobody rescues.
 - A resumed Fiber's callers are not on the physical stack: .NET keeps them in a list and runs each when the one before has returned.

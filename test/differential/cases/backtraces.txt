@@ -219,3 +219,47 @@ show { Time.at }
 show { Time.now(1) }
 show { Time.new(1, 99) }
 show { Marshal.load("x") }
+
+### backtrace_loops_of_the_library
+def frames = caller(1).map { it[/'(.*)'/, 1] }.join(" < ")
+class Two
+  include Enumerable
+  def each = (yield 1; yield 2; self)
+end
+def ask(o, *names)
+  names.each do |name|
+    first = nil
+    o.public_send(name) { first ||= frames; name == :to_h ? [1, 2] : 0 }
+    puts "#{o.class}: #{first}"
+  end
+end
+many = %i[partition group_by select reject find detect find_all min_by max_by sort_by flat_map each_with_index each_entry inject sum map collect count filter_map take_while uniq to_h]
+ask([1, 2], *many, :sort_by!, :sort_by)
+ask({ a: 1, b: 2 }, *many)
+ask(1..2, *many - [:sum])
+ask(Struct.new(:a, :b).new(1, 2).each, *many)
+ask(Two.new, *many)
+[1].each_slice(1) { { a: 1 }.partition { [2].group_by { puts frames } } }
+[1].each_with_object([]) { [2].each_cons(1) { puts frames } }
+f = Fiber.new { [1].partition { { a: 1 }.map { Fiber.yield; puts frames } } }
+f.resume
+puts f.backtrace.map { it[/'(.*)'/, 1] }
+f.resume
+begin
+  { a: 1 }.find { [1].min_by { raise "x" } }
+rescue => e
+  puts e.backtrace.map { it[/'(.*)'/, 1] }
+end
+[-> { [1, 2].inject(:foo) }, -> { [1].inject(1, :foo) }, -> { (1..2).inject(:foo) }, -> { [1, nil].sort_by { it } }, -> { [1, nil].sort_by! { it } }].each do |code|
+  code.call
+rescue => e
+  puts e.backtrace.map { it[/'(.*)'/, 1] }.join(" < ")
+end
+p SizedQueue.instance_methods(false).sort, SizedQueue.new(1).push(1).clear.close.num_waiting
+
+### smallest_and_largest_with_a_number
+[[3, 1], { a: 1 }, 1..2, [1].each].each do |list|
+  %i[min_by max_by].each do |name|
+    [[], [1]].each { |args| list.send(name, *args) { puts caller(0).filter_map { it[/'(.*)'/, 1] }.first(3).join(" < "); 1 } }
+  end
+end

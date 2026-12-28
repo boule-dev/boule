@@ -1,0 +1,74 @@
+### hooks_defined_in_module_itself
+class Module
+  %i[method_added method_removed method_undefined const_added].each do |name|
+    builtin = instance_method(name)
+    define_method(name) { |*a| $log << [name, self, *a] if $log; builtin.bind_call(self, *a) }
+  end
+end
+class BasicObject
+  %i[singleton_method_added singleton_method_removed singleton_method_undefined].each do |name|
+    define_method(name) { |*a| $log << [name, *a] if $log }
+  end
+end
+def show = (log, $log = $log, nil; p log; $log = [])
+$log = []
+module N; def f; end; remove_method :f; A = 1; end
+show
+class K; def f; end; undef f; attr_reader :z; alias zz z; define_method(:u) { }; end
+show
+o = Object.new
+def o.x; end
+o.singleton_class.undef_method(:x)
+def o.y; end
+o.singleton_class.remove_method(:y)
+o.define_singleton_method(:w) { }
+show
+def K.cm; end
+K.const_set(:Q, 1)
+show
+module F; module_function def a; end; end
+show
+
+### hooks_defined_with_def_in_module
+class Module; def method_added(n) = p([:mod, self, n]); def method_removed(n) = p([:rem, n]); end
+module N; def f; end; remove_method :f; end
+class K; def f; end; end
+class K; def self.method_added(n) = p([:own, n]); def g; end; end
+
+### method_missing_defined_in_basic_object
+class BasicObject; def method_missing(n, *a) = n == :foo ? [:mm, *a] : ::Kernel.raise(::NoMethodError, "mine #{n}"); end
+p Object.new.foo(1), 3.foo, nil.foo
+begin; Object.new.bar; rescue NoMethodError => e; puts e.message; end
+begin; bar2; rescue NameError => e; puts e.message; end
+begin; [[1], Object.new].flatten; rescue NoMethodError => e; puts e.message; end
+begin; "a" + Object.new; rescue => e; p e.class; puts e.message; end
+begin; Integer(Object.new); rescue => e; p e.class; end
+def pair((a, b)) = p([a.class, b])
+begin; pair(Object.new); rescue => e; p e; end
+
+### respond_to_missing_defined_in_kernel
+module Kernel; def respond_to_missing?(n, all) = n == :zork; end
+o = Object.new
+p o.respond_to?(:zork), o.respond_to?(:other), 3.respond_to?(:zork)
+p o.method(:zork).name
+
+### copies_of_the_first_method_missing
+class BasicObject; public :method_missing; end
+def failing
+  yield
+rescue NameError => e
+  puts "#{e.class}: #{e.message.sub(/0x\h+/, "0x")}"
+end
+o = Object.new
+def o.hidden = 1
+o.singleton_class.send(:private, :hidden)
+failing { unknown }
+failing { o.hidden }
+class BasicObject
+  alias __first method_missing
+  def method_missing(name, *) = [:mine, name]
+end
+p unknown, o.hidden
+class BasicObject; alias method_missing __first; end
+failing { unknown }
+failing { o.hidden }

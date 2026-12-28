@@ -68,7 +68,7 @@ static class BuiltinFrames
                     // Several names of one function are shown as the first. But a lambda in a loop, with a variable of that, is a different
                     // method each time, and the stack does not tell which.
                     bool one = same.All(x => x.Method.Owner == first.Owner && x.Function == function);
-                    bool shown = one && !first.Internal && !Hidden.Contains(label) && !label.StartsWith("Primitive.");
+                    bool shown = one && (!first.Internal || label == Backtrace.SortKeys) && !Hidden.Contains(label) && !label.StartsWith("Primitive.");
                     found[same.Key] = shown ? new(FrameInfo.Prelude, others.GetValueOrDefault(label, label), null) : null;
                 }
             return found.GetValueOrDefault(m);

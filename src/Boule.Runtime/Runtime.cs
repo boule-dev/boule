@@ -3494,7 +3494,7 @@ public static partial class RT
             : ClassOf(v).Find(name) is { } m
                 ? m.V == Vis.Public
                 : ClassOf(v).Find("respond_to_missing?") is { } missing
-                    && missing.Owner != CKernel
+                    && !IsFirst(missing, CKernel)
                     && Truthy(missing.Traced().CallN(v, null, [RSymbol.Get(name), false]));
 
     /// <summary>
@@ -3508,14 +3508,14 @@ public static partial class RT
         var c = ClassOf(v);
         return c.Find(name) != null
             || c.Find("respond_to_missing?") is { } missing
-                && missing.Owner != CKernel
+                && !IsFirst(missing, CKernel)
                 && Truthy(missing.Traced().CallN(v, null, [RSymbol.Get(name), true]))
-            || own != null && c.Find("method_missing") is { } any && any.Owner != CBasic;
+            || own != null && c.Find("method_missing") is { } any && !IsFirst(any, CBasic);
     }
 
     /// <summary>The respond_to? of a class or object that replaces the one of Kernel, otherwise null.</summary>
     static Code OwnRespondTo(Value v) =>
-        ClassOf(v).Find("respond_to?") is { } m && m.Owner != CKernel ? m.Traced() : null;
+        ClassOf(v).Find("respond_to?") is { } m && !IsFirst(m, CKernel) ? m.Traced() : null;
 
     /// <summary>Whether an implicit conversion may call to_ary or to_a, as far as an object's own respond_to? says. Null if it has none.</summary>
     internal static bool? AllowsConversion(Value v, string name) =>
@@ -4637,7 +4637,7 @@ public static partial class RT
                 CTypeError,
                 $"self has wrong type to call super in this context: {ClassOf(self).Real().Label} (expected {Inspect(owner)})"
             );
-        if (ClassOf(self).Find("method_missing") is { } mm && mm.Owner != CBasic)
+        if (ClassOf(self).Find("method_missing") is { } mm && !IsFirst(mm, CBasic))
             return new Missing(home.Name, mm, true);
         return new NoSuperMethod(home.Name);
     }

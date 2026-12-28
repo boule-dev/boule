@@ -194,7 +194,7 @@ public static partial class RT
     /// <summary>Calls const_added, if the program defines one.</summary>
     static void TellConstant(RClass c, string n)
     {
-        if (hooked && ClassOf(c).Find("const_added") is { } hook && hook.Owner != CModule)
+        if (hooked && ClassOf(c).Find("const_added") is { } hook && !IsFirst(hook, CModule))
             hook.Traced().Call1(c, null, RSymbol.Get(n));
     }
 
