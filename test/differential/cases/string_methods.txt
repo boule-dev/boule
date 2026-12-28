@@ -179,3 +179,12 @@ p +"a", f
 [2**64, 2**63, 2**32, -1, -2**70].each { |n| p(([n].pack("U") rescue $!.message)) }
 ["", "abc"].each { |s| ["@", "@ ", "a@", "a@a", "@1a", "@*a"].each { |f| p((s.unpack(f) rescue $!.message)) } }
 %i[upcase downcase swapcase capitalize].each { |m| ["\x81a", "\xe3\x81A"].each { |s| p((s.send(m, :ascii) rescue $!.message)); %w[US-ASCII UTF8-MAC EUC-JP].each { |e| x = s.dup.force_encoding(e); p((x.send(m) rescue $!.message), (x.send(m, :ascii) rescue $!.message)) } } }
+
+### replacement_encoding
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { "é a".sub("a", "\xff".b) }; t { "\xffa".b.sub("a", "é") }; t { "é a".gsub("a", "\xff".b) }; t { "a a".gsub("a", "\xff".b).encoding }; t { "é a".sub(/a/) { "\xff".b } }; t { "é a".gsub(/a/) { "\xff".b } }; t { s = +"é a"; s.sub!("a", "\xff".b) }; t { "é a".gsub("a", "a" => "\xff".b) }
+t { "a".b.sub("a", "é").encoding }; t { "é b".sub("a", "\xff".b) }; t { "a".encode("UTF-16LE").sub("a".encode("UTF-16LE"), "b") }; t { "aé".sub("aé", "\xff".b).encoding }; t { "aéa".gsub("é", "\xff".b).encoding }; t { "aéa".sub("aé", "\xff".b) }; t { "éa".gsub(/./, "\xff".b) }; t { "a".sub("a", "é".encode("EUC-JP")).encoding }
+t { "a1b".gsub(/\d/, "é".encode("ISO-8859-1")).encoding }; t { "é1".gsub(/\d/, "é".encode("ISO-8859-1")) }
+["TQ=x", "TQ==", "TQ=", "TQ", "T===", "TWE=", "TW=E", "TWFu=", "====", "=", "TR==", "TWF="].each { |s| t { s.unpack("m0") } }
+[-4, -1, 0, 1, 3].each { |i| t { "".match(/^/, i) }; t { "".match?(/^/, i) }; t { "ab".match(/$/, i) }; t { "ab".match(/b/, i)&.begin(0) }; t { /^/.match("", i) } }
+t { b = +"ab"; [b].pack("p", buffer: b) }; t { b = +"ab"; [b].pack("P", buffer: b) }; t { b = +"ab"; [b].pack("a", buffer: b) }; t { b = +"ab"; [b, 1].pack("a2C", buffer: b) }

@@ -1855,11 +1855,17 @@ class String
   # Changes a String as a whole while other threads can change it too: the block gets a copy to change, and maybe another one if somebody
   # was faster.
   def __change
+    tries = 0
     while true
       s = Primitive.settled(self)
       o = String.new(s)
       r = yield o
-      return r if o == s && o.encoding == s.encoding || Primitive.replace_settled(self, s, o)
+      if o == s && o.encoding == s.encoding || Primitive.replace_settled(self, s, o)
+        Primitive.keep(self, nil) if tries > 2
+        return r
+      end
+      tries += 1
+      Primitive.keep(self, tries) if tries > 2 # the others wait for some milliseconds, longer each time
     end
   end
   Primitive.for_caller self, def gsub(r, t = (none = true; nil), &b)
@@ -3310,7 +3316,9 @@ class Rational < Numeric
   def rationalize(e = (none = true; nil))
     return self if none
     e = e.abs
-    @__n < 0 ? -Rational.__simplest(-self - e, -self + e) : Rational.__simplest(self - e, self + e)
+    low, high = self - e, self + e
+    return self if low == high
+    @__n < 0 ? -Rational.__simplest(-high, -low) : Rational.__simplest(low, high)
   end
   # the fraction with the smallest denominator between a and b
   def self.__simplest(a, b)
@@ -3415,7 +3423,9 @@ class Complex < Numeric
   def +(o)
     if Complex === o
       a, b, c, d = @__r, @__i, o.real, o.imaginary
-      return Complex.__make(a + c, b + d) if Float === a && Float === b && Float === c && Float === d
+      if Integer === a ? Integer === b && Integer === c && Integer === d : Float === a && Float === b && Float === c && Float === d
+        return Complex.__make(a + c, b + d)
+      end
       Complex.__make(Complex.__add(a, c), Complex.__add(b, d))
     elsif __real_number?(o)
       Complex.__make(Complex.__add(@__r, o), @__i)
@@ -3456,6 +3466,10 @@ class Complex < Numeric
   def __divide(o, by)
     if Complex === o
       a, b, c, d = @__r, @__i, o.real, o.imaginary
+      if by == :quo && Integer === a && Integer === b && Integer === c && Integer === d
+        n = c * c + d * d
+        return Complex.__make(Complex.__whole((a * c + b * d).quo(n)), Complex.__whole((b * c - a * d).quo(n)))
+      end
       if c.abs > d.abs
         r = Complex.__quotient(d, c, by)
         n = c * Complex.__add(1, r * r)

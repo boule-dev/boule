@@ -117,6 +117,8 @@ public static partial class RT
         PackedPointers pointers = null;
         Value Next() =>
             src.TryGet(next++, out var v) ? v : throw Err(CArgumentError, "too few arguments");
+        Value NextText() =>
+            Next() is var v && buffer != null && v.O == buffer ? throw Err(CArgumentError, "cannot pack buffer object into itself") : v;
         foreach (var d in Directives(fs, true))
         {
             // the result is UTF-8 when it starts with U, US-ASCII for the text formats, binary otherwise
@@ -133,7 +135,7 @@ public static partial class RT
             {
                 case 'a' or 'A' or 'Z':
                 {
-                    var v = Next();
+                    var v = NextText();
                     var s = v.IsNil ? new RString([]) : ToStr(v);
                     int n = d.Star ? s.L + (d.C == 'Z' ? 1 : 0) : d.Count;
                     o.Write(s.B, 0, Math.Min(n, s.L));
@@ -143,7 +145,7 @@ public static partial class RT
                 }
                 case 'b' or 'B' or 'h' or 'H':
                 {
-                    var v = Next();
+                    var v = NextText();
                     var s = v.IsNil ? new RString([]) : ToStr(v);
                     int per = d.C is 'b' or 'B' ? 8 : 2,
                         bits = 8 / per,
@@ -192,7 +194,7 @@ public static partial class RT
                     break;
                 case 'm':
                 {
-                    var s = ToStr(Next());
+                    var s = ToStr(NextText());
                     int line = d.HasCount && !d.Star ? d.Count / 3 * 3 : 45;
                     if (d.HasCount && !d.Star && d.Count == 0)
                     {
@@ -212,13 +214,13 @@ public static partial class RT
                 case 'M':
                     QuotedPrintable(
                         o,
-                        StrOf(Next()),
+                        StrOf(NextText()),
                         d.HasCount && !d.Star && d.Count > 1 ? d.Count : 72
                     );
                     break;
                 case 'u':
                 {
-                    var s = ToStr(Next());
+                    var s = ToStr(NextText());
                     int line = d.HasCount && !d.Star && d.Count > 2 ? d.Count / 3 * 3 : 45;
                     for (int k = 0; k < s.L; k += line)
                     {
@@ -254,7 +256,7 @@ public static partial class RT
                 case 'p' or 'P':
                     for (int n = d.C == 'P' ? 1 : d.Star ? src.Count - next : d.Count; n > 0; n--)
                     {
-                        var v = Next();
+                        var v = NextText();
                         long address = 0;
                         pointers ??= new();
                         if (!v.IsNil)
@@ -701,7 +703,7 @@ public static partial class RT
         if (strict)
         {
             int pad =
-                s.Length > 1 && s[^2] == '=' ? 2
+                s.Length > 1 && s[^2] == '=' && s[^1] == '=' ? 2
                 : s.Length > 0 && s[^1] == '=' ? 1
                 : 0;
             bool ok = s.Length % 4 == 0;
