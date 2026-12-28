@@ -91,10 +91,10 @@ t { T.groups(nil) }
 
 # modes
 modes = [nil, "r", "w", "a", "r+", "w+", "a+", "rb", "rt", "wb", "wx", "rx", "x", "", "rbt", "r+b", "rb+", "r:utf-8", "rb:utf-8", "r:utf-8:euc-jp", "r:utf-8:-", "r:utf-8:utf-8", "r:bom|utf-8",
-  "w:binary:utf-8", "r:utf-16le", "rb:utf-16le", 0, 1, 2, 0x241, 0x442]
+  "w:binary:utf-8", "r:utf-16le", "rb:utf-16le", 0, 1, 2, File::WRONLY | File::CREAT | File::TRUNC, File::RDWR | File::CREAT | File::APPEND]
 options = [nil, {}, { mode: "w" }, { binmode: true }, { textmode: true }, { binmode: true, textmode: true }, { external_encoding: "euc-jp" }, { internal_encoding: "euc-jp" }, { encoding: "euc-jp:utf-8" },
   { encoding: Encoding::EUC_JP }, { external_encoding: "utf-8", internal_encoding: "utf-8" }, { universal_newline: true }, { crlf_newline: true }, { newline: :lf }, { newline: :universal }, { newline: :no },
-  { newline: "lf" }, { invalid: :replace, undef: :replace }, { invalid: :no }, { undef: 1 }, { replace: "?" }, { xml: :text }, { xml: :attr }, { xml: :no }, { xml: 1 }, { flags: 0x200 }, { perm: 0644 }]
+  { newline: "lf" }, { invalid: :replace, undef: :replace }, { invalid: :no }, { undef: 1 }, { replace: "?" }, { xml: :text }, { xml: :attr }, { xml: :no }, { xml: 1 }, { flags: File::TRUNC }, { perm: 0644 }]
 modes.product(options).each { |m, o| t([m, o]) { T.mode(m, o) } unless m.to_s.include?("bom") && o&.key?(:encoding) }
 Encoding.default_internal, internal = "EUC-JP", Encoding.default_internal
 [nil, "r", "rb", "r:utf-8", "r:utf-8:-", "r:binary", "r:euc-jp"].each { |m| [nil, {}, { encoding: "iso-8859-1" }].each { |o| t([m, o]) { T.mode(m, o) } } }
@@ -148,7 +148,7 @@ s.freeze
 t { T.kept_frozen }
 
 # errors
-5.times { |how| [2, 22, 13, 11].each { |n| [nil, "text"].each { |text| t([how, n, text]) { T.fails(how, n, text).then { |x| [x.class, x.message, x.errno] } } } } }
+5.times { |how| 9.times { |n| [nil, "text"].each { |text| t([how, n, text]) { T.fails(how, n, text).then { |x| [x.class, x.message, x.errno] } } } } }
 t { T.unopened }
 t { T.unknown }
 $stderr = $stdout

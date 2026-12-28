@@ -49,6 +49,12 @@ static class SlowCall
         throw new InvalidOperationException("no free signal");
     });
 
+    /// <summary>For Wake, the thread that calls this.</summary>
+    internal static nint Self() => UnixSelf();
+
+    /// <summary>Ends a call of the system that a thread waits in with EINTR. If the thread is just before the call, that does nothing.</summary>
+    internal static void Wake(nint thread) => UnixSignal(thread, signal.Value);
+
     /// <summary>Whether there is a reason to use this: other threads or signals that could interrupt this one.</summary>
     public static bool Useful => !OperatingSystem.IsWindows() && (RT.Threads || !RT.Embedded) && ThreadObj.Known != null;
 

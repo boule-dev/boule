@@ -35,12 +35,13 @@ public static unsafe partial class Api
         return rb_class_new_instance(1, (long)&message, c);
     }
 
-    /// <summary>With an error number of Linux, for which C was compiled.</summary>
+    /// <summary>With an error number as C knows it: IL was compiled for Linux, and machine code for this system.</summary>
     public static long rb_syserr_new_str(int number, long message)
     {
         var text = ToRuby(message);
+        bool native = Handles.Depth > 0 ? Handles.Code is NativeExtension : NativeExtension.IsRunning; // a free function runs after the method
         using (new Outside())
-            text = LinuxError(number, text);
+            text = native ? Send(CObject.K["SystemCallError"], "new", text, number) : LinuxError(number, text);
         return ToC(text);
     }
 

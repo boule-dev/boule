@@ -27,10 +27,10 @@ If that fails, because of C++ or a library of the system, they start again and c
 
 - **Needed**: Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`. An archive with the rest is downloaded the first time.
   For machine code also `cc`, for C++ `c++`, and the development packages of the libraries that the gem needs.
-- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri`. Boule has about 330 functions of the C API.
+- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri`. With machine code also `pg`, `mysql2` and `snappy`. Boule has about 430 functions of the C API.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
-- **Machine code** uses all of these. `snappy` works, for example. `pg` and `mysql2` need functions of the C API that Boule does not have yet. It is slower than IL when C and Ruby call each other often, and only fits
+- **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits
   the system that it was compiled on. If C++ or C crashes, so does the program.
 - **`BOULE_C_EXTENSIONS`** set to `il` or `native` allows only one of the two, for `boule gem install` as well as `boule gem pristine NAME`, which compiles again.
 - **When it does not work**: a gem that needs other functions, or a library that is not installed, is installed without its extension, with a warning, and `require` says so if the gem does not work without.
@@ -38,7 +38,10 @@ If that fails, because of C++ or a library of the system, they start again and c
 
 Differences while C code runs:
 
-- An extension has a C library of its own. It sees the environment variables as they were when the extension was loaded, and only the changes of the current directory that Ruby makes.
+- An extension that is IL has a C library of its own. It sees the environment variables as they were when the extension was loaded, and only the changes of the current directory that Ruby makes.
+  Machine code uses the C library of the system, and sees each change of `ENV`.
+- `Timeout`, `Thread#raise` and `Thread#kill` end what C does without the lock (`rb_thread_call_without_gvl`), if the extension says how. In IL, that is not possible with `RUBY_UBF_IO`, which
+  interrupts a call of the system by a signal: there the call goes on until it is done.
 - C code may cast a function for `rb_ensure`, `rb_protect`, `rb_define_method` and the like, but if it calls a function itself through a pointer of another type, that raises an error.
 - If more than 0.1 s pass in C between `rb_str_modify_expand` and `rb_str_set_len`, what other threads append to the same String in that time is lost; CRuby lets them wait.
 

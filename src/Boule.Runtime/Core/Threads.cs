@@ -393,12 +393,18 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     /// </summary>
     internal void Block()
     {
+        Blocks();
+        Check(true);
+    }
+
+    /// <summary>As Block, without a look at what others want.</summary>
+    internal void Blocks()
+    {
         lock (gate)
         {
             blocked = true;
             State = States.Sleeps;
         }
-        Check(true);
     }
 
     /// <summary>Has to follow Block, also if that throws.</summary>
@@ -497,6 +503,24 @@ public sealed class ThreadObj(RClass c) : RObject(c)
 
     internal bool Flagged => flagged;
 
+    /// <summary>Whether Check would do something now. If a handle_interrupt keeps everything for later, the thread need not look again until then.</summary>
+    internal bool Wanted
+    {
+        get
+        {
+            if (!flagged)
+                return false;
+            lock (gate)
+            {
+                if (pending.Exists(x => Allows(x, false)))
+                    return true;
+                postponed |= pending.Count > 0;
+                Unflag();
+                return false;
+            }
+        }
+    }
+
     /// <summary>It has looked at pending and left something there because of a handle_interrupt.</summary>
     bool postponed;
 
@@ -546,7 +570,12 @@ public sealed class ThreadObj(RClass c) : RObject(c)
             Flag();
             Unpark();
         }
+        // Without the lock, since it runs code of C
+        Volatile.Read(ref EndOfWait)?.Invoke();
     }
+
+    /// <summary>Ends what the thread waits for, if .NET does not know about that. Another thread calls it, perhaps just after the end.</summary>
+    internal Action EndOfWait;
 
     // both only with the lock
     void Flag()
@@ -1003,6 +1032,7 @@ public static partial class RT
             if (Th(s).Ended)
                 throw ThreadError("killed thread");
             Th(s).Wake();
+            Volatile.Read(ref Th(s).EndOfWait)?.Invoke();
             return s;
         }
         D0(c, "wakeup", wakeUp);

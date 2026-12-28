@@ -27,6 +27,10 @@ def headers():
     return ["-I" + d for d in run(*RUBY, "-rrbconfig", "-e", 'puts RbConfig::CONFIG.values_at("rubyhdrdir", "rubyarchhdrdir")').splitlines()]
 
 
+# The linker of macOS wants to be told that CRuby has the missing functions
+FOR_CRUBY = ["-shared", "-fPIC", "-w", *(["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else [])]
+SUFFIX = ".bundle" if sys.platform == "darwin" else ".so"
+
 # What an extension exports for Boule. Those of the first gems that people installed have only the first four, and have to go on working
 EXPORTS = ["boule_start", "boule_call_method", "boule_call_block", "boule_call_data", "boule_call_any"]
 
@@ -70,10 +74,11 @@ def main():
         failed = False
         # gc_errors_test has a run of its own below, without CRuby
         sources = {source.stem: source for source in sorted(HERE.glob("*_test.c*")) if source.stem != "gc_errors_test"}
+        only_native = {"cxx_test", "signals_test"}  # IL has a C library of its own, which gets no signals
         for test, source in sources.items():
-            run("c++" if source.suffix == ".cc" else "cc", "-shared", "-fPIC", "-w", *headers(), source, "-o", t / f"ruby/{test}.so")
+            run("c++" if source.suffix == ".cc" else "cc", *FOR_CRUBY, *headers(), source, "-o", t / f"ruby/{test}{SUFFIX}")
             compile_native(test, [source], t / "native")
-            if source.suffix == ".c":
+            if test not in only_native:
                 compile_for_boule(test, [source], t / "boule")
 
         def output(command, test, directory, **more):
@@ -84,7 +89,7 @@ def main():
             compared = []
             for test, source in sources.items():
                 want = pool.submit(output, RUBY, test, "ruby")
-                for kind in ("native", "boule") if source.suffix == ".c" else ("native",):
+                for kind in ("native",) if test in only_native else ("native", "boule"):
                     for name, more in (("", {}), (" with a collection after every call", {"BOULE_CAPI_STRESS": "1"})):
                         name = (", machine code" if kind == "native" else "") + name
                         compared.append((test, name, want, pool.submit(output, BOULE, test, kind, **more)))
@@ -117,7 +122,7 @@ def main():
         shutil.copy(BUILT / "Boule.CApi.dll", t / "bad/other.so.dll")
         shutil.copy(t / "boule/api_test.so.dll", t / "bad/renamed.so.dll")
         shutil.copy(t / "native/api_test.so.dll", t / "bad/renamed_native.so.dll")
-        run("cc", "-shared", "-fPIC", "-w", *headers(), HERE / "arguments_test.c", "-o", t / "bad/arguments_test.so.dll")  # for CRuby
+        run("cc", *FOR_CRUBY, *headers(), HERE / "arguments_test.c", "-o", t / "bad/arguments_test.so.dll")  # for CRuby
         (t / "alone").mkdir()
         shutil.copy(t / "boule/api_test.so.dll", t / "alone")
         for f in ("bad/text", "bad/empty", "bad/other", "bad/renamed", "bad/renamed_native", "bad/arguments_test", "alone/api_test"):

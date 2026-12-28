@@ -170,6 +170,7 @@ public static partial class RT
             if (name == "" || name.Contains('='))
                 return value == null ? Nil : throw SystemError(22, $"- setenv({name})"); // EINVAL
             Environment.SetEnvironmentVariable(name, value);
+            AfterEnv?.Invoke(name, value);
             return a[1];
         });
         DA(prim, "env_names", 0, 0, (s, b, a) =>
@@ -187,6 +188,9 @@ public static partial class RT
 
     /// <summary>The C library of extensions has a current directory of its own.</summary>
     internal static Action<string> AfterChdir;
+
+    /// <summary>.NET has a copy of the environment, which C libraries of the system do not see. The value is null if the variable is gone.</summary>
+    internal static Action<string, string> AfterEnv;
 
     static void GoTo(string path)
     {

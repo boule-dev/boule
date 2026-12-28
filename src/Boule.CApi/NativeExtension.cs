@@ -24,6 +24,8 @@ sealed unsafe class NativeExtension : Extension
     [ThreadStatic]
     static NativeExtension running;
 
+    internal static bool IsRunning => running != null;
+
     /// <summary>struct boule_function</summary>
     struct Function
     {
@@ -57,7 +59,15 @@ sealed unsafe class NativeExtension : Extension
         return start.AsSpan().SequenceEqual("\u007fELF"u8) || BitConverter.ToUInt32(start) == 0xFEEDFACF; // Mach-O
     }
 
-    internal static NativeExtension Open(string file, string name) => new(NativeLibrary.Load(file), name);
+    internal static NativeExtension Open(string file, string name)
+    {
+        if (RT.AfterEnv == null)
+        {
+            NativeEnvironment.Update();
+            RT.AfterEnv = NativeEnvironment.Set;
+        }
+        return new(NativeLibrary.Load(file), name);
+    }
 
     internal override void Start()
     {
