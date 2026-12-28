@@ -274,6 +274,7 @@ class Ripper
       when :argument_formal_global then call(:param_error, "formal argument cannot be a global variable", name)
       when :argument_formal_ivar then call(:param_error, "formal argument cannot be an instance variable", name)
       when :class_name, :module_name then call(:class_name_error, "class/module name must be CONSTANT", name)
+      when :def_endless_setter then call(:parse_error, "setter method cannot be defined in an endless method definition")
       when :write_target_in_method then call(:assign_error, message.message, name)
       else call(:parse_error, message.message)
       end

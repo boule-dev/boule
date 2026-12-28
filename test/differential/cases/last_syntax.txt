@@ -49,3 +49,10 @@ size = places ? places[1] - places[0] : 30
 p (-2..2).map { |more| $0 = "x" * 500; $0 = "y" * (size + more); title == $0 }
 
 
+### ripper_endless_setter
+require "ripper"
+class Errors < Ripper
+  def on_parse_error(message) = p(message)
+end
+["def a=() = 1", "def self.b=(x) = 1", "def a=(x) 1 end"].each { Errors.new(it).parse }
+
