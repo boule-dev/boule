@@ -10,7 +10,7 @@ sealed class ConsoleModeObj(RClass c) : RObject(c)
     public Terminal.Mode Mode;
 }
 
-/// <summary>What io/console needs from the system. The rest is in lib/io/console.rb.</summary>
+/// <summary>What io/console needs from the system. The rest is in lib/io/console.so.rb.</summary>
 static class Console
 {
     [DllImport("libc", EntryPoint = "write", SetLastError = true)]

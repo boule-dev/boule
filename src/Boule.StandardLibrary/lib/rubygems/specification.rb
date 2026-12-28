@@ -345,7 +345,7 @@ class Gem::Specification
     def __own_loaded?(name)
       return false unless %i[older compiled].include?(OWN.dig(name, 1))
       own = "#{File.dirname(__dir__)}/#{name}"
-      $LOADED_FEATURES.any? { |x| x.start_with?(own) && x.start_with?("#{own}.rb", "#{own}/") }
+      $LOADED_FEATURES.any? { |x| x.start_with?(own) && x.start_with?("#{own}.rb", "#{own}.so", "#{own}/") }
     end
 
     private

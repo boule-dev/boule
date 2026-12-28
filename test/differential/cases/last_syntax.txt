@@ -1,0 +1,58 @@
+### regexp_empty_rounds
+[/(a|\2b|()){20,24}/, /(a|\2b|()){3,8}/, /(a|\2b|()){0,24}/, /(a|\2b|()){20,}/, /(a|\2b|()){100,200}/, /(a|\2b|()){2,4}/, /(a|\2b|()){2,5}/,
+  /(a|\2b|()){20,24}?c/, /(a|\k<2>b|()){1,6}$/, /(?:a|(?(1)b)|()){1,8}/, /(a?|()){0,3}b/, /(?:(a)|b?){0,40}c/].each do |r|
+  [2, 3, 4, 20, 22].each { |n| p r.match("a" * n + "b" * 5 + "c").to_a }
+end
+
+### regexp_condition_on_later_group
+['(?(1)b|c)(a)', '(?(2)b|c)(a)', '(?(1)b)|()', '(?(1)b)', '(a)(?(1)b)', '(?:(?(1)b|a)|(a))*', '(?(3)b)(a)(b)(c)', '(?(<x>)b)(?<x>a)', '(?<x>a)(?(<x>)b)'].each do |s|
+  p Regexp.new(s).match("cab")
+rescue RegexpError
+  p $!.message
+end
+
+
+### features_of_extensions
+# etc.bundle in CRuby on macOS, so without the extension
+def feature(name) = $LOAD_PATH.resolve_feature_path(name)&.then { |kind, path| [kind, File.basename(path, ".*"), File.absolute_path?(path)] }
+p feature("etc"), feature("etc.so"), feature("json"), feature("stringio"), feature("strscan"), feature("socket"), feature("socket.so"), feature("io/console")
+p feature("set"), feature("thread"), feature("enumerator"), feature("nothing_like_this"), feature("json/ext/parser")
+p require("etc.so"), require("etc"), $LOADED_FEATURES.grep(/\betc\b/).map { File.basename(it, ".*") }, feature("etc")
+p require("stringio"), require("stringio.so"), StringIO.new("a").read
+p require("io/console.so"), require("io/console")
+
+
+### own_file_named_like_extension
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  $LOAD_PATH.unshift(dir)
+  File.write("#{dir}/mine.so.rb", "puts :runs")
+  p require("mine.so.rb"), require("mine.so.rb"), require("#{dir}/mine.so.rb"), $LOADED_FEATURES.grep(/mine/).map { File.basename(it) }
+  p $LOAD_PATH.resolve_feature_path("mine.so.rb")&.first
+end
+
+### program_title
+def title = `ps -ww -o command= -p #{$$}`.strip
+$0 = "a title"
+p $0, title
+home = ENV["PATH"]
+Process.setproctitle("x" * 200)
+p $0, title == "x" * 200, ENV["PATH"] == home, `echo $PATH`.chomp == home
+Process.setproctitle("short")
+p title
+p((Process.setproctitle("a\0b") rescue $!), ($0 = "a\0b" rescue $!), ($0 = 5 rescue $!), $0)
+$PROGRAM_NAME = "again"
+p title, Process.argv0 == __FILE__, Process.argv0.equal?(Process.argv0)
+# as long as the arguments were, and about that
+places = File.read("/proc/self/stat").then { |s| s[(s.rindex(")") + 2)..].split }.values_at(45, 46).map(&:to_i) if File.exist?("/proc/self/stat")
+size = places ? places[1] - places[0] : 30
+p (-2..2).map { |more| $0 = "x" * 500; $0 = "y" * (size + more); title == $0 }
+
+
+### ripper_endless_setter
+require "ripper"
+class Errors < Ripper
+  def on_parse_error(message) = p(message)
+end
+["def a=() = 1", "def self.b=(x) = 1", "def a=(x) 1 end"].each { Errors.new(it).parse }
+

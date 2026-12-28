@@ -69,8 +69,11 @@ public static partial class RT
             var name = ToPath(a[0]);
             var directories = LoadDirectories(name);
             lock (loadLock)
-                return Resolve(name, directories) is not ({ } file, _) ? Nil
+            {
+                var file = FeatureOf(Resolve(name, directories).File ?? "");
+                return !Path.IsPathRooted(file) ? Nil // also for what is always there, such as thread.rb
                     : new RArray([RSymbol.Get(file.EndsWith(".rb") ? "rb" : "so"), new RString(file)]);
+            }
         });
         // here from the start in CRuby, but few programs use them
         CObject.K["Pathname"] = new Autoload(Path.Combine(Library, "boule", "pathname.rb"));
@@ -254,8 +257,12 @@ public static partial class RT
             }
     }
 
+    /// <summary>What Ruby programs see as the path of a file: etc.so.rb of the library has in Boule what is in etc.so in CRuby.</summary>
+    static string FeatureOf(string file) => file.EndsWith(".so.rb") && IsInLibrary(file) ? file[..^3] : file;
+
     static void AddFeature(string file)
     {
+        file = FeatureOf(file);
         SyncFeatures();
         features.Push(Frozen(new RString(file)));
         knownFeatures = features.ToArray();
@@ -281,7 +288,7 @@ public static partial class RT
             if (featureNames.Contains(n))
                 return (n, true);
             foreach (var file in places)
-                if (featureNames.Contains(file))
+                if (featureNames.Contains(FeatureOf(file)))
                     return (file, true);
             foreach (var file in places)
                 if (IsFile(file))

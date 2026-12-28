@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    The Ruby files of the standard library are copied next to each program, and stay there after they were renamed or deleted here. An old etc.rb
+    would be found before etc.so.rb, so these go away.
+  -->
+  <Target Name="FindRubyFiles">
+    <PropertyGroup>
+      <RubyFiles>$(MSBuildThisFileDirectory)src/Boule.StandardLibrary/</RubyFiles>
+    </PropertyGroup>
+    <ItemGroup>
+      <RubyFile Include="$(RubyFiles)lib/**/*.rb;$(RubyFiles)ffi/**/*.rb;$(RubyFiles)fiddle/**/*.rb;$(RubyFiles)cruby/**/*.rb" />
+    </ItemGroup>
+  </Target>
+  <Target Name="DeleteOldRubyFiles" AfterTargets="CopyFilesToOutputDirectory" DependsOnTargets="FindRubyFiles" Condition="Exists('$(OutDir)rubylib')">
+    <ItemGroup>
+      <OldRubyFile Include="$(OutDir)rubylib/**/*.rb" Exclude="@(RubyFile->'$(OutDir)rubylib/%(RecursiveDir)%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <!-- the compiled files, which have the old ones, too, are made again -->
+    <Delete Files="@(OldRubyFile);$(OutDir)boule.rubylib.dll;$(OutDir)boule.syntax.dll" Condition="'@(OldRubyFile)'!=''" />
+  </Target>
+  <Target Name="DeleteOldPublishedRubyFiles" AfterTargets="Publish" DependsOnTargets="FindRubyFiles" Condition="Exists('$(PublishDir)rubylib')">
+    <ItemGroup>
+      <OldPublishedRubyFile Include="$(PublishDir)rubylib/**/*.rb" Exclude="@(RubyFile->'$(PublishDir)rubylib/%(RecursiveDir)%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <Delete Files="@(OldPublishedRubyFile)" />
+  </Target>
+</Project>
