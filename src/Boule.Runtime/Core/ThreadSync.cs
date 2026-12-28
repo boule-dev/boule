@@ -628,8 +628,11 @@ public static partial class RT
             QueueObj.WakeFirst(q.Takers);
             return true;
         }
-        foreach (var n in new[] { "pop", "shift", "deq" })
-            Def(c, n, new WithKeywords(["timeout"], Pop, PopAsync));
+        // Each class has functions of its own, for backtraces
+        DK(c, "pop", ["timeout"], (s, a, option) => Pop(s, a, option), async (scheduler, s, a, option) => await PopAsync(scheduler, s, a, option));
+        DK(sized, "pop", ["timeout"], (s, a, option) => Pop(s, a, option), async (scheduler, s, a, option) => await PopAsync(scheduler, s, a, option));
+        foreach (var with in new[] { c, sized })
+            Also(with, "pop", "shift", "deq");
         foreach (var n in new[] { "push", "enq", "<<" })
         {
             DA(c, n, 1, 1, (s, b, a) =>
@@ -639,7 +642,7 @@ public static partial class RT
                 FiberWaits.Tell();
                 return s;
             });
-            Def(sized, n, new WithKeywords(["timeout"], Push, PushAsync));
+            DK(sized, n, ["timeout"], Push, PushAsync);
         }
 
         D0(c, "close", s =>

@@ -7,15 +7,20 @@ namespace Boule.Runtime;
 
 /// <param name="Running">What is on the stack.</param>
 /// <param name="Waiting">In a resumed Fiber, the methods that wait for these, see WaitingCallers. Else null.</param>
-sealed record CallStack(StackTrace Running, List<Exception> Waiting)
+/// <param name="Scheduled">From the Fiber.</param>
+sealed record CallStack(StackTrace Running, List<Exception> Waiting, ScheduledCall Scheduled)
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static CallStack Now() => new(new StackTrace(false), RT.CurFiber?.Suspended is { } body ? WaitingCallers.Of(body) : null);
+    internal static CallStack Now() => new(new StackTrace(false), RT.CurFiber?.Suspended is { } body ? WaitingCallers.Of(body) : null, RT.CurFiber?.Scheduled);
 
-    /// <summary>The same with all that wait, for Fibers further down on the stack.</summary>
+    /// <summary>The same with all that wait, for a Fiber further down on the stack.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    internal static CallStack All() => new(new StackTrace(false), WaitingCallers.Of(null));
+    internal static CallStack AllFor(FiberObj f) => new(new StackTrace(false), WaitingCallers.Of(null) ?? [], f.Scheduled);
 }
+
+/// <summary>A method that a Fiber scheduler does the waiting for. Many share the C# code, so the stack does not tell which it is.</summary>
+/// <param name="Outer">The one that called this, if any.</param>
+sealed record ScheduledCall(Code Method, ScheduledCall Outer);
 
 /// <summary>
 ///     After Fiber.yield, only the innermost method of a Fiber is on the stack. .NET runs the others one by one as each returns, from
@@ -33,6 +38,9 @@ static class WaitingCallers
 
     static readonly Step step;
     static readonly Rest rest;
+    static readonly FieldInfo awaiting = typeof(Task).GetField("m_continuationObject", BindingFlags.Instance | BindingFlags.NonPublic),
+        awaiter = typeof(AsyncHelpers).Assembly.GetType("System.Runtime.CompilerServices.RuntimeAsyncTaskContinuation")
+            ?.GetField("RuntimeAsyncTask", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
     /// <summary>One for each dispatcher on the stack, innermost first, up to the one of this task, or all. Only the traces matter.</summary>
     internal static List<Exception> Of(Task body)
@@ -46,18 +54,32 @@ static class WaitingCallers
         {
             var trace = new Exception();
             task = step(ref dispatcher, trace);
+            // A Task that awaits this one may have returned from its dispatcher long ago, and is run when this one is over
+            while (task != body && Outer(task) is { } outer)
+            {
+                rest?.Invoke(outer, trace);
+                task = outer;
+            }
             all.Add(trace);
         } while (task != body && dispatcher != 0);
         return all;
     }
 
     /// <summary>What a Fiber waits in.</summary>
-    internal static StackTrace OfSuspended(Task body)
+    /// <param name="next">Runs the innermost method again.</param>
+    internal static StackTrace OfSuspended(Task body, Action next)
     {
         var trace = new Exception();
-        rest?.Invoke(body, trace);
+        for (var task = next?.Target as Task ?? body; task != null; task = task == body ? null : Outer(task))
+            rest?.Invoke(task, trace);
         return new(trace, false);
     }
+
+    /// <summary>
+    ///     The Task that awaits this one. A method has a Task of its own if it is called through a delegate; else it is part of its caller's.
+    /// </summary>
+    static Task Outer(Task task) =>
+        task is { IsCompleted: false } && awaiting?.GetValue(task) is { } entry && entry.GetType() == awaiter?.DeclaringType ? awaiter.GetValue(entry) as Task : null;
 
     internal static bool IsDispatcher(MethodBase m) =>
         m?.Name is "DispatchContinuations" or "InstrumentedDispatchContinuations" && m.DeclaringType?.DeclaringType == typeof(AsyncHelpers);

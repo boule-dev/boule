@@ -99,6 +99,9 @@ public sealed class FiberObj : RBasic
     /// <summary>The body, once the Fiber has yielded. Its callers in there are not on the stack then, see WaitingCallers.</summary>
     internal Task Suspended => t;
 
+    /// <summary>The innermost method that a scheduler waits for.</summary>
+    internal ScheduledCall Scheduled;
+
     /// <param name="above">How many other Fibers are on the stack above it.</param>
     internal bool IsOnStack(out int above)
     {

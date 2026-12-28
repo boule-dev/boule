@@ -876,7 +876,11 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
   For an exception that nobody rescues at once, it adds them to the trace as the exception passes. `caller` and `backtrace` take them from
   that list (`WaitingCallers`). It is internal to .NET, so they are missing if a later version changes it; the snippets
   `fiber_callers` notice that. Nothing is noted when a Fiber yields, so only who asks pays.
-- `Fiber#backtrace` finds the methods of a suspended Fiber in the same way, starting from its task. Those of a Fiber that resumes another one are further down
+- A C# method that waits in a Fiber is called through a delegate, and .NET starts a task and a list of its own for each. So `WaitingCallers` goes on from a
+  task to the one that awaits it. The snippets `fiber_backtrace_in_builtins` and `scheduler_backtraces` notice if that stops working.
+- Many methods share the C# code that lets a scheduler wait (`RunScheduled`). The Fiber keeps a list of those it is in, and backtraces take the names from there.
+  An error that nobody asks the backtrace of has only the .NET trace, so its report leaves out these methods.
+- `Fiber#backtrace` finds the methods of a suspended Fiber in the same way, starting from what it waits for. Those of a Fiber that resumes another one are further down
   on the stack, below a frame of `Step` for each Fiber in between.
 - Frames from `prelude.rb` take the position of the Ruby code that called them, like CRuby's C methods.
 - `boule build` embeds a portable PDB. `boule run --debug` compiles the file to an unoptimised assembly with symbols, so .NET

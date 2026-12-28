@@ -378,9 +378,26 @@ public static partial class RT
         var method = OwnMethod(c, name);
         var usual = method.Waiting;
         method.Waiting = async (s, b, a) =>
-            SchedulerNow is { IsNil: false } scheduler ? await run(scheduler, s, a)
+            SchedulerNow is { IsNil: false } scheduler ? await RunScheduled(method, () => run(scheduler, s, a))
             : usual != null ? await usual(s, b, a)
             : method.CallN(s, b, a);
+    }
+
+    /// <summary>Backtraces show this as the method.</summary>
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    internal static async Task<Value> RunScheduled(Code method, Func<Task<Value>> run)
+    {
+        var fiber = FiberObj.Now;
+        var outer = fiber.Scheduled;
+        fiber.Scheduled = new(method, outer);
+        try
+        {
+            return await run();
+        }
+        finally
+        {
+            fiber.Scheduled = outer;
+        }
     }
 
     /// <summary>The same for one that does not wait, but wakes others.</summary>

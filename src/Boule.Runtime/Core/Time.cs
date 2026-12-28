@@ -623,6 +623,8 @@ public static partial class RT
         Func<Value, Value, Value[], Func<string, Value?>, Task<Value>> scheduled = null
     ) : Code
     {
+        internal override Delegate Frame => f;
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
         {
@@ -670,6 +672,21 @@ public static partial class RT
         }
     }
 
+    static void DK(
+        RClass c,
+        string name,
+        string[] known,
+        Func<Value, Value[], Func<string, Value?>, Value> f,
+        Func<Value, Value, Value[], Func<string, Value?>, Task<Value>> scheduled = null,
+        [CallerMemberName] string by = null
+    )
+    {
+        var method = new WithKeywords(known, f, scheduled);
+        DefOwn(c, name, method, by);
+        if (scheduled != null)
+            BuiltinFrames.Add(method, by, scheduled);
+    }
+
     static void BootTime()
     {
         var c = CTime = Cl("Time", CObject);
@@ -677,7 +694,7 @@ public static partial class RT
         static TimeObj T(Value v) => (TimeObj)v.O;
 
         // ---- making one
-        Def(c, "initialize", new WithKeywords(["in", "precision"], (s, a, option) =>
+        DK(c, "initialize", ["in", "precision"], (s, a, option) =>
         {
             if (a.Length > 7)
                 throw ArgErr(a.Length, "0..7");
@@ -693,7 +710,7 @@ public static partial class RT
             else
                 SetFromWall(t, WallOf(a[..Math.Min(a.Length, 6)]), zone);
             return Nil;
-        }));
+        });
         static void SetNow(TimeObj t, Value zone)
         {
             if (zone.IsNil)
@@ -707,15 +724,15 @@ public static partial class RT
             return s;
         });
         var sing = Sing(c);
-        Def(sing, "now", new WithKeywords(["in"], (s, a, option) =>
+        DK(sing, "now", ["in"], (s, a, option) =>
         {
             if (a.Length > 0)
                 throw ArgErr(a.Length, 0);
             var t = new TimeObj((RClass)s.O);
             SetNow(t, option("in") ?? Nil);
             return t;
-        }));
-        Def(sing, "at", new WithKeywords(["in"], (s, a, option) =>
+        });
+        DK(sing, "at", ["in"], (s, a, option) =>
         {
             if (a.Length is 0 or > 3)
                 throw ArgErr(a.Length, "1..3");
@@ -742,7 +759,7 @@ public static partial class RT
             if (option("in") is { IsNil: false } zone)
                 SetIn(t, t.At, zone);
             return t;
-        }));
+        });
         DN(sing, "utc", (s, b, a) => TimeFromParts(s, a, true));
         Also(sing, "utc", "gm");
         DN(sing, "local", (s, b, a) => TimeFromParts(s, a, false));

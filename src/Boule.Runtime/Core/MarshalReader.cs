@@ -956,7 +956,7 @@ public static partial class RT
             return to;
         });
 
-        Def(own, "load", new WithKeywords(["freeze"], (s, a, option) =>
+        DK(own, "load", ["freeze"], (s, a, option) =>
         {
             if (a.Length is not (1 or 2))
                 throw ArgErr(a.Length, "1..2");
@@ -969,7 +969,7 @@ public static partial class RT
                 Send(from, "binmode");
             var call = a.Length > 1 && Truthy(a[1]) ? a[1] : Nil;
             return new MarshalReader(from, call, Truthy(option("freeze") ?? Nil)).Load();
-        }));
+        });
         Also(own, "load", "restore");
     }
 }
