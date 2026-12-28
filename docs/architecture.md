@@ -1080,6 +1080,10 @@ The .NET engine is generated from the same AST, and only used for ASCII subjects
 The first call loads the project: its files are registered in `RT.Packed` under `/_/<assembly>/` and the main one is run, so
 `require_relative` works as on disk.
 
+A program (`--entry`, `OutputType` `Exe` and `RubyEntry` in a project) is the same DLL with a `Main` method, which calls `RubyProgram.Run`. That runs the main file as the `boule` command runs one
+(`RT.RunProgram`, `RT.End`). Its files are compiled as `/_app/<assembly>/...`, which `PackedGems.Locate` turns into the program's directory, as for gems below.
+Before the main file runs, the project counts as loaded: other threads may call its methods while it runs, and must not wait for its end.
+
 Gems of a Gemfile are resources too: the compiled Ruby files, each compressed, and one archive of all files (`GemPacker`, `PackedGems`). The archive is unpacked once, into a
 directory named after its hash, and the compiled files are registered in `RT.Packed` under their paths there, so `Dir` and `File` find what `require` runs. Compiled code
 cannot know that directory. It calls its file `/_gems/<assembly>/<gem>/...`, and `PackedGems.Locate` translates that wherever the runtime gets a file name from

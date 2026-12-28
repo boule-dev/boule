@@ -9,7 +9,7 @@ using Boule.Verneuil;
 
 namespace Boule.Build;
 
-/// <summary>Builds a Ruby project into a DLL that C#, F# and other .NET languages can reference.</summary>
+/// <summary>Builds a Ruby project into a DLL that C#, F# and other .NET languages can reference, or into a program.</summary>
 public sealed class LibraryBuilder
 {
     public string Output;
@@ -17,7 +17,10 @@ public sealed class LibraryBuilder
     /// <summary>The project's directory. Files keep their path relative to it.</summary>
     public string Root = ".";
 
-    /// <summary>The file to run first; it requires the others. By default the one named like the DLL.</summary>
+    /// <summary>For a program: the file that it runs, like CRuby's `ruby`. The DLL then has a Main method.</summary>
+    public string Entry;
+
+    /// <summary>For a library: the file to run first; it requires the others. By default the one named like the DLL.</summary>
     public string Main;
     public List<string> Files = [];
 
@@ -97,6 +100,12 @@ public sealed class LibraryBuilder
         var parsed = new List<(string Full, string Relative, byte[] Source, ProgramNode Program, List<(int, int)> Comments)>();
         foreach (var (full, relative) in paths)
         {
+            if (!File.Exists(full))
+            {
+                errors.Add(new(full, 0, 0, (Directory.Exists(full) ? "this is a directory, not a file" : "there is no such file")
+                    + (Entry != null && relative == contents.Main ? "; RubyEntry in the project names the file that the program starts with" : "")));
+                continue;
+            }
             var source = File.ReadAllBytes(full);
             var comments = new List<(int, int)>();
             try
@@ -146,7 +155,13 @@ public sealed class LibraryBuilder
                             : type
                 );
 
-            var file = LibraryContents.VirtualRoot(name) + relative;
+            var file = (Entry != null ? LibraryContents.ProgramRoot(name) : LibraryContents.VirtualRoot(name)) + relative;
+            if (Entry != null && relative == contents.Main)
+            {
+                if (program.Data >= 0)
+                    resources.Add((LibraryContents.Data, source[program.Data..]));
+                Compiler.KeepTopLevel(program, source);
+            }
             var il = new MemoryStream();
             try
             {
@@ -173,7 +188,8 @@ public sealed class LibraryBuilder
             return null;
         gems?.Pack(contents, resources, warnings);
         resources.Add((LibraryContents.ResourceName, contents.Write()));
-        return Write(types.Emit(new AssemblyName(name) { Version = System.Version.Parse(Version) }, exports), context, resources);
+        var assembly = types.Emit(new AssemblyName(name) { Version = System.Version.Parse(Version) }, exports, Entry != null, out var main);
+        return Write(assembly, context, resources, main);
     }
 
     static string RelativeTo(string root, string file)
@@ -186,12 +202,12 @@ public sealed class LibraryBuilder
 
     string FindMain(string root, string name, List<string> files)
     {
-        if (Main != null)
+        if ((Entry ?? Main) is { } given)
         {
-            var main = RelativeTo(root, Path.Combine(root, Main));
+            var main = RelativeTo(root, Path.Combine(root, given));
             return files.Contains(main)
                 ? main
-                : throw new BuildError(null, 0, 0, $"the main file {Main} is not part of the project");
+                : throw new BuildError(null, 0, 0, $"the main file {given} is not part of the project");
         }
         static string Plain(string s) => s.Replace("_", "").Replace("-", "").Replace(".", "").ToLowerInvariant();
         return files.Count == 1
@@ -239,7 +255,8 @@ public sealed class LibraryBuilder
     byte[] Write(
         PersistedAssemblyBuilder assembly,
         MetadataLoadContext references,
-        List<(string Name, byte[] Bytes)> resources
+        List<(string Name, byte[] Bytes)> resources,
+        MethodInfo main
     )
     {
         void Describe(string attribute, string value)
@@ -276,11 +293,12 @@ public sealed class LibraryBuilder
         }
         var pe = new BlobBuilder();
         new ManagedPEBuilder(
-            new PEHeaderBuilder(imageCharacteristics: Characteristics.Dll | Characteristics.ExecutableImage),
+            new PEHeaderBuilder(imageCharacteristics: main == null ? Characteristics.Dll | Characteristics.ExecutableImage : Characteristics.ExecutableImage),
             new MetadataRootBuilder(metadata),
             il,
             mappedFieldData: fieldData,
-            managedResources: data
+            managedResources: data,
+            entryPoint: main == null ? default : MetadataTokens.MethodDefinitionHandle(main.MetadataToken)
         ).Serialize(pe);
         return pe.ToArray();
     }

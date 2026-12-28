@@ -81,7 +81,7 @@ builder = DotNet::System::Text::StringBuilder.new
 puts builder.append("Hello").append("!").to_s
 ```
 
-A Ruby project (`.rbproj`) builds into a DLL. C# and F# projects reference it like any other project and see typed methods:
+A Ruby project (`.rbproj`) builds into a DLL or into [a program](docs/interop.md#programs). C# and F# projects reference it like any other project and see typed methods:
 
 ```ruby
 module Greeter

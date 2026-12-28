@@ -81,7 +81,7 @@ Types are only checked when a call returns. A method redefined later is picked u
 ## Ruby projects
 
 Where `RubyEngine` runs code that is only known when the program runs, a Ruby project becomes a DLL that other projects
-reference. The compiler then checks calls into it, and editors complete them.
+reference, or [a program](#programs). The compiler then checks calls into it, and editors complete them.
 
 ```xml
 <!-- Greeter/Greeter.rbproj -->
@@ -114,6 +114,44 @@ bool open = Greeter.Open(8) || Greeter.Open();
 
 The packages are not published yet. `eng/pack.sh` builds them into `artifacts/packages`; add that directory as a package source in
 a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usual.
+
+### Programs
+
+With `<OutputType>Exe</OutputType>` a Ruby project becomes a program, which needs neither Ruby nor the `.rb` files:
+
+```xml
+<!-- Report/Report.rbproj -->
+<Project Sdk="Boule.Sdk/0.0.1">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <RubyEntry Include="report.rb" />
+  </ItemGroup>
+</Project>
+```
+
+`dotnet run -- arguments` runs it, and `dotnet publish -r linux-x64 --self-contained` makes a directory for machines without .NET. Copy the whole directory. With `-r`, Boule and
+the program are also compiled to native code, which halves the time to start (`-p:PublishReadyToRun=false` turns that off). [examples/program](../examples/program) is a program.
+
+`-p:PublishSingleFile=true` puts the DLLs and .NET into one file, **but about 400 files stay next to it**, mostly the standard library in `rubylib`, and the program needs them: copy
+the whole directory here, too. Such a program starts more slowly. `-p:IncludeAllContentForSelfExtract=true` makes it really one file, which unpacks itself into a directory when it first
+runs, `~/.net` or `DOTNET_BUNDLE_EXTRACT_BASE_DIR`. That has to be writable, and there `File.join(__dir__, "../x")` only finds files if the directory of the Ruby file has data files too;
+`File.expand_path("../x", __dir__)` always does.
+
+- There is no main method to define. The program is the top level of the file that `RubyEntry` names, as if `ruby` ran that file: `$0`, `__FILE__ == $0`, `ARGV`, `DATA`,
+  `at_exit`, signals and the exit status are the same.
+- `RubyEntry` may be a file without `.rb`, such as `bin/report`. There can only be one so far, and the program is named like the project.
+- `__dir__` and `require_relative` start from the directory of the program. Files that the program reads have to be copied there, with
+  `<None Include="texts/**" CopyToOutputDirectory="PreserveNewest" />`.
+- It only finds its own gems, those of its `Gemfile`, not what is installed on the machine. `RUBYOPT` and `RUBYLIB` do not matter.
+- C# can reference it like a library. The first call then runs the file too, so what only the program should do belongs into `if __FILE__ == $0`.
+  The build copies its data files to the C# program, but does not make the directories of its Ruby files there, so find data with `File.expand_path("../data/x", __dir__)`, not with
+  `File.join`.
+- MSBuild leaves out everything in a directory `bin`, because it writes there itself. Only a `RubyEntry` there is part of the program.
+
+### Exported methods
 
 - **Only methods with an RBS type are exported**, written as [inline comments](https://github.com/ruby/rbs/blob/master/docs/inline.md):
   `#: (String) -> String` or `# @rbs` above the method, or `#: Float` behind it for a return type alone. A type that cannot be

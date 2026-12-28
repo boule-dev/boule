@@ -19,7 +19,8 @@ sealed class PublicTypes
         callOrNull,
         run,
         symbol,
-        typeOf;
+        typeOf,
+        runProgram;
     readonly ConstructorInfo nullable,
         nullableParts,
         nullableContext,
@@ -42,6 +43,7 @@ sealed class PublicTypes
         callOrNull = rubyModule.GetMethod("CallOrNull");
         run = rubyModule.GetMethod("Run");
         symbol = rubyModule.GetMethod("Symbol");
+        runProgram = boule.GetType("Boule.CompilerServices.RubyProgram", true).GetMethod("Run");
         typeOf = Core("System.Type").GetMethod("GetTypeFromHandle");
         const string services = "System.Runtime.CompilerServices.";
         nullable = Core(services + "NullableAttribute").GetConstructor([Core("System.Byte")]);
@@ -53,13 +55,34 @@ sealed class PublicTypes
 
     Type Core(string name) => core.GetType(name, true);
 
-    public PersistedAssemblyBuilder Emit(AssemblyName name, ExportedType root)
+    /// <param name="program">Whether to add a Main method.</param>
+    public PersistedAssemblyBuilder Emit(AssemblyName name, ExportedType root, bool program, out MethodInfo main)
     {
         var assembly = new PersistedAssemblyBuilder(name, core);
         var module = assembly.DefineDynamicModule(name.Name);
         foreach (var type in root.Nested.Where(t => !t.IsEmpty))
             Emit(type, module.DefineType(type.Name, TypeAttributes.Public | Static, Core("System.Object")));
+        main = program ? EmitMain(module) : null;
         return assembly;
+    }
+
+    MethodBuilder EmitMain(ModuleBuilder module)
+    {
+        var t = module.DefineType("<Program>", Static, Core("System.Object"));
+        var main = t.DefineMethod(
+            "Main",
+            MethodAttributes.Private | MethodAttributes.Static | MethodAttributes.HideBySig,
+            Core("System.Int32"),
+            [Core("System.String").MakeArrayType()]
+        );
+        var g = main.GetILGenerator();
+        g.Emit(Ldtoken, t);
+        g.Emit(OpCodes.Call, typeOf);
+        g.Emit(Ldarg_0);
+        g.Emit(OpCodes.Call, runProgram);
+        g.Emit(Ret);
+        t.CreateType();
+        return main;
     }
 
     const TypeAttributes Static =

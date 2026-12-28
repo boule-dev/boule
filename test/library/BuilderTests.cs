@@ -91,6 +91,22 @@ public sealed class BuilderTests : IDisposable
             return dll;
         };
 
+    [Fact]
+    public void OnlyProgramsHaveAnEntryPoint()
+    {
+        Assert.Empty(Build("X = 1"));
+        Assert.Null(Load().EntryPoint);
+        Assert.Empty(Build("X = 1", b => b.Entry = b.Files[0]));
+        Assert.Equal(typeof(int), Load().EntryPoint.ReturnType);
+    }
+
+    [Fact]
+    public void AProgramStartsWithAnyOfItsFiles()
+    {
+        Assert.Empty(Build("X = 1", b => b.Entry = "bin/tool", ("bin/tool", "Y = 1")));
+        Assert.Contains("the main file bin/other is not part of the project", Build("X = 1", b => b.Entry = "bin/other"));
+    }
+
     [Theory]
     [InlineData("#: (Strin) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: this type cannot be exported yet: Strin.")]
     [InlineData("#: (Set[String]) -> String\n  def self.a(x) = x", "(2,3): error BOULE0001: this type cannot be exported yet: Set[...]")]

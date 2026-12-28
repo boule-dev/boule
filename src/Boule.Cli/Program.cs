@@ -11,7 +11,6 @@ namespace Boule.Cli;
 
 static class Program
 {
-    const int StackSize = 256 << 20;
     const string Usage = """
         Boule: Ruby 4 for .NET
 
@@ -51,6 +50,7 @@ static class Program
 
         options of build --library, which makes a DLL that C# and F# can reference:
           --main <file.rb>       the file to run first, by default the one named like the DLL
+          --entry <file.rb>      makes a program instead, which is what this file does
           --root <directory>     what require_relative and __FILE__ start from, by default the current directory
           --gemfile <file>       packs the gems of a Gemfile into the DLL
           --without <groups>     groups of the Gemfile to leave out, by default development,test
@@ -76,37 +76,10 @@ static class Program
             );
             return 0;
         }
-        // Ruby code recurses much deeper than the default stack allows.
-        int exit = 0;
-        var thread = new Thread(() => exit = Guarded(args), StackSize);
-        thread.Start();
-        thread.Join();
-        return exit;
-    }
-
-    static int Guarded(string[] args)
-    {
-        Exception error = null;
-        int status = 0;
-        try
-        {
-            status = Command(args);
-        }
-        // under a debugger, let it see the error as unhandled, at the place it happened
-        catch (Exception e) when (!Debugger.IsAttached || RT.IsExit(e))
-        {
-            error = e;
-        }
-        // Not inside the catch: its stack is only free again after it, and the blocks of at_exit may need it.
-        try
-        {
-            return RT.End(error) is var ended && ended != 0 ? ended : status;
-        }
-        finally
-        {
-            if (Compiler.Unsup.Count > 0)
-                RT.Report("unsupported nodes: " + string.Join(",", Compiler.Unsup) + "\n");
-        }
+        int status = RT.RunProgram(() => Command(args));
+        if (Compiler.Unsup.Count > 0)
+            RT.Report("unsupported nodes: " + string.Join(",", Compiler.Unsup) + "\n");
+        return status;
     }
 
     static int Command(string[] args)
@@ -130,12 +103,12 @@ static class Program
             case "build" when args.Length == 4 && args[2] == "-o":
                 return Build(args[1], args[3]);
             case "build-prelude" when args.Length == 2: // used by Boule.Cli.csproj
-                Boot();
+                Bootstrap.Boot();
                 return BuildFile(Bootstrap.PreludeSource, FrameInfo.Prelude, args[1], false);
             case "gem" or "bundle": // those of CRuby
                 return RunCommand([Path.Combine(AppContext.BaseDirectory, "rubygems", "bin", args[0]), .. args[1..]]);
             case "build-rubylib" when args.Length is 3 or 4: // the same
-                Boot();
+                Bootstrap.Boot();
                 Bootstrap.LoadPrelude(); // literals such as 1/2r are made with its classes
                 return BuildRubyLibrary(args[1], args[2], args.ElementAtOrDefault(3) ?? "");
             case "run" or "build" or "build-prelude" or "build-rubylib":
@@ -219,12 +192,6 @@ static class Program
         }
     }
 
-    static void Boot()
-    {
-        RT.SetMainStack(StackSize);
-        Bootstrap.Boot();
-    }
-
     /// <param name="file">Its name, or null for no program, only the version</param>
     static int Run(string file, Func<byte[]> read, string[] rubyArgs, RubyOptions options)
     {
@@ -234,7 +201,7 @@ static class Program
         var source = compiled || file == null || options.OnlyVersion ? null : read(); // the first line can have options, too
         Backtrace.MainFile = file;
         var clock = Stopwatch.StartNew();
-        Boot();
+        Bootstrap.Boot();
         var boot = clock.Elapsed.TotalMilliseconds;
         if (options.ShowVersion)
         {
@@ -260,9 +227,7 @@ static class Program
             return 0;
         }
         RT.CatchSignals();
-        // as in CRuby: many programs look there, also those that this one starts
-        if (OperatingSystem.IsWindows() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("HOME")))
-            Environment.SetEnvironmentVariable("HOME", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).Replace('\\', '/'));
+        RT.SetHome();
         foreach (var library in options.Libraries)
             RT.Send(RT.Main, "require", new RString(library));
         var code = compiled ? LoadCompiled(file) : Compiler.CompileFile(source, file, (byte)options.Wrapped, options.Source);
@@ -283,7 +248,7 @@ static class Program
 
     static int Build(string source, string output)
     {
-        Boot();
+        Bootstrap.Boot();
         Bootstrap.LoadPrelude();
         try
         {
@@ -320,7 +285,7 @@ static class Program
         }
         if (library.Output == null || library.Files.Count == 0)
             return WrongUsage();
-        Boot();
+        Bootstrap.Boot();
         Bootstrap.LoadPrelude();
         return library.Build(Console.Error) ? 0 : 1;
 
@@ -339,6 +304,9 @@ static class Program
                     return true;
                 case "--main":
                     library.Main = value;
+                    return true;
+                case "--entry":
+                    library.Entry = value;
                     return true;
                 case "--root":
                     library.Root = value;

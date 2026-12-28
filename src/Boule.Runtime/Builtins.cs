@@ -1549,6 +1549,7 @@ public static partial class RT
             return Nil;
         });
         D0(prim, "packed_gems", s => PackedGems.Added());
+        D0(prim, "ignores_installed_gems", s => IgnoresInstalledGems);
         DN(prim, "gem_in_use", (s, b, a) =>
         {
             GemDirectories.Add(Str(a[0]), Str(a[1]));

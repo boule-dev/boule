@@ -1,0 +1,6 @@
+Fruit sold today
+apples *****
+pears  **
+figs   *
+The main program is report.rb.
+Done.

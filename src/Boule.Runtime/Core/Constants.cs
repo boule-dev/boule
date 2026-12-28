@@ -127,7 +127,7 @@ public static partial class RT
         {
             Warn($"already initialized constant {FullName(c, n)}");
             if (c.Constants.GetValueOrDefault(n)?.Place is { } before)
-                SendWarning($"{before}: warning: previous definition of {n} was here\n");
+                SendWarning($"{PackedGems.Locate(before)}: warning: previous definition of {n} was here\n");
         }
         if (v.O is RClass { Name: null } or RClass { HasTemporaryName: true })
             NameClass(c, n, (RClass)v.O);
@@ -572,7 +572,7 @@ public static partial class RT
                 throw Err(
                     CTypeError,
                     $"{n} is not a {(mod ? "module" : "class")}"
-                        + (at.Constants?.GetValueOrDefault(n)?.Place is { } before ? $"\n{before}: previous definition of {n} was here" : "")
+                        + (at.Constants?.GetValueOrDefault(n)?.Place is { } before ? $"\n{PackedGems.Locate(before)}: previous definition of {n} was here" : "")
                 );
             if (hasSup && sup.O != q.Super.Real())
                 throw Err(CTypeError, $"superclass mismatch for class {n}");

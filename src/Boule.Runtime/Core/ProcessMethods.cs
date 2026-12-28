@@ -280,6 +280,13 @@ public static partial class RT
     /// </summary>
     public static void CatchSignals() => Signals.CatchDefaults();
 
+    /// <summary>Sets HOME on Windows, as CRuby does: many programs look there, also those that this one starts.</summary>
+    public static void SetHome()
+    {
+        if (OperatingSystem.IsWindows() && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("HOME")))
+            Environment.SetEnvironmentVariable("HOME", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile).Replace('\\', '/'));
+    }
+
     static void BootSignals()
     {
         var p = Sing(Cl("Signal", null, true));

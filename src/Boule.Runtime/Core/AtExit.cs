@@ -112,6 +112,37 @@ public static partial class RT
         return Nil;
     }
 
+    const int StackSize = 256 << 20;
+
+    /// <summary>Runs a whole program on a thread with a large stack, because Ruby code recurses much deeper than the default one allows.</summary>
+    /// <returns>The exit status.</returns>
+    public static int RunProgram(Func<int> program)
+    {
+        int exit = 0;
+        var thread = new Thread(() => exit = Guarded(program), StackSize);
+        thread.Start();
+        thread.Join();
+        return exit;
+    }
+
+    static int Guarded(Func<int> program)
+    {
+        Exception error = null;
+        int status = 0;
+        try
+        {
+            SetMainStack(StackSize);
+            status = program();
+        }
+        // under a debugger, let it see the error as unhandled, at the place it happened
+        catch (Exception e) when (!System.Diagnostics.Debugger.IsAttached || IsExit(e))
+        {
+            error = e;
+        }
+        // Not inside the catch: its stack is only free again after it, and the blocks of at_exit may need it.
+        return End(error) is var ended && ended != 0 ? ended : status;
+    }
+
     /// <summary>
     /// Ends a program that the boule command runs: at_exit blocks, then the error report. Returns the exit status.
     /// </summary>
