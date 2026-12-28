@@ -286,7 +286,7 @@ public static partial class RT
             lastStatus = null;
             var outcome = Start(launch);
             pid = outcome.Pid;
-            return pid >= 0 || launch.Raises != true ? launch : throw SystemError(outcome.Error, "- " + launch.Name);
+            return pid >= 0 || launch.Raises != true ? launch : throw SystemError(outcome.Error, "- " + Reported(launch.Name));
         }
         catch
         {

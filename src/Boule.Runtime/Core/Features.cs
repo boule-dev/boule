@@ -266,6 +266,28 @@ public static partial class RT
         return all.ToArray();
     }
 
+    /// <summary>Why <see cref="ReadFile"/> has failed.</summary>
+    public static string WhyUnreadable(string path) =>
+        FileStatus.Of(path) is not { Error: 0 } status ? "No such file or directory"
+        : status.Kind == FileStatus.Folder ? "Is a directory"
+        : "Permission denied";
+
+    /// <summary>Goes to a directory before the program starts.</summary>
+    public static bool TryChangeDirectory(string path)
+    {
+        if (!OperatingSystem.IsWindows())
+            return UnixFiles.chdir(path) == 0;
+        try
+        {
+            Directory.SetCurrentDirectory(path);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     static bool IsFile(string path) =>
         Packed.ContainsKey(path)
         || (OperatingSystem.IsWindows() ? File.Exists(path) : FileStatus.Of(path) is { Error: 0 } status && status.Kind != FileStatus.Folder);

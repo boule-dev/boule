@@ -96,7 +96,7 @@ public static partial class RT
             return method.Traced().CallN(s, null, a);
         }
         var highlight = Highlight(Options(ref a), false);
-        return V(Backtrace.Detailed(ToS(Send(s, "message")), s.O.Class, highlight));
+        return V(Backtrace.Detailed(Reported(Send(s, "message")), s.O.Class, highlight));
     }
 
     /// <summary>NameError#local_variables, which did_you_mean uses: those that there were where the name was not found.</summary>

@@ -183,6 +183,7 @@ sealed unsafe partial class Launch : IDisposable
     void SetProgram(RString file, RString[] words, bool commandLine)
     {
         Name = file ?? words[0];
+        RT.NoteEncoding(Name);
         if (commandLine && OperatingSystem.IsWindows())
             line = Name.ToString();
         else if (!commandLine)
@@ -598,7 +599,7 @@ sealed unsafe partial class Launch : IDisposable
         public RubyError Exception => RT.SystemError(Error, "- " + Detail);
     }
 
-    Outcome Failure(int error) => new(-1, error, Name.ToString());
+    Outcome Failure(int error) => new(-1, error, RT.Reported(Name));
 
     /// <summary>Starts the program. Prepare must have run.</summary>
     public Outcome Start()

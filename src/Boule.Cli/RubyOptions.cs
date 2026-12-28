@@ -248,14 +248,8 @@ sealed class RubyOptions
     {
         if (string.IsNullOrEmpty(to))
             throw new Mistake("Can't chdir", "fatal");
-        try
-        {
-            Directory.SetCurrentDirectory(to);
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
+        if (!RT.TryChangeDirectory(to))
             throw new Mistake($"Can't chdir to {to}", "fatal");
-        }
     }
 
     void Category(string name)

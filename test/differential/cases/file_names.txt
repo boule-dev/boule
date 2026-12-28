@@ -33,3 +33,22 @@ File.open(f, "r+") { |io| io.ungetbyte("zz"); io.write("Q"); io.rewind; p io.rea
 File.delete(f)
 ### env_odd_names
 require "rbconfig"; puts IO.popen({ "N\xE9" => "1" }, [RbConfig.ruby, "-e", %q(k = ENV.keys.map(&:b); p k.count("N\xE9".b), k.grep(/\AN\xEF/n), ENV["N\xE9"]; ENV["N\xE9"] = nil; p ENV.keys.map(&:b).grep(/\AN\xE9/n))], &:read)
+### file_patterns_encodings
+eucjp = "日".encode("EUC-JP"); sjis = "日".encode("Shift_JIS")
+[["?", eucjp], ["?".encode("EUC-JP"), eucjp], ["?", sjis], ["[日]".encode("EUC-JP"), eucjp], ["*本".encode("EUC-JP"), "日本".encode("EUC-JP")], ["?", "日".b], ["???", "日".b], ["日*".b, "日本"], ["日*".b, "日本".b], ["{日,x}".b, "日", File::FNM_EXTGLOB]].each { |a| p File.fnmatch(*a) }
+[["?", "\xE9"], ["*\xE9", "caf\xE9"], ["caf\xE9", "caf\xE9"], ["caf[\xE9]", "caf\xE9"], ["caf\xE9".b, "caf\xE9".b], ["\xE6*", "日"], ["*\xA5", "日"]].each { |a| p File.fnmatch(*a) }
+[["[💀]", "💀"], ["[^💀]", "💁"], ["[💀-💂]x", "💁x"], ["*??", "💀"], ["*?", "💀"], ["*[a]", "💀a"], ["É", "é", File::FNM_CASEFOLD], ["[a-c]X", "Bx", File::FNM_CASEFOLD]].each { |a| p File.fnmatch(*a) }
+kana = "ｱｲ.txt".encode("Windows-31J"); ["ｱ*", "*ｲ.txt", "?ｲ.*", "[ｱ-ｳ]*", "[ｲ]*"].each { |g| p File.fnmatch(g.encode("Windows-31J"), kana) }
+[["?", "\xA5\xBD", "EUC-KR"], ["[亜-日]", "一", "EUC-JP"], ["[亜-日]", "鷗", "GB18030"], ["表\\*", "表*", "Shift_JIS"], ["[ソ]", "ソ", "Shift_JIS"], ["{ボ,x}", "ボ", "Shift_JIS", File::FNM_EXTGLOB]].each { |g, n, e, f| p File.fnmatch(*[g, n].map { |x| x.valid_encoding? ? x.encode(e) : x.dup.force_encoding(e) }, f.to_i) }
+%w[z a m].each { |x| p File.fnmatch("[z-a]", x) }
+Dir.mkdir(d = "/tmp/boule_patterns_#{$$}"); Dir.chdir(d); Dir.mkdir("s")
+names = ["💀a", "caf\xE9", "s/f1\xE9", "日", kana.b].select { |n| File.write(n, "") rescue false }
+["\xF0\x9F\x92*".b, "\xF0\x9F\x92*", "**/f1\xE9", "**/f1\xE9".b, "s/f1\xE9", "*/f1\xE9", "caf\xE9", "caf\xE9*", "caf\xE9*".b, "caf?", "caf[\xE9]", "?", "[日]", "[日💀]*", "{caf,x}\xE9", "ｱ*".encode("Windows-31J"), "ｱｲ.txt".encode("Windows-31J"), "???".b].each { |g| p Dir.glob(g).map(&:b).sort }
+names.each { |n| File.delete(n) }; Dir.rmdir("s"); Dir.chdir("/"); Dir.rmdir(d)
+### error_bytes
+require "rbconfig"
+[-> { spawn("boule_no\xE9") }, -> { system("boule_no\xE9", exception: true) }, -> { `boule_no\xE9` }, -> { File.fnmatch("日".encode("EUC-JP"), "x"); File.exist?("日".encode("EUC-JP")); spawn("boule_日") }].each { |c| begin; c.call; rescue => e; p e.class, e.message.b, e.message.encoding; end }
+begin; raise "m\xE9\nn\xE8"; rescue => e; p e.detailed_message.b, e.detailed_message(highlight: true).b, e.full_message(highlight: false).b; end
+run = ->(*a) { IO.popen([RbConfig.ruby, *a, err: [:child, :out]], &:read).b.sub(/\A\S*(ruby|boule)( run)?: /, "") }
+puts run["-e", "warn %q(a\xE9); raise %q(b\xE9)"], run["-C", "/tmp/boule_no\xE9", "-e", "1"], run["/tmp/boule_no\xE9.rb"]
+p run["/tmp"]

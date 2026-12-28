@@ -166,11 +166,14 @@ public static partial class RT
         });
         DA(f, "fnmatch", 2, 3, (s, b, a) =>
         {
-            var (pattern, name) = (RawText.Of(ToStr(a[0])), ToPath(a[1]));
+            var (pattern, path) = (ToStr(a[0]), PathArgument(a[1]));
             int flags = a.Length > 2 ? (int)ToLong(a[2]) : 0;
-            return ((flags & ExtGlob) != 0 ? Glob.Braces(pattern, (flags & NoEscape) == 0) : [pattern]).Any(p =>
-                Glob.Matches(p, name, flags)
-            );
+            bool braces = (flags & ExtGlob) != 0;
+            if ((braces ? pattern.Enc : REnc.Compatible(pattern, path)) is not { } encoding)
+                return false;
+            var name = Glob.Characters(path.Sp, encoding);
+            var text = Glob.Characters(pattern.Sp, encoding);
+            return braces ? Glob.Braces(text, (flags & NoEscape) == 0).Any(p => Glob.Matches(p, name, flags)) : Glob.Matches(text, name, flags);
         });
         Also(f, "fnmatch", "fnmatch?");
 

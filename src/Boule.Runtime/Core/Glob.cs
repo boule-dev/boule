@@ -6,38 +6,44 @@ namespace Boule.Runtime;
 sealed class Glob
 {
     /// <summary>A part of a pattern between two slashes.</summary>
-    readonly record struct Part(string Text, bool Magic, bool Recursive);
+    /// <param name="Name">Of the only file that matches if it is not magic.</param>
+    readonly record struct Part(uint[] Text, string Name, bool Magic, bool Recursive);
 
-    const string AnyDepth = "**/";
+    /// <summary>A byte that is no character of the encoding is this and its value.</summary>
+    const uint NoCharacter = 0xFFFFFF00;
+
+    static ReadOnlySpan<uint> AnyDepth => ['*', '*', '/'];
 
     readonly string from;
     readonly int flags;
     readonly bool sort;
+    readonly REnc encoding; // of the pattern; names are taken to have it, too
     readonly List<string> found;
     Part[] parts;
     bool wantsDirectory; // the pattern ends in a slash
+    uint[] room = new uint[256]; // for the characters of a name
 
-    Glob(string from, int flags, bool sort, List<string> found) =>
-        (this.from, this.flags, this.sort, this.found) = (from, flags, sort, found);
+    Glob(string from, int flags, bool sort, REnc encoding, List<string> found) =>
+        (this.from, this.flags, this.sort, this.encoding, this.found) = (from, flags, sort, encoding, found);
 
     bool Escapes => (flags & 1) == 0;
     bool SeesHidden => (flags & 4) != 0;
 
     /// <summary>The files that match a pattern, with braces.</summary>
     /// <param name="from">The directory that relative patterns start from, or null for the current one.</param>
-    public static List<string> Find(string pattern, int flags, string from, bool sort)
+    public static List<string> Find(string pattern, REnc encoding, int flags, string from, bool sort)
     {
         // CRuby ignores FNM_CASEFOLD here
         flags = OperatingSystem.IsWindows() ? flags | 8 : flags & ~8;
         var found = new List<string>();
-        foreach (var p in Braces(pattern, (flags & 1) == 0))
-            new Glob(from, flags, sort, found).Run(p);
+        foreach (var p in Braces(Characters(RawText.Bytes(pattern), encoding), (flags & 1) == 0))
+            new Glob(from, flags, sort, encoding, found).Run(p);
         return found;
     }
 
-    void Run(string pattern)
+    void Run(uint[] pattern)
     {
-        if (pattern == "")
+        if (pattern.Length == 0)
         {
             if (from != null && IsDirectory(from))
                 found.Add("");
@@ -45,17 +51,21 @@ sealed class Glob
         }
         bool absolute = pattern[0] == '/';
         var list = new List<Part>();
-        var texts = (absolute ? pattern[1..] : pattern).Split('/');
-        wantsDirectory = texts.Length > 1 && texts[^1] == "";
-        for (int i = 0; i < texts.Length - (wantsDirectory ? 1 : 0); i++)
+        ReadOnlySpan<uint> all = pattern.AsSpan(absolute ? 1 : 0);
+        wantsDirectory = all.Length > 0 && all[^1] == '/';
+        if (wantsDirectory)
+            all = all[..^1];
+        foreach (var range in all.Split('/'))
         {
-            bool recursive = texts[i] == "**" && i < texts.Length - 1;
+            var text = all[range];
+            bool recursive = text is ['*', '*'] && (range.End.Value < all.Length || wantsDirectory);
             if (recursive && list.Count > 0 && list[^1].Recursive)
                 continue;
-            list.Add(new(texts[i], IsMagic(texts[i]), recursive));
+            bool magic = IsMagic(text);
+            list.Add(new(text.ToArray(), magic ? null : NameOf(text), magic, recursive));
         }
         parts = [.. list];
-        if (absolute && parts is [{ Text: "" }]) // "/"
+        if (absolute && parts is [{ Text: [] }]) // "/"
             found.Add("/");
         else
             Search(absolute ? "/" : "", false, [0], absolute || from == null || IsDirectory(from), false);
@@ -103,6 +113,7 @@ sealed class Glob
                 if (entry.Name == ".." || entry.Name == "." && (deeper || recursive && !SeesHidden))
                     continue;
                 var next = new List<int>();
+                var name = CharactersOf(entry.Name);
                 foreach (var start in at)
                 {
                     int i = start;
@@ -113,7 +124,7 @@ sealed class Glob
                             next.Add(i);
                         i++;
                     }
-                    if (i < parts.Length && Matches(parts[i].Text, entry.Name, flags & ~2))
+                    if (i < parts.Length && Matches(parts[i].Text, name, flags & ~2))
                         if (!next.Contains(i + 1))
                             next.Add(i + 1);
                 }
@@ -122,7 +133,7 @@ sealed class Glob
             }
             return;
         }
-        foreach (var group in literal.GroupBy(i => Unescape(parts[i].Text)))
+        foreach (var group in literal.GroupBy(i => parts[i].Name))
         {
             var to = before + group.Key;
             var next = group.Select(i => i + 1).ToList();
@@ -190,7 +201,7 @@ sealed class Glob
         return entries;
     }
 
-    bool IsMagic(string text)
+    bool IsMagic(ReadOnlySpan<uint> text)
     {
         for (int i = 0; i < text.Length; i++)
             if (text[i] is '*' or '?' or '[')
@@ -200,18 +211,23 @@ sealed class Glob
         return false;
     }
 
-    string Unescape(string text)
+    /// <summary>The name that a part without magic stands for.</summary>
+    string NameOf(ReadOnlySpan<uint> text)
     {
-        if (!Escapes || !text.Contains('\\'))
-            return text;
-        var plain = new System.Text.StringBuilder();
+        var bytes = new List<byte>(text.Length);
         for (int i = 0; i < text.Length; i++)
-            plain.Append(text[i] == '\\' && i + 1 < text.Length ? text[++i] : text[i]);
-        return plain.ToString();
+        {
+            uint x = text[i] == '\\' && Escapes && i + 1 < text.Length ? text[++i] : text[i];
+            if (x < 0x80 || x >= NoCharacter)
+                bytes.Add((byte)x);
+            else
+                bytes.AddRange(encoding.Encode(x));
+        }
+        return RawText.Of(bytes.ToArray());
     }
 
     /// <summary>The patterns that {a,b} stands for.</summary>
-    public static IEnumerable<string> Braces(string pattern, bool escapes)
+    public static IEnumerable<uint[]> Braces(uint[] pattern, bool escapes)
     {
         int open = -1,
             close = -1,
@@ -225,7 +241,7 @@ sealed class Glob
                 close = i;
         if (close < 0)
             return [pattern];
-        var results = new List<string>();
+        var results = new List<uint[]>();
         int start = open + 1;
         depth = 0;
         for (int i = start; i <= close; i++)
@@ -236,14 +252,61 @@ sealed class Glob
             else if (pattern[i] == '}' && depth-- > 0) { }
             else if (i == close || pattern[i] == ',' && depth == 0)
             {
-                results.AddRange(Braces(pattern[..open] + pattern[start..i] + pattern[(close + 1)..], escapes));
+                results.AddRange(Braces([.. pattern.AsSpan(0, open), .. pattern.AsSpan(start, i - start), .. pattern.AsSpan(close + 1)], escapes));
                 start = i + 1;
             }
         return results;
     }
 
+    /// <summary>The numbers that the characters have in the encoding, to match them.</summary>
+    public static uint[] Characters(ReadOnlySpan<byte> bytes, REnc encoding)
+    {
+        var all = new uint[bytes.Length];
+        return all[..Characters(bytes, encoding, all)];
+    }
+
+    static int Characters(ReadOnlySpan<byte> bytes, REnc encoding, Span<uint> to)
+    {
+        int count = 0;
+        bool anyByte = encoding.MaxLength == 1 && encoding != REnc.Ascii;
+        while (!bytes.IsEmpty)
+        {
+            int length = 1;
+            uint x = bytes[0];
+            if (x >= 0x80 && !anyByte)
+                if ((length = encoding.CharacterLength(bytes)) > 0)
+                    x = (uint)encoding.Code(bytes[..length].ToArray(), 0, length);
+                else
+                    (x, length) = (NoCharacter | x, 1);
+            to[count++] = x;
+            bytes = bytes[length..];
+        }
+        return count;
+    }
+
+    /// <summary>Those of a file's name, until the next call.</summary>
+    ReadOnlySpan<uint> CharactersOf(string name)
+    {
+        if (encoding == REnc.Utf8 || System.Text.Ascii.IsValid(name))
+        {
+            if (room.Length < name.Length)
+                room = new uint[name.Length];
+            int count = 0;
+            for (int i = 0; i < name.Length; i++)
+                room[count++] =
+                    !char.IsSurrogate(name[i]) ? name[i]
+                    : i + 1 < name.Length && char.IsSurrogatePair(name[i], name[i + 1]) ? (uint)char.ConvertToUtf32(name[i], name[++i])
+                    : NoCharacter | (byte)name[i]; // as RawText has them
+            return room.AsSpan(0, count);
+        }
+        var bytes = RawText.Bytes(name);
+        if (room.Length < bytes.Length)
+            room = new uint[bytes.Length];
+        return room.AsSpan(0, Characters(bytes, encoding, room));
+    }
+
     /// <summary>File.fnmatch, without braces.</summary>
-    public static bool Matches(string pattern, string name, int flags)
+    public static bool Matches(ReadOnlySpan<uint> pattern, ReadOnlySpan<uint> name, int flags)
     {
         int p = 0,
             s = 0;
@@ -253,9 +316,9 @@ sealed class Glob
             retryName = -1;
         while (true)
         {
-            if (string.CompareOrdinal(pattern, p, AnyDepth, 0, 3) == 0)
+            if (pattern[p..].StartsWith(AnyDepth))
             {
-                while (string.CompareOrdinal(pattern, p, AnyDepth, 0, 3) == 0)
+                while (pattern[p..].StartsWith(AnyDepth))
                     p += 3;
                 (retryPattern, retryName) = (p, s);
             }
@@ -284,7 +347,7 @@ sealed class Glob
     }
 
     /// <summary>Matches up to the end, or with FNM_PATHNAME to the next slash.</summary>
-    static bool MatchPart(string pattern, string name, int flags, ref int p, ref int s)
+    static bool MatchPart(ReadOnlySpan<uint> pattern, ReadOnlySpan<uint> name, int flags, ref int p, ref int s)
     {
         bool escapes = (flags & 1) == 0,
             byPart = (flags & 2) != 0,
@@ -292,26 +355,25 @@ sealed class Glob
         int retryPattern = -1,
             retryName = -1;
 
-        bool Ends(string text, int i) => i >= text.Length || byPart && text[i] == '/';
-        int Unescaped(int i) => escapes && i < pattern.Length && pattern[i] == '\\' ? i + 1 : i;
-        bool Equal(char a, char b) => a == b || fold && Fold(a) == Fold(b);
+        bool Ends(ReadOnlySpan<uint> text, int i) => i >= text.Length || byPart && text[i] == '/';
+        int Unescaped(ReadOnlySpan<uint> text, int i) => escapes && i < text.Length && text[i] == '\\' ? i + 1 : i;
 
         if ((flags & 4) == 0 && s < name.Length && name[s] == '.')
         {
-            int first = Unescaped(p);
+            int first = Unescaped(pattern, p);
             if (first >= pattern.Length || pattern[first] != '.')
                 return false;
         }
         while (true)
         {
-            switch (p < pattern.Length ? pattern[p] : '\0')
+            switch (p < pattern.Length ? pattern[p] : 0)
             {
                 case '*':
                     while (p < pattern.Length && pattern[p] == '*')
                         p++;
-                    if (Ends(pattern, Unescaped(p)))
+                    if (Ends(pattern, Unescaped(pattern, p)))
                     {
-                        p = Unescaped(p);
+                        p = Unescaped(pattern, p);
                         return true;
                     }
                     if (Ends(name, s))
@@ -322,7 +384,7 @@ sealed class Glob
                     return false;
                 case '?':
                     p++;
-                    s += char.IsHighSurrogate(name[s]) && s + 1 < name.Length ? 2 : 1;
+                    s++;
                     continue;
                 case '[' when Ends(name, s):
                     return false;
@@ -336,10 +398,11 @@ sealed class Glob
                     }
                     break;
                 default:
-                    p = Unescaped(p);
+                    p = Unescaped(pattern, p);
                     if (Ends(name, s))
                         return Ends(pattern, p);
-                    if (!Ends(pattern, p) && Equal(pattern[p], name[s]))
+                    // as in CRuby, a byte that is no character only matches in brackets
+                    if (!Ends(pattern, p) && pattern[p] < NoCharacter && (pattern[p] == name[s] || fold && Fold(pattern[p]) == Fold(name[s])))
                     {
                         p++;
                         s++;
@@ -355,10 +418,10 @@ sealed class Glob
     }
 
     /// <summary>Only ASCII letters have two cases here.</summary>
-    static char Fold(char x) => char.IsAsciiLetterLower(x) ? (char)(x - 32) : x;
+    static uint Fold(uint x) => x is >= 'a' and <= 'z' ? x - 32 : x;
 
     /// <returns>The place after the closing bracket, or -1 if the character is not in it.</returns>
-    static int MatchBracket(string pattern, int p, char c, bool escapes, bool fold)
+    static int MatchBracket(ReadOnlySpan<uint> pattern, int p, uint c, bool escapes, bool fold)
     {
         bool matched = false,
             negated = false;
@@ -373,7 +436,7 @@ sealed class Glob
                 p++;
             if (p >= pattern.Length)
                 return -1;
-            char low = pattern[p++],
+            uint low = pattern[p++],
                 high = low;
             if (p + 1 < pattern.Length && pattern[p] == '-' && pattern[p + 1] != ']')
             {
@@ -384,7 +447,8 @@ sealed class Glob
                     return -1;
                 high = pattern[p++];
             }
-            matched |= low <= c && c <= high || fold && Fold(low) <= Fold(c) && Fold(c) <= Fold(high);
+            // CRuby compares with both ends first, so that they match also if they are the wrong way round
+            matched |= c == low || c == high || low <= c && c <= high || fold && Fold(low) <= Fold(c) && Fold(c) <= Fold(high);
         }
         return p < pattern.Length && matched != negated ? p + 1 : -1;
     }

@@ -176,7 +176,8 @@ static class Program
         }
         catch (RubyOptions.Mistake e)
         {
-            Console.Error.WriteLine(e.Message);
+            using var errors = Console.OpenStandardError();
+            errors.Write(RT.BytesOf(e.Message + Environment.NewLine)); // names in it need not be UTF-8
             return 1;
         }
     }
@@ -214,8 +215,7 @@ static class Program
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            string problem = Directory.Exists(file) ? "Is a directory" : File.Exists(file) ? "Permission denied" : "No such file or directory";
-            throw new RubyOptions.Mistake($"{problem} -- {file}", "LoadError");
+            throw new RubyOptions.Mistake($"{RT.WhyUnreadable(file)} -- {file}", "LoadError");
         }
     }
 

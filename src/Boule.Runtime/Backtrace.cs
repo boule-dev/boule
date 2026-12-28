@@ -654,7 +654,7 @@ public static class Backtrace
         List<string> trace = null;
         for (var seen = new HashSet<RObject>(); e != null && seen.Add(e); e = RT.CauseOf(e))
         {
-            var known = RT.BacktraceOf(e)?.ToArray().Select(RT.ToS).ToList();
+            var known = RT.BacktraceOf(e)?.ToArray().Select(RT.Reported).ToList();
             if (trace != null && known != null && RT.EndsAtRescue(e))
                 Complete(known, trace);
             trace = known;
@@ -713,7 +713,7 @@ public static class Backtrace
             try
             {
                 if (RT.DetailedMessage(e, given) is { L: > 0 } text)
-                    return text.ToString();
+                    return RT.Reported(text);
             }
             catch (Exception) when (ended) // the program's own method failed
             { }
@@ -768,6 +768,9 @@ public static partial class RT
             return null;
         return TryStr(Send(e, "detailed_message", options));
     }
+
+    /// <summary>Text for a report, which <see cref="RawText"/> turns into the same bytes again.</summary>
+    internal static string Reported(Value v) => v.O is RString && ToStr(v) is var s && (s.Enc.Kind == REnc.Shape8.Utf8 || s.Enc == REnc.Binary || s.Enc == REnc.Ascii) ? RawText.Of(s) : ToS(v);
 
     static bool Highlight(RHash options, bool otherwise)
     {
