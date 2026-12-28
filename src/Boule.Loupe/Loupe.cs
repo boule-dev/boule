@@ -105,6 +105,24 @@ public sealed class CSet
 
     public CSet Fold() => fold ??= Folded();
 
+    /// <summary>The same for a class in brackets.</summary>
+    /// <param name="crossing">
+    /// The characters that also stand for those on the other side of the end of ASCII, such as s for U+017F. In CRuby those of \w and [[:ascii:]]
+    /// do not.
+    /// </param>
+    public CSet Fold(CSet crossing)
+    {
+        if (ReferenceEquals(crossing, this))
+            return Fold();
+        var wrong = new List<(int, int)>();
+        foreach (int c in crossingFolds)
+            if (!Has(c) && !RxP.Folds(c).Any(x => Has(x) && (x < 128 == c < 128 || crossing.Has(x))))
+                wrong.Add((c, c));
+        return wrong.Count == 0 ? Fold() : Fold().And(Of(wrong).Not());
+    }
+
+    static readonly int[] crossingFolds = ['K', 'k', 0x212A, 'S', 's', 0x17F];
+
     CSet Folded()
     {
         var o = Rs().ToList();
@@ -126,6 +144,7 @@ public sealed class CSet
         Word = Of([('0', '9'), ('a', 'z'), ('A', 'Z'), ('_', '_')]),
         Space = Of([(9, 13), (32, 32)]),
         Hex = Of([('0', '9'), ('a', 'f'), ('A', 'F')]),
+        None = Of([]),
         All = Of([(0, 0x10FFFF)]),
         NoNL = Of([(0, 9), (11, 0x10FFFF)]);
     public static CSet UWord => UnicodeProperties.Word;
@@ -297,6 +316,10 @@ sealed class RxP
             if (l.Count > 1)
                 foreach (var c in l)
                     d[c] = l.Where(z => z != c).ToArray();
+        // two characters for the same text, and letters of Unicode 17 that .NET may not know
+        (int, int)[] more = [(0x390, 0x1FD3), (0x3B0, 0x1FE3), (0xFB05, 0xFB06), (0xA7CE, 0xA7CF), (0xA7D2, 0xA7D3), (0xA7D4, 0xA7D5)];
+        foreach (var (one, other) in more.Concat(Enumerable.Range(0x16EA0, 25).Select(c => (c, c + 27))))
+            (d[one], d[other]) = ([other], [one]);
         return d;
     }
 
@@ -642,8 +665,10 @@ sealed class RxP
                 return new RAnc('$');
             case '[':
             {
-                var k = Cls();
-                return new RSet(ic ? k.Fold() : k);
+                var (k, crossing, not) = Cls();
+                if (ic)
+                    k = k.R is [var one, var same] && one == same && !not ? k.Fold() : k.Fold(crossing); // one character is a literal
+                return new RSet(not ? k.Not() : k);
             }
             case '(':
                 return Grp();
@@ -1044,17 +1069,20 @@ sealed class RxP
             neg = !neg;
         var name = Until('}');
         var c = UnicodeProperties.Find(name) ?? throw new RxError("invalid character property name {" + name + "}");
-        if (folded)
+        if (folded && c != UnicodeProperties.Ascii)
             c = c.Fold();
         return neg ? c.Not() : c;
     }
 
     /// <summary>A character class, after its first bracket. It reads what CRuby reads, also where that is surprising.</summary>
-    CSet Cls()
+    /// <returns>The characters, those of them that CSet.Fold is told of (only if case is ignored), and whether the class stands for all others</returns>
+    (CSet Set, CSet Crossing, bool Not) Cls()
     {
         bool neg = Eat('^');
-        CSet and = null; // what was before the last &&
+        CSet and = null, // what was before the last &&
+            crossingAnd = null;
         var set = new List<(int, int)>();
+        List<(int, int)> crossing = null; // null as long as it is the same as set
         var state = Place.Start;
         bool type = false; // the last item was a type such as \d
         int last = 0; // a character that may begin a range; it is not in the set yet
@@ -1064,6 +1092,15 @@ sealed class RxP
             if (!duplicate && set.Any(x => x.Item1 <= to && from <= x.Item2))
                 Duplicate();
             set.Add((from, to));
+            crossing?.Add((from, to));
+        }
+
+        void AddSet(CSet c, CSet crosses)
+        {
+            if (ic && crosses != c)
+                crossing ??= [.. set];
+            set.AddRange(c.Rs());
+            crossing?.AddRange(crosses.Rs());
         }
 
         void Duplicate()
@@ -1092,7 +1129,7 @@ sealed class RxP
             type = false;
         }
 
-        void Many(CSet c)
+        void Many(CSet c, bool crosses = true)
         {
             if (state == Place.Range)
                 throw new RxError("char-class value at end of range");
@@ -1101,7 +1138,7 @@ sealed class RxP
                 Add(last, last);
             if (!duplicate && ranges.Any(x => x.Item1 < 128 && set.Any(y => y.Item1 <= Math.Min(x.Item2, 127) && x.Item1 <= y.Item2)))
                 Duplicate();
-            set.AddRange(ranges);
+            AddSet(c, crosses ? c : CSet.None);
             state = Place.Item;
             type = true;
         }
@@ -1150,7 +1187,7 @@ sealed class RxP
                         if (range == 'a')
                             known = known.InAscii();
                         p = close + 2;
-                        Many(not ? known.Not() : known);
+                        Many(not ? known.Not() : known, range != 'a' && name is not ("word" or "ascii"));
                         break;
                     }
                     if (name.Length <= 20 && !name.Contains(':'))
@@ -1159,21 +1196,25 @@ sealed class RxP
                     One('[');
                     break;
                 case '[':
-                    set.AddRange(Cls().Rs());
+                    var (inner, innerCrossing, others) = Cls();
+                    if (others)
+                        (inner, innerCrossing) = (inner.Not(), innerCrossing.Not());
+                    AddSet(inner, innerCrossing);
                     break;
                 case '&' when Eat('&'):
                     if (state == Place.Item && !type)
                         Add(last, last);
-                    and = and == null ? CSet.Of(set) : and.And(CSet.Of(set));
+                    (and, crossingAnd) = Both();
                     set.Clear();
+                    crossing = null;
                     state = Place.Start;
                     break;
                 case '\\':
                     int d = p < s.Length ? s[p++] : throw new RxError("too short escape sequence");
                     if (d is 'd' or 'D' or 'w' or 'W' or 's' or 'S' or 'h' or 'H')
-                        Many(Type(d));
+                        Many(Type(d), d is not ('w' or 'W'));
                     else if (d is 'p' or 'P' && Property(d) is { } property)
-                        Many(property);
+                        Many(property, property != UnicodeProperties.Ascii && property != UnicodeProperties.Ascii.Not());
                     else if (d == 'u' && Pk() == '{')
                         foreach (int x in UnicodeList())
                             One(x);
@@ -1187,10 +1228,19 @@ sealed class RxP
         }
         if (state == Place.Item && !type)
             Add(last, last);
-        var r = CSet.Of(set);
-        if (and != null)
-            r = and.And(r);
-        return neg ? (ic ? r.Fold() : r).Not() : r;
+        var (r, crossingR) = Both();
+        return (r, crossingR, neg);
+
+        // everything so far
+        (CSet, CSet) Both()
+        {
+            var a = CSet.Of(set);
+            var b = crossing == null ? a : CSet.Of(crossing);
+            if (and == null)
+                return (a, b);
+            var all = and.And(a);
+            return (all, crossingAnd == and && a == b ? all : crossingAnd.And(b));
+        }
     }
 
     /// <summary>Where the :] of a [: is, or 0</summary>

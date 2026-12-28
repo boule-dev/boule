@@ -37,3 +37,12 @@ class U; def to_regexp = /x/i; end; t { Regexp.union(U.new) }; t { Regexp.union(
 s = "a" * 100_000 + "c"
 [/a*(?:(?=a*)a)*b/, /a*(?:(?<=a)a*)*b/, /a*(?:(?!a*b)a*)*b/, /a*(?:(?>a*)c)*b/, /(?:a(?=a*c))*c\z/, /(?>a*)b|(?:a++)b/, /(?:(?!a*b)a)*c/, /(?>(?:a|b|aa)*)d|c/, /\Aa*?(?=a{2,5}c)/].each { |r| m = r.match(s); p r, m&.byteoffset(0) }
 p [/a/, /(a)\1/, /a*(?:(?=a*)a)*b/, /a*(?:(?>a)a*)*b/, /(?<a>a)\g<a>/, /(?~ab)/, /(?>(a|b)*)/, /(a)?(?(1)b|c)/].map { Regexp.linear_time?(it) }
+### regexp_mark_properties
+t = (0..0xffff).reject { |c| (0xd800..0xdfff) === c }.pack("U*") + "\u{1D165}"
+%w[M m Mark Mn mn Mc Me Combining_Mark].each { |n| p [n, t.scan(/\p{#{n}}/).size, t.scan(/[\P{#{n}}]/).size, t[/\p{#{n}}/]] }
+p "a>" =~ /[\p{M}&&[^b]]/, "a>" =~ /[-[:alnum:]._[\p{M}&&[^[:alpha:]]]\u00B7\u0387]*>/, "b>" =~ /[a[\p{M}&&[^b]]]/, "e\u0301x"[/\p{L}\p{M}*/], "e\u0301x"[/[[a-z]&&[^x]][\p{Mn}&&[^b]]/]
+### regexp_sets_without_case
+t = ((0..0x24F).to_a + (0x390..0x3ff).to_a + (0x1fd0..0x1fe4).to_a + [0x212A, 0xA7D2, 0xA7D3, 0x16EA0, 0x16EBB]).pack("U*").reverse
+['[\w]', '[\W]', '[^\W]', '[[:ascii:]]', '[^[:ascii:]]', '[[:^ascii:]]', '\p{ASCII}', '\P{ASCII}', '[\p{ASCII}]', '[[:word:]]', '[[:alpha:]]', '[s\w]', '[\u017f]', '[\u017f\w]', '[k&&\w]', '[kx&&\w]', '[ks&&[:lower:]]',
+  '[^[^s\w]]', '[a[^\w]]', '[[^k]&&\w]', '[[^a-z]]', '[^[^a-z]]', '[[a-z]&&[^b]]', '[[^A-Y]&&[a-z]]', '[a-z&&[^\W]&&[k-s]]', '(?a:[[:alpha:]])', '(?u:[\w&&[^s]])', '[\u0390]', '\u1fe3', '[\ua7d2\u{16ebb}]', '[\u212a[:digit:]]'].each { |s|
+  a = t.scan(/#{s}/i); p [s, a.size, a.sum(&:ord), a.grep(/[\u017f\u212a]/)] }

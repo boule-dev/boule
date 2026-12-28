@@ -73,6 +73,8 @@ static class UnicodeProperties
 
     public static CSet Word => At(WordSet);
 
+    public static CSet Ascii => field ??= Find("ascii");
+
     /// <summary>Case, spaces, hyphens and underscores do not matter. Null for a name that does not exist.</summary>
     public static CSet Find(string name)
     {
