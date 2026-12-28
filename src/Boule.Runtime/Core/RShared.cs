@@ -15,12 +15,6 @@ namespace Boule.Runtime;
 /// </summary>
 public abstract class RShared(RClass c) : RBasic(c)
 {
-    // Only RString uses these three. They are here because they fit between Frozen and the version; in RString itself they would make
-    // every string 8 bytes larger.
-    private protected byte encoding,
-        flags;
-    private protected bool shared;
-
     int version; // odd while a thread is changing the contents. Stays 0 as long as there is one thread
 
     public readonly ref struct Holder

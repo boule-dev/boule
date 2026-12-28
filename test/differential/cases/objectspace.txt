@@ -217,13 +217,13 @@ class Two
   def initialize = (@a, @b = 1, 2)
 end
 wrong = 3000.times.count do |i|
-  o = i.even? ? Two.new : Object.new
+  o = [Two.new, Object.new, +"text", [1, 2], { 1 => 2 }, proc { }][i % 6]
   start = Queue.new
   ask = 4.times.map { Thread.new { start.pop; o.object_id } }
   freeze = 2.times.map { Thread.new { start.pop; o.freeze; o.frozen? } }
   6.times { start << 1 }
   ids = ask.map(&:value).push(o.object_id)
-  ids.uniq.size != 1 || !freeze.all?(&:value) || !o.frozen? || (i.even? && [o.a, o.b] != [1, 2])
+  ids.uniq.size != 1 || !freeze.all?(&:value) || !o.frozen? || (i % 6 == 0 && [o.a, o.b] != [1, 2]) || (i % 6 == 2 && o != "text")
 end
 p wrong
 ### object_ids_of_values

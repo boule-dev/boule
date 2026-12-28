@@ -21,7 +21,30 @@ public class RBasic
     /// of the object says which, but comparing this with a shape needs no look at the type.
     /// </summary>
     internal object Content;
+
+    // One word of 8 bytes, at the same place in all objects: the number that RT.IdOf gives, 0 if nobody has asked, and the two bytes after it. See Word.
+#pragma warning disable CS0169, IDE0051
+    uint id;
+    readonly ushort idToo;
+#pragma warning restore CS0169, IDE0051
     public bool Frozen;
+
+    /// <summary>For what a type has to know about its objects. It is there anyway, so a type with little needs no field, which would take 8 bytes more.</summary>
+    private protected byte Small;
+
+    /// <summary>
+    /// The number is the lower 48 bits, as on all processors that Boule runs on. Other threads may freeze the object at any time, so write the word only
+    /// with CompareExchange.
+    /// </summary>
+    internal ref ulong Word => ref Unsafe.As<uint, ulong>(ref id);
+
+    /// <summary>For a copy that nobody else knows yet.</summary>
+    private protected void ForgetId() => Word &= ~RT.IdBits;
+
+    private protected bool Has(byte mark) => (Small & mark) != 0;
+
+    /// <summary>Only while no other thread can do the same.</summary>
+    private protected void Mark(byte mark, bool on) => Small = (byte)(on ? Small | mark : Small & ~mark);
 
     public RBasic() { }
 
@@ -197,13 +220,6 @@ public partial class RObject : RBasic
         Shape = Shape.Root;
     }
 
-    // The 48 bits that RT.WordOf reads and writes. They use the 6 bytes after Frozen and Inside that are empty otherwise, so objects are not larger for
-    // them. .NET puts the smaller ones of such fields first, and that has to be so: together they have to fill the word.
-#pragma warning disable CS0169, IDE0051
-    readonly ushort id;
-    readonly uint idToo;
-#pragma warning restore CS0169, IDE0051
-
     /// <summary>The bytes that it has outside of .NET, such as a struct of C.</summary>
     public virtual long SizeOutside => 0;
 
@@ -242,10 +258,12 @@ public sealed class RSymbol : RBasic
         Name = n;
         Text = NameText.Of(n);
         Frozen = true;
-        RunsCode = RT.RunsCode(n);
+        Mark(IsRunsCode, RT.RunsCode(n));
     }
 
-    internal readonly bool RunsCode; // see RT.RunsCode
+    const byte IsRunsCode = 1;
+
+    internal bool RunsCode => Has(IsRunsCode); // see RT.RunsCode
 
     RString shown;
 
@@ -372,10 +390,21 @@ public sealed class RRange : RBasic
 {
     public Value A,
         B;
-    public bool Ex;
+    const byte IsEx = 1,
+        IsReady = 2;
+
+    public bool Ex
+    {
+        get => Has(IsEx);
+        set => Mark(IsEx, value);
+    }
 
     /// <summary>Has its ends. Only one made by `allocate` lacks them at first; afterwards they never change.</summary>
-    internal bool Ready;
+    internal bool Ready
+    {
+        get => Has(IsReady);
+        set => Mark(IsReady, value);
+    }
 
     public RRange(Value a, Value b, bool e)
         : base(CRange)
@@ -1257,7 +1286,12 @@ public abstract class Proc : RBasic
 
     protected static Value At(Value[] a, int i) => i < a.Length ? a[i] : Nil;
 
-    public Proc CloneP() => (Proc)MemberwiseClone();
+    public Proc CloneP()
+    {
+        var copy = (Proc)MemberwiseClone();
+        copy.ForgetId();
+        return copy;
+    }
 }
 
 [StackTraceHidden]

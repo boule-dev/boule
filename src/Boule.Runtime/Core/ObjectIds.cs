@@ -10,7 +10,7 @@ public static partial class RT
 
     /// <summary>
     /// The most numbers that a thread takes at once. If each object took one from lastId, threads that ask for many would wait for each other. A thread
-    /// starts with one and takes twice as many each time, so that many short threads do not use up the numbers that RObject has room for.
+    /// starts with one and takes twice as many each time, so that many short threads do not use up the numbers that RBasic has room for.
     /// </summary>
     const int MostIdsAtOnce = 256;
 
@@ -32,47 +32,35 @@ public static partial class RT
         return nextId++;
     }
 
-    /// <summary>
-    /// The numbers of what is no RObject. Strings and Hashes would all be larger with a field for it, and few are ever asked. Also those of objects that
-    /// came after the numbers that RObject has room for.
-    /// </summary>
-    static readonly ConditionalWeakTable<RBasic, StrongBox<long>> otherIds = new();
+    /// <summary>The part of RBasic.Word with the number.</summary>
+    internal const ulong IdBits = (1ul << 48) - 1;
 
-    /// <summary>Instead of a number in RObject: look into the table.</summary>
-    const ulong Elsewhere = (1ul << 48) - 1;
+    /// <summary>Instead of a number there: look into the table.</summary>
+    const ulong Elsewhere = IdBits;
 
-    /// <summary>
-    /// The 8 bytes with Frozen (the lowest, as on all processors that Boule runs on), Inside and the 48 bits of the number, 0 if nobody has asked.
-    /// Another thread may freeze the object at any time, so change the word only with CompareExchange.
-    /// </summary>
-    static ref ulong WordOf(RObject o) => ref Unsafe.As<bool, ulong>(ref o.Frozen);
+    /// <summary>The numbers of objects that came after those that the word has room for. That takes years, but no two may ever be the same.</summary>
+    static readonly ConditionalWeakTable<RBasic, StrongBox<long>> laterIds = new();
 
     /// <summary>The object_id of anything but a number, nil, true and false. As in CRuby, an object gets one when somebody asks.</summary>
     internal static long IdOf(RBasic o) => NumberOf(o) * 8;
 
-    static long NumberOf(RBasic o) =>
-        o is RObject x
-            ? Volatile.Read(ref WordOf(x)) >> 16 is not (0 or Elsewhere) and var id ? (long)id : FirstNumberOf(x)
-            : NumberElsewhere(o);
+    static long NumberOf(RBasic o) => (Volatile.Read(ref o.Word) & IdBits) is not (0 or Elsewhere) and var id ? (long)id : FirstNumberOf(o);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    static long FirstNumberOf(RObject o)
+    static long FirstNumberOf(RBasic o)
     {
-        ref ulong word = ref WordOf(o);
+        ref ulong word = ref o.Word;
         ulong now = Volatile.Read(ref word),
             mine = 0;
-        while (now >> 16 == 0) // else another thread has set it by now
+        while ((now & IdBits) == 0) // else another thread has set it by now
         {
             if (mine == 0)
                 mine = Math.Min((ulong)NewNumber(), Elsewhere);
-            ulong wanted = now | mine << 16,
-                before = Interlocked.CompareExchange(ref word, wanted, now);
-            now = before == now ? wanted : before;
+            ulong before = Interlocked.CompareExchange(ref word, now | mine, now);
+            now = before == now ? now | mine : before;
         }
-        return now >> 16 is not Elsewhere and var id ? (long)id : NumberElsewhere(o);
+        return (now & IdBits) is not Elsewhere and var id ? (long)id : laterIds.GetValue(o, static _ => new(NewNumber())).Value;
     }
-
-    static long NumberElsewhere(RBasic o) => otherIds.GetValue(o, static _ => new(NewNumber())).Value;
 
     /// <summary>Not a real address, but different for each object, and it looks like one: those of objects made one after the other have little in common.</summary>
     internal static string AddressOf(RBasic o)
