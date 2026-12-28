@@ -1698,12 +1698,6 @@ public static partial class RT
                 return freeze.O == FalseO && s.O is not (null or RClass)
                     ? throw Err(CArgumentError, $"can't unfreeze {Named(s)}")
                     : d;
-            // singleton methods and extended modules come along
-            if (s.O.Class is { IsSing: true, Unasked: false } && s.O is not RClass)
-            {
-                CopyMembers(s.O.Class, Sing(d));
-                Invalidate(null);
-            }
             d.O.Frozen = freeze.IsNil ? s.O.Frozen && s.O is not RString { Locked: true } : Truthy(freeze);
             if (d.O.Class is { IsSing: true } single && single.Attached == d.O)
                 single.Frozen = d.O.Frozen;
