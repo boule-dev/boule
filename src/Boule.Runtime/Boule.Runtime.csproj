@@ -23,4 +23,5 @@
     </ItemGroup>
     <WriteLinesToFile File="$(BuildInfoFile)" Lines="@(BuildInfoLine)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
+  <Import Project="../../eng/KeepFrames/KeepFrames.targets" />
 </Project>

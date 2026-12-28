@@ -189,7 +189,7 @@ public static partial class RT
         Place.Range(r.A.IsNil ? 0 : ToLong(r.A), r.B.IsNil ? -1 : ToLong(r.B), r.Ex && !r.B.IsNil);
 
     /// <summary>Defines a method with min to max arguments; max -1 means any number.</summary>
-    internal static void DA(RClass c, string n, int min, int max, FN f) => DefOwn(c, n, new BiA(min, max, f));
+    internal static void DA(RClass c, string n, int min, int max, FN f, [CallerMemberName] string by = null) => DefOwn(c, n, new BiA(min, max, f), by);
 
     sealed class BiA : Code
     {
@@ -197,6 +197,7 @@ public static partial class RT
             max;
         readonly FN f;
         private protected override object Function => f;
+        internal override Delegate Frame => f;
         public bool wantsHash; // a trailing object with to_hash counts as options
 
         public BiA(int min, int max, FN f)
@@ -206,21 +207,28 @@ public static partial class RT
             MaxArgs = max;
         }
 
+        // Small, as it is compiled each time a program starts
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
         {
+            Prepare(ref a);
+            return f(s, b, a);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void Prepare(ref Value[] a)
+        {
             if (a.Length < min || max >= 0 && a.Length > max)
-            {
                 // an empty **hash does not count
-                if (a.Length > 0 && a[^1].O is RHash { IsKw: true, Count: 0 })
-                    return CallN(s, b, a[..^1]);
-                throw ArgErr(
-                    a.Length,
-                    max < 0 ? $"{min}+"
-                        : min == max ? min
-                        : $"{min}..{max}"
-                );
-            }
+                a = a is [.. var others, { O: RHash { IsKw: true, Count: 0 } }] && others.Length >= min && (max < 0 || others.Length <= max)
+                    ? others
+                    : throw WrongCount(
+                        this,
+                        a is [.., { O: RHash { IsKw: true, Count: 0 } }] ? a.Length - 1 : a.Length,
+                        max < 0 ? $"{min}+"
+                            : min == max ? min
+                            : $"{min}..{max}"
+                    );
             if (a.Length > 0 && a[^1].O is RHash h)
                 h.IsKw = false;
             else if (
@@ -230,15 +238,16 @@ public static partial class RT
                 && TryHash(a[^1]) is { } o
             )
                 a = [.. a[..^1], o];
-            return f(s, b, a);
         }
     }
 
     /// <summary>Defines a method that tells keywords from a Hash as the last argument, with the function Keywords.</summary>
-    static void DK(RClass c, string n, FN f) => Def(c, n, new BiK(f));
+    static void DK(RClass c, string n, FN f, [CallerMemberName] string by = null) => DefOwn(c, n, new BiK(f), by);
 
     sealed class BiK(FN f) : Code
     {
+        internal override Delegate Frame => f;
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a) => f(s, b, a);
     }

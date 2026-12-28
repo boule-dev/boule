@@ -123,6 +123,7 @@ parts=%w[% %% % % % 1 2 $ * . 0 - + # d s x f c p < > a b { } e g u i z]+[" ","\
 args=[[],[1],[1,2],[1,2.5,"abc"],[{a: 1}],[{a: "x", b: 2}],[nil],[-3,4],["abc","def"],[Hash.new(7)],[Hash.new{|h,k| nil}],[Hash.new{|h,k| k.to_s}],[65],[1,[2]]]
 600.times{|i|
  f=Array.new(1+R.rand(5)){parts[R.rand(parts.size)]}.join
+ nil while f.sub!(/%(<\w>|[^a-z%あ])*\Kあ/,"") # CRuby shows its first byte, and that differs on arm64
  a=args[R.rand(args.size)]
  r=begin; sprintf(f,*a).inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end
  puts "#{f.inspect} #{a.inspect}: #{r}"

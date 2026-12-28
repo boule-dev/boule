@@ -338,7 +338,8 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
   Three things differ from CRuby on purpose: `with_index`, `with_object` and the like with a block work on a `Chain` and a `Product`, where CRuby raises
   TypeError; the `size` of a method without a block, such as `chain.map.size`, is known there, where CRuby has nil or raises TypeError; and
   `Enumerator.produce({a: 1})` starts with that Hash, which CRuby takes for keywords.
-- A C# method that should show up in backtraces is a class with `[BuiltinFrame("Hash#fetch")]`, whose `Call*` are not inlined.
+- C# methods show up in backtraces: those made with `D0`, `DN` and the like through their lambda (`BuiltinFrames`), so it must be written in the call.
+  One that is a class of its own needs `[BuiltinFrame("Hash#fetch")]`, and its `Call*` must not be inlined.
 - The fields of a Struct are the first slots of its object, in front of the instance variables, so reading one costs no lookup.
   `StructFields` describes them for all objects of a class.
 - Arguments go through `Convert.cs` (`ToLong`, `ToStr`, `ToAry`...), which implements `to_int`, `to_str` and `to_ary` with Ruby's
@@ -749,6 +750,12 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
   matters for speed. Of ten benchmarks only a loop around a nearly empty block got slower (11.9 to 16.3 ms).
 - The `Call*` and `ACall*` methods of builtin methods are `NoInlining` too: if the JIT inlines one that raises or calls something else, the
   Ruby method that calls it loses its place. `test/hosting/InliningTests.cs` checks this.
+- The lambda of a builtin method has a frame, whose C# method tells which Ruby method it is. `BuiltinFrames` looks that up when a program asks for a
+  backtrace. .NET would inline a frequent lambda, or end it with a jump to the last method it calls, but does neither with `NoInlining`. So
+  `eng/KeepFrames` sets that flag in the compiled assemblies, for all lambdas and local functions with the parameters of a Ruby method. If one lambda makes several methods, as in
+  a loop with a variable for the name, the stack does not tell which, and there is no line for it.
+- Where the source does not tell the class of a method, as with a `def` in a block or in code for `module_eval`, the `def` notes it when it runs
+  (`MethodPlaces`). If it runs for several classes, the backtrace has only the name of the method.
 - A block or a method that is part of another method (see "Loops" and "Small methods") has no frame of its own. The table also tells from which offset on the code belongs to which block, so
   Ruby backtraces show `block in foo` and `Array#each` all the same. .NET stack traces do not.
 - `raise` does not walk the stack unless some loaded source mentions `backtrace`, `backtrace_locations`, `full_message` or `$@`.

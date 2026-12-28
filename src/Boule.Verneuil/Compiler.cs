@@ -292,7 +292,7 @@ public sealed class Compiler
         unit = copy;
         Walk(copy, null);
         unit = outer;
-        Sc[copy].Label = method.Label;
+        (Sc[copy].Label, Sc[copy].Place) = (method.Label, method.Place);
         if (method.File == File)
             return;
         void Search(Node n)
@@ -424,7 +424,7 @@ public sealed class Compiler
     internal TypeBuilder TopT;
 
     /// <summary>Compiles a method into a DLL, once for both variants of the code around it, and returns the name of its class.</summary>
-    internal string SubUnit(DefNode d, string label)
+    internal string SubUnit(DefNode d, string label, string place)
     {
         if (!subUnits.TryGetValue(d, out var name))
         {
@@ -435,6 +435,7 @@ public sealed class Compiler
                 mod = mod,
                 unit = d,
                 unitLabel = label,
+                unitPlace = place,
                 save = save,
                 debug = debug,
                 exact = exact,
@@ -450,7 +451,7 @@ public sealed class Compiler
 
     readonly Dictionary<DefNode, string> subUnits = new();
 
-    public static Code CompileUnit(Compiler from, DefNode d, string label, bool refined)
+    public static Code CompileUnit(Compiler from, DefNode d, string label, string place, bool refined)
     {
         lock (typeof(Compiler))
         {
@@ -462,6 +463,7 @@ public sealed class Compiler
                 mod = from.mod,
                 unit = d,
                 unitLabel = label,
+                unitPlace = place,
                 Refined = refined,
                 ScopedBlocks = from.ScopedBlocks,
                 KeepsAll = from.KeepsAll,
@@ -1472,7 +1474,7 @@ public sealed class Compiler
 
     // by reference: a TypeBuilder's hash code changes once the type is created
     readonly Dictionary<TypeBuilder, FrameInfo> frames = new(ReferenceEqualityComparer.Instance);
-    string unitLabel;
+    string unitLabel, unitPlace;
 
     /// <summary>The name CRuby shows for a scope in a backtrace.</summary>
     internal static string Label(Scope s)
@@ -1482,7 +1484,7 @@ public sealed class Compiler
         for (; s.Block && s.P != null; s = s.P)
             if (s.N is not ProgramNode)
                 blocks += s.N is PostExecutionNode ? 2 : 1; // CRuby has one more around the body of END
-        var name = s.Label
+        return Label(s.Label
             ?? s.N switch
             {
                 ClassNode c => $"<class:{c.name}>",
@@ -1490,13 +1492,60 @@ public sealed class Compiler
                 SingletonClassNode => "singleton class",
                 DefNode d => d.name,
                 _ => "<main>",
-            };
-        return blocks switch
+            }, blocks);
+    }
+
+    static string Label(string name, int blocks) =>
+        blocks switch
         {
             0 => name,
             1 => "block in " + name,
             _ => $"block ({blocks} levels) in {name}",
         };
+
+    /// <summary>The same with what finds the class of the method when the program runs, if the source does not tell.</summary>
+    internal static string FrameLabel(Scope s)
+    {
+        var label = Label(s);
+        while (s.Block && s.P != null)
+            s = s.P;
+        return MethodPlaces.Join(label, s.Place);
+    }
+
+    /// <summary>What a method is known by when it runs, if only then its class is certain. Else null.</summary>
+    internal string PlaceOf(DefNode d, Scope s) =>
+        File == FrameInfo.Prelude || IsCertain(d, s) ? null : PlaceOf(d, File, save != null);
+
+    // A DLL has the files and their positions. In memory the same file can come again with other methods, such as code for module_eval.
+    internal static string PlaceOf(DefNode d, string file, bool saved) =>
+        saved ? $"{file}:{d.Start}" : places.GetValue(d, _ => "~" + Interlocked.Increment(ref placesMade));
+
+    static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DefNode, string> places = new();
+    static int placesMade;
+
+    /// <summary>Whether DefLabel knows the class: the names of classes around the method are written down up to the whole file.</summary>
+    internal static bool IsCertain(DefNode d, Scope s)
+    {
+        if (d.receiver is not (null or SelfNode))
+            return false;
+        for (bool first = true; s != null; s = s.P, first = false)
+            switch (s.N)
+            {
+                case ClassNode { constant_path: ConstantPathNode { parent: null } }:
+                case ModuleNode { constant_path: ConstantPathNode { parent: null } }:
+                    return true;
+                case ClassNode { constant_path: ConstantReadNode }:
+                case ModuleNode { constant_path: ConstantReadNode }:
+                case SingletonClassNode { expression: SelfNode } when first && d.receiver == null:
+                    break;
+                case ClassNode or ModuleNode: // its first part can be anywhere
+                    return s.P is { N: ProgramNode, Block: false };
+                case ProgramNode:
+                    return !s.Block;
+                default:
+                    return false;
+            }
+        return true;
     }
 
     /// <summary>"Foo::Bar#baz", as far as the source says. A def inside a block only knows its own name.</summary>
@@ -1506,7 +1555,7 @@ public sealed class Compiler
         bool single = d.receiver is SelfNode;
         if (d.receiver is not (null or SelfNode) || s.Block)
             return d.name;
-        for (var q = s; q != null; q = q.P)
+        for (var q = s; q != null && !(path.Count > 0 && path[^1].StartsWith("::")); q = q.P)
             switch (q.N)
             {
                 case ClassNode c:
@@ -1522,15 +1571,17 @@ public sealed class Compiler
                 case DefNode:
                     return d.name;
             }
+        if (single && path.Count == 0) // of the main object
+            return d.name;
         path.Reverse();
-        return (path.Count == 0 ? "Object" : string.Join("::", path))
+        return (path.Count == 0 ? "Object" : string.Join("::", path).TrimStart(':'))
             + (single ? "." : "#")
             + d.name;
     }
 
     static string PathName(Node n) =>
         n is ConstantPathNode p
-            ? (p.parent == null ? "" : PathName(p.parent) + "::") + p.name
+            ? (p.parent == null ? "" : PathName(p.parent)) + "::" + p.name
             : (n as ConstantReadNode)?.name ?? "?";
 
     Scope New(Node x, Scope p, bool b)
@@ -1546,6 +1597,10 @@ public sealed class Compiler
             Label =
                 x == unit ? unitLabel
                 : x is DefNode d ? DefLabel(d, p)
+                : null,
+            Place =
+                x == unit ? unitPlace
+                : x is DefNode method ? PlaceOf(method, p)
                 : null,
         };
     }
@@ -1717,7 +1772,7 @@ public sealed class Compiler
             new Fn(this, new(mb.GetILGenerator()), false, s, ef).ReturnCell(home);
         }
         var info = (
-            label,
+            FrameLabel(s),
             File == FrameInfo.Prelude
                 ? FrameInfo.Encode([], [])
                 : FrameInfo.Encode(tables[0], tables[1], blocks, starts[0], starts[1])
@@ -1746,6 +1801,7 @@ public sealed class Compiler
             frames[t] = new FrameInfo(File, info.Item1, info.Item2)
             {
                 InEval = B != null,
+                EvaluatedIn = B == null ? null : Backtrace.ProgramOf(B.Home),
                 EvaluatedBy = node is ProgramNode ? via : null,
                 Signature = signature,
             };
@@ -2002,6 +2058,14 @@ sealed partial class Fn
     void R(string n) => g.Emit(Call, Compiler.R(n));
 
     void Nl() => R("get_Nil");
+
+    void Placed(string place)
+    {
+        if (place == null)
+            return;
+        Str(place);
+        R("Placed");
+    }
 
     void I(int i) => g.Emit(Ldc_I4, i);
 
@@ -3257,11 +3321,12 @@ sealed partial class Fn
                 // import_methods can take it from a module, and then its calls must see refinements
                 bool importable = C.Saving && x.receiver == null && C.File != FrameInfo.Prelude && (s.Block || s.N is ModuleNode);
                 LocalBuilder rv = x.receiver != null ? ET(x.receiver) : null;
+                var place = C.PlaceOf(x, s);
                 if (C.Lazy)
-                    K(new AstUnit(C, x, Compiler.DefLabel(x, s), C.IsRefined(x)));
+                    K(new AstUnit(C, x, Compiler.DefLabel(x, s), place, C.IsRefined(x)));
                 else
                 {
-                    Str(C.SubUnit(x, Compiler.DefLabel(x, s)));
+                    Str(C.SubUnit(x, Compiler.DefLabel(x, s), place));
                     g.Emit(Ldtoken, C.KT);
                     I(
                         !importable ? SavedUnit.NotImportable
@@ -3284,6 +3349,7 @@ sealed partial class Fn
                             typeof(int)
                         )
                 );
+                Placed(place);
                 Home();
                 if (rv != null)
                 {
@@ -3312,6 +3378,7 @@ sealed partial class Fn
                     var rv = ET(x.receiver);
                     g.Emit(Newobj, c);
                     Ar(x.parameters);
+                    Placed(C.PlaceOf(x, s));
                     Home();
                     L(rv);
                     Str(x.name);
@@ -3322,6 +3389,7 @@ sealed partial class Fn
                 {
                     g.Emit(Newobj, c);
                     Ar(x.parameters);
+                    Placed(C.PlaceOf(x, s));
                     Home();
                     if (s.Block)
                         g.Emit(Ldarg_0);
@@ -6999,14 +7067,14 @@ sealed partial class Fn
 }
 
 /// <summary>A def that has been parsed but not yet compiled.</summary>
-public sealed class AstUnit(Compiler compiler, DefNode def, string label, bool refined) : LazyUnit
+public sealed class AstUnit(Compiler compiler, DefNode def, string label, string place, bool refined) : LazyUnit
 {
-    protected override Code Load() => Compiler.CompileUnit(compiler, def, label, refined);
+    protected override Code Load() => Compiler.CompileUnit(compiler, def, label, place, refined);
 
     protected override Signature Signature =>
         compiler.File == FrameInfo.Prelude ? null : new(compiler.File, def.Line, Compiler.WordsOf(def));
 
-    protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, true);
+    protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, place, true);
 }
 
 /// <summary>The block of a call that has become a loop, not yet compiled.</summary>
@@ -7043,7 +7111,7 @@ public sealed class CompilerHost : ICompilerHost
         }
         var root = Loader.Parse(source, file, line, known: true, types: Compiler.ChecksTypes(file));
         Search(root);
-        return new AstUnit(new Compiler { File = file, enc = root.Encoding }, found, label, true);
+        return new AstUnit(new Compiler { File = file, enc = root.Encoding }, found, label, null, true);
     }
 
     public Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep)

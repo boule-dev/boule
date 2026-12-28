@@ -25,4 +25,5 @@
       <None Include="@(GemFile)" CopyToOutputDirectory="PreserveNewest" Link="%(RecursiveDir)%(Filename)%(Extension)" />
     </ItemGroup>
   </Target>
+  <Import Project="../../eng/KeepFrames/KeepFrames.targets" />
 </Project>

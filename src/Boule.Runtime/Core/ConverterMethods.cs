@@ -384,7 +384,7 @@ public static partial class RT
         D0(c, "convpath", s => ConversionPath(Initialized(s)));
         D0(c, "source_encoding", s => Initialized(s) != null && ((ConverterObj)s.O).From is { } e ? e : Nil);
         D0(c, "destination_encoding", s => Initialized(s) != null && ((ConverterObj)s.O).To is { } e ? e : Nil);
-        DK(c, "primitive_convert", PrimitiveConvert);
+        DK(c, "primitive_convert", (s, b, a) => PrimitiveConvert(s, b, a));
         D1(c, "convert", (s, a) => ConvertPart(s, ToStr(a).Sp.ToArray(), ConversionFlags.PartialInput, ConversionResult.source_buffer_empty));
         D0(c, "finish", s => ConvertPart(s, [], 0, ConversionResult.finished));
         D0(c, "primitive_errinfo", s =>
