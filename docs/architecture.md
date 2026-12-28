@@ -20,7 +20,7 @@ code that changes bytes in place must check `RString.Shared`. Objects store inst
 Every object has a class and one more reference, `RBasic.Content`: the shape of an `RObject`, the array of a string, Array or Hash. An
 instance variable site can therefore compare it with the shape it knows without looking at the type first.
 
-The next 8 bytes are one word (`RBasic.Word`), at the same place in all objects: 47 bits with the number for `object_id`, one for [`KnownShareable`](#sharing-between-ractors), `Frozen`, and a byte for what a
+The next 8 bytes are one word (`RBasic.Word`), at the same place in all objects: 47 bits with the number for `object_id`, one for [`KnownShareable`](#ractors), `Frozen`, and a byte for what a
 type has to know, such as the slots of an `RObject`. An object gets a number when somebody asks, from a counter of which each thread takes some at once. The
 number is written with a compare-and-swap of the word, as another thread may freeze the object. `LayoutTests` checks the places and the sizes of the objects.
 
@@ -132,9 +132,10 @@ A String (`RString`) is an `RShared`, too, but most methods read it as a whole, 
   was only read once does not get it, or a buffer that is appended to and searched in turns would be examined from the start each time.
 - With more threads a call takes about 10 to 50 ns longer, `<<` 25 ns. With one it takes as long as without all this, give or take 2 ns.
 
-### Sharing between Ractors
+### Ractors
 
-What several threads can use without one of them seeing changes of another.
+A `RactorObj` is a thread (`Leader`) with a mailbox, and the threads that it starts. What it can reach is separate from others only because of what a message and a block can hold.
+Constants, global variables and class variables are not checked, unlike in CRuby: threads can use them at the same time anyway, and a check would cost all programs something.
 
 - **What can be shared** (`Sharing`): whatever is frozen, with all that it holds, except objects with a state that freezing does not stop, such as a Thread or an Enumerator. The answer yes never changes,
   so `RBasic.KnownShareable` keeps it, for each object that was looked at. (A thread that has just seen that an object is not frozen can change it after another one has frozen it and asked. Then the answer is out of date.) A type with fields of its own in C# overrides `RObject.SharesWhenFrozen` if a frozen one does not change, and `Refers` with the objects in those fields.
@@ -144,6 +145,8 @@ What several threads can use without one of them seeing changes of another.
 - **The class is made when a program first asks for the constant** (`Autoload.Define`), because its methods and errors would add about a millisecond to each start.
   C# that needs it uses `RT.CRactor`, `RT.RactorError("IsolationError")` and the like.
 - **Copies** (`Messages.Copy`) are made with `clone`, and then all that they hold is replaced by copies. What Boule cannot copy with all of its state raises an error (`CanCopy`), where CRuby gives an object that does not work.
+- **Messages** wait in the ports. `RactorObj.Wait` looks at several ports at once, and uses `ThreadObj.Park` like all code that waits, so `Thread#raise` and `Timeout` work. As in CRuby, it is never taken for a deadlock, because the block of a `trap` can send a message.
+  A Ractor is also the lock of its ports, monitors and end. `value` hands on the object itself, which is safe because only one Ractor can get it.
 - **Objects of .NET** have their rule in `NetSharing`, see [interop.md](interop.md#ractors).
 
 ## Methods and blocks

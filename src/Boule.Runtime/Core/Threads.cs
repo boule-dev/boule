@@ -116,6 +116,15 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     Exception error;
     Proc body;
 
+    RactorObj ractor; // null for the main one, which most programs never need
+
+    /// <summary>The Ractor that it belongs to.</summary>
+    internal RactorObj Ractor => ractor ?? RactorObj.Main;
+
+    internal ThreadObj MainOfRactor => ractor?.Leader ?? Main;
+
+    internal bool IsTogetherWith(ThreadObj other) => ractor == other.ractor;
+
     // ---- what belongs to it
 
     FiberObj root;
@@ -196,11 +205,12 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     internal volatile States State;
     readonly OneTime end = new();
 
-    internal void Start(Proc block, Value[] a)
+    internal void Start(Proc block, Value[] a, RactorObj leads = null)
     {
         var parent = Current;
+        ractor = leads ?? parent.ractor;
         body = block ?? throw ThreadError("must be called with a block");
-        (Group, Priority, masks) = (parent.Group, parent.Priority, parent.masks);
+        (Group, Priority, masks) = (leads == null ? parent.Group : new ThreadGroupObj(DefaultGroup.Class), parent.Priority, parent.masks);
         Reports = ReportsByDefault;
         Root.InheritStorage(parent.FiberOrRoot);
         Threads = true;
@@ -234,7 +244,11 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
             Check(true);
             if (Traces(TraceEvents.thread_begin))
                 Trace(TraceEvents.thread_begin, new(this), null, null, 0);
-            var last = body.CallN(body.Self, null, a);
+            bool leads = ractor?.Leader == this;
+            if (leads)
+                for (int i = 0; i < a.Length; i++)
+                    a[i] = RactorObj.Wait([Ractor.DefaultPort]).What;
+            var last = body.CallN(leads ? ractor : body.Self, null, a);
             CloseScheduler();
             result = last;
         }
@@ -262,6 +276,12 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
                 ReportDeath(this, error);
         }
         catch (Exception) { } // from the program's $stderr, or an interrupt: the thread ends with the first error
+        bool inRactor = ractor != null;
+        if (ractor?.Leader == this)
+        {
+            ractor.End(result, error == null ? null : ExcVal(error).O as RObject);
+            exits = false;
+        }
         FiberWaits.Later(() =>
         {
             while (Held != null)
@@ -270,7 +290,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         });
         // before a join in the main thread sees the end of this one
         if (error != null && (exits || Aborts || AbortsByDefault || Debugging) && !Embedded && ErrorOf(error) is { } reason)
-            Main.Interrupt(reason);
+            (ractor?.Leader ?? Main).Interrupt(reason);
         lock (gate)
         {
             Ended = true;
@@ -290,7 +310,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         {
             error ??= e;
         }
-        if (exits)
+        if (exits && !inRactor)
             EndFromThread(error);
         FallAsleep();
     }
@@ -414,12 +434,13 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     /// Waits until another thread calls Unpark, or it did so already since the last time. May return earlier, too.
     /// </summary>
     /// <param name="deadly">Only another Ruby thread can end this, so if all of them wait like that, it is a deadlock.</param>
-    internal void Park(long until, bool deadly)
+    /// <param name="others">It is no deadlock if all threads wait, because the block of a trap could be what this one waits for.</param>
+    internal void Park(long until, bool deadly, bool others = false)
     {
         lock (gate)
         {
             State = deadly ? States.SleepsForever : States.Sleeps;
-            if (deadly && !permit && !Foreign)
+            if (deadly && !others && !permit && !Foreign)
             {
                 counted = true;
                 FallAsleep();
@@ -879,6 +900,16 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
             return killed || postponed && pending.Contains(kill);
     }
 
+    /// <summary>The same for the threads of a Ractor whose Leader has ended.</summary>
+    internal static void KillOthers(RactorObj r)
+    {
+        var others = List().Where(t => t.Ractor == r && t != Current).ToList();
+        foreach (var t in others)
+            t.Kill();
+        for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < Patience && others.Exists(t => !t.Ended); )
+            Thread.Sleep(1);
+    }
+
     /// <summary>Kills all other threads and waits until they have run their ensure blocks.</summary>
     internal static void KillOthers()
     {
@@ -1050,8 +1081,8 @@ public static partial class RT
         D0(own, "allocate", s => throw Err(CTypeError, $"allocator undefined for {Inspect(s)}"));
 
         D0(own, "current", s => ThreadObj.Current);
-        D0(own, "main", s => ThreadObj.Main);
-        D0(own, "list", s => new RArray([.. ThreadObj.List().Select(t => (Value)t)]));
+        D0(own, "main", s => ThreadObj.Current.MainOfRactor);
+        D0(own, "list", s => new RArray([.. ThreadObj.List().Where(ThreadObj.Current.IsTogetherWith).Select(t => (Value)t)]));
         D0(own, "pass", s =>
         {
             Thread.Yield();
