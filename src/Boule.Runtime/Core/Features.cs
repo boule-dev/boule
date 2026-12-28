@@ -712,6 +712,13 @@ public static partial class RT
         return Module(Module(gem, "Utility"), "EngineDetector") is { } detector && ClassOf(gem).Is(detector);
     }
 
+    /// <summary>Files of gems, and what Boule runs after them. These look themselves whether it is the gem, and not another file of that name.</summary>
+    static readonly (string End, string Addition)[] additions =
+    [
+        ("/action_view/template.rb", "boule/rails/template.rb"),
+        ("/action_dispatch/middleware/exception_wrapper.rb", "boule/rails/exception_wrapper.rb"),
+    ];
+
     /// <summary>What a require does next.</summary>
     enum Next
     {
@@ -810,6 +817,9 @@ public static partial class RT
         {
             if (file.EndsWith(ConcurrentRubyEngine, StringComparison.Ordinal) && HasConcurrentRuby())
                 RequireFile(InLibrary("boule/concurrent_ruby.rb"));
+            foreach (var (end, addition) in additions)
+                if (file.EndsWith(end, StringComparison.Ordinal))
+                    RequireFile(InLibrary(addition));
         }
 
         public void Finish(bool done)

@@ -283,6 +283,57 @@ end
     "concurrent/none/concurrent/utility/engine.rb": "",
     "concurrent/class/concurrent/utility/engine.rb": "class Concurrent; def self.on_cruby? = :own; end\n",
     "concurrent/own/concurrent/utility/engine.rb": "module Concurrent; def self.on_cruby? = :own; end\n",
+    # the parts of Rails that ask RubyVM where in the line a template failed
+    "rails/lib/action_view/template.rb": """module ActionView
+  class Template
+    def initialize(source) = @source = source
+    def compiled_source = "# \\u3042\\ndef self.render(post)\\n#{@source}\\nend\\n"
+    def compile = Object.new.tap { |view| view.instance_eval(compiled_source, "t.erb", 0) }
+    def spot(location) = RubyVM::AbstractSyntaxTree.node_id_for_backtrace_location(location)
+    def translate_location(location, place) = place.slice(:first_lineno, :first_column, :last_column, :snippet)
+  end
+end
+""",
+    "rails/lib/action_dispatch/middleware/exception_wrapper.rb": """require 'delegate'
+module ActionDispatch
+  class ExceptionWrapper
+    class SourceMapLocation < DelegateClass(Thread::Backtrace::Location)
+      def initialize(location, template)
+        super(location)
+        @template = template
+      end
+      def spot(error) = RubyVM::AbstractSyntaxTree.respond_to?(:of) && super
+    end
+  end
+end
+""",
+    "rails/app.rb": """require 'action_dispatch/middleware/exception_wrapper'
+require 'action_view/template'
+def place(source, compiled = nil, &translate)
+  template = ActionView::Template.new(source)
+  view = template.compile
+  template.define_singleton_method(:compiled_source) { compiled } if compiled
+  template.define_singleton_method(:translate_location, &translate) if translate
+  view.render(nil)
+rescue NoMethodError => e
+  p ActionDispatch::ExceptionWrapper::SourceMapLocation.new(e.backtrace_locations[0], template).spot(e)
+end
+place('a = 1; a.to_s; post.title; a')
+place('post.title', 'def (')
+place('post.title', '1')
+place('post.title', 1)
+place("'\u3042'; post.title")
+place('post.title') { |*| raise NotImplementedError }
+p defined?(RubyVM)
+location = caller_locations(0).first
+[[location, nil], [location, :a], [1, '1']].each { |args| Boule.error_place(*args) rescue p $!.class }
+source = Object.new
+def source.to_str = "nil.a"
+eval(source.to_str) rescue p Boule.error_place($!.backtrace_locations[0], source).values_at(:first_column, :last_column)
+""",
+    # files of other programs with the same name, and a version of Rails that has nothing of this
+    "rails/none/action_view/template.rb": "",
+    "rails/none/action_dispatch/middleware/exception_wrapper.rb": "module ActionDispatch; class ExceptionWrapper; end; end\n",
     "new/Gemfile": "gem 'bigdecimal'\n",
     "old/Gemfile": "gem 'bigdecimal', '< 2'\n",
     # a gem that is compiled. extconf.rb looks for things that are there and for some that are not
@@ -595,6 +646,8 @@ STEPS = [
     ("concurrent", "boule -Ilib -e 'autoload :Concurrent, \"concurrent/synchronization\"; p Concurrent.on_cruby?'", 0, ["true\n"]),
     ("concurrent", "boule -Inewer -e 'require \"concurrent/utility/engine\"; p Concurrent.on_cruby?, Concurrent.singleton_methods(false)'", 0, ["false\n[]\n"]),
     ("concurrent", "for d in none class own; do boule -I$d -e 'p require(\"concurrent/utility/engine\"), defined?(Concurrent) && Concurrent.on_cruby?'; done", 0, ["true\nnil\ntrue\n:own\ntrue\n:own\n"]),
+    ("rails", "boule -Ilib app.rb", 0, ['{first_lineno: 3, first_column: 19, last_column: 25, snippet: "a = 1; a.to_s; post.title; a\\n"}\nnil\nnil\nnil\nnil\nnil\nnil\nTypeError\nTypeError\nTypeError\n[3, 5]\n']),
+    ("rails", "boule -Inone -e 'p require(\"action_view/template\"), require(\"action_dispatch/middleware/exception_wrapper\")'", 0, ["true\ntrue\n"]),
     # RubyGems requires monitor, so gems do without
     (".", "boule -e 'p Monitor.new.synchronize { 1 }, MonitorMixin' && boule --disable-gems -e 'p defined?(Monitor), defined?(MonitorMixin)'", 0, ["1\nMonitorMixin\nnil\nnil\n"]),
     # what the newest psych tests, and CRuby's own version gets wrong

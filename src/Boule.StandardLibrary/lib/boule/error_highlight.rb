@@ -14,9 +14,7 @@ module ErrorHighlight
         id = Primitive.node_id(location)
         return unless path && id
 
-        require "boule/syntax"
-        [Boule::Syntax::ConstantPathNode, Boule::Syntax::ConstantReadNode].zip([Prism::ConstantPathNode, Prism::ConstantReadNode]) { |own, kind| own.include(kind) }
-        Boule::Syntax.find(id, File.binread(path))
+        Boule::ErrorNode.find(id, File.binread(path))
       end
     end
   end
@@ -39,4 +37,17 @@ module ErrorHighlight
 
   Ractor = Boule::OnlyRactor
   private_constant :RubyVM, :Prism, :Ractor
+end
+
+module Boule
+  # The nodes that ErrorHighlight::Spotter takes, for the library itself and for Boule.error_place.
+  module ErrorNode
+    def self.find(id, code)
+      require "boule/syntax"
+      kinds = ErrorHighlight.const_get(:Prism)
+      Syntax::ConstantPathNode.include(kinds::ConstantPathNode)
+      Syntax::ConstantReadNode.include(kinds::ConstantReadNode)
+      Syntax.find(id, code)
+    end
+  end
 end

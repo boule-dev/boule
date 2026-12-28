@@ -550,6 +550,17 @@ The gem `concurrent-ruby`, which most of Rails needs, asks for `RUBY_ENGINE` whe
   every method of `Concurrent::Array` and `Concurrent::Hash` would lock.
 - With a version of the gem that has `Concurrent.on_boule?`, the file does nothing. For any other new version, look at each place that asks `on_cruby?`.
 
+## Rails' page for errors
+
+When a template raises, `ActionDispatch::ExceptionWrapper` and `ActionView::Template` ask `RubyVM` for the place in the line without looking whether there is one. Boule has none, not even a part, because gems
+would take it for CRuby. So the page failed itself, and only the text for users was left.
+
+- `RT.RequireFile` runs `boule/rails/template.rb` and `boule/rails/exception_wrapper.rb` after the files of the same name (`additions` in `Features.cs`). Each replaces one method `spot`, if there is one.
+  Rails 7.1 to 8.1 have the same two.
+- `Boule.error_place(location, source)`, in `boule/error_place.rb`, finds the place. Both files use nothing else of Boule, so that they can become a gem that is updated on its own. That is why this method has to stay as it is.
+- It searches with `Boule::Syntax`, as the numbers of nodes only fit the version of Prism that compiled the code. Rails uses the gem `prism`, which may be another one.
+- If anything fails in there, because Rails has changed, the page shows the line without a mark.
+
 ## Gems of the standard library
 
 `eng/gems/gems.json` lists the gems that Boule comes with, in the versions of CRuby 4.0.10. Their files are not in the repository. The tool in `eng/gems`, which the build
