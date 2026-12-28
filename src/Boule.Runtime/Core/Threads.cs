@@ -97,6 +97,10 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     /// <summary>The Fiber it runs, or null outside of any.</summary>
     internal volatile FiberObj Fiber;
 
+    /// <summary>The innermost Fiber on the stack that runs another one, and the one that is to run next. See FiberObj.</summary>
+    internal FiberObj Host,
+        Next;
+
     /// <summary>The Fiber it runs. Outside of any, that is one that nobody made.</summary>
     internal FiberObj FiberOrRoot => Fiber ?? Root;
 
@@ -195,7 +199,7 @@ public sealed class ThreadObj(RClass c) : RObject(c)
             Check(true);
             result = body.CallN(body.Self, null, a);
         }
-        catch (Unwind e) when (e.Tag == kill) { }
+        catch (Unwind e) when (IsKill(e)) { }
         catch (Exception e)
         {
             error = e;
@@ -489,6 +493,8 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     /// <summary>What Thread#kill makes a thread throw. No rescue catches it, but ensure blocks run.</summary>
     static readonly object kill = new();
 
+    internal static bool IsKill(Exception e) => e is Unwind u && u.Tag == kill;
+
     /// <summary>Errors to raise, kill, an Action to run, or the number of a signal. Used with the lock on gate, except for its Count.</summary>
     readonly List<object> pending = [];
 
@@ -533,8 +539,11 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     void Die()
     {
         killed = true;
-        throw new Unwind(kill, Nil);
+        throw Killing();
     }
+
+    /// <summary>What the thread itself throws to end.</summary>
+    internal static Unwind Killing() => new(kill, Nil);
 
     void Enqueue(object what)
     {

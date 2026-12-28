@@ -193,7 +193,7 @@ public static partial class RT
         var trapped = Signals.RunExit();
         var last = RunAtExit(error);
         ThreadObj.KillOthers();
-        if (error != null && !IsExit(error))
+        if (error != null && !IsExit(error) && !ThreadObj.IsKill(error))
             WriteError(error);
         if (trapped != null)
         {
@@ -221,6 +221,7 @@ public static partial class RT
             return 128 + signal;
         }
         return last == null ? 0
+            : ThreadObj.IsKill(last) ? 1
             : !IsExit(last) ? ErrorOf(last) != null ? 1 : 2
             : IvAt(((RubyError)last).Exc, StatusVar) is { O: null } status ? (int)status.N
             : 1; // a subclass whose initialize did not call super
