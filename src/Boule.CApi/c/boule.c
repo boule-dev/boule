@@ -275,6 +275,21 @@ VALUE rb_yield_values(int n, ...)
 
 void boule_str_add(VALUE s, VALUE t, long width, long most);
 
+/* snprintf, but with Ruby's names for what is no finite number */
+static int boule_float(char *to, size_t room, const char *spec, double x)
+{
+  if (__builtin_isfinite(x))
+    return snprintf(to, room, spec, x);
+  size_t flags = strspn(spec + 1, "-+ #0'");
+#define HAS(flag) (memchr(spec + 1, flag, flags) != NULL)
+  const char *name = __builtin_isnan(x) ? "NaN" : "Inf", *sign = x < 0 ? "-" : HAS('+') ? "+" : HAS(' ') ? " " : "";
+  int width = atoi(spec + 1 + flags), left = HAS('-'), zeros = HAS('0') && !left ? width - 3 - (int)strlen(sign) : 0;
+#undef HAS
+  char text[5];
+  snprintf(text, sizeof text, "%s%s", sign, name);
+  return zeros > 0 ? snprintf(to, room, "%s%0*d%s", sign, zeros, 0, name) : snprintf(to, room, "%*s", left ? -width : width, text);
+}
+
 /* printf, and %"PRIsVALUE" for to_s of an object, with + for inspect */
 VALUE rb_str_vcatf(VALUE s, const char *format, va_list l)
 {
@@ -330,7 +345,7 @@ VALUE rb_str_vcatf(VALUE s, const char *format, va_list l)
           size = longs ? snprintf(to, room, spec, va_arg(l, long)) : snprintf(to, room, spec, va_arg(l, int));
           break;
         case 'e': case 'E': case 'f': case 'F': case 'g': case 'G': case 'a': case 'A':
-          size = snprintf(to, room, spec, va_arg(l, double));
+          size = boule_float(to, room, spec, va_arg(l, double));
           break;
         case 'p': { /* always 16 digits in Ruby */
           char address[19], *dot = strchr(spec, '.');

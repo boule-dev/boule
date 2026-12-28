@@ -40,6 +40,19 @@ FILES = {
     "compiled_json/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('json/ext/parser')\n",
     "compiled_json/ext/parser.c": "#include <ruby.h>\nvoid Init_parser(void) { rb_define_const(rb_define_module(\"JSON\"), \"VERSION\", rb_str_new_cstr(\"98 in C\")); }\n",
     "compiled_json/app/Gemfile": "gem 'json'\n",
+    "compiled_date/date.gemspec": GEMSPEC.format(name="date", version="98.0.0", more='s.extensions = ["ext/date/extconf.rb"]'),
+    "compiled_date/lib/date.rb": "require 'date_core'\nclass Date\n  VERSION = '98.0.0'\nend\n",
+    "compiled_date/ext/date/extconf.rb": "require 'mkmf'\ncreate_makefile('date_core')\n",
+    "compiled_date/ext/date/date_core.c": "#include <ruby.h>\nvoid Init_date_core(void) { rb_define_const(rb_define_class(\"Date\", rb_cObject), \"IN_C\", Qtrue); }\n",
+    # as in the gem, there is nothing without the engine "ruby", and no Ruby file
+    "compiled_stringio/stringio.gemspec": GEMSPEC.format(name="stringio", version="98.0.0", more='s.extensions = ["ext/stringio/extconf.rb"]'),
+    "compiled_stringio/ext/stringio/extconf.rb": "require 'mkmf'\nif RUBY_ENGINE == 'ruby'\n  create_makefile('stringio')\nelse\n  File.write('Makefile', dummy_makefile('.').join)\nend\n",
+    "compiled_stringio/ext/stringio/stringio.c":
+        "#include <ruby.h>\nvoid Init_stringio(void) { rb_define_const(rb_define_class(\"StringIO\", rb_cObject), \"VERSION\", rb_str_new_cstr(\"98 in C\")); }\n",
+    "compiled_stringio/app/Gemfile": "gem 'date'\ngem 'stringio'\n",
+    # DATA does not need StringIO, so the gem's does not come too late
+    "compiled_stringio/app/app.rb": "require 'bundler/setup'\nrequire 'date'\nrequire 'stringio'\n"
+        "p Date::VERSION, Date::IN_C, Date.method_defined?(:jd), StringIO::VERSION, StringIO.method_defined?(:gets), DATA.class, DATA.read\n__END__\nend\n",
     "json/path/Gemfile": "gem 'json', path: '..'\n",
     "json/git/Gemfile": "gem 'json', git: '..'\n",
     # libraries whose C part Boule has in C#: it fits newer versions of the gem, but not older ones
@@ -529,6 +542,14 @@ C_STEPS = [
     (".", "BOULE_CLANG=no-clang boule gem pristine json --version 98.0.0 && boule -e 'gem \"json\"; require \"json\"; p JSON::VERSION'", 0,
      ["Until then, Boule goes on with its own json 2.", '"2.']),
     ("compiled_json/app", "boule -rbundler/setup -rjson -e 'p JSON::VERSION'", 0, ["are not compiled for Boule: json 98.0.0 (Boule uses its own 2.", '"2.']),
+    # date and stringio the same way
+    ("compiled_date", "boule gem build date.gemspec && boule gem install --local date-98.0.0.gem", 0, ["1 gem installed", "!WARNING:  date", "!Boule cannot"]),
+    ("compiled_stringio", "boule gem build stringio.gemspec && boule gem install --local stringio-98.0.0.gem", 0, ["1 gem installed", "!WARNING:  stringio", "!Boule cannot"]),
+    ("compiled_stringio/app", "boule bundle install --local", 0, ["Bundle complete!"]),
+    ("compiled_stringio/app", "ln -s app.rb link.rb && boule link.rb", 0, ['"98 in C"', "!warning"]),
+    ("compiled_stringio/app", "boule app.rb", 0, ['"98.0.0"\ntrue\nfalse\n"98 in C"\nfalse\nFile\n"end\\n"\n', "!warning"]),
+    (".", "boule -e 'require \"date\"; require \"stringio\"; p Date::VERSION, Date.new(2026, 12, 28).yday, StringIO::VERSION'", 0, ['"3.', "362", '"3.']),
+    (".", "BOULE_CLANG=no-clang boule gem pristine date stringio && boule compiled_stringio/app/app.rb", 1, ["Until then, Boule goes on with its own stringio 3.", "IN_C"]),
     ("broken", "boule gem build broken.gemspec", 0, ["File: broken-0.1.0.gem"]),
     (".", "boule gem install --local broken/broken-0.1.0.gem", 0, ["broken-0.1.0 is installed without its C extension", "gem_make.out", "1 gem installed"]),
     ("needy", "for x in xz machine; do sed s/NAME/needy-$x/ needy.gemspec > $x.gemspec; WHAT=$x boule gem build $x.gemspec; done", 0, ["File: needy-xz-0.1.0.gem", "File: needy-machine-0.1.0.gem"]),

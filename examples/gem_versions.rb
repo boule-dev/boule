@@ -9,29 +9,29 @@ end
 
 Dir.mktmpdir do |directory|
   Dir.chdir(directory)
-  File.write("Gemfile", "source \"https://rubygems.org\"\ngem \"date\"\n")
+  File.write("Gemfile", "source \"https://rubygems.org\"\ngem \"strscan\"\n")
   File.write("Gemfile.lock", <<~LOCK)
     GEM
       remote: https://rubygems.org/
       specs:
-        date (3.7.1)
+        strscan (3.2.1)
 
     PLATFORMS
       ruby
 
     DEPENDENCIES
-      date
+      strscan
   LOCK
-  File.write("app.rb", "require \"bundler/setup\"\nrequire \"date\"\nputs Date::VERSION\n")
+  File.write("app.rb", "require \"bundler/setup\"\nrequire \"strscan\"\nputs StringScanner::Version\n")
 
-  # Boule has the C part of date in C#, and it fits one version only. So there is a warning, and the program goes on with that one.
+  # Boule has strscan, whose gem is all C, in C#, and it fits one version only. So there is a warning, and the program goes on with that one.
   # Most gems, and psych, bigdecimal, digest and zlib in spite of their C parts, can be newer: `boule bundle update psych` is enough. So can json,
-  # whose C files are then compiled, as c_extension.rb shows. Without clang, Boule uses its own json, which is also the faster one.
+  # date and stringio, whose C files are then compiled, as c_extension.rb shows. Without clang, Boule uses its own, which are also the faster ones.
   boule "app.rb"
 
   # `-W0` hides all warnings. With the same version in the Gemfile, there is none.
   boule "-W0", "app.rb"
-  File.write("Gemfile", "source \"https://rubygems.org\"\ngem \"date\", \"3.5.1\"\n")
-  File.write("Gemfile.lock", File.read("Gemfile.lock").sub("3.7.1", "3.5.1").sub(/date\n\z/, "date (= 3.5.1)\n"))
+  File.write("Gemfile", "source \"https://rubygems.org\"\ngem \"strscan\", \"3.1.6\"\n")
+  File.write("Gemfile.lock", File.read("Gemfile.lock").sub("3.2.1", "3.1.6").sub(/strscan\n\z/, "strscan (= 3.1.6)\n"))
   boule "app.rb"
 end

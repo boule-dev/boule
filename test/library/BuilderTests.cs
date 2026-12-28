@@ -1032,9 +1032,13 @@ public sealed class BuilderTests : IDisposable
     [Fact]
     public void WarnsAboutLockedVersionsThatAreNotUsed()
     {
-        Write("Gemfile", "gem 'date'\n");
-        Write("Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    date (99.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  date\n");
+        Write("Gemfile", "gem 'date'\ngem 'strscan'\n");
+        Write("Gemfile.lock", "GEM\n  remote: https://rubygems.org/\n  specs:\n    date (99.0)\n    strscan (99.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  date\n  strscan\n");
         var log = Build("module M; end", b => b.Gemfile = Path.Combine(directory, "Gemfile"));
-        Assert.Matches("^Gemfile : warning BOULE0007: Gemfile.lock has versions that Boule cannot use: date 99.0 \\(Boule uses its own [0-9.]+\\).$", log.Trim());
+        Assert.Matches("(?m)^Gemfile : warning BOULE0007: Gemfile.lock has versions that Boule cannot use: strscan 99.0 \\(Boule uses its own [0-9.]+\\).\r?$", log);
+        Assert.Matches(
+            "(?m)^Gemfile : warning BOULE0007: Gemfile.lock has versions that are not installed: date 99.0 \\(Boule uses its own [0-9.]+\\). Run `boule bundle install`.\r?$",
+            log
+        );
     }
 }
