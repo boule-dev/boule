@@ -48,7 +48,7 @@ static class BuiltinFrames
                 .. from entry in waiting
                 from known in entry.Value
                 let function = known.Function.Method
-                where known.Function is not (Waiting or RT.Ask) && (!function.Name.TrimStart('<').StartsWith(entry.Key + ">") || !function.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining))
+                where !function.ReturnType.IsAssignableTo(typeof(Task)) && (!function.Name.TrimStart('<').StartsWith(entry.Key + ">") || !function.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining))
                 select $"{Backtrace.LabelOf(known.Method)}: {function.Name}",
             ];
     }

@@ -344,13 +344,13 @@ public sealed class Trace : RBasic
     {
         if (frames != null)
             return frames;
-        var raw = Captured == null ? [] : Backtrace.Raw(Captured.Running, Captured.Waiting, false);
+        var raw = Captured == null ? [] : Backtrace.Raw(Captured);
         var own = new List<Backtrace.Entry>();
         foreach (var e in Thrown)
         {
-            var part = Backtrace.Raw(new(e, false), null, true);
+            var part = Backtrace.Raw(new(new(e, false), null, null), true);
             if (Pieces != null)
-                part = [.. Pieces.Where(x => x.Thrown == e).SelectMany(x => Backtrace.Raw(StackOf(x.Seen), null, true)), .. part];
+                part = [.. Pieces.Where(x => x.Thrown == e).SelectMany(x => Backtrace.Raw(new(StackOf(x.Seen), null, null), true)), .. part];
             if (own.Count == 0)
                 own = part;
             else
@@ -361,7 +361,7 @@ public sealed class Trace : RBasic
                     own.AddRange(part.Skip(at + 1));
             }
         }
-        if (Rescued != null && own.Count > 0 && Backtrace.Raw(Rescued.Running, Rescued.Waiting, false) is var around)
+        if (Rescued != null && own.Count > 0 && Backtrace.Raw(Rescued) is var around)
             own.AddRange(around.Skip(around.FindIndex(x => x.Info == own[^1].Info) is >= 0 and var from ? from + 1 : around.Count));
         frames = Backtrace.ToRuby(own.Count > raw.Count ? own : raw);
         if (Called != null && Backtrace.FrameOf(Called, frames) is { } first)
@@ -475,11 +475,11 @@ public static class Backtrace
             : null;
 
     /// <summary>The Ruby activations in a .NET stack trace, innermost first, up to the enclosing Fiber's start.</summary>
-    /// <param name="waiting">From the CallStack.</param>
     /// <param name="below">Leaves out all up to this method of RT.</param>
     /// <param name="fibers">How many Fibers to leave out before.</param>
-    internal static List<Entry> Raw(StackTrace st, List<Exception> waiting, bool fromException, string below = null, int fibers = 0)
+    internal static List<Entry> Raw(CallStack stack, bool fromException = false, string below = null, int fibers = 0)
     {
+        var (st, waiting, scheduled) = stack;
         var r = new List<Entry>();
         int dispatchers = 0;
         bool seam = false,
@@ -500,6 +500,11 @@ public static class Backtrace
                 continue;
             if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
                 r.Add(new(native, null, false, 0));
+            else if (t == typeof(RT) && m.Name == nameof(RT.RunScheduled) && scheduled != null)
+            {
+                r.Add(new(new(FrameInfo.Prelude, LabelOf(scheduled.Method), null), null, false, 0));
+                scheduled = scheduled.Outer;
+            }
             else if (m != null && (Find(t) ?? BuiltinFrames.Of(m)) is { } info && FrameInfo.IsAsync(m.Name, out int piece) is var async && !(async && info.OnlyCalls))
             {
                 // ensure and unmatched rescue rethrow, which lists the same activation twice
@@ -622,14 +627,14 @@ public static class Backtrace
     internal static List<RubyFrame> CallersOf(string method)
     {
         var stack = CallStack.Now();
-        return ToRuby(Raw(stack.Running, stack.Waiting, false, method));
+        return ToRuby(Raw(stack, below: method));
     }
 
     // Skipping .NET frames by number would skip Ruby ones, too, once the JIT has inlined some
     public static List<RubyFrame> Current(int skip)
     {
         var stack = CallStack.Now();
-        return ToRuby(Raw(stack.Running, stack.Waiting, false)).Skip(skip).ToList();
+        return ToRuby(Raw(stack)).Skip(skip).ToList();
     }
 
     /// <summary>What a Fiber of this thread waits in, or runs.</summary>
@@ -639,10 +644,10 @@ public static class Backtrace
             return Current(0);
         if (f.IsOnStack(out int above))
         {
-            var stack = CallStack.All();
-            return ToRuby(Raw(stack.Running, stack.Waiting ?? [], false, fibers: above));
+            var stack = CallStack.AllFor(f);
+            return ToRuby(Raw(stack, fibers: above));
         }
-        return f.Suspended is { IsCompleted: false } body ? ToRuby(Raw(WaitingCallers.OfSuspended(body), null, false)) : [];
+        return f.Suspended is { IsCompleted: false } body ? ToRuby(Raw(new(WaitingCallers.OfSuspended(body, f.Cont), null, f.Scheduled))) : [];
     }
 
     /// <summary>The report CRuby prints for an exception nobody rescued, with its causes.</summary>

@@ -425,3 +425,31 @@ class Array
 end
 class I; def inspect = (Fiber.yield; "i"); end
 t("alias") { [I.new].inspect }
+
+### fiber_backtrace_in_builtins
+def show(f) = (f.resume; puts f.backtrace, "--"; f)
+def ordered(list) = list.sort { |a, b| Fiber.yield; a <=> b }
+class Slow
+  def to_s = (Fiber.yield; "slow")
+  def inspect = (Fiber.yield; "slow")
+  def deeper(n) = n == 0 ? Fiber.yield : [1].sum { deeper(n - 1) }
+end
+f = show(Fiber.new { ordered([3, 2, 1]) })
+# resumed in there: the outer methods are still those
+puts f.resume.inspect, f.backtrace, "--"
+show(Fiber.new { $stdout.puts Slow.new })
+show(Fiber.new { [Slow.new].inspect })
+show(Fiber.new { [1].each { [2, 1].sort { [Slow.new].join; 0 } } })
+show(Fiber.new { [2, 1].sort { [1, 2].max { Slow.new.deeper(2) }; 0 } })
+f = Fiber.new { [2, 1].sort { Fiber.yield; puts caller(0); raise "in there" } }
+f.resume
+begin
+  f.resume
+rescue => e
+  puts e.backtrace, "--"
+end
+# seen from another Fiber that it has resumed
+outer = Fiber.new do
+  [2, 1].sort { Fiber.yield; Fiber.new { puts outer.backtrace }.resume; 0 }
+end
+2.times { outer.resume }

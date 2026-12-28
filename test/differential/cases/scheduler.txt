@@ -363,6 +363,44 @@ ends { buffered.write "b" * 300_000; buffered.flush }
 queue = Queue.new
 ends { queue.pop }
 puts "alive"
+### scheduler_backtraces
+class Shows < Small
+  def show(what)
+    # only the lines of the program, not those of this class
+    puts what, caller.reject { it.include?("Shows") || it.include?("Small") }
+    raise "from #{what}" if $raising
+  end
+  def kernel_sleep(*) = (super; show("kernel_sleep"))
+  def io_wait(*) = super.tap { show("io_wait") }
+  def block(*) = super.tap { show("block") }
+end
+def nap = sleep(0.01)
+def line(io) = io.gets
+def own(lines) = lines.reject { it.include?("Shows") || it.include?("Small") }
+r, w = IO.pipe
+q, sized = Queue.new, SizedQueue.new(1)
+waits = [
+  [-> { nap }, -> {}],
+  [-> { [2, 1].sort { line(r); 0 } }, -> { w.puts "x" }],
+  [-> { [1].each { q.pop } }, -> { q << 1 }],
+  [-> { sized.pop(timeout: 9) }, -> { sized << 1 }]
+]
+[false, true].each do |raising|
+  $raising = raising
+  waits.each do |wait, wake|
+    Thread.new do
+      Fiber.set_scheduler(Shows.new)
+      f = Fiber.schedule do
+        wait.call
+      rescue => e
+        puts e.message, own(e.backtrace)
+      end
+      puts own(f.backtrace)
+      wake.call
+    end.join
+  end
+end
+
 ### scheduler_rules
 p Fiber.scheduler, Fiber.current_scheduler, Fiber.set_scheduler(nil)
 p((Fiber.schedule {} rescue [$!.class, $!.message]))

@@ -204,3 +204,18 @@ end
   t.(4) { i.fdiv(bad ? nil : 1) }
 end
 p h
+
+### backtrace_methods_with_keywords
+def show
+  yield
+rescue StandardError => e
+  puts e.message, e.backtrace
+end
+sized = SizedQueue.new(1).push(1)
+show { sized.push(2, true) }
+show { sized.clear.shift(true) }
+show { Queue.new.pop(3, 4) }
+show { Time.at }
+show { Time.now(1) }
+show { Time.new(1, 99) }
+show { Marshal.load("x") }
