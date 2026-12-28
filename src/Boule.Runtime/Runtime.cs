@@ -1854,12 +1854,11 @@ public sealed class KeepKw : MN
 }
 
 [StackTraceHidden]
-public sealed class Send : MN, ICallerAware
+public class Send : MN, ICallerAware
 {
     Code caller; // only for a site that asks each time
 
-    /// <summary>public_send, which finds only public methods.</summary>
-    public bool OnlyPublic;
+    private protected virtual bool OnlyPublic => false;
 
     public Code For(Refinements active, Code from)
     {
@@ -1901,6 +1900,19 @@ public sealed class Send : MN, ICallerAware
     }
 }
 
+/// <summary>It finds only public methods, and unlike send it is in the backtrace.</summary>
+[BuiltinFrame("Kernel#public_send")]
+sealed class PublicSend : Send
+{
+    private protected override bool OnlyPublic => true;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value CallN(Value s, Proc b, Value[] a) => base.CallN(s, b, a);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await base.ACallN(s, b, a);
+}
+
 public sealed class InstExec : MN, ICallerAware
 {
     public bool Eval;
@@ -1920,7 +1932,8 @@ public sealed class InstExec : MN, ICallerAware
     public override Value CallN(Value s, Proc b, Value[] a) =>
         b == null
             ? (
-                Eval && a.Length > 0
+                !Eval ? throw NoBlock("no block given")
+                : a.Length > 0
                     ? EvalIn(s, s.O is RClass ? Sing(s) : null, a, Refs)
                     : throw Err(
                         CArgumentError,
@@ -3030,6 +3043,10 @@ public static partial class RT
             : Evaluate(a, b, how);
     }
 
+    /// <summary>object.send(:binding)</summary>
+    public static Value BindingThrough(Value receiver, BindObj b) =>
+        ClassOf(receiver).Find("binding")?.Owner == CKernel ? b : Send(receiver, "__send__", RSymbol.Get("binding"));
+
     /// <summary>The name of the call that the compiler adds to a main program that mentions TOPLEVEL_BINDING.</summary>
     const string TopLevel = "*toplevel";
 
@@ -3333,7 +3350,7 @@ public static partial class RT
         var c = ClassOf(r);
         int epoch = MethodEpoch;
         var t = s.Core ? CoreMethod(r, s.Name) : null;
-        t ??= Resolve(r, s.Name, s.Fcall, s.Vcall, active);
+        t ??= Resolve(r, s.Name, s.Fcall, s.Vcall, active, true); // LookFromSlow has seen to protected methods, for all callers with a self
         if (t is NoSuchMethod)
             return t;
         // a site that never asks for refinements, or a method that is the same with any of them
@@ -3424,8 +3441,24 @@ public static partial class RT
         : r.O == FalseO ? "false"
         : r.O == Main ? "main"
         : r.O is Refinement f ? "module " + f.Label
-        : r.O is RClass c ? (c.IsMod ? "module " : "class ") + (c.Name ?? c.Label)
-        : "an instance of " + ClassOf(r).Real().Label;
+        : r.O is RClass c ? (c.IsMod ? "module " : "class ") + NameNow(c)
+        : r.O?.Class is { IsSing: true } ? AnyS(r)
+        : "an instance of " + NameNow(ClassOf(r).Real());
+
+    /// <summary>The name of a class for a message. The program may have its own method name.</summary>
+    static string NameNow(RClass c)
+    {
+        if (ClassOf(c).Find("name") is not { } name || name.Owner == CModule)
+            return c.Name ?? c.Label;
+        try
+        {
+            return name.Call0(c, null) switch { { O: RString own } => own.ToString(), { IsNil: true } => Inspect(c), _ => AnyS(c) };
+        }
+        catch (RubyError)
+        {
+            return c.Label;
+        }
+    }
 
     public static void Invalidate(string n)
     {
@@ -3623,6 +3656,8 @@ public static partial class RT
         var o = v.O;
         if (o.Class.IsSing && o.Class.Attached == o)
             return o.Class;
+        if (o is RString { Frozen: true } text && interned.Has(text))
+            throw Err(CTypeError, "can't define singleton");
         lock (singletons)
         {
             if (o.Class.IsSing && o.Class.Attached == o)
@@ -3874,7 +3909,7 @@ public static partial class RT
             }
             else if (a is NetNamespace && TryNetConst(a, n, out v))
                 return true;
-        if (!c.Is(CObject))
+        if (c.IsMod) // not the subclasses of BasicObject
             foreach (var a in CObject.Ancestors())
                 if (TryOwnConst(a, n, out v))
                 {
@@ -3895,7 +3930,7 @@ public static partial class RT
         foreach (var a in inherit ? c.ForConstants() : [c])
             if (HasOwnConst(a, n) || a is NetNamespace && TryNetConst(a, n, out _))
                 return true;
-        return inherit && !c.Is(CObject) && CObject.Ancestors().Any(a => HasOwnConst(a, n));
+        return inherit && c.IsMod && CObject.Ancestors().Any(a => HasOwnConst(a, n));
     }
 
     [CompiledCode(1)]
@@ -3928,7 +3963,13 @@ public static partial class RT
     public static Value GvGet(string n) => G.TryGetValue(n, out var variable) ? variable.Read() : NoGlobal(n);
 
     [CompiledCode(1)]
-    public static void GvSet(string n, Value v) => Global(n).Write(n, v);
+    public static void GvSet(string n, Value v)
+    {
+        var variable = Global(n);
+        variable.Write(n, v);
+        if (variable.Traces != null)
+            RunTraces(variable, v);
+    }
 
     [CompiledCode(1)]
     public static Value StrLitIn(byte[] b, string enc) =>
@@ -4225,7 +4266,9 @@ public static partial class RT
     [CompiledCode(1)]
     public static Proc Yb(Proc p) => p ?? NoBlk();
 
-    static Proc NoBlk() => throw JumpErr("no block given (yield)", "noreason", Nil);
+    static Proc NoBlk() => throw NoBlock("no block given (yield)");
+
+    internal static RubyError NoBlock(string message) => JumpErr(message, "noreason", Nil);
 
     static RubyError JumpErr(string message, string reason, Value value)
     {

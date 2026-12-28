@@ -39,6 +39,9 @@ public static partial class RT
     {
         readonly SharedValue value = new();
 
+        /// <summary>From trace_var, the newest first. Null without any.</summary>
+        public volatile VariableTrace[] Traces;
+
         public virtual bool Defined { get; private set; }
 
         public virtual Value Read() => value.Value;
@@ -190,6 +193,7 @@ public static partial class RT
             new RArray([.. G.Keys.Concat(Enumerable.Range(1, (lastM as RMatch)?.R.X.NG ?? 0).Where(i => ((RMatch)lastM).G[2 * i] >= 0).Select(i => $"${i}")).Select(x => (Value)RSymbol.Get(x))])
         );
         ReadMatchOfCaller(CKernel, "global_variables");
+        DefineVariableTraces();
     }
 
     static Value StringOnly(string name, Value v) =>

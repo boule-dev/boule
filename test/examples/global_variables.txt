@@ -1,0 +1,4 @@
+$level is now 2, set in line 5
+$level is now 7, set in line 6
+$level is now 0, set in line 7
+"Ruby"

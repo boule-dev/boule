@@ -823,9 +823,18 @@ public static partial class RT
     /// <summary>A number of seconds to sleep.</summary>
     internal static double Interval(Value v)
     {
-        if (!IsN(v) && !(v.O is RObject && Responds(v, "divmod")))
-            throw Err(CTypeError, $"can't convert {ClassOf(v).Real().Label} into time interval");
-        double seconds = IsN(v) ? DD(v) : DD(Send(v, "to_f"));
+        double seconds;
+        if (IsI(v))
+            seconds = ToLong(v);
+        else if (v.IsFlo)
+            seconds = v.D;
+        else
+        {
+            if (!Responds(v, "divmod") || TryAry(Send(v, "divmod", 1L)) is not { } parts)
+                throw Err(CTypeError, $"can't convert {ClassOf(v).Real().Label} into time interval");
+            long whole = ToLong(parts.Get(0));
+            seconds = whole < 0 ? whole : whole + ToLong(Send(parts.Get(1), "*", 1_000_000_000L)) / 1e9;
+        }
         return seconds >= 0 && seconds < long.MaxValue ? seconds
             : double.IsNaN(seconds) ? throw Err(CRangeError, "NaN out of Time range")
             : double.IsPositiveInfinity(seconds) ? throw Err(CRangeError, "Inf out of Time range")

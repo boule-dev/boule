@@ -60,6 +60,9 @@ public static partial class RT
     static Value HashDefault(RHash h, Value key) =>
         h.DefP != null ? Un(h.DefP.Call2(h.DefP.Self, null, h, key)) : h.Def;
 
+    /// <summary>What a Hash has for a key that is not there. A subclass can have its own method default.</summary>
+    internal static Value DefaultOf(RHash h, Value key) => Send(h, "default", key);
+
     static Value HashAref(RHash h, Value key) =>
         h.Try(key, out var v) ? v
         : OwnDefault(h) is { } m ? m.Call1(h, null, key)

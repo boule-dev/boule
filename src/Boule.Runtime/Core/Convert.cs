@@ -261,6 +261,39 @@ public static partial class RT
         return h;
     }
 
+    /// <summary>The option exception of Kernel#Integer and the like.</summary>
+    static bool IsException(Value option) =>
+        option.O == TrueO || (option.O == FalseO ? false : throw Err(CArgumentError, $"expected true or false as exception: {Inspect(option)}"));
+
+    /// <summary>For Kernel#Rational and Complex: what a method like to_r makes of a value.</summary>
+    /// <param name="must">Raises an error if it has no such method or that returns nil. Otherwise the result is nil.</param>
+    static Value Converted(Value v, string method, RClass to, bool must)
+    {
+        if (ClassOf(v).Is(to))
+            return v;
+        if (ClassOf(v).Find(method) == null && !Responds(v, method))
+            return must ? throw Err(CTypeError, $"can't convert {Named(v)} into {to.Label}") : Nil;
+        var result = Send(v, method);
+        return ClassOf(result).Is(to) || result.IsNil && !must
+            ? result
+            : throw Err(CTypeError, $"can't convert {Named(v)} to {to.Label} ({Named(v)}#{method} gives {ClassOf(result).Real().Label})");
+    }
+
+    /// <summary>What to_int makes of a value that does not have the other method. The value itself if nothing comes of it.</summary>
+    static Value IntegerUnless(Value v, string method)
+    {
+        if (Responds(v, method) || !Responds(v, "to_int"))
+            return v;
+        try
+        {
+            return Send(v, "to_int") is var n && IsI(n) ? n : v;
+        }
+        catch (RubyError)
+        {
+            return v;
+        }
+    }
+
     // ---- recursion guards for structures that contain themselves
     [ThreadStatic]
     static HashSet<(object, object, int)> busy;

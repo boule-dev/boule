@@ -396,7 +396,7 @@ public unsafe partial class Loader
     /// <summary>Whether it calls `binding` on something, which may be a block. Without a receiver it is Kernel's.</summary>
     static bool AsksBlocks(Node n)
     {
-        bool found = n is CallNode { receiver: not (null or SelfNode) } c && CalledName(c) == "binding" && Compiler.Evaluates(c) == null
+        bool found = n is CallNode { receiver: not (null or SelfNode) } c && CalledName(c) == "binding" && (Compiler.Evaluates(c) == null || Compiler.AsksOther(c))
             || n is BlockArgumentNode { expression: SymbolNode name } && NameIn(name) == "binding";
         n.Kids(k => found = found || AsksBlocks(k));
         return found;

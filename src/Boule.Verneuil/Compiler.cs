@@ -1247,7 +1247,7 @@ public sealed class Compiler
         OnSelf(c) is ("attr" or "attr_reader" or "attr_writer" or "attr_accessor" or "define_method", _) and var (name, _) ? name : null;
 
     /// <summary>What a call without another receiver calls, also through send, and the number of arguments.</summary>
-    static (string Name, int Arguments) OnSelf(CallNode c)
+    internal static (string Name, int Arguments) OnSelf(CallNode c)
     {
         var all = (c.arguments as ArgumentsNode)?.arguments ?? [];
         return c.receiver is not (null or SelfNode) ? default
@@ -1256,13 +1256,15 @@ public sealed class Compiler
             : default;
     }
 
+    internal static bool IsKernel(Node n) => n is ConstantReadNode { name: "Kernel" } or ConstantPathNode { parent: null, name: "Kernel" };
+
     /// <summary>
     /// For eval, binding and local_variables, which need the variables around the call: which one it is, and its arguments.
     /// </summary>
     internal static (string Name, Node[] Arguments)? Evaluates(CallNode c)
     {
         var all = (c.arguments as ArgumentsNode)?.arguments ?? [];
-        bool ofKernel = c.receiver is ConstantReadNode { name: "Kernel" } or ConstantPathNode { parent: null, name: "Kernel" };
+        bool ofKernel = IsKernel(c.receiver);
         var (name, rest) = (c.name, all);
         if (c.name is "send" or "__send__" || ofKernel && c.name == "public_send")
         {
@@ -1273,11 +1275,18 @@ public sealed class Compiler
         else if (c.receiver is not null && !ofKernel)
             return null;
         return name is "eval" or "binding" or "local_variables" or TopLevel
-            && (c.receiver is null or SelfNode || ofKernel)
+            && (c.receiver is null or SelfNode || ofKernel || AsksOther(c))
             && !rest.Any(x => x is SplatNode or KeywordHashNode or ForwardingArgumentsNode)
             ? (ofKernel && name == "eval" ? "Kernel.eval" : name, rest)
             : null;
     }
+
+    /// <summary>Whether it is object.send(:binding), which gives the binding of the caller unless the object has its own method.</summary>
+    internal static bool AsksOther(CallNode c) =>
+        c is { receiver: not (null or SelfNode), name: "send" or "__send__", block: null, arguments: ArgumentsNode { arguments: [SymbolNode or StringNode] } }
+        && (c.Flags & CallNodeFlags.SAFE_NAVIGATION) == 0
+        && Loader.CalledName(c) == "binding"
+        && !IsKernel(c.receiver);
 
     /// <summary>
     /// For a call that may give a string of code to instance_eval or the like: which one, the arguments, and send if it goes through that.
@@ -6555,18 +6564,16 @@ sealed partial class Fn
                 R("Bool");
                 return;
             }
-            if (c.name == "__callee__")
-            {
-                Home();
-                R("CalleeName");
-                return;
-            }
-            if (c.name == "__method__")
-            {
-                Home();
-                R("MethName");
-                return;
-            }
+        }
+        if (
+            c.block == null
+            && (c.receiver is ConstantPathNode { parent: null, name: "Kernel" } && av.Length == 0 ? (c.name, 0) : Compiler.OnSelf(c))
+                is ("__callee__" or "__method__", 0) and var (which, _)
+        )
+        {
+            Home();
+            R(which == "__callee__" ? "CalleeName" : "MethName");
+            return;
         }
         if (c.receiver != null && c.block == null && plain && !safe)
         {
@@ -6619,6 +6626,15 @@ sealed partial class Fn
                 return;
             }
         }
+        if (Compiler.AsksOther(c))
+        {
+            var asked = ET(c.receiver);
+            L(asked);
+            Bind(c.Line);
+            g.Emit(Call, typeof(RT).GetMethod("BindingThrough"));
+            Fr(asked);
+            return;
+        }
         if (Compiler.Evaluates(c) is var (how, given))
         {
             Args(given);
@@ -6670,6 +6686,25 @@ sealed partial class Fn
             St(res);
             g.Emit(Br, done);
             g.MarkLabel(go);
+        }
+        if (
+            c is { receiver: ConstantReadNode { name: "Kernel" }, block: null, name: "__method__" or "__callee__" }
+            && av.Length == 0
+        )
+        {
+            // `Kernel === ::Kernel` is false when `Kernel` is another constant, of the program
+            var own = g.DefineLabel();
+            L(r);
+            R("TopConsts");
+            Str("Kernel");
+            R("ConstAt");
+            R("CaseEq");
+            g.Emit(Brfalse, own);
+            Home();
+            R(c.name == "__callee__" ? "CalleeName" : "MethName");
+            St(res);
+            g.Emit(Br, done);
+            g.MarkLabel(own);
         }
         bool evaluates = C.EvaluatesOn(c); // perhaps, if there is no block
         if (plain && av.Length <= 3 && !evaluates)
