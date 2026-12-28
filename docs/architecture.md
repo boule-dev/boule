@@ -388,7 +388,9 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
   `.gemspec` files, which have the name, version and directories in a comment, and the rest only if somebody asks. Gems are looked for where `GEM_HOME` and `GEM_PATH` say, next to the `ruby` in `PATH`,
   and in the user's directories for Boule and for CRuby; if one is still missing, Boule asks that `ruby` once. `Boule::OWN_GEMS` lists the gems that Boule's standard
   library contains, and which of them win over an installed gem, because their C part is C# in Boule. That C# also serves newer versions of the gems with `:older`: the gem's
-  `require "psych.so"` finds Boule's `psych.so.rb`, since no gem has a compiled extension here. Before a gem gets `:older`, run the tests of its newest version.
+  `require "psych.so"` finds Boule's `psych.so.rb`, since these gems are never compiled. Before a gem gets `:older`, run the tests of its newest version.
+  A gem with `:compiled` is compiled when it is installed, and is used only if its `lib` has an `x.so.dll`. Boule's own files that replace such an extension must be called
+  `x.so.rb`, because `require "x"` takes any `x.rb` in `$LOAD_PATH` before an extension, as in CRuby, but `x.so.rb` after one.
   Where a newer version calculates something else, the C# asks for the version (`BigDecimal.Newer`). `io-console` has nothing but C,
   so `lib/boule/newer_console.rb` adds what is new in version 0.9.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is

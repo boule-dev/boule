@@ -30,10 +30,18 @@ FILES = {
     "built/lib/built/built.so": "",
     "newer/newer.gemspec": GEMSPEC.format(name="newer", version="0.1.0", more='s.add_dependency "json", ">= 50"'),
     "newer/lib/newer.rb": "require 'json'\nNEWER = JSON.generate(1)\n",
-    # a newer version of a library that Boule has itself, for a C extension that Boule does not have
+    # a newer version of a library that Boule has itself, whose C extension is not compiled
     "json/json.gemspec": GEMSPEC.format(name="json", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
     "json/lib/json.rb": "raise 'must not be loaded'\n",
     "json/ext/extconf.rb": "raise 'must not run'\n",
+    # and one that can be compiled
+    "compiled_json/json.gemspec": GEMSPEC.format(name="json", version="98.0.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "compiled_json/lib/json.rb": "module JSON; end\nrequire 'json/ext/parser'\n",
+    "compiled_json/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('json/ext/parser')\n",
+    "compiled_json/ext/parser.c": "#include <ruby.h>\nvoid Init_parser(void) { rb_define_const(rb_define_module(\"JSON\"), \"VERSION\", rb_str_new_cstr(\"98 in C\")); }\n",
+    "compiled_json/app/Gemfile": "gem 'json'\n",
+    "json/path/Gemfile": "gem 'json', path: '..'\n",
+    "json/git/Gemfile": "gem 'json', git: '..'\n",
     # libraries whose C part Boule has in C#: it fits newer versions of the gem, but not older ones
     **{f"decimal/{v}/bigdecimal.gemspec": GEMSPEC.format(name="bigdecimal", version=v, more='s.extensions = ["ext/extconf.rb"]') for v in ("1.0.0", "99.0.0")},
     **{f"decimal/{v}/lib/bigdecimal.rb": f"require 'bigdecimal.so'\nFROM_GEM = '{v}'\n" for v in ("1.0.0", "99.0.0")},
@@ -160,8 +168,8 @@ STEPS = [
     ("hello", "boule gem build hello.gemspec", 0, ["File: hello-1.2.0.gem"]),
     ("native", "boule gem build native.gemspec", 0, ["File: native-0.1.0.gem"]),
     ("json", "boule gem build json.gemspec", 0, ["File: json-99.0.0.gem"]),
-    (".", "boule gem install --local json/json-99.0.0.gem hello/hello-1.2.0.gem", 0,
-     ["2 gems installed", "Boule cannot use json-99.0.0, and goes on with its own json 2.", "!C extension", "!ERROR"]),
+    (".", "BOULE_CLANG=no-clang boule gem install --local json/json-99.0.0.gem hello/hello-1.2.0.gem", 0,
+     ["2 gems installed", "json-99.0.0 is installed without its C extension: clang is not installed", "Until then, Boule goes on with its own json 2.", "!ERROR"]),
     (".", "BOULE_CLANG=no-clang boule gem install --local native/native-0.1.0.gem", 0, ["native-0.1.0 is installed without its C extension: clang is not installed", "`boule gem pristine native` compiles it", "1 gem installed"]),
     (".", "boule gem list", 0, ["hello (1.2.0)", "json (99.0.0, default: 2.", "bundler (default: 4.0."]),
     (".", "boule -e 'require \"hello\"; puts Hello.to(1)'", 0, ['{"hello":1}']),
@@ -211,13 +219,21 @@ STEPS = [
     (".", "boule gem install --local nothing", 2, ["Could not find a valid gem 'nothing'"]),
     ("app", "boule app.rb", 1, ["Run `boule bundle install` first"]),
     ("app", "boule bundle config set --local path vendor/bundle", 0, []),
-    ("app", "boule bundle install --local", 0, ["Bundle complete! 1 Gemfile dependency"]),
-    ("app", "boule app.rb", 0, ['{"hello":"app"}', "/vendor/bundle/boule/4.0.0/gems/hello-1.2.0", "Boule cannot use: json 99.0.0 (Boule uses its own 2."]),
+    ("app", "BOULE_CLANG=no-clang boule bundle install --local", 0, ["Bundle complete! 1 Gemfile dependency"]),
+    ("app", "boule app.rb", 0, ['{"hello":"app"}', "/vendor/bundle/boule/4.0.0/gems/hello-1.2.0", "are not compiled for Boule: json 99.0.0 (Boule uses its own 2.", "`boule bundle pristine`"]),
     ("app", "boule bundle list", 0, ["* hello (1.2.0)", "* json (99.0.0)"]),
     ("app", "boule bundle exec hello you", 0, ['{"hello":"you"}', '"constant"']),
     ("app", "boule bundle exec boule -e 'require \"hello\"; puts Hello.to(2)'", 0, ['{"hello":2}']),
     ("app", "boule bundle exec boule gem list hello", 0, ["hello (1.2.0)"]),
     ("app", "boule bundle exec nothing", 127, ["command not found: nothing"]),
+    # json with C files that are not compiled, from `path:` and `git:`
+    ("json/path", "boule bundle install --local", 0, ["Bundle complete!"]),
+    ("json/path", "boule -rbundler/setup -e 'require \"json\"; p JSON::VERSION'", 0, ["Boule cannot use: json 99.0.0 (Boule uses its own 2.", '"2.']),
+    ("json", "git init -q && git add json.gemspec lib ext && git -c user.name=a -c user.email=a@example.com -c commit.gpgsign=false commit -qm a", 0, []),
+    ("json/git", "BOULE_CLANG=no-clang boule bundle install", 0, ["is installed without its C extension", "Bundle complete!"]),
+    ("json/git", "boule -rbundler/setup -e 'require \"json\"; p JSON::VERSION'", 0, ["are not compiled for Boule: json 99.0.0 (Boule uses its own 2.", '"2.']),
+    (".", "boule -e 'require \"json/ext/parser\"; p JSON::Ext::ParserConfig' && boule -e 'require \"json/ext/generator\"; p JSON::Ext::Generator'", 0,
+     ["JSON::Ext::ParserConfig\nJSON::Ext::Generator\n"]),
     ("path", "boule bundle install --local", 0, ["Bundle complete! 2 Gemfile dependencies"]),
     ("path", "boule app.rb", 0, ['{"hello":"path"}']),
     (".", "boule inline.rb", 0, ['{"hello":"inline"}']),
@@ -268,6 +284,21 @@ C_STEPS = [
     (".", "boule gem pristine counter && boule -e 'require \"counter\"; p Counter.twice(\"a\", \"a\")'", 0, ["\n2\n"]),
     ("compiled", "boule bundle config set --local path vendor/bundle && boule bundle install --local", 0, ["Bundle complete!", "!without its C extension"]),
     ("compiled", "boule app.rb && boule bundle exec boule app.rb", 0, ["4\n4\n"]),
+    # Boule's own json is used until a newer one is compiled
+    ("compiled_json", "boule gem build json.gemspec && boule gem install --local json-98.0.0.gem", 0, ["1 gem installed", "!WARNING:  json", "!Boule cannot"]),
+    (".", "boule -e 'gem \"json\"; require \"json\"; p JSON::VERSION'", 0, ['"98 in C"']),
+    (".", "boule -e 'require \"json\"; p JSON::VERSION, JSON.parse(\"[1]\")'", 0, ['"2.', "[1]"]),
+    # the files of two versions do not fit together
+    (".", "for x in version ext common; do boule -rjson/$x -e 'gem \"json\"; require \"json\"; p JSON::VERSION.to_i'; done", 0, ["2\n2\n2\n"]),
+    ("compiled_json/app", "boule bundle install --local", 0, ["Bundle complete!"]),
+    ("compiled_json/app", "boule -rjson/version -rbundler/setup -e 'require \"json\"; p JSON::VERSION'", 0, ["come too late, after the libraries have been loaded: json 98.0.0", '"2.']),
+    ("compiled_json/app", "boule -rbundler/setup -rjson -e 'p JSON::VERSION' && boule bundle exec boule -e 'require \"json\"; p JSON::VERSION'", 0, ['"98 in C"\n"98 in C"\n']),
+    # C extensions are not packed
+    ("compiled_json/app", "boule -rbundler/packing -e 'p(*Bundler::Packing.gems(\"Gemfile\", []))'", 0,
+     ["[]\n", "Gemfile.lock has versions with C extensions, which are not packed: json 98.0.0 (Boule uses its own 2."]),
+    (".", "BOULE_CLANG=no-clang boule gem pristine json --version 98.0.0 && boule -e 'gem \"json\"; require \"json\"; p JSON::VERSION'", 0,
+     ["Until then, Boule goes on with its own json 2.", '"2.']),
+    ("compiled_json/app", "boule -rbundler/setup -rjson -e 'p JSON::VERSION'", 0, ["are not compiled for Boule: json 98.0.0 (Boule uses its own 2.", '"2.']),
     ("broken", "boule gem build broken.gemspec", 0, ["File: broken-0.1.0.gem"]),
     (".", "boule gem install --local broken/broken-0.1.0.gem", 0, ["broken-0.1.0 is installed without its C extension", "gem_make.out", "1 gem installed"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/broken-0.1.0/gem_make.out", 0, ["rb_not_there"]),
@@ -307,7 +338,7 @@ def run(steps, root):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     failed = 0
     for directory, command, status, parts in steps:
-        if command == "boule bundle install --local" and directory == "app":
+        if command.endswith("boule bundle install --local") and directory == "app":
             for name in ("hello/hello-1.2.0.gem", "json/json-99.0.0.gem"):
                 (root / "work/app/vendor/cache" / pathlib.Path(name).name).write_bytes((root / "work" / name).read_bytes())
         if command.startswith("boule bundle") and directory == "compiled":

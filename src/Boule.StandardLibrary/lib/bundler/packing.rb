@@ -20,7 +20,14 @@ module Bundler::Packing
     Bundler.reset!
     runtime = Bundler::Runtime.new(gemfile, Bundler.__lockfile_for(gemfile))
     groups = runtime.requested_groups - without.map(&:to_sym)
-    gems = runtime.specs_for(groups) { |text| warnings << text }.reject(&:default_gem?).map do |spec|
+    specs = runtime.specs_for(groups) { |text| warnings << text }.reject(&:default_gem?)
+    # C extensions are not packed, but instead of these the DLL can use Boule's own library
+    compiled, specs = specs.partition { |spec| Boule::OWN_GEMS.dig(spec.name, 1) == :compiled }
+    unless compiled.empty?
+      list = compiled.map { |spec| "#{spec.name} #{spec.version} (Boule uses its own #{Boule::OWN_GEMS[spec.name][0]})" }
+      warnings << "#{File.basename(runtime.lockfile)} has versions with C extensions, which are not packed: #{list.join(", ")}."
+    end
+    gems = specs.map do |spec|
       directory = File.realpath(spec.full_gem_path)
       lacks_extension = !spec.extensions.empty? && !Boule::OWN_GEMS.dig(spec.name, 1)
       [spec.name, spec.version.to_s, spec.full_name, directory, spec.require_paths, lacks_extension, description(spec), files(spec, directory)]
