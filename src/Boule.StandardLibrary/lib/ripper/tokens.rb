@@ -529,7 +529,9 @@ class Ripper
       @line = line
     end
 
-    def result
+    # With `scanned: false` as Prism.lex_compat of this version gives them, which syntax_suggest needs: without the spaces, and with empty
+    # tokens where something is missing after a syntax error.
+    def result(scanned: true)
       tokens = []
 
       state = :default
@@ -621,7 +623,7 @@ class Ripper
             [[lineno, column], event, value, lex_state]
           when :on_words_sep
             # Ripper emits one token each per line.
-            value.each_line.with_index do |line, index|
+            (scanned ? value.each_line : [value].each).with_index do |line, index|
               if index > 0
                 lineno += 1
                 column = 0
@@ -769,7 +771,7 @@ class Ripper
 
       # Drop the EOF token from the list. The EOF token may not be
       # present if the source was syntax invalid
-      if tokens.dig(-1, 1) == :on_eof
+      if !scanned || tokens.dig(-1, 1) == :on_eof
         tokens = tokens[0...-1]
       end
 
@@ -779,7 +781,7 @@ class Ripper
         source.offsets[line - source.start_line] + column
       end
 
-      tokens = post_process_tokens(tokens, source, result.data_loc, bom, eof_token)
+      tokens = post_process_tokens(tokens, source, result.data_loc, bom, eof_token) if scanned
 
       result.value = tokens
       result

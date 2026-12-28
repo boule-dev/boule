@@ -254,6 +254,7 @@ static class Program
             RT.Send(RT.GvGet("$stdin"), "ungetbyte", new RString(unread));
         if (options.OnlyCheck)
         {
+            Backtrace.MainFile = null; // no program runs, so an error is Boule's
             Loader.Parse(source, file, encoding: options.Source, wrap: (byte)options.Wrapped);
             Console.WriteLine("Syntax OK");
             return 0;

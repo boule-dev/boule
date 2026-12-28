@@ -396,12 +396,13 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
   tree and lists the parser's events in the order of CRuby's, each with the token after which it is due and whether the parser has to see the next token to know that.
   `events.rb` then calls the handlers, tokens and events in turn. `tokens.rb` makes `Ripper.lex` of the tokens. It and the walk began as `Prism::Translation::Ripper` of
   Prism 2.3.0. A `Ripper` itself has only the variable `@__events`, so a subclass can have any names. To compare it with CRuby's, log all events of many files with both.
-- `did_you_mean` and `error_highlight`, which add to the messages of errors, are CRuby's. CRuby loads them at every start. Here they wait until there is a message to
-  show, or the program names one of them (`MessageHelpers.cs`), because loading them takes longer than starting does. Both are loaded together, so that their methods come in
-  the same order as in CRuby. Only `NameError.ancestors` and the like can tell that they are not there yet. A program that .NET hosts gets neither.
-  Their patches add one line each, for `lib/boule/did_you_mean.rb` and `error_highlight.rb`. Those have, for these libraries alone, what Boule lacks: a `Ractor` with nothing but
+- `did_you_mean`, `error_highlight` and `syntax_suggest`, which add to the messages of errors, are CRuby's. CRuby loads them at every start. Here they wait until there is a message to
+  show, or the program names one of them (`MessageHelpers.cs`), because loading them takes longer than starting does. All are loaded together, so that their methods come in
+  the same order as in CRuby. Only `NameError.ancestors` and the like can tell that they are not there yet. A program that .NET hosts gets none of them.
+  Their patches change one line each, for `lib/boule/did_you_mean.rb`, `error_highlight.rb` and `syntax_suggest.rb`. Those have, for these libraries alone, what Boule lacks: a `Ractor` with nothing but
   its settings, and of `RubyVM` the syntax tree for a place in a backtrace. [Its number](#line-numbers-and-backtraces) comes from `Primitive.node_id`, and
   `Boule::Syntax` finds the node. The library `prism` could do that, too, but takes much longer to load.
+  `syntax_suggest` tries many versions of a file with the parser and stops after a second, so it only asks the C library whether there is an error, without making a tree.
 - `Digest` leaves the hash functions to .NET, except RIPEMD-160, which .NET does not have. The class directly below `Digest::Base` decides by its name which one it is.
 - `boule gem` and `boule bundle` run CRuby's RubyGems and Bundler, whose files the build takes unchanged from the gem `rubygems-update` and puts next to `rubylib` in the output. Only their programs and the `.gemspec` files of Boule's libraries are in `src/Boule.StandardLibrary/rubygems`.
   Only `boule/original_rubygems.rb` puts them into `$LOAD_PATH`, and takes the small `Gem` away. `rubygems/defaults/boule.rb` has what is different on Boule: where gems go,

@@ -31,3 +31,14 @@ Did you mean?  :sugar
 
 Unknown command instal. Did you mean install?
 line 35, columns 12 to 17: soup.title.sise
+
+--> cooking.rb
+
+Unmatched keyword, missing `end' ?
+
+  1  class Cook
+> 2    def chop
+> 5    def boil
+> 7    end
+  8  end
+

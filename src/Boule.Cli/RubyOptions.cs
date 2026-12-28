@@ -395,12 +395,12 @@ sealed class RubyOptions
             case "frozen_string_literal":
                 frozenStrings = on;
                 break;
-            case ("error_highlight" or "did_you_mean") and var library:
+            case ("error_highlight" or "did_you_mean" or "syntax_suggest") and var library:
                 helpers[library] = on;
                 break;
             case "all":
                 gems = frozenStrings = readsEnvironment = on;
-                helpers["error_highlight"] = helpers["did_you_mean"] = on;
+                helpers["error_highlight"] = helpers["did_you_mean"] = helpers["syntax_suggest"] = on;
                 break;
             case null:
                 Console.Error.WriteLine($"boule: warning: unknown argument for --{(on ? "enable" : "disable")}: '{given}'");
@@ -544,7 +544,7 @@ sealed class RubyOptions
         RT.SetSwitches(Wrapped.HasFlag(Wrap.Split), Wrapped.HasFlag(Wrap.Lines), Wrapped.HasFlag(Wrap.Print));
         if (gems == false)
             RT.WithoutGems();
-        RT.UseMessageHelpers(library => gems != false && helpers.GetValueOrDefault(library, true));
+        RT.UseMessageHelpers(library => gems != false && !OnlyCheck && helpers.GetValueOrDefault(library, true));
         Loader.FrozenStrings = frozenStrings;
         Backtrace.Limit = backtraceLimit ?? -1;
         if (Wrapped.HasFlag(Wrap.Loop))

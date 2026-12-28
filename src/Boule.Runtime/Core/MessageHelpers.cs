@@ -7,7 +7,12 @@ namespace Boule.Runtime;
 public static partial class RT
 {
     /// <summary>Their constants, in the order they are loaded, which is that of CRuby: the last one comes first in the ancestors.</summary>
-    static readonly (string Constant, string Library)[] messageHelpers = [("ErrorHighlight", "error_highlight"), ("DidYouMean", "did_you_mean")];
+    static readonly (string Constant, string Library)[] messageHelpers =
+    [
+        ("ErrorHighlight", "error_highlight"),
+        ("DidYouMean", "did_you_mean"),
+        ("SyntaxSuggest", "syntax_suggest/core_ext"),
+    ];
 
     static (string Constant, string Library)[] awaitedHelpers = [];
 
@@ -18,7 +23,7 @@ public static partial class RT
     /// <summary>Which of them the program is to have: did_you_mean and so on.</summary>
     public static void UseMessageHelpers(Predicate<string> wanted)
     {
-        awaitedHelpers = [.. messageHelpers.Where(h => wanted(h.Library) && File.Exists(InLibrary(h.Library + ".rb")))];
+        awaitedHelpers = [.. messageHelpers.Where(h => wanted(h.Library.Split('/')[0]) && File.Exists(InLibrary(h.Library + ".rb")))];
         foreach (var (constant, library) in awaitedHelpers)
             CObject.K[constant] = new Autoload(library);
     }
@@ -49,7 +54,7 @@ public static partial class RT
     /// <summary>The classes whose detailed_message these libraries replace.</summary>
     static RClass HelpedClass(RClass c)
     {
-        foreach (var name in new[] { "NoMethodError", "NameError", "TypeError", "ArgumentError", "KeyError", "LoadError", "NoMatchingPatternKeyError" })
+        foreach (var name in new[] { "NoMethodError", "NameError", "TypeError", "ArgumentError", "KeyError", "LoadError", "SyntaxError", "NoMatchingPatternKeyError" })
             if (CObject.K.TryGetValue(name, out var helped) && c.Is((RClass)helped.O))
                 return (RClass)helped.O;
         return null;
