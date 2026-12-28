@@ -54,7 +54,8 @@ FILES = {
     "words/Program.cs": "System.Console.WriteLine(Split.Count(\"a 'b c'\"));",
     "split/Split.rbproj": RUBY % "",
     "split/split.rb": 'require "shellwords"\nmodule Split\n  #: (String) -> Integer\n  def self.count(x) = x.shellsplit.size\nend\n',
-    "found/Found.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="found.rb" /></ItemGroup>',
+    "found/Found.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="found.rb" /><RubyCompile Remove="skipped/**" /></ItemGroup>',
+    "found/skipped/x.rb": "def (\n",
     "found/found.rb": 'files = Dir[File.join(__dir__, "**/*.rb")].reject { it.include?("rubylib/") || it.end_with?("/prelude.rb") }.sort_by { File.basename(it) }\n'
     'p files.map { File.basename(it) }, Dir.children("#{__dir__}/lib").grep(/a/)\np (File.read("#{__dir__}/lib/a.rb") rescue $!.class)\n'
     'files.each { require it unless it == __FILE__ }\np [(A if defined?(A)), (B if defined?(B))].compact\n',
@@ -254,6 +255,19 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     ends("deep", 0, "9000\nbye nil\n")
     if os.name != "nt":
         ends("term", 9, "bye #<SystemExit: exit>\n")
+    # the same program without the .NET SDK
+    dist = PACKAGES.parent / "dist" / ("boule.exe" if os.name == "nt" else "boule")
+    if dist.exists():
+        r = subprocess.run([dist, "build", "tool/Tool.rbproj", "-o", root / "standalone"], cwd=root, env=env, capture_output=True, text=True)
+        built = {f.relative_to(root / "standalone").as_posix(): f.read_bytes() for f in (root / "standalone").rglob("*") if f.is_file()}
+        other = {f: built[f] for f in built if not f.startswith("vendor/boule/") or f.startswith("vendor/boule/gems/")}
+        want = {f: (made / f).read_bytes() for f in [*files("config lib shown texts vendor"), "Gemfile", "Gemfile.lock"]}
+        launcher = program.relative_to(made).as_posix()
+        check("  boule build makes the same data files, gems and launchers", r.returncode == 0 and other.pop(launcher, None) and other == want, f"{r.stdout}{r.stderr}{sorted(other.keys() ^ want.keys())}")
+        r = subprocess.run([root / "standalone" / launcher, "files"], cwd="/", env=env, capture_output=True, text=True)
+        check("  and it runs", r.stdout + r.stderr == 'a note\n["note.txt"]\nbye nil\n', r.stdout + r.stderr)
+    else:
+        print("skip boule build: artifacts/dist is missing, see README.md")
     shutil.rmtree(root / "tool/dishes/data")
     write("tool/dishes/dishes.gemspec", FILES["tool/dishes/dishes.gemspec"].replace(', "data/soup.txt"', ''))
     code, output = dotnet("build", "tool", "--no-restore", "--no-incremental")

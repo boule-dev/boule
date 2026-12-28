@@ -186,11 +186,41 @@ Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse 
   - The rest of `vendor` belongs to the project, which can have `Content` there.
   - The program writes nothing when it starts, so its directory can be read-only.
 - `RUBYOPT` and `RUBYLIB` do not matter.
+- `PublishTrimmed` does not work: .NET cannot see what Ruby code calls and leaves it out, so the program does not start.
 - C# can reference it like a library. The first call then runs the file too, so what only the program should do belongs into `if __FILE__ == $0`.
   The build copies its data files to the C# program, but does not make the directories of its Ruby files there, so find data with `File.expand_path("../data/x", __dir__)`, not with
   `File.join`. It can only reference one program: the files of two would be in the same place.
+- All `.rb` files in the project's directory are part of the program. `<RubyCompile Remove="test/**" />` in an `ItemGroup` leaves some out.
 - MSBuild leaves out everything in a directory `bin`, because it writes there itself. Only a `RubyEntry` there is part of the program. If `.gitignore` has `bin/`, as is usual for .NET,
   git needs `!/bin/` and `/bin/*/` after it.
+
+#### Without the .NET SDK
+
+`boule build` makes the program of a `.rbproj`, too, with nothing but Boule: no .NET SDK, no MSBuild, no packages to download.
+
+```sh
+cd Report
+boule build                      # the project in this directory, into the directory out next to it
+boule build Report.rbproj -o /srv/report
+```
+
+The launchers and data files are in the same places as after `dotnet publish -r linux-x64 --self-contained`, and everything else, .NET, Boule, the DLL and the gems, is in `vendor/boule`.
+Copy the whole directory. It runs on machines with the same system and processor as the one that builds. See [examples/convert](../examples/convert).
+
+- The Boule that builds has to be one with its own .NET, published with `--self-contained`, because its files are copied into the program.
+- **It only reads a small part of what a project can say**, and stops with an error at everything else, instead of making another program than `dotnet publish` would:
+
+  | | |
+  |---|---|
+  | items | `RubyEntry` with `Launcher`, `Content` with `CopyToOutputDirectory`, `RubyCompile`, `RbsUncheckedGem`; with `Include`, `Exclude` and `Remove` |
+  | properties of the program | `OutputType` (`Exe`), `TargetFramework`, `AssemblyName`, `Version`, `EmbedRubySource`, `ListPackedFiles`, `RbsChecks`, `InvariantGlobalization`, `SelfContained` (`true`) |
+  | properties of the build | `Gemfile`, `PackGems`, `BundleWithout`, `EnableDefaultRubyItems`, `DefaultItemExcludes`, `NetTypesRbs`, `NoWarn` |
+
+  So conditions, `$(...)`, imports, references to C# projects and NuGet packages, single files, libraries, and other systems need `dotnet publish`. `Directory.Build.props` and
+  `Directory.Build.targets`, which MSBuild reads by itself, only give a warning (BOULE0009), and so does another version of `Boule.Sdk` than that of the command.
+- Building again replaces the files that the last build has written, which are listed in `vendor/boule/files.txt`. Others, such as a database that the program made, stay. A directory with files
+  that `boule build` did not write is not touched.
+- Boule and .NET are native code in it, but the project and its gems are not: .NET's compiler for that comes with the SDK. A large program starts more slowly than after `dotnet publish -r`.
 
 ### Exported methods
 

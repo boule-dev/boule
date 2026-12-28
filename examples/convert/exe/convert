@@ -1,0 +1,34 @@
+#!/usr/bin/env ruby
+# A command line tool that is built into a program of its own:
+#
+#   cd examples/convert
+#   boule build
+#   out/convert 10 km mi
+#
+# With Ruby or `boule run` it works, too: boule run exe/convert 10 km mi
+require "optparse"
+require_relative "../lib/convert/units"
+
+digits = 2
+parser = OptionParser.new do |o|
+  o.program_name = "convert"
+  o.banner = "usage: convert [options] <number> <from> <to>"
+  o.on("-d", "--digits NUMBER", Integer, "digits after the point, by default #{digits}") { digits = it }
+  o.on("-l", "--list", "lists the units") do
+    Convert::Units.all.each { |kind, units| puts "#{kind}: #{units.keys.join(", ")}" }
+    exit
+  end
+end
+
+begin
+  arguments = parser.parse(ARGV)
+  if arguments.empty?
+    puts parser.help, "", "for example:"
+    arguments = %w[10 km mi]
+  end
+  abort parser.banner unless arguments.size == 3
+  number, from, to = arguments
+  puts "#{number} #{from} = #{Convert::Units.convert(Float(number), from, to).round(digits)} #{to}"
+rescue OptionParser::ParseError, ArgumentError => e
+  abort "convert: #{e.message}"
+end

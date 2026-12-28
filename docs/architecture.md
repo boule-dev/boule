@@ -1109,6 +1109,9 @@ The first call loads the project: its files are registered in `RT.Packed` under 
 A program (`--entry`, `OutputType` `Exe` and `RubyEntry` in a project) is the same DLL with a `Main` method, which calls `RubyProgram.Run`. That runs the main file as the `boule` command runs one
 (`RT.RunProgram`, `RT.End`). Its files are compiled as `/_app/<assembly>/...`, which `PackedGems.Locate` turns into the program's directory, as for gems below.
 Each entry has a launcher, .NET's `apphost` with the path from there to the DLL (`Boule.targets`), and `LibraryContents.EntryOf` finds the entry by where the running launcher is.
+`boule build` with a `.rbproj` does the same without MSBuild (`ProgramBuilder`): `ProjectFile` reads the project, the DLL is compiled against the .NET that runs Boule instead of
+reference assemblies, and the parts of Boule and .NET are copied from the directory of the command. Its own launcher is the model for the others (`Launcher`): the path of the DLL in it is replaced, and
+for macOS the hashes in its signature. The DLLs are in `vendor/boule`, so the setting `Boule.ProgramDirectory` in the `.runtimeconfig.json` says where the program is (`PackedGems.BaseDirectory`).
 Before the main file runs, the project counts as loaded: other threads may call its methods while it runs, and must not wait for its end.
 
 The files are also known to `PackedFiles`, by the same paths, with their directories. `Dir` and `File` ask it: `FileStatus.Of` and `RT.OpenDescriptorOf` only after the system has not found a file, so

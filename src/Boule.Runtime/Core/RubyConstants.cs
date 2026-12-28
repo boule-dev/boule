@@ -12,6 +12,9 @@ public static partial class RT
 
     public const string EngineVersion = BuildInfo.Version;
 
+    /// <summary>That of the packages Boule and Boule.Sdk made from the same source.</summary>
+    public const string PackageVersion = BuildInfo.Package;
+
     static void DefineRubyConstants()
     {
         var platform = Platform();

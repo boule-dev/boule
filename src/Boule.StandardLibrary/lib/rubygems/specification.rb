@@ -137,6 +137,7 @@ class Gem::Specification
   def to_spec = self
   def ignored? = false
   def missing_extensions? = false
+  def __lacks_extension? = !extensions.empty? && Dir.glob(full_require_paths.map { |x| File.join(x, "**/*.so.dll") }).empty?
   def installed? = File.directory?(full_gem_path)
   def prerelease? = version.prerelease?
   def activated? = Gem.loaded_specs[name].equal?(self)
@@ -328,7 +329,9 @@ class Gem::Specification
         files.each do |file|
           spec = read_stub(File.join(specifications, file)) or next
           next if name && spec.name != name
-          found[spec.full_name] ||= spec
+          # A gem that CRuby comes with, or has installed, may also be in GEM_HOME with its C extension compiled for Boule
+          first = found[spec.full_name]
+          found[spec.full_name] = spec if !first || first.__lacks_extension? && !spec.__lacks_extension?
         end
       end
       own = own(name, found) # takes gems out of found, so it comes first

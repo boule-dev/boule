@@ -64,6 +64,9 @@ public sealed class LibraryBuilder
 
     /// <summary>Groups of the Gemfile whose gems stay out.</summary>
     public List<string> WithoutGroups = ["development", "test"];
+
+    /// <summary>Codes of warnings that are not written, such as BOULE0007. MSBuild leaves them out itself.</summary>
+    public HashSet<string> NoWarn = [];
     public string Version = "1.0.0.0",
         FileVersion,
         InformationalVersion,
@@ -79,7 +82,7 @@ public sealed class LibraryBuilder
         try
         {
             var bytes = Build(errors, warnings, notes);
-            warnings.ForEach(w => log.WriteLine(w));
+            warnings.Where(w => !NoWarn.Contains(w.Warning)).ToList().ForEach(log.WriteLine);
             notes.ForEach(log.WriteLine);
             if (errors.Count == 0)
             {

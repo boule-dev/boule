@@ -90,6 +90,9 @@ sealed class ExportedType(string name, string path)
 /// <param name="warning">The code of a warning; none for an error.</param>
 sealed class BuildError(string file, int line, int column, string message, string warning = null) : Exception(message)
 {
+    /// <summary>The code of a warning, or null for an error.</summary>
+    public string Warning => warning;
+
     public bool IsAt(string otherFile, int otherLine) => file == otherFile && line == otherLine;
 
     public override string ToString()

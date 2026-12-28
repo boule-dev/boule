@@ -110,7 +110,7 @@ sealed class RubyLibrary
     {
         var root = Register();
         loaded = true;
-        var entry = contents.EntryOf(Environment.ProcessPath, AppContext.BaseDirectory, out var launcher);
+        var entry = contents.EntryOf(Environment.ProcessPath, PackedGems.BaseDirectory, out var launcher);
         if (entry == null)
         {
             Console.Error.WriteLine(
@@ -299,8 +299,8 @@ sealed class LibraryContents
     /// another name now. Running the first entry then could do harm.
     /// </summary>
     /// <param name="process">The path of the running program.</param>
-    /// <param name="directory">That of the DLL.</param>
-    /// <param name="launcher">The path of the program relative to the DLL, if there are several entries.</param>
+    /// <param name="directory">That of the program.</param>
+    /// <param name="launcher">The path of the launcher relative to it, if there are several entries.</param>
     public string EntryOf(string process, string directory, out string launcher)
     {
         launcher = null;

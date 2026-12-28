@@ -15,10 +15,6 @@
     <PublishReadyToRun Condition="'$(PublishReadyToRun)' == '' and '$(OutputType)' == 'Exe' and '$(RuntimeIdentifier)' != '' and '$(PublishSingleFile)' != 'true'">true</PublishReadyToRun>
     <BundleWithout Condition="'$(BundleWithout)' == ''">development;test</BundleWithout>
   </PropertyGroup>
-  <ItemGroup Condition="'$(EnableDefaultRubyItems)' == 'true'">
-    <!-- vendor/bundle is where Bundler installs gems for a single project -->
-    <RubyCompile Include="**/*.rb" Exclude="vendor/bundle/**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
-  </ItemGroup>
   <ItemGroup>
     <!-- a program may start with a file without .rb, or in bin, which .NET leaves out -->
     <RubyCompile Include="@(RubyEntry)" Exclude="@(RubyCompile)" />

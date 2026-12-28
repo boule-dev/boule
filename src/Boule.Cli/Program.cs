@@ -18,6 +18,7 @@ static class Program
           boule [options] <file.rb|file.dll> [arguments]
           boule [options] -e <code> [arguments]
           boule run [options] <file.rb|file.dll> [arguments]
+          boule build [--no-rbs-checks[=<gem>]] [<project.rbproj>] [-o <directory>]
           boule build [--no-rbs-checks[=<gem>]] <file.rb> [-o <file.dll>]
           boule build --library -o <file.dll> [options] <file.rb>...
           boule gem <command> [arguments]
@@ -47,6 +48,9 @@ static class Program
 
         Methods with an RBS type raise a TypeError when an argument or what they return does not fit it. --no-rbs-checks turns that off,
         and --no-rbs-checks=<gem> only for one gem. It can be given several times, for more gems.
+
+        boule build makes the program of a .rbproj, by default the one in this directory, with everything it needs, also .NET. The .NET SDK is
+        not needed. The program goes into the directory out next to the project, or that of -o. boule build <file.rb> only makes a DLL for boule run.
 
         options of build --library, which makes a DLL that C# and F# can reference:
           --main <file.rb>       the file to run first, by default the one named like the DLL
@@ -104,6 +108,16 @@ static class Program
                 return RunCommand(args[1..]);
             case "build" when args.Length > 2 && args[1] == "--library":
                 return BuildLibrary(args[2..]);
+            case "build" when args.Length == 1 || args[1] == "-o" && args.Length == 3:
+                return BuildProgram(null, args.ElementAtOrDefault(2));
+            case "build" when args[1].EndsWith(".rbproj", StringComparison.OrdinalIgnoreCase) && (args.Length == 2 || args.Length == 4 && args[2] == "-o"):
+                return BuildProgram(args[1], args.ElementAtOrDefault(3));
+            case "build" when args[^1] == "-o" || args.Length == 2 && args[1].StartsWith('-'):
+                Console.Error.WriteLine(Usage);
+                return 2;
+            case "build" when args.Length is 2 or 4 && Directory.Exists(args[1]):
+                Console.Error.WriteLine($"boule build: {args[1]} is a directory. Name the .rbproj in it");
+                return 1;
             case "build" when args.Length == 2:
                 return Build(args[1], Path.ChangeExtension(args[1], ".dll"));
             case "build" when args.Length == 4 && args[2] == "-o":
@@ -268,6 +282,27 @@ static class Program
             );
             return 1;
         }
+    }
+
+    /// <param name="project">By default the one in the current directory.</param>
+    static int BuildProgram(string project, string output) // a method of its own, so that other commands do not load Boule.Build.dll
+    {
+        var problem = File.Exists(project) ? null : $"there is no file {project}";
+        project ??= ProgramBuilder.FindProject(".", out problem);
+        if (problem != null)
+        {
+            Console.Error.WriteLine("boule build: " + problem);
+            return 1;
+        }
+        Bootstrap.Boot();
+        Bootstrap.LoadPrelude();
+        var program = new ProgramBuilder { Project = project, Output = output, RbsChecks = Compiler.RbsChecks };
+        program.UncheckedGems.UnionWith(Compiler.UncheckedGems);
+        if (!program.Build(Console.Error))
+            return 1;
+        var directory = Path.GetRelativePath(".", program.Output);
+        Console.WriteLine($"The program is in {directory}. Start it with {string.Join(" or ", program.Launchers.Select(l => Path.Combine(directory, l)))}");
+        return 0;
     }
 
     static int BuildLibrary(string[] args)
