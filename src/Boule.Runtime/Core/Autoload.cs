@@ -28,18 +28,11 @@ public static partial class RT
         Over, // the file has run without defining the constant
     }
 
-    static AutoloadState StateOf(Autoload a, out Loading by)
-    {
-        var directories = LoadDirectories(a.Path);
-        lock (loadLock)
-        {
-            var (file, loaded) = Resolve(a.Path, directories);
-            if (file != null && loading.TryGetValue(file, out by) && by.IsMine)
-                return AutoloadState.Running;
-            by = null;
-            return loaded ? AutoloadState.Over : AutoloadState.Waiting;
-        }
-    }
+    /// <param name="by">Who is running the file, which may be another thread or Fiber.</param>
+    static AutoloadState StateOf(Autoload a, out Loading by) =>
+        IsProvided(a.Path, LoadDirectories(a.Path), out by) ? AutoloadState.Over
+        : by is { IsMine: true } ? AutoloadState.Running
+        : AutoloadState.Waiting;
 
     /// <summary>A constant of just this class. Loads the file that defines it if need be.</summary>
     internal static bool TryOwnConst(RClass c, string n, out Value v)
@@ -69,24 +62,33 @@ public static partial class RT
                     {
                         autoloading = outer;
                     }
-                    if (StateOf(a, out _) == AutoloadState.Waiting && IsStill(c, n, a))
+                    if (StateOf(a, out var by) == AutoloadState.Waiting && IsStill(c, n, a))
                     {
-                        // a thread that waits for this one is running the file, or require has been redefined
+                        // The file has been loaded under another name, or require has been redefined. If there is a `by`, that
+                        // thread waits for this one.
+                        if (by == null)
+                            GiveUp(c, n, a);
                         v = Nil;
                         return false;
                     }
                     break;
                 case AutoloadState.Over when IsStill(c, n, a):
                     if (a == tried)
-                        lock (c.K)
-                            if (IsStill(c, n, a))
-                                c.K.Remove(n);
+                        GiveUp(c, n, a);
                     v = Nil;
                     return false;
             }
             // maybe another thread has just finished the file, so look again
         }
         return false;
+    }
+
+    /// <summary>Takes away an autoload whose file has not defined the constant.</summary>
+    static void GiveUp(RClass c, string n, Autoload a)
+    {
+        lock (c.K)
+            if (IsStill(c, n, a))
+                c.K.Remove(n);
     }
 
     /// <summary>Whether just this class has a constant, without loading anything.</summary>

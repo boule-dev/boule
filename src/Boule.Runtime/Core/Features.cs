@@ -45,6 +45,7 @@ public static partial class RT
     static readonly Dictionary<string, Loading> loading = [];
     static readonly Dictionary<ThreadObj, Loading> waiting = [];
     static readonly HashSet<string> featureNames = [];
+    static readonly HashSet<string> featureEnds = []; // the same without directories, to see quickly what has not been loaded
     static readonly HashSet<string> featureFiles = []; // the same without symbolic links
     static Value[] knownFeatures; // what $LOADED_FEATURES had when the sets were made
 
@@ -302,11 +303,96 @@ public static partial class RT
         || OperatingSystem.IsWindows() && (name.StartsWith(@".\") || name.StartsWith(@"..\"));
 
     /// <summary>The directories of $LOAD_PATH, if they matter for this name. May call Ruby methods.</summary>
-    static string[] LoadDirectories(string name) =>
-        IsExplicit(name) ? [] : Array.ConvertAll(loadPath.ToArray(), d => RealPath(ToPath(d)));
+    static string[] LoadDirectories(string name)
+    {
+        if (IsExplicit(name))
+            return [];
+        var known = searchPath;
+        if (known == null || !known.Fits(loadPath.Now))
+            searchPath = known = new SearchPath(loadPath.ToArray());
+        return known.Directories();
+    }
+
+    static volatile SearchPath searchPath;
+
+    /// <summary>
+    /// $LOAD_PATH without symbolic links. As in CRuby, they are only followed again when $LOAD_PATH has changed, so the strings in there get
+    /// frozen. Doing it at every require takes seconds in a program with many gems.
+    /// </summary>
+    sealed class SearchPath
+    {
+        readonly Value[] given;
+        readonly string[] real; // null for what is looked at each time: paths in a home directory, and objects with to_path
+        readonly int[] relative;
+        readonly bool changes;
+        (string From, string[] Real) here; // the relative ones, and the current directory they were found in
+
+        public SearchPath(Value[] given)
+        {
+            this.given = given;
+            real = new string[given.Length];
+            var relative = new List<int>();
+            for (int i = 0; i < given.Length; i++)
+            {
+                var path = ToPath(given[i]);
+                if (given[i].O is not RString s || path.StartsWith('~'))
+                {
+                    changes = true;
+                    continue;
+                }
+                s.Frozen = true;
+                if (!Path.IsPathRooted(path))
+                    relative.Add(i);
+                real[i] = RealPath(path);
+            }
+            this.relative = [.. relative];
+            if (relative.Count > 0)
+                here = (CurrentDirectory(), real);
+        }
+
+        public bool Fits(ReadOnlySpan<Value> now)
+        {
+            if (now.Length != given.Length)
+                return false;
+            for (int i = 0; i < now.Length; i++)
+                if (!Same(now[i], given[i]))
+                    return false;
+            return true;
+        }
+
+        public string[] Directories()
+        {
+            var all = real;
+            if (relative.Length > 0)
+                lock (relative)
+                {
+                    var from = CurrentDirectory();
+                    if (from != here.From)
+                    {
+                        all = [.. real];
+                        foreach (int i in relative)
+                            all[i] = RealPath(ToPath(given[i]));
+                        here = (from, all);
+                    }
+                    all = here.Real;
+                }
+            if (!changes)
+                return all;
+            all = [.. all];
+            for (int i = 0; i < all.Length; i++)
+                all[i] ??= RealPath(ToPath(given[i]));
+            return all;
+        }
+    }
 
     static IEnumerable<string> Places(string name, string[] directories) =>
-        IsExplicit(name) ? [Expand(name)] : directories.Select(d => Expand(name, d));
+        IsExplicit(name) ? [Expand(name)]
+        : IsPlain(name) ? directories.Select(d => d.EndsWith('/') ? d + name : d + "/" + name)
+        : directories.Select(d => Expand(name, d));
+
+    /// <summary>Whether a name only has to be put after a directory: nothing in it is empty, . or .., and Windows changes nothing.</summary>
+    static bool IsPlain(string name) =>
+        !OperatingSystem.IsWindows() && name.Length > 0 && name[^1] != '/' && name[0] != '.' && !name.Contains("//") && !name.Contains("/.");
 
     static RubyError CannotLoad(string name, string extension = null)
     {
@@ -329,11 +415,13 @@ public static partial class RT
         }
         knownFeatures = features.ToArray();
         featureNames.Clear();
+        featureEnds.Clear();
         featureFiles.Clear();
         foreach (var f in knownFeatures)
             if (f.O is RString s)
             {
                 featureNames.Add(s.ToString());
+                featureEnds.Add(EndOf(s.ToString()));
                 if (Path.IsPathRooted(s.ToString()))
                     featureFiles.Add(RealPath(s.ToString()));
             }
@@ -349,6 +437,7 @@ public static partial class RT
         features.Push(Frozen(new RString(file)));
         knownFeatures = features.ToArray();
         featureNames.Add(file);
+        featureEnds.Add(EndOf(file));
         featureFiles.Add(NoteRealFile(file));
     }
 
@@ -380,26 +469,59 @@ public static partial class RT
             Send(b.Warn, "call", new RString(name));
     }
 
+    /// <summary>What a file can be called that require finds by a name. A Ruby file anywhere goes before a native library.</summary>
+    static string[] NamesFor(string name) =>
+        name.EndsWith(".rb") ? [name]
+        : name.EndsWith(".so") || name.EndsWith(".o") // psych.so.rb is psych.so for Boule
+            ? [Path.ChangeExtension(name, CompiledExtension), Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb")]
+        : [name + ".rb", name + CompiledExtension, name + ".so", name + ".so.rb"];
+
+    static string EndOf(string file) => file[(file.LastIndexOf('/') + 1)..];
+
+    /// <summary>Which of these files has been loaded, or null. Does not look at the disk.</summary>
+    /// <param name="name">One of NamesFor, which $LOADED_FEATURES may have without a directory.</param>
+    static string LoadedAs(string name, IEnumerable<string> places)
+    {
+        var end = EndOf(name);
+        if (!featureEnds.Contains(end) && !featureEnds.Contains(FeatureEndOf(end)))
+            return null;
+        return featureNames.Contains(name) ? name : places.FirstOrDefault(file => featureNames.Contains(FeatureOf(file)));
+    }
+
+    static string FeatureEndOf(string end) => end.EndsWith(".so.rb") ? end[..^3] : end;
+
+    /// <summary>Whether a file for this name has been loaded, and else the one that is being loaded. As in CRuby, only those count, not what is on the disk.</summary>
+    static bool IsProvided(string name, string[] directories, out Loading by)
+    {
+        by = null;
+        lock (loadLock)
+        {
+            SyncFeatures();
+            foreach (var n in NamesFor(name)) // openssl.rb may still be running when openssl.so has been loaded
+            {
+                if (LoadedAs(n, Places(n, directories)) != null)
+                    return true;
+                foreach (var (file, now) in loading)
+                    if (file.EndsWith(EndOf(n), StringComparison.Ordinal) && Places(n, directories).Contains(file))
+                    {
+                        by = now;
+                        return false;
+                    }
+            }
+            return featureNames.Contains(name);
+        }
+    }
+
     /// <summary>Finds what require means by a name.</summary>
     /// <returns>The file, null if there is none, and whether it has been loaded.</returns>
     static (string File, bool Loaded) Resolve(string name, string[] directories)
     {
         SyncFeatures();
-        bool ruby = name.EndsWith(".rb"),
-            native = name.EndsWith(".so") || name.EndsWith(".o");
-        // a Ruby file anywhere goes before a native library
-        var names =
-            ruby ? [name]
-            : native ? [Path.ChangeExtension(name, CompiledExtension), Path.ChangeExtension(name, ".so"), Path.ChangeExtension(name, ".so.rb")] // psych.so.rb is psych.so for Boule
-            : new[] { name + ".rb", name + CompiledExtension, name + ".so", name + ".so.rb" };
-        foreach (var n in names)
+        foreach (var n in NamesFor(name))
         {
             var places = Places(n, directories).ToArray();
-            if (featureNames.Contains(n))
-                return (n, true);
-            foreach (var file in places)
-                if (featureNames.Contains(FeatureOf(file)))
-                    return (file, true);
+            if (LoadedAs(n, places) is { } loaded)
+                return (loaded, true);
             foreach (var file in places)
                 if (IsFile(file) && !IsHidden(file, name))
                     return name is ("strscan" or "strscan.rb") && OnlyChoosesEngine(file) ? Resolve("strscan.so", directories) : (file, featureFiles.Contains(RealPath(file)));

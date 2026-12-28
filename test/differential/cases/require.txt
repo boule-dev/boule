@@ -1,0 +1,373 @@
+### before each
+require "tmpdir"
+require "fileutils"
+$stderr = $stdout
+ROOT = File.realpath(Dir.mktmpdir)
+at_exit { FileUtils.rm_rf(ROOT) }
+Dir.chdir(ROOT)
+$n = 0
+def show(v) = v.to_s.gsub(ROOT, "R").gsub(/lp\d+/, "lpN")
+def put(path, text) = (FileUtils.mkdir_p(File.dirname(path)); File.write(path, text))
+def try(label)
+  r = yield
+  puts "#{label}: #{show(r.inspect)}"
+rescue Exception => e
+  puts "#{label}: #{e.class}: #{show(e.message.lines.first.chomp)}"
+end
+def step(title)
+  puts "== #{title}"
+  path, dir = $:.dup, Dir.pwd
+  yield File.join(ROOT, "s#{$n += 1}")
+ensure
+  $:.replace(path)
+  Dir.chdir(dir)
+end
+def last = $".last
+
+### load_path_changes
+step "a directory that appears after it was added" do |d|
+  $: << "#{d}/lib"
+  try("missing") { require "lp1" }
+  put "#{d}/lib/lp1.rb", "A1 = __FILE__"
+  try("there") { [require("lp1"), A1, last] }
+end
+step "a directory replaced by a link" do |d|
+  put "#{d}/one/lp2a.rb", "A2 = __FILE__"
+  put "#{d}/two/lp2a.rb", "A2B = __FILE__"
+  put "#{d}/two/lp2b.rb", "B2 = [__FILE__, __dir__]"
+  FileUtils.mkdir_p "#{d}/lib"
+  put "#{d}/lib/lp2a.rb", "A2 = __FILE__"
+  $: << "#{d}/lib"
+  try("a") { [require("lp2a"), last] }
+  FileUtils.rm_rf "#{d}/lib"
+  File.symlink "#{d}/two", "#{d}/lib"
+  try("a again") { [require("lp2a"), last] }
+  try("b") { [require("lp2b"), B2, last] }
+  try("path") { $:.resolve_feature_path("lp2b") }
+  $: << "#{d}/other"
+  try("a after a change") { [require("lp2a"), last] }
+  try("b after a change") { [require("lp2b"), last] }
+  try("path after a change") { $:.resolve_feature_path("lp2b") }
+end
+step "a link that points elsewhere later" do |d|
+  put "#{d}/one/lp3a.rb", "A3 = 1"
+  put "#{d}/two/lp3a.rb", "A3B = 2"
+  put "#{d}/two/lp3b.rb", "B3 = 2"
+  put "#{d}/one/lp3b.rb", "B3 = 1"
+  File.symlink "#{d}/one", "#{d}/cur"
+  $: << "#{d}/cur"
+  try("a") { [require("lp3a"), last] }
+  File.unlink "#{d}/cur"
+  File.symlink "#{d}/two", "#{d}/cur"
+  try("a again") { [require("lp3a"), last] }
+  try("b") { [require("lp3b"), B3, last] }
+  $:.unshift "#{d}/none"
+  try("a after a change") { [require("lp3a"), last] }
+end
+step "a deleted directory" do |d|
+  put "#{d}/x/lp4a.rb", ""
+  put "#{d}/x/lp4b.rb", ""
+  put "#{d}/y/lp4b.rb", ""
+  $: << "#{d}/x" << "#{d}/y"
+  try("a") { [require("lp4a"), last] }
+  FileUtils.rm_rf "#{d}/x"
+  try("a again") { require "lp4a" }
+  try("b") { [require("lp4b"), last] }
+  $".delete("#{d}/x/lp4a.rb")
+  try("a forgotten") { require "lp4a" }
+end
+step "a file that changes $LOAD_PATH" do |d|
+  put "#{d}/x/lp5a.rb", "$:.unshift('#{d}/y'); $r5 = require 'lp5b'"
+  put "#{d}/x/lp5b.rb", "$b5 = :x"
+  put "#{d}/y/lp5b.rb", "$b5 = :y; $:.shift; $c5 = require 'lp5c'"
+  put "#{d}/x/lp5c.rb", "$d5 = :x"
+  put "#{d}/y/lp5c.rb", "$d5 = :y"
+  $: << "#{d}/x"
+  try("a") { [require("lp5a"), $r5, $b5, $c5, $d5, $".last(3)] }
+  $:.unshift "#{d}/y"
+  try("b again") { require "lp5b" }
+  try("c again") { [require("lp5c"), $d5] }
+end
+step "strings of $LOAD_PATH" do |d|
+  put "#{d}/x/lp6a.rb", ""
+  put "#{d}/x/lp6b.rb", ""
+  s = +"#{d}/x"
+  $: << s
+  try("frozen before") { s.frozen? }
+  try("a") { require "lp6a" }
+  try("frozen after") { s.frozen? }
+  try("change") { s << "yz" }
+  try("b") { require "lp6b" }
+  try("all frozen") { $:.all?(&:frozen?) }
+end
+step "relative directories" do |d|
+  put "#{d}/p/lib/lp7a.rb", "$x7 = :p"
+  put "#{d}/q/lib/lp7a.rb", "$x7 = :q"
+  put "#{d}/q/lib/lp7b.rb", ""
+  $: << "lib"
+  Dir.chdir "#{d}/p"
+  try("p") { [require("lp7a"), $x7, last] }
+  try("p b") { require("lp7b") }
+  Dir.chdir "#{d}/q"
+  try("q") { [require("lp7a"), $x7, last] }
+  try("q b") { [require("lp7b"), last] }
+  try("path") { $:.resolve_feature_path("lp7b") }
+  try("load") { [load("lp7a.rb"), $x7] }
+end
+step "a relative directory that appears" do |d|
+  FileUtils.mkdir_p d
+  Dir.chdir d
+  $: << "late"
+  try("missing") { require "lp8a" }
+  put "#{d}/late/lp8a.rb", ""
+  try("there") { [require("lp8a"), last] }
+end
+step "home" do |d|
+  put "#{d}/h1/lib/lp9a.rb", ""
+  put "#{d}/h2/lib/lp9b.rb", ""
+  home = ENV["HOME"]
+  ENV["HOME"] = "#{d}/h1"
+  $: << "~/lib"
+  try("a") { [require("lp9a"), last] }
+  ENV["HOME"] = "#{d}/h2"
+  try("b") { [require("lp9b"), last] }
+ensure
+  ENV["HOME"] = home
+end
+step "objects with to_path" do |d|
+  put "#{d}/x/lp10a.rb", ""
+  put "#{d}/y/lp10b.rb", ""
+  o = Object.new
+  o.define_singleton_method(:to_path) { ($o10 ||= "#{d}/x").dup }
+  $: << o
+  try("a") { [require("lp10a"), last] }
+  $o10 = "#{d}/y"
+  try("b") { [require("lp10b"), last] }
+end
+step "not a path" do |d|
+  $: << 5
+  try("number") { require "lp11a" }
+  $:.pop
+  $: << "a\0b"
+  try("null") { require "lp11a" }
+end
+step "a cwd that is gone" do |d|
+  put "#{d}/x/lp12a.rb", ""
+  put "#{d}/x/lp12b.rb", ""
+  FileUtils.mkdir_p "#{d}/gone"
+  $: << "#{d}/x"
+  Dir.chdir "#{d}/gone"
+  Dir.rmdir "#{d}/gone"
+  try("a") { [require("lp12a"), last] }
+end
+step "names" do |d|
+  put "#{d}/x/sub/lp14a.rb", ""
+  put "#{d}/x/lp14b.rb", ""
+  put "#{d}/x/lp14c.x.rb", ""
+  $: << "#{d}/x"
+  ["sub/../lp14b", "sub//lp14a", "sub/lp14a", "./lp14b", "lp14c.x", "lp14c", "sub/./lp14a.rb", "lp14b/", "", "sub", "lp14b.rb", "LP14b"].each { |n| try(n.inspect) { [require(n), last] } }
+end
+step "links in $LOAD_PATH" do |d|
+  put "#{d}/real/lp15a.rb", "$c15 = $c15.to_i + 1"
+  put "#{d}/real/lp15b.rb", "$c15b = $c15b.to_i + 1"
+  File.symlink "#{d}/real", "#{d}/l1"
+  File.symlink "#{d}/real/lp15b.rb", "#{d}/real/lp15c.rb"
+  $: << "#{d}/l1"
+  try("a") { [require("lp15a"), $c15, last] }
+  $:.unshift "#{d}/real"
+  try("a real") { [require("lp15a"), $c15] }
+  try("a full") { [require("#{d}/l1/lp15a"), $c15] }
+  try("b") { [require("lp15b"), $c15b, last] }
+  try("c") { [require("lp15c"), $c15b, last] }
+end
+### autoload_changes
+step "a file that appears later" do |d|
+  $: << "#{d}/x"
+  Object.autoload :AlA, "al1a"
+  try("p") { Object.autoload?(:AlA) }
+  try("defined") { defined?(AlA) }
+  try("const_defined") { Object.const_defined?(:AlA) }
+  try("get") { AlA }
+  try("p after") { Object.autoload?(:AlA) }
+  put "#{d}/x/al1a.rb", "AlA = 1"
+  try("p there") { Object.autoload?(:AlA) }
+  try("defined there") { defined?(AlA) }
+  try("get there") { AlA }
+  try("p done") { Object.autoload?(:AlA) }
+end
+step "a full path that appears later" do |d|
+  Object.autoload :AlB, "#{d}/x/al2.rb"
+  try("p") { Object.autoload?(:AlB) }
+  try("defined") { defined?(AlB) }
+  try("get") { AlB }
+  put "#{d}/x/al2.rb", "AlB = 2"
+  try("defined there") { defined?(AlB) }
+  try("get there") { AlB }
+end
+step "a file that does not define it" do |d|
+  put "#{d}/x/al3.rb", "$l3 = $l3.to_i + 1"
+  $: << "#{d}/x"
+  Object.autoload :AlC, "al3"
+  try("get") { AlC }
+  try("again") { AlC }
+  try("p") { Object.autoload?(:AlC) }
+  try("defined") { defined?(AlC) }
+  try("constants") { Object.constants.include?(:AlC) }
+  try("loads") { $l3 }
+  $".reject! { |f| f.end_with?("al3.rb") }
+  try("p forgotten") { Object.autoload?(:AlC) }
+  try("get forgotten") { AlC }
+  try("loads") { $l3 }
+end
+step "a file already loaded" do |d|
+  put "#{d}/x/al4.rb", ""
+  $: << "#{d}/x"
+  require "al4"
+  Object.autoload :AlD, "al4"
+  try("p") { Object.autoload?(:AlD) }
+  try("defined") { defined?(AlD) }
+  try("get") { AlD }
+  Object.autoload :AlD2, "#{d}/x/al4.rb"
+  try("p full") { Object.autoload?(:AlD2) }
+  try("get full") { AlD2 }
+  Object.autoload :AlD3, "#{d}/x/al4"
+  try("p no ext") { Object.autoload?(:AlD3) }
+end
+step "loaded, then its directory leaves $LOAD_PATH" do |d|
+  put "#{d}/x/al5.rb", ""
+  put "#{d}/y/al5.rb", "AlE = :y"
+  $: << "#{d}/x"
+  require "al5"
+  Object.autoload :AlE, "al5"
+  try("p") { Object.autoload?(:AlE) }
+  $:.pop
+  try("p gone") { Object.autoload?(:AlE) }
+  $: << "#{d}/y"
+  try("p y") { Object.autoload?(:AlE) }
+  try("get y") { AlE }
+end
+step "loaded from the second directory, then one in front" do |d|
+  put "#{d}/x/al6.rb", ""
+  put "#{d}/y/al6.rb", "AlF = :y"
+  $: << "#{d}/x"
+  require "al6"
+  $:.unshift "#{d}/y"
+  Object.autoload :AlF, "al6"
+  try("p") { Object.autoload?(:AlF) }
+  try("get") { AlF }
+end
+step "loaded and then deleted" do |d|
+  put "#{d}/x/al7.rb", ""
+  $: << "#{d}/x"
+  require "al7"
+  File.unlink "#{d}/x/al7.rb"
+  Object.autoload :AlG, "al7"
+  try("p") { Object.autoload?(:AlG) }
+  try("get") { AlG }
+end
+step "links" do |d|
+  put "#{d}/real/al8.rb", ""
+  File.symlink "#{d}/real", "#{d}/link"
+  File.symlink "#{d}/real/al8.rb", "#{d}/real/al8b.rb"
+  $: << "#{d}/link"
+  require "al8"
+  Object.autoload :AlH, "al8"
+  Object.autoload :AlH2, "#{d}/link/al8.rb"
+  Object.autoload :AlH3, "al8b"
+  try("p") { %i[AlH AlH2 AlH3].map { |c| Object.autoload?(c) } }
+  try("get") { AlH }
+  try("get 2") { AlH2 }
+  try("get 3") { AlH3 }
+  try("p") { %i[AlH AlH2 AlH3].map { |c| Object.autoload?(c) } }
+end
+step "inside the file itself" do |d|
+  put "#{d}/x/al9.rb", <<~R
+    try("in p") { Object.autoload?(:AlI) }
+    try("in defined") { defined?(AlI) }
+    try("in get") { AlI }
+    try("in require") { require "al9" }
+    AlI = 9
+    try("in p set") { Object.autoload?(:AlI) }
+    try("in get set") { AlI }
+  R
+  $: << "#{d}/x"
+  Object.autoload :AlI, "al9"
+  try("get") { AlI }
+end
+step "required by its name, not by the constant" do |d|
+  put "#{d}/x/al10.rb", "try('in') { AlJ }; class AlJ; end; try('in p') { Object.autoload?(:AlJ) }"
+  $: << "#{d}/x"
+  Object.autoload :AlJ, "al10"
+  try("require") { require "al10" }
+  try("get") { AlJ }
+end
+step "another directory in front while it loads" do |d|
+  put "#{d}/x/al11.rb", "$:.unshift '#{d}/y'; try('in p') { Object.autoload?(:AlK) }; try('in get') { AlK }; AlK = :x"
+  put "#{d}/y/al11.rb", "AlK = :y"
+  $: << "#{d}/x"
+  Object.autoload :AlK, "al11"
+  try("get") { AlK }
+end
+step "names" do |d|
+  %w[al12a al12b al12c].each_with_index { |f, i| put "#{d}/x/#{f}.rb", "" }
+  put "#{d}/x/al12d.y.rb", "AlL4 = 4"
+  $: << "#{d}/x"
+  require "al12a"
+  require "al12b.rb"
+  Object.autoload :AlL1, "al12a.rb"
+  Object.autoload :AlL2, "al12b"
+  Object.autoload :AlL3, "al12c.so"
+  Object.autoload :AlL4, "al12d.y"
+  try("p") { %i[AlL1 AlL2 AlL3 AlL4].map { |c| Object.autoload?(c) } }
+  try("get 3") { AlL3 }
+  try("get 4") { AlL4 }
+end
+step "require replaced" do |d|
+  put "#{d}/x/al13.rb", "AlM = 1"
+  $: << "#{d}/x"
+  Object.autoload :AlM, "al13"
+  m = Kernel.instance_method(:require)
+  Object.define_method(:require) { |n| $r13 = n; false }
+  try("get") { AlM }
+  try("asked") { $r13 }
+  Object.remove_method(:require)
+  try("get after") { AlM }
+end
+step "threads" do |d|
+  put "#{d}/x/al14.rb", "sleep 0.2; module AlN; X = 1; end; sleep 0.1; module AlN; Y = 2; end"
+  $: << "#{d}/x"
+  Object.autoload :AlN, "al14"
+  try("all") { 6.times.map { Thread.new { AlN::Y } }.map(&:value) }
+end
+step "built in features" do |d|
+  Object.autoload :AlO1, "thread"
+  Object.autoload :AlO2, "set"
+  Object.autoload :AlO3, "enumerator.so"
+  try("p") { %i[AlO1 AlO2 AlO3].map { |c| Object.autoload?(c) } }
+end
+step "a fake feature" do |d|
+  $" << "al15.rb"
+  $" << "#{d}/x/al15b.rb"
+  $: << "#{d}/x"
+  Object.autoload :AlP, "al15"
+  Object.autoload :AlP2, "al15b"
+  try("p") { %i[AlP AlP2].map { |c| Object.autoload?(c) } }
+  try("require") { [require("al15"), require("al15b")] }
+end
+step "relative names" do |d|
+  put "#{d}/al16.rb", "AlQ = 16"
+  put "#{d}/al16b.rb", ""
+  Dir.chdir d
+  require "./al16b"
+  Object.autoload :AlQ, "./al16"
+  Object.autoload :AlQ2, "./al16b"
+  try("p") { %i[AlQ AlQ2].map { |c| Object.autoload?(c) } }
+  try("get") { AlQ }
+end
+step "required by its name, and a library with the same name is loaded first" do |d|
+  put "#{d}/x/al17.rb", "module AlR; end; $\" << '#{d}/x/al17.so'; module AlR; X = 1; end; try('in') { AlR::X }"
+  $: << "#{d}/x"
+  Object.autoload :AlR, "al17"
+  try("require") { require "al17" }
+  try("get") { AlR::X }
+end

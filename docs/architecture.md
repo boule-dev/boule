@@ -474,6 +474,9 @@ false, as in CRuby for functions that a system lacks. No method returns a number
 - `Features.cs` has `require`, `load`, `$LOAD_PATH` and `$LOADED_FEATURES`. A file that is being loaded has a `Loading`. Other threads that
   require it wait; if that would be a deadlock, or it is the same thread, `require` returns false, as in CRuby. If the file raises, the next
   thread in line loads it.
+- As in CRuby, `require` follows the symbolic links of `$LOAD_PATH` only when that has changed (`SearchPath`), and freezes the strings in it. Until then it does not
+  notice that a link points elsewhere. Unlike in CRuby, a change does not count if the same objects are in the same places at the next `require`, as after `$:.push(x); $:.pop` or `$:[0] = $:[0]`.
+- Whether an autoload still waits for its file depends on `$LOADED_FEATURES` and on what is being loaded, not on the disk (`IsProvided`).
 - What a program does to `$LOADED_FEATURES` counts: the sets for quick lookups are made again when the array has changed.
 - Files inside a DLL (`RT.Packed`) come before those on disk.
 - `src/Boule.StandardLibrary` is the part of the standard library that Boule has, Ruby files and C#. What is there without a `require` belongs in
