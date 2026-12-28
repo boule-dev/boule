@@ -18,6 +18,8 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 - `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`.
 - `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and does not resolve anything itself. It does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself.
 - In a .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do.
+- `require "power_assert"` is a LoadError, because it needs `RubyVM::InstructionSequence`. `test-unit` works without it: a failing `assert { }` says `<false> is not true.` and does not show the values.
+  `debug` needs the same.
 - A Ruby project (`.rbproj`) packs the gems of its Gemfile into the DLL, without compiled C extensions ([interop.md](interop.md#ruby-projects)). `boule build app.rb -o app.dll` does not.
 
 ## C extensions
@@ -42,6 +44,8 @@ Differences while C code runs:
   Machine code uses the C library of the system, and sees each change of `ENV`.
 - `Timeout`, `Thread#raise` and `Thread#kill` end what C does without the lock (`rb_thread_call_without_gvl`), if the extension says how. In IL, that is not possible with `RUBY_UBF_IO`, which
   interrupts a call of the system by a signal: there the call goes on until it is done.
+- With a [Fiber scheduler](status/threads-and-io.md#fiber-scheduler), C that waits stops the whole thread and not only its Fiber, so it hangs if it waits for another Fiber of that thread.
+  `Fiber.yield` across a function of C is a FiberError.
 - C code may cast a function for `rb_ensure`, `rb_protect`, `rb_define_method` and the like, but if it calls a function itself through a pointer of another type, that raises an error.
 - If more than 0.1 s pass in C between `rb_str_modify_expand` and `rb_str_set_len`, what other threads append to the same String in that time is lost; CRuby lets them wait.
 

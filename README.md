@@ -5,7 +5,7 @@
 > A *boule* is the single crystal of synthetic ruby grown by the Verneuil process: chemically real ruby, made another way.
 > That is also why the compiler is called **Verneuil**. The regex engine is **Loupe**, after the magnifier used to inspect gems.
 
-Status: working prototype. It runs real programs and passes 99% of ruby/spec's `language` examples and 97% of those for the core classes.
+Status: working prototype. It runs real programs and passes all of ruby/spec's `language` examples and 99.7% of those for the core classes.
 [docs/status.md](docs/status.md) says what is missing.
 
 ## Build and run

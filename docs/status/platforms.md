@@ -4,8 +4,8 @@ Part of the [status](../status.md) of Boule. What is different on arm64, macOS a
 
 ## arm64
 
-- Linux: core and language gave the same as on x64 but for one example that CRuby itself does not pass there (2026-12-28, main f8237af, an Apple CPU: 23981 / 24929). `test/differential` differs in four snippets, none
-  of them because of Boule
+- Linux: core and language gave the same as on x64 but for one example that CRuby itself does not pass there (2026-12-28, main 5a90433, an Apple CPU: 24864 / 24929). `test/differential` passes but for
+  four of its 773 snippets (`gem_bigdecimal`, `openssl_tls`, `range_ends`, `numeric_step`), none of them because of Boule
 - .NET 11 uses native code made ahead of time, its own included, only on arm64 CPUs with the LSE instructions (`grep -c atomics /proc/cpuinfo` is not 0). Without them, as on a Raspberry Pi 3 or 4, programs work, but
   start as slowly as without native code
 
@@ -16,7 +16,8 @@ Tested on arm64 only.
 - .NET has no AES-CCM there, and speaks TLS up to version 1.2
 - `spawn` has no `rlimit_*` options
 - CRuby guesses the offset of local times after 2038 there. Boule takes it from the zone, so times at a change of the clocks can differ
-- A file name in another encoding becomes UTF-8, as in CRuby, but what `File#path`, `File.basename` and `File.expand_path` return is then in UTF-8, too. The same goes for Windows
+- `Dir.pwd` keeps the letters and accents of a name apart if the program entered the directory by such a name. CRuby composes them
+- `boule -r` with a name that is not UTF-8 is an ArgumentError (LoadError in CRuby)
 
 ## Windows
 
@@ -30,4 +31,3 @@ ILL and SEGV exist. Different from CRuby:
 - `Process::UID`, `GID` and `Sys` are missing, and so are `win32ole`, `win32/registry` and `Win32API`
 - Descriptors that a program inherits are 0, 1 and 2 only
 - `UNIXSocket.pair` and `Socket.pair` are made of two sockets that connect to each other
-- A backslash that is the second byte of a character in Shift JIS or the like counts as a separator in paths

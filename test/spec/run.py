@@ -4,7 +4,7 @@
 The score is: examples passing on Boule / examples the reference Ruby passes with the same mini harness.
 
 usage: run.py --spec <ruby/spec checkout> [language core/string library/stringio ...] [--exe] [-v] [--files] [--match <regex>]
-The numbers in docs/status.md use ruby/spec b53ba1e221b8cfeb047f15ef0e6f2bf58a149364.
+The numbers in docs/status/compatibility.md use ruby/spec b53ba1e221b8cfeb047f15ef0e6f2bf58a149364.
 """
 import argparse, collections, concurrent.futures as cf, os, pathlib, re, shutil, subprocess, sys, tempfile
 HERE = pathlib.Path(__file__).resolve().parent
