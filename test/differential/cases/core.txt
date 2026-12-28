@@ -37,3 +37,8 @@ eval "def fails(x)\n#{sum["x"]}raise 'here'\nend\ndef callers\n#{sum["1"]}[calle
 trace = -> { begin fails(1) rescue $!.backtrace_locations.map(&:lineno) end + callers.flatten.grep(Integer) }
 def line(string) = string[/:(\d+):/, 1]
 2.times { p trace[], Fiber.new { trace[] }.resume, Fiber.new { line(callers.last.first) }.resume }
+
+### regexp_error_options
+["[", "(", "a**{", "\\", "(?<a>.)\\k<b>"].each { |s| [0, 1, 7, "mi", 16, 32].each { |o| puts((Regexp.new(s, o) rescue "#{$!.class}: #{$!.message}")) } }
+begin; eval("/[/mi"); rescue SyntaxError; puts "syntax"; end
+x = "["; begin; /#{x}/mi; rescue RegexpError; puts $!.message; end

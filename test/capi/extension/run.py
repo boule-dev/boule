@@ -68,7 +68,7 @@ def main():
         for d in ("ruby", "boule", "native"):
             (t / d).mkdir()
         failed = False
-        sources = {test: next(HERE.glob(f"{test}.c*")) for test in ("api_test", "calls_test", "arguments_test", "cxx_test")}
+        sources = {test: next(HERE.glob(f"{test}.c*")) for test in ("api_test", "calls_test", "arguments_test", "texts_test", "cxx_test")}
         for test, source in sources.items():
             run("c++" if source.suffix == ".cc" else "cc", "-shared", "-fPIC", "-w", *headers(), source, "-o", t / f"ruby/{test}.so")
             compile_native(test, [source], t / "native")

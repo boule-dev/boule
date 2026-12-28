@@ -25,11 +25,14 @@ public static unsafe partial class Api
         return (long)Handles.Bytes((byte*)v, s);
     }
 
+    /// <summary>A size that a String can have in .NET. In CRuby there is no memory for much larger ones.</summary>
+    static int StringSize(long n) => n < System.Array.MaxLength - 4 ? (int)n : throw Err(CNoMem, "failed to allocate memory");
+
     public static long rb_str_new(long p, long n)
     {
         if (n < 0)
             throw Err(CArgumentError, "negative string size (or size too big)");
-        var bytes = GC.AllocateUninitializedArray<byte>(checked((int)n + 1));
+        var bytes = GC.AllocateUninitializedArray<byte>(StringSize(n) + 1);
         if (p != 0)
             new Span<byte>((byte*)p, (int)n).CopyTo(bytes);
         else
@@ -43,7 +46,7 @@ public static unsafe partial class Api
     {
         if (room < 0)
             throw Err(CArgumentError, "negative string size (or size too big)");
-        return ToC(new RString(new byte[Math.Max(24, checked((int)room + 1))], 0) { Enc = REnc.Binary });
+        return ToC(new RString(new byte[Math.Max(24, StringSize(room) + 1)], 0) { Enc = REnc.Binary });
     }
 
     static long rb_str_new_cstr(long p)
@@ -58,7 +61,7 @@ public static unsafe partial class Api
             throw Err(CArgumentError, "negative string size (or size too big)");
         var s = Writable(String(v));
         if (RT.Threads || n != s.L)
-            Resize(v, s, checked((int)n), 0);
+            Resize(v, s, StringSize(n), 0);
         return v;
     }
 
@@ -79,8 +82,14 @@ public static unsafe partial class Api
     {
         if (more < 0)
             throw Err(CArgumentError, "negative expanding string size");
-        Resize(v, Writable(String(v)), -1, checked((int)more));
+        var s = Writable(String(v));
+        if (more >= long.MaxValue - s.L)
+            throw Err(CArgumentError, "string size too big");
+        Resize(v, s, -1, StringSize(s.L + more) - s.L);
     }
+
+    /// <summary>Writes the zero after the bytes again, as long as a character, also if the String is frozen.</summary>
+    public static void boule_str_terminate(long v) => Resize(v, String(v), (int)boule_str_len(v), -1);
 
     static void Resize(long v, RString s, int n, int room)
     {
@@ -101,6 +110,13 @@ public static unsafe partial class Api
     }
 
     public static long rb_str_replace(long v, long other) => Invoke(v, "replace", other);
+
+    /// <summary>With bytes instead of characters.</summary>
+    public static long rb_str_subseq(long v, long at, long n)
+    {
+        var s = String(v).Settled;
+        return ToC(new RString([.. s.Sp.Slice(checked((int)at), checked((int)n)), 0], (int)n) { Enc = s.Enc });
+    }
 
     public static long rb_str_substr(long v, long at, long n) => Invoke(v, "[]", ToC(at), ToC(n));
 
@@ -127,6 +143,10 @@ public static unsafe partial class Api
     public static long rb_str_freeze(long v) => rb_obj_freeze(v);
 
     public static long rb_to_symbol(long v) => ToC(ToRuby(v).O as RSymbol ?? RSymbol.Get(Str(ToRuby(v))));
+
+    public static long rb_to_id(long v) => rb_sym2id(rb_to_symbol(v));
+
+    public static long rb_str_equal(long a, long b) => Invoke(a, "==", b);
 
     public static long rb_str_intern(long v) => ToC(SymOf(String(v)));
 
@@ -265,18 +285,21 @@ public static unsafe partial class Api
             RString s => Encodings.IndexOf(s.Enc),
             RSymbol s => Encodings.IndexOf(SymStr(s).Enc),
             RRegexp r => Encodings.IndexOf(r.Enc),
+            REnc e => Encodings.IndexOf(e),
             _ => -1,
         };
 
-    public static long rb_enc_associate_index(long v, int i)
+    public static long rb_enc_associate_index(long v, int i) => Associate(v, i, false);
+
+    /// <summary>Leaves the bytes after the end alone.</summary>
+    public static void rb_enc_set_index(long v, int i) => Associate(v, i, true);
+
+    static long Associate(long v, int i, bool onlyLabel)
     {
-        var s = Writable(String(v));
-        s.Relabel(Encodings.At(i));
+        Writable(String(v)).Relabel(Encodings.At(i), onlyLabel);
         Handles.Refresh((byte*)v);
         return v;
     }
-
-    public static void rb_enc_set_index(long v, int i) => rb_enc_associate_index(v, i);
 
     /// <summary>The Encoding object.</summary>
     public static long boule_encoding(int i) => ToC(Encodings.At(i));
@@ -316,7 +339,8 @@ public static unsafe partial class Api
         return (long)CallFrame.Current.ElementsOf(Array(v));
     }
 
-    public static long rb_ary_new_capa(long n) => n >= 0 ? ToC(new RArray()) : throw Err(CArgumentError, "negative array size (or size too big)");
+    public static long rb_ary_new_capa(long n) =>
+        n is >= 0 and <= long.MaxValue / 8 ? ToC(new RArray()) : throw Err(CArgumentError, n < 0 ? "negative array size (or size too big)" : "array size too big");
 
     public static long rb_ary_new_from_values(long n, long values) => ToC(new RArray(ToRuby(checked((int)n), (long*)values)));
 

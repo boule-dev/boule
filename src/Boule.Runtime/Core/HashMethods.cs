@@ -28,6 +28,14 @@ public static partial class RT
         SendWarning($"{ProgramPlace()}warning: {message}\n");
     }
 
+    /// <summary>A warning of a category such as :deprecated, for code in C. The caller has looked whether that is on.</summary>
+    internal static void Warn(string message, RSymbol category)
+    {
+        var options = new RHash { IsKw = true };
+        options.Set(RSymbol.Get("category"), category);
+        Send(CObject.K["Warning"], "warn", $"{ProgramPlace()}warning: {message}\n", options);
+    }
+
     /// <summary>Where the program is, not the standard library, as it stands in front of a warning.</summary>
     static string ProgramPlace() =>
         Backtrace.Current(0).Find(f => !f.File.StartsWith(Library + "/", StringComparison.Ordinal)) is { File: not null } f ? $"{f.File}:{f.Line}: " : "";

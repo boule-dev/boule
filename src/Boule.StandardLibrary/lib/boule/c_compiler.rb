@@ -214,6 +214,7 @@ module Boule
       {
         "CC" => [clang, *flags, "-flto", *(["-Wno-unused-command-line-argument", "--ld-path=#{ld}"] if ld)].join(" "), # bitcode. With -emit-llvm the file would be x.bc, but mkmf looks for x.o
         "host" => TARGET, "host_alias" => TARGET, # for configure
+        "host_cpu" => TARGET[/\w+/], "target_cpu" => TARGET[/\w+/], # as the C files see it
         "CXX" => "false", # C++ needs a library that is not there
         "CPP" => [clang, *flags, "-E"].join(" "),
         "LDSHARED" => link,

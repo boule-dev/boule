@@ -46,7 +46,7 @@ public static partial class RT
             : new Cref(at.C == from ? to : at.C, outer) { OnlyConstants = at.OnlyConstants, Unlisted = at.Unlisted };
     }
 
-    static void CopyVariables(RObject from, RObject to)
+    internal static void CopyVariables(RObject from, RObject to)
     {
         to.Shape = from.Shape;
         for (int i = 0; i < to.Shape.Slots; i++)

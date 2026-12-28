@@ -295,8 +295,9 @@ public static partial class RT
         public static OpenMode Of(RHash options, Value mode)
         {
             Value Option(string name) => options != null && options.Try(RSymbol.Get(name), out var v) ? v : Nil;
-            if (Option("mode") is { IsNil: false } other)
-                mode = mode.IsNil ? other : throw Err(CArgumentError, "mode specified twice");
+            bool twice = !mode.IsNil && !Option("mode").IsNil;
+            if (mode.IsNil)
+                mode = Option("mode");
             // the two parts of "r+b:utf-8"
             string kind = null;
             var names = Nil;
@@ -305,14 +306,20 @@ public static partial class RT
                 int colon = whole.IndexOf(':');
                 (kind, names) = colon < 0 ? (whole, Nil) : (whole[..colon], whole[(colon + 1)..]);
             }
+            int? flags =
+                mode.IsNil ? null
+                : kind != null ? ModeFlags(kind)
+                : (int)ToLong(mode);
+            if (twice)
+                throw Err(CArgumentError, "mode specified twice");
             var (binary, plain) = (Option("binmode"), Option("textmode"));
-            if (Truthy(binary) && Truthy(plain))
-                throw Err(CArgumentError, "both textmode and binmode specified");
-            foreach (var (given, name, letter) in new[] { (binary, "binmode", 'b'), (plain, "textmode", 't') })
+            foreach (var (given, name, letter) in new[] { (plain, "textmode", 't'), (binary, "binmode", 'b') })
                 if (!given.IsNil && kind?.Contains(letter) == true)
                     throw Err(CArgumentError, $"{name} specified twice");
                 else if (!given.IsNil && kind?.IndexOfAny(['b', 't']) >= 0)
                     throw Err(CArgumentError, "both textmode and binmode specified");
+            if (!binary.IsNil && Truthy(plain))
+                throw Err(CArgumentError, "both textmode and binmode specified");
             var wanted = Option("internal_encoding");
             if (!names.IsNil && !wanted.IsNil)
                 throw Err(CArgumentError, "encoding specified twice");
@@ -336,10 +343,6 @@ public static partial class RT
                 external = ToEnc(names);
             if (!wanted.IsNil)
                 inner = TryStr(wanted)?.ToString() == "-" ? external ?? DefaultExternal : ToEnc(wanted);
-            int? flags =
-                mode.IsNil ? null
-                : kind != null ? ModeFlags(kind)
-                : (int)ToLong(mode);
             int more = Option("flags") is { IsNil: false } others ? (int)ToLong(others) : 0;
             const int binaryFlag = 0x8000;
             bool isBinary = Truthy(binary) || kind?.Contains('b') == true
@@ -423,7 +426,7 @@ public static partial class RT
                     flags = flags & ~WriteOnly | ReadWrite;
                 else if (x == 'x' && kind[0] == 'w')
                     flags |= Exclusive;
-                else if (x is not ('b' or 't'))
+                else if (x is not ('b' or 't') || kind.Contains('b') && kind.Contains('t'))
                     flags = -1;
             return flags < 0 ? throw Err(CArgumentError, $"invalid access mode {kind}") : flags;
         }

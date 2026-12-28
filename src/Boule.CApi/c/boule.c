@@ -1,13 +1,19 @@
 /* Compiled into every extension: what C# cannot provide, because it has a variable number of arguments, calls a function of C or is a variable. */
 #include <ruby.h>
 #include <ruby/encoding.h>
+#include <ruby/io.h>
+#include <ruby/re.h>
 #include <ruby/thread.h>
 #include <ruby/vm.h>
+#include <ruby/util.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 #undef snprintf /* ruby.h has its own */
+#undef vsnprintf
 
 /* ---- the classes that have a variable */
 
@@ -419,6 +425,10 @@ void rb_bug(const char *format, ...) { MESSAGE(s, format) boule_bug(s); __builti
 void rb_warn(const char *format, ...) { MESSAGE(s, format) boule_warn(s, 1); }
 void rb_warning(const char *format, ...) { MESSAGE(s, format) boule_warn(s, 0); }
 
+void boule_category_warn(VALUE message, int category, int always);
+void rb_category_warn(rb_warning_category_t category, const char *format, ...) { MESSAGE(s, format) boule_category_warn(s, category, 1); }
+void rb_category_warning(rb_warning_category_t category, const char *format, ...) { MESSAGE(s, format) boule_category_warn(s, category, 0); }
+
 typedef VALUE body(VALUE), handler(VALUE, VALUE);
 VALUE boule_rescue(body *b, VALUE data, handler *h, VALUE more, int n, const VALUE *classes);
 
@@ -479,6 +489,22 @@ const char *boule_enc_name(int index);
 int boule_enc_lengths(int index);
 static OnigEncodingType encodings[256];
 
+/* The functions of an encoding that macros call */
+int boule_enc_length(const char *p, long n, int index);
+int boule_enc_code(const char *p, long n, int index);
+int boule_enc_put(int code, char *to, int index);
+char *boule_enc_start(const char *start, const char *at, const char *end, int index);
+int boule_enc_dummy(int index);
+static int enc_length(const OnigUChar *p, const OnigUChar *end, OnigEncoding e) { return boule_enc_length((const char *)p, end - p, e->ruby_encoding_index); }
+static OnigCodePoint enc_code(const OnigUChar *p, const OnigUChar *end, OnigEncoding e) { return boule_enc_code((const char *)p, end - p, e->ruby_encoding_index); }
+static int enc_code_length(OnigCodePoint code, OnigEncoding e) { return boule_enc_put(code, 0, e->ruby_encoding_index); }
+static int enc_put(OnigCodePoint code, OnigUChar *to, OnigEncoding e) { return boule_enc_put(code, (char *)to, e->ruby_encoding_index); }
+static int enc_newline(const OnigUChar *p, const OnigUChar *end, OnigEncoding e) { return p < end && enc_code(p, end, e) == '\n'; }
+static OnigUChar *enc_start(const OnigUChar *start, const OnigUChar *at, const OnigUChar *end, OnigEncoding e)
+{
+  return (OnigUChar *)boule_enc_start((const char *)start, (const char *)at, (const char *)end, e->ruby_encoding_index);
+}
+
 static rb_encoding *encoding(int i)
 {
   if (i < 0 || i >= 256)
@@ -488,6 +514,12 @@ static rb_encoding *encoding(int i)
     int lengths = boule_enc_lengths(i);
     encodings[i].min_enc_len = lengths >> 8;
     encodings[i].max_enc_len = lengths & 255;
+    encodings[i].precise_mbc_enc_len = enc_length;
+    encodings[i].mbc_to_code = enc_code;
+    encodings[i].code_to_mbclen = enc_code_length;
+    encodings[i].code_to_mbc = enc_put;
+    encodings[i].is_mbc_newline = enc_newline;
+    encodings[i].left_adjust_char_head = enc_start;
     encodings[i].name = boule_enc_name(i);
   }
   return &encodings[i];
@@ -565,6 +597,226 @@ VALUE rb_external_str_new_with_enc(const char *p, long n, rb_encoding *e)
 #undef rb_external_str_new_cstr
 VALUE rb_external_str_new(const char *p, long n) { return rb_external_str_new_with_enc(p, n, rb_default_external_encoding()); }
 VALUE rb_external_str_new_cstr(const char *p) { return rb_external_str_new(p, strlen(p)); }
+
+#undef rb_str_export_to_enc
+VALUE rb_str_export_to_enc(VALUE s, rb_encoding *e) { return rb_str_conv_enc(s, rb_enc_get(s), e); }
+
+#undef rb_usascii_str_new
+#undef rb_usascii_str_new_static
+#undef rb_usascii_str_new_cstr
+#undef rb_enc_str_new_cstr
+VALUE rb_usascii_str_new(const char *p, long n) { return rb_enc_str_new(p, n, encoding(2)); }
+VALUE rb_usascii_str_new_static(const char *p, long n) { return rb_usascii_str_new(p, n); }
+VALUE rb_usascii_str_new_cstr(const char *p) { return rb_usascii_str_new(p, strlen(p)); }
+VALUE rb_enc_str_new_cstr(const char *p, rb_encoding *e)
+{
+  if (rb_enc_mbminlen(e) != 1) rb_raise(rb_eArgError, "wide char encoding given");
+  return rb_enc_str_new(p, strlen(p), e);
+}
+
+int rb_enc_dummy_p(rb_encoding *e) { return boule_enc_dummy(rb_enc_to_index(e)); }
+rb_encoding *rb_find_encoding(VALUE v) { return encoding(rb_to_encoding_index(v)); } /* 0 if there is none */
+void rb_enc_copy(VALUE to, VALUE from) { rb_enc_associate_index(to, rb_enc_get_index(from)); }
+int boule_enc_compatible(VALUE a, VALUE b, int must);
+rb_encoding *rb_enc_compatible(VALUE a, VALUE b) { return encoding(boule_enc_compatible(a, b, 0)); }
+rb_encoding *rb_enc_check(VALUE a, VALUE b) { return encoding(boule_enc_compatible(a, b, 1)); }
+
+int rb_enc_precise_mbclen(const char *p, const char *end, rb_encoding *e)
+{
+  return p < end ? boule_enc_length(p, end - p, rb_enc_to_index(e)) : ONIGENC_CONSTRUCT_MBCLEN_NEEDMORE(1);
+}
+int rb_enc_mbclen(const char *p, const char *end, rb_encoding *e)
+{
+  int n = rb_enc_precise_mbclen(p, end, e), least = rb_enc_mbminlen(e);
+  return MBCLEN_CHARFOUND_P(n) ? MBCLEN_CHARFOUND_LEN(n) : least <= end - p ? least : (int)(end - p);
+}
+unsigned int rb_enc_codepoint_len(const char *p, const char *end, int *length, rb_encoding *e)
+{
+  if (p >= end) rb_raise(rb_eArgError, "empty string");
+  int n = rb_enc_precise_mbclen(p, end, e);
+  if (!MBCLEN_CHARFOUND_P(n)) rb_raise(rb_eArgError, "invalid byte sequence in %s", rb_enc_name(e));
+  if (length) *length = MBCLEN_CHARFOUND_LEN(n);
+  return rb_enc_mbc_to_codepoint(p, end, e);
+}
+int rb_enc_codelen(int c, rb_encoding *e)
+{
+  int n = rb_enc_code_to_mbclen(c, e);
+  if (n == 0) rb_raise(rb_eArgError, "invalid codepoint 0x%x in %s", c, rb_enc_name(e));
+  return n;
+}
+VALUE boule_enc_character(int code, int index);
+VALUE rb_enc_uint_chr(unsigned int code, rb_encoding *e) { return boule_enc_character(code, rb_enc_to_index(e)); }
+OnigUChar *onigenc_get_left_adjust_char_head(OnigEncoding e, const OnigUChar *start, const OnigUChar *at, const OnigUChar *end) { return enc_start(start, at, end, e); }
+OnigUChar *onigenc_get_right_adjust_char_head(OnigEncoding e, const OnigUChar *start, const OnigUChar *at, const OnigUChar *end)
+{
+  OnigUChar *p = enc_start(start, at, end, e);
+  if (p >= at) return p;
+  int n = rb_enc_mbminlen(e) == rb_enc_mbmaxlen(e) ? rb_enc_mbminlen(e) : enc_length(p, end, e);
+  return MBCLEN_NEEDMORE_P(n) ? (OnigUChar *)end : p + (n > 0 ? n : 1); /* with 2 or 4 bytes for each character, it can be past the end, as in CRuby */
+}
+
+VALUE rb_str_buf_cat_ascii(VALUE s, const char *p)
+{
+  rb_encoding *e = rb_enc_get(s);
+  if (rb_enc_asciicompat(e)) return rb_str_cat(s, p, strlen(p));
+  for (char character[8]; *p; p++) rb_str_cat(s, character, rb_enc_mbcput((unsigned char)*p, character, e));
+  return s;
+}
+
+VALUE rb_reg_new_str(VALUE source, int options);
+VALUE rb_enc_reg_new(const char *p, long n, rb_encoding *e, int options) { return rb_reg_new_str(rb_enc_str_new(p, n, e), options); }
+VALUE rb_reg_new(const char *p, long n, int options) { return rb_enc_reg_new(p, n, encoding(0), options); }
+
+/* ---- IO */
+
+VALUE boule_open_mode(VALUE *mode, VALUE options, int *result);
+void rb_io_extract_modeenc(VALUE *mode, VALUE *permissions, VALUE options, int *flags, enum rb_io_mode *how, struct rb_io_encoding *conversion)
+{
+  int r[5];
+  conversion->ecopts = boule_open_mode(mode, options, r);
+  conversion->enc = encoding(r[1]);
+  conversion->enc2 = encoding(r[2]);
+  conversion->ecflags = r[3];
+  *how = r[0];
+  *flags = (r[0] & FMODE_READWRITE) == FMODE_READWRITE ? O_RDWR : r[0] & FMODE_WRITABLE ? O_WRONLY : O_RDONLY;
+  if (r[0] & FMODE_APPEND) *flags |= O_APPEND;
+  if (r[0] & FMODE_TRUNC) *flags |= O_TRUNC;
+  if (r[0] & FMODE_CREATE) *flags |= O_CREAT;
+  if (r[0] & FMODE_EXCL) *flags |= O_EXCL;
+  if (r[4]) *mode = INT2FIX(*flags);
+  VALUE given = NIL_P(options) ? Qnil : rb_hash_aref(options, ID2SYM(rb_intern("perm")));
+  if (!NIL_P(given) && permissions) {
+    if (!NIL_P(*permissions)) rb_raise(rb_eArgError, "perm specified twice");
+    *permissions = given;
+  }
+}
+
+VALUE rb_io_taint_check(VALUE io) { rb_check_frozen(io); return io; }
+VALUE rb_io_addstr(VALUE io, VALUE s) { rb_io_write(io, s); return io; }
+VALUE rb_f_sprintf(int argc, const VALUE *argv);
+VALUE rb_io_printf(int argc, const VALUE *argv, VALUE io) { rb_io_write(io, rb_f_sprintf(argc, argv)); return Qnil; }
+void rb_eof_error(void) { rb_raise(rb_eEOFError, "end of file reached"); }
+
+/* ---- errors of the system */
+
+VALUE rb_syserr_new(int number, const char *message) { return rb_syserr_new_str(number, message ? rb_str_new(message, strlen(message)) : Qnil); }
+void rb_syserr_fail_str(int number, VALUE message) { rb_exc_raise(rb_syserr_new_str(number, message)); }
+void rb_syserr_fail(int number, const char *message) { rb_exc_raise(rb_syserr_new(number, message)); }
+
+#undef errno /* ruby.h makes it a call of this */
+extern int *__errno_location(void);
+int *rb_errno_ptr(void) { return __errno_location(); }
+int rb_errno(void) { return *rb_errno_ptr(); }
+void rb_errno_set(int number) { *rb_errno_ptr() = number; }
+
+static int last_error(const char *message)
+{
+  int number = rb_errno();
+  rb_errno_set(0);
+  if (!number) rb_bug("rb_sys_fail(%s) - errno == 0", message ? message : "");
+  return number;
+}
+#undef rb_sys_fail
+#undef rb_sys_fail_str
+void rb_sys_fail(const char *message) { rb_syserr_fail(last_error(message), message); }
+void rb_sys_fail_str(VALUE message) { rb_syserr_fail_str(last_error(NIL_P(message) ? 0 : RSTRING_PTR(message)), message); }
+void rb_notimplement(void)
+{
+  rb_raise(rb_eNotImpError, "%"PRIsVALUE"() function is unimplemented on this machine", rb_id2str(rb_frame_this_func()));
+}
+
+/* ---- numbers */
+
+static VALUE label(VALUE v) { return SPECIAL_CONST_P(v) || RB_FLOAT_TYPE_P(v) ? rb_inspect(v) : rb_obj_class(v); }
+void rb_cmperr(VALUE x, VALUE y) { rb_raise(rb_eArgError, "comparison of %"PRIsVALUE" with %"PRIsVALUE" failed", rb_obj_class(x), label(y)); }
+
+/* The two numbers that y.coerce(x) returns. 0 if there is no such method or it returns nil, unless they have to be there */
+static int coerce(VALUE *x, VALUE *y, int must)
+{
+  VALUE both = rb_check_funcall(*y, rb_intern("coerce"), 1, x);
+  if (both == Qundef && must) rb_raise(rb_eTypeError, "%"PRIsVALUE" can't be coerced into %"PRIsVALUE, SYMBOL_P(*y) ? rb_inspect(*y) : label(*y), rb_obj_class(*x));
+  if (both == Qundef || (NIL_P(both) && !must)) return 0;
+  if (!RB_TYPE_P(both, T_ARRAY) || RARRAY_LEN(both) != 2) rb_raise(rb_eTypeError, "coerce must return [x, y]");
+  *x = rb_ary_entry(both, 0);
+  *y = rb_ary_entry(both, 1);
+  return 1;
+}
+VALUE rb_num_coerce_bin(VALUE x, VALUE y, ID operator) { coerce(&x, &y, 1); return rb_funcallv(x, operator, 1, &y); }
+VALUE rb_num_coerce_cmp(VALUE x, VALUE y, ID operator) { return coerce(&x, &y, 0) ? rb_funcallv(x, operator, 1, &y) : Qnil; }
+VALUE rb_num_coerce_relop(VALUE x, VALUE y, ID operator)
+{
+  VALUE a = x, b = y, result = rb_num_coerce_cmp(x, y, operator);
+  if (NIL_P(result)) rb_cmperr(a, b);
+  return result;
+}
+
+/* The result of <=> as -1, 0 or 1 */
+int rb_cmpint(VALUE result, VALUE a, VALUE b)
+{
+  if (NIL_P(result)) rb_cmperr(a, b);
+  if (FIXNUM_P(result)) return (FIX2LONG(result) > 0) - (FIX2LONG(result) < 0);
+  if (RB_TYPE_P(result, T_BIGNUM)) return rb_big_sign(result) ? 1 : -1;
+  VALUE zero = INT2FIX(0);
+  return RTEST(rb_funcallv(result, '>', 1, &zero)) ? 1 : RTEST(rb_funcallv(result, '<', 1, &zero)) ? -1 : 0;
+}
+
+/* The number at the start of a text, which ends after n characters (if n is not negative) or at the first that is no digit */
+unsigned long ruby_scan_digits(const char *text, ssize_t n, int base, size_t *length, int *overflow)
+{
+  unsigned long all = 0;
+  const char *p = text;
+  *overflow = 0;
+  for (; n < 0 || p < text + n; p++) {
+    int c = (unsigned char)*p, digit = c >= '0' && c <= '9' ? c - '0' : (c | 32) >= 'a' && (c | 32) <= 'z' ? (c | 32) - 'a' + 10 : 99;
+    if (digit >= base) break;
+    if (__builtin_mul_overflow(all, (unsigned long)base, &all) | __builtin_add_overflow(all, (unsigned long)digit, &all)) *overflow = 1;
+  }
+  *length = p - text;
+  return all;
+}
+unsigned long ruby_scan_hex(const char *p, size_t n, size_t *length) { int overflow; return ruby_scan_digits(p, n, 16, length, &overflow); }
+unsigned long ruby_scan_oct(const char *p, size_t n, size_t *length) { int overflow; return ruby_scan_digits(p, n, 8, length, &overflow); }
+
+/* strtoul, whatever the locale is */
+unsigned long ruby_strtoul(const char *text, char **end, int base)
+{
+  if (base < 0 || base == 1 || base > 36) {
+    rb_errno_set(EINVAL);
+    return 0;
+  }
+  const char *p = text, *found = text;
+  while (*p == ' ' || (*p >= '\t' && *p <= '\r')) p++;
+  int negative = *p == '-', overflow;
+  if (*p == '-' || *p == '+') p++;
+  if (*p == '0') {
+    found = p + 1;
+    if ((base == 0 || base == 16) && (p[1] | 32) == 'x') {
+      base = 16;
+      p += 2;
+    }
+    else if (base == 0) base = 8;
+  }
+  else if (base == 0) base = 10;
+  size_t n;
+  unsigned long all = ruby_scan_digits(p, -1, base, &n, &overflow);
+  if (n) found = p + n;
+  if (end) *end = (char *)found;
+  if (overflow) {
+    rb_errno_set(ERANGE);
+    return ULONG_MAX;
+  }
+  return negative ? -all : all;
+}
+
+int ruby_vsnprintf(char *to, size_t room, const char *format, va_list l) { return vsnprintf(to, room, format, l); }
+int ruby_snprintf(char *to, size_t room, const char *format, ...)
+{
+  va_list l;
+  va_start(l, format);
+  int n = vsnprintf(to, room, format, l);
+  va_end(l);
+  return n;
+}
 
 /* ---- arguments */
 
@@ -734,18 +986,32 @@ void *rb_thread_call_with_gvl(void *(*f)(void *), void *data)
 #undef rb_intern2
 #undef rb_str_cat_cstr
 
+VALUE rb_ary_freeze(VALUE a) { return rb_obj_freeze(a); }
+#undef rb_attr_get
+VALUE rb_attr_get(VALUE o, ID name) { return rb_ivar_get(o, name); }
 VALUE rb_ary_new(void) { return rb_ary_new_capa(0); }
 VALUE rb_str_new_static(const char *p, long n) { return rb_str_new(p, n); }
 VALUE rb_str_new_cstr(const char *p) { return rb_str_new(p, strlen(p)); }
 VALUE rb_exc_new_cstr(VALUE class, const char *p) { return rb_exc_new(class, p, strlen(p)); }
 ID rb_intern(const char *p) { return rb_intern2(p, strlen(p)); }
 void rb_ext_ractor_safe(bool safe) {}
+void rb_define_global_const(const char *name, VALUE v) { rb_define_const(rb_cObject, name, v); }
 
+void boule_str_terminate(VALUE);
 char *rb_string_value_cstr(volatile VALUE *v)
 {
   char *p = rb_string_value_ptr(v);
-  if (memchr(p, 0, RSTRING_LEN(*v)))
+  long n = RSTRING_LEN(*v), wide = rb_enc_mbminlen(rb_enc_get(*v));
+  if (wide > 1) {
+    static const char zero[4];
+    for (long i = 0; i + wide <= n; i += wide)
+      if (!memcmp(p + i, zero, wide)) rb_raise(rb_eArgError, "string contains null char");
+    boule_str_terminate(*v);
+    return RSTRING_PTR(*v);
+  }
+  if (memchr(p, 0, n))
     rb_raise(rb_eArgError, "string contains null byte");
+  if (p[n]) p[n] = 0; /* C has written there and not said so with rb_str_set_len */
   return p;
 }
 

@@ -76,8 +76,8 @@ end
 objects.each { |f| abort("cannot link #{f}: it #{machine_code}") if File.file?(f) && !f.match?(/\.c\z/i) && content(f) == :machine_code }
 
 # Some functions of the API are in C. A program that only looks for another one does without them, because compiling them takes a moment
-own = %w[boule.c st.c].flat_map { |f| File.read("#{C::OWN}/#{f}").scan(/\brb_\w+/) }
-needs_own = !program || objects.any? { |o| o.match?(/\.c\z/i) && File.read(o).scan(/\brb_\w+/).intersect?(own) }
+own = %w[boule.c st.c].flat_map { |f| File.read("#{C::OWN}/#{f}").scan(/\b(?:rb|ruby|onigenc)_\w+/) }
+needs_own = !program || objects.any? { |o| o.match?(/\.c\z/i) && File.read(o).scan(/\b(?:rb|ruby|onigenc)_\w+/).intersect?(own) }
 
 Dir.mktmpdir("boule") do |t|
   objects = objects.map.with_index do |o, i|

@@ -44,7 +44,8 @@ public sealed class RString : RShared
     const byte IsFromNet = 1,
         IsHeld = 2,
         IsLocked = 4,
-        IsInC = 8;
+        IsInC = 8,
+        IsEnded = 16;
 
     /// <summary>Made from a .NET string, which is why it is frozen. Only for the error message.</summary>
     internal bool FromNet
@@ -71,6 +72,16 @@ public sealed class RString : RShared
     /// A C extension may have the address of the bytes, so they must stay where they are until the string gets others, and can change at any time.
     /// </summary>
     bool InC => (flags & IsInC) != 0;
+
+    /// <summary>
+    /// The buffer that C has got a zero after the bytes, and only C can have written there since. If it is gone, C has written more bytes and is about to say
+    /// so with rb_str_set_len.
+    /// </summary>
+    bool Ended => (flags & (IsInC | IsEnded)) == (IsInC | IsEnded);
+
+    /// <summary>The bytes end somewhere else, or others than C have written after them.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    void ForgetEnd() => flags &= unchecked((byte)~IsEnded);
 
     /// <summary>
     /// The number of the thread where C has the address of some string and has not called anything since, or 0. In CRuby no other thread runs then.
@@ -123,6 +134,8 @@ public sealed class RString : RShared
         get => REnc.ByNumber[encoding] ?? DefaultEnc;
         set
         {
+            if (Ended && Enc.MinLength < value.MinLength)
+                ForgetEnd(); // the zero has to be longer
             encoding = NumberOf(value);
             facts = 0;
         }
@@ -485,11 +498,14 @@ public sealed class RString : RShared
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     void Put(ReadOnlySpan<byte> s)
     {
+        if (s.IsEmpty)
+            return;
         if (s.Length > B.Length - L)
             GrowBy(s.Length);
         s.CopyTo(B.AsSpan(L));
         L += s.Length;
         facts = 0;
+        ForgetEnd();
     }
 
     /// <summary>Takes over an array that nobody else has. Only the holder calls this.</summary>
@@ -506,7 +522,7 @@ public sealed class RString : RShared
     {
         B = b;
         Shared = false;
-        flags &= unchecked((byte)~IsInC);
+        flags &= unchecked((byte)~(IsInC | IsEnded));
     }
 
     /// <summary>Forgets what is known about the contents, because the bytes have changed.</summary>
@@ -603,6 +619,8 @@ public sealed class RString : RShared
         bytes.CopyTo(B.AsSpan(L));
         if (!t.Unchanged(seen))
             return false;
+        if (bytes.Length > 0)
+            ForgetEnd();
         L += bytes.Length;
         facts = 0;
         return true;
@@ -636,10 +654,16 @@ public sealed class RString : RShared
     }
 
     /// <summary>What force_encoding does.</summary>
-    internal void Relabel(REnc e)
+    /// <param name="onlyLabel">For C, which has perhaps written bytes after the end: they stay there, also if a zero would now be longer</param>
+    internal void Relabel(REnc e, bool onlyLabel = false)
     {
         using (HoldToChange())
+        {
+            bool ended = onlyLabel && Ended;
             Enc = e;
+            if (ended)
+                flags |= IsEnded;
+        }
     }
 
     /// <summary>
@@ -739,6 +763,7 @@ public sealed class RString : RShared
             B.AsSpan(L, length - L).Clear();
         L = length;
         facts = 0;
+        ForgetEnd();
     }
 
     /// <summary>Makes it longer, with zeros, or shorter.</summary>
@@ -770,32 +795,37 @@ public sealed class RString : RShared
     internal byte[] BytesInPlace()
     {
         using (Hold())
-            return ForC(L, 0);
+            return ForC(-1, 0);
     }
 
     /// <summary>
     /// The buffer for C: with a zero after n bytes, room for more, and not shared with others, who do not get a buffer that C has. Only the holder calls this.
     /// </summary>
+    /// <param name="n">The new length, or -1. Then what C has written after the bytes stays there, too.</param>
     byte[] ForC(int n, int room)
     {
-        bool zero = n < B.Length && B[n] == 0;
+        bool ended = n < 0 && Ended;
+        if (n < 0)
+            n = L;
+        int zeros = encoding == 0 ? 1 : Enc.MinLength; // the character zero
+        bool zero = ended || zeros <= B.Length - n && B.AsSpan(n, zeros).IndexOfAnyExcept((byte)0) < 0;
         // Looked at only once: whoever is about to look at the string can still set it at any time, and will then see that somebody has held the string.
         // For the same reason it means nothing if C has the buffer already
         bool shared = Shared && !(zero && Frozen) && !(InC && RT.Threads);
-        if (shared || (long)n + room >= B.Length)
+        if (shared || (long)n + room + zeros > B.Length)
         {
             // C often adds a little many times, and looks at the string or asks for room each time
-            long size = InC ? Math.Min(Math.Max((long)n + room + 1, B.Length * 2L), Array.MaxLength) : (long)n + room + 1;
+            long size = InC ? Math.Min(Math.Max((long)n + room + zeros, B.Length * 2L), Array.MaxLength) : (long)n + room + zeros;
             var bytes = new byte[checked((int)size)];
             B.AsSpan(0, Math.Min(B.Length, bytes.Length)).CopyTo(bytes);
             TakeBuffer(bytes);
-            zero = false;
+            zero = ended;
         }
         if (!zero)
-            B[n] = 0;
+            B.AsSpan(n, zeros).Clear();
         L = n;
         if (!Frozen)
-            flags |= IsInC;
+            flags |= IsInC | IsEnded;
         return B;
     }
 
@@ -820,7 +850,7 @@ public sealed class RString : RShared
                 Put(added);
             if (room >= 0)
                 facts = 0;
-            seen = ForC(length < 0 ? L : length, Math.Max(room, 0));
+            seen = ForC(length, Math.Max(room, 0));
             seenLength = L;
         }
     }

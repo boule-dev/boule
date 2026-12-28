@@ -8,6 +8,10 @@ RbConfig::CONFIG.each_value { |v| RbConfig.expand(v) }
 Object.__send__(:remove_const, :CROSS_COMPILING) if defined?(CROSS_COMPILING)
 # With IL, mkmf finds out about sizes and constants without running a program
 CROSS_COMPILING = Boule::CCompiler.native? ? nil : true
+# Some gems, such as stringio, only compile their C files for an engine called "ruby", and otherwise install nothing without a word. What they mean is
+# one with CRuby's C API, and Boule has that. If too much of it is missing, the C files do not compile, and `gem install` says so.
+Object.__send__(:remove_const, :RUBY_ENGINE)
+RUBY_ENGINE = "ruby"
 if Boule::CCompiler.native?
   # They are in RbConfig now, together with the place of Boule's headers. Alone, they would compile with the wrong ones
   %w[CC CPP CXX].each { |name| ENV.delete(name) }

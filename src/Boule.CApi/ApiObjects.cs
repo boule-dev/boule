@@ -32,7 +32,7 @@ public static unsafe partial class Api
         }
         using var _ = new Outside();
         var made = NewClass(null, super, super == null);
-        ConstWriteAt(scope, name, made, null);
+        SetConstant(scope, name, made);
         if (super != null)
             Inherited(made);
         Handles.KeepForever(made); // C has it in a variable, as in CRuby
@@ -45,10 +45,22 @@ public static unsafe partial class Api
     {
         using var _ = new Outside(); // an autoload
         v = Nil;
+        if (OnlyInC(name))
+            return scope.K.TryGetValue(name, out v);
         if (!ConstDefined(scope, RSymbol.Get(name), scope == CObject))
             return false;
         v = ConstGet(scope, RSymbol.Get(name), scope == CObject);
         return true;
+    }
+
+    /// <summary>A name such as generic_readable, which C may give to a constant so that Ruby code cannot use it.</summary>
+    static bool OnlyInC(string name) => name.Length > 0 && !char.IsUpper(name[0]);
+
+    static void SetConstant(RClass scope, string name, Value v)
+    {
+        ConstWriteAt(scope, name, v, null);
+        if (OnlyInC(name))
+            HideConstants(scope, [RSymbol.Get(name)], true);
     }
 
     public static long rb_define_class(long name, long super) => Define(CObject, Text(name), Module(super));
@@ -78,7 +90,7 @@ public static unsafe partial class Api
     {
         var c = Module(module);
         var n = Text(name);
-        var method = new CMethod(Handles.Code, (nint)function, arity, n) { V = (visibility & 3) switch { 0 => Vis.Public, 1 => Vis.Private, _ => Vis.Protected }, Arity = arity, Cast = (visibility & 4) != 0 };
+        var method = new CMethod(Handles.Code, (nint)function, arity, n) { V = (visibility & 3) switch { 0 => Vis.Public, 1 => Vis.Private, _ => Vis.Protected }, Arity = arity, Cast = (visibility & 4) != 0 }.Marked();
         using var _ = new Outside(); // method_added
         Def(c, n, method);
         Tell(c, n, "added");
@@ -162,20 +174,22 @@ public static unsafe partial class Api
     {
         var (scope, value) = (Module(c), ToRuby(v));
         using var _ = new Outside();
-        ConstWriteAt(scope, Text(name), value, null);
+        SetConstant(scope, Text(name), value);
     }
 
     public static void rb_const_set(long c, long id, long v)
     {
         var (scope, name, value) = (Module(c), Id.At(id).Symbol.Name, ToRuby(v));
         using var _ = new Outside();
-        ConstWriteAt(scope, name, value, null);
+        SetConstant(scope, name, value);
     }
 
     static int Has(long c, long id, bool inherit)
     {
         var (scope, name) = (Module(c), Id.At(id).Symbol);
         using var _ = new Outside();
+        if (OnlyInC(name.Name))
+            return scope.K.ContainsKey(name.Name) || inherit && TryConst(scope, name.Name, out Value unused) ? 1 : 0;
         return ConstDefined(scope, name, inherit) ? 1 : 0;
     }
 
@@ -184,7 +198,8 @@ public static unsafe partial class Api
         var (scope, name) = (Module(c), Id.At(id).Symbol);
         Value v;
         using (new Outside())
-            v = ConstGet(scope, name, inherit);
+            if (!OnlyInC(name.Name) || !(inherit ? TryConst(scope, name.Name, out v) : scope.K.TryGetValue(name.Name, out v)))
+                v = ConstGet(scope, name, inherit);
         return ToC(v);
     }
 
@@ -292,11 +307,79 @@ public static unsafe partial class Api
 
     public static long rb_io_write(long io, long v) => Invoke(io, "write", v);
 
+    // as the methods of IO do it, for an object that has at least write
+
+    public static long rb_io_puts(int n, long a, long io)
+    {
+        var (to, all) = (ToRuby(io), ToRuby(n, (long*)a));
+        using var _ = new Outside();
+        PutsTo(to, all);
+        return Qnil;
+    }
+
+    public static long rb_io_print(int n, long a, long io)
+    {
+        var (to, all) = (ToRuby(io), n == 0 ? [CallFrame.Current.Cell.Line] : ToRuby(n, (long*)a));
+        using var _ = new Outside();
+        PrintTo(to, all);
+        return Qnil;
+    }
+
     public static long rb_io_flush(long io) => Invoke(io, "flush");
 
     // ---- the functions of Kernel, which convert more than rb_convert_type does
 
     static long Kernel(string function, long v) => Invoke(ToC(CObject.K["Kernel"].O), function, v);
+
+    public static long rb_Rational(long a, long b) => Invoke(ToC(CObject.K["Kernel"].O), "Rational", a, b);
+
+    public static long rb_rational_new(long a, long b) => rb_Rational(a, b);
+
+    public static long rb_rational_num(long v) => Invoke(v, "numerator");
+
+    public static long rb_rational_den(long v) => Invoke(v, "denominator");
+
+    /// <summary>With the format first.</summary>
+    static long Format(long[] all)
+    {
+        fixed (long* a = all)
+            return ToC(Call(ToC(CObject.K["Kernel"].O), Id.Of(RSymbol.Get("format")), null, all.Length, a));
+    }
+
+    public static long rb_str_format(int n, long a, long format) => Format([format, .. new ReadOnlySpan<long>((long*)a, n)]);
+
+    /// <summary>The first argument is the format.</summary>
+    public static long rb_f_sprintf(int n, long a) => Format(new ReadOnlySpan<long>((long*)a, n).ToArray());
+
+    public static long rb_marshal_dump(long v, long io) => Invoke(ToC(CObject.K["Marshal"].O), "dump", io == Qnil ? [v] : [v, io]);
+
+    public static long rb_marshal_load(long from) => Invoke(ToC(CObject.K["Marshal"].O), "load", from);
+
+    /// <summary>What the method hash returns, as a number that is no Bignum in C.</summary>
+    public static long rb_hash(long v)
+    {
+        var hash = Call(v, Id.Of(RSymbol.Get("hash")), null, 0, null);
+        if (hash.O is not (null or RBig))
+            using (new Outside())
+                hash = ToInteger(hash);
+        long low = hash.O == null ? hash.N : (long)(ulong)(Number(hash) & ulong.MaxValue);
+        return ToC(low << 1 >> 1);
+    }
+
+    static readonly ulong hashSeed = (ulong)Random.Shared.NextInt64();
+
+    /// <summary>A number for some bytes, another one in each process.</summary>
+    public static long rb_memhash(long p, long n)
+    {
+        ulong Mix(ulong h) => (h ^ h >> 32) * 0x9E3779B97F4A7C15;
+        var b = Bytes(p, n);
+        ulong hash = hashSeed ^ (ulong)n;
+        for (; b.Length >= 8; b = b[8..])
+            hash = Mix(hash ^ MemoryMarshal.Read<ulong>(b));
+        foreach (byte x in b)
+            hash = Mix(hash ^ x);
+        return (long)(hash ^ hash >> 29);
+    }
 
     public static long rb_Integer(long v) => Kernel("Integer", v);
 
@@ -349,7 +432,7 @@ public static unsafe partial class Api
         {
             made = Send(CStruct, "new", all);
             if (into != null)
-                ConstWriteAt(into, Text(name), made, null);
+                SetConstant(into, Text(name), made);
         }
         if (into != null)
             Handles.KeepForever(made.O);
@@ -392,9 +475,72 @@ public static unsafe partial class Api
         var all = stackalloc long[n + 1];
         all[0] = method;
         new Span<long>((long*)a, n).CopyTo(new Span<long>(all + 1, n));
+        bool keywords = n > 0 && CallFrame.Current.Named;
         var block = size == 0 ? null : new CodeProc { C = new SizeOf(Handles.Code, (nint)size, ToRuby(v)), Recv = Nil, Arity = -1 };
-        return ToC(Call(v, Id.Of(RSymbol.Get("to_enum")), block, n + 1, all));
+        return ToC(Call(v, Id.Of(RSymbol.Get("to_enum")), block, n + 1, all, keywords));
     }
+
+    /// <summary>Replaces the instance variables of `to` by those of `from`, if it has any.</summary>
+    public static void rb_copy_generic_ivar(long to, long from)
+    {
+        var (a, b) = (Writable((RBasic)ToRuby(to).O), ToRuby(from));
+        if (a is RObject target && b.O is RObject source)
+        {
+            if (source.Shape.Names.Length > 0)
+                CopyVariables(source, target);
+            return;
+        }
+        foreach (var name in Array(Invoke(from, "instance_variables")).ToArray())
+            Invoke(to, "instance_variable_set", ToC(name), Invoke(from, "instance_variable_get", ToC(name)));
+    }
+
+    // ---- global variables
+
+    static readonly string[] variables = ["$/", "$,", "$\\", "$;"];
+
+    /// <summary>For rb_rs and others, which are variables in CRuby: the header has a macro. The last one is rb_default_rs.</summary>
+    public static long boule_global(int i)
+    {
+        if (i < variables.Length)
+            return ToC(GvGet(variables[i]));
+        return ToC(Newline);
+    }
+
+    static string GlobalName(long name) => Text(name) is var s && s.StartsWith('$') ? s : "$" + s;
+
+    public static long rb_gv_get(long name)
+    {
+        var n = GlobalName(name);
+        Value v;
+        using (new Outside())
+            v = GvGet(n);
+        return ToC(v);
+    }
+
+    public static long rb_gv_set(long name, long v)
+    {
+        var (n, o) = (GlobalName(name), ToRuby(v));
+        using (new Outside())
+            GvSet(n, o);
+        return v;
+    }
+
+    // ---- $~ and $_, and regexps
+
+    public static long rb_backref_get() => ToC(CallFrame.Current.Cell.Match is { } m ? m : Nil);
+
+    public static void rb_backref_set(long match) => CallFrame.Current.Cell.Match = match == Qnil ? null : To<RMatch>(match, "MatchData");
+
+    public static long rb_lastline_get() => ToC(CallFrame.Current.Cell.Line);
+
+    public static void rb_lastline_set(long v) => CallFrame.Current.Cell.Line = ToRuby(v);
+
+    /// <summary>A MatchData never changes.</summary>
+    public static void rb_match_busy(long match) { }
+
+    public static long rb_reg_new_str(long source, int options) => ToC(NewRegexp(String(source).Settled, options));
+
+    public static long rb_reg_nth_match(int n, long match) => match == Qnil ? Qnil : Invoke(match, "[]", ToC(n));
 
     // ---- structs of C (T_DATA)
 

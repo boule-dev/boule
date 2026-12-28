@@ -114,3 +114,12 @@ p File.open(f, "w", newline: :universal, external_encoding: "utf-16le") { it.wri
 f = "/tmp/boule-stdout-#{$$}"; at_exit { File.delete(f) }
 old = $stdout.dup; $stdout.reopen(f, "w"); puts "a"; $stdout.flush; a = File.read(f); print "b"; $stdout.flush; b = File.read(f)
 $stdout.reopen(old); p a, b; $stdout.set_encoding("utf-16le:utf-8") rescue p $!; $stdout.set_encoding(nil); puts "end"
+
+### open_mode_errors
+def t; yield; puts "no error"; rescue => e; puts "#{e.class}: #{e.message}"; end
+[nil, "r", "rb", "rt", "rx", "x", "", "rbt", "rtb"].each do |mode|
+  [{}, { mode: "r" }, { binmode: true }, { textmode: true }, { binmode: false }, { textmode: false }, { binmode: true, textmode: true }].each do |options|
+    print mode.inspect, " ", options, " "
+    t { File.open(__FILE__, *mode, **options) { } }
+  end
+end

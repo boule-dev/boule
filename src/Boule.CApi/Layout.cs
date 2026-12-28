@@ -8,6 +8,9 @@ namespace Boule.CApi;
 static unsafe class Layout
 {
     const ulong Frozen = 1 << 11;
+
+    /// <summary>FL_USER0 to 19, which an extension can use as it likes in its own objects.</summary>
+    internal const ulong UserFlags = 0xFFFFF000;
     const int EncodingShift = 22; // RUBY_ENCODING_SHIFT
 
     const int TypeAt = 24, // of struct RTypedData

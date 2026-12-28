@@ -115,6 +115,8 @@ A String (`RString`) is an `RShared`, too, but most methods read it as a whole, 
   C asks for the length and the address one after the other, and nothing may change in between. So until C calls something or returns, it goes on with the buffer and
   length that it has seen (`SeenString`), whatever other threads do with the String. What C changes then goes into the String again.
   Whoever appends or changes bytes in place meanwhile (`HoldToChange`) waits for C, up to 0.1 s, and then goes on with a copy: a zero has to stay after what C sees.
+  C may also write after the end, look at the address again, and only then set the length. So the zero is written only once (`Ended`), until something other than C
+  changes where the bytes end.
 - A method that changes a String makes a new one and calls `Update`, which starts again if another thread was faster. `Append`, `SetByte` and `Set` are
   one step anyway. In `prelude.rb`, `__change` does the same for methods with a block, and `Primitive.settled` gives a String that stays as it is.
 - Who holds a String never waits for anything else. So `RArray` and `RHash` may read and change Strings while they are held themselves.
@@ -508,6 +510,9 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   of these programs because it is told that it compiles for another machine. pkg-config finds nothing of the system, whose libraries are machine code.
   `mkmf.rb` also removes `CC`, `CFLAGS` and the like from the environment, since `configure` would prefer them.
 - **Variants of a gem for one platform** contain extensions for CRuby. `Gem.boule_for_cruby?` (`rubygems/defaults/boule.rb`) recognizes them, and `Bundler::GeneralVariant` (`boule/original_bundler.rb`) takes the general one of the same version instead.
+- **An `extconf.rb` that asks for CRuby** (`RUBY_ENGINE == "ruby"`, as those of stringio and strscan do) otherwise writes a Makefile that makes nothing, and nobody is told that the extension is missing.
+  What it asks is whether there is CRuby's C API, so `mkmf.rb` sets `RUBY_ENGINE` to `"ruby"`, in the process of `extconf.rb` only. RubyGems and Bundler keep the real name in `Gem::ENGINE`
+  for their directories. `host_cpu` in `RbConfig` is that of the C code, aarch64, on every machine, so gems do not choose files with instructions of x86.
 - **When the C files do not compile**, the gem is installed without them. Nothing says beforehand which functions a gem needs, and many gems have Ruby code to use instead.
 - **Installed extensions stay** when Boule changes. So a function of `Api` keeps its name and types, and what `c/boule.c` exports and calls keeps its form. A new export is missing in the old ones.
   `test/capi/signatures.py` compares the types with CRuby's headers, since Rilica only looks at names.
@@ -535,9 +540,10 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
     headers, and Boule's have to come first, so they are in `CC`. `mkmf.rb` compiles Boule's part (`boule_api.o`) once for each `extconf.rb`; it is linked into the extension and into what `have_func` tries.
 
   Each call of the API takes about 20 ns more than in IL, where the JIT can often inline it.
-- **Flags and class in a slot** are what macros such as `OBJ_FROZEN`, `ENCODING_GET` and `CLASS_OF` read. They are right when C gets the object, and written again for the receiver
+- **Flags and class in a slot** are what macros such as `RB_BUILTIN_TYPE`, `ENCODING_GET` and `CLASS_OF` read. They are right when C gets the object, and written again for the receiver
   and the arguments of a method or block that C calls, and for the receiver of the method in C itself. If Ruby code freezes or changes *another* object that C holds in the same call, these macros give the old answer;
-  the functions, such as `rb_str_cat`, ask the object itself.
+  the functions, such as `rb_str_cat`, ask the object itself, and so does `OBJ_FROZEN`. The flags of the user (`FL_USER0` and so on) of a `T_DATA` belong to C and stay as they are.
+- **`$~` and `$_`** belong to the Ruby method that calls C, as they do in CRuby (`CallFrame.Cell`). Blocks that C makes share them.
 - **A block of C** has the block of the method that it is written in (`CallFrame.Block`), and knows its own `rb_block_call`, which is what `rb_iter_break` ends.
 - **`rb_rescue2`, `rb_ensure` and `rb_protect`** are try blocks in C#, so nothing jumps over C#'s frames. `rb_protect` returns a number and keeps the exception for `rb_jump_tag`, also that of a
   `break` or `throw`. `rb_errinfo` is `nil` when C is called in a `rescue` of Ruby, as in CRuby (`CallFrame.ErrorBefore`): extensions look there whether their own call failed.

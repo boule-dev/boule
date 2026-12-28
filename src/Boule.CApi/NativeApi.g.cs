@@ -11,15 +11,25 @@ static unsafe class NativeApi
         ["boule_ary_len"] = (nint)(delegate* unmanaged<long, long>)&boule_ary_len,
         ["boule_ary_ptr"] = (nint)(delegate* unmanaged<long, long>)&boule_ary_ptr,
         ["boule_bug"] = (nint)(delegate* unmanaged<long, void>)&boule_bug,
+        ["boule_category_warn"] = (nint)(delegate* unmanaged<long, int, int, void>)&boule_category_warn,
         ["boule_constant"] = (nint)(delegate* unmanaged<long, long>)&boule_constant,
         ["boule_default_encoding"] = (nint)(delegate* unmanaged<int, int>)&boule_default_encoding,
         ["boule_define"] = (nint)(delegate* unmanaged<long, long, long, int, int, void>)&boule_define,
+        ["boule_enc_character"] = (nint)(delegate* unmanaged<int, int, long>)&boule_enc_character,
+        ["boule_enc_code"] = (nint)(delegate* unmanaged<long, long, int, int>)&boule_enc_code,
+        ["boule_enc_compatible"] = (nint)(delegate* unmanaged<long, long, int, int>)&boule_enc_compatible,
+        ["boule_enc_dummy"] = (nint)(delegate* unmanaged<int, int>)&boule_enc_dummy,
+        ["boule_enc_length"] = (nint)(delegate* unmanaged<long, long, int, int>)&boule_enc_length,
         ["boule_enc_lengths"] = (nint)(delegate* unmanaged<int, int>)&boule_enc_lengths,
         ["boule_enc_name"] = (nint)(delegate* unmanaged<int, long>)&boule_enc_name,
+        ["boule_enc_put"] = (nint)(delegate* unmanaged<int, long, int, int>)&boule_enc_put,
+        ["boule_enc_start"] = (nint)(delegate* unmanaged<long, long, long, int, long>)&boule_enc_start,
         ["boule_enc_strlen"] = (nint)(delegate* unmanaged<long, long, int, long>)&boule_enc_strlen,
         ["boule_encoding"] = (nint)(delegate* unmanaged<int, long>)&boule_encoding,
         ["boule_fatal"] = (nint)(delegate* unmanaged<long, void>)&boule_fatal,
+        ["boule_global"] = (nint)(delegate* unmanaged<int, long>)&boule_global,
         ["boule_leave"] = (nint)(delegate* unmanaged<void>)&boule_leave,
+        ["boule_open_mode"] = (nint)(delegate* unmanaged<long, long, long, long>)&boule_open_mode,
         ["boule_rescue"] = (nint)(delegate* unmanaged<long, long, long, long, int, long, long>)&boule_rescue,
         ["boule_return"] = (nint)(delegate* unmanaged<void>)&boule_return,
         ["boule_same_type"] = (nint)(delegate* unmanaged<long, long, int>)&boule_same_type,
@@ -27,6 +37,7 @@ static unsafe class NativeApi
         ["boule_str_convert"] = (nint)(delegate* unmanaged<long, int, int, long>)&boule_str_convert,
         ["boule_str_len"] = (nint)(delegate* unmanaged<long, long>)&boule_str_len,
         ["boule_str_ptr"] = (nint)(delegate* unmanaged<long, long>)&boule_str_ptr,
+        ["boule_str_terminate"] = (nint)(delegate* unmanaged<long, void>)&boule_str_terminate,
         ["boule_struct_define"] = (nint)(delegate* unmanaged<long, long, int, long, long>)&boule_struct_define,
         ["boule_struct_members"] = (nint)(delegate* unmanaged<long, int>)&boule_struct_members,
         ["boule_warn"] = (nint)(delegate* unmanaged<long, int, void>)&boule_warn,
@@ -34,6 +45,7 @@ static unsafe class NativeApi
         ["rb_Float"] = (nint)(delegate* unmanaged<long, long>)&rb_Float,
         ["rb_Hash"] = (nint)(delegate* unmanaged<long, long>)&rb_Hash,
         ["rb_Integer"] = (nint)(delegate* unmanaged<long, long>)&rb_Integer,
+        ["rb_Rational"] = (nint)(delegate* unmanaged<long, long, long>)&rb_Rational,
         ["rb_String"] = (nint)(delegate* unmanaged<long, long>)&rb_String,
         ["rb_absint_size"] = (nint)(delegate* unmanaged<long, long, long>)&rb_absint_size,
         ["rb_alloc_tmp_buffer"] = (nint)(delegate* unmanaged<long, long, long>)&rb_alloc_tmp_buffer,
@@ -49,6 +61,8 @@ static unsafe class NativeApi
         ["rb_ary_store"] = (nint)(delegate* unmanaged<long, long, long, void>)&rb_ary_store,
         ["rb_ary_subseq"] = (nint)(delegate* unmanaged<long, long, long, long>)&rb_ary_subseq,
         ["rb_assoc_new"] = (nint)(delegate* unmanaged<long, long, long>)&rb_assoc_new,
+        ["rb_backref_get"] = (nint)(delegate* unmanaged<long>)&rb_backref_get,
+        ["rb_backref_set"] = (nint)(delegate* unmanaged<long, void>)&rb_backref_set,
         ["rb_big2ll"] = (nint)(delegate* unmanaged<long, long>)&rb_big2ll,
         ["rb_big2str"] = (nint)(delegate* unmanaged<long, int, long>)&rb_big2str,
         ["rb_big2ull"] = (nint)(delegate* unmanaged<long, long>)&rb_big2ull,
@@ -78,6 +92,7 @@ static unsafe class NativeApi
         ["rb_const_get_at"] = (nint)(delegate* unmanaged<long, long, long>)&rb_const_get_at,
         ["rb_const_set"] = (nint)(delegate* unmanaged<long, long, long, void>)&rb_const_set,
         ["rb_convert_type"] = (nint)(delegate* unmanaged<long, int, long, long, long>)&rb_convert_type,
+        ["rb_copy_generic_ivar"] = (nint)(delegate* unmanaged<long, long, void>)&rb_copy_generic_ivar,
         ["rb_cstr2inum"] = (nint)(delegate* unmanaged<long, int, long>)&rb_cstr2inum,
         ["rb_cstr_to_dbl"] = (nint)(delegate* unmanaged<long, int, double>)&rb_cstr_to_dbl,
         ["rb_cstr_to_inum"] = (nint)(delegate* unmanaged<long, int, int, long>)&rb_cstr_to_inum,
@@ -103,12 +118,14 @@ static unsafe class NativeApi
         ["rb_error_frozen_object"] = (nint)(delegate* unmanaged<long, void>)&rb_error_frozen_object,
         ["rb_exc_new_str"] = (nint)(delegate* unmanaged<long, long, long>)&rb_exc_new_str,
         ["rb_exc_raise"] = (nint)(delegate* unmanaged<long, void>)&rb_exc_raise,
+        ["rb_f_sprintf"] = (nint)(delegate* unmanaged<int, long, long>)&rb_f_sprintf,
         ["rb_float_new"] = (nint)(delegate* unmanaged<double, long>)&rb_float_new,
         ["rb_float_new_in_heap"] = (nint)(delegate* unmanaged<double, long>)&rb_float_new_in_heap,
         ["rb_float_value"] = (nint)(delegate* unmanaged<long, double>)&rb_float_value,
         ["rb_frame_this_func"] = (nint)(delegate* unmanaged<long>)&rb_frame_this_func,
         ["rb_free_tmp_buffer"] = (nint)(delegate* unmanaged<long, void>)&rb_free_tmp_buffer,
         ["rb_funcallv"] = (nint)(delegate* unmanaged<long, long, int, long, long>)&rb_funcallv,
+        ["rb_funcallv_kw"] = (nint)(delegate* unmanaged<long, long, int, long, int, long>)&rb_funcallv_kw,
         ["rb_gc_location"] = (nint)(delegate* unmanaged<long, long>)&rb_gc_location,
         ["rb_gc_mark"] = (nint)(delegate* unmanaged<long, void>)&rb_gc_mark,
         ["rb_gc_mark_maybe"] = (nint)(delegate* unmanaged<long, void>)&rb_gc_mark_maybe,
@@ -119,6 +136,9 @@ static unsafe class NativeApi
         ["rb_gc_writebarrier"] = (nint)(delegate* unmanaged<long, long, void>)&rb_gc_writebarrier,
         ["rb_gc_writebarrier_unprotect"] = (nint)(delegate* unmanaged<long, void>)&rb_gc_writebarrier_unprotect,
         ["rb_global_variable"] = (nint)(delegate* unmanaged<long, void>)&rb_global_variable,
+        ["rb_gv_get"] = (nint)(delegate* unmanaged<long, long>)&rb_gv_get,
+        ["rb_gv_set"] = (nint)(delegate* unmanaged<long, long, long>)&rb_gv_set,
+        ["rb_hash"] = (nint)(delegate* unmanaged<long, long>)&rb_hash,
         ["rb_hash_aref"] = (nint)(delegate* unmanaged<long, long, long>)&rb_hash_aref,
         ["rb_hash_aset"] = (nint)(delegate* unmanaged<long, long, long, long>)&rb_hash_aset,
         ["rb_hash_bulk_insert"] = (nint)(delegate* unmanaged<long, long, long, void>)&rb_hash_bulk_insert,
@@ -140,8 +160,11 @@ static unsafe class NativeApi
         ["rb_inspect"] = (nint)(delegate* unmanaged<long, long>)&rb_inspect,
         ["rb_int2big"] = (nint)(delegate* unmanaged<long, long>)&rb_int2big,
         ["rb_int2inum"] = (nint)(delegate* unmanaged<long, long>)&rb_int2inum,
+        ["rb_int_positive_pow"] = (nint)(delegate* unmanaged<long, long, long>)&rb_int_positive_pow,
         ["rb_intern2"] = (nint)(delegate* unmanaged<long, long, long>)&rb_intern2,
         ["rb_io_flush"] = (nint)(delegate* unmanaged<long, long>)&rb_io_flush,
+        ["rb_io_print"] = (nint)(delegate* unmanaged<int, long, long, long>)&rb_io_print,
+        ["rb_io_puts"] = (nint)(delegate* unmanaged<int, long, long, long>)&rb_io_puts,
         ["rb_io_write"] = (nint)(delegate* unmanaged<long, long, long>)&rb_io_write,
         ["rb_iter_break"] = (nint)(delegate* unmanaged<void>)&rb_iter_break,
         ["rb_iter_break_value"] = (nint)(delegate* unmanaged<long, void>)&rb_iter_break_value,
@@ -151,7 +174,13 @@ static unsafe class NativeApi
         ["rb_ivar_set"] = (nint)(delegate* unmanaged<long, long, long, long>)&rb_ivar_set,
         ["rb_jump_tag"] = (nint)(delegate* unmanaged<int, void>)&rb_jump_tag,
         ["rb_keyword_given_p"] = (nint)(delegate* unmanaged<int>)&rb_keyword_given_p,
+        ["rb_lastline_get"] = (nint)(delegate* unmanaged<long>)&rb_lastline_get,
+        ["rb_lastline_set"] = (nint)(delegate* unmanaged<long, void>)&rb_lastline_set,
         ["rb_ll2inum"] = (nint)(delegate* unmanaged<long, long>)&rb_ll2inum,
+        ["rb_marshal_dump"] = (nint)(delegate* unmanaged<long, long, long>)&rb_marshal_dump,
+        ["rb_marshal_load"] = (nint)(delegate* unmanaged<long, long>)&rb_marshal_load,
+        ["rb_match_busy"] = (nint)(delegate* unmanaged<long, void>)&rb_match_busy,
+        ["rb_memhash"] = (nint)(delegate* unmanaged<long, long, long>)&rb_memhash,
         ["rb_num2dbl"] = (nint)(delegate* unmanaged<long, double>)&rb_num2dbl,
         ["rb_num2int"] = (nint)(delegate* unmanaged<long, long>)&rb_num2int,
         ["rb_num2ll"] = (nint)(delegate* unmanaged<long, long>)&rb_num2ll,
@@ -180,6 +209,11 @@ static unsafe class NativeApi
         ["rb_proc_new"] = (nint)(delegate* unmanaged<long, long, long>)&rb_proc_new,
         ["rb_protect"] = (nint)(delegate* unmanaged<long, long, long, long>)&rb_protect,
         ["rb_range_values"] = (nint)(delegate* unmanaged<long, long, long, long, int>)&rb_range_values,
+        ["rb_rational_den"] = (nint)(delegate* unmanaged<long, long>)&rb_rational_den,
+        ["rb_rational_new"] = (nint)(delegate* unmanaged<long, long, long>)&rb_rational_new,
+        ["rb_rational_num"] = (nint)(delegate* unmanaged<long, long>)&rb_rational_num,
+        ["rb_reg_new_str"] = (nint)(delegate* unmanaged<long, int, long>)&rb_reg_new_str,
+        ["rb_reg_nth_match"] = (nint)(delegate* unmanaged<int, long, long>)&rb_reg_nth_match,
         ["rb_require"] = (nint)(delegate* unmanaged<long, long>)&rb_require,
         ["rb_respond_to"] = (nint)(delegate* unmanaged<long, long, int>)&rb_respond_to,
         ["rb_set_errinfo"] = (nint)(delegate* unmanaged<long, void>)&rb_set_errinfo,
@@ -192,6 +226,8 @@ static unsafe class NativeApi
         ["rb_str_concat"] = (nint)(delegate* unmanaged<long, long, long>)&rb_str_concat,
         ["rb_str_dup"] = (nint)(delegate* unmanaged<long, long>)&rb_str_dup,
         ["rb_str_encode"] = (nint)(delegate* unmanaged<long, long, int, long, long>)&rb_str_encode,
+        ["rb_str_equal"] = (nint)(delegate* unmanaged<long, long, long>)&rb_str_equal,
+        ["rb_str_format"] = (nint)(delegate* unmanaged<int, long, long, long>)&rb_str_format,
         ["rb_str_freeze"] = (nint)(delegate* unmanaged<long, long>)&rb_str_freeze,
         ["rb_str_intern"] = (nint)(delegate* unmanaged<long, long>)&rb_str_intern,
         ["rb_str_modify"] = (nint)(delegate* unmanaged<long, void>)&rb_str_modify,
@@ -203,6 +239,7 @@ static unsafe class NativeApi
         ["rb_str_resize"] = (nint)(delegate* unmanaged<long, long, long>)&rb_str_resize,
         ["rb_str_set_len"] = (nint)(delegate* unmanaged<long, long, void>)&rb_str_set_len,
         ["rb_str_split"] = (nint)(delegate* unmanaged<long, long, long>)&rb_str_split,
+        ["rb_str_subseq"] = (nint)(delegate* unmanaged<long, long, long, long>)&rb_str_subseq,
         ["rb_str_substr"] = (nint)(delegate* unmanaged<long, long, long, long>)&rb_str_substr,
         ["rb_str_tmp_new"] = (nint)(delegate* unmanaged<long, long>)&rb_str_tmp_new,
         ["rb_str_to_dbl"] = (nint)(delegate* unmanaged<long, int, double>)&rb_str_to_dbl,
@@ -218,12 +255,14 @@ static unsafe class NativeApi
         ["rb_struct_size"] = (nint)(delegate* unmanaged<long, long>)&rb_struct_size,
         ["rb_sym2id"] = (nint)(delegate* unmanaged<long, long>)&rb_sym2id,
         ["rb_sym2str"] = (nint)(delegate* unmanaged<long, long>)&rb_sym2str,
+        ["rb_syserr_new_str"] = (nint)(delegate* unmanaged<int, long, long>)&rb_syserr_new_str,
         ["rb_thread_current"] = (nint)(delegate* unmanaged<long>)&rb_thread_current,
         ["rb_thread_local_aref"] = (nint)(delegate* unmanaged<long, long, long>)&rb_thread_local_aref,
         ["rb_thread_local_aset"] = (nint)(delegate* unmanaged<long, long, long, long>)&rb_thread_local_aset,
         ["rb_throw"] = (nint)(delegate* unmanaged<long, long, void>)&rb_throw,
         ["rb_throw_obj"] = (nint)(delegate* unmanaged<long, long, void>)&rb_throw_obj,
         ["rb_to_encoding_index"] = (nint)(delegate* unmanaged<long, int>)&rb_to_encoding_index,
+        ["rb_to_id"] = (nint)(delegate* unmanaged<long, long>)&rb_to_id,
         ["rb_to_symbol"] = (nint)(delegate* unmanaged<long, long>)&rb_to_symbol,
         ["rb_typeddata_inherited_p"] = (nint)(delegate* unmanaged<long, long, int>)&rb_typeddata_inherited_p,
         ["rb_typeddata_is_kind_of"] = (nint)(delegate* unmanaged<long, long, int>)&rb_typeddata_is_kind_of,
@@ -270,6 +309,13 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static void boule_category_warn(long a, int b, int c)
+    {
+        try { Api.boule_category_warn(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
     static long boule_constant(long a)
     {
         try { return Api.boule_constant(a); }
@@ -291,6 +337,41 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long boule_enc_character(int a, int b)
+    {
+        try { return Api.boule_enc_character(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_enc_code(long a, long b, int c)
+    {
+        try { return Api.boule_enc_code(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_enc_compatible(long a, long b, int c)
+    {
+        try { return Api.boule_enc_compatible(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_enc_dummy(int a)
+    {
+        try { return Api.boule_enc_dummy(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_enc_length(long a, long b, int c)
+    {
+        try { return Api.boule_enc_length(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static int boule_enc_lengths(int a)
     {
         try { return Api.boule_enc_lengths(a); }
@@ -301,6 +382,20 @@ static unsafe class NativeApi
     static long boule_enc_name(int a)
     {
         try { return Api.boule_enc_name(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_enc_put(int a, long b, int c)
+    {
+        try { return Api.boule_enc_put(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_enc_start(long a, long b, long c, int d)
+    {
+        try { return Api.boule_enc_start(a, b, c, d); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -326,10 +421,24 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long boule_global(int a)
+    {
+        try { return Api.boule_global(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static void boule_leave()
     {
         try { Api.boule_leave(); }
         catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_open_mode(long a, long b, long c)
+    {
+        try { return Api.boule_open_mode(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
     [UnmanagedCallersOnly]
@@ -382,6 +491,13 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static void boule_str_terminate(long a)
+    {
+        try { Api.boule_str_terminate(a); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
     static long boule_struct_define(long a, long b, int c, long d)
     {
         try { return Api.boule_struct_define(a, b, c, d); }
@@ -427,6 +543,13 @@ static unsafe class NativeApi
     static long rb_Integer(long a)
     {
         try { return Api.rb_Integer(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_Rational(long a, long b)
+    {
+        try { return Api.rb_Rational(a, b); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -533,6 +656,20 @@ static unsafe class NativeApi
     {
         try { return Api.rb_assoc_new(a, b); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_backref_get()
+    {
+        try { return Api.rb_backref_get(); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static void rb_backref_set(long a)
+    {
+        try { Api.rb_backref_set(a); }
+        catch (Exception error) { NativeExtension.Wait(error); }
     }
 
     [UnmanagedCallersOnly]
@@ -739,6 +876,13 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static void rb_copy_generic_ivar(long a, long b)
+    {
+        try { Api.rb_copy_generic_ivar(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
     static long rb_cstr2inum(long a, int b)
     {
         try { return Api.rb_cstr2inum(a, b); }
@@ -914,6 +1058,13 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long rb_f_sprintf(int a, long b)
+    {
+        try { return Api.rb_f_sprintf(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static long rb_float_new(double a)
     {
         try { return Api.rb_float_new(a); }
@@ -952,6 +1103,13 @@ static unsafe class NativeApi
     static long rb_funcallv(long a, long b, int c, long d)
     {
         try { return Api.rb_funcallv(a, b, c, d); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_funcallv_kw(long a, long b, int c, long d, int e)
+    {
+        try { return Api.rb_funcallv_kw(a, b, c, d, e); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -1023,6 +1181,27 @@ static unsafe class NativeApi
     {
         try { Api.rb_global_variable(a); }
         catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_gv_get(long a)
+    {
+        try { return Api.rb_gv_get(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_gv_set(long a, long b)
+    {
+        try { return Api.rb_gv_set(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_hash(long a)
+    {
+        try { return Api.rb_hash(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
     [UnmanagedCallersOnly]
@@ -1173,6 +1352,13 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long rb_int_positive_pow(long a, long b)
+    {
+        try { return Api.rb_int_positive_pow(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static long rb_intern2(long a, long b)
     {
         try { return Api.rb_intern2(a, b); }
@@ -1183,6 +1369,20 @@ static unsafe class NativeApi
     static long rb_io_flush(long a)
     {
         try { return Api.rb_io_flush(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_io_print(int a, long b, long c)
+    {
+        try { return Api.rb_io_print(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_io_puts(int a, long b, long c)
+    {
+        try { return Api.rb_io_puts(a, b, c); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -1250,9 +1450,51 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long rb_lastline_get()
+    {
+        try { return Api.rb_lastline_get(); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static void rb_lastline_set(long a)
+    {
+        try { Api.rb_lastline_set(a); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
     static long rb_ll2inum(long a)
     {
         try { return Api.rb_ll2inum(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_marshal_dump(long a, long b)
+    {
+        try { return Api.rb_marshal_dump(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_marshal_load(long a)
+    {
+        try { return Api.rb_marshal_load(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static void rb_match_busy(long a)
+    {
+        try { Api.rb_match_busy(a); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_memhash(long a, long b)
+    {
+        try { return Api.rb_memhash(a, b); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -1453,6 +1695,41 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long rb_rational_den(long a)
+    {
+        try { return Api.rb_rational_den(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_rational_new(long a, long b)
+    {
+        try { return Api.rb_rational_new(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_rational_num(long a)
+    {
+        try { return Api.rb_rational_num(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_reg_new_str(long a, int b)
+    {
+        try { return Api.rb_reg_new_str(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_reg_nth_match(int a, long b)
+    {
+        try { return Api.rb_reg_nth_match(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static long rb_require(long a)
     {
         try { return Api.rb_require(a); }
@@ -1537,6 +1814,20 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long rb_str_equal(long a, long b)
+    {
+        try { return Api.rb_str_equal(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_str_format(int a, long b, long c)
+    {
+        try { return Api.rb_str_format(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static long rb_str_freeze(long a)
     {
         try { return Api.rb_str_freeze(a); }
@@ -1610,6 +1901,13 @@ static unsafe class NativeApi
     static long rb_str_split(long a, long b)
     {
         try { return Api.rb_str_split(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_str_subseq(long a, long b, long c)
+    {
+        try { return Api.rb_str_subseq(a, b, c); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -1719,6 +2017,13 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static long rb_syserr_new_str(int a, long b)
+    {
+        try { return Api.rb_syserr_new_str(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static long rb_thread_current()
     {
         try { return Api.rb_thread_current(); }
@@ -1757,6 +2062,13 @@ static unsafe class NativeApi
     static int rb_to_encoding_index(long a)
     {
         try { return Api.rb_to_encoding_index(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_to_id(long a)
+    {
+        try { return Api.rb_to_id(a); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
