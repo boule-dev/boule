@@ -3,7 +3,7 @@
 
 usage: run.py [--spec <checkout of the ffi gem, 1.17.4>] [--fiddle <test/fiddle of the Ruby 3.4 sources>] [--ruby] [-v]
 --spec builds the C library of the specs with $CC (default: cc). --ruby runs them on the reference Ruby with its ffi gem instead of on Boule.
-Instead of rspec and test-unit there are mini_rspec.rb and mini_test.rb. They are not all expected to pass; docs/status.md has the numbers.
+Instead of rspec and test-unit there are mini_rspec.rb and mini_test.rb. They are not all expected to pass; docs/status/standard-library.md has the numbers.
 """
 import argparse, concurrent.futures as cf, os, pathlib, re, shlex, subprocess, sys
 HERE = pathlib.Path(__file__).resolve().parent

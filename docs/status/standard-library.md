@@ -2,13 +2,13 @@
 
 Part of the [status](../status.md) of Boule. What `require` finds, and where it differs from CRuby.
 
-- Boule's own, in C# and Ruby: `stringio`, `strscan`, `socket`, `monitor`, `etc`, `fcntl`, `io/console`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, `prism` 1.8.2, `ripper`
-- CRuby's files: `cgi/escape`, `date`, `delegate`, `digest`, `English`, `erb`, `fileutils`, `find`, `forwardable`, `ipaddr`, `net/http`, `open3`, `open-uri`, `openssl`, `optparse`, `pathname`, `pp`,
-  `prettyprint`, `psych`, `random/formatter`, `resolv`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`, `tmpdir`, `tsort`, `uri`, `weakref`, `yaml`
-- Gems that come along: `bigdecimal` 4.0.1, `logger` 1.7.0, `ostruct` 0.6.3, `pstore` 0.2.1
+- Boule's own, in C# and Ruby: `stringio`, `strscan`, `socket`, `monitor`, `etc`, `fcntl`, `io/console`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `json`, `zlib`, `prism` 1.8.2, `ripper`, `coverage`, `pty`
+- CRuby's files: `cgi/escape`, `date`, `delegate`, `did_you_mean`, `digest`, `English`, `erb`, `error_highlight`, `expect`, `fileutils`, `find`, `forwardable`, `ipaddr`, `net/http`, `objspace`, `open3`, `open-uri`, `openssl`,
+  `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `resolv`, `securerandom`, `shellwords`, `singleton`, `syntax_suggest`, `tempfile`, `time`, `timeout`, `tmpdir`, `tsort`, `uri`, `weakref`, `yaml`
+- Gems that come along: `bigdecimal` 4.0.1, `fiddle` 1.1.8, `logger` 1.7.0, `ostruct` 0.6.3, `pstore` 0.2.1. As in CRuby, a program that uses Bundler finds these only if its Gemfile, or a gem in it, names them
 - `set`, `rational` and the like are always there
 
-Of what CRuby has without a gem, these are missing: `coverage`, `objspace`, `pty`, `expect`, `continuation`, `un`, `did_you_mean`, `error_highlight`, `syntax_suggest`, `unicode_normalize/normalize` and `erb/escape`. Other libraries
+Of what CRuby has without a gem, these are missing: `continuation`, `un`, `unicode_normalize/normalize` and `erb/escape`. Other libraries
 come from [gems](../gems.md).
 
 ## Differences
@@ -29,7 +29,10 @@ come from [gems](../gems.md).
   - For a program with a syntax error it gets only the tokens and the errors, and there can be more or other errors and other tokens after the first
   - `Ripper#state` in a parser event can differ, and `yydebug = true` prints nothing. `Prism::BACKEND` is `:FFI` (`:CEXT` in CRuby)
 - **`ffi` and `fiddle`**: x64 and arm64 only (Linux on arm64 tested in an emulator, Windows in Wine, macOS on arm64). No `long double` and no `ffi/tools`. The gem's own specs (`test/ffi/run.py --spec`): 4982 pass on
-  Linux, of 4996 on CRuby. Fiddle's tests (`--fiddle`, Ruby 3.4.8): 168, and two files stop at `ObjectSpace.each_object`. The rest need parts of Ruby outside FFI, such as `ObjectSpace.memsize_of`, or symbols of CRuby itself
+  Linux, of 4996 on CRuby. Fiddle's tests (`--fiddle`, Ruby 3.4.8): 168, and two files stop at `ObjectSpace.each_object`. The rest need parts of Ruby outside FFI, or symbols of CRuby itself
 - **`Marshal`** reads and writes the same data as CRuby. The messages of Boule's own exceptions are UTF-8, where some of CRuby's are US-ASCII, so the bytes differ
 - **`zlib`** is zlib 1.4 rewritten in C#, and compresses to the same bytes. `GzipReader#each_line` and the other `each` methods without a block remember their arguments, which CRuby forgets
+- **`coverage`** counts the same as CRuby, also for SimpleCov, with a few exceptions: the Ruby files that come with Boule and code from DLLs are not measured, `when true` in a `case` without a value counts once (twice in CRuby),
+  a condition that is always true can have a line or branch that CRuby leaves out, and the methods in the result have another order. SimpleCov's `track_tests`, which is off by default, does not work
+- **`objspace`** lacks what .NET cannot tell, see [Memory](core-classes.md#memory)
 - **`etc`** knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`

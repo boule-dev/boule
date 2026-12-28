@@ -389,7 +389,7 @@ method if there is no scheduler, so a program without one pays only for that loo
 - **Closing.** `IO#close` interrupts the Fibers that wait for the file with `fiber_interrupt`, and closes it when they have left it.
 - **The end.** `CloseScheduler` runs `scheduler_close`, or `close`, at the end of the thread, before `at_exit` in the main one.
 
-Other than in CRuby: `io_wait` gets the `timeout` of the IO, not nil. What goes to `$stdout` waits with `io_wait`, but not with `io_write`. `io_pread`, `io_pwrite`, `io_close` and
+Other than in CRuby: `io_wait` gets the `timeout` of the IO, not nil. Writing to `$stdout` never asks the scheduler, so it can stop the whole thread, and `read_nonblock` does not call `io_read`. `io_pread`, `io_pwrite`, `io_close` and
 `blocking_operation_wait` are never called, and `IO::Buffer#read` and `write` do not ask the scheduler. Names of hosts are looked up without letting others go on, unless the scheduler has `address_resolve`.
 
 ### Large methods in a Fiber
