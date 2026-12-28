@@ -8,6 +8,23 @@
     <BuildRid>$(NETCoreSdkPortableRuntimeIdentifier)</BuildRid>
     <NativeRids>;linux-x64;linux-arm64;osx-x64;osx-arm64;win-x64;win-arm64;</NativeRids>
   </PropertyGroup>
+  <!--
+    the package Boule.Cli, for `dotnet tool install`: a small one that names one for each platform, which has the same files as a published build, .NET included.
+    Only with PackCommand=true, because it changes what restoring downloads
+  -->
+  <PropertyGroup Condition="'$(PackCommand)' == 'true'">
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>boule</ToolCommandName>
+    <PackageId>Boule.Cli</PackageId>
+    <Description>The command boule: runs, compiles and debugs Ruby programs on .NET, with RubyGems and Bundler.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <SelfContained>true</SelfContained>
+    <RuntimeIdentifiers>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifiers>
+    <RuntimeIdentifiers Condition="'$(AllPlatforms)' == 'true'">linux-x64;linux-arm64;osx-x64;osx-arm64;win-x64;win-arm64</RuntimeIdentifiers>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PackCommand)' == 'true'">
+    <None Include="../../eng/packages/Boule.Cli/README.md;../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Build/Boule.Build.csproj" />
     <!-- compiled into every C extension, on the machine of the user -->
@@ -94,6 +111,8 @@
     <!-- not native: that would be 200 MB instead of 16, and save the commands gem and bundle 0.3 to 0.6 seconds -->
     <!-- the same for prism: 62 MB less, and about 160 ms more to load it -->
     <Copy SourceFiles="$(I)boule.rubygems.dll;$(I)boule.syntax.dll" DestinationFolder="$(P)" />
+    <!-- .NET is in the directory, too. Crossgen2 comes from the same repository and version, with the same files -->
+    <Copy SourceFiles="$(Cg)/../../LICENSE.TXT;$(Cg)/../../THIRD-PARTY-NOTICES.TXT" DestinationFolder="$(P)licenses/dotnet" />
   </Target>
 
   <!--
@@ -118,6 +137,8 @@
     />
   </Target>
   <Target Name="PublishNativeLibraries" AfterTargets="Publish" Condition="'$(TargetNative)'!=''">
+    <!-- those of this machine, which have other names on another system -->
+    <Delete Files="$(PublishDir)libprism.$(LibraryExtension);$(PublishDir)librbs.$(LibraryExtension)" />
     <Copy SourceFiles="$(TargetNative)$(TargetPrefix)prism.$(TargetExtension);$(TargetNative)$(TargetPrefix)rbs.$(TargetExtension)" DestinationFolder="$(PublishDir)" />
   </Target>
 

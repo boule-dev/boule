@@ -12,11 +12,19 @@ unless $LOAD_PATH.include?(lib = File.join(RbConfig::CONFIG["rubylibprefix"], "l
   Primitive.hide_libraries([], [], nil) # what the program had to do without, under Bundler
   $LOAD_PATH.unshift(lib)
   require "rubygems"
-  if Gem.win_platform?
-    # A gem's programs are .bat files on Windows. Those of RubyGems look for Ruby in PATH, where Boule does not have to be
-    stubs = Module.new do
-      def windows_stub_script(*) = %(@ECHO OFF\n@"#{Gem.ruby.tr('"', "").tr("/", "\\")}" "%~dpn0" %*\n)
-    end
-    Gem.pre_install { |installer| installer.extend(stubs) }
+  # Gems' programs start Boule by its path. `dotnet tool update` deletes the directory of the version that it replaces, but beside .store there is
+  # always a link to the present one, or on Windows boule.cmd
+  program = RbConfig.ruby
+  if (tools = program[%r{\A(.*)/\.store/}, 1])
+    link = File.join(tools, Gem.win_platform? ? "boule.cmd" : "boule")
+    program = link if File.exist?(link)
   end
+  launchers = Module.new do
+    define_method(:shebang) { |file| super(file).sub(RbConfig.ruby) { program } }
+    if Gem.win_platform?
+      # A gem's programs are .bat files on Windows. Those of RubyGems look for Ruby in PATH, where Boule does not have to be
+      define_method(:windows_stub_script) { |*| %(@ECHO OFF\n@"#{program.tr("/", "\\")}" "%~dpn0" %*\n) }
+    end
+  end
+  Gem.pre_install { |installer| installer.extend(launchers) }
 end

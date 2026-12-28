@@ -1,0 +1,16 @@
+# Boule.Cli
+
+The command `boule`: Ruby 4 on .NET, with RubyGems and Bundler. **This is a preview.**
+
+```sh
+dotnet tool install --global Boule.Cli --prerelease
+boule -e 'puts RUBY_DESCRIPTION'
+boule app.rb                    # takes the options of CRuby's `ruby`
+boule gem install rake          # and all else that `gem` and `bundle` do
+boule bundle install
+boule build app.rb -o app.dll
+```
+
+Installing it needs the .NET 11 SDK. For Linux with glibc, macOS and Windows, x64 and arm64. Windows was only tested in Wine so far, and Macs with an Intel CPU not at all. Alpine Linux does not work.
+
+To run Ruby inside a .NET program use the package `Boule`, and to build Ruby projects (`.rbproj`) `Boule.Sdk`.

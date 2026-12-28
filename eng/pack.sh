@@ -9,7 +9,7 @@ case ${1:-} in
   *) echo "usage: eng/pack.sh [all]" >&2; exit 2 ;;
 esac
 # so that packages of an earlier version or for fewer platforms are not taken for new ones
-rm -f artifacts/packages/Boule.*nupkg
+rm -f artifacts/packages/Boule.[0-9]*.nupkg artifacts/packages/Boule.Sdk.*.nupkg
 # first, because the packages list files of its output. ContinuousIntegrationBuild keeps this machine's paths out of the DLLs
 dotnet build src/Boule.Cli -c Release -p:ContinuousIntegrationBuild=true
 for package in Boule Boule.Sdk; do
