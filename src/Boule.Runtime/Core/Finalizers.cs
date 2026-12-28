@@ -79,9 +79,6 @@ public static partial class RT
     /// <summary>Prints an error that nobody can rescue, because the code runs for .NET or C. The program goes on.</summary>
     internal static void ReportUncaught(Exception e) => WriteError(ErrorOf(e) != null ? e : new RubyError((RObject)ExcVal(e).O));
 
-    /// <summary>The object_id of anything but a number, nil, true and false.</summary>
-    internal static long IdOf(object o) => RuntimeHelpers.GetHashCode(o) * 8L;
-
     static void DefineFinalizers(RClass space)
     {
         static bool Immediate(Value v) => v.O is null or RSymbol || v.IsFlo || v.IsNil || v.O == TrueO || v.O == FalseO;

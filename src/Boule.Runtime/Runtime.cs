@@ -197,6 +197,13 @@ public partial class RObject : RBasic
         Shape = Shape.Root;
     }
 
+    // The 48 bits that RT.WordOf reads and writes. They use the 6 bytes after Frozen and Inside that are empty otherwise, so objects are not larger for
+    // them. .NET puts the smaller ones of such fields first, and that has to be so: together they have to fill the word.
+#pragma warning disable CS0169, IDE0051
+    readonly ushort id;
+    readonly uint idToo;
+#pragma warning restore CS0169, IDE0051
+
     /// <summary>The bytes that it has outside of .NET, such as a struct of C.</summary>
     public virtual long SizeOutside => 0;
 
