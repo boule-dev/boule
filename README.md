@@ -10,13 +10,13 @@ Status: working prototype. It runs real programs and passes 99% of ruby/spec's `
 
 ## Build and run
 
-Needs the .NET 11 SDK, a C compiler and curl. Works on Linux and macOS, x64 and arm64, and on
+Needs the .NET 11 SDK, a C compiler, curl and, for the first build, a network. Works on Linux and macOS, x64 and arm64, and on
 Windows, where it has only been tested in Wine so far.
 
 ```sh
 eng/build-prism.sh                      # the Ruby parser, once
 eng/build-rbs.sh                        # the parser of RBS types, once
-dotnet build Boule.slnx -c Release
+dotnet build Boule.slnx -c Release      # downloads the gems of the standard library, once, into artifacts/gems/cache
 
 alias boule="dotnet $PWD/src/Boule.Cli/bin/Release/net11.0/boule.dll"
 boule app.rb                            # takes the options of CRuby's `ruby`: -e, -r, -I, -n, -w...; boule -h shows them
@@ -126,6 +126,7 @@ python3 test/spec/run.py --spec /path/to/ruby/spec language      # --exe command
 python3 test/console/run.py                       # io/console, in a terminal of its own
 python3 test/cli/run.py                           # options of the command, RUBYOPT
 python3 test/gems/run.py                          # boule gem and boule bundle, without a network; with BOULE_C_COMPILER, gems with C files, too
+python3 test/gems/list.py                         # how the build unpacks the gems of the standard library
 ```
 
 New differential snippets go in a file for their subject in `test/differential/cases/`, such as `range.txt`, not at the end of `cases.txt`.
