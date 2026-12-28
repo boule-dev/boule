@@ -130,8 +130,10 @@ public static partial class RT
         }
         static Value NextOrEnd(ArgumentFiles all, Value[] a) => Next(all, a, "readline") is { IsNil: false } line ? line : throw AtEnd();
 
-        DK(CKernel, "gets", (s, b, a) => Next(argumentFiles, a));
-        DK(CKernel, "readline", (s, b, a) => NextOrEnd(argumentFiles, a));
+        // a program can give ARGF a method of its own, which Kernel's calls
+        static Code Own(string name) => ClassOf(argumentFiles).Find(name) is { } m && m.Owner != argumentFiles.Class.Real() ? m : null;
+        DK(CKernel, "gets", (s, b, a) => Own("gets") is { } own ? own.CallN(argumentFiles, null, a) : Next(argumentFiles, a));
+        DK(CKernel, "readline", (s, b, a) => Own("readline") is { } own ? own.CallN(argumentFiles, null, a) : NextOrEnd(argumentFiles, a));
         UseMatchOfCaller(CKernel, "gets", "readline");
         DK(CKernel, "readlines", (s, b, a) =>
         {

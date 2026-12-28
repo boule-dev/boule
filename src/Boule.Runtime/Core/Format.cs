@@ -62,17 +62,13 @@ static class Format
             var key = RSymbol.Get(name);
             if (h.Try(key, out var v))
                 return v;
-            if (h.DefP == null && h.Def.IsNil)
-            {
-                var e = RT.Err(RT.CKeyError, $"key{shown} not found");
-                RT.IvPut(e.Exc, "@__key", key);
-                RT.IvPut(e.Exc, "@__receiver", h);
-                throw e;
-            }
-            v = RT.Send(h, "[]", key);
-            return v.IsNil && h.DefP == null
-                ? throw RT.Err(RT.CKeyError, $"key{shown} not found")
-                : v;
+            v = RT.DefaultOf(h, key);
+            if (!v.IsNil)
+                return v;
+            var e = RT.Err(RT.CKeyError, $"key{shown} not found");
+            RT.IvPut(e.Exc, "@__key", key);
+            RT.IvPut(e.Exc, "@__receiver", h);
+            throw e;
         }
         while (i < f.Length)
         {
@@ -83,79 +79,74 @@ static class Format
             i = pc + 1;
             if (pc == f.Length)
                 break;
+            if (i == f.Length)
+                throw Bad("incomplete format specifier; use %% (double %) instead");
             var s = new Spec();
             Value? arg = null;
             bool done = false;
             while (!done)
             {
                 if (i >= f.Length)
-                    throw Bad("incomplete format specifier; use %% (double %) instead");
+                    throw Bad("malformed format string");
                 char c = (char)f[i++];
                 switch (c)
                 {
                     case ' ':
+                        s.Flag();
                         s.Space = true;
                         break;
                     case '#':
+                        s.Flag();
                         s.Alt = true;
                         break;
                     case '+':
+                        s.Flag();
                         s.Plus = true;
                         break;
                     case '-':
+                        s.Flag();
                         s.Left = true;
                         break;
                     case '0':
+                        s.Flag();
                         s.Zero = true;
                         break;
                     case >= '1' and <= '9':
-                        long n = c - '0';
-                        while (i < f.Length && f[i] is >= (byte)'0' and <= (byte)'9')
-                        {
-                            n = n * 10 + f[i++] - '0';
-                            if (n > int.MaxValue)
-                                throw Bad("width too big");
-                        }
-                        if (i >= f.Length)
-                            throw Bad("malformed format string - %*[0-9]");
+                        i--;
+                        int n = Number("width");
                         if (f[i] == '$')
                         {
                             i++;
                             if (arg != null)
                                 throw Bad($"value given twice - {n}$");
-                            arg = Numbered((int)n);
+                            arg = Numbered(n);
                         }
                         else
                         {
-                            if (s.Width >= 0)
-                                throw Bad("width given twice");
-                            s.Width = (int)n;
+                            s.Sized();
+                            s.Width = n;
                         }
                         break;
                     case '*':
-                        if (s.Width >= 0)
-                            throw Bad("width given twice");
-                        s.Width = Star();
+                        s.Sized();
+                        s.Width = Star("width");
                         if (s.Width < 0)
                         {
                             s.Left = true;
-                            s.Width = -s.Width;
+                            s.Width = s.Width == int.MinValue ? throw Bad("width too big") : -s.Width;
                         }
                         break;
                     case '.':
-                        if (s.Prec >= 0)
+                        if (s.HasPrec)
                             throw Bad("precision given twice");
+                        s.HasPrec = true;
                         if (i < f.Length && f[i] == '*')
                         {
                             i++;
-                            s.Prec = Star();
-                            if (s.Prec < 0)
-                                s.Prec = -1;
+                            s.Prec = Math.Max(-1, Star("precision"));
                             break;
                         }
-                        s.Prec = 0;
-                        while (i < f.Length && f[i] is >= (byte)'0' and <= (byte)'9')
-                            s.Prec = s.Prec * 10 + f[i++] - '0';
+                        s.Prec = Number("precision");
                         break;
                     case '<':
                     case '{':
@@ -174,14 +165,8 @@ static class Format
                             done = true;
                         }
                         break;
-                    case '\n':
-                    case '\0':
-                        o.Append("%"u8);
-                        i--;
-                        done = true;
-                        break;
                     case '%':
-                        if (s.Any || arg != null)
+                        if (s.Any)
                             throw Bad("invalid format character - %");
                         o.Append("%"u8);
                         done = true;
@@ -196,6 +181,8 @@ static class Format
                         else
                         {
                             long code = RT.ToInt(v);
+                            if (code < 0)
+                                throw Bad("invalid character");
                             ch = new RString(
                                 o.Enc.Encode(code)
                                     ?? throw RT.Err(RT.CRangeError, $"{code} out of char range")
@@ -238,31 +225,40 @@ static class Format
                         done = true;
                         break;
                     default:
-                        throw Bad(
-                            $"malformed format string - %{(c < 0x80 ? c : Encoding.UTF8.GetString(f, i - 1, f.Length - i + 1)[0])}"
-                        );
+                        throw Bad("malformed format string" + (c is >= ' ' and <= '~' ? " - %" + c : ""));
                 }
             }
         }
-        if (mode is 0 or 1 && next < args.Length && RT.Truthy(RT.GvGet("$DEBUG")))
-            throw Bad("too many arguments for format string");
+        if (mode is 0 or 1 && next < args.Length && !(args.Length == 1 && args[0].O is RHash))
+        {
+            const string tooMany = "too many arguments for format string";
+            if (RT.Truthy(RT.GvGet("$DEBUG")))
+                throw Bad(tooMany);
+            if (RT.Verbose.O == RT.TrueO)
+                RT.Warn(tooMany);
+        }
         return o;
 
-        int Star()
+        int Number(string what)
         {
-            int j = i,
-                n = 0;
-            while (j < f.Length && f[j] is >= (byte)'0' and <= (byte)'9')
-                n = n * 10 + f[j++] - '0';
-            Value v;
-            if (j > i && j < f.Length && f[j] == '$')
+            long n = 0;
+            for (; i < f.Length && f[i] is >= (byte)'0' and <= (byte)'9'; i++)
+                if ((n = n * 10 + f[i] - '0') > int.MaxValue)
+                    throw Bad(what + " too big");
+            return i < f.Length ? (int)n : throw Bad("malformed format string - %*[0-9]");
+        }
+
+        int Star(string what)
+        {
+            int start = i,
+                n = Number(what);
+            if (f[i] == '$')
             {
-                i = j + 1;
-                v = Numbered(n);
+                i++;
+                return RT.ToInt(Numbered(n));
             }
-            else
-                v = Next();
-            return (int)RT.ToLong(v);
+            i = start;
+            return RT.ToInt(Next());
         }
     }
 
@@ -275,10 +271,23 @@ static class Format
             Plus,
             Left,
             Zero;
+        public bool HasPrec; // also a negative one, which does not count
         public int Width = -1,
             Prec = -1;
 
-        public readonly bool Any => Space || Alt || Plus || Left || Zero || Width >= 0 || Prec >= 0;
+        public readonly bool Any => Space || Alt || Plus || Left || Zero || Width >= 0 || HasPrec;
+
+        public readonly void Flag()
+        {
+            if (Width >= 0 || HasPrec)
+                throw Bad($"flag after {(Width >= 0 ? "width" : "precision")}");
+        }
+
+        public readonly void Sized()
+        {
+            if (Width >= 0 || HasPrec)
+                throw Bad(Width >= 0 ? "width given twice" : "width after precision");
+        }
     }
 
     static void Text(RString o, RString t, Spec s)

@@ -24,10 +24,7 @@ sealed class InternedStrings
     {
         var text = s.Sp;
         var enc = s.Enc;
-        var hashing = new HashCode();
-        hashing.AddBytes(text);
-        hashing.Add(enc.Number);
-        int hash = hashing.ToHashCode();
+        int hash = HashOf(s);
         lock (gate)
         {
             for (var e = buckets[hash & buckets.Length - 1]; e != null; e = e.Next)
@@ -40,6 +37,25 @@ sealed class InternedStrings
             count++;
             return s;
         }
+    }
+
+    /// <summary>Whether Get returns this very string for all like it.</summary>
+    public bool Has(RString s)
+    {
+        int hash = HashOf(s);
+        lock (gate)
+            for (var e = buckets[hash & buckets.Length - 1]; e != null; e = e.Next)
+                if (e.Hash == hash && e.String.TryGetTarget(out var known) && known == s)
+                    return true;
+        return false;
+    }
+
+    static int HashOf(RString s)
+    {
+        var hashing = new HashCode();
+        hashing.AddBytes(s.Sp);
+        hashing.Add(s.Enc.Number);
+        return hashing.ToHashCode();
     }
 
     /// <summary>Drops the entries whose string is gone, and makes the table as large as the rest needs.</summary>

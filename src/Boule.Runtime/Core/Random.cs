@@ -134,6 +134,14 @@ public sealed class RandomObj : RObject
         return (a * 67108864.0 + b) * (1.0 / 9007199254740992.0);
     }
 
+    /// <summary>From 0 to 1, where 1 is possible.</summary>
+    public double RealTo1()
+    {
+        ulong x = (ulong)Next() << 32;
+        x |= Next();
+        return (double)Math.BigMul(x, (1ul << 53) | 1, out _) * (1.0 / 9007199254740992.0);
+    }
+
     public ulong UpTo(ulong limit)
     {
         if (limit == 0)
@@ -229,6 +237,7 @@ public static partial class RT
         var c = Cl("Random", CObject);
         c.K["DEFAULT"] = c;
         static RubyError Bad(Value v) => Err(CArgumentError, $"invalid argument - {Inspect(v)}");
+        static RubyError NoSuchNumber() => Err((RClass)((RClass)CObject.K["Errno"].O).K["EDOM"].O, "Numerical argument out of domain");
         // Kernel#rand is lenient where Random#rand raises
         static Value Rand(RandomObj r, Value[] a, bool kernel)
         {
@@ -238,17 +247,11 @@ public static partial class RT
             if (x.O is RRange g)
             {
                 if (g.A.IsNil || g.B.IsNil)
-                    throw Err(
-                        (RClass)((RClass)CObject.K["Errno"].O).K["EDOM"].O,
-                        "Numerical argument out of domain"
-                    );
-                if (g.A.IsFlo || g.B.IsFlo)
+                    throw NoSuchNumber();
+                if (!IsI(g.A) || !IsI(g.B))
                 {
-                    double lo = KernelFloat(g.A),
-                        hi = KernelFloat(g.B);
-                    if (hi < lo || g.Ex && hi == lo)
-                        return kernel ? Nil : throw Bad(x);
-                    return lo + r.Real() * (hi - lo);
+                    var number = Between(r, g);
+                    return number.IsNil && !kernel ? throw Bad(x) : number;
                 }
                 var from = BI(ToInteger(g.A));
                 var span = BI(ToInteger(g.B)) - from - (g.Ex ? 1 : 0);
@@ -266,6 +269,46 @@ public static partial class RT
             if (n.IsZero && kernel)
                 return r.Real();
             return n.Sign > 0 ? Big(r.UpTo(n - 1)) : throw Bad(x);
+        }
+        // for limits of any class with - and +
+        static Value Between(RandomObj r, RRange g)
+        {
+            if (!Responds(g.B, "-"))
+                throw NoConversion(g, "Integer");
+            var size = Send(g.B, "-", g.A);
+            Value v;
+            if (size.IsFlo || !Responds(size, "to_int"))
+            {
+                double most = KernelFloat(size),
+                    middle = 0;
+                if (double.IsNaN(most))
+                    throw NoSuchNumber();
+                bool wide = double.IsInfinity(most); // too far apart for a Float
+                if (wide)
+                {
+                    double from = KernelFloat(g.A) / 2,
+                        to = KernelFloat(g.B) / 2;
+                    if (!double.IsFinite(from) || !double.IsFinite(to))
+                        throw NoSuchNumber();
+                    (most, middle) = (to - from, to + from);
+                }
+                if (most < 0 || g.Ex && most == 0)
+                    return Nil;
+                double part = most == 0 ? 0 : g.Ex ? r.Real() : r.RealTo1();
+                if (wide)
+                    return (part - 0.5) * most * 2 + middle;
+                if (IsN(g.A))
+                    return part * most + DD(g.A);
+                v = part * most;
+            }
+            else
+            {
+                var most = BI(ToInteger(size)) - (g.Ex ? 1 : 0);
+                if (most.Sign < 0)
+                    return Nil;
+                v = Big(r.UpTo(most));
+            }
+            return Send(g.A, "+", v);
         }
         static Value Bytes(RandomObj r, Value n)
         {

@@ -251,6 +251,10 @@ public sealed class Trace : RBasic
     public RArray Array =>
         result ??= new RArray(Frames().Select(f => (Value)f.ToString()).ToArray());
     List<RubyFrame> frames;
+    RArray locations;
+
+    /// <summary>Always the same Array, which the program may change.</summary>
+    internal RArray Locations => locations ??= RT.Locations(Frames());
 
     public List<RubyFrame> Frames()
     {
@@ -506,20 +510,22 @@ public static class Backtrace
     }
 
     /// <summary>A message with the name of the class, as Exception#detailed_message gives it.</summary>
-    public static string Detailed(string message, string name, bool highlight)
+    public static string Detailed(string message, RClass c, bool highlight)
     {
+        var name = c.Real().Label;
         if (message == "")
         {
-            var instead = name == "RuntimeError" ? "unhandled exception" : name;
+            var instead = c == RT.CRuntimeError ? "unhandled exception" : name; // not if the object has a singleton class
             return highlight ? $"\e[1;4m{instead}\e[m" : instead;
         }
         int nl = message.IndexOf('\n');
         var first = nl < 0 ? message : message[..nl];
         var rest = nl < 0 ? "" : message[nl..];
+        var shown = name[0] == '#' ? "" : highlight ? $" (\e[1;4m{name}\e[m\e[1m)" : $" ({name})"; // not if the class has no name
         if (!highlight)
-            return $"{first} ({name}){rest}";
+            return first + shown + rest;
         var lines = rest.Split('\n').Skip(1).Select(x => x == "" ? "\n" : $"\n\e[1m{x}\e[m");
-        return $"\e[1m{first} (\e[1;4m{name}\e[m\e[1m)\e[m" + string.Concat(lines);
+        return $"\e[1m{first}{shown}{(shown == "" ? "" : "\e[m")}" + string.Concat(lines); // CRuby leaves it bold without a name
     }
 
     static void Report(RObject e, List<string> bt, StringBuilder b, RHash options, bool bottom)
@@ -540,12 +546,12 @@ public static class Backtrace
         {
             try
             {
-                if (RT.Send(e, "detailed_message", given).O is RString { L: > 0 } text)
+                if (RT.DetailedMessage(e, given) is { L: > 0 } text)
                     return text.ToString();
             }
             catch (Exception) when (ended) // the program's own method failed
             { }
-            return Detailed("", e.Class.Real().Label, highlight);
+            return Detailed("", e.Class, highlight);
         }
 
         if (bottom)
@@ -588,6 +594,14 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static void NeedTraces() => Backtrace.Wanted = true;
+
+    /// <summary>What detailed_message returns if that is a String or has to_str. Null also if the program has undefined it.</summary>
+    internal static RString DetailedMessage(RObject e, RHash options)
+    {
+        if (ClassOf(e).Find("detailed_message") == null && ClassOf(e).Find("method_missing")?.Owner == CBasic)
+            return null;
+        return TryStr(Send(e, "detailed_message", options));
+    }
 
     static bool Highlight(RHash options, bool otherwise)
     {
@@ -642,7 +656,7 @@ public static partial class RT
         D0(x, "backtrace_locations", s =>
             IvAt(s, TraceVar).O switch
             {
-                Trace t => Locations(t.Frames()),
+                Trace t => t.Locations,
                 RArray given when given.Get(0).O is LocationObj => given,
                 _ => Nil,
             }
@@ -668,7 +682,7 @@ public static partial class RT
         DA(x, "detailed_message", 0, 1, (s, b, a) =>
         {
             var highlight = Highlight(Options(ref a), false);
-            return V(Backtrace.Detailed(ToS(Send(s, "message")), s.O.Class.Real().Label, highlight));
+            return V(Backtrace.Detailed(ToS(Send(s, "message")), s.O.Class, highlight));
         });
         DA(x, "full_message", 0, 1, (s, b, a) =>
         {
@@ -700,14 +714,24 @@ public static partial class RT
         D0(CLocation, "absolute_path", s => F(s).File is "-e" or "-" ? Nil : V(Expand(F(s).File is ['~', ..] and var file ? "./" + file : F(s).File)));
         D0(CLocation, "lineno", s => (long)F(s).Line);
         D0(CLocation, "label", s => V(F(s).Label));
-        D0(CLocation, "base_label", s =>
+        static string BaseLabel(string l)
         {
-            var l = F(s).Label;
             l = l[(l.LastIndexOf(" in ") is >= 0 and var i ? i + 4 : 0)..];
-            return V(l[0] == '<' ? l : l[(l.LastIndexOfAny(['#', '.']) + 1)..]);
-        });
+            return l[0] == '<' ? l : l[(l.LastIndexOfAny(['#', '.']) + 1)..];
+        }
+        D0(CLocation, "base_label", s => V(BaseLabel(F(s).Label)));
         D0(CLocation, "to_s", s => V(F(s).ToString()));
         D0(CLocation, "inspect", s => V(Inspect(V(F(s).ToString()))));
+
+        // The compiler knows these four by name. This is for Kernel.__method__, method(:__dir__) and the like.
+        static RubyFrame? Caller() => Backtrace.Current(0) is [var f, ..] ? f : null;
+        static Value MethodNow(Value s) =>
+            Caller() is { } f && BaseLabel(f.Label) is var name && name[0] != '<' ? RSymbol.Get(name) : Nil;
+        D0(CKernel, "__method__", MethodNow);
+        D0(CKernel, "__callee__", MethodNow);
+        D0(CKernel, "__dir__", s => Caller() is not { File: var file } ? Nil : IsUnnamed(file) ? Nil : DirOf(file));
+        D1(CKernel, "require_relative", (s, a) =>
+            Caller() is not { File: var file } || IsUnnamed(file) ? ReqRelOfEval("(eval at ", a) : ReqRel(file, a));
 
         DN(CKernel, "caller", (s, b, a) =>
             Slice(Backtrace.Current(0), a, 1) is { } l
@@ -719,7 +743,7 @@ public static partial class RT
         );
     }
 
-    static RArray Locations(List<RubyFrame> l) =>
+    internal static RArray Locations(List<RubyFrame> l) =>
         new(l.Select(f => (Value)new LocationObj(f)).ToArray());
 
     static List<RubyFrame> Slice(List<RubyFrame> l, Value[] a, int skip)

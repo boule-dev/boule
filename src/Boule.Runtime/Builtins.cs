@@ -1056,6 +1056,9 @@ public static partial class RT
 
     internal static Value DupV(Value v) => DupV(v, false, Nil);
 
+    /// <summary>For Rational and Complex, subclasses of Numeric, which are values like Integers: there are no copies of them.</summary>
+    static bool IsPlainNumber(RClass c) => c.Name is "Rational" or "Complex";
+
     static Value DupV(Value v, bool clone, Value freeze)
     {
         switch (v.O)
@@ -1077,6 +1080,8 @@ public static partial class RT
             case RObject o:
             {
                 var c = o.Class.Real();
+                if (c.Super == CNumeric && IsPlainNumber(c))
+                    return v;
                 var n = o switch
                 {
                     IoObj => new IoObj(c, null),
@@ -1235,6 +1240,10 @@ public static partial class RT
             return Nil;
         });
         D1(prim, "allocate", (s, a) => RObject.New((RClass)a.O));
+        D1(prim, "need_ascii", (s, a) => NeedAscii(ToStr(a)));
+        D1(prim, "check_exception_option", (s, a) => IsException(a));
+        DN(prim, "convert", (s, b, a) => Converted(a[0], Str(a[1]), (RClass)a[2].O, a.Length < 4 || Truthy(a[3])));
+        DN(prim, "integer_unless", (s, b, a) => IntegerUnless(a[0], Str(a[1])));
         D1(prim, "warn", (s, a) =>
         {
             Warn(ToS(a));
@@ -1331,6 +1340,10 @@ public static partial class RT
                 a[1..]
             )
         );
+        foreach (var n in new[] { "singleton_method_added", "singleton_method_removed", "singleton_method_undefined" })
+            D1(B, n, (s, a) => Nil);
+        foreach (var n in new[] { "method_missing", "singleton_method_added", "singleton_method_removed", "singleton_method_undefined" })
+            B.M[n].V = Vis.Private;
         D1(B, "==", (s, a) => s.O == a.O && s.N == a.N);
         D1(B, "equal?", (s, a) => s.O == a.O && s.N == a.N);
         D1(B, "!=", (s, a) => !(s.O == null || !OwnEq && (s.O.Class == CString || s.O.Class == CSymbol || s.O.Class == CArray || s.O.Class == CHash || s.IsNil) ? Eq(s, a) : Truthy(Send(s, "==", a))));
@@ -1340,7 +1353,7 @@ public static partial class RT
         Def(B, "instance_exec", new InstExec());
         Def(B, "instance_eval", new InstExec { Eval = true });
         Def(K, "send", new Send());
-        Def(K, "public_send", new Send { OnlyPublic = true });
+        Def(K, "public_send", new PublicSend());
         TakeCellOfCaller(K, "send", "public_send");
         Def(K, "raise", new RaiseMethod());
         Also(K, "raise", "fail");
@@ -1356,13 +1369,14 @@ public static partial class RT
                 ? System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s.O)
                 : HashOf(s)
         ));
-        D0(K, "object_id", s =>
+        F0 id = s =>
             s.O == null ? Big((BigInteger)s.N * 2 + 1)
             : s.IsNil ? 4
             : s.O == TrueO ? 20
             : s.O == FalseO ? 0
-            : IdOf(s.O)
-        );
+            : IdOf(s.O);
+        D0(K, "object_id", id);
+        D0(B, "__id__", id);
         D0(K, "to_s", s => s.O == Main ? V("main") : V(AnyS(s)));
         D0(K, "itself", s => s);
         DN(K, "dup", (s, b, a) => DupV(s));
@@ -1424,10 +1438,11 @@ public static partial class RT
             : BuiltinEql(s, a)
         );
         D1(K, "<=>", (s, a) => Eq(s, a) ? 0L : Nil);
-        F1 isa = (s, a) => ClassOf(s).Is((RClass)a.O);
+        static RClass Module(Value v) => v.O as RClass ?? throw Err(CTypeError, "class or module required");
+        F1 isa = (s, a) => ClassOf(s).Is(Module(a));
         D1(K, "is_a?", isa);
         D1(K, "kind_of?", isa);
-        D1(K, "instance_of?", (s, a) => ClassOf(s).Real() == a.O);
+        D1(K, "instance_of?", (s, a) => ClassOf(s).Real() == Module(a));
         Def(K, "respond_to?", new Scoped(1, 2, (active, s, b, a) =>
             MethDefIn(s, Str(a[0]), a.Length > 1 && Truthy(a[1]), active)
             || ClassOf(s).Find("respond_to_missing?") is { } m
@@ -1527,9 +1542,20 @@ public static partial class RT
         DA(K, "format", 1, -1, format);
         DA(K, "sprintf", 1, -1, format);
         // Integer(x, base = 0, exception: true), Float(x, exception: true)
+        static bool RaisesErrors(RHash opt)
+        {
+            if (opt == null)
+                return true;
+            if (opt.Count == 1 && opt.Try(RSymbol.Get("exception"), out var only))
+                return IsException(only);
+            var unknown = opt.Keys().Where(k => k.O != RSymbol.Get("exception")).Select(Inspect).ToArray();
+            if (unknown.Length > 0)
+                throw Err(CArgumentError, $"unknown keyword{(unknown.Length > 1 ? "s" : "")}: {string.Join(", ", unknown)}");
+            return !opt.Try(RSymbol.Get("exception"), out var x) || IsException(x);
+        }
         static Value Quietly(RHash opt, Func<Value> f)
         {
-            if (opt == null || !opt.Try(RSymbol.Get("exception"), out var x) || Truthy(x))
+            if (RaisesErrors(opt))
                 return f();
             try
             {
@@ -1940,15 +1966,12 @@ public static partial class RT
         D0(CNil, "inspect", s => V("nil"));
         D1(CNil, "&", (s, a) => false);
         D1(CNil, "|", (s, a) => Truthy(a));
-        D1(CNil, "^", (s, a) => Truthy(a));
+        Also(CNil, "|", "^");
         foreach (var c in new[] { CTrue, CFalse })
         {
             bool t = c == CTrue;
-            D0(c, "to_s", s => new RString(t ? "true" : "false")
-            {
-                Enc = REnc.Ascii,
-                Frozen = true,
-            });
+            var name = Frozen(new RString(t ? "true" : "false") { Enc = REnc.Ascii });
+            D0(c, "to_s", s => name);
             D0(c, "inspect", s => V(t ? "true" : "false"));
             D1(c, "&", (s, a) => t && Truthy(a));
             D1(c, "|", (s, a) => t || Truthy(a));
@@ -1958,10 +1981,13 @@ public static partial class RT
         Def(CComparable, "==", new ComparableEqual());
         DN(CKernel, "respond_to_missing?", (s, b, a) => false);
         D1(CKernel, "initialize_copy", (s, a) =>
-            ClassOf(s).Real() == ClassOf(a).Real()
-                ? s
-                : throw Err(CTypeError, "initialize_copy should take same class object")
-        );
+        {
+            if (Same(s, a))
+                return s;
+            if (s.O == null || IsFrozen(s.O))
+                throw FrozenErr(s);
+            return ClassOf(s).Real() == ClassOf(a).Real() ? s : throw Err(CTypeError, "initialize_copy should take same class object");
+        });
         foreach (var n in new[] { "included", "extended", "prepended", "method_added", "method_removed", "method_undefined" })
         {
             DN(M, n, (s, b, a) => Nil);
@@ -2101,10 +2127,10 @@ public static partial class RT
             DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
             D1(CKernel, "!~", (s, a) => !Truthy(MatchForCaller(s, a)));
             TakeCellOfCaller(CKernel, "!~");
-            D0(CBasic, "__id__", s => Send(s, "object_id"));
         }
         RxB();
         BootBacktrace();
+        DefineSystemCall();
         BootCommands();
         BootBuffer();
         BootAtExit();

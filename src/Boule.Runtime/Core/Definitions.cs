@@ -32,7 +32,9 @@ public static partial class RT
             return;
         Value to = c.IsSing ? new Value(c.Attached) : c;
         var hook = ClassOf(to).Find((c.IsSing ? "singleton_method_" : "method_") + what);
-        if (hook != null && hook.Owner != CBasic && hook.Owner != CModule)
+        if (hook == null)
+            Send(to, (c.IsSing ? "singleton_method_" : "method_") + what, RSymbol.Get(name)); // method_missing, or an error
+        else if (hook.Owner != CBasic && hook.Owner != CModule)
             hook.Call1(to, null, RSymbol.Get(name));
     }
 

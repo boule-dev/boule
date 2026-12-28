@@ -3384,7 +3384,7 @@ class Float
 end
 class NilClass
   def to_r; Rational.__make(0, 1); end
-  def rationalize(*); to_r; end
+  def rationalize(_eps = nil); to_r; end
   def to_c; Complex.rect(0, 0); end
 end
 class String
@@ -3394,51 +3394,111 @@ class String
   end
 end
 module Kernel
-  def Rational(a, b = 1, exception: true)
-    a = __to_rational(a)
-    b = __to_rational(b)
-    a.is_a?(Rational) && b.is_a?(Integer) || a.is_a?(Integer) && b.is_a?(Integer) ? Rational.__make(a.numerator, a.denominator * b) : a / b
-  rescue StandardError
-    exception ? raise : nil
+  def Rational(a, b = (alone = true; nil), exception: true)
+    unless exception == true
+      Primitive.check_exception_option(exception)
+    else
+      return Rational.__make(a, alone ? 1 : b) if Integer === a && (alone || Integer === b)
+    end
+    if a.nil? || b.nil? && !alone
+      return unless exception
+      raise TypeError, "can't convert nil into Rational"
+    end
+    return if (a = __rational_part(a, exception)).nil? || !alone && (b = __rational_part(b, exception)).nil?
+    if alone
+      return a if Rational === a
+      return Rational.__make(a, 1) if Integer === a
+      begin
+        return Primitive.convert(a, "to_r", Rational)
+      rescue StandardError
+        exception ? raise : return
+      end
+    end
+    return a if Rational === a && !(Float === b) && b == 1
+    begin
+      a = Primitive.convert(a, "to_r", Rational, !exception) unless Numeric === a
+      b = Primitive.convert(b, "to_r", Rational, !exception) unless Numeric === b
+    rescue StandardError
+      exception ? raise : return
+    end
+    raise TypeError, "not an integer" if a.nil? || b.nil?
+    unless a.integer? && b.integer?
+      a = begin
+        Primitive.convert(a, "to_r", Rational)
+      rescue StandardError
+        a
+      end unless Rational === a
+      return a if Integer === b && b == 1
+      return a / b
+    end
+    return unless exception || Integer === b
+    Rational.__make(a.to_i, b.to_i)
   end
-  def __to_rational(x)
+  def __rational_part(x, exception)
     case x
     when Integer, Rational then x
     when Float then x.to_r
-    when nil then raise TypeError, "can't convert nil into Rational"
-    when String
-      m = /\A\s*([-+]?(?:\d+(?:_\d+)*|(?=\.)))(?:\.(\d+(?:_\d+)*)?)?(?:[eE]([-+]?\d+))?(?:\/(\d+(?:_\d+)*))?\s*\z/.__match_at(x, 0) or raise ArgumentError, "invalid value for convert(): #{x.inspect}"
-      f = (m[2] || "").delete("_")
-      r = Rational.__make((m[1] + f).to_i, 10**f.size)
-      r *= Rational.__make(10, 1)**m[3].to_i if m[3]
-      m[4] ? r / m[4].to_i : r
-    else
-      raise TypeError, "can't convert #{x.class} into Rational" unless x.respond_to?(:to_r)
-      x.to_r
+    when String then __string_to_r(x, exception)
+    when Complex then Integer === x.imaginary && x.imaginary == 0 ? __rational_part(x.real, exception) : x
+    else Primitive.integer_unless(x, "to_r")
     end
   end
-  def Complex(a, b = (none = true; 0), exception: true)
-    if a.nil? || b.nil?
+  def __string_to_r(s, exception)
+    Primitive.need_ascii(s)
+    number = '(?=[\d.])(\d+(?:_\d+)*)?(?:\.(?!\d)|(?:\.(\d+(?:_\d+)*))?(?:[eE](?!\z)(?:([-+]?\d+(?:_\d+)*)|[-+]?))?)'
+    unless m = /\A\s*([-+])?#{number}(\/#{number})?\s*\z/o.__match_at(s, 0)
+      return unless exception
+      raise ArgumentError, "invalid value for convert(): #{s.inspect}"
+    end
+    r = __scaled(m[2], m[3], m[4])
+    if d = m[6] and !m[7] && !m[8] && (d = d.to_i) > 0 && Integer === r
+      return Rational.__make(m[1] == "-" ? -r : r, d)
+    end
+    r = Rational.__make(r, 1) if Integer === r
+    if m[5]
+      d = __scaled(m[6], m[7], m[8])
+      return if d == 0 && !exception
+      r /= d
+    end
+    m[1] == "-" ? -r : r
+  end
+  def __scaled(whole, part, exponent)
+    return whole.to_i unless part || exponent
+    part = part ? part.delete("_") : ""
+    n = (whole.to_s.delete("_") + part).to_i
+    e = exponent.to_i - part.size
+    e < 0 ? Rational.__make(n, 10**-e) : Rational.__make(n * 10**e, 1)
+  end
+  def Complex(a, b = (alone = true; nil), exception: true)
+    Primitive.check_exception_option(exception)
+    return a if alone && Complex === a
+    if a.nil? || b.nil? && !alone
       return unless exception
       raise TypeError, "can't convert nil into Complex"
     end
-    a = __complex_from(a, exception) || return if a.is_a?(String)
-    b = __complex_from(b, exception) || return if b.is_a?(String)
-    begin
-      return a if none && a.is_a?(Complex)
-      return Complex.rect(a, b) if a.is_a?(Numeric) && a.real? && b.is_a?(Numeric) && b.real?
-      raise TypeError, "can't convert #{a.class} into Complex" unless a.is_a?(Numeric) && b.is_a?(Numeric)
-      a + b * Complex::I
-    rescue StandardError
-      exception ? raise : nil
+    a = __complex_from(a, exception) || return if String === a
+    b = __complex_from(b, exception) || return if String === b
+    a = a.real if Complex === a && Integer === a.imaginary && a.imaginary == 0
+    b = b.real if Complex === b && Integer === b.imaginary && b.imaginary == 0
+    return a if Complex === a && (alone || Integer === b && b == 0)
+    if alone
+      return a.real? ? Complex.rect(a, 0) : a if Numeric === a
+      begin
+        return Primitive.convert(a, "to_c", Complex)
+      rescue StandardError
+        exception ? raise : return
+      end
     end
+    return a + b * Complex::I if Numeric === a && Numeric === b && !(a.real? && b.real?)
+    return unless exception || Integer === b || Float === b || Rational === b
+    Complex.rect(a, b)
   end
   def __complex_from(s, exception)
     s.__to_c || exception && raise(ArgumentError, "invalid value for convert(): #{s.inspect}")
-  rescue ArgumentError, EncodingError
+  rescue ArgumentError
     raise if exception
   end
-  private :Rational, :Complex, :__to_rational, :__complex_from
+  private :Rational, :Complex, :__rational_part, :__string_to_r, :__scaled, :__complex_from
 end
 
 ENV = Object.new

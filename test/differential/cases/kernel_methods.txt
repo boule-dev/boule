@@ -1,0 +1,171 @@
+### method_name_through_send
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+class M; def a = send(:__method__); def b = __send__("__method__"); def c = Kernel.__method__; def e = [1].map{Kernel.__method__}; alias f a; def g = send(:__callee__); alias h g; def i = Kernel.__callee__; alias j i
+ define_method(:k){ send(:__method__) }; def self.l = Kernel.__method__; def +(o) = Kernel.__method__; end
+%i[a b c e f g h i k].each{|m| t(m){M.new.send(m)}}
+t(:l){M.l}; t(:+){M.new+1}
+t(:top){send(:__method__)}; t(:top2){Kernel.__method__}
+t(:dir){Kernel.__dir__==__dir__}; t(:dir2){send(:__dir__)==__dir__}
+### trace_var
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+$x=nil
+t(:tv){trace_var(:$x){|v| puts "got #{v}"}}
+t(:tv2){trace_var("$x", proc{|v| puts "2 #{v}"; $x = 9 if v==1; $y = 5})}
+trace_var(:$y, 'puts "str #{$y}"')
+$x=1; p $x
+$x||=5; $x+=1; $x,z=3,4
+alias $w $x
+$w=8
+t(:un){untrace_var(:$x).size}; $x=4
+t(:un2){untrace_var(:$y, 'puts "str #{$y}"')}
+t(:un3){untrace_var(:$y, "nope")}
+t(:un4){untrace_var(:$nope)}
+t(:un4b){untrace_var("nope")}
+t(:un5){trace_var(:$x)}
+t(:un6){trace_var(:$x,nil)}
+t(:un7){trace_var(5){}}
+t(:un8){trace_var(:$zz){raise "x"}}
+t(:un9){$zz=1}
+t(:un10){$zz}
+t(:un11){trace_var(:$z1){}; defined?($z1)}
+### basic_object
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+class BB < BasicObject; def s = String; def t = ::String; def d = defined?(String); def u = BasicObject; end
+t(:b1){BB.new.s}; t(:b2){BB.new.t}; t(:b3){BB.new.d}; t(:b4){BB.new.u}
+t(:b5){BB.const_defined?(:String)}; t(:b6){BB.const_get(:String)}; t(:b7){BB::String}; t(:b8){BasicObject::String}; t(:b8){BasicObject.const_get("String")}
+t(:b9){BasicObject.new.instance_eval{String}}; t(:b10){BasicObject.new.instance_eval("String")}; t(:b11){BB.class_eval{String}}; t(:b12){BB.class_eval("String")}; t(:b13){class BB; String; end}
+t(:b15){o=BB.new; def o.x = String; o.x}
+t(:b16){BB.new.instance_exec}; t(:b17){1.instance_exec}; t(:b18){1.instance_eval}
+module MM; def self.x = String; end
+t(:b19){MM.x}; t(:b20){MM::String}; t(:b21){MM.const_get(:String)}; t(:b22){MM.const_defined?(:String)}
+t(:bpi){BasicObject.private_instance_methods(false).sort}; t(:bi){BasicObject.instance_methods.sort}
+t(:mm){Object.new.method_missing(:x)}
+class NS; class << self; undef_method :singleton_method_added; end; end
+t(:sma){class NS; def self.foo;end; end}; t(:sma1){NS.foo}
+class NT; def self.method_missing(*a) = puts("mm #{a}"); class << self; undef_method :singleton_method_added; end; end
+t(:sma2){class NT; def self.foo;end; end}
+t(:sma3){o=Object.new; class << o; undef_method :singleton_method_removed; def q; end; remove_method :q; end}
+### kernel_types_and_copies
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+t(1){1.is_a?(1)}; t(2){1.kind_of?(nil)}; t(3){1.instance_of?("x")}; t(4){1.instance_of?(Comparable)}
+t(5){-"ab".singleton_class}; t(6){(-"abq").singleton_class}; t(7){"lit".freeze.singleton_class}; t(8){s="lit2".freeze; def s.x() = 1}; t(9){s="abc".dup.freeze; s.singleton_class}
+t(10){s="abc".dup.freeze;def s.x = 1}
+t(11){1.5r.dup.equal?(1)}; r=1.5r; t(12){r.dup.equal?(r)}; t(13){r.clone(freeze: true).equal? r}; t(14){r.clone(freeze:false)}; c=1i; t(15){c.clone.equal?(c)}; t(16){c.clone(freeze:false)}
+t(17){Object.new.freeze.send(:initialize_copy,Object.new)}; t(18){o=Object.new.freeze; o.send(:initialize_copy,o).equal?(o)}; t(19){Object.new.send(:initialize_copy,1)}; t(20){1.send(:initialize_copy,1)}; t(21){1.send(:initialize_copy,2)}; t(22){:a.send(:initialize_copy,:b)}
+t(23){sleep(Object.new)}; class DM; def divmod(x) = [0,0.001]; end; t(24){sleep DM.new}; class DN; def divmod(x)=[-1,0.5];end; t(25){sleep DN.new}; class DO; def divmod(x)=5;end; t(26){sleep DO.new}; t(27){sleep(0.001r)}; t(28){sleep(-1)};t(29){sleep("1")};t(30){sleep(-0.5r)}; t(31){sleep(:a)}; t(32){sleep(nil)if false}; t(33){sleep(2**80)}
+class PR; protected def pro = 1; public def x = [PR.new].map(&:pro); private def pri = 2; public def y = [PR.new].map(&:pri); def z = [PR.new].each{_1.pro}.size; def w = :pro.to_proc.call(PR.new); def v = [PR.new].sum(&:pro); def u = [PR.new].each(&:pro); def q = [PR.new,PR.new].inject{|a,b| a.pro} ; def r = [PR.new].each_with_index.map(&:pro); end
+%i[x y z w v u q r].each{|m| t(m){PR.new.send(m)}}
+class PM; protected def pro = 1; def method_missing(*a) = a; def x = [PM.new].map(&:pro); end; t(:pm){PM.new.x}
+t(40){true.to_s.equal?(true.to_s)}; t(41){nil.method(:^)==nil.method(:|)}; t(42){nil ^ 1}; t(43){nil.rationalize(1,2)}; t(44){nil.rationalize(1)}; t(45){nil.method(:rationalize).arity}
+### messages_with_names
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+class Named; def self.name = "Hey"; end; class NamedN; def self.name = nil; end; class NamedR; def self.name = raise("r"); end; class Nm5; def self.name = 5;end
+[Named,NamedN,NamedR,Nm5].each{|k| t(k.inspect){k.new.foo}; t(k.inspect){k.foo}; t(k.inspect+"v"){k.new.instance_eval{foo_v}} }
+t(50){o=Object.new; def o.x;end; o.foo}; t(51){s="a"; def s.x;end; s.foo}; t(52){o=Object.new; o.singleton_class; o.foo(1)}; t(53){o=Object.new; o.singleton_class; o.instance_eval{zork}}; t(54){o=Object.new; o.singleton_class; o.puts}
+t(55){Class.new.new.foo}; t(56){Class.new.foo}; t(57){Module.new.foo}; t(58){foo_main}; t(59){self.foo}; t(60){nil.foo}; t(61){BasicObject.new.foo}; t(62){o=BasicObject.new; class << o;def x;end; end; o.foo}
+t(63){o=Object.new; def o.inspect = "II"; o.foo}
+t(70){Class.new(StandardError).new("m").detailed_message}; t(71){Class.new(StandardError).new("").detailed_message}; t(72){Class.new(StandardError).new("a\nb").detailed_message(highlight:true)};t(73){RuntimeError.new("").detailed_message}
+e=RuntimeError.new("msg"); def e.detailed_message(**) = nil; t(74){e.full_message(highlight:false)}
+e=RuntimeError.new("msg"); def e.detailed_message(**) = Class.new{def to_str = "TS"}.new; t(75){e.full_message(highlight:false)}
+e=RuntimeError.new("msg"); class << e; undef detailed_message; end;  t(76){e.full_message(highlight:false)}; t(77){e.full_message(highlight:true)}
+e=RuntimeError.new(""); t(78){e.full_message(highlight:false)}; def e.x;end; t(79){e.full_message(highlight:false)}; t(80){e.detailed_message}
+begin; raise "x"; rescue => e; end
+t(81){e.backtrace_locations.equal?(e.backtrace_locations)}; t(82){e.backtrace.equal? e.backtrace}; t(83){e.backtrace_locations << 1; e.backtrace_locations.size==e.backtrace.size+1}
+### public_send_in_backtrace
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+begin; "".public_send; rescue => e; puts e.backtrace; end
+begin; "".public_send(1); rescue => e; puts e.backtrace; end
+begin; "".public_send(:foo); rescue => e; puts e.backtrace; end
+def rr = raise("q")
+public def rq = raise("q")
+begin; "".public_send(:rq); rescue => e; puts e.backtrace; end
+begin; "".send(:rq); rescue => e; puts e.backtrace; end
+begin; "".send; rescue => e; puts e.backtrace; end
+begin; public_send(:rand, 1); rescue => e; puts e.backtrace, e.message; end
+### rand_of_any_range
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+CI=Struct.new(:v){def -(o)=CI.new(v-o.v); def to_int = v; def +(o) = CI.new(v+(o.is_a?(CI) ? o.v : o)); def <=>(o)=v<=>o.v}
+t(90){srand 3; rand(CI.new(1)..CI.new(42))}; t(91){Random.new(3).rand(CI.new(1)..CI.new(42))}; t(92){rand(CI.new(5)..CI.new(5))};t(93){rand(CI.new(5)...CI.new(5))}
+t(94){srand 5; [rand(1r..5r),rand(1.0..2.0),rand(1.0...2.0),rand(1..2.5),rand(1.5r...7),rand(1..2**70)]};t(95){rand("a".."z")};t(97){srand 5;rand(Time.at(0)..Time.at(100)).to_f}
+t(98){Random.rand("a".."z")}; t(99){rand(1..)}; t(100){Random.new.rand(CI.new(6)..CI.new(1))}; t(101){rand(1.0..Float::INFINITY)}
+### own_argf_and_binding
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+def ARGF.gets(*a) = "G#{a}"; def ARGF.readline(*a) = "L#{a}"; def ARGF.readlines(*a) = "S#{a}"
+t(110){gets}; t(111){gets("x",chomp: true)}; t(112){readline}; t(113){readlines}
+class O5; def bb(o) = [o.send(:binding).receiver.class, o.send(:binding).local_variables]; end; t(114){O5.new.bb(5)}; t(115){zz=proc{q=1}; zz.send(:binding).local_variables.include?(:zz)}; class O6; def binding = 7; end; t(116){O6.new.send(:binding)}; t(117){BasicObject.new.__send__(:binding)}
+### conversions_to_rational_and_complex
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+class I; def to_int = 5; def inspect = "I"; end
+class TR; def to_r = 3r/4; def inspect = "TR"; end
+class TRB; def to_r = "x"; def inspect = "TRB"; end
+class TRN; def to_r = nil; def inspect = "TRN"; end
+class TRE; def to_r = raise("e"); def inspect = "TRE"; end
+class TC; def to_c = 1+2i; def inspect = "TC"; end
+class TCB; def to_c = 5; def inspect = "TCB"; end
+class N < Numeric; def inspect = "N"; end
+class NI < Numeric; def integer? = true; def to_i = 9;def to_int = 9; def inspect = "NI"; end
+class IB; def to_int = "x"; def inspect = "IB"; end
+class IE; def to_int = raise("q"); def inspect = "IE"; end
+V=[nil,0,1,3,-2,2**70,1.5,0.0,Float::NAN,Float::INFINITY,3r/7,1r,1+2i,Complex(3,0),Complex(3,0.0),"1/3","1.5","x","1+2i","",:a,Object.new,I.new,TR.new,TRB.new,TRN.new,TRE.new,TC.new,TCB.new,N.new,NI.new,IB.new,IE.new,true,[1]]
+[:Rational,:Complex].each{|m|
+V = [nil, 0, 3, 1.5, 3r/7, 1r, 1+2i, Complex(3, 0), "1/3", "1.5", "x", "1+2i", :a, Object.new, I.new, TR.new, TRB.new, TRN.new, TRE.new, TC.new, TCB.new, NI.new, IB.new, IE.new, true]
+def s(v) = v.inspect.gsub(/0x\h+/, "XX")
+%i[Rational Complex].each { |m| V.each { |a| t("#{m}(#{s a})") { send(m, a) }; t("#{m}(#{s a}, ex)") { send(m, a, exception: false) }
+  V.each { |b| t("#{m}(#{s a}, #{s b})") { send(m, a, b) }; t("#{m}(#{s a}, #{s b}, ex)") { send(m, a, b, exception: false) } } } }
+t("u16"){Rational("1".encode("UTF-16LE"))}
+t("u16x"){Rational("1".encode("UTF-16LE"),exception:false)}
+t("u16c"){Complex("1".encode("UTF-16LE"),exception:false)}
+[:Integer,:Float,:Rational,:Complex].each{|m| [nil,1,true,false,"x"].each{|e| t("#{m} #{e.inspect}"){send(m,"zz",exception: e)}; t("#{m} #{e.inspect} ok"){send(m,"1",exception: e)}}; t("#{m} kw"){send(m,"1",foo: 1)};t("#{m} kw2"){send(m,"1",foo: 1,bar: 2)}}
+### format_any
+def t(s) = (r = begin; yield.inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end; puts "#{s}: #{r.gsub(/0x\h+/, "XX")}")
+R=Random.new(7)
+parts=%w[% %% % % % 1 2 $ * . 0 - + # d s x f c p < > a b { } e g u i z]+[" ","\n","\0","あ","-","%-5d","%<a>s","%{a}","%05.2f","%*d","99999999999"]
+args=[[],[1],[1,2],[1,2.5,"abc"],[{a: 1}],[{a: "x", b: 2}],[nil],[-3,4],["abc","def"],[Hash.new(7)],[Hash.new{|h,k| nil}],[Hash.new{|h,k| k.to_s}],[65],[1,[2]]]
+600.times{|i|
+ f=Array.new(1+R.rand(5)){parts[R.rand(parts.size)]}.join
+ a=args[R.rand(args.size)]
+ r=begin; sprintf(f,*a).inspect; rescue Exception; "#{$!.class}: #{$!.message}"; end
+ puts "#{f.inspect} #{a.inspect}: #{r}"
+}
+### syscall_errors
+if RUBY_PLATFORM.include?("linux")
+  [[], [1] * 9, ["x"], [1, 1, "a".freeze, 1], [1, 1, "a\0b", 3], [-1]].each do |a|
+    p syscall(*a)
+  rescue => e
+    p e.class, e.message
+  end
+  p Kernel.respond_to?(:syscall), respond_to?(:syscall), respond_to?(:syscall, true)
+end
+### binding_through_kernel
+def a; v = 1; p Kernel.send(:binding).local_variable_get(:v); end
+def b; v = 2; p Kernel.__send__("binding").local_variables; end
+def c; v = 3; p ::Kernel.send(:binding).local_variable_get(:v); end
+a; b; c
+class A
+  define_method(:w) { Kernel.__method__ }
+  define_method(:v) { ::Kernel.__method__ }
+  def k = [1].each { |x| return Kernel.__callee__ }
+  alias kk k
+  def small = Kernel.__method__
+  def calls = [small, Kernel.__method__]
+end
+p A.new.w, A.new.v, A.new.kk, A.new.calls
+p Rational(6, 4), Rational(3), Rational("6/4"), Rational("-1_0/4"), Rational(" 3 "), Rational("1.5/3"), Rational("-0/5"), (Rational("1/0") rescue $!)
+p Rational("1/0", exception: false), Rational(1, 2, exception: false), (Rational(1, 0) rescue $!), (Rational(1, 2, exception: 3) rescue $!)
+p Integer("z", exception: false), (Integer("1", exception: 1) rescue $!), (Integer("1", foo: 1) rescue $!), (Integer("1", exception: true, foo: 1) rescue $!)
+
+### method_name_of_own_kernel
+module M
+  module Kernel
+    def self.__method__ = :mine
+    def self.__callee__ = :mine_too
+  end
+  def self.x = [Kernel.__method__, Kernel.__callee__, ::Kernel.__method__]
+end
+p M.x
+class C
+  def a = [Kernel.__method__, Kernel.__callee__]
+  alias b a
+  define_method(:d) { [Kernel.__method__, [1].map { Kernel.__method__ }] }
+end
+p C.new.a, C.new.b, C.new.d, Kernel.__method__
