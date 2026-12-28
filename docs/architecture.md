@@ -469,7 +469,7 @@ and several threads.
 
 ## C extensions
 
-An extension is compiled to IL, by clang and [Rilica](https://github.com/mayuki/Rilica), against CRuby's own headers. So C and C# call each other as .NET methods do,
+An extension is normally compiled to IL, by clang and [Rilica](https://github.com/mayuki/Rilica), against CRuby's own headers. So C and C# call each other as .NET methods do,
 and an exception of Ruby is a .NET exception that passes the functions of C.
 
 - **`boule gem install`** runs the `extconf.rb` of a gem as CRuby does. `lib/mkmf.rb` only sets what CRuby's own `mkmf`, copied unchanged, reads in `RbConfig`: `CC` is clang, which writes bitcode,
@@ -500,6 +500,14 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   same call: what C writes there is lost.
 - **A function that can run Ruby code** does so in an `Outside`, which releases the lock and tells `Handles`. It converts VALUEs before and after, not in there, since
   another thread can be in C meanwhile.
+- **Extensions that are machine code** (`NativeExtension`) are for gems that need libraries of the system or C++: Rilica can use neither. So far only `test/capi/extension/run.py` makes them,
+  `boule gem install` does not. The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
+  - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so
+    an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`.**
+  - `c/native.c`: neither an exception of .NET nor `longjmp` may pass functions of the other side. So `NativeApi` catches the exception and says that it waits, the function in C jumps to where C was entered,
+    and C# throws it again there. `rb_raise` skips the destructors of C++, as it does in CRuby. An exception of C++ that nobody catches ends the program, there as well.
+
+  Each call of the API takes about 20 ns more than in IL, where the JIT can often inline it.
 - **Flags and class in a slot** are what macros such as `OBJ_FROZEN`, `ENCODING_GET` and `CLASS_OF` read. They are right when C gets the object, and written again for the receiver
   and the arguments of a method or block that C calls, and for the receiver of the method in C itself. If Ruby code freezes or changes *another* object that C holds in the same call, these macros give the old answer;
   the functions, such as `rb_str_cat`, ask the object itself.

@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-Compiles each *_test.c for CRuby and for Boule, and compares what its *_test.rb prints. usage: run.py [NAME SOURCE.c... -- OUTPUT [clang options]]
+Compiles each *_test.c for CRuby and for Boule, to IL and to machine code, and compares what its *_test.rb prints. usage: run.py [NAME SOURCE.c... -- OUTPUT [clang options]]
 
 With arguments it only compiles an extension of others for Boule: OUTPUT/NAME.so.dll, with what it needs next to it.
 
 RILICA is the directory of https://github.com/mayuki/Rilica, built in Release and with its musl sysroot. RUBY and BOULE are as in test/common.py; the
 headers are those of RUBY. clang and cc have to be installed.
 """
-import difflib, os, pathlib, shutil, subprocess, sys, tempfile
+import concurrent.futures, difflib, os, pathlib, shutil, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from common import BOULE, ROOT, RUBY
 
@@ -51,25 +51,55 @@ def compile_for_boule(name, sources, output, options=(), exports=EXPORTS):
         shutil.copy(calls / f, output)
 
 
+def compile_native(name, sources, output):
+    """To machine code of this system, as for gems that need its libraries or C++."""
+    with tempfile.TemporaryDirectory() as t:
+        flags = ["-O2", "-fPIC", "-w", f"-I{C}/include", *headers()]
+        run("cc", *flags, "-DBOULE_NATIVE", "-c", C / "boule.c", "-o", f"{t}/boule.o")
+        run("cc", *flags, "-c", C / "native.c", "-o", f"{t}/native.o")
+        run("cc", *flags, "-c", C / "native_api.c", "-o", f"{t}/native_api.o")
+        run("c++" if any(str(s).endswith(".cc") for s in sources) else "cc", "-shared", *flags, *sources, f"{t}/boule.o", f"{t}/native.o", f"{t}/native_api.o",
+            *(["-Wl,-Bsymbolic,-z,defs"] if sys.platform == "linux" else []), "-o", f"{output}/{name}.so.dll")
+
+
 def main():
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
-        for d in ("ruby", "boule"):
+        for d in ("ruby", "boule", "native"):
             (t / d).mkdir()
         failed = False
-        for test in ("api_test", "calls_test", "arguments_test"):
-            run("cc", "-shared", "-fPIC", "-w", *headers(), HERE / f"{test}.c", "-o", t / f"ruby/{test}.so")
-            compile_for_boule(test, [HERE / f"{test}.c"], t / "boule")
+        sources = {test: next(HERE.glob(f"{test}.c*")) for test in ("api_test", "calls_test", "arguments_test", "cxx_test")}
+        for test, source in sources.items():
+            run("c++" if source.suffix == ".cc" else "cc", "-shared", "-fPIC", "-w", *headers(), source, "-o", t / f"ruby/{test}.so")
+            compile_native(test, [source], t / "native")
+            if source.suffix == ".c":
+                compile_for_boule(test, [source], t / "boule")
 
-            def output(command, directory, **more):
-                r = subprocess.run([*command, str(HERE / f"{test}.rb"), str(t / directory)], capture_output=True, text=True, env={**os.environ, "LANG": "C.UTF-8", **more})
-                return (r.stdout + r.stderr + f"exit code {r.returncode}\n").splitlines()
+        def output(command, test, directory, **more):
+            r = subprocess.run([*command, str(HERE / f"{test}.rb"), str(t / directory)], capture_output=True, text=True, env={**os.environ, "LANG": "C.UTF-8", **more})
+            return (r.stdout + r.stderr + f"exit code {r.returncode}\n").splitlines()
 
-            want = output(RUBY, "ruby")
-            for name, more in (("", {}), (" with a collection after every call", {"BOULE_CAPI_STRESS": "1"})):
-                different = list(difflib.unified_diff(want, output(BOULE, "boule", **more), "CRuby", "Boule" + name, lineterm=""))
+        with concurrent.futures.ThreadPoolExecutor(min(4, os.cpu_count())) as pool:
+            compared = []
+            for test, source in sources.items():
+                want = pool.submit(output, RUBY, test, "ruby")
+                for kind in ("native", "boule") if source.suffix == ".c" else ("native",):
+                    for name, more in (("", {}), (" with a collection after every call", {"BOULE_CAPI_STRESS": "1"})):
+                        name = (", machine code" if kind == "native" else "") + name
+                        compared.append((test, name, want, pool.submit(output, BOULE, test, kind, **more)))
+            for test, name, want, got in compared:
+                want = want.result()
+                different = list(difflib.unified_diff(want, got.result(), "CRuby", "Boule" + name, lineterm=""))
                 print("\n".join(different) if different else f"ok   {test}, {len(want)} lines{name}")
-                failed |= bool(different) or len(want) < 100
+                failed |= bool(different) or len(want) < (100 if sources[test].suffix == ".c" else 20)
+
+        # CRuby does not survive these errors
+        for kind, compile_it in (("boule", compile_for_boule), ("native", compile_native)):
+            compile_it("gc_errors_test", [HERE / "gc_errors_test.c"], t / kind)
+            r = subprocess.run([*BOULE, str(HERE / "gc_errors_test.rb"), str(t / kind)], capture_output=True, text=True)
+            right = r.returncode == 0 and r.stdout == "in free, in mark\n" and "Unhandled" not in r.stderr
+            print(f"ok   gc_errors_test, {kind}" if right else f"FAIL gc_errors_test, {kind}: {r.stdout}{r.stderr}")
+            failed |= not right
 
         (t / "old").mkdir()
         compile_for_boule("api_test", [HERE / "api_test.c"], t / "old", exports=EXPORTS[:4])
@@ -83,9 +113,11 @@ def main():
         (t / "bad/empty.so.dll").write_text("")
         shutil.copy(BUILT / "Boule.CApi.dll", t / "bad/other.so.dll")
         shutil.copy(t / "boule/api_test.so.dll", t / "bad/renamed.so.dll")
+        shutil.copy(t / "native/api_test.so.dll", t / "bad/renamed_native.so.dll")
+        run("cc", "-shared", "-fPIC", "-w", *headers(), HERE / "arguments_test.c", "-o", t / "bad/arguments_test.so.dll")  # for CRuby
         (t / "alone").mkdir()
         shutil.copy(t / "boule/api_test.so.dll", t / "alone")
-        for f in ("bad/text", "bad/empty", "bad/other", "bad/renamed", "alone/api_test"):
+        for f in ("bad/text", "bad/empty", "bad/other", "bad/renamed", "bad/renamed_native", "bad/arguments_test", "alone/api_test"):
             r = subprocess.run([*BOULE, "-e", 'begin; require ARGV[0]; rescue LoadError => e; puts "LoadError"; end', str(t / f)], capture_output=True, text=True)
             right = r.stdout == "LoadError\n"
             print(f"ok   {f}" if right else f"FAIL {f}: {r.stdout}{r.stderr}")

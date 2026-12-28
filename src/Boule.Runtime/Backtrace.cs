@@ -1,7 +1,9 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Text;
 
 namespace Boule.Runtime;
@@ -241,6 +243,12 @@ public sealed class Trace : RBasic
     internal CallStack Captured;
     public readonly List<Exception> Thrown = new();
 
+    /// <summary>
+    /// What the exceptions had seen each time that they came to a C function of machine code, which C# leaves with another throw. That starts a new
+    /// trace: if it went on with the old one, it would copy it each time.
+    /// </summary>
+    internal List<(Exception Thrown, ExceptionDispatchInfo Seen)> Pieces;
+
     /// <summary>The .NET exception has been caught, so when it is seen again somebody has thrown it anew.</summary>
     public bool Over;
     RArray result;
@@ -265,6 +273,8 @@ public sealed class Trace : RBasic
         foreach (var e in Thrown)
         {
             var part = Backtrace.Raw(new(e, false), null, true);
+            if (Pieces != null)
+                part = [.. Pieces.Where(x => x.Thrown == e).SelectMany(x => Backtrace.Raw(StackOf(x.Seen), null, true)), .. part];
             if (own.Count == 0)
                 own = part;
             else
@@ -279,6 +289,20 @@ public sealed class Trace : RBasic
         if (Called != null && Backtrace.FrameOf(Called, frames) is { } first)
             frames.Insert(0, first);
         return frames;
+    }
+
+    /// <summary>Only a throw gives access to it.</summary>
+    static StackTrace StackOf(ExceptionDispatchInfo seen)
+    {
+        try
+        {
+            seen.Throw();
+        }
+        catch (Exception e)
+        {
+            return new(e, false);
+        }
+        return null;
     }
 }
 
@@ -608,6 +632,21 @@ public static partial class RT
         if (options == null || !options.Try(RSymbol.Get("highlight"), out var v) || v.IsNil)
             return otherwise;
         return v.O == TrueO || (v.O == FalseO ? false : throw Err(CArgumentError, $"expected true or false as highlight: {Inspect(v)}"));
+    }
+
+    /// <summary>Goes on with an exception that has been caught because it could not pass functions of C.</summary>
+    [DoesNotReturn]
+    internal static void ThrowAgain(Exception e)
+    {
+        if (e is RubyError r)
+        {
+            if (IvAt(r.Exc, TraceVar).O is Trace { Captured: null } t)
+                (t.Pieces ??= []).Add((e, ExceptionDispatchInfo.Capture(e)));
+            throw r;
+        }
+        if (e is Unwind)
+            throw e;
+        ExceptionDispatchInfo.Throw(e);
     }
 
     internal static void NoteRaise(RObject e, RubyError thrown)

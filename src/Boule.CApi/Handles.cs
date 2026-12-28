@@ -160,7 +160,9 @@ static unsafe class Handles
     internal static void Leave()
     {
         var c = current;
-        c.Frames[c.Depth - 1].Left = ++clock;
+        // A free function runs after the last function of C has been left
+        if (c.Depth > 0)
+            c.Frames[c.Depth - 1].Left = ++clock;
         SeenString.Forget();
         ExtensionLock.Release();
     }
@@ -169,7 +171,8 @@ static unsafe class Handles
     {
         ExtensionLock.Take();
         var c = current;
-        c.Frames[c.Depth - 1].Left = long.MaxValue;
+        if (c.Depth > 0)
+            c.Frames[c.Depth - 1].Left = long.MaxValue;
     }
 
     // ---- objects and slots
@@ -440,6 +443,7 @@ static unsafe class Handles
         if (marks != null)
             return; // a mark or free function called back
         List<DataObject> dying = [];
+        Exception error = null;
         int count = current.Count;
         try
         {
@@ -459,7 +463,15 @@ static unsafe class Handles
                         for (var place = (nint*)d.Mark; *place != -1; place++)
                             Mark(*(ulong*)(at + *place));
                     else
-                        d.Code.Call(d.Mark, at);
+                        try
+                        {
+                            d.Code.Call(d.Mark, at);
+                        }
+                        catch (Exception e)
+                        {
+                            error ??= e;
+                            marks.AddRange(d.Marked); // it has not said all
+                        }
                 found.Add((d, marks.Count == 0 ? [] : [.. marks]));
                 total += marks.Count;
             }
@@ -524,10 +536,12 @@ static unsafe class Handles
         {
             marks = null;
             found.Clear();
-            // these two only do something if a mark function has failed
+            // these two only do something if this has failed
             Forget(count);
             Bury(dying, true);
         }
+        if (error != null)
+            RT.ThrowAgain(error);
     }
 
     /// <summary>
@@ -648,7 +662,7 @@ static unsafe class Handles
         dying.Clear();
         Forget(count);
         if (error != null)
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(error);
+            RT.ThrowAgain(error);
     }
 
     /// <summary>What a mark or free function has seen is in none of its variables any more.</summary>

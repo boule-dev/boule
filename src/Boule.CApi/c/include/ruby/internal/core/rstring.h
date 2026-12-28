@@ -3,8 +3,10 @@
 #define BOULE_RSTRING_H
 #include_next <ruby/internal/core/rstring.h>
 
+RBIMPL_SYMBOL_EXPORT_BEGIN()
 long boule_str_len(VALUE);
 char *boule_str_ptr(VALUE);
+RBIMPL_SYMBOL_EXPORT_END()
 static inline char *boule_str_end(VALUE s) { return boule_str_ptr(s) + boule_str_len(s); }
 static inline int boule_str_lenint(VALUE s) { return rb_long2int(boule_str_len(s)); }
 
