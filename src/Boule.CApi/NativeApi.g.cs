@@ -60,6 +60,7 @@ static unsafe class NativeApi
         ["rb_ary_delete_at"] = (nint)(delegate* unmanaged<long, long, long>)&rb_ary_delete_at,
         ["rb_ary_dup"] = (nint)(delegate* unmanaged<long, long>)&rb_ary_dup,
         ["rb_ary_entry"] = (nint)(delegate* unmanaged<long, long, long>)&rb_ary_entry,
+        ["rb_ary_includes"] = (nint)(delegate* unmanaged<long, long, long>)&rb_ary_includes,
         ["rb_ary_join"] = (nint)(delegate* unmanaged<long, long, long>)&rb_ary_join,
         ["rb_ary_new_capa"] = (nint)(delegate* unmanaged<long, long>)&rb_ary_new_capa,
         ["rb_ary_new_from_values"] = (nint)(delegate* unmanaged<long, long, long>)&rb_ary_new_from_values,
@@ -679,6 +680,13 @@ static unsafe class NativeApi
     static long rb_ary_entry(long a, long b)
     {
         try { return Api.rb_ary_entry(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_ary_includes(long a, long b)
+    {
+        try { return Api.rb_ary_includes(a, b); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 

@@ -309,6 +309,18 @@ create_makefile('{name}')
 int OPENSSL_init_ssl(unsigned long, const void *);
 void Init_{name}(void) {{ rb_define_global_const("SSL", INT2FIX(OPENSSL_init_ssl(0, 0))); }}
 """ for name in ("oldssl", "newssl")},
+    "waiter/waiter.gemspec": GEMSPEC.format(name="waiter", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "waiter/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('waiter')\n",
+    "waiter/ext/waiter.c": """#include <ruby.h>
+#include <ruby/io.h>
+#include <poll.h>
+static VALUE readable(VALUE self, VALUE io)
+{
+    struct pollfd p = { rb_io_descriptor(io), POLLIN, 0 };
+    return INT2FIX(poll(&p, 1, 0) == 1 ? p.revents : 0);
+}
+void Init_waiter(void) { rb_define_module_function(rb_define_module("Waiter"), "readable", readable, 1); }
+""",
     "shared/cpp/README": "",
     "shared/counter/README": "",
     "shared/second.gemspec": GEMSPEC.format(name="second", version="0.1.0", more='s.extensions = ["second/extconf.rb"]'),
@@ -638,6 +650,11 @@ NATIVE_STEPS = [
     ("cpp", "boule gem pristine cpp", 0, ["cpp-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/cpp-0.1.0/gem_make.out", 0, ["[true, false, true, false, 8, nil]\n"]),
     (".", "boule -e 'require \"cpp\"; p Cpp.half(\"four\"), (Cpp.half(\"odd\") rescue $!)'", 0, ["2\n#<ArgumentError: odd: odd>\n"]),
+    # the number of a file of Ruby means nothing to the C library of IL
+    ("waiter", "boule gem build waiter.gemspec && BOULE_C_EXTENSIONS=il boule gem install --local waiter-0.1.0.gem", 0,
+     ["waiter-0.1.0 is installed without its C extension", "rb_io_descriptor is for the file numbers of the system, which only machine code can use"]),
+    ("waiter", "boule gem pristine waiter", 0, ["waiter-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
+    (".", "boule -e 'require \"waiter\"; r, w = IO.pipe; p Waiter.readable(r); w << 1; w.flush; p Waiter.readable(r)'", 0, ["0\n1\n"]),
     # a gem that could be IL, with the options of the user
     ("counter", "boule gem build counter.gemspec && BOULE_C_EXTENSIONS=native BOULE_CLANG=no-clang CC='cc -DNOTHING' boule gem install --local counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING"]),
     (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
