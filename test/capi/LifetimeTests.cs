@@ -225,6 +225,7 @@ public unsafe class LifetimeTests
     [InlineData(4, true)]
     public void ObjectsLiveAsLongAsCNeedsThem(int threads, bool stress)
     {
+        FreeAll();
         Handles.Stress = stress;
         (made, freed, tooEarly) = (0, 0, 0);
         Run(threads);
@@ -618,6 +619,86 @@ public unsafe class LifetimeTests
         last.Join();
     }
 
+    /// <summary>The same for structs that mention each other.</summary>
+    [Fact]
+    public void CallsThatAlwaysOverlapDoNotKeepDeadStructsForever()
+    {
+        FreeAll();
+        RT.Threads = true;
+        Thread last = null;
+        ManualResetEventSlim goOn = null;
+        for (int i = 0; i < 100; i++)
+        {
+            using var inside = new ManualResetEventSlim();
+            var end = new ManualResetEventSlim();
+            var thread = new Thread(() =>
+                InC(() =>
+                {
+                    ulong a = NewStruct(),
+                        b = NewStruct();
+                    (In(a), In(b)) = (b, a);
+                    InRuby(() =>
+                    {
+                        inside.Set();
+                        end.Wait();
+                    });
+                })
+            );
+            thread.Start();
+            inside.Wait();
+            goOn?.Set();
+            last?.Join();
+            (last, goOn) = (thread, end);
+            CollectAll();
+            Look();
+        }
+        Assert.InRange(freed, 150, 200);
+        goOn.Set();
+        last.Join();
+    }
+
+    /// <summary>All calls use one struct, so any of them could have got something from another. But not what had died before it began.</summary>
+    [Fact]
+    public void CallsThatShareAStructDoNotKeepWhatDiedBefore()
+    {
+        FreeAll();
+        RT.Threads = true;
+        DataObject all = null;
+        InC(() => Handles.Of(all = new DataObject(RT.CObject)));
+        for (int i = 0; i < 50; i++)
+            InC(() =>
+            {
+                ulong a = NewStruct(),
+                    b = NewStruct();
+                (In(a), In(b)) = (b, a);
+            });
+        Look();
+        using var inside = new CountdownEvent(2);
+        using var end = new ManualResetEventSlim();
+        var threads = Enumerable
+            .Range(0, 2)
+            .Select(_ => new Thread(() =>
+                InC(() =>
+                {
+                    Handles.Of(all);
+                    InRuby(() =>
+                    {
+                        inside.Signal();
+                        end.Wait();
+                    });
+                })
+            ))
+            .ToList();
+        threads.ForEach(t => t.Start());
+        inside.Wait();
+        CollectAll();
+        Look();
+        long now = freed;
+        end.Set();
+        threads.ForEach(t => t.Join());
+        Assert.InRange(now, 98, 100);
+    }
+
     [Fact]
     public void DeadStringsAreNotKeptInPlace()
     {
@@ -694,6 +775,127 @@ public unsafe class LifetimeTests
         GC.KeepAlive(keep);
     }
 
+    /// <summary>
+    /// C moves one struct from another to a third, where a call reads it and then someone removes it. The mark functions have not run since, and .NET has
+    /// found the first two dead. Only what the other one mentioned the last time tells that the call can have it.
+    /// </summary>
+    [Fact]
+    public void ASuspendedCallKeepsADeadStructThatItRead()
+    {
+        FreeAll();
+        var (keep, d) = KeptStruct();
+        var other = OtherWithStruct();
+        Look();
+        InC(() => (In(d), In(other.Value)) = (In(other.Value), 0));
+        other.Keep[0] = null;
+        InC(() =>
+        {
+            ulong variable = In(d);
+            InRuby(() =>
+            {
+                InC(() => In(d) = 0);
+                CollectAll(); // both wait for their dfree now
+                Look();
+                CollectAll();
+            });
+            Assert.True(IsStruct(variable));
+            Assert.Equal(0ul, In(variable));
+        });
+        Assert.Equal(2, FreeAll());
+        GC.KeepAlive(keep);
+    }
+
+    /// <summary>
+    /// The last struct that mentions something dies, while a call has it in a variable that it read from another one. Something else that is dead mentions that
+    /// struct, so the call does not get the struct itself.
+    /// </summary>
+    [Fact]
+    public void ASuspendedCallKeepsWhatADeadStructMentions()
+    {
+        FreeAll();
+        var (keep, d) = KeptStruct();
+        var from = StructsInARow();
+        Look();
+        InC(() =>
+        {
+            Handles.Of(from[0]); // C gets it as an argument
+            In(d) = In((ulong)((DataObject)from[0]).Slot);
+        });
+        from[0] = null;
+        InC(() =>
+        {
+            ulong variable = In(d);
+            InRuby(() =>
+            {
+                InC(() => In(d) = 0);
+                for (int i = 0; i < 4; i++)
+                {
+                    Look();
+                    CollectAll();
+                }
+            });
+            Assert.Equal(11, NumberAt(variable));
+        });
+        GC.KeepAlive(keep);
+    }
+
+    /// <summary>C gets something from Ruby that also an old struct mentions, which it has not seen for long. That one dies while a call has it in a variable.</summary>
+    [Fact]
+    public void ASuspendedCallKeepsWhatAnOldStructMentions()
+    {
+        FreeAll();
+        var (keep, d) = KeptStruct();
+        var old = StructAndNumber();
+        for (int i = 0; i < 3; i++)
+            Look();
+        InC(() => In(d) = (ulong)Handles.Of(old[1]));
+        old[1] = null;
+        InC(() =>
+        {
+            ulong variable = In(d);
+            InRuby(() =>
+            {
+                InC(() => In(d) = 0);
+                Look();
+                old[0] = null;
+                for (int i = 0; i < 4; i++)
+                {
+                    CollectAll();
+                    Look();
+                }
+            });
+            Assert.Equal(11, NumberAt(variable));
+        });
+        GC.KeepAlive(keep);
+    }
+
+    static RBasic[] StructAndNumber()
+    {
+        var (first, value) = KeptStruct();
+        RBasic number = null;
+        InC(() => number = Handles.Object(In(value) = NewNumber(11)));
+        return [first, number];
+    }
+
+    /// <summary>The first mentions a number, and a dead one mentions the first.</summary>
+    static RBasic[] StructsInARow()
+    {
+        var (first, value) = KeptStruct();
+        InC(() =>
+        {
+            In(value) = NewNumber(11);
+            In(NewStruct()) = value;
+        });
+        return [first];
+    }
+
+    static (RBasic[] Keep, ulong Value) OtherWithStruct()
+    {
+        var (other, value) = KeptStruct();
+        InC(() => In(value) = NewStruct());
+        return ([other], value);
+    }
+
     [Fact]
     public void AFailingFreeFunctionDoesNotStopTheOthers()
     {
@@ -709,6 +911,50 @@ public unsafe class LifetimeTests
         Assert.Throws<InvalidOperationException>(Look);
         Assert.Equal(9, freed);
         Look();
+    }
+
+    /// <summary>GC.start</summary>
+    [Fact]
+    public void ACollectionOnRequestFreesAtOnce()
+    {
+        FreeAll();
+        var (keep, d) = KeptStruct();
+        InC(() =>
+        {
+            In(d) = NewStruct();
+            In(NewStruct()) = NewStruct();
+        });
+        Handles.CollectAll();
+        Assert.Equal(2, freed);
+        Assert.True(IsStruct(In(d)));
+        InC(() =>
+        {
+            ulong variable = NewStruct();
+            InRuby(Handles.CollectAll);
+            Assert.True(IsStruct(variable));
+        });
+        Assert.Equal(2, freed);
+        Handles.CollectAll();
+        Assert.Equal(3, freed);
+        GC.KeepAlive(keep);
+    }
+
+    /// <summary>A struct may own something scarce that nobody counts.</summary>
+    [Fact]
+    public void WhenNetHasCollectedDeadStructsAreFreedSoon()
+    {
+        FreeAll();
+        for (int round = 1; round <= 2; round++) // the second time after an odd number of calls: it must not depend on that
+        {
+            InC(() => NewStruct());
+            for (int i = 0; i < 400; i++)
+            {
+                if (i % 100 == 99)
+                    CollectAll();
+                InC(() => InRuby(() => { }));
+            }
+            Assert.Equal(round, freed);
+        }
     }
 
     [Fact]

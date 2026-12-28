@@ -578,9 +578,13 @@ the mark functions of the extensions. Boule can do the second, but not the first
 - **`Collect` replaces the old references only when it has asked all mark functions.** .NET can collect at any time, and C may have moved the last
   `VALUE` from a struct that comes late to one that came early.
 - **Free functions** run on a thread of the program, not on that of the finalizers, which only put the object into a queue. Objects that die together can
-  refer to each other, and a mark function reads the structs of others. So `Bury` waits until all that died together are in the queue and frees
-  all or none. None if C has seen one of them again, through a pointer that keeps nothing alive. The wait happens under `ExtensionLock`: a finalizer
+  refer to each other, and a mark function reads the structs of others. So `Dying` waits until all that died together are in the queue.
+  `FindUsed` takes out those that C can still have, with all that they mention: it has seen one again, through a pointer that keeps nothing alive, or a suspended call may have read it from a struct.
+  What a dead struct mentions goes to the suspended calls, too (`PassOn`), before `Bury` frees it, but only to those that can have it: they began before C could use
+  that struct for the last time (`FindSeen`), and shared a struct with another call. With several threads there is always some call, and without this, memory grows. The wait happens under `ExtensionLock`: a finalizer
   in C# must not wait for something that needs C.
+- **When `Collect` runs**: after enough new objects or bytes, soon after .NET has collected (`IsTime`), since a struct can own a connection or a file, and for `GC.start`, which returns when
+  all that is dead has been freed. `Sweep` never runs while mark functions do: one that raises makes objects, and so may need slots.
 - **Bytes of a String** are pinned from the first `RSTRING_PTR` until the string dies or gets other bytes, with a zero after them.
   A dead string is unpinned by `Sweep`, which therefore also runs when much is pinned.
 - **`ExtensionLock`** is CRuby's GVL, for C code only: extensions rely on being alone. It is free while C calls Ruby code. A program with one thread

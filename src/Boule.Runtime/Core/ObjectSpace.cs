@@ -240,12 +240,18 @@ public static partial class RT
         return entries.Length == 0 ? AnyS(s) : $"{AnyS(s)[..^1]}: {string.Join(", ", entries)}>";
     }
 
+    /// <summary>Set when C extensions are used: collects, and frees the structs of dead objects.</summary>
+    internal static Action CollectInC;
+
     static void BootObjectSpace()
     {
         var gc = Cl("GC", null, true);
         Value Collect(Value s, Proc b, Value[] a)
         {
-            GC.Collect();
+            if (CollectInC is { } collect)
+                collect();
+            else
+                GC.Collect();
             return Nil;
         }
         gcStress = false;
@@ -261,6 +267,7 @@ public static partial class RT
         D1(Sing(gc), "stress=", (s, a) => gcStress = a);
         D0(Sing(gc), "compact", s =>
         {
+            CollectInC?.Invoke();
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
             return Nil;
         });
