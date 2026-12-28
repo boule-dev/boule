@@ -315,6 +315,8 @@ in a `rescue`, for the body of a class, at the start and end of a thread, when a
 - `caller` in a block begins with the block and then has the place of the call, because the event of a `call` comes before the method begins. In CRuby the method that is called is between them.
 - An error that a block raises at `thread_end` is lost. In CRuby it becomes the error of `Thread#value`. `Fiber.yield` in a block is a FiberError.
 - C# that looks up a method itself, without a call site, has to use `Traced()` for the call, or a method of the program has no events there.
+- `__id__` never causes a `c_call` or `c_return`. The gem power_assert calls it to find out whether TracePoint is complete, and would then need `RubyVM::InstructionSequence`
+  and events for operators. Now `require "power_assert"` is a LoadError, as on other Rubies without them, and test-unit has a simpler `assert { }`.
 - To look for mistakes, run the snippets of `test/differential` with `-r` and a file that switches on a TracePoint for everything. They have to print the same, except for the names of loops in backtraces (as with `BOULE_LOOPS=0`).
 
 ## Fibers

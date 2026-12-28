@@ -5845,6 +5845,24 @@ require "logger"; require "stringio"
 io = StringIO.new; l = Logger.new(io, level: :info, progname: "x"); l.debug("no"); l.info("a"); l.warn { "b" }; l.error(RuntimeError.new("c")); l.add(Logger::FATAL, nil, "d"); l << "raw\n"
 puts io.string.gsub(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6} #\d+/, "TIME"); p l.info?, l.debug?, l.level; l.level = "error"; p l.level, l.warn("z")
 begin; l.level = "nothing"; rescue => e; p e; end; l.with_level(:debug) { p l.level }; l.datetime_format = "%Y"; l.fatal("y"); p io.string.lines.last.sub(/\d{4} #\d+/, "T")
+### gem_test_unit
+# The gem power_assert, which test-unit uses for assert { }, needs more than a TracePoint and says so on Boule. So the text of the failure differs
+require "test/unit"
+require "test/unit/ui/console/testrunner"; require "stringio"
+Test::Unit::AutoRunner.need_auto_run = false
+class T < Test::Unit::TestCase
+  def test_ok = assert { 1 + 1 == 2 }
+  def test_bad
+    a = [1, 2, 3]
+    assert { a.sum.to_s == "7".strip }
+  end
+  def test_nil = assert { nil }
+  def test_error = assert { raise "x" }
+  def test_eq = assert_equal(3, [1, 2].size)
+end
+r = Test::Unit::UI::Console::TestRunner.new(T.suite, output: StringIO.new).start
+p r.run_count, r.assertion_count, r.failure_count, r.error_count, r.passed?
+puts r.faults.map { |f| [f.class, f.test_name, f.location.first.to_s[/:\d+/]].inspect }.sort
 ### gem_ostruct
 require "ostruct"
 o = OpenStruct.new(a: 1, "b" => 2); o.c = [o]; p o, o.a, o[:b], o["c"].size, o.nothing, o.to_h.keys, o.respond_to?(:a), o.respond_to?(:x=), o.dig(:c, 0, :a), o == o.dup, o.each_pair.to_a.size

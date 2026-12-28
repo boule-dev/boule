@@ -336,6 +336,10 @@ public static partial class RT
         if (m is null or TracedCode or NoSuchMethod or NoSuperMethod or Missing || m.Internal || m is Boule.Runtime.Send or ProcCall || m.Owner == CTracePoint || m.Owner is { IsSing: true } s && s.Attached == CTracePoint)
             return m;
         bool builtIn = IsBuiltIn(m);
+        // With this method the gem power_assert finds out whether it can work. It would also need RubyVM::InstructionSequence and events for
+        // operators. Without it, test-unit uses assertions of its own, but only if power_assert says so
+        if (builtIn && m.Name == "__id__")
+            return m;
         return builtIn ? fromProgram && Traces(TraceEvents.OfBuiltIns) ? new TracedCode(m, true) : m
             : Traces(TraceEvents.OfMethods) ? new TracedCode(m, false)
             : m;
