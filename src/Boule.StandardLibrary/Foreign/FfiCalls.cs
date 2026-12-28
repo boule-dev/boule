@@ -150,11 +150,14 @@ public sealed unsafe class FfiCallback(FfiFunctionType type, Value proc)
         return type.Returns is FfiMapped to ? Send(to.Converter, "to_native", r, Nil) : r;
     }
 
-    // The conversions of what the block returned. They may raise as well.
+    // The conversions of what the block returned. They may raise as well. For an integer, true and false are 1 and 0: the ffi gem of CRuby raises a
+    // TypeError, but forgets it when C calls another block, which hides the mistake in prism.
     T Convert<T>(Value v, Func<Value, T> how)
     {
         if (v.IsNil)
             return default;
+        if (typeof(T) != typeof(double) && v.O is var o && (o == TrueO || o == FalseO))
+            v = o == TrueO ? 1 : 0;
         try
         {
             return how(v);

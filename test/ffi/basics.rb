@@ -88,6 +88,7 @@ check("break in a callback", :out) { C.qsort(ints(2, 1, 3), 3, 4) { break :out }
 check("throw in a callback", 7) { catch(:x) { sort(ints(2, 1, 3), 3) { throw :x, 7 } } }
 check("the next call after an error", 5) { C.abs(-5) }
 check("a function made of a block", 42) { FFI::Function.new(:int, [:int]) { |n| n * 2 }.call(21) }
+check("a callback that returns true or false for a number", [1, 0]) { [true, false].map { |x| FFI::Function.new(:int, []) { x }.call } } if RUBY_ENGINE == "boule"
 check("a callback that returns too much", "RangeError") { FFI::Function.new(:int, []) { 2**31 }.call rescue $!.class.name }
 
 # C passes a struct of one pointer like the pointer
