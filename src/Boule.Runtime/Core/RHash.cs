@@ -192,7 +192,10 @@ public sealed class RHash : RShared
             i = head;
         seen = keys;
         if (!Unchanged(now))
+        {
+            wait.Again(this);
             goto Again;
+        }
         if (b != null)
             i = Volatile.Read(ref b[Bucket(hash, size)]) - 1;
         while (b != null ? i >= 0 : i < n)
@@ -200,27 +203,38 @@ public sealed class RHash : RShared
             // Other values may change meanwhile, but if the keys do, this may no longer be the right place.
             now = Stable(ref wait);
             if (keys != seen)
+            {
+                wait.Again(this);
                 goto Again;
+            }
             ref var x = ref a[i];
             bool candidate = x.Hash == hash && x.Next != Dead;
             var key = candidate ? x.K : default;
             v = candidate ? x.V : default;
             int next = b != null ? x.Next : i + 1;
             if (!Unchanged(now))
+            {
+                wait.Again(this);
                 goto Again;
+            }
             if (candidate && (Same(key, k) || !byRef && RT.Eql(still, key)))
             {
                 if (KeyChanged(ref changing, keySeen, ref still))
                     goto Rehash;
+                wait.Done(this);
                 return i;
             }
             i = next;
         }
         v = RT.Nil;
         if (Volatile.Read(ref keys) != seen)
+        {
+            wait.Again(this);
             goto Again;
+        }
         if (KeyChanged(ref changing, keySeen, ref still))
             goto Rehash;
+        wait.Done(this);
         return -1;
     }
 
@@ -290,6 +304,7 @@ public sealed class RHash : RShared
     [MethodImpl(MethodImplOptions.NoInlining)]
     bool SetShared(Value k, Value v, bool onlyNew)
     {
+        var wait = new Patience();
         while (true)
         {
             int i = FindShared(k, out int hash, out _, out int seen);
@@ -298,7 +313,10 @@ public sealed class RHash : RShared
                 if (keys != seen)
                 {
                     if (!CanFind(k))
+                    {
+                        wait.Again(this);
                         continue;
+                    }
                     hash = HashKey(k); // compare_by_identity may have changed it
                     i = Find(k, hash);
                 }
@@ -306,6 +324,7 @@ public sealed class RHash : RShared
                     AddNew(k, v, hash);
                 else if (!onlyNew)
                     e[i].V = v;
+                wait.Done(this);
                 return i < 0;
             }
         }
@@ -412,6 +431,7 @@ public sealed class RHash : RShared
         if (Count == 0)
             return false;
         bool shared = RT.Threads;
+        var wait = new Patience();
         while (true)
         {
             bool plain = CanFind(k);
@@ -427,7 +447,11 @@ public sealed class RHash : RShared
                 else if (CanFind(k))
                     i = Find(k, HashKey(k));
                 else
+                {
+                    wait.Again(this);
                     continue;
+                }
+                wait.Done(this);
                 if (i < 0)
                     return false;
                 v = e[i].V;
@@ -538,9 +562,10 @@ public sealed class RHash : RShared
                 continue;
             to.e = to.Count == 0 ? [] : (Entry[])a.Clone();
             to.buckets = to.Count == 0 ? null : (int[])b?.Clone();
-            if (Unchanged(now))
+            if (Unchanged(now, ref wait))
                 return to.Trim();
         }
+        wait.Done(this);
         using (Hold())
         {
             to.CopyNow(this);
@@ -668,7 +693,7 @@ public sealed class RHash : RShared
             var a = e;
             int next = keys == version ? NextIndex(i) : -1;
             (k, v) = (uint)next < (uint)a.Length ? (a[next].K, a[next].V) : (RT.Nil, RT.Nil);
-            if (!Unchanged(now))
+            if (!Unchanged(now, ref wait))
                 continue;
             i = next;
             return next >= 0;
@@ -696,7 +721,7 @@ public sealed class RHash : RShared
             int now = Stable(ref wait);
             ref var x = ref e[i];
             var entry = (x.K, x.V);
-            if (Unchanged(now))
+            if (Unchanged(now, ref wait))
                 return entry;
         }
     }

@@ -6,6 +6,7 @@ namespace Boule.Runtime;
 /// An Array, Hash or String. In Ruby several threads may use one without a Mutex: each built-in method runs as a whole, unless it calls
 /// Ruby code. Here threads really run at the same time, so once there can be a second one (RT.Threads):
 /// - Who changes it first calls Hold, which lets one thread in at a time.
+///   If a thread has to wait for too long, the others pause: see wanted.
 /// - Who reads does not wait for other readers and changes nothing in memory. It notes the version, reads, and starts again if the
 ///   version is another one by then.
 /// While holding, do nothing that can wait for another Array or Hash or run Ruby code: that could wait forever. Reading or changing a String is
@@ -40,14 +41,33 @@ public abstract class RShared(RClass c) : RBasic(c)
         }
     }
 
-    /// <summary>Almost all changes take some nanoseconds, so yielding at once, as SpinWait does, would let others go first forever.</summary>
+    /// <summary>
+    /// The object that a thread could not read or hold for long, because others change it again and again. Who wants to change it lets that thread go
+    /// first. One slot is enough: it is empty again after some microseconds, and those who find it taken try again.
+    /// </summary>
+    protected static RShared wanted;
+    static int wantedBy; // the number of the thread
+    static long wantedSince;
+
+    /// <summary>
+    /// For a loop that waits or starts again. Call Done at the end, so that the others can go on at once; if an error prevents that, they do so after a
+    /// while.
+    /// </summary>
     protected struct Patience
     {
+        const int Fair = 100; // after so many times, it is time to ask
         int times;
+        bool asked;
 
-        public void Once()
+        /// <summary>Another thread is changing it. Almost all changes take some nanoseconds, so yielding at once, as SpinWait does, would let others go first forever.</summary>
+        public void Once(RShared what)
         {
-            times++;
+            Again(what);
+            Rest();
+        }
+
+        readonly void Rest()
+        {
             if (times <= 64)
                 Thread.SpinWait(8);
             else if (times <= 1000)
@@ -55,6 +75,60 @@ public abstract class RShared(RClass c) : RBasic(c)
             else
                 Thread.Sleep(1); // sorting, perhaps
         }
+
+        /// <summary>Once without asking anybody to go first.</summary>
+        public void Quietly()
+        {
+            times++;
+            Rest();
+        }
+
+        /// <summary>It has changed meanwhile, so what was read is useless.</summary>
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public void Again(RShared what)
+        {
+            if (++times >= Fair)
+                Ask(what);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        void Ask(RShared what)
+        {
+            var now = Volatile.Read(ref wanted);
+            if (now == what || now != null && Environment.TickCount64 - Volatile.Read(ref wantedSince) < 2 * MostPause)
+                return;
+            // wantedBy is that of another thread for a moment, perhaps, but then this one only waits a little
+            if (Interlocked.CompareExchange(ref wanted, what, now) != now)
+                return;
+            Volatile.Write(ref wantedBy, Environment.CurrentManagedThreadId);
+            Volatile.Write(ref wantedSince, Environment.TickCount64);
+            asked = true;
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public readonly void Done(RShared what)
+        {
+            if (asked)
+                Interlocked.CompareExchange(ref wanted, null, what);
+        }
+    }
+
+    const int MostPause = 20; // ms
+
+    /// <summary>Lets the thread that has asked for this go first. Returns true: now it is the turn of this one.</summary>
+    protected bool Pause()
+    {
+        if (Volatile.Read(ref wantedBy) == Environment.CurrentManagedThreadId)
+            return true;
+        long end = Environment.TickCount64 + MostPause;
+        for (int times = 0; Volatile.Read(ref wanted) == this; times++)
+            if (times <= 64)
+                Thread.SpinWait(8);
+            else if (Environment.TickCount64 < end)
+                Thread.Yield();
+            else
+                Interlocked.CompareExchange(ref wanted, null, this); // an error has ended it, or it takes too long
+        return true;
     }
 
     /// <summary>To change the contents, until it is disposed.</summary>
@@ -64,7 +138,7 @@ public abstract class RShared(RClass c) : RBasic(c)
         if (!RT.Threads)
             return default;
         int v = version;
-        return new(this, (v & 1) == 0 && Interlocked.CompareExchange(ref version, v + 1, v) == v ? v + 2 : Wait());
+        return new(this, (v & 1) == 0 && wanted != this && Interlocked.CompareExchange(ref version, v + 1, v) == v ? v + 2 : Wait());
     }
 
     /// <summary>Hold without waiting, when there can be other threads. Call Release afterwards, and do nothing before that can fail.</summary>
@@ -73,7 +147,7 @@ public abstract class RShared(RClass c) : RBasic(c)
     {
         int v = version;
         next = v + 2;
-        return (v & 1) == 0 && Interlocked.CompareExchange(ref version, v + 1, v) == v;
+        return (v & 1) == 0 && (wanted != this || Pause()) && Interlocked.CompareExchange(ref version, v + 1, v) == v;
     }
 
     /// <summary>TryHold, unless the contents have changed since this version.</summary>
@@ -92,13 +166,18 @@ public abstract class RShared(RClass c) : RBasic(c)
     [MethodImpl(MethodImplOptions.NoInlining)]
     int Wait()
     {
+        if (Volatile.Read(ref wanted) == this)
+            Pause();
         var wait = new Patience();
         while (true)
         {
             int v = Stable(ref wait);
             if (Interlocked.CompareExchange(ref version, v + 1, v) == v)
+            {
+                wait.Done(this);
                 return v + 2;
-            wait.Once();
+            }
+            wait.Once(this);
         }
     }
 
@@ -111,7 +190,7 @@ public abstract class RShared(RClass c) : RBasic(c)
             int v = Volatile.Read(ref version);
             if ((v & 1) == 0)
                 return v;
-            wait.Once();
+            wait.Once(this);
         }
     }
 
@@ -131,13 +210,28 @@ public abstract class RShared(RClass c) : RBasic(c)
         return version == since;
     }
 
+    /// <summary>Unchanged for a loop that starts again otherwise.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    protected bool Unchanged(int since, ref Patience wait)
+    {
+        if (!Unchanged(since))
+        {
+            wait.Again(this);
+            return false;
+        }
+        wait.Done(this);
+        return true;
+    }
+
     /// <summary>For work that takes too long, or runs Ruby code, to hold the contents meanwhile: see RArray.TryReplace.</summary>
     internal int Version
     {
         get
         {
             var wait = new Patience();
-            return Stable(ref wait);
+            int now = Stable(ref wait);
+            wait.Done(this);
+            return now;
         }
     }
 
