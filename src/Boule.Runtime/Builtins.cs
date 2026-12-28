@@ -2113,9 +2113,11 @@ public static partial class RT
         DN(Sing(X), "exception", (s, b, a) => Send(s, "new", a));
         D0(X, "inspect", s =>
         {
-            var m = ToS(Send(s, "to_s"));
-            var n = ClassOf(s).Real().Label;
-            return V(m == "" ? n : $"#<{n}: {m}>");
+            var text = StrOf(Send(s, "to_s"));
+            var name = ClassOf(s).Real().Label;
+            if (text.L == 0)
+                return V(name);
+            return text.Sp.Contains((byte)'\n') ? Concat(new($"#<{name}:"), InspectStr(text), new(">")) : Concat(new($"#<{name}: "), text, new(">"));
         });
         D0(X, "cause", s => CauseOf((RObject)s.O) ?? Nil);
         D1(X, "==", (s, a) =>
