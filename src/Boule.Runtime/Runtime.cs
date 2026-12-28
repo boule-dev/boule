@@ -1785,36 +1785,42 @@ sealed class CountedProcMethod(Proc p) : ProcMethod(p)
             CoveredFile.CountBlock(this);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b)
     {
         Count();
         return base.Call0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
     {
         Count();
         return base.Call1(s, b, x);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         Count();
         return base.CallN(s, b, a);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Task<Value> ACall0(Value s, Proc b)
     {
         Count();
         return base.ACall0(s, b);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Task<Value> ACall1(Value s, Proc b, Value x)
     {
         Count();
         return base.ACall1(s, b, x);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         Count();
