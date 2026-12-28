@@ -624,7 +624,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   function pointers. Extensions number their functions separately, so C# calls them through `boule_call_method` and the like of the same extension.
 - **`c/include`** comes before CRuby's headers and includes them. It replaces the macros that read `struct RString` and `struct RArray`. `RSTRING_PTR` is the place of
   the bytes in .NET, so C can write there. `RARRAY_CONST_PTR` is a copy that lives until the call returns, and is brought up to date each time that C asks for it in the
-  same call: what C writes there is lost.
+  same call: what C writes there is lost. An `rb_io_t` is the IO itself, only good for passing on: C code that reads its fields does not compile, instead of reading what is not there.
 - **A function that can run Ruby code** does so in an `Outside`, which releases the lock and tells `Handles`. It converts VALUEs before and after, not in there, since
   another thread can be in C meanwhile.
 - **C without the lock** (`rb_nogvl`, `rb_thread_call_without_gvl`, `ApiThreads.cs`). The function runs in C between `boule_wait_begin` and `boule_wait_end`, so no frame of C# is around it. `Waiting` holds the
@@ -760,7 +760,7 @@ On Windows the same code runs, and `SystemCalls` sends its calls to `WindowsCall
 - Paths: `\` separates names as well as `/`, and what Ruby gives out has `/`. `Expand` does not use .NET's `GetFullPath`, which renames devices and takes away dots.
 - The number that ends a killed program is all that is left, so `Process::Status#signaled?` is false.
 
-`openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in `lib/boule/openssl`, `OpenSsl.cs` (certificates), `Keys.cs`, `Ciphers.cs` and `Tls.cs`.
+Boule's own `openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in `lib/boule/openssl`, `OpenSsl.cs` (certificates), `Keys.cs`, `Ciphers.cs` and `Tls.cs`.
 
 - Certificates and keys are DER in Ruby, read with the ASN.1 of `asn1.rb`. .NET gets the DER for each operation, so there is nothing to close.
 - A certificate, request or CRL keeps the DER it was read from until a field changes. Then `certificates.rb` puts it together from its fields again, in the same

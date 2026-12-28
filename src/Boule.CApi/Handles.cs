@@ -65,6 +65,11 @@ static unsafe class Handles
 
     [ThreadStatic]
     static Context current;
+
+    /// <summary>Whether this thread runs a dfree.</summary>
+    [ThreadStatic]
+    internal static bool Frees;
+
     static readonly List<Context> contexts = [];
     static int callers; // threads that are in C, or in Ruby code that C called
 
@@ -657,11 +662,18 @@ static unsafe class Handles
                 if (d.Free == -1)
                     NativeMemoryUse.Free(at);
                 else
+                {
+                    Frees = true;
                     d.Code.Call(d.Free, at);
+                }
             }
             catch (Exception e)
             {
                 error ??= e; // the others have to be freed nevertheless
+            }
+            finally
+            {
+                Frees = false;
             }
         }
         dying.Clear();

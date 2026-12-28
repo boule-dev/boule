@@ -198,12 +198,16 @@ public static unsafe partial class Api
 
     public static int rb_keyword_given_p() => CallFrame.Current.Named ? 1 : 0;
 
-    public static long rb_call_super(int n, long arguments)
+    public static long rb_call_super(int n, long arguments) => rb_call_super_kw(n, arguments, 0);
+
+    public static long rb_call_super_kw(int n, long arguments, int keywords)
     {
         var frame = CallFrame.Current;
         if (frame.Home == null)
             throw Err(CRuntimeError, "super called outside of method");
         var (self, a) = (frame.Running?.Receiver ?? ToRuby(frame.Self), ToRuby(n, (long*)arguments));
+        if (keywords == PassKeywords ? frame.Named : keywords != 0)
+            AsKeywords(a);
         Value v;
         using (new Outside())
             v = Un(Run(SuperM(self, frame.Home), self, frame.Block, a));
@@ -247,6 +251,12 @@ public static unsafe partial class Api
     }
 
     public static long rb_funcallv(long receiver, long id, int n, long a) => ToC(Call(receiver, id, null, n, (long*)a));
+
+    public static long rb_funcallv_public(long receiver, long id, int n, long a)
+    {
+        var name = Id.At(id).Symbol;
+        return ClassOf(ToRuby(receiver)).Find(name.Name) is { V: Vis.Public } ? rb_funcallv(receiver, id, n, a) : Invoke(receiver, "public_send", [ToC(name), .. new ReadOnlySpan<long>((long*)a, n)]);
+    }
 
     /// <summary>What rb_check_funcall returns if there is no such method.</summary>
     const long Qundef = 0x24;
@@ -320,8 +330,8 @@ public static unsafe partial class Api
 
     public static long rb_block_call(long receiver, long id, int n, long a, long function, long data)
     {
-        if (function == 0)
-            return rb_funcallv(receiver, id, n, a);
+        if (function == 0) // then it gets the block of the method in C
+            return ToC(Call(receiver, id, CallFrame.Current.Block, n, (long*)a));
         var block = new CBlock(Handles.Code, (nint)function, data) { Iterates = ThreadObj.Current };
         try
         {

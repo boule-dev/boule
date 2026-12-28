@@ -218,6 +218,47 @@ public static unsafe partial class Api
         return ToC(new RString([.. s.Sp, 0], s.L) { Class = s.Class.Real(), Enc = s.Enc });
     }
 
+    /// <summary>A copy of the class String.</summary>
+    public static long rb_str_resurrect(long v)
+    {
+        var s = String(v).Settled;
+        return ToC(new RString([.. s.Sp, 0], s.L) { Enc = s.Enc });
+    }
+
+    /// <summary>Takes bytes away at the start.</summary>
+    public static long rb_str_drop_bytes(long v, long n)
+    {
+        var s = Writable(String(v));
+        var rest = s.Sp[(int)Math.Clamp(n, 0, s.L)..].ToArray();
+        Resize(v, s, 0, 0);
+        Append(v, s, rest);
+        return v;
+    }
+
+    /// <summary>Nobody may change it until rb_str_unlocktmp, as C works with its bytes.</summary>
+    public static long rb_str_locktmp(long v)
+    {
+        var s = String(v);
+        if (s.Locked)
+            throw Err(CRuntimeError, "temporal locking already locked string");
+        if (s.Frozen)
+            Fz(s);
+        s.Lock();
+        return v;
+    }
+
+    public static long rb_str_unlocktmp(long v)
+    {
+        var s = String(v);
+        if (s.Locked)
+            s.Unlock();
+        else if (s.Frozen)
+            Fz(s);
+        else
+            throw Err(CRuntimeError, "temporal unlocking already unlocked string");
+        return v;
+    }
+
     /// <summary>nil stays nil: bcrypt counts on it.</summary>
     public static long rb_str_new_frozen(long v)
     {
@@ -386,6 +427,12 @@ public static unsafe partial class Api
     public static long rb_hash_new_capa(long n) => rb_hash_new();
 
     public static long rb_hash_size(long h) => ToC(Hash(h).Count);
+
+    public static long rb_hash_set_ifnone(long h, long v)
+    {
+        Invoke(h, "default=", v);
+        return h;
+    }
 
     public static long rb_hash_size_num(long h) => Hash(h).Count;
 

@@ -95,6 +95,12 @@ public static unsafe partial class Api
         return Qnil;
     }
 
+    public static long rb_io_timeout(long io) => Invoke(io, "timeout");
+
+    public static long rb_io_closed_p(long io) => Invoke(io, "closed?");
+
+    public static void boule_check_file(long io, int reads, int writes) => CheckFile(ToRuby(io), reads != 0, writes != 0);
+
     public static int rb_io_descriptor(long io)
     {
         bool has;

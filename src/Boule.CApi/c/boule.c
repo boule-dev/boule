@@ -2,6 +2,7 @@
 #include <ruby.h>
 #include <ruby/encoding.h>
 #include <ruby/io.h>
+#include <ruby/ractor.h>
 #include <ruby/re.h>
 #include <ruby/thread.h>
 #include <ruby/vm.h>
@@ -75,6 +76,7 @@
   X(rb_eKeyError, "KeyError") \
   X(rb_eRangeError, "RangeError") \
   X(rb_eIOError, "IOError") \
+  X(rb_eIOTimeoutError, "IO::TimeoutError") \
   X(rb_eRuntimeError, "RuntimeError") \
   X(rb_eFrozenError, "FrozenError") \
   X(rb_eSecurityError, "SecurityError") \
@@ -742,6 +744,15 @@ void rb_notimplement(void)
 {
   rb_raise(rb_eNotImpError, "%"PRIsVALUE"() function is unimplemented on this machine", rb_id2str(rb_frame_this_func()));
 }
+/* As a method: respond_to? says no then */
+VALUE rb_f_notimplement(int argc, const VALUE *argv, VALUE self, VALUE marker) { rb_notimplement(); }
+
+VALUE *rb_ruby_verbose_ptr(void) /* only for reading */
+{
+  static VALUE verbose;
+  verbose = rb_gv_get("$VERBOSE");
+  return &verbose;
+}
 
 /* ---- numbers */
 
@@ -1004,6 +1015,48 @@ int rb_wait_for_single_fd(int file, int events, struct timeval *t)
 }
 int rb_thread_wait_fd(int file) { return rb_wait_for_single_fd(file, RUBY_IO_READABLE, NULL); }
 int rb_thread_fd_writable(int file) { return rb_wait_for_single_fd(file, RUBY_IO_WRITABLE, NULL); }
+
+/* An rb_io_t is the IO itself: see include/ruby/io.h */
+void boule_check_file(VALUE io, int reads, int writes);
+struct boule_open_file *boule_open_file(VALUE io)
+{
+  Check_Type(io, T_FILE);
+  boule_check_file(io, 0, 0);
+  return (struct boule_open_file *)io;
+}
+void (rb_io_check_closed)(struct rb_io *file) { boule_check_file((VALUE)file, 0, 0); }
+void (rb_io_check_readable)(struct rb_io *file) { boule_check_file((VALUE)file, 1, 0); }
+void (rb_io_check_char_readable)(struct rb_io *file) { boule_check_file((VALUE)file, 1, 0); }
+void (rb_io_check_byte_readable)(struct rb_io *file) { boule_check_file((VALUE)file, 1, 0); }
+void (rb_io_check_writable)(struct rb_io *file) { boule_check_file((VALUE)file, 0, 1); }
+void (rb_io_set_nonblock)(struct rb_io *file) { rb_funcall((VALUE)file, rb_intern("__nonblock="), 1, Qtrue); }
+
+/* Waits if that is what the number of the error says */
+VALUE rb_io_maybe_wait(int error, VALUE io, VALUE events, VALUE timeout)
+{
+  if (error == EINTR) {
+    rb_thread_check_ints();
+    return events;
+  }
+  if (error != EAGAIN && error != EWOULDBLOCK) return Qnil;
+  if (NIL_P(timeout)) timeout = rb_io_timeout(io);
+  return rb_io_wait(io, events, timeout);
+}
+static int maybe_wait(int error, VALUE io, int event, VALUE timeout, const char *what)
+{
+  VALUE result = rb_io_maybe_wait(error, io, RB_INT2NUM(event), timeout);
+  if (result == Qfalse) rb_raise(rb_eIOTimeoutError, "Timed out waiting for IO to become %s!", what);
+  return NIL_P(result) ? 0 : RB_NUM2INT(result);
+}
+int rb_io_maybe_wait_readable(int error, VALUE io, VALUE timeout) { return maybe_wait(error, io, RUBY_IO_READABLE, timeout, "readable"); }
+int rb_io_maybe_wait_writable(int error, VALUE io, VALUE timeout) { return maybe_wait(error, io, RUBY_IO_WRITABLE, timeout, "writable"); }
+
+/* Boule has no Ractors, so there is one value for each key */
+struct rb_ractor_local_key_struct { void *value; };
+rb_ractor_local_key_t rb_ractor_local_storage_ptr_newkey(const struct rb_ractor_local_storage_type *type) { return ZALLOC(struct rb_ractor_local_key_struct); }
+void *rb_ractor_local_storage_ptr(rb_ractor_local_key_t key) { return key->value; }
+void rb_ractor_local_storage_ptr_set(rb_ractor_local_key_t key, void *value) { key->value = value; }
+
 VALUE rb_fiber_scheduler_current(void) { return Qnil; } /* Boule has none */
 
 /* ---- other functions that are methods of Ruby */
@@ -1016,6 +1069,14 @@ void rb_define_attr(VALUE module, const char *name, int read, int write)
   if (read) CALL(module, "attr_reader", 1, s);
   if (write) CALL(module, "attr_writer", 1, s);
 }
+
+void rb_attr(VALUE module, ID name, int read, int write, int scoped)
+{
+  if (read) CALL(module, "attr_reader", 1, ID2SYM(name));
+  if (write) CALL(module, "attr_writer", 1, ID2SYM(name));
+}
+
+VALUE rb_class_superclass(VALUE class) { return CALL(class, "superclass", 0); }
 
 VALUE rb_eval_string(const char *code) { return CALL(CALL(rb_const_get(rb_cObject, rb_intern("TOPLEVEL_BINDING")), "dup", 0), "eval", 2, rb_str_new_cstr(code), rb_str_new_cstr("eval")); }
 
@@ -1108,9 +1169,12 @@ long rb_fix2int(VALUE v) { return rb_num2int(v); }
 
 enum { PUBLIC, PRIVATE, PROTECTED };
 void boule_define(VALUE module, const char *name, void *f, int arity, int visibility);
+static VALUE not_here(int argc, const VALUE *argv, VALUE self) { rb_notimplement(); }
 static void define(VALUE module, const char *name, void *f, int arity, int visibility)
 {
-  boule_define(module, name, f, arity, visibility | (fits(f, arity) ? 0 : 4)); /* 4: call it with boule_call_any */
+  int missing = f == (void *)rb_f_notimplement;
+  if (missing) f = (void *)not_here, arity = -1;
+  boule_define(module, name, f, arity, visibility | (fits(f, arity) ? 0 : 4) | (missing ? 8 : 0)); /* 4: call it with boule_call_any */
 }
 
 void rb_define_method(VALUE k, const char *n, VALUE (*f)(ANYARGS), int arity) { define(k, n, (void *)f, arity, PUBLIC); }
