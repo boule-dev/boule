@@ -337,7 +337,7 @@ Not seen are the lines of other methods, and of blocks and class bodies of other
 - Code with probes has no loops in place of blocks and no small methods inside it. All variables of methods that were compiled again are in an `Env`, for `binding`.
 - A method with probes tells of its own `call` and `return`, so it needs no `TracedCode`.
 - `Signature.Events` has the lines with events, for `target_line` and for the error when a target has none, and is null for code without probes.
-- As in CRuby a statement that is only a literal or a variable has no event, a `begin` has none, and an array over several lines has the line of its first element (`Fn.FirstLine`).
+- Which statements have an event, and with which line, depends on the instructions that CRuby compiles, exactly as for `coverage`. So both ask `CoveragePlan`, see "Coverage".
 - A `target` is found again by the place in the source (`TraceTarget`), because the code with probes consists of other classes.
 - What compiled code remembers starts again in a method that was compiled again: `/#{x}/o` is evaluated once more.
 - What is on is in `TraceWait` records that never change, because other threads can be in the middle of an event during `disable`.

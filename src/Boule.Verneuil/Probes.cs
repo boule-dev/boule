@@ -7,14 +7,10 @@ namespace Boule.Verneuil;
 /// <summary>What code with probes tells TracePoint. See "TracePoint" in docs/architecture.md.</summary>
 sealed partial class Fn
 {
-    int probed; // the line of the last probe. As in CRuby, only the first of the statements in a line has one
     LocalBuilder lineNow, // where the code is, for a return event that is not at its end
         returns, // whether a return is ending it
         started,
         leaves; // the value of a break in a block
-
-    /// <summary>Prism marks the nodes that can begin a line: statements, or the condition of an if.</summary>
-    internal static bool BeginsLine(Node n) => (n.Flags & 1) != 0 && n.Line > 0;
 
     /// <summary>
     /// Whether a method of a file that mentions TracePoint gets probes before a TracePoint is on: because it may run already when that happens,
@@ -30,64 +26,18 @@ sealed partial class Fn
         return found;
     }
 
+    /// <summary>The event of a line, if CRuby has one for this node.</summary>
     void Probe(Node n)
     {
-        if (!C.Probes || n == null)
+        if (!C.Probes || !C.EventLines.TryGetValue(n, out int line))
             return;
-        // CRuby has it before the loop, not each time the condition is asked
-        if (HasOwnLines(n))
-            return;
-        if (n is WhileNode or UntilNode && !BeginsLine(n))
-            n = n is WhileNode w ? w.predicate : ((UntilNode)n).predicate;
-        if (!BeginsLine(n) || n.Line == probed)
-            return;
-        probed = n.Line;
         if (lineNow != null)
         {
-            I(probed);
+            I(n.Line);
             St(lineNow);
         }
-        Trace("TraceLine", () => I(FirstLine(n)));
+        Trace("TraceLine", () => I(line));
     }
-
-    /// <summary>Whether the first thing it does is a statement with an event of its own.</summary>
-    static bool HasOwnLines(Node n) =>
-        n switch
-        {
-            BeginNode or ParenthesesNode or PreExecutionNode => true,
-            LocalVariableWriteNode { value: BeginNode or ParenthesesNode } or InstanceVariableWriteNode { value: BeginNode or ParenthesesNode } => true,
-            IfNode x => IsLiteral(x.predicate),
-            UnlessNode x => IsLiteral(x.predicate),
-            _ => false,
-        };
-
-    /// <summary>CRuby has no code for these if nobody uses the value, so no event either.</summary>
-    static bool HasNoCode(Node n) => IsLiteral(n) || n is SelfNode or LocalVariableReadNode;
-
-    static bool IsLiteral(Node n) => n is NilNode or TrueNode or FalseNode or IntegerNode or FloatNode or SymbolNode or StringNode;
-
-    /// <summary>The line of what runs first: in an array over several lines, that of its first element.</summary>
-    internal static int FirstLine(Node n) =>
-        n switch
-        {
-            // this one is made only once and then copied
-            ArrayNode or HashNode when IsConstant(n) => n.Line,
-            ArrayNode { elements: [var first, ..] } => FirstLine(first),
-            HashNode { elements: [AssocNode { key: var key }, ..] } => FirstLine(key),
-            CallNode { receiver: ArrayNode or HashNode } x => FirstLine(x.receiver),
-            LocalVariableWriteNode { value: ArrayNode or HashNode or CallNode } x => FirstLine(x.value),
-            InstanceVariableWriteNode { value: ArrayNode or HashNode or CallNode } x => FirstLine(x.value),
-            ReturnNode { arguments: ArgumentsNode { arguments: [ArrayNode or HashNode] } x } => FirstLine(x.arguments[0]),
-            _ => n.Line,
-        };
-
-    static bool IsConstant(Node n) =>
-        n switch
-        {
-            ArrayNode x => x.elements.All(IsConstant),
-            HashNode x => x.elements.All(e => e is AssocNode a && IsConstant(a.key) && IsConstant(a.value)),
-            _ => IsLiteral(n) && n is not StringNode,
-        };
 
     /// <summary>Calls a method of RT if there is a TracePoint.</summary>
     void Trace(string name, Action values)
