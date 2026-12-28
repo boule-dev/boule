@@ -104,3 +104,129 @@ rescue => e
     puts again.backtrace
   end
 end
+
+### fiber_transfer
+def p(*all) = all.each { |x| puts x.inspect.gsub(/0x\h+/, "") }
+def t; yield; rescue FiberError, ArgumentError, RuntimeError, LocalJumpError => e; p [e.class, e.message]; end
+r = Fiber.current
+t { Fiber.yield }
+t { r.resume }
+p r.transfer(1,2)
+a = Fiber.new { |x| p [:a, x]; y = r.transfer(:to_root); p [:a2, y]; Fiber.yield 3 rescue p $!; :done }
+p a.transfer(5)
+t { a.resume }
+p a, r
+p a.transfer(6), a.alive?
+t { a.transfer }
+# resume chain with transfer to root
+b = c = nil
+b = Fiber.new { p [:b, c.resume]; p b; :bend }
+c = Fiber.new { x = r.transfer(:from_c); p [:c, x]; p b, c; Fiber.yield :cy; :cend }
+p b.transfer
+p b, c, r
+t { b.transfer }
+t { b.resume }
+t { c.resume }
+p c.transfer(:back)
+p c.resume, c.alive?, b.alive?
+# deep chain
+fs = 200.times.map { |i| Fiber.new { |n| n.zero? ? r.transfer(:deep) : fs[n - 1].transfer(n - 1) } }
+p fs[199].transfer(199)
+# ping pong
+n = 0
+x = y = nil
+x = Fiber.new { loop { n += 1; r.transfer(n) if n > 100_000; y.transfer } }
+y = Fiber.new { loop { n += 1; x.transfer } }
+p x.transfer
+# errors
+e = Fiber.new { raise "in e" }
+d = Fiber.new { begin; e.transfer; ensure p :never; end }
+t { d.transfer }
+begin; Fiber.new { begin; raise "x"; rescue; r.transfer(1); end }.transfer; p $!; end
+# native
+g = Fiber.new { Fiber.yield 1; r.transfer 2; 3 }
+t { g.transfer }
+k = Fiber.new { begin; r.transfer 1; ensure; p :ens; r.transfer(9); p :no; end }
+p k.transfer; p k.kill; p k; p k.kill, k.alive?; p k.transfer; p k
+en = [1,2,3].each
+h = Fiber.new { p en.next; r.transfer; p en.next; r.transfer; :h }
+h.transfer; h.transfer; p h.transfer
+Thread.new { t { h.transfer }; t { Fiber.new{ 1 }.transfer.then { p _1 } }; q = Fiber.new{}; Thread.new { t { q.transfer }; t { q.resume } }.join }.join
+t { Fiber.new { return 1 }.transfer }
+p catch(:z) { Fiber.new { throw :z, 1 }.transfer } rescue p $!
+
+### fiber_transfer_errors
+def p(*all) = all.each { |x| puts x.inspect.gsub(/0x\h+/, "") }
+def t; yield; rescue FiberError, ArgumentError, RuntimeError, LocalJumpError => e; p [e.class, e.message]; end
+r = Fiber.current
+g = Fiber.new { Fiber.yield 1; r.transfer 2; 3 }
+p g.resume; t { g.resume }; t { g.transfer }
+# kill of a transferred chain, raise into transferred
+m = Fiber.new { begin; r.transfer(1); rescue => e; p e; r.transfer(:resc); end; :mend }
+p m.transfer; p m.raise("boo"); t { m.resume }; p m.transfer; t { m.raise "x" }; t { m.kill }
+o = Fiber.new { i = Fiber.new { r.transfer(:i); p :i2; :iend }; p [:o, i.resume]; :oend }
+p o.transfer; p o; t { o.raise "deep" }; p o
+o = Fiber.new { i = Fiber.new { begin r.transfer(:i); ensure p :iens end; :iend }; begin; p [:o, i.resume]; ensure p :oens; end; :oend }
+p o.transfer; p o.kill; p o
+u = Fiber.new { begin; Fiber.yield 1; ensure; Fiber.yield 2; p :no; end }
+u.resume; p u.kill; p u; p u.resume; p u
+p $!
+z = Fiber.new { begin; raise "a"; rescue; r.transfer; p $!; end }
+z.transfer; p $!; begin; raise "b"; rescue; z.transfer; p $!; end
+t { Fiber.new { raise(IOError.new("q")) rescue raise "w" }.transfer }
+
+### fiber_backtrace
+root = Fiber.current
+def deep(n, &b) = n.zero? ? b.call : deep(n - 1, &b)
+f = Fiber.new do
+  deep(1) { Fiber.yield }
+  [1].each { |x| Fiber.yield }
+  g = Fiber.new { puts "in g"; p f.backtrace, f.backtrace(1), f.backtrace(0, 1), root.backtrace, Fiber.current.backtrace, f.backtrace_locations.map(&:lineno) }
+  g.resume
+  [3].map { Fiber.new { p f.backtrace }.resume }
+end
+p f.backtrace, f.backtrace_locations
+f.resume; p f.backtrace, f.backtrace(1), f.backtrace(1, 1), f.backtrace(1..), f.backtrace(9), f.backtrace_locations.map(&:label)
+f.resume; p f.backtrace
+f.resume; p f.backtrace
+p f.backtrace, f.backtrace_locations
+e = [1, 2].each; e.next
+p Fiber.current.backtrace, Fiber.new {}.backtrace(0, 2)
+p (f.backtrace(1, 2, 3) rescue $!)
+q = Fiber.new { root.transfer; [2].map { root.transfer } ; begin; root.transfer; ensure; p 1; end }
+q.transfer; p q.backtrace; q.transfer; p q.backtrace; q.transfer; p q.backtrace
+### fiber_kill_root
+p Thread.new { Fiber.current.kill; 6 }.value
+p Thread.new { r = Fiber.current; Fiber.new { r.kill }.resume; 6 }.value
+p Thread.new { r = Fiber.current; Fiber.new { Fiber.new { begin; r.kill; rescue Exception; p [1, $!]; ensure; p :in; end }.resume }.resume; 6 }.value
+t = Thread.new { begin; Fiber.current.kill; ensure; p Thread.current.status; end }
+p t.join.equal?(t), t.status, t.alive?
+r = Fiber.current
+f = Fiber.new { }
+p f.kill.equal?(f), f.alive?
+[->{f.raise("a")}, ->{f.resume}, ->{f.transfer}, ->{Fiber.new{}.raise("b")}, ->{f.kill(1)}].each { |c| begin; p c.call; rescue => e; p e; end }
+p Fiber.instance_method(:kill).arity, f.method(:kill).parameters
+g = Fiber.new { begin; Thread.current.report_on_exception; Fiber.yield 1; ensure; p :g; end }; g.resume; p g.kill.alive?, g.kill
+p Thread.new { e = Enumerator.new { |y| r = Fiber.current; y << 1 }; e.next; Fiber.current.kill; 3 }.value
+f = Fiber.new { }; f.resume; begin; f.raise("z"); rescue => e; p e; end
+### fiber_kill_chain
+def t = begin p yield; rescue => e; p e; end
+a = Fiber.new { begin; b = Fiber.new { c = Fiber.new { begin; a.kill; rescue => e; p e.class, e.message; end; :c }; p c.resume; :b }; p b.resume; ensure; puts "a ends"; end; puts "no" }
+a.resume
+p a.alive?
+main = Fiber.current
+a = Fiber.new { begin; b = Fiber.new { begin; main.transfer(1); ensure; puts "b ends"; end }; b.resume; ensure; puts "a ends"; end }
+a.transfer
+t { a.kill.equal?(a) }
+f = Fiber.allocate
+[[:resume], [:transfer], [:raise, "a"], [:kill]].each { |m| t { f.send(*m) } }
+### fiber_error_through_many
+def d(n) = n == 0 ? raise("x") : Fiber.new { d(n - 1) }.resume
+begin; d(3); rescue => e; puts e.backtrace; p e.cause; end
+begin; d(3000); rescue => e; p e.message; end
+begin; begin; raise "o"; rescue; Fiber.new { raise "i" }.resume; end; rescue => e; p e, e.cause; end
+### fiber_kill_main
+at_exit { puts "at_exit" }
+r = Fiber.current
+begin; Fiber.new { begin; r.kill; ensure; puts "in"; end }.resume; rescue Exception; puts "rescued"; ensure; puts "ensure"; end
+puts "no"

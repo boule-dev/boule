@@ -302,6 +302,12 @@ Fiber cannot suspend across an ordinary C# frame. That is why iterators live in 
 both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose,
 or calling the block is the last thing it does: then `ACall*` only has to await that call, as in `HashFetch`.
 
+Only the frames of a Fiber can leave the stack, so somebody below has to run the next one: the loop in `FiberObj.Host`. It belongs to the root Fiber of the
+thread, or to a Fiber that resumes another one, and calls `Step` for one Fiber after the other until its own is next. A Fiber that gives control to
+another suspends and leaves its name in `ThreadObj.Next`. One that calls `resume` stays on the stack, since the other nearly always yields back to it; if
+something else happens, as `Fiber#transfer` can go from any Fiber to any other, it suspends then. It cannot do that in an ordinary C# frame (`pinned`), so
+going to a Fiber further down than such a frame is a FiberError. CRuby can do that.
+
 ### Large methods in a Fiber
 
 The JIT follows at most 1,024 locals. In an async method with more, it keeps everything at each await, and the size of the code, the time and the memory
@@ -764,6 +770,8 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
   For an exception that nobody rescues at once, it adds them to the trace as the exception passes. `caller` and `backtrace` take them from
   that list (`WaitingCallers`). It is internal to .NET, so they are missing if a later version changes it; the snippets
   `fiber_callers` notice that. Nothing is noted when a Fiber yields, so only who asks pays.
+- `Fiber#backtrace` finds the methods of a suspended Fiber in the same way, starting from its task. Those of a Fiber that resumes another one are further down
+  on the stack, below a frame of `Step` for each Fiber in between.
 - Frames from `prelude.rb` take the position of the Ruby code that called them, like CRuby's C methods.
 - `boule build` embeds a portable PDB. `boule run --debug` compiles the file to an unoptimised assembly with symbols, so .NET
   debuggers can bind to the Ruby source. `RubyEngine.LineNumbersInStackTraces` does the same, but optimised.

@@ -1,0 +1,14 @@
+0 1 1 2 3 5 8 13 21 34
+red: step 1
+green: step 1
+blue: step 1
+red is done
+green: step 2
+blue: step 2
+green: step 3
+blue is done
+green is done
+Fiber.yield
+Object#wait
+block in <main>
+rescued: enough

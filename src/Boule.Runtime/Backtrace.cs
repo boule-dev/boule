@@ -409,7 +409,8 @@ public static class Backtrace
 
     /// <summary>The Ruby activations in a .NET stack trace, innermost first, up to the enclosing Fiber's start.</summary>
     /// <param name="waiting">From the CallStack.</param>
-    internal static List<Entry> Raw(StackTrace st, List<Exception> waiting, bool fromException)
+    /// <param name="fibers">How many Fibers to leave out before.</param>
+    internal static List<Entry> Raw(StackTrace st, List<Exception> waiting, bool fromException, int fibers = 0)
     {
         var r = new List<Entry>();
         int dispatchers = 0;
@@ -419,8 +420,10 @@ public static class Backtrace
         {
             var m = f.GetMethod();
             var t = m?.DeclaringType;
-            if (t == typeof(FiberObj) && m.Name == nameof(FiberObj.Resume))
+            if (t == typeof(FiberObj) && m.Name == nameof(FiberObj.Step) && fibers-- == 0)
                 break;
+            if (fibers > 0)
+                continue;
             if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
                 r.Add(new(native, null, false, 0));
             else if (m != null && (Find(t) ?? BuiltinFrames.Of(m)) is { } info && FrameInfo.IsAsync(m.Name, out int piece) is var async && !(async && info.OnlyCalls))
@@ -543,6 +546,19 @@ public static class Backtrace
     {
         var stack = CallStack.Now();
         return ToRuby(Raw(stack.Running, stack.Waiting, false)).Skip(skip).ToList();
+    }
+
+    /// <summary>What a Fiber of this thread waits in, or runs.</summary>
+    internal static List<RubyFrame> Of(FiberObj f)
+    {
+        if (f.Current)
+            return Current(0);
+        if (f.IsOnStack(out int above))
+        {
+            var stack = CallStack.All();
+            return ToRuby(Raw(stack.Running, stack.Waiting ?? [], false, above));
+        }
+        return f.Suspended is { IsCompleted: false } body ? ToRuby(Raw(WaitingCallers.OfSuspended(body), null, false)) : [];
     }
 
     /// <summary>The report CRuby prints for an exception nobody rescued, with its causes.</summary>

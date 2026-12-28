@@ -270,7 +270,6 @@ public static partial class RT
         static Value RaiseFor(Value s, Value[] a) =>
             s.O switch
             {
-                FiberObj fiber => fiber.Raise(a),
                 ThreadObj thread => RaiseIn(thread, a),
                 _ => throw ToRaise(a),
             };
