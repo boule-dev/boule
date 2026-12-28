@@ -200,6 +200,27 @@ public static partial class RT
             MutH(s).Set(k, v);
             return v;
         }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACall2(Value s, Proc b, Value k, Value v) =>
+            !HashesInRuby(k) || Hs(s) is { ById: true } or { Frozen: true } ? Call2(s, b, k, v) : await SetAsync(s, k, v);
+
+        async Task<Value> SetAsync(Value s, Value k, Value v) => await WithHash(k, () => Call2(s, null, k, v));
+    }
+
+    [BuiltinFrame("Hash#[]")]
+    sealed class HashElement : M1
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call1(Value s, Proc b, Value k) => HashAref(Hs(s), k);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACall1(Value s, Proc b, Value k) =>
+            AsksForHash(Hs(s), k) ? await ElementAsync(Hs(s), k)
+            : Hs(s).Try(k, out var v) ? v
+            : OwnDefault(Hs(s)) is { } m ? await m.ACall1(s, null, k)
+            : Hs(s).DefP is { } p ? Un(await p.ACall2(p.Self, null, s, k))
+            : Hs(s).Def;
     }
 
     /// <summary>The object has the each that Boule comes with, so there is no need to call it.</summary>
@@ -237,16 +258,19 @@ public static partial class RT
             };
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override async Task<Value> ACall1(Value s, Proc b, Value k) =>
-            Hs(s).Try(k, out var v) ? v
-            : b != null ? await b.ACall1(b.Self, null, k)
-            : throw KeyErr(s, k);
+        public override async Task<Value> ACall1(Value s, Proc b, Value k)
+        {
+            Value v = default;
+            return (AsksForHash(Hs(s), k) ? await WithHash(k, () => Hs(s).Try(k, out v)) : Hs(s).Try(k, out v)) ? v
+                : b != null ? await b.ACall1(b.Self, null, k)
+                : throw KeyErr(s, k);
+        }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override async Task<Value> ACall2(Value s, Proc b, Value k, Value other)
         {
             if (b == null)
-                return Call2(s, null, k, other);
+                return AsksForHash(Hs(s), k) ? await WithHash(k, () => Call2(s, null, k, other)) : Call2(s, null, k, other);
             Warn("block supersedes default value argument");
             return await ACall1(s, b, k);
         }
@@ -338,7 +362,7 @@ public static partial class RT
 
         // ---- reading
         Def(c, "fetch", new HashFetch());
-        D1(c, "[]", (s, k) => HashAref(Hs(s), k));
+        Def(c, "[]", new HashElement());
         D1(c, "include?", (s, k) => Hs(s).Has(k));
         Also(c, "include?", "key?", "has_key?", "member?");
         D0(c, "size", s => (long)Hs(s).Count);

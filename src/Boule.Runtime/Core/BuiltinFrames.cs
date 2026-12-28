@@ -9,7 +9,7 @@ namespace Boule.Runtime;
 static class BuiltinFrames
 {
     // By the C# method that defines them, which is in the names of its lambdas: asking a delegate for its method takes time, and there are thousands.
-    static readonly Dictionary<string, List<Code>> waiting = [];
+    static readonly Dictionary<string, List<(Code Method, Delegate Function)>> waiting = [];
     static readonly Dictionary<MethodBase, FrameInfo> found = [];
 
     /// <summary>CRuby removes these from the trace, or takes the trace after they have returned.</summary>
@@ -28,13 +28,14 @@ static class BuiltinFrames
     };
 
     /// <param name="by">The C# method.</param>
-    internal static void Add(Code method, string by)
+    /// <param name="inFiber">What it does in a Fiber, if this is about that.</param>
+    internal static void Add(Code method, string by, Delegate inFiber = null)
     {
         lock (waiting)
         {
             if (!waiting.TryGetValue(by, out var all))
                 waiting[by] = all = [];
-            all.Add(method);
+            all.Add((method, inFiber ?? method.Frame));
         }
     }
 
@@ -45,10 +46,10 @@ static class BuiltinFrames
             return
             [
                 .. from entry in waiting
-                from method in entry.Value
-                let function = method.Frame.Method
-                where !function.Name.TrimStart('<').StartsWith(entry.Key + ">") || !function.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining)
-                select $"{Backtrace.LabelOf(method)}: {function.Name}",
+                from known in entry.Value
+                let function = known.Function.Method
+                where known.Function is not (Waiting or RT.Ask) && (!function.Name.TrimStart('<').StartsWith(entry.Key + ">") || !function.MethodImplementationFlags.HasFlag(MethodImplAttributes.NoInlining))
+                select $"{Backtrace.LabelOf(known.Method)}: {function.Name}",
             ];
     }
 
@@ -60,13 +61,13 @@ static class BuiltinFrames
         {
             var by = rest.TrimStart('<');
             if (waiting.Remove(by[..by.IndexOf('>')], out var all))
-                foreach (var same in all.GroupBy(x => x.Frame.Method))
+                foreach (var same in all.GroupBy(x => x.Function.Method))
                 {
-                    var first = same.First();
+                    var (first, function) = same.First();
                     var label = Backtrace.LabelOf(first);
                     // Several names of one function are shown as the first. But a lambda in a loop, with a variable of that, is a different
                     // method each time, and the stack does not tell which.
-                    bool one = same.All(x => x.Owner == first.Owner && x.Frame == first.Frame);
+                    bool one = same.All(x => x.Method.Owner == first.Owner && x.Function == function);
                     bool shown = one && !first.Internal && !Hidden.Contains(label) && !label.StartsWith("Primitive.");
                     found[same.Key] = shown ? new(FrameInfo.Prelude, others.GetValueOrDefault(label, label), null) : null;
                 }

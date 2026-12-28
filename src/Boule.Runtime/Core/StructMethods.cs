@@ -113,8 +113,11 @@ public static partial class RT
 
     /// <summary>Struct.new("Name", :member, ..., keyword_init: nil) { class body }</summary>
     [BuiltinFrame("Struct.new")]
-    sealed class StructNew : Code
+    sealed class StructNew : MN
     {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await ThenInClass(this, s, b, a);
+
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
         {

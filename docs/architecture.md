@@ -348,6 +348,21 @@ Fiber cannot suspend across an ordinary C# frame. That is why iterators live in 
 both versions for free. Do not write a block-calling builtin in C# unless a yield across it is acceptable to lose,
 or calling the block is the last thing it does: then `ACall*` only has to await that call, as in `HashFetch`.
 
+Many C# methods call a method of an object, such as `to_s`, `inspect`, `hash` or `<=>`. `Core/InFibers.cs` gives the most frequent ones a second version for
+Fibers, `Code.Waiting`, in one of two ways:
+- An async version of the whole method, as for `Array#sort`, `puts` and `Class.new`.
+- One that asks the objects for what the method needs, awaits that, and runs the method, which finds the answers with `AskNow`. `Array#inspect`, `join` and
+  `Hash#key?` work so. The calls are the same ones in the same order, but all come before the method does anything. That is why it must not ask for more than
+  the method does, and why `puts` and `print`, which write between two calls, are not made so. Each answer is used once: other code that runs meanwhile asks again.
+
+Both cost time when no object can suspend, so they first look for that (`Code.Needed`, `WaitingMethod`) and call the usual method then,
+as they do for a wrong number of arguments. Compiled code does the same for a value
+in a string, a key of a Hash literal and `case`. The versions are made with the first Fiber (`PrepareForFibers`), so a program without one does not pay.
+Not covered, so a yield there is a FiberError: `==`, `eql?` and `coerce` that C# calls, implicit conversions such as `to_str`, `to_ary` and `to_proc`,
+`respond_to_missing?`, `initialize_copy`, `const_missing`, hooks such as `inherited`, and `eval` of a string. Also `Hash[]`, the `hash` of a Struct, a Set or a Hash with
+such objects in it, `Set#inspect`, `inspect` of an exception with its own `to_s` or of a class with its own `inspect` in an Array, `String` of an Array, `IO#<<`, and the message
+of `Hash#fetch` for a missing key with its own `inspect`.
+
 Only the frames of a Fiber can leave the stack, so somebody below has to run the next one: the loop in `FiberObj.Host`. It belongs to the root Fiber of the
 thread, or to a Fiber that resumes another one, and calls `Step` for one Fiber after the other until its own is next. A Fiber that gives control to
 another suspends and leaves its name in `ThreadObj.Next`. One that calls `resume` stays on the stack, since the other nearly always yields back to it; if

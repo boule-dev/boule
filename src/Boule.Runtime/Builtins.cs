@@ -523,7 +523,7 @@ public static partial class RT
         if (v.O is RString s)
             return BytesHash(s); // also for a subclass with its own hash method, as in CRuby
         return Overridden(v.O, "hash") is { } own
-            ? IntHash(own.Call0(v, null))
+            ? IntHash(AskNow(v, "hash", own))
             : BuiltinHash(v);
     }
 
@@ -612,7 +612,7 @@ public static partial class RT
             if (m == null) // a BasicObject
                 return IntHash(Send(v, "hash"));
             if (m.Owner != CKernel)
-                return IntHash(m.Traced().Call0(v, null));
+                return IntHash(AskNow(v, "hash", m));
         }
         return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v.O);
     }
@@ -693,7 +693,7 @@ public static partial class RT
             return "true";
         if (v.O == FalseO)
             return "false";
-        var r = Send(v, "to_s");
+        var r = AskNow(v, "to_s", Resolve(v, "to_s", true, false));
         return r.O is RString q ? q.ToString() : AnyS(v);
     }
 
@@ -804,6 +804,16 @@ public static partial class RT
 
     static RClass[] hidesVariables = [];
 
+    /// <summary>Those that inspect shows, unless the object has a method for that.</summary>
+    static IEnumerable<string> ShownVariables(Value s)
+    {
+        bool hides = hidesVariables.Any(ClassOf(s).Is);
+        return ((RObject)s.O).Shape.Names.Where(n => n.StartsWith('@') && !(hides && n.StartsWith("@__")));
+    }
+
+    static IEnumerable<string> Chosen(IEnumerable<string> names, RArray list) =>
+        names.Where(n => list.ToArray().Any(x => x.O == RSymbol.Get(n)));
+
     /// <summary>What inspect returns, as rb_inspect. The result can have parts that are not UTF-8, see NameText.</summary>
     public static string Inspect(Value v) => Inspect(v, out _);
 
@@ -813,7 +823,7 @@ public static partial class RT
         if (ownInspect && ClassOf(v).Find("inspect") is var m && (m == null || !IsBuiltIn("inspect", m)))
         {
             Chk();
-            return Inspected(v, m == null ? Send(v, "inspect") : m.Traced().Call0(v, null), out enc);
+            return Inspected(v, m == null ? Send(v, "inspect") : AskNow(v, "inspect", m), out enc);
         }
         return BuiltinInspect(v, out enc);
     }
@@ -874,8 +884,8 @@ public static partial class RT
     /// </summary>
     readonly struct Inspecting : IDisposable
     {
-        [ThreadStatic]
-        static HashSet<object> own;
+        /// <summary>Each Fiber has its own, as one can wait in an inspect, perhaps for ever.</summary>
+        static HashSet<object> Own => (Containers ??= new()).Inspected ??= new(ReferenceEqualityComparer.Instance);
 
         readonly RBasic marked;
         readonly RHash shared;
@@ -891,7 +901,7 @@ public static partial class RT
                 Already = !hash.TryAdd(o, true);
             }
             else
-                Already = !(own ??= new(ReferenceEqualityComparer.Instance)).Add(o);
+                Already = !Own.Add(o);
             marked = Already ? null : o;
         }
 
@@ -906,7 +916,7 @@ public static partial class RT
         internal static void Leave(RBasic o)
         {
             Shared()?.TryDel(o, out _);
-            own?.Remove(o);
+            Own.Remove(o);
         }
 
         public void Dispose()
@@ -916,7 +926,7 @@ public static partial class RT
             if (shared != null)
                 shared.TryDel(marked, out _);
             else
-                own.Remove(marked);
+                Own.Remove(marked);
         }
     }
 
@@ -975,7 +985,7 @@ public static partial class RT
             return "nil";
         if (v.O == null || v.IsFlo || v.O is RBig || v.O == TrueO || v.O == FalseO)
             return ToS(v);
-        return Inspected(v, Send(v, "inspect"), out enc);
+        return Inspected(v, AskNow(v, "inspect", Resolve(v, "inspect", true, false)), out enc);
     }
 
     static Value Cmp(Value a, Value b)
@@ -1036,14 +1046,16 @@ public static partial class RT
     }
 
     /// <summary>a.op(b) with a shortcut for the built-in types.</summary>
-    static Value Send2(Value a, string op, Value b) => a.O is RObject ? Send(a, op, b) : Cmp(a, b);
+    static Value Send2(Value a, string op, Value b) => a.O is RObject || a.O is RArray x && x.Class != CArray ? Send(a, op, b) : Cmp(a, b);
 
-    /// <summary>The operations on two containers that are running, one in the other. The set of Guarded has those from the fifth on.</summary>
+    /// <summary>The operations on two containers that are running, one in the other. More has those from the fifth on.</summary>
     internal sealed class RunningPairs
     {
         public const int Few = 4;
+        public HashSet<object> Inspected;
         public int Depth;
         public readonly (object A, object B, int Op)[] First = new (object, object, int)[Few];
+        public HashSet<(object, object, int)> More => field ??= new(PairCmp.I);
     }
 
     /// <summary>Each Fiber has its own.</summary>
@@ -1072,6 +1084,48 @@ public static partial class RT
             running.Depth = depth;
             if (depth < first.Length)
                 first[depth] = default;
+        }
+    }
+
+    /// <summary>Nested for an async operation.</summary>
+    readonly struct Running : IDisposable
+    {
+        readonly RunningPairs pairs;
+        readonly int depth;
+        readonly (object A, object B, int Op) own;
+
+        /// <summary>It is running on them already.</summary>
+        public readonly bool Already;
+
+        public Running(object a, object b, int op)
+        {
+            var now = Containers ??= new();
+            var first = now.First;
+            depth = now.Depth;
+            for (int i = 0; i < depth && i < first.Length; i++)
+                if (first[i].A == a && first[i].B == b && first[i].Op == op)
+                    Already = true;
+            own = (a, b, op);
+            if (Already || depth >= first.Length && !now.More.Add(own))
+            {
+                Already = true;
+                return;
+            }
+            if (depth < first.Length)
+                first[depth] = own;
+            now.Depth = depth + 1;
+            pairs = now;
+        }
+
+        public void Dispose()
+        {
+            if (pairs == null)
+                return;
+            pairs.Depth = depth;
+            if (depth < pairs.First.Length)
+                pairs.First[depth] = default;
+            else
+                pairs.More.Remove(own);
         }
     }
 
@@ -1647,14 +1701,12 @@ public static partial class RT
                 return V("main");
             if (s.O is not RObject o || o.Shape.Names.Length == 0)
                 return V(AnyS(s));
-            var names = o.Shape.Names.Where(n => n.StartsWith('@'));
-            if (hidesVariables.Any(ClassOf(s).Is))
-                names = names.Where(n => !n.StartsWith("@__"));
+            var names = ShownVariables(s);
             if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && choice.Owner != CKernel)
             {
-                var chosen = choice.Traced().Call0(s, null);
+                var chosen = AskNow(s, "instance_variables_to_inspect", choice);
                 if (chosen.O is RArray list)
-                    names = names.Where(n => list.ToArray().Any(x => x.O == RSymbol.Get(n)));
+                    names = Chosen(names, list);
                 else if (!chosen.IsNil)
                     throw Err(
                         CTypeError,
@@ -2033,7 +2085,7 @@ public static partial class RT
             IvPut((RObject)s.O, "@__msg", a.Length > 0 ? a[0] : Nil);
             return Nil;
         });
-        D0(X, "message", s => Send(s, "to_s") is var m && m.O is RString ? m : V(ToS(m)));
+        D0(X, "message", s => Send(s, "to_s"));
         D0(X, "to_s", s => IvAt((RObject)s.O, "@__msg") is { O: RString } text ? text : V(ExcMsg((RObject)s.O)));
         DN(Sing(X), "exception", (s, b, a) => Send(s, "new", a));
         D0(X, "inspect", s =>

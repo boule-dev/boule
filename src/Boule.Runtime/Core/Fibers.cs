@@ -570,6 +570,7 @@ public static partial class RT
         static FiberObj Now() => CurFiber ?? ThreadObj.Current.Root;
         DN(CFiber, "initialize", (s, b, a) =>
         {
+            PrepareForFibers();
             var options = Options(ref a);
             var f = F(s); // CRuby ignores other arguments, too
             f.Thread = ThreadObj.Current;

@@ -198,6 +198,7 @@ public static partial class RT
         readonly FN f;
         private protected override object Function => f;
         internal override Delegate Frame => f;
+        internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
         public bool wantsHash; // a trailing object with to_hash counts as options
 
         public BiA(int min, int max, FN f)
@@ -213,6 +214,13 @@ public static partial class RT
         {
             Prepare(ref a);
             return f(s, b, a);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+        {
+            Prepare(ref a);
+            return Waiting is { } w && Suspends(s, a.Length, a.Length > 0 ? a[0] : default) ? await w(s, b, a) : f(s, b, a);
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -304,13 +312,10 @@ public static partial class RT
     }
 
     // ---- recursion guards for structures that contain themselves
-    [ThreadStatic]
-    static HashSet<(object, object, int)> busy;
-
     /// <summary>Runs body unless the same operation is already running on the same objects; then returns whenRecursive.</summary>
     static T Guarded<T>(object a, object b, int op, T whenRecursive, Func<T> body)
     {
-        busy ??= new(PairCmp.I);
+        var busy = (Containers ??= new()).More;
         if (!busy.Add((a, b, op)))
             return whenRecursive;
         try
@@ -323,7 +328,7 @@ public static partial class RT
         }
     }
 
-    sealed class PairCmp : IEqualityComparer<(object, object, int)>
+    internal sealed class PairCmp : IEqualityComparer<(object, object, int)>
     {
         public static readonly PairCmp I = new();
 
