@@ -232,6 +232,32 @@ $libs = '-lplain'
 create_makefile('needy')
 """,
     "needy/ext/needy.c": "#include <ruby.h>\nvoid Init_needy(void) {}\n",
+    # one with C++. The object file of the C file, which is compiled first, must not be left over from the first attempt
+    "cpp/cpp.gemspec": GEMSPEC.format(name="cpp", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "cpp/ext/extconf.rb": """require 'mkmf'
+p [have_func('rb_str_new'), have_func('rb_no'), have_library('m', 'floor'), have_library('nothing'), check_sizeof('long'), pkg_config('nothing')]
+create_makefile('cpp')
+""",
+    "shared/cpp/README": "",
+    "shared/counter/README": "",
+    "shared/second.gemspec": GEMSPEC.format(name="second", version="0.1.0", more='s.extensions = ["second/extconf.rb"]'),
+    "shared/second/extconf.rb": "require 'mkmf'\ncreate_makefile('second')\n",
+    "shared/second/second.c": "#include <ruby.h>\nvoid Init_second(void) { rb_define_module(\"Second\"); }\n",
+    "shared/app/Gemfile": "git '..', glob: '{,*/}*.gemspec' do\n  gem 'cpp'\n  gem 'counter'\n  gem 'second'\nend\n",
+    "cpp/ext/a.c": "#include <ruby.h>\nlong length_of(VALUE s) { return RSTRING_LEN(s); }\n",
+    "cpp/ext/b.cc": """#include <ruby.h>
+#include <stdexcept>
+#include <string>
+extern "C" long length_of(VALUE);
+static VALUE half(VALUE self, VALUE s) {
+    try {
+        if (length_of(s) % 2) throw std::runtime_error("odd: " + std::string(RSTRING_PTR(s), RSTRING_LEN(s)));
+        return LONG2NUM(length_of(s) / 2);
+    } catch (const std::exception &e) { self = rb_exc_new_cstr(rb_eArgError, e.what()); }
+    rb_exc_raise(self);
+}
+extern "C" void Init_cpp() { rb_define_module_function(rb_define_module("Cpp"), "half", half, 1); }
+""",
     # what clang gives its linker: files of the system with and without a directory
     "needy/linker.rb": """require 'boule/c_compiler'
 C = Boule::CCompiler
@@ -488,10 +514,39 @@ C_STEPS = [
     (".", "boule gem install --local broken/broken-0.1.0.gem", 0, ["broken-0.1.0 is installed without its C extension", "gem_make.out", "1 gem installed"]),
     ("needy", "for x in xz machine; do sed s/NAME/needy-$x/ needy.gemspec > $x.gemspec; WHAT=$x boule gem build $x.gemspec; done", 0, ["File: needy-xz-0.1.0.gem", "File: needy-machine-0.1.0.gem"]),
     ("needy", "WHAT=xz boule gem install --local needy-xz-0.1.0.gem", 0, ["because the program xz is not installed (on Debian and Ubuntu, it is in the package xz-utils)", "`boule gem pristine needy-xz` compiles it"]),
-    ("needy", "WHAT=machine boule gem install --local needy-machine-0.1.0.gem", 0, ["because cannot find -lplain, compiled for Boule: ", "libplain.a is machine code of this system"]),
+    ("needy", "BOULE_C_EXTENSIONS=il WHAT=machine boule gem install --local needy-machine-0.1.0.gem", 0, ["because cannot find -lplain, compiled for Boule: ", "libplain.a is machine code of this system"]),
     ("needy", "boule linker.rb", 0, ["true\nfalse\n"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/broken-0.1.0/gem_make.out", 0, ["rb_not_there"]),
     (".", "boule -e 'require \"broken\"; p BROKEN'", 0, [":ruby"]),
+]
+# Extensions that are machine code, also at the same time in a directory of their own
+NATIVE_STEPS = [
+    ("cpp", "boule gem build cpp.gemspec", 0, ["File: cpp-0.1.0.gem"]),
+    ("cpp", "BOULE_C_EXTENSIONS=il boule gem install --local cpp-0.1.0.gem", 0, ["cpp-0.1.0 is installed without its C extension: its C files", "!machine code"]),
+    ("cpp", "BOULE_C_EXTENSIONS=no boule gem pristine cpp", 0, ["BOULE_C_EXTENSIONS is no, and has to be il or native"]),
+    ("cpp", "CC=no-cc boule gem pristine cpp", 0, ["cannot be compiled to machine code either: no-cc is not installed", "`boule gem pristine cpp` compiles it"]),
+    ("cpp", "CXX=no-c++ boule gem pristine cpp", 0, ["there is no compiler for C++ (on Debian and Ubuntu, it is in the package g++)", "`boule gem pristine cpp` compiles it"]),
+    (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/cpp-0.1.0/gem_make.out", 0, ["Compiled to IL:\n", "\nCompiled to machine code:\n"]),
+    ("cpp", "boule gem pristine cpp", 0, ["cpp-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
+    (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/cpp-0.1.0/gem_make.out", 0, ["[true, false, true, false, 8, nil]\n"]),
+    (".", "boule -e 'require \"cpp\"; p Cpp.half(\"four\"), (Cpp.half(\"odd\") rescue $!)'", 0, ["2\n#<ArgumentError: odd: odd>\n"]),
+    # a gem that could be IL, with the options of the user
+    ("counter", "boule gem build counter.gemspec && BOULE_C_EXTENSIONS=native BOULE_CLANG=no-clang CC='cc -DNOTHING' boule gem install --local counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING"]),
+    (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
+    (".", "head -c 4 ../.local/share/gem/boule/4.0.0/gems/counter-0.1.0/lib/counter/counter.so.dll; grep -a DNOTHING ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0, ["ELF", "cc -DNOTHING"]),
+    # the object file that is linked into each has the whole path
+    ("cpp", "GEM_HOME=\"$PWD/a space\" boule gem install --local cpp-0.1.0.gem && GEM_HOME=\"$PWD/a space\" boule -e 'require \"cpp\"; p Cpp.half(\"four\")'", 0, ["1 gem installed", "!WARNING", "2\n"]),
+    # Three gems from one git repository, which Bundler compiles at once. Two of them have the same directory for what is made
+    ("shared", "sed 's,ext/extconf,cpp/ext/extconf,; s/lib,exe,ext/cpp/' ../cpp/cpp.gemspec > cpp.gemspec && "
+     "cp -r ../cpp/ext cpp/ && cp -r ../counter/ext ../counter/lib ../counter/counter.gemspec counter/ && "
+     "git init -q && git add . && git -c user.name=a -c user.email=a@example.com -c commit.gpgsign=false commit -qm a", 0, []),
+    ("shared/app", "boule bundle install --jobs 4", 0, ["Bundle complete!", "!WARNING", "!without its C extension"]),
+    ("shared/app", "boule bundle exec boule -e 'require \"cpp\"; require \"counter\"; require \"second\"; p Cpp.half(\"four\"), Counter.square(7), Second'", 0, ["2\n49\nSecond\n"]),
+    ("shared/app", "boule -e 'puts Dir.glob(Gem.user_dir + \"/bundler/gems/**/*.so.dll\", File::FNM_DOTMATCH).map { |x| File.basename(x) + \" \" + File.binread(x, 4).dump }.uniq.sort'", 0,
+     ['counter.so.dll "MZ', 'cpp.so.dll "\\x7FELF"', 'second.so.dll "MZ']),
+    ("broken", "boule gem build broken.gemspec && boule gem install --local broken-0.1.0.gem", 0, ["because Boule's C API has no rb_not_there, see ", "1 gem installed", "!pristine"]),
+    (".", "boule -e 'require \"broken\"; p BROKEN'", 0, [":ruby"]),
+    ("needy", "sed s/NAME/needy/ needy.gemspec > x.gemspec && boule gem build x.gemspec && WHAT=xz boule gem install --local needy-0.1.0.gem", 0, ["because the program xz is not installed", "!machine code"]),
 ]
 
 
@@ -543,9 +598,9 @@ def run(steps, root):
     return failed
 
 
-groups = [STEPS] * (sys.argv[1:] != ["c"]) + [C_STEPS] * bool(os.environ.get("BOULE_C_COMPILER"))
-with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b, concurrent.futures.ThreadPoolExecutor() as pool:
-    failed = sum(pool.map(run, groups, (a, b)))
+groups = [STEPS] * (sys.argv[1:] != ["c"]) + [C_STEPS, NATIVE_STEPS] * bool(os.environ.get("BOULE_C_COMPILER"))
+with tempfile.TemporaryDirectory() as a, tempfile.TemporaryDirectory() as b, tempfile.TemporaryDirectory() as c, concurrent.futures.ThreadPoolExecutor() as pool:
+    failed = sum(pool.map(run, groups, (a, b, c)))
 count = sum(map(len, groups))
 print(f"{count - failed}/{count} commands")
 sys.exit(failed > 0)

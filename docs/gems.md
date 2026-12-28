@@ -1,7 +1,7 @@
 # Gems and C extensions
 
 How gems work in Boule, and where that differs from CRuby. The commands are in the [README](../README.md#build-and-run), examples in
-[examples/gems](../examples/gems), [examples/installing_gems.rb](../examples/installing_gems.rb), [examples/gem_versions.rb](../examples/gem_versions.rb) and [examples/c_extension.rb](../examples/c_extension.rb).
+[examples/gems](../examples/gems), [examples/installing_gems.rb](../examples/installing_gems.rb), [examples/gem_versions.rb](../examples/gem_versions.rb) [examples/c_extension.rb](../examples/c_extension.rb) and [examples/cpp_extension.rb](../examples/cpp_extension.rb).
 
 ## Installing
 
@@ -23,12 +23,17 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 ## C extensions
 
 Extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile the C files to IL instead.
+If that fails, because of C++ or a library of the system, they start again and compile to machine code.
 
 - **Needed**: Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`. An archive with the rest is downloaded the first time.
+  For machine code also `cc`, for C++ `c++`, and the development packages of the libraries that the gem needs.
 - **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri`. Boule has about 330 functions of the C API.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
-- **Not used**: libraries of the system, even if they are installed, and environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
-- **When it does not work**: a gem that needs other functions, C++, or a C library that it does not bring along is installed without its extension, with a warning, and `require` says so if the gem does not work without.
+- **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
+- **Machine code** uses all of these. `snappy` works, for example. `pg` and `mysql2` need functions of the C API that Boule does not have yet. It is slower than IL when C and Ruby call each other often, and only fits
+  the system that it was compiled on. If C++ or C crashes, so does the program.
+- **`BOULE_C_EXTENSIONS`** set to `il` or `native` allows only one of the two, for `boule gem install` as well as `boule gem pristine NAME`, which compiles again.
+- **When it does not work**: a gem that needs other functions, or a library that is not installed, is installed without its extension, with a warning, and `require` says so if the gem does not work without.
   After a temporary problem, such as a missing clang, `boule gem pristine NAME` compiles it.
 
 Differences while C code runs:

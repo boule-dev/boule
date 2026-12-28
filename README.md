@@ -43,6 +43,7 @@ The C files of gems are compiled to .NET code if `clang` (up to version 22) and 
 the `libstdc++` of GCC 13.2 or newer (Ubuntu 24.04, Debian 13). The first time, Boule downloads the rest of the compiler,
 about 70 MB, to `~/.local/share/boule`. Boule has a part of CRuby's C API so far: `racc`, `bcrypt`, `msgpack` and `nokogiri` work, among others. Other gems are installed without their
 C extension, with a warning; many have Ruby code to use instead. See [examples/c_extension.rb](examples/c_extension.rb).
+Gems with C++ or libraries of the system, such as `snappy`, are compiled to machine code by the system's own compiler (`cc`, `c++`): [examples/cpp_extension.rb](examples/cpp_extension.rb).
 See [examples/gems](examples/gems), [examples/installing_gems.rb](examples/installing_gems.rb) and [docs/gems.md](docs/gems.md) for the limits.
 
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:
