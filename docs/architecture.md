@@ -639,6 +639,9 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - Everything that Ruby code can fail in (`to_str`, `to_path`) and the files of redirections come before, in this process. Descriptors are copied out of
   the way first where one redirection would overwrite the source of another.
 - The child gets SIGPIPE back, which .NET ignores, and descriptors 0 to 2 without `O_NONBLOCK`. What Ruby opens is not inherited (`O_CLOEXEC`).
+- `PTY.spawn` (`lib/pty.rb`, `Pty.cs`) sets `Launch.Terminal`. `posix_spawn` then begins a new session and opens the terminal in it, which makes it the one that controls the program.
+  Only then come the redirections that the caller asked for, as in CRuby. On macOS it does not control the program when `posix_spawn` opens it, so a shell opens it again and becomes the program.
+  `PTY.spawn` returns only after that, when a pipe that the shell closes is at its end: a Ctrl+C before that would be lost.
 - `posix_spawn` cannot set `umask` and limits. For those options a shell comes first: it waits for a line in a pipe while this process sets its
   limits with `prlimit`, sets the mask, and becomes the program. A limit for descriptors that is too small for the shell itself is set last, by the shell. A shell loses environment variables whose names are no identifiers, such as `a.b`.
 - `exec` makes the changes in this process, with a list of how to undo them, and calls `execve`.

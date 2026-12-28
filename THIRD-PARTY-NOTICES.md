@@ -381,3 +381,18 @@ The build adds the Ruby files of the gems [did_you_mean](https://github.com/ruby
 [error_highlight](https://github.com/ruby/error_highlight) 0.7.2, copyright (c) 2021 Yusuke Endoh, and
 [syntax_suggest](https://github.com/ruby/syntax_suggest) 2.0.3, copyright (c) 2020 schneems, with one line changed in each. All are distributed under the MIT license, which is in
 `licenses` next to the compiled Boule.
+
+## pty
+
+`src/Boule.StandardLibrary/Pty.cs` and `lib/pty.rb` there follow `ext/pty/pty.c` of [Ruby](https://github.com/ruby/ruby) 4.0.10, which has this notice:
+
+> (c) Copyright 1998 by Akinori Ito.
+>
+> This software may be redistributed freely for this purpose, in full
+> or in part, provided that this entire copyright notice is included
+> on any copies of this software and applications and derivations thereof.
+>
+> This software is provided on an "as is" basis, without warranty of any
+> kind, either expressed or implied, as to any matter including, but not
+> limited to warranty of fitness of purpose, or merchantability, or
+> results obtained from use of this software.
