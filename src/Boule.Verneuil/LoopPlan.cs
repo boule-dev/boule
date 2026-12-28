@@ -339,6 +339,10 @@ sealed class LoopPlan
                     return null;
                 if (!p.requireds.All(IsTarget) || !p.optionals.All(o => IsSimple(((OptionalParameterNode)o).value)))
                     return null;
+                // a default value does not see what comes out of (a, b)
+                var apart = p.requireds.Where(r => r is MultiTargetNode).SelectMany(NamesIn).ToHashSet();
+                if (apart.Count > 0 && p.optionals.Any(o => Reads(((OptionalParameterNode)o).value, apart)))
+                    return null;
                 var shape = new Shape(
                     p.requireds,
                     [.. p.optionals.Cast<OptionalParameterNode>()],
@@ -353,6 +357,13 @@ sealed class LoopPlan
 
         static Shape Simple(IEnumerable<string> names) =>
             new([.. names.Select(n => new RequiredParameterNode { name = n })], [], null, false);
+
+        static bool Reads(Node n, HashSet<string> names)
+        {
+            bool reads = n is LocalVariableReadNode x && names.Contains(x.name);
+            n.Kids(k => reads = reads || Reads(k, names));
+            return reads;
+        }
 
         static bool IsTarget(Node n) =>
             n is RequiredParameterNode
@@ -390,22 +401,21 @@ sealed class LoopPlan
     }
 
     /// <summary>The names of all parameters, also inside of (a, b).</summary>
-    public static IEnumerable<string> Names(Shape shape)
-    {
-        IEnumerable<string> In(Node n) =>
-            n switch
-            {
-                RequiredParameterNode x => [x.name],
-                MultiTargetNode x => [.. x.lefts.SelectMany(In), .. In(x.rest), .. (x.rights ?? []).SelectMany(In)],
-                SplatNode x => In(x.expression),
-                _ => [],
-            };
-        return [
-            .. shape.Required.SelectMany(In),
+    public static IEnumerable<string> Names(Shape shape) =>
+        [
+            .. shape.Required.SelectMany(NamesIn),
             .. shape.Optionals.Select(o => o.name),
             .. shape.Rest?.name is { } rest ? new[] { rest } : [],
         ];
-    }
+
+    static IEnumerable<string> NamesIn(Node n) =>
+        n switch
+        {
+            RequiredParameterNode x => [x.name],
+            MultiTargetNode x => [.. x.lefts.SelectMany(NamesIn), .. NamesIn(x.rest), .. (x.rights ?? []).SelectMany(NamesIn)],
+            SplatNode x => NamesIn(x.expression),
+            _ => [],
+        };
 
     /// <summary>
     /// The parameters if one of them is the key of a Hash and the next one the value, null if not. A block with other parameters gets an

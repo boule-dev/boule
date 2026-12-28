@@ -1,0 +1,21 @@
+### defaults_do_not_see_destructured_parameters
+def m((b, *c), k: [b, c, 0]) = p([b, c, k])
+m([1, 2])
+def m2((b, *c), d = [b, c], *r, (x, y), k: [b, x, y, d]) = p([b, c, d, r, x, y, k])
+m2([1, 2], [5, 6]); m2([1, 2], 9, [5, 6]); m2([1, 2], 9, 8, [5, 6], k: 0)
+pr = proc { |(b, *c), d = [b, c], *r, (x, y), k: [b, x, y, d], &z| p([b, c, d, r, x, y, k]) }
+pr.call([1, 2], [5, 6]); pr.call([1, 2]); pr.call(1, 2, 3, 4)
+def m3((b, *c), d = (c = 5; b = 6)) = p([b, c, d])
+m3([1, 2])
+def m4((b, (c, e)), d = proc { c }, *) = p([b, c, d.call])
+m4([1, [2, 3]])
+[[[1, 2], 3]].each { |(a, b), c = a, d = b| p [a, b, c, d] }
+a = b = 100; z = 7
+[[[1, 2]]].each { |(a, b), c = [a, b]| p [a, b, c] }
+[[[1, 2]]].each { |(x, y), c = [x, [y]], d = z| p [x, y, c, d] }
+[[[1, 2]]].each { |(x, *y), c = y, d = z, e = [d]| p [x, y, c, d, e] }
+[[[1, 2]]].each { |(x, y), c = [z], d = z| p [x, y, c, d] }
+### binding_through_safe_navigation
+x = 1
+obj = Kernel
+p obj&.send(:binding).local_variable_get(:x), nil&.send(:binding)

@@ -1288,7 +1288,6 @@ public sealed class Compiler
     /// <summary>Whether it is object.send(:binding), which gives the binding of the caller unless the object has its own method.</summary>
     internal static bool AsksOther(CallNode c) =>
         c is { receiver: not (null or SelfNode), name: "send" or "__send__", block: null, arguments: ArgumentsNode { arguments: [SymbolNode or StringNode] } }
-        && (c.Flags & CallNodeFlags.SAFE_NAVIGATION) == 0
         && Loader.CalledName(c) == "binding"
         && !IsKernel(c.receiver);
 
@@ -2780,6 +2779,7 @@ sealed partial class Fn
         g.Emit(Ldloca, kh);
         R(needed.Length > 0 ? "BindNeeding" : "Bind");
         St(a);
+        var apart = new List<(Node Target, LocalBuilder Value)>(); // comes last, so default values see nil
         void El(Action ix, Node target)
         {
             L(a);
@@ -2791,8 +2791,9 @@ sealed partial class Fn
             if (target is not MultiTargetNode || !s.Block) // a super in a method can ask for it
                 StL(Compiler.ArgumentName(p, target), 0, t);
             if (target is MultiTargetNode)
-                Assign(target, t);
-            Fr(t);
+                apart.Add((target, t));
+            else
+                Fr(t);
         }
         for (int i = 0; i < rq; i++)
         {
@@ -2931,6 +2932,11 @@ sealed partial class Fn
         {
             L(kh);
             R("KwEnd");
+        }
+        foreach (var (target, value) in apart)
+        {
+            Assign(target, value);
+            Fr(value);
         }
     }
 
@@ -6982,9 +6988,23 @@ sealed partial class Fn
         if (Compiler.AsksOther(c))
         {
             var asked = ET(c.receiver);
+            var after = g.DefineLabel();
+            if (safe)
+            {
+                var go = g.DefineLabel();
+                L(asked);
+                R("IsNil");
+                g.Emit(Brfalse, go);
+                CountBranch(original, 1);
+                Nl();
+                g.Emit(Br, after);
+                g.MarkLabel(go);
+                CountBranch(original, 0);
+            }
             L(asked);
             Bind(c.Line);
             g.Emit(Call, typeof(RT).GetMethod("BindingThrough"));
+            g.MarkLabel(after);
             Fr(asked);
             return;
         }
