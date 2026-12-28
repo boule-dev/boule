@@ -1,0 +1,215 @@
+### implicit_conversions_ask_first
+# to_int, to_str... are called if respond_to? or respond_to_missing? allow it, and == asks respond_to? without its second argument
+def t; r = yield; puts r.inspect.gsub(/0x\h+/, "0x"); rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+def r(&b); $a = []; t(&b); p $a.reject { [:instance_variables_to_inspect, :begin].include?(it[0]) }; end
+$a = []; t { [1] == Resp.new }; t { "a" == Resp.new }; t { {} == Resp.new }; p $a
+class RespF; def respond_to?(*a); $a << a; false; end; def to_ary; [1]; end; def to_hash; {}; end; def to_str = "a"; def to_int = 1; def to_path = "x"; def to_proc = proc { 1 }; def call = 1; def to_a = [1]; def to_r = 1r;  def ==(o); $a << [:==, o]; true; end; end
+R = RespF.new
+r { [1] == R }
+r { "a" == R }
+r { {} == R }
+r { [R].flatten }
+r { [1,2][R] }
+r { "a" + R }
+r { "a" <=> R }
+r { [[1, R]].dig(0, 1, 0) }
+r { File.basename(R) }
+r { {}.merge(R) }
+r { Array(R) }
+r { [*R] }
+r { a, b = R; [a.class, b] }
+r { "%d" % R }
+r { "%f" % R }
+r { Integer(R) }
+r { String(R).class }
+r { Hash(R) }
+r { [1].each(&R) }
+class RM; def respond_to_missing?(*a); $a << a; false; end; end
+M = RM.new
+r { [M].flatten.size }
+r { [1] == M }
+r { "a" == M }
+r { {} == M }
+r { "a" <=> M }
+r { [1, 2][M] }
+r { "a" + M }
+r { File.basename(M) }
+r { Array(M).size }
+r { [*M].size }
+r { [1].each(&M) }
+r { 1 == M }
+r { Integer(M) }
+r { Float(M) }
+r { [1].pack("C").unpack(M) }
+r { {a: 1}.dig(M) }
+r { {}.merge(M) }
+r { [[M]].to_h }
+r { [1].first(M) }
+class RMT; def respond_to_missing?(*a); $a << a; true; end; end
+MT = RMT.new
+r { [MT].flatten.size }
+r { [1] == MT }
+r { "a" == MT }
+r { "a" <=> MT }
+r { [1, 2][MT] }
+r { "a" + MT }
+r { Array(MT).size }
+### conversion_missing_with_visibility
+class V; def respond_to_missing?(*a) = (p a; super); end
+V.new.respond_to?(:x); V.new.respond_to?("x", true); V.new.respond_to?(:x, false)
+### elements_without_comparison
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+B = BasicObject.new
+t { [B, B].max }
+t { [B, B].min }
+t { [B, B].minmax }
+t { [B, B].sort }
+t { [B, B].sort_by { it } }
+t { [1, B].max }
+t { [B, 1].max }
+t { [[B], [B]].max }
+t { [B] <=> [B] }
+t { Range.new(B, B) }
+t { [1, 2].shuffle(random: B) }
+t { [1, 2].sample(random: B) }
+t { [1, 2].shuffle(random: Object.new) }
+t { [1, 2].sample(random: Object.new) }
+t { [1, 2].sample(random: 1) }
+### set_operations_ask_the_left
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+def r(&b); $a = []; t(&b); p $a; end
+class E1; attr_reader :n; def initialize(n, h = 0) = (@n = n; @h = h); def hash = @h; def eql?(o) = ($a << [n, o.n]; $eq); def inspect = "<#{n}>"; end
+[true, false].each { |eq| $eq = eq
+ x, y = E1.new(1), E1.new(2)
+ [:-, :&, :|].each { |op| r { [x].send(op, [y]) }; r { [x, x].send(op, [y, y]) } }
+ r { [x, y].uniq }
+ r { {x => 1}[y] }
+ l = (3..20).map { E1.new(it, it) }
+ r { [x, *l].-([y, *l]).size }
+ r { [x, *l].&([y, *l]).size }
+ r { [x, *l].|([y, *l]).size }
+}
+### values_at_empty
+def t; r = yield; p r; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+t { [].values_at(0..2) }
+t { [].values_at(1..3) }
+t { [1].values_at(0..2, 1..3, 2..3, -1..1, -2..1, 0...0, 1.., ..1) }
+t { [1, 2].values_at(3..5) }
+### inspect_encodings
+def t; r = yield; r = [r, r.encoding] if String === r; p r; rescue Exception => e; puts "#{e.class}: #{e.message}"; end
+O = Struct.new(:s) { def inspect = s }
+def all
+t { [1].inspect }
+t { [1.5].inspect }
+t { [nil].inspect }
+t { [:a].inspect }
+t { [:"é"].inspect }
+t { ["a"].inspect }
+t { [1, "é"].inspect }
+t { [1, "a"].inspect }
+t { ["a", 1].inspect }
+t { [1..2].inspect }
+t { [[1]].inspect }
+t { [{}].inspect }
+t { {1=>2}.inspect }
+t { {a: 2}.inspect }
+t { {}.inspect }
+t { {"é"=>1}.inspect }
+t { {"é": 1}.inspect }
+t { [O.new("\u3042".encode("UTF-16BE"))].inspect }
+t { [O.new("\u3042".encode("EUC-JP"))].inspect }
+t { [O.new("a\xff".b)].inspect }
+t { [O.new("a".encode("UTF-16LE"))].inspect }
+t { {1=>O.new("\u3042".encode("UTF-16BE"))}.inspect }
+t { (1..2).inspect }
+t { ("a".."é").inspect }
+t { (O.new("\u3042".encode("EUC-JP"))..).inspect rescue $!.class }
+end
+all
+v, $VERBOSE = $VERBOSE, nil
+["US-ASCII", "EUC-JP", "UTF-16LE", "ISO-8859-1", "BINARY"].each { |e| puts "== #{e}".b; Encoding.default_external = e; 
+ def self.t; r = yield; r = [r.b, r.encoding] if String === r; r = r.map(&:to_s).join(" ") if Array === r; puts r.to_s.b; rescue Exception => e; puts "#{e.class}: #{e.message}".b; end
+all }
+p({"foo bar": 1}.inspect.encoding, [:"foo bar"].inspect.encoding, {"a": 1, "\u00e9": 2}.inspect.encoding)
+### map_and_its_block
+class L; include Enumerable; def initialize(n) = @n = n; def each; i = 0; while i < @n; yield i; i += 1; end; self; end; end
+class P; include Enumerable; def each; yield 1, 2; yield; yield [3, 4]; yield 5; yield 6, 7, 8, 9; self; end; end
+p P.new.map { |x| x }, P.new.map { |x, y| [x, y] }, P.new.map { |*x| x }, P.new.collect { |x, *y| y }
+p P.new.map(&->(*x) { x }); begin; P.new.map(&->(x) { x }); rescue ArgumentError; p $!.message; end
+p L.new(5).map { |x| break x if x == 3; x }, L.new(5).map { |x| next 9 if x == 3; x }
+def f; L.new(5).map { |x| return x if x == 3; x }; end
+p f
+p L.new(3).map { |x| L.new(x).map { |y| x + y } }
+p L.new(3).map(&:to_s), L.new(3).collect(&:succ)
+fb = Fiber.new { L.new(3).map { |x| Fiber.yield(x) } }
+p fb.resume, fb.resume(:a), fb.resume(:b), fb.resume(:c)
+p %w[a1 b2].each_entry.map { |x| x =~ /\d/; $& }, $~
+"xay" =~ /a/
+p L.new(1).map { "zb" =~ /b/; $` }, $~
+begin; L.new(2).map { raise "x" }; rescue; puts $!.backtrace; end
+p L.new(2).each_with_index.map { |a, b| a + b }, L.new(3).each_slice(2).map { |a, b| [a, b] }, L.new(3).each_slice(2).map { |a| a }
+def ar(e, &b) = (def e.each(&k) = (p k.arity, k.lambda?; super); e.map(&b))
+%w[a].each { ar(L.new(1)) { |a, b| 1 }; ar(L.new(1)) { |a| 1 }; ar(L.new(1)) { 1 } }
+p [1, 2].lazy.map { _1 + 1 }.to_a, L.new(3).map.with_index { |x, i| x * i }
+x = L.new(3).map { |x| Struct.new(:a).new(x) }.map(&:a); p x
+p "".encoding, [Class.new { def inspect = nil }.new].inspect.size.positive?
+### warn_ignored_block
+$stderr = $stdout
+a = [1, 2]; e = a.each_entry; h = {1 => 2}
+[nil, false, true].each do |v|
+  $VERBOSE = v
+  p v
+  [a, e, h].each { |x| [:all?, :any?, :none?, :one?, :count, :find_index].each { |m| p m, x.__send__(m, 1) { 2 } } }
+  p a.index(2) { 1 }, a.rindex(2) { 1 }, a.fetch(5, 6) { 7 }, a.inject(1, :+) { 5 }, e.inject(1, :+) { 5 }, (1..3).inject(2, :+) { 5 }
+  p Array.new { 1 }, Array.new(2, 3) { 4 }, {}.any?(1) { 1 }, [].any?(1) { 1 }, [].none?(1) { 1 }, [].all?(1) { 1 }, h.fetch(3, 4) { 5 }
+end
+### conversion_integer_order
+class C; def initialize(**m) = m.each { |k, v| define_singleton_method(k) { p k; Exception === v ? raise(v) : v } }; end
+def t; p yield; rescue => e; puts "#{e.class}: #{e.message}"; end
+t { Integer(C.new(to_i: 1, to_str: "2")) }
+t { Integer(C.new(to_i: 1, to_str: "2", to_int: 3)) }
+t { Integer(C.new(to_i: 1, to_int: nil)) }
+t { Integer(C.new(to_i: 1, to_int: RuntimeError.new("x"))) }
+t { Integer(C.new(to_i: "1")) }
+t { Integer(C.new(to_int: "1")) }
+t { "a" <=> C.new(to_str: "b") }
+t { "a" <=> C.new("<=>": 5) }
+t { "a" <=> C.new("<=>": nil) }
+t { "a" <=> C.new("<=>": "x") }
+t { /b/ === C.new(to_str: "abc") }
+### same_nan_is_an_element
+n = Float::NAN; a = [n]
+p a.include?(n), a.index(n), a.rindex(n), a.count(n), a.delete(n), [n] - [n], [n] & [n], ([n, n]).uniq.size, a == [n], [n].eql?([n]), {n => 1}[n], {1 => n}.value?(n), {1=>n}.key(n), {1 => n} == {1 => n}, [[n, 1]].assoc(n), [[1, n]].rassoc(n), n == n, n.equal?(n), n.eql?(n), [n].each_entry.include?(n), (Struct.new(:a).new(n) == Struct.new(:a).new(n)), [n].member?(n), [[n]].include?([n]), [n].tally, [n, n].each_entry.uniq.size, (n..).==(n..)
+t = 1.0; p [0.0].include?(-0.0), [1].include?(1.0), [0.0].index(-0.0), [1.0].delete(1)
+p((1.between?(n, 2) rescue $!), (1.clamp(n, 2) rescue $!), (1.0.between?(1, n) rescue $!))
+class UU < Array; undef inspect; end; p (([UU.new].inspect) rescue $!.message.sub(/0x\h+/, ""))
+class CC2; include Comparable; attr_reader :v; def initialize(v) = @v = v; def <=>(o) = (p [:cmp, v, o.v]; o.v ? v <=> o.v : nil); end
+p CC2.new(1).between?(CC2.new(0), CC2.new(3)), CC2.new(1).between?(CC2.new(2), CC2.new(3)), (CC2.new(1).between?(CC2.new(nil), CC2.new(3)) rescue $!.message.gsub(/0x\h+/, ""))
+p 1.5.between?(1, 2r), 2.between?(1, 1.5), (1.between?("a", 2) rescue $!), "b".between?("a", "c"), ("b".between?(1, 2) rescue $!)
+S1 = Struct.new(:a); p S1.new(1) == S1.new(1.0), S1.new("a") == S1.new("a"), S1.new([1]) == S1.new([1]), S1.new(1).eql?(S1.new(1.0))
+p 1.between?(2, "a"), (3.between?(2, "a") rescue $!), (3.between?(2, nil) rescue $!), 5.between?(1, 2**70), (2**70).between?(1, 2**80), 1.between?(1,1), 1.0.between?(1.5, 2)
+### between_with_own_comparison
+class Q; include Comparable; attr_reader :v; def initialize(v) = @v = v; def <=>(o) = (Fiber.yield(:in) if $f; o.v ? v <=> o.v : nil); end
+$f = true; f = Fiber.new { Q.new(1).between?(Q.new(0), Q.new(2)) }; p f.resume, f.resume, f.resume; $f = false
+def m = 1.between?(Float::NAN, 1)
+begin; m; rescue => e; puts e.message, e.backtrace.map { _1[/\d+:in.*/] }; end
+begin; Q.new(1).between?(Q.new(nil), 1); rescue => e; puts e.message.gsub(/0x\h+/, ""), e.backtrace.map { _1[/\d+:in.*/] }; end
+p 1.method(:between?).owner, 1.method(:between?).arity, (1.between?(1) rescue $!), 1.0.between?(-Float::INFINITY, Float::INFINITY), Comparable.instance_methods.sort
+class Integer; alias o <=>; def <=>(x) = (print "."; o(x)); end
+p 2.between?(1, 3)
+### conversion_error_in_method_missing
+class K; def respond_to_missing?(n, *) = n == :to_int; def method_missing(n, *) = n == :to_int ? self.nope : super; end
+class K2; def method_missing(n, *) = n == :to_int ? self.nope : super; end
+def t; p yield; rescue Exception => e; puts "#{e.class}: #{e.message.gsub(/0x\h+/, "")}"; end
+[K, K2].each { |k| t { [1, 2][k.new] }; t { [[k.new]].flatten.size }; t { x, y = k.new; y }; t { "a" * k.new }; t { [*k.new].size } }
+class W; def to_int = 1; end; w = W.new; t { [1, 2][w] }
+class W; def respond_to?(*) = false; end; t { [1, 2][w] }; class W; remove_method :respond_to?; end; t { [1, 2][w] }; class W; undef to_int; end; t { [1, 2][w] }
+def w.to_int = 0; t { [1, 2][w] }; class N; def to_str = (print "to_str "; "size"); end; t { [].respond_to?(N.new) }
+### enumerable_with_keywords
+class E; include Enumerable; def each = (yield(a: 1); yield(1, b: 2); yield({c: 3})); end
+p E.new.map { |x, **k| [x, k] }, E.new.map { |*x| x }, E.new.map { |x| x }, E.new.map { |x, y| [x, y] }, E.new.to_a
+### same_nan_in_enumerable
+class L; include Enumerable; def initialize(*a) = @a = a; def each = (@a.each { yield _1 }; self); end
+n = Float::NAN; D = Data.define(:a); S = Struct.new(:a)
+p L.new(n).count(n), L.new(n).find_index(n), L.new(n).include?(n), D.new(a: n) == D.new(a: n), D.new(a: n).eql?(D.new(a: n)), S.new(n).eql?(S.new(n)), [1, n].each_entry.count(n), (1..2).each_entry.find_index(n)
+k = ("\u3042b" * 40).encode("EUC-JP"); Encoding.default_external = "EUC-JP"; begin; {}.fetch(k); rescue => e; p e.message.b.size, e.message.encoding, e.message.b[-12..]; end

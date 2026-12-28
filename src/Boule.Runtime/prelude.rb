@@ -227,7 +227,7 @@ module Comparable
   def <=(o); __c(o) <= 0; end
   def >=(o); __c(o) >= 0; end
   def __c(o); (self <=> o) || Primitive.cmp(nil, self, o); end
-  def between?(a, b); self >= a && self <= b; end
+  def __between?(a, b); __c(a) >= 0 && __c(b) <= 0; end
   def clamp(min, max = (one = true; nil))
     if one
       raise TypeError, "wrong argument type #{min.class} (expected Range)" unless Range === min
@@ -436,8 +436,8 @@ module Enumerable
   # what each yields. Array and Hash answer faster unless the program has changed each
   Primitive.for_caller self, def __to_a(*a, **k); r = []; each(*a, **k) { |*x| r << (x.size > 1 ? x : x[0]); nil }; r; end
   Primitive.for_caller self, def entries(*a); __to_a(*a); end
-  def map; return to_enum(:map) { __esize } unless block_given?; r = []; each { |*x| r << yield(*x) }; r; end
-  def collect; return to_enum(:collect) { __esize } unless block_given?; r = []; each { |*x| r << yield(*x) }; r; end
+  def map(&b); return to_enum(:map) { __esize } unless b; r = []; each(&Primitive.gathering(b, r)); r; end
+  def collect(&b); return to_enum(:collect) { __esize } unless b; r = []; each(&Primitive.gathering(b, r)); r; end
   def flat_map
     return to_enum(:flat_map) { __esize } unless block_given?
     r = []
@@ -460,8 +460,11 @@ module Enumerable
   def detect(ifnone = nil, &b); b ? find(ifnone, &b) : to_enum(:detect, ifnone); end
   def find_index(v = (none = true; nil))
     return to_enum(:find_index) if none && !block_given?
+    Primitive.warn "given block not used" if !none && block_given?
     i = 0
-    each { |*x| return i if none ? yield(*x) : (x.size > 1 ? x : x[0]) == v; i += 1 }
+    return each { |*x| return i if yield(*x); i += 1 } && nil if none
+    own = Primitive.own_equal?(v)
+    __each1 { |x| return i if x == v || own && Primitive.same(x, v); i += 1 }
     nil
   end
   def each_with_index(*a); return to_enum(:each_with_index, *a) { __esize } unless block_given?; i = 0; each(*a) { |*x| yield((x.size > 1 ? x : x[0]), i); i += 1 }; self; end
@@ -470,6 +473,7 @@ module Enumerable
   def reverse_each(*a); return to_enum(:reverse_each, *a) { __esize } unless block_given?; __to_a(*a).reverse_each { |x| yield x }; self; end
   def inject(init = (none = true; nil), op = (noop = true; nil), &b)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1..2)" if none && !b
+    Primitive.warn "given block not used" if !noop && b && $VERBOSE
     if noop && !b && !none then op = init; none = true; noop = false end
     op = Primitive.name(op) unless noop
     acc = init
@@ -483,13 +487,13 @@ module Enumerable
   end
   def reduce(*a, &b); inject(*a, &b); end
   def sum(init = 0); block_given? ? map { |*x| yield(*x) }.sum(init) : __to_a.sum(init); end
-  def count(v = (none = true; nil)); n = 0; if !none then __each1 { |x| n += 1 if x == v } elsif block_given? then each { |*x| n += 1 if yield(*x) } else each { n += 1 } end; n; end
-  Primitive.for_caller self, def all?(p = (none = true; nil)); each { |*x| return false unless !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
-  Primitive.for_caller self, def any?(p = (none = true; nil)); each { |*x| return true if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; false; end
-  Primitive.for_caller self, def none?(p = (none = true; nil)); each { |*x| return false if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
-  Primitive.for_caller self, def one?(p = (none = true; nil)); n = 0; each { |*x| if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) then n += 1; return false if n > 1 end }; n == 1; end
-  Primitive.for_caller self, def include?(v); __each1 { |x| return true if x == v }; false; end
-  Primitive.for_caller self, def member?(v); __each1 { |x| return true if x == v }; false; end
+  def count(v = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; n = 0; if !none then own = Primitive.own_equal?(v); __each1 { |x| n += 1 if x == v || own && Primitive.same(x, v) } elsif block_given? then each { |*x| n += 1 if yield(*x) } else each { n += 1 } end; n; end
+  Primitive.for_caller self, def all?(p = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; each { |*x| return false unless !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
+  Primitive.for_caller self, def any?(p = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; each { |*x| return true if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; false; end
+  Primitive.for_caller self, def none?(p = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; each { |*x| return false if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
+  Primitive.for_caller self, def one?(p = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; n = 0; each { |*x| if !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) then n += 1; return false if n > 1 end }; n == 1; end
+  Primitive.for_caller self, def include?(v); own = Primitive.own_equal?(v); __each1 { |x| return true if x == v || own && Primitive.same(x, v) }; false; end
+  Primitive.for_caller self, def member?(v); own = Primitive.own_equal?(v); __each1 { |x| return true if x == v || own && Primitive.same(x, v) }; false; end
   Primitive.for_caller self, def first(n = (none = true; nil))
     # not is_a?, which a class on BasicObject lacks
     if Enumerator::Lazy === self
@@ -647,8 +651,12 @@ class Array
   # Another thread may remove elements while a block runs. So after `while i < size`, self[i] is nil if there is no longer an element
   # or if it is nil, and __at tells which: Primitive.absent? is for what it returns then.
   def initialize(size = (none = true; nil), val = (noval = true; nil))
-    return __init if none
+    if none
+      Primitive.warn "given block not used" if $VERBOSE && block_given?
+      return __init
+    end
     return(noval ? __init(size) : __init(size, val)) unless block_given? && !size.is_a?(Array) && (size.is_a?(Integer) || !size.respond_to?(:to_ary))
+    Primitive.warn "block supersedes default value argument" unless noval
     n = __size(size)
     __init
     i = 0
@@ -836,7 +844,10 @@ class Array
   end
   def uniq!(&b); Primitive.check_frozen(self); return __uniq! unless b; r = uniq(&b); return nil if r.size == size; replace(r); end
   def find_index(v = (none = true; nil))
-    return __index(v) unless none
+    unless none
+      Primitive.warn "given block not used" if block_given?
+      return __index(v)
+    end
     return to_enum(:find_index) unless block_given?
     i = 0
     while i < size
@@ -849,7 +860,10 @@ class Array
   end
   def index(*a, &b); a.empty? && !b ? to_enum(:index) : find_index(*a, &b); end
   def rindex(v = (none = true; nil))
-    return __rindex(v) unless none
+    unless none
+      Primitive.warn "given block not used" if block_given?
+      return __rindex(v)
+    end
     return to_enum(:rindex) unless block_given?
     i = size - 1
     while i >= 0
@@ -885,7 +899,10 @@ class Array
     ifnone&.call
   end
   def count(v = (none = true; nil))
-    return __count(v) unless none
+    unless none
+      Primitive.warn "given block not used" if block_given?
+      return __count(v)
+    end
     return size unless block_given?
     n = 0
     i = 0
@@ -938,6 +955,7 @@ class Array
   end
   def fetch(i, d = (none = true; nil))
     n = i.is_a?(Integer) ? i : Primitive.int(i)
+    Primitive.warn "block supersedes default value argument" if !none && block_given?
     x = self[n]
     return x if x || !Primitive.absent?(__at(n))
     return yield(i) if block_given?
@@ -1064,6 +1082,7 @@ class Array
   def minmax(&b); b ? [min(&b), max(&b)] : (a = __settled; [a.__minmax(-1), a.__minmax(1)]); end
   def sum(init = 0); block_given? ? map { |x| yield x }.__sum(init) : __sum(init); end
   Primitive.for_caller self, def any?(p = (none = true; nil))
+    Primitive.warn "given block not used" if !none && block_given? && !empty?
     return __true(true, 1) > 0 if none && !block_given?
     i = 0
     while i < size
@@ -1075,6 +1094,7 @@ class Array
     false
   end
   Primitive.for_caller self, def all?(p = (none = true; nil))
+    Primitive.warn "given block not used" if !none && block_given? && !empty?
     return __true(false, 1) == 0 if none && !block_given?
     i = 0
     while i < size
@@ -1087,6 +1107,7 @@ class Array
   end
   Primitive.for_caller self, def none?(*a, &b); !any?(*a, &b); end
   Primitive.for_caller self, def one?(p = (none = true; nil))
+    Primitive.warn "given block not used" if !none && block_given? && !empty?
     return __true(true, 2) == 1 if none && !block_given?
     n = 0
     i = 0
@@ -1269,6 +1290,7 @@ class Hash
   end
   Primitive.for_caller self, def any?(p = (none = true; nil), &b)
     if !none
+      Primitive.warn "given block not used" if b && !empty?
       __each { |i| return true if p === __pair(i) }
     elsif !b
       return __size > 0

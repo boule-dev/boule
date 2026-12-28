@@ -263,7 +263,8 @@ public sealed class VCmp : IEqualityComparer<Value>
 {
     public static readonly VCmp I = new();
 
-    public bool Equals(Value a, Value b) => Eql(a, b);
+    // .NET's sets and dictionaries give the key that they have first, and CRuby asks the one that it looks for
+    public bool Equals(Value a, Value b) => Eql(b, a);
 
     public int GetHashCode(Value v) => HashOf(v);
 }
@@ -374,6 +375,8 @@ public sealed class Cref
 
 public class RClass : RObject
 {
+    internal int PlainConversions; // see RT.HasNoHooks
+
     /// <summary>Null if it is anonymous or a singleton class; then see Label.</summary>
     public string Name;
 
@@ -4013,22 +4016,8 @@ public static partial class RT
             return r;
         if (v.IsNil)
             return new();
-        var allowed = AllowsConversion(v, "to_a");
-        if (
-            v.O is RHash or RRange
-            || allowed == true
-            || v.O != null
-                && allowed == null
-                && (
-                    ClassOf(v).Find("to_a") != null
-                    || v.O is RObject
-                        && ClassOf(v).Find("respond_to_missing?")?.Owner is { } rm
-                        && rm != CKernel
-                        && Truthy(Send(v, "respond_to?", RSymbol.Get("to_a"), true))
-                )
-        )
+        if (v.O != null && CallIfAnswers(v, "to_a") is { } q)
         {
-            var q = Send(v, "to_a");
             if (q.O is RArray z)
                 return z;
             if (!q.IsNil)
@@ -4221,11 +4210,11 @@ public static partial class RT
         }
         if (v.O is RSymbol s)
             return CodeProc.FromSym(s.Name);
-        if (!Responds(v, "to_proc"))
+        // unlike in other conversions, a method that exists needs no respond_to?
+        if ((ClassOf(v).Find("to_proc") != null ? Send(v, "to_proc") : CallIfAnswers(v, "to_proc")) is not { } converted)
             throw Err(CTypeError, $"no implicit conversion of {Kind(v)} into Proc");
-        return Send(v, "to_proc") is { O: Proc made }
-            ? made
-            : throw Err(CTypeError, $"can't convert {Kind(v)} to Proc ({Kind(v)}#to_proc gives {ClassOf(Send(v, "to_proc")).Real().Label})");
+        return converted.O as Proc
+            ?? throw Err(CTypeError, $"can't convert {Kind(v)} to Proc ({Kind(v)}#to_proc gives {ClassOf(converted).Real().Label})");
     }
 
     [MethodImpl(256)]
@@ -4384,6 +4373,25 @@ public static partial class RT
             if (c.Tag.O == tag.O && c.Tag.N == tag.N)
                 return c.Leave;
         return Nil;
+    }
+
+    /// <summary>Comparable#between?, at once for two Integers or two Floats.</summary>
+    [BuiltinFrame("Comparable#between?")]
+    sealed class Between : M2
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        static bool? Quick(Value s, Value from, Value to) =>
+            BopRedef ? null
+            : s.O == null && from.O == null && to.O == null ? s.N >= from.N && s.N <= to.N
+            : s.IsFlo && from.IsFlo && to.IsFlo && !double.IsNaN(s.D + from.D + to.D) ? s.D >= from.D && s.D <= to.D
+            : null;
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Value Call2(Value s, Proc b, Value from, Value to) => Quick(s, from, to) ?? Send(s, "__between?", from, to);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACall2(Value s, Proc b, Value from, Value to) =>
+            Quick(s, from, to) ?? await ClassOf(s).Find("__between?").ACall2(s, null, from, to);
     }
 
     /// <summary>Comparable#==. When &lt;=&gt; asks == about the same two objects again, the outermost call is false.</summary>
@@ -4571,7 +4579,7 @@ public static partial class RT
         {
             if (v.O is RSymbol ys)
                 v = SymStr(ys);
-            if (v.O is not RString rs)
+            if ((v.O is RObject ? TryStrItself(v) : v.O) is not RString rs)
             {
                 LastMatch = Nil;
                 return false;

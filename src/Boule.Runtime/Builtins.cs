@@ -321,7 +321,7 @@ public static partial class RT
                 ? HashEq(h, k, false)
                 : b.O is RObject && Responds(b, "to_hash") && Truthy(Send(b, "==", a));
         if (a.O is RRange r)
-            return b.O is RRange s && Eq(r.A, s.A) && Eq(r.B, s.B) && r.Ex == s.Ex;
+            return b.O is RRange s && IsElement(r.A, s.A) && IsElement(r.B, s.B) && r.Ex == s.Ex;
         if (a.O is RObject o && a.O is not RClass)
         {
             var m = ClassOf(a).Find("==");
@@ -336,7 +336,7 @@ public static partial class RT
         if (a.O == null || b.O == null)
             return a.O == b.O && a.N == b.N;
         if (a.IsFlo || b.IsFlo)
-            return a.O == b.O && a.D == b.D;
+            return a.O == b.O && (a.D == b.D || a.N == b.N); // an identical NaN, too
         if (a.O == b.O)
             return true;
         if (a.O is RObject && a.O is not RClass)
@@ -636,11 +636,11 @@ public static partial class RT
     ];
 
     /// <summary>As rb_sym_inspect: :name, or :"name" for what a program cannot write otherwise.</summary>
-    static string InspectSymbol(RSymbol y) => IsWritable(y) ? ":" + NameText.Shown(y.Name) : ":" + InspectStr(SymStr(y));
+    static string InspectSymbol(RSymbol y) => IsWritable(y) ? ":" + y.Name : ":" + NameText.Name(InspectStr(SymStr(y)));
 
     /// <summary>A key of a Hash, as in {name: 1}.</summary>
     static string InspectKey(RSymbol y) =>
-        (IsWritable(y) && y.Name[^1] != '=' && y.Name[0] is not ('@' or '$') && !ops.Contains(y.Name) ? NameText.Shown(y.Name) : InspectStr(SymStr(y)).ToString()) + ": ";
+        (IsWritable(y) && y.Name[^1] != '=' && y.Name[0] is not ('@' or '$') && !ops.Contains(y.Name) ? y.Name : NameText.Name(InspectStr(SymStr(y)))) + ": ";
 
     static bool IsWritable(RSymbol y)
     {
@@ -686,14 +686,41 @@ public static partial class RT
 
     static RClass[] hidesVariables = [];
 
-    public static string Inspect(Value v)
+    /// <summary>What inspect returns, as rb_inspect. The result can have parts that are not UTF-8, see NameText.</summary>
+    public static string Inspect(Value v) => Inspect(v, out _);
+
+    /// <param name="enc">The encoding that a String with just this text has if it is all ASCII.</param>
+    static string Inspect(Value v, out REnc enc)
     {
-        if (ownInspect && ClassOf(v).Find("inspect") is { } m && !IsBuiltIn("inspect", m))
+        if (ownInspect && ClassOf(v).Find("inspect") is var m && (m == null || !IsBuiltIn("inspect", m)))
         {
             Chk();
-            return ToS(m.Call0(v, null));
+            return Inspected(v, m == null ? Send(v, "inspect") : m.Call0(v, null), out enc);
         }
-        return BuiltinInspect(v);
+        return BuiltinInspect(v, out enc);
+    }
+
+    /// <summary>What an inspect method has returned, with escapes for what the default encoding cannot show.</summary>
+    static string Inspected(Value v, Value text, out REnc enc)
+    {
+        var s = StrOf(text);
+        enc = s.Enc;
+        var to = InspectEncoding;
+        if (s.Ascii && enc.AsciiCompatible)
+            return s.ToString();
+        if (enc == to)
+            return NameText.Name(s);
+        enc = REnc.Ascii;
+        return Escaped(s, to, false).ToString();
+    }
+
+    /// <summary>For the inspect methods of Array, Hash and Range.</summary>
+    static RString InspectContainer(Value v)
+    {
+        var text = NameText.Text(BuiltinInspect(v, out var enc));
+        if (text.Ascii)
+            text.Enc = enc;
+        return text;
     }
 
     /// <summary>The program defines inspect for a type whose text is otherwise made here without a call.</summary>
@@ -702,7 +729,9 @@ public static partial class RT
     static bool HasBuiltinInspect(RClass c) =>
         c.IsMod || new[] { CArray, CHash, CString, CSymbol, CRange, CInteger, CFloat, CNil, CTrue, CFalse }.Any(c.Is);
 
-    static string BuiltinInspect(Value v)
+    static string BuiltinInspect(Value v) => BuiltinInspect(v, out _);
+
+    static string BuiltinInspect(Value v, out REnc enc)
     {
         Chk();
         // Structs, Sets and what Kernel#inspect shows notice by themselves that they are being inspected. An inspect that a program
@@ -715,9 +744,10 @@ public static partial class RT
             _ => null,
         };
         if (whenRecursive == null)
-            return InspectParts(v);
+            return InspectParts(v, out enc);
         using var inspecting = new Inspecting(v.O);
-        return inspecting.Already ? whenRecursive : InspectParts(v);
+        enc = REnc.Ascii;
+        return inspecting.Already ? whenRecursive : InspectParts(v, out enc);
     }
 
     /// <summary>
@@ -772,34 +802,55 @@ public static partial class RT
         }
     }
 
-    static string InspectParts(Value v)
+    static string InspectParts(Value v, out REnc enc)
     {
+        enc = REnc.Ascii;
         switch (v.O)
         {
             case RString s:
-                return InspectStr(s).ToString();
+                var shown = InspectStr(s);
+                enc = shown.Enc;
+                return NameText.Name(shown);
             case RSymbol y:
+                if (!IsWritable(y))
+                    enc = InspectEncoding;
                 return InspectSymbol(y);
             case RArray a:
-                return "[" + string.Join(", ", a.ToArray().Select(Inspect)) + "]";
+            {
+                // the first element decides about the encoding
+                var parts = a.ToArray();
+                var text = new StringBuilder("[");
+                for (int i = 0; i < parts.Length; i++)
+                    if (i == 0)
+                        text.Append(Inspect(parts[0], out enc));
+                    else
+                        text.Append(", ").Append(Inspect(parts[i]));
+                return text.Append(']').ToString();
+            }
             case RHash h:
-                return h.Count == 0
-                    ? "{}"
-                    : "{"
-                        + string.Join(
-                            ", ",
-                            h.Items()
-                                .Select(e =>
-                                    (
-                                        e.K.O is RSymbol y
-                                            ? InspectKey(y)
-                                            : Inspect(e.K) + " => "
-                                    ) + Inspect(e.V)
-                                )
-                        )
-                        + "}";
+            {
+                var text = new StringBuilder("{");
+                foreach (var (k, x) in h.Items())
+                {
+                    bool first = text.Length == 1;
+                    if (!first)
+                        text.Append(", ");
+                    REnc own;
+                    if (k.O is RSymbol y)
+                    {
+                        own = SymStr(y).Enc;
+                        text.Append(InspectKey(y));
+                    }
+                    else
+                        text.Append(Inspect(k, out own)).Append(" => ");
+                    if (first)
+                        enc = own;
+                    text.Append(Inspect(x));
+                }
+                return text.Append('}').ToString();
+            }
             case RRange r:
-                return (r.A.IsNil ? r.B.IsNil ? "nil" : "" : Inspect(r.A))
+                return (r.A.IsNil ? r.B.IsNil ? "nil" : "" : Inspect(r.A, out enc))
                     + (r.Ex ? "..." : "..")
                     + (r.B.IsNil ? r.A.IsNil ? "nil" : "" : Inspect(r.B));
         }
@@ -807,7 +858,7 @@ public static partial class RT
             return "nil";
         if (v.O == null || v.IsFlo || v.O is RBig || v.O == TrueO || v.O == FalseO)
             return ToS(v);
-        return ToS(Send(v, "inspect"));
+        return Inspected(v, Send(v, "inspect"), out enc);
     }
 
     static Value Cmp(Value a, Value b)
@@ -862,8 +913,8 @@ public static partial class RT
                 }
                 return (Value)(long)c.Count.CompareTo(d.Count);
             }));
-        if (a.O is RObject && ClassOf(a).Find("<=>") is { } m && m.Owner != CKernel)
-            return m.Call1(a, null, b);
+        if (a.O is RObject && ClassOf(a).Find("<=>") is var m && m?.Owner != CKernel)
+            return m != null ? m.Call1(a, null, b) : Send(a, "<=>", b);
         return Eq(a, b) ? 0L : Nil;
     }
 
@@ -1192,6 +1243,7 @@ public static partial class RT
         D1(prim, "try_ary", (s, a) => TryAry(a) is { } x ? x : Nil);
         D1(prim, "name", (s, a) => RSymbol.Get(Str(a)));
         DN(prim, "packed", (s, b, a) => new PackedBlock((Proc)a[0].O, Truthy(a[1])));
+        DA(prim, "gathering", 2, 2, (s, b, a) => new GatheringBlock((Proc)a[0].O, (RArray)a[1].O));
         D1(prim, "check_frozen", (s, a) =>
         {
             Fz(a.O);
@@ -1291,6 +1343,9 @@ public static partial class RT
             return Nil;
         });
         DA(prim, "answers?", 2, 2, (s, b, a) => Answers(a[0], ((RSymbol)a[1].O).Name));
+        DA(prim, "same", 2, 2, (s, b, a) => Same(a[0], a[1])); // equal?, which an object can have of its own
+        // whether == can say that it isn't equal to itself
+        D1(prim, "own_equal?", (s, a) => a.O is RObject || a.IsFlo && double.IsNaN(a.D));
         DA(prim, "cmp", 3, 3, (s, b, a) => (long)SortResult(a[0], a[1], a[2]));
         DA(prim, "random", 2, 2, (s, b, a) => DrawBelow(a[1].N, a[0]));
         NilO.Class = CNil;
@@ -1420,7 +1475,8 @@ public static partial class RT
         D1(CNil, "=~", (s, a) => Nil);
         D1(K, "eql?", (s, a) =>
             s.O is RObject ? Same(s, a)
-            : s.O == null || s.IsFlo || a.O == null || a.IsFlo ? Eql(s, a)
+            : s.IsFlo ? a.IsFlo && s.D == a.D // NaN isn't eql? to itself, but an element that is NaN is found
+            : s.O == null || a.O == null || a.IsFlo ? Eql(s, a)
             : BuiltinEql(s, a)
         );
         D1(K, "<=>", (s, a) => Eq(s, a) ? 0L : Nil);
@@ -1429,10 +1485,12 @@ public static partial class RT
         D1(K, "kind_of?", isa);
         D1(K, "instance_of?", (s, a) => ClassOf(s).Real() == a.O);
         Def(K, "respond_to?", new Scoped(1, 2, (active, s, b, a) =>
-            MethDefIn(s, Str(a[0]), a.Length > 1 && Truthy(a[1]), active)
-            || ClassOf(s).Find("respond_to_missing?") is { } m
-                && Truthy(m.CallN(s, null, [a[0], false]))
-        ));
+        {
+            var name = Str(a[0]);
+            bool all = a.Length > 1 && Truthy(a[1]);
+            return MethDefIn(s, name, all, active)
+                || ClassOf(s).Find("respond_to_missing?") is { } m && Truthy(m.CallN(s, null, [RSymbol.Get(name), all]));
+        }));
         D1(K, "instance_variable_get", (s, a) => IvAt(s, IvName(s, a)));
         DN(K, "instance_variable_set", (s, b, a) =>
         {
@@ -1956,6 +2014,7 @@ public static partial class RT
         }
         DefineCopying();
         Def(CComparable, "==", new ComparableEqual());
+        Def(CComparable, "between?", new Between());
         DN(CKernel, "respond_to_missing?", (s, b, a) => false);
         D1(CKernel, "initialize_copy", (s, a) =>
             ClassOf(s).Real() == ClassOf(a).Real()

@@ -82,7 +82,7 @@ public static partial class RT
     public static System.Reflection.Module Prelude;
 
     static bool IsOfPrelude(Proc block) =>
-        block is PackedBlock || (Prelude != null ? block.GetType().Module == Prelude : Backtrace.Find(block.GetType()) is { Builtin: true });
+        block is PackedBlock or GatheringBlock || (Prelude != null ? block.GetType().Module == Prelude : Backtrace.Find(block.GetType()) is { Builtin: true });
 
     /// <summary>The cell that a block has to use, given that of the method around it.</summary>
     [CompiledCode(14), MethodImpl(256)]

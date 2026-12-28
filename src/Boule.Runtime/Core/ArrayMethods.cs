@@ -102,13 +102,13 @@ public static partial class RT
     internal static bool IsElement(Value v, Value a) =>
         v.O == null && a.O == null && !BopRedef ? v.N == a.N // two integers are equal only when identical
         : v.O == TrueO || v.O == FalseO || v.O == NilO || v.O is RSymbol ? v.O == a.O
-        : v.O == a.O && v.IsFlo && !BopRedef ? v.D == a.D
+        : v.O == a.O && v.IsFlo && !BopRedef ? v.D == a.D || v.N == a.N // an identical NaN is found, as in CRuby
         : ElementEq(v, a);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     static bool ElementEq(Value v, Value a)
     {
-        if (Same(v, a) && !v.IsFlo)
+        if (Same(v, a))
             return true;
         if (v.O is RString s && a.O is RString t && s.Class == CString && !OwnEq)
             return StrEq(s, t);
@@ -120,10 +120,11 @@ public static partial class RT
 
     static readonly Site ownEq = new() { Name = "==", Fcall = true };
 
+    /// <summary>Whether v.eql? one of the elements.</summary>
     static bool HasEql(RArray a, Value v)
     {
         for (int i = 0; a.TryGet(i, out var x); i++)
-            if (Eql(x, v))
+            if (Eql(v, x))
                 return true;
         return false;
     }
@@ -303,14 +304,15 @@ public static partial class RT
                 foreach (var x in places)
                     if (x.O is RRange r)
                     {
-                        if (RangeOf(r, len) is not { } q)
-                            continue;
-                        long end = r.B.IsNil ? len - 1 : r.B.N;
+                        long start = r.A.N,
+                            end = r.B.IsNil ? len - 1 : r.B.N;
+                        if (start < 0 && (start += len) < 0)
+                            throw Err(CRangeError, $"{Inspect(x)} out of range");
                         if (end < 0)
                             end += len;
                         if (r.Ex)
                             end--;
-                        for (long i = q.Start; i <= end; i++)
+                        for (long i = start; i <= end; i++)
                             o.Push(arr.Get(i));
                     }
                     else
@@ -323,9 +325,8 @@ public static partial class RT
             var v = Ar(s).Get(ToLong(a[0]));
             if (a.Length == 1 || v.IsNil)
                 return v;
-            return Responds(v, "dig")
-                ? Send(v, "dig", a[1..])
-                : throw Err(CTypeError, $"{Named(v)} does not have #dig method");
+            return CallIfAnswers(v, "dig", a[1..])
+                ?? throw Err(CTypeError, $"{Named(v)} does not have #dig method");
         });
         F0 size = s => (long)Ar(s).Count;
         D0(c, "length", size);
@@ -342,7 +343,7 @@ public static partial class RT
             D1(c, n, (s, a) =>
             {
                 foreach (var x in Copy(Ar(s)))
-                    if (TryAry(x) is { } p && p.TryGet(k, out var v) && Eq(v, a))
+                    if (TryAry(x) is { } p && p.TryGet(k, out var v) && (Same(v, a) || Eq(v, a)))
                         return p;
                 return Nil;
             });
@@ -351,7 +352,7 @@ public static partial class RT
         D0(c, "deconstruct", s => s);
         D0(c, "hash", s => (long)BuiltinHash(s));
         foreach (var n in new[] { "inspect", "to_s" })
-            D0(c, n, s => Ar(s).Count == 0 ? AsciiStr("[]") : V(BuiltinInspect(s)));
+            D0(c, n, s => InspectContainer(s));
 
         // ---- adding and removing
         D1(c, "<<", (s, a) =>

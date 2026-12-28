@@ -216,9 +216,10 @@ public static partial class RT
     {
         if (generator.IsNil)
             return (long)DefaultRandom.UpTo((ulong)(n - 1));
-        if (!Responds(generator, "rand"))
-            throw NoConversion(generator, "Random");
-        long r = ToLong(Send(generator, "rand", n));
+        var rand = ClassOf(generator).Find("rand");
+        if (rand is not { V: Vis.Public })
+            rand = MissingOr(generator, "rand", false, rand);
+        long r = ToLong(rand.CallN(generator, null, [n]));
         return r >= 0 && r < n
             ? r
             : throw Err(CRangeError, $"random number too {(r < 0 ? "small" : "big")} {r}");
