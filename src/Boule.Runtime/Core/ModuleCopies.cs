@@ -72,7 +72,7 @@ public static partial class RT
         RClass[] included,
             prepended;
         lock (from.M)
-            (included, prepended) = ([.. from.Inc], [.. from.Pre]);
+            (included, prepended) = (from.Inc.All, from.Pre.All);
         foreach (var m in included)
             Mix(to, to.Inc, m);
         to.Included = from.Included;

@@ -453,7 +453,7 @@ public class RClass : RObject
     internal bool Unasked;
     public readonly MemberTable<Code> M = new();
     public readonly MemberTable<Value> K = new();
-    public List<RClass> Inc = new(),
+    public readonly Mixins Inc = new(),
         Pre = new();
 
     /// <summary>
@@ -466,9 +466,10 @@ public class RClass : RObject
     internal string VisibilityCalled;
 
     // these are changed only while M is locked, as are Inc and Pre
-    public RClass[] Anc;
-    HashSet<RClass> manyAnc; // the same, only if there are many: .NET classes with their interfaces
-    public int CacheEpoch;
+    RClass[] ancestors;
+    HashSet<RClass> manyAncestors; // the same, only if there are many: .NET classes with their interfaces
+    int ancestorsEpoch,
+        cacheEpoch;
 
     /// <summary>How many slots new objects have room for.</summary>
     internal readonly SlotEstimate Room = new();
@@ -565,31 +566,31 @@ public class RClass : RObject
 
     public RClass[] Ancestors()
     {
-        if (Volatile.Read(ref CacheEpoch) == MethodEpoch && Anc != null)
-            return Anc;
+        if (Volatile.Read(ref ancestorsEpoch) == AncestorsEpoch)
+            return ancestors;
         lock (M)
         {
-            if (CacheEpoch != MethodEpoch || Anc == null)
-                Sync();
-            return Anc;
+            if (ancestorsEpoch != AncestorsEpoch)
+                FindAncestors();
+            return ancestors;
         }
     }
 
     /// <summary>Where a constant is looked for: first in the class or module itself, even before what is prepended to it.</summary>
     public RClass[] ForConstants() => Pre.Count == 0 ? Ancestors() : [this, .. Ancestors()];
 
-    void Sync()
+    void FindAncestors()
     {
-        int epoch = MethodEpoch; // a change from now on makes this stale again
+        int epoch = Volatile.Read(ref AncestorsEpoch); // a change from now on makes this stale again
         var l = new List<RClass>();
-        bool repeats = this is not Refinement && Super is { Repeats: true };
         // alias, private and instance_methods in a refinement also see the methods of what it refines
         var sup = (this is Refinement r ? r.Target : Super)?.Ancestors() ?? [];
+        bool repeats = this is not Refinement && Super is { Repeats: true }; // after Ancestors, which finds that out
         // each goes in front of those before it, except for what it shares with them
-        void AddMods(List<RClass> mods, bool prepended)
+        void AddMods(Mixins mods, bool prepended)
         {
             int start = l.Count;
-            foreach (var m in mods)
+            foreach (var m in mods.All)
             {
                 int at = start;
                 RClass[] own = null;
@@ -613,10 +614,9 @@ public class RClass : RObject
         AddMods(Inc, false);
         l.AddRange(sup);
         Repeats = repeats;
-        manyAnc = l.Count > 8 ? [.. l] : null;
-        Anc = l.ToArray();
-        Cache.Clear();
-        Volatile.Write(ref CacheEpoch, epoch);
+        manyAncestors = l.Count > 8 ? [.. l] : null;
+        ancestors = l.ToArray();
+        Volatile.Write(ref ancestorsEpoch, epoch);
     }
 
     /// <summary>The method that the class itself has. Copies made by private and the like are brought up to date.</summary>
@@ -659,11 +659,15 @@ public class RClass : RObject
         int epoch;
         lock (M)
         {
-            if (CacheEpoch != MethodEpoch || Anc == null)
-                Sync();
+            epoch = Volatile.Read(ref MethodEpoch); // before the ancestors, which change first
+            if (cacheEpoch != epoch)
+            {
+                Cache.Clear();
+                cacheEpoch = epoch;
+            }
             if (Cache.TryGetValue(n, out var c))
                 return c;
-            foreach (var a in Anc)
+            foreach (var a in Ancestors())
                 if (a.M.TryGetValue(n, out c))
                 {
                     found = a;
@@ -671,7 +675,6 @@ public class RClass : RObject
                 }
             if (c is not { Follows: true })
                 return Cache[n] = c is Undef ? null : c;
-            epoch = CacheEpoch;
         }
         // Without the lock: this looks at other classes, among them Object for a module that Object includes, and a thread that
         // looks for a method of Object locks the two the other way round
@@ -680,7 +683,7 @@ public class RClass : RObject
         if (copy is Undef)
             copy = null;
         lock (M)
-            if (CacheEpoch == epoch)
+            if (cacheEpoch == epoch)
                 Cache[n] = copy;
         return copy;
     }
@@ -720,7 +723,7 @@ public class RClass : RObject
         if (c == this)
             return true;
         var all = Ancestors();
-        if (manyAnc is { } many)
+        if (manyAncestors is { } many)
             return many.Contains(c);
         foreach (var a in all)
             if (a == c)
@@ -2551,6 +2554,10 @@ public static partial class RT
         [CompiledCode(1), MethodImpl(256)]
         get => new(NilO);
     }
+
+    /// <summary>Goes up when a class or module gets another one among its ancestors. They change much more rarely than the methods.</summary>
+    public static int AncestorsEpoch = 1;
+
     public static int MethodEpoch = 1,
         ConstEpoch = 1;
     public static bool BopRedef,
@@ -3725,6 +3732,8 @@ public static partial class RT
     {
         lock (sites)
         {
+            if (n == null)
+                Interlocked.Increment(ref AncestorsEpoch); // first, or Find could keep what it found with the old ones
             Interlocked.Increment(ref MethodEpoch);
             if (n == null)
                 foreach (var l in sites.Values)

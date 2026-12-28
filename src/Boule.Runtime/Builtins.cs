@@ -8,7 +8,7 @@ namespace Boule.Runtime;
 
 public static partial class RT
 {
-    static void Mix(RClass into, List<RClass> list, RClass module)
+    static void Mix(RClass into, Mixins list, RClass module)
     {
         lock (into.M)
             list.Add(module);
@@ -33,7 +33,7 @@ public static partial class RT
         lock (into.M)
         {
             if (into.Inc.Count > 0) // what is there already stays there
-                into.Included = into.Inc.Distinct().ToDictionary(m => m, m => (into.Included?.GetValueOrDefault(m) ?? []).Union(m.Ancestors().Intersect(own)).ToArray());
+                into.Included = into.Inc.All.Distinct().ToDictionary(m => m, m => (into.Included?.GetValueOrDefault(m) ?? []).Union(m.Ancestors().Intersect(own)).ToArray());
             into.Pre.Add(module);
         }
     }
