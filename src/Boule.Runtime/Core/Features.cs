@@ -503,9 +503,12 @@ public static partial class RT
         foreach (var (n, m) in Sing(Main).M)
             Def(own, n, m.Clone());
         foreach (var n in new[] { "include", "public", "private" })
+        {
             DN(own, n, (s, b, a) => Send(wrap, n, a));
+            own.M[n].V = Vis.Private;
+        }
         own.Inc.AddRange(Sing(Main).Inc);
-        Mix(own, own.Inc, wrap);
+        Include(own, wrap);
         Invalidate(null);
         code.Cref = new Cref(wrap, null);
         code.DefTarget = wrap;

@@ -14,6 +14,30 @@ public static partial class RT
             list.Add(module);
     }
 
+    static void Include(RClass into, RClass module)
+    {
+        var (all, before) = (module.Ancestors(), into.Ancestors());
+        var added = all.Any(before.Contains) ? [.. all.Except(before)] : all;
+        lock (into.M)
+        {
+            into.Included = new(into.Included ?? []) { [module] = added };
+            into.Inc.Add(module);
+        }
+    }
+
+    static void Prepend(RClass into, RClass module)
+    {
+        var all = into.Ancestors();
+        var above = into.Super?.Ancestors() ?? [];
+        var own = all.AsSpan(Array.IndexOf(all, into))[..^above.Length].ToArray();
+        lock (into.M)
+        {
+            if (into.Inc.Count > 0) // what is there already stays there
+                into.Included = into.Inc.Distinct().ToDictionary(m => m, m => (into.Included?.GetValueOrDefault(m) ?? []).Union(m.Ancestors().Intersect(own)).ToArray());
+            into.Pre.Add(module);
+        }
+    }
+
     static Value SetClassVisibility(Value module, Value[] names, Vis visibility)
     {
         var c = Sing(module);
@@ -959,7 +983,19 @@ public static partial class RT
         c.Find(n) ?? (c.IsMod ? CObject.Find(n) : null) ?? throw NoMethodToChange(c, n, undefining);
 
     static RubyError NoMethodToChange(RClass c, string n, bool undefining = false) =>
-        NameErr($"undefined method '{n}' for {(c.IsMod ? "module" : "class")} '{Inspect(c)}'", c, undefining ? V(n) : RSymbol.Get(n));
+        NameErr(
+            $"undefined method '{n}' for {(c.IsMod ? "module" : "class")} '{Inspect(undefining && c is { IsSing: true, Attached: RClass own } ? own : c)}'",
+            c,
+            undefining ? V(n) : RSymbol.Get(n)
+        );
+
+    /// <summary>The name in a Symbol, a String or what has to_str, for something new. Other than Str it raises an error if the bytes are no text.</summary>
+    static string AsName(Value name)
+    {
+        if (name.O is not RSymbol)
+            name = ToSymbol(ToStr(name));
+        return Str(name);
+    }
 
     static void SetVisibility(RClass c, string n, Vis v)
     {
@@ -1545,6 +1581,8 @@ public static partial class RT
         var M = CModule;
         Def(CClass, "new", new New());
         D0(CClass, "allocate", s => Alloc((RClass)s.O));
+        Def(Sing(CModule), "allocate", new Undef());
+        D0(Sing(CClass), "allocate", s => Alloc((RClass)s.O));
         D0(CClass, "subclasses", s => new RArray(((RClass)s.O).Subclasses().Select(c => (Value)c).ToArray()));
         D0(CClass, "attached_object", s =>
             ((RClass)s.O) is { IsSing: true } c ? new Value(c.Attached) : throw Err(CTypeError, $"'{Inspect(s)}' is not a singleton class")
@@ -1552,7 +1590,9 @@ public static partial class RT
         D0(CClass, "superclass", s =>
         {
             var c = ((RClass)s.O).Super;
-            return c == null ? Nil : c;
+            return c != null ? c
+                : s.O == CBasic ? Nil
+                : throw Err(CTypeError, "uninitialized class");
         });
         DN(Sing(CClass), "new", (s, b, a) =>
         {
@@ -1586,7 +1626,7 @@ public static partial class RT
             return Nil;
         }
         DN(M, "initialize", Prepare);
-        D0(M, "name", s => ((RClass)s.O).Name is { } n ? V(n) : Nil);
+        D0(M, "name", s => ((RClass)s.O).NameValue);
         F0 cs = s => V(((RClass)s.O).Label);
         D0(M, "to_s", cs);
         D0(M, "inspect", cs);
@@ -1606,7 +1646,18 @@ public static partial class RT
             ((RClass)s.O).Ancestors().Select(c => (Value)c).ToArray()
         ));
         DefineMixing();
-        D1(M, "include?", (s, a) => s.O != a.O && ((RClass)s.O).Is((RClass)a.O));
+        D1(M, "<=>", (s, a) =>
+            s.O == a.O ? 0
+            : a.O is not RClass other ? Nil
+            : ((RClass)s.O).Is(other) ? -1
+            : other.Is((RClass)s.O) ? 1
+            : Nil
+        );
+        D1(M, "include?", (s, a) =>
+        {
+            OnlyModule(a);
+            return s.O != a.O && ((RClass)s.O).Is((RClass)a.O);
+        });
         DefineAttributes();
         DA(M, "define_method", 1, 2, (s, b, a) => DefineMethod((RClass)s.O, b, a));
         foreach (
@@ -1620,6 +1671,8 @@ public static partial class RT
             DN(M, n, (s, b, a) =>
             {
                 var c = (RClass)s.O;
+                if (a.Length == 0)
+                    c.VisibilityCalled = n;
                 foreach (var x in a)
                 foreach (var y in ToA(x).ToArray())
                 {
@@ -1631,7 +1684,7 @@ public static partial class RT
         foreach (var n in new[] { "private", "public", "protected" })
             M.M[n].V = Vis.Private;
         DN(Sing(CModule), "nesting", (s, b, a) => new RArray());
-        DN(M, "module_exec", (s, b, a) => InClass((RClass)s.O, b, a));
+        DN(M, "module_exec", (s, b, a) => InClass((RClass)s.O, b ?? throw Err(CLocalJump, "no block given"), a));
         DefineRefinements();
         DN(CObject, "private", (s, b, a) => Nil);
         CObject.M["private"].Owner = CObject;
@@ -1640,6 +1693,10 @@ public static partial class RT
         DN(M, "public_class_method", (s, b, a) => SetClassVisibility(s, a, Vis.Public));
         DN(M, "module_function", (s, b, a) =>
         {
+            if (s.O is not RClass { IsMod: true })
+                throw Err(CTypeError, "module_function must be called for modules");
+            if (a.Length == 0)
+                ((RClass)s.O).VisibilityCalled = "module_function";
             foreach (var x in a is [{ O: RArray list }] ? list.ToArray() : a)
             {
                 ModuleFunction((RClass)s.O, Str(x));
@@ -1657,8 +1714,9 @@ public static partial class RT
         DN(Sing(Main), "define_method", (s, b, a) => DefineMethod(CObject, b, a));
         DA(M, "alias_method", 2, 2, (s, b, a) =>
         {
-            Alias((RClass)s.O, Str(a[0]), Str(a[1]));
-            return RSymbol.Get(Str(a[0]));
+            var name = AsName(a[0]);
+            Alias((RClass)s.O, name, Str(a[1]));
+            return RSymbol.Get(name);
         });
         DN(M, "remove_method", (s, b, a) =>
         {
@@ -1692,7 +1750,7 @@ public static partial class RT
                 : a.Length > 0 ? throw ArgErr(a.Length, 0)
                 : ClsEval((RClass)s.O, b)
             ));
-        DN(M, "class_exec", (s, b, a) => InClass((RClass)s.O, b, a));
+        DN(M, "class_exec", (s, b, a) => InClass((RClass)s.O, b ?? throw Err(CLocalJump, "no block given"), a));
         // Exception
         var X = CException;
         DA(X, "initialize", 0, 1, (s, b, a) =>

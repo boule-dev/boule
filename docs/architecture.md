@@ -133,6 +133,11 @@ Every method and block becomes a sealed class that overrides `Call0..3/CallN` **
   nanosecond. A body with only operators, variables and literals (`OnlyBasics`), such as `{ |x| s += x }`, checks only where an
   operator turns out to be a method.
 
+- A module can be among the ancestors of a class more than once, as in CRuby: `RClass.Included` notes what each `include` added, because later changes of a
+  superclass do not take that away. CRuby changes the ancestors of all classes that have a module at the moment when that module gets another one. Boule computes
+  them again from the lists of each class and module, which gives another order or one place less if a module changes after it was included, and what it
+  gets is among the ancestors already. Constants are looked for in the class itself first: `RClass.ForConstants`. `super` finds the method again in the next place of the module, as a copy with another `Code.Repeat`.
+- `const_set` and `autoload` want to know where they are called: `RT.CallFrom` notes that just before the call, and `RT.TakeCall` reads it. Through `send` it walks the stack instead.
 - What `parameters` and `source_location` answer is a `Signature`. In-memory code keeps it with its `FrameInfo`, saved code in a
   `RubySignatureAttribute`. A method that has not run yet need not be compiled for it: its `LazyUnit` knows. Methods that Boule comes with
   have none and tell only how many arguments they take, as C functions do in CRuby; `RT.builtInParameters` lists the few that say more.

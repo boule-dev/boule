@@ -8,6 +8,7 @@ sealed class Autoload(string path) : RBasic
 {
     public readonly string Path = path;
     public Value? Defined; // by the file, which is still running
+    public string Place; // where the file did that
 }
 
 /// <summary>autoload. All that looks for a constant in one class goes through TryOwnConst, HasOwnConst or PeekOwnConst.</summary>
@@ -128,7 +129,8 @@ public static partial class RT
     static bool IsStill(RClass c, string n, Autoload a) => c.K.TryGetValue(n, out var now) && now.O == a;
 
     /// <summary>Sets a constant, for which there may be an autoload.</summary>
-    static void SetOwnConst(RClass c, string n, Value v)
+    /// <param name="place">Where that is, "file:line".</param>
+    static void SetOwnConst(RClass c, string n, Value v, string place)
     {
         if (c.K.TryGetValue(n, out var old) && old.O is Autoload a && StateOf(a, out var by) == AutoloadState.Running)
         {
@@ -137,10 +139,13 @@ public static partial class RT
                 Interlocked.Increment(ref undisclosed);
                 by.Defined.Add((c, n, a));
             }
-            a.Defined = v;
+            (a.Place, a.Defined) = (place, v);
         }
         else
+        {
             c.K[n] = v;
+            c.Constants[n] = InfoAt(c, n, place);
+        }
         Interlocked.Increment(ref ConstEpoch);
     }
 
@@ -153,7 +158,10 @@ public static partial class RT
                 if (done || !file.ByAutoload)
                 {
                     if (IsStill(c, n, a))
+                    {
                         c.K[n] = a.Defined.Value;
+                        c.Constants[n] = InfoAt(c, n, a.Place);
+                    }
                 }
                 else
                     a.Defined = null;
@@ -167,14 +175,21 @@ public static partial class RT
         DA(CModule, "autoload", 2, 2, (s, b, a) => SetAutoload((RClass)s.O, a));
         DA(CModule, "autoload?", 1, 2, (s, b, a) => AutoloadPath((RClass)s.O, a));
         // at the top level and in methods
-        DA(CKernel, "autoload", 2, 2, (s, b, a) => SetAutoload(ClassOf(s).Real(), a));
-        DA(CKernel, "autoload?", 1, 2, (s, b, a) => AutoloadPath(ClassOf(s).Real(), a));
-        DA(Sing(CKernel), "autoload", 2, 2, (s, b, a) => SetAutoload(CObject, a));
-        DA(Sing(CKernel), "autoload?", 1, 2, (s, b, a) => AutoloadPath(CObject, a));
+        DA(CKernel, "autoload", 2, 2, (s, b, a) => SetAutoload(null, a));
+        DA(CKernel, "autoload?", 1, 2, (s, b, a) => AutoloadPath(ClassAround(TakeCall(out _)), a));
     }
 
+    /// <summary>The class or module that some code is in.</summary>
+    static RClass ClassAround(Code from) =>
+        // the body can be a block, which does not count for looking up constants
+        (from?.Body is { IsBody: true, DefTarget: { } made } ? made : from?.Cref?.C ?? CObject).Real();
+
+    /// <param name="c">Null for the one around the call.</param>
     static Value SetAutoload(RClass c, Value[] a)
     {
+        var from = TakeCall(out var place);
+        c ??= ClassAround(from);
+        Changing(c);
         var n = Str(a[0]);
         if (!StartsWithUpper(n))
             throw Err(CNameError, "autoload must be constant name: " + n);
@@ -186,6 +201,8 @@ public static partial class RT
             if (c.K.TryGetValue(n, out var old) && old.O is not Autoload)
                 return Nil;
             c.K[n] = new Autoload(path);
+            c.Constants ??= new();
+            c.Constants[n] = InfoAt(c, n, place);
         }
         Interlocked.Increment(ref ConstEpoch);
         TellConstant(c, n);
