@@ -1,0 +1,52 @@
+### array_ends_random
+# a queue, a stack at the front, and everything between; the elements at both ends and inside have to be right after each step
+r = Random.new(5)
+def sum(a) = a.each_with_index.sum { |x, i| x.to_i * (i + 1) } % 1_000_003
+6.times do |round|
+  a = (0...[0, 1, 3, 20, 100, 1000][round]).to_a
+  n = 1000
+  log = []
+  3000.times do |step|
+    v = n += 1
+    got = case r.rand(round.odd? ? 16 : 24)
+          when 0, 1 then a.shift
+          when 2, 3 then a.unshift(v).size
+          when 4, 5, 6 then a.push(v).size
+          when 7 then a.pop
+          when 8 then a.shift(r.rand(5))
+          when 9 then a.unshift(v, v + 1, v + 2).size
+          when 10 then a.insert(r.rand(a.size + 1), v).size
+          when 11 then a.delete_at(r.rand(a.size + 1))
+          when 12 then a[0, r.rand(3)] = [v] * r.rand(4); a.size
+          when 13 then a.slice!(r.rand(3), 2)
+          when 14 then i = r.rand(a.size + 6); a[i] = v; a.size
+          when 15 then a.concat([v, v]).size
+          when 16, 17, 18 then a.shift(2)
+          when 19 then a.rotate!(3).size
+          when 20 then a.delete(a[1])
+          when 21 then a.fill(v, a.size / 2, 2).size
+          when 22 then a.reverse!.size
+          else a.pop(3)
+          end
+    log << got << a[0] << a[-1] << a[a.size / 2] << a.size
+    log << sum(a) if step % 50 == 0
+  end
+  p round, a.size, a.first(5), a.last(5), log.hash == log.dup.hash, log.flatten.compact.each_slice(400).map { |s| s.sum % 100_003 }
+end
+### array_ends_patterns
+q = []; 5000.times { |i| q << i; q << -i; q.shift }; p q.size, q[0], q[-1], q.sum
+q = (1..10).to_a; 5000.times { |i| q << q.shift }; p q
+q = (1..10).to_a; 5000.times { |i| q.unshift(q.pop) }; p q
+q = []; 5000.times { |i| i.odd? ? q.unshift(i) : q.push(i) }; p q.size, q.first(3), q.last(3), q[2499..2501]
+q = []; 5000.times { |i| q.unshift(i) }; p q.size, q[0], q[4999]; 4999.times { q.shift }; p q; q.shift; p q, q.shift; q << 1; p q
+a = [1, 2, 3, 4]; a.shift; a.unshift(9); p a, a.dup, a + [1], a.hash == [9, 2, 3, 4].hash, a == [9, 2, 3, 4], a <=> [9, 2, 3], a.sort, a.pack("C*"), a.index(3), a.include?(1), a.each_slice(2).to_a, a.map { _1 * 2 }, a.each_with_index.to_a
+a.shift; x, y = a; p x, y, [*a, 0], a.values_at(0, 1, 5, -1, -4), a.first, a.last, a[1..], a[-3, 2], a[3], a[-4], (a.fetch(3) rescue $!.message)
+a.shift; a[5] = 1; p a; a.shift(2); a[-1] = 7; p a; (a[-9] = 1) rescue p $!.message
+a = [1, 2, 3]; a.shift; a.each { |v| a.shift if v == 2; p v }; p a
+a = (1..6).to_a; a.shift(2); a.sort! { |m, n| n <=> m }; p a; a.shift; a.map! { _1 + 1 }; p a; a.shift; a.select!(&:even?); p a; a.freeze; p((a.shift rescue $!.message), (a.unshift(1) rescue $!.message), a.unshift.equal?(a)) rescue p $!.message
+a = [1, 2, 3, 4, 5]; a.shift; a.swap rescue p $!.class; a[0], a[1] = a[1], a[0]; p a, a.shuffle!(random: Random.new(1)).size, a.uniq!, a.flatten!, a.compact!, Marshal.load(Marshal.dump(a)) == a
+### array_ends_in_threads
+q = (0...100).to_a
+threads = 4.times.map { |t| Thread.new { 5000.times { |i| case (i + t) % 4 when 0 then q.push(q.shift || 0) when 1 then q.unshift(q.pop || 0) when 2 then q[i % 50] else q.first(3) end } } }
+threads.each(&:join)
+p q.size, q.compact.size, q.sort == (0...100).to_a
