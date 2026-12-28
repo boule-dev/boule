@@ -176,6 +176,8 @@ public static class PackedGems
         {
             var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
             parent = data == "" ? null : Path.Combine(data, "boule", "gems");
+            if (parent != null && !IsSafe(parent, name))
+                parent = null;
         }
         if (parent != null)
         {
@@ -213,6 +215,20 @@ public static class PackedGems
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         };
         return temporary;
+    }
+
+    /// <summary>
+    /// Whether nobody else can have put something there. With sudo, HOME can still be that of the user, whose files root must not load. What root has
+    /// unpacked is fine for all, as in a container that is made by root.
+    /// </summary>
+    static bool IsSafe(string parent, string name)
+    {
+        var place = Path.Combine(parent, name);
+        if (Directory.Exists(place) && !RT.IsOwn(place) && !RT.IsOfRoot(place))
+            return false;
+        while (parent != null && !Directory.Exists(parent))
+            parent = Path.GetDirectoryName(parent);
+        return parent != null && (RT.IsOwn(parent) || RT.IsOfRoot(parent));
     }
 
     static void Write(string directory, Func<Stream> files)
