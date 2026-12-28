@@ -35,7 +35,7 @@ public sealed class BlockParameterNode : Node { public string @name; public over
 public sealed class BlockParametersNode : Node { public Node @parameters; public Node[] @locals; public override void Kids(System.Action<Node> f){ if(@parameters!=null) f(@parameters); foreach(var x in @locals) f(x); } }
 public sealed class BreakNode : Node { public Node @arguments; public override void Kids(System.Action<Node> f){ if(@arguments!=null) f(@arguments); } }
 public sealed class CallAndWriteNode : Node { public Node @receiver; public string @read_name; public string @write_name; public Node @value; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@value!=null) f(@value); } }
-public sealed class CallNode : Node { public int MsgLine; public Node @receiver; public string @name; public Node @arguments; public Node @block; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@arguments!=null) f(@arguments); if(@block!=null) f(@block); } }
+public sealed class CallNode : Node { public int MsgLine,EndOfCall; public Node @receiver; public string @name; public Node @arguments; public Node @block; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@arguments!=null) f(@arguments); if(@block!=null) f(@block); } }
 public sealed class CallOperatorWriteNode : Node { public Node @receiver; public string @read_name; public string @write_name; public string @binary_operator; public Node @value; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@value!=null) f(@value); } }
 public sealed class CallOrWriteNode : Node { public Node @receiver; public string @read_name; public string @write_name; public Node @value; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); if(@value!=null) f(@value); } }
 public sealed class CallTargetNode : Node { public Node @receiver; public string @name; public override void Kids(System.Action<Node> f){ if(@receiver!=null) f(@receiver); } }
@@ -137,7 +137,7 @@ public sealed class PinnedExpressionNode : Node { public Node @expression; publi
 public sealed class PinnedVariableNode : Node { public Node @variable; public override void Kids(System.Action<Node> f){ if(@variable!=null) f(@variable); } }
 public sealed class PostExecutionNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
 public sealed class PreExecutionNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
-public sealed class ProgramNode : Node { public string[] @locals; public Node @statements; public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
+public sealed class ProgramNode : Node { public string[] @locals; public Node @statements; public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint; internal int[] LineStarts; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
 public sealed class RangeNode : Node { public Node @left; public Node @right; public override void Kids(System.Action<Node> f){ if(@left!=null) f(@left); if(@right!=null) f(@right); } }
 public sealed class RationalNode : Node { public BigInteger @numerator; public BigInteger @denominator; public override void Kids(System.Action<Node> f){ } }
 public sealed class RedoNode : Node {  public override void Kids(System.Action<Node> f){ } }
@@ -187,7 +187,7 @@ case 15: { var n=new BlockParameterNode(); Pos(n); n.Flags=U(); n.@name=C(); OLo
 case 16: { var n=new BlockParametersNode(); Pos(n); n.Flags=U(); n.@parameters=ON(); n.@locals=NA(); OLoc(); OLoc(); return n; }
 case 17: { var n=new BreakNode(); Pos(n); n.Flags=U(); n.@arguments=ON(); Loc(); return n; }
 case 18: { var n=new CallAndWriteNode(); Pos(n); n.Flags=U(); n.@receiver=ON(); OLoc(); OLoc(); n.@read_name=C(); n.@write_name=C(); Loc(); n.@value=N(); return n; }
-case 19: { var n=new CallNode(); Pos(n); n.Flags=U(); n.@receiver=ON(); OLoc(); n.@name=C(); n.MsgLine=LocLine(); OLoc(); n.@arguments=ON(); OLoc(); OLoc(); n.@block=ON(); return n; }
+case 19: { var n=new CallNode(); Pos(n); n.Flags=U(); n.@receiver=ON(); OLoc(); n.@name=C(); n.MsgLine=LocLine(out int message); OLoc(); n.@arguments=ON(); n.EndOfCall=EndOfCall(n,message); OLoc(); n.@block=ON(); return n; }
 case 20: { var n=new CallOperatorWriteNode(); Pos(n); n.Flags=U(); n.@receiver=ON(); OLoc(); OLoc(); n.@read_name=C(); n.@write_name=C(); n.@binary_operator=C(); Loc(); n.@value=N(); return n; }
 case 21: { var n=new CallOrWriteNode(); Pos(n); n.Flags=U(); n.@receiver=ON(); OLoc(); OLoc(); n.@read_name=C(); n.@write_name=C(); Loc(); n.@value=N(); return n; }
 case 22: { var n=new CallTargetNode(); Pos(n); n.Flags=U(); n.@receiver=N(); Loc(); n.@name=C(); Loc(); return n; }

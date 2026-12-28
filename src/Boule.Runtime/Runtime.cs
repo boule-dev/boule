@@ -1608,6 +1608,13 @@ public sealed class LazyCode(LazyUnit u) : Code
         return r = c;
     }
 
+    public override Code Clone()
+    {
+        var c = (LazyCode)base.Clone();
+        c.r = null; // what changes in the copy, such as its visibility, has to be in what it makes
+        return c;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => Real().CallN(s, b, a);
 
@@ -1690,7 +1697,7 @@ public sealed class ProcCall : MN
     }
 }
 
-public sealed class ProcMethod : MN
+public class ProcMethod : MN
 {
     Proc P;
 
@@ -1732,24 +1739,87 @@ public sealed class ProcMethod : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b) => Un(P.Call0(s, b));
+    public override Value Call0(Value s, Proc b)
+    {
+        return Un(P.Call0(s, b));
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x) => Un(P.Call1(s, b, x));
+    public override Value Call1(Value s, Proc b, Value x)
+    {
+        return Un(P.Call1(s, b, x));
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => Un(P.CallN(s, b, a));
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        return Un(P.CallN(s, b, a));
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override async Task<Value> ACall0(Value s, Proc b) => Un(await P.ACall0(s, b));
+    public override async Task<Value> ACall0(Value s, Proc b)
+    {
+        return Un(await P.ACall0(s, b));
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override async Task<Value> ACall1(Value s, Proc b, Value x) =>
-        Un(await P.ACall1(s, b, x));
+    public override async Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        return Un(await P.ACall1(s, b, x));
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
-        Un(await P.ACallN(s, b, a));
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        return Un(await P.ACallN(s, b, a));
+    }
+}
+
+/// <summary>One whose block the library `coverage` counts as a method.</summary>
+[StackTraceHidden]
+sealed class CountedProcMethod(Proc p) : ProcMethod(p)
+{
+    void Count()
+    {
+        if (CoveredFile.CountsMethods)
+            CoveredFile.CountBlock(this);
+    }
+
+    public override Value Call0(Value s, Proc b)
+    {
+        Count();
+        return base.Call0(s, b);
+    }
+
+    public override Value Call1(Value s, Proc b, Value x)
+    {
+        Count();
+        return base.Call1(s, b, x);
+    }
+
+    public override Value CallN(Value s, Proc b, Value[] a)
+    {
+        Count();
+        return base.CallN(s, b, a);
+    }
+
+    public override Task<Value> ACall0(Value s, Proc b)
+    {
+        Count();
+        return base.ACall0(s, b);
+    }
+
+    public override Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        Count();
+        return base.ACall1(s, b, x);
+    }
+
+    public override Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        Count();
+        return base.ACallN(s, b, a);
+    }
 }
 
 public sealed class AttrR : M0
@@ -2245,7 +2315,7 @@ public interface ICompilerHost
     Code CompileString(byte[] source, string encoding, string file, int line, bool refined = false);
     /// <param name="via">The method that was called to run it, as backtraces show it.</param>
     /// <param name="keep">The binding is to know the variables of the code afterwards.</param>
-    Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep);
+    Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep, out Value literal);
 
     /// <summary>The def that starts at a byte of the source, with calls that see refinements.</summary>
     LazyUnit CompileMethod(byte[] source, string file, int line, int start, string label);
@@ -2253,6 +2323,9 @@ public interface ICompilerHost
     /// <summary>The local variables that a node of a file can use, by Prism's number of that.</summary>
     /// <param name="ofProgram">The file is the program.</param>
     string[] VariablesAt(string file, int node, bool ofProgram);
+
+    /// <summary>The lines of a file that the library `coverage` would count.</summary>
+    IEnumerable<int> StatementsOf(string file);
 }
 
 public sealed class Scope
@@ -3153,16 +3226,17 @@ public static partial class RT
     {
         if (!keep)
         {
-            var code = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false);
+            var code = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false, out var only);
             TraceScript();
-            return code.Call0(b.Self, null);
+            return code != null ? code.Call0(b.Self, null) : only;
         }
         // From here until the new variables are there, no other thread can add any. The code itself runs without the lock
         Monitor.Enter(b.Lock);
         Proc p = null;
+        Value literal;
         try
         {
-            p = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, true);
+            p = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, true, out literal);
         }
         finally
         {
@@ -3170,7 +3244,7 @@ public static partial class RT
                 Monitor.Exit(b.Lock);
         }
         TraceScript();
-        return p.Call0(b.Self, null);
+        return p != null ? p.Call0(b.Self, null) : literal;
 
         void TraceScript()
         {
@@ -3651,6 +3725,8 @@ public static partial class RT
         c.M[n] = m;
         if (!Booted)
             return;
+        if (CoveredFile.NotesMethods)
+            CoveredFile.Note(m);
         if (hookNames.Contains(n))
             hooked = true;
         if (n == "detailed_message" && c != CException && m is not Undef) // it is to come after those that CRuby has from the start

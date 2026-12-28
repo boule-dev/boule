@@ -876,7 +876,24 @@ captured variables are there; in a file that calls `binding` on some receiver, t
 the `MatchCell`, too (`Compiler.KeepsAll`), because the block may well be from the same file. Blocks that become loops do not count, because nobody can ask
 them. In the other methods of such a file this costs speed: a `while` loop over two integers next to a block takes 8.9 ms instead of 0.9
 for a million rounds.
+Code that is only a literal, or an Array of them, is not compiled: `CompileEval` gives the value itself. Not while a TracePoint waits for lines. Data that was written as Ruby code has thousands of these.
 `it` and `_1` are in the scope's names too, but `Scope.IsImplicit` keeps them apart from variables.
+
+## Coverage
+
+`coverage` is in C# (`CoveredFile`), without a cost for programs that do not use it: a file that is loaded while `Coverage` is set up is compiled with calls that count, and not with
+the cache of compiled code. `Counting.cs` emits these, `CoveragePlan` says where.
+
+- The numbers for lines and branches depend on the instructions that CRuby compiles. A line counts if the first statement in it has an instruction of its own, a branch if CRuby
+  does not know at compile time where it goes. So `CoveragePlan` walks through the tree in the order of CRuby's `prism_compile.c` and imitates the labels, jumps and optimizations that matter. To check it,
+  compare many files with CRuby: for the 7,728 files of its sources, tests and libraries all branches and all but 2 of 483,621 lines were the same.
+- The code of `ensure` is there twice in CRuby, for the way out with and without an exception. What only the copy for exceptions has is in the result, but nothing counts it (`Never`).
+- The counters are arrays that the compiled code holds. After `Coverage.result` a file no longer counts, but its code stays.
+- Methods count with the class that CRuby would name: that of an alias, but not that of a copy that `private` has made in a subclass. `RT.Def` notes the methods that are defined while it is set up.
+- Blocks that count do not become loops, so that each round is seen.
+- What the block of a TracePoint does is not counted, as in CRuby.
+- Not measured: the Ruby files that come with Boule and code from DLLs, because they are compiled already.
+- One thing is different on purpose: `when true` in a `case` without a value counts the first line of its statements once. CRuby counts it twice.
 
 ## Start-up
 

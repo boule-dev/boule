@@ -631,3 +631,18 @@ TracePoint.new(:call, :return) { |t| p [t.event, t.lineno, t.binding.local_varia
 ### trace_names_in_euc
 eval("# encoding: euc-jp\ndef names\n  あ = 1\n  い = 2\n  p binding.local_variables.size\n  [1].each { あ += 1; い += 5 }\n  p あ, い\nend".encode("EUC-JP"))
 names
+### tracepoint_eval_of_literals
+seen = []
+trace = TracePoint.new(:line, :script_compiled) { |t| seen << [t.event, t.lineno] if t.path == "literal.rb" || t.event == :script_compiled }
+["nil", "5", ":a", "true", "[1, 2]", "[1, [:a, nil]]", "\n\n[1,\n 2]", "[]", "'a'", "1.5", "1 + 1", "[1, x = 2]"].each do |code|
+  seen.clear
+  trace.enable { eval(code, binding, "literal.rb", 10) }
+  puts "#{code.inspect} #{seen.inspect}"
+end
+seen.clear
+trace.enable do
+  "".instance_eval("5", "literal.rb", 3)
+  Object.class_eval(":b", "literal.rb", 4)
+  binding.eval("[1]", "literal.rb", 5)
+end
+p seen

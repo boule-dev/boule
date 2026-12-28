@@ -122,7 +122,7 @@ public sealed class Compiler
     internal bool Probes;
 
     /// <summary>For a method that is compiled again because a TracePoint asks for its lines or blocks.</summary>
-    internal Compiler WithProbes() => new() { File = File, enc = enc, mod = mod, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Probes = true };
+    internal Compiler WithProbes() => new() { File = File, enc = enc, mod = mod, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Counts = Counts, Probes = true };
 
     internal string enc = "UTF-8";
     BindObj B;
@@ -196,7 +196,7 @@ public sealed class Compiler
         if (file == Backtrace.MainFile)
             main = (src, wrap, encoding);
         string p = null;
-        if (cache != null && !WantsSymbols && !RT.WantsProbes)
+        if (cache != null && !WantsSymbols && !RT.WantsProbes && !CoveredFile.IsSetUp)
         {
             ulong h = 14695981039346656037;
             void Mix(ReadOnlySpan<byte> d)
@@ -244,12 +244,13 @@ public sealed class Compiler
                 KeepTopLevel(root);
         }
         ParseMs += w.Elapsed.TotalMilliseconds;
-        if (CompileWithSymbols(root, src, file) is { } withSymbols)
+        var counts = CoveragePlan.For(root, file);
+        if (counts == null && CompileWithSymbols(root, src, file) is { } withSymbols)
             return withSymbols;
         w.Restart();
         Code c;
         lock (typeof(Compiler))
-            c = Compile(root, file);
+            c = Compile(root, file, counts: counts);
         EmitMs += w.Elapsed.TotalMilliseconds;
         if (p != null && !root.HasWarned && root.Data < 0) // those have to be parsed every time
         {
@@ -410,6 +411,7 @@ public sealed class Compiler
             ScopedBlocks = ScopedBlocks,
             KeepsAll = KeepsAll,
             Probes = Probes,
+            Counts = Counts,
             save = save,
             pdb = pdb,
             exact = exact,
@@ -473,6 +475,9 @@ public sealed class Compiler
     /// <summary>The file asks blocks for their Binding, so all variables around its blocks have to live in an Env: RT.BindingOf.</summary>
     bool KeepsAll;
 
+    /// <summary>What to count for the library `coverage`, or null.</summary>
+    internal CoveragePlan Counts { get; private set; }
+
     internal bool IsRefined(Node scope) => Refined || refinedParts?.Contains(scope) == true;
     internal TypeBuilder TopT;
 
@@ -524,6 +529,7 @@ public sealed class Compiler
                 KeepsAll = from.KeepsAll,
                 variablesAt = from.variablesAt,
                 Probes = probes,
+                Counts = from.Counts,
             };
             var r = (Code)((Holder)c.Run(d)).O2;
             if (!refined && !from.ScopedBlocks && !probes)
@@ -533,16 +539,16 @@ public sealed class Compiler
         }
     }
 
-    public static Code Compile(Node root, string file, bool refined = false)
+    internal static Code Compile(Node root, string file, bool refined = false, CoveragePlan counts = null)
     {
-        var c = new Compiler { File = file, Refined = refined };
+        var c = new Compiler { File = file, Refined = refined, Counts = counts };
         return (Code)((Holder)c.Run(root)).O2;
     }
 
     /// <param name="keep">The binding is to know the variables of the code afterwards.</param>
     /// <param name="via">The method that was called to run it, as backtraces show it.</param>
     /// <param name="variablesAt">For FrameInfo</param>
-    public static Proc CompileEval(ProgramNode root, string file, BindObj b, string via, bool keep, Func<int, string[]> variablesAt = null)
+    internal static Proc CompileEval(ProgramNode root, string file, BindObj b, string via, bool keep, Func<int, string[]> variablesAt = null, CoveragePlan counts = null)
     {
         var c = new Compiler
         {
@@ -552,6 +558,7 @@ public sealed class Compiler
             via = via,
             keep = b.Extends = keep && root.locals.Length > 0,
             variablesAt = variablesAt,
+            Counts = counts,
         };
         return (Proc)((Holder)c.Run(root)).O2;
     }
@@ -1163,7 +1170,7 @@ public sealed class Compiler
     /// <summary>
     /// Not when stepping through the code in a debugger, or for TracePoint. The Binding of an eval and refinements need blocks that know their own state.
     /// </summary>
-    internal bool CanHaveLoops => B == null && !debug && !ScopedBlocks && !Probes;
+    internal bool CanHaveLoops => B == null && !debug && !ScopedBlocks && !Probes && Counts == null;
     static readonly Dictionary<Type, (FieldInfo, FieldInfo)> lv = new();
 
     void Walk(Node x, Scope s)
@@ -1852,9 +1859,9 @@ public sealed class Compiler
         // that of the body of a class is only for TracePoint
         var signature = File == FrameInfo.Prelude ? null : node switch
         {
-            DefNode def => new Signature(File, def.Line, WordsOf(def), def.LastLine),
-            BlockNode block => new Signature(File, block.Line, ParametersOf(prms), block.LastLine),
-            LambdaNode lambda => new Signature(File, lambda.OpenLine != 0 ? lambda.OpenLine : lambda.Line, ParametersOf(prms), lambda.LastLine),
+            DefNode def => new Signature(File, def.Line, WordsOf(def), def.LastLine) { Covered = Counts?.MethodOf(def) },
+            BlockNode block => new Signature(File, block.Line, ParametersOf(prms), block.LastLine) { Covered = Counts?.MethodOf(block) },
+            LambdaNode lambda => new Signature(File, lambda.OpenLine != 0 ? lambda.OpenLine : lambda.Line, ParametersOf(prms), lambda.LastLine) { Covered = Counts?.MethodOf(lambda) },
             ClassNode or ModuleNode or SingletonClassNode => new Signature(File, node.Line, "", LastLineOf(node)),
             _ => null,
         };
@@ -2695,6 +2702,7 @@ sealed partial class Fn
                 StL(bn, 0, t);
                 Fr(t);
             }
+            CountCall();
             TraceStart();
             redoL = g.DefineLabel();
             redoAt = cx.Count;
@@ -2979,6 +2987,7 @@ sealed partial class Fn
         g.Node = n?.Id ?? outer;
         if (n != null)
             Mark(n.Line, n);
+        Announce(n);
         if (C.Probes && n != null && HasNoCode(n))
             return;
         Probe(n);
@@ -2998,10 +3007,10 @@ sealed partial class Fn
                 S(x.statements);
                 break;
             case IfNode x when typed != null:
-                If(x.predicate, x.statements, x.subsequent);
+                If(x, x.predicate, x.statements, x.subsequent);
                 break;
             case UnlessNode x when typed != null:
-                If(x.predicate, x.else_clause, x.statements);
+                If(x, x.predicate, x.else_clause, x.statements);
                 break;
             case ParenthesesNode { body: { } x }:
                 S(x);
@@ -3018,6 +3027,7 @@ sealed partial class Fn
         }
         Arrive(n, Spot.After);
         g.Node = outer;
+        announced = null;
     }
 
     void Nope(Node n)
@@ -3071,6 +3081,9 @@ sealed partial class Fn
     {
         if (n != null)
             Mark(n.Line, n);
+        if (n != announced)
+            Count(n);
+        announced = null;
         Probe(n);
         switch (n)
         {
@@ -3372,10 +3385,10 @@ sealed partial class Fn
                 AttW(x, x.receiver, x.read_name, x.write_name, x.value, null, 2);
                 break;
             case IfNode x:
-                If(x.predicate, x.statements, x.subsequent, false);
+                If(x, x.predicate, x.statements, x.subsequent, false);
                 break;
             case UnlessNode x:
-                If(x.predicate, x.statements, x.else_clause, true);
+                If(x, x.predicate, x.statements, x.else_clause, true);
                 break;
             case ElseNode x:
                 E(x.statements);
@@ -3754,6 +3767,7 @@ sealed partial class Fn
                     {
                         var no = g.DefineLabel();
                         PatWhy(i.pattern, v, no, why);
+                        CountBranch(i, 0);
                         E(i.statements);
                         St(res);
                         g.Emit(Br, end);
@@ -3762,6 +3776,7 @@ sealed partial class Fn
                 }
                 if (none != null)
                     StorePlace(none.Kept.Value, kept);
+                CountBranch(x, 0);
                 if (x.else_clause != null)
                 {
                     E(x.else_clause);
@@ -5435,6 +5450,13 @@ sealed partial class Fn
     void Cond(Node n, Label no)
     {
         Probe(n);
+        Announce(n);
+        Condition(n, no);
+        announced = null;
+    }
+
+    void Condition(Node n, Label no)
+    {
         Arrive(n);
         if (typed is { IsTyped: true } && TypedCondition(n, no))
             return;
@@ -5530,28 +5552,32 @@ sealed partial class Fn
     }
 
     /// <summary>If nobody uses the value.</summary>
-    void If(Node p, Node then, Node otherwise)
+    void If(Node of, Node p, Node then, Node otherwise)
     {
         Label no = g.DefineLabel(),
             end = g.DefineLabel();
         Cond(p, no);
+        CountBranch(of, 0);
         S(then);
         g.Emit(Br, end);
         g.MarkLabel(no);
+        CountBranch(of, 1);
         S(otherwise);
         g.MarkLabel(end);
     }
 
-    void If(Node p, Node a, Node b, bool neg)
+    void If(Node of, Node p, Node a, Node b, bool neg)
     {
         var no = g.DefineLabel();
         var end = g.DefineLabel();
         var t = T();
         Cond(p, no);
+        CountBranch(of, 0);
         E(neg ? b : a);
         St(t);
         g.Emit(Br, end);
         g.MarkLabel(no);
+        CountBranch(of, 1);
         E(neg ? a : b);
         St(t);
         g.MarkLabel(end);
@@ -5587,6 +5613,7 @@ sealed partial class Fn
         g.MarkLabel(top);
         g.MarkLabel(c.Redo);
         R("Poll");
+        CountBranch(loop, 0);
         if (body != null)
             S(body);
         g.MarkLabel(c.Nxt);
@@ -5657,11 +5684,13 @@ sealed partial class Fn
             }
             g.Emit(Br, nx);
             g.MarkLabel(body);
+            CountBranch(w, 0);
             E(w.statements);
             St(res);
             g.Emit(Br, end);
             g.MarkLabel(nx);
         }
+        CountBranch(x, 0);
         E(x.else_clause);
         St(res);
         g.MarkLabel(end);
@@ -5992,18 +6021,18 @@ sealed partial class Fn
                 Check(x.arguments, no);
             Responds(from, x);
             g.Emit(Brfalse, no);
-            var value = ET(
-                new CallNode
-                {
-                    Line = x.Line,
-                    MsgLine = x.MsgLine,
-                    Flags = x.Flags,
-                    receiver = new HeldNode { Line = x.receiver.Line, Value = from },
-                    name = x.name,
-                    arguments = x.arguments,
-                    block = x.block,
-                }
-            );
+            var call = new CallNode
+            {
+                Line = x.Line,
+                MsgLine = x.MsgLine,
+                Flags = x.Flags,
+                receiver = new HeldNode { Line = x.receiver.Line, Value = from },
+                name = x.name,
+                arguments = x.arguments,
+                block = x.block,
+            };
+            C.Counts?.StandsFor(call, x);
+            var value = ET(call);
             Fr(from);
             return value;
         }
@@ -6795,6 +6824,7 @@ sealed partial class Fn
         int at = c.MsgLine != 0 ? c.MsgLine : c.Line; // operands may sit on other lines
         var av = (c.arguments as ArgumentsNode)?.arguments ?? [];
         bool plain = !av.Any(x => x is SplatNode or KeywordHashNode or ForwardingArgumentsNode);
+        var original = c;
         if (av.Length > 0 && av[^1] is ForwardingArgumentsNode && c.block == null)
             c = new CallNode
             {
@@ -7012,10 +7042,12 @@ sealed partial class Fn
             L(r);
             R("IsNil");
             g.Emit(Brfalse, go);
+            CountBranch(original, 1);
             Nl();
             St(res);
             g.Emit(Br, done);
             g.MarkLabel(go);
+            CountBranch(original, 0);
         }
         if (
             c is { receiver: ConstantReadNode { name: "Kernel" }, block: null, name: "__method__" or "__callee__" }
@@ -7335,7 +7367,7 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, string
 
     protected override Signature Signature =>
         compiler.File == FrameInfo.Prelude ? null
-        : signature ??= new(compiler.File, def.Line, Compiler.WordsOf(def), def.LastLine, probes ? Compiler.EventsIn(def) : null);
+        : signature ??= new(compiler.File, def.Line, Compiler.WordsOf(def), def.LastLine, probes ? Compiler.EventsIn(def) : null) { Covered = compiler.Counts?.MethodOf(def) };
 
     Signature signature;
 
@@ -7359,16 +7391,23 @@ public sealed class CompilerHost : ICompilerHost
 {
     public Code CompileFile(byte[] source, string file) => Compiler.CompileFile(source, file);
 
+    public IEnumerable<int> StatementsOf(string file)
+    {
+        var plan = CoveragePlan.Of(Loader.Parse(File.ReadAllBytes(file), file), 1);
+        return plan.Lines.Values.Concat(plan.Never).Distinct();
+    }
+
     public Code LibraryFile(string file) => Bootstrap.LibraryFile(file);
 
     public Code CompileString(byte[] source, string encoding, string file, int line, bool refined)
     {
         var root = Loader.Parse(source, file, line, [([], 0)], encoding: encoding, types: Compiler.ChecksTypes(file));
         CheckYields(root, source, file, false);
-        if (Compiler.CompileWithSymbols(root, source, file, line, refined) is { } withSymbols)
+        var counts = CoveragePlan.For(root, file, line, isEval: true);
+        if (counts == null && Compiler.CompileWithSymbols(root, source, file, line, refined) is { } withSymbols)
             return withSymbols;
         lock (typeof(Compiler))
-            return Compiler.Compile(root, file, refined);
+            return Compiler.Compile(root, file, refined, counts);
     }
 
     public string[] VariablesAt(string file, int node, bool ofProgram) => Compiler.VariablesAt(file, node, ofProgram);
@@ -7388,7 +7427,7 @@ public sealed class CompilerHost : ICompilerHost
         return new AstUnit(new Compiler { File = file, enc = root.Encoding }, found, label, null, true);
     }
 
-    public Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep)
+    public Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep, out Value literal)
     {
         // Prism wants the enclosing scopes outermost first, plus an empty one for the eval itself.
         var scopes = RT.Chain(binding.S).Select(q => (q.HasIt ? q.Names.Where(n => n != "it").ToArray() : q.Names, Forwarding(q.N))).Append(([], 0)).ToList();
@@ -7397,12 +7436,53 @@ public sealed class CompilerHost : ICompilerHost
         while (around.Block && around.P != null)
             around = around.P;
         CheckYields(root, source, file, around.N is DefNode || around.Rebuilt);
+        // not what Boule itself evaluates; and instance_eval and the like count without a file name, too
+        var counts = via == null ? null
+            : CoveragePlan.For(root, file, line, isEval: true, named: via is not ("Kernel#eval" or "Binding#eval") || !file.StartsWith("(eval at "));
+        // for a TracePoint it needs a line event
+        if (counts == null && !RT.WantsProbes && root is { locals: [], statements: StatementsNode { body: [var only] } } && Literal(only) is { } value)
+        {
+            literal = value;
+            return null;
+        }
+        literal = default;
         lock (typeof(Compiler))
             return Compiler.CompileEval(root, file, binding, via, keep, node =>
             {
                 var again = Loader.Parse(source, file, line, scopes, encoding: encoding, known: true);
                 return Compiler.VariablesAt(again, node, scopes.SelectMany(s => s.Item1));
-            });
+            }, counts);
+    }
+
+    /// <summary>
+    /// The value of a literal, or null if it is something else, or one that this leaves to the compiler. Data that was saved as Ruby
+    /// code, such as that of SimpleCov, has thousands of small ones, and it takes long to compile each.
+    /// </summary>
+    static Value? Literal(Node n)
+    {
+        switch (n)
+        {
+            case NilNode:
+                return RT.Nil;
+            case TrueNode:
+                return true;
+            case FalseNode:
+                return false;
+            case IntegerNode x when x.value >= long.MinValue && x.value <= long.MaxValue:
+                return (long)x.value;
+            case SymbolNode x when System.Text.Ascii.IsValid(x.unescaped):
+                return RSymbol.Get(System.Text.Encoding.ASCII.GetString(x.unescaped));
+            case ArrayNode x:
+                var all = new Value[x.elements.Length];
+                for (int i = 0; i < all.Length; i++)
+                    if (Literal(x.elements[i]) is { } element)
+                        all[i] = element;
+                    else
+                        return null;
+                return new RArray(all);
+            default:
+                return null;
+        }
     }
 
     /// <summary>The parameters without a name that code inside a method can pass on, as Prism wants them.</summary>

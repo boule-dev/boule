@@ -325,6 +325,9 @@ public static partial class RT
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool Traces(TraceEvents e) => (traced & e) != 0;
 
+    /// <summary>Whether this thread runs the block of a TracePoint.</summary>
+    internal static bool InTraceBlock => traced != 0 && traceState is { Event: not 0 };
+
     /// <summary>Runs the blocks for an event. Only to be called if Traces says that there can be any.</summary>
     /// <param name="file">Null if the stack has to tell the place.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
