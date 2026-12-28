@@ -85,7 +85,7 @@ reference, or [a program](#programs). The compiler then checks calls into it, an
 
 ```xml
 <!-- Greeter/Greeter.rbproj -->
-<Project Sdk="Boule.Sdk/0.0.1">
+<Project Sdk="Boule.Sdk/0.1.0-preview.1">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
@@ -112,7 +112,7 @@ string s = Greeter.Greet("Bob");
 bool open = Greeter.Open(8) || Greeter.Open();
 ```
 
-The packages are not published yet. `eng/pack.sh` builds them into `artifacts/packages`; add that directory as a package source in
+The packages are not published yet. `eng/pack.sh` builds them into `artifacts/packages`, for the platform of the machine; add that directory as a package source in
 a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usual.
 
 ### Programs
@@ -121,7 +121,7 @@ With `<OutputType>Exe</OutputType>` a Ruby project becomes a program, which need
 
 ```xml
 <!-- Report/Report.rbproj -->
-<Project Sdk="Boule.Sdk/0.0.1">
+<Project Sdk="Boule.Sdk/0.1.0-preview.1">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>

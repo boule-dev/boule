@@ -3,7 +3,7 @@
   <PropertyGroup>
     <PackageId>Boule.Sdk</PackageId>
     <PackageType>MSBuildSdk</PackageType>
-    <Description>Builds Ruby projects (.rbproj) into .NET libraries.</Description>
+    <Description>Builds Ruby projects (.rbproj) into .NET libraries and programs.</Description>
     <IncludeBuildOutput>false</IncludeBuildOutput>
     <EnableDefaultItems>false</EnableDefaultItems>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
@@ -11,14 +11,21 @@
     <NoWarn>$(NoWarn);NU5100;NU5128;NU5129</NoWarn>
     <Built>$(MSBuildThisFileDirectory)../../../src/Boule.Cli/bin/$(Configuration)/$(TargetFramework)/</Built>
     <VersionFile>$(MSBuildThisFileDirectory)obj/Boule.Version.props</VersionFile>
+    <NativeFiles>$(MSBuildThisFileDirectory)../../../artifacts/native/</NativeFiles>
+    <!-- NativeLibraries.cs looks there -->
+    <NativeDirectory>tools/</NativeDirectory>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+  <Import Project="../Native.targets" />
   <ItemGroup>
     <ProjectReference Include="../../../src/Boule.Cli/Boule.Cli.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <None Include="../../../src/Boule.Sdk/Sdk/*" Pack="true" PackagePath="Sdk" />
     <None Include="$(VersionFile)" Pack="true" PackagePath="Sdk" />
-    <None Include="$(Built)*" Exclude="$(Built)boule.rubygems.dll;$(Built)*.pdb;$(Built)*.xml;$(Built)boule;$(Built)boule.exe" Pack="true" PackagePath="tools" />
+    <None Include="$(Built)*" Exclude="$(Built)boule.rubygems.dll;$(Built)*.pdb;$(Built)libprism.*;$(Built)librbs.*;$(Built)*.xml;$(Built)boule;$(Built)boule.exe" Pack="true" PackagePath="tools" />
     <!-- the compiler reads the Gemfile of a project with them -->
     <None Include="$(Built)rubylib/**/*" Pack="true" PackagePath="tools/rubylib" />
+    <None Include="$(Built)licenses/**/*" Pack="true" PackagePath="licenses" />
+    <None Include="README.md" Pack="true" PackagePath="" />
     <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
   </ItemGroup>
   <Target Name="WriteVersion" BeforeTargets="GenerateNuspec">

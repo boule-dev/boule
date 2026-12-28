@@ -143,7 +143,7 @@ python3 tools/generate-native-api.py --check      # whether that was run after t
 BOULE_C_COMPILER=artifacts/c-compiler/files python3 test/capi/signatures.py    # the types of the C API's functions against CRuby's headers
 python3 test/cli/build.py                          # programs that `boule build` makes of a .rbproj; needs artifacts/dist
 python3 test/examples/run.py                      # runs examples/ and compares the output
-eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally
+eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally. For all platforms: eng/build-native.sh && eng/pack.sh all
 python3 test/ffi/run.py                           # calls C libraries; --spec also runs the specs of the ffi gem
 python3 test/compat/run.py                        # DLLs that earlier versions of Boule made
 python3 test/cache/run.py                         # the compile cache
