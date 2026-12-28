@@ -116,8 +116,10 @@ def stmt(vs, d, ind):
 
 
 print("""NOTES = []
+# The number of the node that a call is. Only code of the library knows Primitive, so this has a name as if it were there
+NODE_ID = Object.class_eval("proc { |location| Primitive.node_id(location) }", "#{$LOAD_PATH.last}/node_id")
 # with the number of the node that each call is, which tells the calls of a line apart
-def note(t) = NOTES << t.take_while { |l| !l.to_s.include?("run_all") }.map { |l| l.to_s.sub(/^.*:(?=\\d+:)/, "") + " @#{Primitive.node_id(l)}" }.join(" < ")
+def note(t) = NOTES << t.take_while { |l| !l.to_s.include?("run_all") }.map { |l| l.to_s.sub(/^.*:(?=\\d+:)/, "") + " @#{NODE_ID.(l)}" }.join(" < ")
 def probe = (note(caller_locations(0)); 3)
 def probe1(x) = (note(caller_locations(1)); x.is_a?(Integer) ? x % 50 : 1)
 def fail0(x) = (begin; x.zork; rescue => e; note(e.backtrace_locations); end; 2)

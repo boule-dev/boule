@@ -851,11 +851,14 @@ BLOCKS = CASES.split("\n\n").each_with_index.map { |code, i|
   eval("def case#{i}(o, b, x)\n  1\n  #{code}\n  2\nend\nproc { case#{i}(O, B1, nil) }", TOPLEVEL_BINDING, "case", 1)
 }
 
+# The number of the node that a call is. Only code of the library knows Primitive, so this has a name as if it were there
+NODE_ID = Object.class_eval("proc { |location| Primitive.node_id(location) }", "#{$LOAD_PATH.last}/node_id")
+
 def attempt(block)
   ENV["HOT_FIBER"] ? Fiber.new { block.call }.resume : block.call
   "nothing raised"
 rescue Exception => e
-  lines = e.message.include?("|") ? e.message.split("|") : e.backtrace_locations&.map { |l| "#{l} @#{Primitive.node_id(l)}" } || e.backtrace
+  lines = e.message.include?("|") ? e.message.split("|") : e.backtrace_locations&.map { |l| "#{l} @#{NODE_ID.(l)}" } || e.backtrace
   lines.take_while { |l| !l.include?("attempt") }.map { |l| l.sub(/\A.*\/(?=[^\/]*:\d+:in)/, "") }.join(" < ")
 end
 
