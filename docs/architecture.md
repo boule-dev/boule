@@ -111,6 +111,8 @@ A String (`RString`) is an `RShared`, too, but most methods read it as a whole, 
   makes a new buffer first. Appending does not have to, because a settled String knows its own length.
 - A method that needs little of a long String reads it with `Glance`, which starts again if somebody has changed it meanwhile and does not set `Shared`.
   Otherwise a loop that reads some bytes and then changes one would copy the whole String each time.
+- `facts` also says whether a String is a literal that nobody has changed (`IsUntouchedLiteral`), because `+@` copies such a one. Every change sets `facts` to 0
+  anyway, so this costs nothing.
 - A C extension keeps the address of the bytes (`BytesInPlace`). From then on nobody shares this buffer, so `Settled` copies.
   C asks for the length and the address one after the other, and nothing may change in between. So until C calls something or returns, it goes on with the buffer and
   length that it has seen (`SeenString`), whatever other threads do with the String. What C changes then goes into the String again.

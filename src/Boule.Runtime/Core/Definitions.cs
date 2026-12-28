@@ -144,6 +144,8 @@ public static partial class RT
             throw NameErr($"method '{name}' not defined in {c.Label}", c, RSymbol.Get(name));
         c.M.Remove(name, out _);
         Invalidate(name);
+        if (name == "to_s")
+            LookForOwnToS();
         Tell(c, name, "removed");
     }
 
@@ -296,6 +298,8 @@ public static partial class RT
             {
                 Include(c, (RClass)s.O);
                 Invalidate(null);
+                if (c.IsMod)
+                    LookForOwnToS();
                 Interlocked.Increment(ref ConstEpoch);
             }
             return s;
@@ -309,6 +313,7 @@ public static partial class RT
             if (c == CInteger || c == CFloat || c == CArray)
                 RedefineOperators();
             Invalidate(null);
+            LookForOwnToS();
             Interlocked.Increment(ref ConstEpoch);
             return s;
         });
@@ -387,6 +392,9 @@ public static partial class RT
             return new Missing(n, mm);
         return new NoSuchMethod(n, fcall, vcall, hidden);
     }
+
+    /// <summary>What a Symbol as a block calls instead of a protected method, whoever calls it.</summary>
+    internal static Code NotCallable(Value r, string n, Code hidden) => MissingOr(r, n, false, false, hidden);
 
     /// <summary>Raises when it is called, because the error has the arguments.</summary>
     sealed class NoSuchMethod(string n, bool fcall, bool vcall, Code hidden) : MN

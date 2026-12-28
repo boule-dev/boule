@@ -106,6 +106,17 @@ public sealed class RString : RShared
     /// <summary>Among the facts: a thread has already read the contents without finding out more.</summary>
     const int ReadOnce = 4;
 
+    /// <summary>Among the facts: it comes from a literal or Symbol#to_s, and nobody has changed it, so that +@ copies it. Every change sets the facts to 0.</summary>
+    const int Untouched = 1 << 30;
+
+    internal bool IsUntouchedLiteral => (facts & Untouched) != 0;
+
+    internal RString AsLiteral()
+    {
+        facts |= Untouched;
+        return this;
+    }
+
     public RString(byte[] b, int l = -1)
         : base(RT.CString)
     {
@@ -213,8 +224,8 @@ public sealed class RString : RShared
         else if ((known & 3) == 0)
         {
             // what is found out about a settled string would be lost, but for a long one that changes before it is read again it takes too long
-            if (known == 0 && l > Short)
-                now.facts = ReadOnce;
+            if ((known & ~Untouched) == 0 && l > Short)
+                now.facts = known | ReadOnce;
             else
                 _ = now.Range;
         }
@@ -499,7 +510,10 @@ public sealed class RString : RShared
     void Put(ReadOnlySpan<byte> s)
     {
         if (s.IsEmpty)
+        {
+            facts &= ~Untouched; // for CRuby this is a change
             return;
+        }
         if (s.Length > B.Length - L)
             GrowBy(s.Length);
         s.CopyTo(B.AsSpan(L));
@@ -798,6 +812,9 @@ public sealed class RString : RShared
             return ForC(-1, 0);
     }
 
+    /// <summary>Whether this is still its buffer.</summary>
+    internal bool Has(byte[] buffer) => B == buffer;
+
     /// <summary>
     /// The buffer for C: with a zero after n bytes, room for more, and not shared with others, who do not get a buffer that C has. Only the holder calls this.
     /// </summary>
@@ -953,7 +970,9 @@ public sealed class RString : RShared
             if (CanChange)
                 return SettleAndLearn(false).Range;
             // several threads can find out about a frozen string, and all come to the same result
-            return facts = FindRange();
+            int range = FindRange();
+            facts = facts & Untouched | range;
+            return range;
         }
     }
 
@@ -994,7 +1013,7 @@ public sealed class RString : RShared
             return CharsNow();
         if (OneByte)
             return L;
-        int known = facts >>> 2; // OneByte has found out the range, so this is not ReadOnce
+        int known = (facts & ~Untouched) >>> 2; // OneByte has found out the range, so this is not ReadOnce
         if (known != 0)
             return known - 1;
         int n = 0;
@@ -1007,8 +1026,8 @@ public sealed class RString : RShared
         else
             for (int i = 0; i < L; i += CharLen(i))
                 n++;
-        if (n < 1 << 29)
-            facts = ((n + 1) << 2) | Range;
+        if (n < (Untouched >> 2) - 1)
+            facts = facts & Untouched | (n + 1) << 2 | Range;
         return n;
     }
 
@@ -1021,8 +1040,8 @@ public sealed class RString : RShared
             {
                 if (e is { Kind: REnc.Shape8.Single } || (known & 3) == 1)
                     return l;
-                if ((known & 3) != 0 && known >>> 2 != 0)
-                    return (known >>> 2) - 1;
+                if ((known & 3) != 0 && (known & ~Untouched) >>> 2 is not 0 and var number)
+                    return number - 1;
             }
         }
         return SettleAndLearn(true).Chars();

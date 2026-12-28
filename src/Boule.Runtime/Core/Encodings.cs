@@ -227,6 +227,30 @@ public sealed class REnc : RObject
         return ToUtf8(text) is { } bytes ? Encoding.UTF8.GetString(bytes) : null;
     }
 
+    int[] letters;
+
+    /// <summary>
+    /// The Unicode code points of all bytes (-1 if there is none), for the encodings with one byte per character whose letters have a case
+    /// for CRuby. Null for all others.
+    /// </summary>
+    internal int[] Letters
+    {
+        get
+        {
+            if (Kind != Shape8.Single || Dummy || !(Name.StartsWith("ISO-8859-") || Name is "Windows-1250" or "Windows-1251" or "Windows-1252" or "Windows-1253" or "Windows-1254" or "Windows-1257"))
+                return null;
+            var known = Volatile.Read(ref letters);
+            if (known == null)
+            {
+                known = new int[256];
+                for (int i = 0; i < 256; i++)
+                    known[i] = Decode([(byte)i]) is { Length: 1 } text ? text[0] : -1;
+                Volatile.Write(ref letters, known);
+            }
+            return known;
+        }
+    }
+
     // ---- characters
 
     sbyte[] Machine

@@ -1789,8 +1789,11 @@ class MatchData
   end
 end
 class String
-  Primitive.for_caller self, def match(r, pos = 0, &b)
-    (r.is_a?(Regexp) ? r : Regexp.new(Primitive.str(r))).match(self, pos, &b)
+  Primitive.for_caller self, def match(r, pos = (none = true; 0))
+    r = Primitive.pattern(r)
+    m = none ? r.match(self) : r.match(self, pos)
+    return m unless m && block_given?
+    yield m
   end
   def __each_match(r)
     r = __rx(r)
@@ -1816,32 +1819,58 @@ class String
   end
   Primitive.for_caller self, def gsub(r, t = (none = true; nil), &b)
     return to_enum(:gsub, r) if none && !b
-    r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
-    return __subb(r, t, false, &b) if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
+    r = Primitive.text_or_regexp(r)
+    return __gsub_each(r, t, &b) if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
     __gs(__rx(r), Primitive.str(t), true)
   end
   Primitive.for_caller self, def sub(r, t = (none = true; nil), &b)
     raise ArgumentError, "wrong number of arguments (given 1, expected 2)" if none && !b
-    r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
-    return __subb(r, t, true, &b) if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
+    r = Primitive.text_or_regexp(r)
+    if none || t.is_a?(Hash) || !t.is_a?(String) && t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
+      s = String.new(self) # the block can change self, which does not matter
+      s.__sub_once(r, t, &b)
+      return s
+    end
     __gs(__rx(r), Primitive.str(t), false)
   end
-  Primitive.for_caller self, def __subb(r, h, once)
+  # Replaces the first match in this String. Returns nil if there is none.
+  Primitive.for_caller self, def __sub_once(r, h)
     h = Primitive.hash(h) if h
     s = Primitive.settled(self)
+    n = s.bytesize
+    $~ = m = s.__at(__rx(r), 0)
+    return nil unless m
+    t = h ? h[m[0]] : yield(m[0])
+    t = "#{t}" unless t.is_a?(String)
+    s.__modified if s.bytesize != n
+    Primitive.check_frozen(self)
+    first = s.__bs(0, m.__b)
+    rest = s.__bs(m.__e, n)
+    s.__check_encoding(t) unless first.ascii_only? && rest.ascii_only?
+    replace(first << t << rest)
+  end
+  Primitive.for_caller self, def __gsub_each(r, h)
+    h = Primitive.hash(h) if h
+    s = Primitive.settled(self)
+    n = s.bytesize
     o = "".dup.force_encoding(s.encoding)
     l = 0
     lm = nil
     s.__each_match(r) do |m|
       lm = m
       $~ = m
-      o << s.__bs(l, m.__b) << (h ? h[m[0]] : yield(m[0])).to_s
+      t = h ? h[m[0]] : yield(m[0])
+      t = "#{t}" unless t.is_a?(String)
+      s.__modified if s.bytesize != n
+      o << s.__bs(l, m.__b) << t
       l = m.__e
-      break if once
     end
     $~ = lm
-    o << s.__bs(l, s.bytesize)
+    o << s.__bs(l, n)
   end
+  # For methods that run a block between looking at the String and using what they have found. As in CRuby, only another length counts. If other
+  # threads can change the String, this is a settled one: a switch to them in a short block is rare in CRuby, so that must not be an error.
+  def __modified; raise RuntimeError, "string modified"; end
   Primitive.for_caller self, def gsub!(r, *a, &b)
     return to_enum(:gsub!, r) if a.empty? && !b
     Primitive.check_frozen(self)
@@ -1851,42 +1880,49 @@ class String
     end
     o = gsub(r, *a, &b)
     return nil unless $~
-    raise RuntimeError, "string modified" if frozen?
+    Primitive.check_frozen(self)
     replace(o)
   end
-  Primitive.for_caller self, def sub!(r, *a, &b)
+  Primitive.for_caller self, def sub!(r, t = (none = true; nil), &b)
+    raise ArgumentError, "wrong number of arguments (given 1, expected 2)" if none && !b
+    t = Primitive.str(t) unless none || t.is_a?(Hash) || t.respond_to?(:to_hash) && !t.respond_to?(:to_str)
+    r = Primitive.text_or_regexp(r)
     Primitive.check_frozen(self)
-    if !b && Primitive.shared?(self)
-      __change { |s| s.replace(s.sub(r, *a)) }
+    return __sub_once(r, t, &b) unless t.is_a?(String)
+    if Primitive.shared?(self)
+      __change { |s| s.replace(s.sub(r, t)) }
       return $~ && self
     end
-    o = sub(r, *a, &b)
-    return nil unless $~
-    Primitive.check_frozen(self)
-    replace(o)
+    o = sub(r, t)
+    $~ && replace(o)
   end
   Primitive.for_caller self, def scan(r)
-    r = Primitive.str(r) unless r.is_a?(Regexp) || r.is_a?(String)
-    return __scan(__rx(r)) unless block_given?
+    r = Primitive.text_or_regexp(r)
+    x = __rx(r)
+    __need_valid
+    return __scan(x) unless block_given?
     lm = nil
-    __each_match(r) { |m| lm = m; $~ = m; m.size == 1 ? yield(m[0]) : yield(m.captures) }
+    s = Primitive.settled(self)
+    n = s.bytesize
+    s.__each_match(r) { |m| lm = m; $~ = m; m.size == 1 ? yield(m[0]) : yield(m.captures); s.__modified if s.bytesize != n }
     $~ = lm
     self
   end
   Primitive.for_caller self, def split(r = nil, lim = 0)
     lim = Primitive.int(lim)
     r = $; if r.nil?
-    unless r.nil? || r.is_a?(Regexp) || r.is_a?(String)
-      r = r.respond_to?(:to_str) ? Primitive.str(r) : raise(TypeError, "wrong argument type #{r.class} (expected Regexp)")
-    end
+    r = Primitive.text_or_regexp(r) unless r.nil?
     a = r.is_a?(Regexp) ? __split_rx(r, lim) : __split(r, lim)
     return a unless block_given?
-    a.__each_element { |x| yield x }
+    s = Primitive.settled(self)
+    n = s.bytesize
+    a.__each_element { |x| yield x; s.__modified if s.bytesize != n }
     self
   end
   Primitive.for_caller self, def []=(i, *r)
     Primitive.check_frozen(self)
     return __aset(i, *r) unless i.is_a?(Regexp)
+    raise ArgumentError, "wrong number of arguments (given #{r.size + 1}, expected 2..3)" if r.empty? || r.size > 2
     if Primitive.shared?(self)
       __change { |s| s.__put(i, *r) }
     else
@@ -1895,7 +1931,6 @@ class String
     r[-1]
   end
   Primitive.for_caller self, def __put(i, *r)
-    v = Primitive.str(r[-1])
     m = i.match(self) or raise IndexError, "regexp not matched"
     g = r.size > 1 ? r[0] : 0
     unless g.is_a?(String) || g.is_a?(Symbol)
@@ -1905,6 +1940,9 @@ class String
     end
     b, e = m.byteoffset(g)
     raise IndexError, "regexp group #{g} not matched" if b.nil?
+    v = Primitive.str(r[-1])
+    raise RuntimeError, "string modified" if e > bytesize
+    __check_encoding(v)
     replace(__bs(0, b) << v << __bs(e, bytesize))
   end
   Primitive.for_caller self, def slice!(*a)
@@ -1933,9 +1971,10 @@ class String
     m = r.match(s, pos)
     m && m.begin(0)
   end
-  Primitive.for_caller self, def __last_match(r, p)
+  Primitive.for_caller self, def __last_match(r, from)
+    p = from
     while p >= 0
-      m = r.__match_at(self, p) and break
+      m = r.__match_at(self, p, from) and break
       p = p == 0 ? -1 : __prev(p)
     end
     $~ = m
@@ -2022,7 +2061,6 @@ class String
   def grapheme_clusters(&b); b ? each_grapheme_cluster(&b) : __graphemes; end
   def scrub(r = nil, &b); s = Primitive.settled(self); s.__scrub(r, &b) || String.new(s); end
   def scrub!(r = nil, &b)
-    Primitive.check_frozen(self)
     if !b && Primitive.shared?(self)
       __change { |s| (t = s.__scrub(r)) && s.replace(t) }
       return self
@@ -2034,7 +2072,7 @@ class String
     return to_enum(:upto, last, exclusive) unless block_given?
     last = Primitive.str(last)
     __check_encoding(last)
-    if size == 1 && last.size == 1 && ascii_only? && last.ascii_only?
+    if bytesize == 1 && last.bytesize == 1 && ascii_only? && last.ascii_only?
       a = ord
       b = last.ord
       while exclusive ? a < b : a <= b
@@ -2054,11 +2092,11 @@ class String
       return self if n > 0 || exclusive && n == 0
       s = String.new(self)
       stop = last.succ
-      while exclusive ? s != last : true
+      until s == stop
+        n = exclusive || s != last ? s.succ : nil
         yield s
-        break if !exclusive && s == last
-        s = s.succ
-        break if s.size > last.size || s.empty? || !exclusive && s == stop
+        break if n.nil? || exclusive && n == last || n.bytesize > last.bytesize || n.empty?
+        s = n
       end
     end
     self
@@ -3425,7 +3463,7 @@ class NilClass
 end
 class String
   def to_r
-    m = /\A\s*([-+]?\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?(?:[eE][-+]?\d+)?(?:\/\d+(?:_\d+)*)?)/.__match_at(self, 0)
+    m = /\A\s*([-+]?\d+(?:_\d+)*(?:\.\d+(?:_\d+)*)?(?:[eE][-+]?\d+)?(?:\/\d+(?:_\d+)*)?)/.__match_at(self, 0, 0)
     m ? Rational(m[1]) : Rational.__make(0, 1)
   end
 end
@@ -3482,7 +3520,7 @@ module Kernel
   def __string_to_r(s, exception)
     Primitive.need_ascii(s)
     number = '(?=[\d.])(\d+(?:_\d+)*)?(?:\.(?!\d)|(?:\.(\d+(?:_\d+)*))?(?:[eE](?!\z)(?:([-+]?\d+(?:_\d+)*)|[-+]?))?)'
-    unless m = /\A\s*([-+])?#{number}(\/#{number})?\s*\z/o.__match_at(s, 0)
+    unless m = /\A\s*([-+])?#{number}(\/#{number})?\s*\z/o.__match_at(s, 0, 0)
       return unless exception
       raise ArgumentError, "invalid value for convert(): #{s.inspect}"
     end
