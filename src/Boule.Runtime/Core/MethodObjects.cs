@@ -627,7 +627,8 @@ public static partial class RT
     {
         Fz(p);
         var why =
-            SignatureOf(p) is not { } s ? "proc not defined in Ruby"
+            p is CodeProc { FromMethod: true } ? "proc created from method"
+            : SignatureOf(p) is not { } s ? "proc not defined in Ruby"
             : !s.TakesFlaggedKeywords ? "proc accepts keywords or post arguments or proc does not accept argument splat"
             : null;
         if (why == null)

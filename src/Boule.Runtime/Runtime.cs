@@ -1165,7 +1165,20 @@ public abstract class Proc : RBasic
     public readonly int Context = RT.Context;
 
     /// <summary>Marked by ruby2_keywords, like a method that is a KeepKw.</summary>
-    internal bool KeepKw;
+    internal bool KeepKw
+    {
+        get => anyKeepsKw && keepingKw.TryGetValue(GetType(), out _);
+        set
+        {
+            if (value)
+                keepingKw.TryAdd(GetType(), null);
+            anyKeepsKw = true;
+        }
+    }
+
+    // as in CRuby it counts for the code, so also for all other blocks from the same place. That has a class
+    static readonly ConditionalWeakTable<Type, object> keepingKw = new();
+    static volatile bool anyKeepsKw;
 
     protected Proc()
         : base(CProc) { }

@@ -1,0 +1,24 @@
+### before each
+def t = p(begin; yield; rescue Exception; [$!.class, $!.message.lines.first.chomp]; end)
+
+### ruby2_keywords_of_copies
+H = Hash
+flagged = ->(p) { t { H.ruby2_keywords_hash?(p.call(1, 2, a: "a")) } }
+f = ->(*a) { a.last }
+g = f.dup
+h = g.clone
+flagged[f]
+g.ruby2_keywords
+[f, g, h, f.dup].each(&flagged)
+def make = proc { |*a| a.last }
+a, b = make, make
+a.ruby2_keywords
+[a, b, make].each(&flagged)
+[proc { |*a| a.last }].each(&flagged)
+class S; define_method(:x, &(M = proc { |*a| a.last })); def m(*a) = a.last; end
+M.dup.ruby2_keywords
+t { H.ruby2_keywords_hash?(S.new.x(1, a: 1)) }
+q = S.new.method(:m).to_proc
+$stderr = $stdout
+t { q.ruby2_keywords.equal?(q) }
+flagged[q]
