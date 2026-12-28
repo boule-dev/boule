@@ -524,6 +524,13 @@ class Addrinfo; end
 end
 
 class BasicSocket
+  def getpeereid
+    raise NotImplementedError, "getpeereid() function is unimplemented on this machine" if Sock::WINDOWS
+    # struct xucred of macOS, or struct ucred of Linux
+    return Sock.check(Sock.getsockopt(self, 0, Socket::LOCAL_PEERCRED, 76), "getpeereid(3)").unpack("x4Ix4I") if Sock::MAC
+    Sock.check(Sock.getsockopt(self, Sock::SOCKET, Socket::SO_PEERCRED, 12), "getsockopt(SO_PEERCRED)").unpack("@4II")
+  end
+
   @numeric = true
 
   class << self
@@ -1120,6 +1127,8 @@ class Socket
 end
 
 class IPSocket
+  undef_method :getpeereid
+
   class << self
     def getaddress(host) = Sock.ip_of(Sock.resolve(host, nil, 0, Socket::SOCK_STREAM)[0][3])
   end
@@ -1205,13 +1214,6 @@ class UDPSocket
 end
 
 class UNIXSocket
-  def getpeereid
-    raise NotImplementedError, "getpeereid() function is unimplemented on this machine" if Sock::WINDOWS
-    # struct xucred of macOS, or struct ucred of Linux
-    return Sock.check(Sock.getsockopt(self, 0, Socket::LOCAL_PEERCRED, 76), "getpeereid(3)").unpack("x4Ix4I") if Sock::MAC
-    Sock.check(Sock.getsockopt(self, Sock::SOCKET, Socket::SO_PEERCRED, 12), "getsockopt(SO_PEERCRED)").unpack("@4II")
-  end
-
   class << self
     def socketpair(type = Socket::SOCK_STREAM, protocol = 0, &)
       Sock.pair(self, Socket::AF_UNIX, Sock.type(type), Primitive.int(protocol), &)

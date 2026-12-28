@@ -20,6 +20,7 @@ module RbConfig
     "RUBY_API_VERSION" => "#{major}.#{minor}",
     "RUBY_BASE_NAME" => "ruby",
     "RUBY_INSTALL_NAME" => File.basename(program, ".exe"),
+    "RUBYW_INSTALL_NAME" => "",
     "ruby_install_name" => File.basename(program, ".exe"),
     "bindir" => File.dirname(program),
     "rubylibdir" => File.expand_path(__dir__),
