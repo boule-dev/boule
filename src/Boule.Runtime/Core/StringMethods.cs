@@ -2032,7 +2032,7 @@ public static partial class RT
     /// Reads an integer the way String#to_i and Integer() do. Radix 0 follows the prefix, -8 defaults to octal but follows
     /// the prefix. Strict wants the whole string and returns null otherwise.
     /// </summary>
-    static Value? ParseInteger(RString str, int radix, bool strict)
+    internal static Value? ParseInteger(RString str, int radix, bool strict)
     {
         var s = Encoding.Latin1.GetString(str.Sp);
         int i = 0,

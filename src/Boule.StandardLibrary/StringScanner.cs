@@ -15,6 +15,9 @@ public sealed class StringScannerObj(RClass c) : RObject(c)
     public int Position,
         Before; // the position before the last match
 
+    /// <summary>Where a character begins in a text with these bytes, length and encoding: to look from there on, and not from the start.</summary>
+    public (byte[] Bytes, int Length, REnc Encoding, int At) Boundary;
+
     /// <summary>
     /// Whether ^, \A and lookbehind see the text before the position. Otherwise the text begins there for them.
     /// </summary>
@@ -27,7 +30,7 @@ public sealed class StringScannerObj(RClass c) : RObject(c)
     public int[] Groups;
 
     /// <summary>
-    /// How many groups there are, with the whole match. A match without a Regexp leaves the number of the Regexp before.
+    /// How many groups there are, with the whole match. Before strscan 3.1.9, a match without a Regexp leaves the number of the Regexp before.
     /// </summary>
     public int Count;
 
@@ -42,7 +45,7 @@ public sealed class StringScannerObj(RClass c) : RObject(c)
 
     public void MatchedPart(int from, int length)
     {
-        Count = Math.Max(Count, 1);
+        Count = StringScanner.Newer ? 1 : Math.Max(Count, 1);
         Groups = new int[2 * Count];
         Array.Fill(Groups, -1);
         (Groups[0], Groups[1]) = (from, from + length);
@@ -59,6 +62,9 @@ public sealed class StringScannerObj(RClass c) : RObject(c)
 static class StringScanner
 {
     const int Shown = 5; // how many bytes inspect shows on each side
+
+    /// <summary>Whether a gem is in use that is newer than 3.1.8. The methods do then what they do in 3.2.1.</summary>
+    internal static bool Newer;
 
     static StringScannerObj Scanner(Value v)
     {
@@ -78,10 +84,13 @@ static class StringScanner
         if (s.Rest < 0)
             return Nil;
         int at = s.Position;
+        bool within = Newer && s.Text.Enc != REnc.Utf8 && !s.Text.OneByte && IsWithinCharacter(s, at); // no match begins within a character
         if (pattern.O is RRegexp r)
         {
             s.Pattern = r;
-            var groups = RT.Scan(r, s.Text, at, here, !s.FixedAnchor);
+            if (within)
+                TextFor(r, s.Text); // the same errors
+            var groups = within ? null : RT.Scan(r, s.Text, at, here, !s.FixedAnchor);
             s.Count = r.X.NG + 1;
             if (groups == null)
                 return Nil;
@@ -92,7 +101,10 @@ static class StringScanner
         {
             var part = ToStr(pattern);
             REnc.Need(s.Text, part);
-            int found = here ? s.Text.Sp[at..].StartsWith(part.Sp) ? at : -1 : s.Text.Find(part, at);
+            int found =
+                within ? -1
+                : here ? s.Text.Sp[at..].StartsWith(part.Sp) ? at : -1
+                : Find(s.Text, part, at);
             if (found < 0)
                 return Nil;
             s.MatchedPart(found, part.L);
@@ -103,6 +115,106 @@ static class StringScanner
             s.Position = end;
         return text ? s.Part(at, end) : (long)(end - at);
     }
+
+    static bool IsWithinCharacter(StringScannerObj s, int at)
+    {
+        var text = s.Text;
+        if (s.Boundary.Bytes != text.B || s.Boundary.Length != text.L || s.Boundary.Encoding != text.Enc || s.Boundary.At > at)
+        {
+            text.Share(); // who changes bytes then takes another buffer
+            s.Boundary = (text.B, text.L, text.Enc, 0);
+        }
+        int from = s.Boundary.At;
+        s.Boundary.At = from + text.Enc.CharacterStart(text.Sp[from..], at - from);
+        return s.Boundary.At != at;
+    }
+
+    /// <summary>First position from at on where a text is, or -1. Before 3.1.9, that may be within a character.</summary>
+    static int Find(RString text, RString part, int at)
+    {
+        int unit = part.L > 1 && part.L < text.L - at ? text.Enc.MinLength : 1;
+        for (int from = at; from <= text.L; )
+        {
+            int found = text.Sp[from..].IndexOf(part.Sp);
+            if (found < 0)
+                return -1;
+            found += from;
+            int head =
+                (found - at) % unit is > 0 and var over ? found - over + unit
+                : Newer ? NextHead(text, at, found)
+                : found;
+            if (head == found)
+                return found;
+            from = head;
+        }
+        return -1;
+    }
+
+    /// <summary>The first position from i on where a character begins, as seen from start</summary>
+    static int NextHead(RString text, int start, int i)
+    {
+        if (text.OneByte)
+            return i;
+        int head = start + text.Enc.CharacterStart(text.Sp[start..], i - start);
+        return head < i ? head + text.CharLen(head) : head;
+    }
+
+    /// <summary>The number of characters before the position. Each byte of one that it is within counts as one.</summary>
+    static long CharacterPosition(StringScannerObj s)
+    {
+        int at = Math.Min(s.Position, s.Text.L);
+        return (s.Text.OnBoundary(at) ? s.Text : s.Text.Sub(0, at)).CharIndex(at);
+    }
+
+    /// <summary>A group as String#to_i reads it, but nil if it begins with no digit.</summary>
+    static Value IntegerAt(StringScannerObj s, Value which, int radix)
+    {
+        int i = s.Matched ? GroupNumber(s, which) : -1;
+        if (s.Group(i).O is not RString { L: > 0 } group)
+            return Nil;
+        var text = group.Sp;
+        int at = 0;
+        while (at < text.Length && text[at] is (byte)' ' or >= (byte)'\t' and <= (byte)'\r')
+            at++;
+        bool negative = at < text.Length && text[at] == '-';
+        if (negative || at < text.Length && text[at] == '+')
+            at++;
+        if (at == text.Length)
+            return Nil;
+        if (text[at] == '0' && at + 1 < text.Length)
+        {
+            int prefix = (text[at + 1] | 0x20) switch
+            {
+                'x' => 16,
+                'b' => 2,
+                'o' => 8,
+                'd' => 10,
+                _ => 0,
+            };
+            if (prefix != 0 && (radix <= 0 || prefix == radix))
+            {
+                at += 2;
+                radix = prefix;
+            }
+            else if (radix <= 0)
+                radix = 8;
+        }
+        radix = radix is 0 or -1 ? 10 : Math.Abs(radix);
+        if (radix is 1 or > 36)
+            throw Err(CArgumentError, $"invalid radix {radix}");
+        if (at == text.Length)
+            return Nil;
+        int end = at;
+        while (end < text.Length && (IsDigit(text[end], radix) || text[end] == '_' && end > at && text[end - 1] != '_'))
+            end++;
+        if (end == at)
+            return at > 0 ? 0L : Nil;
+        var number = ParseInteger(new RString(text[at..end].ToArray()), radix, strict: false).Value;
+        return negative ? Send(number, "-@") : number;
+    }
+
+    static bool IsDigit(byte c, int radix) =>
+        (char.IsAsciiDigit((char)c) ? c - '0' : char.IsAsciiLetter((char)c) ? (c | 0x20) - 'a' + 10 : radix) < radix;
 
     /// <summary>Takes the next bytes as a match.</summary>
     static StringScannerObj Take(StringScannerObj s, int length)
@@ -187,16 +299,19 @@ static class StringScanner
     {
         var c = LibraryClass("StringScanner", CObject);
         c.Allocator = c => new StringScannerObj(c);
+        Newer = c.K["Version"].O.ToString() is not ("3.1.6" or "3.1.7" or "3.1.8");
         var error = new RClass("StringScanner::Error", CStandardError);
         c.K["Error"] = error;
-        if (!CObject.K.ContainsKey("ScanError"))
+        if (!Newer)
         {
-            CObject.K["ScanError"] = error;
-            Send(CObject, "deprecate_constant", RSymbol.Get("ScanError"));
+            if (!CObject.K.ContainsKey("ScanError"))
+            {
+                CObject.K["ScanError"] = error;
+                Send(CObject, "deprecate_constant", RSymbol.Get("ScanError"));
+            }
+            c.K["Id"] = Frozen(new RString("$Id$"));
+            Send(c, "deprecate_constant", RSymbol.Get("Id"));
         }
-        c.K["Version"] = Frozen(new RString("3.1.6"));
-        c.K["Id"] = Frozen(new RString("$Id$"));
-        Send(c, "deprecate_constant", RSymbol.Get("Id"));
         D0(Sing(c), "must_C_version", s => s);
 
         DN(c, "initialize", (self, b, a) =>
@@ -207,6 +322,11 @@ static class StringScanner
             var s = (StringScannerObj)self.O;
             s.FixedAnchor = options != null && options.Try(RSymbol.Get("fixed_anchor"), out var anchor) && Truthy(anchor);
             s.Whole = ToStrItself(a[0]);
+            if (Newer)
+            {
+                s.Position = 0;
+                s.Forget();
+            }
             return Nil;
         });
         D1(c, "initialize_copy", (self, other) =>
@@ -216,7 +336,8 @@ static class StringScanner
             var s = (StringScannerObj)self.O;
             (s.Whole, s.Position, s.Before) = (from.Whole, from.Position, from.Before);
             (s.Matched, s.Groups, s.Count) = (from.Matched, from.Groups, from.Count);
-            // like in CRuby, a copy knows neither the pattern nor fixed_anchor
+            if (Newer) // before, a copy knows neither of these in CRuby
+                (s.Pattern, s.FixedAnchor) = (from.Pattern, from.FixedAnchor);
             return self;
         });
 
@@ -250,7 +371,7 @@ static class StringScanner
         });
         Also(c, "pos", "pointer");
         Also(c, "pos=", "pointer=");
-        D0(c, "charpos", s => (long)Scanner(s).Text.CharIndex(Math.Min(Scanner(s).Position, Scanner(s).Text.L)));
+        D0(c, "charpos", s => CharacterPosition(Scanner(s)));
         D0(c, "reset", self =>
         {
             var s = Scanner(self);
@@ -338,11 +459,22 @@ static class StringScanner
         // the last match
         D0(c, "matched?", s => Scanner(s).Matched);
         D0(c, "matched", s => Scanner(s) is { Matched: true } m ? m.Group(0) : Nil);
-        D0(c, "matched_size", s => Scanner(s) is { Matched: true } m ? (long)(m.Groups[1] - m.Groups[0]) : Nil);
+        D0(c, "matched_size", s =>
+            Scanner(s) is not { Matched: true } m ? Nil
+            : !Newer ? (long)(m.Groups[1] - m.Groups[0])
+            : m.Group(0).O is RString matched ? (long)matched.L // the program may have made the text shorter
+            : Nil
+        );
         D0(c, "pre_match", s => Scanner(s) is { Matched: true } m ? m.Part(0, m.Groups[0]) : Nil);
         D0(c, "post_match", s => Scanner(s) is { Matched: true } m ? m.Part(m.Groups[1], m.Text.L) : Nil);
         D0(c, "size", s => Scanner(s) is { Matched: true } m ? (long)m.Count : Nil);
         D1(c, "[]", (s, a) => Scanner(s) is { Matched: true } m ? m.Group(GroupNumber(m, a)) : Nil);
+        if (Newer)
+            DA(c, "integer_at", 1, 2, (s, b, a) =>
+            {
+                int radix = a.Length > 1 ? ToInt(a[1]) : 10;
+                return IntegerAt(Scanner(s), a[0], radix);
+            });
         DN(c, "values_at", (s, b, a) =>
             Scanner(s) is { Matched: true } m ? new RArray([.. a.Select(x => m.Group(GroupNumber(m, x)))]) : Nil
         );

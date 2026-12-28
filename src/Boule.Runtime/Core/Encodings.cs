@@ -376,7 +376,8 @@ public sealed class REnc : RObject
             case Shape8.Utf32:
                 return i & ~3;
             default:
-                for (i = 0; ; )
+                // a byte below 0x30 is always a character, never a part of one
+                for (i = AsciiCompatible ? b[..at].LastIndexOfAnyInRange((byte)0, (byte)0x2F) + 1 : 0; ; )
                 {
                     int length = CharacterLength(b[i..]);
                     if (length < -1 || i + Math.Max(1, length) > at) // the rest is the start of one character

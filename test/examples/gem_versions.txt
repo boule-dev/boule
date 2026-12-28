@@ -1,10 +1,10 @@
 $ boule app.rb
-warning: Gemfile.lock has versions that Boule cannot use: strscan 3.2.1 (Boule uses its own 3.1.6).
-3.1.6
+warning: Gemfile.lock has versions that Boule cannot use: prism 2.3.0 (Boule uses its own 1.8.2).
+1.8.2
 
 $ boule -W0 app.rb
-3.1.6
+1.8.2
 
 $ boule app.rb
-3.1.6
+1.8.2
 

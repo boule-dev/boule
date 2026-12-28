@@ -9,7 +9,7 @@ module Boule
     "bigdecimal" => :older, "date" => :compiled, "digest" => :older, "error_highlight" => true, "etc" => :older, "fcntl" => true,
     "ffi" => true, "fiddle" => :older,
     "io-console" => :older, "io-nonblock" => true, "io-wait" => :older, "json" => :compiled, "openssl" => true,
-    "pathname" => :older, "prism" => true, "psych" => :older, "set" => :older, "stringio" => :compiled, "strscan" => true,
+    "pathname" => :older, "prism" => true, "psych" => :older, "set" => :older, "stringio" => :compiled, "strscan" => :older,
     "zlib" => :older
   }.freeze
   private_constant :WINNERS

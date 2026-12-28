@@ -5307,6 +5307,13 @@ s = StringScanner.new("ab"); p s.scan_until("b"), s.pre_match, StringScanner.new
 p StringScanner::Version, StringScanner::Error.superclass, StringScanner.must_C_version, StringScanner.instance_methods(false).sort, StringScanner.private_instance_methods(false).sort
 s = StringScanner.new("123456789012345678901234567890 -0xffffffffffffffffffffff +7 0x"); p s.scan_integer, s.getch, s.scan_integer(base: 16), s.getch, s.scan_integer, s.getch, s.scan_integer(base: 16), s.rest
 s = StringScanner.new("foo bar baz"); 60.times { s.reset; s.scan(/\w+/); s.scan(/\s+/); s.check(/^bar\b/) or raise; s.check(/(?<=\s)bar/) and raise; s.check(/\Aba(r)/) or raise; s.exist?(/(?<! )bar/) == 3 or raise }; p s
+### strscan_within_character
+require "strscan"
+["あ", "あb", "éé", "あい"].each do |t|
+  [/./, /.+/, /.*/, /..?/, /(.)+/, /[^a]+/, /.+b/, /.{2}/, /\W+/, /[^a]*?$/, /(?:.)+/, /b/, "\x82", "b", ""].each do |r|
+    [false, true].each { |f| (0..t.bytesize).each { |i| s = StringScanner.new(t, fixed_anchor: f); s.pos = i; p [t, r, f, i, s.charpos, s.scan(r), s.pos, s.charpos, s.reset && (s.pos = i) && s.scan_until(r), s.pre_match, s.pos] } }
+  end
+end
 ### library_class_begun_before_require
 class StringScanner; def mine = 1; end
 class StringIO; def mine = 2; end

@@ -382,7 +382,7 @@ public static partial class RT
     }
 
     /// <summary>The text of s, after checking that r can be applied to it.</summary>
-    static RxText TextFor(RRegexp r, RString s)
+    internal static RxText TextFor(RRegexp r, RString s)
     {
         if (!r.IsText)
             NeedValid(s);
