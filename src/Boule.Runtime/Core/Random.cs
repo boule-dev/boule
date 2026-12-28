@@ -227,7 +227,7 @@ public static partial class RT
         var rand = ClassOf(generator).Find("rand");
         if (rand is not { V: Vis.Public })
             rand = MissingOr(generator, "rand", false, false, rand);
-        long r = ToLong(rand.CallN(generator, null, [n]));
+        long r = ToLong(rand.Traced().CallN(generator, null, [n]));
         return r >= 0 && r < n
             ? r
             : throw Err(CRangeError, $"random number too {(r < 0 ? "small" : "big")} {r}");

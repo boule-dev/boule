@@ -1,0 +1,2 @@
+Boule.Runtime.RubySignatureAttribute..ctor(System.Int32, System.String, System.Int32)
+static Boule.Runtime.RT.Rescued(Boule.Runtime.Value) : System.Void

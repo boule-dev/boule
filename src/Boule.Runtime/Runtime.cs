@@ -1368,6 +1368,7 @@ public abstract class BN : Proc
 public sealed class CodeProc : BN
 {
     public Code C;
+    Code Called => WithTrace(C, true);
     public Value Recv;
     public bool Sym; // method object / Symbol#to_proc
 
@@ -1406,26 +1407,26 @@ public sealed class CodeProc : BN
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x) =>
-        Sym ? Target(x).Call0(x, b) : C.Call1(Recv, b, x);
+        Sym ? Target(x).Call0(x, b) : Called.Call1(Recv, b, x);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (!Sym)
-            return C.CallN(Recv, b, a);
+            return Called.CallN(Recv, b, a);
         var (r, q) = Split(a);
         return Target(r).CallN(r, b, q);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall1(Value s, Proc b, Value x) =>
-        Sym ? await Target(x).ACall0(x, b) : await C.ACall1(Recv, b, x);
+        Sym ? await Target(x).ACall0(x, b) : await Called.ACall1(Recv, b, x);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         if (!Sym)
-            return await C.ACallN(Recv, b, a);
+            return await Called.ACallN(Recv, b, a);
         var (r, q) = Split(a);
         return await Target(r).ACallN(r, b, q);
     }
@@ -1850,7 +1851,7 @@ public sealed class Missing : MN
         return last;
     }
 
-    Code For(Value s) => mm ?? ClassOf(s).Find("method_missing");
+    Code For(Value s) => WithTrace(mm ?? ClassOf(s).Find("method_missing"), false);
 
     Value[] A(Value[] a)
     {
@@ -1922,7 +1923,7 @@ public class Send : MN, ICallerAware
         var m = Resolve(s, n, !OnlyPublic, false, Refs, OnlyPublic);
         if (m is ICallerAware aware && (Refs != null || caller != null))
             m = aware.For(Refs, caller);
-        return (m, a[1..]);
+        return (WithTrace(m, true), a[1..]);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2720,6 +2721,20 @@ public static partial class RT
     [ThreadStatic]
     static bool measured;
 
+    /// <summary>
+    /// Whether the stack has room for more than the next call. After a SystemStackError the ensure blocks of all methods that it leaves run
+    /// at the end of the full stack.
+    /// </summary>
+    internal static unsafe bool HasRoom()
+    {
+        const int needed = 128 << 10;
+        byte b;
+        var at = (nint)(&b);
+        return (nuint)(at - mainLow) < mainSize ? at - mainLow > needed
+            : measured ? RuntimeHelpers.TryEnsureSufficientExecutionStack()
+            : at - lim > needed;
+    }
+
     static unsafe void Deep()
     {
         byte b;
@@ -2973,6 +2988,8 @@ public static partial class RT
             LineOf(a, 2),
             active != null
         );
+        if (Traces(TraceEvents.script_compiled))
+            Trace(TraceEvents.script_compiled, self, EvaluatorOf(via), null, 0, script: source);
         k.Refs = active;
         k.Cref = h.Cref;
         (k.DefTarget, k.IsBody, k.Single) = (h.DefTarget, h.IsBody, h.Single);
@@ -3068,7 +3085,11 @@ public static partial class RT
     static Value EvalB(RString source, BindObj b, string file, int line, string via, bool keep = false)
     {
         if (!keep)
-            return Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false).Call0(b.Self, null);
+        {
+            var code = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false);
+            TraceScript();
+            return code.Call0(b.Self, null);
+        }
         // From here until the new variables are there, no other thread can add any. The code itself runs without the lock
         Monitor.Enter(b.Lock);
         Proc p = null;
@@ -3081,7 +3102,14 @@ public static partial class RT
             if (p == null || !b.Extends) // otherwise Extend does it, first of all
                 Monitor.Exit(b.Lock);
         }
+        TraceScript();
         return p.Call0(b.Self, null);
+
+        void TraceScript()
+        {
+            if (Traces(TraceEvents.script_compiled))
+                Trace(TraceEvents.script_compiled, b.Self, EvaluatorOf(via), null, 0, script: source);
+        }
     }
 
     /// <summary>
@@ -3298,7 +3326,7 @@ public static partial class RT
                 ? m.V == Vis.Public
                 : ClassOf(v).Find("respond_to_missing?") is { } missing
                     && missing.Owner != CKernel
-                    && Truthy(missing.CallN(v, null, [RSymbol.Get(name), false]));
+                    && Truthy(missing.Traced().CallN(v, null, [RSymbol.Get(name), false]));
 
     /// <summary>
     /// Whether an object has a method, also a private one. Works for a BasicObject. For methods that CRuby calls only if there is one.
@@ -3312,13 +3340,13 @@ public static partial class RT
         return c.Find(name) != null
             || c.Find("respond_to_missing?") is { } missing
                 && missing.Owner != CKernel
-                && Truthy(missing.CallN(v, null, [RSymbol.Get(name), true]))
+                && Truthy(missing.Traced().CallN(v, null, [RSymbol.Get(name), true]))
             || own != null && c.Find("method_missing") is { } any && any.Owner != CBasic;
     }
 
     /// <summary>The respond_to? of a class or object that replaces the one of Kernel, otherwise null.</summary>
     static Code OwnRespondTo(Value v) =>
-        ClassOf(v).Find("respond_to?") is { } m && m.Owner != CKernel ? m : null;
+        ClassOf(v).Find("respond_to?") is { } m && m.Owner != CKernel ? m.Traced() : null;
 
     /// <summary>Whether an implicit conversion may call to_ary or to_a, as far as an object's own respond_to? says. Null if it has none.</summary>
     internal static bool? AllowsConversion(Value v, string name) =>
@@ -3424,6 +3452,7 @@ public static partial class RT
                 return aware.For(active, caller);
             t = aware.For(active, null);
         }
+        t = WithTrace(t, !s.Core);
         lock (sites)
         {
             if (!s.Reg)
@@ -3491,7 +3520,7 @@ public static partial class RT
         if (t != null && (t.V == Vis.Public || fcall || t.V == Vis.Protected && !onlyPublic))
             return active != null && IsBuiltInInject(t)
                 ? new InjectIn(t, active)
-                : t;
+                : WithTrace(t, false);
         return MissingOr(r, n, fcall, vcall, t);
     }
 
@@ -3513,7 +3542,7 @@ public static partial class RT
             return c.Name ?? c.Label;
         try
         {
-            return name.Call0(c, null) switch { { O: RString own } => own.ToString(), { IsNil: true } => Inspect(c), _ => AnyS(c) };
+            return name.Traced().Call0(c, null) switch { { O: RString own } => own.ToString(), { IsNil: true } => Inspect(c), _ => AnyS(c) };
         }
         catch (RubyError)
         {
@@ -3942,7 +3971,7 @@ public static partial class RT
 
     public static void Inherited(RClass c)
     {
-        var h = ClassOf(c).Find("inherited");
+        var h = ClassOf(c).Find("inherited").Traced();
         if (h != null)
             h.Call1(c.Super, null, c);
     }
@@ -3954,7 +3983,24 @@ public static partial class RT
         b.Refs = from.Refs;
         b.DefTarget = c;
         b.Owner = c;
-        return b.Call0(c, null);
+        // class << x has no events in CRuby
+        return traced == 0 || c.IsSing ? b.Call0(c, null) : RunTraced(b, c);
+    }
+
+    static Value RunTraced(Code body, RClass c)
+    {
+        var at = Backtrace.SignatureOf(body.GetType());
+        if (Traces(TraceEvents.@class))
+            Trace(TraceEvents.@class, c, null, at?.File, at?.Line ?? 0);
+        try
+        {
+            return body.Call0(c, null);
+        }
+        finally
+        {
+            if (Traces(TraceEvents.end))
+                Trace(TraceEvents.end, c, null, at?.File, at == null ? 0 : Math.Max(at.Line, at.LastLine));
+        }
     }
 
     [MethodImpl(256)]
@@ -4411,7 +4457,7 @@ public static partial class RT
     public static Code SuperM(Value self, Code home)
     {
         if (FindSuper(self, home) is { } sm)
-            return sm is LazyCode lz ? lz.Real() : sm;
+            return WithTrace(sm is LazyCode lz ? lz.Real() : sm, traced == 0 || !IsBuiltIn(home));
         if (home.Name == null)
             throw Err(CNoMethodError, "super called outside of method");
         var owner = home.Owner is Refinement r ? r.Target : home.Owner;
@@ -4698,6 +4744,7 @@ public static partial class RT
         {
             FromNet(e, x);
             SetCause(x);
+            TraceRaise(x);
         }
         return x;
     }
@@ -4714,13 +4761,21 @@ public static partial class RT
         }
         return list.O is RClass k
             ? k.Class.IsSing && k.Class.Find("===") is { } own && own.Owner != CModule
-                ? Truthy(own.Call1(list, null, exc))
+                ? Truthy(own.Traced().Call1(list, null, exc))
                 : ClassOf(exc).Is(k)
             : throw Err(CTypeError, "class or module required for rescue clause");
     }
 
     [CompiledCode(1)]
     public static bool IsStdErr(Value e) => ClassOf(e).Is(CStandardError);
+
+    /// <summary>For TracePoint: a rescue has taken the exception.</summary>
+    [CompiledCode]
+    public static void Rescued(Value exc)
+    {
+        if (Traces(TraceEvents.rescue))
+            Trace(TraceEvents.rescue, Nil, null, null, 0, error: exc.O as RObject);
+    }
 
     public static Value Send(Value r, string n, params Value[] a) =>
         Resolve(r, n, true, false).CallN(r, null, a);
@@ -4773,7 +4828,7 @@ public static partial class RT
             : MethDef(r, n, f)
                 || ClassOf(r).Find("respond_to_missing?") is { } q
                     && q.Owner != CKernel
-                    && Truthy(q.CallN(r, null, [RSymbol.Get(n), f]));
+                    && Truthy(q.Traced().CallN(r, null, [RSymbol.Get(n), f]));
 
     [CompiledCode(1)]
     public static bool ConstInDef(Value c, string n) =>

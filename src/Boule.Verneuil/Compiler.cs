@@ -1834,8 +1834,15 @@ public sealed class Compiler
                 ? FrameInfo.Encode([], [])
                 : FrameInfo.Encode(tables[0], tables[1], blocks, starts[0], starts[1], nodes[0], nodes[1])
         );
-        var signature =
-            File != FrameInfo.Prelude && node is DefNode or BlockNode or LambdaNode ? new Signature(File, node is LambdaNode { OpenLine: not 0 and var opening } ? opening : node.Line, node is DefNode def ? WordsOf(def) : ParametersOf(prms)) : null;
+        // that of the body of a class is only for TracePoint
+        var signature = File == FrameInfo.Prelude ? null : node switch
+        {
+            DefNode def => new Signature(File, def.Line, WordsOf(def), def.LastLine),
+            BlockNode block => new Signature(File, block.Line, ParametersOf(prms), block.LastLine),
+            LambdaNode lambda => new Signature(File, lambda.OpenLine != 0 ? lambda.OpenLine : lambda.Line, ParametersOf(prms), lambda.LastLine),
+            ClassNode or ModuleNode or SingletonClassNode => new Signature(File, node.Line, "", LastLineOf(node)),
+            _ => null,
+        };
         if (save != null)
         {
             t.SetCustomAttribute(
@@ -1847,12 +1854,20 @@ public sealed class Compiler
                 )
             );
             if (signature != null)
+            {
+                var parameters = NameText.Stored(signature.Parameters);
                 t.SetCustomAttribute(
-                    new CustomAttributeBuilder(
-                        Constructor(typeof(RubySignatureAttribute), typeof(int), typeof(string)),
-                        [signature.Line, NameText.Stored(signature.Parameters)]
-                    )
+                    signature.LastLine == signature.Line
+                        ? new CustomAttributeBuilder(
+                            Constructor(typeof(RubySignatureAttribute), typeof(int), typeof(string)),
+                            [signature.Line, parameters]
+                        )
+                        : new CustomAttributeBuilder(
+                            Constructor(typeof(RubySignatureAttribute), typeof(int), typeof(string), typeof(int)),
+                            [signature.Line, parameters, signature.LastLine]
+                        )
                 );
+            }
         }
         else
             frames[t] = new FrameInfo(File, info.Item1, info.Item2)
@@ -1887,6 +1902,15 @@ public sealed class Compiler
         var words = ParametersOf(method.parameters);
         return Uses(method.parameters) || Uses(method.body) ? words : words == "" ? Signature.NoBlock : words + " " + Signature.NoBlock;
     }
+
+    static int LastLineOf(Node body) =>
+        body switch
+        {
+            ClassNode c => c.LastLine,
+            ModuleNode m => m.LastLine,
+            SingletonClassNode c => c.LastLine,
+            _ => 0,
+        };
 
     /// <summary>The parameters as Signature encodes them.</summary>
     internal static string ParametersOf(Node prms)
@@ -5638,6 +5662,17 @@ sealed partial class Fn
         Fr(res, outer);
     }
 
+    /// <summary>Tells TracePoint that a rescue has taken an exception, at the line of the first statement in it as in CRuby.</summary>
+    void Rescued(LocalBuilder error, Node rescue, Node first)
+    {
+        while (first is StatementsNode { body.Length: > 0 } or BeginNode { statements: not null })
+            first = first is StatementsNode x ? x.body[0] : ((BeginNode)first).statements;
+        Mark((first ?? rescue).Line);
+        L(error);
+        R("Rescued");
+        Mark(rescue.Line);
+    }
+
     void Rescue(Action body, RescueNode rn, Node mod, Node els)
     {
         var outer = SaveError();
@@ -5671,6 +5706,7 @@ sealed partial class Fn
             L(ev);
             R("IsStdErr");
             g.Emit(Brfalse, no);
+            Rescued(ev, mod, mod);
             E(mod);
             St(res);
             g.Emit(Br, handled);
@@ -5704,6 +5740,7 @@ sealed partial class Fn
             }
             g.Emit(Br, no);
             g.MarkLabel(hit);
+            Rescued(ev, r, r.reference == null ? r.statements : null);
             if (r.reference != null)
                 Assign(r.reference, ev);
             E(r.statements);
@@ -7162,7 +7199,7 @@ public sealed class AstUnit(Compiler compiler, DefNode def, string label, string
     protected override Code Load() => Compiler.CompileUnit(compiler, def, label, place, refined);
 
     protected override Signature Signature =>
-        compiler.File == FrameInfo.Prelude ? null : new(compiler.File, def.Line, Compiler.WordsOf(def));
+        compiler.File == FrameInfo.Prelude ? null : new(compiler.File, def.Line, Compiler.WordsOf(def), def.LastLine);
 
     protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, place, true);
 }

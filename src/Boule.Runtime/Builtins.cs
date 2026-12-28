@@ -326,7 +326,7 @@ public static partial class RT
         {
             var m = ClassOf(a).Find("==");
             if (m.Owner != CBasic)
-                return Truthy(m.Call1(a, null, b));
+                return Truthy(m.Traced().Call1(a, null, b));
         }
         return false;
     }
@@ -342,7 +342,7 @@ public static partial class RT
         if (a.O is RObject && a.O is not RClass)
         {
             var m = ClassOf(a).Find("eql?");
-            return m.Owner != CKernel && Truthy(m.Call1(a, null, b));
+            return m.Owner != CKernel && Truthy(m.Traced().Call1(a, null, b));
         }
         return Overridden(a.O, "eql?") is { } own
             ? Truthy(own.Call1(a, null, b))
@@ -360,7 +360,7 @@ public static partial class RT
         if (plain == null || o.Class == plain)
             return null;
         var m = o.Class.Find(n);
-        return m.Owner == plain || m.Owner == CKernel ? null : m;
+        return m.Owner == plain || m.Owner == CKernel ? null : m.Traced();
     }
 
     static bool BuiltinEql(Value a, Value b)
@@ -494,7 +494,7 @@ public static partial class RT
             if (m == null) // a BasicObject
                 return IntHash(Send(v, "hash"));
             if (m.Owner != CKernel)
-                return IntHash(m.Call0(v, null));
+                return IntHash(m.Traced().Call0(v, null));
         }
         return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v.O);
     }
@@ -695,7 +695,7 @@ public static partial class RT
         if (ownInspect && ClassOf(v).Find("inspect") is var m && (m == null || !IsBuiltIn("inspect", m)))
         {
             Chk();
-            return Inspected(v, m == null ? Send(v, "inspect") : m.Call0(v, null), out enc);
+            return Inspected(v, m == null ? Send(v, "inspect") : m.Traced().Call0(v, null), out enc);
         }
         return BuiltinInspect(v, out enc);
     }
@@ -913,7 +913,7 @@ public static partial class RT
                 return (Value)(long)c.Count.CompareTo(d.Count);
             }));
         if (a.O is RObject && ClassOf(a).Find("<=>") is var m && m?.Owner != CKernel)
-            return m != null ? m.Call1(a, null, b) : Send(a, "<=>", b);
+            return m != null ? m.Traced().Call1(a, null, b) : Send(a, "<=>", b);
         return Eq(a, b) ? 0L : Nil;
     }
 
@@ -1529,7 +1529,7 @@ public static partial class RT
                 names = names.Where(n => !n.StartsWith("@__"));
             if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && choice.Owner != CKernel)
             {
-                var chosen = choice.Call0(s, null);
+                var chosen = choice.Traced().Call0(s, null);
                 if (chosen.O is RArray list)
                     names = names.Where(n => list.ToArray().Any(x => x.O == RSymbol.Get(n)));
                 else if (!chosen.IsNil)
@@ -1565,7 +1565,7 @@ public static partial class RT
             var name = Str(a[0]);
             bool all = a.Length > 1 && Truthy(a[1]);
             return MethDefIn(s, name, all, active)
-                || ClassOf(s).Find("respond_to_missing?") is { } m && Truthy(m.CallN(s, null, [RSymbol.Get(name), all]));
+                || ClassOf(s).Find("respond_to_missing?") is { } m && Truthy(m.Traced().CallN(s, null, [RSymbol.Get(name), all]));
         }));
         D1(K, "instance_variable_get", (s, a) => IvAt(s, IvName(s, a)));
         DN(K, "instance_variable_set", (s, b, a) =>
@@ -1672,10 +1672,13 @@ public static partial class RT
                 throw Err(CArgumentError, $"unknown keyword{(unknown.Length > 1 ? "s" : "")}: {string.Join(", ", unknown)}");
             return !opt.Try(RSymbol.Get("exception"), out var x) || IsException(x);
         }
-        static Value Quietly(RHash opt, Func<Value> f)
+        static Value Quietly(RHash opt, Value from, Func<Value> f, params string[] conversions)
         {
             if (RaisesErrors(opt))
                 return f();
+            // CRuby has no `raise` event for these errors. One from a conversion method of the program has one
+            bool before = hidesRaises;
+            hidesRaises |= from.O is not RObject || conversions.Length > 0 && !conversions.Any(name => Responds(from, name));
             try
             {
                 return f();
@@ -1684,11 +1687,15 @@ public static partial class RT
             {
                 return Nil;
             }
+            finally
+            {
+                hidesRaises = before;
+            }
         }
         DA(K, "Integer", 1, 3, (s, b, a) =>
         {
             var opt = a.Length > 1 ? Options(ref a) : null;
-            return Quietly(opt, () =>
+            return Quietly(opt, a[0], () =>
             {
                 if (a.Length < 2 || a[1].IsNil)
                     return KernelInteger(a[0]);
@@ -1699,12 +1706,12 @@ public static partial class RT
                     throw Err(CArgumentError, $"invalid radix {radix}");
                 return ParseInteger(t, (int)radix, true)
                     ?? throw Err(CArgumentError, $"invalid value for Integer(): {InspectStr(t)}");
-            });
+            }, "to_int", "to_i");
         });
         DA(K, "Float", 1, 2, (s, b, a) =>
         {
             var opt = a.Length > 1 ? Options(ref a) : null;
-            return Quietly(opt, () => KernelFloat(a[0]));
+            return Quietly(opt, a[0], () => KernelFloat(a[0]));
         });
         D1(K, "String", (s, a) =>
             TryStrItself(a) ?? (a.O is not RObject ? StrOf(a) : TryConvert<RString>(a, "to_s", "String", nilFits: false) ?? throw Err(CTypeError, $"can't convert {ClassOf(a).Real().Label} into String")));

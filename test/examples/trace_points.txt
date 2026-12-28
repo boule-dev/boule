@@ -1,0 +1,8 @@
+call Account#withdraw
+  call Account#check
+  return Account#check => nil
+return Account#withdraw => 70
+line 15: only 70 left
+check ran 5 times, balance 65
+class Shop
+class Shop::Cart

@@ -6,7 +6,8 @@ namespace Boule.Runtime;
 
 /// <summary>What the source says about a method or block.</summary>
 /// <param name="Parameters">Encoded, see Decode. Null in a DLL from before this was saved.</param>
-public sealed record Signature(string File, int Line, string Parameters)
+/// <param name="LastLine">Where it ends. 0 if that is not known.</param>
+public sealed record Signature(string File, int Line, string Parameters, int LastLine = 0)
 {
     /// <summary>
     /// The parameters are words, separated by spaces: a letter for the kind and then the name, if there is one. Verneuil writes them.
@@ -108,8 +109,9 @@ sealed class MethodCall : MN
     public override Value Call0(Value s, Proc b)
     {
         var m = (MethodObj)s.O;
-        var cell = RT.PassCell(m.Body);
-        var v = m.Body.Call0(m.Receiver, b);
+        var code = RT.WithTrace(m.Body, true);
+        var cell = RT.PassCell(code);
+        var v = code.Call0(m.Receiver, b);
         RT.KeepMatch(cell);
         return v;
     }
@@ -118,8 +120,9 @@ sealed class MethodCall : MN
     public override Value Call1(Value s, Proc b, Value x)
     {
         var m = (MethodObj)s.O;
-        var cell = RT.PassCell(m.Body);
-        var v = m.Body.Call1(m.Receiver, b, x);
+        var code = RT.WithTrace(m.Body, true);
+        var cell = RT.PassCell(code);
+        var v = code.Call1(m.Receiver, b, x);
         RT.KeepMatch(cell);
         return v;
     }
@@ -128,8 +131,9 @@ sealed class MethodCall : MN
     public override Value Call2(Value s, Proc b, Value x, Value y)
     {
         var m = (MethodObj)s.O;
-        var cell = RT.PassCell(m.Body);
-        var v = m.Body.Call2(m.Receiver, b, x, y);
+        var code = RT.WithTrace(m.Body, true);
+        var cell = RT.PassCell(code);
+        var v = code.Call2(m.Receiver, b, x, y);
         RT.KeepMatch(cell);
         return v;
     }
@@ -138,8 +142,9 @@ sealed class MethodCall : MN
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         var m = (MethodObj)s.O;
-        var cell = RT.PassCell(m.Body);
-        var v = m.Body.CallN(m.Receiver, b, a);
+        var code = RT.WithTrace(m.Body, true);
+        var cell = RT.PassCell(code);
+        var v = code.CallN(m.Receiver, b, a);
         RT.KeepMatch(cell);
         return v;
     }
@@ -148,8 +153,9 @@ sealed class MethodCall : MN
     public override async Task<Value> ACall0(Value s, Proc b)
     {
         var m = (MethodObj)s.O;
-        var cell = RT.PassCell(m.Body);
-        var v = await m.Body.ACall0(m.Receiver, b);
+        var code = RT.WithTrace(m.Body, true);
+        var cell = RT.PassCell(code);
+        var v = await code.ACall0(m.Receiver, b);
         RT.KeepMatch(cell);
         return v;
     }
@@ -158,8 +164,9 @@ sealed class MethodCall : MN
     public override async Task<Value> ACall1(Value s, Proc b, Value x)
     {
         var m = (MethodObj)s.O;
-        var cell = RT.PassCell(m.Body);
-        var v = await m.Body.ACall1(m.Receiver, b, x);
+        var code = RT.WithTrace(m.Body, true);
+        var cell = RT.PassCell(code);
+        var v = await code.ACall1(m.Receiver, b, x);
         RT.KeepMatch(cell);
         return v;
     }
@@ -168,8 +175,9 @@ sealed class MethodCall : MN
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var m = (MethodObj)s.O;
-        var cell = RT.PassCell(m.Body);
-        var v = await m.Body.ACallN(m.Receiver, b, a);
+        var code = RT.WithTrace(m.Body, true);
+        var cell = RT.PassCell(code);
+        var v = await code.ACallN(m.Receiver, b, a);
         RT.KeepMatch(cell);
         return v;
     }
@@ -183,7 +191,7 @@ sealed class BindCall : MN
     {
         var m = (MethodObj)s.O;
         RT.CheckBind(m, receiver);
-        return m.Body;
+        return RT.WithTrace(m.Body, true);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -307,6 +315,7 @@ public static partial class RT
         {
             KeepKw k => SignatureOf(k.Method) is { Parameters: not null } s ? s with { Parameters = s.Parameters + " S**" } : SignatureOf(k.Method),
             ProcMethod p => SignatureOf(p.Block),
+            TracedCode t => SignatureOf(t.Real),
             AttrR { Place: { File: not null } at } => new(at.File, at.Line, ""),
             AttrW { Place: { File: not null } at } => new(at.File, at.Line, "r"),
             { Source: { } unit } => unit.Signature,
@@ -379,7 +388,7 @@ public static partial class RT
     static RClass LookupClass(Value v) => v.O is RClass c ? Sing(c) : ClassOf(v);
 
     static bool IsMissing(Value s, Value name, bool all) =>
-        ClassOf(s).Find("respond_to_missing?") is { } m && m.Owner != CKernel && Truthy(m.CallN(s, null, [name, all]));
+        ClassOf(s).Find("respond_to_missing?") is { } m && m.Owner != CKernel && Truthy(m.Traced().CallN(s, null, [name, all]));
 
     /// <summary>Kernel#method and public_method</summary>
     static Value MethodOf(Value s, Value given, bool onlyPublic, Refinements active)

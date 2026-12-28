@@ -269,6 +269,8 @@ public unsafe partial class Loader
         return Index(start) + 1 + l0;
     }
 
+    int LastLineOf(Node n) => Index(n.Start + n.Len - 1) + 1 + l0;
+
     void Pos(Node n)
     {
         n.Id = (int)U();

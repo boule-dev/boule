@@ -93,7 +93,7 @@ public static partial class RT
                 keywords.CopyTable(given);
                 a = [.. a, keywords];
             }
-            return method.CallN(s, null, a);
+            return method.Traced().CallN(s, null, a);
         }
         var highlight = Highlight(Options(ref a), false);
         return V(Backtrace.Detailed(ToS(Send(s, "message")), s.O.Class, highlight));

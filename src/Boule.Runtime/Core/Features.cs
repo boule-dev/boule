@@ -538,7 +538,7 @@ public static partial class RT
         if (Packed.TryGetValue(file, out var packed))
             return packed();
         if (NameInLibrary(file) is { } known && Host.LibraryFile(known) is { } compiled)
-            return compiled;
+            return Loaded(compiled);
         byte[] source;
         try
         {
@@ -548,7 +548,14 @@ public static partial class RT
         {
             throw CannotLoad(name);
         }
-        return Host.CompileFile(source, file);
+        return Loaded(Host.CompileFile(source, file));
+
+        static Code Loaded(Code program)
+        {
+            if (Traces(TraceEvents.script_compiled))
+                Trace(TraceEvents.script_compiled, Main, null, null, 0);
+            return program;
+        }
     }
 
     static void Run(Code code, RClass wrap)

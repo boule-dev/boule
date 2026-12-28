@@ -49,6 +49,8 @@ public static partial class RT
 
     static void Watch(Code method, Proc block, int shape)
     {
+        if (method is TracedCode traced)
+            method = traced.Real;
         if (method is ProcMethod || SignatureOf(method) is not { IgnoresBlock: true } at)
             return;
         // CRuby warns once for all calls that share an entry of its method cache, and otherwise once for each place
