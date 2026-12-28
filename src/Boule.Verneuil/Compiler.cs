@@ -2876,17 +2876,12 @@ sealed partial class Fn
                 g.Emit(Newobj, VD);
                 break;
             case StringNode x:
-                // \u forces UTF-8 and \x can force binary, whatever the file's encoding comment says
-                var enc =
-                    (x.Flags & StringFlags.FORCED_UTF8_ENCODING) != 0 ? "UTF-8"
-                    : (x.Flags & StringFlags.FORCED_BINARY_ENCODING) != 0 ? "BINARY"
-                    : C.enc;
                 if ((x.Flags & StringFlags.FROZEN) != 0) // # frozen_string_literal: true
                 {
-                    K(RT.FrozenLit(System.Text.Encoding.Latin1.GetString(x.unescaped), enc));
-                    g.Emit(Newobj, VO);
+                    FrozenLiteral(x);
                     break;
                 }
+                var enc = EncodingOf(x);
                 K(x.unescaped);
                 if (enc == "UTF-8")
                     R("StrLit");
@@ -6351,8 +6346,54 @@ sealed partial class Fn
         g.Emit(Call, typeof(RT).GetMethod("MkBind"));
     }
 
+    /// <summary>\u forces UTF-8 and \x can force binary, whatever the file's encoding comment says.</summary>
+    string EncodingOf(StringNode x) =>
+        (x.Flags & StringFlags.FORCED_UTF8_ENCODING) != 0 ? "UTF-8"
+        : (x.Flags & StringFlags.FORCED_BINARY_ENCODING) != 0 ? "BINARY"
+        : C.enc;
+
+    /// <summary>The same frozen String each time.</summary>
+    void FrozenLiteral(StringNode x)
+    {
+        K(RT.FrozenLit(System.Text.Encoding.Latin1.GetString(x.unescaped), EncodingOf(x)));
+        g.Emit(Newobj, VO);
+    }
+
+    /// <summary>The literal in "a".freeze, or null for other calls.</summary>
+    static StringNode FrozenByCall(CallNode c) =>
+        c is { name: "freeze", receiver: StringNode literal, arguments: null, block: null } && (c.Flags & CallNodeFlags.SAFE_NAVIGATION) == 0
+            ? literal
+            : null;
+
+    /// <summary>Calls to freeze that are being compiled as ordinary calls.</summary>
+    readonly HashSet<CallNode> ordinaryFreeze = [];
+
     void CallE(CallNode c)
     {
+        // CRuby makes no new String for "a".freeze, unless the program has its own String#freeze
+        if (FrozenByCall(c) is { } literal && ordinaryFreeze.Add(c))
+        {
+            Label call = g.DefineLabel(),
+                end = g.DefineLabel();
+            var frozen = T();
+            if (s.Refined)
+                Refs();
+            else
+                g.Emit(Ldnull);
+            R("FreezesLiterals");
+            g.Emit(Brfalse, call);
+            FrozenLiteral(literal);
+            St(frozen);
+            g.Emit(Br, end);
+            g.MarkLabel(call);
+            CallE(c);
+            St(frozen);
+            g.MarkLabel(end);
+            L(frozen);
+            Fr(frozen);
+            ordinaryFreeze.Remove(c); // the node can be compiled again, in another version of a loop
+            return;
+        }
         if (callee != null && c == callee.Pass)
         {
             Loop(c, callee);

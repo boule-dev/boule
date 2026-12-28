@@ -3391,6 +3391,8 @@ public static partial class RT
             notRedefined = true;
         else if (n == "===")
             caseEqRedefined = true;
+        else if (n == "freeze")
+            freezeDefined = true;
         Invalidate(n == "method_missing" ? null : n);
     }
 
@@ -3403,10 +3405,17 @@ public static partial class RT
 
     static bool eqRedefined,
         notRedefined, // any class or refinement has its own !
-        caseEqRedefined; // or its own ===
+        caseEqRedefined, // or its own ===
+        freezeDefined; // or its own freeze
 
     /// <summary>Forgets what the prelude has defined.</summary>
-    public static void ForgetRedefined() => BopRedef = eqRedefined = notRedefined = caseEqRedefined = anyToAry = false;
+    public static void ForgetRedefined()
+    {
+        BopRedef = eqRedefined = notRedefined = caseEqRedefined = freezeDefined = anyToAry = false;
+        stringFreeze = CString.M["freeze"];
+    }
+
+    static Code stringFreeze; // Boule's own String#freeze
 
     [CompiledCode(15)]
     public static Value Not(Value v) => notRedefined ? Send(v, "!") : Bool(!Truthy(v));

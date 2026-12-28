@@ -2028,7 +2028,6 @@ class String
     self
   end
   def between?(a, b); self >= a && self <= b; end
-  def freeze; super; end
 end
 class Symbol
   include Comparable

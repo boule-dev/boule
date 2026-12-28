@@ -1,4 +1,4 @@
-interface 19, oldest 1
+interface 20, oldest 1
 1 Boule.CompilerServices.RubyModule.Call(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.CallOrNull(System.String, System.Object[]) : T
 1 Boule.CompilerServices.RubyModule.Run(System.String, System.Object[]) : System.Void
@@ -280,6 +280,7 @@ interface 19, oldest 1
 2 static Boule.Runtime.RT.RxKeep(Boule.Runtime.RxLitSite, Boule.Runtime.Value) : Boule.Runtime.Value
 2 static Boule.Runtime.RT.RxKept(Boule.Runtime.RxLitSite) : Boule.Runtime.Value
 2 static Boule.Runtime.RT.Shareable(Boule.Runtime.Value, System.String, System.Int32) : Boule.Runtime.Value
+20 static Boule.Runtime.RT.FreezesLiterals(Boule.Runtime.Refinements) : System.Boolean
 3 static Boule.Runtime.RT.GvAlias(System.String, System.String) : System.Void
 3 static Boule.Runtime.RT.GvPeek(System.String) : Boule.Runtime.Value
 3 static Boule.Runtime.RT.RestoreError(Boule.Runtime.Value) : System.Void
