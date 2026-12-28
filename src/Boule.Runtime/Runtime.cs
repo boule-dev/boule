@@ -869,6 +869,32 @@ public abstract class Code
 
     object origin;
 
+    /// <summary>The same method with other compiled code.</summary>
+    internal Code CompiledFrom(LazyUnit unit)
+    {
+        var c = unit.Get().Clone();
+        c.Owner = Owner;
+        c.CopiedFrom = CopiedFrom;
+        c.Follows = Follows;
+        c.Name = Name;
+        c.Alias = Alias;
+        c.V = V;
+        c.Cref = Cref;
+        c.Refs = Refs;
+        c.Body = Body;
+        c.MadeFrom = unit;
+        c.DefTarget = DefTarget;
+        c.Arity = Arity;
+        c.SameAs(this);
+        c.MaxArgs = MaxArgs;
+        c.Loop = Loop;
+        c.Linked = Linked;
+        c.Internal = Internal;
+        c.Repeat = Repeat;
+        (c.UsesMatch, c.TakesCell) = (UsesMatch, TakesCell);
+        return c;
+    }
+
     /// <summary>What copies of a method, such as aliases, have in common.</summary>
     public virtual object Origin => origin ?? Function ?? this;
 
@@ -1446,6 +1472,12 @@ public abstract class LazyUnit
 
     /// <summary>The same method with calls that see refinements, for import_methods. Null if there is none.</summary>
     protected internal virtual LazyUnit ForRefinements() => null;
+
+    /// <summary>The same method with probes for the lines and blocks in it. Null if there is no source to compile it from.</summary>
+    protected internal virtual LazyUnit ForTracePoint() => null;
+
+    /// <summary>Whether it is from a file that mentions TracePoint, so that `binding` is known for its calls, too.</summary>
+    protected internal virtual bool WantsProbes => false;
 }
 
 /// <summary>A method stored in a precompiled assembly, looked up by type name.</summary>
@@ -1453,7 +1485,9 @@ public abstract class LazyUnit
 public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int start = SavedUnit.NotImportable) : LazyUnit
 {
     public const int NotImportable = -1,
-        SeesRefinements = -2;
+        SeesRefinements = -2,
+        /// <summary>From here on down it is for TracePoint only: this minus the place in the source.</summary>
+        ForTracing = -3;
 
     static readonly ConditionalWeakTable<System.Reflection.Assembly, Func<(byte[] Text, int Line)>> sources = new();
 
@@ -1468,12 +1502,17 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
     {
         if (start < 0)
             return start == SeesRefinements ? this : null;
+        return FromSource(start);
+    }
+
+    LazyUnit FromSource(int place)
+    {
         var assembly = Type.GetTypeFromHandle(anchor).Assembly;
         var type = assembly.GetType(typeName);
         var attribute = (RubyFrameAttribute)Attribute.GetCustomAttribute(type, typeof(RubyFrameAttribute));
         var frame = attribute.Info;
         if (attribute is LibraryFrameAttribute)
-            return Host.CompileMethod(File.ReadAllBytes(frame.File), frame.File, 1, start, frame.Label);
+            return Host.CompileMethod(File.ReadAllBytes(frame.File), frame.File, 1, place, frame.Label);
         if (!sources.TryGetValue(assembly, out var source))
             throw Err(
                 CNotImpl,
@@ -1481,7 +1520,23 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
                     + "Methods of a file that itself calls import_methods can be imported without it"
             );
         var (text, line) = source();
-        return Host.CompileMethod(text, frame.File, line, start, frame.Label);
+        return Host.CompileMethod(text, frame.File, line, place, frame.Label);
+    }
+
+    protected internal override LazyUnit ForTracePoint()
+    {
+        if (Signature?.Events != null)
+            return this;
+        if (start is NotImportable or SeesRefinements)
+            return null;
+        try
+        {
+            return FromSource(start < 0 ? ForTracing - start : start).ForTracePoint();
+        }
+        catch (Exception e) when (e is RubyError or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     internal System.Reflection.Assembly Assembly => Type.GetTypeFromHandle(anchor).Assembly;
@@ -1519,25 +1574,7 @@ public sealed class LazyCode(LazyUnit u) : Code
     {
         if (r != null)
             return r;
-        var c = u.Get().Clone();
-        c.Owner = Owner;
-        c.CopiedFrom = CopiedFrom;
-        c.Follows = Follows;
-        c.Name = Name;
-        c.Alias = Alias;
-        c.V = V;
-        c.Cref = Cref;
-        c.Refs = Refs;
-        c.Body = Body;
-        c.MadeFrom = u;
-        c.DefTarget = DefTarget;
-        c.Arity = Arity;
-        c.SameAs(this);
-        c.MaxArgs = MaxArgs;
-        c.Loop = Loop;
-        c.Linked = Linked;
-        c.Internal = Internal;
-        (c.UsesMatch, c.TakesCell) = (UsesMatch, TakesCell);
+        var c = CompiledFrom(u);
         if (Owner != null)
             lock (Owner.M)
                 if (Owner.M.TryGetValue(Name, out var m) && m == this)

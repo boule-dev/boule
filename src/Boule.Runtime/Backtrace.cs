@@ -34,6 +34,13 @@ public sealed class RubySignatureAttribute(int line, string parameters) : Attrib
     public RubySignatureAttribute(int line, string parameters, int lastLine)
         : this(line, parameters) => LastLine = lastLine;
 
+    [CompiledCode]
+    public RubySignatureAttribute(int line, string parameters, int lastLine, string events)
+        : this(line, parameters, lastLine) => Events = events;
+
+    /// <summary>See Signature.</summary>
+    public string Events { get; }
+
     /// <summary>0 if it is the first line, and in a DLL from before this was saved.</summary>
     public int LastLine { get; }
     public int Line => line;
@@ -428,7 +435,7 @@ public static class Backtrace
         if (info.Signature != null)
             return info.Signature;
         var saved = t.GetCustomAttribute<RubySignatureAttribute>();
-        return info.Signature = new(info.File, saved?.Line ?? info.LineAt(false, 0), saved?.Parameters, saved?.LastLine ?? 0);
+        return info.Signature = new(info.File, saved?.Line ?? info.LineAt(false, 0), saved?.Parameters, saved?.LastLine ?? 0, saved?.Events);
     }
 
     /// <summary>The same for code around a string for eval: the file with that.</summary>

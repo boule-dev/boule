@@ -25,7 +25,8 @@ public unsafe partial class Loader
         src;
     int p;
     uint cpool;
-    bool wantsTraces;
+    bool wantsTraces,
+        mentionsTracePoint;
 
     string[] cc;
     int[] lines;
@@ -247,6 +248,7 @@ public unsafe partial class Loader
                 : Text(src.AsSpan((int)st, len));
         if (s is "backtrace" or "backtrace_locations" or "full_message" or "$@")
             wantsTraces = true;
+        mentionsTracePoint |= s == "TracePoint";
         return cc[i - 1] = string.Intern(s);
     }
 
@@ -354,7 +356,7 @@ public unsafe partial class Loader
         cc = new string[U()];
         this.encoding = REnc.Find(sourceEncoding) ?? REnc.Utf8;
         var root = (ProgramNode)N();
-        (root.Encoding, root.Data, root.WantsTraces) = (sourceEncoding, data, wantsTraces);
+        (root.Encoding, root.Data, root.WantsTraces, root.MentionsTracePoint) = (sourceEncoding, data, wantsTraces, mentionsTracePoint);
         foreach (var n in regexps ?? [])
             hasWarned |= RT.CheckLiteral(
                 (n as RegularExpressionNode)?.unescaped ?? ((MatchLastLineNode)n).unescaped,

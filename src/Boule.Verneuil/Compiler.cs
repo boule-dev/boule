@@ -118,6 +118,12 @@ public sealed class Compiler
 
     public string File;
 
+    /// <summary>The code has places that tell TracePoint about lines and blocks. Such code has no loops in place of blocks.</summary>
+    internal bool Probes;
+
+    /// <summary>For a method that is compiled again because a TracePoint asks for its lines or blocks.</summary>
+    internal Compiler WithProbes() => new() { File = File, enc = enc, mod = mod, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Probes = true };
+
     internal string enc = "UTF-8";
     BindObj B;
     internal bool InEval => B != null;
@@ -190,7 +196,7 @@ public sealed class Compiler
         if (file == Backtrace.MainFile)
             main = (src, wrap, encoding);
         string p = null;
-        if (cache != null && !WantsSymbols)
+        if (cache != null && !WantsSymbols && !RT.WantsProbes)
         {
             ulong h = 14695981039346656037;
             void Mix(ReadOnlySpan<byte> d)
@@ -403,6 +409,7 @@ public sealed class Compiler
             Refined = Refined,
             ScopedBlocks = ScopedBlocks,
             KeepsAll = KeepsAll,
+            Probes = Probes,
             save = save,
             pdb = pdb,
             exact = exact,
@@ -490,6 +497,7 @@ public sealed class Compiler
                 ScopedBlocks = ScopedBlocks,
                 KeepsAll = KeepsAll,
                 variablesAt = variablesAt,
+                Probes = Probes,
             };
             subUnits[d] = name = (string)((Holder)c.Run(d)).O2;
         }
@@ -498,7 +506,7 @@ public sealed class Compiler
 
     readonly Dictionary<DefNode, string> subUnits = new();
 
-    public static Code CompileUnit(Compiler from, DefNode d, string label, string place, bool refined)
+    public static Code CompileUnit(Compiler from, DefNode d, string label, string place, bool refined, bool probes)
     {
         lock (typeof(Compiler))
         {
@@ -515,9 +523,10 @@ public sealed class Compiler
                 ScopedBlocks = from.ScopedBlocks,
                 KeepsAll = from.KeepsAll,
                 variablesAt = from.variablesAt,
+                Probes = probes,
             };
             var r = (Code)((Holder)c.Run(d)).O2;
-            if (!refined && !from.ScopedBlocks)
+            if (!refined && !from.ScopedBlocks && !probes)
                 r.Def = d;
             EmitMs += w.Elapsed.TotalMilliseconds;
             return r;
@@ -958,6 +967,8 @@ public sealed class Compiler
         }
         if (root is ProgramNode { AsksBlocks: true })
             KeepsAll = true;
+        if (root is ProgramNode { MentionsTracePoint: var mentions } && !InPrelude && !library && (mentions || RT.WantsProbes))
+            Probes = true;
         AssemblyBuilder ab = null;
         if (mod == null)
             (ab, mod) = NewModule(save != null ? sname : "rb" + uid++, new());
@@ -1004,8 +1015,10 @@ public sealed class Compiler
             s.EnvC = t.GetConstructors()[0];
             if (s.EnvP != null)
                 s.EnvP = t.GetField("p");
+            // not by name: names that are not valid text can be the same there
+            var made = t.GetFields(BindingFlags.DeclaredOnly | BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static).ToDictionary(f => f.MetadataToken);
             foreach (var k in s.F.Keys.ToList())
-                s.F[k] = t.GetField(s.F[k].Name);
+                s.F[k] = made[s.F[k].MetadataToken];
         }
         Type tt = null;
         foreach (var t in Types)
@@ -1082,6 +1095,8 @@ public sealed class Compiler
                     s.All = true;
         foreach (var s in Sc.Values.ToList())
         {
+            if (Probes && KeepsAll) // for TracePoint#binding
+                s.All = true;
             if (s.All)
             {
                 var (ls, pr) = s.N switch
@@ -1095,11 +1110,11 @@ public sealed class Compiler
                     SingletonClassNode q => (q.locals, null),
                     _ => ([], null),
                 };
-                foreach (
-                    var l in ls.Concat(PNames(pr))
-                        .Where(l => l != null && (char.IsLetter(l[0]) || l[0] == '_' || l[0] > 127))
-                )
-                    s.Cap.Add(l);
+                // in the order of the source, for local_variables
+                var captured = s.Cap.ToArray();
+                s.Cap.Clear();
+                s.Cap.UnionWith(ls.Concat(PNames(pr)).Where(l => l != null && (char.IsLetter(l[0]) || l[0] == '_' || l[0] > 127)));
+                s.Cap.UnionWith(captured);
                 if (pr is ItParametersNode)
                 {
                     s.HasIt = true;
@@ -1146,9 +1161,9 @@ public sealed class Compiler
     internal bool InPrelude => File == FrameInfo.Prelude;
 
     /// <summary>
-    /// Not when stepping through the code in a debugger. The Binding of an eval and refinements need blocks that know their own state.
+    /// Not when stepping through the code in a debugger, or for TracePoint. The Binding of an eval and refinements need blocks that know their own state.
     /// </summary>
-    internal bool CanHaveLoops => B == null && !debug && !ScopedBlocks;
+    internal bool CanHaveLoops => B == null && !debug && !ScopedBlocks && !Probes;
     static readonly Dictionary<Type, (FieldInfo, FieldInfo)> lv = new();
 
     void Walk(Node x, Scope s)
@@ -1843,6 +1858,10 @@ public sealed class Compiler
             ClassNode or ModuleNode or SingletonClassNode => new Signature(File, node.Line, "", LastLineOf(node)),
             _ => null,
         };
+        if (Probes && node is ForNode loop)
+            signature = new(File, loop.Line, "o", loop.LastLine);
+        if (Probes && signature != null)
+            signature = signature with { Events = EventsIn(node) };
         if (save != null)
         {
             t.SetCustomAttribute(
@@ -1857,7 +1876,12 @@ public sealed class Compiler
             {
                 var parameters = NameText.Stored(signature.Parameters);
                 t.SetCustomAttribute(
-                    signature.LastLine == signature.Line
+                    signature.Events != null
+                        ? new CustomAttributeBuilder(
+                            Constructor(typeof(RubySignatureAttribute), typeof(int), typeof(string), typeof(int), typeof(string)),
+                            [signature.Line, parameters, signature.LastLine, signature.Events]
+                        )
+                    : signature.LastLine == signature.Line
                         ? new CustomAttributeBuilder(
                             Constructor(typeof(RubySignatureAttribute), typeof(int), typeof(string)),
                             [signature.Line, parameters]
@@ -1901,6 +1925,24 @@ public sealed class Compiler
         }
         var words = ParametersOf(method.parameters);
         return Uses(method.parameters) || Uses(method.body) ? words : words == "" ? Signature.NoBlock : words + " " + Signature.NoBlock;
+    }
+
+    /// <summary>The lines in the code that have events, for TracePoint#enable with a target, and a letter for each kind of the others.</summary>
+    internal static string EventsIn(Node code)
+    {
+        var found = new SortedSet<int>();
+        bool blocks = code is BlockNode or LambdaNode or ForNode,
+            rescues = false;
+        void Search(Node n)
+        {
+            if (Fn.BeginsLine(n))
+                found.Add(Fn.FirstLine(n));
+            blocks |= n is BlockNode or LambdaNode or ForNode;
+            rescues |= n is RescueNode or RescueModifierNode;
+            n.Kids(Search);
+        }
+        code.Kids(Search);
+        return string.Join(' ', found) + (blocks ? " b" : "") + (rescues ? " r" : "");
     }
 
     static int LastLineOf(Node body) =>
@@ -2601,6 +2643,7 @@ sealed partial class Fn
             K(s);
             g.Emit(Call, typeof(RT).GetMethod("Extend"));
         }
+        BeginTrace();
         // a default value can contain a block that returns, too
         void Run()
         {
@@ -2652,6 +2695,7 @@ sealed partial class Fn
                 StL(bn, 0, t);
                 Fr(t);
             }
+            TraceStart();
             redoL = g.DefineLabel();
             redoAt = cx.Count;
             g.MarkLabel(redoL);
@@ -2676,12 +2720,14 @@ sealed partial class Fn
             L(ret);
             R("UnwVal");
             St(ret);
+            NoteReturn();
             g.MarkLabel(dn);
         }
         else
             Run();
         g.MarkLabel(retL);
         CheckReturned(ret);
+        EndTrace();
         L(ret);
         g.Emit(Ret);
     }
@@ -2933,6 +2979,9 @@ sealed partial class Fn
         g.Node = n?.Id ?? outer;
         if (n != null)
             Mark(n.Line, n);
+        if (C.Probes && n != null && HasNoCode(n))
+            return;
+        Probe(n);
         Arrive(n);
         switch (n)
         {
@@ -3022,6 +3071,7 @@ sealed partial class Fn
     {
         if (n != null)
             Mark(n.Line, n);
+        Probe(n);
         switch (n)
         {
             case null:
@@ -3434,13 +3484,14 @@ sealed partial class Fn
                 LocalBuilder rv = x.receiver != null ? ET(x.receiver) : null;
                 var place = C.PlaceOf(x, s);
                 if (C.Lazy)
-                    K(new AstUnit(C, x, Compiler.DefLabel(x, s), place, C.IsRefined(x)));
+                    K(new AstUnit(C, x, Compiler.DefLabel(x, s), place, C.IsRefined(x), C.Probes && Fn.NeedsProbesAtOnce(x)));
                 else
                 {
                     Str(C.SubUnit(x, Compiler.DefLabel(x, s), place));
                     g.Emit(Ldtoken, C.KT);
                     I(
-                        !importable ? SavedUnit.NotImportable
+                        C.File == FrameInfo.Prelude ? SavedUnit.NotImportable
+                        : !importable ? SavedUnit.ForTracing - x.Start
                         : C.IsRefined(x) ? SavedUnit.SeesRefinements
                         : x.Start
                     );
@@ -4127,6 +4178,7 @@ sealed partial class Fn
             {
                 var t = T();
                 St(t);
+                Leaves(t);
                 g.Emit(Ldarg_0);
                 L(t);
                 R("Break");
@@ -4205,6 +4257,12 @@ sealed partial class Fn
     void RetN(ReturnNode x)
     {
         ArgV(x.arguments);
+        if (returns != null)
+        {
+            I(x.Line);
+            St(lineNow);
+            NoteReturn();
+        }
         RetV();
     }
 
@@ -4234,6 +4292,14 @@ sealed partial class Fn
         g.Emit(Brfalse, nl);
         JumpOut(0, retL);
         g.MarkLabel(nl);
+        var given = T();
+        L(ret);
+        St(given);
+        if (started != null) // the event of this block does not have the value
+        {
+            Nl();
+            St(ret);
+        }
         // to the nearest lambda around it, else to the method
         var target = g.DeclareLocal(typeof(Env));
         var found = g.DefineLabel();
@@ -4258,13 +4324,14 @@ sealed partial class Fn
         St(target);
         if (leavesBody)
         {
-            L(ret);
+            L(given);
             R("LeaveBody");
-            St(ret);
+            St(given);
         }
         g.MarkLabel(found);
         L(target);
-        L(ret);
+        L(given);
+        Fr(given);
         R("Return");
         St(ret);
         JumpOut(0, retL);
@@ -5346,6 +5413,7 @@ sealed partial class Fn
 
     void Cond(Node n, Label no)
     {
+        Probe(n);
         Arrive(n);
         if (typed is { IsTyped: true } && TypedCondition(n, no))
             return;
@@ -5665,6 +5733,8 @@ sealed partial class Fn
     /// <summary>Tells TracePoint that a rescue has taken an exception, at the line of the first statement in it as in CRuby.</summary>
     void Rescued(LocalBuilder error, Node rescue, Node first)
     {
+        if (C.InPrelude) // what Boule's own methods do inside is nobody's event
+            return;
         while (first is StatementsNode { body.Length: > 0 } or BeginNode { statements: not null })
             first = first is StatementsNode x ? x.body[0] : ((BeginNode)first).statements;
         Mark((first ?? rescue).Line);
@@ -5695,6 +5765,8 @@ sealed partial class Fn
         g.EndExceptionBlock();
         cx.RemoveAt(cx.Count - 1);
         g.MarkLabel(H);
+        int probedBefore = probed;
+        probed = 0; // as if this were a method of its own, like in CRuby
         cx.Add(rty);
         var ev = T();
         L(ex);
@@ -5754,6 +5826,7 @@ sealed partial class Fn
         RestoreError(outer);
         g.Emit(Br, end);
         cx.RemoveAt(cx.Count - 1);
+        probed = probedBefore;
         g.MarkLabel(El);
         if (els != null)
         {
@@ -7194,14 +7267,24 @@ sealed partial class Fn
 }
 
 /// <summary>A def that has been parsed but not yet compiled.</summary>
-public sealed class AstUnit(Compiler compiler, DefNode def, string label, string place, bool refined) : LazyUnit
+public sealed class AstUnit(Compiler compiler, DefNode def, string label, string place, bool refined, bool probes = false) : LazyUnit
 {
-    protected override Code Load() => Compiler.CompileUnit(compiler, def, label, place, refined);
+    protected override Code Load() => Compiler.CompileUnit(compiler, def, label, place, refined, probes);
 
     protected override Signature Signature =>
-        compiler.File == FrameInfo.Prelude ? null : new(compiler.File, def.Line, Compiler.WordsOf(def), def.LastLine);
+        compiler.File == FrameInfo.Prelude ? null
+        : signature ??= new(compiler.File, def.Line, Compiler.WordsOf(def), def.LastLine, probes ? Compiler.EventsIn(def) : null);
 
-    protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, place, true);
+    Signature signature;
+
+    protected override bool WantsProbes => compiler.Probes;
+
+    protected override LazyUnit ForTracePoint() =>
+        probes ? this
+        : compiler.InPrelude ? null
+        : new AstUnit(compiler.WithProbes(), def, label, place, refined, true);
+
+    protected override LazyUnit ForRefinements() => refined ? this : new AstUnit(compiler, def, label, place, true, probes);
 }
 
 /// <summary>The block of a call that has become a loop, not yet compiled.</summary>

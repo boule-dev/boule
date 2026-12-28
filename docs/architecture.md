@@ -311,13 +311,35 @@ in a `rescue`, for the body of a class, at the start and end of a thread, when a
   block asks, which takes about 13 us.
 - A block runs with a state for its thread (`TraceState`), and as long as that is in use its own calls cause no events. `$!`, `$~` and `$_` are put back afterwards.
 - At the end of a full stack no block runs (`HasRoom`), so after a SystemStackError some events of `return` are missing.
-- `binding` is nil: the variables of a method are only kept where a Binding could find them if the method asks for it. `self` is not known for `raise`, `rescue` and `fiber_switch`.
+- `self` is not known for `raise`, `rescue` and `fiber_switch`, and `binding` only for the events below and those of methods with probes. It is nil otherwise.
 - `caller` in a block begins with the block and then has the place of the call, because the event of a `call` comes before the method begins. In CRuby the method that is called is between them.
 - An error that a block raises at `thread_end` is lost. In CRuby it becomes the error of `Thread#value`. `Fiber.yield` in a block is a FiberError.
 - C# that looks up a method itself, without a call site, has to use `Traced()` for the call, or a method of the program has no events there.
 - `__id__` never causes a `c_call` or `c_return`. The gem power_assert calls it to find out whether TracePoint is complete, and would then need `RubyVM::InstructionSequence`
   and events for operators. Now `require "power_assert"` is a LoadError, as on other Rubies without them, and test-unit has a simpler `assert { }`.
 - To look for mistakes, run the snippets of `test/differential` with `-r` and a file that switches on a TracePoint for everything. They have to print the same, except for the names of loops in backtraces (as with `BOULE_LOOPS=0`).
+
+### Lines and blocks
+
+`line`, `b_call`, `b_return`, `binding` and a TracePoint with a target need probes in the compiled code (`Probes.cs`): `if (RT.Tracing()) RT.TraceLine(...)` before the first statement of each line,
+and the same at the start and in a `finally` at the end of methods and blocks. In all code they would cost 5% and up to 30% in loops, so only this code has them:
+
+- Files that mention the constant `TracePoint`: the top level, the bodies of classes and the blocks in them, which may run already when it is enabled. Of the methods in such a file only
+  those that mention it, call `enable` or `disable`, or make a Proc (`Fn.NeedsProbesAtOnce`). The others are as fast as elsewhere, and get probes when they are looked up.
+- What is compiled while a TracePoint without a target waits for these events. The cache for compiled files is not used then.
+- Methods that are called after `enable`. The lookup compiles them again from the source (`LazyUnit.ForTracePoint`), those in the compile cache, the standard library and DLLs that have their
+  source embedded, too: `SavedUnit` knows the place in the source. `boule build` embeds none, so its DLLs have no events of lines and blocks, and a target in them is a NotImplementedError.
+
+Not seen are the lines of other methods, and of blocks and class bodies of other files, that run already when a TracePoint is enabled, and of methods without a source or which import refinements (`SavedUnit.SeesRefinements`).
+
+- Code with probes has no loops in place of blocks and no small methods inside it. All variables of methods that were compiled again are in an `Env`, for `binding`.
+- A method with probes tells of its own `call` and `return`, so it needs no `TracedCode`.
+- `Signature.Events` has the lines with events, for `target_line` and for the error when a target has none, and is null for code without probes.
+- As in CRuby a statement that is only a literal or a variable has no event, a `begin` has none, and an array over several lines has the line of its first element (`Fn.FirstLine`).
+- A `target` is found again by the place in the source (`TraceTarget`), because the code with probes consists of other classes.
+- What compiled code remembers starts again in a method that was compiled again: `/#{x}/o` is evaluated once more.
+- What is on is in `TraceWait` records that never change, because other threads can be in the middle of an event during `disable`.
+- If all TracePoints for lines wait for the same `target_line`, `onlyLine` ends the event early, so a breakpoint costs little.
 
 ## Fibers
 

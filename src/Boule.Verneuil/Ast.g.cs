@@ -71,7 +71,7 @@ public sealed class FalseNode : Node {  public override void Kids(System.Action<
 public sealed class FindPatternNode : Node { public Node @constant; public Node @left; public Node[] @requireds; public Node @right; public override void Kids(System.Action<Node> f){ if(@constant!=null) f(@constant); if(@left!=null) f(@left); foreach(var x in @requireds) f(x); if(@right!=null) f(@right); } }
 public sealed class FlipFlopNode : Node { public Node @left; public Node @right; public override void Kids(System.Action<Node> f){ if(@left!=null) f(@left); if(@right!=null) f(@right); } }
 public sealed class FloatNode : Node { public double @value; public override void Kids(System.Action<Node> f){ } }
-public sealed class ForNode : Node { public Node @index; public Node @collection; public Node @statements; public override void Kids(System.Action<Node> f){ if(@index!=null) f(@index); if(@collection!=null) f(@collection); if(@statements!=null) f(@statements); } }
+public sealed class ForNode : Node { public int LastLine; public Node @index; public Node @collection; public Node @statements; public override void Kids(System.Action<Node> f){ if(@index!=null) f(@index); if(@collection!=null) f(@collection); if(@statements!=null) f(@statements); } }
 public sealed class ForwardingArgumentsNode : Node {  public override void Kids(System.Action<Node> f){ } }
 public sealed class ForwardingParameterNode : Node {  public override void Kids(System.Action<Node> f){ } }
 public sealed class ForwardingSuperNode : Node { public Node @block; public override void Kids(System.Action<Node> f){ if(@block!=null) f(@block); } }
@@ -137,7 +137,7 @@ public sealed class PinnedExpressionNode : Node { public Node @expression; publi
 public sealed class PinnedVariableNode : Node { public Node @variable; public override void Kids(System.Action<Node> f){ if(@variable!=null) f(@variable); } }
 public sealed class PostExecutionNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
 public sealed class PreExecutionNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
-public sealed class ProgramNode : Node { public string[] @locals; public Node @statements; public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
+public sealed class ProgramNode : Node { public string[] @locals; public Node @statements; public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
 public sealed class RangeNode : Node { public Node @left; public Node @right; public override void Kids(System.Action<Node> f){ if(@left!=null) f(@left); if(@right!=null) f(@right); } }
 public sealed class RationalNode : Node { public BigInteger @numerator; public BigInteger @denominator; public override void Kids(System.Action<Node> f){ } }
 public sealed class RedoNode : Node {  public override void Kids(System.Action<Node> f){ } }
@@ -223,7 +223,7 @@ case 51: { var n=new FalseNode(); Pos(n); n.Flags=U(); return n; }
 case 52: { var n=new FindPatternNode(); Pos(n); n.Flags=U(); n.@constant=ON(); n.@left=N(); n.@requireds=NA(); n.@right=N(); OLoc(); OLoc(); return n; }
 case 53: { var n=new FlipFlopNode(); Pos(n); n.Flags=U(); n.@left=ON(); n.@right=ON(); Loc(); return n; }
 case 54: { var n=new FloatNode(); Pos(n); n.Flags=U(); n.@value=Dbl(); return n; }
-case 55: { var n=new ForNode(); Pos(n); n.Flags=U(); n.@index=N(); n.@collection=N(); n.@statements=ON(); Loc(); Loc(); OLoc(); Loc(); return n; }
+case 55: { var n=new ForNode(); Pos(n); n.LastLine=LastLineOf(n); n.Flags=U(); n.@index=N(); n.@collection=N(); n.@statements=ON(); Loc(); Loc(); OLoc(); Loc(); return n; }
 case 56: { var n=new ForwardingArgumentsNode(); Pos(n); n.Flags=U(); return n; }
 case 57: { var n=new ForwardingParameterNode(); Pos(n); n.Flags=U(); return n; }
 case 58: { var n=new ForwardingSuperNode(); Pos(n); n.Flags=U(); n.@block=ON(); return n; }

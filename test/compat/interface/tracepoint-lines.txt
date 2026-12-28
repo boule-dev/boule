@@ -1,0 +1,5 @@
+Boule.Runtime.RubySignatureAttribute..ctor(System.Int32, System.String, System.Int32, System.String)
+static Boule.Runtime.RT.TraceEnd(Boule.Runtime.Value, System.Int32, Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.TraceLine(System.Int32, Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.TraceStart(Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.Tracing() : System.Boolean
