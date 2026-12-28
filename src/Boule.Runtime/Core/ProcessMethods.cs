@@ -5,6 +5,17 @@ namespace Boule.Runtime;
 /// <summary>Process, except for clocks and commands, and the names of signals.</summary>
 public static partial class RT
 {
+    /// <summary>For Process.setproctitle and $0. A .NET program that embeds Ruby keeps its own name.</summary>
+    static RString SetTitle(Value title)
+    {
+        var s = ToStrItself(title);
+        if (s.Sp.Contains((byte)0))
+            throw Err(CArgumentError, "string contains null byte");
+        if (!Embedded)
+            ProcessTitle.Set(s.Sp);
+        return s;
+    }
+
     internal static class NativeProcess
     {
         [DllImport("libc")]
@@ -251,8 +262,8 @@ public static partial class RT
             return new RArray([used.UserTime.TotalSeconds, used.PrivilegedTime.TotalSeconds, 0.0, 0.0]);
         });
         RString own = null;
-        D0(p, "argv0", s => own ??= new RString(ToS(GvGet("$0"))) { Frozen = true });
-        D1(p, "setproctitle", (s, a) => ToStrItself(a)); // the system goes on to show the old one
+        D0(p, "argv0", s => own ??= new RString(Backtrace.MainFile ?? "main") { Frozen = true }); // not what $0 was set to
+        D1(p, "setproctitle", (s, a) => SetTitle(a));
         D0(p, "warmup", s =>
         {
             GC.Collect();

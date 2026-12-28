@@ -31,3 +31,21 @@ Dir.mktmpdir do |dir|
   p $LOAD_PATH.resolve_feature_path("mine.so.rb")&.first
 end
 
+### program_title
+def title = `ps -ww -o command= -p #{$$}`.strip
+$0 = "a title"
+p $0, title
+home = ENV["PATH"]
+Process.setproctitle("x" * 200)
+p $0, title == "x" * 200, ENV["PATH"] == home, `echo $PATH`.chomp == home
+Process.setproctitle("short")
+p title
+p((Process.setproctitle("a\0b") rescue $!), ($0 = "a\0b" rescue $!), ($0 = 5 rescue $!), $0)
+$PROGRAM_NAME = "again"
+p title, Process.argv0 == __FILE__, Process.argv0.equal?(Process.argv0)
+# as long as the arguments were, and about that
+places = File.read("/proc/self/stat").then { |s| s[(s.rindex(")") + 2)..].split }.values_at(45, 46).map(&:to_i) if File.exist?("/proc/self/stat")
+size = places ? places[1] - places[0] : 30
+p (-2..2).map { |more| $0 = "x" * 500; $0 = "y" * (size + more); title == $0 }
+
+

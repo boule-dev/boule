@@ -161,7 +161,7 @@ public static partial class RT
         Define(["$-W"], () => (long)WarningLevel);
         Define(["$0", "$PROGRAM_NAME"], () => program.Value.IsNil ? V(Backtrace.MainFile ?? "main") : program.Value, (_, v) =>
         {
-            var s = ToStrItself(v);
+            var s = SetTitle(v);
             program.Value = s.Frozen ? s : Frozen(s.Copy());
         });
         Define(["$-i"], Nil);
