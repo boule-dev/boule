@@ -27,6 +27,14 @@ public sealed class MonitorObj(RClass c) : RObject(c)
         Entered();
     }
 
+    /// <summary>Enter, for a Fiber with a scheduler.</summary>
+    internal async Task EnterAsync(Value scheduler)
+    {
+        if (!Owned)
+            await Mutex.LockAsync(scheduler);
+        Entered();
+    }
+
     void Entered()
     {
         if (owner != Context)
@@ -47,6 +55,20 @@ public sealed class MonitorObj(RClass c) : RObject(c)
             return;
         owner = 0;
         Mutex.Unlock();
+    }
+
+    internal async Task<Value> WaitAsync(Value condition, Value timeout)
+    {
+        long before = count;
+        (owner, count) = (0, 0);
+        try
+        {
+            return Truthy(await AskAsync(condition, "wait", Mutex, timeout));
+        }
+        finally
+        {
+            (owner, count) = (Context, before);
+        }
     }
 
     internal bool Wait(Value condition, Value timeout)
@@ -91,5 +113,18 @@ static class Monitor
             return Nil;
         });
         DA(c, "wait_for_cond", 2, 2, (s, b, a) => M(s).Wait(a[0], a[1]));
+
+        Scheduled(c, "enter", async (scheduler, s, a) =>
+        {
+            CheckCount(a, 0, 0);
+            await M(s).EnterAsync(scheduler);
+            return Nil;
+        });
+        ScheduledToWake(c, "exit");
+        Scheduled(c, "wait_for_cond", async (scheduler, s, a) =>
+        {
+            CheckCount(a, 2, 2);
+            return await M(s).WaitAsync(a[0], a[1]);
+        });
     }
 }

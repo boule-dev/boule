@@ -189,6 +189,17 @@ public static partial class RT
     static int Finish(Exception error)
     {
         ThreadObj.Current.DropInterrupts();
+        try
+        {
+            CloseScheduler();
+        }
+        catch (Exception e)
+        {
+            if (error == null)
+                error = e;
+            else if (!IsExit(e))
+                WriteError(e);
+        }
         CurError = endedWith = error == null ? null : ErrorOf(error);
         var trapped = Signals.RunExit();
         var last = RunAtExit(error);

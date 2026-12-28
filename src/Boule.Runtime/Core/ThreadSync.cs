@@ -11,19 +11,31 @@ public sealed class MutexObj(RClass c) : RObject(c)
     int owner; // 0 if it is free
     volatile ThreadObj holder; // the thread of the owner
     volatile int waiting;
-    readonly List<ThreadObj> line = []; // lock it
+    readonly List<IWaits> line = []; // lock it
+
+    /// <summary>Those that wait get it in the order in which they came. Nobody is faster.</summary>
+    internal bool InOrder { get; init; }
+
+    internal bool Awaited => waiting != 0;
 
     /// <summary>The next one that the same thread holds.</summary>
     MutexObj next;
 
     internal bool Locked => Volatile.Read(ref owner) != 0;
 
+    internal bool IsHeldBy(ThreadObj thread) => holder == thread;
+
     internal bool Owned => Volatile.Read(ref owner) == Context;
 
     internal bool TryLock() => TryLock(ThreadObj.Current);
 
-    bool TryLock(ThreadObj me)
+    /// <param name="place">Where the caller is in the line, if it waits.</param>
+    bool TryLock(ThreadObj me, IWaits place = null)
     {
+        if (InOrder && waiting != 0)
+            lock (line)
+                if (IWaits.First(line) != place)
+                    return false;
         if (Interlocked.CompareExchange(ref owner, Context, 0) != 0)
             return false;
         holder = me;
@@ -32,7 +44,8 @@ public sealed class MutexObj(RClass c) : RObject(c)
     }
 
     /// <param name="interruptible">Otherwise errors from Thread#raise wait until the thread has the Mutex.</param>
-    internal void Lock(bool interruptible = true)
+    /// <param name="first">Goes before all others that wait.</param>
+    internal void Lock(bool interruptible = true, bool first = false)
     {
         var me = ThreadObj.Current;
         if (me.Traps) // the code that it interrupts could have it
@@ -43,15 +56,11 @@ public sealed class MutexObj(RClass c) : RObject(c)
             throw ThreadError("deadlock; recursive locking");
         if (holder == me)
             throw ThreadError("deadlock; lock already owned by another fiber belonging to the same thread");
-        lock (line)
-        {
-            line.Add(me);
-            waiting++;
-        }
+        StandInLine(me, first);
         bool got = false;
         try
         {
-            while (!(got = TryLock(me) && !(interruptible && GivesWay(me, true))))
+            while (!(got = TryLock(me, me) && !(interruptible && GivesWay(me, true))))
             {
                 if (interruptible)
                     me.Check(true);
@@ -60,13 +69,68 @@ public sealed class MutexObj(RClass c) : RObject(c)
         }
         finally
         {
-            lock (line)
+            Leave(me, got);
+            FiberWaits.Tell();
+        }
+    }
+
+    internal void StandInLine(IWaits who, bool first = false)
+    {
+        lock (line)
+        {
+            line.Insert(first ? 0 : line.Count, who);
+            waiting = line.Count;
+        }
+    }
+
+    void Leave(IWaits who, bool got)
+    {
+        lock (line)
+        {
+            line.Remove(who);
+            waiting = line.Count;
+            if (!got && !Locked) // it may have been its turn
+                WakeFirst();
+        }
+    }
+
+    /// <summary>Whether a Fiber of this thread waits. It cannot go on before the thread does.</summary>
+    internal bool IsAwaitedIn(ThreadObj thread)
+    {
+        lock (line)
+            return line.Exists(x => x.Thread == thread && !x.Gone);
+    }
+
+    /// <summary>Lock, for a Fiber with a scheduler. Then another Fiber of the thread may have the Mutex.</summary>
+    /// <param name="place">Where it is in the line already.</param>
+    internal async Task LockAsync(Value scheduler, bool interruptible = true, FiberWaits place = null)
+    {
+        var me = ThreadObj.Current;
+        if (place == null)
+        {
+            if (me.Traps)
+                throw ThreadError("can't be called from trap context");
+            if (TryLock(me) && !(interruptible && GivesWay(me, false)))
+                return;
+            if (Owned)
+                throw ThreadError("deadlock; recursive locking");
+            StandInLine(place = new(scheduler, this, me.Fiber));
+        }
+        bool got = false;
+        try
+        {
+            while (true)
             {
-                line.Remove(me);
-                waiting--;
-                if (!got && !Locked) // it may have been this thread's turn
-                    WakeFirst();
+                place.Again();
+                if (got = TryLock(me, place) && !(interruptible && GivesWay(me, true)))
+                    break;
+                await place.Block(Nil);
             }
+        }
+        finally
+        {
+            Leave(place, got);
+            await FiberWaits.TellAsync();
         }
     }
 
@@ -109,14 +173,17 @@ public sealed class MutexObj(RClass c) : RObject(c)
         holder = null;
         Interlocked.Exchange(ref owner, 0);
         if (waiting != 0)
+        {
             lock (line)
                 WakeFirst();
+            FiberWaits.Tell();
+        }
     }
 
     void WakeFirst()
     {
-        if (line.Count > 0)
-            line[0].Unpark();
+        IWaits.First(line)?.Unpark();
+        waiting = line.Count;
     }
 
     /// <summary>Gives the Mutex away while the thread sleeps. False if the time was over.</summary>
@@ -139,7 +206,7 @@ public sealed class MutexObj(RClass c) : RObject(c)
 
 public sealed class ConditionVariableObj(RClass c) : RObject(c)
 {
-    readonly List<ThreadObj> line = []; // lock it
+    readonly List<IWaits> line = []; // lock it
 
     internal Value Wait(Value mutex, Value timeout)
     {
@@ -159,14 +226,32 @@ public sealed class ConditionVariableObj(RClass c) : RObject(c)
         }
     }
 
+    /// <summary>The same for a Fiber with a scheduler.</summary>
+    internal async Task<Value> WaitAsync(Value scheduler, Value mutex, Value timeout)
+    {
+        var waits = new FiberWaits(scheduler, this, ThreadObj.Current.Fiber) { Sleeps = true };
+        lock (line)
+            line.Add(waits);
+        try
+        {
+            return await AskAsync(mutex, "sleep", timeout);
+        }
+        finally
+        {
+            lock (line)
+                line.Remove(waits);
+        }
+    }
+
     internal void Signal()
     {
         lock (line)
-            if (line.Count > 0)
+            if (IWaits.First(line) is { } next)
             {
-                line[0].Wake();
+                next.Wake();
                 line.RemoveAt(0);
             }
+        FiberWaits.Tell();
     }
 
     internal void Broadcast()
@@ -177,27 +262,31 @@ public sealed class ConditionVariableObj(RClass c) : RObject(c)
                 t.Wake();
             line.Clear();
         }
+        FiberWaits.Tell();
     }
 }
 
-/// <summary>A Thread::Queue, or a SizedQueue if it has a Max. Everything here needs the lock on it.</summary>
+/// <summary>
+/// A Thread::Queue, or a SizedQueue if it has a Max. Everything here needs the lock on it. FiberWaits.Tell has to follow what wakes others,
+/// without the lock.
+/// </summary>
 public sealed class QueueObj(RClass c) : RObject(c)
 {
     internal readonly Queue<Value> Items = new();
-    internal readonly List<ThreadObj> Takers = [], // waiting for something to take
+    internal readonly List<IWaits> Takers = [], // waiting for something to take
         Givers = []; // waiting for room
     internal long Max; // 0 before initialize
     internal bool Closed;
 
-    internal static void WakeFirst(List<ThreadObj> line)
+    internal static void WakeFirst(List<IWaits> line)
     {
-        if (line.Count == 0)
+        if (IWaits.First(line) is not { } next)
             return;
-        line[0].Unpark();
+        next.Unpark();
         line.RemoveAt(0);
     }
 
-    internal static void WakeAll(List<ThreadObj> line)
+    internal static void WakeAll(List<IWaits> line)
     {
         foreach (var t in line)
             t.Unpark();
@@ -224,7 +313,7 @@ public sealed class QueueObj(RClass c) : RObject(c)
     /// <summary>Runs step, with the lock, until it returns true. False if the time is over before.</summary>
     /// <param name="line">Where to wait for another try. Whoever wakes a thread takes it out.</param>
     /// <param name="useful">Whether another thread in the line could go on, if this one gives up after it was woken.</param>
-    internal bool Wait(List<ThreadObj> line, long until, Func<bool> step, Func<bool> useful)
+    internal bool Wait(List<IWaits> line, long until, Func<bool> step, Func<bool> useful)
     {
         var me = ThreadObj.Current;
         bool woken = false; // by somebody who took it out of the line, so that nobody else has been woken for this
@@ -245,6 +334,7 @@ public sealed class QueueObj(RClass c) : RObject(c)
                 finally
                 {
                     Monitor.Exit(this);
+                    FiberWaits.Tell();
                 }
                 try
                 {
@@ -264,6 +354,53 @@ public sealed class QueueObj(RClass c) : RObject(c)
             lock (this)
                 if (woken && useful())
                     WakeFirst(line);
+            FiberWaits.Tell();
+            throw;
+        }
+    }
+
+    /// <summary>The same for a Fiber with a scheduler, which gets the time limit as the program gave it.</summary>
+    internal async Task<bool> WaitAsync(Value scheduler, List<IWaits> line, long until, Value timeout, Func<bool> step, Func<bool> useful)
+    {
+        var waits = new FiberWaits(scheduler, this, ThreadObj.Current.Fiber);
+        bool woken = false;
+        try
+        {
+            while (true)
+            {
+                Enter();
+                try
+                {
+                    woken = false;
+                    if (step())
+                        return true;
+                    if (ThreadObj.Over(until))
+                        return false;
+                    waits.Again();
+                    line.Add(waits);
+                }
+                finally
+                {
+                    Monitor.Exit(this);
+                    await FiberWaits.TellAsync();
+                }
+                try
+                {
+                    await waits.Block(timeout);
+                }
+                finally
+                {
+                    lock (this)
+                        woken = !line.Remove(waits);
+                }
+            }
+        }
+        catch
+        {
+            lock (this)
+                if (woken && useful())
+                    WakeFirst(line);
+            await FiberWaits.TellAsync();
             throw;
         }
     }
@@ -379,6 +516,7 @@ public static partial class RT
                     QueueObj.WakeAll(q.Givers);
                 q.Max = max;
             }
+            FiberWaits.Tell();
             return a;
         });
 
@@ -389,27 +527,48 @@ public static partial class RT
                 throw Err(CArgumentError, "can't set a timeout if non_block is enabled");
             return (Truthy(nonBlock), Deadline(limit ?? Nil));
         }
-        static Value Pop(Value s, Value[] a, Func<string, Value?> option)
+        // False if it has to wait, until then. FiberWaits.Tell has to follow.
+        static bool PopNow(Value s, Value[] a, Func<string, Value?> option, out Value taken, out long until)
         {
             if (a.Length > 1)
                 throw ArgErr(a.Length, "0..1");
-            var (nonBlock, until) = How(a.Length > 0 ? a[0] : false, option("timeout"));
+            (var nonBlock, until) = How(a.Length > 0 ? a[0] : false, option("timeout"));
             var q = Q(s);
-            Value taken = Nil;
+            taken = Nil;
             q.Enter();
             try
             {
                 if (Take(q, ref taken))
-                    return taken;
+                    return true;
                 if (nonBlock)
                     throw ThreadError("queue empty");
+                return false;
             }
             finally
             {
                 Monitor.Exit(q);
             }
+        }
+        static Value Pop(Value s, Value[] a, Func<string, Value?> option)
+        {
+            bool done = PopNow(s, a, option, out var taken, out long until);
+            FiberWaits.Tell();
+            if (done)
+                return taken;
+            var q = Q(s);
             Value found = Nil;
             q.Wait(q.Takers, until, () => Take(q, ref found), () => q.Items.Count > 0);
+            return found;
+        }
+        static async Task<Value> PopAsync(Value scheduler, Value s, Value[] a, Func<string, Value?> option)
+        {
+            bool done = PopNow(s, a, option, out var taken, out long until);
+            await FiberWaits.TellAsync();
+            if (done)
+                return taken;
+            var q = Q(s);
+            Value found = Nil;
+            await q.WaitAsync(scheduler, q.Takers, until, option("timeout") ?? Nil, () => Take(q, ref found), () => q.Items.Count > 0);
             return found;
         }
         static bool Take(QueueObj q, ref Value taken)
@@ -420,26 +579,44 @@ public static partial class RT
             QueueObj.WakeFirst(q.Givers);
             return true;
         }
-        static Value Push(Value s, Value[] a, Func<string, Value?> option)
+        static bool PushNow(Value s, Value[] a, Func<string, Value?> option, out long until)
         {
             if (a.Length is < 1 or > 2)
                 throw ArgErr(a.Length, "1..2");
-            var (nonBlock, until) = How(a.Length > 1 ? a[1] : false, option("timeout"));
+            (var nonBlock, until) = How(a.Length > 1 ? a[1] : false, option("timeout"));
             var q = Q(s);
-            var item = a[0];
             q.Enter();
             try
             {
-                if (Give(q, item))
-                    return s;
+                if (Give(q, a[0]))
+                    return true;
                 if (nonBlock)
                     throw ThreadError("queue full");
+                return false;
             }
             finally
             {
                 Monitor.Exit(q);
             }
-            return q.Wait(q.Givers, until, () => Give(q, item), () => q.Items.Count < q.Max) ? s : Nil;
+        }
+        static Value Push(Value s, Value[] a, Func<string, Value?> option)
+        {
+            var q = Q(s);
+            var item = a.Length > 0 ? a[0] : Nil;
+            bool done = PushNow(s, a, option, out long until);
+            FiberWaits.Tell();
+            return done || q.Wait(q.Givers, until, () => Give(q, item), () => q.Items.Count < q.Max) ? s : Nil;
+        }
+        static async Task<Value> PushAsync(Value scheduler, Value s, Value[] a, Func<string, Value?> option)
+        {
+            var q = Q(s);
+            var item = a.Length > 0 ? a[0] : Nil;
+            bool done = PushNow(s, a, option, out long until);
+            await FiberWaits.TellAsync();
+            return done
+                || await q.WaitAsync(scheduler, q.Givers, until, option("timeout") ?? Nil, () => Give(q, item), () => q.Items.Count < q.Max)
+                ? s
+                : Nil;
         }
         static bool Give(QueueObj q, Value item)
         {
@@ -452,16 +629,17 @@ public static partial class RT
             return true;
         }
         foreach (var n in new[] { "pop", "shift", "deq" })
-            Def(c, n, new WithKeywords(["timeout"], Pop));
+            Def(c, n, new WithKeywords(["timeout"], Pop, PopAsync));
         foreach (var n in new[] { "push", "enq", "<<" })
         {
             DA(c, n, 1, 1, (s, b, a) =>
             {
                 lock (s.O)
                     Give(Q(s), a[0]);
+                FiberWaits.Tell();
                 return s;
             });
-            Def(sized, n, new WithKeywords(["timeout"], Push));
+            Def(sized, n, new WithKeywords(["timeout"], Push, PushAsync));
         }
 
         D0(c, "close", s =>
@@ -473,6 +651,7 @@ public static partial class RT
                 QueueObj.WakeAll(q.Takers);
                 QueueObj.WakeAll(q.Givers);
             }
+            FiberWaits.Tell();
             return s;
         });
         D0(c, "closed?", s => Q(s).Closed);
@@ -484,6 +663,7 @@ public static partial class RT
                 q.Items.Clear();
                 QueueObj.WakeAll(q.Givers);
             }
+            FiberWaits.Tell();
             return s;
         });
         D0(c, "empty?", s => Q(s).Items.Count == 0);

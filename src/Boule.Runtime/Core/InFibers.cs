@@ -225,7 +225,7 @@ public static partial class RT
         {
             if (!PutsInRuby(v))
             {
-                puts.CallN(s, null, [v]);
+                await Write(puts, s, [v]);
                 return;
             }
             if (v.O is not RArray a)
@@ -233,10 +233,10 @@ public static partial class RT
             if (a == null)
             {
                 var text = WaitingMethod(v, "to_s") is { } m ? await m.ACall0(v, null) : Nil;
-                puts.CallN(s, null, [text.O is RString ? text : V(AnyS(v))]);
+                await Write(puts, s, [text.O is RString ? text : V(AnyS(v))]);
             }
             else if (!inside.Add(a))
-                puts.CallN(s, null, [V("[...]")]);
+                await Write(puts, s, [V("[...]")]);
             else
             {
                 for (int i = 0; a.TryGet(i, out var x); i++)
@@ -246,20 +246,28 @@ public static partial class RT
         }
     }
 
+    /// <summary>Calls puts or print. If it is that of an IO, the scheduler can wait for the file.</summary>
+    static async Task<Value> Write(Code method, Value s, Value[] a, Asked answers = null)
+    {
+        return method.UsesFile && SchedulerNow is { IsNil: false } scheduler ? await WithFile(scheduler, s, run) : run();
+
+        Value run() => answers == null ? method.CallN(s, null, a) : Using(answers, () => method.CallN(s, null, a));
+    }
+
     /// <summary>print, in the same way.</summary>
     static async Task<Value> PrintAsync(Value to, Value[] values)
     {
         for (int i = 0; i < values.Length; i++)
         {
             if (i > 0 && GvGet("$,") is { IsNil: false } between)
-                await Write(between);
-            await Write(values[i]);
+                await One(between);
+            await One(values[i]);
         }
         if (GvGet("$\\") is { IsNil: false } last)
-            await Write(last);
+            await One(last);
         return Nil;
 
-        async Task Write(Value v)
+        async Task One(Value v)
         {
             var write = Resolve(to, "write", true, false);
             if (write.Frame != null && WaitingMethod(v, "to_s") is { } m)
@@ -554,24 +562,24 @@ public static partial class RT
         {
             var to = Stdout();
             if (!Array.Exists(a, x => PutsInRuby(x)))
-                return puts.CallN(s, b, a);
+                return await Write(puts, s, a);
             return to.OwnPuts && to.Object.O != s.O
                 ? await ThenNil(Resolve(to.Object, "puts", true, false).ACallN(to.Object, null, a))
                 : await PutsAsync(puts, s, a);
         });
-        InFiber(CIO, "puts", async (s, b, a) => Array.Exists(a, x => PutsInRuby(x)) ? await PutsAsync(putsTo, s, a) : putsTo.CallN(s, b, a));
+        InFiber(CIO, "puts", async (s, b, a) => Array.Exists(a, x => PutsInRuby(x)) ? await PutsAsync(putsTo, s, a) : await Write(putsTo, s, a));
         static bool textInRuby(Value v) => WaitingMethod(v, "to_s") != null;
-        InFiber(CKernel, "print", async (s, b, a) => Array.Exists(a, textInRuby) ? await PrintAsync(Stdout().Object, a) : print.CallN(s, b, a));
-        InFiber(CIO, "print", async (s, b, a) => Array.Exists(a, textInRuby) ? await PrintAsync(s, a) : printTo.CallN(s, b, a));
+        InFiber(CKernel, "print", async (s, b, a) => Array.Exists(a, textInRuby) ? await PrintAsync(Stdout().Object, a) : await Write(print, s, a));
+        InFiber(CIO, "print", async (s, b, a) => Array.Exists(a, textInRuby) ? await PrintAsync(s, a) : await Write(printTo, s, a));
         InFiber(CKernel, "p", async (s, b, a) =>
         {
             if (!Array.Exists(a, x => InspectsInRuby(x)))
-                return inspectAll.CallN(s, b, a);
+                return await Write(inspectAll, s, a);
             foreach (var x in a) // one after the other, as what an object is asked for can print something itself
             {
                 var answers = new Asked();
                 await AskInspect(answers, x);
-                Using(answers, () => inspectAll.CallN(s, null, [x]));
+                await Write(inspectAll, s, [x], answers);
             }
             return a.Length == 1 ? a[0] : new RArray(a);
         });

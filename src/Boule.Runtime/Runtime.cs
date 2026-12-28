@@ -888,6 +888,9 @@ public abstract class Code
     /// <summary>For a copy, such as an alias: the first one. It can get its Waiting later.</summary>
     protected Code CopyOf { get; private set; }
 
+    /// <summary>Whether a Fiber with a scheduler runs it in WithFile.</summary>
+    internal bool UsesFile;
+
     object origin;
 
     /// <summary>The same method with other compiled code.</summary>

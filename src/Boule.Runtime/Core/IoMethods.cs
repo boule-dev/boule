@@ -322,9 +322,15 @@ public static partial class RT
 
     static RArray LinesOf(IoFile file, LineRule rule)
     {
-        var lines = new RArray();
+        var attempt = WouldWait.Current;
+        var lines = attempt?.Kept as RArray ?? new RArray();
+        if (attempt != null)
+            attempt.Kept = lines;
         while (LineOf(file, rule) is { IsNil: false } line)
+        {
             lines.Push(line);
+            attempt?.TookStep();
+        }
         return lines;
     }
 
@@ -439,7 +445,27 @@ public static partial class RT
         return file;
     }
 
-    static Value ReadByName(Value[] a, bool binary)
+    /// <summary>A file, and what a method of IO that opens it does with it.</summary>
+    readonly record struct FileJob(IoFile File, Func<Value> Run);
+
+    static FileJob At(IoFile file, long? offset, Func<Value> run)
+    {
+        if (offset is not { } at)
+            return new(file, run);
+        try
+        {
+            file.StopTranslating();
+            file.Seek(at, SeekOrigin.Begin);
+            return new(file, run);
+        }
+        catch
+        {
+            file.Dispose();
+            throw;
+        }
+    }
+
+    static FileJob ReadByName(Value[] a, bool binary)
     {
         var options = Keywords(ref a);
         CheckCount(a, 1, binary ? 3 : 4);
@@ -449,29 +475,35 @@ public static partial class RT
         if (offset < 0 && !binary)
             throw Err(CArgumentError, $"negative offset {offset} given");
         var length = a.Length > 1 && !a[1].IsNil ? CountOf(a[1]) : Nil;
-        using var file = OpenFor(a[0], options, 0, binary);
-        if (offset != 0)
-        {
-            file.StopTranslating();
-            file.Seek(offset, SeekOrigin.Begin);
-        }
-        return ReadIo(file, length, null);
+        var file = OpenFor(a[0], options, 0, binary);
+        return At(file, offset != 0 ? offset : null, () => ReadIo(file, length, null));
     }
 
-    static Value WriteByName(Value[] a, bool binary)
+    static FileJob WriteByName(Value[] a, bool binary)
     {
         var options = Keywords(ref a);
         CheckCount(a, 2, 3);
         var offset = a.Length > 2 ? a[2] : Nil;
-        using var file = OpenFor(a[0], options, WriteOnly | Create | (offset.IsNil ? Truncate : 0), binary);
-        if (!offset.IsNil)
-        {
-            file.StopTranslating();
-            file.Seek(ToOffset(offset), SeekOrigin.Begin);
-        }
-        long n = file.WriteText([StrOf(a[1])]);
-        file.Close(); // using would do the same, but not report a failure as clearly
-        return n;
+        var file = OpenFor(a[0], options, WriteOnly | Create | (offset.IsNil ? Truncate : 0), binary);
+        return At(file, offset.IsNil ? null : ToOffset(offset), () => file.WriteText([StrOf(a[1])]));
+    }
+
+    static FileJob LinesByName(Value[] a)
+    {
+        var options = Keywords(ref a);
+        CheckCount(a, 1, 3);
+        var rule = LineRuleFor("readlines", options == null ? a[1..] : [.. a[1..], options]);
+        var file = OpenFor(a[0], options, 0);
+        return new(file, () => LinesOf(file, rule));
+    }
+
+    static Value Do(FileJob job)
+    {
+        using var file = job.File;
+        var result = job.Run();
+        if (file.Writes)
+            file.Close(); // using would do the same, but not report a failure as clearly
+        return result;
     }
 
     /// <summary>After close_read and close_write, for when another thread closed the other direction at the same time.</summary>
@@ -517,18 +549,11 @@ public static partial class RT
             return number;
         });
         D1(s1, "try_convert", (s, a) => TryConvert<IoObj>(a, "to_io", "IO") ?? Nil);
-        DK(s1, "read", (s, b, a) => ReadByName(a, false));
-        DA(s1, "binread", 1, 3, (s, b, a) => ReadByName(a, true));
-        DK(s1, "write", (s, b, a) => WriteByName(a, false));
-        DK(s1, "binwrite", (s, b, a) => WriteByName(a, true));
-        DK(s1, "readlines", (s, b, a) =>
-        {
-            var options = Keywords(ref a);
-            CheckCount(a, 1, 3);
-            var rule = LineRuleFor("readlines", options == null ? a[1..] : [.. a[1..], options]);
-            using var from = OpenFor(a[0], options, 0);
-            return LinesOf(from, rule);
-        });
+        DK(s1, "read", (s, b, a) => Do(ReadByName(a, false)));
+        DA(s1, "binread", 1, 3, (s, b, a) => Do(ReadByName(a, true)));
+        DK(s1, "write", (s, b, a) => Do(WriteByName(a, false)));
+        DK(s1, "binwrite", (s, b, a) => Do(WriteByName(a, true)));
+        DK(s1, "readlines", (s, b, a) => Do(LinesByName(a)));
         // for foreach: the IO and the rule
         DA(s1, "__copy_ends", 4, 4, (s, b, a) =>
         {
