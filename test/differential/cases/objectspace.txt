@@ -122,3 +122,46 @@ p UsesProcess.new.x
 p Class.new { include ObjectSpace; def x = garbage_collect }.new.x, Class.new { include Signal; def x = signame(9) }.new.x
 p((Process.daemon("x") rescue [$!.class, $!.message]))
 p((Process.daemon(true, 1) rescue $!.message))
+### objectspace_objects
+class Found; attr_reader :n; def initialize(n) = @n = n; end
+class FoundToo < Found; end
+def one = Found.new(1).then { |o| ObjectSpace.each_object(Found).map(&:n) }
+p one
+$found, HELD = Found.new(2), [FoundToo.new(3)]
+hash = { Found.new(4) => Found.new(5) }
+Thread.current[:found] = Found.new(6)
+block = Found.new(7).then { |o| proc { o } }
+p ObjectSpace.each_object(Found).map(&:n).sort - [1], ObjectSpace.each_object(FoundToo).map(&:n), ObjectSpace.each_object(FoundToo) { }
+p hash.size, block.call.n
+def $found.own = 1
+p ObjectSpace.each_object($found.singleton_class).to_a == [$found]
+$big, $basic = 2**100, BasicObject.new
+p ObjectSpace.each_object(Integer).include?($big)
+p ObjectSpace.each_object(BasicObject).any? { $basic.equal?(it) }, ObjectSpace.each_object(Object).any? { $basic.equal?(it) }
+all = ObjectSpace.each_object.to_a
+p [$found, Found, Kernel, HELD, $big].map { |x| all.any? { it.equal?(x) } }, all.include?(nil), all.include?(true)
+p ObjectSpace.each_object(Kernel).any? { it.equal?($found) }, ObjectSpace.each_object(Found) { break 5 }
+p [3, "Found", $found].map { |x| ObjectSpace.each_object(x) { } rescue [$!.class, $!.message] }
+p ObjectSpace.each_object(NilClass).to_a
+### objectspace_objects_threads
+class Kept; end
+kept = Array.new(1000) { Kept.new }
+stop = false
+others = 4.times.map { |i| Thread.new { list = []; until stop; list << "x#{i}" << [i] << { i => Object.new }; list.clear if list.size > 1000; end } }
+p 10.times.map { ObjectSpace.each_object(Kept).count }.uniq
+p 3.times.map { Thread.new { ObjectSpace.each_object(Kept).count } }.map(&:value)
+ObjectSpace.each_object(String) { it.bytesize }
+stop = true
+others.each(&:join)
+### objspace_memsize_of_all
+require "objspace"
+class Sized; end
+before = ObjectSpace.memsize_of_all(Sized)
+kept = Array.new(100) { Sized.new }
+p before, ObjectSpace.memsize_of_all(Sized) == kept.sum { ObjectSpace.memsize_of(it) }, ObjectSpace.memsize_of_all > ObjectSpace.memsize_of_all(String)
+### objectspace_objects_with_another_tmpdir
+class Found; end
+kept = Found.new
+ENV["TMPDIR"] = "/nowhere"
+ENV.delete("TMPDIR")
+p ObjectSpace.each_object(Found).to_a == [kept]

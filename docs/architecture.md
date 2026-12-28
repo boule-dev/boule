@@ -460,7 +460,11 @@ false, as in CRuby for functions that a system lacks. No method returns a number
 
 - `GC.stat`, `GC.config` and `GC::Profiler` only have what `GC.GetGCMemoryInfo` and the counters of .NET give. The profiler gets its records from an
   object whose finalizer runs after each collection, so when several follow each other at once, it can miss some.
-- .NET has no list of its objects. `ObjectSpace.each_object` finds classes, singleton classes and modules, of which the runtime has weak lists; for others it raises.
+- `ObjectSpace.each_object` finds classes, singleton classes and modules in weak lists that the runtime has. For all other objects `HeapWalk.cs` asks .NET, which tells only a profiler
+  (`ICorProfilerInfo15::EnumerateGCHeapObjects`). So the first call sends .NET the request that diagnostic tools send, over its socket or pipe, but to its own process: load librbs as
+  a profiler. `eng/heap-walk.c` there asks for no events, so programs do not get slower, also afterwards. .NET stops all threads and calls it for each object; it makes
+  a weak handle for those that derive from `RBasic`, because objects move once the threads go on. If diagnostics are off (`DOTNET_EnableDiagnostics=0`) or a profiler is there already, it is a NotImplementedError.
+  A full collection comes first. Left out are objects without a class or shape (internal ones, or another thread is just making them), numbers that are no objects, and Symbols.
 - `ObjectSpace.memsize_of` (`ObjectSpaces.cs`) measures: it makes an uninitialized object of the .NET type and looks how many bytes the thread has allocated. To that
   it adds what only this object uses, which it finds through the fields (reflection): arrays, collections and small objects of the runtime. It stops at other objects
   of Ruby, which are what `reachable_objects_from` returns. An RBasic without a class, such as the `Trace` of an error, and the hash in a Set are not among them, but what

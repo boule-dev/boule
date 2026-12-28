@@ -402,13 +402,22 @@ public static partial class RT
         return h.Try(name, out var n) ? n : throw Err(CArgumentError, "unknown key: " + name.Name);
     }
 
-    internal const string NoWalk = ".NET has no way to find all objects of a program";
+    internal const string NoSlots = ".NET does not keep objects in slots by type";
+
+    /// <summary>All objects that are a kind of c, as each_object has them: without numbers, Symbols, nil, true and false.</summary>
+    internal static RArray ObjectsOfKind(RClass c)
+    {
+        var found = ClassesOfKind(c);
+        if (!c.Is(CModule)) // the runtime knows its classes, so for them it need not walk
+            foreach (var o in HeapWalk.Objects())
+                if (ClassOf(new(o)) is var its && its.Is(c) && !its.Is(CPrimitive))
+                    found.Push(new Value(o));
+        return found;
+    }
 
     /// <summary>All classes and modules that are a kind of c.</summary>
     internal static RArray ClassesOfKind(RClass c)
     {
-        if (!c.Is(CModule))
-            throw Err(CNotImpl, "ObjectSpace.each_object only finds classes and modules: " + NoWalk);
         var seen = new HashSet<RClass>(ReferenceEqualityComparer.Instance);
         var found = new RArray();
         var next = new Stack<RClass>();
@@ -503,8 +512,9 @@ public static partial class RT
         var space = Cl("ObjectSpace", null, true);
         DN(Sing(space), "garbage_collect", Collect);
         DefineFinalizers(Sing(space));
-        Impossible(Sing(space), NoWalk, "count_objects", "_id2ref");
-        D1(Sing(space), "__classes", (s, a) => ClassesOfKind(a.O as RClass ?? throw Err(CTypeError, "class or module required")));
+        Impossible(Sing(space), NoSlots, "count_objects");
+        Impossible(Sing(space), "Boule does not find objects by their id", "_id2ref");
+        D1(Sing(space), "__objects", (s, a) => ObjectsOfKind(a.O as RClass ?? throw Err(CTypeError, "class or module required")));
 
         var w = new RClass("ObjectSpace::WeakMap", CObject) { Allocator = c => new WeakMapObj(c) };
         space.K["WeakMap"] = w;

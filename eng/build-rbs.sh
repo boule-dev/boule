@@ -29,5 +29,5 @@ echo "$SHA256  $WORK/rbs.gem" | $SUM -c - >/dev/null
 tar -xf "$WORK/rbs.gem" -C "$WORK"
 tar -xzf "$WORK/data.tar.gz" -C "$WORK/gem"
 cd "$WORK/gem"
-$CC -O2 -fPIC -shared -Iinclude -o "$OUT/${PREFIX}rbs.$EXT" "$ROOT/eng/rbs-annotation.c" "$ROOT/eng/macos-signals.c" $(find src -name '*.c')
+$CC -O2 -fPIC -shared -Iinclude -o "$OUT/${PREFIX}rbs.$EXT" "$ROOT/eng/rbs-annotation.c" "$ROOT/eng/macos-signals.c" "$ROOT/eng/heap-walk.c" $(find src -name '*.c')
 echo "built $OUT/${PREFIX}rbs.$EXT (rbs $VERSION)"

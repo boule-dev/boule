@@ -30,6 +30,14 @@ class Song < Track; end
 class Single < Song; end
 p ObjectSpace.each_object(Track.singleton_class).sort_by(&:name)
 
+# all objects of a class, wherever the program keeps them
+class Playlist
+  def initialize(name) = @name = name
+  attr_reader :name
+end
+lists = [Playlist.new("Evening"), { morning: Playlist.new("Morning") }]
+puts "#{ObjectSpace.each_object(Playlist).map(&:name).sort.join(", ")} (#{lists.size} places)"
+
 # a WeakMap does not keep its objects
 notes = ObjectSpace::WeakMap.new
 notes[track] = "played"
