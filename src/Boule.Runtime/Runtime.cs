@@ -742,6 +742,9 @@ public abstract class Code
     /// <summary>It only raises NotImplementedError, so respond_to? says that it is not there.</summary>
     internal bool Unimplemented;
 
+    /// <summary>Of a def: what MethodPlaces knows it by, if anything.</summary>
+    internal string Place;
+
     /// <summary>Set if alias made it.</summary>
     internal AliasInfo Alias;
     public RClass Owner;
@@ -850,6 +853,9 @@ public abstract class Code
 
     /// <summary>For a built-in method: names that CRuby gives to one function compare equal.</summary>
     private protected virtual object Function => null;
+
+    /// <summary>For a built-in method: the function that is in stack traces.</summary>
+    internal virtual Delegate Frame => null;
 
     public virtual Code Clone() => ((Code)MemberwiseClone()).SameAs(this);
 
@@ -1452,7 +1458,9 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
         return Host.CompileMethod(text, frame.File, line, start, frame.Label);
     }
 
-    Type Compiled => Type.GetTypeFromHandle(anchor).Assembly.GetType(typeName);
+    internal System.Reflection.Assembly Assembly => Type.GetTypeFromHandle(anchor).Assembly;
+
+    Type Compiled => Assembly.GetType(typeName);
 
     protected internal override Signature Signature => Backtrace.SignatureOf(Compiled);
 
@@ -1926,10 +1934,9 @@ sealed class PublicSend : Send
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await base.ACallN(s, b, a);
 }
 
-public sealed class InstExec : MN, ICallerAware
+/// <summary>instance_exec and instance_eval</summary>
+abstract class RunsOnObject : MN, ICallerAware
 {
-    public bool Eval;
-
     public Code For(Refinements active, Code caller)
     {
         if (active == Refs)
@@ -1938,27 +1945,33 @@ public sealed class InstExec : MN, ICallerAware
         c.Refs = active;
         return c;
     }
+}
 
-    Value[] A(Value s, Value[] a) => Eval ? [s] : a;
-
+[BuiltinFrame("BasicObject#instance_exec")]
+sealed class InstanceExec : RunsOnObject
+{
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) =>
-        b == null
-            ? (
-                !Eval ? throw NoBlock("no block given")
-                : a.Length > 0
-                    ? EvalIn(s, s.O is RClass ? Sing(s) : null, a, Refs)
-                    : throw Err(
-                        CArgumentError,
-                        "wrong number of arguments (given 0, expected 1..3)"
-                    )
-            )
-            : Eval && a.Length > 0 ? throw ArgErr(a.Length, 0)
-            : Un(OnSingleton(b, s).CallN(s, null, A(s, a)));
+        b == null ? throw NoBlock("no block given") : Un(OnSingleton(b, s).CallN(s, null, a));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
-        Un(await OnSingleton(b, s).ACallN(s, null, A(s, a)));
+        b == null ? throw NoBlock("no block given") : Un(await OnSingleton(b, s).ACallN(s, null, a));
+}
+
+[BuiltinFrame("BasicObject#instance_eval")]
+sealed class InstanceEval : RunsOnObject
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value CallN(Value s, Proc b, Value[] a) =>
+        b == null
+            ? a.Length == 0 ? throw ArgErr(0, "1..3") : EvalIn(s, s.O is RClass ? Sing(s) : null, a, Refs)
+        : a.Length > 0 ? throw ArgErr(a.Length, 0)
+        : Un(OnSingleton(b, s).CallN(s, null, [s]));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
+        b == null || a.Length > 0 ? CallN(s, b, a) : Un(await OnSingleton(b, s).ACallN(s, null, [s]));
 }
 
 public delegate Value F0(Value s);
@@ -1968,6 +1981,7 @@ public delegate Value FN(Value s, Proc b, Value[] a);
 public sealed class Bi0(F0 f) : M0
 {
     private protected override object Function => f;
+    internal override Delegate Frame => f;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call0(Value s, Proc b) => f(s);
@@ -1976,6 +1990,7 @@ public sealed class Bi0(F0 f) : M0
 public sealed class Bi1(F1 f) : M1
 {
     private protected override object Function => f;
+    internal override Delegate Frame => f;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x) => f(s, x);
@@ -1984,6 +1999,7 @@ public sealed class Bi1(F1 f) : M1
 public sealed class BiN(FN f) : Code
 {
     private protected override object Function => f;
+    internal override Delegate Frame => f;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a)
@@ -1997,6 +2013,8 @@ public sealed class BiN(FN f) : Code
 /// <summary>The same for one that passes its arguments on to a block, where keywords stay keywords.</summary>
 public sealed class PassesOn(FN f) : Code
 {
+    internal override Delegate Frame => f;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value CallN(Value s, Proc b, Value[] a) => f(s, b, a);
 }
@@ -2163,6 +2181,7 @@ public sealed class Scope
     public bool Rebuilt;
     public bool HasIt; // "it" is there, but as the parameter and not a variable
     public string Label; // set for a def: Foo#bar
+    public string Place; // of a def, if the source does not tell its class: MethodPlaces
 
     /// <summary>Whether it is a parameter such as _1, which nobody declared and which is not a variable.</summary>
     public bool IsImplicit(string name) => name == "it" ? HasIt : name is ['_', >= '1' and <= '9'];
@@ -2445,11 +2464,11 @@ public static partial class RT
     }
 
     [MethodImpl(8)]
-    static Value DivSlow(Value a, Value b) =>
+    internal static Value DivSlow(Value a, Value b) =>
         b.N == 0 ? throw Err(CZeroDiv, "divided by 0") : Big(-(BigInteger)a.N);
 
     [MethodImpl(8)]
-    static Value ModSlow(Value a, Value b) =>
+    internal static Value ModSlow(Value a, Value b) =>
         b.N == 0 ? throw Err(CZeroDiv, "divided by 0") : new Value(0L);
 
     [MethodImpl(256)]
@@ -3071,7 +3090,7 @@ public static partial class RT
         if (through != null && c.Find(through)?.Owner is var sender && sender != CKernel && sender != CBasic)
             return false;
         var m = c.Find(name);
-        return m is InstExec { Eval: true } || receiver.O is RClass && name != "instance_eval" && m?.Owner == CModule;
+        return m is InstanceEval || receiver.O is RClass && name != "instance_eval" && m?.Owner == CModule;
     }
 
     /// <summary>Such a call without a block, so with a string of code.</summary>
@@ -3089,7 +3108,7 @@ public static partial class RT
     static void DefineEval()
     {
         foreach (var (name, min, max) in new[] { ("eval", 1, 4), ("binding", 0, 0), ("local_variables", 0, 0) })
-            Def(CKernel, name, new Scoped(min, max, (active, s, b, a) => Un(Evaluate(a, MkBind(s, active), name))));
+            DefOwn(CKernel, name, new Scoped(min, max, (active, s, b, a) => Un(Evaluate(a, MkBind(s, active), name))));
         // nobody but the compiler knows the block of the caller, so this is only there to be found
         D0(CKernel, "block_given?", s => throw Err(CNotImpl, "block_given? only works when it is called by its own name"));
     }
@@ -3597,7 +3616,7 @@ public static partial class RT
         Err(CArgumentError, $"wrong number of arguments (given {g}, expected {n})");
 
     /// <summary>The same for a method or block that was called without coming to its body, which the backtrace shows nevertheless.</summary>
-    internal static RubyError WrongCount(object called, int given, int expected)
+    internal static RubyError WrongCount(object called, int given, object expected)
     {
         var e = ArgErr(given, expected);
         if (IvAt(e.Exc, TraceVar).O is Trace t)
@@ -3786,6 +3805,14 @@ public static partial class RT
         return p;
     }
 
+    /// <summary>For a def whose class only shows when it runs: see MethodPlaces.</summary>
+    [CompiledCode(22)]
+    public static Code Placed(Code method, string place)
+    {
+        method.Place = place;
+        return method;
+    }
+
     [CompiledCode(1)]
     public static Value DefM(Code m, Code from, Proc inBlk, Value self, string n)
     {
@@ -3800,6 +3827,8 @@ public static partial class RT
         m.V = DefaultVisibility(from, t);
         bool moduleFunction = at.ModFunc && from is not ProcMethod { IsBody: false };
         Def(t, n, m);
+        if (m.Place != null)
+            MethodPlaces.Note(m.Place, m);
         if (moduleFunction)
             ModuleFunction(t, n);
         Tell(t, n, "added");
@@ -3814,6 +3843,8 @@ public static partial class RT
         m.Body = Lexical(from).Body ?? Lexical(from);
         m.DefTarget = DefineeOf(from); // a def in it does not define singleton methods
         Def(Sing(recv), n, m);
+        if (m.Place != null)
+            MethodPlaces.Note(m.Place, m);
         Tell(Sing(recv), n, "added");
         return RSymbol.Get(n);
     }

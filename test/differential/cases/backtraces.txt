@@ -1,0 +1,206 @@
+### labels_of_methods
+def l(n = 1) = caller_locations(n + 1, 1)[0].label
+def sh(x) = puts(x.inspect)
+def lab = caller_locations(0, 1)[0].label
+sh lab
+def self.sm = caller_locations(0, 1)[0].label
+sh sm
+class << self; def scm = caller_locations(0, 1)[0].label; end
+sh scm
+module M
+  def self.a = caller_locations(0, 1)[0].label
+  module_function def mf = caller_locations(0, 1)[0].label
+  class C; def b = [1].map { caller_locations(0, 3).map(&:label) }; end
+  class ::Top; def b = caller_locations(0, 1)[0].label; end
+  class C::D; def b = caller_locations(0, 1)[0].label; end
+end
+sh M.a; sh M::C.new.b; sh Top.new.b; sh M::C::D.new.b
+sh Object.new.extend(M).send(:mf)
+def M.z = caller_locations(0, 1)[0].label
+sh M.z
+M.module_eval { def me = [1].each { return caller_locations(0, 2).map(&:label) }; def self.mes = caller_locations(0, 1)[0].label }
+sh Object.new.extend(M).me; sh M.mes
+M.module_eval "def me2 = [1].each { return caller_locations(0, 2).map(&:label) }; class Q; def q = caller_locations(0,1)[0].label; end"
+sh Object.new.extend(M).me2; sh M::Q.new.q
+K = Class.new { def k = caller_locations(0, 1)[0].label; def self.ks = caller_locations(0, 1)[0].label }
+sh K.new.k; sh K.ks
+an = Class.new { def k = caller_locations(0, 1)[0].label; def self.ks = caller_locations(0, 1)[0].label }
+sh an.new.k; sh an.ks
+S = Struct.new(:a) { def st = caller_locations(0, 1)[0].label }
+sh S.new(1).st
+o = Object.new
+def o.sing = caller_locations(0, 1)[0].label
+sh o.sing
+class << M; def viacl = caller_locations(0, 1)[0].label; end
+sh M.viacl
+class K; def outer; def inner = caller_locations(0, 1)[0].label; inner; end; end
+sh K.new.outer
+K.define_method(:dm) { caller_locations(0, 1)[0].label }
+sh K.new.dm
+class K; define_method(:dm2) { caller_locations(0, 1)[0].label }; end
+sh K.new.dm2
+module Mix; def self.included(b) = b.class_eval { def mixed = caller_locations(0, 1)[0].label }; end
+class K1; include Mix; end
+sh K1.new.mixed
+sh [1].each { |x| break caller_locations(0, 3).map(&:label) }
+sh eval("caller_locations(0, 3).map(&:label)")
+sh eval("[1].map { caller_locations(0, 3).map(&:label) }")
+class K; def ev = eval("caller_locations(0, 3).map(&:label)"); def ev2 = binding; end
+sh K.new.ev; sh K.new.ev2.eval("caller_locations(0,2).map(&:label)")
+sh K.new.instance_eval { caller_locations(0, 3).map(&:label) }
+sh K.new.instance_eval("caller_locations(0, 3).map(&:label)")
+sh K.class_eval("caller_locations(0, 3).map(&:label)")
+sh K.new.instance_exec(1) { caller_locations(0, 3).map(&:label) }
+sh K.class_exec(1) { caller_locations(0, 3).map(&:label) }
+class K; X = caller_locations(0, 2).map(&:label); class << self; Y = caller_locations(0, 2).map(&:label); end; end
+sh K::X; sh K.singleton_class::Y
+sh proc { caller_locations(0, 2).map(&:label) }.call
+sh lambda { caller_locations(0, 2).map(&:label) }.()
+sh 5.then { caller_locations(0, 2).map(&:label) }
+sh K.new.method(:k).call
+class K; def cl = caller_locations(0, 3).map(&:label); alias al cl; end
+sh K.new.al; sh K.new.send(:al); sh K.new.public_send(:cl); sh K.new.__send__(:cl); sh K.new.method(:cl).call; sh K.new.method(:cl).to_proc.call
+sh K.instance_method(:cl).bind(K.new).call; sh K.instance_method(:cl).bind_call(K.new)
+sh [K.new].map(&:cl)
+class Ini; def initialize; $i = caller_locations(0, 3).map(&:label); end; end
+Ini.new; sh $i
+class Mm; def method_missing(n) = caller_locations(0, 3).map(&:label); def respond_to_missing?(*) = true; end
+sh Mm.new.foo
+### frames_of_builtin_errors
+def l; yield; rescue Exception => e; puts "#{e.class} #{e.message} #{e.backtrace_locations.map(&:label)}"; end
+a = 1; z = 0; f = 1.5
+def m1(a) = 1
+l { a / z }
+l { a % z }
+l { a.div(z) }
+l { a.modulo z }
+l { a.divmod z }
+l { a.fdiv nil }
+l { a + nil }
+l { a - "1" }
+l { a * nil }
+l { a < nil }
+l { a << nil }
+l { f + nil }
+l { f < nil }
+l { f / nil }
+l { -nil }
+l { "a" + 1 }
+l { [1] + 1 }
+l { [1].freeze << 1 }
+l { {}.freeze[1] = 1 }
+l { a.send(:/, z) }
+l { Integer("z") }
+l { Float("z") }
+l { [1].first(-1) }
+l { [1].first(1, 2) }
+l { "a".to_sym.foo }
+l { "a".center }
+l { Object.new.foo }
+l { foo }
+l { Foo }
+l { raise "x" }
+l { Struct.new(:a).new(1, 2) }
+l { Object.new(1) }
+l { Class.new(1) }
+l { throw :x }
+l { [1].each_slice(0) { } }
+l { loop { raise IndexError } }
+l { Regexp.new("(") }
+l { "a".encode("nope") }
+l { Comparable.clamp }
+l { 1.upto }
+l { 5.clamp(3, 1) }
+l { {a: 1}.fetch(:b) }
+l { [1].fetch(4) }
+l { :a <=> 1; :a + 1 }
+l { nil + 1 }
+l { [3, nil].sort }
+l { [3, nil].sum }
+l { [1, 2].inject(:foo) }
+l { 3.times.next.foo }
+l { e = [].each; e.next }
+l { rand(1..) }
+l { sleep(-1) }
+l { sleep "a" }
+l { Rational(1, 0) }
+l { 2 ** "a" }
+l { Math.sqrt(-1) }
+l { "abc".unpack("@9") }
+l { [1].pack("Z") }
+l { format("%d", "a") }
+l { format("%z") }
+l { "%d" % nil }
+l { obj = Object.new; def obj.to_str = 1; "a" + obj }
+l { 1.instance_variable_get("a") }
+l { Object.const_get("a") }
+l { define_method(:a) }
+l { Object.new.method(:nope) }
+l { String.instance_method(:nope) }
+l { [1].freeze.map! { } }
+l { [1].freeze.push 1 }
+l { {a: 1}.freeze.delete(:a) }
+l { a = [1]; a.freeze[0] = 1 }
+l { m1 }
+l { m1(1, 2) }
+l { m1(1, b: 2) ; m1(b: 1); [].m1 }
+l { ->(a) { }.call }
+l { proc { |a| foo }.call }
+l { method(:m1).call }
+l { method(:m1).unbind.bind(1); 1.method(:+).call(nil) }
+### frames_of_block_callers
+def w = caller_locations(1, 2).map(&:label)
+def sh(x) = puts(x.inspect)
+sh [3].each_with_index { break w }
+sh [3].each_with_index.map { w }
+{a: 1}.each { sh w }
+{a: 1}.any? { sh w }
+{a: 1}.transform_values { sh w }
+{a: 1}.sort_by { sh w
+1 }
+{a: 1}.fetch(:b) { sh w }
+%i[map select reject flat_map each_with_index each_index find_index any? all? none? sum count take_while drop_while cycle each_entry filter_map reverse_each collect! map! select! reject! delete_if keep_if find].each { |m| r = nil; [1].send(m, *(m == :each_slice ? [1] : [])) { r = caller_locations(1, 1).map(&:label); break r }; puts "#{m} #{r}" }
+sh 3.times { break w }
+sh 1.upto(3) { break w }
+sh 1.step(3) { break w }
+sh (1..3).each { break w }
+sh loop { break w }
+sh (1..3).map { break w }
+sh (1..3).step(1) { break w }
+"a".each_char { sh w }
+"a".each_line { sh w }
+"a".gsub(/a/) { sh w
+"" }
+"a".each_byte { sh w }
+"a".sub("a") { sh w
+"" }
+"a".tr("a", "b")
+"a".scan(/a/) { sh w }
+[2, 1].sort { sh w
+0 }
+[2, 1].max { sh w
+0 }
+[1].zip([1]) { sh w }
+Array.new(1) { sh w }
+[1].fetch(4) { sh w }
+[1].fill { sh w }
+[1, 2].bsearch { sh w
+true }
+[1].combination(1) { sh w }
+[1].permutation(1) { sh w }
+[1].product([1]) { sh w }
+### frames_of_frequent_calls
+h = Hash.new(0)
+t = ->(n, &b) do
+  b.call
+rescue => e
+  h[[n, e.backtrace_locations[0].label]] += 1
+end
+40_000.times do |i|
+  bad = i % 50 == 0
+  t.(1) { Integer(bad ? "z" : "1") }
+  t.(2) { [1].first(bad ? -1 : 1) }
+  t.(3) { 1 + (bad ? nil : 1) }
+  t.(4) { i.fdiv(bad ? nil : 1) }
+end
+p h

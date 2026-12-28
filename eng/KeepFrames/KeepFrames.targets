@@ -1,0 +1,20 @@
+<Project>
+  <!--
+    Marks each lambda that is a Ruby method, such as those for D0 and DN, as NoInlining. Otherwise .NET makes it part of its caller, or lets the last
+    call in it take its place, and backtraces cannot show the method: see BuiltinFrames. C# would need an attribute on each of thousands of lambdas.
+  -->
+  <ItemGroup>
+    <ProjectReference
+      Include="$(MSBuildThisFileDirectory)KeepFrames.csproj"
+      ReferenceOutputAssembly="false"
+      OutputItemType="KeepFramesTool"
+      Private="false"
+      SkipGetTargetFrameworkProperties="true"
+      GlobalPropertiesToRemove="RuntimeIdentifier;SelfContained;PublishDir;OutputPath"
+    />
+  </ItemGroup>
+  <!-- An IDE that loads a project runs the targets without compiling anything -->
+  <Target Name="KeepFrames" AfterTargets="CoreCompile" Condition="'$(DesignTimeBuild)' != 'true'">
+    <Exec Command="&quot;$(NetCoreRoot)dotnet&quot; &quot;@(KeepFramesTool)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot;" />
+  </Target>
+</Project>

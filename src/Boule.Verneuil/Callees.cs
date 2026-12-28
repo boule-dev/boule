@@ -146,7 +146,7 @@ sealed partial class Fn
         var me = callee;
         s = C.Sc[d];
         C.File = method.Method.File;
-        InlineBlocks.Add(new(around, at, method.Method.Label, "", "", FileHere));
+        InlineBlocks.Add(new(around, at, MethodPlaces.Join(method.Method.Label, method.Method.Place), "", "", FileHere));
         StartBlock(InlineBlocks.Count - 1);
         line = 0;
         Mark(d.Line, d);

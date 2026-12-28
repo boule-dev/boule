@@ -51,6 +51,7 @@ sealed class BuiltinFrameAttribute(string label) : Attribute
 }
 
 /// <summary>Where a compiled body came from: file, label and an IL offset to line table for its sync and async variants.</summary>
+/// <param name="label">With what MethodPlaces.Join adds.</param>
 public sealed class FrameInfo(string file, string label, byte[] lines)
 {
     /// <summary>The name prelude.rb is compiled under. Its frames borrow the caller's position, like CRuby's C methods.</summary>
@@ -81,7 +82,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     }
 
     public readonly string File = PackedGems.Locate(file),
-        Label = label;
+        Label = MethodPlaces.Split(label).Label,
+        Place = MethodPlaces.Split(label).Place;
     (int Offset, int Line)[] sync,
         async;
 
@@ -110,6 +112,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
 
     /// <summary>Code given to eval</summary>
     public bool InEval;
+
+    /// <summary>For that, the file with the variables that it sees.</summary>
+    public string EvaluatedIn;
 
     /// <summary>For the outermost body of that, the method that ran it, such as Kernel#eval</summary>
     public string EvaluatedBy;
@@ -231,7 +236,8 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     }
 }
 
-public readonly record struct RubyFrame(string File, int Line, string Label)
+/// <param name="InEval">The file is only a name.</param>
+public readonly record struct RubyFrame(string File, int Line, string Label, bool InEval = false)
 {
     public override string ToString() => Line == 0 ? $"{File}:in '{Label}'" : $"{File}:{Line}:in '{Label}'";
 }
@@ -241,6 +247,9 @@ public sealed class Trace : RBasic
 {
     // A stack taken at the raise covers every caller. An exception's own trace covers raise to rescue and costs nothing extra.
     internal CallStack Captured;
+
+    /// <summary>For an exception of .NET, the stack where it became one of Ruby.</summary>
+    internal CallStack Rescued;
     public readonly List<Exception> Thrown = new();
 
     /// <summary>
@@ -285,6 +294,8 @@ public sealed class Trace : RBasic
                     own.AddRange(part.Skip(at + 1));
             }
         }
+        if (Rescued != null && own.Count > 0 && Backtrace.Raw(Rescued.Running, Rescued.Waiting, false) is var around)
+            own.AddRange(around.Skip(around.FindIndex(x => x.Info == own[^1].Info) is >= 0 and var from ? from + 1 : around.Count));
         frames = Backtrace.ToRuby(own.Count > raw.Count ? own : raw);
         if (Called != null && Backtrace.FrameOf(Called, frames) is { } first)
             frames.Insert(0, first);
@@ -360,6 +371,12 @@ public static class Backtrace
         return info.Signature = new(info.File, saved?.Line ?? info.LineAt(false, 0), saved?.Parameters);
     }
 
+    /// <summary>The same for code around a string for eval: the file with that.</summary>
+    public static string ProgramOf(Code c) =>
+        c == null ? MainFile
+        : Find((c is ProcMethod { Block: var block } ? (object)block : c).GetType()) is { } info ? info.InEval ? info.EvaluatedIn : info.File
+        : MainFile;
+
     /// <summary>The file that running code comes from.</summary>
     internal static string FileOf(Code c) => Find((c is ProcMethod { Block: var block } ? (object)block : c).GetType())?.File;
 
@@ -375,6 +392,8 @@ public static class Backtrace
         [nameof(RT.Require)] = new(FrameInfo.Prelude, "Kernel#require", null),
         [nameof(RT.ReqRel)] = new(FrameInfo.Prelude, "Kernel#require_relative", null),
         [nameof(RT.Load)] = new(FrameInfo.Prelude, "Kernel#load", null),
+        [nameof(RT.DivSlow)] = new(FrameInfo.Prelude, "Integer#/", null),
+        [nameof(RT.ModSlow)] = new(FrameInfo.Prelude, "Integer#%", null),
     };
 
     static bool canTellRethrows = true;
@@ -404,7 +423,7 @@ public static class Backtrace
                 break;
             if (t == typeof(RT) && natives.TryGetValue(m.Name, out var native))
                 r.Add(new(native, null, false, 0));
-            else if (Find(t) is { } info && FrameInfo.IsAsync(m.Name, out int piece) is var async && !(async && info.OnlyCalls))
+            else if (m != null && (Find(t) ?? BuiltinFrames.Of(m)) is { } info && FrameInfo.IsAsync(m.Name, out int piece) is var async && !(async && info.OnlyCalls))
             {
                 // ensure and unmatched rescue rethrow, which lists the same activation twice
                 if (!((seam || inPiece || info.Builtin) && r.Count > 0 && r[^1].Info == info))
@@ -436,6 +455,20 @@ public static class Backtrace
         }
     }
 
+    /// <summary>
+    /// Whether a method of the prelude does its work with another one that CRuby does not call, as when none? calls any?. Then only the first is shown.
+    /// </summary>
+    static bool StandsFor(string caller, string called, bool builtin)
+    {
+        if (builtin)
+            return called is "Integer#/" or "Integer#%" && caller.StartsWith("Integer#");
+        static bool Iterates(string label) => label.StartsWith("Array#") || label.StartsWith("Hash#") || label.StartsWith("Enumerable#") || label.StartsWith("Enumerator#");
+        return Iterates(caller)
+            && Iterates(called)
+            && called[(called.IndexOf('#') + 1)..]
+                is not ("each" or "each_pair" or "inspect" or "to_s" or "to_a" or "to_ary" or "to_h" or "==" or "eql?" or "hash" or "<=>" or "join");
+    }
+
     public static List<RubyFrame> ToRuby(List<Entry> entries)
     {
         var r = new List<RubyFrame>();
@@ -450,8 +483,11 @@ public static class Backtrace
                     foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
                         pending.AddRange(LoopsOf(b));
                 var name = e.Info.Label;
-                if (!name.StartsWith("block ") && !name.Contains("__") && name[0] != '<')
-                    pending.Add(name);
+                if (name.StartsWith("block ") || name.Contains("__") || name[0] == '<' || BuiltinFrames.Hidden.Contains(name))
+                    continue;
+                if (pending.Count > 0 && (pending[^1] == name && e.Info.Builtin || StandsFor(name, pending[^1], e.Info.Builtin)))
+                    pending.RemoveAt(pending.Count - 1);
+                pending.Add(name);
                 continue;
             }
             int line = e.Info.LineAt(e.Async, e.Offset);
@@ -459,19 +495,19 @@ public static class Backtrace
             {
                 file ??= e.Info.File;
                 foreach (var p in pending)
-                    r.Add(new(file, line, p));
+                    r.Add(new(file, line, p, e.Info.InEval));
                 pending.Clear();
-                r.Add(new(file, line, label));
+                r.Add(new(file, line, label, e.Info.InEval));
             }
             foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
             {
                 if (b.Label != "")
-                    Add(b.Label, b.File);
+                    Add(MethodPlaces.Shown(b.Label, e.Body.Assembly), b.File);
                 pending.AddRange(LoopsOf(b));
                 line = b.Line;
             }
-            var label = e.Info.Label;
-            if (label.EndsWith("<main>") && e.Info.File != MainFile && !e.Info.InEval)
+            var label = MethodPlaces.Shown(e.Info.Label, e.Info.Place, e.Body?.Assembly);
+            if (label.EndsWith("<main>") && (e.Info.InEval ? e.Info.EvaluatedIn : e.Info.File) != MainFile)
                 label = label.Replace("<main>", "<top (required)>");
             Add(label, null);
             if (e.Info.EvaluatedBy is { } via)
@@ -485,17 +521,22 @@ public static class Backtrace
     internal static RubyFrame? FrameOf(object called, List<RubyFrame> callers)
     {
         if (Find(called.GetType()) is { Internal: false, Builtin: false } info)
-            return new(info.File, SignatureOf(called.GetType())?.Line ?? info.LineAt(false, 0), info.Label);
+            return new(
+                info.File,
+                SignatureOf(called.GetType())?.Line ?? info.LineAt(false, 0),
+                MethodPlaces.Shown(info.Label, info.Place, called.GetType().Assembly)
+            );
         return called is Code { Name: not null, Owner: not null } method && callers is [var caller, ..]
             ? new(caller.File, caller.Line, LabelOf(method))
             : null;
     }
 
     internal static string LabelOf(Code method) =>
-        method.Owner is not { } owner ? method.Name
-        : owner.IsSing ? owner.Attached is RClass c ? $"{c.Label}.{method.Name}" : method.Name
-        : owner.Name == null || owner.HasTemporaryName ? method.Name
-        : $"{owner.Name}#{method.Name}";
+        method.Owner is { } owner ? LabelOf(owner, method.Name) : method.Name;
+
+    /// <summary>"Foo#bar" or "Foo.bar", or only the name if the class has none that stays.</summary>
+    internal static string LabelOf(RClass owner, string name) =>
+        (owner.IsSing ? owner.Attached as RClass : owner) is { Name: { } c, HasTemporaryName: false } ? $"{c}{(owner.IsSing ? '.' : '#')}{name}" : name;
 
     // Skipping .NET frames by number would skip Ruby ones, too, once the JIT has inlined some
     public static List<RubyFrame> Current(int skip)
@@ -671,6 +712,8 @@ public static partial class RT
     {
         var t = new Trace();
         t.Thrown.Add(e);
+        if (Backtrace.Wanted)
+            t.Rescued = CallStack.Now();
         IvPut(x, TraceVar, t);
         return x;
     }
@@ -750,7 +793,7 @@ public static partial class RT
         D0(Sing(bt), "limit", s => (long)Backtrace.Limit);
         RubyFrame F(Value s) => ((LocationObj)s.O).Frame;
         D0(CLocation, "path", s => V(F(s).File));
-        D0(CLocation, "absolute_path", s => F(s).File is "-e" or "-" ? Nil : V(Expand(F(s).File is ['~', ..] and var file ? "./" + file : F(s).File)));
+        D0(CLocation, "absolute_path", s => F(s) is { InEval: true } or { File: "-e" or "-" } ? Nil : V(RealFile(F(s).File)));
         D0(CLocation, "lineno", s => (long)F(s).Line);
         D0(CLocation, "label", s => V(F(s).Label));
         static string BaseLabel(string l)

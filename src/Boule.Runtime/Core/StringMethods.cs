@@ -262,7 +262,7 @@ public static partial class RT
                 var r = S(s).Copy();
                 r.Frozen = true;
                 return r;
-            }));
+            }), nameof(Interned));
         D0(c, "b", s => new RString(S(s).Sp.ToArray()) { Enc = REnc.Binary });
         D0(c, "__bytes", s => new RArray(S(s).Sp.ToArray().Select(x => (Value)(long)x).ToArray()));
         D0(c, "__chars", s => new RArray(EachChar(S(s)).ToArray()));

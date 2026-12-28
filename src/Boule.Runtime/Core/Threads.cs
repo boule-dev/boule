@@ -897,7 +897,7 @@ public static partial class RT
         });
 
         // making one
-        Def(c, "initialize", new PassesOn((s, b, a) =>
+        DefOwn(c, "initialize", new PassesOn((s, b, a) =>
         {
             var t = (ThreadObj)s.O;
             if (b == null)
@@ -907,14 +907,14 @@ public static partial class RT
             t.Start(b, a);
             return Nil;
         }));
-        Def(own, "new", new PassesOn((s, b, a) =>
+        DefOwn(own, "new", new PassesOn((s, b, a) =>
         {
             var t = Alloc((RClass)s.O);
             Un(Look(new Site { Name = "initialize", Fcall = true }, t).CallN(t, b, a));
             Th(t);
             return t;
         }));
-        Def(own, "start", new PassesOn((s, b, a) =>
+        DefOwn(own, "start", new PassesOn((s, b, a) =>
         {
             var t = (ThreadObj)Alloc((RClass)s.O).O;
             t.Start(b ?? throw Err(CArgumentError, "tried to create Proc object without a block"), a);

@@ -1005,17 +1005,69 @@ public static partial class RT
     /// <summary>A class of the standard library. If the program has already begun one of that name, that is the class, like in CRuby.</summary>
     internal static RClass LibraryClass(string n, RClass s) => OpenClassAt(new(CObject), true, null, n, new(s), true, false, null);
 
-    internal static void D0(RClass c, string n, F0 f) => DefOwn(c, n, new Bi0(f));
+    internal static void D0(RClass c, string n, F0 f, [CallerMemberName] string by = null) => DefOwn(c, n, new Bi0(f), by);
 
-    internal static void D1(RClass c, string n, F1 f) => DefOwn(c, n, new Bi1(f));
+    internal static void D1(RClass c, string n, F1 f, [CallerMemberName] string by = null) => DefOwn(c, n, new Bi1(f), by);
 
-    internal static void DN(RClass c, string n, FN f) => DefOwn(c, n, new BiN(f));
+    internal static void DN(RClass c, string n, FN f, [CallerMemberName] string by = null) => DefOwn(c, n, new BiN(f), by);
+
+    /// <summary>The operators of Integer and Float. Each has a function of its own, so that a backtrace can tell them apart: BuiltinFrames.</summary>
+    static void DefineOperators()
+    {
+        D1(CInteger, "+", (s, a) => Num("+", s, a));
+        D1(CInteger, "-", (s, a) => Num("-", s, a));
+        D1(CInteger, "*", (s, a) => Num("*", s, a));
+        D1(CInteger, "/", (s, a) => Num("/", s, a));
+        D1(CInteger, "%", (s, a) => Num("%", s, a));
+        D1(CInteger, "**", (s, a) => Num("**", s, a));
+        D1(CInteger, "<", (s, a) => Num("<", s, a));
+        D1(CInteger, ">", (s, a) => Num(">", s, a));
+        D1(CInteger, "<=", (s, a) => Num("<=", s, a));
+        D1(CInteger, ">=", (s, a) => Num(">=", s, a));
+        D1(CInteger, "modulo", (s, a) => Num("%", s, a));
+        D1(CInteger, "fdiv", (s, a) => FloatDiv(s, a));
+        D1(CInteger, "divmod", (s, a) => DivMod(s, a));
+        D1(CInteger, "div", (s, a) => Div(s, a));
+        D1(CFloat, "+", (s, a) => Num("+", s, a));
+        D1(CFloat, "-", (s, a) => Num("-", s, a));
+        D1(CFloat, "*", (s, a) => Num("*", s, a));
+        D1(CFloat, "/", (s, a) => Num("/", s, a));
+        D1(CFloat, "%", (s, a) => Num("%", s, a));
+        D1(CFloat, "**", (s, a) => Num("**", s, a));
+        D1(CFloat, "<", (s, a) => Num("<", s, a));
+        D1(CFloat, ">", (s, a) => Num(">", s, a));
+        D1(CFloat, "<=", (s, a) => Num("<=", s, a));
+        D1(CFloat, ">=", (s, a) => Num(">=", s, a));
+        D1(CFloat, "modulo", (s, a) => Num("%", s, a));
+        D1(CFloat, "fdiv", (s, a) => FloatDiv(s, a));
+        D1(CFloat, "divmod", (s, a) => DivMod(s, a));
+        D1(CFloat, "div", (s, a) => Div(s, a));
+    }
+
+    static Value FloatDiv(Value s, Value a) =>
+            IsN(a) ? DD(s) / DD(a)
+            : IsI(s) ? Send(WithOther("fdiv", s, a), "to_f")
+            : WithOther("/", s, a);
+
+    static Value DivMod(Value s, Value a) =>
+            !IsN(a) ? WithOther("divmod", s, a)
+            : IsI(s) && IsI(a) ? new RArray([Num("/", s, a), Num("%", s, a)])
+            : FloatDivMod(DD(s), DD(a));
+
+    static Value Div(Value s, Value a) =>
+            !IsN(a) ? IsI(s) ? WithOther("div", s, a)
+                : Truthy(Send(a, "==", 0L)) ? throw Err(CZeroDiv, "divided by 0")
+                : Send(WithOther("/", s, a), "floor")
+            : IsI(s) && IsI(a) ? Num("/", s, a)
+            : DD(a) == 0 ? throw Err(CZeroDiv, "divided by 0")
+            : FloorOf(DD(s) / DD(a));
 
     /// <summary>For the methods that are written in C#, also those of the standard library, which is loaded later.</summary>
-    static void DefOwn(RClass c, string n, Code m)
+    static void DefOwn(RClass c, string n, Code m, [CallerMemberName] string by = null)
     {
         Def(c, n, m);
         m.Internal = IsInternalName(n);
+        BuiltinFrames.Add(m, by);
     }
 
     /// <summary>Names of methods that only Boule's own code calls start with __ and do not end so.</summary>
@@ -1411,8 +1463,8 @@ public static partial class RT
         D0(B, "!", s => !Truthy(s));
         Def(B, "__send__", new Send());
         TakeCellOfCaller(B, "__send__");
-        Def(B, "instance_exec", new InstExec());
-        Def(B, "instance_eval", new InstExec { Eval = true });
+        Def(B, "instance_exec", new InstanceExec());
+        Def(B, "instance_eval", new InstanceEval());
         Def(K, "send", new Send());
         Def(K, "public_send", new PublicSend());
         TakeCellOfCaller(K, "send", "public_send");
@@ -1421,8 +1473,8 @@ public static partial class RT
         D0(K, "class", s => ClassOf(s).Real());
         D0(K, "singleton_class", s => Sing(s));
         D0(K, "frozen?", s => s.O == null || IsFrozen(s.O));
-        D0(K, "freeze", FreezeSelf);
-        D0(CString, "freeze", FreezeSelf); // of its own, as in CRuby: "a".freeze ignores a freeze that Object gets later
+        D0(K, "freeze", s => FreezeSelf(s));
+        D0(CString, "freeze", s => FreezeSelf(s)); // of its own, as in CRuby: "a".freeze ignores a freeze that Object gets later
         D0(K, "nil?", s => s.IsNil);
         // objects that call this through super must not be asked for their own hash again
         D0(K, "hash", s => (long)(
@@ -1505,7 +1557,7 @@ public static partial class RT
         D1(K, "is_a?", isa);
         D1(K, "kind_of?", isa);
         D1(K, "instance_of?", (s, a) => ClassOf(s).Real() == Module(a));
-        Def(K, "respond_to?", new Scoped(1, 2, (active, s, b, a) =>
+        DefOwn(K, "respond_to?", new Scoped(1, 2, (active, s, b, a) =>
         {
             var name = Str(a[0]);
             bool all = a.Length > 1 && Truthy(a[1]);
@@ -1696,7 +1748,7 @@ public static partial class RT
                 ClsEval(c, b);
             return c;
         });
-        Def(Sing(CModule), "new", new PassesOn((s, b, a) =>
+        DefOwn(Sing(CModule), "new", new PassesOn((s, b, a) =>
         {
             var c = new RClass(null, null, true);
             if (s.O != CModule)
@@ -1835,7 +1887,7 @@ public static partial class RT
         DA(M, "const_defined?", 1, 2, (s, b, a) => ConstDefined((RClass)s.O, a[0], a.Length < 2 || Truthy(a[1])));
         D0(M, "hash", s => (long)System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(s.O));
         foreach (var n in new[] { "class_eval", "module_eval" })
-            Def(M, n, new Scoped(0, 3, (active, s, b, a) =>
+            DefOwn(M, n, new Scoped(0, 3, (active, s, b, a) =>
                 b == null ? EvalIn(s, (RClass)s.O, a, active)
                 : a.Length > 0 ? throw ArgErr(a.Length, 0)
                 : ClsEval((RClass)s.O, b)
@@ -1874,18 +1926,12 @@ public static partial class RT
             return copy;
         });
         // Numeric
-        foreach (var o in new[] { "+", "-", "*", "/", "%", "**", "<", ">", "<=", ">=" })
-        {
-            var op = o;
-            foreach (var c in new[] { CInteger, CFloat })
-                D1(c, op, (s, a) => Num(op, s, a));
-        }
+        DefineOperators();
         foreach (var c in new[] { CInteger, CFloat })
         {
             D1(c, "==", (s, a) => IsN(a) ? Eq(s, a) : a.O is RObject && Truthy(Send(a, "==", s)));
             D1(c, "===", (s, a) => Eq(s, a));
             D1(c, "<=>", (s, a) => Cmp(s, a));
-            D1(c, "modulo", (s, a) => Num("%", s, a));
             D0(c, "-@", s => s.IsFlo ? -s.D : Num("-", 0L, s));
             D0(c, "+@", s => s);
             D0(c, "to_f", s => DD(s));
@@ -1894,24 +1940,6 @@ public static partial class RT
             D0(c, "zero?", s => DD(s) == 0);
             D0(c, "positive?", s => DD(s) > 0);
             D0(c, "negative?", s => DD(s) < 0);
-            D1(c, "fdiv", (s, a) =>
-                IsN(a) ? DD(s) / DD(a)
-                : IsI(s) ? Send(WithOther("fdiv", s, a), "to_f")
-                : WithOther("/", s, a)
-            );
-            D1(c, "divmod", (s, a) =>
-                !IsN(a) ? WithOther("divmod", s, a)
-                : IsI(s) && IsI(a) ? new RArray([Num("/", s, a), Num("%", s, a)])
-                : FloatDivMod(DD(s), DD(a))
-            );
-            D1(c, "div", (s, a) =>
-                !IsN(a) ? IsI(s) ? WithOther("div", s, a)
-                    : Truthy(Send(a, "==", 0L)) ? throw Err(CZeroDiv, "divided by 0")
-                    : Send(WithOther("/", s, a), "floor")
-                : IsI(s) && IsI(a) ? Num("/", s, a)
-                : DD(a) == 0 ? throw Err(CZeroDiv, "divided by 0")
-                : FloorOf(DD(s) / DD(a))
-            );
             D1(c, "coerce", (s, a) =>
                 IsI(s) && IsI(a) ? new RArray([a, s]) : new RArray([Send(s, "Float", a), DD(s)])
             );
@@ -2611,7 +2639,7 @@ public static partial class RT
         });
         D0(Y, "to_sym", s => s);
         Also(Y, "to_sym", "intern");
-        Def(Y, "to_proc", new Scoped(0, 0, (active, s, b, a) => CodeProc.FromSym(ToS(s), active)));
+        DefOwn(Y, "to_proc", new Scoped(0, 0, (active, s, b, a) => CodeProc.FromSym(ToS(s), active)));
         D0(Y, "inspect", s => V(BuiltinInspect(s)));
         D0(Y, "length", s => (long)SymStr((RSymbol)s.O).Chars());
         D0(Y, "size", s => (long)SymStr((RSymbol)s.O).Chars());

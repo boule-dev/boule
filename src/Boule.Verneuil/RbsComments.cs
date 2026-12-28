@@ -43,7 +43,7 @@ sealed partial class RbsComments
     }
 
     /// <summary>Whether a source can have any. Looking for the comments takes much longer.</summary>
-    public static bool MayBeIn(ReadOnlySpan<byte> source) => source.IndexOf("#:"u8) >= 0 || source.IndexOf("@rbs"u8) >= 0;
+    public static bool MayBeIn(ReadOnlySpan<byte> source) => Compiler.Mentions(source, "#:"u8) || Compiler.Mentions(source, "@rbs"u8);
 
     int LineAt(int offset)
     {

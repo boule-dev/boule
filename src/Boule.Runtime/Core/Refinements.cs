@@ -336,6 +336,7 @@ public sealed class Scoped : MN, ICallerAware
     readonly int min,
         max;
     readonly RefinedFn f;
+    internal override Delegate Frame => f;
 
     public Scoped(int min, int max, RefinedFn f)
     {
@@ -359,9 +360,11 @@ public sealed class Scoped : MN, ICallerAware
     public override Value CallN(Value s, Proc b, Value[] a)
     {
         if (a.Length < min || max >= 0 && a.Length > max)
-            throw ArgErr(a.Length, max < 0 ? $"{min}+" : min == max ? min : $"{min}..{max}");
+            throw Wrong(a.Length);
         return f(Refs, s, b, a);
     }
+
+    RubyError Wrong(int given) => RT.WrongCount(this, given, max < 0 ? $"{min}+" : min == max ? min : $"{min}..{max}");
 
     // as for other built-in methods, a Fiber cannot be suspended in it
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -476,7 +479,7 @@ public static partial class RT
         Hide(M, "using", new Using());
         Hide(Sing(Main), "using", new Using());
         D0(M, "refinements", s => List(((RClass)s.O).Refines?.All));
-        Def(Sing(M), "used_refinements", new Scoped(0, 0, (active, s, b, a) => List(active?.All)));
+        DefOwn(Sing(M), "used_refinements", new Scoped(0, 0, (active, s, b, a) => List(active?.All)));
         Def(
             Sing(M),
             "used_modules",

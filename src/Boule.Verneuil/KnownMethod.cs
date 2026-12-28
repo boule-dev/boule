@@ -8,7 +8,7 @@ namespace Boule.Verneuil;
 /// A method of the program that can become part of a method that calls it. Either it gives its block a value in one place, and the block comes
 /// with it, or it is small and has no block. See "Methods with a yield" and "Small methods" in docs/architecture.md.
 /// </summary>
-sealed class KnownMethod(DefNode def, string label, string file, string encoding, bool small)
+sealed class KnownMethod(DefNode def, string label, string place, string file, string encoding, bool small)
 {
     /// <summary>For comparing with the ordinary calls: BOULE_YIELD=0 turns this off.</summary>
     static readonly bool on = Environment.GetEnvironmentVariable("BOULE_YIELD") != "0";
@@ -24,6 +24,9 @@ sealed class KnownMethod(DefNode def, string label, string file, string encoding
 
     /// <summary>As backtraces show it, "Foo#bar".</summary>
     public string Label => label;
+
+    /// <summary>See <see cref="MethodPlaces"/>.</summary>
+    public string Place => place;
     public string File => file;
     public string Encoding => encoding;
 
@@ -31,7 +34,7 @@ sealed class KnownMethod(DefNode def, string label, string file, string encoding
     bool Small => small;
 
     /// <summary>The methods in a program that may be suitable.</summary>
-    static IEnumerable<KnownMethod> In(ProgramNode program, string file)
+    static IEnumerable<KnownMethod> In(ProgramNode program, string file, bool saved)
     {
         List<KnownMethod> found = [];
         void Search(Node n, Scope s)
@@ -40,7 +43,7 @@ sealed class KnownMethod(DefNode def, string label, string file, string encoding
             {
                 bool takesBlock = TakesBlock(d) || Yields(d.body);
                 if (takesBlock ? on : SmallMethods.Suits(d))
-                    found.Add(new(d, Compiler.DefLabel(d, s), file, program.Encoding, !takesBlock));
+                    found.Add(new(d, Compiler.DefLabel(d, s), Compiler.IsCertain(d, s) ? null : Compiler.PlaceOf(d, file, saved), file, program.Encoding, !takesBlock));
             }
             if (n is ProgramNode or ClassNode or ModuleNode or SingletonClassNode or DefNode or BlockNode or LambdaNode)
                 s = new Scope { N = n, P = s, Block = n is BlockNode or LambdaNode };
@@ -58,8 +61,9 @@ sealed class KnownMethod(DefNode def, string label, string file, string encoding
     {
         if (!on && !SmallMethods.On)
             return;
+        bool saved = known != null;
         known ??= all;
-        foreach (var m in In(program, file))
+        foreach (var m in In(program, file, saved))
         {
             if (known.Count > Names)
                 known.Clear();

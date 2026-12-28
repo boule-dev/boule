@@ -155,7 +155,7 @@ public static partial class RT
     {
         var c = CData = Cl("Data", CObject);
         Def(Sing(c), "new", new Undef());
-        DN(Sing(c), "define", DataDefine);
+        DN(Sing(c), "define", (s, b, a) => DataDefine(s, b, a));
         Def(c, "initialize", new DataInit());
         c.M["initialize"].V = Vis.Private;
         D1(c, "initialize_copy", (s, a) =>

@@ -27,4 +27,14 @@ public class InliningTests
             select $"{t.Name}.{m.Name}";
         Assert.Equal(harmless, inlined);
     }
+
+    /// <summary>Those with functions that are in the table of Backtrace by their C# names.</summary>
+    static readonly string[] known = ["Kernel#load: Load", "Kernel#require: Require"];
+
+    [Fact]
+    public void Backtraces_find_the_functions_of_builtin_methods()
+    {
+        _ = RubyEngine.Shared; // so that the methods are there
+        Assert.Equal(known, BuiltinFrames.Lost().Order());
+    }
 }

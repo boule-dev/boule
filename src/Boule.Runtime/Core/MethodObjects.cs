@@ -101,7 +101,7 @@ public sealed class MethodObj : RObject
 }
 
 /// <summary>Method#call</summary>
-[StackTraceHidden]
+[StackTraceHidden, BuiltinFrame("Method#call")]
 sealed class MethodCall : MN
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -176,7 +176,7 @@ sealed class MethodCall : MN
 }
 
 /// <summary>UnboundMethod#bind_call</summary>
-[StackTraceHidden]
+[StackTraceHidden, BuiltinFrame("UnboundMethod#bind_call")]
 sealed class BindCall : MN
 {
     static Code For(Value s, Value receiver)
@@ -187,7 +187,7 @@ sealed class BindCall : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b) => throw RT.ArgErr(0, "1+");
+    public override Value Call0(Value s, Proc b) => throw RT.WrongCount(this, 0, "1+");
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Call1(Value s, Proc b, Value x)
@@ -619,11 +619,11 @@ public static partial class RT
 
     static void DefineMethodObjects()
     {
-        Def(CKernel, "method", new Scoped(1, 1, (active, s, b, a) => MethodOf(s, a[0], false, active)));
-        Def(CKernel, "public_method", new Scoped(1, 1, (active, s, b, a) => MethodOf(s, a[0], true, active)));
-        D1(CKernel, "singleton_method", SingletonMethodOf);
-        Def(CModule, "instance_method", new Scoped(1, 1, (active, s, b, a) => InstanceMethodOf((RClass)s.O, a[0], false, active)));
-        Def(CModule, "public_instance_method", new Scoped(1, 1, (active, s, b, a) => InstanceMethodOf((RClass)s.O, a[0], true, active)));
+        DefOwn(CKernel, "method", new Scoped(1, 1, (active, s, b, a) => MethodOf(s, a[0], false, active)));
+        DefOwn(CKernel, "public_method", new Scoped(1, 1, (active, s, b, a) => MethodOf(s, a[0], true, active)));
+        D1(CKernel, "singleton_method", (s, a) => SingletonMethodOf(s, a));
+        DefOwn(CModule, "instance_method", new Scoped(1, 1, (active, s, b, a) => InstanceMethodOf((RClass)s.O, a[0], false, active)));
+        DefOwn(CModule, "public_instance_method", new Scoped(1, 1, (active, s, b, a) => InstanceMethodOf((RClass)s.O, a[0], true, active)));
         DN(CModule, "ruby2_keywords", (s, b, a) => Ruby2Keywords((RClass)s.O, a));
         CModule.M["ruby2_keywords"].V = Vis.Private;
         DN(Sing(Main), "ruby2_keywords", (s, b, a) => Ruby2Keywords(CObject, a));

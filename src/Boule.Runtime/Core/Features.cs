@@ -168,6 +168,7 @@ public static partial class RT
         var wrap = a.Length < 2 || !Truthy(a[1]) ? null
             : a[1].O is RClass { IsMod: true } m ? m
             : new RClass(null, null, true);
+        NoteRealFile(file);
         RunFile(file, name, wrap);
         Value loaded = true;
         return loaded;
@@ -198,8 +199,25 @@ public static partial class RT
 
     static string startDirectory; // the main program may have a relative path
 
+    // of files found through a symbolic link, which may be gone later
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> realFiles = new();
+
+    static string RealFile(string file) => realFiles.GetValueOrDefault(file) ?? FromStart(file);
+
+    static string NoteRealFile(string file)
+    {
+        var real = RealPath(file);
+        if (real != file)
+            realFiles[file] = real;
+        return real;
+    }
+
     /// <summary>The directory that a Ruby file is really in, even if it was found through a symbolic link.</summary>
-    static string DirectoryOf(string file) => DirName(RealPath(Expand(PackedGems.Locate(file), startDirectory)));
+    static string DirectoryOf(string file) => DirName(FromStart(file));
+
+    // a file name that begins with ~ is not a home directory
+    static string FromStart(string file) =>
+        RealPath(Expand(PackedGems.Locate(file) is var path && path.StartsWith('~') ? "./" + path : path, startDirectory));
 
     /// <summary>Runs a Ruby file for a .NET program.</summary>
     /// <param name="once">Not again if it has run before.</param>
@@ -267,7 +285,7 @@ public static partial class RT
         features.Push(Frozen(new RString(file)));
         knownFeatures = features.ToArray();
         featureNames.Add(file);
-        featureFiles.Add(RealPath(file));
+        featureFiles.Add(NoteRealFile(file));
     }
 
     /// <summary>What a program under Bundler can and cannot require</summary>
