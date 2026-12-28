@@ -51,6 +51,28 @@ FILES = {
     "decimal/app.rb": "require 'bigdecimal'\np defined?(FROM_GEM) && FROM_GEM, BigDecimal::VERSION, BigDecimal('1e-10').round(0, :up)\n",
     "console/io-console.gemspec": GEMSPEC.format(name="io-console", version="0.9.6", more='s.extensions = ["ext/extconf.rb"]'),
     "console/ext/extconf.rb": "raise 'must not run'\n",
+    "digest/digest.gemspec": GEMSPEC.format(name="digest", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "digest/lib/digest/version.rb": "module Digest\n  VERSION = '99.0.0'\nend\n",
+    "digest/ext/extconf.rb": "raise 'must not run'\n",
+    "digest/etc/etc.gemspec": GEMSPEC.format(name="etc", version="99.0.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "digest/etc/ext/extconf.rb": "raise 'must not run'\n",
+    # the results are from the test vectors of BLAKE3, and those for a digest of parts are compared with the digest of the whole
+    "digest/app.rb": """gem 'digest'
+gem 'etc'
+require 'digest'
+require 'etc'
+p Digest::VERSION, Etc::VERSION, Digest::CRC32.hexdigest('abc'), Digest::BLAKE3.new.block_length
+input = Array.new(102400) { |i| i % 251 }.pack('C*')
+[0, 65, 1024, 1025, 8192, 102400].each { |n| puts Digest::BLAKE3.hexdigest(input[0, n]) }
+[1, 63, 64, 1000, 8193, 9000].each do |step|
+  digest = Digest::BLAKE3.new
+  0.step(input.size - 1, step) do |at|
+    digest << input[at, step]
+    digest.dup << 'more'
+  end
+  raise step.to_s if digest.digest != Digest::BLAKE3.digest(input)
+end
+""",
     "console/app.rb": """gem 'io-console'
 require 'io/console'
 r, w = IO.pipe
@@ -262,6 +284,14 @@ STEPS = [
     ("console", "boule gem build io-console.gemspec && boule gem install --local io-console-0.9.6.gem", 0, ["1 gem installed", "!WARNING:  Boule"]),
     ("console", "boule app.rb", 0, ['IO::Console::Mode\nNotImplementedError\n"0.9.6"\nfalse\n1\ntrue\nfalse\n"unknown tty type: :x"\n255\n(1/2)\nfalse\n(51/2)\n0\n']),
     ("console", "boule -rio/console -e 'p IO::ConsoleMode::VERSION, $stdin.respond_to?(:input_pending?)'", 0, ['"0.8.2"', "false"]),
+    ("digest", "boule gem build digest.gemspec && boule gem install --local digest-99.0.0.gem", 0, ["1 gem installed", "!WARNING:  Boule"]),
+    ("digest/etc", "boule gem build etc.gemspec && boule gem install --local etc-99.0.0.gem", 0, ["1 gem installed", "!WARNING:  Boule"]),
+    ("digest", "boule app.rb", 0,
+     ['"99.0.0"\n"99.0.0"\n"352441c2"\n64\naf1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262\n'
+      "de1e5fa0be70df6d2be8fffd0e99ceaa8eb6e8c93a63f2d8d1c30ecb6b263dee\n42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7\n"
+      "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444\naae792484c8efe4f19e2ca7d371d8c467ffb10748d8a5a1ae579948f718a2a63\n"
+      "bc3e3d41a1146b069abffad3c0d44860cf664390afce4d9661f7902e7943e085\n"]),
+    (".", "boule -rdigest -retc -e 'p Digest::VERSION, Etc::VERSION, (require \"digest/crc32\" rescue 0)'", 1, ["cannot load such file -- digest/crc32"]),
     ("decimal/1.0.0", "boule gem build bigdecimal.gemspec && boule gem install --local bigdecimal-1.0.0.gem", 0,
      ["1 gem installed", "Boule cannot use bigdecimal-1.0.0, and goes on with its own bigdecimal 4."]),
     ("decimal", "boule gem build wants.gemspec && boule gem install --local wants-0.1.0.gem", 0, ["1 gem installed"]),

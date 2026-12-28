@@ -1,7 +1,9 @@
 # Users and groups, from the files where Unix keeps them. Those of a directory service are missing. On macOS the system knows them, and on
 # Windows there are none.
 module Etc
-  VERSION = "1.4.6"
+  # that of the gem in use, if there is one. What is new in 1.5 is for Windows
+  gem = Gem.loaded_specs["etc"] if !Object.autoload?(:Gem) && defined?(Gem) || !Primitive.packed_gems.empty?
+  VERSION = (gem ? gem.version.to_s : "1.4.6").freeze
   Passwd = Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell)
   Group = Struct.new(:name, :passwd, :gid, :mem)
 

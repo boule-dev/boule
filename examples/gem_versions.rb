@@ -25,7 +25,7 @@ Dir.mktmpdir do |directory|
   File.write("app.rb", "require \"bundler/setup\"\nrequire \"date\"\nputs Date::VERSION\n")
 
   # Boule has the C part of date in C#, and it fits one version only. So there is a warning, and the program goes on with that one.
-  # Most gems, and psych, bigdecimal and fiddle in spite of their C parts, can be newer: `boule bundle update psych` is enough. So can json,
+  # Most gems, and psych, bigdecimal, digest and fiddle in spite of their C parts, can be newer: `boule bundle update psych` is enough. So can json,
   # whose C files are then compiled, as c_extension.rb shows. Without clang, Boule uses its own json, which is also the faster one.
   boule "app.rb"
 
