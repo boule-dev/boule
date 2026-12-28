@@ -2175,7 +2175,8 @@ sealed partial class Fn
         {
             if (FileHere is { } other)
                 doc = C.DocumentOf(other);
-            if (at == (n?.Line ?? 0) && n.EndCol < 0x10000)
+            // the compiler's own nodes have no columns
+            if (at == (n?.Line ?? 0) && n.EndCol is > 0 and < 0x10000)
                 g.MarkSequencePoint(doc, at, n.Col, at, n.EndCol);
             // the place of a call in an expression over several lines: right for stack traces, an extra stop for a debugger
             else if (!C.ForStepping)
