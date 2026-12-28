@@ -206,7 +206,7 @@ public static partial class RT
             return Nil;
         });
 
-        var prim = Sing((RClass)CObject.K["Primitive"].O);
+        var prim = Sing(CPrimitive);
         D1(prim, "env", (s, a) => EnvironmentVariables.Get(EnvText(a, "name")) is { } v ? EnvValue(v) : Nil);
         DA(prim, "set_env", 2, 2, (s, b, a) =>
         {

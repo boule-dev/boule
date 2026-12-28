@@ -3224,6 +3224,9 @@ sealed partial class Fn
                 Str(x.name);
                 R("CvGet");
                 break;
+            case ConstantReadNode { name: "Primitive" } when C.InPrelude || C.library || C.File.StartsWith(RT.Library + "/", StringComparison.Ordinal):
+                g.Emit(Call, typeof(RT).GetMethod(nameof(RT.PrimitiveModule))); // not from Method, which wants a member that programs can use
+                break;
             case ConstantReadNode x:
                 K(new ConstSite(x.name));
                 Home();

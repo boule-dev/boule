@@ -706,7 +706,7 @@ public static partial class RT
             return p;
         });
         // for Proc#curry in prelude.rb: how many arguments to collect
-        DN(Sing((RClass)CObject.K["Primitive"].O), "curry_arity", (s, b, a) =>
+        DN(Sing(CPrimitive), "curry_arity", (s, b, a) =>
         {
             var p = (Proc)a[0].O;
             long arity = ArityOf(p),

@@ -199,7 +199,7 @@ public static partial class RT
         });
         D0(c, "__own_each?", s => OwnEach(s, CRange));
 
-        var prim = Sing((RClass)CObject.K["Primitive"].O);
+        var prim = Sing(CPrimitive);
         D1(prim, "shown", (s, a) => V(Shown(a)));
         D1(prim, "double", (s, a) => ToDouble(a));
         // for a class whose objects only come from methods of others: no allocate, dup or clone

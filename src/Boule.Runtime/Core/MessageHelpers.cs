@@ -121,7 +121,7 @@ public static partial class RT
     {
         DA(CException, "detailed_message", 0, 1, (s, b, a) => DetailedMessage(s, a));
         D0(CNameError, "local_variables", s => VariablesAround((RObject)s.O));
-        D1(Sing((RClass)CObject.K["Primitive"].O), "node_id", (s, a) =>
+        D1(Sing(CPrimitive), "node_id", (s, a) =>
             a.O is LocationObj { Frame.Node: var node } ? node > 0 ? (long)node : Nil
             : throw Err(CTypeError, "Thread::Backtrace::Location object expected"));
     }

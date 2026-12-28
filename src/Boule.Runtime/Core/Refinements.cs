@@ -731,7 +731,7 @@ public static partial class RT
         if (active == null)
             return MethDef(r, n, f);
         var m = active.Find(ClassOf(r), n);
-        return m != null && (f || m.V == Vis.Public);
+        return m != null && (f || m.V == Vis.Public) && !m.Unimplemented;
     }
 
     [CompiledCode(1)]

@@ -664,7 +664,7 @@ public static partial class RT
             return t;
         });
 
-        var prim = Sing((RClass)CObject.K["Primitive"].O);
+        var prim = Sing(CPrimitive);
         // Rational(x, exception: false) has no events for the errors that it hides, but a method of the program can raise others
         DN(prim, "hide_raises", (s, b, a) =>
         {

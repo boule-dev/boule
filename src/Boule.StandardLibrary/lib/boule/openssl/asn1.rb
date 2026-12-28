@@ -108,7 +108,7 @@ module OpenSSL
       T61String: 20, VideotexString: 21, IA5String: 22, UTCTime: 23, GeneralizedTime: 24, GraphicString: 25, ISO64String: 26, GeneralString: 27,
       UniversalString: 28, BMPString: 30
     }.each do |name, tag|
-      const_set(name, Class.new(Primitive) { define_method(:__default_tag) { tag }; private :__default_tag })
+      const_set(name, Class.new(ASN1::Primitive) { define_method(:__default_tag) { tag }; private :__default_tag })
     end
     class Sequence < Constructive
       private def __default_tag = SEQUENCE

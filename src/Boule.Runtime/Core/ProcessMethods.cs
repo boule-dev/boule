@@ -293,6 +293,6 @@ public static partial class RT
         D1(p, "signame", (s, a) => SignalName(ToLong(a)) is { } name ? V(name) : Nil);
         DA(p, "trap", 1, 2, (s, b, a) => Signals.Trap(a, b));
         DA(CKernel, "trap", 1, 2, (s, b, a) => Signals.Trap(a, b));
-        D1(Sing((RClass)CObject.K["Primitive"].O), "signal", (s, a) => (long)SignalNumber(a));
+        D1(Sing(CPrimitive), "signal", (s, a) => (long)SignalNumber(a));
     }
 }

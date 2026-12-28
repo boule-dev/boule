@@ -4998,7 +4998,7 @@ public static partial class RT
             ? AskRespondTo(own, r, n)
             : MethDef(r, n, f)
                 || ClassOf(r).Find("respond_to_missing?") is { } q
-                    && q.Owner != CKernel
+                    && !IsFirst(q, CKernel)
                     && Truthy(q.Traced().CallN(r, null, [RSymbol.Get(n), f]));
 
     [CompiledCode(1)]
