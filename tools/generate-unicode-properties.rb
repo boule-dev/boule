@@ -7,7 +7,8 @@
 # the number of its ranges and the distances between their ends, as integers of 7 bits per byte with the lowest bits first.
 require "zlib"
 
-source = File.read(ARGV[0])
+# there are other names and numbers for a CRuby without \p{...}
+source = File.read(ARGV[0]).gsub(/^#ifndef USE_UNICODE_PROPERTIES\n.*?^#(else|endif)\b/m) { "#ifdef USE_UNICODE_PROPERTIES\n" if $1 == "else" }
 tables = source.scan(/^static const OnigCodePoint (CR_\w+)\[\] = \{(.*?)^\};/m).to_h { |name, body|
   size, *ends = body.gsub(%r{/\*.*?\*/}, "").scan(/0x\h+|\d+/).map { Integer(it) }
   abort "#{name} is not what its size says" if ends.size != 2 * size || ends != ends.sort
@@ -20,6 +21,7 @@ order = source[/^static const OnigCodePoint\* const CodeRanges\[\] = \{(.*?)^\};
 pool = source.scan(/uniname2ctype_pool_str(\d+)\[sizeof\("(.*?)"\)\]/).to_h
 names = source.scan(/\{uniname2ctype_offset\(str(\d+)\), (\d+)\}/).map { |place, number| "#{pool.fetch(place)} #{number}\n" }
 abort "no names" if names.empty?
+abort "a name has two numbers" if names.map { it[/.* /] }.uniq!
 
 integer = ->(n) { n < 128 ? n.chr : (n & 127 | 128).chr + integer[n >> 7] }
 data = names.sort.join.b << "\n"
