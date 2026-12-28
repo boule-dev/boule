@@ -161,7 +161,7 @@ public static partial class RT
     /// <summary>For Integer and Float with something else on the right.</summary>
     static Value CompareCoerced(Value a, Value b)
     {
-        if (IsN(b) || CallIfAnswers(b, "coerce", a) is not { IsNil: false } pair)
+        if (IsN(b) || a.IsFlo && double.IsNaN(a.D) || CallIfAnswers(b, "coerce", a) is not { IsNil: false } pair)
             return Nil;
         var (x, y) = PairOf(pair);
         return Send(x, "<=>", y);
@@ -1469,6 +1469,14 @@ public static partial class RT
         D1(prim, "settled", (s, a) => a.O is RString text ? text.Settled : a);
         D1(prim, "shared?", (s, a) => ((RString)a.O).Settled != a.O);
         DA(prim, "replace_settled", 3, 3, (s, b, a) => ((RString)a[0].O).TryReplace((RString)a[1].O, (RString)a[2].O));
+        DA(prim, "keep", 2, 2, (s, b, a) =>
+        {
+            if (a[1].IsNil)
+                ((RString)a[0].O).KeepNoLonger();
+            else
+                ((RString)a[0].O).KeepFor((int)a[1].N);
+            return Nil;
+        });
         D1(prim, "pattern", (s, a) => PatternOf(a));
         D1(prim, "class_of", (s, a) => ClassOf(a).Real());
         DA(prim, "with_other", 3, 3, (s, b, a) => WithOther(Str(a[0]), a[1], a[2]));
@@ -2553,6 +2561,14 @@ public static partial class RT
 
     static RString Subj(Value v) => v.O is RSymbol y ? SymStr(y) : RS(v);
 
+    static int HighBytes(ReadOnlySpan<byte> s)
+    {
+        int n = 0;
+        foreach (byte b in s)
+            n += b >> 7;
+        return n;
+    }
+
     public static byte[] SubTpl(RMatch m, RString t)
     {
         var o = new MemoryStream();
@@ -2730,10 +2746,25 @@ public static partial class RT
             bool all = Truthy(a[2]);
             bool lit = tp.Sp.IndexOf((byte)'\\') < 0;
             var text = TextFor(x, str);
-            var o = new RString(new byte[str.L + 16], 0)
+            // almost always the text and the replacement go together, whatever is found
+            var together = tp.Enc == str.Enc || str.Enc.AsciiCompatible && tp.Enc.AsciiCompatible && tp.Ascii ? str.Enc : null;
+            var o = new RString(new byte[str.L + 16], 0) { Enc = str.Enc };
+            bool plain = true; // o has only ASCII so far
+            void Add(ReadOnlySpan<byte> part, REnc enc)
             {
-                Enc = REnc.Compatible(str, tp) ?? str.Enc,
-            };
+                if (together == null && !part.IsEmpty)
+                {
+                    bool ascii = o.Enc.AsciiCompatible && enc.AsciiCompatible && System.Text.Ascii.IsValid(part);
+                    if (o.Enc != enc && !ascii)
+                    {
+                        if (o.L > 0 && !plain || !o.Enc.AsciiCompatible || !enc.AsciiCompatible)
+                            throw Err(EncErr("CompatibilityError"), $"incompatible character encodings: {o.Enc.Label} and {enc.Label}");
+                        o.Enc = enc;
+                    }
+                    plain &= ascii;
+                }
+                o.Append(part);
+            }
             int p = 0,
                 last = 0;
             RMatch lm = null;
@@ -2742,12 +2773,17 @@ public static partial class RT
                 var g = text.Match(x.X, p);
                 if (g == null)
                     break;
-                o.Append(str.B.AsSpan(last, g[0] - last));
+                Add(str.B.AsSpan(last, g[0] - last), str.Enc);
                 lm = new RMatch(x, str, g);
                 if (lit)
-                    o.Append(tp.Sp);
+                    Add(tp.Sp, tp.Enc);
                 else
-                    o.Append(SubTpl(lm, tp));
+                {
+                    var filled = SubTpl(lm, tp);
+                    if (together == null && !str.Ascii && HighBytes(filled) > HighBytes(tp.Sp))
+                        REnc.Need(str, tp); // characters of both are in it
+                    Add(filled, tp.Ascii ? str.Enc : tp.Enc);
+                }
                 last = g[1];
                 if (g[1] > g[0])
                     p = g[1];
@@ -2755,7 +2791,7 @@ public static partial class RT
                 {
                     int l = g[1] < str.L ? str.CharLen(g[1]) : 1;
                     if (g[1] < str.L)
-                        o.Append(str.B.AsSpan(g[1], l));
+                        Add(str.B.AsSpan(g[1], l), str.Enc);
                     p = g[1] + l;
                     last = Math.Min(p, str.L);
                 }
@@ -2766,7 +2802,7 @@ public static partial class RT
             if (lm == null)
                 return str.Copy();
             if (last < str.L)
-                o.Append(str.B.AsSpan(last, str.L - last));
+                Add(str.B.AsSpan(last, str.L - last), str.Enc);
             return o;
         });
         DN(T, "__scan", (s, b, a) =>

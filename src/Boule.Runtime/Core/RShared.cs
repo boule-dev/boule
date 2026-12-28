@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
 namespace Boule.Runtime;
@@ -50,6 +51,25 @@ public abstract class RShared(RClass c) : RBasic(c)
     static long wantedSince;
 
     /// <summary>
+    /// 0 while the thread waits. After that, the time (of Stopwatch) until which the object is still kept for it: a loop that reads one element after
+    /// the other would have to wait anew for each otherwise.
+    /// </summary>
+    static long wantedUntil;
+
+    // How often this thread has had to ask for the same object lately. The more, the longer it is kept.
+    [ThreadStatic]
+    static int askedFor; // RuntimeHelpers.GetHashCode, so that the object is not kept alive
+
+    [ThreadStatic]
+    static int askedAgain;
+
+    [ThreadStatic]
+    static long askedAt;
+
+    static readonly long Microsecond = Math.Max(1, Stopwatch.Frequency / 1_000_000);
+    const int MostKept = 2000; // microseconds
+
+    /// <summary>
     /// For a loop that waits or starts again. Call Done at the end, so that the others can go on at once; if an error prevents that, they do so after a
     /// while.
     /// </summary>
@@ -95,21 +115,54 @@ public abstract class RShared(RClass c) : RBasic(c)
         void Ask(RShared what)
         {
             var now = Volatile.Read(ref wanted);
-            if (now == what || now != null && Environment.TickCount64 - Volatile.Read(ref wantedSince) < 2 * MostPause)
+            bool mine = now == what && Volatile.Read(ref wantedBy) == Environment.CurrentManagedThreadId;
+            if (now != null && !mine && !IsOver())
                 return;
             // wantedBy is that of another thread for a moment, perhaps, but then this one only waits a little
             if (Interlocked.CompareExchange(ref wanted, what, now) != now)
                 return;
             Volatile.Write(ref wantedBy, Environment.CurrentManagedThreadId);
             Volatile.Write(ref wantedSince, Environment.TickCount64);
+            Volatile.Write(ref wantedUntil, 0);
+            if (asked)
+                return;
             asked = true;
+            int id = RuntimeHelpers.GetHashCode(what);
+            askedAgain = id == askedFor && Stopwatch.GetTimestamp() - askedAt < 5 * MostKept * Microsecond ? Math.Min(askedAgain + 1, 10) : 0;
+            askedFor = id;
         }
+
+        static bool IsOver() =>
+            Volatile.Read(ref wantedUntil) is var until && until == 0
+                ? Environment.TickCount64 - Volatile.Read(ref wantedSince) >= 2 * MostPause
+                : Stopwatch.GetTimestamp() >= until;
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public readonly void Done(RShared what)
         {
             if (asked)
+                Finish(what);
+        }
+
+        /// <summary>Done for those who change it: they do not need it for the next element, too.</summary>
+        public readonly void DoneAtOnce(RShared what)
+        {
+            if (asked)
                 Interlocked.CompareExchange(ref wanted, null, what);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        static void Finish(RShared what)
+        {
+            askedAt = Stopwatch.GetTimestamp();
+            if (askedAgain == 0)
+                Interlocked.CompareExchange(ref wanted, null, what);
+            else if (Volatile.Read(ref wanted) == what)
+            {
+                long end = askedAt + Math.Min(10 << askedAgain, MostKept) * Microsecond;
+                askedAt = end;
+                Volatile.Write(ref wantedUntil, end);
+            }
         }
     }
 
@@ -122,13 +175,35 @@ public abstract class RShared(RClass c) : RBasic(c)
             return true;
         long end = Environment.TickCount64 + MostPause;
         for (int times = 0; Volatile.Read(ref wanted) == this; times++)
-            if (times <= 64)
+            if (Volatile.Read(ref wantedUntil) is var until && until != 0 && Stopwatch.GetTimestamp() >= until)
+                Interlocked.CompareExchange(ref wanted, null, this);
+            else if (times <= 64)
                 Thread.SpinWait(8);
             else if (Environment.TickCount64 < end)
                 Thread.Yield();
             else
                 Interlocked.CompareExchange(ref wanted, null, this); // an error has ended it, or it takes too long
         return true;
+    }
+
+    /// <summary>
+    /// For a change that Ruby code computes and that has failed because others were faster: they pause until it is done, but at most this long.
+    /// </summary>
+    internal void KeepFor(int milliseconds)
+    {
+        var now = Volatile.Read(ref wanted);
+        if (now != null && now != this || Interlocked.CompareExchange(ref wanted, this, now) != now)
+            return;
+        Volatile.Write(ref wantedBy, Environment.CurrentManagedThreadId);
+        Volatile.Write(ref wantedSince, Environment.TickCount64);
+        Volatile.Write(ref wantedUntil, Stopwatch.GetTimestamp() + Math.Min(milliseconds, MostPause) * 1000 * Microsecond);
+    }
+
+    /// <summary>After KeepFor.</summary>
+    internal void KeepNoLonger()
+    {
+        if (Volatile.Read(ref wanted) == this && Volatile.Read(ref wantedBy) == Environment.CurrentManagedThreadId)
+            Interlocked.CompareExchange(ref wanted, null, this);
     }
 
     /// <summary>To change the contents, until it is disposed.</summary>
@@ -174,7 +249,7 @@ public abstract class RShared(RClass c) : RBasic(c)
             int v = Stable(ref wait);
             if (Interlocked.CompareExchange(ref version, v + 1, v) == v)
             {
-                wait.Done(this);
+                wait.DoneAtOnce(this);
                 return v + 2;
             }
             wait.Once(this);

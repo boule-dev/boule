@@ -32,3 +32,11 @@ t { [r.rand(1..6), r.rand(1...6), r.rand(-3..3), r.rand(5..5), r.rand(0..2**40),
 [3...3, 3..2, 1.., ..1, nil, 0, -1, 1.5...1.5, "a", "a".."b"].each { |x| t { r.rand(x) }; t { srand(1); rand(x).class } }
 t { srand(9); [rand(1..6), rand(7), rand(-7), rand(1.9), [1, 2, 3].shuffle, [1, 2, 3].sample] }
 [2.5, -2.5, 5/2r, 25].each { |x| [nil, :up, :down, :even, "even", :foo, 1].each { |h| t { x.round(half: h) }; t { x.round(-1, half: h) } } }
+
+### complex_of_integers
+def t; p yield; rescue StandardError => e; puts "#{e.class}: #{e.message}"; end
+(-3..3).each { |a| (-2..2).each { |b| (-2..2).each { |c| (-2..2).each { |d| t { x, y = Complex(a, b), Complex(c, d); [x + y, x - y, x * y, x / y, x.quo(y), x.fdiv(y)] } } } } }
+t { Complex(2**70, 3) / Complex(2**69, 1) }; t { Complex(1, -0.0) + Complex(0, 0) }; t { Complex(1, 2) + Complex(1.5, 2) }; t { Complex(6, 4) / Complex(2, 0r) }
+t { (-7/3r).rationalize(0.0) }; t { (-7/3r).rationalize(1/100r) }; t { (7/3r).rationalize(0.01) }; t { (-7/3r).rationalize(0.3) }
+c = Class.new { def coerce(o) = raise("called") }.new
+t { Float::NAN <=> c }; t { 1.0 <=> c }

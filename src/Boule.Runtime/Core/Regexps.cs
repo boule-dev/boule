@@ -762,7 +762,7 @@ public static partial class RT
             int n = q.Chars();
             if (p < 0)
                 p += n;
-            var m = p < 0 || p > n ? null : RxMatch(R(s), q, q.ByteOff((int)p));
+            var m = p < 0 ? null : RxMatch(R(s), q, q.ByteOff((int)Math.Min(p, n))); // unlike match?
             if (m == null)
             {
                 lastM = null;

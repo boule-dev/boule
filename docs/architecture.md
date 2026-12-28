@@ -86,6 +86,8 @@ without a Mutex. `RArray` and `RHash` keep that promise. Both are an `RShared`, 
 - A thread that changes an object in a tight loop would keep the others waiting forever. Whoever has tried 100 times therefore puts the object into
   `RShared.wanted`, and threads that want to change it pause until that one is done, at most about 20 ms. A new loop that starts again calls
   `wait.Again(this)` or `Unchanged(now, ref wait)`, and `wait.Done(this)` at the end.
+  A loop that reads one element after the other would have to ask for each of them. So a reader that asks for the same object again and again keeps it
+  a little longer each time, up to 2 ms. A change that prelude.rb computes (`__change`) asks with `Primitive.keep` after three tries.
 - All of this only happens when `RT.Threads` is set: once a second thread was started, or .NET got a block or a view of an Array or Hash, and always
   in an embedding program. Without it a program only pays for testing that field, less than 1 ns per element, and loops such as `each` 3 to 5 ns for
   each nil or false. With it, reading an element takes about 2 ns longer, writing one 6 ns, `<<` 10 ns and `a, b = array` 30 ns.

@@ -14,9 +14,15 @@ beside(-> { a.reverse! }) { 300.times { a[5] } }
 beside(-> { a.reverse! }) { 300.times { a.push(1); a.pop } }
 beside(-> { a.reverse! }) { 30.times { a.include?(3) } }
 p a.size
+a = (0...20_000).to_a
+beside(-> { a.sort! }) { 20.times { a.include?(-1); a.max; a.hash; a.sum; a.each { } } } # each reads one element after the other
+p a.size
 h = (0...500).to_h { [_1.to_s, _1] }
 beside(-> { h["new"] = 1; h.delete("new") }) { 300.times { h["5"]; h["x"] = 1; h.delete("x") } }
 p h.size
 s = +"x" * 20_000
 beside(-> { s.replace("y" * 20_000); s.setbyte(0, 65) }) { 300.times { s.getbyte(3); s << "z" } }
+p s.encoding
+s = "z" * 4000
+beside(-> { s << "z"; s.replace("abc") if s.size > 5000 }) { 20.times { s.gsub!(/z/, "y") } }
 p s.encoding
