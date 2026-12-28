@@ -1,6 +1,6 @@
 # What CRuby's openssl has in C, on .NET's TLS and cryptography. CRuby's own Ruby files (openssl/*.rb) are on top.
-# This has TLS, certificates, keys, ciphers, digests, HMAC, key derivation and random numbers; docs/status.md lists what is missing.
-# What is missing raises NotImplementedError or is not defined.
+# This has TLS, certificates, keys, ciphers, digests, HMAC, key derivation and random numbers; docs/status/standard-library.md lists what is missing.
+# What is missing raises NotImplementedError or is not defined. The newer gem has it, if its C files are compiled (docs/gems.md).
 module OpenSSL
   class OpenSSLError < StandardError
     # OpenSSL's list of errors, which .NET does not give
