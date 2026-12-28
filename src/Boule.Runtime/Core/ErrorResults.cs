@@ -1,0 +1,194 @@
+using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
+using System.Text;
+
+namespace Boule.Runtime;
+
+/// <summary>What a method returns instead of a result when an error leaves it. There is only one.</summary>
+sealed class FailedObj : RBasic;
+
+/// <summary>
+/// Errors as results: between Ruby methods an error is returned, not thrown, since a throw takes .NET microseconds and more for each
+/// method that it leaves. See "Errors as results" in docs/architecture.md.
+/// </summary>
+public static partial class RT
+{
+    static readonly RBasic failed = new FailedObj();
+
+    /// <summary>The error on its way, from a method that returned to the one that called it.</summary>
+    [ThreadStatic]
+    static RubyError failing;
+
+    /// <summary>Compiled code asks this after each call.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool Failed(Value v) => v.O == failed;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static Value OrThrow(Value v)
+    {
+        if (Failed(v))
+            ThrowFailing(false);
+        return v;
+    }
+
+    /// <summary>Raises an error. Only for what a Raw method returns: everything else has to throw.</summary>
+    /// <param name="method">The builtin method that raises it, if backtraces show that.</param>
+    internal static Value Fail(RubyError e, FrameInfo method = null)
+    {
+        e.Thrown = false;
+        if (method != null)
+            e.Leaves(method, 0);
+        failing = e;
+        return new(failed);
+    }
+
+    /// <summary>For a builtin method that hands on what a Raw method returned.</summary>
+    internal static Value Through(Value v, FrameInfo method)
+    {
+        if (Failed(v))
+            failing.Leaves(method, 0);
+        return v;
+    }
+
+    /// <summary>The error leaves a method or block. Its result.</summary>
+    [CompiledCode]
+    public static Value Leave(object body, int offset)
+    {
+        failing.Leaves(body.GetType(), offset);
+        return new(failed);
+    }
+
+    /// <summary>The error has come to a rescue or ensure in this method or block.</summary>
+    [CompiledCode]
+    public static Exception Arrive(object body, int offset)
+    {
+        var e = failing;
+        failing = null;
+        e.Leaves(body.GetType(), offset);
+        return e;
+    }
+
+    /// <summary>After an ensure or a rescue that did not fit. An Unwind and an exception of .NET are thrown.</summary>
+    /// <returns>What the method returns if nothing in it takes the error.</returns>
+    [CompiledCode, StackTraceHidden]
+    public static Value LeaveAgain(Exception e)
+    {
+        if (e is not RubyError error)
+        {
+            Rethrow(e);
+            return default;
+        }
+        error.Caught();
+        failing = error;
+        return new(failed);
+    }
+
+    /// <summary>The same for an ensure or rescue around that one. The place of the method is known already.</summary>
+    [CompiledCode]
+    public static Exception ArriveAgain()
+    {
+        var e = failing;
+        failing = null;
+        return e;
+    }
+
+    /// <summary>For code that does not return errors: that with probes for TracePoint.</summary>
+    [CompiledCode, StackTraceHidden, MethodImpl(MethodImplOptions.NoInlining)]
+    public static void ThrowFailed(Value v)
+    {
+        if (Failed(v))
+            ThrowFailing(false);
+    }
+
+    /// <param name="again">The method that throws it is in its trace already.</param>
+    [DoesNotReturn, StackTraceHidden, MethodImpl(MethodImplOptions.NoInlining)]
+    static void ThrowFailing(bool again)
+    {
+        var e = failing;
+        failing = null;
+        e.ThrowNow(again);
+    }
+}
+
+public sealed partial class RubyError
+{
+    // Where the error was, innermost first: What is the class of a method or block that it left as a result, with the offset in its code, the
+    // FrameInfo of a builtin method, or an ExceptionDispatchInfo with all that .NET noted while it was thrown, and then At is 1 if that begins
+    // with the method before it.
+    (object What, int At)[] way;
+    int steps;
+
+    /// <summary>Whether it was thrown last, so that .NET has the end of its way.</summary>
+    internal bool Thrown = true;
+
+    bool again;
+
+    internal void Leaves(object what, int at)
+    {
+        if (way == null)
+            way = new (object, int)[4];
+        else if (steps == way.Length)
+            Array.Resize(ref way, steps * 2);
+        way[steps++] = (what, at);
+    }
+
+    /// <summary>It goes on as a result, or is thrown once more, which would begin a new trace.</summary>
+    internal void Caught()
+    {
+        if (!Thrown)
+            return;
+        Leaves(ExceptionDispatchInfo.Capture(this), again ? 1 : 0);
+        Thrown = again = false;
+    }
+
+    [DoesNotReturn, StackTraceHidden]
+    internal void ThrowNow(bool again)
+    {
+        (Thrown, this.again) = (true, again);
+        throw this;
+    }
+
+    /// <summary>The Ruby methods that it has left, innermost first.</summary>
+    internal List<Backtrace.Entry> Entries()
+    {
+        var all = new List<Backtrace.Entry>();
+        // first, because asking for the older ones replaces it
+        var last = Thrown ? Backtrace.Raw(new(new(this, false), null, null), true) : [];
+        var passed = way.AsSpan(); // another thread may still add to it
+        for (int i = 0; i < Math.Min(steps, passed.Length); i++)
+            switch (passed[i])
+            {
+                case (Type body, var at):
+                    all.Add(new(Backtrace.Find(body), body, false, at));
+                    break;
+                case (FrameInfo method, _):
+                    all.Add(new(method, null, false, 0));
+                    break;
+                case (ExceptionDispatchInfo seen, var at):
+                    Add(Backtrace.Raw(new(TraceOf(seen), null, null), true), at == 1);
+                    break;
+            }
+        Add(last, again);
+        return all;
+
+        void Add(List<Backtrace.Entry> part, bool again) =>
+            all.AddRange(again && all.Count > 0 && part is [var first, ..] && first.Info == all[^1].Info ? part.Skip(1) : part);
+    }
+
+    /// <summary>Only a throw gives access to it.</summary>
+    static StackTrace TraceOf(ExceptionDispatchInfo seen)
+    {
+        try
+        {
+            seen.Throw();
+        }
+        catch (Exception e)
+        {
+            return new(e, false);
+        }
+        return null;
+    }
+}

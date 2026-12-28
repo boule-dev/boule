@@ -34,19 +34,19 @@ sealed class PackedBlock : Proc
     Task<Value> APass(Value x, Value many) => tell ? to.ACall2(to.Self, null, x, many) : to.ACall1(to.Self, null, x);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b) => tell ? Pass(RT.Nil, RT.Nil) : to.Call0(to.Self, null);
+    public override Value Raw0(Value s, Proc b) => tell ? Pass(RT.Nil, RT.Nil) : to.Call0(to.Self, null);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x) => Pass(x, false);
+    public override Value Raw1(Value s, Proc b, Value x) => Pass(x, false);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y) => Pass(new RArray([x, y]), true);
+    public override Value Raw2(Value s, Proc b, Value x, Value y) => Pass(new RArray([x, y]), true);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call3(Value s, Proc b, Value x, Value y, Value z) => Pass(new RArray([x, y, z]), true);
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z) => Pass(new RArray([x, y, z]), true);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => a.Length == 0 ? Call0(s, b) : Pass(Pack(a), a.Length > 1);
+    public override Value RawN(Value s, Proc b, Value[] a) => a.Length == 0 ? Call0(s, b) : Pass(Pack(a), a.Length > 1);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) =>
@@ -108,19 +108,19 @@ sealed class GatheringBlock : Proc
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b) => Add(to.Call0(to.Self, null));
+    public override Value Raw0(Value s, Proc b) => Add(to.Call0(to.Self, null));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x) => Add(to.Call1(to.Self, null, Plain(x)));
+    public override Value Raw1(Value s, Proc b, Value x) => Add(to.Call1(to.Self, null, Plain(x)));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y) => Add(to.Call2(to.Self, null, x, Plain(y)));
+    public override Value Raw2(Value s, Proc b, Value x, Value y) => Add(to.Call2(to.Self, null, x, Plain(y)));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call3(Value s, Proc b, Value x, Value y, Value z) => Add(to.Call3(to.Self, null, x, y, Plain(z)));
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z) => Add(to.Call3(to.Self, null, x, y, Plain(z)));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => Add(to.CallN(to.Self, null, Plain(a)));
+    public override Value RawN(Value s, Proc b, Value[] a) => Add(to.CallN(to.Self, null, Plain(a)));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => Add(await to.ACall0(to.Self, null));

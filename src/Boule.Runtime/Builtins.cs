@@ -1880,8 +1880,14 @@ public static partial class RT
                 hidesRaises = before;
             }
         }
+        FrameInfo kernelInteger = new(FrameInfo.Prelude, "Kernel#Integer", null);
         DA(K, "Integer", 1, 3, (s, b, a) =>
         {
+            if (a is [{ O: RString }]) // the common case, also in `Integer(x) rescue nil`
+            {
+                var text = ToStr(a[0]);
+                return ParseInteger(text, 0, true) ?? Fail(Err(CArgumentError, $"invalid value for Integer(): {InspectStr(text)}"), kernelInteger);
+            }
             var opt = a.Length > 1 ? Options(ref a) : null;
             // errors of the radix come even with exception: false
             long radix = a.Length < 2 ? 0 : ToLong(a[1]);
@@ -2464,11 +2470,11 @@ public static partial class RT
         public Bits() => Arity = -1;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value x) =>
+        public override Value Raw1(Value s, Proc b, Value x) =>
             s.O == null && x.O == null && x.N is >= 0 and < 64 ? (s.N >> (int)x.N) & 1 : BitsOf(s, [x]);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) =>
+        public override Value RawN(Value s, Proc b, Value[] a) =>
             a.Length is 1 or 2 ? BitsOf(s, a) : throw ArgErr(a.Length, "1..2");
     }
 

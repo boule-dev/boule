@@ -116,46 +116,48 @@ public sealed class MethodObj : RObject
 [StackTraceHidden, BuiltinFrame("Method#call")]
 sealed class MethodCall : MN
 {
+    static readonly FrameInfo frame = new(FrameInfo.Prelude, "Method#call", null);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         var m = (MethodObj)s.O;
         var code = RT.WithTrace(m.Body, true);
         var cell = RT.PassCell(code);
-        var v = code.Call0(m.Receiver, b);
+        var v = RT.Through(code.Raw0(m.Receiver, b), frame);
         RT.KeepMatch(cell);
         return v;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         var m = (MethodObj)s.O;
         var code = RT.WithTrace(m.Body, true);
         var cell = RT.PassCell(code);
-        var v = code.Call1(m.Receiver, b, x);
+        var v = RT.Through(code.Raw1(m.Receiver, b, x), frame);
         RT.KeepMatch(cell);
         return v;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y)
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         var m = (MethodObj)s.O;
         var code = RT.WithTrace(m.Body, true);
         var cell = RT.PassCell(code);
-        var v = code.Call2(m.Receiver, b, x, y);
+        var v = RT.Through(code.Raw2(m.Receiver, b, x, y), frame);
         RT.KeepMatch(cell);
         return v;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         var m = (MethodObj)s.O;
         var code = RT.WithTrace(m.Body, true);
         var cell = RT.PassCell(code);
-        var v = code.CallN(m.Receiver, b, a);
+        var v = RT.Through(code.RawN(m.Receiver, b, a), frame);
         RT.KeepMatch(cell);
         return v;
     }
@@ -206,10 +208,10 @@ sealed class BindCall : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b) => throw RT.WrongCount(this, 0, "1+");
+    public override Value Raw0(Value s, Proc b) => throw RT.WrongCount(this, 0, "1+");
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         var m = For(s, x);
         var cell = RT.PassCell(m);
@@ -219,7 +221,7 @@ sealed class BindCall : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y)
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         var m = For(s, x);
         var cell = RT.PassCell(m);
@@ -229,7 +231,7 @@ sealed class BindCall : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         if (a.Length == 0)
             return Call0(s, b);

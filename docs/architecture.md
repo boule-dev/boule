@@ -130,7 +130,7 @@ A String (`RString`) is an `RShared`, too, but most methods read it as a whole, 
 
 ## Methods and blocks
 
-Every method and block becomes a sealed class that overrides `Call0..3/CallN` **and** `ACall0..3/ACallN`.
+Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **and** `ACall0..3/ACallN`.
 
 - Virtual methods, not delegates: dynamic PGO devirtualises and inlines them, and runtime-async calls through them do not
   allocate. The same calls through delegates allocate a `Task` each.
@@ -436,7 +436,7 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
   TypeError; the `size` of a method without a block, such as `chain.map.size`, is known there, where CRuby has nil or raises TypeError; and
   `Enumerator.produce({a: 1})` starts with that Hash, which CRuby takes for keywords.
 - C# methods show up in backtraces: those made with `D0`, `DN` and the like through their lambda (`BuiltinFrames`), so it must be written in the call.
-  One that is a class of its own needs `[BuiltinFrame("Hash#fetch")]`, and its `Call*` must not be inlined.
+  One that is a class of its own needs `[BuiltinFrame("Hash#fetch")]`, and its `Raw*` must not be inlined.
 - The fields of a Struct are the first slots of its object, in front of the instance variables, so reading one costs no lookup.
   `StructFields` describes them for all objects of a class.
 - Arguments go through `Convert.cs` (`ToLong`, `ToStr`, `ToAry`...), which implements `to_int`, `to_str` and `to_ary` with Ruby's
@@ -910,6 +910,20 @@ Each fiber and thread has a number for this, `RT.Context`.
 `rescue` and `ensure` bodies are emitted outside the IL handler, because await is not allowed inside one. The emitter keeps one
 invariant: `E(node)` starts with an empty evaluation stack, so a try block or an await is legal anywhere.
 
+## Errors as results
+
+A throw takes .NET about a microsecond, and more for each method that the exception leaves. So between Ruby methods an error is a result, like the one of `break`:
+`Raw0` to `RawN`, the virtual methods of `Code` and `Proc`, may return a value for which `RT.Failed` is true, and `RT.failing` has the `RubyError`. All of this is in `ErrorResults.cs`.
+
+- Compiled code calls `Raw*` and tests each result (`Fn.CheckFailed`). Little IL per call matters there: a method with hundreds of calls reaches limits of the JIT. An error goes to the nearest `ensure` or `rescue` in the method, or the method returns it, too.
+- C# calls `Call0` to `CallN`, which are not virtual and throw the error. So C# never sees such a value, and `catch` and `finally` work as always. A C# method overrides `Raw*`. It may throw,
+  or return `RT.Fail(error)` as its very last step, like `Kernel#raise` and `Integer("x")`. One that only hands on what a `Raw*` returned, such as `Method#call`, uses `RT.Through`.
+- What C# throws comes to the handler in IL of the first `ensure` or `rescue`. If that does not end it, it goes on as a result.
+- Only a `RubyError` travels like this. `Unwind` and exceptions of .NET are thrown. The async bodies that Fibers run throw everything. So does code with probes for TracePoint, whose events are in a `finally`,
+  and code compiled with `--debug`, since a debugger stops at the throw and has to find the method there.
+- .NET does not see the methods that an error leaves as a result. So the `RubyError` notes them: `Leave` and `Arrive` get the body and the offset in its IL, which is what a stack frame would tell.
+  `Caught` puts the trace that .NET has made so far between them, and a new throw begins a new one. `RubyError.Entries` joins it all when somebody asks.
+
 ## The end of a program
 
 `exit` and `abort` raise `SystemExit`, so `ensure` runs and everything unwinds first. Then `RT.End` runs the blocks of
@@ -934,7 +948,7 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
   one instruction at most.
 - Bodies are `NoInlining`: an inlined body has no stack frame, so hot code would report wrong lines. Devirtualisation is what
   matters for speed. Of ten benchmarks only a loop around a nearly empty block got slower (11.9 to 16.3 ms).
-- The `Call*` and `ACall*` methods of builtin methods are `NoInlining` too: if the JIT inlines one that raises or calls something else, the
+- The `Raw*` and `ACall*` methods of builtin methods are `NoInlining` too: if the JIT inlines one that raises or calls something else, the
   Ruby method that calls it loses its place. `test/hosting/InliningTests.cs` checks this.
 - The lambda of a builtin method has a frame, whose C# method tells which Ruby method it is. `BuiltinFrames` looks that up when a program asks for a
   backtrace. .NET would inline a frequent lambda, or end it with a jump to the last method it calls, but does neither with `NoInlining`. So
@@ -964,7 +978,7 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
 - `boule build` embeds a portable PDB. `boule run --debug` compiles the file to an unoptimised assembly with symbols, so .NET
   debuggers can bind to the Ruby source. `RubyEngine.LineNumbersInStackTraces` does the same, but optimised.
   Published builds leave out Boule's own symbols, which keeps stepping inside Ruby code.
-- Emitted methods are named after the Ruby method (`Cart#add`) and override their `Call*` slot explicitly.
+- Emitted methods are named after the Ruby method (`Cart#add`) and override their `Raw*` slot explicitly.
 
 ## eval
 

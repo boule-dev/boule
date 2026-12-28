@@ -502,7 +502,7 @@ public sealed class FiberObj : RBasic
 sealed class FiberResume : MN
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         var me = FiberObj.Now;
         return FiberObj.Switch(me, FiberObj.Of(s).ToResume(me, a, true));
@@ -520,7 +520,7 @@ sealed class FiberResume : MN
 sealed class FiberTransfer : MN
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         var me = FiberObj.Now;
         return FiberObj.Switch(me, FiberObj.Of(s).ToTransfer(me, a, true));
@@ -538,7 +538,7 @@ sealed class FiberTransfer : MN
 sealed class FiberRaise : MN
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         var me = FiberObj.Now;
         return FiberObj.Switch(me, FiberObj.Of(s).ToRaise(me, a, true));
@@ -556,7 +556,7 @@ sealed class FiberRaise : MN
 sealed class FiberKill : MN
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         CheckNone(a);
         var me = FiberObj.Now;
@@ -588,7 +588,7 @@ sealed class FiberKill : MN
 public sealed class FiberYield : MN
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         FiberObj me = FiberObj.Now,
             to;

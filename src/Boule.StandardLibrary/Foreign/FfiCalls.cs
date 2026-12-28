@@ -818,35 +818,35 @@ static unsafe class FfiVariadic
 sealed class FfiMethod(FfiFunction of) : Code
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         var f = At(s);
         return f.Type.Call is FfiCall0 c ? After(c(f.Type, f.Address), f) : CallN(s, b, []);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         var f = At(s);
         return f.Type.Call is FfiCall1 c ? After(c(f.Type, f.Address, x), f) : CallN(s, b, [x]);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y)
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         var f = At(s);
         return f.Type.Call is FfiCall2 c ? After(c(f.Type, f.Address, x, y), f) : CallN(s, b, [x, y]);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         var f = At(s);
         return f.Type.Call is FfiCall3 c ? After(c(f.Type, f.Address, x, y, z), f) : CallN(s, b, [x, y, z]);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         var f = At(s);
         return After(f.Type.Invoke(f.Address, b, a), f);

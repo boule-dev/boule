@@ -153,7 +153,7 @@ sealed class TracedCode : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         Enter(s);
         var r = RT.Nil;
@@ -168,7 +168,7 @@ sealed class TracedCode : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         Enter(s);
         var r = RT.Nil;
@@ -183,7 +183,7 @@ sealed class TracedCode : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y)
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         Enter(s);
         var r = RT.Nil;
@@ -198,7 +198,7 @@ sealed class TracedCode : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         Enter(s);
         var r = RT.Nil;
@@ -213,7 +213,7 @@ sealed class TracedCode : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         Enter(s);
         var r = RT.Nil;
@@ -678,7 +678,7 @@ public static partial class RT
     sealed class TraceFunction(Proc function) : BN
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value self, Proc b, Value[] a)
+        public override Value RawN(Value self, Proc b, Value[] a)
         {
             var now = TraceNow;
             var at = PlaceOf(now);

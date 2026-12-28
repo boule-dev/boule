@@ -28,14 +28,14 @@ public static partial class RT
             (this.how, this.round, MaxArgs) = (how, round, 1);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call0(Value s, Proc b) => round(s, how, 0);
+        public override Value Raw0(Value s, Proc b) => round(s, how, 0);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value digits) =>
+        public override Value Raw1(Value s, Proc b, Value digits) =>
             digits.O == null ? round(s, how, Digits(digits)) : CallN(s, b, [digits]);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             var options = how == Rounding.Up ? Options(ref a) : null;
             if (a.Length == 0 && !s.IsFlo)

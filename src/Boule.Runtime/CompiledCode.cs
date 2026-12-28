@@ -22,7 +22,7 @@ public sealed class CompiledCodeAttribute(int since = 0) : Attribute
     public const int Current = LastByHand + BuildInfo.InterfaceLines;
 
     /// <summary>The oldest interface whose DLLs still run. Becomes Current when a member is changed or removed.</summary>
-    public const int Oldest = 1;
+    public const int Oldest = 107;
 
     public int Since => since;
 

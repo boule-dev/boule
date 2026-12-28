@@ -210,7 +210,7 @@ public static partial class RT
 
         // Small, as it is compiled each time a program starts
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             Prepare(ref a);
             return f(s, b, a);
@@ -258,7 +258,7 @@ public static partial class RT
         internal override Waiting Waiting { get; set; }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) => f(s, b, a);
+        public override Value RawN(Value s, Proc b, Value[] a) => f(s, b, a);
     }
 
     /// <summary>Takes the keywords off the arguments of a method made by DK. Null if there are none.</summary>

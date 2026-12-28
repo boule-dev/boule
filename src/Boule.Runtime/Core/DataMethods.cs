@@ -81,7 +81,7 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) =>
+        public override Value RawN(Value s, Proc b, Value[] a) =>
             Plain(s, a) is { O: not null } o ? o : new New().CallN(s, b, Keywords(s, a));
 
         [MethodImpl(MethodImplOptions.NoInlining)]
@@ -93,7 +93,7 @@ public static partial class RT
     sealed class DataInit : Code
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             var o = MutStruct(s);
             var members = o.Fields.Members;
@@ -144,7 +144,7 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) =>
+        public override Value RawN(Value s, Proc b, Value[] a) =>
             a.Length == 0 ? s : new New().CallN(s.O.Class.Real(), null, Changed(s, a));
 
         [MethodImpl(MethodImplOptions.NoInlining)]

@@ -612,7 +612,7 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             if (changes)
                 CheckWritable(s.O);
@@ -740,16 +740,16 @@ public static partial class RT
             s.O.Class.Real() is NetClass { OnlyReads: true } type ? Choose(type, s, b, args) : Usual(s);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call0(Value s, Proc b) => For(s, b, 0).Call0(s, b);
+        public override Value Raw0(Value s, Proc b) => For(s, b, 0).Call0(s, b);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value x) => For(s, b, 1).Call1(s, b, x);
+        public override Value Raw1(Value s, Proc b, Value x) => For(s, b, 1).Call1(s, b, x);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call2(Value s, Proc b, Value x, Value y) => For(s, b, 2).Call2(s, b, x, y);
+        public override Value Raw2(Value s, Proc b, Value x, Value y) => For(s, b, 2).Call2(s, b, x, y);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) => For(s, b, a.Length).CallN(s, b, a);
+        public override Value RawN(Value s, Proc b, Value[] a) => For(s, b, a.Length).CallN(s, b, a);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -877,7 +877,7 @@ public static partial class RT
     sealed class ListIndex(Code onCopy, bool set) : MN
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             if (a.Length == (set ? 2 : 1))
             {

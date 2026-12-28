@@ -713,6 +713,6 @@ static unsafe partial class Ffi
     sealed class Bi2(Func<Value, Value, Value, Value> f) : M2
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call2(Value s, Proc b, Value x, Value y) => f(s, x, y);
+        public override Value Raw2(Value s, Proc b, Value x, Value y) => f(s, x, y);
     }
 }
