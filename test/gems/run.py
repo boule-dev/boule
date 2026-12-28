@@ -455,6 +455,8 @@ STEPS = [
     ("path", "boule -e 'require \"logger\"; p Logger::VERSION'", 0, ['"1.', "!warning"]),
     ("path", "boule -rbundler/setup -e 'require \"tsort\"; load \"logger.rb\"'", 1,
         ["-e:1: warning: tsort was loaded from the standard library, but will no longer be part of the default gems", "cannot load such file -- logger.rb"]),
+    # as `bundle exec` does for the programs that it starts, such as the linker of C extensions
+    ("path", "RUBYOPT=-rbundler/setup boule --disable-gems -e 'require \"hello\"; puts Hello.to(\"no gems\")'", 0, ['{"hello":"no gems"}']),
     # a program that `bundle exec` runs in the same process, and the part of mkmf that needs a library to be there
     ("path", "chmod +x probe.rb && boule bundle exec ./probe.rb", 0,
         ["probe.rb:2: warning: logger used to be loaded from the standard library", "cannot load such file -- logger", "\ntrue"]),
