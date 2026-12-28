@@ -1,4 +1,7 @@
 bin/
+# the programs of a Ruby project, but not the directories that .NET makes there
+!/examples/several_programs/bin/
+/examples/several_programs/bin/*/
 !/src/Boule.StandardLibrary/rubygems/**/bin/
 obj/
 artifacts/

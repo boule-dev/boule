@@ -1082,6 +1082,7 @@ The first call loads the project: its files are registered in `RT.Packed` under 
 
 A program (`--entry`, `OutputType` `Exe` and `RubyEntry` in a project) is the same DLL with a `Main` method, which calls `RubyProgram.Run`. That runs the main file as the `boule` command runs one
 (`RT.RunProgram`, `RT.End`). Its files are compiled as `/_app/<assembly>/...`, which `PackedGems.Locate` turns into the program's directory, as for gems below.
+Each entry has a launcher, .NET's `apphost` with the path from there to the DLL (`Boule.targets`), and `LibraryContents.EntryOf` finds the entry by where the running launcher is.
 Before the main file runs, the project counts as loaded: other threads may call its methods while it runs, and must not wait for its end.
 
 Gems of a Gemfile are resources too: the compiled Ruby files, each compressed, and one archive of all files (`GemPacker`, `PackedGems`). The archive is unpacked once, into a

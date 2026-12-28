@@ -136,20 +136,33 @@ With `<OutputType>Exe</OutputType>` a Ruby project becomes a program, which need
 the program are also compiled to native code, which halves the time to start (`-p:PublishReadyToRun=false` turns that off). [examples/program](../examples/program) is a program.
 
 `-p:PublishSingleFile=true` puts the DLLs and .NET into one file, **but about 400 files stay next to it**, mostly the standard library in `rubylib`, and the program needs them: copy
-the whole directory here, too. Such a program starts more slowly. `-p:IncludeAllContentForSelfExtract=true` makes it really one file, which unpacks itself into a directory when it first
+the whole directory here, too. There can only be one `RubyEntry` then, with a launcher that is not in a directory. Such a program starts more slowly.
+`-p:IncludeAllContentForSelfExtract=true` makes it really one file, which unpacks itself into a directory when it first
 runs, `~/.net` or `DOTNET_BUNDLE_EXTRACT_BASE_DIR`. That has to be writable, and there `File.join(__dir__, "../x")` only finds files if the directory of the Ruby file has data files too;
 `File.expand_path("../x", __dir__)` always does.
 
+Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse one that was downloaded.
+
 - There is no main method to define. The program is the top level of the file that `RubyEntry` names, as if `ruby` ran that file: `$0`, `__FILE__ == $0`, `ARGV`, `DATA`,
   `at_exit`, signals and the exit status are the same.
-- `RubyEntry` may be a file without `.rb`, such as `bin/report`. There can only be one so far, and the program is named like the project.
+- **Each `RubyEntry` gets a launcher of its own**, named like the file without `.rb`: `report.rb` is started as `report`, and `bin/report` as `bin/report`. `Launcher` gives
+  it another name or place. All launchers of a project share one DLL:
+
+  ```xml
+  <RubyEntry Include="bin/*" Exclude="bin/setup.sh" />
+  <RubyEntry Include="tools/import.rb" Launcher="bin/import" />
+  ```
+
+  `dotnet run` and `dotnet Report.dll` start the first one, and `dotnet run -p:RubyEntry=tools/import.rb` another. A launcher only works where it is and with its name, not renamed or copied to another
+  directory; a link to it does. See [examples/several_programs](../examples/several_programs).
 - `__dir__` and `require_relative` start from the directory of the program. Files that the program reads have to be copied there, with
   `<None Include="texts/**" CopyToOutputDirectory="PreserveNewest" />`.
 - It only finds its own gems, those of its `Gemfile`, not what is installed on the machine. `RUBYOPT` and `RUBYLIB` do not matter.
 - C# can reference it like a library. The first call then runs the file too, so what only the program should do belongs into `if __FILE__ == $0`.
   The build copies its data files to the C# program, but does not make the directories of its Ruby files there, so find data with `File.expand_path("../data/x", __dir__)`, not with
   `File.join`.
-- MSBuild leaves out everything in a directory `bin`, because it writes there itself. Only a `RubyEntry` there is part of the program.
+- MSBuild leaves out everything in a directory `bin`, because it writes there itself. Only a `RubyEntry` there is part of the program. If `.gitignore` has `bin/`, as is usual for .NET,
+  git needs `!/bin/` and `/bin/*/` after it.
 
 ### Exported methods
 

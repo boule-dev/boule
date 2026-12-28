@@ -103,17 +103,27 @@ sealed class RubyLibrary
     }
 
     /// <summary>
-    /// Runs the main file as the main program. Other threads that call the library do not wait until that ends, but see what is defined so far.
+    /// Runs the entry that the launcher belongs to as the main program. Other threads that call the library do not wait until that ends, but see what is defined so far.
     /// </summary>
-    public void RunAsProgram()
+    /// <returns>The exit status.</returns>
+    public int RunAsProgram()
     {
         var root = Register();
         loaded = true;
-        Backtrace.MainFile = root + contents.Main;
-        var code = Compiled(root, contents.Main, out bool saved);
-        if (saved && Resource(LibraryContents.Data) is { } data) // the compiler does it for a file without IL
+        var entry = contents.EntryOf(Environment.ProcessPath, AppContext.BaseDirectory, out var launcher);
+        if (entry == null)
+        {
+            Console.Error.WriteLine(
+                $"{launcher}: this launcher was renamed or moved, so it does not know what to run. {assembly.GetName().Name} has {string.Join(", ", contents.Entries.Select(e => e.Launcher))}"
+            );
+            return 1;
+        }
+        Backtrace.MainFile = root + entry;
+        var code = Compiled(root, entry, out bool saved);
+        if (saved && Resource(LibraryContents.Data + entry) is { } data) // the compiler does it for a file without IL
             RT.DefineData(data, 0);
         code.Call0(RT.Main, null);
+        return 0;
     }
 
     /// <summary>Tells the runtime about the files in the DLL.</summary>
@@ -240,13 +250,13 @@ sealed class LibraryContents
     public const string ResourceName = "boule/library",
         IL = "boule/il/",
         Source = "boule/source/",
-        Data = "boule/data", // what a program finds in DATA, from the line __END__ on
+        Data = "boule/data/", // what an entry of a program finds in DATA, from the line __END__ on
         GemIL = "boule/gems/il/",
         GemFiles = "boule/gems/files";
     const byte Version = 2,
         WithoutGems = 1; // which older versions of Boule can read
 
-    /// <summary>Relative to the project, with forward slashes.</summary>
+    /// <summary>Relative to the project, with forward slashes. For a program: its first entry.</summary>
     public string Main;
     public List<string> Files = [];
     public List<(string Module, string Method, int Least, int Most)> Exports = [];
@@ -260,6 +270,30 @@ sealed class LibraryContents
 
     /// <summary>The names of gems whose methods do not check them, even if the others do.</summary>
     public HashSet<string> UncheckedGems = [];
+
+    /// <summary>For a program: its launchers, relative to the DLL and without .exe, and the file that each of them runs.</summary>
+    public List<(string Launcher, string File)> Entries = [];
+
+    /// <summary>
+    /// The file to run: the first entry if no launcher runs the program, but <c>dotnet X.dll</c>, and null for a launcher that has
+    /// another name now. Running the first entry then could do harm.
+    /// </summary>
+    /// <param name="process">The path of the running program.</param>
+    /// <param name="directory">That of the DLL.</param>
+    /// <param name="launcher">The path of the program relative to the DLL, if there are several entries.</param>
+    public string EntryOf(string process, string directory, out string launcher)
+    {
+        launcher = null;
+        if (process == null || Entries.Count < 2)
+            return Main;
+        launcher = Path.GetRelativePath(directory, process).Replace('\\', '/');
+        if (OperatingSystem.IsWindows() && launcher.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+            launcher = launcher[..^4];
+        var name = launcher;
+        // the build makes sure that no two differ only in case
+        return Entries.Find(e => e.Launcher.Equals(name, StringComparison.OrdinalIgnoreCase)).File
+            ?? (Path.GetFileName(name).Equals("dotnet", StringComparison.OrdinalIgnoreCase) ? Main : null);
+    }
 
     /// <summary>
     /// The directory the files seem to be in, for <c>__FILE__</c>, <c>require_relative</c> and backtraces. Starts like the paths
@@ -308,6 +342,12 @@ sealed class LibraryContents
             var gems = Gems.Select(g => g.Name).Where(UncheckedGems.Contains).ToList();
             w.Write(gems.Count);
             gems.ForEach(w.Write);
+            w.Write(Entries.Count);
+            foreach (var (launcher, file) in Entries)
+            {
+                w.Write(launcher);
+                w.Write(file);
+            }
         }
         return bytes.ToArray();
     }
@@ -340,6 +380,9 @@ sealed class LibraryContents
         c.RbsChecks = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
         if (r.BaseStream.Position < r.BaseStream.Length)
             c.UncheckedGems = [.. Strings(r)];
+        if (r.BaseStream.Position < r.BaseStream.Length)
+            for (int n = r.ReadInt32(); n > 0; n--)
+                c.Entries.Add((r.ReadString(), r.ReadString()));
         return c;
     }
 }

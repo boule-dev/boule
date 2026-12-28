@@ -16,17 +16,16 @@
   <Target Name="CreateManifestResourceNames" />
 
   <!-- only changes when an option or the list of files does, which then makes CoreCompile run -->
-  <Target Name="WriteBouleArguments" DependsOnTargets="GetAssemblyVersion">
+  <Target Name="WriteBouleArguments" DependsOnTargets="GetAssemblyVersion;FindLaunchers">
     <Error Condition="'@(RubyCompile)' == ''" Text="The project has no .rb files." />
     <Error Condition="'$(OutputType)' != 'Library' and '$(OutputType)' != 'Exe'" Text="A Ruby project is a library or a program: OutputType is Library or Exe, not $(OutputType)." />
     <Error Condition="'$(OutputType)' == 'Exe' and '@(RubyEntry)' == ''" Text="Which file does the program start with? Add it to an ItemGroup of the project, such as &lt;RubyEntry Include=&quot;main.rb&quot; /&gt;." />
-    <Error Condition="'$(OutputType)' == 'Exe' and '@(RubyEntry->Count())' &gt; '1'" Text="A program can only have one RubyEntry so far, not @(RubyEntry, ', ')." />
     <Error Condition="'$(OutputType)' == 'Exe' and '$(RubyMain)' != ''" Text="RubyMain is for libraries. A program starts with its RubyEntry." />
     <Error Condition="'$(OutputType)' == 'Library' and '@(RubyEntry)' != ''" Text="A library has no RubyEntry. Set OutputType to Exe for a program, or RubyMain for the file that a library runs first." />
     <ItemGroup>
       <_BouleArgument Include="-o;@(IntermediateAssembly->'%(FullPath)')" />
       <_BouleArgument Include="--root;$(MSBuildProjectDirectory)" />
-      <_BouleArgument Include="@(RubyEntry->'--entry;%(FullPath)')" />
+      <_BouleArgument Include="@(_BouleEntry->'--entry;%(FullPath);--launcher;%(Launcher)')" />
       <_BouleArgument Include="--main;$(RubyMain)" Condition="'$(RubyMain)' != ''" />
       <_BouleArgument Include="--no-source" Condition="'$(EmbedRubySource)' != 'true'" />
       <_BouleArgument Include="--gemfile;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(Gemfile)'))" Condition="'$(Gemfile)' != ''" />
@@ -53,6 +52,134 @@
     Outputs="@(IntermediateAssembly);$(_BouleNetTypesRbs)"
   >
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; &quot;$(BouleCompiler)&quot; build --library &quot;@$(BouleArguments)&quot;" />
+  </Target>
+
+  <!-- a program has one launcher for each RubyEntry, where .NET would make a single one with the name of the DLL -->
+  <Target Name="FindLaunchers" Condition="'$(OutputType)' == 'Exe' and '@(RubyEntry)' != ''">
+    <ItemGroup>
+      <_BouleEntry Remove="@(_BouleEntry)" />
+      <_BouleEntry Include="@(RubyEntry->'%(FullPath)')">
+        <Launcher>$([System.Text.RegularExpressions.Regex]::Replace('%(RubyEntry.Launcher)', '^\s+|\s+$', ''))</Launcher>
+        <File>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '%(FullPath)').Replace('\', '/'))</File>
+      </_BouleEntry>
+      <_BouleEntry Condition="'%(_BouleEntry.Launcher)' == ''">
+        <Launcher>$([System.Text.RegularExpressions.Regex]::Replace('%(_BouleEntry.File)', '\.rb$', ''))</Launcher>
+      </_BouleEntry>
+      <_BouleEntry>
+        <!-- from the launcher to the DLL -->
+        <Up>$([System.Text.RegularExpressions.Regex]::Replace('%(_BouleEntry.Launcher)', '[^/\\]*[/\\]|[^/\\]+$', '../').Substring(3))</Up>
+        <Made>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)launchers/%(_BouleEntry.Launcher)$(_NativeExecutableExtension)'))</Made>
+        <Published>$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)launchers_publish/%(_BouleEntry.Launcher)$(_NativeExecutableExtension)'))</Published>
+      </_BouleEntry>
+    </ItemGroup>
+  </Target>
+  <Target
+    Name="MakeLaunchers"
+    AfterTargets="_CreateAppHost"
+    DependsOnTargets="FindLaunchers"
+    Condition="'$(OutputType)' == 'Exe' and '$(AppHostSourcePath)' != '' and Exists('@(IntermediateAssembly)')"
+    Inputs="@(IntermediateAssembly);$(AppHostSourcePath);$(BouleArguments)"
+    Outputs="@(_BouleEntry->'%(Made)')"
+  >
+    <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('%(_BouleEntry.Made)'))" />
+    <CreateAppHost
+      AppHostSourcePath="$(AppHostSourcePath)"
+      AppHostDestinationPath="%(_BouleEntry.Made)"
+      AppBinaryName="%(_BouleEntry.Up)$(AssemblyName)$(TargetExt)"
+      IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+      WindowsGraphicalUserInterface="$(_UseWindowsGraphicalUserInterface)"
+      Retries="$(CopyRetryCount)"
+      RetryDelayMilliseconds="$(CopyRetryDelayMilliseconds)"
+      EnableMacOSCodeSign="$(_EnableMacOSCodeSign)"
+      DisableCetCompat="$(_DisableCetCompat)"
+    />
+  </Target>
+  <Target
+    Name="AddLaunchers"
+    AfterTargets="_ComputeNETCoreBuildOutputFiles"
+    DependsOnTargets="FindLaunchers"
+    Condition="'$(OutputType)' == 'Exe' and '$(AppHostIntermediatePath)' != ''"
+  >
+    <ItemGroup>
+      <None Remove="$(AppHostIntermediatePath)" />
+      <None Include="@(_BouleEntry->'%(Made)')" Link="%(_BouleEntry.Launcher)$(_NativeExecutableExtension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Always" />
+      <FileWrites Include="@(_BouleEntry->'%(Made)')" />
+    </ItemGroup>
+  </Target>
+
+  <!-- the same when publishing: into a single file, or with AppHostRelativeDotNet, .NET makes another launcher -->
+  <Target Name="MakePublishedLaunchers" AfterTargets="_ComputeCopyToPublishDirectoryItems" DependsOnTargets="FindLaunchers" Condition="'$(OutputType)' == 'Exe' and '$(UseAppHost)' == 'true'">
+    <PropertyGroup Condition="'$(PublishSingleFile)' == 'true'">
+      <_BouleSingleFile>@(_BouleEntry->'%(Launcher)')</_BouleSingleFile>
+    </PropertyGroup>
+    <Error Condition="$(_BouleSingleFile.Contains(';'))" Text="A program in a single file can only have one RubyEntry, not @(_BouleEntry->'%(File)', ', ')." />
+    <Error Condition="$(_BouleSingleFile.Contains('/')) or $(_BouleSingleFile.Contains('\'))" Text="A program in a single file has no directories, so its launcher cannot be $(_BouleSingleFile). Give it another name: &lt;RubyEntry Include=&quot;@(_BouleEntry->'%(File)')&quot; Launcher=&quot;$([System.IO.Path]::GetFileName('$(_BouleSingleFile)'))&quot; /&gt;." />
+    <MakeDir Condition="'$(_UpdateAppHostForPublish)' == 'true'" Directories="$([System.IO.Path]::GetDirectoryName('%(_BouleEntry.Published)'))" />
+    <CreateAppHost
+      Condition="'$(_UpdateAppHostForPublish)' == 'true'"
+      AppHostSourcePath="$(AppHostSourcePath)"
+      AppHostDestinationPath="%(_BouleEntry.Published)"
+      AppBinaryName="%(_BouleEntry.Up)$(AssemblyName)$(TargetExt)"
+      IntermediateAssembly="@(IntermediateAssembly->'%(FullPath)')"
+      WindowsGraphicalUserInterface="$(_UseWindowsGraphicalUserInterface)"
+      Retries="$(CopyRetryCount)"
+      RetryDelayMilliseconds="$(CopyRetryDelayMilliseconds)"
+      EnableMacOSCodeSign="$(_EnableMacOSCodeSign)"
+      DisableCetCompat="$(_DisableCetCompat)"
+      DotNetSearchLocations="$(AppHostDotNetSearch)"
+      AppRelativeDotNet="$(AppHostRelativeDotNet)"
+    />
+    <ItemGroup Condition="'$(_UseSingleFileHostForPublish)' == 'true' or '$(_UpdateAppHostForPublish)' == 'true'">
+      <ResolvedFileToPublish Remove="@(_BouleEntry->'%(Made)')" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(_UpdateAppHostForPublish)' == 'true'">
+      <ResolvedFileToPublish Remove="$(AppHostForPublishIntermediatePath)" />
+      <ResolvedFileToPublish Include="@(_BouleEntry->'%(Published)')" RelativePath="%(_BouleEntry.Launcher)$(_NativeExecutableExtension)" CopyToPublishDirectory="Always" />
+      <FileWrites Include="@(_BouleEntry->'%(Published)')" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(PublishSingleFile)' == 'true'">
+      <_BouleHost Remove="@(_BouleHost)" />
+      <_BouleHost Include="@(_BouleEntry->'%(Made)')" Condition="'$(_UseSingleFileHostForPublish)' != 'true'" />
+      <_BouleHost Include="$(SingleFileHostIntermediatePath)" Condition="'$(_UseSingleFileHostForPublish)' == 'true'" />
+      <ResolvedFileToPublish Remove="@(_BouleHost)" />
+      <ResolvedFileToPublish Include="@(_BouleHost)" RelativePath="$(AssemblyName)$(_NativeExecutableExtension)" CopyToPublishDirectory="Always" IsKeyOutput="True" />
+    </ItemGroup>
+  </Target>
+  <!-- not before it is made: .NET looks for the .deps.json with the name of this file -->
+  <Target Name="NameSingleFile" AfterTargets="GenerateSingleFileBundle" Condition="'$(OutputType)' == 'Exe' and '$(_BouleSingleFile)' != ''">
+    <PropertyGroup>
+      <_BouleSingleFile>$(_BouleSingleFile)$(_NativeExecutableExtension)</_BouleSingleFile>
+      <_BouleRename Condition="!$(_BouleSingleFile.Equals($(PublishedSingleFileName)))">true</_BouleRename>
+    </PropertyGroup>
+    <!-- by way of another name, because names that only differ in case are the same on macOS and Windows -->
+    <Move Condition="'$(_BouleRename)' == 'true'" SourceFiles="$(PublishedSingleFilePath)" DestinationFiles="$(PublishedSingleFilePath).renamed" />
+    <Move Condition="'$(_BouleRename)' == 'true'" SourceFiles="$(PublishedSingleFilePath).renamed" DestinationFiles="$(PublishDir)$(_BouleSingleFile)" />
+    <PropertyGroup Condition="'$(_BouleRename)' == 'true'">
+      <PublishedSingleFileName>$(_BouleSingleFile)</PublishedSingleFileName>
+      <PublishedSingleFilePath>$(PublishDir)$(_BouleSingleFile)</PublishedSingleFilePath>
+    </PropertyGroup>
+  </Target>
+
+  <!-- dotnet run starts the first entry, or another one with -p:RubyEntry=bin/report -->
+  <Target
+    Name="FindLauncherToRun"
+    BeforeTargets="ComputeRunArguments"
+    DependsOnTargets="FindLaunchers"
+    Condition="'$(OutputType)' == 'Exe' and '$(UseAppHost)' == 'true' and '$(RunCommand)' == '$(TargetDir)$(AssemblyName)$(_NativeExecutableExtension)'"
+  >
+    <PropertyGroup Condition="'$(RubyEntry)' != ''">
+      <!-- also for ./bin/report -->
+      <_BouleRunFile>$([System.IO.Path]::GetFullPath('$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(RubyEntry)'))'))</_BouleRunFile>
+    </PropertyGroup>
+    <ItemGroup>
+      <_BouleRun Remove="@(_BouleRun)" />
+      <_BouleRun Include="@(_BouleEntry->'%(Launcher)')" Condition="'$(RubyEntry)' == '' or '%(_BouleEntry.FullPath)' == '$(_BouleRunFile)' or '%(_BouleEntry.Launcher)' == '$(RubyEntry)'" />
+    </ItemGroup>
+    <Error Condition="'$(RubyEntry)' != '' and '@(_BouleRun)' == ''" Text="$(RubyEntry) is no RubyEntry of the project. There is @(_BouleEntry->'%(File)', ', ')." />
+    <PropertyGroup>
+      <_BouleRun>@(_BouleRun)</_BouleRun>
+      <RunCommand>$(TargetDir)$(_BouleRun.Split(';')[0])$(_NativeExecutableExtension)</RunCommand>
+    </PropertyGroup>
   </Target>
 
   <!--

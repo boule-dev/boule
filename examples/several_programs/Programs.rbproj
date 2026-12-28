@@ -1,0 +1,13 @@
+<!-- outside this repository, once the packages exist: <Project Sdk="Boule.Sdk/0.0.1"> and no imports -->
+<Project>
+  <Import Project="../../eng/Ruby.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- three programs that share their code: all, bin/greet and bin/count. dotnet run starts the first -->
+    <RubyEntry Include="all.rb" />
+    <RubyEntry Include="bin/*" />
+  </ItemGroup>
+  <Import Project="../../src/Boule.Sdk/Sdk/Sdk.targets" />
+</Project>
