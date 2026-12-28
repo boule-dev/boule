@@ -226,7 +226,7 @@ static void counter_free(void *p)
   xfree(((counter *)p)->text);
   xfree(p);
 }
-static size_t counter_size(const void *p) { return sizeof(counter); }
+static size_t counter_size(const void *p) { return sizeof(counter) + ((const counter *)p)->count * 1000; }
 static const rb_data_type_t parent_type = {"parent", {counter_mark, counter_free, counter_size}, 0, 0, 0};
 static const rb_data_type_t counter_type = {"counter", {counter_mark, counter_free, counter_size}, &parent_type, 0, RUBY_TYPED_FREE_IMMEDIATELY};
 static const rb_data_type_t other_type = {"other", {0, RUBY_DEFAULT_FREE, 0}, 0, 0, 0};

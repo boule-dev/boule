@@ -25,6 +25,17 @@ public static partial class RT
 
     static bool hooked; // the program defines one of hookNames
 
+    /// <summary>Gives a module private copies of its functions, for programs that include it.</summary>
+    static void ModuleFunctions(RClass m, params string[] except)
+    {
+        foreach (var (name, f) in Sing(m).M.ToArray())
+            if (!name.StartsWith("__") && !except.Contains(name) && !m.M.ContainsKey(name))
+            {
+                Def(m, name, f.Clone());
+                m.M[name].V = Vis.Private;
+            }
+    }
+
     /// <summary>Tells the program about a method that was added, removed or undefined, if it wants to know.</summary>
     internal static void Tell(RClass c, string name, string what)
     {
@@ -483,6 +494,12 @@ public static partial class RT
         foreach (var name in new[] { "abort", "exit", "exit!", "fork", "spawn", "exec" })
             if (!Sing(process).M.ContainsKey(name))
                 Def(Sing(process), name, own.M[name].Clone());
+        ModuleFunctions(process, "abort", "exit", "exit!", "fork", "_fork", "spawn", "exec", "last_status");
+        foreach (var inner in new[] { "UID", "GID", "Sys" })
+            if (process.K.TryGetValue(inner, out var functions))
+                ModuleFunctions((RClass)functions.O);
+        ModuleFunctions((RClass)CObject.K["Signal"].O);
+        ModuleFunctions((RClass)CObject.K["ObjectSpace"].O);
         foreach (var name in new[] { "initialize_dup", "initialize_clone" })
             CKernel.M[name].V = Vis.Private;
         foreach (var name in new[] { "include", "public", "private", "define_method", "ruby2_keywords" })

@@ -453,6 +453,22 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
   damage dumps and load them: only Ruby exceptions may come out.
 - `Array.allocate` and friends create the right storage for subclasses; literals and results are always plain classes.
 
+### GC, ObjectSpace and objspace
+
+.NET owns the memory, so these tell what .NET knows. What it does not know raises NotImplementedError with the reason (`RT.Impossible`), and `respond_to?` says
+false, as in CRuby for functions that a system lacks. No method returns a number that only looks right.
+
+- `GC.stat`, `GC.config` and `GC::Profiler` only have what `GC.GetGCMemoryInfo` and the counters of .NET give. The profiler gets its records from an
+  object whose finalizer runs after each collection, so when several follow each other at once, it can miss some.
+- .NET has no list of its objects. `ObjectSpace.each_object` finds classes, singleton classes and modules, of which the runtime has weak lists; for others it raises.
+- `ObjectSpace.memsize_of` (`ObjectSpaces.cs`) measures: it makes an uninitialized object of the .NET type and looks how many bytes the thread has allocated. To that
+  it adds what only this object uses, which it finds through the fields (reflection): arrays, collections and small objects of the runtime. It stops at other objects
+  of Ruby, which are what `reachable_objects_from` returns. An RBasic without a class, such as the `Trace` of an error, and the hash in a Set are not among them, but what
+  they refer to is. For blocks, a Binding and methods from `define_method`, these are the values of the variables around them (`Env`); CRuby has an object of its own in between.
+  Not found: what a waiting Fiber has in local variables that no block uses, which only .NET knows. Memory outside of .NET is in `RObject.SizeOutside`: for a struct of C its dsize function tells.
+  Slots inside of an object are inline arrays, of which reflection sees only the first element, so instance variables and members of Structs are read by name.
+- The numbers are not those of CRuby, whose objects look different. `ObjectSpace.dump` leaves out what only CRuby has, such as `slot_size`.
+
 ## require and autoload
 
 - `Features.cs` has `require`, `load`, `$LOAD_PATH` and `$LOADED_FEATURES`. A file that is being loaded has a `Loading`. Other threads that

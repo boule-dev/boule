@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace Boule.Runtime;
 
@@ -172,9 +174,204 @@ sealed class WeakKeyMapObj(RClass c) : RObject(c)
     }
 }
 
+/// <summary>GC::Profiler: what .NET tells about each collection. That has no number of objects.</summary>
+static class GcProfiler
+{
+    internal readonly record struct Record(double Start, double Seconds, long Used, long Total);
+
+    static readonly List<Record> records = []; // lock it
+    static long last; // its number
+    static double before; // seconds that the ones before took
+    static volatile bool on;
+
+    public static bool On => on;
+
+    static double Paused => GC.GetTotalPauseDuration().TotalSeconds;
+
+    static double running, // seconds counted until it was disabled
+        since;
+
+    public static double Seconds
+    {
+        get
+        {
+            lock (records)
+                return running + (on ? Paused - since : 0) - before;
+        }
+    }
+
+    public static void Enable()
+    {
+        lock (records)
+        {
+            if (on)
+                return;
+            on = true;
+            since = Paused;
+            last = GC.GetGCMemoryInfo(GCKind.Any).Index;
+        }
+        _ = new Watch();
+    }
+
+    public static void Disable()
+    {
+        lock (records)
+        {
+            Note();
+            if (on)
+                running += Paused - since;
+            on = false;
+        }
+    }
+
+    public static void Clear()
+    {
+        lock (records)
+        {
+            Note();
+            records.Clear();
+            before = running + (on ? Paused - since : 0);
+        }
+    }
+
+    public static Record[] Records()
+    {
+        lock (records)
+        {
+            Note();
+            return [.. records];
+        }
+    }
+
+    /// <summary>After GC.start. For other collections, a Watch does this.</summary>
+    public static void Collected()
+    {
+        if (!on)
+            return;
+        lock (records)
+            Note();
+    }
+
+    /// <summary>Adds the last collection, unless it is known.</summary>
+    static void Note()
+    {
+        if (!on)
+            return;
+        var info = GC.GetGCMemoryInfo(GCKind.Any);
+        if (info.Index <= last)
+            return;
+        last = info.Index;
+        double seconds = info.PauseDurations[0].TotalSeconds + (info.PauseDurations.Length > 1 ? info.PauseDurations[1].TotalSeconds : 0),
+            started = (DateTime.Now - System.Diagnostics.Process.GetCurrentProcess().StartTime).TotalSeconds - seconds;
+        records.Add(new(Math.Max(0, started), seconds, info.HeapSizeBytes, info.TotalCommittedBytes));
+    }
+
+    /// <summary>Nothing refers to it, so each collection finds it, and .NET runs this soon after.</summary>
+    sealed class Watch
+    {
+        ~Watch()
+        {
+            if (!on || Environment.HasShutdownStarted)
+                return;
+            lock (records)
+                Note();
+            _ = new Watch();
+        }
+    }
+}
+
 /// <summary>GC and ObjectSpace. Finding every object is not possible here, but classes and modules know each other.</summary>
 public static partial class RT
 {
+    // GC.measure_total_time = false: .NET measures anyway, so this only leaves out what passes meanwhile
+    static bool gcMeasures = true;
+    static TimeSpan gcNotMeasured,
+        gcMeasuredUntil;
+
+    static long MeasuredGcTime() =>
+        (long)((gcMeasures ? GC.GetTotalPauseDuration() : gcMeasuredUntil) - gcNotMeasured).TotalNanoseconds;
+
+    static void MeasureGcTime(bool measure)
+    {
+        if (measure == gcMeasures)
+            return;
+        var now = GC.GetTotalPauseDuration();
+        if (measure)
+            gcNotMeasured += now - gcMeasuredUntil;
+        else
+            gcMeasuredUntil = now;
+        gcMeasures = measure;
+    }
+
+    /// <summary>A method that .NET cannot have. respond_to? says that it is not there, as for others in CRuby that a system does not have.</summary>
+    internal static void Impossible(RClass c, string why, params string[] names)
+    {
+        foreach (var name in names)
+        {
+            DN(c, name, (s, b, a) => throw Err(CNotImpl, $"{name}() function is unimplemented on this machine: {why}"));
+            c.M[name].Unimplemented = true;
+        }
+    }
+
+    static void BootGcProfiler(RClass gc)
+    {
+        var c = Cl("GC::Profiler", null, true);
+        gc.K["Profiler"] = c;
+        var own = Sing(c);
+        D0(own, "enabled?", s => GcProfiler.On);
+        D0(own, "enable", s =>
+        {
+            GcProfiler.Enable();
+            return Nil;
+        });
+        D0(own, "disable", s =>
+        {
+            GcProfiler.Disable();
+            return Nil;
+        });
+        D0(own, "clear", s =>
+        {
+            GcProfiler.Clear();
+            return Nil;
+        });
+        D0(own, "total_time", s => GcProfiler.Seconds);
+        D0(own, "raw_data", s =>
+        {
+            if (!GcProfiler.On)
+                return Nil;
+            return new RArray([
+                .. GcProfiler.Records().Select(x =>
+                {
+                    var h = new RHash();
+                    h.Set(RSymbol.Get("GC_TIME"), x.Seconds);
+                    h.Set(RSymbol.Get("GC_INVOKE_TIME"), x.Start);
+                    h.Set(RSymbol.Get("HEAP_USE_SIZE"), x.Used);
+                    h.Set(RSymbol.Get("HEAP_TOTAL_SIZE"), x.Total);
+                    return (Value)h;
+                }),
+            ]);
+        });
+        static string result()
+        {
+            if (!GcProfiler.On || GcProfiler.Records() is not { Length: > 0 } records)
+                return "";
+            var text = new StringBuilder($"GC {records.Length} invokes.\n");
+            text.Append("Index    Invoke Time(sec)       Use Size(byte)     Total Size(byte)                    GC Time(ms)\n");
+            for (int i = 0; i < records.Length; i++)
+            {
+                var x = records[i];
+                text.Append(CultureInfo.InvariantCulture, $"{i + 1, 5} {x.Start, 19:F3} {x.Used, 20} {x.Total, 20} {x.Seconds * 1000, 30:F20}\n");
+            }
+            return text.ToString();
+        }
+        D0(own, "result", s => V(result()));
+        DA(own, "report", 0, 1, (s, b, a) =>
+        {
+            Send(a.Length > 0 && !a[0].IsNil ? a[0] : GvGet("$stdout"), "write", V(result()));
+            return Nil;
+        });
+    }
+
     static bool gcDisabled; // only remembered
     static Value gcStress;
 
@@ -205,26 +402,32 @@ public static partial class RT
         return h.Try(name, out var n) ? n : throw Err(CArgumentError, "unknown key: " + name.Name);
     }
 
-    /// <summary>All classes, and all modules that have a name, that are a kind of c.</summary>
-    static RArray ClassesOfKind(RClass c)
+    internal const string NoWalk = ".NET has no way to find all objects of a program";
+
+    /// <summary>All classes and modules that are a kind of c.</summary>
+    internal static RArray ClassesOfKind(RClass c)
     {
         if (!c.Is(CModule))
-            throw Err(CNotImpl, "ObjectSpace.each_object only finds classes and modules");
+            throw Err(CNotImpl, "ObjectSpace.each_object only finds classes and modules: " + NoWalk);
         var seen = new HashSet<RClass>(ReferenceEqualityComparer.Instance);
         var found = new RArray();
         var next = new Stack<RClass>();
+        var ours = CObject.K["Primitive"].O; // for prelude.rb, not for programs
         void Visit(RClass x)
         {
-            if (x is NetClass or NetNamespace || !seen.Add(x))
+            if (x is NetClass or NetNamespace || x == ours || x.IsSing && x.Attached == ours || !seen.Add(x))
                 return;
             next.Push(x);
-            if (!x.IsSing && ClassOf(x).Is(c))
+            // the singleton classes of other classes are an implementation detail
+            if (!(x.IsSing && x.Attached is RClass { IsMod: false }) && ClassOf(x).Is(c))
                 found.Push(x);
         }
         Visit(CBasic);
+        foreach (var m in RClass.LaterModules())
+            Visit(m);
         while (next.TryPop(out var x))
         {
-            foreach (var sub in x.Subclasses())
+            foreach (var sub in x.Subclasses(true))
                 Visit(sub);
             foreach (var (_, v) in x.K)
                 if (v.O is RClass inner)
@@ -252,6 +455,7 @@ public static partial class RT
                 collect();
             else
                 GC.Collect();
+            GcProfiler.Collected();
             return Nil;
         }
         gcStress = false;
@@ -259,8 +463,32 @@ public static partial class RT
         DN(gc, "garbage_collect", Collect);
         D0(Sing(gc), "count", s => (long)GC.CollectionCount(0));
         DA(Sing(gc), "stat", 0, 1, (s, b, a) => GcStat(a));
-        D0(Sing(gc), "total_time", s => (long)GC.GetTotalPauseDuration().TotalNanoseconds);
-        D0(Sing(gc), "measure_total_time", s => true);
+        D0(Sing(gc), "total_time", s => MeasuredGcTime());
+        D0(Sing(gc), "measure_total_time", s => gcMeasures);
+        D1(Sing(gc), "measure_total_time=", (s, a) =>
+        {
+            MeasureGcTime(Truthy(a));
+            return a;
+        });
+        DA(Sing(gc), "config", 0, 1, (s, b, a) =>
+        {
+            var name = RSymbol.Get("implementation");
+            if (a.Length > 0 && !a[0].IsNil)
+                if (a[0].O is not RHash changes)
+                    throw Err(CArgumentError, "ArgumentError");
+                else if (changes.Try(name, out _))
+                    throw Err(CArgumentError, "Attempting to set read-only key \"Implementation\"");
+            var config = new RHash(); // nothing that a program can change
+            config.Set(name, V(".NET"));
+            return config;
+        });
+        Impossible(
+            Sing(gc),
+            ".NET decides itself when to move objects, and does not tell which",
+            "auto_compact", "auto_compact=", "latest_compact_info", "verify_compaction_references"
+        );
+        Impossible(Sing(gc), ".NET has no heaps for objects of one size", "stat_heap");
+        BootGcProfiler(gc);
         D0(Sing(gc), "enable", s => Interlocked.Exchange(ref gcDisabled, false));
         D0(Sing(gc), "disable", s => Interlocked.Exchange(ref gcDisabled, true));
         D0(Sing(gc), "stress", s => gcStress);
@@ -275,6 +503,7 @@ public static partial class RT
         var space = Cl("ObjectSpace", null, true);
         DN(Sing(space), "garbage_collect", Collect);
         DefineFinalizers(Sing(space));
+        Impossible(Sing(space), NoWalk, "count_objects", "_id2ref");
         D1(Sing(space), "__classes", (s, a) => ClassesOfKind(a.O as RClass ?? throw Err(CTypeError, "class or module required")));
 
         var w = new RClass("ObjectSpace::WeakMap", CObject) { Allocator = c => new WeakMapObj(c) };

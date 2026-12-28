@@ -98,7 +98,14 @@ public static partial class RT
         Missing(Sing(CKernel), "fork");
         Missing(Sing(process), "fork");
         Missing(Sing(process), "_fork");
-        Missing(Sing(process), "daemon");
+        DA(Sing(process), "daemon", 0, 2, (s, b, a) =>
+        {
+            for (int i = 0; i < a.Length; i++)
+                if (!a[i].IsNil && a[i].O != TrueO && a[i].O != FalseO)
+                    throw Err(CArgumentError, $"expected true or false as {(i == 0 ? "nochdir" : "noclose")}: {Inspect(a[i])}");
+            throw NoFork("daemon");
+        });
+        Sing(process).M["daemon"].Unimplemented = true;
         if (OperatingSystem.IsWindows())
         {
             void NotOnWindows(RClass c, params string[] names)

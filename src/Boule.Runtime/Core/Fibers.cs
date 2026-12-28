@@ -65,6 +65,7 @@ public sealed class FiberObj : RBasic
     /// <summary>For Thread#[]</summary>
     internal ConcurrentDictionary<string, Value> Locals => locals ?? Interlocked.CompareExchange(ref locals, new(), null) ?? locals;
     ConcurrentDictionary<string, Value> locals;
+    internal ConcurrentDictionary<string, Value> LocalsIfAny => locals;
 
     internal Value Local(string name) => locals is { } l && l.TryGetValue(name, out var v) ? v : RT.Nil;
 

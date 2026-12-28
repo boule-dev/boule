@@ -197,6 +197,9 @@ public partial class RObject : RBasic
         Shape = Shape.Root;
     }
 
+    /// <summary>The bytes that it has outside of .NET, such as a struct of C.</summary>
+    public virtual long SizeOutside => 0;
+
     public Shape Shape
     {
         [MethodImpl(256)]
@@ -517,6 +520,22 @@ public class RClass : RObject
                     s.subclasses.RemoveAll(c => !c.TryGetTarget(out _));
                 s.subclasses.Add(new(this));
             }
+        if (mod && Late)
+            lock (modules)
+            {
+                if (modules.Count == modules.Capacity)
+                    modules.RemoveAll(m => !m.TryGetTarget(out _));
+                modules.Add(new(this));
+            }
+    }
+
+    /// <summary>The modules of the program, which may have no name.</summary>
+    static readonly List<WeakReference<RClass>> modules = [];
+
+    internal static RClass[] LaterModules()
+    {
+        lock (modules)
+            return [.. modules.Select(m => m.TryGetTarget(out var known) ? known : null).Where(m => m != null)];
     }
 
     static readonly Lock sharing = new();
@@ -530,10 +549,10 @@ public class RClass : RObject
     }
 
     /// <summary>The classes that inherit directly from this one, the last one first.</summary>
-    internal RClass[] Subclasses()
+    internal RClass[] Subclasses(bool singletons = false)
     {
         lock (sharing)
-            return [.. subclasses.Select(c => c.TryGetTarget(out var known) ? known : null).Where(c => c is { IsSing: false }).Reverse()];
+            return [.. subclasses.Select(c => c.TryGetTarget(out var known) ? known : null).Where(c => c != null && (singletons || !c.IsSing)).Reverse()];
     }
 
     void Share(RClass singleton)
@@ -2952,7 +2971,7 @@ public static partial class RT
     }
 
     /// <summary>The instance variables of what is not an RObject. Lock the dictionary to use it.</summary>
-    static readonly ConditionalWeakTable<RBasic, Dictionary<string, Value>> side = new();
+    internal static readonly ConditionalWeakTable<RBasic, Dictionary<string, Value>> side = new();
 
     [MethodImpl(256)]
     [CompiledCode(1)]

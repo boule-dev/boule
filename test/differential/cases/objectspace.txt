@@ -1,0 +1,124 @@
+### gc_settings
+p GC.config.class, GC.config.key?(:implementation), GC.config({ unknown: 1 }) == GC.config
+p((GC.config({ implementation: "x" }) rescue [$!.class, $!.message]))
+p((GC.config(1) rescue $!.class))
+before = GC.measure_total_time
+GC.measure_total_time = false
+time = GC.total_time
+GC.start
+p before, GC.measure_total_time, GC.total_time == time
+GC.measure_total_time = true
+GC.start
+p GC.total_time > time
+p GC::Profiler.enabled?, GC::Profiler.enable, GC::Profiler.enabled?
+3.times { GC.start }
+p GC::Profiler.total_time > 0, GC::Profiler.raw_data.size >= 3, GC::Profiler.raw_data[0].key?(:GC_TIME), GC::Profiler.result.lines.size >= 5
+p GC::Profiler.result.lines[0].match?(/\AGC \d+ invokes\.\n\z/)
+GC::Profiler.clear
+GC::Profiler.disable
+p GC::Profiler.enabled?, GC::Profiler.raw_data, GC::Profiler.result
+### objectspace_classes
+module M1; end
+class C1; end
+module_without_name, c2 = Module.new, Class.new(C1)
+all = ObjectSpace.each_object(Module).to_a
+p [M1, C1, c2, module_without_name].map { all.include?(it) }, all.uniq.size == all.size
+own = C1.new.tap { $o = it }.singleton_class
+p ObjectSpace.each_object(Class).include?(own), ObjectSpace.each_object(Class).include?(M1.singleton_class)
+p ObjectSpace.each_object(C1.singleton_class).to_a.size, ObjectSpace.each_object(C1.singleton_class) { }
+### objectspace_weak_maps
+m = ObjectSpace::WeakMap.new
+p m.each.equal?(m), m.each_pair.equal?(m), m.each_key.equal?(m), m.each_value.equal?(m)
+k = "key"
+m[k] = :v
+%i[each each_pair each_key each_value].each { |n| p((m.send(n) rescue $!.class)) }
+p m.method(:each) == m.method(:each_pair)
+o = Object.new
+f = proc { }
+ObjectSpace.define_finalizer(o, f)
+p ObjectSpace.define_finalizer(o, f.dup)[1].equal?(f)
+### objspace
+require "objspace"
+p [1, nil, true, :a, 1.5].map { ObjectSpace.memsize_of(it) }
+size = ->(x) { ObjectSpace.memsize_of(x) }
+p size["a" * 5000] > size["a" * 1000] + 3000, size[[1] * 1000] > size[[1]], size[{ 1 => 2 }] > 0, size[Object.new] > 0
+all = [1000, 100_000].flat_map { |n| [["a" * n, n], [[nil] * n, 8 * n], [Set.new(1..n), 8 * n], [(1..n).to_h { [it, it] }, 16 * n]] }
+p all.map { |x, least| size[x].between?(least, 10 * least + 1000) }, size[Set.new] < size[Set.new(1..100)]
+weak = ObjectSpace::WeakMap.new
+keys = Array.new(1000) { Object.new.tap { |key| weak[key] = 1 } }
+p size[weak] > 8000
+class Holds; def initialize = (@a, @b = "text", [1]); end
+s = "captured"
+p ObjectSpace.reachable_objects_from(Object.new), ObjectSpace.reachable_objects_from(1)
+p ObjectSpace.reachable_objects_from(Holds.new).map(&:inspect).sort, ObjectSpace.reachable_objects_from(["a", "b", nil]).size
+p ObjectSpace.reachable_objects_from({ s => [] }).map(&:inspect).sort
+p ObjectSpace.reachable_objects_from(Set.new([:a, "b"])).map(&:inspect).sort
+variables = ->(x) { ObjectSpace.reachable_objects_from(Object.new.tap { it.instance_variable_set(:@x, x) }) }
+p [2 ** 62 - 1, 1.5, "x"].map { variables[it].map(&:inspect) }
+p [1e300, 5e-324].all? { |x| variables[x].grep_v(Float) == [Object] } # CRuby has some floats as objects
+p ObjectSpace.memsize_of_all(Class) > 10_000
+require "json"
+show = ->(x, *keys) { p JSON.parse(ObjectSpace.dump(x)).slice("type", "bytesize", "value", "encoding", "coderange", "length", "size", "name", "frozen", "ivars") }
+show["a\n\"b\u0001\\"]; show["\u3042"]; show["\xff"]; show["a".b.freeze]; show[[1, 2]]; show[{ a: 1 }]; show[Holds.new]; show[String]; show[Comparable]
+puts ObjectSpace.dump(1), ObjectSpace.dump(nil), ObjectSpace.dump(1.5), ObjectSpace.dump(true)
+$stdout.sync = true
+p ObjectSpace.dump(12, output: $stdout).equal?($stdout)
+p((ObjectSpace.dump(1, output: 5) rescue $!.message))
+p ObjectSpace.allocation_sourcefile(s)
+p ObjectSpace.reachable_objects_from(Holds.new).first, JSON.parse(ObjectSpace.dump(Float::NAN)).values_at("type", "value"), JSON.parse(ObjectSpace.dump($stdout))["fd"]
+o = Object.new
+p JSON.parse(ObjectSpace.dump(o.singleton_class)).values_at("name", "real_class_name", "singleton"), JSON.parse(ObjectSpace.dump(3r))["ivars"]
+
+### objspace_internal_objects
+require "objspace"
+of = Kernel.instance_method(:class)
+error = (raise "x" rescue $!)
+found = ObjectSpace.reachable_objects_from(error)
+p found.include?(RuntimeError), found.include?("x")
+# all that can be found from here can be used
+seen = {}.compare_by_identity
+queue = [Object, error, Thread.current, Fiber.current, binding]
+while (o = queue.shift) && seen.size < 20_000
+  next if seen[o]
+  seen[o] = true
+  (ObjectSpace.reachable_objects_from(o) || []).each { queue << it if of.bind_call(it) }
+end
+p seen.size > 100
+### objspace_captured_variables
+require "objspace"
+# CRuby has an object of its own around the variables
+holds = lambda do |o, text = "captured", depth = 4|
+  next true if o == text
+  next false if depth == 0 || o.is_a?(Module) || o.is_a?(Thread) || o.equal?(self)
+  ObjectSpace.reachable_objects_from(o)&.any? { holds.(it, text, depth - 1) } || false
+end
+def procs
+  z = "captured"
+  define_singleton_method(:own) { z }
+  [proc { z }, lambda { z }, Fiber.new { z }, binding, proc { |x| z = x }, proc { proc { z } }, method(:own), [1].each { break proc { z } }]
+end
+def parameter(x) = proc { x }
+def other = (z = "other"; [proc { z }, proc { 1 }])
+others = ["a", [1], { a: 1 }, proc { }, 2..3, Class.new(Array).new, Object.new].map { it.dup.tap { |o| o.instance_variable_set(:@x, "captured") } rescue nil }
+p others.map { it && holds.(it) }
+thread = Thread.new { Thread.current[:a] = "local"; Thread.current.thread_variable_set(:b, "variable"); sleep }
+sleep 0.01 until thread.stop?
+p ObjectSpace.reachable_objects_from(thread).grep(String).size >= 1
+Thread.current[:a] = "local"
+p [[thread, "local"], [thread, "variable"], [Thread.current, "local"]].map { |t, text| ObjectSpace.reachable_objects_from(t).any? { holds.(it, text, 3) } }
+p procs.map { holds.(it) }, holds.(parameter("captured")), holds.(other[0]), holds.(other[0], "other")
+### objspace_not_there
+require "objspace"
+require "tmpdir"
+p ObjectSpace.respond_to?(:dump), ObjectSpace.method(:dump).arity
+class Named; def self.name(a, b) = 1; end
+puts ObjectSpace.dump(Named)[/"name":"\w+"/]
+p((ObjectSpace.each_object(nil) { } rescue [$!.class, $!.message]))
+p((ObjectSpace.each_object(Class, 1) { } rescue $!.class))
+p ObjectSpace.each_object(Module).map(&:name).include?("Comparable"), ObjectSpace.each_object(Module).all? { it.name.nil? || it.name.is_a?(String) }
+### module_functions
+class UsesProcess; include Process; def x = [pid == $$, respond_to?(:pid), getpgid(0) == Process.getpgid(0)]; end
+p UsesProcess.new.x
+p Class.new { include ObjectSpace; def x = garbage_collect }.new.x, Class.new { include Signal; def x = signame(9) }.new.x
+p((Process.daemon("x") rescue [$!.class, $!.message]))
+p((Process.daemon(true, 1) rescue $!.message))

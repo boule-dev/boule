@@ -1,0 +1,10 @@
+10,000 characters need more memory than 100
+an array of 1000 Strings needs not more than one of 1000 numbers
+a number needs 0 bytes of its own
+[Track, "Blue in Green"]
+{"type" => "STRING", "value" => "Blue", "encoding" => "UTF-8"}
+[Single, Song, Track]
+Track: played
+collections: true, time: Float
+count_objects() function is unimplemented on this machine: .NET has no way to find all objects of a program
+count_objects: false

@@ -104,6 +104,9 @@ sealed class BufferObj(RClass c) : RObject(c)
 
     public bool Has(int flag) => (Flags & flag) != 0;
 
+    /// <summary>Its memory, if that is not a part of another one or of .NET.</summary>
+    public override long SizeOutside => Part is { Memory: NativeMemoryBlock, Size: var size } ? (long)size : 0;
+
     /// <summary>False if it is locked already.</summary>
     public bool TryLock() => (Interlocked.Or(ref flags, Locked) & Locked) == 0;
 

@@ -8,4 +8,7 @@ abstract class ExtensionCode
 {
     /// <summary>Calls a dmark or dfree.</summary>
     internal abstract void Call(nint function, nint data);
+
+    /// <summary>Calls a dsize.</summary>
+    internal virtual long SizeOf(nint function, nint data) => 0;
 }
