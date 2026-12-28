@@ -693,10 +693,6 @@ public static partial class RT
     internal static string AnyS(Value v) =>
         v.O == null || v.IsFlo ? $"#<{ClassOf(v).Real().Label}>" : $"#<{ClassOf(v).Real().Label}:{AddressOf(v.O)}>";
 
-    /// <summary>Not a real address, but different for each object, as far as possible.</summary>
-    internal static string AddressOf(RBasic o) =>
-        $"0x{System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(o) * 8L:x16}";
-
     /// <summary>A name given as a String or Symbol.</summary>
     [CompiledCode(1)]
     public static string Str(Value v) =>
@@ -1687,6 +1683,7 @@ public static partial class RT
             : s.IsNil ? 4
             : s.O == TrueO ? 20
             : s.O == FalseO ? 0
+            : s.IsFlo ? IdOf(s.D)
             : IdOf(s.O);
         D0(K, "object_id", id);
         D0(B, "__id__", id);

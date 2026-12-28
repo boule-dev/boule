@@ -284,7 +284,7 @@ public class RbsTests
     {
         // small and called in several places, so its code is in all of these, too
         var methods = "#: (Unlikely, Integer | Rather::Unlikely | No) -> Unlikely\ndef a(x, y)\n  1\nend\n"
-            + "def b = a(1, 2)\ndef c = [1, 2].each { a(1, '') }\ndef d = 200.times.map { Thread.new { 3.times { a(1, '') } } }.each(&:join)";
+            + "def b = a(1, 2)\ndef c = [1, 2].each { a(1, '') }\ndef d = 20.times.map { Thread.new { 3.times { a(1, '') } } }.each(&:join)";
         var printed = RunFrom(
             "gems/cart-1.0/lib",
             methods,

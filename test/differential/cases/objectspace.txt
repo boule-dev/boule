@@ -165,3 +165,74 @@ kept = Found.new
 ENV["TMPDIR"] = "/nowhere"
 ENV.delete("TMPDIR")
 p ObjectSpace.each_object(Found).to_a == [kept]
+### object_ids_of_many_objects
+class Plain; end
+class Fields; def initialize = (@a, @b = 1, 2); end
+S = Struct.new(:x)
+def all(kind, n = 20_000)
+  list = Array.new(n) { yield it }
+  ids = list.map(&:object_id)
+  p [kind, ids.uniq.size, ids == list.map(&:__id__), ids.all? { it.positive? && it % 8 == 0 }, list.map(&:inspect).uniq.size]
+end
+all(:plain) { Plain.new }
+all(:fields) { Fields.new }
+all(:string) { "s#{it}" }
+all(:array) { [it] }
+all(:hash) { { it => it } }
+all(:struct) { S.new(it) }
+all(:proc) { proc { } }
+all(:class, 2000) { Class.new }
+p Array.new(20_000) { Plain.new.object_id }.uniq.size
+### object_ids_of_copies
+o = Object.new
+s, a, pr = "text", [1], proc { }
+[o, s, a, pr, Class.new, Struct.new(:x).new(1)].each do |x|
+  id = x.object_id
+  p [x.dup, x.clone, x.dup.freeze.clone].map(&:object_id).then { |ids| [ids.uniq.size, ids.include?(id)] }, x.object_id == id
+  x.freeze
+  p x.object_id == id
+end
+o = Object.new
+id = o.object_id
+100.times { o.instance_variable_set("@v#{it}", it) }
+o.singleton_class
+GC.start
+p o.object_id == id
+### object_ids_from_threads
+list = Array.new(5000) { it.even? ? Object.new : +"s" }
+ids = 6.times.map { Thread.new { list.map(&:object_id) } }.map(&:value)
+p ids.uniq.size, ids[0].uniq.size
+### object_ids_asked_at_the_same_time
+different = 3000.times.count do |i|
+  o = i.even? ? Object.new : "a#{i}"
+  start = Queue.new
+  threads = 8.times.map { Thread.new { start.pop; o.object_id } }
+  8.times { start << 1 }
+  threads.map(&:value).push(o.object_id).uniq.size != 1
+end
+p different
+### object_ids_of_what_another_thread_freezes
+class Two
+  attr_reader :a, :b
+  def initialize = (@a, @b = 1, 2)
+end
+wrong = 3000.times.count do |i|
+  o = i.even? ? Two.new : Object.new
+  start = Queue.new
+  ask = 4.times.map { Thread.new { start.pop; o.object_id } }
+  freeze = 2.times.map { Thread.new { start.pop; o.freeze; o.frozen? } }
+  6.times { start << 1 }
+  ids = ask.map(&:value).push(o.object_id)
+  ids.uniq.size != 1 || !freeze.all?(&:value) || !o.frozen? || (i.even? && [o.a, o.b] != [1, 2])
+end
+p wrong
+### object_ids_of_values
+p nil.object_id, true.object_id, false.object_id, 1.object_id, -1.object_id, :a.object_id == :a.object_id, :a.object_id == :b.object_id
+p [0.0, 1.5, -2.5, 0.1, 1e70, -1e-60, 2.0**-254, Math::PI].map(&:object_id)
+p [1.5, 1.5 + 1, 1e300, Float::INFINITY, -0.0].map(&:object_id).uniq.size
+### object_id_in_finalizers
+def make(seen) = Array.new(100) { o = Object.new; ObjectSpace.define_finalizer(o, seen.method(:push)); o.object_id }
+seen = Queue.new
+ids = Thread.new { make(seen) }.value
+100.times { GC.start; break unless seen.empty?; sleep 0.05 }
+p seen.empty?, ids.include?(seen.pop)
