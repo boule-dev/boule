@@ -907,7 +907,7 @@ public sealed class BuilderTests : IDisposable
             // binding needs the source when it runs
             Write($"{gem}/lib/{gem}/late.rb", $"module {module}\n  #: (Integer) -> void\n  def self.b(x) = binding.local_variables.size\n  eval(\"#: (Integer) -> void\\ndef self.e(x) = 1\")\nend");
             var log = Build(
-                $"require '{gem}'\nmodule M{name}\n  #: () -> String\n  def self.all = [:a, :b, :e].map {{ |m| {module}.send(m, '') rescue $!.message }}.inspect\nend",
+                $"require '{gem}'\nmodule M{name}\n  #: () -> String\n  def self.all = [:a, :b, :e].map {{ |m| {module}.send(m, '') rescue $!.message.lines(chomp: true)[0] }}.inspect\nend",
                 b =>
                 {
                     b.Gemfile = Path.Combine(directory, "Gemfile");
@@ -953,17 +953,23 @@ public sealed class BuilderTests : IDisposable
                 module = "G" + name;
             WriteGem(gem, "1.0", $"require '{gem}/late'\nmodule {module}\n  #: (Unlikely, Integer) -> void\n  def self.a(x, y) = 1\nend");
             // binding needs the source when it runs
-            Write($"{gem}/lib/{gem}/late.rb", $"module {module}\n  #: (Unlikely, Integer) -> void\n  def self.b(x, y) = binding.local_variables.size\nend");
+            Write($"{gem}/lib/{gem}/late.rb", $"module {module}\n  #: (Unlikely, Integer) -> void\n  def self.b(x, y) = binding.local_variables.size\n  eval(\"#: (Integer) -> void\\ndef self.e(y) = 1\")\nend");
             var log = Build(
                 $"require '{gem}'\nmodule M{name}\n  #: () -> String\n"
                     + $"  def self.all = [[{module}, :a], [{module}, :b]].map {{ |m, n| [1, ''].map {{ |y| m.send(n, 1, y) rescue 0 }} }}.inspect\n  #: () -> String\n"
                     + "  def self.warned\n    require 'stringio'\n    old = $stderr, $VERBOSE\n    $stderr, $VERBOSE = StringIO.new, true\n    all\n    $stderr.string\n"
-                    + "  ensure\n    $stderr, $VERBOSE = old\n  end\nend",
+                    + $"  ensure\n    $stderr, $VERBOSE = old\n  end\n  #: () -> String\n  def self.message = ({module}.a(1, '') rescue $!.message)\n  #: () -> String\n  def self.message_of_eval = ({module}.e('') rescue $!.message)\nend",
                 b => b.Gemfile = Path.Combine(directory, "Gemfile")
             );
             Assert.Equal("", log);
             var library = Load();
             Assert.Equal("[[1, 0], [2, 0]]", Call(library, "M" + name, "All"));
+            foreach (var (method, checkedMethod) in new[] { ("Message", "a"), ("MessageOfEval", "e") })
+                Assert.Equal(
+                    $"{checkedMethod}: y has to be Integer, not String\nThis type is in the gem {gem}. If it is wrong, turn off the checks of that gem in the .rbproj:\n"
+                        + $"<ItemGroup><RbsUncheckedGem Include=\"{gem}\" /></ItemGroup>\nor on the command line of boule:\n--no-rbs-checks={gem}",
+                    Call(library, "M" + name, method)
+                );
             var warnings = ((string)Call(library, "M" + name, "Warned")).Split('\n', StringSplitOptions.RemoveEmptyEntries);
             Assert.Equal(2, warnings.Length);
             Assert.EndsWith($"/gems/{gem}-1.0/lib/{gem}.rb:4: warning: RBS: there is no Unlikely; x of a is not checked until it exists", warnings[0]);

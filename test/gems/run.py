@@ -592,6 +592,8 @@ STEPS = [
     ("types", "boule --no-rbs-checks=wrong-part inline.rb", 0, ["TypeError b"]),
     ("types", "boule --no-rbs-checks= app.rb", 1, ["missing gem name"]),
     ("types", "RUBYOPT=--no-rbs-checks=wrong boule bundle exec boule app.rb", 0, ["a TypeError"]),
+    ("types", "boule -rbundler/setup -e 'require \"part\"; Part.b'", 1,
+        ["not String (TypeError)\nThis type is in the gem wrong-part. ", "Include=\"wrong-part\" />", "\n--no-rbs-checks=wrong-part\n"]),
     ("types", "boule build --no-rbs-checks=wrong app.rb -o app.dll && boule --no-rbs-checks=wrong -rbundler/setup app.dll", 0, ["a TypeError"]),
     ("wrong", "boule gem build wrong.gemspec && boule gem install --local wrong-1.0.gem", 0, ["1 gem installed"]),
     (".", "boule --no-rbs-checks=wrong -e 'require \"wrong\"; puts Wrong.a'", 0, ["a"]),

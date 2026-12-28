@@ -114,6 +114,19 @@ public sealed class TypeSite(string what, string type)
             others = [.. others, c];
     }
 
+    /// <summary>For the types of a gem, which who runs the program cannot correct: whose they are, and lines to paste.</summary>
+    static string HowToTurnOff(string file)
+    {
+        if (file == null || GemDirectories.NameOf(file) is not { } gem)
+            return "";
+        var whose = $"\nThis type is in the gem {gem}. If it is wrong, turn off ";
+        // a .NET program that loads the gem's source has no setting for a single gem
+        return RT.Embedded && !PackedGems.Contain(file)
+            ? $"{whose}all checks before any Ruby code is loaded:\nRubyEngine.Shared.RbsChecks = false;"
+            : $"{whose}the checks of that gem in the .rbproj:\n<ItemGroup><RbsUncheckedGem Include=\"{gem}\" /></ItemGroup>\n"
+                + $"or on the command line of boule:\n--no-rbs-checks={gem}";
+    }
+
     void Fail(Value v, Code home)
     {
         var tests = Alternatives.SelectMany(a => a).ToArray();
@@ -143,7 +156,8 @@ public sealed class TypeSite(string what, string type)
             if (t.Find(home) is { Class: null } none)
                 notes.Add(none.Waits ? $"{t.Path} is not loaded yet" : $"there is no {t.Path}");
         var place = what == "" ? $"{home.Name} has to return" : $"{home.Name}: {what} has to be";
-        throw RT.Err(RT.CTypeError, $"{place} {Shown}, not {got}{(notes.Count > 0 ? $" ({string.Join(", ", notes)})" : "")}");
+        var problem = $"{place} {Shown}, not {got}{(notes.Count > 0 ? $" ({string.Join(", ", notes)})" : "")}";
+        throw RT.Err(RT.CTypeError, problem + HowToTurnOff(Backtrace.FileOf(home)));
     }
 
     /// <param name="Class">Null if there is no such class.</param>
