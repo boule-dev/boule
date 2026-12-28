@@ -814,9 +814,15 @@ and replaces the saved DLLs.
 ## Regex (Loupe)
 
 Pattern -> AST -> bytecode, interpreted at first and compiled to IL when hot. It works on UTF-8 bytes. Patterns without
-backreferences, lookaround, atomic groups or counters switch to memoisation after too many steps, which stops most ReDoS.
+backreferences, conditions or recursion switch to memoisation after too many steps (`Rx.Tried`), which stops most ReDoS. `Regexp.linear_time?` tells
+which these are (`Rx.Linear`).
 The .NET engine is generated from the same AST, and only used for ASCII subjects and constructs with equal semantics.
 
+- What was tried in a lookaround or `(?>...)` that captures nothing is known the next time it is entered, too. A state that is still being tried has a mark on
+  the stack, so that the end of the body can tell those that led there from those that failed. With captures the memo is for one entry only.
+- Whatever a loop goes over without leaving a choice on the stack must be counted as steps, or a pattern gets quadratic before the memo starts.
+  `test/fuzz/run.py --nested --remember --tier 100000` tests the memo.
+- The clock for `Regexp.timeout` is only looked at now and then, by the interpreter. Compiled code gives up after some steps, and the interpreter goes on.
 - Text in another encoding is converted to UTF-8 for a match, and the positions back (`RxText`). A byte that is no character becomes
   a code point outside of Unicode's planes in use, so that `.` matches it but `\w` does not.
 - `\p{...}` comes from `UnicodeProperties.bin`, which `tools/generate-unicode-properties.rb` makes from Ruby's own table.

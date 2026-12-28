@@ -1772,8 +1772,22 @@ class Regexp
 end
 class MatchData
   def match_length(n); match(n)&.length; end
+  def named_captures(symbolize_names: false); __named_captures(symbolize_names); end
+  alias deconstruct captures
+  def deconstruct_keys(keys)
+    all = __named_captures(true)
+    return all if keys.nil?
+    raise TypeError, "wrong argument type #{keys.class} (expected Array)" unless Array === keys
+    h = {}
+    return h if keys.size > all.size
+    keys.each do |k|
+      raise TypeError, "wrong argument type #{k.class} (expected Symbol)" unless Symbol === k
+      return h unless all.key?(k)
+      h[k] = all[k]
+    end
+    h
+  end
 end
-class MatchData; alias deconstruct captures; def deconstruct_keys(k); h = {}; named_captures.each { |a, b| h[a.to_sym] = b }; h; end; end
 class String
   Primitive.for_caller self, def match(r, pos = 0, &b)
     (r.is_a?(Regexp) ? r : Regexp.new(Primitive.str(r))).match(self, pos, &b)

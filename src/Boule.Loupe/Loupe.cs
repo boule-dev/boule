@@ -1,14 +1,19 @@
 // Onigmo-compatible backtracking regex over UTF-8 bytes. Pattern -> AST -> bytecode -> (interpreter | IL once hot).
 using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Reflection.Emit;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Boule.Loupe;
 
 public sealed class RxError(string m) : Exception(m);
+
+/// <summary>A match took longer than the timeout.</summary>
+public sealed class RxTimeout() : Exception("regexp match timeout");
 
 public sealed class CSet
 {
@@ -1275,6 +1280,104 @@ public sealed class RxM
     public bool Remembers;
     int entries;
 
+    // What came of the states that were tried in a body that captures nothing, see Rx.pure. As long as such a state is not over, there
+    // is a mark for it on the stack. A mark that is left when the body has matched is of a state that led there.
+    internal const int Marks = int.MinValue / 2; // marks are below this, int.MinValue is something else
+    const int Listed = int.MinValue + 1; // its place in marked follows
+    public ulong[] Won; // those that led to the end, like Memo
+    public Dictionary<long, int> Ends; // where that was, for (?>...)
+    public Dictionary<(long, ulong, int, long), int> SeenEnds; // for Seen
+    List<(long, ulong, int, long)> marked;
+
+    // For a*+ and the like, which leave nothing on the stack: how much they may still go over, and then how far each goes
+    internal int Free;
+    Dictionary<int, int[]> runs; // for each such instruction and place, 1 more than the end
+
+    /// <summary>When to give up, as Stopwatch counts.</summary>
+    public long Deadline;
+    int ticks;
+
+    public bool Limited => Deadline != long.MaxValue;
+
+    public void CheckTime()
+    {
+        if (Limited && Stopwatch.GetTimestamp() > Deadline)
+            throw new RxTimeout();
+    }
+
+    /// <summary>Now and then looks at the clock.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Tick()
+    {
+        if ((++ticks & 1023) == 0)
+            CheckTime();
+    }
+
+    public void Mark(int pc, int p) => Push(int.MinValue + 2 + pc, p);
+
+    public void Mark((long, ulong, int, long) state)
+    {
+        (marked ??= []).Add(state);
+        Push(Listed, marked.Count - 1);
+    }
+
+    /// <summary>The body that began at this height of the stack has matched, up to p.</summary>
+    void Note(int h, int p, int len, bool ends)
+    {
+        for (int i = h; i < Sp; i += 2)
+        {
+            int a = St[i];
+            if (a >= Marks || a == int.MinValue)
+                continue;
+            if (a == Listed)
+            {
+                (SeenEnds ??= [])[marked[St[i + 1]]] = p;
+                continue;
+            }
+            long k = (long)(a - int.MinValue - 2) * (len + 1) + St[i + 1];
+            (Won ??= new ulong[Memo.Length])[k >> 6] |= 1UL << (int)(k & 63);
+            if (ends)
+                (Ends ??= [])[k] = p;
+        }
+    }
+
+    /// <summary>Goes on to the end of a run of characters in the set, and does not go over the same run again and again.</summary>
+    public int Run(int pc, byte[] s, int p, int len, CSet c)
+    {
+        if (Free <= 0)
+            return KnownRun(pc, s, p, len, c);
+        int q = RxH.Star(this, s, p, len, c, -1);
+        Free -= q - p;
+        return q;
+    }
+
+    int KnownRun(int pc, byte[] s, int p, int len, CSet c)
+    {
+        ref var ends = ref CollectionsMarshal.GetValueRefOrAddDefault(runs ??= [], pc, out _);
+        ends ??= new int[len + 1];
+        int q = p;
+        while (ends[q] == 0)
+        {
+            int l = 1;
+            if (q >= len || !c.Has(RxH.Ch(s, q, len, ref l)))
+                break;
+            q += l;
+        }
+        int end = ends[q] != 0 ? ends[q] - 1 : q;
+        ends.AsSpan(p, q - p + 1).Fill(end + 1);
+        return end;
+    }
+
+    public void CountRound() => Steps--;
+
+    /// <summary>For a loop in a lookaround or (?>...), what it went over counts as steps: Cut forgets the ways that it leaves.</summary>
+    public static int StarInside(RxM m, byte[] s, int p, int len, CSet c, int back)
+    {
+        int q = RxH.Star(m, s, p, len, c, back);
+        m.Steps -= q - p;
+        return q;
+    }
+
     /// <summary>Numbers an entry into (?>...) or a lookaround, once tried states are remembered.</summary>
     public void Enter(int[] g, int register)
     {
@@ -1298,6 +1401,11 @@ public sealed class RxM
         m.Fr.Clear();
         m.Memo = null;
         m.Seen = null;
+        m.Won = null;
+        m.Ends = null;
+        m.SeenEnds = null;
+        m.marked = null;
+        m.runs = null;
         m.Remembers = false;
         m.IS = 0;
         m.Origin = 0;
@@ -1333,12 +1441,14 @@ public sealed class RxM
         g[r] = v;
     }
 
-    // drop choice points above h but keep capture-undo records
-    public void Cut(int h)
+    // drop choice points above h but keep capture-undo records; the body matched up to p, which matters if ends is true
+    public void Cut(int h, int p, int len, bool ends)
     {
+        if (Remembers)
+            Note(h, p, len, ends);
         int w = h;
         for (int i = h; i < Sp; i += 2)
-            if (St[i] < 0)
+            if (St[i] is < 0 and (>= Marks or int.MinValue))
             {
                 St[w] = St[i];
                 St[w + 1] = St[i + 1];
@@ -1347,8 +1457,10 @@ public sealed class RxM
         Sp = w;
     }
 
-    public void Unwind(int h, int[] g)
+    public void Unwind(int h, int[] g, int len)
     {
+        if (Remembers)
+            Note(h, 0, len, false);
         while (Sp > h)
         {
             int b = St[--Sp],
@@ -1362,7 +1474,7 @@ public sealed class RxM
     {
         if (a == int.MinValue)
             Cur = b;
-        else
+        else if (a >= Marks)
             g[~a] = b;
     }
 }
@@ -1387,6 +1499,26 @@ public sealed class Rx
     )
         ? t
         : 200;
+
+    /// <summary>For tests: remember from the first step on what was tried, not only when a match takes long.</summary>
+    static readonly bool rememberAll = Environment.GetEnvironmentVariable("BOULE_REGEX_REMEMBER") == "1";
+
+    static long FreeSteps(int len) => rememberAll ? -1 : len * 4L + 2000;
+
+    /// <summary>How long a match may take, as Stopwatch counts; 0 for no limit. Timeout is for this one.</summary>
+    public static long DefaultTimeout;
+    public long Timeout { get; private set; }
+
+    /// <summary>The same pattern with a timeout of its own.</summary>
+    public Rx WithTimeout(long timeout)
+    {
+        var x = (Rx)MemberwiseClone();
+        x.Timeout = timeout;
+        return x;
+    }
+
+    long Deadline => (Timeout > 0 ? Timeout : DefaultTimeout) is > 0 and var t ? Stopwatch.GetTimestamp() + t : long.MaxValue;
+
     public static int Compiled;
     readonly List<In> c = new();
     readonly Dictionary<int, int> gpc = new();
@@ -1523,6 +1655,7 @@ public sealed class Rx
                         or Op.Abs
                         or Op.Keep
             );
+        Linear &= simple;
         var fb = new bool[256];
         if (root is RLit l0)
         {
@@ -1948,6 +2081,14 @@ public sealed class Rx
     // left out there would have ended the search inside, so it must not carry over to the next entry.
     int[] inside;
 
+    // For an instruction in the body of (?>...) or a lookaround that is pure, because it captures nothing: where the body ends; -1
+    // elsewhere. Whether and where such a body matches depends on nothing outside, so what is tried in it is known in all entries.
+    int[] bodyEnd,
+        bodyStart;
+
+    /// <summary>Whether the time for a match grows only as the text does.</summary>
+    public bool Linear { get; private set; }
+
     // The counted loops that an instruction is in: the register with the count, and from when on more makes no difference
     (int Register, int Most)[][] counting;
 
@@ -1955,33 +2096,51 @@ public sealed class Rx
     /// <returns>false if there would be too much for one number</returns>
     bool Watch()
     {
+        Linear = !Array.Exists(Code, i => i.O == Op.Abs);
         if (Array.Exists(Code, i => i.O is Op.Atom or Op.Look or Op.NegBeg))
         {
             inside = new int[Code.Length];
             var entered = new Stack<int>([-1]);
+            bodyEnd = new int[Code.Length];
+            bodyStart = new int[Code.Length];
+            Array.Fill(bodyEnd, -1);
+            var starts = new Stack<int>();
             for (int k = 0; k < Code.Length; k++)
             {
                 inside[k] = entered.Peek();
                 if (Code[k].O is Op.Atom or Op.Look or Op.NegBeg)
+                {
                     entered.Push(Code[k].A + 2);
+                    starts.Push(k + 1);
+                }
                 else if (Code[k].O is Op.Cut or Op.LookEnd or Op.NegEnd)
+                {
                     entered.Pop();
+                    int start = starts.Pop();
+                    var body = Code[start..k];
+                    if (Array.Exists(body, i => i.O is Op.Save or Op.GEnd or Op.Abs))
+                        Linear &= !Array.Exists(body, i => i is { O: Op.Star, A: not 2 } or { O: Op.CLoop } || i.O == Op.Jmp && i.A <= Array.IndexOf(Code, i));
+                    else
+                        for (int j = start; j <= k; j++)
+                            if (bodyEnd[j] < 0) // not in one inside
+                                (bodyStart[j], bodyEnd[j]) = (start, k);
+                }
             }
         }
         if (Array.Exists(Code, i => i.O == Op.CInit))
         {
             counting = new (int, int)[Code.Length][];
-            var loops = new List<(int Register, int Most, int End)>();
+            var loops = new List<(int Register, int Most, int End, int At)>();
             for (int k = 0; k < Code.Length; k++)
             {
                 loops.RemoveAll(o => o.End == k);
-                counting[k] = loops.Select(o => (o.Register, o.Most)).ToArray();
+                counting[k] = loops.Where(o => o.At >= From(k)).Select(o => (o.Register, o.Most)).ToArray();
                 if (counting[k].Length > 3)
                     return false;
                 if (Code[k].O == Op.CInit)
                 {
                     var loop = Array.Find(Code, i => i.O == Op.CLoop && i.A == Code[k].A);
-                    loops.Add((loop.A, loop.C < 0 ? loop.B : int.MaxValue, loop.Ns[1]));
+                    loops.Add((loop.A, loop.C < 0 ? loop.B : int.MaxValue, loop.Ns[1], k));
                 }
             }
         }
@@ -1989,40 +2148,62 @@ public sealed class Rx
             return true;
         watched = Code.Where(i => i is { O: Op.EEnd, Ns: not null }).SelectMany(i => i.Ns).Distinct().ToArray();
         around = new (int, int[])[Code.Length][];
-        var open = new List<(int Register, int[] Groups)>();
+        var open = new List<(int Register, int[] Groups, int At)>();
         for (int k = 0; k < Code.Length; k++)
         {
             var i = Code[k];
-            around[k] = open.ToArray();
+            around[k] = open.Where(o => o.At >= From(k)).Select(o => (o.Register, o.Groups)).ToArray();
             if (i.O == Op.EStart)
-                open.Add((i.A, Array.Find(Code, e => e.O == Op.EEnd && e.A == i.A)?.Ns ?? []));
+                open.Add((i.A, Array.Find(Code, e => e.O == Op.EEnd && e.A == i.A)?.Ns ?? [], k));
             else if (i.O == Op.Save && Array.Exists(Code, e => e.O == Op.GEnd && e.B == i.A && watched.Contains(e.A)))
-                open.Add((i.A, []));
+                open.Add((i.A, [], k));
             else if (i.O is Op.EEnd or Op.GEnd)
                 open.RemoveAll(o => o.Register == (i.O == Op.EEnd ? i.A : i.B));
         }
         return watched.Length + around.Max(a => a.Length) <= 31;
+
+        // what an instruction in a pure body depends on begins there
+        int From(int k) => bodyEnd != null && bodyEnd[k] >= 0 ? bodyStart[k] : 0;
     }
 
-    /// <summary>Whether the match has been at this place in the pattern and in the text before, and notes it.</summary>
-    bool Tried(RxM m, int pc, int p, int len, int[] g)
+    const int New = -1,
+        Failed = -2;
+
+    /// <summary>
+    /// Whether the match has been at this place in the pattern and in the text before, and notes it. In a pure body that led to its
+    /// end the result is where the body ended.
+    /// </summary>
+    int Tried(RxM m, int pc, int p, int len, int[] g)
     {
         m.Remembers = true;
         long k = (long)pc * (len + 1) + p;
-        int entry = inside != null && inside[pc] >= 0 ? g[inside[pc]] : 0;
+        bool pure = bodyEnd != null && bodyEnd[pc] >= 0;
+        int entry = !pure && inside != null && inside[pc] >= 0 ? g[inside[pc]] : 0;
         ulong state = around != null ? State(m, pc, p, g) : 0;
         long counts = 0;
         if (counting != null)
             foreach (var (register, most) in counting[pc])
                 counts = counts << 20 | (long)(Math.Min(g[register], most) + 1); // at most 100000
         if (state != 0 || entry != 0 || counts != 0)
-            return !(m.Seen ??= []).Add((k, state, entry, counts));
+        {
+            var all = (k, state, entry, counts);
+            if (!(m.Seen ??= []).Add(all))
+                return pure && m.SeenEnds != null && m.SeenEnds.TryGetValue(all, out int there) ? there : Failed;
+            if (pure)
+                m.Mark(all);
+            return New;
+        }
         var memo = m.Memo ??= new ulong[((long)Code.Length * (len + 1) >> 6) + 1];
         ref ulong bits = ref memo[k >> 6];
         ulong bit = 1UL << (int)(k & 63);
-        bool tried = (bits & bit) != 0;
+        if ((bits & bit) != 0)
+            return !pure || m.Won == null || (m.Won[k >> 6] & bit) == 0 ? Failed
+                : Code[bodyEnd[pc]].O == Op.Cut ? m.Ends[k]
+                : p; // it makes no difference where a lookaround ends
         bits |= bit;
-        return tried;
+        if (pure)
+            m.Mark(pc, p);
+        return New;
     }
 
     /// <summary>
@@ -2032,7 +2213,7 @@ public sealed class Rx
     ulong State(RxM m, int pc, int p, int[] g)
     {
         ulong state = 0;
-        foreach (int n in watched)
+        foreach (int n in bodyEnd != null && bodyEnd[pc] >= 0 ? [] : watched)
         {
             int to = g[2 * n + 1];
             state = state << 2 | (to < 0 || to != g[2 * n] ? 0u : to == p ? 1u : 2u);
@@ -2306,10 +2487,13 @@ public sealed class Rx
         var m = RxM.Rent();
         m.From = start;
         m.Origin = origin;
+        m.Deadline = Deadline;
+        m.Free = (int)Math.Min(FreeSteps(len), int.MaxValue);
         CountUse();
         try
         {
-            int p = start;
+            int p = start,
+                tries = 0;
             for (; ; )
             {
                 if (pre != null)
@@ -2328,6 +2512,8 @@ public sealed class Rx
                 }
                 if (Try(m, s, len, p, g))
                     return true;
+                if ((++tries & 63) == 0)
+                    m.CheckTime();
                 if (anchA && p >= 0 || p >= len)
                     return false;
                 p++;
@@ -2349,14 +2535,16 @@ public sealed class Rx
             return null;
         CountUse();
         var g = new int[nr];
-        return MatchAt(s, len, p, g, origin) ? g : null;
+        return MatchAt(s, len, p, g, origin, Deadline) ? g : null;
     }
 
-    bool MatchAt(byte[] s, int len, int p, int[] g, int origin)
+    bool MatchAt(byte[] s, int len, int p, int[] g, int origin, long deadline)
     {
         var m = RxM.Rent();
         m.From = p;
         m.Origin = origin;
+        m.Deadline = deadline;
+        m.Free = (int)Math.Min(FreeSteps(len), int.MaxValue);
         try
         {
             return Try(m, s, len, p, g);
@@ -2376,10 +2564,10 @@ public sealed class Rx
         m.Cur = -1;
         if (fn != null)
         {
-            if (!simple)
+            if (!simple && !m.Limited)
                 m.Steps = int.MaxValue;
             else if (m.Steps == int.MinValue)
-                m.Steps = len * 4 + 2000;
+                m.Steps = (int)Math.Min(FreeSteps(len), int.MaxValue); // then the interpreter goes on, which remembers and looks at the clock
             int q = m.Steps <= 0 ? 2 : fn(this, m, s, len, p, g);
             if (q < 2)
                 return q == 1;
@@ -2393,7 +2581,7 @@ public sealed class Rx
     {
         int pc = 0;
         long steps = m.IS;
-        long limit = len * 4L + 2000; // from then on, nothing is tried twice
+        long limit = FreeSteps(len); // from then on, nothing is tried twice
         var taken = (-1, -1);
         var code = Code;
         for (; ; )
@@ -2452,11 +2640,15 @@ public sealed class Rx
                     break;
                 case Op.Jmp:
                     // Before another round. What was just taken from the stack is noted already
-                    if (steps > limit && simple && i.A < pc && (pc, p) != taken && Tried(m, pc, p, len, g))
+                    if (steps > limit && simple && i.A < pc && (pc, p) != taken && Tried(m, pc, p, len, g) is var was && was != New)
                     {
-                        ok = false;
+                        ok = was != Failed;
+                        if (ok)
+                            (pc, p) = (bodyEnd[pc], was);
                         break;
                     }
+                    if (i.A < pc && inside != null && inside[pc] >= 0)
+                        steps++; // Cut forgets the ways that this leaves
                     pc = i.A;
                     break;
                 case Op.Save:
@@ -2468,21 +2660,37 @@ public sealed class Rx
                     pc++;
                     break;
                 case Op.Star when steps > limit && simple && i.A != 2:
+                {
                     // one character at a time, to stop where another way has been
+                    int before;
                     do
                     {
                         m.Push(pc + 1, p);
                         int l = 1;
+                        before = Failed;
                         if (p >= len || !i.S.Has(RxH.Ch(s, p, len, ref l)))
                             break;
                         p += l;
-                    } while (!Tried(m, pc, p, len, g));
-                    ok = false;
+                        before = Tried(m, pc, p, len, g);
+                    } while (before == New);
+                    ok = before != Failed;
+                    if (ok)
+                        (pc, p) = (bodyEnd[pc], before);
                     break;
-                case Op.Star:
-                    p = RxH.Star(m, s, p, len, i.S, i.A == 2 ? -1 : pc + 1);
+                }
+                case Op.Star when i.A == 2:
+                    p = m.Run(pc, s, p, len, i.S);
                     pc++;
                     break;
+                case Op.Star:
+                {
+                    int start = p;
+                    p = RxH.Star(m, s, p, len, i.S, pc + 1);
+                    if (inside != null && inside[pc] >= 0)
+                        steps += p - start; // see StarInside
+                    pc++;
+                    break;
+                }
                 case Op.Match:
                     return true;
                 case Op.Ret:
@@ -2535,8 +2743,14 @@ public sealed class Rx
                         m.Undo(a, b, g);
                         continue;
                     }
-                    if (simple && ++steps > limit && Tried(m, a, b, len, g))
-                        continue;
+                    m.Tick();
+                    if (simple && ++steps > limit && Tried(m, a, b, len, g) is var was && was != New)
+                    {
+                        if (was == Failed)
+                            continue;
+                        (pc, p) = (bodyEnd[a], was);
+                        break;
+                    }
                     p = b;
                     pc = a;
                     taken = (a, b);
@@ -2558,7 +2772,7 @@ public sealed class Rx
                 m.SetR(g, i.A, m.Sp + 2);
                 return pc + 1;
             case Op.Cut:
-                m.Cut(g[i.A]);
+                m.Cut(g[i.A], p, len, true);
                 return pc + 1;
             case Op.Look:
                 m.Enter(g, i.A + 2);
@@ -2566,7 +2780,7 @@ public sealed class Rx
                 m.SetR(g, i.A, m.Sp + 2);
                 return pc + 1;
             case Op.LookEnd:
-                m.Cut(g[i.A]);
+                m.Cut(g[i.A], p, len, false);
                 p = g[i.A + 1];
                 return pc + 1;
             case Op.NegBeg:
@@ -2575,7 +2789,7 @@ public sealed class Rx
                 m.Push(i.B, p);
                 return pc + 1;
             case Op.NegEnd:
-                m.Unwind(g[i.A], g);
+                m.Unwind(g[i.A], g, len);
                 return -1;
             case Op.Back:
             {
@@ -2666,7 +2880,7 @@ public sealed class Rx
                     {
                         if (q < len && q > p0 && (s[q] & 0xC0) == 0x80)
                             continue;
-                        if (i.Sub.MatchAt(s, end, q, sg, m.Origin))
+                        if (i.Sub.MatchAt(s, end, q, sg, m.Origin, m.Deadline))
                             return true;
                     }
                     return false;
@@ -2778,6 +2992,7 @@ public sealed class Rx
 
     internal bool HasLazyCounter => Code.Any(i => i.O == Op.CLoop && i.Ns[0] == 1);
     internal bool Rec => rec;
+    internal bool IsInside(int pc) => inside != null && inside[pc] >= 0;
 }
 
 public static class RxH
@@ -3302,6 +3517,11 @@ static class RxIL
                         g.Emit(OpCodes.Br, lb[i.A]);
                     break;
                 case Op.Jmp:
+                    if (i.A < k && r.IsInside(k))
+                    {
+                        g.Emit(OpCodes.Ldarg_1);
+                        g.Emit(OpCodes.Call, typeof(RxM).GetMethod("CountRound"));
+                    }
                     g.Emit(OpCodes.Br, lb[i.A]);
                     break;
                 case Op.Save:
@@ -3321,6 +3541,8 @@ static class RxIL
                     break;
                 case Op.Star:
                     g.Emit(OpCodes.Ldarg_1);
+                    if (i.A == 2)
+                        I(k);
                     g.Emit(OpCodes.Ldarg_2);
                     g.Emit(OpCodes.Ldloc, p);
                     g.Emit(OpCodes.Ldarg_3);
@@ -3329,8 +3551,14 @@ static class RxIL
                     I(k);
                     g.Emit(OpCodes.Ldelem_Ref);
                     g.Emit(OpCodes.Ldfld, typeof(In).GetField("S"));
-                    I(i.A == 2 ? -1 : k + 1);
-                    g.Emit(OpCodes.Call, typeof(RxH).GetMethod("Star"));
+                    if (i.A != 2)
+                        I(k + 1);
+                    g.Emit(
+                        OpCodes.Call,
+                        i.A == 2 ? typeof(RxM).GetMethod("Run")
+                            : r.IsInside(k) ? typeof(RxM).GetMethod("StarInside")
+                            : typeof(RxH).GetMethod("Star")
+                    );
                     g.Emit(OpCodes.Stloc, p);
                     break;
                 case Op.Match:

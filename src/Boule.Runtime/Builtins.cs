@@ -1144,6 +1144,7 @@ public static partial class RT
                     {
                         Class = c, Source = r.Source, Enc = r.Enc, Options = r.Options, IsFixed = r.IsFixed, Frozen = false,
                     },
+                    RMatch m => new RMatch(m, c),
                     BindObj b => MkBind(b.Variables.Env, b.Variables.Scope, b.Self, b.Home, b.Blk, b.File, b.Line),
                     MethodObj m => m.Copy(c),
                     _ => (RObject)AllocatorOf(c)?.Invoke(c) ?? RObject.New(c),
@@ -2314,15 +2315,24 @@ public static partial class RT
         return Nil;
     }
 
+    /// <summary>The group for MatchData#[], which counts from the end, too.</summary>
     static int GIdx(RMatch m, Value v)
     {
-        if (v.O == null)
-        {
-            int i = (int)v.N;
-            return i >= 0 ? i
-                : i + m.R.X.NG >= 0 ? i + m.R.X.NG + 1
-                : -1; // counting from the end does not reach the whole match
-        }
+        long i = Group(m, v);
+        return i > m.R.X.NG ? -1
+            : i >= 0 ? (int)i
+            : i + m.R.X.NG >= 0 ? (int)(i + m.R.X.NG + 1)
+            : -1; // counting from the end does not reach the whole match
+    }
+
+    /// <summary>The group for MatchData#begin and the like.</summary>
+    static int ExistingGroup(RMatch m, Value v) =>
+        Group(m, v) is var i && i >= 0 && i <= m.R.X.NG ? (int)i : throw Err(CIndexError, $"index {i} out of matches");
+
+    static long Group(RMatch m, Value v)
+    {
+        if (v.O is not (RString or RSymbol))
+            return ToLong(v);
         var n = Str(v);
         if (!m.R.X.Names.TryGetValue(NameText.Shown(n), out var l))
             throw Err(CIndexError, "undefined group name reference: " + n);
@@ -2397,15 +2407,15 @@ public static partial class RT
         D0(M, "to_s", s => T(s).Grp(0));
         D0(M, "pre_match", s => T(s).Part(0, T(s).G[0]));
         D0(M, "post_match", s => T(s).Part(T(s).G[1], T(s).L));
-        D0(M, "string", s => Frozen(T(s).Part(0, T(s).L)));
+        D0(M, "string", s => T(s).Text);
         D0(M, "regexp", s => T(s).R);
         foreach (var n in new[] { "size", "length" })
             D0(M, n, s => (long)T(s).R.X.NG + 1);
         D0(M, "names", s => new RArray(T(s).R.X.Names.Keys.Select(n => GroupName(T(s).R, n)).ToArray()));
-        DN(M, "named_captures", (s, b, a) =>
+        DA(M, "__named_captures", 1, 1, (s, b, a) =>
         {
             var h = new RHash();
-            bool sy = a.Length > 0 && a[0].O is RHash;
+            bool sy = a.Length > 0 && Truthy(a[0]);
             foreach (var k in T(s).R.X.Names.Keys)
                 h.Set(GroupName(T(s).R, k) is var name && sy ? RSymbol.Of((RString)name.O) : name, MName(T(s), k));
             return h;
@@ -2413,9 +2423,7 @@ public static partial class RT
         F1 bg(int o, bool by) =>
             (s, a) =>
             {
-                int i = GIdx(T(s), a);
-                if (i < 0 || i > T(s).R.X.NG)
-                    throw Err(CIndexError, $"index {i} out of matches");
+                int i = ExistingGroup(T(s), a);
                 int g = T(s).G[2 * i + o];
                 return g < 0 || T(s).G[2 * i + 1] < 0 ? Nil : (long)(by ? g : T(s).CO(g));
             };
@@ -2424,21 +2432,52 @@ public static partial class RT
         D1(M, "offset", (s, a) => new RArray([bg(0, false)(s, a), bg(1, false)(s, a)]));
         D1(M, "bytebegin", (s, a) => bg(0, true)(s, a));
         D1(M, "byteend", (s, a) => bg(1, true)(s, a));
-        D1(M, "match", (s, a) =>
-        {
-            int i = GIdx(T(s), a);
-            return i >= 0 && i < T(s).G.Length / 2 ? T(s).Grp(i) : throw Err(CIndexError, $"index {i} out of matches");
-        });
+        D1(M, "match", (s, a) => T(s).Grp(ExistingGroup(T(s), a)));
         D1(M, "byteoffset", (s, a) => new RArray([bg(0, true)(s, a), bg(1, true)(s, a)]));
         DN(M, "values_at", (s, b, a) =>
-            new RArray(a.Select(i => T(s).Grp(GIdx(T(s), i))).ToArray())
-        );
+        {
+            var values = new RArray();
+            foreach (var i in a)
+                if (i.O is RRange)
+                    foreach (var v in ((RArray)Send(all(T(s)), "values_at", i).O).ToArray())
+                        values.Push(v);
+                else
+                    values.Push(T(s).Grp(GIdx(T(s), i)));
+            return values;
+        });
+        static Span<int> groups(RMatch m) => m.G.AsSpan(0, 2 * (m.R.X.NG + 1)); // the engine keeps more behind them
         D1(M, "==", (s, a) =>
-            a.O is RMatch q
-            && q.R.X == T(s).R.X
-            && q.G.AsSpan().SequenceEqual(T(s).G)
-            && q.B.AsSpan().SequenceEqual(T(s).B)
+            s.O == a.O
+            || a.O is RMatch q
+                && T(s) is var m
+                && q.Enc == m.Enc
+                && q.B.AsSpan(0, q.L).SequenceEqual(m.B.AsSpan(0, m.L))
+                && SameRegexp(q.R, m.R)
+                && groups(q).SequenceEqual(groups(m))
         );
+        Also(M, "==", "eql?");
+        D0(M, "hash", s =>
+        {
+            var h = new HashCode();
+            h.AddBytes(T(s).B.AsSpan(0, T(s).L));
+            foreach (int place in groups(T(s)))
+                h.Add(place);
+            h.Add(T(s).R.X.Src);
+            return (long)h.ToHashCode();
+        });
+        D1(M, "initialize_copy", (s, a) =>
+        {
+            if (s.O == a.O)
+                return s;
+            Fz(T(s));
+            if (a.O is not RMatch from || from.Class.Real() != T(s).Class.Real())
+                throw Err(CTypeError, "initialize_copy should take same class object");
+            T(s).Copy(from);
+            return s;
+        });
+        M.M["initialize_copy"].V = Vis.Private;
+        Def(Sing(M), "allocate", new Undef());
+        Def(Sing(M), "new", new Undef());
         D0(M, "inspect", s =>
         {
             var m = T(s);

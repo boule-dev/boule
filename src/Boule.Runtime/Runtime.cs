@@ -301,7 +301,20 @@ public sealed class RMatch : RObject
     public bool Asc;
     public REnc Enc;
 
+    RString text;
+
+    /// <summary>What was searched, always the same object.</summary>
+    public RString Text => text ?? Interlocked.CompareExchange(ref text, RT.Frozen(Part(0, L)), null) ?? text;
+
     public RString Part(int from, int to) => new(B[from..to]) { Enc = Enc };
+
+    internal RMatch(RMatch m, RClass c)
+        : base(c)
+    {
+        Copy(m);
+    }
+
+    internal void Copy(RMatch m) => (R, B, L, G, Asc, Enc, text) = (m.R, m.B, m.L, m.G, m.Asc, m.Enc, m.text);
 
     public RMatch(RRegexp r, RString s, int[] g)
         : base(CMatch)
@@ -4572,6 +4585,7 @@ public static partial class RT
                 "no implicit conversion (" + NameText.Plain(e.Message) + ")"
             ),
             DivideByZeroException => MkExc(CZeroDiv, "divided by 0"),
+            Loupe.RxTimeout => MkExc((RClass)CRegexp.K["TimeoutError"].O, e.Message),
             IndexOutOfRangeException => MkExc(CArgumentError, "wrong number of arguments"),
             OutOfMemoryException or OverflowException => MkExc(
                 CNoMem ?? CStandardError,
