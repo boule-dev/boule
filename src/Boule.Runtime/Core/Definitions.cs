@@ -36,10 +36,13 @@ public static partial class RT
             }
     }
 
+    /// <summary>Whether it is the singleton class of a number: Numeric has a singleton_method_added of its own, which refuses.</summary>
+    static bool IsOfNumber(RClass c) => c.IsSing && c.Attached is not RClass && ClassOf(new Value(c.Attached)).Is(CNumeric);
+
     /// <summary>Tells the program about a method that was added, removed or undefined, if it wants to know.</summary>
     internal static void Tell(RClass c, string name, string what)
     {
-        if (!hooked || c is Refinement)
+        if (c is Refinement || !hooked && !IsOfNumber(c))
             return;
         Value to = c.IsSing ? new Value(c.Attached) : c;
         var hook = ClassOf(to).Find((c.IsSing ? "singleton_method_" : "method_") + what);

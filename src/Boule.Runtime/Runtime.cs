@@ -3755,7 +3755,7 @@ public static partial class RT
             return;
         if (CoveredFile.NotesMethods)
             CoveredFile.Note(m);
-        if (hookNames.Contains(n))
+        if (preludeDone && hookNames.Contains(n))
             hooked = true;
         if (n == "detailed_message" && c != CException && m is not Undef) // it is to come after those that CRuby has from the start
             PrepareForOverride();
