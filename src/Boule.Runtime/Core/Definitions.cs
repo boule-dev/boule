@@ -373,23 +373,23 @@ public static partial class RT
         if (m is not { V: Vis.Protected })
             return Miss(s, r, active, home);
         if (!MayCall(m, self))
-            return MissingOr(r, s.Name, false, m);
+            return MissingOr(r, s.Name, false, false, m);
         m = Resolve(r, s.Name, false, false, active);
         s.Protected = new(c, by, epoch, active, m);
         return m;
     }
 
     /// <summary>Takes the place of a method that is not there or cannot be called: method_missing, or an error.</summary>
-    static Code MissingOr(Value r, string n, bool vcall, Code hidden)
+    static Code MissingOr(Value r, string n, bool fcall, bool vcall, Code hidden)
     {
         var mm = ClassOf(r).Find("method_missing");
         if (mm != null && mm.Owner != CBasic)
             return new Missing(n, mm);
-        return new NoSuchMethod(n, vcall, hidden);
+        return new NoSuchMethod(n, fcall, vcall, hidden);
     }
 
     /// <summary>Raises when it is called, because the error has the arguments.</summary>
-    sealed class NoSuchMethod(string n, bool vcall, Code hidden) : MN
+    sealed class NoSuchMethod(string n, bool fcall, bool vcall, Code hidden) : MN
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a) => throw Error(s, a);
@@ -398,7 +398,7 @@ public static partial class RT
             hidden != null
                 ? NoMethodErr($"{(hidden.V == Vis.Protected ? "protected" : "private")} method '{n}' called for {Desc(r)}", r, RSymbol.Get(n), a)
             : vcall ? NameErr($"undefined local variable or method '{n}' for {Desc(r)}", r, RSymbol.Get(n))
-            : NoMethodErr($"undefined method '{n}' for {Desc(r)}", r, RSymbol.Get(n), a);
+            : NoMethodErr($"undefined method '{n}' for {Desc(r)}", r, RSymbol.Get(n), a, fcall);
     }
 
     /// <summary>What super calls if there is nothing to call. It raises when it is called, as the error has the arguments.</summary>
@@ -430,10 +430,12 @@ public static partial class RT
         return new(e);
     }
 
-    static RubyError NoMethodErr(string message, Value receiver, Value name, Value[] args)
+    static RubyError NoMethodErr(string message, Value receiver, Value name, Value[] args, bool own = false)
     {
         var e = NameErr(message, receiver, name, CNoMethodError);
         IvPut(e.Exc, "@__args", new RArray([.. args]));
+        if (own)
+            IvPut(e.Exc, "@__private", true);
         return e;
     }
 

@@ -445,6 +445,8 @@ public static partial class RT
         bool warned = IsWatched(name);
         if (warned)
             WarnOfBundle(name);
+        if (IsAwaitedHelper(name))
+            LoadMessageHelpers();
         var directories = LoadDirectories(name);
         bool searched = false;
         while (true)

@@ -146,9 +146,11 @@ sealed partial class Fn
         var me = callee;
         s = C.Sc[d];
         C.File = method.Method.File;
-        InlineBlocks.Add(new(around, at, MethodPlaces.Join(method.Method.Label, method.Method.Place), "", "", FileHere));
+        InlineBlocks.Add(new(around, at, MethodPlaces.Join(method.Method.Label, method.Method.Place), "", "", FileHere, g.Node));
         StartBlock(InlineBlocks.Count - 1);
         line = 0;
+        int node = g.Node;
+        g.Node = d.Id;
         Mark(d.Line, d);
         if (!here.TryGetValue(s, out var h))
             here[s] = h = new Here { Lazy = s.Env != null };
@@ -191,6 +193,7 @@ sealed partial class Fn
         (s, callee, C.File) = (me.Outside, outer, me.OutsideFile);
         StartBlock(around);
         line = 0;
+        g.Node = node;
         Mark(at);
     }
 

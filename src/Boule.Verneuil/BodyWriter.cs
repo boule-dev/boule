@@ -29,6 +29,33 @@ sealed class BodyWriter(ILGenerator il)
     readonly ILGenerator spare = il == null ? new DynamicMethod("", null, null).GetILGenerator() : null; // for its labels and locals
     int size; // without an il
 
+    int place; // where the next call is for the JIT
+
+    /// <summary>The Id of the node whose code this is, so that a backtrace can also tell which call of a line it was.</summary>
+    public int Node;
+
+    /// <summary>From an offset on, the calls belong to this node.</summary>
+    public readonly List<(int Offset, int Node)> Nodes = [];
+
+    void Place()
+    {
+        placed = true;
+        place = ILOffset;
+    }
+
+    // What the JIT does with the code since the last fence does not matter for lines, which have a nop, but can give a call the place of another
+    // node: it moves a call that returned something other than a Value into a later statement, and divides a statement with a dup.
+    bool loose;
+
+    void NoteNode()
+    {
+        if (Nodes.Count > 0 && Nodes[^1].Node == Node)
+            return;
+        if (loose)
+            Fence();
+        Nodes.Add((place, Node));
+    }
+
     public int ILOffset => il?.ILOffset ?? size;
 
     /// <summary>How many awaits there are.</summary>
@@ -42,7 +69,8 @@ sealed class BodyWriter(ILGenerator il)
         il?.Emit(Ldnull);
         il?.Emit(Call, KeepAlive);
         size += 6;
-        placed = true;
+        loose = false;
+        Place();
     }
 
     public void Emit(OpCode op, MethodInfo m)
@@ -51,14 +79,21 @@ sealed class BodyWriter(ILGenerator il)
         bool awaits = m.DeclaringType == typeof(AsyncHelpers);
         if (!placed && !awaits)
             Fence();
+        NoteNode();
         il?.Emit(op, m);
         Count(op, 4);
         if (awaits)
             Awaits++;
         depth -= m.GetParameters().Length + (m.IsStatic ? 0 : 1) - (m.ReturnType == typeof(void) ? 0 : 1);
-        placed = depth == 0 || m.ReturnType == typeof(void);
-        if (m.ReturnType == typeof(Value) && (m.MethodImplementationFlags & MethodImplAttributes.AggressiveInlining) == 0)
+        placed = false;
+        if (depth == 0 || m.ReturnType == typeof(void))
+            Place();
+        if ((m.MethodImplementationFlags & MethodImplAttributes.AggressiveInlining) != 0)
+            return;
+        if (m.ReturnType == typeof(Value))
             Fence();
+        else
+            loose = m.ReturnType != typeof(void);
     }
 
     /// <summary>Calls a method of a type that is not complete yet, so it cannot be asked for its parameters.</summary>
@@ -67,6 +102,7 @@ sealed class BodyWriter(ILGenerator il)
     {
         if (!placed)
             Fence();
+        NoteNode();
         il?.Emit(Call, m);
         Count(Call, 4);
         Moved(1 - values);
@@ -90,7 +126,8 @@ sealed class BodyWriter(ILGenerator il)
     void Moved(int by)
     {
         depth += by;
-        placed |= depth == 0;
+        if (depth == 0)
+            Place();
     }
 
     void Moved(OpCode op) => Moved(Change(op.StackBehaviourPush) + Change(op.StackBehaviourPop));
@@ -122,6 +159,7 @@ sealed class BodyWriter(ILGenerator il)
     {
         il?.Emit(op);
         Count(op, 0);
+        loose |= op == Dup;
         if (op == Ret)
             AtLabel(0);
         else
@@ -202,7 +240,9 @@ sealed class BodyWriter(ILGenerator il)
     void AtLabel(int d)
     {
         depth = d;
-        placed = d == 0;
+        placed = false;
+        if (d == 0)
+            Place();
     }
 
     public void MarkSequencePoint(ISymbolDocumentWriter doc, int line, int col, int endLine, int endCol) =>

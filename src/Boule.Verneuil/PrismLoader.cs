@@ -271,7 +271,7 @@ public unsafe partial class Loader
 
     void Pos(Node n)
     {
-        U();
+        n.Id = (int)U();
         n.Start = (int)U();
         n.Len = (int)U();
         int i = Index(n.Start);

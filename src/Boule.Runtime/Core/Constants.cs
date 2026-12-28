@@ -121,6 +121,7 @@ public static partial class RT
     static void SetConst(RClass c, string n, Value v, string place)
     {
         Changing(c);
+        c.Unasked = false;
         c.Constants ??= new();
         if (c.K.TryGetValue(n, out var old) && old.O is not Autoload { Defined: null } && Booted && !Verbose.IsNil)
         {

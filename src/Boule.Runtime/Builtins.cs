@@ -1505,7 +1505,7 @@ public static partial class RT
                     ? throw Err(CArgumentError, $"can't unfreeze {Named(s)}")
                     : d;
             // singleton methods and extended modules come along
-            if (s.O.Class.IsSing && s.O is not RClass)
+            if (s.O.Class is { IsSing: true, Unasked: false } && s.O is not RClass)
             {
                 CopyMembers(s.O.Class, Sing(d));
                 Invalidate(null);
@@ -2223,6 +2223,7 @@ public static partial class RT
         }
         RxB();
         BootBacktrace();
+        BootMessageHelpers();
         DefineSystemCall();
         BootCommands();
         BootBuffer();

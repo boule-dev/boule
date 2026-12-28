@@ -64,6 +64,9 @@ sealed class Pieces(TypeBuilder type, string label)
 
     /// <summary>The lines in all pieces, with the offsets as FrameInfo expects them.</summary>
     public readonly SortedDictionary<int, List<(int Offset, int Line)>> Lines = [];
+
+    /// <summary>The same for the nodes that the calls belong to.</summary>
+    public readonly SortedDictionary<int, List<(int Offset, int Node)>> Nodes = [];
     int count;
 
     public (MethodBuilder Method, int Index) Next(Type env)
@@ -349,6 +352,7 @@ sealed partial class Fn
         piece.L(piece.ret);
         piece.g.Emit(Ret);
         pieces.Lines[index] = piece.Lines;
+        pieces.Nodes[index] = piece.Nodes;
 
         g.Emit(Ldarg_0);
         g.Emit(Ldarg_1);

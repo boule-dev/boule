@@ -41,7 +41,8 @@ public sealed class RubySignatureAttribute(int line, string parameters) : Attrib
 /// <param name="SiteType">The class with the call site. Empty for a method of the program and for what it yields to.</param>
 /// <param name="SiteField">Its field.</param>
 /// <param name="File">Where the code in it is from, if not from the file of the method around.</param>
-public readonly record struct InlineBlock(int Outer, int Line, string Label, string SiteType, string SiteField, string File = null);
+/// <param name="Node">Prism's number of the call.</param>
+public readonly record struct InlineBlock(int Outer, int Line, string Label, string SiteType, string SiteField, string File = null, int Node = 0);
 
 /// <summary>Shows a method written in C# in backtraces. Its Call methods must not be inlined, or they have no frame.</summary>
 [AttributeUsage(AttributeTargets.Class)]
@@ -92,6 +93,10 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
         asyncBlocks;
     InlineBlock[] blocks;
 
+    // the calls from an offset on belong to the node with this number, which Prism gives it when it parses the file. Null in DLLs of older versions
+    (int Offset, int Node)[] syncNodes,
+        asyncNodes;
+
     public bool Internal => File == Prelude;
 
     /// <summary>Whether the async body only calls the ordinary one, as in a very large method. It has no lines then.</summary>
@@ -119,6 +124,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>For the outermost body of that, the method that ran it, such as Kernel#eval</summary>
     public string EvaluatedBy;
 
+    /// <summary>For code given to eval: the local variables that a node can use, by Prism's number of that.</summary>
+    public Func<int, string[]> VariablesAt;
+
     /// <summary>For a method or block, unless it is in the prelude.</summary>
     public Signature Signature;
 
@@ -127,7 +135,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
         List<(int Offset, int Line)> async,
         List<InlineBlock> blocks = null,
         List<(int Offset, int Block)> syncBlocks = null,
-        List<(int Offset, int Block)> asyncBlocks = null
+        List<(int Offset, int Block)> asyncBlocks = null,
+        List<(int Offset, int Node)> syncNodes = null,
+        List<(int Offset, int Node)> asyncNodes = null
     )
     {
         var s = new MemoryStream();
@@ -146,8 +156,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
         }
         Table(sync);
         Table(async);
-        if (blocks is { Count: > 0 })
+        if (blocks is { Count: > 0 } || syncNodes != null)
         {
+            blocks ??= [];
             w.Write7BitEncodedInt(blocks.Count);
             foreach (var b in blocks)
             {
@@ -159,9 +170,16 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
             }
             Table(syncBlocks);
             Table(asyncBlocks);
-            if (blocks.Any(b => b.File != null))
+            if (syncNodes != null || blocks.Any(b => b.File != null))
                 foreach (var b in blocks)
                     w.Write(b.File ?? "");
+            if (syncNodes != null)
+            {
+                Table(syncNodes);
+                Table(asyncNodes);
+                foreach (var b in blocks)
+                    w.Write7BitEncodedInt(b.Node);
+            }
         }
         return s.ToArray();
     }
@@ -199,6 +217,12 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
                 for (int i = 0; i < all.Length; i++)
                     if (r.ReadString() is { Length: > 0 } from)
                         all[i] = all[i] with { File = from };
+            if (r.BaseStream.Position < lines.Length)
+            {
+                (syncNodes, asyncNodes) = (Table(), Table());
+                for (int i = 0; i < all.Length; i++)
+                    all[i] = all[i] with { Node = r.Read7BitEncodedInt() };
+            }
             blocks = all;
         }
         Volatile.Write(ref sync, first);
@@ -234,11 +258,41 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
         }
         return line;
     }
+
+    /// <summary>The number of the node with the call at an offset, 0 if it is not known.</summary>
+    internal int NodeAt(bool isAsync, int offset)
+    {
+        if (Volatile.Read(ref sync) == null)
+            Decode();
+        int node = 0;
+        foreach (var e in (isAsync ? asyncNodes : syncNodes) ?? [])
+        {
+            if (e.Offset > offset)
+                break;
+            node = e.Node;
+        }
+        return node;
+    }
+
+    /// <summary>The number of the node of the method or block.</summary>
+    internal int Node
+    {
+        get
+        {
+            if (Volatile.Read(ref sync) == null)
+                Decode();
+            return syncNodes is [var first, ..] ? first.Node : 0;
+        }
+    }
 }
 
+/// <param name="Node">Prism's number of the call, 0 if it is not known.</param>
 /// <param name="InEval">The file is only a name.</param>
-public readonly record struct RubyFrame(string File, int Line, string Label, bool InEval = false)
+public readonly record struct RubyFrame(string File, int Line, string Label, int Node = 0, bool InEval = false)
 {
+    /// <summary>Null if the code is from a method that became part of another one.</summary>
+    internal FrameInfo Info { get; init; }
+
     public override string ToString() => Line == 0 ? $"{File}:in '{Label}'" : $"{File}:{Line}:in '{Label}'";
 }
 
@@ -490,21 +544,23 @@ public static class Backtrace
                 pending.Add(name);
                 continue;
             }
-            int line = e.Info.LineAt(e.Async, e.Offset);
+            int line = e.Info.LineAt(e.Async, e.Offset),
+                node = e.Info.NodeAt(e.Async, e.Offset);
             void Add(string label, string file)
             {
+                var info = file == null ? e.Info : null;
                 file ??= e.Info.File;
                 foreach (var p in pending)
-                    r.Add(new(file, line, p, e.Info.InEval));
+                    r.Add(new(file, line, p, node, e.Info.InEval) { Info = info });
                 pending.Clear();
-                r.Add(new(file, line, label, e.Info.InEval));
+                r.Add(new(file, line, label, node, e.Info.InEval) { Info = info });
             }
             foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
             {
                 if (b.Label != "")
                     Add(MethodPlaces.Shown(b.Label, e.Body.Assembly), b.File);
                 pending.AddRange(LoopsOf(b));
-                line = b.Line;
+                (line, node) = (b.Line, b.Node);
             }
             var label = MethodPlaces.Shown(e.Info.Label, e.Info.Place, e.Body?.Assembly);
             if (label.EndsWith("<main>") && (e.Info.InEval ? e.Info.EvaluatedIn : e.Info.File) != MainFile)
@@ -524,10 +580,11 @@ public static class Backtrace
             return new(
                 info.File,
                 SignatureOf(called.GetType())?.Line ?? info.LineAt(false, 0),
-                MethodPlaces.Shown(info.Label, info.Place, called.GetType().Assembly)
+                MethodPlaces.Shown(info.Label, info.Place, called.GetType().Assembly),
+                info.Node
             );
         return called is Code { Name: not null, Owner: not null } method && callers is [var caller, ..]
-            ? new(caller.File, caller.Line, LabelOf(method))
+            ? new(caller.File, caller.Line, LabelOf(method), caller.Node)
             : null;
     }
 
@@ -609,6 +666,7 @@ public static class Backtrace
 
         string Message()
         {
+            RT.PrepareMessage(e);
             try
             {
                 if (RT.DetailedMessage(e, given) is { L: > 0 } text)
@@ -761,11 +819,6 @@ public static partial class RT
             return v;
         });
         D0(Sing(x), "to_tty?", s => !Console.IsErrorRedirected);
-        DA(x, "detailed_message", 0, 1, (s, b, a) =>
-        {
-            var highlight = Highlight(Options(ref a), false);
-            return V(Backtrace.Detailed(ToS(Send(s, "message")), s.O.Class, highlight));
-        });
         DA(x, "full_message", 0, 1, (s, b, a) =>
         {
             var options = new RHash();

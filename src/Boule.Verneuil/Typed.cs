@@ -363,9 +363,12 @@ sealed partial class Fn
             return Known.Any;
         }
         Mark(n is CallNode { MsgLine: not 0 } c ? c.MsgLine : n.Line);
+        int outer = g.Node;
+        g.Node = n.Id;
         if (op == "[]")
         {
             Element(left, right);
+            g.Node = outer;
             return Known.Any;
         }
         var plan = typed.Plan;
@@ -389,6 +392,7 @@ sealed partial class Fn
         L(a);
         L(b);
         Operate(op, type);
+        g.Node = outer;
         Release(b);
         Release(a);
         return result;

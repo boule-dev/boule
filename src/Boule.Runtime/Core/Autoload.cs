@@ -54,6 +54,9 @@ public static partial class RT
                 case AutoloadState.Running:
                     v = a.Defined ?? Nil;
                     return a.Defined != null;
+                case AutoloadState.Waiting when IsAwaitedHelper(a.Path):
+                    LoadMessageHelpers();
+                    break;
                 case AutoloadState.Waiting:
                     tried = a;
                     var outer = autoloading;
