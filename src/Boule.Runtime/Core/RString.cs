@@ -237,7 +237,7 @@ public sealed class RString : RShared
                 Shared = true;
                 Interlocked.MemoryBarrier();
             }
-            if (Unchanged(now))
+            if (Unchanged(now, ref wait))
                 return now;
         }
     }
@@ -302,11 +302,16 @@ public sealed class RString : RShared
 
     static (RString, RString) SettleBoth(RString a, RString b)
     {
+        var wait = new Patience();
         while (true)
         {
             var (x, y) = (a.Settled, b.Settled);
             if (x == a || y == b || a.IsStill(x.VersionOfOrigin))
+            {
+                wait.Done(a);
                 return (x, y);
+            }
+            wait.Again(a);
         }
     }
 
@@ -400,7 +405,7 @@ public sealed class RString : RShared
             var bytes = Raw;
             long at = i < 0 ? i + bytes.Length : i;
             int found = (ulong)at < (ulong)bytes.Length ? bytes[(int)at] : -1;
-            if (Unchanged(now))
+            if (Unchanged(now, ref wait))
                 return found;
         }
     }
@@ -431,7 +436,7 @@ public sealed class RString : RShared
             if (!IsBusyInC)
                 return hold;
             hold.Dispose();
-            wait.Once();
+            wait.Quietly();
             hold = Hold();
         }
     }
@@ -453,6 +458,8 @@ public sealed class RString : RShared
     /// <summary>TryHoldAt for the version that a settled string shows.</summary>
     bool TryHoldSince(RString settled)
     {
+        if (wanted == this)
+            Pause();
         if (!TryHoldAt(settled.VersionOfOrigin))
             return false;
         if (!IsFrozen)
@@ -558,6 +565,7 @@ public sealed class RString : RShared
                 if (encoding == t.encoding || t.Ascii && Enc.AsciiCompatible)
                 {
                     Put(t.Sp);
+                    wait.Done(this);
                     return;
                 }
             var now = Settled;
@@ -573,10 +581,11 @@ public sealed class RString : RShared
                 finally
                 {
                     Release(now.VersionOfOrigin + 2);
+                    wait.Done(this);
                 }
                 return;
             }
-            wait.Once();
+            wait.Once(this);
         }
     }
 
@@ -654,10 +663,16 @@ public sealed class RString : RShared
                 }
             var now = Settled;
             if (change(now) is not { } made)
+            {
+                wait.Done(this);
                 return false;
+            }
             if (TryReplace(now, made))
+            {
+                wait.Done(this);
                 return true;
-            wait.Once();
+            }
+            wait.Once(this);
         }
         return TakeFrom(change(this));
     }

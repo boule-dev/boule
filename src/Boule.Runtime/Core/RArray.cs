@@ -154,7 +154,7 @@ public sealed class RArray : RShared
             long at = i < 0 ? i + n : i;
             bool has = (ulong)at < (ulong)n && (ulong)at < (ulong)all.Length;
             v = has ? all[at] : RT.Nil;
-            if (Unchanged(now))
+            if (Unchanged(now, ref wait))
                 return has;
         }
     }
@@ -184,9 +184,10 @@ public sealed class RArray : RShared
             if (!Unchanged(now))
                 continue;
             var part = PartNow(all, size, at);
-            if (Unchanged(now))
+            if (Unchanged(now, ref wait))
                 return part;
         }
+        wait.Done(this);
         using (Hold())
             return PartNow(items, count, at);
     }
@@ -215,7 +216,7 @@ public sealed class RArray : RShared
             int n = Math.Min(count, all.Length);
             var x = n > 0 ? all[0] : RT.Nil;
             var y = n > 1 ? all[1] : RT.Nil;
-            if (Unchanged(now))
+            if (Unchanged(now, ref wait))
                 return (x, y);
         }
     }
@@ -236,7 +237,7 @@ public sealed class RArray : RShared
                     picked[i] = all[places[i].N];
                 else
                     has = false;
-            if (Unchanged(now))
+            if (Unchanged(now, ref wait))
                 return has ? picked : null;
         }
     }
