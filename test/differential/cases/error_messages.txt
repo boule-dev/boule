@@ -154,3 +154,41 @@ show made.tap { |o| o.extend(Comparable) }
 show made.tap { |o| o.define_singleton_method(:w) {} }
 show made.tap { |o| o.singleton_methods }
 show made.tap { |o| o.singleton_class; o.instance_eval("1") }
+### gem_error_syntax
+# The part of a file that syntax_suggest shows
+require "tmpdir"
+Dir.mktmpdir do |folder|
+  file = "#{folder}/broken.rb"
+  show = proc do |code, **options|
+    File.write(file, code)
+    load file
+  rescue SyntaxError => e
+    puts e.detailed_message(highlight: false, **options).gsub(folder, "FOLDER"), "--"
+  end
+  show.("class Dog\n  def bark\n    puts 1\n\n  def sit\n    puts 2\n  end\nend\n")
+  show.("class Dog\n  def bark\n    puts 1\n\n  def sit\n    puts 2\n  end\nend\n", syntax_suggest: false)
+  show.("def a\n  [1, 2].each do |x|\n    puts x\n  end\n  end\nend\n")
+  show.("def a\n  puts [1, 2\nend\n")
+  show.("def a\n  puts \"あ\", (3\nend\n")
+  show.("def a\n  foo(1) {\n    2\nend\n")
+  show.("a = 1\nb = 1 +* / 2\n")
+  show.("x = <<~A\n  text\n  \#{1\nA\n")
+  show.("def a\n  x = <<~A\n    text\n  b\nend\n\ndef c\n  1\nend\n")
+  show.("def a\n  foo(\"b)\nend\n\ndef c\n  %w[d\n  e]\nend\n")
+  show.("def a\n  1 + \\\n  2\n\ndef c\n  'd\nend\n")
+  show.("# encoding: euc-jp\ndef a\n  1\n")
+  show.("def a = )\n\n__END__\nnothing\n")
+  begin
+    eval("def x")
+  rescue SyntaxError => e
+    puts e.detailed_message(highlight: false), e.path
+  end
+  File.write(file, "def a\n")
+  begin
+    load file
+  rescue SyntaxError => e
+    puts e.detailed_message(highlight: true).gsub(folder, "FOLDER").dump, e.message.lines.size
+  end
+end
+p SyntaxSuggest::VERSION, SyntaxError.ancestors[1].class, defined?(SyntaxSuggest::DEFAULT_VALUE)
+p SyntaxSuggest.valid?("def a; end"), SyntaxSuggest.invalid?("def a")

@@ -26,6 +26,7 @@ FILES = {
     "error.rb": "$stdout.sync = true\ndef far_away = 1\nbegin\n  far_awya.foo\nrescue NameError => e\n  puts e.detailed_message, defined?(ErrorHighlight).inspect, defined?(DidYouMean).inspect\nend\nnil.foo\n",
     "error_dll.rb": "total = 1\nputs((totl rescue $!.detailed_message))\ndef sum = (numbers = [1]; numbrs)\nputs((sum rescue $!.detailed_message))\n",
     "error_option.rb": "#!ruby --disable=did_you_mean\nputs (1.tims rescue $!.detailed_message)\n",
+    "no_end.rb": "class Dog\n  def bark\n    puts 'woof'\n\n  def sit\n    puts 'sat'\n  end\nend\n",
     "~tilde.rb": "p caller_locations(0)[0].absolute_path == Dir.pwd + '/~tilde.rb'\n",
 }
 # [NAME=value ...] [arguments] [< standard input]
@@ -159,6 +160,13 @@ error_option.rb
 RUBYOPT=--disable=error_highlight error.rb
 RUBYOPT=--disable=error_highlight --enable=error_highlight error.rb
 -e '[1, 2].sun'
+no_end.rb
+-c no_end.rb
+--disable=syntax_suggest no_end.rb
+--disable=gems no_end.rb
+RUBYOPT=--disable-syntax_suggest no_end.rb
+-e 'def a'
+< no_end.rb
 -ne 'puts $_.upcsae' in
 """.strip().splitlines()
 

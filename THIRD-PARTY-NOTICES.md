@@ -375,8 +375,9 @@ The files in `src/Boule.StandardLibrary/Compression` are [zlib](https://zlib.net
 > Jean-loup Gailly        Mark Adler
 > jloup@gzip.org          madler@alumni.caltech.edu
 
-## did_you_mean, error_highlight
+## did_you_mean, error_highlight, syntax_suggest
 
-The build adds the Ruby files of the gems [did_you_mean](https://github.com/ruby/did_you_mean) 2.0.0, copyright (c) 2014-2016 Yuki Nishijima, and
-[error_highlight](https://github.com/ruby/error_highlight) 0.7.2, copyright (c) 2021 Yusuke Endoh, with one more line each. Both are distributed under the MIT license, which is in
+The build adds the Ruby files of the gems [did_you_mean](https://github.com/ruby/did_you_mean) 2.0.0, copyright (c) 2014-2016 Yuki Nishijima,
+[error_highlight](https://github.com/ruby/error_highlight) 0.7.2, copyright (c) 2021 Yusuke Endoh, and
+[syntax_suggest](https://github.com/ruby/syntax_suggest) 2.0.3, copyright (c) 2020 schneems, with one line changed in each. All are distributed under the MIT license, which is in
 `licenses` next to the compiled Boule.

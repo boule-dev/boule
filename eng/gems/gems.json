@@ -43,6 +43,7 @@
   {"name": "singleton", "version": "0.3.0", "kind": "default", "sha256": "83ea1bca5f4aa34d00305ab842a7862ea5a8a11c73d362cb52379d94e9615778"},
   {"name": "stringio", "version": "3.2.0", "kind": "default"},
   {"name": "strscan", "version": "3.1.6", "kind": "default", "sha256": "ebd56df0b0468b00a1f2004b4078c34df58c3506b2bba939e7531892aece81f3"},
+  {"name": "syntax_suggest", "version": "2.0.3", "kind": "default", "sha256": "37de319d635e7b1ca3c0540b684620c517f18ab8edfbb55ff37ff5c5111c6804"},
   {"name": "tempfile", "version": "0.3.1", "kind": "default", "sha256": "0bb53ab646744e505eb3102147e22ae130a626a15563e882428c1ec973fed76a"},
   {"name": "time", "version": "0.4.2", "kind": "default", "sha256": "f324e498c3bde9471d45a7d18f874c27980e9867aa5cfca61bebf52262bc3dab"},
   {"name": "timeout", "version": "0.6.0", "kind": "default", "sha256": "6d722ad619f96ee383a0c557ec6eb8c4ecb08af3af62098a0be5057bf00de1af"},

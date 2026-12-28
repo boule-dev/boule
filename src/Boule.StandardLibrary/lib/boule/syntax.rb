@@ -3,7 +3,7 @@
 module Boule
   # The syntax tree and the tokens of a program, from the C library of Prism that Boule's compiler uses, too. It has nothing to
   # do with the library `prism`, of which a program can load any version. nodes.rb, which is generated, has the nodes.
-  # `ripper` and error_highlight use it.
+  # `ripper`, error_highlight and syntax_suggest use it.
   module Syntax # :nodoc:
     # The code and where its lines begin. All offsets, columns and lengths are in bytes.
     class Source
@@ -96,7 +96,7 @@ module Boule
     # +value+ is the ProgramNode or the tokens.
     Result = Struct.new(:source, :value, :comments, :magic_comments, :data_loc, :errors, :warnings)
 
-    # In C#: parse and lex, which return what Loader reads.
+    # In C#: parse and lex, which return what Loader reads, and valid?.
     module Native; end
 
     # Ruby 4.0, see pm_options_version_t in Prism's options.h.
@@ -111,6 +111,7 @@ module Boule
     end
 
     def self.parse(code, line = 1) = Loader.new(code, Native.parse(code, options(code, line))).tree
+    def self.valid?(code) = Native.valid?(code, options(code, 1))
     def self.find(id, code) = Finder.new(id, code, Native.parse(code, options(code, 1))).found
     def self.lex(code, line = 1) = Loader.new(code, Native.lex(code, options(code, line))).tokens
 

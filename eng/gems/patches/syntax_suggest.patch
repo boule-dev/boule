@@ -1,0 +1,11 @@
+--- a/syntax_suggest/api.rb
++++ b/syntax_suggest/api.rb
+@@ -22,7 +22,7 @@
+   warn "Skipping loading prism due to SYNTAX_SUGGEST_DISABLE_PRISM=#{value}"
+ else
+   begin
+-    require "prism"
++    require "boule/syntax_suggest"
+   rescue LoadError
+   end
+ end

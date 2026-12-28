@@ -21,9 +21,6 @@ static unsafe class Prism
     static extern void pm_serialize_parse_lex(SerializedBuffer* buffer, byte* source, nuint size, byte* options);
 
     [DllImport("prism")]
-    static extern byte pm_parse_success_p(byte* source, nuint size, byte* options);
-
-    [DllImport("prism")]
     static extern int pm_string_query_local(byte* source, nuint length, byte* encoding);
 
     [DllImport("prism")]
@@ -59,12 +56,7 @@ static unsafe class Prism
         DA(library, "serialize_parse", 2, 2, (s, b, a) => Serialize(parse, a[0], a[1]));
         DA(library, "serialize_lex", 2, 2, (s, b, a) => Serialize(lex, a[0], a[1]));
         DA(library, "serialize_parse_lex", 2, 2, (s, b, a) => Serialize(parseLex, a[0], a[1]));
-        DA(library, "parse_success", 2, 2, (s, b, a) =>
-        {
-            var source = Terminated(a[0]);
-            fixed (byte* p = source, o = Terminated(a[1]))
-                return pm_parse_success_p(p, (nuint)source.Length - 1, o) != 0;
-        });
+        DA(library, "parse_success", 2, 2, (s, b, a) => IsValid(a[0], a[1]));
         DA(library, "query", 3, 3, (s, b, a) => Query(ToLong(a[0]), a[1], a[2]));
     }
 }
