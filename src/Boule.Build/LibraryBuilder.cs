@@ -36,6 +36,9 @@ public sealed class LibraryBuilder
     /// <summary>Whether to put the Ruby source into the DLL, which lets versions of Boule run it that do not support its IL.</summary>
     public bool EmbedSource = true;
 
+    /// <summary>Whether the program sees its Ruby files with Dir and File, although they are only in the DLL.</summary>
+    public bool ListFiles = true;
+
     /// <summary>Whether methods check their arguments and what they return against their RBS types, also when Ruby calls them.</summary>
     public bool RbsChecks = true;
 
@@ -95,7 +98,7 @@ public sealed class LibraryBuilder
     byte[] Build(List<BuildError> errors, List<BuildError> warnings, List<string> notes)
     {
         var name = Path.GetFileNameWithoutExtension(Output);
-        var contents = new LibraryContents { RbsChecks = RbsChecks, UncheckedGems = UncheckedGems };
+        var contents = new LibraryContents { RbsChecks = RbsChecks, ListsFiles = ListFiles, UncheckedGems = UncheckedGems };
         var resources = new List<(string Name, byte[] Bytes)>();
         var exports = new ExportedType("", "");
         var root = Path.GetFullPath(Root);

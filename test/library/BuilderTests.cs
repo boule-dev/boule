@@ -100,6 +100,43 @@ public sealed class BuilderTests : IDisposable
         Assert.Equal(typeof(int), Load().EntryPoint.ReturnType);
     }
 
+    // libraries have a directory that does not exist at all
+    [Theory]
+    [InlineData(true, true, "[[\"kinds\", \"m.rb\"], [\"a.rb\", \"b.rb\"], [\"kinds/a.rb\", \"kinds/b.rb\", \"m.rb\"], true, true, \"A = 1\", :kinds, Errno::EACCES, Errno::EACCES, Errno::EACCES, Errno::EEXIST, Errno::EACCES, Errno::ENOTDIR, true, false, true]")]
+    [InlineData(true, false, "[[\"kinds\", \"m.rb\"], [\"a.rb\", \"b.rb\"], [\"kinds/a.rb\", \"kinds/b.rb\", \"m.rb\"], true, false, Errno::EACCES, :kinds, Errno::EACCES, Errno::EACCES, Errno::EACCES, Errno::EEXIST, Errno::EACCES, Errno::ENOTDIR, true, false, true]")]
+    [InlineData(false, true, "[Errno::ENOENT, Errno::ENOENT, [], false, false, Errno::ENOENT, Errno::ENOENT]")]
+    public void ProgramsSeeTheFilesInTheDll(bool list, bool embed, string expected)
+    {
+        var source = """
+            module M
+              def self.try
+                yield
+              rescue SystemCallError => e
+                e.class
+              end
+              #: () -> String
+              def self.look
+                a = File.join(__dir__, "kinds/a.rb")
+                [
+                  try { Dir.children(__dir__).map { it.sub(/^lib\d+\.rb$/, "m.rb") }.sort },
+                  try { Dir.new(File.join(__dir__, "kinds")).children.sort },
+                  Dir.glob("**/*.rb", base: __dir__).map { it.sub(/^lib\d+\.rb$/, "m.rb") }.sort,
+                  File.file?(a) && File.directory?(File.dirname(a)) && !File.exist?(a + "/") && !File.writable?(a) && File.stat(a).mtime <= Time.now,
+                  File.readable?(a),
+                  try { File.read(a) },
+                  try { File.basename(File.dirname(File.realpath(a))).to_sym },
+                  *(["w", "a", "r+", "wx"].map { |mode| try { File.write(a, "x", mode: mode) } } if File.exist?(a)),
+                  *([try { File.delete(a) }, try { File.truncate(a, 0) }, try { File.chmod(0600, a) }, try { File.rename(a, a + "2") }].uniq if File.exist?(a)),
+                  *([try { Dir.new(a) }, try { Dir.children(a) }].uniq if File.exist?(a)),
+                  *([Dir.children("/_").include?(File.basename(__dir__)), Dir.empty?("/_"), Dir["/_/*"].include?(__dir__)] if File.exist?(a)),
+                ].inspect
+              end
+            end
+            """;
+        Assert.Empty(Build(source, b => (b.ListFiles, b.EmbedSource) = (list, embed), ("kinds/a.rb", "A = 1"), ("kinds/b.rb", "B = 1")));
+        Assert.Equal(expected, Call(Load(), "M", "Look"));
+    }
+
     [Fact]
     public void AProgramStartsWithAnyOfItsFiles()
     {

@@ -189,6 +189,7 @@ public static partial class RT
                     throw SystemError(status.Error, detail);
                 if (status.Kind == FileStatus.Folder)
                     throw SystemError(21, detail); // EISDIR
+                PackedFiles.Protect(path, detail);
                 if (OperatingSystem.IsWindows())
                     Files(detail, () => DeleteOnWindows(path));
                 else if (UnixFiles.unlink(path) != 0)
@@ -204,6 +205,7 @@ public static partial class RT
             var detail = "@ rb_file_s_truncate - " + path;
             if (length < 0)
                 throw SystemError(22, detail); // EINVAL
+            PackedFiles.Protect(path, detail);
             if (!OperatingSystem.IsWindows())
                 return UnixFiles.truncate(path, length) == 0 ? 0L : throw SystemError(Marshal.GetLastPInvokeError(), detail);
             using var file = OpenFile(path, WriteOnly, 0);
@@ -214,6 +216,8 @@ public static partial class RT
         {
             var (from, to) = (ToPath(a[0]), ToPath(a[1]));
             var detail = $"@ rb_file_s_rename - ({from}, {to})";
+            PackedFiles.Protect(from, detail);
+            PackedFiles.Protect(to, detail);
             if (!OperatingSystem.IsWindows())
                 // .NET's methods do not replace an empty directory, and copy to another file system
                 return UnixRename(from, to) == 0 ? 0L : throw SystemError(Marshal.GetLastPInvokeError(), detail);
@@ -486,7 +490,10 @@ public static partial class RT
     /// <summary>Opens a file so that child processes do not inherit it.</summary>
     internal static Descriptor OpenDescriptorOf(string path, int flags, int mode, string detail)
     {
-        const int interrupted = 4;
+        const int notFound = 2, // ENOENT
+            interrupted = 4;
+        if ((flags & Create) != 0 && PackedFiles.Hides(path))
+            return PackedFiles.Open(path, flags, detail);
         int file;
         bool collected = false;
         while (true)
@@ -498,6 +505,8 @@ public static partial class RT
                 : (Open(), Marshal.GetLastPInvokeError());
             if (file >= 0)
                 break;
+            if (error == notFound && PackedFiles.Open(path, flags, detail) is { } packed)
+                return packed;
             if (error != interrupted && !FreeDescriptors(error, ref collected))
                 throw SystemError(error, detail);
         }

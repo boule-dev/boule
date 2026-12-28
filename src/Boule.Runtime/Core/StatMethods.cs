@@ -99,7 +99,8 @@ public static partial class RT
     static bool MayAccess(string path, int mode, bool real) =>
         OperatingSystem.IsWindows()
             ? FileStatus.Of(path) is { Error: 0 } status && (status.Mode & mode << 6) != 0
-            : NativeFile.faccessat(NativeFile.CurrentDirectory, path, mode, real ? 0 : NativeFile.Effective) == 0;
+            : NativeFile.faccessat(NativeFile.CurrentDirectory, path, mode, real ? 0 : NativeFile.Effective) == 0
+                || PackedFiles.Find(path) != null && (FileStatus.Of(path).Mode & mode) != 0;
 
     /// <summary>Whether a file belongs to the user and, if asked, others cannot write to it.</summary>
     public static bool IsOwn(string path, bool alone = false) =>
@@ -257,8 +258,11 @@ public static partial class RT
     static Value ToFiles(Value[] names, Func<string, int> change)
     {
         foreach (var path in Array.ConvertAll(names, ToPath))
+        {
+            PackedFiles.Protect(path, "@ apply2files - " + path);
             if (change(path) != 0)
                 throw SystemError(Marshal.GetLastPInvokeError(), "@ apply2files - " + path);
+        }
         return (long)names.Length;
     }
 

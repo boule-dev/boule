@@ -148,6 +148,8 @@ sealed class RubyLibrary
                 RT.Pack(root + file, () => code.Value);
             }
             List<string> directories = [root];
+            if (read.ListsFiles)
+                PackedFiles.Add(root, read.Files, file => Resource(LibraryContents.Source + file), SourceSize, Place());
             string place = null;
             if (read.Gems.Count > 0)
             {
@@ -198,6 +200,20 @@ sealed class RubyLibrary
                 return SavedUnit.WithSource(code, () => (File.ReadAllBytes(path), 1));
         }
         return RT.Host.CompileFile(File.ReadAllBytes(path), path);
+    }
+
+    long? SourceSize(string file)
+    {
+        using var stream = assembly.GetManifestResourceStream(LibraryContents.Source + file);
+        return stream?.Length;
+    }
+
+    /// <summary>The DLL, or the program if that has it inside.</summary>
+    string Place()
+    {
+#pragma warning disable IL3000 // it is empty in a single file
+        return assembly.Location is { Length: > 0 } path ? path : Environment.ProcessPath ?? "";
+#pragma warning restore IL3000
     }
 
     byte[] Resource(string name)
@@ -269,6 +285,9 @@ sealed class LibraryContents
     /// <summary>Whether methods check their RBS types. Those of the DLLs that do not say so do not.</summary>
     public bool RbsChecks;
 
+    /// <summary>Whether Dir and File see the files. They do not see those of the DLLs that do not say so.</summary>
+    public bool ListsFiles;
+
     /// <summary>The names of gems whose methods do not check them, even if the others do.</summary>
     public HashSet<string> UncheckedGems = [];
 
@@ -338,7 +357,7 @@ sealed class LibraryContents
                     }
                 }
             }
-            // versions that do not know these two do not read on
+            // versions that do not know these do not read on
             w.Write(RbsChecks);
             var gems = Gems.Select(g => g.Name).Where(UncheckedGems.Contains).ToList();
             w.Write(gems.Count);
@@ -349,6 +368,7 @@ sealed class LibraryContents
                 w.Write(launcher);
                 w.Write(file);
             }
+            w.Write(ListsFiles);
         }
         return bytes.ToArray();
     }
@@ -384,6 +404,7 @@ sealed class LibraryContents
         if (r.BaseStream.Position < r.BaseStream.Length)
             for (int n = r.ReadInt32(); n > 0; n--)
                 c.Entries.Add((r.ReadString(), r.ReadString()));
+        c.ListsFiles = r.BaseStream.Position < r.BaseStream.Length && r.ReadBoolean();
         return c;
     }
 }

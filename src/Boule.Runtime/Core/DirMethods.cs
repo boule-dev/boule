@@ -6,10 +6,11 @@ namespace Boule.Runtime;
 /// <summary>An open directory. All its entries are read at once, when the first one is wanted.</summary>
 public sealed class DirObj(RClass c) : RObject(c)
 {
-    internal Descriptor File; // null on Windows
+    internal Descriptor File; // null on Windows, and if the directory is only in a DLL
     internal bool IsOpen;
     internal string Path; // null if it was opened by number
     internal REnc PathEncoding;
+    internal IReadOnlyList<string> Packed = []; // what is only in a DLL
     internal string[] Entries; // null before that
     internal bool Again; // whether it was read before
     internal int Position;
@@ -30,7 +31,8 @@ public static partial class RT
             var path = ToPath(a[0], out var encoding);
             CloseDir(self);
             self.Path = null;
-            if (OperatingSystem.IsWindows())
+            self.Packed = PackedFiles.NamesIn(path);
+            if (OperatingSystem.IsWindows() || self.Packed.Count > 0 && !IsOnDisk(path))
                 self.Entries = EntriesOf(path, DirInitialize + path);
             else
                 self.File = UnixFiles.OpenDirectory(path, DirInitialize + path);
@@ -321,7 +323,7 @@ public static partial class RT
             bool again = directory.Again;
             directory.Again = true;
             return directory.Entries =
-                directory.File is { } file ? NamesOf(UnixFiles.Entries(file, again)) : EntriesOf(directory.Path, DirInitialize + directory.Path);
+                directory.File is { } file ? PackedFiles.AddTo(NamesOf(UnixFiles.Entries(file, again)), directory.Packed) : EntriesOf(directory.Path, DirInitialize + directory.Path);
         }
     }
 
@@ -368,12 +370,20 @@ public static partial class RT
     /// <summary>The names in a directory, with . and ..</summary>
     static string[] EntriesOf(string path, string detail)
     {
+        var packed = PackedFiles.NamesIn(path);
+        return PackedFiles.AddTo(packed.Count > 0 && !IsOnDisk(path) ? [".", ".."] : EntriesOnDisk(path, detail), packed);
+    }
+
+    static bool IsOnDisk(string path) => FileStatus.OnDisk(path, true).Error == 0;
+
+    static string[] EntriesOnDisk(string path, string detail)
+    {
         if (!OperatingSystem.IsWindows())
         {
             using var directory = UnixFiles.OpenDirectory(path, detail);
             return NamesOf(UnixFiles.Entries(directory, false));
         }
-        if (File.Exists(path))
+        if (File.Exists(path) || PackedFiles.Find(path)?.Source != null)
             throw SystemError(20, detail); // ENOTDIR
         return Files(detail, () =>
             (string[])[".", "..", .. Directory.EnumerateFileSystemEntries(path == "" ? throw new FileNotFoundException() : path).Select(Path.GetFileName)]

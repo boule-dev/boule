@@ -167,8 +167,9 @@ sealed class Glob
             }
             catch (RubyError e) when (!e.FromOutside)
             {
-                return [];
+                entries = [];
             }
+            entries = AddPacked(entries, path);
             if (sort)
                 Array.Sort(entries, (a, b) => RawText.Compare(a.Name, b.Name));
             return entries;
@@ -194,11 +195,21 @@ sealed class Glob
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            return [];
+            entries = [];
         }
+        entries = AddPacked(entries, path);
         if (sort)
             Array.Sort(entries, (a, b) => string.CompareOrdinal(a.Name, b.Name));
         return entries;
+    }
+
+    static Entry[] AddPacked(Entry[] entries, string path)
+    {
+        var packed = PackedFiles.NamesIn(path == "" ? "." : path);
+        if (packed.Count == 0)
+            return entries;
+        var known = entries.Select(e => e.Name).ToHashSet();
+        return [.. entries, .. packed.Where(known.Add).Select(name => new Entry(name, IsDirectory($"{(path == "" ? "." : path)}/{name}"), false))];
     }
 
     bool IsMagic(ReadOnlySpan<uint> text)

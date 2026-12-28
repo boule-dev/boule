@@ -30,6 +30,7 @@
       <_BouleArgument Include="@(_BouleEntry->'--entry;%(FullPath);--launcher;%(Launcher)')" />
       <_BouleArgument Include="--main;$(RubyMain)" Condition="'$(RubyMain)' != ''" />
       <_BouleArgument Include="--no-source" Condition="'$(EmbedRubySource)' != 'true'" />
+      <_BouleArgument Include="--no-file-list" Condition="'$(ListPackedFiles)' != 'true'" />
       <_BouleArgument Include="--gemfile;$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(Gemfile)'))" Condition="'$(Gemfile)' != ''" />
       <_BouleArgument Include="--without;$(BundleWithout.Replace(';', ','))" Condition="'$(Gemfile)' != ''" />
       <_BouleArgument Include="--gems;$(BouleGemDirectory)" Condition="'$(Gemfile)' != '' and '$(OutputType)' == 'Exe'" />

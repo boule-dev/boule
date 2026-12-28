@@ -61,6 +61,7 @@ static class Program
           --reference <path>     a .NET reference assembly, or a directory of them
           --net-rbs <file.rbs>   write RBS declarations of the .NET types used, for tools such as Steep
           --no-source            do not put the Ruby source into the DLL
+          --no-file-list         Dir and File do not find the Ruby files that are only in the DLL
           --no-rbs-checks[=<gem>] methods do not check their RBS types when they run, or not those of one gem
           --version <1.2.3.4>    also --file-version, --informational-version, --framework
           @<file>                read arguments from a file, one per line
@@ -280,6 +281,8 @@ static class Program
         {
             if (arg == "--no-source")
                 library.EmbedSource = false;
+            else if (arg == "--no-file-list")
+                library.ListFiles = false;
             else if (arg == "--no-rbs-checks")
                 library.RbsChecks = false;
             else if (GemIn(arg) is { } gem)

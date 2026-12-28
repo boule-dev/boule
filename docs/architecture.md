@@ -1111,6 +1111,10 @@ A program (`--entry`, `OutputType` `Exe` and `RubyEntry` in a project) is the sa
 Each entry has a launcher, .NET's `apphost` with the path from there to the DLL (`Boule.targets`), and `LibraryContents.EntryOf` finds the entry by where the running launcher is.
 Before the main file runs, the project counts as loaded: other threads may call its methods while it runs, and must not wait for its end.
 
+The files are also known to `PackedFiles`, by the same paths, with their directories. `Dir` and `File` ask it: `FileStatus.Of` and `RT.OpenDescriptorOf` only after the system has not found a file, so
+nothing gets slower for files that are there, and `Dir` and `Glob` add its names to those on the disk. What asks the system without these methods does not see the files. A packed file is opened as a
+copy of its source, in memory on Linux (`memfd_create`) and as a temporary file elsewhere, deleted before the source is written to it, because an `IO` needs a descriptor. `--no-file-list` (`ListPackedFiles` in a project) leaves it out.
+
 Gems of a Gemfile are resources too: the compiled Ruby files, each compressed, and one archive of all files (`GemPacker`, `PackedGems`). The archive is unpacked once, into a
 directory named after its hash, and the compiled files are registered in `RT.Packed` under their paths there, so `Dir` and `File` find what `require` runs. Compiled code
 cannot know that directory. It calls its file `/_gems/<assembly>/<gem>/...`, and `PackedGems.Locate` translates that wherever the runtime gets a file name from

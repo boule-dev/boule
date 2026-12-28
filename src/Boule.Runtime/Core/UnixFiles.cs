@@ -20,7 +20,7 @@ static unsafe partial class UnixFiles
         nameAt = mac ? 21 : 19;
 
     /// <summary>O_DIRECTORY: opening something else is an error.</summary>
-    static readonly int onlyDirectory =
+    internal static readonly int OnlyDirectory =
         mac ? 0x100000
         : RuntimeInformation.ProcessArchitecture is Architecture.Arm64 or Architecture.Arm ? 0x4000
         : 0x10000;
@@ -35,7 +35,7 @@ static unsafe partial class UnixFiles
     }
 
     public static Descriptor OpenDirectory(string path, string detail) =>
-        RT.OpenDescriptorOf(path, onlyDirectory | RT.NonBlocking, 0, detail);
+        RT.OpenDescriptorOf(path, OnlyDirectory | RT.NonBlocking, 0, detail);
 
     /// <summary>All entries of a directory, with . and .., in the order of the system.</summary>
     /// <param name="fromStart">Whether to start again if some were read before.</param>
