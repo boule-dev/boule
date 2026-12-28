@@ -17,12 +17,19 @@ sealed unsafe class Extension : ExtensionCode
     readonly delegate*<void*, int, int, void*, long, long> method;
     readonly delegate*<void*, long, long, int, void*, long, long> block;
     readonly delegate*<void*, void*, void> data;
+    readonly delegate*<void*, int, void*, long> any;
+    readonly FieldInfo tableField;
+    int* table;
 
     Extension(Type exports)
     {
         method = (delegate*<void*, int, int, void*, long, long>)Function(exports, "boule_call_method");
         block = (delegate*<void*, long, long, int, void*, long, long>)Function(exports, "boule_call_block");
         data = (delegate*<void*, void*, void>)Function(exports, "boule_call_data");
+        // One that was compiled before Boule had functions that need this does not have it, and does not call them either
+        if (exports.GetMethod("boule_call_any") != null)
+            any = (delegate*<void*, int, void*, long>)Function(exports, "boule_call_any");
+        tableField = exports.Assembly.GetType(exports.Namespace + ".State")?.GetField("Table", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
     }
 
     static nint Function(Type exports, string name)
@@ -50,7 +57,7 @@ sealed unsafe class Extension : ExtensionCode
         {
             throw Broken(e, file);
         }
-        CallFrame.Enter(null);
+        CallFrame.Enter(null, null);
         Handles.Enter(code);
         try
         {
@@ -130,18 +137,14 @@ sealed unsafe class Extension : ExtensionCode
 
     internal override void Call(nint function, nint at) => data((void*)function, (void*)at);
 
-    [SkipLocalsInit]
-    internal Value Call(nint function, int arity, Value[] a, Value self, Proc given = null)
+    /// <summary>For ruby_vm_at_exit.</summary>
+    internal void Run(nint function)
     {
-        CallFrame.Enter(given);
+        CallFrame.Enter(null, null);
         Handles.Enter(this);
         try
         {
-            var values = stackalloc long[a.Length + 1];
-            Convert(a, values);
-            if (arity == -2)
-                values[0] = Api.ToC(new RArray(a));
-            return Api.ToRuby(method((void*)function, arity, a.Length, values, Api.ToC(self)));
+            data((void*)function, null);
         }
         finally
         {
@@ -150,10 +153,72 @@ sealed unsafe class Extension : ExtensionCode
         }
     }
 
-    [SkipLocalsInit]
-    internal Value CallBlock(nint function, long about, Value[] a, Proc given, Proc outer, CBlock running)
+    // While C is running and has called the API, which calls C at once: it is still the same call
+
+    internal long Call(nint function, long a) => Any(function, 1, a);
+
+    internal long Call(nint function, long a, long b) => Any(function, 2, a, b);
+
+    /// <summary>A function for each entry of a Hash.</summary>
+    internal int Call(nint function, long key, long value, long more) => (int)Any(function, 3, key, value, more);
+
+    /// <summary>
+    /// CRuby calls these functions through pointers that extensions cast, such as xfree for rb_ensure. IL cannot call one as if it had other arguments
+    /// or another result, so C looks what it has.
+    /// </summary>
+    long Any(nint function, int n, long a, long b = 0, long c = 0)
     {
-        CallFrame.Enter(outer, running);
+        var all = stackalloc long[] { a, b, c };
+        return any != null ? any((void*)function, n, all) : n == 1 ? method((void*)function, 0, 0, null, a) : method((void*)function, n - 1, n - 1, all + 1, a);
+    }
+
+    /// <summary>The table of Rilica has 16 bytes for each function: the address and the number of its type.</summary>
+    internal bool SameType(long function, long other)
+    {
+        if (table == null) // it is filled when the first function runs
+            table = (int*)(nint)tableField.GetValue(null);
+        return table[function * 4 + 2] == table[other * 4 + 2];
+    }
+
+    [SkipLocalsInit]
+    internal Value Call(nint function, int arity, Value[] a, Value self, Proc given = null, string name = null, bool cast = false)
+    {
+        CallFrame.Enter(given, name);
+        Handles.Enter(this);
+        try
+        {
+            var values = stackalloc long[a.Length + 1];
+            Convert(a, values);
+            if (arity == -2)
+                values[0] = Api.ToC(new RArray(a));
+            long receiver = CallFrame.Current.Self = Api.ToC(self);
+            return Api.ToRuby(cast ? Cast(function, arity, a.Length, values, receiver) : method((void*)function, arity, a.Length, values, receiver));
+        }
+        finally
+        {
+            Handles.Exit();
+            CallFrame.Exit();
+        }
+    }
+
+    long Cast(nint function, int arity, int n, long* values, long self)
+    {
+        var all = stackalloc long[n + 3];
+        if (arity == -1)
+            (all[0], all[1], all[2]) = (n, (long)values, self);
+        else
+        {
+            n = arity == -2 ? 1 : n;
+            all[0] = self;
+            new ReadOnlySpan<long>(values, n).CopyTo(new Span<long>(all + 1, n));
+        }
+        return any((void*)function, arity == -1 ? 3 : n + 1, all);
+    }
+
+    [SkipLocalsInit]
+    internal Value CallBlock(nint function, long about, Value[] a, Proc given, Proc outer, string name, CBlock running)
+    {
+        CallFrame.Enter(outer, name, running);
         Handles.Enter(this);
         try
         {

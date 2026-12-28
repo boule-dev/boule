@@ -66,6 +66,8 @@ public static unsafe partial class Api
         return c;
     }
 
+    public static long rb_obj_alloc(long c) => Invoke(ToC(Module(c)), "allocate");
+
     public static long rb_obj_class(long v) => ToC(ClassOf(ToRuby(v)).Real());
 
     public static long rb_class_of(long v) => ToC(ClassOf(ToRuby(v)));
@@ -76,11 +78,72 @@ public static unsafe partial class Api
     {
         var c = Module(module);
         var n = Text(name);
-        var method = new CMethod(Handles.Code, (nint)function, arity) { V = visibility switch { 0 => Vis.Public, 1 => Vis.Private, _ => Vis.Protected }, Arity = arity };
+        var method = new CMethod(Handles.Code, (nint)function, arity, n) { V = (visibility & 3) switch { 0 => Vis.Public, 1 => Vis.Private, _ => Vis.Protected }, Arity = arity, Cast = (visibility & 4) != 0 };
         using var _ = new Outside(); // method_added
         Def(c, n, method);
         Tell(c, n, "added");
     }
+
+    public static void rb_define_alias(long c, long name, long old)
+    {
+        var (k, n, o) = (Module(c), Text(name), Text(old));
+        using var _ = new Outside(); // method_added
+        Alias(k, n, o);
+    }
+
+    public static void rb_include_module(long c, long module)
+    {
+        if (!Module(module).IsMod)
+            throw Err(CTypeError, "wrong argument type Class (expected Module)");
+        Invoke(module, "append_features", c);
+    }
+
+    public static long rb_class_inherited_p(long c, long other) =>
+        ToRuby(other).O is RClass ? Invoke(c, "<=", other) : throw Err(CTypeError, "compared with non class/module");
+
+    /// <summary>Stays where it is for ever, like all names. Null for a class without one.</summary>
+    static long NameOf(RClass c) => c.Real().Name is { } name ? rb_id2name(Id.Of(RSymbol.Get(name))) : 0;
+
+    public static long rb_obj_classname(long v) => NameOf(ClassOf(ToRuby(v)));
+
+    public static long rb_class2name(long c) => NameOf(Module(c));
+
+    public static long rb_class_name(long c) => ToC(new RString(Module(c).Real().Label));
+
+    public static long rb_class_path(long c) => ToC(new RString(Module(c).Label));
+
+    public static long rb_path2class(long path) => ClassAt(Text(path));
+
+    public static long rb_path_to_class(long path) => ClassAt(String(path).ToString());
+
+    static long ClassAt(string text)
+    {
+        if (text is "" || text[0] == '#')
+            throw Err(CArgumentError, $"can't retrieve anonymous class {text}");
+        var at = CObject;
+        for (int start = 0, end; start < text.Length; start = end)
+        {
+            end = text.IndexOf(':', start);
+            if (end < 0)
+                end = text.Length;
+            var name = text[start..end];
+            if (end < text.Length)
+                if (text.AsSpan(end).StartsWith("::"))
+                    end += 2;
+                else
+                    name = "";
+            Value found = Nil;
+            using (new Outside())
+                if (!IsConstantName(name) || !ConstDefined(at, RSymbol.Get(name), at == CObject))
+                    throw Err(CArgumentError, $"undefined class/module {text[..end]}");
+                else
+                    found = ConstGet(at, RSymbol.Get(name), at == CObject);
+            at = found.O as RClass ?? throw Err(CTypeError, $"{text} does not refer to class/module");
+        }
+        return ToC(at);
+    }
+
+    static bool IsConstantName(string name) => name is not "" && char.IsUpper(name[0]) && name.All(c => char.IsLetterOrDigit(c) || c == '_');
 
     public static void rb_undef_method(long c, long name) => Def(Module(c), Text(name), new Undef());
 
@@ -162,6 +225,13 @@ public static unsafe partial class Api
         return v;
     }
 
+    public static void rb_obj_freeze_inline(long v) => rb_obj_freeze(v);
+
+    public static long rb_obj_frozen_p(long v) => Bool(!IsObject(v) || Peek(v).Frozen);
+
+    /// <summary>For CRuby's ObjectSpace, which would show it otherwise.</summary>
+    public static long rb_obj_hide(long v) => v;
+
     public static void rb_error_frozen_object(long v)
     {
         Fz(ToRuby(v).O);
@@ -186,6 +256,103 @@ public static unsafe partial class Api
         using (new Outside())
             s = Send(o, "inspect");
         return s.O is RString ? ToC(s) : rb_obj_as_string(ToC(s));
+    }
+
+    static readonly string[] implicitConversions = ["to_int", "to_ary", "to_str", "to_sym", "to_hash", "to_proc", "to_io"];
+
+    public static long rb_convert_type(long v, int type, long name, long method)
+    {
+        if (Layout.TypeOf((ulong)v) == type)
+            return v;
+        var (from, to, how) = (Named(ToRuby(v)), Text(name), Text(method));
+        long made = rb_check_funcall(v, Id.Of(RSymbol.Get(how)), 0, 0);
+        if (made == Qundef)
+            throw Err(CTypeError, $"{(implicitConversions.Contains(how) ? "no implicit conversion of" : "can't convert")} {from} into {to}");
+        return Layout.TypeOf((ulong)made) == type ? made
+            : throw Err(CTypeError, $"can't convert {from} to {to} ({from}#{how} gives {ClassOf(ToRuby(made)).Real().Label})");
+    }
+
+    static long Check<T>(long v, string method, string type)
+        where T : RBasic
+    {
+        var o = ToRuby(v);
+        if (o.O is T)
+            return v;
+        Value? made;
+        using (new Outside())
+            made = TryConvert<T>(o, method, type);
+        return made is { } m ? ToC(m) : Qnil;
+    }
+
+    public static long rb_check_string_type(long v) => Check<RString>(v, "to_str", "String");
+
+    public static long rb_check_array_type(long v) => Check<RArray>(v, "to_ary", "Array");
+
+    public static long rb_check_hash_type(long v) => Check<RHash>(v, "to_hash", "Hash");
+
+    public static long rb_io_write(long io, long v) => Invoke(io, "write", v);
+
+    public static long rb_io_flush(long io) => Invoke(io, "flush");
+
+    // ---- Struct
+
+    /// <summary>For rb_struct_define and rb_struct_define_under.</summary>
+    public static long boule_struct_define(long scope, long name, int n, long members)
+    {
+        var all = new Value[n];
+        for (int i = 0; i < n; i++)
+            all[i] = RSymbol.Get(Text(((long*)members)[i]));
+        var into = scope != 0 ? Module(scope) : name != 0 ? CStruct : null;
+        Value made;
+        using (new Outside())
+        {
+            made = Send(CStruct, "new", all);
+            if (into != null)
+                ConstWriteAt(into, Text(name), made, null);
+        }
+        if (into != null)
+            Handles.KeepForever(made.O);
+        return ToC(made);
+    }
+
+    public static int boule_struct_members(long c) => Module(c).Fields.Members.Length;
+
+    public static long rb_struct_aref(long s, long k)
+    {
+        var o = StructOf(ToRuby(s));
+        return (k & 1) != 0 && (ulong)(k >> 1) < (ulong)o.Count ? ToC(o.Slot((int)(k >> 1)).Get()) : Invoke(s, "[]", k);
+    }
+
+    public static long rb_struct_aset(long s, long k, long v) => Invoke(s, "[]=", k, v);
+
+    public static long rb_struct_alloc(long c, long values) => rb_class_new_instance(Array(values).Count, boule_ary_ptr(values), c);
+
+    public static long rb_struct_getmember(long s, long id) =>
+        Array(rb_struct_members(s)).ToArray().Any(m => ToC(m) == rb_id2sym(id))
+            ? Invoke(s, "[]", rb_id2sym(id))
+            : throw Err(CNameError, $"'{((RSymbol)ToRuby(rb_id2sym(id)).O).Name}' is not a struct member");
+
+    public static long rb_struct_members(long s) => Invoke(s, "members");
+
+    public static long rb_struct_size(long s) => ToC(StructOf(ToRuby(s)).Count);
+
+    // ---- Enumerator
+
+    /// <summary>The function of C that computes the size of an Enumerator.</summary>
+    sealed class SizeOf(ExtensionCode code, nint function, Value o) : MN
+    {
+        public override Value CallN(Value s, Proc b, Value[] a) => ((Extension)code).Call(function, 2, [new RArray(a), Nil], o);
+    }
+
+    public static long rb_enumeratorize(long v, long method, int n, long a) => rb_enumeratorize_with_size(v, method, n, a, 0);
+
+    public static long rb_enumeratorize_with_size(long v, long method, int n, long a, long size)
+    {
+        var all = stackalloc long[n + 1];
+        all[0] = method;
+        new Span<long>((long*)a, n).CopyTo(new Span<long>(all + 1, n));
+        var block = size == 0 ? null : new CodeProc { C = new SizeOf(Handles.Code, (nint)size, ToRuby(v)), Recv = Nil, Arity = -1 };
+        return ToC(Call(v, Id.Of(RSymbol.Get("to_enum")), block, n + 1, all));
     }
 
     // ---- structs of C (T_DATA)

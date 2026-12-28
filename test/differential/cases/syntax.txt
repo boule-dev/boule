@@ -384,3 +384,11 @@ def six(a, b, c, d, e = 5, f = 6) = yield([a, b, c, d, e, f])
 p four(1, 2, 3, 4) { |x| x * 2 }
 p five(1, 2, 3, 4, 5) { |x| x * 2 }
 p six(1, 2, 3, 4, 7) { |x| x }, six(1, 2, 3, 4) { |x| break x.sum }
+### method_name_from_kernel
+def a = [::Kernel.__method__, ::Kernel.__callee__, [1].map { ::Kernel.__method__ }]
+alias b a
+p a, b, ::Kernel.__method__
+define_method(:c) { ::Kernel.__method__ } rescue self.class.define_method(:c) { ::Kernel.__method__ }
+p c
+module M; module Kernel; def self.__method__ = :mine; end; def self.x = [Kernel.__method__, ::Kernel.__method__]; end
+p M.x

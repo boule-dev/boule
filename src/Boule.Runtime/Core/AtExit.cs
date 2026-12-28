@@ -91,6 +91,15 @@ public static partial class RT
             atExit.Push(block);
     }
 
+    static readonly Stack<Action> atVeryEnd = new();
+
+    /// <summary>After the blocks of at_exit, when no other thread runs any more.</summary>
+    internal static void AtVeryEnd(Action action)
+    {
+        lock (atVeryEnd)
+            atVeryEnd.Push(action);
+    }
+
     /// <summary>END { }, which registers its block only the first time.</summary>
     [CompiledCode(1)]
     public static Value AtExitOnce(Proc block, FlipSite site)
@@ -192,6 +201,10 @@ public static partial class RT
                 WriteError(trapped);
             last = trapped;
         }
+        if (atVeryEnd.Count > 0)
+            Out.TryFlush(); // C has a buffer of its own
+        while (atVeryEnd.TryPop(out var action))
+            action();
         Out.TryFlush();
         IoFile.FlushAll();
         // as if the signal had ended the program

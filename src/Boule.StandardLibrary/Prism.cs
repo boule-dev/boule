@@ -15,9 +15,6 @@ static unsafe class Prism
     static extern void pm_serialize_parse(SerializedBuffer* buffer, byte* source, nuint size, byte* options);
 
     [DllImport("prism")]
-    static extern void pm_serialize_parse_comments(SerializedBuffer* buffer, byte* source, nuint size, byte* options);
-
-    [DllImport("prism")]
     static extern void pm_serialize_lex(SerializedBuffer* buffer, byte* source, nuint size, byte* options);
 
     [DllImport("prism")]
@@ -57,11 +54,9 @@ static unsafe class Prism
         var library = Sing((RClass)((RClass)CObject.K["Prism"].O).K["Library"].O);
         D0(library, "version", s => new RString(Marshal.PtrToStringUTF8(pm_version())));
         Serializer parse = pm_serialize_parse,
-            comments = pm_serialize_parse_comments,
             lex = pm_serialize_lex,
             parseLex = pm_serialize_parse_lex;
         DA(library, "serialize_parse", 2, 2, (s, b, a) => Serialize(parse, a[0], a[1]));
-        DA(library, "serialize_parse_comments", 2, 2, (s, b, a) => Serialize(comments, a[0], a[1]));
         DA(library, "serialize_lex", 2, 2, (s, b, a) => Serialize(lex, a[0], a[1]));
         DA(library, "serialize_parse_lex", 2, 2, (s, b, a) => Serialize(parseLex, a[0], a[1]));
         DA(library, "parse_success", 2, 2, (s, b, a) =>

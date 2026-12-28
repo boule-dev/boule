@@ -26,7 +26,7 @@ public static unsafe partial class Api
         if (v.O == null)
             return ToC(new RBig(v.N));
         if (v.IsFlo)
-            return Layout.TryFlonum(v.D, out ulong flonum) ? (long)flonum : ToC(new BoxedFloat(v.D));
+            return Layout.TryFlonum(v.D, out ulong flonum) ? (long)flonum : ToC(double.IsNaN(v.D) ? BoxedFloat.NaN : new BoxedFloat(v.D));
         if (v.IsNil)
             return Qnil;
         if (v.O == FalseO)
@@ -34,9 +34,12 @@ public static unsafe partial class Api
         if (v.O == TrueO)
             return Qtrue;
         if (v.O is RSymbol s)
-            return Id.Of(s) << 8 | 0xc;
+            return ToC(s);
         return ToC(v.O);
     }
+
+    /// <summary>A number like its ID, so that C can compare symbols.</summary>
+    static long ToC(RSymbol s) => Id.Of(s) << 8 | 0xc;
 
     internal static long ToC(RBasic o) => (long)Handles.Of(o);
 
@@ -48,10 +51,10 @@ public static unsafe partial class Api
         if (!IsObject(v))
             return ToRubySlow((ulong)v);
         var o = Peek(v);
-        return o is RBig or BoxedFloat ? Number(o) : o;
+        return o is RBig or BoxedFloat ? Unboxed(o) : o;
     }
 
-    static Value Number(RBasic o) => o is BoxedFloat f ? f.D : Big(((RBig)o).V);
+    static Value Unboxed(RBasic o) => o is BoxedFloat f ? f.D : Big(((RBig)o).V);
 
     static Value ToRubySlow(ulong v) =>
         v switch
@@ -87,7 +90,11 @@ public static unsafe partial class Api
     {
         public Outside() => Handles.Leave();
 
-        public void Dispose() => Handles.Return();
+        public void Dispose()
+        {
+            Handles.Return();
+            Refresh(CallFrame.Current?.Self ?? 0);
+        }
     }
 
     // ---- types
@@ -153,9 +160,9 @@ public static unsafe partial class Api
         if (i.O == null)
             return i.N;
         var big = ((RBig)i.O).V;
-        if (big < long.MinValue)
+        if (big < long.MinValue && big >= -(System.Numerics.BigInteger)ulong.MaxValue)
             throw Err(CRangeError, "bignum out of range of unsigned long");
-        return big <= ulong.MaxValue ? (long)(ulong)big : throw Err(CRangeError, "bignum too big to convert into 'unsigned long'");
+        return big >= long.MinValue && big <= ulong.MaxValue ? (long)(ulong)(big & ulong.MaxValue) : throw Err(CRangeError, "bignum too big to convert into 'unsigned long'");
     }
 
     /// <summary>The same as rb_num2long, but CRuby has other words for what goes wrong.</summary>
@@ -171,6 +178,59 @@ public static unsafe partial class Api
         using var _ = new Outside();
         var i = ToInteger(n);
         return i.O == null ? i.N : throw Err(CRangeError, "bignum too big to convert into 'long long'");
+    }
+
+    /// <summary>The same as rb_num2ulong, but CRuby has other words for what goes wrong.</summary>
+    public static long rb_num2ull(long v)
+    {
+        var n = ToRuby(v);
+        if (n.IsFlo && !(n.D < 18446744073709551616.0 && n.D > -9223372036854775809.0))
+            throw OutOfRange(n.D, "unsigned long long");
+        return n.O is null or RBig ? Unsigned(Number(n), "unsigned long long") : rb_num2ulong(v);
+    }
+
+    public static long rb_num2uint(long v)
+    {
+        long n = rb_num2ulong(v);
+        var from = ToRuby(v);
+        bool negative = from.IsFlo ? from.D <= -1 : from.O == null || from.O is not RBig ? n < 0 : ((RBig)from.O).V.Sign < 0;
+        if (negative && (ulong)n < unchecked((ulong)(long)int.MinValue))
+            throw Err(CRangeError, $"integer {n} too small to convert to 'unsigned int'");
+        return negative || (ulong)n <= uint.MaxValue ? n : throw Err(CRangeError, $"integer {(ulong)n} too big to convert to 'unsigned int'");
+    }
+
+    // ---- big numbers, where C may also pass what CRuby would have as a Bignum only
+
+    static System.Numerics.BigInteger Number(Value v) => v.O is RBig b ? b.V : v.N;
+
+    static long Unsigned(System.Numerics.BigInteger n, string type) =>
+        n > ulong.MaxValue || n < -(System.Numerics.BigInteger)ulong.MaxValue ? throw Err(CRangeError, $"bignum too big to convert into '{type}'")
+        : n < long.MinValue ? throw Err(CRangeError, $"bignum out of range of {type}")
+        : n < 0 ? (long)n
+        : (long)(ulong)n;
+
+    public static long rb_big2ull(long v) => Unsigned(Number(ToRuby(v)), "unsigned long long");
+
+    public static long rb_big2ll(long v) =>
+        Number(ToRuby(v)) is var n && n >= long.MinValue && n <= long.MaxValue ? (long)n : throw Err(CRangeError, "bignum too big to convert into 'long long'");
+
+    public static long rb_big2str(long v, int digits) => Invoke(v, "to_s", ToC(digits));
+
+    public static int rb_big_sign(long v) => Number(ToRuby(v)).Sign >= 0 ? 1 : 0;
+
+    /// <summary>How many bytes the number takes without its sign, and how many bits of the first are not used.</summary>
+    public static long rb_absint_size(long v, long unusedBits)
+    {
+        var n = ToRuby(v);
+        if (n.IsNil)
+            throw Err(CTypeError, "no implicit conversion of nil into Integer");
+        using (new Outside())
+            n = ToInteger(n);
+        long bits = (long)System.Numerics.BigInteger.Abs(Number(n)).GetBitLength(),
+            bytes = (bits + 7) / 8;
+        if (unusedBits != 0)
+            *(int*)unusedBits = (int)(bytes * 8 - bits);
+        return bytes;
     }
 
     public static double rb_num2dbl(long v)
@@ -206,6 +266,21 @@ public static unsafe partial class Api
 
     public static void rb_out_of_int(long n) => throw Err(CRangeError, $"integer {n} too {(n < 0 ? "small" : "big")} to convert to 'int'");
 
+    // ---- numbers in text. With `strict`, anything else in there is an ArgumentError
+
+    public static long rb_str_to_inum(long v, int radix, int strict) =>
+        strict != 0 ? Invoke(ToC(Main), "Integer", v, ToC(radix)) : Invoke(v, "to_i", ToC(radix));
+
+    public static long rb_str2inum(long v, int radix) => rb_str_to_inum(v, radix, radix == 0 ? 1 : 0);
+
+    public static long rb_cstr_to_inum(long p, int radix, int strict) => rb_str_to_inum(rb_str_new_cstr(p), radix == 0 ? 10 : radix, strict); // no prefixes, unlike rb_str_to_inum
+
+    public static long rb_cstr2inum(long p, int radix) => rb_cstr_to_inum(p, radix, radix == 0 ? 1 : 0);
+
+    public static double rb_str_to_dbl(long v, int strict) => ToRuby(strict != 0 ? Invoke(ToC(Main), "Float", v) : Invoke(v, "to_f")).D;
+
+    public static double rb_cstr_to_dbl(long p, int strict) => rb_str_to_dbl(rb_str_new_cstr(p), strict);
+
     // ---- names
 
     public static long rb_intern2(long name, long length) => Id.Of(RSymbol.Get(System.Text.Encoding.UTF8.GetString((byte*)name, checked((int)length))));
@@ -214,7 +289,14 @@ public static unsafe partial class Api
 
     public static long rb_id2sym(long id) => ToC(Id.At(id).Symbol);
 
-    public static long rb_id2str(long id) => ToC(Frozen(NameText.Text(Id.At(id).Symbol.Name)));
+    public static long rb_id2str(long id) => rb_sym2str(ToC(Id.At(id).Symbol));
+
+    public static long rb_sym2str(long v)
+    {
+        var s = SymStr(ToRuby(v).O as RSymbol ?? throw WrongType(v, "Symbol"));
+        s.Frozen = true;
+        return ToC(s);
+    }
 
     public static long rb_sym2id(long v) => ToRuby(v).O is RSymbol s ? Id.Of(s) : throw WrongType(v, "Symbol");
 

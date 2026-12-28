@@ -72,6 +72,7 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   - `valid_encoding?` looks at the bytes that `encode` made. CRuby takes all of them for valid
   - `Encoding.default_external` is UTF-8 whatever the locale says. `Encoding.find("locale")` follows the locale
 - `inspect` always answers in UTF-8, whatever `Encoding.default_external` says
+- `__method__` and `__callee__` work without a receiver and as `::Kernel.__method__`, but not as `Kernel.__method__`, `send(:__method__)` or `method(:__method__)`.
 - Syntax errors and warnings follow CRuby, but without colours on a terminal. An error in code for `eval` lacks the frame of
   `Kernel#eval` in its backtrace. A Symbol literal whose interpolated parts are all literals is only checked when it runs
 - `DATA` is a StringIO, not a File, and only exists for a program that runs from source, not from a DLL
@@ -135,7 +136,9 @@ Regex fuzzing: 271,588 of 271,599 matches agree with Onigmo.
   A server that refuses the certificate of a client closes the connection without saying why, and some error messages differ. Groups of ciphers such as
   `HIGH` stand for the usual selection
 - Gems: C extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile them to IL instead, with clang (up to version 22), `make` and an archive that they
-  download the first time. That works on Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer. Boule has about 140 functions of the C API; `racc`, `bcrypt` and `websocket-driver` work. A gem that needs
+  download the first time. That works on Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer. Boule has about 260 functions of the C API; `racc`, `bcrypt`, `websocket-driver`, `msgpack` and `rbs` work.
+  C code may cast a function for `rb_ensure`, `rb_protect`, `rb_define_method` and the like, but if it calls a function itself through a pointer of another type, that raises an error.
+  If more than 0.1 s pass in C between `rb_str_modify_expand` and `rb_str_set_len`, what other threads append to the same String in that time is lost; CRuby lets them wait. A gem that needs
   others, C++, or a C library of the system is installed without its extension, with a warning, and `require` says so if the gem
   does not work without. After a temporary problem, such as a missing clang, `boule gem pristine NAME` compiles it. Boule does not come with RDoc, so `boule gem install` makes no documents unless `--document` asks for them. The commands are CRuby's RubyGems and Bundler, also for signed gems.
   In other programs, `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`. Their `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and

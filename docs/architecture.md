@@ -109,6 +109,9 @@ A String (`RString`) is an `RShared`, too, but most methods read it as a whole, 
 - A method that needs little of a long String reads it with `Glance`, which starts again if somebody has changed it meanwhile and does not set `Shared`.
   Otherwise a loop that reads some bytes and then changes one would copy the whole String each time.
 - A C extension keeps the address of the bytes (`BytesInPlace`). From then on nobody shares this buffer, so `Settled` copies.
+  C asks for the length and the address one after the other, and nothing may change in between. So until C calls something or returns, it goes on with the buffer and
+  length that it has seen (`SeenString`), whatever other threads do with the String. What C changes then goes into the String again.
+  Whoever appends or changes bytes in place meanwhile (`HoldToChange`) waits for C, up to 0.1 s, and then goes on with a copy: a zero has to stay after what C sees.
 - A method that changes a String makes a new one and calls `Update`, which starts again if another thread was faster. `Append`, `SetByte` and `Set` are
   one step anyway. In `prelude.rb`, `__change` does the same for methods with a block, and `Primitive.settled` gives a String that stays as it is.
 - Who holds a String never waits for anything else. So `RArray` and `RHash` may read and change Strings while they are held themselves.
@@ -468,10 +471,11 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   to download from, with the same checksum, and `BOULE_CLANG` another clang. Rilica cannot read the bitcode of a clang that is newer than its libLLVM.
   The archive has the other libraries that libLLVM needs, but not `libstdc++` and `libgcc_s`, so that nothing in it is under the GPL. .NET needs these two as well, so they are there; `problem` looks whether `libstdc++` is new enough.
 - **When the C files do not compile**, the gem is installed without them. Nothing says beforehand which functions a gem needs, and many gems have Ruby code to use instead.
-- **Installed extensions stay** when Boule changes. So a function of `Api` keeps its name and types, and what `c/boule.c` exports and calls keeps its form.
+- **Installed extensions stay** when Boule changes. So a function of `Api` keeps its name and types, and what `c/boule.c` exports and calls keeps its form. A new export is missing in the old ones.
+  `test/capi/signatures.py` compares the types with CRuby's headers, since Rilica only looks at names.
 - **Files.** `x.so.dll` stands for CRuby's `x.so`. `require` looks for it before `x.so`, and `Boule.CApi` is loaded with the first one. The two
   assemblies that it needs, `Rilica.Runtime.dll` and `Rilica.LinuxSyscalls.dll`, are at the end of the same file, or next to it; the C library, musl, is in the extension. C sees 64-bit Linux on every system.
-- **`Api`** has the functions, under their names in C. Rilica binds them by name and by machine type, so a `VALUE`, an `ID`, a size and any pointer is a `long`.
+- **`Api`** has the functions, under their names in C. Rilica binds them by name, and their machine types have to fit: a `VALUE`, an `ID`, a size and any pointer is a `long`.
   Numbers have CRuby's `VALUE`s, because macros of `ruby.h` compute with them: Integers, most Floats (`Layout.TryFlonum`), `nil`, `true` and `false`. An `ID` is a
   number of Boule's own (`Id`), except for operators with one character.
 - **`c/boule.c`** is compiled into every extension. It has what C# cannot offer: functions with a variable number of arguments, variables such as `rb_cObject`, and the calls of
@@ -482,9 +486,12 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - **A function that can run Ruby code** does so in an `Outside`, which releases the lock and tells `Handles`. It converts VALUEs before and after, not in there, since
   another thread can be in C meanwhile.
 - **Flags and class in a slot** are what macros such as `OBJ_FROZEN`, `ENCODING_GET` and `CLASS_OF` read. They are right when C gets the object, and written again for the receiver
-  and the arguments of a method or block that C calls. If Ruby code freezes or changes *another* object that C holds in the same call, these macros give the old answer;
+  and the arguments of a method or block that C calls, and for the receiver of the method in C itself. If Ruby code freezes or changes *another* object that C holds in the same call, these macros give the old answer;
   the functions, such as `rb_str_cat`, ask the object itself.
 - **A block of C** has the block of the method that it is written in (`CallFrame.Block`), and knows its own `rb_block_call`, which is what `rb_iter_break` ends.
+- **`rb_rescue2`, `rb_ensure` and `rb_protect`** are try blocks in C#, so nothing jumps over C#'s frames. `rb_protect` returns a number and keeps the exception for `rb_jump_tag`, also that of a
+  `break` or `throw`. `rb_errinfo` is `nil` when C is called in a `rescue` of Ruby, as in CRuby (`CallFrame.ErrorBefore`): extensions look there whether their own call failed.
+- **A Symbol** has a VALUE made of its `Id`, as CRuby's static symbols, so C can compare it with `ID2SYM(rb_intern("x"))`. Symbols have no encoding of their own in Boule.
 - **A file that cannot be loaded**, or needs a function that this Boule does not have, is a LoadError, because gems then use their Ruby code.
 - **`T_DATA`** is a `DataObject`. Its class creates it through `RClass.Allocator`, as `dup` and `allocate` do as well. Other objects with a class of C#, such as a Proc, are
   also `T_DATA` for C, but have no struct.

@@ -25,3 +25,7 @@ c = Calls.new; Prism.parse("a.b(c { d })").value.accept(c); p c.names
 require "stringio"; s = StringIO.new("a <<E\n__END__\nE\nb\n__END__\nrest\n"); p Prism.parse_stream(s).value.statements.body.size, s.read
 p Prism::Pattern.new("CallNode[name: :b]").scan(Prism.parse("a.b; c").value).map(&:slice), Prism.parse("a = 'é'").value.location.end_character_offset
 p Prism.parse(__FILE__ ? "\xff".b : "", encoding: "BINARY").errors.size, Prism.lex_compat("a b").value.size
+### prism_comment_locations
+require "prism"
+p Prism.parse_comments("# x\ny #z\n  # w\n").map { [it.location.start_line, it.location.start_column, it.location.end_column, it.location.start_line_slice] }
+p Prism.parse_comments("a # b", line: 5, freeze: true).map { [it.location.start_line, it.location.frozen?] }

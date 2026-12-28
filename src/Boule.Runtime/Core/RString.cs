@@ -72,6 +72,17 @@ public sealed class RString : RShared
     /// </summary>
     bool InC => (flags & IsInC) != 0;
 
+    /// <summary>
+    /// The number of the thread where C has the address of some string and has not called anything since, or 0. In CRuby no other thread runs then.
+    /// </summary>
+    internal static volatile int Looker;
+
+    /// <summary>
+    /// C in another thread may be reading or writing these bytes, and relies on the zero after them. A string that it had long ago counts as well.
+    /// Only the holder asks this.
+    /// </summary>
+    bool IsBusyInC => InC && Looker is not 0 and var looker && looker != Environment.CurrentManagedThreadId;
+
     /// <summary>What frozen? says.</summary>
     internal bool IsFrozen => Frozen && !Locked;
 
@@ -396,14 +407,40 @@ public sealed class RString : RShared
 
     // ---- changing: each of these is one step for other threads
 
-    /// <summary>To change the fields until it is disposed. Another thread may have frozen the string since the caller looked.</summary>
+    /// <summary>
+    /// To change the fields until it is disposed. Another thread may have frozen the string since the caller looked. Waits while C in another thread works
+    /// with the bytes, as every thread does in CRuby, but not for long: C could be waiting for an Array that this thread holds.
+    /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     Holder HoldToChange()
     {
         var hold = Hold();
-        if (RT.Threads && IsFrozen)
-            Refuse(hold);
-        return hold;
+        return RT.Threads && (flags & IsInC | (Frozen ? 1 : 0)) != 0 ? HoldCarefully(hold) : hold;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    Holder HoldCarefully(Holder hold)
+    {
+        var wait = new Patience();
+        for (int tries = 0; ; tries++)
+        {
+            if (IsFrozen)
+                Refuse(hold);
+            if (tries == 1100) // about 0.1 s
+                LeaveToC();
+            if (!IsBusyInC)
+                return hold;
+            hold.Dispose();
+            wait.Once();
+            hold = Hold();
+        }
+    }
+
+    /// <summary>If C in another thread works with the bytes, it keeps them, and the string goes on with a copy. Only the holder calls this.</summary>
+    void LeaveToC()
+    {
+        if (IsBusyInC)
+            TakeBuffer(B.AsSpan().ToArray());
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -529,6 +566,7 @@ public sealed class RString : RShared
             {
                 try
                 {
+                    LeaveToC();
                     encoding = NumberOf(e);
                     Put(t.Sp);
                 }
@@ -717,16 +755,58 @@ public sealed class RString : RShared
     internal byte[] BytesInPlace()
     {
         using (Hold())
+            return ForC(L, 0);
+    }
+
+    /// <summary>
+    /// The buffer for C: with a zero after n bytes, room for more, and not shared with others, who do not get a buffer that C has. Only the holder calls this.
+    /// </summary>
+    byte[] ForC(int n, int room)
+    {
+        bool zero = n < B.Length && B[n] == 0;
+        // Looked at only once: whoever is about to look at the string can still set it at any time, and will then see that somebody has held the string.
+        // For the same reason it means nothing if C has the buffer already
+        bool shared = Shared && !(zero && Frozen) && !(InC && RT.Threads);
+        if (shared || (long)n + room >= B.Length)
         {
-            bool zero = L < B.Length && B[L] == 0;
-            // others do not get a buffer that C has. Shared can only be left over from one who was about to look when C got it
-            if (L == B.Length || Shared && !(zero && Frozen) && !(InC && RT.Threads))
-                Take([.. B.AsSpan(0, L), 0], L);
-            else if (!zero)
-                B[L] = 0;
-            if (!Frozen)
-                flags |= IsInC;
-            return B;
+            // C often adds a little many times, and looks at the string or asks for room each time
+            long size = InC ? Math.Min(Math.Max((long)n + room + 1, B.Length * 2L), Array.MaxLength) : (long)n + room + 1;
+            var bytes = new byte[checked((int)size)];
+            B.AsSpan(0, Math.Min(B.Length, bytes.Length)).CopyTo(bytes);
+            TakeBuffer(bytes);
+            zero = false;
+        }
+        if (!zero)
+            B[n] = 0;
+        L = n;
+        if (!Frozen)
+            flags |= IsInC;
+        return B;
+    }
+
+    /// <summary>
+    /// For a C extension that has just seen this buffer and length, or null: it expects them to stay as they are until it calls something, so if the string
+    /// has become shorter meanwhile, it gets them back. What others have added stays. Then this changes the string, and says what C sees now.
+    /// </summary>
+    /// <param name="length">The new length, or -1</param>
+    /// <param name="room">The least number of bytes that C can write after the end, besides the zero. -1 if nothing changes</param>
+    /// <param name="written">C has written the bytes up to the new length into its buffer</param>
+    internal void GoOnInC(ref byte[] seen, ref int seenLength, int length = -1, int room = -1, ReadOnlySpan<byte> added = default, bool written = false)
+    {
+        using (room < 0 ? Hold() : HoldToChange())
+        {
+            if (seen != null && (written ? seen != B : seenLength > L))
+            {
+                TakeBuffer(seen);
+                L = seenLength;
+                facts = 0;
+            }
+            if (!added.IsEmpty)
+                Put(added);
+            if (room >= 0)
+                facts = 0;
+            seen = ForC(length < 0 ? L : length, Math.Max(room, 0));
+            seenLength = L;
         }
     }
 
