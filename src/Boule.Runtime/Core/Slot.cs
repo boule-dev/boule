@@ -91,6 +91,30 @@ public struct Slot
             o = v.O;
     }
 
+    /// <summary>What stands for a Float here, or 0.</summary>
+    internal readonly ulong FloatCode
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => o == null && (n & 1) == 0 ? n : 0;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal static double Decode(ulong code) =>
+        code == Zero ? 0.0 : BitConverter.UInt64BitsToDouble(BitOperations.RotateRight((code >> 1) + Bias, 1));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal void Set(double x)
+    {
+        ulong rest = BitOperations.RotateLeft(BitConverter.DoubleToUInt64Bits(x), 1) - Bias;
+        if (o == null && (long)rest > (long)(Zero >> 1))
+            n = rest << 1;
+        else
+            SetOther(x);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void SetOther(double x) => Set(new Value(x));
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     void Box(Value v) => o = new Number(v);
 }

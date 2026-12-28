@@ -276,8 +276,11 @@ sealed partial class Fn
     /// <summary>Evaluates pure code. Leaves a long or double on the stack, as asked for.</summary>
     /// <param name="exactly">An Integer must not become a Float.</param>
     /// <param name="precisely">Nor must it if that would round it.</param>
-    void Plain(Node n, Known want, bool exactly, bool precisely = false)
+    /// <param name="other">Instead of exactly: only this and the other operand must not both be an Integer.</param>
+    void Plain(Node n, Known want, bool exactly, bool precisely = false, OtherOperand? other = null)
     {
+        if (want == Known.Float && !precisely && FloatInSlot(TypePlan.Bare(n), exactly, other))
+            return;
         var got = Pure(n, want);
         if (got == want)
             return;
@@ -294,6 +297,12 @@ sealed partial class Fn
             return;
         }
         var v = Keep(Known.Any);
+        if (other is { } either)
+        {
+            NumberOf(v, either);
+            Release(v);
+            return;
+        }
         if (precisely && !exactly)
         {
             var fine = g.DefineLabel();
@@ -313,6 +322,35 @@ sealed partial class Fn
         L(v);
         Unwrap(want);
         Release(v);
+    }
+
+    /// <param name="Integer">Is set to 1 if the first operand is an Integer.</param>
+    /// <param name="IsSecond">Whether this is the second.</param>
+    readonly record struct OtherOperand(LocalBuilder Integer, bool IsSecond);
+
+    /// <summary>Makes a double of a Float or Integer. Leaves if both operands are Integers, whose result would be another.</summary>
+    void NumberOf(LocalBuilder v, OtherOperand other)
+    {
+        var isFloat = g.DefineLabel();
+        L(v);
+        R("HoldsFloat");
+        g.Emit(Brtrue, isFloat);
+        L(v);
+        R("HoldsNumber");
+        g.Emit(Brfalse, Exit(place));
+        if (other.IsSecond)
+        {
+            L(other.Integer);
+            g.Emit(Brtrue, Exit(place));
+        }
+        else
+        {
+            I(1);
+            St(other.Integer);
+        }
+        g.MarkLabel(isFloat);
+        L(v);
+        R("FloatOf");
     }
 
     /// <summary>Leaves if an Integer is so large that a double may not be exact.</summary>
@@ -355,6 +393,18 @@ sealed partial class Fn
                 L(typed.Locals[v].Value);
                 return v.Type;
         }
+        if (C.ReadsOf(n) is { } owner)
+        {
+            var (r, i) = SlotOf((CallNode)n, owner);
+            L(r);
+            L(i);
+            R("ReadSlot");
+            Release(i);
+            Release(r);
+            return Known.Any;
+        }
+        if (Attributes.SquareRoot(n) is { } square)
+            return SquareRoot((CallNode)n, square);
         if (TypePlan.Negated(n) is { } positive)
             return Negative(positive);
         if (TypePlan.Binary(n) is not var (left, op, right))
@@ -378,10 +428,19 @@ sealed partial class Fn
         bool exactly = plan.TypeOf(left, s) == Known.Any && plan.TypeOf(right, s) == Known.Any;
         // Ruby compares an Integer and a Float exactly
         bool precisely = result == Known.Boolean && type == Known.Float && !IsPreciseLiteral(left) && !IsPreciseLiteral(right);
-        Plain(left, type, exactly, precisely);
+        LocalBuilder integer = null;
+        if (exactly && !precisely && type == Known.Float)
+        {
+            integer = Spare(typeof(int));
+            I(0);
+            St(integer);
+        }
+        Plain(left, type, exactly, precisely, integer != null ? new(integer, false) : null);
         var a = Keep(type);
-        Plain(right, type, exactly, precisely);
+        Plain(right, type, exactly, precisely, integer != null ? new(integer, true) : null);
         var b = Keep(type);
+        if (integer != null)
+            Release(integer);
         if (result == Known.Integer && op is "+" or "-" or "*" or "/" or "%" or ">>")
         {
             L(a);
@@ -523,6 +582,8 @@ sealed partial class Fn
             return false;
         if (n is MultiWriteNode multi && TypePlan.Parallel(multi) is var (targets, values))
             return TypedAssignment(n, targets, values);
+        if (C.ChangeOf(n) is { } change)
+            return TypedChange(n, change);
         if (TypePlan.StoreOf(n) is not { } store)
             return false;
         var variables = store.Targets.Select(t => TypedVariable(t.Name, t.Depth)).ToArray();
