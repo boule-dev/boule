@@ -1,10 +1,10 @@
 $ boule app.rb
-warning: Gemfile.lock has versions that Boule cannot use: date 3.7.1 (Boule uses its own 3.5.1).
-3.5.1
+warning: Gemfile.lock has versions that Boule cannot use: strscan 3.2.1 (Boule uses its own 3.1.6).
+3.1.6
 
 $ boule -W0 app.rb
-3.5.1
+3.1.6
 
 $ boule app.rb
-3.5.1
+3.1.6
 

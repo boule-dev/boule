@@ -50,11 +50,12 @@ As with all [libraries that Boule has](status/standard-library.md), `require` al
 
 | Gem | A newer version |
 |---|---|
-| `psych`, `bigdecimal`, `fiddle` | is used, together with the C# that Boule has in place of its C code. It takes longer to start, because its Ruby files are not compiled in advance |
+| `psych`, `bigdecimal`, `fiddle`, `digest`, `zlib`, `etc`, `io-wait` | is used, together with the C# that Boule has in place of its C code. It takes longer to start, because its Ruby files are not compiled in advance |
 | `io-console` | is Boule's C# with the methods that version 0.9 added |
-| `json` | is used if its C files are compiled for Boule, which `boule gem install` and `boule bundle install` do |
+| `json`, `date`, `stringio` | is used if its C files are compiled for Boule, which `boule gem install` and `boule bundle install` do |
 | `pathname`, `set` | can be activated, but as in CRuby 4.0, `Set` and most of `Pathname` are part of Ruby itself and stay the same |
-| `date`, `prism` and the others with C code that Boule has in C# | is not used, only Boule's own works |
+| `strscan`, `openssl`, `prism` and the others with C code that Boule has in C# | is not used, only Boule's own works |
 
-A newer `json` has what is new in that version, but takes 1.2 to 4.5 times as long for most things as Boule's own, and starts about 0.3 s later. Boule's own is used, with a warning, without clang and in a .NET program that embeds
+They have what is new in that version, but are slower than Boule's own: `json` takes 1.2 to 4.5 times as long for most things and starts about 0.3 s later, `date` and `stringio` take
+2 to 10 times as long. Boule's own is used, with a warning, without clang and in a .NET program that embeds
 Ruby. It is also used in `bundle exec boule -rjson`, since `-r` on the command line comes before Bundler, and there CRuby already takes the installed gem.

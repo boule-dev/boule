@@ -250,4 +250,5 @@ TEXTS.each do |s|
   [s.encoding, "UTF-8", "UTF-16LE", "UTF-32LE"].each { |e| t([s, e]) { T.cstr_frozen(s.dup, e).b } if s.bytesize % 4 == 0 }
 end
 [-1, 0, 3, 2**62, 2**63 - 1].each { |n| t(n) { T.new_array(n) } }
+["%f", "%.3g", "%+e", "% f", "%8f", "%-8f|", "%08f", "%+08.2f", "%-+8f|", "%-08f|", "%200f"].product([1.5, -0.0, 1.0 / 0, -1.0 / 0, 0.0 / 0]).each { |f, x| t([f, x]) { T.formats_float(f, x) } }
 t { [TEXTS_TEST, Object.const_defined?(:TEXTS_TEST)] }

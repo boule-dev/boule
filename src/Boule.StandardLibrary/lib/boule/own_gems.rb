@@ -6,10 +6,10 @@ module Boule
   # fits newer ones, too, but older gems have more in C or need an older Ruby. With `:compiled`, they win over those, and over newer ones whose
   # own C files are not compiled for Boule.
   WINNERS = {
-    "bigdecimal" => :older, "date" => true, "digest" => :older, "error_highlight" => true, "etc" => :older, "fcntl" => true,
+    "bigdecimal" => :older, "date" => :compiled, "digest" => :older, "error_highlight" => true, "etc" => :older, "fcntl" => true,
     "ffi" => true, "fiddle" => :older,
     "io-console" => :older, "io-nonblock" => true, "io-wait" => :older, "json" => :compiled, "openssl" => true,
-    "pathname" => :older, "prism" => true, "psych" => :older, "set" => :older, "stringio" => true, "strscan" => true,
+    "pathname" => :older, "prism" => true, "psych" => :older, "set" => :older, "stringio" => :compiled, "strscan" => true,
     "zlib" => :older
   }.freeze
   private_constant :WINNERS

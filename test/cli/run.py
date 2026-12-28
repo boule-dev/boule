@@ -11,9 +11,9 @@ FILES = {
     "d/lib1.rb": "puts :lib; $lib = 1\n",
     "in": "a b c\nd e f\n",
     "a.rb": "p $0, ARGV, __FILE__\n",
-    "s.rb": "p DATA.read, $0, __FILE__, __dir__\n__END__\nzz\n",
+    "s.rb": "p DATA.class, DATA.read, $0, __FILE__, __dir__\n__END__\nzz\n",
     "w.rb": "#!/usr/bin/env ruby -w -Id\np $VERBOSE\nrequire 'lib1'\n",
-    "x.rb": "junk\n#!/usr/bin/ruby -w\np __LINE__, $VERBOSE, DATA.read\n__END__\nd\n",
+    "x.rb": "junk\n#!/usr/bin/ruby -w\np __LINE__, $VERBOSE, DATA.class, DATA.pos, DATA.read\n__END__\nd\n",
     "sh.rb": "#!/bin/sh\nexec ruby -x \"$0\"\n#!ruby\np __LINE__\n",
     "none.rb": "#!/bin/sh\necho\n",
     "bad.rb": "def (\n",
@@ -80,6 +80,8 @@ d
 -c a.rb
 -r./d/lib1 -c a.rb
 -x x.rb
+link.rb
+/dev/stdin < s.rb
 sh.rb
 none.rb
 w.rb
@@ -194,6 +196,7 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
         (folder / name).parent.mkdir(exist_ok=True)
         (folder / name).write_text(text)
         (folder / name).chmod(0o755)
+    (folder / "link.rb").symlink_to("s.rb")
     failed = 0
     for line, want, got in pool.map(lambda c: (c, run(ruby, c, folder), run(boule, c, folder)), COMMANDS):
         if want != got:

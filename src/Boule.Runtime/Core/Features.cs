@@ -125,7 +125,7 @@ public static partial class RT
         library.GetType("Boule.StandardLibrary." + name, true).GetMethod("Define").CreateDelegate<Action>()();
     }
 
-    /// <summary>Sets DATA for a main program with __END__. In CRuby this is a File.</summary>
+    /// <summary>Sets DATA for a main program with __END__. It is a File, or a StringIO if the program does not come from one that is still there.</summary>
     /// <param name="end">Where __END__ is.</param>
     public static void DefineData(byte[] source, int end)
     {
@@ -136,14 +136,42 @@ public static partial class RT
             CObject.K["DATA"] = GvGet("$stdin");
             return;
         }
+        int line = source.AsSpan(end).IndexOf((byte)'\n');
+        int left = line < 0 ? 0 : source.Length - (end + line + 1);
+        var name = new RString(Backtrace.MainFile);
+        if (Truthy(Send(CObject.K["File"], "file?", name)) && EndsWith(Backtrace.MainFile, source.AsSpan(end))) // not a pipe, which has been read
+        {
+            var file = Send(CObject.K["File"], "open", name);
+            Send(file, "pos=", ToLong(Send(file, "size")) - left); // with -x, the source is not all of the file
+            CObject.K["DATA"] = file;
+            return;
+        }
         if (OperatingSystem.IsWindows())
             source = [.. source.AsSpan(0, end), .. WithoutReturns(source.AsSpan(end))];
         Require(Nil, null, [new RString("stringio")]);
-        int line = source.AsSpan(end).IndexOf((byte)'\n');
+        line = source.AsSpan(end).IndexOf((byte)'\n');
         var text = Frozen(new RString(source) { Enc = (REnc)Send(CEncoding, "default_external").O });
         var data = Send(CObject.K["StringIO"], "new", text);
         Send(data, "pos=", (long)(line < 0 ? source.Length : end + line + 1));
         CObject.K["DATA"] = data;
+
+        static bool EndsWith(string path, ReadOnlySpan<byte> end)
+        {
+            try
+            {
+                using var file = System.IO.File.OpenRead(path);
+                if (file.Length < end.Length)
+                    return false;
+                file.Seek(-end.Length, SeekOrigin.End);
+                var last = new byte[end.Length];
+                file.ReadExactly(last);
+                return end.SequenceEqual(last);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+        }
     }
 
     /// <summary>Puts directories in front of $LOAD_PATH.</summary>
