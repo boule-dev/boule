@@ -8,7 +8,7 @@ module Boule
   WINNERS = {
     "bigdecimal" => :older, "date" => :compiled, "digest" => :older, "error_highlight" => true, "etc" => :older, "fcntl" => true,
     "ffi" => true, "fiddle" => :older,
-    "io-console" => :older, "io-nonblock" => true, "io-wait" => :older, "json" => :compiled, "openssl" => true,
+    "io-console" => :older, "io-nonblock" => true, "io-wait" => :older, "json" => :compiled, "openssl" => :compiled,
     "pathname" => :older, "prism" => true, "psych" => :older, "set" => :older, "stringio" => :compiled, "strscan" => :older,
     "zlib" => :older
   }.freeze

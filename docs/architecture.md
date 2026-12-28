@@ -644,13 +644,14 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   function pointers. Extensions number their functions separately, so C# calls them through `boule_call_method` and the like of the same extension.
 - **`c/include`** comes before CRuby's headers and includes them. It replaces the macros that read `struct RString` and `struct RArray`. `RSTRING_PTR` is the place of
   the bytes in .NET, so C can write there. `RARRAY_CONST_PTR` is a copy that lives until the call returns, and is brought up to date each time that C asks for it in the
-  same call: what C writes there is lost.
+  same call: what C writes there is lost. An `rb_io_t` is the IO itself, only good for passing on: C code that reads its fields does not compile, instead of reading what is not there.
 - **A function that can run Ruby code** does so in an `Outside`, which releases the lock and tells `Handles`. It converts VALUEs before and after, not in there, since
   another thread can be in C meanwhile.
 - **C without the lock** (`rb_nogvl`, `rb_thread_call_without_gvl`, `ApiThreads.cs`). The function runs in C between `boule_wait_begin` and `boule_wait_end`, so no frame of C# is around it. `Waiting` holds the
   function that ends it, and `ThreadObj.EndOfWait` calls that when another thread wants something from this one. This happens under a lock, since the data of C is gone when the wait has ended.
   `RUBY_UBF_IO` sends a signal every 10 ms until the call returns, as CRuby does. `rb_thread_check_ints` also lets others have the lock of the extensions: C code can loop with it for a long time.
-- **Extensions that are machine code** (`NativeExtension`) are for gems that need libraries of the system or C++: Rilica can use neither.
+- **Extensions that are machine code** (`NativeExtension`) are for gems that need libraries of the system or C++: Rilica can use neither. .NET's OpenSSL is loaded before the first of them, because only one
+  libssl of a name can be in a process, and .NET ends the process if it gets one that does not suit it.
   The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
   - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so
     an extension stays usable as long as the functions that it knows are there. **Run the script after adding a function to `Api`.**
@@ -780,7 +781,7 @@ On Windows the same code runs, and `SystemCalls` sends its calls to `WindowsCall
 - Paths: `\` separates names as well as `/`, and what Ruby gives out has `/`. `Expand` does not use .NET's `GetFullPath`, which renames devices and takes away dots.
 - The number that ends a killed program is all that is left, so `Process::Status#signaled?` is false.
 
-`openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in `lib/boule/openssl`, `OpenSsl.cs` (certificates), `Keys.cs`, `Ciphers.cs` and `Tls.cs`.
+Boule's own `openssl` is CRuby's own Ruby files on `openssl.so.rb`, the files in `lib/boule/openssl`, `OpenSsl.cs` (certificates), `Keys.cs`, `Ciphers.cs` and `Tls.cs`.
 
 - Certificates and keys are DER in Ruby, read with the ASN.1 of `asn1.rb`. .NET gets the DER for each operation, so there is nothing to close.
 - A certificate, request or CRL keeps the DER it was read from until a field changes. Then `certificates.rb` puts it together from its fields again, in the same

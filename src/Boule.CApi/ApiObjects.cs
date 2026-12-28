@@ -86,11 +86,13 @@ public static unsafe partial class Api
 
     public static long rb_obj_is_kind_of(long v, long c) => Bool(ClassOf(ToRuby(v)).Is(Module(c)));
 
+    public static long rb_obj_is_instance_of(long v, long c) => Bool(ClassOf(ToRuby(v)).Real() == Module(c));
+
     public static void boule_define(long module, long name, long function, int arity, int visibility)
     {
         var c = Module(module);
         var n = Text(name);
-        var method = new CMethod(Handles.Code, (nint)function, arity, n) { V = (visibility & 3) switch { 0 => Vis.Public, 1 => Vis.Private, _ => Vis.Protected }, Arity = arity, Cast = (visibility & 4) != 0 }.Marked();
+        var method = new CMethod(Handles.Code, (nint)function, arity, n) { V = (visibility & 3) switch { 0 => Vis.Public, 1 => Vis.Private, _ => Vis.Protected }, Arity = arity, Cast = (visibility & 4) != 0, Unimplemented = (visibility & 8) != 0 }.Marked();
         using var _ = new Outside(); // method_added
         Def(c, n, method);
         Tell(c, n, "added");
@@ -434,6 +436,9 @@ public static unsafe partial class Api
 
     /// <summary>The Symbol if there is one of that name already.</summary>
     public static long boule_known_symbol(long s) => RSymbol.Known(NameText.Name(String(s))) is { } known ? ToC(known) : ToC(Nil);
+
+    /// <summary>Whether a dfree runs, which must not use Ruby objects.</summary>
+    public static int rb_during_gc() => Handles.Frees ? 1 : 0;
 
     public static void rb_gc_adjust_memory_usage(long n) => NativeMemoryUse.Adjust(n);
 

@@ -30,6 +30,17 @@ public static partial class RT
         return stream as IoFile ?? new IoFile(stream, ((StandardStream)stream).Name) { Sync = true, Ends = OperatingSystem.IsWindows() ? LineEnds.Returns : LineEnds.Same };
     }
 
+    /// <summary>For C: raises an error if an IO is closed, or not open for what is about to be done.</summary>
+    internal static void CheckFile(Value v, bool reads, bool writes)
+    {
+        var file = FileOf(v);
+        file.CheckOpen();
+        if (reads)
+            file.CheckReadable();
+        if (writes)
+            file.CheckWritable();
+    }
+
     static void Keep(Value v, IoFile file)
     {
         ((IoObj)v.O).Stream = file;

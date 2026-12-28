@@ -233,6 +233,41 @@ public static unsafe partial class Api
         return bytes;
     }
 
+    /// <summary>
+    /// Writes a number as words. Returns its sign, as 2 or -2 if it does not fit. The flags are those of INTEGER_PACK_*; in each word, the highest bits, as
+    /// many as `nails` says, stay 0.
+    /// </summary>
+    public static int rb_integer_pack(long v, long words, long count, long size, long nails, int flags)
+    {
+        const int mostWordFirst = 1,
+            mostByteFirst = 0x10,
+            twosComplement = 0x80;
+        var number = ToRuby(v);
+        using (new Outside())
+            number = ToInteger(number);
+        var n = Number(number);
+        int sign = n.Sign,
+            used = checked((int)(size * 8 - nails));
+        var limit = System.Numerics.BigInteger.One << checked((int)(count * used));
+        bool complement = (flags & twosComplement) != 0,
+            fits = complement && sign < 0 ? n >= -limit : System.Numerics.BigInteger.Abs(n) < limit;
+        var rest = complement ? n & (limit - 1) : System.Numerics.BigInteger.Abs(n) & (limit - 1);
+        bool bigEndian = (flags & mostByteFirst) != 0;
+        if (nails == 0 && size == 1 || count == 1)
+            (count, size, used, bigEndian) = (1, size * count, 0, count == 1 ? bigEndian : (flags & mostWordFirst) != 0);
+        var mask = used == 0 ? limit - 1 : (System.Numerics.BigInteger.One << used) - 1;
+        for (long i = 0; i < count; i++)
+        {
+            var word = new Span<byte>((byte*)words + ((flags & mostWordFirst) != 0 ? count - 1 - i : i) * size, (int)size);
+            word.Clear();
+            var part = rest & mask;
+            var bytes = word[(bigEndian ? (int)size - part.GetByteCount(true) : 0)..];
+            part.TryWriteBytes(bytes, out _, true, bigEndian);
+            rest >>= used;
+        }
+        return fits ? sign : 2 * sign;
+    }
+
     /// <summary>For numbers that are at least 0.</summary>
     public static long rb_int_positive_pow(long x, long n) => ToC(Big(System.Numerics.BigInteger.Pow(x, checked((int)n))));
 
