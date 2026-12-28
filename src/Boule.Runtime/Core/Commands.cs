@@ -15,6 +15,9 @@ public static partial class RT
         public int Pid, // only Marshal.load changes these later
             Raw; // what waitpid gives
 
+        /// <summary>Why there is none, if the pid is -1.</summary>
+        public int Error { get; init; }
+
         public StatusObj(int pid, int raw)
             : this(CStatus) => (Pid, Raw, Frozen) = (pid, raw, true);
 
@@ -63,8 +66,8 @@ public static partial class RT
         Undefine(Sing(CStatus), "new");
         DA(Sing(CStatus), "wait", 0, 2, (s, b, a) =>
         {
-            var (pid, status, _) = WaitFor(a.Length > 0 ? ToInt(a[0]) : -1, a.Length > 1 ? ToInt(a[1]) : 0);
-            return pid == 0 ? Nil : new StatusObj(pid, status);
+            var (pid, status, error) = WaitFor(a.Length > 0 ? ToInt(a[0]) : -1, a.Length > 1 ? ToInt(a[1]) : 0);
+            return pid == 0 ? Nil : new StatusObj(pid, status) { Error = error };
         });
 
         void Everywhere(string name, FN f)
@@ -190,11 +193,18 @@ public static partial class RT
     /// <summary>Waits for a process and sets $?. The pid is 0 if there is nothing yet.</summary>
     static int Wait(Value[] a)
     {
-        var (pid, status, error) = WaitFor(a.Length > 0 ? ToInt(a[0]) : -1, a.Length > 1 && !a[1].IsNil ? (int)ToUInt(a[1]) : 0);
+        var (wanted, flags) = WhatToWaitFor(a);
+        var (pid, status, error) = WaitFor(wanted, flags);
         if (pid < 0)
             throw SystemError(error, "");
         lastStatus = pid > 0 ? new StatusObj(pid, status) : null;
         return pid;
+    }
+
+    static (int Pid, int Flags) WhatToWaitFor(Value[] a)
+    {
+        CheckCount(a, 0, 2);
+        return (a.Length > 0 ? ToInt(a[0]) : -1, a.Length > 1 && !a[1].IsNil ? (int)ToUInt(a[1]) : 0);
     }
 
     static void DefineWaiting(RClass p)
@@ -260,15 +270,35 @@ public static partial class RT
 
     static Value RunAndWait(Value[] a)
     {
-        using var launch = Launch.Of(a, true, mayRaise: true);
-        lastStatus = null;
-        var outcome = Start(launch);
-        bool raises = launch.Raises == true;
-        if (outcome.Pid < 0)
-            return raises ? throw SystemError(outcome.Error, "- " + launch.Name) : Nil;
-        Wait([(long)outcome.Pid]);
+        using var launch = StartToWait(a, out int pid);
+        if (pid < 0)
+            return Nil;
+        Wait([(long)pid]);
+        return HowItEnded(launch);
+    }
+
+    /// <summary>Starts the program of Kernel#system.</summary>
+    static Launch StartToWait(Value[] a, out int pid)
+    {
+        var launch = Launch.Of(a, true, mayRaise: true);
+        try
+        {
+            lastStatus = null;
+            var outcome = Start(launch);
+            pid = outcome.Pid;
+            return pid >= 0 || launch.Raises != true ? launch : throw SystemError(outcome.Error, "- " + launch.Name);
+        }
+        catch
+        {
+            launch.Dispose();
+            throw;
+        }
+    }
+
+    static Value HowItEnded(Launch launch)
+    {
         var status = (StatusObj)lastStatus;
-        return status.Raw == 0 || (raises ? throw Err(CRuntimeError, $"Command failed with{status.Text}: {launch.Name}") : false);
+        return status.Raw == 0 || (launch.Raises == true ? throw Err(CRuntimeError, $"Command failed with{status.Text}: {launch.Name}") : false);
     }
 
     static Value Exec(Value[] a)

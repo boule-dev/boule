@@ -186,10 +186,14 @@ public static partial class RT
     }
 
     /// <summary>Waits for one IO. Returns the events that have come, or 0 if the time is over.</summary>
-    internal static int WaitForIo(Value io, int events, Value limit)
+    /// <param name="raises">Whether the end of the time is an error.</param>
+    internal static int WaitForIo(Value io, int events, Value limit, bool raises = false)
     {
-        long end = limit.IsNil ? ThreadObj.Never : ThreadObj.In(Interval(limit));
+        double seconds = limit.IsNil ? double.PositiveInfinity : Interval(limit);
         var file = OpenFileOf(io);
+        if (WouldWait.Current is { } attempt && attempt.File == file)
+            throw new WouldWait(events) { Limit = limit, Raises = raises };
+        long end = ThreadObj.In(seconds);
         using var wait = new IoWait();
         if (file.Sink == file.Inner || (events & IoWait.Writable) == 0)
             wait.Add(file, HandleOf(file.Inner), events);
@@ -199,7 +203,7 @@ public static partial class RT
             if (events != IoWait.Writable)
                 wait.Add(file, HandleOf(file.Inner), events & ~IoWait.Writable);
         }
-        return !wait.Wait(end) ? 0 : wait.Seen(0) | (wait.Count > 1 ? wait.Seen(1) : 0);
+        return !wait.Wait(end) ? raises ? throw IoFile.TimedOut() : 0 : wait.Seen(0) | (wait.Count > 1 ? wait.Seen(1) : 0);
     }
 
     static int WaitMode(RSymbol mode) =>

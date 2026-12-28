@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs every snippet in cases.txt and cases/*.txt on Boule and on the reference Ruby and compares output line by line.
 New ones go in a file for their subject, such as cases/range.txt, so that branches do not all change the end of cases.txt. Each needs a name of its own.
+Code that all snippets of a file need goes in its first one, which is named "before each".
 Snippets named uncaught* or stderr* must also write the same to standard error.
 Those named debug* run with --debug.
 Those named full_stdout* or full_stderr* run with that stream on a full disk (/dev/full, which macOS does not have), and the other one is compared.

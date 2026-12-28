@@ -357,7 +357,11 @@ public sealed class IoFile : Stream
             throw RT.IoError("not opened for reading");
         if (Volatile.Read(ref pending) > 0)
             using (Hold(writing))
+            {
+                AwaitTurn();
                 WritePending();
+            }
+        searcher = null;
     }
 
     void CheckReadsBytes()
@@ -384,6 +388,9 @@ public sealed class IoFile : Stream
             throw RT.IoError("not opened for writing");
     }
 
+    /// <summary>Whether a Fiber is about to close this, and only lets those go first that wait for it.</summary>
+    internal volatile bool Leaving;
+
     /// <summary>Threads that wait for input or to write get an error.</summary>
     public override void Close()
     {
@@ -392,6 +399,8 @@ public sealed class IoFile : Stream
         Wake(inner);
         Wake(sink);
         IoWait.Wake(this);
+        if (!Leaving)
+            RT.InterruptFibers(this);
         if (!TryEnter(reading, ref readWaits, inner))
         {
             CloseLater();
@@ -447,6 +456,7 @@ public sealed class IoFile : Stream
                     foreach (var stream in old)
                         (stream as UnixStream)?.Resume();
                 }
+                searcher = null;
                 raw.Clear();
                 text.Clear();
                 origin.Clear();
@@ -639,7 +649,7 @@ public sealed class IoFile : Stream
         {
             if (!Seekable)
                 RT.Out.TryFlush(); // the question that this waits for an answer to
-            n = inner.Read(to);
+            n = WouldWait.Current is { Reads: true } attempt && attempt.File == this ? attempt.Read(to) : inner.Read(to);
         }
         catch (TimeoutException)
         {
@@ -881,20 +891,69 @@ public sealed class IoFile : Stream
             }
             return Text(text.Take(text.Count));
         }
-        long left = 0;
-        if (Seekable)
-            left = Math.Max(0, inner.Length - inner.Position);
-        // one more than there is, so that the last read finds the end
-        var bytes = new byte[left < 1024 ? raw.Count + 1024 : Math.Min(Array.MaxLength, raw.Count + left + 1)];
-        int length = raw.Count;
-        raw.Unread.CopyTo(bytes);
-        raw.Clear();
-        while (ReadInner(bytes.AsSpan(length), "io_fread") is > 0 and var n)
-            if ((length += n) == Array.MaxLength)
-                throw RT.Err(RT.CNoMem, "failed to allocate memory");
-            else if (length == bytes.Length)
-                Array.Resize(ref bytes, (int)Math.Min(Array.MaxLength, bytes.Length * 2L));
+        var (bytes, length) = TakeKept() is { } kept ? (kept.Bytes, kept.Length) : (null, 0);
+        if (bytes == null)
+        {
+            long left = 0;
+            if (Seekable)
+                left = Math.Max(0, inner.Length - inner.Position);
+            // one more than there is, so that the last read finds the end
+            bytes = new byte[left < 1024 ? raw.Count + 1024 : Math.Min(Array.MaxLength, raw.Count + left + 1)];
+        }
+        ReadOn(ref bytes, ref length, Array.MaxLength);
         return Text(bytes.Length > length * 2L ? bytes[..length] : bytes, length);
+    }
+
+    /// <summary>What this run of a method goes on with, if a scheduler has waited since the last one.</summary>
+    WouldWait.Read TakeKept()
+    {
+        if (WouldWait.Current is not { Partial: { } kept } attempt || attempt.File != this)
+            return null;
+        attempt.Partial = null;
+        return kept;
+    }
+
+    /// <summary>Reads until there are as many bytes as wanted, or to the end.</summary>
+    void ReadOn(ref byte[] bytes, ref int length, long wanted)
+    {
+        try
+        {
+            while (length < wanted)
+            {
+                if (length == bytes.Length)
+                    Array.Resize(ref bytes, (int)Math.Min(Math.Min(wanted, Array.MaxLength), Math.Max(1024, bytes.Length * 2L)));
+                var room = bytes.AsSpan(length, (int)Math.Min(bytes.Length, wanted) - length);
+                int n = raw.Count > 0 ? Math.Min(room.Length, raw.Count) : 0;
+                if (n > 0) // from somebody who has read since, or put it back
+                    raw.Take(n).CopyTo(room);
+                else if ((n = ReadInner(room, "io_fread")) == 0)
+                    return;
+                if ((length += n) == Array.MaxLength)
+                    throw RT.Err(RT.CNoMem, "failed to allocate memory");
+            }
+        }
+        catch (WouldWait)
+        {
+            // copying it back into the buffer for each wait would take quadratic time
+            WouldWait.Current.Partial = new() { Bytes = bytes, Length = length };
+            throw;
+        }
+    }
+
+    /// <summary>Keeps bytes that a scheduler has read and the method did not need: it can want fewer when it runs again.</summary>
+    internal void Keep(byte[] read)
+    {
+        using (Hold(reading))
+            if (!IsClosed)
+                raw.Add(read);
+    }
+
+    /// <summary>Gives back what a method has read that does not end.</summary>
+    internal void PutBack(WouldWait.Read read)
+    {
+        using (Hold(reading))
+            if (!IsClosed)
+                raw.PutBack(read.Bytes.AsSpan(0, read.Length));
     }
 
     /// <summary>That many bytes, or fewer at the end.</summary>
@@ -903,24 +962,31 @@ public sealed class IoFile : Stream
         using (Hold(reading))
         {
             CheckReadsBytes();
-            var all = new MemoryStream();
             if (text.Count > 0) // from ungetc
             {
+                var all = new MemoryStream();
                 all.Write(text.Take((int)Math.Min(count, text.Count - made)));
                 if (all.Length == count)
                     return all.ToArray();
                 Unconvert();
                 count -= all.Length;
-                all.Write(ReadBytes(count));
+                try
+                {
+                    all.Write(ReadBytes(count));
+                }
+                catch (WouldWait)
+                {
+                    text.PutBack(all.ToArray());
+                    throw;
+                }
                 return all.ToArray();
             }
-            if (count <= raw.Count)
+            var kept = TakeKept();
+            if (kept == null && count <= raw.Count)
                 return raw.Take((int)count);
-            all.Write(raw.Take(raw.Count));
-            var part = new byte[Math.Min(count - all.Length, 1 << 20)];
-            while (count > all.Length && ReadInner(part.AsSpan(0, (int)Math.Min(part.Length, count - all.Length)), "io_fread") is > 0 and var n)
-                all.Write(part, 0, n);
-            return all.ToArray();
+            kept ??= new() { Bytes = new byte[Math.Min(count, Math.Max(raw.Count, 1 << 20))] };
+            ReadOn(ref kept.Bytes, ref kept.Length, count);
+            return kept.Bytes.Length == kept.Length ? kept.Bytes : kept.Bytes[..kept.Length];
         }
     }
 
@@ -1054,11 +1120,17 @@ public sealed class IoFile : Stream
         }
     }
 
+    // How far a method that a scheduler lets wait has looked for the end of the line. Null after anybody else has read
+    WouldWait.Attempt searcher;
+    int searchedBefore;
+
     /// <summary>The next line, or null. As CRuby's rb_io_getline_0.</summary>
     internal RString NextLine(RT.LineRule rule)
     {
         using (Hold(reading))
         {
+            var attempt = WouldWait.Current;
+            int searched = attempt != null && searcher == attempt ? searchedBefore : 0;
             CheckReads();
             var enc = ReadEncoding;
             if (rule.Limit == 0)
@@ -1082,8 +1154,7 @@ public sealed class IoFile : Stream
                 Skip(newline);
 
             var input = Input;
-            int searched = 0,
-                trapped = Trapped;
+            int trapped = Trapped;
             while (true)
             {
                 if (trapped != Trapped)
@@ -1101,7 +1172,7 @@ public sealed class IoFile : Stream
                         continue;
                     var part = Text(input.Take(cut)); // does not count as a line
                     if (paragraphs)
-                        Skip(newline);
+                        SkipAfter(part.Sp, newline);
                     return part;
                 }
                 if (at >= 0)
@@ -1114,14 +1185,18 @@ public sealed class IoFile : Stream
                             length--;
                     }
                     var line = Text(input.B.AsSpan(input.Start, length).ToArray());
-                    input.Start += end;
                     if (paragraphs)
-                        Skip(newline);
+                        SkipAfter(input.Take(end), newline);
+                    else
+                        input.Start += end;
                     Line++;
                     return line;
                 }
                 searched = Math.Max(0, unread.Length - separator.Length + 1);
-                if (More())
+                (searcher, searchedBefore) = (attempt, searched); // for the next run, if this has to wait
+                bool more = More();
+                searcher = null;
+                if (more)
                     continue;
                 if (input.Count == 0)
                     return null;
@@ -1148,6 +1223,20 @@ public sealed class IoFile : Stream
             from = at + 1;
         }
         return -1;
+    }
+
+    /// <summary>Skips the empty lines after a paragraph, which goes back if a scheduler has to wait for the rest.</summary>
+    void SkipAfter(ReadOnlySpan<byte> paragraph, ReadOnlySpan<byte> newline)
+    {
+        try
+        {
+            Skip(newline);
+        }
+        catch (WouldWait)
+        {
+            Input.PutBack(paragraph);
+            throw;
+        }
     }
 
     void Skip(ReadOnlySpan<byte> newline)
@@ -1185,7 +1274,8 @@ public sealed class IoFile : Stream
         readonly IoFile file;
         readonly bool both;
 
-        public Writer(IoFile file)
+        /// <param name="inTurn">Whether this waits for a Fiber that is in the middle of a write.</param>
+        public Writer(IoFile file, bool inTurn = true)
         {
             file.CheckWritable();
             this.file = file;
@@ -1204,6 +1294,8 @@ public sealed class IoFile : Stream
             }
             try
             {
+                if (inTurn)
+                    file.AwaitTurn();
                 file.CheckWritable();
                 if (both)
                     file.Rewind();
@@ -1224,10 +1316,17 @@ public sealed class IoFile : Stream
     }
 
     /// <param name="once">Not more than the system takes at once.</param>
+    /// <param name="buffered">Whether the bytes come from the buffer, and go back there if they cannot be written.</param>
     /// <returns>How much was written.</returns>
-    int WriteInner(ReadOnlySpan<byte> bytes, string where = "rb_sys_fail_on_write", bool once = false)
+    int WriteInner(ReadOnlySpan<byte> bytes, string where = "rb_sys_fail_on_write", bool once = false, bool buffered = false)
     {
         int n = bytes.Length;
+        var attempt = WouldWait.Current;
+        if (attempt != null && (attempt.Writes || attempt.RestOf(this) != null || turns is { Owned: false } others && (others.Locked || others.Awaited)))
+        {
+            attempt.Leave(this, bytes, buffered);
+            return n;
+        }
         var to = sink; // the handler of a signal may call close_write meanwhile
         Volatile.Write(ref writeWaits, true);
         try
@@ -1243,6 +1342,10 @@ public sealed class IoFile : Stream
                     to.Seek(0, SeekOrigin.End);
                     to.Write(bytes);
                 }
+        }
+        catch (WouldWait) when (to is UnixStream { Written: var written } && !(once && written == 0))
+        {
+            attempt.Leave(this, bytes[written..], buffered);
         }
         catch (TimeoutException)
         {
@@ -1264,6 +1367,82 @@ public sealed class IoFile : Stream
         return n;
     }
 
+    /// <summary>A Fiber has this from the moment when its write has to wait for the scheduler until all of it is written.</summary>
+    internal MutexObj Turns => turns ?? Interlocked.CompareExchange(ref turns, new(RT.CMutex) { InOrder = true }, null) ?? turns;
+
+    MutexObj turns;
+
+    /// <summary>
+    /// Waits, in a thread that has no scheduler, while a Fiber is in the middle of a write. The caller has the lock on writing. If the Fiber is one
+    /// of the same thread, it cannot go on meanwhile, so nothing waits for it. Those in line go first, as they can have older lines from the
+    /// buffer, but not for ever.
+    /// </summary>
+    void AwaitTurn()
+    {
+        for (int turn = 0; turns is { Owned: false } busy && WouldWait.Current == null && ThreadObj.Known is { Traps: false } me; turn++)
+        {
+            bool first = busy.IsAwaitedIn(me);
+            if (!(busy.Locked ? !busy.IsHeldBy(me) : busy.Awaited && !first && turn < 100))
+                return;
+            writing.Exit();
+            try
+            {
+                busy.Lock(first: first);
+                busy.Unlock();
+            }
+            finally
+            {
+                Take(writing);
+            }
+        }
+    }
+
+    /// <summary>Writes what there is room for. Has to run in an Attempt.</summary>
+    internal int WriteSome(ReadOnlySpan<byte> bytes)
+    {
+        CheckOpen();
+        using (Hold(writing))
+        {
+            CheckOpen();
+            var to = sink;
+            int n = bytes.Length;
+            Volatile.Write(ref writeWaits, true);
+            try
+            {
+                to.Write(bytes);
+            }
+            catch (WouldWait) when (to is UnixStream { Written: var written })
+            {
+                n = written;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw Failed(e, "rb_sys_fail_on_write");
+            }
+            finally
+            {
+                Volatile.Write(ref writeWaits, false);
+            }
+            return closed || sink != to || to is UnixStream { Woken: true } ? throw ClosedElsewhere() : n;
+        }
+    }
+
+    /// <summary>Puts bytes into the buffer again, before those that have come since.</summary>
+    internal void PutBack(byte[] unwritten)
+    {
+        using (Hold(writing))
+        {
+            if (IsClosed || unwritten.Length == 0)
+                return;
+            if (output == null)
+                Remember();
+            byte[] all = [.. unwritten, .. output.AsSpan(0, pending)];
+            pending = all.Length;
+            Array.Resize(ref all, Math.Max(BufferSize, pending));
+            output = all;
+        }
+    }
+
     void WritePending(string where = "rb_sys_fail_on_write")
     {
         if (pending == 0)
@@ -1274,7 +1453,7 @@ public sealed class IoFile : Stream
         var to = sink;
         try
         {
-            WriteInner(bytes.AsSpan(0, count), where);
+            WriteInner(bytes.AsSpan(0, count), where, buffered: true);
         }
         catch when (!closed && sink == to && to is not UnixStream { Woken: true })
         {
@@ -1519,7 +1698,7 @@ public sealed class IoFile : Stream
     /// <summary>Writes as much as there is room for, without waiting. -1 if there is none.</summary>
     public int WriteAtOnce(ReadOnlySpan<byte> bytes)
     {
-        using var writer = new Writer(this);
+        using var writer = new Writer(this, false);
         WritePending();
         if (WritesReturns)
         {
@@ -1549,7 +1728,10 @@ public sealed class IoFile : Stream
         CheckOpen();
         if (Volatile.Read(ref pending) > 0)
             using (Hold(writing))
+            {
+                AwaitTurn();
                 WritePending();
+            }
         if (sink is StandardStream standard)
             standard.Flush(); // which has a buffer of its own
     }
@@ -1629,6 +1811,7 @@ public sealed class IoFile : Stream
             if (from == SeekOrigin.Current)
                 offset -= raw.Count;
             long position = Try(where, () => inner.Seek(offset, from));
+            searcher = null;
             raw.Clear();
             text.Clear();
             lastWasCr = false;

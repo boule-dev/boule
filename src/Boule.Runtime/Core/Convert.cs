@@ -255,6 +255,7 @@ public static partial class RT
     sealed class BiK(FN f) : Code
     {
         internal override Delegate Frame => f;
+        internal override Waiting Waiting { get; set; }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a) => f(s, b, a);
@@ -263,7 +264,7 @@ public static partial class RT
     /// <summary>Takes the keywords off the arguments of a method made by DK. Null if there are none.</summary>
     static RHash Keywords(ref Value[] a) => a is [.., { O: RHash { IsKw: true } }] ? Options(ref a) : null;
 
-    static void CheckCount(Value[] a, int min, int max)
+    public static void CheckCount(Value[] a, int min, int max)
     {
         if (a.Length < min || a.Length > max)
             throw ArgErr(a.Length, min == max ? min : $"{min}..{max}");

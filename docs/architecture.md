@@ -371,6 +371,27 @@ another suspends and leaves its name in `ThreadObj.Next`. One that calls `resume
 something else happens, as `Fiber#transfer` can go from any Fiber to any other, it suspends then. It cannot do that in an ordinary C# frame (`pinned`), so
 going to a Fiber further down than such a frame is a FiberError. CRuby can do that.
 
+### Fiber scheduler
+
+`Fiber.set_scheduler` gives a thread an object of the program that waits instead of the thread (`Core/Schedulers.cs`). `SchedulerNow` is that object if the current
+Fiber is not a blocking one, otherwise nil. Methods that wait have a version for it, as others have for objects that yield: `Scheduled` defines `Code.Waiting`, which runs the usual
+method if there is no scheduler, so a program without one pays only for that look, and only in a Fiber.
+
+- **Locks and queues.** `Mutex`, `Queue`, `ConditionVariable` and `Thread#join` have lines of `IWaits`: a thread, or a `FiberWaits`, which waits in `block` of the scheduler. Whoever
+  wakes it calls `unblock`. That runs Ruby code, so `Unpark` only notes it, and `Tell` does it once no lock of C# is held. A Fiber that stands in a line but does not wait yet
+  gets no `unblock`, because that would end its next wait. One whose thread has ended stays in the line, as nobody runs it any more; `IWaits.First` takes it out.
+- **Files.** The methods of IO stay ordinary C#. `WithFile` runs one with a `WouldWait.Attempt` set. Where it would wait for the file, it throws `WouldWait` instead and leaves what it
+  has read in the buffer. Then `WithFile` calls `io_wait` and runs the method again from the start. So a method that is run in this way must not lose anything before it waits: what it cannot put
+  back it keeps in the `Attempt` (`readlines`), as well as what would take too long to copy each time (`Partial`). If the scheduler has `io_read` or `io_write`, those get an `IO::Buffer`.
+- **Writes.** A write does not run again. What there is no room for goes into `Unwritten`, and `WriteRest` writes it. Until then the Fiber has `IoFile.Turns`, so what others write
+  comes after it. `Turns` goes to those that wait in the order in which they came, because what one has taken from the buffer can have older lines of the others. If an error ends the write, the rest is lost, as in CRuby, except for what came from the buffer. Otherwise `close` and the end of the program would wait for it.
+- **Processes.** `Process.wait`, `system`, backquotes and `popen` call `process_wait`.
+- **Closing.** `IO#close` interrupts the Fibers that wait for the file with `fiber_interrupt`, and closes it when they have left it.
+- **The end.** `CloseScheduler` runs `scheduler_close`, or `close`, at the end of the thread, before `at_exit` in the main one.
+
+Other than in CRuby: `io_wait` gets the `timeout` of the IO, not nil. What goes to `$stdout` waits with `io_wait`, but not with `io_write`. `io_pread`, `io_pwrite`, `io_close` and
+`blocking_operation_wait` are never called, and `IO::Buffer#read` and `write` do not ask the scheduler. Names of hosts are looked up without letting others go on, unless the scheduler has `address_resolve`.
+
 ### Large methods in a Fiber
 
 The JIT follows at most 1,024 locals. In an async method with more, it keeps everything at each await, and the size of the code, the time and the memory

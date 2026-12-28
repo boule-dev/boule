@@ -582,7 +582,7 @@ public static partial class RT
                         storage = v;
                     else if (k.O == RSymbol.Get("blocking"))
                         f.Blocking = Truthy(v);
-                    else
+                    else if (k.O != RSymbol.Get("pool")) // of stacks in CRuby
                         throw Err(CArgumentError, $"unknown keyword: {Inspect(k)}");
             if (storage.O == TrueO)
                 f.InheritStorage(Now());
@@ -604,11 +604,9 @@ public static partial class RT
         Also(CFiber, "to_s", "inspect");
         D0(own, "current", s => Now());
 
-        // there is no Fiber::Scheduler, so nothing depends on this
         D0(CFiber, "blocking?", s => F(s).Blocking || F(s).Body == null);
         D0(own, "blocking?", s => CurFiber is { Blocking: false } ? false : 1L);
-        D0(own, "scheduler", s => Nil);
-        D0(own, "current_scheduler", s => Nil);
+        BootSchedulers(own);
 
         D1(Sing((RClass)CObject.K["Primitive"].O), "shares_match", (s, a) =>
         {

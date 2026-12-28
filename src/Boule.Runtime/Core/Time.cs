@@ -616,10 +616,42 @@ public static partial class RT
     }
 
     /// <summary>A method that takes keyword arguments, which it gets apart from the others.</summary>
-    sealed class WithKeywords(string[] known, Func<Value, Value[], Func<string, Value?>, Value> f) : Code
+    /// <param name="scheduled">What it does in a Fiber with a scheduler, which comes first, instead of waiting.</param>
+    sealed class WithKeywords(
+        string[] known,
+        Func<Value, Value[], Func<string, Value?>, Value> f,
+        Func<Value, Value, Value[], Func<string, Value?>, Task<Value>> scheduled = null
+    ) : Code
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override Value CallN(Value s, Proc b, Value[] a)
+        {
+            var option = Options(ref a);
+            return f(s, a, option);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+        {
+            if (scheduled == null || SchedulerNow is not { IsNil: false } scheduler)
+                return CallN(s, b, a);
+            var option = Options(ref a);
+            return await scheduled(scheduler, s, a, option);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Task<Value> ACall0(Value s, Proc b) => ACallN(s, b, []);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Task<Value> ACall1(Value s, Proc b, Value x) => ACallN(s, b, [x]);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Task<Value> ACall2(Value s, Proc b, Value x, Value y) => ACallN(s, b, [x, y]);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public override Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) => ACallN(s, b, [x, y, z]);
+
+        Func<string, Value?> Options(ref Value[] a)
         {
             RHash given = null;
             if (a.Length > 0 && a[^1].O is RHash { IsKw: true } h)
@@ -634,7 +666,7 @@ public static partial class RT
                             + string.Join(", ", unknown.Select(x => Inspect(x.K)))
                     );
             }
-            return f(s, a, name => given != null && given.Try(RSymbol.Get(name), out var v) ? v : (Value?)null);
+            return name => given != null && given.Try(RSymbol.Get(name), out var v) ? v : (Value?)null;
         }
     }
 

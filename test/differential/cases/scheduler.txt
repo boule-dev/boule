@@ -1,0 +1,436 @@
+### before each
+# a scheduler in a few lines. The main Fiber runs it when the thread ends
+$stderr = $stdout; Warning[:experimental] = false
+class Small
+  def initialize = (@ready, @timers, @files, @blocked, @lock, @main = [], {}, {}, 0, Mutex.new, Fiber.current; @wake = IO.pipe)
+  def fiber(&b)
+    @lock.synchronize { @ready << Fiber.current } if Fiber.current != @main
+    Fiber.new(blocking: false, &b).tap(&:transfer)
+  end
+  def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  def kernel_sleep(time = nil) = (block(:sleep, time); true)
+  def block(_, time = nil)
+    time ? @timers[Fiber.current] = now + time : @blocked += 1
+    @main.transfer
+  ensure
+    time ? @timers.delete(Fiber.current) : @blocked -= 1
+  end
+  def unblock(_, fiber) = (@lock.synchronize { @ready << fiber }; @wake[1].write_nonblock("."))
+  def fiber_interrupt(fiber, error) = @ready << Struct.new(:fiber, :error) { def transfer = fiber.raise(error); def alive? = fiber.alive? }.new(fiber, error)
+  def io_wait(io, events, time)
+    @timers[Fiber.current] = now + time if time
+    @files[Fiber.current] = [io, events]
+    @main.transfer
+  ensure
+    @files.delete(Fiber.current)
+    @timers.delete(Fiber.current)
+  end
+  def process_wait(pid, flags) = Thread.new { Process::Status.wait(pid, flags) }.value
+  def scheduler_close
+    until @ready.empty? && @timers.empty? && @files.empty? && @blocked == 0
+      run = @lock.synchronize { @ready.tap { @ready = [] } }
+      run.each { it.transfer if it.alive? }
+      next unless run.empty?
+      limit = @ready.empty? ? @timers.values.min&.then { [it - now, 0].max } : 0
+      wanted = ->(kind) { @files.values.filter_map { |io, events| io if events & kind != 0 } }
+      r, w = IO.select([@wake[0], *wanted[IO::READABLE]], wanted[IO::WRITABLE], [], limit)
+      @wake[0].read_nonblock(99) if r&.include?(@wake[0])
+      @files.to_a.each do |fiber, (io, events)|
+        seen = (r&.include?(io) ? events & IO::READABLE : 0) | (w&.include?(io) ? events & IO::WRITABLE : 0)
+        fiber.transfer(seen) if seen != 0
+      end
+      @timers.to_a.each { |fiber, at| fiber.transfer(false) if at <= now && @timers.key?(fiber) }
+    end
+    @wake.each(&:close)
+  end
+end
+def scheduled(kind = Small) = Thread.new { Fiber.set_scheduler(kind.new); yield }.join
+### scheduler_waits
+out = []
+note = ->(*x) { out << x }
+scheduled do
+  Fiber.schedule { note[:a, sleep(0.1).class]; note[:b, sleep(0.1).class] }
+  Fiber.schedule { sleep 0.15; note[:between] }
+  note[:first, Fiber.current_scheduler, Fiber.scheduler.class]
+end
+p out.shift(9)
+
+lock = Mutex.new
+scheduled do
+  3.times { |i| Fiber.schedule { lock.synchronize { note[:has, i]; sleep 0.01; note[:gives, i] } } }
+  Fiber.schedule { p lock.locked?, lock.owned?, lock.try_lock }
+  Fiber.schedule { lock.synchronize { p((lock.lock rescue $!)) } }
+end
+p out.shift(9), lock.locked?
+
+scheduled do
+  ready = ConditionVariable.new
+  gone = 0
+  2.times { |i| Fiber.schedule { lock.synchronize { ready.wait(lock) until gone > i; note[:went, i, lock.owned?] } } }
+  Fiber.schedule { 2.times { sleep 0.01; lock.synchronize { gone += 1; ready.broadcast } } }
+  Fiber.schedule { lock.synchronize { note[:slept, lock.sleep(0.005).class] } }
+end
+p out.shift(9)
+
+scheduled do
+  few = SizedQueue.new(1)
+  Fiber.schedule { 4.times { few << it; note[:in, it] }; few.close }
+  Fiber.schedule { while (x = few.pop); note[:out, x]; end; note[:closed, few.pop] }
+  many = Queue.new
+  Fiber.schedule { note[:late, many.pop(timeout: 0.02)]; note[:got, many.pop] }
+  Fiber.schedule { sleep 0.2; many << :thing }
+  full = SizedQueue.new(1).push(1)
+  Fiber.schedule { note[:full, full.push(2, timeout: 0.05)]; begin; full.push(3); rescue ClosedQueueError; note[$!.message]; end }
+  Fiber.schedule { sleep 0.4; full.close }
+end
+p out.shift(20)
+
+scheduled do
+  Fiber.schedule { note[:value, Thread.new { sleep 0.15; 42 }.value] }
+  Fiber.schedule { note[:join, Thread.new { sleep 0.3 }.join(0.001)] }
+  Fiber.schedule { t = Thread.new { Thread.current.report_on_exception = false; sleep 0.3; raise "in thread" }; note[(t.join rescue $!)] }
+  Fiber.schedule { note[:meanwhile] }
+end
+p out
+### scheduler_files
+require "stringio"
+scheduled do
+  r, w = IO.pipe
+  Fiber.schedule do
+    p r.gets, r.gets(""), r.read(5), r.getc, r.readpartial(100)
+    p r.read.size, r.eof?, r.gets
+    r.close
+  end
+  Fiber.schedule do
+    w.write "one"
+    sleep 0.01
+    w << " two\n"
+    w.print "a\n", "b\n\n"
+    sleep 0.01
+    w.write "\n\n12"
+    sleep 0.01
+    w.write "345"
+    sleep 0.01
+    w.write "\u3042"
+    sleep 0.01
+    w.puts "part"
+    sleep 0.01
+    p w.write("z" * 200_000, "!")
+    w.close
+  end
+  Fiber.schedule { p :others_run }
+end
+scheduled do # more than there is room for, in the buffer of the IO, too
+  r, w = IO.pipe
+  w.sync = false
+  Fiber.schedule { 40.times { |i| w.write(i.to_s.rjust(5000)) }; w.flush; w.syswrite("end"); w.close }
+  Fiber.schedule { text = r.read; p text.size, text.split.join.size, text[-3..] }
+end
+scheduled do
+  r, w = IO.pipe
+  Fiber.schedule { p r.wait(0.001), r.wait_readable(0), r.wait(IO::READABLE, 0.001), w.wait_writable.class, w.wait(IO::WRITABLE, 1) }
+end
+scheduled do
+  r, w = IO.pipe
+  Fiber.schedule { p((r.gets rescue [$!.class, $!.message])) }
+  Fiber.schedule { p((r.readlines rescue $!.message)) }
+  Fiber.schedule { sleep 0.01; r.close; p r.closed? }
+end
+scheduled do
+  log = []
+  Fiber.schedule { log << `echo one; sleep 0.3; exit 3`; log << $?.exitstatus }
+  Fiber.schedule { log << system("sleep 0.1; exit 2"); log << $?.exitstatus }
+  Fiber.schedule { log << IO.popen("cat; sleep 0.5", "r+") { |io| io.write "through"; io.close_write; io.read }; log << $?.success? }
+  Fiber.schedule { log << :first; pid = spawn("sleep 0.8"); log << (Process.wait(pid) == pid); p log, Process.waitall }
+end
+scheduled do
+  r, w = IO.pipe
+  Fiber.schedule { p r.readlines(chomp: true) }
+  Fiber.schedule { r2, w2 = IO.pipe; Fiber.schedule { p r2.each_line.to_a }; IO.copy_stream(StringIO.new("x\ny\n"), w2); w2.close }
+  Fiber.schedule { 3.times { w.write "line #{it}\nand "; sleep 0.002 }; w.close }
+end
+### scheduler_reads_and_writes
+class Reads < Small
+  def io_read(io, buffer, length, offset)
+    @asked = $log << [:read, length, offset, buffer.locked?]
+    Fiber.blocking { buffer.read(io, 0, offset) }
+  end
+  def io_write(io, buffer, length, offset)
+    return Fiber.blocking { buffer.write(io, 0, offset) } if io.tty? || io.fileno < 3
+    $log << [:write, buffer.get_string, length, offset, buffer.readonly?]
+    Fiber.blocking { buffer.write(io, [buffer.size, 4].min, offset) }
+  end
+end
+$log = []
+all = []
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  path = dir + "/a"
+  scheduled(Reads) do
+    Fiber.schedule do
+      all << File.write(path, "first line\nmore")
+      File.open(path) { |f| all << f.gets << f.read << f.read << f.read(1) }
+      all << File.read(path) << File.readlines(path, chomp: true) << File.binread(path, 3, 2)
+      File.open(path, "w") { |f| f << "a"; f << "b"; $log << :flush; f.flush; f << "c" }
+      File.open(path, "w") { |f| f.sync = true; f << "1234567"; f.syswrite("abc") }
+    end
+  end
+  all << File.read(path)
+end
+puts all.map(&:inspect), $log.map(&:inspect)
+class Fails < Small
+  def io_read(*) = -Errno::EIO::Errno
+  def io_write(*) = -Errno::ENOSPC::Errno
+end
+errors = []
+scheduled(Fails) do
+  Fiber.schedule { File.open(__FILE__) { |f| f.read } rescue errors << $!.class }
+  r, w = IO.pipe
+  Fiber.schedule { w.write("x") rescue errors << $!.class }
+end
+p errors
+### scheduler_writes_that_end_early
+require "timeout"
+class Hooks < Small
+  def io_read(io, buffer, length, offset) = Fiber.blocking { buffer.read(io, 0, offset) }
+  def io_write(io, buffer, length, offset) = Fiber.blocking { buffer.write(io, 0, offset) }.tap { io_wait(io, IO::WRITABLE, nil) if it == -Errno::EAGAIN::Errno }
+end
+class Stop < StandardError; end
+[Small, Hooks].each do |kind|
+  out = []
+  scheduled(kind) do
+    r, w = IO.pipe
+    writer = Fiber.schedule { w.write("x" * 300_000) rescue out << $!.class }
+    Fiber.schedule do
+      sleep 0.02
+      Fiber.current_scheduler.fiber_interrupt(writer, Stop.new)
+      sleep 0.01
+      w.close # does not wait for the rest
+      out << r.read.squeeze
+    end
+  end
+  p out
+
+  # what was in the buffer stays there
+  text = nil
+  scheduled(kind) do
+    r, w = IO.pipe
+    w.sync = false
+    w << "before "
+    writer = Fiber.schedule { w.write("x" * 300_000) rescue out << $!.class }
+    Fiber.schedule do
+      sleep 0.02
+      Fiber.current_scheduler.fiber_interrupt(writer, Stop.new)
+      sleep 0.01
+      w << "after"
+      Fiber.schedule { w.close }
+      text = r.read
+    end
+  end
+  p text.start_with?("before x"), text.end_with?("xafter"), text.size < 300_000
+
+  # the other end is closed
+  out = []
+  scheduled(kind) do
+    r, w = IO.pipe
+    Fiber.schedule { sleep 0.01; r.close }
+    Fiber.schedule { begin; w.write("x" * 300_000); rescue => e; out << e.class; end; out << (w.close rescue $!.class) }
+  end
+  p out
+
+  # one writes after the other, and so does a thread without a scheduler
+  sizes = nil
+  scheduled(kind) do
+    r, w = IO.pipe
+    left = 3
+    done = -> { w.close if (left -= 1) == 0 }
+    %w[a b c].each { |c| Fiber.schedule { w.write(c * 100_000, c * 50_000); done[] } }
+    Fiber.schedule { sleep 0.01; sizes = r.read.chars.chunk_while { _1 == _2 }.map { |x| [x[0], x.size] } }
+  end
+  p sizes
+end
+### scheduler_reads_to_the_end
+class Reads < Small
+  def io_read(io, buffer, length, offset) = Fiber.blocking { buffer.read(io, 0, offset) }.tap { io_wait(io, IO::READABLE, nil) if it == -Errno::EAGAIN::Errno }
+end
+[Small, Reads].each do |kind|
+  ["", "a", "a\n", "a\n\n", "a\n\n\nb"].each do |text|
+    all = []
+    scheduled(kind) do
+      r, w = IO.pipe
+      Fiber.schedule { 3.times { all << r.gets("") }; all << r.gets("", chomp: true) << r.gets << r.read << r.read(1) << r.eof? }
+      Fiber.schedule { text.each_char { |c| w << c; sleep 0.001 }; w.close }
+    end
+    p all
+  end
+  # much at once, and with other bytes before it
+  sizes = []
+  scheduled(kind) do
+    data = "x" * 3_000_000
+    [->(r) { r.read }, ->(r) { r.read(data.size + 9) }, ->(r) { r.gets }, ->(r) { r.ungetbyte("ab"); r.read(data.size) + r.read }].each do |read|
+      r, w = IO.pipe
+      Fiber.schedule { x = read[r]; sizes << [x.size, x.squeeze] }
+      Fiber.schedule { w << data << "\n"; w.close }
+    end
+  end
+  p sizes.sort
+end
+### scheduler_monitors
+require "monitor"
+out = []
+[Monitor.new, Class.new(Monitor).new, Object.new.extend(MonitorMixin), Mutex.new].each do |lock|
+  scheduled { 3.times { |i| Fiber.schedule { lock.synchronize { out << [:in, i]; sleep 0.002; out << [:out, i] } } } }
+end
+p out.each_slice(6).to_a
+lock = Monitor.new
+out = []
+scheduled do
+  2.times { |i| Fiber.schedule { lock.enter; lock.enter; out << i; sleep 0.002; lock.exit; out << lock.mon_owned?; lock.exit; out << lock.mon_owned? } }
+  Fiber.schedule { out << lock.try_enter; lock.exit rescue out << $!.message }
+end
+p out, lock.mon_locked?
+ready = lock.new_cond
+items = []
+out = []
+scheduled do
+  Fiber.schedule { lock.synchronize { lock.synchronize { ready.wait_while { items.empty? }; out << items.shift << lock.mon_owned? } } }
+  Fiber.schedule { lock.synchronize { out << ready.wait(0.005).class } }
+  Fiber.schedule { sleep 0.02; lock.synchronize { items << 1; ready.signal; out << :signalled } }
+end
+p out
+### scheduler_wakes_once
+# a Mutex that is free again before the Fiber has to wait must not end its next sleep
+early = Queue.new
+lock = Mutex.new
+stop = false
+busy = 2.times.map { Thread.new { until stop; lock.synchronize { }; Thread.pass; end } }
+2.times.map { Thread.new { scheduled { 4.times { Fiber.schedule { 150.times {
+  lock.synchronize { }
+  start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+  sleep 0.001
+  early << 1 if Process.clock_gettime(Process::CLOCK_MONOTONIC) - start < 0.0009
+} } } } } }.each(&:join)
+stop = true
+busy.each(&:join)
+p early.size
+### scheduler_lines_in_order
+# several Fibers and threads fill one buffer
+class Writes < Small
+  def io_write(io, buffer, length, offset) = Fiber.blocking { buffer.write(io, 0, offset) }
+end
+def write_lines(w, name)
+  100.times { |i| w.write "#{name}:#{i}:#{"x" * 997}\n" }
+  w.flush
+end
+[false, true].each do |sync|
+  r, w = IO.pipe
+  w.sync = sync
+  w.nonblock = true
+  got = Thread.new { r.read }
+  threads = 2.times.map do |t|
+    Thread.new do
+      Fiber.set_scheduler(Writes.new)
+      3.times { |f| Fiber.schedule { write_lines(w, "#{t}#{f}") } }
+    end
+  end
+  threads << Thread.new { write_lines(w, "thread") }
+  threads.each(&:join)
+  w.close
+  lines = got.value.lines
+  p lines.size, lines.grep_v(/\A\w+:\d+:x{997}\n\z/).size
+  p lines.group_by { it[/\w+/] }.sort.map { |name, own| [name, own.map { it.split(":")[1].to_i } == [*0..99]] }
+end
+### scheduler_threads_that_end
+# while Fibers wait for what others of the same thread have
+def ends(&)
+  t = Thread.new do
+    Thread.current.report_on_exception = false
+    Fiber.set_scheduler(Small.new)
+    3.times { Fiber.schedule(&) }
+  end
+  sleep 0.1
+  t.kill
+  p t.join(5)&.status
+end
+mutex = Mutex.new
+ends { mutex.synchronize { sleep } }
+p mutex.locked?
+r, w = IO.pipe
+ends { w.write "a" * 300_000 }
+buffered = IO.pipe[1]
+buffered.sync = false
+ends { buffered.write "b" * 300_000; buffered.flush }
+queue = Queue.new
+ends { queue.pop }
+puts "alive"
+### scheduler_rules
+p Fiber.scheduler, Fiber.current_scheduler, Fiber.set_scheduler(nil)
+p((Fiber.schedule {} rescue [$!.class, $!.message]))
+some = Class.new { def block = 1; def unblock = 1; def io_wait = 1 }
+p((Fiber.set_scheduler(some.new) rescue [$!.class, $!.message]))
+scheduled do
+  s = Fiber.scheduler
+  p Fiber.current_scheduler, Fiber.blocking?
+  f = Fiber.schedule { p Fiber.current_scheduler == s, Fiber.blocking?; p Fiber.blocking { [Fiber.current_scheduler, Fiber.blocking?] } }
+  p f.class, f.alive?
+  Fiber.new(blocking: true) { p Fiber.current_scheduler, Fiber.scheduler == s }.resume
+  p Thread.new { Fiber.scheduler }.value
+  p((Fiber.schedule { raise "at once" } rescue $!))
+end
+class Closes
+  def initialize(name) = @name = name
+  %i[block unblock kernel_sleep io_wait fiber_interrupt].each { define_method(it) { |*a| } }
+  def fiber(*a, **k, &b) = [a, k, b.call]
+  def close = p([:close, @name])
+end
+class ClosesBetter < Closes
+  def scheduler_close = p([:scheduler_close, @name, Fiber.scheduler.class])
+end
+Thread.new do
+  Fiber.set_scheduler(Closes.new(1))
+  p Fiber.schedule(1, a: 2) { 3 }
+  Fiber.set_scheduler(ClosesBetter.new(2))
+  Fiber.set_scheduler(Closes.new(3))
+  p :end
+end.join
+t = Thread.new { Thread.current.report_on_exception = false; Fiber.set_scheduler(Closes.new(4)); raise "body" }
+p((t.join rescue $!))
+at_exit { p :at_exit, Fiber.scheduler }
+Fiber.set_scheduler(Small.new)
+Fiber.schedule { sleep 0.01; p :after_the_end }
+p :last_line
+### scheduler_sockets
+require "socket"
+scheduled do
+  server = TCPServer.new("127.0.0.1", 0)
+  port = server.addr[1]
+  Fiber.schedule do
+    2.times do
+      client = server.accept
+      Fiber.schedule { while (line = client.gets); client.puts line.upcase; end; client.close }
+    end
+    p((server.accept rescue [$!.class, $!.message]))
+  end
+  done = 0
+  2.times do |i|
+    Fiber.schedule do
+      TCPSocket.open("127.0.0.1", port) do |s|
+        2.times { |n| s.puts "#{i} says #{n}"; sleep 0.01; print s.gets if i == 0 }
+        s.close_write
+        s.read
+      end
+      server.close if (done += 1) == 2
+    end
+  end
+end
+scheduled do
+  a, b = UNIXSocket.pair
+  Fiber.schedule { p a.recv(10); a.send("back", 0); p a.recvfrom(3)[0], a.recvmsg[0] }
+  Fiber.schedule { sleep 0.005; b.send("there", 0); p b.recv(10); b.write "abc"; sleep 0.005; b.sendmsg "last" }
+end
+scheduled do
+  Fiber.schedule do
+    p Socket.getaddrinfo("localhost", 80, :INET, :STREAM)[0][3]
+    p((TCPSocket.new("127.0.0.1", TCPServer.open("127.0.0.1", 0) { it.addr[1] }) rescue $!.class))
+  end
+end

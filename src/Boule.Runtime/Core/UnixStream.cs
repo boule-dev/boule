@@ -143,6 +143,8 @@ public class UnixStream(Descriptor file, FileAccess access) : Stream
         files[0] = new() { File = Handle.Number, Events = events };
         if (Poll(files[..1], 0) > 0)
             return !woken;
+        if (!woken && WouldWait.Current is { } attempt && (events != Readable || attempt.File?.Inner == this))
+            throw new WouldWait(events);
         if (alarm == null)
         {
             var mine = new Alarm();
@@ -363,6 +365,7 @@ public class UnixStream(Descriptor file, FileAccess access) : Stream
             Write(from);
             return Written;
         }
+        Written = 0;
         while (WaitFor(Writable))
             if (WriteNow(from) is >= 0 and var n)
                 return n;

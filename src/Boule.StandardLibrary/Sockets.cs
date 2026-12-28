@@ -50,6 +50,7 @@ static unsafe partial class Sockets
         ReuseAddress = mac || windows ? 4 : 2, // SO_REUSEADDR
         Again = SystemCalls.Again,
         InProgress = NetStream.NumberOf(SocketError.InProgress),
+        Already = NetStream.NumberOf(SocketError.AlreadyInProgress),
         IsConnected = NetStream.NumberOf(SocketError.IsConnected),
         NotSocket = NetStream.NumberOf(SocketError.NotSocket);
 
@@ -308,8 +309,7 @@ static unsafe partial class Sockets
             if (result != -Again || events == 0)
                 return result;
             var timeout = OpenFileOf(socket).Timeout;
-            if (WaitForIo(socket, events, Truthy(timeout) ? timeout : Nil) == 0)
-                throw IoFile.TimedOut();
+            WaitForIo(socket, events, Truthy(timeout) ? timeout : Nil, true);
         }
     }
 
@@ -373,7 +373,7 @@ static unsafe partial class Sockets
     {
         WithHandle(OpenFileOf(socket), handle => UnixStream.SetNonBlocking(handle, true));
         long end = ThreadObj.In(timeout.IsNil ? double.PositiveInfinity : Interval(timeout));
-        for (bool retried = false; ; retried = true)
+        for (bool retried = WouldWait.Current is { Again: true }; ; retried = true)
         {
             int error = With(socket, file =>
             {
@@ -384,9 +384,11 @@ static unsafe partial class Sockets
             });
             if (retried && error == IsConnected) // on macOS
                 return 0L;
+            if (retried && error == Already)
+                error = InProgress;
             if (error != InProgress && error != Interrupted && error != Again || !waits)
                 return -(long)error;
-            if (WaitForIo(socket, IoWait.Readable | IoWait.Writable, end == ThreadObj.Never ? Nil : ThreadObj.MillisecondsTo(end) / 1000.0) == 0)
+            if (WaitForIo(socket, IoWait.Readable | IoWait.Writable, timeout.IsNil || WouldWait.Current != null ? timeout : ThreadObj.SecondsTo(end)) == 0)
                 return Nil;
             if (error != Again)
                 return -(long)With(socket, ErrorOf);
@@ -863,6 +865,8 @@ static unsafe partial class Sockets
         Does("sendto", 5, a => Send(a[0], ToStr(a[1]), I(a[2]), (a[3].O as RString)?.Settled, Truthy(a[4])));
         Does("recvmsg", 5, a => ReceiveMessage(a[0], a[1].IsNil ? null : ToLong(a[1]), a[2].IsNil ? null : ToLong(a[2]), I(a[3]), Truthy(a[4])));
         Does("sendmsg", 6, a => SendMessage(a[0], ToStr(a[1]), I(a[2]), (a[3].O as RString)?.Settled, ToStr(a[4]), Truthy(a[5])));
+        foreach (var name in new[] { "connect", "accept", "recvfrom", "sendto", "recvmsg", "sendmsg" })
+            ScheduleFunction(c, name, name == "connect" ? Nil : -(long)Again);
         Does("close_received", 1, a =>
         {
             CloseReceived(SocketLevel, 1, ((RString)a[0].O).Sp);

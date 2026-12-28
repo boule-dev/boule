@@ -480,6 +480,62 @@ public class HostingTests
                 .Inspect()
         );
 
+    /// <summary>Not a differential test, because CRuby itself crashes at unlock and close, and calls no more than the first unblock.</summary>
+    [Fact]
+    public void FibersOfAThreadThatHasEndedAreInNobodysWay() =>
+        Assert.Equal(
+            "[1, 2, true, nil, [\"no\", 2]]",
+            Ruby.Eval(
+                    """
+                    scheduler = Class.new do
+                      attr_reader :told
+                      def initialize = @told = Queue.new
+                      def block(*) = Fiber.yield
+                      def unblock(_, fiber) = (@told << fiber; raise "no")
+                      def kernel_sleep(*) = Fiber.yield
+                      def io_wait(*) = Fiber.yield
+                      def fiber_interrupt(*) = raise("late")
+                      def fiber(&) = Fiber.new(blocking: false, &).tap(&:resume)
+                    end
+                    ended = lambda do |&body|
+                      Thread.new do
+                        Fiber.set_scheduler(scheduler.new)
+                        3.times { Fiber.schedule(&body) }
+                      end.join
+                    end
+                    mutex = Mutex.new
+                    ended.() { mutex.synchronize { sleep } }
+                    queue = Queue.new
+                    ended.() { queue.pop }
+                    queue << 2
+                    r, w = IO.pipe
+                    ended.() { w.write("a" * 300_000) }
+                    reader = Thread.new { r.read }
+                    w.write "b"
+                    closes = w.close
+
+                    # all are told, though the first one fails
+                    waits = Queue.new
+                    ready = Queue.new
+                    other = Thread.new do
+                      Fiber.set_scheduler(own = scheduler.new)
+                      2.times { Fiber.schedule { waits.pop } }
+                      ready << own
+                      sleep
+                    end
+                    own = ready.pop
+                    error = begin
+                      waits.close
+                    rescue RuntimeError => e
+                      e.message
+                    end
+                    other.kill
+                    [mutex.synchronize { 1 }, queue.pop, reader.value.end_with?("b"), closes, [error, own.told.size]]
+                    """
+                )
+                .Inspect()
+        );
+
     /// <summary>Not a differential test, because CRuby wakes nobody else then.</summary>
     [Fact]
     public void AnErrorInAThreadThatAQueueWakesLetsTheNextOneGoOn() =>

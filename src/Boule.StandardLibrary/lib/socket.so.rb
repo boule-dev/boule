@@ -200,7 +200,12 @@ module Boule
           service = nil
           flags &= ~Socket::AI_NUMERICSERV
         end
-        found = getaddrinfo(name, service, family, type, protocol, flags, timeout)
+        found =
+          if name && flags & Socket::AI_NUMERICHOST == 0 && !name.match?(/\A[\d.]+\z|:/) && Fiber.current_scheduler.respond_to?(:address_resolve)
+            ask_scheduler(name, service, family, type, protocol, flags, timeout)
+          else
+            getaddrinfo(name, service, family, type, protocol, flags, timeout)
+          end
         raise IO::TimeoutError, "user specified timeout for #{host} port #{port}" unless found
         add_kinds(found, type) if (MAC || WINDOWS) && Array === found[0]
         if Array === found[0]
@@ -209,6 +214,14 @@ module Boule
         end
         raise SocketError, "newline at the end of hostname" if name&.end_with?("\n")
         fail_to_resolve(what, *found)
+      end
+
+      def ask_scheduler(name, *rest, flags, timeout)
+        addresses = Fiber.current_scheduler.address_resolve(name.sub(/%.*/, ""))
+        found = (addresses || []).map { |address| getaddrinfo(address, *rest, flags | Socket::AI_NUMERICHOST, timeout) }
+        good = found.select { |one| Array === one[0] }.flatten(1)
+        return good unless good.empty?
+        found[0] || getaddrinfo("", *rest, flags | Socket::AI_NUMERICHOST, timeout)
       end
 
       # macOS and Windows leave the type and the protocol out if there is no service
@@ -407,7 +420,12 @@ module Boule
           connecting = all - (Process.clock_gettime(Process::CLOCK_MONOTONIC) - start)
           raise IO::TimeoutError, "user specified timeout for #{host} port #{port}" if connecting < 0
         end
-        result, at, what = connect_first(prepared(socket), goals, fallback ? 0.25 : nil, connecting)
+        result, at, what =
+          if Fiber.current_scheduler
+            connect_in_turn(socket, goals, connecting)
+          else
+            connect_first(prepared(socket), goals, fallback ? 0.25 : nil, connecting)
+          end
         unless result
           raise IO::TimeoutError, "user specified timeout for #{host} port #{port}" if goals.size > 1
           timed_out(goals[0][3])
@@ -416,6 +434,29 @@ module Boule
           host, port = local_host, local_port if what == "bind(2)"
           fail_at(-result, what, host, port)
         end
+      end
+
+      # Like connect_first, but one after the other, so that a Fiber scheduler can wait.
+      def connect_in_turn(socket, goals, limit)
+        result = at = what = nil
+        goals.each_with_index do |(family, type, protocol, address, local), index|
+          at = index
+          result = open(prepared(socket), family, type, protocol, nil)
+          what = "socket(2)"
+          next if result < 0
+          if local
+            setsockopt(socket, SOCKET, Socket::SO_REUSEADDR, [1].pack("i"))
+            result = bind(socket, local)
+            what = "bind(2)"
+          end
+          if result >= 0
+            result = connect(socket, address, limit, true)
+            what = "connect(2)"
+            break if result.nil? || result >= 0
+          end
+          socket.close
+        end
+        [result, at, what]
       end
 
       # TCPServer.new

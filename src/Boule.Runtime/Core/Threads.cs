@@ -11,7 +11,7 @@ namespace Boule.Runtime;
 sealed class OneTime
 {
     volatile bool over;
-    readonly List<ThreadObj> line = []; // lock it
+    readonly List<IWaits> line = []; // lock it
 
     public bool Over => over;
 
@@ -49,13 +49,39 @@ sealed class OneTime
                 line.Remove(me);
         }
     }
+
+    /// <summary>The same for a Fiber with a scheduler. For unblock CRuby has another object than for block: the thread that waits.</summary>
+    /// <param name="blocker">What the scheduler is told that the Fiber waits for.</param>
+    public async Task<bool> WaitAsync(Value scheduler, Value blocker, long until)
+    {
+        var waits = new FiberWaits(scheduler, blocker, ThreadObj.Current.Fiber) { Unblocks = ThreadObj.Current };
+        lock (line)
+            line.Add(waits);
+        try
+        {
+            while (true)
+            {
+                waits.Again();
+                if (over)
+                    return true;
+                if (ThreadObj.Over(until))
+                    return false;
+                await waits.Block(until == ThreadObj.Never ? RT.Nil : ThreadObj.SecondsTo(until));
+            }
+        }
+        finally
+        {
+            lock (line)
+                line.Remove(waits);
+        }
+    }
 }
 
 /// <summary>
 /// A Ruby Thread, which is a thread of .NET. Whatever makes one wait does so with Park, in a loop that looks again at what it
 /// waits for, so that Thread#raise, kill and wakeup can reach it.
 /// </summary>
-public sealed class ThreadObj(RClass c) : RObject(c)
+public sealed class ThreadObj(RClass c) : RObject(c), IWaits
 {
     internal enum States
     {
@@ -108,6 +134,9 @@ public sealed class ThreadObj(RClass c) : RObject(c)
 
     /// <summary>For thread_variable_get</summary>
     internal readonly ConcurrentDictionary<string, Value> Variables = new();
+
+    /// <summary>The Fiber scheduler, or nil.</summary>
+    internal Value Scheduler = Nil;
 
     /// <summary>The Mutexes it holds, linked by MutexObj.Next. Only the thread itself uses this.</summary>
     internal MutexObj Held;
@@ -199,12 +228,23 @@ public sealed class ThreadObj(RClass c) : RObject(c)
             Check(true);
             if (Traces(TraceEvents.thread_begin))
                 Trace(TraceEvents.thread_begin, new(this), null, null, 0);
-            result = body.CallN(body.Self, null, a);
+            var last = body.CallN(body.Self, null, a);
+            CloseScheduler();
+            result = last;
         }
         catch (Unwind e) when (IsKill(e)) { }
         catch (Exception e)
         {
             error = e;
+        }
+        try
+        {
+            CloseScheduler();
+        }
+        catch (Unwind e) when (IsKill(e)) { }
+        catch (Exception e)
+        {
+            error ??= e;
         }
         bool exits = error != null && IsExit(error);
         try
@@ -215,8 +255,11 @@ public sealed class ThreadObj(RClass c) : RObject(c)
                 ReportDeath(this, error);
         }
         catch (Exception) { } // from the program's $stderr, or an interrupt: the thread ends with the first error
-        while (Held != null)
-            Held.Release(this);
+        FiberWaits.Later(() =>
+        {
+            while (Held != null)
+                Held.Release(this);
+        });
         // before a join in the main thread sees the end of this one
         if (error != null && (exits || Aborts || AbortsByDefault || Debugging) && !Embedded && ErrorOf(error) is { } reason)
             Main.Interrupt(reason);
@@ -231,6 +274,14 @@ public sealed class ThreadObj(RClass c) : RObject(c)
         lock (running)
             running.Remove(this);
         end.Set();
+        try
+        {
+            FiberWaits.Tell();
+        }
+        catch (Exception e) // from a scheduler of another thread
+        {
+            error ??= e;
+        }
         if (exits)
             EndFromThread(error);
         FallAsleep();
@@ -242,12 +293,27 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     /// <summary>Waits for the end of the thread. False if the time is over before.</summary>
     internal bool Join(long until)
     {
+        CheckJoin();
+        return end.Wait(until) && Joined();
+    }
+
+    /// <summary>The same for a Fiber with a scheduler.</summary>
+    internal async Task<bool> JoinAsync(Value scheduler, Value timeout)
+    {
+        CheckJoin();
+        return await end.WaitAsync(scheduler, this, Deadline(timeout)) && Joined();
+    }
+
+    void CheckJoin()
+    {
         if (this == Current)
             throw ThreadError("Target thread must not be current thread");
         if (this == Main)
             throw ThreadError("Target thread must not be main thread");
-        if (!end.Wait(until))
-            return false;
+    }
+
+    bool Joined()
+    {
         if (error is RubyError e)
             throw new RubyError(e.Exc, false);
         Rethrow(error);
@@ -328,6 +394,8 @@ public sealed class ThreadObj(RClass c) : RObject(c)
     internal static long MillisecondsTo(long until) =>
         until == Never ? -1 : Math.Max(0, (long)Math.Ceiling((until - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency));
 
+    internal static double SecondsTo(long until) => Math.Max(0, (until - Stopwatch.GetTimestamp()) / (double)Stopwatch.Frequency);
+
     readonly object gate = new();
     bool permit, // somebody has called Unpark since the last Park
         counted; // as asleep, in awake
@@ -359,6 +427,14 @@ public sealed class ThreadObj(RClass c) : RObject(c)
             WakeUp();
         }
     }
+
+    void IWaits.Unpark() => Unpark();
+
+    void IWaits.Wake() => Wake();
+
+    ThreadObj IWaits.Thread => this;
+
+    bool IWaits.Gone => false; // it leaves each line itself
 
     internal void Unpark()
     {
@@ -885,7 +961,7 @@ public static partial class RT
     }
 
     /// <summary>The end of a time limit that may be nil.</summary>
-    static long Deadline(Value limit) =>
+    internal static long Deadline(Value limit) =>
         limit.IsNil ? ThreadObj.Never
         : limit.O is RString ? throw Err(CTypeError, "no implicit conversion to float from string")
         : ThreadObj.In(Math.Max(0, DD(limit)));

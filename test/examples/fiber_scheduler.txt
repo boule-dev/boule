@@ -1,0 +1,8 @@
+nobody had to wait yet
+read: first
+read: second
+slept 2
+slept 1
+slept 0
+order: tea
+all in the time of the longest
