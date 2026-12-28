@@ -201,6 +201,7 @@ sealed class RCall(object id) : RN
 
 sealed class RCond(object id, RN a, RN b) : RN
 {
+    public bool TooMany; // alternatives; an unknown group is reported first
     public object Id = id;
     public RN A = a,
         B = b;
@@ -246,6 +247,7 @@ sealed class RxP
 
     /// <summary>Whether the pattern has a group without a name, or refers to one by its number</summary>
     public bool Numbered;
+    public bool Refers; // to what a group captured, so that a round of a loop can depend on the one before it
 
     static class FT
     {
@@ -706,21 +708,22 @@ sealed class RxP
                 int n = Num();
                 if (Pk() != ')' || n == 0)
                     throw BadName(n.ToString());
-                id = Number(n);
-                if (n > NG)
-                    throw new RxError("invalid backref number/name");
+                id = Number(n); // the group may come later
             }
             else if (Pk() is '<' or '\'')
+            {
                 id = Name(s[p++], true, _ => { });
+                if (id is string known && !Names.ContainsKey(known))
+                    throw new RxError($"undefined name <{known}> reference");
+            }
             else
                 throw new RxError("invalid conditional pattern");
             if (!Eat(')'))
                 throw new RxError("undefined group option");
             var x = Alt();
-            if (x is RAlt { L.Count: > 2 })
-                throw new RxError("invalid conditional pattern");
+            Refers = true;
             return Close(
-                x is RAlt a ? new RCond(id, a.L[0], a.L[1]) : new RCond(id, x, new RCat([]))
+                x is RAlt a ? new RCond(id, a.L[0], a.L[1]) { TooMany = a.L.Count > 2 } : new RCond(id, x, new RCat([]))
             );
         }
         bool on = true;
@@ -942,6 +945,7 @@ sealed class RxP
             {
                 int? level = null;
                 var id = Name(s[p++], true, n => level = n);
+                Refers = true;
                 return new RRef(id, ic, level);
             }
             case 'g' when Pk() is '<' or '\'':
@@ -965,7 +969,10 @@ sealed class RxP
                 p--;
                 int n = Num();
                 if (n <= 9 || n <= NG)
+                {
+                    Refers = true;
                     return new RRef(Number(n), ic);
+                }
                 p = sv;
                 if (c <= '7')
                 {
@@ -1385,6 +1392,7 @@ public sealed class Rx
     readonly Dictionary<int, int> gpc = new();
     readonly List<(In, object)> calls = new();
     RN root;
+    readonly bool refers;
     readonly Dictionary<int, RGrp> grps = new();
 
     public Rx(string src, int fl, RxBytes bytes = null)
@@ -1400,6 +1408,7 @@ public sealed class Rx
         }
         NG = ps.NG;
         Names = ps.Names;
+        refers = ps.Refers;
         if (ps.Warnings.Count > 0)
             Warnings = ps.Warnings;
         Init();
@@ -1838,6 +1847,8 @@ public sealed class Rx
             {
                 var i = E(Op.Cond);
                 i.Ns = Res(k.Id);
+                if (k.TooMany)
+                    throw new RxError("invalid conditional pattern");
                 Gen(k.A);
                 var j = E(Op.Jmp);
                 i.B = c.Count;
@@ -2119,6 +2130,8 @@ public sealed class Rx
                 ee.B = c.Count;
                 ee.C = r.Hi < 0 ? 2 : 1;
                 ee.Own = [r.Lo];
+                if (r.Hi < 0 && refers)
+                    ee.Ns = GroupsIn(r.X).ToArray();
             }
             return;
         }
@@ -2182,6 +2195,8 @@ public sealed class Rx
                 if (ek >= 0)
                 {
                     e = E(Op.EEnd, ek);
+                    if (refers)
+                        e.Ns = GroupsIn(r.X).ToArray();
                     sps.Add((e, -1));
                 }
             }
@@ -2611,8 +2626,8 @@ public sealed class Rx
             case Op.EEnd:
                 if (g[i.A] != p || i.C == 1)
                     return pc + 1;
-                if (i.C == 2) // with a count, which has the register before
-                    return g[i.A - 1] >= i.Own[0] ? i.B : pc + 1;
+                if (i.C == 2 && g[i.A - 1] < i.Own[0]) // with a count, which has the register before
+                    return pc + 1;
                 return i.Ns is { Length: > 0 } groups ? Captured(m, i.A, groups, p, g) switch { 0 => pc + 1, 1 => i.B, _ => -1 } : i.B;
             case Op.CInit:
                 m.SetR(g, i.A, 0);
