@@ -11,3 +11,23 @@ rescue RegexpError
   p $!.message
 end
 
+
+### features_of_extensions
+# etc.bundle in CRuby on macOS, so without the extension
+def feature(name) = $LOAD_PATH.resolve_feature_path(name)&.then { |kind, path| [kind, File.basename(path, ".*"), File.absolute_path?(path)] }
+p feature("etc"), feature("etc.so"), feature("json"), feature("stringio"), feature("strscan"), feature("socket"), feature("socket.so"), feature("io/console")
+p feature("set"), feature("thread"), feature("enumerator"), feature("nothing_like_this"), feature("json/ext/parser")
+p require("etc.so"), require("etc"), $LOADED_FEATURES.grep(/\betc\b/).map { File.basename(it, ".*") }, feature("etc")
+p require("stringio"), require("stringio.so"), StringIO.new("a").read
+p require("io/console.so"), require("io/console")
+
+
+### own_file_named_like_extension
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  $LOAD_PATH.unshift(dir)
+  File.write("#{dir}/mine.so.rb", "puts :runs")
+  p require("mine.so.rb"), require("mine.so.rb"), require("#{dir}/mine.so.rb"), $LOADED_FEATURES.grep(/mine/).map { File.basename(it) }
+  p $LOAD_PATH.resolve_feature_path("mine.so.rb")&.first
+end
+

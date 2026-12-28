@@ -28,7 +28,7 @@ public sealed class StringIOObj(RClass c) : RObject(c)
     public bool Writes => At.Writes && !ClosedWrite;
 }
 
-/// <summary>StringIO, except for what takes a block, which is in lib/stringio.rb.</summary>
+/// <summary>StringIO, except for what takes a block, which is in lib/stringio.so.rb.</summary>
 static class StringIO
 {
     static StringIOObj Sio(Value v)

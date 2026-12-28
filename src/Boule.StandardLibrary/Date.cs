@@ -253,7 +253,7 @@ public static class Calendar
     }
 }
 
-/// <summary>What Date and DateTime do most often. The rest is in date_core.rb.</summary>
+/// <summary>What Date and DateTime do most often. The rest is in date_core.so.rb.</summary>
 static class Date
 {
     static DateObj D(Value v) => (DateObj)v.O;
@@ -404,7 +404,7 @@ static class Date
         D0(withTime, "zone", d => Text(D(d).Zone));
         return;
 
-        // The usual case, with Integers for a date that exists. Everything else is left to date_core.rb.
+        // The usual case, with Integers for a date that exists. Everything else is left to date_core.so.rb.
         static bool SetCivil(DateObj d, Value[] a)
         {
             if (Array.Exists(a, v => v.O != null) || a[3].N is < 2298874 or > 2426355 || Math.Abs(a[0].N) > 1_000_000)

@@ -371,7 +371,7 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
 - A Ruby file that needs C# starts with `Primitive.load_library "StringIO"`. That calls `Define()` of the class
   `Boule.StandardLibrary.StringIO`. The assembly is loaded by the first such call, so other programs do not pay for it. If the objects of a
   class have C# fields, `Define` sets `RClass.Allocator`. It gets the class from `LibraryClass`, because the program may have begun it already. The assembly sees the internals of the runtime, so both are always released together.
-- `require "x.so"` also finds a Ruby file `x.so.rb`. So the unchanged Ruby files of a library that is partly in C, such as psych and bigdecimal, get
+- `require "x.so"` also finds a Ruby file `x.so.rb`. `$LOADED_FEATURES` and `resolve_feature_path` call it `x.so`, so libraries that are only C in CRuby, such as `etc`, have such a name. So the unchanged Ruby files of a library that is partly in C, such as psych and bigdecimal, get
   Boule's file in place of the C part.
 - `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
   copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
@@ -573,7 +573,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - A terminal can be set up so that `read` returns without input, after some time or at once (`VMIN` 0, as in `getch(min: 0)`). `poll` does not know that and
   would wait on. So `UnixStream` asks `Terminal.Patience` before it waits. If the IO has a `timeout`, too, the shorter one ends the wait. CRuby only
   looks at `timeout` then.
-- `Terminal.cs` has the numbers and structs of terminals, `Console.cs` and `lib/io/console.rb` of the standard library have `io/console`. `test/console` runs it in a
+- `Terminal.cs` has the numbers and structs of terminals, `Console.cs` and `lib/io/console.so.rb` of the standard library have `io/console`. `test/console` runs it in a
   pseudoterminal and compares with CRuby what the terminal shows and the modes in which it is left.
 - Methods that only raise NotImplementedError are marked `Code.Unimplemented`, and `respond_to?` does not see them.
 

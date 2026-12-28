@@ -18,7 +18,7 @@ public sealed class ZStreamObj(RClass c, bool inflates) : RObject(c)
 }
 
 /// <summary>
-/// Zlib, except for what takes a block, which is in lib/zlib.rb. It follows Ruby's zlib.c. The format itself is in Compression, and
+/// Zlib, except for what takes a block, which is in lib/zlib.so.rb. It follows Ruby's zlib.c. The format itself is in Compression, and
 /// GzipFile is in GzipFile.cs.
 /// </summary>
 static class Zlib
@@ -248,7 +248,7 @@ static class Zlib
             return Any(s).TakeInput();
         });
 
-        // for the methods in lib/zlib.rb
+        // for the methods in lib/zlib.so.rb
         D0(c, "__take", s =>
         {
             Any(s).CheckIdle();

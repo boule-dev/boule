@@ -36,7 +36,7 @@ public sealed class GzipObj(RClass c, bool reads) : RObject(c)
     public bool OnlyRead;
 }
 
-/// <summary>Zlib::GzipFile, GzipWriter and GzipReader, except for what takes a block, which is in lib/zlib.rb.</summary>
+/// <summary>Zlib::GzipFile, GzipWriter and GzipReader, except for what takes a block, which is in lib/zlib.so.rb.</summary>
 static class GzipFile
 {
     public const byte Unix = 3;
