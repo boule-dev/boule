@@ -1,0 +1,62 @@
+### keyword_calls
+def t; r = yield; r.inspect; rescue Exception => e; "#{e.class}: #{e.message}"; end
+def one(k:) = k
+def two(a:, b: a.to_s * 2) = [a, b]
+def pos(x, a:, b: 2) = [x, a, b]
+def opt(x, y = [x, 1], a: y, b: 2) = [x, y, a, b]
+def optneed(x, y = (puts "default"; 1), a:, b:) = [x, y, a, b]
+def rest(*r, a: 1) = [r, a]
+def post(x, *r, z, a: 1) = [x, r, z, a]
+def krest(a: 0, **k) = [a, k]
+def only(**k) = k
+def all(x, y = 2, *r, z, a:, b: 5, **k, &blk) = [x, y, r, z, a, b, k, blk&.call]
+def none(x = 0, h = nil) = [x, h]
+def plain(h) = h
+def star(*r) = r
+def nokey(x, **nil) = x
+def fwd(...) = all(...)
+def under(_a: 1, _b: 2) = [_a, _b]
+p t { one(k: 1) }, t { one }, t { one(1) }, t { one(j: 1) }, t { one(k: 1, j: 2) }, t { one(k: 1, j: 2, "l": 3) }, t { one("k": 7) }, t { one({ k: 1 }) }
+p t { two(a: 1) }, t { two(b: 1) }, t { two(b: 1, a: 2) }, t { two(a: nil, b: false) }, t { two(1, a: 2) }, t { two(a: 1, c: 2) }, t { two() }
+p t { pos(1, a: 2) }, t { pos(1, b: 2) }, t { pos(a: 2) }, t { pos(1, 2, a: 2) }, t { pos(1, a: 2, b: 3) }, t { pos({ a: 1 }, a: 3) }, t { pos({ a: 1 }) }
+p t { opt(1) }, t { opt(1, 2) }, t { opt(1, a: 3) }, t { opt(1, b: 3, a: 5) }, t { opt }, t { opt(1, 2, 3, a: 1) }, t { optneed(1, a: 1) }, t { optneed(1) }, t { optneed(1, b: 1, a: 3) }, t { optneed(a: 1, b: 2) }
+p t { rest(a: 2) }, t { rest(1, 2, a: 3) }, t { rest(1, b: 3) }, t { post(1, 2, a: 3) }, t { post(1, 2, 3, 4) }, t { post(1, a: 2) }
+p t { krest(a: 1, b: 2, c: 3) }, t { krest(z: 1) }, t { krest }, t { only(a: 1) }, t { only }, t { only(1) }, t { only(a: 1, "b" => 2, 3 => 4) }
+p t { all(1, 2, a: 3) }, t { all(1, 2, 3, 4, 5, a: 3, q: 9, b: 7) { :blk } }, t { all(1, a: 3) }, t { all(1, 2, z: 3) }, t { fwd(1, 2, a: 3, r: 5) { 6 } }
+p t { none(a: 1) }, t { none(1, a: 1) }, t { plain(a: 1, b: 2) }, t { star(1, a: 1) }, t { nokey(1, a: 1) }, t { nokey(1) }, t { under(_a: 3) }
+h = { a: 1, b: 2 }; e = {}
+p t { two(**h) }, t { two(**h, a: 5) }, t { two(a: 5, **h) }, t { pos(1, **h, c: 3) }, t { two(**e, a: 1) }, t { krest(**h, "x" => 1) }, t { krest(h) }, h
+p t { send(:pos, 1, a: 2) }, t { public_send(:then) { two(a: 1) } }, t { method(:pos).call(1, a: 2) }, t { method(:pos).to_proc.(1, a: 3) }, t { method(:pos).unbind.bind_call(self, 1, a: 4) }
+r = only(a: 1); r[:b] = 2; p r, only(a: 1)
+a = b = 3; p t { two(a:, b:) }
+o = []; two(a: (o << 1; 1), b: (o << 2; 2)); two(b: (o << 3; 1), a: (o << 4; 2)); p o
+p t { one(k: raise("in argument")) }, t { eval("one(k: 1, k: 2)") }
+3.times { |i| p t { krest(a: i, "k#{i}": i) } }
+### keyword_calls_to_others
+def t; r = yield; r.inspect; rescue Exception => e; "#{e.class}: #{e.message}"; end
+class A; attr_reader :v; def initialize(x = 0, a:, b: 2) = @v = [x, a, b]; def self.make(...) = new(...); end
+class B < A; def initialize(x, a: 5, **k); super(x, a: a, **k); end; end
+class C < A; def initialize(x = 9, a: 5, b: 6); super; end; end
+class D < A; def initialize(*, a:); super(a: a, b: 8); end; end
+class E; def initialize(h) = @h = h; end
+class F; def initialize(*a) = @a = a; end
+p t { A.new(a: 1).v }, t { A.new(3, a: 1, b: 4).v }, t { A.new }, t { A.new(c: 1) }, t { A.new(a: 1, c: 1) }, t { A.make(a: 1).v }, t { B.new(1, b: 3).v }, t { B.new(1, z: 3).v }, t { C.new(a: 1).v }, t { C.new.v }, t { D.new(1, 2, a: 3).v }
+p t { E.new(a: 1).instance_variable_get(:@h) }, t { F.new(1, a: 1).instance_variable_get(:@a) }, t { Object.new(a: 1) }, t { String.new("a", capacity: 10) }, t { Class.new(A).new(a: 7).v }
+S = Struct.new(:a, :b, keyword_init: true); T = Struct.new(:a, :b); U = Data.define(:a, :b)
+p t { S.new(a: 1, b: 2) }, t { S.new(a: 1, c: 2) }, t { T.new(a: 1, b: 2) }, t { U.new(a: 1, b: 2) }, t { U.new(a: 1) }, t { U.new(a: 1, b: 2, c: 3) }, t { U.new(a: 1, b: 2).with(b: 5) }
+class G; def method_missing(n, *a, k: 0, **o) = [n, a, k, o]; def respond_to_missing?(*) = true; end
+p G.new.foo(1, k: 2, l: 3), G.new.foo(k: 2), G.new.foo
+class H; define_method(:dm) { |x = 1, a:, b: 2, **k| [x, a, b, k] }; def bl = yield(1, a: 2); def self.[](a:) = a; def []=(i, v, k: 0); end; end
+p t { H.new.dm(a: 1) }, t { H.new.dm(5, a: 1, c: 2) }, t { H.new.dm }, H.new.bl { |x, a:, b: 3| [x, a, b] }, H.new.bl { |x, h| [x, h] }, H[a: 4]
+l = ->(x, a: 1) { [x, a] }; p l.(1, a: 2), l.call(1), t { l.(a: 2) }, l.curry.(3), proc { |a, k: 1| [a, k] }.call([1, 2], k: 5)
+module Pre; def kw(a:, b: 0) = [:pre, super]; end
+class I; prepend Pre; def kw(a:, b: 1) = [a, b]; ruby2_keywords def old(*a) = kw(*a); alias kw2 kw; private def priv(k:) = k; def call = priv(k: 3); protected def prot(k:) = k; def other(o) = o.prot(k: 4); end
+p I.new.kw(a: 1), I.new.old(a: 1, b: 4), I.new.kw2(a: 3), I.new.call, I.new.other(I.new), t { I.new.priv(k: 1) }
+module R; refine(Integer) { def plus(by: 1) = self + by } end; using R; p 5.plus(by: 3), 5.plus
+class I; def kw(h = nil, *r) = [:changed, h, r]; end; class I2 < I; def kw(z: 0, a:) = super(a, z: z); end
+p I.new.kw2(a: 1), t { I.new.kw(a: 1, b: 2) }, I2.new.kw(a: 1)
+2.times { |i| def (o = Object.new).m(a:) = a if i == 0; o ||= Object.new.tap { |x| def x.m(h) = h }; p o.m(a: 1) }
+p [3, 1].each_slice(1).map { |(x)| x }, [1, 2].sum { |x| ->(k:) { k }.(k: x) }, Fiber.new { |x| A.new(x, a: Fiber.yield(1)).v }.then { |f| [f.resume(0), f.resume(8)] }
+e = [1, 2].each_with_object([]); def each_kw(a:, b: 1) = block_given? ? (yield a; yield b; self) : to_enum(:each_kw, a: a, b: b); p each_kw(a: 5, b: 6).to_a, each_kw(a: 5).next, each_kw(a: 5).with_index.to_a
+begin; two = method(def zz(a:) = raise("x")); two.call(a: 1); rescue => x; p x.message, x.backtrace.size > 0; end
+trace = []; tp = TracePoint.new(:call) { |ev| trace << [ev.method_id, ev.binding.local_variables.map { |v| [v, ev.binding.local_variable_get(v)] }] }; def tr(x, a: 2, **k) = x; tp.enable { tr(1, a: 3, z: 4) }; p trace

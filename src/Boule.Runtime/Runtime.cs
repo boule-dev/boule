@@ -975,6 +975,13 @@ public abstract class Code
     /// <summary>Defined along with the other name of a .NET member; see NetClass.Twin.</summary>
     public bool Linked;
 
+    /// <summary>Whether the last argument can be a KwNames.</summary>
+    public virtual bool TakesNames
+    {
+        [CompiledCode]
+        get => false;
+    }
+
     /// <summary>It only calls the next method of that name in the ancestors, so a refinement of that one goes before it.</summary>
     internal virtual bool PassesOn => false;
 
@@ -1833,6 +1840,8 @@ public sealed class LazyCode(LazyUnit u) : Code
         return c;
     }
 
+    public override bool TakesNames => Real().TakesNames;
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a) => Real().CallN(s, b, a);
 
@@ -2136,6 +2145,8 @@ public sealed class New : MN
 {
     static Site S(RClass c) => c.InitSite ??= new Site { Name = "initialize", Fcall = true };
 
+    public override bool TakesNames => true;
+
     static Value Al(Value s) => Alloc((RClass)s.O);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2174,7 +2185,8 @@ public sealed class New : MN
     public override Value RawN(Value s, Proc b, Value[] a)
     {
         var o = Al(s);
-        Un(Look(IS(s), o).CallN(o, b, a));
+        var m = Look(IS(s), o);
+        Un(m.CallN(o, b, NamedFor(m, a)));
         return o;
     }
 
@@ -2208,7 +2220,8 @@ public sealed class New : MN
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
     {
         var o = Al(s);
-        Un(await Look(IS(s), o).ACallN(o, b, a));
+        var m = Look(IS(s), o);
+        Un(await m.ACallN(o, b, NamedFor(m, a)));
         return o;
     }
 }
