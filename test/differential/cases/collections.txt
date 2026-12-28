@@ -217,3 +217,30 @@ k = ("\u3042b" * 40).encode("EUC-JP"); Encoding.default_external = "EUC-JP"; beg
 ### sort_by_changed_array
 a = [3, 1, 2]; p a.sort_by { |x| a << 0 if a.size < 5; x }, a; a = [3, 1, 2]; p a.sort_by { |x| a.clear if x == 1; x }, a
 a = [3, 1, 2]; p a.sort_by { |x| a[0] = 9; x }; p a.sort_by! { |x| -x }, [].sort_by { 1 }, [[1, 2], [0, 5]].sort_by { |x, y| y }, [[1, 2], [0, 5]].sort_by { |x| x }
+### integer_arrays
+# written into the DLL as data: a new Array each time, that can be changed
+def table = [0, 1, -1, 2, 127, 128, 255, 256, 32767, 32768, 55296, 57343, 65535, 65536, 2147483647, -2147483648]
+def wide = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 2147483648, -2147483649, 1 << 70, 0x1_0000_0000_0000_0000]
+p table, table.map(&:class).uniq, table.sum, wide
+a = table
+p a.frozen?, a.equal?(table), a == table, a.hash == table.hash
+a << 1
+a[0] = :x
+a.delete(-1)
+p a, table
+b = 2.times.map { [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] }
+b[0].clear
+p b
+p [[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17], 1.5, :a, nil], [*[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], 17]
+first, *rest = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+p first, rest
+[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].each { |i| print i }
+puts [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].include?(16), [3, 2, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16].max
+case [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+in [Integer => x, *, 16 => y] then p x, y
+end
+case 7
+when *[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] then puts "seven"
+end
+p eval("[#{(-40..40).to_a.join(", ")}]"), eval("[#{(["70000"] * 20000).join(",")}]").sum
+p binding.local_variables.size

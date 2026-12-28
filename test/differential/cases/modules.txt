@@ -84,3 +84,21 @@ module Pq; K = :q; prepend Pn; end; class Pd; prepend Pq; end; class Pe; K = :e;
 ### constants_here
 module Cs; A9 = 1; class I; B9 = 1; p (Module.constants - Object.constants).sort; end; end
 p Module.constants.include?(:String), Module.constants.size == Object.constants.size
+### debug_made_receiver
+# a constant defined over several lines: the compiler makes a node for the receiver, which has no column
+class A
+  def go
+    c = Class.new
+    c.const_set :Args, [
+      1.to_s,
+      2,
+    ]
+    c.
+      const_set(:B,
+        3)
+    x = c&.
+      name
+    p c::Args, x
+  end
+end
+A.new.go
