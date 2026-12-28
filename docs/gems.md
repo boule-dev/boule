@@ -45,8 +45,8 @@ Differences while C code runs:
   Machine code uses the C library of the system, and sees each change of `ENV`.
 - `Timeout`, `Thread#raise` and `Thread#kill` end what C does without the lock (`rb_thread_call_without_gvl`), if the extension says how. In IL, that is not possible with `RUBY_UBF_IO`, which
   interrupts a call of the system by a signal: there the call goes on until it is done.
-- With a [Fiber scheduler](status/threads-and-io.md#fiber-scheduler), C that waits stops the whole thread and not only its Fiber, so it hangs if it waits for another Fiber of that thread.
-  `Fiber.yield` across a function of C is a FiberError.
+- `Fiber.yield` across a function of C needs a [Fiber scheduler](status/threads-and-io.md#fiber-scheduler) in the thread, otherwise it is a FiberError. With one, each Fiber that waits in C takes a thread of the system, also
+  if the program has lost the Fiber, until the Ruby Thread ends. The `ensure` blocks of such Fibers run then.
 - C code may cast a function for `rb_ensure`, `rb_protect`, `rb_define_method` and the like, but if it calls a function itself through a pointer of another type, that raises an error.
 - If more than 0.1 s pass in C between `rb_str_modify_expand` and `rb_str_set_len`, what other threads append to the same String in that time is lost; CRuby lets them wait.
 

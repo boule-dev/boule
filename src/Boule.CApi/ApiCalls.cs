@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Boule.Runtime;
 using static Boule.Runtime.RT;
 
@@ -128,6 +129,14 @@ sealed class CMethod(ExtensionCode code, nint function, int arity, string name) 
         return ((Extension)code).Call(function, arity, a, s, b, name, this, named);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        if (FiberStack.IsNeeded)
+            await FiberStack.Enter();
+        return CallN(s, b, a);
+    }
+
     static RHash Plain(RHash keywords)
     {
         keywords.IsKw = false;
@@ -159,6 +168,14 @@ sealed class CBlock(ExtensionCode code, nint function, long data) : MN
         GC.KeepAlive(keep);
         return ((Extension)code).CallBlock(function, data, a, b, outer, method, this);
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
+    {
+        if (FiberStack.IsNeeded)
+            await FiberStack.Enter();
+        return CallN(s, b, a);
+    }
 }
 
 // Calls of methods and blocks, exceptions
@@ -181,14 +198,18 @@ public static unsafe partial class Api
     static Value Run(Code method, Value receiver, Proc block, Value[] a)
     {
         if (!NeedsCell(method))
-            return method.CallN(receiver, block, a);
+            return RunHere(method, receiver, block, a);
         Value cell = CallFrame.Current.Cell;
         bool keep = UseCell(method, cell);
-        var v = method.CallN(receiver, block, a);
+        var v = RunHere(method, receiver, block, a);
         if (keep)
             KeepMatch(cell);
         return v;
     }
+
+    /// <summary>In a Fiber with a stack of its own, other Fibers can run while the method waits.</summary>
+    static Value RunHere(Code method, Value receiver, Proc block, Value[] a) =>
+        FiberStack.Current is { } own ? own.Finish(method.ACallN(receiver, block, a)) : method.CallN(receiver, block, a);
 
     public static long rb_funcallv_kw(long receiver, long id, int n, long a, int keywords) =>
         ToC(Call(receiver, id, null, n, (long*)a, keywords == PassKeywords ? CallFrame.Current.Named : keywords != 0));
@@ -319,7 +340,7 @@ public static unsafe partial class Api
         var a = ToRuby(n, (long*)arguments);
         Value v;
         using (new Outside())
-            v = Un(block.CallN(block.Self, null, a));
+            v = Un(FiberStack.Current is { } own ? own.Finish(block.ACallN(block.Self, null, a)) : block.CallN(block.Self, null, a));
         Refresh(n, (long*)arguments);
         return ToC(v);
     }

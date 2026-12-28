@@ -655,16 +655,22 @@ public static class Backtrace
         return ToRuby(Raw(stack)).Skip(skip).ToList();
     }
 
-    /// <summary>What a Fiber of this thread waits in, or runs.</summary>
+    /// <summary>What a Fiber waits in, or runs.</summary>
     internal static List<RubyFrame> Of(FiberObj f)
     {
         if (f.Current)
             return Current(0);
-        if (f.IsOnStack(out int above))
+        bool foreign = f.Thread != ThreadObj.Current; // then it can go on at any moment
+        if (!foreign && f.IsOnStack(out int above, out var place))
         {
-            var stack = CallStack.AllFor(f);
+            var stack = place == null ? CallStack.AllFor(f) : place.Ask(() => CallStack.AllFor(f), Timeout.Infinite);
             return ToRuby(Raw(stack, fibers: above));
         }
+        const int tries = 3,
+            time = 10; // ms
+        for (int i = 0; i < tries && f.Stack is { } own; i++) // it waits below C
+            if (own.OfWaiting(f, foreign ? time : Timeout.Infinite) is { } stack)
+                return ToRuby(Raw(stack));
         return f.Suspended is { IsCompleted: false } body ? ToRuby(Raw(new(WaitingCallers.OfSuspended(body, f.Cont), null, f.Scheduled))) : [];
     }
 

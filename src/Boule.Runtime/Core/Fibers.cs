@@ -104,14 +104,36 @@ public sealed class FiberObj : RBasic
     internal ScheduledCall Scheduled;
 
     /// <param name="above">How many other Fibers are on the stack above it.</param>
-    internal bool IsOnStack(out int above)
+    /// <param name="place">Where that .NET thread waits, or null if it is this one.</param>
+    internal bool IsOnStack(out int above, out Turn place)
     {
-        above = 1; // the current one
-        if (hosts)
-            for (var f = Thread.Host; f != this; f = f.below)
-                above++;
-        return hosts;
+        (above, place) = (0, null);
+        if (!hosts)
+            return false;
+        var on = stacks?.Hosts;
+        if (on == FiberStack.Here)
+            above = 1; // the current one
+        for (var f = Thread.Host; f != this; f = f.below)
+            if (f.stacks?.Hosts == on)
+                (above, place) = (above + 1, place ?? f.stacks?.WaitsAt);
+        if (on != FiberStack.Here)
+            place ??= stacks?.WaitsAt;
+        else
+            place = null;
+        return true;
     }
+
+    /// <summary>For FiberStack. Most Fibers never have one.</summary>
+    sealed class Stacks
+    {
+        internal FiberStack Own, // it is on this one, because of a call of C
+            Last, // what it had before
+            Hosts; // where Host runs, null for the stack of the thread
+        internal Turn WaitsAt; // in Host, for a Fiber on another stack
+        internal bool Wants; // it waits only to go on in a stack of its own
+    }
+
+    Stacks stacks;
 
     internal bool Current => CurFiber == this || CurFiber == null && ThreadObj.Current.Root == this;
 
@@ -254,6 +276,7 @@ public sealed class FiberObj : RBasic
     /// <summary>A Fiber that is on the stack can only go on once all above it have left the stack.</summary>
     void CheckReach(bool pinned, string what)
     {
+        pinned = pinned && FiberStack.Current == null;
         if (hosts)
             for (var f = Thread.Host; f != this; f = f.below)
                 pinned |= f.pinned;
@@ -323,7 +346,10 @@ public sealed class FiberObj : RBasic
     {
         if (to == me)
             return me.X;
-        me.Host(to, true);
+        if (FiberStack.Current is { } own)
+            own.SwitchTo(to);
+        else
+            me.Host(to, true);
         return me.GoOn();
     }
 
@@ -356,10 +382,12 @@ public sealed class FiberObj : RBasic
         this.pinned = pinned;
         below = thread.Host;
         thread.Host = this;
+        if (FiberStack.Wanted)
+            (stacks ??= new()).Hosts = FiberStack.Here;
         try
         {
             do
-                next = next.Step();
+                next = FiberStack.Wanted ? next.Advance(this) : next.Step();
             while (!next.hosts);
             if (next != this && pinned)
                 next = Stranded(next);
@@ -385,7 +413,38 @@ public sealed class FiberObj : RBasic
         return this;
     }
 
-    /// <summary>Runs this Fiber until it gives control to another, which it returns. The frame is where its backtrace ends.</summary>
+    /// <summary>The stack it is on because of a call of C, or null if it is on that of the thread.</summary>
+    internal FiberStack Stack => stacks?.Own;
+
+    /// <summary>It is about to wait, only to go on in a stack of its own.</summary>
+    internal void WantStack() => (stacks ??= new()).Wants = true;
+
+    /// <summary>Runs this Fiber until it gives control to another, which it returns.</summary>
+    FiberObj Advance(FiberObj host)
+    {
+        if (stacks is { Wants: true })
+        {
+            stacks.Wants = false;
+            stacks.Last = stacks.Own = FiberStack.For(this, stacks.Last);
+        }
+        if (Stack is not { } own)
+            return Step();
+        if (host != null)
+            (host.stacks ??= new()).WaitsAt = own.Caller; // it can be older than the first scheduler
+        var next = own.Step(out bool over);
+        if (over)
+            stacks.Own = null;
+        return next;
+    }
+
+    /// <summary>Its thread is at the end.</summary>
+    internal void Drop()
+    {
+        killed = true;
+        Advance(null);
+    }
+
+    /// <summary>The same on this stack. The frame is where its backtrace ends.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal FiberObj Step()
     {

@@ -229,7 +229,7 @@ public static partial class RT
 
     static readonly Lock chdirLock = new();
     static int chdirBlocks; // how many chdir { } are running
-    static Thread chdirBy;
+    static ThreadObj chdirBy;
 
     /// <summary>The C library of extensions has a current directory of its own.</summary>
     internal static Action<string> AfterChdir;
@@ -243,7 +243,7 @@ public static partial class RT
         lock (chdirLock)
         {
             if (chdirBlocks > 0)
-                if (chdirBy != Thread.CurrentThread)
+                if (chdirBy != ThreadObj.Current)
                     throw Err(CRuntimeError, "conflicting chdir during another chdir block");
                 else if (!nested)
                     Warn("conflicting chdir during another chdir block"); // where the other one is would cost a backtrace for each
@@ -251,7 +251,7 @@ public static partial class RT
             if (nested)
             {
                 chdirBlocks++;
-                chdirBy = Thread.CurrentThread;
+                chdirBy = ThreadObj.Current;
             }
         }
     }
