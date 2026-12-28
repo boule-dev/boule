@@ -695,7 +695,7 @@ public static partial class RT
             var str = S(s);
             var m = CharSet.Of(str, a);
             CheckCharacters(str);
-            return (long)Codes(str, true).Count(m.Has);
+            return (long)m.CountIn(str);
         });
         Bang(c, "delete", 1, -1, (s, a) =>
         {
@@ -1646,6 +1646,52 @@ public static partial class RT
             return true;
         }
 
+        /// <summary>The same for ASCII characters, as a table. Only worth it for a long string.</summary>
+        bool[] ForAscii()
+        {
+            var table = new bool[128];
+            for (int c = 0; c < table.Length; c++)
+                table[c] = Has(c);
+            return table;
+        }
+
+        const int Long = 64;
+
+        public int CountIn(RString s)
+        {
+            if (!s.Ascii || s.L < Long)
+                return Codes(s, true).Count(Has);
+            var has = ForAscii();
+            int count = 0;
+            foreach (byte b in s.Sp)
+                if (b < has.Length && has[b])
+                    count++;
+            return count;
+        }
+
+        /// <summary>What Squeeze does, for an ASCII string that is long.</summary>
+        /// <returns>False if it is not one.</returns>
+        public static bool TrySqueeze(RString s, CharSet m, bool squeeze, out RString result)
+        {
+            result = null;
+            if (!s.Ascii || s.L < Long)
+                return false;
+            var has = m?.ForAscii();
+            var from = s.Sp;
+            var to = new byte[from.Length];
+            int n = 0,
+                prev = -1;
+            foreach (byte b in from)
+            {
+                if (!((has == null || b < has.Length && has[b]) && (!squeeze || b == prev)))
+                    to[n++] = b;
+                prev = b;
+            }
+            if (n < from.Length)
+                result = s.New(to[..n]);
+            return true;
+        }
+
         public static bool Negated(RString t) => t.L > 1 && t.B[0] == '^' && t.Chars() > 1;
 
         public static List<long> Expand(RString t)
@@ -1684,6 +1730,8 @@ public static partial class RT
     /// <summary>Deletes the characters in the set, or squeezes runs of them (any character when the set is null).</summary>
     static RString Squeeze(RString s, CharSet m, bool squeeze)
     {
+        if (CharSet.TrySqueeze(s, m, squeeze, out var plain))
+            return plain;
         var o = new List<byte>(s.L);
         long prev = -1;
         for (int i = 0; i < s.L; )
