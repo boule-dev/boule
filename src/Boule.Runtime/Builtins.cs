@@ -436,7 +436,7 @@ public static partial class RT
         if (a.O is RObject o && a.O is not RClass)
         {
             var m = ClassOf(a).Find("==");
-            if (m.Owner != CBasic)
+            if (!IsFirst(m, CBasic))
                 return Truthy(m.Traced().Call1(a, null, b));
         }
         return false;
@@ -453,7 +453,7 @@ public static partial class RT
         if (a.O is RObject && a.O is not RClass)
         {
             var m = ClassOf(a).Find("eql?");
-            return m.Owner != CKernel && Truthy(m.Traced().Call1(a, null, b));
+            return !IsFirst(m, CKernel) && Truthy(m.Traced().Call1(a, null, b));
         }
         return Overridden(a.O, "eql?") is { } own
             ? Truthy(own.Call1(a, null, b))
@@ -471,7 +471,7 @@ public static partial class RT
         if (plain == null || o.Class == plain)
             return null;
         var m = o.Class.Find(n);
-        return m.Owner == plain || m.Owner == CKernel ? null : m.Traced();
+        return m.Owner == plain || IsFirst(m, CKernel) ? null : m.Traced();
     }
 
     static bool BuiltinEql(Value a, Value b)
@@ -604,7 +604,7 @@ public static partial class RT
             var m = ClassOf(v).Find("hash");
             if (m == null) // a BasicObject
                 return IntHash(Send(v, "hash"));
-            if (m.Owner != CKernel)
+            if (!IsFirst(m, CKernel))
                 return IntHash(AskNow(v, "hash", m));
         }
         return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v.O);
@@ -1029,7 +1029,7 @@ public static partial class RT
                 }
                 return (Value)(long)c.Count.CompareTo(d.Count);
             }));
-        if (a.O is RObject && ClassOf(a).Find("<=>") is var m && m?.Owner != CKernel)
+        if (a.O is RObject && ClassOf(a).Find("<=>") is var m && (m == null || !IsFirst(m, CKernel)))
             return m != null ? m.Traced().Call1(a, null, b) : Send(a, "<=>", b);
         return Eq(a, b) ? 0L : Nil;
     }
@@ -1658,6 +1658,7 @@ public static partial class RT
         D1(B, "!=", (s, a) => !(s.O == null || !OwnEq && (s.O.Class == CString || s.O.Class == CSymbol || s.O.Class == CArray || s.O.Class == CHash || s.IsNil) ? Eq(s, a) : Truthy(Send(s, "==", a))));
         D0(B, "!", s => !Truthy(s));
         Def(B, "__send__", new Send());
+        Def(B, "__send_public", new SendOfInject());
         TakeCellOfCaller(B, "__send__");
         Def(B, "instance_exec", new InstanceExec());
         Def(B, "instance_eval", new InstanceEval());
@@ -1713,7 +1714,7 @@ public static partial class RT
             if (s.O is not RObject o || o.Shape.Names.Length == 0)
                 return V(AnyS(s));
             var names = ShownVariables(s);
-            if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && choice.Owner != CKernel)
+            if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && !IsFirst(choice, CKernel))
             {
                 var chosen = AskNow(s, "instance_variables_to_inspect", choice);
                 if (chosen.O is RArray list)

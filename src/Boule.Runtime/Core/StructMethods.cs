@@ -169,10 +169,13 @@ public static partial class RT
             D0(own, "keyword_init?", k => ((RClass)k.O).Fields.KeywordInit);
             if (keywordInit.O == TrueO)
                 D0(own, "inspect", k => V(ToS(k) + "(keyword_init: true)"));
+            TellOfMembers(c, "new", "[]", "members", "inspect", "keyword_init?");
             for (int i = 0; i < members.Length; i++)
             {
                 Def(c, members[i].Name, new StructReader(i));
+                Tell(c, members[i].Name, "added");
                 Def(c, members[i].Name + "=", new StructWriter(i));
+                Tell(c, members[i].Name + "=", "added");
             }
             if (b != null)
                 ClsEval(c, b);

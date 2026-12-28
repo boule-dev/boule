@@ -136,10 +136,10 @@ public static partial class RT
             await answers.Ask(v, "inspect", m);
             return;
         }
-        if (o is not (RArray or RHash or RRange or RStruct) && m.Owner != CKernel)
+        if (o is not (RArray or RHash or RRange or RStruct) && !IsFirst(m, CKernel))
             return;
         RArray chosen = null;
-        if (m.Owner == CKernel && ClassOf(v).Find("instance_variables_to_inspect") is { } choice && choice.Owner != CKernel)
+        if (IsFirst(m, CKernel) && ClassOf(v).Find("instance_variables_to_inspect") is { } choice && !IsFirst(choice, CKernel))
         {
             if (o is not RObject { Shape.Names.Length: > 0 })
                 return;
@@ -186,7 +186,7 @@ public static partial class RT
     static bool Converts(Value v) =>
         v.O is RObject
         && ClassOf(v) is var c
-        && (c.Find("to_str") != null || c.Find("to_ary") != null || c.Find("respond_to_missing?") is { } own && own.Owner != CKernel);
+        && (c.Find("to_str") != null || c.Find("to_ary") != null || c.Find("respond_to_missing?") is { } own && !IsFirst(own, CKernel));
 
     static bool JoinsInRuby(Value v, int depth = 0)
     {
@@ -454,7 +454,7 @@ public static partial class RT
     static bool ComparesInRuby(Value v, int depth = 0)
     {
         foreach (var x in ((RArray)v.O).Now)
-            if (x.O is RArray a ? depth > 20 || a.Class != CArray && WaitingMethod(x, "<=>") is { Frame: null } || ComparesInRuby(x, depth + 1) : x.O != null && WaitingMethod(x, "<=>") is { } m && m.Owner != CKernel)
+            if (x.O is RArray a ? depth > 20 || a.Class != CArray && WaitingMethod(x, "<=>") is { Frame: null } || ComparesInRuby(x, depth + 1) : x.O != null && WaitingMethod(x, "<=>") is { } m && !IsFirst(m, CKernel))
                 return true;
         return false;
     }

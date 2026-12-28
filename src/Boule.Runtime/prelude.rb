@@ -528,9 +528,9 @@ module Enumerable
     if noop
       __each1 { |x| if first then acc = x; first = false else acc = b.call(acc, x) end }
     elsif Array === self && __own_each? # in one go, without a line for each in backtraces
-      __each_element { |x| if first then acc = x; first = false else acc = acc.__send__(op, x) end }
+      __each_element { |x| if first then acc = x; first = false else acc = acc.__send_public(op, x) end }
     else
-      __each1 { |x| if first then acc = x; first = false else acc = acc.__send__(op, x) end }
+      __each1 { |x| if first then acc = x; first = false else acc = acc.__send_public(op, x) end }
     end
     acc
   end
