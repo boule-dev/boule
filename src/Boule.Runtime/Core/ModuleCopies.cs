@@ -75,6 +75,7 @@ public static partial class RT
             (included, prepended) = ([.. from.Inc], [.. from.Pre]);
         foreach (var m in included)
             Mix(to, to.Inc, m);
+        to.Included = from.Included;
         foreach (var m in prepended)
             Mix(to, to.Pre, m);
         foreach (var (n, v) in from.K)

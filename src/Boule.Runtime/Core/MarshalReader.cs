@@ -509,7 +509,7 @@ public static partial class RT
                 return;
             var own = Sing(v);
             foreach (var module in Enumerable.Reverse(modules))
-                Mix(own, own.Inc, module);
+                Include(own, module);
             Invalidate(null);
         }
 

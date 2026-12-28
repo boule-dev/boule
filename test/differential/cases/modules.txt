@@ -1,0 +1,86 @@
+### module_order
+m=Module.new; n=Module.new; o=Module.new{include n}
+$h={m=>:m,n=>:n,o=>:o}
+def sh(c,l) = p(c.ancestors.take_while{_1!=Object}.map{$h[_1]||l[_1]||:self})
+c=Class.new{prepend m; include m}; sh c,{}
+c=Class.new{include m; prepend m}; sh c,{}
+c=Class.new{include m,n; prepend o}; sh c,{}
+c=Class.new{prepend o; include n}; sh c,{}
+c=Class.new{include o; prepend n}; sh c,{}
+c=Class.new{prepend n; include o}; sh c,{}
+c=Class.new{prepend n; prepend o;prepend n;}; sh c,{}
+b=Class.new{include m;prepend n}; d=Class.new(b){include n; include m; prepend o,m}; sh d,{b=>:b}
+b=Class.new{prepend n}; d=Class.new(b){include o; include n}; sh d,{b=>:b}
+q=Module.new{prepend m; include m}; sh q,{}
+d=Class.new{include q; prepend m}; sh d,{q=>:q}
+d=Class.new{include m; include q}; sh d,{q=>:q}
+d=Class.new{prepend q}; sh d,{q=>:q}
+d=Class.new{prepend q; include m}; sh d,{q=>:q}
+class R; end; class S<R;end; mm=Module.new; $h[mm]=:mm
+S.include mm; R.include mm; sh S,{R=>:R}
+class R2; end; class S2<R2;end
+S2.prepend mm; R2.include mm; sh S2,{R2=>:R}
+### module_twice
+module Log; def go(x) = [:log, *super(x)]; def blk = [1].map { [:log, *super()] }.first; def z(*) = [:z, *super]; end
+class A; def go(x) = [:A, x]; def blk = [:A]; def z(*a) = [:A, *a]; end
+class B < A; def go(x) = [:B, *super]; def blk = [:B, *super]; def z(*) = [:B, *super]; end
+B.prepend Log; p B.new.go(1)
+A.prepend Log; p B.new.go(1), B.new.blk, B.new.z(1, 2)
+class C < B; prepend Log; def go(x) = [:C, *super]; def blk = [:C, *super]; end
+p C.new.go(2), C.new.blk, C.new.z
+m = C.new.method(:go)
+while m; p [m.owner, m.call(3)]; m = m.super_method; end
+o = B.new; o.extend(Log); p o.go(1)
+module D; define_method(:go) { |x| [:D, *super(x)] }; end
+class E1 < A; include D; end; A.include D rescue 0
+class A0; def go(x) = [x]; end; class A1 < A0; include D; end; class A2 < A1; include D; end; p A2.ancestors.first(4)
+class A3 < A0; end; class A4 < A3; include D; end; A3.include D; p A4.ancestors.first(5), A4.new.go(1)
+p defined?(A.new.zork)
+### module_temporary_names
+m = Module.new; m::N = Module.new; m::N::O = Class.new
+m.set_temporary_name "x"; p m::N, m::N::O; m.set_temporary_name nil; p m::N.name, m::N::O.name; XX = m; p m::N, m::N::O
+m = Module.new; ["::", "A:B", "::A::", "A::", "::a", "A b", "A::B=", "Ä", "É::a"].each { |n| p [n, (m.set_temporary_name(n).name rescue $!.message)] }
+m::M = m; m.set_temporary_name("q"); p m, m::M.name.equal?(m.name), m.name.frozen?
+### constant_places
+class Pl
+  const_set(:A, 1)
+  self.const_set :B,
+    2
+  def self.x(n, v) = const_set(n, v)
+  autoload :Zz, "zz"
+  [:D].each { |x| const_set x, send(:const_set, :Q, 5) }
+end
+Pl.x(:C, 3); Object.const_set("Fo", Pl.const_set(:Fi, 1))
+p Pl.constants.sort.map { [_1, Pl.const_source_location(_1).drop(1)] }, Pl.const_source_location(:Fo)&.last
+eval "Pl.const_set(:Ev, 1)", nil, "ev.rb", 77; p Pl.const_source_location(:Ev)
+module Auto; def aut(n) = autoload(n, "/x"); def aq(n) = autoload?(n); def self.k(n) = Kernel.autoload(n, "/y"); def ks(n) = Kernel.autoload(n, "/z"); end
+class UseA; include Auto; end
+UseA.new.aut(:Foo); p Auto.autoload?(:Foo), UseA.autoload?(:Foo), UseA.new.aq(:Foo), Object.autoload?(:Foo); Auto.k(:Fk); p Auto.autoload?(:Fk); UseA.new.ks(:Fz); p Auto.autoload?(:Fz)
+autoload :Tt, "/tt"; p Object.autoload?(:Tt), autoload?(:Tt)
+begin; Module.new.freeze.autoload :A, "x"; rescue => e; p e.class; end
+begin; Module.new.freeze.const_set :A, "x"; rescue => e; p e.class; end
+### visibility_by_send
+class V; send(:private); def a = 1; %w[public].each { |v| send(v) }; def b = 1; v = :protected; r = send(v); p r; def c = 1; __send__(v, :b); def d = 1; end
+p V.private_instance_methods(false).sort, V.public_instance_methods(false).sort, V.protected_instance_methods(false).sort
+class V2; def self.private(*) = super; def self.foo = 5; n = :private; send(n); def a = 1; p send(:foo.to_sym), send("fo" + "o"); end; p V2.private_instance_methods(false)
+class V3; def self.private(*) = nil; private; def a = 1; n = :private; send(n); def b = 1; end; p V3.private_instance_methods(false)
+class V4; def self.private(*) = super; private; def a = 1; end; p V4.private_instance_methods(false)
+class V6; def self.private(*) = (super; Class.new { private }); private; def a = 1; end; p V6.private_instance_methods(false)
+class V7; end; class V8; def self.private(*) = nil; end; def in_v7 = V7.send(:private); in_v7; class V8; private; def a = 1; end; p V8.private_instance_methods(false)
+private; def of_main = 1; p Object.private_method_defined?(:of_main); public; def of_main2 = 1; p Object.private_method_defined?(:of_main2)
+module MF; x = :module_function; send(x); def initialize = 1; def q = 2; end; p MF.singleton_methods.sort, MF.private_instance_methods(false).sort, MF.public_methods(false).include?(:initialize)
+m = Module.instance_method(:module_function).bind(Class.new)
+[-> { m.call }, -> { m.call(:a) }, -> { Module.new.include?("a") }, -> { Class.new.include?(String) }, -> { Module.new.module_exec }, -> { String.class_exec }].each { |x| begin; x.call; rescue Exception => e; p e.class, e.message; end }
+s = "\xff"; begin; Class.new { alias_method s, :to_s }; rescue => e; p e.class, e.message; end
+[String.singleton_class, Kernel.singleton_class, Object.new.singleton_class].each { |k| begin; k.send :undef_method, :nope; rescue NameError => e; puts e.message.sub(/0x\h+/, ""); end }
+c = Class.allocate; p c.constants, c.methods.size > 10; begin; c.new; rescue => e; p e.class, e.message; end
+p((Module.allocate rescue $!.class), Class.allocate.name, (String <=> Comparable), (Comparable <=> String), (String <=> 1), (String <=> Array))
+begin; public; rescue NameError => e; p e; end
+begin; self.include Comparable; p 1; TOPLEVEL_BINDING.receiver.then { |x| x.include(Comparable) }; rescue NameError => e; puts e.message; end
+### own_constant_first
+module Pm; K = :m; L = :l; end; class Pa; K = :a; prepend Pm; def k = [K, L]; end; class Pb < Pa; end; module Pn; K = :n; prepend Pm; end; class Pc; include Pn; end
+p Pa::K, Pa.const_get(:K), Pa.new.k, Pa.constants, Pa.const_defined?(:L), Pb::K, Pn::K, Pc::K, defined?(Pa::K)
+module Pq; K = :q; prepend Pn; end; class Pd; prepend Pq; end; class Pe; K = :e; prepend Pq; end; p Pd::K, Pe::K, Pq::K, Pe.const_source_location(:K).last
+### constants_here
+module Cs; A9 = 1; class I; B9 = 1; p (Module.constants - Object.constants).sort; end; end
+p Module.constants.include?(:String), Module.constants.size == Object.constants.size

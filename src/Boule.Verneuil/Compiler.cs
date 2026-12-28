@@ -1152,7 +1152,7 @@ public sealed class Compiler
                     receiver: null or SelfNode,
                     name: "eval" or "binding"
                 }
-            || x is CallNode setting && (SetsVisibility(setting) ?? MakesMethods(setting)) != null
+            || x is CallNode setting && ((SetsVisibility(setting) ?? MakesMethods(setting)) != null || MaySetVisibility(setting))
         )
             NoteDefinition(s);
         if (x is CallNode called && (Evaluates(called) is not null || EvaluatesOn(called)))
@@ -1230,6 +1230,17 @@ public sealed class Compiler
     /// <summary>For a bare private, public, protected or module_function, also through send: which one it is.</summary>
     internal static string SetsVisibility(CallNode c) =>
         OnSelf(c) is ("private" or "public" or "protected" or "module_function", 0) and var (name, _) && c.block == null ? name : null;
+
+    /// <summary>For send(name) and the like, where only running it tells whether that is a bare private.</summary>
+    internal static bool MaySetVisibility(CallNode c) =>
+        c is { receiver: null or SelfNode, name: "send" or "__send__", block: null, arguments: ArgumentsNode { arguments: [var name] } }
+        && name is not (SymbolNode or StringNode or SplatNode or KeywordHashNode or ForwardingArgumentsNode);
+
+    /// <summary>For a call of a method that wants to know where it is called.</summary>
+    internal static bool AsksForPlace(CallNode c) =>
+        c is { name: "const_set" or "autoload" or "autoload?", block: null, arguments: ArgumentsNode { arguments: { Length: 1 or 2 } given } }
+        && (c.Flags & CallNodeFlags.SAFE_NAVIGATION) == 0
+        && !given.Any(x => x is SplatNode or KeywordHashNode or ForwardingArgumentsNode or HeldNode);
 
     /// <summary>For a call that makes methods with the visibility of the code around it: attr_reader, define_method or the like.</summary>
     internal static string MakesMethods(CallNode c) =>
@@ -6368,6 +6379,44 @@ sealed partial class Fn
     /// <summary>Calls to freeze that are being compiled as ordinary calls.</summary>
     readonly HashSet<CallNode> ordinaryFreeze = [];
 
+    bool InMethod
+    {
+        get
+        {
+            var method = s;
+            while (method.Block && method.P != null)
+                method = method.P;
+            return method.N is DefNode;
+        }
+    }
+
+    /// <summary>Computes the receiver and the arguments of a call, in this order.</summary>
+    /// <returns>The same call with them.</returns>
+    CallNode Holding(CallNode c, out LocalBuilder[] held)
+    {
+        var all = new List<LocalBuilder>();
+        Node Hold(Node n)
+        {
+            if (n is null or SelfNode)
+                return n;
+            all.Add(ET(n));
+            return new HeldNode { Line = n.Line, Value = all[^1] };
+        }
+        var receiver = Hold(c.receiver);
+        var given = (ArgumentsNode)c.arguments;
+        var inner = new CallNode
+        {
+            Line = c.Line,
+            MsgLine = c.MsgLine,
+            Flags = c.Flags,
+            receiver = receiver,
+            name = c.name,
+            arguments = new ArgumentsNode { Line = given.Line, Flags = given.Flags, arguments = [.. given.arguments.Select(Hold)] },
+        };
+        held = [.. all];
+        return inner;
+    }
+
     void CallE(CallNode c)
     {
         // CRuby makes no new String for "a".freeze, unless the program has its own String#freeze
@@ -6428,6 +6477,24 @@ sealed partial class Fn
             R("Nesting");
             return;
         }
+        if (c is { receiver: ConstantReadNode { name: "Module" }, name: "constants", block: null } && av.Length == 0)
+        {
+            E(c.receiver);
+            Home();
+            R("ConstantsHere");
+            return;
+        }
+        if (C.File != FrameInfo.Prelude && Compiler.AsksForPlace(c))
+        {
+            var inner = Holding(c, out var held);
+            Home();
+            Place(c);
+            R("CallFrom");
+            CallE(inner);
+            R("CallDone");
+            Fr(held);
+            return;
+        }
         // CRuby notes where attributes are defined, for Method#source_location
         if (
             c is { receiver: null or SelfNode, name: "attr" or "attr_reader" or "attr_writer" or "attr_accessor", block: null, arguments: not null }
@@ -6458,15 +6525,23 @@ sealed partial class Fn
         }
         if (Compiler.SetsVisibility(c) is { } visibility && C.File != FrameInfo.Prelude && visible.Add(c))
         {
-            var method = s;
-            while (method.Block && method.P != null)
-                method = method.P;
             CallE(c); // the class can have a method of its own with that name
             Self();
             Str(visibility);
             Home();
-            I(method.N is not DefNode ? 2 : s.Block ? 1 : 0);
+            I(!InMethod ? 2 : s.Block ? 1 : 0);
             R("VisibilityAround");
+            return;
+        }
+        if (Compiler.MaySetVisibility(c) && av[0] is not HeldNode && !InMethod && C.File != FrameInfo.Prelude)
+        {
+            var inner = Holding(c, out var held);
+            CallE(inner);
+            Self();
+            L(held[^1]);
+            Home();
+            R("VisibilityBySend");
+            Fr(held);
             return;
         }
         // Not `Kernel`, which can be a constant of the program

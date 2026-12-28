@@ -380,6 +380,24 @@ public class RClass : RObject
     /// <summary>The name begins with that of an anonymous module, and changes when the module gets one.</summary>
     internal bool HasTemporaryName;
 
+    sealed record KnownName(string Of, RString Text);
+
+    KnownName known;
+
+    /// <summary>What Module#name returns: the same String until the name changes, or nil.</summary>
+    internal Value NameValue
+    {
+        get
+        {
+            if (Name is not { } name)
+                return RT.Nil;
+            if (known is not { } k || k.Of != name)
+                known = k = new(name, (RString)RT.V(name).O);
+            k.Text.Frozen = true;
+            return k.Text;
+        }
+    }
+
     /// <summary>What inspect shows.</summary>
     public string Label =>
         IsSing ? $"#<Class:{(Attached is RClass c ? c.Label : RT.AnyS(new(Attached)))}>"
@@ -397,6 +415,15 @@ public class RClass : RObject
     public readonly MemberTable<Value> K = new();
     public List<RClass> Inc = new(),
         Pre = new();
+
+    /// <summary>
+    /// For a module in Inc: those of its ancestors that this class did not have yet when it was included. They stay in this place, even if
+    /// a superclass includes them later, or they are prepended here.
+    /// </summary>
+    internal Dictionary<RClass, RClass[]> Included;
+
+    /// <summary>The method of Ruby that was just called on it without arguments: private, public, protected or module_function.</summary>
+    internal string VisibilityCalled;
 
     // these are changed only while M is locked, as are Inc and Pre
     public RClass[] Anc;
@@ -492,30 +519,44 @@ public class RClass : RObject
         }
     }
 
+    /// <summary>Where a constant is looked for: first in the class or module itself, even before what is prepended to it.</summary>
+    public RClass[] ForConstants() => Pre.Count == 0 ? Ancestors() : [this, .. Ancestors()];
+
     void Sync()
     {
         int epoch = MethodEpoch; // a change from now on makes this stale again
         var l = new List<RClass>();
+        bool repeats = this is not Refinement && Super is { Repeats: true };
         // alias, private and instance_methods in a refinement also see the methods of what it refines
         var sup = (this is Refinement r ? r.Target : Super)?.Ancestors() ?? [];
         // each goes in front of those before it, except for what it shares with them
-        void AddMods(List<RClass> mods)
+        void AddMods(List<RClass> mods, bool prepended)
         {
             int start = l.Count;
             foreach (var m in mods)
             {
                 int at = start;
+                RClass[] own = null;
+                if (!prepended)
+                    Included?.TryGetValue(m, out own);
                 foreach (var x in m.Ancestors())
-                    if (l.IndexOf(x) is >= 0 and var there)
+                    if (l.IndexOf(x, start) is >= 0 and var there)
                         at = Math.Max(at, there + 1);
-                    else if (!sup.Contains(x))
+                    else
+                    {
+                        bool again = sup.Contains(x) || start > 0 && l.Contains(x);
+                        if (again && !prepended && (own == null || !own.Contains(x)))
+                            continue;
+                        repeats |= again;
                         l.Insert(at++, x);
+                    }
             }
         }
-        AddMods(Pre);
+        AddMods(Pre, true);
         l.Add(this);
-        AddMods(Inc);
+        AddMods(Inc, false);
         l.AddRange(sup);
+        Repeats = repeats;
         manyAnc = l.Count > 8 ? [.. l] : null;
         Anc = l.ToArray();
         Cache.Clear();
@@ -588,19 +629,34 @@ public class RClass : RObject
         return copy;
     }
 
-    public Code FindAfter(RClass owner, string n)
+    /// <summary>Whether a module is among the ancestors more than once.</summary>
+    internal bool Repeats;
+
+    /// <param name="repeat">Which time the owner is among the ancestors, from 0; see Code.Repeat.</param>
+    public Code FindAfter(RClass owner, string n, int repeat = 0)
     {
         if (n == null)
             return null;
         bool on = false;
-        foreach (var a in Ancestors())
+        var all = Ancestors();
+        for (int i = 0; i < all.Length; i++)
         {
+            var a = all[i];
             if (on && a.Has(n, out var c))
-                return c is Undef ? null : c;
-            if (a == owner)
+                return c is Undef ? null
+                    : Repeats && all.AsSpan(0, i).Count(a) is > 0 and var before ? Again(c, before)
+                    : c;
+            if (a == owner && repeat-- == 0)
                 on = true;
         }
         return null;
+    }
+
+    static Code Again(Code method, int before)
+    {
+        var copy = (method is LazyCode lazy ? lazy.Real() : method).Clone();
+        copy.Repeat = before;
+        return copy;
     }
 
     public bool Is(RClass c)
@@ -657,6 +713,12 @@ public abstract class Code
     /// <summary>In instance_eval: what def works on. DefTarget is null then.</summary>
     internal SingletonOf Single;
     public string Name;
+
+    /// <summary>
+    /// If its module is several times among the ancestors of an object: how many of these are before the one that super found this copy of
+    /// the method in. A super in it goes on from there.
+    /// </summary>
+    internal int Repeat;
 
     /// <summary>Only Boule's own code calls it, so methods and the like leave it out.</summary>
     internal bool Internal;
@@ -2744,9 +2806,10 @@ public static partial class RT
     [CompiledCode(16)]
     public static Value VisibilityAround(Value result, Value self, string by, Code from, int place)
     {
-        // A class can have its own, which probably calls Ruby's with super. Whether it does is not known here
-        if (place != 2 && (ClassOf(self).Find(by) is not { } m || m.Owner != CModule && m.Owner != Sing(Main)))
+        // a class can have its own, which need not call Ruby's with super
+        if ((self.O as RClass ?? CObject) is var c && c.VisibilityCalled != by)
             return result;
+        c.VisibilityCalled = null;
         var around = place == 2 ? from : Lexical(from).Body;
         if (around == null)
             return result;
@@ -2754,6 +2817,37 @@ public static partial class RT
             Warn($"calling {by} without arguments inside a method may not have the intended effect");
         SetVis(around, by);
         return result;
+    }
+
+    /// <summary>After send(name) outside of methods, which can be a bare private or the like.</summary>
+    [CompiledCode(21)]
+    public static Value VisibilityBySend(Value result, Value self, Value name, Code from) =>
+        name.O is RSymbol or RString && Str(name) is var by && by is "private" or "protected" or "public" or "module_function"
+        && (self.O is RClass || self.O == Main)
+            ? VisibilityAround(result, self, by, from, 2)
+            : result;
+
+    /// <summary>The code with the call that is about to begin, and where that is, "file:line". For methods that ask for it.</summary>
+    [ThreadStatic]
+    static (Code From, string Place) call;
+
+    [CompiledCode(21)]
+    public static void CallFrom(Code from, string place) => call = (from, place);
+
+    [CompiledCode(21)]
+    public static Value CallDone(Value result)
+    {
+        call = default;
+        return result;
+    }
+
+    /// <summary>What CallFrom noted, once. Null for a call that the compiler did not recognise, such as one through send.</summary>
+    static Code TakeCall(out string place)
+    {
+        (var from, place) = call;
+        call = default;
+        place ??= Backtrace.Current(0) is [var at, ..] ? $"{at.File}:{at.Line}" : null;
+        return from;
     }
 
     [CompiledCode(1)]
@@ -3556,12 +3650,16 @@ public static partial class RT
             throw Err(CNoMethodError, "undefined method 'new' for " + Desc(c));
         if (c.Fields != null)
             return RStruct.New(c);
+        if (c.Super == null && c != CBasic)
+            throw Err(CTypeError, "can't instantiate uninitialized class");
         for (var k = c; k != null; k = k.CopyOf ?? k.Super)
         {
             if (k == CObject)
                 break;
             if (k is NetClass || k == CStruct || k == CData || k == CProc || k == CMethod || k == CUnboundMethod)
                 throw Err(CTypeError, $"allocator undefined for {c.Label}");
+            if (k == CModule)
+                return new RClass(null, null); // Class.allocate
             if (k == CString)
                 return new RString([]) { Class = c, Enc = REnc.Binary };
             if (k == CArray)
@@ -3765,7 +3863,7 @@ public static partial class RT
         if (c is NetNamespace)
             return false;
         // an included .NET namespace is searched where any other module would be
-        foreach (var a in c.Ancestors())
+        foreach (var a in c.ForConstants())
             if (TryOwnConst(a, n, out v))
             {
                 Used(a, n, once);
@@ -3791,7 +3889,7 @@ public static partial class RT
             return true;
         if (c is NetNamespace)
             return false;
-        foreach (var a in inherit ? c.Ancestors() : [c])
+        foreach (var a in inherit ? c.ForConstants() : [c])
             if (HasOwnConst(a, n) || a is NetNamespace && TryNetConst(a, n, out _))
                 return true;
         return inherit && !c.Is(CObject) && CObject.Ancestors().Any(a => HasOwnConst(a, n));
@@ -4152,7 +4250,7 @@ public static partial class RT
 
     static Code FindSuper(RClass c, Code home) =>
         home.Refs == null && home.Owner is not Refinement
-            ? c.FindAfter(home.CopiedFrom ?? home.Owner, home.Name)
+            ? c.FindAfter(home.CopiedFrom ?? home.Owner, home.Name, home.Repeat)
                 ?? (home.Name != null && OnlyBound(c, home) ? c.Find(home.Name) : null)
             : Refinements.Super(c, home);
 

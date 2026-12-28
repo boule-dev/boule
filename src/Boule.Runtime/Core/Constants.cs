@@ -53,7 +53,7 @@ public static partial class RT
             return true;
         if (c is NetNamespace)
             return false;
-        foreach (var a in c.Ancestors())
+        foreach (var a in c.ForConstants())
         {
             if (a == CObject && c != CObject)
                 continue;
@@ -130,8 +130,7 @@ public static partial class RT
         }
         if (v.O is RClass { Name: null } or RClass { HasTemporaryName: true })
             NameClass(c, n, (RClass)v.O);
-        c.Constants[n] = InfoAt(c, n, place);
-        SetOwnConst(c, n, v);
+        SetOwnConst(c, n, v, place);
         TellConstant(c, n);
     }
 
@@ -144,17 +143,52 @@ public static partial class RT
     /// </summary>
     static void NameClass(RClass scope, string n, RClass c)
     {
-        bool temporary = scope != CObject && (scope.Name == null || scope.HasTemporaryName);
+        bool temporary = scope != CObject && !HasPermanentName(scope);
         if (temporary && c.Name != null)
             return;
         c.Name = FullName(scope, n);
         c.HasTemporaryName = temporary;
         if (temporary)
             return;
-        foreach (var (inner, v) in c.K)
-            if (v.O is RClass { HasTemporaryName: true } k)
-                NameClass(c, inner, k);
+        if (!c.K.IsEmpty)
+            NameThoseIn(c);
     }
+
+    // not in NameClass, which runs for every class at the start and should have little to compile
+    static void NameThoseIn(RClass c)
+    {
+        foreach (var (inner, k) in NamedAfter(c))
+            NameClass(c, inner, k);
+    }
+
+    static bool HasPermanentName(RClass c) => c.Name != null && !c.HasTemporaryName;
+
+    /// <summary>The classes in the constants of c whose name can still change, with these constants.</summary>
+    static IEnumerable<(string, RClass)> NamedAfter(RClass c) =>
+        c.K.Where(k => k.Key[0] != '@' && k.Value.O is RClass { IsSing: false } inner && !HasPermanentName(inner)).Select(k => (k.Key, (RClass)k.Value.O));
+
+    /// <summary>Module.constants: all that code can use without naming a module.</summary>
+    [CompiledCode(21)]
+    public static Value ConstantsHere(Value module, Code from)
+    {
+        if (module.O != CModule || Sing(CModule).Find("constants") is { } m && m.Owner != CModule)
+            return Send(module, "constants");
+        List<RClass> around = [];
+        for (var at = from.Cref; at != null; at = at.P)
+            if (!at.Unlisted)
+                around.Add(at.C);
+        around.Add(CObject);
+        return ConstantNames(around.Concat(around[0].ForConstants()));
+    }
+
+    static RArray ConstantNames(IEnumerable<RClass> holders) =>
+        new(
+            holders.Distinct()
+                .SelectMany(x => x.K.Keys.Where(k => k[0] != '@' && !IsHidden(x, k)))
+                .Distinct()
+                .Select(k => (Value)RSymbol.Get(k))
+                .ToArray()
+        );
 
     /// <summary>Calls const_added, if the program defines one.</summary>
     static void TellConstant(RClass c, string n)
@@ -177,8 +211,8 @@ public static partial class RT
             }
             var n = parts[i] == "" ? throw NameErr($"wrong constant name {path}", c, name) : ConstantName(c, V(parts[i]));
             var holders = !inherit ? [c]
-                : c.Is(CObject) ? c.Ancestors()
-                : [.. c.Ancestors(), .. CObject.Ancestors()];
+                : c.Is(CObject) ? c.ForConstants()
+                : [.. c.ForConstants(), .. CObject.Ancestors()];
             var at = holders.FirstOrDefault(x => x.K.ContainsKey(n));
             if (at == null)
                 return i == parts.Length - 1 ? Nil : throw NameErr($"uninitialized constant {FullName(c, n)}", c, RSymbol.Get(n));
@@ -188,7 +222,11 @@ public static partial class RT
                 inherit = false; // only the first name is looked up in ancestors
                 continue;
             }
-            if (at.Constants?.GetValueOrDefault(n)?.Place is not { } place)
+            var known = at.Constants?.GetValueOrDefault(n)?.Place;
+            // until the file of an autoload is over, only the thread that runs it sees the new place
+            if (at.K.TryGetValue(n, out var v) && v.O is Autoload { Defined: not null } a && StateOf(a, out _) == AutoloadState.Running)
+                known = a.Place;
+            if (known is not { } place)
                 return new RArray();
             int colon = place.LastIndexOf(':');
             return new RArray([V(place[..colon]), long.Parse(place[(colon + 1)..])]);
@@ -197,19 +235,30 @@ public static partial class RT
 
     static void SetTemporaryName(RClass c, Value name)
     {
-        if (c.Name != null && !c.HasTemporaryName)
+        if (HasPermanentName(c))
             throw Err(CRuntimeError, "can't change permanent name");
         if (name.IsNil)
         {
-            (c.Name, c.HasTemporaryName) = (null, false);
+            Rename(c, null, []);
             return;
         }
         var n = Str(ToStr(name));
         if (n == "")
             throw Err(CArgumentError, "empty class/module name");
-        if (n.Split("::").All(x => x == "" || char.IsUpper(x[0]) && PlainName(x)))
+        if ((n.StartsWith("::") ? n[2..] : n).Split("::").All(x => x != "" && char.IsUpper(x[0]) && PlainName(x) && x[^1] is not ('=' or '?' or '!')))
             throw Err(CArgumentError, "the temporary name must not be a constant path to avoid confusion");
-        (c.Name, c.HasTemporaryName) = (n, true);
+        Rename(c, n, []);
+    }
+
+    /// <summary>Gives a class and those in its constants another temporary name, or none.</summary>
+    static void Rename(RClass c, string name, HashSet<RClass> around)
+    {
+        if (!around.Add(c))
+            return;
+        (c.Name, c.HasTemporaryName) = (name, name != null);
+        foreach (var (n, inner) in NamedAfter(c).ToArray())
+            Rename(inner, name == null ? null : name + "::" + n, around);
+        around.Remove(c);
     }
 
     static bool StartsWithUpper(string name) =>
@@ -276,7 +325,7 @@ public static partial class RT
             if (
                 !inherit || i == first || c == CObject
                     ? !HasConst(c, n, inherit)
-                    : !c.Ancestors().TakeWhile(a => a != CObject).Any(a => HasConst(a, n, false))
+                    : !c.ForConstants().TakeWhile(a => a != CObject).Any(a => HasConst(a, n, false))
             )
                 return false;
             if (i == parts.Length - 1)
@@ -309,7 +358,8 @@ public static partial class RT
         DA(M, "const_set", 2, 2, (s, b, a) =>
         {
             var c = (RClass)s.O;
-            SetConst(c, ConstantName(c, a[0]), a[1], null);
+            TakeCall(out var place);
+            SetConst(c, ConstantName(c, a[0]), a[1], place);
             return a[1];
         });
         DA(M, "const_source_location", 1, 2, (s, b, a) => ConstSourceLocation((RClass)s.O, a[0], a.Length < 2 || Truthy(a[1])));
@@ -328,15 +378,9 @@ public static partial class RT
             var c = (RClass)s.O;
             IEnumerable<RClass> holders =
                 a.Length > 0 && !Truthy(a[0]) ? [c]
-                : c == CObject ? c.Ancestors()
-                : c.Ancestors().TakeWhile(x => x != CObject);
-            return new RArray(
-                holders.Prepend(c).Distinct()
-                    .SelectMany(x => x.K.Keys.Where(k => k[0] != '@' && !IsHidden(x, k)))
-                    .Distinct()
-                    .Select(k => (Value)RSymbol.Get(k))
-                    .ToArray()
-            );
+                : c == CObject ? c.ForConstants()
+                : c.ForConstants().TakeWhile(x => x != CObject);
+            return ConstantNames(holders.Prepend(c));
         });
         DN(M, "private_constant", (s, b, a) =>
         {
@@ -536,12 +580,13 @@ public static partial class RT
         Changing(at);
         var c = NewClass(null, mod ? null : hasSup ? (RClass)sup.O : CObject, mod);
         NameClass(at, n, c);
-        if (at.K.TryGetValue(n, out old) && old.O is Autoload)
-            SetOwnConst(at, n, c);
-        else if (!at.K.TryAdd(n, c)) // another thread was faster
-            return OpenClassAt(scope, hasScope, from, n, sup, hasSup, mod, place);
         at.Constants ??= new();
-        at.Constants[n] = InfoAt(at, n, place);
+        if (at.K.TryGetValue(n, out old) && old.O is Autoload)
+            SetOwnConst(at, n, c, place);
+        else if (at.K.TryAdd(n, c))
+            at.Constants[n] = InfoAt(at, n, place);
+        else // another thread was faster
+            return OpenClassAt(scope, hasScope, from, n, sup, hasSup, mod, place);
         Interlocked.Increment(ref ConstEpoch);
         TellConstant(at, n);
         if (!mod)

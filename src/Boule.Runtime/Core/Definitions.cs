@@ -106,6 +106,7 @@ public static partial class RT
         var copy = FindForChange(c, name).Clone();
         copy.V = Vis.Public;
         Def(Sing(c), name, copy);
+        copy.V = Vis.Public; // also initialize
         SetVisibility(c, name, Vis.Private);
         Tell(Sing(c), name, "added");
     }
@@ -291,7 +292,7 @@ public static partial class RT
             NotCyclic(c, (RClass)s.O, "include");
             if (!c.Is((RClass)s.O))
             {
-                Mix(c, c.Inc, (RClass)s.O);
+                Include(c, (RClass)s.O);
                 Invalidate(null);
                 Interlocked.Increment(ref ConstEpoch);
             }
@@ -302,10 +303,11 @@ public static partial class RT
             var c = MixedInto(s, a);
             Changing(c);
             NotCyclic(c, (RClass)s.O, "prepend");
-            Mix(c, c.Pre, (RClass)s.O);
+            Prepend(c, (RClass)s.O);
             if (c == CInteger || c == CFloat || c == CArray)
                 RedefineOperators();
             Invalidate(null);
+            Interlocked.Increment(ref ConstEpoch);
             return s;
         });
         D1(M, "extend_object", (s, a) =>
@@ -314,7 +316,9 @@ public static partial class RT
             // nil, true and false can be extended, and numbers and symbols have no singleton class
             if (a.O != null && IsFrozen(a.O) && !a.IsNil && a.O != TrueO && a.O != FalseO && a.O is not RSymbol)
                 throw FrozenErr(a.O);
-            Mix(Sing(a), Sing(a).Inc, (RClass)s.O);
+            var own = Sing(a);
+            if (!own.Is((RClass)s.O))
+                Include(own, (RClass)s.O);
             Invalidate(null);
             return a;
         });
@@ -466,6 +470,8 @@ public static partial class RT
                 Def(Sing(process), name, own.M[name].Clone());
         foreach (var name in new[] { "initialize_dup", "initialize_clone" })
             CKernel.M[name].V = Vis.Private;
+        foreach (var name in new[] { "include", "public", "private", "define_method", "ruby2_keywords" })
+            Sing(Main).M[name].V = Vis.Private;
         Invalidate(null);
     }
 
