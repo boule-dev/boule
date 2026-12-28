@@ -1,0 +1,35 @@
+# Standard library
+
+Part of the [status](../status.md) of Boule. What `require` finds, and where it differs from CRuby.
+
+- Boule's own, in C# and Ruby: `stringio`, `strscan`, `socket`, `monitor`, `etc`, `fcntl`, `io/console`, `io/nonblock`, `io/wait`, `rbconfig`, `ffi`, `fiddle`, `json`, `zlib`, `prism` 1.8.2, `ripper`
+- CRuby's files: `cgi/escape`, `date`, `delegate`, `digest`, `English`, `erb`, `fileutils`, `find`, `forwardable`, `ipaddr`, `net/http`, `open3`, `open-uri`, `openssl`, `optparse`, `pathname`, `pp`,
+  `prettyprint`, `psych`, `random/formatter`, `resolv`, `securerandom`, `shellwords`, `singleton`, `tempfile`, `time`, `timeout`, `tmpdir`, `tsort`, `uri`, `weakref`, `yaml`
+- Gems that come along: `bigdecimal` 4.0.1, `logger` 1.7.0, `ostruct` 0.6.3, `pstore` 0.2.1
+- `set`, `rational` and the like are always there
+
+Of what CRuby has without a gem, these are missing: `coverage`, `objspace`, `pty`, `expect`, `continuation`, `un`, `did_you_mean`, `error_highlight`, `syntax_suggest`, `unicode_normalize/normalize` and `erb/escape`. Other libraries
+come from [gems](../gems.md).
+
+## Differences
+
+- **`openssl`** has TLS 1.2 and 1.3 for clients and servers on .NET's `SslStream` (older versions if a program asks and the system allows them), checking, reading and making certificates, requests and CRLs,
+  RSA and elliptic curve keys (signatures, encryption, key agreement, encrypted keys), `Cipher` with AES, triple DES and ChaCha20, digests, HMAC, PBKDF2, HKDF, scrypt, `BN` and ASN.1
+  - Missing are `PKCS7`, `PKCS12`, OCSP, timestamps, `Config`, `Provider`, DH, DSA, Ed25519 and X25519, RSA keys with another exponent than 65537, computing with `EC::Point`, `to_text`, checking CRLs in a
+    `Store`, `Random.pseudo_bytes`, extensions for rare purposes given in words, and choosing the ALPN protocol or the certificate in a callback. They raise NotImplementedError or are not defined
+  - A TLS session cannot be read or set, and none is resumed. A server that refuses the certificate of a client closes the connection without saying why
+  - Making a PSS signature with a salt of another length than the hash, and `private_decrypt` with PKCS #1 padding, take about 70 ms with a key of 2048 bits, because .NET does not have them. New RSA keys have a
+    multiple of 8 bits
+  - Several threads can write to one SSLSocket, where CRuby can raise an error. Some error messages differ. Groups of ciphers such as `HIGH` stand for the usual selection
+- **`digest`** uses .NET's hash functions, which on Linux need the OpenSSL library (only `RMD160` does not)
+- **`ripper`** works with the parser of Boule, which is Prism, not with CRuby's older one
+  - Compared with CRuby over 6,621 files (gems, the standard library, ruby/spec and Boule; 849,000 lines), `Ripper.sexp` and `sexp_raw` differed for one, which has `a === b != c`: CRuby's Ripper does not
+    accept that, though CRuby itself does. `Ripper.lex` differed for 192, in the state of 914 of 6 million tokens, all spaces and comments. Other files can have differences that these do not
+  - A subclass of `Ripper` gets the same events in the same order as in CRuby, but `Ripper` reads the whole program before the first one. Warnings come with the token that they are about
+  - For a program with a syntax error it gets only the tokens and the errors, and there can be more or other errors and other tokens after the first
+  - `Ripper#state` in a parser event can differ, and `yydebug = true` prints nothing. `Prism::BACKEND` is `:FFI` (`:CEXT` in CRuby)
+- **`ffi` and `fiddle`**: x64 and arm64 only (Linux on arm64 tested in an emulator, Windows in Wine, macOS on arm64). No `long double` and no `ffi/tools`. The gem's own specs (`test/ffi/run.py --spec`): 4982 pass on
+  Linux, of 4996 on CRuby. Fiddle's tests (`--fiddle`, Ruby 3.4.8): 168, and two files stop at `ObjectSpace.each_object`. The rest need parts of Ruby outside FFI, such as `ObjectSpace.memsize_of`, or symbols of CRuby itself
+- **`Marshal`** reads and writes the same data as CRuby. The messages of Boule's own exceptions are UTF-8, where some of CRuby's are US-ASCII, so the bytes differ
+- **`zlib`** is zlib 1.4 rewritten in C#, and compresses to the same bytes. `GzipReader#each_line` and the other `each` methods without a block remember their arguments, which CRuby forgets
+- **`etc`** knows the users and groups in `/etc/passwd` and `/etc/group` only, and lacks `sysconf` and `confstr`

@@ -1,0 +1,55 @@
+# Gems and C extensions
+
+How gems work in Boule, and where that differs from CRuby. The commands are in the [README](../README.md#build-and-run), examples in
+[examples/gems](../examples/gems), [examples/installing_gems.rb](../examples/installing_gems.rb), [examples/gem_versions.rb](../examples/gem_versions.rb) and [examples/c_extension.rb](../examples/c_extension.rb).
+
+## Installing
+
+`boule gem` and `boule bundle` are CRuby's RubyGems and Bundler, also for signed gems.
+
+- Boule does not come with RDoc, so `boule gem install` makes no documents unless `--document` asks for them.
+- In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does.
+- **Variants for a platform.** If a gem is installed both without a platform and for this one, the first is taken, since the second contains a C extension for CRuby. `boule gem install` and `boule bundle install` also choose the
+  general variant if the one for this platform is for CRuby, which they see by an upper limit of its `required_ruby_version`; those with a program or a C library, such as `tailwindcss-ruby`, have none. Bundler adds
+  the general variant to `Gemfile.lock`, and leaves the others there. If the file must not change (`BUNDLE_FROZEN`), the variant for CRuby is installed without its extension, with a warning.
+
+## While a program runs
+
+- `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`.
+- `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and does not resolve anything itself. It does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself.
+- In a .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do.
+- A Ruby project (`.rbproj`) packs the gems of its Gemfile into the DLL, without compiled C extensions ([interop.md](interop.md#ruby-projects)). `boule build app.rb -o app.dll` does not.
+
+## C extensions
+
+Extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile the C files to IL instead.
+
+- **Needed**: Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`. An archive with the rest is downloaded the first time.
+- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri`. Boule has about 330 functions of the C API.
+- **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
+- **Not used**: libraries of the system, even if they are installed, and environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
+- **When it does not work**: a gem that needs other functions, C++, or a C library that it does not bring along is installed without its extension, with a warning, and `require` says so if the gem does not work without.
+  After a temporary problem, such as a missing clang, `boule gem pristine NAME` compiles it.
+
+Differences while C code runs:
+
+- An extension has a C library of its own. It sees the environment variables as they were when the extension was loaded, and only the changes of the current directory that Ruby makes.
+- C code may cast a function for `rb_ensure`, `rb_protect`, `rb_define_method` and the like, but if it calls a function itself through a pointer of another type, that raises an error.
+- If more than 0.1 s pass in C between `rb_str_modify_expand` and `rb_str_set_len`, what other threads append to the same String in that time is lost; CRuby lets them wait.
+
+[architecture.md](architecture.md#c-extensions) says how all this works. C libraries can also be called through `ffi` and `fiddle`, without a compiler.
+
+## Newer versions of gems that Boule has itself
+
+As with all [libraries that Boule has](status/standard-library.md), `require` alone finds its own version; a newer one needs a Gemfile or `gem`. If `Gemfile.lock` names another version than the one that is used, there is a warning.
+
+| Gem | A newer version |
+|---|---|
+| `psych`, `bigdecimal`, `fiddle` | is used, together with the C# that Boule has in place of its C code. It takes longer to start, because its Ruby files are not compiled in advance |
+| `io-console` | is Boule's C# with the methods that version 0.9 added |
+| `json` | is used if its C files are compiled for Boule, which `boule gem install` and `boule bundle install` do |
+| `pathname`, `set` | can be activated, but as in CRuby 4.0, `Set` and most of `Pathname` are part of Ruby itself and stay the same |
+| `date`, `prism` and the others with C code that Boule has in C# | is not used, only Boule's own works |
+
+A newer `json` has what is new in that version, but takes 1.2 to 4.5 times as long for most things as Boule's own, and starts about 0.3 s later. Boule's own is used, with a warning, without clang and in a .NET program that embeds
+Ruby. It is also used in `bundle exec boule -rjson`, since `-r` on the command line comes before Bundler, and there CRuby already takes the installed gem.

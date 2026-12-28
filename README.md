@@ -5,8 +5,8 @@
 > A *boule* is the single crystal of synthetic ruby grown by the Verneuil process: chemically real ruby, made another way.
 > That is also why the compiler is called **Verneuil**. The regex engine is **Loupe**, after the magnifier used to inspect gems.
 
-Status: working prototype. It runs real programs and passes 99% of ruby/spec's `language` examples and more
-than 95% of those for String, Array and Hash, but much of the core library is still missing. See [docs/status.md](docs/status.md).
+Status: working prototype. It runs real programs and passes 99% of ruby/spec's `language` examples and 97% of those for the core classes.
+[docs/status.md](docs/status.md) says what is missing.
 
 ## Build and run
 
@@ -43,7 +43,7 @@ The C files of gems are compiled to .NET code if `clang` (up to version 22) and 
 the `libstdc++` of GCC 13.2 or newer (Ubuntu 24.04, Debian 13). The first time, Boule downloads the rest of the compiler,
 about 70 MB, to `~/.local/share/boule`. Boule has a part of CRuby's C API so far: `racc`, `bcrypt`, `msgpack` and `nokogiri` work, among others. Other gems are installed without their
 C extension, with a warning; many have Ruby code to use instead. See [examples/c_extension.rb](examples/c_extension.rb).
-See [examples/gems](examples/gems), [examples/installing_gems.rb](examples/installing_gems.rb) and the [limits](docs/status.md#known-gaps).
+See [examples/gems](examples/gems), [examples/installing_gems.rb](examples/installing_gems.rb) and [docs/gems.md](docs/gems.md) for the limits.
 
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:
 
@@ -63,7 +63,7 @@ For macOS that compiler can be Zig: `CC="zig cc -target aarch64-macos" eng/build
 For Windows it is `CC="zig cc -target x86_64-windows-gnu"` with `win-x64`, or `aarch64-windows-gnu` with `win-arm64`. The program is then `boule.exe`.
 
 Each platform needs a directory of its own. On arm64 the start is only faster if the CPU has the LSE instructions, see
-[docs/status.md](docs/status.md#performance).
+[docs/status/platforms.md](docs/status/platforms.md#arm64).
 
 ## Ruby and .NET together
 

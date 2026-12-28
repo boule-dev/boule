@@ -449,4 +449,7 @@ and collections, are passed by reference, and the same object is always the same
 
 Creating generic types, type arguments for generic methods, events, `ref` and `out`, operators, inheriting from .NET classes,
 keyword arguments from C#, interfaces with events, generic or `Task` methods in `Bind`, and awaiting a `Task`: a `Task` is returned as
-an object and nothing waits for it.
+an object and nothing waits for it. Expression trees are not possible.
+
+In Ruby projects: exporting instance methods, keyword arguments, blocks and XML documentation, and `.rb` files inside a `.csproj`. Two builds of the same
+source differ in a few identifying bytes. Projects were not tried in Visual Studio, Rider or VS Code.
