@@ -32,6 +32,7 @@ public unsafe partial class Loader
     int[] lines;
     int l0;
     List<(int Start, int Length)> comments;
+    readonly List<DefNode> defs = [];
     List<Node> regexps; // the literals to check, or null
 
     /// <summary>Whether string literals are frozen in files that do not say it: --enable=frozen-string-literal</summary>
@@ -379,6 +380,7 @@ public unsafe partial class Loader
                 n.Line
             );
         root.HasWarned = hasWarned;
+        BlocksOfNamesakes.Mark(root, defs);
         // the names alone are cheap to look for, and most files have none
         root.Refines =
             (Contains("using"u8) || Contains("refine"u8) || Contains("import_methods"u8)) && CallsRefinements(root);

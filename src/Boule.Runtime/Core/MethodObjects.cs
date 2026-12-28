@@ -21,13 +21,18 @@ public sealed record Signature(string File, int Line, string Parameters, int Las
     internal static IEnumerable<(string Kind, string Name)> Decode(string parameters) =>
         parameters
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Where(x => x != NoBlock)
+            .Where(x => x is not (NoBlock or NoBlockHere))
             .Select(x => (KindOf(x[0]), x.Length > 1 ? x[1..] : null));
 
     /// <summary>One more word for a method that does nothing with a block it is given.</summary>
     public const string NoBlock = "-";
 
-    internal bool IgnoresBlock => Parameters != null && Parameters.Split(' ').Contains(NoBlock);
+    /// <summary>Instead of NoBlock if another method of that name in the same file uses its block. CRuby warns of neither then.</summary>
+    public const string NoBlockHere = "-?";
+
+    internal bool IgnoresBlock => Parameters != null && Parameters.Split(' ').Any(x => x is NoBlock or NoBlockHere);
+
+    internal bool NamesakeUsesBlock => Parameters != null && Parameters.Split(' ').Contains(NoBlockHere);
 
     static string KindOf(char letter) =>
         letter switch

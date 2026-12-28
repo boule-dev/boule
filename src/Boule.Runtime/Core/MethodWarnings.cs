@@ -61,7 +61,7 @@ public static partial class RT
             if (!toldOf.Add((method.Origin, call)))
                 return;
         // A method of the same name elsewhere may use it, and the caller does not know which one it gets
-        if (!strictBlocks && ClassesOfKind(CModule).ToArray().Any(c => Uses((RClass)c.O) || ((RClass)c.O).Class is { IsSing: true } own && Uses(own)))
+        if (!strictBlocks && (at.NamesakeUsesBlock || ClassesOfKind(CModule).ToArray().Any(c => Uses((RClass)c.O) || ((RClass)c.O).Class is { IsSing: true } own && Uses(own))))
             return;
         Warn($"the block passed to '{Backtrace.LabelOf(method)}' defined at {at.File}:{at.Line} may be ignored");
 

@@ -126,3 +126,25 @@ zed { }
 zed(&:x)
 $VERBOSE = true; Warning[:strict_unused_block] = false
 zed(&:x)
+
+### blocks_of_methods_that_never_get_defined
+$VERBOSE = true; $stderr = $stdout
+$old = false
+class A
+  if $old then def e = yield
+  else def e = 1
+  end
+  def f = (def g = yield)
+  def g = 1
+  if false then def h = yield end
+  def h = 1
+  unless 1 then def i = yield end
+  def i = 1
+end
+A.new.e { }
+A.new.g { }
+A.new.h { }
+A.new.i { }
+p A.instance_method(:e).parameters
+Warning[:strict_unused_block] = true
+A.new.e { }
