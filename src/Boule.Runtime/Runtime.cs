@@ -1911,6 +1911,8 @@ sealed class CountedProcMethod(Proc p) : ProcMethod(p)
 public sealed class AttrR : M0
 {
     readonly string iv;
+
+    internal string Variable => iv;
     IvSite.Reading last = IvSite.Reading.Never;
 
     /// <summary>Where attr_reader was called.</summary>
@@ -1943,6 +1945,8 @@ public sealed class AttrR : M0
 public sealed class AttrW : M1
 {
     readonly IvSite iv;
+
+    internal string Variable => iv.Name;
 
     /// <summary>Where attr_writer was called.</summary>
     internal (string File, int Line) Place;
@@ -2318,6 +2322,12 @@ sealed record ProtectedCall(RClass Class, RClass Caller, int Epoch, Refinements 
 public sealed class Site
 {
     public Entry E = Entry.Invalid;
+
+    /// <summary>Where the variable is if the method is one of attr_reader or attr_writer. Only for sites of RT.CallReader and CallWriter.</summary>
+    internal AttributeAt At = AttributeAt.Never;
+
+    /// <summary>How often that was set.</summary>
+    internal int Attributes;
     public string Name;
     public bool Fcall,
         Vcall;
@@ -3909,10 +3919,10 @@ public static partial class RT
             if (n == null)
                 foreach (var l in sites.Values)
                 foreach (var s in l)
-                    s.E = Entry.Invalid;
+                    (s.E, s.At, s.Attributes) = (Entry.Invalid, AttributeAt.Never, 0);
             else if (sites.TryGetValue(n, out var l))
                 foreach (var s in l)
-                    s.E = Entry.Invalid;
+                    (s.E, s.At, s.Attributes) = (Entry.Invalid, AttributeAt.Never, 0);
         }
     }
 

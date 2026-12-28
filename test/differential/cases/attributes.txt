@@ -1,0 +1,139 @@
+### attributes_in_place
+class Pair
+  attr_accessor :x, :y
+  attr_reader :only_read
+  def initialize(x, y) = (@x = x; @y = y)
+  def sum = x + y
+  def swap = (self.x, self.y = y, x)
+  def bump = (self.x += 1; self.y ||= 7; self.y &&= y + 1; x)
+end
+class Later; attr_accessor :x, :y, :only_read; end
+class Method3; def x = "method"; def y = :y; def x=(v); @got = [v, @got]; end; def got = @got; end
+class Missing; def method_missing(name, *args) = [name, args]; def respond_to_missing?(*) = true; end
+class Child < Pair; def x = super.to_s + "!"; end
+def read(o) = [o.x, o.y]
+def write(o, v) = (o.x = v)
+all = [Pair.new(1, 2.5), Pair.new(nil, "s"), Later.new, Method3.new, Missing.new, Child.new(3, 4), Pair.new(2**70, 1r)]
+3.times { all.each { |o| p read(o), write(o, 9), read(o) } }
+o = Pair.new(1, 2)
+5.times { o.swap; p [o.sum, o.bump, o.only_read] }
+l = Later.new
+p l.x, (l.x = 5), l.x, l.y, (l.y, l.x = 1, 2), l.x, l.y
+l.instance_eval { remove_instance_variable(:@x) }
+p read(l)
+[nil, 5, 1.5, :sym, "str", Object.new].each { |v| begin; read(v); rescue NoMethodError => e; puts e.message[/\A[^#]*/]; end }
+### attributes_frozen
+class Cold; attr_accessor :x; def initialize = @x = 1; end
+def set(o, v) = (o.x = v)
+c = Cold.new
+3.times { |i| set(c, i) }
+c.freeze
+2.times { begin; set(c, 5); rescue FrozenError => e; puts e.message[/\A[^#]*/]; p e.backtrace_locations&.first&.lineno; end }
+p c.x
+begin; set(Cold.allocate.freeze, 1); rescue => e; p e.class; end
+### attributes_visibility
+class Shy
+  attr_accessor :x
+  attr_reader :hidden, :guarded
+  private :hidden
+  protected :guarded
+  def initialize = (@x = 1; @hidden = 2; @guarded = 3)
+  def own = [hidden, self.hidden, guarded]
+  def other(o) = o.guarded
+  def spy(o) = o.hidden
+end
+a, b = Shy.new, Shy.new
+def get(o) = o.guarded
+3.times do
+  p a.own, a.other(b)
+  [-> { a.hidden }, -> { get(a) }, -> { a.spy(b) }].each { |f| begin; f.call; rescue NoMethodError => e; puts e.message[/\A[^#]*/]; end }
+end
+p a.x
+class Shy; private :x; end
+begin; a.x; rescue NoMethodError => e; puts e.message[/\A[^#]*/]; end
+### attributes_redefined
+class Turn; attr_accessor :x; def initialize = @x = 1; end
+def look(o) = o.x
+def put(o, v) = (o.x = v)
+t = Turn.new
+3.times { put(t, look(t) + 1) }
+p look(t)
+class Turn; def x = 100; end
+p look(t)
+class Turn; attr_accessor :x; end
+p look(t)
+class Turn; def x=(v); @x = v * 2; end; end
+put(t, 5)
+p look(t)
+class Turn; undef_method :x; end
+begin; look(t); rescue NoMethodError; puts "gone"; end
+class Turn; attr_accessor :x; end
+def t.x = "single"
+p look(t), look(Turn.new)
+module Front; def x = [super]; end
+Turn.prepend(Front)
+u = Turn.new
+2.times { p look(u) }
+### attributes_threads
+class Shared; attr_accessor :a, :b, :c; end
+100.times do
+  s = Shared.new
+  [-> { s.a = 1.5 }, -> { s.b = :b }, -> { s.c = "c" }].map { |f| Thread.new { f.call } }.each(&:join)
+  p s.a, s.b, s.c unless s.a == 1.5 && s.b == :b && s.c == "c"
+end
+s = Shared.new
+s.a = 7
+w = [Thread.new { 20_000.times { |i| s.a = i.odd? ? 7 : 1.5 } }, Thread.new { 20_000.times { |i| s.a = i.odd? ? "s" : nil } }]
+r = Thread.new { 40_000.times.count { v = s.a; !(v.nil? || v == 7 || v == 1.5 || v == "s") } }
+w.each(&:join)
+p r.value
+### attributes_traced
+class Seen; attr_accessor :x; def initialize = @x = 1; end
+s = Seen.new
+def use(s) = (s.x; s.x = 2)
+3.times { use(s) }
+found = []
+TracePoint.new(:c_call) { |t| found << t.method_id if %i[x x=].include?(t.method_id) }.enable { use(s) }
+p found
+use(s)
+p found.size
+### attributes_not_set
+class Bare
+  attr_accessor :a, :d
+  attr_writer :w
+  def initialize(a) = (self.a = a; self.w = 1)
+  def memo = d || 5
+  def keep = (self.d ||= [a])
+end
+def read(o) = o.d
+def write(o, v) = (o.d = v)
+b = Bare.new(1)
+4.times { p read(b), b.memo }
+p b.instance_variables, b.keep, b.keep, read(b), b.memo, b.instance_variables
+c = Bare.new(2)
+p read(c), c.keep, read(c)
+6.times { |i| x = Bare.new(i); write(x, i) if i.odd?; p read(x), write(x, i * 2), read(x), x.instance_variables }
+x = Bare.new(3)
+p read(x)
+x.freeze
+3.times { begin; write(x, 1); rescue FrozenError => e; p e.class, e.backtrace_locations&.first&.lineno; end }
+p read(x), x.instance_variables
+y = Bare.new(4)
+3.times { write(y, 1); y.remove_instance_variable(:@d); p read(y), y.instance_variables }
+y = Bare.new(5)
+2.times { p read(Bare.new(5)); write(Bare.new(5), 1) }
+class Bare; def d = "method"; def d=(v); @got = v; end; end
+p read(y), write(y, 9), y.instance_variables
+class Bare; attr_accessor :d; end
+p read(y), write(y, 9), read(y), y.instance_variables
+z = Bare.new(6)
+2.times { read(Bare.new(6)); write(Bare.new(6), 1) }
+def z.d = "own"
+p read(z), read(Bare.new(6))
+class Bare; protected :d; end
+begin; read(Bare.new(7)); rescue NoMethodError => e; puts e.message[/\A[^#]*/]; end
+some = Array.new(400) { Bare.new(it) }
+4.times.map { |t| Thread.new { some.each { |o| write(o, t); read(o) } } }.each(&:join)
+p some.count { read(it).is_a?(Integer) rescue true }
+class Bare; public :d; end
+p some.all? { read(it).between?(0, 3) }, some.map { it.instance_variables.size }.uniq
