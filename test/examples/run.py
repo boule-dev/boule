@@ -22,7 +22,7 @@ class Failed(Exception):
     pass
 
 # what an example needs that not every machine has
-NEEDS = {"c_extension": ("BOULE_C_COMPILER, see test/gems/run.py", lambda: os.environ.get("BOULE_C_COMPILER"))}
+NEEDS = {x: ("BOULE_C_COMPILER, see test/gems/run.py", lambda: os.environ.get("BOULE_C_COMPILER")) for x in ("c_extension", "cpp_extension")}
 
 def run(*command):
     """Exit code, standard output and standard error. The output is not changed in any way, line ends included."""

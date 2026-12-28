@@ -62,30 +62,100 @@ module Gem
   end
 
   class Ext::Builder
+    BOULE_LOCKS = Hash.new { |all, directory| all[directory] = Mutex.new }
+    BOULE_LOCK = Mutex.new
+    private_constant :BOULE_LOCKS, :BOULE_LOCK
+
     prepend(Module.new do
       # Boule has some of the libraries itself. Boule's C API is not complete, and other gems have Ruby code for Rubies without extensions, so a gem
       # whose C files do not compile is installed all the same. `require` tells if something is missing.
       def build_extensions
         return if @spec.extensions.empty?
+        boule_alone { boule_build { super() } }
+      end
+
+      private
+
+      # Gems from one git repository share its files, and Bundler installs several at once
+      def boule_alone(&)
+        git = defined?(Bundler::Source::Git) && Bundler::Source::Git === @spec.source
+        directory = git ? @spec.source.path.to_s : @gem_dir
+        BOULE_LOCK.synchronize { BOULE_LOCKS[directory] }.synchronize(&)
+      end
+
+      def boule_build(&)
         own, wins = Boule::OWN_GEMS[@spec.name]
         if !wins || wins == :compiled && !Boule.__own_instead?(@spec.name, @spec.version)
           require "boule/c_compiler"
-          problem = Boule::CCompiler.problem
-          if problem && !problem.include?("XDG_DATA_HOME")
-            again = "\nAfterwards, `boule #{defined?(Bundler.ui) ? "bundle" : "gem"} pristine #{@spec.name}` compiles it."
+          first, second = Boule::CCompiler.kinds
+          problem = Boule::CCompiler.problem(first)
+          temporary = problem && !problem.include?("XDG_DATA_HOME")
+          unless problem
+            before = boule_files
+            begin
+              return boule_compile(first, &)
+            rescue Ext::BuildError => e
+              problem, temporary = boule_reason(e)
+              if second && !temporary
+                if (missing = Boule::CCompiler.problem(second))
+                  problem, temporary = "#{problem}. It cannot be compiled to machine code either: #{missing}", true
+                else
+                  say "#{@spec.full_name} cannot be compiled to IL, so it is compiled to machine code"
+                  log = File.join(@spec.extension_dir, "gem_make.out")
+                  il = File.binread(log)
+                  # An object file of the first time would be taken for one that is made already
+                  FileUtils.rm_rf(boule_files - before)
+                  begin
+                    return boule_compile(second, &)
+                  rescue Ext::BuildError => e
+                    problem, temporary = boule_reason(e)
+                    File.binwrite(log, "Compiled to IL:\n\n".b + il + "\nCompiled to machine code:\n\n".b + File.binread(log))
+                  end
+                end
+              end
+            end
           end
-          begin
-            return super unless problem
-          rescue Ext::BuildError => e
-            reason = e.message.match?(/\bxz(?:cat)?\b.*not found/) ? "the program xz is not installed (on Debian and Ubuntu, it is in the package xz-utils)" : e.message[/^cannot (?:find -l|link ).*/]
-            problem = "its C files cannot be compiled for Boule#{", because #{reason}" if reason}, see #{File.join(@spec.extension_dir, "gem_make.out")}"
-            again = "\nAfterwards, `boule #{defined?(Bundler.ui) ? "bundle" : "gem"} pristine #{@spec.name}` compiles it." if reason&.include?("xz")
-          end
+          again = "\nAfterwards, `boule #{defined?(Bundler.ui) ? "bundle" : "gem"} pristine #{@spec.name}` compiles it." if temporary
           Gem.boule_warn("#{@spec.full_name} is installed without its C extension: #{problem}#{again}#{"\nUntil then, Boule goes on with its own #{@spec.name} #{own}." if wins}")
         end
         require "fileutils"
         FileUtils.mkdir_p(@spec.extension_dir)
         FileUtils.touch(@spec.gem_build_complete_path)
+      end
+
+      # Gems with a .gemspec in the same directory share the second one, too
+      def boule_files = [@gem_dir, @spec.extension_dir].flat_map { |x| Dir.glob("**/*", File::FNM_DOTMATCH, base: x).map { |y| File.join(x, y) } }
+
+      # Bundler installs several gems at once, so this is not in ENV
+      def boule_compile(kind)
+        Thread.current.thread_variable_set(:boule_c_extensions, kind)
+        yield
+      ensure
+        Thread.current.thread_variable_set(:boule_c_extensions, nil)
+      end
+
+      # Why the C files do not compile, and whether the user can change that
+      def boule_reason(error)
+        text = error.message
+        packages = nil
+        reason =
+          if text.match?(/\bxz(?:cat)?\b.*not found/)
+            packages = "the program xz is not installed (on Debian and Ubuntu, it is in the package xz-utils)"
+          elsif text.match?(/\b[cg]\+\+: (?:(?:command )?not found|No such file)/)
+            packages = "there is no compiler for C++ (on Debian and Ubuntu, it is in the package g++)"
+          elsif text =~ /undefined reference to [`'](rb_\w+|ruby_\w+)/
+            "Boule's C API has no #{$1}"
+          else
+            text[/^cannot (?:find -l|link ).*/] || text[/cannot find -l\S+/] || text[/fatal error: (.*)/, 1]
+          end
+        ["its C files cannot be compiled for Boule#{", because #{reason}" if reason}, see #{File.join(@spec.extension_dir, "gem_make.out")}", !!packages]
+      end
+    end)
+
+    singleton_class.prepend(Module.new do
+      def run(command, results, command_name = nil, dir = Dir.pwd, env = {}, &)
+        kind = Thread.current.thread_variable_get(:boule_c_extensions)
+        super(command, results, command_name, dir, kind ? env.merge("BOULE_C_EXTENSIONS" => kind) : env, &)
       end
     end)
   end

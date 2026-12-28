@@ -1,5 +1,6 @@
 # What turns the C files of a gem into a DLL that Boule can load: clang, which has to be installed, and a directory with Rilica, the C library musl
 # and the headers of CRuby. The directory is downloaded the first time that a gem needs it. eng/build-c-compiler.sh makes it.
+# That gives IL. Gems with C++ or libraries of the system cannot become IL. The compiler of the system makes them machine code, with the same headers.
 module Boule
   module CCompiler
     # Extensions carry the two assemblies of Rilica that they need, and in a program the first one's are used for all. So a new version may only change
@@ -40,25 +41,55 @@ module Boule
       File.join(data, "boule", "c-compiler", "#{VERSION}-#{RbConfig::CONFIG["arch"]}")
     end
 
+    # What extensions become: "il" and, if that fails, "native", which is machine code. BOULE_C_EXTENSIONS allows only one of them.
+    def kinds
+      only = ENV["BOULE_C_EXTENSIONS"].to_s
+      only.empty? ? %w[il native] : [only]
+    end
+
+    def native? = kinds.first == "native"
+
     # Why it cannot compile, or nil. Downloads what is missing.
-    def problem
+    def problem(kind = kinds.first)
+      case kind
+      when "il" then il_problem
+      when "native" then native_problem
+      else "BOULE_C_EXTENSIONS is #{kind}, and has to be il or native"
+      end
+    rescue Error => e
+      e.message
+    end
+
+    def native_problem
+      return "machine code can only be made on Linux so far" unless RbConfig::CONFIG["host_os"].include?("linux")
+      return "#{cc} is not installed" unless output(*cc.split, "--version")
+      return "#{make} is not installed" unless output(*make.split, "--version")
+      odd_path(directory, OWN, RbConfig.ruby) || LOCK.synchronize { download unless complete? }
+    end
+
+    def cc = ENV["CC"].then { |x| x.to_s.strip.empty? ? "cc" : x }
+
+    def cxx = ENV["CXX"].then { |x| x.to_s.strip.empty? ? "c++" : x }
+
+    def make = ENV["MAKE"] || ENV["make"] || "make" # as in RubyGems
+
+    def il_problem
       version = output(clang, "--version")&.[](/version (\d+)/, 1)
       return "clang is not installed" unless version
       return "clang #{version} is too new, the newest that works is #{CLANG}. BOULE_CLANG can name another one" if version.to_i > CLANG
-      make = ENV["MAKE"] || ENV["make"] || "make" # as in RubyGems
       return "#{make} is not installed" unless output(*make.split, "--version")
       glibc = output("getconf", "GNU_LIBC_VERSION")&.[](/[\d.]+/)
       return "it needs Linux with glibc #{GLIBC} or newer#{", and this is #{glibc}" if glibc}" unless glibc && Gem::Version.new(glibc) >= Gem::Version.new(GLIBC)
       return "it needs the libstdc++ of GCC 13.2 or newer, with GLIBCXX_#{STDCXX}, and the one of this system is older" unless new_stdcxx?
-      # Makefiles, and mkmf with them, cannot cope with spaces and the like
-      odd = [clang, directory, OWN, RbConfig.ruby].find { |x| x.match?(ODD) }
+      odd_path(clang, directory, OWN, RbConfig.ruby) || LOCK.synchronize { download unless complete? }
+    end
+
+    # Makefiles, and mkmf with them, cannot cope with spaces and the like
+    def odd_path(*paths)
+      odd = paths.find { |x| x.match?(ODD) }
       # The gems of the user are in XDG_DATA_HOME, too, so the one that was installed now is not there afterwards
       other = ". Set XDG_DATA_HOME to another place for good, and install the gem again" if odd == directory && !given
-      return "a makefile cannot have the path #{odd}#{other}" if odd
-      LOCK.synchronize { download unless complete? }
-      nil
-    rescue Error => e
-      e.message
+      "a makefile cannot have the path #{odd}#{other}" if odd
     end
 
     def new_stdcxx?
@@ -101,6 +132,7 @@ module Boule
           system("tar", "-xzf", file, "-C", to) or raise Error, "the C compiler cannot be unpacked in #{parent}"
           File.rename(to, directory)
         end
+        nil
       rescue SystemCallError => e
         raise Error, "the C compiler cannot be written to #{directory}: #{e.message}" unless complete? # else another process was faster
       end
@@ -141,17 +173,58 @@ module Boule
 
     def link = "#{RbConfig.ruby} --disable-gems #{File.join(__dir__, "link_extension.rb")}"
 
-    # The settings of rbconfig.rb that mkmf needs. The makefile compiles with clang to bitcode, and link_extension.rb does the rest.
-    def config
+    # Boule's part of an extension that is machine code: what it calls instead of a library of CRuby. It is linked into each, and into the programs that
+    # have_func and the like try. Makes the file in the current directory, where the makefile will be.
+    def compile_api
+      file = File.join(Dir.pwd, "boule_api.o")
+      sources = %w[boule native native_api].map { |x| "#{OWN}/#{x}.c" }
+      command = [*cc.split, "-r", "-nostdlib", "-fPIC", "-O2", "-w", "-DBOULE_NATIVE", *include_options, *sources, "-o", file]
+      system(*command) or raise Error, "#{cc} cannot compile Boule's part of an extension"
+      file
+    end
+
+    def include_options = ["-I#{OWN}/include", "-I#{directory}/ruby", "-I#{directory}/ruby/arch"]
+
+    # The settings of rbconfig.rb that mkmf needs
+    def config = common_config.merge(native? ? native_config(compile_api) : il_config)
+
+    # mkmf puts all other options after CRuby's headers, but Boule's have to come first: the macros of CRuby read objects that are not there. So they are in CC.
+    def native_config(api)
+      require "shellwords"
+      api = Shellwords.escape(api)
+      own = "-I#{OWN}/include"
+      {
+        "CC" => "#{cc} #{own}", "CXX" => "#{cxx} #{own}", "CPP" => "#{cc} #{own} -E",
+        "host" => RbConfig::CONFIG["arch"], "host_alias" => "",
+        "LDSHARED" => "$(CC) -shared #{api}", "LDSHAREDXX" => "$(CXX) -shared #{api}",
+        "TRY_LINK" => "$(CC) -o conftest $(INCFLAGS) $(CPPFLAGS) $(CFLAGS) $(src) #{api} $(LIBPATH) $(LDFLAGS) $(ARCH_FLAG) $(LOCAL_LIBS) $(LIBS)",
+        "CCDLFLAGS" => "-fPIC",
+        "CFLAGS" => "$(CCDLFLAGS) $(cflags)",
+        "CXXFLAGS" => "$(CCDLFLAGS) $(cxxflags)",
+        "cxxflags" => "$(optflags) $(debugflags) $(warnflags)",
+        "LIBS" => "-lm -lpthread -ldl", # as CRuby's own, some extensions rely on them
+        "DLDFLAGS" => "-Wl,-Bsymbolic -Wl,-z,defs", # what is missing is found now, and not when a program runs
+        "LIBPATHFLAG" => " -L%1$-s",
+        "RPATHFLAG" => " -Wl,-rpath,%1$-s"
+      }
+    end
+
+    # The makefile compiles with clang to bitcode, and link_extension.rb does the rest.
+    def il_config
       ld = linker
       {
         "CC" => [clang, *flags, "-flto", *(["-Wno-unused-command-line-argument", "--ld-path=#{ld}"] if ld)].join(" "), # bitcode. With -emit-llvm the file would be x.bc, but mkmf looks for x.o
         "host" => TARGET, "host_alias" => TARGET, # for configure
         "CXX" => "false", # C++ needs a library that is not there
         "CPP" => [clang, *flags, "-E"].join(" "),
-        "GCC" => "yes",
         "LDSHARED" => link,
-        "TRY_LINK" => "#{link} --program -o conftest $(INCFLAGS) $(CPPFLAGS) $(CFLAGS) $(src) $(LIBPATH) $(LDFLAGS) $(LOCAL_LIBS) $(LIBS)",
+        "TRY_LINK" => "#{link} --program -o conftest $(INCFLAGS) $(CPPFLAGS) $(CFLAGS) $(src) $(LIBPATH) $(LDFLAGS) $(LOCAL_LIBS) $(LIBS)"
+      }
+    end
+
+    def common_config
+      {
+        "GCC" => "yes",
         "OUTFLAG" => "-o ",
         "COUTFLAG" => "-o ",
         "CSRCFLAG" => "",

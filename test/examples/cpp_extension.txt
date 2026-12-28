@@ -1,0 +1,17 @@
+$ boule gem build words.gemspec
+  Successfully built RubyGem
+  Name: words
+  Version: 1.0.0
+  File: words-1.0.0.gem
+
+$ boule gem install --local words-1.0.0.gem
+Building native extensions. This could take a while...
+words-1.0.0 cannot be compiled to IL, so it is compiled to machine code
+Building native extensions. This could take a while...
+Successfully installed words-1.0.0
+1 gem installed
+
+$ boule app.rb
+{"be" => 2, "not" => 1, "or" => 1, "to" => 2}
+there are no words
+

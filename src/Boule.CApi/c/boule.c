@@ -721,6 +721,7 @@ void *rb_thread_call_with_gvl(void *(*f)(void *), void *data)
 
 #undef rb_ary_new
 #undef rb_str_new_cstr
+#undef rb_exc_new_cstr
 #undef rb_str_new_static
 #undef rb_string_value_cstr
 #undef rb_define_method
@@ -736,6 +737,7 @@ void *rb_thread_call_with_gvl(void *(*f)(void *), void *data)
 VALUE rb_ary_new(void) { return rb_ary_new_capa(0); }
 VALUE rb_str_new_static(const char *p, long n) { return rb_str_new(p, n); }
 VALUE rb_str_new_cstr(const char *p) { return rb_str_new(p, strlen(p)); }
+VALUE rb_exc_new_cstr(VALUE class, const char *p) { return rb_exc_new(class, p, strlen(p)); }
 ID rb_intern(const char *p) { return rb_intern2(p, strlen(p)); }
 void rb_ext_ractor_safe(bool safe) {}
 
