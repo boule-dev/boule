@@ -879,7 +879,22 @@ class Array
   end
   def sort(&b); b ? __sortb(&b) : __sort; end
   def sort!(&b); Primitive.check_frozen(self); b ? replace(sort(&b)) : __sort!; end
-  def sort_by; return to_enum(:sort_by) { size } unless block_given?; return super { |x| yield x } unless __own_each?; __sort_keys(map { |x| yield x }); end
+  def sort_by
+    return to_enum(:sort_by) { size } unless block_given?
+    return super { |x| yield x } unless __own_each?
+    # the block may change the Array, and so may other threads
+    all = []
+    keys = []
+    i = 0
+    while i < size
+      x = self[i]
+      break if !x && (x = __at(i)) && Primitive.absent?(x)
+      all << x
+      keys << yield(x)
+      i += 1
+    end
+    all.__sort_keys(keys)
+  end
   def sort_by!; return to_enum(:sort_by!) { size } unless block_given?; Primitive.check_frozen(self); replace(sort_by { |x| yield x }); end
   def uniq
     return __uniq unless block_given?
