@@ -1789,7 +1789,13 @@ public sealed class Compiler
         var info = (
             FrameLabel(s),
             File == FrameInfo.Prelude
-                ? FrameInfo.Encode([], [], [.. blocks.Select(b => b with { Line = 0, Label = "", File = null, Node = 0 })], starts[0], starts[1]) // only for the loops
+                ? FrameInfo.Encode( // for source_location, and for the loops
+                    node is DefNode ? [(0, node.Line)] : [],
+                    [],
+                    [.. blocks.Select(b => b with { Line = 0, Label = "", File = null, Node = 0 })],
+                    starts[0],
+                    starts[1]
+                )
                 : FrameInfo.Encode(tables[0], tables[1], blocks, starts[0], starts[1], nodes[0], nodes[1])
         );
         // that of the body of a class is only for TracePoint

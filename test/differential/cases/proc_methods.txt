@@ -22,3 +22,12 @@ q = S.new.method(:m).to_proc
 $stderr = $stdout
 t { q.ruby2_keywords.equal?(q) }
 flagged[q]
+
+### source_location_of_builtin_methods
+[method(:tap), method(:then), method(:yield_self), method(:loop), method(:pp), method(:warn), 1.method(:times), [].method(:shuffle), nil.method(:to_r), Mutex.instance_method(:synchronize), Kernel.method(:loop)].each do |m|
+  file, line = m.source_location
+  t { [m.name, file.start_with?("<internal:"), line > 0, m.inspect.sub(/<internal:\w+>:\d+/, "at")] }
+  t { m.to_proc.source_location == m.source_location } if m.respond_to?(:to_proc)
+end
+[method(:puts), [].method(:push), method(:catch), "".method(:upcase), {}.method(:any?)].each { |m| t { m.source_location } }
+tap { t { caller(1, 1)[0][/in .*/] }; t { caller_locations(1, 1)[0].label } }

@@ -444,6 +444,9 @@ public static class Backtrace
         : Find((c is ProcMethod { Block: var block } ? (object)block : c).GetType()) is { } info ? info.InEval ? info.EvaluatedIn : info.File
         : MainFile;
 
+    /// <summary>The line of a method in prelude.rb, 0 for others.</summary>
+    internal static int LineInPrelude(Code m) => Find(m.GetType()) is { Internal: true, Builtin: false } info ? info.LineAt(false, 0) : 0;
+
     /// <summary>The file that running code comes from.</summary>
     internal static string FileOf(Code c) => Find((c is ProcMethod { Block: var block } ? (object)block : c).GetType())?.File;
 

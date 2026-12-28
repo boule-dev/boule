@@ -338,6 +338,28 @@ public static partial class RT
         : c.C != null ? SignatureOf(c.C)
         : null;
 
+    /// <summary>
+    /// The methods of prelude.rb that CRuby writes in Ruby as well, so that these tell where they are. For the others CRuby has nil, by which
+    /// programs know what is not written in Ruby.
+    /// </summary>
+    static readonly HashSet<string> writtenInRuby =
+    [
+        "Array#fetch_values", "Array#sample", "Array#shuffle", "Enumerable#to_set", "Integer#ceildiv", "Integer#denominator",
+        "Integer#numerator", "Integer#times", "Kernel#loop", "Kernel#pp", "Kernel#tap", "Kernel#then", "Kernel#warn", "Kernel#yield_self",
+        "Kernel.loop", "Kernel.warn", "NilClass#rationalize", "NilClass#to_c", "NilClass#to_r", "Numeric#+@", "Numeric#conj",
+        "Numeric#conjugate", "Numeric#dup", "Numeric#finite?", "Numeric#imag", "Numeric#imaginary", "Numeric#infinite?", "Numeric#integer?",
+        "Numeric#real", "Numeric#real?", "Thread::Mutex#synchronize", "TracePoint#disable", "TracePoint#enable",
+    ];
+
+    /// <summary>Where a method is, also one of those.</summary>
+    static Signature PlaceOf(Code m) =>
+        SignatureOf(m) is { } own ? own
+        : m.Owner != null
+            && writtenInRuby.Contains(Backtrace.LabelOf(m.Owner, m.Name))
+            && Backtrace.LineInPrelude(m is LazyCode lazy ? lazy.Real() : m) is > 0 and var line
+            ? new("<internal:prelude>", line, null)
+        : null;
+
     static Value LocationOf(Signature s) => s == null ? Nil : new RArray([V(s.File), (long)s.Line]);
 
     /// <summary>
@@ -504,7 +526,7 @@ public static partial class RT
         if (m.Name != m.Code.Name)
             s.Append('(').Append(m.Code.Name).Append(')');
         s.Append('(').Append(Describe(ParametersOf(m.Code))).Append(')');
-        if (SignatureOf(m.Code) is { } at)
+        if (PlaceOf(m.Code) is { } at)
             s.Append(' ').Append(at.File).Append(':').Append(at.Line);
         return s.Append('>').ToString();
     }
@@ -665,7 +687,7 @@ public static partial class RT
             D0(c, "original_name", s => RSymbol.Get(This(s).Code.Name));
             D0(c, "owner", s => This(s).Owner);
             D0(c, "parameters", s => Pairs(ParametersOf(This(s).Code)));
-            D0(c, "source_location", s => LocationOf(SignatureOf(This(s).Code)));
+            D0(c, "source_location", s => LocationOf(PlaceOf(This(s).Code)));
             D0(c, "super_method", s => SuperMethodOf(This(s)));
             D0(c, "to_s", s => V(InspectMethod(This(s))));
             Also(c, "to_s", "inspect");
@@ -692,7 +714,7 @@ public static partial class RT
         D0(CProc, "to_s", s => InspectProc((Proc)s.O));
         Also(CProc, "to_s", "inspect");
         D0(CProc, "binding", s => BindingOf((Proc)s.O));
-        D0(CProc, "source_location", s => LocationOf(SignatureOf((Proc)s.O)));
+        D0(CProc, "source_location", s => LocationOf(s.O is CodeProc { C: { } code } ? PlaceOf(code) : SignatureOf((Proc)s.O)));
         DA(CProc, "parameters", 0, 1, (s, b, a) =>
         {
             var p = (Proc)s.O;
