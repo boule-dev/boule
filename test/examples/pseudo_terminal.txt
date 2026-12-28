@@ -1,0 +1,7 @@
+Matz
+Your password? 
+
+Welcome, Matz! Your password has 6 characters.
+It ended with 0.
+"from the program\r\n"
+"typed\n"

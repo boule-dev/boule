@@ -249,6 +249,15 @@ public static partial class RT
         return outcome.Pid < 0 ? throw outcome.Exception : outcome.Pid;
     }
 
+    /// <summary>For PTY.spawn: starts a program in a session of its own, with this terminal.</summary>
+    internal static int SpawnInTerminal(Value[] a, string terminal)
+    {
+        using var launch = Launch.Of(a, true);
+        launch.Terminal = terminal;
+        var outcome = Start(launch);
+        return outcome.Pid < 0 ? throw outcome.Exception : outcome.Pid;
+    }
+
     static Value RunAndWait(Value[] a)
     {
         using var launch = Launch.Of(a, true, mayRaise: true);

@@ -25,6 +25,9 @@ sealed unsafe partial class Launch : IDisposable
     static extern int posix_spawn_file_actions_addclose(void* actions, int file);
 
     [DllImport("libc")]
+    static extern int posix_spawn_file_actions_addopen(void* actions, int file, byte* path, int flags, nint mode);
+
+    [DllImport("libc")]
     static extern int posix_spawn_file_actions_addchdir_np(void* actions, byte* path);
 
     [DllImport("libc")]
@@ -115,6 +118,11 @@ sealed unsafe partial class Launch : IDisposable
 
     /// <summary>The option of system, or null if it was not given.</summary>
     public bool? Raises { get; private set; }
+
+    /// <summary>
+    /// The path of a terminal that becomes the standard streams of the program and controls it. The program gets a session of its own. Not for Windows.
+    /// </summary>
+    public string Terminal { get; set; }
 
     /// <param name="a">[env,] command... [, options]</param>
     /// <param name="shell">Whether a single string is a command line, which the shell runs if that is needed.</param>
@@ -497,6 +505,8 @@ sealed unsafe partial class Launch : IDisposable
                     number = childCopies[i].Source;
                 if (copies.FindIndex(c => c.Target == number) is >= 0 and var j)
                     number = copies[j].Source;
+                else if (Terminal != null)
+                    continue;
                 UnixStream.SetNonBlocking(new Descriptor(number, false), false);
             }
     }
@@ -602,7 +612,9 @@ sealed unsafe partial class Launch : IDisposable
         if (file == null)
             return Failure(NotFound);
         var words = arguments;
-        bool wrapped = mask != null || limits.Count > 0 || Signals.IgnoredHere != 0;
+        // on macOS a terminal that posix_spawn opens does not control the program
+        opensTerminal = Terminal != null && OperatingSystem.IsMacOS();
+        bool wrapped = mask != null || limits.Count > 0 || Signals.IgnoredHere != 0 || opensTerminal;
         if (wrapped)
         {
             // Only the process itself can set these before the program starts, so a shell does. For the limits it waits until this process has
@@ -616,11 +628,18 @@ sealed unsafe partial class Launch : IDisposable
                 (gate, var opens) = RT.OpenPipe();
                 own.AddRange([gate, opens]);
                 gateOpens = opens;
-                gateNumber = FreeDigit();
+                gateNumber = FreeDigit(gate);
                 FindFewFiles();
             }
-            words = ["sh"u8.ToArray(), "-c"u8.ToArray(), Script(), file, .. words[1..]];
-            file = shell;
+            if (opensTerminal)
+            {
+                (started, ready) = RT.OpenPipe();
+                own.AddRange([started, ready]);
+                readyNumber = FreeDigit(ready);
+            }
+            // bash can give the program another name than its file's, and every macOS has it. As sh it does not read what BASH_ENV names
+            words = ["sh"u8.ToArray(), "-c"u8.ToArray(), Script(), file, .. opensTerminal ? words : words[1..]];
+            file = opensTerminal ? "/bin/bash"u8.ToArray() : shell;
         }
         LetWait();
         int pid = 0,
@@ -632,6 +651,8 @@ sealed unsafe partial class Launch : IDisposable
                 : directory != null && access(Directory0, Executable) != 0 ? new(-1, Marshal.GetLastPInvokeError(), directory)
                 : group > 0 && result is 1 or 3 ? new(-1, result, "setpgid") // EPERM, ESRCH
                 : Failure(result);
+        if (opensTerminal)
+            WaitUntilStarted();
         return limits.Count > 0 ? Limit(pid) : new(pid, 0, null);
     }
 
@@ -639,32 +660,59 @@ sealed unsafe partial class Launch : IDisposable
         gateOpens;
     int gateNumber; // what the shell knows it as
 
+    Descriptor started, // where this process reads until the shell closes the other end
+        ready;
+    int readyNumber;
+
+    /// <summary>
+    /// Waits until the shell becomes the program. Before that a Ctrl+C would not reach it, and if somebody closed the terminal, the shell
+    /// would wait forever to open it.
+    /// </summary>
+    void WaitUntilStarted()
+    {
+        ready.Dispose();
+        byte nothing = 0;
+        while (SystemCalls.Read(started, ref nothing, 1) < 0 && Marshal.GetLastPInvokeError() == Interrupted) { }
+    }
+
     /// <summary>A descriptor for the shell, which only takes numbers with one digit, that the program does not get from here.</summary>
-    int FreeDigit()
+    int FreeDigit(Descriptor source)
     {
         for (int number = 3; number <= 9; number++)
             if (
                 !closed.Contains(number)
                 && !copies.Exists(c => c.Target == number || c.Source == number)
                 && !childCopies.Exists(c => c.Target == number || c.Source == number)
-                && number != gate.Number
+                && number != source.Number
                 && fcntl(number, GetFlags, 0) != 0 // open, and children inherit it
             )
                 return number;
         throw RT.SystemError(24, "- pipe"); // EMFILE
     }
 
+    /// <summary>The shell has to open the terminal once more.</summary>
+    bool opensTerminal;
+
     /// <summary>What the shell does before it becomes the program.</summary>
     byte[] Script()
     {
         var script = new MemoryStream();
         void Add(string text) => script.Write(System.Text.Encoding.ASCII.GetBytes(text));
+        void AddQuoted(byte[] text)
+        {
+            Add("'");
+            script.Write(text.SelectMany(b => b == '\'' ? "'\\''"u8.ToArray() : [b]).ToArray());
+            Add("'");
+        }
         if (limits.Count > 0)
             Add($"read BOULE_GO <&{gateNumber} || exit 127; exec {gateNumber}<&-; unset BOULE_GO; "); // no line comes if this process ends
         if (Signals.IgnoredHere is not 0 and var ignored)
             Add($"trap '' {ignored}; ");
+        if (opensTerminal)
+            Add($": <>'{Terminal}'; ");
         if (mask is { } m)
             Add($"umask {Convert.ToString(m & 0x1ff, 8)}; "); // 0777
+        byte[] last = null; // the variable _
         // shells add these to the environment, or change them
         foreach (var name in new[] { "PWD", "OLDPWD", "SHLVL", "_" })
         {
@@ -673,17 +721,28 @@ sealed unsafe partial class Launch : IDisposable
                 : cleanEnvironment ? null
                 : FromEnvironment(name);
             if (value == null)
-                Add($"unset {name}; ");
+                // bash sets SHLVL again before exec, but the environment never has an array
+                Add(name == "SHLVL" && opensTerminal ? "unset SHLVL; declare -a SHLVL; " : $"unset {name}; ");
+            else if (name == "_")
+                last = value;
             else if (name is "PWD" or "OLDPWD")
             {
-                Add(name + "='");
-                script.Write(value.SelectMany(b => b == '\'' ? "'\\''"u8.ToArray() : [b]).ToArray());
-                Add($"'; export {name}; ");
+                Add(name + "=");
+                AddQuoted(value);
+                Add($"; export {name}; ");
             }
         }
         if (fewFiles is { } files)
             Add($"ulimit -Sn {files.Current}; ulimit -Hn {files.Maximum}; ");
-        Add("exec \"$0\" \"$@\"");
+        if (opensTerminal) // not at the exec itself: bash 3.2 of macOS leaves a copy open for the program then
+            Add($"exec {readyNumber}>&-; ");
+        if (opensTerminal && last != null)
+        {
+            Add("_=");
+            AddQuoted(last);
+            Add(" ");
+        }
+        Add(opensTerminal ? "exec -a \"$1\" \"$0\" \"${@:2}\"" : "exec \"$0\" \"$@\"");
         return script.ToArray();
     }
 
@@ -755,6 +814,16 @@ sealed unsafe partial class Launch : IDisposable
         {
             if (gate != null)
                 Check(posix_spawn_file_actions_adddup2(actions, gate.Number, gateNumber)); // first, because a copy may take the number
+            if (ready != null)
+                Check(posix_spawn_file_actions_adddup2(actions, ready.Number, readyNumber));
+            if (Terminal != null)
+            {
+                const int readWrite = 2; // O_RDWR
+                // the first terminal that the first process of a session opens controls it
+                Check(posix_spawn_file_actions_addopen(actions, 0, block.Text(System.Text.Encoding.UTF8.GetBytes(Terminal)), readWrite, 0));
+                Check(posix_spawn_file_actions_adddup2(actions, 0, 1));
+                Check(posix_spawn_file_actions_adddup2(actions, 0, 2));
+            }
             foreach (var (target, source) in copies)
                 Check(posix_spawn_file_actions_adddup2(actions, source, target));
             foreach (int number in closed)
@@ -777,7 +846,12 @@ sealed unsafe partial class Launch : IDisposable
             foreach (int signal in Signals.IgnoredUnasked().Append(brokenPipe))
                 defaults[0] |= 1UL << (signal - 1);
             posix_spawnattr_setsigdefault(attributes, defaults);
-            posix_spawnattr_setflags(attributes, group == null ? setDefault : (short)(setDefault | setGroup));
+            int flags = setDefault;
+            if (group != null)
+                flags |= setGroup;
+            if (Terminal != null)
+                flags |= OperatingSystem.IsMacOS() ? 0x400 : 0x80; // POSIX_SPAWN_SETSID
+            posix_spawnattr_setflags(attributes, (short)flags);
             return posix_spawn(out pid, block.Text(file), actions, attributes, block.Texts(words), block.Texts(FullEnvironment()));
         }
         finally

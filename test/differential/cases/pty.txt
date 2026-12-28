@@ -1,0 +1,145 @@
+### pty_spawn
+require "pty"
+def show
+  p yield
+rescue Exception => e
+  puts "#{e.class}: #{e.message.sub(/fd:\d+ .*/, "")}"
+end
+reads, writes, pid = PTY.spawn("tty; ps -o tty=,stat= -p $$; cat")
+p reads.class, writes.class, reads.sync, writes.sync, reads.path == writes.path, reads.tty?, reads.inspect == "#<File:#{reads.path}>"
+p reads.gets.chomp == reads.path
+terminal, state = reads.gets.split
+p terminal == reads.path.delete_prefix("/dev/"), state # s for the first process of its session, + for the one that has the terminal
+writes.puts "hello"
+p reads.gets, reads.gets
+writes.write "\C-d"
+show { reads.gets }
+Process.wait(pid)
+p $?.exitstatus, reads.close_on_exec?, writes.close_on_exec?
+show { reads.write "x" }
+show { writes.read }
+show { PTY.spawn(["true", "x"], "a", foo: 1) }
+show { PTY.spawn("/no/such") rescue $!.class }
+show { PTY.spawn("true") { |*all| p all.size } }
+show { PTY.getpty("true") { |r, w, id| p r.class, w.class, id.class } }
+PTY.spawn({ "FOO" => "bar" }, "printenv", "FOO") { |r, w, id| p r.gets; show { r.gets }; Process.wait(id) }
+PTY.spawn("echo $0; pwd; ls /no/such", chdir: "/", err: "/dev/null") { |r, w, id| p r.gets, r.gets; show { r.gets }; Process.wait(id) }
+ENV["SHELL"] = "/bin/echo"
+PTY.spawn { |r, w, id| p r.gets; Process.wait(id) }
+ENV["SHELL"] = nil
+PTY.spawn { |r, w, id| w.puts "exit 7"; Thread.new { loop { r.readpartial(999) } rescue 0 }; Process.wait(id); p $?.exitstatus }
+### pty_without_shell
+# The terminal controls a program that no shell started
+require "pty"
+r, w, pid = PTY.spawn("/bin/sleep", "9")
+sleep 0.01 until `ps -o args= -p #{pid}`.include?("/bin/sleep 9") && !`ps -o args= -p #{pid}`.include?("exec")
+terminal, state = `ps -o tty=,stat= -p #{pid}`.split
+p terminal == r.path.delete_prefix("/dev/"), state
+w.write "\C-c"
+r.readpartial(9)
+Process.wait(pid)
+p $?.termsig
+PTY.spawn(["/bin/sh", "own name"], "-c", 'echo $0 "$@" $BASH_ENV $SHLVL', "zero", "a  b") { |r, w, pid| p r.gets; Process.wait(pid) }
+PTY.spawn({ "SHLVL" => "4", "_" => "it's" }, "/usr/bin/env", unsetenv_others: true) { |r, w, pid| p [r.gets, r.gets].sort, (r.gets rescue $!.class); Process.wait(pid) }
+PTY.spawn("/usr/bin/env", unsetenv_others: true) { |r, w, pid| p((r.gets rescue $!.class)); Process.wait(pid) }
+# at once, as soon as it runs
+5.times { PTY.spawn("/bin/sleep", "9") { |r, w, pid| w.write "\C-c"; r.readpartial(9); Process.wait(pid); print $?.termsig, " " } }
+5.times { PTY.spawn("/bin/sleep", "9") { |r, w, pid| r.close; w.close; Process.wait(pid); print $?.termsig, " " } }
+puts
+PTY.spawn({ "BASH_ENV" => "/no/such" }, ["/bin/sh", "own name"], "-c", 'echo "$BASH_ENV"; tr "\\0" "|" </proc/$$/cmdline 2>/dev/null; echo') do |r, w, pid|
+  p r.gets, (r.gets if File.exist?("/proc/self/cmdline"))
+  Thread.new { loop { r.readpartial(999) } rescue 0 }
+  Process.wait(pid)
+end
+### pty_check
+require "pty"
+def ended(pid) = (sleep 0.02 until (status = PTY.check(pid)); status)
+pid = PTY.spawn("read x; exit 3").then { |r, w, id| $w = w; $r = r; id }
+p PTY.check(pid), PTY.check(pid, true)
+$w.puts
+$r.gets # on macOS a program does not end before its output is read
+status = ended(pid)
+p status.class, status.exitstatus, status.pid == pid, $?.exitstatus, PTY.check(pid), PTY.check(1)
+r, w, pid = PTY.spawn("kill -STOP $$; read x; exit 4")
+error = begin PTY.check(pid, true); sleep 0.02; rescue PTY::ChildExited => e; e; end until PTY::ChildExited === error
+p error.message == "pty - stopped: #{pid}", error.status.stopped?
+Process.kill(:CONT, pid)
+w.puts
+r.gets
+p ended(pid).exitstatus
+p PTY::ChildExited.ancestors.first(3), PTY.singleton_methods.sort, PTY.private_instance_methods.sort
+p((PTY.check rescue $!.message), $LOADED_FEATURES.grep(/pty/).size)
+### pty_open
+require "pty"
+require "io/console"
+PTY.open do |master, slave|
+  p master.class, slave.class, master.inspect == "#<IO:masterpty:#{slave.path}>", slave.inspect == "#<File:#{slave.path}>"
+  p master.sync, slave.sync, master.close_on_exec?, slave.close_on_exec?, slave.tty?, File.stat(slave.path).mode.to_s(8)
+  slave.puts "a"
+  p master.gets
+  master.puts "b"
+  p slave.gets, master.gets
+  master.winsize = [30, 90]
+  p slave.winsize
+  slave.raw!
+  slave.puts "c"
+  p master.gets
+end
+p((PTY.open { |master, slave| master.close; slave.readpartial(3) } rescue $!.class))
+p((PTY.open { |master, slave| slave.close; master.readpartial(3) } rescue $!.class))
+p PTY.open { 5 }, PTY.open.each(&:close).map(&:closed?)
+### pty_expect
+require "pty"
+require "expect"
+PTY.spawn("printf 'Name: '; read n; echo Hi $n; sleep 9") do |r, w, pid|
+  p r.expect("Name: ")
+  w.puts "Bob"
+  p r.expect(/Hi (\w+)\r\n/, 3), r.expect("nope", 0.1)
+  r.expect("more", 0.1) { |found| p found }
+  p((r.expect(1) rescue $!.message))
+  w.write "\C-c"
+  r.readpartial(9)
+  Process.wait(pid)
+  p $?.termsig
+end
+### pty_without_descriptors
+# When there are none left, no program is running that nobody knows of, and nothing stays open
+require "pty"
+require "socket"
+TCPServer.new("127.0.0.1", 0).close # .NET keeps the files of its libraries open, and may need those for sockets later
+def children = `ps -ax -o ppid=,comm=`.lines.map(&:split).filter_map { |parent, name| name if parent.to_i == $$ } - %w[ps sh]
+def open_files = Dir.children("/dev/fd").size
+PTY.spawn("true") { |r, w, pid| Process.wait(pid); r.close; w.close } # loads what is needed
+PTY.open { }
+(PTY.spawn("/no/such") rescue nil)
+children
+limits = Process.getrlimit(:NOFILE)
+results = [12, *0..12].map do |spare|
+  before = open_files
+  held = []
+  Process.setrlimit(:NOFILE, 300, limits[1])
+  begin
+    loop { held << File.open("/dev/null") }
+  rescue Errno::EMFILE
+  end
+  spare.times { held.pop.close }
+  opened = begin
+    PTY.open.each(&:close)
+    :opened
+  rescue => e
+    e.message
+  end
+  started = begin
+    r, w, pid = PTY.spawn("sleep 0.1")
+    [r, w].each(&:close)
+    Process.wait(pid)
+    :started
+  rescue => e
+    e.class
+  end
+  held.each(&:close)
+  Process.setrlimit(:NOFILE, *limits)
+  [opened, started == :started, children, open_files - before]
+end
+results.shift # the first time, .NET opens some of its own
+p results.first, results.last, results.map { it[2..] }.uniq, results.map(&:first).uniq
