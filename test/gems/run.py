@@ -50,6 +50,10 @@ FILES = {
     "compiled_stringio/ext/stringio/stringio.c":
         "#include <ruby.h>\nvoid Init_stringio(void) { rb_define_const(rb_define_class(\"StringIO\", rb_cObject), \"VERSION\", rb_str_new_cstr(\"98 in C\")); }\n",
     "compiled_stringio/app/Gemfile": "gem 'date'\ngem 'stringio'\n",
+    "compiled_openssl/openssl.gemspec": GEMSPEC.format(name="openssl", version="98.0.0", more='s.extensions = ["ext/openssl/extconf.rb"]'),
+    "compiled_openssl/lib/openssl.rb": "require 'openssl.so'\n",
+    "compiled_openssl/ext/openssl/extconf.rb": "require 'mkmf'\ncreate_makefile('openssl')\n",
+    "compiled_openssl/ext/openssl/openssl.c": "#include <ruby.h>\nvoid Init_openssl(void) { rb_define_const(rb_define_module(\"OpenSSL\"), \"VERSION\", rb_str_new_cstr(\"98 in C\")); }\n",
     # DATA does not need StringIO, so the gem's does not come too late
     "compiled_stringio/app/app.rb": "require 'bundler/setup'\nrequire 'date'\nrequire 'stringio'\n"
         "p Date::VERSION, Date::IN_C, Date.method_defined?(:jd), StringIO::VERSION, StringIO.method_defined?(:gets), DATA.class, DATA.read\n__END__\nend\n",
@@ -289,6 +293,22 @@ create_makefile('needy')
 p [have_func('rb_str_new'), have_func('rb_no'), have_library('m', 'floor'), have_library('nothing'), check_sizeof('long'), pkg_config('nothing')]
 create_makefile('cpp')
 """,
+    # Extensions that find another OpenSSL than .NET: an old one, which has almost nothing, and one from the future
+    **{f"{name}/{name}.gemspec": GEMSPEC.format(name=name, version="0.1.0", more='s.extensions = ["ext/extconf.rb"]') for name in ("oldssl", "newssl")},
+    **{f"{name}/ext/extconf.rb": f"""require 'mkmf'
+here = File.expand_path('ssl')
+Dir.mkdir(here)
+File.write('ssl/map', 'OPENSSL_{version} {{ global: *; }};')
+system("#{{RbConfig::CONFIG['CC']}} -shared -fPIC -Wl,-soname,libssl.so.3 -Wl,--version-script=ssl/map -o ssl/libssl.so.3 #{{__dir__}}/fake/ssl.c", exception: true)
+$LDFLAGS << " -Wl,-rpath,#{{here}}"
+$LOCAL_LIBS << " #{{here}}/libssl.so.3"
+create_makefile('{name}')
+""" for name, version in (("oldssl", "3.0.0"), ("newssl", "99.1.0"))},
+    **{f"{name}/ext/fake/ssl.c": "int OPENSSL_init_ssl(unsigned long a, const void *b) { return 42; }\n" for name in ("oldssl", "newssl")},
+    **{f"{name}/ext/{name}.c": f"""#include <ruby.h>
+int OPENSSL_init_ssl(unsigned long, const void *);
+void Init_{name}(void) {{ rb_define_global_const("SSL", INT2FIX(OPENSSL_init_ssl(0, 0))); }}
+""" for name in ("oldssl", "newssl")},
     "shared/cpp/README": "",
     "shared/counter/README": "",
     "shared/second.gemspec": GEMSPEC.format(name="second", version="0.1.0", more='s.extensions = ["second/extconf.rb"]'),
@@ -588,6 +608,10 @@ C_STEPS = [
     ("compiled_json/app", "boule -rbundler/setup -rjson -e 'p JSON::VERSION'", 0, ["are not compiled for Boule: json 98.0.0 (Boule uses its own 2.", '"2.']),
     # date and stringio the same way
     ("compiled_date", "boule gem build date.gemspec && boule gem install --local date-98.0.0.gem", 0, ["1 gem installed", "!WARNING:  date", "!Boule cannot"]),
+    ("compiled_openssl", "boule gem build openssl.gemspec && boule gem install --local openssl-98.0.0.gem && boule -e 'gem \"openssl\"; require \"openssl\"; p OpenSSL::VERSION'",
+     0, ["1 gem installed", '\n"98 in C"\n', "!WARNING:  openssl"]),
+    # boule gem needs a real one
+    ("compiled_openssl", "boule gem uninstall openssl -v 98.0.0 && boule -e 'require \"openssl\"; p OpenSSL::VERSION'", 0, ['\n"4.0.2"\n']),
     ("compiled_stringio", "boule gem build stringio.gemspec && boule gem install --local stringio-98.0.0.gem", 0, ["1 gem installed", "!WARNING:  stringio", "!Boule cannot"]),
     ("compiled_stringio/app", "boule bundle install --local", 0, ["Bundle complete!"]),
     ("compiled_stringio/app", "ln -s app.rb link.rb && boule link.rb", 0, ['"98 in C"', "!warning"]),
@@ -618,6 +642,11 @@ NATIVE_STEPS = [
     ("counter", "boule gem build counter.gemspec && BOULE_C_EXTENSIONS=native BOULE_CLANG=no-clang CC='cc -DNOTHING' boule gem install --local counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING"]),
     (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
     (".", "head -c 4 ../.local/share/gem/boule/4.0.0/gems/counter-0.1.0/lib/counter/counter.so.dll; grep -a DNOTHING ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0, ["ELF", "cc -DNOTHING"]),
+    # the extension gets .NET's OpenSSL
+    ("oldssl", "boule gem build oldssl.gemspec && boule gem install --local oldssl-0.1.0.gem && "
+     "boule -e 'require \"oldssl\"; require \"digest\"; p SSL, Digest::SHA256.hexdigest(\"a\")[0, 6], Random.new_seed.class'", 0, ['1\n"ca9781"\nInteger\n']),
+    ("newssl", "boule gem build newssl.gemspec && boule gem install --local newssl-0.1.0.gem && boule -e 'require \"newssl\"'", 1,
+     ["(LoadError)", "it was compiled with OpenSSL 99.1.0 or newer, but .NET uses 3.", "Compile it with that one"]),
     # the object file that is linked into each has the whole path
     ("cpp", "GEM_HOME=\"$PWD/a space\" boule gem install --local cpp-0.1.0.gem && GEM_HOME=\"$PWD/a space\" boule -e 'require \"cpp\"; p Cpp.half(\"four\")'", 0, ["1 gem installed", "!WARNING", "2\n"]),
     # Three gems from one git repository, which Bundler compiles at once. Two of them have the same directory for what is made

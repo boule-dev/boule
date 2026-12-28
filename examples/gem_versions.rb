@@ -26,7 +26,7 @@ Dir.mktmpdir do |directory|
 
   # What Boule has in place of the C part of prism fits one version only. So there is a warning, and the program goes on with that one.
   # Most gems, and psych, bigdecimal, strscan and zlib in spite of their C parts, can be newer: `boule bundle update psych` is enough. So can json,
-  # date and stringio, whose C files are then compiled, as c_extension.rb shows. Without clang, Boule uses its own, which are also the faster ones.
+  # date, stringio and openssl, whose C files are then compiled, as c_extension.rb shows. Without clang, Boule uses its own, which are mostly faster, too.
   boule "app.rb"
 
   # `-W0` hides all warnings. With the same version in the Gemfile, there is none.

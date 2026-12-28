@@ -27,7 +27,7 @@ If that fails, because of C++ or a library of the system, they start again and c
 
 - **Needed**: Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`. An archive with the rest is downloaded the first time.
   For machine code also `cc`, for C++ `c++`, and the development packages of the libraries that the gem needs.
-- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri`. With machine code also `pg`, `mysql2` and `snappy`. Boule has about 430 functions of the C API.
+- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy` and `openssl`. Boule has about 460 functions of the C API.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits
@@ -55,10 +55,11 @@ As with all [libraries that Boule has](status/standard-library.md), `require` al
 |---|---|
 | `psych`, `bigdecimal`, `fiddle`, `digest`, `zlib`, `strscan`, `etc`, `io-wait` | is used, together with the C# that Boule has in place of its C code. It takes longer to start, because its Ruby files are not compiled in advance |
 | `io-console` | is Boule's C# with the methods that version 0.9 added |
-| `json`, `date`, `stringio` | is used if its C files are compiled for Boule, which `boule gem install` and `boule bundle install` do |
+| `json`, `date`, `stringio`, `openssl` | is used if its C files are compiled for Boule, which `boule gem install` and `boule bundle install` do |
 | `pathname`, `set` | can be activated, but as in CRuby 4.0, `Set` and most of `Pathname` are part of Ruby itself and stay the same |
-| `openssl`, `prism` and the others with C code that Boule has in C# | is not used, only Boule's own works |
+| `prism` and the others with C code that Boule has in C# | is not used, only Boule's own works |
 
 They have what is new in that version, but are slower than Boule's own: `json` takes 1.2 to 4.5 times as long for most things and starts about 0.3 s later, `date` and `stringio` take
-2 to 10 times as long. Boule's own is used, with a warning, without clang and in a .NET program that embeds
+2 to 10 times as long. A compiled `openssl` needs the development package of OpenSSL (in Debian and Ubuntu `libssl-dev`), of the same OpenSSL that .NET finds on that system or an older 3.x, as the gem gets that of .NET when it runs. It has everything that the gem has
+in CRuby, also what Boule's own lacks, such as OCSP, PKCS #7 and #12 and TLS sessions, but starts about 0.3 s later. Boule's own is used, with a warning, without clang and in a .NET program that embeds
 Ruby. It is also used in `bundle exec boule -rjson`, since `-r` on the command line comes before Bundler, and there CRuby already takes the installed gem.

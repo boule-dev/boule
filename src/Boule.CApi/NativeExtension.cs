@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using Boule.Runtime;
 
 namespace Boule.CApi;
@@ -7,7 +8,7 @@ namespace Boule.CApi;
 /// A C extension that is machine code, together with c/boule.c, c/native.c and c/native_api.c: for gems that need libraries of the system or C++. The file has the same
 /// name as one that is IL. It calls <see cref="Api"/> through <see cref="NativeApi"/>.
 /// </summary>
-sealed unsafe class NativeExtension : Extension
+sealed unsafe partial class NativeExtension : Extension
 {
     readonly delegate* unmanaged<nint, int, int, long*, long, int*, long> method;
     readonly delegate* unmanaged<nint, long, long, int, long*, long, int*, long> block;
@@ -66,7 +67,62 @@ sealed unsafe class NativeExtension : Extension
             NativeEnvironment.Update();
             RT.AfterEnv = NativeEnvironment.Set;
         }
-        return new(NativeLibrary.Load(file), name);
+        bool available = openSsl.Value;
+        try
+        {
+            return new(NativeLibrary.Load(file), name);
+        }
+        catch (DllNotFoundException) when (Problem(file) is { } problem)
+        {
+            if (available && NewerOpenSsl().Match(problem) is { Success: true } newer)
+                problem = $"it was compiled with OpenSSL {newer.Groups[1]} or newer, but .NET uses {OpenSslVersion()}. Compile it with that one";
+            throw new DllNotFoundException(problem);
+        }
+    }
+
+    /// <summary>Why the system does not load a file. The exception of .NET does not say it.</summary>
+    static string Problem(string file)
+    {
+        if (OperatingSystem.IsWindows())
+            return null;
+        dlerror(); // now, because .NET looks it up at the first call, which would clear the error
+        const int lazy = 1;
+        return dlopen(file, lazy) == 0 ? Marshal.PtrToStringUTF8(dlerror()) : null;
+    }
+
+    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint dlopen(string file, int flags);
+
+    [LibraryImport("libc")]
+    private static partial nint dlerror();
+
+    /// <summary>
+    /// Whether .NET has an OpenSSL. This also loads it, if there is one, without the rest of what .NET needs for cryptography. An extension that links another one, itself or through a library such as libpq,
+    /// then gets that of .NET, as both have the same name. The other way round, .NET would get the extension's, and end the process if it is too old.
+    /// </summary>
+    static readonly Lazy<bool> openSsl = new(() =>
+    {
+        try
+        {
+            return OperatingSystem.IsLinux() && CryptoNative_OpenSslAvailable() != 0;
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) // it is no public function of .NET
+        {
+            return false;
+        }
+    });
+
+    [DllImport("libSystem.Security.Cryptography.Native.OpenSsl")]
+    static extern int CryptoNative_OpenSslAvailable();
+
+    // What the loader of the system says about a function that only a newer one has
+    [GeneratedRegex(@"version [`'""]OPENSSL_(\d[\d.]*)' not found")]
+    private static partial Regex NewerOpenSsl();
+
+    static string OpenSslVersion()
+    {
+        long n = OperatingSystem.IsWindows() ? 0 : System.Security.Cryptography.SafeEvpPKeyHandle.OpenSslVersion;
+        return $"{n >> 28}.{n >> 20 & 0xFF}.{n >> 4 & 0xFF}";
     }
 
     internal override void Start()
