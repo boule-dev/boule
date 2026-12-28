@@ -198,7 +198,34 @@ public sealed unsafe partial class FileStatus
     public Numbers More { get; private init; }
 
     /// <param name="follow">Whether to look at what a symbolic link points to.</param>
-    public static FileStatus Of(string path, bool follow = true) =>
+    public static FileStatus Of(string path, bool follow = true)
+    {
+        var status = OnDisk(path, follow);
+        return status.Error == NotFound && PackedFiles.Find(path) is { } packed ? OfPacked(packed) : status;
+    }
+
+    /// <summary>A Ruby file in a DLL. Nobody can write to it, or read it if its source is not there.</summary>
+    static FileStatus OfPacked(PackedFiles.Entry file)
+    {
+        const int mayRead = 0x124, // 0444
+            mayList = 0x16D; // 0555
+        var dll = OnDisk(file.Dll, true);
+        bool folder = file.Source == null;
+        var size = folder ? 0 : file.Size();
+        return new()
+        {
+            Mode = folder ? Folder | mayList : RegularFile | (size == null ? 0 : mayRead),
+            Size = size ?? 0,
+            Accessed = dll.Accessed,
+            Modified = dll.Modified,
+            Changed = dll.Changed,
+            Born = dll.Born,
+            More = new(default, default, file.Number, 1, dll.More?.User ?? 0, dll.More?.Group ?? 0, 0, 0),
+        };
+    }
+
+    /// <summary>The same, but only for what really is a file of the system.</summary>
+    internal static FileStatus OnDisk(string path, bool follow) =>
         OperatingSystem.IsLinux()
             ? OfLinux(path, follow)
             : OperatingSystem.IsMacOS() ? OfMac(path, follow)

@@ -54,6 +54,12 @@ FILES = {
     "words/Program.cs": "System.Console.WriteLine(Split.Count(\"a 'b c'\"));",
     "split/Split.rbproj": RUBY % "",
     "split/split.rb": 'require "shellwords"\nmodule Split\n  #: (String) -> Integer\n  def self.count(x) = x.shellsplit.size\nend\n',
+    "found/Found.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="found.rb" /></ItemGroup>',
+    "found/found.rb": 'files = Dir[File.join(__dir__, "**/*.rb")].reject { it.include?("rubylib/") || it.end_with?("/prelude.rb") }.sort_by { File.basename(it) }\n'
+    'p files.map { File.basename(it) }, Dir.children("#{__dir__}/lib").grep(/a/)\np (File.read("#{__dir__}/lib/a.rb") rescue $!.class)\n'
+    'files.each { require it unless it == __FILE__ }\np [(A if defined?(A)), (B if defined?(B))].compact\n',
+    "found/lib/a.rb": "A = 1\n",
+    "found/lib/b.rb": "B = 2\n",
     # a program in Ruby. Its gem is a directory, so nothing needs to be downloaded
     "tool/Tool.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="bin/tool" />'
     '<Content Include="texts/**;config/**;lib/twice.rb" Exclude="config/*.key;**/.env*" /><Content Include="shown/**;vendor/**" /></ItemGroup>',
@@ -296,6 +302,17 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     check("  which is empty without the source", code == 0 and names.read_text() == "", output)
     code, output = dotnet("build", "both", "--no-restore")
     check("  and back", code == 0 and names.read_text() == FILES["both/lib/names.rb"], output)
+
+    found = '["a.rb", "b.rb", "found.rb"]\n["a.rb"]\n"A = 1\\n"\n[1, 2]'
+    runs("a program that looks for its Ruby files", "found", found)
+    code, output = dotnet("publish", "found", "--no-restore", "-o", "found/out", "-p:EmbedRubySource=false")
+    r = subprocess.run([root / "found/out/found"], cwd="/", env=env, capture_output=True, text=True)
+    check("  without the source", r.stdout + r.stderr == found.replace('"A = 1\\n"', "Errno::EACCES") + "\n" and not list((root / "found/out/lib").iterdir()), output + r.stdout + r.stderr)
+    write("found/out/lib/a.rb", "on the disk")
+    r = subprocess.run([root / "found/out/found"], cwd="/", env=env, capture_output=True, text=True)
+    check("  with a file on the disk, which require does not use", r.stdout + r.stderr == found.replace("A = 1\\n", "on the disk") + "\n", r.stdout + r.stderr)
+    write("found/Found.rbproj", FILES["found/Found.rbproj"].replace("<OutputType>", "<ListPackedFiles>false</ListPackedFiles><OutputType>"))
+    runs("  and with ListPackedFiles=false", "found", "[]\n[]\nErrno::ENOENT\n[]")
 
     for name, change, message in [
         ("without an entry", ('Include="both.rb"', 'Remove="both.rb"'), "Which file does the program start with?"),

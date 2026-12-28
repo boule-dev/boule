@@ -163,9 +163,17 @@ Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse 
 
   - All files that `Include` matches are copied, and nothing is left out by itself. **Name files with secrets in `Exclude`**, and what else does not belong into the program, such as `**/.DS_Store`.
     The build says so if files named `*.key` or `.env*` are copied. It does not recognize others with secrets.
-  - Ruby files are in the DLL and not on the disk. A program that looks for them there, as with `Dir["app/**/*.rb"]`, lists them as `Content` too. It still runs what is in the DLL. With
+  - Ruby files are in the DLL and not on the disk, see below. If other programs or C extensions need them as files, list them as `Content` too. The program still runs what is in the DLL. With
     `<EmbedRubySource>false</EmbedRubySource>` those files are empty.
   - A launcher cannot be where there is a data file or directory: with `Content` in `report/`, `report.rb` needs another `Launcher`.
+- **`Dir` and `File` see the Ruby files in the DLL**, so `Dir["#{__dir__}/app/**/*.rb"]`, `File.exist?` and `File.stat` work as if they were on the disk, as programs with zeitwerk need. See
+  [examples/plugins](../examples/plugins).
+  - `File.read` and `File.open` return the source. With `<EmbedRubySource>false</EmbedRubySource>` there is none, and they raise `Errno::EACCES`.
+    So does opening one of these files for writing, also with `"w"` or `"a"`, and deleting, renaming or replacing one. New files with other names can be made as usual.
+  - If there is a file of the same name on the disk, `Dir` and `File` take that one. `require` still runs what is in the DLL.
+  - Other programs, such as `ls`, and C extensions that open files themselves do not see them. `Dir.chdir` into a directory needs one on the disk; those of a program's Ruby files are there.
+  - `<ListPackedFiles>false</ListPackedFiles>` in the project turns this off: `Dir` and `File` then only see what is on the disk.
+  - The same goes for a library that C# uses, whose files seem to be in `/_/<name>/`. The files of gems are on the disk anyway.
 - **Gems**: the gems of a `Gemfile` next to the project file are copied to `vendor/boule/gems` in the program's directory, with the gems that they need, and the program finds no others, whatever is
   installed on the machine. Which gems and files these are is the same as [for a library](#exported-methods). Install them with `boule bundle install`, which also compiles C extensions.
   - `require` finds the gems without Bundler. `bundler/setup` and `Bundler.require` work as well. What the `Gemfile` says is decided when the program is built, also conditions such as
