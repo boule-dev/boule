@@ -78,6 +78,18 @@
       Command="&quot;$(Cg)&quot; &quot;$(I)%(BouleAssembly.Identity)&quot; $(Bubble) -o &quot;$(P)%(BouleAssembly.Identity)&quot;"
       StandardOutputImportance="low"
     />
+    <!--
+      BigInteger again, in the same bubble: Microsoft's own native code of it calls even the smallest methods of the core library
+      instead of inlining them, and is 2 to 3 times as slow until .NET has compiled it again
+    -->
+    <ItemGroup>
+      <Numerics Include="@(RuntimePackAsset)" Condition="'%(Filename)%(Extension)' == 'System.Runtime.Numerics.dll'" />
+    </ItemGroup>
+    <Error Condition="'@(Numerics->Count())' != '1'" Text="System.Runtime.Numerics.dll is not in the runtime pack." />
+    <Exec
+      Command="&quot;$(Cg)&quot; &quot;@(Numerics)&quot; $(Bubble) -o &quot;$(P)System.Runtime.Numerics.dll&quot;"
+      StandardOutputImportance="low"
+    />
     <!-- not native: that would be 200 MB instead of 16, and save the commands gem and bundle 0.3 to 0.6 seconds -->
     <!-- the same for prism: 62 MB less, and about 160 ms more to load it -->
     <Copy SourceFiles="$(I)boule.rubygems.dll;$(I)boule.syntax.dll" DestinationFolder="$(P)" />

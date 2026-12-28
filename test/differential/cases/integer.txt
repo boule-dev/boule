@@ -1,2 +1,24 @@
 ### integer_size
 p [0, 1, -1, 2**62, 2**63, -2**63, 2**64 - 1, 2**64, -2**64, 2**71, 2**72, 2**127, 2**128, -2**200, 3**1000].map(&:size)
+### integer_large_text
+x = 3**700 + 1
+(2..36).each do |b|
+  s = x.to_s(b)
+  p s, (-x).to_s(b), s.to_i(b) == x, "-#{s}".to_i(b) == -x, s.upcase.to_i(b) == x, Integer(s, b) == x, Integer(" -#{s}\n", b) == -x
+  n = b**40
+  p n.to_s(b), (n - 1).to_s(b), n.to_s(b).to_i(b) == n, ("0" * 50 + s).to_i(b) == x
+end
+d = "1234567890" * 5
+p "#{d[0, 9]}_#{d}".to_i, "#{d}__1".to_i, "#{d}_".to_i, "#{d} 1".to_i, "#{d}z".to_i, "+#{d}".to_i, "- #{d}".to_i, "_#{d}".to_i, "\t\n #{d}".to_i
+p "0x#{d}".hex, "0x#{d}".to_i(0), "0x#{d}".to_i(16), "0b#{"10" * 50}".to_i(0), "0o#{"17" * 30}".oct, "0#{"17" * 30}".oct, "0d#{d}".oct, "0x#{d}".to_i
+["#{d}_1", "#{d}__1", "#{d}_", "_#{d}", "#{d}z", "#{d} 1", " #{d} \n", "0x#{d}", "0b#{d}", "0o#{d}", "0#{d}", "--#{d}"].each do |s|
+  p Integer(s, exception: false)
+  p Integer(s)
+rescue ArgumentError => e
+  p e.message
+end
+s = "7" * 20_000
+p s.to_i.to_s == s, s.to_i(8).to_s(8) == s, s.to_i(16).to_s(16) == s, s.to_i(9).to_s(9) == s
+z = "0" * 300_000 + "12345678901234567890123"
+p z.to_i, "-#{z}".to_i, z.to_i(8), z.to_i(16), z.to_i(7), Integer(z, 10), Integer("0x#{z}"), ("0" * 300_000).to_i, "#{z}_#{z}".to_i.to_s.size
+p "%x %o %b" % [x, x, x]

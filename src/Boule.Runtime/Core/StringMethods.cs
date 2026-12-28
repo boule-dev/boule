@@ -2072,7 +2072,6 @@ public static partial class RT
         if (want == 0)
             want = 10;
         int start = i;
-        BigInteger v = 0;
         long small = 0;
         bool big = false,
             under = false;
@@ -2093,20 +2092,20 @@ public static partial class RT
             if (d >= want)
                 break;
             under = false;
-            if (!big && small > (long.MaxValue - 36) / 36)
-            {
-                big = true;
-                v = small;
-            }
-            if (big)
-                v = v * want + d;
-            else
+            big |= small > (long.MaxValue - 36) / 36;
+            if (!big)
                 small = small * want + d;
         }
         if (strict && (i < n || i == start || under))
             return null;
         if (!big)
             return neg ? -small : small;
+        var digits = new byte[i - start];
+        int count = 0;
+        foreach (char c in s.AsSpan(start, i - start))
+            if (c != '_')
+                digits[count++] = (byte)(c <= '9' ? c - '0' : (c | 32) - 'a' + 10);
+        var v = Radix.Read(digits.AsSpan(0, count), want);
         return Big(neg ? -v : v);
     }
 

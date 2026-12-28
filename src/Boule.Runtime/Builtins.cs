@@ -275,14 +275,7 @@ public static partial class RT
                 text[--at] = '-';
             return AsciiStr(text[at..].ToString());
         }
-        var x = BI(v);
-        var all = Digits(BigInteger.Abs(x), radix).ToArray();
-        var shown = new System.Text.StringBuilder(all.Length + 1);
-        if (x.Sign < 0)
-            shown.Append('-');
-        for (int i = all.Length; i-- > 0; )
-            shown.Append(digits[(int)all[i].N]);
-        return AsciiStr(shown.ToString());
+        return AsciiStr(Radix.Write(BI(v), radix));
     }
 
     /// <summary>A Complex from its absolute value and its angle divided by pi, which is exact for quarters of a turn.</summary>

@@ -592,7 +592,10 @@ p (0...200).count { |i| { [i] => 1 }[KA[i]] }, (0...200).count { |i| { { i => 1 
 module PM; def hash = 5; def eql?(o) = true; end
 class KS < String; def hash = 1; def eql?(o) = true; end
 c = Class.new(String) { include PM }; d = Class.new(String) { prepend PM }
-p({ c.new("a") => 1 }[c.new("b")], { d.new("a") => 1 }[d.new("b")], { KS.new("a") => 1 }[KS.new("b")], { KS.new("a") => 1 }["a"])
+p({ c.new("a") => 1 }[c.new("b")], { d.new("a") => 1 }[d.new("b")], { KS.new("a") => 1 }["a"])
+# the hash of a String is that of its text, whatever its class says, so "a" does not find "b". CRuby compares 8 bits of it before it asks eql?, so
+# one pair in 256 is found all the same, and never all nine
+p ("b".."j").any? { |x| { KS.new("a") => 1 }[KS.new(x)].nil? }
 p({ (1..2) => 1 }[1..2], { (1..2) => 1 }[1..2.0], { [1].method(:size) => 1 }.size, { 1.method(:+) => 1 }[1.method(:+)])
 # every key is found again, whichever bits it uses
 [12, 20, 31, 32, 40, 52].each { |s| h = {}; 1000.times { |i| h[i << s] = i; h[(i << s).to_f / 8 + 0.0] = i }; p (0...1000).all? { |i| h[i << s] == i && h[(i << s).to_f / 8 + 0.0] == i } }

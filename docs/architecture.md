@@ -1010,7 +1010,9 @@ the cache of compiled code. `Counting.cs` emits these, `CoveragePlan` says where
 - A `def` is only registered when executed. Its IL is generated (or its type loaded) when a call first resolves to it.
 - Publishing compiles everything with crossgen2 in one version bubble that includes the framework. Without
   `--compilebubblegenerics`, framework generics over `Value` still have to be JIT-compiled. This relies on an option .NET calls
-  unsupported and needs the exact framework version, so it is only done for self-contained publishes.
+  unsupported and needs the exact framework version, so it is only done for self-contained publishes. `System.Runtime.Numerics.dll`
+  is compiled again in that bubble, too: in Microsoft's own native code `BigInteger` cannot inline methods of the core library, and
+  1000! took 2.4 times as long until .NET had compiled it again.
 - crossgen2 runs on the machine that builds and makes code for the `RuntimeIdentifier`, Linux or macOS on x64 or arm64. The build also runs the
   new `boule.dll`, to compile the prelude, so that one stays AnyCPU, uses the C libraries of the building machine and starts with
   `prelude.deps.json`. The C libraries of the other platform are put in at the end of the publish.
