@@ -523,6 +523,19 @@ false, as in CRuby for functions that a system lacks. No method returns a number
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.
 
+## concurrent-ruby
+
+The gem `concurrent-ruby`, which most of Rails needs, asks for `RUBY_ENGINE` when it is loaded, and for an unknown engine takes a `Concurrent::Map` that a block cannot use while it computes a value for it.
+`RT.RequireFile` therefore runs `boule/concurrent_ruby.rb` right after the gem's `concurrent/utility/engine.rb`. It makes `Concurrent.on_cruby?` true:
+
+- The classes for CRuby lock everything that takes several steps themselves. For the rest they rely on single methods of Array and Hash being one step, which Boule
+  [promises as well](#arrays-hashes-and-strings-shared-by-threads). `MriMapBackend` reads its Hash without a lock and writes with one.
+- Two parts rely on CRuby's lock and are replaced: `full_memory_barrier`, which does nothing there, and `attr_volatile`, which makes ordinary instance variables there. Here they have the barriers of the processor.
+- The extension `concurrent-ruby-ext` is not loaded, as its C code assumes the lock.
+- The classes for TruffleRuby would fit threads without a lock, too, but then Boule would have to define the module `TruffleRuby` with whatever the next version of the gem expects of it, and
+  every method of `Concurrent::Array` and `Concurrent::Hash` would lock.
+- With a version of the gem that has `Concurrent.on_boule?`, the file does nothing. For any other new version, look at each place that asks `on_cruby?`.
+
 ## Gems of the standard library
 
 `eng/gems/gems.json` lists the gems that Boule comes with, in the versions of CRuby 4.0.10. Their files are not in the repository. The tool in `eng/gems`, which the build

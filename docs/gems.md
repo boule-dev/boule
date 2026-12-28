@@ -52,6 +52,14 @@ Differences while C code runs:
 
 [architecture.md](architecture.md#c-extensions) says how all this works. C libraries can also be called through `ffi` and `fiddle`, without a compiler.
 
+## concurrent-ruby and Rails
+
+`concurrent-ruby` chooses its classes by `RUBY_ENGINE` and does not know Boule. Boule adds to the gem when it is loaded, so `Concurrent.on_cruby?` is true and its classes are those for CRuby, with
+the parts replaced that rely on CRuby's lock ([architecture.md](architecture.md#concurrent-ruby)). `concurrent-ruby-ext` is not used. `RUBY_ENGINE` stays `"boule"`.
+
+With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations with `sqlite3`, and pages and JSON from `puma`. It needs `RUBYOPT=--no-rbs-checks=zeitwerk`, since a type in `zeitwerk` 2.8 is wrong
+([rbs.md](rbs.md)). It takes much longer to start than in CRuby, because all files are compiled each time; `BOULE_CACHE` helps.
+
 ## Newer versions of gems that Boule has itself
 
 As with all [libraries that Boule has](status/standard-library.md), `require` alone finds its own version; a newer one needs a Gemfile or `gem`. If `Gemfile.lock` names another version than the one that is used, there is a warning.
