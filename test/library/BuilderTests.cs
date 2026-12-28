@@ -1090,6 +1090,59 @@ public sealed class BuilderTests : IDisposable
     }
 
     [Fact]
+    public void WritesTheGemsOfAProgramIntoADirectory()
+    {
+        var gem = "gem_" + name.ToLowerInvariant();
+        WriteGem(gem, "1.0", "$x = 1");
+        Write(
+            $"{gem}/{gem}.gemspec",
+            $"Gem::Specification.new {{ |s| s.name = '{gem}'; s.version = '1.0'; s.files = ['lib/{gem}.rb']; s.extensions = ['ext/extconf.rb'] }}"
+        );
+        Write("gems/old/file", "");
+        Directory.CreateDirectory(Path.Combine(directory, "elsewhere"));
+        Write("elsewhere/mine", "");
+        Directory.CreateSymbolicLink(Path.Combine(directory, "gems/link"), Path.Combine(directory, "elsewhere"));
+        string BuildFor(string runtime) =>
+            Build(
+                $"require '{gem}'",
+                b =>
+                {
+                    b.Gemfile = Path.Combine(directory, "Gemfile");
+                    b.GemDirectory = Path.Combine(directory, "gems");
+                    b.RuntimeIdentifier = runtime;
+                }
+            );
+        Assert.Contains("the gems of the program go here, but there are other files", BuildFor(null));
+        Assert.True(File.Exists(Path.Combine(directory, "gems/old/file")));
+        Write("gems/bundle", "# The gems of the Gemfile, made by the build of the program\n");
+        Assert.Equal(
+            $"boule : warning BOULE0005: the C extension of the gem {gem}-1.0 is not compiled for Boule: run `boule gem pristine {gem}`. The gem only works if it can do without",
+            BuildFor(null).Trim()
+        );
+        string[] expected = ["bundle", $"gems/{gem}-1.0/lib/{gem}.rb", $"specifications/{gem}-1.0.gemspec"];
+        Assert.Equal(expected, Files());
+        Assert.False(Directory.Exists(Path.Combine(directory, "gems/link")));
+        Assert.True(File.Exists(Path.Combine(directory, "elsewhere/mine")));
+
+        Write($"{gem}/lib/more/ext.so.dll", "MZ");
+        Assert.Equal("", BuildFor("nowhere-x64"));
+        Assert.Equal(["bundle", $"gems/{gem}-1.0/lib/{gem}.rb", $"gems/{gem}-1.0/lib/more/ext.so.dll", $"specifications/{gem}-1.0.gemspec"], Files());
+
+        Write($"{gem}/lib/more/ext.so.dll", "ELF");
+        Assert.Matches($@"^boule : machine code for \S+ is in the C extensions of {gem}-1.0, so the program only runs there\s*$", BuildFor(null));
+        Assert.Matches(
+            $@"^boule : warning BOULE0008: machine code for \S+ is in the C extensions of {gem}-1.0, so the program only runs there, and not on nowhere-x64. Build it on such a machine\s*$",
+            BuildFor("nowhere-x64")
+        );
+
+        IEnumerable<string> Files()
+        {
+            var root = Path.Combine(directory, "gems");
+            return Directory.GetFiles(root, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(root, f).Replace('\\', '/')).Order(StringComparer.Ordinal);
+        }
+    }
+
+    [Fact]
     public void WarnsAboutLockedVersionsThatAreNotUsed()
     {
         Write("Gemfile", "gem 'date'\ngem 'fcntl'\n");

@@ -10,7 +10,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Build/Boule.Build.csproj" />
-    <ProjectReference Include="../Boule.CApi/Boule.CApi.csproj" />
+    <!-- compiled into every C extension, on the machine of the user -->
+    <None Include="../Boule.CApi/c/**/*" CopyToOutputDirectory="PreserveNewest" Link="capi/%(RecursiveDir)%(Filename)%(Extension)" />
     <PackageDownload
       Condition="$(NativeRids.Contains(';$(BuildRid);'))"
       Include="microsoft.netcore.app.crossgen2.$(BuildRid)"

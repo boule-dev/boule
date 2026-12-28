@@ -607,7 +607,7 @@ public static partial class RT
     static Action<string> loadExtension;
     static bool? loadsExtensions;
 
-    /// <summary>Whether C extensions can be loaded: .NET programs that embed Ruby come without Boule.CApi.</summary>
+    /// <summary>Whether C extensions can be loaded, which needs Boule.CApi.</summary>
     public static bool LoadsExtensions
     {
         get
@@ -629,7 +629,7 @@ public static partial class RT
         {
             loadExtension ??= Assembly.Load("Boule.CApi").GetType("Boule.CApi.Extension").GetMethod("Load").CreateDelegate<Action<string>>();
         }
-        catch (FileNotFoundException) // in a program that dotnet built from a project
+        catch (FileNotFoundException)
         {
             throw Err(CLoadError, $"this program was built without support for C extensions - {file}");
         }

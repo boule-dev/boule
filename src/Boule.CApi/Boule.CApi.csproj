@@ -2,7 +2,5 @@
   <!-- For C extensions of gems: docs/architecture.md, "C extensions" -->
   <ItemGroup>
     <ProjectReference Include="../Boule.Runtime/Boule.Runtime.csproj" />
-    <!-- compiled into every extension, on the machine of the user -->
-    <None Include="c/**/*" CopyToOutputDirectory="PreserveNewest" Link="capi/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

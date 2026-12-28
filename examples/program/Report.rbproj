@@ -8,8 +8,8 @@
   <ItemGroup>
     <!-- the file that the program starts with -->
     <RubyEntry Include="report.rb" />
-    <!-- Ruby files are compiled into the program, others are copied next to it -->
-    <None Include="texts/**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Ruby files are compiled into the program, data files are copied next to it, and so are the gems of the Gemfile -->
+    <Content Include="texts/**" />
   </ItemGroup>
   <Import Project="../../src/Boule.Sdk/Sdk/Sdk.targets" />
 </Project>

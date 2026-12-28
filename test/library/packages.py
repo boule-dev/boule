@@ -3,6 +3,7 @@
 incremental builds, error positions, and a Ruby library that is itself installed from a package."""
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -55,13 +56,23 @@ FILES = {
     "split/split.rb": 'require "shellwords"\nmodule Split\n  #: (String) -> Integer\n  def self.count(x) = x.shellsplit.size\nend\n',
     # a program in Ruby. Its gem is a directory, so nothing needs to be downloaded
     "tool/Tool.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="bin/tool" />'
-    '<None Include="texts/**" CopyToOutputDirectory="PreserveNewest" /></ItemGroup>',
+    '<Content Include="texts/**;config/**;lib/twice.rb" Exclude="config/*.key;**/.env*" /><Content Include="shown/**;vendor/**" /></ItemGroup>',
+    "tool/config/.env.local": "SECRET=1\n",
+    "tool/config/master.key": "secret\n",
+    "tool/vendor/boule.txt": "not a gem\n",
+    "tool/config/settings.yml": "a: 1\n",
+    "tool/shown/public.key": "not secret\n",
     "tool/Gemfile": 'source "https://rubygems.org"\ngem "dishes", path: "dishes"\n',
     "tool/Gemfile.lock": "PATH\n  remote: dishes\n  specs:\n    dishes (1.2.0)\n\nGEM\n  remote: https://rubygems.org/\n  specs:\n\n"
     "PLATFORMS\n  ruby\n\nDEPENDENCIES\n  dishes!\n\nBUNDLED WITH\n  4.0.20\n",
     "tool/dishes/dishes.gemspec": 'Gem::Specification.new do |s|\n  s.name = "dishes"\n  s.version = "1.2.0"\n  s.summary = "x"\n'
-    '  s.authors = ["x"]\n  s.files = ["lib/dishes.rb"]\nend\n',
-    "tool/dishes/lib/dishes.rb": 'module Dishes\n  def self.all = ["soup"]\nend\n',
+    '  s.authors = ["x"]\n  s.files = ["lib/dishes.rb", "data/soup.txt", "exe/helper"]\n'
+    '  s.extensions = ["ext/extconf.rb"]\nend\n',
+    "tool/dishes/data/soup.txt": "soup\n",
+    "tool/dishes/exe/helper": "#!/bin/sh\necho helped\n",
+    # like a compiled extension in machine code; nothing loads it
+    "tool/dishes/lib/dishes_ext.so.dll": "\x7fELF",
+    "tool/dishes/lib/dishes.rb": 'module Dishes\n  def self.all = [File.read(File.join(__dir__, "../data/soup.txt")).chomp]\nend\n',
     "tool/bin/tool": '#!/usr/bin/env ruby\nrequire "dishes"\nrequire_relative "../lib/greet"\nat_exit { puts "bye #{$!.inspect}" }\nlocal = 1\n'
     "case ARGV[0]\n"
     'when "facts"\n'
@@ -70,6 +81,8 @@ FILES = {
     'when "files" then print File.read(File.join(__dir__, "../texts/note.txt")), Dir.children(File.join(__dir__, "../texts")), "\\n"\n'
     'when "twice" then 2.times { load File.join(__dir__, "../lib/twice.rb") }\n'
     # GEM_HOME has a gem that the program does not have
+    'when "bundler" then require "bundler/setup"; Bundler.require; p Bundler.default_gemfile.to_s.delete_prefix(File.expand_path("..", __dir__))\n'
+    'p Gem.loaded_specs["dishes"].full_gem_path.delete_prefix(File.expand_path("..", __dir__))\n'
     'when "gems" then p Gem::Specification.map(&:name).include?("other"), (begin; gem "other"; rescue LoadError; $!.class; end)\n'
     'when "exit" then exit 3\nwhen "raise" then raise "boom"\nwhen "abort" then abort "stop"\n'
     'when "thread" then Thread.new { exit 4 }.join\nwhen "deep" then def f(n) = n == 0 ? 0 : 1 + f(n - 1); p f(9_000)\n'
@@ -90,10 +103,27 @@ FILES = {
     "many/bin/two.rb": "b = 1\np [:two, __FILE__ == $0, TOPLEVEL_BINDING.local_variables, DATA.read]\n__END__\n2",
     "many/bin/three.sh": "#!/bin/sh\n",
     "many/lib/three.rb": "p [:three, File.basename($0), defined?(DATA)]\n",
+    # a program that is a gem itself, with a Gemfile that reads other files
+    "own/Own.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="exe/own" /></ItemGroup>',
+    "own/exe/own": 'require "bundler/setup"\nBundler.require\nBundler.require(:tools)\np Own::NAME, Plates.count, Bundler.load.dependencies.map(&:name)\n',
+    "own/lib/own.rb": 'module Own\n  NAME = "own"\nend\n',
+    "own/own.gemspec": 'Gem::Specification.new do |s|\n  s.name = "own"\n  s.version = "1.0"\n  s.summary = "x"\n  s.authors = ["x"]\n  s.files = ["lib/own.rb"]\nend\n',
+    "own/Gemfile": 'ruby file: ".ruby-version"\ngemspec\neval_gemfile "more.rb"\n'
+    'group(:test) { gem "missing" }\ngem "never", platforms: :jruby\n',
+    "own/.ruby-version": "4.0.10\n",
+    "own/more.rb": 'gem "plates", path: "../both/plates", group: :tools, require: ["plates"]\n',
+    "own/Gemfile.lock": "PATH\n  remote: ../both/plates\n  specs:\n    plates (1.0)\n\nPATH\n  remote: .\n  specs:\n    own (1.0)\n\nGEM\n  remote: https://rubygems.org/\n  specs:\n"
+    "    missing (1.0)\n    never (1.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  missing\n  never\n  own!\n  plates!\n",
     # C# can use a program like a library
-    "both/Both.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="both.rb" /></ItemGroup>',
-    "both/both.rb": 'require_relative "lib/names"\nmodule Both\n  #: () -> String\n  def self.name = Names::DEFAULT\nend\n'
+    "both/Both.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="both.rb" /><Content Include="lib/names.rb" /></ItemGroup>',
+    "both/both.rb": 'require "plates"\nrequire_relative "lib/names"\nmodule Both\n  #: () -> String\n  def self.name = Names::DEFAULT + Plates.count\nend\n'
     'puts "main" if __FILE__ == $0\n',
+    "both/Gemfile": 'gem "plates", path: "plates"\n',
+    "both/Gemfile.lock": "PATH\n  remote: plates\n  specs:\n    plates (1.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  plates!\n",
+    "both/plates/plates.gemspec": 'Gem::Specification.new do |s|\n  s.name = "plates"\n  s.version = "1.0"\n  s.summary = "x"\n'
+    '  s.authors = ["x"]\n  s.files = ["lib/plates.rb", "count.txt"]\nend\n',
+    "both/plates/count.txt": "7",
+    "both/plates/lib/plates.rb": 'module Plates\n  def self.count = File.read(File.expand_path("../count.txt", __dir__))\nend\n',
     "both/lib/names.rb": 'module Names\n  DEFAULT = "none"\nend\n',
     "usesboth/usesboth.csproj": PROGRAM % '<ItemGroup><ProjectReference Include="../both/Both.rbproj" /></ItemGroup>',
     "usesboth/Program.cs": "System.Console.WriteLine(Both.Name());",
@@ -166,9 +196,24 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     code, output = dotnet("words/bin/Debug/net11.0/words.dll")
     check("does not compile it", code == 0 and output.strip() == "2", output)
 
+    (root / "tool/dishes/exe/helper").chmod(0o755)
     code, output = dotnet("build", "tool")
     check("a program in Ruby with a gem", code == 0, output)
-    program = root / "tool/bin/Debug/net11.0/bin/tool"
+    check("  says which files may be secrets", "the program comes with files that may be secrets: shown/public.key. Exclude" in output, output)
+    check("  and that a gem has machine code", re.search(r"boule : machine code for \S+ is in the C extensions of dishes-1.2.0", output) and "warning" not in output.split("Build succeeded")[0], output)
+    made = root / "tool/bin/Debug/net11.0"
+    program = made / "bin/tool"
+
+    def files(directory):
+        return sorted(f.relative_to(made).as_posix() for d in directory.split() for f in (made / d).rglob("*") if f.is_file())
+
+    data = ["config/settings.yml", "lib/twice.rb", "shown/public.key", "texts/note.txt"]
+    check("  its data files", files("config lib shown texts") == data and (made / "lib/twice.rb").read_text() == "TWICE = 1\n", str(files("config lib shown texts")))
+    gem = "vendor/boule/gems/gems/dishes-1.2.0/"
+    gems = ["vendor/boule/gems/bundle", gem + "data/soup.txt", gem + "exe/helper", gem + "lib/dishes.rb", gem + "lib/dishes_ext.so.dll", "vendor/boule/gems/specifications/dishes-1.2.0.gemspec"]
+    check("  its gems", files("vendor") == ["vendor/boule.txt", *gems], str(files("vendor")))
+    helper = made / gem / "exe/helper"
+    check("  a program in a gem can be started", os.name == "nt" or subprocess.run([helper], capture_output=True, text=True).stdout == "helped\n")
 
     def ends(argument, status, out, err=""):
         # from another directory, as the program must find its files anyway
@@ -184,14 +229,27 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     ends("files", 0, 'a note\n["note.txt"]\nbye nil\n')
     places = root / "tool/bin/Debug/net11.0/lib/twice.rb"
     ends("twice", 0, "bye nil\n", f"{places}:1: warning: previous definition of TWICE was here")
+    ends("bundler", 0, '"/Gemfile"\n"/vendor/boule/gems/gems/dishes-1.2.0"\nbye nil\n')
     ends("gems", 0, "false\nGem::MissingSpecError\nbye nil\n")
     ends("exit", 3, "bye #<SystemExit: exit>\n")
-    ends("raise", 1, "bye #<RuntimeError: boom>\n", "/tool/bin/Debug/net11.0/bin/tool:15:in '<main>': boom (RuntimeError)")
+    ends("raise", 1, "bye #<RuntimeError: boom>\n", "/tool/bin/Debug/net11.0/bin/tool:17:in '<main>': boom (RuntimeError)")
     ends("abort", 1, "bye #<SystemExit: stop>\n", "stop\n")
     ends("thread", 4, "bye #<SystemExit: exit>\n")
     ends("deep", 0, "9000\nbye nil\n")
     if os.name != "nt":
         ends("term", 9, "bye #<SystemExit: exit>\n")
+    shutil.rmtree(root / "tool/dishes/data")
+    write("tool/dishes/dishes.gemspec", FILES["tool/dishes/dishes.gemspec"].replace(', "data/soup.txt"', ''))
+    code, output = dotnet("build", "tool", "--no-restore", "--no-incremental")
+    check("  what is gone from a gem", code == 0 and files("vendor") == ["vendor/boule.txt", *(g for g in gems if "soup" not in g)], output)
+    (root / "tool/dishes/exe/helper").chmod(0o644)
+    code, output = dotnet("build", "tool", "--no-restore", "--no-incremental")
+    check("  and not when that was only taken away", code == 0 and (os.name == "nt" or not helper.stat().st_mode & 0o111), output)
+    for launcher in "texts", "shown/public.key":
+        write("tool/Tool.rbproj", FILES["tool/Tool.rbproj"].replace('"bin/tool" />', f'"bin/tool" Launcher="{launcher}" />'))
+        code, output = dotnet("build", "tool", "--no-restore")
+        check(f"  a launcher where {launcher} is", code != 0 and f"The launcher {launcher} of bin/tool would be where the program has a data file" in output, output)
+
     runs("the first of several programs", "many", '[:one, true, [:a], "1", []]\n[:two, false, [:a], ""]\n[:a]')
     many = root / "many/bin/Debug/net11.0"
     for launcher, expected in [
@@ -217,9 +275,27 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     code, output = dotnet("build", "many", "--no-restore")
     check("  a shell script is none", code != 0 and "three.sh(1,1): error BOULE0001: this is not a Ruby program. Leave it out" in output, output)
 
+    runs("a program that is a gem, with a Gemfile that reads files", "own", '"own"\n"7"\n["own", "plates"]')
+    write("both/plates/count.txt", "8")
+    runs("a changed file of a gem", "own", '"own"\n"8"\n["own", "plates"]')
+    write("both/plates/count.txt", "7")
+    write("own/exe/own", 'require "bundler/setup"\np defined?(Plates)\n')
+    write("own/Own.rbproj", FILES["own/Own.rbproj"].replace("</ItemGroup>", '<Content Include="Gemfile*" /></ItemGroup>'))
+    code, output = dotnet("publish", "own", "--no-restore", "-o", "own/out")
+    check("a Gemfile that is Content, too", code == 0 and (root / "own/out/Gemfile").exists(), output)
+    write("own/Own.rbproj", (root / "own/Own.rbproj").read_text().replace("<OutputType>", "<PackGems>false</PackGems><OutputType>"))
+    code, output = dotnet("build", "own", "--no-restore", "--no-incremental")
+    r = subprocess.run([root / "own/bin/Debug/net11.0/exe/own"], cwd="/", env=env, capture_output=True, text=True)
+    check("  and only a data file without PackGems", r.stdout + r.stderr == "nil\n", output + r.stdout + r.stderr)
     runs("a program that uses eval", "evals", "2true[:x][:x]!")
-    runs("C# calls methods of a program, whose main part does not run", "usesboth", "none")
+    runs("C# calls methods of a program, whose main part does not run", "usesboth", "none7")
     runs("which it does otherwise", "both", "main")
+    names = root / "both/bin/Debug/net11.0/lib/names.rb"
+    check("  a Ruby file on the disk, too", names.read_text() == FILES["both/lib/names.rb"])
+    code, output = dotnet("build", "both", "--no-restore", "-p:EmbedRubySource=false")
+    check("  which is empty without the source", code == 0 and names.read_text() == "", output)
+    code, output = dotnet("build", "both", "--no-restore")
+    check("  and back", code == 0 and names.read_text() == FILES["both/lib/names.rb"], output)
 
     for name, change, message in [
         ("without an entry", ('Include="both.rb"', 'Remove="both.rb"'), "Which file does the program start with?"),

@@ -5,8 +5,8 @@ using System.Text;
 namespace Boule.Runtime;
 
 /// <summary>
-/// Gems inside a DLL that was built from a Ruby project. Their Ruby code runs from there, but all their files are also written to a directory
-/// of the user, because gems read their data by its path, and look for their own files with Dir.
+/// Gems inside a DLL that was built from a Ruby project. Their Ruby code runs from there, but all their files are also in a directory, because
+/// gems read their data by its path, and look for their own files with Dir. For a program that is next to it, for a library a directory of the user.
 /// </summary>
 public static class PackedGems
 {
@@ -34,7 +34,7 @@ public static class PackedGems
 
     static readonly Dictionary<string, (string FullName, string Assembly)> known = []; // by name. Lock it
 
-    /// <summary>For Gem: where gems were unpacked, and what they are called.</summary>
+    /// <summary>For Gem: where gems are, and what they are called.</summary>
     static readonly List<(string Place, string FullName)> added = []; // lock known
 
     internal static RArray Added()
@@ -61,17 +61,30 @@ public static class PackedGems
     public static string AddProgram(string assembly) =>
         programs.GetOrAdd(assembly, static _ => RT.RealPath(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)).TrimEnd('/'));
 
+    /// <summary>Where the build puts the gems of a program, relative to it.</summary>
+    public const string BesideProgram = "vendor/boule/gems";
+
+    /// <summary>The directory of the program that runs, if it was built from a Ruby project.</summary>
+    public static string ProgramDirectory;
+
+    static string FindBeside(string assembly)
+    {
+        var place = Path.Combine(AppContext.BaseDirectory, BesideProgram);
+        return Directory.Exists(place) ? place
+            : throw new DirectoryNotFoundException($"{assembly}.dll needs the directory {place} with its gems. Copy the whole directory that the build made, not only some files");
+    }
+
     /// <summary>Whether a file was unpacked from a DLL, or is code that such a file gave to eval.</summary>
     internal static bool Contain(string file) => places.Values.Any(place => file.Contains(place + "/gems/", StringComparison.Ordinal));
 
     /// <summary>Puts gems into $LOAD_PATH.</summary>
-    /// <param name="key">Names the content.</param>
+    /// <param name="key">Names the content, or is empty if the files are in BesideProgram.</param>
     /// <param name="files">What Pack returned.</param>
     /// <param name="compiled">Gives the code of a Ruby file, by the gem's full name, the path in the gem, and the path on the disk.</param>
-    /// <returns>The directory they were unpacked to.</returns>
+    /// <returns>The directory they are in.</returns>
     public static string Add(string assembly, string key, Func<Stream> files, IReadOnlyList<Gem> gems, Func<string, string, string, Code> compiled)
     {
-        var place = RT.RealPath(Unpack($"{assembly}-{key}", files));
+        var place = RT.RealPath(key == "" ? FindBeside(assembly) : Unpack($"{assembly}-{key}", files));
         lock (known)
         {
             foreach (var gem in gems)

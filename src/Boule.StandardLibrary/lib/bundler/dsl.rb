@@ -45,13 +45,15 @@ class Bundler::CurrentRuby
 end
 
 class Bundler::Dsl
-  attr_reader :dependencies, :optional_groups, :ruby_version
+  # files: those that were read, for the build of a Ruby project
+  attr_reader :dependencies, :optional_groups, :ruby_version, :files
 
   def self.evaluate(gemfile, lockfile = nil, unlock = nil) = new.tap { |x| x.eval_gemfile(gemfile) }
 
   def initialize
     @dependencies = []
     @optional_groups = []
+    @files = []
     @groups = []
     @conditions = []
     @platforms = []
@@ -68,6 +70,7 @@ class Bundler::Dsl
   def eval_gemfile(gemfile, contents = nil)
     before = @gemfile
     @gemfile = File.expand_path(gemfile, before && File.dirname(before))
+    @files << @gemfile
     contents ||= File.read(@gemfile, mode: "r:UTF-8")
     BasicObject.instance_method(:instance_eval).bind_call(self, contents, @gemfile, 1) # a direct call could not be compiled in advance
   rescue Bundler::BundlerError, SystemExit, SignalException
@@ -175,7 +178,7 @@ class Bundler::Dsl
 
   # The version in a file such as .ruby-version (3.4.1 or ruby-3.4.1), .tool-versions (ruby 3.4.1) or mise.toml (ruby = "3.4.1")
   def version_in(file)
-    text = File.read(File.expand_path(file, File.dirname(@gemfile)))
+    text = File.read(@files.push(File.expand_path(file, File.dirname(@gemfile))).last)
     text[/^ruby[\s-]*(?:=\s*)?["']?([^\s#"']+)/, 1] || text.strip
   rescue Errno::ENOENT
     raise Bundler::GemfileError, "Could not find version file #{file}"

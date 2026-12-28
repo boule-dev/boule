@@ -50,6 +50,15 @@ public sealed class LibraryBuilder
     /// <summary>A Gemfile, next to its lockfile. The gems it names go into the DLL. None by default.</summary>
     public string Gemfile;
 
+    /// <summary>For a program: where to write the files of its gems, for <see cref="PackedGems.BesideProgram"/>. Without it they go into the DLL.</summary>
+    public string GemDirectory;
+
+    /// <summary>Where to write the names of all files that the gems and the Gemfile consist of, one in each line. The build has to run again when one of them changes.</summary>
+    public string GemList;
+
+    /// <summary>What a program is built for, such as linux-x64. By default anything.</summary>
+    public string RuntimeIdentifier;
+
     /// <summary>Groups of the Gemfile whose gems stay out.</summary>
     public List<string> WithoutGroups = ["development", "test"];
     public string Version = "1.0.0.0",
@@ -63,10 +72,12 @@ public sealed class LibraryBuilder
     {
         List<BuildError> errors = [],
             warnings = [];
+        List<string> notes = [];
         try
         {
-            var bytes = Build(errors, warnings);
+            var bytes = Build(errors, warnings, notes);
             warnings.ForEach(w => log.WriteLine(w));
+            notes.ForEach(log.WriteLine);
             if (errors.Count == 0)
             {
                 File.WriteAllBytes(Output, bytes);
@@ -81,7 +92,7 @@ public sealed class LibraryBuilder
         return false;
     }
 
-    byte[] Build(List<BuildError> errors, List<BuildError> warnings)
+    byte[] Build(List<BuildError> errors, List<BuildError> warnings, List<string> notes)
     {
         var name = Path.GetFileNameWithoutExtension(Output);
         var contents = new LibraryContents { RbsChecks = RbsChecks, UncheckedGems = UncheckedGems };
@@ -199,7 +210,9 @@ public sealed class LibraryBuilder
         ListExports(exports, contents, errors);
         if (errors.Count > 0)
             return null;
-        gems?.Pack(contents, resources, warnings);
+        gems?.Pack(contents, resources, warnings, notes, GemDirectory == null ? null : Path.GetFullPath(GemDirectory), RuntimeIdentifier);
+        if (GemList != null)
+            File.WriteAllLines(GemList, gems?.Inputs ?? []);
         resources.Add((LibraryContents.ResourceName, contents.Write()));
         var assembly = types.Emit(new AssemblyName(name) { Version = System.Version.Parse(Version) }, exports, Entries.Count > 0, out var main);
         return Write(assembly, context, resources, main);

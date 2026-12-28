@@ -118,6 +118,7 @@ sealed class RubyLibrary
             );
             return 1;
         }
+        PackedGems.ProgramDirectory = root.TrimEnd('/');
         Backtrace.MainFile = root + entry;
         var code = Compiled(root, entry, out bool saved);
         if (saved && Resource(LibraryContents.Data + entry) is { } data) // the compiler does it for a file without IL
@@ -262,7 +263,7 @@ sealed class LibraryContents
     public List<(string Module, string Method, int Least, int Most)> Exports = [];
     public List<PackedGems.Gem> Gems = [];
 
-    /// <summary>A hash of GemFiles</summary>
+    /// <summary>A hash of GemFiles, or empty if the files are next to the program instead</summary>
     public string GemsKey;
 
     /// <summary>Whether methods check their RBS types. Those of the DLLs that do not say so do not.</summary>
