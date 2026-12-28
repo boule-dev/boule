@@ -1,20 +1,20 @@
 # Boule 示範：給 Rubist
 
-約 7 分鐘，六個步驟。只有 5 分鐘時跳過第 4 步，第 6 步也會講到沒有 GVL。
+約 8 分鐘，七個步驟。只有 5 分鐘時跳過第 2、4 步，第 7 步也會講到沒有 GVL。
 主軸是「**這就是 Ruby，只是跑在 .NET 上，所以多了一些 CRuby 做不到的事**」。
 
 ```sh
 demo/run.sh                                         # 依序執行，每步之間按 Enter
 demo/run.sh 3                                       # 只跑一步
-RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4、6 步同時用 CRuby 跑一次來對照
+RUBY="/path/to/ruby-4.0 --yjit" demo/run.sh         # 第 1、3、4、7 步同時用 CRuby 跑一次來對照
 ```
 
-第一次會先建置並安裝第 5、6 步的 gem，需要網路、.NET 11 SDK、C 編譯器和 curl，但不需要 CRuby。`run.sh` 會看作業系統和 CPU：Mac、x64 和有 LSE 指令的 arm64 用預先編譯的版本；沒有 LSE 的 arm64（例如 Raspberry Pi 4）用一般建置，啟動會慢一點。
-Linux 和 macOS 都能跑。除非另外註明，下面的數字都是在 x64、4 核心的機器上量的。六步在 Mac（M1 Max）和 Linux arm64 實機上也都跑過，在後者第一次執行含建置約 2 分鐘。第 5 步第一次也要另外建置約 40 秒，所以上台前請在要用的機器上整個跑一次，之後就不需要網路了。
+第一次會先建置並安裝第 5 到 7 步的 gem，需要網路、.NET 11 SDK、C 編譯器和 curl，但不需要 CRuby。第 6 步還需要 Linux（glibc 2.38 以上，例如 Ubuntu 24.04、Debian 13）、`clang`、`make` 和 `xz`；少了任何一樣，`run.sh` 會說明並跳過這一步，所以在 Mac 上會跳過。`run.sh` 會看作業系統和 CPU：Mac、x64 和有 LSE 指令的 arm64 用預先編譯的版本；沒有 LSE 的 arm64（例如 Raspberry Pi 4）用一般建置，啟動會慢一點。
+Linux 和 macOS 都能跑。除非另外註明，下面的數字都是在 x64、4 核心的機器上量的。除了新加的第 6 步，其他步驟在 Mac（M1 Max）和 Linux arm64 實機上也都跑過，在後者第一次執行含建置約 2 分鐘。第 5 步第一次也要另外建置約 40 秒，所以上台前請在要用的機器上整個跑一次，之後就不需要網路了。
 
-Mac 上如果有 LuLu 之類的防火牆，要先放行：第一次建置時 `dotnet` 會連 nuget.org，安裝第 5、6 步的 gem 時 `boule` 會連 rubygems.org。
+Mac 上如果有 LuLu 之類的防火牆，要先放行：第一次建置時 `dotnet` 會連 nuget.org，安裝第 5、7 步的 gem 時 `boule` 會連 rubygems.org。
 
-第 6 步會開 http://localhost:4567 。在 Docker 裡跑的話，容器要用 `-p 4567:4567 -p 4568:4568` 啟動（4568 是 CRuby 的對照版）。其他容器環境偵測不到時，加上 `HOST=0.0.0.0`。
+第 7 步會開 http://localhost:4567 。在 Docker 裡跑的話，容器要用 `-p 4567:4567 -p 4568:4568` 啟動（4568 是 CRuby 的對照版）。其他容器環境偵測不到時，加上 `HOST=0.0.0.0`。
 
 ## 講解順序
 
@@ -54,7 +54,15 @@ Mac 上如果有 LuLu 之類的防火牆，要先放行：第一次建置時 `do
 - 印出來的 HTML 是 `kramdown` 產生的。gem 包在 `Jewels.dll` 裡，執行的機器不用裝 Ruby，也不用裝 gem。
 - 現場效果：拿掉最後一行 `Jewels.Precious(42);` 的註解再跑一次，C# 編譯器會依照 RBS 報錯：`cannot convert from 'int' to 'string'`。
 
-### 6. 壓軸：Sinatra（75 秒）`6_sinatra`
+### 6. C extension 也能跑（60 秒）`6_c_extensions`
+
+- 先看 `Gemfile`：`nokogiri` 和 `bcrypt`，都是用 C 寫的 gem。`boule bundle install` 會把它們的 C 程式碼，連同 nokogiri 附的 libxml2，編譯成 .NET 的程式碼。
+- 執行 `app.rb`：libxml2 修好沒關的 HTML 標籤，CSS 和 XPath 都能用，bcrypt 也能驗證密碼。
+- 最後印出的 `nokogiri.so.dll` 就是重點：原本的 `.so` 變成了 .NET 的 DLL。
+- 安裝約 1 分鐘，請事先跑過，不要在台上等。
+- 給 .NET 的人：C 是先由 clang 編譯，再用 [Rilica](https://github.com/mayuki/Rilica) 轉成 IL。
+
+### 7. 壓軸：Sinatra（75 秒）`7_sinatra`
 
 - 先看 `Gemfile` 和 `app.rb`：就是一般的 Sinatra 程式。gem 是用 `boule bundle install` 從 rubygems.org 裝的，跑的是 CRuby 原本的 Bundler。
 - 打開 http://localhost:4567 。瀏覽器會同時要好幾張圖磚，每個請求是一條 Thread，全部用純 Ruby 計算，所以能看到圖磚一起長出來。
@@ -64,16 +72,28 @@ Mac 上如果有 LuLu 之類的防火牆，要先放行：第一次建置時 `do
 
 ### 收尾（30 秒）
 
-> 語法幾乎齊了，標準函式庫大多有了，沒有 C extension 的 gem 也開始能跑。它還是原型，歡迎拿你的 gem 來試。
+> 語法幾乎齊了，標準函式庫大多有了，連 nokogiri 這種有 C extension 的 gem 也開始能跑。它還是原型，歡迎拿你的 gem 來試。
+
+## 有人想看別的時
+
+用 irb 直接試，事先裝好：
+
+```sh
+boule=artifacts/demo-linux-x64/boule          # 目錄名稱依機器而定：demo-linux-arm64、demo-osx-arm64
+$boule gem install irb rspec
+$($boule gem env home)/bin/irb
+```
+
+RSpec 同樣在 `$($boule gem env home)/bin/rspec`，測試失敗時的報告也正常。
 
 ## 觀眾可能會問
 
 | 問題 | 答案 |
 |---|---|
-| 能跑我的 gem 嗎？ | 沒有 C extension 的 gem 有機會，Sinatra、RSpec、kramdown 都試過能跑。`json`、`bigdecimal`、`zlib` 這類有 C 的，Boule 有自己的版本。`nokogiri` 之類其他的 C extension 還不行。 |
+| 能跑我的 gem 嗎？ | 很有機會。沒有 C extension 的 gem，Sinatra、RSpec、kramdown 都試過能跑。有 C extension 的，`racc`、`bcrypt`、`msgpack`、`nokogiri` 可以在 Linux 上編譯；用 C++ 寫的，或需要系統函式庫的（例如 `pg`）還不行。 |
 | 那 Rails 呢？ | 還沒試過，不要承諾。 |
 | 比 CRuby 快嗎？ | 看程式。整體接近 YJIT，數值迴圈較快，例外處理較慢。 |
-| 沒有 GVL，Array 安全嗎？ | 變數、Array 和 Hash 不加 Mutex 也不會壞掉，但多條 Thread 同時改同一個 String 仍可能掉字。示範裡每條 Thread 只回傳自己的結果。 |
+| 沒有 GVL，Array 安全嗎？ | 變數、Array、Hash 和 String 的每個單一操作都是安全的，不加 Mutex 也不會壞掉。連續兩個操作還是要加鎖，和 CRuby 一樣。示範裡每條 Thread 只回傳自己的結果。 |
 | 和 JRuby、IronRuby 差在哪？ | JRuby 在 JVM 上。IronRuby 也在 .NET 上，但停在 1.9 左右的 Ruby。Boule 的目標是 Ruby 4.0。 |
 
-**現場改程式時請避開**，這些目前還沒有：`Ractor`、`TracePoint`、`fork`、`Fiber#transfer`、`irb`。RSpec 只跑會通過的測試，因為有測試失敗時，報告需要還沒有的 `ripper`。
+**現場改程式時請避開**，這些目前還沒有：`Ractor`、`TracePoint`、`fork`、`Fiber#transfer`。

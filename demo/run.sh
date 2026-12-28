@@ -1,7 +1,7 @@
 #!/bin/sh
 # Runs the demo: demo/run.sh for all steps with a pause in between, demo/run.sh 3 for one.
-# The first run builds Boule and installs the gems of steps 5 and 6, so it needs the network.
-# With RUBY="/path/to/ruby-4.0 --yjit", steps 1, 3, 4 and 6 also run on that Ruby, to compare.
+# The first run builds Boule and installs the gems of steps 5 to 7, so it needs the network.
+# With RUBY="/path/to/ruby-4.0 --yjit", steps 1, 3, 4 and 7 also run on that Ruby, to compare.
 set -e
 cd "$(dirname "$0")"
 rid=
@@ -36,7 +36,13 @@ if [ ! -f $built ] || changed ../$dist.built ../src ../eng; then
   (cd .. && eng/build-prism.sh && eng/build-rbs.sh && $build)
   touch ../$dist.built
 fi
-for app in 5_library/Jewels 6_sinatra; do
+# Boule compiles the C files of gems on Linux only so far
+missing=
+[ "$(uname -s)" = Linux ] || missing=Linux
+for tool in clang make xz; do command -v $tool >/dev/null || missing="$missing $tool"; done
+c_extensions=6_c_extensions
+[ -z "$missing" ] || c_extensions=
+for app in 5_library/Jewels $c_extensions 7_sinatra; do
   installed=../$dist.$(basename $app)
   if changed $installed $app/Gemfile $app/Gemfile.lock; then
     BUNDLE_GEMFILE=$PWD/$app/Gemfile $boule bundle install
@@ -54,22 +60,26 @@ step() {
        output=$(dotnet build 5_library/App -c Release --nologo) || { echo "$output" | grep -m1 error; exit 1; }
        dotnet run --no-build -c Release --project 5_library/App
        return ;;
-    6) printf '\n== 6_sinatra: a web application\n'
+    6) printf '\n== 6_c_extensions: gems written in C\n'
+       if [ -n "$missing" ]; then echo "left out, it needs: $missing"; return; fi
+       $boule run 6_c_extensions/app.rb
+       return ;;
+    7) printf '\n== 7_sinatra: a web application\n'
        # in a container, a published port only reaches a server that listens on all addresses
        if [ -z "$HOST" ] && [ -f /.dockerenv ]; then HOST=0.0.0.0; fi
        export HOST="${HOST:-localhost}"
        if [ -n "$RUBY" ]; then
          # the same application on that Ruby, with gems of its own, on the next port
-         export BUNDLE_GEMFILE="$PWD/6_sinatra/Gemfile"
+         export BUNDLE_GEMFILE="$PWD/7_sinatra/Gemfile"
          gems=$(cd .. && pwd)/$dist.cruby
          BUNDLE_PATH=$gems $RUBY -e 'load Gem.bin_path("bundler", "bundle")' install
-         BUNDLE_PATH=$gems PORT=4568 $RUBY 6_sinatra/app.rb &
+         BUNDLE_PATH=$gems PORT=4568 $RUBY 7_sinatra/app.rb &
          trap "kill $! 2>/dev/null" EXIT
          trap 'exit 130' INT TERM
        fi
-       $boule run 6_sinatra/app.rb
+       $boule run 7_sinatra/app.rb
        return ;;
-    *) echo "usage: run.sh [1-6]" >&2; exit 2 ;;
+    *) echo "usage: run.sh [1-7]" >&2; exit 2 ;;
   esac
   printf '\n== boule run %s\n' $file
   $boule run $file
@@ -80,7 +90,7 @@ step() {
 }
 
 if [ $# -gt 0 ]; then step "$1"; exit; fi
-for n in 1 2 3 4 5 6; do
+for n in 1 2 3 4 5 6 7; do
   step $n
-  [ $n = 6 ] || { printf '\n[Enter] '; read -r _ || true; }
+  [ $n = 7 ] || { printf '\n[Enter] '; read -r _ || true; }
 done
