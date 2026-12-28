@@ -2252,7 +2252,7 @@ public interface ICompilerHost
     Code CompileString(byte[] source, string encoding, string file, int line, bool refined = false);
     /// <param name="via">The method that was called to run it, as backtraces show it.</param>
     /// <param name="keep">The binding is to know the variables of the code afterwards.</param>
-    Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep);
+    Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep, out Value literal);
 
     /// <summary>The def that starts at a byte of the source, with calls that see refinements.</summary>
     LazyUnit CompileMethod(byte[] source, string file, int line, int start, string label);
@@ -3160,16 +3160,17 @@ public static partial class RT
     {
         if (!keep)
         {
-            var code = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false);
+            var code = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false, out var only);
             TraceScript();
-            return code.Call0(b.Self, null);
+            return code != null ? code.Call0(b.Self, null) : only;
         }
         // From here until the new variables are there, no other thread can add any. The code itself runs without the lock
         Monitor.Enter(b.Lock);
         Proc p = null;
+        Value literal;
         try
         {
-            p = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, true);
+            p = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, true, out literal);
         }
         finally
         {
@@ -3177,7 +3178,7 @@ public static partial class RT
                 Monitor.Exit(b.Lock);
         }
         TraceScript();
-        return p.Call0(b.Self, null);
+        return p != null ? p.Call0(b.Self, null) : literal;
 
         void TraceScript()
         {

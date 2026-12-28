@@ -68,3 +68,13 @@ def f; $_ = "line"; proc {} end
 p f.binding.eval("$_"), $_
 l = lambda { |s| s =~ /(.)/; $1 }; p l["u"], l.binding.eval("$1")
 p b.local_variables
+### eval_of_literals
+["1", "-5", "nil", "[1, :a, [true, false, nil], []]", ":é", "[1, 'a']", "[:if, 0, 3, 4, 5, 6]", "[1, *[2]]", "18446744073709551616", "[:\"a b\", :+]", "1;2", "", "[\n1,\n]", "[1, x = 2]", "[1, 2"].each do |code|
+  one, two = Array.new(2) { eval(code) }
+  p one, one.frozen?, one.equal?(two), binding.eval(code)
+rescue SyntaxError
+  puts "SyntaxError"
+end
+b = binding
+b.eval("[1]") << 2
+p b.eval("[1]"), b.eval("q = 5"), b.eval("5"), b.eval("q"), b.local_variables.size

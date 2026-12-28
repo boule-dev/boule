@@ -874,6 +874,7 @@ captured variables are there; in a file that calls `binding` on some receiver, t
 the `MatchCell`, too (`Compiler.KeepsAll`), because the block may well be from the same file. Blocks that become loops do not count, because nobody can ask
 them. In the other methods of such a file this costs speed: a `while` loop over two integers next to a block takes 8.9 ms instead of 0.9
 for a million rounds.
+Code that is only a literal, or an Array of them, is not compiled: `CompileEval` gives the value itself. Not while a TracePoint waits for lines. Data that was written as Ruby code has thousands of these.
 `it` and `_1` are in the scope's names too, but `Scope.IsImplicit` keeps them apart from variables.
 
 ## Start-up

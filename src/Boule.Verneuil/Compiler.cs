@@ -7388,7 +7388,7 @@ public sealed class CompilerHost : ICompilerHost
         return new AstUnit(new Compiler { File = file, enc = root.Encoding }, found, label, null, true);
     }
 
-    public Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep)
+    public Proc CompileEval(byte[] source, string encoding, string file, int line, BindObj binding, string via, bool keep, out Value literal)
     {
         // Prism wants the enclosing scopes outermost first, plus an empty one for the eval itself.
         var scopes = RT.Chain(binding.S).Select(q => (q.HasIt ? q.Names.Where(n => n != "it").ToArray() : q.Names, Forwarding(q.N))).Append(([], 0)).ToList();
@@ -7397,12 +7397,50 @@ public sealed class CompilerHost : ICompilerHost
         while (around.Block && around.P != null)
             around = around.P;
         CheckYields(root, source, file, around.N is DefNode || around.Rebuilt);
+        // for a TracePoint it needs a line event
+        if (!RT.WantsProbes && root is { locals: [], statements: StatementsNode { body: [var only] } } && Literal(only) is { } value)
+        {
+            literal = value;
+            return null;
+        }
+        literal = default;
         lock (typeof(Compiler))
             return Compiler.CompileEval(root, file, binding, via, keep, node =>
             {
                 var again = Loader.Parse(source, file, line, scopes, encoding: encoding, known: true);
                 return Compiler.VariablesAt(again, node, scopes.SelectMany(s => s.Item1));
             });
+    }
+
+    /// <summary>
+    /// The value of a literal, or null if it is something else, or one that this leaves to the compiler. Data that was saved as Ruby
+    /// code, such as that of SimpleCov, has thousands of small ones, and it takes long to compile each.
+    /// </summary>
+    static Value? Literal(Node n)
+    {
+        switch (n)
+        {
+            case NilNode:
+                return RT.Nil;
+            case TrueNode:
+                return true;
+            case FalseNode:
+                return false;
+            case IntegerNode x when x.value >= long.MinValue && x.value <= long.MaxValue:
+                return (long)x.value;
+            case SymbolNode x when System.Text.Ascii.IsValid(x.unescaped):
+                return RSymbol.Get(System.Text.Encoding.ASCII.GetString(x.unescaped));
+            case ArrayNode x:
+                var all = new Value[x.elements.Length];
+                for (int i = 0; i < all.Length; i++)
+                    if (Literal(x.elements[i]) is { } element)
+                        all[i] = element;
+                    else
+                        return null;
+                return new RArray(all);
+            default:
+                return null;
+        }
     }
 
     /// <summary>The parameters without a name that code inside a method can pass on, as Prism wants them.</summary>
