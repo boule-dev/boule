@@ -10,6 +10,9 @@ namespace Boule.StandardLibrary;
 /// <summary>The options of a parser.</summary>
 public sealed class JsonParserConfig(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+    internal override IEnumerable<Value> Refers => OnLoad == null ? [DecimalClass] : [DecimalClass, OnLoad];
+
     internal Proc OnLoad;
     internal Value DecimalClass = Nil;
     internal string DecimalMethod;

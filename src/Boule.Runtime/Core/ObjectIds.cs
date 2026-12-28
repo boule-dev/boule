@@ -33,7 +33,10 @@ public static partial class RT
     }
 
     /// <summary>The part of RBasic.Word with the number.</summary>
-    internal const ulong IdBits = (1ul << 48) - 1;
+    internal const ulong IdBits = (1ul << 47) - 1;
+
+    /// <summary>For RBasic.KnownShareable.</summary>
+    internal const ulong SharedBit = 1ul << 47;
 
     /// <summary>Instead of a number there: look into the table.</summary>
     const ulong Elsewhere = IdBits;

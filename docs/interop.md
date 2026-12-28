@@ -507,6 +507,19 @@ words.Add("c");                      // $words is now ["a", "b", "c"]
 - A frozen Array or Hash is read-only.
 - A parameter of type `T[]`, `List<T>` or `Dictionary<K, V>` can only get a copy, because these types have their own storage.
 
+## Ractors
+
+Whether Ractors can share an object of .NET depends on its type:
+
+| Type | |
+|---|---|
+| enum, and `readonly struct` with only numbers, strings and such structs, like `Guid` or `DateTime` | yes. It is frozen from the start, like an Integer, so it has no instance variables or singleton methods |
+| another struct with only those, like `System.Drawing.Size` | no, but `Ractor.make_shareable(object, copy: true)` can copy it |
+| all others: classes, and structs that refer to one or have a pointer | no |
+
+`Ractor.make_shareable(object)` allows any object, for example a `ConcurrentDictionary`. Ruby then treats it as frozen, but .NET can still change what is in it,
+and so can Ruby with its methods: with this call the program says that several threads can use the object at the same time.
+
 ## Conversions
 
 | Ruby | .NET |

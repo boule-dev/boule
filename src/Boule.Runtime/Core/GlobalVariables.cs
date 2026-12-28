@@ -219,7 +219,7 @@ public static partial class RT
 
     // ---- $! and the cause of an exception
 
-    const string CauseVar = "@__cause";
+    internal const string CauseVar = "@__cause";
 
     /// <summary>The error that ended the program. It is $! in at_exit blocks, but does not cause their errors.</summary>
     static RObject endedWith;

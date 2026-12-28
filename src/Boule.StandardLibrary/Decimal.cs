@@ -27,6 +27,8 @@ enum Rounding
 /// </remarks>
 public sealed class BigDecimalObj : RObject
 {
+    internal override bool SharesWhenFrozen => true;
+
     const int WordDigits = 9;
     const long MaxWord = long.MaxValue / WordDigits,
         MinWord = -MaxWord;

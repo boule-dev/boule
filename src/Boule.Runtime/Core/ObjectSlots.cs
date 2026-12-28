@@ -59,6 +59,14 @@ public partial class RObject
     /// <summary>It was made by New: its class has no .NET type for its objects.</summary>
     internal virtual bool IsPlain => GetType() == typeof(RObject);
 
+    /// <summary>
+    /// Whether Ractors can share it once it is frozen. A type with fields of its own in C# says so if they do not change then, and Refers has the objects
+    /// in them.
+    /// </summary>
+    internal virtual bool SharesWhenFrozen => IsPlain;
+
+    internal virtual IEnumerable<Value> Refers => [];
+
     /// <summary>An object of a class whose objects have no .NET type of their own.</summary>
     public static RObject New(RClass c)
     {

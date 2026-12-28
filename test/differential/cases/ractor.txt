@@ -1,0 +1,85 @@
+### before each
+Warning[:experimental] = false
+def t(name)
+  shown = begin
+    yield.inspect
+  rescue Exception => e
+    "#{e.class}: #{e.message}#{" <- #{e.cause.class}: #{e.cause.message}" if e.cause}"
+  end
+  puts "#{name}: #{shown.gsub(/0x\h+/, "0x")}"
+end
+### ractor_storage
+t("own") { Ractor[:a] = 1; [Ractor[:a], Ractor["a"], Ractor.current[:a]] }
+t("store_if_absent") { [Ractor.store_if_absent(:a) { 2 }, Ractor.store_if_absent(:q) { |x| [x] }, Ractor[:q]] }
+t("store_if_absent in many threads") { 8.times.map { Thread.new { Ractor.store_if_absent(:once) { sleep 0.01; Object.new } } }.map(&:value).uniq.size }
+t("wrong key") { Ractor[1] }
+t("wrong key to set") { Ractor[1] = 2 }
+### ractor_shareable
+class Plain
+  attr_accessor :list
+end
+t("values") { [1, 2**80, 1.5, 1r, 1i, nil, true, :a, "a", "a".freeze, [], [].freeze, ["b".dup].freeze, [["b"].freeze].freeze, Object, Kernel, Object.new, Object.new.freeze, 1..2, /a/, ENV].map { Ractor.shareable?(it) } }
+t("make_shareable") { x = [+"a", { b: +"c" }]; y = Ractor.make_shareable(x); [y.equal?(x), x.frozen?, x[0].frozen?, x[1].frozen?, x[1][:b].frozen?, Ractor.shareable?(x)] }
+t("a copy") { x = [+"a"]; y = Ractor.make_shareable(x, copy: true); [x.frozen?, x[0].frozen?, y.frozen?, y[0].frozen?] }
+t("object") { x = Plain.new; x.list = [+"a"]; Ractor.make_shareable(x); [x.frozen?, x.list.frozen?, x.list[0].frozen?] }
+t("cycle") { x = []; x << x; Ractor.shareable?(Ractor.make_shareable(x)) }
+t("Thread") { Ractor.make_shareable(Thread.current).class }
+t("Mutex") { Ractor.make_shareable(Mutex.new).class }
+t("an Enumerator") { Ractor.make_shareable([1].each).class }
+t("Hash with a block") { Ractor.make_shareable(Hash.new { 1 }) }
+class NotFrozen
+  def freeze = self
+end
+t("freeze that does not") { Ractor.make_shareable(NotFrozen.new) }
+### ractor_shareable_procs
+t("read") { v = 1; Ractor.shareable_proc { v }.call }
+t("write") { v = 1; Ractor.shareable_proc { v = 2 }.call }
+t("assigned twice") { v = 1; v = 2; Ractor.shareable_proc { v }.call }
+t("assigned later") { v = 1; b = Ractor.shareable_proc { v }; v = 3; b.call }
+def parameter(v) = Ractor.shareable_proc { v }.call
+def changed_parameter(v) = (v = v + 1; Ractor.shareable_proc { v }.call)
+def optional(v = 5) = Ractor.shareable_proc { v }.call
+def keyword(v: 5) = Ractor.shareable_proc { v }.call
+t("parameter") { parameter(1) }
+t("changed parameter") { changed_parameter(1) }
+t("optional") { optional }
+t("optional and given") { optional 3 }
+t("keyword") { keyword }
+t("block parameter") { [7, 8].map { |v| Ractor.shareable_proc { v }.call } }
+t("two levels") { v = 1; [2].map { |w| Ractor.shareable_proc { [v, w] }.call } }
+t("not shareable") { v = [+"a"]; Ractor.shareable_proc { v }.call }
+t("self") { Ractor.shareable_proc { self }.call }
+t("other self") { Ractor.shareable_proc(self: 3) { self }.call }
+t("self that is not shareable") { Ractor.shareable_proc(self: +"a") { self }.call }
+t("kinds") { [Ractor.shareable_proc {}.lambda?, Ractor.shareable_lambda {}.lambda?, Ractor.shareable_proc {}.frozen?, Ractor.shareable?(Ractor.shareable_proc {})] }
+t("no block") { Ractor.shareable_proc }
+t("binding") { Ractor.shareable_proc {}.binding }
+t("make_shareable with an unshareable self") { Ractor.make_shareable(proc { 1 }) }
+t("make_shareable") { nil.instance_exec { v = 1; b = proc { v }; [Ractor.make_shareable(b).equal?(b), b.frozen?, b.call] } }
+t("make_shareable refuses") { nil.instance_exec { v = +"s"; Ractor.make_shareable(proc { v }) } }
+t("define_method") { v = 4; Class.new { define_method(:four, &Ractor.shareable_proc { v }) }.new.four }
+### ractor_blocks_of_builtin_methods
+b = proc { |x| x + 1 } >> proc { |x| x * 2 }
+t("Proc#>>") { Ractor.shareable_proc(&b) }
+t("Hash#to_proc") { Ractor.shareable_proc(&{ a: 1 }.to_proc) }
+t("curry") { Ractor.shareable_proc(&->(x, y) { x }.curry) }
+### undefined_hash
+class List < Array; undef hash; end
+class Same < Array; undef eql?; def hash() = 1; end
+t("key") { { List.new => 1 } }
+t("uniq") { [List.new, List.new].uniq }
+t("eql?") { { Same.new => 1, Same.new => 2 } }
+### ractor_shareable_library_objects
+require "json"
+require "date"
+t("Date") { Ractor.shareable?(Date.new(2026).freeze) }
+t("JSON::State") { Ractor.shareable?(JSON::State.new.freeze) }
+t("JSON::Coder") { c = Ractor.make_shareable(JSON::Coder.new); [c.frozen?, c.dump([1, nil]), c.load("[1.5]")] }
+t("JSON::Coder with a block") { Ractor.make_shareable(JSON::Coder.new { 1 }) }
+t("JSON::Coder with a shareable block") { b = Ractor.shareable_proc { |x| "?" }; Ractor.make_shareable(JSON::Coder.new(&b)).dump([Object.new]) }
+### ractor_shareable_constants
+begin
+  eval("# shareable_constant_value: literal\nBAD = [Object.new]")
+rescue Ractor::IsolationError => e
+  puts e.message
+end

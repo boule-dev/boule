@@ -3832,6 +3832,7 @@ module Kernel
 end
 
 ENV = Object.new
+Primitive.all_may_use(ENV)
 class << ENV
   include Enumerable
   def [](name); Primitive.env(name); end

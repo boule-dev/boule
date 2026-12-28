@@ -43,58 +43,11 @@ public static partial class RT
     public static Value Shareable(Value v, string name, int how)
     {
         if (how != 0)
-            return MakeShareable(v, how == 2, new(ReferenceEqualityComparer.Instance));
-        if (IsShareable(v, new(ReferenceEqualityComparer.Instance)))
+            return Sharing.MakeShareable(how == 2 ? Messages.Copy(v) : v);
+        if (Sharing.IsShareable(v))
             return v;
-        unshareable ??= new RClass("Ractor::IsolationError", CStandardError);
-        throw Err(unshareable, $"cannot assign unshareable object to {name}");
+        throw Err(RactorError("IsolationError"), $"cannot assign unshareable object to {name}");
     }
-
-    static RClass unshareable; // not reachable by its name, because there is no Ractor
-
-    static bool IsShareable(Value v, HashSet<object> seen) =>
-        v.O is null or RClass
-        || v.O.Frozen && v.O is not Proc && (!seen.Add(v.O) || Parts(v).All(x => IsShareable(x, seen)));
-
-    static Value MakeShareable(Value v, bool copy, HashSet<object> seen)
-    {
-        if (v.O is null or RClass || !seen.Add(v.O) || IsShareable(v, new(ReferenceEqualityComparer.Instance)))
-            return v;
-        if (v.O is Proc)
-            throw Err(CTypeError, "cannot make a Proc shareable");
-        if (copy)
-        {
-            v = Send(v, "clone");
-            if (v.O is RArray a)
-                for (int i = 0; a.TryGet(i, out var x); i++)
-                    a.TrySet(i, MakeShareable(x, true, seen));
-            else if (v.O is RHash h)
-            {
-                var items = h.Items().ToArray();
-                Send(v, "clear");
-                foreach (var (key, value) in items)
-                    h.Set(MakeShareable(key, true, seen), MakeShareable(value, true, seen));
-            }
-            else if (v.O is RObject o)
-                foreach (var name in o.Shape.Names)
-                    IvPut(o, name, MakeShareable(IvAt(o, name), true, seen));
-        }
-        else
-            foreach (var x in Parts(v))
-                MakeShareable(x, false, seen);
-        return Send(v, "freeze");
-    }
-
-    /// <summary>The objects that an object holds.</summary>
-    static IEnumerable<Value> Parts(Value v) =>
-        v.O switch
-        {
-            RArray a => a.ToArray(),
-            RHash h => h.Items().ToArray().SelectMany(x => new[] { x.Item1, x.Item2 }).Append(h.Def),
-            RRange r => [r.A, r.B],
-            RObject o => o.Shape.Names.Select(name => IvAt(o, name)),
-            _ => [],
-        };
 
     /// <summary>Whether "a".freeze can give the same String each time, because the program has no String#freeze of its own.</summary>
     /// <param name="active">The refinements of the code with the literal, or null.</param>

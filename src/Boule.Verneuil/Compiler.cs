@@ -1109,6 +1109,15 @@ public sealed class Compiler
     internal bool CanHaveLoops => B == null && !debug && !ScopedBlocks && !Probes && Counts == null;
     static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, (FieldInfo, FieldInfo)> lv = new();
 
+    /// <summary>For a node that reads or assigns a local variable: how many blocks further out it is, and its name.</summary>
+    internal static (uint Depth, string Name)? VariableOf(Node x)
+    {
+        var t = x.GetType();
+        if (!lv.TryGetValue(t, out var f))
+            lv[t] = f = (t.GetField("depth"), t.GetField("name"));
+        return f.Item1 == null ? null : ((uint)f.Item1.GetValue(x), (string)f.Item2.GetValue(x));
+    }
+
     void Walk(Node x, Scope s)
     {
         if (x is DefNode d)
@@ -1206,7 +1215,11 @@ public sealed class Compiler
             while (q.Block && q.P != null)
                 q = q.P;
             if (q.N is DefNode { parameters: ParametersNode qp })
-                q.Cap.UnionWith(ArgumentNames(qp));
+                foreach (var argument in ArgumentNames(qp))
+                {
+                    q.Cap.Add(argument);
+                    NoteOuter(s, q, argument, false);
+                }
         }
         if (x is ReturnNode)
         {
@@ -1217,23 +1230,68 @@ public sealed class Compiler
                 q.Tag = true; // a block in between may turn out to be a lambda, or the body of define_method
             }
         }
+        if (x is YieldNode && s.Block)
+        {
+            var q = s;
+            while (q.Block && q.P != null)
+                q = q.P;
+            NoteOuter(s, q, "yield", true);
+        }
         if (x is FlipFlopNode flip)
             FlipHome(s).Cap.Add(FlipName(flip));
         if (x is ItLocalVariableReadNode && VariablesAt(s, 0) is var block && block != s) // in a for loop
             block.Cap.Add("it");
         NoteMatch(x, s);
-        var t = x.GetType();
-        if (!lv.TryGetValue(t, out var f))
-            lv[t] = f = (t.GetField("depth"), t.GetField("name"));
-        if (f.Item1 != null)
+        if (VariableOf(x) is var (depth, name))
         {
-            var q = VariablesAt(s, (uint)f.Item1.GetValue(x));
+            var q = VariablesAt(s, depth);
+            bool assigns = x is not LocalVariableReadNode;
             if (q != s)
-                q.Cap.Add((string)f.Item2.GetValue(x));
+            {
+                q.Cap.Add(name);
+                NoteOuter(s, q, name, assigns);
+            }
+            if (assigns)
+                (q.Assigned ??= [])[name] = q.Assigned.ContainsKey(name);
         }
         var ss = s;
         x.Kids(k => Walk(k, ss));
     }
+
+    static void NoteOuter(Scope from, Scope to, string name, bool assigns)
+    {
+        for (var s = from; s != to; s = s.P)
+            if (!s.Shares)
+                (s.Outer ??= [])[name] = assigns || s.Outer.GetValueOrDefault(name);
+    }
+
+    /// <summary>The words for a Signature that say which variables around it a block uses.</summary>
+    static string WithOuter(string parameters, Scope block)
+    {
+        if (block.Outer == null)
+            return parameters;
+        var words = new List<string>();
+        if (parameters != "")
+            words.Add(parameters);
+        foreach (var (name, assigns) in block.Outer)
+        {
+            var home = block.P;
+            while (home != null && !(home.Assigned?.ContainsKey(name) == true || PNames(ParametersIn(home)).Contains(name)))
+                home = home.Block ? home.P : null;
+            bool changes = home?.Assigned?.TryGetValue(name, out bool more) == true && (more || PNames(ParametersIn(home)).Contains(name));
+            words.Add((assigns ? Signature.Assigns : changes ? Signature.ReadsChanging : Signature.Reads) + name);
+        }
+        return string.Join(' ', words);
+    }
+
+    static Node ParametersIn(Scope s) =>
+        s.N switch
+        {
+            DefNode d => d.parameters,
+            BlockNode b => b.parameters,
+            LambdaNode l => l.parameters,
+            _ => null,
+        };
 
     const string TopLevel = "*toplevel";
 
@@ -1824,8 +1882,8 @@ public sealed class Compiler
         var signature = File == FrameInfo.Prelude ? null : node switch
         {
             DefNode def => new Signature(File, def.Line, WordsOf(def), def.LastLine) { Covered = Counts?.MethodOf(def) },
-            BlockNode block => new Signature(File, block.Line, ParametersOf(prms), block.LastLine) { Covered = Counts?.MethodOf(block) },
-            LambdaNode lambda => new Signature(File, lambda.OpenLine != 0 ? lambda.OpenLine : lambda.Line, ParametersOf(prms), lambda.LastLine) { Covered = Counts?.MethodOf(lambda) },
+            BlockNode block => new Signature(File, block.Line, WithOuter(ParametersOf(prms), s), block.LastLine) { Covered = Counts?.MethodOf(block) },
+            LambdaNode lambda => new Signature(File, lambda.OpenLine != 0 ? lambda.OpenLine : lambda.Line, WithOuter(ParametersOf(prms), s), lambda.LastLine) { Covered = Counts?.MethodOf(lambda) },
             ClassNode or ModuleNode or SingletonClassNode => new Signature(File, node.Line, "", LastLineOf(node)),
             _ => null,
         };
@@ -7760,6 +7818,8 @@ public sealed class CompilerHost : ICompilerHost
         while (around.Block && around.P != null)
             around = around.P;
         CheckYields(root, source, file, around.N is DefNode || around.Rebuilt);
+        if (RT.IsCut(binding))
+            CheckHidden(root, file, binding);
         // not what Boule itself evaluates; and instance_eval and the like count without a file name, too
         var counts = via == null ? null
             : CoveragePlan.For(root, file, line, isEval: true, named: via is not ("Kernel#eval" or "Binding#eval") || !file.StartsWith("(eval at "));
@@ -7821,6 +7881,22 @@ public sealed class CompilerHost : ICompilerHost
             | (ps.keyword_rest is KeywordRestParameterNode { name: null } ? 2 : 0)
             | (ps.block is BlockParameterNode { name: null } ? 4 : 0)
         );
+    }
+
+    /// <summary>Code in the block of a Ractor, or in one from Ractor.shareable_proc, cannot get at the variables around the block with eval.</summary>
+    static void CheckHidden(Node root, string file, BindObj binding)
+    {
+        var around = RT.Chain(binding.S);
+        Check(root, 0);
+
+        void Check(Node n, int blocks)
+        {
+            if (n is DefNode or ClassNode or ModuleNode or SingletonClassNode)
+                return;
+            if (Compiler.VariableOf(n) is var (depth, name) && depth > blocks && RT.IsHidden(binding, around[^((int)depth - blocks)], name))
+                throw new RubyError(RT.SyntaxError(new RString($"{file}:{n.Line}: can not access variable '{name}' from isolated Proc"), file));
+            n.Kids(k => Check(k, n is BlockNode or LambdaNode ? blocks + 1 : blocks));
+        }
     }
 
     /// <summary>Prism does this for files, but it does not know what is around code for eval.</summary>

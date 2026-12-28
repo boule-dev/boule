@@ -33,13 +33,21 @@ public class RBasic
     private protected byte Small;
 
     /// <summary>
-    /// The number is the lower 48 bits, as on all processors that Boule runs on. Other threads may freeze the object at any time, so write the word only
-    /// with CompareExchange.
+    /// The number is the lower 47 bits and the next one is KnownShareable, as on all processors that Boule runs on. Other threads may freeze the
+    /// object at any time, so write the word only with CompareExchange.
     /// </summary>
     internal ref ulong Word => ref Unsafe.As<uint, ulong>(ref id);
 
     /// <summary>For a copy that nobody else knows yet.</summary>
-    private protected void ForgetId() => Word &= ~RT.IdBits;
+    private protected void ForgetId() => Word &= ~(RT.IdBits | RT.SharedBit);
+
+    /// <summary>
+    /// Whether Ractor.shareable? has found out that it is. That never changes, because such objects are frozen. Only if one thread changes an object
+    /// while another freezes it and asks, a last change can still come after that, about once in a million times.
+    /// </summary>
+    internal bool KnownShareable => (Volatile.Read(ref Word) & RT.SharedBit) != 0;
+
+    internal void KnowShareable() => Interlocked.Or(ref Word, RT.SharedBit);
 
     private protected bool Has(byte mark) => (Small & mark) != 0;
 
@@ -1167,6 +1175,9 @@ public class Env
 
     /// <summary>The call is one of a lambda, so a return in a block inside it ends it.</summary>
     public bool Lambda;
+
+    /// <summary>A copy for a block that is cut off from the variables around it, see Isolation.</summary>
+    internal bool Cut;
 }
 
 /// <summary>The variables that code given to eval adds to a Binding.</summary>
@@ -2478,6 +2489,12 @@ public sealed class Scope
         Defines, // a block that contains def, alias or the like
         Refined; // refinements can be active in it, so its calls ask for them
     public HashSet<string> Cap = new();
+
+    /// <summary>For a block: the variables around it that it uses, and whether it assigns them.</summary>
+    public Dictionary<string, bool> Outer;
+
+    /// <summary>The variables with an assignment, and whether there is more than one.</summary>
+    public Dictionary<string, bool> Assigned;
     public Type Env;
     public ConstructorInfo EnvC;
     public FieldInfo EnvP;
@@ -3328,6 +3345,8 @@ public static partial class RT
             return MkBind(null, new Scope { Rebuilt = true }, of.Recv, new BodyCode(), null, SignatureOf(p)?.File ?? "(eval)", SignatureOf(p)?.Line ?? 0);
         if (p is CodeProc || SignatureOf(p) is not { } at)
             throw Err(CArgumentError, "Can't create Binding from C level Proc");
+        if (p.KnownShareable)
+            throw Err(CArgumentError, "Can't create Binding from isolated Proc");
         var env = (Env)p.GetType().GetField("e")?.GetValue(p);
         return MkBind(env, ScopeOf(env) ?? new Scope { Rebuilt = true }, p.Self, p.Home, p.OuterBlk, at.File, at.Line);
     }
@@ -3587,11 +3606,12 @@ public static partial class RT
         }
         if (how == "local_variables")
         {
+            var binding = b;
             answer = new RArray(
                 Chain(b.S)
                     .AsEnumerable()
                     .Reverse()
-                    .SelectMany(q => q.Names.Where(n => !q.IsImplicit(n)))
+                    .SelectMany(q => q.Names.Where(n => !q.IsImplicit(n) && !Isolation.Hides(binding, q, n)))
                     .Distinct()
                     .Select(n => (Value)RSymbol.Get(n))
                     .ToArray()
@@ -3626,7 +3646,7 @@ public static partial class RT
         while (s != null)
         {
             if (s.F.TryGetValue(n, out var f) && (implicitly || !s.IsImplicit(n)))
-                return (e, f);
+                return e is { Cut: true } && Isolation.Hides(e, n) ? default : (e, f);
             var nx = s.NextEnv();
             if (nx == null)
                 break;

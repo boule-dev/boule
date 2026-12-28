@@ -470,7 +470,7 @@ public static partial class RT
             : null;
         if (plain == null || o.Class == plain)
             return null;
-        var m = o.Class.Find(n);
+        var m = o.Class.Find(n) ?? throw NoMethodErr($"undefined method '{n}' for {Desc(o)}", o, RSymbol.Get(n), []);
         return m.Owner == plain || IsFirst(m, CKernel) ? null : m.Traced();
     }
 
@@ -1330,7 +1330,7 @@ public static partial class RT
     /// <summary>For Rational and Complex, subclasses of Numeric, which are values like Integers: there are no copies of them.</summary>
     static bool IsPlainNumber(RClass c) => c.Name is "Rational" or "Complex";
 
-    static Value DupV(Value v, bool clone, Value freeze)
+    internal static Value DupV(Value v, bool clone, Value freeze)
     {
         switch (v.O)
         {
@@ -2298,6 +2298,7 @@ public static partial class RT
         BootFibers();
         BootThreads();
         BootThreadSync();
+        CObject.K["Ractor"] = new Autoload(null) { Define = () => _ = CRactor };
         {
             RArray names(RClass c, bool inh, Func<Vis, bool> f) => namesIn(c, inh ? c.Ancestors() : [c], f);
             RArray namesIn(RClass c, IEnumerable<RClass> places, Func<Vis, bool> f)
