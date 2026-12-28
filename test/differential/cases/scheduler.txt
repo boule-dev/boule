@@ -509,6 +509,112 @@ p seen
   p got.scan(/(\d):(\d+):/).group_by(&:first).sort.map { |f, all| [f, all.map { it[1].to_i } == (0..19).flat_map { |i| [i] * 3 }] } unless sync
   p got.count("x"), got.count("z"), got.count("y")
 end
+### scheduler_required_files
+# they can wait like any other code
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  File.write(dir + "/waits.rb", "$log << :starts; $log << $queue.pop; sleep 0.001; Mutex.new.synchronize { $log << :ends }")
+  File.write(dir + "/outer.rb", "def outer = require_relative('waits')\n$log << outer")
+  run = lambda do |&load|
+    $log, $queue = [], Queue.new
+    scheduled do
+      Fiber.schedule { $log << load.call }
+      Fiber.schedule { $log << :other; $queue << :popped }
+    end
+    p $log
+  end
+  run.call { require dir + "/outer" }
+  run.call { require dir + "/outer" }
+  run.call { load(dir + "/waits.rb", true) }
+  run.call { eval("x = $queue.pop; $log << x; 5") }
+  run.call { binding.eval("$queue.pop") }
+  $LOADED_FEATURES.reject! { it.end_with?("waits.rb") }
+  # a thread waits for the Fiber that runs the file
+  $log, $queue = [], Queue.new
+  other = nil
+  scheduled do
+    Fiber.schedule { $log << require(dir + "/waits") }
+    other = Thread.new { require(dir + "/waits") }
+    Fiber.schedule { sleep 0.01; $queue << :popped }
+  end
+  p $log, other.value
+end
+### scheduler_same_file
+# several Fibers and threads want a file that one of them is loading
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  file = ->(name, code) { File.write("#{dir}/#{name}.rb", code) }
+  wants = ->(name) { require("#{dir}/#{name}") rescue $!.message }
+  file.(:a, "sleep 0.02; A = 1")
+  got = []
+  scheduled { 4.times { Fiber.schedule { got << [wants.(:a), A] } } }
+  p got.sort_by(&:to_s)
+  # one fails: the next one runs it
+  file.(:b, "$n = $n.to_i + 1; sleep 0.01; raise 'first' if $n == 1; B = $n")
+  got = []
+  scheduled { 3.times { Fiber.schedule { got << wants.(:b) } } }
+  p got.sort_by(&:to_s), B
+  # one Fiber sleeps in c, another waits for d, whose thread wants c
+  file.(:c, "sleep 0.2; C = 1")
+  file.(:d, "sleep 0.05; $c = [require('#{dir}/c'), defined?(C)]; D = 1")
+  got = []
+  t = nil
+  scheduled do
+    Fiber.schedule { wants.(:c) }
+    t = Thread.new { wants.(:d) }
+    Fiber.schedule { sleep 0.02; got << wants.(:d) << defined?(D) }
+  end
+  p got, t.value, $c
+  # the thread ends while a Fiber is in the file
+  file.(:e, "$e = $e.to_i + 1; Fiber.yield if $e == 1; E = $e")
+  t = Thread.new { Fiber.new { wants.(:e) }.resume; sleep }
+  sleep 0.01 until $e
+  t.kill.join
+  p wants.(:e), E
+  file.(:f, "$f = $f.to_i + 1; Fiber.yield if $f == 1; F = $f")
+  Thread.new { Fiber.new { wants.(:f) }.resume }.join
+  p Thread.new { wants.(:f) }.value, F
+end
+### scheduler_autoload
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  File.write(dir + "/a.rb", "$log << :starts; $queue.pop; module Auto; X = 5; class Wrong < StandardError; end; end")
+  File.write(dir + "/b.rb", "sleep 0.01; module Auto; Inner = 7; end")
+  File.write(dir + "/c.rb", "sleep 0.01")
+  File.write(dir + "/d.rb", "$n = $n.to_i + 1; Fiber.yield $n; raise 'bad' if $n == 1; Again = $n")
+  $log, $queue = [], Queue.new
+  autoload :Auto, dir + "/a.rb"
+  autoload :Never, dir + "/c.rb"
+  autoload :Again, dir + "/d.rb"
+  scheduled do
+    2.times { Fiber.schedule { $log << Auto::X } }
+    Fiber.schedule { $log << :other; $queue << 1 }
+    Fiber.schedule { begin; raise "x"; rescue Auto::Wrong, RuntimeError; $log << $!.message; end }
+  end
+  p $log
+  module Auto; end
+  Auto.autoload :Inner, dir + "/b.rb"
+  $log = []
+  scheduled do
+    2.times { Fiber.schedule { $log << Auto::Inner } }
+    module Auto; Fiber.schedule { $log << Inner }; end
+    Fiber.schedule { $log << :other }
+  end
+  p $log
+  scheduled { Fiber.schedule { p((Never rescue $!.message)) } }
+  # one place that sees a constant that is there, then two that are not
+  mods = Array.new(3) { Module.new }
+  mods[0]::Late = 0
+  1.upto(2) { File.write(dir + "/e#{it}.rb", "sleep 0.01; $mods[#{it}]::Late = #{it}"); mods[it].autoload :Late, dir + "/e#{it}.rb" }
+  $mods, $log = mods, []
+  scheduled do
+    Fiber.schedule { [0, 0, 1, 2, 0, 1].each { |i| $log << mods[i]::Late } }
+    Fiber.schedule { $log << :other }
+  end
+  p $log
+  f = Fiber.new { (Again rescue p $!.message); Again }
+  p f.resume, f.resume, f.resume
+end
 ### scheduler_long_line
 # other Fibers use standard output while one is in the middle of a line
 real = STDOUT.dup

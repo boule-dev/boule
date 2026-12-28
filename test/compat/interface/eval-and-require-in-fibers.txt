@@ -1,0 +1,5 @@
+static Boule.Runtime.RT.ConstAtWaits(Boule.Runtime.ConstSite, Boule.Runtime.Value) : System.Boolean
+static Boule.Runtime.RT.ConstWaits(Boule.Runtime.ConstSite, Boule.Runtime.Code) : System.Boolean
+static Boule.Runtime.RT.LoadConst(Boule.Runtime.ConstSite, Boule.Runtime.Code) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.LoadConstAt(Boule.Runtime.Value, System.String) : System.Threading.Tasks.Task<Boule.Runtime.Value>
+static Boule.Runtime.RT.ReqRelAsync(System.String, Boule.Runtime.Value) : System.Threading.Tasks.Task<Boule.Runtime.Value>

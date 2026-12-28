@@ -362,7 +362,7 @@ Both cost time when no object can suspend, so they first look for that (`Code.Ne
 as they do for a wrong number of arguments. Compiled code does the same for a value
 in a string, a key of a Hash literal and `case`. The versions are made with the first Fiber (`PrepareForFibers`), so a program without one does not pay.
 Not covered, so a yield there is a FiberError: `==`, `eql?` and `coerce` that C# calls, implicit conversions such as `to_str`, `to_ary` and `to_proc`,
-`respond_to_missing?`, `initialize_copy`, `const_missing`, hooks such as `inherited`, and `eval` of a string. Also `Hash[]`, the `hash` of a Struct, a Set or a Hash with
+`respond_to_missing?`, `initialize_copy`, `const_missing`, hooks such as `inherited`, the body of a `class` or `module`, and `instance_eval` or `class_eval` of a string. Also `Hash[]`, the `hash` of a Struct, a Set or a Hash with
 such objects in it, `Set#inspect`, `inspect` of an exception with its own `to_s` or of a class with its own `inspect` in an Array, `String` of an Array, `IO#<<`, and the message
 of `Hash#fetch` for a missing key with its own `inspect`.
 
@@ -389,6 +389,9 @@ method if there is no scheduler, so a program without one pays only for that loo
   Standard output and error are no `IoFile` but a `StandardStream`, which does the same (`IWrites`). Its usual write is a single call that waits; only in a Fiber with a scheduler does it look for room first.
   What a waiting Fiber has not written yet (`WouldWait.Rest`) stays with the stream. If another Fiber of the thread does something there that cannot wait, such as `warn`, `system` or `close`, it first writes that rest
   (`AwaitTurn`), so nothing gets into the middle of a line.
+- **Files and `eval`.** `require`, `load` and `eval` have versions for a Fiber, so a wait in the code that they run asks the scheduler. A Fiber that requires a file which another thread runs waits with `block`, too.
+  So does one that wants the file of another Fiber of its own thread; without a scheduler that is a ThreadError, as nobody could go on. Who waits for whom (`WouldDeadlock`) counts per Fiber with a scheduler and per thread without.
+  What a thread was loading when it ended is forgotten (`AbandonFiles`), so that others can load it. For the file of an `autoload`, code in a Fiber asks `ConstWaits` before it reads a constant, and awaits `LoadConst`.
 - **Processes.** `Process.wait`, `system`, backquotes and `popen` call `process_wait`.
 - **Closing.** `IO#close` interrupts the Fibers that wait for the file with `fiber_interrupt`, and closes it when they have left it.
 - **The end.** `CloseScheduler` runs `scheduler_close`, or `close`, at the end of the thread, before `at_exit` in the main one.

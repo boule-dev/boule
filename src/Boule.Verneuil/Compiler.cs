@@ -2160,6 +2160,22 @@ sealed partial class Fn
 
     void R(string n) => g.Emit(Call, Compiler.R(n));
 
+    /// <summary>In a Fiber: runs the file of an autoload before something finds the constant, so that the file can suspend the Fiber.</summary>
+    void LoadConst(string waits, Action waitsArgs, string load, Action loadArgs)
+    {
+        if (!A || C.InPrelude)
+            return;
+        var ready = g.DefineLabel();
+        waitsArgs();
+        R(waits);
+        g.Emit(Brfalse, ready);
+        loadArgs();
+        R(load);
+        g.Emit(Call, Aw);
+        g.Emit(Pop);
+        g.MarkLabel(ready);
+    }
+
     void Nl() => R("get_Nil");
 
     void Placed(string place)
@@ -2248,6 +2264,14 @@ sealed partial class Fn
         if (Measures)
             pieces.Constants++;
         g.Emit(Ldsfld, Measures ? null : C.Const(o));
+    }
+
+    /// <summary>K for an object that several places share. The field is null while only the size is measured.</summary>
+    void KeptIn(FieldBuilder field)
+    {
+        if (Measures)
+            pieces.Constants++;
+        g.Emit(Ldsfld, field);
     }
 
     void Str(string x) => g.Emit(Ldstr, x);
@@ -3205,7 +3229,15 @@ sealed partial class Fn
                 g.Emit(Call, typeof(RT).GetMethod(nameof(RT.PrimitiveModule))); // not from Method, which wants a member that programs can use
                 break;
             case ConstantReadNode x:
-                K(new ConstSite(x.name));
+                // one field for both, as in a DLL each has an object of its own
+                var constant = Measures ? null : C.Const(new ConstSite(x.name));
+                Action args = () =>
+                {
+                    KeptIn(constant);
+                    Home();
+                };
+                LoadConst("ConstWaits", args, "LoadConst", args);
+                KeptIn(constant);
                 Home();
                 R("Const");
                 break;
@@ -3216,6 +3248,27 @@ sealed partial class Fn
                 }
                 else
                     E(x.parent);
+                if (A && !C.InPrelude)
+                {
+                    var module = T();
+                    g.Emit(Stloc, module);
+                    LoadConst(
+                        "ConstAtWaits",
+                        () =>
+                        {
+                            K(new ConstSite(x.name));
+                            L(module);
+                        },
+                        "LoadConstAt",
+                        () =>
+                        {
+                            L(module);
+                            Str(x.name);
+                        }
+                    );
+                    L(module);
+                    free.Push(module);
+                }
                 Str(x.name);
                 R("ConstAt");
                 break;
@@ -7023,7 +7076,9 @@ sealed partial class Fn
             Args(given);
             Bind(c.Line);
             Str(how);
-            g.Emit(Call, typeof(RT).GetMethod("EvalHere"));
+            g.Emit(Call, typeof(RT).GetMethod(A ? "EvalHereAsync" : "EvalHere"));
+            if (A)
+                g.Emit(Call, Aw);
             if (how is "eval" or "Kernel.eval")
                 Prop(null);
             return;
@@ -7044,6 +7099,11 @@ sealed partial class Fn
             L(t);
             if (C.InEval)
                 g.Emit(Call, typeof(RT).GetMethod("ReqRelOfEval"));
+            else if (A)
+            {
+                R("ReqRelAsync");
+                g.Emit(Call, Aw);
+            }
             else
                 R("ReqRel");
             Fr(t);
