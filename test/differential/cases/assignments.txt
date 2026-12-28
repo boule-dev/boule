@@ -12,3 +12,14 @@ class A
   end
 end
 p A.d, A.d.equal?(A.d); A::Z ||= 5; p A::Z; A::Q ||= 6; p A::Q
+### call_of_index_assignment
+class Setter
+  def []=(*a); [:set, *a]; end
+  def x=(a); [:x, a]; end
+end
+t = Setter.new
+p t.[]=(0, 1), (t[0] = 1), t.[]=(0, 1, 2), t&.[]=(0, 1), t.x=(1), (t[0, 1] = 2)
+def only_calls(a, i, v) = a.[]=(i, v)
+p only_calls(t, 1, 2), only_calls([1], 0, 5), (only_calls([1].freeze, 0, 5) rescue $!), (only_calls(5, 0, 5) rescue $!)
+def deep(a, i, v) = a.[]=(i, deep(a, i, v))
+begin; deep(t, 1, 2); rescue SystemStackError; p :deep; end

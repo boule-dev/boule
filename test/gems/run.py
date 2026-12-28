@@ -54,6 +54,18 @@ FILES = {
     "compiled_openssl/lib/openssl.rb": "require 'openssl.so'\n",
     "compiled_openssl/ext/openssl/extconf.rb": "require 'mkmf'\ncreate_makefile('openssl')\n",
     "compiled_openssl/ext/openssl/openssl.c": "#include <ruby.h>\nvoid Init_openssl(void) { rb_define_const(rb_define_module(\"OpenSSL\"), \"VERSION\", rb_str_new_cstr(\"98 in C\")); }\n",
+    # what prism does for engines other than CRuby: a C library that it calls through ffi
+    "compiled_prism/prism.gemspec": GEMSPEC.format(name="prism", version="98.0.0", more='s.extensions = ["ext/prism/extconf.rb"]'),
+    "compiled_prism/lib/prism.rb": "require 'ffi'\nmodule Prism\n  extend FFI::Library\n  ffi_lib File.expand_path(\"../build/libprism.#{RbConfig::CONFIG['SOEXT']}\", __dir__)\n"
+        "  attach_function :pm_version, [], :string\n  VERSION = pm_version\nend\n",
+    # the types of this gem are never checked, see WrongTypes.cs
+    "compiled_prism/lib/prism/node.rb": "#: () -> Integer\ndef node = 'no Integer'\n",
+    "compiled_prism/lib/prism/visitor.rb": "class Visitor\n  #: (Integer) -> void\n  def visit_integer(node) = p(node)\nend\n",
+    "compiled_prism/ext/prism/extconf.rb": """Dir.mkdir('../../build')
+system(ENV['CC'] || 'cc', '-shared', '-fPIC', '-o', "../../build/libprism.#{RbConfig::CONFIG['SOEXT']}", 'prism.c', exception: true)
+File.write('Makefile', "all install clean:\\n\\t@:\\n")
+""",
+    "compiled_prism/ext/prism/prism.c": "const char *pm_version(void) { return \"98 in C\"; }\n",
     # DATA does not need StringIO, so the gem's does not come too late
     "compiled_stringio/app/app.rb": "require 'bundler/setup'\nrequire 'date'\nrequire 'stringio'\n"
         "p Date::VERSION, Date::IN_C, Date.method_defined?(:jd), StringIO::VERSION, StringIO.method_defined?(:gets), DATA.class, DATA.read\n__END__\nend\n",
@@ -639,6 +651,11 @@ C_STEPS = [
      0, ["1 gem installed", '\n"98 in C"\n', "!WARNING:  openssl"]),
     # boule gem needs a real one
     ("compiled_openssl", "boule gem uninstall openssl -v 98.0.0 && boule -e 'require \"openssl\"; p OpenSSL::VERSION'", 0, ['\n"4.0.2"\n']),
+    ("compiled_prism", "boule gem build prism.gemspec && BOULE_CLANG=no-clang boule gem install --local prism-98.0.0.gem && boule -e 'gem \"prism\"; require \"prism\"; p Prism::VERSION'",
+     0, ["1 gem installed", '\n"98 in C"\n', "!WARNING:  prism"]),
+    ("compiled_prism", "boule -e 'gem \"prism\"; require \"prism/node\"; require \"prism/visitor\"; p node; Class.new(Visitor) { alias visit_string visit_integer }.new.visit_string(\"s\")'", 0, ['"no Integer"\n"s"\n']),
+    ("compiled_prism", "CC=no-cc boule gem pristine prism; boule -e 'gem \"prism\"; require \"prism\"; p Prism::VERSION'", 0, ["no-cc is not installed", "Until then, Boule goes on with its own prism 1.", '\n"1.']),
+    ("compiled_prism", "boule gem uninstall prism -v 98.0.0 && boule -e 'require \"prism\"; p Prism::VERSION'", 0, ['\n"1.']),
     ("compiled_stringio", "boule gem build stringio.gemspec && boule gem install --local stringio-98.0.0.gem", 0, ["1 gem installed", "!WARNING:  stringio", "!Boule cannot"]),
     ("compiled_stringio/app", "boule bundle install --local", 0, ["Bundle complete!"]),
     ("compiled_stringio/app", "ln -s app.rb link.rb && boule link.rb", 0, ['"98 in C"', "!warning"]),

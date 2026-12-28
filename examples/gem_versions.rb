@@ -24,9 +24,9 @@ Dir.mktmpdir do |directory|
   LOCK
   File.write("app.rb", "require \"bundler/setup\"\nrequire \"prism\"\nputs Prism::VERSION\n")
 
-  # What Boule has in place of the C part of prism fits one version only. So there is a warning, and the program goes on with that one.
-  # Most gems, and psych, bigdecimal, strscan and zlib in spite of their C parts, can be newer: `boule bundle update psych` is enough. So can json,
-  # date, stringio and openssl, whose C files are then compiled, as c_extension.rb shows. Without clang, Boule uses its own, which are mostly faster, too.
+  # The C library of this prism is not compiled, as nothing has installed the gem. So there is a warning, and the program goes on with Boule's own version.
+  # `boule bundle install` compiles it, and the C files of json, date, stringio and openssl, as c_extension.rb shows. Without a compiler, Boule uses its own,
+  # which are mostly faster, too. Most gems, and psych, bigdecimal, strscan and zlib in spite of their C parts, need no compiler: `boule bundle update psych` is enough.
   boule "app.rb"
 
   # `-W0` hides all warnings. With the same version in the Gemfile, there is none.

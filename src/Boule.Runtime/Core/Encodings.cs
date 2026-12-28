@@ -42,6 +42,7 @@ public sealed class REnc : RObject
     REnc(string name, Shape8 kind, bool big, bool dummy, string[] aliases, string states, int max)
         : base(RT.CEncoding)
     {
+        Frozen = true;
         Name = name;
         Kind = kind;
         Aliases = aliases;
@@ -582,7 +583,12 @@ public static partial class RT
                     h.Set(AsciiStr(role), AsciiStr(e.Name));
             return h;
         });
-        D1(c, "find", (s, a) => a.O is not REnc && REnc.Find(EncodingName(a)) == null && EncodingName(a) == "internal" ? Nil : ToEnc(a));
+        D1(c, "find", (s, a) =>
+        {
+            if (a.O is not REnc)
+                a = new RString(EncodingName(a)); // `to_str` is called only once
+            return a.O is RString name && name.ToString().Equals("internal", StringComparison.OrdinalIgnoreCase) && REnc.Find("internal") == null ? Nil : ToEnc(a);
+        });
         D0(c, "locale_charmap", s => AsciiStr(localeCharmap.Value));
         DA(c, "compatible?", 2, 2, (s, b, a) => CompatibleEnc(a[0], a[1]) is { } e ? e : Nil);
         DefaultExternal = REnc.Utf8;

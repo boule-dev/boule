@@ -9,10 +9,13 @@ module Boule
     "bigdecimal" => :older, "date" => :compiled, "digest" => :older, "error_highlight" => true, "etc" => :older, "fcntl" => true,
     "ffi" => true, "fiddle" => :older,
     "io-console" => :older, "io-nonblock" => true, "io-wait" => :older, "json" => :compiled, "openssl" => :compiled,
-    "pathname" => :older, "prism" => true, "psych" => :older, "set" => :older, "stringio" => :compiled, "strscan" => :older,
+    "pathname" => :older, "prism" => :compiled, "psych" => :older, "set" => :older, "stringio" => :compiled, "strscan" => :older,
     "zlib" => :older
   }.freeze
   private_constant :WINNERS
+
+  # In Rubies other than CRuby, this gem has no C extension, but compiles a C library to machine code, which it calls through the ffi gem
+  C_LIBRARY_GEM = "prism"
 
   # The version of each library that Boule has itself, from eng/gems/gems.json, and whether it wins
   OWN_GEMS = GEM_VERSIONS.to_h { |name, version| [name, [version, WINNERS.fetch(name, false)]] }.freeze
@@ -46,6 +49,8 @@ module Boule
   # Whether Boule's own library is used because the gem in these directories for $LOAD_PATH has no C extension for Boule, or this program
   # cannot load it. All of a gem's extensions are compiled, or none.
   def self.__uncompiled?(name, directories)
-    OWN_GEMS.dig(name, 1) == :compiled && !(Primitive.loads_extensions && directories.any? { |x| !Dir.glob("**/*.so.dll", base: x).empty? })
+    return false unless OWN_GEMS.dig(name, 1) == :compiled
+    compiled = name == C_LIBRARY_GEM ? "../build/lib#{name}.#{RbConfig::CONFIG["SOEXT"]}" : "**/*.so.dll"
+    !(Primitive.loads_extensions && directories.any? { |x| !Dir.glob(compiled, base: x).empty? })
   end
 end

@@ -489,7 +489,8 @@ false, as in CRuby for functions that a system lacks. No method returns a number
 - `Compression` in `src/Boule.StandardLibrary` is zlib in C#. .NET's own compresses to other bytes, and cannot continue after damaged data (`Inflate#sync`) or
   copy a stream. `ZlibStream` gives the output as much room each time as CRuby does, because the size of stored blocks depends on it.
 - `prism` is Prism's own Ruby library, the version that comes with CRuby. Its `prism/ffi.rb`, which needs the ffi gem and C headers, is replaced by one
-  that calls the C library through `Prism.cs`. That is the same library, in the same version, as Boule's compiler uses.
+  that calls the C library through `Prism.cs`. That is the same library, in the same version, as Boule's compiler uses. A newer gem brings its own `prism/ffi.rb` and compiles its own C library
+  (`C_LIBRARY_GEM` in `own_gems.rb`), so both versions are then in the process.
 - `ripper` is not CRuby's, which is a C extension around CRuby's own parser, and does not load the library `prism`, so that a program can use any version of that.
   Ruby 4.1 does the same with a copy of Prism of its own. `Ripper.cs` calls the C library that Boule's compiler uses. `lib/boule/syntax.rb` reads what that
   returns into the module `Boule::Syntax`, whose nodes, in `boule/syntax/nodes.rb`, `tools/generate-syntax-nodes.py` makes from the same `config.yml` as `Ast.g.cs`. `walker.rb` walks the

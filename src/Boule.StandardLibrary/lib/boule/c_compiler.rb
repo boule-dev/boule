@@ -54,6 +54,7 @@ module Boule
       case kind
       when "il" then il_problem
       when "native" then native_problem
+      when "library" then system_problem
       else "BOULE_C_EXTENSIONS is #{kind}, and has to be il or native"
       end
     rescue Error => e
@@ -62,9 +63,13 @@ module Boule
 
     def native_problem
       return "machine code can only be made on Linux so far" unless RbConfig::CONFIG["host_os"].include?("linux")
+      system_problem || odd_path(directory, OWN, RbConfig.ruby) || LOCK.synchronize { download unless complete? }
+    end
+
+    # For a C library that knows nothing about Ruby, on any system
+    def system_problem
       return "#{cc} is not installed" unless output(*cc.split, "--version")
-      return "#{make} is not installed" unless output(*make.split, "--version")
-      odd_path(directory, OWN, RbConfig.ruby) || LOCK.synchronize { download unless complete? }
+      "#{make} is not installed" unless output(*make.split, "--version")
     end
 
     def cc = ENV["CC"].then { |x| x.to_s.strip.empty? ? "cc" : x }

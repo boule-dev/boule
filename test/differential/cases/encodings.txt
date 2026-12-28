@@ -139,3 +139,12 @@ p((Regexp.union("é".encode("ISO-2022-JP", undef: :replace), "") rescue $!))
 c = Encoding::Converter.new("UTF-8", "ISO-8859-1", xml: :text)
 s, d = +"a<<b&", +""
 12.times { p [c.primitive_convert(s, d, nil, 3000, after_output: true), s, d] }
+### encodings_are_frozen
+p Encoding.list.all?(&:frozen?), (Encoding::UTF_8.instance_variable_set(:@a, 1) rescue $!.class)
+### encoding_find_converts_once
+calls = []
+name = Object.new
+name.define_singleton_method(:to_str) { calls << 1; "UTF-8" }
+p Encoding.find(name), calls
+p Encoding.find("internal"), Encoding.find("INTERNAL"), (Encoding.find("no") rescue $!), (Encoding.find("a\0b") rescue $!), (Encoding.find(:a) rescue $!)
+p Encoding.find("\u00e9") rescue p $!

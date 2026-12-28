@@ -1,5 +1,5 @@
 $ boule app.rb
-warning: Gemfile.lock has versions that Boule cannot use: prism 2.3.0 (Boule uses its own 1.8.2).
+warning: Gemfile.lock has versions that are not installed: prism 2.3.0 (Boule uses its own 1.8.2). Run `boule bundle install`.
 1.8.2
 
 $ boule -W0 app.rb

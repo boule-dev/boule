@@ -769,7 +769,8 @@ public sealed class Compiler
             && file != FrameInfo.Prelude
             && !RT.IsInLibrary(file)
             && !unverified.Keys.Any(d => file.StartsWith(d, StringComparison.Ordinal))
-            && !(UncheckedGems.Count > 0 && GemDirectories.NameOf(file) is { } gem && UncheckedGems.Contains(gem));
+            && !(UncheckedGems.Count > 0 && GemDirectories.NameOf(file) is { } gem && UncheckedGems.Contains(gem))
+            && !WrongTypes.AreInGemOf(file);
     }
 
     /// <summary>Set by `boule run --debug`; applies to required files too.</summary>
@@ -2559,7 +2560,7 @@ sealed partial class Fn
             case CallNode { receiver: not null, block: null, arguments: ArgumentsNode { arguments: var args } } c
                 when (c.Flags & CallNodeFlags.SAFE_NAVIGATION) == 0
                     && (args.Length == 1 && (c.name == "[]" || Cmp.ContainsKey(c.name) || Ari.ContainsKey(c.name))
-                        || args.Length == 2 && c.name == "[]="):
+                        || args.Length == 2 && c.name == "[]=" && (c.Flags & CallNodeFlags.ATTRIBUTE_WRITE) != 0):
             case StatementsNode or ParenthesesNode or ArgumentsNode or ElseNode:
             case NilNode or TrueNode or FalseNode or SelfNode or IntegerNode or FloatNode or SymbolNode or StringNode or ArrayNode:
             case LocalVariableReadNode or LocalVariableWriteNode or LocalVariableOperatorWriteNode or ItLocalVariableReadNode:
@@ -6972,7 +6973,8 @@ sealed partial class Fn
                 Fr(b, a);
                 return;
             }
-            if (av.Length == 2 && c.name == "[]=")
+            // `a.[]=(i, x)` gives what the method returns
+            if (av.Length == 2 && c.name == "[]=" && attr)
             {
                 var a = ET(c.receiver);
                 var b = ET(av[0]);
