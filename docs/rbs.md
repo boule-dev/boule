@@ -23,8 +23,8 @@ Gems are checked like the program itself. If the types of one are wrong, leave o
 
 | | |
 |---|---|
-| Ruby project | `<ItemGroup><RbsUncheckedGem Include="zeitwerk" /></ItemGroup>` in the `.rbproj`, one for each gem |
-| command line | `boule run --no-rbs-checks=zeitwerk app.rb`, once for each gem. `boule build --library` has the option, too |
+| Ruby project | `<ItemGroup><RbsUncheckedGem Include="cart" /></ItemGroup>` in the `.rbproj`, one for each gem |
+| command line | `boule run --no-rbs-checks=cart app.rb`, once for each gem. `boule build --library` has the option, too |
 
 A .NET program that loads the source of a gem while it runs, not from a DLL, can only turn all checks off.
 
@@ -34,11 +34,17 @@ Boule itself leaves out gems that would not do their work otherwise, whatever th
 |---|---|
 | `prism` (seen in 2.3.0) | The types leave out `ErrorRecoveryNode`, which stands for the wrong part of a program with a syntax error. `irb` also calls a visitor with a node that does not fit the type |
 
+If only a few types of a gem are wrong, Boule uses the right ones in their place and checks everything else. A version of the gem with another type for the method is checked by its own:
+
+| Gem | Methods |
+|---|---|
+| `zeitwerk` 2.7.3 to 2.8.4 | seven, such as `actual_roots`, without which Rails does not start. [Corrected](https://github.com/fxn/zeitwerk/pull/347) for the version after 2.8.4 |
+
 The name for the options is that of the gem, as in the Gemfile, and has to be the whole name: `rack` does not include `rack-test`, nor other gems that `rack` needs. A gem that the
 program does not use does not matter. Boule knows the name of a gem from Bundler or RubyGems, also with `path:` and `git:`. If a program adds a
 gem to `$LOAD_PATH` itself, the directory has to be named as RubyGems (`gems/rack-3.2.4`) or Bundler (`bundler/gems/rack-0123456789ab`) does.
 Programs that another one starts do not get its options, as in CRuby. Put them into `RUBYOPT` for that, for example for `boule bundle exec`:
-`RUBYOPT=--no-rbs-checks=zeitwerk`.
+`RUBYOPT=--no-rbs-checks=cart`.
 
 A DLL keeps what was chosen when it was built, which covers all files that are compiled, packed gems too. The DLL of `boule build app.rb` only contains
 that one file, so what it requires is checked unless `boule run app.dll` gets the option. Boule's own standard library is never checked.

@@ -220,6 +220,20 @@ public class RbsTests
         }
     }
 
+    // Some types in zeitwerk are known to be wrong, see WrongTypes.cs
+    [Theory]
+    [InlineData("gems/zeitwerk-2.8.4/lib", "() -> Array[String]", "{ 'app' => Object }", "{\"app\" => Object}")]
+    [InlineData("gems/zeitwerk-2.8.4/lib", "() -> Array[String]", "['app']", "actual_roots has to return Hash[String, Module], not Array")]
+    [InlineData("gems/zeitwerk-9.0.0/lib", "() -> Array[Symbol]", "{}", "actual_roots has to return Array[Symbol], not Hash")] // a version that has another one
+    [InlineData("gems/cart-1.0/lib", "() -> Array[String]", "{}", "actual_roots has to return Array[String], not Hash")]
+    [InlineData("zeitwerk/lib", "() -> Array[String]", "{}", "actual_roots has to return Array[String], not Hash")]
+    public void CorrectsTypesThatAreKnownToBeWrong(string directory, string type, string returned, string result) =>
+        Assert.StartsWith(result, RunFrom(directory, $"#: {type}\ndef actual_roots = {returned}", "o.actual_roots"));
+
+    [Fact]
+    public void ChecksTheOtherMethodsOfSuchAGem() =>
+        Assert.StartsWith("a has to return Array[String], not Hash", RunFrom("gems/zeitwerk-2.8.4/lib", "#: () -> Array[String]\ndef a = {}", "o.a"));
+
     /// <summary>Runs code of a file in a directory, where it is the body of a class.</summary>
     static string RunFrom(string directory, string methods, string call)
     {

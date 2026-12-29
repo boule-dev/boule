@@ -209,7 +209,7 @@ sealed class GemPacker
             var program = Loader.Parse(source, name, comments: comments);
             // who builds the project cannot do anything about wrong types in a gem
             if (contents.RbsChecks && !contents.UncheckedGems.Contains(gem.Name) && !WrongTypes.AreIn(gem.Name) && RbsComments.MayBeIn(source))
-                MethodTypes.Attach(program, source, comments, (_, _) => { });
+                MethodTypes.Attach(program, source, comments, (_, _) => { }, correct: WrongTypes.CorrectionsFor(gem.Name));
             Compiler.CompileTo(program, name, il, $"{assembly}/{gem.FullName}/{file}", pdb: true, sourcePath: name);
             return PackedGems.Compress(il.ToArray());
         }
