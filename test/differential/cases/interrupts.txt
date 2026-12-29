@@ -1,18 +1,25 @@
 ### signal_and_timeout
-# a handler runs though an error comes at the same time
+# handlers run though errors come at the same time
 require "timeout"
-queue = Queue.new
-runs = 0
-trap(:USR2) { runs += 1 }
-sent = false
-sender = Thread.new { 300.times { Process.kill(:USR2, $$); sleep 0.003 }; sleep 0.05; sent = true }
-until sent
+runs = inner = 0
+trap(:USR2) { inner += 1; sleep 0.001 }
+trap(:USR1) { runs += 1; Process.kill(:USR2, $$); sleep 0.002 }
+def soon = Process.clock_gettime(Process::CLOCK_MONOTONIC) + 1
+sender = Thread.new do
+  150.times.count do |i|
+    before, limit = inner, soon
+    Process.kill(:USR1, $$)
+    sleep 0.001 until inner > before || (late = soon - 1 > limit)
+    late
+  end
+end
+while sender.alive?
   begin
-    Timeout.timeout(0.001) { queue.pop }
+    Timeout.timeout(0.001) { sleep 0.01 }
   rescue Timeout::Error
   end
 end
-p runs > 280 # the system makes one of two signals when the process is slow to take the first
+p sender.value
 ### kill_replaced_by_an_error
 # another error takes the place of the kill
 $stdout.sync = true
