@@ -1282,7 +1282,13 @@ public sealed class RString : RShared
     public RString New(byte[] b) => new(b) { encoding = encoding };
 
     /// <summary>First position at or after from where t occurs on a character boundary, or -1. As in CRuby, a broken string is found nowhere.</summary>
-    public int Find(RString t, int from) => t.Valid ? FindBytes(t, from) : -1;
+    public int Find(RString t, int from) => FindBytes(t, from) is >= 0 and var i && CanBeFound(t) ? i : -1;
+
+    /// <summary>
+    /// Whether a string whose bytes are in this one is not broken. It is asked last, and not if this one is known to be ASCII, because a literal is a new
+    /// string each time, of which nothing is known.
+    /// </summary>
+    bool CanBeFound(RString t) => (facts & 3) == 1 || t.Valid;
 
     /// <summary>Find, also for a broken string.</summary>
     internal int FindBytes(RString t, int from)
@@ -1303,8 +1309,6 @@ public sealed class RString : RShared
     /// <summary>Last position at or before from where t occurs on a character boundary, or -1.</summary>
     public int FindLast(RString t, int from)
     {
-        if (!t.Valid)
-            return -1;
         for (int i = Math.Min(from, L - t.L); i >= 0; i--)
         {
             i = B.AsSpan(0, i + t.L).LastIndexOf(t.Sp);
@@ -1313,7 +1317,7 @@ public sealed class RString : RShared
             if (i < 0)
                 return -1;
             if (OnBoundary(i))
-                return i;
+                return CanBeFound(t) ? i : -1;
         }
         return -1;
     }
