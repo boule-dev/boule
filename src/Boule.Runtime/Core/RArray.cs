@@ -60,38 +60,182 @@ public sealed class RArray : RShared
 
     /// <summary>
     /// How many elements there are, or 0 if the first one is not at items[0]. Then shift has only moved the start, or unshift has left some room in
-    /// front, Small is 1, and items[0] is free: start and count are there. So reading and changing an ordinary array costs nothing for it.
+    /// front, or this is a part of what another array has. So reading and changing an ordinary array costs nothing for it.
     /// </summary>
     int size;
 
+    // What Small can have. Without any of these the elements are in items, from the first place on.
+    /// <summary>items[0] is free: start and count are there.</summary>
+    const byte StartsLater = 1;
+
+    /// <summary>
+    /// Another array may have the same .NET array, so whoever wants to change an element takes a copy first: see Own. It stays set when the other one is
+    /// gone. A thread that only reads may set it, so it can also be set for no reason.
+    /// </summary>
+    const byte IsShared = 2;
+
+    /// <summary>
+    /// items has only two elements: start and count, and the Whole, together with how many elements were read. Always together with IsShared.
+    /// </summary>
+    const byte IsPart = 4;
+
+    /// <summary>A .NET array that several arrays have parts of.</summary>
+    sealed class Whole : RBasic
+    {
+        internal Whole(Value[] all) => Content = all;
+
+        internal Value[] All => Unsafe.As<Value[]>(Content);
+    }
+
+    /// <summary>What an array has in its fields. To hand it to another one, which takes less time than a copy.</summary>
+    internal readonly struct Contents(Value[] items, int size, byte state)
+    {
+        internal readonly Value[] Items = items;
+        internal readonly int Size = size;
+        internal readonly byte State = state;
+    }
+
     int count
     {
-        get => size != 0 ? size : Where(items).Count;
+        get
+        {
+            if (size != 0)
+                return size;
+            Where(out _, out int count);
+            return count;
+        }
         set => Lies(start, value);
     }
 
-    int start => Where(items).Start;
+    int start
+    {
+        get
+        {
+            Where(out int start, out _);
+            return start;
+        }
+    }
 
+    /// <summary>Only after Own.</summary>
     void Lies(int start, int count)
     {
         if (start == 0)
             (Small, size) = (0, count);
         else
         {
-            items[0] = (long)start << 32 | (uint)count;
-            (Small, size) = (1, 0);
+            items[0] = Pack(start, count);
+            (Small, size) = (StartsLater, 0);
         }
     }
 
+    static Value Pack(int start, int count) => (long)start << 32 | (uint)count;
+
     /// <summary>
-    /// Where the elements are in this .NET array, which was in items. If another thread changes it, any numbers can come out, but no error, and the
+    /// The .NET array with the elements, and where they are in it. If another thread changes this array, any numbers can come out, but no error, and the
     /// version has changed then.
     /// </summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    (int Start, int Count) Where(Value[] all) => Small == 0 || all.Length == 0 ? (0, size) : ((int)(all[0].N >> 32), (int)all[0].N);
+    Value[] Where(out int start, out int count)
+    {
+        var all = items;
+        byte state = Small;
+        if ((state & IsPart) != 0)
+            return Elsewhere(all, out start, out count);
+        if ((state & StartsLater) == 0 || all.Length == 0)
+            (start, count) = (0, size);
+        else
+        {
+            long place = all[0].N;
+            (start, count) = ((int)(place >> 32), (int)place);
+        }
+        return all;
+    }
 
-    /// <summary>The elements themselves. Only for whoever holds the array, or if there is one thread.</summary>
-    Span<Value> Live => items.AsSpan(start, count);
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static Value[] Elsewhere(Value[] all, out int start, out int count)
+    {
+        if (all.Length == 2 && all[1].O is Whole whole)
+        {
+            long place = all[0].N;
+            (start, count) = ((int)(place >> 32), (int)place);
+            return whole.All;
+        }
+        (start, count) = (0, 0);
+        return all;
+    }
+
+    /// <summary>The elements themselves. Only for whoever holds the array, or if there is one thread, and to change them only after Own.</summary>
+    Span<Value> Live
+    {
+        get
+        {
+            var all = Where(out int start, out int count);
+            return all.AsSpan(start, count);
+        }
+    }
+
+    /// <summary>Whoever holds the array calls this before changing elements, or adding some. Afterwards no other array has them.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    void Own(int room = 0)
+    {
+        if (Has(IsShared))
+            Copy(room);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    void Copy(int room)
+    {
+        var all = Where(out int start, out int count);
+        CopyOf(all, start, count, room);
+    }
+
+    void CopyOf(Value[] all, int start, int count, int room)
+    {
+        if (room == 0)
+            items = Copied(all, start, count);
+        else
+        {
+            var own = new Value[(int)Math.Min((long)count + room, Array.MaxLength)];
+            Array.Copy(all, start, own, 0, count);
+            items = own;
+        }
+        Lies(0, count);
+    }
+
+    /// <summary>Fewer elements of a shared .NET array. What is left out must stay there for the others.</summary>
+    void Keep(Value[] all, int start, int count)
+    {
+        if (!IsWorthSharing(all, count, count))
+            CopyOf(all, start, count, 0);
+        else if (Has(IsPart))
+            items[0] = Pack(start, count);
+        else
+            Take(PartOf(all, start, count));
+    }
+
+    /// <summary>
+    /// A part keeps the whole .NET array in memory, with all that the other elements refer to, so it must not be much smaller. Also, the first change of
+    /// either array afterwards copies all that this one has, which takes longer than copying a small part. A few elements are copied faster than shared.
+    /// </summary>
+    /// <param name="of">How many elements this array has</param>
+    static bool IsWorthSharing(Value[] all, int of, int count) => count >= FewestShared && count >= of / 2 && count >= all.Length / 4;
+
+    const int FewestShared = 64;
+
+    /// <summary>
+    /// Finding an element of a part takes 3 ns longer. A program that has read some will often read all, so the array gets a copy then. Only if there is
+    /// one thread.
+    /// </summary>
+    void CountReading(int count)
+    {
+        if (Has(IsPart) && ++items[1].N > count / 8)
+            Own();
+    }
+
+    static Contents PartOf(Value[] all, int start, int count) =>
+        start == 0 ? new(all, count, IsShared) : new([Pack(start, count), new Whole(all)], 0, IsShared | IsPart);
+
+    void Take(Contents from) => (items, size, Small) = (from.Items, from.Size, from.State);
 
     void Become(Value[] all)
     {
@@ -102,8 +246,7 @@ public sealed class RArray : RShared
     /// <summary>Makes sure that there is room for this many elements, counted from the first one.</summary>
     void Reserve(int size)
     {
-        var all = items;
-        var (start, count) = Where(all);
+        var all = Where(out int start, out int count);
         if (size <= all.Length - start)
             return;
         // Room that shift has left in front is used again, but only if many elements can go in before the next time, however long a queue is in use.
@@ -115,8 +258,7 @@ public sealed class RArray : RShared
 
     void MoveTo(Value[] to, int at)
     {
-        var from = items;
-        var (first, count) = Where(from);
+        var from = Where(out int first, out int count);
         Array.Copy(from, first, to, at, count);
         if (from == to) // the garbage collector must not find elements where there are none
             if (at < first)
@@ -155,6 +297,9 @@ public sealed class RArray : RShared
 
     public RArray()
         : this([]) { }
+
+    internal RArray(Contents all)
+        : base(RT.CArray) => Take(all);
 
     public int Count
     {
@@ -202,22 +347,48 @@ public sealed class RArray : RShared
     [MethodImpl(MethodImplOptions.NoInlining)]
     Value GetElsewhere(long i)
     {
+        if (Small == StartsLater)
+        {
+            var own = items;
+            long place = own[0].N;
+            if ((ulong)i < (ulong)(int)place)
+                return own[(place >> 32) + i];
+        }
+        var all = Where(out int start, out int count);
         if (i < 0)
             i += count;
-        return (ulong)i < (ulong)count ? items[start + i] : RT.Nil;
+        if ((ulong)i >= (ulong)count)
+            return RT.Nil;
+        CountReading(count);
+        return all[start + i];
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     Value GetShared(long i)
     {
-        // like TryGetShared, but faster if no other thread is changing the array
-        if (IsStable(out int now))
+        // like TryGetShared, but faster for an ordinary array that no other thread is changing
+        if (IsStable(out int now) && (Small & (StartsLater | IsPart)) == 0)
         {
             var all = items;
-            var (first, n) = Where(all);
+            int n = size;
+            long at = i < 0 ? i + n : i;
+            // what is read here can belong to different moments, but then the version has changed
+            var v = (ulong)at < (ulong)n && (ulong)at < (ulong)all.Length ? all[at] : RT.Nil;
+            if (Unchanged(now))
+                return v;
+        }
+        return GetSharedElsewhere(i);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    Value GetSharedElsewhere(long i)
+    {
+        if (IsStable(out int now))
+        {
+            var all = Where(out int first, out int n);
             long at = i < 0 ? i + n : i;
             bool has = (ulong)at < (ulong)n;
-            at += first; // what is read here can belong to different moments, but then the version has changed
+            at += first;
             var v = has && (ulong)at < (ulong)all.Length ? all[at] : RT.Nil;
             if (Unchanged(now))
                 return v;
@@ -252,7 +423,19 @@ public sealed class RArray : RShared
     Value Next(int i)
     {
         if (!RT.Threads)
-            return (uint)i < (uint)count ? items[start + i] : Absent;
+        {
+            if (Small == StartsLater)
+            {
+                var own = items;
+                long place = own[0].N;
+                return (uint)i < (uint)place ? own[(place >> 32) + i] : Absent;
+            }
+            var all = Where(out int start, out int count);
+            if ((uint)i >= (uint)count)
+                return Absent;
+            CountReading(count);
+            return all[start + i];
+        }
         var v = GetShared(i);
         return v.IsNil ? GetOrAbsent(i) : v;
     }
@@ -270,8 +453,7 @@ public sealed class RArray : RShared
         while (true)
         {
             int now = Stable(ref wait);
-            var all = items;
-            var (first, n) = Where(all);
+            var all = Where(out int first, out int n);
             long at = i < 0 ? i + n : i;
             bool has = (ulong)at < (ulong)n;
             at += first;
@@ -297,13 +479,12 @@ public sealed class RArray : RShared
     internal Value[] Part(Place at)
     {
         if (!RT.Threads)
-            return PartNow(items, start, count, at);
+            return PartNow(at);
         var wait = new Patience();
         for (int tries = 0; tries < 4; tries++)
         {
             int now = Stable(ref wait);
-            var all = items;
-            var (first, count) = Where(all);
+            var all = Where(out int first, out int count);
             if (!Unchanged(now))
                 continue;
             var part = PartNow(all, first, count, at);
@@ -312,14 +493,88 @@ public sealed class RArray : RShared
         }
         wait.Done(this);
         using (Hold())
-            return PartNow(items, start, count, at);
+            return PartNow(at);
+    }
+
+    Value[] PartNow(Place at)
+    {
+        var all = Where(out int start, out int count);
+        return PartNow(all, start, count, at);
+    }
+
+    /// <summary>These elements as a new array; null if the place is outside of this one. Many of them are not copied: see IsShared.</summary>
+    internal RArray Slice(Place at)
+    {
+        // like TryShare, but faster for few elements
+        if (RT.Threads)
+            return TryShare(at, out var part) ? new(part) : null;
+        var all = Where(out int first, out int count);
+        if (!at.In(count, out int start, out int length))
+            return null;
+        start += first;
+        if (!IsWorthSharing(all, count, length))
+            return new(Copied(all, start, length));
+        Small |= IsShared;
+        return new(PartOf(all, start, length));
+    }
+
+    /// <summary>Takes over what another array has now.</summary>
+    internal void Replace(RArray from)
+    {
+        if (!RT.Threads)
+        {
+            var all = from.Where(out int start, out int count);
+            if (!IsWorthSharing(all, count, count))
+            {
+                Become(Copied(all, start, count));
+                return;
+            }
+        }
+        from.TryShare(Place.Count(0, int.MaxValue), out var contents);
+        using (Hold())
+            Take(contents);
+    }
+
+    /// <summary>
+    /// These elements for a new array, or for Replace. Many of them are not copied: see IsShared. Returns false if the place is outside of the array.
+    /// </summary>
+    internal bool TryShare(Place at, out Contents part)
+    {
+        var wait = new Patience();
+        bool threads = RT.Threads;
+        for (int tries = 0; tries < 4; tries++)
+        {
+            int now = threads ? Stable(ref wait) : 0;
+            var all = Where(out int first, out int count);
+            if (threads && !Unchanged(now))
+                continue;
+            bool inside = at.In(count, out int start, out int length);
+            if (inside && !IsWorthSharing(all, count, length))
+                break;
+            if (inside && !Has(IsShared))
+                // Who changes elements takes hold first and then looks at this, so either that thread sees it or the version is another one below.
+                if (threads)
+                    Interlocked.Or(ref Word, (ulong)IsShared << 56);
+                else
+                    Small |= IsShared;
+            if (threads && !Unchanged(now, ref wait))
+                continue;
+            part = inside ? PartOf(all, first + start, length) : default;
+            return inside;
+        }
+        wait.Done(this);
+        var copy = Part(at);
+        part = new(copy, copy?.Length ?? 0, 0);
+        return copy != null;
     }
 
     static Value[] PartNow(Value[] all, int first, int size, Place at)
     {
-        if (!at.In(size, out int start, out int length))
-            return null;
-        start += first;
+        return at.In(size, out int start, out int length) ? Copied(all, first + start, length) : null;
+    }
+
+    static Value[] Copied(Value[] all, int start, int length)
+    {
         if (length is 0 or > 8)
             return all.AsSpan(start, length).ToArray();
         var part = new Value[length]; // ToArray takes over 100 ns, however little there is to copy
@@ -336,8 +591,7 @@ public sealed class RArray : RShared
         while (true)
         {
             int now = Stable(ref wait);
-            var all = items;
-            var (first, count) = Where(all);
+            var all = Where(out int first, out int count);
             int n = first < 0 ? 0 : Math.Min(count, all.Length - first);
             var x = n > 0 ? all[first] : RT.Nil;
             var y = n > 1 ? all[first + 1] : RT.Nil;
@@ -354,8 +608,7 @@ public sealed class RArray : RShared
         while (true)
         {
             int now = Stable(ref wait);
-            var all = items;
-            var (first, count) = Where(all);
+            var all = Where(out int first, out int count);
             int n = first < 0 ? 0 : Math.Max(0, Math.Min(count, all.Length - first));
             bool has = true;
             for (int i = 0; i < places.Length; i++)
@@ -392,10 +645,10 @@ public sealed class RArray : RShared
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     bool TryAppend(Value v)
     {
+        if (Small != 0)
+            return TryAppendElsewhere(v);
         var all = items;
         int end = size;
-        if (end == 0 && Small != 0)
-            return TryAppendElsewhere(v);
         if ((uint)end >= (uint)all.Length)
             return false;
         all[end] = v;
@@ -406,8 +659,8 @@ public sealed class RArray : RShared
     [MethodImpl(MethodImplOptions.NoInlining)]
     bool TryAppendElsewhere(Value v)
     {
-        var (start, count) = Where(items);
-        if (start + count >= items.Length)
+        Where(out int start, out int count);
+        if (Has(IsShared) || start + count >= items.Length)
             return false;
         items[start + count] = v;
         Lies(start, count + 1);
@@ -443,6 +696,7 @@ public sealed class RArray : RShared
     [MethodImpl(MethodImplOptions.NoInlining)]
     void Grow(Value v)
     {
+        Own(8 + count / 4);
         Reserve(checked(count + 1));
         items[start + count++] = v;
     }
@@ -451,10 +705,18 @@ public sealed class RArray : RShared
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Set(long i, Value v)
     {
-        if (!RT.Threads && (ulong)i < (ulong)size)
-            items[i] = v;
-        else
+        if (!TrySetAtOnce(i, v))
             SetShared(i, v);
+    }
+
+    /// <summary>Set for an array that is neither frozen nor shared, which takes one comparison. Returns false if it is not so simple.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    internal bool TrySetAtOnce(long i, Value v)
+    {
+        if (RT.Threads || FrozenAndSmall != 0 || (ulong)i >= (ulong)size)
+            return false;
+        items[i] = v;
+        return true;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -462,7 +724,8 @@ public sealed class RArray : RShared
     {
         if (!RT.Threads)
         {
-            var (first, n) = Where(items);
+            Own();
+            Where(out int first, out int n);
             if ((ulong)i < (ulong)n)
             {
                 items[first + i] = v;
@@ -473,23 +736,30 @@ public sealed class RArray : RShared
         }
         if (TryHold(out int next)) // like the code below, but faster
         {
-            bool inside = (ulong)i < (ulong)count;
+            var all = items;
+            byte state = Small;
+            (int first, int n) = state == StartsLater ? ((int)(all[0].N >> 32), (int)all[0].N) : (0, size);
+            bool inside = state <= StartsLater && (ulong)i < (ulong)n;
             if (inside)
-                items[start + i] = v;
+                all[first + i] = v;
             Release(next);
             if (inside)
                 return;
         }
         using (Hold())
+        {
+            Own();
             if ((ulong)i < (ulong)count)
                 items[start + i] = v;
             else
                 SetOutside(i, v);
+        }
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     void SetOutside(long i, Value v)
     {
+        Own();
         if (i < 0)
         {
             i += count;
@@ -513,6 +783,7 @@ public sealed class RArray : RShared
         {
             if ((uint)i >= (uint)count)
                 return false;
+            Own();
             items[start + i] = v;
             return true;
         }
@@ -525,6 +796,7 @@ public sealed class RArray : RShared
         {
             if (count != expected)
                 return false;
+            Own();
             (items[start + i], items[start + j]) = (items[start + j], items[start + i]);
             return true;
         }
@@ -535,7 +807,7 @@ public sealed class RArray : RShared
         using (Hold())
         {
             var all = items;
-            if (size > 0)
+            if (size > 0 && Small == 0)
             {
                 ref var end = ref all[size - 1];
                 v = end;
@@ -543,11 +815,17 @@ public sealed class RArray : RShared
                 size--;
                 return true;
             }
-            var (start, count) = Where(all);
+            all = Where(out int start, out int count);
             if (count == 0)
             {
                 v = RT.Nil;
                 return false;
+            }
+            if (Has(IsShared))
+            {
+                v = all[start + count - 1];
+                Keep(all, start, count - 1);
+                return true;
             }
             ref var last = ref all[start + count - 1];
             v = last;
@@ -563,6 +841,7 @@ public sealed class RArray : RShared
         using (Hold())
         {
             int size = checked(count + more.Length);
+            Own(more.Length + count / 4);
             Reserve(size);
             var to = items.AsSpan(start + count, more.Length);
             if (more.Length > 8)
@@ -583,7 +862,7 @@ public sealed class RArray : RShared
         {
             if (!at.In(count, out int from, out int length))
                 return null;
-            var part = PartNow(items, start, count, at);
+            var part = PartNow(at);
             if (length > 0)
                 SpliceNow(from, length, []);
             return part;
@@ -595,6 +874,7 @@ public sealed class RArray : RShared
     {
         using (Hold())
         {
+            var all = Where(out int start, out int count);
             if (i < 0)
                 i += count;
             if ((ulong)i >= (ulong)count)
@@ -602,7 +882,7 @@ public sealed class RArray : RShared
                 v = RT.Nil;
                 return false;
             }
-            v = items[start + i];
+            v = all[start + i];
             SpliceNow(i, 1, []);
             return true;
         }
@@ -613,7 +893,8 @@ public sealed class RArray : RShared
     {
         using (Hold())
         {
-            if ((uint)i >= (uint)count || items[start + i].O != v.O || items[start + i].N != v.N)
+            var all = Live;
+            if ((uint)i >= (uint)all.Length || all[i].O != v.O || all[i].N != v.N)
                 return false;
             SpliceNow(i, 1, []);
             return true;
@@ -674,6 +955,18 @@ public sealed class RArray : RShared
     {
         if (at >= RT.MaxArray || at + v.Length > int.MaxValue / 8)
             throw RT.Err(RT.CIndexError, $"index {at} too big");
+        if (Has(IsShared))
+        {
+            if (at == 0 && v.Length == 0)
+            {
+                var shared = Where(out int start, out int count);
+                n = Math.Min(n, count);
+                if (n > 0)
+                    Keep(shared, start + (int)n, count - (int)n);
+                return;
+            }
+            Own(v.Length);
+        }
         if (at >= count)
         {
             int all = (int)at + v.Length;
@@ -689,7 +982,7 @@ public sealed class RArray : RShared
             // shift and unshift: nothing behind it moves
             if (n > 0)
             {
-                var (start, count) = Where(items);
+                Where(out int start, out int count);
                 Array.Clear(items, start, (int)n);
                 count -= (int)n;
                 Lies(count == 0 ? 0 : start + (int)n, count);
@@ -697,7 +990,7 @@ public sealed class RArray : RShared
             else
             {
                 ReserveInFront(v.Length);
-                var (start, count) = Where(items);
+                Where(out int start, out int count);
                 start -= v.Length;
                 Lies(start, count + v.Length); // first, because it can write to items[0]
                 v.CopyTo(items, start);
@@ -729,7 +1022,10 @@ public sealed class RArray : RShared
     public void Reverse()
     {
         using (Hold())
+        {
+            Own();
             Live.Reverse();
+        }
     }
 
     // ---- changing everything
@@ -808,6 +1104,8 @@ public sealed class RArray : RShared
                     n = i;
             if (n < 0)
                 return false;
+            Own();
+            all = Live;
             for (int i = n; i < all.Length; i++)
             {
                 var x = all[i];

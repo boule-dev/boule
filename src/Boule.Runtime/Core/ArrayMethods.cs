@@ -209,7 +209,7 @@ public static partial class RT
             }
             if (a.Length == 1 && !IsI(a[0]) && TryAry(a[0]) is { } o)
             {
-                arr.Replace(Copy(o));
+                arr.Replace(o);
                 return s;
             }
             var v = new Value[ArraySize(a[0])];
@@ -221,7 +221,7 @@ public static partial class RT
         F1 replace = (s, a) =>
         {
             var arr = MutA(s);
-            arr.Replace(Copy(ToAry(a)));
+            arr.Replace(ToAry(a));
             return s;
         };
         D1(c, "replace", replace);
@@ -234,7 +234,7 @@ public static partial class RT
             if (a.Length == 2)
                 return SubArray(arr, ToLong(a[0]), ToLong(a[1]));
             if (a[0].O is RRange r)
-                return arr.Part(PlaceOf(r)) is { } part ? new RArray(part) : Nil;
+                return arr.Slice(PlaceOf(r)) is { } part ? part : Nil;
             if (a[0].O is RObject && ClassOf(a[0]).Real().Label == "Enumerator::ArithmeticSequence")
                 return Send(s, "__aref_seq", a[0]);
             return arr.Get(ToLong(a[0]));
@@ -278,13 +278,13 @@ public static partial class RT
         DA(c, "last", 0, 1, (s, b, a) =>
             a.Length == 0
                 ? Ar(s).Get(-1)
-                : new RArray(Ar(s).Part(Place.Last(Upto(a[0], int.MaxValue))))
+                : Ar(s).Slice(Place.Last(Upto(a[0], int.MaxValue)))
         );
         D1(c, "take", (s, a) =>
             SubArray(Ar(s), 0, Upto(a, int.MaxValue, "attempt to take negative size"))
         );
         D1(c, "drop", (s, a) =>
-            new RArray(Ar(s).Part(Upto(a, int.MaxValue, "attempt to drop negative size"), int.MaxValue) ?? [])
+            Ar(s).Slice(Place.Count(Upto(a, int.MaxValue, "attempt to drop negative size"), int.MaxValue)) ?? new RArray()
         );
         DA(c, "values_at", 0, -1, (s, b, a) =>
         {
@@ -755,7 +755,7 @@ public static partial class RT
 
     static Value SubArray(RArray a, long i, long n)
     {
-        return a.Part(i, n) is { } part ? new RArray(part) : Nil;
+        return a.Slice(Place.Count(i, n)) is { } part ? part : Nil;
     }
 
     /// <summary>Removes elements in place; nil if there is nothing to remove.</summary>
