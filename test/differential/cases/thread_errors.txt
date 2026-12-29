@@ -57,3 +57,11 @@ rescue Exception
   other += 1
 end
 p other
+### queue_closed_and_empty
+[Queue.new, SizedQueue.new(2)].each { |q| q << 1; q.close; p q.pop(true), (q.pop(true) rescue $!), q.pop, q.shift(false), q.pop(timeout: 0) }
+### queue_closed_and_full
+[0, 1].each { |n| q = SizedQueue.new(1); q.push(1) if n == 1; q.close
+  [[2, true], [2, { timeout: 0 }], [2, { timeout: 0.0 }], [2, { timeout: -1 }], [2, { timeout: 0.01 }], [2]].each { |*a, o| p((Hash === o ? q.push(*a, **o) : q.push(*a, o) rescue $!)) } }
+### queue_timeout_converted_once
+class Late < Numeric; def initialize(q) = @q = q; def to_f = (puts "to_f"; Thread.new { @q.size }.value; 0.0); end
+q = SizedQueue.new(1); q << 1; p q.push(2, timeout: Late.new(q)); q.clear; p q.pop(timeout: Late.new(q))

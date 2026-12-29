@@ -50,3 +50,19 @@ def N.ok = 1; p N.ok
 class O; def singleton_method_added(n) = p(n); end; def (O.new).z; end
 begin; def (N.new).foo; end; rescue => e; p e.message; end
 begin; class << N.new; attr_reader :q; end; rescue => e; p e.message; end
+### number_literals_redefined
+class Integer
+  alias same ==
+  def ==(o) = true
+  def <(o) = true
+  def -@ = 7
+  def /(o) = 7
+  def gcd(o) = 7
+end
+class Rational; def numerator = 5; def denominator = 6; def freeze = raise; end
+class Complex; def imaginary = 5; end
+p eval("[3r, 2.50r, 0r, 100000000000000000000.5r, 3i, 2.5i, 1.5ri]").map(&:frozen?)
+class Integer; alias == same; end
+Object.send(:remove_const, :Rational)
+Object.send(:remove_const, :Complex)
+p 3r.class, 3i.class, 3r.instance_variables, 3i.instance_variables, eval("4r").equal?(eval("4r"))

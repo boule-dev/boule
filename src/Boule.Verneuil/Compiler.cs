@@ -791,11 +791,11 @@ public sealed class Compiler
         }
         else if (v.O is RObject n)
         {
-            bool rational = RT.ClassOf(n).Name == "Rational";
-            if (rational)
-                LitNumber(g, RT.Send(n, "numerator"));
-            LitNumber(g, RT.Send(n, rational ? "denominator" : "imaginary"));
-            g.Emit(Call, R(rational ? "RatLit" : "ImaginaryLit"));
+            RT.PartsOf(n, out var numerator, out var last);
+            if (numerator is { } first)
+                LitNumber(g, first);
+            LitNumber(g, last);
+            g.Emit(Call, R(numerator != null ? "RatLit" : "ImaginaryLit"));
         }
         else
         {

@@ -31,6 +31,7 @@ public static class Bootstrap
         }
         code.Call0(RT.Main, null);
         RT.BootContainers();
+        RT.BootNumberLiterals();
         RT.NoteInject();
         RT.ForgetRedefined();
         Refinements.ForgetOperators();

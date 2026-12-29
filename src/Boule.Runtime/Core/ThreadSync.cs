@@ -550,29 +550,29 @@ public static partial class RT
             return a;
         });
 
-        // whether not to wait, and until when to
-        static (bool NonBlock, long Until) How(Value nonBlock, Value? limit)
+        // Whether not to wait, until when to, and whether the limit is exactly 0. It can call to_f of the program, so not with a lock, and only once
+        static (bool NonBlock, long Until, bool AtOnce) How(Value nonBlock, Value? limit)
         {
             if (Truthy(nonBlock) && limit is { IsNil: false })
                 throw Err(CArgumentError, "can't set a timeout if non_block is enabled");
-            return (Truthy(nonBlock), Deadline(limit ?? Nil));
+            if (limit is { IsNil: false, O: not RString } time)
+                limit = DD(time);
+            return (Truthy(nonBlock), Deadline(limit ?? Nil), limit is { IsFlo: true, D: 0 });
         }
         // False if it has to wait, until then. FiberWaits.Tell has to follow.
         static bool PopNow(Value s, Value[] a, Func<string, Value?> option, out Value taken, out long until)
         {
             if (a.Length > 1)
                 throw ArgErr(a.Length, "0..1");
-            (var nonBlock, until) = How(a.Length > 0 ? a[0] : false, option("timeout"));
+            (var nonBlock, until, _) = How(a.Length > 0 ? a[0] : false, option("timeout"));
             var q = Q(s);
             taken = Nil;
             q.Enter();
             try
             {
-                if (Take(q, ref taken))
-                    return true;
-                if (nonBlock)
+                if (nonBlock && q.Items.Count == 0) // also if it is closed
                     throw ThreadError("queue empty");
-                return false;
+                return Take(q, ref taken);
             }
             finally
             {
@@ -609,20 +609,24 @@ public static partial class RT
             QueueObj.WakeFirst(q.Givers);
             return true;
         }
-        static bool PushNow(Value s, Value[] a, Func<string, Value?> option, out long until)
+        // Null if it is full and there is no time to wait. False if it has to wait, until then
+        static bool? PushNow(Value s, Value[] a, Func<string, Value?> option, out long until)
         {
             if (a.Length is < 1 or > 2)
                 throw ArgErr(a.Length, "1..2");
-            (var nonBlock, until) = How(a.Length > 1 ? a[1] : false, option("timeout"));
+            (var nonBlock, until, bool atOnce) = How(a.Length > 1 ? a[1] : false, option("timeout"));
             var q = Q(s);
             q.Enter();
             try
             {
-                if (Give(q, a[0]))
-                    return true;
-                if (nonBlock)
-                    throw ThreadError("queue full");
-                return false;
+                if (q.Items.Count >= q.Max) // also if it is closed
+                {
+                    if (nonBlock)
+                        throw ThreadError("queue full");
+                    if (atOnce)
+                        return null;
+                }
+                return Give(q, a[0]);
             }
             finally
             {
@@ -633,18 +637,18 @@ public static partial class RT
         {
             var q = Q(s);
             var item = a.Length > 0 ? a[0] : Nil;
-            bool done = PushNow(s, a, option, out long until);
+            bool? done = PushNow(s, a, option, out long until);
             FiberWaits.Tell();
-            return done || q.Wait(q.Givers, until, () => Give(q, item), () => q.Items.Count < q.Max) ? s : Nil;
+            return done == true || done == false && q.Wait(q.Givers, until, () => Give(q, item), () => q.Items.Count < q.Max) ? s : Nil;
         }
         static async Task<Value> PushAsync(Value scheduler, Value s, Value[] a, Func<string, Value?> option)
         {
             var q = Q(s);
             var item = a.Length > 0 ? a[0] : Nil;
-            bool done = PushNow(s, a, option, out long until);
+            bool? done = PushNow(s, a, option, out long until);
             await FiberWaits.TellAsync();
-            return done
-                || await q.WaitAsync(scheduler, q.Givers, until, option("timeout") ?? Nil, () => Give(q, item), () => q.Items.Count < q.Max)
+            return done == true
+                || done == false && await q.WaitAsync(scheduler, q.Givers, until, option("timeout") ?? Nil, () => Give(q, item), () => q.Items.Count < q.Max)
                 ? s
                 : Nil;
         }

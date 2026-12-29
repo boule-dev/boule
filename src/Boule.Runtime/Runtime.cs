@@ -4149,9 +4149,6 @@ public static partial class RT
     }
 
     [CompiledCode(1)]
-    public static Value RatLit(Value n, Value d) => Send(CObject.K["Rational"], "__make", n, d);
-
-    [CompiledCode(1)]
     public static void KillP(Proc p) => p.Dead = true;
 
     [CompiledCode(1)]

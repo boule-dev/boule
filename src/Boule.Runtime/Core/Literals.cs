@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Numerics;
 using System.Text;
 
 namespace Boule.Runtime;
@@ -23,9 +24,45 @@ public static partial class RT
     public static RRange ConstRange(long from, bool hasFrom, long to, bool hasTo, bool excludeEnd) =>
         new(hasFrom ? from : Nil, hasTo ? to : Nil, excludeEnd);
 
+    // The compiler makes these numbers too, also while it saves a file on another thread. So nothing here calls a method, which the program may have
+    // replaced, and the classes are those from the start, whatever the constants are now.
+    static RClass rational,
+        complex;
+
+    /// <summary>After the prelude, before the program.</summary>
+    public static void BootNumberLiterals() => (rational, complex) = ((RClass)CObject.K["Rational"].O, (RClass)CObject.K["Complex"].O);
+
+    /// <summary>A literal like 3r or 2.5r.</summary>
+    /// <param name="d">Greater than 0</param>
+    [CompiledCode(1)]
+    public static Value RatLit(Value n, Value d)
+    {
+        var (over, under) = (BI(n), BI(d));
+        var common = BigInteger.GreatestCommonDivisor(over, under);
+        return NumberOf(rational, "@__n", Big(over / common), "@__d", Big(under / common));
+    }
+
     /// <summary>A literal like 3i.</summary>
     [CompiledCode(2)]
-    public static Value ImaginaryLit(Value imaginary) => Send(CObject.K["Complex"], "__make", 0L, imaginary);
+    public static Value ImaginaryLit(Value imaginary) => NumberOf(complex, "@__r", 0L, "@__i", imaginary);
+
+    static Value NumberOf(RClass c, string first, Value a, string second, Value b)
+    {
+        var number = RObject.New(c);
+        IvPut(number, first, a);
+        IvPut(number, second, b);
+        number.Frozen = true;
+        return number;
+    }
+
+    /// <summary>The parts of such a literal, for the compiler.</summary>
+    /// <param name="n">Null if it is imaginary.</param>
+    public static void PartsOf(RObject number, out Value? n, out Value last)
+    {
+        bool isRational = number.Class == rational;
+        n = isRational ? IvAt(number, "@__n") : default(Value?);
+        last = IvAt(number, isRational ? "@__d" : "@__i");
+    }
 
     /// <summary>The value of a Regexp literal with interpolation and the option o, or nil if it has not been evaluated yet.</summary>
     [CompiledCode(2)]
