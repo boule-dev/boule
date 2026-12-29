@@ -342,6 +342,32 @@ eval(source.to_str) rescue p Boule.error_place($!.backtrace_locations[0], source
     # files of other programs with the same name, and a version of Rails that has nothing of this
     "rails/none/action_view/template.rb": "",
     "rails/none/action_dispatch/middleware/exception_wrapper.rb": "module ActionDispatch; class ExceptionWrapper; end; end\n",
+    # what web-console wants from the gem bindex, whose Ruby files have nothing for an engine that they do not know
+    "bindex/lib/bindex.rb": "require_relative 'skiptrace'\nBindex = Skiptrace\n",
+    "bindex/lib/skiptrace.rb": "require 'skiptrace/binding_locations'\n",
+    "bindex/lib/skiptrace/binding_locations.rb": "module Skiptrace; VERSION = '1'; class Location; end; class BindingLocations < BasicObject; end; end\n",
+    "bindex/app.rb": """require 'bindex'
+class Location; end
+of_the_program = 1
+def fail_with(x) = raise(ArgumentError, x)
+p ArgumentError.new.bindings
+begin
+  fail_with('a')
+rescue => e
+  all = e.bindings
+  p all.size == e.backtrace.size, all[0].receiver, all[0].local_variables
+  all[0].eval('a = 1')
+  p all.last.eval('a + 1')
+  p all[0].eval('[Location, defined?(VERSION), Module.nesting]')
+  all[0].eval('class Added; end; def added = 3')
+  p Added, added
+end
+def console(b = Bindex.current_bindings[1]) = b
+p console.receiver
+""",
+    # another program's file of that name, and a version that knows Boule
+    "bindex/none/skiptrace.rb": "",
+    "bindex/newer/skiptrace.rb": "module Skiptrace; class BindingLocations; end; end; class Exception; def bindings = :own; end\n",
     # what the gem power_assert asks RubyVM for, and how it gets and shows the values of calls
     "power/lib/power_assert.rb": """seen = nil
 TracePoint.new(:c_return) { |tp| seen = tp.callee_id }.enable { __id__ }
@@ -791,6 +817,8 @@ STEPS = [
     ("concurrent", "for d in none class own; do boule -I$d -e 'p require(\"concurrent/utility/engine\"), defined?(Concurrent) && Concurrent.on_cruby?'; done", 0, ["true\nnil\ntrue\n:own\ntrue\n:own\n"]),
     ("rails", "boule -Ilib app.rb", 0, ['{first_lineno: 3, first_column: 19, last_column: 25, snippet: "a = 1; a.to_s; post.title; a\\n"}\nnil\nnil\nnil\nnil\nnil\nnil\nTypeError\nTypeError\nTypeError\n[3, 5]\n']),
     ("rails", "boule -Inone -e 'p require(\"action_view/template\"), require(\"action_dispatch/middleware/exception_wrapper\")'", 0, ["true\ntrue\n"]),
+    ("bindex", "boule -Ilib app.rb", 0, ["[]\ntrue\nmain\n[]\n2\n[Location, nil, []]\nAdded\n3\nmain\n"]),
+    ("bindex", "for d in none newer; do boule -I$d -e 'require \"skiptrace\"; p Exception.method_defined?(:bindings) && Exception.new.bindings'; done", 0, ["false\n:own\n"]),
     ("power", "boule -Ilib app.rb", 0, [
         "app.rb:12 assert { a.size + skipped == 3 && !a.empty? } assert size=2 +=3 ===true empty?=false !=true\n",
         "app.rb:13 assert { a[0] < 2 || a.last } assert []=1 <=true\n",

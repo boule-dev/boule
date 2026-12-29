@@ -647,6 +647,13 @@ would take it for CRuby. So the page failed itself, and only the text for users 
 - It searches with `Boule::Syntax`, as the numbers of nodes only fit the version of Prism that compiled the code. Rails uses the gem `prism`, which may be another one.
 - If anything fails in there, because Rails has changed, the page shows the line without a mark.
 
+`rails new` also adds the gem `web-console`, which shows a console on that page. It needs the bindings of all frames of an exception from the gem `bindex`, which has C code for CRuby and Java code for JRuby, and for
+other engines not even the method `Exception#bindings`. So the page failed with it, for a wrong URL, too. `boule/bindex.rb` adds the two methods after the gem's `skiptrace.rb`.
+
+- Compiled code does not keep the variables and the `self` of a frame without `binding`. Each frame therefore gets the same binding, that of the main object. The console can use the classes of the app (`Post.count`) and its
+  own variables, but not those of the action that failed, whichever frame is chosen.
+- `binding.console` in the code of the app opens the console there, with everything, as `binding` is compiled for that.
+
 ## power_assert
 
 The gem `power_assert`, which `test-unit` needs, shows the value of every call in `assert { a.size == b }`. It asks for `RubyVM::InstructionSequence`, and takes the values from a TracePoint that it switches on for
