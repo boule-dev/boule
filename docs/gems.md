@@ -60,6 +60,8 @@ the parts replaced that rely on CRuby's lock ([architecture.md](architecture.md#
 With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations with `sqlite3`, and pages and JSON from `puma`. It needs `RUBYOPT=--no-rbs-checks=zeitwerk`, since a type in `zeitwerk` 2.8 is wrong
 ([rbs.md](rbs.md)). It takes much longer to start than in CRuby, because all files are compiled. The first few runs save them in the [compile cache](../README.md#compile-cache), after which it starts faster.
 
+The page for errors also shows errors in templates, and marks the part of the line that failed ([architecture.md](architecture.md#rails-page-for-errors)).
+
 ## Newer versions of gems that Boule has itself
 
 As with all [libraries that Boule has](status/standard-library.md), `require` alone finds its own version; a newer one needs a Gemfile or `gem`. If `Gemfile.lock` names another version than the one that is used, there is a warning.
