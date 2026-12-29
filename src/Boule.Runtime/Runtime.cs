@@ -2526,8 +2526,9 @@ public sealed class Site
     /// <summary>Where the variable is if the method is one of attr_reader or attr_writer. Only for sites of RT.CallReader and CallWriter.</summary>
     internal AttributeAt At = AttributeAt.Never;
 
-    /// <summary>How often that was set.</summary>
-    internal int Attributes;
+    /// <summary>How many classes that knows, and how often another one has become the first.</summary>
+    internal byte Attributes,
+        Moves;
     public string Name;
     public bool Fcall,
         Vcall;
@@ -4125,10 +4126,10 @@ public static partial class RT
             if (n == null)
                 foreach (var l in sites.Values)
                 foreach (var s in l)
-                    (s.E, s.At, s.Attributes) = (Entry.Invalid, AttributeAt.Never, 0);
+                    (s.E, s.At, s.Attributes, s.Moves) = (Entry.Invalid, AttributeAt.Never, 0, 0);
             else if (sites.TryGetValue(n, out var l))
                 foreach (var s in l)
-                    (s.E, s.At, s.Attributes) = (Entry.Invalid, AttributeAt.Never, 0);
+                    (s.E, s.At, s.Attributes, s.Moves) = (Entry.Invalid, AttributeAt.Never, 0, 0);
         }
     }
 

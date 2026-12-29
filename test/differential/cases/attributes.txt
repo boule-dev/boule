@@ -137,3 +137,46 @@ some = Array.new(400) { Bare.new(it) }
 p some.count { read(it).is_a?(Integer) rescue true }
 class Bare; public :d; end
 p some.all? { read(it).between?(0, 3) }, some.map { it.instance_variables.size }.uniq
+### attributes_many_classes
+class Shared; attr_accessor :x, :y; def initialize(x) = @x = x; end
+some = Array.new(12) { |i| Class.new(Shared) { define_method(:initialize) { |x| i.times { instance_variable_set("@v#{it}", it) } if i.odd?; @x = x } } }
+def reads(all) = all.map { |o| o.x }
+def sums(all, n) = (s = 0.0; i = 0; while i < n; o = all[i % all.size]; s += o.x * 0.5; o.x += 0.25; i += 1; end; s)
+def writes(all, v) = all.each { |o| o.x = v }
+def late(all) = all.map { |o| [o.y, (o.y = 1), o.y] }
+[1, 2, 3, 7, 8, 9, 12].each do |n|
+  all = some.first(n).map.with_index { |c, i| c.new(i * 1.5) }
+  3.times { p reads(all), sums(all, 40), late(all), reads(all) }
+  writes(all, 1.0)
+  p reads(all).uniq, late(all).uniq
+  all.first.freeze
+  2.times { begin; writes(all, 2); rescue FrozenError => e; p e.class; end }
+  p reads(all).uniq, (late(all) rescue $!.class)
+end
+all = some.first(3).map { it.new(1.0) }
+2.times { p reads(all), sums(all, 6) }
+some[1].class_eval { def x = 50.0 }
+p reads(all), sums(all, 6)
+some[2].class_eval { private :x }
+p((reads(all) rescue $!.class), (sums(all, 6) rescue $!.class))
+some[2].class_eval { public :x }
+some[1].class_eval { remove_method :x }
+p reads(all), sums(all, 6)
+threads = 4.times.map { |t| Thread.new { 300.times { |i| o = some[(i + t) % 12].new(t); o.y = i; raise "wrong" unless reads([o]) == [t] && o.y == i } } }
+p threads.each(&:join).size
+### attributes_mostly_one_class
+kinds = Array.new(4) { |i| Class.new { attr_accessor :x; attr_reader :none; define_method(:initialize) { @other = i if i.odd?; @x = i } } }
+def turn(o, n) = (i = 0; while i < n; o.x += 1; o.none; i += 1; end; o.x)
+def halve(o, n) = (i = 0; s = 0.0; while i < n; s += o.x * 0.5; o.x += 0.5; i += 1; end; [s, o.x])
+a, b, c, d = kinds.map(&:new)
+p turn(a, 5), turn(b, 1), turn(a, 3000), turn(b, 2500), turn(c, 1200), turn(a, 1), [a, b, c, d].map(&:x)
+p halve(a, 5), halve(b, 1), halve(a, 3000), halve(b, 2500), halve(c, 1200), halve(a, 1)
+4000.times { |i| turn([a, b, c, d][i * i % 7 % 4], 1) }
+p [a, b, c, d].map(&:x)
+kinds[1].class_eval { def x = 5 }
+p turn(b, 3), turn(a, 2000), turn(b, 1500), b.instance_variable_get(:@x)
+e = kinds[0].new.freeze
+p((turn(e, 1) rescue $!.class), turn(a, 1100), (turn(e, 1) rescue $!.class))
+all = [a, c, d]
+4.times.map { |t| Thread.new { 9000.times { |i| o = all[(i + t) % 3]; raise "wrong" unless turn(o, 0) == o.x && o.none.nil? } } }.each(&:join)
+p all.map(&:x)
