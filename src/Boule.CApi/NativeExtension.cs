@@ -1,3 +1,4 @@
+using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Boule.Runtime;
@@ -51,17 +52,25 @@ sealed unsafe partial class NativeExtension : Extension
         }
     }
 
-    /// <summary>Every system has its own kind of file, but none begins like a .NET assembly, except on Windows.</summary>
+    /// <summary>Every system has its own kind of file. On Windows, that of an assembly is the same, but says that it is one.</summary>
     internal static bool Is(string file)
     {
         var start = new byte[4];
         using var f = Extension.Read(file);
         f.ReadAtLeast(start, 4, false);
-        return start.AsSpan().SequenceEqual("\u007fELF"u8) || BitConverter.ToUInt32(start) == 0xFEEDFACF; // Mach-O
+        if (start.AsSpan().SequenceEqual("\u007fELF"u8) || BitConverter.ToUInt32(start) == 0xFEEDFACF) // Mach-O
+            return true;
+        if (!OperatingSystem.IsWindows() || !start.AsSpan().StartsWith("MZ"u8))
+            return false;
+        f.Position = 0;
+        using var pe = new PEReader(f);
+        return !pe.HasMetadata;
     }
 
     internal static NativeExtension Open(string file, string name)
     {
+        if (OperatingSystem.IsWindows())
+            throw new DllNotFoundException("it is machine code, which Boule cannot load on Windows yet");
         if (RT.AfterEnv == null)
         {
             NativeEnvironment.Update();

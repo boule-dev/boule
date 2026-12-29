@@ -14,6 +14,6 @@ boule build app.rb -o app.dll
 
 Installing it needs the .NET 11 SDK. For Linux, macOS and Windows, x64 and arm64. Windows and Macs with an Intel CPU are tested with a few programs only. On Alpine Linux gems with C code are not compiled yet.
 
-Gems with C code also need `clang` (up to version 22) and `make`, and work only on Linux with glibc 2.38 or newer so far: [more about gems](https://github.com/boule-dev/boule/blob/main/docs/gems.md#c-extensions).
+Gems with C code also need a few programs, such as `clang` and `make`. They work on Linux with glibc 2.38 or newer, macOS with Apple silicon and Windows with x64: [more about gems](https://github.com/boule-dev/boule/blob/main/docs/gems.md#c-extensions).
 
 To run Ruby inside a .NET program use the package `Boule`, and to build Ruby projects (`.rbproj`) `Boule.Sdk`.

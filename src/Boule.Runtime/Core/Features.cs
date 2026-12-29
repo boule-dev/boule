@@ -467,10 +467,9 @@ public static partial class RT
     static bool IsPlain(string name) =>
         !OperatingSystem.IsWindows() && name.Length > 0 && name[^1] != '/' && name[0] != '.' && !name.Contains("//") && !name.Contains("/.");
 
-    static RubyError CannotLoad(string name, string extension = null)
+    static RubyError CannotLoad(string name, string note = null)
     {
-        var note = extension == null ? "" : $" ({extension} is installed without its C extension)";
-        var e = Err(CLoadError, "cannot load such file -- " + name + note);
+        var e = Err(CLoadError, "cannot load such file -- " + name + (note == null ? "" : $" ({note})"));
         IvPut(e.Exc, "@path", name);
         return e;
     }
@@ -645,10 +644,10 @@ public static partial class RT
     /// Whether an installed gem has a file that is not in $LOAD_PATH, which it is then. A .NET program that embeds Ruby does not depend on what
     /// is installed on the machine, unless it asks for it, so there only the gems count that come with Boule.
     /// </summary>
-    /// <param name="extension">A gem in use that has a C extension, if the file may belong to that</param>
-    static bool ActivateGemFor(string name, out string extension)
+    /// <param name="note">What to say about a gem in use that has a C extension, if the file may belong to that</param>
+    static bool ActivateGemFor(string name, out string note)
     {
-        extension = null;
+        note = null;
         if (withoutGems || findsGem || IsExplicit(name))
             return false;
         findsGem = true;
@@ -659,7 +658,7 @@ public static partial class RT
                 return false; // the original RubyGems, whose own `require` does this
             if (Truthy(Send(gem, Embedded ? "__try_activate_bundled" : "try_activate", new RString(name))))
                 return true;
-            extension = TryStr(Send(gem, "__extension_for", new RString(name)))?.ToString();
+            note = TryStr(Send(gem, "__extension_for", new RString(name)))?.ToString();
             return false;
         }
         finally
@@ -825,11 +824,11 @@ public static partial class RT
                 }
                 if (file != null)
                     break;
-                if (!ActivateGemFor(name, out var extension))
+                if (!ActivateGemFor(name, out var note))
                 {
                     if (!warned)
                         WarnOfBundle(name);
-                    throw CannotLoad(name, extension);
+                    throw CannotLoad(name, note);
                 }
                 searched = true;
                 directories = LoadDirectories(name);

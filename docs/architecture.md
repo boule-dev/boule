@@ -808,6 +808,11 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   the checksum of each archive are in that file, so a copy of Boule always uses the same compiler. `BOULE_C_COMPILER` names a directory to use instead, `BOULE_C_COMPILER_URL` another place
   to download from, with the same checksum, and `BOULE_CLANG` another clang. Rilica cannot read the bitcode of a clang that is newer than its libLLVM.
   The archive has the other libraries that libLLVM needs, but not `libstdc++` and `libgcc_s`, so that nothing in it is under the GPL. .NET needs these two as well, so they are there; `problem` looks whether `libstdc++` is new enough.
+  The archive for macOS is that for Linux with another libLLVM (Homebrew's, since the one of NuGet needs macOS 26) and with a second `config.h`, that of macOS, in `ruby/native` for machine code: `eng/port-c-compiler.sh`.
+  `tools/ar` in it is LLVM's, because Apple's `ranlib` throws bitcode out of archives.
+  That for Windows also has clang, as hardly anybody has one there. The rest comes from MSYS2, which `CCompiler.use_msys2` finds.
+  C runs on Linux there, too, so for `extconf.rb` both `RUBY_PLATFORM` and `host_os` are those of Linux, on macOS as well.
+  Gems then start `configure` as on Linux, which Windows cannot do itself: `mkmf.rb` puts `sh` in front.
 - **C libraries that a gem brings along**, such as libxml2, have a `configure` that asks clang for programs, only to see whether they can be linked. `CC` therefore names a linker (`CCompiler.linker`),
   which calls `link_extension.rb --program`. `ProgramCheck` reads the names in the bitcode with libLLVM and says which functions there are not. That is much faster than compiling to IL, and `configure` runs none
   of these programs because it is told that it compiles for another machine. pkg-config finds nothing of the system, whose libraries are machine code.
@@ -839,7 +844,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   They are also for gems that ask for the number of a file (`rb_io_descriptor`): the C library of IL counts its files itself, so `poll` there would watch another file or none.
   `link_extension.rb` refuses to link these to IL.
   And they are for gems that look for a library which the system has, even if they can do without: `mkmf.rb` stops then, or `puma` would be without SSL and nobody would notice.
-  If machine code does not work for these, they become IL without the library.
+  If machine code does not work for these, they become IL without the library. On macOS, the same goes for frameworks.
   .NET's OpenSSL is loaded before the first of them, because only one libssl of a name can be in a process, and .NET ends the process if it gets one that does not suit it.
   The file has the same name, `x.so.dll`, and `Extension.Load` looks at how it begins. It uses the same `Api` and the same `Handles`. Added to it are:
   - `c/native_api.c` and `NativeApi.g.cs`, made by `tools/generate-native-api.py`: for each function of `Api` one in C that calls one in C# through a pointer. `Open` fills in the pointers by name, so

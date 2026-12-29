@@ -174,10 +174,12 @@ module Gem
       Gem::Specification.__only(place) { try_activate(file) }
     end
 
-    # For a file that is nowhere: the gem in use whose C extension it may be. Not each_value, because other threads may add gems meanwhile
+    # For a file that is nowhere: what to say about the gem in use whose C extension it may be. Not each_value, because other threads may add gems meanwhile
     def __extension_for(file)
       name = "#{file.tr("-/", "__")}_"
-      loaded_specs.values.find { |s| name.start_with?("#{s.name.tr("-", "_")}_") && (!s.extensions.empty? || s.platform != Gem::Platform::RUBY) }&.full_name
+      spec = loaded_specs.values.find { |s| name.start_with?("#{s.name.tr("-", "_")}_") && (!s.extensions.empty? || s.platform != Gem::Platform::RUBY) } or return
+      again = "; `boule #{ENV["BUNDLE_GEMFILE"] ? "bundle" : "gem"} pristine #{spec.name}` compiles it, or says why it cannot" unless spec.extensions.empty?
+      "#{spec.full_name} is installed without its C extension#{again}"
     end
 
     # The gems in DLLs that were built from Ruby projects are in use from the start.

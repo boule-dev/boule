@@ -73,7 +73,7 @@ public static unsafe class ProgramCheck
     /// <param name="libraries">Archives that lack nothing, such as the C library</param>
     public static string[] Missing(string rilica, string[] files, string[] libraries)
     {
-        library = Path.Combine(rilica, "libLLVM.so");
+        library = Path.Combine(rilica, OperatingSystem.IsWindows() ? "libLLVM.dll" : OperatingSystem.IsMacOS() ? "libLLVM.dylib" : "libLLVM.so");
         context = LLVMContextCreate();
         HashSet<string> defined = [],
             needed = ["main"];
