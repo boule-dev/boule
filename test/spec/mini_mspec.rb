@@ -188,6 +188,7 @@ class Object
   def evaluate(str, desc = nil, &b); it("evaluates #{desc || str}") { eval str, binding; __ev = nil; instance_exec(&b) } if false; end
 end
 TOLERANCE = 0.00003 unless defined?(TOLERANCE)
+TIME_TOLERANCE = 20.0 unless defined?(TIME_TOLERANCE)
 module ScratchPad; def self.clear; @r = nil; end; def self.record(x); @r = x; end; def self.<<(x); @r << x; self; end; def self.recorded; @r; end; def self.inspect; "<ScratchPad>"; end; end
 class MExp
   attr_reader :name, :args
