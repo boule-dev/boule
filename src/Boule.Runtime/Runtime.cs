@@ -1983,6 +1983,19 @@ public sealed class AttrR : M0
         return o is null or RObject ? Nil : IvAt(s, iv);
     }
 
+    /// <summary>The slot of the variable, or -1.</summary>
+    internal int IndexIn(Shape shape)
+    {
+        var at = last;
+        if (at.Shape != shape)
+        {
+            if (!shape.Idx.TryGetValue(iv, out int i))
+                return -1;
+            last = at = shape.Reading(i);
+        }
+        return at.Index;
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
 }
@@ -1999,6 +2012,19 @@ public sealed class AttrW : M1
     public AttrW(string n)
     {
         iv = new IvSite("@" + n);
+    }
+
+    /// <summary>The slot of the variable, or -1.</summary>
+    internal int IndexIn(Shape shape)
+    {
+        var at = iv.LastRead;
+        if (at.Shape != shape)
+        {
+            if (!shape.Idx.TryGetValue(iv.Name, out int i))
+                return -1;
+            iv.LastRead = at = shape.Reading(i);
+        }
+        return at.Index;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

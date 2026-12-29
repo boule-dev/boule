@@ -41,6 +41,7 @@ sealed class TypePlan
         public bool IsTyped => !general && Type is Known.Integer or Known.Float;
 
         internal bool general; // has to stay a Value
+        internal bool guess; // used together with a Float, and what is assigned to it could be one
         internal Known? literal; // the type of the literals assigned to it, Any if they differ
         internal readonly List<(Node Value, Scope Scope)> writes = [];
     }
@@ -54,7 +55,8 @@ sealed class TypePlan
     readonly HashSet<Scope> inside = [];
     readonly List<Variable[]> chains = [];
     readonly List<(Node Code, Scope Scope)> others = []; // might run any code
-    readonly List<(Node Code, Scope Scope)> values = []; // where arithmetic can be done directly
+    readonly List<(Node Code, Scope Scope, Func<Known> Want)> values = []; // where arithmetic can be done directly
+    readonly List<(SlotChange Change, Scope Scope)> changes = [];
     HashSet<Variable> assigned = []; // whatever the code before this has assigned in any case
     bool closures;
 
@@ -95,8 +97,31 @@ sealed class TypePlan
         plan.Literals(method.N as Node, method);
         if (!plan.Infer())
             return null;
-        int calls = plan.others.Count(o => !plan.IsPure(o.Code, o.Scope)),
-            operations = plan.values.Sum(v => plan.Operations(v.Code, v.Scope));
+        HashSet<Node> direct = [];
+        int operations = 0;
+        foreach (var v in plan.values)
+        {
+            var want = v.Want();
+            bool pure = want != Known.Any && plan.IsPure(v.Code, v.Scope, want);
+            if (pure)
+                AddAll(v.Code);
+            operations += plan.Operations(v.Code, v.Scope, pure);
+        }
+        int calls = 0;
+        foreach (var (c, at) in plan.changes)
+            if (plan.IsDirect(c, at))
+            {
+                AddAll(c.Value);
+                operations += plan.Operations(c.Value, at, true) + (c.Operator != null ? 1 : 0);
+            }
+            else if (c.Receiver != null)
+                calls++;
+        calls += plan.others.Count(o => !direct.Contains(o.Code) && !plan.IsPure(o.Code, o.Scope));
+        void AddAll(Node n)
+        {
+            direct.Add(n);
+            n.Kids(AddAll);
+        }
         plan.RunsOthers = calls > 0;
         return plan.Typed.Length > 0 && (always || operations >= Math.Max(LeastOperations, calls)) ? plan : null;
     }
@@ -184,11 +209,19 @@ sealed class TypePlan
                 foreach (var e in elements)
                 {
                     Expression(e, s);
-                    values.Add((e, s));
                 }
+                for (int i = 0; i < elements.Length; i++)
+                    values.Add((elements[i], s, WantedBy([targets[i]], s)));
                 for (int i = 0; i < elements.Length; i++)
                     Write(targets[i], elements[i], s);
                 return;
+        }
+        if (compiler.ChangeOf(n) is { } change)
+        {
+            Expression(change.Receiver, s);
+            Expression(change.Value, s);
+            changes.Add((change, s));
+            return;
         }
         if (StoreOf(n) is not { } store)
         {
@@ -196,12 +229,22 @@ sealed class TypePlan
             return;
         }
         Expression(store.Value, s);
-        values.Add((store.Value, s));
+        values.Add((store.Value, s, WantedBy(store.Targets, s)));
         foreach (var t in store.Targets)
             Write(t, store.Value, s);
         if (store.Targets.Length > 1)
             chains.Add([.. store.Targets.Select(t => Of(t.Name, t.Depth, s))]);
     }
+
+    Func<Known> WantedBy((string Name, uint Depth)[] targets, Scope s)
+    {
+        var all = targets.Select(t => Of(t.Name, t.Depth, s)).ToArray();
+        return () => all.FirstOrDefault(v => v.IsTyped)?.Type ?? Known.Any;
+    }
+
+    /// <summary>Whether an assignment to a slot can be done on a plain double: its value is a Float, and there is no other code to run.</summary>
+    public bool IsDirect(SlotChange c, Scope s) =>
+        (c.Receiver == null || IsPure(c.Receiver, s)) && TypeOf(c.Value, s) == Known.Float && IsPure(c.Value, s, Known.Float);
 
     void Write((string Name, uint Depth) target, Node value, Scope s)
     {
@@ -237,7 +280,7 @@ sealed class TypePlan
                 return;
         }
         places.Add(n);
-        values.Add((n, s));
+        values.Add((n, s, () => Known.Any));
         Expression(n, s);
     }
 
@@ -406,7 +449,7 @@ sealed class TypePlan
             v.Type = v.literal ?? Known.Any;
         for (int round = 0; round < 10; round++)
         {
-            bool changed = false;
+            bool changed = GuessFloats();
             foreach (var v in variables.Values.Where(v => !v.general))
             {
                 Known? type = null;
@@ -419,7 +462,7 @@ sealed class TypePlan
                         v.general = true;
                     type = one;
                 }
-                var now = v.general ? Known.Any : type ?? v.literal ?? Known.Any;
+                var now = v.general ? Known.Any : type ?? v.literal ?? (v.guess ? Known.Float : Known.Any);
                 changed |= now != v.Type;
                 v.Type = now;
             }
@@ -433,6 +476,57 @@ sealed class TypePlan
         }
         return false;
     }
+
+    /// <summary>
+    /// A variable that gets the difference of two attributes, say, is taken to be a Float if it is used with one. Not one that comes from outside
+    /// of the loop or out of an Array: a loop that is wrong about it would lose more than there is to gain.
+    /// </summary>
+    bool GuessFloats()
+    {
+        bool changed = false;
+        foreach (var (code, s, _) in values)
+            Look(code, s);
+        foreach (var (c, s) in changes)
+            Look(c.Value, s);
+        return changed;
+
+        void Look(Node n, Scope s)
+        {
+            n = Bare(n);
+            if (n is BlockNode or ForNode or LambdaNode or DefNode or ClassNode or ModuleNode or SingletonClassNode)
+                return; // has a scope of its own
+            if (Attributes.SquareRoot(n) is { } x)
+                Take(x, s);
+            if (Binary(n) is var (left, op, right) && op is "+" or "-" or "*" or "/" && TypeOf(n, s) == Known.Float)
+            {
+                Take(left, s);
+                Take(right, s);
+            }
+            n.Kids(k => Look(k, s));
+        }
+
+        void Take(Node n, Scope s)
+        {
+            n = Bare(n);
+            if (n is LocalVariableReadNode x && Of(x.name, x.depth, s) is { general: false, guess: false, Type: Known.Any, literal: null, writes.Count: > 0 } v
+                && v.writes.All(w => w.Value != null && ReadsSlots(w.Value) && IsPure(w.Value, w.Scope, Known.Float)))
+                v.guess = changed = true;
+            else if (Binary(n) is var (left, op, right) && op is "+" or "-" or "*" or "/" && TypeOf(n, s) == Known.Any)
+            {
+                Take(left, s);
+                Take(right, s);
+            }
+        }
+    }
+
+    /// <summary>Arithmetic on attributes, instance variables and other such variables.</summary>
+    bool ReadsSlots(Node n) =>
+        Bare(n) switch
+        {
+            InstanceVariableReadNode or LocalVariableReadNode or FloatNode => true,
+            var x when compiler.ReadsOf(x) != null || Attributes.SquareRoot(x) != null => true,
+            var x => Binary(x) is var (left, op, right) && op is "+" or "-" or "*" or "/" && ReadsSlots(left) && ReadsSlots(right),
+        };
 
     /// <param name="hint">What an operation with nothing known about its operands is taken to give.</param>
     public Known TypeOf(Node n, Scope s, Known hint = Known.Any)
@@ -449,6 +543,8 @@ sealed class TypePlan
             case ItLocalVariableReadNode:
                 return Find("it", 0, s)?.Type ?? Known.Any;
         }
+        if (Attributes.SquareRoot(n) != null)
+            return Known.Float;
         if (Negated(n) is { } positive)
             return TypeOf(positive, s) is Known.Integer or Known.Float ? TypeOf(positive, s) : Known.Any;
         if (Binary(n) is not var (left, op, right) || op == "[]")
@@ -484,6 +580,10 @@ sealed class TypePlan
             return TypeOf(n, s) == Known.Integer;
         if (IsReadOnly(n))
             return true;
+        if (compiler.ReadsOf(n) is { } r)
+            return IsPure(r, s);
+        if (Attributes.SquareRoot(n) is { } root)
+            return IsPure(root, s, Known.Float);
         if (Negated(n) is { } positive)
             return TypeOf(n, s) != Known.Any && IsPure(positive, s);
         if (Binary(n) is not var (left, op, right))

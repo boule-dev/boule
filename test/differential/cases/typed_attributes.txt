@@ -1,0 +1,179 @@
+### typed_attributes_floats
+class Spot; attr_accessor :x, :y; def initialize(x, y) = (@x = x; @y = y); end
+class Double < Spot; def x = super * 2; end
+class Late; attr_accessor :y, :x; end
+def run(o, n)
+  s = 0.0; i = 0
+  while i < n
+    d = o.x - 0.25; e = o.x * o.x
+    s = s + d * 0.5 + e * 0.25
+    o.x += d * 0.001
+    i += 1
+  end
+  [s, o.x]
+rescue => e
+  [e.class, e.message[/\A[^#]{0,40}/], i, s, e.backtrace_locations&.first&.lineno]
+end
+def set(o, n)
+  i = 0; t = 0.0
+  while i < n
+    t = t + 0.5
+    o.x = t * 2.0
+    i += 1
+  end
+  [o.x, i]
+rescue => e
+  [e.class, i]
+end
+values = [1.5, 3, 0.0, -0.0, nil, "s", 1e300, 1e-320, Float::NAN, Float::INFINITY, 2**62, 2**70, 1r]
+2.times { values.each { |v| p run(Spot.new(v, 0), 5), run(Double.new(v, 0), 5) rescue p $!.class } }
+p run(Late.new, 5), run(5, 3), run(nil, 3), run(Spot.new(1.5, 0).freeze, 5), run(Spot.new(1.5, 0), 3000)
+p set(Spot.new(1, 2), 100), set(Spot.new(1, 2).freeze, 5), set(Late.new, 10), set(nil, 1)
+o = Spot.new(1.5, 0)
+def o.x = 7.0
+p run(o, 3)
+### typed_attributes_integers
+class Whole; attr_accessor :a, :b; def initialize(a, b) = (@a = a; @b = b); end
+def parts(o, n)
+  s = 0.0; i = 0
+  while i < n
+    s = s + (o.a / o.b) * 0.5 + (o.a * o.b) * 1.0 + Math.sqrt(o.a / o.b) * 1.0
+    o.a += 1
+    o.b -= 0.5 * 1.0 if i == 6
+    i += 1
+  end
+  [s, o.a, o.b]
+rescue => e
+  [e.class, e.message, i, s]
+end
+p parts(Whole.new(7, 2), 10), parts(Whole.new(7, 2.0), 10), parts(Whole.new(2**62, 3), 4), parts(Whole.new(2**53 + 1, 3), 4), parts(Whole.new(7, 0), 4), parts(Whole.new(-7, 2), 4)
+### typed_variables
+class Walk
+  def initialize(x, v) = (@x = x; @v = v)
+  def go(n)
+    i = 0; t = 0.0
+    while i < n
+      t += @x * @v * 0.5
+      @x += @v * 0.25
+      @v *= 0.5 + 0.25
+      @x -= t * 0.125
+      @v /= 1.0 + t * 0.0
+      i += 1
+    end
+    [t, @x, @v]
+  rescue => e
+    [e.class, i, t, @x, @v]
+  end
+end
+p Walk.new(1.5, 2.0).go(50), Walk.new(1, 2).go(5), Walk.new(nil, 2.0).go(5), Walk.new(2.0, nil).go(5), Walk.new(1.5, 2.0).freeze.go(5), Walk.allocate.go(5), Walk.new(2**64, 2.0).go(5)
+2.times { p Walk.new(0.5, 0.5).go(3) }
+### typed_square_roots
+class Root; attr_accessor :x; def initialize(x) = @x = x; end
+def root(o, n)
+  i = 0; s = 0.0
+  while i < n
+    s += Math.sqrt(o.x) * 1.0
+    o.x -= 0.5 * 1.0
+    i += 1
+  end
+  s
+rescue => e
+  [e.class, e.message, i, o.x, e.backtrace_locations&.first&.lineno]
+end
+p root(Root.new(10.0), 1000), root(Root.new(1e5), 100), root(Root.new(9), 4), root(Root.new(nil), 4), root(Root.new(2**80), 4), root(Root.new(Float::NAN), 4)
+def zero(x) = (i = 0; t = 0.0; while i < 2; t = Math.sqrt(x * 1.0) * 1.0 + 0.0 * 1.0; u = Math.sqrt(x * 1.0); i += 1; end; [t, u, 1 / u])
+p zero(-0.0), zero(0.0), zero(4)
+def watched(n)
+  i = 0; s = 0.0
+  while i < n
+    s = s + Math.sqrt(i * 1.0) * 2.0
+    yield i
+    i += 1
+  end
+  s
+end
+p watched(5) { }
+calls = 0
+t = TracePoint.new(:c_call) { |e| calls += 1 if e.method_id == :sqrt }
+p watched(5) { |i| t.enable if i == 2 }
+t.disable
+p calls
+p watched(6) { |i| Math.singleton_class.define_method(:sqrt) { |x| 42.0 } if i == 3 }
+p root(Root.new(4.0), 3)
+### typed_attributes_redefined
+class Hit; attr_accessor :x; def initialize = @x = 1.0; end
+def turn(o, n)
+  i = 0; s = 0.0
+  while i < n
+    s = s + o.x * 2.0
+    o.x += 0.5 * 1.0
+    yield i
+    i += 1
+  end
+  s
+end
+p turn(Hit.new, 10) { |i| Hit.class_eval { def x = 100.0 } if i == 5 }
+class Hit; attr_accessor :x; end
+p turn(Hit.new, 10) { |i| Hit.class_eval { def x=(v); @x = v + 1000.0; end } if i == 5 }
+class Hit; attr_accessor :x; end
+p (turn(Hit.new, 10) { |i| Hit.class_eval { private :x } if i == 5 } rescue $!.class)
+class Hit; public :x; end
+o = Hit.new
+p (turn(o, 10) { |i| o.freeze if i == 5 } rescue $!.class), o.x
+o = Hit.new
+p turn(o, 10) { |i| o.instance_variable_set(:"@v#{i}", i); o.x = i if i.odd? }
+### typed_attributes_bodies
+class Planet
+  attr_accessor :x, :y, :vx, :vy, :mass
+  def initialize(*a) = (@x, @y, @vx, @vy, @mass = a)
+  def move(bodies, dt, i)
+    while i < bodies.length
+      b = bodies[i]
+      dx = @x - b.x; dy = @y - b.y
+      d = dx * dx + dy * dy
+      mag = dt / (d * Math.sqrt(d))
+      m1 = @mass * mag; m2 = b.mass * mag
+      @vx -= dx * m2; @vy -= dy * m2
+      b.vx += dx * m1; b.vy += dy * m1
+      i += 1
+    end
+    @x += dt * @vx; @y += dt * @vy
+  end
+end
+all = [Planet.new(0.0, 0.0, 0.0, 0.0, 39.5), Planet.new(4.8, -1.2, 0.6, 2.8, 0.03), Planet.new(8.3, 4.1, -1.0, 1.8, 1), Planet.new(12, -15, 1, 0.8, 0.001)]
+200.times { all.each_with_index { |b, i| b.move(all, 0.01, i + 1) } }
+all.each { |b| p [b.x, b.y, b.vx, b.vy] }
+### typed_attributes_mixed
+class Kind; attr_accessor :x, :y; def initialize(x, y) = (@x = x; @y = y); end
+class Kind2 < Kind; end
+class Kind3 < Kind; def initialize(x, y) = (@y = y; @x = x); end
+class Kind4 < Kind; protected :x; end
+class Kind5; def method_missing(name, *) = name == :y ? 0.5 : 1.5; def respond_to_missing?(*) = true; end
+def mix(o, q, n)
+  i = 0; s = 0.0
+  while i < n
+    dx = o.x - q.y; d = q.x / o.y
+    s = s + dx * 0.5 + d * dx * 0.25
+    i += 1
+  end
+  [s, dx, d]
+rescue => e
+  [e.class, i, s]
+end
+def many(all, n)
+  i = 0; s = 0.0
+  while i < n
+    o = all[i % all.size]
+    dx = o.x - o.y
+    s = s + dx * dx * 0.5
+    i += 1
+  end
+  s
+rescue => e
+  [e.class, i, s]
+end
+numbers = [3, 0.5, -7, 2.0, 2**53 + 1, 2**62, 2**64, 0, -0.0, 1r, nil]
+numbers.product(numbers) { |a, b| p mix(Kind.new(a, b), Kind.new(b, a), 3), mix(Kind.new(a, b), Kind.new(a, b), 3) }
+f = ->(c) { c.new(1.5, 0.25) }
+p many([f[Kind], f[Kind2]], 50), many([f[Kind], f[Kind2], f[Kind3]], 50), many([f[Kind], Kind2.new(3, 0.5), Kind3.new(3, 1)], 50)
+p many([f[Kind], f[Kind4]], 5), many([f[Kind], Kind5.new], 5), many([f[Kind], nil], 5)

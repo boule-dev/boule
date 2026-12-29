@@ -243,6 +243,37 @@ public sealed class Compiler
 
     internal Attributes AttributeNames => mod.Attributes ?? Attributes.OfProgram;
 
+    static readonly SelfNode self = new();
+
+    /// <summary>For a typed loop: the object of which a call probably reads an attribute, or null.</summary>
+    internal Node ReadsOf(Node n) =>
+        n is CallNode { arguments: null, block: null } c
+        && (c.Flags & (CallNodeFlags.SAFE_NAVIGATION | CallNodeFlags.ATTRIBUTE_WRITE)) == 0
+        && IsAttribute(c.name)
+            ? c.receiver ?? self
+            : null;
+
+    /// <summary>Not if it could be a small method of the program: a loop that is wrong about it would lose more than there is to gain.</summary>
+    bool IsAttribute(string name) => AttributeNames.Has(name) && !KnownMethod.For(new CallNode { name = name }, "", Known, small: true).Any();
+
+    /// <summary>For a typed loop: an assignment to a slot, or null.</summary>
+    internal SlotChange? ChangeOf(Node n)
+    {
+        const uint safe = CallNodeFlags.SAFE_NAVIGATION;
+        switch (n)
+        {
+            case CallOperatorWriteNode { binary_operator: "+" or "-" or "*" or "/" } x when (x.Flags & safe) == 0 && x.receiver != null && IsAttribute(x.read_name):
+                return new(x.receiver, x.read_name, x.write_name, x.binary_operator, x.value);
+            case InstanceVariableOperatorWriteNode { binary_operator: "+" or "-" or "*" or "/" } x:
+                return new(null, x.name, x.name, x.binary_operator, x.value);
+            case CallNode { receiver: { } r, block: null, arguments: ArgumentsNode { arguments: [not (SplatNode or KeywordHashNode or ForwardingArgumentsNode) and var value] } } x
+                when (x.Flags & (safe | CallNodeFlags.ATTRIBUTE_WRITE)) == CallNodeFlags.ATTRIBUTE_WRITE && IsAttribute(x.name[..^1]):
+                return new(r, null, x.name, null, value);
+            default:
+                return null;
+        }
+    }
+
     internal string UnitLabel => unitLabel;
 
     /// <summary>The class of a method, for code that has to recognise it.</summary>

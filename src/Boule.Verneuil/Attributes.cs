@@ -31,7 +31,18 @@ sealed class Attributes
                     read[Encoding.UTF8.GetString(x.unescaped)] = true;
         n.Kids(Note);
     }
+
+    /// <summary>The argument of Math.sqrt.</summary>
+    public static Node SquareRoot(Node n) =>
+        n is CallNode { name: "sqrt", receiver: ConstantReadNode { name: "Math" }, block: null, arguments: ArgumentsNode { arguments: [not (SplatNode or KeywordHashNode or ForwardingArgumentsNode) and var x] } }
+            ? x
+            : null;
 }
+
+/// <summary>An assignment to an attribute or an instance variable: a.x = v, a.x += v, @x = v, @x += v.</summary>
+/// <param name="Receiver">Null for an instance variable.</param>
+/// <param name="Operator">Null for a plain assignment.</param>
+readonly record struct SlotChange(Node Receiver, string Read, string Write, string Operator, Node Value);
 
 sealed partial class Fn
 {
@@ -116,4 +127,161 @@ sealed partial class Fn
     }
 
     LocalBuilder Spare(Type t) => spare.TryGetValue(t, out var unused) && unused.Count > 0 ? unused.Pop() : g.DeclareLocal(t);
+
+    // ---- in typed loops
+
+    /// <summary>The object and the index of the slot that a call reads. Leaves the typed loop if there is none.</summary>
+    (LocalBuilder Object, LocalBuilder Index) SlotOf(CallNode c, Node receiver)
+    {
+        Wrap(Pure(receiver));
+        var r = Keep(Known.Any);
+        return (r, Find("FindsSlot", c.name, r, receiver is SelfNode));
+    }
+
+    LocalBuilder Find(string how, string name, LocalBuilder r, bool own)
+    {
+        g.Emit(Ldsfld, C.Const(new Site(name, own, false, false)));
+        L(r);
+        Self();
+        return FoundSlot(how);
+    }
+
+    (LocalBuilder Object, LocalBuilder Index) SlotOfVariable(string name, bool write)
+    {
+        K(new IvSite(name));
+        Self();
+        var i = FoundSlot(write ? "VariableSlotToWrite" : "VariableSlot");
+        Self();
+        return (Keep(Known.Any), i);
+    }
+
+    LocalBuilder FoundSlot(string how)
+    {
+        var i = Spare(typeof(int));
+        R(how);
+        St(i);
+        L(i);
+        I(0);
+        g.Emit(Blt, Exit(place));
+        return i;
+    }
+
+    /// <summary>Leaves the double on the stack if the code reads a slot. False if it is something else.</summary>
+    bool FloatInSlot(Node n, bool exactly, OtherOperand? other)
+    {
+        LocalBuilder r, i;
+        if (n is InstanceVariableReadNode x)
+            (r, i) = SlotOfVariable(x.name, false);
+        else if (C.ReadsOf(n) is { } owner)
+            (r, i) = SlotOf((CallNode)n, owner);
+        else
+            return false;
+        FloatIn(r, i, exactly, other);
+        Release(i);
+        Release(r);
+        return true;
+    }
+
+    /// <param name="exactly">Leaves the loop if it is an Integer, which otherwise becomes a double.</param>
+    /// <param name="operand">As in Plain.</param>
+    void FloatIn(LocalBuilder r, LocalBuilder i, bool exactly, OtherOperand? operand = null)
+    {
+        Label other = g.DefineLabel(),
+            end = g.DefineLabel();
+        var code = Spare(typeof(ulong));
+        var x = Spare(typeof(double));
+        L(r);
+        L(i);
+        R("FloatCodeInSlot");
+        St(code);
+        L(code);
+        g.Emit(Brfalse, other);
+        L(code);
+        R("FloatFromCode");
+        St(x);
+        g.Emit(Br, end);
+        g.MarkLabel(other); // also a Float that is in an object of its own, see Slot
+        L(r);
+        L(i);
+        R("ReadOtherSlot");
+        var v = Keep(Known.Any);
+        if (operand is { } either)
+            NumberOf(v, either);
+        else
+        {
+            L(v);
+            R(exactly ? "HoldsFloat" : "HoldsNumber");
+            g.Emit(Brfalse, Exit(place));
+            L(v);
+            R("FloatOf");
+        }
+        St(x);
+        g.MarkLabel(end);
+        L(x);
+        Release(v);
+        Release(x);
+        Release(code);
+    }
+
+    Known SquareRoot(CallNode c, Node of)
+    {
+        g.Emit(Ldsfld, C.Const(new Site("sqrt", false, false, false)));
+        E(c.receiver);
+        R("IsSquareRoot");
+        g.Emit(Brfalse, Exit(place));
+        Plain(of, Known.Float, false);
+        var x = Keep(Known.Float);
+        L(x);
+        g.Emit(Ldc_R8, 0.0);
+        g.Emit(Blt, Exit(place)); // an error
+        L(x);
+        R("SquareRootOf");
+        Release(x);
+        return Known.Float;
+    }
+
+    /// <summary>Assigns a Float to a slot. False if it is like in the ordinary version.</summary>
+    bool TypedChange(Node n, SlotChange x)
+    {
+        if (!typed.Plan.IsDirect(x, s))
+            return false;
+        Begins(n);
+        LocalBuilder r, to, from = null, old = null;
+        if (x.Receiver == null)
+            (r, to) = SlotOfVariable(x.Write, true);
+        else
+        {
+            Wrap(Pure(x.Receiver));
+            r = Keep(Known.Any);
+            bool own = x.Receiver is SelfNode;
+            if (x.Operator != null)
+                from = Find("FindsSlot", x.Read, r, own);
+            to = Find("FindsSlotToWrite", x.Write, r, own);
+        }
+        if (x.Operator != null)
+        {
+            FloatIn(r, from ?? to, false);
+            old = Keep(Known.Float);
+        }
+        Plain(x.Value, Known.Float, false);
+        var v = Keep(Known.Float);
+        L(r);
+        L(to);
+        if (old != null)
+        {
+            L(old);
+            L(v);
+            Operate(x.Operator, Known.Float);
+            Release(old);
+        }
+        else
+            L(v);
+        R("WriteFloatSlot");
+        Release(v);
+        Release(to);
+        if (from != null)
+            Release(from);
+        Release(r);
+        return true;
+    }
 }

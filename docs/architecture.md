@@ -308,6 +308,10 @@ the code.
 - Ruby compares an Integer and a Float exactly. The typed version compares doubles, so it leaves if the Integer is beyond 2**53 and might be
   rounded (`CheckPrecise`). The ordinary one looks again only when the two are equal as doubles (`RT.CompareEqual`).
 - After code that could redefine `Integer#+` and the like, the typed version asks `RT.OperatorsChanged`.
+- Attributes, instance variables and `Math.sqrt` can be part of pure code (`Compiler.ReadsOf`, `ChangeOf`). `RT.FindsSlot` and the like look for the slot without
+  running any code of the program, `FloatInSlot` takes the double out of it, and `b.x += dx * m` writes it back, all without a `Value`. If there is no slot (another kind of method, a
+  frozen object, a new variable), the ordinary version goes on. A name that is also that of a small method of the program is not read like this.
+- A variable that gets, say, the difference of two attributes is taken for a Float only if it is used together with one (`TypePlan.GuessFloats`).
 - A variable that a closure uses stays a `Value`. A loop inside `begin`/`rescue`/`ensure` is not typed, because an error would leave
   it without writing the variables back.
 - It pays if a loop has at least two operations on plain numbers per round and at least as many as calls. Otherwise the method only gets larger

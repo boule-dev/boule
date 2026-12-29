@@ -111,4 +111,105 @@ public static partial class RT
                 }
         }
     }
+
+    // ---- for typed loops, which must not run any other code here
+
+    /// <summary>As ReadsSlot, but looks for the method if the site does not know it. -1 means that the ordinary loop has to go on.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int FindsSlot(Site s, Value r, Value self) => ReadsSlot(s, r) is >= 0 and var i ? i : FindSlot(s, r, self);
+
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int FindsSlotToWrite(Site s, Value r, Value self) => WritesSlot(s, r) is >= 0 and var i ? i : FindSlot(s, r, self, true);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int FindSlot(Site s, Value r, Value self, bool write = false)
+    {
+        if (r.O is not RObject o || write && o.Frozen)
+            return -1;
+        var shape = o.Shape;
+        Code m = null;
+        for (var e = s.E; e != null && m == null; e = e.Next)
+            if (e.Cls == o.Class)
+                m = e.T;
+        if (m == null)
+        {
+            // without method_missing, which would be code of the program
+            if (o.Class.Find(s.Name) is not { } known || known.V != Vis.Public && !s.Fcall)
+                return -1;
+            m = s.Fcall ? Look(s, r) : LookFrom(s, r, self);
+        }
+        int i = write ? m is AttrW w ? w.IndexIn(shape) : -1 : m is AttrR a ? a.IndexIn(shape) : -1;
+        if (i >= 0 && s.Attributes < MaxAttributes)
+            Learn(s, m, r, write ? ((AttrW)m).Variable : ((AttrR)m).Variable);
+        return i;
+    }
+
+    /// <summary>The slot of an instance variable of self, or -1.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int VariableSlot(IvSite s, Value self)
+    {
+        var at = s.LastRead;
+        var o = self.O;
+        return o != null && o.Content == at.Shape ? at.Index : FindVariable(s, self);
+    }
+
+    /// <summary>The same for an assignment, so also -1 if self is frozen.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static int VariableSlotToWrite(IvSite s, Value self)
+    {
+        var at = s.LastRead;
+        var o = self.O;
+        return o != null && o.Content == at.Shape && !o.Frozen ? at.Index
+            : o is { Frozen: false } ? FindVariable(s, self)
+            : -1;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int FindVariable(IvSite s, Value self)
+    {
+        if (self.O is not RObject o || o.Shape is var shape && !shape.Idx.TryGetValue(s.Name, out int i))
+            return -1;
+        s.LastRead = shape.Reading(i);
+        return i;
+    }
+
+    /// <summary>What a slot has for a Float, which FloatFromCode decodes, or 0 if it has something else.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static ulong FloatCodeInSlot(Value r, int i) => Unsafe.As<RObject>(r.O).Slot(i).FloatCode;
+
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double FloatFromCode(ulong code) => Slot.Decode(code);
+
+    /// <summary>As ReadSlot, for a slot that does not have a plain Float. This is rare, so it takes nothing away from what the JIT inlines.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value ReadOtherSlot(Value r, int i) => ReadSlot(r, i);
+
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static void WriteFloatSlot(Value r, int i, double x) => Unsafe.As<RObject>(r.O).Slot(i).Set(x);
+
+    static Code squareRoot;
+
+    /// <summary>Whether a call of sqrt is that of Math as Boule comes with it.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool IsSquareRoot(Site s, Value math)
+    {
+        var e = s.E;
+        return math.O == CMath && e.Cls == CMath.Class && e.T == squareRoot || FindSquareRoot(s, math);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool FindSquareRoot(Site s, Value math)
+    {
+        if (math.O != CMath || CMath.Class.Find("sqrt") is not { V: Vis.Public } found || !IsBuiltIn("sqrt", found))
+            return false;
+        var m = Look(s, math);
+        if (m != found) // a TracePoint wants to see the call
+            return false;
+        squareRoot = m;
+        return true;
+    }
+
+    /// <summary>Of what is not negative. That of -0.0 is 0.0, as in Math.sqrt.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static double SquareRootOf(double x) => x == 0 ? 0.0 : Math.Sqrt(x);
 }
