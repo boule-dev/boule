@@ -14,6 +14,8 @@
     <None Include="cruby/**/*.rb" CopyToOutputDirectory="PreserveNewest" Link="rubylib/%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- for the commands gem and bundle, which use CRuby's RubyGems and Bundler. Programs have the smaller ones of lib. -->
     <None Include="rubygems/**/*" CopyToOutputDirectory="PreserveNewest" Link="rubygems/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- the gems that Boule has as installed ones: what they say about themselves. The target UnpackGems adds their files -->
+    <None Include="bundled/**/*" CopyToOutputDirectory="PreserveNewest" Link="bundled/%(RecursiveDir)%(Filename)%(Extension)" />
     <ProjectReference Include="$(GemsTool)Gems.csproj" ReferenceOutputAssembly="false" Private="false" PrivateAssets="all" GlobalPropertiesToRemove="Configuration;RuntimeIdentifier;SelfContained" OutputItemType="GemsProgram" />
   </ItemGroup>
 

@@ -1,3 +1,34 @@
+--- a/fiddle/ffi_backend.rb
++++ b/fiddle/ffi_backend.rb
+@@ -537,7 +537,7 @@
+     def sym(func)
+       raise TypeError.new("invalid function name") unless func.is_a?(String)
+       raise DLError.new("closed handle") unless @open
+-      address = @lib.find_function(func)
++      address = find_function(func)
+       raise DLError.new("unknown symbol #{func}") if address.nil? || address.null?
+       address.to_i
+     end
+@@ -549,10 +549,18 @@
+     def sym_defined?(func)
+       raise TypeError.new("invalid function name") unless func.is_a?(String)
+       raise DLError.new("closed handle") unless @open
+-      address = @lib.find_function(func)
++      address = find_function(func)
+       !address.nil? && !address.null?
+     end
+ 
++    # In Windows, many functions have an A at the end, for text in the system's encoding. As in handle.c, the name works without it, too
++    def find_function(func)
++      address = @lib.find_function(func)
++      return address unless File::ALT_SEPARATOR && (address.nil? || address.null?)
++      @lib.find_function("#{func}A")
++    end
++    private :find_function
++
+     def self.[](func)
+       self.sym(func)
+     end
 --- a/fiddle/import.rb
 +++ b/fiddle/import.rb
 @@ -172,18 +172,8 @@

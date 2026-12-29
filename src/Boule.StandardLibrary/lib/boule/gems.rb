@@ -81,6 +81,12 @@ module Gem
 
     def user_dir = __user_dir(ENGINE)
 
+    # Where the gems are that come with Boule but count as installed ones, or nil in a program without them
+    def __bundled_dir = (dir = Primitive.bundled_gems) && File.directory?(dir) ? dir : nil
+
+    # Whether a directory with gems is one that belongs to CRuby and that nobody has asked for
+    def __for_cruby?(directory) = !!@for_cruby&.include?(directory)
+
     # Where the gems are that the user has installed for a Ruby
     def __user_dir(engine)
       old = File.join(Dir.home, ".gem")
@@ -104,6 +110,7 @@ module Gem
       found = IO.respond_to?(:popen) ? IO.popen({ "RUBYOPT" => nil }, [ruby, "-e", "puts Gem.path"], &:read) : `ruby -e "puts Gem.path" 2>#{File::NULL}`
       more = found.lines(chomp: true).select { |x| File.directory?(x) } - path
       return false if more.empty?
+      @for_cruby = [*@for_cruby, *more]
       @path = path + more
       Gem::Specification.reset
       true
@@ -125,17 +132,27 @@ module Gem
       wanted = Gem::Specification.__unresolved(file)
       if wanted.empty?
         spec = Gem::Specification.find_by_path(file) or return false
-        return false if loaded_specs[spec.name]
+        # Another thread may have been faster. If the file is in another version than the one in use, it stays missing
+        if (active = loaded_specs[spec.name])
+          return active.contains_requirable_file?(file)
+        end
         wanted = [spec]
       end
       wanted.each(&:activate)
       true
     end
 
-    # For a file that is nowhere: the gem in use whose C extension it may be
+    # The same for a .NET program that embeds Ruby: only with the gems that come with Boule, also for what they need, whatever is installed
+    def __try_activate_bundled(file)
+      return false if __bundle || !(place = __bundled_dir)
+      return @lock.synchronize { __try_activate_bundled(file) } unless @lock.owned?
+      Gem::Specification.__only(place) { try_activate(file) }
+    end
+
+    # For a file that is nowhere: the gem in use whose C extension it may be. Not each_value, because other threads may add gems meanwhile
     def __extension_for(file)
       name = "#{file.tr("-/", "__")}_"
-      loaded_specs.each_value.find { |s| name.start_with?("#{s.name.tr("-", "_")}_") && (!s.extensions.empty? || s.platform != Gem::Platform::RUBY) }&.full_name
+      loaded_specs.values.find { |s| name.start_with?("#{s.name.tr("-", "_")}_") && (!s.extensions.empty? || s.platform != Gem::Platform::RUBY) }&.full_name
     end
 
     # The gems in DLLs that were built from Ruby projects are in use from the start.
@@ -215,10 +232,14 @@ module Gem
     def find_paths(env = ENV)
       home, path = env["GEM_HOME"].to_s, env["GEM_PATH"].to_s
       @dir = home.empty? ? user_dir : File.expand_path(home)
-      return [] if env.equal?(ENV) && Primitive.ignores_installed_gems # unless the program asks for a place with Gem.paths=
+      return [*__bundled_dir] if env.equal?(ENV) && Primitive.ignores_installed_gems # unless the program asks for a place with Gem.paths=
       found = path.split(File::PATH_SEPARATOR).map { |x| File.expand_path(x) }
       # GEM_PATH replaces the places that everybody uses, unless it ends with a colon
-      found.push(user_dir, __user_dir("ruby"), *system_dir) if path.empty? || path.end_with?(File::PATH_SEPARATOR)
+      if path.empty? || path.end_with?(File::PATH_SEPARATOR)
+        cruby = [__user_dir("ruby"), *system_dir]
+        @for_cruby = cruby - found - [@dir]
+        found.push(user_dir, *__bundled_dir, *cruby)
+      end
       (found << @dir).uniq
     end
 

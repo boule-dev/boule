@@ -24,7 +24,8 @@ Needs the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). For 
 dotnet tool install --global Boule.Cli --prerelease
 boule -e 'puts RUBY_DESCRIPTION'
 boule app.rb                            # takes the options of CRuby's `ruby`
-boule gem install rake                  # and all else that `gem` and `bundle` do
+boule irb                               # an interactive Ruby
+boule gem install sinatra               # and all else that `gem` and `bundle` do
 ```
 
 To use Ruby in a .NET program:
@@ -68,11 +69,12 @@ boule --debug app.rb                    # unoptimised, with symbols for a .NET d
 Boule comes with CRuby's RubyGems and Bundler to install gems, so no CRuby is needed:
 
 ```sh
-boule gem install rake                  # everything that CRuby's `gem` and `bundle` do
+boule gem install sinatra               # everything that CRuby's `gem` and `bundle` do
 boule bundle install
 boule bundle exec rake
 ```
 
+`csv`, `irb`, `rake`, `minitest` and most others that CRuby installs with itself are there already ([docs/gems.md](docs/gems.md#installing)).
 `require "bundler/setup"` or just `require` then finds them, also gems that an installed CRuby has. Gems go to `~/.local/share/gem/boule`, and their programs
 to `bin` in the directory that `boule gem env home` prints. These programs need `boule` in `PATH`. To type `gem` and `bundle` alone, put the directory `rubygems/bin` next to Boule into `PATH`.
 

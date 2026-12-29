@@ -64,6 +64,7 @@ TOOL = {
     "test/shared_test.rb": "",
     "drafts/x.rb": "def (\n",
     ".hidden/x.rb": "def (\n",
+    "old/bundled/gems/x-1.0/lib/x.rb": "def (\n", # of a program that was published there
     "vendor/bundle/x.rb": "def (\n",
     "data/a.txt": "a",
     "data/sub/.b": "b",

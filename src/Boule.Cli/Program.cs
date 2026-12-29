@@ -23,6 +23,7 @@ static class Program
           boule build --library -o <file.dll> [options] <file.rb>...
           boule gem <command> [arguments]
           boule bundle [command] [arguments]
+          boule irb [options] [file.rb] [arguments]
           boule version
 
         The first two are like CRuby's `ruby`, with these of its options:
@@ -32,7 +33,7 @@ static class Program
           -n, -p, -a, -l, -F, -0 run the code for each line of the input, as in CRuby
           -c                     only checks the syntax
           -s                     makes global variables of the options after the program's name
-          -S                     searches the program in RUBYPATH and PATH
+          -S                     searches the program in RUBYPATH and PATH, and then among those of Boule's own gems: irb, minitest, rake, rdoc, ri, test-unit
           -x[directory]          skips what is in front of the line #!ruby
           -C <directory>         works in this directory
           -E <external>[:<internal>], -U, -K
@@ -129,8 +130,8 @@ static class Program
                 return BuildFile(Bootstrap.PreludeSource, FrameInfo.Prelude, args[1], false);
             case "build-files" when args.Length == 3: // used by Boule.targets
                 return BuildFiles(args[1], File.ReadAllLines(args[2]));
-            case "gem" or "bundle": // those of CRuby
-                return RunCommand([Path.Combine(AppContext.BaseDirectory, "rubygems", "bin", args[0]), .. args[1..]]);
+            case "gem" or "bundle" or "irb": // those of CRuby
+                return RunCommand([RubyOptions.ProgramOfBoule(args[0]), .. args[1..]]);
             case "build-rubylib" when args.Length is 3 or 4: // the same
                 Bootstrap.Boot();
                 Bootstrap.LoadPrelude(); // literals such as 1/2r are made with its classes

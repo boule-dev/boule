@@ -7,12 +7,15 @@ require "fileutils"
 require "json"
 library = File.expand_path("../src/Boule.StandardLibrary", __dir__)
 to = "#{library}/rubygems/specifications/default"
-FileUtils.rm_rf(to)
-FileUtils.mkdir_p(to)
+installed = "#{library}/bundled/specifications"
+[to, installed].each do |directory|
+  FileUtils.rm_rf(directory)
+  FileUtils.mkdir_p(directory)
+end
 # RubyGems and Bundler have the same version
-wanted = JSON.load_file("#{__dir__}/gems/gems.json").to_h { |gem| [gem["name"].sub("rubygems-update", "bundler"), gem["version"]] }
-wanted.each do |name, version|
+wanted = JSON.load_file("#{__dir__}/gems/gems.json").map { |gem| [gem["name"].sub("rubygems-update", "bundler"), gem["version"], gem["kind"]] }
+wanted.each do |name, version, kind|
   # some come with CRuby as ordinary gems
   file = [Gem.default_specifications_dir, File.dirname(Gem.default_specifications_dir)].map { |d| "#{d}/#{name}-#{version}.gemspec" }.find { |f| File.exist?(f) }
-  file ? FileUtils.cp(file, to) : puts("#{name} #{version} does not come with this Ruby")
+  file ? FileUtils.cp(file, kind == "installed" ? installed : to) : puts("#{name} #{version} does not come with this Ruby")
 end

@@ -112,14 +112,23 @@ public static partial class RT
     /// <summary>What the names of the compiled files of OriginalGems start with, since some are in both places.</summary>
     public const string OriginalGemsPrefix = "gems:";
 
+    /// <summary>Where the gems are that Boule has as if they were installed, such as csv and irb: a directory like the others that Gem.path names.</summary>
+    public static readonly string BundledGems = Expand(Path.Combine(AppContext.BaseDirectory, "bundled"));
+
+    /// <summary>The same as OriginalGemsPrefix for these.</summary>
+    public const string BundledGemsPrefix = "bundled:";
+
     /// <summary>The full path of a file in there. Compiled files of the library call this, because they do not know where they are.</summary>
     public static string InLibrary(string file) =>
-        file.StartsWith(OriginalGemsPrefix, StringComparison.Ordinal) ? OriginalGems + "/" + file[OriginalGemsPrefix.Length..] : Library + "/" + file;
+        file.StartsWith(OriginalGemsPrefix, StringComparison.Ordinal) ? OriginalGems + "/" + file[OriginalGemsPrefix.Length..]
+        : file.StartsWith(BundledGemsPrefix, StringComparison.Ordinal) ? BundledGems + "/" + file[BundledGemsPrefix.Length..]
+        : Library + "/" + file;
 
     /// <summary>The opposite of InLibrary, or null for a file of the program</summary>
     static string NameInLibrary(string file) =>
         file.StartsWith(Library + "/", StringComparison.Ordinal) ? file[(Library.Length + 1)..]
             : file.StartsWith(OriginalGems + "/", StringComparison.Ordinal) ? OriginalGemsPrefix + file[(OriginalGems.Length + 1)..]
+            : file.StartsWith(BundledGems + "/", StringComparison.Ordinal) ? BundledGemsPrefix + file[(BundledGems.Length + 1)..]
             : null;
 
     public static bool IsInLibrary(string file) => NameInLibrary(file) != null;
@@ -631,13 +640,13 @@ public static partial class RT
 
     /// <summary>
     /// Whether an installed gem has a file that is not in $LOAD_PATH, which it is then. A .NET program that embeds Ruby does not depend on what
-    /// is installed on the machine, unless it asks for it.
+    /// is installed on the machine, unless it asks for it, so there only the gems count that come with Boule.
     /// </summary>
     /// <param name="extension">A gem in use that has a C extension, if the file may belong to that</param>
     static bool ActivateGemFor(string name, out string extension)
     {
         extension = null;
-        if (Embedded || IgnoresInstalledGems || withoutGems || findsGem || IsExplicit(name))
+        if (withoutGems || findsGem || IsExplicit(name))
             return false;
         findsGem = true;
         try
@@ -645,7 +654,7 @@ public static partial class RT
             var gem = ConstGet(CObject, RSymbol.Get("Gem"), true);
             if (!Truthy(Send(gem, "respond_to?", RSymbol.Get("__extension_for"))))
                 return false; // the original RubyGems, whose own `require` does this
-            if (Truthy(Send(gem, "try_activate", new RString(name))))
+            if (Truthy(Send(gem, Embedded ? "__try_activate_bundled" : "try_activate", new RString(name))))
                 return true;
             extension = TryStr(Send(gem, "__extension_for", new RString(name)))?.ToString();
             return false;

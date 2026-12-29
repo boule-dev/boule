@@ -61,7 +61,7 @@ FILES = {
     "split/split.rb": 'require "shellwords"\nmodule Split\n  #: (String) -> Integer\n  def self.count(x) = x.shellsplit.size\nend\n',
     "found/Found.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="found.rb" /><RubyCompile Remove="skipped/**" /></ItemGroup>',
     "found/skipped/x.rb": "def (\n",
-    "found/found.rb": 'files = Dir[File.join(__dir__, "**/*.rb")].reject { it.include?("rubylib/") || it.end_with?("/prelude.rb") }.sort_by { File.basename(it) }\n'
+    "found/found.rb": 'files = Dir[File.join(__dir__, "**/*.rb")].reject { it.match?(%r{rubylib/|bundled/}) || it.end_with?("/prelude.rb") }.sort_by { File.basename(it) }\n'
     'p files.map { File.basename(it) }, Dir.children("#{__dir__}/lib").grep(/a/)\np (File.read("#{__dir__}/lib/a.rb") rescue $!.class)\n'
     'files.each { require it unless it == __FILE__ }\np [(A if defined?(A)), (B if defined?(B))].compact\n',
     "found/lib/a.rb": "A = 1\n",

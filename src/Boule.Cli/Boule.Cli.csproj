@@ -64,6 +64,7 @@
   <Target Name="FindRubyLibrary" AfterTargets="BuildPrelude">
     <ItemGroup>
       <RubyLibrary Include="$(OutDir)rubylib/**/*.rb" />
+      <BundledGems Include="$(OutDir)bundled/**/*.rb;$(OutDir)bundled/**/*.gemspec" />
       <OriginalGems Include="$(OutDir)rubygems/lib/**/*.rb;$(OutDir)rubygems/specifications/**/*.gemspec" />
     </ItemGroup>
   </Target>
@@ -75,6 +76,9 @@
   </Target>
   <Target Name="BuildOriginalGems" AfterTargets="BuildSyntaxLibrary" Inputs="$(OutDir)boule.prelude.dll;@(OriginalGems)" Outputs="$(OutDir)boule.rubygems.dll">
     <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)rubygems&quot; &quot;$(OutDir)boule.rubygems.dll&quot; gems:" />
+  </Target>
+  <Target Name="BuildBundledGems" AfterTargets="BuildOriginalGems" Inputs="$(OutDir)boule.prelude.dll;@(BundledGems)" Outputs="$(OutDir)boule.bundled.dll">
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; build-rubylib &quot;$(OutDir)bundled&quot; &quot;$(OutDir)boule.bundled.dll&quot; bundled:" />
   </Target>
 
   <!--
@@ -111,8 +115,8 @@
       StandardOutputImportance="low"
     />
     <!-- not native: that would be 200 MB instead of 16, and save the commands gem and bundle 0.3 to 0.6 seconds -->
-    <!-- the same for prism: 62 MB less, and about 160 ms more to load it -->
-    <Copy SourceFiles="$(I)boule.rubygems.dll;$(I)boule.syntax.dll" DestinationFolder="$(P)" />
+    <!-- the same for prism: 62 MB less, and about 160 ms more to load it. And for the gems that count as installed: 156 MB less, irb starts 0.3 s later -->
+    <Copy SourceFiles="$(I)boule.rubygems.dll;$(I)boule.syntax.dll;$(I)boule.bundled.dll" DestinationFolder="$(P)" />
     <!-- .NET is in the directory, too. Crossgen2 comes from the same repository and version, with the same files -->
     <Copy SourceFiles="$(Cg)/../../LICENSE.TXT;$(Cg)/../../THIRD-PARTY-NOTICES.TXT" DestinationFolder="$(P)licenses/dotnet" />
   </Target>

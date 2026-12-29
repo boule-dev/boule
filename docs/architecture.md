@@ -669,7 +669,7 @@ of `Boule.StandardLibrary` runs, downloads them from rubygems.org, compares the 
 
 - The gems stay in `artifacts/gems/cache`. To build without a network, put them there first, or keep that directory in a CI system.
 - The tool does nothing if neither the list, the patches nor the tool itself have changed.
-- `kind` is what the gem is in CRuby 4.0.10: `default` or `bundled`. Under Bundler, `require` finds a bundled gem only if the Gemfile
+- `kind` is what the gem is in CRuby 4.0.10: `default` or `bundled`, and for most of the bundled ones `installed`, see below. The others were there first, and programs without gems find them. Under Bundler, `require` finds a bundled gem only if the Gemfile
   or one of its gems names it, as in CRuby (`Boule.__only_bundle`, also for CRuby's own Bundler). CRuby's `bundled_gems.rb`, unchanged, then says what to add. Programs without Bundler, and DLLs that were built from a
   Ruby project, find all of them. `extra` is what CRuby does not have as a gem, and `tool` is only for `rubygems-update`.
 - An entry without `sha256` is not downloaded: the library is all C in CRuby and C# here, or CRuby has changed it and it is in `cruby` (`cgi`, `pathname`). Its version is what RubyGems and Bundler are told.
@@ -677,6 +677,16 @@ of `Boule.StandardLibrary` runs, downloads them from rubygems.org, compares the 
 - `patches/<name>.patch` changes a gem, as `diff -u` writes it, with paths from the gem's `lib`. It has to fit exactly, otherwise the build fails. The one of `timeout` is a change that CRuby 4.0.10 has and
   the gem does not. For `ffi` and `fiddle` see [below](#ffi). In a few other files CRuby has different comments than the gem.
 - The build makes `boule/gem_versions.rb` from the list, for `lib/boule/own_gems.rb`, which says which libraries win over an installed gem.
+
+**Gems that count as installed.** CRuby installs its bundled gems like any others, and so does Boule with those of the kind `installed`, such as `csv` and `irb`. They are in the directory `bundled`, which has the form of each directory
+in `Gem.path`: `gems/csv-3.3.5/lib`, and `specifications` from the repository. Both the small RubyGems and CRuby's have it in `Gem.path`.
+
+- So a newer version that is installed wins, `gem "csv", "3.3.4"` works, Bundler does not install what is there, a `GEM_PATH` without a colon at its end hides them, and gems find their data files, all as in CRuby.
+- The gems that a CRuby on the machine has go after them, also newer ones. A newer `rdoc` needs the C extension of `rbs`, and without it `irb` ends when Tab is pressed.
+- A .NET program that embeds Ruby finds only these with `require` (`Gem.__try_activate_bundled`), also for what they need, so that it does not depend on the machine.
+- The Ruby files are compiled to `boule.bundled.dll`. Their RBS types (`sig`) are left out, so nothing checks them. `programs` in the list names those in the gem's directory `bin`, where many gems have scripts for their developers. All of `exe` is taken.
+- `rubygems/bin` has their programs, for `boule irb`, `boule -S` and `bundle exec`.
+- A published program has them in its directory. So that the next build of a project does not take them for its own files, `bundled/gems` is left out of `RubyCompile`.
 
 To update a gem, change its version and `sha256`, build, and run `eng/default-gems.rb`. The C# for a gem can depend on the version: `BigDecimal.cs` and `lib/bigdecimal.so.rb` name the one in the list, and
 the version of `prism` is also in `eng/build-prism.sh`.
@@ -690,7 +700,7 @@ extension. A program with the gem installed gets the same files: for engines it 
 - Changed in the gem's files: `types.rb` and `dynamic_library.rb` do not need `File.open` and `File.binread`; `platform.rb` asks `RUBY_PLATFORM`, not
   `RbConfig`; `library.rb` and `variadic.rb` define methods with blocks, because files with strings of code cannot be cached; `ffi.rb` has
   nothing about `fork`. Not included: `ffi/tools`, and `types.conf` of platforms on which Boule does not run.
-- Changed in Fiddle, in `fiddle.patch`: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks.
+- Changed in Fiddle, in `fiddle.patch`: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks, and in Windows `ffi_backend.rb` finds `FillConsoleOutputCharacterA` without its `A`, too, as `handle.c` does.
 - `FfiCompiler` emits a method for each signature that converts the arguments and calls the function with `calli`. The same signature in
   another place shares it. A struct by value is a .NET struct with the same fields at the same offsets, from which the JIT works out the
   registers.
@@ -1165,8 +1175,8 @@ the cache of compiled code. `Counting.cs` emits these, `CoveragePlan` says where
   them complete. The source is still there: for `import_methods`, for `--debug`, for a DLL with another stamp, and for the few files that use `eval`
   with a binding or give `class_eval` a string, which cannot be saved. The build lists those. Changing a file in `rubylib` has no effect
   otherwise, so change it in `src` and build.
-- The files of `prism` are in a DLL of their own, `boule.syntax.dll`, and those of RubyGems and Bundler in `boule.rubygems.dll`. Publishing makes no native
-  code for these two, which would be many times as large, so loading them takes longer.
+- The files of `prism` are in a DLL of their own, `boule.syntax.dll`, and those of RubyGems and Bundler in `boule.rubygems.dll`. The gems that count as installed are in `boule.bundled.dll`.
+  Publishing makes no native code for these three, which would be many times as large, so loading them takes longer.
 - More than half of the time for `puts 1` is .NET loading types. Generic types over tuples are the worst, because .NET has no precompiled code for
   them, so code that runs at every start should avoid them.
 - Precompiled code needs more calls than JIT-compiled code before it reaches its best tier.

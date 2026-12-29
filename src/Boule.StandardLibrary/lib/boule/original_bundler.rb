@@ -32,6 +32,21 @@ class Bundler::RubygemsIntegration
   end)
 end
 
+# `bundle exec` looks into the bundle's directory bin and then into PATH, where CRuby has the programs of the gems that it comes with. Those of Boule are not there,
+# but maybe the ones of a CRuby, which cannot use this bundle.
+Bundler.singleton_class.prepend(Module.new do
+  def which(executable)
+    program = File.join(RbConfig::CONFIG["rubylibprefix"], "bin", executable)
+    return super if !defined?(Bundler::CLI::Exec) || %w[gem bundle bundler].include?(executable) || executable.include?("/") || !File.file?(program)
+    in_bundle = find_executable(File.join(Bundler.bundle_path, "bin", executable)) and return in_bundle
+    # It runs in this process, like others that begin with the name of Ruby
+    Bundler::CLI::Exec.prepend(Module.new do
+      private define_method(:directly_loadable?) { |file| file == program || super(file) }
+    end)
+    program
+  end
+end)
+
 # Of a gem that has a variant with a C extension for CRuby and a general one, Boule needs the general one. Gemfile.lock gets both, so that CRuby can go
 # on using it. Bundler does the same for TruffleRuby, but by a list of names.
 module Bundler::GeneralVariant

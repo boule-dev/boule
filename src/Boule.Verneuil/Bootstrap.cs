@@ -72,7 +72,8 @@ public static class Bootstrap
 
     static readonly Lazy<Assembly> library = CompiledLibrary("boule.rubylib.dll"),
         syntax = CompiledLibrary("boule.syntax.dll"),
-        originalGems = CompiledLibrary("boule.rubygems.dll");
+        originalGems = CompiledLibrary("boule.rubygems.dll"),
+        bundledGems = CompiledLibrary("boule.bundled.dll");
 
     /// <summary>Whether a file of the library is in boule.syntax.dll. Native code for these is 10 times as large and few programs need them.</summary>
     public static bool InSyntaxLibrary(string file) =>
@@ -89,6 +90,7 @@ public static class Bootstrap
 
     static Lazy<Assembly> LibraryWith(string file) =>
         file.StartsWith(RT.OriginalGemsPrefix, StringComparison.Ordinal) ? originalGems
+        : file.StartsWith(RT.BundledGemsPrefix, StringComparison.Ordinal) ? bundledGems
         : InSyntaxLibrary(file) ? syntax
         : library;
 

@@ -439,8 +439,12 @@ sealed class RubyOptions
         return new[] { "RUBYPATH", "PATH" }
             .SelectMany(v => (Environment.GetEnvironmentVariable(v) ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
             .Select(d => Path.Combine(d, name))
+            .Append(ProgramOfBoule(name)) // CRuby installs its own into a directory of PATH
             .FirstOrDefault(File.Exists) ?? name;
     }
+
+    /// <summary>Where a program is that comes with Boule, such as gem or irb.</summary>
+    public static string ProgramOfBoule(string name) => Path.Combine(AppContext.BaseDirectory, "rubygems", "bin", name);
 
     /// <summary>
     /// Reads the options in the first line of a script, such as `#!/usr/bin/env ruby -w`. If that names another program, or with -x, the script

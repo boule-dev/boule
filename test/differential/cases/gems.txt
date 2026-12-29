@@ -132,3 +132,77 @@ p Bundler.definition.dependencies.map { |d| [d.name, d.groups, d.requirement.to_
 have = %w[date delegate did_you_mean digest english erb error_highlight etc fcntl fileutils find forwardable io-console io-nonblock io-wait ipaddr json net-http net-protocol open-uri open3 openssl optparse pp prettyprint psych
   prism resolv ruby2_keywords securerandom shellwords singleton stringio strscan syntax_suggest tempfile time timeout tmpdir tsort un uri weakref yaml zlib bigdecimal logger ostruct pstore fiddle]
 have.each { |n| puts "#{n} #{Gem::Specification.find_all_by_name(n).map(&:version).min}" }
+### gem_bundled_libraries
+# those that CRuby installs as gems, and Boule, too
+%w[abbrev base64 benchmark csv drb getoptlong irb matrix minitest mutex_m net-ftp net-imap net-pop net-smtp observer power_assert prime rake rdoc readline reline resolv-replace rexml rinda rss test-unit].each do |n|
+  spec = Gem::Specification.find_by_name(n)
+  puts "#{spec.full_name} #{spec.default_gem?} #{spec.executables} #{spec.runtime_dependencies.map(&:to_s)} #{File.directory?(File.join(spec.gem_dir, "lib"))}"
+end
+p Gem.loaded_specs.key?("csv"), require("csv"), Gem.loaded_specs["csv"].version.to_s, $LOADED_FEATURES.grep(/csv\.rb\z/).map { |f| f[%r{gems/csv.*}] }
+### gem_bundled_threads
+go = false
+libraries = %w[csv rexml/document matrix prime drb observer abbrev reline] * 3
+threads = libraries.map { |l| Thread.new { Thread.pass until go; require l; nil rescue "#{l}: #{$!.class} #{$!.message}" } }
+go = true
+p threads.map(&:value).compact
+### gem_bundled_csv
+require "csv"
+t = CSV.parse("name,n\nAda,1\n\"B, C\",2\n", headers: true, converters: :integer)
+p t.class, t.headers, t.map(&:to_h), t["n"].sum, t.to_csv, ["a,b", nil, 'c"d'].to_csv, "1;2".parse_csv(col_sep: ";")
+p CSV.generate { |c| c << [1, "x\ny"] }, (CSV.parse("a\"b,c") rescue [$!.class, $!.message])
+### gem_bundled_math
+require "matrix"; require "prime"
+p Matrix[[1, 2], [3, 4]].inverse, Matrix[[1, 2], [3, 4]].determinant, Vector[3, 4].norm, Prime.first(8), 360.prime_division, 97.prime?
+### gem_bundled_small
+require "abbrev"; require "base64"; require "observer"; require "mutex_m"; require "getoptlong"; require "benchmark"
+p Abbrev.abbrev(%w[car cone]), Base64.strict_encode64("Boule!?"), Base64.urlsafe_decode64("Pz8_"), Benchmark.realtime { }.class
+class Tick; include Observable; def go = (changed; notify_observers(:tick, 1)); end
+class Eye; def update(*a) = p(a); end
+Tick.new.tap { |t| t.add_observer(Eye.new) }.go
+p Object.new.extend(Mutex_m).mu_synchronize { 5 }
+ARGV.replace(%w[--size 3 -v rest])
+GetoptLong.new(["--size", "-s", GetoptLong::REQUIRED_ARGUMENT], ["--verbose", "-v", GetoptLong::NO_ARGUMENT]).each { |o, a| p [o, a] }
+p ARGV
+### gem_bundled_xml
+require "rexml/document"; require "rss"
+doc = REXML::Document.new("<a x='1'><b>t &amp; u</b><b/></a>")
+p doc.root.attributes["x"], doc.root.elements["b"].text, REXML::XPath.match(doc, "//b").size, (REXML::Document.new("<a>") rescue $!.class)
+doc.write(out = +"", 2); puts out
+feed = RSS::Maker.make("2.0") { |m| m.channel.title = "T"; m.channel.link = "http://x"; m.channel.description = "D"; m.items.new_item { |i| i.title = "one"; i.link = "http://x/1" } }
+puts feed.to_s; p RSS::Parser.parse(feed.to_s).items.map(&:title)
+### gem_bundled_drb
+require "drb"; require "rinda/tuplespace"
+server = DRb.start_service("druby://127.0.0.1:0", Rinda::TupleSpace.new)
+there = DRbObject.new_with_uri(server.uri)
+there.write([:sum, 2, 3]); p there.take([:sum, Integer, nil]), there.read_all([nil]), (there.nothing rescue $!.class)
+server.stop_service
+### gem_bundled_rdoc
+require "rdoc"; require "tmpdir"
+puts RDoc::Markup::ToHtml.new(RDoc::Options.new).convert("= Title\n\n* *one*\n* +two+\n"), RDoc::Markdown.parse("# A\n\n`b`").accept(RDoc::Markup::ToRdoc.new)
+Dir.mktmpdir do |d|
+  File.write("#{d}/a.rb", "# A class\nclass Pen\n  # Draws\n  def draw(x) = x\nend\n")
+  %w[aliki darkfish ri].each do |format|
+    RDoc::RDoc.new.document(["-q", "-f", format, "-o", "#{d}/#{format}", "#{d}/a.rb"])
+    puts Dir.glob("**/*", base: "#{d}/#{format}").reject { |x| x.end_with?(".gz") }.sort
+  end
+  puts File.read("#{d}/aliki/Pen.html").scan(/<[^>]+draw[^>]*>/)
+end
+### gem_bundled_tests
+require "minitest"; require "power_assert"; require "test/unit/assertions"
+include Test::Unit::Assertions
+begin; assert_equal([1, 2], [1, 3]); rescue Test::Unit::AssertionFailedError; puts $!.message; end
+class T < Minitest::Test; def test_a = assert_equal(1, 2); def test_b = assert(true); end
+r = T.new("test_a").run; p r.failures.map(&:message), T.new("test_b").run.passed?
+PowerAssert.start("a = 3; a.succ == 5", source_binding: binding) { } rescue p $!.class
+### gem_bundled_rake
+require "rake"; require "tmpdir"
+include Rake::DSL
+Dir.chdir(Dir.mktmpdir) do
+  File.write("a.c", ""); File.write("b.c", "")
+  rule(".o" => ".c") { |t| puts "cc #{t.source}"; touch t.name, verbose: false }
+  task(:default, [:who] => FileList["*.c"].ext("o")) { |t, args| puts "done #{args.who} #{t.prerequisites}" }
+  Rake::Task[:default].invoke("me"); p Rake::Task["a.o"].needed?, FileList["*.c"].pathmap("%n")
+end
+### gem_bundled_mail
+require "net/smtp"; require "net/imap"; require "net/pop"; require "net/ftp"; require "resolv-replace"; require "readline"; require "reline"
+p Net::IMAP::ResponseParser.new.parse("* 3 EXISTS\r\n").data, Net::IMAP.encode_utf7("\u00e9"), Net::SMTP.default_port, Net::POP3.default_port, Net::FTP.instance_method(:login).arity, Readline.equal?(Reline), Reline::Unicode.calculate_width("\u4e2da")

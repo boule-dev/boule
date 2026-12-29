@@ -218,7 +218,7 @@ public sealed class ProgramBuilder
                 && !OnlyForBoule.Contains(Path.GetFileNameWithoutExtension(part)))
                 files[$"{Home}/{part}"] = (file, null);
         }
-        foreach (var directory in new[] { "rubylib", "licenses" })
+        foreach (var directory in new[] { "rubylib", "bundled", "licenses" })
             AddAll(Path.Combine(Source, directory), $"{Home}/{directory}");
         if (project.Gemfile != null)
             AddAll(Path.Combine(scratch, "gems"), PackedGems.BesideProgram);

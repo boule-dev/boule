@@ -23,7 +23,7 @@ try
     string stamp = Stamp();
     if (File.Exists(stampFile) && File.ReadAllText(stampFile) == stamp)
         return 0;
-    if (gems.FirstOrDefault(g => g.Kind is not ("default" or "bundled" or "extra" or "tool")) is { } unknown)
+    if (gems.FirstOrDefault(g => g.Kind is not ("default" or "bundled" or "installed" or "extra" or "tool")) is { } unknown)
         throw new BadGemException($"{unknown.Name} is of an unknown kind: {unknown.Kind}");
     var packed = gems.Where(g => g.Sha256 != null).ToList();
     var missing = new ConcurrentDictionary<string, string>(); // and why
@@ -114,10 +114,15 @@ void Unpack(Gem gem)
     foreach (var (file, bytes) in files)
     {
         // also those of the libraries in directories named vendor
-        if (Regex.IsMatch(file, @"^(?!ext/)(.*/)?(LICEN[CS]E|COPYING|BSDL|LEGAL|MIT)\b[^/]*(?<!\.tt)$"))
+        if (Regex.IsMatch(file, @"^(?!ext/)(.*/)?(LICEN[CS]E|COPYING|BSDL|LEGAL|MIT|PSFL)\b[^/]*(?<!\.tt)$"))
             Write($"licenses/{gem.Name}/{file}", bytes);
         else if (gem.Kind == "tool")
             WriteRubyGems(file, bytes);
+        else if (gem.Kind == "installed")
+        {
+            if (Regex.IsMatch(file, "^(lib|exe)/") && !(file.StartsWith("lib/") && without?.IsMatch(file[4..]) == true) || gem.Programs?.Any(p => file == "bin/" + p) == true)
+                Write($"bundled/gems/{gem.Name}-{gem.Version}/{file}", bytes);
+        }
         else if (file.StartsWith("lib/") && Path.GetExtension(file) is ".rb" or ".conf" && without?.IsMatch(file[4..]) != true)
             Write("rubylib/" + file[4..], bytes);
     }
@@ -147,7 +152,7 @@ void Write(string file, byte[] bytes)
 // what lib/boule/own_gems.rb has to know
 void WriteList(Gem[] gems)
 {
-    string versions = string.Join(", ", gems.Where(g => g.Kind != "tool").Select(g => $"\"{g.Name}\" => \"{g.Version}\""));
+    string versions = string.Join(", ", gems.Where(g => g.Kind is not ("tool" or "installed")).Select(g => $"\"{g.Name}\" => \"{g.Version}\""));
     string bundled = string.Join(" ", gems.Where(g => g.Kind == "bundled").Select(g => g.Name));
     Write("rubylib/boule/gem_versions.rb", Encoding.UTF8.GetBytes(
         $"# made by the build from eng/gems/gems.json\nmodule Boule\n  GEM_VERSIONS = {{ {versions} }}.freeze\n  BUNDLED_GEMS = %w[{bundled}].freeze\nend\n"));
@@ -178,7 +183,7 @@ static SortedDictionary<string, byte[]> Files(string gem)
 }
 
 /// <summary>A line of gems.json; docs/architecture.md describes it.</summary>
-record Gem(string Name, string Version, string Kind, string Sha256, string Without)
+record Gem(string Name, string Version, string Kind, string Sha256, string Without, string[] Programs)
 {
     public string File => $"{Name}-{Version}.gem";
 }

@@ -7,7 +7,11 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 
 `boule gem` and `boule bundle` are CRuby's RubyGems and Bundler, also for signed gems.
 
-- Boule does not come with RDoc, so `boule gem install` makes no documents unless `--document` asks for them.
+- `boule gem install` makes no documents unless `--document` asks for them, because that takes many times as long as installing.
+- Boule comes with these gems of CRuby 4.0.10, in the same versions, and as there they count as installed: `abbrev`, `base64`, `benchmark`, `csv`, `drb`, `getoptlong`, `irb`, `matrix`, `minitest`, `mutex_m`, `net-ftp`, `net-imap`,
+  `net-pop`, `net-smtp`, `observer`, `power_assert`, `prime`, `rake`, `rdoc`, `readline`, `reline`, `resolv-replace`, `rexml`, `rinda`, `rss`, `test-unit`. `boule irb` starts irb, and `boule -S rake` the programs of the others: `rake`, `rdoc`, `ri`,
+  `minitest`, `test-unit`. Under Bundler, `boule bundle exec` finds them, too. A newer version that Boule has installed goes first, but not one of a CRuby.
+- Not included, because they have C files or need a gem with some: `debug`, `nkf`, `racc`, `rbs`, `repl_type_completor`, `syslog`, `typeprof`, `win32ole`.
 - In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does.
 - **Variants for a platform.** If a gem is installed both without a platform and for this one, the first is taken, since the second contains a C extension for CRuby. `boule gem install` and `boule bundle install` also choose the
   general variant if the one for this platform is for CRuby, which they see by an upper limit of its `required_ruby_version`; those with a program or a C library, such as `tailwindcss-ruby`, have none. Bundler adds
@@ -17,7 +21,7 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 
 - `Gem` and `Bundler` are smaller and have what programs use while they run, except after `require "bundler/inline"`.
 - `bundler/setup` needs a `Gemfile.lock` that fits the `Gemfile`, and does not resolve anything itself. It does not set `RUBYOPT`, so another Ruby program that yours starts has to require `bundler/setup` itself.
-- In a .NET program that embeds Ruby, `require` alone does not look for gems; `gem` and `bundler/setup` do.
+- In a .NET program that embeds Ruby, `require` alone only finds the gems that come with Boule; `gem` and `bundler/setup` look for installed ones.
 - `power_assert` works from version 3.0 on, and so `test-unit` shows the values in a failing `assert { a.size == b }`. Values are only known in blocks of methods named `assert` and `is_asserted_by`;
   for others the message is the code alone. The operator of `a.b += 1` has no value. Older versions are a LoadError, and `test-unit` then says `<false> is not true.`
 - `debug` cannot work, because it needs `RubyVM::InstructionSequence`.

@@ -44,10 +44,10 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
     # not the packages of an earlier build with this version, and no gems of this user
     env = {**os.environ, "NUGET_PACKAGES": str(root / "nuget"), "GEM_HOME": str(root / "gems"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_CLI_UI_LANGUAGE": "en"}
 
-    def check(name, expected, *command, within=".", status=0):
+    def check(name, expected, *command, within=".", status=0, input=None):
         """The output has to be `expected`, or to match it if that is a pattern."""
         global failed
-        r = subprocess.run([str(c) for c in command], cwd=root / within, env=env, capture_output=True, encoding="utf8", errors="replace")
+        r = subprocess.run([str(c) for c in command], cwd=root / within, env=env, capture_output=True, encoding="utf8", errors="replace", input=input)
         output = r.stdout + r.stderr
         ok = r.returncode == status and (expected.search(output) if isinstance(expected, re.Pattern) else output == expected)
         failed += not ok
@@ -62,6 +62,8 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
         check("  connections", "refused\n", boule, "net.rb")
         check("  installs a gem from rubygems.org", re.compile("1 gem installed"), boule, "gem", "install", "rainbow", "--version", "3.1.1", "--no-document")
         check("  and uses it", '"\\e[31mred\\e[0m"\n', boule, "-r", "rainbow", "-e", 'Rainbow.enabled = true; p Rainbow("red").red')
+        check("  the gems that come along", '[["1", "2"]]\n3\n', boule, "-e", 'require "csv"; require "matrix"; p CSV.parse("1,2"), Matrix[[3]].det')
+        check("  irb", re.compile(r"^6\n", re.M), boule, "irb", "-f", input="p 2 * 3\n")
         check("  makes a gem", re.compile("Successfully built RubyGem"), boule, "gem", "build", "hey.gemspec", within="gem")
         check("  installs it", re.compile("1 gem installed"), boule, "gem", "install", "--local", "hey-1.gem", within="gem")
         check("  and finds it", "hey\n", boule, "-r", "hey", "-e", "puts HEY")

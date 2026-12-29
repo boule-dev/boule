@@ -9,18 +9,26 @@
     </PropertyGroup>
     <ItemGroup>
       <RubyFile Include="$(RubyFiles)lib/**/*.rb;$(RubyFiles)cruby/**/*.rb;$(MSBuildThisFileDirectory)artifacts/gems/files/rubylib/**/*.rb" />
+      <BundledFile Include="$(RubyFiles)bundled/**/*;$(MSBuildThisFileDirectory)artifacts/gems/files/bundled/**/*" />
     </ItemGroup>
   </Target>
   <Target Name="DeleteOldRubyFiles" AfterTargets="CopyFilesToOutputDirectory" DependsOnTargets="FindRubyFiles" Condition="Exists('$(OutDir)rubylib')">
     <ItemGroup>
       <OldRubyFile Include="$(OutDir)rubylib/**/*.rb" Exclude="@(RubyFile->'$(OutDir)rubylib/%(RecursiveDir)%(Filename)%(Extension)')" />
     </ItemGroup>
+    <ItemGroup>
+      <OldBundledFile Include="$(OutDir)bundled/**/*" Exclude="@(BundledFile->'$(OutDir)bundled/%(RecursiveDir)%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <Delete Files="@(OldBundledFile);$(OutDir)boule.bundled.dll" Condition="'@(OldBundledFile)'!=''" />
     <!-- the compiled files, which have the old ones, too, are made again -->
     <Delete Files="@(OldRubyFile);$(OutDir)boule.rubylib.dll;$(OutDir)boule.syntax.dll" Condition="'@(OldRubyFile)'!=''" />
   </Target>
   <Target Name="DeleteOldPublishedRubyFiles" AfterTargets="Publish" DependsOnTargets="FindRubyFiles" Condition="Exists('$(PublishDir)rubylib')">
     <ItemGroup>
       <OldPublishedRubyFile Include="$(PublishDir)rubylib/**/*.rb" Exclude="@(RubyFile->'$(PublishDir)rubylib/%(RecursiveDir)%(Filename)%(Extension)')" />
+    </ItemGroup>
+    <ItemGroup>
+      <OldPublishedRubyFile Include="$(PublishDir)bundled/**/*" Exclude="@(BundledFile->'$(PublishDir)bundled/%(RecursiveDir)%(Filename)%(Extension)')" />
     </ItemGroup>
     <Delete Files="@(OldPublishedRubyFile)" />
   </Target>
