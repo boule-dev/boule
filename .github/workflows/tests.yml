@@ -1,0 +1,62 @@
+# Tests each pull request, and main after a merge: the differential tests against CRuby and those of .NET interop. The complete ruby/spec and the packages are not part of it.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  # neither runs while the repository is private, where machines cost something
+  differential:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container:
+      # the reference Ruby. The image also has a C compiler and Python
+      image: ruby:4.0.10-trixie@sha256:cac7ef0b451e3e19621bc7991f8dd0dd045f4ee57fe208ffbd2e23a9cfc38d49
+      # ends the processes that tests leave behind
+      options: --init
+    env:
+      # the image has no ICU, which the .NET SDK wants otherwise
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: 1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Get the time zones with old names
+        run: apt-get update && apt-get install -y --no-install-recommends tzdata-legacy
+      - name: Build
+        run: eng/build-prism.sh && eng/build-rbs.sh && dotnet build Boule.slnx -c Release
+      - name: Compare with CRuby
+        run: python3 test/differential/run.py --again
+
+  hosting:
+    if: ${{ !github.event.repository.private }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - name: Build the parsers
+        run: eng/build-prism.sh && eng/build-rbs.sh
+      - name: Test .NET interop
+        run: dotnet test test/hosting -c Release

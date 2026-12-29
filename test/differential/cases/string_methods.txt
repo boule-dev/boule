@@ -39,9 +39,9 @@ e { [Pro.new].map(&:pub) }; e { Pro.new.t }; e { Pro.new.u }; e { :pro.to_proc.c
 e { "a".upto("c").size }; e { "a".upto(1) {} }; e { "1".upto("3").map(&:encoding) }; e { "a".encode("EUC-JP").upto("b".encode("EUC-JP")).map(&:encoding) }; e { ("a".."c").step(2).to_a }; e { "\u07ff".succ }; e { "\u9995".succ }
 class SubS < String; end; e { SubS.new("a").upto("c").map(&:class) }; e { SubS.new("aa").upto("ac").map(&:class) }; e { SubS.new("a").upto("c") {}.class }
 e { ("a".."zz").include?("b!") }; e { ("a".."\u9995").include?("b") }; e { ("a".."c").include?("bb") }; e { ("a".."c") === "bb" }
-# crypt
+# crypt. What it makes of characters that do not belong in a salt depends on the system
 e { "secret".crypt("ab") }; e { "".crypt("aA") }; e { "mypassword".crypt("a./") }; e { "L_ongerthan8".crypt("zz") }; e { "a\0b".crypt("ab") }; e { "a".crypt("a") }; e { "a".crypt("a\0") }; e { "a".crypt("") }; e { "a".crypt(1) }; e { "a".crypt(Late.new("aa")) }; e { SubS.new("a").crypt("aa").class }; e { "a".crypt("aa").encoding }; e { "あいう".crypt("x/") }; e { "a".crypt(SubS.new("ab")).class }
-e { "secret".crypt("_J9..rasm") }; e { "a".crypt("**") }; e { "a".crypt("a:") }; e { "a".crypt("\xff\xff") }; e { "a".crypt("ab".encode("UTF-16LE")) }
+e { "secret".crypt("_J9..rasm") }; e { "a".crypt("ab".encode("UTF-16LE")) }
 # interpolation
 class Integer; def to_s(*) = "I"; end; e { "#{1}" }; e { "#{1}x#{2**70}" }; class Float; def to_s = "F"; end; e { "#{1.5}" }; class Symbol; def to_s = "S"; end; e { "#{:a}" }; class NilClass; def to_s = "N"; end; e { "a#{nil}" }; class TrueClass; def to_s = 5; end; e { "#{true}"[0, 7] }; class String; def to_s = "Q"; end; e { "#{"z"}" }
 

@@ -22,6 +22,8 @@ python3 test/spec/run.py --spec /path/to/ruby/spec core/range  # the part of rub
 dotnet test test/hosting -c Release                            # .NET interop, needs no Ruby
 ```
 
+The first (all snippets) and the last also run on GitHub for each pull request.
+
 - **Tests**: a snippet for each change that a Ruby program can see, in the file for its subject in `test/differential/cases/`
 - **Examples**: a new feature that people use directly gets one in `examples/`, with its output in `test/examples/<name>.txt`
 - **docs/status.md and docs/status/** are updated from time to time in one go. Say in the pull request what should change there

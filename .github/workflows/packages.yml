@@ -70,7 +70,7 @@ jobs:
           compression-level: 0
           retention-days: 3
 
-  # not while the repository is private, where these machines cost more. Windows is missing: packages.py has not been tried there
+  # not while the repository is private, where these machines cost more
   test:
     needs: pack
     if: ${{ !github.event.repository.private }}
@@ -94,10 +94,36 @@ jobs:
       - name: Test the packages
         run: python3 test/library/packages.py
 
+  # packages.py needs signals, `chmod` and the like, so Windows has a smaller test
+  windows:
+    needs: pack
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: artifacts/packages
+      - name: Test the packages
+        run: python test/library/packages_smoke.py
+        env:
+          PYTHONUTF8: 1 # otherwise a message with other characters ends the test with an error of its own
+
   # with a key for one hour that nuget.org gives to this workflow of this repository (Trusted Publishing), so there is none to keep
   publish:
-    needs: [pack, test]
-    if: ${{ !cancelled() && inputs.publish != '' && github.ref == 'refs/heads/main' && !github.event.repository.private && needs.pack.result == 'success' && needs.test.result == 'success' }}
+    needs: [pack, test, windows]
+    if: ${{ !cancelled() && inputs.publish != '' && github.ref == 'refs/heads/main' && !github.event.repository.private && needs.pack.result == 'success' && needs.test.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # it waits here until a reviewer of this environment approves. nuget.org gives no key without the environment
