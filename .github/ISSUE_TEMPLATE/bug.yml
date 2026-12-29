@@ -1,0 +1,41 @@
+name: Bug
+description: A program does something else than in CRuby, crashes, or cannot be built
+body:
+  - type: textarea
+    id: program
+    attributes:
+      label: Program
+      description: The shortest program that shows it, and the command that you ran. For .NET projects also the project file.
+      render: ruby
+    validations:
+      required: true
+  - type: textarea
+    id: boule
+    attributes:
+      label: What happens in Boule
+      description: The whole output, with the backtrace.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: cruby
+    attributes:
+      label: What should happen
+      description: Best the output of CRuby 4.0, if you have it.
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: Version
+      description: What `boule -v` prints, or the version of the package.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Ubuntu 24.04, x64
+    validations:
+      required: true

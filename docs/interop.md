@@ -14,7 +14,7 @@ First version; the public API may still change. Runnable examples:
 
 ## Ruby from C#
 
-Reference `src/Boule.Hosting`. The public API is the namespace `Boule`. Types in `Boule.Runtime` and `Boule.Verneuil` are
+Add the package `Boule` (`dotnet add package Boule --prerelease`), or reference `src/Boule.Hosting` in a clone of this repository. The public API is the namespace `Boule`. Types in `Boule.Runtime` and `Boule.Verneuil` are
 public only because compiled Ruby needs them; they are not part of the API and change without notice.
 
 ```csharp

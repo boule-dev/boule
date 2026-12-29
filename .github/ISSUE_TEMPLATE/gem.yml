@@ -1,0 +1,43 @@
+name: Gem that does not work
+description: A gem cannot be installed or loaded, or behaves differently
+body:
+  - type: markdown
+    attributes:
+      value: "[docs/gems.md](https://github.com/boule-dev/boule/blob/main/docs/gems.md) lists the limits."
+  - type: input
+    id: gem
+    attributes:
+      label: Gem and version
+      placeholder: nokogiri 1.19.0
+    validations:
+      required: true
+  - type: textarea
+    id: program
+    attributes:
+      label: How to see it
+      description: The commands, and a short program if the gem can be installed.
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The whole output. For a C extension also the end of the file `mkmf.log` or `gem_make.out` that the message names.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Boule
+      description: What `boule -v` prints.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Ubuntu 24.04, x64
+    validations:
+      required: true
