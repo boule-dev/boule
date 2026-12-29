@@ -47,6 +47,7 @@ public class RactorTests
         Assert.False(typeof(Size).IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute), false));
         Check("[false, false]", size + "[size.frozen?, Ractor.shareable?(size)]");
         Check("[9, 1]", size + "[Ractor.new(size) { |x| x.Width = 9; x.Width }.value, size.Width]");
+        Check("[1, Ractor::MovedError]", size + "r = Ractor.new { Ractor.receive.Width }; r.send(size, move: true); [r.value, (size.Width rescue $!.class)]");
     }
 
     [Theory]
@@ -57,6 +58,7 @@ public class RactorTests
     public void Others_are_refused(string value)
     {
         Fails("Ractor::Error", "can not copy", $"Ractor.new({value}) {{ }}");
+        Fails("Ractor::Error", "can not move", $"Ractor::Port.new.send({value}, move: true)");
         Check("false", $"Ractor.shareable?({value}.freeze)");
     }
 
@@ -113,6 +115,10 @@ public class RactorTests
         Fails("TypeError", "wrong argument type Integer (expected Ractor::Port)", "Ractor.new {}.monitor(1)");
         Fails("TypeError", "wrong argument type NilClass (expected Ractor::Port)", "Ractor.new {}.unmonitor(nil)");
     }
+
+    [Fact]
+    public void An_object_that_a_message_has_twice_moves_once() =>
+        Check("[[\"a\", \"a\"], true]", "s = +'a'; port = Ractor::Port.new; port.send([s, s], move: true); all = port.receive; [all, all[0].equal?(all[1])]");
 
     [Fact]
     public void Elements_of_a_Set_are_copied() =>

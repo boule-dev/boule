@@ -76,4 +76,12 @@ t { r.close; [T.closed(r), T.closed(w)] }
 t { T.check_file(r, 1) }
 
 t { [T.keep(5), T.keep(6), Thread.new { T.keep(7) }.value, T.keep(0)] }
+t { T.keep(1); [Ractor.new { [T.keep(2), T.keep(3)] }.value, T.keep(0)] }
+t { [T.keep_value(nil), T.keep_value("a"), Ractor.new { T.keep_value([1]) }.value, T.keep_value(0)] }
+t do
+  8.times { Ractor.new { T.keep_until_freed }.join }
+  50.times { T.locals_freed_now >= 4 ? break : [GC.start, sleep(0.01)] }
+  T.locals_freed_now >= 4
+end
+t { v = ["a".dup, 1.5]; a, b, c = T.make_shareable(v); [a, b, b.frozen?, b[0].frozen?, c.equal?(v), v[0].frozen?, T.make_shareable(v)[0]] }
 t { T.make(5000); GC.start; T.make(5000); GC.start; T.frees_in_gc }

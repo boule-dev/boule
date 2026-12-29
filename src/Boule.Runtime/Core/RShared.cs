@@ -15,6 +15,30 @@ namespace Boule.Runtime;
 /// </summary>
 public abstract class RShared(RClass c) : RBasic(c)
 {
+    /// <summary>
+    /// The version of an object whose contents have moved to another Ractor. It looks as if a thread would change it forever, so whoever wants to read or
+    /// change it comes to Patience.Once, and only that has to know.
+    /// </summary>
+    const int Moved = -1;
+
+    /// <summary>A new object with the contents of this one, which is useless from then on. Needs RT.Threads.</summary>
+    internal RShared MoveOut()
+    {
+        using (Hold())
+        {
+            var now = (RShared)MemberwiseClone();
+            now.ForgetId();
+            now.version = 0;
+            Class = RT.CMovedObject;
+            Frozen = false; // else reading would not look at the version
+            Forget();
+            version = Moved;
+            return now;
+        }
+    }
+
+    protected abstract void Forget();
+
     int version; // odd while a thread is changing the contents. Stays 0 as long as there is one thread
 
     public readonly ref struct Holder
@@ -31,7 +55,7 @@ public abstract class RShared(RClass c) : RBasic(c)
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         public void Dispose()
         {
-            if (held != null)
+            if (held != null && held.version != Moved)
                 Volatile.Write(ref held.version, next);
         }
     }
@@ -76,6 +100,8 @@ public abstract class RShared(RClass c) : RBasic(c)
         /// <summary>Another thread is changing it. Almost all changes take some nanoseconds, so yielding at once, as SpinWait does, would let others go first forever.</summary>
         public void Once(RShared what)
         {
+            if (what.version == Moved)
+                throw RT.NoConversionOfMoved(what);
             Again(what);
             Rest();
         }

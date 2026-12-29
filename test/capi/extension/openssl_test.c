@@ -77,6 +77,26 @@ static VALUE keep(VALUE self, VALUE n)
   return LONG2NUM((long)before);
 }
 
+static rb_ractor_local_key_t kept_value;
+static VALUE keep_value(VALUE self, VALUE v)
+{
+  VALUE before = Qundef;
+  bool had = rb_ractor_local_storage_value_lookup(kept_value, &before);
+  rb_ractor_local_storage_value_set(kept_value, v);
+  return rb_ary_new_from_args(3, RBOOL(had), had ? before : Qnil, rb_ractor_local_storage_value(kept_value));
+}
+static int locals_freed;
+static void free_local(void *p) { locals_freed++; }
+static const struct rb_ractor_local_storage_type freed_type = {0, free_local};
+static rb_ractor_local_key_t kept_until_freed;
+static VALUE keep_until_freed(VALUE self) { rb_ractor_local_storage_ptr_set(kept_until_freed, (void *)8); return Qnil; }
+static VALUE locals_freed_now(VALUE self) { return INT2NUM(locals_freed); }
+static VALUE make_shareable(VALUE self, VALUE v)
+{
+  VALUE was = RBOOL(rb_ractor_shareable_p(v)), copy = rb_ractor_make_shareable_copy(v);
+  return rb_ary_new_from_args(3, was, copy, rb_ractor_make_shareable(v));
+}
+
 static int freed, in_gc;
 static void free_it(void *p) { freed++; in_gc += rb_during_gc() != 0; }
 static const rb_data_type_t type = {"freed", {0, free_it}, 0, 0, RUBY_TYPED_FREE_IMMEDIATELY};
@@ -89,14 +109,18 @@ static VALUE frees_in_gc(VALUE self) { return rb_ary_new_from_args(3, RBOOL(free
 
 void Init_openssl_test(void)
 {
+  rb_ext_ractor_safe(true);
   VALUE m = rb_define_module("OpensslTest");
 #define F(name, n) rb_define_module_function(m, #name, name, n);
   F(integer_pack, 5) F(superclass, 1) F(instance_of, 2) F(call_public, 3) F(pass_block, 1) F(set_default, 2) F(verbose, 0) F(drop, 2) F(resurrect, 1)
   F(locked, 1) F(lock, 1) F(unlock, 1) F(check_file, 2) F(closed, 1) F(timeout, 1) F(maybe_wait, 4) F(maybe_wait_for, 3) F(keep, 1) F(make, 1) F(frees_in_gc, 0)
+  F(keep_value, 1) F(keep_until_freed, 0) F(locals_freed_now, 0) F(make_shareable, 1)
   VALUE error = rb_define_class_under(m, "Error", rb_eStandardError);
   rb_define_method(error, "detailed_message", detailed, -1);
   rb_attr(error, rb_intern("both"), 1, 1, Qfalse);
   rb_attr(error, rb_intern("only_read"), 1, 0, Qfalse);
   rb_define_method(error, "absent", rb_f_notimplement, 2);
   kept = rb_ractor_local_storage_ptr_newkey(&kept_type);
+  kept_until_freed = rb_ractor_local_storage_ptr_newkey(&freed_type);
+  kept_value = rb_ractor_local_storage_value_newkey();
 }

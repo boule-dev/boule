@@ -23,6 +23,9 @@ public sealed class RString : RShared
 
     public int L { get; private set; }
 
+    /// <summary>Its contents belong to another one now.</summary>
+    protected override void Forget() => (B, L) = ([], 0);
+
     /// <summary>
     /// A match or a settled string still refers to this buffer. Appending is fine, because they know their own length, and so is taking
     /// a new buffer. Changing bytes in place is not.

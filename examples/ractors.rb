@@ -1,4 +1,4 @@
-# Ractors: blocks that run at the same time and share nothing that can change. What one sends to another is copied, or cannot change.
+# Ractors: blocks that run at the same time and share nothing that can change. What one sends to another is copied, moved, or cannot change.
 # In CRuby this is the way to use several cores. In Boule Threads do that, too, and Ractors keep them from getting into each other's way.
 Warning[:experimental] = false # Ruby itself still calls them that
 
@@ -38,6 +38,16 @@ list = ["tea"]
 answer << list
 list << "coffee"
 p answer.receive, list
+
+# or it moves, without a copy, and the sender cannot use it any more
+text = "a long text " * 1000
+answer.send(text, move: true)
+puts "#{answer.receive.size} characters"
+begin
+  text.size
+rescue Ractor::MovedError => e
+  puts e.message
+end
 
 # What never changes is not copied. make_shareable freezes an object with all that is in it.
 prices = Ractor.make_shareable({ "tea" => 3, "coffee" => 4 })

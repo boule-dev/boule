@@ -6,6 +6,8 @@ closed with 75
 tortoise was first
 ["tea"]
 ["tea", "coffee"]
+12000 characters
+can not send any methods to a moved object
 true
 {"tea" => 2, "coffee" => 3}
 ArgumentError: invalid value for Integer(): "ten"

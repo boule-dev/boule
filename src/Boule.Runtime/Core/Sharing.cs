@@ -30,7 +30,7 @@ static class Sharing
     }
 
     static bool IsAlways(RBasic o) =>
-        o is RClass or RSymbol or RBig or RactorObj or PortObj or REnc || o == NilO || o == TrueO || o == FalseO || o == FloatTag;
+        o is RClass or RSymbol or RBig or RactorObj or PortObj or REnc || o == NilO || o == TrueO || o == FalseO || o == FloatTag || CMovedObject is { } moved && o.Class == moved;
 
     static bool IsShareable(Value v, HashSet<object> seen)
     {

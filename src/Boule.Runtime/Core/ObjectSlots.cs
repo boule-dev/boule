@@ -101,6 +101,14 @@ public partial class RObject
         return ref Outside(i);
     }
 
+    /// <summary>For an object that was moved: another one has all its variables now, and also MoreSlots itself.</summary>
+    internal void ForgetSlots()
+    {
+        more = null;
+        for (int i = Math.Min(Inside, Shape.Slots) - 1; i >= 0; i--)
+            Slot(i) = default;
+    }
+
     ref Slot Outside(int i)
     {
         if (more == null)

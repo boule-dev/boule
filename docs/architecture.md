@@ -147,6 +147,8 @@ Constants, global variables and class variables are not checked, unlike in CRuby
 - **Copies** (`Messages.Copy`) are made with `clone`, and then all that they hold is replaced by copies. What Boule cannot copy with all of its state raises an error (`CanCopy`), where CRuby gives an object that does not work.
 - **Messages** wait in the ports. `RactorObj.Wait` looks at several ports at once, and uses `ThreadObj.Park` like all code that waits, so `Thread#raise` and `Timeout` work. As in CRuby, it is never taken for a deadlock, because the block of a `trap` can send a message.
   A Ractor is also the lock of its ports, monitors and end. `value` hands on the object itself, which is safe because only one Ractor can get it.
+- **Moving** makes a new object with the contents of the old one, in a time that does not depend on the length of a String, or of an Array whose elements can be shared. The old one becomes a `Ractor::MovedObject`, but C# still sees an `RArray`, for example. `RShared.MoveOut` leaves its
+  version odd forever, as if a thread were changing it. So all that reads or changes it ends up in `Patience.Once`, which raises the error, and the fast ways do not have to know about it.
 - **Objects of .NET** have their rule in `NetSharing`, see [interop.md](interop.md#ractors).
 
 ## Methods and blocks
