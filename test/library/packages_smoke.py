@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A small test of the packages in artifacts/packages that runs on every system, also on Windows, where packages.py does not:
-the command is installed, runs programs and installs a gem, and C# uses Ruby through the packages Boule and Boule.Sdk."""
+the command is installed, runs programs and installs gems, and C# uses Ruby through the packages Boule and Boule.Sdk."""
 import os
 import pathlib
 import re
@@ -19,6 +19,9 @@ FILES = {
     'p Digest::SHA256.hexdigest("a")[0, 8], YAML.load("a: [1, 2]"), Zlib.inflate(Zlib.deflate("text"))\n'
     'p Open3.capture2e("dotnet", "--version")[1].success?, 4.times.map { |i| Thread.new { i * i } }.sum(&:value)\n',
     "end.rb": 'at_exit { puts "bye" }\ntrap("INT") { }\np `echo hi`.strip, Signal.list["INT"], system(RbConfig.ruby, "-e", "exit 3"), $?.exitstatus\nabort "gone"\n',
+    # a server far away does not answer at once, and nobody listens at the port of one that is closed
+    "net.rb": 'require "socket"\nserver = TCPServer.new("127.0.0.1", 0)\nport = server.addr[1]\nTCPSocket.open("127.0.0.1", port) { |s| s.setsockopt(:TCP, :NODELAY, 1) }\n'
+    'server.close\nbegin\n  TCPSocket.new("127.0.0.1", port)\n  puts "connected"\nrescue Errno::ECONNREFUSED\n  puts "refused"\nend\n',
     "gem/hey.gemspec": 'Gem::Specification.new { |s| s.name = "hey"; s.version = "1"; s.summary = "x"; s.authors = ["x"]; s.files = ["lib/hey.rb"] }\n',
     "gem/lib/hey.rb": 'HEY = "hey"\n',
     "greeter/Greeter.rbproj": f'<Project Sdk="Boule.Sdk/{VERSION}"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>',
@@ -56,6 +59,9 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
         check("  runs a program", f'["{VERSION}",["a b","c"]]\n', boule, "tool.rb", "a b", "c")
         check("  the standard library, files and processes", '["a", "b"]\n"ca978112"\n{"a" => [1, 2]}\n"text"\ntrue\n14\n', boule, "std.rb")
         check("  other programs, signals and how it ends", '"hi"\n2\nfalse\n3\nbye\ngone\n', boule, "end.rb", status=1)
+        check("  connections", "refused\n", boule, "net.rb")
+        check("  installs a gem from rubygems.org", re.compile("1 gem installed"), boule, "gem", "install", "rainbow", "--version", "3.1.1", "--no-document")
+        check("  and uses it", '"\\e[31mred\\e[0m"\n', boule, "-r", "rainbow", "-e", 'Rainbow.enabled = true; p Rainbow("red").red')
         check("  makes a gem", re.compile("Successfully built RubyGem"), boule, "gem", "build", "hey.gemspec", within="gem")
         check("  installs it", re.compile("1 gem installed"), boule, "gem", "install", "--local", "hey-1.gem", within="gem")
         check("  and finds it", "hey\n", boule, "-r", "hey", "-e", "puts HEY")

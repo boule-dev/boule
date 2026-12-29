@@ -463,7 +463,7 @@ static unsafe partial class Sockets
                     return failure;
                 var files = new UnixStream.Waiting[begun.Count + 1];
                 for (int i = 0; i < begun.Count; i++)
-                    files[i] = new() { File = (int)begun[i].Net.Handle, Events = UnixStream.Writable };
+                    files[i] = new() { File = windows ? WindowsCalls.WithoutDescriptor(begun[i].Net) : (int)begun[i].Net.Handle, Events = UnixStream.Writable };
                 bool more = next < goals.Length && nextStart != ThreadObj.Never && (end == ThreadObj.Never || nextStart < end);
                 if (UnixStream.Await(files, more ? nextStart : end) == 0)
                 {

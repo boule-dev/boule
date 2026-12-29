@@ -167,6 +167,17 @@ static unsafe class WindowsCalls
 
     public static bool IsPipe(int file) => KindOf(file) == Pipes;
 
+    /// <summary>For Poll: a socket that has no descriptor. Those are never negative, and a number like the handle's own would be that of another file.</summary>
+    public static int WithoutDescriptor(Socket socket) => ~(int)socket.Handle;
+
+    /// <summary>The socket for one of the numbers that Poll takes, or -1 if it is something else.</summary>
+    static nint SocketHandleOf(int file) =>
+        file < Nothing ? ~file
+        : SocketOf(file) is { } socket ? socket.Handle
+        : Nothing;
+
+    const int Nothing = -1;
+
     public static Socket SocketOf(int file) => file is < 0 or >= Room ? null : Volatile.Read(ref sockets[file]);
 
     // ---- opening and closing
@@ -473,9 +484,9 @@ static unsafe class WindowsCalls
             foreach (ref var file in files)
             {
                 file.Seen = 0;
-                if (file.File < 0)
+                if (file.File == Nothing)
                     continue;
-                if (SocketOf(file.File) != null)
+                if (SocketHandleOf(file.File) != Nothing)
                 {
                     net = true;
                     continue;
@@ -553,10 +564,10 @@ static unsafe class WindowsCalls
         {
             int count = 0;
             foreach (ref var file in files)
-                if (SocketOf(file.File) is { } socket)
+                if (SocketHandleOf(file.File) is not Nothing and var socket)
                     asked[count++] = new()
                     {
-                        Socket = socket.Handle,
+                        Socket = socket,
                         Events = (short)(((file.Events & UnixStream.Readable) != 0 ? readable : 0) | ((file.Events & UnixStream.Writable) != 0 ? writable : 0)),
                     };
             fixed (Polled* first = asked)
@@ -566,7 +577,7 @@ static unsafe class WindowsCalls
                 next = 0;
             foreach (ref var file in files)
             {
-                if (next == count || SocketOf(file.File) == null)
+                if (next == count || SocketHandleOf(file.File) == Nothing)
                     continue;
                 short seen = asked[next++].Seen;
                 if (seen == 0 && (file.Events & UnixStream.Writable) != 0 && HasFailed(asked[next - 1].Socket))
