@@ -42,7 +42,7 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text, encoding="utf8")
     # not the packages of an earlier build with this version, and no gems of this user
-    env = {**os.environ, "NUGET_PACKAGES": str(root / "nuget"), "GEM_HOME": str(root / "gems"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+    env = {**os.environ, "NUGET_PACKAGES": str(root / "nuget"), "GEM_HOME": str(root / "gems"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_CLI_UI_LANGUAGE": "en"}
 
     def check(name, expected, *command, within=".", status=0):
         """The output has to be `expected`, or to match it if that is a pattern."""

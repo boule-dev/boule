@@ -112,8 +112,8 @@ string s = Greeter.Greet("Bob");
 bool open = Greeter.Open(8) || Greeter.Open();
 ```
 
-The packages are not published yet. `eng/pack.sh` builds them into `artifacts/packages`, for the platform of the machine; add that directory as a package source in
-a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usual.
+The packages `Boule` and `Boule.Sdk` come from nuget.org. To use your own build of them, `eng/pack.sh` makes them in `artifacts/packages`, for the platform of the machine;
+add that directory as a package source in a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usual.
 
 ### Programs
 
@@ -132,7 +132,8 @@ With `<OutputType>Exe</OutputType>` a Ruby project becomes a program, which need
 </Project>
 ```
 
-`dotnet run -- arguments` runs it, and `dotnet publish -r linux-x64 --self-contained` makes a directory for machines without .NET. Copy the whole directory. With `-r`, Boule and
+`dotnet run -- arguments` runs it, and `dotnet publish -r linux-x64 --self-contained` makes a directory for machines without .NET. Copy the whole directory.
+Without `--self-contained` the directory is smaller, but .NET 11 has to be installed where the program runs. With `-r`, Boule and
 the program are also compiled to native code, which halves the time to start (`-p:PublishReadyToRun=false` turns that off). That includes the standard library, which makes the program about 70 MB
 larger; `<PublishReadyToRunRubyLibrary>false</PublishReadyToRunRubyLibrary>` in the project leaves that part out. C# programs that are published with `PublishReadyToRun` get the same.
 [examples/program](../examples/program) is a program.
@@ -160,7 +161,7 @@ Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse 
 
 - There is no main method to define. The program is the top level of the file that `RubyEntry` names, as if `ruby` ran that file: `$0`, `__FILE__ == $0`, `ARGV`, `DATA`,
   `at_exit`, signals and the exit status are the same.
-- **Each `RubyEntry` gets a launcher of its own**, named like the file without `.rb`: `report.rb` is started as `report`, and `bin/report` as `bin/report`. `Launcher` gives
+- **Each `RubyEntry` gets a launcher of its own**, named like the file without `.rb`: `report.rb` is started as `report`, and `bin/report` as `bin/report`. The name of the project does not count: `greet.rbproj` with `main.rb` makes `main`. `Launcher` gives
   it another name or place. All launchers of a project share one DLL:
 
   ```xml
@@ -227,11 +228,11 @@ boule build Report.rbproj -o /srv/report
 ```
 
 The launchers and data files are in the same places as after `dotnet publish -r linux-x64 --self-contained`, and everything else, .NET, Boule, the DLL and the gems, is in `vendor/boule`.
-Copy the whole directory. It runs on machines with the same system and processor as the one that builds. There are three examples, which `dotnet publish` can build as well:
+Copy the whole directory, which has about 270 MB for the smallest program. It needs no .NET, and runs on machines with the same system and processor as the one that builds. There are three examples, which `dotnet publish` can build as well:
 a command line tool, [examples/convert](../examples/convert), a [daemon](../examples/daemon), a [Sinatra](../examples/sinatra) and a [Rails](../examples/rails) app, whose project files say how to build and start them.
 There are no special rules for Rails, but start `bin/rails db:prepare` and other tasks in the program's directory: Rake runs the `Rakefile` of the current directory, as with Ruby.
 
-- The Boule that builds has to be one with its own .NET, published with `--self-contained`, because its files are copied into the program.
+- The Boule that builds has to be one with its own .NET, such as the command from nuget.org or one published with `--self-contained`, because its files are copied into the program.
 - **It only reads a small part of what a project can say**, and stops with an error at everything else, instead of making another program than `dotnet publish` would:
 
   | | |
