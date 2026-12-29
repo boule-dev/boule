@@ -869,8 +869,12 @@ sealed unsafe partial class Launch : IDisposable
         }
     }
 
-    /// <summary>Runs the program in place of this one. Returns only if that fails, and then everything is as before.</summary>
-    public Outcome Replace()
+    /// <summary>
+    /// Runs the program in place of this one. Returns only if that fails, or null if a signal came before that this program has to react to. Everything is
+    /// as before then.
+    /// </summary>
+    /// <param name="looks">Whether to look for signals.</param>
+    public Outcome? Replace(bool looks)
     {
         if (OperatingSystem.IsWindows())
             return ReplaceOnWindows();
@@ -946,7 +950,21 @@ sealed unsafe partial class Launch : IDisposable
             var environment = block.Texts(FullEnvironment());
             if (Signals.IgnoredHere is not 0 and var ignored)
                 undo.Push(SlowCall.Ignoring(ignored).Dispose);
-            execve(block.Text(file), block.Texts(arguments), environment);
+            var path = block.Text(file);
+            var words = block.Texts(arguments);
+            if (looks)
+            {
+                // From here on they end this program, as they would the new one
+                foreach (int signal in Signals.Caught())
+                {
+                    var changed = SlowCall.WithDefault(signal);
+                    undo.Push(changed.Dispose);
+                }
+                Signals.Settle();
+                if (ThreadObj.Main.HasPending)
+                    return null;
+            }
+            execve(path, words, environment);
             int error = Marshal.GetLastPInvokeError();
             if (error == NotExecutable)
                 execve(block.Text(shell), block.Texts([shell, file, .. arguments[1..]]), environment);
