@@ -919,6 +919,9 @@ public abstract class Code
     /// </summary>
     internal int Repeat;
 
+    /// <summary>What a super in it has found.</summary>
+    internal SuperCache Supers;
+
     /// <summary>Only Boule's own code calls it, so methods and the like leave it out.</summary>
     internal bool Internal;
 
@@ -1262,6 +1265,165 @@ public abstract class MN : Code
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) =>
         await ACallN(s, b, [x, y, z]);
+}
+
+/// <summary>
+/// A method with one to three parameters, some of which have default values: the compiled code overrides the one of Raw1 to Raw3 that takes
+/// all of them, and gets RT.Absent for those that are not given.
+/// </summary>
+[StackTraceHidden]
+public abstract class MOpt : Code
+{
+    /// <summary>For one with fewer arguments than parameters.</summary>
+    protected void Enough(int given)
+    {
+        if (given < -Arity - 1)
+            throw Wrong(given);
+    }
+
+    protected RubyError Wrong(int given) => RT.WrongCount(this, given, $"{-Arity - 1}..{Most}");
+
+    protected abstract int Most { get; }
+
+    protected Value[] Ck(Value[] a)
+    {
+        if (a.Length < -Arity - 1 || a.Length > Most)
+            throw Wrong(a.Length);
+        if (a.Length > 0 && a[^1].O is RHash h)
+            h.IsKw = false;
+        return a;
+    }
+
+    protected static Value At(Value[] a, int i) => i < a.Length ? a[i] : RT.Absent;
+}
+
+[StackTraceHidden]
+public abstract class MOpt1 : MOpt
+{
+    [CompiledCode]
+    protected MOpt1() { }
+
+    protected override int Most => 1;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw0(Value s, Proc b)
+    {
+        Enough(0);
+        return Raw1(s, b, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value RawN(Value s, Proc b, Value[] a) => Raw1(s, b, At(Ck(a), 0));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACall0(Value s, Proc b)
+    {
+        Enough(0);
+        return await ACall1(s, b, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await ACall1(s, b, At(Ck(a), 0));
+}
+
+[StackTraceHidden]
+public abstract class MOpt2 : MOpt
+{
+    [CompiledCode]
+    protected MOpt2() { }
+
+    protected override int Most => 2;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw0(Value s, Proc b)
+    {
+        Enough(0);
+        return Raw2(s, b, RT.Absent, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw1(Value s, Proc b, Value x)
+    {
+        Enough(1);
+        return Raw2(s, b, x, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value RawN(Value s, Proc b, Value[] a) => Raw2(s, b, At(Ck(a), 0), At(a, 1));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACall0(Value s, Proc b)
+    {
+        Enough(0);
+        return await ACall2(s, b, RT.Absent, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        Enough(1);
+        return await ACall2(s, b, x, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await ACall2(s, b, At(Ck(a), 0), At(a, 1));
+}
+
+[StackTraceHidden]
+public abstract class MOpt3 : MOpt
+{
+    [CompiledCode]
+    protected MOpt3() { }
+
+    protected override int Most => 3;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw0(Value s, Proc b)
+    {
+        Enough(0);
+        return Raw3(s, b, RT.Absent, RT.Absent, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw1(Value s, Proc b, Value x)
+    {
+        Enough(1);
+        return Raw3(s, b, x, RT.Absent, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
+    {
+        Enough(2);
+        return Raw3(s, b, x, y, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value RawN(Value s, Proc b, Value[] a) => Raw3(s, b, At(Ck(a), 0), At(a, 1), At(a, 2));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACall0(Value s, Proc b)
+    {
+        Enough(0);
+        return await ACall3(s, b, RT.Absent, RT.Absent, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACall1(Value s, Proc b, Value x)
+    {
+        Enough(1);
+        return await ACall3(s, b, x, RT.Absent, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y)
+    {
+        Enough(2);
+        return await ACall3(s, b, x, y, RT.Absent);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await ACall3(s, b, At(Ck(a), 0), At(a, 1), At(a, 2));
 }
 
 [CompiledCode(1)]
@@ -5062,8 +5224,16 @@ public static partial class RT
     [CompiledCode(1)]
     public static Code SuperM(Value self, Code home)
     {
+        if (KnownSuper(self, home) is { } known)
+            return WithTrace(known, traced == 0 || !IsBuiltIn(home));
+        int epoch = Volatile.Read(ref MethodEpoch); // before looking: a change from now on makes what is found stale again
         if (FindSuper(self, home) is { } sm)
-            return WithTrace(sm is LazyCode lz ? lz.Real() : sm, traced == 0 || !IsBuiltIn(home));
+        {
+            if (sm is LazyCode lz)
+                sm = lz.Real();
+            SuperCache.Keep(home, ClassOf(self), epoch, sm);
+            return WithTrace(sm, traced == 0 || !IsBuiltIn(home));
+        }
         if (home.Name == null)
             throw Err(CNoMethodError, "super called outside of method");
         var owner = home.Owner is Refinement r ? r.Target : home.Owner;
@@ -5095,7 +5265,7 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static bool SuperDef(Value self, Code home) =>
-        FindSuper(self, home) != null;
+        KnownSuper(self, home) != null || FindSuper(self, home) != null;
 
     [ThreadStatic]
     static int context;

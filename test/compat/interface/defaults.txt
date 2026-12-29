@@ -1,0 +1,4 @@
+Boule.Runtime.MOpt1..ctor()
+Boule.Runtime.MOpt2..ctor()
+Boule.Runtime.MOpt3..ctor()
+static Boule.Runtime.RT.IsAbsent(Boule.Runtime.Value) : System.Boolean
