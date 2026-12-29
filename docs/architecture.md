@@ -1145,6 +1145,10 @@ constants, `@@a`, `def`, `yield` and the label in backtraces work, and a `return
 A DLL has the scopes of the compiler as text (`ScopeText`): the names of the variables, and what the compiler asks about the methods, classes and blocks around a string. `RT.MkBind` reads it when the
 program first gets there. The classes of the `Env`s are not in the text, because the objects are there by then.
 
+Many libraries give `class_eval` thousands of small strings with a `def`. The .NET classes for the code around the `def` cost ten times as long as reading it, so a string with nothing but `def`, `alias` and a
+bare `private` or the like is not compiled: `Compiler.Define` does what it says, and the methods are compiled when they are called, as always. Such a string has no frame, so `RT.DefinesQuietly` looks first
+whether anything would show it: a frozen class, a hook such as `method_added`, a warning, a TracePoint. Then it is compiled.
+
 A Binding outlives the string: if that has variables of its own, its `Env` and scope become those of the Binding (`RT.Extend`), with the
 old ones as parent. Compiling holds the lock of the Binding until then, so that threads can add variables to the same one; the code
 itself runs without it. A main program that mentions `TOPLEVEL_BINDING` begins with a hidden call that gives its variables to it.

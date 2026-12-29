@@ -3609,10 +3609,10 @@ public static partial class RT
         {
             var own = Lexical(around.Home).Clone();
             (own.DefTarget, own.Single, own.IsBody) = (c, c == null ? new(self) : null, true);
-            (own.VisGiven, own.DefVis, own.ModFunc, own.Body) = (false, Vis.Public, false, null);
+            (own.VisGiven, own.DefVis, own.ModFunc, own.Body) = (false, Vis.Public, false, own); // the last for a bare private
             if (c != null)
                 (own.Cref, own.Owner) = (new Cref(c, own.Cref), c);
-            else if (self.O is null or RSymbol or RBig || self.O == FloatTag)
+            else if (self.O is null or RSymbol or RBig || self.O == FloatTag || self.O is RString { Frozen: true } text && interned.Has(text))
                 own.Cref = new Cref(ClassOf(self), own.Cref) { OnlyConstants = true };
             else
             {
@@ -3742,7 +3742,7 @@ public static partial class RT
         return code != null ? code.Call0(b.Self, null) : literal;
     }
 
-    /// <returns>The code to run with the self of the binding, or null if the string is just a literal.</returns>
+    /// <returns>The code to run with the self of the binding, or null if there is nothing left to run: the string is just a literal, or the methods in it are defined already.</returns>
     static Proc CompileEval(RString source, BindObj b, string file, int line, string via, bool keep, out Value literal)
     {
         if (!keep)

@@ -22,7 +22,7 @@ def check(name, command, **env):
 
 
 def without_eval(source):
-    """hot.rb with the methods written out, because a DLL cannot hold an eval."""
+    """hot.rb with the methods written out, so that they are in the DLL."""
     head, cases, tail = re.fullmatch(r"(.*)CASES = <<'EOS'\n(.*?)\nEOS\n(.*)", source, re.S).groups()
     codes = [c for c in cases.split("\n\n") if not re.search(r"\beval|binding", c)]
     methods = "".join(f"def case{i}(o, b, x)\n  1\n  {c}\n  2\nend\n" for i, c in enumerate(codes))
@@ -36,6 +36,13 @@ with tempfile.TemporaryDirectory() as t:
     hot = HERE / "hot.rb"
     check("source", [*BOULE, hot])
     check("source, in a Fiber", [*BOULE, hot], HOT_FIBER="1")
+    # the main program is not saved, because it uses TOPLEVEL_BINDING
+    outer, cache = pathlib.Path(t) / "outer.rb", pathlib.Path(t) / "cache"
+    outer.write_text(f"load {str(hot)!r}\n")
+    cache.mkdir()
+    for name in ("compiled", "from the cache"):
+        check(f"loaded, {name}", [*BOULE, outer], BOULE_CACHE=str(cache))
+    check("loaded, from the cache, in a Fiber", [*BOULE, outer], BOULE_CACHE=str(cache), HOT_FIBER="1")
     if BOULE[-1] == "run":
         dll = pathlib.Path(t) / "hot.dll"
         source = pathlib.Path(t) / "hot.rb"
