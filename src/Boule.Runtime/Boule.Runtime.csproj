@@ -28,7 +28,7 @@
       <BuildInfoLine Include="namespace Boule.Runtime%3B" />
       <BuildInfoLine Include="static class BuildInfo" />
       <BuildInfoLine Include="{" />
-      <BuildInfoLine Include="    public const string Version = &quot;$([System.Version]::Parse('$(AssemblyVersion)').ToString(3))&quot;, Package = &quot;$(Version)&quot;, Revision = &quot;$(BuildRevision)&quot;%3B" />
+      <BuildInfoLine Include="    public const string Package = &quot;$(Version)&quot;, Revision = &quot;$(BuildRevision)&quot;%3B" />
       <BuildInfoLine Include="    public const int InterfaceLines = $(InterfaceLines)%3B" />
       <BuildInfoLine Include="}" />
       <Compile Include="$(BuildInfoFile)" />

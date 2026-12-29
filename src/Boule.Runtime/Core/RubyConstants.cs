@@ -10,7 +10,7 @@ public static partial class RT
     const string RubyReleaseDate = "2026-11-19";
     const long RubyPatchLevel = 0;
 
-    public const string EngineVersion = BuildInfo.Version;
+    public const string EngineVersion = PackageVersion;
 
     /// <summary>That of the packages Boule and Boule.Sdk made from the same source.</summary>
     public const string PackageVersion = BuildInfo.Package;

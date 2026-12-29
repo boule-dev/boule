@@ -14,6 +14,7 @@ REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
 PACKAGES = REPOSITORY / "artifacts/packages"
 VERSION = re.search("<Version>(.*)</Version>", (REPOSITORY / "Directory.Build.props").read_text())[1]
 NATIVE = {"linux": ["libprism.so", "librbs.so"], "osx": ["libprism.dylib", "librbs.dylib"], "win": ["prism.dll", "rbs.dll"]}
+HERE = f"{'osx' if sys.platform == 'darwin' else 'linux'}-{'arm64' if os.uname().machine in ('arm64', 'aarch64') else 'x64'}"
 RUBY = '<Project Sdk="Boule.Sdk/0.1.0-preview.1"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>%s</Project>'
 PROGRAM = (
     '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>'
@@ -165,6 +166,57 @@ for package, directory in ("Boule", ""), ("Boule.Sdk", "tools/"):
     if len(platforms) == 6:
         check("  those for macOS have no path in them", len(libraries) == 4 and all(b"@rpath/" + f.split("/")[-1].encode() in x for f, x in libraries.items()))
     check(f"{package} has the licences of the gems", "licenses/json/COPYING" in files and "README.md" in files)
+
+for path in PACKAGES.glob(f"Boule.Cli.*-*.{VERSION}.nupkg"):
+    platform = path.name.removeprefix("Boule.Cli.").removesuffix(f".{VERSION}.nupkg")
+    with zipfile.ZipFile(path) as archive:
+        files = {f.removeprefix(f"tools/any/{platform}/") for f in archive.namelist()}
+    found = sorted(f for f in files if re.fullmatch(r"(lib)?(prism|rbs)\.(so|dylib|dll)", f))
+    check(f"the command for {platform} has its C libraries only", found == NATIVE[platform.split("-")[0]], str(found))
+    check("  and the licences of .NET", {"licenses/dotnet/LICENSE.TXT", "licenses/dotnet/THIRD-PARTY-NOTICES.TXT"} <= files)
+if (PACKAGES / f"Boule.Cli.{VERSION}.nupkg").exists():
+    with tempfile.TemporaryDirectory(prefix="boule-command-") as root:
+        root = pathlib.Path(root)
+        (root / "work").mkdir()
+        (root / "work/nuget.config").write_text(f'<configuration><packageSources><clear /><add key="boule" value="{PACKAGES}" /></packageSources></configuration>')
+        (root / "work/tool.rb").write_text('require "json"\nputs JSON.generate([RUBY_ENGINE_VERSION, ARGV])\n')
+        # nothing of this user's, and no .NET, which the command brings itself
+        env = {**os.environ, "HOME": str(root), "NUGET_PACKAGES": str(root / "nuget"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+        without = {k: v for k, v in env.items() if not k.startswith("DOTNET_ROOT")}
+
+        def run(*command, env=without):
+            r = subprocess.run(command, cwd=root / "work", env=env, capture_output=True, text=True)
+            return r.stdout + r.stderr
+
+        output = run("dotnet", "tool", "install", "Boule.Cli", "--version", VERSION, "--tool-path", str(root / "bin"), env=env)
+        boule = str(root / "bin/boule")
+        check("the command is installed", "was successfully installed" in output, output)
+        output = run(boule, "tool.rb", "a")
+        check("  and runs a program", output == f'["{VERSION}",["a"]]\n', output)
+        output = run(boule, "gem", "--version") + run(boule, "bundle", "--version")
+        check("  and gem and bundle", len(re.findall(r"\d+\.\d+\.\d+", output)) == 2, output)
+        (root / "work/main.rb").write_text("puts 1 + 1\n")
+        output = run(boule, "build", "main.rb", "-o", "main.dll") + run(boule, "main.dll")
+        check("  and builds one", output.endswith("2\n"), output)
+
+        # an update deletes the directory of the version before
+        (root / "work/hey.gemspec").write_text('Gem::Specification.new { |s| s.name = "hey"; s.version = "1"; s.summary = "x"; s.authors = ["x"]; s.files = ["exe/hey"]; s.bindir = "exe"; s.executables = ["hey"] }')
+        (root / "work/exe").mkdir()
+        (root / "work/exe/hey").write_text("#!/usr/bin/env ruby\nputs RUBY_ENGINE, ARGV\n")
+        output = run(boule, "gem", "build", "hey.gemspec") + run(boule, "gem", "install", "--local", "hey-1.gem", "--install-dir", str(root / "gems"))
+        newer = VERSION + "9"
+        (root / "newer").mkdir()
+        for package in "Boule.Cli", f"Boule.Cli.{HERE}":
+            with zipfile.ZipFile(PACKAGES / f"{package}.{VERSION}.nupkg") as old, zipfile.ZipFile(root / f"newer/{package}.{newer}.nupkg", "w") as new:
+                for file in old.infolist():
+                    data = old.read(file)
+                    new.writestr(file, data.replace(VERSION.encode(), newer.encode()) if file.filename.endswith((".nuspec", "DotnetToolSettings.xml")) else data)
+        output += run("dotnet", "tool", "update", "Boule.Cli", "--version", newer, "--tool-path", str(root / "bin"), "--add-source", str(root / "newer"), env=env)
+        env["GEM_HOME"] = without["GEM_HOME"] = str(root / "gems")
+        started = run(str(root / "gems/bin/hey"), "a")
+        check("  and programs of gems work after an update", "was successfully updated" in output and started == "boule\na\n", output + started)
+else:
+    print("skip the command: eng/pack-command.sh makes its package")
 
 with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     root = pathlib.Path(root)

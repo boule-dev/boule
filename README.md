@@ -144,6 +144,7 @@ BOULE_C_COMPILER=artifacts/c-compiler/files python3 test/capi/signatures.py    #
 python3 test/cli/build.py                          # programs that `boule build` makes of a .rbproj; needs artifacts/dist
 python3 test/examples/run.py                      # runs examples/ and compares the output
 eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally. For all platforms: eng/build-native.sh && eng/pack.sh all
+eng/pack-command.sh                               # the command as a package for `dotnet tool install`, which packages.py then tests, too
 python3 test/ffi/run.py                           # calls C libraries; --spec also runs the specs of the ffi gem
 python3 test/compat/run.py                        # DLLs that earlier versions of Boule made
 python3 test/cache/run.py                         # the compile cache
