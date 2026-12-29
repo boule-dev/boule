@@ -116,6 +116,8 @@ public static partial class RT
                 throw Err(CArgumentError, $"negative level: {level}");
             var name = PathArgument(a[0]);
             var path = ToParts(name);
+            if (OperatingSystem.IsWindows())
+                return FromParts(WindowsPaths.DirName(path, level), name.Enc);
             for (; level > 0; level--)
             {
                 var up = DirName(path);
@@ -632,8 +634,8 @@ public static partial class RT
 
     static string BaseName(string path, string suffix)
     {
-        if (path.Length > 1 && IsDrive(path[..2]))
-            path = path[2..];
+        if (OperatingSystem.IsWindows())
+            return WindowsPaths.BaseName(path, suffix);
         var name = path.TrimEnd(separators);
         if (name == "")
             return path == "" ? "" : "/";
@@ -645,39 +647,25 @@ public static partial class RT
             : name;
     }
 
-    /// <summary>The length of //server/share at the start of a path of Windows, or 0.</summary>
-    static int ShareLength(string path)
-    {
-        if (!OperatingSystem.IsWindows() || path.Length < 3 || !separators.Contains(path[0]) || !separators.Contains(path[1]) || separators.Contains(path[2]))
-            return 0;
-        int share = path.IndexOfAny(separators, 2) + 1;
-        return share > 0 && path.IndexOfAny(separators, share) is > 0 and var end ? end : path.Length;
-    }
-
     static string DirName(string path)
     {
-        if (ShareLength(path) is > 0 and var share)
-        {
-            var inside = path[share..].TrimEnd(separators);
-            return path[..share] + inside[..Math.Max(0, inside.LastIndexOfAny(separators))].TrimEnd(separators);
-        }
-        if (path.Length > 2 && IsDrive(path[..2]) && path.IndexOfAny(separators) < 0)
-            return path[..2] + ".";
+        if (OperatingSystem.IsWindows())
+            return WindowsPaths.DirName(path, 1);
         var name = path.TrimEnd(separators);
         if (name == "")
             return path == "" ? "." : "/";
-        if (IsDrive(name))
-            return name.Length < path.Length ? path[..3] : name + ".";
         int slash = name.LastIndexOfAny(separators);
         if (slash < 0)
             return ".";
         name = name[..slash].TrimEnd(separators);
         // several slashes at the start count as one
-        return IsDrive(name) ? path[..3] : name == "" ? "/" : name[0] == '/' ? "/" + name.TrimStart('/') : name;
+        return name == "" ? "/" : name[0] == '/' ? "/" + name.TrimStart('/') : name;
     }
 
     static string ExtName(string path)
     {
+        if (OperatingSystem.IsWindows())
+            return WindowsPaths.ExtName(path);
         var name = path.TrimEnd(separators);
         name = name[(name.LastIndexOfAny(separators) + 1)..].TrimStart('.');
         int dot = name.LastIndexOf('.');

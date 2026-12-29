@@ -93,7 +93,7 @@ public static partial class RT
     /// <summary>A path of the system as Ruby shows it.</summary>
     static string WithSlashes(string path) => OperatingSystem.IsWindows() ? path.Replace('\\', '/') : path;
 
-    static string CurrentDirectory() => WithSlashes(OperatingSystem.IsWindows() ? Directory.GetCurrentDirectory() : UnixFiles.CurrentDirectory());
+    static string CurrentDirectory() => OperatingSystem.IsWindows() ? WindowsPaths.CurrentDirectory() : UnixFiles.CurrentDirectory();
 
     /// <summary>An absolute path without . and .. in it. Symbolic links stay.</summary>
     /// <param name="from">What a relative path starts from, by default the current directory.</param>
@@ -107,14 +107,16 @@ public static partial class RT
     /// <param name="home">Whether ~ at the start stands for a home directory.</param>
     static string FullPath(string path, string from, bool home)
     {
+        if (OperatingSystem.IsWindows())
+            return WindowsPaths.FullPath(path, from, home);
         string start;
         int next = 0;
         if (home && path.StartsWith('~'))
         {
-            next = path.IndexOfAny(separators) is >= 0 and var end ? end : path.Length;
+            next = path.IndexOf('/') is >= 0 and var end ? end : path.Length;
             start = HomeOf(path[1..next]);
         }
-        else if (OperatingSystem.IsWindows() ? Path.IsPathRooted(path) : path.StartsWith('/'))
+        else if (path.StartsWith('/'))
         {
             while (next < path.Length && path[next] == '/')
                 next++;
@@ -122,9 +124,7 @@ public static partial class RT
         }
         else
             start = from == null ? CurrentDirectory() : FullPath(from, null, home);
-        return OperatingSystem.IsWindows()
-            ? WithoutDots(home && path.StartsWith('~') ? start + path[next..] : Path.IsPathRooted(path) ? path : $"{start}/{path}")
-            : WithNames(start, path.AsSpan(next));
+        return WithNames(start, path.AsSpan(next));
     }
 
     /// <summary>Goes on from an absolute path with the names in another one, of which . and .. are not names.</summary>
@@ -167,7 +167,7 @@ public static partial class RT
         if (OperatingSystem.IsWindows())
         {
             var given = home && name.Ascii && name.Sp.StartsWith((byte)'~') ? REnc.Utf8 : from == null ? name.Enc : REnc.Need(name, from);
-            return PathIn(FullPath(InUnicode(name), from == null ? null : InUnicode(from), home), given);
+            return PathIn(WindowsPaths.WithLongName(FullPath(InUnicode(name), from == null ? null : InUnicode(from), home)), given);
         }
         return RawText.ToRuby(FullPath(RawText.Of(name), from == null ? null : RawText.Of(from), home), EncodingOf(name, from));
 
@@ -194,48 +194,21 @@ public static partial class RT
         }
     }
 
-    /// <summary>
-    /// An absolute path of Windows without . and .. in it. .NET's own GetFullPath gives devices such as NUL another name, and takes a dot away
-    /// from the end of every directory. CRuby does so only for the last name.
-    /// </summary>
-    static string WithoutDots(string path)
-    {
-        var (root, rest) = ("", path);
-        if (ShareLength(path) is > 0 and var share)
-            (root, rest) = (WithSlashes(path[..share]), path[share..]);
-        else if (path.Length > 1 && IsDrive(path[..2]))
-        {
-            (root, rest) = (path[..2], path[2..]);
-            if (rest == "" || !separators.Contains(rest[0]))
-                rest = Path.GetFullPath(root)[2..] + "/" + rest; // each drive has a current directory of its own
-        }
-        else
-            root = WithSlashes(Path.GetPathRoot(Directory.GetCurrentDirectory())).TrimEnd('/');
-        var names = new List<string>();
-        foreach (var name in rest.Split(separators, StringSplitOptions.RemoveEmptyEntries))
-            if (name != "..")
-            {
-                if (name != ".")
-                    names.Add(name);
-            }
-            else if (names.Count > 0)
-                names.RemoveAt(names.Count - 1);
-        if (names.Count > 0)
-            names[^1] = names[^1].TrimEnd(' ', '.');
-        return names.Count > 0 || IsDrive(root) ? root + "/" + string.Join('/', names) : root;
-    }
-
     /// <summary>The home directory of a user, or of the one running the program if the name is empty.</summary>
     static string HomeOf(string user)
     {
         if (user == "")
         {
-            var home = EnvironmentVariables.Get("HOME");
-            if (home == null || home == "" && OperatingSystem.IsWindows())
-                home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            var home = OperatingSystem.IsWindows() ? WindowsPaths.Home(EnvironmentVariables.Get)
+                : EnvironmentVariables.Get("HOME") ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             return Path.IsPathRooted(home) ? home : throw Err(CArgumentError, "non-absolute home");
         }
-        if (OperatingSystem.IsMacOS())
+        if (OperatingSystem.IsWindows())
+        {
+            if (user.Equals(Environment.UserName, StringComparison.OrdinalIgnoreCase) && EnvironmentVariables.Get("HOME") is { } own)
+                return own;
+        }
+        else if (OperatingSystem.IsMacOS())
         {
             const int home = 5;
             if (Users.Find(new RString(user), false).O is RArray found)
@@ -256,6 +229,12 @@ public static partial class RT
         var real = Expand(path);
         if (OperatingSystem.IsWindows() && NameOnDisk(real) is { } known)
             return known;
+        return WithoutLinks(real);
+    }
+
+    /// <summary>An absolute path with all symbolic links in it resolved.</summary>
+    static string WithoutLinks(string real)
+    {
         for (int links = 0; links < 40; links++)
         {
             int end = 0;
@@ -310,7 +289,9 @@ public static partial class RT
         if (OperatingSystem.IsWindows())
         {
             path = Expand(path, from);
-            return Exists(path) || lastMayMiss && Directory.Exists(Path.GetDirectoryName(path)) ? (RealPath(path), 0, null) : (null, notFound, path);
+            if (FileStatus.Of(path).Error == SystemCalls.TooManyLinks)
+                return (null, SystemCalls.TooManyLinks, path);
+            return Exists(path) || lastMayMiss && Directory.Exists(Path.GetDirectoryName(path)) ? (WithoutLinks(path), 0, null) : (null, notFound, path);
         }
         lastMayMiss &= !path.EndsWith('/') && !path.EndsWith("/."); // what comes before that has to be a directory
         var left = new Stack<string>();
