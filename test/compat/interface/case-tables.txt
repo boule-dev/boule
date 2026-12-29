@@ -1,0 +1,2 @@
+Boule.Runtime.CaseTable..ctor(System.String)
+static Boule.Runtime.RT.FindCase(Boule.Runtime.CaseTable, Boule.Runtime.Value) : System.Int32

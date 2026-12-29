@@ -841,6 +841,10 @@ public sealed class Compiler
                 g.Emit(Ldstr, s.Type);
                 g.Emit(Newobj, Constructor(t, typeof(string), typeof(string)));
                 break;
+            case CaseTable cases:
+                g.Emit(Ldstr, cases.Values);
+                g.Emit(Newobj, Constructor(t, typeof(string)));
+                break;
             case RxLitSite or FlipSite:
                 g.Emit(Newobj, Constructor(t));
                 break;
@@ -5966,18 +5970,30 @@ sealed partial class Fn
         var groups = pieces?.Divided(x);
         if (groups != null && p != null)
             StorePlace(pieces.PlaceFor(x, "value"), p);
+        var runs = p == null || s.Refined ? [] : LiteralRun.In(groups ?? x.conditions);
+        var bodies = new Dictionary<Node, Label>(); // of the branches in the runs
+        var after = new Dictionary<Node, Label>();
+        var last = g.DefineLabel();
         foreach (var b in groups ?? x.conditions)
             if (b is WhenNode w)
                 Measure(w, () => When(w));
             else
+            {
+                if (after.TryGetValue(b, out var here))
+                    g.MarkLabel(here);
                 Branches(b, x, res, end);
+            }
         void When(WhenNode w)
         {
-            var body = g.DefineLabel();
+            var body = Body(w);
             var nx = g.DefineLabel();
             foreach (var c in w.conditions)
             {
                 var no = g.DefineLabel();
+                if (after.TryGetValue(c, out var here))
+                    g.MarkLabel(here);
+                if (runs.TryGetValue(c, out var run))
+                    Jump(run);
                 if (c is SplatNode sp)
                 {
                     var t = ET(sp.expression);
@@ -6014,6 +6030,24 @@ sealed partial class Fn
             g.Emit(Br, end);
             g.MarkLabel(nx);
         }
+        Label Body(WhenNode w) => bodies.TryGetValue(w, out var l) ? l : bodies[w] = g.DefineLabel();
+        // goes to the right branch, or on with comparing if RT.FindCase cannot tell
+        void Jump(LiteralRun run)
+        {
+            K(Measures ? "" : new CaseTable(CaseTable.Describe(run.Values.Select(ValueOf))));
+            L(p);
+            R("FindCase");
+            var none = run.Next == null ? last : after[run.Next] = g.DefineLabel();
+            g.Emit(Switch, [.. run.Branches.Select(Body), none]);
+        }
+        object ValueOf(Node n) =>
+            n switch
+            {
+                IntegerNode i => (long)i.value,
+                SymbolNode => Nm(n),
+                _ => (((StringNode)n).unescaped, EncodingOf((StringNode)n)),
+            };
+        g.MarkLabel(last);
         CountBranch(x, 0);
         E(x.else_clause);
         St(res);
