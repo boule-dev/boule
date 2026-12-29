@@ -659,3 +659,23 @@ define_method(:twice) { |x|
   calc(x) }
 twice(1)
 twice(2)
+### watch_twice
+#> b 4
+#> c
+#> watch @a
+#> c
+#> c
+#> info
+#> c
+class Counter
+  attr_reader :a
+  def go
+    @a = 1
+    @a = 2
+    @b = 3
+    @a = 3
+  end
+end
+counter = Counter.new
+counter.go
+p counter.a
