@@ -24,7 +24,7 @@ public static partial class RT
                 'c' or 'C' => 1,
                 's' or 'S' or 'n' or 'v' => 2,
                 'i' or 'I' or 'N' or 'V' => 4,
-                'l' or 'L' => Native ? 8 : 4,
+                'l' or 'L' => Native && !OperatingSystem.IsWindows() ? 8 : 4,
                 'q' or 'Q' or 'j' or 'J' => 8,
                 _ => 0,
             };

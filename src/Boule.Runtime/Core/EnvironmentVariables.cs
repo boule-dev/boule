@@ -92,10 +92,24 @@ static unsafe class EnvironmentVariables
             if (order == null)
             {
                 var names = new List<string>();
-                if (!OperatingSystem.IsWindows())
+                if (OperatingSystem.IsWindows())
+                    AddUsual();
+                else
                     ReadBlock(names);
                 Volatile.Write(ref order, names);
             }
+    }
+
+    /// <summary>What programs expect on Unix, and CRuby adds on Windows when it starts.</summary>
+    static void AddUsual()
+    {
+        static string Given(string name) => Environment.GetEnvironmentVariable(name) is { Length: > 0 } value ? value : null;
+        if (Given("HOME") == null)
+            Environment.SetEnvironmentVariable("HOME", WindowsPaths.Home(Given));
+        if (Given("USER") == null)
+            Environment.SetEnvironmentVariable("USER", Given("USERNAME") ?? Environment.UserName);
+        if (Given("TMPDIR") == null && Given("TMP") == null && Given("TEMP") == null)
+            Environment.SetEnvironmentVariable("TMPDIR", Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData).Replace('\\', '/') + "/temp");
     }
 
     static void ReadBlock(List<string> names)

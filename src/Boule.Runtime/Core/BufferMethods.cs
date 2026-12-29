@@ -475,11 +475,12 @@ public static partial class RT
             size = Math.Min(size, rest);
         }
         int wanted = a.Length > 3 ? FlagsFrom(a[3]) : 0;
-        if (OperatingSystem.IsWindows())
-            throw NotHere("map");
         bool alone = (wanted & BufferObj.Private) != 0;
         NativeMemoryBlock Map(Descriptor handle) =>
-            NativeMemoryBlock.Map(handle, offset, size, (wanted & BufferObj.ReadOnly) == 0, !alone)
+            OperatingSystem.IsWindows()
+                ? NativeMemoryBlock.MapOnWindows(handle.Number, offset, size, (wanted & BufferObj.ReadOnly) == 0, !alone)
+                    ?? throw SystemError(new System.ComponentModel.Win32Exception(), "- io_buffer_map_file:MapViewOfFile")
+            : NativeMemoryBlock.Map(handle, offset, size, (wanted & BufferObj.ReadOnly) == 0, !alone)
             ?? throw SystemError(System.Runtime.InteropServices.Marshal.GetLastPInvokeError(), "- io_buffer_map_file:mmap");
         NativeMemoryBlock memory;
         if (io != null)

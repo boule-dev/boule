@@ -344,8 +344,12 @@ public static partial class RT
             var (one, other) = (StatusOf(a[0]), StatusOf(a[1]));
             if (one.Error != 0 || other.Error != 0)
                 return false;
+            if (OperatingSystem.IsWindows() && (one.More.File == 0 || other.More.File == 0)) // it says nothing about a pipe, a device or a locked file
+                return a[0].O == a[1].O || a[0].O is not IoObj && a[1].O is not IoObj && RealPath(ToPath(a[0])) == RealPath(ToPath(a[1]));
             if (one.More != null)
-                return one.More.On == other.More.On && one.More.File == other.More.File;
+                // on Windows an open file does not know its path, and so has another drive if that is not the current one
+                return (OperatingSystem.IsWindows() || one.More.On == other.More.On) && one.Volume == other.Volume
+                    && one.More.File == other.More.File;
             return RealPath(ToPath(a[0])) == RealPath(ToPath(a[1]));
         });
 
@@ -513,10 +517,10 @@ public static partial class RT
             D0(c, name, s => of(S(s)));
         D0(c, "symlink?", s => S(s).Kind == FileStatus.Link);
         D0(c, "ftype", s => KindName(S(s)));
-        D0(c, "dev_major", s => (long)NumbersOf(S(s), "dev_major").On.Major);
-        D0(c, "dev_minor", s => (long)NumbersOf(S(s), "dev_minor").On.Minor);
-        D0(c, "rdev_major", s => (long)NumbersOf(S(s), "rdev_major").Is.Major);
-        D0(c, "rdev_minor", s => (long)NumbersOf(S(s), "rdev_minor").Is.Minor);
+        D0(c, "dev_major", s => OperatingSystem.IsWindows() ? Nil : (long)NumbersOf(S(s), "dev_major").On.Major);
+        D0(c, "dev_minor", s => OperatingSystem.IsWindows() ? Nil : (long)NumbersOf(S(s), "dev_minor").On.Minor);
+        D0(c, "rdev_major", s => OperatingSystem.IsWindows() ? Nil : (long)NumbersOf(S(s), "rdev_major").Is.Major);
+        D0(c, "rdev_minor", s => OperatingSystem.IsWindows() ? Nil : (long)NumbersOf(S(s), "rdev_minor").Is.Minor);
         D0(c, "inspect", s =>
         {
             if (((StatObj)s.O).Status is not { } status)

@@ -28,6 +28,7 @@ public class UnixStream(Descriptor file, FileAccess access) : Stream
     internal const short Readable = 1, // POLLIN
         Urgent = 2, // POLLPRI
         Writable = 4, // POLLOUT
+        Failed = 8, // POLLERR
         Broken = 0x38; // POLLERR, POLLHUP and POLLNVAL
 
     /// <summary>A pipe that wakes those who wait. Closing its second end does that, for all of them and for good.</summary>

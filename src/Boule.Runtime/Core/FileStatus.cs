@@ -197,6 +197,9 @@ public sealed unsafe partial class FileStatus
     /// <summary>Null if the system does not tell, on Windows.</summary>
     public Numbers More { get; private init; }
 
+    /// <summary>The volume that the file is on, on Windows.</summary>
+    public uint Volume { get; private init; }
+
     /// <param name="follow">Whether to look at what a symbolic link points to.</param>
     public static FileStatus Of(string path, bool follow = true)
     {
@@ -324,10 +327,12 @@ public sealed unsafe partial class FileStatus
     {
         nint handle = WindowsCalls.HandleOf(file.Number);
         const int badFile = 9; // EBADF
+        var nothing = new Numbers(default, default, 0, 1, 0, 0, 0, 0);
         return handle == -1 ? new() { Error = badFile }
-            : WindowsCalls.SocketOf(file.Number) != null ? new() { Mode = Socket }
-            : GetFileInformationByHandle(handle, out var s) ? FromWindows(s, RegularFile | WindowsPermissions(s.Attributes, ""))
-            : new() { Mode = WindowsCalls.IsPipe(file.Number) ? Pipe : CharacterDevice };
+            : WindowsCalls.SocketOf(file.Number) != null ? new() { Mode = Socket, More = nothing }
+            : WindowsCalls.IsPipe(file.Number) ? new() { Mode = Pipe, More = nothing } // Windows answers for these as well, as if they were files
+            : GetFileInformationByHandle(handle, out var s) ? FromWindows(handle, null, s, RegularFile | (s.Attributes.HasFlag(FileAttributes.ReadOnly) ? 0x124 : 0x1B6)) // 0444 or 0666, as in CRuby
+            : new() { Mode = CharacterDevice, More = nothing };
     }
 
     /// <summary>Opens a file or directory of Windows, not to read it, but to ask about it.</summary>
@@ -340,29 +345,61 @@ public sealed unsafe partial class FileStatus
 
     static FileStatus OfWindows(string path, bool follow)
     {
-        using var file = OpenToLook(path, follow);
+        const uint disk = 1; // FILE_TYPE_DISK
+        const int endless = 1921; // ERROR_CANT_RESOLVE_FILENAME: links that point at each other
+        if (path.Length > 3 && path[^1] is '/' or '\\' && File.Exists(path.TrimEnd('/', '\\')))
+            path = path.TrimEnd('/', '\\'); // CRuby takes this for the file, but the system does not
+        using var asked = OpenToLook(path, follow);
+        if (asked.IsInvalid && Marshal.GetLastPInvokeError() == endless)
+            return new() { Error = SystemCalls.TooManyLinks };
+        // the system does not open what stands for a socket, but tells about it
+        using var link = asked.IsInvalid && follow ? OpenToLook(path, false) : null;
+        var file = link != null && TagOf(link) == SocketTag ? link : asked;
+        if (!file.IsInvalid && GetFileType(file) is not (0 or disk))
+            return new() { Mode = CharacterDevice | 0x124, More = new(default, default, 0, 0, 0, 0, 0, 0) }; // 0444. NUL is one
         if (file.IsInvalid || !GetFileInformationByHandle(file.DangerousGetHandle(), out var s))
             return FromNet(path, follow);
         int kind =
-            !follow && s.Attributes.HasFlag(FileAttributes.ReparsePoint) && new FileInfo(path).LinkTarget != null ? Link
+            s.Attributes.HasFlag(FileAttributes.ReparsePoint) && TagOf(file) == SocketTag ? Socket
+            : !follow && s.Attributes.HasFlag(FileAttributes.ReparsePoint) && new FileInfo(path).LinkTarget != null ? Link
             : s.Attributes.HasFlag(FileAttributes.Directory) ? Folder
             : RegularFile;
-        return FromWindows(s, kind | WindowsPermissions(s.Attributes, Path.GetExtension(path)));
+        return FromWindows(file.DangerousGetHandle(), path, s, kind | (kind == Link ? 0x49 : 0) | WindowsPermissions(s.Attributes, Path.GetExtension(path)));
     }
 
-    static FileStatus FromWindows(in WindowsStat s, int mode)
+    const uint SocketTag = 0x80000023; // IO_REPARSE_TAG_AF_UNIX
+
+    /// <summary>What a file that is more than a file or directory is, such as a link, or 0.</summary>
+    static uint TagOf(Microsoft.Win32.SafeHandles.SafeFileHandle file)
+    {
+        const int tag = 9; // FileAttributeTagInfo
+        var info = stackalloc uint[2];
+        return !file.IsInvalid && GetFileInformationByHandleEx(file.DangerousGetHandle(), tag, info, 8) ? info[1] : 0;
+    }
+
+    [DllImport("kernel32")]
+    static extern uint GetFileType(Microsoft.Win32.SafeHandles.SafeFileHandle file);
+
+    [DllImport("kernel32")]
+    static extern bool GetFileInformationByHandleEx(nint file, int kind, void* info, int size);
+
+    static FileStatus FromWindows(nint file, string path, in WindowsStat s, int mode)
     {
         static Instant At(long time) => InstantOf(DateTime.FromFileTimeUtc(time));
-        var on = new Device(s.Volume >> 16, s.Volume & 0xffff);
+        const int identity = 18; // FileIdInfo: the number of the volume and one with 128 bits for the file
+        var id = stackalloc ulong[3];
+        ulong number = GetFileInformationByHandleEx(file, identity, id, 24) ? id[1] : (ulong)s.NumberHigh << 32 | s.NumberLow;
+        var on = new Device(0, (uint)WindowsPaths.DriveOf(path)); // as in CRuby
         return new()
         {
             Mode = mode,
-            Size = (mode & 0xF000) == Folder ? 0 : (long)((ulong)s.SizeHigh << 32 | s.SizeLow),
+            Volume = s.Volume,
+            Size = (mode & 0xF000) != RegularFile ? 0 : (long)((ulong)s.SizeHigh << 32 | s.SizeLow),
             Accessed = At(s.Accessed),
             Modified = At(s.Modified),
             Changed = At(s.Born), // as in CRuby
             Born = At(s.Born),
-            More = new(on, on, (ulong)s.NumberHigh << 32 | s.NumberLow, s.Links, 0, 0, 0, 0),
+            More = new(on, on, number, s.Links, 0, 0, 0, 0),
         };
     }
 
@@ -392,6 +429,7 @@ public sealed unsafe partial class FileStatus
             Modified = InstantOf(info.LastWriteTimeUtc),
             Changed = InstantOf(OperatingSystem.IsWindows() ? info.CreationTimeUtc : info.LastWriteTimeUtc),
             Born = InstantOf(info.CreationTimeUtc),
+            More = OperatingSystem.IsWindows() ? new(default, default, 0, 1, 0, 0, 0, 0) : null,
         };
     }
 

@@ -263,7 +263,7 @@ public static partial class RT
         if ((SignalOf(error) ?? SignalOf(last)) is { } signal)
         {
             Signals.DieOf(signal);
-            return 128 + signal;
+            return OperatingSystem.IsWindows() ? 3 : 128 + signal; // the C library of Windows ends a program with 3
         }
         return last == null ? 0
             : ThreadObj.IsKill(last) ? 1

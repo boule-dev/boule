@@ -12,6 +12,18 @@ sealed class NativeMemoryBlock : SafeHandle
     [DllImport("libc", EntryPoint = "munmap", SetLastError = true)]
     static extern int UnixUnmap(nint address, nuint length);
 
+    [DllImport("kernel32", SetLastError = true)]
+    static extern nint CreateFileMappingW(nint file, nint security, uint protection, uint sizeHigh, uint size, nint name);
+
+    [DllImport("kernel32", SetLastError = true)]
+    static extern nint MapViewOfFile(nint mapping, uint access, uint offsetHigh, uint offset, nuint length);
+
+    [DllImport("kernel32")]
+    static extern bool UnmapViewOfFile(nint address);
+
+    [DllImport("kernel32")]
+    static extern bool CloseHandle(nint handle);
+
     readonly nuint size;
     readonly bool isFile;
 
@@ -47,12 +59,30 @@ sealed class NativeMemoryBlock : SafeHandle
         return start == -1 ? null : new(start, size, true);
     }
 
+    /// <summary>The same on Windows.</summary>
+    public static NativeMemoryBlock MapOnWindows(int file, long offset, nuint size, bool writable, bool shared)
+    {
+        // PAGE_WRITECOPY and FILE_MAP_COPY, PAGE_READWRITE and FILE_MAP_WRITE, or PAGE_READONLY and FILE_MAP_READ
+        var (protection, access) =
+            !shared ? (8u, 1u)
+            : writable ? (4u, 2u)
+            : (2u, 4u);
+        nint mapping = CreateFileMappingW(WindowsCalls.HandleOf(file), 0, protection, 0, 0, 0);
+        if (mapping == 0)
+            return null;
+        nint start = MapViewOfFile(mapping, access, (uint)(offset >> 32), (uint)offset, size);
+        int error = Marshal.GetLastPInvokeError();
+        CloseHandle(mapping); // the memory keeps it as long as it needs it
+        Marshal.SetLastPInvokeError(error);
+        return start == 0 ? null : new(start, size, true);
+    }
+
     public override bool IsInvalid => handle == 0;
 
     protected override unsafe bool ReleaseHandle()
     {
         if (isFile)
-            return UnixUnmap(handle, size) == 0;
+            return OperatingSystem.IsWindows() ? UnmapViewOfFile(handle) : UnixUnmap(handle, size) == 0;
         NativeMemory.Free((void*)handle);
         GC.RemoveMemoryPressure((long)size);
         return true;
@@ -145,7 +175,7 @@ sealed class BufferObj(RClass c) : RObject(c)
     public void Resize(nuint size)
     {
         var old = Part;
-        int kept = Has(Internal) || Has(Mapped) && !OperatingSystem.IsMacOS() ? Flags : RT.FlagsForSize(size);
+        int kept = Has(Internal) || Has(Mapped) && OperatingSystem.IsLinux() ? Flags : RT.FlagsForSize(size);
         // mremap keeps a mapped one mapped, which only Linux has
         if (old.Memory is byte[] array && size <= (nuint)array.Length && size >= (nuint)array.Length / 4)
         {

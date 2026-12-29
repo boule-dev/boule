@@ -33,6 +33,7 @@ cp "$WORK/pathname_builtin.rb" "$TO/pathname_builtin.rb"
 cp "$WORK/ext/socket/lib/socket.rb" "$TO/socket.rb"
 cp "$WORK/ext/pty/lib/expect.rb" "$TO/expect.rb"
 cp -R "$WORK/ext/objspace/lib/." "$TO"
+cp -R "$WORK/ext/win32/lib/." "$TO"
 # the gem digest leaves these to the program that installs it
 mkdir -p "$TO/digest/sha2"
 cp "$WORK/ext/digest/lib/digest/loader.rb" "$TO/digest/loader.rb"

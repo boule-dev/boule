@@ -269,7 +269,8 @@ public static partial class RT
         {
             if (File.Exists(path))
                 throw SystemError(20, detail); // ENOTDIR
-            Files(detail, () => Directory.SetCurrentDirectory(path));
+            if (!WindowsPaths.GoTo(path))
+                throw SystemError(new System.ComponentModel.Win32Exception(), detail);
         }
         else if (UnixFiles.chdir(path) != 0)
             throw SystemError(Marshal.GetLastPInvokeError(), detail);
@@ -418,6 +419,9 @@ public static partial class RT
         {
             if (CreateDirectoryW(NameForWindows(path), 0) == 0)
                 throw SystemError(new System.ComponentModel.Win32Exception(), "@ dir_s_mkdir - " + path);
+            const int ownerWrites = 0x80; // 0200
+            if ((mode & ownerWrites) == 0)
+                File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.ReadOnly);
         }
         else if (UnixMkdir(path, mode) != 0)
             throw SystemError(Marshal.GetLastPInvokeError(), "@ dir_s_mkdir - " + path);

@@ -128,6 +128,7 @@ public static partial class RT
                 }
             }
             NotOnWindows(Sing((RClass)CObject.K["File"].O), "lchmod", "lchown", "lutime", "mkfifo");
+            NotOnWindows(Sing((RClass)CObject.K["Dir"].O), "chroot", "fchdir", "for_fd");
             NotOnWindows(
                 Sing(process),
                 "getpgid", "getpgrp", "setpgid", "setpgrp", "setsid", "getsid", "getpriority", "setpriority", "getrlimit", "setrlimit", "uid=", "gid=",

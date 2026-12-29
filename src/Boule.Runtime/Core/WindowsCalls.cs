@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Diagnostics;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -333,7 +334,7 @@ static unsafe class WindowsCalls
         fixed (byte* at = &from)
         {
             if (neverWaits[file] && KindOf(file) == Pipes)
-                return WriteSome(HandleOf(file), at, count);
+                return WriteSome(file, at, count);
             int done = Checked(_write(file, at, (uint)Math.Min(count, int.MaxValue)));
             // the C library says EINVAL when nobody reads from the pipe any more
             return done < 0 && Marshal.GetLastPInvokeError() == Invalid && KindOf(file) == Pipes ? Error(BrokenPipe) : done;
@@ -341,8 +342,9 @@ static unsafe class WindowsCalls
     }
 
     /// <summary>As much as there is room for in a pipe that never waits. If all of it is too much, the system writes nothing.</summary>
-    static nint WriteSome(nint pipe, byte* from, nint count)
+    static nint WriteSome(int file, byte* from, nint count)
     {
+        nint pipe = HandleOf(file);
         const int pipeSize = 65536;
         const int closing = 232, // ERROR_NO_DATA
             closed = 109; // ERROR_BROKEN_PIPE
@@ -353,7 +355,7 @@ static unsafe class WindowsCalls
                 return (nint)done;
         if (count == 0)
             return 0;
-        Thread.Sleep(1); // Poll says that there is room, so what waits for it asks again at once
+        full[file] = Stopwatch.GetTimestamp();
         return Error(Again);
     }
 
@@ -470,8 +472,8 @@ static unsafe class WindowsCalls
     }
 
     /// <summary>
-    /// poll. The system has no such thing for pipes, so this looks at them again and again, as CRuby does. A pipe always counts as one that
-    /// can be written.
+    /// poll. The system has no such thing for pipes, so this looks at them again and again, as CRuby does. A pipe counts as one that
+    /// can be written, unless that has just failed.
     /// </summary>
     public static int Poll(Span<UnixStream.Waiting> files, int milliseconds)
     {
@@ -526,8 +528,33 @@ static unsafe class WindowsCalls
             if (!there)
                 wanted &= ~UnixStream.Readable;
         }
+        if ((wanted & UnixStream.Writable) != 0 && IsFull(file.File, handle))
+            wanted &= ~UnixStream.Writable;
         return wanted;
     }
+
+    /// <summary>When a pipe that never waits last had no room, or 0.</summary>
+    static readonly long[] full = new long[Room];
+
+    /// <summary>
+    /// The room that the system tells is without what somebody waits to read, so 0 does not say that nothing can be written. A write that
+    /// failed does, but only for a short time.
+    /// </summary>
+    static bool IsFull(int file, nint pipe)
+    {
+        const int pipeEnd = 24; // FilePipeLocalInformation
+        if (full[file] == 0)
+            return false;
+        var state = stackalloc nint[2];
+        var numbers = stackalloc int[10];
+        if (Stopwatch.GetElapsedTime(full[file]).TotalMilliseconds < 10 && NtQueryInformationFile(pipe, state, numbers, 40, pipeEnd) == 0 && numbers[7] == 0)
+            return true;
+        full[file] = 0;
+        return false;
+    }
+
+    [DllImport("ntdll")]
+    static extern int NtQueryInformationFile(nint file, nint* state, void* information, int size, int kind);
 
     struct SocketSet
     {
@@ -580,7 +607,7 @@ static unsafe class WindowsCalls
                 if (next == count || SocketHandleOf(file.File) == Nothing)
                     continue;
                 short seen = asked[next++].Seen;
-                if (seen == 0 && (file.Events & UnixStream.Writable) != 0 && HasFailed(asked[next - 1].Socket))
+                if (seen == 0 && (file.Events & (UnixStream.Writable | UnixStream.Urgent)) != 0 && HasFailed(asked[next - 1].Socket))
                     seen = failed | writable;
                 file.Seen = (short)(
                     ((seen & readable) != 0 ? UnixStream.Readable : 0)

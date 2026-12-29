@@ -3,6 +3,7 @@ module RbConfig
   major, minor, teeny = RUBY_VERSION.split(".")
   cpu, os = RUBY_PLATFORM.split("-", 2)
   windows = !!File::ALT_SEPARATOR
+  os = "mingw32" if windows
   # the first way does not load the interop with .NET, which takes a while
   program = (File.readlink("/proc/self/exe") if File.symlink?("/proc/self/exe")) || DotNet::System::Environment.process_path || "boule"
   if File.basename(program, ".exe") == "dotnet" # started with `dotnet boule.dll`: the program next to that, which has to find .NET, too

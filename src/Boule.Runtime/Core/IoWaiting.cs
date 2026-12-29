@@ -46,8 +46,13 @@ sealed class IoWait : IDisposable
             seen |= Readable;
         if ((seen & error) != 0)
             seen |= Writable;
+        if (HasFailed(at))
+            seen |= Priority;
         return seen & wanted[at].Events;
     }
+
+    /// <summary>Whether a connection could not be made, which only Windows tells in this way.</summary>
+    public bool HasFailed(int at) => OperatingSystem.IsWindows() && (files[at].Seen & UnixStream.Failed) != 0;
 
     bool AnyClosed()
     {
@@ -177,6 +182,9 @@ public static partial class RT
         }
         if (!wait.Wait(ThreadObj.In(pending ? 0 : seconds)) && !pending)
             return Nil;
+        // a connection that failed cannot be written to: Windows only tells those who ask for errors, and programs rely on that
+        if (OperatingSystem.IsWindows())
+            lists[1].RemoveAll(x => lists[2].Exists(other => other.Object.O == x.Object.O && wait.HasFailed(other.First)));
         return new RArray(
             Array.ConvertAll(
                 lists,
