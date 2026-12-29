@@ -66,6 +66,20 @@ def compile_native(name, sources, output):
             *(["-Wl,-Bsymbolic,-z,defs"] if sys.platform == "linux" else []), "-o", f"{output}/{name}.so.dll")
 
 
+# In seconds, for CRuby, which needs one or two for a test. Boule can take minutes, with a collection after every call
+CRUBY_TIMEOUT = 120
+
+
+def output(command, test, directory, timeout=None, **more):
+    """The lines that a test prints, and how it ended."""
+    try:
+        r = subprocess.run([*command, str(HERE / f"{test}.rb"), str(directory)], capture_output=True, text=True, env={**os.environ, "LANG": "C.UTF-8", **more}, timeout=timeout)
+    except subprocess.TimeoutExpired as e:
+        # these are bytes, whatever text= says
+        return [*b"".join([e.stdout or b"", e.stderr or b""]).decode(errors="replace").splitlines(), f"stopped after {timeout} seconds"]
+    return (r.stdout + r.stderr + f"exit code {r.returncode}\n").splitlines()
+
+
 def main():
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
@@ -81,22 +95,20 @@ def main():
             if test not in only_native:
                 compile_for_boule(test, [source], t / "boule")
 
-        def output(command, test, directory, **more):
-            r = subprocess.run([*command, str(HERE / f"{test}.rb"), str(t / directory)], capture_output=True, text=True, env={**os.environ, "LANG": "C.UTF-8", **more})
-            return (r.stdout + r.stderr + f"exit code {r.returncode}\n").splitlines()
-
         with concurrent.futures.ThreadPoolExecutor(min(4, os.cpu_count())) as pool:
             compared = []
             for test, source in sources.items():
-                want = pool.submit(output, RUBY, test, "ruby")
+                want = pool.submit(output, RUBY, test, t / "ruby", CRUBY_TIMEOUT)
                 for kind in ("native",) if test in only_native else ("native", "boule"):
                     for name, more in (("", {}), (" with a collection after every call", {"BOULE_CAPI_STRESS": "1"})):
                         name = (", machine code" if kind == "native" else "") + name
-                        compared.append((test, name, want, pool.submit(output, BOULE, test, kind, **more)))
+                        compared.append((test, name, want, pool.submit(output, BOULE, test, t / kind, **more)))
             for test, name, want, got in compared:
                 want = want.result()
                 different = list(difflib.unified_diff(want, got.result(), "CRuby", "Boule" + name, lineterm=""))
-                if want[-1] != "exit code 0" or len(want) < 10:
+                if want[-1].startswith("stopped after"):
+                    different = [f"FAIL {test}: CRuby did not end within {CRUBY_TIMEOUT} seconds, so there is nothing to compare. Its last lines:", *want[-6:-1]]
+                elif want[-1] != "exit code 0" or len(want) < 10:
                     different = [f"FAIL {test}: CRuby does not run it to its end, or it prints fewer than 10 lines, so there is nothing to compare", *want[-5:]]
                 print("\n".join(different) if different else f"ok   {test}, {len(want)} lines{name}")
                 failed |= bool(different)
