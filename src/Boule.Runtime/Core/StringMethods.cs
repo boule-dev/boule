@@ -1947,7 +1947,8 @@ public static partial class RT
     static RString NeedAscii(RString s) =>
         s.Enc.AsciiCompatible ? s : throw Err(EncErr("CompatibilityError"), $"ASCII incompatible encoding: {s.Enc.Name}");
 
-    static RString NoNull(RString s) => s.Sp.Contains((byte)0) ? throw Err(CArgumentError, "string contains null byte") : s;
+    /// <summary>For what C reads up to the first null byte: "root\0x" must not become "root".</summary>
+    internal static RString NoNull(RString s) => s.Sp.Contains((byte)0) ? throw Err(CArgumentError, "string contains null byte") : s;
 
     static RString Undump(RString s)
     {

@@ -25,3 +25,17 @@ def t = yield.then { |r| r.is_a?(Struct) ? r.to_a.first(3) : r } rescue [$!.clas
   p [id, t { Etc.getpwuid(id) }, t { Etc.getgrgid(id) }, t { Process::UID.from_name(id) }, t { Process::GID.from_name(id) }]
 end
 p Etc::Passwd.members, Etc.getpwuid(0).to_a
+p t { Etc.getpwuid(-2**63 - 1) }, t { File.chown(-2**64, 0, "/nope") }
+
+### gem_names_with_null_bytes
+# C reads only up to the null byte, so "root\0x" would be root
+require "etc"
+require "socket"
+require "fiddle"
+def t = yield rescue [$!.class, $!.message]
+["root\0x", "\0"].each do |n|
+  p t { Etc.getpwnam(n) }, t { Etc.getgrnam(n) }, t { Process::UID.from_name(n) }, t { Process::GID.from_name(n) }, t { File.fnmatch(n, "root") }
+  p t { Process.uid = n }, t { Process.egid = n }, t { Process::Sys.setuid(n) }, t { Process.groups = [n] }, t { Process.initgroups(n, 0) }, t { Process.initgroups("root", n) }
+end
+p t { Socket.getservbyname("http\0x") }, t { Socket.getservbyname("http", "tcp\0x") }, t { Socket.getservbyport(80, "tcp\0x") }
+p t { Fiddle.dlopen("libc.so.6\0x") }, t { Fiddle.dlopen(nil)["puts\0x"] }

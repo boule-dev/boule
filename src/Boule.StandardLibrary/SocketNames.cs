@@ -336,14 +336,14 @@ static unsafe partial class Sockets
         });
         does("service_named", 2, a =>
         {
-            fixed (byte* name = CText(a[0]))
-            fixed (byte* protocol = CText(a[1]))
+            fixed (byte* name = CText(NoNull(ToStr(a[0]))))
+            fixed (byte* protocol = CText(NoNull(ToStr(a[1]))))
                 lock (structs)
                     return UnixService(name, protocol) is var found && found == null ? Nil : (long)found->Port;
         });
         does("service_at", 2, a =>
         {
-            fixed (byte* protocol = CText(a[1]))
+            fixed (byte* protocol = CText(NoNull(ToStr(a[1]))))
                 lock (structs)
                     return UnixService(BinaryPrimitives.ReverseEndianness((ushort)ToLong(a[0])), protocol) is var found && found == null ? Nil : Text(CText(found->Name));
         });

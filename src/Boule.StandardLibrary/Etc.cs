@@ -115,6 +115,7 @@ static unsafe class Etc
                 etc.K[name] = long.Parse(number);
         D0(own, "__uname", s => System());
         D0(own, "__login", s => Login());
+        D1(own, "__name", (s, name) => NoNull(ToStr(name)));
         D1(own, "__id", (s, number) => (long)ToUInt(number));
         D1(own, "sysconf", (s, name) => Limit(sysconf(ToInt(name)), "sysconf"));
         D1(own, "confstr", (s, name) => Text(ToInt(name)));

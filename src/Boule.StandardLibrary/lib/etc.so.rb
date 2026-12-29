@@ -41,12 +41,14 @@ module Etc
     def getlogin = windows? ? DotNet::System::Environment.user_name.to_s.dup : __login || ENV["USER"]
 
     def getpwnam(name)
-      name = Primitive.str(name)
+      return if windows?
+      name = __name(name)
       __user(name) || __unknown("can't find user for #{name}")
     end
 
     def getgrnam(name)
-      name = Primitive.str(name)
+      return if windows?
+      name = __name(name)
       __group(name) || __unknown("can't find group for #{name}")
     end
 
@@ -141,7 +143,7 @@ module Etc
   end
 
   # also for programs that include Etc
-  (singleton_methods(false) - %i[__uname __login __id]).each do |name|
+  (singleton_methods(false) - %i[__uname __login __name __id]).each do |name|
     define_method(name) { |*args, &block| Etc.__send__(name, *args, &block) }
     private name
   end
