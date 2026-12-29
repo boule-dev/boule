@@ -176,6 +176,21 @@ for path in sorted(PACKAGES.glob(f"Boule*.{VERSION}.nupkg")):
         ok = "<icon>icon.png</icon>" in described and "<projectUrl>https://boule.dev/</projectUrl>" in described and "icon.png" in archive.namelist()
     check(f"{path.name} has the icon and the address of the website", ok, described)
 
+
+def nuget_config(boule, here=None):
+    """Boule's packages must come from the directory boule, and Tax from here, also when nuget.org has the same version of them."""
+    sources = {"boule": (boule, ["Boule", "Boule.*"]), "nuget.org": ("https://api.nuget.org/v3/index.json", ["*"])}
+    if here:
+        sources["here"] = here, ["Tax"]
+    return (
+        "<configuration><packageSources><clear />"
+        + "".join(f'<add key="{key}" value="{value}" />' for key, (value, _) in sources.items())
+        + "</packageSources><packageSourceMapping><clear />"
+        + "".join(f'<packageSource key="{key}">' + "".join(f'<package pattern="{p}" />' for p in patterns) + "</packageSource>" for key, (_, patterns) in sources.items())
+        + "</packageSourceMapping></configuration>"
+    )
+
+
 for path in PACKAGES.glob(f"Boule.Cli.*-*.{VERSION}.nupkg"):
     platform = path.name.removeprefix("Boule.Cli.").removesuffix(f".{VERSION}.nupkg")
     with zipfile.ZipFile(path) as archive:
@@ -187,7 +202,8 @@ if (PACKAGES / f"Boule.Cli.{VERSION}.nupkg").exists():
     with tempfile.TemporaryDirectory(prefix="boule-command-") as root:
         root = pathlib.Path(root)
         (root / "work").mkdir()
-        (root / "work/nuget.config").write_text(f'<configuration><packageSources><clear /><add key="boule" value="{PACKAGES}" /></packageSources></configuration>')
+        # the SDK wants a file from nuget.org on a Mac with arm64, for a command that it does not know the .NET version of
+        (root / "work/nuget.config").write_text(nuget_config(boule=PACKAGES))
         (root / "work/tool.rb").write_text('require "json"\nputs JSON.generate([RUBY_ENGINE_VERSION, ARGV])\n')
         # nothing of this user's, and no .NET, which the command brings itself
         env = {**os.environ, "HOME": str(root), "NUGET_PACKAGES": str(root / "nuget"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
@@ -220,7 +236,8 @@ if (PACKAGES / f"Boule.Cli.{VERSION}.nupkg").exists():
                 for file in old.infolist():
                     data = old.read(file)
                     new.writestr(file, data.replace(VERSION.encode(), newer.encode()) if file.filename.endswith((".nuspec", "DotnetToolSettings.xml")) else data)
-        output += run("dotnet", "tool", "update", "Boule.Cli", "--version", newer, "--tool-path", str(root / "bin"), "--add-source", str(root / "newer"), env=env)
+        (root / "work/nuget.config").write_text(nuget_config(boule=root / "newer"))
+        output += run("dotnet", "tool", "update", "Boule.Cli", "--version", newer, "--tool-path", str(root / "bin"), env=env)
         env["GEM_HOME"] = without["GEM_HOME"] = str(root / "gems")
         started = run(str(root / "gems/bin/hey"), "a")
         check("  and programs of gems work after an update", "was successfully updated" in output and started == "boule\na\n", output + started)
@@ -244,8 +261,7 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
         write(path, text)
     write(
         "nuget.config",
-        f'<configuration><packageSources><add key="boule" value="{PACKAGES}" />'
-        f'<add key="here" value="{root}/out" /></packageSources></configuration>',
+        nuget_config(boule=PACKAGES, here=root / "out"),
     )
     (root / "out").mkdir()
 
@@ -284,9 +300,11 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     code, output = dotnet("words/bin/Debug/net11.0/words.dll")
     check("does not compile it", code == 0 and output.strip() == "2", output)
 
-    # crossgen2 is already there, since Boule itself is built with it
-    installed = os.environ.get("NUGET_PACKAGES") or pathlib.Path.home() / ".nuget/packages"
-    native = ["publish", "words", "--use-current-runtime", "-p:PublishReadyToRun=true", f"-p:RestoreAdditionalProjectFallbackFolders={installed}"]
+    native = ["publish", "words", "--use-current-runtime", "-p:PublishReadyToRun=true"]
+    # crossgen2 is already there if Boule itself was built on this machine. Otherwise it is downloaded
+    installed = pathlib.Path(os.environ.get("NUGET_PACKAGES") or pathlib.Path.home() / ".nuget/packages")
+    if installed.is_dir():
+        native.append(f"-p:RestoreAdditionalProjectFallbackFolders={installed}")
     il = {f: (root / "words/bin/Debug/net11.0" / f).stat().st_size for f in ("boule.prelude.dll", "boule.rubylib.dll")}
     for option, expected in ("true", [True, True]), ("false", [True, False]):
         code, output = dotnet(*native, "-o", "words/" + option, "-p:PublishReadyToRunRubyLibrary=" + option)

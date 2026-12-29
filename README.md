@@ -41,14 +41,14 @@ Ruby projects (`.rbproj`) use the package `Boule.Sdk`, see [docs/interop.md](doc
 - **The gem `debug`** can be installed but not loaded, as it needs parts of CRuby itself. `pry` works, and so do [.NET debuggers](#debug).
 - **There is no `fork`**: .NET does not allow it. Use `spawn` or `Thread`; servers such as Puma run with threads instead of workers.
 - **Gems with C code** are compiled when they are installed, so far only on Linux, and not all of them work: [docs/gems.md](docs/gems.md#c-extensions).
-- **Windows** was only tested in Wine so far, and Macs with an Intel CPU not at all. Alpine Linux does not work.
+- **Windows** and Macs with an Intel CPU are tested with a few programs only. Alpine Linux does not work.
 
 [docs/status.md](docs/status.md) has the rest.
 
 ## Build and run
 
-Needs the .NET 11 SDK, a C compiler, curl and, for the first build, a network. Works on Linux and macOS, x64 and arm64, and on
-Windows, where it has only been tested in Wine so far.
+Needs the .NET 11 SDK, a C compiler, curl and, for the first build, a network. Works on Linux and macOS, x64 and arm64. The build for
+Windows is made there, too: see the end of this section.
 
 ```sh
 eng/build-prism.sh                      # the Ruby parser, once

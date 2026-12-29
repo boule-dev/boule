@@ -319,7 +319,7 @@ static class Signals
         }
     }
 
-    static readonly int[] markers = [.. new[] { "URG", "WINCH", "CONT" }.Select(n => SignalNumber(new RString(n)))];
+    static readonly int[] markers = Unix ? [.. new[] { "URG", "WINCH", "CONT" }.Select(n => SignalNumber(new RString(n)))] : []; // Windows has none of them
 
     // ---- signals that came
 
