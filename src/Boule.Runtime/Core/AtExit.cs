@@ -119,6 +119,7 @@ public static partial class RT
     /// <returns>The exit status.</returns>
     public static int RunProgram(Func<int> program)
     {
+        LaunchSettings.Remove();
         int exit = 0;
         var thread = new Thread(() => exit = Guarded(program), StackSize);
         thread.Start();

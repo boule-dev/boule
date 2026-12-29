@@ -153,6 +153,9 @@ larger; `<PublishReadyToRunRubyLibrary>false</PublishReadyToRunRubyLibrary>` in 
 - `-p:EnableCompressionInSingleFile=true` makes the file less than half as large, but it starts more slowly and needs about 200 MB more memory.
 - `-p:IncludeAllContentForSelfExtract=true` makes a file that unpacks itself into `~/.net` or `DOTNET_BUNDLE_EXTRACT_BASE_DIR` when it first runs, for programs that need all their files on the disk.
 
+On arm64, programs that the .NET SDK makes can spend much of their time on garbage collection if they have many objects in use. Start them with the environment variable
+`DOTNET_GCgen0size=1000000` (16 MB, in hexadecimal), which the command `boule` and the programs of `boule build` do themselves there.
+
 Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse one that was downloaded.
 
 - There is no main method to define. The program is the top level of the file that `RubyEntry` names, as if `ruby` ran that file: `$0`, `__FILE__ == $0`, `ARGV`, `DATA`,

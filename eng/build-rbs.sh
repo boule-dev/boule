@@ -3,6 +3,7 @@
 # For another architecture: eng/build-rbs.sh linux-arm64 (or linux-x64), into artifacts/native/linux-arm64. CC names the cross compiler.
 # For macOS osx-arm64 or osx-x64, for Windows win-x64 or win-arm64. Zig can do these on any system: CC="zig cc -target aarch64-macos" eng/build-rbs.sh osx-arm64,
 # or -target x86_64-windows-gnu
+# For Linux and macOS with arm64 it also builds the program that starts Boule there, from eng/launcher.c.
 set -eu
 VERSION=4.4.0
 SHA256=4e33e5fb6735a0a0bae8acc726c34f0cc404c47dd0895ec27c0b317f59b5463a
@@ -11,21 +12,30 @@ WORK=$ROOT/artifacts/rbs-$VERSION
 OUT=$ROOT/artifacts/native${1:+/$1}
 PREFIX=lib
 EXT=so
+LAUNCHER=
 SUM=sha256sum
 command -v sha256sum >/dev/null || SUM="shasum -a 256" # macOS
 case ${1:-} in
-  '') CC=${CC:-cc}; [ "$(uname)" != Darwin ] || EXT=dylib ;;
-  linux-arm64) CC=${CC:-aarch64-linux-gnu-gcc} ;;
+  '')
+    CC=${CC:-cc}
+    [ "$(uname)" != Darwin ] || EXT=dylib
+    case $(uname)-$(uname -m) in Linux-aarch64|Darwin-arm64) LAUNCHER=yes ;; esac ;;
+  linux-arm64) CC=${CC:-aarch64-linux-gnu-gcc}; LAUNCHER=yes ;;
   linux-x64) CC=${CC:-x86_64-linux-gnu-gcc} ;;
-  osx-arm64) CC=${CC:-cc -arch arm64}; EXT=dylib ;;
+  osx-arm64) CC=${CC:-cc -arch arm64}; EXT=dylib; LAUNCHER=yes ;;
   osx-x64) CC=${CC:-cc -arch x86_64}; EXT=dylib ;;
   win-x64) CC=${CC:-x86_64-w64-mingw32-gcc}; PREFIX=; EXT=dll ;;
   win-arm64) CC=${CC:-aarch64-w64-mingw32-gcc}; PREFIX=; EXT=dll ;;
   *) echo "unknown platform $1" >&2; exit 2 ;;
 esac
+mkdir -p "$OUT"
+if [ -n "$LAUNCHER" ]; then
+  $CC -O2 -fPIE -pie -o "$OUT/boule" "$ROOT/eng/launcher.c" -ldl
+  echo "built $OUT/boule"
+fi
 # otherwise a library for macOS has the path of this directory in it
 [ $EXT != dylib ] || CC="$CC -install_name @rpath/librbs.dylib"
-mkdir -p "$WORK/gem" "$OUT"
+mkdir -p "$WORK/gem"
 [ -f "$WORK/rbs.gem" ] || curl -fsSL -o "$WORK/rbs.gem" "https://rubygems.org/downloads/rbs-$VERSION.gem"
 echo "$SHA256  $WORK/rbs.gem" | $SUM -c - >/dev/null
 tar -xf "$WORK/rbs.gem" -C "$WORK"

@@ -1183,6 +1183,22 @@ the cache of compiled code. `Counting.cs` emits these, `CoveragePlan` says where
 - The prelude and the library carry a stamp made of the Verneuil, Runtime and Loupe module ids, and are not used if it does not match. In
   published builds the .NET runtime itself refuses a mismatched prelude. For all other saved code see the next section.
 
+### The launcher
+
+On Linux and macOS with arm64 the command `boule` is a small C program, `eng/launcher.c`, and not the launcher that the .NET SDK makes. `eng/build-rbs.sh` builds it, and publishing puts it in.
+
+- It starts .NET in the same way (`hostfxr_main_startupinfo`), in the same process, but first sets `DOTNET_GCgen0size` to 16 MB: how much a program allocates until the next collection of
+  the youngest generation. While .NET collects the oldest generation in the background, which is the default, it takes 6 MB at most, or about half of the largest cache if the system tells
+  that size. Apple's processors do not get more than the 6 MB, on macOS and in Linux containers. Programs with more objects than that in use then collect all the time.
+- .NET reads this setting from the environment only, not from `runtimeconfig.json`, and only when it starts. `RT.RunProgram` removes the variable, so that neither `ENV` nor other programs have it.
+  A value that the user has set stays. On Linux nothing is set if the largest cache has 32 MB or more, because .NET takes at least as much then.
+- Measured on an M1 Max: trees of 131,071 Arrays take 0.64 times as long, objects with instance variables 0.9, a program that reads a log 1.03, with about the same memory. The cost is that
+  single pauses are longer if many old objects are in use and change: 28 ms instead of 18 with 300,000 of them, 80 to 87 instead of 43 with 3 million.
+- Not taken: 64 MB, which needs more memory and makes the log program 10% slower; and turning off the collection in the background (`System.GC.Concurrent`), after which .NET allows 128 MB, but
+  pauses with 3 million old objects are 0.6 s and programs that copy large Arrays run at a third of the speed or less.
+- On x64 .NET's launcher stays: only a machine with an unusually large cache has been measured, and there 16 MB made large trees slower.
+- `boule build` makes the launchers of its programs from this one, so it has the same place for the path of the DLL as .NET's. Programs that the .NET SDK makes have .NET's own launcher.
+
 ### Compile cache
 
 `CompileCache` keeps each file as a DLL. Its name covers the path, the source, the options and the build of Boule, and next to it is the source, which `Load` compares. Files with `eval` or `binding` have an

@@ -21,7 +21,7 @@ static class Launcher
         Encoding.UTF8.GetBytes(old, place);
         int at = launcher.AsSpan().IndexOf(place);
         if (at < 0 || launcher.AsSpan(at + 1).IndexOf(place) >= 0)
-            throw new BuildError(null, 0, 0, "the program that starts Boule is not one that the .NET SDK has made, so no other launchers can be made from it");
+            throw new BuildError(null, 0, 0, "the program that starts Boule has no place for the path of a DLL, or several, so no other launchers can be made from it");
         if (Encoding.UTF8.GetByteCount(dll) >= Room)
             throw new BuildError(null, 0, 0, $"the path {dll} is too long for a launcher");
         var made = launcher.ToArray();
