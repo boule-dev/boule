@@ -31,6 +31,18 @@ public static partial class RT
         [DllImport("libc", SetLastError = true)]
         public static extern int setresgid(uint real, uint effective, uint saved);
 
+        /// <summary>Not on Linux.</summary>
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setruid(uint id);
+
+        /// <summary>Not on Linux.</summary>
+        [DllImport("libc", SetLastError = true)]
+        public static extern int setrgid(uint id);
+
+        /// <summary>Not on Linux.</summary>
+        [DllImport("libc")]
+        public static extern int issetugid();
+
         [DllImport("libc")]
         public static extern int getresuid(out uint real, out uint effective, out uint saved);
 
@@ -71,6 +83,44 @@ public static partial class RT
     /// <summary>A user or group given as a number or a name.</summary>
     static uint IdFrom(Value v, bool group) => TryStr(v) is { } name ? IdNamed(NoNull(name).ToString(), group) : ToUInt(v);
 
+    /// <summary>What CRuby takes for the saved ids on macOS, which has no call that tells them: those at the start, or the last that change_privilege set.</summary>
+    static uint savedUser,
+        savedGroup;
+
+    /// <summary>change_privilege on macOS, step by step as CRuby does it: changes the real, the effective and the saved id.</summary>
+    static void ChangeAll(uint id, ref uint saved, Func<int> real, Func<int> effective, Func<uint, int> setAll, Func<uint, int> setEffective, Func<uint, int> setReal)
+    {
+        const int notPermitted = 1; // EPERM
+        void Set(Func<uint, int> how, uint to) => Checked(how(to), "");
+        if (NativeProcess.geteuid() == 0)
+        {
+            Set(setAll, id);
+            saved = id;
+        }
+        else if (saved == id)
+        {
+            if ((uint)effective() != id)
+                Set(setEffective, id);
+            if ((uint)real() != id)
+                Set(setReal, id);
+        }
+        else if ((uint)effective() == id && (uint)real() != id)
+        {
+            Set(setReal, id);
+            saved = id;
+        }
+        else if ((uint)real() == id)
+        {
+            if ((uint)effective() != id)
+                Set(setEffective, id);
+            Set(setReal, saved);
+            saved = id;
+            Set(setReal, id);
+        }
+        else
+            throw SystemError(notPermitted, "");
+    }
+
     static void BootPrivileges(RClass process)
     {
         var p = Sing(process);
@@ -82,11 +132,6 @@ public static partial class RT
         Get("geteuid", NativeProcess.geteuid);
         Get("getgid", NativeProcess.getgid);
         Get("getegid", NativeProcess.getegid);
-        foreach (var name in new[] { "setruid", "setrgid", "issetugid" })
-        {
-            DN(sys, name, (s, b, a) => throw NotHere(name));
-            sys.M[name].Unimplemented = true;
-        }
         void Set(string name, int count, bool group, Func<uint[], int> change) =>
             DA(sys, name, count, count, (s, b, a) =>
             {
@@ -100,13 +145,19 @@ public static partial class RT
         Set("setreuid", 2, false, a => NativeIds.setreuid(a[0], a[1]));
         Set("setregid", 2, true, a => NativeIds.setregid(a[0], a[1]));
         bool saves = OperatingSystem.IsLinux(); // macOS does not let programs see or set the saved ones
-        foreach (var name in new[] { "setresuid", "setresgid" })
-            if (!saves)
-            {
-                DN(sys, name, (s, b, a) => throw NotHere(name));
-                sys.M[name].Unimplemented = true;
-            }
-        if (saves)
+        string[] others = ["setruid", "setrgid", "issetugid"];
+        foreach (var name in saves ? others : ["setresuid", "setresgid"])
+        {
+            DN(sys, name, (s, b, a) => throw NotHere(name));
+            sys.M[name].Unimplemented = true;
+        }
+        if (!saves)
+        {
+            Set("setruid", 1, false, a => NativeIds.setruid(a[0]));
+            Set("setrgid", 1, true, a => NativeIds.setrgid(a[0]));
+            D0(sys, "issetugid", s => NativeIds.issetugid() != 0);
+        }
+        else
         {
             Set("setresuid", 3, false, a => NativeIds.setresuid(a[0], a[1], a[2]));
             Set("setresgid", 3, true, a => NativeIds.setresgid(a[0], a[1], a[2]));
@@ -124,18 +175,39 @@ public static partial class RT
         Own("gid=", true, id => saves ? NativeIds.setresgid(id, same, same) : NativeIds.setregid(id, same));
         Own("egid=", true, id => saves ? NativeIds.setresgid(same, id, same) : NativeIds.setegid(id));
 
+        D1(p, "__change_uid", (s, a) =>
+        {
+            uint id = IdFrom(a, false);
+            if (saves)
+                Checked(NativeIds.setresuid(id, id, id), "");
+            else
+                ChangeAll(id, ref savedUser, NativeProcess.getuid, NativeProcess.geteuid, NativeIds.setuid, NativeIds.seteuid, NativeIds.setruid);
+            return a;
+        });
+        D1(p, "__change_gid", (s, a) =>
+        {
+            uint id = IdFrom(a, true);
+            if (saves)
+                Checked(NativeIds.setresgid(id, id, id), "");
+            else
+                ChangeAll(id, ref savedGroup, NativeProcess.getgid, NativeProcess.getegid, NativeIds.setgid, NativeIds.setegid, NativeIds.setrgid);
+            return a;
+        });
+
         // the user and the group that the process may go back to
+        if (!saves)
+            (savedUser, savedGroup) = ((uint)NativeProcess.geteuid(), (uint)NativeProcess.getegid());
         D0(p, "__saved_uid", s =>
         {
             if (!saves)
-                return (long)NativeProcess.geteuid();
+                return (long)savedUser;
             Checked(NativeIds.getresuid(out _, out _, out uint saved), "");
             return (long)saved;
         });
         D0(p, "__saved_gid", s =>
         {
             if (!saves)
-                return (long)NativeProcess.getegid();
+                return (long)savedGroup;
             Checked(NativeIds.getresgid(out _, out _, out uint saved), "");
             return (long)saved;
         });
