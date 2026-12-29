@@ -248,6 +248,22 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if (want := run(ruby, "error_dll.rb", folder)) != (got := run(boule, "error_dll.dll", folder)):
         failed += 1
         print(f"FAIL error_dll.rb from a DLL\n  want {want}\n  got  {got}")
+    # the DLL can go into a directory that is not there yet
+    run(boule, "build error_dll.rb -o new/deep/error_dll.dll", folder)
+    if want != (got := run(boule, "new/deep/error_dll.dll", folder)):
+        failed += 1
+        print(f"FAIL error_dll.rb from a DLL in a new directory\n  want {want}\n  got  {got}")
+    for line, want in {
+        "build error_dll.rb -o data_dll.rb/x.dll": "boule build: cannot write data_dll.rb/x.dll: data_dll.rb is a file, not a directory\n",
+        "build error_dll.rb -o new": "boule build: cannot write new: it is a directory\n",
+        "build error_dll.rb -o new/": "boule build: name the file to write after -o, such as new/error_dll.dll\n",
+        "build error_dll.rb -o .": "boule build: name the file to write after -o, such as ./error_dll.dll\n",
+        "build nosuch.rb": "boule build: there is no file nosuch.rb\n",
+    }.items():
+        done = subprocess.run([*boule, *line.split()], cwd=folder, capture_output=True, text=True, timeout=60)
+        if (done.returncode, done.stdout, done.stderr) != (1, "", want):
+            failed += 1
+            print(f"FAIL {line}\n  want {want!r}\n  got  {done}")
     # beside its source, and without it
     want = run(ruby, "data_dll.rb", folder)
     run(boule, "build data_dll.rb -o data_dll.dll", folder)

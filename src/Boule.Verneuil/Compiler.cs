@@ -650,6 +650,32 @@ public sealed class Compiler
     internal System.Diagnostics.SymbolStore.ISymbolDocumentWriter Doc => mod.Doc;
     internal bool ForStepping => debug;
 
+    /// <summary>The file that is where one of the directories of a path should be, or null</summary>
+    public static string FileAbove(string path)
+    {
+        while ((path = Path.GetDirectoryName(path)) is { Length: > 0 })
+            if (System.IO.File.Exists(path))
+                return path;
+        return null;
+    }
+
+    /// <summary>Writes what was built, also into a directory that is not there yet.</summary>
+    /// <exception cref="IOException">With a message for the user, if that is not possible</exception>
+    public static void WriteOutput(string path, byte[] bytes)
+    {
+        try
+        {
+            if (Path.GetDirectoryName(path) is { Length: > 0 } directory)
+                Directory.CreateDirectory(directory);
+            System.IO.File.WriteAllBytes(path, bytes);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            var reason = FileAbove(path) is { } file ? $"{file} is a file, not a directory" : Directory.Exists(path) ? "it is a directory" : e.Message;
+            throw new IOException($"cannot write {path}: {reason}", e);
+        }
+    }
+
     /// <param name="pdb">embed debug symbols</param>
     /// <param name="debug">also tell the JIT not to optimise, so a debugger can show every step and local</param>
     /// <param name="exact">raise NotSupportedException also for a string given to instance_eval, which sees no local variables in a DLL</param>

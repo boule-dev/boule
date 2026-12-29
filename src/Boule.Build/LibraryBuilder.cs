@@ -88,13 +88,17 @@ public sealed class LibraryBuilder
             notes.ForEach(log.WriteLine);
             if (errors.Count == 0)
             {
-                File.WriteAllBytes(Output, bytes);
+                Compiler.WriteOutput(Output, bytes);
                 return true;
             }
         }
         catch (BuildError e)
         {
             errors.Add(e);
+        }
+        catch (IOException e)
+        {
+            errors.Add(new(null, 0, 0, e.Message));
         }
         errors.ForEach(e => log.WriteLine(e));
         return false;

@@ -207,6 +207,8 @@ def kept(directory):
         code, out, err = run(BOULE, "build", cwd=project)
         check("  also when deleting", code == 0 and files_of(project / "shared") == {"a", "sub/b"} and (project / "out/d").is_symlink(), code, out, err)
         (project / "out/d").unlink()
+    code, out, err = run(BOULE, "build", "-o", "main.rb/x", cwd=project)
+    check("a file where a directory of the output should be", code == 1 and err.endswith("main.rb is a file, not a directory\n") and err.count("\n") == 1, code, out, err)
     # a build that was interrupted while it wrote
     write(project, {"X.rbproj": PLAIN, "out/vendor/boule/new/x": ""})
     code, out, err = run(BOULE, "build", cwd=project)
