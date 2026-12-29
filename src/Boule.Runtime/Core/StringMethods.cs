@@ -943,10 +943,23 @@ public static partial class RT
             to = from;
         if (s.OneByte)
             to = (int)Math.Min(s.L, from + n);
+        else if (n >= len - i)
+            to = s.L;
         else
-            while (n-- > 0 && to < s.L)
-                to += s.CharLen(to);
+            to = After(s, from, n);
         return (from, to);
+    }
+
+    /// <summary>
+    /// Where the n characters that begin at a place end. A method of its own, because .NET would make the loop slower in one that has mostly run
+    /// without it.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static int After(RString s, int at, long n)
+    {
+        while (n-- > 0 && at < s.L)
+            at += s.CharLen(at);
+        return at;
     }
 
     static IEnumerable<Value> EachChar(RString s)

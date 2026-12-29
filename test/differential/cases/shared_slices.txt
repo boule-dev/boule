@@ -45,3 +45,9 @@ wrong = 4.times.map { |k|
 done = true
 writers.each(&:join)
 p wrong
+
+### string_tail_of_characters
+# s[i..] does not count the characters up to the end, but has to find it with broken ones, too.
+["日本語é😀", "aé\xE6\x97", "\xFFé\xFF", "日本語".encode("EUC-JP"), "日本".encode("UTF-16LE")].each do |s|
+  p [s[1..], s[2, 100], s[-2..], s[1..-2], s[s.size..], s[s.size + 1..], s[1, 1]].map { |x| x&.b }
+end
