@@ -11,6 +11,6 @@ boule bundle install
 boule build app.rb -o app.dll
 ```
 
-Installing it needs the .NET 11 SDK. For Linux with glibc, macOS and Windows, x64 and arm64. Windows was only tested in Wine so far, and Macs with an Intel CPU not at all. Alpine Linux does not work.
+Installing it needs the .NET 11 SDK. For Linux with glibc, macOS and Windows, x64 and arm64. Windows and Macs with an Intel CPU are tested with a few programs only. Alpine Linux does not work.
 
 To run Ruby inside a .NET program use the package `Boule`, and to build Ruby projects (`.rbproj`) `Boule.Sdk`.
