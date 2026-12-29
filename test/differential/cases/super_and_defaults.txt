@@ -1,0 +1,148 @@
+### default_values
+class DvNil; def to_s = "dv"; end
+def one(a = (p :default; 1)) = [:one, a]
+def two(a, b = a.to_s * 2) = [a, b]
+def both(a = 1, b = a + 1) = [a, b]
+def three(a, b = [a], c = (b << 3; b.size)) = [a, b, c]
+def three2(a, b, c = binding.local_variables) = [a, b, c]
+def later(a = (b rescue :no), b = 2) = [a, b]
+def own(a = a) = a
+def same(_, _ = 5) = _
+def blk(a = 1, &b) = b ? b.(a) : a
+def cap(a = 1, b = 2) = [-> { a += 1 }, -> { [a, b] }]
+def ret(a = (return :early if true; 1)) = a
+def lam(a, b = ->(x) { a + x }) = b.(10)
+def yielding(a = yield, b = yield) = [a, b]
+def kwhash(a = {}) = a
+def deep(n, acc = 0) = n == 0 ? acc : deep(n - 1, acc + n)
+p one, one(nil), one(false), one(5), one(1.5), one(DvNil.new).last.to_s
+p two(3), two(3, nil), both, both(5), both(5, 6), three(1), three(1, [2]), three(1, [2], nil), three2(1, 2), three2(1, 2, 3)
+p later, later(1), later(1, nil), own, own(3), same(1), same(1, 2), blk, blk(3), blk(3) { _1 * 2 }, blk { _1 * 5 }
+inc, get = cap(4)
+inc.(); inc.()
+p get.(), ret, ret(1), lam(1), yielding { 7 }, yielding(1) { 8 }, deep(500)
+h = { a: 1 }
+p kwhash(a: 1), kwhash(**h), kwhash(**{}), kwhash("x" => 1), kwhash(h).equal?(h)
+[[], [1], [1, 2], [1, 2, 3], [1, 2, 3, 4]].each do |args|
+  %i[one two both three three2 blk].each do |m|
+    p m => send(m, *args)
+  rescue ArgumentError => e
+    puts "#{m} #{args.size}: #{e.message} #{e.backtrace.first[/in .*/]}"
+  end
+end
+def wrong = two
+begin; wrong; rescue ArgumentError => e; puts e.message, e.backtrace.map { _1[/\d+:in .*/] }.first(2); end
+begin; two(1, 2, 3); rescue ArgumentError => e; puts e.message, e.backtrace.size; end
+def bad(a = raise("in default")) = a
+begin; bad; rescue => e; puts e.message, e.backtrace.map { _1[/in .*/] }.first(2); end
+def trace(a, b = caller(0).map { _1[/in .*/] }.first(2)) = b
+p trace(1), trace(1, 2)
+m = method(:two)
+p m.arity, m.parameters, m.call(1), m.unbind.bind_call(self, 2), m.to_proc.(4), [5, 6].map(&m), m.curry[7], method(:both).arity
+p %w[a b].each_with_index.map(&method(:two)), [[1, 2]].each(&method(:one)).size
+p Fiber.new { both(Fiber.yield(1), Fiber.yield(2)) }.then { |f| [f.resume, f.resume, f.resume(3), (f.resume(4) if f.alive?)] }
+def fib_default(a, b = Fiber.yield(a)) = [a, b]
+f = Fiber.new { fib_default(1) + fib_default(2, 3) + [fib_default(4)] }
+p f.resume, f.resume(:x), f.resume(:y)
+def fib_one(a = Fiber.yield(:none)) = a
+def fib_three(a = Fiber.yield(1), b = Fiber.yield(2), c = Fiber.yield(3)) = [a, b, c]
+f = Fiber.new { [fib_one, fib_one(0), fib_three, fib_three(7), fib_three(7, 8), fib_three(7, 8, 9)] }
+r = f.resume
+r = f.resume(r.to_s) while f.alive?
+p r
+f = Fiber.new { [1, 2, 3, 4].map { |n| fib_three(*[0] * n) rescue $!.message } }
+r = f.resume; r = f.resume(r) while f.alive?
+p r
+class DvInit
+  def initialize(a, b = a * 2, c = b + 1) = @all = [a, b, c]
+  attr_reader :all
+  def ==(other = 3) = other == 3
+  def [](i = 0, j = 1) = [i, j]
+  def []=(i, j = 4, v); @set = [i, j, v]; end
+  attr_reader :set
+end
+d = DvInit.new(1)
+p d.all, DvInit.new(1, 5).all, DvInit.new(1, 5, 6).all, d == 3, d[], d[5], d[5, 6]
+d[1] = 2; p d.set
+begin; DvInit.new; rescue ArgumentError => e; puts e.message; end
+begin; DvInit.new(1, 2, 3, 4); rescue ArgumentError => e; puts e.message; end
+seen = []
+tp = TracePoint.new(:call, :return) { |t| seen << [t.event, t.method_id, t.event == :call ? t.binding.local_variables : t.return_value] }
+tp.enable { two(1); two(1, 2); one }
+p seen
+alias two_too two
+p two_too(4), two_too(4, 5), two(6)
+def two(a, b = :again) = [b, a]
+p two(1), two_too(1)
+### super_again
+class SaA; def m(x = 1) = [:A, x]; def n = :An; def q(a, b) = [a, b]; def self.s(x) = [:As, x]; end
+module SaM; def m(x = 2) = [:M, super]; end
+module SaN; def m(*) = [:N, *super]; end
+class SaB < SaA; def m(x = 3) = [:B, super, super(), super(9)]; def n = [:Bn, super]; def q(a, b) = super(b, a) + super; def self.s(x) = super + [self]; end
+class SaC < SaB; end
+class SaD < SaB; include SaM; end
+objects = [SaB.new, SaC.new, SaD.new, SaB.new]
+3.times { p objects.map { |o| [o.m, o.n, o.q(1, 2)] } }
+2.times { p SaB.s(1), SaC.s(2), SaD.s(3) }
+class SaA; def n = :new_n; end
+p objects.map(&:n)
+SaC.include(SaN)
+p objects.map(&:m)
+SaB.include(SaM)
+p objects.map(&:m)
+SaA.prepend(Module.new { def n = [:prepended, super] })
+p objects.map(&:n)
+o = SaC.new
+def o.n = [:single, super]
+p o.n, o.n, o.clone.n
+o.extend(Module.new { def q(...) = [:ext, super(...)] })
+p o.q(1, 2), o.q(3, 4)
+class SaA; remove_method :n; end
+objects.each { |x| x.n rescue puts $!.class, $!.message[/\A[^#]*/] }
+class SaA; def method_missing(n, *a) = [:missing, n, a]; def respond_to_missing?(*) = true; end
+p objects.map { |x| x.n }
+class SaA; def n = :back; end
+p objects.map(&:n)
+# a class for each: more than are kept
+many = 10.times.map { |i| Class.new(SaB) { define_method(:n) { [i, super()] } } }
+2.times { p many.map { |c| c.new.n } }
+bases = 7.times.map { |i| Class.new { define_method(:z) { i } } }
+module SaZ; def z = [:z, super]; end
+withz = bases.map { |b| Class.new(b) { include SaZ } }
+3.times { p withz.map { |c| c.new.z } }
+# the same module twice, aliases, visibility, define_method, unbound methods
+module SaTwice; def t = [:t, (super if defined?(super))]; end
+class SaT1; include SaTwice; end
+class SaT2 < SaT1; prepend SaTwice; end
+2.times { p SaT2.new.t, SaT1.new.t }
+class SaB; alias nn n; def x1 = 1; end
+class SaAl < SaB; def n = [:Al, super]; alias k n; public :nn; end
+2.times { p SaAl.new.n, SaAl.new.k, SaAl.new.nn }
+module SaFree; def to_s = "free " + super.class.to_s; end
+um = SaFree.instance_method(:to_s)
+2.times { p um.bind_call(1), um.bind_call([]), um.bind_call("s") }
+class SaDef; def w = defined?(super); def v = (defined?(super) ? super : :none); end
+p SaDef.new.w, SaDef.new.v
+class Object; def v = :object_v; end
+p SaDef.new.w, SaDef.new.v
+class Object; remove_method :v; end
+p SaDef.new.v
+module SaR; refine(SaA) { def n = [:refined, super] }; end
+p SaC.new.n
+module SaUse; using SaR; def self.go = SaA.new.n; end
+2.times { p SaUse.go }
+seen = []
+TracePoint.new(:call, :c_call) { |t| seen << [t.event, t.method_id] if t.method_id == :n }.enable { SaC.new.n }
+p seen, SaC.new.n
+p Fiber.new { SaB.new.q(1, 2) }.resume
+class SaInit; def initialize(a, b = 2) = (@a = [a, b]); attr_reader :a; end
+class SaInit2 < SaInit; def initialize(a, *) = super; end
+class SaInit3 < SaInit2; def initialize(a, b = 5, c = 6) = super(a + c); end
+2.times { p SaInit2.new(1).a, SaInit2.new(1, 3).a, SaInit3.new(1).a, SaInit3.new(1, 2, 3).a }
+begin; SaInit2.new(1, 2, 3); rescue ArgumentError => e; puts e.message; end
+ts = 4.times.map { |i| Thread.new { 300.times.map { withz[(_1 + i) % 7].new.z.last == (_1 + i) % 7 }.all? } }
+p ts.map(&:value)
+lots = 100.times.map { |i| Class.new(SaInit2) { define_method(:i) { i } } }
+3.times { |j| p lots.sum { |c| c.new(c.instance_method(:i).bind_call(c.allocate), j).a.sum } }
+class SaInit; def initialize(a, b = 2) = (@a = [a, b, :again]); end
+p lots.map { |c| c.new(1).a }.uniq, lots.map { |c| c.new(1).a }.uniq

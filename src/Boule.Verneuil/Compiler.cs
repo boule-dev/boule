@@ -1737,6 +1737,14 @@ public sealed class Compiler
             && p.keyword_rest == null
             && p.requireds.All(r => r is RequiredParameterNode);
 
+    /// <summary>Of a method that gets its arguments as an MOpt does: how many parameters it has. Otherwise 0.</summary>
+    internal static int Defaults(Node n) =>
+        n is DefNode { parameters: ParametersNode { optionals.Length: > 0, rest: null, posts.Length: 0, keywords.Length: 0, keyword_rest: null } p }
+        && p.requireds.Length + p.optionals.Length is <= 3 and var all
+        && p.requireds.All(r => r is RequiredParameterNode)
+            ? all
+            : 0;
+
     internal (TypeBuilder, ConstructorBuilder, FieldBuilder) Class(
         Node node,
         string name,
@@ -1783,6 +1791,7 @@ public sealed class Compiler
             };
         }
         np = names.Length;
+        int most = Defaults(node);
         bt = force
             ?? (
                 s.Block
@@ -1791,6 +1800,8 @@ public sealed class Compiler
                         : typeof(BN)
                     : simple
                         ? new[] { typeof(M0), typeof(M1), typeof(M2), typeof(M3) }[np]
+                    : most > 0
+                        ? new[] { typeof(MOpt1), typeof(MOpt2), typeof(MOpt3) }[most - 1]
                         : typeof(MN)
             );
         TypeBuilder t;
@@ -1821,13 +1832,13 @@ public sealed class Compiler
         foreach (var asy in new[] { false, true })
         {
             var sig = new List<Type> { V, typeof(Proc) };
-            if (simple)
-                for (int i = 0; i < np; i++)
+            if (simple || most > 0)
+                for (int i = 0; i < np + most; i++) // one of them is 0
                     sig.Add(V);
             else
                 sig.Add(typeof(Value[]));
             // Named after the Ruby method, for debuggers and .NET stack traces; the override is declared explicitly.
-            var slot = (asy ? "ACall" : "Raw") + (simple ? np.ToString() : "N");
+            var slot = (asy ? "ACall" : "Raw") + (simple || most > 0 ? (np + most).ToString() : "N");
             var mb = t.DefineMethod(
                 label + (asy ? FrameInfo.AsyncSuffix : ""),
                 MethodAttributes.Public
@@ -2932,7 +2943,8 @@ sealed partial class Fn
             rest = p.rest != null || fwd,
             comma = p.rest is ImplicitRestNode, // |a, |
             kw = p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode || fwd;
-        var a = g.DeclareLocal(typeof(Value[]));
+        bool apiece = Compiler.Defaults(s.N as Node) > 0; // not in an array, see MOpt
+        var a = apiece ? null : g.DeclareLocal(typeof(Value[]));
         var kh = g.DeclareLocal(V);
         bool named = s.N is DefNode && Compiler.TakesNames(p);
         if (p.keyword_rest is NoKeywordsParameterNode)
@@ -2941,8 +2953,10 @@ sealed partial class Fn
             R("NoKeywords");
         }
         var needed = p.keywords.OfType<RequiredKeywordParameterNode>().Select(k => k.name).ToArray();
-        g.Emit(Ldarg_3);
-        if (named)
+        if (!apiece)
+            g.Emit(Ldarg_3);
+        if (apiece) { }
+        else if (named)
         {
             I(rq);
             I(op);
@@ -2954,7 +2968,8 @@ sealed partial class Fn
         }
         else
             BindAll();
-        St(a);
+        if (!apiece)
+            St(a);
         void BindAll()
         {
         if (s.Block)
@@ -2983,9 +2998,14 @@ sealed partial class Fn
         var apart = new List<(Node Target, LocalBuilder Value)>(); // comes last, so default values see nil
         void El(Action ix, Node target)
         {
-            L(a);
-            ix();
-            g.Emit(Ldelem, V);
+            if (apiece)
+                ix();
+            else
+            {
+                L(a);
+                ix();
+                g.Emit(Ldelem, V);
+            }
             var t = T();
             St(t);
             Check(target, target is MultiTargetNode ? "(...)" : Compiler.ArgumentName(p, target), t);
@@ -2999,22 +3019,41 @@ sealed partial class Fn
         for (int i = 0; i < rq; i++)
         {
             int k = i;
-            El(() => I(k), p.requireds[i]);
+            El(
+                () =>
+                {
+                    if (apiece)
+                        g.Emit(Ldarg, (short)(k + 3));
+                    else
+                        I(k);
+                },
+                p.requireds[i]
+            );
         }
         for (int i = 0; i < op; i++)
         {
             var o = (OptionalParameterNode)p.optionals[i];
             var no = g.DefineLabel();
             var end = g.DefineLabel();
-            L(a);
-            g.Emit(Ldlen);
-            g.Emit(Conv_I4);
-            I(rq + po + i);
-            g.Emit(Ble, no);
             int k = rq + i;
-            L(a);
-            I(k);
-            g.Emit(Ldelem, V);
+            if (apiece)
+            {
+                g.Emit(Ldarg, (short)(k + 3));
+                R("IsAbsent");
+                g.Emit(Brtrue, no);
+                g.Emit(Ldarg, (short)(k + 3));
+            }
+            else
+            {
+                L(a);
+                g.Emit(Ldlen);
+                g.Emit(Conv_I4);
+                I(rq + po + i);
+                g.Emit(Ble, no);
+                L(a);
+                I(k);
+                g.Emit(Ldelem, V);
+            }
             var t = T();
             St(t);
             Check(o, o.name, t); // but not the default value
