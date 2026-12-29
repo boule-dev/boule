@@ -136,6 +136,8 @@ A String (`RString`) is an `RShared`, too, but most methods read it as a whole, 
   changes where the bytes end.
 - A method that changes a String makes a new one and calls `Update`, which starts again if another thread was faster. `Append`, `SetByte` and `Set` are
   one step anyway. In `prelude.rb`, `__change` does the same for methods with a block, and `Primitive.settled` gives a String that stays as it is.
+- `UpdatePart` replaces a part (`s[i, n] =`, `insert`, `bytesplice`, `slice!`). The other bytes stay in the buffer unless it is `Shared`, so a small change of a long
+  String takes no time for a copy. It reads the String without setting `Shared`, and starts again if another thread was faster. `FactsAfter` keeps what is still known.
 - Who holds a String never waits for anything else. So `RArray` and `RHash` may read and change Strings while they are held themselves.
 - What was found out about the contents (`facts`: whether they are ASCII and valid, and the number of characters) belongs to one version. A long String that
   was only read once does not get it, or a buffer that is appended to and searched in turns would be examined from the start each time.
