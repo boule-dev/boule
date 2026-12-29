@@ -1,9 +1,19 @@
 #!/usr/bin/env python3
 """Runs ruby/spec on one implementation with Boule's small harness and keeps every example.
 usage: spec.py engines.json ENGINE out.json --spec DIR --repo DIR [--jobs N] [--timeout S] [dirs...]   (default: core language library command_line)
-spec.py --report ruby.json other.json...   counts against the examples that the first one passes, as test/spec/run.py does"""
+spec.py --report ruby.json other.json...   counts against the examples that the first one passes, as test/spec/run.py does
+Not as in run.py: results are written one by one, specs of bundled gems run with gems, and two helpers that mini_mspec.rb lacks are here."""
 import argparse, collections, concurrent.futures as cf, json, os, pathlib, re, shutil, signal, subprocess, sys, tempfile, time
-GEMS = ("library/bigdecimal/", "library/logger/", "library/openstruct/")
+# come with Ruby as gems, which it does not find with --disable-gems
+GEMS = tuple(f"library/{g}/" for g in "bigdecimal logger openstruct matrix net-ftp csv syslog prime getoptlong base64 observer abbrev fiddle mutex_m nkf drb rinda bigmath pstore".split())
+# Each result is written at once, so that an example which hangs only takes the ones after it in its file. The rest is what mini_mspec.rb does not have.
+PRELUDE = '''$out = $stdout.dup; $out.sync = true
+TIME_TOLERANCE = 20.0 unless defined?(TIME_TOLERANCE)
+class Object
+  def version_is(v, *r); m = r.any? { |x| __vin(x, v.to_s) }; return m unless block_given?; yield if m; end
+  def quarantine!; end
+end
+'''
 def report(files):
     R = {pathlib.Path(f).stem: json.load(open(f)) for f in files}; base, *others = R
     def by(ex):
@@ -12,7 +22,7 @@ def report(files):
         return d
     tot = {k: collections.OrderedDict() for k in others}; why = {k: collections.Counter() for k in others}
     for f, w in R[base].items():
-        want = by(w["examples"]); parts = f.split("/"); keys = [parts[0], "/".join(parts[:2])] if parts[0] in ("core", "library") else parts[:1]
+        want = by(w["examples"]); parts = f.split("/"); keys = ["bundled gems", "/".join(parts[:2])] if f.startswith(GEMS) else [parts[0], "/".join(parts[:2])] if parts[0] in ("core", "library") else parts[:1]
         for k in others:
             r = R[k].get(f, {"examples": [], "end": "not run"}); got = by(r["examples"])
             for n, l in want.items():
@@ -29,12 +39,12 @@ a = argparse.ArgumentParser(); a.add_argument("engines"); a.add_argument("engine
 a.add_argument("--jobs", type=int, default=4); a.add_argument("--timeout", type=float, default=60); a.add_argument("dirs", nargs="*")
 o = a.parse_args(); e = json.load(open(o.engines))[o.engine]; tree = pathlib.Path(tempfile.mkdtemp(prefix="vmspec-"))
 for d in ("language", "core", "library", "shared", "fixtures", "command_line"): shutil.copytree(pathlib.Path(o.spec) / d, tree / d)
-shutil.copy(pathlib.Path(o.repo) / "test/spec/mini_mspec.rb", tree / "spec_helper.rb"); (tree / "run").mkdir()
+shutil.copy(pathlib.Path(o.repo) / "test/spec/mini_mspec.rb", tree / "spec_helper.rb"); (tree / "prelude.rb").write_text(PRELUDE); (tree / "run").mkdir()
 files = sorted(str(p.relative_to(tree)) for d in (o.dirs or ["core", "language", "library", "command_line"]) for p in (tree / d).rglob("*_spec.rb"))
 base = dict(os.environ, LC_ALL="C.UTF-8", BOULE_CACHE="off", DOTNET_GCHeapHardLimit="0x50000000", **e.get("env", {}))
 for k in ("JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "GEM_HOME", "GEM_PATH", "RUBYOPT", "RUBYLIB"): base.pop(k, None)
 def run(f):
-    s = f"run/{f.replace('/', '_')}"; (tree / s).write_text(f'require_relative "../spec_helper"\nrequire_relative "../{f}"\n$stdout.print $out\n$stdout.flush\n')
+    s = f"run/{f.replace('/', '_')}"; (tree / s).write_text(f'require_relative "../spec_helper"\nrequire_relative "../prelude"\nrequire_relative "../{f}"\n')
     cmd = e["cmd"] + ([] if f.startswith(GEMS) or "run" in e["cmd"] else ["--disable-gems"]); t = time.time()
     with tempfile.TemporaryDirectory(prefix="spec", ignore_cleanup_errors=True) as tmp:
         env = dict(base, SPEC_TEMP_DIR=tmp)
