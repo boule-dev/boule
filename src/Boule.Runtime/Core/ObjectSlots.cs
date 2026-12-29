@@ -46,7 +46,14 @@ public partial class RObject
 
     public const int MostInside = 8;
 
-    protected byte Inside; // this many slots are in the object. 0 for the types with fields of their own
+    /// <summary>This many slots are in the object. 0 for the types with fields of their own.</summary>
+    protected byte Inside
+    {
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        get => Small;
+        init => Small = value;
+    }
+
     MoreSlots more;
 
     /// <summary>It was made by New: its class has no .NET type for its objects.</summary>

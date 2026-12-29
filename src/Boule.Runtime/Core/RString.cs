@@ -41,6 +41,10 @@ public sealed class RString : RShared
             flags &= unchecked((byte)~IsInC);
     }
 
+    byte encoding,
+        flags;
+    bool shared;
+
     const byte IsFromNet = 1,
         IsHeld = 2,
         IsLocked = 4,

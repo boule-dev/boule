@@ -20,6 +20,10 @@ code that changes bytes in place must check `RString.Shared`. Objects store inst
 Every object has a class and one more reference, `RBasic.Content`: the shape of an `RObject`, the array of a string, Array or Hash. An
 instance variable site can therefore compare it with the shape it knows without looking at the type first.
 
+The next 8 bytes are one word (`RBasic.Word`), at the same place in all objects: 48 bits with the number for `object_id`, `Frozen`, and a byte for what a
+type has to know, such as the slots of an `RObject`. An object gets a number when somebody asks, from a counter of which each thread takes some at once. The
+number is written with a compare-and-swap of the word, as another thread may freeze the object. `LayoutTests` checks the places and the sizes of the objects.
+
 An object has room for as many instance variables as its class needs (`ObjectSlots.cs`), 0 to 8, and the rest go into `MoreSlots`. A class learns the
 number from its first four objects, which get room for eight; the fields of a Struct are counted. The .NET types for this have one field, the
 slots, which therefore is at the same offset in all of them. .NET types with fields of their own, such as `RMatch`, have no slots inside.

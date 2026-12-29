@@ -30,7 +30,7 @@ public sealed class RHash : RShared
         set => Content = value;
     }
     int[] buckets; // index + 1 of the first entry; null while the table is small
-    int bits; // log2 of the number of buckets
+    byte bits; // log2 of the number of buckets. As an int it would make every Hash 8 bytes larger
     int used; // entries including gaps
     int head; // the entries before this one are gaps
     int keys; // goes up with every change to the set of keys
@@ -399,7 +399,7 @@ public sealed class RHash : RShared
                 e[i].Next = End;
             return;
         }
-        bits = System.Numerics.BitOperations.Log2((uint)e.Length - 1) + 1;
+        bits = (byte)(System.Numerics.BitOperations.Log2((uint)e.Length - 1) + 1);
         buckets = new int[1 << bits];
         for (int i = 0; i < used; i++)
         {
