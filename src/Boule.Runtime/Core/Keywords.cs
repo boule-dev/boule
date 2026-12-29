@@ -23,12 +23,15 @@ public sealed class KwNames : RBasic
     /// <summary>Where the values begin, in the arguments of the call.</summary>
     internal int Start(Value[] given) => given.Length - 1 - All.Length;
 
+    RSymbol[] symbols;
+
     internal RHash ToHash(Value[] given)
     {
+        var keys = symbols ??= Array.ConvertAll(All, RSymbol.Get);
         var h = new RHash { IsKw = true };
         int start = Start(given);
-        for (int i = 0; i < All.Length; i++)
-            h.Set(RSymbol.Get(All[i]), given[start + i]);
+        for (int i = 0; i < keys.Length; i++)
+            h.Set(keys[i], given[start + i]);
         return h;
     }
 }
