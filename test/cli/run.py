@@ -31,6 +31,11 @@ FILES = {
     "no_end.rb": "class Dog\n  def bark\n    puts 'woof'\n\n  def sit\n    puts 'sat'\n  end\nend\n",
     "~tilde.rb": "p caller_locations(0)[0].absolute_path == Dir.pwd + '/~tilde.rb'\n",
     "ignored_child.rb": 'trap("CHLD") { $ended = true }\np system("exit 3"), $?.exitstatus\nsleep 0.1\np $ended\n',
+    # On macOS, .NET sends USR1 to its own threads when it collects garbage, and the system does not know the sender of two signals at once
+    "usr1.rb": "got = Hash.new(0)\n%w[TTIN USR1].each { |s| trap(s) { got[s] += 1 } }\ndef now = Process.clock_gettime(Process::CLOCK_MONOTONIC)\n"
+    "Thread.new { loop { Array.new(1000) { 'a' * 100 }; GC.start } }\n"
+    "20.times { |n| system('kill -TTIN $PPID; kill -USR1 $PPID'); till = now + 5; sleep 0.001 until got.values == [n + 1] * 2 || now > till; break if now > till }\n"
+    "sleep 0.1\np got.sort\n",
     "two_signals.rb": "$stdout.sync = true\ndef now = Process.clock_gettime(Process::CLOCK_MONOTONIC)\n"
     "at_exit { puts 'begins'; till = now + 0.02; nil until now > till; puts 'ends' }\nputs 'ready'\nsleep\n",
     "rescued_signal.rb": "$stdout.sync = true\ndef now = Process.clock_gettime(Process::CLOCK_MONOTONIC)\n"
@@ -177,6 +182,7 @@ no_end.rb
 RUBYOPT=--disable-syntax_suggest no_end.rb
 -e 'def a'
 < no_end.rb
+usr1.rb
 -ne 'puts $_.upcsae' in
 """.strip().splitlines()
 

@@ -126,11 +126,16 @@ static class Signals
     static readonly int shared = OperatingSystem.IsMacOS() ? 30 : 0;
     static bool sharedInUse;
 
-    [DllImport("rbs", SetLastError = true)]
-    static extern int boule_react_to_usr1(int how);
+    static int sharedQueue;
 
-    [DllImport("libc", EntryPoint = "read", SetLastError = true)]
-    static extern nint UnixRead(int file, out byte to, nint count);
+    [DllImport("rbs", SetLastError = true)]
+    static extern int boule_watch_usr1();
+
+    [DllImport("rbs")]
+    static extern int boule_wait_for_usr1(int queue);
+
+    [DllImport("rbs")]
+    static extern int boule_new_usr1(int queue);
 
     /// <summary>The signal if the program ignores it, which child processes cannot see: for the system there is still a handler. Otherwise 0.</summary>
     internal static int IgnoredHere
@@ -142,36 +147,42 @@ static class Signals
         }
     }
 
-    static void InstallShared(Reaction reaction)
+    static void WatchShared()
     {
-        const int byDefault = 0,
-            ignore = 1,
-            catches = 2;
-        int file = -1;
-        try
-        {
-            file = boule_react_to_usr1(
-                reaction switch
-                {
-                    Reaction.System => byDefault,
-                    Reaction.Catch => catches,
-                    _ => ignore,
-                }
-            );
-        }
-        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
-        if (file < 0)
-            throw Failed(shared);
         if (sharedInUse)
             return;
-        sharedInUse = true;
+        int queue = -1;
+        try
+        {
+            queue = boule_watch_usr1();
+        }
+        catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { }
+        if (queue < 0)
+            throw Failed(shared);
+        (sharedQueue, sharedInUse) = (queue, true);
         new Thread(() =>
         {
-            const int interrupted = 4; // EINTR
-            while (UnixRead(file, out _, 1) is var n && (n > 0 || n < 0 && Marshal.GetLastPInvokeError() == interrupted))
-                if (n > 0)
-                    Arrived(shared);
+            while (boule_wait_for_usr1(sharedQueue) != 0)
+                TakeShared();
         }) { IsBackground = true, Name = "SIGUSR1" }.Start();
+    }
+
+    static readonly Lock taking = new();
+
+    /// <summary>Does what the program wants for those that have come. If another thread is at it, this waits.</summary>
+    static void TakeShared()
+    {
+        lock (taking)
+            for (int count = boule_new_usr1(sharedQueue); count > 0; count--)
+            {
+                Reaction reaction;
+                lock (reactions)
+                    reaction = reactions[shared];
+                if (reaction == Reaction.Catch)
+                    Arrived(shared);
+                else if (reaction == Reaction.System)
+                    DieOf(shared);
+            }
     }
 
     static RubyError Failed(int signal) => SystemError(22, "- SIG" + (SignalName(signal) ?? signal.ToString())); // EINVAL
@@ -188,7 +199,7 @@ static class Signals
             throw Failed(signal);
         if (signal == shared)
         {
-            InstallShared(reaction);
+            WatchShared();
             reactions[signal] = reaction;
             return;
         }
@@ -288,6 +299,8 @@ static class Signals
     {
         if (!Unix || Embedded)
             return;
+        if (sharedInUse)
+            TakeShared();
         using var passed = new ManualResetEventSlim();
         PosixSignalRegistration last;
         int marker;
@@ -404,7 +417,7 @@ static class Signals
     /// <summary>For Process.kill with the own process: true if there is nothing left to do, because the program itself reacts, or ignores it.</summary>
     internal static bool SendToSelf(int signal)
     {
-        if (signal is <= 0 or >= Count || Unix && ThreadObj.Current != ThreadObj.Main && signal != shared)
+        if (signal is <= 0 or >= Count || Unix && ThreadObj.Current != ThreadObj.Main)
             return false;
         if (SignalName(signal) is "SEGV" or "BUS" or "KILL" or "ILL" or "FPE" or "STOP")
             return false;
@@ -419,23 +432,10 @@ static class Signals
             ThreadObj.Main.LetSignalsGo(); // the program expects it before the next line
             ThreadObj.Main.Interrupt(signal);
         }
-        if (reaction == Reaction.System && signal == shared) // the handler would take it for one of .NET's own
+        if (reaction == Reaction.System && signal == shared) // at once, not when the other thread notices it
             DieOf(signal);
         return reaction != Reaction.System;
     }
-
-    /// <summary>
-    /// After a signal to the group of this process: SIGUSR1 on macOS comes from the process itself then, so the handler took it for one of
-    /// .NET's own. An outer process has got it as well, and passes it on.
-    /// </summary>
-    internal static void SentToGroup(int signal, int target)
-    {
-        if (signal == shared && shared != 0 && !OuterProcess.HasOuter && (target == 0 || target == -getpgrp()))
-            SendToSelf(signal);
-    }
-
-    [DllImport("libc")]
-    static extern int getpgrp();
 
     static readonly string[] reserved = ["SEGV", "BUS", "ILL", "FPE", "VTALRM"];
 

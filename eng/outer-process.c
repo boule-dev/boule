@@ -100,17 +100,14 @@ static void arrived(int number) {
 }
 
 #ifdef __APPLE__
-static struct sigaction of_net;
+// .NET stops its own threads with SIGUSR1, see macos-signals.c
+int boule_watch_usr1(void);
+int boule_new_usr1(int queue);
 #endif
+static int usr1 = -1; // a file that can be read when some have come, on macOS
 
 static void pass_on(int number, siginfo_t *info, void *context) {
-#ifdef __APPLE__
-    // .NET stops its own threads with this one, see macos-signals.c
-    if (number == SIGUSR1 && (info->si_pid == getpid() || info->si_pid == 0)) {
-        if (of_net.sa_flags & SA_SIGINFO) of_net.sa_sigaction(number, info, context);
-        return;
-    }
-#else
+#ifndef __APPLE__
     // Linux tells which ones are from the terminal. macOS names the program that shows the terminal, as if that had called kill
     if (info->si_code > 0) number |= from_terminal;
 #endif
@@ -130,18 +127,18 @@ static void react(int number, void (*handler)(int), void (*passes_on)(int, sigin
 }
 
 // All that a program can handle, except for those of errors in the outer process itself, SIGCONT, which follows after a stop, and SIGPIPE
-static const int passed_on[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR1, SIGUSR2, SIGALRM, SIGVTALRM, SIGPROF, SIGTSTP, SIGWINCH, SIGURG, SIGIO, SIGSYS,
+static const int passed_on[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM, SIGUSR2, SIGALRM, SIGVTALRM, SIGPROF, SIGTSTP, SIGWINCH, SIGURG, SIGIO, SIGSYS,
     SIGTRAP, SIGABRT, SIGXCPU, SIGXFSZ, SIGTTIN, SIGTTOU,
 #ifdef __APPLE__
     SIGINFO, SIGEMT,
 #else
-    SIGPWR,
+    SIGPWR, SIGUSR1,
 #endif
 };
 
 static void pass_on_signals(void) {
 #ifdef __APPLE__
-    sigaction(SIGUSR1, NULL, &of_net);
+    usr1 = boule_watch_usr1();
 #endif
     for (size_t i = 0; i < sizeof passed_on / sizeof *passed_on; i++) react(passed_on[i], NULL, pass_on);
 }
@@ -236,6 +233,9 @@ static void pass_held(int connection, int all) {
 }
 
 static void pass_new(int connection) {
+#ifdef __APPLE__
+    for (int count = usr1 < 0 ? 0 : boule_new_usr1(usr1); count > 0; count--) pass(connection, SIGUSR1);
+#endif
     unsigned char numbers[64];
     for (ssize_t count; (count = read(wake[0], numbers, sizeof numbers)) > 0;)
         for (ssize_t i = 0; i < count; i++) {
@@ -251,7 +251,7 @@ static void pass_new(int connection) {
 }
 
 static _Noreturn void accompany(int connection) {
-    struct pollfd files[] = { { .fd = connection, .events = POLLIN }, { .fd = wake[0], .events = POLLIN } };
+    struct pollfd files[] = { { .fd = connection, .events = POLLIN }, { .fd = wake[0], .events = POLLIN }, { .fd = usr1, .events = POLLIN } };
     for (;;) {
         int status;
         pid_t found;
@@ -270,7 +270,7 @@ static _Noreturn void accompany(int connection) {
         if (found < 0 && errno == ECHILD) _exit(1);
         pass_held(files[0].fd, 0);
         int64_t left = held_count ? held[0].until - now() : -1;
-        if (poll(files, 2, held_count && left < 0 ? 0 : (int)left) < 0) continue;
+        if (poll(files, sizeof files / sizeof *files, held_count && left < 0 ? 0 : (int)left) < 0) continue;
         pass_new(files[0].fd);
         if (files[0].revents) {
             char daemon;
