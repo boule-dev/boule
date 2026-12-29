@@ -14,7 +14,7 @@ public readonly struct Handle(long address)
     public nint Address { get; } = (nint)address;
 }
 
-/// <summary>What Ractors do with objects of .NET, which CRuby does not have.</summary>
+/// <summary>What Ractors do with objects of .NET, and what CRuby does in another way.</summary>
 public class RactorTests
 {
     static readonly RubyEngine Ruby = RubyEngine.Shared;
@@ -35,6 +35,7 @@ public class RactorTests
     public void Values_that_cannot_change_are_shared_and_frozen(string value)
     {
         Check("[true, true]", $"x = {value}; [x.frozen?, Ractor.shareable?(x)]");
+        Check("true", $"Ractor.new({value}) {{ |x| x.frozen? && Ractor.shareable?(x) }}.value");
         Fails("FrozenError", "can't modify frozen", $"{value}.instance_variable_set(:@a, 1)");
         Fails("FrozenError", "can't modify frozen", $"x = {value}; def x.more = 1");
     }
@@ -45,7 +46,7 @@ public class RactorTests
         const string size = "size = DotNet::System::Drawing::Size.new(1, 2); ";
         Assert.False(typeof(Size).IsDefined(typeof(System.Runtime.CompilerServices.IsReadOnlyAttribute), false));
         Check("[false, false]", size + "[size.frozen?, Ractor.shareable?(size)]");
-        Check("[true, false]", size + "[Ractor.make_shareable(size, copy: true).frozen?, size.frozen?]");
+        Check("[9, 1]", size + "[Ractor.new(size) { |x| x.Width = 9; x.Width }.value, size.Width]");
     }
 
     [Theory]
@@ -53,9 +54,9 @@ public class RactorTests
     [InlineData("DotNet::System::Collections::ArrayList.new")]
     [InlineData("DotNet::Boule::Tests::Pair.new('a', [1])")]
     [InlineData("DotNet::Boule::Tests::Handle.new(1)")]
-    public void Others_cannot_be_shared(string value)
+    public void Others_are_refused(string value)
     {
-        Fails("Ractor::Error", "can not copy", $"Ractor.make_shareable({value}, copy: true)");
+        Fails("Ractor::Error", "can not copy", $"Ractor.new({value}) {{ }}");
         Check("false", $"Ractor.shareable?({value}.freeze)");
     }
 
@@ -68,11 +69,11 @@ public class RactorTests
             """
             text = DotNet::System::Text::StringBuilder.new("a")
             Ractor.make_shareable(text)
-            text.Append("b")
+            Ractor.new(text) { |x| x.Append("b"); nil }.value
             [text.frozen?, Ractor.shareable?(text), text.to_string]
             """
         );
-        Check("[1, 2]", "list = Ractor.make_shareable(DotNet::System::Collections::ArrayList.new); list << 1 << 2; list.to_a");
+        Check("[1, 2]", "list = Ractor.make_shareable(DotNet::System::Collections::ArrayList.new); Ractor.new(list) { |x| x << 1 << 2; nil }.value; list.to_a");
         Fails("FrozenError", "can't modify frozen", "Ractor.make_shareable(DotNet::System::Collections::ArrayList.new).instance_variable_set(:@a, 1)");
         // one that the program has frozen before stays so
         Fails("FrozenError", "can't modify frozen", "list = DotNet::System::Collections::ArrayList.new.freeze; Ractor.make_shareable(list); list << 1");
@@ -82,7 +83,7 @@ public class RactorTests
     [Fact]
     public void Objects_of_ffi_can_be_shared() =>
         Check(
-            "[true, 5, true, true, false]",
+            "[true, 5, 6, true, true, false]",
             """
             require "ffi"
             module RactorTestC
@@ -92,8 +93,36 @@ public class RactorTests
               class Point < FFI::Struct; layout :x, :int, :name, [:char, 4]; end
               freeze
             end
-            [Ractor.shareable?(FFI::TypeDefs), RactorTestC.abs(-5), Ractor.shareable?(FFI::Type::INT), Ractor.shareable?(Ractor.make_shareable(RactorTestC::Point.layout)),
+            [Ractor.shareable?(FFI::TypeDefs), RactorTestC.abs(-5), Ractor.new { RactorTestC.abs(-6) }.value, Ractor.shareable?(FFI::Type::INT), Ractor.shareable?(Ractor.make_shareable(RactorTestC::Point.layout)),
              Ractor.shareable?(FFI::MemoryPointer.new(4))]
             """
         );
+
+    /// <summary>CRuby refuses these in all Ractors but the main one.</summary>
+    [Fact]
+    public void Constants_and_globals_are_not_checked()
+    {
+        Check("[[\"a\"], 3, 4]", "$ractor_test = 3; class RactorTest; LIST = [+'a']; @@four = 4; def self.four = @@four; end; Ractor.new { [RactorTest::LIST, $ractor_test, RactorTest.four] }.value");
+        Check("5", "Ractor.new { $ractor_test = 5 }.value; $ractor_test");
+    }
+
+    /// <summary>CRuby crashes.</summary>
+    [Fact]
+    public void Only_a_port_can_monitor()
+    {
+        Fails("TypeError", "wrong argument type Integer (expected Ractor::Port)", "Ractor.new {}.monitor(1)");
+        Fails("TypeError", "wrong argument type NilClass (expected Ractor::Port)", "Ractor.new {}.unmonitor(nil)");
+    }
+
+    [Fact]
+    public void Elements_of_a_Set_are_copied() =>
+        Check("[Set[[1]], Set[[1, 2]]]", "s = Set[[1]]; port = Ractor::Port.new; port << s; t = port.receive; t.first << 2; [s, Set.new(t.to_a)]");
+
+    [Fact]
+    public void Ractors_run_at_the_same_time() =>
+        Check("[1, 2]", "a = Ractor.new { Ractor.receive << 1; Ractor.receive }; b = Ractor.new(a) { |o| o << (mine = Ractor::Port.new); x = mine.receive; o << 2; x }; [b.value, a.value]");
+
+    [Fact]
+    public async Task Threads_of_NET_belong_to_the_main_one() =>
+        Assert.Equal("[true, 7]", await Task.Run(() => Ruby.Eval("[Ractor.main?, Ractor.new { 7 }.value]").Inspect()));
 }

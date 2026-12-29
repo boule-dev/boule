@@ -509,13 +509,13 @@ words.Add("c");                      // $words is now ["a", "b", "c"]
 
 ## Ractors
 
-Whether Ractors can share an object of .NET depends on its type:
+What a [Ractor](../examples/ractors.rb) gets for an object of .NET depends on its type:
 
 | Type | |
 |---|---|
-| enum, and `readonly struct` with only numbers, strings and such structs, like `Guid` or `DateTime` | yes. It is frozen from the start, like an Integer, so it has no instance variables or singleton methods |
-| another struct with only those, like `System.Drawing.Size` | no, but `Ractor.make_shareable(object, copy: true)` can copy it |
-| all others: classes, and structs that refer to one or have a pointer | no |
+| enum, and `readonly struct` with only numbers, strings and such structs, like `Guid` or `DateTime` | the same object. It is frozen from the start, like an Integer, so it has no instance variables or singleton methods |
+| another struct with only those, like `System.Drawing.Size` | a copy |
+| all others: classes, and structs that refer to one or have a pointer | `Ractor::Error` |
 
 `Ractor.make_shareable(object)` allows any object, for example a `ConcurrentDictionary`. Ruby then treats it as frozen, but .NET can still change what is in it,
 and so can Ruby with its methods: with this call the program says that several threads can use the object at the same time.

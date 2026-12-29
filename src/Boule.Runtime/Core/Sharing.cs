@@ -30,7 +30,7 @@ static class Sharing
     }
 
     static bool IsAlways(RBasic o) =>
-        o is RClass or RSymbol or RBig or RactorObj or REnc || o == NilO || o == TrueO || o == FalseO || o == FloatTag;
+        o is RClass or RSymbol or RBig or RactorObj or PortObj or REnc || o == NilO || o == TrueO || o == FalseO || o == FloatTag;
 
     static bool IsShareable(Value v, HashSet<object> seen)
     {
@@ -178,17 +178,33 @@ static class Isolation
             SignatureOf(p) != null
         ), p);
 
-    static void Refuse(IEnumerable<Variable> outer)
+    static void Refuse(IEnumerable<Variable> outer, string what)
     {
         var names = outer.Where(v => v.Name != "yield").Select(v => v.Name).ToArray();
         bool yields = outer.Any(v => v.Name == "yield");
         if (names.Length > 0)
             throw Err(
                 CArgumentError,
-                $"can not make a Proc shareable because it accesses outer variables ({string.Join(", ", names)}){(yields ? " and uses 'yield'" : "")}."
+                $"can not {what} because it accesses outer variables ({string.Join(", ", names)}){(yields ? " and uses 'yield'" : "")}."
             );
         if (yields)
-            throw Err(CArgumentError, "can not make a Proc shareable because it uses 'yield'.");
+            throw Err(CArgumentError, $"can not {what} because it uses 'yield'.");
+    }
+
+    /// <summary>The block of a new Ractor.</summary>
+    internal static Proc Isolate(Proc p)
+    {
+        if (p is CodeProc)
+            return p;
+        var (env, outer, tells) = Of(p);
+        if (!tells)
+            return p; // CRuby has a function of C there, which keeps what it uses, too
+        if (outer.Length > 0)
+            Refuse(outer, "isolate a Proc");
+        var copy = CopyProc(p, p.Class);
+        env?.SetValue(copy, Without((Env)env.GetValue(p), []));
+        copy.OuterBlk = null;
+        return copy;
     }
 
     internal static Proc MakeShareable(Proc p, Value? self = null, bool dup = false)
@@ -205,7 +221,7 @@ static class Isolation
         {
             var (env, outer, _) = Of(p);
             if (outer.Length > 0)
-                Refuse(outer.Where(v => v.Use == Signature.Assigns || v.Name == "yield"));
+                Refuse(outer.Where(v => v.Use == Signature.Assigns || v.Name == "yield"), "make a Proc shareable");
             env?.SetValue(p, Without((Env)env.GetValue(p), outer));
         }
         p.Frozen = true;

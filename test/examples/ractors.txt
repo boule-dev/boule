@@ -1,0 +1,11 @@
+2262 primes below 20000
+100 => 100
+-30 => 70
+5 => 75
+closed with 75
+tortoise was first
+["tea"]
+["tea", "coffee"]
+true
+{"tea" => 2, "coffee" => 3}
+ArgumentError: invalid value for Integer(): "ten"

@@ -1,5 +1,6 @@
 ### before each
 Warning[:experimental] = false
+$stderr = File.open(File::NULL, "w") # Threads and Ractors report their errors
 def t(name)
   shown = begin
     yield.inspect
@@ -8,12 +9,136 @@ def t(name)
   end
   puts "#{name}: #{shown.gsub(/0x\h+/, "0x")}"
 end
+def through(object) = Ractor::Port.new.then { |port| port << object; port.receive }
+### ractor_outer_variables
+a = 1
+t("read") { Ractor.new { a } }
+t("write") { Ractor.new { a = 2 } }
+t("both kinds of assignment") { Ractor.new { a += 1 } }
+t("destructuring") { Ractor.new { b, (a, *) = 1, [2] } }
+t("rescue") { Ractor.new { begin; raise "x"; rescue => a; end } }
+t("in a block in it") { Ractor.new { [1].each { p a } } }
+t("not from outside") { Ractor.new(3) { |a| x = 5; [1].map { a + x + it } }.value }
+def yields = Ractor.new { yield }
+t("yield") { yields {} }
+def yields_and_reads(v) = Ractor.new { yield v }
+t("yield and a variable") { yields_and_reads(1) {} }
+def block_parameter(&block) = Ractor.new { block }
+t("block parameter") { block_parameter {} }
+class Below < Struct.new(:x)
+  def initialize(x) = Ractor.new { super }
+end
+t("super with the arguments") { Below.new(1) }
+t("eval") { Ractor.new { eval("a") }.value }
+t("eval of its own") { Ractor.new { x = 5; eval("x + 1") }.value }
+t("eval of a new one") { Ractor.new { eval("a = 7") }.value }
+t("local_variables") { Ractor.new { q = 1; [local_variables.include?(:q), local_variables.include?(:a)] }.value }
+### ractor_blocks
+t("proc") { b = proc { self.class }; Ractor.new(&b).value }
+t("lambda") { b = ->(x) { [x, self.class] }; Ractor.new(5, &b).value }
+t("too few arguments") { b = ->(x) { x }; Ractor.new(&b).value }
+t("Symbol") { Ractor.new(3, &:succ).value }
+t("Method") { Ractor.new(3, &3.method(:+)).value }
+t("arguments") { Ractor.new(1, 2) { |x| x }.value }
+t("next") { Ractor.new { next 3 }.value }
+t("break") { Ractor.new { break 3 }.value }
+def returns = Ractor.new { return 3 }.value
+t("return") { returns }
+t("throw") { catch(:a) { Ractor.new { throw :a }.value } }
+t("exit") { Ractor.new { exit 3 }.value }
+t("raise") { Ractor.new { raise "x" }.value }
+t("raise and join") { Ractor.new { raise "x" }.join }
+t("value twice after raise") { r = Ractor.new { raise "x" }; (r.value rescue 0); r.value }
+t("the Ractor of an error") { r = Ractor.new { raise "x" }; begin; r.value; rescue Ractor::RemoteError => e; e.ractor == r; end }
+t("no block") { Ractor.new }
+t("name") { Ractor.new(name: "n") { Ractor.current.name }.value }
+t("not started") { before = Ractor.count; 3.times { Ractor.new(Thread.current) {} rescue 0 }; Ractor.count - before }
+t("name of another type") { Ractor.new(name: 1) {} }
+t("other keyword") { Ractor.new(nme: 1) {} }
+t("subclass") { Class.new(Ractor).new { 1 }.value }
+t("allocate") { Ractor.allocate }
+t("dup") { Ractor.current.dup }
+t("inspect of main") { Ractor.main.inspect }
+### ractor_value
+t("same object") { r = Ractor.new { [1] }; r.value.equal?(r.value) }
+t("in a second Ractor") { r = Ractor.new { 1 }; r.value; Ractor.new(r) { |other| other.value }.value }
+t("join gives itself") { r = Ractor.new { 1 }; r.join.equal?(r) }
+t("current and main") { [Ractor.current == Ractor.main, Ractor.main?, Ractor.new { [Ractor.current == Ractor.main, Ractor.main?] }.value] }
+t("count") { before = Ractor.count; r = Ractor.new { Ractor.receive }; now = Ractor.count; r << 1; r.join; now - before }
+t("select") { port = Ractor::Port.new; port << 3; Ractor.select(port) == [port, 3] }
+t("select a Ractor") { r = Ractor.new { 9 }; Ractor.select(r) == [r, 9] }
+t("select many") { all = 5.times.map { |i| Ractor.new(i) { it * 2 } }; got = []; until all.empty?; r, v = Ractor.select(*all); all.delete(r); got << v; end; got.sort }
+t("select nothing") { Ractor.select }
+t("select something else") { Ractor.select(1) }
+t("monitor") { r = Ractor.new { Ractor.receive }; port = Ractor::Port.new; first = r.monitor(port); r << 1; [first, port.receive, r.monitor(port), port.receive, r.unmonitor(port) == r] }
+t("monitor of a failure") { r = Ractor.new { Ractor.receive; raise "x" }; port = Ractor::Port.new; r.monitor(port); r << 1; port.receive }
+### ractor_ports
+t("same port on the other side") { port = Ractor::Port.new; Ractor.new(port) { |other| other << [1, 2] }; port.receive }
+t("order") { port = Ractor::Port.new; Ractor.new(port) { |other| 100.times { |i| other << i } }; 100.times.map { port.receive } == [*0...100] }
+t("send returns itself") { port = Ractor::Port.new; (port << 1 << 2).equal?(port) }
+t("receive of another Ractor") { port = Ractor::Port.new; Ractor.new(port) { |other| other.receive }.value }
+t("close of another Ractor") { port = Ractor::Port.new; Ractor.new(port) { |other| other.close }.value }
+t("closed") { port = Ractor::Port.new; port << 1; port.close; [port.closed?, port.receive, (port.receive rescue $!.class)] }
+t("send to a closed one") { port = Ractor::Port.new; port.close; port << 1 }
+t("send to an ended Ractor") { r = Ractor.new {}; r.join; r.send 1 }
+t("shareable") { [Ractor::Port.new, Ractor.current.default_port, Ractor.current].map { Ractor.shareable?(it) } }
+t("receive is private") { Ractor.current.receive }
+t("own mailbox") { Ractor.current << 1; Ractor.current.send(2); [Ractor.receive, Ractor.recv] }
+t("too many arguments") { Ractor::Port.new.send(1, 2) }
 ### ractor_storage
 t("own") { Ractor[:a] = 1; [Ractor[:a], Ractor["a"], Ractor.current[:a]] }
+t("not in a new one") { Ractor.new { Ractor[:a] }.value }
 t("store_if_absent") { [Ractor.store_if_absent(:a) { 2 }, Ractor.store_if_absent(:q) { |x| [x] }, Ractor[:q]] }
 t("store_if_absent in many threads") { 8.times.map { Thread.new { Ractor.store_if_absent(:once) { sleep 0.01; Object.new } } }.map(&:value).uniq.size }
+t("of another") { Ractor.new {}[:a] }
+t("in another") { Ractor.new {}[:a] = 1 }
 t("wrong key") { Ractor[1] }
 t("wrong key to set") { Ractor[1] = 2 }
+### ractor_threads
+t("list") { Ractor.new { Thread.new { sleep }; Thread.list.size }.value }
+t("main") { Ractor.new { Thread.main == Thread.current }.value }
+t("Ractor of a thread in it") { Ractor.new { Thread.new { Ractor.current == Ractor.main }.value }.value }
+t("the thread is killed") { Ractor.new { Thread.current.kill }.value }
+t("ends its threads") { port = Ractor::Port.new; Ractor.new(port) { |to| Thread.new { begin; to << :starts; sleep; ensure; to << :ends; end }; Thread.pass until Thread.list.any?(&:stop?); 1 }.value; [port.receive, port.receive] }
+t("ThreadGroup") { Ractor.new { g = Thread.current.group; [g.class, g.list.size, Thread.new { Thread.current.group.equal?(g) }.value] }.value }
+t("a thread waits for a message") { r = Ractor.new { Thread.new { Ractor.receive }.value }; r << 4; r.value }
+t("raise reaches who waits") { x = Thread.new { Ractor::Port.new.receive }; Thread.pass until x.stop?; x.raise(ArgumentError, "now"); x.value }
+t("Timeout") { require "timeout"; Timeout.timeout(0.05) { Ractor::Port.new.receive } }
+### ractor_waits_for_a_signal
+r = Ractor.new { Ractor.receive }
+main = Ractor.current
+trap(:USR1) { r << :stop }
+trap(:USR2) { main << :go }
+Process.spawn("sleep 0.3; kill -USR1 #{$$}; sleep 0.3; kill -USR2 #{$$}")
+p r.value
+p Ractor.receive
+### ractor_copies
+t("cycle") { x = []; x << x; y = through(x); [y[0].equal?(y), y.equal?(x)] }
+t("frozen") { y = through([+"a"].freeze); [y.frozen?, y[0].frozen?] }
+t("one object twice") { s = +"a"; y = through([s, s]); y[0].equal?(y[1]) }
+t("shareable parts stay") { s = "a".freeze; through([s, +"b"])[0].equal?(s) }
+class Copied
+  attr_accessor :list
+  def initialize_copy(from) = @list = :copied
+end
+t("initialize_copy") { x = Copied.new; x.list = +"a"; through(x).list }
+class Plain
+  attr_accessor :list
+end
+t("instance variables") { x = Plain.new; x.list = [+"a"]; y = through(x); y.list << 1; [x.list, y.list] }
+t("of a String") { x = +"a"; x.instance_variable_set(:@list, [1]); y = through(x); y.instance_variable_get(:@list) << 2; [x, y].map { it.instance_variable_get(:@list) } }
+t("singleton method") { x = Object.new; def x.hello = :hello; through(x).hello }
+t("Hash") { h = { +"k" => [1], 1.5 => +"v" }; h.default = [0]; y = through(h); y["k"] << 2; y.default << 1; [h, h.default, y, y.default] }
+t("Hash with a block") { through(Hash.new { 1 }) }
+t("compare_by_identity") { s = +"a"; y = through([s, {}.compare_by_identity.merge!(s => 1)]); [y[1].compare_by_identity?, y[1][y[0]]] }
+S = Struct.new(:a)
+D = Data.define(:a)
+t("Struct and Data") { a = [S.new([1]), D.new([1])]; b = through(a); b.each { it.a << 2 }; [a, b] }
+t("Set and Range") { through([Set[1], [1]..[2]]) }
+t("error") { begin; raise "x"; rescue => e; end; y = through(e); [y.message, y.class, y.equal?(e)] }
+t("Proc") { through(proc {}) }
+t("Thread") { through(Thread.current) }
+t("Method") { through(1.method(:+)) }
 ### ractor_shareable
 class Plain
   attr_accessor :list
@@ -58,9 +183,12 @@ t("make_shareable with an unshareable self") { Ractor.make_shareable(proc { 1 })
 t("make_shareable") { nil.instance_exec { v = 1; b = proc { v }; [Ractor.make_shareable(b).equal?(b), b.frozen?, b.call] } }
 t("make_shareable refuses") { nil.instance_exec { v = +"s"; Ractor.make_shareable(proc { v }) } }
 t("define_method") { v = 4; Class.new { define_method(:four, &Ractor.shareable_proc { v }) }.new.four }
+t("in a Ractor") { v = 4; b = Ractor.shareable_proc { v * 2 }; Ractor.new(b) { it.call }.value }
 ### ractor_blocks_of_builtin_methods
 b = proc { |x| x + 1 } >> proc { |x| x * 2 }
 t("Proc#>>") { Ractor.shareable_proc(&b) }
+t("Proc#>> in a Ractor") { Ractor.new(1, &b).value }
+t("Hash#to_proc in a Ractor") { Ractor.new(:a, &{ a: 1 }.to_proc).value }
 t("Hash#to_proc") { Ractor.shareable_proc(&{ a: 1 }.to_proc) }
 t("curry") { Ractor.shareable_proc(&->(x, y) { x }.curry) }
 ### undefined_hash
@@ -83,3 +211,8 @@ begin
 rescue Ractor::IsolationError => e
   puts e.message
 end
+### uncaught_ractor_warning
+# only the first one warns
+$stderr = STDERR
+Warning[:experimental] = true
+2.times { Ractor.new {}.join }
