@@ -206,7 +206,7 @@ if (PACKAGES / f"Boule.Cli.{VERSION}.nupkg").exists():
         (root / "work/nuget.config").write_text(nuget_config(boule=PACKAGES))
         (root / "work/tool.rb").write_text('require "json"\nputs JSON.generate([RUBY_ENGINE_VERSION, ARGV])\n')
         # nothing of this user's, and no .NET, which the command brings itself
-        env = {**os.environ, "HOME": str(root), "NUGET_PACKAGES": str(root / "nuget"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+        env = {**os.environ, "HOME": str(root), "NUGET_PACKAGES": str(root / "nuget"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_CLI_UI_LANGUAGE": "en"}
         without = {k: v for k, v in env.items() if not k.startswith("DOTNET_ROOT")}
 
         def run(*command, env=without):
@@ -247,7 +247,7 @@ else:
 with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     root = pathlib.Path(root)
     # its own package cache, as the version number does not change from build to build
-    env = {**os.environ, "NUGET_PACKAGES": str(root / "nuget"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+    env = {**os.environ, "NUGET_PACKAGES": str(root / "nuget"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_CLI_UI_LANGUAGE": "en"}
 
     def dotnet(*args):
         r = subprocess.run(["dotnet", *args], cwd=root, env=env, capture_output=True, text=True)
