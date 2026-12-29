@@ -1672,7 +1672,7 @@ public static partial class RT
             : IdOf(s.O);
         D0(K, "object_id", id);
         D0(B, "__id__", id);
-        D0(K, "to_s", s => s.O == Main ? V("main") : V(AnyS(s)));
+        D0(K, "to_s", s => V(AnyS(s)));
         D0(K, "itself", s => s);
         DN(K, "dup", (s, b, a) => DupV(s));
         DA(K, "clone", 0, 1, (s, b, a) =>
@@ -1693,8 +1693,6 @@ public static partial class RT
         });
         D0(K, "inspect", s =>
         {
-            if (s.O == Main)
-                return V("main");
             if (s.O is not RObject o || o.Shape.Names.Length == 0)
                 return V(AnyS(s));
             var names = ShownVariables(s);
@@ -2047,6 +2045,9 @@ public static partial class RT
         });
         M.M["module_function"].V = Vis.Private;
         Def(CClass, "module_function", new Undef());
+        // its own methods, so that `pp` and others that ask who defines `inspect` see them
+        D0(Sing(Main), "to_s", s => V("main"));
+        Alias(Sing(Main), "inspect", "to_s");
         DN(Sing(Main), "include", (s, b, a) => Send(CObject, "include", a));
         DN(Sing(Main), "public", (s, b, a) => Send(CObject, "public", a));
         DN(Sing(Main), "private", (s, b, a) => Send(CObject, "private", a));

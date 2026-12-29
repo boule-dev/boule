@@ -1008,8 +1008,6 @@ public static partial class RT
             return Main;
         var self = RObject.New(CObject, RObject.MostInside);
         var own = Sing(self);
-        D0(own, "to_s", s => V("main"));
-        D0(own, "inspect", s => V("main"));
         foreach (var (n, m) in Sing(Main).M)
             Def(own, n, m.Clone());
         foreach (var n in new[] { "include", "public", "private" })
