@@ -66,9 +66,31 @@ static class StringIO
     /// <summary>Bytes of the string, as a String in the encoding of the StringIO.</summary>
     static RString Cut(StringIOObj.State io, RString text, int from, int to) => new(text.Sp[from..to].ToArray()) { Enc = EncodingOf(io) };
 
-    /// <summary>The external one of "external:internal"; StringIO ignores the other.</summary>
-    static REnc NamedEncoding(Value v) =>
-        ToEnc(v.O is RString s ? new RString(s.ToString().Split(':')[0]) : v);
+    /// <summary>Goes behind a byte order mark at the start, and takes the encoding that it stands for.</summary>
+    static REnc TakeMark(StringIOObj.State io, bool writes)
+    {
+        var (enc, length) = io.Text == null ? (null, 0) : ByteOrderMark(io.Text.Sp);
+        io.Enc = enc;
+        if (enc != null)
+        {
+            io.Position = length;
+            if (writes && !io.Text.Frozen)
+                io.Text.Relabel(enc);
+        }
+        return enc;
+    }
+
+    /// <summary>As CRuby, which takes a name that it does not know for what may stand in a mode: "bom|external:internal".</summary>
+    static REnc NamedEncoding(Value v)
+    {
+        if (v.O is REnc known)
+            return known;
+        var name = ToStr(v);
+        if (REnc.Find(name.ToString()) is { } found)
+            return found;
+        var (external, inner, _) = OpenMode.EncodingNames(name);
+        return external;
+    }
 
     static void OpenStringIO(StringIOObj io, Value[] a)
     {
@@ -94,9 +116,11 @@ static class StringIO
         var at = io.At ??= new();
         lock (at)
         {
-            (at.Text, at.Enc, at.Position, at.Line) = (text, a.Length == 1 && text != null ? null : enc, 0, 0);
+            (at.Text, at.Enc, at.Position, at.Line) = (text, a.Length == 1 && text != null ? text.Enc : enc, 0, 0);
             (at.Reads, at.Writes, at.Appends) = ((flags & WriteOnly) == 0, writes, (flags & Append) != 0);
         }
+        if (mode.Marked)
+            TakeMark(at, at.Writes);
         if (at.Reads)
             io.ClosedRead = false;
         if (at.Writes)
@@ -119,22 +143,44 @@ static class StringIO
         if (io.Text == null)
             return 0;
         var enc = EncodingOf(io);
-        if (text.Enc != enc && enc != REnc.Binary && text.Enc != REnc.Binary && !(text.Ascii && enc.AsciiCompatible))
-            text = Transcode(text, text.Enc, enc, null);
+        if (text.Enc != enc && enc != REnc.Binary && enc != REnc.Ascii && text.Enc != REnc.Binary && !(text.Ascii && enc.AsciiCompatible))
+            text = InEncoding(text, enc);
         if (text.L == 0)
             return 0;
         var target = io.Text;
         var bytes = ReferenceEquals(text, target) ? text.Sp.ToArray() : text.Sp;
         if (io.Appends)
+            io.Position = target.L;
+        if (io.Position == target.L && enc != REnc.Binary && text.Enc != REnc.Binary)
+        {
+            target.Append(text); // which can give an empty String another encoding
+            io.Position = target.L;
+        }
+        else if (io.Appends)
             io.Position = target.Append(bytes);
         else
         {
             if (io.Position > Array.MaxLength - bytes.Length)
-                throw SystemError(27, ""); // EFBIG
+                throw Err(CArgumentError, "string size too big");
             target.Overwrite(io.Position, bytes);
             io.Position += bytes.Length;
         }
         return bytes.Length;
+    }
+
+    static RString InEncoding(RString text, REnc enc)
+    {
+        try
+        {
+            var bad = new BadCharacter();
+            var converted = Transcode(text, text.Enc, enc, null, bad);
+            if (bad.Error == null)
+                return converted;
+        }
+        catch (RubyError e) when (e.Exc.Class == EncErr("ConverterNotFoundError")) { }
+        return text.Enc == REnc.Ascii
+            ? text
+            : throw Err(EncErr("CompatibilityError"), $"incompatible character encodings: {enc.Label} and {text.Enc.Label}");
     }
 
     /// <summary>Puts bytes in front of the position: over those read before, or if there are too few, by moving the rest.</summary>
@@ -163,8 +209,6 @@ static class StringIO
     /// <summary>read, and with a length also sysread and the like, which give null at the end.</summary>
     static Value ReadText(StringIOObj.State io, Value length, Value buffer)
     {
-        if (io.Text == null)
-            return Nil;
         var into = buffer.IsNil ? null : ToStrItself(buffer);
         if (into != null)
             Fz(into);
@@ -172,8 +216,13 @@ static class StringIO
         if (wanted < 0 && !length.IsNil)
             throw Err(CArgumentError, $"negative length {wanted} given");
         byte[] bytes;
+        REnc enc;
         lock (io)
         {
+            if (io.Text == null && length.IsNil)
+                return Nil;
+            // CRuby gives a buffer the encoding of the String, unless there is nothing left to read
+            enc = into != null && io.Position < io.Text?.L ? io.Text.Enc : EncodingOf(io);
             bytes =
                 io.Text?.Glance((io.Position, wanted), static (text, x) =>
                 {
@@ -181,23 +230,43 @@ static class StringIO
                     int n = x.wanted < 0 ? left : (int)Math.Min(x.wanted, left);
                     return n == 0 ? [] : text.Sp.Slice(x.Position, n).ToArray();
                 }) ?? [];
-            if (wanted > 0 && bytes.Length == 0)
+            if (bytes.Length == 0 && wanted >= 0 && io.Position >= (io.Text?.L ?? 0))
             {
                 into?.Set([]);
-                return Nil;
+                return wanted > 0 ? Nil : new RString([]) { Enc = REnc.Binary };
             }
             io.Position += bytes.Length;
         }
         if (into != null)
         {
             into.Set(bytes);
+            if (length.IsNil)
+                into.Enc = enc;
             return into;
         }
-        return new RString(bytes) { Enc = length.IsNil ? EncodingOf(io) : REnc.Binary };
+        return new RString(bytes) { Enc = length.IsNil ? enc : REnc.Binary };
     }
 
     /// <summary>How long a character is that starts with this byte, or 1.</summary>
     static int Utf8Length(byte first) => first < 0xC2 ? 1 : first < 0xE0 ? 2 : first < 0xF0 ? 3 : first < 0xF5 ? 4 : 1;
+
+    /// <summary>The arguments of gets and the like, with a separator that fits the encoding of the text.</summary>
+    static LineRule RuleFor(StringIOObj.State io, Value[] a)
+    {
+        var rule = LineRuleOf(a);
+        if (rule.Separator is not { } separator)
+            return a.Length > 0 && a[0].IsNil ? rule with { Chomp = false } : rule;
+        if (io.Text == null)
+            return rule;
+        var enc = EncodingOf(io);
+        if (separator.Enc != enc && (!separator.Ascii || separator.L > 0 && !enc.AsciiCompatible))
+        {
+            if (!ReferenceEquals(separator, GvGet("$/").O))
+                throw Err(CArgumentError, $"encoding mismatch: {enc.Label} IO with {separator.Enc.Label} RS");
+            return rule with { Separator = Transcode(separator, separator.Enc, enc, null), Default = false };
+        }
+        return rule with { Default = separator.L == 1 }; // chomp takes an \r in front of each separator of one byte
+    }
 
     static Value NextLine(StringIOObj.State io, LineRule rule)
     {
@@ -271,10 +340,8 @@ static class StringIO
             {
                 end = from + at + rule.Separator.L;
                 if (rule.Chomp)
-                    drop = rule.Default ? NewlineLength(bytes[from..end]) : rule.Separator.L;
+                    drop = rule.Separator.L + (rule.Default && at > 0 && bytes[from + at - 1] == '\r' ? 1 : 0);
             }
-            else if (rule.Chomp && rule.Default)
-                drop = NewlineLength(bytes[from..]);
         }
         return (Cut(io, text, from, end - drop), end);
 
@@ -364,28 +431,30 @@ static class StringIO
 
         // reading
         DA(c, "read", 0, 2, (s, b, a) => ReadText(Reading(s), a.Length > 0 ? a[0] : Nil, a.Length > 1 ? a[1] : Nil));
-        FN some = (s, b, a) =>
+        FN Some(int least) => (s, b, a) =>
         {
             var options = Options(ref a);
-            if (a.Length > 2)
-                throw ArgErr(a.Length, "0..2");
+            if (a.Length > 2 || a.Length < least)
+                throw ArgErr(a.Length, $"{least}..2");
             var text = ReadText(Reading(s), a.Length > 0 ? a[0] : Nil, a.Length > 1 ? a[1] : Nil);
             if (!text.IsNil)
                 return text;
             return options != null && options.Try(RSymbol.Get("exception"), out var x) && x.O == FalseO ? Nil : throw AtEnd();
         };
         foreach (var n in new[] { "sysread", "readpartial", "read_nonblock" })
-            DN(c, n, some);
+            DN(c, n, Some(n == "read_nonblock" ? 1 : 0));
         DA(c, "pread", 2, 3, (s, b, a) =>
         {
             long length = ToLong(a[0]),
                 offset = ToLong(a[1]);
             if (length < 0)
                 throw Err(CArgumentError, $"negative string size (or size too big): {length}");
+            if (length == 0)
+                return a.Length > 2 && !a[2].IsNil ? a[2] : new RString([]) { Enc = REnc.Binary };
             if (offset < 0)
                 throw SystemError(22, $"- pread: Invalid offset argument: {offset}"); // EINVAL
             var io = Reading(s);
-            if (length > 0 && offset >= (io.Text?.L ?? 0))
+            if (offset >= (io.Text?.L ?? 0))
                 throw AtEnd();
             var into = a.Length > 2 ? a[2] : Nil;
             if (!into.IsNil)
@@ -395,12 +464,12 @@ static class StringIO
         });
         DN(c, "gets", (s, b, a) =>
         {
-            var rule = LineRuleOf(a);
-            var line = NextLine(Reading(s), rule);
+            var io = Reading(s);
+            var line = NextLine(io, RuleFor(io, a));
             LastLine = line;
             return line;
         });
-        DN(c, "__gets", (s, b, a) => NextLine(Reading(s), LineRuleOf(a)));
+        DN(c, "__gets", (s, b, a) => Reading(s) is var io ? NextLine(io, RuleFor(io, a)) : Nil);
         DN(c, "readline", (s, b, a) =>
         {
             var line = Send(s, "gets", a);
@@ -409,8 +478,8 @@ static class StringIO
         UseMatchOfCaller(c, "gets", "readline");
         DN(c, "readlines", (s, b, a) =>
         {
-            var rule = LineRuleOf(a);
             var io = Reading(s);
+            var rule = RuleFor(io, a);
             if (rule.Limit == 0)
                 throw Err(CArgumentError, "invalid limit: 0 for readlines");
             var lines = new RArray();
@@ -422,8 +491,7 @@ static class StringIO
         // each_line calls this first with the arguments, so that it fails before it has read anything
         DN(c, "__line_rule", (s, b, a) =>
         {
-            Reading(s);
-            var rule = LineRuleOf(a);
+            var rule = RuleFor(Reading(s), a);
             if (rule.Limit == 0)
                 throw Err(CArgumentError, "invalid limit: 0 for each_line");
             return new RArray([rule.Separator ?? Nil, rule.Limit < 0 ? Nil : rule.Limit]);
@@ -630,19 +698,7 @@ static class StringIO
         {
             var io = Sio(s).At;
             lock (io)
-                return EncodeByMark(s, io);
+                return TakeMark(io, Sio(s).Writes) is { } enc ? enc : Nil;
         });
-        static Value EncodeByMark(Value s, StringIOObj.State io)
-        {
-            var (enc, n) = io.Text == null ? (null, 0) : ByteOrderMark(io.Text.Sp);
-            if (enc == null)
-            {
-                io.Enc = null;
-                return Nil;
-            }
-            io.Position = n;
-            Encode(s, enc);
-            return enc;
-        }
     }
 }

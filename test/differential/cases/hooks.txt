@@ -92,3 +92,36 @@ Object.send(:remove_const, :Primitive)
 Primitive = 5
 p Primitive, [3, 1].sort_by { it }, [1, 2].each_slice(1).to_a, "3".to_i.clamp(1, 2)
 require "stringio"; p StringIO.new("a\nb").readlines
+
+### method_missing_calls_super
+class Q
+  def method_missing(m, *a) = super
+  def respond_to_missing?(*) = false
+  private def pv = 1
+  protected def pt = 1
+end
+q = Q.new
+[-> { q.pv }, -> { q.pt }, -> { q.zz }, -> { q.zz(1) }, -> { q.instance_eval { zz } }, -> { q.instance_eval { zz() } }, -> { q.pv(2) }].each do |call|
+  call.call
+rescue NameError => e
+  p e.class, e.message, e.name, e.receiver.equal?(q), (e.args if NoMethodError === e), e.backtrace.first
+end
+class Q2 < Q
+  def zz = super
+end
+begin; Q2.new.zz; rescue NoMethodError => e; p e.message, e.backtrace.size; end
+
+### mixing_without_hooks
+def t; yield; rescue NoMethodError => e; p e.message.sub(/0x\h+/, ""), e.name; end
+%i[extend_object extended].each do |hook|
+  m = Module.new { singleton_class.undef_method hook }
+  t { Object.new.extend(m) }
+end
+%i[append_features included].each do |hook|
+  m = Module.new { singleton_class.undef_method hook }
+  t { Class.new { include m } }
+end
+%i[prepend_features prepended].each do |hook|
+  m = Module.new { singleton_class.undef_method hook }
+  t { Class.new { prepend m } }
+end

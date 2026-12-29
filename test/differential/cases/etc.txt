@@ -1,0 +1,19 @@
+### etc_values
+require "etc"
+def t; yield; rescue Exception => e; [e.class, e.message]; end
+# the numbers of the constants differ between systems, but not between two Rubies on one
+p Etc.constants.grep(/\A(SC|CS|PC)_/).sort.map { |c| [c, Etc.const_get(c)] }
+%i[SC_PAGESIZE SC_NPROCESSORS_CONF SC_ARG_MAX SC_CLK_TCK SC_IOV_MAX SC_2_VERSION].each { |c| p [c, Etc.sysconf(Etc.const_get(c))] }
+p Etc.confstr(Etc::CS_PATH)
+File.open(__FILE__) { |f| p f.pathconf(Etc::PC_NAME_MAX), f.pathconf(Etc::PC_PIPE_BUF) }
+p t { Etc.sysconf(-1) }, t { Etc.sysconf("a") }, t { Etc.sysconf(2**40) }, t { Etc.confstr(-1) }, t { $stdout.pathconf(-1) }
+p Etc.uname, Etc.uname[:release].encoding
+
+### etc_users
+require "etc"
+def t; yield; rescue Exception => e; [e.class, e.message]; end
+p Etc.getpwuid, Etc.getgrgid, t { Etc.getpwuid(nil) }, t { Etc.getgrgid(nil) }, t { Etc.getgrgid("a") }, t { Etc.getgrgid(12345) }
+p t { Etc.group { Etc.group { } } }, t { Etc.passwd { Etc.passwd { } } }, t { Etc.group { break 1 } }, t { Etc.group { } }
+p Etc::Passwd.map(&:name), Etc::Group.each.class, Etc::Group.first, t { Etc::Group.each { break 3 } }
+include Etc
+p getlogin, t { self.class.new.getlogin }

@@ -244,3 +244,6 @@ when *[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] then puts "seven"
 end
 p eval("[#{(-40..40).to_a.join(", ")}]"), eval("[#{(["70000"] * 20000).join(",")}]").sum
 p binding.local_variables.size
+
+### inject_of_nothing
+p [].inject(:+), [].inject("*"), [].reduce(:+), {}.inject(:+), (1...1).inject(:+), [].each.inject(:+), [].inject(5, :+), [].inject { 1 }, [3].inject(:+), [].inject(7) { 1 }

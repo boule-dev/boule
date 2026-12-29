@@ -18,7 +18,7 @@ class Date
   ABBR_MONTHNAMES = [nil, "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
   DAYNAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
   ABBR_DAYNAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-  [MONTHNAMES, ABBR_MONTHNAMES, DAYNAMES, ABBR_DAYNAMES].each { |names| names.each(&:freeze).freeze }
+  [MONTHNAMES, ABBR_MONTHNAMES, DAYNAMES, ABBR_DAYNAMES].each { |names| names.each { |name| name&.force_encoding("US-ASCII")&.freeze }.freeze }
 
   class << self
     def jd(jd = 0, start = ITALY)
@@ -260,12 +260,13 @@ class Date
   def step(limit, by = 1)
     return to_enum(:step, limit, by) unless block_given?
     date = self
-    if by < 0
+    side = by <=> 0 or raise ArgumentError, "comparison of #{by.class} with 0 failed"
+    if side < 0
       while (date <=> limit) >= 0
         yield date
         date += by
       end
-    elsif by == 0
+    elsif side == 0
       yield date while true
     else
       while (date <=> limit) <= 0

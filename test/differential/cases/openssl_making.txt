@@ -331,3 +331,11 @@ t("broken extension") { X509::Certificate.new(certificate.to_der.sub("\x04\x05\x
 %w[MD5 SHA224 SHA512-256 SHA3-256].each do |hash|
   t(hash) { [KDF.pbkdf2_hmac("secret", salt: "salt", iterations: 3, length: 70, hash:), KDF.hkdf("secret", salt: "salt", info: "info", length: 70, hash:)].map { |x| x.unpack1("H*") } }
 end
+
+### openssl_scrypt
+require "openssl"
+def t; yield; rescue ArgumentError, TypeError, NoMethodError => e; [e.class, e.message]; end
+k = { salt: "a", N: 2, r: 1, p: 1, length: 8 }
+p t { OpenSSL::KDF.scrypt("a", **k) }, t { OpenSSL::KDF.scrypt("a") }, t { OpenSSL::KDF.scrypt("a", **k, length: -1) }, t { OpenSSL::KDF.scrypt("a", **k, x: 1) }
+p t { OpenSSL::KDF.scrypt("a", **k, x: 1, y: 2) }, t { OpenSSL::KDF.scrypt("a", **k.except(:N)) }, t { OpenSSL::KDF.scrypt() }
+p OpenSSL::Random.pseudo_bytes(3).size

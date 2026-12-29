@@ -1,0 +1,20 @@
+### cgi_and_erb_escapes
+require "cgi/escape"; require "erb"
+def t; yield; rescue Exception => e; [e.class, e.message]; end
+class S < String; end
+o = Object.new
+def o.to_str = "a<%20 b"
+[
+  "", "abc", "a&b<c>\"'d", "é&ü".b, "é&", "a b+c%20%zz%4", "%E3%81%82x", "%ff", "&#x3042;&#65;&#0065;&#xd800;&#x10ffff;&#x10fffe;&amp;&apos;&quot;&lt;&gt;&nbsp;&;&#;&x;&#X41;&#12",
+  "&#233;", "&#233;".encode("ISO-8859-1"), "&#200;&amp;".b, "&amp;<".encode("UTF-16LE"), S.new("abc"), S.new("a&b"), "a b".freeze, "&&amp;&lt&lt;", "%41+%", "\xff<",
+  nil, 1, o, :a,
+].each do |s|
+  %i[escapeHTML unescapeHTML escape unescape escapeURIComponent unescapeURIComponent].each do |m|
+    p [m, t { r = CGI.send(m, s); [r, r.encoding, r.class, r.frozen?, r.equal?(s)] }]
+  end
+  p t { r = ERB::Util.h(s); [r, r.encoding, r.class, r.frozen?, r.equal?(s)] } unless s.equal?(o)
+  p t { CGI.unescape(s, "ISO-8859-1").encoding }
+end
+p t { CGI.unescape("a", nil) }, t { CGI.unescape("a", "nope") }
+p CGI::Escape.ancestors, CGI::EscapeExt.instance_methods.sort
+p t { ERB::Escape.html_escape(BasicObject.new) }

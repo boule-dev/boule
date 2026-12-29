@@ -253,7 +253,7 @@ static class ObjectSpaces
                 if (c.IsSing)
                     to.Append(", \"singleton\":true");
                 break;
-            case IoObj when !Truthy(Send(v, "closed?")):
+            case IoObj { Stream: not null } when !Truthy(Send(v, "closed?")): // null in one from allocate
                 to.Append(CultureInfo.InvariantCulture, $", \"fd\":{Str(Send(Send(v, "fileno"), "to_s"))}");
                 break;
             case RObject { IsPlain: true } plain when TypeOf(o) == "OBJECT":
@@ -262,7 +262,60 @@ static class ObjectSpaces
         }
         if (others.Where(x => x != ClassOf(v)).ToArray() is { Length: > 0 } references)
             to.Append(", \"references\":[").AppendJoin(", ", references.Select(x => $"\"{AddressOf(x)}\"")).Append(']');
+        if (Allocations.Of(v) is { } origin)
+        {
+            if (origin.Place is { File: { } file, Line: var line })
+            {
+                to.Append(", \"file\":");
+                Quote(to, Encoding.UTF8.GetBytes(file));
+                to.Append(CultureInfo.InvariantCulture, $", \"line\":{line}");
+            }
+            if (origin.Method.Name is { } method)
+            {
+                to.Append(", \"method\":");
+                Quote(to, Encoding.UTF8.GetBytes(method));
+            }
+            to.Append(CultureInfo.InvariantCulture, $", \"generation\":{origin.Generation}");
+        }
         return to.Append(CultureInfo.InvariantCulture, $", \"memsize\":{size}}}\n").ToString();
+    }
+
+    /// <summary>Appends to a String, or writes to an IO.</summary>
+    static void Write(Value to, StringBuilder text)
+    {
+        Send(to, to.O is RString ? "<<" : "write", V(text.ToString()));
+        text.Clear();
+    }
+
+    /// <summary>A line for each object that each_object finds. The roots and the shapes of CRuby, and empty slots, have no counterpart.</summary>
+    /// <param name="since">Only what was made while allocations were traced, and not before the garbage collection with this number. Nil for all.</param>
+    static void DumpAll(Value to, Value since)
+    {
+        const int enough = 1 << 20;
+        var text = new StringBuilder();
+        long first = since.IsNil ? 0 : ToLong(since);
+        foreach (var x in ObjectsOfKind(CBasic).ToArray())
+        {
+            if (x.O == to.O || !since.IsNil && !(Allocations.Of(x)?.Generation >= first))
+                continue;
+            text.Append(Dump(x));
+            if (text.Length > enough)
+                Write(to, text);
+        }
+        Write(to, text);
+    }
+
+    static readonly Lock tracing = new();
+    static int tracers;
+
+    /// <summary>Each start needs a stop.</summary>
+    static void Trace(bool on)
+    {
+        lock (tracing)
+        {
+            tracers = Math.Max(0, tracers + (on ? 1 : -1));
+            Allocations.Wanted = tracers > 0;
+        }
     }
 
     public static void Define()
@@ -287,15 +340,41 @@ static class ObjectSpaces
             Send(a[1], "flush");
             return a[1];
         });
+        DA(space, "_dump_all", 4, 4, (s, b, a) =>
+        {
+            DumpAll(a[0], a[2]);
+            if (a[0].O is not RString)
+                Send(a[0], "flush");
+            return a[0];
+        });
+        D0(space, "trace_object_allocations_start", s =>
+        {
+            Trace(true);
+            return Nil;
+        });
+        D0(space, "trace_object_allocations_stop", s =>
+        {
+            Trace(false);
+            return Nil;
+        });
+        D0(space, "trace_object_allocations_clear", s =>
+        {
+            Allocations.Known.Origins.Clear();
+            return Nil;
+        });
+        D1(space, "allocation_sourcefile", (s, v) => Allocations.Of(v)?.Place is { File: { } file } ? V(file) : Nil);
+        D1(space, "allocation_sourceline", (s, v) => Allocations.Of(v)?.Place is { Line: var line } ? (long)line : Nil);
+        D1(space, "allocation_class_path", (s, v) => Allocations.Of(v)?.Method.In is { } name ? V(name) : Nil);
+        D1(space, "allocation_method_id", (s, v) => Allocations.Of(v)?.Method.Name is { } name ? RSymbol.Get(name) : Nil);
+        D1(space, "allocation_generation", (s, v) => Allocations.Of(v) is { } origin ? (long)origin.Generation : Nil);
         Impossible(
             space,
             NoSlots,
-            "_dump_all", "_dump_shapes", "reachable_objects_from_root", "count_objects_size", "count_symbols", "count_nodes", "count_tdata_objects", "count_imemo_objects"
+            "_dump_shapes", "reachable_objects_from_root", "count_objects_size", "count_symbols", "count_nodes", "count_tdata_objects", "count_imemo_objects"
         );
-        // CRuby's objspace.rb defines these two later, and they would first make a file for the result. So others go in front of them
+        // CRuby's objspace.rb defines this one later, and it would first make a file for the result. So another goes in front of it
         var front = (RClass)Send(CModule, "new").O;
-        Impossible(front, NoSlots, "dump_all", "dump_shapes");
+        Impossible(front, NoSlots, "dump_shapes");
         Send(space, "prepend", front);
-        Impossible(space, "that would make all programs slower", "trace_object_allocations", "trace_object_allocations_start", "trace_object_allocations_stop");
     }
 }

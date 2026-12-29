@@ -1,0 +1,50 @@
+### stringio_encodings
+require "stringio"
+def t; yield; rescue Exception => e; [e.class, e.message]; end
+s = StringIO.new("\ufeff1,2", "r:bom|utf-8")
+p s.pos, s.external_encoding, s.read
+s = StringIO.new("1,2", "r:bom|utf-8")
+p s.pos, s.external_encoding, s.read
+s = StringIO.new("\ufeff1,2")
+p s.set_encoding("bom|utf-8:euc-jp").class, s.pos, s.external_encoding
+s = StringIO.new(+"a")
+s.string.force_encoding("BINARY")
+p s.external_encoding, s.read(1), s.read.encoding
+[
+  ["US-ASCII", "é"], ["US-ASCII", "é".encode("EUC-JP", "UTF-8", undef: :replace)], ["EUC-JP", "é😀"], ["EUC-JP", "\xff"], ["EUC-JP", "あ"], ["UTF-8", "\xff".b],
+  ["UTF-8", "\xa4\xa2".dup.force_encoding("EUC-JP")], ["UTF-16LE", "ab"], ["UTF-8", "ab".encode("UTF-16LE")], ["ISO-8859-1", "\u3042"],
+  ["UTF-8", "\xff".dup.force_encoding("US-ASCII")], ["BINARY", "é"],
+].each do |name, text|
+  [+"", +"abc", +"é"].each_with_index do |old, i|
+    s = StringIO.new(old)
+    s.pos = 2 if i == 2
+    s.set_encoding(name)
+    p [name, t { s.write(text) }, s.string.b, s.string.encoding, s.pos, s.external_encoding]
+  end
+end
+
+### stringio_reading
+require 'stringio'
+def t; yield; rescue Exception => e; [e.class, e.message]; end
+def e(s) = s.is_a?(String) ? [s, s.encoding] : s
+io = StringIO.new("abc\n\ndef\n")
+p io.gets("", chomp: true), io.gets("", chomp: true)
+p StringIO.new("abc\n\ndef\n").each(nil, 2, chomp: true).to_a, StringIO.new("abc\n\ndef\n").each(nil, chomp: true).to_a
+p StringIO.new("abc\n\ndef\n").each("", chomp: true).to_a, StringIO.new("a\r\nb\r\n").each(nil, 3, chomp: true).to_a
+p StringIO.new("ab\n").gets(nil, 10, chomp: true), StringIO.new("ab\n").gets(10, chomp: true), StringIO.new("ab\n").readlines(nil, chomp: true)
+u = StringIO.new("l1\nl2\n".encode("utf-16le"))
+p e(u.gets), e(u.gets), u.gets
+p t { StringIO.new("l1\nl2\n".encode("utf-16le")).gets("\n") }, t { StringIO.new("l1").gets("\u3042".encode("euc-jp")) }, t { StringIO.new("l1").gets("a".encode("utf-16le")) }
+p t { StringIO.new("").pread(0, -10) }, t { StringIO.new("a").pread(3, -1) }, t { StringIO.new("").pread(0, 0, "stale") }
+f = StringIO.new("\u3042"); f.read
+s = "x".dup.force_encoding("US-ASCII")
+p e(f.read(nil, s)), e(f.read(0)), e(f.read), f.read(1)
+f.rewind; s = "".dup; f.read(1, s); p e(s)
+f = StringIO.new("\xE2".b); s = "".dup; f.read(nil, s); p e(s)
+f = StringIO.new(nil); p f.read(0), f.read(1), f.read, f.read(nil, "x".dup)
+f = StringIO.new("ab"); p t { f.read_nonblock }, t { f.read_nonblock(exception: false) }, t { f.sysread }, t { f.readpartial }, t { f.sysread }, t { f.read_nonblock(1, exception: true) }
+f = StringIO.new("ab"); p t { f.sysread(nil) }, t { f.sysread(nil) }, t { f.readpartial(nil) }
+f = StringIO.new; f.pos = StringIO::MAX_LENGTH; p t { f.write("ab") }
+euc = "\u3042".encode("euc-jp")
+f = StringIO.new(euc, "r:utf-8"); s = "".dup; f.read(nil, s); p s.encoding, f.read(nil, s).encoding, f.read.encoding
+f.rewind; p f.read.encoding

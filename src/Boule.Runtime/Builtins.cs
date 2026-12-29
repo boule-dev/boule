@@ -1641,14 +1641,7 @@ public static partial class RT
         var K = CKernel;
         var B = CBasic; // Kernel
         D0(B, "initialize", s => Nil);
-        DN(B, "method_missing", (s, b, a) =>
-            throw NoMethodErr(
-                $"{(Missing.TakeBySuper() ? "super: no superclass" : "undefined")} method '{ToS(a[0])}' for {Desc(s)}",
-                s,
-                a[0],
-                a[1..]
-            )
-        );
+        DN(B, "method_missing", (s, b, a) => throw Missing.Error(s, a[0], a[1..]));
         foreach (var n in new[] { "singleton_method_added", "singleton_method_removed", "singleton_method_undefined" })
             D1(B, n, (s, a) => Nil);
         foreach (var n in new[] { "method_missing", "singleton_method_added", "singleton_method_removed", "singleton_method_undefined" })
@@ -1840,7 +1833,6 @@ public static partial class RT
         D0(CBinding, "source_location", s =>
             new RArray([new RString(((BindObj)s.O).File), (long)((BindObj)s.O).Line]));
         DefineEval();
-        D0(CBinding, "irb", s => Nil);
         BootErrno();
         BootFile();
         BootDir();
@@ -2127,12 +2119,29 @@ public static partial class RT
         });
         D0(X, "cause", s => CauseOf((RObject)s.O) ?? Nil);
         D1(X, "==", (s, a) =>
-            s.O == a.O
-            || a.O is RObject other
-                && ClassOf(a) == ClassOf(s)
-                && Eq(Send(s, "message"), Send(a, "message"))
-                && Eq(Send(s, "backtrace"), Send(a, "backtrace"))
-        );
+        {
+            if (s.O == a.O)
+                return true;
+            if (ClassOf(a).Real() != ClassOf(s).Real())
+            {
+                // such as a delegator of an exception
+                try
+                {
+                    if (!Responds(a, "exception"))
+                        return false;
+                    a = Send(a, "exception");
+                }
+                catch (RubyError)
+                {
+                    return false;
+                }
+                if (s.O == a.O)
+                    return true;
+                if (ClassOf(a).Real() != ClassOf(s).Real())
+                    return false;
+            }
+            return Eq(Send(s, "message"), Send(a, "message")) && Eq(Send(s, "backtrace"), Send(a, "backtrace"));
+        });
         DA(X, "exception", 0, 1, (s, b, a) =>
         {
             if (a.Length == 0 || a[0].O == s.O)

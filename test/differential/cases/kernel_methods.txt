@@ -184,3 +184,22 @@ p Object.class_exec(**hash) { |**o| o[:q] = 1 }, hash
 p Class.new { def self.class_exec(...) = super }.class_exec(1, k: 2, &block)
 f = Fiber.new { Object.class_exec(1, k: 1) { |a, k: 0| Fiber.yield k; [a, k] } }
 p f.resume, f.resume
+
+### binding_irb
+require "tmpdir"
+Dir.mktmpdir do |d|
+  File.write("#{d}/irb.rb", "class Binding; def irb(show_code: true) = p(local_variable_get(:x), show_code); end")
+  $:.unshift d
+  x = 5
+  binding.irb
+  binding.irb(show_code: false)
+end
+
+### exception_equal_to_what_becomes_one
+require "delegate"
+e = SystemCallError.new(0)
+d = DelegateClass(SystemCallError).new(e)
+p d == e, e == d, SystemCallError === d, Errno::ENOENT === d
+o = Object.new
+def o.exception = raise("no")
+p e == o, e == 1, e == e.dup, ArgumentError.new("a") == ArgumentError.new("a"), ArgumentError.new("a") == ArgumentError.new("b")

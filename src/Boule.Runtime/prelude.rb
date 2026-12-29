@@ -160,6 +160,13 @@ class Proc
     collect.call([])
   end
 end
+class Binding
+  # irb replaces this method with its own
+  def irb(...)
+    require "irb"
+    __send__(:irb, ...)
+  end
+end
 class Method
   def >>(other); to_proc >> other; end
   def <<(other); to_proc << other; end
@@ -521,7 +528,7 @@ module Enumerable
   def inject(init = (none = true; nil), op = (noop = true; nil), &b)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1..2)" if none && !b
     Primitive.warn "given block not used" if !noop && b && $VERBOSE
-    if noop && !b && !none then op = init; none = true; noop = false end
+    if noop && !b && !none then op = init; init = nil; none = true; noop = false end
     op = Primitive.name(op) unless noop
     acc = init
     first = none

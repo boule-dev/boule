@@ -148,8 +148,8 @@ public static partial class RT
         FixedEncoding = 16,
         NoEncoding = 32;
 
-    // what the compiler adds to them for the options e, s and u
-    static readonly string[] literalEncodings = [null, "EUC-JP", "Windows-31J", "UTF-8"];
+    // what the compiler adds to them for the options e, s and u, and for bytes in a file in US-ASCII
+    static readonly string[] literalEncodings = [null, "EUC-JP", "Windows-31J", "UTF-8", "BINARY"];
 
     static readonly ConcurrentDictionary<(string, int, REnc), Rx> patterns = new();
 
@@ -282,7 +282,7 @@ public static partial class RT
     /// <summary>A literal with some of the options n, e, s and u, or in a file with an encoding of its own.</summary>
     static RRegexp RegexpLiteral(RString source, int options)
     {
-        if (literalEncodings[options >> 8 & 3] is { } name)
+        if (literalEncodings[options >> 8 & 7] is { } name)
             source.Enc = REnc.Find(name);
         return NewRegexp(source, options & 255);
     }

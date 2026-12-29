@@ -4261,7 +4261,9 @@ sealed partial class Fn
         // Regexp::FIXEDENCODING, and which one
         | ((f & RegularExpressionFlags.EUC_JP) != 0 ? 16 | 1 << 8 : 0)
         | ((f & RegularExpressionFlags.WINDOWS_31J) != 0 ? 16 | 2 << 8 : 0)
-        | ((f & RegularExpressionFlags.UTF_8) != 0 ? 16 | 3 << 8 : 0);
+        | ((f & RegularExpressionFlags.UTF_8) != 0 ? 16 | 3 << 8 : 0)
+        // prism found a byte such as \xff in a file in US-ASCII
+        | ((f & RegularExpressionFlags.FORCED_BINARY_ENCODING) != 0 ? 4 << 8 : 0);
 
     void Dead() => Nl();
 
@@ -7196,14 +7198,14 @@ sealed partial class Fn
             attr = (c.Flags & CallNodeFlags.ATTRIBUTE_WRITE) != 0,
             fc = c.receiver == null || (c.Flags & CallNodeFlags.IGNORE_VISIBILITY) != 0,
             vc = (c.Flags & CallNodeFlags.VARIABLE_CALL) != 0;
-        if (c is { receiver: ConstantReadNode { name: "Module" }, name: "nesting", block: null } && av.Length == 0)
+        if (c is { receiver: ConstantReadNode { name: "Module" } or ConstantPathNode { parent: null, name: "Module" }, name: "nesting", block: null } && av.Length == 0)
         {
             E(c.receiver);
             Home();
             R("Nesting");
             return;
         }
-        if (c is { receiver: ConstantReadNode { name: "Module" }, name: "constants", block: null } && av.Length == 0)
+        if (c is { receiver: ConstantReadNode { name: "Module" } or ConstantPathNode { parent: null, name: "Module" }, name: "constants", block: null } && av.Length == 0)
         {
             E(c.receiver);
             Home();

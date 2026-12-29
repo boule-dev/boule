@@ -130,7 +130,5 @@ p Bundler.definition.dependencies.map { |d| [d.name, d.groups, d.requirement.to_
 ### gem_libraries_known
 # The gems among CRuby's default ones whose library Boule has: versions as here, and all are known to Gem
 have = %w[date delegate did_you_mean digest english erb error_highlight etc fcntl fileutils find forwardable io-console io-nonblock io-wait ipaddr json net-http net-protocol open-uri open3 openssl optparse pp prettyprint psych
-  prism resolv ruby2_keywords securerandom shellwords singleton stringio strscan syntax_suggest tempfile time timeout tmpdir tsort uri weakref yaml zlib bigdecimal logger ostruct pstore fiddle]
+  prism resolv ruby2_keywords securerandom shellwords singleton stringio strscan syntax_suggest tempfile time timeout tmpdir tsort un uri weakref yaml zlib bigdecimal logger ostruct pstore fiddle]
 have.each { |n| puts "#{n} #{Gem::Specification.find_all_by_name(n).map(&:version).min}" }
-lack = { "un" => "un" }
-p lack.select { |_, file| RUBY_ENGINE == "boule" && begin; require file; true; rescue LoadError; false; end }

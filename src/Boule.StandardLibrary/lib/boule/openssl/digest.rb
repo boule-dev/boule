@@ -11,6 +11,7 @@ module OpenSSL
         raise ArgumentError, "negative string size (or size too big)" if size < 0
         ::Random.urandom(size)
       end
+      alias pseudo_bytes random_bytes
 
       # .NET takes its random numbers from the system, which needs no seed
       def seed(text) = text
@@ -109,10 +110,18 @@ module OpenSSL
     end
 
     # N: cannot be written as the name of a parameter
-    def scrypt(password, salt:, r:, p:, length:, **rest)
-      cost = rest.delete(:N) { raise ArgumentError, "missing keyword: :N" }
-      raise ArgumentError, "unknown keyword: #{rest.keys[0].inspect}" unless rest.empty?
-      Native.scrypt(Primitive.str(password), Primitive.str(salt), *[cost, r, p, length].map { |x| Primitive.int(x) })
+    def scrypt(password, **options)
+      names = %i[salt N r p length]
+      missing = names - options.keys
+      raise ArgumentError, "missing keyword#{"s" if missing.size > 1}: #{missing.map(&:inspect).join(", ")}" unless missing.empty?
+      unknown = options.keys - names
+      raise ArgumentError, "unknown keyword#{"s" if unknown.size > 1}: #{unknown.map(&:inspect).join(", ")}" unless unknown.empty?
+      salt, *numbers = options.values_at(*names)
+      password = Primitive.str(password)
+      salt = Primitive.str(salt)
+      numbers.map! { |x| Primitive.int(x) }
+      raise ArgumentError, "negative string size (or size too big)" if numbers.last < 0
+      Native.scrypt(password, salt, *numbers)
     end
 
     def hkdf(secret, salt:, info:, length:, hash:)

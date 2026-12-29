@@ -526,6 +526,11 @@ false, as in CRuby for functions that a system lacks. No method returns a number
   Not found: what a waiting Fiber has in local variables that no block uses, which only .NET knows. Memory outside of .NET is in `RObject.SizeOutside`: for a struct of C its dsize function tells.
   Slots inside of an object are inline arrays, of which reflection sees only the first element, so instance variables and members of Structs are read by name.
 - The numbers are not those of CRuby, whose objects look different. `ObjectSpace.dump` leaves out what only CRuby has, such as `slot_size`.
+- `ObjectSpace.dump_all` dumps the objects that `each_object` finds. It has no records for roots and shapes, and `full: true` changes nothing.
+- `ObjectSpace.trace_object_allocations` (`Allocations.cs`): the constructors of `RBasic` look at one static field, which costs nothing that can be measured. While it is set, they note where the
+  program is, in a table that does not keep the objects alive. An object that a method of Boule makes counts for the method that the program called, which is CRuby's answer in most cases.
+  The place comes from the .NET stack. .NET always walks all of it, so each object takes longer the deeper the calls are: about 35 µs with 10 calls and 800 µs with 3000. Endless recursion
+  that makes objects while they are traced takes minutes to raise SystemStackError.
 
 ## require and autoload
 
