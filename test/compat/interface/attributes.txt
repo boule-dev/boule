@@ -1,0 +1,6 @@
+static Boule.Runtime.RT.CallReader(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.CallWriter(Boule.Runtime.Site, Boule.Runtime.Value, Boule.Runtime.Value, Boule.Runtime.Value) : Boule.Runtime.Value
+static Boule.Runtime.RT.ReadSlot(Boule.Runtime.Value, System.Int32) : Boule.Runtime.Value
+static Boule.Runtime.RT.ReadsSlot(Boule.Runtime.Site, Boule.Runtime.Value) : System.Int32
+static Boule.Runtime.RT.WriteSlot(Boule.Runtime.Value, System.Int32, Boule.Runtime.Value) : System.Void
+static Boule.Runtime.RT.WritesSlot(Boule.Runtime.Site, Boule.Runtime.Value) : System.Int32

@@ -29,7 +29,7 @@ public static class CompileCache
 
     /// <summary>What changes the code, for tests and for comparing.</summary>
     static readonly string build =
-        Compiler.Stamp + string.Join(",", ((string[])["LOOPS", "YIELD", "SMALL", "TYPES", "PIECES"]).Select(x => Environment.GetEnvironmentVariable("BOULE_" + x)));
+        Compiler.Stamp + string.Join(",", ((string[])["LOOPS", "YIELD", "SMALL", "TYPES", "PIECES", "ATTRIBUTES"]).Select(x => Environment.GetEnvironmentVariable("BOULE_" + x)));
 
     /// <summary>For the command line. A .NET program that uses Ruby has no cache.</summary>
     /// <param name="stack">How much a thread needs to compile deeply nested code.</param>

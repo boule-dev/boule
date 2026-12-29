@@ -251,6 +251,22 @@ one a call finds, the code compares, and the ordinary call follows if it is anot
 - Not done: operators such as an own `+` and `[]`, which have a path of their own for numbers and arrays; more than one guess for a call.
 - `BOULE_SMALL=0` compiles without this.
 
+## Attributes
+
+`b.x` and `b.x = 1` read and assign the slot of the variable themselves if the method is one of `attr_accessor` and the like, without calling it (`Attributes.cs`).
+
+- The site remembers one class and shape and the index of the slot there (`Site.At`). If the object has these, `RT.ReadsSlot` and `RT.WritesSlot` return the index. A class
+  is not enough, since objects of one class can have their variables in different places, nor is a shape, which classes share.
+- Otherwise `RT.CallReader` or `RT.CallWriter` makes the ordinary call, and the site learns where the variable is if it was an attribute. That also happens for a frozen object, or if the variable is new.
+  A site can also learn that the objects do not have the variable: then these two methods return nil or add it, without looking for the method.
+  `RT.Invalidate` makes the sites forget when a method changes.
+- All of that call is one method that is not inlined. With an ordinary call next to it, the JIT would run out of inlining in a method with many attributes, and nothing would be gained.
+  The price is 1 to 2 ns more for a call that finds an ordinary method. So only names that some `attr_reader` of the program has are read like this (`Attributes.Note`); a DLL, also one of the
+  compile cache, knows only the names in its own file. Methods with a name like `x=` are nearly always attributes, so all of them are taken for one.
+- If the name is also that of a small method of the program, that one becomes part of the caller as before ("Small methods").
+- Not in the async bodies for Fibers, where refinements are active, in methods that use `$~`, or with `--debug`.
+- `BOULE_ATTRIBUTES=0` compiles without this.
+
 ## Typed loops
 
 A `Value` in a local takes 16 bytes and every operation has to look at its type. In a loop with enough arithmetic, `while` or a call that became a

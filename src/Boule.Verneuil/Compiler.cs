@@ -231,12 +231,17 @@ public sealed class Compiler
         /// <summary>For a DLL, the methods that can become part of others in the same file.</summary>
         public Dictionary<string, List<KnownMethod>> Known;
 
+        /// <summary>The same for attributes.</summary>
+        public Attributes Attributes;
+
         /// <summary>For a DLL, the classes of methods, some before they are compiled.</summary>
         public Dictionary<DefNode, TypeBuilder> Methods = new();
     }
 
     /// <summary>The methods that can become part of this code, null for those that all files share.</summary>
     internal Dictionary<string, List<KnownMethod>> Known => mod.Known;
+
+    internal Attributes AttributeNames => mod.Attributes ?? Attributes.OfProgram;
 
     internal string UnitLabel => unitLabel;
 
@@ -359,7 +364,7 @@ public sealed class Compiler
             return null;
         var name = sname + ".blocks";
         var (assembly, module) = NewModule(name, mod.Late);
-        (module.Known, module.Methods) = (mod.Known, mod.Methods);
+        (module.Known, module.Attributes, module.Methods) = (mod.Known, mod.Attributes, mod.Methods);
         for (int i = 0; i < blocks.Count; i++) // these can have more
         {
             var c = blocks[i].From.ForLateBlock(blocks[i].Block);
@@ -916,7 +921,8 @@ public sealed class Compiler
             if (root is ProgramNode methods && CanHaveLoops && !InPrelude)
             {
                 if (save != null)
-                    mod.Known = new();
+                    (mod.Known, mod.Attributes) = (new(), new());
+                AttributeNames.Note(root);
                 KnownMethod.Note(methods, File, mod.Known);
             }
             FindScopes(root);
@@ -4564,12 +4570,7 @@ sealed partial class Fn
                     Prepare(x);
                 ready.Remove(x, out var to);
                 var skip = SkipIfNil(x, to.Receiver);
-                Look(x.name, to.Receiver, x.receiver is SelfNode);
-                L(to.Receiver);
-                g.Emit(Ldnull);
-                L(v);
-                Inv(typeof(Code), 1);
-                g.Emit(Pop);
+                Assign(x.name, to.Receiver, x.receiver is SelfNode, v);
                 g.MarkLabel(skip);
                 Fr(to.Receiver);
                 break;
@@ -4872,11 +4873,7 @@ sealed partial class Fn
         Nl();
         St(c);
         var end = SkipIfNil(at, r);
-        Look(rd, r, fc);
-        L(r);
-        g.Emit(Ldnull);
-        Inv(typeof(Code), 0);
-        St(c);
+        Read(rd, r, fc, false, c);
         if (m != 0)
         {
             L(c);
@@ -4889,12 +4886,7 @@ sealed partial class Fn
         else
             L(b);
         St(c);
-        Look(wr, r, fc);
-        L(r);
-        g.Emit(Ldnull);
-        L(c);
-        Inv(typeof(Code), 1);
-        g.Emit(Pop);
+        Assign(wr, r, fc, c);
         g.MarkLabel(end);
         L(c);
         Fr(b, c, r);
@@ -7315,6 +7307,14 @@ sealed partial class Fn
                 }, called);
             if (c.block == null && !attr && !fresh && SmallMethod(c) is { } small)
                 CallMethod(c, small, C.Const(new Site(c.name, fc, vc, false)), fc, r, ts, res);
+            else if (c.block == null && !fresh && !attr && ts.Length == 0)
+                Read(c.name, r, fc, vc, res);
+            else if (c.block == null && attr && ts.Length == 1)
+            {
+                Assign(c.name, r, fc, ts[0]);
+                L(ts[0]);
+                St(res);
+            }
             else
             {
                 Guard(p, brk, () =>
