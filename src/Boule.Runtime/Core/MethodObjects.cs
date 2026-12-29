@@ -24,6 +24,9 @@ public sealed record Signature(string File, int Line, string Parameters, int Las
             .Where(x => x is not (NoBlock or NoBlockHere) && !IsOuter(x[0]))
             .Select(x => (KindOf(x[0]), x.Length > 1 ? x[1..] : null));
 
+    /// <summary>The names of the parameters, without those that have none, such as `*`.</summary>
+    public static IEnumerable<string> NamesIn(string parameters) => Decode(parameters).Select(x => x.Name).Where(x => x is not (null or "*" or "**" or "&"));
+
     /// <summary>
     /// The first letters of more words for a block: a variable around it that it only reads, one that is assigned more than once, and one that
     /// the block assigns. The variable `yield` stands for a yield.
@@ -324,6 +327,15 @@ public static partial class RT
         ["Time#initialize"] = "oyear omon omday ohour omin osec ozone Kin Kprecision",
         ["Time.at"] = "rtime osubsec ounit Kin",
         ["Time.now"] = "Kin",
+        ["Thread::Queue#pop"] = "onon_block Ktimeout",
+        ["Thread::Queue#shift"] = "onon_block Ktimeout",
+        ["Thread::Queue#deq"] = "onon_block Ktimeout",
+        ["Thread::SizedQueue#pop"] = "onon_block Ktimeout",
+        ["Thread::SizedQueue#shift"] = "onon_block Ktimeout",
+        ["Thread::SizedQueue#deq"] = "onon_block Ktimeout",
+        ["Thread::SizedQueue#push"] = "robject onon_block Ktimeout",
+        ["Thread::SizedQueue#enq"] = "robject onon_block Ktimeout",
+        ["Thread::SizedQueue#<<"] = "robject onon_block Ktimeout",
     };
 
     static string BuiltInParametersOf(Code m) =>

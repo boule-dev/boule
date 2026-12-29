@@ -269,6 +269,7 @@ static class Program
             RT.RunsFrom(file, Backtrace.MainFile);
             Bootstrap.DefineData(code); // the compiler does it for a source file
         }
+        RT.CompiledMain(file == "-e" ? source : null);
         code.Call0(RT.Main, null);
 
         if (Environment.GetEnvironmentVariable("BOULE_TIME") != null)

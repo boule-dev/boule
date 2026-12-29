@@ -597,7 +597,9 @@ public static partial class RT
             if (LoadedAs(n, places) is { } loaded)
                 return (loaded, true);
             foreach (var file in places)
-                if (IsFile(file) && !IsHidden(file, name))
+                if (HasDebugger && file.EndsWith("/debug/debug.so", StringComparison.Ordinal) && IsFile(file))
+                    return Resolve(InLibrary("debug/debug.so.rb"), []); // what CRuby compiled
+                else if (IsFile(file) && !IsHidden(file, name))
                     return name is ("strscan" or "strscan.rb") && OnlyChoosesEngine(file) ? Resolve("strscan.so", directories) : (file, featureFiles.Contains(RealPath(file)));
         }
         return featureNames.Contains(name) ? (name, true) : (null, false);
@@ -846,9 +848,12 @@ public static partial class RT
         {
             if (!file.EndsWith(CompiledExtension))
             {
-                if (!IsPowerAssert(file))
+                if (IsPowerAssert(file))
+                    LoadPowerAssert(file);
+                else if (IsDebugGem(file))
+                    LoadDebugGem(file);
+                else
                     return CodeOf(file, name);
-                LoadPowerAssert(file);
                 return null;
             }
             LoadExtension(file);
@@ -995,10 +1000,10 @@ public static partial class RT
         }
         return Loaded(Host.CompileFile(source, file));
 
-        static Code Loaded(Code program)
+        Code Loaded(Code program)
         {
             if (Traces(TraceEvents.script_compiled))
-                Trace(TraceEvents.script_compiled, Main, null, null, 0);
+                Trace(TraceEvents.script_compiled, Main, null, file, 0);
             return program;
         }
     }

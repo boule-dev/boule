@@ -101,6 +101,8 @@ module Gem
 
       def boule_build(&)
         own, wins = Boule::OWN_GEMS[@spec.name]
+        # The extension of the gem debug reads CRuby's own data. Boule has something in its place, see boule/debug_gem.rb
+        wins = true if @spec.name == "debug"
         if !wins || wins == :compiled && !Boule.__own_instead?(@spec.name, @spec.version)
           require "boule/c_compiler"
           first, second = @spec.name == Boule::C_LIBRARY_GEM ? "library" : Boule::CCompiler.kinds

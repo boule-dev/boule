@@ -39,7 +39,6 @@ Ruby projects (`.rbproj`) use the package `Boule.Sdk`, see [docs/interop.md](doc
 ### Good to know first
 
 - **Rails** 8.1 works, but its start is much slower than in CRuby. Version 0.1.0-preview.1 needs `RUBYOPT=--no-rbs-checks=zeitwerk` for it, because a type in `zeitwerk` is wrong and Boule [checks such types](docs/rbs.md); later ones do not. More in [docs/gems.md](docs/gems.md#concurrent-ruby-and-rails).
-- **The gem `debug`** can be installed but not loaded, as it needs parts of CRuby itself. `pry` works, and so do [.NET debuggers](#debug).
 - **There is no `fork`**: .NET does not allow it. Use `spawn` or `Thread`; servers such as Puma run with threads instead of workers.
 - **Gems with C code** are compiled when they are installed, so far only on Linux, and not all of them work: [docs/gems.md](docs/gems.md#c-extensions).
 - **Windows** and Macs with an Intel CPU are tested with a few programs only. Alpine Linux does not work.
@@ -168,6 +167,7 @@ python3 test/console/run.py                       # io/console, in a terminal of
 python3 test/cli/run.py                           # options of the command, RUBYOPT
 python3 test/cli/daemon.py                        # Process.daemon with --allow-daemon: signals, terminals, pipes
 python3 test/gems/run.py                          # boule gem and boule bundle, without a network; with BOULE_C_COMPILER, gems with C files, too
+python3 test/debug_gem/run.py                     # sessions with the gem debug, which the reference Ruby has to have
 python3 test/gems/list.py                         # how the build unpacks the gems of the standard library
 ```
 
@@ -224,7 +224,17 @@ program and ends with it, so a large program can need a few runs until all is sa
 
 ## Debug
 
-Any .NET debugger can set breakpoints in `.rb` files, step, inspect values and stop at uncaught errors, also inside Fibers.
+The gem [`debug`](https://github.com/ruby/debug) works as in CRuby, with `rdbg`, `debugger` or `binding.break`, breakpoints, `step`, `next` and `finish`:
+
+```sh
+boule gem install debug
+boule -S rdbg app.rb                      # stops at the first line; `help` lists the commands
+```
+
+Or write `debugger` into your program where it should stop, and `require "debug"` at its top. A program that does neither is as fast as before. While the gem is loaded, your program is slower.
+What is different is in [docs/gems.md](docs/gems.md#debug). `pry` works, too.
+
+For programs that mix Ruby and C#, any .NET debugger can set breakpoints in `.rb` files, step, inspect values and stop at uncaught errors, also inside Fibers.
 Use a published build and `run --debug`. For VS Code with a debugger of type `coreclr`:
 
 ```json

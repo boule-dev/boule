@@ -129,6 +129,15 @@ public sealed partial class RubyError
 
     bool again;
 
+    int rethrown;
+
+    /// <summary>
+    /// For each time it is thrown again, .NET copies all that it has noted. With an ensure in every method of a deep recursion that never came to an end,
+    /// so from some time on each throw begins a new trace, as for an error that was a result in between.
+    /// </summary>
+    /// <returns>Whether it has been thrown often enough for that.</returns>
+    internal bool CountThrow() => ++rethrown > 8;
+
     internal void Leaves(object what, int at)
     {
         if (way == null)

@@ -388,7 +388,28 @@ public unsafe partial class Loader
         if (Contains("eval"u8) && Contains("alias"u8))
             NoteAliases(root);
         root.AsksBlocks = (Contains("binding"u8) || Contains("set_trace_func"u8)) && AsksBlocks(root);
+        if (Contains("debug"u8) || Contains("binding"u8))
+        {
+            root.CallsDebugger = CallsDebugger(root);
+            root.LoadsDebugger = Contains("debug"u8) && LoadsDebugger(root);
+        }
         return root;
+    }
+
+    /// <summary>Whether a debugger can stop there: `debugger`, `binding.break` and the like. Also irb, which can start one.</summary>
+    internal static bool CallsDebugger(Node n)
+    {
+        bool found = n is CallNode { receiver: null, name: "debugger" } or CallNode { receiver: CallNode { receiver: null, name: "binding" }, name: "break" or "b" or "irb" };
+        n.Kids(k => found = found || CallsDebugger(k));
+        return found;
+    }
+
+    /// <summary>Whether it requires the gem debug, which has to know all of a file that runs already.</summary>
+    static bool LoadsDebugger(Node n)
+    {
+        bool found = n is CallNode { receiver: null, name: "require", arguments: ArgumentsNode { arguments: [StringNode library] } } && NameIn(library) is "debug" or "debug/session" or "debug/start" or "debug/open" or "debug/open_nonstop";
+        n.Kids(k => found = found || LoadsDebugger(k));
+        return found;
     }
 
     bool Contains(ReadOnlySpan<byte> name) => Compiler.Mentions(src, name);

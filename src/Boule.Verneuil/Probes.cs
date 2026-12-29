@@ -16,13 +16,15 @@ sealed partial class Fn
     /// Whether a method of a file that mentions TracePoint or set_trace_func gets probes before a TracePoint is on: because it may run already when that happens,
     /// or because it makes a Proc that can be a target. The others get them when they are looked up, and are as fast as in other files until then.
     /// </summary>
-    internal static bool NeedsProbesAtOnce(Node n)
+    internal static bool NeedsProbesAtOnce(Node n) => NeedsProbesForTrace(n) || Loader.CallsDebugger(n);
+
+    static bool NeedsProbesForTrace(Node n)
     {
         bool found =
             n is ConstantReadNode { name: "TracePoint" } or ConstantPathNode { name: "TracePoint" } or LambdaNode
                 or CallNode { name: "enable" or "disable" or "set_trace_func" }
                 or CallNode { name: "proc" or "lambda" or "new" or "define_method", block: BlockNode };
-        n.Kids(k => found = found || NeedsProbesAtOnce(k));
+        n.Kids(k => found = found || NeedsProbesForTrace(k));
         return found;
     }
 
@@ -36,6 +38,11 @@ sealed partial class Fn
             I(n.Line);
             St(lineNow);
         }
+        if (!C.OfDebugger && Loader.CallsDebugger(n))
+        {
+            Origin();
+            R("MayStop");
+        }
         Trace("TraceLine", () => I(line));
     }
 
@@ -46,12 +53,18 @@ sealed partial class Fn
         R("Tracing");
         g.Emit(Brfalse, none);
         values();
+        Origin();
+        R(name);
+        g.MarkLabel(none);
+    }
+
+    /// <summary>Self, the Code or Proc, the block and the variables.</summary>
+    void Origin()
+    {
         Self();
         g.Emit(Ldarg_0);
         g.Emit(Ldarg_2);
         LoadEnvHere();
-        R(name);
-        g.MarkLabel(none);
     }
 
     /// <summary>The variables, or null if this code has none that a Binding could find.</summary>
@@ -70,9 +83,12 @@ sealed partial class Fn
 
     bool HasOwnEvents => C.Probes && (s.N is DefNode || s.Block && s.N is not ProgramNode);
 
+    /// <summary>A file, a class or an eval, whose start and end only a debugger wants to know.</summary>
+    bool IsOnlyFrame => C.Probes && C.NotesFrames && !HasOwnEvents;
+
     void BeginTrace()
     {
-        if (!HasOwnEvents)
+        if (!HasOwnEvents && !IsOnlyFrame)
             return;
         started = g.DeclareLocal(typeof(int));
         I(0);
@@ -106,13 +122,35 @@ sealed partial class Fn
         St(leaves);
     }
 
-    void TraceStart()
+    /// <param name="body">Its first line is the one that a backtrace has during the event, as in CRuby. Those that a debugger shows start there, too.</param>
+    void TraceStart(Node body)
     {
         if (started == null)
             return;
         I(1);
         St(started);
-        Trace("TraceStart", () => { });
+        if (HasOwnEvents && s.Block)
+        {
+            bool hasDefaults = HasDefaults((Node)s.N);
+            Mark(hasDefaults ? ((Node)s.N).Line : FirstLine(body));
+            Trace("TraceMethodStart", () => I(hasDefaults ? 0 : 1));
+        }
+        Mark(FirstLine(body));
+        Trace(IsOnlyFrame ? "EnterFrame" : "TraceStart", () => { });
+    }
+
+    static bool HasDefaults(Node block) =>
+        ((block as BlockNode)?.parameters ?? (block as LambdaNode)?.parameters) is BlockParametersNode { parameters: ParametersNode all }
+        && (all.optionals.Length > 0 || all.keywords.Any(k => k is OptionalKeywordParameterNode));
+
+    /// <summary>The line of the first event in it, or 0.</summary>
+    int FirstLine(Node n)
+    {
+        int at = 0;
+        if (n == null || C.EventLines.TryGetValue(n, out at))
+            return at;
+        n.Kids(k => at = at != 0 ? at : FirstLine(k));
+        return at;
     }
 
     /// <summary>The line of the event is the one where the code is, not the end.</summary>
@@ -141,7 +179,10 @@ sealed partial class Fn
         var none = g.DefineLabel();
         L(started);
         g.Emit(Brfalse, none);
-        Trace("TraceEnd", () =>
+        if (IsOnlyFrame)
+            Trace("LeaveFrame", () => { });
+        else
+            Trace("TraceEnd", () =>
         {
             L(ret);
             if (leaves != null)

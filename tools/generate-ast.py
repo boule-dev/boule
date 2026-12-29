@@ -13,7 +13,7 @@ for i,n in enumerate(c["nodes"],1):
     ends=n["name"] in ("DefNode","BlockNode","LambdaNode","ForNode","ClassNode","ModuleNode","SingletonClassNode") # the line of its end, for TracePoint
     decl=("public int LastLine; " if ends else "")+("public int MsgLine,EndOfCall; public string RunsCode; public bool Reported; " if msg else "public int OpenLine; " if opening else "")+" ".join("public %s @%s;"%(T[f["type"]],f["name"]) for f in fs if f["type"] in T)
     if n["name"]=="ProgramNode":
-        decl+=" public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint; internal int[] LineStarts;" # what the Loader finds out
+        decl+=" public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint,CallsDebugger,LoadsDebugger; internal int[] LineStarts;" # what the Loader finds out
     if n["name"]=="DefNode":
         decl+=" internal MethodTypes Types; internal bool NamesakeUsesBlock;" # from its RBS comments, if they are to be checked
     if n["name"]=="BlockNode":

@@ -27,8 +27,20 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 - In a .NET program that embeds Ruby, `require` alone only finds the gems that come with Boule; `gem` and `bundler/setup` look for installed ones.
 - `power_assert` works from version 3.0 on, and so `test-unit` shows the values in a failing `assert { a.size == b }`. Values are only known in blocks of methods named `assert` and `is_asserted_by`;
   for others the message is the code alone. The operator of `a.b += 1` has no value. Older versions are a LoadError, and `test-unit` then says `<false> is not true.`
-- `debug` cannot work, because it needs `RubyVM::InstructionSequence`.
+- `debug` works, see [below](#debug).
 - A Ruby project (`.rbproj`) packs the gems of its Gemfile into the DLL, without compiled C extensions ([interop.md](interop.md#ruby-projects)). `boule build app.rb -o app.dll` does not.
+
+## debug
+
+`boule gem install debug` installs the gem, and `rdbg`, `require "debug"`, `debugger` and `binding.break` work as in CRuby. Its C extension is not compiled, because Boule has its own version of it. Tested with 1.11.1, which comes with Ruby 4.0.10, and 1.13.3.
+
+- Load the gem at the top of the program, or start the program with `rdbg`. Of methods that run already when it is loaded, the debugger shows where they are, but not always their variables, and it cannot step in them.
+- While the gem is loaded, all methods of your program are slower, as the debugger has to know their variables. The standard library and gems get slower only where you set breakpoints or step into them.
+- In a file with `debugger` or `binding.break`, the methods that contain it and the code outside of methods are slower, also when the gem is not loaded.
+- A breakpoint by file and line does not stop in a DLL that `boule build` made, although the debugger says that it is set. Run the `.rb` files instead.
+- There is no `fork`, so the debugger cannot follow child processes.
+- `break` at a method that is written in C in CRuby shows its place in another way.
+- Not tried yet: a connection from outside (`rdbg --open`, `--attach`, VS Code, Chrome), and the command `debug` of irb.
 
 ## C extensions
 

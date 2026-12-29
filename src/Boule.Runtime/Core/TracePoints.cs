@@ -25,6 +25,9 @@ enum TraceEvents
     fiber_switch = 1 << 13,
     script_compiled = 1 << 14,
 
+    /// <summary>No event of Ruby: the probes note the frames, for a debugger.</summary>
+    frames = 1 << 15,
+
     OfMethods = call | @return,
     OfBuiltIns = c_call | c_return,
     OfThreads = thread_begin | thread_end,
@@ -62,10 +65,11 @@ sealed record TraceWait(TracePointObj Point, TraceEvents Events, TraceTarget Tar
 /// <summary>The code whose events a TracePoint waits for: a method or a block, and all that is written inside it.</summary>
 /// <param name="Method">What a method has in common with its copies, see Code.Origin. Null for a block.</param>
 /// <param name="Line">The only line whose events count, or 0.</param>
-sealed record TraceTarget(object Method, Type Block, Signature Place, int Line)
+/// <param name="Around">For code that a debugger has found in the source: how many blocks there are around it.</param>
+sealed record TraceTarget(object Method, Type Block, Signature Place, int Line, int? Around = null)
 {
     readonly ConcurrentDictionary<Type, bool> known = new();
-    readonly int depth = Block == null ? 0 : DepthOf(Block);
+    readonly int depth = Around ?? (Block == null ? 0 : DepthOf(Block));
 
     internal bool Has(Code method) => Method != null && method?.Origin == Method;
 
@@ -80,7 +84,7 @@ sealed record TraceTarget(object Method, Type Block, Signature Place, int Line)
     internal bool Has(string file, int first, int last) => file == Place.File && first >= Place.Line && Math.Max(first, last) <= Math.Max(Place.Line, Place.LastLine);
 
     /// <summary>How many blocks there are around it, for those that begin and end in the same line.</summary>
-    static int DepthOf(Type code)
+    internal static int DepthOf(Type code)
     {
         var label = Backtrace.Find(code)?.Label ?? "";
         return label.StartsWith("block (") ? int.Parse(label.AsSpan(7, label.IndexOf(' ', 7) - 7))
@@ -100,6 +104,12 @@ sealed class TraceState
     internal Code Method;
     internal RObject Error;
     internal RString Script;
+
+    /// <summary>For script_compiled, the name of the file.</summary>
+    internal string Loaded;
+
+    /// <summary>The Code or Proc whose first line comes next and does not count.</summary>
+    internal object Begun;
 
     // Null and 0 if only the body or the stack tells, which takes longer and which few blocks ask for
     internal string File;
@@ -343,6 +353,8 @@ public static partial class RT
         (state.Self, state.Method, state.File, state.Line, state.Result) = (self, method, file, line, result ?? Nil);
         (state.Error, state.Script, state.Frame) = (error, script, null);
         (state.Body, state.Variables, state.Given) = (body, variables, given);
+        if (e == TraceEvents.script_compiled)
+            (state.Loaded, state.File) = (file, null);
         state.Event = e;
         CurError = null;
         try
@@ -358,7 +370,7 @@ public static partial class RT
         finally
         {
             state.Event = 0;
-            (state.Self, state.Method, state.Result, state.Error, state.Script) = (default, null, default, null, null);
+            (state.Self, state.Method, state.Result, state.Error, state.Script, state.Loaded) = (default, null, default, null, null, null);
             (state.Body, state.Variables, state.Given) = (null, null, null);
             (CurError, lastM, lastLine, hasLastLine, usedCell, CallersCell, call) = (outerError, match, lastLineRead, hasLine, cell, callersCell, from);
         }
@@ -393,6 +405,17 @@ public static partial class RT
     /// <summary>Whether code that is about to be compiled needs probes, even if it does not mention TracePoint itself.</summary>
     public static bool WantsProbes => Traces(TraceEvents.OfProbes) && tracePoints.Any(t => t.Target == null && (t.Events & TraceEvents.OfProbes) != 0);
 
+    /// <summary>The same for a file, which a debugger may want them for.</summary>
+    public static bool WantsProbesIn(string file) => WantsProbes || IsDebugged(file);
+
+    /// <summary>The main program is ready. A library from the command line may wait for it.</summary>
+    /// <param name="source">That of -e.</param>
+    public static void CompiledMain(byte[] source)
+    {
+        if (Traces(TraceEvents.script_compiled))
+            Trace(TraceEvents.script_compiled, Main, null, Backtrace.MainFile, 0, script: source == null ? null : new RString(source, -1) { Enc = REnc.Utf8 });
+    }
+
     /// <summary>Before the first statement of a line.</summary>
     /// <param name="body">The Code or Proc.</param>
     /// <param name="given">The block of the method. Not used if the body is a Proc.</param>
@@ -400,17 +423,56 @@ public static partial class RT
     [CompiledCode]
     public static void TraceLine(int line, Value self, object body, Proc given, Env variables)
     {
-        if (Traces(TraceEvents.line) && (onlyLine == 0 || onlyLine == line))
+        if (Traces(TraceEvents.frames))
+            NoteFrame(body, self, given, variables);
+        if (Traces(TraceEvents.line) && (onlyLine == 0 || onlyLine == line) && !HasJustBegun(body))
             Trace(TraceEvents.line, self, MethodOf(body), null, line, body: body, variables: variables, given: given);
+    }
+
+    /// <summary>Before TraceStart in a block. If it is a method, too, the first event is `call`.</summary>
+    /// <param name="atFirstLine">Whether that is at the first line of the body. It is not if there are default values, which CRuby computes at the line where the block begins.</param>
+    [CompiledCode]
+    public static void TraceMethodStart(bool atFirstLine, Value self, object body, Proc given, Env variables)
+    {
+        if (!IsMethod(body))
+            return;
+        if (Traces(TraceEvents.frames))
+            PushFrame(body, self, given, variables);
+        if (!Traces(TraceEvents.call))
+            return;
+        bool before = TracesAllLines;
+        Trace(TraceEvents.call, self, MethodOf(body), null, 0, body: body, variables: variables, given: given);
+        if (atFirstLine && !before && TracesAllLines)
+            (traceState ??= new()).Begun = body;
     }
 
     /// <summary>When a method or block has its arguments.</summary>
     [CompiledCode]
     public static void TraceStart(Value self, object body, Proc given, Env variables)
     {
+        if (Traces(TraceEvents.frames) && !IsMethod(body))
+            PushFrame(body, self, given, variables);
         var e = body is Proc ? TraceEvents.b_call : TraceEvents.call;
-        if (Traces(e))
-            Trace(e, self, MethodOf(body), null, 0, body: body, variables: variables, given: given);
+        if (!Traces(e))
+            return;
+        bool before = TracesAllLines;
+        Trace(e, self, MethodOf(body), null, 0, body: body, variables: variables, given: given);
+        if (!before && TracesAllLines)
+            (traceState ??= new()).Begun = body;
+    }
+
+    static bool TracesAllLines => Traces(TraceEvents.line) && tracePoints.Any(t => t.Target == null && (t.Events & TraceEvents.line) != 0);
+
+    /// <summary>
+    /// A TracePoint for lines that begins during the event `call` does not get the first line of the method: in CRuby both events belong to the same instruction.
+    /// Without this, a debugger that stops at a method would stop at the same place again.
+    /// </summary>
+    static bool HasJustBegun(object body)
+    {
+        if (traceState is not { Begun: { } begun } now)
+            return false;
+        now.Begun = null;
+        return begun == body;
     }
 
     /// <summary>When a method or block ends, in whatever way.</summary>
@@ -418,10 +480,17 @@ public static partial class RT
     [CompiledCode]
     public static void TraceEnd(Value result, int line, Value self, object body, Proc given, Env variables)
     {
-        var e = body is Proc ? TraceEvents.b_return : TraceEvents.@return;
+        var e = body is not Proc ? TraceEvents.@return : IsMethod(body) ? TraceEvents.@return | TraceEvents.b_return : TraceEvents.b_return;
         if (Traces(e))
-            Trace(e, self, MethodOf(body), null, line, IsUnw(result) ? Nil : result, body: body, variables: variables, given: given);
+            foreach (var one in (ReadOnlySpan<TraceEvents>)[TraceEvents.b_return, TraceEvents.@return])
+                if ((e & one) != 0 && Traces(one))
+                    Trace(one, self, MethodOf(body), null, line, IsUnw(result) ? Nil : result, body: body, variables: variables, given: given);
+        if (Traces(TraceEvents.frames))
+            PopFrame(body);
     }
+
+    /// <summary>Whether a block is the body of a method that define_method made, which has the events of both.</summary>
+    static bool IsMethod(object block) => block is Proc { Home: ProcMethod { Block: var body } } && body.GetType() == block.GetType();
 
     /// <summary>The method that code belongs to. Null in the body of a class and outside of methods.</summary>
     static Code MethodOf(object body)
@@ -435,19 +504,31 @@ public static partial class RT
     /// <summary>The method with probes, if some TracePoint needs them and there is source for it.</summary>
     static Code Probed(Code m)
     {
-        if (
-            m.Source is not { } unit
-            || !tracePoints.Any(t => (t.Events & (unit.WantsProbes ? TraceEvents.OfProbes | TraceEvents.OfMethods : TraceEvents.OfProbes)) != 0 && (t.Target == null || t.Target.Has(m)))
-            || withProbes.GetValue(unit, u => u.ForTracePoint() ?? u) is var other && other == unit
-        )
+        if (m.Source is not { } unit || !NeedsProbes(m, unit) || withProbes.GetValue(unit, u => u.ForTracePoint() ?? u) is var other && other == unit)
             return m;
         return m.CompiledFrom(other);
+    }
+
+    static bool NeedsProbes(Code m, LazyUnit unit)
+    {
+        // The debugger steps with a TracePoint for all lines, but its own methods are none of the frames that it looks at. One that is the target has to have them,
+        // and for `trace object` they need a binding
+        bool ofDebugger = false;
+        if (HasDebugger && SignatureOf(m)?.File is { } file)
+        {
+            if (IsDebugged(file))
+                return true;
+            ofDebugger = IsDebugger(file) || file == DebuggerHelper;
+        }
+        // the compiler has left them out in the debugger's files, also in those from the cache, which do not say that they mention TracePoint
+        var wanted = unit.WantsProbes || ofDebugger ? TraceEvents.OfProbes | TraceEvents.OfMethods : TraceEvents.OfProbes;
+        return tracePoints.Any(t => (t.Events & wanted) != 0 && (t.Target == null ? !ofDebugger || (t.Events & TraceEvents.call) != 0 : t.Target.Has(m)));
     }
 
     /// <summary>Whether a method counts as one in C, whose calls are c_call: it is C# or from prelude.rb, or attr_reader and the like made it.</summary>
     static bool IsBuiltIn(Code m) => m is AttrR or AttrW || SignatureOf(m) == null;
 
-    const TraceEvents ChangesCalls = TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.OfProbes;
+    const TraceEvents ChangesCalls = TraceEvents.OfMethods | TraceEvents.OfBuiltIns | TraceEvents.OfProbes | TraceEvents.frames;
 
     /// <summary>What a call has to use for a method that was looked up.</summary>
     /// <param name="fromProgram">The program calls it, not a method that Boule comes with. Only then do built-in methods count.</param>
@@ -468,10 +549,10 @@ public static partial class RT
         // With this method the gem power_assert finds out whether TracePoint can do what it needs. Versions that boule/power_assert.rb does not know must not start
         if (builtIn && m.Name == "__id__" && !HasPowerAssert)
             return m;
-        if (!builtIn && Traces(TraceEvents.OfProbes | TraceEvents.OfMethods))
+        if (!builtIn && Traces(TraceEvents.OfProbes | TraceEvents.OfMethods | TraceEvents.frames))
             m = Probed(m);
         return builtIn ? fromProgram && Traces(TraceEvents.OfBuiltIns) ? new TracedCode(m, true) : m
-            : m is not (ProcMethod or KeepKw { Method: ProcMethod }) && SignatureOf(m).Events != null ? m // it tells itself
+            : SignatureOf(m).Events != null ? m // it tells itself
             : Traces(TraceEvents.OfMethods) ? new TracedCode(m, false)
             : m;
     }
@@ -490,7 +571,7 @@ public static partial class RT
             t.Now = on ? new(t, t.Events, t.Target, t.Thread) : null;
             tracePoints = on ? [t.Now, .. others] : [.. others];
             var before = traced;
-            traced = tracePoints.Aggregate(TraceEvents.None, (all, x) => all | x.Events);
+            traced = tracePoints.Aggregate(HasDebugger ? TraceEvents.frames : TraceEvents.None, (all, x) => all | x.Events);
             var lines = tracePoints.Where(x => (x.Events & TraceEvents.line) != 0).Select(x => x.Target?.Line ?? 0).Distinct().ToArray();
             onlyLine = lines is [var one] ? one : 0;
             // Call sites have to look again. Those that looked while this ran notice that the epoch is another one
@@ -504,6 +585,19 @@ public static partial class RT
 
     static TraceState TraceOf(TraceEvents events) =>
         TraceNow is var now && (now.Event & events) != 0 ? now : throw Err(CRuntimeError, "not supported by this event");
+
+    /// <summary>
+    /// Puts the line of a `return` into the backtrace that its block asks for. The probe is in a `finally`, where .NET does not know the place in the code.
+    /// </summary>
+    internal static void PlaceReturn(List<RubyFrame> frames)
+    {
+        if (traceState is not { Event: TraceEvents.@return or TraceEvents.b_return, Body: { } body } now)
+            return;
+        var info = Backtrace.Find(body.GetType());
+        int i = frames.FindIndex(f => f.Info == info && !f.BuiltIn);
+        if (i >= 0)
+            frames[i] = frames[i] with { Line = LineOf(now) };
+    }
 
     /// <summary>Where it happened.</summary>
     static RubyFrame? PlaceOf(TraceState now)
@@ -524,14 +618,21 @@ public static partial class RT
             // raise is over for CRuby when the event comes
             now.Frame = frames.FirstOrDefault(f => now.Event != TraceEvents.raise || f.Label != "Kernel#raise");
         }
-        return now.Frame is { File: not null } known ? known : null;
+        // the main program is compiled before anything runs
+        return now.Frame is { File: not null } known ? known
+            : now.Event == TraceEvents.script_compiled && Backtrace.MainFile is { } main ? new(main, 0, null)
+            : null;
     }
 
     /// <summary>The method around the place of an event that has none of its own, such as raise: its name, and the class it is in.</summary>
     static (string Name, RClass In) MethodAround(TraceState now)
     {
-        if (now.Body != null || (now.Event & (TraceEvents.OfThreads | TraceEvents.@class | TraceEvents.end)) != 0 || PlaceOf(now) is not { Label: { } label })
-            return default;
+        return now.Body != null || (now.Event & (TraceEvents.OfThreads | TraceEvents.@class | TraceEvents.end)) != 0 || PlaceOf(now) is not { Label: { } label } ? default : ClassIn(label);
+    }
+
+    /// <summary>The method that a label in a backtrace names, and the class it is in.</summary>
+    static (string Name, RClass In) ClassIn(string label)
+    {
         label = label[(label.LastIndexOf(" in ") is >= 0 and var at ? at + 4 : 0)..];
         if (label.StartsWith('<'))
             return default;
@@ -575,7 +676,7 @@ public static partial class RT
             "a_call" => TraceEvents.call | TraceEvents.b_call | TraceEvents.c_call,
             "a_return" => TraceEvents.@return | TraceEvents.b_return | TraceEvents.c_return,
             var s when s is not (nameof(TraceEvents.None) or nameof(TraceEvents.OfMethods) or nameof(TraceEvents.OfBuiltIns) or nameof(TraceEvents.OfThreads) or nameof(TraceEvents.OfBlocks)
-                    or nameof(TraceEvents.OfProbes) or nameof(TraceEvents.OfTargets))
+                    or nameof(TraceEvents.OfProbes) or nameof(TraceEvents.OfTargets) or nameof(TraceEvents.frames))
                 && Enum.IsDefined(typeof(TraceEvents), s) => Enum.Parse<TraceEvents>(s),
             var s => throw Err(CArgumentError, "unknown event: " + s),
         };
@@ -619,6 +720,8 @@ public static partial class RT
 
     static TraceTarget TargetOf(TraceEvents events, Value of, long? line)
     {
+        if (of.O is CodeSequence s)
+            return new(null, null, new(s.File, s.Part.Line, "", s.Part.LastLine), (int)(line ?? 0), s.Part.Depth - 1);
         var code = (of.O as MethodObj)?.Code;
         var block = of.O as Proc ?? (code as ProcMethod)?.Block;
         if (code != null ? IsBuiltIn(code) : block is null or CodeProc)
@@ -702,11 +805,15 @@ public static partial class RT
 
     static Value ClassOfTrace(TraceState now) => (now.Method is { } m ? m.CopiedFrom ?? m.Owner : MethodAround(now).In) is { } k ? k : Nil;
 
+    /// <summary>The method or block that raises or rescues an error. Only a debugger's frames tell.</summary>
+    static DebugFrame RaisingFrame(TraceState now) =>
+        HasDebugger && (now.Event & (TraceEvents.raise | TraceEvents.rescue)) != 0 && FiberObj.Now.Frames is [.., { Body: not null } f] ? f : null;
+
     /// <summary>Only code with probes tells where its variables are. nil is what CRuby gives for c_call.</summary>
     static Value BindingOf(TraceState now)
     {
         if (now.Body == null)
-            return Nil;
+            return RaisingFrame(now) is { } f ? MkBind(f.Variables, ScopeOf(f.Variables) ?? new Scope { Rebuilt = true }, f.Self, HomeOf(f), f.Body is Proc of ? of.OuterBlk : f.Given, PlaceOf(now)?.File, LineOf(now)) : Nil;
         var home = now.Body as Code ?? ((Proc)now.Body).Home;
         return MkBind(now.Variables, ScopeOf(now.Variables) ?? new Scope { Rebuilt = true }, now.Self, home, now.Body is Proc p ? p.OuterBlk : now.Given, PlaceOf(now)?.File, now.Line);
     }
@@ -764,6 +871,7 @@ public static partial class RT
         D0(c, "self", s =>
             (TraceNow.Event & (TraceEvents.raise | TraceEvents.rescue | TraceEvents.fiber_switch)) == 0
                 ? TraceNow.Self
+                : RaisingFrame(TraceNow) is { } f ? f.Self
                 : throw Err(CNotImpl, $"TracePoint#self is not known for {TraceNow.Event}")
         );
         D0(c, "binding", s => BindingOf(TraceNow));
@@ -775,7 +883,8 @@ public static partial class RT
         D0(c, "eval_script", s => TraceOf(TraceEvents.script_compiled).Script is { } script ? script : Nil);
         D0(c, "instruction_sequence", s =>
         {
-            TraceOf(TraceEvents.script_compiled);
+            if (LoadedSequence(TraceOf(TraceEvents.script_compiled)) is { } loaded && HasDebugger)
+                return loaded;
             throw Err(CNotImpl, "Boule compiles to .NET IL and has no RubyVM::InstructionSequence");
         });
     }

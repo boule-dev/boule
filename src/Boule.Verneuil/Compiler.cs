@@ -122,7 +122,20 @@ public sealed class Compiler
     internal bool Probes;
 
     /// <summary>For a method that is compiled again because a TracePoint asks for its lines or blocks.</summary>
-    internal Compiler WithProbes() => new() { File = File, enc = enc, mod = mod, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Counts = Counts, Probes = true };
+    internal Compiler WithProbes() => new() { NotesFrames = NotesFrames || RT.HasDebugger, File = File, enc = enc, mod = mod, ScopedBlocks = ScopedBlocks, KeepsAll = true, variablesAt = variablesAt, Evaluated = Evaluated, Counts = Counts, Probes = true };
+
+    /// <summary>The code of files, classes and evals says when it begins and ends, for a debugger.</summary>
+    internal bool NotesFrames { get; private set; }
+
+    /// <summary>Only the methods in the file that call a debugger have probes, and keep all variables in an Env.</summary>
+    bool onlyWhereItStops;
+
+    /// <summary>The file mentions TracePoint because it is the debugger, whose own methods are none of the frames that it looks at.</summary>
+    internal bool OfDebugger => RT.IsDebugger(File);
+
+    /// <summary>Whether a method in the file has probes from the start. The others get them when they are looked up, if something asks for that.</summary>
+    /// <remarks>The debugger's own `debugger` stops by a breakpoint in its next line.</remarks>
+    internal bool NeedsProbes(DefNode d) => Probes && (OfDebugger ? d.name is "debugger" or "setup_initial_suspend" : NotesFrames || Fn.NeedsProbesAtOnce(d));
 
     internal string enc = "UTF-8";
     BindObj B;
@@ -131,6 +144,9 @@ public sealed class Compiler
     bool keep;
     string via;
     Func<int, string[]> variablesAt; // for code given to eval
+
+    /// <summary>The source of that and its first line, for a debugger.</summary>
+    internal Tuple<byte[], int> Evaluated { get; init; }
 
     /// <summary>The binding that gets the variables of a scope.</summary>
     internal BindObj KeptIn(Scope s) => keep && s.N is ProgramNode ? B : null;
@@ -143,6 +159,10 @@ public sealed class Compiler
     /// <param name="wrap">An option for the main program, as encoding; see Loader.Parse</param>
     /// <summary>The program, to parse it again.</summary>
     static (byte[] Source, byte Wrap, string Encoding) main;
+
+    /// <summary>The program, parsed again. Null if it is not from a source file.</summary>
+    internal static ProgramNode MainAgain(string file) =>
+        main.Source == null ? null : Loader.Parse(main.Source, file, encoding: main.Encoding, wrap: main.Wrap, known: true);
 
     /// <summary>The local variables that a node can use, by Prism's number of that.</summary>
     /// <param name="ofProgram">The file is the program, which may come from standard input or -e, and with options that change it.</param>
@@ -188,7 +208,7 @@ public sealed class Compiler
     {
         if (file == Backtrace.MainFile)
             main = (src, wrap, encoding);
-        var p = WantsSymbols || RT.WantsProbes || CoveredFile.IsSetUp ? null : CompileCache.PlaceFor(src, file, wrap, encoding);
+        var p = WantsSymbols || RT.WantsProbesIn(file) || CoveredFile.IsSetUp ? null : CompileCache.PlaceFor(src, file, wrap, encoding);
         if (p != null && CompileCache.Load(ref p, src) is { } saved)
         {
             Hit = true;
@@ -458,12 +478,14 @@ public sealed class Compiler
                 unitPlace = place,
                 save = save,
                 debug = debug,
-                    library = library,
+                library = library,
                 Refined = IsRefined(d),
                 ScopedBlocks = ScopedBlocks,
-                KeepsAll = KeepsAll,
+                KeepsAll = KeepsAll && (!onlyWhereItStops || NeedsProbes(d)),
                 variablesAt = variablesAt,
-                Probes = Probes,
+                Evaluated = Evaluated,
+                Probes = Probes && (!onlyWhereItStops && !OfDebugger || NeedsProbes(d)),
+                NotesFrames = NotesFrames,
             };
             subUnits[d] = name = (string)((Holder)c.Run(d)).O2;
         }
@@ -488,9 +510,11 @@ public sealed class Compiler
                 unitPlace = place,
                 Refined = refined,
                 ScopedBlocks = from.ScopedBlocks,
-                KeepsAll = from.KeepsAll,
+                KeepsAll = from.KeepsAll && (!from.onlyWhereItStops || probes),
                 variablesAt = from.variablesAt,
+                Evaluated = from.Evaluated,
                 Probes = probes,
+                NotesFrames = from.NotesFrames,
                 Counts = from.Counts,
             };
             var r = (Code)((Holder)c.Run(d)).O2;
@@ -501,16 +525,16 @@ public sealed class Compiler
         }
     }
 
-    internal static Code Compile(Node root, string file, bool refined = false, CoveragePlan counts = null)
+    internal static Code Compile(Node root, string file, bool refined = false, CoveragePlan counts = null, Tuple<byte[], int> evaluated = null)
     {
-        var c = new Compiler { File = file, Refined = refined, Counts = counts };
+        var c = new Compiler { File = file, Refined = refined, Counts = counts, Evaluated = evaluated };
         return (Code)((Holder)c.Run(root)).O2;
     }
 
     /// <param name="keep">The binding is to know the variables of the code afterwards.</param>
     /// <param name="via">The method that was called to run it, as backtraces show it.</param>
     /// <param name="variablesAt">For FrameInfo</param>
-    internal static Proc CompileEval(ProgramNode root, string file, BindObj b, string via, bool keep, Func<int, string[]> variablesAt = null, CoveragePlan counts = null)
+    internal static Proc CompileEval(ProgramNode root, string file, BindObj b, string via, bool keep, Func<int, string[]> variablesAt = null, CoveragePlan counts = null, Tuple<byte[], int> evaluated = null)
     {
         var c = new Compiler
         {
@@ -521,6 +545,7 @@ public sealed class Compiler
             keep = b.Extends = keep && root.locals.Length > 0,
             variablesAt = variablesAt,
             Counts = counts,
+            Evaluated = evaluated,
         };
         return (Proc)((Holder)c.Run(root)).O2;
     }
@@ -1045,6 +1070,13 @@ public sealed class Compiler
             KeepsAll = true;
         if (root is ProgramNode { MentionsTracePoint: var mentions } && !InPrelude && !library && (mentions || RT.WantsProbes))
             Probes = true;
+        if (root is ProgramNode { CallsDebugger: var stops, LoadsDebugger: var loads } && !InPrelude && !library && (stops || loads || RT.WantsProbesIn(File)))
+        {
+            NotesFrames |= loads || RT.WantsProbesIn(File) && RT.HasDebugger;
+            onlyWhereItStops = !NotesFrames && !Probes && !KeepsAll;
+            KeepsAll |= stops || NotesFrames;
+            Probes = true;
+        }
         if (Probes)
             EventLines = CoveragePlan.LinesOf(late ?? root);
         AssemblyBuilder ab = null;
@@ -1538,11 +1570,11 @@ public sealed class Compiler
         return false;
     }
 
-    /// <summary>Lets TOPLEVEL_BINDING know the variables of the main program, if that mentions it.</summary>
+    /// <summary>Lets TOPLEVEL_BINDING know the variables of the main program, if that mentions it or a debugger, which looks there in C# code.</summary>
     /// <returns>Whether it does.</returns>
     public static bool KeepTopLevel(ProgramNode main, ReadOnlySpan<byte> source)
     {
-        if (!Mentions(source, "TOPLEVEL_BINDING"u8))
+        if (!Mentions(source, "TOPLEVEL_BINDING"u8) && !main.LoadsDebugger && !RT.HasDebugger)
             return false;
         ((StatementsNode)main.statements).body =
         [
@@ -2069,6 +2101,7 @@ public sealed class Compiler
                 EvaluatedIn = B == null ? null : Backtrace.ProgramOf(B.Home),
                 EvaluatedBy = node is ProgramNode ? via : null,
                 VariablesAt = variablesAt,
+                Evaluated = Evaluated,
                 Signature = signature,
             };
         return r;
@@ -2938,7 +2971,7 @@ sealed partial class Fn
                 Fr(t);
             }
             CountCall();
-            TraceStart();
+            TraceStart(body);
             redoL = g.DefineLabel();
             redoAt = cx.Count;
             g.MarkLabel(redoL);
@@ -3860,7 +3893,7 @@ sealed partial class Fn
                 LocalBuilder rv = x.receiver != null ? ET(x.receiver) : null;
                 var place = C.PlaceOf(x, s);
                 if (C.Lazy)
-                    K(new AstUnit(C, x, Compiler.DefLabel(x, s), place, C.IsRefined(x), C.Probes && Fn.NeedsProbesAtOnce(x)));
+                    K(new AstUnit(C, x, Compiler.DefLabel(x, s), place, C.IsRefined(x), C.NeedsProbes(x)));
                 else
                 {
                     Str(C.SubUnit(x, Compiler.DefLabel(x, s), place));
@@ -7001,7 +7034,7 @@ sealed partial class Fn
     }
 
     /// <summary>Code with probes throws errors for its events, and a debugger stops at a throw, where it has to find the method.</summary>
-    bool ThrowsErrors => HasOwnEvents || Compiler.ForDebugger;
+    bool ThrowsErrors => HasOwnEvents || IsOnlyFrame || Compiler.ForDebugger;
 
     /// <summary>
     /// After a call: an error that it returned goes to the ensure or rescue around this, or out of the method. See "Errors as results" in docs/architecture.md.
@@ -8135,13 +8168,17 @@ public sealed class CompilerHost : ICompilerHost
         var root = Loader.Parse(source, file, line, [([], 0)], encoding: encoding, types: Compiler.ChecksTypes(file));
         CheckYields(root, source, file, false);
         var counts = CoveragePlan.For(root, file, line, isEval: true);
-        if (counts == null && Compiler.CompileWithSymbols(root, source, file, line, refined) is { } withSymbols)
+        if (counts == null && !RT.HasDebugger && Compiler.CompileWithSymbols(root, source, file, line, refined) is { } withSymbols)
             return withSymbols;
         lock (typeof(Compiler))
-            return Compiler.Compile(root, file, refined, counts);
+            return Compiler.Compile(root, file, refined, counts, ForDebugger(source, line));
     }
 
+    static Tuple<byte[], int> ForDebugger(byte[] source, int line) => RT.HasDebugger ? new(source, line) : null;
+
     public string[] VariablesAt(string file, int node, bool ofProgram) => Compiler.VariablesAt(file, node, ofProgram);
+
+    public CodePart PartsOf(byte[] source, string file, int line, bool ofProgram) => SourceParts.Of(source, file, line, ofProgram);
 
     public LazyUnit CompileMethod(byte[] source, string file, int line, int start, string label)
     {
@@ -8190,7 +8227,7 @@ public sealed class CompilerHost : ICompilerHost
             return null;
         }
         lock (typeof(Compiler))
-            return Compiler.CompileEval(root, file, binding, via, keep, VariablesAt, counts);
+            return Compiler.CompileEval(root, file, binding, via, keep, VariablesAt, counts, ForDebugger(source, line));
     }
 
     /// <summary>
