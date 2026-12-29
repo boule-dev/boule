@@ -463,6 +463,9 @@ public static class Backtrace
         [nameof(RT.ReqRel)] = new(FrameInfo.Prelude, "Kernel#require_relative", null),
         [nameof(RT.Load)] = new(FrameInfo.Prelude, "Kernel#load", null),
         [nameof(RT.EvalByPublicSend)] = new(FrameInfo.Prelude, "Kernel#public_send", null),
+        ["RequireAsync"] = new(FrameInfo.Prelude, "Kernel#require", null),
+        [nameof(RT.ReqRelAsync)] = new(FrameInfo.Prelude, "Kernel#require_relative", null),
+        ["LoadAsync"] = new(FrameInfo.Prelude, "Kernel#load", null),
         [nameof(RT.DivSlow)] = new(FrameInfo.Prelude, "Integer#/", null),
         [nameof(RT.ModSlow)] = new(FrameInfo.Prelude, "Integer#%", null),
     };
@@ -608,19 +611,20 @@ public static class Backtrace
             foreach (var b in e.Info.BlocksAt(e.Async, e.Offset))
             {
                 if (b.Label != "")
-                    Add(MethodPlaces.Shown(b.Label, e.Body.Assembly), b.File);
+                    Add(InFile(MethodPlaces.Shown(b.Label, e.Body.Assembly), e.Info), b.File);
                 pending.AddRange(LoopsOf(b));
                 (line, node) = (b.Line, b.Node);
             }
-            var label = MethodPlaces.Shown(e.Info.Label, e.Info.Place, e.Body?.Assembly);
-            if (label.EndsWith("<main>") && (e.Info.InEval ? e.Info.EvaluatedIn : e.Info.File) != MainFile)
-                label = label.Replace("<main>", "<top (required)>");
-            Add(label, null);
+            Add(InFile(MethodPlaces.Shown(e.Info.Label, e.Info.Place, e.Body?.Assembly), e.Info), null);
             if (e.Info.EvaluatedBy is { } via)
                 pending.Add(via);
         }
         return r;
     }
+
+    /// <summary>The program and the files that it requires have the same label until here.</summary>
+    static string InFile(string label, FrameInfo info) =>
+        label.EndsWith("<main>") && (info.InEval ? info.EvaluatedIn : info.File) != MainFile ? label.Replace("<main>", "<top (required)>") : label;
 
     /// <summary>The frame of a method or block that did not begin.</summary>
     /// <param name="callers">One that Boule comes with is shown at the place of its caller.</param>
@@ -630,7 +634,7 @@ public static class Backtrace
             return new(
                 info.File,
                 SignatureOf(called.GetType())?.Line ?? info.LineAt(false, 0),
-                MethodPlaces.Shown(info.Label, info.Place, called.GetType().Assembly),
+                InFile(MethodPlaces.Shown(info.Label, info.Place, called.GetType().Assembly), info),
                 info.Node
             );
         return called is Code { Name: not null, Owner: not null } method && callers is [var caller, ..]

@@ -3294,16 +3294,22 @@ public static partial class RT
 
     static Value EvalB(RString source, BindObj b, string file, int line, string via, bool keep = false)
     {
+        var code = CompileEval(source, b, file, line, via, keep, out var literal);
+        return code != null ? code.Call0(b.Self, null) : literal;
+    }
+
+    /// <returns>The code to run with the self of the binding, or null if the string is just a literal.</returns>
+    static Proc CompileEval(RString source, BindObj b, string file, int line, string via, bool keep, out Value literal)
+    {
         if (!keep)
         {
-            var code = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false, out var only);
+            var code = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false, out literal);
             TraceScript();
-            return code != null ? code.Call0(b.Self, null) : only;
+            return code;
         }
         // From here until the new variables are there, no other thread can add any. The code itself runs without the lock
         Monitor.Enter(b.Lock);
         Proc p = null;
-        Value literal;
         try
         {
             p = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, true, out literal);
@@ -3314,7 +3320,7 @@ public static partial class RT
                 Monitor.Exit(b.Lock);
         }
         TraceScript();
-        return p != null ? p.Call0(b.Self, null) : literal;
+        return p;
 
         void TraceScript()
         {
@@ -3337,13 +3343,27 @@ public static partial class RT
             (top.Variables, top.Home, top.File, top.Line) = (b.Variables, b.Home, b.File, b.Line);
             return Nil;
         }
-        if (how == "Kernel.eval") // only this one asks for its receiver
-            return Evaluate(a, new() { Variables = b.Variables, Self = CKernel, Home = b.Home, Blk = b.Blk, File = b.File, Line = b.Line }, "eval", how);
-        // the program can have a method of its own with that name
-        return ClassOf(b.Self).Find(how) is { } m && !IsFirst(m, CKernel) && !IsFirst(m, Sing(CKernel))
-            ? m.CallN(b.Self, null, a)
-            : Evaluate(a, b, how);
+        if (how == "Kernel.eval")
+            return Evaluate(a, OfKernel(b), "eval", how);
+        return OwnEval(b.Self, how) is { } m ? m.CallN(b.Self, null, a) : Evaluate(a, b, how);
     }
+
+    /// <summary>The same in a Fiber, which the code can suspend.</summary>
+    public static async Task<Value> EvalHereAsync(Value[] a, BindObj b, string how)
+    {
+        if (how is not ("eval" or "Kernel.eval"))
+            return EvalHere(a, b, how);
+        if (how == "Kernel.eval")
+            return await EvaluateAsync(a, OfKernel(b), how);
+        return OwnEval(b.Self, how) is { } m ? await m.ACallN(b.Self, null, a) : await EvaluateAsync(a, b);
+    }
+
+    /// <summary>For Kernel.eval, the only one that asks for its receiver.</summary>
+    static BindObj OfKernel(BindObj b) => new() { Variables = b.Variables, Self = CKernel, Home = b.Home, Blk = b.Blk, File = b.File, Line = b.Line };
+
+    /// <summary>The method that the program has with the name of eval or the like.</summary>
+    static Code OwnEval(Value self, string how) =>
+        ClassOf(self).Find(how) is { } m && !IsFirst(m, CKernel) && !IsFirst(m, Sing(CKernel)) ? m : null;
 
     /// <summary>object.send(:binding)</summary>
     public static Value BindingThrough(Value receiver, BindObj b) =>
@@ -3437,13 +3457,62 @@ public static partial class RT
 
     static Value Evaluate(Value[] a, BindObj b, string how, string via = "Kernel#eval")
     {
+        if (Prepare(a, ref b, how, via, out var answer) is not { } prepared)
+            return answer;
+        try
+        {
+            return prepared.Result(prepared.Code != null ? prepared.Code.Call0(b.Self, null) : answer);
+        }
+        finally
+        {
+            prepared.Leave();
+        }
+    }
+
+    /// <summary>eval in a Fiber, which the code can suspend.</summary>
+    static async Task<Value> EvaluateAsync(Value[] a, BindObj b, string via = "Kernel#eval")
+    {
+        var prepared = Prepare(a, ref b, "eval", via, out var answer);
+        try
+        {
+            return prepared.Result(prepared.Code != null ? await prepared.Code.ACall0(b.Self, null) : answer);
+        }
+        finally
+        {
+            prepared.Leave();
+        }
+    }
+
+    /// <summary>A string that eval is to run.</summary>
+    /// <param name="Code">Null if it is just a literal.</param>
+    /// <param name="Elsewhere">It has got a binding.</param>
+    sealed record Evaluation(Proc Code, bool Elsewhere, Code Around, bool VisGiven, Vis DefVis, bool ModFunc)
+    {
+        public Value Result(Value v) => Elsewhere ? Un(v) : v;
+
+        public void Leave()
+        {
+            if (!Elsewhere) // a bare private in the string ends with it; with a binding it does not
+                (Around.VisGiven, Around.DefVis, Around.ModFunc) = (VisGiven, DefVis, ModFunc);
+        }
+    }
+
+    /// <returns>Null for binding and local_variables, which only have an answer.</returns>
+    /// <param name="b">Becomes the binding that eval was given.</param>
+    static Evaluation Prepare(Value[] a, ref BindObj b, string how, string via, out Value answer)
+    {
+        answer = default;
         var (least, most) = how == "eval" ? (1, 4) : (0, 0);
         if (a.Length < least || a.Length > most)
             throw ArgErr(a.Length, most == 0 ? 0 : "1..4");
         if (how == "binding")
-            return b;
+        {
+            answer = b;
+            return null;
+        }
         if (how == "local_variables")
-            return new RArray(
+        {
+            answer = new RArray(
                 Chain(b.S)
                     .AsEnumerable()
                     .Reverse()
@@ -3452,6 +3521,8 @@ public static partial class RT
                     .Select(n => (Value)RSymbol.Get(n))
                     .ToArray()
             );
+            return null;
+        }
         var source = SourceOf(a[0]);
         var name = NameOf(b);
         bool elsewhere = false;
@@ -3465,23 +3536,8 @@ public static partial class RT
             b.Home = b.Home.Clone();
         var around = Lexical(b.Home);
         var (given, visibility, functions) = (around.VisGiven, around.DefVis, around.ModFunc);
-        try
-        {
-            var result = EvalB(
-                source,
-                b,
-                FileOf(a, 2) ?? name,
-                LineOf(a, 3),
-                via,
-                elsewhere
-            );
-            return elsewhere ? Un(result) : result;
-        }
-        finally
-        {
-            if (!elsewhere) // a bare private in the string ends with it; with a binding it does not
-                (around.VisGiven, around.DefVis, around.ModFunc) = (given, visibility, functions);
-        }
+        var code = CompileEval(source, b, FileOf(a, 2) ?? name, LineOf(a, 3), via, elsewhere, out answer);
+        return new(code, elsewhere, around, given, visibility, functions);
     }
 
     /// <param name="implicitly">it and _1 as well</param>

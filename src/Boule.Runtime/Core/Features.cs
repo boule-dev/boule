@@ -35,15 +35,28 @@ public static partial class RT
         public readonly ThreadObj By = ThreadObj.Current;
         readonly FiberObj fiber = CurFiber; // null for the root Fiber
         public bool IsMine => By == ThreadObj.Current && fiber == CurFiber;
+        public bool IsOf(ThreadObj thread, FiberObj one) => By == thread && fiber == one;
         public readonly OneTime Done = new();
         public bool ByAutoload;
         public readonly List<(RClass Class, string Name, Autoload Autoload)> Defined = [];
     }
 
+    /// <summary>One that waits for a file that another thread or Fiber is loading.</summary>
+    /// <param name="blocks">Whether that stops all Fibers of its thread.</param>
+    sealed class Waiter(Loading file, bool blocks)
+    {
+        public readonly ThreadObj By = ThreadObj.Current;
+        readonly FiberObj fiber = CurFiber;
+        public Loading File => file;
+
+        /// <summary>Whether another file cannot go on before this wait is over.</summary>
+        public bool Holds(Loading other) => blocks ? other.By == By : other.IsOf(By, fiber);
+    }
+
     // these are used only while loadLock is held
     static readonly Lock loadLock = new();
     static readonly Dictionary<string, Loading> loading = [];
-    static readonly Dictionary<ThreadObj, Loading> waiting = [];
+    static readonly List<Waiter> waiting = [];
     static readonly HashSet<string> featureNames = [];
     static readonly HashSet<string> featureEnds = []; // the same without directories, to see quickly what has not been loaded
     static readonly HashSet<string> featureFiles = []; // the same without symbolic links
@@ -86,6 +99,8 @@ public static partial class RT
             a.Length == 0 ? throw ArgErr(0, "1+") : Send(ConstGet(CObject, RSymbol.Get("Gem"), true), "__gem", a[0], new RArray(a[1..]))
         );
         DA(CKernel, "load", 1, 2, Load);
+        CKernel.M["require"].Waiting = RequireAsync;
+        CKernel.M["load"].Waiting = LoadAsync;
     }
 
     /// <summary>Where the files of Boule's own standard library are.</summary>
@@ -177,7 +192,7 @@ public static partial class RT
     public static void AddLoadPath(IEnumerable<string> directories) =>
         loadPath.Splice(0, 0, [.. directories.Select(d => (Value)new RString(d))]);
 
-    // These three must keep a stack frame of their own: backtraces show them.
+    // These and their async versions must keep a stack frame of their own: backtraces show them.
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static Value Require(Value s, Proc b, Value[] a)
     {
@@ -187,7 +202,27 @@ public static partial class RT
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    static async Task<Value> RequireAsync(Value s, Proc b, Value[] a) => await RequireFileAsync(ToPath(a[0]));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static Value Load(Value s, Proc b, Value[] a)
+    {
+        var (file, name, wrap) = ToLoad(a);
+        RunFile(file, name, wrap);
+        Value loaded = true;
+        return loaded;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static async Task<Value> LoadAsync(Value s, Proc b, Value[] a)
+    {
+        var (file, name, wrap) = ToLoad(a);
+        var code = CodeOf(file, name);
+        await code.ACall0(SelfOf(code, wrap), null);
+        return true;
+    }
+
+    static (string File, string Name, RClass Wrap) ToLoad(Value[] a)
     {
         var name = ToPath(a[0]);
         var file = Places(name, [.. LoadDirectories(name), CurrentDirectory()]).FirstOrDefault(f => IsFile(f) && !IsHidden(f, name))
@@ -196,9 +231,7 @@ public static partial class RT
             : a[1].O is RClass { IsMod: true } m ? m
             : new RClass(null, null, true);
         NoteRealFile(file);
-        RunFile(file, name, wrap);
-        Value loaded = true;
-        return loaded;
+        return (file, name, wrap);
     }
 
     [CompiledCode(1)]
@@ -209,6 +242,11 @@ public static partial class RT
         Value loaded = RequireFile(Expand(name, DirectoryOf(file)));
         return loaded;
     }
+
+    /// <summary>ReqRel in a Fiber, which the file can suspend.</summary>
+    [CompiledCode]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static async Task<Value> ReqRelAsync(string file, Value n) => await RequireFileAsync(Expand(ToPath(n), DirectoryOf(file)));
 
     /// <summary>require_relative in a string of code, which has a directory only if the program gave it a file name.</summary>
     public static Value ReqRelOfEval(string file, Value n) =>
@@ -592,13 +630,40 @@ public static partial class RT
         }
     }
 
-    /// <summary>Whether waiting for a file would never end, since the thread loading it waits, maybe through others, for this one.</summary>
-    static bool WouldDeadlock(Loading other)
+    /// <summary>Whether a wait for a file would never end, since who loads it waits, maybe through others, for the one that waits here.</summary>
+    static bool WouldDeadlock(Waiter me)
     {
-        while (other.By != ThreadObj.Current)
-            if (!waiting.TryGetValue(other.By, out other))
+        var file = me.File;
+        for (int i = 0; i <= waiting.Count; i++)
+            if (me.Holds(file))
+                return true;
+            else if (waiting.Find(x => x.Holds(file)) is { } next)
+                file = next.File;
+            else
                 return false;
         return true;
+    }
+
+    /// <summary>At the end of a thread: its Fibers never finish the files in which they are.</summary>
+    internal static void AbandonFiles(ThreadObj thread)
+    {
+        List<Loading> left = null;
+        lock (loadLock)
+        {
+            waiting.RemoveAll(x => x.By == thread);
+            foreach (var (name, file) in loading)
+                if (file.By == thread)
+                {
+                    (left ??= []).Add(file);
+                    loading.Remove(name);
+                }
+        }
+        if (left != null)
+            foreach (var file in left)
+            {
+                Disclose(file, false);
+                file.Done.Set();
+            }
     }
 
     /// <summary>The end of the name of a C extension that was compiled for Boule: x.so.dll does what x.so does in CRuby.</summary>
@@ -647,46 +712,73 @@ public static partial class RT
         return Module(Module(gem, "Utility"), "EngineDetector") is { } detector && ClassOf(gem).Is(detector);
     }
 
-    /// <summary>Runs a file unless it has run before. Of several threads one runs it and the others wait.</summary>
-    static bool RequireFile(string name)
+    /// <summary>What a require does next.</summary>
+    enum Next
     {
-        if (withoutGems && name is "rubygems" or "rubygems.rb" && Resolve(name, LoadDirectories(name)) is ("rubygems.rb", true))
-            return WithGems();
-        bool warned = IsWatched(name);
-        if (warned)
-            WarnOfBundle(name);
-        if (IsAwaitedHelper(name))
-            LoadMessageHelpers();
-        var directories = LoadDirectories(name);
-        bool searched = false;
-        while (true)
+        Nothing, // the file has run before
+        Run,
+        Wait, // for another thread that is running it
+        Gems,
+    }
+
+    /// <summary>One call of require, without what can suspend a Fiber: running the file, and waiting for another thread that does.</summary>
+    sealed class Requiring
+    {
+        readonly string name;
+        readonly bool warned;
+        string[] directories;
+        bool searched;
+        Loading mine;
+        Waiter place;
+        string file;
+        readonly bool byAutoload;
+
+        public Requiring(string name)
         {
-            Loading mine = null,
-                other = null;
-            string file;
-            lock (loadLock)
+            this.name = name;
+            byAutoload = autoloading == name;
+            if (withoutGems && name is "rubygems" or "rubygems.rb" && Resolve(name, LoadDirectories(name)) is ("rubygems.rb", true))
+                return;
+            warned = IsWatched(name);
+            if (warned)
+                WarnOfBundle(name);
+            if (IsAwaitedHelper(name))
+                LoadMessageHelpers();
+            directories = LoadDirectories(name);
+        }
+
+        /// <summary>Finds the file. After Run comes Finish, after Wait StopWaiting and Next again.</summary>
+        /// <param name="blocks">Whether a wait stops all Fibers of the thread.</param>
+        public Next Next(bool blocks)
+        {
+            if (directories == null)
+                return RT.Next.Gems;
+            bool circular;
+            while (true)
             {
-                (file, bool loaded) = Resolve(name, directories);
-                if (loaded)
-                    return false;
-                if (file == null)
+                (mine, place) = (null, null);
+                circular = false;
+                lock (loadLock)
                 {
-                    if (searched)
-                        throw CannotLoad(name);
+                    (file, bool loaded) = Resolve(name, directories);
+                    if (loaded)
+                        return RT.Next.Nothing;
+                    if (file == null)
+                    {
+                        if (searched)
+                            throw CannotLoad(name);
+                    }
+                    else if (!file.EndsWith(".rb") && !file.EndsWith(CompiledExtension))
+                        throw Err(CLoadError, "Boule cannot load C extensions -- " + file);
+                    else if (!loading.TryGetValue(file, out var other))
+                        loading[file] = mine = new() { ByAutoload = byAutoload };
+                    else if (!(circular = WouldDeadlock(place = new(other, blocks))))
+                        waiting.Add(place);
+                    else if (blocks && other.By == ThreadObj.Current && !other.IsMine) // that Fiber waits in the file, and only goes on after this one
+                        throw ThreadError("deadlock; lock already owned by another fiber belonging to the same thread");
                 }
-                else if (!file.EndsWith(".rb") && !file.EndsWith(CompiledExtension))
-                    throw Err(CLoadError, "Boule cannot load C extensions -- " + file);
-                else if (!loading.TryGetValue(file, out other))
-                    loading[file] = mine = new() { ByAutoload = autoloading == name };
-                else if (!WouldDeadlock(other))
-                    waiting[ThreadObj.Current] = other;
-                else if (other.By == ThreadObj.Current && !other.IsMine) // that Fiber waits in the file, and only goes on after this one
-                    throw ThreadError("deadlock; lock already owned by another fiber belonging to the same thread");
-                else
-                    other = null;
-            }
-            if (file == null)
-            {
+                if (file != null)
+                    break;
                 if (!ActivateGemFor(name, out var extension))
                 {
                     if (!warned)
@@ -695,54 +787,141 @@ public static partial class RT
                 }
                 searched = true;
                 directories = LoadDirectories(name);
-                continue;
             }
             if (mine != null)
+                return RT.Next.Run;
+            if (!circular)
+                return RT.Next.Wait;
+            if (Truthy(Verbose))
+                Warn($"loading in progress, circular require considered harmful - {file}");
+            return RT.Next.Nothing;
+        }
+
+        /// <summary>The program in the file, or null for a C extension, which this loads.</summary>
+        public Code Program()
+        {
+            if (!file.EndsWith(CompiledExtension))
+                return CodeOf(file, name);
+            LoadExtension(file);
+            return null;
+        }
+
+        public void AfterRun()
+        {
+            if (file.EndsWith(ConcurrentRubyEngine, StringComparison.Ordinal) && HasConcurrentRuby())
+                RequireFile(InLibrary("boule/concurrent_ruby.rb"));
+        }
+
+        public void Finish(bool done)
+        {
+            lock (loadLock)
+                if (loading.GetValueOrDefault(file) != mine)
+                    return; // see AbandonFiles
+            Disclose(mine, done);
+            lock (loadLock)
             {
-                bool done = false;
-                try
-                {
-                    if (file.EndsWith(CompiledExtension))
-                        LoadExtension(file);
-                    else
-                        RunFile(file, name, null);
-                    if (file.EndsWith(ConcurrentRubyEngine, StringComparison.Ordinal) && HasConcurrentRuby())
-                        RequireFile(InLibrary("boule/concurrent_ruby.rb"));
-                    done = true;
-                }
-                finally
-                {
-                    Disclose(mine, done);
-                    lock (loadLock)
-                    {
-                        if (done) // otherwise requiring it again tries again
-                            AddFeature(file);
-                        loading.Remove(file);
-                    }
-                    mine.Done.Set();
-                }
-                return true;
+                if (done) // otherwise requiring it again tries again
+                    AddFeature(file);
+                loading.Remove(file);
             }
-            if (other == null)
-            {
-                if (Truthy(Verbose))
-                    Warn($"loading in progress, circular require considered harmful - {file}");
-                return false;
-            }
-            try
-            {
-                other.Done.Wait(ThreadObj.Never);
-            }
-            finally
-            {
-                lock (loadLock)
-                    waiting.Remove(ThreadObj.Current);
-            }
+            mine.Done.Set();
+        }
+
+        public OneTime Over => place.File.Done;
+
+        public void StopWaiting()
+        {
+            lock (loadLock)
+                waiting.Remove(place);
         }
     }
 
+    /// <summary>Runs a file unless it has run before. Of several threads one runs it and the others wait.</summary>
+    static bool RequireFile(string name)
+    {
+        var require = new Requiring(name);
+        while (true)
+            switch (require.Next(true))
+            {
+                case Next.Nothing:
+                    return false;
+                case Next.Gems:
+                    return WithGems();
+                case Next.Run:
+                    bool done = false;
+                    try
+                    {
+                        require.Program()?.Call0(Main, null);
+                        require.AfterRun();
+                        done = true;
+                    }
+                    finally
+                    {
+                        require.Finish(done);
+                    }
+                    return true;
+                case Next.Wait:
+                    try
+                    {
+                        require.Over.Wait(ThreadObj.Never);
+                    }
+                    finally
+                    {
+                        require.StopWaiting();
+                    }
+                    break;
+            }
+    }
+
+    /// <summary>The same in a Fiber, which the file can suspend.</summary>
+    static async Task<bool> RequireFileAsync(string name)
+    {
+        var require = new Requiring(name);
+        var scheduler = SchedulerNow;
+        while (true)
+            switch (require.Next(scheduler.IsNil))
+            {
+                case Next.Nothing:
+                    return false;
+                case Next.Gems:
+                    return WithGems();
+                case Next.Run:
+                    bool done = false;
+                    try
+                    {
+                        if (require.Program() is { } program)
+                            await program.ACall0(Main, null);
+                        require.AfterRun();
+                        done = true;
+                    }
+                    finally
+                    {
+                        FiberWaits.Later(() => require.Finish(done));
+                        await FiberWaits.TellAsync();
+                    }
+                    return true;
+                case Next.Wait:
+                    try
+                    {
+                        if (!scheduler.IsNil)
+                            await require.Over.WaitAsync(scheduler, ThreadObj.Current, ThreadObj.Never);
+                        else
+                            require.Over.Wait(ThreadObj.Never);
+                    }
+                    finally
+                    {
+                        require.StopWaiting();
+                    }
+                    break;
+            }
+    }
+
     /// <param name="wrap">The module that gets the constants and methods the file defines, instead of Object.</param>
-    static void RunFile(string file, string name, RClass wrap) => Run(CodeOf(file, name), wrap);
+    static void RunFile(string file, string name, RClass wrap)
+    {
+        var code = CodeOf(file, name);
+        code.Call0(SelfOf(code, wrap), null);
+    }
 
     /// <summary>The value of a file that has one, such as a .gemspec</summary>
     internal static Value ValueOf(string file) => CodeOf(file, file).Call0(Main, null);
@@ -772,13 +951,11 @@ public static partial class RT
         }
     }
 
-    static void Run(Code code, RClass wrap)
+    /// <summary>What self is in a file. Prepares the code if there is a module around it.</summary>
+    static Value SelfOf(Code code, RClass wrap)
     {
         if (wrap == null)
-        {
-            code.Call0(Main, null);
-            return;
-        }
+            return Main;
         var self = RObject.New(CObject, RObject.MostInside);
         var own = Sing(self);
         D0(own, "to_s", s => V("main"));
@@ -797,6 +974,6 @@ public static partial class RT
         code.DefTarget = wrap;
         code.DefVis = Vis.Private;
         code.Wrapped = true;
-        code.Call0(self, null);
+        return self;
     }
 }

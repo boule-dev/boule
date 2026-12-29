@@ -266,6 +266,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         {
             while (Held != null)
                 Held.Release(this);
+            AbandonFiles(this);
         });
         // before a join in the main thread sees the end of this one
         if (error != null && (exits || Aborts || AbortsByDefault || Debugging) && !Embedded && ErrorOf(error) is { } reason)

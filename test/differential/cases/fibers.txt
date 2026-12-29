@@ -453,3 +453,56 @@ outer = Fiber.new do
   [2, 1].sort { Fiber.yield; Fiber.new { puts outer.backtrace }.resume; 0 }
 end
 2.times { outer.resume }
+### fiber_yield_in_files_and_eval
+require "tmpdir"
+Warning[:experimental] = false
+def short(lines) = lines.map { it[/[^\/]*\z/] }
+def steps(f, *values)
+  all = [f.resume]
+  all << f.resume(values.shift) while f.alive?
+  p all
+end
+def own_binding = (q = 1; binding)
+def returns = (eval("Fiber.yield 1; return 4"); 5)
+Dir.mktmpdir do |dir|
+  Dir.chdir(dir) do
+    File.write "a.rb", "p Fiber.yield(1)\ndef inner = Fiber.yield(2)\ninner\n[1].each { Fiber.yield short(caller(0)) }\nraise 'oops' if $fails"
+    File.write "b.rb", "Fiber.yield :b; require './b'; B = 1"
+    File.write "d.rb", "def d = require_relative('e')\nd"
+    File.write "e.rb", "Fiber.yield short(caller(0))"
+    steps Fiber.new { require "./a" }, :given
+    steps Fiber.new { require "./a" }
+    steps Fiber.new { load "./a.rb" }, :given
+    steps Fiber.new { load "./a.rb", true }, :given
+    steps Fiber.new { method(:load).call "a.rb" }, :given
+    steps Fiber.new { send(:require, "./d") }
+    $fails = true
+    steps Fiber.new { load "./a.rb" rescue [$!.message, short($!.backtrace)] }, :given
+    # one Fiber waits in a file that others want, too
+    f, g = Array.new(2) { Fiber.new { require "./b" } }
+    p f.resume
+    p((g.resume rescue [$!.class, $!.message]), (require("./b") rescue $!.class))
+    p f.resume, B, require("./b")
+    # a file that fails can run again
+    File.write "c.rb", "Fiber.yield 1; raise 'oops' if $fails"
+    steps Fiber.new { require "./c" rescue $!.message }
+    $fails = false
+    steps Fiber.new { require "./c" }
+  end
+end
+steps Fiber.new { x = 3; r = eval("x += Fiber.yield(x); y = 2; Fiber.yield y; x"); [r, x] }, 4
+steps Fiber.new { b = own_binding; eval("w = Fiber.yield q; q = w", b); b.eval("Fiber.yield q + 1"); [b.local_variable_get(:w), b.local_variables.sort] }, 5
+steps Fiber.new { returns }
+steps Fiber.new { Kernel.eval("Fiber.yield self") }
+steps Fiber.new { catch(:a) { eval("Fiber.yield 1; throw :a, 6") } }
+steps Fiber.new { eval("Fiber.yield short(caller(0)); raise 'x'") rescue short($!.backtrace) }
+steps Fiber.new { eval("Fiber.yield [__FILE__, __LINE__]", nil, "of.rb", 7) }
+class Bare
+  def self.make = eval("private; Fiber.yield 1; def hidden = 1")
+end
+steps Fiber.new { Bare.make }
+class Own
+  def eval(*all) = Fiber.yield(all)
+  def go = eval("1 + 1")
+end
+steps Fiber.new { Own.new.go }, 3

@@ -1821,6 +1821,7 @@ public static partial class RT
         D0(CBinding, "receiver", s => ((BindObj)s.O).Self);
         D0(CBinding, "local_variables", s => Evaluate([], (BindObj)s.O, "local_variables"));
         DA(CBinding, "eval", 1, 3, (s, b, a) => Un(Evaluate([a[0], s, .. a[1..]], MkBind(s), "eval", "Binding#eval")));
+        InFiber(CBinding, "eval", async (s, b, a) => Un(await EvaluateAsync([a[0], s, .. a[1..]], MkBind(s), "Binding#eval")));
         // it and _1, which are not variables. Only those of the block itself
         static string ParameterOf(Value v) =>
             Str(v) is ("it" or ['_', >= '1' and <= '9']) and var name ? name : throw Err(CNameError, $"'{Str(v)}' is not an implicit parameter");
@@ -2112,9 +2113,11 @@ public static partial class RT
         DN(Sing(X), "exception", (s, b, a) => Send(s, "new", a));
         D0(X, "inspect", s =>
         {
-            var m = ToS(Send(s, "to_s"));
-            var n = ClassOf(s).Real().Label;
-            return V(m == "" ? n : $"#<{n}: {m}>");
+            var text = StrOf(Send(s, "to_s"));
+            var name = ClassOf(s).Real().Label;
+            if (text.L == 0)
+                return V(name);
+            return text.Sp.Contains((byte)'\n') ? Concat(new($"#<{name}:"), InspectStr(text), new(">")) : Concat(new($"#<{name}: "), text, new(">"));
         });
         D0(X, "cause", s => CauseOf((RObject)s.O) ?? Nil);
         D1(X, "==", (s, a) =>

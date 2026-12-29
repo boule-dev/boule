@@ -49,3 +49,11 @@ s = "hello world\n" * 20; u = "héllo wörld " * 20; b = "\xff\x00az".b * 40
   p x.delete("l"), x.delete("^l"), x.squeeze, x.squeeze("l"), x.squeeze("a-k"), x.delete("Z").equal?(x), x.dup.delete!("Z"), x.delete("a-y").encoding
 end
 p s.count("é"), s.delete("é") == s, ("aa" * 40).squeeze, ("a" * 63 + "bb").squeeze!, ("ab" * 40).squeeze!
+### small_exception_inspect
+class E1 < StandardError; end
+class E2 < E1; def to_s = "own\xff"; end
+["a", "a\xff", "a\n\xff", "a\nb", "\xff".b, "é", "é".encode("EUC-JP"), "a \"b\"", " ", ""].each do |text|
+  p((E1.new(text).inspect rescue $!.class))
+  p E1.new(text).inspect.bytes rescue p $!.class
+end
+p E1.new(5).inspect, E1.new(nil).inspect, E1.new.inspect, E2.new.inspect

@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Boule.Runtime;
 
 /// <summary>
@@ -81,6 +83,96 @@ public static partial class RT
             // maybe another thread has just finished the file, so look again
         }
         return false;
+    }
+
+    static volatile bool autoloads; // whether there has been an autoload of a program
+
+    /// <summary>Whether Const would run the file of an autoload. In a Fiber LoadConst does that before, and the file can suspend it.</summary>
+    [CompiledCode]
+    public static bool ConstWaits(ConstSite s, Code home) => s.Epoch != ConstEpoch && autoloads && AutoloadOf(s, home) != null;
+
+    [CompiledCode]
+    public static async Task<Value> LoadConst(ConstSite s, Code home)
+    {
+        if (AutoloadOf(s, home) is { } c)
+            await LoadConstAsync(c, s.Name);
+        return Nil;
+    }
+
+    /// <summary>The same for ConstAt. s remembers a class where no autoload is in the way.</summary>
+    [CompiledCode]
+    public static bool ConstAtWaits(ConstSite s, Value c) =>
+        autoloads && !(s.InClass is { } known && known.V.O == c.O && known.Epoch == ConstEpoch) && AskAutoloadAt(s, c);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static bool AskAutoloadAt(ConstSite s, Value c)
+    {
+        int epoch = ConstEpoch;
+        if (c.O is not RClass k)
+            return false;
+        bool any = false;
+        foreach (var a in k.ForConstants())
+            if (a.K.TryGetValue(s.Name, out var v))
+            {
+                any = v.O is Autoload;
+                break;
+            }
+        if (any)
+            return AutoloadAt(c, s.Name) != null;
+        if (s.InClass?.Epoch != epoch) // else the place sees several classes, and would make an object each time
+            s.InClass = new(null, epoch, c);
+        return false;
+    }
+
+    [CompiledCode]
+    public static async Task<Value> LoadConstAt(Value c, string n)
+    {
+        if (AutoloadAt(c, n) is { } at)
+            await LoadConstAsync(at, n);
+        return Nil;
+    }
+
+    static RClass AutoloadAt(Value c, string n) =>
+        c.O is RClass k && k is not NetNamespace && WaitingIn(k.ForConstants().Where(a => a != CObject || k == CObject), n) is { } at && !IsHidden(at, n) ? at : null;
+
+    /// <summary>The class where Const would find an autoload whose file has not run yet, or null.</summary>
+    static RClass AutoloadOf(ConstSite s, Code home)
+    {
+        if (s.InClass is { } known && known.Cref == home.Cref && known.Epoch == ConstEpoch)
+            return null;
+        for (var c = home.Cref; c != null; c = c.P)
+            if (c.C.K.ContainsKey(s.Name))
+                return WaitingIn([c.C], s.Name);
+        return WaitingIn(home.Cref?.C is { } k and not NetNamespace ? k.IsMod ? k.ForConstants().Concat(CObject.Ancestors()) : k.ForConstants() : CObject.ForConstants(), s.Name);
+    }
+
+    static RClass WaitingIn(IEnumerable<RClass> classes, string n)
+    {
+        foreach (var c in classes)
+            if (c.K.TryGetValue(n, out var v))
+                return v.O is Autoload a && StateOf(a, out _) == AutoloadState.Waiting && !IsAwaitedHelper(a.Path) ? c : null;
+        return null;
+    }
+
+    /// <summary>What TryOwnConst does for an autoload.</summary>
+    static async Task LoadConstAsync(RClass c, string n)
+    {
+        if (!c.K.TryGetValue(n, out var v) || v.O is not Autoload a)
+            return;
+        Task<Value> run;
+        var outer = autoloading;
+        autoloading = a.Path;
+        try
+        {
+            run = Resolve(Main, "require", true, false).ACallN(Main, null, [a.Path]);
+        }
+        finally
+        {
+            autoloading = outer;
+        }
+        await run;
+        if (IsStill(c, n, a) && StateOf(a, out var by) != AutoloadState.Running && by == null)
+            GiveUp(c, n, a);
     }
 
     /// <summary>Takes away an autoload whose file has not defined the constant.</summary>
@@ -206,6 +298,7 @@ public static partial class RT
             if (c.K.TryGetValue(n, out var old) && old.O is not Autoload)
                 return Nil;
             c.K[n] = new Autoload(path);
+            autoloads = true;
             c.Constants ??= new();
             c.Constants[n] = InfoAt(c, n, place);
         }

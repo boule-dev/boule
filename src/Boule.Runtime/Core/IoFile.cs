@@ -24,7 +24,7 @@ enum LineEnds
 /// under them, except for the handler of a signal while the main thread waits for the system. That can use the same file.
 /// It is a Stream so that puts and the like can write to it as they do to standard output.
 /// </summary>
-public sealed class IoFile : Stream
+public sealed class IoFile : Stream, IWrites
 {
     /// <summary>Bytes that were read ahead.</summary>
     sealed class Window
@@ -1322,7 +1322,7 @@ public sealed class IoFile : Stream
     {
         int n = bytes.Length;
         var attempt = WouldWait.Current;
-        if (attempt != null && (attempt.Writes || attempt.RestOf(this) != null || turns is { Owned: false } others && (others.Locked || others.Awaited)))
+        if (attempt != null && sink is not StandardStream && (attempt.Writes || attempt.GoesLast(this, turns))) // a StandardStream looks itself
         {
             attempt.Leave(this, bytes, buffered);
             return n;
@@ -1367,38 +1367,18 @@ public sealed class IoFile : Stream
         return n;
     }
 
-    /// <summary>A Fiber has this from the moment when its write has to wait for the scheduler until all of it is written.</summary>
-    internal MutexObj Turns => turns ?? Interlocked.CompareExchange(ref turns, new(RT.CMutex) { InOrder = true }, null) ?? turns;
+    MutexObj IWrites.Turns => MutexObj.OfTurns(ref turns);
 
     MutexObj turns;
 
-    /// <summary>
-    /// Waits, in a thread that has no scheduler, while a Fiber is in the middle of a write. The caller has the lock on writing. If the Fiber is one
-    /// of the same thread, it cannot go on meanwhile, so nothing waits for it. Those in line go first, as they can have older lines from the
-    /// buffer, but not for ever.
-    /// </summary>
+    /// <summary>See MutexObj.AwaitTurn. The caller has the lock on writing.</summary>
     void AwaitTurn()
     {
-        for (int turn = 0; turns is { Owned: false } busy && WouldWait.Current == null && ThreadObj.Known is { Traps: false } me; turn++)
-        {
-            bool first = busy.IsAwaitedIn(me);
-            if (!(busy.Locked ? !busy.IsHeldBy(me) : busy.Awaited && !first && turn < 100))
-                return;
-            writing.Exit();
-            try
-            {
-                busy.Lock(first: first);
-                busy.Unlock();
-            }
-            finally
-            {
-                Take(writing);
-            }
-        }
+        if (turns != null)
+            MutexObj.AwaitTurn(turns, writing.Exit, () => Take(writing));
     }
 
-    /// <summary>Writes what there is room for. Has to run in an Attempt.</summary>
-    internal int WriteSome(ReadOnlySpan<byte> bytes)
+    int IWrites.WriteSome(ReadOnlySpan<byte> bytes)
     {
         CheckOpen();
         using (Hold(writing))
@@ -1427,12 +1407,16 @@ public sealed class IoFile : Stream
         }
     }
 
-    /// <summary>Puts bytes into the buffer again, before those that have come since.</summary>
-    internal void PutBack(byte[] unwritten)
+    Exception IWrites.Failed(IOException e) => Failed(e, "rb_sys_fail_on_write");
+
+    void IWrites.Finish(WouldWait.Rest rest)
     {
+        var unwritten = rest.TakeBuffered();
+        if (unwritten.Length == 0)
+            return;
         using (Hold(writing))
         {
-            if (IsClosed || unwritten.Length == 0)
+            if (IsClosed)
                 return;
             if (output == null)
                 Remember();
