@@ -24,6 +24,8 @@ case ${1:-} in
   win-arm64) CC=${CC:-aarch64-w64-mingw32-gcc}; PREFIX=; EXT=dll ;;
   *) echo "unknown platform $1" >&2; exit 2 ;;
 esac
+# otherwise a library for macOS has the path of this directory in it
+[ $EXT != dylib ] || CC="$CC -install_name @rpath/libprism.dylib"
 mkdir -p "$WORK/gem" "$OUT"
 [ -f "$WORK/prism.gem" ] || curl -fsSL -o "$WORK/prism.gem" "https://rubygems.org/downloads/prism-$VERSION.gem"
 echo "$SHA256  $WORK/prism.gem" | $SUM -c - >/dev/null

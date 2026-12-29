@@ -13,9 +13,12 @@
     <Optimize>true</Optimize>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <Version>0.0.1</Version>
+    <!-- also in the documents, examples and tests, which test/library/packages.py checks -->
+    <Version>0.1.0-preview.1</Version>
     <Authors>Boule contributors</Authors>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/boule-dev/boule</PackageProjectUrl>
+    <PackageTags>ruby;compiler;scripting;language;interop</PackageTags>
     <RepositoryUrl>https://github.com/boule-dev/boule</RepositoryUrl>
     <!-- prototype code: these are known and tracked in docs/status.md -->
     <NoWarn>$(NoWarn);SYSLIB5007;CS1998;CS0659;CS0661;CS0162;CS0169;CS0649;CS0219;CS8981;CS0108;CS1717;CS8321</NoWarn>

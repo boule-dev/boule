@@ -1,5 +1,5 @@
 <!-- `boule build` in this directory makes the program out/convert, which needs neither Ruby, Boule nor .NET. It does not need the .NET SDK either -->
-<Project Sdk="Boule.Sdk/0.0.1">
+<Project Sdk="Boule.Sdk/0.1.0-preview.1">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>

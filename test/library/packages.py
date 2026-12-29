@@ -8,9 +8,13 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
-PACKAGES = pathlib.Path(__file__).resolve().parents[2] / "artifacts/packages"
-RUBY = '<Project Sdk="Boule.Sdk/0.0.1"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>%s</Project>'
+REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
+PACKAGES = REPOSITORY / "artifacts/packages"
+VERSION = re.search("<Version>(.*)</Version>", (REPOSITORY / "Directory.Build.props").read_text())[1]
+NATIVE = {"linux": ["libprism.so", "librbs.so"], "osx": ["libprism.dylib", "librbs.dylib"], "win": ["prism.dll", "rbs.dll"]}
+RUBY = '<Project Sdk="Boule.Sdk/0.1.0-preview.1"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>%s</Project>'
 PROGRAM = (
     '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>'
     "<OutputType>Exe</OutputType></PropertyGroup>%s</Project>"
@@ -54,7 +58,7 @@ FILES = {
     "words/Program.cs": "System.Console.WriteLine(Split.Count(\"a 'b c'\"));",
     "split/Split.rbproj": RUBY % "",
     "split/split.rb": 'require "shellwords"\nmodule Split\n  #: (String) -> Integer\n  def self.count(x) = x.shellsplit.size\nend\n',
-    "found/Found.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="found.rb" /><RubyCompile Remove="skipped/**" /></ItemGroup>',
+    "found/Found.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="found.rb" /><RubyCompile Remove="skipped/**" /></ItemGroup>',
     "found/skipped/x.rb": "def (\n",
     "found/found.rb": 'files = Dir[File.join(__dir__, "**/*.rb")].reject { it.include?("rubylib/") || it.end_with?("/prelude.rb") }.sort_by { File.basename(it) }\n'
     'p files.map { File.basename(it) }, Dir.children("#{__dir__}/lib").grep(/a/)\np (File.read("#{__dir__}/lib/a.rb") rescue $!.class)\n'
@@ -62,7 +66,7 @@ FILES = {
     "found/lib/a.rb": "A = 1\n",
     "found/lib/b.rb": "B = 2\n",
     # a program in Ruby. Its gem is a directory, so nothing needs to be downloaded
-    "tool/Tool.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="bin/tool" />'
+    "tool/Tool.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="bin/tool" />'
     '<Content Include="texts/**;config/**;lib/twice.rb" Exclude="config/*.key;**/.env*" /><Content Include="shown/**;vendor/**" /></ItemGroup>',
     "tool/config/.env.local": "SECRET=1\n",
     "tool/config/master.key": "secret\n",
@@ -100,10 +104,10 @@ FILES = {
     "tool/lib/twice.rb": "TWICE = 1\n",
     "tool/lib/greet.rb": 'class Greet\n  def to_s = "hello from #{File.basename(__FILE__)}"\nend\n',
     # without IL, as it uses binding
-    "evals/Evals.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="evals.rb" /></ItemGroup>',
+    "evals/Evals.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="evals.rb" /></ItemGroup>',
     "evals/evals.rb": '# a comment\nx = 1\nprint eval("x + 1"), __FILE__ == $0, binding.local_variables, TOPLEVEL_BINDING.local_variables, DATA.read\n__END__\n!',
     # several programs
-    "many/Many.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="bin/*" Exclude="bin/*.sh" />'
+    "many/Many.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="bin/*" Exclude="bin/*.sh" />'
     '<RubyEntry Include="lib/three.rb" Launcher="more/3" /></ItemGroup>',
     "many/bin/one": '#!/usr/bin/env ruby\na = 1\np [:one, __FILE__ == $0, TOPLEVEL_BINDING.local_variables, DATA.read, ARGV]\n'
     'load File.join(__dir__, "two.rb")\np TOPLEVEL_BINDING.local_variables\n__END__\n1',
@@ -111,7 +115,7 @@ FILES = {
     "many/bin/three.sh": "#!/bin/sh\n",
     "many/lib/three.rb": "p [:three, File.basename($0), defined?(DATA)]\n",
     # a program that is a gem itself, with a Gemfile that reads other files
-    "own/Own.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="exe/own" /></ItemGroup>',
+    "own/Own.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="exe/own" /></ItemGroup>',
     "own/exe/own": 'require "bundler/setup"\nBundler.require\nBundler.require(:tools)\np Own::NAME, Plates.count, Bundler.load.dependencies.map(&:name)\n',
     "own/lib/own.rb": 'module Own\n  NAME = "own"\nend\n',
     "own/own.gemspec": 'Gem::Specification.new do |s|\n  s.name = "own"\n  s.version = "1.0"\n  s.summary = "x"\n  s.authors = ["x"]\n  s.files = ["lib/own.rb"]\nend\n',
@@ -122,7 +126,7 @@ FILES = {
     "own/Gemfile.lock": "PATH\n  remote: ../both/plates\n  specs:\n    plates (1.0)\n\nPATH\n  remote: .\n  specs:\n    own (1.0)\n\nGEM\n  remote: https://rubygems.org/\n  specs:\n"
     "    missing (1.0)\n    never (1.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  missing\n  never\n  own!\n  plates!\n",
     # C# can use a program like a library
-    "both/Both.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.0.1") % '<ItemGroup><RubyEntry Include="both.rb" /><Content Include="lib/names.rb" /></ItemGroup>',
+    "both/Both.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="both.rb" /><Content Include="lib/names.rb" /></ItemGroup>',
     "both/both.rb": 'require "plates"\nrequire_relative "lib/names"\nmodule Both\n  #: () -> String\n  def self.name = Names::DEFAULT + Plates.count\nend\n'
     'puts "main" if __FILE__ == $0\n',
     "both/Gemfile": 'gem "plates", path: "plates"\n',
@@ -145,6 +149,22 @@ def check(name, ok, detail=""):
     failed += not ok
     print(("ok   " if ok else "FAIL ") + name + ("" if ok else "\n" + detail))
 
+
+text = subprocess.run(["git", "grep", "-hoE", "Boule.Sdk/[0-9][^\";> ]*", "--", ".", ":!src"], cwd=REPOSITORY, capture_output=True, text=True).stdout
+check("documents, examples and tests name the version of Directory.Build.props", set(text.split()) == {"Boule.Sdk/" + VERSION}, text)
+
+for package, directory in ("Boule", ""), ("Boule.Sdk", "tools/"):
+    with zipfile.ZipFile(PACKAGES / f"{package}.{VERSION}.nupkg") as archive:
+        files = archive.namelist()
+        libraries = {f: archive.read(f) for f in files if f.endswith(".dylib")}
+    found = sorted(re.fullmatch(directory + "runtimes/(.*)/native/(.*)", f).groups() for f in files if f.startswith(directory + "runtimes/"))
+    platforms = sorted({platform for platform, _ in found})
+    expected = sorted((p, f) for p in platforms for f in NATIVE[p.split("-")[0]])
+    check(f"{package} has the C libraries for {', '.join(platforms)}", len(platforms) in (1, 6) and found == expected, str(found))
+    # with a path of the machine that made them, two builds would differ
+    if len(platforms) == 6:
+        check("  those for macOS have no path in them", len(libraries) == 4 and all(b"@rpath/" + f.split("/")[-1].encode() in x for f, x in libraries.items()))
+    check(f"{package} has the licences of the gems", "licenses/json/COPYING" in files and "README.md" in files)
 
 with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     root = pathlib.Path(root)

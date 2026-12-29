@@ -8,16 +8,19 @@
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <NoWarn>$(NoWarn);NU5100;NU5128</NoWarn>
     <Built>$(MSBuildThisFileDirectory)../../../src/Boule.Cli/bin/$(Configuration)/$(TargetFramework)/</Built>
+    <NativeFiles>$(MSBuildThisFileDirectory)../../../artifacts/native/</NativeFiles>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
+  <Import Project="../Native.targets" />
   <ItemGroup>
     <ProjectReference Include="../../../src/Boule.Cli/Boule.Cli.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <None Include="$(Built)Boule.Hosting.dll;$(Built)Boule.Verneuil.dll;$(Built)Boule.Runtime.dll;$(Built)Boule.StandardLibrary.dll;$(Built)Boule.Loupe.dll;$(Built)Boule.CApi.dll" Pack="true" PackagePath="lib/$(TargetFramework)" />
     <None Include="$(MSBuildThisFileDirectory)../../../src/Boule.Hosting/bin/$(Configuration)/$(TargetFramework)/Boule.Hosting.xml" Pack="true" PackagePath="lib/$(TargetFramework)" />
-    <None Include="$(Built)libprism.$(LibraryExtension);$(Built)librbs.$(LibraryExtension)" Pack="true" PackagePath="runtimes/$(NETCoreSdkPortableRuntimeIdentifier)/native" />
     <None Include="$(Built)prelude.rb;$(Built)boule.prelude.dll;$(Built)boule.rubylib.dll;$(Built)boule.syntax.dll" Pack="true" PackagePath="content" />
     <None Include="$(Built)rubylib/**/*.rb;$(Built)rubylib/**/*.conf" Pack="true" PackagePath="content/rubylib" />
     <None Include="build/Boule.targets" Pack="true" PackagePath="buildTransitive;build" />
     <None Include="$(Built)licenses/**/*" Pack="true" PackagePath="licenses" />
+    <None Include="README.md" Pack="true" PackagePath="" />
     <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>
