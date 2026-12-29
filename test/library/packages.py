@@ -99,6 +99,8 @@ FILES = {
     'when "exit" then exit 3\nwhen "raise" then raise "boom"\nwhen "abort" then abort "stop"\n'
     'when "thread" then Thread.new { exit 4 }.join\nwhen "deep" then def f(n) = n == 0 ? 0 : 1 + f(n - 1); p f(9_000)\n'
     'when "term" then trap("TERM") { exit 9 }; Process.kill(:TERM, $$); sleep 5\n'
+    # a gem that comes with Boule and has a C extension
+    'when "types" then require "rbs"; puts RBS::Parser.parse_type("Array[Integer]")\n'
     'when "parts" then print(*Dir[File.expand_path("../parts/*", __dir__)].sort.map { File.read(it) })\n'
     'when "daemon" then Process.daemon(false, true); p Dir.pwd, Process.getsid == $$, Process.ppid == 1\nend\n__END__\nsome data\n',
     "tool/texts/note.txt": "a note\n",
@@ -388,6 +390,7 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
             ("facts", '["facts"]\ntrue\ntrue\n[:local]\n"some data\\n"\n"main"\n["soup"]\n"hello from greet.rb"\n9\ncannot load such file -- nosuch\nbye nil\n'),
             ("bundler", '"/Gemfile"\n"/vendor/boule/gems/gems/dishes-1.2.0"\nbye nil\n'),
             ("gems", "false\nGem::MissingSpecError\nbye nil\n"),
+            ("types", "Array[Integer]\nbye nil\n"),
             ("parts", "a.dll\nb.exe\nc.pdb\nd.deps.json\ne.runtimeconfig.json\nbye nil\n"),
             *([("daemon", '"/"\ntrue\ntrue\nbye nil\n')] if os.name != "nt" else []),
         ]:
@@ -398,6 +401,14 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
         r = subprocess.run([program, "files"], cwd="/", env=nowhere, capture_output=True, text=True)
         check("    a file on the disk comes first", r.stdout + r.stderr == 'another note\n["note.txt"]\nbye nil\n', r.stdout + r.stderr)
     write("tool/Tool.rbproj", FILES["tool/Tool.rbproj"])
+    # a C# program finds the C extension that comes with Boule next to it
+    write("types/types.csproj", PROGRAM % '<ItemGroup><PackageReference Include="Boule" Version="0.1.0-preview.1" /></ItemGroup>')
+    write("types/Program.cs", """System.Console.WriteLine(Boule.RubyEngine.Shared.Eval("require 'rbs'; RBS::Parser.parse_type('Array[Integer]').to_s"));""")
+    code, output = dotnet("publish", "types", "-o", "types-alone", *alone)
+    check("  a single file of a C# program", code == 0, output)
+    if code == 0:
+        r = subprocess.run([root / "types-alone" / ("types.exe" if os.name == "nt" else "types")], cwd="/", env=nowhere, capture_output=True, text=True)
+        check("    has a gem with a C extension", r.stdout + r.stderr == "Array[Integer]\n", r.stdout + r.stderr)
     dotnet("restore", "tool")
     shutil.rmtree(root / "tool/dishes/data")
     write("tool/dishes/dishes.gemspec", FILES["tool/dishes/dishes.gemspec"].replace(', "data/soup.txt"', ''))

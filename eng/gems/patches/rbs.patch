@@ -1,0 +1,10 @@
+--- a/rbs/prototype/runtime.rb
++++ b/rbs/prototype/runtime.rb
+@@ -652,6 +652,7 @@
+       end
+ 
+       def block_from_ast_of(method)
++        return unless defined?(RubyVM) # as for a method that was compiled by prism
+         begin
+           ast = RubyVM::AbstractSyntaxTree.of(method)
+         rescue ArgumentError

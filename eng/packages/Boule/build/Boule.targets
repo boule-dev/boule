@@ -19,6 +19,8 @@
       CopyToOutputDirectory="PreserveNewest"
       Visible="false"
     />
+    <!-- a C extension ends in .dll, but Ruby has to find it as a file next to the program -->
+    <None Update="$(MSBuildThisFileDirectory)../content/bundled/**/*.dll" ExcludeFromSingleFile="true" Condition="'$(IncludeAllContentForSelfExtract)' != 'true'" />
   </ItemGroup>
 
   <!--

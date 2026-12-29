@@ -23,6 +23,10 @@ FILES = {
     "hello/exe/hello": "#!/usr/bin/env ruby\nrequire 'hello'\nputs Hello.to(ARGV[0]), defined?(Bundler).inspect\n",
     "native/native.gemspec": GEMSPEC.format(name="native", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "shipped/Gemfile": "gem 'rake', '13.3.1'\ngem 'csv', '3.3.5'\n",
+    "rbs/rbs.gemspec": GEMSPEC.format(name="rbs", version="99.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "rbs/lib/rbs.rb": "require 'rbs_extension'\n",
+    "rbs/ext/extconf.rb": "raise 'must not run'\n",
+    "rbs/Gemfile": "gem 'rbs', '3.10.0'\ngem 'typeprof'\n",
     "shipped/Rakefile": "task(:default) { require 'csv'; begin; require 'matrix'; rescue LoadError => e; puts \"rake #{Rake::VERSION}, csv #{CSV::VERSION}, #{e.inspect}\"; end }\n",
     "shipped/csv.gemspec": GEMSPEC.format(name="csv", version="99.0", more=""),
     "shipped/lib/csv.rb": "class CSV\n  VERSION = '99.0'\nend\n",
@@ -688,6 +692,12 @@ STEPS = [
     (".", "PATH=/usr/bin:/bin:$(dirname $(command -v boule)); boule -S rake --version && boule -S rdoc --version && boule -S ri --version", 0, ["rake, version 13.3.1\n7.0.4\n"]),
     ("shipped", "boule bundle install --local && boule bundle exec rake", 0, ["Bundle complete!", 'rake 13.3.1, csv 3.3.5, #<LoadError: cannot load such file -- matrix>']),
     ("shipped", "boule -rbundler/setup -e 'require \"csv\"; p CSV.parse_line(\"1,2\")'", 0, ['["1", "2"]']),
+    # one with a C extension, which the build has compiled, and what needs it
+    ("rbs", "boule bundle install --local && boule bundle exec rbs --version && boule bundle exec typeprof --version", 0, ["Bundle complete!", "rbs 3.10.0\n", "typeprof 0.31.1", "!extensions are not built"]),
+    ("rbs", "boule gem list '^rbs$' && boule -e 'require \"repl_type_completor\"; p ReplTypeCompletor.analyze(\"[1].first.succ.to_s.upc\", binding: binding).completion_candidates'", 0, ["rbs (3.10.0)", '["ase", "ase!"]', "!extensions are not built"]),
+    (".", "echo 'class Stone; def price(x, y: 1) = 3; end' > stone.rb && boule -S rbs prototype runtime -R stone.rb Stone", 0, ["def price: (untyped x, ?y: untyped) -> untyped"]),
+    # a newer one without its extension is of no use
+    ("rbs", "boule gem build rbs.gemspec && BOULE_CLANG=no-clang boule gem install --local rbs-99.0.gem && boule -e 'require \"rbs\"; p RBS::VERSION' && boule gem uninstall rbs --version 99.0", 0, ["rbs-99.0 is installed without its C extension", '"3.10.0"\n', "Successfully uninstalled rbs-99.0"]),
     ("shipped", "boule bundle exec irb", 1, ["irb is not currently included in the bundle"]),
     ("shipped", "boule gem build csv.gemspec && boule gem install --local --document ri csv-99.0.gem && boule -S ri --no-pager CSV", 0, ["Installing ri documentation for csv-99.0", "Also found in:\n  gem csv-99.0"]),
     (".", "boule gem uninstall csv --version 99.0 && test ! -e $HOME/.local/share/gem/boule/4.0.0/doc/csv-99.0/ri", 0, ["Successfully uninstalled csv-99.0"]),

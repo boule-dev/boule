@@ -45,6 +45,8 @@ module Gem
         Boule.__uncompiled?(name, paths) ? [] : paths
       end
       def contains_requirable_file?(file) = !default_gem? && full_require_paths.empty? ? false : super
+      # Those that come with Boule have theirs in lib. There is no extension_dir with a gem.build_complete, for which RubyGems looks
+      def missing_extensions? = base_dir == Primitive.bundled_gems ? false : super
     end)
   end
 

@@ -18,6 +18,8 @@ FILES = {
     'Dir.mktmpdir { |d| File.write("#{d}/ä.txt", "a\\nb\\n"); p File.readlines("#{d}/ä.txt", chomp: true, encoding: "utf-8") }\n'
     'p Digest::SHA256.hexdigest("a")[0, 8], YAML.load("a: [1, 2]"), Zlib.inflate(Zlib.deflate("text"))\n'
     'p Open3.capture2e("dotnet", "--version")[1].success?, 4.times.map { |i| Thread.new { i * i } }.sum(&:value)\n',
+    "rbs.rb": 'require "rbs"\nm = RBS::Parser.parse_method_type("(Integer) -> String")\np m.type.required_positionals.map { it.type.to_s }\n',
+    "types.rb": "def twice(x) = x * 2\ntwice(4)\n",
     "end.rb": 'at_exit { puts "bye" }\ntrap("INT") { }\np `echo hi`.strip, Signal.list["INT"], system(RbConfig.ruby, "-e", "exit 3"), $?.exitstatus\nabort "gone"\n',
     # a server far away does not answer at once, and nobody listens at the port of one that is closed
     "net.rb": 'require "socket"\nserver = TCPServer.new("127.0.0.1", 0)\nport = server.addr[1]\nTCPSocket.open("127.0.0.1", port) { |s| s.setsockopt(:TCP, :NODELAY, 1) }\n'
@@ -63,6 +65,9 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
         check("  installs a gem from rubygems.org", re.compile("1 gem installed"), boule, "gem", "install", "rainbow", "--version", "3.1.1", "--no-document")
         check("  and uses it", '"\\e[31mred\\e[0m"\n', boule, "-r", "rainbow", "-e", 'Rainbow.enabled = true; p Rainbow("red").red')
         check("  the gems that come along", '[["1", "2"]]\n3\n', boule, "-e", 'require "csv"; require "matrix"; p CSV.parse("1,2"), Matrix[[3]].det')
+        check("  one with a C extension", '["Integer"]\n', boule, "rbs.rb")
+        check("  and the types it has", re.compile(r"accessibility: public"), boule, "-S", "rbs", "method", "String", "upcase")
+        check("  typeprof", re.compile(r"def twice: \(Integer\) -> Integer"), boule, "-S", "typeprof", "types.rb")
         check("  irb", re.compile(r"^6\n", re.M), boule, "irb", "-f", input="p 2 * 3\n")
         check("  makes a gem", re.compile("Successfully built RubyGem"), boule, "gem", "build", "hey.gemspec", within="gem")
         check("  installs it", re.compile("1 gem installed"), boule, "gem", "install", "--local", "hey-1.gem", within="gem")

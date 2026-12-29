@@ -82,6 +82,35 @@
   </Target>
 
   <!--
+    the C extensions of these gems, as IL for every system. That takes clang and Linux; without them there is a warning. Boule for another system cannot run here, so
+    then they have to be there already, from a build for this one
+  -->
+  <PropertyGroup>
+    <ExtensionsDirectory>$(MSBuildThisFileDirectory)../../artifacts/extensions/</ExtensionsDirectory>
+  </PropertyGroup>
+  <ItemGroup>
+    <ExtensionSource Include="../../eng/gems/gems.json;../../eng/bundled-extensions.rb;../Boule.CApi/*.cs;../Boule.CApi/c/**/*;../Boule.StandardLibrary/lib/mkmf.rb;../Boule.StandardLibrary/lib/boule/*_*.rb" />
+  </ItemGroup>
+  <Target
+    Name="BuildBundledExtensions"
+    AfterTargets="BuildBundledGems"
+    Condition="'$(RuntimeIdentifier)' == '' or '$(RuntimeIdentifier)' == '$(BuildRid)'"
+    Inputs="@(ExtensionSource)"
+    Outputs="$(ExtensionsDirectory)stamp"
+  >
+    <Exec Command="&quot;$(DOTNET_HOST_PATH)&quot; exec $(RunHere) &quot;$(OutDir)boule.dll&quot; run &quot;$(MSBuildThisFileDirectory)../../eng/bundled-extensions.rb&quot; &quot;$(MSBuildThisFileDirectory)../../artifacts/gems/cache&quot; &quot;$(ExtensionsDirectory.TrimEnd('/'))&quot;" />
+  </Target>
+  <Target Name="FindBundledExtensions" AfterTargets="BuildBundledExtensions">
+    <ItemGroup>
+      <BundledExtension Include="$(ExtensionsDirectory)gems/**/*.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(BundledExtension)" DestinationFiles="@(BundledExtension->'$(OutDir)bundled/gems/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="PublishBundledExtensions" AfterTargets="Publish" DependsOnTargets="FindBundledExtensions">
+    <Copy SourceFiles="@(BundledExtension)" DestinationFiles="@(BundledExtension->'$(PublishDir)bundled/gems/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+
+  <!--
     publish (self-contained): native code for our assemblies and the prelude, in one version bubble with the exact
     framework being shipped. The inputbubbleref option is officially unsupported, hence the self-contained requirement.
   -->

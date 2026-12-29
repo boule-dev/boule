@@ -10,6 +10,10 @@ case ${1:-} in
   linux-x64 | linux-arm64 | osx-x64 | osx-arm64 | win-x64 | win-arm64) FOR=-p:PackFor=$1 ;;
   *) echo "usage: eng/pack-command.sh [all | <platform>]" >&2; exit 2 ;;
 esac
+if [ -n "$FOR" ] && ! ls artifacts/extensions/gems/rbs-*/lib/rbs_extension.so.dll >/dev/null; then
+  echo "The C extension of the gem rbs is missing. Run eng/pack.sh all first, which compiles it." >&2
+  exit 1
+fi
 rm -f artifacts/packages/Boule.Cli.*nupkg
 dotnet pack src/Boule.Cli -c Release -o artifacts/packages -p:PackCommand=true $FOR -p:ContinuousIntegrationBuild=true
 # the package has .NET itself, and that of nix only works where its files are
