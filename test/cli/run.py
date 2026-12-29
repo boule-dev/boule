@@ -235,6 +235,19 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
             failed += 1
             print(f"FAIL data_dll.rb from a DLL {place} its source\n  want {want}\n  got  {got}")
         (folder / "data_dll.rb").unlink(missing_ok=True)
+    # a DLL that was moved finds what is next to it, also through a link, before what its source would find
+    for name, text in {"src/moved.rb": "require_relative 'parts/a'\nrequire_relative 'only'\nFiber.new { require_relative 'parts/b.rb' }.resume\np __FILE__\n"
+                       "begin; require_relative 'none'; rescue LoadError; puts $!.message; end\n",
+                       "src/parts/a.rb": "p :old\n", "src/only.rb": "p :only_there\n", "app/parts/a.rb": "p :a\nrequire_relative 'c'\n", "app/parts/b.rb": "p :b\n", "app/parts/c.rb": "p :c\n"}.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+    run(boule, "build src/moved.rb -o app/moved.dll", folder)
+    (folder / "moved_link.dll").symlink_to("app/moved.dll")
+    for name in "app/moved.dll", "moved_link.dll":
+        want = ":a\n:c\n:only_there\n:b\n\"src/moved.rb\"\n/src/none\n"
+        if want not in (got := run(boule, name, folder))[0].replace("cannot load such file -- " + str(folder.resolve()), "") or got[1]:
+            failed += 1
+            print(f"FAIL {name}\n  want {want!r}\n  got  {got}")
     # as a shell script does for what it starts with &
     for number, name in ((signal.SIGINT, "ignored.rb"), (signal.SIGCHLD, "ignored_child.rb")):
         before = signal.signal(number, signal.SIG_IGN)
@@ -257,6 +270,6 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if os.name != "nt" and (lost := list(pool.map(lambda n: terminated_around_exec(n, folder), range(60))).count(False)):
         failed += 1
         print(f"FAIL exec lost {lost} of 60 SIGTERM")
-    count = len(COMMANDS) + 8
+    count = len(COMMANDS) + 10
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)

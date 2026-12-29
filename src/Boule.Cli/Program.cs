@@ -265,7 +265,10 @@ static class Program
         if (code.GetType().GetCustomAttribute<RubyFrameAttribute>() is { } origin)
             Backtrace.MainFile = origin.Info.File;
         if (compiled)
+        {
+            RT.RunsFrom(file, Backtrace.MainFile);
             Bootstrap.DefineData(code); // the compiler does it for a source file
+        }
         code.Call0(RT.Main, null);
 
         if (Environment.GetEnvironmentVariable("BOULE_TIME") != null)
