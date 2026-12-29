@@ -6,5 +6,6 @@ Measures speed, start-up and ruby/spec. `setup.sh DIR` downloads the programs. `
 - `bench.py engines.json out.jsonl --bench DIR/ruby-bench-... --repo BOULE --lib DIR/gems/a/lib:DIR/gems/b/lib` runs each benchmark of `bench/*.rb`, `threads.rb` and 26 programs of
   ruby-bench in a process of its own, for `--seconds` (three times as long for ruby-bench). `steady` is the median of the last 40% of that time, `warm` the seconds until a round was within 10% of it.
   A stopped run goes on where it was.
+- `report.py out.jsonl` makes the tables.
 - `startup.py engines.json out.json` times whole processes.
 - `spec.py engines.json ENGINE out.json --spec DIR --repo BOULE` runs ruby/spec, `spec.py --report cruby.json other.json...` compares. The denominator is what CRuby passes, as in `test/spec/run.py`.
