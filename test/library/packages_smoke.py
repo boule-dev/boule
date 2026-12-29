@@ -1,0 +1,65 @@
+#!/usr/bin/env python3
+"""A small test of the packages in artifacts/packages that runs on every system, also on Windows, where packages.py does not:
+the command is installed, runs programs and installs a gem, and C# uses Ruby through the packages Boule and Boule.Sdk."""
+import os
+import pathlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
+PACKAGES = REPOSITORY / "artifacts/packages"
+VERSION = re.search("<Version>(.*)</Version>", (REPOSITORY / "Directory.Build.props").read_text())[1]
+FILES = {
+    "tool.rb": 'require "json"\nputs JSON.generate([RUBY_ENGINE_VERSION, ARGV])\n',
+    "std.rb": 'require "digest"\nrequire "yaml"\nrequire "zlib"\nrequire "tmpdir"\nrequire "open3"\n'
+    'Dir.mktmpdir { |d| File.write("#{d}/ä.txt", "a\\nb\\n"); p File.readlines("#{d}/ä.txt", chomp: true, encoding: "utf-8") }\n'
+    'p Digest::SHA256.hexdigest("a")[0, 8], YAML.load("a: [1, 2]"), Zlib.inflate(Zlib.deflate("text"))\n'
+    'p Open3.capture2e("dotnet", "--version")[1].success?, 4.times.map { |i| Thread.new { i * i } }.sum(&:value)\n',
+    "gem/hey.gemspec": 'Gem::Specification.new { |s| s.name = "hey"; s.version = "1"; s.summary = "x"; s.authors = ["x"]; s.files = ["lib/hey.rb"] }\n',
+    "gem/lib/hey.rb": 'HEY = "hey"\n',
+    "greeter/Greeter.rbproj": f'<Project Sdk="Boule.Sdk/{VERSION}"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>',
+    "greeter/greeter.rb": 'module Greeter\n  #: (String) -> String\n  def self.greet(name) = "Hello, #{name}"\nend\n',
+    "app/app.csproj": '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>'
+    f'<ItemGroup><PackageReference Include="Boule" Version="{VERSION}" /><ProjectReference Include="../greeter/Greeter.rbproj" /></ItemGroup></Project>',
+    "app/Program.cs": 'System.Console.WriteLine($"{Greeter.Greet("Ada")} {Boule.RubyEngine.Shared.Eval<long>("(1..10).sum")}");\n',
+    "nuget.config": f'<configuration><packageSources><add key="boule" value="{PACKAGES}" /></packageSources></configuration>',
+}
+failed = 0
+
+with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=True) as root:
+    root = pathlib.Path(root).resolve()
+    for path, text in FILES.items():
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(text, encoding="utf8")
+    # not the packages of an earlier build with this version, and no gems of this user
+    env = {**os.environ, "NUGET_PACKAGES": str(root / "nuget"), "GEM_HOME": str(root / "gems"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
+
+    def check(name, expected, *command, within="."):
+        """The output has to be `expected`, or to match it if that is a pattern."""
+        global failed
+        r = subprocess.run([str(c) for c in command], cwd=root / within, env=env, capture_output=True, encoding="utf8", errors="replace")
+        output = r.stdout + r.stderr
+        ok = r.returncode == 0 and (expected.search(output) if isinstance(expected, re.Pattern) else output == expected)
+        failed += not ok
+        print(("ok   " if ok else "FAIL ") + name + ("" if ok else f"\nexit code {r.returncode}\n{output}"), flush=True)
+
+    check("the command is installed", re.compile("was successfully installed"), "dotnet", "tool", "install", "Boule.Cli", "--version", VERSION, "--tool-path", root / "bin")
+    boule = shutil.which("boule", path=str(root / "bin"))  # boule.exe or boule.cmd on Windows
+    if boule:
+        check("  runs a program", f'["{VERSION}",["a b","c"]]\n', boule, "tool.rb", "a b", "c")
+        check("  the standard library, files and processes", '["a", "b"]\n"ca978112"\n{"a" => [1, 2]}\n"text"\ntrue\n14\n', boule, "std.rb")
+        check("  makes a gem", re.compile("Successfully built RubyGem"), boule, "gem", "build", "hey.gemspec", within="gem")
+        check("  installs it", re.compile("1 gem installed"), boule, "gem", "install", "--local", "hey-1.gem", within="gem")
+        check("  and finds it", "hey\n", boule, "-r", "hey", "-e", "puts HEY")
+        check("  has Bundler", re.compile(r"\d+\.\d+\.\d+"), boule, "bundle", "--version")
+        check("  compiles to a DLL", "", boule, "build", "tool.rb", "-o", "tool.dll")
+        check("  and runs it", f'["{VERSION}",[]]\n', boule, "tool.dll")
+    else:
+        failed += 1
+        print("FAIL there is no boule in", [f.name for f in (root / "bin").glob("*")])
+    check("C# uses a Ruby project and RubyEngine", "Hello, Ada 55\n", "dotnet", "run", "--project", "app")
+
+sys.exit(1 if failed else 0)

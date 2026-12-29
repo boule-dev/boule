@@ -168,6 +168,8 @@ python3 test/gems/run.py                          # boule gem and boule bundle, 
 python3 test/gems/list.py                         # how the build unpacks the gems of the standard library
 ```
 
+On GitHub, [tests.yml](.github/workflows/tests.yml) runs the differential tests and `test/hosting` for each pull request.
+
 New differential snippets go in a file for their subject in `test/differential/cases/`, such as `range.txt`, not at the end of `cases.txt`.
 
 .NET interop has its own tests, which need no reference Ruby:
@@ -183,7 +185,8 @@ python3 test/cli/build.py                          # programs that `boule build`
 python3 test/examples/run.py                      # runs examples/ and compares the output
 eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally. For all platforms: eng/build-native.sh && eng/pack.sh all
 eng/pack-command.sh                               # the command as a package for `dotnet tool install`, which packages.py then tests, too
-# .github/workflows/packages.yml does these three for all platforms on GitHub. It can publish them to nuget.org, but only if it is told the version
+python3 test/library/packages_smoke.py             # a small test of the packages that also runs on Windows
+# .github/workflows/packages.yml does these four for all platforms on GitHub. It can publish them to nuget.org, but only if it is told the version
 python3 test/ffi/run.py                           # calls C libraries; --spec also runs the specs of the ffi gem
 python3 test/compat/run.py                        # DLLs that earlier versions of Boule made
 python3 test/cache/run.py                         # the compile cache

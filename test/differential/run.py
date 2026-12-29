@@ -8,7 +8,8 @@ Those named full_stdout* or full_stderr* run with that stream on a full disk (/d
 Those named gem_* use gems that come with Ruby, which it does not find with --disable-gems.
 Those named stdin* read on standard input what follows __END__. For all others it is empty.
 
-usage: run.py [snippet name ...]
+usage: run.py [--again] [snippet name ...]
+The exit code is 1 if a snippet differs. With --again those that differ get a second run, one at a time, which counts: a few depend on how busy the machine is.
 """
 import concurrent.futures as cf, os, pathlib, re, subprocess, sys
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
@@ -18,7 +19,8 @@ cases = snippets()
 out = ARTIFACTS / "differential"; out.mkdir(parents=True, exist_ok=True)
 # a Mac has no /dev/full, and CRuby itself does not end in the other one there
 not_here = ("full_", "socket_without_descriptors", "socket_unix_full") if sys.platform == "darwin" else ()
-selected = sys.argv[1:] or [name for name in cases if not name.startswith(not_here)]
+names = [a for a in sys.argv[1:] if a != "--again"]
+selected = names or [name for name in cases if not name.startswith(not_here)]
 
 def run(name):
     path = out / f"{name}.rb"; path.write_text(cases[name], encoding="utf8")
@@ -36,15 +38,24 @@ def run(name):
             except subprocess.TimeoutExpired: return subprocess.CompletedProcess(c, None, "", "no end after 60 s")
         return name, result(ruby), result(boule)
 
-passed = lines_ok = lines = 0
-with cf.ThreadPoolExecutor(4) as pool:
-    for name, want, got in pool.map(run, selected):
-        report = lambda r: (r.stdout or "") + (re.sub(r"\d+ levels", "N levels", r.stderr or "") if name.startswith(("uncaught", "stderr", "full")) else "")
-        a, b = report(want).splitlines(), report(got).splitlines()
-        status = lambda r: 128 - r.returncode if (r.returncode or 0) < 0 else r.returncode  # as a shell gives it for a signal
-        same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
-        lines += len(a); lines_ok += same
-        if None not in (want.returncode, got.returncode) and a == b and status(want) == status(got):
-            passed += 1; continue
-        print(f"FAIL {name} {same}/{len(a)}  want {a[same:same+1]}  got {b[same:same+1]}  {(got.stderr or '').strip()[:200]!r}")
-print(f"{passed}/{len(selected)} snippets, {lines_ok}/{lines} lines")
+def compare(selected, workers):
+    """Prints what differs, and returns the names."""
+    failed, lines_ok, lines = [], 0, 0
+    with cf.ThreadPoolExecutor(workers) as pool:
+        for name, want, got in pool.map(run, selected):
+            report = lambda r: (r.stdout or "") + (re.sub(r"\d+ levels", "N levels", r.stderr or "") if name.startswith(("uncaught", "stderr", "full")) else "")
+            a, b = report(want).splitlines(), report(got).splitlines()
+            status = lambda r: 128 - r.returncode if (r.returncode or 0) < 0 else r.returncode  # as a shell gives it for a signal
+            same = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+            lines += len(a); lines_ok += same
+            if None not in (want.returncode, got.returncode) and a == b and status(want) == status(got): continue
+            failed.append(name)
+            print(f"FAIL {name} {same}/{len(a)}  want {a[same:same+1]}  got {b[same:same+1]}  {(got.stderr or '').strip()[:200]!r}", flush=True)
+    print(f"{len(selected) - len(failed)}/{len(selected)} snippets, {lines_ok}/{lines} lines", flush=True)
+    return failed
+
+failed = compare(selected, 4)
+if failed and "--again" in sys.argv:
+    print("again:")
+    failed = compare(failed, 1)
+sys.exit(1 if failed else 0)

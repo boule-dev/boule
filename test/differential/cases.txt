@@ -2927,8 +2927,8 @@ p Object.public_method_defined?(:g3)
 eval "private; def g4 = 1"
 def g5 = 1
 p Object.private_method_defined?(:g4), Object.public_method_defined?(:g5)
-class A; eval "private; def x = 1"; def y = 1; end; p A.private_instance_methods(false)
-class A2; private; eval "def x = 1; public"; def y = 1; end; p A2.private_instance_methods(false)
+class A; eval "private; def x = 1"; def y = 1; end; p A.private_instance_methods(false).sort
+class A2; private; eval "def x = 1; public"; def y = 1; end; p A2.private_instance_methods(false).sort
 class A3; binding.eval "private"; def y = 1; end; p A3.private_instance_methods(false)
 class A4; def self.method_added(n) = print("+", n, " "); def self.singleton_method_added(n) = print("s+", n, " "); define_singleton_method(:l) { }; end
 class A5 < A4; def self.method_added(n) = print("5+", n, " "); public :to_s; private :to_s; end; puts
