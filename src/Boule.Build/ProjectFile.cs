@@ -80,7 +80,10 @@ sealed class ProjectFile
         if (!isProgram && errors.Count == 0)
             errors.Add(new(path, 0, 0, $"`boule build` makes programs, and this project is a library. Set <OutputType>Exe</OutputType> in a PropertyGroup for a program. {UseDotnet}"));
         if (findRubyFiles)
-            RubyFiles.AddRange(Find("**/*.rb", project).Where(f => !notByDefault.Any(p => Matches(p, f))).Where(IsRegular));
+        {
+            var others = FilesOfPrograms();
+            RubyFiles.AddRange(Find("**/*.rb", project).Where(f => !notByDefault.Any(p => Matches(p, f)) && !others.Contains(f)).Where(IsRegular));
+        }
         foreach (var group in project.Elements().Where(e => Is(e, "ItemGroup")))
         {
             OnlyAttributes(group);
@@ -411,6 +414,29 @@ sealed class ProjectFile
             patterns[pattern] = regex = new($@"\A{text}\z", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.Singleline);
         }
         return regex.IsMatch(file);
+    }
+
+    /// <summary>
+    /// The files of programs that were built into other directories of the project: Boule's own Ruby files, the gems, and what `boule build` has listed.
+    /// Others in there are the user's. Boule.Sdk has the same in the target LeaveOutPrograms.
+    /// </summary>
+    HashSet<string> FilesOfPrograms()
+    {
+        const string marker = "boule.rubylib.dll", home = "vendor/boule/";
+        var found = new HashSet<string>(Names);
+        foreach (var program in all.Value.Where(f => f == marker || f.EndsWith("/" + marker, StringComparison.Ordinal)))
+        {
+            var directory = program[..^marker.Length];
+            found.UnionWith(all.Value.Where(f => f.StartsWith(directory + "rubylib/", StringComparison.Ordinal) || f.StartsWith(directory + home + "gems/", StringComparison.Ordinal) || f == directory + "prelude.rb"));
+            if (directory != home && !directory.EndsWith("/" + home, StringComparison.Ordinal))
+                continue;
+            found.UnionWith(all.Value.Where(f => f.StartsWith(directory + "gems/", StringComparison.Ordinal)));
+            var top = directory[..^home.Length];
+            // the project itself is not a program that was built there
+            if (top != "" && File.Exists(Root + directory + ProgramBuilder.ListFile))
+                found.UnionWith(File.ReadAllLines(Root + directory + ProgramBuilder.ListFile).Select(f => top + f.Replace('\\', '/')));
+        }
+        return found;
     }
 
     List<string> FindFiles()

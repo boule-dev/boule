@@ -19,6 +19,6 @@
   </PropertyGroup>
   <ItemGroup Condition="'$(EnableDefaultRubyItems)' == 'true'">
     <!-- here and not in Sdk.targets, so that the project can Remove some. vendor/bundle is where Bundler installs gems for a single project. bundled/gems is in a program that was published into a directory of the project -->
-    <RubyCompile Include="**/*.rb" Exclude="vendor/bundle/**;**/bundled/gems/**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+    <RubyCompile Include="**/*.rb" Exclude="vendor/bundle/**;**/bundled/gems/**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" BouleDefault="true" />
   </ItemGroup>
 </Project>

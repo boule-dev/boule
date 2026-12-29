@@ -284,11 +284,28 @@ static class Program
 
     static int Build(string source, string output)
     {
+        if (!File.Exists(source))
+        {
+            Console.Error.WriteLine($"boule build: there is no file {source}");
+            return 1;
+        }
+        if (Path.GetFileNameWithoutExtension(output).Length == 0) // such as "directory/"
+        {
+            var directory = Directory.Exists(output) || Path.EndsInDirectorySeparator(output) ? output : Path.GetDirectoryName(output) ?? "";
+            var example = Path.Combine(directory, Path.GetFileNameWithoutExtension(source) + ".dll");
+            Console.Error.WriteLine($"boule build: name the file to write after -o, such as {example}");
+            return 1;
+        }
         Bootstrap.Boot();
         Bootstrap.LoadPrelude();
         try
         {
             return BuildFile(source, source, output, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Console.Error.WriteLine("boule build: " + e.Message);
+            return 1;
         }
         catch (NotSupportedException)
         {
@@ -456,7 +473,7 @@ static class Program
             pdb,
             data: program.Data >= 0 ? text[program.Data..] : null
         );
-        File.WriteAllBytes(output, bytes.ToArray());
+        Compiler.WriteOutput(output, bytes.ToArray());
         return 0;
     }
 

@@ -413,7 +413,14 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
         check("    has a gem with a C extension", r.stdout + r.stderr == "Array[Integer]\n", r.stdout + r.stderr)
     # without a Gemfile the gems that come with Boule are inside, too, also one with a C extension
     write("whole/Whole.rbproj", FILES["tool/Tool.rbproj"].split("<ItemGroup>")[0] + '<ItemGroup><RubyEntry Include="types.rb" /></ItemGroup></Project>')
-    write("whole/types.rb", 'require "rbs"\nputs RBS::Parser.parse_type("Array[Integer]")\n')
+    # programs that `boule build` and `dotnet publish` have written into the project are left out, but not the user's files there
+    wrong = ["a/vendor/boule/rubylib/x.rb", "a/vendor/boule/gems/gems/x-1/lib/x.rb", "a/vendor/boule/prelude.rb", "a/data/x.rb", "b/rubylib/x.rb", "b/prelude.rb", "b/vendor/boule/gems/gems/x-1/lib/x.rb"]
+    write("whole/Whole.rbproj", (root / "whole/Whole.rbproj").read_text().replace('<RubyEntry Include="types.rb" />', '<RubyEntry Include="types.rb" /><RubyCompile Include="b/rubylib/named.rb" />'))
+    for file in wrong:
+        write(f"whole/{file}", "def (\n")
+    for file, text in {"a/vendor/boule/files.txt": "a\ndata/x.rb\n", "a/vendor/boule/boule.rubylib.dll": "", "b/boule.rubylib.dll": "", "a/mine.rb": "", "b/mine.rb": "", "c/rubylib/mine.rb": "", "b/rubylib/named.rb": ""}.items():
+        write(f"whole/{file}", text)
+    write("whole/types.rb", 'require_relative "a/mine"\nrequire_relative "b/mine"\nrequire_relative "c/rubylib/mine"\nrequire_relative "b/rubylib/named"\nrequire "rbs"\nputs RBS::Parser.parse_type("Array[Integer]")\n')
     code, output = dotnet("publish", "whole", "-o", "whole-alone", *alone)
     check("  a single file with Boule's own gems", code == 0, output)
     if code == 0:

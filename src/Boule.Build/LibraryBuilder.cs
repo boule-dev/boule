@@ -88,13 +88,17 @@ public sealed class LibraryBuilder
             notes.ForEach(log.WriteLine);
             if (errors.Count == 0)
             {
-                File.WriteAllBytes(Output, bytes);
+                Compiler.WriteOutput(Output, bytes);
                 return true;
             }
         }
         catch (BuildError e)
         {
             errors.Add(e);
+        }
+        catch (IOException e)
+        {
+            errors.Add(new(null, 0, 0, e.Message));
         }
         errors.ForEach(e => log.WriteLine(e));
         return false;
@@ -224,7 +228,7 @@ public sealed class LibraryBuilder
         resources.Add((LibraryContents.ResourceName, contents.Write()));
         if (Entries.Any(e => e.AllowDaemon))
             resources.Add((LibraryContents.Daemons, Encoding.UTF8.GetBytes(string.Join('\n', contents.Entries.Where((_, i) => Entries[i].AllowDaemon).Select(e => e.Launcher)))));
-        var assembly = types.Emit(new AssemblyName(name) { Version = System.Version.Parse(Version) }, exports, Entries.Count > 0, out var main);
+        var assembly = types.Emit(new AssemblyName { Name = name, Version = System.Version.Parse(Version) }, exports, Entries.Count > 0, out var main);
         return Write(assembly, context, resources, main);
     }
 

@@ -691,7 +691,8 @@ in `Gem.path`: `gems/csv-3.3.5/lib`, and `specifications` from the repository. B
 - `binding.irb` works under Bundler without `irb` in the Gemfile, as in CRuby: `Gem.__force_activate` adds it and what it needs to the bundle. A program that was built with a Gemfile does not have it, and says so.
 - `rubygems/bin` has their programs, for `boule irb`, `boule -S` and `bundle exec`.
 - A published program has them in its directory, unless it has a `Gemfile`: its gems are copied from here to `vendor/boule/gems` like any others, and the rest would only be in the way (`ProgramBuilder`, `FindBundledGems` in
-  `src/Boule.Sdk/Sdk/Boule.targets`). A library and a C# program keep them. So that the next build of a project does not take them for its own files, `bundled/gems` is left out of `RubyCompile`.
+  `src/Boule.Sdk/Sdk/Boule.targets`). A library and a C# program keep them. So that the next build of a project does not take them for its own files, `bundled/gems` is left out of `RubyCompile`,
+  and the target `LeaveOutPrograms` (`FilesOfPrograms` in `ProjectFile.cs`) leaves out the other Ruby files of such a program, which it knows by its `boule.rubylib.dll`.
 
 To update a gem, change its version and `sha256`, build, and run `eng/default-gems.rb`. The C# for a gem can depend on the version: `BigDecimal.cs` and `lib/bigdecimal.so.rb` name the one in the list, and
 the version of `prism` is also in `eng/build-prism.sh`.

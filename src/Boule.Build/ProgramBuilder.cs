@@ -14,7 +14,7 @@ public sealed class ProgramBuilder
     const string Home = "vendor/boule";
 
     /// <summary>In Home: what a build has written, so that the next one can delete it, and nothing else.</summary>
-    const string ListFile = "files.txt";
+    public const string ListFile = "files.txt";
 
     // parts of Boule that only build, or run the commands gem and bundle. The package for the .NET SDK does not have them either
     static readonly string[] OnlyForBoule = ["Boule.Build", "System.Reflection.MetadataLoadContext"];
@@ -120,6 +120,8 @@ public sealed class ProgramBuilder
         var root = Path.TrimEndingDirectorySeparator(project.Root);
         if (root == Output || root.StartsWith(Path.TrimEndingDirectorySeparator(Output) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             throw new BuildError(null, 0, 0, $"{Output} has the project in it. Name another directory for the program with -o");
+        if (Verneuil.Compiler.FileAbove(Output) is { } above)
+            throw new BuildError(null, 0, 0, $"cannot write {Output}: {above} is a file, not a directory");
         if (File.Exists(Output))
             throw new BuildError(null, 0, 0, $"{Output} is a file. Name a directory for the program with -o");
         if (Directory.Exists(Output) && Directory.EnumerateFileSystemEntries(Output).Any() && !File.Exists(Path.Combine(Output, Home, ListFile)))

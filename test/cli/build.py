@@ -207,6 +207,8 @@ def kept(directory):
         code, out, err = run(BOULE, "build", cwd=project)
         check("  also when deleting", code == 0 and files_of(project / "shared") == {"a", "sub/b"} and (project / "out/d").is_symlink(), code, out, err)
         (project / "out/d").unlink()
+    code, out, err = run(BOULE, "build", "-o", "main.rb/x", cwd=project)
+    check("a file where a directory of the output should be", code == 1 and err.endswith("main.rb is a file, not a directory\n") and err.count("\n") == 1, code, out, err)
     # a build that was interrupted while it wrote
     write(project, {"X.rbproj": PLAIN, "out/vendor/boule/new/x": ""})
     code, out, err = run(BOULE, "build", cwd=project)
@@ -248,6 +250,29 @@ Gem::Specification.new { |s| s.name = "dishes"; s.version = "1.0"; s.require_pat
     check("  and it works", run(project / f"out/main{EXE}", cwd=project)[1] == "1\n")
 
 
+def older(directory):
+    """A program that was built into another directory of the project is not a part of the next one, but the user's files there are."""
+    lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    csv (3.3.5)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  csv\n"
+    data = PLAIN.replace("</Project>", '<ItemGroup><Content Include="data/**" /></ItemGroup></Project>')
+    project = write(directory, {"main.rb": 'p Dir["**/*.rb", base: __dir__].reject { it.start_with?("vendor/") }.sort\n', "data/x.rb": "", "X.rbproj": data, "Gemfile": "gem 'csv'\n", "Gemfile.lock": lock})
+    run(BOULE, "build", "-o", "first", cwd=project)
+    # as `dotnet publish` does it
+    write(project, {"second/boule.rubylib.dll": "", "second/rubylib/json.rb": "def (\n", "second/prelude.rb": "def (\n", "second/vendor/boule/gems/gems/x-1/lib/x.rb": "def (\n"})
+    write(project, {"first/mine.rb": "", "second/mine.rb": "", "third/rubylib/mine.rb": "", "third/prelude.rb": ""})
+    code, out, err = run(BOULE, "build", cwd=project)
+    check("a project with older programs in it", code == 0, code, out, err)
+    listed = run(project / f"out/main{EXE}", cwd=directory)[1]
+    want = ["data/x.rb", "first/mine.rb", "main.rb", "second/mine.rb", "third/prelude.rb", "third/rubylib/mine.rb"]
+    check("  only has its own files", listed == "[" + ", ".join(f'"{x}"' for x in want) + "]\n", listed)
+
+
+def names(directory):
+    """Characters that mean something in the name of an assembly"""
+    project = write(directory, {"main.rb": "require_relative \"it's, a=b/m\"\n", "it's, a=b/m.rb": "p __FILE__\n", "X.rbproj": PLAIN})
+    code, out, err = run(BOULE, "build", cwd=project)
+    check("a directory with a comma and a quote in its name", code == 0 and run(project / f"out/main{EXE}", cwd=directory)[1].endswith("it's, a=b/m.rb\"\n"), code, out, err)
+
+
 def own_gems(directory):
     """Gems that come with Boule are there once: all without a Gemfile, otherwise those that it names."""
     main = """
@@ -287,7 +312,7 @@ p Gem.path == ARGV, OTHER, CSV.parse("3")
 
 if not BOULE.exists():
     sys.exit(f"{BOULE} is missing. README.md says how to publish it")
-for test in (tool, places, kept, data, copies, own_gems):
+for test in (tool, places, kept, data, copies, older, names, own_gems):
     with tempfile.TemporaryDirectory() as made:
         test(pathlib.Path(made).resolve())
 
