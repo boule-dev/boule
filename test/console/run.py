@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Runs snippets in a terminal of their own, on Boule and on the reference Ruby, and compares what the terminal shows, the modes in which
-it is left and the exit status. Not for Windows.
+it is left and the exit status. Not for Windows, which has windows.py.
 
 usage: run.py [name ...]
 

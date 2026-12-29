@@ -11,7 +11,7 @@ sealed class ConsoleModeObj(RClass c) : RObject(c)
 }
 
 /// <summary>What io/console needs from the system. The rest is in lib/io/console.so.rb.</summary>
-static class Console
+static partial class Console
 {
     [DllImport("libc", EntryPoint = "write", SetLastError = true)]
     static extern nint UnixWrite(int file, ref byte from, nint count);
@@ -20,8 +20,6 @@ static class Console
     /// <param name="writes">Whether to take the one for writing, if the IO has two.</param>
     static int Call(Value io, bool writes, Func<int, int> use)
     {
-        if (OperatingSystem.IsWindows())
-            throw NotHere("io/console");
         var file = OpenFileOf(io);
         try
         {
@@ -42,10 +40,24 @@ static class Console
 
     static readonly ulong allEcho = Terminal.Echo | Terminal.EchoErase | Terminal.EchoKill | Terminal.EchoNewline;
 
-    static void SetEcho(ref Terminal.Mode mode, bool on) => mode.Local = on ? mode.Local | allEcho : mode.Local & ~allEcho;
+    static void SetEcho(ref Terminal.Mode mode, bool on)
+    {
+        if (OperatingSystem.IsWindows())
+            mode.Console = on ? mode.Console | WindowsConsole.Echo : mode.Console & ~WindowsConsole.Echo;
+        else
+            mode.Local = on ? mode.Local | allEcho : mode.Local & ~allEcho;
+    }
+
+    static bool Echoes(Terminal.Mode mode) =>
+        OperatingSystem.IsWindows() ? (mode.Console & WindowsConsole.Echo) != 0 : (mode.Local & (Terminal.Echo | Terminal.EchoNewline)) != 0;
 
     static void SetCooked(ref Terminal.Mode mode)
     {
+        if (OperatingSystem.IsWindows())
+        {
+            mode.Console |= WindowsConsole.Echo | WindowsConsole.Lines | WindowsConsole.Signals;
+            return;
+        }
         mode.Input |= Terminal.BreakInterrupts | Terminal.Strip | Terminal.ReturnIsNewline | Terminal.StartStop;
         mode.Output |= Terminal.Process;
         mode.Local |= allEcho | Terminal.Lines | Terminal.Signals | Terminal.Extended;
@@ -57,6 +69,11 @@ static class Console
             tenths = time.IsNil ? null : ToInt(Send(time, "*", 10));
         if (!signals.IsNil && signals.O != TrueO && Truthy(signals))
             throw Err(CArgumentError, "true or false expected as intr: " + ToS(signals));
+        if (OperatingSystem.IsWindows())
+        {
+            mode.Console = 0; // there is nothing for the rest
+            return;
+        }
         Terminal.MakeRaw(ref mode);
         mode.Local &= ~(Terminal.EchoErase | Terminal.EchoKill);
         if (min >= 0)
@@ -109,7 +126,7 @@ static class Console
             return s;
         });
         D1(c, "__byte", (s, a) => ToInt(a) is >= 0 and < 255 and var n ? (long)n : 255L);
-        D0(c, "__echo?", s => (M(s).Mode.Local & (Terminal.Echo | Terminal.EchoNewline)) != 0);
+        D0(c, "__echo?", s => Echoes(M(s).Mode));
 
         var io = CIO;
         D0(io, "console_mode", s =>
@@ -138,6 +155,58 @@ static class Console
         });
         D0(io, "__two_descriptors?", s => OpenFileOf(s) is var file && file.Inner != file.Sink);
 
+        if (OperatingSystem.IsWindows())
+            DefineForWindows();
+        else
+            DefineForUnix();
+        // numbers as they are written into the control sequences: 32 bits, the first ones without a sign
+        D1(io, "__position", (s, a) => (long)(int)(ToUInt(a) + 1));
+        D1(io, "__distance", (s, a) => (long)ToInt(a));
+
+        // what is not an IO, but like one: a StringIO
+        var readable = StringIO.Generic("generic_readable");
+        DN(readable, "getch", (s, b, a) => Send(s, "getc", a));
+        DA(readable, "getpass", 0, 1, (s, b, a) =>
+        {
+            if (a.Length > 0 && !a[0].IsNil)
+                Send(s, "write", CheckPrompt(a[0]));
+            if (Responds(s, "flush"))
+                Send(s, "flush");
+            Value line;
+            try
+            {
+                line = Send(s, "gets");
+            }
+            finally
+            {
+                Send(s, "write", V("\n"));
+            }
+            if (!line.IsNil)
+                Send(line, "chomp!", V("\n"));
+            return line;
+        });
+
+        var own = Sing((RClass)((RClass)CObject.K["Boule"].O).K["OwnConsole"].O);
+        D1(own, "check_prompt", (s, a) => CheckPrompt(a));
+        // for lib/boule/newer_console.rb: what Ruby code cannot do
+        D0(own, "become_newer", s =>
+        {
+            c.Name = "IO::Console::Mode";
+            if (!OperatingSystem.IsWindows())
+                OnlyOnWindows("console_input_events");
+            return Nil;
+        });
+    }
+
+    static void OnlyOnWindows(string name)
+    {
+        DN(CIO, name, (s, b, a) => throw NotHere(name));
+        CIO.M[name].Unimplemented = true;
+    }
+
+    static void DefineForUnix()
+    {
+        var io = CIO;
         D0(io, "winsize", s =>
         {
             Terminal.Size size = default;
@@ -183,48 +252,7 @@ static class Console
             Check(s, false, file => Terminal.NameOf(file, out name));
             return Frozen(new RString(name) { Enc = REnc.Ascii });
         });
-        // numbers as they are written into the control sequences: 32 bits, the first ones without a sign
-        D1(io, "__position", (s, a) => (long)(int)(ToUInt(a) + 1));
-        D1(io, "__distance", (s, a) => (long)ToInt(a));
-
-        // what is not an IO, but like one: a StringIO
-        var readable = StringIO.Generic("generic_readable");
-        DN(readable, "getch", (s, b, a) => Send(s, "getc", a));
-        DA(readable, "getpass", 0, 1, (s, b, a) =>
-        {
-            if (a.Length > 0 && !a[0].IsNil)
-                Send(s, "write", CheckPrompt(a[0]));
-            if (Responds(s, "flush"))
-                Send(s, "flush");
-            Value line;
-            try
-            {
-                line = Send(s, "gets");
-            }
-            finally
-            {
-                Send(s, "write", V("\n"));
-            }
-            if (!line.IsNil)
-                Send(line, "chomp!", V("\n"));
-            return line;
-        });
-        void OnlyOnWindows(string name)
-        {
-            DN(io, name, (s, b, a) => throw NotHere(name));
-            io.M[name].Unimplemented = true;
-        }
         OnlyOnWindows("pressed?");
         OnlyOnWindows("check_winsize_changed");
-
-        var own = Sing((RClass)((RClass)CObject.K["Boule"].O).K["OwnConsole"].O);
-        D1(own, "check_prompt", (s, a) => CheckPrompt(a));
-        // for lib/boule/newer_console.rb: what Ruby code cannot do
-        D0(own, "become_newer", s =>
-        {
-            c.Name = "IO::Console::Mode";
-            OnlyOnWindows("console_input_events");
-            return Nil;
-        });
     }
 }

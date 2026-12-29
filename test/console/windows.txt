@@ -1,0 +1,226 @@
+### screen_facts
+c = IO.console
+p c.winsize, $stdout.winsize, ($stdin.winsize rescue $!.class), c.ttyname, $stdin.ttyname, $stdin.tty?, $stdout.tty?, c.class
+p c.cursor, c.echo?, c.console_mode.class
+p $stdout.external_encoding, Encoding.default_external, Encoding.find("locale")
+p IO.console.equal?(c), IO.console(:close), c.closed?
+### text
+puts "é ü ß ñ", "中文 日本語", "a\tb", "long " * 40, "Grüße".encode("CP1252")
+print "x\ry\n"
+$stderr.puts "to stderr: ä"
+$stdout.write("one\n", "two\n")
+$stdout << "\e[31mred\e[0m plain\n"
+### gets
+#> "Name: ", "Anna\r"
+#> "again: ", "abc{LEFT}{LEFT}X\r"
+#> "third: ", "ab\b\bcd\r"
+print "Name: "
+p gets
+print "again: "
+p $stdin.gets
+print "third: "
+p $stdin.readline(chomp: true)
+### gets_unicode
+#> "> ", "Grüße äöü\r"
+#> "2> ", "é\r"
+print "> "
+s = $stdin.gets
+p s.chomp.codepoints, s.valid_encoding?
+print "2> "
+s = $stdin.readpartial(100)
+p s.end_with?("\n")
+### end_of_file
+#> "> ", "ab\r"
+#> "2> ", "\u001a\r"
+print "> "
+p $stdin.gets
+print "2> "
+p $stdin.gets
+### read_all
+#> "> ", "one\rtwo\r\u001a\r"
+print "> "
+p $stdin.read
+### getc
+#> "> ", "xyz\r"
+print "> "
+p $stdin.getc, $stdin.getbyte, $stdin.readchar, $stdin.getc
+### getch
+#> "> ", "a"
+#> "2> ", "é"
+#> "3> ", "{UP}"
+#> "4> ", "\r"
+#> "5> ", "\u0003"
+#> "6> ", "{F1}"
+#> "7> ", "中"
+7.times { |i| print i == 0 ? "> " : "#{i + 1}> "; c = $stdin.getch; p c, c.encoding, c.bytes }
+### getch_console
+#> "> ", "q"
+print "> "
+p IO.console.getch
+### getch_options
+#> "> ", "q"
+p $stdin.getch(intr: true, time: 0.2) rescue p $!
+print "> "
+p $stdin.getch(intr: true)
+### raw
+#> "> ", "a"
+#> "2> ", "bcd"
+print "> "
+r = $stdin.raw { |io| p io.equal?($stdin), io.echo?; io.readpartial(10) }
+p r
+print "2> "
+p $stdin.raw { |io| sleep 0.4; [io.getc, io.readpartial(1), io.getbyte] }
+p $stdin.echo?
+### raw_keys
+#> "> ", "\r"
+#> "2> ", "\u0003"
+#> "3> ", "\b"
+3.times { |i| print i == 0 ? "> " : "#{i + 1}> "; p $stdin.raw { |io| io.readpartial(10) } }
+### raw_bang
+c = IO.console
+p c.raw!.equal?(c), c.echo?
+print "ab\ncd"
+c.cooked!
+print "\nef\n"
+p c.echo?
+c.cooked { p c.echo? }
+### raw_stays
+IO.console.raw!
+### noecho
+#> "> ", "secret\r"
+print "> "
+p $stdin.noecho { |io| io.gets }
+p $stdin.echo?, ($stdin.echo = false), $stdin.echo?
+### getpass
+#> "PW: ", "geheim\r"
+#> "Again: ", "abc\bd\r"
+p IO.console.getpass("PW: ")
+p $stdin.getpass("Again: ")
+p IO.console.echo?
+### console_mode
+c = IO.console
+m = c.console_mode
+p m.frozen?, m.inspect == c.console_mode.inspect
+n = m.dup
+n.echo = false
+c.console_mode = n
+p c.echo?
+c.console_mode = m
+p c.echo?
+p c.console_mode.raw.class
+### cursor
+c = $stdout
+print "abc"
+p c.cursor
+c.cursor = [5, 10]
+print "at 5,10"
+c.goto(7, 2)
+print "at 7,2"
+c.goto_column(20)
+print "col 20"
+c.cursor_up(2); print "up"
+c.cursor_down(4); print "down"
+c.cursor_left(10); print "left"
+c.cursor_right(10); print "right"
+c.goto(20, 0)
+p(error { c.goto(200, 300) }, error { c.cursor = [1, 2, 3] }, error { c.cursor_up(-1) })
+### erase
+c = $stdout
+5.times { |i| puts "line #{i} " + "x" * 30 }
+c.goto(1, 10); c.erase_line(0)
+c.goto(2, 10); c.erase_line(1)
+c.goto(3, 10); c.erase_line(2)
+c.goto(10, 0)
+p(error { c.erase_line(3) }, error { c.erase_screen(9) }, error { c.erase_line(nil) })
+### erase_screen
+c = $stdout
+10.times { |i| puts "line #{i} " + "x" * 30 }
+c.goto(3, 10); c.erase_screen(1)
+c.goto(7, 10); c.erase_screen(0)
+### clear_screen
+puts "a", "b"
+p $stdout.clear_screen.class
+### scroll
+10.times { |i| puts "line #{i}" }
+$stdout.scroll_forward(2)
+print "x"
+$stdout.scroll_backward(1)
+print "y"
+### many_lines
+60.times { |i| puts "line #{i}" }
+p $stdout.cursor
+### winsize
+c = IO.console
+c.winsize = [20, 60]
+p c.winsize
+c.winsize = [25, 80]
+p c.winsize
+p(error { c.winsize = [0, 0] }, error { c.winsize = [1] }, error { c.winsize = ["a", 1] })
+### pressed
+p $stdin.pressed?("SHIFT"), $stdin.pressed?(:f1), $stdin.pressed?(65)
+p(($stdin.pressed?("nothing") rescue $!), ($stdin.pressed?(1.5) rescue $!))
+### flush_beep
+c = IO.console
+p c.iflush.class, c.oflush.class, c.ioflush.class, c.beep.class
+### iflush
+#> "> ", "typed"
+print "> "
+sleep 0.6
+p $stdin.wait_readable(0.1).nil?
+$stdin.iflush
+p $stdin.wait_readable(0.1).nil?
+p $stdin.getch, $stdin.wait_readable(0.1).nil?
+### waiting
+#> "> ", "k"
+p $stdin.wait_readable(0), IO.select([$stdin], nil, nil, 0.1)
+print "> "
+p IO.select([$stdin], nil, nil, 5)&.first&.first.equal?($stdin)
+p $stdin.getch
+### gets_twice
+#> "> ", "ab\r"
+print "> "
+p $stdin.gets
+### interrupt_gets
+#> "> ", "{BREAK}"
+print "> "
+begin
+  $stdin.gets
+rescue Interrupt
+  p $!
+end
+puts "after"
+### interrupt_sleep
+#> "> ", "{BREAK}"
+#> "2> ", "{BREAK}"
+trap(:INT) { puts "trapped" }
+print "> "
+p sleep(1).class
+trap(:INT, "DEFAULT")
+print "2> "
+sleep 5
+### threads
+#> "> ", "name\r"
+t = Thread.new { 3.times.map { sleep 0.05 } }
+print "> "
+r = gets
+p r, t.value.size
+### child
+#> "> ", "typed\r"
+system("echo from cmd")
+print "> "
+system("set /p X= & call echo got %^X%")
+p $?.exitstatus
+p IO.popen("echo hi", &:read)
+### console_methods
+p (IO.instance_methods(false) - IO.instance_methods(false).grep(/^__/)).grep(/winsize|cursor|raw|cook|echo|getch|getpass|beep|erase|scroll|goto|flush|press|console|clear|tty/).sort
+p IO.singleton_methods(false).grep(/console/).sort, IO::ConsoleMode.instance_methods(false).sort
+### reopen_con
+File.open("CON", "w") { |f| f.puts "to con" }
+File.open("CONOUT$", "w") { |f| f.puts "to conout" }
+### other_encodings
+#> "> ", "中"
+puts "\u4e2d".encode("Big5").valid_encoding?
+Encoding.default_external = "IBM437"
+print "> "
+key = $stdin.getch
+p key.encoding, key.unpack("U*")
