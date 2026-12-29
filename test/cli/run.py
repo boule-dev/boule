@@ -19,6 +19,8 @@ FILES = {
     "bad.rb": "def (\n",
     "level.rb": "#!ruby -w --enable=frozen-string-literal\np $VERBOSE, Warning[:deprecated], 'a'.frozen?\n",
     "option.rb": "#!ruby -Z\n",
+    "data_dll.rb": "BEGIN { p DATA.lineno }\nplace = DATA.pos\np DATA.gets, DATA.lineno, DATA.pos - place, DATA.eof?, DATA.read, DATA.eof?, (DATA.write('x') rescue $!.class)\n"
+        "DATA.pos = place\np DATA.each_line(chomp: true).to_a, DATA.external_encoding\n__END__\nfirst é\n__END__\n\nlast",
     "heredoc.rb": "x = <<A\n__END__\nA\np x, gets\n__END__\nr1\n",
     "skip.rb": "don't\n__END__\n#!ruby\np gets\n__END__\nr1\n",
     "rest.rb": "p gets, $stdin.read\n__END__\nr1\nr2\n",
@@ -225,6 +227,27 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if (want := run(ruby, "error_dll.rb", folder)) != (got := run(boule, "error_dll.dll", folder)):
         failed += 1
         print(f"FAIL error_dll.rb from a DLL\n  want {want}\n  got  {got}")
+    # beside its source, and without it
+    want = run(ruby, "data_dll.rb", folder)
+    run(boule, "build data_dll.rb -o data_dll.dll", folder)
+    for place in "beside", "without":
+        if want != (got := run(boule, "data_dll.dll", folder)):
+            failed += 1
+            print(f"FAIL data_dll.rb from a DLL {place} its source\n  want {want}\n  got  {got}")
+        (folder / "data_dll.rb").unlink(missing_ok=True)
+    # a DLL that was moved finds what is next to it, also through a link, before what its source would find
+    for name, text in {"src/moved.rb": "require_relative 'parts/a'\nrequire_relative 'only'\nFiber.new { require_relative 'parts/b.rb' }.resume\np __FILE__\n"
+                       "begin; require_relative 'none'; rescue LoadError; puts $!.message; end\n",
+                       "src/parts/a.rb": "p :old\n", "src/only.rb": "p :only_there\n", "app/parts/a.rb": "p :a\nrequire_relative 'c'\n", "app/parts/b.rb": "p :b\n", "app/parts/c.rb": "p :c\n"}.items():
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(text)
+    run(boule, "build src/moved.rb -o app/moved.dll", folder)
+    (folder / "moved_link.dll").symlink_to("app/moved.dll")
+    for name in "app/moved.dll", "moved_link.dll":
+        want = ":a\n:c\n:only_there\n:b\n\"src/moved.rb\"\n/src/none\n"
+        if want not in (got := run(boule, name, folder))[0].replace("cannot load such file -- " + str(folder.resolve()), "") or got[1]:
+            failed += 1
+            print(f"FAIL {name}\n  want {want!r}\n  got  {got}")
     # as a shell script does for what it starts with &
     for number, name in ((signal.SIGINT, "ignored.rb"), (signal.SIGCHLD, "ignored_child.rb")):
         before = signal.signal(number, signal.SIG_IGN)
@@ -247,6 +270,6 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if os.name != "nt" and (lost := list(pool.map(lambda n: terminated_around_exec(n, folder), range(60))).count(False)):
         failed += 1
         print(f"FAIL exec lost {lost} of 60 SIGTERM")
-    count = len(COMMANDS) + 6
+    count = len(COMMANDS) + 10
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)

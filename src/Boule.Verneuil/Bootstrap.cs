@@ -97,6 +97,18 @@ public static class Bootstrap
     public static Code TryLoad(string path, out string problem) =>
         TryLoad(AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.GetFullPath(path)), out problem);
 
+    internal const string DataResource = "boule/data";
+
+    /// <summary>Sets DATA for a main program written by CompileTo, if it has any.</summary>
+    public static void DefineData(Code program)
+    {
+        if (program.GetType().Assembly.GetManifestResourceStream(DataResource) is not { } stream)
+            return;
+        var data = new byte[stream.Length];
+        stream.ReadExactly(data);
+        RT.DefineData(data, 0);
+    }
+
     public static Code TryLoad(AssemblyLoadContext context, Stream assembly, out string problem) =>
         TryLoad(context.LoadFromStream(assembly), out problem);
 

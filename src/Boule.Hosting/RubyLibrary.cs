@@ -122,7 +122,11 @@ sealed class RubyLibrary
         Backtrace.MainFile = root + entry;
         var code = Compiled(root, entry, out bool saved);
         if (saved && Resource(LibraryContents.Data + entry) is { } data) // the compiler does it for a file without IL
-            RT.DefineData(data, 0);
+            // with all of the source, positions in DATA are those that CRuby has
+            if (Resource(LibraryContents.Source + entry) is { } source && source.AsSpan().EndsWith(data))
+                RT.DefineData(source, source.Length - data.Length);
+            else
+                RT.DefineData(data, 0);
         code.Call0(RT.Main, null);
         return 0;
     }

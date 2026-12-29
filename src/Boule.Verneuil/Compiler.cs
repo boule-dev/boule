@@ -636,6 +636,7 @@ public sealed class Compiler
             )
         );
     Stream save;
+    byte[] data;
     string sname,
         sourcePath;
     bool pdb,
@@ -652,6 +653,7 @@ public sealed class Compiler
     /// <param name="pdb">embed debug symbols</param>
     /// <param name="debug">also tell the JIT not to optimise, so a debugger can show every step and local</param>
     /// <param name="exact">raise NotSupportedException also for a string given to instance_eval, which sees no local variables in a DLL</param>
+    /// <param name="data">for a main program: what it finds in DATA, from the line __END__ on</param>
     /// <param name="sourcePath">where a debugger finds the source, if not at <paramref name="file"/></param>
     public static void CompileTo(
         Node root,
@@ -662,10 +664,12 @@ public sealed class Compiler
         bool debug = false,
         string sourcePath = null,
         bool refined = false,
-        bool exact = false
+        bool exact = false,
+        byte[] data = null
     ) =>
         new Compiler
         {
+            data = data,
             File = file,
             sourcePath = sourcePath ?? file,
             save = output,
@@ -1034,7 +1038,8 @@ public sealed class Compiler
                     sname,
                     pdb,
                     publicReferences: !prelude,
-                    (LateBlock.ResourceName, CompileLateBlocks())
+                    (LateBlock.ResourceName, CompileLateBlocks()),
+                    (Bootstrap.DataResource, data)
                 );
             }
             return new Holder(top.Item1.Name);

@@ -239,14 +239,36 @@ public static partial class RT
     public static Value ReqRel(string file, Value n)
     {
         var name = ToPath(n);
-        Value loaded = RequireFile(Expand(name, DirectoryOf(file)));
+        Value loaded = RequireFile(Beside(file, name));
         return loaded;
     }
 
     /// <summary>ReqRel in a Fiber, which the file can suspend.</summary>
     [CompiledCode]
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static async Task<Value> ReqRelAsync(string file, Value n) => await RequireFileAsync(Expand(ToPath(n), DirectoryOf(file)));
+    public static async Task<Value> ReqRelAsync(string file, Value n) => await RequireFileAsync(Beside(file, ToPath(n)));
+
+    static (string File, string Directory) movedProgram;
+
+    /// <summary>
+    /// For a main program in a DLL, which knows its source only by the path that the build got: require_relative first looks next to the DLL.
+    /// </summary>
+    /// <param name="file">The name of the source in the DLL.</param>
+    public static void RunsFrom(string dll, string file) => movedProgram = (file, DirName(RealPath(dll)));
+
+    /// <summary>What require_relative means by a name in this file.</summary>
+    static string Beside(string file, string name)
+    {
+        if (movedProgram.File == file && Expand(name, movedProgram.Directory) is var path && IsThere(path))
+            return path;
+        return Expand(name, DirectoryOf(file));
+
+        static bool IsThere(string path)
+        {
+            lock (loadLock)
+                return Resolve(path, []).File != null;
+        }
+    }
 
     /// <summary>require_relative in a string of code, which has a directory only if the program gave it a file name.</summary>
     public static Value ReqRelOfEval(string file, Value n) =>
