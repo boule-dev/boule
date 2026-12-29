@@ -352,17 +352,7 @@ public static partial class RT
     /// <summary>Goes to a directory before the program starts.</summary>
     public static bool TryChangeDirectory(string path)
     {
-        if (!OperatingSystem.IsWindows())
-            return UnixFiles.chdir(path) == 0;
-        try
-        {
-            Directory.SetCurrentDirectory(path);
-            return true;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            return false;
-        }
+        return OperatingSystem.IsWindows() ? WindowsPaths.GoTo(path) : UnixFiles.chdir(path) == 0;
     }
 
     public static bool IsFile(string path) =>
@@ -527,9 +517,10 @@ public static partial class RT
     /// <summary>The files of a gem are all in a directory with its name, or in one file.</summary>
     static string LibraryOf(string file) => file.Split('/', '.')[0];
 
-    /// <summary>Whether a file that was found in $LOAD_PATH belongs to a library that the Gemfile has to name</summary>
+    /// <summary>Whether a file that was found in $LOAD_PATH belongs to a library that the Gemfile has to name, or is only there on Windows</summary>
     static bool IsHidden(string file, string name) =>
-        bundle is { } b && !IsExplicit(name) && file.StartsWith(Library + "/", StringComparison.Ordinal)
+        !OperatingSystem.IsWindows() && file.StartsWith(Library + "/win32/", StringComparison.Ordinal)
+        || bundle is { } b && !IsExplicit(name) && file.StartsWith(Library + "/", StringComparison.Ordinal)
         && b.Hidden.Contains(LibraryOf(file[(Library.Length + 1)..]));
 
     /// <summary>CRuby gives its warning before it looks for the file, also if that has been loaded.</summary>
