@@ -1,0 +1,81 @@
+### found_methods_change
+class A; def a = "A#a"; def method_missing(n, *a) = "missing #{n} #{a}"; def respond_to_missing?(n, all) = n == :ghost; end
+class B < A; end
+module M; def a = "M#a+" + super; end
+module N; def b = "N#b"; end
+o = B.new
+ask = -> { [o.send(:a), o.public_send("a"), o.send(:b, 1), o.respond_to?(:a), o.respond_to?(:b), o.respond_to?(:ghost), B.method_defined?(:a), o.method(:a).owner] }
+2.times { p ask.() }
+class B; def a = "B#a"; end; 2.times { p ask.() }
+B.include(N); 2.times { p ask.() }
+B.prepend(M); 2.times { p ask.() }
+def o.a = "own+" + super; 2.times { p ask.() }
+class << o; remove_method :a; end; 2.times { p ask.() }
+class B; private :b; end; 2.times { p ask.() }
+class B; public :b; remove_method :a; end; 2.times { p ask.() }
+class B; undef_method :a; end
+2.times { p o.send(:b), o.respond_to?(:a), (o.send(:a) rescue $!.class) }
+class A; def a = "new"; alias b a; end; 2.times { p A.new.send(:a), A.new.send(:b), o.send(:b) }
+### many_names_in_one_class
+class Many; 100.times { |i| define_method("m#{i}") { |*a| [i, a] } }; end
+o = Many.new
+3.times { |round| p (0...100).sum { |i| o.send("m#{i}", round)[0] }, (0...200).count { |i| o.respond_to?("m#{i}") } }
+class Many; 100.times { |i| define_method("m#{i}") { |*a| [i * 2, a] } if i.odd? }; end
+2.times { p (0...100).sum { |i| o.send(:"m#{i}")[0] } }
+### argument_counts
+def all(*a) = a
+def first(x, *a) = [x, a]
+def ends(x, *a, y) = [x, a, y]
+def opt(a = :a, b = :b, *r, k: 0, **o) = [a, b, r, k, o]
+class Ghost; def method_missing(n, *a, **k, &b) = [n, a, k, b&.call]; def respond_to_missing?(*) = true; end
+g = Ghost.new
+[0, 1, 2, 3, 4, 7, 8, 9, 15, 16, 17, 18, 40].each do |n|
+  a = (1..n).to_a
+  p all(*a), send(:all, *a), public_send(:then) { all(*a) }, all(0, *a), all(*a, 0), all(*a, *a), all(0, 1, *a, 2, *a, 3)
+  p (first(*a) rescue $!.message), (ends(*a) rescue $!.message), opt(*a), opt(*a, k: 1, z: 2), send(:opt, *a, z: 2)
+  p g.go(*a), g.go(*a, k: 1) { 5 }, g.send(:go, *a), method(:all).to_proc.(*a), method(:all).unbind.bind_call(self, *a), :first.to_proc.(a, *(a.size > 2 ? [1] : []))
+  x = all(*a); x << :more; p a.size, x.size
+end
+a = [1, 2]; r = all(*a); r[0] = 9; p a, r
+def old(*a) = all(*a)
+def kw(*a, **k) = [a, k]
+def pass(*a) = kw(*a)
+self.class.send(:ruby2_keywords, :pass)
+p pass(1, a: 2), pass({ a: 2 }), pass(**{}), pass(1, *[2, 3], b: 4), send(:pass, 1, a: 2)
+### case_of_classes
+class Own; def self.===(o) = o == 3; end
+class Child < Own; end
+class WithSingleton; def self.x = 1; end
+module Ext; def ===(o) = o == 4; end
+class Extended; extend Ext; end
+module Mod; def self.y = 2; end
+class Uses < WithSingleton; include Mod; end
+def kind(v)
+  case v
+  when Own then :own
+  when Extended then :extended
+  when Uses then :uses
+  when WithSingleton then :with
+  when Mod then :mod
+  when Comparable then :comparable
+  else :none
+  end
+end
+vs = [3, 4, 5, "x", nil, Uses.new, WithSingleton.new, Object.new.extend(Mod), Own.new, Child.new, Object.new, :s]
+2.times { p vs.map { |v| kind(v) } }
+def WithSingleton.===(o) = false
+2.times { p vs.map { |v| kind(v) }, vs.map { |v| Uses === v } }
+class << WithSingleton; remove_method :===; end
+p vs.map { |v| kind(v) }, (raise "x" rescue WithSingleton === $!)
+class Module; alias old_eqq ===; def ===(o) = o.nil? || old_eqq(o); end
+2.times { p vs.map { |v| kind(v) } }
+### found_methods_change_in_threads
+class T; def v = 0; end
+o = T.new
+seen = Queue.new
+stop = false
+threads = 4.times.map { Thread.new { last = 0; ok = true; until stop; v = o.send(:v); ok &&= v >= last; last = v; o.respond_to?(:v) or ok = false; end; seen << [ok, o.send(:v)] } }
+1.upto(60) { |i| T.define_method(:v) { i }; o.send(:v) == i or puts "stale #{i}"; Thread.pass }
+stop = true
+threads.each(&:join)
+p 4.times.map { seen.pop }.uniq

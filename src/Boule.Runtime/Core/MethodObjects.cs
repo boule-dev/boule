@@ -247,7 +247,7 @@ sealed class BindCall : MN
             return Call0(s, b);
         var m = For(s, a[0]);
         var cell = RT.PassCell(m);
-        var v = m.CallN(a[0], b, a[1..]);
+        var v = m.CallN(a[0], b, RT.Copied(a.AsSpan(1)));
         RT.KeepMatch(cell);
         return v;
     }
@@ -279,7 +279,7 @@ sealed class BindCall : MN
             return Call0(s, b);
         var m = For(s, a[0]);
         var cell = RT.PassCell(m);
-        var v = await m.ACallN(a[0], b, a[1..]);
+        var v = await m.ACallN(a[0], b, RT.Copied(a.AsSpan(1)));
         RT.KeepMatch(cell);
         return v;
     }

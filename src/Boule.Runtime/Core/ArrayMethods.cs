@@ -325,7 +325,7 @@ public static partial class RT
             var v = Ar(s).Get(ToLong(a[0]));
             if (a.Length == 1 || v.IsNil)
                 return v;
-            return CallIfAnswers(v, "dig", a[1..])
+            return CallIfAnswers(v, "dig", Copied(a.AsSpan(1)))
                 ?? throw Err(CTypeError, $"{Named(v)} does not have #dig method");
         });
         F0 size = s => (long)Ar(s).Count;

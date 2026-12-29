@@ -160,6 +160,11 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
 - A closure *is* the block object: its fields are the captured environment and `self`. Only captured locals live in an `Env`.
 - `Site` is a per-call-site polymorphic inline cache. Redefining a method resets the affected sites, so the hot path carries no
   version check.
+- `RClass.Find` is for what looks a method up each time: `send`, `respond_to?`, `method_missing`, C# code. It remembers 16 to 1024 names for
+  each class together with the `RT.MethodEpoch` they were found in, and reads them without a lock. Every change to methods or ancestors raises that number.
+- Copy arguments and other small arrays with `RT.Copied` and `RT.Joined`, not with `a[1..]` or `[.. a, .. b]`. .NET copies references with a call
+  that takes longer than a few elements, and in its last tier 100 ns and more on some processors.
+- `case` against a class compares without a call as long as the class finds the `===` that `Module` has had from the start.
 - Every body checks at its start how deep the stack is (`RT.Chk`) and raises `SystemStackError`; .NET would end the process. On the main
   thread this compares with ordinary static fields (`RT.SetMainStack`). Other threads read a `[ThreadStatic]`, which takes about a
   nanosecond. A body with only operators, variables and literals (`OnlyBasics`), such as `{ |x| s += x }`, checks only where an

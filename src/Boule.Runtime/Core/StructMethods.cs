@@ -437,7 +437,7 @@ public static partial class RT
             var v = i < 0 ? Nil : o.Slot(i).Get();
             if (a.Length == 1 || v.IsNil)
                 return v;
-            return CallIfAnswers(v, "dig", a[1..])
+            return CallIfAnswers(v, "dig", Copied(a.AsSpan(1)))
                 ?? throw Err(CTypeError, $"{Named(v)} does not have #dig method");
         });
     }
