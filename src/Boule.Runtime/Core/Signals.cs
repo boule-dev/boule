@@ -282,6 +282,8 @@ static class Signals
     /// <summary>False if the system is to do what it does by default.</summary>
     static bool Arrived(int signal)
     {
+        if (OuterProcess.CameTwice(signal))
+            return true;
         long since = Interlocked.CompareExchange(ref waitingSince[signal], Stopwatch.GetTimestamp(), 0);
         // somebody presses Ctrl-C again, because the main thread is in a long call of .NET code and does not react. If it runs another
         // handler, it only has not got to this one yet
@@ -379,11 +381,11 @@ static class Signals
 
     /// <summary>
     /// After a signal to the group of this process: SIGUSR1 on macOS comes from the process itself then, so the handler took it for one of
-    /// .NET's own.
+    /// .NET's own. An outer process has got it as well, and passes it on.
     /// </summary>
     internal static void SentToGroup(int signal, int target)
     {
-        if (signal == shared && shared != 0 && (target == 0 || target == -getpgrp()))
+        if (signal == shared && shared != 0 && !OuterProcess.HasOuter && (target == 0 || target == -getpgrp()))
             SendToSelf(signal);
     }
 

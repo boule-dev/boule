@@ -26,7 +26,8 @@ NEEDS = {x: ("BOULE_C_COMPILER, see test/gems/run.py", lambda: os.environ.get("B
 
 # it only works in a Boule that brings its own .NET
 PUBLISHED = ROOT / "artifacts/dist" / ("boule.exe" if os.name == "nt" else "boule")
-NEEDS["convert"] = ("artifacts/dist, see README.md", PUBLISHED.exists)
+for x in ("convert", "daemon"):
+    NEEDS[x] = ("artifacts/dist, see README.md", PUBLISHED.exists)
 # these install gems from rubygems.org, too
 for x in ("sinatra", "rails"):
     NEEDS[x] = ("artifacts/dist, see README.md, and BOULE_C_COMPILER, see test/gems/run.py", lambda: PUBLISHED.exists() and os.environ.get("BOULE_C_COMPILER"))

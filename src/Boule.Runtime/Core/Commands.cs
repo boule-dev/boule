@@ -103,9 +103,20 @@ public static partial class RT
             for (int i = 0; i < a.Length; i++)
                 if (!a[i].IsNil && a[i].O != TrueO && a[i].O != FalseO)
                     throw Err(CArgumentError, $"expected true or false as {(i == 0 ? "nochdir" : "noclose")}: {Inspect(a[i])}");
-            throw NoFork("daemon");
+            if (!OuterProcess.Exists)
+                throw OuterProcess.HowToAsk is { } how
+                    ? Err(CNotImpl, $"daemon() needs a second process from the start of the program. {how}")
+                    : NoFork("daemon");
+            Out.TryFlush();
+            ErrorOut.TryFlush();
+            bool stays = a.Length > 0 && Truthy(a[0]);
+            if (OuterProcess.Leave(stays, a.Length > 1 && Truthy(a[1])) is not 0 and var error)
+                throw SystemError(error, "daemon");
+            if (!stays)
+                AfterChdir?.Invoke(CurrentDirectory());
+            return 0L;
         });
-        Sing(process).M["daemon"].Unimplemented = true;
+        Sing(process).M["daemon"].Unimplemented = !OuterProcess.Exists;
         if (OperatingSystem.IsWindows())
         {
             void NotOnWindows(RClass c, params string[] names)

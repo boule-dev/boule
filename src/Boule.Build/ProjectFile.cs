@@ -245,7 +245,7 @@ sealed class ProjectFile
                 || !name.Equals("Include", StringComparison.OrdinalIgnoreCase)
                     && !name.Equals("Exclude", StringComparison.OrdinalIgnoreCase)
                     && !(name.Equals("Remove", StringComparison.OrdinalIgnoreCase) && kind != "rubyentry")
-                    && !(name.Equals("Launcher", StringComparison.OrdinalIgnoreCase) && kind == "rubyentry")
+                    && !(name.ToLowerInvariant() is "launcher" or "allowdaemon" && kind == "rubyentry")
                     && !(name.Equals("CopyToOutputDirectory", StringComparison.OrdinalIgnoreCase) && kind == "content"))
                 Unknown(x.Node, $"{name} at <{item.Name.LocalName}>");
             else if (IsPlain(x.Node, x.Value))
@@ -287,7 +287,10 @@ sealed class ProjectFile
         {
             case "rubyentry":
                 var launcher = values.GetValueOrDefault("Launcher");
-                Entries.AddRange(found.Select(f => new LibraryBuilder.Entry(f, launcher is "" ? null : launcher)));
+                var daemon = values.GetValueOrDefault("AllowDaemon") ?? "";
+                if (daemon.ToLowerInvariant() is not ("true" or "false" or ""))
+                    errors.Add(At(item, $"AllowDaemon is true or false, not {daemon}"));
+                Entries.AddRange(found.Select(f => new LibraryBuilder.Entry(f, launcher is "" ? null : launcher, daemon.Equals("true", StringComparison.OrdinalIgnoreCase))));
                 break;
             case "content":
                 var copy = values.GetValueOrDefault("CopyToOutputDirectory") ?? "PreserveNewest";

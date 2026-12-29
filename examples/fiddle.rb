@@ -1,9 +1,11 @@
-# Fiddle calls C libraries as well. It is part of Ruby and closer to C than ffi. Linux on x64 and arm64 only so far.
+# Fiddle calls C libraries as well. It is part of Ruby and closer to C than ffi. Linux and macOS only so far.
 require "fiddle/import"
+
+MAC = RUBY_PLATFORM.include?("darwin")
 
 module C
   extend Fiddle::Importer
-  dlload "libc.so.6"
+  dlload MAC ? "libSystem.B.dylib" : "libc.so.6"
   extern "size_t strlen(const char *)"
   extern "void *gmtime_r(const long *, void *)"
   extern "void qsort(void *, size_t, size_t, void *)"
@@ -26,5 +28,5 @@ C.qsort(numbers, 5, 4, compare)
 p numbers.unpack("l*")
 
 # without a header line
-cos = Fiddle::Function.new(Fiddle.dlopen("libm.so.6")["cos"], [Fiddle::TYPE_DOUBLE], Fiddle::TYPE_DOUBLE)
+cos = Fiddle::Function.new(Fiddle.dlopen(MAC ? "libSystem.B.dylib" : "libm.so.6")["cos"], [Fiddle::TYPE_DOUBLE], Fiddle::TYPE_DOUBLE)
 puts cos.call(0.0)

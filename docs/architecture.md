@@ -1013,6 +1013,24 @@ that a shell sees it. In a `Thread`, an `exit` that nobody rescues does the same
 
 `END { }` is compiled like a block, but has no variables of its own: `Scope.Shares` makes lookups by depth skip it.
 
+### Process.daemon
+
+A daemon is a process whose parent has ended. CRuby forks and ends the parent, but a fork of a .NET process has only one of the threads that .NET needs. So a program that may become a daemon has the parent
+from the start: `OuterProcess.Start` runs the same program with the same arguments again and stays in C code (`eng/outer-process.c`, part of librbs) until the end. This comes before Boule starts, so it only costs
+the start of .NET. The outer process is no program of its own because there is none to ship then: a single file, `dotnet x.dll` and all platforms work the same way.
+
+- A pair of sockets connects the two, which the inner process finds by the environment variable `BOULE_OUTER_PROCESS` and removes from it. For `Process.daemon` it calls `setsid`, goes to `/`,
+  opens `/dev/null` for the standard streams, and writes a byte. The outer process ends with 0, and the inner one waits for that. The connection also closes if the outer process is killed. Then the inner
+  one kills itself, as if they were one.
+- Both are in the same process group, because the terminal and shells know only that one. So `kill %1`, `timeout` and Ctrl-C reach both, but `kill` with one number only the outer process, which cannot tell the
+  difference (on Linux `si_code` marks those of the terminal, on macOS nothing does). It passes on each signal at once, but first writes its number to the connection. So the inner process knows how many of those
+  that came were passed on, and `OuterProcess.CameTwice` leaves out as many of the others, if they come within 300 ms. No signal waits for this. After `exec` nobody counts, and one for the group comes twice.
+- Only SIGTSTP, SIGTTIN and SIGTTOU wait 100 ms in the outer process. If the inner one stops meanwhile, it got them itself, and must not stop again when it goes on.
+- The outer process never stops by itself, but with the signal that the inner one was stopped by, and sends SIGCONT when it goes on. It ends with the same status or signal.
+- The outer process closes all files that it was started with, so that whoever reads from a pipe does not wait for it. .NET also copies the standard streams when it starts. These copies are found before any Ruby code
+  runs, by comparing inodes, and are replaced as well.
+- A signal that the outer process had to ignore from the start, because of `nohup`, is ignored by the inner one: the handlers are only installed after that has started.
+
 ## Line numbers and backtraces
 
 - Each emitted body keeps an IL offset to line table. A nop marks every line change, so that each line has an offset of its own.

@@ -49,7 +49,7 @@ TOOL = {
 <ItemGroup>
   <RubyCompile Remove="test/**" />
   <RubyEntry Include="bin/*" Exclude="bin/setup.sh" />
-  <RubyEntry Include="tools\\import.rb"><Launcher>sbin/import</Launcher></RubyEntry>
+  <RubyEntry Include="tools\\import.rb"><Launcher>sbin/import</Launcher><AllowDaemon>true</AllowDaemon></RubyEntry>
   <Content Include="data/**;lib/shared.rb;*.txt" Exclude="**/*.key;**/.env*" />
   <Content Remove="data/no/*.*" />
   <Content Include="left.md" CopyToOutputDirectory="Never" />
@@ -59,7 +59,7 @@ TOOL = {
     'puts JSON.generate(shared: SHARED, soup: Dishes.soup, data: File.read(File.join(__dir__, "../data/a.txt")), files: Dir[File.expand_path("../**/*.rb", __dir__)].reject { it.include?("/vendor/") }.map { File.basename(it) }.sort)\n'
     'require "bundler/setup"\np Bundler.default_gemfile.to_s.end_with?("/Gemfile")\nexit 3\n__END__\nend\n',
     "bin/setup.sh": "#!/bin/sh\n",
-    "tools/import.rb": 'puts "import"\nraise "wrong"\n',
+    "tools/import.rb": 'puts "import", Process.respond_to?(:daemon)\nraise "wrong"\n',
     "lib/shared.rb": "SHARED = 1\n",
     "test/shared_test.rb": "",
     "drafts/x.rb": "def (\n",
@@ -114,7 +114,7 @@ def tool(directory):
     result = run(program / f"bin/tool{EXE}", "1", "x y", cwd=directory)
     check("runs", result == (3, expected, ""), *result)
     code, out, err = run(program / f"sbin/import{EXE}", cwd="/")
-    check("the other launcher", code == 1 and out == "import\n" and "tools/import.rb:2:in" in err and "wrong (RuntimeError)" in err, code, out, err)
+    check("the other launcher", code == 1 and out == f"import\n{str(os.name != 'nt').lower()}\n" and "tools/import.rb:2:in" in err and "wrong (RuntimeError)" in err, code, out, err)
     if os.name != "nt":
         (directory / "link").symlink_to(program / "bin/tool")
         result = run(directory / "link", "1", "x y", cwd=directory)
@@ -243,6 +243,7 @@ for test in (tool, places, kept, copies):
 USE = "`dotnet publish` of the .NET SDK can build this project"
 wrong(EXECUTABLE + '<PropertyGroup Condition="true" />' + ENTRY, "X.rbproj(3,16): error", USE, "Condition at <PropertyGroup>")
 wrong(EXECUTABLE + '<ItemGroup><RubyEntry Include="main.rb" Condition="true" /></ItemGroup>', USE, "Condition at <RubyEntry>")
+wrong(EXECUTABLE + '<ItemGroup><RubyEntry Include="main.rb" AllowDaemon="yes" /></ItemGroup>', "AllowDaemon is true or false, not yes")
 wrong(EXECUTABLE + ENTRY + '<Import Project="x.props" />', USE, "does not support <Import>")
 wrong(EXECUTABLE + ENTRY + '<Target Name="x" />', "does not support <Target>")
 wrong(EXECUTABLE + ENTRY + '<ItemGroup><ProjectReference Include="x.csproj" /></ItemGroup>', "does not support <ProjectReference>")

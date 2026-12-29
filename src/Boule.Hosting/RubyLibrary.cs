@@ -127,6 +127,21 @@ sealed class RubyLibrary
         return 0;
     }
 
+    /// <summary>Whether the entry that the launcher belongs to may call Process.daemon.</summary>
+    public static bool AllowsDaemon(Assembly program)
+    {
+        // This runs before all else, so it costs programs without such an entry nothing
+        if (program.GetManifestResourceStream(LibraryContents.Daemons) is not { } stream)
+            return false;
+        using var reader = new StreamReader(stream);
+        var launchers = reader.ReadToEnd().Split('\n');
+        var contents = LibraryContents.Read(Of(program).Resource(LibraryContents.ResourceName));
+        var file = contents.EntryOf(Environment.ProcessPath, PackedGems.BaseDirectory, out var launcher);
+        if (launcher == null || !contents.Entries.Any(e => e.Launcher.Equals(launcher, StringComparison.OrdinalIgnoreCase)))
+            launcher = contents.Entries[0].Launcher; // with `dotnet X.dll`
+        return file != null && launchers.Contains(launcher, StringComparer.OrdinalIgnoreCase);
+    }
+
     /// <summary>Tells the runtime about the files in the DLL.</summary>
     /// <returns>The directory they seem to be in, with a slash.</returns>
     string Register()
@@ -269,7 +284,8 @@ sealed class LibraryContents
         Source = "boule/source/",
         Data = "boule/data/", // what an entry of a program finds in DATA, from the line __END__ on
         GemIL = "boule/gems/il/",
-        GemFiles = "boule/gems/files";
+        GemFiles = "boule/gems/files",
+        Daemons = "boule/daemons"; // the launchers of a program that may call Process.daemon, one in each line. It is only there if there are any
     const byte Version = 2,
         WithoutGems = 1; // which older versions of Boule can read
 

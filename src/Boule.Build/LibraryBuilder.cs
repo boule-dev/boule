@@ -3,6 +3,7 @@ using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Text;
 using Boule.CompilerServices;
 using Boule.Runtime;
 using Boule.Verneuil;
@@ -24,7 +25,8 @@ public sealed class LibraryBuilder
     /// <param name="Launcher">
     /// The program that runs it: a path relative to the DLL, without .exe. By default that of the file in the project, without .rb.
     /// </param>
-    public sealed record Entry(string File, string Launcher = null);
+    /// <param name="AllowDaemon">Whether it may call Process.daemon, for which it has a second process from the start.</param>
+    public sealed record Entry(string File, string Launcher = null, bool AllowDaemon = false);
 
     /// <summary>For a library: the file to run first; it requires the others. By default the one named like the DLL.</summary>
     public string Main;
@@ -220,6 +222,8 @@ public sealed class LibraryBuilder
         if (GemList != null)
             File.WriteAllLines(GemList, gems?.Inputs ?? []);
         resources.Add((LibraryContents.ResourceName, contents.Write()));
+        if (Entries.Any(e => e.AllowDaemon))
+            resources.Add((LibraryContents.Daemons, Encoding.UTF8.GetBytes(string.Join('\n', contents.Entries.Where((_, i) => Entries[i].AllowDaemon).Select(e => e.Launcher)))));
         var assembly = types.Emit(new AssemblyName(name) { Version = System.Version.Parse(Version) }, exports, Entries.Count > 0, out var main);
         return Write(assembly, context, resources, main);
     }

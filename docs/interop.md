@@ -167,6 +167,15 @@ Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse 
 
   `dotnet run` and `dotnet Report.dll` start the first one, and `dotnet run -p:RubyEntry=tools/import.rb` another. A launcher only works where it is and with its name, not renamed or copied to another
   directory; a link to it does. See [examples/several_programs](../examples/several_programs).
+- **`Process.daemon`** needs `AllowDaemon="true"`, such as `<RubyEntry Include="bin/rails" AllowDaemon="true" />` for `rails server -d`. With the command it is `boule --allow-daemon server.rb`, also in the
+  first line of a script or in `RUBYOPT`. Without it, `Process.daemon` raises NotImplementedError and says so. See [examples/daemon](../examples/daemon).
+  - .NET has no `fork`, so such a program has a second process around it from the start, until it becomes a daemon. That costs about 50 ms at the start, and 8 MB of memory. Shells and process managers see
+    one program: signals, Ctrl-C, Ctrl-Z and the exit status go through. `$$` is another number than the one that the shell knows, and does not change when the program becomes a daemon.
+  - Threads go on in the daemon, where CRuby only keeps the one that calls `Process.daemon`.
+  - SIGTSTP, SIGTTIN and SIGTTOU from another program reach a `trap` 100 ms later, so another signal can overtake them. SIGSTOP for the outer process does not stop the program, because no process can pass it on. SIGTSTP does.
+  - A signal for `$$` itself and the same one for the process that the shell knows count as one if they come within 300 ms.
+  - `fork` still does not work, so neither do gems that make daemons with it, such as `daemons`. A program that systemd or a container runs does not need to be a daemon.
+  - Windows has no daemons, in CRuby neither. `AllowDaemon` does nothing there.
 - `__dir__` and `require_relative` start from the directory of the program. **Files that the program reads** are listed as `Content`, and are copied to the same place there:
 
   ```xml
@@ -216,7 +225,7 @@ boule build Report.rbproj -o /srv/report
 
 The launchers and data files are in the same places as after `dotnet publish -r linux-x64 --self-contained`, and everything else, .NET, Boule, the DLL and the gems, is in `vendor/boule`.
 Copy the whole directory. It runs on machines with the same system and processor as the one that builds. There are three examples, which `dotnet publish` can build as well:
-a command line tool, [examples/convert](../examples/convert), a [Sinatra](../examples/sinatra) and a [Rails](../examples/rails) app, whose project files say how to build and start them.
+a command line tool, [examples/convert](../examples/convert), a [daemon](../examples/daemon), a [Sinatra](../examples/sinatra) and a [Rails](../examples/rails) app, whose project files say how to build and start them.
 There are no special rules for Rails, but start `bin/rails db:prepare` and other tasks in the program's directory: Rake runs the `Rakefile` of the current directory, as with Ruby.
 
 - The Boule that builds has to be one with its own .NET, published with `--self-contained`, because its files are copied into the program.

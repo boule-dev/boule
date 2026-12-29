@@ -1,0 +1,18 @@
+<!--
+  boule build              makes out/
+  out/reminder start       goes on in the background, and gives the terminal back
+  out/reminder add tea
+  out/reminder stop
+-->
+<Project Sdk="Boule.Sdk/0.1.0-preview.1">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- .NET has no fork, so a program has to say that it may call Process.daemon -->
+    <RubyEntry Include="reminder.rb" AllowDaemon="true" />
+    <!-- only for `boule try.rb` -->
+    <RubyCompile Remove="try.rb" />
+  </ItemGroup>
+</Project>
