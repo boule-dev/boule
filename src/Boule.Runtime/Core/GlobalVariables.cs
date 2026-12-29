@@ -268,25 +268,28 @@ public static partial class RT
     // not one of the usual delegates, because it has to know keywords from a Hash
     sealed class RaiseMethod : MN
     {
-        // Each throws by itself, because .NET takes about 0.4 us longer for each method that an exception leaves
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call0(Value s, Proc b) => RaiseFor(s, []);
+        public override Value Raw0(Value s, Proc b) => RaiseFor(s, []);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value x) => RaiseFor(s, [x]);
+        public override Value Raw1(Value s, Proc b, Value x) => RaiseFor(s, [x]);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call2(Value s, Proc b, Value x, Value y) => RaiseFor(s, [x, y]);
+        public override Value Raw2(Value s, Proc b, Value x, Value y) => RaiseFor(s, [x, y]);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) => RaiseFor(s, a);
+        public override Value RawN(Value s, Proc b, Value[] a) => RaiseFor(s, a);
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]
         static Value RaiseFor(Value s, Value[] a) =>
             s.O switch
             {
                 ThreadObj thread => RaiseIn(thread, a),
-                _ => throw ToRaise(a),
+                _ => ToRaise(a) switch
+                {
+                    RubyError error => Fail(error),
+                    var net => throw net,
+                },
             };
     }
 

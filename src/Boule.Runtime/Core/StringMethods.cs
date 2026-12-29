@@ -760,7 +760,7 @@ public static partial class RT
     sealed class StringIndex : Code
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value at)
+        public override Value Raw1(Value s, Proc b, Value at)
         {
             var str = (RString)s.O;
             if (at.O is RRange r)
@@ -790,7 +790,7 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call2(Value s, Proc b, Value at, Value n) =>
+        public override Value Raw2(Value s, Proc b, Value at, Value n) =>
             at.O is not RRegexp x
                 ? ((RString)s.O).Glance((KeepingMatch(at, ToLong), KeepingMatch(n, ToLong)), static (str, x) => SubChars(str, x.Item1, x.Item2))
             : RxMatch(x, S(s), 0) is { } m
@@ -798,7 +798,7 @@ public static partial class RT
             : Nil;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) =>
+        public override Value RawN(Value s, Proc b, Value[] a) =>
             a.Length switch
             {
                 1 => Call1(s, b, a[0]),
@@ -811,7 +811,7 @@ public static partial class RT
     sealed class StartWith : Code
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value prefix)
+        public override Value Raw1(Value s, Proc b, Value prefix)
         {
             if (prefix.O is not RRegexp x)
                 return ((RString)s.O).Glance(KeepingMatch(prefix, ToStr), static (str, t) =>
@@ -825,7 +825,7 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             foreach (var x in a)
                 if (Truthy(Call1(s, b, x)))

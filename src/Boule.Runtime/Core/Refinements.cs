@@ -361,7 +361,7 @@ public sealed class Scoped : MN, ICallerAware
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         if (a.Length < min || max >= 0 && a.Length > max)
             throw Wrong(a.Length);
@@ -391,7 +391,7 @@ public sealed class Using : MN, ICallerAware
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         if (a.Length != 1)
             throw ArgErr(a.Length, 1);
@@ -456,7 +456,7 @@ public sealed class InjectIn : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         (b, a) = With(b, a);
         return all.CallN(s, b, a);
@@ -729,7 +729,6 @@ public static partial class RT
 
     static bool IsBuiltInInject(Code m) => m.Name is "inject" or "reduce" && injects.Contains(m.Source);
 
-    [CompiledCode(1)]
     public static bool MethDefIn(Value r, string n, bool f, Refinements active)
     {
         if (active == null)

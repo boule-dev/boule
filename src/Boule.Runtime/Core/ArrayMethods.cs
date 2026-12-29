@@ -142,7 +142,7 @@ public static partial class RT
     sealed class Shuffle : Code
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             var generator = Nil;
             if (a.Length > 0 && a[^1].O is RHash { IsKw: true } options)
@@ -184,7 +184,7 @@ public static partial class RT
     sealed class ArrayAt : M1
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value i)
+        public override Value Raw1(Value s, Proc b, Value i)
         {
             var arr = Ar(s);
             return !Threads && (ulong)i.N < (ulong)arr.Count ? arr.Get(i.N) : arr.GetOrAbsent(i.N);

@@ -166,7 +166,7 @@ public static partial class RT
     sealed class HashInit : Code
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             var h = MutH(s);
             if (a.Length > 0 && a[^1].O is RHash { IsKw: true } kw)
@@ -193,7 +193,7 @@ public static partial class RT
     sealed class HashAset : M2
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call2(Value s, Proc b, Value k, Value v)
+        public override Value Raw2(Value s, Proc b, Value k, Value v)
         {
             if (v.O is RHash h)
                 h.IsKw = false;
@@ -212,7 +212,7 @@ public static partial class RT
     sealed class HashElement : M1
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value k) => HashAref(Hs(s), k);
+        public override Value Raw1(Value s, Proc b, Value k) => HashAref(Hs(s), k);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override async Task<Value> ACall1(Value s, Proc b, Value k) =>
@@ -233,13 +233,13 @@ public static partial class RT
     sealed class HashFetch : Code
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value k) =>
+        public override Value Raw1(Value s, Proc b, Value k) =>
             Hs(s).Try(k, out var v) ? v
             : b != null ? b.Call1(b.Self, null, k)
             : throw KeyErr(s, k);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call2(Value s, Proc b, Value k, Value other)
+        public override Value Raw2(Value s, Proc b, Value k, Value other)
         {
             if (b != null)
                 Warn("block supersedes default value argument");
@@ -249,7 +249,7 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) =>
+        public override Value RawN(Value s, Proc b, Value[] a) =>
             a.Length switch
             {
                 1 => Call1(s, b, a[0]),

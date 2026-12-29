@@ -509,7 +509,7 @@ public static unsafe partial class Api
     /// <summary>The function of C that computes the size of an Enumerator.</summary>
     sealed class SizeOf(ExtensionCode code, nint function, Value o) : MN
     {
-        public override Value CallN(Value s, Proc b, Value[] a) => ((Extension)code).Call(function, 2, [new RArray(a), Nil], o);
+        public override Value RawN(Value s, Proc b, Value[] a) => ((Extension)code).Call(function, 2, [new RArray(a), Nil], o);
     }
 
     public static long rb_enumeratorize(long v, long method, int n, long a) => rb_enumeratorize_with_size(v, method, n, a, 0);

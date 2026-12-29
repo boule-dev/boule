@@ -858,25 +858,41 @@ public abstract class Code
     /// <summary>The method for calls in prelude.rb, which must not pass on to one that the program has defined.</summary>
     internal virtual Code ForPrelude => this;
 
-    [CompiledCode(1)]
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public virtual Value Call0(Value s, Proc b) => CallN(s, b, []);
+    // C# calls these: an error that comes as a result is thrown. See ErrorResults.cs
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value Call0(Value s, Proc b) => RT.OrThrow(Raw0(s, b));
 
-    [CompiledCode(1)]
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public virtual Value Call1(Value s, Proc b, Value x) => CallN(s, b, [x]);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value Call1(Value s, Proc b, Value x) => RT.OrThrow(Raw1(s, b, x));
 
-    [CompiledCode(1)]
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public virtual Value Call2(Value s, Proc b, Value x, Value y) => CallN(s, b, [x, y]);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value Call2(Value s, Proc b, Value x, Value y) => RT.OrThrow(Raw2(s, b, x, y));
 
-    [CompiledCode(1)]
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    public virtual Value Call3(Value s, Proc b, Value x, Value y, Value z) =>
-        CallN(s, b, [x, y, z]);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value Call3(Value s, Proc b, Value x, Value y, Value z) => RT.OrThrow(Raw3(s, b, x, y, z));
 
-    [CompiledCode(1)]
-    public abstract Value CallN(Value s, Proc b, Value[] a);
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value CallN(Value s, Proc b, Value[] a) => RT.OrThrow(RawN(s, b, a));
+
+    [CompiledCode]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public virtual Value Raw0(Value s, Proc b) => RawN(s, b, []);
+
+    [CompiledCode]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public virtual Value Raw1(Value s, Proc b, Value x) => RawN(s, b, [x]);
+
+    [CompiledCode]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public virtual Value Raw2(Value s, Proc b, Value x, Value y) => RawN(s, b, [x, y]);
+
+    [CompiledCode]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public virtual Value Raw3(Value s, Proc b, Value x, Value y, Value z) =>
+        RawN(s, b, [x, y, z]);
+
+    [CompiledCode]
+    public abstract Value RawN(Value s, Proc b, Value[] a);
 
     [CompiledCode(1)]
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -993,7 +1009,7 @@ public abstract class Code
 public sealed class Undef : Code
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => Nil;
+    public override Value RawN(Value s, Proc b, Value[] a) => Nil;
 }
 
 [StackTraceHidden]
@@ -1006,10 +1022,10 @@ public abstract class M0 : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         Ck(a, 0);
-        return Call0(s, b);
+        return Raw0(s, b);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1030,10 +1046,10 @@ public abstract class M1 : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         Ck(a, 1);
-        return Call1(s, b, a[0]);
+        return Raw1(s, b, a[0]);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1054,10 +1070,10 @@ public abstract class M2 : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         Ck(a, 2);
-        return Call2(s, b, a[0], a[1]);
+        return Raw2(s, b, a[0], a[1]);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1078,10 +1094,10 @@ public abstract class M3 : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         Ck(a, 3);
-        return Call3(s, b, a[0], a[1], a[2]);
+        return Raw3(s, b, a[0], a[1], a[2]);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1194,16 +1210,32 @@ public abstract class Proc : RBasic
     [CompiledCode(14)]
     public virtual Value Cell() => Nil;
 
-    [CompiledCode(1)]
-    public abstract Value Call0(Value s, Proc b);
-    [CompiledCode(1)]
-    public abstract Value Call1(Value s, Proc b, Value x);
-    [CompiledCode(1)]
-    public abstract Value Call2(Value s, Proc b, Value x, Value y);
-    [CompiledCode(1)]
-    public abstract Value Call3(Value s, Proc b, Value x, Value y, Value z);
-    [CompiledCode(1)]
-    public abstract Value CallN(Value s, Proc b, Value[] a);
+    // C# calls these: an error that comes as a result is thrown. See ErrorResults.cs
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value Call0(Value s, Proc b) => RT.OrThrow(Raw0(s, b));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value Call1(Value s, Proc b, Value x) => RT.OrThrow(Raw1(s, b, x));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value Call2(Value s, Proc b, Value x, Value y) => RT.OrThrow(Raw2(s, b, x, y));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value Call3(Value s, Proc b, Value x, Value y, Value z) => RT.OrThrow(Raw3(s, b, x, y, z));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public Value CallN(Value s, Proc b, Value[] a) => RT.OrThrow(RawN(s, b, a));
+
+    [CompiledCode]
+    public abstract Value Raw0(Value s, Proc b);
+    [CompiledCode]
+    public abstract Value Raw1(Value s, Proc b, Value x);
+    [CompiledCode]
+    public abstract Value Raw2(Value s, Proc b, Value x, Value y);
+    [CompiledCode]
+    public abstract Value Raw3(Value s, Proc b, Value x, Value y, Value z);
+    [CompiledCode]
+    public abstract Value RawN(Value s, Proc b, Value[] a);
     [CompiledCode(1)]
     public abstract Task<Value> ACall0(Value s, Proc b);
     [CompiledCode(1)]
@@ -1233,28 +1265,28 @@ public abstract class Proc : RBasic
 public abstract class B0 : Proc
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         L(1, 0);
         return Call0(s, b);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y)
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         L(2, 0);
         return Call0(s, b);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 0);
         return Call0(s, b);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         L(a.Length, 0);
         return Call0(s, b);
@@ -1299,28 +1331,28 @@ public abstract class B1 : Proc
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         L(0, 1);
         return Call1(s, b, Nil);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y)
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         L(2, 1);
         return Call1(s, b, x);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 1);
         return Call1(s, b, x);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         L(a.Length, 1);
         return Call1(s, b, At(a, 0));
@@ -1365,14 +1397,14 @@ public abstract class B2 : Proc
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         L(0, 2);
         return Call2(s, b, Nil, Nil);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         L(1, 2);
         if ((x.O == null && !RT.anyToAry || Lambda ? null : TryAry(x)) is not { } a)
@@ -1384,14 +1416,14 @@ public abstract class B2 : Proc
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 2);
         return Call2(s, b, x, y);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         if (a.Length == 1)
             return Call1(s, b, a[0]);
@@ -1438,16 +1470,16 @@ public abstract class B2 : Proc
 public abstract class BN : Proc
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b) => CallN(s, b, []);
+    public override Value Raw0(Value s, Proc b) => CallN(s, b, []);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x) => CallN(s, b, [x]);
+    public override Value Raw1(Value s, Proc b, Value x) => CallN(s, b, [x]);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y) => CallN(s, b, [x, y]);
+    public override Value Raw2(Value s, Proc b, Value x, Value y) => CallN(s, b, [x, y]);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call3(Value s, Proc b, Value x, Value y, Value z) =>
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z) =>
         CallN(s, b, [x, y, z]);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1506,11 +1538,11 @@ public sealed class CodeProc : BN
         };
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x) =>
+    public override Value Raw1(Value s, Proc b, Value x) =>
         Sym ? Target(x).Call0(x, b) : Called.Call1(Recv, b, x);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         if (!Sym)
             return Called.CallN(Recv, b, a);
@@ -1664,7 +1696,7 @@ public sealed class LazyCode(LazyUnit u) : Code
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => Real().CallN(s, b, a);
+    public override Value RawN(Value s, Proc b, Value[] a) => Real().CallN(s, b, a);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -1689,38 +1721,38 @@ public sealed class LazyCode(LazyUnit u) : Code
 public sealed class BodyCode : Code
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => Nil;
+    public override Value RawN(Value s, Proc b, Value[] a) => Nil;
 }
 
 [StackTraceHidden]
 public sealed class ProcCall : MN
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         var p = (Proc)s.O;
-        return Un(p.Call0(p.Self, b));
+        return Un(p.Raw0(p.Self, b));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         var p = (Proc)s.O;
-        return Un(p.Call1(p.Self, b, x));
+        return Un(p.Raw1(p.Self, b, x));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y)
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         var p = (Proc)s.O;
-        return Un(p.Call2(p.Self, b, x, y));
+        return Un(p.Raw2(p.Self, b, x, y));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         var p = (Proc)s.O;
-        return Un(p.CallN(p.Self, b, a));
+        return Un(p.RawN(p.Self, b, a));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1787,19 +1819,19 @@ public class ProcMethod : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         return Un(P.Call0(s, b));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         return Un(P.Call1(s, b, x));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         return Un(P.CallN(s, b, a));
     }
@@ -1834,24 +1866,24 @@ sealed class CountedProcMethod(Proc p) : ProcMethod(p)
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         Count();
-        return base.Call0(s, b);
+        return base.Raw0(s, b);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         Count();
-        return base.Call1(s, b, x);
+        return base.Raw1(s, b, x);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         Count();
-        return base.CallN(s, b, a);
+        return base.RawN(s, b, a);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1890,7 +1922,7 @@ public sealed class AttrR : M0
     }
 
     // may be inlined, because it never raises nor calls anything of the program
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         var o = s.O;
         var at = last;
@@ -1921,7 +1953,7 @@ public sealed class AttrW : M1
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         IvSet(iv, s, x);
         return x;
@@ -1939,7 +1971,7 @@ public sealed class New : MN
     static Value Al(Value s) => Alloc((RClass)s.O);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b)
+    public override Value Raw0(Value s, Proc b)
     {
         var o = Al(s);
         Un(Look(IS(s), o).Call0(o, b));
@@ -1947,7 +1979,7 @@ public sealed class New : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         var o = Al(s);
         Un(Look(IS(s), o).Call1(o, b, x));
@@ -1955,7 +1987,7 @@ public sealed class New : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call2(Value s, Proc b, Value x, Value y)
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         var o = Al(s);
         Un(Look(IS(s), o).Call2(o, b, x, y));
@@ -1963,7 +1995,7 @@ public sealed class New : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         var o = Al(s);
         Un(Look(IS(s), o).Call3(o, b, x, y, z));
@@ -1971,7 +2003,7 @@ public sealed class New : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         var o = Al(s);
         Un(Look(IS(s), o).CallN(o, b, a));
@@ -2047,7 +2079,7 @@ public sealed class Missing : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => For(s).CallN(s, b, A(a));
+    public override Value RawN(Value s, Proc b, Value[] a) => For(s).CallN(s, b, A(a));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -2080,7 +2112,7 @@ public sealed class KeepKw : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => m.CallN(s, b, A(a));
+    public override Value RawN(Value s, Proc b, Value[] a) => m.CallN(s, b, A(a));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) =>
@@ -2114,7 +2146,7 @@ public class Send : MN, ICallerAware
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         var (c, q) = R(s, a);
         var cell = RT.PassCell(c);
@@ -2147,7 +2179,7 @@ sealed class PublicSend : Send
     private protected override bool OnlyPublic => true;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => base.CallN(s, b, a);
+    public override Value RawN(Value s, Proc b, Value[] a) => base.RawN(s, b, a);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await base.ACallN(s, b, a);
@@ -2170,7 +2202,7 @@ abstract class RunsOnObject : MN, ICallerAware
 sealed class InstanceExec : RunsOnObject
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) =>
+    public override Value RawN(Value s, Proc b, Value[] a) =>
         b == null ? throw NoBlock("no block given") : Un(OnSingleton(b, s).CallN(s, null, a));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2182,7 +2214,7 @@ sealed class InstanceExec : RunsOnObject
 sealed class InstanceEval : RunsOnObject
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) =>
+    public override Value RawN(Value s, Proc b, Value[] a) =>
         b == null
             ? a.Length == 0 ? throw ArgErr(0, "1..3") : EvalIn(s, s.O is RClass ? Sing(s) : null, a, Refs)
         : a.Length > 0 ? throw ArgErr(a.Length, 0)
@@ -2204,7 +2236,7 @@ public sealed class Bi0(F0 f) : M0
     internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b) => f(s);
+    public override Value Raw0(Value s, Proc b) => f(s);
 }
 
 public sealed class Bi1(F1 f) : M1
@@ -2214,7 +2246,7 @@ public sealed class Bi1(F1 f) : M1
     internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x) => f(s, x);
+    public override Value Raw1(Value s, Proc b, Value x) => f(s, x);
 }
 
 public sealed class BiN(FN f) : Code
@@ -2224,7 +2256,7 @@ public sealed class BiN(FN f) : Code
     internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         if (a.Length > 0 && a[^1].O is RHash h)
             h.IsKw = false;
@@ -2239,7 +2271,7 @@ public sealed class PassesOn(FN f) : Code
     internal override Waiting Waiting { get => field ?? CopyOf?.Waiting; set; }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value s, Proc b, Value[] a) => f(s, b, a);
+    public override Value RawN(Value s, Proc b, Value[] a) => f(s, b, a);
 }
 
 // Call-site cache. Entry is immutable so a racing reader sees a consistent (class,target) pair; redefinition resets entries, so the hot path has no epoch check.
@@ -2480,7 +2512,7 @@ public sealed class ConstSite(string name)
 /// <summary>The value of a constant for code in one place.</summary>
 sealed record KnownConst(Cref Cref, int Epoch, Value V);
 
-public sealed class RubyError : Exception
+public sealed partial class RubyError : Exception
 {
     public RObject Exc;
 
@@ -3084,7 +3116,6 @@ public static partial class RT
     /// <summary>The code around a block, also if the block has become a method.</summary>
     internal static Code Lexical(Code home) => home is ProcMethod m ? m.Written : home;
 
-    [CompiledCode(1)]
     public static void SetVis(Code h, string n)
     {
         h = Lexical(h);
@@ -3560,9 +3591,6 @@ public static partial class RT
         }
         return default;
     }
-
-    [CompiledCode(1)]
-    public static void NoPat(Value v) => throw Err(v.O is RHash ? CNoPatKey : CNoPat, Inspect(v));
 
     /// <summary>Why the value did not match a pattern, for the message of the error.</summary>
     sealed class PatMismatch(string message, Value a, Value b) : RBasic
@@ -4269,17 +4297,6 @@ public static partial class RT
         return RSymbol.Get(n);
     }
 
-    [CompiledCode(1)]
-    public static RClass OpenClass(
-        Value scope,
-        bool hasScope,
-        Code from,
-        string n,
-        Value sup,
-        bool hasSup,
-        bool mod
-    ) => OpenClassAt(scope, hasScope, from, n, sup, hasSup, mod, null);
-
     public static RClass NewClass(string n, RClass s, bool mod)
     {
         if (s is NetClass)
@@ -4414,7 +4431,6 @@ public static partial class RT
         return inherit && c.IsMod && CObject.Ancestors().Any(a => HasOwnConst(a, n));
     }
 
-    [CompiledCode(1)]
     public static Value ConstIn(Value c, string n) => ConstIn(c, n, true);
 
     static Value ConstIn(Value c, string n, bool once)
@@ -4434,10 +4450,6 @@ public static partial class RT
         return HasConst(h.Cref?.C ?? CObject, n, true);
     }
 
-    [CompiledCode(1)]
-    public static void ConstSet(Code h, string n, Value v) => ConstWrite(h, n, v, null);
-
-    [CompiledCode(1)]
     public static void ConstSetIn(Value c, string n, Value v) => ConstWriteAt(c, n, v, null);
 
     [CompiledCode(1)]
@@ -4938,7 +4950,7 @@ public static partial class RT
             : null;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call2(Value s, Proc b, Value from, Value to) => Quick(s, from, to) ?? Send(s, "__between?", from, to);
+        public override Value Raw2(Value s, Proc b, Value from, Value to) => Quick(s, from, to) ?? Send(s, "__between?", from, to);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override async Task<Value> ACall2(Value s, Proc b, Value from, Value to) =>
@@ -4978,7 +4990,7 @@ public static partial class RT
         static Value Result(Value r, Value a, Value b) => r.O == null ? r.N == 0 : !r.IsNil && SortResult(r, a, b) == 0;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value a, Proc block, Value b)
+        public override Value Raw1(Value a, Proc block, Value b)
         {
             if (Same(a, b))
                 return true;
@@ -5054,6 +5066,8 @@ public static partial class RT
     {
         if (e == null)
             return;
+        if (e is RubyError { Thrown: false } error)
+            error.ThrowNow(true);
         EndThrow(e, false);
         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
     }
@@ -5098,6 +5112,13 @@ public static partial class RT
             TraceRaise(x);
         }
         return x;
+    }
+
+    /// <summary>Makes an exception $!, for rb_set_errinfo and the like.</summary>
+    public static void SetError(Exception e)
+    {
+        if (e is not Unwind)
+            CurError = ErrorFrom(e);
     }
 
     [CompiledCode(1)]
@@ -5165,7 +5186,6 @@ public static partial class RT
         return false;
     }
 
-    [CompiledCode(1)]
     public static bool MethDef(Value r, string n, bool f)
     {
         var m = ClassOf(r).Find(n);
@@ -5180,20 +5200,6 @@ public static partial class RT
                 || ClassOf(r).Find("respond_to_missing?") is { } q
                     && !IsFirst(q, CKernel)
                     && Truthy(q.Traced().CallN(r, null, [RSymbol.Get(n), f]));
-
-    [CompiledCode(1)]
-    public static bool ConstInDef(Value c, string n) =>
-        c.O is RClass k
-        && (
-            k == CObject
-                ? HasOwnConst(k, n)
-                : TryNetConst(k, n, out _)
-                    || k.Ancestors()
-                        .Any(a =>
-                            a != CObject
-                            && (HasOwnConst(a, n) || a is NetNamespace && TryNetConst(a, n, out _))
-                        )
-        );
 
     [CompiledCode(1)]
     public static Value StrV(string s) => shared.GetOrAdd(s, x => new RString(x) { Frozen = true });

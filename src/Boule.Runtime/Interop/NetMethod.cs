@@ -109,7 +109,7 @@ sealed class NetMethod(MemberInfo[] candidates, Type constructs = null, bool ext
             .ToArray();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value CallN(Value self, Proc block, Value[] args)
+    public override Value RawN(Value self, Proc block, Value[] args)
     {
         if (args.Length > 0 && args[^1].O is RHash h)
             h.IsKw = false;
@@ -401,7 +401,7 @@ public static partial class RT
         if (o.Frozen || !known.IsNil && known.O is not Trace { Over: true })
             return;
         var t = new Trace { Captured = Backtrace.Wanted ? CallStack.Now() : null };
-        t.Thrown.Add(e);
+        t.Add(e);
         IvPut(o, TraceVar, t);
     }
 

@@ -57,7 +57,7 @@ public sealed class RubySignatureAttribute(int line, string parameters) : Attrib
 /// <param name="Node">Prism's number of the call.</param>
 public readonly record struct InlineBlock(int Outer, int Line, string Label, string SiteType, string SiteField, string File = null, int Node = 0);
 
-/// <summary>Shows a method written in C# in backtraces. Its Call methods must not be inlined, or they have no frame.</summary>
+/// <summary>Shows a method written in C# in backtraces. Its Raw methods must not be inlined, or they have no frame.</summary>
 [AttributeUsage(AttributeTargets.Class)]
 sealed class BuiltinFrameAttribute(string label) : Attribute
 {
@@ -317,13 +317,7 @@ public sealed class Trace : RBasic
 
     /// <summary>For an exception of .NET, the stack where it became one of Ruby.</summary>
     internal CallStack Rescued;
-    public readonly List<Exception> Thrown = new();
-
-    /// <summary>
-    /// What the exceptions had seen each time that they came to a C function of machine code, which C# leaves with another throw. That starts a new
-    /// trace: if it went on with the old one, it would copy it each time.
-    /// </summary>
-    internal List<(Exception Thrown, ExceptionDispatchInfo Seen)> Pieces;
+    readonly List<Exception> thrown = new();
 
     /// <summary>The .NET exception has been caught, so when it is seen again somebody has thrown it anew.</summary>
     public bool Over;
@@ -340,17 +334,25 @@ public sealed class Trace : RBasic
     /// <summary>Always the same Array, which the program may change.</summary>
     internal RArray Locations => locations ??= RT.Locations(Frames());
 
+    /// <summary>Several threads may raise one error object, while others read its backtrace.</summary>
+    internal void Add(Exception e)
+    {
+        lock (thrown)
+            thrown.Add(e);
+    }
+
     public List<RubyFrame> Frames()
     {
         if (frames != null)
             return frames;
+        Exception[] each;
+        lock (thrown)
+            each = [.. thrown];
         var raw = Captured == null ? [] : Backtrace.Raw(Captured);
         var own = new List<Backtrace.Entry>();
-        foreach (var e in Thrown)
+        foreach (var e in each)
         {
-            var part = Backtrace.Raw(new(new(e, false), null, null), true);
-            if (Pieces != null)
-                part = [.. Pieces.Where(x => x.Thrown == e).SelectMany(x => Backtrace.Raw(new(StackOf(x.Seen), null, null), true)), .. part];
+            var part = e is RubyError error ? error.Entries() : Backtrace.Raw(new(new(e, false), null, null), true);
             if (own.Count == 0)
                 own = part;
             else
@@ -363,24 +365,10 @@ public sealed class Trace : RBasic
         }
         if (Rescued != null && own.Count > 0 && Backtrace.Raw(Rescued) is var around)
             own.AddRange(around.Skip(around.FindIndex(x => x.Info == own[^1].Info) is >= 0 and var from ? from + 1 : around.Count));
-        frames = Backtrace.ToRuby(own.Count > raw.Count ? own : raw);
-        if (Called != null && Backtrace.FrameOf(Called, frames) is { } first)
-            frames.Insert(0, first);
-        return frames;
-    }
-
-    /// <summary>Only a throw gives access to it.</summary>
-    static StackTrace StackOf(ExceptionDispatchInfo seen)
-    {
-        try
-        {
-            seen.Throw();
-        }
-        catch (Exception e)
-        {
-            return new(e, false);
-        }
-        return null;
+        var all = Backtrace.ToRuby(own.Count > raw.Count ? own : raw);
+        if (Called != null && Backtrace.FrameOf(Called, all) is { } first)
+            all.Insert(0, first);
+        return frames = all;
     }
 }
 
@@ -822,9 +810,9 @@ public static partial class RT
     {
         if (e is RubyError r)
         {
-            if (IvAt(r.Exc, TraceVar).O is Trace { Captured: null } t)
-                (t.Pieces ??= []).Add((e, ExceptionDispatchInfo.Capture(e)));
-            throw r;
+            // a new trace: if it went on with the old one, .NET would copy it each time
+            r.Caught();
+            r.ThrowNow(false);
         }
         if (e is Unwind)
             throw e;
@@ -854,11 +842,11 @@ public static partial class RT
             return;
         var old = IvAt(e, TraceVar).O;
         if (old is Trace t)
-            t.Thrown.Add(thrown);
+            t.Add(thrown);
         else if (old == NilO)
         {
             t = new Trace();
-            t.Thrown.Add(thrown);
+            t.Add(thrown);
             // walking a stack that has just overflowed would take seconds
             if (Backtrace.Wanted && !e.Class.Is(CSystemStackError))
                 t.Captured = CallStack.Now();
@@ -869,7 +857,7 @@ public static partial class RT
     static RObject FromNet(Exception e, RObject x)
     {
         var t = new Trace();
-        t.Thrown.Add(e);
+        t.Add(e);
         if (Backtrace.Wanted)
             t.Rescued = CallStack.Now();
         IvPut(x, TraceVar, t);

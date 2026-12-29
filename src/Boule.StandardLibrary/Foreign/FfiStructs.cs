@@ -49,7 +49,7 @@ static unsafe partial class Ffi
     sealed class FfiStructGet : M1
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value name)
+        public override Value Raw1(Value s, Proc b, Value name)
         {
             var o = Ready(s);
             var f = FieldOf(o.Layout, name);
@@ -60,7 +60,7 @@ static unsafe partial class Ffi
     sealed class FfiStructSet : M2
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call2(Value s, Proc b, Value name, Value v)
+        public override Value Raw2(Value s, Proc b, Value name, Value v)
         {
             Fz(s.O);
             var o = Ready(s);

@@ -106,3 +106,11 @@ end
 t { Other.new.r }
 class Neither; def r = my_eval("ab"); end
 t { Neither.new.r }
+
+### splat_through_send_in_a_dll
+# no eval by name here, so that this can be saved as a DLL
+class Box
+  SIZE = 3
+  def self.by_splat(*a) = send(*a)
+end
+p Box.by_splat(:class_eval, "SIZE"), Box.by_splat(:name)

@@ -626,7 +626,7 @@ public static partial class RT
         internal override Delegate Frame => f;
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             var option = Options(ref a);
             return f(s, a, option);

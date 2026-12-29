@@ -1,0 +1,278 @@
+### errors_between_ruby_and_builtins
+# Ruby methods return errors to each other, and throw them only where a builtin method in C# is in between
+def bottom(n)
+  raise ArgumentError, "bad" if n == 0
+  n
+end
+def by_sort(n)
+  [1, 2].sort { |a, b|
+    hop(n - 1)
+    a <=> b
+  }
+end
+def by_gsub(n)
+  "x".gsub(/x/) {
+    hop(n - 1).to_s
+  }
+end
+def by_ensure(n)
+  hop(n - 1)
+ensure
+  $z = [2, 1].sort { |a, b| a <=> b }
+end
+def by_reraise(n)
+  hop(n - 1)
+rescue TypeError
+  1
+rescue ArgumentError
+  raise
+end
+def by_fetch(n)
+  {}.fetch(:a) {
+    hop(n - 1)
+  }
+end
+def hop(n)
+  return bottom(0) if n <= 0
+  case n % 5
+  when 0 then by_sort(n)
+  when 1 then by_gsub(n)
+  when 2 then by_ensure(n)
+  when 3 then by_reraise(n)
+  else by_fetch(n)
+  end
+end
+def wrap(n)
+  hop(n)
+rescue => e
+  "y".gsub(/y/) { raise "wrapped" }
+end
+def show(e) = (puts e.message, e.backtrace; show(e.cause) if e.cause)
+(1..12).each { |n| begin; hop(n); rescue => e; puts "hop #{n}"; show(e); end }
+begin; wrap(7); rescue => e; show(e); end
+300.times { begin; hop(6); rescue => e; e.backtrace; end }
+begin; hop(11); rescue => e; show(e); end
+
+### uncaught_between_ruby_and_builtins
+def bottom(n)
+  raise ArgumentError, "bad" if n == 0
+  n
+end
+def by_sort(n)
+  [1, 2].sort { |a, b|
+    hop(n - 1)
+    a <=> b
+  }
+end
+def by_gsub(n)
+  "x".gsub(/x/) {
+    hop(n - 1).to_s
+  }
+end
+def by_ensure(n)
+  hop(n - 1)
+ensure
+  $z = [2, 1].sort { |a, b| a <=> b }
+end
+def by_reraise(n)
+  hop(n - 1)
+rescue TypeError
+  1
+rescue ArgumentError
+  raise
+end
+def by_fetch(n)
+  {}.fetch(:a) {
+    hop(n - 1)
+  }
+end
+def hop(n)
+  return bottom(0) if n <= 0
+  case n % 5
+  when 0 then by_sort(n)
+  when 1 then by_gsub(n)
+  when 2 then by_ensure(n)
+  when 3 then by_reraise(n)
+  else by_fetch(n)
+  end
+end
+def wrap(n)
+  hop(n)
+rescue => e
+  "y".gsub(/y/) { raise "wrapped" }
+end
+hop(6)
+
+### uncaught_with_cause_between_ruby_and_builtins
+def bottom(n)
+  raise ArgumentError, "bad" if n == 0
+  n
+end
+def by_sort(n)
+  [1, 2].sort { |a, b|
+    hop(n - 1)
+    a <=> b
+  }
+end
+def by_gsub(n)
+  "x".gsub(/x/) {
+    hop(n - 1).to_s
+  }
+end
+def by_ensure(n)
+  hop(n - 1)
+ensure
+  $z = [2, 1].sort { |a, b| a <=> b }
+end
+def by_reraise(n)
+  hop(n - 1)
+rescue TypeError
+  1
+rescue ArgumentError
+  raise
+end
+def by_fetch(n)
+  {}.fetch(:a) {
+    hop(n - 1)
+  }
+end
+def hop(n)
+  return bottom(0) if n <= 0
+  case n % 5
+  when 0 then by_sort(n)
+  when 1 then by_gsub(n)
+  when 2 then by_ensure(n)
+  when 3 then by_reraise(n)
+  else by_fetch(n)
+  end
+end
+def wrap(n)
+  hop(n)
+rescue => e
+  "y".gsub(/y/) { raise "wrapped" }
+end
+wrap(7)
+
+### uncaught_in_a_builtin_method
+def convert(x) = Integer(x)
+def call = method(:convert).call("zz")
+def run
+  [1].each { |i| proc { call }.call }
+ensure
+  begin
+    Integer("q")
+  rescue ArgumentError
+    puts "ensure"
+  end
+end
+run
+
+### errors_with_a_trace_point
+events = []
+def fails = raise("x")
+def passes
+  fails
+ensure
+  1
+end
+trace = TracePoint.new(:call, :return, :b_call, :b_return, :raise) { |t| events << [t.event, t.method_id] }
+trace.enable do
+  begin
+    [1].each { |i| passes }
+  rescue => e
+    events << e.message
+  end
+end
+events.each { |x| p x }
+
+### errors_from_defined_and_ensure
+def fails = raise(ArgumentError, "x")
+p defined?(fails.foo), defined?(Integer("a").foo)
+def nested
+  begin
+    begin
+      fails
+    ensure
+      puts "inner"
+    end
+  rescue TypeError
+    puts "wrong"
+  ensure
+    puts "outer", $!.inspect
+  end
+rescue ArgumentError => e
+  [e.message, $!.equal?(e)]
+else
+  "no error"
+end
+p nested, $!
+def replaced
+  fails
+ensure
+  return 5
+end
+p replaced, $!
+def again(n = 0)
+  n += 1
+  raise "x" if n < 3
+  n
+rescue
+  retry
+end
+p((again rescue $!.message))
+n = 0
+begin
+  n += 1
+  fails if n < 4
+  p n
+rescue ArgumentError
+  retry
+end
+p [1, 2, 3].map { |x| (x == 2 ? fails : x) rescue 0 }
+r = while true do begin; fails; rescue; break 7; end end
+p r
+
+### patterns_with_refined_deconstruct
+class Pair
+  def initialize(a, b) = (@a, @b = a, b)
+  attr_reader :a, :b
+end
+module Parts
+  refine Pair do
+    def deconstruct = [a, b]
+    def deconstruct_keys(_) = { a: a, b: b }
+  end
+end
+using Parts
+case Pair.new(1, 2)
+in [x, y] then p x, y
+end
+case Pair.new(1, 2)
+in [1, *rest] then p rest
+end
+case Pair.new(3, 4)
+in { a:, b: } then p a, b
+end
+begin
+  case Pair.new(3, 4)
+  in [1, 2] then p 1
+  end
+rescue NoMatchingPatternError => e
+  p e.class
+end
+# in another pattern
+p(([Pair.new(1, 2)] in [[1, _]]), ([Pair.new(1, 2)] in [[_]]))
+
+### one_error_in_several_threads
+ERROR = RuntimeError.new("shared")
+def deep(n) = n == 0 ? raise(ERROR) : deep(n - 1)
+threads = 8.times.map do
+  Thread.new do
+    20_000.times.count do
+      deep(3)
+    rescue => e
+      e.backtrace.is_a?(Array)
+    end
+  end
+end
+p threads.map(&:value)

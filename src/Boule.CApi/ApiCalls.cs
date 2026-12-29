@@ -116,7 +116,7 @@ sealed class CMethod(ExtensionCode code, nint function, int arity, string name) 
         return this;
     }
 
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         bool named = false;
         if (a.Length > 0 && a[^1].O is RHash { IsKw: true } keywords)
@@ -163,7 +163,7 @@ sealed class CBlock(ExtensionCode code, nint function, long data) : MN
     // C may give the block away, and expects its data to live as long. If it is no VALUE at all, that is up to C
     readonly RBasic keep = Handles.PeekMaybe((ulong)data);
 
-    public override Value CallN(Value s, Proc b, Value[] a)
+    public override Value RawN(Value s, Proc b, Value[] a)
     {
         GC.KeepAlive(keep);
         return ((Extension)code).CallBlock(function, data, a, b, outer, method, this);

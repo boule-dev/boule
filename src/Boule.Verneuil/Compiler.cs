@@ -1728,7 +1728,7 @@ public sealed class Compiler
             else
                 sig.Add(typeof(Value[]));
             // Named after the Ruby method, for debuggers and .NET stack traces; the override is declared explicitly.
-            var slot = (asy ? "ACall" : "Call") + (simple ? np.ToString() : "N");
+            var slot = (asy ? "ACall" : "Raw") + (simple ? np.ToString() : "N");
             var mb = t.DefineMethod(
                 label + (asy ? FrameInfo.AsyncSuffix : ""),
                 MethodAttributes.Public
@@ -2072,12 +2072,17 @@ sealed partial class Fn
         public LocalBuilder Val, // where the value of a block goes that is part of this method
             Res,
             Pend,
+            Caught, // of an ensure or rescue: gets the error before it goes to Entry
             Outer; // $! to restore when leaving, in the code that handles an error
+        public Label? Arrive; // where a returned error comes to Entry from
         public int? Depth; // how much of cx is still there after a break, if not all around this
         public List<(int, Label, LocalBuilder)> J = new();
     }
 
     readonly List<Ctx> cx = new();
+    Label failL; // the end of the method, for an error: it is not checked like a result
+    Label? leaveL; // where a returned error leaves the method from
+    LocalBuilder failedAt; // the place in the IL of the call that returned it
     Label redoL; // start of the body, after the parameters
     int redoAt = -1;
     static readonly ConstructorInfo VL = Compiler.Constructor(V, typeof(long)),
@@ -2278,9 +2283,11 @@ sealed partial class Fn
 
     void Inv(Type t, int n)
     {
-        g.Emit(Callvirt, Compiler.Method(t, (A ? "ACall" : "Call") + (n < 0 ? "N" : n.ToString())));
+        g.Emit(Callvirt, Compiler.Method(t, (A ? "ACall" : "Raw") + (n < 0 ? "N" : n.ToString())));
         if (A)
             g.Emit(Call, Aw);
+        else
+            CheckFailed();
         if (keeps == null || t != typeof(Code))
             return;
         var end = g.DefineLabel();
@@ -2563,6 +2570,7 @@ sealed partial class Fn
     {
         ret = g.DeclareLocal(V);
         retL = g.DefineLabel();
+        failL = g.DefineLabel();
         string[] locals = s.N switch
         {
             DefNode d => d.locals,
@@ -2726,9 +2734,18 @@ sealed partial class Fn
             Run();
         g.MarkLabel(retL);
         CheckReturned(ret);
+        g.MarkLabel(failL);
         EndTrace();
         L(ret);
         g.Emit(Ret);
+        if (leaveL is not { } from)
+            return;
+        g.MarkLabel(from);
+        g.Emit(Ldarg_0);
+        L(failedAt);
+        R("Leave");
+        St(ret);
+        g.Emit(Br, failL);
     }
 
     /// <summary>
@@ -5775,6 +5792,7 @@ sealed partial class Fn
         St(c.Pend);
         g.Emit(Ldnull);
         St(ex);
+        c.Caught = ex;
         cx.Add(c);
         g.BeginExceptionBlock();
         body();
@@ -5785,6 +5803,7 @@ sealed partial class Fn
         g.Emit(Leave, c.Entry);
         g.EndExceptionBlock();
         cx.RemoveAt(cx.Count - 1);
+        Arrivals(c);
         g.MarkLabel(c.Entry);
         var sv = T();
         L(ret);
@@ -5805,8 +5824,7 @@ sealed partial class Fn
         L(sv);
         St(ret);
         Fr(sv);
-        L(ex);
-        R("Rethrow");
+        GoOn(ex);
         for (int i = 0; i < c.J.Count; i++)
         {
             var nx = g.DefineLabel();
@@ -5844,7 +5862,8 @@ sealed partial class Fn
         var El = g.DefineLabel();
         var end = g.DefineLabel();
         g.MarkLabel(rty.Entry);
-        cx.Add(new Ctx());
+        var taker = new Ctx { Caught = ex, Entry = H };
+        cx.Add(taker);
         g.BeginExceptionBlock();
         body();
         St(res);
@@ -5854,6 +5873,7 @@ sealed partial class Fn
         g.Emit(Leave, H);
         g.EndExceptionBlock();
         cx.RemoveAt(cx.Count - 1);
+        Arrivals(taker);
         g.MarkLabel(H);
         cx.Add(rty);
         var ev = T();
@@ -5908,8 +5928,7 @@ sealed partial class Fn
             g.Emit(Br, handled);
             g.MarkLabel(no);
         }
-        L(ex);
-        R("Rethrow");
+        GoOn(ex);
         g.MarkLabel(handled);
         RestoreError(outer);
         g.Emit(Br, end);
@@ -5996,7 +6015,8 @@ sealed partial class Fn
             var ex = g.DeclareLocal(typeof(Exception));
             var h = g.DefineLabel();
             var end = g.DefineLabel();
-            cx.Add(new Ctx());
+            var c = new Ctx { Caught = ex, Entry = h };
+            cx.Add(c);
             g.BeginExceptionBlock();
             a(no);
             St(r);
@@ -6011,6 +6031,7 @@ sealed partial class Fn
             g.Emit(Leave, h);
             g.EndExceptionBlock();
             cx.RemoveAt(cx.Count - 1);
+            Arrivals(c);
             g.MarkLabel(h);
             L(ex);
             R("ExcVal");
@@ -6590,6 +6611,86 @@ sealed partial class Fn
         else
             Blk();
         R(C.ScopedBlocks || C.Sc[b].Refined || C.Sc[b].Defines ? "InitProcIn" : "InitProc");
+    }
+
+    /// <summary>Code with probes throws errors for its events, and a debugger stops at a throw, where it has to find the method.</summary>
+    bool ThrowsErrors => HasOwnEvents || Compiler.ForDebugger;
+
+    /// <summary>
+    /// After a call: an error that it returned goes to the ensure or rescue around this, or out of the method. See "Errors as results" in docs/architecture.md.
+    /// </summary>
+    void CheckFailed()
+    {
+        var t = T();
+        St(t);
+        if (ThrowsErrors)
+        {
+            L(t);
+            R("ThrowFailed");
+            L(t);
+            Fr(t);
+            return;
+        }
+        // as little as possible here, since a method can have hundreds of calls
+        var ok = g.DefineLabel();
+        L(t);
+        R("Failed");
+        g.Emit(Brfalse, ok);
+        int at = g.ILOffset;
+        I(at);
+        St(failedAt ??= g.DeclareLocal(typeof(int)));
+        g.Emit(Leave, Handler() is { } c ? c.Arrive ??= g.DefineLabel() : leaveL ??= g.DefineLabel());
+        g.MarkLabel(ok);
+        L(t);
+        Fr(t);
+    }
+
+    /// <summary>Comes right before the label Entry of an ensure or rescue. Nothing else gets here.</summary>
+    void Arrivals(Ctx c)
+    {
+        if (c.Arrive is not { } from)
+            return;
+        g.MarkLabel(from);
+        g.Emit(Ldarg_0);
+        L(failedAt);
+        R("Arrive");
+        St(c.Caught);
+    }
+
+    /// <summary>The ensure or rescue in this method that an error comes to first.</summary>
+    Ctx Handler() => cx.FindLast(c => c.Caught != null);
+
+    /// <summary>The value on the stack stands for the error.</summary>
+    void LeaveFailed()
+    {
+        St(ret);
+        g.Emit(Leave, failL);
+    }
+
+    /// <summary>At the end of an ensure or a rescue: goes on with the exception, if there is one.</summary>
+    void GoOn(LocalBuilder ex)
+    {
+        if (A || ThrowsErrors)
+        {
+            L(ex);
+            R("Rethrow");
+            return;
+        }
+        var none = g.DefineLabel();
+        L(ex);
+        g.Emit(Brfalse, none);
+        L(ex);
+        R("LeaveAgain");
+        if (Handler() is { } c)
+        {
+            g.Emit(Pop);
+            R("ArriveAgain");
+            St(c.Caught);
+            g.Emit(Leave, c.Entry);
+        }
+        else
+            LeaveFailed();
+        g.MarkLabel(none);
     }
 
     void Prop(LocalBuilder p)

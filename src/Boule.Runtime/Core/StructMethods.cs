@@ -72,7 +72,7 @@ public class RStruct : RObject
 sealed class StructReader(int field) : M0
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call0(Value s, Proc b) => RT.StructOf(s).Slot(field).Get();
+    public override Value Raw0(Value s, Proc b) => RT.StructOf(s).Slot(field).Get();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => Call0(s, b);
@@ -82,7 +82,7 @@ sealed class StructReader(int field) : M0
 sealed class StructWriter(int field) : M1
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Call1(Value s, Proc b, Value x)
+    public override Value Raw1(Value s, Proc b, Value x)
     {
         var o = RT.StructOf(s);
         if (o.Frozen)
@@ -119,7 +119,7 @@ public static partial class RT
         public override async Task<Value> ACallN(Value s, Proc b, Value[] a) => await ThenInClass(this, s, b, a);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             var keywordInit = Nil;
             if (a.Length > 0 && a[^1].O is RHash { IsKw: true } options)
@@ -187,14 +187,14 @@ public static partial class RT
     sealed class StructInit : Code
     {
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call0(Value s, Proc b)
+        public override Value Raw0(Value s, Proc b)
         {
             MutStruct(s).Clear(0);
             return Nil;
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value x)
+        public override Value Raw1(Value s, Proc b, Value x)
         {
             var o = MutStruct(s);
             if (x.O is RHash || o.Count < 1 || o.Fields.KeywordInit.O == TrueO)
@@ -205,7 +205,7 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call2(Value s, Proc b, Value x, Value y)
+        public override Value Raw2(Value s, Proc b, Value x, Value y)
         {
             var o = MutStruct(s);
             if (y.O is RHash || o.Count < 2 || o.Fields.KeywordInit.O == TrueO)
@@ -217,7 +217,7 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call3(Value s, Proc b, Value x, Value y, Value z)
+        public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
         {
             var o = MutStruct(s);
             if (z.O is RHash || o.Count < 3 || o.Fields.KeywordInit.O == TrueO)
@@ -230,7 +230,7 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a)
+        public override Value RawN(Value s, Proc b, Value[] a)
         {
             var o = MutStruct(s);
             bool keywords = false;

@@ -106,10 +106,10 @@ public static partial class RT
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value Call1(Value s, Proc b, Value v) => Includes(Rn(s), v) ?? Send(s, "__include_element?", v);
+        public override Value Raw1(Value s, Proc b, Value v) => Includes(Rn(s), v) ?? Send(s, "__include_element?", v);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) => a.Length == 1 ? Call1(s, b, a[0]) : throw ArgErr(a.Length, 1);
+        public override Value RawN(Value s, Proc b, Value[] a) => a.Length == 1 ? Call1(s, b, a[0]) : throw ArgErr(a.Length, 1);
 
         [MethodImpl(MethodImplOptions.NoInlining)]
         public override async Task<Value> ACall1(Value s, Proc b, Value v) =>

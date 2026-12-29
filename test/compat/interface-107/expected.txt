@@ -147,7 +147,7 @@ exit code 0
 [1, 2, [], 3, 1, 4, {}, nil]
 [1, 2, [3, 4], 5, 1, 6, {z: 7}, 8]
 [1, 2, [], 3, 2, 1, {}, nil]
-wrong number of arguments (given 1, expected 2+)
+wrong number of arguments (given 1, expected 2+; required keyword: o)
 missing keyword: :o
 wrong number of arguments (given 1, expected 2)
 {a: 1, b: 2}
@@ -158,7 +158,7 @@ exit code 0
 [1, 2, [], 3, 1, 4, {}, nil]
 [1, 2, [3, 4], 5, 1, 6, {z: 7}, 8]
 [1, 2, [], 3, 2, 1, {}, nil]
-wrong number of arguments (given 1, expected 2+)
+wrong number of arguments (given 1, expected 2+; required keyword: o)
 missing keyword: :o
 wrong number of arguments (given 1, expected 2)
 {a: 1, b: 2}
@@ -997,6 +997,7 @@ exit code 0
 "b"
 exit code 0
 ### run flipflop_misc
+begin
 "nil"
 :mm
 [1, [2, [nil, 3]]]
@@ -1007,7 +1008,6 @@ a1
 1
 2
 x
-begin
 [0, 1]
 "11111111"
 false
@@ -1021,6 +1021,7 @@ true
 6
 exit code 0
 ### fiber flipflop_misc
+begin
 "nil"
 :mm
 [1, [2, [nil, 3]]]
@@ -1031,7 +1032,6 @@ a1
 1
 2
 x
-begin
 [0, 1]
 "11111111"
 false
@@ -1045,6 +1045,23 @@ true
 6
 exit code 0
 ### run objspace_misc
+true
+3
+4
+false
+false
+false
+false
+false
+true
+true
+true
+[0.1, 0.5, 1.0e+100, 1.0e-10, 123456789.12345679, 1.0e+23, 5.0e-324, 1.7976931348623157e+308]
+"10.0"
+"100.0"
+1.2345678901234568e+16
+exit code 0
+### fiber objspace_misc
 true
 3
 4
@@ -1350,7 +1367,6 @@ Hash
 {z: 1, "b" => 2}
 {b: 1, c: 2, a: 3}
 2
-2
 {[2] => 2}
 1
 true
@@ -1450,7 +1466,6 @@ Hash
 {z: 1, b: 2}
 {z: 1, "b" => 2}
 {b: 1, c: 2, a: 3}
-2
 2
 {[2] => 2}
 1
@@ -1825,8 +1840,8 @@ exit code 0
 200
 nil
 nil
-nil
 1
+true
 1
 nil
 1
@@ -1844,8 +1859,8 @@ exit code 0
 200
 nil
 nil
-nil
 1
+true
 1
 nil
 1
@@ -3162,4 +3177,2059 @@ exit code 0
 #<Encoding:UTF-8>
 2
 #<Encoding:BINARY (ASCII-8BIT)>
+exit code 0
+### run expressions
+[2, 1]
+2
+1
+[5, 6]
+1 2 v3 v4 5 6 v7 v8 v9 v12 
+8
+[10, 11]
+9
+12
+5
+6
+[1, 2]
+10
+7
+3
+4
+4
+nil
+nil
+nil
+nil
+2
+4
+4
+#<RuntimeError: x>
+m v1 1
+m n v1 v2 1
+2
+4
+2
+3
+:yes
+:no
+1
+3
+:r
+3
+[1, 2]
+[3, 4]
+[[1, 2], 3]
+[1, 2]
+[3]
+4
+12399
+20
+[1, 4]
+1
+2
+2
+[3, 3, 3]
+8
+8
+false
+true
+"1.."
+..5
+nil..nil
+-3...4
+0 0 0 
+0 1 2 
+"missing keywords: :a, :b, :c"
+"missing keywords: :b, :c"
+"missing keyword: :c"
+"missing keywords: :a, :c"
+"hi\n"
+"2"
+true
+0
+3
+false
+Errno::ENOENT
+"No such file or directory - nonexistent_cmd_x"
+"ell"
+"el"
+"wrong number of arguments (given 2, expected 1)"
+[1, 2]
+1
+1
+1
+#<RuntimeError: x>
+exit code 0
+### fiber expressions
+[2, 1]
+2
+1
+[5, 6]
+1 2 v3 v4 5 6 v7 v8 v9 v12 
+8
+[10, 11]
+9
+12
+5
+6
+[1, 2]
+10
+7
+3
+4
+4
+nil
+nil
+nil
+nil
+2
+4
+4
+#<RuntimeError: x>
+m v1 1
+m n v1 v2 1
+2
+4
+2
+3
+:yes
+:no
+1
+3
+:r
+3
+[1, 2]
+[3, 4]
+[[1, 2], 3]
+[1, 2]
+[3]
+4
+12399
+20
+[1, 4]
+1
+2
+2
+[3, 3, 3]
+8
+8
+false
+true
+"1.."
+..5
+nil..nil
+-3...4
+0 0 0 
+0 1 2 
+"missing keywords: :a, :b, :c"
+"missing keywords: :b, :c"
+"missing keyword: :c"
+"missing keywords: :a, :c"
+"hi\n"
+"2"
+true
+0
+3
+false
+Errno::ENOENT
+"No such file or directory - nonexistent_cmd_x"
+"ell"
+"el"
+"wrong number of arguments (given 2, expected 1)"
+[1, 2]
+1
+1
+1
+#<RuntimeError: x>
+exit code 0
+### run pattern_objects
+D 2
+K[:x] K[:x, :y] 2
+Knil Knil 1
+{y: 2}
+K[:x] :any
+D D D 2
+1
+2
+[3, 4]
+[5]
+:x
+"s"
+[9]
+"deconstruct must return Array"
+"deconstruct_keys must return Hash"
+false
+1
+NoAns
+nil
+{b: 2}
+HS
+=== RuntimeError
+=== [:outer, "miss"]
+=== "q"
+"class or module required for rescue clause"
+"any"
+"5: 6 === 5 does not return true"
+NoMatchingPatternError
+"{a: 1}: 2 === 1 does not return true"
+"{a: 1}: key not found: :b"
+:b
+{a: 1}
+exit code 0
+### fiber pattern_objects
+D 2
+K[:x] K[:x, :y] 2
+Knil Knil 1
+{y: 2}
+K[:x] :any
+D D D 2
+1
+2
+[3, 4]
+[5]
+:x
+"s"
+[9]
+"deconstruct must return Array"
+"deconstruct_keys must return Hash"
+false
+1
+NoAns
+nil
+{b: 2}
+HS
+=== RuntimeError
+=== [:outer, "miss"]
+=== "q"
+"class or module required for rescue clause"
+"any"
+"5: 6 === 5 does not return true"
+NoMatchingPatternError
+"{a: 1}: 2 === 1 does not return true"
+"{a: 1}: key not found: :b"
+:b
+{a: 1}
+exit code 0
+### run shareable_constants
+true
+true
+true
+Ractor::IsolationError
+"cannot assign unshareable object to BB"
+Ractor::IsolationError
+"cannot assign unshareable object to BB"
+Ractor::IsolationError
+"cannot assign unshareable object to CC"
+true
+true
+true
+Ractor::IsolationError
+"cannot assign unshareable object to M::R"
+true
+true
+false
+true
+false
+false
+exit code 0
+### fiber shareable_constants
+true
+true
+true
+Ractor::IsolationError
+"cannot assign unshareable object to BB"
+Ractor::IsolationError
+"cannot assign unshareable object to BB"
+Ractor::IsolationError
+"cannot assign unshareable object to CC"
+true
+true
+true
+Ractor::IsolationError
+"cannot assign unshareable object to M::R"
+true
+true
+false
+true
+false
+false
+exit code 0
+### run requiring_elsewhere
+/tmp/requiring_elsewhere/link/a.rb
+/tmp/requiring_elsewhere/real
+:b
+true
+true
+true
+exit code 0
+### fiber requiring_elsewhere
+/tmp/requiring_elsewhere/link/a.rb
+/tmp/requiring_elsewhere/real
+:b
+true
+true
+true
+exit code 0
+### run definitions
+1: [:a, :b, :b=, :dm, :m]
+2: false
+3: [:x1]
+5: 3
+6: [4, 4, false]
+7: [1, 3, [:b, :kk], 1]
+8: "TypeError: can't define singleton"
+9: 5
+10: 6
+11: [true, 7]
+12: [[:sm], true, false]
+13: []
+14: [MM::CC, MM]
+15: [MM::CC, MM]
+16: [#<Class:MM::CC>, MM::CC, MM]
+17: true
+18: [[:orig, :orig], [:orig, :al], [:orig, :am]]
+19: [:a, :b, :c, :d, :e, [:s, :singleton_method_added], [:s, :foo]]
+20: AMod
+21: [:a, :b, :c, :d, :e, [:s, :singleton_method_added], [:s, :foo], [:s, :method_removed], [:s, :method_undefined], [:un, :c], [:rm, :d]]
+22: [[:pp1], [:pp2]]
+23: true
+24: "NameError: undefined method 'nope' for class 'A' [\"nope\", A]"
+25: "NameError: undefined method 'nope' for class 'A' [:nope, A]"
+26: "NameError: method 'nope' not defined in A [:nope, A]"
+27: "NameError: undefined method 'nope' for class 'A' [\"nope\", A]"
+28: "NameError: undefined method 'nope' for class 'A' [:nope, A]"
+29: "FrozenError: can't modify frozen Class: A"
+30: "FrozenError: can't modify frozen Object: #<Object:0x>"
+31: "FrozenError: can't modify frozen Class: A"
+32: "FrozenError: can't modify frozen Class: A"
+33: "FrozenError: can't modify frozen Class: A"
+34: "FrozenError: can't modify frozen Class: A"
+35: "FrozenError: can't modify frozen Class: A"
+36: "FrozenError: can't modify frozen Class: A"
+37: true
+38: true
+39: "FrozenError: can't modify frozen Class: A"
+exit code 0
+### fiber definitions
+1: [:a, :b, :b=, :dm, :m]
+2: false
+3: [:x1]
+5: 3
+6: [4, 4, false]
+7: [1, 3, [:b, :kk], 1]
+8: "TypeError: can't define singleton"
+9: 5
+10: 6
+11: [true, 7]
+12: [[:sm], true, false]
+13: []
+14: [MM::CC, MM]
+15: [MM::CC, MM]
+16: [#<Class:MM::CC>, MM::CC, MM]
+17: true
+18: [[:orig, :orig], [:orig, :al], [:orig, :am]]
+19: [:a, :b, :c, :d, :e, [:s, :singleton_method_added], [:s, :foo]]
+20: AMod
+21: [:a, :b, :c, :d, :e, [:s, :singleton_method_added], [:s, :foo], [:s, :method_removed], [:s, :method_undefined], [:un, :c], [:rm, :d]]
+22: [[:pp1], [:pp2]]
+23: true
+24: "NameError: undefined method 'nope' for class 'A' [\"nope\", A]"
+25: "NameError: undefined method 'nope' for class 'A' [:nope, A]"
+26: "NameError: method 'nope' not defined in A [:nope, A]"
+27: "NameError: undefined method 'nope' for class 'A' [\"nope\", A]"
+28: "NameError: undefined method 'nope' for class 'A' [:nope, A]"
+29: "FrozenError: can't modify frozen Class: A"
+30: "FrozenError: can't modify frozen Object: #<Object:0x>"
+31: "FrozenError: can't modify frozen Class: A"
+32: "FrozenError: can't modify frozen Class: A"
+33: "FrozenError: can't modify frozen Class: A"
+34: "FrozenError: can't modify frozen Class: A"
+35: "FrozenError: can't modify frozen Class: A"
+36: "FrozenError: can't modify frozen Class: A"
+37: true
+38: true
+39: "FrozenError: can't modify frozen Class: A"
+exit code 0
+### run regexp_file_eucjp
+#<Encoding:EUC-JP>
+#<Encoding:EUC-JP>
+1
+#<Encoding:EUC-JP>
+#<Encoding:EUC-JP>
+[[164, 162], [164, 164]]
+[164, 162]
+nil
+exit code 0
+### fiber regexp_file_eucjp
+#<Encoding:EUC-JP>
+#<Encoding:EUC-JP>
+1
+#<Encoding:EUC-JP>
+#<Encoding:EUC-JP>
+[[164, 162], [164, 164]]
+[164, 162]
+nil
+exit code 0
+### run return_in_singleton_class
+:ens
+:ens2
+3
+4
+12
+5
+9
+7
+8
+[8, 1]
+3
+4
+[13, 14]
+8
+unexpected return
+exit code 0
+### fiber return_in_singleton_class
+:ens
+:ens2
+3
+4
+12
+5
+9
+7
+8
+[8, 1]
+3
+4
+[13, 14]
+8
+unexpected return
+exit code 0
+### run file_lines
+19278 characters, SHA-256 30ca26ad04cec5cbce505648f8c91dafb30d4b3b4b7f9580ec6b52dc794dd206
+exit code 0
+### fiber file_lines
+19278 characters, SHA-256 30ca26ad04cec5cbce505648f8c91dafb30d4b3b4b7f9580ec6b52dc794dd206
+exit code 0
+### run method_arity
+[1, -2, 0, -1, 1, 1, 1, -2, 2, -3, -3, 0, -1, -1, 1, 0, 2, -2, 2, 1, 1]
+[-1, -2, 2, -1]
+exit code 0
+### fiber method_arity
+[1, -2, 0, -1, 1, 1, 1, -2, 2, -3, -3, 0, -1, -1, 1, 0, 2, -2, 2, 1, 1]
+[-1, -2, 2, -1]
+exit code 0
+### run loops
+[1, 2, 3]
+8
+1..3
+8
+[2, 3]
+:none
+:none
+[[0, 2], [1, 3], [2, 4]]
+13
+[1, 2, 3, 10, 20, [4, 5]]
+[1, [:e, 1], 2, [:e, 2], :done]
+4
+[3, 3]
+3
+7
+[8, 0]
+ens 7
+7
+r
+9
+nil
+[3, 0]
+[4, 1]
+[3, 4]
+6
+4
+nil
+10
+true
+false
+2
+nil
+6
+[2, 12]
+[2, 3]
+[[1, 2]]
+[3]
+[1, 2, 3, 9, 9]
+5
+18
+0.6
+1.1
+0.6
+"ab"
+nil
+3
+[[[:x, 1], 2], 3]
+[1, 2, [3, 4]]
+2
+3
+4
+2
+4
+[4611686018427387904, 4611686018427387905]
+0
+-1
+9223372036854775806
+9223372036854775807
+9223372036854775807
+9223372036854775808
+9223372036854775806
+9223372036854775807..9223372036854775808
+0
+1
+[5, 6]
+[[1, 0], [2, 1], [3, 2]]
+true
+true
+nil
+[3, 6, 9]
+[1]
+2
+3
+["aa", "bb", "cc"]
+[[2, 3]]
+[[1, nil]]
+[[1, nil]]
+[[[1, 2], 0]]
+[1, 3, 4]
+[2, 3, 4]
+[1]
+[]
+undefined method 'each' for an instance of Integer
+undefined method 'map' for nil
+ArgumentError
+[10, 0]
+[20, 1]
+[1, 0]
+[2, 1]
+[[:a, 1], 0]
+[5, 0]
+[6, 1]
+[nil, 0, nil, 1, nil, 2]
+[[2, 11], 11, [3, 21], 21, [3, 12], 12, [4, 22], 22]
+SystemStackError
+SystemStackError
+exit code 0
+### fiber loops
+[1, 2, 3]
+8
+1..3
+8
+[2, 3]
+:none
+:none
+[[0, 2], [1, 3], [2, 4]]
+13
+[1, 2, 3, 10, 20, [4, 5]]
+[1, [:e, 1], 2, [:e, 2], :done]
+4
+[3, 3]
+3
+7
+[8, 0]
+ens 7
+7
+r
+9
+nil
+[3, 0]
+[4, 1]
+[3, 4]
+6
+4
+nil
+10
+true
+false
+2
+nil
+6
+[2, 12]
+[2, 3]
+[[1, 2]]
+[3]
+[1, 2, 3, 9, 9]
+5
+18
+0.6
+1.1
+0.6
+"ab"
+nil
+3
+[[[:x, 1], 2], 3]
+[1, 2, [3, 4]]
+2
+3
+4
+2
+4
+[4611686018427387904, 4611686018427387905]
+0
+-1
+9223372036854775806
+9223372036854775807
+9223372036854775807
+9223372036854775808
+9223372036854775806
+9223372036854775807..9223372036854775808
+0
+1
+[5, 6]
+[[1, 0], [2, 1], [3, 2]]
+true
+true
+nil
+[3, 6, 9]
+[1]
+2
+3
+["aa", "bb", "cc"]
+[[2, 3]]
+[[1, nil]]
+[[1, nil]]
+[[[1, 2], 0]]
+[1, 3, 4]
+[2, 3, 4]
+[1]
+[]
+undefined method 'each' for an instance of Integer
+undefined method 'map' for nil
+ArgumentError
+[10, 0]
+[20, 1]
+[1, 0]
+[2, 1]
+[[:a, 1], 0]
+[5, 0]
+[6, 1]
+[nil, 0, nil, 1, nil, 2]
+[[2, 11], 11, [3, 21], 21, [3, 12], 12, [4, 22], 22]
+SystemStackError
+SystemStackError
+exit code 0
+### run loops_typed_overflow
+301
+5065693941273720314
+45591245471463482983
+52988947844020254392868041471
+[55, 89]
+[4660046610375530309, 7540113804746346429]
+[7540113804746346429, 12200160415121876738]
+[5358359254990966640871840, 8670007398507948658051921]
+-12
+-4611686018427387842
+-36893488147419103167
+-2361183241434822606777
+36893488147419103229
+2130303778821
+2199023255547
+38
+[-99887767, 101010101]
+[-1122334, -101010101]
+[-322222111, 401234012]
+"divided by 0"
+111
+70
+exit code 0
+### fiber loops_typed_overflow
+301
+5065693941273720314
+45591245471463482983
+52988947844020254392868041471
+[55, 89]
+[4660046610375530309, 7540113804746346429]
+[7540113804746346429, 12200160415121876738]
+[5358359254990966640871840, 8670007398507948658051921]
+-12
+-4611686018427387842
+-36893488147419103167
+-2361183241434822606777
+36893488147419103229
+2130303778821
+2199023255547
+38
+[-99887767, 101010101]
+[-1122334, -101010101]
+[-322222111, 401234012]
+"divided by 0"
+111
+70
+exit code 0
+### run loops_typed_changes
+12
+13.0
+7.0
+(6/1)
+2361183241434822606857
+(2.0+2i)
+"undefined method '*' for nil"
+"String can't be coerced into Float"
+"undefined method '+' for nil"
+18
+19.0
+[31.0, [0, 1, 2, 3]]
+[3, 2.625]
+[7.0, 6.15625]
+[10.0, 12.0]
+[1.0, 1, 1]
+[1, 1.0, 2]
+[3, 3, 3]
+[6, 6, 6]
+0
+0
+nil
+nil
+4
+1.5
+nil
+nil
+5
+nil
+11
+13
+16.0
+12
+"undefined method '*' for nil"
+0
+exit code 0
+### fiber loops_typed_changes
+12
+13.0
+7.0
+(6/1)
+2361183241434822606857
+(2.0+2i)
+"undefined method '*' for nil"
+"String can't be coerced into Float"
+"undefined method '+' for nil"
+18
+19.0
+[31.0, [0, 1, 2, 3]]
+[3, 2.625]
+[7.0, 6.15625]
+[10.0, 12.0]
+[1.0, 1, 1]
+[1, 1.0, 2]
+[3, 3, 3]
+[6, 6, 6]
+0
+0
+nil
+nil
+4
+1.5
+nil
+nil
+5
+nil
+11
+13
+16.0
+12
+"undefined method '*' for nil"
+0
+exit code 0
+### run loops_hash_backtraces
+each
+in 'block (2 levels) in <main>'
+in 'Hash#each'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+3,3,3,1,3
+pair
+in 'block (2 levels) in <main>'
+in 'Hash#each_pair'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+4,4,4,1,4
+map
+in 'block (2 levels) in <main>'
+in 'Hash#each'
+in 'Enumerable#map'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+6,5,5,5,1,5
+select
+in 'block (2 levels) in <main>'
+in 'Hash#select'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+7,7,7,1,7
+any
+in 'block (2 levels) in <main>'
+in 'Hash#any?'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+8,8,8,1,8
+value
+in 'block (2 levels) in <main>'
+in 'Hash#each_value'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+9,9,9,1,9
+value
+in 'block (2 levels) in <main>'
+in 'Hash#each_key'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+10,10,10,1,10
+tv
+in 'block (2 levels) in <main>'
+in 'Hash#transform_values'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+11,11,11,1,11
+count
+in 'block (2 levels) in <main>'
+in 'Hash#each'
+in 'Enumerable#count'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+12,12,12,12,1,12
+find
+in 'block (2 levels) in <main>'
+in 'Hash#each'
+in 'Enumerable#find'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+13,13,13,13,1,13
+inject
+in 'block (2 levels) in <main>'
+in 'Hash#each'
+in 'Enumerable#inject'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+14,14,14,14,1,14
+ewi
+in 'block (2 levels) in <main>'
+in 'Hash#each'
+in 'Enumerable#each_with_index'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+15,15,15,15,1,15
+ewo
+in 'block (2 levels) in <main>'
+in 'Hash#each'
+in 'Enumerable#each_with_object'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+16,16,16,16,1,16
+fm
+in 'block (2 levels) in <main>'
+in 'Hash#each'
+in 'Enumerable#filter_map'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+17,17,17,17,1,17
+sum
+in 'block (2 levels) in <main>'
+in 'Enumerable#sum'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+18,18,18,1,18
+reject
+in 'block (2 levels) in <main>'
+in 'Hash#reject'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+19,19,19,1,19
+all
+in 'block (2 levels) in <main>'
+in 'Hash#each'
+in 'Enumerable#all?'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+20,20,20,20,1,20
+undefined method 'nope' for an instance of Integer
+in 'Array#map'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+21,21,1,21
+undefined method 'nope' for an instance of Integer
+in 'Array#each'
+in 'Enumerable#inject'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+22,22,22,1,22
+undefined method '+' for nil
+in 'Array#each'
+in 'Enumerable#inject'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+23,23,23,1,23
+undefined method 'fetch' for an instance of String
+in 'Array#each'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+24,24,1,24
+ewo
+in 'block (2 levels) in <main>'
+in 'Array#each'
+in 'Enumerable#each_with_object'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+25,25,25,25,1,25
+fm
+in 'block (2 levels) in <main>'
+in 'Array#each'
+in 'Enumerable#filter_map'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+26,26,26,26,1,26
+fm
+in 'block (2 levels) in <main>'
+in 'Range#each'
+in 'Enumerable#filter_map'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+27,27,27,27,1,27
+go
+in 'Foo#go'
+in 'Array#map'
+in 'block in <main>'
+in 'Object#bt'
+in '<main>'
+28,29,29,1,29
+go
+in 'Foo#go'
+in 'Array#map'
+in 'block (2 levels) in <main>'
+in 'Array#each'
+in 'block in <main>'
+in 'Object#bt'
+28,30,30,30,30,1
+exit code 0
+### run loops_hash_threads
+true
+"stop"
+2
+"stop"
+3
+"stop"
+4
+"stop"
+5
+:a
+"can't add a new key into hash during iteration"
+true
+exit code 0
+### fiber loops_hash_threads
+true
+"stop"
+2
+"stop"
+3
+"stop"
+4
+"stop"
+5
+:a
+"can't add a new key into hash during iteration"
+true
+exit code 0
+### run errors_between_ruby_and_builtins
+22031 characters, SHA-256 a3d61cc04d0c02067562d843553c968b71ecf1e7a1f61b73ecf5a806db2ed064
+exit code 0
+### run errors_with_a_trace_point
+[:b_call, nil]
+[:b_call, nil]
+[:call, :passes]
+[:call, :fails]
+[:raise, :fails]
+[:return, :fails]
+[:return, :passes]
+[:b_return, nil]
+"x"
+[:b_return, nil]
+exit code 0
+### fiber errors_with_a_trace_point
+[:b_call, nil]
+[:b_call, nil]
+[:call, :passes]
+[:call, :fails]
+[:raise, :fails]
+[:return, :fails]
+[:return, :passes]
+[:b_return, nil]
+"x"
+[:b_return, nil]
+exit code 0
+### run errors_from_defined_and_ensure
+nil
+nil
+inner
+outer
+#<ArgumentError: x>
+["x", true]
+nil
+5
+nil
+3
+4
+[1, 0, 3]
+7
+exit code 0
+### fiber errors_from_defined_and_ensure
+nil
+nil
+inner
+outer
+#<ArgumentError: x>
+["x", true]
+nil
+5
+nil
+3
+4
+[1, 0, 3]
+7
+exit code 0
+### run patterns_with_refined_deconstruct
+1
+2
+[2]
+3
+4
+NoMatchingPatternError
+true
+false
+exit code 0
+### fiber patterns_with_refined_deconstruct
+1
+2
+[2]
+3
+4
+NoMatchingPatternError
+true
+false
+exit code 0
+### run eval_other_ways
+true
+[NameError, "undefined local variable or method 'x' for class Out::In"]
+["f", 9]
+[ArgumentError, "wrong number of arguments (given 0, expected 1..4)"]
+:outer
+[NoMethodError, "undefined method '+' for nil"]
+[NameError, "undefined local variable or method 'x' for class Out::In"]
+[NameError, "undefined local variable or method 'x' for module Kernel"]
+[NameError, "undefined local variable or method 'x' for an instance of Integer"]
+[NoMethodError, "undefined method '+' for nil"]
+[:outer, Out::In]
+:outer
+[LocalJumpError, "unexpected return"]
+true
+"#<Method: Object(Kernel)#eval(*)>"
+-1
+Kernel
+[ArgumentError, "wrong number of arguments (given 0, expected 1..4)"]
+true
+"own 1"
+2
+exit code 0
+### fiber eval_other_ways
+true
+[NameError, "undefined local variable or method 'x' for class Out::In"]
+["f", 9]
+[ArgumentError, "wrong number of arguments (given 0, expected 1..4)"]
+:outer
+[NoMethodError, "undefined method '+' for nil"]
+[NameError, "undefined local variable or method 'x' for class Out::In"]
+[NameError, "undefined local variable or method 'x' for module Kernel"]
+[NameError, "undefined local variable or method 'x' for an instance of Integer"]
+[NoMethodError, "undefined method '+' for nil"]
+[:outer, Out::In]
+:outer
+[LocalJumpError, "unexpected return"]
+true
+"#<Method: Object(Kernel)#eval(*)>"
+-1
+Kernel
+[ArgumentError, "wrong number of arguments (given 0, expected 1..4)"]
+true
+"own 1"
+2
+exit code 0
+### run eval_aliases
+[NoMethodError, "undefined method '+' for nil"]
+[NoMethodError, "undefined method '+' for nil"]
+1
+[LocalJumpError, "unexpected return"]
+[NameError, "undefined local variable or method 'x' for an instance of Al"]
+[ArgumentError, "wrong number of arguments (given 0, expected 1..4)"]
+(eval at eval_aliases.rb:12):1:in 'Al#e'
+eval_aliases.rb:12:in 'Kernel#eval'
+eval_aliases.rb:12:in 'Al#e'
+eval_aliases.rb:22:in '<main>'
+[NameError, "undefined local variable or method 'x' for class Al"]
+1
+["abab", "cdcdcd"]
+[NoMethodError, "undefined method 'my_eval' for an instance of Neither"]
+exit code 0
+### run splat_through_send_in_a_dll
+3
+"Box"
+exit code 0
+### fiber splat_through_send_in_a_dll
+3
+"Box"
+exit code 0
+### run trace_var
+tv: nil
+tv2: nil
+2 1
+str 5
+got 1
+9
+2 10
+str 5
+got 10
+2 3
+str 5
+got 3
+2 8
+str 5
+got 8
+un: 2
+un2: nil
+un3: nil
+un4: NameError: undefined global variable $nope
+un4b: NameError: undefined global variable nope
+un5: ArgumentError: tried to create Proc object without a block
+un6: []
+un7: TypeError: 5 is not a symbol nor a string
+un8: nil
+un9: RuntimeError: x
+un10: 1
+un11: nil
+exit code 0
+### fiber trace_var
+tv: nil
+tv2: nil
+2 1
+str 5
+got 1
+9
+2 10
+str 5
+got 10
+2 3
+str 5
+got 3
+2 8
+str 5
+got 8
+un: 2
+un2: nil
+un3: nil
+un4: NameError: undefined global variable $nope
+un4b: NameError: undefined global variable nope
+un5: ArgumentError: tried to create Proc object without a block
+un6: []
+un7: TypeError: 5 is not a symbol nor a string
+un8: nil
+un9: RuntimeError: x
+un10: 1
+un11: nil
+exit code 0
+### run last_match_refined
+2
+"1"
+["a", "b"]
+#<MatchData "1" 1:"1">
+1
+"1"
+"9"
+"3"
+#<MatchData "8">
+#<MatchData "1">
+#<MatchData "2">
+"a--b"
+#<MatchData "-">
+exit code 0
+### fiber last_match_refined
+2
+"1"
+["a", "b"]
+#<MatchData "1" 1:"1">
+1
+"1"
+"9"
+"3"
+#<MatchData "8">
+#<MatchData "1">
+#<MatchData "2">
+"a--b"
+#<MatchData "-">
+exit code 0
+### run alias_of_prepended_method_in_module
+[65, [65, :ns]]
+[65, [65, :c]]
+M4
+C
+:e
+:e
+[65, :c]
+[65, [65, :c]]
+exit code 0
+### fiber alias_of_prepended_method_in_module
+[65, [65, :ns]]
+[65, [65, :c]]
+M4
+C
+:e
+:e
+[65, :c]
+[65, [65, :c]]
+exit code 0
+### run alias_of_method_of_other_module
+[:b, :a, [:p]]
+[:a, [:p]]
+"k#<S"
+exit code 0
+### fiber alias_of_method_of_other_module
+[:b, :a, [:p]]
+[:a, [:p]]
+"k#<S"
+exit code 0
+### run hooks_of_struct_and_data
+[:method_added, :show, :a, :a=, :b, :b=]
+[[:new], [:[]], [:members], [:inspect], [:keyword_init?]]
+[:a, :a=]
+[[:new], [:[]], [:members], [:inspect], [:keyword_init?]]
+[:c, :d]
+[[:new], [:[]], [:members], [:inspect]]
+[:a, :a=, :zz]
+[[:new], [:[]], [:members], [:inspect], [:keyword_init?]]
+[:q, :qq, :z, :dm]
+[]
+[:imp, :imp]
+[]
+exit code 0
+### fiber hooks_of_struct_and_data
+[:method_added, :show, :a, :a=, :b, :b=]
+[[:new], [:[]], [:members], [:inspect], [:keyword_init?]]
+[:a, :a=]
+[[:new], [:[]], [:members], [:inspect], [:keyword_init?]]
+[:c, :d]
+[[:new], [:[]], [:members], [:inspect]]
+[:a, :a=, :zz]
+[[:new], [:[]], [:members], [:inspect], [:keyword_init?]]
+[:q, :qq, :z, :dm]
+[]
+[:imp, :imp]
+[]
+exit code 0
+### run inject_calls_only_public_methods
+"protected method 'pr' called for an instance of A"
+"private method 'pv' called for an instance of A"
+"protected method 'pr' called for an instance of A"
+"private method 'pv' called for an instance of A"
+"protected method 'pr' called for an instance of A"
+7
+[:pv]
+"nil can't be coerced into Integer"
+4
+exit code 0
+### run visibility_by_send
+nil
+[:a]
+[]
+[:b, :c, :d]
+5
+5
+[:a]
+[]
+[:a]
+[:a]
+[]
+true
+false
+[:initialize, :q]
+[:initialize, :q]
+true
+TypeError
+"module_function must be called for modules"
+TypeError
+"module_function must be called for modules"
+TypeError
+"wrong argument type String (expected Module)"
+TypeError
+"wrong argument type Class (expected Module)"
+LocalJumpError
+"no block given"
+LocalJumpError
+"no block given"
+EncodingError
+"invalid symbol in encoding UTF-8 :\"\\xFF\""
+undefined method 'nope' for class 'String'
+undefined method 'nope' for class 'Kernel'
+undefined method 'nope' for class '#<Class:#<Object:>>'
+[]
+true
+TypeError
+"can't instantiate uninitialized class"
+NoMethodError
+nil
+-1
+1
+nil
+nil
+1
+private method 'include' called for main
+exit code 0
+### fiber visibility_by_send
+nil
+[:a]
+[]
+[:b, :c, :d]
+5
+5
+[:a]
+[]
+[:a]
+[:a]
+[]
+true
+false
+[:initialize, :q]
+[:initialize, :q]
+true
+TypeError
+"module_function must be called for modules"
+TypeError
+"module_function must be called for modules"
+TypeError
+"wrong argument type String (expected Module)"
+TypeError
+"wrong argument type Class (expected Module)"
+LocalJumpError
+"no block given"
+LocalJumpError
+"no block given"
+EncodingError
+"invalid symbol in encoding UTF-8 :\"\\xFF\""
+undefined method 'nope' for class 'String'
+undefined method 'nope' for class 'Kernel'
+undefined method 'nope' for class '#<Class:#<Object:>>'
+[]
+true
+TypeError
+"can't instantiate uninitialized class"
+NoMethodError
+nil
+-1
+1
+nil
+nil
+1
+private method 'include' called for main
+exit code 0
+### run constants_here
+[:A9, :B9, :I]
+true
+true
+exit code 0
+### fiber constants_here
+[:A9, :B9, :I]
+true
+true
+exit code 0
+### run object_ids_of_many_objects
+[:plain, 20000, true, true, 20000]
+[:fields, 20000, true, true, 20000]
+[:string, 20000, true, true, 20000]
+[:array, 20000, true, true, 20000]
+[:hash, 20000, true, true, 20000]
+[:struct, 20000, true, true, 20000]
+[:proc, 20000, true, true, 20000]
+[:class, 2000, true, true, 2000]
+20000
+exit code 0
+### fiber object_ids_of_many_objects
+[:plain, 20000, true, true, 20000]
+[:fields, 20000, true, true, 20000]
+[:string, 20000, true, true, 20000]
+[:array, 20000, true, true, 20000]
+[:hash, 20000, true, true, 20000]
+[:struct, 20000, true, true, 20000]
+[:proc, 20000, true, true, 20000]
+[:class, 2000, true, true, 2000]
+20000
+exit code 0
+### run object_ids_of_copies
+[3, false]
+true
+true
+[3, false]
+true
+true
+[3, false]
+true
+true
+[3, false]
+true
+true
+[3, false]
+true
+true
+[3, false]
+true
+true
+true
+exit code 0
+### fiber object_ids_of_copies
+[3, false]
+true
+true
+[3, false]
+true
+true
+[3, false]
+true
+true
+[3, false]
+true
+true
+[3, false]
+true
+true
+[3, false]
+true
+true
+true
+exit code 0
+### run object_ids_from_threads
+1
+5000
+exit code 0
+### fiber object_ids_from_threads
+1
+5000
+exit code 0
+### run object_ids_asked_at_the_same_time
+0
+exit code 0
+### fiber object_ids_asked_at_the_same_time
+0
+exit code 0
+### run object_ids_of_what_another_thread_freezes
+0
+exit code 0
+### fiber object_ids_of_what_another_thread_freezes
+0
+exit code 0
+### run object_ids_of_values
+4
+20
+0
+3
+-1
+true
+false
+[-9223372036854775806, -18014398509481982, 9007199254740998, -158526706883441454, 8338825750105700842, -7219920953212063434, -9187343239835811838, 20565104997263554]
+5
+exit code 0
+### fiber object_ids_of_values
+4
+20
+0
+3
+-1
+true
+false
+[-9223372036854775806, -18014398509481982, 9007199254740998, -158526706883441454, 8338825750105700842, -7219920953212063434, -9187343239835811838, 20565104997263554]
+5
+exit code 0
+### run object_id_in_finalizers
+false
+true
+exit code 0
+### fiber object_id_in_finalizers
+false
+true
+exit code 0
+### run defaults_do_not_see_destructured_parameters
+[1, [2], [nil, nil, 0]]
+[1, [2], [nil, nil], [], 5, 6, [nil, nil, nil, [nil, nil]]]
+[1, [2], 9, [], 5, 6, [nil, nil, nil, 9]]
+[1, [2], 9, [8], 5, 6, 0]
+[1, [2], [nil, nil], [], 5, 6, [nil, nil, nil, [nil, nil]]]
+[1, [], [nil, nil], [], 2, nil, [nil, nil, nil, [nil, nil]]]
+[1, [], 2, [3], 4, nil, [nil, nil, nil, 2]]
+[1, [2], 6]
+[1, 2, 2]
+[1, 2, 3, nil]
+[1, 2, [nil, nil]]
+[1, 2, [nil, [nil]], 7]
+[1, [2], nil, 7, [7]]
+[1, 2, [7], 7]
+exit code 0
+### fiber defaults_do_not_see_destructured_parameters
+[1, [2], [nil, nil, 0]]
+[1, [2], [nil, nil], [], 5, 6, [nil, nil, nil, [nil, nil]]]
+[1, [2], 9, [], 5, 6, [nil, nil, nil, 9]]
+[1, [2], 9, [8], 5, 6, 0]
+[1, [2], [nil, nil], [], 5, 6, [nil, nil, nil, [nil, nil]]]
+[1, [], [nil, nil], [], 2, nil, [nil, nil, nil, [nil, nil]]]
+[1, [], 2, [3], 4, nil, [nil, nil, nil, 2]]
+[1, [2], 6]
+[1, 2, 2]
+[1, 2, 3, nil]
+[1, 2, [nil, nil]]
+[1, 2, [nil, [nil]], 7]
+[1, [2], nil, 7, [7]]
+[1, 2, [7], 7]
+exit code 0
+### run ruby2_keywords_of_copies
+false
+true
+true
+true
+true
+true
+true
+true
+false
+exit code 1
+### run source_location_of_builtin_methods
+[:tap, true, true, "#<Method: Object(Kernel)#tap() at>"]
+true
+[:then, true, true, "#<Method: Object(Kernel)#then() at>"]
+true
+[:yield_self, true, true, "#<Method: Object(Kernel)#yield_self(then)() at>"]
+true
+[:loop, true, true, "#<Method: Object(Kernel)#loop() at>"]
+true
+[:pp, true, true, "#<Method: Object(Kernel)#pp(*objs) at>"]
+true
+[:warn, true, true, "#<Method: Object(Kernel)#warn(*msgs, uplevel: ..., category: ...) at>"]
+true
+[:times, true, true, "#<Method: Integer#times() at>"]
+true
+[:shuffle, true, true, "#<Method: Array#shuffle(random: ...) at>"]
+true
+[:to_r, true, true, "#<Method: NilClass#to_r() at>"]
+true
+[:synchronize, true, true, "#<UnboundMethod: Thread::Mutex#synchronize() at>"]
+[:loop, true, true, "#<Method: Kernel.loop() at>"]
+true
+nil
+nil
+nil
+nil
+nil
+"in 'Object#t'"
+"Object#t"
+exit code 0
+### fiber source_location_of_builtin_methods
+[:tap, true, true, "#<Method: Object(Kernel)#tap() at>"]
+true
+[:then, true, true, "#<Method: Object(Kernel)#then() at>"]
+true
+[:yield_self, true, true, "#<Method: Object(Kernel)#yield_self(then)() at>"]
+true
+[:loop, true, true, "#<Method: Object(Kernel)#loop() at>"]
+true
+[:pp, true, true, "#<Method: Object(Kernel)#pp(*objs) at>"]
+true
+[:warn, true, true, "#<Method: Object(Kernel)#warn(*msgs, uplevel: ..., category: ...) at>"]
+true
+[:times, true, true, "#<Method: Integer#times() at>"]
+true
+[:shuffle, true, true, "#<Method: Array#shuffle(random: ...) at>"]
+true
+[:to_r, true, true, "#<Method: NilClass#to_r() at>"]
+true
+[:synchronize, true, true, "#<UnboundMethod: Thread::Mutex#synchronize() at>"]
+[:loop, true, true, "#<Method: Kernel.loop() at>"]
+true
+nil
+nil
+nil
+nil
+nil
+"in 'Object#t'"
+"Object#t"
+exit code 0
+### run rbs_types
+[1, nil, [], 1.5, nil, {}, nil]
+[1180591620717411303424, "s", [:a, :b], 0.5, 3, {z: 1}, 2361183241434822606848]
+0
+18446744073709551620
+true
+2
+0
+81
+[5, 4]
+1
+exit code 0
+### fiber rbs_types
+[1, nil, [], 1.5, nil, {}, nil]
+[1180591620717411303424, "s", [:a, :b], 0.5, 3, {z: 1}, 2361183241434822606848]
+0
+18446744073709551620
+true
+2
+0
+81
+[5, 4]
+1
+exit code 0
+### run scheduler_same_file
+[[false, 1], [false, 1], [false, 1], [true, 1]]
+[false, "first", true]
+2
+[false, "constant"]
+true
+[false, "constant"]
+true
+2
+true
+2
+exit code 0
+### fiber scheduler_same_file
+[[false, 1], [false, 1], [false, 1], [true, 1]]
+[false, "first", true]
+2
+[false, "constant"]
+true
+[false, "constant"]
+true
+2
+true
+2
+exit code 0
+### run scheduler_autoload
+[:starts, :other, 5, 5, "x"]
+[:other, 7, 7, 7]
+"uninitialized constant Never"
+[0, 0, :other, 1, 2, 0, 1]
+"bad"
+1
+2
+2
+exit code 0
+### fiber scheduler_autoload
+[:starts, :other, 5, 5, "x"]
+[:other, 7, 7, 7]
+"uninitialized constant Never"
+[0, 0, :other, 1, 2, 0, 1]
+"bad"
+1
+2
+2
+exit code 0
+### run scheduler_long_line
+exit code 1
+### run integer_with_nil_base
+#<TypeError: no implicit conversion from nil to integer>
+#<TypeError: no implicit conversion from nil to integer>
+#<TypeError: no implicit conversion from nil to integer>
+#<ArgumentError: base specified for non string value>
+nil
+exit code 0
+### fiber integer_with_nil_base
+#<TypeError: no implicit conversion from nil to integer>
+#<TypeError: no implicit conversion from nil to integer>
+#<TypeError: no implicit conversion from nil to integer>
+#<ArgumentError: base specified for non string value>
+nil
+exit code 0
+### run small_radix_of_integer
+[[5, 5], ["invalid radix 1", "invalid radix 1"], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], ["invalid radix 37", "invalid radix 37"]]
+[[8, 8], ["invalid radix 1", "invalid radix 1"], [8, 8], [16, 16], [8, 8], [36, 36], [8, 8], ["invalid radix 37", "invalid radix 37"]]
+[[31, 31], ["invalid radix 1", "invalid radix 1"], [31, 31], [31, 31], [31, 31], [42819, 42819], [31, 31], ["invalid radix 37", "invalid radix 37"]]
+[[-3, -3], ["invalid radix 1", "invalid radix 1"], [-3, -3], [-2833, -2833], [-3, -3], [-14293, -14293], [-3, -3], ["invalid radix 37", "invalid radix 37"]]
+[[7, 7], ["invalid radix 1", "invalid radix 1"], [7, 7], [7, 7], [7, 7], [7, 7], [7, 7], ["invalid radix 37", "invalid radix 37"]]
+[["invalid value for Integer(): \"z\"", nil], ["invalid radix 1", "invalid radix 1"], ["invalid value for Integer(): \"z\"", nil], ["invalid value for Integer(): \"z\"", nil], ["invalid value for Integer(): \"z\"", nil], [35, 35], [35, 35], ["invalid radix 37", "invalid radix 37"]]
+[["invalid value for Integer(): \"\"", nil], ["invalid radix 1", "invalid radix 1"], ["invalid value for Integer(): \"\"", nil], ["invalid value for Integer(): \"\"", nil], ["invalid value for Integer(): \"\"", nil], ["invalid value for Integer(): \"\"", nil], ["invalid value for Integer(): \"\"", nil], ["invalid radix 37", "invalid radix 37"]]
+[[0, 0], ["invalid radix 1", "invalid radix 1"], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], ["invalid radix 37", "invalid radix 37"]]
+[[5, 5], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil]]
+[["can't convert nil into Integer", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil]]
+[[5, 5], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil]]
+[[12, 12], ["invalid radix 1", "invalid radix 1"], [12, 12], [18, 18], [18, 18], [38, 38], [38, 38], ["invalid radix 37", "invalid radix 37"]]
+exit code 0
+### fiber small_radix_of_integer
+[[5, 5], ["invalid radix 1", "invalid radix 1"], [5, 5], [5, 5], [5, 5], [5, 5], [5, 5], ["invalid radix 37", "invalid radix 37"]]
+[[8, 8], ["invalid radix 1", "invalid radix 1"], [8, 8], [16, 16], [8, 8], [36, 36], [8, 8], ["invalid radix 37", "invalid radix 37"]]
+[[31, 31], ["invalid radix 1", "invalid radix 1"], [31, 31], [31, 31], [31, 31], [42819, 42819], [31, 31], ["invalid radix 37", "invalid radix 37"]]
+[[-3, -3], ["invalid radix 1", "invalid radix 1"], [-3, -3], [-2833, -2833], [-3, -3], [-14293, -14293], [-3, -3], ["invalid radix 37", "invalid radix 37"]]
+[[7, 7], ["invalid radix 1", "invalid radix 1"], [7, 7], [7, 7], [7, 7], [7, 7], [7, 7], ["invalid radix 37", "invalid radix 37"]]
+[["invalid value for Integer(): \"z\"", nil], ["invalid radix 1", "invalid radix 1"], ["invalid value for Integer(): \"z\"", nil], ["invalid value for Integer(): \"z\"", nil], ["invalid value for Integer(): \"z\"", nil], [35, 35], [35, 35], ["invalid radix 37", "invalid radix 37"]]
+[["invalid value for Integer(): \"\"", nil], ["invalid radix 1", "invalid radix 1"], ["invalid value for Integer(): \"\"", nil], ["invalid value for Integer(): \"\"", nil], ["invalid value for Integer(): \"\"", nil], ["invalid value for Integer(): \"\"", nil], ["invalid value for Integer(): \"\"", nil], ["invalid radix 37", "invalid radix 37"]]
+[[0, 0], ["invalid radix 1", "invalid radix 1"], [0, 0], [0, 0], [0, 0], [0, 0], [0, 0], ["invalid radix 37", "invalid radix 37"]]
+[[5, 5], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil]]
+[["can't convert nil into Integer", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil]]
+[[5, 5], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil], ["base specified for non string value", nil]]
+[[12, 12], ["invalid radix 1", "invalid radix 1"], [12, 12], [18, 18], [18, 18], [38, 38], [38, 38], ["invalid radix 37", "invalid radix 37"]]
+exit code 0
+### run floats_as_index
+nil
+nil
+nil
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float NaN out of range of integer>
+#<RangeError: float NaN out of range of integer>
+#<RangeError: float NaN out of range of integer>
+nil
+nil
+nil
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float NaN out of range of integer>
+#<RangeError: float NaN out of range of integer>
+#<RangeError: float NaN out of range of integer>
+nil
+nil
+#<IndexError: index -9223372036854775808 outside of array bounds: -1...1>
+nil
+[nil]
+exit code 0
+### fiber floats_as_index
+nil
+nil
+nil
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float NaN out of range of integer>
+#<RangeError: float NaN out of range of integer>
+#<RangeError: float NaN out of range of integer>
+nil
+nil
+nil
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float 9.223372037e+18 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float -3.689348815e+19 out of range of integer>
+#<RangeError: float NaN out of range of integer>
+#<RangeError: float NaN out of range of integer>
+#<RangeError: float NaN out of range of integer>
+nil
+nil
+#<IndexError: index -9223372036854775808 outside of array bounds: -1...1>
+nil
+[nil]
+exit code 0
+### run clocks_by_name
+1.0e-09
+Float
+1.0e-09
+Float
+1.0e-09
+Float
+1.0e-09
+Float
+0.01
+Float
+0.01
+Float
+#<Errno::EINVAL: Invalid argument - clock_getres(:CLOCK_NOPE)>
+#<Errno::EINVAL: Invalid argument - clock_gettime(:CLOCK_NOPE)>
+true
+exit code 0
+### fiber clocks_by_name
+1.0e-09
+Float
+1.0e-09
+Float
+1.0e-09
+Float
+1.0e-09
+Float
+0.01
+Float
+0.01
+Float
+#<Errno::EINVAL: Invalid argument - clock_getres(:CLOCK_NOPE)>
+#<Errno::EINVAL: Invalid argument - clock_gettime(:CLOCK_NOPE)>
+true
+exit code 0
+### run fill_with_a_block_that_changes_the_array
+[]
+[]
+[0, 1, 2, 9]
+5
+[1, nil, nil, nil, nil]
+exit code 0
+### fiber fill_with_a_block_that_changes_the_array
+[]
+[]
+[0, 1, 2, 9]
+5
+[1, nil, nil, nil, nil]
+exit code 0
+### run fiber_yield_in_each_of_an_enumerator
+1
+nil
+5
+[5, 6]
+2
+#<StopIteration: iteration reached an end>
+#<StopIteration: iteration reached an end>
+nil
+nil
+exit code 0
+### fiber fiber_yield_in_each_of_an_enumerator
+1
+nil
+5
+[5, 6]
+2
+#<StopIteration: iteration reached an end>
+#<StopIteration: iteration reached an end>
+nil
+nil
+exit code 0
+### run cause_of_an_error_from_a_thread
+#<RuntimeError: outer>
+#<RuntimeError: outer>
+#<RuntimeError: a>
+#<RuntimeError: a>
+exit code 0
+### fiber cause_of_an_error_from_a_thread
+#<RuntimeError: outer>
+#<RuntimeError: outer>
+#<RuntimeError: a>
+#<RuntimeError: a>
+exit code 0
+### run no_singleton_class_for_shared_strings
+#<TypeError: can't define singleton>
+#<TypeError: can't define singleton>
+#<TypeError: can't define singleton>
+#<TypeError: can't define singleton>
+#<TypeError: can't define singleton>
+exit code 0
+### fiber no_singleton_class_for_shared_strings
+#<TypeError: can't define singleton>
+#<TypeError: can't define singleton>
+#<TypeError: can't define singleton>
+#<TypeError: can't define singleton>
+#<TypeError: can't define singleton>
+exit code 0
+### run exit_now_without_status
+exit code 1
+### fiber exit_now_without_status
+exit code 1
+### run count_and_delete_in_long_strings
+60
+120
+120
+140
+20
+0
+40
+60
+"heo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\n"
+"llllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+"helo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\n"
+"helo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\n"
+"hello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\n"
+false
+nil
+#<Encoding:UTF-8>
+60
+100
+140
+100
+0
+0
+20
+60
+"héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd "
+"llllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+"hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld "
+"hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld "
+"héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld "
+false
+nil
+#<Encoding:UTF-8>
+0
+40
+120
+80
+0
+0
+0
+0
+"\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az"
+""
+"\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az"
+"\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az"
+"\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az"
+false
+nil
+#<Encoding:BINARY (ASCII-8BIT)>
+0
+true
+"a"
+"ab"
+nil
+exit code 0
+### fiber count_and_delete_in_long_strings
+60
+120
+120
+140
+20
+0
+40
+60
+"heo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\nheo word\n"
+"llllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+"helo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\n"
+"helo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\nhelo world\n"
+"hello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\nhello world\n"
+false
+nil
+#<Encoding:UTF-8>
+60
+100
+140
+100
+0
+0
+20
+60
+"héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd héo wörd "
+"llllllllllllllllllllllllllllllllllllllllllllllllllllllllllll"
+"hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld "
+"hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld hélo wörld "
+"héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld héllo wörld "
+false
+nil
+#<Encoding:UTF-8>
+0
+40
+120
+80
+0
+0
+0
+0
+"\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az"
+""
+"\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az"
+"\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az"
+"\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az\xFF\x00az"
+false
+nil
+#<Encoding:BINARY (ASCII-8BIT)>
+0
+true
+"a"
+"ab"
+nil
+exit code 0
+### run small_exception_inspect
+"#<E1: a>"
+[35, 60, 69, 49, 58, 32, 97, 62]
+"#<E1: a\xFF>"
+[35, 60, 69, 49, 58, 32, 97, 255, 62]
+"#<E1:\"a\\n\\xFF\">"
+[35, 60, 69, 49, 58, 34, 97, 92, 110, 92, 120, 70, 70, 34, 62]
+"#<E1:\"a\\nb\">"
+[35, 60, 69, 49, 58, 34, 97, 92, 110, 98, 34, 62]
+"#<E1: \xFF>"
+[35, 60, 69, 49, 58, 32, 255, 62]
+"#<E1: é>"
+[35, 60, 69, 49, 58, 32, 195, 169, 62]
+"#<E1: \x{8FABB1}>"
+[35, 60, 69, 49, 58, 32, 143, 171, 177, 62]
+"#<E1: a \"b\">"
+[35, 60, 69, 49, 58, 32, 97, 32, 34, 98, 34, 62]
+"#<E1:  >"
+[35, 60, 69, 49, 58, 32, 32, 62]
+"E1"
+[69, 49]
+"#<E1: 5>"
+"#<E1: E1>"
+"#<E1: E1>"
+"#<E2: own\xFF>"
+exit code 0
+### fiber small_exception_inspect
+"#<E1: a>"
+[35, 60, 69, 49, 58, 32, 97, 62]
+"#<E1: a\xFF>"
+[35, 60, 69, 49, 58, 32, 97, 255, 62]
+"#<E1:\"a\\n\\xFF\">"
+[35, 60, 69, 49, 58, 34, 97, 92, 110, 92, 120, 70, 70, 34, 62]
+"#<E1:\"a\\nb\">"
+[35, 60, 69, 49, 58, 34, 97, 92, 110, 98, 34, 62]
+"#<E1: \xFF>"
+[35, 60, 69, 49, 58, 32, 255, 62]
+"#<E1: é>"
+[35, 60, 69, 49, 58, 32, 195, 169, 62]
+"#<E1: \x{8FABB1}>"
+[35, 60, 69, 49, 58, 32, 143, 171, 177, 62]
+"#<E1: a \"b\">"
+[35, 60, 69, 49, 58, 32, 97, 32, 34, 98, 34, 62]
+"#<E1:  >"
+[35, 60, 69, 49, 58, 32, 32, 62]
+"E1"
+[69, 49]
+"#<E1: 5>"
+"#<E1: E1>"
+"#<E1: E1>"
+"#<E2: own\xFF>"
+exit code 0
+### run leave_class_body
+[10, 10, 10]
+:out
+5
+:loop
+:sub
+exit code 0
+### fiber leave_class_body
+[10, 10, 10]
+:out
+5
+:loop
+:sub
 exit code 0

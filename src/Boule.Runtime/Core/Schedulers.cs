@@ -395,7 +395,7 @@ public static partial class RT
             ThreadObj.Current.Scheduler is { IsNil: false } scheduler ? scheduler : throw Err(CRuntimeError, "No scheduler is available!");
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-        public override Value CallN(Value s, Proc b, Value[] a) =>
+        public override Value RawN(Value s, Proc b, Value[] a) =>
             Scheduler() is var to ? Resolve(to, "fiber", true, false).CallN(to, b, a) : Nil;
 
         [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
