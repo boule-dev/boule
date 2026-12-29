@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 
 namespace Boule.StandardLibrary;
 
@@ -9,11 +10,12 @@ namespace Boule.StandardLibrary;
 /// </summary>
 sealed class TlsCertificates
 {
-    const int Most = 1 << 20; // more than OpenSSL takes
+    const int Most = 1 << 20; // bytes to look at, more than OpenSSL takes
     const byte handshakeRecord = 22,
         certificateMessage = 11;
     readonly List<byte> records = [],
         messages = [];
+    int read; // bytes of whole records
     bool done;
 
     /// <summary>The certificates as DER, the one of the other end first, or null if none were seen</summary>
@@ -26,22 +28,28 @@ sealed class TlsCertificates
             return;
         records.AddRange(bytes);
         const int header = 5; // kind, version, size
-        while (!done && records.Count >= header)
+        var all = CollectionsMarshal.AsSpan(records);
+        int at = 0;
+        while (!done && all.Length - at >= header)
         {
-            var all = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(records);
-            int size = BinaryPrimitives.ReadUInt16BigEndian(all[3..]);
+            var record = all[at..];
+            int size = BinaryPrimitives.ReadUInt16BigEndian(record[3..]);
             // from the first record of another kind on, everything is encrypted
-            if (all[0] != handshakeRecord || messages.Count + size > Most)
+            if (record[0] != handshakeRecord || (read += header + size) > Most)
                 done = true;
-            else if (all.Length < header + size)
+            else if (record.Length < header + size)
+            {
+                read -= header + size;
                 break;
+            }
             else
             {
-                messages.AddRange(all.Slice(header, size));
-                records.RemoveRange(0, header + size);
-                ReadMessages();
+                messages.AddRange(record.Slice(header, size));
+                at += header + size;
             }
         }
+        records.RemoveRange(0, at);
+        ReadMessages();
         if (done)
         {
             records.Clear();
@@ -54,20 +62,23 @@ sealed class TlsCertificates
     void ReadMessages()
     {
         const int header = 4; // kind, size
-        while (!done && messages.Count >= header)
+        var all = CollectionsMarshal.AsSpan(messages);
+        int at = 0;
+        while (all.Length - at >= header)
         {
-            var all = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(messages);
-            int size = Size(all[1..]);
-            if (all.Length < header + size)
+            var message = all[at..];
+            int size = Size(message[1..]);
+            if (message.Length < header + size)
                 break;
-            if (all[0] == certificateMessage)
+            if (message[0] == certificateMessage)
             {
-                Found = Divide(all.Slice(header, size));
+                Found = Divide(message.Slice(header, size));
                 done = true;
+                return;
             }
-            else
-                messages.RemoveRange(0, header + size);
+            at += header + size;
         }
+        messages.RemoveRange(0, at);
     }
 
     /// <summary>A list of certificates, each after its size. Null if it is not one.</summary>
