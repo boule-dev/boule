@@ -1,0 +1,13 @@
+<Project Sdk="Boule.Sdk/BOULE_VERSION">
+
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- the file that the program starts with, and the name of the program -->
+    <RubyEntry Include="main.rb" Launcher="RubyLauncher1" />
+  </ItemGroup>
+
+</Project>

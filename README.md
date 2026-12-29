@@ -34,7 +34,15 @@ To use Ruby in a .NET program:
 dotnet add package Boule --prerelease
 ```
 
-Ruby projects (`.rbproj`) use the package `Boule.Sdk`, see [docs/interop.md](docs/interop.md#ruby-projects).
+To start a Ruby project (from 0.1.0-preview.2 on):
+
+```sh
+dotnet new install Boule.Templates
+dotnet new boule-console -o Hello       # a program: dotnet run --project Hello -- Ada
+dotnet new boule-classlib -o Greeter    # a library for C#, F# and Visual Basic
+```
+
+Such projects (`.rbproj`) use the package `Boule.Sdk`, see [docs/interop.md](docs/interop.md#ruby-projects).
 
 ### Good to know first
 
@@ -190,7 +198,7 @@ python3 test/cli/build.py                          # programs that `boule build`
 python3 test/examples/run.py                      # runs examples/ and compares the output
 eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally. For all platforms: eng/build-native.sh && eng/pack.sh all
 eng/pack-command.sh                               # the command as a package for `dotnet tool install`, which packages.py then tests, too
-python3 test/library/packages_smoke.py             # a small test of the packages that also runs on Windows
+python3 test/library/packages_smoke.py             # a small test of the packages, also of `dotnet new`, that runs on Windows, too
 # .github/workflows/packages.yml does these four for all platforms on GitHub. It can publish them to nuget.org, but only if it is told the version
 python3 test/ffi/run.py                           # calls C libraries; --spec also runs the specs of the ffi gem
 python3 test/compat/run.py                        # DLLs that earlier versions of Boule made

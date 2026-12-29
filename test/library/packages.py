@@ -180,6 +180,11 @@ for path in sorted(PACKAGES.glob(f"Boule*.{VERSION}.nupkg")):
     check(f"{path.name} has the icon and the address of the website", ok, described)
 
 
+with zipfile.ZipFile(PACKAGES / f"Boule.Templates.{VERSION}.nupkg") as archive:
+    projects = [archive.read(f).decode() for f in archive.namelist() if f.endswith(".rbproj")]
+check("the templates name the Boule.Sdk of their version", len(projects) == 2 and all(f'Sdk="Boule.Sdk/{VERSION}"' in x for x in projects), str(projects))
+
+
 def nuget_config(boule, here=None):
     """Boule's packages must come from the directory boule, and Tax from here, also when nuget.org has the same version of them."""
     sources = {"boule": (boule, ["Boule", "Boule.*"]), "nuget.org": ("https://api.nuget.org/v3/index.json", ["*"])}
@@ -514,6 +519,25 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
         write("both/Both.rbproj", FILES["both/Both.rbproj"].replace(*change))
         code, output = dotnet("build", "both", "--no-restore")
         check(f"a program {name} is an error", code != 0 and message in output, output)
+
+    # `dotnet new`, with templates of its own instead of this user's. packages_smoke.py builds and runs such projects
+    new = "new", "--debug:custom-hive", str(root / "templates")
+    code, output = dotnet(*new, "install", f"Boule.Templates@{VERSION}")
+    check("the templates are installed", code == 0 and "boule-classlib" in output and "boule-console" in output, output)
+    # the name of the project becomes that of a Ruby file and a module
+    for name, file, module in [
+        ("Prices", "prices", "Prices"), ("MyPrices", "my_prices", "MyPrices"), ("my-prices", "my_prices", "MyPrices"), ("Shop.My prices", "shop_my_prices", "ShopMyPrices"),
+        ("3d", "3_d", "Lib3D"), ("價格", "價格", "Lib價格"),
+    ]:
+        code, output = dotnet(*new, "boule-classlib", "--no-restore", "-n", name, "-o", "new/" + name)
+        made = {f.name: f.read_text() for f in (root / "new" / name).iterdir()} if code == 0 else {}
+        check(f"  a library {name}", made.keys() == {name + ".rbproj", file + ".rb"} and f"module {module}\n" in made[file + ".rb"] and f"{module}.Greet" in made[file + ".rb"], f"{output}{made}")
+    code, output = dotnet("build", "new/價格")
+    check("  builds with such a name", code == 0 and "0 Warning(s)" in output, output)
+    # packages_smoke.py cannot test this, as Windows has no < in file names
+    code, output = dotnet(*new, "boule-console", "--no-restore", "-n", "Tom & <Jerry>", "-o", "new/program")
+    code, output = dotnet("run", "--project", "new/program")
+    check("  a program with a name that XML has to escape", code == 0 and output.strip() == "Hello, World!" and (root / "new/program/bin/Debug/net11.0/Tom & <Jerry>").exists(), output)
 
     code, output = dotnet("pack", "tax", "-o", "out")
     check("dotnet pack", code == 0, output)
