@@ -325,9 +325,15 @@ static class Signals
         if (handler is Value v)
             Call(v, signal);
         else if (SignalName(signal) is { } name && caught.Contains(name))
+        {
             // it has to respect Thread.handle_interrupt, unlike a handler
             ThreadObj.Current.Interrupt(SignalError(signal));
+            ThreadObj.Current.HoldSignals();
+        }
     }
+
+    /// <summary>Whether Run raises an error for it, instead of running a handler.</summary>
+    internal static bool Raises(int signal) => Volatile.Read(ref handlers[signal]) == null && SignalName(signal) is { } name && caught.Contains(name);
 
     static void Call(Value handler, int signal)
     {
@@ -373,7 +379,10 @@ static class Signals
             reaction = Embedded && !registered && reactions[signal] == Reaction.Catch ? Reaction.System : reactions[signal];
         }
         if (reaction == Reaction.Catch)
+        {
+            ThreadObj.Main.LetSignalsGo(); // the program expects it before the next line
             ThreadObj.Main.Interrupt(signal);
+        }
         if (reaction == Reaction.System && signal == shared) // the handler would take it for one of .NET's own
             DieOf(signal);
         return reaction != Reaction.System;
@@ -418,6 +427,7 @@ static class Signals
                 _ => ((Value)word, Reaction.Catch),
             };
         }
+        ThreadObj.Current.CheckSignals(); // those that came before are not for the new handler
         lock (reactions)
         {
             var (before, how) = (handlers[signal], reactions[signal]);

@@ -754,6 +754,57 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         Volatile.Read(ref EndOfWait)?.Invoke();
     }
 
+    // ---- after a signal has raised an error
+
+    volatile bool holdsSignals;
+    Timer holdingSignals;
+
+    /// <summary>
+    /// A signal has just raised an error, or an at_exit block starts because of that. When a terminal is closed, a shell sends a second signal some milliseconds
+    /// later. CRuby has run a short ensure or at_exit block by then. Here it can still be compiling it, and the error of the second signal would end it.
+    /// So other signals that raise an error wait until a `rescue` takes the first one or the thread waits for something, and for HoldFor at most.
+    /// </summary>
+    internal void HoldSignals()
+    {
+        lock (gate)
+        {
+            holdsSignals = true;
+            holdingSignals ??= new(static t => ((ThreadObj)t).LetSignalsGo(), this, Timeout.Infinite, Timeout.Infinite);
+            holdingSignals.Change(HoldFor, Timeout.Infinite);
+        }
+    }
+
+    internal void LetSignalsGo()
+    {
+        if (!holdsSignals)
+            return;
+        lock (gate)
+        {
+            holdsSignals = false;
+            if (!pending.Exists(x => x is int))
+                return;
+            Flag();
+            Unpark();
+        }
+        Volatile.Read(ref EndOfWait)?.Invoke();
+    }
+
+    /// <summary>A `rescue` has taken an error. The program goes on after a signal, so the next one counts at once.</summary>
+    internal static void Rescued()
+    {
+        if (Main is { holdsSignals: true } main && main == current)
+            main.LetSignalsGo();
+    }
+
+    /// <summary>Before something after which a signal that waits would be lost.</summary>
+    internal void CheckSignals()
+    {
+        if (!holdsSignals)
+            return;
+        LetSignalsGo();
+        Check(false);
+    }
+
     /// <summary>Ends what the thread waits for, if .NET does not know about that. Another thread calls it, perhaps just after the end.</summary>
     internal Action EndOfWait;
 
@@ -785,7 +836,10 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     internal void Check(bool blocking)
     {
         if (blocking)
+        {
             LetGo();
+            LetSignalsGo();
+        }
         Look(blocking);
     }
 
@@ -850,6 +904,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         while (HasPending)
             try
             {
+                LetSignalsGo();
                 Check(false);
                 return;
             }
@@ -920,8 +975,8 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
 
     bool Allows(object what, bool blocking)
     {
-        if (what is int)
-            return !Traps;
+        if (what is int signal)
+            return !Traps && !(holdsSignals && Signals.Raises(signal));
         if (masks == null || what is Action)
             return true;
         // CRuby treats kill like an error of the class Integer

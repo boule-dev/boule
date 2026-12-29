@@ -5546,10 +5546,11 @@ public static partial class RT
     [CompiledCode(1)]
     public static bool IsStdErr(Value e) => ClassOf(e).Is(CStandardError);
 
-    /// <summary>For TracePoint: a rescue has taken the exception.</summary>
+    /// <summary>A rescue has taken the exception.</summary>
     [CompiledCode]
     public static void Rescued(Value exc)
     {
+        ThreadObj.Rescued();
         if (Traces(TraceEvents.rescue))
             Trace(TraceEvents.rescue, Nil, null, null, 0, error: exc.O as RObject);
     }

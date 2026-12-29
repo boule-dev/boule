@@ -29,6 +29,10 @@ FILES = {
     "no_end.rb": "class Dog\n  def bark\n    puts 'woof'\n\n  def sit\n    puts 'sat'\n  end\nend\n",
     "~tilde.rb": "p caller_locations(0)[0].absolute_path == Dir.pwd + '/~tilde.rb'\n",
     "ignored_child.rb": 'trap("CHLD") { $ended = true }\np system("exit 3"), $?.exitstatus\nsleep 0.1\np $ended\n',
+    "two_signals.rb": "$stdout.sync = true\ndef now = Process.clock_gettime(Process::CLOCK_MONOTONIC)\n"
+    "at_exit { puts 'begins'; till = now + 0.02; nil until now > till; puts 'ends' }\nputs 'ready'\nsleep\n",
+    "rescued_signal.rb": "$stdout.sync = true\ndef now = Process.clock_gettime(Process::CLOCK_MONOTONIC)\n"
+    "begin; puts 'ready'; sleep; rescue SignalException; puts 'begins'; till = now + 0.05; nil until now > till; end\n",
     "ignored.rb": "def int = (system('kill -INT %d' % $$); sleep 2)\np trap('INT') { throw :trapped }\ncatch(:trapped) { int; p :nothing }\ntrap('INT', 'DEFAULT')\nbegin; int; p :nothing; rescue Interrupt => e; p e; end\n",
 }
 # [NAME=value ...] [arguments] [< standard input]
@@ -215,6 +219,18 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
             failed += 1
             print(f"FAIL {name}, started with {number.name} ignored\n  want {want}\n  got  {got}")
         signal.signal(number, before)
-    count = len(COMMANDS) + 3
+    # When a terminal is closed, a shell can send two signals. CRuby has long run a short at_exit block when the second one comes. But a program that
+    # has rescued the first one ends because of the second
+    for name, want in (("two_signals.rb", ("ready\nbegins\nends\n", -signal.SIGHUP)), ("rescued_signal.rb", ("ready\nbegins\n", -signal.SIGTERM))):
+        with subprocess.Popen([*boule, name], stdout=subprocess.PIPE, cwd=folder, text=True) as p:
+            lines = [p.stdout.readline()]
+            p.send_signal(signal.SIGHUP)
+            lines.append(p.stdout.readline())
+            p.send_signal(signal.SIGTERM)
+            got = "".join(lines) + p.stdout.read(), p.wait()
+        if got != want:
+            failed += 1
+            print(f"FAIL {name}\n  want {want}\n  got  {got}")
+    count = len(COMMANDS) + 5
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)
