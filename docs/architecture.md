@@ -1256,7 +1256,8 @@ The .NET engine is generated from the same AST, and only used for ASCII subjects
   assemblies through a `MetadataLoadContext`; against the running `System.Private.CoreLib` C# would not accept them. Each method
   only calls `RubyModule`, whose members are part of the interface that [stays compatible](#compatibility-of-compiled-code).
 - **Resources**: per Ruby file the IL that Verneuil makes, and its source. The source is compiled when there is no IL, because the
-  file uses `eval`, or when the IL does not fit this version of Boule.
+  file uses `eval`, or when the IL does not fit this version of Boule. For an entry of a program also what follows `__END__` (`boule/data/<file>`), which becomes `DATA`: a StringIO of
+  the source if that is there, and otherwise of the part from `__END__` on, so that `DATA.pos` starts from there. `boule build app.rb` has only that part (`boule/data`).
 
 The first call loads the project: its files are registered in `RT.Packed` under `/_/<assembly>/` and the main one is run, so
 `require_relative` works as on disk.

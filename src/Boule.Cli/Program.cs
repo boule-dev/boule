@@ -264,6 +264,8 @@ static class Program
         // a saved program reports the source it was built from
         if (code.GetType().GetCustomAttribute<RubyFrameAttribute>() is { } origin)
             Backtrace.MainFile = origin.Info.File;
+        if (compiled)
+            Bootstrap.DefineData(code); // the compiler does it for a source file
         code.Call0(RT.Main, null);
 
         if (Environment.GetEnvironmentVariable("BOULE_TIME") != null)
@@ -438,7 +440,8 @@ static class Program
     static int BuildFile(string source, string name, string output, bool pdb)
     {
         var bytes = new MemoryStream();
-        var program = Loader.Parse(File.ReadAllBytes(source), name, types: Compiler.ChecksTypes(name));
+        var text = File.ReadAllBytes(source);
+        var program = Loader.Parse(text, name, types: Compiler.ChecksTypes(name));
         foreach (var (line, warning) in Compiler.StringsWithoutVariables(program))
             RT.WarnOfSource($"{name}:{line}", warning, false);
         Compiler.CompileTo(
@@ -446,7 +449,8 @@ static class Program
             name,
             bytes,
             Path.GetFileNameWithoutExtension(output),
-            pdb
+            pdb,
+            data: program.Data >= 0 ? text[program.Data..] : null
         );
         File.WriteAllBytes(output, bytes.ToArray());
         return 0;

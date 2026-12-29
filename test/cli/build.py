@@ -212,6 +212,19 @@ def kept(directory):
     check("after an interrupted build", code == 0 and not (project / "out/vendor/boule/new").exists(), code, out, err)
 
 
+def data(directory):
+    """The positions in DATA are those in the source, if that is in the program."""
+    source = "p DATA.pos, DATA.gets, DATA.lineno, DATA.read\nDATA.rewind\np DATA.gets\n__END__\na\nb"
+    for name, project, want in [
+        ("DATA", PLAIN, (source.index("a\nb"), source[: source.index("\n") + 1])),
+        ("DATA without the source", PLAIN.replace("<OutputType>", "<EmbedRubySource>false</EmbedRubySource><OutputType>"), (8, "__END__\n")),
+    ]:
+        place = write(directory / name, {"main.rb": source, "X.rbproj": project})
+        run(BOULE, "build", cwd=place)
+        result = run(place / f"out/main{EXE}", cwd=directory)
+        check(name, result == (0, '{}\n"a\\n"\n1\n"b"\n{}\n'.format(want[0], '"' + want[1].replace("\n", "\\n") + '"'), ""), *result)
+
+
 def copies(directory):
     """The same gem is where CRuby has its gems, and in GEM_HOME, compiled for Boule."""
     spec = """# -*- encoding: utf-8 -*-
@@ -236,7 +249,7 @@ Gem::Specification.new { |s| s.name = "dishes"; s.version = "1.0"; s.require_pat
 
 if not BOULE.exists():
     sys.exit(f"{BOULE} is missing. README.md says how to publish it")
-for test in (tool, places, kept, copies):
+for test in (tool, places, kept, data, copies):
     with tempfile.TemporaryDirectory() as made:
         test(pathlib.Path(made).resolve())
 
