@@ -66,6 +66,7 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
         check("  installs it", re.compile("1 gem installed"), boule, "gem", "install", "--local", "hey-1.gem", within="gem")
         check("  and finds it", "hey\n", boule, "-r", "hey", "-e", "puts HEY")
         check("  has Bundler", re.compile(r"\d+\.\d+\.\d+"), boule, "bundle", "--version")
+        check("  finds the way to a root", "ok\n", boule, REPOSITORY / "test/library/cross_signed.rb")
         if os.name == "nt" and os.environ.get("GITHUB_ACTIONS"):
             check("  trusts what Windows trusts", re.compile(r"\A(ok .*\n)+\Z"), boule, REPOSITORY / "test/library/windows_certificates.rb")
         check("  compiles to a DLL", "", boule, "build", "tool.rb", "-o", "tool.dll")

@@ -29,8 +29,13 @@ sealed class Tls : RObject
         /// <summary>Whether a read was told that there is nothing more</summary>
         public bool ToldEnd { get; private set; }
 
+        /// <summary>For macOS, where .NET does not say what the other end sent. Otherwise null</summary>
+        public TlsCertificates Certificates { get; } = OperatingSystem.IsMacOS() ? new() : null;
+
         public void Feed(byte[] bytes)
         {
+            if (bytes != null)
+                Certificates?.Feed(bytes);
             TaskCompletionSource<int> reader;
             int n;
             lock (this)
@@ -341,7 +346,9 @@ sealed class Tls : RObject
             if (certificate == null)
                 return server && (mode & 3) != 3; // VERIFY_PEER | VERIFY_FAIL_IF_NO_PEER_CERT
             var leaf = certificate as X509Certificate2 ?? OpenSsl.Certificate(certificate.GetRawCertData());
-            var sent = chain?.ChainPolicy.ExtraStore.ToArray() ?? [];
+            var sent = tls.pipe.Certificates?.Found is { Count: > 0 } found && found[0].AsSpan().SequenceEqual(leaf.RawData)
+                ? OpenSsl.Readable(found.Skip(1))
+                : chain?.ChainPolicy.ExtraStore.ToArray() ?? [];
             tls.peer = [leaf.RawData, .. sent.Select(c => c.RawData).Where(c => !c.AsSpan().SequenceEqual(leaf.RawData))];
             tls.verified = store.Verify(leaf, sent, time, purpose, depth, true);
             return (mode & 1) == 0 || later || tls.verified.Value.Problems.Count == 0;

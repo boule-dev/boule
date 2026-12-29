@@ -1,3 +1,4 @@
+using System.Formats.Asn1;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using Boule.Runtime;
@@ -141,59 +142,176 @@ sealed class TrustStore(RClass c) : RObject(c)
         // `known` are the certificates of a chain that Windows trusts, from the first one to the root
         (List<byte[]>, List<(int, int Error)> Problems) Check(List<X509Certificate2> known = null)
         {
-            using var chain = new X509Chain();
-            var policy = chain.ChainPolicy;
-            policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
-            policy.RevocationMode = X509RevocationMode.NoCheck;
-            policy.DisableCertificateDownloads = true;
-            if (time is { } at)
-            {
-                policy.VerificationTime = at;
-                policy.VerificationTimeIgnored = false;
-            }
-            if (purpose != null)
-                policy.ApplicationPolicy.Add(new Oid(purpose.Use));
-            HashSet<X509Certificate2> trusted;
+            X509Certificate2[] anchors, trusted, helpers;
             lock (roots)
             {
+                anchors = known == null ? [.. roots] : [.. roots, known[^1]];
                 trusted = [.. others];
-                policy.CustomTrustStore.AddRange(roots.ToArray());
-                if (known == null)
-                    policy.ExtraStore.AddRange(others.ToArray());
             }
-            policy.ExtraStore.AddRange((known ?? given).ToArray());
-            if (known != null)
-                policy.CustomTrustStore.Add(known[^1]);
-            chain.Build(certificate);
-            var ders = new List<byte[]>();
-            var problems = new List<(int, int)>();
-            int last = chain.ChainElements.Count - 1;
-            for (int i = 0; i <= last; i++)
+            helpers = known == null ? [.. trusted, .. given] : [.. known];
+            var way = Build(certificate);
+            var problems = ProblemsOf(way);
+            if (problems.Count > 0)
             {
-                var element = chain.ChainElements[i];
-                ders.Add(element.Certificate.RawData);
-                var flags = element.ChainElementStatus.Aggregate(X509ChainStatusFlags.NoError, (all, s) => all | s.Status);
-                foreach (int error in ErrorsOf(flags, i, last, element.Certificate, trusted.Contains(element.Certificate), IsTooLong(chain, i), time ?? DateTime.Now))
-                    problems.Add((i, error));
-                if (purpose != null && !flags.HasFlag(X509ChainStatusFlags.NotValidForUsage) && !Suits(element.Certificate, purpose, i == 0))
-                    problems.Add((i, 26));
-                if (connection && !IsStrongKey(element.Certificate))
-                    problems.Add((i, i == 0 ? 66 : 67));
-                if (connection && i < last && element.Certificate.SignatureAlgorithm.Value is "1.2.840.113549.1.1.4" or "1.2.840.113549.1.1.5" or "1.2.840.10045.4.1")
-                    problems.Add((i, 68)); // MD5 and SHA-1
+                // another way to a root is better if nothing is wrong with it, or if this one does not get to a root
+                bool lost = problems.Exists(p => IsUntrusted(p.Error));
+                foreach (var other in OthersThan(way, [certificate.RawData]))
+                {
+                    var left = ProblemsOf(other);
+                    if (left.Count == 0 || lost && !left.Exists(p => IsUntrusted(p.Error)))
+                    {
+                        (way, problems) = (other, left);
+                        if (left.Count == 0)
+                            break;
+                        lost = false;
+                    }
+                }
             }
-            // Windows says nothing about each certificate if there is no root at all to trust
-            var whole = chain.ChainStatus.Aggregate(X509ChainStatusFlags.NoError, (all, s) => all | s.Status);
-            if ((whole & (X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.UntrustedRoot)) != 0 && !problems.Exists(p => IsUntrusted(p.Item2)))
-                problems.Add((Math.Max(last, 0), whole.HasFlag(X509ChainStatusFlags.PartialChain) ? 20 : last > 0 ? 19 : 18));
-            // whatever .NET finds wrong and this does not know by name must not count as good
-            if (problems.Count == 0 && (last < 0 || whole != X509ChainStatusFlags.NoError))
-                problems.Add((0, 1));
-            if (depth >= 0 && last - 1 > depth)
-                problems.Insert(0, (depth + 1, 22));
-            return (ders, problems);
+            return ([.. way.Links.Select(l => l.Certificate.RawData)], problems);
+
+            Way Build(X509Certificate2 from)
+            {
+                using var chain = new X509Chain();
+                var policy = chain.ChainPolicy;
+                policy.TrustMode = X509ChainTrustMode.CustomRootTrust;
+                policy.RevocationMode = X509RevocationMode.NoCheck;
+                policy.DisableCertificateDownloads = true;
+                if (time is { } at)
+                {
+                    policy.VerificationTime = at;
+                    policy.VerificationTimeIgnored = false;
+                }
+                if (purpose != null)
+                    policy.ApplicationPolicy.Add(new Oid(purpose.Use));
+                policy.CustomTrustStore.AddRange(anchors);
+                policy.ExtraStore.AddRange(helpers);
+                chain.Build(from);
+                return new([.. chain.ChainElements.Select(e => (e.Certificate, All(e.ChainElementStatus)))], All(chain.ChainStatus));
+            }
+
+            // An authority can have several certificates with the same key: one that it signed itself, and one from another authority. .NET takes one of
+            // them, on macOS also one that only the system knows. These are the ways that go on with another one, which has to come from the program,
+            // the server or the store, and to get to a root of the store.
+            IEnumerable<Way> OthersThan(Way way, List<byte[]> tried)
+            {
+                const int most = 20; // a server can send as many as it likes
+                bool IsNew(X509Certificate2 c) => !tried.Exists(t => t.AsSpan().SequenceEqual(c.RawData));
+                for (int i = 1; i < way.Links.Count; i++)
+                {
+                    var taken = way.Links[i].Certificate;
+                    foreach (var same in anchors.Concat(helpers).Where(c => IsSameAuthority(c, taken) && !c.RawData.AsSpan().SequenceEqual(taken.RawData)))
+                    {
+                        if (tried.Count >= most)
+                            yield break;
+                        if (!IsNew(same))
+                            continue;
+                        tried.Add(same.RawData);
+                        if (!IsSignedBy(way.Links[i - 1].Certificate, same))
+                            continue; // not left to .NET, which has only seen the one that this replaces
+                        var rest = Build(same);
+                        foreach (var end in new[] { rest }.Concat(OthersThan(rest, tried)))
+                            // .NET does not see both parts at once, so names that an authority may not sign for would go unnoticed
+                            if (IsTrusted(end) && !end.Links.Exists(l => l.Certificate.Extensions.Any(e => e.Oid.Value == "2.5.29.30")))
+                                yield return way.With(i, end);
+                    }
+                }
+            }
+
+            bool IsTrusted(Way way) =>
+                way.Links.Count > 0 && (way.Whole & Way.NoRoot) == 0 && anchors.Any(a => a.RawData.AsSpan().SequenceEqual(way.Links[^1].Certificate.RawData));
+
+            List<(int, int Error)> ProblemsOf(Way way)
+            {
+                var problems = new List<(int, int Error)>();
+                int last = way.Links.Count - 1;
+                for (int i = 0; i <= last; i++)
+                {
+                    var (one, flags) = way.Links[i];
+                    foreach (int error in ErrorsOf(flags, i, last, one, Array.Exists(trusted, one.Equals), IsTooLong(way, i), time ?? DateTime.Now))
+                        problems.Add((i, error));
+                    if (i > 0 && way.IsJoined && !flags.HasFlag(X509ChainStatusFlags.InvalidBasicConstraints) && (!IsAuthority(one) || IsTooLong(way, i)))
+                        problems.Add((i, IsAuthority(one) ? 25 : 79)); // .NET takes the first one of the second part for one that signs nothing
+                    if (purpose != null && !flags.HasFlag(X509ChainStatusFlags.NotValidForUsage) && !Suits(one, purpose, i == 0))
+                        problems.Add((i, 26));
+                    if (connection && !IsStrongKey(one))
+                        problems.Add((i, i == 0 ? 66 : 67));
+                    if (connection && i < last && one.SignatureAlgorithm.Value is "1.2.840.113549.1.1.4" or "1.2.840.113549.1.1.5" or "1.2.840.10045.4.1")
+                        problems.Add((i, 68)); // MD5 and SHA-1
+                }
+                // Windows says nothing about each certificate if there is no root at all to trust
+                if ((way.Whole & Way.NoRoot) != 0 && !problems.Exists(p => IsUntrusted(p.Error)))
+                    problems.Add((Math.Max(last, 0), way.Whole.HasFlag(X509ChainStatusFlags.PartialChain) ? 20 : last > 0 ? 19 : 18));
+                // whatever .NET finds wrong and this does not know by name must not count as good
+                if (problems.Count == 0 && (last < 0 || way.Whole != X509ChainStatusFlags.NoError))
+                    problems.Add((0, 1));
+                if (depth >= 0 && last - 1 > depth)
+                    problems.Insert(0, (depth + 1, 22));
+                return problems;
+            }
         }
     }
+
+    static X509ChainStatusFlags All(IEnumerable<X509ChainStatus> found) => found.Aggregate(X509ChainStatusFlags.NoError, (all, s) => all | s.Status);
+
+    /// <summary>The certificates from one to its root, what .NET says about each of them, and what it says about all together</summary>
+    sealed record Way(List<(X509Certificate2 Certificate, X509ChainStatusFlags Flags)> Links, X509ChainStatusFlags Whole, bool IsJoined = false)
+    {
+        public const X509ChainStatusFlags NoRoot = X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.UntrustedRoot;
+
+        /// <summary>The first ones of this, and then another way instead of the rest</summary>
+        public Way With(int count, Way rest)
+        {
+            var kept = Links.Take(count).Select(l => (l.Certificate, l.Flags & ~NoRoot)).ToList();
+            // what is said about all of them and not about one of those that are left out
+            var whole = Whole & ~NoRoot & ~Links.Skip(count).Aggregate(X509ChainStatusFlags.NoError, (all, l) => all | l.Flags);
+            return new([.. kept, .. rest.Links], kept.Aggregate(whole | rest.Whole, (all, l) => all | l.Item2), true);
+        }
+    }
+
+    /// <summary>Whether two certificates are for the same name and key</summary>
+    static bool IsSameAuthority(X509Certificate2 one, X509Certificate2 other) =>
+        one.SubjectName.RawData.AsSpan().SequenceEqual(other.SubjectName.RawData)
+        && one.PublicKey.Oid.Value == other.PublicKey.Oid.Value
+        && one.PublicKey.EncodedKeyValue.RawData.AsSpan().SequenceEqual(other.PublicKey.EncodedKeyValue.RawData)
+        && (one.PublicKey.EncodedParameters?.RawData ?? []).AsSpan().SequenceEqual(other.PublicKey.EncodedParameters?.RawData ?? []);
+
+    /// <summary>Whether the key of one certificate has signed another one. Not for RSA-PSS, whose parameters nobody reads here.</summary>
+    static bool IsSignedBy(X509Certificate2 certificate, X509Certificate2 by)
+    {
+        try
+        {
+            var whole = new AsnReader(certificate.RawData, AsnEncodingRules.DER).ReadSequence();
+            var body = whole.ReadEncodedValue();
+            string algorithm = whole.ReadSequence().ReadObjectIdentifier();
+            var signature = whole.ReadBitString(out int unused);
+            (bool isRsa, HashAlgorithmName hash) = algorithm switch
+            {
+                "1.2.840.113549.1.1.5" => (true, HashAlgorithmName.SHA1),
+                "1.2.840.113549.1.1.11" => (true, HashAlgorithmName.SHA256),
+                "1.2.840.113549.1.1.12" => (true, HashAlgorithmName.SHA384),
+                "1.2.840.113549.1.1.13" => (true, HashAlgorithmName.SHA512),
+                "1.2.840.10045.4.1" => (false, HashAlgorithmName.SHA1),
+                "1.2.840.10045.4.3.2" => (false, HashAlgorithmName.SHA256),
+                "1.2.840.10045.4.3.3" => (false, HashAlgorithmName.SHA384),
+                "1.2.840.10045.4.3.4" => (false, HashAlgorithmName.SHA512),
+                _ => default((bool, HashAlgorithmName)),
+            };
+            if (hash.Name == null || unused != 0)
+                return false;
+            using var rsa = isRsa ? by.GetRSAPublicKey() : null;
+            using var curve = isRsa ? null : by.GetECDsaPublicKey();
+            return rsa?.VerifyData(body.Span, signature, hash, RSASignaturePadding.Pkcs1) ?? curve?.VerifyData(body.Span, signature, hash, DSASignatureFormat.Rfc3279DerSequence) ?? false;
+        }
+        catch (Exception e) when (e is AsnContentException or CryptographicException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Whether a certificate may sign others</summary>
+    static bool IsAuthority(X509Certificate2 certificate) =>
+        certificate.Extensions.OfType<X509BasicConstraintsExtension>().FirstOrDefault() is { CertificateAuthority: true }
+        && certificate.Extensions.OfType<X509KeyUsageExtension>().All(u => u.KeyUsages.HasFlag(X509KeyUsageFlags.KeyCertSign));
 
     /// <summary>Whether an error of OpenSSL says that there is no way to a root that is trusted</summary>
     static bool IsUntrusted(int error) => error is 2 or 18 or 19 or 20;
@@ -217,9 +335,9 @@ sealed class TrustStore(RClass c) : RObject(c)
     }
 
     /// <summary>Whether there are more authorities below one than it allows</summary>
-    static bool IsTooLong(X509Chain chain, int at) =>
-        chain.ChainElements[at].Certificate.Extensions.OfType<X509BasicConstraintsExtension>().FirstOrDefault() is { HasPathLengthConstraint: true } limit
-        && chain.ChainElements.Take(at).Skip(1).Count(e => !e.Certificate.SubjectName.RawData.AsSpan().SequenceEqual(e.Certificate.IssuerName.RawData)) > limit.PathLengthConstraint;
+    static bool IsTooLong(Way way, int at) =>
+        way.Links[at].Certificate.Extensions.OfType<X509BasicConstraintsExtension>().FirstOrDefault() is { HasPathLengthConstraint: true } limit
+        && way.Links.Take(at).Skip(1).Count(l => !l.Certificate.SubjectName.RawData.AsSpan().SequenceEqual(l.Certificate.IssuerName.RawData)) > limit.PathLengthConstraint;
 
     static IEnumerable<int> ErrorsOf(X509ChainStatusFlags flags, int i, int last, X509Certificate2 certificate, bool trusted, bool tooLong, DateTime time)
     {
@@ -286,6 +404,19 @@ static partial class OpenSsl
     internal static X509Certificate2 Certificate(Value der) => Certificate(Bytes(der));
 
     internal static X509Certificate2 Certificate(byte[] der) => X509CertificateLoader.LoadCertificate(der);
+
+    /// <summary>Those of the certificates that .NET can read. One that nobody can read helps nobody.</summary>
+    internal static X509Certificate2[] Readable(IEnumerable<byte[]> ders)
+    {
+        var all = new List<X509Certificate2>();
+        foreach (var der in ders)
+            try
+            {
+                all.Add(Certificate(der));
+            }
+            catch (CryptographicException) { }
+        return [.. all];
+    }
 
     /// <summary>The module OpenSSL, also while an autoload of it is under way.</summary>
     static Value Library => Constant(CObject, "OpenSSL");
