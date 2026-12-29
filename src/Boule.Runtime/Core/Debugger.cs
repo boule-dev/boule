@@ -114,7 +114,6 @@ public static partial class RT
             file.EndsWith("/debug/session.rb", StringComparison.Ordinal)
             || HasDebugger && (file.EndsWith("/debug/source_repository.rb", StringComparison.Ordinal) || file.EndsWith("/debug/breakpoint.rb", StringComparison.Ordinal))
         )
-        && !IsInLibrary(file)
         && File.Exists(DirName(file) + "/thread_client.rb");
 
     static void LoadDebugGem(string file)
@@ -332,7 +331,7 @@ public static partial class RT
                     self = named.Attached;
             }
             // a method in C has the depth of its caller here, which makes no difference: nothing stops there
-            r.Add(Send(new(frameInfo), "new", new LocationObj(f), self, binding, sequence, c, (long)(at != null ? below + 1 : Math.Max(below, 1))));
+            r.Add(Send(new(frameInfo), "new", new LocationObj(f), self, binding, sequence, c, (long)((at != null ? below + 1 : Math.Max(below, 1)) + FramesOfEnumerator)));
         }
         // While a library from the command line loads, nothing is around it, but the gem looks at the innermost frame, which is deeper than the program
         if (r.Count == 0)
@@ -342,6 +341,12 @@ public static partial class RT
 
     [ThreadStatic]
     static int moreFrames;
+
+    /// <summary>
+    /// How many frames CRuby has in C at the beginning of a Fiber that Enumerator#next has made: Enumerator#each, and for Enumerator.new { } Enumerator::Generator#each.
+    /// Without them `next` at a call of Enumerator#next would take the code in there for a method further out, and stop.
+    /// </summary>
+    static int FramesOfEnumerator => FiberObj.Now is { SharesMatch: true } f ? f.Frames is [{ Body: Proc }, ..] ? 2 : 1 : 0;
 
     static void BootDebugger()
     {
@@ -372,7 +377,7 @@ public static partial class RT
             var info = (RClass)ConstAt(gem, "FrameInfo").O;
             D1(Sing(gem.O), "capture_frames", (_, a) => CaptureFrames(info, a.IsNil ? null : ToS(a)));
             // the gem takes 3 away, for this method and the two blocks between it and the program
-            D0(Sing(gem.O), "frame_depth", _ => FramesNow(null, out bool _).Count + 3L + moreFrames);
+            D0(Sing(gem.O), "frame_depth", _ => FramesNow(null, out bool _).Count + 3L + moreFrames + FramesOfEnumerator);
             return Nil;
         });
         // for methods of the gem that call frame_depth from one method further in, and know it

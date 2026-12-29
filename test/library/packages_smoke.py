@@ -20,6 +20,7 @@ FILES = {
     'p Open3.capture2e("dotnet", "--version")[1].success?, 4.times.map { |i| Thread.new { i * i } }.sum(&:value)\n',
     "rbs.rb": 'require "rbs"\nm = RBS::Parser.parse_method_type("(Integer) -> String")\np m.type.required_positionals.map { it.type.to_s }\n',
     "types.rb": "def twice(x) = x * 2\ntwice(4)\n",
+    "stop.rb": "a = 1\np a\n",
     "end.rb": 'at_exit { puts "bye" }\ntrap("INT") { }\np `echo hi`.strip, Signal.list["INT"], system(RbConfig.ruby, "-e", "exit 3"), $?.exitstatus\nabort "gone"\n',
     # a server far away does not answer at once, and nobody listens at the port of one that is closed
     "net.rb": 'require "socket"\nserver = TCPServer.new("127.0.0.1", 0)\nport = server.addr[1]\nTCPSocket.open("127.0.0.1", port) { |s| s.setsockopt(:TCP, :NODELAY, 1) }\n'
@@ -43,17 +44,32 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
     for path, text in FILES.items():
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         (root / path).write_text(text, encoding="utf8")
-    # not the packages of an earlier build with this version, and no gems of this user
-    env = {**os.environ, "NUGET_PACKAGES": str(root / "nuget"), "GEM_HOME": str(root / "gems"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_CLI_UI_LANGUAGE": "en"}
+    # Not the packages of an earlier build with this version, and no gems of this user. rdbg would start $RUBY, and on Windows Reline only reads from a
+    # console, so with input from a pipe rdbg waits forever, in CRuby, too
+    env = {**{k: v for k, v in os.environ.items() if k != "RUBY"}, "NUGET_PACKAGES": str(root / "nuget"), "GEM_HOME": str(root / "gems"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_CLI_UI_LANGUAGE": "en", "RUBY_DEBUG_NO_RELINE": "1"}
 
     def check(name, expected, *command, within=".", status=0, input=None):
         """The output has to be `expected`, or to match it if that is a pattern."""
         global failed
-        r = subprocess.run([str(c) for c in command], cwd=root / within, env=env, capture_output=True, encoding="utf8", errors="replace", input=input)
-        output = r.stdout + r.stderr
-        ok = r.returncode == status and (expected.search(output) if isinstance(expected, re.Pattern) else output == expected)
+        # files, because after the end of a program that hangs, those that it started could keep a pipe open
+        with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+            p = subprocess.Popen([str(c) for c in command], cwd=root / within, env=env, stdin=None if input is None else subprocess.PIPE, stdout=out, stderr=err)
+            try:
+                p.communicate(input and input.encode(), timeout=180)
+                ended = f"exit code {p.returncode}"
+            except subprocess.TimeoutExpired:
+                ended = "still running after 180 seconds"
+                if os.name == "nt":
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+                p.kill()
+                p.wait()
+            output = ""
+            for file in out, err:
+                file.seek(0)
+                output += file.read().decode("utf8", "replace").replace("\r\n", "\n")
+        ok = ended == f"exit code {status}" and (expected.search(output) if isinstance(expected, re.Pattern) else output == expected)
         failed += not ok
-        print(("ok   " if ok else "FAIL ") + name + ("" if ok else f"\nexit code {r.returncode}\n{output}"), flush=True)
+        print(("ok   " if ok else "FAIL ") + name + ("" if ok else f"\n{ended}\n{output}"), flush=True)
 
     check("the command is installed", re.compile("was successfully installed"), "dotnet", "tool", "install", "Boule.Cli", "--version", VERSION, "--tool-path", root / "bin")
     boule = shutil.which("boule", path=str(root / "bin"))  # boule.exe or boule.cmd on Windows
@@ -69,6 +85,7 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
         check("  and the types it has", re.compile(r"accessibility: public"), boule, "-S", "rbs", "method", "String", "upcase")
         check("  typeprof", re.compile(r"def twice: \(Integer\) -> Integer"), boule, "-S", "typeprof", "types.rb")
         check("  irb", re.compile(r"^6\n", re.M), boule, "irb", "-f", input="p 2 * 3\n")
+        check("  the debugger", re.compile(r"=>\s+2\| p a.*^a = 1$", re.M | re.S), boule, "-S", "rdbg", "--no-color", "stop.rb", input="n\ninfo\nc\n")
         check("  makes a gem", re.compile("Successfully built RubyGem"), boule, "gem", "build", "hey.gemspec", within="gem")
         check("  installs it", re.compile("1 gem installed"), boule, "gem", "install", "--local", "hey-1.gem", within="gem")
         check("  and finds it", "hey\n", boule, "-r", "hey", "-e", "puts HEY")

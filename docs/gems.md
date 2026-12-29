@@ -8,13 +8,13 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 `boule gem` and `boule bundle` are CRuby's RubyGems and Bundler, also for signed gems.
 
 - `boule gem install` makes no documents unless `--document` asks for them, because that takes many times as long as installing.
-- Boule comes with these gems of CRuby 4.0.10, in the same versions, and as there they count as installed: `abbrev`, `base64`, `benchmark`, `csv`, `drb`, `getoptlong`, `irb`, `matrix`, `minitest`, `mutex_m`, `net-ftp`, `net-imap`,
-  `net-pop`, `net-smtp`, `observer`, `power_assert`, `prime`, `rake`, `rbs`, `rdoc`, `readline`, `reline`, `repl_type_completor`, `resolv-replace`, `rexml`, `rinda`, `rss`, `test-unit`, `typeprof`. `boule irb` starts irb, and `boule -S rake` the programs of the others: `rake`, `rbs`, `rdoc`, `ri`,
+- Boule comes with these gems of CRuby 4.0.10, in the same versions, and as there they count as installed: `abbrev`, `base64`, `benchmark`, `csv`, `debug`, `drb`, `getoptlong`, `irb`, `matrix`, `minitest`, `mutex_m`, `net-ftp`, `net-imap`,
+  `net-pop`, `net-smtp`, `observer`, `power_assert`, `prime`, `rake`, `rbs`, `rdoc`, `readline`, `reline`, `repl_type_completor`, `resolv-replace`, `rexml`, `rinda`, `rss`, `test-unit`, `typeprof`. `boule irb` starts irb, and `boule -S rake` the programs of the others: `rake`, `rbs`, `rdbg`, `rdoc`, `ri`,
   `minitest`, `test-unit`, `typeprof`. `-S` looks for a program in `RUBYPATH` and `PATH`, as in CRuby,
   so a project's own `bin/rake` works, but skips the shell scripts of rbenv. Then come the programs of the gems that Boule has installed, and these. Under Bundler, `boule bundle exec` finds them, too. A newer version that Boule has installed goes first, but not one of a CRuby, and not one whose C extension could not be compiled.
 - As in CRuby, `irb` completes with `repl_type_completor`, which knows the types of expressions. Loading it takes about half a second. With `IRB_COMPLETOR=regexp` in the environment `irb` starts faster and completes by names only.
 - `rbs prototype runtime` works. `rbs prototype rb` and `rbi` say `Not supported on this interpreter (boule).`, because they need `RubyVM::AbstractSyntaxTree`, which Boule does not have.
-- Not included, because they have C files: `debug`, `nkf`, `racc`, `syslog`, `win32ole`.
+- Not included, because they have C files: `nkf`, `racc`, `syslog`, `win32ole`.
 - In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does.
 - **Variants for a platform.** If a gem is installed both without a platform and for this one, the first is taken, since the second contains a C extension for CRuby. `boule gem install` and `boule bundle install` also choose the
   general variant if the one for this platform is for CRuby, which they see by an upper limit of its `required_ruby_version`; those with a program or a C library, such as `tailwindcss-ruby`, have none. Bundler adds
@@ -27,15 +27,14 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 - In a .NET program that embeds Ruby, `require` alone only finds the gems that come with Boule; `gem` and `bundler/setup` look for installed ones.
 - `power_assert` works from version 3.0 on, and so `test-unit` shows the values in a failing `assert { a.size == b }`. Values are only known in blocks of methods named `assert` and `is_asserted_by`;
   for others the message is the code alone. The operator of `a.b += 1` has no value. Older versions are a LoadError, and `test-unit` then says `<false> is not true.`
-- `debug` works, see [below](#debug).
 - A Ruby project (`.rbproj`) packs the gems of its Gemfile into the DLL, without compiled C extensions ([interop.md](interop.md#ruby-projects)). `boule build app.rb -o app.dll` does not.
 
 ## debug
 
-`boule gem install debug` installs the gem, and `rdbg`, `require "debug"`, `debugger` and `binding.break` work as in CRuby. Its C extension is not compiled, because Boule has its own version of it. Tested with 1.11.1, which comes with Ruby 4.0.10, and 1.13.3.
+`boule -S rdbg`, `require "debug"`, `debugger` and `binding.break` work as in CRuby. Boule comes with version 1.11.1, as Ruby 4.0.10 does, and has its own version of what the gem's C extension does. A newer version that you install or name in the Gemfile goes first; 1.13.3 was tested, too.
 
 - Load the gem at the top of the program, or start the program with `rdbg`. Of methods that run already when it is loaded, the debugger shows where they are, but not always their variables, and it cannot step in them.
-- While the gem is loaded, all methods of your program are slower, as the debugger has to know their variables. The standard library and gems get slower only where you set breakpoints or step into them.
+- While the gem is loaded, all methods of your program are slower, as the debugger has to know their variables. The standard library and the gems that Boule comes with get slower only where you set breakpoints or step into them.
 - In a file with `debugger` or `binding.break`, the methods that contain it and the code outside of methods are slower, also when the gem is not loaded.
 - A breakpoint by file and line does not stop in a DLL that `boule build` made, although the debugger says that it is set. Run the `.rb` files instead.
 - There is no `fork`, so the debugger cannot follow child processes.

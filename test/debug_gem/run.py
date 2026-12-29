@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""Runs snippets under the gem debug, on Boule and on the reference Ruby, and compares what the debugger shows. It uses the gem that the reference Ruby comes with.
+"""Runs snippets under the gem debug, on Boule and on the reference Ruby, and compares what the debugger shows. Each uses the gem that it comes with.
 
 usage: run.py [name ...]
 
 A snippet in cases.txt begins with ### and its name. Lines with #> are what is typed into the debugger, which `rdbg` would start. After `###!` the program
 loads the debugger itself, `###irb` is the same with irb on the path. With `###at_load` rdbg starts the program and stops at once, and with `###remote` a second
-rdbg connects to the one with the program. With `###linked` the program is in a directory that a symbolic link leads to, as macOS's directory for temporary files is.
+rdbg connects to the one with the program. With `###gems` RubyGems is there, too. With `###linked` the program is in a directory that a symbolic link leads to, as macOS's directory for temporary files is.
 """
 import concurrent.futures as cf, difflib, os, pathlib, re, socket, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE, RUBY
 
 LIMIT = 60 # seconds
-FIND = 'spec = Gem::Specification.find_by_name("debug"); puts spec.full_gem_path, spec.version, spec.extension_dir; %w[irb reline rdoc].each { |x| puts Gem::Specification.find_by_name(x).full_gem_path }'
+FIND = 'spec = Gem::Specification.find_by_name("debug"); puts spec.full_gem_path, spec.version, spec.respond_to?(:extension_dir) ? spec.extension_dir : "-"; %w[irb reline rdoc].each { |x| puts Gem::Specification.find_by_name(x).full_gem_path }'
 ENV = {**{k: v for k, v in os.environ.items() if k != "RUBY"}, "NO_COLOR": "1", "RUBY_DEBUG_NO_RELINE": "1", "TERM": "dumb", "LC_ALL": "C.UTF-8", "HOME": "/nonexistent"} # rdbg would start $RUBY
 
 def cases():
@@ -32,16 +32,18 @@ def plain(text):
     text = re.sub(r"0x[0-9a-f]{8,}", "0x", text)
     text = re.sub(r"^DEBUGGER: can not load newer irb.*\n", "", text, flags=re.M) # the reference Ruby has one
     text = re.sub(r"^  #1\tKernel#require\(path=.*\n", "", text, flags=re.M) # a frame of CRuby's RubyGems around -r
+    text = re.sub(r"/\S*/gems/(?=[a-z_]+-\d)", "GEMS/", text)
+    text = re.sub(r"/[^\s:]*/(rubylib|lib/ruby/\d\.\d\.\d)/", "LIBRARY/", text)
     # CRuby has no place for some of its own methods, and Boule has that of the caller
     return re.sub(r"^((?:=>|  )#\d+\t\[C\] .* at ).*", r"\1", text, flags=re.M)
 
-def run(command, paths, directory, name, how, typed, code):
+def run(command, gem, paths, directory, name, how, typed, code):
     path = pathlib.Path(directory, "link" if how == "linked" else "", name + ".rb")
     path.write_text("".join(code), encoding="utf8")
     typed = "".join(typed).encode()
     command = [*command, *(x for p in paths for x in ("-I", p))]
     rdbg = [*command, gem + "/exe/rdbg"]
-    more = dict(cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ENV | ({} if how in ("irb", "at_load") else {"RUBYOPT": "--disable-gems"}))
+    more = dict(cwd=directory, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=ENV | ({} if how in ("irb", "at_load", "gems") else {"RUBYOPT": "--disable-gems"}))
     try:
         if how == "remote":
             with socket.socket() as free:
@@ -65,7 +67,11 @@ def run(command, paths, directory, name, how, typed, code):
     return plain(done.stdout.decode("utf8", "backslashreplace")) + f"\nexit code {done.returncode}\n"
 
 ruby = [x for x in RUBY if x != "--disable-gems"]
-gem, version, extension, *for_irb = subprocess.run([*ruby, "-e", FIND], capture_output=True, text=True, check=True).stdout.split()
+def gems(command):
+    return subprocess.run([*command, "-e", FIND], env=ENV, capture_output=True, text=True, check=True).stdout.split()
+(gem, version, extension, *for_irb), (own_gem, own_version, _, *own_for_irb) = gems(ruby), gems(BOULE)
+if version != own_version:
+    sys.exit(f"the reference Ruby has debug {version}, Boule {own_version}")
 found = cases()
 chosen = sys.argv[1:] or list(found)
 with tempfile.TemporaryDirectory() as directory, cf.ThreadPoolExecutor(min(4, os.cpu_count())) as pool:
@@ -77,8 +83,10 @@ with tempfile.TemporaryDirectory() as directory, cf.ThreadPoolExecutor(min(4, os
     pathlib.Path(directory, "link").symlink_to("linked")
     ENV["BOULE_CACHE"] = str(cache)
     def both(name):
-        paths = [gem + "/lib", *(x + "/lib" for x in for_irb if found[name][0] == "irb")]
-        return run(ruby, [extension, *paths], directory, name, *found[name]), run(BOULE, paths, directory, name, *found[name])
+        def paths(gem, for_irb):
+            return [gem + "/lib", *(x + "/lib" for x in for_irb if found[name][0] == "irb")]
+        want = run(ruby, gem, [extension, *paths(gem, for_irb)], directory, name, *found[name])
+        return want, run(BOULE, own_gem, paths(own_gem, own_for_irb), directory, name, *found[name])
     failed = 0
     for name, (want, got) in zip(chosen, pool.map(both, chosen)):
         if want == got:

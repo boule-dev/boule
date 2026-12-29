@@ -224,10 +224,9 @@ program and ends with it, so a large program can need a few runs until all is sa
 
 ## Debug
 
-The gem [`debug`](https://github.com/ruby/debug) works as in CRuby, with `rdbg`, `debugger` or `binding.break`, breakpoints, `step`, `next` and `finish`:
+The gem [`debug`](https://github.com/ruby/debug) comes with Boule and works as in CRuby, with `rdbg`, `debugger` or `binding.break`, breakpoints, `step`, `next` and `finish`:
 
 ```sh
-boule gem install debug
 boule -S rdbg app.rb                      # stops at the first line; `help` lists the commands
 ```
 

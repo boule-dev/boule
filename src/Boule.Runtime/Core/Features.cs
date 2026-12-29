@@ -305,7 +305,7 @@ public static partial class RT
     {
         var real = RealPath(file);
         if (real != file)
-            realFiles[file] = real;
+            realFiles[file] = OperatingSystem.IsWindows() ? RealPathAsGiven(file) : real;
         return real;
     }
 
@@ -314,7 +314,7 @@ public static partial class RT
 
     // a file name that begins with ~ is not a home directory
     static string FromStart(string file) =>
-        RealPath(Expand(PackedGems.Locate(file) is var path && path.StartsWith('~') ? "./" + path : path, startDirectory));
+        RealPathAsGiven(Expand(PackedGems.Locate(file) is var path && path.StartsWith('~') ? "./" + path : path, startDirectory));
 
     /// <summary>Runs a Ruby file for a .NET program.</summary>
     /// <param name="once">Not again if it has run before.</param>

@@ -232,6 +232,12 @@ public static partial class RT
         return WithoutLinks(real);
     }
 
+    /// <summary>
+    /// The same, but on Windows short names such as RUNNER~1, and upper and lower case, stay as they were given. File.realpath, __dir__ and absolute_path do that in
+    /// CRuby, and the gem debug compares them.
+    /// </summary>
+    static string RealPathAsGiven(string path) => WithoutLinks(Expand(path));
+
     /// <summary>An absolute path with all symbolic links in it resolved.</summary>
     static string WithoutLinks(string real)
     {

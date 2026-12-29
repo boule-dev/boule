@@ -6,6 +6,7 @@
   {"name": "cgi", "version": "0.5.1", "kind": "extra"},
   {"name": "csv", "version": "3.3.5", "kind": "installed", "sha256": "6e5134ac3383ef728b7f02725d9872934f523cb40b961479f69cf3afa6c8e73f"},
   {"name": "date", "version": "3.5.1", "kind": "default", "sha256": "750d06384d7b9c15d562c76291407d89e368dda4d4fff957eb94962d325a0dc0"},
+  {"name": "debug", "version": "1.11.1", "kind": "installed", "sha256": "2e0b0ac6119f2207a6f8ac7d4a73ca8eb4e440f64da0a3136c30343146e952b6"},
   {"name": "delegate", "version": "0.6.1", "kind": "default", "sha256": "54cf946cacfe05b1c23114edd8fbd8d54e9cea7abf36b95130ab53cc88b8f7e4"},
   {"name": "did_you_mean", "version": "2.0.0", "kind": "default", "sha256": "914a5803e310063240799d547c10693a97eef906bbcbdbe23b46d60a96de765a"},
   {"name": "digest", "version": "3.2.1", "kind": "default", "sha256": "ab3312b4e272d7d5dc41c564c86a25861a1f34ac5153374199a0b74861395947"},

@@ -29,7 +29,8 @@ module Bundler::Packing
     end
     gems = specs.map do |spec|
       directory = File.realpath(spec.full_gem_path)
-      lacks_extension = !spec.extensions.empty? && !Boule::OWN_GEMS.dig(spec.name, 1)
+      # what the extension of debug does is in boule/debug_gem.rb
+      lacks_extension = !spec.extensions.empty? && !Boule::OWN_GEMS.dig(spec.name, 1) && spec.name != "debug"
       [spec.name, spec.version.to_s, spec.full_name, directory, spec.require_paths, lacks_extension, description(spec), files(spec, directory), spec.loaded_from.to_s]
     end
     [gems, warnings, runtime.dsl.files, list(runtime.current_dependencies.select { |x| x.groups.intersect?(groups) })]
