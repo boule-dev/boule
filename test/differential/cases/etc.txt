@@ -17,3 +17,11 @@ p t { Etc.group { Etc.group { } } }, t { Etc.passwd { Etc.passwd { } } }, t { Et
 p Etc::Passwd.map(&:name), Etc::Group.each.class, Etc::Group.first, t { Etc::Group.each { break 3 } }
 include Etc
 p getlogin, t { self.class.new.getlogin }
+
+### etc_ids_out_of_range
+require "etc"
+def t = yield.then { |r| r.is_a?(Struct) ? r.to_a.first(3) : r } rescue [$!.class, $!.message]
+[0, 0.9, -7, 2**32 - 7, 2**31 + 7, -2**31 - 1, 2**32, -2**32, 2**63, 2**64, 2**80, -2**80, 1e20, nil, "0", :a, true].each do |id|
+  p [id, t { Etc.getpwuid(id) }, t { Etc.getgrgid(id) }, t { Process::UID.from_name(id) }, t { Process::GID.from_name(id) }]
+end
+p Etc::Passwd.members, Etc.getpwuid(0).to_a

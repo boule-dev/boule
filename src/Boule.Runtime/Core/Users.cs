@@ -43,7 +43,7 @@ static class Users
 
     static readonly Lock one = new(); // the C library has one buffer for all answers
 
-    /// <summary>One user as in a line of /etc/passwd, or one group as in /etc/group, with an Array of members. Nil if there is none.</summary>
+    /// <summary>One user with the members of Etc::Passwd, or one group with those of Etc::Group. Nil if there is none.</summary>
     /// <param name="who">A name or a number.</param>
     public static Value Find(Value who, bool group)
     {
@@ -78,15 +78,19 @@ static class Users
             id = 16,
             members = 24,
             userGroup = 20,
+            change = 24,
+            type = 32,
             fullName = 40,
             home = 48,
-            shell = 56;
+            shell = 56,
+            expire = 64;
         if (found == 0)
             return RT.Nil;
         Value Text(int at) => new RString(Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(found, at)) ?? "");
+        Value Time(int at) => (long)(int)Marshal.ReadInt64(found, at); // CRuby takes an int, too
         Value Number(int at) => (long)(uint)Marshal.ReadInt32(found, at);
         if (!group)
-            return new RArray([Text(0), Text(password), Number(id), Number(userGroup), Text(fullName), Text(home), Text(shell)]);
+            return new RArray([Text(0), Text(password), Number(id), Number(userGroup), Text(fullName), Text(home), Text(shell), Time(change), Text(type), Time(expire)]);
         var names = new List<Value>();
         for (nint at = Marshal.ReadIntPtr(found, members); at != 0 && Marshal.ReadIntPtr(at) is not 0 and var member; at += nint.Size)
             names.Add(new RString(Marshal.PtrToStringUTF8(member)));

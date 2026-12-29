@@ -139,8 +139,8 @@ public static partial class RT
             Checked(NativeIds.getresgid(out _, out _, out uint saved), "");
             return (long)saved;
         });
-        D1(p, "__user", (s, a) => (long)IdNamed(ToStr(a).ToString(), false));
-        D1(p, "__group", (s, a) => (long)IdNamed(ToStr(a).ToString(), true));
+        D1(p, "__user", (s, a) => (long)IdFrom(a, false));
+        D1(p, "__group", (s, a) => (long)IdFrom(a, true));
 
         static RArray Groups()
         {
