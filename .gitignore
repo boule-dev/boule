@@ -4,6 +4,8 @@ bin/
 /examples/several_programs/bin/*/
 !/src/Boule.StandardLibrary/rubygems/**/bin/
 obj/
+# what `boule build` makes
+/examples/*/out/
 artifacts/
 *.user
 .vs/

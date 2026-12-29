@@ -51,6 +51,7 @@ A self-contained build with ahead-of-time compiled runtime and prelude, which st
 ```sh
 dotnet publish src/Boule.Cli -c Release -r linux-x64 --self-contained -o artifacts/dist      # or linux-arm64, osx-arm64, osx-x64: that of the machine
 artifacts/dist/boule run app.rb
+(cd examples/convert && ../../artifacts/dist/boule build && out/convert 10 km mi)      # makes a program that needs neither Boule nor .NET, see docs/interop.md
 ```
 
 Either machine can also publish for the other, given a C cross compiler such as `gcc-aarch64-linux-gnu` for the two parsers:
@@ -140,6 +141,7 @@ dotnet test test/capi -c Release
 python3 test/capi/extension/run.py                # C API against CRuby; needs RUBY, clang and Rilica, see the start of the file
 python3 tools/generate-native-api.py --check      # whether that was run after the last change to the C API
 BOULE_C_COMPILER=artifacts/c-compiler/files python3 test/capi/signatures.py    # the types of the C API's functions against CRuby's headers
+python3 test/cli/build.py                          # programs that `boule build` makes of a .rbproj; needs artifacts/dist
 python3 test/examples/run.py                      # runs examples/ and compares the output
 eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally
 python3 test/ffi/run.py                           # calls C libraries; --spec also runs the specs of the ffi gem

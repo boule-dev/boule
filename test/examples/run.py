@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Runs everything in examples/ and compares what it prints with the .txt file of the same name next to this script.
-An example is a .rb file, a directory with a main.rb, or one with one C#, F# or VB program somewhere in it. It must build
-without warnings, print the same every time, and print nothing to standard error. An example without a .txt file fails, so none is left out.
+An example is a .rb file, a directory with a main.rb, one with a .rbproj for `boule build`, or one with one C#, F#, VB or
+Ruby program somewhere in it that the .NET SDK builds. It must build without warnings, print the same every time, and print nothing to standard error. An example without a .txt file fails, so none is left out.
 
 usage: run.py [example name ...]
 """
-import collections, difflib, os, pathlib, re, shutil, signal, subprocess, sys
+import collections, difflib, os, pathlib, re, shutil, signal, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE, ROOT
 
@@ -24,6 +24,10 @@ class Failed(Exception):
 # what an example needs that not every machine has
 NEEDS = {x: ("BOULE_C_COMPILER, see test/gems/run.py", lambda: os.environ.get("BOULE_C_COMPILER")) for x in ("c_extension", "cpp_extension")}
 
+# it only works in a Boule that brings its own .NET
+PUBLISHED = ROOT / "artifacts/dist" / ("boule.exe" if os.name == "nt" else "boule")
+NEEDS["convert"] = ("artifacts/dist, see README.md", PUBLISHED.exists)
+
 def run(*command):
     """Exit code, standard output and standard error. The output is not changed in any way, line ends included."""
     # a group of its own, because dotnet run starts the program as another process, which would survive it
@@ -41,7 +45,17 @@ def run(*command):
 def check(name, path):
     if (path / "main.rb").exists():
         path /= "main.rb"
-    if path.is_dir():
+    standalone = [p for p in path.glob("*.rbproj") if re.search("^<Project Sdk=", p.read_text(encoding="utf8"), re.M)]
+    if standalone:
+        with tempfile.TemporaryDirectory() as directory:
+            # a copy, because Directory.Build.props of this repository is not for it, and boule build warns about that
+            shutil.copytree(path, f"{directory}/project", ignore=shutil.ignore_patterns("out"))
+            code, out, err = run(PUBLISHED, "build", f"{directory}/project/{standalone[0].name}", "-o", f"{directory}/program")
+            if code or err:
+                raise Failed(out + err)
+            launcher = re.search(r"Start it with (.*?)(?: or |$)", out, re.M)[1]
+            code, out, err = run(launcher)
+    elif path.is_dir():
         projects = list(path.rglob("*.*proj"))
         programs = [p for p in projects if re.search("<OutputType>Exe<", p.read_text(encoding="utf8"))]
         if len(programs) != 1:

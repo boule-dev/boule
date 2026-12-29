@@ -56,10 +56,17 @@ public static class PackedGems
         return end > 0 && (gem ? places : programs).TryGetValue(file[start..end], out var place) ? place + (gem ? "/gems" : "") + file[end..] : file;
     }
 
-    /// <summary>Says where the files of a program seem to be: next to its DLL, where the build also copies its data files.</summary>
+    /// <summary>A setting in X.runtimeconfig.json: the directory of the program, relative to the DLL. By default they are the same.</summary>
+    public const string DirectorySetting = "Boule.ProgramDirectory";
+
+    /// <summary>Where the launchers and the data files of a program are.</summary>
+    public static readonly string BaseDirectory =
+        AppContext.GetData(DirectorySetting) is string up ? Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, up)) : AppContext.BaseDirectory;
+
+    /// <summary>Says where the files of a program seem to be: next to its data files.</summary>
     /// <returns>The directory.</returns>
     public static string AddProgram(string assembly) =>
-        programs.GetOrAdd(assembly, static _ => RT.RealPath(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory)).TrimEnd('/'));
+        programs.GetOrAdd(assembly, static _ => RT.RealPath(Path.TrimEndingDirectorySeparator(BaseDirectory)).TrimEnd('/'));
 
     /// <summary>Where the build puts the gems of a program, relative to it.</summary>
     public const string BesideProgram = "vendor/boule/gems";
@@ -69,7 +76,7 @@ public static class PackedGems
 
     static string FindBeside(string assembly)
     {
-        var place = Path.Combine(AppContext.BaseDirectory, BesideProgram);
+        var place = Path.Combine(BaseDirectory, BesideProgram);
         return Directory.Exists(place) ? place
             : throw new DirectoryNotFoundException($"{assembly}.dll needs the directory {place} with its gems. Copy the whole directory that the build made, not only some files");
     }

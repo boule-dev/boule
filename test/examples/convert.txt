@@ -1,0 +1,6 @@
+usage: convert [options] <number> <from> <to>
+    -d, --digits NUMBER              digits after the point, by default 2
+    -l, --list                       lists the units
+
+for example:
+10 km = 6.21 mi
