@@ -832,6 +832,10 @@ public sealed class Compiler
                 g.Emit(Ldtoken, K);
                 g.Emit(Newobj, Constructor(t, typeof(string), typeof(RuntimeTypeHandle)));
                 break;
+            case KwNames names:
+                g.Emit(Ldstr, string.Join(',', names.All));
+                g.Emit(Newobj, Constructor(t, typeof(string)));
+                break;
             case TypeSite s:
                 g.Emit(Ldstr, s.What);
                 g.Emit(Ldstr, s.Type);
@@ -1897,6 +1901,19 @@ public sealed class Compiler
             t.DefineMethodOverride(mb, Method(typeof(Proc), nameof(Proc.Cell)));
             new Fn(this, new(mb.GetILGenerator()), false, s, ef).ReturnCell(home);
         }
+        if (node is DefNode { parameters: ParametersNode named } && TakesNames(named))
+        {
+            var mb = t.DefineMethod(
+                "get_" + nameof(Code.TakesNames),
+                MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot | MethodAttributes.Final,
+                typeof(bool),
+                []
+            );
+            t.DefineMethodOverride(mb, Method(typeof(Code), "get_" + nameof(Code.TakesNames)));
+            var g = mb.GetILGenerator();
+            g.Emit(Ldc_I4_1);
+            g.Emit(Ret);
+        }
         var info = (
             FrameLabel(s),
             File == FrameInfo.Prelude
@@ -2108,6 +2125,31 @@ public sealed class Compiler
                 ? -r - 1 - (rk ? 1 : 0)
             : rk ? r + 1
             : r;
+    }
+
+    internal static string NameOf(Node keyword) => keyword is OptionalKeywordParameterNode o ? o.name : ((RequiredKeywordParameterNode)keyword).name;
+
+    /// <summary>Whether a method with these parameters reads its keywords with KwGet, and so takes a KwNames.</summary>
+    internal static bool TakesNames(ParametersNode p) =>
+        (p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode)
+        && p.keyword_rest is not ForwardingParameterNode
+        && !p.keywords.Any(k => IsRepeated(p, k, NameOf(k)));
+
+    /// <summary>
+    /// The names in f(x, a: 1, b: 2) if they can go to the method without a Hash: no *, ** or ..., and only plain names, each once.
+    /// </summary>
+    internal static string[] NamesOf(Node[] arguments)
+    {
+        if (arguments is not [.. var others, KeywordHashNode { elements: { Length: > 0 and <= KwNames.Most } pairs }] || others.Any(x => x is SplatNode or ForwardingArgumentsNode))
+            return null;
+        var names = new string[pairs.Length];
+        for (int i = 0; i < names.Length; i++)
+        {
+            if (pairs[i] is not AssocNode { key: SymbolNode { unescaped: { Length: > 0 } name } } || !name.All(b => char.IsAsciiLetterOrDigit((char)b) || b == '_'))
+                return null;
+            names[i] = System.Text.Encoding.ASCII.GetString(name);
+        }
+        return names.Distinct().Count() == names.Length ? names : null;
     }
 
     /// <summary>See Code.MaxArgs; -1 also when ArityOf says it all.</summary>
@@ -2892,12 +2934,29 @@ sealed partial class Fn
             kw = p.keywords.Length > 0 || p.keyword_rest is KeywordRestParameterNode || fwd;
         var a = g.DeclareLocal(typeof(Value[]));
         var kh = g.DeclareLocal(V);
+        bool named = s.N is DefNode && Compiler.TakesNames(p);
         if (p.keyword_rest is NoKeywordsParameterNode)
         {
             g.Emit(Ldarg_3);
             R("NoKeywords");
         }
+        var needed = p.keywords.OfType<RequiredKeywordParameterNode>().Select(k => k.name).ToArray();
         g.Emit(Ldarg_3);
+        if (named)
+        {
+            I(rq);
+            I(op);
+            I(po);
+            I(rest ? 1 : 0);
+            Str(string.Join(',', needed));
+            g.Emit(Ldloca, kh);
+            R("BindNamed");
+        }
+        else
+            BindAll();
+        St(a);
+        void BindAll()
+        {
         if (s.Block)
             g.Emit(Ldarg_0);
         else
@@ -2914,14 +2973,13 @@ sealed partial class Fn
         }
         else
             I(rest ? 1 : 0);
-        var needed = p.keywords.OfType<RequiredKeywordParameterNode>().Select(k => k.name).ToArray();
         if (needed.Length > 0)
             Str(string.Join(", ", needed));
         else
             I(kw ? 1 : 0);
         g.Emit(Ldloca, kh);
         R(needed.Length > 0 ? "BindNeeding" : "Bind");
-        St(a);
+        }
         var apart = new List<(Node Target, LocalBuilder Value)>(); // comes last, so default values see nil
         void El(Action ix, Node target)
         {
@@ -3031,10 +3089,16 @@ sealed partial class Fn
                 : ((RequiredKeywordParameterNode)k).name;
             var t = T();
             var have = g.DefineLabel();
-            L(kh);
+            if (named)
+            {
+                g.Emit(Ldarg_3);
+                g.Emit(Ldloca, kh);
+            }
+            else
+                L(kh);
             Str(nm);
             g.Emit(Ldloca, t);
-            R("KwTake");
+            R(named ? "KwGet" : "KwTake");
             if (Types?.Of(k) != null)
             {
                 var no = g.DefineLabel();
@@ -3049,6 +3113,12 @@ sealed partial class Fn
             {
                 E(o.value);
                 St(t);
+            }
+            else if (named)
+            {
+                KeywordsOf();
+                Str(string.Join(',', p.keywords.SkipWhile(q => q != k).OfType<RequiredKeywordParameterNode>().Select(q => q.name)));
+                R("KwMissingIn");
             }
             else if (p.keywords.SkipWhile(q => q != k).OfType<RequiredKeywordParameterNode>().Skip(1).ToArray() is { Length: > 0 } more)
             { // name all that are missing
@@ -3066,10 +3136,29 @@ sealed partial class Fn
                 StL(nm, 0, t);
             Fr(t);
         }
+        void KeywordsOf()
+        {
+            g.Emit(Ldarg_3);
+            L(kh);
+        }
+        var known = string.Join(',', p.keywords.Select(Compiler.NameOf));
         if (p.keyword_rest is KeywordRestParameterNode kr)
         {
+            if (named)
+            {
+                KeywordsOf();
+                Str(known);
+                R("KwRest");
+                St(kh);
+            }
             Check(kr, "**" + kr.name, kh, each: true);
             StL(Compiler.ArgumentName(p, kr), 0, kh);
+        }
+        else if (named)
+        {
+            KeywordsOf();
+            Str(known);
+            R("KwDone");
         }
         else if (kw && !fwd)
         {
@@ -5108,6 +5197,54 @@ sealed partial class Fn
         }
         L(l);
         R("KwArgs");
+    }
+
+    /// <summary>
+    /// Args for a call. If it has names (Compiler.NamesOf), only their values come with the arguments, and Named has to follow when the method is
+    /// known.
+    /// </summary>
+    void Args(Node[] a, string[] names)
+    {
+        if (names == null)
+        {
+            Args(a);
+            return;
+        }
+        Node[] all = [.. a[..^1], .. ((KeywordHashNode)a[^1]).elements.Select(e => ((AssocNode)e).value)];
+        var ts = all.Select(ET).ToArray();
+        I(all.Length + 1);
+        g.Emit(Newarr, V);
+        for (int i = 0; i < ts.Length; i++)
+        {
+            g.Emit(Dup);
+            I(i);
+            L(ts[i]);
+            g.Emit(Stelem, V);
+        }
+        Fr(ts);
+    }
+
+    /// <summary>With the method on the stack: keeps it, for the arguments that come later.</summary>
+    LocalBuilder MethodFor(string[] names)
+    {
+        if (names == null)
+            return null;
+        var m = g.DeclareLocal(typeof(Code));
+        g.Emit(Dup);
+        St(m);
+        return m;
+    }
+
+    /// <summary>The arguments for the method, made by Args with these names.</summary>
+    void ArgsFor(LocalBuilder method, LocalBuilder a, string[] names)
+    {
+        if (names != null)
+            L(method);
+        L(a);
+        if (names == null)
+            return;
+        K(new KwNames(string.Join(',', names)));
+        R("Named");
     }
 
     static bool IsSmallInteger(Node n) => n is IntegerNode x && x.value >= int.MinValue && x.value <= int.MaxValue;
@@ -7562,7 +7699,8 @@ sealed partial class Fn
         }
         else
         {
-            Args(av);
+            var names = evaluates || knowsPlace || attr ? null : Compiler.NamesOf(av);
+            Args(av, names);
             var a = g.DeclareLocal(typeof(Value[]));
             St(a);
             LocalBuilder written = null;
@@ -7590,6 +7728,7 @@ sealed partial class Fn
             Guard(p, brk, () =>
             {
                 Look(c.name, r, fc, vc, fresh);
+                var found = MethodFor(names);
                 if (p != null && C.File != FrameInfo.Prelude)
                 {
                     L(p);
@@ -7601,7 +7740,7 @@ sealed partial class Fn
                     g.Emit(Ldnull);
                 else
                     L(p);
-                L(a);
+                ArgsFor(found, a, names);
                 Inv(typeof(Code), -1);
             });
             if (attr)
@@ -7769,7 +7908,8 @@ sealed partial class Fn
         }
         else
         {
-            Args(av);
+            var names = Compiler.NamesOf(av);
+            Args(av, names);
             var a = g.DeclareLocal(typeof(Value[]));
             St(a);
             var p = BlkArg(block, out bool brk);
@@ -7782,9 +7922,10 @@ sealed partial class Fn
                     Home();
                     R("SuperM");
                     GiveCell();
+                    var found = MethodFor(names);
                     Self();
                     B(p);
-                    L(a);
+                    ArgsFor(found, a, names);
                     Inv(typeof(Code), -1);
                 },
                 true

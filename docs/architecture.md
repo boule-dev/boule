@@ -179,6 +179,10 @@ Every method and block becomes a sealed class that overrides `Raw0..3/RawN` **an
   nanosecond. A body with only operators, variables and literals (`OnlyBasics`), such as `{ |x| s += x }`, checks only where an
   operator turns out to be a method.
 
+- Keywords go to a method without a Hash. For `f(x, a: 1, b: 2)` the array of arguments has the values and then a `KwNames`, a constant of the call site with
+  the names. Compiled methods with keywords override `Code.TakesNames` and read them with `RT.KwGet`. All others, such as blocks, methods in C# and what stands in
+  front of a method (`method_missing`, `ruby2_keywords`, TracePoint), get a Hash from `RT.Named`, as with `**` in the call. A C# method that only passes its arguments on,
+  as `new` does, can say `TakesNames` and use `RT.NamedFor` for the next one.
 - A module can be among the ancestors of a class more than once, as in CRuby: `RClass.Included` notes what each `include` added, because later changes of a
   superclass do not take that away. CRuby changes the ancestors of all classes that have a module at the moment when that module gets another one. Boule computes
   them again from the lists of each class and module, which gives another order or one place less if a module changes after it was included, and what it

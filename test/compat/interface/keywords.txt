@@ -1,0 +1,8 @@
+Boule.Runtime.KwNames..ctor(System.String)
+static Boule.Runtime.RT.BindNamed(Boule.Runtime.Value[], System.Int32, System.Int32, System.Int32, System.Boolean, System.String, Boule.Runtime.Value&) : Boule.Runtime.Value[]
+static Boule.Runtime.RT.KwDone(Boule.Runtime.Value[], Boule.Runtime.Value, System.String) : System.Void
+static Boule.Runtime.RT.KwGet(Boule.Runtime.Value[], Boule.Runtime.Value&, System.String, Boule.Runtime.Value&) : System.Boolean
+static Boule.Runtime.RT.KwMissingIn(Boule.Runtime.Value[], Boule.Runtime.Value, System.String) : System.Void
+static Boule.Runtime.RT.KwRest(Boule.Runtime.Value[], Boule.Runtime.Value, System.String) : Boule.Runtime.Value
+static Boule.Runtime.RT.Named(Boule.Runtime.Code, Boule.Runtime.Value[], Boule.Runtime.KwNames) : Boule.Runtime.Value[]
+virtual Boule.Runtime.Code.get_TakesNames() : System.Boolean
