@@ -20,7 +20,7 @@ code that changes bytes in place must check `RString.Shared`. Objects store inst
 Every object has a class and one more reference, `RBasic.Content`: the shape of an `RObject`, the array of a string, Array or Hash. An
 instance variable site can therefore compare it with the shape it knows without looking at the type first.
 
-The next 8 bytes are one word (`RBasic.Word`), at the same place in all objects: 48 bits with the number for `object_id`, `Frozen`, and a byte for what a
+The next 8 bytes are one word (`RBasic.Word`), at the same place in all objects: 47 bits with the number for `object_id`, one for [`KnownShareable`](#sharing-between-ractors), `Frozen`, and a byte for what a
 type has to know, such as the slots of an `RObject`. An object gets a number when somebody asks, from a counter of which each thread takes some at once. The
 number is written with a compare-and-swap of the word, as another thread may freeze the object. `LayoutTests` checks the places and the sizes of the objects.
 
@@ -131,6 +131,20 @@ A String (`RString`) is an `RShared`, too, but most methods read it as a whole, 
 - What was found out about the contents (`facts`: whether they are ASCII and valid, and the number of characters) belongs to one version. A long String that
   was only read once does not get it, or a buffer that is appended to and searched in turns would be examined from the start each time.
 - With more threads a call takes about 10 to 50 ns longer, `<<` 25 ns. With one it takes as long as without all this, give or take 2 ns.
+
+### Sharing between Ractors
+
+What several threads can use without one of them seeing changes of another.
+
+- **What can be shared** (`Sharing`): whatever is frozen, with all that it holds, except objects with a state that freezing does not stop, such as a Thread or an Enumerator. The answer yes never changes,
+  so `RBasic.KnownShareable` keeps it, for each object that was looked at. (A thread that has just seen that an object is not frozen can change it after another one has frozen it and asked. Then the answer is out of date.) A type with fields of its own in C# overrides `RObject.SharesWhenFrozen` if a frozen one does not change, and `Refers` with the objects in those fields.
+- **Outer variables**: the `Signature` of a block lists the variables around it that it uses, after its parameters, with `<` if it reads one that is assigned once, `~` one that is assigned again, and `>` if it
+  assigns it. `yield` counts as one. So nothing happens at run time until someone asks. `Isolation` gives a copy of the block an `Env` of its own, with only what `shareable_proc` has copied there. Such an `Env` is `Cut`:
+  what it lacks does not exist for `eval` and `local_variables`.
+- **The class is made when a program first asks for the constant** (`Autoload.Define`), because its methods and errors would add about a millisecond to each start.
+  C# that needs it uses `RT.CRactor`, `RT.RactorError("IsolationError")` and the like.
+- **Copies** (`Messages.Copy`) are made with `clone`, and then all that they hold is replaced by copies. What Boule cannot copy with all of its state raises an error (`CanCopy`), where CRuby gives an object that does not work.
+- **Objects of .NET** have their rule in `NetSharing`, see [interop.md](interop.md#ractors).
 
 ## Methods and blocks
 
@@ -533,8 +547,8 @@ false, as in CRuby for functions that a system lacks. No method returns a number
 - `did_you_mean`, `error_highlight` and `syntax_suggest`, which add to the messages of errors, are CRuby's. CRuby loads them at every start. Here they wait until there is a message to
   show, or the program names one of them (`MessageHelpers.cs`), because loading them takes longer than starting does. All are loaded together, so that their methods come in
   the same order as in CRuby. Only `NameError.ancestors` and the like can tell that they are not there yet. A program that .NET hosts gets none of them.
-  Their patches change one line each, for `lib/boule/did_you_mean.rb`, `error_highlight.rb` and `syntax_suggest.rb`. Those have, for these libraries alone, what Boule lacks: a `Ractor` with nothing but
-  its settings, and of `RubyVM` the syntax tree for a place in a backtrace. [Its number](#line-numbers-and-backtraces) comes from `Primitive.node_id`, and
+  The patches of the last two change one line each, for `lib/boule/error_highlight.rb` and `syntax_suggest.rb`. Those have, for these libraries alone, what Boule lacks: of `RubyVM` the syntax
+  tree for a place in a backtrace. [Its number](#line-numbers-and-backtraces) comes from `Primitive.node_id`, and
   `Boule::Syntax` finds the node. The library `prism` could do that, too, but takes much longer to load.
   `syntax_suggest` tries many versions of a file with the parser and stops after a second, so it only asks the C library whether there is an error, without making a tree.
 - `Digest` leaves the hash functions to .NET, except RIPEMD-160, which .NET does not have. The class directly below `Digest::Base` decides by its name which one it is.

@@ -29,7 +29,7 @@ public static partial class RT
             Value v => v,
             string s => NetString(s),
             bool b => b,
-            Enum e => new NetObject(NetClass.For(e.GetType()), e),
+            Enum e => Struct(e),
             int i => i,
             long i => i,
             double d => d,
@@ -42,9 +42,21 @@ public static partial class RT
             uint i => i,
             ulong i => Big(i),
             BigInteger i => Big(i),
-            ValueType => new NetObject(NetClass.For(o.GetType()), o),
+            ValueType => Struct(o),
             _ => wrappers.GetValue(o, static x => new NetObject(NetClass.For(x.GetType()), x)),
         };
+
+    static NetObject Struct(object o)
+    {
+        var c = NetClass.For(o.GetType());
+        var made = new NetObject(c, o);
+        if (c.Passing == NetPassing.Shared)
+        {
+            made.Frozen = true;
+            made.Word |= SharedBit; // nobody else knows it yet
+        }
+        return made;
+    }
 
     // For Strings that .NET passed as a RubyString. A collection of any objects must not get a copy back.
     static readonly ConditionalWeakTable<RString, RubyString> held = new();

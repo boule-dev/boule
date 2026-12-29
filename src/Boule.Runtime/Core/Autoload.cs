@@ -9,6 +9,9 @@ namespace Boule.Runtime;
 sealed class Autoload(string path) : RBasic
 {
     public readonly string Path = path;
+
+    /// <summary>Instead of a file, for a class of Boule that few programs use.</summary>
+    public Action Define { get; init; }
     public Value? Defined; // by the file, which is still running
     public string Place; // where the file did that
 }
@@ -31,10 +34,14 @@ public static partial class RT
     }
 
     /// <param name="by">Who is running the file, which may be another thread or Fiber.</param>
-    static AutoloadState StateOf(Autoload a, out Loading by) =>
-        IsProvided(a.Path, LoadDirectories(a.Path), out by) ? AutoloadState.Over
-        : by is { IsMine: true } ? AutoloadState.Running
-        : AutoloadState.Waiting;
+    static AutoloadState StateOf(Autoload a, out Loading by)
+    {
+        by = null;
+        return a.Define != null ? AutoloadState.Waiting
+            : IsProvided(a.Path, LoadDirectories(a.Path), out by) ? AutoloadState.Over
+            : by is { IsMine: true } ? AutoloadState.Running
+            : AutoloadState.Waiting;
+    }
 
     /// <summary>A constant of just this class. Loads the file that defines it if need be.</summary>
     internal static bool TryOwnConst(RClass c, string n, out Value v)
@@ -44,6 +51,11 @@ public static partial class RT
         {
             if (v.O is not Autoload a)
                 return true;
+            if (a.Define is { } define)
+            {
+                define();
+                continue;
+            }
             switch (StateOf(a, out _))
             {
                 case AutoloadState.Running:
@@ -312,7 +324,7 @@ public static partial class RT
         var n = Str(a[0]);
         foreach (var k in a.Length > 1 && !Truthy(a[1]) ? [c] : c.Ancestors())
             if (k.K.TryGetValue(n, out var v))
-                return v.O is Autoload x && StateOf(x, out _) == AutoloadState.Waiting ? new RString(x.Path) : Nil;
+                return v.O is Autoload { Path: not null } x && StateOf(x, out _) == AutoloadState.Waiting ? new RString(x.Path) : Nil;
         return Nil;
     }
 }

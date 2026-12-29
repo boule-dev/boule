@@ -1,5 +1,3 @@
-require "boule/only_ractor"
-
 # error_highlight/base asks RubyVM for the place of an error, and searches the syntax tree of Prism. Boule has no RubyVM, and the library `prism`
 # takes longer to load than all the rest of an error message. So this library, and only this one, gets the part of both that it uses, made of
 # Boule::Syntax.
@@ -35,8 +33,7 @@ module ErrorHighlight
     end
   end
 
-  Ractor = Boule::OnlyRactor
-  private_constant :RubyVM, :Prism, :Ractor
+  private_constant :RubyVM, :Prism
 end
 
 module Boule

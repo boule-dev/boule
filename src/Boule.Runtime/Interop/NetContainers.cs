@@ -370,7 +370,7 @@ public static partial class RT
                             items.Add(from[i]);
                     }
                     before = [.. items.Select(ToRuby)];
-                    list = new([.. before]) { Frozen = source.Frozen };
+                    list = new([.. before]) { Frozen = !NetSharing.CanChange(source) };
                     return;
                 }
                 hash = new();
@@ -389,7 +389,7 @@ public static partial class RT
                 hashBefore = new();
                 hashBefore.CopyTable(hash);
                 before = [.. hashBefore.Items().Select(x => x.V)];
-                hash.Frozen = source.Frozen;
+                hash.Frozen = !NetSharing.CanChange(source);
             }
             catch (Exception e) when (Note(e))
             {
@@ -797,7 +797,7 @@ public static partial class RT
 
     static void Thaw(Value s)
     {
-        if (s.O.Frozen)
+        if (!NetSharing.CanChange((NetObject)s.O))
             Fz(s.O);
         CheckWritable(s.O);
     }

@@ -21,8 +21,18 @@ public sealed record Signature(string File, int Line, string Parameters, int Las
     internal static IEnumerable<(string Kind, string Name)> Decode(string parameters) =>
         parameters
             .Split(' ', StringSplitOptions.RemoveEmptyEntries)
-            .Where(x => x is not (NoBlock or NoBlockHere))
+            .Where(x => x is not (NoBlock or NoBlockHere) && !IsOuter(x[0]))
             .Select(x => (KindOf(x[0]), x.Length > 1 ? x[1..] : null));
+
+    /// <summary>
+    /// The first letters of more words for a block: a variable around it that it only reads, one that is assigned more than once, and one that
+    /// the block assigns. The variable `yield` stands for a yield.
+    /// </summary>
+    public const char Reads = '<',
+        ReadsChanging = '~',
+        Assigns = '>';
+
+    internal static bool IsOuter(char letter) => letter is Reads or ReadsChanging or Assigns;
 
     /// <summary>One more word for a method that does nothing with a block it is given.</summary>
     public const string NoBlock = "-";
@@ -335,7 +345,7 @@ public static partial class RT
             _ => Backtrace.SignatureOf(m.GetType()),
         };
 
-    static Signature SignatureOf(Proc p) =>
+    internal static Signature SignatureOf(Proc p) =>
         p is not CodeProc c ? Backtrace.SignatureOf(p.GetType())
         : c.C != null ? SignatureOf(c.C)
         : null;
@@ -602,7 +612,7 @@ public static partial class RT
             ? symbol.SymbolName.GetHashCode()
             : System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Root(p));
 
-    static Proc CopyProc(Proc p, RClass c)
+    internal static Proc CopyProc(Proc p, RClass c)
     {
         var copy = p.CloneP();
         copy.CopyOf = Root(p);

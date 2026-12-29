@@ -37,6 +37,8 @@ public delegate Value FfiCallN(FfiFunctionType t, nint f, Value[] a);
 /// <summary>An FFI::FunctionType: the signature of a function or callback, and the code that calls one.</summary>
 public sealed class FfiFunctionType(RClass c) : FfiType(c)
 {
+    internal override IEnumerable<Value> Refers => [Returns, .. Params, Enums];
+
     public FfiType Returns;
     public FfiType[] Params;
     public Value Enums = Nil;
@@ -72,6 +74,8 @@ public sealed class FfiFunctionType(RClass c) : FfiType(c)
 /// <summary>An FFI::Function: one in C, or a Ruby block that C can call.</summary>
 public sealed class FfiFunction(RClass c) : FfiMemory(c)
 {
+    internal override IEnumerable<Value> Refers => [Type, Proc, .. base.Refers];
+
     public FfiFunctionType Type;
     public Value Proc = Nil;
 
@@ -865,6 +869,9 @@ sealed class FfiMethod(FfiFunction of) : Code
 
 sealed class FfiVariadicInvoker(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+    internal override IEnumerable<Value> Refers => Keeps is RBasic kept ? [Returns, Enums, kept] : [Returns, Enums];
+
     public nint Function;
     public FfiType Returns;
     public Value Enums;

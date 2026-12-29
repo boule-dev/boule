@@ -209,6 +209,11 @@ public static partial class RT
         });
 
         var prim = Sing(CPrimitive);
+        D1(prim, "all_may_use", (s, a) => // for ENV, which CRuby's Ractors share though it changes
+        {
+            a.O.KnowShareable();
+            return a;
+        });
         D1(prim, "env", (s, a) => EnvironmentVariables.Get(EnvText(a, "name")) is { } v ? EnvValue(v) : Nil);
         DA(prim, "set_env", 2, 2, (s, b, a) =>
         {

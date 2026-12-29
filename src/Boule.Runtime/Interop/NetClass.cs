@@ -141,6 +141,9 @@ public sealed class NetClass : RClass
 
     public readonly Type Type;
 
+    /// <summary>What another Ractor gets for one of its objects.</summary>
+    internal readonly NetPassing Passing;
+
     /// <summary>What a list or dictionary holds, for converting what Ruby puts into it.</summary>
     internal readonly Type Item = typeof(object),
         KeyType = typeof(object),
@@ -184,6 +187,7 @@ public sealed class NetClass : RClass
         : base(RubyName(t), super, t.IsInterface)
     {
         Type = t;
+        Passing = NetSharing.Of(t);
         if (t.IsGenericType)
             Definition = Open(t.GetGenericTypeDefinition());
         if (t.IsInterface)

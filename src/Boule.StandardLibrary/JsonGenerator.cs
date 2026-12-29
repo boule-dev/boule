@@ -9,6 +9,9 @@ namespace Boule.StandardLibrary;
 /// <summary>JSON::State: how the text is made, and how deep the object is that is being written.</summary>
 public sealed class JsonState(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+    internal override IEnumerable<Value> Refers => AsJson == null ? [] : [AsJson];
+
     // null if empty
     internal RString Indent,
         Space,

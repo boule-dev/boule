@@ -39,6 +39,8 @@ public enum Native
 /// <summary>An FFI::Type.</summary>
 public class FfiType(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+
     public Native Kind;
     public int Size,
         Align = 1;
@@ -86,6 +88,8 @@ public static class FfiPlatform
 
 public sealed class FfiMapped(RClass c) : FfiType(c)
 {
+    internal override IEnumerable<Value> Refers => [Converter, To];
+
     public Value Converter = RT.Nil;
     public FfiType To;
     public override FfiType Real => To;
@@ -96,6 +100,8 @@ public sealed class FfiMapped(RClass c) : FfiType(c)
 
 public sealed class FfiArray(RClass c) : FfiType(c)
 {
+    internal override IEnumerable<Value> Refers => [Element];
+
     public FfiType Element;
     public int Length;
 
@@ -108,6 +114,9 @@ public sealed class FfiArray(RClass c) : FfiType(c)
 
 public sealed class FfiField(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+    internal override IEnumerable<Value> Refers => [Type];
+
     public RSymbol Name;
     public int Offset;
     public FfiType Type;
@@ -119,6 +128,8 @@ public sealed class FfiField(RClass c) : RObject(c)
 
 public sealed class FfiLayout(RClass c) : FfiType(c)
 {
+    internal override IEnumerable<Value> Refers => [Fields, Names];
+
     public readonly Dictionary<RBasic, FfiField> Map = new(ReferenceEqualityComparer.Instance);
     public RArray Fields,
         Names;
@@ -167,6 +178,8 @@ public sealed class FfiLayout(RClass c) : FfiType(c)
 
 public sealed class FfiByValue(RClass c) : FfiType(c)
 {
+    internal override IEnumerable<Value> Refers => [Of, Layout];
+
     public RClass Of;
     public FfiLayout Layout;
     public override Type Net => Layout.Net;
@@ -177,6 +190,9 @@ public sealed class FfiByValue(RClass c) : FfiType(c)
 /// <summary>An FFI::AbstractMemory. An address with a size, and with what must live as long as it.</summary>
 public class FfiMemory(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+    internal override IEnumerable<Value> Refers => Keeps is RBasic kept ? [kept] : [];
+
     public nint Address;
     public long Size;
     public int TypeSize = 1;
@@ -254,6 +270,9 @@ public class FfiMemory(RClass c) : RObject(c)
 
 public sealed class FfiStruct(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+    internal override IEnumerable<Value> Refers => References == null ? [Layout, Pointer] : [Layout, Pointer, .. References.Values];
+
     public FfiLayout Layout;
     public Value Pointer = RT.Nil;
     public Dictionary<FfiField, Value> References;
@@ -261,6 +280,9 @@ public sealed class FfiStruct(RClass c) : RObject(c)
 
 public sealed class FfiInlineArray(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+    internal override IEnumerable<Value> Refers => [Memory, Field, Type];
+
     public FfiMemory Memory;
     public FfiField Field;
     public FfiArray Type;
@@ -268,5 +290,7 @@ public sealed class FfiInlineArray(RClass c) : RObject(c)
 
 public sealed class FfiLibrary(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+
     public nint Handle;
 }

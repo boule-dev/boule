@@ -9,6 +9,8 @@ namespace Boule.StandardLibrary;
 /// <summary>A Date or DateTime. It does not change after initialize.</summary>
 public sealed class DateObj(RClass c) : RObject(c)
 {
+    internal override bool SharesWhenFrozen => true;
+
     public const int DaySeconds = 86400;
 
     public long Day; // the Julian day number, in UTC
