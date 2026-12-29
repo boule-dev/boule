@@ -56,3 +56,12 @@ source = <<'S'
 [/\A([\x0-\xff]*)/, /\xff/, /a/, /a#{1}\xff/, /\u3042/, /\xff/i].map { |r| [r.encoding, r.fixed_encoding?, r.source.encoding, r.options] }
 S
 eval(source).each { |x| p x }
+
+### lookbehind_first
+require "strscan"
+s = "a: b\na: é a:a: éa: \na:"
+[/(?<=a: )\w+/, /(?<=a: )/, /(?<=a:) ?/, /(?<=é)./, /(?<=a: )(?<=: )(\w)|z/, /((?<=\n)a)/, /(?<=a:)$/, /(?i)(?<=A: )B/].each { |x|
+  p s.scan(x), s.index(x, 5), s.rindex(x), s.gsub(x, "-"), s.split(x)
+  t = StringScanner.new(s); t.pos = 3
+  p [t.scan_until(x), t.pos, t.exist?(x)]
+}
