@@ -1,0 +1,163 @@
+### before each
+$stderr = $stdout
+### jumps_out_of_kept_blocks
+# a block with return, break or next is kept, and called by a method whose own caller gave it no block, or another one
+class Kept
+  def initialize(&b) = (@b = b; @h = {b: b})
+  def iy = yield
+  def own(&b) = iy(&b)
+  def get = @b
+  def call_it = @b.call
+  def sup = yield
+  def method_missing(n, *, &b) = n == :missing ? iy(&b) : super
+  def respond_to_missing?(*) = true
+end
+class Kept2 < Kept
+  def sup(&) = super(&@b)
+end
+ways = <<'R'.lines(chomp: true)
+iy(&@b)
+iy(&get)
+iy(&@h[:b])
+own(&@b)
+q = @b; iy(&q)
+iy(&proc(&@b))
+iy(&@b.dup)
+iy(&method(:call_it))
+iy(&-> { iy(&@b) })
+iy { iy(&@b) }
+sup
+missing(&@b)
+send(:iy, &@b)
+method(:iy).call(&@b)
+self&.iy(&@b)
+instance_exec(&@b)
+eval("iy(&@b)")
+binding.eval("iy(&@b)")
+[1].each(&@b)
+[1, 2].map(&@b)
+2.times(&@b)
+{a: 1}.each(&@b)
+tap(&@b)
+[2, 1].sort_by(&@b)
+to_enum(:iy).each(&@b)
+catch(:q, &@b)
+Fiber.new { iy(&@b) }.resume
+[1].each { iy(&@b); puts "bad in a block" }
+iy(&@b).foo
+[iy(&@b)]
+"#{iy(&@b)}"
+iy(&@b) ? 1 : 2
+begin; iy(&@b); ensure; iy { puts "ensure" }; end
+begin; iy(&@b); rescue; puts "bad rescue"; else; puts "after"; end
+while true; iy(&@b); break; end
+R
+uses = {
+  plain: "c = Kept2.new { |*| JUMP }; r = c.y; puts 'after'; r.class",
+  direct: "r = Kept2.new { |*| JUMP }.y { 1 }; puts 'after'; r.class",
+  proc: "pr = proc { |*| JUMP }; Kept2.new(&pr).y; puts 'after'",
+  each: "[1, 2].each { Kept2.new { |*| JUMP }.y; puts 'after' }; 1",
+  lambda: "l = -> { Kept2.new { |*| JUMP }.y; puts 'after'; 1 }; [l.call, 2]",
+  given: "r = through { |*| JUMP }; puts 'after'; r.class",
+  yields: "r = through2 { |*| JUMP }; puts 'after'; r.class",
+}
+def through(&b) = (Kept2.new(&b).y; puts "through goes on"; 3)
+def through2 = (Kept2.new { yield }.y; puts "through2 goes on"; 3)
+ways.each_with_index do |way, i|
+  Kept2.class_eval(i.odd? ? "def y\n#{way}\nend" : "define_method(:y) { #{way} }")
+  uses.each do |name, use|
+    got = ["return 5", "break 6", "next 7", "begin; return; ensure; puts 'left'; end"].map do |jump|
+      Object.class_eval "def use = (#{use.sub("JUMP", jump)})"
+      use.inspect[0, 40]
+    rescue LocalJumpError, NoMethodError, ArgumentError, TypeError => e
+      e.message[0, 40]
+    end
+    puts "#{way} | #{name}: #{got.join(", ")}"
+  end
+end
+### jumps_out_of_kept_blocks_in_a_file
+# the same without eval
+class Later
+  def initialize(&b) = @b = b
+  def y = iy(&@b)
+  def iy = yield
+end
+def direct
+  r = Later.new { return 5 }.y
+  puts "bad"
+  r + 1
+end
+def twice
+  [1, 2].each { |x| Later.new { next 3 }.y; Later.new { return x }.y; puts "bad" }
+end
+def ended = (l = Later.new { break 1 }; l.y; puts "bad")
+def cleans
+  l = Later.new { return :first }
+  begin
+    l.y
+  ensure
+    puts "ensure"
+  end
+  puts "bad"
+end
+def replaced
+  l = Later.new { return 1 }
+  def l.y = (iy(&@b)) ensure (return 2)
+  [l.y, :goes_on]
+end
+p direct, twice, cleans, replaced, (ended rescue $!.message)
+Fiber.new { p direct, twice, cleans, replaced, (ended rescue $!.message) }.resume
+Later.new { next }.y
+### break_out_of_blocks_handed_on
+class P; def initialize(b)=@b=b
+  def y1 = yield(1)
+  def sup(a) = yield(a)
+  def in1 = y1(&@b)
+  def in2 = [1, 2].each(&@b)
+  def in3 = y1 { y1(&@b) }
+  def in4 = y1 { |x; q| q = @b; y1(&q) }
+  def in5; y1(&@b); ensure; $log << :e5; end
+  def in6; y1(&@b); rescue => e; $log << e.class; end
+  def in7; i = 0; while i < 3; y1(&@b); i += 1; end; end
+  def in8(&b); b = @b; y1(&b); $log << :bad; end
+  def in9 = self[&@b]
+  def [](&b) = y1(&b)
+  def in10 = y1(&(@b || nil))
+  def in11 = Fiber.new { y1(&@b) }.resume
+  def in12 = catch(:x) { y1(&@b) }
+  def in13 = y1(*[], &@b)
+  def in14 = self&.y1(&@b)
+  define_method(:in15) { y1(&@b) }
+  def in16 = proc { y1(&@b) }.call
+  def in17 = instance_exec(&@b)
+end
+class PS < P; def sup(a) = super(a, &@b); def in18 = sup(3); end
+$log = []
+def brk(m, &b) = (o = PS.new(b); o.send(m); $log << :after; o.send(m); :end)
+def direct(m, &b) = (o = PS.new(b); o.public_send(m); $log << :after; 5)
+def ret(m) = (brk(m) { |*| return :ret }; :no)
+2.times do
+  (1..18).each do |k|
+    m = :"in#{k}"
+    n = 0
+    $log.clear
+    r = begin; brk(m) { |*| n += 1; break [:b, n] }; rescue LocalJumpError, FiberError => e; e.class; end
+    p [m, r, n, $log]
+    $log.clear
+    r = begin; ret(m); rescue LocalJumpError, FiberError => e; e.class; end
+    p [m, r, $log]
+    n = 0
+    p [m, begin; brk(m) { |*| n += 1; next 7 }; end, n, $log.size]
+  end
+end
+def many(&b) = (o = PS.new(b); o.in1; o.in3; o.in2; 0)
+t = 0
+30000.times { |i| t += many { |x| break i % 3 } + many { |x| next 1 } }
+p t
+def m2(x, &b) = (o = PS.new(b); o.in1)
+def deep(n, &b) = n == 0 ? PS.new(b).in1 : deep(n - 1, &b)
+p deep(50) { break 3 }, (deep(5) { break 4 }), [1, 2, 3].each { |x| deep(2) { break }; break x if x == 2 }
+p Fiber.new { deep(3) { Fiber.yield 1; break 8 } }.then { |f| [f.resume, f.resume] }
+b = proc { break 1 }
+begin; PS.new(b).in1; rescue LocalJumpError => e; p e.message, e.reason; end
+p PS.new(lambda { |x| break x + 1 }).in1
