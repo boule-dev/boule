@@ -28,16 +28,21 @@ module Boule
   # required if they are among them. For any other file that is missing or that CRuby has a warning about, CRuby's own code says what to add.
   def self.__only_bundle(names)
     specs = names.to_h { |name| [name, true] }
-    Primitive.hide_libraries(BUNDLED_GEMS - names, SOON_BUNDLED_GEMS - names, lambda do |feature|
-      require "bundled_gems" unless defined?(Gem::BUNDLED_GEMS)
-      # This block is in the place of the `require` that CRuby's Bundler defines: `warning?` skips as many methods to find a gem that it can blame.
-      message = Gem::BUNDLED_GEMS.warning?(feature, specs: specs) or next
-      frames = caller_locations
-      requires = frames.index { |x| x.base_label != "require" } || 0
-      # RubyGems has a `require` around this one, which makes `warning?` blame the wrong gem. Its `warn` counts methods differently, so the line is found here
-      message = message.sub(/^Also please contact .*/, "").chomp if requires > 1
-      Kernel.warn("#{frames[requires].path}:#{frames[requires].lineno}: warning: #{message}")
-    end)
+    Primitive.hide_libraries(BUNDLED_GEMS - names, SOON_BUNDLED_GEMS - names, ->(feature) { __warn_of_missing(feature, specs) })
+  end
+
+  def self.__warn_of_missing(feature, specs)
+    require "bundled_gems" unless defined?(Gem::BUNDLED_GEMS)
+    # This method and the block that calls it are in the place of the `require` that CRuby's Bundler defines: `warning?` skips as many methods to find a gem that it can blame.
+    message = Gem::BUNDLED_GEMS.warning?(feature, specs: specs) or return
+    # what it says if there is no Bundler
+    message = message.sub(/ Install (\S+) from RubyGems\.\z/, "\nYou can add \\1 to your Gemfile or gemspec to fix this error.")
+    message += "\nThen build the program again." if Gem.respond_to?(:__in_program?) && Gem.__in_program?
+    frames = caller_locations(2)
+    requires = frames.index { |x| x.base_label != "require" } || 0
+    # RubyGems has a `require` around this one, which makes `warning?` blame the wrong gem. Its `warn` counts methods differently, so the line is found here
+    message = message.sub(/^Also please contact .*/, "").chomp if requires > 1
+    Kernel.warn("#{frames[requires].path}:#{frames[requires].lineno}: warning: #{message}")
   end
 
   # Whether Boule's own library is used even if this version of the gem is installed

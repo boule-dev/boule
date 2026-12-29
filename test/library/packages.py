@@ -100,7 +100,7 @@ FILES = {
     'when "thread" then Thread.new { exit 4 }.join\nwhen "deep" then def f(n) = n == 0 ? 0 : 1 + f(n - 1); p f(9_000)\n'
     'when "term" then trap("TERM") { exit 9 }; Process.kill(:TERM, $$); sleep 5\n'
     # it comes with Boule, but is not in the Gemfile
-    'when "csv" then begin; require "csv"; rescue LoadError; puts $!.message; end\n'
+    'when "csv" then def Warning.warn(text, **) = print(text.sub(/\\A.*?\\d: /, "")); begin; require "csv"; rescue LoadError; puts $!.message; end\n'
     'when "parts" then print(*Dir[File.expand_path("../parts/*", __dir__)].sort.map { File.read(it) })\n'
     'when "daemon" then Process.daemon(false, true); p Dir.pwd, Process.getsid == $$, Process.ppid == 1\nend\n__END__\nsome data\n',
     "tool/texts/note.txt": "a note\n",
@@ -391,7 +391,8 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
             ("facts", '["facts"]\ntrue\ntrue\n[:local]\n"some data\\n"\n"main"\n["soup"]\n"hello from greet.rb"\n9\ncannot load such file -- nosuch\nbye nil\n'),
             ("bundler", '"/Gemfile"\n"/vendor/boule/gems/gems/dishes-1.2.0"\nbye nil\n'),
             ("gems", "false\nGem::MissingSpecError\nbye nil\n"),
-            ("csv", "cannot load such file -- csv\nbye nil\n"),
+            ("csv", "warning: csv used to be loaded from the standard library, but is not part of the default gems since Ruby 3.4.0.\n"
+                "You can add csv to your Gemfile or gemspec to fix this error.\nThen build the program again.\ncannot load such file -- csv\nbye nil\n"),
             ("parts", "a.dll\nb.exe\nc.pdb\nd.deps.json\ne.runtimeconfig.json\nbye nil\n"),
             *([("daemon", '"/"\ntrue\ntrue\nbye nil\n')] if os.name != "nt" else []),
         ]:

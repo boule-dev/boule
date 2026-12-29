@@ -125,6 +125,31 @@ module Gem
       bundle ? Boule.__only_bundle(bundle.keys) : Primitive.hide_libraries([], [], nil)
     end
 
+    # For Binding#irb: puts a gem into $LOAD_PATH that the Gemfile does not name, with those that it needs, as CRuby's Gem::BUNDLED_GEMS.force_activate does
+    def __force_activate(name)
+      if __in_program?
+        raise ::LoadError, "binding.irb needs the gem irb, which is not in this program. Add `gem \"irb\"` to its Gemfile and build it again", cause: nil
+      end
+      bundle = __bundle or return
+      found = bundle.dup
+      wanted = [Gem::Dependency.new(name)]
+      while (dependency = wanted.shift)
+        if (spec = found[dependency.name])
+          next if dependency.requirement.satisfied_by?(spec.version) || spec.default_gem?
+        else
+          spec = Gem::Specification.__installed(dependency)
+        end
+        return warn("Failed to activate #{name}, please install it with 'gem install #{name}'") if !spec || found[spec.name]
+        found[spec.name] = spec
+        wanted.concat(spec.runtime_dependencies)
+      end
+      self.__bundle = found
+      Gem::Specification.__activate(Gem::Dependency.new(name))
+    end
+
+    # Whether this is a program that was built from a Ruby project with a Gemfile
+    def __in_program? = !!(place = Primitive.program_directory) && File.file?("#{place}/vendor/boule/gems/bundle")
+
     # Finds the best installed gem for a file, for a `require` that found nothing. True if there is one, and its files are now in $LOAD_PATH.
     def try_activate(file)
       return false if __bundle
@@ -253,3 +278,10 @@ module Gem
 end
 
 Gem.__add_packed unless Primitive.packed_gems.empty?
+if Gem.__in_program?
+  # This is only called for a file that is missing. The Gemfile may have to name its gem, also if the program does not use Bundler
+  Primitive.hide_libraries([], [], lambda do |feature|
+    require "boule/own_gems"
+    Boule.__warn_of_missing(feature, Gem.loaded_specs)
+  end)
+end
