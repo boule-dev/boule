@@ -692,6 +692,9 @@ STEPS = [
     (".", "PATH=/usr/bin:/bin:$(dirname $(command -v boule)); boule -S rake --version && boule -S rdoc --version && boule -S ri --version", 0, ["rake, version 13.3.1\n7.0.4\n"]),
     ("shipped", "boule bundle install --local && boule bundle exec rake", 0, ["Bundle complete!", 'rake 13.3.1, csv 3.3.5, #<LoadError: cannot load such file -- matrix>']),
     ("shipped", "boule -rbundler/setup -e 'require \"csv\"; p CSV.parse_line(\"1,2\")'", 0, ['["1", "2"]']),
+    # not the shell script of rbenv in PATH, but a project's own program
+    (".", "mkdir -p shims && for x in rake hello; do printf '#!/bin/sh\\necho wrong\\n' > shims/$x; chmod +x shims/$x; done; PATH=$PWD/shims:$PATH boule -S rake --version", 0, ["rake, version 13.3.1", "!no Ruby script"]),
+    (".", "mkdir -p own && printf '#!/usr/bin/env ruby\nputs :mine\n' > own/rake; PATH=$PWD/shims:$PWD/own:$PATH boule -S rake --version", 0, ["mine\n", "!13.3.1"]),
     # one with a C extension, which the build has compiled, and what needs it
     ("rbs", "boule bundle install --local && boule bundle exec rbs --version && boule bundle exec typeprof --version", 0, ["Bundle complete!", "rbs 3.10.0\n", "typeprof 0.31.1", "!extensions are not built"]),
     ("rbs", "boule gem list '^rbs$' && boule -e 'require \"repl_type_completor\"; p ReplTypeCompletor.analyze(\"[1].first.succ.to_s.upc\", binding: binding).completion_candidates'", 0, ["rbs (3.10.0)", '["ase", "ase!"]', "!extensions are not built"]),
@@ -717,6 +720,7 @@ STEPS = [
     (".", "boule -e 'require \"hello\"; puts Hello.to(1)'", 0, ['{"hello":1}']),
     (".", "hello you", 0, ['{"hello":"you"}']),
     (".", "boule gem install --local hello/hello-1.2.0.gem", 0, ["1 gem installed"]),
+    (".", "PATH=$PWD/shims:$PATH boule -S hello me", 0, ["!wrong", "!no Ruby script"]),
     ("hello", "sed -i s/1.2.0/1.3.0/ hello.gemspec && boule gem build hello.gemspec", 0, ["File: hello-1.3.0.gem"]),
     ("hello", "boule gem install --local hello-1.3.0.gem", 0, ["Successfully installed hello-1.3.0"]),
     (".", "hello you && boule gem uninstall hello --version 1.3.0 && hello you", 0, ['{"hello":"you"}', "Successfully uninstalled hello-1.3.0"]),
