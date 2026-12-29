@@ -188,6 +188,16 @@ with tempfile.TemporaryDirectory() as t:
     (late / "boule").rename(usual)
     slow.write_text("require_relative 'library'\nputs answer\nsleep 1.5\n")
 
+    # the program's own methods must not notice that a file is saved
+    other.write_text("def answer = [1r, 2.5r, 3i, 2ri]\n")
+    slow.write_text("$main = Thread.current\nclass Integer\n  alias same ==\n  def ==(o) = same(o) || (Thread.current.equal?($main) ? false : self == o)\nend\nrequire_relative 'library'\nputs answer.inspect\nsleep 1.5\n")
+    numbers = "[(1/1), (5/2), (0+3i), (0+(2/1)*i)]\n"
+    end("a redefined method", start(), numbers)
+    check("a redefined method: from the cache", end("a redefined method", start(), numbers))
+    other.write_text("def answer = 4\n")
+    slow.write_text("require_relative 'library'\nputs answer\nsleep 1.5\n")
+    end("after it", start(), "4\n")
+
     if os.geteuid() == 0:
         os.chown(usual, 1, 1)
         check("it belongs to somebody else: not used", not end("it belongs to somebody else", start(), "4\n"))
