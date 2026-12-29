@@ -18,12 +18,13 @@
     <PackageId>Boule.Cli</PackageId>
     <Description>The command boule: runs, compiles and debugs Ruby programs on .NET, with RubyGems and Bundler.</Description>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
     <SelfContained>true</SelfContained>
     <RuntimeIdentifiers>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifiers>
     <RuntimeIdentifiers Condition="'$(AllPlatforms)' == 'true'">linux-x64;linux-arm64;osx-x64;osx-arm64;win-x64;win-arm64</RuntimeIdentifiers>
   </PropertyGroup>
   <ItemGroup Condition="'$(PackCommand)' == 'true'">
-    <None Include="../../eng/packages/Boule.Cli/README.md;../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+    <None Include="../../eng/packages/Boule.Cli/README.md;../../THIRD-PARTY-NOTICES.md;../../assets/icon.png" Pack="true" PackagePath="" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Boule.Build/Boule.Build.csproj" />

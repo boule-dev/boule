@@ -170,6 +170,12 @@ for package, directory in ("Boule", ""), ("Boule.Sdk", "tools/"):
         check("  those for macOS have no path in them", len(libraries) == 4 and all(b"@rpath/" + f.split("/")[-1].encode() in x for f, x in libraries.items()))
     check(f"{package} has the licences of the gems", "licenses/json/COPYING" in files and "README.md" in files)
 
+for path in sorted(PACKAGES.glob(f"Boule*.{VERSION}.nupkg")):
+    with zipfile.ZipFile(path) as archive:
+        described = archive.read(next(f for f in archive.namelist() if f.endswith(".nuspec"))).decode()
+        ok = "<icon>icon.png</icon>" in described and "<projectUrl>https://boule.dev/</projectUrl>" in described and "icon.png" in archive.namelist()
+    check(f"{path.name} has the icon and the address of the website", ok, described)
+
 for path in PACKAGES.glob(f"Boule.Cli.*-*.{VERSION}.nupkg"):
     platform = path.name.removeprefix("Boule.Cli.").removesuffix(f".{VERSION}.nupkg")
     with zipfile.ZipFile(path) as archive:

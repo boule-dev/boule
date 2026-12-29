@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="380" viewBox="80 320 1400 380" aria-labelledby="title desc">
+  <title>Boule logo</title>
+  <desc>
+    A left-leaning, flat geometric ruby gemstone in red, magenta and purple, paired with a bold lowercase boule wordmark.
+  </desc>
+  <defs>
+    <linearGradient id="a" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff405a"/>
+      <stop offset="1" stop-color="#e90036"/>
+    </linearGradient>
+    <linearGradient id="c" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f52b91"/>
+      <stop offset="1" stop-color="#c90075"/>
+    </linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#a20cc0"/>
+      <stop offset="1" stop-color="#5a16b8"/>
+    </linearGradient>
+  </defs>
+  <g stroke-linejoin="round">
+    <path d="m214 409 204-62 136 79-152 229-274-93Z" fill="#d20a58"/>
+    <path d="m214 409 204-62-8 88-151 67-31-92Z" fill="#f43c91"/>
+    <path d="m214 409 14 1 31 92-131 60Z" fill="url(#a)"/>
+    <path d="m228 410 182 25-151 67Z" fill="#ff8aae"/>
+    <path d="m418 347 136 79-144 9Z" fill="#c31baf"/>
+    <path d="m410 435 144-9-152 229Z" fill="url(#b)"/>
+    <path d="m259 502 151-67-8 220Z" fill="url(#c)"/>
+    <path d="m128 562 131-60 143 153Z" fill="#c90043"/>
+  </g>
+  <path d="M992 428v91l1 1v6l1 1v4l2 4v3l2 3v2l10 16 9 9 10 7 16 7h3l5 2h4l1 1h6l1 1h21l1-1 11-1 1-1h3l1-1 8-2 12-6 6-4 6-6h1v-1l6-6 4-6 5-10v-2l3-7v-3l1-1 1-11 1-1v-88l-2-2h-41l-3 2v90l-1 1-1 7-5 10-8 8-9 5-7 1-1 1-12-1-1-1-5-1-8-5-8-9-5-13v-5l-1-1v-88h-7l-1-1h-35Zm309-2-1 1-5 1-3 2h-2l-10 5-15 11-12 14-8 15v2l-2 3v3l-2 4v4l-1 1-1 19 1 1 1 12 1 1v3l1 1 1 5 2 3v2l8 14 13 14 10 7 14 7h2l7 3 9 1 1 1h5l1 1h20l1-1 12-1 1-1 6-1 1-1 5-1 3-2h2l2-2h2l2-2 3-1 11-8 8-8 3-4 1-4-28-17h-3l-4 5h-1l-8 7-12 5-9 1-1 1h-11l-1-1-9-1-3-2h-2l-10-6-8-8-4-7-2-7 1-1h124l3-4v-14l-1-1v-6l-1-1-1-7-1-1-1-5-2-3v-2l-5-10-10-14-7-7h-1l-8-7-15-8h-2l-6-3-8-1-1-1h-6l-1-1h-18l-1 1h-5l-1 1Zm-17 61 6-12 8-8 6-4 11-4h5l1-1h11l1 1h4l1 1 5 1 12 7 5 5 5 7 2 4 1 5-1 1h-82l-1-1Zm-412-63-1 1h-4l-1 1h-3l-1 1-5 1-3 2-7 2-9 5-11 8-13 14-10 18v2l-3 7-1 10-1 1v15l1 1 1 11 1 1 2 8 3 5v2l2 2 2 5 5 7 12 12 10 7 14 7h2l7 3h4l1 1h4l1 1h7l1 1h18l1-1h6l1-1h4l1-1 7-1 20-9 11-8 10-10 10-15v-2l3-5v-2l3-7 1-10 1-1v-18l-1-1v-5l-1-1-1-7-6-14-10-14-12-11-7-5-5-2-2-2-15-6h-3l-5-2h-4l-1-1h-7l-1-1h-15l-1 1Zm6 38h6l1-1 13 1 13 5 7 5 9 10 6 14v16l-1 1-1 6-4 8-11 12-6 4-10 4h-4l-1 1h-15l-1-1-7-1-8-4-10-8-6-8-4-9-1-8-1-1v-7l1-1 1-8 3-7 4-6 9-9 11-6 6-1Zm301-88-2 1v206l1 1h44l1-1V376l-2-2Zm-575 0-2 2v205l1 1h43l1-1v-12l2-1 4 4 6 4 13 6h3l1 1h3l5 2h6l1 1h16l1-1h7l1-1h4l1-1 7-1 3-2 7-2 14-8 16-15 5-7 8-16v-2l2-4v-3l1-1v-4l1-1v-25l-1-1v-5l-1-1v-3l-1-1-1-5-2-3v-2l-9-15-10-11-14-10-12-6h-2l-7-3h-4l-1-1h-4l-1-1h-6l-1-1h-17l-1 1h-5l-1 1-8 1-3 2-5 1-6 3-13 9-1-1v-64l-2-2Zm80 88h5l1-1h12l1 1 8 1 12 6 8 7 5 7 4 8v3l2 4v12l-1 1v4l-6 13-4 4v1l-8 7-9 5h-2l-4 2h-3l-1 1h-16l-1-1-7-1-10-5-12-11-4-6-1-4-2-3-1-8-1-1v-6l1-1 1-9 3-7 2-2 1-3 10-10 11-6h2Z" fill="#2a0b3c" fill-rule="evenodd"/>
+</svg>

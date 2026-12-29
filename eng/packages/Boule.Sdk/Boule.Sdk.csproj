@@ -15,6 +15,7 @@
     <!-- NativeLibraries.cs looks there -->
     <NativeDirectory>tools/</NativeDirectory>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
   <Import Project="../Native.targets" />
   <ItemGroup>
@@ -26,7 +27,7 @@
     <None Include="$(Built)rubylib/**/*" Pack="true" PackagePath="tools/rubylib" />
     <None Include="$(Built)licenses/**/*" Pack="true" PackagePath="licenses" />
     <None Include="README.md" Pack="true" PackagePath="" />
-    <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+    <None Include="../../../THIRD-PARTY-NOTICES.md;../../../assets/icon.png" Pack="true" PackagePath="" />
   </ItemGroup>
   <Target Name="WriteVersion" BeforeTargets="GenerateNuspec">
     <WriteLinesToFile
