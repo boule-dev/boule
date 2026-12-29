@@ -307,11 +307,9 @@ static class Program
             Console.Error.WriteLine("boule build: " + e.Message);
             return 1;
         }
-        catch (NotSupportedException)
+        catch (NotSupportedException e)
         {
-            Console.Error.WriteLine(
-                $"{source}: code that uses eval, binding or local_variables cannot be saved to a DLL yet"
-            );
+            Console.Error.WriteLine($"{source}: this cannot be saved to a DLL: {e.Message}");
             return 1;
         }
     }
@@ -463,8 +461,8 @@ static class Program
         var bytes = new MemoryStream();
         var text = File.ReadAllBytes(source);
         var program = Loader.Parse(text, name, types: Compiler.ChecksTypes(name));
-        foreach (var (line, warning) in Compiler.StringsWithoutVariables(program))
-            RT.WarnOfSource($"{name}:{line}", warning, false);
+        if (name != FrameInfo.Prelude)
+            Compiler.KeepTopLevel(program, text);
         Compiler.CompileTo(
             program,
             name,

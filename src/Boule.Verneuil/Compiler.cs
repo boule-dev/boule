@@ -372,7 +372,6 @@ public sealed class Compiler
             Counts = Counts,
             save = save,
             pdb = pdb,
-            exact = exact,
             library = library,
         };
 
@@ -459,8 +458,7 @@ public sealed class Compiler
                 unitPlace = place,
                 save = save,
                 debug = debug,
-                exact = exact,
-                library = library,
+                    library = library,
                 Refined = IsRefined(d),
                 ScopedBlocks = ScopedBlocks,
                 KeepsAll = KeepsAll,
@@ -640,8 +638,7 @@ public sealed class Compiler
     string sname,
         sourcePath;
     bool pdb,
-        debug,
-        exact;
+        debug;
 
     /// <summary>
     /// The file belongs to the standard library. File is its path in there, because only the running program knows where the library is.
@@ -678,7 +675,6 @@ public sealed class Compiler
 
     /// <param name="pdb">embed debug symbols</param>
     /// <param name="debug">also tell the JIT not to optimise, so a debugger can show every step and local</param>
-    /// <param name="exact">raise NotSupportedException also for a string given to instance_eval, which sees no local variables in a DLL</param>
     /// <param name="data">for a main program: what it finds in DATA, from the line __END__ on</param>
     /// <param name="sourcePath">where a debugger finds the source, if not at <paramref name="file"/></param>
     public static void CompileTo(
@@ -690,7 +686,6 @@ public sealed class Compiler
         bool debug = false,
         string sourcePath = null,
         bool refined = false,
-        bool exact = false,
         byte[] data = null
     ) =>
         new Compiler
@@ -703,7 +698,6 @@ public sealed class Compiler
             pdb = pdb || debug,
             debug = debug,
             Refined = refined,
-            exact = exact,
         }.Run(root);
 
     /// <summary>
@@ -716,7 +710,7 @@ public sealed class Compiler
         var left = new List<(string, string)>();
         var assembly = new PersistedAssemblyBuilder(new AssemblyName { Name = name }, typeof(object).Assembly);
         var mod = new Mod { M = assembly.DefineDynamicModule(name), Late = new() };
-        Compiler For(string file, Mod mod) => new() { File = file, sourcePath = file, save = Stream.Null, sname = name, exact = true, library = true, mod = mod };
+        Compiler For(string file, Mod mod) => new() { File = file, sourcePath = file, save = Stream.Null, sname = name, library = true, mod = mod };
         foreach (var (file, source) in files)
         {
             try
@@ -798,8 +792,7 @@ public sealed class Compiler
                     "rb" + uid++,
                     pdb: true,
                     debug: ForDebugger,
-                    refined: refined,
-                    exact: true
+                    refined: refined
                 );
         }
         // or the code has more strings than fit into one assembly
@@ -855,6 +848,10 @@ public sealed class Compiler
                 break;
             case ConstSite s:
                 g.Emit(Ldstr, s.Name);
+                g.Emit(Newobj, Constructor(t, typeof(string)));
+                break;
+            case Scope s:
+                g.Emit(Ldstr, ScopeText.Of(s));
                 g.Emit(Newobj, Constructor(t, typeof(string)));
                 break;
             case SavedBlock b:
@@ -1459,29 +1456,8 @@ public sealed class Compiler
         c is { receiver: null or SelfNode, name: "method", block: null, arguments: ArgumentsNode { arguments: [SymbolNode or StringNode] all } }
         && Loader.NameIn(all[0]) == "eval";
 
-    /// <summary>Whether such a string, or one for a Method of eval, sees the variables. In a DLL it does not.</summary>
-    internal bool EvaluatesOn(CallNode c)
-    {
-        if (EvaluatesString(c) is null && !TakesEval(c))
-            return false;
-        if (exact)
-            throw new NotSupportedException(c.name);
-        return !Saving;
-    }
-
-    /// <summary>The calls that act differently in a DLL without its source, with what to say about each.</summary>
-    public static IEnumerable<(int Line, string Warning)> StringsWithoutVariables(Node root)
-    {
-        var found = new List<(int, string)>();
-        void Search(Node n)
-        {
-            if (n is CallNode c && (TakesEval(c) ? "eval" : EvaluatesString(c)?.Name) is { } name)
-                found.Add((c.Line, $"a string given to {name} sees no local variables in a DLL without its source"));
-            n?.Kids(Search);
-        }
-        Search(root);
-        return found;
-    }
+    /// <summary>Whether that may be a call that gives the variables to such a string, or to a Method of eval. The prelude has no such strings.</summary>
+    internal bool EvaluatesOn(CallNode c) => !InPrelude && (EvaluatesString(c) is not null || TakesEval(c));
 
     internal static bool Mentions(ReadOnlySpan<byte> source, ReadOnlySpan<byte> word)
     {
@@ -7222,7 +7198,7 @@ sealed partial class Fn
         g.Emit(Call, typeof(RT).GetMethod("MkBind"));
     }
 
-    /// <summary>The same without the variables. DLLs can have this.</summary>
+    /// <summary>The same without the variables, which can then stay where they are.</summary>
     void BindPlace(int line)
     {
         Self();
@@ -7622,10 +7598,7 @@ sealed partial class Fn
         if (Compiler.TakesEval(c) && !C.InPrelude)
         {
             Self();
-            if (C.Saving)
-                BindPlace(c.Line);
-            else
-                Bind(c.Line);
+            Bind(c.Line);
             R("MethodToEval");
             return;
         }
@@ -7710,8 +7683,7 @@ sealed partial class Fn
             g.MarkLabel(own);
         }
         bool evaluates = C.EvaluatesOn(c), // perhaps, if there is no block
-            sends = !C.InPrelude && Compiler.MaySendEval(c),
-            knowsPlace = sends || C.Saving && !C.InPrelude && Compiler.EvaluatesString(c) != null;
+            sends = !C.InPrelude && Compiler.MaySendEval(c);
         // Runs the string of code if it is a call of eval or the like, and goes to the label then
         void Evaluate(LocalBuilder p, Action arguments, Action sent, Label called)
         {
@@ -7748,7 +7720,7 @@ sealed partial class Fn
             g.Emit(Brfalse, other);
             Names();
             arguments();
-            if (knowsPlace)
+            if (sends)
                 BindPlace(c.Line);
             else
                 Bind(c.Line);
@@ -7758,7 +7730,7 @@ sealed partial class Fn
             g.Emit(Br, called);
             g.MarkLabel(other);
         }
-        if (plain && av.Length <= 3 && !evaluates && (sends || !knowsPlace))
+        if (plain && av.Length <= 3 && !evaluates)
         {
             var ts = av.Select(ET).ToArray();
             var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
@@ -7812,7 +7784,7 @@ sealed partial class Fn
         }
         else
         {
-            var names = evaluates || knowsPlace || attr ? null : Compiler.NamesOf(av);
+            var names = evaluates || sends || attr ? null : Compiler.NamesOf(av);
             Args(av, names);
             var a = g.DeclareLocal(typeof(Value[]));
             St(a);
@@ -7832,7 +7804,7 @@ sealed partial class Fn
             var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
             Mark(at);
             var called = g.DefineLabel();
-            if (evaluates || knowsPlace)
+            if (evaluates || sends)
                 Evaluate(p, () => L(a), () =>
                 {
                     L(a);
@@ -8085,6 +8057,8 @@ public sealed class CompilerHost : ICompilerHost
     }
 
     public Code LibraryFile(string file) => Bootstrap.LibraryFile(file);
+
+    public void ReadScope(Scope scope, string text, Env variables) => ScopeText.Read(scope, text, variables);
 
     public Code CompileString(byte[] source, string encoding, string file, int line, bool refined)
     {

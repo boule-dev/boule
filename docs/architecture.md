@@ -1139,9 +1139,11 @@ between do not expect a sentinel.
 
 A call such as `send(name, code)` may turn out to be one of these only when it runs, and most never do, so its locals stay where they are. If the
 name is `eval` or the like (`RT.SentEval`, a look at a field of the Symbol), the code gets the place of the call without the variables (`RT.PlaceForEval`):
-constants, `@@a`, `def`, `yield` and the label in backtraces work, and a `return` is a LocalJumpError. In a DLL, where the scopes of the compiler are missing, a string for
-`instance_eval` or `eval(*a)` gets the same. Calls of a name that the same file gives to `eval` with `alias` or `alias_method` count as calls of `eval`
+constants, `@@a`, `def`, `yield` and the label in backtraces work, and a `return` is a LocalJumpError. Calls of a name that the same file gives to `eval` with `alias` or `alias_method` count as calls of `eval`
 (`Loader.NoteAliases`); from another file they know nothing of the place.
+
+A DLL has the scopes of the compiler as text (`ScopeText`): the names of the variables, and what the compiler asks about the methods, classes and blocks around a string. `RT.MkBind` reads it when the
+program first gets there. The classes of the `Env`s are not in the text, because the objects are there by then.
 
 A Binding outlives the string: if that has variables of its own, its `Env` and scope become those of the Binding (`RT.Extend`), with the
 old ones as parent. Compiling holds the lock of the Binding until then, so that threads can add variables to the same one; the code
@@ -1178,8 +1180,8 @@ the cache of compiled code. `Counting.cs` emits these, `CoveragePlan` says where
 - `prelude.rb` is compiled to `boule.prelude.dll` during the build.
 - The Ruby files of the standard library are compiled to `boule.rubylib.dll` right after it, all into one assembly, where the class of a file has
   the name of the file. `require` looks there first for a path in `rubylib`. Its code knows only paths inside the library; `RT.InLibrary` makes
-  them complete. The source is still there: for `import_methods`, for `--debug`, for a DLL with another stamp, and for the few files that use `eval`
-  with a binding or give `class_eval` a string, which cannot be saved. The build lists those. Changing a file in `rubylib` has no effect
+  them complete. The source is still there: for `import_methods`, for `--debug`, and for a DLL with another stamp. The
+  build lists files that cannot be saved, now none. Changing a file in `rubylib` has no effect
   otherwise, so change it in `src` and build.
 - The files of `prism` are in a DLL of their own, `boule.syntax.dll`, and those of RubyGems and Bundler in `boule.rubygems.dll`. The gems that count as installed are in `boule.bundled.dll`.
   Publishing makes no native code for these three, which would be many times as large, so loading them takes longer.
@@ -1217,7 +1219,7 @@ On Linux and macOS with arm64 the command `boule` is a small C program, `eng/lau
 
 ### Compile cache
 
-`CompileCache` keeps each file as a DLL. Its name covers the path, the source, the options and the build of Boule, and next to it is the source, which `Load` compares. Files with `eval` or `binding` have an
+`CompileCache` keeps each file as a DLL. Its name covers the path, the source, the options and the build of Boule, and next to it is the source, which `Load` compares. A file that cannot be saved has an
 empty DLL.
 
 - Making a DLL takes longer than compiling the file for one run: for all of Rails 15 s. So a thread of its own does it while the program goes on, and stops when the program ends; the next run does the rest. It begins after
