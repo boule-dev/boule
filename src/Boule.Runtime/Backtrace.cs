@@ -948,8 +948,8 @@ public static partial class RT
         bt.K["Location"] = CLocation;
         D0(Sing(bt), "limit", s => (long)Backtrace.Limit);
         RubyFrame F(Value s) => ((LocationObj)s.O).Frame;
-        D0(CLocation, "path", s => V(F(s).File));
-        D0(CLocation, "absolute_path", s => F(s) is { InEval: true } or { File: "-e" or "-" } ? Nil : V(RealFile(F(s).File)));
+        D0(CLocation, "path", s => F(s).File is { } file ? V(file) : Nil);
+        D0(CLocation, "absolute_path", s => F(s) is { InEval: true } or { File: null or "-e" or "-" } ? Nil : V(RealFile(F(s).File)));
         D0(CLocation, "lineno", s => (long)F(s).Line);
         D0(CLocation, "label", s => V(F(s).Label));
         static string BaseLabel(string l)

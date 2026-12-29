@@ -231,6 +231,19 @@ boule gem install debug
 boule -S rdbg app.rb                      # stops at the first line; `help` lists the commands
 ```
 
+The [VS Code extension for it](https://github.com/ruby/vscode-rdbg) needs to know that Boule runs the program:
+
+```json
+{
+  "type": "rdbg",
+  "request": "launch",
+  "name": "Ruby (Boule)",
+  "command": "boule",
+  "script": "${file}",
+  "useBundler": false
+}
+```
+
 Or write `debugger` into your program where it should stop, and `require "debug"` at its top. A program that does neither is as fast as before. While the gem is loaded, your program is slower.
 What is different is in [docs/gems.md](docs/gems.md#debug). `pry` works, too.
 

@@ -81,6 +81,9 @@ sealed record TraceTarget(object Method, Type Block, Signature Place, int Line, 
         code == Block
         || known.GetOrAdd(code, t => Backtrace.SignatureOf(t) is { } at && Has(at.File, at.Line, at.LastLine) && (at.Line != Place.Line || at.LastLine != Place.LastLine || DepthOf(t) > depth));
 
+    /// <summary>Whether its line, if there is one, is between the first and the last of a method or block.</summary>
+    internal bool HasLineIn(object body) => Line == 0 || Backtrace.SignatureOf(body.GetType()) is { } at && at.Line <= Line && Line <= Math.Max(at.Line, at.LastLine);
+
     internal bool Has(string file, int first, int last) => file == Place.File && first >= Place.Line && Math.Max(first, last) <= Math.Max(Place.Line, Place.LastLine);
 
     /// <summary>How many blocks there are around it, for those that begin and end in the same line.</summary>
@@ -102,6 +105,9 @@ sealed class TraceState
     internal Value Self,
         Result;
     internal Code Method;
+
+    /// <summary>The body of a class that has told of its `end` itself.</summary>
+    internal object Ended;
     internal RObject Error;
     internal RString Script;
 
@@ -393,6 +399,7 @@ public static partial class RT
         target.Line != 0 ? now.Event == TraceEvents.line && now.Line == target.Line && target.HasBody(now.Body)
         : (now.Event & TraceEvents.OfMethods) != 0 && target.Has(now.Method) || (
             now.Body != null ? target.HasBody(now.Body)
+            : (now.Event & (TraceEvents.@class | TraceEvents.end)) != 0 ? target.Has(now.File, now.Line, now.Line)
             : now.Event == TraceEvents.rescue && PlaceOf(now) is { } at && target.Has(at.File, at.Line, at.Line)
         );
 
@@ -440,7 +447,7 @@ public static partial class RT
             PushFrame(body, self, given, variables);
         if (!Traces(TraceEvents.call))
             return;
-        bool before = TracesAllLines;
+        bool before = TracesLinesOf(body);
         Trace(TraceEvents.call, self, MethodOf(body), null, 0, body: body, variables: variables, given: given);
         if (atFirstLine && !before && TracesAllLines)
             (traceState ??= new()).Begun = body;
@@ -455,11 +462,15 @@ public static partial class RT
         var e = body is Proc ? TraceEvents.b_call : TraceEvents.call;
         if (!Traces(e))
             return;
-        bool before = TracesAllLines;
+        bool before = TracesLinesOf(body);
         Trace(e, self, MethodOf(body), null, 0, body: body, variables: variables, given: given);
         if (!before && TracesAllLines)
             (traceState ??= new()).Begun = body;
     }
+
+    /// <summary>Whether a TracePoint waits for lines of a method or block. As in CRuby, one for a single line, such as a breakpoint, switches on the events of all of them.</summary>
+    static bool TracesLinesOf(object body) =>
+        TracesAllLines || Traces(TraceEvents.line) && tracePoints.Any(t => t.Target is { } target && (t.Events & TraceEvents.line) != 0 && target.HasBody(body) && target.HasLineIn(body));
 
     static bool TracesAllLines => Traces(TraceEvents.line) && tracePoints.Any(t => t.Target == null && (t.Events & TraceEvents.line) != 0);
 
@@ -587,11 +598,11 @@ public static partial class RT
         TraceNow is var now && (now.Event & events) != 0 ? now : throw Err(CRuntimeError, "not supported by this event");
 
     /// <summary>
-    /// Puts the line of a `return` into the backtrace that its block asks for. The probe is in a `finally`, where .NET does not know the place in the code.
+    /// Puts the line of a `return` or `end` into the backtrace that its block asks for. The probe is in a `finally`, where .NET does not know the place in the code.
     /// </summary>
     internal static void PlaceReturn(List<RubyFrame> frames)
     {
-        if (traceState is not { Event: TraceEvents.@return or TraceEvents.b_return, Body: { } body } now)
+        if (traceState is not { Event: TraceEvents.@return or TraceEvents.b_return or TraceEvents.end, Body: { } body } now)
             return;
         var info = Backtrace.Find(body.GetType());
         int i = frames.FindIndex(f => f.Info == info && !f.BuiltIn);

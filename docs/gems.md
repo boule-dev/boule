@@ -40,7 +40,8 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 - A breakpoint by file and line does not stop in a DLL that `boule build` made, although the debugger says that it is set. Run the `.rb` files instead.
 - There is no `fork`, so the debugger cannot follow child processes.
 - `break` at a method that is written in C in CRuby shows its place in another way.
-- Not tried yet: a connection from outside (`rdbg --open`, `--attach`, VS Code, Chrome), and the command `debug` of irb.
+- `rdbg --open` and `--attach`, the protocols of VS Code and Chrome, and `debug`, `break`, `next` and the like in irb after a `binding.irb` work, too. VS Code itself was not tried, but the gem's own tests of its protocol pass. On Windows, breakpoints and connections with and without `--port` were tried with debug 1.11.1 and 1.13.3.
+- Boule runs threads at the same time. A program that answers the debugger's messages within a millisecond can be told `notStopped`, or have its `pause` ignored; a person is never that fast.
 
 ## C extensions
 

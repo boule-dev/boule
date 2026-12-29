@@ -480,3 +480,182 @@ p o.q(1, 2, 3)
 #> s
 #> c
 #> s
+### end_of_a_module
+#> b 5
+#> c
+#> b 9
+#> c
+#> info
+#> c
+module Foo
+  class Bar
+    def self.a
+      "hello"
+    end
+  end
+  Bar.a
+  bar = Bar.new
+end
+###irb irb_debug_commands
+#> x
+#> break 9
+#> continue
+#> info
+#> step
+#> backtrace
+#> finish
+#> whereami
+#> p 1
+#> continue
+class Foo
+  def bar(x)
+    i = 0
+    while i < 2
+      i += 1
+      x += i
+      binding.irb if i == 1
+    end
+    baz(x)
+  end
+  def baz(y) = y * 2
+end
+p Foo.new.bar(10)
+begin
+  raise "end"
+rescue => e
+  p e
+end
+###irb irb_debug
+#> next
+#> y=1
+#> next
+#> help
+#> whereami
+#> show_source Foo#bar
+#> debug
+#> ls
+#> c
+class Foo
+  def bar(x)
+    i = 0
+    while i < 2
+      i += 1
+      x += i
+      binding.irb if i == 1
+    end
+    baz(x)
+  end
+  def baz(y) = y * 2
+end
+p Foo.new.bar(10)
+begin
+  raise "end"
+rescue => e
+  p e
+end
+###irb irb_breakpoints
+#> delete 1
+#> break Foo#baz
+#> c
+#> info
+#> delete 0
+#> c
+class Foo
+  def bar(x)
+    i = 0
+    while i < 2
+      i += 1
+      x += i
+      binding.irb if i == 1
+    end
+    baz(x)
+  end
+  def baz(y) = y * 2
+end
+p Foo.new.bar(10)
+begin
+  raise "end"
+rescue => e
+  p e
+end
+###irb irb_at_the_top
+#> debug
+#> n
+#> n
+#> b m
+#> c
+#> n
+#> info
+#> c
+binding.irb
+a = 1
+def m(b)
+  c = b
+  debugger
+  c + 1
+end
+p m(a)
+###remote attached
+#> b 3
+#> c
+#> info locals
+#> bt
+#> finish
+#> c
+#> c
+def foo(a)
+  b = a + 1
+  b * 2
+end
+p foo(3)
+p foo(4)
+###at_load stop_at_load
+#> next
+#> step
+#> step
+#> info
+#> continue
+def foo(a)
+  b = a + 1
+  b * 2
+end
+p foo(3)
+p foo(4)
+###linked link_two_breakpoints
+#> b 3 if: x == 1
+#> b 2
+#> c
+#> n
+#> c
+#> c
+def calc(x)
+  a = x + 1
+  b = a + 1
+  b
+end
+calc(1)
+calc(2)
+###linked link_blocks
+#> b 5
+#> b 4
+#> b 2
+#> c
+#> n
+#> n
+#> s
+#> n
+#> info
+#> c
+#> c
+def calc(x)
+  a = x + 1
+  [a].each do |e|
+    e + 1
+    e + 2
+  end
+  a
+end
+define_method(:twice) { |x|
+  calc(x) }
+twice(1)
+twice(2)

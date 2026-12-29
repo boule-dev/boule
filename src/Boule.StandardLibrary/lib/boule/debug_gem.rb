@@ -87,6 +87,21 @@ module Boule
     # A method whose variables are not known is not one in C, if there is a source for it
     module FrameInfo
       def c_identifier = iseq ? location.label : super
+
+      # In CRuby 4.0 a method in C has no place, and an editor leaves out such frames. On a terminal that of the caller says more
+      def path = iseq || !Thread.current.thread_variable_get(:boule_debug_editor) ? super : nil
+      def realpath = iseq || !Thread.current.thread_variable_get(:boule_debug_editor) ? super : nil
+    end
+
+    module ThreadClient
+      %i[process_dap process_cdp].each do |name|
+        define_method(name) do |*arguments|
+          Thread.current.thread_variable_set(:boule_debug_editor, true)
+          super(*arguments)
+        ensure
+          Thread.current.thread_variable_set(:boule_debug_editor, nil)
+        end
+      end
     end
 
     def self.adapt(gem)
@@ -96,6 +111,7 @@ module Boule
       lines.singleton_class.prepend(LineBreakpoints) if lines.respond_to?(:stop_lines)
       lines.const_get(:Hook).prepend(Hook) if lines.const_defined?(:Hook, false)
       gem.const_get(:FrameInfo).prepend(FrameInfo)
+      gem.const_get(:ThreadClient).prepend(ThreadClient)
     end
   end
   private_constant :DebugGem

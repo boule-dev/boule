@@ -682,6 +682,10 @@ they are loaded with `load(file, module)`, so the rest of the program sees none.
 - The gem compares `frame_depth` between events to know when `next` and `finish` are done. Only differences count, so it is the number of noted frames, plus those the gem's own code adds (`more_frames`).
 - For a breakpoint at a line, the gem looks through all code there is (`ObjectSpace.each_iseq`). `ObjectSpace.in_file` limits that to the file of the breakpoint, so no other file is parsed.
 - A `call` event has the line of the first statement of the body in the gem and in backtraces, not that of the `def`.
+- The body of a class that has probes tells of its own `end` (`LeaveFrame`), so the frame is still there when a breakpoint stops at that line.
+- A method in C has no place in CRuby 4.0, and an editor then leaves its frame out. Boule gives the place of the caller, as older versions of CRuby did, except to an editor (`boule_debug_editor`).
+- `Binding#irb` is left out of the frames, because irb looks for it at `<internal:prelude>`.
+- `rdbg --stop-at-load` stops while `-r` loads the gem. No Ruby code runs then, so there is one frame that stands for the `require`.
 - `test/debug_gem/run.py` compares sessions with CRuby word for word. For a new version of the gem, run its own tests (`test/console`), too.
 
 ## Gems of the standard library

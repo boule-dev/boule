@@ -4757,7 +4757,7 @@ public static partial class RT
         }
         finally
         {
-            if (Traces(TraceEvents.end))
+            if (Traces(TraceEvents.end) && !HasEnded(body))
                 Trace(TraceEvents.end, c, null, at?.File, at == null ? 0 : Math.Max(at.Line, at.LastLine));
         }
     }

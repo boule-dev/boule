@@ -212,8 +212,23 @@ public static partial class RT
     [CompiledCode]
     public static void LeaveFrame(Value self, object body, Proc given, Env variables)
     {
-        if (Traces(TraceEvents.frames))
-            PopFrame(body);
+        if (!Traces(TraceEvents.frames))
+            return;
+        // Here and not in RunTraced, so that the debugger still finds the variables
+        if (Traces(TraceEvents.end) && body is Code { Owner: { IsSing: false } } && Backtrace.Find(body.GetType()) is { Label: { } label } && (label.StartsWith("<class:") || label.StartsWith("<module:")))
+        {
+            Trace(TraceEvents.end, self, null, null, 0, body: body, variables: variables, given: given);
+            traceState.Ended = body;
+        }
+        PopFrame(body);
+    }
+
+    static bool HasEnded(object body)
+    {
+        if (traceState is not { Ended: { } ended } now)
+            return false;
+        now.Ended = null;
+        return ended == body;
     }
 
     // ---- what the gem's C code does in CRuby
@@ -281,6 +296,9 @@ public static partial class RT
         {
             if (without != null && RealFile(f.File).StartsWith(without, StringComparison.Ordinal))
                 continue;
+            // irb leaves this one out by the place that it has in CRuby, <internal:prelude>, and `next` would look for the next line in it
+            if (f is { BuiltIn: true, Label: "Binding#irb" })
+                continue;
             DebugFrame at = null;
             if (!f.BuiltIn && f.Info != null)
             {
@@ -314,6 +332,9 @@ public static partial class RT
             // a method in C has the depth of its caller here, which makes no difference: nothing stops there
             r.Add(Send(new(frameInfo), "new", new LocationObj(f), self, binding, sequence, c, (long)(at != null ? below + 1 : Math.Max(below, 1))));
         }
+        // While a library from the command line loads, nothing is around it, but the gem looks at the innermost frame, which is deeper than the program
+        if (r.Count == 0)
+            r.Add(Send(new(frameInfo), "new", new LocationObj(new RubyFrame(null, 0, "Kernel#require") { BuiltIn = true }), Nil, Nil, Nil, new(CKernel), 2));
         return new([.. r]);
     }
 
