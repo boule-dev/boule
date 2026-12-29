@@ -78,3 +78,14 @@ TEXTS = [["", "UTF-8"], ["", "US-ASCII"], ["", "BINARY"], ["", "UTF-16LE"], ["a"
 [:concat, :prepend].each { |m| TEXTS.product(TEXTS, TEXTS) { |a, b, c| s = a.dup; r = (s.send(m, b, c); nil) rescue $!.class; print r.inspect, s.b.inspect, s.encoding, " " }; puts }
 s = +"ab"; p s.concat(s, s, 67), s.prepend(s, s)
 begin; s.concat("x", nil); rescue TypeError; p s; end
+### splices_from_threads
+# each change of a part is one step, also where the length differs, and a copy stays as it is
+many = ->(&b) { 4.times.map { |k| Thread.new { b.(Random.new(k)) } }.each(&:join) }
+s = +"a" * 3000
+many.() { |r| 500.times { s.insert(r.rand(1000), "bcd"); s[r.rand(1000), 2] = "XYZ"; s.slice!(r.rand(1000), 4) } }
+p s.size, s.include?("\0"), s.ascii_only?
+s = +"é" * 3000
+many.() { |r| 500.times { s.insert(r.rand(1000), "日本"); s.slice!(r.rand(1000), 1); s.bytesplice(0, 0, "x"); raise "torn" unless s.dup.valid_encoding? } }
+p s.size, s.valid_encoding?
+s = "ab" * 100; t = s.dup; m = s.match(/b.*/); s[1, 1] = "long"; s.slice!(0, 5); s.prepend(s); p s.size, t == "ab" * 100, m[0] == "b" + "ab" * 99
+s.freeze; begin; s[0] = "x"; rescue => e; p e.class; end

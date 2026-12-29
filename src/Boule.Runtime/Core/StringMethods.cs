@@ -214,7 +214,7 @@ public static partial class RT
             if (a.Length == 0)
                 return s;
             var before = a.Length == 1 ? ToStr(a[0]) : Joined(str, Array.ConvertAll(a, x => (Value)ToStr(x)));
-            str.Update(str => Spliced(str, 0, 0, before));
+            str.UpdatePart(str => (0, 0, before));
             return s;
         });
         DA(c, "insert", 2, 2, (s, b, a) =>
@@ -222,12 +222,12 @@ public static partial class RT
             var str = Mut(s);
             long i = ToLong(a[0]);
             var t = ToStr(a[1]);
-            str.Update(str =>
+            str.UpdatePart(str =>
             {
                 int n = str.Chars();
                 if (i > n || i < -n - 1)
                     throw Err(CIndexError, $"index {(i < 0 ? i + 1 : i)} out of string");
-                return Spliced(str, str.ByteOff((int)(i < 0 ? i + n + 1 : i)), 0, t);
+                return (str.ByteOff((int)(i < 0 ? i + n + 1 : i)), 0, t);
             });
             return s;
         });
@@ -386,7 +386,7 @@ public static partial class RT
                     );
             a = [.. a];
             bool plain = Settle(a);
-            str.Update(str =>
+            str.UpdatePart(str =>
             {
                 RString src;
                 int from,
@@ -411,7 +411,7 @@ public static partial class RT
                     (from, len) = At(str, a[0], a[1]);
                     (sf, sl) = a.Length == 5 ? At(src, a[3], a[4]) : (0, src.L);
                 }
-                return Spliced(str, from, len, src.Sub(sf, sf + sl));
+                return (from, len, src.Sub(sf, sf + sl));
             }, plain);
             return s;
         });
@@ -425,13 +425,13 @@ public static partial class RT
         {
             a = [.. a];
             RString part = null;
-            Mut(s).Update(str =>
+            Mut(s).UpdatePart(str =>
             {
                 part = null;
                 if (PartAt(str, a) is not var (from, to))
                     return null;
                 part = str.Sub(from, to);
-                return from == to ? null : str.New([.. str.Sp[..from], .. str.Sp[to..]]);
+                return from == to ? null : (from, to - from, null);
             }, Settle(a));
             return part ?? Nil;
         });
@@ -445,11 +445,11 @@ public static partial class RT
             if (result.O is not RString)
                 Place(str.Settled, early: true);
             var t = ToStr(result);
-            str.Update(
+            str.UpdatePart(
                 str =>
                 {
                     var (at, length) = Place(str);
-                    return Spliced(str, at, length, t);
+                    return (at, length, t);
                 },
                 plain
             );
@@ -471,7 +471,7 @@ public static partial class RT
                 }
                 else if (a[0].O is RString f)
                 {
-                    int at = str.Find(f, 0);
+                    int at = str.Find(Joinable(str, a[0]), 0);
                     return at < 0 ? throw Err(CIndexError, "string not matched") : (at, f.L);
                 }
                 else if (a[0].O is RRange r)
@@ -912,16 +912,6 @@ public static partial class RT
         return new RString(b) { Enc = e };
     }
 
-    static RString Spliced(RString s, int at, int n, RString t)
-    {
-        var e = REnc.Need(s, t);
-        var r = new byte[s.L - n + t.L];
-        s.B.AsSpan(0, at).CopyTo(r);
-        t.Sp.CopyTo(r.AsSpan(at));
-        s.B.AsSpan(at + n, s.L - at - n).CopyTo(r.AsSpan(at + t.L));
-        return new RString(r) { Enc = e };
-    }
-
     static Value SubChars(RString s, long i, long n) => PlaceOf(s, i, n) is var (from, to) ? s.Sub(from, to) : Nil;
 
     /// <summary>What str[*a] means, as byte positions, or null for nil. Not for a Regexp.</summary>
@@ -1109,7 +1099,7 @@ public static partial class RT
         var t = !s.Enc.AsciiCompatible && sep.Ascii ? Transcode(sep, REnc.Utf8, s.Enc, null) : sep;
         for (int i = 0; i < s.L; )
         {
-            int at = s.Find(t, i),
+            int at = s.FindBytes(t, i),
                 end = at < 0 ? s.L : at + t.L;
             var line = s.Sub(i, end);
             yield return chomp ? line.Sub(0, ChompLen(line, sep)) : line;

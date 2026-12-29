@@ -33,15 +33,33 @@ readonly struct RxText
             return new(s.B, s.L, s.Ascii);
         if (s.L < 64)
             return Convert(s);
-        // a program that looks for one match after another comes with the same text each time, and to compare it is fast
-        if (last != null && last.TryGetTarget(out var known) && known.Enc == s.Enc && known.Bytes.AsSpan().SequenceEqual(s.Sp))
-            return known.Text;
+        // a program that looks for one match after another comes with the same text each time, mostly in the same buffer
+        bool shares = s.TryShare(); // from now on, who changes bytes takes another buffer
+        if (last != null && last.TryGetTarget(out var known) && known.Enc == s.Enc && known.Length == s.L)
+        {
+            if (shares && known.Bytes == s.B)
+                return known.Text;
+            if (known.Bytes.AsSpan(0, s.L).SequenceEqual(s.Sp))
+            {
+                if (shares)
+                    known.Bytes = s.B;
+                return known.Text;
+            }
+        }
         var text = Convert(s);
-        last = new(new(s.Enc, s.Sp.ToArray(), text));
+        last = new(new(s.Enc, text) { Bytes = shares ? s.B : s.Sp.ToArray(), Length = s.L });
         return text;
     }
 
-    sealed record Converted(REnc Enc, byte[] Bytes, RxText Text);
+    sealed class Converted(REnc enc, RxText text)
+    {
+        public readonly REnc Enc = enc;
+        public readonly RxText Text = text;
+
+        /// <summary>Nobody changes those up to Length.</summary>
+        public byte[] Bytes;
+        public int Length;
+    }
 
     [ThreadStatic]
     static WeakReference<Converted> last;

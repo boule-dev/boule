@@ -44,6 +44,15 @@ public sealed class RString : RShared
             flags &= unchecked((byte)~IsInC);
     }
 
+    /// <summary>Share, or false if the bytes may still change where they are.</summary>
+    internal bool TryShare()
+    {
+        if ((flags & IsLoose) != 0 || Locked)
+            return false;
+        Shared = true;
+        return true;
+    }
+
     byte encoding,
         flags;
     bool shared;
@@ -52,7 +61,18 @@ public sealed class RString : RShared
         IsHeld = 2,
         IsLocked = 4,
         IsInC = 8,
-        IsEnded = 16;
+        IsEnded = 16,
+        IsLoose = 32;
+
+    /// <summary>
+    /// The bytes can change without this object noticing: native code has had the address of this buffer at some time, and may have kept it, or this only
+    /// shows for a moment what another String has.
+    /// </summary>
+    RString Loosely()
+    {
+        flags |= IsLoose;
+        return this;
+    }
 
     /// <summary>Made from a .NET string, which is why it is frozen. Only for the error message.</summary>
     internal bool FromNet
@@ -226,6 +246,7 @@ public sealed class RString : RShared
         if (known < 0)
             return new(Class, b, l, e, 0, seen);
         var now = new RString(Class, b, l, e, known, seen);
+        now.flags |= (byte)(flags & IsLoose);
         if (count)
             now.Chars();
         else if ((known & 3) == 0)
@@ -305,7 +326,7 @@ public sealed class RString : RShared
             var (b, l, e, known) = (B, L, encoding, facts);
             if (!Unchanged(seen))
                 continue;
-            var now = new RString(Class, b, l, e, known, seen);
+            var now = new RString(Class, b, l, e, known, seen).Loosely();
             T found;
             try
             {
@@ -543,7 +564,7 @@ public sealed class RString : RShared
     {
         B = b;
         Shared = false;
-        flags &= unchecked((byte)~(IsInC | IsEnded));
+        flags &= unchecked((byte)~(IsInC | IsEnded | IsLoose));
     }
 
     /// <summary>Forgets what is known about the contents, because the bytes have changed.</summary>
@@ -722,6 +743,138 @@ public sealed class RString : RShared
         return TakeFrom(change(this));
     }
 
+    /// <summary>
+    /// Replaces a part, whose place a function looks up, or does nothing if it returns null. Like Update, but the rest of the bytes stays where it is
+    /// if nobody else refers to them, so that small changes of a long string are fast.
+    /// </summary>
+    /// <param name="find">Returns where the part begins, its length, and what comes there, or null for nothing. The part consists of whole characters</param>
+    /// <param name="plain">As for Update</param>
+    internal bool UpdatePart(Func<RString, (int At, int Length, RString By)?> find, bool plain = true)
+    {
+        if (!RT.Threads)
+        {
+            if (find(this) is not var (at, length, by))
+                return false;
+            var e = by == null ? Enc : REnc.Need(this, by);
+            Splice(at, length, by, e, facts);
+            return true;
+        }
+        var wait = new Patience();
+        for (int tries = 0; ; tries++)
+        {
+            if (tries == 10 && plain)
+                using (HoldToChange())
+                {
+                    var held = new RString(Class, B, L, encoding, facts, 0).Loosely();
+                    if (find(held) is not var (at, length, by))
+                        return false;
+                    Splice(at, length, by, by == null ? Enc : REnc.Need(held, by), held.facts);
+                    return true;
+                }
+            // Unlike with Settled, nobody has to leave the bytes alone, this method neither, if what is read here is thrown away after a change
+            RString now;
+            if (!plain || InC || Locked || !IsStable(out int seen))
+                now = Settled;
+            else
+            {
+                now = new RString(Class, B, L, encoding, facts, seen).Loosely();
+                if (!Unchanged(seen))
+                {
+                    wait.Once(this);
+                    continue;
+                }
+            }
+            (int At, int Length, RString By)? found;
+            REnc need = null;
+            try
+            {
+                found = find(now);
+                if (found?.By is { } by)
+                    need = REnc.Need(now, by);
+            }
+            catch when (plain && HasChangedSince(now))
+            {
+                wait.Once(this);
+                continue;
+            }
+            if (found == null ? !HasChangedSince(now) : TryHoldSince(now))
+            {
+                if (found is var (at, length, by))
+                    try
+                    {
+                        LeaveToC();
+                        Splice(at, length, by, need ?? now.Enc, now.facts);
+                    }
+                    finally
+                    {
+                        Release(now.VersionOfOrigin + 2);
+                    }
+                wait.Done(this);
+                return found != null;
+            }
+            wait.Once(this);
+        }
+    }
+
+    /// <summary>Puts a string, or nothing for null, in the place of a part that consists of whole characters. Only the holder calls this.</summary>
+    /// <param name="known">The facts about the present contents</param>
+    void Splice(int at, int length, RString by, REnc e, int known)
+    {
+        // to_int of an index could have made it shorter
+        at = Math.Min(at, L);
+        length = Math.Min(length, L - at);
+        var bytes = by == null ? default : by.Sp;
+        var all = B;
+        int then = checked(L - length + bytes.Length);
+        int facts = FactsAfter(all.AsSpan(at, length), by, e, known);
+        if (Shared || then > all.Length)
+        {
+            // the first change after others got the bytes needs no room for more, which would be wasted if they always do
+            var made = new byte[Shared || then <= 2 * Short ? then : (int)Math.Min(Math.Max(then, all.Length * 2L), Array.MaxLength)];
+            all.AsSpan(0, at).CopyTo(made);
+            bytes.CopyTo(made.AsSpan(at));
+            all.AsSpan(at + length, L - at - length).CopyTo(made.AsSpan(at + bytes.Length));
+            TakeBuffer(made);
+        }
+        else
+        {
+            if (by?.B == all)
+                bytes = bytes.ToArray();
+            if (length != bytes.Length)
+            {
+                all.AsSpan(at + length, L - at - length).CopyTo(all.AsSpan(at + bytes.Length));
+                ForgetEnd();
+            }
+            bytes.CopyTo(all.AsSpan(at));
+        }
+        L = then;
+        Enc = e; // forgets the facts
+        this.facts = facts;
+    }
+
+    /// <summary>What is certain about the contents after Splice, without reading all of them.</summary>
+    int FactsAfter(ReadOnlySpan<byte> old, RString by, REnc e, int known)
+    {
+        if (L <= Short)
+            return 0; // reading them again is as fast
+        if (by is { L: 0 })
+            by = null; // its encoding does not matter
+        int range = known & 3;
+        if (range is not (1 or 2) || by != null && !by.Valid || NumberOf(e) != encoding)
+            return 0;
+        bool ascii = by == null || by.Ascii;
+        if (range == 1)
+            return ascii ? 1 : 0;
+        // it could have lost its last character that is not ASCII
+        if (!e.AsciiCompatible || !System.Text.Ascii.IsValid(old))
+            return ascii ? 0 : 2;
+        int chars = (known & ~Untouched) >>> 2; // plus 1
+        if (chars <= 1)
+            return 2;
+        chars += (by == null ? 0 : by.Chars()) - old.Length;
+        return chars < Untouched >> 2 ? chars << 2 | 2 : 2;
+    }
+
     /// <summary>Takes over the contents of a new string, or returns false for null. Only the holder calls this, or a program with one thread.</summary>
     internal bool TakeFrom(RString made)
     {
@@ -794,6 +947,17 @@ public sealed class RString : RShared
             Extend(length);
     }
 
+    /// <summary>Makes it so long, with zeros or by removing bytes, and appends some.</summary>
+    internal void Resume(int length, ReadOnlySpan<byte> bytes)
+    {
+        using (HoldToChange())
+        {
+            if (length != L)
+                Extend(length);
+            Put(bytes);
+        }
+    }
+
     /// <summary>Puts bytes at a position, over others or behind them, with zeros in between if it is beyond the end.</summary>
     public void Overwrite(int at, ReadOnlySpan<byte> bytes)
     {
@@ -848,8 +1012,7 @@ public sealed class RString : RShared
         if (!zero)
             B.AsSpan(n, zeros).Clear();
         L = n;
-        if (!Frozen)
-            flags |= IsInC | IsEnded;
+        flags |= Frozen ? IsLoose : (byte)(IsInC | IsEnded | IsLoose);
         return B;
     }
 
@@ -922,7 +1085,7 @@ public sealed class RString : RShared
         var now = Settled;
         if (now == this)
             Share();
-        return new(RT.CString, now.B, now.L, now.encoding, now.facts, 0);
+        return new(RT.CString, now.B, now.L, now.encoding, now.facts, 0) { flags = (byte)(now.flags & IsLoose) };
     }
 
     /// <summary>Lets only an IO::Buffer change it.</summary>
@@ -1118,8 +1281,11 @@ public sealed class RString : RShared
 
     public RString New(byte[] b) => new(b) { encoding = encoding };
 
-    /// <summary>First position at or after from where t occurs on a character boundary, or -1.</summary>
-    public int Find(RString t, int from)
+    /// <summary>First position at or after from where t occurs on a character boundary, or -1. As in CRuby, a broken string is found nowhere.</summary>
+    public int Find(RString t, int from) => t.Valid ? FindBytes(t, from) : -1;
+
+    /// <summary>Find, also for a broken string.</summary>
+    internal int FindBytes(RString t, int from)
     {
         while (from <= L)
         {
@@ -1137,6 +1303,8 @@ public sealed class RString : RShared
     /// <summary>Last position at or before from where t occurs on a character boundary, or -1.</summary>
     public int FindLast(RString t, int from)
     {
+        if (!t.Valid)
+            return -1;
         for (int i = Math.Min(from, L - t.L); i >= 0; i--)
         {
             i = B.AsSpan(0, i + t.L).LastIndexOf(t.Sp);

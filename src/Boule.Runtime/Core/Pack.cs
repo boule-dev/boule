@@ -103,12 +103,14 @@ public static partial class RT
         var fs = ToStr(a[0]);
         var o = new MemoryStream();
         RString buffer = null;
+        int had = 0,
+            kept = 0; // so much of the buffer stays before what is in o
         if (opt != null && opt.Try(RSymbol.Get("buffer"), out var bv) && !bv.IsNil)
         {
             buffer =
                 bv.O as RString ?? throw Err(CTypeError, $"buffer must be String, not {Named(bv)}");
             Fz(buffer);
-            o.Write(buffer.Sp);
+            kept = had = buffer.L;
         }
         int next = 0;
         var enc = REnc.Ascii;
@@ -119,6 +121,11 @@ public static partial class RT
             src.TryGet(next++, out var v) ? v : throw Err(CArgumentError, "too few arguments");
         Value NextText() =>
             Next() is var v && buffer != null && v.O == buffer ? throw Err(CArgumentError, "cannot pack buffer object into itself") : v;
+        void ShortenTo(long length)
+        {
+            kept = (int)Math.Min(kept, length);
+            o.SetLength(length - kept);
+        }
         foreach (var d in Directives(fs, true))
         {
             // the result is UTF-8 when it starts with U, US-ASCII for the text formats, binary otherwise
@@ -244,13 +251,17 @@ public static partial class RT
                 case 'X':
                 {
                     int n = d.Star ? 0 : d.Count;
-                    if (n > o.Length)
+                    if (n > kept + o.Length)
                         throw Err(CArgumentError, "X outside of string");
-                    o.SetLength(o.Length - n);
+                    ShortenTo(kept + o.Length - n);
                     break;
                 }
                 case '@':
-                    o.SetLength(d.Star ? 0 : (buffer?.L ?? 0) * 0 + d.Count);
+                    int end = d.Star ? 0 : d.Count;
+                    if (end < kept)
+                        ShortenTo(end);
+                    else
+                        o.SetLength(end - kept);
                     o.Position = o.Length;
                     break;
                 case 'p' or 'P':
@@ -273,17 +284,23 @@ public static partial class RT
                 {
                     int n = d.Star ? src.Count - next : d.Count;
                     Span<byte> t = stackalloc byte[8];
+                    if (d.Size is > 0 and var size)
+                    {
+                        bool big = d.BigEndian;
+                        for (; n > 0; n--)
+                        {
+                            var v = Next();
+                            ulong x = v.O == null ? (ulong)v.N : (ulong)(PackInt(v) & ulong.MaxValue);
+                            if (big)
+                                BinaryPrimitives.WriteUInt64BigEndian(t, x << 64 - 8 * size);
+                            else
+                                BinaryPrimitives.WriteUInt64LittleEndian(t, x);
+                            o.Write(t[..size]);
+                        }
+                        break;
+                    }
                     for (; n > 0; n--)
                     {
-                        if (d.Size > 0)
-                        {
-                            var v = PackInt(Next());
-                            ulong x = (ulong)(v & ulong.MaxValue);
-                            for (int k = 0; k < d.Size; k++)
-                                t[d.BigEndian ? d.Size - 1 - k : k] = (byte)(x >> 8 * k);
-                            o.Write(t[..d.Size]);
-                            continue;
-                        }
                         double fl = PackFloat(Next());
                         switch (d.C)
                         {
@@ -309,14 +326,19 @@ public static partial class RT
                 }
             }
         }
-        var r = o.ToArray();
         if (buffer != null)
         {
-            buffer.Set(r);
+            var added = o.GetBuffer().AsSpan(0, (int)o.Length);
+            if (kept == had)
+                buffer.Append(added);
+            else
+                buffer.Resume(kept, added);
+            if (enc != REnc.Binary && enc != buffer.Enc)
+                buffer.Relabel(enc);
             pointers?.BelongTo(buffer);
             return buffer;
         }
-        var packed = new RString(r) { Enc = enc };
+        var packed = new RString(o.ToArray()) { Enc = enc };
         pointers?.BelongTo(packed);
         return packed;
     }
