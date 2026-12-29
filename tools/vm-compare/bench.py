@@ -36,7 +36,7 @@ def run(e, suite, name, secs, bench, repo, lib):
     return r
 if __name__ == "__main__":
     a = argparse.ArgumentParser(); a.add_argument("engines"); a.add_argument("out"); a.add_argument("--bench", required=True); a.add_argument("--repo", required=True); a.add_argument("--lib", default="")
-    a.add_argument("--suite", default="."); a.add_argument("--name", default="."); a.add_argument("--engine", default="."); a.add_argument("--seconds", type=float, default=8); a.add_argument("--rounds", type=int, default=1)
+    a.add_argument("--suite", default="."); a.add_argument("--name", default="."); a.add_argument("--engine", default="."); a.add_argument("--seconds", type=float, default=8); a.add_argument("--rounds", type=int, default=1); a.add_argument("--programs", type=float, default=3, help="how many times --seconds for ruby-bench")
     o = a.parse_args(); E = json.load(open(o.engines)); bench, repo = pathlib.Path(o.bench).resolve(), pathlib.Path(o.repo).resolve()
     done = {(d["engine"], d["suite"], d["name"], d["round"]) for d in map(json.loads, open(o.out))} if os.path.exists(o.out) else set()
     for r in range(o.rounds):
@@ -44,7 +44,7 @@ if __name__ == "__main__":
             if not re.search(o.suite, suite) or not re.search(o.name, name): continue
             for k, e in E.items():
                 if not re.search(o.engine, k) or (k, suite, name, r) in done: continue
-                secs = o.seconds * e.get("seconds", 1) * (3 if suite == "ruby-bench" else 1)
+                secs = o.seconds * e.get("seconds", 1) * (o.programs if suite == "ruby-bench" else 1)
                 d = dict(engine=k, suite=suite, name=name, round=r, load=os.getloadavg()[0], **run(e, suite, name, secs, bench, repo, o.lib))
                 open(o.out, "a").write(json.dumps(d) + "\n")
                 print(f"{suite:12}{name:20}{k:16}", f"steady {d['steady']:10.3f} ms  best {d['best']:10.3f}  first {d['first']:10.3f}  warm {d['warm']:5.1f}s  rss {d['rss_mb']:.0f}" if "steady" in d else "FAILED " + d["error"][-150:].replace("\n", " / "), flush=True)
