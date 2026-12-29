@@ -1,0 +1,5 @@
+Invoice
+3 apples     1.50
+2 pears      1.50
+total        3.00
+Made with invoice.erb and prices.yml.

@@ -125,6 +125,8 @@ static class Program
             case "build-prelude" when args.Length == 2: // used by Boule.Cli.csproj
                 Bootstrap.Boot();
                 return BuildFile(Bootstrap.PreludeSource, FrameInfo.Prelude, args[1], false);
+            case "build-files" when args.Length == 3: // used by Boule.targets
+                return BuildFiles(args[1], File.ReadAllLines(args[2]));
             case "gem" or "bundle": // those of CRuby
                 return RunCommand([Path.Combine(AppContext.BaseDirectory, "rubygems", "bin", args[0]), .. args[1..]]);
             case "build-rubylib" when args.Length is 3 or 4: // the same
@@ -303,6 +305,16 @@ static class Program
         var directory = Path.GetRelativePath(".", program.Output);
         Console.WriteLine($"The program is in {directory}. Start it with {string.Join(" or ", program.Launchers.Select(l => Path.Combine(directory, l)))}");
         return 0;
+    }
+
+    /// <param name="files">For each file two lines: where it is, and its path in the program.</param>
+    static int BuildFiles(string output, string[] files)
+    {
+        // each project that the program refers to brings some of them, too
+        var all = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        foreach (var pair in files.Where(l => l != "").Chunk(2))
+            all[pair[1].Replace('\\', '/')] = pair[0];
+        return FilePacker.Write(output, all, Console.Error) ? 0 : 1;
     }
 
     static int BuildLibrary(string[] args)

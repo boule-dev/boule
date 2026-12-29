@@ -197,9 +197,9 @@ sealed class RubyLibrary
         {
             var context = AssemblyLoadContext.GetLoadContext(assembly) ?? AssemblyLoadContext.Default;
             if (Bootstrap.TryLoad(context, PackedGems.Decompress(il), out _) is { } code)
-                return SavedUnit.WithSource(code, () => (File.ReadAllBytes(path), 1));
+                return SavedUnit.WithSource(code, () => (RT.ReadFile(path), 1));
         }
-        return RT.Host.CompileFile(File.ReadAllBytes(path), path);
+        return RT.Host.CompileFile(RT.ReadFile(path), path);
     }
 
     long? SourceSize(string file)

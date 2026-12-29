@@ -1223,6 +1223,11 @@ The files are also known to `PackedFiles`, by the same paths, with their directo
 nothing gets slower for files that are there, and `Dir` and `Glob` add its names to those on the disk. What asks the system without these methods does not see the files. A packed file is opened as a
 copy of its source, in memory on Linux (`memfd_create`) and as a temporary file elsewhere, deleted before the source is written to it, because an `IO` needs a descriptor. `--no-file-list` (`ListPackedFiles` in a project) leaves it out.
 
+A program published with `PublishSingleFile` has its other files there as well. .NET only puts assemblies into such a file, so `boule build-files` (`FilePacker.cs`) makes one of all the rest, the standard
+library, data files, gems and Boule's native libraries: `boule.files.dll`, with a list and the compressed files as resources. `ProgramFiles.Open` adds them to `PackedFiles` before anything else runs, since
+`prelude.rb` and libprism are among them. So the runtime reads files that may belong to Boule or a gem with `RT.ReadFile` and `RT.IsFile`, not with .NET's `File`. The system can only load a native library,
+or a C extension that is machine code, by a path: `ProgramFiles.Loadable` gives one, on Linux `/proc/self/fd/N` of a file in memory that stays open, elsewhere that of a copy in the user's directory for gems.
+
 Gems of a Gemfile are resources too: the compiled Ruby files, each compressed, and one archive of all files (`GemPacker`, `PackedGems`). The archive is unpacked once, into a
 directory named after its hash, and the compiled files are registered in `RT.Packed` under their paths there, so `Dir` and `File` find what `require` runs. Compiled code
 cannot know that directory. It calls its file `/_gems/<assembly>/<gem>/...`, and `PackedGems.Locate` translates that wherever the runtime gets a file name from

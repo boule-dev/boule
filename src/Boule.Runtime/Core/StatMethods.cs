@@ -107,6 +107,8 @@ public static partial class RT
         OperatingSystem.IsWindows()
         || FileStatus.Of(path) is { Error: 0, More: { } more } status && more.User == NativeFile.geteuid() && (!alone || (status.Mode & 0x12) == 0);
 
+    internal static bool IsOfRoot(string path) => FileStatus.Of(path) is { Error: 0, More.User: 0 };
+
     static bool IsInGroup(uint group)
     {
         if (group == NativeFile.getgid() || group == NativeFile.getegid())

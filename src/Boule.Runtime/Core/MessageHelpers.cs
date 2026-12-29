@@ -23,7 +23,7 @@ public static partial class RT
     /// <summary>Which of them the program is to have: did_you_mean and so on.</summary>
     public static void UseMessageHelpers(Predicate<string> wanted)
     {
-        awaitedHelpers = [.. messageHelpers.Where(h => wanted(h.Library.Split('/')[0]) && File.Exists(InLibrary(h.Library + ".rb")))];
+        awaitedHelpers = [.. messageHelpers.Where(h => wanted(h.Library.Split('/')[0]) && IsFile(InLibrary(h.Library + ".rb")))];
         foreach (var (constant, library) in awaitedHelpers)
             CObject.K[constant] = new Autoload(library);
     }

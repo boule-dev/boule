@@ -40,7 +40,7 @@ unsafe class Extension : ExtensionCode
 
     static nint Function(Type exports, string name)
     {
-        var m = exports.GetMethod(name) ?? throw new BadImageFormatException($"{exports.Assembly.Location} has no {name}");
+        var m = exports.GetMethod(name) ?? throw new BadImageFormatException($"{exports.Assembly.GetName().Name} has no {name}");
         return m.MethodHandle.GetFunctionPointer();
     }
 
@@ -89,11 +89,14 @@ unsafe class Extension : ExtensionCode
         }
     }
 
+    /// <summary>The file may only be in the program.</summary>
+    internal static Stream Read(string file) => File.Exists(file) || PackedFiles.Read(file) is not { } bytes ? File.OpenRead(file) : new MemoryStream(bytes);
+
     static Extension Open(string file, string name)
     {
         LoadNeeded(file);
         RT.AfterChdir ??= ChangeDirectory;
-        var exports = new Context(file).LoadFromAssemblyPath(file).GetExportedTypes().FirstOrDefault(t => t.Name == "Exports")
+        var exports = new Context(file).Load(file).GetExportedTypes().FirstOrDefault(t => t.Name == "Exports")
             ?? throw new BadImageFormatException("it is no extension for Boule");
         return new Extension(exports, name);
     }
@@ -125,7 +128,7 @@ unsafe class Extension : ExtensionCode
     /// <summary>Each of them is followed by its length, and all by their number and a mark.</summary>
     static void LoadNeeded(string file)
     {
-        using var f = File.OpenRead(file);
+        using var f = Read(file);
         using var reader = new BinaryReader(f);
         long end = f.Length - 16;
         if (end < 0)
@@ -179,8 +182,10 @@ unsafe class Extension : ExtensionCode
             if (Loaded(name.Name) is { } loaded)
                 return loaded;
             var beside = Path.Combine(directory, name.Name + ".dll");
-            return File.Exists(beside) ? Default.LoadFromAssemblyPath(beside) : null;
+            return File.Exists(beside) ? Default.LoadFromAssemblyPath(beside) : PackedFiles.Read(beside) is { } bytes ? Default.LoadFromStream(new MemoryStream(bytes)) : null;
         }
+
+        internal Assembly Load(string path) => File.Exists(path) ? LoadFromAssemblyPath(path) : LoadFromStream(Read(path));
     }
 
     internal override void Call(nint function, nint at) => Data(function, at);

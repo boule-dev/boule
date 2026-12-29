@@ -77,7 +77,7 @@ public static class PackedGems
     static string FindBeside(string assembly)
     {
         var place = Path.Combine(BaseDirectory, BesideProgram);
-        return Directory.Exists(place) ? place
+        return Directory.Exists(place) || PackedFiles.Find(place) != null ? place
             : throw new DirectoryNotFoundException($"{assembly}.dll needs the directory {place} with its gems. Copy the whole directory that the build made, not only some files");
     }
 
@@ -146,6 +146,15 @@ public static class PackedGems
         return output.ToArray();
     }
 
+    /// <param name="length">What comes out of it.</param>
+    internal static byte[] Decompress(Stream from, int length)
+    {
+        using var all = new BrotliStream(from, CompressionMode.Decompress);
+        var bytes = new byte[length];
+        all.ReadExactly(bytes);
+        return bytes;
+    }
+
     public static MemoryStream Decompress(Stream from)
     {
         using var all = new BrotliStream(from, CompressionMode.Decompress);
@@ -155,6 +164,11 @@ public static class PackedGems
         return output;
     }
 
+    /// <summary>Writes a file to where unpacked gems are, for those who can only use one on the disk.</summary>
+    /// <param name="key">Names the content.</param>
+    internal static string UnpackOne(string file, string key, byte[] bytes) =>
+        Path.Combine(Unpack($"{Path.GetFileNameWithoutExtension(file)}-{key}", () => new MemoryStream(Pack([(file, bytes)]))), file);
+
     static string Unpack(string name, Func<Stream> files)
     {
         var parent = Environment.GetEnvironmentVariable("BOULE_GEM_DIRECTORY");
@@ -162,6 +176,8 @@ public static class PackedGems
         {
             var data = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify);
             parent = data == "" ? null : Path.Combine(data, "boule", "gems");
+            if (parent != null && !IsSafe(parent, name))
+                parent = null;
         }
         if (parent != null)
         {
@@ -199,6 +215,20 @@ public static class PackedGems
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         };
         return temporary;
+    }
+
+    /// <summary>
+    /// Whether nobody else can have put something there. With sudo, HOME can still be that of the user, whose files root must not load. What root has
+    /// unpacked is fine for all, as in a container that is made by root.
+    /// </summary>
+    static bool IsSafe(string parent, string name)
+    {
+        var place = Path.Combine(parent, name);
+        if (Directory.Exists(place) && !RT.IsOwn(place) && !RT.IsOfRoot(place))
+            return false;
+        while (parent != null && !Directory.Exists(parent))
+            parent = Path.GetDirectoryName(parent);
+        return parent != null && (RT.IsOwn(parent) || RT.IsOfRoot(parent));
     }
 
     static void Write(string directory, Func<Stream> files)

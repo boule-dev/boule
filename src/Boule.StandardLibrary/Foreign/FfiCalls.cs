@@ -920,6 +920,8 @@ static unsafe partial class Ffi
     static nint OpenLibrary(Value name, int flags)
     {
         string text = name.IsNil ? null : ToStr(name).ToString();
+        if (text != null && Path.IsPathRooted(text))
+            text = ProgramFiles.Loadable(text);
         string problem;
         nint handle;
         if (OperatingSystem.IsWindows())

@@ -149,7 +149,7 @@ public sealed class Compiler
     public static string[] VariablesAt(string file, int node, bool ofProgram) =>
         VariablesAt(
             ofProgram && main.Source != null ? Loader.Parse(main.Source, file, encoding: main.Encoding, wrap: main.Wrap, known: true)
-                : System.IO.File.Exists(file) ? Loader.Parse(System.IO.File.ReadAllBytes(file), file, known: true) // also a program that runs from a DLL
+                : RT.IsFile(file) ? Loader.Parse(RT.ReadFile(file), file, known: true) // also a program that runs from a DLL
                 : null,
             node,
             []
@@ -7826,7 +7826,7 @@ public sealed class CompilerHost : ICompilerHost
 
     public IEnumerable<int> StatementsOf(string file)
     {
-        var plan = CoveragePlan.Of(Loader.Parse(File.ReadAllBytes(file), file), 1);
+        var plan = CoveragePlan.Of(Loader.Parse(RT.ReadFile(file), file), 1);
         return plan.Lines.Values.Concat(plan.Never).Distinct();
     }
 

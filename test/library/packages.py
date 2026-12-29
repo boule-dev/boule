@@ -98,8 +98,10 @@ FILES = {
     'when "gems" then p Gem::Specification.map(&:name).include?("other"), (begin; gem "other"; rescue LoadError; $!.class; end)\n'
     'when "exit" then exit 3\nwhen "raise" then raise "boom"\nwhen "abort" then abort "stop"\n'
     'when "thread" then Thread.new { exit 4 }.join\nwhen "deep" then def f(n) = n == 0 ? 0 : 1 + f(n - 1); p f(9_000)\n'
-    'when "term" then trap("TERM") { exit 9 }; Process.kill(:TERM, $$); sleep 5\nend\n__END__\nsome data\n',
+    'when "term" then trap("TERM") { exit 9 }; Process.kill(:TERM, $$); sleep 5\n'
+    'when "parts" then print(*Dir[File.expand_path("../parts/*", __dir__)].sort.map { File.read(it) })\nend\n__END__\nsome data\n',
     "tool/texts/note.txt": "a note\n",
+    **{f"tool/parts/{x}": f"{x}\n" for x in ("a.dll", "b.exe", "c.pdb", "d.deps.json", "e.runtimeconfig.json")},
     "installed_gems/specifications/other-1.0.gemspec": 'Gem::Specification.new do |s|\n  s.name = "other"\n  s.version = "1.0"\nend\n',
     "installed_gems/gems/other-1.0/lib/other.rb": "",
     "tool/lib/twice.rb": "TWICE = 1\n",
@@ -340,6 +342,37 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
         check("  and it runs", r.stdout + r.stderr == 'a note\n["note.txt"]\nbye nil\n', r.stdout + r.stderr)
     else:
         print("skip boule build: artifacts/dist is missing, see README.md")
+    # and as a single file, which is copied to another place under another name
+    alone = ["--use-current-runtime", "--self-contained", "false", "-p:PublishSingleFile=true", "-p:PublishReadyToRun=false"]
+    write("tool/Tool.rbproj", FILES["tool/Tool.rbproj"].replace('"bin/tool" />', '"bin/tool" Launcher="tool" />').replace('"shown/**;vendor/**"', '"shown/**;vendor/**" ExcludeFromSingleFile="true"')
+        .replace("</Project>", '<ItemGroup><Content Include="parts/**" CopyToOutputDirectory="PreserveNewest" /></ItemGroup></Project>'))
+    code, output = dotnet("publish", "tool", "-o", "alone", *alone)
+    left = sorted(f.relative_to(root / "alone").as_posix() for f in (root / "alone").rglob("*") if f.is_file())
+    one = "tool.exe" if os.name == "nt" else "tool"
+    check("  as a single file, without what is to stay outside", code == 0 and left == ["shown/public.key", one, "vendor/boule.txt"], f"{output}{left}")
+    if code == 0:
+        (root / "elsewhere").mkdir()
+        # it writes nothing, so it needs neither a home directory nor one for temporary files
+        nowhere = {**env, "HOME": "/nonexistent", "TMPDIR": "/nonexistent", "GEM_HOME": str(root / "installed_gems")}
+        program = shutil.copy(root / "alone" / one, root / "elsewhere" / one.replace("tool", "renamed"))
+        # Boule takes its own libraries, not these
+        for library in ("libprism.so", "librbs.so", "libprism.dylib", "librbs.dylib", "prism.dll", "rbs.dll"):
+            write(f"elsewhere/{library}", "not a library")
+        for argument, out in [
+            ("files", 'a note\n["note.txt"]\nbye nil\n'),
+            ("facts", '["facts"]\ntrue\ntrue\n[:local]\n"some data\\n"\n"main"\n["soup"]\n"hello from greet.rb"\n9\ncannot load such file -- nosuch\nbye nil\n'),
+            ("bundler", '"/Gemfile"\n"/vendor/boule/gems/gems/dishes-1.2.0"\nbye nil\n'),
+            ("gems", "false\nGem::MissingSpecError\nbye nil\n"),
+            ("parts", "a.dll\nb.exe\nc.pdb\nd.deps.json\ne.runtimeconfig.json\nbye nil\n"),
+        ]:
+            r = subprocess.run([program, argument], cwd="/", env=nowhere, capture_output=True, text=True)
+            check(f"    {argument}", r.stdout + r.stderr == out, r.stdout + r.stderr)
+        write("elsewhere/texts/note.txt", "another note\n")
+        (root / "elsewhere/bin").mkdir()  # or the system would not find bin/../texts
+        r = subprocess.run([program, "files"], cwd="/", env=nowhere, capture_output=True, text=True)
+        check("    a file on the disk comes first", r.stdout + r.stderr == 'another note\n["note.txt"]\nbye nil\n', r.stdout + r.stderr)
+    write("tool/Tool.rbproj", FILES["tool/Tool.rbproj"])
+    dotnet("restore", "tool")
     shutil.rmtree(root / "tool/dishes/data")
     write("tool/dishes/dishes.gemspec", FILES["tool/dishes/dishes.gemspec"].replace(', "data/soup.txt"', ''))
     code, output = dotnet("build", "tool", "--no-restore", "--no-incremental")
@@ -373,6 +406,9 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
         check(f"  dotnet run -p:RubyEntry={entry}", expected in output, output)
     code, output = dotnet("publish", "many", "--no-restore", "-o", "many/out")
     check("  published", code == 0 and all((root / "many/out" / x).exists() for x in ("bin/one", "bin/two", "more/3")) or os.name == "nt", output)
+    code, output = dotnet("publish", "many", "-o", "many/alone", *alone)
+    check("  but not as a single file", code != 0 and "A program in a single file can only have one RubyEntry, not bin/one, bin/two.rb, lib/three.rb" in output, output)
+    dotnet("restore", "many")
     write("many/Many.rbproj", FILES["many/Many.rbproj"].replace(' Exclude="bin/*.sh"', ""))
     code, output = dotnet("build", "many", "--no-restore")
     check("  a shell script is none", code != 0 and "three.sh(1,1): error BOULE0001: this is not a Ruby program. Leave it out" in output, output)

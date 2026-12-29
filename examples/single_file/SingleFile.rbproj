@@ -1,0 +1,19 @@
+<!-- outside this repository, once the packages exist: <Project Sdk="Boule.Sdk/0.1.0-preview.1"> and no imports -->
+<!--
+  dotnet publish -r linux-x64 -o out      makes one file, out/invoice, which needs neither Ruby nor .NET
+  out/invoice
+-->
+<Project>
+  <Import Project="../../eng/Ruby.props" />
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <PublishSingleFile>true</PublishSingleFile>
+    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
+  </PropertyGroup>
+  <ItemGroup>
+    <RubyEntry Include="invoice.rb" />
+    <!-- these are inside, too. With ExcludeFromSingleFile="true" they would stay next to the program -->
+    <Content Include="data/**" />
+  </ItemGroup>
+  <Import Project="../../src/Boule.Sdk/Sdk/Sdk.targets" />
+</Project>
