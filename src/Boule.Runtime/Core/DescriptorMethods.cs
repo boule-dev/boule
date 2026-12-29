@@ -152,11 +152,45 @@ public static partial class RT
         return io;
     }
 
+    const int InvalidArgument = 22; // EINVAL
+
+    /// <summary>What CRuby makes of fcntl on Windows. Programs that are started only get the standard streams, so nothing else can be left to them.</summary>
+    static Value ControlOnWindows(IoFile file, int command, Value argument)
+    {
+        const int duplicate = 0, // F_DUPFD
+            getDescriptorFlags = 1,
+            setDescriptorFlags = 2,
+            setFlags = 4;
+        long number = !Truthy(argument) ? 0 : argument.O == TrueO ? 1 : ToLong(argument);
+        int Asked(int asked) => WithHandle(file, handle => WindowsCalls.Control(handle.Number, asked, (nint)number));
+        int result = -1,
+            error = InvalidArgument;
+        switch (command)
+        {
+            case duplicate:
+                // the system takes the lowest number that is free
+                var low = new List<int>();
+                while ((result = Asked(SystemCalls.WindowsDuplicate)) >= 0 && result < number)
+                    low.Add(result);
+                error = Marshal.GetLastPInvokeError();
+                foreach (int other in low)
+                    WindowsCalls.Close(other);
+                break;
+            case setDescriptorFlags when (number & 1) == 0:
+                throw NotHere("fcntl");
+            case setDescriptorFlags:
+                return 0L;
+            case getDescriptorFlags or setFlags:
+                result = Asked(command);
+                error = Marshal.GetLastPInvokeError();
+                break;
+        }
+        return result >= 0 ? (long)result : throw SystemError(error, file.Path == null ? "" : "@ finish_narg - " + file.Path);
+    }
+
     /// <summary>fcntl and ioctl: the argument is a number, or a string that the system reads and changes.</summary>
     static unsafe Value Control(IoFile file, Value argument, int room, Func<Descriptor, nint, int> call)
     {
-        if (OperatingSystem.IsWindows())
-            throw NotHere("fcntl");
         int Checked(int result) => result >= 0 ? result
             : throw SystemError(Marshal.GetLastPInvokeError(), file.Path == null ? "" : "@ finish_narg - " + file.Path);
         if (TryStrItself(argument) is not { } text)
@@ -220,10 +254,14 @@ public static partial class RT
         {
             int command = ToInt(a[0]);
             const int room = 256;
+            if (OperatingSystem.IsWindows())
+                return ControlOnWindows(OpenFileOf(s), command, a.Length > 1 ? a[1] : Nil);
             return Control(OpenFileOf(s), a.Length > 1 ? a[1] : Nil, room, (handle, argument) => UnixControl(handle, command, argument));
         });
         DA(io, "ioctl", 1, 2, (s, b, a) =>
         {
+            if (OperatingSystem.IsWindows()) // as in CRuby
+                throw SystemError(InvalidArgument, OpenFileOf(s).Path is { } path ? "@ finish_narg - " + path : "");
             nuint request = (nuint)(uint)(ToLong(a[0]) & uint.MaxValue);
             const int usual = 256;
             // the number says how many bytes the system wants, if it is a new one

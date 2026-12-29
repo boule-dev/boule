@@ -5,7 +5,7 @@ module Fcntl
   F_DUPFD = 0
   F_GETFD = 1
   F_SETFD = 2
-  F_GETFL = 3
+  F_GETFL = 3 unless RUBY_PLATFORM.include?("mingw")
   F_SETFL = 4
   FD_CLOEXEC = 1
 
@@ -53,5 +53,5 @@ module Fcntl
     O_APPEND = 0x400
     O_NONBLOCK = 0x800
   end
-  O_NDELAY = O_NONBLOCK
+  O_NDELAY = O_NONBLOCK unless RUBY_PLATFORM.include?("mingw")
 end
