@@ -5,6 +5,14 @@ module Boule
       attr_accessor :device # for IO.console
 
       def opened = (device unless device&.closed?)
+
+      def open(io_class)
+        console = io_class.for_fd(IO.sysopen("/dev/tty", IO::RDWR), "r+", path: "/dev/tty")
+        console.sync = true
+        console
+      rescue SystemCallError
+        nil
+      end
     end
   end
   Primitive.load_library "Console"
@@ -77,62 +85,64 @@ class IO
     __set_winsize(size[0], size[1], size[2], size[3])
   end
 
-  # Asks the terminal, which answers with what looks like input
-  def cursor
-    answer = __with_mode(->(mode) { mode.raw! }) do
-      write("\e[6n")
-      flush
-      next unless getbyte == 0x1b && getbyte == 0x5b
-      numbers = [0]
-      while byte = getbyte
-        case byte
-        when 0x30..0x39 then numbers[-1] = numbers[-1] * 10 + byte - 0x30
-        when 0x3b then numbers << 0
-        else break numbers if byte == 0x52
-          break
-        end
-      end
-    end
-    answer.map { |n| n - 1 } if answer&.size == 2
-  end
-
   def cursor=(position)
     position = Primitive.ary(position)
     raise ArgumentError, "expected 2D coordinate" unless position.size == 2
     goto(*position)
   end
 
-  def goto(line, column)
-    write("\e[#{__position(line)};#{__position(column)}H")
-    self
-  end
-
-  def goto_column(column)
-    write("\e[#{__position(column)}G")
-    self
-  end
-
-  def cursor_up(lines) = __move(-__distance(lines), "B", "A")
-  def cursor_down(lines) = __move(__distance(lines), "B", "A")
-  def cursor_left(columns) = __move(-__distance(columns), "C", "D")
-  def cursor_right(columns) = __move(__distance(columns), "C", "D")
-
-  def scroll_forward(lines) = __scroll(__distance(lines))
-  def scroll_backward(lines) = __scroll(-__distance(lines))
-
-  def erase_line(mode)
-    write("\e[#{__erase_mode(mode, 2, "line")}K")
-    self
-  end
-
-  def erase_screen(mode)
-    write("\e[#{__erase_mode(mode, 3, "screen")}J")
-    self
-  end
-
   def clear_screen
     erase_screen(2)
     goto(0, 0)
+  end
+
+  unless RUBY_PLATFORM.include?("mingw") # where Console.cs has these
+    # Asks the terminal, which answers with what looks like input
+    def cursor
+      answer = __with_mode(->(mode) { mode.raw! }) do
+        write("\e[6n")
+        flush
+        next unless getbyte == 0x1b && getbyte == 0x5b
+        numbers = [0]
+        while byte = getbyte
+          case byte
+          when 0x30..0x39 then numbers[-1] = numbers[-1] * 10 + byte - 0x30
+          when 0x3b then numbers << 0
+          else break numbers if byte == 0x52
+            break
+          end
+        end
+      end
+      answer.map { |n| n - 1 } if answer&.size == 2
+    end
+
+    def goto(line, column)
+      write("\e[#{__position(line)};#{__position(column)}H")
+      self
+    end
+
+    def goto_column(column)
+      write("\e[#{__position(column)}G")
+      self
+    end
+
+    def cursor_up(lines) = __move(-__distance(lines), "B", "A")
+    def cursor_down(lines) = __move(__distance(lines), "B", "A")
+    def cursor_left(columns) = __move(-__distance(columns), "C", "D")
+    def cursor_right(columns) = __move(__distance(columns), "C", "D")
+
+    def scroll_forward(lines) = __scroll(__distance(lines))
+    def scroll_backward(lines) = __scroll(-__distance(lines))
+
+    def erase_line(mode)
+      write("\e[#{__erase_mode(mode, 2, "line")}K")
+      self
+    end
+
+    def erase_screen(mode)
+      write("\e[#{__erase_mode(mode, 3, "screen")}J")
+      self
+    end
   end
 
   # ---- the terminal of the program
@@ -146,14 +156,7 @@ class IO
       return Boule::OwnConsole.device = nil
     end
     unless console
-      number =
-        begin
-          IO.sysopen("/dev/tty", RDWR)
-        rescue SystemCallError
-          return
-        end
-      console = Boule::OwnConsole.device = (equal?(IO) ? File : self).for_fd(number, "r+", path: "/dev/tty")
-      console.sync = true
+      console = Boule::OwnConsole.device = Boule::OwnConsole.open(equal?(IO) ? File : self) or return
     end
     none ? console : console.__send__(name, *args, **options)
   end
@@ -206,6 +209,8 @@ class IO
 
   private :__console_mode, :__set_console_mode, :__two_descriptors?, :__set_winsize, :__position, :__distance
 end
+
+require "boule/windows_console" if RUBY_PLATFORM.include?("mingw")
 
 if !Object.autoload?(:Gem) && defined?(Gem) || !Primitive.packed_gems.empty?
   gem = Gem.loaded_specs["io-console"]

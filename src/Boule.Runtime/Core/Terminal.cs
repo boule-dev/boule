@@ -4,7 +4,8 @@ using System.Runtime.InteropServices;
 namespace Boule.Runtime;
 
 /// <summary>
-/// The modes and the size of a terminal, from the C library. A call that fails returns the error number, and 0 stands for success. Not for Windows.
+/// The modes and the size of a terminal, from the C library, and on Windows the modes of a console. A call that fails returns the error number, and
+/// 0 stands for success.
 /// </summary>
 static unsafe class Terminal
 {
@@ -54,6 +55,13 @@ static unsafe class Terminal
         {
             get => this[3];
             set => this[3] = value;
+        }
+
+        /// <summary>All there is on Windows: the flags of WindowsConsole.</summary>
+        public uint Console
+        {
+            get => (uint)this[0];
+            set => this[0] = value;
         }
 
         /// <summary>With how many bytes a call of read returns, if there are no lines.</summary>
@@ -107,6 +115,12 @@ static unsafe class Terminal
     public static int Get(int file, out Mode mode)
     {
         mode = default;
+        if (OperatingSystem.IsWindows())
+        {
+            int failed = WindowsConsole.GetMode(WindowsCalls.HandleOf(file), out uint console);
+            mode.Console = console;
+            return failed;
+        }
         fixed (Mode* at = &mode)
             return Result(UnixGet(file, at));
     }
@@ -115,6 +129,8 @@ static unsafe class Terminal
     {
         const int now = 0, // TCSANOW
             interrupted = 4; // EINTR
+        if (OperatingSystem.IsWindows())
+            return WindowsConsole.SetMode(WindowsCalls.HandleOf(file), mode.Console);
         int error;
         do
             error = Result(UnixSet(file, now, &mode));

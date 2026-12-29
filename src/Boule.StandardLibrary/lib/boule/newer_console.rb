@@ -59,3 +59,5 @@ class IO
     alias_method :isatty, :tty?
   end)
 end
+
+require "boule/newer_windows_console" if RUBY_PLATFORM.include?("mingw")

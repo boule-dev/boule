@@ -244,6 +244,22 @@ public static partial class RT
         return file;
     }
 
+    /// <summary>On Windows, an IO that reads what is typed and writes to the screen. nil if the program has no console.</summary>
+    internal static Value OpenConsole(RClass c)
+    {
+        int input = WindowsCalls.Open("CONIN$", ReadWrite),
+            screen = input < 0 ? -1 : WindowsCalls.Open("CONOUT$", ReadWrite);
+        if (screen < 0)
+        {
+            if (input >= 0)
+                WindowsCalls.Close(input);
+            return Nil;
+        }
+        var file = new IoFile(new UnixStream(new(input, true), FileAccess.Read), new UnixStream(new(screen, true), FileAccess.Write), "con$") { Sync = true };
+        file.EndLinesWith(LineEnds.Returns);
+        return new IoObj(c, file);
+    }
+
     static void CopyIo(IoObj copy, IoObj from)
     {
         var file = OpenFileOf(from);

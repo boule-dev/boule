@@ -1,5 +1,6 @@
-# Runs ruby/spec (language, core and library) on Windows, with Boule and with CRuby for Windows. It uses five machines for up to four minutes, so it is
-# not part of the tests of each pull request: it runs on main once a week, and when somebody starts it under Actions > windows-spec > Run workflow.
+# Runs ruby/spec (language, core and library) and the tests of io/console on Windows, with Boule and with CRuby for Windows. It uses six machines for up
+# to four minutes, so it is not part of the tests of each pull request: it runs on main once a week, and when somebody starts it under Actions >
+# windows-spec > Run workflow.
 # Failures of ruby/spec are only listed. The job does not fail because of them.
 name: windows-spec
 
@@ -90,3 +91,29 @@ jobs:
           RUBY: artifacts/cruby/rubyinstaller-4.0.10-1-x64/bin/ruby.exe --disable-gems
           DIRECTORIES: ${{ inputs.directories || 'language core library' }}
         run: python test/spec/run.py --spec artifacts/ruby-spec --part ${{ matrix.part }}/4 -v --match . $DIRECTORIES
+
+  console:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: boule-win-x64
+          path: artifacts/dist
+      - name: Get CRuby 4.0.10
+        shell: bash
+        run: |
+          curl -fsSL -o ruby.7z https://github.com/oneclick/rubyinstaller2/releases/download/RubyInstaller-4.0.10-1/rubyinstaller-4.0.10-1-x64.7z
+          echo "0d8f693bb4027378d2c92c285c0bb405f9825623bfbf2caad0d52acabbd4978c  ruby.7z" | sha256sum -c
+          7z x -y -oartifacts/cruby ruby.7z > /dev/null
+      - name: Run the tests of io/console
+        shell: bash
+        env:
+          PYTHONUTF8: 1
+          BOULE: artifacts/dist/boule.exe run
+          RUBY: artifacts/cruby/rubyinstaller-4.0.10-1-x64/bin/ruby.exe --disable-gems
+        run: python test/console/windows.py
