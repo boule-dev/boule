@@ -32,6 +32,9 @@ public class RBasic
     /// <summary>For what a type has to know about its objects. It is there anyway, so a type with little needs no field, which would take 8 bytes more.</summary>
     private protected byte Small;
 
+    /// <summary>0 if neither is set. They are next to each other in Word.</summary>
+    private protected ushort FrozenAndSmall => Unsafe.As<bool, ushort>(ref Frozen);
+
     /// <summary>
     /// The number is the lower 47 bits and the next one is KnownShareable, as on all processors that Boule runs on. Other threads may freeze the
     /// object at any time, so write the word only with CompareExchange.
@@ -3319,6 +3322,8 @@ public static partial class RT
     public static void AsetFix(Value a, Value i, Value v)
     {
         var r = Unsafe.As<RArray>(a.O);
+        if (r.TrySetAtOnce(i.N, v))
+            return;
         if (r.Frozen)
             Fz(r);
         r.Set(i.N, v);
@@ -3598,7 +3603,7 @@ public static partial class RT
 
     [CompiledCode(1)]
     public static Value ArrMid(RArray a, int from, int post) =>
-        new RArray(a.Part(from, Math.Max(0, a.Count - post - from)) ?? []);
+        a.Slice(Place.Count(from, Math.Max(0, a.Count - post - from))) ?? new RArray();
 
     [CompiledCode(1)]
     public static Value ArrPost(RArray a, int lefts, int k, int post) =>

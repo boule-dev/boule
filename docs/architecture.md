@@ -500,7 +500,14 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
 
 - An `RArray` can begin inside its .NET array: `shift` only moves the start, and `unshift` leaves room in front for more, so queues take the same time
   however long they are. There is no field for it, which would make every array larger and slower to read. Such an array says `size` 0 and has start and
-  count in the free place `items[0]`. Reading it takes a slower path. Inside `RArray`, `start` and `count` are right for both kinds.
+  count in the free place `items[0]`. Reading it takes a slower path. Inside `RArray`, `start` and `count` are right for all kinds.
+- `a[i..]`, `drop`, `first(n)`, `dup`, `replace` and the like do not copy 64 elements or more (`TryShare`): both arrays then have the same .NET array, and whichever changes first takes a
+  copy (`Own`; `pop` and `shift` only make a part smaller). An array that starts at the first element is as fast to read as any other. Another one is a part (`IsPart`): `items` has start and count,
+  and the `Whole`. Finding an element there takes 3 ns longer, so the part gets a copy once a program has read an eighth as many elements as it has.
+  - A part has to have at least half of the elements, or it is copied: otherwise a program that changes an array and takes a small part of it in turns would copy all of it each time. It also
+    has to be at least a quarter of the .NET array, also when `pop` or `shift` make it smaller, so it keeps at most four times its size in memory.
+  - Code in `RArray` that changes elements calls `Own` first, within `Hold`, and looks at `items`, `start` and `count` only after that. Code that only reads uses `Where` or `Live`.
+  - With several threads, taking a part sets `IsShared` without `Hold`, then looks at the version. A thread that changes the array takes hold first and looks at `IsShared` then, so one of the two notices the other.
 - Methods without a block are C# (`src/Boule.Runtime/Core`), methods with one are Ruby (`prelude.rb`). Helpers that only the
   prelude uses start with two underscores, and `Primitive` holds its conversions and checks.
 - Calls in `prelude.rb` find the methods that Boule comes with, because in CRuby such methods are C and call each other directly.
