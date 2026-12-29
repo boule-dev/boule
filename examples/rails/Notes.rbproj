@@ -20,7 +20,7 @@
     <!-- Ruby files are compiled into the program, and Rails still finds them by their names. All others that it needs are listed here -->
     <Content Include="app/**;config/**;public/**;config.ru;Rakefile" Exclude="**/*.rb;**/*.key;**/.env*" />
     <RubyCompile Remove="try.rb" />
-    <!-- one of its RBS types is wrong -->
+    <!-- one of its RBS types is wrong. Only 0.1.0-preview.1 needs this line, later versions know the right type -->
     <RbsUncheckedGem Include="zeitwerk" />
   </ItemGroup>
 </Project>

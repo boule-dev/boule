@@ -12,6 +12,7 @@ sealed partial class RbsComments
     readonly byte[] source;
     readonly int[] lineStarts;
     readonly Dictionary<int, Comment> comments = new(); // by line
+    readonly Func<string, string, string> correct;
 
     /// <param name="Offset">Of the #.</param>
     /// <param name="Text">Without the #.</param>
@@ -19,8 +20,10 @@ sealed partial class RbsComments
     readonly record struct Comment(int Offset, int Column, string Text, bool Trailing);
 
     /// <param name="found">Where the comments are, from the Loader.</param>
-    public RbsComments(byte[] source, List<(int Start, int Length)> found)
+    /// <param name="correct">Gets the name of a method and an annotation above it, and returns what counts in its place. See WrongTypes.</param>
+    public RbsComments(byte[] source, List<(int Start, int Length)> found, Func<string, string, string> correct = null)
     {
+        this.correct = correct;
         this.source = source;
         var starts = new List<int> { 0 };
         for (int i = 0; i < source.Length; i++)
@@ -82,7 +85,8 @@ sealed partial class RbsComments
                     break;
                 whole.Append('\n').Append(more);
             }
-            if (Parse(whole.ToString(), start, false) is { } node)
+            var annotation = correct != null && definition is DefNode def ? correct(def.name, whole.ToString()) : whole.ToString();
+            if (Parse(annotation, start, false) is { } node)
                 all.Add((node, start));
         }
         return all;

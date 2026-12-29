@@ -112,7 +112,8 @@ public unsafe partial class Loader
                 source,
                 comments,
                 // who uses a gem cannot do anything about it
-                (at, text) => root.HasWarned |= !known && RT.WarnOfSource($"{file}:{at + line - 1}", text, onlyVerbose: GemDirectories.IsInstalled(file))
+                (at, text) => root.HasWarned |= !known && RT.WarnOfSource($"{file}:{at + line - 1}", text, onlyVerbose: GemDirectories.IsInstalled(file)),
+                correct: WrongTypes.CorrectionsIn(file)
             );
         return root;
     }

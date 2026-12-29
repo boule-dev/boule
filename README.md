@@ -38,7 +38,7 @@ Ruby projects (`.rbproj`) use the package `Boule.Sdk`, see [docs/interop.md](doc
 
 ### Good to know first
 
-- **Rails** 8.1 needs `RUBYOPT=--no-rbs-checks=zeitwerk`, because a type in `zeitwerk` 2.8 is wrong and Boule [checks such types](docs/rbs.md). Its start is much slower than in CRuby. More in [docs/gems.md](docs/gems.md#concurrent-ruby-and-rails).
+- **Rails** 8.1 works, but its start is much slower than in CRuby. Version 0.1.0-preview.1 needs `RUBYOPT=--no-rbs-checks=zeitwerk` for it, because a type in `zeitwerk` is wrong and Boule [checks such types](docs/rbs.md); later ones do not. More in [docs/gems.md](docs/gems.md#concurrent-ruby-and-rails).
 - **The gem `debug`** can be installed but not loaded, as it needs parts of CRuby itself. `pry` works, and so do [.NET debuggers](#debug).
 - **There is no `fork`**: .NET does not allow it. Use `spawn` or `Thread`; servers such as Puma run with threads instead of workers.
 - **Gems with C code** are compiled when they are installed, so far only on Linux, and not all of them work: [docs/gems.md](docs/gems.md#c-extensions).

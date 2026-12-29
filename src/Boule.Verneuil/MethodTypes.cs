@@ -23,9 +23,17 @@ sealed class MethodTypes
     /// <summary>Reads the comments of a file and gives each def its types.</summary>
     /// <param name="names">Replaces the name of a class in a type, given the modules around the def, the outermost first.</param>
     /// <param name="warn">Gets what is wrong with a type, which is then not checked, and its line.</param>
-    public static void Attach(ProgramNode program, byte[] source, List<(int, int)> found, Action<int, string> warn, Func<string, IReadOnlyList<Node>, string> names = null)
+    /// <param name="correct">Replaces types that are known to be wrong, see WrongTypes.</param>
+    public static void Attach(
+        ProgramNode program,
+        byte[] source,
+        List<(int, int)> found,
+        Action<int, string> warn,
+        Func<string, IReadOnlyList<Node>, string> names = null,
+        Func<string, string, string> correct = null
+    )
     {
-        var comments = new RbsComments(source, found);
+        var comments = new RbsComments(source, found, correct);
         var parameters = comments.TypeParameters();
         var around = new List<Node>();
         Visit(program);
