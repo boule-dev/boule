@@ -1,50 +1,58 @@
-// SIGUSR1 on macOS. .NET sends it to its own threads there to stop them for the garbage collector, so its handler has to stay. What other
-// processes send is told apart by the sender, which a handler in .NET does not see, and goes to a pipe.
+// SIGUSR1 on macOS. .NET sends it to its own threads there to stop them for the garbage collector, so a handler of .NET has to stay, and it cannot
+// tell which ones are for the program: macOS notes the sender of a signal once for the whole process, so if several come at the same time, a handler
+// sees none, or a wrong one. But .NET uses pthread_kill, and a kqueue only counts what is sent to the process.
 
 #ifdef __APPLE__
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
+#include <sys/event.h>
 #include <unistd.h>
 
-enum { by_default, ignore, catch };
-
-static struct sigaction before;
-static int ends[2] = { -1, -1 };
-static volatile sig_atomic_t reaction;
+static struct sigaction of_net;
 
 static void arrived(int signal, siginfo_t *info, void *context) {
-    // 0: the system does not always know the sender if several signals come at once. .NET takes these for its own as well
-    if (info == NULL || info->si_pid == getpid() || info->si_pid == 0) {
-        if (before.sa_flags & SA_SIGINFO) before.sa_sigaction(signal, info, context);
-        else if (before.sa_handler != SIG_DFL && before.sa_handler != SIG_IGN) before.sa_handler(signal);
-        return;
-    }
-    int saved = errno;
-    if (reaction == catch) {
-        write(ends[1], "!", 1);
-    } else if (reaction == by_default) {
-        struct sigaction ends_it = { .sa_handler = SIG_DFL };
-        sigaction(signal, &ends_it, NULL);
-        kill(getpid(), signal);
-    }
-    errno = saved;
+    // One of .NET's own can look like one of another process. .NET would ignore it, not send another one and wait for the thread forever. One too many
+    // does no harm
+    if (info != NULL) info->si_pid = getpid();
+    if (of_net.sa_flags & SA_SIGINFO) of_net.sa_sigaction(signal, info, context);
+    else if (of_net.sa_handler != SIG_DFL && of_net.sa_handler != SIG_IGN) of_net.sa_handler(signal);
 }
 
-// Not for several threads at once. Returns the descriptor to read a byte from for each signal, or -1 and errno.
-int boule_react_to_usr1(int how) {
-    reaction = how;
-    if (ends[0] >= 0) return ends[0];
-    int made[2];
-    if (pipe(made) != 0) return -1;
-    for (int i = 0; i < 2; i++) fcntl(made[i], F_SETFD, FD_CLOEXEC);
-    fcntl(made[1], F_SETFL, O_NONBLOCK); // a handler must not wait
-    ends[1] = made[1];
-    if (sigaction(SIGUSR1, NULL, &before) != 0) return -1;
-    struct sigaction now = before;
-    now.sa_sigaction = arrived;
-    now.sa_flags |= SA_SIGINFO | SA_RESTART;
-    if (sigaction(SIGUSR1, &now, NULL) != 0) return -1;
-    return ends[0] = made[0];
+// From now on SIGUSR1 does nothing by itself. Returns the kqueue that counts it, or -1 and errno. Not for several threads at once.
+int boule_watch_usr1(void) {
+    static int queue = -1;
+    if (queue >= 0) return queue;
+    int made = kqueue();
+    if (made < 0) return -1;
+    fcntl(made, F_SETFD, FD_CLOEXEC);
+    struct kevent event;
+    EV_SET(&event, SIGUSR1, EVFILT_SIGNAL, EV_ADD, 0, 0, NULL);
+    if (kevent(made, &event, 1, NULL, 0, NULL) == 0 && sigaction(SIGUSR1, NULL, &of_net) == 0) {
+        struct sigaction now = of_net;
+        now.sa_sigaction = arrived;
+        now.sa_flags |= SA_SIGINFO | SA_RESTART;
+        if (sigaction(SIGUSR1, &now, NULL) == 0) return queue = made;
+    }
+    int error = errno;
+    close(made);
+    errno = error;
+    return -1;
+}
+
+// Waits until boule_new_usr1 has something to tell. Returns 0 if that is not possible.
+int boule_wait_for_usr1(int queue) {
+    struct pollfd file = { .fd = queue, .events = POLLIN };
+    int ready;
+    while ((ready = poll(&file, 1, -1)) < 0 && errno == EINTR) {}
+    return ready > 0 && !(file.revents & (POLLERR | POLLNVAL));
+}
+
+// How many have come since the last call
+int boule_new_usr1(int queue) {
+    struct kevent event;
+    struct timespec none = { 0, 0 };
+    return kevent(queue, NULL, 0, &event, 1, &none) == 1 && !(event.flags & EV_ERROR) ? (int)event.data : 0;
 }
 #endif

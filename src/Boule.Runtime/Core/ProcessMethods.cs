@@ -251,7 +251,6 @@ public static partial class RT
                     if (pid == Environment.ProcessId)
                         OuterProcess.SendsToSelf(signal);
                     Kill(signal, pid);
-                    Signals.SentToGroup(signal < 0 ? -signal : signal, signal < 0 ? -pid : pid);
                 }
             ThreadObj.CheckCurrent();
             return (long)a.Length - 1;

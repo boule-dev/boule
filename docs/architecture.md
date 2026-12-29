@@ -91,6 +91,9 @@ that twice. `IoFile` waits for input with its lock, and the handler may read fro
   reported those that came before (`Signals.Settle`), and looks at the interrupts once more. If there is one, it undoes what it has changed, lets the handler
   run and starts again. That is only for an `exec` in the main thread.
 - `Process.kill` with the own process does not go through the system if Ruby handles the signal, so the handler has run when it returns.
+- On macOS .NET stops its threads for the garbage collector with SIGUSR1. The sender in `siginfo_t` does not tell these from signals for the program: macOS keeps it once for the whole
+  process, so it is 0 or wrong if several signals come at once. But .NET uses `pthread_kill`, and a kqueue (`EVFILT_SIGNAL`) only counts what is sent to the process. So a thread waits for that one, and the handler
+  gives every SIGUSR1 to .NET (`eng/macos-signals.c`).
 - "IGNORE" is the system's `SIG_IGN`, which child processes inherit. .NET does not know of changes made with `sigaction`, so `Signals`
   puts back .NET's handler before it registers one.
 
