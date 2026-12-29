@@ -35,17 +35,9 @@ module Kernel
   def tap; yield self; self; end
   def then; return to_enum(:then) { 1 } unless block_given?; yield self; end
   alias yield_self then
-  def catch(tag = Object.new)
-    Primitive.enter_catch(tag) { |value| return value }
-    begin
-      yield tag
-    ensure
-      Primitive.leave_catch
-    end
-  end
   def throw(tag, value = nil)
-    leave = Primitive.find_catch(tag) or raise UncaughtThrowError.new(tag, value, "uncaught throw %p")
-    leave.call(value)
+    Primitive.throw_to(tag, value)
+    raise UncaughtThrowError.new(tag, value, "uncaught throw %p")
   end
   # a Chain has no `next`, so its methods without a block give an Enumerator over an Enumerator
   def to_enum(m = :each, *args, **kw, &size); Enumerator.__make(Enumerator::Chain === self ? Enumerator.__make(self, :each, [], {}, proc { self.size }) : self, Symbol === m ? m : Primitive.name(m), args, kw, size); end

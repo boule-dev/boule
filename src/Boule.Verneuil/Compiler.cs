@@ -6143,6 +6143,15 @@ sealed partial class Fn
         Arrivals(taker);
         g.MarkLabel(H);
         cx.Add(rty);
+        if (!A && !ThrowsErrors) // ExcVal would throw it
+        {
+            var error = g.DefineLabel();
+            L(ex);
+            R("IsThrow");
+            g.Emit(Brfalse, error);
+            GoOn(ex);
+            g.MarkLabel(error);
+        }
         var ev = T();
         L(ex);
         R("ExcVal");

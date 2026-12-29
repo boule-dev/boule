@@ -1580,18 +1580,8 @@ public static partial class RT
                 c.M[Str(a[i])].SameAs(c.M[Str(a[1])]);
             return Nil;
         });
-        // Kernel#catch calls enter_catch and, whatever happens, leave_catch; find_catch gives the block that leaves it
-        DA(prim, "enter_catch", 1, 1, (s, b, a) =>
-        {
-            Catches = new CatchFrame(a[0], b, Catches);
-            return Nil;
-        });
-        D0(prim, "leave_catch", s =>
-        {
-            Catches = Catches.Outer;
-            return Nil;
-        });
-        D1(prim, "find_catch", (s, a) => FindCatch(a));
+        // Kernel#throw: does not return if there is a catch for the tag
+        Def(prim, "throw_to", new ThrowToCatch());
         // classes of prelude.rb whose objects do not show their @__ variables in Kernel#inspect
         DN(prim, "hide_variables", (s, b, a) =>
         {
@@ -1658,6 +1648,7 @@ public static partial class RT
         Def(K, "send", new Send());
         Def(K, "public_send", new PublicSend());
         TakeCellOfCaller(K, "send", "public_send");
+        Def(K, "catch", new Catch());
         Def(K, "raise", new RaiseMethod());
         Also(K, "raise", "fail");
         D0(K, "class", s => ClassOf(s).Real());
