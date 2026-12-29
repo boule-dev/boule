@@ -1,0 +1,4 @@
+#!/usr/bin/env boule
+# The program of a gem that Boule comes with, or of a newer one that is installed
+require "rubygems"
+Gem.activate_and_load_bin_path("rake", "rake")

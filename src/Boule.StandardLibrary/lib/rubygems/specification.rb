@@ -217,8 +217,8 @@ class Gem::Specification
     # Reads a .gemspec. Nil, and a warning, if that is not possible.
     def load(file)
       return unless file && File.file?(file)
-      code = File.read(file, mode: "r:UTF-8:-")
-      spec = TOPLEVEL_BINDING.dup.eval(code, file)
+      # those that come with Boule are compiled
+      spec = file.start_with?(Primitive.bundled_gems + "/") ? Primitive.value_of_file(file) : TOPLEVEL_BINDING.dup.eval(File.read(file, mode: "r:UTF-8:-"), file)
       if Gem::Specification === spec
         spec.loaded_from = File.expand_path(file)
         spec
@@ -247,6 +247,15 @@ class Gem::Specification
     def latest_spec_for(name) = stubs_for(name).first
 
     def reset = @stubs = @names = nil
+
+    # Runs the block as if only the gems in this directory were installed.
+    def __only(place)
+      before = @stubs, @names
+      @stubs = (@only ||= {})[place] ||= installed([place])
+      yield
+    ensure
+      @stubs, @names = before
+    end
 
     # What the gems in use need, where there are several versions to choose from.
     def unresolved_deps = @unresolved_deps ||= {}
@@ -370,8 +379,13 @@ class Gem::Specification
       names.map { |n| __own(n) }.reject { |s| found.key?(s.full_name) }
     end
 
-    # by name, the newest version first, and those that work everywhere before those for this platform, which have C extensions
-    def sorted(specs) = specs.sort { |a, b| a.name == b.name ? [b.version, a.sort_obj[2]] <=> [a.version, b.sort_obj[2]] : a.name <=> b.name }
+    # by name, the newest version first, and those that work everywhere before those for this platform, which have C extensions. But a gem that comes with Boule
+    # goes before those of CRuby, also newer ones, which may need gems with extensions for CRuby: irb would load an rdoc that ends it.
+    def sorted(specs)
+      own = specs.filter_map { |s| s.name if s.base_dir == Primitive.bundled_gems }.to_h { |name| [name, true] }
+      last = ->(s) { own[s.name] && Gem.__for_cruby?(s.base_dir) ? 1 : 0 }
+      specs.sort { |a, b| a.name == b.name ? [last.(a), b.version, a.sort_obj[2]] <=> [last.(b), a.version, b.sort_obj[2]] : a.name <=> b.name }
+    end
 
     def read_stub(file)
       lines = File.open(file, "r:UTF-8") { |f| Array.new(3) { f.gets } }

@@ -1538,6 +1538,7 @@ public static partial class RT
             return Nil;
         });
         D0(prim, "packed_gems", s => PackedGems.Added());
+        D0(prim, "bundled_gems", s => new RString(BundledGems));
         D0(prim, "ignores_installed_gems", s => IgnoresInstalledGems);
         D0(prim, "program_directory", s => PackedGems.ProgramDirectory is { } d ? new RString(d) : Nil);
         DN(prim, "gem_in_use", (s, b, a) =>

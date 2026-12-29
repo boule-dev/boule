@@ -12,8 +12,9 @@ sealed class ProjectFile
 {
     const string UseDotnet = "`dotnet publish` of the .NET SDK can build this project";
 
-    // bin and obj are where .NET writes, and vendor/bundle is where Bundler installs gems for a single project. The same as in Boule.Sdk
-    static readonly string[] NotByDefault = ["vendor/bundle/**", "bin/**", "obj/**", "**/.*/**"];
+    // bin and obj are where .NET writes, vendor/bundle is where Bundler installs gems for a single project, and bundled/gems is in the directory of a program that was
+    // published. The same as in Boule.Sdk
+    static readonly string[] NotByDefault = ["vendor/bundle/**", "**/bundled/gems/**", "bin/**", "obj/**", "**/.*/**"];
 
     readonly string path;
     readonly string output; // relative to Root, with a slash, or null if it is somewhere else

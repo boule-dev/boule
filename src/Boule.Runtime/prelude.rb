@@ -158,6 +158,7 @@ class Binding
     require "irb"
     __send__(:irb, ...)
   end
+  alias irb irb # so that -w has no warning about that, as in CRuby
 end
 class Method
   def >>(other); to_proc >> other; end

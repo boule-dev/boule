@@ -10,7 +10,7 @@ public static partial class RT
 
     /// <summary>Whether a file of the gem has to see a RubyVM. Older versions ask for it in the second one, too.</summary>
     static bool IsPowerAssert(string file) =>
-        file.EndsWith("/power_assert.rb", StringComparison.Ordinal) && !IsInLibrary(file) && File.Exists(file[..^3] + "/context.rb")
+        file.EndsWith("/power_assert.rb", StringComparison.Ordinal) && !file.StartsWith(Library + "/", StringComparison.Ordinal) && IsFile(file[..^3] + "/context.rb")
         || HasPowerAssert && file.EndsWith("/power_assert/enable_tracepoint_events.rb", StringComparison.Ordinal);
 
     static void LoadPowerAssert(string file)

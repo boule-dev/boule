@@ -1,0 +1,6 @@
+Ruby: 800 per carat
+Sapphire: 450 per carat
+<stones><stone carat='1.5'>Ruby</stone><stone carat='2.0'>Sapphire</stone></stones>
+5
+[2, 3, 5, 7, 11, 13, 17, 19]
+csv-3.3.5

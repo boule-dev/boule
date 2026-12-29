@@ -6,7 +6,8 @@ The command `boule`: Ruby 4 on .NET, with RubyGems and Bundler. **This is a prev
 dotnet tool install --global Boule.Cli --prerelease
 boule -e 'puts RUBY_DESCRIPTION'
 boule app.rb                    # takes the options of CRuby's `ruby`
-boule gem install rake          # and all else that `gem` and `bundle` do
+boule irb                       # an interactive Ruby
+boule gem install sinatra       # and all else that `gem` and `bundle` do
 boule bundle install
 boule build app.rb -o app.dll
 ```

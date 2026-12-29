@@ -6,17 +6,31 @@ module Gem
   # Gems go to the user's directory, because they do not belong to one copy of Boule. CRuby has another one: a gem that Boule has installed
   # may lack the C extension that CRuby needs.
   def self.default_dir = user_dir
-  def self.default_path = [user_dir]
+  def self.default_path = [user_dir, Primitive.bundled_gems] # the second one has the gems that come with Boule, such as csv and irb
   def self.default_bindir = File.join(default_dir, "bin")
   def self.default_specifications_dir = File.join(RbConfig::CONFIG["rubylibprefix"], "specifications", "default")
 
-  # Boule does not come with RDoc, so most could not make documents.
+  # Making documents takes many times as long as installing, and few people read them there.
   def self.platform_defaults = { "install" => "--no-document", "update" => "--no-document" }
+
+  # CRuby loads the plugin of its RDoc with every command. That takes a while, so here RDoc only comes when there is something to do. The plugin of
+  # another version that is installed has been loaded before, and does it itself.
+  def self.boule_rdoc_plugin? = $LOADED_FEATURES.any? { |file| file.match?(%r{/rdoc-[^/]+/lib/rubygems_plugin\.rb\z}) }
+  done_installing do |installer, specs|
+    next if boule_rdoc_plugin? || Array(installer.document).empty?
+    require "rdoc/rubygems_hook"
+    ::RDoc::RubyGemsHook.generate(installer, specs)
+  end
+  pre_uninstall do |uninstaller|
+    next if boule_rdoc_plugin? || !File.directory?(uninstaller.spec.doc_dir)
+    require "rdoc/rubygems_hook"
+    ::RDoc::RubyGemsHook.remove(uninstaller)
+  end
 
   Specification.singleton_class.prepend(Module.new do
     # These files are compiled in advance. There are too many to compile them each time.
     def load(file)
-      return super unless file.is_a?(String) && file.start_with?(Gem.default_specifications_dir + "/")
+      return super unless file.is_a?(String) && file.start_with?(Gem.default_specifications_dir + "/", Primitive.bundled_gems + "/")
       @boule_defaults ||= {}
       @boule_defaults[file] ||= Primitive.value_of_file(file).tap { |spec| spec.loaded_from = file }
     end

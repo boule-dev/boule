@@ -22,6 +22,10 @@ FILES = {
     "hello/lib/hello.rb": "require 'json'\nmodule Hello\n  def self.to(name) = JSON.generate(hello: name)\nend\n",
     "hello/exe/hello": "#!/usr/bin/env ruby\nrequire 'hello'\nputs Hello.to(ARGV[0]), defined?(Bundler).inspect\n",
     "native/native.gemspec": GEMSPEC.format(name="native", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "shipped/Gemfile": "gem 'rake', '13.3.1'\ngem 'csv', '3.3.5'\n",
+    "shipped/Rakefile": "task(:default) { require 'csv'; begin; require 'matrix'; rescue LoadError => e; puts \"rake #{Rake::VERSION}, csv #{CSV::VERSION}, #{e.inspect}\"; end }\n",
+    "shipped/csv.gemspec": GEMSPEC.format(name="csv", version="99.0", more=""),
+    "shipped/lib/csv.rb": "class CSV\n  VERSION = '99.0'\nend\n",
     "native/lib/native.rb": "require 'native/native'\n",
     "native/ext/extconf.rb": "raise 'must not run'\n",
     # a gem for one platform, whose extension is built already, and one that asks for a newer version of a library that Boule has itself
@@ -679,6 +683,19 @@ end
 # Each has a directory, a command, its exit status, and parts of what it prints (or, after !, what it does not print), in any order.
 STEPS = [
     (".", "boule gem --version", 0, ["4.0."]),
+    # programs and libraries that Boule comes with, as CRuby does
+    (".", "printf 'require \"csv\"\\n\"a,b\".parse_csv\\nexit\\n' | boule irb -f", 0, ['\n["a", "b"]\n']),
+    (".", "PATH=/usr/bin:/bin:$(dirname $(command -v boule)); boule -S rake --version && boule -S rdoc --version && boule -S ri --version", 0, ["rake, version 13.3.1\n7.0.4\n"]),
+    ("shipped", "boule bundle install --local && boule bundle exec rake", 0, ["Bundle complete!", 'rake 13.3.1, csv 3.3.5, #<LoadError: cannot load such file -- matrix>']),
+    ("shipped", "boule -rbundler/setup -e 'require \"csv\"; p CSV.parse_line(\"1,2\")'", 0, ['["1", "2"]']),
+    ("shipped", "boule bundle exec irb", 1, ["irb is not currently included in the bundle"]),
+    ("shipped", "boule gem build csv.gemspec && boule gem install --local --document ri csv-99.0.gem && boule -S ri --no-pager CSV", 0, ["Installing ri documentation for csv-99.0", "Also found in:\n  gem csv-99.0"]),
+    (".", "boule gem uninstall csv --version 99.0 && test ! -e $HOME/.local/share/gem/boule/4.0.0/doc/csv-99.0/ri", 0, ["Successfully uninstalled csv-99.0"]),
+    (".", "boule gem list csv", 0, ["csv (3.3.5)"]),
+    (".", "GEM_HOME=$PWD GEM_PATH=$PWD boule -e 'require \"csv\"'", 1, ["cannot load such file -- csv"]), # as in CRuby
+    # a CRuby in PATH may have newer ones, which do not count, but a newer one for Boule does
+    ("shipped", "boule gem build csv.gemspec && GEM_HOME=$HOME/.local/share/gem/ruby/4.0.0 boule gem install --local csv-99.0.gem && boule -e 'require \"csv\"; p CSV::VERSION'", 0, ['"3.3.5"\n']),
+    ("shipped", "boule gem install --local csv-99.0.gem && boule -e 'require \"csv\"; p CSV::VERSION' && boule gem uninstall csv --version 99.0 && rm -r $HOME/.local/share/gem/ruby", 0, ['"99.0"\n']),
     (".", "boule gem env home", 0, ["/.local/share/gem/boule/4.0.0"]),
     ("hello", "boule gem build hello.gemspec", 0, ["File: hello-1.2.0.gem"]),
     ("native", "boule gem build native.gemspec", 0, ["File: native-0.1.0.gem"]),

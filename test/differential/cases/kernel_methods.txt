@@ -195,6 +195,13 @@ Dir.mktmpdir do |d|
   binding.irb(show_code: false)
 end
 
+### binding_irb_replaced
+# irb does this, and with -w that gives no warning
+$VERBOSE = true
+$stderr = $stdout
+class Binding; def irb = 1; end
+p binding.irb
+
 ### exception_equal_to_what_becomes_one
 require "delegate"
 e = SystemCallError.new(0)

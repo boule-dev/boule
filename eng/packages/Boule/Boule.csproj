@@ -17,8 +17,9 @@
     <ProjectReference Include="../../../src/Boule.Cli/Boule.Cli.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
     <None Include="$(Built)Boule.Hosting.dll;$(Built)Boule.Verneuil.dll;$(Built)Boule.Runtime.dll;$(Built)Boule.StandardLibrary.dll;$(Built)Boule.Loupe.dll;$(Built)Boule.CApi.dll" Pack="true" PackagePath="lib/$(TargetFramework)" />
     <None Include="$(MSBuildThisFileDirectory)../../../src/Boule.Hosting/bin/$(Configuration)/$(TargetFramework)/Boule.Hosting.xml" Pack="true" PackagePath="lib/$(TargetFramework)" />
-    <None Include="$(Built)prelude.rb;$(Built)boule.prelude.dll;$(Built)boule.rubylib.dll;$(Built)boule.syntax.dll" Pack="true" PackagePath="content" />
+    <None Include="$(Built)prelude.rb;$(Built)boule.prelude.dll;$(Built)boule.rubylib.dll;$(Built)boule.syntax.dll;$(Built)boule.bundled.dll" Pack="true" PackagePath="content" />
     <None Include="$(Built)rubylib/**/*.rb;$(Built)rubylib/**/*.conf" Pack="true" PackagePath="content/rubylib" />
+    <None Include="$(Built)bundled/**/*" Pack="true" PackagePath="content/bundled" />
     <None Include="build/Boule.targets" Pack="true" PackagePath="buildTransitive;build" />
     <None Include="$(Built)licenses/**/*" Pack="true" PackagePath="licenses" />
     <None Include="README.md" Pack="true" PackagePath="" />

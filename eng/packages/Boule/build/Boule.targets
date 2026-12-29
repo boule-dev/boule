@@ -2,7 +2,7 @@
   <!-- the runtime looks for these next to Boule.Runtime.dll -->
   <ItemGroup>
     <None
-      Include="$(MSBuildThisFileDirectory)../content/prelude.rb;$(MSBuildThisFileDirectory)../content/boule.prelude.dll;$(MSBuildThisFileDirectory)../content/boule.rubylib.dll;$(MSBuildThisFileDirectory)../content/boule.syntax.dll"
+      Include="$(MSBuildThisFileDirectory)../content/prelude.rb;$(MSBuildThisFileDirectory)../content/boule.prelude.dll;$(MSBuildThisFileDirectory)../content/boule.rubylib.dll;$(MSBuildThisFileDirectory)../content/boule.syntax.dll;$(MSBuildThisFileDirectory)../content/boule.bundled.dll"
       Link="%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest"
       Visible="false"
@@ -13,11 +13,17 @@
       CopyToOutputDirectory="PreserveNewest"
       Visible="false"
     />
+    <None
+      Include="$(MSBuildThisFileDirectory)../content/bundled/**/*"
+      Link="bundled/%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest"
+      Visible="false"
+    />
   </ItemGroup>
 
   <!--
     native code for the part of Boule that is written in Ruby, and for the standard library, when the program gets some, too. .NET only does that for assemblies of
-    packages, not for files like these. Not boule.syntax.dll: it would be 62 MB larger, and few programs need it. Not in a composite image, which is not for assemblies that
+    packages, not for files like these. Not boule.syntax.dll and boule.bundled.dll: they would be 62 and 156 MB larger, and few programs need them. Not in a composite image, which is not for assemblies that
     are loaded by their path. The metadata is only set here, after trimming, which would take away methods that only other Ruby code calls
   -->
   <PropertyGroup>
