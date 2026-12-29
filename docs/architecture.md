@@ -85,6 +85,8 @@ that twice. `IoFile` waits for input with its lock, and the handler may read fro
 - One gap is left, which CRuby has as well: an error that arrives while another one is on its way out can replace it, if the first one passes
   an `ensure` that runs code. `Timeout` has such an `ensure`. .NET needs longer to unwind (about 35 us, CRuby 7), so it happens more often here.
   It cannot be closed by holding errors back there, because `Timeout` relies on its error arriving before its block is left.
+- When a signal has raised its error, others that would raise one wait until a `rescue` takes it or the main thread waits for something, 100 ms at most (`HoldSignals`), and again from the start of each `at_exit` block. When
+  a terminal is closed, the shell sends a second signal some milliseconds after the first. Before the code of an `ensure` or `at_exit` is compiled, it would end that at its first line; CRuby is through by then.
 - `Process.kill` with the own process does not go through the system if Ruby handles the signal, so the handler has run when it returns.
 - "IGNORE" is the system's `SIG_IGN`, which child processes inherit. .NET does not know of changes made with `sigaction`, so `Signals`
   puts back .NET's handler before it registers one.

@@ -2985,13 +2985,10 @@ module Process::UID
     alias grant_privilege eid=
     def from_name(name); Process.__user(name); end
     def sid_available?; true; end
-    def re_exchangeable?; true; end
-    def change_privilege(id)
-      id = from_name(id) if id.is_a?(String)
-      Process::Sys.setresuid(id, id, id)
-      id
-    end
+    def re_exchangeable?; Process::Sys.respond_to?(:setresuid); end
+    def change_privilege(id) = Process.__change_uid(id)
     def re_exchange
+      raise NotImplementedError, "re_exchange() function is unimplemented on this machine" unless re_exchangeable?
       real, effective = rid, eid
       Process::Sys.setresuid(effective, real, real)
       real
@@ -3018,13 +3015,10 @@ module Process::GID
     alias grant_privilege eid=
     def from_name(name); Process.__group(name); end
     def sid_available?; true; end
-    def re_exchangeable?; true; end
-    def change_privilege(id)
-      id = from_name(id) if id.is_a?(String)
-      Process::Sys.setresgid(id, id, id)
-      id
-    end
+    def re_exchangeable?; Process::Sys.respond_to?(:setresuid); end
+    def change_privilege(id) = Process.__change_gid(id)
     def re_exchange
+      raise NotImplementedError, "re_exchange() function is unimplemented on this machine" unless re_exchangeable?
       real, effective = rid, eid
       Process::Sys.setresgid(effective, real, real)
       real

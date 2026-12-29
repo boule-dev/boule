@@ -23,6 +23,7 @@ public static partial class RT
         DA(CKernel, "exit!", 0, 1, (s, b, a) =>
         {
             int status = a.Length == 0 ? 1 : ExitStatus(a);
+            ThreadObj.Current.CheckSignals();
             // in an embedding program, Environment.Exit would come back for the blocks
             Interlocked.Exchange(ref ending, 1);
             Out.TryFlush();
@@ -133,6 +134,7 @@ public static partial class RT
         {
             SetMainStack(StackSize);
             status = program();
+            ThreadObj.Current.CheckSignals();
         }
         // under a debugger, let it see the error as unhandled, at the place it happened
         catch (Exception e) when (!System.Diagnostics.Debugger.IsAttached || IsExit(e))
@@ -282,6 +284,8 @@ public static partial class RT
                 if (!atExit.TryPop(out block))
                     return last;
             CurError = endedWith = last == null ? null : ErrorOf(last);
+            if (SignalOf(last) != null)
+                ThreadObj.Current.HoldSignals();
             try
             {
                 Un(block.CallN(block.Self, null, []));
