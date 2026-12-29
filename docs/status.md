@@ -1,13 +1,14 @@
 # Status
 
-Target: Ruby **4.0.10**. The numbers are from 2026-12-29 on linux-x64 (commit 096d1b5).
+Target: Ruby **4.0.10**. The numbers are from 2026-12-29 on linux-x64 (commit 096d1b5, ruby/spec 2884189).
 
 | | |
 |---|---|
 | ruby/spec, language | 2692 / 2692 (100%) |
-| ruby/spec, core | 22264 / 22302 (99.8%) |
-| ruby/spec, library | 5097 / 5107 (99.8%) |
+| ruby/spec, core | 22265 / 22302 (99.8%) |
+| ruby/spec, library | 5102 / 5112 (99.8%) |
 | speed after warming up, geometric mean | 1.47 times YJIT (20 benchmarks of the language), 1.45 times (47 of Strings, Arrays and Hashes) |
+| the same on linux-arm64 | 1.68 times YJIT (language), but 0.65 times for the 26 programs of ruby-bench; 1.26 times over all 114 benchmarks, [with JRuby and TruffleRuby](status/performance.md#compared-with-other-implementations) |
 | start of `puts 1` | 67 ms, 57 ms once compiled files are in the cache (`ruby` 39 ms, `ruby --disable-gems` 8 ms) |
 
 | Document | What it has |
@@ -18,7 +19,7 @@ Target: Ruby **4.0.10**. The numbers are from 2026-12-29 on linux-x64 (commit 09
 | [threads-and-io](status/threads-and-io.md) | gaps: Fibers and the Fiber scheduler, threads, Ractors, processes, signals, files, sockets |
 | [standard-library](status/standard-library.md) | what `require` finds, and gaps of single libraries such as `openssl` |
 | [platforms](status/platforms.md) | arm64, macOS, Windows |
-| [performance](status/performance.md) | benchmarks, start-up, what was tried and rejected |
+| [performance](status/performance.md) | benchmarks, other implementations of Ruby, start-up, what was tried and rejected |
 | [gems](gems.md) | installing gems, C extensions |
 | [interop](interop.md#not-yet) | what is missing between Ruby and .NET |
 

@@ -17,7 +17,9 @@ Part of the [status](../status.md) of Boule. Differences from CRuby 4.0.10.
 - In a DLL without its Ruby source (`EmbedRubySource` false, `boule build`) no string given to these methods sees local variables, and a `return` in it is a LocalJumpError; the build warns about each
   (BOULE0004)
 - Files using `eval` or `binding` cannot be saved to a DLL or cached. Those that give a string to `instance_eval`, `class_eval` or `module_eval` cannot be cached
-- `DATA` only exists for a program that runs from source, not from a DLL. It is a File if the program was read from a file, otherwise a StringIO
+- In a program made by `boule build`, `DATA` is a StringIO and has no `path`; for the DLL of a single file (`boule build x.rb`) it is a File as long as the source is still where it was. Without the
+  source (that DLL alone, or `EmbedRubySource` false) `DATA.pos` counts from the `__END__` line, and `rewind` goes there. `DATA.lineno` is 0 in a program from standard input, in CRuby the line
+- The DLL of a single file keeps the path that `boule build` got as its `__FILE__`, and `TOPLEVEL_BINDING` has no variables there
 - Refinements:
   - `Module.used_refinements` lists each one once, where CRuby repeats those of the scopes around
   - A Proc from `:name.to_proc` sees the refinements of the place that made it, in CRuby those of the place that calls it
