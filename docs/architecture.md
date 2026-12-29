@@ -414,7 +414,7 @@ and the same at the start and in a `finally` at the end of methods and blocks. I
 Not seen are the lines of other methods, and of blocks and class bodies of other files, that run already when a TracePoint is enabled, and of methods without a source or which import refinements (`SavedUnit.SeesRefinements`).
 
 - Code with probes has no loops in place of blocks and no small methods inside it. All variables of methods that were compiled again are in an `Env`, for `binding`.
-- A method with probes tells of its own `call` and `return`, so it needs no `TracedCode`.
+- A method with probes tells of its own `call` and `return`, so it needs no `TracedCode`. A block that `define_method` made a method of has both kinds of events (`TraceMethodStart`).
 - `Signature.Events` has the lines with events, for `target_line` and for the error when a target has none, and is null for code without probes.
 - Which statements have an event, and with which line, depends on the instructions that CRuby compiles, exactly as for `coverage`. So both ask `CoveragePlan`, see "Coverage".
 - A `target` is found again by the place in the source (`TraceTarget`), because the code with probes consists of other classes.
@@ -667,6 +667,22 @@ each assertion. That does not fit Boule: it has no `RubyVM`, operators have no e
 - `boule/power_assert.rb` puts a module in front of the gem's `Context`. While the block runs, the current Fiber has a `Recorder`, which keeps the values. The line is only parsed when somebody asks for the message.
   `invoke_yield` is compiled as a part of the gem's own file, so that test frameworks leave it out of backtraces.
 - A version whose `Context` is built in another way (before 3.0) is a LoadError, and `test-unit` then has its simpler `assert { }`. For a new version, compare the messages with those of CRuby.
+
+## The gem debug
+
+The gem's Ruby files are used as they are. What its C extension does comes from Boule (`lib/debug/debug.so.rb`, `lib/boule/debug_gem.rb`, `Core/Debugger.cs`), and its files get a private `RubyVM` and `ObjectSpace`:
+they are loaded with `load(file, module)`, so the rest of the program sees none.
+
+- `CodeSequence` stands in for `RubyVM::InstructionSequence`. Boule has no instructions; the gem only needs to know which methods, blocks and classes a file has, their lines with events and the names of variables.
+  `SourceParts` reads that from the syntax tree when the gem asks, so nothing is kept for it otherwise.
+- The gem needs `self`, the binding and the callee of every frame, and .NET's stack has none of them. Once the gem is loaded (`RT.HasDebugger`), files that belong neither to Boule nor to a gem are compiled with [probes](#lines-and-blocks),
+  which also keep a list of the frames of each Fiber (`EnterFrame`, `LeaveFrame`, `DebugFrame`). The other frames come from the backtrace, without variables.
+- `traced` then always has a flag for these frames, so call sites look methods up again, and methods that were compiled before get probes when they are called next. Without the gem nothing of this is in the code.
+- A method that contains `debugger` or `binding.break` has probes from the beginning (`MayStop`), because it is often running already when the gem is loaded. The code outside of methods has them, too, if it is anywhere in the file, so that `next` finds its way there. Other methods are as fast as before.
+- The gem compares `frame_depth` between events to know when `next` and `finish` are done. Only differences count, so it is the number of noted frames, plus those the gem's own code adds (`more_frames`).
+- For a breakpoint at a line, the gem looks through all code there is (`ObjectSpace.each_iseq`). `ObjectSpace.in_file` limits that to the file of the breakpoint, so no other file is parsed.
+- A `call` event has the line of the first statement of the body in the gem and in backtraces, not that of the `def`.
+- `test/debug_gem/run.py` compares sessions with CRuby word for word. For a new version of the gem, run its own tests (`test/console`), too.
 
 ## Gems of the standard library
 

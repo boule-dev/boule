@@ -1,0 +1,482 @@
+### step
+def double(x)
+  y = x * 2
+  y
+end
+
+[1, 2].each do |n|
+  a = double(n)
+  puts a
+end
+puts :end
+#> n
+#> s
+#> s
+#> bt
+#> info
+#> finish
+#> n
+#> n
+#> c
+### breakpoints
+class Cart
+  def initialize = @items = []
+
+  def add(name, price: 1)
+    @items << [name, price]
+    self
+  end
+
+  def self.of(*names)
+    names.each_with_object(new) { |n, cart| cart.add(n) }
+  end
+
+  def total
+    @items.sum { |_, price| price }
+  end
+end
+cart = Cart.of("tea", "milk")
+cart.add("coffee", price: 5)
+puts cart.total
+#> b 5 if: price == 5
+#> b Cart#total
+#> b Cart.of
+#> info breaks
+#> c
+#> p names
+#> c
+#> info locals
+#> up
+#> p cart.class
+#> del 0
+#> c
+#> bt
+#> c
+### nearest_line
+# comment
+class A
+
+  X = 1
+
+  def a(b = 1,
+        c = 2)
+
+    b + c
+  end
+  def empty
+  end
+end
+
+x = ->(y) { y }
+A.new.a; A.new.empty; x.(1)
+#> b 3
+#> b 6
+#> b 8
+#> b 11
+#> c
+#> c
+#> c
+#> c
+#> c
+#> c
+### class_body
+class D
+  class C1 < Object
+    CONST1 = 1
+    l1 = 10
+    @i1 = 100
+
+    def foo
+      :foo
+    end
+  end
+end
+D::C1.new.foo
+#> b 6
+#> b 8
+#> c
+#> info
+#> bt
+#> c
+#> info
+#> c
+### catch
+def risky(n)
+  raise ArgumentError, "odd" if n.odd?
+  n
+end
+risky(2)
+begin
+  risky(3)
+rescue => e
+  puts e.message
+end
+risky(4)
+#> catch ArgumentError if: n == 3
+#> b 11
+#> c
+#> p n
+#> bt
+#> c
+#> p e.message
+#> c
+### conditions_once
+def calc(x)
+  a = x + 1
+  b = a + 1
+  b
+end
+calc(1)
+calc(2)
+#> b 3 if: ($hits = ($hits || 0) + 1) > 1
+#> b 2
+#> c
+#> n
+#> p $hits
+#> c
+#> p $hits
+#> c
+### evals
+x = 1
+eval("y = 2\nputs x + y\nputs y")
+binding.eval("z = 3\nz", __FILE__, 1)
+puts x
+#> s
+#> s
+#> info
+#> bt
+#> p x
+#> c
+### watch_and_display
+class Counter
+  def initialize = @n = 0
+  def up
+    @n += 1
+    self
+  end
+end
+c = Counter.new
+c.up
+c.up
+puts :done
+#> b 9
+#> c
+#> n
+#> display c
+#> n
+#> watch @n
+#> c
+#> c
+#> c
+### trace
+def a(x) = b(x) + 1
+def b(x)
+  x * 2
+end
+puts a(3)
+raise "x" rescue 1
+#> trace exception
+#> trace line
+#> c
+### threads
+q = Queue.new
+t = Thread.new do
+  v = q.pop
+  v += 1
+  v
+end
+q << 1
+puts t.value
+#> b 4
+#> c
+#> p v
+#> n
+#> p v
+#> c
+### fibers
+f = Fiber.new do |x|
+  y = Fiber.yield(x + 1)
+  y + 1
+end
+a = f.resume(1)
+b = f.resume(a)
+puts b
+#> b 3
+#> c
+#> info
+#> bt
+#> n
+#> n
+#> c
+### jumps
+def finds(list)
+  list.each do |x|
+    return x if x > 1
+  end
+ensure
+  puts :ensure
+end
+finds([1, 2, 3])
+catch(:done) do
+  [1].each { throw :done }
+end
+[1, 2].each { |x| break if x == 1 }
+puts :end
+#> b 3
+#> c
+#> n
+#> c
+#> n
+#> n
+#> n
+#> n
+#> n
+#> n
+#> n
+#> n
+#> c
+### record
+a = 1
+b = 2
+c = a + b
+puts c
+#> record on
+#> n
+#> n
+#> step back
+#> step back
+#> info
+#> step reset
+#> c
+### until
+[0, 1, 2].each do |i|
+  puts i
+  puts i + 1
+end
+def foo
+  :foo
+end
+foo
+puts :end
+#> u 2
+#> u
+#> u 5
+#> u foo
+#> c
+###! in_the_program
+require "debug"
+def total(prices)
+  sum = prices.sum
+  binding.break(do: "info locals")
+  sum
+end
+puts total([1, 2, 3])
+debugger(pre: "p :here")
+puts :end
+#> p 1 + 1
+#> bt
+#> c
+###! loaded_late
+def total(prices)
+  sum = prices.sum
+  debugger
+  sum + 1
+end
+require "debug/prelude"
+puts total([5, 2])
+puts total([6, 2])
+#> info
+#> n
+#> c
+#> c
+###! reopened
+require "debug/session"
+DEBUGGER__.start(nonstop: true)
+class Foo
+  def bar = :one
+end
+binding.b(do: "b Foo#bar")
+class Foo
+  def bar
+    :two
+  end
+end
+puts Foo.new.bar
+puts __method__.inspect
+#> bt
+#> c
+### trace_object
+#> trace object 2
+#> continue
+def foo(...); end
+def bar(a:); end
+def baz(**kw); end
+foo(1)
+bar(a: 2)
+baz(b: 2)
+debugger
+p 2.succ
+### define_method_breakpoint
+class A
+  define_method(:dm) do |x, y = 2|
+    z = x + y
+    z * 2
+  end
+end
+p A.new.dm(1)
+p A.new.dm(3)
+#> b A#dm
+#> c
+#> info
+#> s
+#> bt
+#> finish
+#> c
+#> p x
+#> c
+### methods_of_strings
+class K
+end
+K.class_eval "def ev(a)\n  b = a + 1\n  b\nend", "ev.rb", 10
+K.class_eval <<~R
+  def ev2(a)
+    b = a + 1
+    b
+  end
+R
+eval "def top(q)\n  q + 1\nend"
+K.new.ev(1)
+K.new.ev2(1)
+top(3)
+#> b 11
+#> c
+#> s
+#> info
+#> list
+#> finish
+#> s
+#> s
+#> info
+#> bt
+#> c
+### block_in_one_line
+def f(a)
+  p a
+  a.each { |x| p x }
+end
+f([1, 2])
+p 3
+#> b 3
+#> c
+#> bt
+#> c
+#> c
+### endless_recursion
+def r1; yield; ensure; $x = 1; end
+def soe = r1 { soe }
+begin
+  soe
+rescue SystemStackError => e
+  p e.class
+end
+p 1
+#> b 8
+#> c
+#> p $x
+#> c
+### method_added
+class EK
+  def k1 = 1
+end
+EK.class_eval "def k2(a)\n  a + 1\nend"
+p EK.new.k2(3)
+#> b EK#k2
+#> c
+#> info
+#> c
+### breakpoints_with_defaults
+def m(a, b = 2)
+  a + b
+end
+def k(a, b: 2)
+  a + b
+end
+def l(a, b: a.to_i)
+  a + b
+end
+def n(a,
+      b = a,
+      c = 3)
+  a + b
+end
+p m(1)
+p m(1, 2)
+p k(1)
+p l(1)
+p l(1, b: 2)
+p n(1)
+p n(1, 2)
+p n(1, 2, 3)
+#> b Object#m
+#> b Object#k
+#> b Object#l
+#> b Object#n
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+### define_method_with_defaults
+class A
+  define_method(:m) { |a, b = 2|
+    a + b
+  }
+  define_method(:l) { |a, b: a.to_i|
+    a + b
+  }
+  define_method(:n) { |a| a + 2 }
+  define_method(:q) { |a,
+    b = 1,
+    c = 2|
+    a + b }
+end
+o = A.new
+p o.m(1)
+p o.m(1, 2)
+p o.l(1)
+p o.l(1, b: 2)
+p o.n(1)
+p o.q(1)
+p o.q(1, 2)
+p o.q(1, 2, 3)
+#> b A#m
+#> b A#l
+#> b A#n
+#> b A#q
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s
+#> c
+#> s

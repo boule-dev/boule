@@ -137,7 +137,7 @@ public sealed class PinnedExpressionNode : Node { public Node @expression; publi
 public sealed class PinnedVariableNode : Node { public Node @variable; public override void Kids(System.Action<Node> f){ if(@variable!=null) f(@variable); } }
 public sealed class PostExecutionNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
 public sealed class PreExecutionNode : Node { public Node @statements; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
-public sealed class ProgramNode : Node { public string[] @locals; public Node @statements; public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint; internal int[] LineStarts; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
+public sealed class ProgramNode : Node { public string[] @locals; public Node @statements; public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint,CallsDebugger,LoadsDebugger; internal int[] LineStarts; public override void Kids(System.Action<Node> f){ if(@statements!=null) f(@statements); } }
 public sealed class RangeNode : Node { public Node @left; public Node @right; public override void Kids(System.Action<Node> f){ if(@left!=null) f(@left); if(@right!=null) f(@right); } }
 public sealed class RationalNode : Node { public BigInteger @numerator; public BigInteger @denominator; public override void Kids(System.Action<Node> f){ } }
 public sealed class RedoNode : Node {  public override void Kids(System.Action<Node> f){ } }

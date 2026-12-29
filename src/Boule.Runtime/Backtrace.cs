@@ -140,6 +140,9 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>For code given to eval: the local variables that a node can use, by Prism's number of that.</summary>
     public Func<int, string[]> VariablesAt;
 
+    /// <summary>The source of that and its first line, if there is a debugger.</summary>
+    public Tuple<byte[], int> Evaluated;
+
     /// <summary>For a method or block, unless it is in the prelude.</summary>
     public Signature Signature;
 
@@ -654,7 +657,10 @@ public static class Backtrace
     public static List<RubyFrame> Current(int skip)
     {
         var stack = CallStack.Now();
-        return ToRuby(Raw(stack)).Skip(skip).ToList();
+        var frames = ToRuby(Raw(stack));
+        if (RT.InTraceBlock)
+            RT.PlaceReturn(frames);
+        return frames.Skip(skip).ToList();
     }
 
     /// <summary>The innermost method or block of a program, and in front of it what it called of Boule's own.</summary>

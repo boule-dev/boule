@@ -2794,6 +2794,11 @@ public interface ICompilerHost
     /// <param name="ofProgram">The file is the program.</param>
     string[] VariablesAt(string file, int node, bool ofProgram);
 
+    /// <summary>What is in a file or a piece of code, and the events there, for a debugger.</summary>
+    /// <param name="source">Null for a file.</param>
+    /// <param name="ofProgram">The file is the program.</param>
+    CodePart PartsOf(byte[] source, string file, int line, bool ofProgram);
+
     /// <summary>The lines of a file that the library `coverage` would count.</summary>
     IEnumerable<int> StatementsOf(string file);
 
@@ -3635,7 +3640,7 @@ public static partial class RT
             active != null
         );
         if (Traces(TraceEvents.script_compiled))
-            Trace(TraceEvents.script_compiled, self, EvaluatorOf(via), null, 0, script: source);
+            Trace(TraceEvents.script_compiled, self, EvaluatorOf(via), FileOf(a, 1) ?? EvalName(), LineOf(a, 2), script: source);
         k.Refs = active;
         k.Cref = h.Cref;
         (k.DefTarget, k.IsBody, k.Single) = (h.DefTarget, h.IsBody, h.Single);
@@ -3748,7 +3753,7 @@ public static partial class RT
         if (!keep)
         {
             var code = Host.CompileEval(source.Sp.ToArray(), source.Enc.Name, file, line, b, via, false, out literal);
-            TraceScript();
+            TraceScript(code);
             return code;
         }
         // From here until the new variables are there, no other thread can add any. The code itself runs without the lock
@@ -3763,13 +3768,13 @@ public static partial class RT
             if (p == null || !b.Extends) // otherwise Extend does it, first of all
                 Monitor.Exit(b.Lock);
         }
-        TraceScript();
+        TraceScript(p);
         return p;
 
-        void TraceScript()
+        void TraceScript(Proc code)
         {
             if (Traces(TraceEvents.script_compiled))
-                Trace(TraceEvents.script_compiled, b.Self, EvaluatorOf(via), null, 0, script: source);
+                Trace(TraceEvents.script_compiled, b.Self, EvaluatorOf(via), file, line, script: source);
         }
     }
 
@@ -5507,6 +5512,13 @@ public static partial class RT
         if (e is RubyError { Thrown: false } error)
             error.ThrowNow(true);
         EndThrow(e, false);
+        if (e is Unwind)
+            throw e; // nobody asks where it has been
+        if (e is RubyError known && known.CountThrow())
+        {
+            known.Caught();
+            known.ThrowNow(true);
+        }
         System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(e);
     }
 

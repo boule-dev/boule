@@ -46,6 +46,12 @@ public sealed class FiberObj : RBasic
     /// <summary>Gets what the calls in the block of an assertion give, see PowerAssert.cs.</summary>
     internal Proc Recorder;
 
+    /// <summary>What runs in it, the innermost last. Only while a debugger is loaded, see Debugger.cs.</summary>
+    internal List<DebugFrame> Frames;
+
+    /// <summary>Where the program last came to a call that may load the debugger.</summary>
+    internal DebugFrame Stopping;
+
     /// <summary>The block of the assertion, until it starts.</summary>
     internal Proc Recorded;
     internal FiberObj Resumer => prev;

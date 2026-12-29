@@ -2430,6 +2430,7 @@ public static partial class RT
         BootBacktrace();
         BootMessageHelpers();
         BootPowerAssert();
+        BootDebugger();
         DefineSystemCall();
         BootCommands();
         BootBuffer();

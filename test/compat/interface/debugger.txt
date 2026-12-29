@@ -1,0 +1,4 @@
+static Boule.Runtime.RT.EnterFrame(Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.LeaveFrame(Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.MayStop(Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
+static Boule.Runtime.RT.TraceMethodStart(System.Boolean, Boule.Runtime.Value, System.Object, Boule.Runtime.Proc, Boule.Runtime.Env) : System.Void
