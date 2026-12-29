@@ -338,6 +338,8 @@ public static partial class RT
 
     static void InitStandardStreams()
     {
+        if (OperatingSystem.IsWindows() && !Embedded)
+            WindowsConsole.UnderstandSequences();
         var io = (RClass)CObject.K["IO"].O;
         var firstStdout = new IoObj(io, Out);
         CObject.K["STDOUT"] = firstStdout;
@@ -397,7 +399,7 @@ public static partial class RT
             long n = 0;
             foreach (var x in a)
             {
-                var text = Bytes(x);
+                var text = Bytes(ForConsole(to, x));
                 Write(to, text, false);
                 n += text.Length;
             }
@@ -547,6 +549,19 @@ public static partial class RT
 
     static ReadOnlySpan<byte> Bytes(Value v) => v.O is RString s ? s.Sp : ownToS ? StrOf(v).Sp : Encoding.UTF8.GetBytes(ToS(v));
 
+    /// <summary>The console of Windows shows characters, not bytes, so a string in another encoding is converted, as in CRuby.</summary>
+    static Value ForConsole(Stream to, Value text)
+    {
+        if (!OperatingSystem.IsWindows() || to is not StandardStream { Terminal: true } || text.O is not RString s || s.Enc == REnc.Utf8 || s.Enc == REnc.Ascii || s.Enc == REnc.Binary)
+            return text;
+        if (Converter.Open(s.Enc.Name, REnc.Utf8.Name, 0) == null)
+            return text; // nobody knows how, such as for Emacs-Mule: the bytes as they are
+        var options = new RHash();
+        foreach (var name in new[] { "invalid", "undef" })
+            options.Set(RSymbol.Get(name), RSymbol.Get("replace"));
+        return Transcode(s, s.Enc, REnc.Utf8, options);
+    }
+
     /// <summary>For print: $_ if there are no arguments, $, between them and $\ at the end.</summary>
     static void Print(Output to, Value[] values)
     {
@@ -604,7 +619,7 @@ public static partial class RT
         if (to.Stream is IoFile file)
             file.WriteText([StrOf(text)], newline);
         else if (to.Stream != null)
-            Write(to.Stream, Bytes(text), newline);
+            Write(to.Stream, Bytes(ForConsole(to.Stream, text)), newline);
         else if (newline && to.Object.O is NetObject) // several arguments mean a format to a TextWriter
             Send(to.Object, "write", ToS(text) + "\n");
         else if (newline && ClassOf(to.Object) is var c && c.Find("write") is { Arity: 1 })

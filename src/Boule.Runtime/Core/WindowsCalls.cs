@@ -73,9 +73,6 @@ static unsafe class WindowsCalls
     [DllImport("kernel32", SetLastError = true)]
     static extern int SetNamedPipeHandleState(nint pipe, in uint mode, nint most, nint patience);
 
-    [DllImport("kernel32")]
-    static extern uint WaitForSingleObject(nint handle, uint milliseconds);
-
     [DllImport("kernel32", SetLastError = true)]
     static extern int LockFileEx(nint file, uint flags, uint reserved, uint low, uint high, in NativeOverlapped place);
 
@@ -187,6 +184,8 @@ static unsafe class WindowsCalls
     {
         const int accessMask = 3;
         bool writes = (flags & accessMask) != 0;
+        if (ConsoleNamed(path, writes) is { } console)
+            return console == -1 ? Error(2) : Numbered(console, 0); // ENOENT
         if (Directory.Exists(path))
             return Error(21); // EISDIR
         bool makes = (flags & RT.Create) != 0 && (flags & (RT.Exclusive | RT.Truncate)) != 0;
@@ -214,18 +213,38 @@ static unsafe class WindowsCalls
         {
             return Error(e is NotSupportedException ? Invalid : RT.ErrorNumber(e));
         }
-        int file = _open_osfhandle(opened.DangerousGetHandle(), Binary | NotInherited | ((flags & RT.Append) != 0 ? Appends : 0));
-        if (file < 0)
-        {
-            Error();
-            int error = Marshal.GetLastPInvokeError();
-            opened.Dispose();
-            return Error(error);
-        }
+        int file = Numbered(opened.DangerousGetHandle(), (flags & RT.Append) != 0 ? Appends : 0);
         opened.SetHandleAsInvalid(); // it belongs to the descriptor now
-        neverWaits[file] = false;
         return file;
     }
+
+    [DllImport("kernel32")]
+    static extern int CloseHandle(nint handle);
+
+    /// <summary>A descriptor for something open, which belongs to it. Without one it is closed.</summary>
+    static int Numbered(nint handle, int flags)
+    {
+        int file = _open_osfhandle(handle, Binary | NotInherited | flags);
+        if (file >= 0)
+        {
+            neverWaits[file] = false;
+            return file;
+        }
+        Error();
+        int error = Marshal.GetLastPInvokeError();
+        CloseHandle(handle);
+        return Error(error);
+    }
+
+    /// <summary>What CONIN$, CONOUT$ or CON stands for. -1 if there is no console, and null for other names.</summary>
+    static nint? ConsoleNamed(string path, bool writes) =>
+        path.ToUpperInvariant() switch
+        {
+            "CONIN$" => WindowsConsole.Open(false),
+            "CONOUT$" => WindowsConsole.Open(true),
+            "CON" => WindowsConsole.Open(writes),
+            _ => null,
+        };
 
     /// <summary>A number for a socket, which the C library cannot have as a file: this one is of a file that has nothing in it.</summary>
     public static int NumberFor(Socket socket)
@@ -324,6 +343,11 @@ static unsafe class WindowsCalls
     {
         if (neverWaits[file] && KindOf(file) == Pipes && !CanRead(HandleOf(file)))
             return Error(Again);
+        if (IsTerminal(file))
+        {
+            int read = WindowsConsole.Read(HandleOf(file), MemoryMarshal.CreateSpan(ref to, (int)Math.Min(count, int.MaxValue)));
+            return read >= 0 ? read : Error(-read);
+        }
         fixed (byte* at = &to)
             return Checked(_read(file, at, (uint)Math.Min(count, int.MaxValue)));
     }
@@ -331,6 +355,12 @@ static unsafe class WindowsCalls
     [MethodImpl(MethodImplOptions.NoInlining)] // because of `fixed`: callers have stackalloc
     public static nint Write(int file, ref byte from, nint count)
     {
+        if (IsTerminal(file))
+        {
+            int size = (int)Math.Min(count, int.MaxValue);
+            int error = WindowsConsole.Write(HandleOf(file), MemoryMarshal.CreateReadOnlySpan(ref from, size));
+            return error == 0 ? size : Error(error);
+        }
         fixed (byte* at = &from)
         {
             if (neverWaits[file] && KindOf(file) == Pipes)
@@ -402,10 +432,7 @@ static unsafe class WindowsCalls
     public static bool IsTerminal(int file) => HandleOf(file) != -1 && _isatty(file) != 0 && KindOf(file) == Characters && !IsNull(file);
 
     /// <summary>NUL is a device with characters as well, but has nothing like a screen.</summary>
-    static bool IsNull(int file) => !GetConsoleMode(HandleOf(file), out _);
-
-    [DllImport("kernel32")]
-    static extern bool GetConsoleMode(nint console, out uint mode);
+    static bool IsNull(int file) => !WindowsConsole.IsConsole(HandleOf(file));
 
     // ---- flags
 
@@ -522,7 +549,7 @@ static unsafe class WindowsCalls
             bool there = GetFileType(handle) switch
             {
                 Pipes => CanRead(handle),
-                Characters when !IsNull(file.File) => WaitForSingleObject(handle, 0) == 0,
+                Characters when !IsNull(file.File) => WindowsConsole.CanRead(handle),
                 _ => true,
             };
             if (!there)

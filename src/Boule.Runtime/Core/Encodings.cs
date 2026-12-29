@@ -622,7 +622,7 @@ public static partial class RT
     static readonly Lazy<string> localeCharmap = new(() =>
     {
         if (OperatingSystem.IsWindows())
-            return "CP" + GetACP();
+            return "CP" + (GetConsoleCP() is not 0 and var page ? page : GetACP());
         bool mac = OperatingSystem.IsMacOS();
         try
         {
@@ -641,6 +641,10 @@ public static partial class RT
 
     [DllImport("kernel32")]
     static extern uint GetACP();
+
+    /// <summary>The code page of the console, or 0 without one.</summary>
+    [DllImport("kernel32")]
+    static extern uint GetConsoleCP();
 
     [DllImport("libc")]
     static extern nint newlocale(int mask, string name, nint based);
