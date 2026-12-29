@@ -507,7 +507,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     internal void Block()
     {
         Blocks();
-        Check(true);
+        Look(true); // a handler may write a line before it does what it is for
     }
 
     /// <summary>As Block, without a look at what others want.</summary>
@@ -639,22 +639,22 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     /// <summary>It has looked at pending and left something there because of a handle_interrupt.</summary>
     bool postponed;
 
-    internal bool HasPending => pending.Count > 0;
+    internal bool HasPending => pending.Count > 0 || held is { Count: > 0 };
 
     internal bool HasPendingOf(RClass c)
     {
         lock (gate)
-            return pending.Exists(x => x is RObject e && ClassOf(e).Is(c));
+            return pending.Concat(held ?? []).Any(x => x is RObject e && ClassOf(e).Is(c));
     }
 
     bool IsPending(object what)
     {
         lock (gate)
-            return pending.Contains(what);
+            return pending.Contains(what) || held?.Contains(what) == true;
     }
 
     /// <summary>Thread#raise, for another thread</summary>
-    internal void Interrupt(RObject e) => Enqueue(e);
+    internal void Interrupt(RObject e) => Enqueue(e, this == current);
 
     /// <summary>A signal that Ruby handles, for the main thread.</summary>
     internal void Interrupt(int signal) => Enqueue(signal);
@@ -669,6 +669,16 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         Enqueue(kill);
     }
 
+    /// <summary>
+    /// The same, because the program or its Ractor ends. Also for a thread that Thread#kill did not end, as an error in one of its ensure blocks came
+    /// after that: nobody could end it any more.
+    /// </summary>
+    void KillAtEnd()
+    {
+        if (!IsPending(kill))
+            Enqueue(kill);
+    }
+
     void Die()
     {
         killed = true;
@@ -678,17 +688,69 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     /// <summary>What the thread itself throws to end.</summary>
     internal static Unwind Killing() => new(kill, Nil);
 
-    void Enqueue(object what)
+    /// <param name="own">The thread itself wants it.</param>
+    void Enqueue(object what, bool own = false)
     {
         lock (gate)
         {
             if (Ended)
                 return;
-            pending.Add(what);
-            Flag();
+            if (holds && !own && (what is RObject || what == kill))
+                held.Add(what); // it wakes the thread anyway, so that nobody takes its wait for a deadlock
+            else
+            {
+                pending.Add(what);
+                Flag();
+            }
             Unpark();
         }
         // Without the lock, since it runs code of C
+        Volatile.Read(ref EndOfWait)?.Invoke();
+    }
+
+    // ---- while a signal's handler runs
+
+    /// <summary>What other threads raise while a handler runs. The rest of pending goes first.</summary>
+    List<object> held;
+
+    /// <summary>
+    /// An error that comes together with a signal, such as that of a Timeout, would otherwise end the handler before its first line, and nobody would ever
+    /// learn of the signal. So errors wait until the handler ends, until it waits for something, or for this long. The threads of CRuby take turns,
+    /// so they can hardly raise an error sooner, either.
+    /// </summary>
+    const int HoldFor = 100;
+
+    volatile bool holds;
+    Timer holding;
+
+    void Hold()
+    {
+        lock (gate)
+        {
+            holds = true;
+            held ??= [];
+            held.AddRange(pending.Where(x => x is RObject || x == kill));
+            pending.RemoveAll(x => x is RObject || x == kill);
+            // the first handler of a program can take longer to start than all others, as it is not compiled yet
+            holding ??= new(static t => ((ThreadObj)t).LetGo(), this, Timeout.Infinite, Timeout.Infinite);
+            holding.Change(HoldFor, Timeout.Infinite);
+        }
+    }
+
+    void LetGo()
+    {
+        if (!holds)
+            return;
+        lock (gate)
+        {
+            holds = false;
+            if (held.Count == 0)
+                return;
+            pending.InsertRange(0, held); // they came before an error that the signal itself raises
+            held.Clear();
+            Flag();
+            Unpark();
+        }
         Volatile.Read(ref EndOfWait)?.Invoke();
     }
 
@@ -722,6 +784,13 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     /// <param name="blocking">The thread is about to wait, and nothing is lost if it does not.</param>
     internal void Check(bool blocking)
     {
+        if (blocking)
+            LetGo();
+        Look(blocking);
+    }
+
+    void Look(bool blocking)
+    {
         while (pending.Count > 0)
         {
             object next = null;
@@ -751,12 +820,27 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
                     RunTrap(signal);
                     break;
                 case RObject e:
-                    // CRuby asks a second time, in the thread that raises it
-                    throw new RubyError(Send(e, "exception").O as RObject ?? e, false) { FromOutside = true };
+                    throw new RubyError(ToThrow(e), false) { FromOutside = true };
                 default:
                     Die();
                     break;
             }
+        }
+    }
+
+    /// <summary>CRuby asks a second time, in the thread that raises it.</summary>
+    RObject ToThrow(RObject e)
+    {
+        if (ClassOf(e).Find("exception")?.Owner == CException)
+            return Send(e, "exception").O as RObject ?? e;
+        Hold(); // another error in this method, as Timeout has one, would replace e
+        try
+        {
+            return Send(e, "exception").O as RObject ?? e;
+        }
+        finally
+        {
+            LetGo();
         }
     }
 
@@ -788,6 +872,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     {
         var (waits, state, woken, keeps, traps) = (blocked, State, Woken, KeepWoken, Traps);
         Traps = true;
+        Hold();
         lock (gate)
             (blocked, State) = (false, States.Runs);
         try
@@ -801,6 +886,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
         }
         finally
         {
+            LetGo();
             Traps = traps;
             Trapped++;
             Woken |= woken;
@@ -905,7 +991,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     {
         var others = List().Where(t => t.Ractor == r && t != Current).ToList();
         foreach (var t in others)
-            t.Kill();
+            t.KillAtEnd();
         for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < Patience && others.Exists(t => !t.Ended); )
             Thread.Sleep(1);
     }
@@ -915,7 +1001,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     {
         foreach (var t in List())
             if (t != Current && t != Main)
-                t.Kill();
+                t.KillAtEnd();
         for (var clock = Stopwatch.StartNew(); ; Thread.Sleep(1))
         {
             var left = List().Where(t => t != Current && t != Main);
