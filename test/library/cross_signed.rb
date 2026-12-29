@@ -65,8 +65,8 @@ too_late = ->(ok, context) { ok || context.error == OpenSSL::X509::V_ERR_CERT_HA
   end
 end
 
-# A connection: the program sees what the server has sent, and not what the system knows. Boule cannot be a server on Windows yet: "No credentials are
-# available in the security package"
+# A connection: the program sees what the server has sent, and not what the system knows. Not on Windows, where .NET
+# puts what a server sends besides its own certificate into the store of the user, and leaves it there.
 require "socket"
 listener = TCPServer.new("127.0.0.1", 0)
 (Gem.win_platform? ? [] : [[[root], true], [[], false]]).each do |trusted, expected|

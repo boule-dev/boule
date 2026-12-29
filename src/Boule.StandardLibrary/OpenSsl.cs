@@ -455,7 +455,55 @@ static partial class OpenSsl
     }
 
     internal static X509Certificate2 WithKey(X509Certificate2 certificate, Value kind, Value der) =>
-        Try("SSL", "SSLError", () => With(kind, der, true, certificate.CopyWithPrivateKey, certificate.CopyWithPrivateKey));
+        Try("SSL", "SSLError", () =>
+        {
+            X509Certificate2 Join() => With(kind, der, true, certificate.CopyWithPrivateKey, certificate.CopyWithPrivateKey);
+            return OperatingSystem.IsWindows() ? KeptByWindows.Get([.. certificate.RawData, .. Bytes(der)], Join) : Join();
+        });
+
+    /// <summary>
+    /// Certificates whose private keys Windows keeps in a file, encrypted for the user. Its TLS takes no key that is only in memory. .NET deletes the
+    /// file when nobody uses the certificate any more, but not at the end of the program, so that is done here.
+    /// </summary>
+    static class KeptByWindows
+    {
+        const int Most = 64;
+        static readonly Dictionary<string, X509Certificate2> all = [];
+        static readonly List<WeakReference<X509Certificate2>> before = []; // were in there; connections may still use them
+
+        static KeptByWindows() => AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+        {
+            lock (all)
+            {
+                foreach (var certificate in all.Values)
+                    certificate.Dispose();
+                foreach (var one in before)
+                    if (one.TryGetTarget(out var certificate))
+                        certificate.Dispose();
+                if (before.Count > 0) // the finalizers of the others may not be done
+                    Task.Run(GC.WaitForPendingFinalizers).Wait(TimeSpan.FromSeconds(5));
+            }
+        };
+
+        public static X509Certificate2 Get(byte[] content, Func<X509Certificate2> make)
+        {
+            string name = Convert.ToHexString(SHA256.HashData(content));
+            lock (all)
+            {
+                if (all.TryGetValue(name, out var known))
+                    return known;
+                using var inMemory = make();
+                var kept = X509CertificateLoader.LoadPkcs12(inMemory.Export(X509ContentType.Pkcs12), null);
+                if (all.Count == Most)
+                {
+                    before.RemoveAll(one => !one.TryGetTarget(out _));
+                    before.AddRange(all.Values.Select(one => new WeakReference<X509Certificate2>(one)));
+                    all.Clear();
+                }
+                return all[name] = kept;
+            }
+        }
+    }
 
     internal static Value Verified((List<byte[]> Chain, List<(int Depth, int Error)> Problems) result) =>
         new RArray([
