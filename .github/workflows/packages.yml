@@ -1,16 +1,22 @@
-# Builds the NuGet packages for all platforms and tests them. It publishes nothing: the packages are files of the run, to download.
+# Builds the NuGet packages for all platforms and tests them. They are files of the run, to download.
 # Start it under Actions > packages > Run workflow. It does not run by itself.
+# It only publishes them to nuget.org when it is started on main with their version typed into "publish". A version there can be hidden, but never replaced or deleted.
 name: packages
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: To publish to nuget.org, the version in Directory.Build.props. Leave it empty to build and test only
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
   group: packages-${{ github.ref }}
-  cancel-in-progress: true
+  # half of the packages could be published
+  cancel-in-progress: false
 
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
@@ -26,6 +32,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check what to publish
+        if: ${{ inputs.publish != '' }}
+        env:
+          PUBLISH: ${{ inputs.publish }}
+          PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          [ "$PRIVATE" = false ] || { echo "Packages are published when the repository is public: only then are they tested on all systems, and a reviewer asked."; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "Packages are published from main only."; exit 1; }
+          grep -qF "<Version>$PUBLISH</Version>" Directory.Build.props || { echo "Directory.Build.props has another version."; exit 1; }
       # Microsoft's SDK: its .NET goes into the packages of the command
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -78,3 +93,36 @@ jobs:
           path: artifacts/packages
       - name: Test the packages
         run: python3 test/library/packages.py
+
+  # with a key for one hour that nuget.org gives to this workflow of this repository (Trusted Publishing), so there is none to keep
+  publish:
+    needs: [pack, test]
+    if: ${{ !cancelled() && inputs.publish != '' && github.ref == 'refs/heads/main' && !github.event.repository.private && needs.pack.result == 'success' && needs.test.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # it waits here until a reviewer of this environment approves. nuget.org gives no key without the environment
+    environment: nuget
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 11.0.x
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: packages
+      - uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
+      # Boule.Cli last, because it names those for each platform. What is there already is skipped, so a run for a version that is published does nothing.
+      # If this fails halfway, use "Re-run failed jobs" of the same run within 3 days: a new run would add files of another build
+      - name: Publish
+        env:
+          KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          VERSION: ${{ inputs.publish }}
+        run: |
+          for package in Boule Boule.Sdk Boule.Cli.linux-x64 Boule.Cli.linux-arm64 Boule.Cli.osx-x64 Boule.Cli.osx-arm64 Boule.Cli.win-x64 Boule.Cli.win-arm64 Boule.Cli; do
+            dotnet nuget push "packages/$package.$VERSION.nupkg" --api-key "$KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate --timeout 900
+          done
