@@ -29,8 +29,12 @@ public static partial class RT
         Def(own, "[]", new DataNew());
         D0(own, "members", k => MembersOf(((RClass)k.O).Fields));
         Def(own, "define", new Undef());
+        TellOfMembers(c, "new", "[]", "members", "inspect");
         for (int i = 0; i < members.Length; i++)
+        {
             Def(c, members[i].Name, new StructReader(i));
+            Tell(c, members[i].Name, "added");
+        }
         if (b != null)
             ClsEval(c, b);
         return c;

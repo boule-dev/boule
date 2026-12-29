@@ -436,7 +436,7 @@ public static partial class RT
         if (a.O is RObject o && a.O is not RClass)
         {
             var m = ClassOf(a).Find("==");
-            if (m.Owner != CBasic)
+            if (!IsFirst(m, CBasic))
                 return Truthy(m.Traced().Call1(a, null, b));
         }
         return false;
@@ -453,7 +453,7 @@ public static partial class RT
         if (a.O is RObject && a.O is not RClass)
         {
             var m = ClassOf(a).Find("eql?");
-            return m.Owner != CKernel && Truthy(m.Traced().Call1(a, null, b));
+            return !IsFirst(m, CKernel) && Truthy(m.Traced().Call1(a, null, b));
         }
         return Overridden(a.O, "eql?") is { } own
             ? Truthy(own.Call1(a, null, b))
@@ -471,7 +471,7 @@ public static partial class RT
         if (plain == null || o.Class == plain)
             return null;
         var m = o.Class.Find(n);
-        return m.Owner == plain || m.Owner == CKernel ? null : m.Traced();
+        return m.Owner == plain || IsFirst(m, CKernel) ? null : m.Traced();
     }
 
     static bool BuiltinEql(Value a, Value b)
@@ -604,7 +604,7 @@ public static partial class RT
             var m = ClassOf(v).Find("hash");
             if (m == null) // a BasicObject
                 return IntHash(Send(v, "hash"));
-            if (m.Owner != CKernel)
+            if (!IsFirst(m, CKernel))
                 return IntHash(AskNow(v, "hash", m));
         }
         return System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(v.O);
@@ -1029,7 +1029,7 @@ public static partial class RT
                 }
                 return (Value)(long)c.Count.CompareTo(d.Count);
             }));
-        if (a.O is RObject && ClassOf(a).Find("<=>") is var m && m?.Owner != CKernel)
+        if (a.O is RObject && ClassOf(a).Find("<=>") is var m && (m == null || !IsFirst(m, CKernel)))
             return m != null ? m.Traced().Call1(a, null, b) : Send(a, "<=>", b);
         return Eq(a, b) ? 0L : Nil;
     }
@@ -1658,6 +1658,7 @@ public static partial class RT
         D1(B, "!=", (s, a) => !(s.O == null || !OwnEq && (s.O.Class == CString || s.O.Class == CSymbol || s.O.Class == CArray || s.O.Class == CHash || s.IsNil) ? Eq(s, a) : Truthy(Send(s, "==", a))));
         D0(B, "!", s => !Truthy(s));
         Def(B, "__send__", new Send());
+        Def(B, "__send_public", new SendOfInject());
         TakeCellOfCaller(B, "__send__");
         Def(B, "instance_exec", new InstanceExec());
         Def(B, "instance_eval", new InstanceEval());
@@ -1713,7 +1714,7 @@ public static partial class RT
             if (s.O is not RObject o || o.Shape.Names.Length == 0)
                 return V(AnyS(s));
             var names = ShownVariables(s);
-            if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && choice.Owner != CKernel)
+            if (ClassOf(s).Find("instance_variables_to_inspect") is { } choice && !IsFirst(choice, CKernel))
             {
                 var chosen = AskNow(s, "instance_variables_to_inspect", choice);
                 if (chosen.O is RArray list)
@@ -1881,18 +1882,28 @@ public static partial class RT
         DA(K, "Integer", 1, 3, (s, b, a) =>
         {
             var opt = a.Length > 1 ? Options(ref a) : null;
+            // errors of the radix come even with exception: false
+            long radix = a.Length < 2 ? 0 : ToLong(a[1]);
+            if (a[0].O is RString || a.Length > 1 && Responds(a[0], "to_str"))
+                CheckRadix();
+            else if (radix == 0 && a.Length == 2)
+                a = [a[0]]; // as without one
             return Quietly(opt, a[0], () =>
             {
-                if (a.Length < 2 || a[1].IsNil)
+                if (a.Length < 2)
                     return KernelInteger(a[0]);
                 var t = TryStr(a[0])
                     ?? throw Err(CArgumentError, "base specified for non string value");
-                long radix = ToLong(a[1]);
-                if (radix == 1 || Math.Abs(radix) > 36)
-                    throw Err(CArgumentError, $"invalid radix {radix}");
+                CheckRadix();
                 return ParseInteger(t, (int)radix, true)
                     ?? throw Err(CArgumentError, $"invalid value for Integer(): {InspectStr(t)}");
             }, "to_int", "to_i");
+
+            void CheckRadix()
+            {
+                if (radix == 1 || radix is > 36 or < -36)
+                    throw Err(CArgumentError, $"invalid radix {(radix < 0 ? -radix : radix)}");
+            }
         });
         DA(K, "Float", 1, 2, (s, b, a) =>
         {
@@ -2233,8 +2244,7 @@ public static partial class RT
         // where a Float is among all Floats in their order, with 0.0 at 0. That is what its bits say, apart from the sign
         D0(CFloat, "__place", s => s.D == 0 ? 0 : s.D > 0 ? BitConverter.DoubleToInt64Bits(s.D) : -BitConverter.DoubleToInt64Bits(-s.D));
         D1(Sing(CFloat), "__at", (s, a) => a.N < 0 ? -BitConverter.Int64BitsToDouble(-a.N) : BitConverter.Int64BitsToDouble(a.N));
-        var nilStr = AsciiStr("");
-        nilStr.Frozen = true;
+        var nilStr = Intern(Frozen(AsciiStr("")));
         D0(CNil, "to_s", s => nilStr);
         D0(CNil, "to_a", s => new RArray());
         D0(CNil, "to_i", s => 0L);
@@ -2247,7 +2257,7 @@ public static partial class RT
         foreach (var c in new[] { CTrue, CFalse })
         {
             bool t = c == CTrue;
-            var name = Frozen(new RString(t ? "true" : "false") { Enc = REnc.Ascii });
+            var name = Intern(Frozen(AsciiStr(t ? "true" : "false")));
             D0(c, "to_s", s => name);
             D0(c, "inspect", s => AsciiStr(t ? "true" : "false"));
             D1(c, "&", (s, a) => t && Truthy(a));

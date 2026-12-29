@@ -322,7 +322,7 @@ public sealed class ThreadObj(RClass c) : RObject(c), IWaits
     bool Joined()
     {
         if (error is RubyError e)
-            throw new RubyError(e.Exc, false);
+            throw new RubyError(e.Exc); // like any other error, it gets $! as its cause if it has none
         Rethrow(error);
         return true;
     }

@@ -48,7 +48,7 @@ public static partial class RT
     /// <summary>Tells the program about a method that was added, removed or undefined, if it wants to know.</summary>
     internal static void Tell(RClass c, string name, string what)
     {
-        if (c is Refinement || !hooked && !IsOfNumber(c))
+        if (!hooked && !IsOfNumber(c))
             return;
         Value to = c.IsSing ? new Value(c.Attached) : c;
         var hook = ClassOf(to).Find((c.IsSing ? "singleton_method_" : "method_") + what);
@@ -56,6 +56,14 @@ public static partial class RT
             Send(to, (c.IsSing ? "singleton_method_" : "method_") + what, RSymbol.Get(name)); // method_missing, or an error
         else if (!IsFirst(hook, CBasic) && !IsFirst(hook, CModule))
             hook.Traced().Call1(to, null, RSymbol.Get(name));
+    }
+
+    /// <summary>Tells the program about the singleton methods that a class made by Struct.new or Data.define has in CRuby.</summary>
+    static void TellOfMembers(RClass c, params ReadOnlySpan<string> names)
+    {
+        if (hooked)
+            foreach (var name in names)
+                Tell(Sing(c), name, "added");
     }
 
     /// <summary>Raises if methods, constants and class variables of c cannot change.</summary>
@@ -528,7 +536,7 @@ public static partial class RT
             Invalidate(null);
         }
         var c = ClassOf(copy);
-        if (c.Find(clone ? "initialize_clone" : "initialize_dup") is { } own && own.Owner != CKernel)
+        if (c.Find(clone ? "initialize_clone" : "initialize_dup") is { } own && !IsFirst(own, CKernel))
             own.Traced().CallN(copy, null, clone && !freeze.IsNil ? [from, Keywords("freeze", freeze)] : [from]);
         else if (c.Find("initialize_copy") is { } plain)
             plain.Traced().Call1(copy, null, from);

@@ -1,0 +1,59 @@
+### alias_of_prepended_method_in_module
+module M5; def fa = [65, (super rescue :ns)]; end
+module M4; prepend M5; alias_method :fa, :fa; end
+o = Object.new; o.extend M4
+p o.fa
+class C; def fa = :c; end
+class D < C; include M4; end
+p D.new.fa, D.new.method(:fa).super_method.owner, D.new.method(:fa).super_method.super_method&.owner
+module M6; prepend M5; alias fb fa; end
+class E < C; def fb = :e; include M6; end
+class F < E; include M6; end
+p E.new.fb, (F.new.fb rescue $!.class), F.new.fa
+module R; refine(Object) { def zz = 1 }; end
+using R
+p D.new.fa
+### alias_of_method_of_other_module
+module A; def f = [:a, (super() rescue :none)]; end
+module B; include A; alias g f; def f = [:b, *super()]; end
+class P; def f = [:p]; def g = [:pg]; end
+class Q < P; include B; end
+p Q.new.f, Q.new.g
+module K; alias old_to_s to_s; def to_s = "k" + old_to_s[0, 3]; end
+class S; include K; end
+p S.new.to_s
+### hooks_of_struct_and_data
+class Class; def singleton_method_added(n) = ($s ||= []) << [n]; end
+class Module; def method_added(n) = ($a ||= []) << n; end
+def show = (p $a, $s; $a = []; $s = [])
+Struct.new(:a, :b); show
+Struct.new(:a, keyword_init: true); show
+Data.define(:c, :d); show
+Struct.new(:a) { def zz = 1 }; show
+module R; refine(String) { def q = 1; alias qq q; attr_reader :z; define_method(:dm) {}; private :q }; end; show
+module R2; refine(String) { import_methods Module.new { def imp = 1 } }; end; show
+### redefined_in_kernel_and_module
+class Q; end
+q = Q.new
+module Kernel
+  def initialize_clone(o, freeze: nil) = $x = 1
+  def initialize_dup(o) = $y = 1
+  def ===(o) = :yes
+  def <=>(o) = 0
+  def hash = 1
+  def eql?(o) = true
+  def binding = 5
+end
+q.clone; q.dup; p $x, $y, (case 1; when q then 1; else 2 end), [q, Q.new].sort.size, { q => 1 }[Q.new], binding
+class Module; def ===(o) = true; end
+p((case 1; when Q then 1; else 2 end), (begin; raise "x"; rescue ArgumentError; :rescued; end))
+### inject_calls_only_public_methods
+class A; def pr(x) = self; def pv(x) = self; protected :pr; private :pv; def go = [A.new, A.new].inject(:pr); end
+p(([A.new, A.new].inject(:pr) rescue $!.message), ([A.new, A.new].inject(:pv) rescue $!.message), (A.new.go rescue $!.message))
+p(([A.new, A.new].each.inject(:pv) rescue $!.message), ([A.new].inject(A.new, :pr) rescue $!.message))
+b = BasicObject.new; class << b; def +(o) = 7; end
+p([b, 1].inject(:+))
+class A; def method_missing(n, *) = [n]; end
+p [A.new, A.new].inject(:pv)
+def z = [1, nil].inject(:+)
+z rescue p $!.message, $!.backtrace.size

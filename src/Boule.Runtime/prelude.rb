@@ -528,9 +528,9 @@ module Enumerable
     if noop
       __each1 { |x| if first then acc = x; first = false else acc = b.call(acc, x) end }
     elsif Array === self && __own_each? # in one go, without a line for each in backtraces
-      __each_element { |x| if first then acc = x; first = false else acc = acc.__send__(op, x) end }
+      __each_element { |x| if first then acc = x; first = false else acc = acc.__send_public(op, x) end }
     else
-      __each1 { |x| if first then acc = x; first = false else acc = acc.__send__(op, x) end }
+      __each1 { |x| if first then acc = x; first = false else acc = acc.__send_public(op, x) end }
     end
     acc
   end
@@ -1010,9 +1010,12 @@ class Array
       end
     end
     return __fill(from, to, v) unless block_given?
+    self[to - 1] = nil if to > size && to > from
     i = from
     while i < to
-      self[i] = yield(i)
+      v = yield(i)
+      break if i >= size
+      self[i] = v
       i += 1
     end
     self
@@ -2314,7 +2317,7 @@ class Enumerator
   def each_with_object(o); return to_enum(:each_with_object, o) { size } unless block_given?; __run1 { |x| yield x, o }; o; end
   def __advance
     __start unless @__f
-    @__f.resume || raise(@__stop)
+    @__f.resume || (@__stop ? raise(@__stop) : [nil]) # the program can call Fiber.yield without a value
   end
   def __start
     raise ArgumentError, "uninitialized enumerator" unless @__m
@@ -2339,14 +2342,14 @@ class Enumerator
     @__buf = nil # raises if frozen
     v || __advance
   end
-  def next; v = next_values; v.size > 1 ? v : v[0]; end
+  def next; v = next_values; Array === v && v.size < 2 ? v[0] : v; end
   def __peek
     raise ArgumentError, "uninitialized enumerator" unless @__m
     Primitive.check_frozen(self)
     @__buf ||= __advance
   end
   def peek_values; __peek.dup; end
-  def peek; v = __peek; v.size > 1 ? v.dup : v[0]; end
+  def peek; v = __peek; Array === v && v.size < 2 ? v[0] : v.dup; end
   def feed(v)
     raise ArgumentError, "uninitialized enumerator" unless @__m
     Primitive.check_frozen(self)

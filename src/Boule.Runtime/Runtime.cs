@@ -2134,6 +2134,12 @@ public class Send : MN, ICallerAware
     }
 }
 
+/// <summary>What inject does with the name of a method, which has to be public. Not in the backtrace.</summary>
+sealed class SendOfInject : Send
+{
+    private protected override bool OnlyPublic => true;
+}
+
 /// <summary>It finds only public methods, and unlike send it is in the backtrace.</summary>
 [BuiltinFrame("Kernel#public_send")]
 sealed class PublicSend : Send
@@ -3334,14 +3340,14 @@ public static partial class RT
         if (how == "Kernel.eval") // only this one asks for its receiver
             return Evaluate(a, new() { Variables = b.Variables, Self = CKernel, Home = b.Home, Blk = b.Blk, File = b.File, Line = b.Line }, "eval", how);
         // the program can have a method of its own with that name
-        return ClassOf(b.Self).Find(how) is { } m && m.Owner != CKernel && m.Owner != Sing(CKernel)
+        return ClassOf(b.Self).Find(how) is { } m && !IsFirst(m, CKernel) && !IsFirst(m, Sing(CKernel))
             ? m.CallN(b.Self, null, a)
             : Evaluate(a, b, how);
     }
 
     /// <summary>object.send(:binding)</summary>
     public static Value BindingThrough(Value receiver, BindObj b) =>
-        ClassOf(receiver).Find("binding")?.Owner == CKernel ? b : Send(receiver, "__send__", RSymbol.Get("binding"));
+        ClassOf(receiver).Find("binding") is { } own && (IsFirst(own, CKernel) || IsFirst(own, Sing(CKernel))) ? b : Send(receiver, "__send__", RSymbol.Get("binding"));
 
     /// <summary>The name of the call that the compiler adds to a main program that mentions TOPLEVEL_BINDING.</summary>
     const string TopLevel = "*toplevel";
@@ -3797,7 +3803,7 @@ public static partial class RT
     /// <summary>The name of a class for a message. The program may have its own method name.</summary>
     static string NameNow(RClass c)
     {
-        if (ClassOf(c).Find("name") is not { } name || name.Owner == CModule)
+        if (ClassOf(c).Find("name") is not { } name || IsFirst(name, CModule))
             return c.Name ?? c.Label;
         try
         {
@@ -4712,9 +4718,25 @@ public static partial class RT
 
     static Code FindSuper(RClass c, Code home) =>
         home.Refs == null && home.Owner is not Refinement
-            ? c.FindAfter(home.CopiedFrom ?? home.Owner, home.Name, home.Repeat)
+            ? (AfterAlias(c, home) ? c.FindAfter(home.Alias.In, home.Name, home.Repeat) : c.FindAfter(home.CopiedFrom ?? home.Owner, home.Name, home.Repeat))
                 ?? (home.Name != null && OnlyBound(c, home) ? c.Find(home.Name) : null)
             : Refinements.Super(c, home);
+
+    /// <summary>
+    /// Whether a super in an alias goes on after the module that has the alias, as its method is from one that comes earlier, such as
+    /// one that is prepended to it. After that one the alias itself would be next, forever. In a class CRuby does just that.
+    /// </summary>
+    internal static bool AfterAlias(RClass c, Code home)
+    {
+        if (home.Alias is not { In: { IsMod: true } place })
+            return false;
+        var owner = home.CopiedFrom ?? home.Owner;
+        if (owner == place)
+            return false;
+        var all = c.Ancestors();
+        int at = Array.IndexOf(all, place);
+        return at >= 0 && Array.IndexOf(all, owner, at) < 0;
+    }
 
     /// <summary>
     /// If it is a method of a module that the class does not include. Method#bind gives it to an object all the same, and a super
@@ -4723,7 +4745,7 @@ public static partial class RT
     internal static bool OnlyBound(RClass c, Code home)
     {
         var owner = home.Owner is Refinement r ? r.Target : home.CopiedFrom ?? home.Owner;
-        return owner is { IsMod: true } && !c.Is(owner);
+        return owner is { IsMod: true } && !c.Is(owner) && !AfterAlias(c, home);
     }
 
     [CompiledCode(1)]
@@ -5033,7 +5055,7 @@ public static partial class RT
             return false;
         }
         return list.O is RClass k
-            ? k.Class.IsSing && k.Class.Find("===") is { } own && own.Owner != CModule
+            ? (caseEqRedefined || k.Class.IsSing) && k.Class.Find("===") is { } own && !IsFirst(own, CModule)
                 ? Truthy(own.Traced().Call1(list, null, exc))
                 : ClassOf(exc).Is(k)
             : throw Err(CTypeError, "class or module required for rescue clause");

@@ -160,7 +160,7 @@ public sealed class Refinements
             return null;
         var all = c.Ancestors();
         var refined = home.Owner as Refinement;
-        int at = Array.IndexOf(all, refined?.Target ?? home.CopiedFrom ?? home.Owner);
+        int at = Array.IndexOf(all, refined?.Target ?? (RT.AfterAlias(c, home) ? home.Alias.In : home.CopiedFrom ?? home.Owner));
         if (at < 0 && !RT.OnlyBound(c, home))
             return null;
         // from a refinement on to the class itself, with its prepended modules
@@ -597,6 +597,7 @@ public static partial class RT
             };
             Def((RClass)s.O, n, copy);
             copy.V = code.V;
+            Tell((RClass)s.O, n, "added");
         }
         return s;
     }

@@ -46,11 +46,11 @@ public static partial class RT
     {
         var c = ClassOf(v);
         var ask = c.Find("respond_to?");
-        if (ask != null && ask.Owner != CKernel)
+        if (ask != null && !IsFirst(ask, CKernel))
             return Truthy(ask.CallN(v, null, ask.Arity == 1 ? [RSymbol.Get(name)] : [RSymbol.Get(name), true]));
         return c.Find(name) != null
             || c.Find("respond_to_missing?") is { } missing
-                && missing.Owner != CKernel
+                && !IsFirst(missing, CKernel)
                 && Truthy(missing.CallN(v, null, [RSymbol.Get(name), true]));
     }
 
@@ -475,7 +475,7 @@ public static partial class RT
                 return true;
             }
             // methods called respond_to? and respond_to_missing? can give another answer next time
-            if (v.O.Class.Find("respond_to?")?.Owner == CKernel && v.O.Class.Find("respond_to_missing?")?.Owner == CKernel)
+            if (v.O.Class.Find("respond_to?") is { } ask && IsFirst(ask, CKernel) && v.O.Class.Find("respond_to_missing?") is { } missing && IsFirst(missing, CKernel))
                 (plain, plainSince) = (v.O.Class, since);
             return false;
         }

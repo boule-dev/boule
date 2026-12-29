@@ -142,7 +142,7 @@ public static partial class RT
     {
         if (v.O == null)
             return v.N;
-        if (v.IsFlo && !(Math.Abs(v.D) < 9.2233720368547758e18))
+        if (v.IsFlo && v.D is not (>= -9.2233720368547758e18 and < 9.2233720368547758e18))
             throw OutOfRange(v.D, "integer");
         var i = ToInteger(v);
         return i.O == null ? i.N : throw Err(CRangeError, "bignum too big to convert into 'long'");
