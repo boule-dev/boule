@@ -68,7 +68,8 @@ the parts replaced that rely on CRuby's lock ([architecture.md](architecture.md#
 With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations with `sqlite3`, and pages and JSON from `puma`. Some types in `zeitwerk` are wrong; Boule knows the right ones
 ([rbs.md](rbs.md)), but 0.1.0-preview.1 does not and needs `RUBYOPT=--no-rbs-checks=zeitwerk`. It takes much longer to start than in CRuby, because all files are compiled. The first few runs save them in the [compile cache](../README.md#compile-cache), after which it starts faster.
 
-The page for errors also shows errors in templates, and marks the part of the line that failed ([architecture.md](architecture.md#rails-page-for-errors)).
+The page for errors also shows errors in templates, and marks the part of the line that failed ([architecture.md](architecture.md#rails-page-for-errors)). The console on it (`web-console`)
+knows the classes of the app, but not the variables of the code that failed. `binding.console` in that code gives a console with them.
 
 ## Newer versions of gems that Boule has itself
 
