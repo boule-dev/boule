@@ -1909,7 +1909,6 @@ public static partial class RT
                 ? a // also a .NET dictionary, which to_hash copies
                 : TryConvert<RHash>(a, "to_hash", "Hash") ?? throw Err(CTypeError, $"can't convert {ClassOf(a).Real().Label} into Hash"));
         DN(K, "test", (s, b, a) => TestFile(a));
-        D0(K, "gc", s => Nil);
         Cl("Process", null, true);
         BootClocks();
         BootProcess();
@@ -2424,7 +2423,6 @@ public static partial class RT
                 }
                 RubyError Missing() => NameErr($"instance variable {name} not defined", s, RSymbol.Get(name));
             });
-            DN(CKernel, "instance_variable_names", (s, b, a) => new RArray());
             D1(CKernel, "!~", (s, a) => !Truthy(MatchForCaller(s, a)));
             TakeCellOfCaller(CKernel, "!~");
         }

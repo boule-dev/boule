@@ -9,7 +9,7 @@
     </PropertyGroup>
     <ItemGroup>
       <RubyFile Include="$(RubyFiles)lib/**/*.rb;$(RubyFiles)cruby/**/*.rb;$(MSBuildThisFileDirectory)artifacts/gems/files/rubylib/**/*.rb" />
-      <BundledFile Include="$(RubyFiles)bundled/**/*;$(MSBuildThisFileDirectory)artifacts/gems/files/bundled/**/*" />
+      <BundledFile Include="$(RubyFiles)bundled/**/*;$(MSBuildThisFileDirectory)artifacts/gems/files/bundled/**/*;$(MSBuildThisFileDirectory)artifacts/extensions/**/*" />
     </ItemGroup>
   </Target>
   <Target Name="DeleteOldRubyFiles" AfterTargets="CopyFilesToOutputDirectory" DependsOnTargets="FindRubyFiles" Condition="Exists('$(OutDir)rubylib')">
@@ -28,6 +28,8 @@
       <OldPublishedRubyFile Include="$(PublishDir)rubylib/**/*.rb" Exclude="@(RubyFile->'$(PublishDir)rubylib/%(RecursiveDir)%(Filename)%(Extension)')" />
     </ItemGroup>
     <ItemGroup>
+      <!-- again, because the first build only makes these after FindRubyFiles -->
+      <BundledFile Include="$(MSBuildThisFileDirectory)artifacts/extensions/**/*" />
       <OldPublishedRubyFile Include="$(PublishDir)bundled/**/*" Exclude="@(BundledFile->'$(PublishDir)bundled/%(RecursiveDir)%(Filename)%(Extension)')" />
     </ItemGroup>
     <Delete Files="@(OldPublishedRubyFile)" />

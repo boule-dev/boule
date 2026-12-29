@@ -9,9 +9,12 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 
 - `boule gem install` makes no documents unless `--document` asks for them, because that takes many times as long as installing.
 - Boule comes with these gems of CRuby 4.0.10, in the same versions, and as there they count as installed: `abbrev`, `base64`, `benchmark`, `csv`, `drb`, `getoptlong`, `irb`, `matrix`, `minitest`, `mutex_m`, `net-ftp`, `net-imap`,
-  `net-pop`, `net-smtp`, `observer`, `power_assert`, `prime`, `rake`, `rdoc`, `readline`, `reline`, `resolv-replace`, `rexml`, `rinda`, `rss`, `test-unit`. `boule irb` starts irb, and `boule -S rake` the programs of the others: `rake`, `rdoc`, `ri`,
-  `minitest`, `test-unit`. Under Bundler, `boule bundle exec` finds them, too. A newer version that Boule has installed goes first, but not one of a CRuby.
-- Not included, because they have C files or need a gem with some: `debug`, `nkf`, `racc`, `rbs`, `repl_type_completor`, `syslog`, `typeprof`, `win32ole`.
+  `net-pop`, `net-smtp`, `observer`, `power_assert`, `prime`, `rake`, `rbs`, `rdoc`, `readline`, `reline`, `repl_type_completor`, `resolv-replace`, `rexml`, `rinda`, `rss`, `test-unit`, `typeprof`. `boule irb` starts irb, and `boule -S rake` the programs of the others: `rake`, `rbs`, `rdoc`, `ri`,
+  `minitest`, `test-unit`, `typeprof`. `-S` looks for a program in `RUBYPATH` and `PATH`, as in CRuby,
+  so a project's own `bin/rake` works, but skips the shell scripts of rbenv. Then come the programs of the gems that Boule has installed, and these. Under Bundler, `boule bundle exec` finds them, too. A newer version that Boule has installed goes first, but not one of a CRuby, and not one whose C extension could not be compiled.
+- As in CRuby, `irb` completes with `repl_type_completor`, which knows the types of expressions. Loading it takes about half a second. With `IRB_COMPLETOR=regexp` in the environment `irb` starts faster and completes by names only.
+- `rbs prototype runtime` works. `rbs prototype rb` and `rbi` say `Not supported on this interpreter (boule).`, because they need `RubyVM::AbstractSyntaxTree`, which Boule does not have.
+- Not included, because they have C files: `debug`, `nkf`, `racc`, `syslog`, `win32ole`.
 - In a Gemfile, `platforms: :mri` does not apply to Boule, and `:ruby` does.
 - **Variants for a platform.** If a gem is installed both without a platform and for this one, the first is taken, since the second contains a C extension for CRuby. `boule gem install` and `boule bundle install` also choose the
   general variant if the one for this platform is for CRuby, which they see by an upper limit of its `required_ruby_version`; those with a program or a C library, such as `tailwindcss-ruby`, have none. Bundler adds

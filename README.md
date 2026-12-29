@@ -48,7 +48,8 @@ Ruby projects (`.rbproj`) use the package `Boule.Sdk`, see [docs/interop.md](doc
 
 ## Build and run
 
-Needs the .NET 11 SDK, a C compiler, curl and, for the first build, a network. Works on Linux and macOS, x64 and arm64. The build for
+Needs the .NET 11 SDK, a C compiler, curl and, for the first build, a network. For the gem `rbs`, which `typeprof` and the completion of `irb` use, also clang and `make` on Linux
+([details](docs/gems.md#c-extensions)); without them there is a warning, and all else works. Works on Linux and macOS, x64 and arm64. The build for
 Windows is made there, too: see the end of this section.
 
 ```sh

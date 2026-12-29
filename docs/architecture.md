@@ -675,7 +675,7 @@ of `Boule.StandardLibrary` runs, downloads them from rubygems.org, compares the 
 - An entry without `sha256` is not downloaded: the library is all C in CRuby and C# here, or CRuby has changed it and it is in `cruby` (`cgi`, `pathname`). Its version is what RubyGems and Bundler are told.
 - `without` is a regular expression for files in the gem's `lib` that are left out.
 - `patches/<name>.patch` changes a gem, as `diff -u` writes it, with paths from the gem's `lib`. It has to fit exactly, otherwise the build fails. The one of `timeout` is a change that CRuby 4.0.10 has and
-  the gem does not. For `ffi` and `fiddle` see [below](#ffi). In a few other files CRuby has different comments than the gem.
+  the gem does not. The one of `rbs` lets `rbs prototype runtime` do without `RubyVM`, which would not help it in CRuby 4.0 either. For `ffi` and `fiddle` see [below](#ffi). In a few other files CRuby has different comments than the gem.
 - The build makes `boule/gem_versions.rb` from the list, for `lib/boule/own_gems.rb`, which says which libraries win over an installed gem.
 
 **Gems that count as installed.** CRuby installs its bundled gems like any others, and so does Boule with those of the kind `installed`, such as `csv` and `irb`. They are in the directory `bundled`, which has the form of each directory
@@ -685,6 +685,9 @@ in `Gem.path`: `gems/csv-3.3.5/lib`, and `specifications` from the repository. B
 - The gems that a CRuby on the machine has go after them, also newer ones. A newer `rdoc` needs the C extension of `rbs`, and without it `irb` ends when Tab is pressed.
 - A .NET program that embeds Ruby finds only these with `require` (`Gem.__try_activate_bundled`), also for what they need, so that it does not depend on the machine.
 - The Ruby files are compiled to `boule.bundled.dll`. Their RBS types (`sig`) are left out, so nothing checks them. `programs` in the list names those in the gem's directory `bin`, where many gems have scripts for their developers. All of `exe` is taken.
+  `directories` names others that the gem reads, such as `core` of `rbs`.
+- `extension` marks a gem with C files. The build has `boule gem install` compile them to IL (`eng/bundled-extensions.rb`, into `artifacts/extensions`), and the same `.so.dll` works on every system. That needs what
+  [such gems need](gems.md#c-extensions). Without it the build gives a warning, and `require "rbs"` is a LoadError; `eng/pack.sh all` then stops. Boule for another system cannot run here, so for it the file has to be there from a build for this one.
 - `rubygems/bin` has their programs, for `boule irb`, `boule -S` and `bundle exec`.
 - A published program has them in its directory. So that the next build of a project does not take them for its own files, `bundled/gems` is left out of `RubyCompile`.
 

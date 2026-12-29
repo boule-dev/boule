@@ -120,7 +120,8 @@ void Unpack(Gem gem)
             WriteRubyGems(file, bytes);
         else if (gem.Kind == "installed")
         {
-            if (Regex.IsMatch(file, "^(lib|exe)/") && !(file.StartsWith("lib/") && without?.IsMatch(file[4..]) == true) || gem.Programs?.Any(p => file == "bin/" + p) == true)
+            if (Regex.IsMatch(file, "^(lib|exe)/") && !(file.StartsWith("lib/") && without?.IsMatch(file[4..]) == true) || gem.Programs?.Any(p => file == "bin/" + p) == true
+                || gem.Directories?.Any(d => file.StartsWith(d + "/")) == true)
                 Write($"bundled/gems/{gem.Name}-{gem.Version}/{file}", bytes);
         }
         else if (file.StartsWith("lib/") && Path.GetExtension(file) is ".rb" or ".conf" && without?.IsMatch(file[4..]) != true)
@@ -183,7 +184,7 @@ static SortedDictionary<string, byte[]> Files(string gem)
 }
 
 /// <summary>A line of gems.json; docs/architecture.md describes it.</summary>
-record Gem(string Name, string Version, string Kind, string Sha256, string Without, string[] Programs)
+record Gem(string Name, string Version, string Kind, string Sha256, string Without, string[] Programs, string[] Directories)
 {
     public string File => $"{Name}-{Version}.gem";
 }

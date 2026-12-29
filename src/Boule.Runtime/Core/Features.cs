@@ -98,6 +98,7 @@ public static partial class RT
         DN(CKernel, "gem", (s, b, a) =>
             a.Length == 0 ? throw ArgErr(0, "1+") : Send(ConstGet(CObject, RSymbol.Get("Gem"), true), "__gem", a[0], new RArray(a[1..]))
         );
+        CKernel.M["gem"].V = Vis.Private;
         DA(CKernel, "load", 1, 2, Load);
         CKernel.M["require"].Waiting = RequireAsync;
         CKernel.M["load"].Waiting = LoadAsync;

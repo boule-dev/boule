@@ -1,0 +1,5 @@
+String#center: (::int width, ?::string pad_string) -> ::String
+String#tally: nil, String#clamp comes from ::Comparable
+carat: Float
+price: (Integer per_carat) -> Integer
+a.rbs:1:6...1:6: Syntax error: unexpected token for simple type, token=`` (pEOF)

@@ -431,16 +431,47 @@ sealed class RubyOptions
         return args[at..];
     }
 
-    /// <summary>Finds the program as a shell does, for -S.</summary>
+    /// <summary>
+    /// Finds the program for -S: in RUBYPATH and PATH as CRuby does, but not one that is no Ruby program, such as the shell scripts with which rbenv starts
+    /// those of a CRuby. Then among those of the gems that Boule has installed, which need not be in PATH, and those that it comes with.
+    /// </summary>
     public static string Find(string name)
     {
         if (name.Contains('/'))
             return name;
-        return new[] { "RUBYPATH", "PATH" }
-            .SelectMany(v => (Environment.GetEnvironmentVariable(v) ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        var found = $"{Environment.GetEnvironmentVariable("RUBYPATH")}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}"
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Select(d => Path.Combine(d, name))
-            .Append(ProgramOfBoule(name)) // CRuby installs its own into a directory of PATH
-            .FirstOrDefault(File.Exists) ?? name;
+            .Where(File.Exists)
+            .ToList();
+        return found.Append(Path.Combine(GemHome(), "bin", name)).Append(ProgramOfBoule(name)).FirstOrDefault(f => File.Exists(f) && MayBeRuby(f)) ?? found.FirstOrDefault() ?? name;
+    }
+
+    static bool MayBeRuby(string file)
+    {
+        try
+        {
+            using var stream = File.OpenRead(file);
+            var start = new byte[4096]; // of a large program for the system this is enough
+            var read = start.AsSpan(0, stream.ReadAtLeast(start, start.Length, throwOnEndOfStream: false));
+            return !read.Contains((byte)0) && new RubyOptions().BeginOf(read) >= 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Where `boule gem install` puts gems, as Gem.dir says, which cannot be asked yet.</summary>
+    static string GemHome()
+    {
+        if (Environment.GetEnvironmentVariable("GEM_HOME") is { Length: > 0 } given)
+            return given;
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var place = Path.Combine(home, ".gem");
+        if (!Directory.Exists(place))
+            place = Path.Combine(Environment.GetEnvironmentVariable("XDG_DATA_HOME") ?? Path.Combine(home, ".local", "share"), "gem");
+        return Path.Combine(place, "boule", "4.0.0");
     }
 
     /// <summary>Where a program is that comes with Boule, such as gem or irb.</summary>

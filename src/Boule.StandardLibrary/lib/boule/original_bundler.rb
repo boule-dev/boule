@@ -32,6 +32,11 @@ class Bundler::RubygemsIntegration
   end)
 end
 
+# As for the classes of RubyGems, in defaults/boule.rb
+Bundler::StubSpecification.prepend(Module.new do
+  def missing_extensions? = stub.base_dir == Primitive.bundled_gems ? false : super
+end)
+
 # `bundle exec` looks into the bundle's directory bin and then into PATH, where CRuby has the programs of the gems that it comes with. Those of Boule are not there,
 # but maybe the ones of a CRuby, which cannot use this bundle.
 Bundler.singleton_class.prepend(Module.new do

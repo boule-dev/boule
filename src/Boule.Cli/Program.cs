@@ -33,7 +33,7 @@ static class Program
           -n, -p, -a, -l, -F, -0 run the code for each line of the input, as in CRuby
           -c                     only checks the syntax
           -s                     makes global variables of the options after the program's name
-          -S                     searches the program in RUBYPATH and PATH, and then among those of Boule's own gems: irb, minitest, rake, rdoc, ri, test-unit
+          -S                     searches the program in RUBYPATH and PATH, and then among those of installed gems and of Boule's own, such as rake, rdoc and typeprof
           -x[directory]          skips what is in front of the line #!ruby
           -C <directory>         works in this directory
           -E <external>[:<internal>], -U, -K

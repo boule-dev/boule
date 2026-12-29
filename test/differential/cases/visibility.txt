@@ -262,3 +262,5 @@ class C < A; protected :two; end
 class D < A; private :two; public :two; end
 [B, C, D].each { |c| p((c.new.two rescue $!.class), (c.new.public_send(:two) rescue $!.class), c.new.respond_to?(:two)) }
 p B.new.call
+### public_methods_of_an_object
+p Object.new.public_methods.sort

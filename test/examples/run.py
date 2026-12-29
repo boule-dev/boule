@@ -24,6 +24,8 @@ class Failed(Exception):
 # what an example needs that not every machine has
 NEEDS = {x: ("BOULE_C_COMPILER, see test/gems/run.py", lambda: os.environ.get("BOULE_C_COMPILER")) for x in ("c_extension", "cpp_extension")}
 
+NEEDS["rbs"] = ("clang when Boule is built, for the C extension of rbs", lambda: any(ROOT.glob("artifacts/extensions/gems/rbs-*/lib/rbs_extension.so.dll")))
+
 # it only works in a Boule that brings its own .NET
 PUBLISHED = ROOT / "artifacts/dist" / ("boule.exe" if os.name == "nt" else "boule")
 for x in ("convert", "daemon"):

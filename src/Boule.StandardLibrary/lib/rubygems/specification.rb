@@ -380,10 +380,11 @@ class Gem::Specification
     end
 
     # by name, the newest version first, and those that work everywhere before those for this platform, which have C extensions. But a gem that comes with Boule
-    # goes before those of CRuby, also newer ones, which may need gems with extensions for CRuby: irb would load an rdoc that ends it.
+    # goes before those of CRuby, also newer ones, which may need gems with extensions for CRuby: irb would load an rdoc that ends it. And before those
+    # whose own extension could not be compiled.
     def sorted(specs)
       own = specs.filter_map { |s| s.name if s.base_dir == Primitive.bundled_gems }.to_h { |name| [name, true] }
-      last = ->(s) { own[s.name] && Gem.__for_cruby?(s.base_dir) ? 1 : 0 }
+      last = ->(s) { own[s.name] && (Gem.__for_cruby?(s.base_dir) || s.base_dir != Primitive.bundled_gems && s.__lacks_extension?) ? 1 : 0 }
       specs.sort { |a, b| a.name == b.name ? [last.(a), b.version, a.sort_obj[2]] <=> [last.(b), a.version, b.sort_obj[2]] : a.name <=> b.name }
     end
 
