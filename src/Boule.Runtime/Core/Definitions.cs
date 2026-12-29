@@ -58,6 +58,67 @@ public static partial class RT
             hook.Traced().Call1(to, null, RSymbol.Get(name));
     }
 
+    /// <summary>
+    /// Whether code that only defines methods can do so without a frame of its own: nothing can fail, warn or call Ruby code, which would show the line.
+    /// </summary>
+    /// <param name="names">What the code defines</param>
+    /// <param name="own">What it defines for self alone</param>
+    /// <param name="olds">What it gives another name to, and does not define itself</param>
+    /// <param name="visibilities">The methods such as private that it calls</param>
+    public static bool DefinesQuietly(BindObj at, List<string> names, List<string> own, List<string> olds, List<string> visibilities)
+    {
+        if (traced != 0 || !preludeDone || Truthy(Verbose) || CoveredFile.NotesMethods)
+            return false;
+        foreach (var by in visibilities)
+            if (at.Self.O is not RClass || ClassOf(at.Self).Find(by) is not { } m || !IsFirst(m, CModule))
+                return false;
+        if (own.Count > 0 && !(at.Self.O is RClass && QuietFor(at.Self, own)))
+            return false;
+        if (names.Count == 0)
+            return true;
+        var home = Lexical(at.Home);
+        RClass c;
+        if (home is { DefTarget: null, Single.Self: var one })
+        {
+            // not DefineeOf: it makes a singleton class, or raises an error, and both would show
+            if (!QuietFor(one, names))
+                return false;
+            c = ClassOf(one);
+        }
+        else
+        {
+            c = DefineeOf(home);
+            if (c.IsSing ? !QuietFor(new(c.Attached), names) : c is Refinement or NetClass || c.Frozen || !AreQuiet(names) || !Unheard(c, "method_added"))
+                return false;
+        }
+        foreach (var old in olds)
+            if ((c.Find(old) ?? (c.IsMod ? CObject.Find(old) : null)) is null or Undef)
+                return false;
+        return true;
+
+        static bool AreQuiet(List<string> names) => !names.Any(name => hookNames.Contains(name) || name is "object_id" or "__id__" or "__send__" or "initialize");
+
+        static bool Unheard(Value by, string name) => !hooked || ClassOf(by).Find(name) is { } hook && (IsFirst(hook, CBasic) || IsFirst(hook, CModule));
+
+        // for singleton methods
+        static bool QuietFor(Value one, List<string> names) =>
+            one.O is not (null or RSymbol or RBig or NetClass)
+            && one.O != FloatTag
+            && !IsFrozen(one.O)
+            && ClassOf(one) is var its
+            && its is not NetClass and { Frozen: false } // the singleton class can be frozen alone
+            && (one.O is RClass || !its.Is(CNumeric))
+            && AreQuiet(names)
+            && Unheard(one, "singleton_method_added");
+    }
+
+    /// <summary>What a bare private or the like does, for DefinesQuietly.</summary>
+    public static void SetVisibilityQuietly(BindObj at, string by, bool inMethod)
+    {
+        ((RClass)at.Self.O).VisibilityCalled = by;
+        VisibilityAround(Nil, at.Self, by, at.Home, inMethod ? 1 : 2);
+    }
+
     /// <summary>Tells the program about the singleton methods that a class made by Struct.new or Data.define has in CRuby.</summary>
     static void TellOfMembers(RClass c, params ReadOnlySpan<string> names)
     {

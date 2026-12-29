@@ -114,3 +114,65 @@ class Box
   def self.by_splat(*a) = send(*a)
 end
 p Box.by_splat(:class_eval, "SIZE"), Box.by_splat(:name)
+
+### strings_that_only_define
+class A
+  def self.mk(s) = module_eval(s, "zz.rb", 10)
+end
+p A.mk("def x = 1"), A.mk("private\ndef y = raise('q')\n"), A.mk("def z = y\nalias w z"), A.mk("alias v z"), A.mk("# nothing")
+p A.private_instance_methods(false), A.new.x
+begin; A.new.w; rescue => e; puts e.backtrace[0, 2]; end
+begin; A.mk("def k = 1\nalias a nope"); rescue NameError => e; puts e.message, e.backtrace[0]; end
+p A.instance_methods(false).sort, A.instance_method(:w), A.instance_method(:x).source_location
+o = Object.new; o.instance_eval("def sing = 5"); p o.sing, o.singleton_methods
+eval("def top = 3"); p top, self.class.private_method_defined?(:top)
+A.freeze; begin; A.mk("def r = 1"); rescue => e; puts e.message, e.backtrace[0]; end
+module Mx; module_eval("module_function\ndef mf = 7"); end; p Mx.mf
+class C; binding.eval("def bb = 1\nprivate\ndef cc = 2"); def dd = 1; end; p C.private_instance_methods(false).sort
+class D; def self.method_added(n) = puts("#{n} #{caller(1, 1)}"); class_eval("def h = 1", "f", 3); end
+class E; class_eval("def self.a = [1, b]\ndef self.b(x = 2) = x\nprivate\ndef self.c = 3\nalias z to_s"); end
+p E.a, E.c, E.singleton_methods.sort
+class F; def self.singleton_method_added(n) = puts("#{n} #{caller(1, 1)}"); class_eval("def self.h = 1", "f", 3); end
+class G
+  X = 1
+  def self.private(*) = puts("own private")
+  class_eval("private\ndef a = X\ndef b(q, r = q, *s, k: X, &t) = [q, r, s, k, t, binding.local_variables, __method__]")
+  class_eval("def c = [self.class, Module.nesting]\nundef c") rescue p $!
+end
+p G.new.a, G.new.b(2), G.instance_method(:b).parameters, G.method_defined?(:c)
+module R; refine(Integer) { def twice = self * 2 }; end
+using R
+class H; class_eval("def a = 4.twice"); end; p H.new.a
+old, $VERBOSE = $VERBOSE, true
+$stderr = $stdout
+class H; class_eval("def a = 5", "f", 7); end
+$VERBOSE = old
+
+### strings_for_objects_that_only_define
+# defining nothing makes no singleton class, and some objects cannot have one
+class A; end
+def t
+  p yield
+rescue Exception => e
+  puts "#{e.class} #{e.message.gsub(/0x\h+/, "")}", e.backtrace[0, 2]
+end
+objects = [5, :s, 1.5, 2**70, nil, true, "a".freeze, "a".dup, A.new, A]
+objects.each do |o|
+  t { o.instance_eval("# comment") }
+  t { o.instance_eval("def x = 1", "f", 3) }
+  t { o.instance_eval("def self.y = 1", "f", 3) }
+  t { o.instance_eval("alias to_i2 to_s", "f", 3) }
+end
+t { A.new.instance_eval("private") }
+t { A.new.instance_eval("def x = 1\nprivate") }
+t { A.new.instance_eval("alias a nope") }
+t { A.new.foo }
+[A.new, Class.new].each do |x|
+  x.singleton_class.freeze
+  t { x.instance_eval("def x = 1", "f", 3) }
+  t { x.class_eval("def self.x = 1", "f", 3) } if x.is_a?(Class)
+end
+a = A.new
+p a.instance_eval("def x = self.class\nalias z x"), a.z, a.singleton_methods.sort
+def a.singleton_method_added(n) = puts("#{n} #{caller(1, 1)}")
+a.instance_eval("def y = 1", "f", 3)

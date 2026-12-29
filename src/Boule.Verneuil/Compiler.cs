@@ -477,6 +477,7 @@ public sealed class Compiler
         lock (typeof(Compiler))
         {
             var w = System.Diagnostics.Stopwatch.StartNew();
+            from.mod ??= from.NewModule("rb" + uid++, new()).Item2; // see Define
             var c = new Compiler
             {
                 File = from.File,
@@ -522,6 +523,75 @@ public sealed class Compiler
             Counts = counts,
         };
         return (Proc)((Holder)c.Run(root)).O2;
+    }
+
+    /// <summary>
+    /// Runs a string that only defines methods, without compiling it: libraries give class_eval thousands of these, and making .NET classes for each would take
+    /// ten times as long as reading it. The methods are compiled when they are called, as always.
+    /// </summary>
+    /// <returns>The value, or null if the string has to be compiled. Nothing has happened then.</returns>
+    internal static Value? Define(ProgramNode root, string file, BindObj b, string via, Func<int, string[]> variablesAt)
+    {
+        if (root is not { locals: [], statements: StatementsNode { body: var all }, Refines: false, MentionsTracePoint: false } || RT.WantsProbes)
+            return null;
+        List<string> names = [],
+            own = [],
+            olds = [],
+            visibilities = [];
+        foreach (var n in all)
+            switch (n)
+            {
+                case DefNode { receiver: null or SelfNode } d:
+                    (d.receiver == null ? names : own).Add(d.name);
+                    break;
+                case AliasMethodNode { new_name: SymbolNode, old_name: SymbolNode } a:
+                    if (!names.Contains(Loader.NameIn(a.old_name)))
+                        olds.Add(Loader.NameIn(a.old_name));
+                    names.Add(Loader.NameIn(a.new_name));
+                    break;
+                // eval sets back what it changes
+                case CallNode { receiver: null, arguments: null } c when SetsVisibility(c) is { } by && via is not ("Kernel#eval" or "Binding#eval"):
+                    visibilities.Add(by);
+                    break;
+                default:
+                    return null;
+            }
+        if (!RT.DefinesQuietly(b, names, own, olds, visibilities))
+            return null;
+        if (root.WantsTraces)
+            RT.NeedTraces();
+        var compiler = new Compiler
+        {
+            File = file,
+            enc = root.Encoding,
+            Refined = b.Home.Refs != null,
+            KeepsAll = root.AsksBlocks,
+            variablesAt = variablesAt,
+        };
+        var scope = new Scope { N = root, Block = true, P = b.S };
+        var around = b.S;
+        while (around.Block && around.P != null)
+            around = around.P;
+        var value = RT.Nil;
+        foreach (var n in all)
+            switch (n)
+            {
+                case DefNode d:
+                    var place = compiler.PlaceOf(d, scope);
+                    var unit = new AstUnit(compiler, d, DefLabel(d, scope), place, compiler.Refined);
+                    var method = RT.Placed(new LazyCode(unit, ArityOf(d.parameters), MaxArgsOf(d.parameters)), place);
+                    value = d.receiver == null ? RT.DefM(method, b.Home, null, b.Self, d.name) : RT.DefS(method, b.Home, b.Self, d.name);
+                    break;
+                case AliasMethodNode a:
+                    RT.AliasM(b.Home, Loader.NameIn(a.new_name), Loader.NameIn(a.old_name));
+                    value = RT.Nil;
+                    break;
+                case CallNode c:
+                    RT.SetVisibilityQuietly(b, SetsVisibility(c), around.N is DefNode);
+                    value = RT.Nil;
+                    break;
+            }
+        return value;
     }
 
     /// <summary>
@@ -8109,12 +8179,18 @@ public sealed class CompilerHost : ICompilerHost
             return null;
         }
         literal = default;
+        string[] VariablesAt(int node)
+        {
+            var again = Loader.Parse(source, file, line, scopes, encoding: encoding, known: true);
+            return Compiler.VariablesAt(again, node, scopes.SelectMany(s => s.Item1));
+        }
+        if (counts == null && Compiler.Define(root, file, binding, via, VariablesAt) is { } defined)
+        {
+            literal = defined;
+            return null;
+        }
         lock (typeof(Compiler))
-            return Compiler.CompileEval(root, file, binding, via, keep, node =>
-            {
-                var again = Loader.Parse(source, file, line, scopes, encoding: encoding, known: true);
-                return Compiler.VariablesAt(again, node, scopes.SelectMany(s => s.Item1));
-            }, counts);
+            return Compiler.CompileEval(root, file, binding, via, keep, VariablesAt, counts);
     }
 
     /// <summary>
