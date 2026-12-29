@@ -721,7 +721,7 @@ STEPS = [
     (".", "hello you", 0, ['{"hello":"you"}']),
     (".", "boule gem install --local hello/hello-1.2.0.gem", 0, ["1 gem installed"]),
     (".", "PATH=$PWD/shims:$PATH boule -S hello me", 0, ["!wrong", "!no Ruby script"]),
-    ("hello", "sed -i s/1.2.0/1.3.0/ hello.gemspec && boule gem build hello.gemspec", 0, ["File: hello-1.3.0.gem"]),
+    ("hello", "sed -i.old s/1.2.0/1.3.0/ hello.gemspec && boule gem build hello.gemspec", 0, ["File: hello-1.3.0.gem"]),
     ("hello", "boule gem install --local hello-1.3.0.gem", 0, ["Successfully installed hello-1.3.0"]),
     (".", "hello you && boule gem uninstall hello --version 1.3.0 && hello you", 0, ['{"hello":"you"}', "Successfully uninstalled hello-1.3.0"]),
     ("built", "boule gem build built.gemspec", 0, ["File: built-0.1.0-"]),
@@ -819,7 +819,7 @@ STEPS = [
     ("old", "boule -rbundler/setup ../decimal/app.rb", 0,
      ["nil", '"4.', "warning: Gemfile.lock has versions that Boule cannot use: bigdecimal 1.0.0 (Boule uses its own 4."]),
     ("old", "boule -W0 -rbundler/setup ../decimal/app.rb", 0, ['"4.', "!warning"]),
-    ("old", "sed -i 's/bigdecimal (1.0.0)/logger (0.1.0)/; s/bigdecimal (< 2)/logger/' Gemfile.lock && echo 'gem \"logger\"' > Gemfile && boule -rbundler/setup -e 'require \"logger\"'", 0,
+    ("old", "sed -i.old 's/bigdecimal (1.0.0)/logger (0.1.0)/; s/bigdecimal (< 2)/logger/' Gemfile.lock && echo 'gem \"logger\"' > Gemfile && boule -rbundler/setup -e 'require \"logger\"'", 0,
      ["warning: Gemfile.lock has versions that are not installed: logger 0.1.0 (Boule uses its own 1.", "Run `boule bundle install`."]),
     (".", "boule bundle nope", 15, ['Could not find command "nope".', "!backtrace"]),
     (".", "boule -e 'require \"native\"'", 1, ["native-0.1.0 is installed without its C extension"]),
@@ -880,8 +880,8 @@ STEPS = [
     (".", "boule gem install --local -P HighSecurity json/json-99.0.0.gem", 1, ["unsigned gems are not allowed by the High Security policy"]),
     (".", "BOULE_CLANG=bin/clang boule download.rb", 0,
      ["there is no C compiler for", " is damaged\nfalse\n", "cannot be downloaded: 404", "[nil, nil, nil]\nthe compiler\n1\n"]),
-    (".", "sed -i s/22/99/ bin/clang; BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["clang 99 is too new"]),
-    (".", "sed -i s/99/22/ bin/clang; printf '#!/bin/sh\\necho glibc 2.36\\n' > bin/getconf; chmod +x bin/getconf; "
+    (".", "sed -i.old s/22/99/ bin/clang; BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["clang 99 is too new"]),
+    (".", "sed -i.old s/99/22/ bin/clang; printf '#!/bin/sh\\necho glibc 2.36\\n' > bin/getconf; chmod +x bin/getconf; "
      "PATH=$PWD/bin:$PATH BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["it needs Linux with glibc 2.38 or newer, and this is 2.36"]),
     (".", "BOULE_CLANG=bin/clang boule -rffi -rboule/c_compiler -e 'class << FFI::DynamicLibrary; alias old open; def open(x, y) = old(\"libm.so.6\", y); end; puts Boule::CCompiler.problem'", 0,
      ["it needs the libstdc++ of GCC 13.2 or newer, with GLIBCXX_3.4.32"]),
