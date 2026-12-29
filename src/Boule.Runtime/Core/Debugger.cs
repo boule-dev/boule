@@ -22,6 +22,8 @@ sealed class DebugFrame(Type code)
     internal Value Self;
     internal Proc Given;
     internal Env Variables;
+
+    internal void Set(object body, Value self, Proc given, Env variables) => (Body, Self, Given, Variables) = (body, self, given, variables);
 }
 
 /// <summary>In place of a RubyVM::InstructionSequence, for the gem debug only.</summary>
@@ -145,11 +147,10 @@ public static partial class RT
     [MethodImpl(MethodImplOptions.NoInlining)]
     static void PushFrame(object body, Value self, Proc given, Env variables)
     {
-        var frames = FramesNow(body, out bool made);
-        if (!made)
-            frames.Add(new(body.GetType()));
-        var now = frames[^1];
-        (now.Body, now.Self, now.Given, now.Variables) = (body, self, given, variables);
+        if (FiberObj.Now.Frames is { } frames)
+            frames.Add(new(body.GetType()) { Body = body, Self = self, Given = given, Variables = variables });
+        else
+            FramesNow(body, out _)[^1].Set(body, self, given, variables);
     }
 
     /// <summary>A method that runs several times at once has other variables each time.</summary>
@@ -176,8 +177,7 @@ public static partial class RT
             frames.Add(new(body.GetType()));
         }
         frames.RemoveRange(i + 1, frames.Count - i - 1);
-        var now = frames[i];
-        (now.Body, now.Self, now.Given, now.Variables) = (body, self, given, variables);
+        frames[i].Set(body, self, given, variables);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -186,9 +186,11 @@ public static partial class RT
         if (FiberObj.Now.Frames is not { } frames)
             return;
         int i = frames.Count - 1;
-        if (i < 0 || frames[i].Body != body)
-            i = frames.FindLastIndex(f => f.Body == body);
-        if (i >= 0)
+        while (i >= 0 && frames[i].Body != body)
+            i--;
+        if (i == frames.Count - 1 && i >= 0)
+            frames.RemoveAt(i);
+        else if (i >= 0)
             frames.RemoveRange(i, frames.Count - i);
     }
 
