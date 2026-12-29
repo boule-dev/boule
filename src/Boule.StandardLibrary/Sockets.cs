@@ -153,7 +153,7 @@ static unsafe partial class Sockets
             do
                 other = listener.Accept();
             while (path == null && !other.RemoteEndPoint!.Equals(one.LocalEndPoint)); // somebody else may have found the port
-            (ends[0], ends[1]) = (Release(one), Release(other));
+            (ends[0], ends[1]) = (Release(other), Release(one)); // as in CRuby: the first one has the path
             return 0;
         }
         catch (SocketException e)
@@ -618,7 +618,7 @@ static unsafe partial class Sockets
             {
                 var got = Whole(UnixReceive(file, to, bytes.Length, flags | DoNotWait, at, &room));
                 longer = windows && got < 0 && Marshal.GetLastPInvokeError() == tooLong;
-                size = Math.Min(room, address.Length);
+                size = windows && room == address.Length ? 0 : Math.Min(room, address.Length); // Windows leaves it alone for connections
                 return longer ? bytes.Length : got;
             }
         });
