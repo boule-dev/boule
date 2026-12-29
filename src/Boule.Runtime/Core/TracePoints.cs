@@ -564,9 +564,17 @@ public static partial class RT
             m = Probed(m);
         return builtIn ? fromProgram && Traces(TraceEvents.OfBuiltIns) ? new TracedCode(m, true) : m
             : SignatureOf(m).Events != null ? m // it tells itself
-            : Traces(TraceEvents.OfMethods) ? new TracedCode(m, false)
+            : Traces(TraceEvents.OfMethods) && !IsHiddenDebugger(m) ? new TracedCode(m, false)
             : m;
     }
+
+    /// <summary>
+    /// Whether a method belongs to the gem debug and no TracePoint waits for its calls. The debugger's own thread runs together with the program here, so a TracePoint for all
+    /// returns, such as that of `watch`, would run in both at once. In CRuby only one of them runs, and the gem leaves out its own files anyway.
+    /// </summary>
+    static bool IsHiddenDebugger(Code m) =>
+        HasDebugger && SignatureOf(m)?.File is { } file && (IsDebugger(file) || file == DebuggerHelper)
+        && !tracePoints.Any(t => t.Target == null ? (t.Events & TraceEvents.call) != 0 : t.Target.Has(m));
 
     static RClass CTracePoint;
 
