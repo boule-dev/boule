@@ -266,6 +266,13 @@ def older(directory):
     check("  only has its own files", listed == "[" + ", ".join(f'"{x}"' for x in want) + "]\n", listed)
 
 
+def names(directory):
+    """Characters that mean something in the name of an assembly"""
+    project = write(directory, {"main.rb": "require_relative \"it's, a=b/m\"\n", "it's, a=b/m.rb": "p __FILE__\n", "X.rbproj": PLAIN})
+    code, out, err = run(BOULE, "build", cwd=project)
+    check("a directory with a comma and a quote in its name", code == 0 and run(project / f"out/main{EXE}", cwd=directory)[1].endswith("it's, a=b/m.rb\"\n"), code, out, err)
+
+
 def own_gems(directory):
     """Gems that come with Boule are there once: all without a Gemfile, otherwise those that it names."""
     main = """
@@ -305,7 +312,7 @@ p Gem.path == ARGV, OTHER, CSV.parse("3")
 
 if not BOULE.exists():
     sys.exit(f"{BOULE} is missing. README.md says how to publish it")
-for test in (tool, places, kept, data, copies, older, own_gems):
+for test in (tool, places, kept, data, copies, older, names, own_gems):
     with tempfile.TemporaryDirectory() as made:
         test(pathlib.Path(made).resolve())
 

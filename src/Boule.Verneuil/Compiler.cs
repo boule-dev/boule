@@ -714,7 +714,7 @@ public sealed class Compiler
     public static List<(string File, string Problem)> CompileLibrary(IEnumerable<(string File, byte[] Source)> files, Stream output, string name)
     {
         var left = new List<(string, string)>();
-        var assembly = new PersistedAssemblyBuilder(new AssemblyName(name), typeof(object).Assembly);
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName { Name = name }, typeof(object).Assembly);
         var mod = new Mod { M = assembly.DefineDynamicModule(name), Late = new() };
         Compiler For(string file, Mod mod) => new() { File = file, sourcePath = file, save = Stream.Null, sname = name, exact = true, library = true, mod = mod };
         foreach (var (file, source) in files)
@@ -914,9 +914,9 @@ public sealed class Compiler
         AssemblyBuilder ab =
             save != null
                 ? (AssemblyBuilder)
-                    new PersistedAssemblyBuilder(new AssemblyName(name), typeof(object).Assembly)
+                    new PersistedAssemblyBuilder(new AssemblyName { Name = name }, typeof(object).Assembly)
                 : AssemblyBuilder.DefineDynamicAssembly(
-                    new AssemblyName(name),
+                    new AssemblyName { Name = name },
                     AssemblyBuilderAccess.Run
                 );
         var mod = new Mod { M = ab.DefineDynamicModule(name), Late = late };
