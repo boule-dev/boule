@@ -79,7 +79,7 @@ that twice. `IoFile` waits for input with its lock, and the handler may read fro
   `RubyEngine` does not: signals belong to the .NET program, until Ruby code calls `trap`. Its handlers run on .NET's thread, because
   the main thread may never run Ruby code again.
 - While a handler runs, what other threads raise in the main thread and their `Thread#kill` wait in `ThreadObj.held`: until the handler ends or waits
-  for something, 100 ms at most. Else an error that comes together with a signal, such as that of a `Timeout`, would end the handler before its
+  for something, 100 ms at most. Waiting for IO does not count, so that a handler can write a line first. Else an error that comes together with a signal, such as that of a `Timeout`, would end the handler before its
   first line, and the signal would be lost. The threads of CRuby take turns, which has almost the same effect. The same goes for an `exception`
   method written in Ruby (`Timeout::ExitException` has one), as another error in there would replace the one to be raised.
 - One gap is left, which CRuby has as well: an error that arrives while another one is on its way out can replace it, if the first one passes
@@ -87,6 +87,9 @@ that twice. `IoFile` waits for input with its lock, and the handler may read fro
   It cannot be closed by holding errors back there, because `Timeout` relies on its error arriving before its block is left.
 - When a signal has raised its error, others that would raise one wait until a `rescue` takes it or the main thread waits for something, 100 ms at most (`HoldSignals`), and again from the start of each `at_exit` block. When
   a terminal is closed, the shell sends a second signal some milliseconds after the first. Before the code of an `ensure` or `at_exit` is compiled, it would end that at its first line; CRuby is through by then.
+- It takes .NET a moment to report a signal, and `exec` would replace the program meanwhile. So `exec` gives the signals back to the system, waits until .NET has
+  reported those that came before (`Signals.Settle`), and looks at the interrupts once more. If there is one, it undoes what it has changed, lets the handler
+  run and starts again. That is only for an `exec` in the main thread.
 - `Process.kill` with the own process does not go through the system if Ruby handles the signal, so the handler has run when it returns.
 - "IGNORE" is the system's `SIG_IGN`, which child processes inherit. .NET does not know of changes made with `sigaction`, so `Signals`
   puts back .NET's handler before it registers one.

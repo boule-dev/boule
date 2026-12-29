@@ -3,7 +3,7 @@
 
 usage: run.py
 """
-import concurrent.futures as cf, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile
+import concurrent.futures as cf, os, pathlib, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE, RUBY
 
@@ -196,6 +196,19 @@ def run(program, line, folder):
     name = re.escape(program[0] if program is ruby else "boule")
     return re.sub(rf"^{name}: ", "ruby: ", r.stdout, flags=re.M), r.returncode
 
+def terminated_around_exec(number, folder):
+    """SIGTERM at some moment before, during or after exec has to end the process."""
+    p = subprocess.Popen([*boule, "-e", "$stdout.syswrite 'r'; sleep 0.01; exec 'sleep 5'"], stdout=subprocess.PIPE, cwd=folder)
+    p.stdout.read(1)
+    time.sleep(number % 12 * 0.001) # .NET takes some milliseconds to report the first one
+    p.terminate()
+    try:
+        return p.wait(3) == -signal.SIGTERM
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        return False
+
 with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     folder = pathlib.Path(folder)
     for name, text in FILES.items():
@@ -231,6 +244,9 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
         if got != want:
             failed += 1
             print(f"FAIL {name}\n  want {want}\n  got  {got}")
-    count = len(COMMANDS) + 5
+    if os.name != "nt" and (lost := list(pool.map(lambda n: terminated_around_exec(n, folder), range(60))).count(False)):
+        failed += 1
+        print(f"FAIL exec lost {lost} of 60 SIGTERM")
+    count = len(COMMANDS) + 6
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)

@@ -328,7 +328,15 @@ public static partial class RT
         // CRuby loses what is still in the buffers
         Out.TryFlush();
         ErrorOut.TryFlush();
-        throw launch.Replace().Exception;
+        var me = ThreadObj.Current;
+        while (true)
+        {
+            me.LetSignalsGo();
+            me.Check(false); // exec does not wait, so an error for which handle_interrupt says :on_blocking stays where it is
+            // what still waits after that does so because of a handle_interrupt or the handler that runs, and not for exec
+            if (launch.Replace(looks: me == ThreadObj.Main && !me.HasPending) is { } failure)
+                throw failure.Exception;
+        }
     }
 
     // ---- pipes

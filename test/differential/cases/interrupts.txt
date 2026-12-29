@@ -42,3 +42,28 @@ Thread.pass until t.stop?
 t.kill
 sleep 0.05
 p t.alive?
+### exec_with_handlers
+# an exec that fails leaves the handlers as they were
+$stdout.sync = true
+trap(:TERM) { puts "handled" }
+%i[URG WINCH CONT].each { |name| trap(name) { puts name } }
+[["none"], ["/etc/passwd"], ["true", { chdir: "/none" }]].each do |command|
+  exec(*command)
+rescue SystemCallError
+  p $!.class
+end
+%i[TERM URG WINCH CONT].each { Process.kill(it, $$) }
+Thread.handle_interrupt(SignalException => :never) { exec "echo", "started" }
+### exec_in_a_handler
+$stdout.sync = true
+trap(:USR1) { exec "echo", "from the handler" }
+Process.kill(:USR1, $$)
+sleep 2
+### exec_does_not_block
+def now = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+Thread.handle_interrupt(SignalException => :on_blocking) do
+  Thread.new { Process.kill(:TERM, $$) }
+  start = now
+  nil while now - start < 0.3
+  exec "echo", "started"
+end

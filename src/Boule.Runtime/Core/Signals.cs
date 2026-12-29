@@ -113,6 +113,13 @@ static class Signals
             return [.. Enumerable.Range(1, Count - 1).Where(n => reactions[n] == Reaction.None)];
     }
 
+    /// <summary>The signals that this process has a handler of .NET for because Ruby reacts to them. The end of a child process is none of them.</summary>
+    internal static int[] Caught()
+    {
+        lock (reactions)
+            return [.. Enumerable.Range(1, Count - 1).Where(n => reactions[n] == Reaction.Catch && registrations[n] != null && !IsLeft(n))];
+    }
+
     // ---- SIGUSR1 on macOS, which .NET itself needs: see eng/macos-signals.c
 
     /// <summary>The number of that signal, or 0 on other systems.</summary>
@@ -271,6 +278,35 @@ static class Signals
                 Replace(signal, ByDefault);
         Kill(signal, Environment.ProcessId);
     }
+
+    /// <summary>
+    /// Waits until the main thread has the signals in its interrupts that the system has already given to .NET. It takes .NET a moment to report one,
+    /// and exec would replace the program in between, so that nobody would ever learn of the signal. .NET reads all signals from one pipe,
+    /// so a signal that nobody uses goes the same way here, behind the others.
+    /// </summary>
+    internal static void Settle()
+    {
+        if (!Unix || Embedded)
+            return;
+        using var passed = new ManualResetEventSlim();
+        PosixSignalRegistration last;
+        int marker;
+        lock (reactions)
+        {
+            // By default nothing happens when one of these comes, also after this
+            marker = Array.Find(markers, n => reactions[n] == Reaction.System && registrations[n] == null && !IsIgnored(n));
+            if (marker == 0)
+                return;
+            last = PosixSignalRegistration.Create((PosixSignal)marker, _ => passed.Set());
+        }
+        using (last)
+        {
+            Kill(marker, Environment.ProcessId);
+            passed.Wait(1000); // if another thread of the program has blocked it, this would wait forever
+        }
+    }
+
+    static readonly int[] markers = [.. new[] { "URG", "WINCH", "CONT" }.Select(n => SignalNumber(new RString(n)))];
 
     // ---- signals that came
 
