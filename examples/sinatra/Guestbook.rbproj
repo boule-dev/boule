@@ -1,0 +1,17 @@
+<!--
+  boule bundle install     installs the gems, and compiles the C extension of puma
+  boule build              makes out/, a directory that needs neither Ruby, gems, Boule nor .NET
+  out/server -p 8080
+-->
+<Project Sdk="Boule.Sdk/0.0.1">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <RubyEntry Include="app.rb" Launcher="server" />
+    <Content Include="views/**;public/**" />
+    <!-- only for `boule try.rb` -->
+    <RubyCompile Remove="try.rb" />
+  </ItemGroup>
+</Project>

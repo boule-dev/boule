@@ -1,0 +1,13 @@
+<h1><%= pluralize @notes.size, "note" %></h1>
+<ul>
+  <% @notes.each do |note| %>
+    <li><%= note.text %> <%= button_to "Delete", note, method: :delete %></li>
+  <% end %>
+</ul>
+<%= form_with model: @note do |form| %>
+  <% @note.errors.full_messages.each do |message| %>
+    <p class="error"><%= message %></p>
+  <% end %>
+  <%= form.text_field :text %>
+  <%= form.submit "Add" %>
+<% end %>

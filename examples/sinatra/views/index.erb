@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<title>Guest book</title>
+<link rel="stylesheet" href="/style.css">
+<h1>Guest book</h1>
+<% if ENTRIES.empty? %>
+<p>Nobody was here.</p>
+<% else %>
+<ul>
+  <% ENTRIES.each do |name| %>
+  <li><%= Rack::Utils.escape_html(name) %></li>
+  <% end %>
+</ul>
+<% end %>
+<form method="post"><input name="name" placeholder="Your name"> <button>Sign</button></form>

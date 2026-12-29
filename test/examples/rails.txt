@@ -1,0 +1,18 @@
+db:prepare
+== 20261229000000 CreateNotes: migrated
+GET /
+200
+<h1>0 notes</h1>
+POST /notes "Water the <plants>"
+302
+GET /notes
+200
+<h1>1 note</h1>
+<li>Water the &lt;plants&gt;
+POST /notes ""
+422
+<h1>1 note</h1>
+<li>Water the &lt;plants&gt;
+<p class="error">Text can&#39;t be blank</p>
+GET /style.css
+200

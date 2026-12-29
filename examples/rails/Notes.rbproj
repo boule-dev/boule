@@ -1,0 +1,26 @@
+<!--
+  A Rails app is a Ruby program like any other here: bin/rails and bin/rake are what it starts with.
+
+  boule bundle install     installs the gems, and compiles the C extensions of puma, nio4r and sqlite3
+  boule build              makes out/, a directory that needs neither Ruby, gems, Boule nor .NET
+  export RAILS_ENV=production SECRET_KEY_BASE=...
+  cd out
+  bin/rails db:prepare
+  bin/rails server
+-->
+<Project Sdk="Boule.Sdk/0.0.1">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- Boule has some gems of Gemfile.lock itself, such as json, in other versions -->
+    <NoWarn>$(NoWarn);BOULE0007</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <RubyEntry Include="bin/rails;bin/rake" />
+    <!-- Ruby files are compiled into the program, and Rails still finds them by their names. All others that it needs are listed here -->
+    <Content Include="app/**;config/**;public/**;config.ru;Rakefile" Exclude="**/*.rb;**/*.key;**/.env*" />
+    <RubyCompile Remove="try.rb" />
+    <!-- one of its RBS types is wrong -->
+    <RbsUncheckedGem Include="zeitwerk" />
+  </ItemGroup>
+</Project>

@@ -205,7 +205,9 @@ boule build Report.rbproj -o /srv/report
 ```
 
 The launchers and data files are in the same places as after `dotnet publish -r linux-x64 --self-contained`, and everything else, .NET, Boule, the DLL and the gems, is in `vendor/boule`.
-Copy the whole directory. It runs on machines with the same system and processor as the one that builds. See [examples/convert](../examples/convert).
+Copy the whole directory. It runs on machines with the same system and processor as the one that builds. There are three examples, which `dotnet publish` can build as well:
+a command line tool, [examples/convert](../examples/convert), a [Sinatra](../examples/sinatra) and a [Rails](../examples/rails) app, whose project files say how to build and start them.
+There are no special rules for Rails, but start `bin/rails db:prepare` and other tasks in the program's directory: Rake runs the `Rakefile` of the current directory, as with Ruby.
 
 - The Boule that builds has to be one with its own .NET, published with `--self-contained`, because its files are copied into the program.
 - **It only reads a small part of what a project can say**, and stops with an error at everything else, instead of making another program than `dotnet publish` would:
