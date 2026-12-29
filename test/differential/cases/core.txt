@@ -42,3 +42,26 @@ def line(string) = string[/:(\d+):/, 1]
 ["[", "(", "a**{", "\\", "(?<a>.)\\k<b>"].each { |s| [0, 1, 7, "mi", 16, 32].each { |o| puts((Regexp.new(s, o) rescue "#{$!.class}: #{$!.message}")) } }
 begin; eval("/[/mi"); rescue SyntaxError; puts "syntax"; end
 x = "["; begin; /#{x}/mi; rescue RegexpError; puts $!.message; end
+### main_object
+require "pp"
+require "tmpdir"
+p self, to_s, "#{self}"
+pp self
+@a = 1
+pp self, [self]
+p singleton_methods.sort, singleton_class.instance_methods(false).sort
+p method(:inspect), method(:to_s), method(:inspect).owner == singleton_class
+p Kernel.instance_method(:to_s).bind_call(self) == "main", Kernel.instance_method(:inspect).bind_call(self) == "main"
+p clone, clone.to_s, dup.to_s == "main", dup.inspect == "main"
+Dir.mktmpdir do |dir|
+  File.write("#{dir}/a.rb", "p self, to_s, singleton_methods.sort\npp self")
+  load "#{dir}/a.rb", true
+end
+class Object
+  def to_s = "Z"
+  def inspect = "Y"
+end
+p self, to_s, Object.new
+def self.inspect = "mine"
+p self, to_s
+begin; nope; rescue NameError; puts $!.message; end
