@@ -300,6 +300,8 @@ one a call finds, the code compares, and the ordinary call follows if it is anot
   is not enough, since objects of one class can have their variables in different places, nor is a shape, which classes share.
 - Otherwise `RT.CallReader` or `RT.CallWriter` makes the ordinary call, and the site learns where the variable is if it was an attribute. That also happens for a frozen object, or if the variable is new.
   A site can also learn that the objects do not have the variable: then these two methods return nil or add it, without looking for the method.
+  It remembers up to `RT.MaxAttributes` classes and shapes. Compiled code looks only at the first, the two methods at the others. One that they often find becomes the first.
+  After some such changes the order stays, and nothing is counted any more, because threads that share the site would slow each other down.
   `RT.Invalidate` makes the sites forget when a method changes.
 - All of that call is one method that is not inlined. With an ordinary call next to it, the JIT would run out of inlining in a method with many attributes, and nothing would be gained.
   The price is 1 to 2 ns more for a call that finds an ordinary method. So only names that some `attr_reader` of the program has are read like this (`Attributes.Note`); a DLL, also one of the

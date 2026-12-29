@@ -4,25 +4,58 @@ using System.Runtime.CompilerServices;
 namespace Boule.Runtime;
 
 /// <summary>
-/// In objects of this class and shape, the method that a call finds reads or assigns the slot with this index. Never changes, because threads share
-/// the site.
+/// In objects of this class and shape, the method that a call finds reads or assigns the slot with this index. Never changes except for the
+/// counts at the end, because threads share the site.
 /// </summary>
 /// <param name="index">-1 if objects of this shape do not have the variable.</param>
 /// <param name="adds">How an assignment adds it to them.</param>
-sealed class AttributeAt(RClass c, Shape shape, int index, IvSite.Writing adds = null)
+/// <param name="next">What else the site knows.</param>
+sealed class AttributeAt(RClass c, Shape shape, int index, IvSite.Writing adds, AttributeAt next)
 {
     public readonly RClass Class = c;
     public readonly Shape Shape = shape;
     public readonly int Index = index;
     public readonly IvSite.Writing Adds = adds;
-    public static readonly AttributeAt Never = new(null, Shape.Unused(), -1);
+    public readonly AttributeAt Next = next;
+
+    /// <summary>
+    /// How often a call has found it behind another one, only roughly if several threads do. -1 if nobody counts any more: threads that write to the same
+    /// place again and again are much slower.
+    /// </summary>
+    public int Finds;
+
+    /// <summary>Since when it is the first, and the shortest time that it was so before, or 0 if ToFront has not measured it.</summary>
+    public long Since,
+        First;
+
+    public static readonly AttributeAt Never = new(null, Shape.Unused(), -1, null, null);
+
+    /// <summary>What is known here about an object, or null.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public AttributeAt For(RBasic o)
+    {
+        for (var at = this; at != null; at = at.Next)
+            if (o.Class == at.Class && o.Content == at.Shape)
+                return at;
+        return null;
+    }
+
+    /// <summary>The same without one of them.</summary>
+    public AttributeAt Without(AttributeAt one) =>
+        this == one ? Next?.Without(one) : new(Class, Shape, Index, Adds, Next?.Without(one)) { First = First };
 }
 
 // Compiled code reads and assigns attributes itself, without calling the method. See "Attributes" in docs/architecture.md.
 public static partial class RT
 {
-    /// <summary>With this many different ones, a site keeps what it has: it would only learn the next one in turn again and again.</summary>
-    const int MaxAttributes = 4;
+    /// <summary>A site keeps no more than this, since a call would have to go through all of them.</summary>
+    const int MaxAttributes = 8;
+
+    /// <summary>After so many calls, one that is not the first becomes the first, which compiled code looks at itself.</summary>
+    const int FindsToBeFirst = 1000;
+
+    /// <summary>After that many, the one that is used most stays the first.</summary>
+    const int MaxMoves = 16;
 
     /// <summary>The slot that a call of a method of attr_reader returns, or -1 if it is not known here or not such a method.</summary>
     [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -53,9 +86,13 @@ public static partial class RT
     [CompiledCode, MethodImpl(MethodImplOptions.NoInlining), StackTraceHidden]
     public static Value CallReader(Site s, Value r, Value self)
     {
-        var at = s.At;
-        if (r.O is { } o && o.Class == at.Class && o.Content == at.Shape && at.Index < 0)
-            return Nil;
+        if (r.O is { } o && s.At.For(o) is { } at)
+        {
+            if (at.Index < 0)
+                return Nil;
+            Found(s, at);
+            return ReadSlot(r, at.Index);
+        }
         var m = s.Fcall ? Look(s, r) : LookFrom(s, r, self);
         if (m is AttrR a)
         {
@@ -70,10 +107,15 @@ public static partial class RT
     [CompiledCode, MethodImpl(MethodImplOptions.NoInlining), StackTraceHidden]
     public static Value CallWriter(Site s, Value r, Value self, Value v)
     {
-        var at = s.At;
-        if (at.Adds is { } adds && r.O is { Frozen: false } o && o.Class == at.Class && o.Content == at.Shape)
+        if (r.O is { Frozen: false } o && s.At.For(o) is { } at)
         {
             var to = Unsafe.As<RObject>(o);
+            if (at.Adds is not { } adds)
+            {
+                Found(s, at);
+                to.Slot(at.Index).Set(v);
+                return v;
+            }
             if (to.Reshape(adds.From, adds.To))
             {
                 to.Slot(adds.Index).Set(v);
@@ -90,23 +132,69 @@ public static partial class RT
         return m.Raw1(r, null, v);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    static void Found(Site s, AttributeAt at)
+    {
+        if (at.Finds >= 0 && at.Index >= 0 && ++at.Finds >= FindsToBeFirst)
+            ToFront(s, at);
+    }
+
+    /// <summary>All start to count again, so this takes little time even if two take turns.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static void ToFront(Site s, AttributeAt at)
+    {
+        lock (sites) // see Invalidate
+        {
+            var first = s.At;
+            var x = first.Next;
+            while (x != null && x != at)
+                x = x.Next;
+            if (x == null)
+            {
+                at.Finds = 0; // it is the first, or no longer there
+                return;
+            }
+            long time = Stopwatch.GetTimestamp();
+            if (first.Since != 0 && (first.First == 0 || first.First > time - first.Since))
+                first.First = time - first.Since;
+            bool last = s.Moves >= MaxMoves;
+            if (last)
+                // one that is rare comes to the front from time to time, too, but not for long. The shortest time
+                // counts, since the program may do something else in between
+                for (x = first; x != null; x = x.Next)
+                    if (x.Index >= 0 && x.First > at.First)
+                        at = x;
+            var now = new AttributeAt(at.Class, at.Shape, at.Index, null, first.Without(at)) { Since = time, First = at.First };
+            if (last)
+                for (x = now; x != null; x = x.Next)
+                    x.Finds = -1;
+            else
+                s.Moves++;
+            s.At = now;
+        }
+    }
+
     static void Learn(Site s, Code m, Value r, string variable)
     {
         if (r.O is not RObject o)
             return;
         var shape = o.Shape;
-        var at = shape.Idx.TryGetValue(variable, out int i) ? new AttributeAt(o.Class, shape, i)
-            : new(o.Class, shape, -1, m is AttrW ? shape.Writing(variable) : null);
+        bool has = shape.Idx.TryGetValue(variable, out int i);
+        var adds = !has && m is AttrW ? shape.Writing(variable) : null;
         lock (sites) // see Invalidate
         {
             // it is not there if the call depends on more than the class, or if the method has just been replaced
             for (var e = s.E; e != null; e = e.Next)
                 if (e.Cls == o.Class && e.T == m)
                 {
+                    var first = s.At;
+                    if (first.For(o) != null || o.Shape != shape) // it is frozen, or another thread was here
+                        return;
                     s.Attributes++;
-                    // a new object lacks the variable only once, but may be asked for it often after that
-                    if (at.Index >= 0 || s.At.Index < 0)
-                        s.At = at;
+                    // The compiled code looks at the first. A new object lacks the variable only once, but may be asked for it often after that.
+                    s.At = has ? new(o.Class, shape, i, null, first)
+                        : first.Index < 0 ? new(o.Class, shape, -1, adds, first)
+                        : new(first.Class, first.Shape, first.Index, null, new(o.Class, shape, -1, adds, first.Next)) { Since = first.Since, First = first.First };
                     return;
                 }
         }
@@ -126,6 +214,11 @@ public static partial class RT
     {
         if (r.O is not RObject o || write && o.Frozen)
             return -1;
+        if (s.At.For(o) is { } at)
+        {
+            Found(s, at);
+            return at.Index;
+        }
         var shape = o.Shape;
         Code m = null;
         for (var e = s.E; e != null && m == null; e = e.Next)
