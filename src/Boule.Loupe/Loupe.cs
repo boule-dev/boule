@@ -1541,7 +1541,8 @@ public sealed class Rx
     public Dictionary<string, List<int>> Names;
     public string Src;
     public int Fl;
-    byte[] pre;
+    byte[] pre,
+        behind; // what stands before each match, from a (?<=...) at the start
     SearchValues<byte> first;
     bool anchA,
         simple;
@@ -1722,6 +1723,8 @@ public sealed class Rx
             || root is RCat { L.Count: > 0 } r2 && r2.L[0] is RAnc { K: 'A' }
         )
             anchA = true;
+        if (root is RCat { L.Count: > 0 } r3 && r3.L[0] is RLook { K: 2, X: RLit { B: { Length: > 0 and <= 100 } before } } && (before[0] & 0xC0) != 0x80)
+            behind = before; // not if it is long: to look for it can take text times length, and the timeout does not stop that
         if (pre == null && First(root, fb) && fb.Count(z => z) < 200)
             first = SearchValues.Create(
                 Enumerable.Range(0, 256).Where(i => fb[i]).Select(i => (byte)i).ToArray()
@@ -2553,7 +2556,28 @@ public sealed class Rx
                 whole++;
             for (; ; )
             {
-                if (pre != null)
+                if (behind != null)
+                {
+                    int from = Math.Max(p - behind.Length, origin);
+                    int i = s.AsSpan(from, len - from).IndexOf(behind);
+                    if (i < 0)
+                        return false;
+                    p = from + i + behind.Length;
+                    // the text can stand in many places where nothing that can follow it does
+                    int skip = p < len && first != null ? s.AsSpan(p, len - p).IndexOfAny(first) : 0;
+                    if (skip < 0)
+                        return false;
+                    if (skip == 0 && p < len && p > whole && (s[p] & 0xC0) == 0x80)
+                        skip = 1;
+                    if (skip > 0)
+                    {
+                        p += skip;
+                        if ((++tries & 63) == 0)
+                            m.CheckTime();
+                        continue;
+                    }
+                }
+                else if (pre != null)
                 {
                     int i = s.AsSpan(p, len - p).IndexOf(pre);
                     if (i < 0)
