@@ -142,6 +142,26 @@
     </ItemGroup>
   </Target>
 
+  <!--
+    A program with a Gemfile only has its gems, so it does without the copies of csv, irb and the like that come with Boule. Projects that this one refers to
+    have them too, so they are taken out here and not in Boule.targets of the package. What another project gets from this one does not change
+  -->
+  <Target Name="FindBundledGems" BeforeTargets="GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems">
+    <ItemGroup Condition="'$(OutputType)' == 'Exe' and '$(Gemfile)' != '' and '$(_BouleContentDirectory)' != ''">
+      <_BouleLeftOut Include="$(_BouleContentDirectory)boule.bundled.dll;$(_BouleContentDirectory)bundled/**/*" />
+    </ItemGroup>
+  </Target>
+  <Target Name="LeaveOutBundledGems" AfterTargets="GetCopyToOutputDirectoryItems" Condition="'@(_BouleLeftOut)' != ''">
+    <ItemGroup>
+      <_SourceItemsToCopyToOutputDirectory Remove="@(_BouleLeftOut)" />
+    </ItemGroup>
+  </Target>
+  <Target Name="LeaveOutPublishedBundledGems" AfterTargets="GetCopyToPublishDirectoryItems" Condition="'@(_BouleLeftOut)' != ''">
+    <ItemGroup>
+      <_SourceItemsToCopyToPublishDirectory Remove="@(_BouleLeftOut)" />
+    </ItemGroup>
+  </Target>
+
   <!-- a program has one launcher for each RubyEntry, where .NET would make a single one with the name of the DLL -->
   <Target Name="FindLaunchers" Condition="'$(OutputType)' == 'Exe' and '@(RubyEntry)' != ''">
     <ItemGroup>
