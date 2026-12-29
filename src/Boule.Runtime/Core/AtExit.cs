@@ -95,7 +95,7 @@ public static partial class RT
     static readonly Stack<Action> atVeryEnd = new();
 
     /// <summary>After the blocks of at_exit, when no other thread runs any more.</summary>
-    internal static void AtVeryEnd(Action action)
+    public static void AtVeryEnd(Action action)
     {
         lock (atVeryEnd)
             atVeryEnd.Push(action);

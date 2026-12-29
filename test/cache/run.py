@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The compile cache: what a run leaves there, and that the next run uses it. First in a directory that BOULE_CACHE names, then in the
 default one. usage: run.py  (set BOULE as in test/common.py)"""
-import os, pathlib, resource, subprocess, sys, tempfile, time
+import os, pathlib, re, resource, subprocess, sys, tempfile, time
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE
 
@@ -90,6 +90,66 @@ with tempfile.TemporaryDirectory() as t:
         run(script_, cache, limit)
         check(f"{name}: nothing left", not files(cache), files(cache))
         check(f"{name}: used when there is space again", [run(script_, cache) for _ in range(2)] == [False, True])
+
+    # ---- the list of what a large program uses at its start
+    parts = t / "parts"
+    parts.mkdir()
+    for i in range(60):
+        (parts / f"p{i}.rb").write_text(f"class P{i}\n  X = %w[a b].map {{ it * {i} }}\n  def self.sum(x) = x.sum {{ it.size }}\n  def self.unused = {i}\nend\n")
+    many, cache = t / "many.rb", t / "list"
+    cache.mkdir()
+    many.write_text(f"60.times {{ require_relative \"parts/p#{{it}}\" }}\nputs 60.times.sum {{ c = Object.const_get(\"P#{{it}}\"); c.sum(c::X) }}\nsleep 0.5\n")
+
+    def large(*arguments, program=many):
+        """How many methods were ready before the program needed them."""
+        r = subprocess.run([*BOULE, str(program), *arguments], env={**os.environ, "BOULE_CACHE": str(cache), "BOULE_TIME": "1"}, capture_output=True, text=True)
+        check("list: output", (r.returncode, r.stdout) == (0, "3540\n"), r.stdout + r.stderr)
+        return int((re.findall(r"(\d+) prepared", r.stderr) or [0])[0])
+
+    def lists():
+        return {f: at for f, at in files(cache).items() if f.startswith("start_")}
+
+    check("list: nothing to prepare", [large(), len(lists()), large()] == [0, 0, 0])
+    before = lists()
+    # the constructor and the code of 61 files, 60 classes and 60 methods, and their literals
+    check("list: used in the next run", len(before) == 1 and large() > 360, before)
+    check("list: not written again", lists() == before, lists())
+    check("list: another command", [large("server"), len(lists())] == [0, 2] and large("server", "-p", "80") > 360, lists())
+    check("list: no command", large("a.txt") > 360 and large("--server") > 360 and len(lists()) == 2, lists())
+    check("list: after bundle exec", [large("exec", "a", "b", "c"), large("exec", "a", "c"), len(lists())] == [0, 0, 4], lists())
+    (parts / "p7.rb").write_text((parts / "p7.rb").read_text() + "# changed\n")
+    old = next(iter(before))
+    check("list: a changed file", [large() > 350, large() > 350, lists()[old] != before[old]] == [True] * 3, lists())
+    for name, damage in (("no text", b"\xff\0 1\n\n \n"), ("wrong numbers", None), ("another directory", b"../list/x.dll 2000002\n/etc/passwd 1")):
+        whole = (cache / old).read_bytes()
+        (cache / old).write_bytes(whole.replace(b" 20000", b" 20009").replace(b" 2000002", b" 1") if damage is None else damage)
+        large()
+        check(f"list: {name}", (cache / old).read_bytes() == whole)
+    whole = (cache / old).read_bytes()
+    ending = t / "ending.rb"
+    ending.write_text(many.read_text() + "case ARGV[0]\nwhen 'term' then Process.kill(:TERM, $$); sleep\nwhen 'many' then o = Object.new; 100_000.times { class << o; self; end }\nend\n")
+    subprocess.run([*BOULE, str(ending)], env={**os.environ, "BOULE_CACHE": str(cache)}, capture_output=True)
+    sizes = {}
+    for how in ("term", "many"):
+        others = lists()
+        r = subprocess.run([*BOULE, str(ending), how], env={**os.environ, "BOULE_CACHE": str(cache)}, capture_output=True, text=True)
+        sizes[how] = [at[2] for f, at in lists().items() if f not in others]
+        check(f"list: {how}: output", (r.returncode, r.stdout) == (-15 if how == "term" else 0, "3540\n"), r.stdout + r.stderr)
+    check("list: after a signal", len(sizes["term"]) == 1, sizes)
+    check("list: each class once", len(sizes["many"]) == 1 and sizes["many"][0] < len(whole) * 1.1, sizes)
+    (cache / old).write_bytes(whole * 3)
+    large()
+    check("list: not a much shorter one", (cache / old).read_bytes() == whole * 3)
+    os.utime(cache / old, (time.time() - 8 * 86400,) * 2)
+    large()
+    check("list: but after a week", (cache / old).read_bytes() == whole)
+    for i in range(40):
+        (cache / f"start_{i}.txt").write_text("")
+        os.utime(cache / f"start_{i}.txt", (time.time() - 60 - i,) * 2)
+    large("new")
+    left = lists()
+    check("list: the last 30", len(left) == 30 and old in left and "start_39.txt" not in left, left)
+    check("list: no temporary files", not any(f.endswith(".tmp") for f in files(cache)), files(cache))
 
     if os.geteuid() == 0:
         print("skip files that cannot be read: root can read all")

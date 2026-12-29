@@ -1958,7 +1958,12 @@ public sealed class SavedUnit(string typeName, RuntimeTypeHandle anchor, int sta
 
     protected internal override Signature Signature => Backtrace.SignatureOf(Compiled);
 
-    protected override Code Load() => (Code)RuntimeHelpers.GetUninitializedObject(Compiled);
+    protected override Code Load()
+    {
+        var type = Compiled;
+        UsedCode.Note(type);
+        return (Code)RuntimeHelpers.GetUninitializedObject(type);
+    }
 }
 
 [StackTraceHidden]
@@ -4697,6 +4702,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value RunBody(Code b, RClass c, Code from)
     {
+        UsedCode.Note(b.GetType());
         b.Cref = new Cref(c, from.Cref);
         b.Refs = from.Refs;
         b.DefTarget = c;
