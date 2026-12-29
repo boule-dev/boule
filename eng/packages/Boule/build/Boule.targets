@@ -14,4 +14,28 @@
       Visible="false"
     />
   </ItemGroup>
+
+  <!--
+    native code for the part of Boule that is written in Ruby, and for the standard library, when the program gets some, too. .NET only does that for assemblies of
+    packages, not for files like these. Not boule.syntax.dll: it would be 62 MB larger, and few programs need it. Not in a composite image, which is not for assemblies that
+    are loaded by their path. The metadata is only set here, after trimming, which would take away methods that only other Ruby code calls
+  -->
+  <PropertyGroup>
+    <PublishReadyToRunRubyLibrary Condition="'$(PublishReadyToRunRubyLibrary)' == ''">true</PublishReadyToRunRubyLibrary>
+  </PropertyGroup>
+  <Target Name="CompileRubyLibraryToNativeCode" BeforeTargets="_PrepareForReadyToRunCompilation" Condition="'$(PublishReadyToRunComposite)' != 'true'">
+    <ItemGroup>
+      <_BouleNative Remove="@(_BouleNative)" />
+      <_BouleNative Include="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'boule.prelude.dll'" />
+      <_BouleNative Include="@(ResolvedFileToPublish)" Condition="'%(Filename)%(Extension)' == 'boule.rubylib.dll' and '$(PublishReadyToRunRubyLibrary)' == 'true'" />
+      <ResolvedFileToPublish Remove="@(_BouleNative)" />
+    </ItemGroup>
+    <!-- each project that this one refers to brings them, too -->
+    <RemoveDuplicates Inputs="@(_BouleNative)">
+      <Output TaskParameter="Filtered" ItemName="_BouleNativeOnce" />
+    </RemoveDuplicates>
+    <ItemGroup>
+      <ResolvedFileToPublish Include="@(_BouleNativeOnce)" PostprocessAssembly="true" />
+    </ItemGroup>
+  </Target>
 </Project>

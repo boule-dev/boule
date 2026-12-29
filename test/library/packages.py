@@ -202,6 +202,16 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     code, output = dotnet("words/bin/Debug/net11.0/words.dll")
     check("does not compile it", code == 0 and output.strip() == "2", output)
 
+    # crossgen2 is already there, since Boule itself is built with it
+    installed = os.environ.get("NUGET_PACKAGES") or pathlib.Path.home() / ".nuget/packages"
+    native = ["publish", "words", "--use-current-runtime", "-p:PublishReadyToRun=true", f"-p:RestoreAdditionalProjectFallbackFolders={installed}"]
+    il = {f: (root / "words/bin/Debug/net11.0" / f).stat().st_size for f in ("boule.prelude.dll", "boule.rubylib.dll")}
+    for option, expected in ("true", [True, True]), ("false", [True, False]):
+        code, output = dotnet(*native, "-o", "words/" + option, "-p:PublishReadyToRunRubyLibrary=" + option)
+        grown = [(root / "words" / option / f).stat().st_size > 2 * size for f, size in il.items()] if code == 0 else None
+        r = subprocess.run(["dotnet", root / "words" / option / "words.dll"], env=env, capture_output=True, text=True)
+        check(f"native code, for the standard library: {option}", grown == expected and r.stdout + r.stderr == "2\n", output + r.stdout + r.stderr)
+
     (root / "tool/dishes/exe/helper").chmod(0o755)
     code, output = dotnet("build", "tool")
     check("a program in Ruby with a gem", code == 0, output)

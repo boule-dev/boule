@@ -133,7 +133,9 @@ With `<OutputType>Exe</OutputType>` a Ruby project becomes a program, which need
 ```
 
 `dotnet run -- arguments` runs it, and `dotnet publish -r linux-x64 --self-contained` makes a directory for machines without .NET. Copy the whole directory. With `-r`, Boule and
-the program are also compiled to native code, which halves the time to start (`-p:PublishReadyToRun=false` turns that off). [examples/program](../examples/program) is a program.
+the program are also compiled to native code, which halves the time to start (`-p:PublishReadyToRun=false` turns that off). That includes the standard library, which makes the program about 70 MB
+larger; `<PublishReadyToRunRubyLibrary>false</PublishReadyToRunRubyLibrary>` in the project leaves that part out. C# programs that are published with `PublishReadyToRun` get the same.
+[examples/program](../examples/program) is a program.
 
 `-p:PublishSingleFile=true` puts the DLLs and .NET into one file, **but about 400 files stay next to it**, mostly the standard library in `rubylib`, and the program needs them: copy
 the whole directory here, too. There can only be one `RubyEntry` then, with a launcher that is not in a directory. Such a program starts more slowly.
