@@ -18,6 +18,7 @@ FILES = {
     'Dir.mktmpdir { |d| File.write("#{d}/ä.txt", "a\\nb\\n"); p File.readlines("#{d}/ä.txt", chomp: true, encoding: "utf-8") }\n'
     'p Digest::SHA256.hexdigest("a")[0, 8], YAML.load("a: [1, 2]"), Zlib.inflate(Zlib.deflate("text"))\n'
     'p Open3.capture2e("dotnet", "--version")[1].success?, 4.times.map { |i| Thread.new { i * i } }.sum(&:value)\n',
+    "end.rb": 'at_exit { puts "bye" }\ntrap("INT") { }\np `echo hi`.strip, Signal.list["INT"], system(RbConfig.ruby, "-e", "exit 3"), $?.exitstatus\nabort "gone"\n',
     "gem/hey.gemspec": 'Gem::Specification.new { |s| s.name = "hey"; s.version = "1"; s.summary = "x"; s.authors = ["x"]; s.files = ["lib/hey.rb"] }\n',
     "gem/lib/hey.rb": 'HEY = "hey"\n',
     "greeter/Greeter.rbproj": f'<Project Sdk="Boule.Sdk/{VERSION}"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>',
@@ -25,7 +26,10 @@ FILES = {
     "app/app.csproj": '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>'
     f'<ItemGroup><PackageReference Include="Boule" Version="{VERSION}" /><ProjectReference Include="../greeter/Greeter.rbproj" /></ItemGroup></Project>',
     "app/Program.cs": 'System.Console.WriteLine($"{Greeter.Greet("Ada")} {Boule.RubyEngine.Shared.Eval<long>("(1..10).sum")}");\n',
-    "nuget.config": f'<configuration><packageSources><add key="boule" value="{PACKAGES}" /></packageSources></configuration>',
+    # Boule's packages must come from the directory, also when nuget.org has the same version
+    "nuget.config": f'<configuration><packageSources><clear /><add key="boule" value="{PACKAGES}" /><add key="nuget.org" value="https://api.nuget.org/v3/index.json" /></packageSources>'
+    '<packageSourceMapping><clear /><packageSource key="boule"><package pattern="Boule" /><package pattern="Boule.*" /></packageSource>'
+    '<packageSource key="nuget.org"><package pattern="*" /></packageSource></packageSourceMapping></configuration>',
 }
 failed = 0
 
@@ -37,12 +41,12 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
     # not the packages of an earlier build with this version, and no gems of this user
     env = {**os.environ, "NUGET_PACKAGES": str(root / "nuget"), "GEM_HOME": str(root / "gems"), "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
 
-    def check(name, expected, *command, within="."):
+    def check(name, expected, *command, within=".", status=0):
         """The output has to be `expected`, or to match it if that is a pattern."""
         global failed
         r = subprocess.run([str(c) for c in command], cwd=root / within, env=env, capture_output=True, encoding="utf8", errors="replace")
         output = r.stdout + r.stderr
-        ok = r.returncode == 0 and (expected.search(output) if isinstance(expected, re.Pattern) else output == expected)
+        ok = r.returncode == status and (expected.search(output) if isinstance(expected, re.Pattern) else output == expected)
         failed += not ok
         print(("ok   " if ok else "FAIL ") + name + ("" if ok else f"\nexit code {r.returncode}\n{output}"), flush=True)
 
@@ -51,6 +55,7 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
     if boule:
         check("  runs a program", f'["{VERSION}",["a b","c"]]\n', boule, "tool.rb", "a b", "c")
         check("  the standard library, files and processes", '["a", "b"]\n"ca978112"\n{"a" => [1, 2]}\n"text"\ntrue\n14\n', boule, "std.rb")
+        check("  other programs, signals and how it ends", '"hi"\n2\nfalse\n3\nbye\ngone\n', boule, "end.rb", status=1)
         check("  makes a gem", re.compile("Successfully built RubyGem"), boule, "gem", "build", "hey.gemspec", within="gem")
         check("  installs it", re.compile("1 gem installed"), boule, "gem", "install", "--local", "hey-1.gem", within="gem")
         check("  and finds it", "hey\n", boule, "-r", "hey", "-e", "puts HEY")
