@@ -468,6 +468,8 @@ public sealed class RArray : RShared
                 items[first + i] = v;
                 return;
             }
+            if (i == n && TryAppend(v))
+                return;
         }
         if (TryHold(out int next)) // like the code below, but faster
         {
