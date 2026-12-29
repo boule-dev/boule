@@ -2428,6 +2428,7 @@ public static partial class RT
         RxB();
         BootBacktrace();
         BootMessageHelpers();
+        BootPowerAssert();
         DefineSystemCall();
         BootCommands();
         BootBuffer();

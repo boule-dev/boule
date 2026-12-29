@@ -2655,6 +2655,13 @@ sealed partial class Fn
             K(s);
             g.Emit(Call, typeof(RT).GetMethod("Extend"));
         }
+        if (s.N is BlockNode { FirstCall: { } firstCall })
+        {
+            g.Emit(Ldarg_0);
+            I(firstCall);
+            R("IsRecorded");
+            St(isRecorded = g.DeclareLocal(typeof(bool)));
+        }
         BeginTrace();
         // a default value can contain a block that returns, too
         void Run()
@@ -5533,7 +5540,7 @@ sealed partial class Fn
         }
         if (n is TrueNode)
             return;
-        if (n is CallNode { name: "!", receiver: { } nr } && !s.Refined && (C.File == FrameInfo.Prelude || IsPlainNot(nr)))
+        if (n is CallNode { name: "!", receiver: { } nr, Reported: false } && !s.Refined && (C.File == FrameInfo.Prelude || IsPlainNot(nr)))
         {
             var ok = g.DefineLabel();
             Cond(nr, ok);
@@ -5547,7 +5554,8 @@ sealed partial class Fn
                 {
                     receiver: not null,
                     block: null,
-                    arguments: ArgumentsNode { arguments.Length: 1 } ar
+                    arguments: ArgumentsNode { arguments.Length: 1 } ar,
+                    Reported: false
                 } c
             && Cmp.TryGetValue(c.name, out var op)
             && ar.arguments[0] is not (SplatNode or KeywordHashNode)
@@ -6929,8 +6937,106 @@ sealed partial class Fn
         return inner;
     }
 
+    /// <summary>
+    /// Finds the calls in the block of an assertion, whose values the gem power_assert shows. Only blocks with the usual names have them, because each call costs a
+    /// check. All have them, not only when the gem is there, since a test file is often compiled before it requires the gem.
+    /// </summary>
+    void FindReported(CallNode c)
+    {
+        bool isAssertion =
+            c is { receiver: null, name: "assert" or "is_asserted_by" }
+            // made by the gem, of an assertion that is a String
+            || C.InEval && RT.HasPowerAssert && c is { receiver: ConstantReadNode { name: "Proc" }, name: "new" };
+        if (isAssertion && c.block is BlockNode { parameters: null, body: { } body } block && C.File != FrameInfo.Prelude && block.FirstCall == null)
+        {
+            Note(body);
+            block.FirstCall = LineOfCall(body);
+        }
+
+        // The gem does not show what happens in a block further in, nor in a loop, which stays fast like this
+        static void Note(Node n)
+        {
+            if (n is CallNode call)
+                call.Reported = true;
+            n.Kids(k =>
+            {
+                if (k is not (BlockNode or LambdaNode or DefNode or ClassNode or ModuleNode or SingletonClassNode or WhileNode or UntilNode or ForNode))
+                    Note(k);
+            });
+        }
+
+        // The line of what calls a method first, or 0. The gem shows this line if it gets no value, such as when the first call raises.
+        static int LineOfCall(Node n)
+        {
+            if (n is BlockNode or LambdaNode or DefNode or DefinedNode)
+                return 0;
+            int line = 0;
+            n.Kids(k => line = line != 0 ? line : LineOfCall(k));
+            bool calls =
+                n
+                is CallNode
+                    or CallAndWriteNode
+                    or CallOrWriteNode
+                    or CallOperatorWriteNode
+                    or IndexAndWriteNode
+                    or IndexOrWriteNode
+                    or IndexOperatorWriteNode
+                    or LocalVariableOperatorWriteNode
+                    or InstanceVariableOperatorWriteNode
+                    or ClassVariableOperatorWriteNode
+                    or GlobalVariableOperatorWriteNode
+                    or ConstantOperatorWriteNode
+                    or ConstantPathOperatorWriteNode
+                    or MatchPredicateNode
+                    or MatchRequiredNode
+                    or MatchWriteNode
+                    or CaseNode
+                    or CaseMatchNode
+                    or ForNode
+                    or SuperNode
+                    or ForwardingSuperNode
+                    or XStringNode
+                    or InterpolatedXStringNode;
+            return line != 0 || !calls ? line : n is CallNode { MsgLine: not 0 and var own } ? own : n.Line;
+        }
+    }
+
+    /// <summary>In the block of an assertion: whether it is the one whose calls the gem wants now.</summary>
+    LocalBuilder isRecorded;
+
+    /// <summary>Those that are being compiled, without the report.</summary>
+    readonly HashSet<Node> reporting = new();
+
+    void Report(CallNode c, LocalBuilder result)
+    {
+        // Not when the block is expanded in another method, as the gem did not call it then, nor in a piece of a very large one, whose message is the code alone
+        if (s != root || isRecorded == null)
+            return;
+        var none = g.DefineLabel();
+        L(isRecorded);
+        g.Emit(Brfalse, none);
+        L(result);
+        Str(c.name);
+        I(c.MsgLine != 0 ? c.MsgLine : c.Line);
+        R("Record");
+        g.MarkLabel(none);
+    }
+
     void CallE(CallNode c)
     {
+        if (c.Reported && (c.Flags & CallNodeFlags.SAFE_NAVIGATION) == 0 && reporting.Add(c))
+        {
+            CallE(c);
+            reporting.Remove(c); // the node can be compiled again
+            var result = T();
+            St(result);
+            Report(c, result);
+            L(result);
+            Fr(result);
+            return;
+        }
+        if (c.block != null)
+            FindReported(c);
         // CRuby makes no new String for "a".freeze, unless the program has its own String#freeze
         if (FrozenByCall(c) is { } literal && ordinaryFreeze.Add(c))
         {
@@ -7398,6 +7504,8 @@ sealed partial class Fn
             St(res);
             g.MarkLabel(called);
         }
+        if (safe && original.Reported)
+            Report(original, res);
         g.MarkLabel(done);
         L(res);
         Fr(res, r);

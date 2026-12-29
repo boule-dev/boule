@@ -333,8 +333,7 @@ in a `rescue`, for the body of a class, at the start and end of a thread, when a
 - `caller` in a block begins with the block and then has the place of the call, because the event of a `call` comes before the method begins. In CRuby the method that is called is between them.
 - An error that a block raises at `thread_end` is lost. In CRuby it becomes the error of `Thread#value`. `Fiber.yield` in a block is a FiberError.
 - C# that looks up a method itself, without a call site, has to use `Traced()` for the call, or a method of the program has no events there.
-- `__id__` never causes a `c_call` or `c_return`. The gem power_assert calls it to find out whether TracePoint is complete, and would then need `RubyVM::InstructionSequence`
-  and events for operators. Now `require "power_assert"` is a LoadError, as on other Rubies without them, and test-unit has a simpler `assert { }`.
+- `__id__` never causes a `c_call` or `c_return`, except once [power_assert](#power_assert) is loaded. That gem calls it to find out whether TracePoint is complete, which it is not, without events for operators.
 - `set_trace_func` is a TracePoint whose block (`TraceFunction`) calls the Proc with the six arguments. It always needs the line, so each `c-call` has the cost of asking the stack.
 - To look for mistakes, run the snippets of `test/differential` with `-r` and a file that switches on a TracePoint for everything. They have to print the same, except for the names of loops in backtraces (as with `BOULE_LOOPS=0`).
 
@@ -576,6 +575,20 @@ would take it for CRuby. So the page failed itself, and only the text for users 
 - `Boule.error_place(location, source)`, in `boule/error_place.rb`, finds the place. Both files use nothing else of Boule, so that they can become a gem that is updated on its own. That is why this method has to stay as it is.
 - It searches with `Boule::Syntax`, as the numbers of nodes only fit the version of Prism that compiled the code. Rails uses the gem `prism`, which may be another one.
 - If anything fails in there, because Rails has changed, the page shows the line without a mark.
+
+## power_assert
+
+The gem `power_assert`, which `test-unit` needs, shows the value of every call in `assert { a.size == b }`. It asks for `RubyVM::InstructionSequence`, and takes the values from a TracePoint that it switches on for
+each assertion. That does not fit Boule: it has no `RubyVM`, operators have no events, and switching a TracePoint resets all call sites, which takes about 5 ms.
+
+- `RT.LoadPowerAssert` runs the gem's `power_assert.rb` with `load(file, module)`. That module has a `RubyVM` with the few methods that the gem calls, so only the files of the gem see one, and none is changed.
+- The compiler puts a check after each call in the block of a call named `assert` or `is_asserted_by` that has no receiver (`FindReported` in `Compiler.cs`): `if (isRecorded) RT.Record(value, name, line)`. This does not
+  depend on the gem, since a test file is often compiled before it requires `test/unit`. Blocks further in and loops have no checks, as the gem shows nothing of them.
+- `isRecorded` is set once, at the start of the block, by `RT.IsRecorded(block, line)`: only the block that the gem calls gets true, not that of an `assert { }` without the gem in the code under test. `line` is where the block
+  calls a method first. The message shows that line if there is no value, such as after an error in the first call.
+- `boule/power_assert.rb` puts a module in front of the gem's `Context`. While the block runs, the current Fiber has a `Recorder`, which keeps the values. The line is only parsed when somebody asks for the message.
+  `invoke_yield` is compiled as a part of the gem's own file, so that test frameworks leave it out of backtraces.
+- A version whose `Context` is built in another way (before 3.0) is a LoadError, and `test-unit` then has its simpler `assert { }`. For a new version, compare the messages with those of CRuby.
 
 ## Gems of the standard library
 
