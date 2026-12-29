@@ -1,12 +1,49 @@
-# Boule
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img alt="Boule" src="assets/logo.svg" width="420">
+  </picture>
+</h1>
 
-**Ruby 4 for .NET.** Boule compiles Ruby to .NET IL and runs it on the CLR.
+**Ruby 4 for .NET.** Boule compiles Ruby to .NET IL and runs it on the CLR. The website is [boule.dev](https://boule.dev).
+
+> [!IMPORTANT]
+> **This is a preview.** Until version 1.0 the .NET API can change, and DLLs made from Ruby may have to be built again for a later version.
 
 > A *boule* is the single crystal of synthetic ruby grown by the Verneuil process: chemically real ruby, made another way.
 > That is also why the compiler is called **Verneuil**. The regex engine is **Loupe**, after the magnifier used to inspect gems.
 
-Status: working prototype. It runs real programs and passes all of ruby/spec's `language` examples and 99.7% of those for the core classes.
+It runs real programs and passes all of ruby/spec's `language` examples and 99.7% of those for the core classes.
 [docs/status.md](docs/status.md) says what is missing.
+
+## Install
+
+Needs the [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0). For Linux with glibc, macOS and Windows, x64 and arm64.
+
+```sh
+dotnet tool install --global Boule.Cli --prerelease
+boule -e 'puts RUBY_DESCRIPTION'
+boule app.rb                            # takes the options of CRuby's `ruby`
+boule gem install rake                  # and all else that `gem` and `bundle` do
+```
+
+To use Ruby in a .NET program:
+
+```sh
+dotnet add package Boule --prerelease
+```
+
+Ruby projects (`.rbproj`) use the package `Boule.Sdk`, see [docs/interop.md](docs/interop.md#ruby-projects).
+
+### Good to know first
+
+- **Rails** 8.1 needs `RUBYOPT=--no-rbs-checks=zeitwerk`, because a type in `zeitwerk` 2.8 is wrong and Boule [checks such types](docs/rbs.md). Its start is much slower than in CRuby. More in [docs/gems.md](docs/gems.md#concurrent-ruby-and-rails).
+- **The gem `debug`** can be installed but not loaded, as it needs parts of CRuby itself. `pry` works, and so do [.NET debuggers](#debug).
+- **There is no `fork`**: .NET does not allow it. Use `spawn` or `Thread`; servers such as Puma run with threads instead of workers.
+- **Gems with C code** are compiled when they are installed, so far only on Linux, and not all of them work: [docs/gems.md](docs/gems.md#c-extensions).
+- **Windows** was only tested in Wine so far, and Macs with an Intel CPU not at all. Alpine Linux does not work.
+
+[docs/status.md](docs/status.md) has the rest.
 
 ## Build and run
 
@@ -197,6 +234,11 @@ Use a published build and `run --debug`. For VS Code with a debugger of type `co
 
 In watches and conditions, a Ruby value's `Inspect` gives its Ruby form: `price.Inspect == "25"`.
 `test/debugger/run.py` runs this against [netcoredbg](https://github.com/Samsung/netcoredbg); the VS Code setup itself is untested.
+
+## Contributing
+
+Bug reports are welcome, above all programs that behave differently in CRuby 4.0. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and propose changes.
+Please report security problems [in private](SECURITY.md).
 
 ## License
 

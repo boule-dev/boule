@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security problem
+    url: https://github.com/boule-dev/boule/security/advisories/new
+    about: Please report these in private.
+  - name: Known differences from CRuby
+    url: https://github.com/boule-dev/boule/blob/main/docs/status.md
+    about: What is missing or different, and what cannot work on .NET.

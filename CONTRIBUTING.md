@@ -1,0 +1,41 @@
+# Contributing
+
+## Reporting a bug
+
+The most useful report is a short Ruby program that prints something else in Boule than in CRuby 4.0, with both outputs and what `boule -v` says. Look into [docs/status.md](docs/status.md) first: known
+differences are listed there. Security problems go [here](SECURITY.md) instead.
+
+## Before a larger change
+
+Please open an issue before you write a new feature, a change of the public API or anything that touches many files, so that no work is lost. Small fixes need none.
+
+Boule follows CRuby 4.0.10, also where another behaviour looks nicer. Pure Ruby libraries are taken from CRuby unchanged and not written again (`eng/update-stdlib.sh`).
+
+## Building and testing
+
+[README.md](README.md#build-and-run) says how to build, and [which tests there are](README.md#test). Most compare Boule with a real Ruby 4.0.10. For a usual change these are enough:
+
+```sh
+export RUBY="/path/to/ruby-4.0.10 --disable-gems"
+python3 test/differential/run.py range_ends range_cover       # some snippets; without names all of them
+python3 test/spec/run.py --spec /path/to/ruby/spec core/range  # the part of ruby/spec for what you changed
+dotnet test test/hosting -c Release                            # .NET interop, needs no Ruby
+```
+
+- **Tests**: a snippet for each change that a Ruby program can see, in the file for its subject in `test/differential/cases/`
+- **Examples**: a new feature that people use directly gets one in `examples/`, with its output in `test/examples/<name>.txt`
+- **docs/status.md and docs/status/** are updated from time to time in one go. Say in the pull request what should change there
+- [docs/architecture.md](docs/architecture.md) says how Boule works, and why. Code that compiled Ruby calls has [rules of its own](docs/architecture.md#compatibility-of-compiled-code), because old DLLs need it
+
+## Commits and pull requests
+
+The title of both is `scope: What it does`, as in `string: Change long Strings in place`. The scope is one of
+
+- `compiler`, `runtime`, `rbs`, `interop`, `capi`, `ffi`, `gems`, `stdlib`, `cli`, `build`, `test`, `docs`
+- or the class or library: `string`, `array`, `fiber`, `io`, `openssl`...
+
+If `main` has moved on, rebase the branch instead of merging `main` into it.
+
+What you contribute is under the [MIT license](LICENSE) of the project. Name the source and its license in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) if you follow or copy code of others.
+
+Everyone here is asked to follow the [code of conduct](CODE_OF_CONDUCT.md).
