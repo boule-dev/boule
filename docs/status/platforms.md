@@ -5,8 +5,9 @@ Part of the [status](../status.md) of Boule. What is different on arm64, macOS a
 
 ## arm64
 
-- Linux: core and language gave the same as on x64 but for one example that CRuby itself does not pass there (2026-12-28, commit 5a90433, an Apple CPU: 24864 / 24929). `test/differential` passes but for
-  four of its 773 snippets (`gem_bigdecimal`, `openssl_tls`, `range_ends`, `numeric_step`), none of them because of Boule
+- Linux: 24957 of the 24993 examples for core and language in ruby/spec that CRuby passes there (2026-12-29, commit 096d1b5, an Apple CPU; on x64 24956 of 24994). `test/differential` passed but for
+  four of its 773 snippets (`gem_bigdecimal`, `openssl_tls`, `range_ends`, `numeric_step`), none of them because of Boule (2026-12-28, commit 5a90433)
+- How fast it is there: [compared with other implementations](performance.md#compared-with-other-implementations)
 - .NET 11 uses native code made ahead of time, its own included, only on arm64 CPUs with the LSE instructions (`grep -c atomics /proc/cpuinfo` is not 0). Without them, as on a Raspberry Pi 3 or 4,
   programs work, but start as slowly as without native code
 
