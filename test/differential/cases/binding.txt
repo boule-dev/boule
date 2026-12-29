@@ -92,3 +92,49 @@ class N2
   end
 end
 p $b.eval("::Module.nesting"), $b.eval("Module.nesting.find { |m| m.const_defined?('Y') }"), $b.eval("::Module.constants.include?(:Z)")
+
+### binding_scopes_in_a_dll
+# what the compiler has to know about the code around a string: parameters of each kind for super, names of classes, blocks
+class Up
+  def a(*p, **k, &b) = p << k << b&.call
+  def list(*p) = p
+  def z(...) = list(...)
+end
+class Down < Up
+  class ::Outside; X = 1; def self.r = eval("[X, Module.nesting]"); end
+  module In::Side; end rescue p $!.class
+  def a((x, y), o = 2, *r, q, k:, l: 4, **m, &b) = eval("super")
+  def z(*) = [eval("[*]"), binding.local_variables, eval("super(*)")]
+  def n(**nil) = eval("[__method__, binding.local_variables]")
+  def anonymous(*, **, &) = eval("a([1, 2], *, k: 3, **, &)")
+  def lam = lambda { |v| eval("return v + 1"); 0 }.call(1)
+  def blk = [1].each { |v| w = v; eval("return [v, w]") }
+  def yielding = [1].map { |v| eval("yield v, block_given?") }
+  def numbered = [[3].map { _1 + binding.local_variable_get(:_1) }, [3].map { it + eval("1") }] rescue $!.class
+  def changes
+    n = 1
+    2.times { |i| m = i; eval("n += m + 1; m = 5"); n += m }
+    n
+  end
+  class << self
+    def s = eval("def made = 1; [self, Module.nesting]")
+  end
+end
+def Down.single = eval("[__method__, self]")
+d = Down.new
+p d.a([1, 2], 3, k: 5) { 6 }, d.a([1, 2], 3, 4, 5, 6, k: 5, extra: 1)
+p d.z(1, 2), d.n, d.anonymous(7, extra: 8) { 9 }, d.lam, d.blk, d.yielding { |*v| v }, d.numbered, d.changes
+p Down.s, Down.made, Down.single, Outside.r
+for i in [1, 2] do j = i; eval("j += i; $last = j") end
+p $last, i, j
+b = binding
+b.eval("later = 3; def of_binding = 4")
+p b.local_variable_get(:later), of_binding, b.local_variable_defined?(:later), defined?(later)
+p b.source_location.last, eval("[__FILE__ == $0, __LINE__]", b, "f", 7)
+begin
+  [1].each { eval("raise 'x'") }
+rescue => e
+  puts e.backtrace.map { |l| l.sub(/^.*?\.rb/, "") }
+end
+p [1].each { |x| break eval("x + 1") }, [2].each_with_index { |x, i| next eval("x + i") }
+END { p eval("d.class") }

@@ -5,7 +5,7 @@ namespace Boule.Verneuil;
 
 /// <summary>
 /// Keeps the files that were compiled as DLLs, so that the next run only loads them. The name of a DLL covers all that it depends on: the
-/// file's path and source, the build of Boule and the options. Code with eval or binding embeds the compiler's scopes and cannot be saved:
+/// file's path and source, the build of Boule and the options. If something cannot be saved,
 /// an empty DLL says so, or every run would try it again.
 /// </summary>
 public static class CompileCache
@@ -195,7 +195,7 @@ public static class CompileCache
         {
             // the program changes the tree that it has
             var root = Loader.Parse(file.Source, file.File, encoding: file.Encoding, types: Compiler.ChecksTypes(file.File), wrap: file.Wrap, known: true);
-            Compiler.CompileTo(root, file.File, output, Path.GetFileNameWithoutExtension(file.Place), exact: true);
+            Compiler.CompileTo(root, file.File, output, Path.GetFileNameWithoutExtension(file.Place));
             return output.ToArray();
         }
         catch (Exception) // most often NotSupportedException. Whatever it is, the program itself has compiled

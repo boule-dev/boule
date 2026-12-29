@@ -2796,10 +2796,36 @@ public interface ICompilerHost
 
     /// <summary>The lines of a file that the library `coverage` would count.</summary>
     IEnumerable<int> StatementsOf(string file);
+
+    /// <summary>Fills a scope from a DLL, given the variables of the innermost one that has any.</summary>
+    void ReadScope(Scope scope, string text, Env variables);
 }
 
 public sealed class Scope
 {
+    volatile string unread; // in a DLL, until the call is reached
+
+    public Scope() { }
+
+    /// <summary>One in a DLL, see ScopeText in Boule.Verneuil.</summary>
+    [CompiledCode]
+    public Scope(string text)
+    {
+        unread = text;
+    }
+
+    internal Scope Read(Env variables)
+    {
+        if (unread != null)
+            lock (F)
+                if (unread is { } text)
+                {
+                    RT.Host.ReadScope(this, text, variables);
+                    unread = null;
+                }
+        return this;
+    }
+
     public bool All;
     public Scope P;
     public object N; // AST node, opaque to the runtime
@@ -3634,14 +3660,15 @@ public static partial class RT
 
     static string NameOf(BindObj at) => $"(eval at {at.File}:{at.Line})";
 
+    [CompiledCode]
     public static BindObj MkBind(Env e, Scope s, Value self, Code home, Proc blk, string file, int line) =>
         new()
         {
-            Variables = (e, s),
+            Variables = (e, s.Read(e)),
             Self = self,
             Home = home,
             Blk = blk,
-            File = file,
+            File = PackedGems.Locate(file),
             Line = line,
         };
 
@@ -3750,6 +3777,7 @@ public static partial class RT
     /// Runs eval and its relatives. The result may be a jump on its way out, for the method that contains the call. A binding
     /// made elsewhere belongs to a method that is further up the stack, with callers in between that expect no jump.
     /// </summary>
+    [CompiledCode]
     public static Value EvalHere(Value[] a, BindObj b, string how)
     {
         if (how == TopLevel)
@@ -3766,6 +3794,7 @@ public static partial class RT
     }
 
     /// <summary>The same in a Fiber, which the code can suspend.</summary>
+    [CompiledCode]
     public static async Task<Value> EvalHereAsync(Value[] a, BindObj b, string how)
     {
         if (how is not ("eval" or "Kernel.eval"))
@@ -3783,6 +3812,7 @@ public static partial class RT
         ClassOf(self).Find(how) is { } m && !IsFirst(m, CKernel) && !IsFirst(m, Sing(CKernel)) ? m : null;
 
     /// <summary>object.send(:binding)</summary>
+    [CompiledCode]
     public static Value BindingThrough(Value receiver, BindObj b) =>
         ClassOf(receiver).Find("binding") is { } own && (IsFirst(own, CKernel) || IsFirst(own, Sing(CKernel))) ? b : Send(receiver, "__send__", RSymbol.Get("binding"));
 

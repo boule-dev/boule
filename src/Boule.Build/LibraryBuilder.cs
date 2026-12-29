@@ -201,17 +201,13 @@ public sealed class LibraryBuilder
             var il = new MemoryStream();
             try
             {
-                Compiler.CompileTo(program, file, il, $"{name}/{relative}", pdb: true, sourcePath: full, exact: EmbedSource);
+                Compiler.CompileTo(program, file, il, $"{name}/{relative}", pdb: true, sourcePath: full);
                 resources.Add((LibraryContents.IL + relative, il.ToArray()));
-                if (!EmbedSource)
-                    warnings.AddRange(Compiler.StringsWithoutVariables(program).Select(w => new BuildError(full, w.Line, 1, w.Warning, "BOULE0004")));
             }
             catch (Exception e) when (e is NotSupportedException or ImageFormatLimitationException)
             {
                 if (!EmbedSource)
-                    errors.Add(
-                        new(full, 0, 0, "a file that uses eval, binding or local_variables needs its source in the DLL")
-                    );
+                    errors.Add(new(full, 0, 0, $"this file needs its source in the DLL: {e.Message}"));
             }
             if (EmbedSource)
                 resources.Add((LibraryContents.Source + relative, source));

@@ -198,7 +198,7 @@ sealed class GemPacker
             File.Delete(file);
     }
 
-    /// <summary>Null if the file is compiled when it is required, because it uses eval, or is not Ruby code but a template for it.</summary>
+    /// <summary>Null if the file is compiled when it is required, because it cannot be saved, or is not Ruby code but a template for it.</summary>
     byte[] Compile(LibraryContents contents, Found gem, string file, byte[] source)
     {
         var name = PackedGems.NameOf(assembly, gem.FullName, file);
@@ -210,7 +210,7 @@ sealed class GemPacker
             // who builds the project cannot do anything about wrong types in a gem
             if (contents.RbsChecks && !contents.UncheckedGems.Contains(gem.Name) && !WrongTypes.AreIn(gem.Name) && RbsComments.MayBeIn(source))
                 MethodTypes.Attach(program, source, comments, (_, _) => { });
-            Compiler.CompileTo(program, name, il, $"{assembly}/{gem.FullName}/{file}", pdb: true, sourcePath: name, exact: true);
+            Compiler.CompileTo(program, name, il, $"{assembly}/{gem.FullName}/{file}", pdb: true, sourcePath: name);
             return PackedGems.Compress(il.ToArray());
         }
         catch (Exception e) when (e is RubyError or NotSupportedException or ImageFormatLimitationException)

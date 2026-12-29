@@ -669,7 +669,7 @@ public sealed class BuilderTests : IDisposable
 
     [Theory]
     [InlineData(false)]
-    [InlineData(true)] // the DLL only has the source of a file with eval
+    [InlineData(true)]
     public void AProjectCanTurnTheChecksOff(bool usesEval)
     {
         Assert.Equal("", Build($"module M{name}{Typed}  def self.c = {(usesEval ? "eval('1')" : "1")}\nend", b => b.RbsChecks = false));
@@ -750,46 +750,23 @@ public sealed class BuilderTests : IDisposable
         Assert.Equal("is a library for .NET programs, not a program", problem);
     }
 
-    [Fact]
-    public void EvalNeedsTheSource() =>
-        Assert.Contains("needs its source", Build("eval('1')", b => b.EmbedSource = false));
-
-    public static TheoryData<string, string> Strings =>
-        new()
-        {
-            { "'x'.instance_eval('n')", "instance_eval" },
-            { "String.class_eval('n')", "class_eval" },
-            { "'x'&.instance_eval('n')", "instance_eval" },
-            { "'x'.send(:instance_eval, 'n')", "instance_eval" },
-            { "('x'.instance_eval('return 5'); 6)", "instance_eval" },
-            { "method(:eval).call('n')", "eval" },
-            { "eval(*['n'])", "eval" },
-        };
-
     string UsingString(string code) => $"module M{name}\n  #: (Integer) -> Integer\n  def self.one(n) =\n    {code}\nend";
 
     [Theory]
-    [MemberData(nameof(Strings))]
-    public void StringsSeeVariables(string code, string method)
+    [InlineData("'x'.instance_eval('n')")]
+    [InlineData("String.class_eval('n')")]
+    [InlineData("'x'&.instance_eval('n')")]
+    [InlineData("'x'.send(:instance_eval, 'n')")]
+    [InlineData("('x'.instance_eval('return 5'); 6)")]
+    [InlineData("method(:eval).call('n')")]
+    [InlineData("eval(*['n'])")]
+    [InlineData("eval('n')")]
+    [InlineData("binding.local_variable_get(:n)")]
+    [InlineData("[1].map { |x| m = 0; eval('n + m') }[0]")]
+    public void StringsSeeVariables(string code)
     {
-        Assert.Contains(method, code);
-        Assert.Equal("", Build(UsingString(code)));
+        Assert.Equal("", Build(UsingString(code), b => b.EmbedSource = false));
         Assert.Equal(5L, Call(Load(), "M" + name, "One", 5L));
-    }
-
-    [Theory]
-    [MemberData(nameof(Strings))]
-    public void WithoutTheSourceStringsSeeNoVariables(string code, string method)
-    {
-        Assert.Equal(
-            $"{name.ToLowerInvariant()}.rb(4,1): warning BOULE0004: a string given to {method} sees no local variables in a DLL without its source",
-            Build(UsingString(code), b => b.EmbedSource = false)
-        );
-        var library = Load();
-        if (code.Contains("return"))
-            Assert.Contains("unexpected return", Assert.Throws<RubyException>(() => Call(library, "M" + name, "One", 5L)).Message);
-        else
-            Assert.Contains("'n'", Assert.Throws<RubyException>(() => Call(library, "M" + name, "One", 5L)).Message);
     }
 
     [Fact]

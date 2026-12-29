@@ -39,16 +39,16 @@ with tempfile.TemporaryDirectory() as t:
     runs = twice("plain", "def m(x) = x + 1\nputs m(1)\n", "2\n")
     check("plain: compiled, then from the cache", [hit for _, hit in runs] == [False, True], runs)
 
-    # binding needs the compiler's scopes, which a DLL cannot hold
+    # the DLL has the compiler's scopes as text
     runs = twice("binding", "x = 1\nputs binding.local_variable_get(:x)\n", "1\n")
-    check("binding: never from the cache", not any(hit for _, hit in runs), runs)
+    check("binding: from the cache", [hit for _, hit in runs] == [False, True], runs)
 
-    # the string sees the variables, which a DLL cannot hold either
+    # the string sees the variables
     source = "X = 1\ndef a = (x = 2; %s)\ndef b = (%s; 6)\np a, b\n"
     for name, call in (("method_eval", "method(:eval).call('%s')"), ("splat_eval", "eval(*['%s'])"), ("alias_eval", "my_eval('%s')")):
         alias = "alias my_eval eval\n" if "alias" in name else ""
         runs = twice(name, alias + source % (call % "[x, X]", call % "return 5"), "[2, 1]\n5\n")
-        check(f"{name}: never from the cache", not any(hit for _, hit in runs), runs)
+        check(f"{name}: from the cache", [hit for _, hit in runs] == [False, True], runs)
 
     # it sees none here, so the cache makes no difference
     twice("sent_eval", "X = 1\ndef a(m) = (x = 2; send(m, 'X') + send(m, 'defined?(x) ? 9 : 1'))\np a(:eval)\n", "2\n")
@@ -56,7 +56,11 @@ with tempfile.TemporaryDirectory() as t:
     # whose class only shows when the program runs
     twice("backtrace", "module A; end\ndef A.x = [1].each { raise 'y' }\nbegin\n  A.x\nrescue => e\n  puts e.backtrace_locations.map(&:label)\nend\n", "block in A.x\nArray#each\nA.x\n<main>\n")
 
-    # one of them can be saved, the other cannot
+    # a variable whose name takes two UTF-16 units
+    runs = twice("name", "\U0001d4ea = 1\nputs binding.local_variables.size\n", "1\n")
+    check("name: from the cache", [hit for _, hit in runs] == [False, True], runs)
+
+    # one that requires another
     (t / "other.rb").write_text("def other = eval('1 + 1')\n")
     runs = twice("requires", "require_relative 'other'\nputs other\n", "2\n")
     check("requires: the main file from the cache", runs[1][1], runs)
