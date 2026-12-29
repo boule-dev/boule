@@ -146,7 +146,7 @@ python3 test/cli/build.py                          # programs that `boule build`
 python3 test/examples/run.py                      # runs examples/ and compares the output
 eng/pack.sh && python3 test/library/packages.py    # the NuGet packages, built locally. For all platforms: eng/build-native.sh && eng/pack.sh all
 eng/pack-command.sh                               # the command as a package for `dotnet tool install`, which packages.py then tests, too
-# .github/workflows/packages.yml does these three for all platforms on GitHub, without publishing anything
+# .github/workflows/packages.yml does these three for all platforms on GitHub. It can publish them to nuget.org, but only if it is told the version
 python3 test/ffi/run.py                           # calls C libraries; --spec also runs the specs of the ffi gem
 python3 test/compat/run.py                        # DLLs that earlier versions of Boule made
 python3 test/cache/run.py                         # the compile cache
