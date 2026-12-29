@@ -152,6 +152,7 @@ sealed class Tls : RObject
     byte[] returned; // comes before that
     (List<byte[]> Chain, List<(int, int)> Problems)? verified;
     List<byte[]> peer = [];
+    bool nobody; // the other end had to show a certificate and has none
 
     Tls(Func<Tls, SslStream, Func<Task>> options)
         : base(CObject)
@@ -202,7 +203,7 @@ sealed class Tls : RObject
         }
         catch (Exception e) when (e is not RubyError)
         {
-            return Problem(e);
+            return nobody ? new RArray([new RString("peer did not return a certificate")]) : Problem(e);
         }
     }
 
@@ -344,7 +345,10 @@ sealed class Tls : RObject
         bool Check(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors errors)
         {
             if (certificate == null)
-                return server && (mode & 3) != 3; // VERIFY_PEER | VERIFY_FAIL_IF_NO_PEER_CERT
+            {
+                tls.nobody = !server || (mode & 3) == 3; // VERIFY_PEER | VERIFY_FAIL_IF_NO_PEER_CERT
+                return !tls.nobody;
+            }
             var leaf = certificate as X509Certificate2 ?? OpenSsl.Certificate(certificate.GetRawCertData());
             var sent = tls.pipe.Certificates?.Found is { Count: > 0 } found && found[0].AsSpan().SequenceEqual(leaf.RawData)
                 ? OpenSsl.Readable(found.Skip(1))

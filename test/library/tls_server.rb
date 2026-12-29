@@ -29,7 +29,7 @@ listener = TCPServer.new("127.0.0.1", 0)
   2.times do
     server = Thread.new do
       s = OpenSSL::SSL::SSLSocket.new(listener.accept, settings[0]).accept
-      s.puts "#{s.gets.chomp} from #{s.peer_cert.subject}"
+      s.puts "#{s.gets.chomp} from #{s.peer_cert.subject}#{" twice" if s.peer_cert_chain.include?(s.peer_cert)}"
       s.close
     rescue => e
       e.message
@@ -50,4 +50,23 @@ listener = TCPServer.new("127.0.0.1", 0)
     puts "FAIL #{kind}: #{got.inspect}, server: #{server.value.inspect}"
   end
 end
+
+# a client without a certificate
+server = Thread.new do
+  context = OpenSSL::SSL::SSLContext.new
+  context.cert, context.key, context.verify_mode = make("server", root_key, root), root_key, OpenSSL::SSL::VERIFY_PEER | OpenSSL::SSL::VERIFY_FAIL_IF_NO_PEER_CERT
+  OpenSSL::SSL::SSLSocket.new(io = listener.accept, context).accept
+rescue OpenSSL::SSL::SSLError => e
+  io.close
+  e.message
+end
+context = OpenSSL::SSL::SSLContext.new
+context.verify_mode = OpenSSL::SSL::VERIFY_NONE
+client = TCPSocket.new("127.0.0.1", listener.addr[1])
+OpenSSL::SSL::SSLSocket.new(client, context).connect.gets rescue nil
+unless server.value.to_s.end_with?("peer did not return a certificate")
+  failed = true
+  puts "FAIL no certificate: #{server.value.inspect}"
+end
+client.close
 puts "ok" unless failed

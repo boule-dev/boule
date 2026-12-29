@@ -244,11 +244,14 @@ module OpenSSL
         raise TypeError, "wrong argument type #{session.class} (expected OpenSSL/SSL/Session)"
       end
 
-      def peer_cert = peer_cert_chain&.first
+      def peer_cert = @__started && __facts[4][0] ? X509::Certificate.new(__facts[4][0]) : nil
 
+      # As in OpenSSL, that of a server does not have the client's own certificate.
       def peer_cert_chain
-        return nil if !@__started || __facts[4].empty?
-        __facts[4].map { |der| X509::Certificate.new(der) }
+        return nil unless @__started
+        chain = __facts[4].map { |der| X509::Certificate.new(der) }
+        return chain.drop(1) if @__server && @context.verify_mode.to_i & VERIFY_PEER != 0
+        chain unless chain.empty?
       end
 
       def verify_result = @__result || X509::V_OK
@@ -355,6 +358,7 @@ module OpenSSL
 
       def __start(server, name, nonblock, exception)
         return self if @__started
+        @__server = server
         begin
           @__tls ||= @context.__send__(:__connection, server, @hostname)
         rescue SSLError => e
