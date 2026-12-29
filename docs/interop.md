@@ -246,6 +246,8 @@ There are no special rules for Rails, but start `bin/rails db:prepare` and other
   `Directory.Build.targets`, which MSBuild reads by itself, only give a warning (BOULE0009), and so does another version of `Boule.Sdk` than that of the command.
 - Building again replaces the files that the last build has written, which are listed in `vendor/boule/files.txt`. Others, such as a database that the program made, stay. A directory with files
   that `boule build` did not write is not touched.
+- Programs that were built into other directories of the project, with `-o`, are not taken for a part of it, neither by `boule build` nor by `dotnet publish`: their Boule, their gems, and what `files.txt` lists.
+  Your own files in there are. `dotnet publish` writes no such list, so the `.rb` files that it has copied as `Content` count as yours. Use a directory in `bin` or outside the project then.
 - Boule and .NET are native code in it, but the project and its gems are not: .NET's compiler for that comes with the SDK. A large program starts more slowly than after `dotnet publish -r`.
 
 ### Exported methods

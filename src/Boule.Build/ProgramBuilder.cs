@@ -14,7 +14,7 @@ public sealed class ProgramBuilder
     const string Home = "vendor/boule";
 
     /// <summary>In Home: what a build has written, so that the next one can delete it, and nothing else.</summary>
-    const string ListFile = "files.txt";
+    public const string ListFile = "files.txt";
 
     // parts of Boule that only build, or run the commands gem and bundle. The package for the .NET SDK does not have them either
     static readonly string[] OnlyForBoule = ["Boule.Build", "System.Reflection.MetadataLoadContext"];

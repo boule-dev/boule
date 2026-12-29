@@ -248,6 +248,22 @@ Gem::Specification.new { |s| s.name = "dishes"; s.version = "1.0"; s.require_pat
     check("  and it works", run(project / f"out/main{EXE}", cwd=project)[1] == "1\n")
 
 
+def older(directory):
+    """A program that was built into another directory of the project is not a part of the next one, but the user's files there are."""
+    lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    csv (3.3.5)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  csv\n"
+    data = PLAIN.replace("</Project>", '<ItemGroup><Content Include="data/**" /></ItemGroup></Project>')
+    project = write(directory, {"main.rb": 'p Dir["**/*.rb", base: __dir__].reject { it.start_with?("vendor/") }.sort\n', "data/x.rb": "", "X.rbproj": data, "Gemfile": "gem 'csv'\n", "Gemfile.lock": lock})
+    run(BOULE, "build", "-o", "first", cwd=project)
+    # as `dotnet publish` does it
+    write(project, {"second/boule.rubylib.dll": "", "second/rubylib/json.rb": "def (\n", "second/prelude.rb": "def (\n", "second/vendor/boule/gems/gems/x-1/lib/x.rb": "def (\n"})
+    write(project, {"first/mine.rb": "", "second/mine.rb": "", "third/rubylib/mine.rb": "", "third/prelude.rb": ""})
+    code, out, err = run(BOULE, "build", cwd=project)
+    check("a project with older programs in it", code == 0, code, out, err)
+    listed = run(project / f"out/main{EXE}", cwd=directory)[1]
+    want = ["data/x.rb", "first/mine.rb", "main.rb", "second/mine.rb", "third/prelude.rb", "third/rubylib/mine.rb"]
+    check("  only has its own files", listed == "[" + ", ".join(f'"{x}"' for x in want) + "]\n", listed)
+
+
 def own_gems(directory):
     """Gems that come with Boule are there once: all without a Gemfile, otherwise those that it names."""
     main = """
@@ -287,7 +303,7 @@ p Gem.path == ARGV, OTHER, CSV.parse("3")
 
 if not BOULE.exists():
     sys.exit(f"{BOULE} is missing. README.md says how to publish it")
-for test in (tool, places, kept, data, copies, own_gems):
+for test in (tool, places, kept, data, copies, older, own_gems):
     with tempfile.TemporaryDirectory() as made:
         test(pathlib.Path(made).resolve())
 

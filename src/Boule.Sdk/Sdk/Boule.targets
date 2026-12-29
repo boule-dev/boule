@@ -17,6 +17,29 @@
   <!-- .resx files and the like are not supported -->
   <Target Name="CreateManifestResourceNames" />
 
+  <!--
+    Programs that were built into other directories of the project have Ruby files, too: Boule's own, the gems, and what `boule build` has listed. Others in there
+    are the user's. In a target, because .NET does not look for files in directories that it has found itself before. Boule.Build has the same in ProjectFile.cs
+  -->
+  <Target Name="LeaveOutPrograms" BeforeTargets="FindLaunchers;WriteBouleArguments;ChooseContent;FindRubyDirectories;CoreCompile" Condition="'$(EnableDefaultRubyItems)' == 'true'">
+    <ItemGroup>
+      <_BouleProgram Include="**/boule.rubylib.dll" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder)" />
+      <_BouleProgram>
+        <Home>$([System.Text.RegularExpressions.Regex]::IsMatch('/%(RelativeDir)', '[/\\]vendor[/\\]boule[/\\]$'))</Home>
+        <Top>$([System.Text.RegularExpressions.Regex]::Replace('%(RelativeDir)', 'vendor[/\\]boule[/\\]$', ''))</Top>
+      </_BouleProgram>
+      <_BouleOfProgram Include="%(_BouleProgram.RelativeDir)prelude.rb;%(_BouleProgram.RelativeDir)rubylib/**/*.rb;%(_BouleProgram.RelativeDir)vendor/boule/gems/**/*.rb" Condition="'@(_BouleProgram)' != ''" />
+      <_BouleOfProgram Include="%(_BouleProgram.RelativeDir)gems/**/*.rb" Condition="'%(_BouleProgram.Home)' == 'True'" />
+      <!-- not of the project itself, which is no program that was built there -->
+      <_BouleProgramList Include="@(_BouleProgram->'%(RelativeDir)files.txt')" Condition="'%(_BouleProgram.Home)' == 'True' and '%(_BouleProgram.Top)' != '' and Exists('%(_BouleProgram.RelativeDir)files.txt')" />
+      <_BouleOfProgram Include="$([System.Text.RegularExpressions.Regex]::Split($([System.Text.RegularExpressions.Regex]::Replace($([System.IO.File]::ReadAllText('%(_BouleProgramList.FullPath)')), '(?m)^(?=.)', '%(_BouleProgramList.Top)')), '\r?\n'))" Condition="'@(_BouleProgramList)' != ''" />
+      <!-- but what the project names itself stays -->
+      <_BouleNamed Include="@(RubyCompile)" Condition="'%(RubyCompile.BouleDefault)' != 'true'" />
+      <_BouleOfProgram Remove="@(_BouleNamed)" />
+      <RubyCompile Remove="@(_BouleOfProgram)" />
+    </ItemGroup>
+  </Target>
+
   <!-- only changes when an option or the list of files does, which then makes CoreCompile run -->
   <Target Name="WriteBouleArguments" DependsOnTargets="GetAssemblyVersion;FindLaunchers">
     <Error Condition="'@(RubyCompile)' == ''" Text="The project has no .rb files." />
