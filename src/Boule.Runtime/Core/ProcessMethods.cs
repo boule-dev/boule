@@ -222,11 +222,13 @@ public static partial class RT
                 c.K["PRIO_" + name] = number;
             DA(p, "getsid", 0, 1, (s, b, a) => (long)Checked(NativeProcess.getsid(a.Length > 0 ? ToInt(a[0]) : 0), ""));
         }
+        else
+            BootPrivilegesOnWindows(c);
 
         foreach (var (name, number) in Numbered.Resources)
             c.K["RLIMIT_" + name] = (long)number;
         var infinity = Big(OperatingSystem.IsLinux() ? ulong.MaxValue : long.MaxValue);
-        foreach (var name in new[] { "RLIM_INFINITY", "RLIM_SAVED_CUR", "RLIM_SAVED_MAX" })
+        foreach (var name in OperatingSystem.IsWindows() ? [] : new[] { "RLIM_INFINITY", "RLIM_SAVED_CUR", "RLIM_SAVED_MAX" })
             c.K[name] = infinity;
         D1(p, "getrlimit", (s, a) =>
         {

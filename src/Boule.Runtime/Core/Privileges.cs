@@ -121,6 +121,28 @@ public static partial class RT
             throw SystemError(notPermitted, "");
     }
 
+    /// <summary>Windows has no numbers for users. In CRuby they are all 0 there, and cannot be changed.</summary>
+    static void BootPrivilegesOnWindows(RClass process)
+    {
+        var system = new RClass("Process::Sys", null, true);
+        process.K["Sys"] = system;
+        var sys = Sing(system);
+        foreach (var name in new[] { "getuid", "geteuid", "getgid", "getegid" })
+            D0(sys, name, s => 0L);
+        foreach (var kind in new[] { "uid", "gid" })
+            foreach (var part in new[] { "set", "setr", "sete", "setre", "setres" })
+            {
+                var name = part + kind;
+                DN(sys, name, (s, b, a) => throw NotHere(name));
+                sys.M[name].Unimplemented = true;
+            }
+        // for Process::UID.from_name and Process::GID.from_name
+        foreach (var name in new[] { "__user", "__group" })
+            D1(Sing(process), name, (s, a) => throw NotHere("from_name"));
+        DN(sys, "issetugid", (s, b, a) => throw NotHere("issetugid"));
+        sys.M["issetugid"].Unimplemented = true;
+    }
+
     static void BootPrivileges(RClass process)
     {
         var p = Sing(process);

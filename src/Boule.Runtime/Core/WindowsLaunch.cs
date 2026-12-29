@@ -102,8 +102,9 @@ sealed unsafe partial class Launch
     [SupportedOSPlatform("windows")]
     Outcome StartOnWindows()
     {
-        if (limits.Count > 0 || mask != null)
-            throw RT.NotHere(mask != null ? "umask" : "setrlimit");
+        if (limits.Count > 0)
+            throw RT.NotHere("setrlimit");
+        // the umask is one of the C library there, which other programs do not get to know, so as in CRuby it changes nothing
         var info = new ProcessStartInfo { UseShellExecute = false, CreateNewProcessGroup = group != null };
         string name;
         if (line != null)
