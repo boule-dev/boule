@@ -701,6 +701,8 @@ STEPS = [
     (".", "echo 'class Stone; def price(x, y: 1) = 3; end' > stone.rb && boule -S rbs prototype runtime -R stone.rb Stone", 0, ["def price: (untyped x, ?y: untyped) -> untyped"]),
     # a newer one without its extension is of no use
     ("rbs", "boule gem build rbs.gemspec && BOULE_CLANG=no-clang boule gem install --local rbs-99.0.gem && boule -e 'require \"rbs\"; p RBS::VERSION' && boule gem uninstall rbs --version 99.0", 0, ["rbs-99.0 is installed without its C extension", '"3.10.0"\n', "Successfully uninstalled rbs-99.0"]),
+    # also without irb in the Gemfile
+    ("shipped", "echo 'p x + 1' | boule -rbundler/setup -e 'x = 41; binding.irb; require \"csv\"; p CSV::VERSION'", 0, ["irb used to be loaded from the standard library", "\n42\n", '"3.3.5"\n', "!LoadError"]),
     ("shipped", "boule bundle exec irb", 1, ["irb is not currently included in the bundle"]),
     ("shipped", "boule gem build csv.gemspec && boule gem install --local --document ri csv-99.0.gem && boule -S ri --no-pager CSV", 0, ["Installing ri documentation for csv-99.0", "Also found in:\n  gem csv-99.0"]),
     (".", "boule gem uninstall csv --version 99.0 && test ! -e $HOME/.local/share/gem/boule/4.0.0/doc/csv-99.0/ri", 0, ["Successfully uninstalled csv-99.0"]),

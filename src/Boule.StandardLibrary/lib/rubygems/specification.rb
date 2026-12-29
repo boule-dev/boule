@@ -278,6 +278,9 @@ class Gem::Specification
       []
     end
 
+    # The best one among those that are installed, whatever the Gemfile says, or nil
+    def __installed(dependency) = by_name(dependency.name).find { |s| dependency.requirement.satisfied_by?(s.version) }
+
     def __candidates(dependency) = find_all_by_name(dependency.name, dependency.requirement)
 
     def find_all_by_name(name, *requirements)

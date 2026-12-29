@@ -248,9 +248,46 @@ Gem::Specification.new { |s| s.name = "dishes"; s.version = "1.0"; s.require_pat
     check("  and it works", run(project / f"out/main{EXE}", cwd=project)[1] == "1\n")
 
 
+def own_gems(directory):
+    """Gems that come with Boule are there once: all without a Gemfile, otherwise those that it names."""
+    main = """
+require "csv"
+p CSV.parse("1,2"), $".any? { it.end_with?("bundled/gems/csv-3.3.5/lib/csv.rb") }
+begin; require "matrix"; rescue LoadError; puts $!.message; end
+Gem.paths = {"GEM_HOME" => ARGV[0], "GEM_PATH" => ARGV[0]}
+require "other"
+p Gem.path == ARGV, OTHER, CSV.parse("3")
+"""
+    write(directory, {"home/specifications/other-1.0.gemspec": 'Gem::Specification.new { |s| s.name = "other"; s.version = "1.0"; s.require_paths = ["lib"] }',
+                      "home/gems/other-1.0/lib/other.rb": "OTHER = 1\n"})
+    lock = "GEM\n  remote: https://rubygems.org/\n  specs:\n    csv (3.3.5)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  csv\n"
+    for name, files, there, second in [
+        ("Boule's gems without a Gemfile", {}, True, ""),
+        ("Boule's gems with a Gemfile", {"Gemfile": "gem 'csv'\n", "Gemfile.lock": lock}, False, "cannot load such file -- matrix\n"),
+    ]:
+        project = write(directory / name, {"main.rb": main, "X.rbproj": PLAIN, **files})
+        code, out, err = run(BOULE, "build", cwd=project)
+        parts = project / "out/vendor/boule"
+        check(name, code == 0 and (parts / "bundled").exists() == (parts / "boule.bundled.dll").exists() == there, code, out, err)
+        result = run(project / f"out/main{EXE}", directory / "home", cwd=directory)
+        check("  and it runs", result == (0, f'[["1", "2"]]\n{str(there).lower()}\n{second}true\n1\n[["3"]]\n', ""), *result)
+    # what the user has to do for a gem that is not there
+    for first in "", 'require "bundler/setup"; ':
+        write(project, {"main.rb": first + 'begin; require "drb"; rescue LoadError; puts $!.message; end\nbegin; binding.irb; rescue LoadError; puts $!.message; end\n'})
+        code, out, err = run(BOULE, "build", cwd=project)
+        result = run(project / f"out/main{EXE}", cwd=directory)
+        want = 'cannot load such file -- drb\nbinding.irb needs the gem irb, which is not in this program. Add `gem "irb"` to its Gemfile and build it again\n'
+        check("  a gem that is missing", result[:2] == (0, want) and "main.rb:1: warning: drb used to be loaded" in result[2] and "\nYou can add drb to your Gemfile or gemspec to fix this error.\nThen build the program again.\n" in result[2]
+              and "erb" not in result[2].replace("drb", ""), *result)
+    write(project, {"main.rb": "binding.irb\n"})
+    code, out, err = run(BOULE, "build", cwd=project)
+    code, out, err = run(project / f"out/main{EXE}", cwd=directory)
+    check("  and nothing else about irb without a rescue", code == 1 and err.count("LoadError") == 1 and "binding.irb needs the gem irb" in err and "cannot load" not in err, code, out, err)
+
+
 if not BOULE.exists():
     sys.exit(f"{BOULE} is missing. README.md says how to publish it")
-for test in (tool, places, kept, data, copies):
+for test in (tool, places, kept, data, copies, own_gems):
     with tempfile.TemporaryDirectory() as made:
         test(pathlib.Path(made).resolve())
 

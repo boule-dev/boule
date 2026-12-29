@@ -212,16 +212,20 @@ public sealed class ProgramBuilder
             if (part != "boule" + Ending
                 && !part.StartsWith("boule.dll")
                 && part != "boule.rubygems.dll"
+                && (part != "boule.bundled.dll" || project.Gemfile == null)
                 && !part.EndsWith(".json")
                 && !part.EndsWith(".xml")
                 && !part.EndsWith(".pdb")
                 && !OnlyForBoule.Contains(Path.GetFileNameWithoutExtension(part)))
                 files[$"{Home}/{part}"] = (file, null);
         }
-        foreach (var directory in new[] { "rubylib", "bundled", "licenses" })
+        foreach (var directory in new[] { "rubylib", "licenses" })
             AddAll(Path.Combine(Source, directory), $"{Home}/{directory}");
+        // with a Gemfile the program only has its gems, also those of them that come with Boule
         if (project.Gemfile != null)
             AddAll(Path.Combine(scratch, "gems"), PackedGems.BesideProgram);
+        else
+            AddAll(Path.Combine(Source, "bundled"), $"{Home}/bundled");
 
         if (files.Keys.Contains($"{Home}/{name}.dll", StringComparer.OrdinalIgnoreCase))
             errors.Add(new(null, 0, 0, $"{name}.dll is already a part of Boule or .NET. Give the program another name with AssemblyName in the project"));

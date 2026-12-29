@@ -155,8 +155,18 @@ end
 class Binding
   # irb replaces this method with its own
   def irb(...)
-    require "irb"
+    suppressed = Thread.current[:__bundled_gems_warning_suppression]
+    Thread.current[:__bundled_gems_warning_suppression] = ["reline", "rdoc"]
+    begin
+      require "irb"
+    rescue LoadError
+      raise unless defined?(Gem)
+      Gem.respond_to?(:__force_activate) ? Gem.__force_activate("irb") : Gem::BUNDLED_GEMS.force_activate("irb")
+      require "irb"
+    end
     __send__(:irb, ...)
+  ensure
+    Thread.current[:__bundled_gems_warning_suppression] = suppressed
   end
   alias irb irb # so that -w has no warning about that, as in CRuby
 end

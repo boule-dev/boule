@@ -1,4 +1,8 @@
 <Project>
+  <PropertyGroup>
+    <!-- a Ruby project with a Gemfile does without the gems in there, see Boule.Sdk -->
+    <_BouleContentDirectory>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)../content/'))</_BouleContentDirectory>
+  </PropertyGroup>
   <!-- the runtime looks for these next to Boule.Runtime.dll -->
   <ItemGroup>
     <None

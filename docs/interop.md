@@ -203,6 +203,8 @@ Launchers for macOS are signed, but not notarized by Apple, so macOS may refuse 
   installed on the machine. Which gems and files these are is the same as [for a library](#exported-methods). Install them with `boule bundle install`, which also compiles C extensions.
   - `require` finds the gems without Bundler. `bundler/setup` and `Bundler.require` work as well. What the `Gemfile` says is decided when the program is built, also conditions such as
     `if ENV["X"]` in it, and it does not run again. A copy of it is next to the program, for programs that look for one.
+  - This includes `csv`, `irb` and the others that [come with Boule but count as installed](gems.md#installing): `require "csv"` needs `gem "csv"` in the `Gemfile`, as under Bundler, and
+    `binding.irb` needs `gem "irb"`. A program without a `Gemfile` has them all, which takes 55 MB.
   - C extensions work. The build warns about one that is not compiled for Boule (BOULE0005). Some are compiled to .NET code, which runs everywhere, others to machine code, for which the build says
     `machine code for linux-x64 is in the C extensions of ...`. Build such a program on the system it is for; with another `-r` the build warns (BOULE0008). It also needs the
     libraries of the system that the extension uses.
