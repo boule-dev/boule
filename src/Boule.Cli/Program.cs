@@ -89,7 +89,6 @@ static class Program
             return 0;
         }
         int status = RT.RunProgram(() => Command(args));
-        CompileCache.Stop();
         if (Compiler.Unsup.Count > 0)
             RT.Report("unsupported nodes: " + string.Join(",", Compiler.Unsup) + "\n");
         return status;
@@ -241,7 +240,7 @@ static class Program
         }
         Bootstrap.LoadPrelude();
         Compiler.ForDebugger = options.ForDebugger;
-        CompileCache.Start(RT.StackSize);
+        CompileCache.Start(RT.StackSize, file, rubyArgs);
         var prelude = clock.Elapsed.TotalMilliseconds - boot;
         RT.AddLoadPath(options.Directories);
         if (options.Switches)
@@ -277,6 +276,7 @@ static class Program
                 $"[{(Compiler.Hit ? "cache hit, " : "")}boot {boot:f1}ms, prelude {prelude:f1}ms, "
                     + $"parse {Compiler.ParseMs:f1}ms, compile {Compiler.EmitMs:f1}ms ({Compiler.Methods} methods), "
                     + $"jitted {JitInfo.GetCompiledMethodCount()} in {JitInfo.GetCompilationTime().TotalMilliseconds:f1}ms, "
+                    + (CompileCache.Prepared > 0 ? $"{CompileCache.Prepared} prepared, " : "")
                     + $"total {clock.Elapsed.TotalMilliseconds:f1}ms]"
             );
         return 0;

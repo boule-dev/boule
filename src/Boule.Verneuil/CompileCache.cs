@@ -31,11 +31,16 @@ public static class CompileCache
     static readonly string build =
         Compiler.Stamp + string.Join(",", ((string[])["LOOPS", "YIELD", "SMALL", "TYPES", "PIECES", "ATTRIBUTES"]).Select(x => Environment.GetEnvironmentVariable("BOULE_" + x)));
 
+    /// <summary>How many methods have been prepared ahead of the program, for BOULE_TIME.</summary>
+    public static int Prepared => StartCode.Prepared;
+
     /// <summary>For the command line. A .NET program that uses Ruby has no cache.</summary>
     /// <param name="stack">How much a thread needs to compile deeply nested code.</param>
-    public static void Start(int stack)
+    /// <param name="program">Its file, or null.</param>
+    public static void Start(int stack, string program, string[] arguments)
     {
         stackSize = stack;
+        RT.AtVeryEnd(Stop); // also if a signal ends the program
         if (Environment.GetEnvironmentVariable("BOULE_CACHE") is { } given)
         {
             directory = given is not ("" or "off") && Directory.Exists(given) ? Path.GetFullPath(given) : null;
@@ -47,6 +52,8 @@ public static class CompileCache
             directory = canLoad || !Directory.Exists(parent) ? Path.Combine(parent, Hash(build).ToString("x16")) : null;
             isDefault = true;
         }
+        if (canLoad && directory != null && program is not (null or "-e" or "-"))
+            StartCode.Begin(directory, Hash(build, Path.GetFullPath(program), StartCode.CommandIn(arguments)).ToString("x16"), stack);
     }
 
     /// <summary>Where the system wants it. Null without a home directory, or with that of somebody else, as sudo may leave it.</summary>
@@ -96,7 +103,12 @@ public static class CompileCache
             if (!File.Exists(place) || !File.Exists(place + ".src"))
                 return null;
             if (new FileInfo(place).Length > 0 && File.ReadAllBytes(place + ".src").AsSpan().SequenceEqual(source))
-                return (Code)Activator.CreateInstance(System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(place).GetType("top"));
+            {
+                var top = System.Runtime.Loader.AssemblyLoadContext.Default.LoadFromAssemblyPath(place).GetType("top");
+                UsedCode.Note(top);
+                StartCode.Loaded();
+                return (Code)Activator.CreateInstance(top);
+            }
             place = null;
         }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException and not FileLoadException)
@@ -157,11 +169,23 @@ public static class CompileCache
         }
     }
 
+    /// <summary>Saves what the program has used so far, if it still goes on.</summary>
+    internal static void SaveStart()
+    {
+        lock (writing)
+            if (directory != null)
+                StartCode.Save();
+    }
+
     /// <summary>Lets no more files be saved, and waits for the one that is being written.</summary>
     public static void Stop()
     {
         lock (writing)
+        {
+            if (directory != null)
+                StartCode.Save();
             directory = null;
+        }
     }
 
     static byte[] Compile(Compiled file)

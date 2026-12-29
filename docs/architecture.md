@@ -1228,6 +1228,17 @@ empty DLL.
 - Every write goes to a file of its own that is then renamed, so processes do not disturb each other. Whatever goes wrong, the program runs without the cache, and saves nothing more after a write has failed.
 - `-e` and standard input are not saved, but what they require is. A .NET program that uses `Boule.Hosting` has no cache.
 
+The DLLs are IL, and .NET makes machine code of each method when it runs for the first time. For Rails that took more than half of the start, 5.5 s for 24,000 methods, while the program waited. So `StartCode` does
+it ahead of the program on other threads:
+
+- `UsedCode` notes which files, bodies of classes and methods a program needs in its first minute. After that minute, or at the end if that comes first, also by a signal, if at least 50 files came from the cache, the list goes into the cache, with the names of the DLLs and the
+  numbers of the classes in them. The next run prepares everything in it with `RuntimeHelpers.PrepareMethod`, which compiles a method without running anything.
+- The list is for the program and its first argument, if that is a word: `rails server` uses other code than `rails routes`. Each run whose list is different writes it again, but not if it is less
+  than half as long, as after an error or `--help`, unless the old one is a week old. A cache keeps the 30 lists that were used last, each of them about 120 KB for Rails.
+- Nothing depends on the list. No machine code is saved, so it needs no check against the processor or the version of .NET.
+- Two threads: a third one made it slower, because they wait for each other inside .NET. One with two or three CPUs, none with one.
+- `rails runner` takes 5.5 s with it and 9.5 without, `rails server` 8.4 and 13.8 until the first page (x64, 4 CPUs). The first run compiles, the second writes the list, the third is the first that is this fast. Blocks are not in the list; they would save another 0.3 s at most.
+
 ## RBS types
 
 The Loader reads the RBS comments of a file, if it can have any, and gives each `DefNode` its `MethodTypes`; see [rbs.md](rbs.md) for the rules.
