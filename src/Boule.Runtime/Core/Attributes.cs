@@ -192,9 +192,10 @@ public static partial class RT
                         return;
                     s.Attributes++;
                     // The compiled code looks at the first. A new object lacks the variable only once, but may be asked for it often after that.
-                    s.At = has ? new(o.Class, shape, i, null, first)
-                        : first.Index < 0 ? new(o.Class, shape, -1, adds, first)
-                        : new(first.Class, first.Shape, first.Index, null, new(o.Class, shape, -1, adds, first.Next)) { Since = first.Since, First = first.First };
+                    // When the order has been settled, none would become the first again after one that came only once.
+                    var known = new AttributeAt(o.Class, shape, has ? i : -1, adds, first);
+                    s.At = first.Index < 0 || has && s.Moves < MaxMoves ? known
+                        : new(first.Class, first.Shape, first.Index, null, new(o.Class, shape, known.Index, adds, first.Next)) { Since = first.Since, First = first.First };
                     return;
                 }
         }
