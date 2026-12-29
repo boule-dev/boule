@@ -217,6 +217,21 @@ def terminated_around_exec(number, folder):
         p.wait()
         return False
 
+def youngest_generation(folder):
+    """What eng/launcher.c sets for .NET must not reach the program or its children. What the user has set stays. Returns what is wrong."""
+    code = ("p ENV['DOTNET_GCgen0size'], `env`[/^DOTNET_GCgen0size=(.*)/, 1]\n"
+            "DotNet::System::GC.get_configuration_variables.each { |name, value| puts value if name == 'GCGen0MaxBudget' }\n")
+    own = b"hostfxr_main_startupinfo" in (launcher := pathlib.Path(boule[0]).read_bytes()) and b"01000000" in launcher
+    sizes = [int(re.match(r"\d+", text := size.read_text())[0]) * (1024 if "M" in text else 1) for size in pathlib.Path("/sys/devices/system/cpu/cpu0/cache").glob("index*/size")]
+    wrong = []
+    for given in None, "2000000":
+        env = {name: value for name, value in os.environ.items() if name != "DOTNET_GCgen0size"} | ({"DOTNET_GCgen0size": given} if given else {})
+        got = subprocess.run([*boule, "-e", code], stdout=subprocess.PIPE, cwd=folder, env=env, text=True, timeout=60).stdout.splitlines()
+        size = str(int(given, 16)) if given else str(16 << 20) if own and max(sizes, default=0) < 32 * 1024 else None
+        if got[:2] != [f'"{given}"' if given else "nil"] * 2 or size and got[2:] != [size]:
+            wrong.append((given, got))
+    return wrong
+
 with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     folder = pathlib.Path(folder)
     for name, text in FILES.items():
@@ -276,6 +291,9 @@ with tempfile.TemporaryDirectory() as folder, cf.ThreadPoolExecutor(4) as pool:
     if os.name != "nt" and (lost := list(pool.map(lambda n: terminated_around_exec(n, folder), range(60))).count(False)):
         failed += 1
         print(f"FAIL exec lost {lost} of 60 SIGTERM")
-    count = len(COMMANDS) + 10
+    if wrong := youngest_generation(folder):
+        failed += 1
+        print(f"FAIL the size of the youngest generation: {wrong}")
+    count = len(COMMANDS) + 11
     print(f"{count - failed}/{count} commands")
     sys.exit(failed > 0)
