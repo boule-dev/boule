@@ -12,6 +12,7 @@ sealed class TrustStore(RClass c) : RObject(c)
     readonly List<X509Certificate2> others = [];
     readonly List<Func<IEnumerable<X509Certificate2>>> files = [];
     readonly List<string> directories = [];
+    bool asksWindows;
 
     public void Add(X509Certificate2 certificate)
     {
@@ -30,6 +31,42 @@ sealed class TrustStore(RClass c) : RObject(c)
     {
         lock (roots)
             directories.Add(path);
+    }
+
+    /// <summary>Trusts what Windows trusts as well, which has no files for it.</summary>
+    public void TrustWindows() => asksWindows = true;
+
+    /// <summary>
+    /// The certificates from one to its root, if Windows trusts it for this purpose, or null. Windows gets many roots only when somebody asks for a
+    /// chain that needs one, so reading them all would not be enough. The answer is only for this certificate: what a root may be used for,
+    /// until when, and which certificates below it are not trusted is known to Windows and not written in the root.
+    /// </summary>
+    static List<X509Certificate2> AskWindows(X509Certificate2 certificate, IEnumerable<X509Certificate2> given, DateTime? time, Purpose purpose)
+    {
+        List<X509Certificate2> Ask(X509Certificate2 about, string use)
+        {
+            using var chain = new X509Chain();
+            var policy = chain.ChainPolicy;
+            policy.RevocationMode = X509RevocationMode.NoCheck;
+            policy.DisableCertificateDownloads = true;
+            policy.ExtraStore.AddRange(given.ToArray());
+            if (time is { } at)
+            {
+                policy.VerificationTime = at;
+                policy.VerificationTimeIgnored = false;
+            }
+            if (use != null)
+                policy.ApplicationPolicy.Add(new Oid(use));
+            chain.Build(about);
+            // Verify itself looks at the dates. Whatever else there is, also what is not known here, means no trust
+            const X509ChainStatusFlags harmless = X509ChainStatusFlags.NotTimeValid;
+            if (chain.ChainElements.Count == 0 || chain.ChainStatus.Concat(chain.ChainElements.SelectMany(e => e.ChainElementStatus)).Any(s => (s.Status & ~harmless) != 0))
+                return null;
+            return [.. chain.ChainElements.Select(e => X509CertificateLoader.LoadCertificate(e.Certificate.RawData))];
+        }
+        var found = Ask(certificate, purpose?.Use);
+        // without a purpose, at least the root has to be one for servers, like those in the files that OpenSSL reads elsewhere
+        return found == null || purpose == null && Ask(found[^1], Purpose.Server.Use) == null ? null : found;
     }
 
     public static List<X509Certificate2> Parse(ReadOnlySpan<char> text)
@@ -96,9 +133,13 @@ sealed class TrustStore(RClass c) : RObject(c)
             foreach (var found in file())
                 Add(found);
         var result = Check();
-        return result.Problems.Any(p => p.Error is 2 or 18 or 19 or 20) && ReadDirectories() ? Check() : result;
+        bool Fails() => result.Problems.Any(p => IsUntrusted(p.Error));
+        if (Fails() && ReadDirectories())
+            result = Check();
+        return Fails() && asksWindows && AskWindows(certificate, given, time, purpose) is { } known ? Check(known) : result;
 
-        (List<byte[]>, List<(int, int Error)> Problems) Check()
+        // `known` are the certificates of a chain that Windows trusts, from the first one to the root
+        (List<byte[]>, List<(int, int Error)> Problems) Check(List<X509Certificate2> known = null)
         {
             using var chain = new X509Chain();
             var policy = chain.ChainPolicy;
@@ -117,9 +158,12 @@ sealed class TrustStore(RClass c) : RObject(c)
             {
                 trusted = [.. others];
                 policy.CustomTrustStore.AddRange(roots.ToArray());
-                policy.ExtraStore.AddRange(others.ToArray());
+                if (known == null)
+                    policy.ExtraStore.AddRange(others.ToArray());
             }
-            policy.ExtraStore.AddRange(given.ToArray());
+            policy.ExtraStore.AddRange((known ?? given).ToArray());
+            if (known != null)
+                policy.CustomTrustStore.Add(known[^1]);
             chain.Build(certificate);
             var ders = new List<byte[]>();
             var problems = new List<(int, int)>();
@@ -138,14 +182,21 @@ sealed class TrustStore(RClass c) : RObject(c)
                 if (connection && i < last && element.Certificate.SignatureAlgorithm.Value is "1.2.840.113549.1.1.4" or "1.2.840.113549.1.1.5" or "1.2.840.10045.4.1")
                     problems.Add((i, 68)); // MD5 and SHA-1
             }
+            // Windows says nothing about each certificate if there is no root at all to trust
+            var whole = chain.ChainStatus.Aggregate(X509ChainStatusFlags.NoError, (all, s) => all | s.Status);
+            if ((whole & (X509ChainStatusFlags.PartialChain | X509ChainStatusFlags.UntrustedRoot)) != 0 && !problems.Exists(p => IsUntrusted(p.Item2)))
+                problems.Add((Math.Max(last, 0), whole.HasFlag(X509ChainStatusFlags.PartialChain) ? 20 : last > 0 ? 19 : 18));
             // whatever .NET finds wrong and this does not know by name must not count as good
-            if (problems.Count == 0 && (last < 0 || chain.ChainStatus.Any(s => s.Status != X509ChainStatusFlags.NoError)))
+            if (problems.Count == 0 && (last < 0 || whole != X509ChainStatusFlags.NoError))
                 problems.Add((0, 1));
             if (depth >= 0 && last - 1 > depth)
                 problems.Insert(0, (depth + 1, 22));
             return (ders, problems);
         }
     }
+
+    /// <summary>Whether an error of OpenSSL says that there is no way to a root that is trusted</summary>
+    static bool IsUntrusted(int error) => error is 2 or 18 or 19 or 20;
 
     /// <summary>What .NET does not look at: anyExtendedKeyUsage is not enough for OpenSSL, and the key itself must be for something that fits.</summary>
     static bool Suits(X509Certificate2 certificate, Purpose purpose, bool leaf)
@@ -349,6 +400,12 @@ static partial class OpenSsl
         // where the system has the certificates it trusts
         Does("default_places", 0, a =>
         {
+            if (OperatingSystem.IsWindows())
+            {
+                // next to the program, as in CRuby
+                string own = Path.Combine(AppContext.BaseDirectory, "ssl").Replace('\\', '/');
+                return new RArray([new RString(own), new RString($"{own}/certs"), new RString($"{own}/cert.pem")]);
+            }
             string area = new[] { "/etc/ssl", "/etc/pki/tls", "/usr/lib/ssl", "/etc/openssl" }.FirstOrDefault(p => Directory.Exists($"{p}/certs")) ?? "/etc/ssl";
             string file = new[]
             {
@@ -374,10 +431,13 @@ static partial class OpenSsl
             Store(a[0]).AddDirectory(a[1].O.ToString());
             return Nil;
         });
-        Does("store_add_default", 3, a =>
+        // a file, a directory, and whether a program chose the file: then it wants no others
+        Does("store_add_default", 4, a =>
         {
             Store(a[0]).Later(a[1].O.ToString());
             Store(a[0]).AddDirectory(a[2].O.ToString());
+            if (OperatingSystem.IsWindows() && !Truthy(a[3]))
+                Store(a[0]).TrustWindows();
             return Nil;
         });
         Does("verify_chain", 5, a =>

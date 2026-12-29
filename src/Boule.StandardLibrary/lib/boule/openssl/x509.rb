@@ -265,7 +265,8 @@ module OpenSSL
       end
 
       def set_default_paths
-        Native.store_add_default(@__trusted, ENV[DEFAULT_CERT_FILE_ENV] || DEFAULT_CERT_FILE, ENV[DEFAULT_CERT_DIR_ENV] || DEFAULT_CERT_DIR)
+        file, directory = ENV[DEFAULT_CERT_FILE_ENV], ENV[DEFAULT_CERT_DIR_ENV]
+        Native.store_add_default(@__trusted, file || DEFAULT_CERT_FILE, directory || DEFAULT_CERT_DIR, !file.nil?)
         nil
       end
 
