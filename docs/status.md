@@ -1,14 +1,14 @@
 # Status
 
-Target: Ruby **4.0.10**. ruby/spec was measured on 2026-12-29 on linux-x64 (commit 096d1b5), speed on 2026-12-28 (commit 22c186e).
+Target: Ruby **4.0.10**. The numbers are from 2026-12-29 on linux-x64 (commit 096d1b5).
 
 | | |
 |---|---|
 | ruby/spec, language | 2692 / 2692 (100%) |
 | ruby/spec, core | 22264 / 22302 (99.8%) |
 | ruby/spec, library | 5097 / 5107 (99.8%) |
-| speed after warming up, geometric mean | 1.25 times YJIT (20 benchmarks of the language), 1.26 times (47 of Strings, Arrays and Hashes) |
-| start of `puts 1` | 63 ms (`ruby` 39 ms, `ruby --disable-gems` 8 ms) |
+| speed after warming up, geometric mean | 1.47 times YJIT (20 benchmarks of the language), 1.45 times (47 of Strings, Arrays and Hashes) |
+| start of `puts 1` | 67 ms, 57 ms once compiled files are in the cache (`ruby` 39 ms, `ruby --disable-gems` 8 ms) |
 
 | Document | What it has |
 |---|---|
