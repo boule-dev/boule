@@ -166,7 +166,7 @@ public static partial class RT
         });
         DA(f, "fnmatch", 2, 3, (s, b, a) =>
         {
-            var (pattern, path) = (ToStr(a[0]), PathArgument(a[1]));
+            var (pattern, path) = (NoNull(ToStr(a[0])), PathArgument(a[1]));
             int flags = a.Length > 2 ? (int)ToLong(a[2]) : 0;
             bool braces = (flags & ExtGlob) != 0;
             if ((braces ? pattern.Enc : REnc.Compatible(pattern, path)) is not { } encoding)

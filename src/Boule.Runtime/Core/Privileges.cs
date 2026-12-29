@@ -69,7 +69,7 @@ public static partial class RT
     }
 
     /// <summary>A user or group given as a number or a name.</summary>
-    static uint IdFrom(Value v, bool group) => TryStr(v) is { } name ? IdNamed(name.ToString(), group) : ToUInt(v);
+    static uint IdFrom(Value v, bool group) => TryStr(v) is { } name ? IdNamed(NoNull(name).ToString(), group) : ToUInt(v);
 
     static void BootPrivileges(RClass process)
     {
@@ -139,8 +139,8 @@ public static partial class RT
             Checked(NativeIds.getresgid(out _, out _, out uint saved), "");
             return (long)saved;
         });
-        D1(p, "__user", (s, a) => (long)IdNamed(ToStr(a).ToString(), false));
-        D1(p, "__group", (s, a) => (long)IdNamed(ToStr(a).ToString(), true));
+        D1(p, "__user", (s, a) => (long)IdFrom(a, false));
+        D1(p, "__group", (s, a) => (long)IdFrom(a, true));
 
         static RArray Groups()
         {
@@ -159,7 +159,7 @@ public static partial class RT
         });
         DA(p, "initgroups", 2, 2, (s, b, a) =>
         {
-            Checked(NativeIds.initgroups(ToStr(a[0]).ToString(), IdFrom(a[1], true)), "");
+            Checked(NativeIds.initgroups(NoNull(ToStr(a[0])).ToString(), IdFrom(a[1], true)), "");
             return Groups();
         });
         D0(p, "maxgroups", s => maxGroups);

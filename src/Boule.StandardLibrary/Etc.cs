@@ -4,7 +4,7 @@ using static Boule.Runtime.RT;
 
 namespace Boule.StandardLibrary;
 
-/// <summary>The system calls for lib/etc.so.rb. Windows has none of them.</summary>
+/// <summary>The system calls and constants for lib/etc.so.rb. Windows has none of them.</summary>
 static unsafe class Etc
 {
     [DllImport("libc", SetLastError = true)]
@@ -115,6 +115,8 @@ static unsafe class Etc
                 etc.K[name] = long.Parse(number);
         D0(own, "__uname", s => System());
         D0(own, "__login", s => Login());
+        D1(own, "__name", (s, name) => NoNull(ToStr(name)));
+        D1(own, "__id", (s, number) => (long)ToUInt(number));
         D1(own, "sysconf", (s, name) => Limit(sysconf(ToInt(name)), "sysconf"));
         D1(own, "confstr", (s, name) => Text(ToInt(name)));
         D1(CIO, "pathconf", (s, name) => Limit(fpathconf((int)ToLong(Send(s, "fileno")), ToInt(name)), "fpathconf"));

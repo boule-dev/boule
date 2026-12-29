@@ -6,7 +6,7 @@ module Etc
   # that of the gem in use, if there is one. What is new in 1.5 is for Windows
   gem = Gem.loaded_specs["etc"] if !Object.autoload?(:Gem) && defined?(Gem) || !Primitive.packed_gems.empty?
   VERSION = (gem ? gem.version.to_s : "1.4.6").freeze
-  Passwd = Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell)
+  Passwd = Struct.new(:name, :passwd, :uid, :gid, :gecos, :dir, :shell, *(%i[change uclass expire] if DotNet::System::OperatingSystem.is_mac_os))
   Group = Struct.new(:name, :passwd, :gid, :mem)
 
   class << Passwd
@@ -41,24 +41,28 @@ module Etc
     def getlogin = windows? ? DotNet::System::Environment.user_name.to_s.dup : __login || ENV["USER"]
 
     def getpwnam(name)
-      name = Primitive.str(name)
+      return if windows?
+      name = __name(name)
       __user(name) || __unknown("can't find user for #{name}")
     end
 
     def getgrnam(name)
-      name = Primitive.str(name)
+      return if windows?
+      name = __name(name)
       __group(name) || __unknown("can't find group for #{name}")
     end
 
     # without an argument, the user that runs the program
     def getpwuid(uid = NONE)
+      return if windows?
       uid = NONE.equal?(uid) ? Process.uid : __id(uid)
-      __user(uid) || __unknown("can't find user for #{uid}")
+      __user(uid) || __unknown("can't find user for #{__signed(uid)}")
     end
 
     def getgrgid(gid = NONE)
+      return if windows?
       gid = NONE.equal?(gid) ? Process.gid : __id(gid)
-      __group(gid) || __unknown("can't find group for #{gid}")
+      __group(gid) || __unknown("can't find group for #{__signed(gid)}")
     end
 
     def passwd
@@ -103,10 +107,8 @@ module Etc
       end
     end
 
-    def __id(number)
-      raise TypeError, "no implicit conversion of nil into Integer" if number.nil?
-      Primitive.int(number)
-    end
+    # CRuby shows large ones as negative numbers
+    def __signed(id) = id >= 1 << 31 ? id - (1 << 32) : id
 
     # by name or number
     def __user(who)
@@ -141,7 +143,7 @@ module Etc
   end
 
   # also for programs that include Etc
-  (singleton_methods(false) - %i[__uname __login]).each do |name|
+  (singleton_methods(false) - %i[__uname __login __name __id]).each do |name|
     define_method(name) { |*args, &block| Etc.__send__(name, *args, &block) }
     private name
   end

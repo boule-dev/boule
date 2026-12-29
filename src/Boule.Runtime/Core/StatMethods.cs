@@ -302,9 +302,9 @@ public static partial class RT
         if (v.O is RBig { V: var big })
             throw Err(
                 CRangeError,
-                big >= long.MinValue && big <= ulong.MaxValue
-                    ? $"integer {big} too big to convert to 'unsigned int'"
-                    : "bignum too big to convert into 'unsigned long'"
+                big > ulong.MaxValue || -big > ulong.MaxValue ? "bignum too big to convert into 'unsigned long'"
+                : big < 0 ? "bignum out of range of unsigned long"
+                : $"integer {big} too big to convert to 'unsigned int'"
             );
         long n = !v.IsNil ? ToLong(v) : throw Err(CTypeError, "no implicit conversion of nil into Integer");
         return n is >= int.MinValue and <= uint.MaxValue

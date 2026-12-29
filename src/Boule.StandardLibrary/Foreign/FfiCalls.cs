@@ -919,7 +919,7 @@ static unsafe partial class Ffi
 
     static nint OpenLibrary(Value name, int flags)
     {
-        string text = name.IsNil ? null : ToStr(name).ToString();
+        string text = name.IsNil ? null : NoNull(ToStr(name)).ToString();
         if (text != null && Path.IsPathRooted(text))
             text = ProgramFiles.Loadable(text);
         string problem;
@@ -1094,7 +1094,7 @@ static unsafe partial class Ffi
             D1(D, n, (s, name) =>
             {
                 var text = name.O as RString ?? throw Err(CTypeError, $"wrong argument type {Named(name)} (expected String)");
-                nint at = FindSymbol(((FfiLibrary)s.O).Handle, text.ToString());
+                nint at = FindSymbol(((FfiLibrary)s.O).Handle, NoNull(text).ToString());
                 if (at == 0)
                     return Nil;
                 var found = new FfiMemory(CFfiSymbol) { Address = at, Size = FfiMemory.Unbounded, Reads = true, Writes = true, Keeps = s.O };
