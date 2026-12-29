@@ -1,0 +1,108 @@
+### before each
+def t = p(begin; yield; rescue Exception; [$!.class, $!.message.lines.first.chomp]; end)
+
+### eval_through_send
+module Out
+  Look = :outer
+  class In
+    N = :inner
+    def self.by_send(m, s) = send(m, s)
+    def self.by___send__(m, s) = __send__(m, s)
+    def self.by_public_send(m, s) = public_send(m, s)
+    def self.by_splat(*a) = send(*a)
+    def self.by_block(m, s, &b) = send(m, s, &b)
+    def self.in_block(m, s) = [1].map { send(m, s) }
+    def self.on(o, m, s) = o.send(m, s)
+    def self.literal(s) = send(:eval, *[s])
+    def self.safe(o, m, s) = o&.send(m, s)
+    def self.yields(m) = send(m, "yield 3")
+    def inst(m, s) = send(m, s)
+    define_singleton_method(:defined) { |m, s| send(m, s) }
+  end
+end
+I = Out::In
+%w[Look N Module.nesting self @@c=1;@@c raise("a") caller(0)[0] caller(0)[2]].each do |s|
+  [:module_eval, :class_eval, :instance_eval, :eval, "eval", "module_eval"].each do |m|
+    %i[by_send by___send__ by_public_send by_splat by_block in_block defined].each { |f| t { I.send(f, m, s) } }
+    t { I.safe(I, m, s) }; t { I.safe(nil, m, s) }
+  end
+  next t { I.literal(s) } if ["Module.nesting", "self"].include?(s)
+  %i[instance_eval eval].each { |m| t { I.new.inst(m, s) }; t { I.on("str", m, s) } }
+  t { I.literal(s) }
+end
+t { I.by_send(:eval, "def made = 1"); I.instance_methods(false).include?(:made) }
+t { I.by_send(:instance_eval, "def made2 = 1"); I.made2 }
+t { I.on(Module.new, :module_eval, "Look") }
+t { I.yields(:eval) { |x| x * 2 } }
+t { I.by_block(:instance_eval, "1") { 2 } }
+t { I.by_send(:eval, 1) }; t { I.by_splat(:eval) }; t { I.by_splat }
+t { "s".public_send(:eval, "1") }
+t { send([:eval].first, "2+3", binding, "f.rb", 7) }
+t { send([:eval].first, "raise 'q'", nil, "f.rb", 7) }
+class Own
+  def eval(x) = "own #{x}"
+  def self.class_eval(*a) = "own #{a}"
+  def r(m, x) = send(m, x)
+end
+t { Own.new.r(:eval, "1") }; t { Own.send([:class_eval].first, "1") }; t { Own.send([:upcase].first, 1) }
+class NoSend; def send(*a) = a; def r(m, x) = send(m, x); end
+t { NoSend.new.r(:eval, "1") }
+t { I.by_send(:eval, "__method__") }
+t { [[:max], [:push, 4], [:map, *[]]].map { |a| [1, 2].send(*a) { 5 } } }
+
+### eval_other_ways
+module Out
+  Look = :outer
+  class In
+    def self.splat(*a) = (x = 7; eval(*a))
+    def self.forward(...) = eval(...)
+    def self.set(*a) = (x = 7; eval(*a); x)
+    def self.class_splat(*a) = (x = 7; class_eval(*a))
+    def self.kernel(*a) = (x = 7; Kernel.eval(*a))
+    def self.other(o, *a) = (x = 7; o.send(:eval, *a))
+    def self.object = (x = 7; method(:eval).call("x += 1; [x, Look, self, Module.nesting]"))
+    def self.mapped = ["Look", "self"].map(&method(:eval))
+    def self.unbound = method(:eval).unbind.bind_call(self, "Look")
+    def self.leaves(*a) = (eval(*a); 6)
+    method(:eval).call("def in_body = 1")
+    t { method_defined?(:in_body, false) }
+  end
+end
+I = Out::In
+t { I.splat("[x, Look, self]") }; t { I.splat("[__FILE__, __LINE__]", nil, "f", 9) }; t { I.splat }; t { I.forward("Look") }; t { I.set("x += 1") }
+t { I.class_splat("[x, Look]") }; t { I.kernel("[x, self]") }; t { I.other(5, "[x, self, Look]") }
+t { I.object }; t { I.mapped }; t { I.unbound }; t { I.leaves("return 5") }
+t { method(:eval) == method(:eval) }; t { method(:eval).inspect }; t { method(:eval).arity }; t { method(:eval).owner }; t { method(:eval).call }; t { method(:eval).unbind == Kernel.instance_method(:eval) }
+class Own; def eval(x) = "own #{x}"; def r = method(:eval).call(1); end
+t { Own.new.r }
+t { proc { }.binding.eval("2") }
+
+### eval_aliases
+class Al
+  X = 1
+  alias my_eval eval
+  alias_method :my_eval2, :eval
+  alias my_instance_eval instance_eval
+  def a = (x = 2; my_eval("x += 40"); x)
+  def b = (x = 2; my_eval2("x += 40"); x)
+  def c = my_eval("X")
+  def d = (my_eval("return 5"); 6)
+  def e = my_eval("raise 'q'")
+  def f = (x = 3; my_instance_eval("[x, self.class, X]"))
+  def g = my_eval("yield") { 4 }
+  def h = [my_eval("X"), my_eval("X", nil, "f"), my_eval]
+  class << self
+    alias my_class_eval class_eval
+    def i = (x = 3; my_class_eval("def made = 1; [x, X]"))
+  end
+end
+%i[a b c d f h].each { |m| t { Al.new.send(m) } }
+begin; Al.new.e; rescue => e; puts e.backtrace; end
+t { Al.i }; t { Al.new.made }
+class Other
+  def my_eval(x) = block_given? ? yield(x) : x * 2
+  def r = [my_eval("ab"), my_eval("cd") { |x| x * 3 }]
+end
+t { Other.new.r }
+class Neither; def r = my_eval("ab"); end
+t { Neither.new.r }

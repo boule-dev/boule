@@ -1,0 +1,33 @@
+### before each
+def t = p(begin; yield; rescue Exception; [$!.class, $!.message.lines.first.chomp]; end)
+
+### ruby2_keywords_of_copies
+H = Hash
+flagged = ->(p) { t { H.ruby2_keywords_hash?(p.call(1, 2, a: "a")) } }
+f = ->(*a) { a.last }
+g = f.dup
+h = g.clone
+flagged[f]
+g.ruby2_keywords
+[f, g, h, f.dup].each(&flagged)
+def make = proc { |*a| a.last }
+a, b = make, make
+a.ruby2_keywords
+[a, b, make].each(&flagged)
+[proc { |*a| a.last }].each(&flagged)
+class S; define_method(:x, &(M = proc { |*a| a.last })); def m(*a) = a.last; end
+M.dup.ruby2_keywords
+t { H.ruby2_keywords_hash?(S.new.x(1, a: 1)) }
+q = S.new.method(:m).to_proc
+$stderr = $stdout
+t { q.ruby2_keywords.equal?(q) }
+flagged[q]
+
+### source_location_of_builtin_methods
+[method(:tap), method(:then), method(:yield_self), method(:loop), method(:pp), method(:warn), 1.method(:times), [].method(:shuffle), nil.method(:to_r), Mutex.instance_method(:synchronize), Kernel.method(:loop)].each do |m|
+  file, line = m.source_location
+  t { [m.name, file.start_with?("<internal:"), line > 0, m.inspect.sub(/<internal:\w+>:\d+/, "at")] }
+  t { m.to_proc.source_location == m.source_location } if m.respond_to?(:to_proc)
+end
+[method(:puts), [].method(:push), method(:catch), "".method(:upcase), {}.method(:any?)].each { |m| t { m.source_location } }
+tap { t { caller(1, 1)[0][/in .*/] }; t { caller_locations(1, 1)[0].label } }

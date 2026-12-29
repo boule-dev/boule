@@ -11,7 +11,7 @@ for i,n in enumerate(c["nodes"],1):
     msg=n["name"]=="CallNode" # the line of `.name` in a call chain, for backtraces
     opening=n["name"]=="LambdaNode" # the line of its do or {, which can be below that of ->
     ends=n["name"] in ("DefNode","BlockNode","LambdaNode","ForNode","ClassNode","ModuleNode","SingletonClassNode") # the line of its end, for TracePoint
-    decl=("public int LastLine; " if ends else "")+("public int MsgLine,EndOfCall; " if msg else "public int OpenLine; " if opening else "")+" ".join("public %s @%s;"%(T[f["type"]],f["name"]) for f in fs if f["type"] in T)
+    decl=("public int LastLine; " if ends else "")+("public int MsgLine,EndOfCall; public string RunsCode; " if msg else "public int OpenLine; " if opening else "")+" ".join("public %s @%s;"%(T[f["type"]],f["name"]) for f in fs if f["type"] in T)
     if n["name"]=="ProgramNode":
         decl+=" public string Encoding; public int Data; public bool HasWarned,WantsTraces,Refines,AsksBlocks,MentionsTracePoint; internal int[] LineStarts;" # what the Loader finds out
     if n["name"]=="DefNode":

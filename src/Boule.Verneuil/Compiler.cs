@@ -1294,6 +1294,7 @@ public sealed class Compiler
 
     /// <summary>
     /// For a call that may give a string of code to instance_eval or the like: which one, the arguments, and send if it goes through that.
+    /// Also for eval where Evaluates leaves it out, as in eval(*a) or object.send(:eval, code), and for a name that the file gives to one of these.
     /// </summary>
     internal static (string Name, Node[] Arguments, string Through)? EvaluatesString(CallNode c)
     {
@@ -1306,17 +1307,29 @@ public sealed class Compiler
                 return null;
             (name, rest, through) = (Loader.NameIn(all[0]), all[1..], name);
         }
-        return name is "instance_eval" or "class_eval" or "module_eval"
+        var means = through == null ? c.RunsCode ?? name : name;
+        return (means == "eval" ? (through != null || c.receiver is null or SelfNode || IsKernel(c.receiver)) && Evaluates(c) == null : RT.RunsCode(means))
             && rest.Length > 0
-            && !rest.Any(x => x is KeywordHashNode or ForwardingArgumentsNode)
+            && !rest.Any(x => x is KeywordHashNode)
             ? (name, rest, through)
             : null;
     }
 
-    /// <summary>Whether such a string sees the variables. In a DLL it does not.</summary>
+    /// <summary>For a call of send where only running it tells whether that is eval or the like. It then knows the code around the call, but not the variables.</summary>
+    internal static bool MaySendEval(CallNode c) =>
+        c is { name: "send" or "__send__" or "public_send", block: null or BlockArgumentNode, arguments: ArgumentsNode { arguments: [var name, ..] all } }
+        && (all.Length > 1 || name is SplatNode)
+        && name is not (SymbolNode or StringNode or KeywordHashNode or ForwardingArgumentsNode);
+
+    /// <summary>For method(:eval). CRuby takes what is around the call of the Method, which is nearly always in the same place.</summary>
+    internal static bool TakesEval(CallNode c) =>
+        c is { receiver: null or SelfNode, name: "method", block: null, arguments: ArgumentsNode { arguments: [SymbolNode or StringNode] all } }
+        && Loader.NameIn(all[0]) == "eval";
+
+    /// <summary>Whether such a string, or one for a Method of eval, sees the variables. In a DLL it does not.</summary>
     internal bool EvaluatesOn(CallNode c)
     {
-        if (EvaluatesString(c) is null)
+        if (EvaluatesString(c) is null && !TakesEval(c))
             return false;
         if (exact)
             throw new NotSupportedException(c.name);
@@ -1329,7 +1342,7 @@ public sealed class Compiler
         var found = new List<(int, string)>();
         void Search(Node n)
         {
-            if (n is CallNode c && EvaluatesString(c) is var (name, _, _))
+            if (n is CallNode c && (TakesEval(c) ? "eval" : EvaluatesString(c)?.Name) is { } name)
                 found.Add((c.Line, $"a string given to {name} sees no local variables in a DLL without its source"));
             n?.Kids(Search);
         }
@@ -1485,14 +1498,17 @@ public sealed class Compiler
     string unitLabel, unitPlace;
 
     /// <summary>The name CRuby shows for a scope in a backtrace.</summary>
-    internal static string Label(Scope s)
+    internal static string Label(Scope s) => PlainLabel(s) is var (name, blocks) ? Label(name, blocks) : null;
+
+    /// <summary>The method or the like that a scope is in, and the number of blocks in between.</summary>
+    internal static (string Name, int Blocks) PlainLabel(Scope s)
     {
         int blocks = 0;
         // the program node of an eval is transparent: it reports as the scope it runs in
         for (; s.Block && s.P != null; s = s.P)
             if (s.N is not ProgramNode)
                 blocks += s.N is PostExecutionNode ? 2 : 1; // CRuby has one more around the body of END
-        return Label(s.Label
+        return (s.Label
             ?? s.N switch
             {
                 ClassNode c => $"<class:{c.name}>",
@@ -1500,7 +1516,7 @@ public sealed class Compiler
                 SingletonClassNode => "singleton class",
                 DefNode d => d.name,
                 _ => "<main>",
-            }, blocks);
+            }, blocks + s.Blocks);
     }
 
     static string Label(string name, int blocks) =>
@@ -1512,12 +1528,13 @@ public sealed class Compiler
         };
 
     /// <summary>The same with what finds the class of the method when the program runs, if the source does not tell.</summary>
-    internal static string FrameLabel(Scope s)
+    internal static string FrameLabel(Scope s) => MethodPlaces.Join(Label(s), PlaceOf(s));
+
+    internal static string PlaceOf(Scope s)
     {
-        var label = Label(s);
         while (s.Block && s.P != null)
             s = s.P;
-        return MethodPlaces.Join(label, s.Place);
+        return s.Place;
     }
 
     /// <summary>What a method is known by when it runs, if only then its class is certain. Else null.</summary>
@@ -1789,7 +1806,13 @@ public sealed class Compiler
         var info = (
             FrameLabel(s),
             File == FrameInfo.Prelude
-                ? FrameInfo.Encode([], [], [.. blocks.Select(b => b with { Line = 0, Label = "", File = null, Node = 0 })], starts[0], starts[1]) // only for the loops
+                ? FrameInfo.Encode( // for source_location, and for the loops
+                    node is DefNode ? [(0, node.Line)] : [],
+                    [],
+                    [.. blocks.Select(b => b with { Line = 0, Label = "", File = null, Node = 0 })],
+                    starts[0],
+                    starts[1]
+                )
                 : FrameInfo.Encode(tables[0], tables[1], blocks, starts[0], starts[1], nodes[0], nodes[1])
         );
         // that of the body of a class is only for TracePoint
@@ -4289,7 +4312,10 @@ sealed partial class Fn
         bool leavesBody = Compiler.IsInMethod(q);
         if (q.N is ClassNode or ModuleNode or SingletonClassNode && !leavesBody || stray && q.N is ProgramNode || q.Rebuilt)
             R("NoReturn");
-        LoadEnv(q);
+        if (q.Rebuilt && q.Env == null)
+            g.Emit(Ldnull);
+        else
+            LoadEnv(q);
         St(target);
         if (leavesBody)
         {
@@ -6677,6 +6703,20 @@ sealed partial class Fn
         g.Emit(Call, typeof(RT).GetMethod("MkBind"));
     }
 
+    /// <summary>The same without the variables. DLLs can have this.</summary>
+    void BindPlace(int line)
+    {
+        Self();
+        Home();
+        Blk();
+        FileName();
+        I(line);
+        var (label, blocks) = Compiler.PlainLabel(s);
+        Str(MethodPlaces.Join(label, Compiler.PlaceOf(s)));
+        I(blocks);
+        R("PlaceForEval");
+    }
+
     /// <summary>\u forces UTF-8 and \x can force binary, whatever the file's encoding comment says.</summary>
     string EncodingOf(StringNode x) =>
         (x.Flags & StringFlags.FORCED_UTF8_ENCODING) != 0 ? "UTF-8"
@@ -6948,6 +6988,16 @@ sealed partial class Fn
             Fr(asked);
             return;
         }
+        if (Compiler.TakesEval(c) && !C.InPrelude)
+        {
+            Self();
+            if (C.Saving)
+                BindPlace(c.Line);
+            else
+                Bind(c.Line);
+            R("MethodToEval");
+            return;
+        }
         if (Compiler.Evaluates(c) is var (how, given))
         {
             Args(given);
@@ -7021,12 +7071,67 @@ sealed partial class Fn
             g.Emit(Br, done);
             g.MarkLabel(own);
         }
-        bool evaluates = C.EvaluatesOn(c); // perhaps, if there is no block
-        if (plain && av.Length <= 3 && !evaluates)
+        bool evaluates = C.EvaluatesOn(c), // perhaps, if there is no block
+            sends = !C.InPrelude && Compiler.MaySendEval(c),
+            knowsPlace = sends || C.Saving && !C.InPrelude && Compiler.EvaluatesString(c) != null;
+        // Runs the string of code if it is a call of eval or the like, and goes to the label then
+        void Evaluate(LocalBuilder p, Action arguments, Action sent, Label called)
+        {
+            var other = g.DefineLabel();
+            var (name, _, through) = sends ? (null, null, c.name) : Compiler.EvaluatesString(c).Value;
+            LocalBuilder found = null;
+            if (sends)
+            {
+                found = g.DeclareLocal(typeof(string));
+                sent();
+                St(found);
+                L(found);
+                g.Emit(Brfalse, other);
+            }
+            void Names()
+            {
+                L(r);
+                if (sends)
+                    L(found);
+                else
+                    Str(name);
+                if (through == null)
+                    g.Emit(Ldnull);
+                else
+                    Str(through);
+            }
+            if (p != null)
+            {
+                L(p);
+                g.Emit(Brtrue, other);
+            }
+            Names();
+            R("IsEvalOn");
+            g.Emit(Brfalse, other);
+            Names();
+            arguments();
+            if (knowsPlace)
+                BindPlace(c.Line);
+            else
+                Bind(c.Line);
+            R("EvalOn");
+            Prop(null);
+            St(res);
+            g.Emit(Br, called);
+            g.MarkLabel(other);
+        }
+        if (plain && av.Length <= 3 && !evaluates && (sends || !knowsPlace))
         {
             var ts = av.Select(ET).ToArray();
             var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
             Mark(at);
+            var called = g.DefineLabel();
+            if (sends)
+                Evaluate(p, () => Arr(ts.Length, i => L(ts[i])), () =>
+                {
+                    L(ts[0]);
+                    R("SentEval");
+                }, called);
             if (c.block == null && !attr && !fresh && SmallMethod(c) is { } small)
                 CallMethod(c, small, C.Const(new Site(c.name, fc, vc, false)), fc, r, ts, res);
             else
@@ -7056,6 +7161,7 @@ sealed partial class Fn
                 }
                 St(res);
             }
+            g.MarkLabel(called);
             Fr(ts);
         }
         else
@@ -7079,36 +7185,12 @@ sealed partial class Fn
             var p = BlkArg(c.block, out bool brk, s.Refined && c.name == "refine");
             Mark(at);
             var called = g.DefineLabel();
-            if (evaluates)
-            {
-                var (name, _, through) = Compiler.EvaluatesString(c).Value;
-                var other = g.DefineLabel();
-                void Names()
+            if (evaluates || knowsPlace)
+                Evaluate(p, () => L(a), () =>
                 {
-                    L(r);
-                    Str(name);
-                    if (through == null)
-                        g.Emit(Ldnull);
-                    else
-                        Str(through);
-                }
-                if (p != null)
-                {
-                    L(p);
-                    g.Emit(Brtrue, other);
-                }
-                Names();
-                g.Emit(Call, typeof(RT).GetMethod("IsEvalOn"));
-                g.Emit(Brfalse, other);
-                Names();
-                L(a);
-                Bind(c.Line);
-                g.Emit(Call, typeof(RT).GetMethod("EvalOn"));
-                Prop(null);
-                St(res);
-                g.Emit(Br, called);
-                g.MarkLabel(other);
-            }
+                    L(a);
+                    R("SentEvalIn");
+                }, called);
             Guard(p, brk, () =>
             {
                 Look(c.name, r, fc, vc, fresh);

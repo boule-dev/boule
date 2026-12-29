@@ -54,7 +54,7 @@ sealed class SmallMethods(Compiler compiler)
     {
         switch (n)
         {
-            case CallNode { block: null } c when Compiler.Evaluates(c) == null && Compiler.EvaluatesString(c) == null && !IsAboutMethod(c):
+            case CallNode { block: null } c when Compiler.Evaluates(c) == null && Compiler.EvaluatesString(c) == null && !Compiler.MaySendEval(c) && !Compiler.TakesEval(c) && !IsAboutMethod(c):
             case StatementsNode or ParenthesesNode or ArgumentsNode or ElseNode or IfNode or UnlessNode or AndNode or OrNode or ReturnNode:
             case NilNode or TrueNode or FalseNode or SelfNode or IntegerNode or FloatNode or SymbolNode or StringNode or ArrayNode:
             case InterpolatedStringNode or EmbeddedStatementsNode or ConstantReadNode or ConstantPathNode:
