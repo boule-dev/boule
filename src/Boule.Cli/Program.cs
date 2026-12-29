@@ -41,6 +41,7 @@ static class Program
           --backtrace-limit <number>
           --debug                Boule's own: unoptimised, with symbols for a .NET debugger
           --no-rbs-checks[=<gem>] Boule's own, see below
+          --allow-daemon         Boule's own: the program may call Process.daemon, for which it has a second process from the start
         The environment variables RUBYOPT, RUBYLIB and RUBYPATH work as in CRuby.
 
         boule gem and boule bundle are CRuby's RubyGems and Bundler. They compile C extensions if clang and make are installed;
@@ -56,6 +57,7 @@ static class Program
           --main <file.rb>       the file to run first, by default the one named like the DLL
           --entry <file.rb>      makes a program instead, which is what this file does; several of them make several programs
           --launcher <path>      what runs the --entry before it, relative to the DLL; by default its path without .rb
+          --allow-daemon <true or false> whether the --entry before it may call Process.daemon
           --root <directory>     what require_relative and __FILE__ start from, by default the current directory
           --gemfile <file>       packs the gems of a Gemfile into the DLL
           --gems <directory>     for a program: writes the gems into this empty directory instead; they belong into vendor/boule/gems next to the DLL
@@ -160,6 +162,8 @@ static class Program
             options.Directories.AddRange(
                 (Environment.GetEnvironmentVariable("RUBYLIB") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             );
+            if (options.AllowDaemon)
+                OuterProcess.Start(); // before the program is read, which may come from standard input
             if (options.Code != null)
                 return Run("-e", () => RT.BytesOf(options.Code.ToString()), args, options);
             if (args.Length == 0 && options.ShowVersion)
@@ -221,6 +225,9 @@ static class Program
         if (compiled && options.OnlyCheck)
             throw new RubyOptions.Mistake($"-c is for source files -- {file}");
         var source = compiled || file == null || options.OnlyVersion ? null : read(); // the first line can have options, too
+        if (options.AllowDaemon && file != "-")
+            OuterProcess.Start();
+        OuterProcess.HowToAsk = "Start the program with boule --allow-daemon";
         Backtrace.MainFile = file;
         var clock = Stopwatch.StartNew();
         Bootstrap.Boot();
@@ -366,6 +373,9 @@ static class Program
                     return true;
                 case "--launcher" when library.Entries.Count > 0: // of the entry before it
                     library.Entries[^1] = library.Entries[^1] with { Launcher = value };
+                    return true;
+                case "--allow-daemon" when library.Entries.Count > 0 && value is "true" or "false": // the same
+                    library.Entries[^1] = library.Entries[^1] with { AllowDaemon = value == "true" };
                     return true;
                 case "--root":
                     library.Root = value;

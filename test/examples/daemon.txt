@@ -1,0 +1,20 @@
+$ reminder list
+It is not running. Start it with: reminder start
+(status 1)
+$ reminder start
+It runs in the background now.
+$ reminder start
+It is already running.
+(status 1)
+$ reminder add water the plants
+1. water the plants
+$ reminder add tea
+2. tea
+$ reminder list
+water the plants
+tea
+$ reminder stop
+It has stopped.
+$ reminder list
+It is not running. Start it with: reminder start
+(status 1)

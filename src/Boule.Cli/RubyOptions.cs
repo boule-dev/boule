@@ -41,6 +41,7 @@ sealed class RubyOptions
         Skip, // -x
         Switches, // -s
         ForDebugger, // Boule's own --debug
+        AllowDaemon, // Boule's own --allow-daemon
         Debug; // -d
     bool? frozenStrings,
         gems;
@@ -316,6 +317,9 @@ sealed class RubyOptions
                     Debug = true;
                 else
                     ForDebugger = true;
+                break;
+            case "allow-daemon" when value == null:
+                AllowDaemon = true;
                 break;
             case "no-rbs-checks" when value == null:
                 Compiler.RbsChecks = false;

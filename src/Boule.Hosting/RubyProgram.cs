@@ -16,6 +16,9 @@ public static class RubyProgram
     public static int Run(Type generated, string[] args) =>
         RT.RunProgram(() =>
         {
+            if (RubyLibrary.AllowsDaemon(generated.Assembly))
+                OuterProcess.Start();
+            OuterProcess.HowToAsk = "Allow it in the project: <RubyEntry Include=\"...\" AllowDaemon=\"true\" />";
             Bootstrap.Boot();
             Bootstrap.LoadPrelude();
             // RUBYOPT and RUBYLIB do not matter either

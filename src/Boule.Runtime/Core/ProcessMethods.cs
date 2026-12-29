@@ -191,7 +191,7 @@ public static partial class RT
         var p = Sing(c);
         bool unix = !OperatingSystem.IsWindows();
         D0(p, "pid", s => (long)Environment.ProcessId);
-        D0(p, "ppid", s => unix ? (long)NativeProcess.getppid() : WindowsCalls.ParentProcess());
+        D0(p, "ppid", s => unix ? (long)OuterProcess.Parent(NativeProcess.getppid()) : WindowsCalls.ParentProcess());
         // on Windows there are no such numbers, and CRuby answers 0
         void Id(string name, Func<int> read)
         {
@@ -248,6 +248,8 @@ public static partial class RT
             foreach (var pid in a[1..].Select(ToInt))
                 if (pid != Environment.ProcessId || !Signals.SendToSelf(signal))
                 {
+                    if (pid == Environment.ProcessId)
+                        OuterProcess.SendsToSelf(signal);
                     Kill(signal, pid);
                     Signals.SentToGroup(signal < 0 ? -signal : signal, signal < 0 ? -pid : pid);
                 }

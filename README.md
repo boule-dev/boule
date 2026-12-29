@@ -126,6 +126,7 @@ python3 test/fuzz/run.py
 python3 test/spec/run.py --spec /path/to/ruby/spec language      # --exe command_line for the options of the command
 python3 test/console/run.py                       # io/console, in a terminal of its own
 python3 test/cli/run.py                           # options of the command, RUBYOPT
+python3 test/cli/daemon.py                        # Process.daemon with --allow-daemon: signals, terminals, pipes
 python3 test/gems/run.py                          # boule gem and boule bundle, without a network; with BOULE_C_COMPILER, gems with C files, too
 python3 test/gems/list.py                         # how the build unpacks the gems of the standard library
 ```

@@ -99,7 +99,8 @@ FILES = {
     'when "exit" then exit 3\nwhen "raise" then raise "boom"\nwhen "abort" then abort "stop"\n'
     'when "thread" then Thread.new { exit 4 }.join\nwhen "deep" then def f(n) = n == 0 ? 0 : 1 + f(n - 1); p f(9_000)\n'
     'when "term" then trap("TERM") { exit 9 }; Process.kill(:TERM, $$); sleep 5\n'
-    'when "parts" then print(*Dir[File.expand_path("../parts/*", __dir__)].sort.map { File.read(it) })\nend\n__END__\nsome data\n',
+    'when "parts" then print(*Dir[File.expand_path("../parts/*", __dir__)].sort.map { File.read(it) })\n'
+    'when "daemon" then Process.daemon(false, true); p Dir.pwd, Process.getsid == $$, Process.ppid == 1\nend\n__END__\nsome data\n',
     "tool/texts/note.txt": "a note\n",
     **{f"tool/parts/{x}": f"{x}\n" for x in ("a.dll", "b.exe", "c.pdb", "d.deps.json", "e.runtimeconfig.json")},
     "installed_gems/specifications/other-1.0.gemspec": 'Gem::Specification.new do |s|\n  s.name = "other"\n  s.version = "1.0"\nend\n',
@@ -111,12 +112,12 @@ FILES = {
     "evals/evals.rb": '# a comment\nx = 1\nprint eval("x + 1"), __FILE__ == $0, binding.local_variables, TOPLEVEL_BINDING.local_variables, DATA.read\n__END__\n!',
     # several programs
     "many/Many.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="bin/*" Exclude="bin/*.sh" />'
-    '<RubyEntry Include="lib/three.rb" Launcher="more/3" /></ItemGroup>',
+    '<RubyEntry Include="lib/three.rb" Launcher="more/3" AllowDaemon="true" /></ItemGroup>',
     "many/bin/one": '#!/usr/bin/env ruby\na = 1\np [:one, __FILE__ == $0, TOPLEVEL_BINDING.local_variables, DATA.read, ARGV]\n'
     'load File.join(__dir__, "two.rb")\np TOPLEVEL_BINDING.local_variables\n__END__\n1',
-    "many/bin/two.rb": "b = 1\np [:two, __FILE__ == $0, TOPLEVEL_BINDING.local_variables, DATA.read]\n__END__\n2",
+    "many/bin/two.rb": "b = 1\np [:two, __FILE__ == $0, TOPLEVEL_BINDING.local_variables, DATA.read]\nbegin; Process.daemon; rescue NotImplementedError; puts $!.message; end if ARGV[0] == \"daemon\"\n__END__\n2",
     "many/bin/three.sh": "#!/bin/sh\n",
-    "many/lib/three.rb": "p [:three, File.basename($0), defined?(DATA)]\n",
+    "many/lib/three.rb": "p [:three, File.basename($0), defined?(DATA), Process.respond_to?(:daemon)]\n",
     # a program that is a gem itself, with a Gemfile that reads other files
     "own/Own.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="exe/own" /></ItemGroup>',
     "own/exe/own": 'require "bundler/setup"\nBundler.require\nBundler.require(:tools)\np Own::NAME, Plates.count, Bundler.load.dependencies.map(&:name)\n',
@@ -344,7 +345,7 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
         print("skip boule build: artifacts/dist is missing, see README.md")
     # and as a single file, which is copied to another place under another name
     alone = ["--use-current-runtime", "--self-contained", "false", "-p:PublishSingleFile=true", "-p:PublishReadyToRun=false"]
-    write("tool/Tool.rbproj", FILES["tool/Tool.rbproj"].replace('"bin/tool" />', '"bin/tool" Launcher="tool" />').replace('"shown/**;vendor/**"', '"shown/**;vendor/**" ExcludeFromSingleFile="true"')
+    write("tool/Tool.rbproj", FILES["tool/Tool.rbproj"].replace('"bin/tool" />', '"bin/tool" Launcher="tool" AllowDaemon="true" />').replace('"shown/**;vendor/**"', '"shown/**;vendor/**" ExcludeFromSingleFile="true"')
         .replace("</Project>", '<ItemGroup><Content Include="parts/**" CopyToOutputDirectory="PreserveNewest" /></ItemGroup></Project>'))
     code, output = dotnet("publish", "tool", "-o", "alone", *alone)
     left = sorted(f.relative_to(root / "alone").as_posix() for f in (root / "alone").rglob("*") if f.is_file())
@@ -364,6 +365,7 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
             ("bundler", '"/Gemfile"\n"/vendor/boule/gems/gems/dishes-1.2.0"\nbye nil\n'),
             ("gems", "false\nGem::MissingSpecError\nbye nil\n"),
             ("parts", "a.dll\nb.exe\nc.pdb\nd.deps.json\ne.runtimeconfig.json\nbye nil\n"),
+            *([("daemon", '"/"\ntrue\ntrue\nbye nil\n')] if os.name != "nt" else []),
         ]:
             r = subprocess.run([program, argument], cwd="/", env=nowhere, capture_output=True, text=True)
             check(f"    {argument}", r.stdout + r.stderr == out, r.stdout + r.stderr)
@@ -390,10 +392,13 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     for launcher, expected in [
         ("bin/one", '[:one, true, [:a], "1", ["x"]]\n[:two, false, [:a], ""]\n[:a]\n'),
         ("bin/two", '[:two, true, [:b], "2"]\n'),
-        ("more/3", '[:three, "three.rb", nil]\n'),
+        ("more/3", f'[:three, "three.rb", nil, {str(os.name != "nt").lower()}]\n'),
     ]:
         r = subprocess.run([many / launcher, "x"], cwd="/", env=env, capture_output=True, text=True)
         check(f"  its launcher {launcher}", r.stdout + r.stderr == expected, r.stdout + r.stderr)
+    if os.name != "nt":
+        r = subprocess.run([many / "bin/two", "daemon"], env=env, capture_output=True, text=True)
+        check("  says how to allow a daemon", r.stdout.endswith('Allow it in the project: <RubyEntry Include="..." AllowDaemon="true" />\n'), r.stdout + r.stderr)
     end = ".exe" if os.name == "nt" else ""
     renamed = shutil.copy(many / ("bin/one" + end), many / ("bin/renamed" + end))
     r = subprocess.run([renamed], env=env, capture_output=True, text=True)

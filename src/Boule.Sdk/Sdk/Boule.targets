@@ -27,7 +27,7 @@
     <ItemGroup>
       <_BouleArgument Include="-o;@(IntermediateAssembly->'%(FullPath)')" />
       <_BouleArgument Include="--root;$(MSBuildProjectDirectory)" />
-      <_BouleArgument Include="@(_BouleEntry->'--entry;%(FullPath);--launcher;%(Launcher)')" />
+      <_BouleArgument Include="@(_BouleEntry->'--entry;%(FullPath);--launcher;%(Launcher);--allow-daemon;%(AllowDaemon)')" />
       <_BouleArgument Include="--main;$(RubyMain)" Condition="'$(RubyMain)' != ''" />
       <_BouleArgument Include="--no-source" Condition="'$(EmbedRubySource)' != 'true'" />
       <_BouleArgument Include="--no-file-list" Condition="'$(ListPackedFiles)' != 'true'" />
@@ -149,6 +149,10 @@
       <_BouleEntry Include="@(RubyEntry->'%(FullPath)')">
         <Launcher>$([System.Text.RegularExpressions.Regex]::Replace('%(RubyEntry.Launcher)', '^\s+|\s+$', ''))</Launcher>
         <File>$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)/', '%(FullPath)').Replace('\', '/'))</File>
+        <AllowDaemon>$([System.String]::Copy('%(RubyEntry.AllowDaemon)').Trim().ToLowerInvariant())</AllowDaemon>
+      </_BouleEntry>
+      <_BouleEntry Condition="'%(_BouleEntry.AllowDaemon)' == ''">
+        <AllowDaemon>false</AllowDaemon>
       </_BouleEntry>
       <_BouleEntry Condition="'%(_BouleEntry.Launcher)' == ''">
         <Launcher>$([System.Text.RegularExpressions.Regex]::Replace('%(_BouleEntry.File)', '\.rb$', ''))</Launcher>
