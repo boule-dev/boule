@@ -10,6 +10,7 @@
     <Built>$(MSBuildThisFileDirectory)../../../src/Boule.Cli/bin/$(Configuration)/$(TargetFramework)/</Built>
     <NativeFiles>$(MSBuildThisFileDirectory)../../../artifacts/native/</NativeFiles>
     <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
   </PropertyGroup>
   <Import Project="../Native.targets" />
   <ItemGroup>
@@ -21,6 +22,6 @@
     <None Include="build/Boule.targets" Pack="true" PackagePath="buildTransitive;build" />
     <None Include="$(Built)licenses/**/*" Pack="true" PackagePath="licenses" />
     <None Include="README.md" Pack="true" PackagePath="" />
-    <None Include="../../../THIRD-PARTY-NOTICES.md" Pack="true" PackagePath="" />
+    <None Include="../../../THIRD-PARTY-NOTICES.md;../../../assets/icon.png" Pack="true" PackagePath="" />
   </ItemGroup>
 </Project>
