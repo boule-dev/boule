@@ -467,6 +467,9 @@ than `LargeMethod` bytes of IL, `Pieces` divides the async one into several asyn
 
 ## Core classes
 
+- An `RArray` can begin inside its .NET array: `shift` only moves the start, and `unshift` leaves room in front for more, so queues take the same time
+  however long they are. There is no field for it, which would make every array larger and slower to read. Such an array says `size` 0 and has start and
+  count in the free place `items[0]`. Reading it takes a slower path. Inside `RArray`, `start` and `count` are right for both kinds.
 - Methods without a block are C# (`src/Boule.Runtime/Core`), methods with one are Ruby (`prelude.rb`). Helpers that only the
   prelude uses start with two underscores, and `Primitive` holds its conversions and checks.
 - Calls in `prelude.rb` find the methods that Boule comes with, because in CRuby such methods are C and call each other directly.
