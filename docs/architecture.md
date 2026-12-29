@@ -1019,7 +1019,8 @@ A throw takes .NET about a microsecond, and more for each method that the except
 - C# calls `Call0` to `CallN`, which are not virtual and throw the error. So C# never sees such a value, and `catch` and `finally` work as always. A C# method overrides `Raw*`. It may throw,
   or return `RT.Fail(error)` as its very last step, like `Kernel#raise` and `Integer("x")`. One that only hands on what a `Raw*` returned, such as `Method#call`, uses `RT.Through`.
 - What C# throws comes to the handler in IL of the first `ensure` or `rescue`. If that does not end it, it goes on as a result.
-- Only a `RubyError` travels like this. `Unwind` and exceptions of .NET are thrown. The async bodies that Fibers run throw everything. So does code with probes for TracePoint, whose events are in a `finally`,
+- `Kernel#throw` travels like an error, as an `Unwind` for the `CatchFrame` of a running `Kernel#catch` (`Catching.cs`). A `rescue` lets it pass: `RT.IsThrow`.
+- Nothing else travels like this. Any other `Unwind` and exceptions of .NET are thrown. The async bodies that Fibers run throw everything. So does code with probes for TracePoint, whose events are in a `finally`,
   and code compiled with `--debug`, since a debugger stops at the throw and has to find the method there.
 - .NET does not see the methods that an error leaves as a result. So the `RubyError` notes them: `Leave` and `Arrive` get the body and the offset in its IL, which is what a stack frame would tell.
   `Caught` puts the trace that .NET has made so far between them, and a new throw begins a new one. `RubyError.Entries` joins it all when somebody asks.

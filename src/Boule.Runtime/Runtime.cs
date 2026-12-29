@@ -1575,28 +1575,28 @@ public abstract class B0 : Proc
     public override Value Raw1(Value s, Proc b, Value x)
     {
         L(1, 0);
-        return Call0(s, b);
+        return Raw0(s, b);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         L(2, 0);
-        return Call0(s, b);
+        return Raw0(s, b);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 0);
-        return Call0(s, b);
+        return Raw0(s, b);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a)
     {
         L(a.Length, 0);
-        return Call0(s, b);
+        return Raw0(s, b);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1641,28 +1641,28 @@ public abstract class B1 : Proc
     public override Value Raw0(Value s, Proc b)
     {
         L(0, 1);
-        return Call1(s, b, Nil);
+        return Raw1(s, b, Nil);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw2(Value s, Proc b, Value x, Value y)
     {
         L(2, 1);
-        return Call1(s, b, x);
+        return Raw1(s, b, x);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 1);
-        return Call1(s, b, x);
+        return Raw1(s, b, x);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a)
     {
         L(a.Length, 1);
-        return Call1(s, b, At(a, 0));
+        return Raw1(s, b, At(a, 0));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1707,7 +1707,7 @@ public abstract class B2 : Proc
     public override Value Raw0(Value s, Proc b)
     {
         L(0, 2);
-        return Call2(s, b, Nil, Nil);
+        return Raw2(s, b, Nil, Nil);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1715,27 +1715,27 @@ public abstract class B2 : Proc
     {
         L(1, 2);
         if ((x.O == null && !RT.anyToAry || Lambda ? null : TryAry(x)) is not { } a)
-            return Call2(s, b, x, Nil);
+            return Raw2(s, b, x, Nil);
         if (!Threads)
-            return Call2(s, b, At(a, 0), At(a, 1));
+            return Raw2(s, b, At(a, 0), At(a, 1));
         var (y, z) = a.Pair();
-        return Call2(s, b, y, z);
+        return Raw2(s, b, y, z);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
     {
         L(3, 2);
-        return Call2(s, b, x, y);
+        return Raw2(s, b, x, y);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a)
     {
         if (a.Length == 1)
-            return Call1(s, b, a[0]);
+            return Raw1(s, b, a[0]);
         L(a.Length, 2);
-        return Call2(s, b, At(a, 0), At(a, 1));
+        return Raw2(s, b, At(a, 0), At(a, 1));
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -1777,17 +1777,17 @@ public abstract class B2 : Proc
 public abstract class BN : Proc
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Raw0(Value s, Proc b) => CallN(s, b, []);
+    public override Value Raw0(Value s, Proc b) => RawN(s, b, []);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Raw1(Value s, Proc b, Value x) => CallN(s, b, [x]);
+    public override Value Raw1(Value s, Proc b, Value x) => RawN(s, b, [x]);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public override Value Raw2(Value s, Proc b, Value x, Value y) => CallN(s, b, [x, y]);
+    public override Value Raw2(Value s, Proc b, Value x, Value y) => RawN(s, b, [x, y]);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value Raw3(Value s, Proc b, Value x, Value y, Value z) =>
-        CallN(s, b, [x, y, z]);
+        RawN(s, b, [x, y, z]);
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACall0(Value s, Proc b) => await ACallN(s, b, []);
@@ -5328,28 +5328,13 @@ public static partial class RT
     [CompiledCode(1)]
     public static void NoReturn() => throw JumpErr("unexpected return", "return", Nil);
 
-    /// <summary>A running call of Kernel#catch. Leave returns from it.</summary>
-    internal record CatchFrame(Value Tag, Proc Leave, CatchFrame Outer);
-
     /// <summary>A running call of Comparable#==. No throw finds it, because no program has its tag.</summary>
-    sealed record EqualFrame(Value A, Value B, EqualFrame Around, CatchFrame Outer) : CatchFrame(EqualTag, null, Outer)
+    sealed record EqualFrame(Value A, Value B, EqualFrame Around, CatchFrame Outer) : CatchFrame(EqualTag, Outer)
     {
         public readonly int Depth = Around == null ? 0 : Around.Depth + 1;
     }
 
     static readonly Value EqualTag = new(new RObject(null));
-
-    /// <summary>The calls of Kernel#catch that a throw can reach, innermost first.</summary>
-    [ThreadStatic]
-    internal static CatchFrame Catches;
-
-    internal static Value FindCatch(Value tag)
-    {
-        for (var c = Catches; c != null; c = c.Outer)
-            if (c.Tag.O == tag.O && c.Tag.N == tag.N)
-                return c.Leave;
-        return Nil;
-    }
 
     /// <summary>Comparable#between?, at once for two Integers or two Floats.</summary>
     [BuiltinFrame("Comparable#between?")]

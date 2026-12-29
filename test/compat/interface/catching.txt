@@ -1,0 +1,1 @@
+static Boule.Runtime.RT.IsThrow(System.Exception) : System.Boolean

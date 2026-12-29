@@ -1,0 +1,96 @@
+### catch_throw_ways
+def t(n) = n == 0 ? throw(:x, :deep) : t(n - 1)
+p catch(:x) { 1 }, catch(:x) { throw :x }, catch(:x) { throw :x, 2 }, catch { |tag| throw tag, 3 }, catch(:x) { |x| x }
+p catch(:x) { t(0) }, catch(:x) { t(40) }, catch(:a) { catch(:b) { throw :a, 1 }; 2 }, catch(:a) { catch(:b) { throw :b, 1 }; 2 }
+p catch(:x) { catch(:x) { throw :x, 1 }; throw :x, 5 }, catch("s".freeze) { 6 }, catch(1) { throw 1, 7 }, catch(1.5) { throw 1.5, 8 }
+p [catch(:x) { [1, 2, 3].each { |i| throw :x, i if i == 2 } }, catch(:x) { 5.times { |i| throw :x, i if i == 3 } }, catch(:x) { loop { throw :x, :loop } }]
+p catch(:x) { { a: 1 }.each { |k, v| throw :x, [k, v] } }, catch(:x) { [3, 1].sort_by { throw :x, _1 } }, catch(:x) { [3, 1].sort { throw :x, :sort } }
+p catch(:x) { "abc".gsub(/b/) { throw :x, $& } }, catch(:x) { [1].map(&->(z) { throw :x, z }) }, catch(:x) { Hash.new { throw :x, :default }[1] }
+p catch(:x) { [1].each(&method(:t).to_proc >> ->(z) { z }) }, catch(:x) { send(:throw, :x, :sent) }, catch(:x) { method(:throw).call(:x, :called) }, catch(:x) { Kernel.throw(:x, 9) }
+class CtInit; def initialize = throw(:x, :init); def to_s = throw(:x, :to_s); def method_missing(n, *) = throw(:x, n); def respond_to_missing?(*) = false; def <=>(o) = throw(:x, :cmp); include Comparable; end
+p catch(:x) { CtInit.new }, catch(:x) { "#{CtInit.allocate}" }, catch(:x) { CtInit.allocate.foo }, catch(:x) { CtInit.allocate == 1 }, catch(:x) { CtInit.allocate < 1 }
+log = []
+r = catch(:x) do
+  begin
+    begin
+      begin
+        throw :x, :ensured
+      rescue Exception => e
+        log << [:wrong, e]
+      else
+        log << :wrong_else
+      ensure
+        log << [1, $!]
+      end
+    rescue
+      log << :wrong2
+    end
+  ensure
+    log << 2
+  end
+end
+p r, log
+p catch(:x) { (throw :x, :modifier) rescue :wrong }
+def ens_ret = catch(:x) { begin; throw :x, 1; ensure; return :returned; end }
+def ens_throw = catch(:y) { catch(:x) { begin; throw :x, 1; ensure; throw :y, :other; end }; :wrong }
+def ens_raise = catch(:x) { begin; throw :x, 1; ensure; raise "instead"; end } rescue $!.message
+def ens_break = [1].each { catch(:x) { begin; throw :x; ensure; break :broken; end } }
+def ens_next = catch(:x) { [1, 2].map { |i| begin; throw :x, :wrong; ensure; next i * 2; end } }
+p ens_ret, ens_throw, ens_raise, ens_break, ens_next
+def retries = catch(:x) { n = 0; begin; n += 1; raise "x" if n < 3; throw :x, n; rescue; retry; end }
+def in_rescue = catch(:x) { begin; raise "x"; rescue => e; throw :x, e.message; end }
+p retries, in_rescue, $!
+def from_block = catch(:x) { return :from_block }
+def br = catch(:x) { break :br }
+def nx = catch(:x) { next :nx }
+p from_block, br, nx
+begin; raise "outer"; rescue; catch(:x) { begin; raise "inner"; rescue; throw :x; end }; p $!; end
+def m_ensure; yield; ensure; $log = :m_ensure; end
+p catch(:x) { m_ensure { throw :x, 11 } }, $log
+p (catch(:x) { Class.new { throw :x, :class_body } }), catch(:x) { eval("throw :x, :eval") }, catch(:x) { instance_eval { throw :x, :ie } }, catch(:x) { Object.new.instance_exec(1) { throw :x, _1 } }
+p catch(:x) { define_singleton_method(:dm) { |a| throw :x, a }; dm(4) }, catch(:x) { [[1, 2]].each { |a, b| throw :x, b } }, catch(:x) { [[1, 2]].each { throw :x, :none } }
+### catch_throw_errors
+def show; yield; rescue Exception => e; puts "#{e.class}: #{e.message}", e.backtrace.map { _1[/\d+:in .*/] }; end
+show { throw :none }
+show { throw :none, 3 }
+show { catch(:a) { throw :b } }
+show { catch(:x) }
+show { catch }
+show { catch(1, 2) { } }
+show { throw }
+show { throw 1, 2, 3 }
+show { catch(:x) { raise "in catch" } }
+show { catch(:x) { [1].each { |a| Integer("zz") } } }
+show { catch("a") { throw "a" } }
+begin; throw :gone, 5; rescue UncaughtThrowError => e; p e.tag, e.value, e.to_s; end
+t = catch(:x) { ->() { throw :x, 1 } }
+show { t.call }
+p catch(:x) { Thread.new { begin; throw :x; rescue UncaughtThrowError; :thread; end }.value }
+p catch(:x) { Fiber.new { begin; throw :x; rescue UncaughtThrowError; :fiber; end }.resume }
+p method(:catch).arity, method(:catch).parameters, method(:catch).owner, method(:throw).arity
+p Kernel.respond_to?(:catch), (Object.new.catch(:x) { } rescue $!.class)
+### catch_throw_fibers
+f = Fiber.new do
+  a = catch(:x) { Fiber.yield 1; throw :x, 2 }
+  b = catch(:x) { [1, 2].each { |i| Fiber.yield i; throw :x, [:each, i] if i == 2 } }
+  c = catch { |t| begin; Fiber.yield(3); throw t, 4; rescue; 0; ensure; Fiber.yield 5; end }
+  d = catch(:x) { loop { throw :x, Fiber.yield(6) } }
+  e = catch(:x) { Fiber.yield 7 }
+  [a, b, c, d, e]
+end
+out = []
+out << f.resume(:r) while f.alive?
+p out
+en = Enumerator.new { |y| catch(:x) { y << 1; y << 2; throw :x }; y << 3 }
+p en.next, en.next, en.next, en.to_a, catch(:x) { en.each { throw :x, _1 } }
+# a catch outside goes on while a Fiber is in one of its own
+g = Fiber.new { catch(:x) { Fiber.yield :in; throw :x, :g } }
+p catch(:x) { g.resume; throw :x, :main }, g.resume
+p catch(:x) { Fiber.new { throw :y rescue $!.class }.resume }
+### catch_throw_trace
+seen = []
+def two = catch(:x) { yield }
+TracePoint.new(:call, :return, :b_return, :raise, :rescue) { |t| seen << [t.event, t.method_id] unless t.method_id == :throw || t.method_id == :catch }.enable { two { throw :x, 1 } }
+p seen
+ts = 4.times.map { |i| Thread.new { 2000.times.count { |j| catch(:x) { [1, 2].each { throw :x, j } } == j } } }
+p ts.map(&:value)

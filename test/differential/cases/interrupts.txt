@@ -12,7 +12,7 @@ until sent
   rescue Timeout::Error
   end
 end
-p runs
+p runs > 280 # the system makes one of two signals when the process is slow to take the first
 ### kill_replaced_by_an_error
 # another error takes the place of the kill
 $stdout.sync = true

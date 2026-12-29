@@ -18,9 +18,9 @@ public static partial class RT
 {
     static readonly RBasic failed = new FailedObj();
 
-    /// <summary>The error on its way, from a method that returned to the one that called it.</summary>
+    /// <summary>What is on its way from a method that returned to the one that called it: a RubyError, or the Unwind of a Kernel#throw.</summary>
     [ThreadStatic]
-    static RubyError failing;
+    static Exception failing;
 
     /// <summary>Compiled code asks this after each call.</summary>
     [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -49,7 +49,7 @@ public static partial class RT
     internal static Value Through(Value v, FrameInfo method)
     {
         if (Failed(v))
-            failing.Leaves(method, 0);
+            (failing as RubyError)?.Leaves(method, 0);
         return v;
     }
 
@@ -57,7 +57,7 @@ public static partial class RT
     [CompiledCode]
     public static Value Leave(object body, int offset)
     {
-        failing.Leaves(body.GetType(), offset);
+        (failing as RubyError)?.Leaves(body.GetType(), offset);
         return new(failed);
     }
 
@@ -67,22 +67,23 @@ public static partial class RT
     {
         var e = failing;
         failing = null;
-        e.Leaves(body.GetType(), offset);
+        (e as RubyError)?.Leaves(body.GetType(), offset);
         return e;
     }
 
-    /// <summary>After an ensure or a rescue that did not fit. An Unwind and an exception of .NET are thrown.</summary>
+    /// <summary>After an ensure or a rescue that did not fit. Any other Unwind than that of a Kernel#throw, and an exception of .NET, are thrown.</summary>
     /// <returns>What the method returns if nothing in it takes the error.</returns>
     [CompiledCode, StackTraceHidden]
     public static Value LeaveAgain(Exception e)
     {
-        if (e is not RubyError error)
+        if (e is RubyError error)
+            error.Caught();
+        else if (!IsThrow(e))
         {
             Rethrow(e);
             return default;
         }
-        error.Caught();
-        failing = error;
+        failing = e;
         return new(failed);
     }
 
@@ -109,7 +110,9 @@ public static partial class RT
     {
         var e = failing;
         failing = null;
-        e.ThrowNow(again);
+        if (e is RubyError error)
+            error.ThrowNow(again);
+        throw e;
     }
 }
 
