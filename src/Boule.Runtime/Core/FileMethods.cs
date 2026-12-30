@@ -103,7 +103,7 @@ public static partial class RT
         {
             var suffix = a.Length > 1 ? ToStr(a[1]) : null;
             if (suffix != null)
-                PathArgument(suffix, "string");
+                PathArgument(suffix, "string", convert: false);
             var path = PathArgument(a[0]);
             if (suffix != null && REnc.Compatible(path, suffix) == null)
                 suffix = null;
@@ -566,7 +566,7 @@ public static partial class RT
         {
             var next = part.O is RArray a
                 ? Guarded(a, a, 100, null, () => JoinPaths(a.Now)) ?? throw Err(CArgumentError, "recursive array")
-                : PathArgument(part, "string");
+                : PathArgument(part, "string", convert: false);
             if (path == null)
             {
                 path = new RString(next.Sp.ToArray()) { Enc = next.Enc };

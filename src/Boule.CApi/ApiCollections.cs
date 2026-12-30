@@ -268,6 +268,27 @@ public static unsafe partial class Api
         return rb_obj_freeze(copy);
     }
 
+    /// <summary>For FilePathValue: a frozen String without zeros, from what may have to_path or to_str.</summary>
+    public static long rb_get_path(long v)
+    {
+        var given = ToRuby(v);
+        RString path;
+        using (new Outside())
+            path = PathArgument(given);
+        return rb_str_new_frozen(ToC(path));
+    }
+
+    /// <summary>The path as the functions of the system want it: only macOS and Windows care.</summary>
+    public static long rb_str_encode_ospath(long v)
+    {
+        var s = String(v);
+        return OperatingSystem.IsLinux() || s.Enc == REnc.Binary ? v : boule_str_convert(v, Encodings.IndexOf(s.Enc), Encodings.IndexOf(REnc.Utf8));
+    }
+
+    public static int rb_filesystem_encindex() => Encodings.IndexOf(FileNameEncoding);
+
+    public static int rb_locale_encindex() => Encodings.IndexOf(LocaleEncoding);
+
     public static long rb_str_inspect(long v)
     {
         var s = String(v);

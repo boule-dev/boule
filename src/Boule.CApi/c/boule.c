@@ -616,6 +616,18 @@ VALUE rb_external_str_new_with_enc(const char *p, long n, rb_encoding *e)
 VALUE rb_external_str_new(const char *p, long n) { return rb_external_str_new_with_enc(p, n, rb_default_external_encoding()); }
 VALUE rb_external_str_new_cstr(const char *p) { return rb_external_str_new(p, strlen(p)); }
 
+rb_encoding *rb_locale_encoding(void) { return encoding(rb_locale_encindex()); }
+rb_encoding *rb_filesystem_encoding(void) { return encoding(rb_filesystem_encindex()); }
+#undef rb_locale_str_new
+#undef rb_locale_str_new_cstr
+#undef rb_filesystem_str_new
+#undef rb_filesystem_str_new_cstr
+VALUE rb_locale_str_new(const char *p, long n) { return rb_external_str_new_with_enc(p, n, rb_locale_encoding()); }
+VALUE rb_locale_str_new_cstr(const char *p) { return rb_locale_str_new(p, strlen(p)); }
+VALUE rb_filesystem_str_new(const char *p, long n) { return rb_external_str_new_with_enc(p, n, rb_filesystem_encoding()); }
+VALUE rb_filesystem_str_new_cstr(const char *p) { return rb_filesystem_str_new(p, strlen(p)); }
+VALUE rb_get_path_no_checksafe(VALUE v) { return rb_get_path(v); }
+
 #undef rb_str_export_to_enc
 VALUE rb_str_export_to_enc(VALUE s, rb_encoding *e) { return rb_str_conv_enc(s, rb_enc_get(s), e); }
 
@@ -1151,7 +1163,6 @@ VALUE rb_ary_each(VALUE a)
   return a;
 }
 
-int rb_locale_encindex(void) { return rb_enc_to_index(rb_default_external_encoding()); }
 VALUE boule_known_symbol(VALUE s);
 VALUE rb_check_symbol_cstr(const char *p, long n, rb_encoding *e) { return boule_known_symbol(rb_enc_str_new(p, n, e)); }
 

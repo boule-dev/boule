@@ -9,37 +9,44 @@ public static partial class RT
     internal static string ToPath(Value v) => ToPath(v, out _);
 
     /// <param name="given">The encoding of the path that the program gave.</param>
-    static string ToPath(Value v, out REnc given)
+    /// <param name="shown">Whether an error shows the path in that encoding, as when CRuby opens a file, and not as the system gets it.</param>
+    /// <param name="convert">Not for a pattern of Dir.glob.</param>
+    static string ToPath(Value v, out REnc given, bool shown = false, bool convert = true)
     {
-        var s = PathArgument(v);
+        var s = PathArgument(v, convert: convert);
         given = s.Enc;
         // these systems have names in Unicode. On Linux they are only bytes
         if (!OperatingSystem.IsLinux() && !s.Ascii && s.Enc != REnc.Utf8 && s.Enc != REnc.Binary)
             s = Converted(s, REnc.Utf8);
         NoteEncoding(s);
+        if (shown && s.Enc != given)
+            (rareEncoding, rareInUnicode) = (given, true);
         return OperatingSystem.IsWindows() ? Encoding.UTF8.GetString(s.Sp) : RawText.Of(s);
     }
 
     /// <summary>The String that a file name argument stands for, to read it only.</summary>
     /// <param name="what">What it is in the error message.</param>
-    static RString PathArgument(Value v, string what = "path name")
+    /// <param name="convert">Not for what File.join and the suffix of File.basename get: they keep their encoding.</param>
+    internal static RString PathArgument(Value v, string what = "path name", bool convert = true)
     {
         if (v.O is not RString && CallIfAnswers(v, "to_path") is { } path)
             v = path;
         var s = ToStr(v);
+        // as in CRuby, only if there is a default_internal
+        if (convert && DefaultInternal != null && !OperatingSystem.IsWindows() && s.Enc != FileNameEncoding && s.Enc != REnc.Binary && s.Enc != REnc.Ascii && !(s.Enc.AsciiCompatible && s.Ascii))
+            s = Converted(s, FileNameEncoding);
         if (!s.Enc.AsciiCompatible)
             throw Err(EncErr("CompatibilityError"), $"path name must be ASCII-compatible ({s.Enc.Label}): {InspectStr(s)}");
         if (s.Sp.Contains((byte)0))
             throw Err(CArgumentError, $"{what} contains null byte");
-        // as in CRuby, only if there is a default_internal
-        return DefaultInternal != null && OperatingSystem.IsLinux() && s.Enc != FileNameEncoding && s.Enc != REnc.Binary && !s.Ascii
-            ? Converted(s, FileNameEncoding)
-            : s;
+        return s;
     }
 
     /// <summary>The String in another encoding, or as it is if that cannot write it.</summary>
     static RString Converted(RString s, REnc to)
     {
+        if (to == REnc.Binary)
+            return new RString(s.Sp.ToArray()) { Enc = to };
         try
         {
             return Transcode(s, s.Enc, to, null);
@@ -50,19 +57,29 @@ public static partial class RT
         }
     }
 
-    /// <summary>The encoding that the names of files are taken to have.</summary>
-    static REnc FileNameEncoding => OperatingSystem.IsLinux() ? DefaultExternal : REnc.Utf8;
+    /// <summary>The encoding that the names of files are taken to have, on macOS as well, although they are in UTF-8 there.</summary>
+    internal static REnc FileNameEncoding => OperatingSystem.IsWindows() ? REnc.Utf8 : DefaultExternal;
 
     /// <summary>The encoding of the last path if it is a rare one: then an error about it has it, too.</summary>
     [ThreadStatic]
     static REnc rareEncoding;
+
+    /// <summary>Whether its path was converted for the system, so that an error has to convert it back.</summary>
+    [ThreadStatic]
+    static bool rareInUnicode;
 
     internal static void NoteEncoding(RString path)
     {
         var rare = path.Enc == REnc.Utf8 || path.Ascii ? null : path.Enc;
         if (rareEncoding != rare)
             rareEncoding = rare;
+        rareInUnicode = false;
     }
+
+    /// <summary>A path as the program gave it, from what ToPath made of it.</summary>
+    static RString AsGiven(string path, REnc given) =>
+        !OperatingSystem.IsLinux() && given != REnc.Utf8 && given != REnc.Binary && Converted(RawText.ToRuby(path, REnc.Utf8), given) is var s && s.Enc == given ? s
+            : RawText.ToRuby(path, given);
 
     /// <summary>A name or value that the system gave, in default_internal if there is one that can write it.</summary>
     static RString FromSystem(string text, REnc encoding)
@@ -73,15 +90,17 @@ public static partial class RT
         if (DefaultInternal is not { } wanted || wanted == s.Enc || s.Enc == REnc.Binary)
             return s;
         if (!ascii || !s.Enc.AsciiCompatible)
-            return Converted(s, wanted);
+            return wanted == REnc.Binary ? s : Converted(s, wanted);
         s.Enc = wanted;
         return s;
     }
 
     /// <summary>A path of the system for a program that gave one in another encoding. It stays as it is if that cannot write it.</summary>
-    static RString PathIn(string path, REnc e)
+    static RString PathIn(string path, REnc e) => PathIn(path, FileNameEncoding, e);
+
+    static RString PathIn(string path, REnc from, REnc e)
     {
-        var s = RawText.ToRuby(path, FileNameEncoding);
+        var s = RawText.ToRuby(path, from);
         if (e == s.Enc)
             return s;
         if (!s.Ascii && e != REnc.Binary)

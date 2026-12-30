@@ -148,6 +148,7 @@ static unsafe class NativeApi
         ["rb_exc_raise"] = (nint)(delegate* unmanaged<long, void>)&rb_exc_raise,
         ["rb_f_sprintf"] = (nint)(delegate* unmanaged<int, long, long>)&rb_f_sprintf,
         ["rb_fiber_current"] = (nint)(delegate* unmanaged<long>)&rb_fiber_current,
+        ["rb_filesystem_encindex"] = (nint)(delegate* unmanaged<int>)&rb_filesystem_encindex,
         ["rb_float_new"] = (nint)(delegate* unmanaged<double, long>)&rb_float_new,
         ["rb_float_new_in_heap"] = (nint)(delegate* unmanaged<double, long>)&rb_float_new_in_heap,
         ["rb_float_value"] = (nint)(delegate* unmanaged<long, double>)&rb_float_value,
@@ -167,6 +168,7 @@ static unsafe class NativeApi
         ["rb_gc_writebarrier"] = (nint)(delegate* unmanaged<long, long, void>)&rb_gc_writebarrier,
         ["rb_gc_writebarrier_unprotect"] = (nint)(delegate* unmanaged<long, void>)&rb_gc_writebarrier_unprotect,
         ["rb_get_alloc_func"] = (nint)(delegate* unmanaged<long, long>)&rb_get_alloc_func,
+        ["rb_get_path"] = (nint)(delegate* unmanaged<long, long>)&rb_get_path,
         ["rb_global_variable"] = (nint)(delegate* unmanaged<long, void>)&rb_global_variable,
         ["rb_gv_get"] = (nint)(delegate* unmanaged<long, long>)&rb_gv_get,
         ["rb_gv_set"] = (nint)(delegate* unmanaged<long, long, long>)&rb_gv_set,
@@ -217,6 +219,7 @@ static unsafe class NativeApi
         ["rb_lastline_get"] = (nint)(delegate* unmanaged<long>)&rb_lastline_get,
         ["rb_lastline_set"] = (nint)(delegate* unmanaged<long, void>)&rb_lastline_set,
         ["rb_ll2inum"] = (nint)(delegate* unmanaged<long, long>)&rb_ll2inum,
+        ["rb_locale_encindex"] = (nint)(delegate* unmanaged<int>)&rb_locale_encindex,
         ["rb_marshal_dump"] = (nint)(delegate* unmanaged<long, long, long>)&rb_marshal_dump,
         ["rb_marshal_load"] = (nint)(delegate* unmanaged<long, long>)&rb_marshal_load,
         ["rb_match_busy"] = (nint)(delegate* unmanaged<long, void>)&rb_match_busy,
@@ -279,6 +282,7 @@ static unsafe class NativeApi
         ["rb_str_drop_bytes"] = (nint)(delegate* unmanaged<long, long, long>)&rb_str_drop_bytes,
         ["rb_str_dup"] = (nint)(delegate* unmanaged<long, long>)&rb_str_dup,
         ["rb_str_encode"] = (nint)(delegate* unmanaged<long, long, int, long, long>)&rb_str_encode,
+        ["rb_str_encode_ospath"] = (nint)(delegate* unmanaged<long, long>)&rb_str_encode_ospath,
         ["rb_str_equal"] = (nint)(delegate* unmanaged<long, long, long>)&rb_str_equal,
         ["rb_str_format"] = (nint)(delegate* unmanaged<int, long, long, long>)&rb_str_format,
         ["rb_str_freeze"] = (nint)(delegate* unmanaged<long, long>)&rb_str_freeze,
@@ -1331,6 +1335,13 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static int rb_filesystem_encindex()
+    {
+        try { return Api.rb_filesystem_encindex(); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static long rb_float_new(double a)
     {
         try { return Api.rb_float_new(a); }
@@ -1460,6 +1471,13 @@ static unsafe class NativeApi
     static long rb_get_alloc_func(long a)
     {
         try { return Api.rb_get_alloc_func(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_get_path(long a)
+    {
+        try { return Api.rb_get_path(a); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -1810,6 +1828,13 @@ static unsafe class NativeApi
     static long rb_ll2inum(long a)
     {
         try { return Api.rb_ll2inum(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int rb_locale_encindex()
+    {
+        try { return Api.rb_locale_encindex(); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -2244,6 +2269,13 @@ static unsafe class NativeApi
     static long rb_str_encode(long a, long b, int c, long d)
     {
         try { return Api.rb_str_encode(a, b, c, d); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_str_encode_ospath(long a)
+    {
+        try { return Api.rb_str_encode_ospath(a); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
