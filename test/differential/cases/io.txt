@@ -123,3 +123,47 @@ def t; yield; puts "no error"; rescue => e; puts "#{e.class}: #{e.message}"; end
     t { File.open(__FILE__, *mode, **options) { } }
   end
 end
+### frozen_files
+require "tmpdir"
+def t = (yield rescue "#{$!.class}: #{$!.message.sub(/fd \d+/, "fd")}")
+Dir.mktmpdir do |dir|
+  Dir.chdir(dir) do
+    File.write("x", "ab\ncd\n")
+    calls = [[:read], [:gets], [:getc], [:readlines], [:each_line], [:eof?], [:pos], [:rewind], [:lineno], [:sync], [:flush], [:fileno], [:to_io], [:path], [:size], [:stat], [:tty?],
+      [:external_encoding], [:binmode], [:autoclose?], [:close_on_exec?], [:inspect], [:mtime], [:readpartial, 2], [:read_nonblock, 2], [:seek, 1], [:pos=, 1], [:write, "a"], [:write], [:print, "a"], [:puts, "a"],
+      [:<<, "a"], [:syswrite, "a"], [:write_nonblock, "a"], [:putc, "a"], [:printf, "a"], [:sync=, true], [:set_encoding, "UTF-8"], [:ungetc, "a"], [:truncate, 2], [:flock, 8], [:autoclose=, true],
+      [:reopen, "x"], [:timeout], [:timeout=, 1], [:close_write], [:dup], [:clone], [:close], [:closed?]]
+    calls.each do |m, *a|
+      File.open("x", "r+") do |f|
+        f.freeze
+        r = t { f.send(m, *a) }
+        p [m, r.is_a?(String) || r == true || r == false || r.nil? ? r : r.class]
+      end
+    end
+    p File.read("x"), t { IO.copy_stream(File.open("x").freeze, "y") }
+  end
+end
+r, w = IO.pipe
+w.write "abc"
+[r, w].each(&:freeze)
+p t { r.gets }, t { r.getc }, t { w << "x" }, t { w.close }, t { r.close }
+### byte_order_mark_only_once
+require "tmpdir"
+Dir.mktmpdir do |dir|
+  Dir.chdir(dir) do
+    def show(mode = "w", **o) = (File.open("z", mode, **o) { yield _1 }; p File.binread("z"))
+    ["UTF-16", "UTF-32", "UTF-16LE", "UTF-16:UTF-8"].each do |enc|
+      show("w:#{enc}") { |f| f.write ""; f.write "a"; f.write "b", "é"; f << "c"; f.puts "d"; f.print "e"; f.putc "f" }
+      show("ab:#{enc}") { |f| f.write "a"; f.write "b" }
+    end
+    show("w:UTF-16") { |f| f.write "a".encode("UTF-16LE"); f.write "b".encode("UTF-16") }
+    show { |f| f.write "a"; f.set_encoding("UTF-16"); f.write "b"; f.write "c"; f.set_encoding("UTF-16"); f.write "d" }
+    show(external_encoding: "UTF-16", crlf_newline: true) { |f| f.write "a\n"; f.write "b\n" }
+    r, w = IO.pipe
+    w.set_encoding("UTF-16")
+    w.write "a"
+    w.write "b"
+    w.close
+    p r.binmode.read
+  end
+end

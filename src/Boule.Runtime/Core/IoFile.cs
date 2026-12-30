@@ -1490,6 +1490,7 @@ public sealed class IoFile : Stream, IWrites
                 if (Ends != LineEnds.Same && (text.Count > 0 || lastWasCr))
                     Unconvert();
                 (Enc, Outside, Conversion) = (enc, outside, conversion);
+                marksOrder = false;
                 if (OperatingSystem.IsWindows())
                     EndLinesWith(ends);
                 else
@@ -1582,11 +1583,21 @@ public sealed class IoFile : Stream, IWrites
         WriteLocked([new RString(bytes.ToArray())]);
     }
 
+    /// <summary>Something was written in UTF-16 or UTF-32 since the encoding was set, so the byte order mark is there.</summary>
+    bool marksOrder;
+
     /// <summary>The bytes that stand for a string in this file.</summary>
     RString Encoded(RString s)
     {
         var enc = Duplex ? null : Outside ?? Enc; // the encodings of a popen are for reading, as in CRuby
         bool other = enc != null && enc != REnc.Binary && s.Enc != enc && !(s.Ascii && enc.AsciiCompatible);
+        if (enc != null && !enc.AsciiCompatible && enc.Name is "UTF-16" or "UTF-32" && s.L > 0)
+        { // the byte order mark comes only once
+            var to = marksOrder ? REnc.Named(enc.Name + "BE") : enc;
+            var text = to == s.Enc ? s : RT.Transcode(s, s.Enc, to, writeConversion);
+            marksOrder |= text.L > 0;
+            return text;
+        }
         // the options may also change newlines
         return other || Conversion != null ? RT.Transcode(s, s.Enc, other ? enc : s.Enc, writeConversion) : s;
     }

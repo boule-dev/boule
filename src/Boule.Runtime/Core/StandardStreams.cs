@@ -330,6 +330,13 @@ public static partial class RT
         return new(io, stream, c.Find("puts") != ioPuts, epoch);
     }
 
+    static Output WritableOutputOf(Value io)
+    {
+        if (io.O is IoObj { Frozen: true })
+            Fz(io.O);
+        return OutputOf(io);
+    }
+
     static void CheckOutput(string name, Value io)
     {
         if (!Truthy(Send(io, "respond_to?", RSymbol.Get("write"))))
@@ -359,6 +366,7 @@ public static partial class RT
 
         DN(io, "flush", (s, b, a) =>
         {
+            Fz(s.O);
             IoOf(s).Stream.Flush();
             return s;
         });
@@ -376,17 +384,18 @@ public static partial class RT
         D0(io, "sync", s => OpenFileOf(s) is var file && file.Inner is StandardStream standard ? standard.Sync : file.Sync);
         D1(io, "<<", (s, a) =>
         {
-            Write(OutputOf(s), a, false);
+            Write(WritableOutputOf(s), a, false);
             return s;
         });
         D1(io, "putc", (s, a) =>
         {
-            Write(OutputOf(s), CharOf(a), false);
+            Write(WritableOutputOf(s), CharOf(a), false);
             return a;
         });
         DN(io, "write", (s, b, a) =>
         {
             var to = IoOf(s).Stream;
+            Fz(s.O);
             if (to is IoFile file)
             {
                 if (a.Length > 0)
@@ -407,13 +416,13 @@ public static partial class RT
         });
         DN(io, "print", (s, b, a) =>
         {
-            Print(OutputOf(s), a);
+            Print(WritableOutputOf(s), a);
             return Nil;
         });
         ReadMatchOfCaller(io, "print");
         DN(io, "puts", (s, b, a) =>
         {
-            PutsAll(s.O == stdout.Object.O ? Stdout() : OutputOf(s), a);
+            PutsAll(s.O == stdout.Object.O ? Stdout() : WritableOutputOf(s), a);
             return Nil;
         });
         DN(io, "printf", (s, b, a) =>
@@ -421,7 +430,7 @@ public static partial class RT
             if (a.Length == 0)
                 throw Err(CArgumentError, "too few arguments");
             var text = Format.Run(ToStr(a[0]), a[1..]);
-            Write(OutputOf(s), text, false);
+            Write(WritableOutputOf(s), text, false);
             return Nil;
         });
         DefineIo();
