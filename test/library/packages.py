@@ -103,6 +103,8 @@ FILES = {
     # it comes with Boule, but is not in the Gemfile
     'when "csv" then def Warning.warn(text, **) = print(text.sub(/\\A.*?\\d: /, "")); begin; require "csv"; rescue LoadError; puts $!.message; end\n'
     'when "parts" then print(*Dir[File.expand_path("../parts/*", __dir__)].sort.map { File.read(it) })\n'
+    # as for the command boule, see "Large objects" in docs/architecture.md
+    'when "large" then DotNet::System::GC.get_configuration_variables.each { |k, v| p v > 4_000_000 if k == "LOHThreshold" }\n'
     'when "daemon" then Process.daemon(false, true); p Dir.pwd, Process.getsid == $$, Process.ppid == 1\nend\n__END__\nsome data\n',
     "tool/texts/note.txt": "a note\n",
     **{f"tool/parts/{x}": f"{x}\n" for x in ("a.dll", "b.exe", "c.pdb", "d.deps.json", "e.runtimeconfig.json")},
@@ -361,6 +363,7 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
     ends("abort", 1, "bye #<SystemExit: stop>\n", "stop\n")
     ends("thread", 4, "bye #<SystemExit: exit>\n")
     ends("deep", 0, "9000\nbye nil\n")
+    ends("large", 0, "true\nbye nil\n")
     if os.name != "nt":
         ends("term", 9, "bye #<SystemExit: exit>\n")
     # the same program without the .NET SDK
@@ -399,6 +402,7 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
             ("gems", "false\nGem::MissingSpecError\nbye nil\n"),
             ("csv", "warning: csv used to be loaded from the standard library, but is not part of the default gems since Ruby 3.4.0.\n"
                 "You can add csv to your Gemfile or gemspec to fix this error.\nThen build the program again.\ncannot load such file -- csv\nbye nil\n"),
+            ("large", "true\nbye nil\n"),
             ("parts", "a.dll\nb.exe\nc.pdb\nd.deps.json\ne.runtimeconfig.json\nbye nil\n"),
             *([("daemon", '"/"\ntrue\ntrue\nbye nil\n')] if os.name != "nt" else []),
         ]:
