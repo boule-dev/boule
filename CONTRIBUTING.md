@@ -29,6 +29,22 @@ The first (all snippets) and the last also run on GitHub for each pull request.
 - **docs/status.md and docs/status/** are updated from time to time in one go. Say in the pull request what should change there
 - [docs/architecture.md](docs/architecture.md) says how Boule works, and why. Code that compiled Ruby calls has [rules of its own](docs/architecture.md#compatibility-of-compiled-code), because old DLLs need it
 
+### Changing the public .NET API
+
+`eng/pack.sh` compares the package `Boule` with the last release on nuget.org, and fails if a public member is gone, has another signature or other parameter names. GitHub does that for each pull request, in the job
+`windows-packages`. New members are fine, but a new optional parameter is not: programs that are already compiled look for the old signature, so add an overload. A changed default value is not noticed.
+
+If the change is intended, this command records it in `eng/packages/Boule/CompatibilitySuppressions.xml`. Commit that file, and say in the pull request why the change is needed:
+
+```sh
+dotnet pack eng/packages/Boule -c Release -p:ApiCompatGenerateSuppressionFile=true
+```
+
+What counts is the namespace `Boule`. Types in others, such as `Boule.Runtime`, are [public for technical reasons](docs/interop.md#ruby-from-c). The check cannot leave them out, so record changes there too. What compiled
+Ruby code uses of them has [rules of its own](docs/architecture.md#compatibility-of-compiled-code).
+
+The release is downloaded once. Without a connection, `dotnet pack eng/packages/Boule -c Release -o artifacts/packages -p:EnablePackageValidation=false` packs without comparing.
+
 ## Commits and pull requests
 
 The title of both is `scope: What it does`, as in `string: Change long Strings in place`. The scope is one of
