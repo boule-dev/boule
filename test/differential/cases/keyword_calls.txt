@@ -99,3 +99,35 @@ y = [1, b: 2, **h]
 p f(*x), f(x[0]), f(*y), f(*[**h]), f(*[1, **h]), f(*[*x, d: 1]), f(*[a: 1].dup), f([a: 1].last), f(*[a: 1].map { _1 })
 p m(*[a: 1]), m(*[1, a: 1]), [**{}], [1, **{}], [*x, **{}], [a: 1] == [{ a: 1 }]
 p f(*x, b: 1), f(*x, **{}), [1, 2].then { |a| a[0, 1] = [z: 1]; f(*a) }
+### unknown_keywords_before_default_values
+def e = (yield; puts "ok") rescue puts("#{$!.class}: #{$!.message}")
+def s(x) = (print "d#{x} "; x)
+def a(k: s(1), l: s(2)) = [k, l]
+def b(x = s(0), k: s(1)) = [x, k]
+def c(x = s(0), r:, k: s(1)) = [x, k]
+def d(r:, q:, k: s(1)) = [r, k]
+def f(*z, k: s(1)) = [z, k]
+def g(k: s(1), **h) = [k, h]
+def h(k: 1, l: "a", m: [], n: k) = [k, l, m, n]
+def o(x = s(0), y = s(3), *z, w, r: s(4), t:) = 1
+define_method(:dm) { |x = s(0), r:, k: s(1)| [x, r, k] } rescue self.class.define_method(:dm) { |x = s(0), r:, k: s(1)| [x, r, k] }
+L = ->(x = s(0), r:, k: s(1)) { [x, r, k] }
+P = proc { |x = s(0), r:, k: s(1)| [x, r, k] }
+q = { u: 1 }
+%i[a b c d f g h dm].each do |m|
+  puts "== #{m}"
+  [{}, { k: 5 }, { u: 1 }, { u: 1, v: 2 }, { r: 1 }, { r: 1, u: 2 }, { r: 1, q: 2 }, { r: 1, q: 2, u: 3, k: 4 }, { "s" => 1 }, { r: 1, q: 1, "s" => 1 }, { 1 => 2, u: 3 }].each { |w| e { p send(m, **w) }; e { p send(m, 7, **w) }; e { p send(m, 7, 8, **w) } }
+end
+e { a(u: 1) }; e { a(u: 1, k: 2, l: 3) }; e { a(k: 1, l: 2, u: 3, v: 4) }; e { b(u: 1) }; e { c(u: 1) }; e { c(r: 1, u: 1) }; e { c(9, r: 1, u: 1) }; e { d(r: 1, u: 1) }; e { d(r: 1, q: 1, u: 1) }; e { f(1, u: 1) }; e { o(1, u: 1) }; e { o(1, t: 1, u: 1) }; e { o(t: 1, u: 1) }
+e { a(**q) }; e { b(3, **q) }; e { a(k: 1, **q) }; e { a(**q, k: 1) }
+[L, P].each { |z| e { p z.call }; e { p z.call(u: 1) }; e { p z.call(r: 1) }; e { p z.call(r: 1, u: 1) }; e { p z.call(3, r: 1, u: 1) }; e { p z.call(3, r: 1, k: 1) } }
+def y = yield(r: 1, u: 2)
+e { y { |x = s(0), r:, k: s(1)| p x } }; e { y { |r:, k: s(1)| p r } }; e { y { |k: s(1)| p k } }
+class I; def initialize(x = (print "x "; 1), k: (print "k "; 2)) = p(x, k); end
+e { I.new(u: 1) }; e { I.new(5, u: 1) }; e { I.new(k: 1) }
+def z(k: C, l: self) = [k, l]
+e { z(u: 1) }; e { z(l: 1) }
+C = 5
+3.times { e { z(u: 1) }; e { z(k: 1, l: 2) } }
+def zz(k: s(1), n: s(2)) = k
+3.times { |i| e { zz(k: 1) }; e { i == 1 ? zz(j: 2) : zz(n: 2) } }
