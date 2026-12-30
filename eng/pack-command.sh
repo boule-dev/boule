@@ -15,7 +15,7 @@ if [ -n "$FOR" ] && ! ls artifacts/extensions/gems/rbs-*/lib/rbs_extension.so.dl
   exit 1
 fi
 rm -f artifacts/packages/Boule.Cli.*nupkg
-dotnet pack src/Boule.Cli -c Release -o artifacts/packages -p:PackCommand=true $FOR -p:ContinuousIntegrationBuild=true
+dotnet pack src/Boule.Cli -c Release -o artifacts/packages -p:PackCommand=true $FOR -p:ContinuousIntegrationBuild=true ${FOR:+-warnaserror:BOULEGEMS}
 # the package has .NET itself, and that of nix only works where its files are
 if grep -qs /nix/store src/Boule.Cli/bin/Release/net11.0/*/publish/libhostfxr.*; then
   echo "This .NET SDK is from nix. Do not publish the packages: they need files in /nix/store." >&2
