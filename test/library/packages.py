@@ -16,7 +16,7 @@ VERSION = re.search("<Version>(.*)</Version>", (REPOSITORY / "Directory.Build.pr
 NATIVE = {"linux": ["libprism.so", "librbs.so"], "osx": ["libprism.dylib", "librbs.dylib"], "win": ["prism.dll", "rbs.dll"]}
 MUSL = any(pathlib.Path("/lib").glob("ld-musl-*"))  # Alpine Linux
 HERE = f"{'osx' if sys.platform == 'darwin' else 'linux-musl' if MUSL else 'linux'}-{'arm64' if os.uname().machine in ('arm64', 'aarch64') else 'x64'}"
-RUBY = '<Project Sdk="Boule.Sdk/0.1.0-preview.1"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>%s</Project>'
+RUBY = '<Project Sdk="Boule.Sdk/0.1.0-preview.2"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>%s</Project>'
 PROGRAM = (
     '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>'
     "<OutputType>Exe</OutputType></PropertyGroup>%s</Project>"
@@ -60,7 +60,7 @@ FILES = {
     "words/Program.cs": "System.Console.WriteLine(Split.Count(\"a 'b c'\"));",
     "split/Split.rbproj": RUBY % "",
     "split/split.rb": 'require "shellwords"\nmodule Split\n  #: (String) -> Integer\n  def self.count(x) = x.shellsplit.size\nend\n',
-    "found/Found.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="found.rb" /><RubyCompile Remove="skipped/**" /></ItemGroup>',
+    "found/Found.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.2") % '<ItemGroup><RubyEntry Include="found.rb" /><RubyCompile Remove="skipped/**" /></ItemGroup>',
     "found/skipped/x.rb": "def (\n",
     "found/found.rb": 'files = Dir[File.join(__dir__, "**/*.rb")].reject { it.match?(%r{rubylib/|bundled/}) || it.end_with?("/prelude.rb") }.sort_by { File.basename(it) }\n'
     'p files.map { File.basename(it) }, Dir.children("#{__dir__}/lib").grep(/a/)\np (File.read("#{__dir__}/lib/a.rb") rescue $!.class)\n'
@@ -68,7 +68,7 @@ FILES = {
     "found/lib/a.rb": "A = 1\n",
     "found/lib/b.rb": "B = 2\n",
     # a program in Ruby. Its gem is a directory, so nothing needs to be downloaded
-    "tool/Tool.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="bin/tool" />'
+    "tool/Tool.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.2") % '<ItemGroup><RubyEntry Include="bin/tool" />'
     '<Content Include="texts/**;config/**;lib/twice.rb" Exclude="config/*.key;**/.env*" /><Content Include="shown/**;vendor/**" /></ItemGroup>',
     "tool/config/.env.local": "SECRET=1\n",
     "tool/config/master.key": "secret\n",
@@ -110,11 +110,11 @@ FILES = {
     "installed_gems/gems/other-1.0/lib/other.rb": "",
     "tool/lib/twice.rb": "TWICE = 1\n",
     "tool/lib/greet.rb": 'class Greet\n  def to_s = "hello from #{File.basename(__FILE__)}"\nend\n',
-    # without IL, as it uses binding
-    "evals/Evals.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="evals.rb" /></ItemGroup>',
+    # eval and binding see the variables of the file
+    "evals/Evals.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.2") % '<ItemGroup><RubyEntry Include="evals.rb" /></ItemGroup>',
     "evals/evals.rb": '# a comment\nx = 1\nprint eval("x + 1"), __FILE__ == $0, binding.local_variables, TOPLEVEL_BINDING.local_variables, DATA.read\n__END__\n!',
     # several programs
-    "many/Many.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="bin/*" Exclude="bin/*.sh" />'
+    "many/Many.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.2") % '<ItemGroup><RubyEntry Include="bin/*" Exclude="bin/*.sh" />'
     '<RubyEntry Include="lib/three.rb" Launcher="more/3" AllowDaemon="true" /></ItemGroup>',
     "many/bin/one": '#!/usr/bin/env ruby\na = 1\np [:one, __FILE__ == $0, TOPLEVEL_BINDING.local_variables, DATA.read, ARGV]\n'
     'load File.join(__dir__, "two.rb")\np TOPLEVEL_BINDING.local_variables\n__END__\n1',
@@ -122,7 +122,7 @@ FILES = {
     "many/bin/three.sh": "#!/bin/sh\n",
     "many/lib/three.rb": "p [:three, File.basename($0), defined?(DATA), Process.respond_to?(:daemon)]\n",
     # a program that is a gem itself, with a Gemfile that reads other files
-    "own/Own.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="exe/own" /></ItemGroup>',
+    "own/Own.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.2") % '<ItemGroup><RubyEntry Include="exe/own" /></ItemGroup>',
     "own/exe/own": 'require "bundler/setup"\nBundler.require\nBundler.require(:tools)\np Own::NAME, Plates.count, Bundler.load.dependencies.map(&:name)\n',
     "own/lib/own.rb": 'module Own\n  NAME = "own"\nend\n',
     "own/own.gemspec": 'Gem::Specification.new do |s|\n  s.name = "own"\n  s.version = "1.0"\n  s.summary = "x"\n  s.authors = ["x"]\n  s.files = ["lib/own.rb"]\nend\n',
@@ -133,7 +133,7 @@ FILES = {
     "own/Gemfile.lock": "PATH\n  remote: ../both/plates\n  specs:\n    plates (1.0)\n\nPATH\n  remote: .\n  specs:\n    own (1.0)\n\nGEM\n  remote: https://rubygems.org/\n  specs:\n"
     "    missing (1.0)\n    never (1.0)\n\nPLATFORMS\n  ruby\n\nDEPENDENCIES\n  missing\n  never\n  own!\n  plates!\n",
     # C# can use a program like a library
-    "both/Both.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.1") % '<ItemGroup><RubyEntry Include="both.rb" /><Content Include="lib/names.rb" /></ItemGroup>',
+    "both/Both.rbproj": PROGRAM.replace("Microsoft.NET.Sdk", "Boule.Sdk/0.1.0-preview.2") % '<ItemGroup><RubyEntry Include="both.rb" /><Content Include="lib/names.rb" /></ItemGroup>',
     "both/both.rb": 'require "plates"\nrequire_relative "lib/names"\nmodule Both\n  #: () -> String\n  def self.name = Names::DEFAULT + Plates.count\nend\n'
     'puts "main" if __FILE__ == $0\n',
     "both/Gemfile": 'gem "plates", path: "plates"\n',
@@ -410,7 +410,7 @@ with tempfile.TemporaryDirectory(prefix="boule-packages-") as root:
         check("    a file on the disk comes first", r.stdout + r.stderr == 'another note\n["note.txt"]\nbye nil\n', r.stdout + r.stderr)
     write("tool/Tool.rbproj", FILES["tool/Tool.rbproj"])
     # a C# program finds the C extension that comes with Boule next to it
-    write("types/types.csproj", PROGRAM % '<ItemGroup><PackageReference Include="Boule" Version="0.1.0-preview.1" /></ItemGroup>')
+    write("types/types.csproj", PROGRAM % '<ItemGroup><PackageReference Include="Boule" Version="0.1.0-preview.2" /></ItemGroup>')
     write("types/Program.cs", """System.Console.WriteLine(Boule.RubyEngine.Shared.Eval("require 'rbs'; RBS::Parser.parse_type('Array[Integer]').to_s"));""")
     code, output = dotnet("publish", "types", "-o", "types-alone", *alone)
     check("  a single file of a C# program", code == 0, output)

@@ -34,7 +34,7 @@ def write(directory, files):
     return directory
 
 
-HEAD = '<Project Sdk="Boule.Sdk/0.1.0-preview.1">\n'
+HEAD = '<Project Sdk="Boule.Sdk/0.1.0-preview.2">\n'
 EXECUTABLE = "<PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType></PropertyGroup>\n"
 ENTRY = '<ItemGroup><RubyEntry Include="main.rb" /></ItemGroup>\n'
 PLAIN = HEAD + EXECUTABLE + ENTRY + "</Project>"
@@ -337,7 +337,7 @@ wrong(EXECUTABLE.replace("Exe", "Library") + ENTRY, "OutputType has to be Exe, n
 wrong(ENTRY, "this project is a library. Set <OutputType>Exe</OutputType>")
 wrong(EXECUTABLE + '<ItemGroup>junk<RubyEntry Include="main.rb" /></ItemGroup>', "there is text in <ItemGroup>: junk")
 wrong(EXECUTABLE + ENTRY + '<ItemGroup><Content Remove="a/**" Exclude="a/b" /></ItemGroup>', "does not support Exclude together with Remove")
-wrong(EXECUTABLE + ENTRY, "does not support several SDKs", head='<Project Sdk="Boule.Sdk/0.1.0-preview.1;Other/1">\n')
+wrong(EXECUTABLE + ENTRY, "does not support several SDKs", head='<Project Sdk="Boule.Sdk/0.1.0-preview.2;Other/1">\n')
 wrong(EXECUTABLE + ENTRY + "<PropertyGroup><AssemblyName>system.runtime</AssemblyName></PropertyGroup>", "system.runtime.dll is already a part of")
 wrong(EXECUTABLE, "Which file does the program start with?")
 wrong(EXECUTABLE + '<ItemGroup><RubyEntry Include="nosuch.rb" /></ItemGroup>', "there is no file nosuch.rb")
@@ -347,10 +347,10 @@ wrong(EXECUTABLE + ENTRY + "<PropertyGroup><AssemblyName>System.Runtime</Assembl
 wrong(EXECUTABLE + ENTRY + "<ItemGroup>", "X.rbproj(")
 wrong(EXECUTABLE + ENTRY, "only reads projects with <Project Sdk=", head='<Project Sdk="Microsoft.NET.Sdk">\n')
 with tempfile.TemporaryDirectory() as made:
-    project = write(pathlib.Path(made), {"main.rb": "p 1\n", "X.rbproj": PLAIN.replace("0.1.0-preview.1", "9.0.0"), "Directory.Build.props": "<Project />"})
+    project = write(pathlib.Path(made), {"main.rb": "p 1\n", "X.rbproj": PLAIN.replace("0.1.0-preview.2", "9.0.0"), "Directory.Build.props": "<Project />"})
     code, out, err = run(BOULE, "build", cwd=project)
     check("warnings", code == 0 and err.count("warning BOULE0009") == 2 and "names Boule 9.0.0" in err, code, out, err)
-    write(project, {"X.rbproj": PLAIN.replace("0.1.0-preview.1", "9.0.0").replace("<OutputType>", "<NoWarn>$(NoWarn);BOULE0009</NoWarn><OutputType>")})
+    write(project, {"X.rbproj": PLAIN.replace("0.1.0-preview.2", "9.0.0").replace("<OutputType>", "<NoWarn>$(NoWarn);BOULE0009</NoWarn><OutputType>")})
     code, out, err = run(BOULE, "build", cwd=project)
     check("no warnings", code == 0 and not err, code, out, err)
 sys.exit(failed > 0)

@@ -34,7 +34,7 @@ To use Ruby in a .NET program:
 dotnet add package Boule --prerelease
 ```
 
-To start a Ruby project (from 0.1.0-preview.2 on):
+To start a Ruby project:
 
 ```sh
 dotnet new install Boule.Templates
@@ -46,11 +46,11 @@ Such projects (`.rbproj`) use the package `Boule.Sdk`, see [docs/interop.md](doc
 
 ### Good to know first
 
-- **Rails** 8.1 works, but starts in 4 to 5 s where CRuby needs one, and the first two starts take longer. Version 0.1.0-preview.1 needs `RUBYOPT=--no-rbs-checks=zeitwerk` for it, because a type in `zeitwerk` is wrong and Boule [checks such types](docs/rbs.md); later ones do not. More in [docs/gems.md](docs/gems.md#concurrent-ruby-and-rails).
+- **Rails** 8.1 works, but starts in 4 to 5 s where CRuby needs one, and the first two starts take longer. More in [docs/gems.md](docs/gems.md#concurrent-ruby-and-rails).
 - **There is no `fork`**: .NET does not allow it. Use `spawn` or `Thread`; servers such as Puma run with threads instead of workers.
 - **Gems with C code** are compiled when they are installed, on Linux with glibc, macOS with Apple silicon and Windows with x64, and not all of them work: [docs/gems.md](docs/gems.md#c-extensions).
 - **Windows** on arm64 and Macs with an Intel CPU are tested with a few programs only: [docs/status/platforms.md](docs/status/platforms.md).
-- **Alpine Linux** needs a version after 0.1.0-preview.1, and the packages `libstdc++` and, for time zones, `tzdata`. Gems with C code are not compiled there yet.
+- **Alpine Linux** needs the packages `libstdc++` and, for time zones, `tzdata`. Gems with C code are not compiled there yet.
 
 [docs/status.md](docs/status.md) has the rest.
 
