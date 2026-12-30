@@ -85,7 +85,7 @@ Differences while C code runs:
 the parts replaced that rely on CRuby's lock ([architecture.md](architecture.md#concurrent-ruby)). `concurrent-ruby-ext` is not used. `RUBY_ENGINE` stays `"boule"`.
 
 With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations with `sqlite3`, and pages and JSON from `puma`. Some types in `zeitwerk` are wrong; Boule knows the right ones
-([rbs.md](rbs.md)), but 0.1.0-preview.1 does not and needs `RUBYOPT=--no-rbs-checks=zeitwerk`, and `rails new --skip-bundle` followed by `boule bundle install`.
+([rbs.md](rbs.md)).
 The gem `bootsnap`, which new apps have, loads but caches nothing, as in other Rubies that it does not know: Boule has its own [compile cache](../README.md#compile-cache).
 
 It takes longer to start than in CRuby. In a new app with a scaffold, `rails runner 'p Post.count'` took 30 s with an empty [compile cache](../README.md#compile-cache), as it compiles all files, 9 s the second time, and

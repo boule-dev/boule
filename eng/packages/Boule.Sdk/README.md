@@ -6,7 +6,7 @@ Builds Ruby projects (`.rbproj`) into .NET libraries and programs. **This is a p
 
 ```xml
 <!-- Greeter/Greeter.rbproj -->
-<Project Sdk="Boule.Sdk/0.1.0-preview.1">
+<Project Sdk="Boule.Sdk/0.1.0-preview.2">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>

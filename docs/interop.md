@@ -85,7 +85,7 @@ reference, or [a program](#programs). The compiler then checks calls into it, an
 
 ```xml
 <!-- Greeter/Greeter.rbproj -->
-<Project Sdk="Boule.Sdk/0.1.0-preview.1">
+<Project Sdk="Boule.Sdk/0.1.0-preview.2">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
@@ -112,7 +112,7 @@ string s = Greeter.Greet("Bob");
 bool open = Greeter.Open(8) || Greeter.Open();
 ```
 
-`dotnet new` makes such projects with the package `Boule.Templates` (from 0.1.0-preview.2 on):
+`dotnet new` makes such projects with the package `Boule.Templates`:
 
 ```sh
 dotnet new install Boule.Templates
@@ -121,7 +121,7 @@ dotnet add App reference Greeter        # C# project App can call it
 dotnet new boule-console -o Report      # a program, see below
 ```
 
-`dotnet build`, `dotnet pack` and `dotnet sln add` (that from 0.1.0-preview.2 on) work as usual. These packages come from nuget.org. To use your own build of them, `eng/pack.sh` makes
+`dotnet build`, `dotnet pack` and `dotnet sln add` work as usual. These packages come from nuget.org. To use your own build of them, `eng/pack.sh` makes
 them in `artifacts/packages`, for the platform of the machine; add that directory as a package source in a `nuget.config`.
 
 ### Programs
@@ -130,7 +130,7 @@ With `<OutputType>Exe</OutputType>` a Ruby project becomes a program, which need
 
 ```xml
 <!-- Report/Report.rbproj -->
-<Project Sdk="Boule.Sdk/0.1.0-preview.1">
+<Project Sdk="Boule.Sdk/0.1.0-preview.2">
   <PropertyGroup>
     <TargetFramework>net11.0</TargetFramework>
     <OutputType>Exe</OutputType>

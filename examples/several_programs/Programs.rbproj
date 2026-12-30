@@ -1,4 +1,4 @@
-<!-- outside this repository, once the packages exist: <Project Sdk="Boule.Sdk/0.1.0-preview.1"> and no imports -->
+<!-- outside this repository: <Project Sdk="Boule.Sdk/0.1.0-preview.2"> and no imports -->
 <Project>
   <Import Project="../../eng/Ruby.props" />
   <PropertyGroup>
