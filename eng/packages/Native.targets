@@ -6,6 +6,8 @@
   <ItemGroup Condition="'$(AllPlatforms)' == 'true'">
     <NativeFile Include="$(NativeFiles)linux-x64/libprism.so;$(NativeFiles)linux-x64/librbs.so" Platform="linux-x64" />
     <NativeFile Include="$(NativeFiles)linux-arm64/libprism.so;$(NativeFiles)linux-arm64/librbs.so" Platform="linux-arm64" />
+    <NativeFile Include="$(NativeFiles)linux-musl-x64/libprism.so;$(NativeFiles)linux-musl-x64/librbs.so" Platform="linux-musl-x64" />
+    <NativeFile Include="$(NativeFiles)linux-musl-arm64/libprism.so;$(NativeFiles)linux-musl-arm64/librbs.so" Platform="linux-musl-arm64" />
     <NativeFile Include="$(NativeFiles)osx-x64/libprism.dylib;$(NativeFiles)osx-x64/librbs.dylib" Platform="osx-x64" />
     <NativeFile Include="$(NativeFiles)osx-arm64/libprism.dylib;$(NativeFiles)osx-arm64/librbs.dylib" Platform="osx-arm64" />
     <NativeFile Include="$(NativeFiles)win-x64/prism.dll;$(NativeFiles)win-x64/rbs.dll" Platform="win-x64" />

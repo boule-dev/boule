@@ -26,11 +26,10 @@ static class NativeLibraries
     /// <returns>0 if it is not there. .NET then looks in the usual places.</returns>
     static nint Find(string name)
     {
-        var (system, file) =
-            OperatingSystem.IsWindows() ? ("win", name + ".dll")
-            : OperatingSystem.IsMacOS() ? ("osx", $"lib{name}.dylib")
-            : ("linux", $"lib{name}.so");
-        var platform = $"{system}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
-        return NativeLibrary.TryLoad(Path.Combine(Platforms, platform, "native", file), out var library) ? library : 0;
+        var file =
+            OperatingSystem.IsWindows() ? name + ".dll"
+            : OperatingSystem.IsMacOS() ? $"lib{name}.dylib"
+            : $"lib{name}.so";
+        return NativeLibrary.TryLoad(Path.Combine(Platforms, ThisSystem.Platform, "native", file), out var library) ? library : 0;
     }
 }

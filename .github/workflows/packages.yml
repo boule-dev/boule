@@ -94,6 +94,31 @@ jobs:
       - name: Test the packages
         run: python3 test/library/packages.py
 
+  # in a container of its own instead of `container:`, where actions do not run on arm64
+  alpine:
+    needs: pack
+    if: ${{ !github.event.repository.private }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      IMAGE: mcr.microsoft.com/dotnet/sdk:11.0-alpine@sha256:92a0af16d2c12d44bcbac29e985153764654e7242a42f3627cb5e03aa0a71a73
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: packages
+          path: artifacts/packages
+      - name: Test the packages
+        run: |
+          docker run --rm --init -v "$PWD:/boule" -w /boule -e BOULE_CACHE -e DOTNET_CLI_TELEMETRY_OPTOUT -e DOTNET_NOLOGO "$IMAGE" sh -c '
+            apk add --no-cache python3 && git config --global --add safe.directory /boule && python3 test/library/packages.py'
+
   # packages.py needs signals, `chmod` and the like, so Windows has a smaller test
   windows:
     needs: pack
@@ -122,8 +147,8 @@ jobs:
 
   # with a key for one hour that nuget.org gives to this workflow of this repository (Trusted Publishing), so there is none to keep
   publish:
-    needs: [pack, test, windows]
-    if: ${{ !cancelled() && inputs.publish != '' && github.ref == 'refs/heads/main' && !github.event.repository.private && needs.pack.result == 'success' && needs.test.result == 'success' && needs.windows.result == 'success' }}
+    needs: [pack, test, alpine, windows]
+    if: ${{ !cancelled() && inputs.publish != '' && github.ref == 'refs/heads/main' && !github.event.repository.private && needs.pack.result == 'success' && needs.test.result == 'success' && needs.alpine.result == 'success' && needs.windows.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     # it waits here until a reviewer of this environment approves. nuget.org gives no key without the environment
@@ -149,6 +174,6 @@ jobs:
           KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
           VERSION: ${{ inputs.publish }}
         run: |
-          for package in Boule Boule.Sdk Boule.Cli.linux-x64 Boule.Cli.linux-arm64 Boule.Cli.osx-x64 Boule.Cli.osx-arm64 Boule.Cli.win-x64 Boule.Cli.win-arm64 Boule.Cli; do
+          for package in Boule Boule.Sdk Boule.Cli.linux-x64 Boule.Cli.linux-arm64 Boule.Cli.linux-musl-x64 Boule.Cli.linux-musl-arm64 Boule.Cli.osx-x64 Boule.Cli.osx-arm64 Boule.Cli.win-x64 Boule.Cli.win-arm64 Boule.Cli; do
             dotnet nuget push "packages/$package.$VERSION.nupkg" --api-key "$KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate --timeout 900
           done
