@@ -47,9 +47,14 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 Extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile the C files to IL instead.
 If that fails, because of C++, a library of the system, or file numbers of the system in C (`rb_io_descriptor`), they start again and compile to machine code.
 
-- **Needed**: Linux with glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`. An archive with the rest is downloaded the first time.
+- **Needed on Linux**: glibc 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`.
   For machine code also `cc`, for C++ `c++`, and the development packages of the libraries that the gem needs.
-- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl` and `nio4r`, and with that `puma`. Boule has about 465 functions of the C API. `sqlite3` needs `pkg-config` on the machine: without it the extension is not compiled, but the gem still counts as installed, with only a warning.
+- **Needed on macOS**: a Mac with Apple silicon and Apple's command line tools (`xcode-select --install`). Libraries come from Homebrew, for example. The clang of Homebrew may be too new: `BOULE_CLANG=/usr/bin/clang` then takes that of Apple.
+- **Needed on Windows**: x64, and [MSYS2](https://www.msys2.org), which RubyInstaller comes with: `winget install MSYS2.MSYS2`, then `C:\msys64\usr\bin\bash -lc "pacman -S --needed make patch tcl mingw-w64-ucrt-x86_64-pkgconf"`. It need not be in `PATH`. No compiler is
+  needed. Only IL is possible there so far, so gems with C++ or libraries of the system do not work.
+- **An archive with the rest**, 35 to 75 MB, is downloaded the first time.
+- **If a program is missing**, `boule gem install` names all that are, with the command that installs them. The gem is installed without its extension, since some can do without.
+- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl` and `nio4r`, and with that `puma`. Boule has about 465 functions of the C API. `sqlite3` needs `pkg-config` on the machine: without it the extension is not compiled, but the gem still counts as installed, with a warning that says so.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits
@@ -63,6 +68,8 @@ Differences while C code runs:
 
 - An extension that is IL has a C library of its own. It sees the environment variables as they were when the extension was loaded, and only the changes of the current directory that Ruby makes.
   Machine code uses the C library of the system, and sees each change of `ENV`.
+- An extension that is IL has the numbers of Linux on macOS and Windows, too: those of errors, signals, sockets, and options such as `File::CREAT`. An error that C reports with `rb_sys_fail` and the like has the
+  right class in Ruby. But a plain number that C hands to Ruby or Ruby to C, such as `Errno::EAGAIN::Errno`, may mean something else on the other side.
 - `Timeout`, `Thread#raise` and `Thread#kill` end what C does without the lock (`rb_thread_call_without_gvl`), if the extension says how. In IL, that is not possible with `RUBY_UBF_IO`, which
   interrupts a call of the system by a signal: there the call goes on until it is done.
 - `Fiber.yield` across a function of C needs a [Fiber scheduler](status/threads-and-io.md#fiber-scheduler) in the thread, otherwise it is a FiberError. With one, each Fiber that waits in C takes a thread of the system, also

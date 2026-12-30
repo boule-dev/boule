@@ -19,6 +19,7 @@ until ARGV.empty?
   when "-I", "-isystem", "-include", "-D", "-U" then compile << a << ARGV.shift
   # What clang says when it starts this as its linker, for a configure script
   when "-m", "-z", "-dynamic-linker", "-plugin", "-soname", "-rpath" then ARGV.shift
+  when "-framework" then abort("cannot link the library #{ARGV.shift} of the system to IL")
   when %r{(?:\A|/)[SM]?crt\w+\.o\z} then nil # from the system's directories if it has them
   when /\A-Wl,/, "-shared", /\A-rdynamic/ then nil
   when /\A-/ then compile << a
@@ -43,12 +44,15 @@ def content(file)
     found = nil
     while (header = f.read(60))
       size = header[48, 10].to_i
-      start = f.pos
-      unless header.start_with?("/ ", "// ", "/SYM64/") # the index and the long names
+      last = f.pos + size + size % 2
+      # On macOS, a long name is there before the file
+      name = header.start_with?("#1/") ? f.read(header[3, 13].to_i) : ""
+      size -= name.size
+      unless header.start_with?("/ ", "// ", "/SYM64/", "__.SYMDEF") || name.start_with?("__.SYMDEF") # the index and the long names
         found = content_of(f, size) || found
         break if found == :bitcode
       end
-      f.seek(start + size + size % 2)
+      f.seek(last)
     end
     found
   end
@@ -69,7 +73,7 @@ def content_of(f, size)
 end
 
 # As for the linker of the system. pkg-config therefore leaves out the -L of these directories, and mini_portile2 adds that of each library it compiles
-directories.concat(ENV["LIBRARY_PATH"].to_s.split(":").reject(&:empty?))
+directories.concat(ENV["LIBRARY_PATH"].to_s.split(File::PATH_SEPARATOR).reject(&:empty?))
 
 machine_code = "is machine code of this system, which Boule cannot use"
 (libraries - known).uniq.each do |l|

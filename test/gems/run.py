@@ -9,6 +9,10 @@ import concurrent.futures, functools, http.server, os, pathlib, shlex, shutil, s
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from common import BOULE, ROOT
 
+MAC = sys.platform == "darwin"
+# How a file of machine code begins, in what `cat` and `dump` write
+MACHINE_CODE, DUMPED = (r"\xcf\xfa\xed\xfe", r"\xCF\xFA\xED\xFE") if MAC else ("ELF", r"\x7FELF")
+
 GEMSPEC = """Gem::Specification.new do |s|
   s.name, s.version, s.summary, s.authors = "{name}", "{version}", "A test", ["Boule"]
   s.license, s.homepage, s.required_ruby_version = "MIT", "https://example.com", ">= 3.0"
@@ -530,7 +534,7 @@ void Init_counter(void) {
 }
 """,
     # an assembler file without code for this machine, as bcrypt has one in $objs
-    "counter/ext/counter/other.S": "#ifdef __i386__\nnop\n#endif\n.section .note.GNU-stack,\"\",%progbits\n",
+    "counter/ext/counter/other.S": "#ifdef __i386__\nnop\n#endif\n#ifdef __ELF__\n.section .note.GNU-stack,\"\",%progbits\n#endif\n",
     # damaged lengths of what is after the extension
     "damaged.rb": """file = Dir[Gem.user_dir + '/gems/counter-0.1.0/lib/counter/counter.so.dll'][0]
 data = File.binread(file)
@@ -549,7 +553,9 @@ end
     "needy/needy.gemspec": GEMSPEC.format(name="NAME", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "needy/ext/extconf.rb": """require 'mkmf'
 abort 'tar (child): xz: Cannot exec: not found' if ENV['WHAT'] == 'xz'
-File.binwrite('plain.o', "\\x7fELF".ljust(64, "\\0"))
+abort 'Please install the `pkg-config` utility.' if ENV['WHAT'] == 'pkg'
+File.write('plain.c', 'int plain(void) { return 1; }')
+system('clang -c plain.c') or raise
 system('ar rc libplain.a plain.o') or raise
 $LIBPATH << Dir.pwd
 $libs = '-lplain'
@@ -640,7 +646,7 @@ p C.linker == ld
     "download.rb": """require 'boule/c_compiler'
 require 'digest'
 C = Boule::CCompiler
-platform = RbConfig::CONFIG['arch']
+platform = C.platform
 file = "served/c-compiler-#{C::VERSION}-#{platform}.tar.gz"
 C::SUMS.clear
 puts C.problem
@@ -749,8 +755,8 @@ STEPS = [
     ("native", "boule gem build native.gemspec", 0, ["File: native-0.1.0.gem"]),
     ("json", "boule gem build json.gemspec", 0, ["File: json-99.0.0.gem"]),
     (".", "BOULE_CLANG=no-clang boule gem install --local json/json-99.0.0.gem hello/hello-1.2.0.gem", 0,
-     ["2 gems installed", "json-99.0.0 is installed without its C extension: clang is not installed", "Until then, Boule goes on with its own json 2.", "!ERROR"]),
-    (".", "BOULE_CLANG=no-clang boule gem install --local native/native-0.1.0.gem", 0, ["native-0.1.0 is installed without its C extension: clang is not installed", "`boule gem pristine native` compiles it", "1 gem installed"]),
+     ["2 gems installed", "json-99.0.0 is installed without its C extension: no-clang is not installed", "Until then, Boule goes on with its own json 2.", "!ERROR"]),
+    (".", "BOULE_CLANG=no-clang boule gem install --local native/native-0.1.0.gem", 0, ["native-0.1.0 is installed without its C extension: no-clang is not installed", "`boule gem pristine native` compiles it", "1 gem installed"]),
     (".", "boule gem list", 0, ["hello (1.2.0)", "json (99.0.0, default: 2.", "bundler (default: 4.0."]),
     (".", "boule -e 'require \"hello\"; puts Hello.to(1)'", 0, ['{"hello":1}']),
     (".", "hello you", 0, ['{"hello":"you"}']),
@@ -859,7 +865,7 @@ STEPS = [
     ("old", "sed -i.old 's/bigdecimal (1.0.0)/logger (0.1.0)/; s/bigdecimal (< 2)/logger/' Gemfile.lock && echo 'gem \"logger\"' > Gemfile && boule -rbundler/setup -e 'require \"logger\"'", 0,
      ["warning: Gemfile.lock has versions that are not installed: logger 0.1.0 (Boule uses its own 1.", "Run `boule bundle install`."]),
     (".", "boule bundle nope", 15, ['Could not find command "nope".', "!backtrace"]),
-    (".", "boule -e 'require \"native\"'", 1, ["native-0.1.0 is installed without its C extension"]),
+    (".", "boule -e 'require \"native\"'", 1, ["native-0.1.0 is installed without its C extension; `boule gem pristine native` compiles it, or says why it cannot"]),
     (".", "boule gem contents hello", 0, ["gems/hello-1.2.0/lib/hello.rb"]),
     (".", "boule gem install --local nothing", 2, ["Could not find a valid gem 'nothing'"]),
     ("app", "boule app.rb", 1, ["Run `boule bundle install` first"]),
@@ -918,16 +924,23 @@ STEPS = [
     (".", "BOULE_CLANG=bin/clang boule download.rb", 0,
      ["there is no C compiler for", " is damaged\nfalse\n", "cannot be downloaded: 404", "[nil, nil, nil]\nthe compiler\n1\n"]),
     (".", "sed -i.old s/22/99/ bin/clang; BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["clang 99 is too new"]),
-    (".", "sed -i.old s/99/22/ bin/clang; printf '#!/bin/sh\\necho glibc 2.36\\n' > bin/getconf; chmod +x bin/getconf; "
-     "PATH=$PWD/bin:$PATH BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["it needs Linux with glibc 2.38 or newer, and this is 2.36"]),
-    (".", "BOULE_CLANG=bin/clang boule -rffi -rboule/c_compiler -e 'class << FFI::DynamicLibrary; alias old open; def open(x, y) = old(\"libm.so.6\", y); end; puts Boule::CCompiler.problem'", 0,
-     ["it needs the libstdc++ of GCC 13.2 or newer, with GLIBCXX_3.4.32"]),
+    (".", "mv bin/clang.old bin/clang", 0, []),
+    *([] if MAC else [
+        (".", "printf '#!/bin/sh\\necho glibc 2.36\\n' > bin/getconf; chmod +x bin/getconf; "
+         "PATH=$PWD/bin:$PATH BOULE_CLANG=bin/clang boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["Linux with glibc 2.38 or newer, and this is 2.36"]),
+        (".", "BOULE_CLANG=bin/clang boule -rffi -rboule/c_compiler -e 'class << FFI::DynamicLibrary; alias old open; def open(x, y) = old(\"libm.so.6\", y); end; puts Boule::CCompiler.problem'", 0,
+         ["it needs the libstdc++ of GCC 13.2 or newer, with GLIBCXX_3.4.32"]),
+    ]),
     (".", "BOULE_C_COMPILER=$PWD boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["BOULE_C_COMPILER is no C compiler for Boule: /"]),
     (".", "BOULE_C_COMPILER='a b' boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["a makefile cannot have the path a b"]),
     (".", "mkdir 'c d'; cp bin/clang 'c d'; BOULE_CLANG='c d/clang' boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["a makefile cannot have the path c d/clang"]),
     (".", "BOULE_C_COMPILER= XDG_DATA_HOME=\"$PWD/c d\" boule gem install --local native/native-0.1.0.gem", 0,
      ["for good, and install the gem again", "1 gem installed", "!pristine"] if shutil.which("clang") and shutil.which("make") else ["is not installed"]),
-    (".", "MAKE=no-make boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["no-make is not installed"]),
+    (".", "MAKE=no-make boule -rboule/c_compiler -e 'puts Boule::CCompiler.problem'", 0, ["no-make"]),
+    # all at once, with the command that installs them
+    (".", "mkdir apt && cp bin/clang apt/apt-get && boule -rboule/c_compiler -e 'ENV[\"PATH\"] = \"apt\"; puts Boule::CCompiler.problem, Boule::CCompiler.missing_programs(\"cc\")'", 0,
+     ["clang and make are not installed (`xcode-select --install` installs them)\ncc is not installed (`xcode-select --install` installs it)\n"] if MAC else
+     ["clang and make are not installed (`sudo apt-get install clang make` installs them)\ncc is not installed (`sudo apt-get install gcc libc6-dev` installs it)\n"]),
 ]
 # These run at the same time as the others, in a directory of their own
 C_STEPS = [
@@ -976,8 +989,9 @@ C_STEPS = [
     (".", "BOULE_CLANG=no-clang boule gem pristine date stringio && boule compiled_stringio/app/app.rb", 1, ["Until then, Boule goes on with its own stringio 3.", "IN_C"]),
     ("broken", "boule gem build broken.gemspec", 0, ["File: broken-0.1.0.gem"]),
     (".", "boule gem install --local broken/broken-0.1.0.gem", 0, ["broken-0.1.0 is installed without its C extension", "gem_make.out", "1 gem installed"]),
-    ("needy", "for x in xz machine; do sed s/NAME/needy-$x/ needy.gemspec > $x.gemspec; WHAT=$x boule gem build $x.gemspec; done", 0, ["File: needy-xz-0.1.0.gem", "File: needy-machine-0.1.0.gem"]),
-    ("needy", "WHAT=xz boule gem install --local needy-xz-0.1.0.gem", 0, ["because the program xz is not installed (on Debian and Ubuntu, it is in the package xz-utils)", "`boule gem pristine needy-xz` compiles it"]),
+    ("needy", "for x in xz pkg machine; do sed s/NAME/needy-$x/ needy.gemspec > $x.gemspec; WHAT=$x boule gem build $x.gemspec; done", 0, ["File: needy-xz-0.1.0.gem", "File: needy-machine-0.1.0.gem"]),
+    ("needy", "WHAT=pkg boule gem install --local needy-pkg-0.1.0.gem", 0, ["because the program pkg-config is not installed", "Once that is solved, `boule gem pristine needy-pkg` compiles it"]),
+    ("needy", "WHAT=xz boule gem install --local needy-xz-0.1.0.gem", 0, ["because the program xz is not installed", "`boule gem pristine needy-xz` compiles it"]),
     ("needy", "BOULE_C_EXTENSIONS=il WHAT=machine boule gem install --local needy-machine-0.1.0.gem", 0, ["because cannot find -lplain, compiled for Boule: ", "libplain.a is machine code of this system"]),
     ("needy", "boule linker.rb", 0, ["true\nfalse\n"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/broken-0.1.0/gem_make.out", 0, ["rb_not_there"]),
@@ -989,7 +1003,7 @@ NATIVE_STEPS = [
     ("cpp", "BOULE_C_EXTENSIONS=il boule gem install --local cpp-0.1.0.gem", 0, ["cpp-0.1.0 is installed without its C extension: its C files", "!machine code"]),
     ("cpp", "BOULE_C_EXTENSIONS=no boule gem pristine cpp", 0, ["BOULE_C_EXTENSIONS is no, and has to be il or native"]),
     ("cpp", "CC=no-cc boule gem pristine cpp", 0, ["cannot be compiled to machine code either: no-cc is not installed", "`boule gem pristine cpp` compiles it"]),
-    ("cpp", "CXX=no-c++ boule gem pristine cpp", 0, ["there is no compiler for C++ (on Debian and Ubuntu, it is in the package g++)", "`boule gem pristine cpp` compiles it"]),
+    ("cpp", "CXX=no-c++ boule gem pristine cpp", 0, ["there is no compiler for C++", "`boule gem pristine cpp` compiles it"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/cpp-0.1.0/gem_make.out", 0, ["Compiled to IL:\n", "\nCompiled to machine code:\n"]),
     ("cpp", "boule gem pristine cpp", 0, ["cpp-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
     (".", "cat ../.local/share/gem/boule/4.0.0/extensions/*/*/cpp-0.1.0/gem_make.out", 0, ["[true, false, true, false, 8, nil]\n"]),
@@ -1011,14 +1025,16 @@ NATIVE_STEPS = [
     # a gem that could be IL, with the options of the user
     ("counter", "boule gem build counter.gemspec && BOULE_C_EXTENSIONS=native BOULE_CLANG=no-clang CC='cc -DNOTHING' boule gem install --local counter-0.1.0.gem", 0, ["1 gem installed", "!WARNING"]),
     (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
-    (".", "head -c 4 ../.local/share/gem/boule/4.0.0/gems/counter-0.1.0/lib/counter/counter.so.dll; grep -a DNOTHING ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0, ["ELF", "cc -DNOTHING"]),
+    (".", "head -c 4 ../.local/share/gem/boule/4.0.0/gems/counter-0.1.0/lib/counter/counter.so.dll; grep -a DNOTHING ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0, [MACHINE_CODE, "cc -DNOTHING"]),
     # the gems that extconf.rb finds are Boule's, although RUBY_ENGINE is "ruby" there
     (".", "tail -n +4 ../.local/share/gem/boule/4.0.0/extensions/*/*/counter-0.1.0/gem_make.out", 0, ["\n\"boule\"\n"]),
-    # the extension gets .NET's OpenSSL
-    ("oldssl", "boule gem build oldssl.gemspec && boule gem install --local oldssl-0.1.0.gem && "
-     "boule -e 'require \"oldssl\"; require \"digest\"; p SSL, Digest::SHA256.hexdigest(\"a\")[0, 6], Random.new_seed.class'", 0, ['1\n"ca9781"\nInteger\n']),
-    ("newssl", "boule gem build newssl.gemspec && boule gem install --local newssl-0.1.0.gem && boule -e 'require \"newssl\"'", 1,
-     ["(LoadError)", "it was compiled with OpenSSL 99.1.0 or newer, but .NET uses 3.", "Compile it with that one"]),
+    # the extension gets .NET's OpenSSL. On a Mac, .NET has none
+    *([] if MAC else [
+        ("oldssl", "boule gem build oldssl.gemspec && boule gem install --local oldssl-0.1.0.gem && "
+         "boule -e 'require \"oldssl\"; require \"digest\"; p SSL, Digest::SHA256.hexdigest(\"a\")[0, 6], Random.new_seed.class'", 0, ['1\n"ca9781"\nInteger\n']),
+        ("newssl", "boule gem build newssl.gemspec && boule gem install --local newssl-0.1.0.gem && boule -e 'require \"newssl\"'", 1,
+         ["(LoadError)", "it was compiled with OpenSSL 99.1.0 or newer, but .NET uses 3.", "Compile it with that one"]),
+    ]),
     # the object file that is linked into each has the whole path
     ("cpp", "GEM_HOME=\"$PWD/a space\" boule gem install --local cpp-0.1.0.gem && GEM_HOME=\"$PWD/a space\" boule -e 'require \"cpp\"; p Cpp.half(\"four\")'", 0, ["1 gem installed", "!WARNING", "2\n"]),
     # Three gems from one git repository, which Bundler compiles at once. Two of them have the same directory for what is made
@@ -1028,7 +1044,7 @@ NATIVE_STEPS = [
     ("shared/app", "boule bundle install --jobs 4", 0, ["Bundle complete!", "!WARNING", "!without its C extension"]),
     ("shared/app", "boule bundle exec boule -e 'require \"cpp\"; require \"counter\"; require \"second\"; p Cpp.half(\"four\"), Counter.square(7), Second'", 0, ["2\n49\nSecond\n"]),
     ("shared/app", "boule -e 'puts Dir.glob(Gem.user_dir + \"/bundler/gems/**/*.so.dll\", File::FNM_DOTMATCH).map { |x| File.basename(x) + \" \" + File.binread(x, 4).dump }.uniq.sort'", 0,
-     ['counter.so.dll "MZ', 'cpp.so.dll "\\x7FELF"', 'second.so.dll "MZ']),
+     ['counter.so.dll "MZ', f'cpp.so.dll "{DUMPED}"', 'second.so.dll "MZ']),
     ("broken", "boule gem build broken.gemspec && boule gem install --local broken-0.1.0.gem", 0, ["because Boule's C API has no rb_not_there, see ", "1 gem installed", "!pristine"]),
     (".", "boule -e 'require \"broken\"; p BROKEN'", 0, [":ruby"]),
     ("needy", "sed s/NAME/needy/ needy.gemspec > x.gemspec && boule gem build x.gemspec && WHAT=xz boule gem install --local needy-0.1.0.gem", 0, ["because the program xz is not installed", "!machine code"]),

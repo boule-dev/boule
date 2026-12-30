@@ -149,7 +149,7 @@ module Gem
               end
             end
           end
-          again = "\nAfterwards, `boule #{defined?(Bundler.ui) ? "bundle" : "gem"} pristine #{@spec.name}` compiles it." if temporary
+          again = "\nOnce that is solved, `boule #{defined?(Bundler.ui) ? "bundle" : "gem"} pristine #{@spec.name}` compiles it." if temporary
           Gem.boule_warn("#{@spec.full_name} is installed without its C extension: #{problem}#{again}#{"\nUntil then, Boule goes on with its own #{@spec.name} #{own}." if wins}")
         end
         require "fileutils"
@@ -175,13 +175,19 @@ module Gem
         packages = nil
         reason =
           if text.match?(/\bxz(?:cat)?\b.*not found/)
-            packages = "the program xz is not installed (on Debian and Ubuntu, it is in the package xz-utils)"
+            packages = "the program xz is not installed#{Boule::CCompiler.how_to_install("xz")}"
+          elsif text.include?("patch(1) or git(1) is required")
+            packages = "the program patch is not installed#{Boule::CCompiler.how_to_install("patch")}"
+          elsif text.include?("No installed jimsh or tclsh") && text.include?("No working C compiler")
+            packages = "its configure script needs the program tclsh or a C compiler for this system#{Boule::CCompiler.how_to_install("tclsh")}"
+          elsif text.include?("Please install the `pkg-config` utility")
+            packages = "the program pkg-config is not installed#{Boule::CCompiler.how_to_install("pkg-config")}"
           elsif text.match?(/\b[cg]\+\+: (?:(?:command )?not found|No such file)/)
-            packages = "there is no compiler for C++ (on Debian and Ubuntu, it is in the package g++)"
-          elsif text =~ /undefined reference to [`'](rb_\w+|ruby_\w+)/
-            "Boule's C API has no #{$1}"
+            packages = "there is no compiler for C++#{Boule::CCompiler.how_to_install("c++")}"
+          elsif text =~ /undefined reference to [`'](rb_\w+|ruby_\w+)|"_(rb_\w+|ruby_\w+)", referenced from:/ # of Linux and of macOS
+            "Boule's C API has no #{$1 || $2}"
           else
-            text[/^cannot (?:find -l|link ).*/] || text[/cannot find -l\S+/] || text[/fatal error: (.*)/, 1]
+            text[/^cannot (?:find -l|link ).*/] || text[/cannot find -l\S+/] || text[/library '\S+' not found/] || text[/fatal error: (.*)/, 1]
           end
         ["its C files cannot be compiled for Boule#{", because #{reason}" if reason}, see #{File.join(@spec.extension_dir, "gem_make.out")}", !!packages]
       end
@@ -190,6 +196,8 @@ module Gem
     singleton_class.prepend(Module.new do
       def run(command, results, command_name = nil, dir = Dir.pwd, env = {}, &)
         kind = Thread.current.thread_variable_get(:boule_c_extensions)
+        # The makefile has the drive in it, without which it does not find Boule
+        command = command.reject { |x| x == "DESTDIR=" } if Gem.win_platform? && command.is_a?(Array)
         super(command, results, command_name, dir, kind ? env.merge(kind) : env, &)
       end
     end)

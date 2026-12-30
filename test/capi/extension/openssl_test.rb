@@ -66,12 +66,12 @@ t { [T.check_file(r, 0), T.check_file(r, 1), T.check_file(w, 2), T.check_file(w,
 t { T.check_file(r, 2) }
 t { T.check_file(w, 1) }
 t { [T.closed(r), T.timeout(r), (r.timeout = 0.5; T.timeout(r))] }
-t { [T.maybe_wait(Errno::EINTR::Errno, r, 1, nil), T.maybe_wait(Errno::ENOENT::Errno, r, 1, nil), T.maybe_wait(Errno::EAGAIN::Errno, w, 4, nil)] }
-t { r.timeout = 0.01; T.maybe_wait(Errno::EAGAIN::Errno, r, 1, nil) }
-t { T.maybe_wait(Errno::EAGAIN::Errno, r, 1, 0.01) }
-t { T.maybe_wait_for(Errno::EAGAIN::Errno, r, 0.01) }
-t { w << "a"; w.flush; T.maybe_wait(Errno::EAGAIN::Errno, r, 1, nil) }
-t { [T.maybe_wait_for(Errno::EINTR::Errno, r, 1), T.maybe_wait_for(Errno::ENOENT::Errno, r, 1)] }
+t { [T.maybe_wait(T::EINTR, r, 1, nil), T.maybe_wait(T::ENOENT, r, 1, nil), T.maybe_wait(T::EAGAIN, w, 4, nil)] }
+t { r.timeout = 0.01; T.maybe_wait(T::EAGAIN, r, 1, nil) }
+t { T.maybe_wait(T::EAGAIN, r, 1, 0.01) }
+t { T.maybe_wait_for(T::EAGAIN, r, 0.01) }
+t { w << "a"; w.flush; T.maybe_wait(T::EAGAIN, r, 1, nil) }
+t { [T.maybe_wait_for(T::EINTR, r, 1), T.maybe_wait_for(T::ENOENT, r, 1)] }
 t { r.close; [T.closed(r), T.closed(w)] }
 t { T.check_file(r, 1) }
 

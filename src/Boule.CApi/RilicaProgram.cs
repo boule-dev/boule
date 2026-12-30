@@ -12,7 +12,7 @@ public static class RilicaProgram
     public static int Run(string directory, string[] arguments)
     {
         var path = Path.Combine(directory, "rilica.dll");
-        return new Context(path).LoadFromAssemblyPath(path).EntryPoint.Invoke(null, [arguments]) is int status ? status : 0;
+        return new Context(path).LoadFromAssemblyPath(path).EntryPoint.Invoke(null, BindingFlags.DoNotWrapExceptions, null, [arguments], null) is int status ? status : 0;
     }
 
     sealed class Context(string path) : AssemblyLoadContext("rilica")

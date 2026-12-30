@@ -115,6 +115,10 @@ void Init_openssl_test(void)
   F(integer_pack, 5) F(superclass, 1) F(instance_of, 2) F(call_public, 3) F(pass_block, 1) F(set_default, 2) F(verbose, 0) F(drop, 2) F(resurrect, 1)
   F(locked, 1) F(lock, 1) F(unlock, 1) F(check_file, 2) F(closed, 1) F(timeout, 1) F(maybe_wait, 4) F(maybe_wait_for, 3) F(keep, 1) F(make, 1) F(frees_in_gc, 0)
   F(keep_value, 1) F(keep_until_freed, 0) F(locals_freed_now, 0) F(make_shareable, 1)
+  /* In IL these are the numbers of Linux, which Errno has other ones for on macOS */
+  rb_define_const(m, "EINTR", INT2FIX(EINTR));
+  rb_define_const(m, "ENOENT", INT2FIX(ENOENT));
+  rb_define_const(m, "EAGAIN", INT2FIX(EAGAIN));
   VALUE error = rb_define_class_under(m, "Error", rb_eStandardError);
   rb_define_method(error, "detailed_message", detailed, -1);
   rb_attr(error, rb_intern("both"), 1, 1, Qfalse);
