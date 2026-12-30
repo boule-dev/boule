@@ -540,6 +540,9 @@ public static partial class RT
             catch (Exception) { }
     }
 
+    /// <summary>Whether errors go to a terminal, which shows them in bold: not if the program has put something else in $stderr.</summary>
+    public static bool ErrorsOnTerminal => (stderr.O == null || stderr.O == firstStderr) && IsTerminal(2);
+
     /// <summary>Reports an error on standard error, after everything that was printed before.</summary>
     public static void Report(string text)
     {
