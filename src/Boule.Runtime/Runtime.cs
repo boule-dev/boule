@@ -2171,6 +2171,12 @@ public class ProcMethod : MN
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw2(Value s, Proc b, Value x, Value y) => Un(P.Raw2(s, b, x, y));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z) => Un(P.Raw3(s, b, x, y, z));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a)
     {
         return Un(P.RawN(s, b, a));
@@ -2187,6 +2193,12 @@ public class ProcMethod : MN
     {
         return Un(await P.ACall1(s, b, x));
     }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACall2(Value s, Proc b, Value x, Value y) => Un(await P.ACall2(s, b, x, y));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override async Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z) => Un(await P.ACall3(s, b, x, y, z));
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public override async Task<Value> ACallN(Value s, Proc b, Value[] a)
@@ -2220,6 +2232,20 @@ sealed class CountedProcMethod(Proc p) : ProcMethod(p)
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw2(Value s, Proc b, Value x, Value y)
+    {
+        Count();
+        return base.Raw2(s, b, x, y);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Value Raw3(Value s, Proc b, Value x, Value y, Value z)
+    {
+        Count();
+        return base.Raw3(s, b, x, y, z);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public override Value RawN(Value s, Proc b, Value[] a)
     {
         Count();
@@ -2238,6 +2264,20 @@ sealed class CountedProcMethod(Proc p) : ProcMethod(p)
     {
         Count();
         return base.ACall1(s, b, x);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Task<Value> ACall2(Value s, Proc b, Value x, Value y)
+    {
+        Count();
+        return base.ACall2(s, b, x, y);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override Task<Value> ACall3(Value s, Proc b, Value x, Value y, Value z)
+    {
+        Count();
+        return base.ACall3(s, b, x, y, z);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
