@@ -1,0 +1,83 @@
+### interpolation_order
+# Each value in "#{}" becomes text before the next one is evaluated, which can change it. A String stays the same object
+a=[1]; p "#{a} #{a << 2}"
+a=[1]; p :"#{a} #{a << 2}"
+a=[1]; p(/#{a} #{a << 2}/)
+a=[1]; p `echo '#{a} #{a << 2}'`
+a=[1]; p "#{a} #{a << 2}#{a << 3}"
+a=[1]; p({"#{a} #{a << 2}": 1})
+a=[1]; p "x" "#{a}" "#{a << 2}"
+s=+"a"; p "#{s} #{s << "b"} #{s << "c"}"
+s=+"a"; p(/#{s} #{s << "b"}/, :"#{s} #{s << "b"}")
+h={a: 1}; p "#{h}#{h[:b]=2}#{h}"
+class O; def initialize(l)=@l=l
+def to_s; $log << @l; "o#{@l}"; end; end
+def v(x); $log << "v#{x}"; O.new(x); end
+$log=[]; p "#{v 1}#{v 2}#{v 3}", $log
+$log=[]; p :"#{v 1}#{v 2}", /#{v 1}#{v 2}/, `echo #{v 1}#{v 2}`, $log
+$log=[]; x=O.new(7); p "#{x}#{$log.size}#{x}", $log
+Fiber.new{ a=[1]; p "#{a} #{a << 2}"; $log=[]; p "#{v 1}#{v 2}", $log }.resume
+eval 'a=[1]; p "#{a} #{a << 2}"'
+def bad = raise("bad")
+class E; def to_s = raise("to_s"); end
+begin; "#{E.new}#{bad}"; rescue => e; p e.message; end
+begin
+ "#{E.new}
+#{1}
+#{E.new}"; rescue => e; p e.backtrace_locations.map(&:lineno); end
+begin
+ "a
+#{1}
+#{E.new}"; rescue => e; p e.backtrace_locations.map(&:lineno); end
+begin
+ "#{[]}
+#{1}
+#{E.new}#{bad}"; rescue => e; p e.backtrace_locations.map(&:lineno); end
+class Nx; def to_s = 5; end
+p "#{Nx.new}#{bad rescue 1}".sub(/0x\h+/,"")
+t="q"; p "#{t.frozen?}#{"#{t}".equal?(t)}"
+p "#{a=[1];a}#{(a<<2;nil)}#{a}"
+class K; def initialize = @s = +"k"
+def to_s = @s
+def more = @s << "!"; end
+k=K.new; p "#{k}#{k.more}#{k}"
+class Sub < String; def to_s = "never"; end
+p "#{Sub.new("sub")}#{1.succ}"
+
+### interpolation_order_with_own_to_s
+module Rf; refine(Array) { def to_s = "r#{size}" }; end
+using Rf
+a=[1]; p "#{a} #{a << 2} #{a}"
+class Integer; def to_s(*) = "I"; end
+p "#{1}#{2.succ}#{3}"
+class NilClass; def to_s = "N"; end
+p "#{nil}#{[].first}#{nil}"
+
+### interpolation_changed_by_to_s
+# A to_s can change what the values after it read, and Strings before it
+def l(n) = puts("#{n}: ".b + (begin; yield.inspect; rescue Exception => e; "#{e.class} #{e.message.b[0, 60]}"; end).b)
+class C; def initialize = (@n = 0; @s = +"s"); attr_reader :n
+  def to_s = (@n += 1; "c")
+  def a = "#{self}#{@n}"
+  def b = "#{self}#@n#{self}#{@n}"
+  def c = :"#{self}#{@n}"
+  def d = /#{self}#{@n}/
+  def e = `echo #{self}#{@n}`
+  def f = "#{self}#{instance_variable_get(:@n)}"
+  def g = "#{self}#{n}"
+end
+l(:ivar) { C.new.a }; l(:ivar2) { C.new.b }; l(:sym) { C.new.c }; l(:rx) { C.new.d }; l(:sh) { C.new.e }; l(:get) { C.new.f }; l(:attr) { C.new.g }
+l(:fib) { Fiber.new { C.new.a }.resume }
+l(:local) { x = 0; o = Object.new; o.define_singleton_method(:to_s) { x += 1; "o" }; "#{o}#{x}#{o}#{x}" }
+l(:local2) { x = [0]; o = Object.new; o.define_singleton_method(:to_s) { x << 1; "o" }; "#{o}#{x}#{o}#{x}" }
+l(:local3) { x = nil; o = Object.new; o.define_singleton_method(:to_s) { x = "late"; "o" }; "#{o}#{x}" }
+l(:local4) { x = nil; o = Object.new; o.define_singleton_method(:to_s) { x = "late"; "o" }; :"#{o}#{x}" }
+class Buf; def initialize = @s = +"k"; def to_s = @s << "!"; end
+l(:buf) { k = Buf.new; "#{k}#{k}" }; l(:buf2) { k = Buf.new; "#{k}-#{k}#{k}" }; l(:buf3) { k = Buf.new; "#{k}#{k.to_s}" }; l(:buf4) { k = Buf.new; "#{k}#{1.succ}#{k}" }; l(:bufs) { k = Buf.new; :"#{k}#{k}" }; l(:bufr) { k = Buf.new; /#{k}#{k}/ }
+l(:strmut) { s = +"a"; o = Object.new; o.define_singleton_method(:to_s) { s << "b"; "o" }; "#{s}#{o}#{s}" }
+$g = 0; class G; def to_s = ($g += 1; "g"); end
+l(:gvar) { "#{G.new}#{$g}#{G.new}#$g" }
+class CV; @@v = 0; def to_s = (@@v += 1; "v"); def t = "#{self}#{@@v}#{self}#@@v"; end
+l(:cvar) { CV.new.t }
+class Late; def to_s = (Object.const_set(:LATE, 5); "l"); end
+l(:const) { "#{Late.new}#{LATE}" }
