@@ -107,7 +107,7 @@ module Gem
           require "boule/c_compiler"
           first, second = @spec.name == Boule::C_LIBRARY_GEM ? "library" : Boule::CCompiler.kinds
           problem = Boule::CCompiler.problem(first)
-          temporary = problem && !problem.match?(/XDG_DATA_HOME|with musl/)
+          temporary = problem && !problem.include?("XDG_DATA_HOME")
           unless problem
             before = boule_files
             missing = second && Boule::CCompiler.problem(second)
