@@ -122,7 +122,24 @@ dotnet new boule-console -o Report      # a program, see below
 ```
 
 `dotnet build`, `dotnet pack` and `dotnet sln add` work as usual. These packages come from nuget.org. To use your own build of them, `eng/pack.sh` makes
-them in `artifacts/packages`, for the platform of the machine; add that directory as a package source in a `nuget.config`.
+them in `artifacts/packages`, for the platform of the machine. They may have the same version as those on nuget.org, so the project needs a `nuget.config` that takes them from that directory only:
+
+```xml
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="own" value="/path/to/boule/artifacts/packages" />
+    <add key="nuget.org" value="https://api.nuget.org/v3/index.json" />
+  </packageSources>
+  <packageSourceMapping>
+    <packageSource key="own"><package pattern="Boule" /><package pattern="Boule.*" /></packageSource>
+    <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+  </packageSourceMapping>
+</configuration>
+```
+
+Also set the environment variable `NUGET_PACKAGES` to a directory of its own for this project, and empty it after each `eng/pack.sh`. NuGet's usual one, `~/.nuget/packages`, gets the released `Boule` when
+`eng/pack.sh` [compares with it](../CONTRIBUTING.md#changing-the-public-net-api), and an own build in there would be compared with itself.
 
 ### Programs
 
