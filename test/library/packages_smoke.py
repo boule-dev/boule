@@ -92,6 +92,8 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
         check("  has Bundler", re.compile(r"\d+\.\d+\.\d+"), boule, "bundle", "--version")
         check("  finds the way to a root", "ok\n", boule, REPOSITORY / "test/library/cross_signed.rb")
         check("  is a TLS server, with a client that shows who it is", "ok\n", boule, REPOSITORY / "test/library/tls_server.rb")
+        if os.name == "nt":
+            check("  uses what belongs to Windows", "ok\n", boule, REPOSITORY / "test/library/windows_files.rb")
         if os.name == "nt" and os.environ.get("GITHUB_ACTIONS"):
             check("  trusts what Windows trusts", re.compile(r"\A(ok .*\n)+\Z"), boule, REPOSITORY / "test/library/windows_certificates.rb")
         check("  compiles to a DLL", "", boule, "build", "tool.rb", "-o", "tool.dll")
