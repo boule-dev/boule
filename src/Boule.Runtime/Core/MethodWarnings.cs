@@ -10,6 +10,8 @@ public static partial class RT
 
     static void WarnOfRedefinition(RClass c, string name, Code method)
     {
+        if (name == "initialize" && c != CObject && !Truthy(Verbose))
+            return; // most classes have one, and a backtrace takes long
         if (Backtrace.Current(0) is not [var here, ..] || here.File.StartsWith(Library + "/", StringComparison.Ordinal))
             return;
         if (Truthy(Verbose) && c.M.TryGetValue(name, out var old) && old is not Undef && old.Alias == null && old.Origin != method.Origin && !old.Follows
