@@ -37,6 +37,8 @@ FILES = {
     "bootsnap/bootsnap.gemspec": GEMSPEC.format(name="bootsnap", version="99.0", more='s.extensions = ["ext/extconf.rb"]'),
     "bootsnap/lib/bootsnap.rb": "p require('bootsnap/bootsnap')\n",
     "bootsnap/ext/extconf.rb": "raise 'must not run'\n",
+    # its command does not ask whether the engine is one that it knows
+    "bootsnap/lib/bootsnap/cli.rb": "module Bootsnap; class CLI; def precompile_command(*) = RubyVM; def run(name, *rest) = send(:\"#{name}_command\", *rest); end; end\n",
     "shipped/Rakefile": "task(:default) { require 'csv'; begin; require 'matrix'; rescue LoadError => e; puts \"rake #{Rake::VERSION}, csv #{CSV::VERSION}, #{e.inspect}\"; end }\n",
     "shipped/csv.gemspec": GEMSPEC.format(name="csv", version="99.0", more=""),
     "shipped/lib/csv.rb": "class CSV\n  VERSION = '99.0'\nend\n",
@@ -735,6 +737,7 @@ STEPS = [
     (".", "printf 'def f(a)\\n  binding.irb\\n  b = a * 2\\n  b\\nend\\np f(4)\\n' > irb_stop.rb && printf 'next\\nnext\\nc\\n' | NO_COLOR=1 boule irb_stop.rb", 0, ["=>   4|   b\n", "\n8\n"]),
     ("debug", "boule gem build debug.gemspec && boule gem install --local debug-99.0.gem && boule -e 'require \"debug\"; p DEBUGGER__' && boule gem uninstall debug --version 99.0", 0, ["\n99\n", "Successfully uninstalled debug-99.0"]),
     ("bootsnap", "boule gem build bootsnap.gemspec && boule gem install --local bootsnap-99.0.gem && boule -e 'require \"bootsnap\"' && boule gem uninstall bootsnap", 0, ["\ntrue\n", "Successfully uninstalled bootsnap-99.0", "!without its C extension"]),
+    ("bootsnap", "boule -Ilib -e 'require \"bootsnap/cli\"; p Bootsnap::CLI.new.run(\"precompile\", \"app/\", \"lib/\")'", 0, ["0\n"]),
     # threads that ask for the same gem, of which only the first lines are read so far, while its file runs
     ("bootsnap", """boule gem build bootsnap.gemspec && boule gem install --local bootsnap-99.0.gem && boule -e '
         Gem::Specification.singleton_class.prepend(Module.new { def load(file) = super.tap { sleep 0.3 } })
