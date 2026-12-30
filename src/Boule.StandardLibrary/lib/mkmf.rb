@@ -61,7 +61,14 @@ else
   ENV["PKG_CONFIG_LIBDIR"] = "#{Boule::CCompiler.directory}/musl/lib/pkgconfig"
 end
 require "boule_mkmf"
-unless Boule::CCompiler.native?
+if Boule::CCompiler.native?
+  MakeMakefile.prepend(Module.new do
+    def create_makefile(...)
+      $LDFLAGS, $DLDFLAGS = [$LDFLAGS, $DLDFLAGS].map { |x| Boule::CCompiler.with_exports(x.to_s) }
+      super
+    end
+  end)
+else
   MakeMakefile.prepend(Module.new do
     # IL has the headers of aarch64, but no processor for the assembler code that this C file then has. It has plain C for others.
     def create_makefile(target, ...)

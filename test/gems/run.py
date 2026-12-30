@@ -514,6 +514,11 @@ p with_ldflags('-lsquare') { try_link(MAIN_DOES_NOTHING) }
 ENV.delete('LIBRARY_PATH')
 p have_library('square', 'square'), find_library('square', 'square', build), have_library('square', 'cube')
 $objs = %w[counter.o count.o other.o]
+# grpc hides all but one function, and starts STRIP. IL has neither
+if RbConfig::CONFIG['STRIP']
+  File.write('only.map', "own_1.0 {\\n  global:\\n    Init_counter;\\n  local:\\n    *;\\n};\\n")
+  $LDFLAGS << (RUBY_PLATFORM.include?('darwin') ? ' -Wl,-exported_symbol,_Init_counter' : " -Wl,--version-script=\\"#{Dir.pwd}/only.map\\"")
+end
 p RbConfig::CONFIG['host_cpu'], File.basename(File.dirname(Gem.user_dir))
 # as stringio does it: other engines should have a library of their own
 if RUBY_ENGINE == 'ruby'

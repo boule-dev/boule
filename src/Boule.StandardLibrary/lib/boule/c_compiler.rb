@@ -315,6 +315,21 @@ module Boule
       @api = file
     end
 
+    # Some gems, such as grpc, tell the linker to export only their Init_x. Boule needs a few more. Makes a file in the current directory, as compile_api does
+    def with_exports(options)
+      options += NATIVE_EXPORTS.map { |x| " -Wl,-exported_symbol,_#{x}" }.join if options.match?(/-exported_symbols?(?:_list)?\b/)
+      options.gsub(/(-Wl,-{0,2}version-script[=,])("[^"]*"|[^\s,]+)/) do |all|
+        option, file = $1, $2.delete('"')
+        next all unless File.file?(file)
+        script = File.read(file)
+        names = NATIVE_EXPORTS.map { |x| " #{x};" }.join
+        script.sub!(/\bglobal\s*:/) { "#{$&}#{names}" } || script.sub!("{") { "{ global:#{names}" }
+        made = File.join(Dir.pwd, "boule_exports.map")
+        File.write(made, script)
+        "#{option}\"#{made}\""
+      end
+    end
+
     def include_options = ["-I#{OWN}/include", "-I#{directory}/ruby", "-I#{native_headers}"]
 
     # Where the config.h of this system is. In the archives for Linux it is the same as for IL
@@ -342,6 +357,7 @@ module Boule
         "DLDFLAGS" => "-Wl,-Bsymbolic -Wl,-z,defs", # what is missing is found now, and not when a program runs
         "LIBPATHFLAG" => " -L%1$-s",
         "RPATHFLAG" => " -Wl,-rpath,%1$-s",
+        "STRIP" => "strip -S -x", # grpc starts it itself
         "rubyarchhdrdir" => native_headers
       }.merge(macos? ? macos_config(api) : {})
     end
@@ -353,6 +369,7 @@ module Boule
         "CCDLFLAGS" => "-fno-common",
         "LIBS" => "-lpthread",
         "DLDFLAGS" => "",
+        "STRIP" => "strip -A -n",
         "RMDIRS" => "rmdir -p" # it has no option for directories that are not empty, and the makefile does not mind the error
       }
     end
@@ -368,7 +385,7 @@ module Boule
         "host" => TARGET, "host_alias" => TARGET, # for configure
         "host_cpu" => TARGET[/\w+/], "target_cpu" => TARGET[/\w+/], # as the C files see it
         "host_os" => "linux", "target_os" => "linux", # for gems that have files or options for each system
-        **(File.directory?(tools) ? { "AR" => "#{tools}/ar" } : {}),
+        **(File.directory?(tools) ? { "AR" => "#{tools}/ar", "RANLIB" => "#{tools}/ar s" } : {}),
         "CXX" => "false", # C++ needs a library that is not there
         "CPP" => [clang, *flags, "-E"].join(" "),
         "LDSHARED" => link,
@@ -406,6 +423,7 @@ module Boule
         "DLEXT" => "so.dll",
         "EXEEXT" => windows? ? ".exe" : "",
         "AR" => "ar",
+        "RANLIB" => "ranlib",
         "RM" => "rm -f",
         "RMALL" => "rm -fr",
         "RMDIRS" => "rmdir --ignore-fail-on-non-empty -p",
