@@ -52,6 +52,17 @@ sealed unsafe class DataObject(RClass c) : RObject(c)
         }
     }
 
+    long TypeFlags => Slot == null || Untyped || (Api.DataType*)Layout.TypeOf(Slot) is var type && type == null ? 0 : type->Flags;
+
+    internal override bool IsOfC => true;
+
+    internal override bool SharesWhenFrozen => (TypeFlags & Api.DataType.FrozenShareable) != 0;
+
+    internal override bool SharesAlone => (TypeFlags & (Api.DataType.FrozenShareable | Api.DataType.FrozenShareableAlone)) == Api.DataType.FrozenShareableAlone;
+
+    /// <summary>What its mark function mentions now.</summary>
+    internal override IEnumerable<Value> Refers => Handles.ReferencesOf(this).Select(Api.Unboxed);
+
     // dfree is code of the extension, which runs on the threads of the program and not on this one
     ~DataObject()
     {

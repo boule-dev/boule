@@ -685,7 +685,9 @@ public static unsafe partial class Api
         public DataType* Parent;
         public nint Data;
         public long Flags;
-        public const long DeclaredMarks = 1 << 14; // RUBY_TYPED_DECL_MARKING
+        public const long DeclaredMarks = 1 << 14, // RUBY_TYPED_DECL_MARKING
+            FrozenShareable = 1 << 8, // RUBY_TYPED_FROZEN_SHAREABLE
+            FrozenShareableAlone = 1 << 7; // RUBY_TYPED_FROZEN_SHAREABLE_NO_REC
     }
 
     static long Wrap(long c, long data, DataType* type)

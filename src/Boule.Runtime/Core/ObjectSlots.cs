@@ -65,6 +65,15 @@ public partial class RObject
     /// </summary>
     internal virtual bool SharesWhenFrozen => IsPlain;
 
+    /// <summary>
+    /// Whether Ractor.make_shareable freezes this only if it has no variables and Ractors can already share all that it refers to, and raises an error otherwise. Until then it
+    /// cannot be shared, even if it is frozen.
+    /// </summary>
+    internal virtual bool SharesAlone => false;
+
+    /// <summary>An extension in C has made it, with a struct that only its own functions know.</summary>
+    internal virtual bool IsOfC => false;
+
     internal virtual IEnumerable<Value> Refers => [];
 
     /// <summary>An object of a class whose objects have no .NET type of their own.</summary>
