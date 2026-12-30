@@ -306,7 +306,7 @@ static unsafe partial class Ffi
         platform.K["LITTLE_ENDIAN"] = 1234L;
         platform.K["BIG_ENDIAN"] = 4321L;
         platform.K["BYTE_ORDER"] = BitConverter.IsLittleEndian ? 1234L : 4321L;
-        if (OperatingSystem.IsLinux() && !RuntimeInformation.RuntimeIdentifier.Contains("musl"))
+        if (OperatingSystem.IsLinux() && !ThisSystem.Musl)
             platform.K["GNU_LIBC"] = Frozen(new RString("libc.so.6"));
         foreach (
             var (name, kind) in new[]

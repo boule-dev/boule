@@ -56,6 +56,9 @@ static unsafe class Etc
         PC_SYNC_IO 9 25
         """;
 
+    /// <summary>Those that only musl has. All others have the same numbers as in glibc.</summary>
+    const string OnlyMusl = "CS_POSIX_V7_THREADS_CFLAGS 1150 -; CS_POSIX_V7_THREADS_LDFLAGS 1151 -";
+
     /// <summary>What the C library answers. For no limit it is -1, too, but without an error.</summary>
     static Value Limit(nint answer, string function) =>
         answer != -1 ? (long)answer : Marshal.GetLastPInvokeError() is not 0 and var error ? throw SystemError(error, "- " + function) : Nil;
@@ -110,7 +113,7 @@ static unsafe class Etc
             Impossible(CIO, "Windows does not have it", "pathconf");
             return;
         }
-        foreach (var constant in Constants.Split(';'))
+        foreach (var constant in (ThisSystem.Musl ? $"{Constants}; {OnlyMusl}" : Constants).Split(';'))
             if (constant.Trim().Split(' ') is [var name, var linux, var mac] && (OperatingSystem.IsMacOS() ? mac : linux) is not "-" and var number)
                 etc.K[name] = long.Parse(number);
         D0(own, "__uname", s => System());

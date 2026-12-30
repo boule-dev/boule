@@ -1242,6 +1242,14 @@ the cache of compiled code. `Counting.cs` emits these, `CoveragePlan` says where
 - The prelude and the library carry a stamp made of the Verneuil, Runtime and Loupe module ids, and are not used if it does not match. In
   published builds the .NET runtime itself refuses a mismatched prelude. For all other saved code see the next section.
 
+### Alpine Linux
+
+Its C library is musl, for which NuGet and .NET have platforms of their own: `linux-musl-x64` and `linux-musl-arm64`. crossgen2 makes the same code as for `linux`.
+
+- The names of libraries stay as they are: musl's loader takes `libc.so`, `libm.so.6` and the like for itself. The structs that Boule reads and writes are the same on 64-bit processors.
+- `ThisSystem.Musl` is for the few places where CRuby behaves differently because of the C library: `crypt`, `BUFSIZ`, `NGROUPS_MAX`, `TZ` with a rule, constants of `Etc` and `Fcntl`. Messages of errors come from the C library anyway.
+- The tests of Boule also run there, against `ruby:4.0.10-alpine`. The `ps` of BusyBox has no `-p`, so `pty_spawn` and `pty_without_shell` fail with it; `sort` in C orders equal elements differently.
+
 ### The launcher
 
 On Linux and macOS with arm64 the command `boule` is a small C program, `eng/launcher.c`, and not the launcher that the .NET SDK makes. `eng/build-rbs.sh` builds it, and publishing puts it in.

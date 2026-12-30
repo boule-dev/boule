@@ -12,7 +12,7 @@ module Fcntl
   O_RDONLY = 0
   O_WRONLY = 1
   O_RDWR = 2
-  O_ACCMODE = 3
+  O_ACCMODE = RUBY_PLATFORM.include?("musl") ? 0x200003 : 3
 
   if RUBY_PLATFORM.include?("darwin")
     F_GETLK = 7

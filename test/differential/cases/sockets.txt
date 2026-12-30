@@ -168,3 +168,12 @@ end
   ["localhost", nil, "::1", "127.0.0.1"].each { |host| t("#{address} #{host.inspect} closed") { connect.(host, port) } }
 end
 t("numbers of another family") { [true, false].map { |x| connect.("127.0.0.1", 1, "::1", 0, fast_fallback: x) } }
+
+### socket_canonical_names
+# CRuby does numeric addresses itself, and then there is no canonical name
+require "socket"
+[["127.0.0.1", 80], ["127.0.0.1", "80"], ["127.0.0.1", nil], ["127.0.0.1", ""], ["127.0.0.1", "http"], ["127.0.0.1", "+80"], ["::1", 80], ["<any>", 80], [2130706433, 80]].each do |host, service|
+  p Addrinfo.getaddrinfo(host, service, nil, :STREAM, nil, Socket::AI_CANONNAME).map { |a| [a, a.canonname] }
+end
+p Addrinfo.tcp("127.0.0.1", 80).canonname
+[["127.0.0.1", 80], ["::1", nil], ["::1", 80, :INET6, nil, nil, Socket::AI_ADDRCONFIG], ["127.0.0.1", 80, nil, nil, 17], ["127.0.0.1", 80, nil, :RAW, 1]].each { |asked| p Addrinfo.getaddrinfo(*asked) }

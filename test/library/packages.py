@@ -14,7 +14,8 @@ REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
 PACKAGES = REPOSITORY / "artifacts/packages"
 VERSION = re.search("<Version>(.*)</Version>", (REPOSITORY / "Directory.Build.props").read_text())[1]
 NATIVE = {"linux": ["libprism.so", "librbs.so"], "osx": ["libprism.dylib", "librbs.dylib"], "win": ["prism.dll", "rbs.dll"]}
-HERE = f"{'osx' if sys.platform == 'darwin' else 'linux'}-{'arm64' if os.uname().machine in ('arm64', 'aarch64') else 'x64'}"
+MUSL = any(pathlib.Path("/lib").glob("ld-musl-*"))  # Alpine Linux
+HERE = f"{'osx' if sys.platform == 'darwin' else 'linux-musl' if MUSL else 'linux'}-{'arm64' if os.uname().machine in ('arm64', 'aarch64') else 'x64'}"
 RUBY = '<Project Sdk="Boule.Sdk/0.1.0-preview.1"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup>%s</Project>'
 PROGRAM = (
     '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net11.0</TargetFramework>'
@@ -166,9 +167,9 @@ for package, directory in ("Boule", ""), ("Boule.Sdk", "tools/"):
     found = sorted(re.fullmatch(directory + "runtimes/(.*)/native/(.*)", f).groups() for f in files if f.startswith(directory + "runtimes/"))
     platforms = sorted({platform for platform, _ in found})
     expected = sorted((p, f) for p in platforms for f in NATIVE[p.split("-")[0]])
-    check(f"{package} has the C libraries for {', '.join(platforms)}", len(platforms) in (1, 6) and found == expected, str(found))
+    check(f"{package} has the C libraries for {', '.join(platforms)}", len(platforms) in (1, 8) and found == expected, str(found))
     # with a path of the machine that made them, two builds would differ
-    if len(platforms) == 6:
+    if len(platforms) == 8:
         check("  those for macOS have no path in them", len(libraries) == 4 and all(b"@rpath/" + f.split("/")[-1].encode() in x for f, x in libraries.items()))
     check(f"{package} has the licences of the gems", "licenses/json/COPYING" in files and "README.md" in files)
 

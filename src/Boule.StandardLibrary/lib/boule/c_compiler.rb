@@ -79,6 +79,7 @@ module Boule
     def make = ENV["MAKE"] || ENV["make"] || "make" # as in RubyGems
 
     def il_problem
+      return "that does not work on Alpine Linux and others with musl yet" if RUBY_PLATFORM.include?("musl")
       version = output(clang, "--version")&.[](/version (\d+)/, 1)
       return "clang is not installed" unless version
       return "clang #{version} is too new, the newest that works is #{CLANG}. BOULE_CLANG can name another one" if version.to_i > CLANG

@@ -726,8 +726,10 @@ sealed unsafe partial class Launch : IDisposable
                 Add(name == "SHLVL" && opensTerminal ? "unset SHLVL; declare -a SHLVL; " : $"unset {name}; ");
             else if (name == "_")
                 last = value;
-            else if (name is "PWD" or "OLDPWD")
+            else if (name is "PWD" or "OLDPWD" || !opensTerminal)
             {
+                if (name == "SHLVL") // that of BusyBox counts, and bash takes 1 away at the exec
+                    Add("[ \"$BASH_VERSION\" ] || ");
                 Add(name + "=");
                 AddQuoted(value);
                 Add($"; export {name}; ");

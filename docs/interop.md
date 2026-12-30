@@ -136,7 +136,7 @@ With `<OutputType>Exe</OutputType>` a Ruby project becomes a program, which need
 Without `--self-contained` the directory is smaller, but .NET 11 has to be installed where the program runs. With `-r`, Boule and
 the program are also compiled to native code, which halves the time to start (`-p:PublishReadyToRun=false` turns that off). That includes the standard library, which makes the program about 70 MB
 larger; `<PublishReadyToRunRubyLibrary>false</PublishReadyToRunRubyLibrary>` in the project leaves that part out. C# programs that are published with `PublishReadyToRun` get the same.
-[examples/program](../examples/program) is a program.
+For Alpine Linux it is `-r linux-musl-x64` or `linux-musl-arm64`, and the program needs the package `libstdc++` there. [examples/program](../examples/program) is a program.
 
 `-p:PublishSingleFile=true` makes **one file with everything**: .NET, Boule, the standard library, data files and gems, also those with C extensions. See
 [examples/single_file](../examples/single_file).

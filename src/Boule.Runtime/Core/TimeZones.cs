@@ -57,7 +57,9 @@ public abstract class TimeZone
     static TimeZone Load(string name)
     {
         if (name == null)
-            return Read("/etc/localtime") ?? (TimeZone)new NetZone(TimeZoneInfo.Local);
+            return Read("/etc/localtime") ?? (OperatingSystem.IsWindows() ? new NetZone(TimeZoneInfo.Local) : (TimeZone)Rule.Utc); // the C library takes UTC, too
+        if (ThisSystem.Musl && Rule.Parse(name) is { } first) // before a file with such a name, as for EST5EDT
+            return first;
         name = name.TrimStart(':');
         if (name == "")
             return Rule.Utc;
@@ -229,10 +231,10 @@ public abstract class TimeZone
 
         public static readonly Rule Utc = Broken("UTC");
 
-        /// <summary>What the C library makes of a name it does not know: UTC under that name, or on macOS under its own.</summary>
+        /// <summary>What the C library makes of a name it does not know: UTC under that name, or on macOS and with musl under its own.</summary>
         public static Rule Broken(string name)
         {
-            if (OperatingSystem.IsMacOS())
+            if (OperatingSystem.IsMacOS() || ThisSystem.Musl)
                 name = "UTC";
             int n = name.TakeWhile(char.IsAsciiLetter).Count();
             return new() { standard = new(0, false, n >= 3 ? name[..n] : "") };
@@ -254,7 +256,7 @@ public abstract class TimeZone
                 return null;
             rule.summer = new(-summerWest, true, summerName);
             if (s.Done)
-                s = new(",M3.2.0,M11.1.0");
+                s = new(ThisSystem.Musl ? ",0/0,0/0" : ",M3.2.0,M11.1.0"); // with musl it is always summer
             if (s.Change() is not { } start || s.Change() is not { } end || !s.Done)
                 return null;
             (rule.start, rule.end) = (start, end);
@@ -265,8 +267,8 @@ public abstract class TimeZone
         {
             if (summer.Name == null)
                 return standard;
-            // like the C library: no summer time before 1970
-            long year = Math.Max(1970, RT.CivilDate(RT.FloorDiv(utc + standard.Offset, 86400)).Year);
+            // like the C library: no summer time before 1970. musl has it in all years
+            long year = Math.Max(ThisSystem.Musl ? long.MinValue : 1970, RT.CivilDate(RT.FloorDiv(utc + standard.Offset, 86400)).Year);
             long from = start.In(year) - standard.Offset,
                 to = end.In(year) - summer.Offset;
             // the one of macOS has standard time until the first change in 1970, also where that ends the summer

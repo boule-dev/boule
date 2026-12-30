@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 case ${1:-} in
   '') FOR= ;;
   all) FOR=-p:AllPlatforms=true ;;
-  linux-x64 | linux-arm64 | osx-x64 | osx-arm64 | win-x64 | win-arm64) FOR=-p:PackFor=$1 ;;
+  linux-x64 | linux-arm64 | linux-musl-x64 | linux-musl-arm64 | osx-x64 | osx-arm64 | win-x64 | win-arm64) FOR=-p:PackFor=$1 ;;
   *) echo "usage: eng/pack-command.sh [all | <platform>]" >&2; exit 2 ;;
 esac
 if [ -n "$FOR" ] && ! ls artifacts/extensions/gems/rbs-*/lib/rbs_extension.so.dll >/dev/null; then

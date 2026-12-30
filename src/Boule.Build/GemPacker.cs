@@ -123,7 +123,7 @@ sealed class GemPacker
             contents.GemsKey = "";
             if (machineCode.Count > 0)
             {
-                var here = $"{(OperatingSystem.IsMacOS() ? "osx" : "linux")}-{RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()}";
+                var here = ThisSystem.Platform;
                 var text = $"machine code for {here} is in the C extensions of {string.Join(", ", machineCode)}, so the program only runs there";
                 if (runtime is null or "" || runtime == here)
                     notes.Add($"boule : {text}");

@@ -66,7 +66,8 @@ public static partial class RT
     }
 
     static readonly Lock nameLock = new(); // the C library has one buffer for getpwnam
-    static long maxGroups = 65536;
+    static readonly int mostGroups = ThisSystem.Musl ? 32 : 65536; // NGROUPS_MAX
+    static long maxGroups = mostGroups;
 
     static uint IdNamed(string name, bool group)
     {
@@ -262,7 +263,7 @@ public static partial class RT
             int most = ToInt(a);
             if (most <= 0)
                 throw Err(CArgumentError, $"maxgroups {most} should be positive");
-            maxGroups = Math.Min(most, 65536);
+            maxGroups = Math.Min(most, mostGroups);
             return maxGroups;
         });
     }

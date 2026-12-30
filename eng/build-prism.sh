@@ -2,7 +2,7 @@
 # Builds the Prism parser as a shared library into artifacts/native. The version must match src/Boule.Verneuil/Ast.g.cs
 # and lib/boule/syntax/nodes.rb of the standard library, which tools/generate-ast.py and tools/generate-syntax-nodes.py make.
 # For another architecture: eng/build-prism.sh linux-arm64 (or linux-x64), into artifacts/native/linux-arm64. CC names the cross compiler.
-# For macOS osx-arm64 or osx-x64, for Windows win-x64 or win-arm64. Zig can do these on any system: CC="zig cc -target aarch64-macos" eng/build-prism.sh osx-arm64,
+# For Alpine Linux linux-musl-x64 or linux-musl-arm64, for macOS osx-arm64 or osx-x64, for Windows win-x64 or win-arm64. Zig can do these on any system: CC="zig cc -target aarch64-macos" eng/build-prism.sh osx-arm64,
 # or -target x86_64-windows-gnu
 set -eu
 VERSION=1.8.2
@@ -18,6 +18,8 @@ case ${1:-} in
   '') CC=${CC:-cc}; [ "$(uname)" != Darwin ] || EXT=dylib ;;
   linux-arm64) CC=${CC:-aarch64-linux-gnu-gcc} ;;
   linux-x64) CC=${CC:-x86_64-linux-gnu-gcc} ;;
+  linux-musl-arm64) CC=${CC:-aarch64-linux-musl-gcc} ;;
+  linux-musl-x64) CC=${CC:-x86_64-linux-musl-gcc} ;;
   osx-arm64) CC=${CC:-cc -arch arm64}; EXT=dylib ;;
   osx-x64) CC=${CC:-cc -arch x86_64}; EXT=dylib ;;
   win-x64) CC=${CC:-x86_64-w64-mingw32-gcc}; PREFIX=; EXT=dll ;;
