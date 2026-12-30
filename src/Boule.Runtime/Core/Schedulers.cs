@@ -646,6 +646,7 @@ public static partial class RT
                     lastStatus = null;
                     if (await WaitForAsync(scheduler, process, 0) is { Pid: > 0 } ended)
                         lastStatus = ended;
+                    GC.KeepAlive(file); // as in CloseIo
                 }
             }
         }

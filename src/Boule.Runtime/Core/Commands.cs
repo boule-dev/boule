@@ -173,7 +173,12 @@ public static partial class RT
         while (true)
         {
             if (OperatingSystem.IsWindows())
-                return Launch.Wait(pid, (flags & NoHang) == 0);
+            {
+                var ended = Launch.Wait(pid, (flags & NoHang) == 0);
+                if (ended.Pid > 0)
+                    LeaveToProgram(ended.Pid); // the system may use the number again
+                return ended;
+            }
             int found = UnixWait(pid, out int status, flags | NoHang);
             if (found > 0)
             {
@@ -354,6 +359,13 @@ public static partial class RT
             WaitFor(process, NoHang);
     }
 
+    /// <summary>The program that asks for the number of a process may wait for it itself, also after it has lost the IO.</summary>
+    static void LeaveToProgram(int process)
+    {
+        lock (popened)
+            popened.RemoveAll(x => x.Process == process);
+    }
+
     /// <summary>Starts a program with pipes for what this process reads from it and writes to it.</summary>
     static IoFile StartWithPipes(Launch launch, OpenMode mode)
     {
@@ -425,6 +437,7 @@ public static partial class RT
                 lastStatus = null;
                 if (WaitFor(process, 0) is { Pid: > 0 } ended)
                     lastStatus = new StatusObj(ended.Pid, ended.Status);
+                GC.KeepAlive(file); // if it were gone, ReapLost in another thread could take the status first
             }
         }
     }

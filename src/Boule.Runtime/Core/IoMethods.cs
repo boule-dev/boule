@@ -678,7 +678,11 @@ public static partial class RT
         D0(io, "pid", s =>
         {
             int process = OpenFileOf(s).Child;
-            return process == 0 ? Nil : (long)process;
+            if (process == 0)
+                return Nil;
+            LeaveToProgram(process);
+            GC.KeepAlive(s.O); // until here it could be taken for lost
+            return (long)process;
         });
         D0(io, "fileno", s =>
         {

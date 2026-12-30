@@ -990,7 +990,8 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - `WaitFor` waits with `waitid` and `WNOWAIT` in a `SlowCall`, and takes the status afterwards with `waitpid`, which does not wait. So `Thread#raise` can
   interrupt it without losing a status. All children are reaped there.
 - A popen `IoFile` knows its process (`Child`), and closing it waits. `popened` remembers the processes of IOs that nobody closes, and the
-  next popen reaps them.
+  next popen reaps them. Closing keeps the `IoFile` alive until it has
+  the status, or a popen in another thread would take that. After `IO#pid` the program can wait itself, so the process is not remembered any more.
 - What the program writes to a terminal goes there at once, also without a line end (`IoFile.IsScreen`, `StandardStream.Terminal`).
 - A terminal can be set up so that `read` returns without input, after some time or at once (`VMIN` 0, as in `getch(min: 0)`). `poll` does not know that and
   would wait on. So `UnixStream` asks `Terminal.Patience` before it waits. If the IO has a `timeout`, too, the shorter one ends the wait. CRuby only

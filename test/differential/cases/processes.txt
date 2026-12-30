@@ -77,6 +77,12 @@ r, w = IO.pipe; pid = spawn("ulimit -Sn; ulimit -Hn; echo x >&3", rlimit_nofile:
 [[10, 5], [4, 2**62]].each { |l| spawn("true", rlimit_nofile: l) rescue p $!.class, $!.message }
 ### backticks_in_many_threads
 Process.setrlimit(:NOFILE, 256, Process.getrlimit(:NOFILE)[1]); p 600.times.count { Thread.new { `true`; $?.success? }.value }
+### popen_status_in_many_threads
+over = false; gc = Thread.new { until over; GC.start; sleep 0.001; end }
+p 12.times.map { |i| Thread.new { 100.times.count { IO.popen("exit #{i}", &:read); $?&.exitstatus == i } } }.map(&:value); over = true; gc.join
+### popen_lost_but_waited_for
+pid = Thread.new { IO.popen("exit 3").pid }.value; sleep 0.1; 3.times { GC.start; `true`; IO.popen("true", &:read) }
+p Process.wait(pid) == pid, $?.exitstatus
 ### process_status_marshal
 system("exit 3"); s = $?; x = Marshal.load(Marshal.dump(s)); p x == s, x.frozen?, x.exitstatus, x.pid == s.pid, Process::Status.allocate
 system("kill -9 $$"); x = Marshal.load(Marshal.dump($?)); p x.termsig, x.exitstatus, x.to_i, x == $?
