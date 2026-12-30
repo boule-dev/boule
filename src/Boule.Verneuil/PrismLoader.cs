@@ -206,7 +206,19 @@ public unsafe partial class Loader
         return neg ? -r : r;
     }
 
-    Node N() => N(B());
+    const int MostLevels = 20_000;
+    int depth;
+
+    Node N()
+    {
+        // as many as CRuby can do at least; with more, collecting garbage takes minutes, as it looks through the whole stack each time
+        if (++depth > MostLevels)
+            Compiler.FailTooDeep();
+        Compiler.NeedStack();
+        var n = N(B());
+        depth--;
+        return n;
+    }
 
     Node ON()
     {
@@ -215,7 +227,7 @@ public unsafe partial class Loader
             p++;
             return null;
         }
-        return N(B());
+        return N();
     }
 
     Node[] NA()

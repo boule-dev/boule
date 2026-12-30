@@ -34,6 +34,15 @@ public sealed class Compiler
     public static readonly HashSet<string> Unsup = new();
     internal TypeBuilder KT => K;
 
+    /// <summary>For code that is nested so deep that the compiler, which calls itself for each level, would come to the end of the stack. That would end the process.</summary>
+    internal static void NeedStack()
+    {
+        if (!RuntimeHelpers.TryEnsureSufficientExecutionStack())
+            FailTooDeep();
+    }
+
+    internal static void FailTooDeep() => throw RT.Err(RT.CSystemStackError, "stack level too deep");
+
     internal static MethodInfo R(string n) => Method(Rt, n);
 
     /// <summary>A method of the runtime for the code to call. Later versions of Boule must keep it; see CompiledCodeAttribute.</summary>
@@ -61,12 +70,22 @@ public sealed class Compiler
 
     static readonly System.Collections.Concurrent.ConcurrentDictionary<MethodName, MethodInfo> methods = new(); // CompileCache compiles beside the program
 
-    // A class can have 65,535 fields. The async body of a large method does without rather than take the last ones.
+    /// <summary>A class can have 65,535 fields. After this many the next constants go to another one.</summary>
     const int MostConstants = 50_000;
+
+    /// <summary>The classes with the constants. The first is K.</summary>
+    readonly List<TypeBuilder> holders = [];
+
+    TypeBuilder HolderOf(int constant)
+    {
+        if (constant / MostConstants == holders.Count)
+            holders.Add(holders.Count == 0 ? K : M.DefineType("K$" + n++, TypeAttributes.Public | TypeAttributes.BeforeFieldInit));
+        return holders[constant / MostConstants];
+    }
 
     internal FieldBuilder Const(object o)
     {
-        var f = K.DefineField(
+        var f = HolderOf(pool.Count).DefineField(
             "k" + pool.Count,
             o.GetType(),
             FieldAttributes.Public | FieldAttributes.Static | FieldAttributes.InitOnly
@@ -1106,9 +1125,14 @@ public sealed class Compiler
             ProgramNode p => Class(root, "top", null, p.statements, B == null ? typeof(M0) : typeof(B0)),
             _ => BlockClass(root, true),
         };
-        var cc = K.DefineTypeInitializer().GetILGenerator();
+        ILGenerator cc = null;
         for (int i = 0; i < fields.Count; i++)
         {
+            if (i % MostConstants == 0)
+            {
+                cc?.Emit(Ret);
+                cc = HolderOf(i).DefineTypeInitializer().GetILGenerator();
+            }
             if (save != null)
             {
                 Lit(cc, pool[i]);
@@ -1119,7 +1143,7 @@ public sealed class Compiler
             cc.Emit(Call, typeof(Pool).GetMethod("Get").MakeGenericMethod(poolT[i].Item2));
             cc.Emit(Stsfld, fields[i]);
         }
-        cc.Emit(Ret);
+        cc?.Emit(Ret);
         foreach (var (s, et) in envs)
         {
             var t = et.CreateType();
@@ -1146,6 +1170,7 @@ public sealed class Compiler
         if (root is ProgramNode)
             CompleteMethods();
         var kt = K.CreateType();
+        var more = holders.Skip(1).Select(t => t.CreateType()).ToArray();
         if (save != null)
         {
             if (ab != null)
@@ -1176,6 +1201,8 @@ public sealed class Compiler
         {
             Pool.Cur = pool.ToArray();
             RuntimeHelpers.RunClassConstructor(kt.TypeHandle);
+            foreach (var t in more)
+                RuntimeHelpers.RunClassConstructor(t.TypeHandle);
         }
         var ob = (RBasic)null;
         var inst = Activator.CreateInstance(tt);
@@ -1292,6 +1319,7 @@ public sealed class Compiler
 
     void Walk(Node x, Scope s)
     {
+        NeedStack();
         if (x is DefNode d)
         {
             if (d.receiver != null && x != unit)
@@ -1979,42 +2007,56 @@ public sealed class Compiler
                     | (asy ? MethodImplAttributes.Async : 0)
             );
             var g = mb.GetILGenerator();
-            // At each call the async body keeps all that the JIT has not found out to be unused, and in a large method that is
-            // everything: megabytes of code, minutes and gigabytes to make them. So it is divided. If that does not help, it only
-            // calls the other body, and Fiber.yield raises a FiberError in that.
-            if (asy && large != null)
+            // Of a method that is much too large .NET makes slow code, needs seconds and gigabytes for it, and at some size it fails. So the body is
+            // divided. The async one far sooner: at each call it keeps all that the JIT has not found out to be unused, and in a large method
+            // that is everything. If dividing does not help there, it only calls the other body, and Fiber.yield raises a FiberError in that.
+            // A debugger and TracePoint want the variables and lines in one method.
+            var ordinary = pieces;
+            pieces = null;
+            if (asy ? large != null : !ForDebugger && !Probes && Pieces.Measures(body))
             {
-                pieces = new(t, label);
-                var measured = new BodyWriter(null);
-                pieces.Begin(node, measured);
-                new Fn(this, measured, true, s, ef, pieces).Body(ps, names, simple, body);
-                pieces.End(measured);
-            }
-            if (pieces != null && (pool.Count + pieces.Constants > MostConstants || !pieces.Divide()))
-            {
-                for (int i = 0; i <= sig.Count; i++)
-                    g.Emit(Ldarg, (short)i);
-                g.Emit(Call, large);
-                g.Emit(Ret);
-                (tables[1], starts[1], nodes[1]) = ([], [], []);
-                break;
+                Pieces Measured(bool keepsLoops)
+                {
+                    var all = new Pieces(t, label, asy, ordinary, keepsLoops);
+                    var measured = new BodyWriter(null);
+                    all.Begin(node, measured);
+                    new Fn(this, measured, asy, s, ef, all).Body(ps, names, simple, body);
+                    all.End(measured);
+                    return all;
+                }
+                pieces = Measured(true);
+                if (pieces.HasHugeLoop && pieces.Size > Pieces.MostWithLoop)
+                    pieces = Measured(false);
+                if (pieces.HasHugeLoop || !pieces.Divide())
+                    pieces = null;
+                if (pieces == null && asy)
+                {
+                    for (int i = 0; i <= sig.Count; i++)
+                        g.Emit(Ldarg, (short)i);
+                    g.Emit(Call, large);
+                    g.Emit(Dup);
+                    g.Emit(Call, R("ThrowFailed")); // the ordinary body returns an error, the async one throws it
+                    g.Emit(Ret);
+                    (tables[1], starts[1], nodes[1]) = ([], [], []);
+                    break;
+                }
             }
             var fn = new Fn(this, new(g), asy, s, ef, pieces);
             tables[asy ? 1 : 0] = fn.Lines;
             nodes[asy ? 1 : 0] = fn.Nodes;
             fn.StartNodes(node);
             fn.Body(ps, names, simple, body);
-            if (g.ILOffset > Pieces.Limit)
+            if (g.ILOffset > Pieces.Limit || pieces != null)
                 large = mb;
             starts[asy ? 1 : 0] = fn.BlockStarts;
-            if (pieces == null)
+            if (!asy)
                 blocks = fn.InlineBlocks; // both variants have the same ones
-            else
+            if (pieces != null)
             {
                 foreach (var (index, lines) in pieces.Lines)
-                    tables[1].AddRange(lines.Select(x => (FrameInfo.OffsetIn(index, x.Offset), x.Line)));
+                    tables[asy ? 1 : 0].AddRange(lines.Select(x => (FrameInfo.OffsetIn(index, x.Offset), x.Line)));
                 foreach (var (index, there) in pieces.Nodes)
-                    nodes[1].AddRange(there.Select(x => (FrameInfo.OffsetIn(index, x.Offset), x.Node)));
+                    nodes[asy ? 1 : 0].AddRange(there.Select(x => (FrameInfo.OffsetIn(index, x.Offset), x.Node)));
             }
         }
         if (ef != null && File != FrameInfo.Prelude && CellHome(s) is { HasCell: true } home && home != s)
@@ -2268,6 +2310,8 @@ public sealed class Compiler
     /// </summary>
     internal static string[] NamesOf(Node[] arguments)
     {
+        if (arguments.Length > 100) // too many for Pieces to leave them in one
+            return null;
         if (arguments is not [.. var others, KeywordHashNode { elements: { Length: > 0 and <= KwNames.Most } pairs }] || others.Any(x => x is SplatNode or ForwardingArgumentsNode))
             return null;
         var names = new string[pairs.Length];
@@ -2329,7 +2373,8 @@ sealed partial class Fn
     {
         public bool Loop,
             Ens,
-            Rty;
+            Rty,
+            OfBranches; // around the call of a piece with some branches, see Fn.Branches
         public Label Brk,
             Nxt,
             Redo,
@@ -2529,20 +2574,10 @@ sealed partial class Fn
             g.Emit(Ldarg_2);
     }
 
-    void K(object o)
-    {
-        if (Measures)
-            pieces.Constants++;
-        g.Emit(Ldsfld, Measures ? null : C.Const(o));
-    }
+    void K(object o) => g.Emit(Ldsfld, Measures ? null : C.Const(o));
 
     /// <summary>K for an object that several places share. The field is null while only the size is measured.</summary>
-    void KeptIn(FieldBuilder field)
-    {
-        if (Measures)
-            pieces.Constants++;
-        g.Emit(Ldsfld, field);
-    }
+    void KeptIn(FieldBuilder field) => g.Emit(Ldsfld, field);
 
     void Str(string x) => g.Emit(Ldstr, x);
 
@@ -2871,18 +2906,23 @@ sealed partial class Fn
             I(pieces.Places);
             g.Emit(Newarr, V);
             St(shared);
+            L(shared);
+            Nl();
+            g.Emit(Call, fill);
             SetExit(0);
         }
         foreach (var l in locals.Concat(names).Concat(s.F.Keys.Where(k => k.StartsWith("*flip"))).Distinct())
         {
             if (s.F.ContainsKey(l) && !own.Lazy)
                 continue; // a new Slot is nil
+            if (pieces != null)
+            {
+                pieces.PlaceOf(s, l);
+                continue;
+            }
             if (simple && names.Contains(l))
             {
-                if (pieces != null)
-                    pieces.PlaceOf(s, l);
-                else
-                    Decl(l, s);
+                Decl(l, s);
                 continue;
             }
             Nl();
@@ -3010,6 +3050,12 @@ sealed partial class Fn
         EndTrace();
         L(ret);
         g.Emit(Ret);
+        LeaveWithError();
+    }
+
+    /// <summary>After the end: where an error goes that a call returned and nothing here takes.</summary>
+    void LeaveWithError()
+    {
         if (leaveL is not { } from)
             return;
         g.MarkLabel(from);
@@ -3422,6 +3468,7 @@ sealed partial class Fn
 
     void Value(Node n)
     {
+        Compiler.NeedStack();
         int outer = g.Node;
         if (n != null && !(inPath && n is ConstantPathNode or ConstantReadNode))
             g.Node = n.Id;
@@ -3543,7 +3590,7 @@ sealed partial class Fn
                 R("IntArrLit");
                 break;
             case ArrayNode x:
-                Args(pieces?.Divided(x) ?? x.elements);
+                Args(x.elements);
                 R("ArrLit");
                 break;
             case HashNode x:
@@ -4046,7 +4093,7 @@ sealed partial class Fn
                 L(t);
                 R("Truthy");
                 g.Emit(Brtrue, end);
-                Arr(x.parts.Length, i => Part(x.parts, i));
+                Parts(x.parts, ListNode.Of.RegexpParts);
                 I(RxF(x.Flags));
                 R("RxDyn");
                 St(t);
@@ -4060,7 +4107,7 @@ sealed partial class Fn
                 break;
             }
             case InterpolatedRegularExpressionNode x:
-                Arr(x.parts.Length, i => Part(x.parts, i));
+                Parts(x.parts, ListNode.Of.RegexpParts);
                 I(RxF(x.Flags));
                 R("RxDyn");
                 break;
@@ -4087,6 +4134,9 @@ sealed partial class Fn
                 break;
             case PlaceNode x:
                 LoadPlace(x.Place);
+                break;
+            case ListNode x:
+                ListPiece(x);
                 break;
             case NoBranchNode x:
                 JumpOut(x.Depth, x.Next);
@@ -5249,9 +5299,8 @@ sealed partial class Fn
         };
 
     /// <summary>What goes into a string, unless it is a literal.</summary>
-    void Part(Node[] all, int i)
+    void Part(Node n, bool changes)
     {
-        var n = all[i];
         E(n);
         if (s.Refined)
             RIn("Part");
@@ -5261,7 +5310,7 @@ sealed partial class Fn
             g.Emit(Call, Aw);
         }
         // to_s is due before the next part is evaluated: either can change what the other sees. Where neither can, StrCat calls it
-        if (n is StringNode || Array.TrueForAll(all[(i + 1)..], StaysTheSame))
+        if (n is StringNode || !changes)
             return;
         var t = T();
         var ready = g.DefineLabel();
@@ -5294,24 +5343,11 @@ sealed partial class Fn
             // literal parts are in the encoding of the file, and one that is empty gives it to a value that is alone
             if (ps is [not StringNode])
                 ps = [new StringNode { Line = ps[0].Line, unescaped = [] }, .. ps];
-            Arr(ps.Length, i => Part(ps, i));
+            Parts(ps, ListNode.Of.RegexpParts);
             Join();
             return;
         }
-        Arr(
-            ps.Length,
-            i =>
-            {
-                if (ps[i] is StringNode x)
-                {
-                    K(new RString(x.unescaped));
-                    g.Emit(Newobj, VO);
-                }
-                else
-                    Part(ps, i);
-            },
-            ps.Select(p => p is StringNode).ToArray()
-        );
+        Parts(ps, ListNode.Of.Strings);
         Join();
     }
 
@@ -5325,6 +5361,112 @@ sealed partial class Fn
         }
         R("StrCatOrFail");
         CheckFailed();
+    }
+
+    void Parts(Node[] ps, ListNode.Of kind) => Listed(ps, kind, (some, list) => SomeParts(some, kind, list, null));
+
+    /// <param name="list">The list that has these.</param>
+    /// <param name="to">For a piece, after which others can follow: puts them there, from its place on.</param>
+    void SomeParts(Node[] ps, ListNode.Of kind, ListNode list, LocalBuilder to)
+    {
+        bool piece = to != null;
+        bool IsKept(Node n) => kind == ListNode.Of.Strings && n is StringNode;
+        // the last ones that stay the same whatever a to_s does
+        int fixedFrom = piece ? ps.Length + 1 : ps.Length;
+        while (!piece && fixedFrom > 0 && StaysTheSame(ps[fixedFrom - 1]))
+            fixedFrom--;
+        void One(Node n, int i) =>
+            Measure(n, () =>
+            {
+                if (IsKept(n))
+                {
+                    K(new RString(((StringNode)n).unescaped));
+                    g.Emit(Newobj, VO);
+                }
+                else
+                    Part(n, i + 1 < fixedFrom);
+            });
+        if (piece)
+            Fill(ps, list.Start, to, One, IsKept);
+        else if (ps.Any(p => p is ListNode))
+            InParts(ps, list, One, IsKept);
+        else
+            Arr(ps.Length, i => One(ps[i], i), ps.Select(IsKept).ToArray());
+    }
+
+    /// <summary>An array for elements that pieces put there. They find it in the place for the list.</summary>
+    /// <param name="all">Pieces, and maybe elements between them.</param>
+    void InParts(Node[] all, ListNode list, Action<Node, int> one, Func<Node, bool> isDirect)
+    {
+        var to = g.DeclareLocal(typeof(Value[]));
+        var v = T();
+        I(list.Elements.Length);
+        R("ListFor");
+        St(v);
+        StorePlace(pieces.PlaceFor(list, "value"), v);
+        L(v);
+        R("ElementsOf");
+        St(to);
+        Fr(v);
+        Fill(all, 0, to, one, isDirect);
+        L(to);
+    }
+
+    /// <param name="at">Where the first of them goes.</param>
+    /// <param name="isDirect">Elements whose code calls nothing.</param>
+    void Fill(Node[] all, int at, LocalBuilder to, Action<Node, int> one, Func<Node, bool> isDirect)
+    {
+        for (int i = 0; i < all.Length; i++)
+        {
+            if (all[i] is ListNode piece)
+            {
+                piece.Start = at;
+                S(piece);
+                at += piece.Count;
+                continue;
+            }
+            LocalBuilder v = null;
+            if (!isDirect(all[i]))
+            {
+                one(all[i], i);
+                St(v = T());
+            }
+            L(to);
+            I(at++);
+            if (v != null)
+                L(v);
+            else
+                one(all[i], i);
+            g.Emit(Stelem, V);
+            if (v != null)
+                Fr(v);
+        }
+    }
+
+    /// <summary>An array for elements one after the other, of which some are a splat, and for pieces with some of them.</summary>
+    void Joined(Node[] all, Action<Node, int> one)
+    {
+        var l = g.DeclareLocal(typeof(Value[]));
+        I(0);
+        g.Emit(Newarr, V);
+        St(l);
+        foreach (var (x, i) in all.Select((x, i) => (x, i)))
+        {
+            if (x is SplatNode sp)
+                E(sp.expression ?? Argument("*"));
+            else if (x is ListNode)
+                E(x);
+            else
+                one(x, i);
+            var t = T();
+            St(t);
+            L(l);
+            L(t);
+            R(x is SplatNode ? "SplatArgs" : x is ListNode ? "JoinArgs" : "AppArgs");
+            St(l);
+            Fr(t);
+        }
+        L(l);
     }
 
     void Arr(int n, Action<int> el, bool[] direct = null)
@@ -5382,28 +5524,20 @@ sealed partial class Fn
                     ],
                 },
             ];
-        if (!a.Any(x => x is SplatNode or KeywordHashNode))
-        {
+        Listed(a, ListNode.Of.Arguments, SomeArgs);
+        if (a.Any(x => x is SplatNode or KeywordHashNode))
+            R("KwArgs");
+    }
+
+    /// <param name="list">The list that has these, or is divided into them. Null if it cannot be.</param>
+    void SomeArgs(Node[] a, ListNode list)
+    {
+        if (list is { IsPlain: true } && a.Any(x => x is ListNode))
+            InParts(a, list, (x, _) => E(x), IsLit);
+        else if (a.Any(x => x is SplatNode or KeywordHashNode or ListNode))
+            Joined(a, (x, _) => E(x));
+        else
             Arr(a.Length, i => E(a[i]), a.Select(IsLit).ToArray());
-            return;
-        }
-        var l = g.DeclareLocal(typeof(Value[]));
-        I(0);
-        g.Emit(Newarr, V);
-        St(l);
-        foreach (var x in a)
-        {
-            var t = ET(
-                x is SplatNode sp ? sp.expression ?? Argument("*") : x
-            );
-            L(l);
-            L(t);
-            R(x is SplatNode ? "SplatArgs" : "AppArgs");
-            St(l);
-            Fr(t);
-        }
-        L(l);
-        R("KwArgs");
     }
 
     /// <summary>
@@ -5464,7 +5598,28 @@ sealed partial class Fn
         var h = T();
         R("HashNew");
         St(h);
-        foreach (var e in el)
+        Listed(el, ListNode.Of.Pairs, (some, list) =>
+        {
+            if (some.Any(x => x is ListNode))
+                StorePlace(pieces.PlaceFor(list, "value"), h);
+            Pairs(some, h);
+        });
+        L(h);
+        if (kw)
+            R("KwMark");
+        Fr(h);
+    }
+
+    void Pairs(Node[] all, LocalBuilder h)
+    {
+        foreach (var e in all)
+        {
+            if (e is ListNode)
+                S(e);
+            else
+                Measure(e, () => Pair(e));
+        }
+        void Pair(Node e)
         {
             if (e is AssocNode a)
             {
@@ -5501,10 +5656,6 @@ sealed partial class Fn
                 Fr(v);
             }
         }
-        L(h);
-        if (kw)
-            R("KwMark");
-        Fr(h);
     }
 
     void CPW(ConstantPathNode t, Node val, string op, int m)
@@ -6135,7 +6286,7 @@ sealed partial class Fn
         if (groups != null && p != null)
             StorePlace(pieces.PlaceFor(x, "value"), p);
         var runs = p == null || s.Refined ? [] : LiteralRun.In(groups ?? x.conditions);
-        var bodies = new Dictionary<Node, Label>(); // of the branches in the runs
+        var bodies = new Dictionary<Node, Label>(); // of the branches in the runs, and the calls of pieces there
         var after = new Dictionary<Node, Label>();
         var last = g.DefineLabel();
         foreach (var b in groups ?? x.conditions)
@@ -6145,6 +6296,9 @@ sealed partial class Fn
             {
                 if (after.TryGetValue(b, out var here))
                     g.MarkLabel(here);
+                if (runs.Count > 0 && LiteralRun.ValuesIn(b).FirstOrDefault() is { } first && runs.TryGetValue(first, out var run))
+                    Jump(run);
+                g.MarkLabel(Body(b));
                 Branches(b, x, res, end);
             }
         void When(WhenNode w)
@@ -6194,7 +6348,7 @@ sealed partial class Fn
             g.Emit(Br, end);
             g.MarkLabel(nx);
         }
-        Label Body(WhenNode w) => bodies.TryGetValue(w, out var l) ? l : bodies[w] = g.DefineLabel();
+        Label Body(Node w) => bodies.TryGetValue(w, out var l) ? l : bodies[w] = g.DefineLabel();
         // goes to the right branch, or on with comparing if RT.FindCase cannot tell
         void Jump(LiteralRun run)
         {
@@ -7105,7 +7259,7 @@ sealed partial class Fn
         var ok = g.DefineLabel();
         R("StackIsFull");
         g.Emit(Brfalse, ok);
-        LeaveWithError();
+        FailHere();
         g.MarkLabel(ok);
     }
 
@@ -7129,17 +7283,16 @@ sealed partial class Fn
         L(t);
         R("Failed");
         g.Emit(Brfalse, ok);
-        LeaveWithError();
+        FailHere();
         g.MarkLabel(ok);
         L(t);
         Fr(t);
     }
 
     /// <summary>Goes to the ensure or rescue around this, or out of the method, with the error that is on its way.</summary>
-    void LeaveWithError()
+    void FailHere()
     {
-        int at = g.ILOffset;
-        I(at);
+        I(FrameInfo.OffsetIn(index, g.ILOffset));
         St(failedAt ??= g.DeclareLocal(typeof(int)));
         g.Emit(Leave, Handler() is { } c ? c.Arrive ??= g.DefineLabel() : leaveL ??= g.DefineLabel());
     }
@@ -7180,6 +7333,13 @@ sealed partial class Fn
         g.Emit(Brfalse, none);
         L(ex);
         R("LeaveAgain");
+        GoOnWithError();
+        g.MarkLabel(none);
+    }
+
+    /// <summary>To the next ensure or rescue, or out of this method, with the value on the stack that stands for the error. Its place is known already.</summary>
+    void GoOnWithError()
+    {
         if (Handler() is { } c)
         {
             g.Emit(Pop);
@@ -7189,7 +7349,6 @@ sealed partial class Fn
         }
         else
             LeaveFailed();
-        g.MarkLabel(none);
     }
 
     /// <param name="p">The block of the call, if a break in it can end the call.</param>

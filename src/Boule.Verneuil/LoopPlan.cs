@@ -176,9 +176,11 @@ sealed class LoopPlan
     /// <param name="inCallee">It is itself part of a callee. Those in there stay calls.</param>
     int Weigh(Node body, List<Node> blocks, List<Node> methods, bool inCallee = false)
     {
-        int weight = 0;
+        int weight = 0,
+            nodes = 0;
         void Visit(Node n)
         {
+            nodes++;
             if (n is DefNode or ClassNode or ModuleNode or SingletonClassNode or LambdaNode or BlockNode or ForNode or PostExecutionNode)
             {
                 if (n is ForNode loop)
@@ -228,7 +230,7 @@ sealed class LoopPlan
         }
         else
             body.Kids(Visit);
-        return weight;
+        return nodes > Pieces.FewNodes ? weight + MethodLimit : weight; // a table of literals weighs nothing, but it can be large
     }
 
     bool Fits(ForNode x) => x.index is LocalVariableTargetNode or MultiTargetNode && Fits(x, x.statements);

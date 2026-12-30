@@ -479,24 +479,37 @@ method if there is no scheduler, so a program without one pays only for that loo
 Other than in CRuby: `io_wait` gets the `timeout` of the IO, not nil. `read_nonblock` does not call `io_read`. `io_pread`, `io_pwrite`, `io_close` and
 `blocking_operation_wait` are never called, and `IO::Buffer#read` and `write` do not ask the scheduler. Names of hosts are looked up without letting others go on, unless the scheduler has `address_resolve`.
 
-### Large methods in a Fiber
+### Large methods
 
-The JIT follows at most 1,024 locals. In an async method with more, it keeps everything at each await, and the size of the code, the time and the memory
-for it grow with the third power: a `case` with 90 branches took 55 seconds and 1.1 GB. So if the ordinary body of a method or block has more
-than `LargeMethod` bytes of IL, `Pieces` divides the async one into several async methods. The method of a piece is named like the body, with `(fiber 3)` at the end.
+The JIT does not optimise a method of more than 60,000 bytes of IL, and one with more than 65,535 locals is an `InvalidProgramException`. Before that comes the memory: 20,000 statements
+in one method took 2.8 GB. So a body that is larger is divided into several methods, `Pieces`. The method of a piece is named like the body, with `(part 3)` at the end, or `(fiber 3)` for the async body.
+
+In a Fiber the limit is far lower. The JIT follows at most 1,024 locals, and in an async method with more it keeps everything at each await. The size of the code, the time and the memory
+for it then grow with the third power: a `case` with 90 branches took 55 seconds and 1.1 GB. So the async body is divided if the ordinary one has more than `LargeMethod` bytes of IL.
 
 - The body is emitted twice, first only to measure how much IL each node takes (a `BodyWriter` without an `ILGenerator`). From that, `Pieces.Divide` decides which nodes get
-  a method of their own. Of long lists of statements, of the branches of a `case` and of the elements of an Array it takes groups.
+  a method of their own. Of long lists of statements, of the branches of a `case` and of arguments, elements of an Array or a Hash and parts of a String (`ListNode`) it takes groups.
+  The ordinary body is measured only if it has more than `FewNodes` nodes, so others take no longer to compile.
 - All pieces share the variables: those that closures use are in the Env anyway, which is never made late here, and the others are in an array, not in locals of the method.
   Temporary values stay locals. A piece must not use one of the method around it (`Pieces.Holds`).
 - A `return`, `break`, `next`, `redo` or `retry` that leaves a piece writes its number to the first place of that array and returns. The method that called the
   piece then does the jump, or leaves in the same way if it is a piece, too (`Fn.LeavePiece`, `CallPiece`).
-- Calls with a block do not become loops in there, small methods do not become part of it, and loops are not typed. The ordinary body has all of that.
+- An error that a call returns ([Errors as results](#errors-as-results)) leaves a piece as its result. The piece has noted the place, so the method that called it only passes it on (`CheckFailedPiece`).
+- A `case` with literals finds the piece with the right branch in a table, too, and does not call all pieces before it (`LiteralRun`).
+- Lists of literals are there only once: the async body calls the pieces of the ordinary one, since nothing in them can wait (`Pieces.Shares`).
+- Calls with a block do not become loops in there, and small methods do not become part of it. This is still faster than what the JIT makes of a method that it does not optimise.
+- [Typed loops](#typed-loops) stay typed in the ordinary body, and are not divided then (`Pieces.Keeps`): they read the variables from the array before the first round and write them back at the end. One that is so large that
+  the JIT does not optimise it is only kept if most of it computes in each round, and divided if most is in branches or calls. If it is even too large for a piece (`MaxPieceSize`), the whole body stays as it is, up to `MostWithLoop`.
+- The pieces of a list put their elements in one array, which the method that has the list made (`Fill`). With a splat nobody knows the place of an element before, so each piece makes an Array of its own.
 - In backtraces, the frames from a piece to the body are one line (`Backtrace.Raw`).
-- What cannot be divided is a single call, Hash or String with hundreds of arguments, elements or interpolations that are calls themselves. The async body of such a method only calls the ordinary one, and
-  `Fiber.yield` in it raises a FiberError. The same goes for the last part of a file with more than 50,000 constants and call sites.
-- `BOULE_PIECES=1` divides every body into the smallest possible pieces. `test/differential/pieces.py` runs the snippets that way. Run it when you change something in
+- With `--debug` and for TracePoint the ordinary body stays whole, so that the variables and lines are in one method.
+- What cannot be divided is, for example, a single `when` with hundreds of values that are calls. The ordinary body stays whole then. The async one only calls it, and `Fiber.yield` in it raises a FiberError.
+- `BOULE_PIECES=1` divides every body into the smallest possible pieces. `test/differential/pieces.py` runs the snippets that way, as they are and in a Fiber. Run it when you change something in
   `Pieces`, or when you emit code that keeps something in a local over several nodes or jumps in a new way.
+
+Two more limits have nothing to do with the JIT. A class can have 65,535 fields, and each literal and call site is one, so there is another class for them after 50,000 (`Compiler.HolderOf`). And code that is nested
+more than 20,000 levels deep, such as a chain of that many calls, is a SystemStackError when it is loaded (`PrismLoader.MostLevels`), as in CRuby, which gives up between 15,000 and 20,000. The stack is large enough for more, but each garbage
+collection looks through all of it, so that takes minutes. In a thread with a small stack the end of that comes first (`Compiler.NeedStack`).
 
 ## Core classes
 
@@ -1110,8 +1123,6 @@ A throw takes .NET about a microsecond, and more for each method that the except
 - A recursion without end has hundreds of thousands of methods on the stack, since the main thread has 256 MB. Two things would make its error take seconds, about as long each: .NET needs 2 microseconds for
   each method that a thrown exception leaves, and the garbage collector looks at the whole stack each time it runs. So `RT.StackIsFull` begins the error as a result, and `RubyError.Leaves` keeps steps that
   repeat only once (`Repeat`), as an array of all of them would be large enough to start the collector. C# in between that uses `Call*` still makes it a throw, from there on, and so do Fibers.
-  A method that is all in a `rescue` or `ensure` uses `RT.Chk`: its throw only gets to the next such method, and its frame stays smaller, so that the recursion can get deeper.
-  A collection that the program itself starts on the way down, because it makes objects, still takes up to two seconds for a million methods.
 
 ## The end of a program
 

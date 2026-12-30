@@ -36,7 +36,7 @@ sealed class SmallMethods(Compiler compiler)
     {
         if (!On || d.receiver is not (null or SelfNode) || d.body == null || Compiler.IsForCaller(d) || !HasPlainParameters(d.parameters))
             return false;
-        return Weigh(d.body) <= Limit && IsPlain(d.body);
+        return Weigh(d.body) <= Limit && IsPlain(d.body) && !Pieces.MayBeLarge(d.body);
     }
 
     static bool HasPlainParameters(Node n)
