@@ -106,3 +106,29 @@ Sub.send(:remove_method, :v); show.()
 Base.define_method(:a) { :no_attribute }; Base.include(Module.new); show.()
 50.times { |i| Base.define_method(:v) { i }; os[1].v[0] == :low or raise; Base.include(Module.new) }
 show.()
+### many_classes_at_one_call
+KS = Array.new(20) { |i| Class.new { define_method(:pm) { i }; class_eval "def x = #{i}; attr_accessor :at; def ==(o) = #{i.even?}; def each; yield #{i}; end; include Enumerable; def hash = #{i}; def to_s = 'k#{i}'" } }
+O = KS.map(&:new) + [1, nil, "s", :a, 2.0]
+def pm(o) = o.pm
+def x(o) = o.x
+def snd(o, n = :x) = o.send(n)
+def self_call(o) = o.instance_eval { x }
+def sum(m) = O.map { |o| begin send(m, o) rescue $!.class.name[0, 5] end }
+%i[pm x snd].each { |m| 3.times { p sum(m) } }
+class Object; private def x = :obj; end
+%i[x snd].each { |m| 2.times { p sum(m) } }
+KS[3].class_eval { private :x }; KS[4].class_eval { undef x }; KS[5].class_eval { remove_method :x }; KS[6].class_eval { def x = :new; protected :x }
+%i[x snd].each { |m| 2.times { p sum(m) } }
+$VERBOSE = nil
+class Object; def method_missing(n, *a) = [:mm, n]; def respond_to_missing?(*) = false; end
+%i[x snd].each { |m| 2.times { p sum(m) } }
+module Pre; def x = [:pre, super]; end
+KS[7].prepend Pre; O[8].extend Pre
+%i[x snd].each { |m| 2.times { p sum(m) } }
+2.times { p O.map { |o| o.at = 3 rescue 0; o.at }.size, O[0, 20].map { |o| o.at }, O[0, 20].map { |o| [o.first, o.map { _1 }, o.include?(1), o.sum] } }
+2.times { p O[0, 20].uniq.size, "#{O[0, 20].join(',')}", O[0, 20].map { |o| [o] == [1] } }
+KS[9].class_eval { def each; yield 99; end }
+p O[0, 20].map { |o| o.first }
+E = []
+th = Array.new(4) { |k| Thread.new { 200.times { |i| E << [k, i] unless O[0, 3].map { |o| pm(o) } == [0, 1, 2]; O.each { |o| o.respond_to?(:pm); x(o) rescue 0 } } } }
+50.times { |i| KS[19].class_eval "def x = #{i}"; Thread.pass }; th.each(&:join); p E

@@ -176,7 +176,7 @@ public static partial class RT
 
     static void Learn(Site s, Code m, Value r, string variable)
     {
-        if (r.O is not RObject o)
+        if (r.O is not RObject o || s.Many)
             return;
         var shape = o.Shape;
         bool has = shape.Idx.TryGetValue(variable, out int i);

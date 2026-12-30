@@ -458,6 +458,8 @@ public static partial class RT
     static Code LookFromSlow(Site s, Value r, Value self, Refinements active, Code home)
     {
         var c = ClassOf(r);
+        if (s.Many && home == null && FindOfMany(s, r, c) is { } found)
+            return found;
         for (var e = s.E; e != null; e = e.Next)
             if (e.Cls == c || e.RefinedCls == c && e.Refs == active)
                 return e.T;

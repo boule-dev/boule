@@ -745,11 +745,31 @@ public class RClass : RObject
                 return second.Method;
         }
         var m = FindInCache(n);
-        Remember(new(n, epoch, m));
+        Remember(ref recent, new(n, epoch, m));
         return m;
     }
 
-    void Remember(Found found)
+    Found[] recentForPrelude;
+
+    /// <summary>The method for a call in prelude.rb, see RT.ResolveForPrelude, remembered in the same way. All objects of a class have the same one.</summary>
+    internal Code FindForPrelude(Value r, string n, bool vcall)
+    {
+        int epoch = Volatile.Read(ref MethodEpoch);
+        if (Volatile.Read(ref recentForPrelude) is { } all)
+        {
+            int at = PlaceOf(n, all);
+            foreach (int place in (ReadOnlySpan<int>)[at, at ^ 1])
+                if (Volatile.Read(ref all[place]) is { } known && known.Name == n && known.Epoch == epoch)
+                    return known.Method;
+        }
+        var m = ResolveForPrelude(r, n, vcall);
+        if (IsMissing(m))
+            return m;
+        Remember(ref recentForPrelude, new(n, epoch, m));
+        return m;
+    }
+
+    static void Remember(ref Found[] recent, Found found)
     {
         var all = Volatile.Read(ref recent);
         if (all == null)
@@ -2684,6 +2704,9 @@ public sealed class Entry
     public readonly Entry Next;
     public readonly int Depth;
 
+    /// <summary>The Depth of the last one that a site can have.</summary>
+    internal const int Deepest = 7;
+
     /// <summary>Set instead of Cls if T is right only where Refs are the active refinements.</summary>
     public readonly RClass RefinedCls;
     public readonly Refinements Refs;
@@ -2705,7 +2728,7 @@ public sealed class Entry
 
     Entry(Entry n)
     {
-        if (n != null && n != Invalid && n.Depth < 7)
+        if (n != null && n != Invalid && n.Depth < Deepest)
         {
             Next = n;
             Depth = n.Depth + 1;
@@ -2737,6 +2760,9 @@ public sealed class Site
 
     /// <summary>It is in RT.filledSites.</summary>
     internal bool Filled;
+
+    /// <summary>More classes come here than an Entry can remember, so the methods of others are looked up in the classes. That takes no lock.</summary>
+    internal volatile bool Many;
 
     /// <summary>The last protected method called here, which depends on the class of the caller's self.</summary>
     internal ProtectedCall Protected;
@@ -3384,6 +3410,8 @@ public static partial class RT
     [MethodImpl(8)]
     static Code Poly(Site s, Value r, RClass c, Entry e)
     {
+        if (s.Many)
+            return FindOfMany(s, r, c) ?? Miss(s, r);
         for (e = e.Next; e != null; e = e.Next)
             if (e.Cls == c)
                 return e.T;
@@ -4295,6 +4323,11 @@ public static partial class RT
             }
             if (epoch == MethodEpoch) // otherwise t may be out of date already
             {
+                if (s.E.Depth == Entry.Deepest && active == null && caller == null && (!s.Core || Started))
+                {
+                    s.Many = true;
+                    return t;
+                }
                 s.E = any ? new Entry(c, t, s.E) : new Entry(c, active, t, s.E);
                 if (!s.Filled)
                 {
@@ -4305,6 +4338,20 @@ public static partial class RT
         }
         return t;
     }
+
+    /// <summary>For a site that sees many classes, in a place without refinements. Null if Miss has to look.</summary>
+    static Code FindOfMany(Site s, Value r, RClass c)
+    {
+        var m = s.Core ? c.FindForPrelude(r, s.Name, s.Vcall) : c.Find(s.Name);
+        if (m is null or LazyCode || m.V != Vis.Public && !s.Fcall)
+            return null;
+        return IsMissing(m) ? m : WithTrace(m, !s.Core);
+    }
+
+    internal static Code ResolveForPrelude(Value r, string n, bool vcall) => CoreMethod(r, n) ?? Resolve(r, n, true, vcall, null, true);
+
+    /// <summary>Whether it stands for a method that is not there. Each call needs one of its own.</summary>
+    internal static bool IsMissing(Code m) => m is Missing or NoSuchMethod;
 
     /// <summary>All classes, until the program starts.</summary>
     internal static List<RClass> Core = new();
@@ -4395,12 +4442,12 @@ public static partial class RT
             if (n == null)
             {
                 foreach (var s in filledSites)
-                    (s.E, s.At, s.Attributes, s.Moves, s.Filled) = (Entry.Invalid, AttributeAt.Never, 0, 0, false);
+                    (s.E, s.Many, s.At, s.Attributes, s.Moves, s.Filled) = (Entry.Invalid, false, AttributeAt.Never, 0, 0, false);
                 filledSites.Clear();
             }
             else if (sites.TryGetValue(n, out var l))
                 foreach (var s in l)
-                    (s.E, s.At, s.Attributes, s.Moves) = (Entry.Invalid, AttributeAt.Never, 0, 0);
+                    (s.E, s.Many, s.At, s.Attributes, s.Moves) = (Entry.Invalid, false, AttributeAt.Never, 0, 0);
         }
     }
 
