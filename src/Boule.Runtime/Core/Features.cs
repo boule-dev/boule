@@ -755,6 +755,7 @@ public static partial class RT
         ("/action_view/template.rb", "boule/rails/template.rb"),
         ("/action_dispatch/middleware/exception_wrapper.rb", "boule/rails/exception_wrapper.rb"),
         ("/skiptrace.rb", "boule/bindex.rb"),
+        ("/bootsnap/cli.rb", "boule/bootsnap_cli.rb"),
     ];
 
     /// <summary>What a require does next.</summary>
