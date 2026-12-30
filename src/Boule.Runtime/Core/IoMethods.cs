@@ -44,6 +44,51 @@ public static partial class RT
             file.CheckWritable();
     }
 
+    /// <summary>For C: the number of the file (-1 if it is closed, -2 before initialize), the mode in CRuby's FMODE_x, the process of popen and the line.</summary>
+    internal static (int Number, int Mode, int Process, int Line) StateOf(Value v)
+    {
+        const int binary = 4,
+            sync = 8,
+            terminal = 0x10,
+            duplex = 0x20,
+            append = 0x40;
+        if (((IoObj)v.O).Stream == null)
+            return (-2, 0, 0, 0);
+        var file = FileOf(v);
+        // A popen for both is two files for C: see WriterOf
+        bool two = file.Duplex && file.Reads && file.Writes;
+        int mode = (file.Reads ? 1 : 0) | (file.Writes && !two ? 2 : 0) | (file.Binary ? binary : 0) | (file.Sync ? sync : 0);
+        if (file.Duplex || file.Child != 0 || file.IsWriter || CObject.K.TryGetValue("BasicSocket", out var socket) && v.O.Class.Is((RClass)socket.O))
+            mode |= duplex;
+        if ((file.Flags & Append) != 0)
+            mode |= append;
+        if (file.IsClosed)
+            return (-1, mode, 0, file.Line);
+        if (WithHandle(file, SystemCalls.IsTerminal))
+            mode |= terminal | duplex;
+        return (HandleOf(file).Number, mode, file.Child, file.Line);
+    }
+
+    /// <summary>For C: the file of an IO, if it has one of its own and not a standard stream.</summary>
+    internal static IoFile OwnFileOf(Value v) => IoOf(v).Stream as IoFile;
+
+    /// <summary>For C: the IO that writes, which is another one for a popen that also reads.</summary>
+    internal static Value WriterOf(Value v)
+    {
+        var file = OpenFileOf((IoObj)v.O);
+        if (!file.Duplex || !file.Reads || !file.Writes || file.Inner == file.Sink)
+            return v;
+        file.Flush(); // what Ruby has written comes first
+        if (file.WriterOfC == null)
+        {
+            var number = new Descriptor(HandleOf(file.Sink).Number, false);
+            file.WriterOfC = new(v.O.Class.Real(), new IoFile(new UnixStream(number, FileAccess.Write), file.Path) { AutoClose = false, Sync = true, Flags = WriteOnly, WritesFor = file, IsWriter = true });
+        }
+        return file.WriterOfC;
+    }
+
+    internal static Value PathOf(Value v) => ((IoObj)v.O).Stream is null || FileOf(v).Path is not { } path ? Nil : new RString(path) { Enc = FileOf(v).PathEncoding };
+
     static void Keep(Value v, IoFile file)
     {
         ((IoObj)v.O).Stream = file;

@@ -106,3 +106,33 @@ t { T.recursive_block(a) { :after_break } }
 b = [1, "two"]
 b << b << [b]
 t { [T.paired(a, b), T.paired(b, a), T.paired(a, [1, "two", a, 1]), T.paired([], []), T.paired([1], [2])] }
+
+# constants, without those of Object
+module Outer
+  A = 1
+  class Base
+    B = 2
+  end
+  class Inner < Base
+    C = 3
+    private_constant :C
+    def self.const_missing(name) = [:missing, name]
+  end
+  module Mixed
+    include Comparable
+    include Outer
+  end
+end
+[Outer::Base, Outer::Inner, Outer::Mixed, Object, BasicObject].each { |k| %i[A B C String Outer Nope].each { |n| t { T.const_from(k, n) } } }
+
+# finalizers
+v = Object.new
+block = proc { puts "finalizer" }
+t { T.finalizer(v, block) == [0, block] }
+t { T.finalizer(v, block).frozen? }
+t { ObjectSpace.define_finalizer(v, block).frozen? }
+t { T.finalizer(v, 1) }
+t { T.finalizer(1, block) }
+t { T.finalizer("a".freeze, block) }
+t { T.no_finalizer(v).equal?(v) }
+t { T.no_finalizer("a".freeze) }

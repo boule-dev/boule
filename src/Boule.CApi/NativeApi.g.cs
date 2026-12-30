@@ -32,6 +32,11 @@ static unsafe class NativeApi
         ["boule_fatal"] = (nint)(delegate* unmanaged<long, void>)&boule_fatal,
         ["boule_global"] = (nint)(delegate* unmanaged<int, long>)&boule_global,
         ["boule_id_kind"] = (nint)(delegate* unmanaged<long, int>)&boule_id_kind,
+        ["boule_io_memory"] = (nint)(delegate* unmanaged<long, long, long, long, long>)&boule_io_memory,
+        ["boule_io_path"] = (nint)(delegate* unmanaged<long, int, long>)&boule_io_path,
+        ["boule_io_settle"] = (nint)(delegate* unmanaged<long, void>)&boule_io_settle,
+        ["boule_io_state"] = (nint)(delegate* unmanaged<long, long, void>)&boule_io_state,
+        ["boule_io_writer"] = (nint)(delegate* unmanaged<long, long>)&boule_io_writer,
         ["boule_known_symbol"] = (nint)(delegate* unmanaged<long, long>)&boule_known_symbol,
         ["boule_leave"] = (nint)(delegate* unmanaged<void>)&boule_leave,
         ["boule_open_mode"] = (nint)(delegate* unmanaged<long, long, long, long>)&boule_open_mode,
@@ -350,8 +355,10 @@ static unsafe class NativeApi
         ["rb_yield_splat"] = (nint)(delegate* unmanaged<long, long>)&rb_yield_splat,
         ["rb_yield_values2"] = (nint)(delegate* unmanaged<int, long, long>)&rb_yield_values2,
         ["ruby_malloc_size_overflow"] = (nint)(delegate* unmanaged<long, long, void>)&ruby_malloc_size_overflow,
+        ["ruby_native_thread_p"] = (nint)(delegate* unmanaged<int>)&ruby_native_thread_p,
         ["ruby_stack_check"] = (nint)(delegate* unmanaged<int>)&ruby_stack_check,
         ["ruby_strdup"] = (nint)(delegate* unmanaged<long, long>)&ruby_strdup,
+        ["ruby_thread_has_gvl_p"] = (nint)(delegate* unmanaged<int>)&ruby_thread_has_gvl_p,
         ["ruby_vm_at_exit"] = (nint)(delegate* unmanaged<long, void>)&ruby_vm_at_exit,
         ["ruby_xcalloc"] = (nint)(delegate* unmanaged<long, long, long>)&ruby_xcalloc,
         ["ruby_xfree"] = (nint)(delegate* unmanaged<long, void>)&ruby_xfree,
@@ -526,6 +533,41 @@ static unsafe class NativeApi
     static int boule_id_kind(long a)
     {
         try { return Api.boule_id_kind(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_io_memory(long a, long b, long c, long d)
+    {
+        try { return Api.boule_io_memory(a, b, c, d); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_io_path(long a, int b)
+    {
+        try { return Api.boule_io_path(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static void boule_io_settle(long a)
+    {
+        try { Api.boule_io_settle(a); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static void boule_io_state(long a, long b)
+    {
+        try { Api.boule_io_state(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static long boule_io_writer(long a)
+    {
+        try { return Api.boule_io_writer(a); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -2756,6 +2798,13 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static int ruby_native_thread_p()
+    {
+        try { return Api.ruby_native_thread_p(); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static int ruby_stack_check()
     {
         try { return Api.ruby_stack_check(); }
@@ -2766,6 +2815,13 @@ static unsafe class NativeApi
     static long ruby_strdup(long a)
     {
         try { return Api.ruby_strdup(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int ruby_thread_has_gvl_p()
+    {
+        try { return Api.ruby_thread_has_gvl_p(); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 

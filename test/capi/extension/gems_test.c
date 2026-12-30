@@ -106,6 +106,14 @@ static VALUE same(VALUE a, VALUE b, int again)
 }
 static VALUE paired(VALUE self, VALUE a, VALUE b) { return same_part(a, b); }
 
+static VALUE const_from(VALUE self, VALUE k, VALUE name)
+{
+  VALUE known = rb_const_defined_from(k, SYM2ID(name)) ? Qtrue : Qfalse;
+  return rb_ary_new_from_args(2, known, rb_const_get_from(k, SYM2ID(name)));
+}
+static VALUE finalizer(VALUE self, VALUE v, VALUE block) { return rb_define_finalizer(v, block); }
+static VALUE no_finalizer(VALUE self, VALUE v) { return rb_undefine_finalizer(v); }
+
 void Init_gems_test(void)
 {
   VALUE t = rb_define_module("GemsTest");
@@ -115,4 +123,5 @@ void Init_gems_test(void)
   F(fix2uint, 1) F(numwords, 2) F(arity, 1) F(sequence, 1) F(digits, 0) F(bufwrite, 2) F(lock_thread, 0)
   F(recursive, 2) F(recursive_other, 1) F(recursive_block, 1) F(paired, 2)
   rb_define_const(t, "SHOWN", rb_exec_recursive(show, rb_ary_new_from_args(1, INT2FIX(1)), Qnil)); /* outside of a method */
+  F(const_from, 2) F(finalizer, 2) F(no_finalizer, 1)
 }

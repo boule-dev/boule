@@ -873,7 +873,9 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   function pointers. Extensions number their functions separately, so C# calls them through `boule_call_method` and the like of the same extension.
 - **`c/include`** comes before CRuby's headers and includes them. It replaces the macros that read `struct RString` and `struct RArray`. `RSTRING_PTR` is the place of
   the bytes in .NET, so C can write there. `RARRAY_CONST_PTR` is a copy that lives until the call returns, and is brought up to date each time that C asks for it in the
-  same call: what C writes there is lost. An `rb_io_t` is the IO itself, only good for passing on: C code that reads its fields does not compile, instead of reading what is not there.
+  same call: what C writes there is lost. In IL, an `rb_io_t` is the IO itself, only good for passing on: C code that reads its fields does not compile, instead of reading what is not there.
+  Such a gem becomes machine code, where `boule_file` fills in a struct with CRuby's fields each time that C asks for it (`GetOpenFile`, `RFILE`). What C writes there does not change the IO.
+  `rb_io_stdio_file` opens a `FILE` with a file number of its own, and the IO closes that with itself or before a reopen (`IoFile.OfC`). A `popen` for both directions is two IOs for C (`rb_io_get_write_io`).
 - **A function that can run Ruby code** does so in an `Outside`, which releases the lock and tells `Handles`. It converts VALUEs before and after, not in there, since
   another thread can be in C meanwhile.
 - **C without the lock** (`rb_nogvl`, `rb_thread_call_without_gvl`, `ApiThreads.cs`). The function runs in C between `boule_wait_begin` and `boule_wait_end`, so no frame of C# is around it. `Waiting` holds the
@@ -881,7 +883,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   `rb_thread_fd_select` and `rb_wait_for_single_fd` need none of this: they wait in C#, with the `Bell` of the thread among the files.
   `RUBY_UBF_IO` sends a signal every 10 ms until the call returns, as CRuby does. `rb_thread_check_ints` also lets others have the lock of the extensions: C code can loop with it for a long time.
 - **Extensions that are machine code** (`NativeExtension`) are for gems that need libraries of the system or C++: Rilica can use neither.
-  They are also for gems that ask for the number of a file (`rb_io_descriptor`) or give one to the API (`rb_wait_for_single_fd`, `rb_thread_fd_select`): the C library of IL counts its files
+  They are also for gems that ask for the number of a file (`rb_io_descriptor`, the fields of an `rb_io_t`) or give one to the API (`rb_wait_for_single_fd`, `rb_thread_fd_select`): the C library of IL counts its files
   itself, so `poll` there would watch another file or none.
   `link_extension.rb` refuses to link these to IL.
   And they are for gems that look for a library which the system has, even if they can do without: `mkmf.rb` stops then, or `puma` would be without SSL and nobody would notice.

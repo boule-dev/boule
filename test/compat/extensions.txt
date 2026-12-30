@@ -28,6 +28,11 @@ static Boule.CApi.Api.boule_encoding(System.Int32) : System.Int64
 static Boule.CApi.Api.boule_fatal(System.Int64) : System.Void
 static Boule.CApi.Api.boule_global(System.Int32) : System.Int64
 static Boule.CApi.Api.boule_id_kind(System.Int64) : System.Int32
+static Boule.CApi.Api.boule_io_memory(System.Int64, System.Int64, System.Int64, System.Int64) : System.Int64
+static Boule.CApi.Api.boule_io_path(System.Int64, System.Int32) : System.Int64
+static Boule.CApi.Api.boule_io_settle(System.Int64) : System.Void
+static Boule.CApi.Api.boule_io_state(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.boule_io_writer(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_known_symbol(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_leave() : System.Void
 static Boule.CApi.Api.boule_open_mode(System.Int64, System.Int64, System.Int64) : System.Int64
@@ -346,8 +351,10 @@ static Boule.CApi.Api.rb_yield(System.Int64) : System.Int64
 static Boule.CApi.Api.rb_yield_splat(System.Int64) : System.Int64
 static Boule.CApi.Api.rb_yield_values2(System.Int32, System.Int64) : System.Int64
 static Boule.CApi.Api.ruby_malloc_size_overflow(System.Int64, System.Int64) : System.Void
+static Boule.CApi.Api.ruby_native_thread_p() : System.Int32
 static Boule.CApi.Api.ruby_stack_check() : System.Int32
 static Boule.CApi.Api.ruby_strdup(System.Int64) : System.Int64
+static Boule.CApi.Api.ruby_thread_has_gvl_p() : System.Int32
 static Boule.CApi.Api.ruby_vm_at_exit(System.Int64) : System.Void
 static Boule.CApi.Api.ruby_xcalloc(System.Int64, System.Int64) : System.Int64
 static Boule.CApi.Api.ruby_xfree(System.Int64) : System.Void

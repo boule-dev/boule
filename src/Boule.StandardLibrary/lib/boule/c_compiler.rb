@@ -274,7 +274,7 @@ module Boule
 
     def flags
       resources = `#{clang} -print-resource-dir`.chomp.tr("\\", "/") # a shell must not take the \ of Windows for its own
-      ["--target=#{TARGET}", "-fno-pic", "-nostdinc", "-isystem", "#{resources}/include", "-isystem", "#{directory}/musl/include", "-I#{OWN}/include"]
+      ["--target=#{TARGET}", "-DBOULE_IL", "-fno-pic", "-nostdinc", "-isystem", "#{resources}/include", "-isystem", "#{directory}/musl/include", "-I#{OWN}/include"]
     end
 
     # A program that clang starts to link, for the `configure` of C libraries that gems bring along. Such a script only looks which functions there are,

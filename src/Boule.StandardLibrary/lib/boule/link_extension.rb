@@ -83,7 +83,7 @@ end
 objects.each { |f| abort("cannot link #{f}: it #{machine_code}") if File.file?(f) && !f.match?(/\.c\z/i) && content(f) == :machine_code }
 
 # The C library of IL numbers the files, pipes and sockets of a C program itself. The numbers of the system, which these functions give or take, mean something else there
-FILE_NUMBERS = /rb_(?:io_descriptor|wait_for_single_fd|thread_wait_fd|thread_fd_writable|thread_fd_close|thread_fd_select|fd_select)/n
+FILE_NUMBERS = /rb_(?:io_descriptor|io_stdio_file|wait_for_single_fd|thread_wait_fd|thread_fd_writable|thread_fd_close|thread_fd_select|fd_select)/n
 !program && objects.each do |f|
   name = File.binread(f)[FILE_NUMBERS] and abort("cannot link #{f}: #{name} is for the file numbers of the system, which only machine code can use")
 end

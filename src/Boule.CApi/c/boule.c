@@ -1111,20 +1111,101 @@ int rb_thread_fd_select(int files, rb_fdset_t *r, rb_fdset_t *w, rb_fdset_t *e, 
 }
 void rb_thread_fd_close(int file) {}
 
-/* An rb_io_t is the IO itself: see include/ruby/io.h */
 void boule_check_file(VALUE io, int reads, int writes);
+VALUE boule_io_path(VALUE io, int kept);
+VALUE boule_io_writer(VALUE io);
+VALUE rb_io_get_write_io(VALUE io)
+{
+  Check_Type(io, T_FILE);
+  boule_check_file(io, 0, 0);
+  return boule_io_writer(io);
+}
+#ifdef BOULE_IL /* an rb_io_t is the IO itself: see include/ruby/io.h */
+#define OBJECT_OF(file) ((VALUE)(file))
 struct boule_open_file *boule_open_file(VALUE io)
 {
   Check_Type(io, T_FILE);
   boule_check_file(io, 0, 0);
   return (struct boule_open_file *)io;
 }
-void (rb_io_check_closed)(struct rb_io *file) { boule_check_file((VALUE)file, 0, 0); }
-void (rb_io_check_readable)(struct rb_io *file) { boule_check_file((VALUE)file, 1, 0); }
-void (rb_io_check_char_readable)(struct rb_io *file) { boule_check_file((VALUE)file, 1, 0); }
-void (rb_io_check_byte_readable)(struct rb_io *file) { boule_check_file((VALUE)file, 1, 0); }
-void (rb_io_check_writable)(struct rb_io *file) { boule_check_file((VALUE)file, 0, 1); }
-void (rb_io_set_nonblock)(struct rb_io *file) { rb_funcall((VALUE)file, rb_intern("__nonblock="), 1, Qtrue); }
+#else
+#define OBJECT_OF(file) ((file)->self)
+struct boule_file { struct RFile object; struct rb_io io; };
+struct boule_file *boule_io_memory(VALUE io, long size, int *state, int (*close)(struct boule_file *, int));
+void boule_io_settle(VALUE io);
+
+/* A FILE has a file number of its own, as fclose closes that. The IO closes both, or only this one if it goes on with another file. This runs in any thread,
+   also in one that Ruby knows nothing about */
+static int close_file(struct boule_file *f, int goes_on)
+{
+  FILE *file = f->io.stdio_file;
+  f->io.stdio_file = NULL;
+  if (!goes_on) f->io.fd = -1;
+  if (!file) return 0;
+  return (file == stdin || file == stdout || file == stderr ? fflush(file) : fclose(file)) ? rb_errno() : 0;
+}
+
+/* It is there for as long as the IO, and has what is so now. Without a file number if that is closed */
+struct RFile *boule_file(VALUE io)
+{
+  int state[4]; /* the number of the file, the mode, the process and the line */
+  Check_Type(io, T_FILE);
+  struct boule_file *f = boule_io_memory(io, sizeof *f, state, close_file);
+  f->object.basic.flags = T_FILE;
+  *(VALUE *)&f->object.basic.klass = rb_obj_class(io);
+  f->object.fptr = state[0] == -2 ? NULL : &f->io; /* before initialize */
+  f->io.self = io;
+  f->io.fd = state[0];
+  f->io.mode = state[1];
+  f->io.pid = state[2];
+  f->io.lineno = state[3];
+  f->io.pathv = boule_io_path(io, 1);
+  f->io.timeout = state[0] < 0 ? Qnil : rb_io_timeout(io);
+  return &f->object;
+}
+struct rb_io *boule_open_file(VALUE io)
+{
+  Check_Type(io, T_FILE);
+  boule_check_file(io, 0, 0);
+  return boule_file(io)->fptr;
+}
+
+FILE *rb_io_stdio_file(struct rb_io *file)
+{
+  boule_io_settle(file->self); /* what Ruby has not written yet comes first, and what it has read ahead is still to be read */
+  if (file->stdio_file) return file->stdio_file;
+  if (file->fd >= 0 && file->fd <= 2) return file->stdio_file = file->fd == 0 ? stdin : file->fd == 1 ? stdout : stderr;
+  int reads = file->mode & FMODE_READABLE, writes = file->mode & FMODE_WRITABLE, number = fcntl(file->fd, F_DUPFD_CLOEXEC, 3);
+  FILE *f = number < 0 ? NULL : fdopen(number, !writes ? "r" : reads ? "r+" : file->mode & FMODE_APPEND ? "a" : "w");
+  if (!f) {
+    int error = rb_errno();
+    if (number >= 0) close(number);
+    rb_syserr_fail(error, NULL);
+  }
+  return file->stdio_file = f;
+}
+#endif
+
+void boule_io_state(VALUE io, int *state);
+int rb_io_mode(VALUE io)
+{
+  int state[4];
+  Check_Type(io, T_FILE);
+  boule_check_file(io, 0, 0);
+  boule_io_state(io, state);
+  return state[1];
+}
+VALUE rb_io_path(VALUE io)
+{
+  Check_Type(io, T_FILE);
+  return boule_io_path(io, 0);
+}
+void (rb_io_check_closed)(struct rb_io *file) { boule_check_file(OBJECT_OF(file), 0, 0); }
+void (rb_io_check_readable)(struct rb_io *file) { boule_check_file(OBJECT_OF(file), 1, 0); }
+void (rb_io_check_char_readable)(struct rb_io *file) { boule_check_file(OBJECT_OF(file), 1, 0); }
+void (rb_io_check_byte_readable)(struct rb_io *file) { boule_check_file(OBJECT_OF(file), 1, 0); }
+void (rb_io_check_writable)(struct rb_io *file) { boule_check_file(OBJECT_OF(file), 0, 1); }
+void (rb_io_set_nonblock)(struct rb_io *file) { rb_funcall(OBJECT_OF(file), rb_intern("__nonblock="), 1, Qtrue); }
 
 /* Waits if that is what the number of the error says */
 VALUE rb_io_maybe_wait(int error, VALUE io, VALUE events, VALUE timeout)
@@ -1684,6 +1765,59 @@ VALUE rb_exec_recursive_paired(VALUE (*f)(VALUE, VALUE, int), VALUE object, VALU
 {
   return exec_recursive(f, object, rb_obj_id(paired), argument);
 }
+
+/* Unlike rb_const_get, this does not look in Object for others than Object */
+static VALUE owner_of_const(VALUE k, ID name)
+{
+  VALUE all = rb_mod_ancestors(k);
+  for (long i = 0; i < RARRAY_LEN(all); i++) {
+    VALUE m = rb_ary_entry(all, i);
+    if (m == rb_cObject && k != rb_cObject) break;
+    if (rb_const_defined_at(m, name)) return m;
+  }
+  return Qfalse;
+}
+int rb_const_defined_from(VALUE k, ID name) { return owner_of_const(k, name) != Qfalse; }
+VALUE rb_const_get_from(VALUE k, ID name)
+{
+  VALUE owner = owner_of_const(k, name);
+  return owner ? rb_const_get_at(owner, name) : CALL(k, "const_missing", 1, ID2SYM(name));
+}
+
+static VALUE object_space(void) { return rb_path2class("ObjectSpace"); }
+VALUE rb_define_finalizer(VALUE v, VALUE block) { return CALL(object_space(), "define_finalizer", 2, v, block); }
+VALUE rb_undefine_finalizer(VALUE v) { return CALL(object_space(), "undefine_finalizer", 1, v); }
+
+/* Files that programs started later do not get, except for those with the numbers 0 to 2 */
+static int fix_cloexec(int file)
+{
+  int flags = file < 0 ? -1 : fcntl(file, F_GETFD);
+  if (flags >= 0) fcntl(file, F_SETFD, file <= 2 ? flags & ~FD_CLOEXEC : flags | FD_CLOEXEC);
+  return file;
+}
+void rb_fd_fix_cloexec(int file) { fix_cloexec(file); }
+int rb_cloexec_open(const char *path, int flags, mode_t mode) { return fix_cloexec(open(path, flags | O_CLOEXEC, mode)); }
+int rb_cloexec_fcntl_dupfd(int file, int from) { return fix_cloexec(fcntl(file, F_DUPFD_CLOEXEC, from)); }
+int rb_cloexec_dup(int file) { return rb_cloexec_fcntl_dupfd(file, 3); }
+int rb_cloexec_dup2(int file, int to)
+{
+#ifdef __linux__
+  if (file != to && to > 2) return dup3(file, to, O_CLOEXEC);
+#endif
+  return fix_cloexec(file == to ? to : dup2(file, to));
+}
+int rb_cloexec_pipe(int files[2])
+{
+#ifdef __linux__
+  return pipe2(files, O_CLOEXEC | O_NONBLOCK);
+#else
+  if (pipe(files) < 0) return -1;
+  for (int i = 0; i < 2; i++) fcntl(fix_cloexec(files[i]), F_SETFL, fcntl(files[i], F_GETFL) | O_NONBLOCK);
+  return 0;
+#endif
+}
+int rb_pipe(int *files) { return rb_cloexec_pipe(files); }
+int rb_reserved_fd_p(int file) { return 0; } /* .NET does not say which ones it uses */
 
 const char ruby_hexdigits[] = "0123456789abcdef0123456789ABCDEF";
 #define NOT8 -1, -1, -1, -1, -1, -1, -1, -1

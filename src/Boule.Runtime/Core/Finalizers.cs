@@ -94,7 +94,7 @@ public static partial class RT
             var call = a.Length > 1 ? a[1] : b ?? throw Err(CArgumentError, "tried to create Proc object without a block");
             if (!Responds(call, "call"))
                 throw Err(CArgumentError, $"wrong type argument {ClassOf(call).Name} (should be callable)");
-            return new RArray([0, Finalizers.Add(Watched(a[0]), call)]);
+            return new RArray([0, Finalizers.Add(Watched(a[0]), call)]) { Frozen = true };
         });
         DA(space, "undefine_finalizer", 1, 1, (s, b, a) =>
         {

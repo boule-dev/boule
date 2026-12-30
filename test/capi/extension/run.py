@@ -47,7 +47,7 @@ def compile_for_boule(name, sources, output, options=(), exports=EXPORTS):
         for i, source in enumerate([C / "boule.c", *sources]):
             parts.append(f"{t}/{i}.bc")
             # C sees 64-bit Linux whatever this machine is. Boule's headers come before those of Ruby, which they include
-            run("clang", "--target=aarch64-unknown-linux-musl", "-O2", "-fno-pic", "-w", "-nostdinc", "-isystem", run("clang", "-print-resource-dir") + "/include",
+            run("clang", "--target=aarch64-unknown-linux-musl", "-O2", "-DBOULE_IL", "-fno-pic", "-w", "-nostdinc", "-isystem", run("clang", "-print-resource-dir") + "/include",
                 "-isystem", musl / "include", f"-I{C}/include", *headers(), *options, "-c", "-emit-llvm", source, "-o", parts[-1])
         references = [BUILT / "Boule.CApi.dll", BUILT / "Boule.Runtime.dll", calls / "Rilica.LinuxSyscalls.dll"]
         run("dotnet", cli, "compile", *parts, musl / "lib/crt1-reactor.o", musl / "lib/libc.a", "--lto", "--address-model", "host",
@@ -88,7 +88,7 @@ def main():
         failed = False
         # gc_errors_test has a run of its own below, without CRuby
         sources = {source.stem: source for source in sorted(HERE.glob("*_test.c*")) if source.stem != "gc_errors_test"}
-        only_native = {"cxx_test", "signals_test"}  # IL has a C library of its own, which gets no signals
+        only_native = {"cxx_test", "files_test", "signals_test"}  # IL has a C library of its own, which gets no signals and has other numbers for files
         for test, source in sources.items():
             run("c++" if source.suffix == ".cc" else "cc", *FOR_CRUBY, *headers(), source, "-o", t / f"ruby/{test}{SUFFIX}")
             compile_native(test, [source], t / "native")
