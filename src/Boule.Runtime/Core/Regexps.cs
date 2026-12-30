@@ -17,14 +17,45 @@ readonly struct RxText
     public readonly byte[] B;
     public readonly int L;
     readonly bool ascii;
-    readonly int[] places; // for each byte of B where its character is in the original text; null if B is that text
+    readonly Places places; // null if B is the original text
 
-    RxText(byte[] b, int l, bool ascii, int[] places = null)
+    RxText(byte[] b, int l, bool ascii, Places places = null)
     {
         this.ascii = ascii;
         B = b;
         L = l;
         this.places = places;
+    }
+
+    /// <param name="original">For each byte of B, and for its end, where its character is in the original text</param>
+    sealed class Places(int[] original, int length, int originalLength)
+    {
+        int[] starts;
+
+        public int InOriginal(int place) => original[place];
+
+        /// <summary>The first place in B that is not before this one of the original text.</summary>
+        public int Of(int place)
+        {
+            if (place <= 0)
+                return 0; // most matches in a text that is new each time ask for nothing else
+            if (place > originalLength)
+                return length + 1;
+            return (starts ??= Starts())[place]; // two threads would make the same
+        }
+
+        int[] Starts()
+        {
+            var all = new int[originalLength + 1];
+            int i = length;
+            for (int place = originalLength; place > 0; place--)
+            {
+                while (original[i - 1] >= place)
+                    i--;
+                all[place] = i;
+            }
+            return all;
+        }
     }
 
     public static RxText Of(RString s)
@@ -78,7 +109,7 @@ readonly struct RxText
             i += n;
         }
         places[end] = s.L;
-        return new(b, end, false, places);
+        return new(b, end, false, new(places, end, s.L));
     }
 
     static int Put(int c, Span<byte> to) => new Rune(c).EncodeToUtf8(to);
@@ -130,31 +161,22 @@ readonly struct RxText
     {
         if (places == null)
             return x.Match(B, L, from, ascii);
-        return Original(x, x.Match(B, L, Place(from)));
+        return Original(x, x.Match(B, L, places.Of(from)));
     }
 
     /// <param name="from">Where the search has started</param>
     public int[] MatchAt(Rx x, int at, int origin, int from) =>
-        places == null ? x.MatchAt(B, L, at, origin, from) : Original(x, x.MatchAt(B, L, Place(at), Place(origin), Place(from)));
+        places == null ? x.MatchAt(B, L, at, origin, from) : Original(x, x.MatchAt(B, L, places.Of(at), places.Of(origin), places.Of(from)));
 
     /// <summary>Like Match, but what is before that position does not belong to the text.</summary>
-    public int[] MatchRest(Rx x, int from) => Original(x, x.MatchRest(B, L, places == null ? from : Place(from)));
-
-    int Place(int place)
-    {
-        int i = Array.BinarySearch(places, 0, L + 1, place);
-        i = i < 0 ? ~i : i;
-        while (i > 0 && places[i - 1] == place)
-            i--;
-        return i;
-    }
+    public int[] MatchRest(Rx x, int from) => Original(x, x.MatchRest(B, L, places == null ? from : places.Of(from)));
 
     int[] Original(Rx x, int[] g)
     {
         if (g != null && places != null)
             for (int i = 0; i < 2 * (x.NG + 1); i++)
                 if (g[i] >= 0)
-                    g[i] = places[g[i]];
+                    g[i] = places.InOriginal(g[i]);
         return g;
     }
 }
