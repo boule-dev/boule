@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- the package Boule.Templates: projects that `dotnet new` makes -->
+  <PropertyGroup>
+    <PackageId>Boule.Templates</PackageId>
+    <PackageType>Template</PackageType>
+    <Title>Boule project templates</Title>
+    <Description>Ruby projects for `dotnet new`: a program, and a library for C#, F# and Visual Basic.</Description>
+    <PackageTags>$(PackageTags);dotnet-new;templates</PackageTags>
+    <IncludeBuildOutput>false</IncludeBuildOutput>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <SuppressDependenciesWhenPacking>true</SuppressDependenciesWhenPacking>
+    <!-- files that start with a dot, such as .template.config -->
+    <NoDefaultExcludes>true</NoDefaultExcludes>
+    <NoWarn>$(NoWarn);NU5128</NoWarn>
+    <Templates>$(MSBuildThisFileDirectory)content/</Templates>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageIcon>icon.png</PackageIcon>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectTemplate Include="$(Templates)**/*.rbproj" />
+    <None Include="$(Templates)**/*" Exclude="@(ProjectTemplate)" Pack="true" PackagePath="content" />
+    <None Include="README.md;../../../assets/icon.png" Pack="true" PackagePath="" />
+  </ItemGroup>
+  <!-- new projects name the Boule.Sdk of the same version as this package -->
+  <Target Name="WriteProjects" BeforeTargets="_GetPackageFiles">
+    <ItemGroup>
+      <ProjectTemplate>
+        <Text>$([System.IO.File]::ReadAllText('%(FullPath)').Replace('BOULE_VERSION', '$(PackageVersion)'))</Text>
+        <Written>$(MSBuildThisFileDirectory)obj/content/%(RecursiveDir)%(Filename)%(Extension)</Written>
+      </ProjectTemplate>
+    </ItemGroup>
+    <WriteLinesToFile File="%(ProjectTemplate.Written)" Lines="%(ProjectTemplate.Text)" Overwrite="true" />
+    <ItemGroup>
+      <None Include="@(ProjectTemplate->'%(Written)')" Pack="true" PackagePath="content/%(RecursiveDir)" />
+    </ItemGroup>
+  </Target>
+</Project>

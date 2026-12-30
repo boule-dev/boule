@@ -112,8 +112,17 @@ string s = Greeter.Greet("Bob");
 bool open = Greeter.Open(8) || Greeter.Open();
 ```
 
-The packages `Boule` and `Boule.Sdk` come from nuget.org. To use your own build of them, `eng/pack.sh` makes them in `artifacts/packages`, for the platform of the machine;
-add that directory as a package source in a `nuget.config`. `dotnet build`, `dotnet pack` and `dotnet sln add` work as usual.
+`dotnet new` makes such projects with the package `Boule.Templates` (from 0.1.0-preview.2 on):
+
+```sh
+dotnet new install Boule.Templates
+dotnet new boule-classlib -o Greeter    # a library, with a module of the same name
+dotnet add App reference Greeter        # C# project App can call it
+dotnet new boule-console -o Report      # a program, see below
+```
+
+`dotnet build`, `dotnet pack` and `dotnet sln add` (that from 0.1.0-preview.2 on) work as usual. These packages come from nuget.org. To use your own build of them, `eng/pack.sh` makes
+them in `artifacts/packages`, for the platform of the machine; add that directory as a package source in a `nuget.config`.
 
 ### Programs
 

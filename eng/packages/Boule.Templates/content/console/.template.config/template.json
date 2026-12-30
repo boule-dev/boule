@@ -1,0 +1,82 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "Boule contributors",
+  "classifications": [
+    "Common",
+    "Console",
+    "Ruby"
+  ],
+  "name": "Ruby Console App (Boule)",
+  "description": "A Ruby program that runs on .NET",
+  "groupIdentity": "Boule.Templates.Console",
+  "identity": "Boule.Templates.Console.Ruby",
+  "shortName": "boule-console",
+  "tags": {
+    "language": "Ruby",
+    "type": "project"
+  },
+  "sourceName": "Company.Ruby-Program1",
+  "defaultName": "RubyProgram1",
+  "preferNameDirectory": true,
+  "forms": {
+    "xml": {
+      "identifier": "xmlEncode"
+    }
+  },
+  "symbols": {
+    "HostIdentifier": {
+      "type": "bind",
+      "binding": "host:HostIdentifier"
+    },
+    "skipRestore": {
+      "type": "parameter",
+      "datatype": "bool",
+      "description": "If specified, skips the automatic restore of the project on create.",
+      "defaultValue": "false",
+      "displayName": "Skip restore"
+    },
+    "launcher": {
+      "type": "derived",
+      "valueSource": "name",
+      "valueTransform": "xml",
+      "replaces": "RubyLauncher1"
+    }
+  },
+  "primaryOutputs": [
+    {
+      "path": "Company.Ruby-Program1.rbproj"
+    },
+    {
+      "condition": "(HostIdentifier != \"dotnetcli\" && HostIdentifier != \"dotnetcli-preview\")",
+      "path": "main.rb"
+    }
+  ],
+  "postActions": [
+    {
+      "id": "restore",
+      "condition": "(!skipRestore)",
+      "description": "Restore NuGet packages required by this project.",
+      "manualInstructions": [
+        {
+          "text": "Run 'dotnet restore'"
+        }
+      ],
+      "actionId": "210D431B-A78B-4D2F-B762-4ED3E3EA9025",
+      "args": {
+        "files": "0"
+      },
+      "continueOnError": true
+    },
+    {
+      "id": "open-file",
+      "condition": "(HostIdentifier != \"dotnetcli\" && HostIdentifier != \"dotnetcli-preview\")",
+      "description": "Opens main.rb in the editor",
+      "manualInstructions": [],
+      "actionId": "84C0DA21-51C8-4541-9940-6CA19AF04EE6",
+      "args": {
+        "files": "1"
+      },
+      "continueOnError": true
+    }
+  ]
+}

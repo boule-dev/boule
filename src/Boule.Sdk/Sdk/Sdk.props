@@ -4,6 +4,8 @@
   <PropertyGroup>
     <Language>Ruby</Language>
     <DefaultLanguageSourceExtension>.rb</DefaultLanguageSourceExtension>
+    <!-- what `dotnet sln add` asks for: a project of no particular language. MSBuild itself does not need it -->
+    <DefaultProjectTypeGuid Condition="'$(DefaultProjectTypeGuid)' == ''">{13B669BE-BB05-4DDF-9536-439F39A36129}</DefaultProjectTypeGuid>
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <EnableDefaultRubyItems Condition="'$(EnableDefaultRubyItems)' == ''">true</EnableDefaultRubyItems>
     <EmbedRubySource Condition="'$(EmbedRubySource)' == ''">true</EmbedRubySource>

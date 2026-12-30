@@ -2,6 +2,8 @@
 
 Builds Ruby projects (`.rbproj`) into .NET libraries and programs. **This is a preview.** DLLs made from Ruby may have to be built again for a later version.
 
+`dotnet new` makes such projects with the package `Boule.Templates`.
+
 ```xml
 <!-- Greeter/Greeter.rbproj -->
 <Project Sdk="Boule.Sdk/0.1.0-preview.1">

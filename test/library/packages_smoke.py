@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """A small test of the packages in artifacts/packages that runs on every system, also on Windows, where packages.py does not:
-the command is installed, runs programs and installs gems, and C# uses Ruby through the packages Boule and Boule.Sdk."""
+the command is installed, runs programs and installs gems, C# uses Ruby through the packages Boule and Boule.Sdk, and `dotnet new` makes projects."""
 import os
 import pathlib
 import re
@@ -100,5 +100,26 @@ with tempfile.TemporaryDirectory(prefix="boule-smoke-", ignore_cleanup_errors=Tr
         failed += 1
         print("FAIL there is no boule in", [f.name for f in (root / "bin").glob("*")])
     check("C# uses a Ruby project and RubyEngine", "Hello, Ada 55\n", "dotnet", "run", "--project", "app")
+
+    # the templates of this user stay as they are
+    new = "dotnet", "new", "--debug:custom-hive", root / "templates"
+    check("dotnet new has the templates", re.compile("boule-classlib.*boule-console", re.S), *new, "install", f"Boule.Templates@{VERSION}")
+    check("  a program", re.compile("Restore succeeded"), *new, "boule-console", "-o", "my-tool")
+    check("  runs", "Hello, World!\n", "dotnet", "run", "--project", "my-tool")
+    check("  with an argument", "Hello, Ada!\n", "dotnet", "run", "--no-build", "--project", "my-tool", "--", "Ada")
+    launcher = root / "my-tool/bin/Debug/net11.0" / ("my-tool.exe" if os.name == "nt" else "my-tool")
+    if launcher.exists():
+        check("  and has the name of the project", "Hello, Ada!\n", launcher, "Ada")
+    else:
+        failed += 1
+        print("FAIL there is no", launcher)
+    check("  a library", re.compile("Restore succeeded"), *new, "boule-classlib", "-o", "my-names")
+    check("  and a C# program", re.compile("Restore succeeded"), *new, "console", "-o", "user")
+    check("  that references it", re.compile("added to the project"), "dotnet", "add", "user", "reference", "my-names")
+    (root / "user/Program.cs").write_text('Console.WriteLine(MyNames.Greet("Ada"));\n')
+    check("  and uses it", "Hello, Ada!\n", "dotnet", "run", "--project", "user")
+    check("  in a solution", re.compile("created successfully"), *new, "sln", "-n", "all")
+    check("  with both", re.compile("my-names.rbproj` added to the solution"), "dotnet", "sln", "add", "user", "my-names")
+    check("  which builds", re.compile("Build succeeded"), "dotnet", "build")
 
 sys.exit(1 if failed else 0)
