@@ -196,10 +196,7 @@ sealed class NetStream : UnixStream
     public static int NumberOf(SocketError error) =>
         OperatingSystem.IsMacOS() ? NumberOnMac(error)
         : !OperatingSystem.IsWindows() ? NumberOnLinux(error)
-        : error == SocketError.WouldBlock ? SystemCalls.Again
-        // .NET has its numbers from there, and 10004 to 10024 are the same as 4 to 24
-        : (int)error is > 10000 and <= 10024 and var number ? number - 10000
-        : (int)error;
+        : WindowsCalls.FromSocketError((int)error); // .NET has its numbers from there
 
     static int NumberOnMac(SocketError error) =>
         error switch

@@ -142,10 +142,31 @@ static unsafe class WindowsCalls
     [DllImport("ucrtbase")]
     static extern int strerror_s(byte* text, nuint room, int error);
 
+    /// <summary>EWOULDBLOCK</summary>
+    internal const int WouldBlock = 140;
+
+    /// <summary>What Windows calls the errors of sockets, for each that the C library has a number for: from EADDRINUSE to EWOULDBLOCK.</summary>
+    static readonly Dictionary<int, int> socketErrors = new()
+    {
+        [100] = 10048, [101] = 10049, [102] = 10047, [103] = 10037, [106] = 10053, [107] = 10061, [108] = 10054, [109] = 10039, [110] = 10065, [112] = 10036, [113] = 10056, [114] = 10062,
+        [115] = 10040, [116] = 10050, [117] = 10052, [118] = 10051, [119] = 10055, [123] = 10042, [126] = 10057, [128] = 10038, [130] = 10045, [135] = 10043, [136] = 10041, [138] = 10060,
+        [WouldBlock] = 10035,
+    };
+    static readonly Dictionary<int, int> fromSocketErrors = socketErrors.ToDictionary(e => e.Value, e => e.Key);
+
+    /// <summary>The number that the C library has for an error of Windows' sockets.</summary>
+    internal static int FromSocketError(int error) =>
+        error == (int)SocketError.WouldBlock ? SystemCalls.Again
+        : fromSocketErrors.TryGetValue(error, out int number) ? number
+        : error is > 10000 and <= 10024 ? error - 10000 // these are the same as 4 to 24
+        : error;
+
     public static string Message(int error)
     {
-        const int firstOfSystem = 10000, // those of sockets
+        const int firstOfSystem = 10000,
             room = 256;
+        if (socketErrors.TryGetValue(error, out int known))
+            error = known;
         if (error >= firstOfSystem)
             return Marshal.GetPInvokeErrorMessage(error);
         var text = stackalloc byte[room];
@@ -166,11 +187,30 @@ static unsafe class WindowsCalls
     public static bool IsPipe(int file) => KindOf(file) == Pipes;
 
     /// <summary>For Poll: a socket that has no descriptor. Those are never negative, and a number like the handle's own would be that of another file.</summary>
-    public static int WithoutDescriptor(Socket socket) => ~(int)socket.Handle;
+    public static int WithoutDescriptor(Socket socket) => WithoutDescriptor(socket.Handle);
+
+    public static int WithoutDescriptor(nint socket) => ~(int)socket;
+
+    /// <summary>The same for something that may be a pipe. The system leaves the last two bits of handles to programs.</summary>
+    public static int WithoutDescriptor(nint handle, bool isSocket) => ~((int)handle | (isSocket ? 0 : 1));
+
+    public static nint HandleWithoutDescriptor(int file) => ~file & ~1;
+
+    public static bool IsSocket(nint handle)
+    {
+        const int level = 0xffff, // SOL_SOCKET
+            kind = 0x1008; // SO_TYPE
+        int value,
+            size = sizeof(int);
+        return getsockopt(handle, level, kind, &value, &size) == 0;
+    }
+
+    [DllImport("ws2_32")]
+    static extern int getsockopt(nint socket, int level, int name, void* value, int* size);
 
     /// <summary>The socket for one of the numbers that Poll takes, or -1 if it is something else.</summary>
     static nint SocketHandleOf(int file) =>
-        file < Nothing ? ~file
+        file < Nothing ? (~file & 1) == 0 ? ~file : Nothing
         : SocketOf(file) is { } socket ? socket.Handle
         : Nothing;
 
@@ -540,7 +580,7 @@ static unsafe class WindowsCalls
     static short Look(in UnixStream.Waiting file)
     {
         const short invalid = 0x20; // POLLNVAL
-        nint handle = HandleOf(file.File);
+        nint handle = file.File < Nothing ? HandleWithoutDescriptor(file.File) : HandleOf(file.File);
         if (handle == -1)
             return invalid;
         short wanted = (short)(file.Events & (UnixStream.Readable | UnixStream.Writable));
@@ -549,13 +589,13 @@ static unsafe class WindowsCalls
             bool there = GetFileType(handle) switch
             {
                 Pipes => CanRead(handle),
-                Characters when !IsNull(file.File) => WindowsConsole.CanRead(handle),
+                Characters when file.File < 0 || !IsNull(file.File) => WindowsConsole.CanRead(handle),
                 _ => true,
             };
             if (!there)
                 wanted &= ~UnixStream.Readable;
         }
-        if ((wanted & UnixStream.Writable) != 0 && IsFull(file.File, handle))
+        if ((wanted & UnixStream.Writable) != 0 && file.File >= 0 && IsFull(file.File, handle))
             wanted &= ~UnixStream.Writable;
         return wanted;
     }
@@ -598,8 +638,8 @@ static unsafe class WindowsCalls
     [DllImport("ws2_32")]
     static extern int select(int ignored, SocketSet* reads, SocketSet* writes, SocketSet* failed, TimeSpanOfC* time);
 
-    /// <summary>Whether connecting has failed. Before version 2004 of Windows 10, WSAPoll says nothing about that.</summary>
-    static bool HasFailed(nint socket)
+    /// <summary>Whether connecting has failed, or there is urgent data. Before version 2004 of Windows 10, WSAPoll says nothing about the former, and it never tells which data is urgent.</summary>
+    static bool IsSpecial(nint socket)
     {
         var set = new SocketSet { Count = 1, First = socket };
         var now = default(TimeSpanOfC);
@@ -634,11 +674,14 @@ static unsafe class WindowsCalls
                 if (next == count || SocketHandleOf(file.File) == Nothing)
                     continue;
                 short seen = asked[next++].Seen;
-                if (seen == 0 && (file.Events & (UnixStream.Writable | UnixStream.Urgent)) != 0 && HasFailed(asked[next - 1].Socket))
+                bool urgent = (file.Events & UnixStream.Urgent) != 0,
+                    special = (urgent || seen == 0 && (file.Events & UnixStream.Writable) != 0) && IsSpecial(asked[next - 1].Socket);
+                if (special && seen == 0)
                     seen = failed | writable;
                 file.Seen = (short)(
                     ((seen & readable) != 0 ? UnixStream.Readable : 0)
                     | ((seen & writable) != 0 ? UnixStream.Writable : 0)
+                    | (special && urgent ? UnixStream.Urgent : 0)
                     | ((seen & failed) != 0 ? 8 : 0)
                     | ((seen & hungUp) != 0 ? 0x10 : 0)
                     | ((seen & invalid) != 0 ? 0x20 : 0)

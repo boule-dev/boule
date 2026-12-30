@@ -183,6 +183,7 @@ public sealed class REnc : RObject
     public static REnc Find(string name) =>
         byName.TryGetValue(name, out var e) ? e
         : name.Equals("locale", StringComparison.OrdinalIgnoreCase) ? RT.LocaleEncoding
+        : name.Equals("filesystem", StringComparison.OrdinalIgnoreCase) && OperatingSystem.IsWindows() ? Utf8
         : name.Equals("external", StringComparison.OrdinalIgnoreCase) || name.Equals("filesystem", StringComparison.OrdinalIgnoreCase)
             ? RT.DefaultExternal
         : name.Equals("internal", StringComparison.OrdinalIgnoreCase) ? RT.DefaultInternal
