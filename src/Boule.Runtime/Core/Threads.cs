@@ -1323,7 +1323,7 @@ public static partial class RT
         DA(c, "[]=", 2, 2, (s, b, a) =>
         {
             if (s.O.Frozen)
-                throw Err(CFrozenError, "can't modify frozen thread locals");
+                throw FrozenErr(s, "can't modify frozen thread locals");
             Assign(locals(s), a);
             return a[1];
         });
@@ -1335,7 +1335,7 @@ public static partial class RT
         DA(c, "thread_variable_set", 2, 2, (s, b, a) =>
         {
             if (s.O.Frozen)
-                throw Err(CFrozenError, "can't modify frozen thread locals");
+                throw FrozenErr(s, "can't modify frozen thread locals");
             Assign(((ThreadObj)s.O).Variables, a);
             return a[1];
         });

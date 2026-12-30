@@ -851,7 +851,7 @@ public static partial class RT
         NetMethod.Guard(() => n = NetL(s).Count);
         long at = i < 0 ? i + n : i;
         if (at < 0)
-            throw Err(CIndexError, $"index {i} too small for array; minimum: -{n}");
+            throw Err(CIndexError, $"index {i} too small for array; minimum: {-n}");
         if (at > n && type.Item.IsValueType && Nullable.GetUnderlyingType(type.Item) == null)
             throw Err(
                 CIndexError,

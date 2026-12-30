@@ -764,7 +764,7 @@ public sealed class RArray : RShared
         {
             i += count;
             if (i < 0)
-                throw RT.Err(RT.CIndexError, $"index {i - count} too small for array; minimum: -{count}");
+                throw RT.Err(RT.CIndexError, $"index {i - count} too small for array; minimum: {-count}");
         }
         if (i >= count)
         {
@@ -907,7 +907,7 @@ public sealed class RArray : RShared
         using (Hold())
         {
             if (i < -count)
-                throw RT.Err(RT.CIndexError, $"index {i} too small for array; minimum: -{count}");
+                throw RT.Err(RT.CIndexError, $"index {i} too small for array; minimum: {-count}");
             SpliceNow(i < 0 ? i + count : i, n, by);
         }
     }

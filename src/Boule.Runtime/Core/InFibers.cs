@@ -633,8 +633,9 @@ public static partial class RT
         {
             var all = Ar(s);
             var m = all.Get(0);
+            long want = a[0].N;
             for (int i = 1; all.TryGet(i, out var v); i++)
-                if (Math.Sign(await CompareAsync(v, m)) == a[0].N)
+                if (want is 1 or -1 ? Math.Sign(await CompareAsync(v, m)) == want : Math.Sign(await CompareAsync(m, v)) == want / -2)
                     m = v;
             return m;
         };

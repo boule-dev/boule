@@ -1156,7 +1156,7 @@ class Array
     end
     r
   end
-  def minmax(&b); b ? [min(&b), max(&b)] : (a = __settled; [a.__minmax(-1), a.__minmax(1)]); end
+  def minmax(&b); b ? [min(&b), max(&b)] : (a = __settled; high = a.__minmax(2); [a.__minmax(-2), high]); end
   def sum(init = 0); block_given? ? map { |x| yield x }.__sum(init) : __sum(init); end
   Primitive.for_caller self, def any?(p = (none = true; nil))
     Primitive.warn "given block not used" if !none && block_given? && !empty?

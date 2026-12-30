@@ -192,3 +192,88 @@ Dir.mktmpdir do |folder|
 end
 p SyntaxSuggest::VERSION, SyntaxError.ancestors[1].class, defined?(SyntaxSuggest::DEFAULT_VALUE)
 p SyntaxSuggest.valid?("def a; end"), SyntaxSuggest.invalid?("def a")
+### conversions_that_give_nil
+class N
+  def to_str = nil
+  def to_ary = nil
+  def to_hash = nil
+  def to_io = nil
+end
+n = N.new
+def t
+  yield
+rescue => e
+  puts "#{e.class}: #{e.message}"
+end
+t { "a" + n }
+t { [1].concat(n) }
+t { {}.merge(n) }
+t { p(**n) }
+t { File.read(n) }
+t { IO.select([n]) }
+t { p "a" == n, [n].flatten.size, Array(n).size }
+### messages_of_minmax
+def t
+  yield
+rescue => e
+  puts "#{e.class}: #{e.message}"
+end
+[[3, nil], [nil, 3], ["a", 1], [2**70, nil], [:a, :b, nil]].each do |list|
+  t { list.minmax }
+  a, b = list
+  t { [a, b].max }
+  t { [a, b].min }
+  t { list.each.max }
+  t { list.each.min }
+end
+p [2, 1, 3].max, [2, 1, 3].min, [2, 1, 3].minmax, [2, 1, 3].each.max, [2, 1, 3].each.min, { b: 1, a: 2 }.max, { b: 1, a: 2 }.min
+class L
+  attr_reader :n
+  def initialize(n) = @n = n
+  def <=>(other) = n <=> other.n
+end
+list = [2, 1, 3, 1, 3].map { L.new(_1) }
+list.minmax
+p list.index(list.each.max), list.index(list.each.min)
+Fiber.new { p list.minmax.map { |x| list.index(x) }, list.index(list.each.max) }.resume
+### small_error_messages
+def t
+  yield
+rescue => e
+  puts "#{e.class}: #{e.message}"
+end
+t { [][-1] = 1 }
+t { [][-1, 1] = 1 }
+t { [1][-2] = 1 }
+class I
+  attr_accessor :a
+  def s = @a = 1
+  def o = @b ||= 1
+end
+i = I.new.freeze
+[-> { i.s }, -> { i.o }, -> { i.a = 1 }, -> { i.instance_variable_set(:@c, 1) }, -> { :a.instance_eval { @a = 1 } }, -> { 5.instance_variable_set(:@a, 1) }].each do |change|
+  change.call
+rescue FrozenError => e
+  p e.receiver.class
+end
+[%(a\n), %(a\n\n), %(a\nb\n), %(\n)].each do |text|
+  e = RuntimeError.new(text)
+  p e.detailed_message, e.detailed_message(highlight: true), e.full_message(highlight: false)
+end
+### no_pattern_of_several_matches
+def t
+  yield
+rescue => e
+  p e.class, e.message
+end
+["q", :a, nil, [1, "q"], { a: 1 }, 1.5].each do |v|
+  t { case v; in Class; in Module; end }
+  t { case v; in Class; end }
+end
+### receiver_of_a_frozen_thread
+t = Thread.new {}.join.freeze
+[-> { t[:a] = 1 }, -> { t.thread_variable_set(:a, 1) }].each do |set|
+  set.call
+rescue FrozenError => e
+  p e.message, e.receiver == t
+end

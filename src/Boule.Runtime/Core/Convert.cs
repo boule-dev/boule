@@ -95,15 +95,15 @@ public static partial class RT
     public static RString ToStrItself(Value v) =>
         v.O as RString
         ?? (RString)
-            (TryConvert<RString>(v, "to_str", "String") ?? throw NoConversion(v, "String")).O;
+            (TryConvert<RString>(v, "to_str", "String", false) ?? throw NoConversion(v, "String")).O;
 
     public static RArray ToAry(Value v) =>
         v.O as RArray
-        ?? (RArray)(TryConvert<RArray>(v, "to_ary", "Array") ?? throw NoConversion(v, "Array")).O;
+        ?? (RArray)(TryConvert<RArray>(v, "to_ary", "Array", false) ?? throw NoConversion(v, "Array")).O;
 
     public static RHash ToHash(Value v) =>
         v.O as RHash
-        ?? (RHash)(TryConvert<RHash>(v, "to_hash", "Hash") ?? throw NoConversion(v, "Hash")).O;
+        ?? (RHash)(TryConvert<RHash>(v, "to_hash", "Hash", false) ?? throw NoConversion(v, "Hash")).O;
 
     /// <summary>An Integer of any size, through to_int.</summary>
     public static Value ToInteger(Value v)

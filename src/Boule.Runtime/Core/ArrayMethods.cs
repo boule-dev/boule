@@ -675,6 +675,7 @@ public static partial class RT
                 return true;
             }
         });
+        // which is 1 for the largest, -1 for the smallest. With 2 and -2 the best one so far is asked about the new one, as minmax does it
         DA(c, "__minmax", 1, 1, (s, b, a) =>
         {
             return Whole(Ar(s), (int)a[0].N, static (arr, want) =>
@@ -682,7 +683,7 @@ public static partial class RT
                 if (!arr.TryGet(0, out var m))
                     return Nil;
                 for (int i = 1; arr.TryGet(i, out var v); i++)
-                    if (Math.Sign(CmpI(v, m)) == want)
+                    if (want is 1 or -1 ? Math.Sign(CmpI(v, m)) == want : Math.Sign(CmpI(m, v)) == want / -2)
                         m = v;
                 return m;
             });

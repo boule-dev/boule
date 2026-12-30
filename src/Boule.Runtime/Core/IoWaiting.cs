@@ -147,7 +147,7 @@ public static partial class RT
             : throw Err(CArgumentError, "expected true or false as exception: " + Inspect(given));
     }
 
-    static IoObj IoFrom(Value v) => TryConvert<IoObj>(v, "to_io", "IO")?.O as IoObj ?? throw NoConversion(v, "IO");
+    static IoObj IoFrom(Value v) => TryConvert<IoObj>(v, "to_io", "IO", false)?.O as IoObj ?? throw NoConversion(v, "IO");
 
     static Value Select(Value[] a)
     {
