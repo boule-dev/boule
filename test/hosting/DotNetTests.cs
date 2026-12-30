@@ -30,6 +30,19 @@ public class DotNetTests
     [InlineData("\"Hash\"", $"{C}.new.name({{a: 1}})")]
     public void UsesMembers(string expected, string code) => Check(expected, code);
 
+    [Fact]
+    public void RecursionWithoutEndThroughNet() => // it used to end the process
+        Check(
+            "[SystemStackError, true, 5]",
+            """
+            regex = DotNet::System::Text::RegularExpressions::Regex
+            deepest = ensured = 0
+            again = ->(n) { deepest = n; begin; regex.replace("a", "a") { again.(n + 1) }; ensure; ensured += 1; end }
+            error = Thread.new { begin; again.(0); rescue SystemStackError => e; e.class; end }.value
+            [error, deepest > 500 && ensured >= deepest, regex.replace("a", "a") { "5" }.to_i]
+            """
+        );
+
     [Theory]
     [InlineData("long", "1")]
     [InlineData("double", "1.5")]

@@ -57,28 +57,34 @@ public static unsafe partial class Api
     {
         var (frame, outer) = (CallFrame.Current, SaveError());
         var had = frame.Error;
-        long result;
+        long result = 0;
+        Exception error = null; // thrown again outside of the catch: .NET keeps the stack of all that an error has left until its catch ends
         try
         {
             result = Running.Call((nint)body, data);
         }
         catch (Exception e)
         {
-            SetError(e);
-            frame.Error = SaveError();
-            try
-            {
-                Running.Call((nint)after, more);
-            }
-            finally
-            {
-                RestoreError(outer);
-                frame.Error = had;
-            }
-            throw;
+            error = e;
         }
-        Running.Call((nint)after, more);
-        return result;
+        if (error == null)
+        {
+            Running.Call((nint)after, more);
+            return result;
+        }
+        SetError(error);
+        frame.Error = SaveError();
+        try
+        {
+            Running.Call((nint)after, more);
+        }
+        finally
+        {
+            RestoreError(outer);
+            frame.Error = had;
+        }
+        RT.Rethrow(error);
+        return 0;
     }
 
     /// <summary>For rb_rescue2.</summary>
@@ -88,19 +94,20 @@ public static unsafe partial class Api
         var had = frame.Error;
         for (int i = 0; i < n; i++)
             all[i] = Module(((long*)classes)[i]);
-        Value error;
+        Exception thrown;
         try
         {
             return Running.Call((nint)body, data);
         }
         catch (Exception e) when (e is not Unwind)
         {
-            error = ExcVal(e);
-            if (!System.Array.Exists(all, ClassOf(error).Is))
-            {
-                RestoreError(outer);
-                Rethrow(e);
-            }
+            thrown = e;
+        }
+        var error = ExcVal(thrown);
+        if (!System.Array.Exists(all, ClassOf(error).Is))
+        {
+            RestoreError(outer);
+            Rethrow(thrown); // outside of the catch, see rb_ensure
         }
         frame.Error = error;
         try

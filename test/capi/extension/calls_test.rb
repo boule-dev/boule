@@ -220,6 +220,15 @@ begin
 rescue SystemStackError => e
   p e.class
 end
+# the same through functions that catch the error on its way and raise it again
+%i[ensures rescues2].each do |m|
+  again = -> { T.send(m, again) }
+  begin
+    again.()
+  rescue SystemStackError => e
+    p [m, e.class]
+  end
+end
 $stdout.sync = false
 $stdout.write "buffered, "
 at_exit { puts "at_exit" }

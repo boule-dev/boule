@@ -1183,6 +1183,8 @@ A throw takes .NET about a microsecond, and more for each method that the except
 - A recursion without end has a hundred thousand methods on the stack. Two things would make its error take long: .NET needs 2 microseconds for
   each method that a thrown exception leaves, and the garbage collector looks at the whole stack each time it runs. So `RT.StackIsFull` begins the error as a result, and `RubyError.Leaves` keeps steps that
   repeat only once (`Repeat`), as an array of all of them would be large enough to start the collector. C# in between that uses `Call*` still makes it a throw, from there on, and so do Fibers.
+  .NET also keeps the stack of all methods that an error has left until the `catch` that has it ends, so C# through which a recursion can go (`NetMethod`, `HostCall`, `rb_ensure`) throws again after its `catch`, not
+  inside it. Otherwise the stack gets fuller on the way out, until the process ends.
   A method that is all in a `rescue` or `ensure` uses `RT.Chk`: its throw only gets to the next such method, and its frame stays smaller, so that the recursion can get deeper.
 
 ## The end of a program
