@@ -1,0 +1,2 @@
+static Boule.Runtime.RT.StackIsFull() : System.Boolean
+static Boule.Runtime.RT.StrCatOrFail(Boule.Runtime.Value[]) : Boule.Runtime.Value

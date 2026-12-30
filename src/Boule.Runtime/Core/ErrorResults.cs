@@ -46,9 +46,10 @@ public static partial class RT
     }
 
     /// <summary>For a builtin method that hands on what a Raw method returned.</summary>
+    /// <param name="method">What backtraces show for it, or null.</param>
     internal static Value Through(Value v, FrameInfo method)
     {
-        if (Failed(v))
+        if (method != null && Failed(v))
             (failing as RubyError)?.Leaves(method, 0);
         return v;
     }
@@ -120,9 +121,22 @@ public sealed partial class RubyError
 {
     // Where the error was, innermost first: What is the class of a method or block that it left as a result, with the offset in its code, the
     // FrameInfo of a builtin method, or an ExceptionDispatchInfo with all that .NET noted while it was thrown, and then At is 1 if that begins
-    // with the method before it.
+    // with the method before it. A Repeat stands for the steps right before it, once more or many times.
     (object What, int At)[] way;
     int steps;
+
+    /// <summary>
+    /// A recursion that never came to an end leaves the same few methods hundreds of thousands of times. An array of them all would be so large that the garbage
+    /// collector runs for it, several times, and each time it has to look at the whole stack: longer than all the rest.
+    /// </summary>
+    sealed class Repeat(int period)
+    {
+        public readonly int Period = period;
+        public int Count; // of steps
+    }
+
+    Repeat repeat; // the last step, as long as it goes on
+    int literal; // where the steps after the last Repeat begin
 
     /// <summary>Whether it was thrown last, so that .NET has the end of its way.</summary>
     internal bool Thrown = true;
@@ -139,6 +153,41 @@ public sealed partial class RubyError
     internal bool CountThrow() => ++rethrown > 8;
 
     internal void Leaves(object what, int at)
+    {
+        if (repeat is { } r)
+        {
+            var (expected, place) = way[steps - 1 - r.Period + r.Count % r.Period];
+            if (expected == what && place == at)
+            {
+                r.Count++;
+                return;
+            }
+            repeat = null;
+            literal = steps;
+        }
+        Add(what, at);
+        const int often = 64; // looking for it takes longer than a step
+        if ((steps - literal) % often == 0 && steps - literal >= 4 * often && PeriodOf(way.AsSpan(literal, steps - literal)) is > 0 and var period)
+            Add(repeat = new(period), 0);
+    }
+
+    /// <summary>After how many steps the last ones repeat, or 0.</summary>
+    static int PeriodOf(ReadOnlySpan<(object What, int At)> all)
+    {
+        const int longest = 64;
+        for (int p = 1; p <= longest; p++)
+        {
+            int i = all.Length - 1,
+                end = all.Length - longest;
+            while (i >= end && all[i].What == all[i - p].What && all[i].At == all[i - p].At)
+                i--;
+            if (i < end)
+                return p;
+        }
+        return 0;
+    }
+
+    void Add(object what, int at)
     {
         if (way == null)
             way = new (object, int)[4];
@@ -173,6 +222,12 @@ public sealed partial class RubyError
         for (int i = 0; i < Math.Min(steps, passed.Length); i++)
             switch (passed[i])
             {
+                case (Repeat r, _):
+                    // these are only methods, and each has made one entry
+                    all.EnsureCapacity(all.Count + r.Count);
+                    for (int n = r.Count; n > 0; n--)
+                        all.Add(all[^r.Period]);
+                    break;
                 case (Type body, var at):
                     all.Add(new(Backtrace.Find(body), body, false, at));
                     break;

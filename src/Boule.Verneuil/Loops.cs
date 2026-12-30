@@ -704,7 +704,7 @@ sealed partial class Fn
         else
         {
             if (checksCalls)
-                R("Chk");
+                CheckStack();
             K(new Site(name, false, false, false)); // not even a protected method of self's own class
             L(given[0]);
             Nl();
