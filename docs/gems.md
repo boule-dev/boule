@@ -45,7 +45,7 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 ## C extensions
 
 Extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile the C files to IL instead.
-If that fails, because of C++, a library of the system, or file numbers of the system in C (`rb_io_descriptor`), they start again and compile to machine code.
+If that fails, because of C++, a library of the system, or file numbers of the system in C (`rb_io_descriptor`, `rb_thread_fd_select`), they start again and compile to machine code.
 
 - **Needed on Linux** with glibc: version 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`.
   For machine code also `cc`, for C++ `c++`, and the development packages of the libraries that the gem needs.
@@ -55,7 +55,7 @@ If that fails, because of C++, a library of the system, or file numbers of the s
   needed. Only IL is possible there so far, so gems with C++ or libraries of the system do not work.
 - **An archive with the rest**, 35 to 75 MB, is downloaded the first time.
 - **If a program is missing**, `boule gem install` names all that are, with the command that installs them. The gem is installed without its extension, since some can do without.
-- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl` and `nio4r`, and with that `puma`. Boule has about 465 functions of the C API. `sqlite3` needs `pkg-config` on the machine: without it the extension is not compiled, but the gem still counts as installed, with a warning that says so.
+- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl`, `hiredis`, `hiredis-client`, `eventmachine` and `nio4r`, and with these `thin` and `puma`. Boule has about 465 functions of the C API. `sqlite3` needs `pkg-config` on the machine: without it the extension is not compiled, but the gem still counts as installed, with a warning that says so.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits

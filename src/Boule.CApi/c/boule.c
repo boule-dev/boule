@@ -1029,6 +1029,72 @@ int rb_wait_for_single_fd(int file, int events, struct timeval *t)
 int rb_thread_wait_fd(int file) { return rb_wait_for_single_fd(file, RUBY_IO_READABLE, NULL); }
 int rb_thread_fd_writable(int file) { return rb_wait_for_single_fd(file, RUBY_IO_WRITABLE, NULL); }
 
+/* Sets of files, which grow. They are arrays of bits. The macros of the C library refuse files after FD_SETSIZE, if it is told to check */
+#define SET_BITS (8 * (int)sizeof(uint64_t))
+static size_t set_size(int files)
+{
+  size_t size = files > 0 ? ((size_t)files + SET_BITS - 1) / SET_BITS * sizeof(uint64_t) : 0;
+  return size < sizeof(fd_set) ? sizeof(fd_set) : size;
+}
+static uint64_t *set_word(const rb_fdset_t *set, int file) { return (uint64_t *)set->fdset + file / SET_BITS; }
+static void set_resize(rb_fdset_t *set, int files)
+{
+  size_t before = set_size(set->maxfd), size = set_size(files);
+  if (size > before) {
+    set->fdset = xrealloc(set->fdset, size);
+    memset((char *)set->fdset + before, 0, size - before);
+  }
+  if (files > set->maxfd) set->maxfd = files;
+}
+static void set_replace(rb_fdset_t *set, const fd_set *from, int files)
+{
+  size_t size = set_size(files);
+  set->fdset = xrealloc(set->fdset, size);
+  memcpy(set->fdset, from, size);
+  set->maxfd = files;
+}
+void rb_fd_init(rb_fdset_t *set) { set->fdset = xcalloc(1, sizeof(fd_set)); set->maxfd = 0; }
+void rb_fd_term(rb_fdset_t *set) { xfree(set->fdset); set->fdset = NULL; set->maxfd = 0; }
+void rb_fd_zero(rb_fdset_t *set) { if (set->fdset) memset(set->fdset, 0, set_size(set->maxfd)); }
+void rb_fd_set(int file, rb_fdset_t *set)
+{
+  set_resize(set, file + 1);
+  *set_word(set, file) |= (uint64_t)1 << file % SET_BITS;
+}
+void rb_fd_clr(int file, rb_fdset_t *set) { if (file < set->maxfd) *set_word(set, file) &= ~((uint64_t)1 << file % SET_BITS); }
+int rb_fd_isset(int file, const rb_fdset_t *set) { return file < set->maxfd && *set_word(set, file) >> file % SET_BITS & 1; }
+void rb_fd_copy(rb_fdset_t *to, const fd_set *from, int files) { set_replace(to, from, files); }
+void rb_fd_dup(rb_fdset_t *to, const rb_fdset_t *from) { set_replace(to, from->fdset, from->maxfd); }
+int rb_fd_select(int files, rb_fdset_t *r, rb_fdset_t *w, rb_fdset_t *e, struct timeval *timeout)
+{
+  if (r) set_resize(r, files);
+  if (w) set_resize(w, files);
+  if (e) set_resize(e, files);
+  return select(files, r ? r->fdset : NULL, w ? w->fdset : NULL, e ? e->fdset : NULL, timeout);
+}
+
+void boule_sleep(double seconds);
+int boule_select(int files, void *r, void *w, void *e, double seconds);
+/* Negative times are very long ones, as in CRuby */
+static double seconds_of(const struct timeval *t) { return !t || t->tv_sec < 0 || t->tv_usec < 0 ? -1 : t->tv_sec + t->tv_usec / 1e6; }
+void rb_thread_wait_for(struct timeval t) { boule_sleep(seconds_of(&t)); }
+void rb_thread_sleep(int seconds) { rb_thread_wait_for(rb_time_timeval(RB_INT2NUM(seconds))); }
+void rb_thread_sleep_forever(void) { boule_sleep(-1); }
+int rb_thread_fd_select(int files, rb_fdset_t *r, rb_fdset_t *w, rb_fdset_t *e, struct timeval *timeout)
+{
+  if (!r && !w && !e) {
+    boule_sleep(seconds_of(timeout));
+    return 0;
+  }
+  if (r) set_resize(r, files);
+  if (w) set_resize(w, files);
+  if (e) set_resize(e, files);
+  int result = files < 0 ? -1 : boule_select(files, r ? r->fdset : NULL, w ? w->fdset : NULL, e ? e->fdset : NULL, seconds_of(timeout));
+  if (result < 0) rb_errno_set(files < 0 ? EINVAL : EBADF);
+  return result;
+}
+void rb_thread_fd_close(int file) {}
+
 /* An rb_io_t is the IO itself: see include/ruby/io.h */
 void boule_check_file(VALUE io, int reads, int writes);
 struct boule_open_file *boule_open_file(VALUE io)

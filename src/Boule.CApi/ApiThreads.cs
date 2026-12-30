@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Boule.Runtime;
 using static Boule.Runtime.RT;
 
@@ -112,6 +113,14 @@ public static unsafe partial class Api
     /// <summary>For rb_wait_for_single_fd: the events that have happened, 0 after the time, or -1 if there is no such file.</summary>
     public static long boule_wait_for_file(int file, int events, double seconds)
     {
+        if (file >= 0 && events != 0 && SchedulerNow.IsNil)
+        {
+            // Without an IO, which would be a new one each time: eventmachine comes here for each round of its loop
+            Span<UnixStream.Waiting> one = [new() { File = file, Events = (short)events }, default];
+            if (!WaitFor(one, ThreadObj.In(seconds)))
+                return 0;
+            return (one[0].Seen & Invalid) != 0 ? -1 : Ready(one[0]);
+        }
         long timeout = ToC(seconds < 0 ? Nil : (Value)seconds);
         if (file < 0)
         {
@@ -130,6 +139,103 @@ public static unsafe partial class Api
         Invoke(io, "autoclose=", ToC((Value)false));
         long result = Invoke(io, "wait", ToC((Value)(long)events), timeout);
         return ToRuby(result) is { IsInt: true } n ? n.N : 0;
+    }
+
+    /// <summary>
+    /// For rb_thread_fd_select: waits as select does, but for files with any number, and other threads can end it.
+    /// </summary>
+    /// <param name="count">How many bits the sets have. They are whole words of 64 bits, as C has them on all the machines that Boule knows.</param>
+    /// <param name="read">The address of a set, or 0. What is ready stays in it.</param>
+    /// <param name="seconds">Negative to wait for as long as it takes.</param>
+    /// <returns>How many are ready, in all sets together, or -1 if a file is not open.</returns>
+    public static int boule_select(int count, long read, long write, long urgent, double seconds)
+    {
+        const int bits = 64;
+        int words = (count + bits - 1) / bits;
+        Span<nint> sets = [(nint)read, (nint)write, (nint)urgent];
+        ReadOnlySpan<short> wanted = [UnixStream.Readable, UnixStream.Writable, UnixStream.Urgent];
+
+        var files = new List<UnixStream.Waiting>();
+        for (int file = 0; file < count; file++)
+        {
+            short events = 0;
+            for (int i = 0; i < sets.Length; i++)
+                if (sets[i] != 0 && (((ulong*)sets[i])[file / bits] >> file % bits & 1) != 0)
+                    events |= wanted[i];
+            if (events != 0)
+                files.Add(new() { File = file, Events = events });
+        }
+        files.Add(default); // for the alarm of the thread
+        var all = CollectionsMarshal.AsSpan(files);
+        long end = ThreadObj.In(seconds);
+        int n = 0;
+        while (n == 0)
+        {
+            bool over = !WaitFor(all, end);
+            foreach (ref var file in all[..^1])
+            {
+                if (over)
+                    file.Seen = 0;
+                if ((file.Seen & Invalid) != 0)
+                    return -1;
+                int before = n;
+                for (int i = 0; i < sets.Length; i++)
+                    if ((Ready(file) & file.Events & wanted[i]) != 0)
+                        n++;
+                if (file.Seen != 0 && n == before)
+                    file.File = -1; // poll tells about its end, which nobody asked for, and would do so again at once
+            }
+            if (over)
+                break;
+        }
+
+        foreach (var set in sets)
+            if (set != 0)
+                new Span<ulong>((void*)set, words).Clear();
+        foreach (var file in all[..^1])
+            for (int i = 0; i < sets.Length; i++)
+                if (file.File >= 0 && (Ready(file) & file.Events & wanted[i]) != 0)
+                    ((ulong*)sets[i])[file.File / bits] |= 1UL << file.File % bits;
+        return n;
+    }
+
+    const short Invalid = 0x20, // POLLNVAL
+        HungUp = 0x10; // POLLHUP
+
+    /// <summary>What select of Linux takes for ready, also if nobody asked for it: the end of a connection only for reading, an error for writing as well.</summary>
+    static int Ready(in UnixStream.Waiting file)
+    {
+        int ready = file.Seen & (UnixStream.Readable | UnixStream.Urgent | UnixStream.Writable);
+        if ((file.Seen & HungUp) != 0)
+            ready |= UnixStream.Readable;
+        if ((file.Seen & UnixStream.Failed) != 0)
+            ready |= UnixStream.Readable | UnixStream.Writable;
+        return ready;
+    }
+
+    /// <summary>False if the time is over. Raises what other threads want this one to raise, even if a file is ready.</summary>
+    /// <param name="files">The last one is left free.</param>
+    static bool WaitFor(Span<UnixStream.Waiting> files, long end)
+    {
+        using var _ = new Outside();
+        try
+        {
+            ThreadObj.Current.Check(true);
+            bool any = UnixStream.Await(files, end) != 0;
+            ThreadObj.Current.Check(true);
+            return any;
+        }
+        catch (IOException e)
+        {
+            throw SystemError(e, "");
+        }
+    }
+
+    /// <summary>Kernel#sleep, but a scheduler of Fibers is not asked. Negative to sleep until another thread wakes this one.</summary>
+    public static void boule_sleep(double seconds)
+    {
+        using var _ = new Outside();
+        ThreadObj.Current.Sleep(ThreadObj.In(seconds), false);
     }
 }
 

@@ -857,9 +857,11 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   another thread can be in C meanwhile.
 - **C without the lock** (`rb_nogvl`, `rb_thread_call_without_gvl`, `ApiThreads.cs`). The function runs in C between `boule_wait_begin` and `boule_wait_end`, so no frame of C# is around it. `Waiting` holds the
   function that ends it, and `ThreadObj.EndOfWait` calls that when another thread wants something from this one. This happens under a lock, since the data of C is gone when the wait has ended.
+  `rb_thread_fd_select` and `rb_wait_for_single_fd` need none of this: they wait in C#, with the `Bell` of the thread among the files.
   `RUBY_UBF_IO` sends a signal every 10 ms until the call returns, as CRuby does. `rb_thread_check_ints` also lets others have the lock of the extensions: C code can loop with it for a long time.
 - **Extensions that are machine code** (`NativeExtension`) are for gems that need libraries of the system or C++: Rilica can use neither.
-  They are also for gems that ask for the number of a file (`rb_io_descriptor`): the C library of IL counts its files itself, so `poll` there would watch another file or none.
+  They are also for gems that ask for the number of a file (`rb_io_descriptor`) or give one to the API (`rb_wait_for_single_fd`, `rb_thread_fd_select`): the C library of IL counts its files
+  itself, so `poll` there would watch another file or none.
   `link_extension.rb` refuses to link these to IL.
   And they are for gems that look for a library which the system has, even if they can do without: `mkmf.rb` stops then, or `puma` would be without SSL and nobody would notice.
   If machine code does not work for these, they become IL without the library. On macOS, the same goes for frameworks.

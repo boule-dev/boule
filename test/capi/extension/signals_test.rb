@@ -63,6 +63,14 @@ t(:trap) do
   T.wait_with_signal(8000) == Errno::EINTR::Errno
 end
 t(:others_run) { n = 0; x = Thread.new { loop { n += 1; sleep 0.001 } }; T.wait_with_signal(100); x.kill; n > 3 }
+t(:select) do
+  Process.setrlimit(:NOFILE, 3000)
+  r, w = IO.pipe
+  files = [r, IO.for_fd(r.fcntl(0, 2500))] # F_DUPFD, after FD_SETSIZE
+  before = files.map { |x| T.select_file(x.fileno) }
+  w << "a"
+  [before, files.map { |x| T.select_file(x.fileno) }]
+end
 
 # C sees what Ruby does to ENV
 t { [T.variable("SET_BEFORE"), T.variable("LANG"), T.variable("PATH") == ENV["PATH"]] }

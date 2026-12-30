@@ -326,7 +326,8 @@ module Boule
       {
         "CC" => "#{cc} #{own}", "CXX" => "#{cxx} #{own}", "CPP" => "#{cc} #{own} -E",
         "host" => RbConfig::CONFIG["arch"], "host_alias" => "",
-        "LDSHARED" => "$(CC) -shared #{api}", "LDSHAREDXX" => "$(CXX) -shared #{api}",
+        # Some systems leave out libraries that nothing before them needs. hiredis-client names those of OpenSSL before its own archive
+        "LDSHARED" => "$(CC) -shared -Wl,--no-as-needed #{api}", "LDSHAREDXX" => "$(CXX) -shared -Wl,--no-as-needed #{api}",
         "TRY_LINK" => "$(CC) -o conftest $(INCFLAGS) $(CPPFLAGS) $(CFLAGS) $(src) #{api} $(LIBPATH) $(LDFLAGS) $(ARCH_FLAG) $(LOCAL_LIBS) $(LIBS)",
         "CCDLFLAGS" => "-fPIC",
         "CFLAGS" => "$(CCDLFLAGS) $(cflags)",

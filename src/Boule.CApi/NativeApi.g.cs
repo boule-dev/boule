@@ -35,6 +35,8 @@ static unsafe class NativeApi
         ["boule_rescue"] = (nint)(delegate* unmanaged<long, long, long, long, int, long, long>)&boule_rescue,
         ["boule_return"] = (nint)(delegate* unmanaged<void>)&boule_return,
         ["boule_same_type"] = (nint)(delegate* unmanaged<long, long, int>)&boule_same_type,
+        ["boule_select"] = (nint)(delegate* unmanaged<int, long, long, long, double, int>)&boule_select,
+        ["boule_sleep"] = (nint)(delegate* unmanaged<double, void>)&boule_sleep,
         ["boule_str_add"] = (nint)(delegate* unmanaged<long, long, long, long, void>)&boule_str_add,
         ["boule_str_convert"] = (nint)(delegate* unmanaged<long, int, int, long>)&boule_str_convert,
         ["boule_str_len"] = (nint)(delegate* unmanaged<long, long>)&boule_str_len,
@@ -541,6 +543,20 @@ static unsafe class NativeApi
     {
         try { return Api.boule_same_type(a, b); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_select(int a, long b, long c, long d, double e)
+    {
+        try { return Api.boule_select(a, b, c, d, e); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static void boule_sleep(double a)
+    {
+        try { Api.boule_sleep(a); }
+        catch (Exception error) { NativeExtension.Wait(error); }
     }
 
     [UnmanagedCallersOnly]

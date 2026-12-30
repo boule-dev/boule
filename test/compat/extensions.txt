@@ -31,6 +31,8 @@ static Boule.CApi.Api.boule_open_mode(System.Int64, System.Int64, System.Int64) 
 static Boule.CApi.Api.boule_rescue(System.Int64, System.Int64, System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
 static Boule.CApi.Api.boule_return() : System.Void
 static Boule.CApi.Api.boule_same_type(System.Int64, System.Int64) : System.Int32
+static Boule.CApi.Api.boule_select(System.Int32, System.Int64, System.Int64, System.Int64, System.Double) : System.Int32
+static Boule.CApi.Api.boule_sleep(System.Double) : System.Void
 static Boule.CApi.Api.boule_str_add(System.Int64, System.Int64, System.Int64, System.Int64) : System.Void
 static Boule.CApi.Api.boule_str_convert(System.Int64, System.Int32, System.Int32) : System.Int64
 static Boule.CApi.Api.boule_str_len(System.Int64) : System.Int64

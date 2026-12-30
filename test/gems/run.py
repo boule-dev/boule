@@ -607,6 +607,48 @@ static VALUE readable(VALUE self, VALUE io)
 }
 void Init_waiter(void) { rb_define_module_function(rb_define_module("Waiter"), "readable", readable, 1); }
 """,
+    # a select of its own files, and a library of the system that is named before the archive that needs it, as in hiredis-client
+    "early/early.gemspec": GEMSPEC.format(name="early", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
+    "early/ext/extconf.rb": """require 'mkmf'
+unless RUBY_PLATFORM.include?('darwin')
+  library = "#{Dir.pwd}/libgiven.so"
+  system("cc -shared -fPIC -Wl,-soname,#{library} given/given.c -o #{library} && cc -c -fPIC given/uses.c -o uses.o && ar rcs libuses.a uses.o") or raise
+  $LDFLAGS << " -L#{Dir.pwd} -lgiven"
+  $libs << " #{Dir.pwd}/libuses.a"
+  $defs << '-DGIVEN'
+end
+create_makefile('early')
+""",
+    "early/ext/given/given.c": "int given(void) { return 5; }\n",
+    "early/ext/given/uses.c": "int given(void);\nint uses(void) { return given() + 1; }\n",
+    "early/ext/early.c": """#include <ruby.h>
+#include <unistd.h>
+#ifdef GIVEN
+int uses(void);
+#else
+static int uses(void) { return 6; }
+#endif
+static VALUE selected(VALUE self, VALUE text)
+{
+    int ends[2];
+    rb_fdset_t set;
+    struct timeval t = { 0, 1000 };
+    if (pipe(ends) || (RSTRING_LEN(text) && write(ends[1], RSTRING_PTR(text), RSTRING_LEN(text)) < 0)) rb_sys_fail("pipe");
+    rb_fd_init(&set);
+    rb_fd_set(ends[0], &set);
+    int n = rb_thread_fd_select(ends[0] + 1, &set, NULL, NULL, &t);
+    rb_fd_term(&set);
+    close(ends[0]);
+    close(ends[1]);
+    return INT2FIX(n);
+}
+void Init_early(void)
+{
+    VALUE m = rb_define_module("Early");
+    rb_define_const(m, "USES", INT2FIX(uses()));
+    rb_define_module_function(m, "selected", selected, 1);
+}
+""",
     "shared/cpp/README": "",
     "shared/counter/README": "",
     "shared/second.gemspec": GEMSPEC.format(name="second", version="0.1.0", more='s.extensions = ["second/extconf.rb"]'),
@@ -1023,6 +1065,8 @@ NATIVE_STEPS = [
      ["waiter-0.1.0 is installed without its C extension", "rb_io_descriptor is for the file numbers of the system, which only machine code can use"]),
     ("waiter", "boule gem pristine waiter", 0, ["waiter-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING"]),
     (".", "boule -e 'require \"waiter\"; r, w = IO.pipe; p Waiter.readable(r); w << 1; w.flush; p Waiter.readable(r)'", 0, ["0\n1\n"]),
+    ("early", "boule gem build early.gemspec && boule gem install --local early-0.1.0.gem && boule -e 'require \"early\"; p Early::USES, Early.selected(\"\"), Early.selected(\"a\")'", 0,
+     ["early-0.1.0 cannot be compiled to IL, so it is compiled to machine code", "!WARNING", "6\n0\n1\n"]),
     # a library that the gem can do without: machine code if the system has it
     ("chooser", "boule gem build chooser.gemspec && boule gem install --local chooser-0.1.0.gem && boule -e 'require \"chooser\"; p CHOSEN'", 0, ["1 gem installed", "!machine code", "!WARNING", "1\n"]),
     ("chooser", "cd system && cc -c -fPIC chosen.c && ar rcs libchosen.a chosen.o", 0, []),
