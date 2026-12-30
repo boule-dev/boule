@@ -1,0 +1,2 @@
+static Boule.Runtime.RT.NeedsText(Boule.Runtime.Value) : System.Boolean
+static Boule.Runtime.RT.PartOrFail(Boule.Runtime.Value) : Boule.Runtime.Value

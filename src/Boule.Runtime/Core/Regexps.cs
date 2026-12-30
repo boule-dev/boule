@@ -350,6 +350,7 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value RxDyn(Value[] parts, int f)
     {
+        OrThrow(Texts(parts));
         var source = new RString(new byte[32], 0) { Enc = REnc.Ascii };
         REnc needed = null;
         foreach (var p in parts)

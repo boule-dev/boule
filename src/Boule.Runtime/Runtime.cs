@@ -4945,6 +4945,39 @@ public static partial class RT
     [CompiledCode(1)]
     public static Value StrLit(byte[] b) => new RString(b.AsSpan().ToArray()).AsLiteral();
 
+    /// <summary>Whether <see cref="PartOrFail"/> has something to do. Most values are Strings and Integers.</summary>
+    [CompiledCode, MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public static bool NeedsText(Value v) => v.O is not RString && (v.O != null || ownToS);
+
+    /// <summary>A value in "#{}" before the next one is evaluated, which could change it: the String of its to_s, or the same if it always has the same text.</summary>
+    /// <returns>Or the error of the to_s.</returns>
+    [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
+    public static Value PartOrFail(Value v)
+    {
+        if (v.O is RString || !ownToS && (v.O is null or RSymbol or RBig || v.IsFlo || v.IsNil))
+            return v;
+        if (v.O is not RObject && !ownToS)
+            return TextOf(v);
+        var text = AskRaw(v, "to_s", Resolve(v, "to_s", true, false));
+        return Failed(text) || text.O is RString ? text : NameText.Text(AnyS(v)); // the same String, which later parts may still change
+    }
+
+    /// <summary>
+    /// Calls the to_s of all parts that are left. Only then their contents are read, because a to_s can still change a String that came before.
+    /// </summary>
+    /// <returns>The error of a to_s, or anything else.</returns>
+    static Value Texts(Value[] parts)
+    {
+        foreach (ref var v in parts.AsSpan())
+            if (NeedsText(v))
+            {
+                v = PartOrFail(v);
+                if (Failed(v))
+                    return v;
+            }
+        return default;
+    }
+
     [CompiledCode(1)]
     public static Value StrCat(Value[] p) => OrThrow(StrCatOrFail(p));
 
@@ -4952,6 +4985,8 @@ public static partial class RT
     [CompiledCode, MethodImpl(MethodImplOptions.NoInlining)]
     public static Value StrCatOrFail(Value[] p)
     {
+        if (Texts(p) is var error && Failed(error))
+            return error;
         var s = new RString(new byte[32], 0);
         // the first part decides about the encoding, unless it could be in any; a part alone is a literal in the file's encoding
         if (p.Length > 1)
@@ -4967,12 +5002,7 @@ public static partial class RT
             )
                 s.Append(digits[..n]);
             else
-            {
-                var text = TextOf(v);
-                if (Failed(text))
-                    return text;
-                Part(s, (RString)text.O);
-            }
+                Part(s, StrOf(v));
         return s;
 
         static void Part(RString s, RString part)

@@ -4046,7 +4046,7 @@ sealed partial class Fn
                 L(t);
                 R("Truthy");
                 g.Emit(Brtrue, end);
-                Arr(x.parts.Length, i => Part(x.parts[i]));
+                Arr(x.parts.Length, i => Part(x.parts, i));
                 I(RxF(x.Flags));
                 R("RxDyn");
                 St(t);
@@ -4060,7 +4060,7 @@ sealed partial class Fn
                 break;
             }
             case InterpolatedRegularExpressionNode x:
-                Arr(x.parts.Length, i => Part(x.parts[i]));
+                Arr(x.parts.Length, i => Part(x.parts, i));
                 I(RxF(x.Flags));
                 R("RxDyn");
                 break;
@@ -5235,9 +5235,23 @@ sealed partial class Fn
         Fr(b, c, r);
     }
 
+    /// <summary>
+    /// Whether this has the same value before and after the to_s of another one: a literal, self, or a local variable that no block or eval can change.
+    /// An instance variable does not, since that to_s can be a method of the same object.
+    /// </summary>
+    bool StaysTheSame(Node n) =>
+        n switch
+        {
+            EmbeddedStatementsNode x => x.statements is null or StatementsNode { body: [] } || x.statements is StatementsNode { body: [var only] } && StaysTheSame(only),
+            LocalVariableReadNode x => !At(x.depth).F.ContainsKey(x.name),
+            StringNode => true,
+            _ => IsConstV(n),
+        };
+
     /// <summary>What goes into a string, unless it is a literal.</summary>
-    void Part(Node n)
+    void Part(Node[] all, int i)
     {
+        var n = all[i];
         E(n);
         if (s.Refined)
             RIn("Part");
@@ -5246,6 +5260,31 @@ sealed partial class Fn
             R("PartAsync");
             g.Emit(Call, Aw);
         }
+        // to_s is due before the next part is evaluated: either can change what the other sees. Where neither can, StrCat calls it
+        if (n is StringNode || Array.TrueForAll(all[(i + 1)..], StaysTheSame))
+            return;
+        var t = T();
+        var ready = g.DefineLabel();
+        St(t);
+        L(t);
+        R("NeedsText");
+        g.Emit(Brfalse, ready);
+        L(t);
+        R("PartOrFail");
+        if (A)
+        {
+            St(t);
+            L(t);
+            R("ThrowFailed");
+        }
+        else
+        {
+            CheckFailed();
+            St(t);
+        }
+        g.MarkLabel(ready);
+        L(t);
+        Fr(t);
     }
 
     void Interp(Node[] ps)
@@ -5255,7 +5294,7 @@ sealed partial class Fn
             // literal parts are in the encoding of the file, and one that is empty gives it to a value that is alone
             if (ps is [not StringNode])
                 ps = [new StringNode { Line = ps[0].Line, unescaped = [] }, .. ps];
-            Arr(ps.Length, i => Part(ps[i]));
+            Arr(ps.Length, i => Part(ps, i));
             Join();
             return;
         }
@@ -5269,7 +5308,7 @@ sealed partial class Fn
                     g.Emit(Newobj, VO);
                 }
                 else
-                    Part(ps[i]);
+                    Part(ps, i);
             },
             ps.Select(p => p is StringNode).ToArray()
         );
