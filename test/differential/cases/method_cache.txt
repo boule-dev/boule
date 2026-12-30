@@ -146,3 +146,15 @@ p O[0, 20].map { |o| o.first }
 E = []
 th = Array.new(4) { |k| Thread.new { 200.times { |i| E << [k, i] unless O[0, 3].map { |o| pm(o) } == [0, 1, 2]; O.each { |o| o.respond_to?(:pm); x(o) rescue 0 } } } }
 50.times { |i| KS[19].class_eval "def x = #{i}"; Thread.pass }; th.each(&:join); p E
+### method_missing_removed
+class A; def method_missing(n, *a) = [:mm, n]; end
+class B < A; end
+def f(o) = (o.zz rescue $!.class)
+a = A.new; b = B.new; p [f(a), f(a), f(b)]
+class B; def method_missing(n, *a) = [:mmB, n]; end; p [f(a), f(b)]
+class A; def method_missing(n, *a) = [:mm2, n]; end; p [f(a), f(b)]
+class B; remove_method :method_missing; end; p [f(a), f(b)]
+class A; remove_method :method_missing; end; p [f(a), f(b)]
+CL = Array.new(12) { |i| Class.new { def method_missing(n, *a) = [:mm, n] } }; O = CL.map(&:new)
+def g(o) = (o.zy rescue 0)
+p O.map { g(_1) }.tally; CL.each { |c| c.send(:remove_method, :method_missing) }; 3.times { p O.map { g(_1) }.tally }

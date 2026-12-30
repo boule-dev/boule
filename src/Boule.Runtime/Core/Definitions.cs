@@ -232,7 +232,7 @@ public static partial class RT
         if (!c.Has(name, out var old) || old is Undef)
             throw NameErr($"method '{name}' not defined in {c.Label}", c, RSymbol.Get(name));
         c.M.Remove(name, out _);
-        Invalidate(name);
+        Invalidate(name == "method_missing" ? null : name); // calls of any name can have found it, as in Def
         if (name == "to_s")
             LookForOwnToS();
         Tell(c, name, "removed");
