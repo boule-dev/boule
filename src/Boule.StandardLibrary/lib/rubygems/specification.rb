@@ -191,12 +191,23 @@ class Gem::Specification
   def inspect = "Gem::Specification.new do |s|\n  s.name = #{name.inspect}\n  s.version = #{version.to_s.inspect}\nend"
   def validate(*) = true
 
-  # Runs the file of a gem of which only the first lines are known. What they say stays.
+  # Runs the file of a gem of which only the first lines are known. What they say stays. Threads share these objects: @partial changes last, so that none
+  # sees values that are not there yet. Two threads may both run the file. The values are the same, but a change that the program makes to them between the
+  # two is lost. No Mutex, since a signal handler cannot take one.
   private def complete
-    return unless @partial
+    return unless __partial?
+    full = self.class.load(loaded_from)
+    return unless __partial?
+    (LISTS + OTHERS).each { |x| instance_variable_set(:"@#{x}", full.instance_variable_get(:"@#{x}")) } if full
+    Primitive.full_barrier
     @partial = false
-    full = self.class.load(loaded_from) or return
-    (LISTS + OTHERS).each { |x| instance_variable_set(:"@#{x}", full.instance_variable_get(:"@#{x}")) }
+  end
+
+  # The barrier is for processors such as arm64, which may otherwise read the variables that the caller wants before @partial.
+  private def __partial?
+    partial = @partial
+    Primitive.read_barrier
+    partial
   end
 
   # For .gemspec files that use something else of RubyGems, such as an attribute that a newer version has
