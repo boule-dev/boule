@@ -75,8 +75,8 @@ Boule uses:
 
 ## Rilica and musl
 
-The C extension of the gem `rbs`, `bundled/gems/rbs-3.10.0/lib/rbs_extension.so.dll`, is compiled with [Rilica](https://github.com/mayuki/Rilica) and contains two of its assemblies,
-which are distributed under this license:
+The C extension of the gem `rbs`, `bundled/gems/rbs-3.10.0/lib/rbs_extension.so.dll`, is compiled with [Rilica](https://github.com/mayuki/Rilica). It and all other C extensions use two of its assemblies,
+`Rilica.Runtime.dll` and `Rilica.LinuxSyscalls.dll`, which are distributed under this license:
 
 > MIT License
 >

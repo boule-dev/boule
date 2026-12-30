@@ -10,6 +10,8 @@
 #
 # After a change here, raise VERSION in src/Boule.StandardLibrary/lib/boule/c_compiler.rb, publish the archive as the release VERSION of https://github.com/boule-dev/c-compiler and put
 # the checksum that this prints into SUMS there.
+#
+# Before another RILICA: "Rilica's two assemblies" in docs/architecture.md. Extensions that people have installed go on running with the new ones.
 set -eu
 RILICA=721d4cd31bda572940dfb65b01f5168e8d4d4ec4
 RUBY=4.0.10

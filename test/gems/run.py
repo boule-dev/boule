@@ -535,16 +535,6 @@ void Init_counter(void) {
 """,
     # an assembler file without code for this machine, as bcrypt has one in $objs
     "counter/ext/counter/other.S": "#ifdef __i386__\nnop\n#endif\n#ifdef __ELF__\n.section .note.GNU-stack,\"\",%progbits\n#endif\n",
-    # damaged lengths of what is after the extension
-    "damaged.rb": """file = Dir[Gem.user_dir + '/gems/counter-0.1.0/lib/counter/counter.so.dll'][0]
-data = File.binread(file)
-[[-5, 1], [1 << 40, 1], [1, 1 << 40]].each_with_index do |(length, n), i|
-  File.binwrite("damaged#{i}.so.dll", data[..-25] + [length, n].pack('q<2') + 'BOULE.SO')
-  require "./damaged#{i}"
-rescue LoadError => e
-  puts e.message[/^its end is damaged/]
-end
-""",
     "broken/broken.gemspec": GEMSPEC.format(name="broken", version="0.1.0", more='s.extensions = ["ext/extconf.rb"]'),
     "broken/lib/broken.rb": "begin\n  require 'broken/broken'\nrescue LoadError\n  BROKEN = :ruby\nend\n",
     "broken/ext/extconf.rb": "require 'mkmf'\ncreate_makefile('broken/broken')\n",
@@ -950,7 +940,6 @@ C_STEPS = [
      ["[true, false, true, false, true, true, false, true, false, true]\n", "\n[8, 8, true]\n", "\n[true, false]\ntrue\n\"undefined symbol: no_such\\n", "\ntrue\n", "\nfalse\ntrue\nfalse\n", "\"aarch64\"\n\"boule\"\n"]),
     (".", "boule -e 'require \"counter\"; p Counter.square(7), Counter.twice(\"banana\", \"a\"), (Counter.twice(\"a\", \"bc\") rescue $!)'", 0, ["49\n6\n#<ArgumentError: 2 characters>"]),
     (".", "boule -e 'require \"counter/counter.so\"; p $LOADED_FEATURES.last[/counter.counter.*/]'", 0, ["counter/counter.so"]),
-    (".", "boule damaged.rb", 0, ["its end is damaged\n" * 3]),
     (".", "BOULE_CLANG=no-clang boule gem pristine counter && boule -e 'require \"counter\"'", 1, ["counter-0.1.0 is installed without its C extension"]),
     (".", "CC=no-cc CFLAGS=--no-such LIBS=-lnothing boule gem pristine counter && boule -e 'require \"counter\"; p Counter.twice(\"a\", \"a\")'", 0, ["\n2\n"]),
     ("compiled", "boule bundle config set --local path vendor/bundle && boule bundle install --local", 0, ["Bundle complete!", "!without its C extension"]),

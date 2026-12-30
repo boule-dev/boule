@@ -126,13 +126,17 @@ Dir.mktmpdir("boule") do |t|
   program_class = DotNet::System::Reflection::Assembly.load("Boule.CApi").get_type("Boule.CApi.RilicaProgram")
   status = program_class.get_method("Run").invoke(nil, [rilica, strings.(arguments)])
   exit(1) unless status == 0 && File.exist?(made)
-  # The two assemblies that it needs go to its end, so that it is one file, as mkmf expects. Boule.CApi.Extension reads them
-  File.open(made, "ab") do |f|
-    %w[Rilica.Runtime.dll Rilica.LinuxSyscalls.dll].each do |name|
-      needed = File.binread("#{rilica}/#{name}")
-      f.write(needed, [needed.bytesize].pack("q<"))
+  # Boule has the two assemblies that it needs, unless it was built without clang. Then they go to its end, so that it is one file, as mkmf expects.
+  # Boule.CApi.Extension reads them
+  needed = %w[Rilica.Runtime.dll Rilica.LinuxSyscalls.dll]
+  unless needed.all? { |name| File.file?("#{boule}/#{name}") }
+    File.open(made, "ab") do |f|
+      needed.each do |name|
+        bytes = File.binread("#{rilica}/#{name}")
+        f.write(bytes, [bytes.bytesize].pack("q<"))
+      end
+      f.write([needed.size].pack("q<"), "BOULE.SO")
     end
-    f.write([2].pack("q<"), "BOULE.SO")
   end
   require "fileutils"
   FileUtils.mv(made, output)

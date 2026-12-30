@@ -1,6 +1,8 @@
 # Compiles the C extensions of the gems that Boule comes with to IL, as `boule gem install` does, which works on every system. The build runs this with
 # the Boule that it has just made. Without clang or on another system than Linux it says so, and these gems cannot be used.
 #
+# Every extension needs two assemblies of Rilica. They come from the C compiler, too, and go next to Boule first, or each extension would get its own.
+#
 # usage: boule run eng/bundled-extensions.rb <cache of the gems> <output>
 require "fileutils"
 require "json"
@@ -8,7 +10,20 @@ require "tmpdir"
 cache, output = ARGV
 list = "#{__dir__}/gems/gems.json"
 FileUtils.rm_rf("#{output}/gems") # also those of other versions
-FileUtils.mkdir_p(output)
+FileUtils.rm_rf("#{output}/rilica")
+FileUtils.mkdir_p("#{output}/rilica")
+require "boule/c_compiler"
+require_relative "rilica-interface"
+unless Boule::CCompiler.problem("il") # which downloads it
+  from = "#{Boule::CCompiler.directory}/rilica"
+  if (missing = RilicaInterface.missing(from)).any?
+    abort("#{RilicaInterface::LIST} : error BOULERILICA: extensions that are installed already would not find #{missing.join(", ")}")
+  end
+  RilicaInterface::FILES.product([File.dirname(Boule::CCompiler::OWN), "#{output}/rilica"]) do |f, to|
+    FileUtils.rm_f("#{to}/#{f}") # not written over, as another Boule may be running with it
+    FileUtils.cp("#{from}/#{f}", to)
+  end
+end
 complete = JSON.load_file(list).select { |gem| gem["extension"] }.map do |gem|
   name = "#{gem["name"]}-#{gem["version"]}"
   Dir.mktmpdir do |directory|
