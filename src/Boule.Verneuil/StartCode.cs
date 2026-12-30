@@ -109,16 +109,18 @@ static class StartCode
     /// <summary>After a minute, or when the program ends before that. Whatever goes wrong, the next run only takes longer.</summary>
     public static void Save()
     {
+        if (files < MinFiles) // sorting nothing would still cost a small program 2 ms, for the JIT
+            return;
         if (UsedCode.Take() is not { } used)
             return;
-        var files = new Dictionary<Assembly, string>();
+        var names = new Dictionary<Assembly, string>();
         var list = new StringBuilder();
         Assembly last = null;
         foreach (var type in used)
         {
             var assembly = type.Assembly;
-            if (!files.TryGetValue(assembly, out var file))
-                files[assembly] = file = !assembly.IsDynamic && Path.GetDirectoryName(assembly.Location) == directory ? Path.GetFileName(assembly.Location) : null;
+            if (!names.TryGetValue(assembly, out var file))
+                names[assembly] = file = !assembly.IsDynamic && Path.GetDirectoryName(assembly.Location) == directory ? Path.GetFileName(assembly.Location) : null;
             if (file == null)
                 continue;
             if (assembly != last)
@@ -126,7 +128,7 @@ static class StartCode
             last = assembly;
             list.Append(' ').Append(type.MetadataToken.ToString("x"));
         }
-        if (files.Values.Count(f => f != null) < MinFiles)
+        if (names.Values.Count(f => f != null) < MinFiles)
             return;
         var text = list.ToString();
         var written = $"{place}.{Guid.NewGuid():N}.tmp";
