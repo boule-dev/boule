@@ -32,6 +32,42 @@ struct Slots8
     Slot first;
 }
 
+[InlineArray(12)]
+struct Slots12
+{
+    Slot first;
+}
+
+[InlineArray(16)]
+struct Slots16
+{
+    Slot first;
+}
+
+[InlineArray(24)]
+struct Slots24
+{
+    Slot first;
+}
+
+[InlineArray(32)]
+struct Slots32
+{
+    Slot first;
+}
+
+[InlineArray(48)]
+struct Slots48
+{
+    Slot first;
+}
+
+[InlineArray(64)]
+struct Slots64
+{
+    Slot first;
+}
+
 /// <summary>The slots of an object are in the object itself, as many as its class needs. If that turns out to be too few, the rest is in MoreSlots.</summary>
 public partial class RObject
 {
@@ -44,7 +80,8 @@ public partial class RObject
         internal override bool IsPlain => true;
     }
 
-    public const int MostInside = 8;
+    public const int MostInside = 64,
+        UsuallyInside = 8; // more only for a class that needs them
 
     /// <summary>This many slots are in the object. 0 for the types with fields of their own.</summary>
     protected byte Inside
@@ -82,12 +119,27 @@ public partial class RObject
         int n = c.Room.Count;
         if (n < 0)
         {
-            var o = New(c, MostInside);
+            var o = New(c, c.Room.ForFirst());
             c.Room.Watch(o);
             return o;
         }
         return New(c, n);
     }
+
+    /// <summary>How many slots New makes for so many.</summary>
+    internal static int Room(int slots) =>
+        slots switch
+        {
+            <= 4 => slots,
+            <= 6 => 6,
+            <= 8 => 8,
+            <= 12 => 12,
+            <= 16 => 16,
+            <= 24 => 24,
+            <= 32 => 32,
+            <= 48 => 48,
+            _ => MostInside,
+        };
 
     /// <summary>With this many slots, whatever the class has learned: for `self` of a program, which is no typical Object.</summary>
     internal static RObject New(RClass c, int slots) =>
@@ -99,7 +151,13 @@ public partial class RObject
             3 => new With<Slots3>(c) { Inside = 3 },
             4 => new With<Slots4>(c) { Inside = 4 },
             <= 6 => new With<Slots6>(c) { Inside = 6 },
-            _ => new With<Slots8>(c) { Inside = 8 },
+            <= 8 => new With<Slots8>(c) { Inside = 8 },
+            <= 12 => new With<Slots12>(c) { Inside = 12 },
+            <= 16 => new With<Slots16>(c) { Inside = 16 },
+            <= 24 => new With<Slots24>(c) { Inside = 24 },
+            <= 32 => new With<Slots32>(c) { Inside = 32 },
+            <= 48 => new With<Slots48>(c) { Inside = 48 },
+            _ => new With<Slots64>(c) { Inside = 64 },
         };
 
     [MethodImpl(256)]
@@ -124,15 +182,16 @@ public partial class RObject
         {
             Interlocked.CompareExchange(ref more, new MoreSlots(), null);
             if (IsPlain)
-                Class.Real().Room.Need(i + 1);
+                Class.Real().Room.Need(Inside + 1);
         }
         return ref more[i - Inside];
     }
 }
 
 /// <summary>
-/// Learns how many slots the objects of a class need from the first few of them, which get the most. Those that come later get as many as these
-/// have used by then, and more once one of them needs more.
+/// Learns how many slots the objects of a class need from the first few of them. The very first gets the most, as many classes with a lot of variables have only one object.
+/// Those that come later get as many as the first ones have used by then, and a little more each time that one of them needs more: a single object with many variables
+/// must not make all the others large.
 /// </summary>
 sealed class SlotEstimate
 {
@@ -147,6 +206,21 @@ sealed class SlotEstimate
 
     volatile int count = -1;
 
+    /// <summary>For an object that is made while Count is -1.</summary>
+    public int ForFirst()
+    {
+        lock (learning)
+            return first == null ? RObject.MostInside : Math.Clamp(Used().DefaultIfEmpty().Max(), RObject.UsuallyInside, RObject.MostInside);
+    }
+
+    /// <summary>By the first objects that are still there.</summary>
+    IEnumerable<int> Used()
+    {
+        foreach (var one in first)
+            if (one.TryGetTarget(out var seen))
+                yield return seen.Shape.Slots;
+    }
+
     public void Watch(RObject o)
     {
         lock (learning)
@@ -159,24 +233,22 @@ sealed class SlotEstimate
                 first.Add(new(o));
                 return;
             }
-            int most = 0;
-            foreach (var one in first)
-                if (one.TryGetTarget(out var seen))
-                    most = Math.Max(most, seen.Shape.Slots);
-            count = Math.Min(most, RObject.MostInside);
+            // more than usual only if two of them do. One that is gone counts as small
+            var used = Used().Concat([0, 0]).OrderDescending().ToArray();
+            count = Math.Clamp(used[1], Math.Min(used[0], RObject.UsuallyInside), RObject.MostInside);
             first = null;
         }
     }
 
+    /// <summary>An object has got this many variables, which is more than it had room for. Later ones get the next larger room, however many it has.</summary>
     public void Need(int slots)
     {
-        slots = Math.Min(slots, RObject.MostInside);
         if (!TooFew(slots))
             return; // without the lock, because each object with more variables than fit inside comes here
         lock (learning)
             if (TooFew(slots))
-                count = slots;
+                count = RObject.Room(RObject.Room(count) + 1);
     }
 
-    bool TooFew(int slots) => count is >= 0 and var now && now < slots;
+    bool TooFew(int slots) => count is >= 0 and < RObject.MostInside and var now && RObject.Room(now) < slots;
 }

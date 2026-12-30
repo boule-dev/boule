@@ -93,3 +93,31 @@ all = Array.new(200) { shared.new }
 4.times.map { |t| Thread.new { all.each { |o| 3.times { |i| o.set(t * 3 + i, [t, i]) } } } }.each(&:join)
 p all.all? { |o| (0...12).all? { |k| o.get(k) == [k / 3, k % 3] } }
 puts "done"
+### object_room_for_many
+# up to 64 variables are in the object. The first object of a class has room for all, later ones for what others have used
+def make(n) = Class.new.tap { |c| c.class_eval("def initialize(x); #{(0...n).map { |i| "@v#{i} = x + #{i}" }.join("; ")}; end; def sum = #{(0...n).map { |i| "@v#{i}" }.join(" + ")}") }
+[8, 9, 12, 13, 16, 17, 24, 25, 32, 33, 48, 49, 63, 64, 65, 80].each do |n|
+  c = make(n)
+  all = (0...9).map { |x| c.new(x) }
+  GC.start
+  all.each { |o| o.instance_variable_set("@later", o.sum) }
+  copy = all.map(&:dup)
+  all[8].instance_variable_set("@v#{n - 1}", 0.5)
+  all[0].remove_instance_variable("@v3")
+  p [n, copy.map(&:sum), all[8].sum, all[0].instance_variables.size, copy[0].instance_variable_get("@later"), copy.last.instance_variables.last(2), Marshal.load(Marshal.dump(all[1].instance_variables)).size]
+end
+# a class where one of the first and a later one have many, all at different times
+class Odd; def initialize = @a = 1; def grow(n) = (n.times { |i| instance_variable_set("@o#{i}", i) }; self); def total = instance_variables.sum { instance_variable_get(_1) }; end
+odd = Array.new(3) { Odd.new }; odd[1].grow(60); 5.times { odd << Odd.new }; odd[6].grow(70); 5.times { |i| odd << Odd.new.grow(20 + i) }
+p odd.map(&:total), odd.map { _1.clone.total }
+class Named; def initialize(n) = n.times { |i| instance_variable_set("@n#{i}", "s#{i}") }; end
+back = Marshal.load(Marshal.dump(Array.new(6) { Named.new(30) })); p back.map { |o| [o.instance_variables.size, o.instance_variable_get("@n29")] }.uniq
+Warning[:experimental] = false
+moved = Named.new(40); r = Ractor.new { o = Ractor.receive; [o.instance_variables.size, o.instance_variable_get("@n39")] }; r.send(moved, move: true); p r.value
+begin; moved.inspect; rescue => e; p e.class; end
+# many threads give new variables to the first object
+20.times do
+  c = Class.new; o = c.new
+  4.times.map { |t| Thread.new { 15.times { |i| o.instance_variable_set("@t#{t}_#{i}", [t, i]) } } }.each(&:join)
+  puts "wrong" unless 4.times.all? { |t| 15.times.all? { |i| o.instance_variable_get("@t#{t}_#{i}") == [t, i] } }
+end
