@@ -5,5 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Boule.Hosting/Boule.Hosting.csproj" />
+    <!-- as in Boule's packages. Without them each run compiles prelude.rb -->
+    <None Include="../../../src/Boule.Cli/bin/$(Configuration)/$(TargetFramework)/boule.*.dll" CopyToOutputDirectory="PreserveNewest" Visible="false" />
   </ItemGroup>
 </Project>

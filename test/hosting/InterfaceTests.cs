@@ -131,6 +131,30 @@ public class InterfaceTests
         File.AppendAllLines(Path.Combine(Root(), $"test/compat/interface/{name}.txt"), lines);
     }
 
+    /// <summary>
+    /// C extensions that are installed call these by name, and nobody compiles them again for a new Boule. Rilica only looks at names, so an old extension gets a
+    /// MissingMethodException for other types as well.
+    /// </summary>
+    [Fact]
+    public void ExtensionsKeepTheirFunctions()
+    {
+        var file = Path.Combine(Root(), "test/compat/extensions.txt");
+        var listed = File.Exists(file) ? File.ReadAllLines(file) : [];
+        var now = typeof(Boule.CApi.Api).GetMethods(BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly).Select(Signature).Distinct().Order(StringComparer.Ordinal).ToList();
+        var gone = listed.Except(now).ToList();
+        Assert.True(
+            gone.Count == 0,
+            "extensions that are installed already need these functions as they were. If only your branch has them, take their lines out of test/compat/extensions.txt:\n" + string.Join("\n", gone)
+        );
+        if (now.Except(listed).ToList() is not { Count: > 0 } added)
+            return;
+        Assert.True(
+            Environment.GetEnvironmentVariable("UPDATE_INTERFACE") is { Length: > 1 },
+            "test/compat/extensions.txt is not up to date. Run this test with UPDATE_INTERFACE=<subject of the change>, which adds these functions, and commit it:\n" + string.Join("\n", added)
+        );
+        File.WriteAllLines(file, now);
+    }
+
     static MemoryStream Compile(string source, string name)
     {
         var saved = new MemoryStream();
