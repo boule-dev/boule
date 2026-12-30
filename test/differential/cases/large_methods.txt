@@ -395,10 +395,18 @@ p branches(1, 2.0, 1000), branches(2**70, 2, 300), failing(2, 9), failing(2.5, 3
 p Fiber.new { [small(1, 2.0, 10), large(1, 2.0, 20), branches(1, 2.0, 1000), failing(2, 9)] }.resume
 
 ### large_methods_nested
-# too deep for the stack while it is compiled
+# too deep for the stack while it is compiled. Only once in a program: CRuby on macOS crashes the second time
 def deep(code)
   eval(code).to_s.size
 rescue SystemStackError => e
   [e.class, e.message]
 end
-p deep("1" + ".itself" * 3000), deep("[1]" + ".itself" * 200_000), deep("1" + " + 1.succ" * 200_000)
+p deep("1" + ".itself" * 3000), deep("[1]" + ".itself" * 60_000)
+
+### large_methods_nested_arguments
+def deep(code)
+  eval(code).to_s.size
+rescue SystemStackError => e
+  [e.class, e.message]
+end
+p deep("1" + ".itself" * 3000), deep("1" + " + 1.succ" * 60_000)

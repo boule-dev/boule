@@ -497,6 +497,42 @@ static unsafe class Handles
             ? Target((byte*)value)
             : null;
 
+    /// <summary>Puts what the struct mentions into marks.</summary>
+    static void Ask(DataObject d)
+    {
+        var mark = d.Untyped ? Layout.MarkOf(d.Slot) : d.Mark;
+        if (mark == 0 || Layout.DataOf(d.Slot) is not (not 0 and var at))
+            return;
+        if (d.HasPlaces)
+            for (var place = (nint*)mark; *place != -1; place++)
+                Mark(*(ulong*)(at + *place));
+        else
+            d.Code.Call(mark, at);
+    }
+
+    /// <summary>The objects that a struct mentions now. Marked has those of some time ago.</summary>
+    internal static RBasic[] ReferencesOf(DataObject d)
+    {
+        if (d.Slot == null)
+            return [];
+        CallFrame.Enter(null, null);
+        Enter(d.Code);
+        var others = marks; // not null if a mark function asks
+        try
+        {
+            marks = [];
+            Ask(d);
+            return [.. marks];
+        }
+        finally
+        {
+            marks = others;
+            Exit();
+            CallFrame.Exit();
+            GC.KeepAlive(d); // else its struct may be freed meanwhile
+        }
+    }
+
     internal static void Died(DataObject d)
     {
         died.Enqueue(d);
@@ -533,21 +569,15 @@ static unsafe class Handles
                 if (At<int>(slot, Round) == round)
                     d.Returns = 0;
                 marks.Clear();
-                var mark = d.Untyped ? Layout.MarkOf(slot) : d.Mark;
-                if (mark != 0 && Layout.DataOf(slot) is not 0 and var at)
-                    if (d.HasPlaces)
-                        for (var place = (nint*)mark; *place != -1; place++)
-                            Mark(*(ulong*)(at + *place));
-                    else
-                        try
-                        {
-                            d.Code.Call(mark, at);
-                        }
-                        catch (Exception e)
-                        {
-                            error ??= e;
-                            marks.AddRange(d.Marked); // it has not said all
-                        }
+                try
+                {
+                    Ask(d);
+                }
+                catch (Exception e)
+                {
+                    error ??= e;
+                    marks.AddRange(d.Marked); // it has not said all
+                }
                 found.Add((d, marks.Count == 0 ? [] : [.. marks]));
                 total += marks.Count;
             }

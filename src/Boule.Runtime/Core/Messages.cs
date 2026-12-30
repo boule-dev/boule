@@ -33,15 +33,20 @@ static class Messages
             same.Frozen = net.Frozen;
             return same;
         }
-        if (!CanCopy(v.O))
-            throw Err(RactorError("Error"), $"can not copy {ClassOf(v).Real().Label} object.");
+        bool isOfC = v.O is RObject { IsOfC: true };
+        if (!isOfC && !CanCopy(v.O))
+            throw CannotCopy(v);
         var copy = DupV(v, true, Nil);
+        if (isOfC && !Sharing.RefersOnlyShareables(copy)) // nobody can put copies of these into its struct
+            throw CannotCopy(v);
         made[v.O] = copy;
         copy.O.Frozen = false; // nobody else knows it yet
         Replace(copy, x => Copy(x, made));
         copy.O.Frozen = v.O.Frozen;
         return copy;
     }
+
+    static RubyError CannotCopy(Value v) => Err(RactorError("Error"), $"can not copy {ClassOf(v).Real().Label} object.");
 
     /// <summary>The last two have no method for it, which is the error that CRuby has, too.</summary>
     static bool CanCopy(RBasic o) =>

@@ -1183,14 +1183,21 @@ VALUE rb_ractor_local_storage_value(rb_ractor_local_key_t key)
 }
 void rb_ractor_local_storage_value_set(rb_ractor_local_key_t key, VALUE value) { local_set(key, rb_ary_new_from_args(1, value)); }
 
-VALUE rb_ractor_make_shareable(VALUE v) { return rb_funcall(ractor_class(), rb_intern("make_shareable"), 1, v); }
+bool rb_ractor_shareable_p_continue(VALUE v) { return RTEST(rb_funcall(ractor_class(), rb_intern("shareable?"), 1, v)); }
+
+/* Asking whether it is shareable sets RUBY_FL_SHAREABLE for RB_OBJ_SHAREABLE_P. */
+VALUE rb_ractor_make_shareable(VALUE v)
+{
+  rb_funcall(ractor_class(), rb_intern("make_shareable"), 1, v);
+  rb_ractor_shareable_p_continue(v);
+  return v;
+}
 VALUE rb_ractor_make_shareable_copy(VALUE v)
 {
   VALUE options = rb_hash_new(), a[2] = {v, options};
   rb_hash_aset(options, ID2SYM(rb_intern("copy")), Qtrue);
   return rb_funcallv_kw(ractor_class(), rb_intern("make_shareable"), 2, a, RB_PASS_KEYWORDS);
 }
-bool rb_ractor_shareable_p_continue(VALUE v) { return RTEST(rb_funcall(ractor_class(), rb_intern("shareable?"), 1, v)); }
 
 /* All Ractors have the same ones */
 VALUE rb_ractor_stdin(void) { return rb_gv_get("$stdin"); }

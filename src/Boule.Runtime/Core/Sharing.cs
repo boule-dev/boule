@@ -75,6 +75,12 @@ static class Sharing
             _ => Own(v),
         };
 
+    /// <summary>
+    /// For objects whose state C or C# knows alone. CRuby counts the table with their instance variables as something that Ractors cannot share, so any
+    /// variable is too much, even with nil. That matters: a class in C without initialize_copy makes copies without what the struct had.
+    /// </summary>
+    internal static bool RefersOnlyShareables(Value v) => v.O is not RObject { Shape.Names.Length: > 0 } && Parts(v).All(IsShareable);
+
     static Value[] Slots(RObject o)
     {
         var all = new Value[o.Shape.Slots];
@@ -99,10 +105,11 @@ static class Sharing
             Isolation.MakeShareable(p);
             return;
         }
+        bool alone = v.O is MethodObj or RObject { SharesAlone: true };
         // that of .NET is up to the program, which says with this that threads can share it
-        if (v.O is not NetObject && !MayBe(v.O))
+        if (v.O is not NetObject && !alone && !MayBe(v.O))
             throw Err(RactorError("Error"), $"can not make shareable object for {(v.O is Trace ? $"#<Thread::Backtrace:{AddressOf(v.O)}>" : Inspect(v))}");
-        if (v.O is MethodObj { Receiver: var receiver } && !IsShareable(receiver))
+        if (alone && !RefersOnlyShareables(v))
             throw Err(RactorError("Error"), $"can not make shareable object for {Inspect(v)} because it refers unshareable objects");
         if (!v.O.Frozen)
         {
@@ -114,7 +121,7 @@ static class Sharing
         }
         foreach (var x in Parts(v))
             MakeShareable(x, seen);
-        if (v.O is NetObject or MethodObj)
+        if (alone || v.O is NetObject)
             v.O.KnowShareable();
     }
 }

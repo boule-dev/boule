@@ -7,7 +7,8 @@ namespace Boule.CApi;
 /// <summary>How ruby.h of CRuby 4.0 sees an object: struct RBasic, the flags in it and struct RTypedData.</summary>
 static unsafe class Layout
 {
-    const ulong Frozen = 1 << 11;
+    const ulong Frozen = 1 << 11,
+        Shareable = 1 << 8;
 
     /// <summary>FL_USER0 to 19, which an extension can use as it likes in its own objects.</summary>
     internal const ulong UserFlags = 0xFFFFF000;
@@ -41,6 +42,8 @@ static unsafe class Layout
             IoObj => 11,
             _ => OthersOf(o),
         };
+        if (o.KnownShareable)
+            type |= Shareable;
         return o.Frozen ? type | Frozen : type;
     }
 

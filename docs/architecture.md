@@ -903,6 +903,10 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - **`T_DATA`** is a `DataObject`. Its class creates it through `RClass.Allocator`, as `dup` and `allocate` do as well. Other objects with a class of C#, such as a Proc, are
   also `T_DATA` for C, but have no struct.
   One without a type (`Data_Wrap_Struct`) has `dmark` and `dfree` only in its slot, so C can read and change them as in CRuby.
+- **Ractors.** Whether they can share a `T_DATA` is up to its type. With `RUBY_TYPED_FROZEN_SHAREABLE`, `Ractor.make_shareable` freezes it and what its mark function mentions, which is asked at that moment
+  (`Handles.ReferencesOf`). With `RUBY_TYPED_FROZEN_SHAREABLE_NO_REC`, which CRuby has only for itself, all of that must be shareable already. Copies come from the extension's `initialize_copy`, so one is allowed only if all that the copy mentions can be shared and it has no instance variables,
+  as in CRuby. An extension without `initialize_copy` makes copies with an empty struct, and an error is better than those.
+  `rb_ext_ractor_safe` does nothing: only one thread at a time runs code of extensions, so methods of all extensions can be called in all Ractors. CRuby raises a `Ractor::UnsafeError` for those that did not say that they are safe.
 - **C in a Fiber.** C has no async variant, so what it calls cannot leave its stack to let other Fibers run. If the thread has a Fiber scheduler, a Fiber that is not a blocking one therefore
   goes to the stack of another .NET thread before it calls C (`FiberStack` in `Core/FiberStacks.cs`), and the thread that runs the Fibers waits meanwhile. So only one of the two ever runs, and for Ruby they are the same
   Thread. What Ruby code below C does with `Fiber.yield`, `sleep` or a pipe then works as elsewhere: the function of C waits on that stack, and the others go on.

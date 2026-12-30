@@ -54,7 +54,7 @@ public static unsafe partial class Api
         return o is RBig or BoxedFloat ? Unboxed(o) : o;
     }
 
-    static Value Unboxed(RBasic o) => o is BoxedFloat f ? f.D : Big(((RBig)o).V);
+    internal static Value Unboxed(RBasic o) => o is BoxedFloat f ? f.D : o is RBig b ? Big(b.V) : o;
 
     static Value ToRubySlow(ulong v) =>
         v switch
