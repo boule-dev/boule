@@ -2555,8 +2555,8 @@ public sealed class KeepKw : MN
         if (a.Length == 0 || a[^1].O is not RHash { IsKw: true, Count: > 0 } h)
             return a;
         // Bind knows which parameter it goes to
-        var kw = new RHash { IsKw = true, KeepKw = true };
-        kw.CopyTable(h);
+        var kw = RT.OwnKeywords(h);
+        kw.KeepKw = true;
         return RT.Joined(a.AsSpan(..^1), [kw]);
     }
 
@@ -3691,6 +3691,19 @@ public static partial class RT
     /// <summary>The instance variables of what is not an RObject. Lock the dictionary to use it.</summary>
     internal static readonly ConditionalWeakTable<RBasic, Dictionary<string, Value>> side = new();
 
+    /// <summary>Whether any Hash ever had an instance variable. Calls with **hash need not look for them until then.</summary>
+    internal static bool HashVariables;
+
+    internal static void CopySide(RBasic from, RBasic to)
+    {
+        if (!side.TryGetValue(from, out var vars))
+            return;
+        var copy = side.GetOrCreateValue(to); // no other thread knows it yet
+        lock (vars)
+            foreach (var (n, x) in vars)
+                copy[n] = x;
+    }
+
     [MethodImpl(256)]
     [CompiledCode(1)]
     public static void IvSet(IvSite s, Value self, Value v)
@@ -3722,6 +3735,7 @@ public static partial class RT
             throw FrozenErr(self);
         if (self.O is not RObject o)
         {
+            HashVariables |= self.O is RHash;
             var all = side.GetOrCreateValue(self.O);
             lock (all)
                 all[s.Name] = v;
@@ -5319,9 +5333,7 @@ public static partial class RT
         a = Joined(a, more.Now);
         if (a.Length > n && a[^1].O is RHash { WasKw: true } h)
         {
-            var kw = new RHash { IsKw = true };
-            kw.CopyTable(h);
-            a[^1] = kw;
+            a[^1] = OwnKeywords(h);
         }
         return a;
     }
@@ -5384,6 +5396,19 @@ public static partial class RT
         return h;
     }
 
+    /// <summary>The keywords of a call with nothing but **v: a copy that keeps the class, the default value and compare_by_identity.</summary>
+    [CompiledCode]
+    public static Value KwOnly(Value v) => v.IsNil ? new RHash { IsKw = true } : OwnKeywords(ToHash(v));
+
+    /// <summary>For an Array literal that ends like the arguments of a call with keywords.</summary>
+    [CompiledCode]
+    public static Value[] HashInArray(Value[] a)
+    {
+        if (a is [.., { O: RHash h }])
+            h.IsKw = false;
+        return a;
+    }
+
     [CompiledCode(1)]
     public static Value[] KwArgs(Value[] a)
     {
@@ -5420,10 +5445,7 @@ public static partial class RT
         {
             if (kw)
             {
-                var c = new RHash();
-                foreach (var (k, v) in h.Items())
-                    c.Set(k, v);
-                kwh = c;
+                kwh = h.CopyForKeywords();
                 a = Copied(a.AsSpan(..^1));
             }
             else

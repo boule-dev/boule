@@ -1311,13 +1311,7 @@ public static partial class RT
 
     static Value Copied(Value from, RBasic to, bool clone, Value freeze)
     {
-        if (side.TryGetValue(from.O, out var vars))
-        {
-            var copy = side.GetOrCreateValue(to); // no other thread knows it yet
-            lock (vars)
-                foreach (var (n, x) in vars)
-                    copy[n] = x;
-        }
+        CopySide(from.O, to);
         Finalizers.Copy(from.O, to);
         if (to is RString text)
             PackedPointers.Copy((RString)from.O, text);

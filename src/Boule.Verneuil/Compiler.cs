@@ -3595,14 +3595,21 @@ sealed partial class Fn
                 R("IntArrLit");
                 break;
             case ArrayNode x:
-                Args(x.elements);
+                if (x.elements is [.., KeywordHashNode last]) // [a: 1] has a Hash, which must not become keywords in a call with *
+                {
+                    last.Flags |= InArray;
+                    Args(x.elements);
+                    R("HashInArray");
+                }
+                else
+                    Args(x.elements);
                 R("ArrLit");
                 break;
             case HashNode x:
                 Hash(x.elements, false);
                 break;
             case KeywordHashNode x:
-                Hash(x.elements, true);
+                Hash(x.elements, true, (x.Flags & InArray) == 0);
                 break;
             case RangeNode { left: null or NilNode or IntegerNode, right: null or NilNode or IntegerNode } x
                 when Fixnum(x.left) is { } from && Fixnum(x.right) is { } to: // the same object each time
@@ -5626,8 +5633,18 @@ sealed partial class Fn
     static bool IsLit(Node n) =>
         n is NilNode or IntegerNode or FloatNode or SymbolNode or TrueNode or FalseNode or SelfNode;
 
-    void Hash(Node[] el, bool kw)
+    /// <summary>For a KeywordHashNode: its Hash is the last element of an Array, not the keywords of a call.</summary>
+    const uint InArray = 1u << 31;
+
+    /// <param name="call">Whether these are keywords of a call, where a single **hash keeps more than its elements.</param>
+    void Hash(Node[] el, bool kw, bool call = false)
     {
+        if (call && el is [AssocSplatNode only])
+        {
+            E(only.value ?? Argument("**"));
+            R("KwOnly");
+            return;
+        }
         var h = T();
         R("HashNew");
         St(h);
