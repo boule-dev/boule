@@ -35,8 +35,8 @@ public static partial class RT
 
         static nint Load()
         {
-            // glibc, macOS, Windows, and a C library that has everything in one file
-            foreach (var name in new[] { "libm.so.6", "libm.dylib", "ucrtbase.dll", "libc" })
+            // Windows; glibc, macOS, and a C library that has everything in one file
+            foreach (var name in OperatingSystem.IsWindows() ? ["ucrtbase.dll"] : new[] { "libm.so.6", "libm.dylib", "libc" })
                 if (NativeLibrary.TryLoad(name, typeof(RT).Assembly, null, out var found))
                     return found;
             throw new DllNotFoundException("the C library's functions for Math");
