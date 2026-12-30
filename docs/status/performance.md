@@ -106,7 +106,7 @@ Measured on 2026-12-30 (source tree a1cf2d6b) on the x64 VM. Whole process, medi
 | 3,200 lines | 211 ms | 107 ms | 56 ms | 25 ms |
 
 The cache is on by default, and saves files while the program goes on, so it can take several runs until all are in it. For programs that load 50 files or more from it, it also keeps a list of the files and
-methods that a run used, and the next run compiles these to machine code on other threads, ahead of the program. `boule -e` and standard input are not saved.
+methods that a run used, and the next run compiles these to machine code on other threads, ahead of the program. `boule -e` and standard input are not saved. That list cost small programs, too, 2 to 3 ms at their end; they no longer pay for it, which is not in the table yet.
 
 An empty .NET program takes 20 ms (this and the number of types are from 2026-12-27). More than half of the rest is .NET loading types, about 3,000 of them for `puts 1`; how to keep that small is in [architecture.md](../architecture.md#start-up). Plain `ruby` loads
 RubyGems at every start. Boule has a smaller `Gem` and only loads the rest when a program asks for it, which is part of the difference to `--disable-gems`.

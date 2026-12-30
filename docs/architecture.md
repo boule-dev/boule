@@ -626,6 +626,9 @@ false, as in CRuby for functions that a system lacks. No method returns a number
   `x.so.rb`, because `require "x"` takes any `x.rb` in `$LOAD_PATH` before an extension, as in CRuby, but `x.so.rb` after one.
   Where a newer version calculates something else, the C# asks for the version (`BigDecimal.Newer`). `io-console` has nothing but C,
   so `lib/boule/newer_console.rb` adds what is new in version 0.9.
+- The small `Gem` lists CRuby's Bundler as a gem, too (`Gem::Specification.__bundler`), but without files for `require`. So `Gem.bin_path("bundler", "bundle")` gives its program, which `rails new` runs in a process of its own.
+  Another version that is installed is not listed.
+- `Boule::EXTENSION_NOT_NEEDED` has the gems whose C extension is not compiled because Boule has a file in its place: `debug`, and `bootsnap`, where it is empty, as the gem requires the extension everywhere but only uses it in CRuby and TruffleRuby.
 - `autoload` puts an `Autoload` object in the constant table, in place of the value. Only the functions in `Autoload.cs` may see one. While its file is
   loading, the constant exists for the thread that loads it, and the others wait; until then `RClass.K` keeps the new value apart, and call sites
   do not cache constants.

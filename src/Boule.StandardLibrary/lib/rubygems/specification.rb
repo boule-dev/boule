@@ -137,8 +137,7 @@ class Gem::Specification
   def to_spec = self
   def ignored? = false
   def missing_extensions? = false
-  # Boule has what the extension of the gem debug does, see boule/debug_gem.rb
-  def __lacks_extension? = name != "debug" && !extensions.empty? && Dir.glob(full_require_paths.map { |x| File.join(x, "**/*.so.dll") }).empty?
+  def __lacks_extension? = !Boule::EXTENSION_NOT_NEEDED.include?(name) && !extensions.empty? && Dir.glob(full_require_paths.map { |x| File.join(x, "**/*.so.dll") }).empty?
   def installed? = File.directory?(full_gem_path)
   def prerelease? = version.prerelease?
   def activated? = Gem.loaded_specs[name].equal?(self)
@@ -219,7 +218,7 @@ class Gem::Specification
     def load(file)
       return unless file && File.file?(file)
       # those that come with Boule are compiled
-      spec = file.start_with?(Primitive.bundled_gems + "/") ? Primitive.value_of_file(file) : TOPLEVEL_BINDING.dup.eval(File.read(file, mode: "r:UTF-8:-"), file)
+      spec = file.start_with?(Primitive.bundled_gems + "/", RbConfig::CONFIG["rubylibprefix"] + "/") ? Primitive.value_of_file(file) : TOPLEVEL_BINDING.dup.eval(File.read(file, mode: "r:UTF-8:-"), file)
       if Gem::Specification === spec
         spec.loaded_from = File.expand_path(file)
         spec
@@ -241,7 +240,7 @@ class Gem::Specification
     def stubs = Gem.__bundle&.values || (@stubs ||= installed(Gem.path))
     alias all stubs
     alias _all stubs
-    def stubs_for(name) = Gem.__bundle ? [*Gem.__bundle[name]] : by_name(name)
+    def stubs_for(name) = Gem.__bundle ? [*Gem.__bundle[name] || (__bundler if name == "bundler")] : by_name(name)
     def each(&) = block_given? ? stubs.each(&) : to_enum(:each)
     def all_names = stubs.map(&:full_name)
     def latest_specs(prerelease = false) = stubs.reject { |s| s.prerelease? && !prerelease }.uniq(&:name)
@@ -315,7 +314,7 @@ class Gem::Specification
           e.requirement = dependency.requirement
         }
       end
-      if Gem.__bundle && !Gem.__bundle.key?(name)
+      if Gem.__bundle && !Gem.__bundle.key?(name) && name != "bundler"
         raise Gem::LoadError.new("#{name} is not part of the bundle. Add it to your Gemfile.").tap { |e|
           e.name = name
           e.requirement = dependency.requirement
@@ -357,6 +356,15 @@ class Gem::Specification
       new(name, version).__own! if version
     end
 
+    # CRuby's Bundler, which `boule bundle` runs. Programs such as `rails new` look for it here to start it in a process of its own. For a `require` it has
+    # no files, because programs have a small Bundler in $LOAD_PATH. Nil in a program that comes without the commands.
+    def __bundler
+      return @bundler if defined?(@bundler)
+      place = RbConfig::CONFIG["rubylibprefix"]
+      file = Dir[File.join(place, "specifications/default/bundler-[0-9]*.gemspec")].first
+      @bundler = file && read_stub(file)&.tap { |spec| spec.base_dir = place }&.__own!
+    end
+
     # Whether the program has already loaded Boule's own library, or a part of it such as json/version, where a newer gem would be possible. The files of two versions do not fit together.
     def __own_loaded?(name)
       return false unless %i[older compiled].include?(OWN.dig(name, 1))
@@ -380,7 +388,12 @@ class Gem::Specification
     def own(name, found)
       names = name ? [name] & OWN.keys : OWN.keys
       names.each { |n| found.delete_if { |_, s| s.name == n && (Boule.__own_instead?(n, s.version) || Boule.__uncompiled?(n, s.full_require_paths)) } if OWN.dig(n, 1) }
-      names.map { |n| __own(n) }.reject { |s| found.key?(s.full_name) }
+      specs = names.map { |n| __own(n) }.reject { |s| found.key?(s.full_name) }
+      if [nil, "bundler"].include?(name) && __bundler
+        found.delete_if { |_, s| s.name == "bundler" } # another version would run with the small one
+        specs << __bundler
+      end
+      specs
     end
 
     # by name, the newest version first, and those that work everywhere before those for this platform, which have C extensions. But a gem that comes with Boule
