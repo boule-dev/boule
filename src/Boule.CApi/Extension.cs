@@ -9,8 +9,8 @@ namespace Boule.CApi;
 
 /// <summary>
 /// A C extension that Rilica has compiled to IL, together with c/boule.c: `x.so.dll` stands for the `x.so` of CRuby. The assembly has the functions of C as
-/// static methods of its class Exports. It calls <see cref="Api"/> directly. After the end of the assembly, the file has the two of Rilica that it needs
-/// (lib/boule/link_extension.rb writes them).
+/// static methods of its class Exports. It calls <see cref="Api"/> directly. The two assemblies of Rilica that it needs are those of Boule. Extensions of the first
+/// versions have them after the end of their own, as do those of a Boule that was built without them (lib/boule/link_extension.rb writes them there).
 /// </summary>
 unsafe class Extension : ExtensionCode
 {
@@ -123,11 +123,22 @@ unsafe class Extension : ExtensionCode
         e is BadImageFormatException or DllNotFoundException or IOException or UnauthorizedAccessException or TypeLoadException or MissingMemberException or OverflowException
         || e is TypeInitializationException or TargetInvocationException && IsBroken(e.InnerException);
 
-    static RubyError Broken(Exception e, string file) => RT.Err(RT.CLoadError, $"{e.Message} - {file}");
+    static RubyError Broken(Exception e, string file)
+    {
+        // "The type initializer threw an exception" says nothing
+        while (e is TypeInitializationException or TargetInvocationException && e.InnerException != null)
+            e = e.InnerException;
+        return RT.Err(RT.CLoadError, $"{e.Message} - {file}");
+    }
+
+    static readonly Lazy<bool> Shared = new(() => Bundle.Load("Rilica.Runtime.dll") != null && Bundle.Load("Rilica.LinuxSyscalls.dll") != null);
 
     /// <summary>Each of them is followed by its length, and all by their number and a mark.</summary>
-    static void LoadNeeded(string file)
+    internal static void LoadNeeded(string file)
     {
+        // Never those of an older extension if Boule has some: a newer one would not find all that it needs
+        if (Shared.Value)
+            return;
         using var f = Read(file);
         using var reader = new BinaryReader(f);
         long end = f.Length - 16;
@@ -148,7 +159,7 @@ unsafe class Extension : ExtensionCode
             all.Add(new MemoryStream(reader.ReadBytes(checked((int)length))));
         }
         all.Reverse(); // the first is needed by the second
-        lock (Context.Shared)
+        lock (Context.Loading)
             foreach (var one in all)
             {
                 using var pe = new PEReader(one, PEStreamOptions.LeaveOpen);
@@ -171,7 +182,7 @@ unsafe class Extension : ExtensionCode
     /// <summary>Every extension can have files of its own next to it, but the API is the one that is running.</summary>
     sealed class Context(string file) : AssemblyLoadContext(Path.GetFileName(file))
     {
-        internal static readonly object Shared = new();
+        internal static readonly object Loading = new();
 
         internal static Assembly Loaded(string name) => Default.Assemblies.FirstOrDefault(a => a.GetName().Name == name);
 
