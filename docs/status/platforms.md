@@ -8,8 +8,8 @@ How much of it was tested, with `core` and `language` of ruby/spec counted again
 |---|---|---|
 | Linux x64 | 24956 of 24994, see [compatibility](compatibility.md) | IL and machine code |
 | Linux arm64 | 24957 of 24993 | IL and machine code |
-| Alpine Linux x64 | 30043 of 30091, with `library` | no |
-| Alpine Linux arm64 | only the tests of the packages | no |
+| Alpine Linux x64 | 30043 of 30091, with `library` | IL and machine code |
+| Alpine Linux arm64 | only the tests of the packages and of C extensions | IL and machine code |
 | macOS, Apple silicon | 25050 of 25089 | IL and machine code |
 | macOS, Intel | only the tests of the packages | no |
 | Windows x64 | 29477 of 29493, with `library` | IL |
@@ -29,7 +29,7 @@ What C extensions need is in [gems](../gems.md#c-extensions).
 
 ## Alpine Linux
 
-It needs the packages `libstdc++` and, for names of time zones, `tzdata`. `boule gem install` compiles no C extensions there yet, and says so. Where CRuby itself behaves differently with musl, such as in `String#crypt`,
+It needs the packages `libstdc++` and, for names of time zones, `tzdata`. `boule gem install` compiles C extensions there after 0.1.0-preview.2. Where CRuby itself behaves differently with musl, such as in `String#crypt`,
 Boule does the same.
 
 - If a Fiber scheduler has `address_resolve`, `Addrinfo.getaddrinfo` with a name that it resolves gives no entry for `SOCK_RAW`, but a canonical name. Numeric addresses are as in CRuby

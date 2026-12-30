@@ -45,17 +45,21 @@ How gems work in Boule, and where that differs from CRuby. The commands are in t
 ## C extensions
 
 Extensions that were compiled for CRuby cannot be loaded. `boule gem install` and `boule bundle install` compile the C files to IL instead.
-If that fails, because of C++, a library of the system, or file numbers of the system in C (`rb_io_descriptor`, `rb_thread_fd_select`), they start again and compile to machine code.
+If that fails, because of C++, assembly, a library of the system, or file numbers of the system in C (`rb_io_descriptor`, `rb_thread_fd_select`), they start again and compile to machine code.
 
 - **Needed on Linux** with glibc: version 2.38 or newer and the `libstdc++` of GCC 13.2 or newer, clang (up to version 22) and `make`.
   For machine code also `cc`, for C++ `c++`, and the development packages of the libraries that the gem needs.
 - **Needed on Alpine Linux**: clang (up to version 22) and `make`: `apk add clang22 make`. In version 3.25 the package `clang` is newer; Boule finds the other one next to it. For machine code also `gcc` or `g++`, and `musl-dev`.
 - **Needed on macOS**: a Mac with Apple silicon and Apple's command line tools (`xcode-select --install`). Libraries come from Homebrew, for example. The clang of Homebrew may be too new: `BOULE_CLANG=/usr/bin/clang` then takes that of Apple.
 - **Needed on Windows**: x64, and [MSYS2](https://www.msys2.org), which RubyInstaller comes with: `winget install MSYS2.MSYS2`, then `C:\msys64\usr\bin\bash -lc "pacman -S --needed make patch tcl mingw-w64-ucrt-x86_64-pkgconf"`. It need not be in `PATH`. No compiler is
-  needed. Only IL is possible there so far, so gems with C++ or libraries of the system do not work.
+  needed. Only IL is possible there so far, so gems with C++, assembly, libraries or file numbers of the system do not work: all that are listed below "with machine code", and so `thin` and `puma`.
 - **An archive with the rest**, 35 to 75 MB, is downloaded the first time.
 - **If a program is missing**, `boule gem install` names all that are, with the command that installs them. The gem is installed without its extension, since some can do without.
-- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3` and `nokogiri`. With machine code also `pg`, `mysql2`, `snappy`, `openssl`, `hiredis`, `hiredis-client`, `eventmachine` and `nio4r`, and with these `thin` and `puma`. Boule has about 465 functions of the C API. `sqlite3` needs `pkg-config` on the machine: without it the extension is not compiled, but the gem still counts as installed, with a warning that says so.
+- **Works**: `racc`, `bcrypt`, `websocket-driver`, `msgpack`, `rbs`, `sqlite3`, `nokogiri`, `oj`, `ox`, `bson`, `cbor`, `RedCloth`, `strptime`, `extlz4` and `syck`. With machine code also `pg`, `mysql2`, `snappy`, `openssl`, `hiredis`,
+  `hiredis-client`, `eventmachine`, `google-protobuf` and `nio4r`, and with these `thin` and `puma`. `oj` to `syck`, `hiredis`, `hiredis-client`, `eventmachine`, `google-protobuf` and all on Alpine Linux need a version after 0.1.0-preview.2. `sqlite3` needs `pkg-config` on the machine: without it the
+  extension is not compiled, but the gem still counts as installed, with a warning that says so.
+- **Does not work**: Boule has 578 of the 1293 public functions of CRuby's C API. Missing are those for profilers and debuggers (`stackprof`, `byebug`), for the fields of an IO (`unicorn`, `raindrops`, `curses`) and for
+  threads made in C (`grpc`), among others.
 - **C libraries that a gem brings along**, such as libxml2 in `nokogiri`, are compiled as well. `nokogiri` also needs the program `xz` to unpack it (in Debian and Ubuntu the package `xz-utils`).
 - **IL** does not use libraries of the system, even if they are installed, and no environment variables such as `CC`, `CFLAGS` and `PKG_CONFIG_PATH`.
 - **Machine code** uses all of these. It is slower than IL when C and Ruby call each other often, and only fits
@@ -75,6 +79,7 @@ Differences while C code runs:
   interrupts a call of the system by a signal: there the call goes on until it is done.
 - `Fiber.yield` across a function of C needs a [Fiber scheduler](status/threads-and-io.md#fiber-scheduler) in the thread, otherwise it is a FiberError. With one, each Fiber that waits in C takes a thread of the system, also
   if the program has lost the Fiber, until the Ruby Thread ends. The `ensure` blocks of such Fibers run then.
+- Only one thread at a time runs code of extensions, so they work in every Ractor, also those that do not call `rb_ext_ractor_safe`. CRuby raises a `Ractor::UnsafeError` for these.
 - C code may cast a function for `rb_ensure`, `rb_protect`, `rb_define_method` and the like, but if it calls a function itself through a pointer of another type, that raises an error.
 - If more than 0.1 s pass in C between `rb_str_modify_expand` and `rb_str_set_len`, what other threads append to the same String in that time is lost; CRuby lets them wait.
 
@@ -90,8 +95,8 @@ With that, Rails 8.1 works as far as tried: `rails new`, a scaffold, migrations 
 The gem `bootsnap`, which new apps have, loads but caches nothing, as in other Rubies that it does not know: Boule has its own [compile cache](../README.md#compile-cache).
 Its command `bootsnap precompile`, which the `Dockerfile` of a new app runs, does nothing. In 0.1.0-preview.2 and older, it ends with an error: take its two calls out of the `Dockerfile` there.
 
-It takes longer to start than in CRuby. In a new app with a scaffold, `rails runner 'p Post.count'` took 30 s with an empty [compile cache](../README.md#compile-cache), as it compiles all files, 9 s the second time, and
-4 to 5 s from the third time on (4 vCPUs, 2026-12-30). CRuby needs about 0.9 s. After that, `rails server` took 14 s until its first page the first time, and 6 to 7 s from then on.
+It takes longer to start than in CRuby. In a new app with a scaffold, `rails runner 'p Post.count'` took 33 s with an empty [compile cache](../README.md#compile-cache), as it compiles all files, 8 s the second time, and
+4 to 5 s from the third time on (4 vCPUs, 2026-12-30). CRuby needs about 0.9 s. After that, `rails server` took 14 s until its first page the first time, and about 6 s from then on.
 
 The page for errors also shows errors in templates, and marks the part of the line that failed ([architecture.md](architecture.md#rails-page-for-errors)). The console on it (`web-console`)
 knows the classes of the app, but not the variables of the code that failed. `binding.console` in that code gives a console with them.

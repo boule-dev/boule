@@ -88,10 +88,10 @@ boule bundle exec rake
 to `bin` in the directory that `boule gem env home` prints. These programs need `boule` in `PATH`. To type `gem` and `bundle` alone, put the directory `rubygems/bin` next to Boule into `PATH`.
 
 The C files of gems are compiled to .NET code if `clang` (up to version 22) and `make` are installed (for `nokogiri` also `xz`), on Linux with glibc 2.38 or newer and
-the `libstdc++` of GCC 13.2 or newer (Ubuntu 24.04, Debian 13), on Alpine Linux, or on macOS with Apple silicon. On Windows, `make` of MSYS2 is enough. If something is missing, `boule gem install` says how to get it. The first time, Boule downloads the rest of the compiler,
+the `libstdc++` of GCC 13.2 or newer (Ubuntu 24.04, Debian 13), on Alpine Linux (after 0.1.0-preview.2), or on macOS with Apple silicon. On Windows, `make` of MSYS2 is enough. If something is missing, `boule gem install` says how to get it. The first time, Boule downloads the rest of the compiler,
 35 to 75 MB, to `~/.local/share/boule`. Boule has a part of CRuby's C API so far: `racc`, `bcrypt`, `msgpack` and `nokogiri` work, among others. Other gems are installed without their
 C extension, with a warning; many have Ruby code to use instead. See [examples/c_extension.rb](examples/c_extension.rb).
-Gems with C++ or libraries of the system, such as `snappy`, are compiled to machine code by the system's own compiler (`cc`, `c++`), but not on Windows yet: [examples/cpp_extension.rb](examples/cpp_extension.rb).
+Gems with C++, or with libraries or file numbers of the system, such as `snappy` and `nio4r`, are compiled to machine code by the system's own compiler (`cc`, `c++`), but not on Windows yet: [examples/cpp_extension.rb](examples/cpp_extension.rb).
 See [examples/gems](examples/gems), [examples/installing_gems.rb](examples/installing_gems.rb) and [docs/gems.md](docs/gems.md) for the limits.
 
 A self-contained build with ahead-of-time compiled runtime and prelude, which starts much faster:
