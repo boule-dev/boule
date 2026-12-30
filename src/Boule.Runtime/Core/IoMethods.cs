@@ -123,7 +123,7 @@ public static partial class RT
             return (null, false);
         if (v.O is not RString && TryConvert<IoObj>(v, "to_io", "IO")?.O is IoObj io)
             return (io, false);
-        var path = ToPath(v, out var encoding);
+        var path = ToPath(v, out var encoding, shown: true);
         var file = new IoFile(OpenFile(path, flags | NoControllingTerminal, DefaultPermissions), path) { PathEncoding = encoding };
         return (new IoObj((RClass)CObject.K["File"].O, file), true);
     }
@@ -201,7 +201,7 @@ public static partial class RT
             io.Stream = OpenDescriptor(ToLong(a[0]), OpenMode.Of(options, givenMode), options);
             return;
         }
-        var path = ToPath(a[0], out var encoding);
+        var path = ToPath(a[0], out var encoding, shown: true);
         var mode = OpenMode.Of(options, givenMode);
         if (options != null && options.Try(RSymbol.Get("perm"), out var given) && !given.IsNil)
             permissions = permissions.IsNil ? given : throw Err(CArgumentError, "perm specified twice");
@@ -297,6 +297,7 @@ public static partial class RT
         var stream = (file.Inner as UnixStream)?.Like(handle, access) ?? new UnixStream(handle, access);
         return new IoFile(stream, sink == null ? stream : new UnixStream(sink, FileAccess.Write), file.Path)
         {
+            PathEncoding = file.PathEncoding,
             Flags = file.Flags,
             Timeout = file.Timeout,
             Patience = Truthy(file.Timeout) ? Interval(file.Timeout) : double.PositiveInfinity,
@@ -451,7 +452,7 @@ public static partial class RT
     /// <param name="usual">The flags if the options have none.</param>
     static IoFile OpenFor(Value name, RHash options, int usual, bool binary = false)
     {
-        var path = ToPath(name);
+        var path = ToPath(name, out _, shown: true);
         Value givenMode = Nil,
             permissions = Nil;
         if (options != null && options.Try(RSymbol.Get("open_args"), out var list))
@@ -691,7 +692,7 @@ public static partial class RT
             return WithHandle(f, SystemCalls.IsTerminal);
         });
         Also(io, "tty?", "isatty");
-        D0(io, "path", s => FileOf(s) is { Path: { } path } file ? RawText.ToRuby(path, file.PathEncoding) : Nil);
+        D0(io, "path", s => FileOf(s) is { Path: { } path } file ? AsGiven(path, file.PathEncoding) : Nil);
         Also(io, "path", "to_path");
         D0(io, "inspect", s =>
         {

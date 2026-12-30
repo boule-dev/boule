@@ -146,7 +146,10 @@ public static partial class RT
         var e = Err(type, "");
         var text = new RString(SystemCalls.Message(number) + (detail == "" ? "" : " " + detail));
         if (rareEncoding is { } rare && !text.Ascii)
-            text.Enc = rare;
+            if (rareInUnicode)
+                text = Converted(text, rare);
+            else
+                text.Enc = rare;
         IvPut(e.Exc, "@__msg", text);
         IvPut(e.Exc, "@__errno", (long)number);
         return e;

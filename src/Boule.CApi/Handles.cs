@@ -11,11 +11,11 @@ namespace Boule.CApi;
 /// </summary>
 static unsafe class Handles
 {
-    // A slot begins like CRuby's struct RBasic, and for a DataObject like RTypedData, because macros of ruby.h read those fields. The rest is ours.
+    // A slot begins like CRuby's struct RBasic, and for a DataObject like RTypedData or RData, because macros of ruby.h read those fields. The rest is ours.
     internal const int Size = 64;
     const int Flags = 0,
         Klass = 8,
-        Born = 16, // when C first saw the object, by clock
+        Born = 16, // when C first saw the object, by clock. A DataObject has it itself: C may write dmark here
         Pin = 40, // the GCHandle that keeps the bytes of a string in place
         Index = 48, // where Held has it
         Round = 52, // the last one that kept it
@@ -359,14 +359,16 @@ static unsafe class Handles
             // also finds an object that waits for its finalizer: C can still have it, and then it lives on
             At<nint>(slot, Handle) = GCHandle.ToIntPtr(GCHandle.Alloc(o, GCHandleType.WeakTrackResurrection));
         }
-        At<long>(slot, Born) = clock;
         used.Add((nint)slot);
         Insert(table, slot, o);
         if (o is DataObject d)
         {
             d.Slot = slot;
+            d.Born = clock;
             data.Add((nint)slot);
         }
+        else
+            At<long>(slot, Born) = clock;
         return slot;
     }
 
@@ -531,14 +533,15 @@ static unsafe class Handles
                 if (At<int>(slot, Round) == round)
                     d.Returns = 0;
                 marks.Clear();
-                if (d.Mark != 0 && Layout.DataOf(slot) is not 0 and var at)
+                var mark = d.Untyped ? Layout.MarkOf(slot) : d.Mark;
+                if (mark != 0 && Layout.DataOf(slot) is not 0 and var at)
                     if (d.HasPlaces)
-                        for (var place = (nint*)d.Mark; *place != -1; place++)
+                        for (var place = (nint*)mark; *place != -1; place++)
                             Mark(*(ulong*)(at + *place));
                     else
                         try
                         {
-                            d.Code.Call(d.Mark, at);
+                            d.Code.Call(mark, at);
                         }
                         catch (Exception e)
                         {
@@ -666,7 +669,7 @@ static unsafe class Handles
         var slot = Find(o);
         if (slot == null)
             return; // it was freed
-        long born = At<long>(slot, Born);
+        long born = o is DataObject { Born: var b } ? b : At<long>(slot, Born);
         foreach (var c in contexts)
             for (int i = 0; i < c.Depth; i++)
             {
@@ -819,20 +822,21 @@ static unsafe class Handles
             }
             d.Dying = false;
             var at = Layout.DataOf(d.Slot);
+            nint release = d.Untyped ? Layout.TypeOf(d.Slot) : d.Free;
             var handle = GCHandle.FromIntPtr(At<nint>(d.Slot, Handle));
             handle.Target = null; // the next sweep gets the slot
             d.Slot = null;
             d.Marked = [];
-            if (at == 0 || d.Free == 0)
+            if (at == 0 || release == 0)
                 continue;
             try
             {
-                if (d.Free == -1)
+                if (release == -1)
                     NativeMemoryUse.Free(at);
                 else
                 {
                     Frees = true;
-                    d.Code.Call(d.Free, at);
+                    d.Code.Call(release, at);
                 }
             }
             catch (Exception e)

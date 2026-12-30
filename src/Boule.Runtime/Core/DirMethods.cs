@@ -28,7 +28,7 @@ public static partial class RT
         {
             var self = (DirObj)s.O;
             var names = TakeEncoding(ref a);
-            var path = ToPath(a[0], out var encoding);
+            var path = ToPath(a[0], out var encoding, shown: true);
             CloseDir(self);
             self.Path = null;
             self.Packed = PackedFiles.NamesIn(path);
@@ -72,7 +72,7 @@ public static partial class RT
             CloseDir((DirObj)s.O);
             return Nil;
         });
-        DA(dir, "path", 0, 0, (s, b, a) => (DirObj)s.O is { Path: { } path } self ? RawText.ToRuby(path, self.PathEncoding) : Nil);
+        DA(dir, "path", 0, 0, (s, b, a) => (DirObj)s.O is { Path: { } path } self ? AsGiven(path, self.PathEncoding) : Nil);
         DA(dir, "inspect", 0, 0, (s, b, a) =>
             ((DirObj)s.O).Path is { } path ? new RString($"#<{ClassOf(s).Real().Name}:{path}>") : V(AnyS(s))
         );
@@ -113,7 +113,8 @@ public static partial class RT
         DA(d, "pwd", 0, 0, (s, b, a) =>
         {
             var path = Files("@ rb_dir_getwd", CurrentDirectory);
-            return RawText.ToRuby(path, FileNameEncoding == REnc.Ascii ? REnc.Binary : FileNameEncoding);
+            var e = FileNameEncoding == REnc.Ascii ? REnc.Binary : FileNameEncoding;
+            return OperatingSystem.IsLinux() ? RawText.ToRuby(path, e) : PathIn(path, REnc.Utf8, e);
         });
         DA(d, "home", 0, 1, (s, b, a) =>
             RawText.ToRuby(
@@ -161,14 +162,16 @@ public static partial class RT
                 if (p.O is RString { Enc.AsciiCompatible: false } odd)
                     throw Err(
                         (RClass)CEncoding.K["CompatibilityError"].O,
-                        $"incompatible character encodings: {odd.Enc.Name} and UTF-8"
+                        $"incompatible character encodings: {odd.Enc.Name} and US-ASCII"
                     );
-                var pattern = p.O is RString s0 ? s0.Settled : Responds(p, "to_path") ? ToStr(Send(p, "to_path")) : ToStr(p);
+                var pattern = p.O is RString s0 ? s0.Settled : PathArgument(p);
                 if (pattern.Sp.Contains((byte)0))
                     throw Err(CArgumentError, "nul-separated glob pattern is deprecated");
                 var e = pattern.Enc == REnc.Ascii ? FileNameEncoding : pattern.Enc;
-                foreach (var path in Glob.Find(ToPath(pattern), OperatingSystem.IsLinux() ? e : REnc.Utf8, flags, from, Truthy(a[3])))
-                    found.Add(OperatingSystem.IsLinux() ? FromSystem(path, e) : PathIn(path, e));
+                if (e == REnc.Ascii)
+                    e = REnc.Binary;
+                foreach (var path in Glob.Find(ToPath(pattern, out _, convert: false), OperatingSystem.IsLinux() ? e : REnc.Utf8, flags, from, Truthy(a[3])))
+                    found.Add(OperatingSystem.IsLinux() ? FromSystem(path, e) : PathIn(path, REnc.Utf8, DefaultInternal ?? e));
             }
             return new RArray([.. found]);
         });
@@ -353,7 +356,7 @@ public static partial class RT
     static RArray List(Value[] a, bool special)
     {
         var encoding = TakeEncoding(ref a) ?? FileNameEncoding;
-        var path = ToPath(a[0]);
+        var path = ToPath(a[0], out _, shown: true);
         return new([.. EntriesOf(path, DirInitialize + path).Where(n => special || !IsSpecial(n)).Select(n => (Value)FromSystem(n, encoding))]);
     }
 

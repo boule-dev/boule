@@ -229,7 +229,7 @@ public static partial class RT
     static FileStatus Found(FileStatus s, string function, string path) =>
         s.Error == 0 ? s : throw SystemError(s.Error, $"@ {function} - {path}");
 
-    static FileStatus Found(Value v, string function) => StatusOf(v) is { Error: 0 } s ? s : Found(FileStatus.Of(ToPath(v)), function, ToPath(v));
+    static FileStatus Found(Value v, string function) => StatusOf(v) is { Error: 0 } s ? s : Found(FileStatus.Of(ToPath(v)), function, ToPath(v, out _, shown: true));
 
     static FileStatus Found(IoFile file, string function) => Found(StatusOf(file), function, file.Path);
 

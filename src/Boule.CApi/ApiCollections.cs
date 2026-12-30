@@ -268,6 +268,41 @@ public static unsafe partial class Api
         return rb_obj_freeze(copy);
     }
 
+    /// <summary>For FilePathValue: a frozen String without zeros, from what may have to_path or to_str.</summary>
+    public static long rb_get_path(long v)
+    {
+        var given = ToRuby(v);
+        RString path;
+        using (new Outside())
+            path = PathArgument(given);
+        return rb_str_new_frozen(ToC(path));
+    }
+
+    /// <summary>The path as the functions of the system want it: only macOS and Windows care.</summary>
+    public static long rb_str_encode_ospath(long v)
+    {
+        var s = String(v);
+        return OperatingSystem.IsLinux() || s.Enc == REnc.Binary ? v : boule_str_convert(v, Encodings.IndexOf(s.Enc), Encodings.IndexOf(REnc.Utf8));
+    }
+
+    public static int rb_filesystem_encindex() => Encodings.IndexOf(FileNameEncoding);
+
+    public static int rb_locale_encindex() => Encodings.IndexOf(LocaleEncoding);
+
+    public static long rb_str_inspect(long v)
+    {
+        var s = String(v);
+        using (new Outside())
+            return ToC(InspectStr(s));
+    }
+
+    /// <summary>With the class and encoding of another String.</summary>
+    public static long rb_str_new_with_class(long like, long p, long n)
+    {
+        var s = String(like);
+        return ToC(new RString([.. Bytes(p, n), 0], checked((int)n)) { Class = s.Class.Real(), Enc = s.Enc });
+    }
+
     public static long rb_string_value(long v)
     {
         if (IsObject(*(long*)v) && Peek(*(long*)v) is RString)
@@ -414,6 +449,56 @@ public static unsafe partial class Api
     }
 
     public static long rb_ary_pop(long a) => Writable(Array(a)).TryPop(out var v) ? ToC(v) : Qnil;
+
+    public static long rb_ary_shift(long a) => Writable(Array(a)).TryRemoveAt(0, out var v) ? ToC(v) : Qnil;
+
+    public static long rb_ary_unshift(long a, long v)
+    {
+        Writable(Array(a)).Insert(0, [ToRuby(v)]);
+        return a;
+    }
+
+    public static long rb_ary_cat(long a, long values, long n)
+    {
+        Writable(Array(a)).Push(ToRuby(checked((int)n), (long*)values));
+        return a;
+    }
+
+    public static long rb_ary_clear(long a)
+    {
+        Writable(Array(a)).Replace([]);
+        return a;
+    }
+
+    public static long rb_ary_replace(long a, long by)
+    {
+        Writable(Array(a));
+        RArray all;
+        using (new Outside())
+            all = ToAry(ToRuby(by));
+        if (all != Array(a))
+            Writable(Array(a)).Replace(all.ToArray());
+        return a;
+    }
+
+    public static long rb_ary_reverse(long a)
+    {
+        Writable(Array(a)).Reverse();
+        return a;
+    }
+
+    /// <summary>New elements are nil.</summary>
+    public static long rb_ary_resize(long v, long n)
+    {
+        var a = Writable(Array(v));
+        if (n > long.MaxValue / 8)
+            throw Err(CIndexError, $"index {n} too big");
+        if (n > a.Count)
+            a.Set(n - 1, Nil);
+        else if (n < a.Count)
+            a.Cut(n, a.Count - n);
+        return v;
+    }
 
     public static long rb_ary_subseq(long v, long at, long n)
     {
