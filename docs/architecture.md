@@ -835,8 +835,14 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
 - **Installed extensions stay** when Boule changes. So a function of `Api` keeps its name and types, and what `c/boule.c` exports and calls keeps its form. A new export is missing in the old ones.
   `test/capi/signatures.py` compares the types with CRuby's headers, since Rilica only looks at names.
 - **Files.** `x.so.dll` stands for CRuby's `x.so`. `require` looks for it before `x.so`, and `Boule.CApi` is loaded with the first one. The two
-  assemblies that it needs, `Rilica.Runtime.dll` and `Rilica.LinuxSyscalls.dll`, are at the end of the same file, or next to it; the C library, musl, is in the extension. C sees 64-bit Linux on every system.
+  assemblies that it needs, `Rilica.Runtime.dll` and `Rilica.LinuxSyscalls.dll`, are next to Boule, once for all; what an extension uses of the C library, musl, is in the extension. C sees 64-bit Linux on every system.
   This C library has a current directory of its own, so `Dir.chdir` tells each extension (`RT.AfterChdir`).
+- **Rilica's two assemblies** come out of the C compiler when Boule is built (`eng/bundled-extensions.rb`). A process has them only once, so extensions that an older Boule compiled run with those of this one.
+  Rilica does not promise that this works, so `eng/rilica-interface.txt` lists all that extensions may use, with the values of constants, which are part of the compiled code. The build fails if a new Rilica lacks something of it,
+  and also if it has something new, until `eng/rilica-interface.rb` has added that to the list. Before a change of `RILICA` in
+  `eng/build-c-compiler.sh`, also run `test/capi/extension/run.py` with the old compiler and a Boule that has the new assemblies. If it cannot be compatible, extensions have to be compiled again.
+  The other way round never works: a newer extension misses functions in older assemblies. Extensions of the first previews, and those of a Boule that was built without clang, have both at the end of
+  their file, and `Extension` only uses these if Boule has none.
 - **`Api`** has the functions, under their names in C. Rilica binds them by name, and their machine types have to fit: a `VALUE`, an `ID`, a size and any pointer is a `long`.
   Numbers have CRuby's `VALUE`s, because macros of `ruby.h` compute with them: Integers, most Floats (`Layout.TryFlonum`), `nil`, `true` and `false`. An `ID` is a
   number of Boule's own (`Id`), except for operators with one character.

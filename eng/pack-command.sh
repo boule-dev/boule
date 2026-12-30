@@ -10,8 +10,8 @@ case ${1:-} in
   linux-x64 | linux-arm64 | linux-musl-x64 | linux-musl-arm64 | osx-x64 | osx-arm64 | win-x64 | win-arm64) FOR=-p:PackFor=$1 ;;
   *) echo "usage: eng/pack-command.sh [all | <platform>]" >&2; exit 2 ;;
 esac
-if [ -n "$FOR" ] && ! ls artifacts/extensions/gems/rbs-*/lib/rbs_extension.so.dll >/dev/null; then
-  echo "The C extension of the gem rbs is missing. Run eng/pack.sh all first, which compiles it." >&2
+if [ -n "$FOR" ] && ! ls artifacts/extensions/gems/rbs-*/lib/rbs_extension.so.dll artifacts/extensions/rilica/Rilica.Runtime.dll artifacts/extensions/rilica/Rilica.LinuxSyscalls.dll >/dev/null; then
+  echo "The C extension of the gem rbs is missing, or what all extensions need. Run eng/pack.sh all first, which compiles it." >&2
   exit 1
 fi
 rm -f artifacts/packages/Boule.Cli.*nupkg

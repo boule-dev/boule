@@ -89,7 +89,7 @@
     <ExtensionsDirectory>$(MSBuildThisFileDirectory)../../artifacts/extensions/</ExtensionsDirectory>
   </PropertyGroup>
   <ItemGroup>
-    <ExtensionSource Include="../../eng/gems/gems.json;../../eng/bundled-extensions.rb;../Boule.CApi/*.cs;../Boule.CApi/c/**/*;../Boule.StandardLibrary/lib/mkmf.rb;../Boule.StandardLibrary/lib/boule/*_*.rb" />
+    <ExtensionSource Include="../../eng/gems/gems.json;../../eng/bundled-extensions.rb;../../eng/rilica-interface.*;../Boule.CApi/*.cs;../Boule.CApi/c/**/*;../Boule.StandardLibrary/lib/mkmf.rb;../Boule.StandardLibrary/lib/boule/*_*.rb" />
   </ItemGroup>
   <Target
     Name="BuildBundledExtensions"
@@ -103,11 +103,14 @@
   <Target Name="FindBundledExtensions" AfterTargets="BuildBundledExtensions">
     <ItemGroup>
       <BundledExtension Include="$(ExtensionsDirectory)gems/**/*.dll" />
+      <SharedByExtensions Include="$(ExtensionsDirectory)rilica/*.dll" />
     </ItemGroup>
     <Copy SourceFiles="@(BundledExtension)" DestinationFiles="@(BundledExtension->'$(OutDir)bundled/gems/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(SharedByExtensions)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
   <Target Name="PublishBundledExtensions" AfterTargets="Publish" DependsOnTargets="FindBundledExtensions">
     <Copy SourceFiles="@(BundledExtension)" DestinationFiles="@(BundledExtension->'$(PublishDir)bundled/gems/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(SharedByExtensions)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true" />
   </Target>
 
   <!--

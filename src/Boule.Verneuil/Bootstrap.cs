@@ -19,7 +19,7 @@ public static class Bootstrap
 
     public static void LoadPrelude()
     {
-        var compiled = Beside("boule.prelude.dll");
+        var compiled = Bundle.Load("boule.prelude.dll");
         var code = compiled != null ? TryLoadPrelude(compiled) : null;
         if (code == null)
         {
@@ -39,26 +39,6 @@ public static class Bootstrap
             method.V = Vis.Public;
         RT.HideFunctions();
         RT.Start();
-    }
-
-    /// <summary>An assembly next to the program, or inside if that is a single file.</summary>
-    static Assembly Beside(string dll)
-    {
-        var path = Path.Combine(AppContext.BaseDirectory, dll);
-        if (File.Exists(path))
-            return AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
-#pragma warning disable IL3000 // it is empty in a single file
-        if (typeof(Bootstrap).Assembly.Location != "")
-            return null;
-#pragma warning restore IL3000
-        try
-        {
-            return Assembly.Load(Path.GetFileNameWithoutExtension(dll));
-        }
-        catch (FileNotFoundException)
-        {
-            return null;
-        }
     }
 
     /// <summary>The prelude uses more of the runtime than other code may, so it has to come from the same build.</summary>
@@ -81,7 +61,7 @@ public static class Bootstrap
 
     static Lazy<Assembly> CompiledLibrary(string dll) => new(() =>
     {
-        var assembly = Beside(dll);
+        var assembly = Bundle.Load(dll);
         return assembly?.GetType(Compiler.Stamp) == null ? null : assembly; // it uses more of the runtime than other code may, too
     });
 

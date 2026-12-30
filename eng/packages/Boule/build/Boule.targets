@@ -6,7 +6,7 @@
   <!-- the runtime looks for these next to Boule.Runtime.dll -->
   <ItemGroup>
     <None
-      Include="$(MSBuildThisFileDirectory)../content/prelude.rb;$(MSBuildThisFileDirectory)../content/boule.prelude.dll;$(MSBuildThisFileDirectory)../content/boule.rubylib.dll;$(MSBuildThisFileDirectory)../content/boule.syntax.dll;$(MSBuildThisFileDirectory)../content/boule.bundled.dll"
+      Include="$(MSBuildThisFileDirectory)../content/prelude.rb;$(MSBuildThisFileDirectory)../content/boule.prelude.dll;$(MSBuildThisFileDirectory)../content/boule.rubylib.dll;$(MSBuildThisFileDirectory)../content/boule.syntax.dll;$(MSBuildThisFileDirectory)../content/boule.bundled.dll;$(MSBuildThisFileDirectory)../content/Rilica.*.dll"
       Link="%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest"
       Visible="false"

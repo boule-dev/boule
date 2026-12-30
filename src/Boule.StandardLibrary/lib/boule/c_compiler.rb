@@ -3,8 +3,8 @@
 # That gives IL. Gems with C++ or libraries of the system cannot become IL. The compiler of the system makes them machine code, with the same headers.
 module Boule
   module CCompiler
-    # Extensions carry the two assemblies of Rilica that they need, and in a program the first one's are used for all. So a new version may only change
-    # them in ways that extensions made with an older one can live with, and the other way round. If not, give the assemblies other names.
+    # Extensions use two assemblies of Rilica, those that this Boule was built with. So a new version may only change them in ways that extensions made with
+    # an older one can live with: "Rilica's two assemblies" in docs/architecture.md.
     VERSION = "1"
     CLANG = 22 # the newest version whose bitcode the LLVM of Rilica can read
     GLIBC = "2.38" # the oldest that libLLVM and the libraries next to it work with

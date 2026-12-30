@@ -7,7 +7,7 @@ With arguments it only compiles an extension of others for Boule: OUTPUT/NAME.so
 RILICA is the directory of https://github.com/mayuki/Rilica, built in Release and with its musl sysroot. RUBY and BOULE are as in test/common.py; the
 headers are those of RUBY. clang and cc have to be installed.
 """
-import concurrent.futures, difflib, os, pathlib, shutil, subprocess, sys, tempfile
+import concurrent.futures, difflib, os, pathlib, shutil, struct, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from common import BOULE, ROOT, RUBY
 
@@ -31,6 +31,8 @@ def headers():
 FOR_CRUBY = ["-shared", "-fPIC", "-w", *(["-undefined", "dynamic_lookup"] if sys.platform == "darwin" else [])]
 SUFFIX = ".bundle" if sys.platform == "darwin" else ".so"
 
+SHARED = ("Rilica.Runtime.dll", "Rilica.LinuxSyscalls.dll")  # Boule has them for all extensions, if it was built with clang
+
 # What an extension exports for Boule. Those of the first gems that people installed have only the first four, and have to go on working
 EXPORTS = ["boule_start", "boule_call_method", "boule_call_block", "boule_call_data", "boule_call_any"]
 
@@ -51,8 +53,6 @@ def compile_for_boule(name, sources, output, options=(), exports=EXPORTS):
         run("dotnet", cli, "compile", *parts, musl / "lib/crt1-reactor.o", musl / "lib/libc.a", "--lto", "--address-model", "host",
             *(a for e in [*exports, "Init_" + name] for a in ("--export", e)), *(a for r in references for a in ("--reference", r)),
             "--start", "Rilica.LinuxSyscalls.LibraryStart,Rilica.LinuxSyscalls", "--import", "env=Boule.CApi.Api,Boule.CApi", "-o", f"{output}/{name}.so.dll")
-    for f in ("Rilica.LinuxSyscalls.dll", "Rilica.Runtime.dll"):
-        shutil.copy(calls / f, output)
 
 
 def compile_native(name, sources, output):
@@ -123,6 +123,12 @@ def main():
 
         (t / "old").mkdir()
         compile_for_boule("api_test", [HERE / "api_test.c"], t / "old", exports=EXPORTS[:4])
+        # and they have their own copies of Rilica's assemblies at their end
+        with open(t / "old/api_test.so.dll", "ab") as f:
+            for name in SHARED:
+                needed = (BUILT / name).read_bytes()
+                f.write(needed + struct.pack("<q", len(needed)))
+            f.write(struct.pack("<q", len(SHARED)) + b"BOULE.SO")
         r = subprocess.run([*BOULE, "-e", "require ARGV[0]; p ApiTest.arity0", str(t / "old/api_test")], capture_output=True, text=True)
         print("ok   old/api_test" if not r.returncode else f"FAIL old/api_test: {r.stdout}{r.stderr}")
         failed |= r.returncode != 0
@@ -135,9 +141,7 @@ def main():
         shutil.copy(t / "boule/api_test.so.dll", t / "bad/renamed.so.dll")
         shutil.copy(t / "native/api_test.so.dll", t / "bad/renamed_native.so.dll")
         run("cc", *FOR_CRUBY, *headers(), HERE / "arguments_test.c", "-o", t / "bad/arguments_test.so.dll")  # for CRuby
-        (t / "alone").mkdir()
-        shutil.copy(t / "boule/api_test.so.dll", t / "alone")
-        for f in ("bad/text", "bad/empty", "bad/other", "bad/renamed", "bad/renamed_native", "bad/arguments_test", "alone/api_test"):
+        for f in ("bad/text", "bad/empty", "bad/other", "bad/renamed", "bad/renamed_native", "bad/arguments_test"):
             r = subprocess.run([*BOULE, "-e", 'begin; require ARGV[0]; rescue LoadError => e; puts "LoadError"; end', str(t / f)], capture_output=True, text=True)
             right = r.stdout == "LoadError\n"
             print(f"ok   {f}" if right else f"FAIL {f}: {r.stdout}{r.stderr}")
