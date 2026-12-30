@@ -50,3 +50,9 @@ q = (0...100).to_a
 threads = 4.times.map { |t| Thread.new { 5000.times { |i| case (i + t) % 4 when 0 then q.push(q.shift || 0) when 1 then q.unshift(q.pop || 0) when 2 then q[i % 50] else q.first(3) end } } }
 threads.each(&:join)
 p q.size, q.compact.size, q.sort == (0...100).to_a
+### fill_after_the_end
+[[], [1], [1, 2, 3]].each do |a|
+  [[9, 1, 0], [9, 5, 0], [9, 5, -1], [9, 5], [9, 5, nil], [9, 5..4], [9, 5...5], [9, 5..], [9, 1..0], [9, 5, 1], [9, -1], [9, ..1]].each { |x| p [a, x, a.dup.fill(*x)] }
+  p a.dup.fill(3, 0) { 5 }, a.dup.fill(3) { 5 }, a.dup.fill(4..3) { 5 }, a.dup.fill(3, 2) { _1 }
+end
+p(([].fill(1, 2**62, 1) rescue $!.message))

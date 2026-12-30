@@ -528,7 +528,7 @@ module Enumerable
   def each_with_object(o); return to_enum(:each_with_object, o) { __esize } unless block_given?; __each1 { |x| yield x, o }; o; end
   Primitive.for_caller self, def each_entry(*a); return to_enum(:each_entry, *a) { __esize } unless block_given?; __each_or_none(*a) { |x, n| n.nil? ? yield : yield(x) }; self; end
   def reverse_each(*a); return to_enum(:reverse_each, *a) { __esize } unless block_given?; __to_a(*a).reverse_each { |x| yield x }; self; end
-  def inject(init = (none = true; nil), op = (noop = true; nil), &b)
+  Primitive.for_caller self, def inject(init = (none = true; nil), op = (noop = true; nil), &b)
     raise ArgumentError, "wrong number of arguments (given 0, expected 1..2)" if none && !b
     Primitive.warn "given block not used" if !noop && b && $VERBOSE
     if noop && !b && !none then op = init; init = nil; none = true; noop = false end
@@ -544,7 +544,7 @@ module Enumerable
     end
     acc
   end
-  def reduce(*a, &b); inject(*a, &b); end
+  Primitive.for_caller self, def reduce(*a, &b); inject(*a, &b); end
   def sum(init = 0); block_given? ? map { |*x| yield(*x) }.sum(init) : __to_a.sum(init); end
   def count(v = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; n = 0; if !none then own = Primitive.own_equal?(v); __each1 { |x| n += 1 if x == v || own && Primitive.same(x, v) } elsif block_given? then each { |*x| n += 1 if yield(*x) } else each { n += 1 } end; n; end
   Primitive.for_caller self, def all?(p = (none = true; nil)); Primitive.warn "given block not used" if !none && block_given?; each { |*x| return false unless !none ? p === (x.size > 1 ? x : x[0]) : block_given? ? yield(*x) : (x.size > 1 ? x : x[0]) }; true; end
@@ -585,10 +585,64 @@ module Enumerable
     n = Primitive.long(n)
     n < 0 ? raise(ArgumentError, "negative size (#{n})") : n
   end
-  def minmax(&b); __to_a.minmax(&b); end
+  def minmax(&b)
+    return __to_a.minmax unless b
+    # two at a time, and only the lower one with the lowest and the higher one with the highest, as in CRuby
+    low = high = last = nil
+    none = true
+    waiting = false
+    __each1 do |x|
+      if waiting
+        n = Primitive.cmp(b.call(last, x), last, x)
+        if n < 0 then x, last = last, x elsif n == 0 then x = last end
+        # now x is the lower one and last the higher one
+        low = x if none || Primitive.cmp(b.call(x, low), x, low) < 0
+        high = last if none || Primitive.cmp(b.call(last, high), last, high) > 0
+        none = false
+      else
+        last = x
+      end
+      waiting = !waiting
+    end
+    if waiting
+      low = last if none || Primitive.cmp(b.call(last, low), last, low) < 0
+      high = last if none || Primitive.cmp(b.call(last, high), last, high) > 0
+    end
+    [low, high]
+  end
   def min_by(n = nil); return to_enum(:min_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.first(n) if n; r = k = nil; f = true; __each_or_none { |x, n| v = (n.nil? ? yield : yield(x)); if f || Primitive.cmp(v <=> k, v, k) < 0 then r = x; k = v; f = false end }; r; end
   def max_by(n = nil); return to_enum(:max_by, *(n.nil? ? [] : [n])) { __esize } unless block_given?; return sort_by { |x| yield x }.reverse.first(n) if n; r = k = nil; f = true; __each_or_none { |x, n| v = (n.nil? ? yield : yield(x)); if f || Primitive.cmp(v <=> k, v, k) > 0 then r = x; k = v; f = false end }; r; end
-  def minmax_by(&b); return to_enum(:minmax_by) { __esize } unless b; [min_by(&b), max_by(&b)]; end
+  def minmax_by
+    return to_enum(:minmax_by) { __esize } unless block_given?
+    low = high = lowest = highest = last = key = nil
+    none = true
+    waiting = false
+    __each_or_none do |x, n|
+      v = n.nil? ? yield : yield(x)
+      if waiting # as in minmax
+        n = Primitive.cmp(key <=> v, key, v)
+        if n < 0
+          x, last = last, x
+          v, key = key, v
+        elsif n == 0
+          x = last
+          v = key
+        end
+        if none || Primitive.cmp(v <=> lowest, v, lowest) < 0 then low = x; lowest = v end
+        if none || Primitive.cmp(key <=> highest, key, highest) > 0 then high = last; highest = key end
+        none = false
+      else
+        last = x
+        key = v
+      end
+      waiting = !waiting
+    end
+    if waiting
+      low = last if none || Primitive.cmp(key <=> lowest, key, lowest) < 0
+      high = last if none || Primitive.cmp(key <=> highest, key, highest) > 0
+    end
+    [low, high]
+  end
   def sort(&b); __to_a.sort(&b); end
   def sort_by; return to_enum(:sort_by) { __esize } unless block_given?; a = []; k = []; __each_or_none { |x, n| a << x; k << (n.nil? ? yield : yield(x)) }; a.__sort_keys(k); end
   def uniq
@@ -1006,21 +1060,24 @@ class Array
       to = r.end.nil? ? size : Primitive.int(r.end)
       to += size if to < 0
       to += 1 unless r.end.nil? || r.exclude_end?
+      to = from if to < from
     else
       from = from.nil? ? 0 : Primitive.int(from)
       from += size if from < 0
       from = 0 if from < 0
       if len.nil?
         to = size
+        return self if to < from
       else
         len = Primitive.int(len)
-        return self if len <= 0
+        return self if len < 0
         raise ArgumentError, "argument too big" if len > 1 << 59
         to = from + len
       end
     end
+    raise ArgumentError, "argument too big" if to > size && to > 1 << 28
+    self[to - 1] = nil if to > size && (to == from || block_given?)
     return __fill(from, to, v) unless block_given?
-    self[to - 1] = nil if to > size && to > from
     i = from
     while i < to
       v = yield(i)
@@ -1156,7 +1213,7 @@ class Array
     end
     r
   end
-  def minmax(&b); b ? [min(&b), max(&b)] : (a = __settled; high = a.__minmax(2); [a.__minmax(-2), high]); end
+  def minmax(&b); b ? super : (a = __settled; high = a.__minmax(2); [a.__minmax(-2), high]); end
   def sum(init = 0); block_given? ? map { |x| yield x }.__sum(init) : __sum(init); end
   Primitive.for_caller self, def any?(p = (none = true; nil))
     Primitive.warn "given block not used" if !none && block_given? && !empty?

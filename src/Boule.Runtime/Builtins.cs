@@ -1658,6 +1658,7 @@ public static partial class RT
         D0(B, "!", s => !Truthy(s));
         Def(B, "__send__", new Send());
         Def(B, "__send_public", new SendOfInject());
+        TakeCellOfCaller(B, "__send_public");
         TakeCellOfCaller(B, "__send__");
         Def(B, "instance_exec", new InstanceExec());
         Def(B, "instance_eval", new InstanceEval());
