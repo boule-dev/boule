@@ -80,7 +80,8 @@ sealed unsafe partial class NativeExtension : Extension
         file = ProgramFiles.Loadable(file);
         try
         {
-            return new(NativeLibrary.Load(file), name);
+            nint found = OperatingSystem.IsWindows() ? LoadWithMsys2(file) : 0;
+            return new(found != 0 ? found : NativeLibrary.Load(file), name);
         }
         catch (DllNotFoundException) when (Problem(file) is { } problem)
         {
@@ -89,6 +90,37 @@ sealed unsafe partial class NativeExtension : Extension
             throw new DllNotFoundException(problem);
         }
     }
+
+    /// <summary>
+    /// Where the libraries of MSYS2 are, if it is there: an extension that was compiled with them needs them again, as with RubyInstaller, and hardly anybody has the directory in PATH.
+    /// `CCompiler.msys2` looks in the same places.
+    /// </summary>
+    static readonly Lazy<bool> msys2 = new(() =>
+    {
+        string drive = (Environment.GetEnvironmentVariable("SystemDrive") ?? "C:") + "\\";
+        IEnumerable<string> places = [Environment.GetEnvironmentVariable("MSYS2_PATH"), drive + "msys64"];
+        if (Directory.Exists(drive))
+            places = places.Concat(Directory.EnumerateDirectories(drive, "Ruby*").Select(d => Path.Combine(d, "msys64")));
+        string place = places.FirstOrDefault(p => p is { Length: > 0 } && File.Exists(Path.Combine(p, "usr", "bin", "pacman.exe")));
+        return place != null && Directory.Exists(place = Path.GetFullPath(Path.Combine(place, "ucrt64", "bin"))) && AddDllDirectory(place) != 0;
+    });
+
+    /// <summary>
+    /// The libraries of an extension come from its own directory, the system, MSYS2, or what else the program has added. 0 if one of them is not there: then .NET looks in PATH.
+    /// </summary>
+    static nint LoadWithMsys2(string file)
+    {
+        const int ownDirectory = 0x100, // LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
+            usual = 0x1000; // LOAD_LIBRARY_SEARCH_DEFAULT_DIRS
+        _ = msys2.Value;
+        return LoadLibraryExW(Path.GetFullPath(file), 0, ownDirectory | usual);
+    }
+
+    [LibraryImport("kernel32", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint LoadLibraryExW(string file, nint reserved, int flags);
+
+    [LibraryImport("kernel32", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint AddDllDirectory(string path);
 
     /// <summary>Why the system does not load a file. The exception of .NET does not say it.</summary>
     static string Problem(string file)
