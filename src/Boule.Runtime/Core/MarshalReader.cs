@@ -16,8 +16,6 @@ public static partial class RT
     /// <param name="call">What gets every object that is complete and can give another one for it; or nil.</param>
     sealed class MarshalReader(Value source, Value call, bool freeze)
     {
-        const int BufferSize = 8192; // BUFSIZ
-
         // ---- bytes
 
         readonly RString text = (source.O as RString)?.Settled; // null if it is an IO
@@ -47,7 +45,7 @@ public static partial class RT
             {
                 if (left == 0)
                 {
-                    long n = Math.Min(expected, BufferSize);
+                    long n = Math.Min(expected, ThisSystem.BufferSize);
                     buffer = FromSource(n).Sp.ToArray();
                     if (buffer.Length < n)
                         throw TooShort();
@@ -87,7 +85,7 @@ public static partial class RT
             }
             bool exact = left == 0 && expected <= 0;
             long missing = n - left;
-            var more = FromSource(exact ? n : Math.Max(missing, Math.Min(expected + 1, BufferSize)));
+            var more = FromSource(exact ? n : Math.Max(missing, Math.Min(expected + 1, ThisSystem.BufferSize)));
             if (more.L < missing || exact && more.L != n)
                 throw TooShort();
             byte[] all = [.. buffer.AsSpan(offset, left), .. more.Sp[..(int)missing]];

@@ -101,8 +101,6 @@ public static partial class RT
 
     sealed class MarshalWriter(Value to, bool hasTarget)
     {
-        const int FlushAt = 8192; // BUFSIZ
-
         byte[] buffer = new byte[128];
         int size;
 
@@ -134,7 +132,7 @@ public static partial class RT
                 Array.Resize(ref buffer, Math.Max(size + bytes.Length, buffer.Length * 2));
             bytes.CopyTo(buffer.AsSpan(size));
             size += bytes.Length;
-            if (hasTarget && size >= FlushAt)
+            if (hasTarget && size >= ThisSystem.BufferSize)
                 Flush();
         }
 
@@ -143,7 +141,7 @@ public static partial class RT
             if (size == buffer.Length)
                 Array.Resize(ref buffer, size * 2);
             buffer[size++] = b;
-            if (hasTarget && size >= FlushAt)
+            if (hasTarget && size >= ThisSystem.BufferSize)
                 Flush();
         }
 

@@ -60,6 +60,6 @@ public static partial class RT
             Architecture.Arm64 => "aarch64",
             _ => arch.ToString().ToLowerInvariant(),
         };
-        return cpu + (RuntimeInformation.RuntimeIdentifier.Contains("musl") ? "-linux-musl" : "-linux");
+        return cpu + (ThisSystem.Musl ? "-linux-musl" : "-linux");
     }
 }

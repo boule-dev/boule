@@ -241,7 +241,7 @@ public static partial class RT
     {
         var c = Cl("Random", CObject);
         static RubyError Bad(Value v) => Err(CArgumentError, $"invalid argument - {ToS(v)}");
-        static RubyError OutOfDomain() => Err((RClass)((RClass)CObject.K["Errno"].O).K["EDOM"].O, "Numerical argument out of domain");
+        static RubyError OutOfDomain() => Err((RClass)((RClass)CObject.K["Errno"].O).K["EDOM"].O, SystemCalls.Message((int)((RClass)((RClass)CObject.K["Errno"].O).K["EDOM"].O).K["Errno"].N));
         static double Finite(double x) => double.IsFinite(x) ? x : throw OutOfDomain();
         static Value? AsInteger(Value v) => IsI(v) ? v : v.IsFlo || CallIfAnswers(v, "to_int") is not { } i || !IsI(i) ? (Value?)null : i;
         static double? AsFloat(Value v) => v.IsFlo ? v.D : ClassOf(v).Is(CNumeric) ? KernelFloat(v) : null;
