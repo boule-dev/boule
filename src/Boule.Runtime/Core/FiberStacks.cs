@@ -53,6 +53,8 @@ sealed class FiberStack
         me.WantStack();
         me.Thread.Next = me;
         await new FY(me);
+        if (me.OfC && me.Stack == null) // it could not let others run from inside of C
+            throw Err(CFiberError, "can't alloc machine stack to fiber: the system has no more threads");
     }
 
     /// <summary>One for a Fiber, or null if the system has no more threads. Then C that waits stops all Fibers, as without this.</summary>

@@ -1,4 +1,17 @@
 /* Compiled into every extension: what C# cannot provide, because it has a variable number of arguments, calls a function of C or is a variable. */
+#include "weak.h"
+#ifdef BOULE_NATIVE
+/* Hidden: macOS otherwise uses one copy of a weak function for all extensions, that of the first. The headers of Ruby include errno.h in between, which is not theirs */
+#include <ruby/config.h> /* first: it defines _GNU_SOURCE */
+#include <errno.h>
+#undef RUBY_SYMBOL_EXPORT_BEGIN
+#undef RUBY_SYMBOL_EXPORT_END
+#define RUBY_SYMBOL_EXPORT_BEGIN _Pragma("GCC visibility push(hidden)")
+#define RUBY_SYMBOL_EXPORT_END _Pragma("GCC visibility pop")
+#define HIDDEN __attribute__((visibility("hidden"))) /* for functions that are in no header */
+#else
+#define HIDDEN
+#endif
 #include <ruby.h>
 #include <ruby/encoding.h>
 #include <ruby/io.h>
@@ -511,7 +524,7 @@ const char *boule_enc_name(int index);
 int boule_enc_lengths(int index);
 static OnigEncodingType encodings[256];
 /* Oniguruma can be part of an extension: commonmarker has it. Its functions then win */
-#define UNLESS_THERE __attribute__((weak))
+#define UNLESS_THERE HIDDEN __attribute__((weak))
 UNLESS_THERE OnigCaseFoldType OnigDefaultCaseFoldFlag = ONIGENC_CASE_FOLD_MIN;
 
 /* The functions of an encoding that macros call */
@@ -782,7 +795,8 @@ void rb_notimplement(void)
 /* As a method: respond_to? says no then */
 VALUE rb_f_notimplement(int argc, const VALUE *argv, VALUE self, VALUE marker) { rb_notimplement(); }
 
-VALUE *rb_ruby_verbose_ptr(void) /* only for reading */
+/* Only for reading */
+VALUE *rb_ruby_verbose_ptr(void)
 {
   static VALUE verbose;
   verbose = rb_gv_get("$VERBOSE");
@@ -1287,7 +1301,7 @@ VALUE rb_ractor_local_storage_value(rb_ractor_local_key_t key)
 }
 void rb_ractor_local_storage_value_set(rb_ractor_local_key_t key, VALUE value) { local_set(key, rb_ary_new_from_args(1, value)); }
 
-bool rb_ractor_shareable_p_continue(VALUE v) { return RTEST(rb_funcall(ractor_class(), rb_intern("shareable?"), 1, v)); }
+HIDDEN bool rb_ractor_shareable_p_continue(VALUE v) { return RTEST(rb_funcall(ractor_class(), rb_intern("shareable?"), 1, v)); }
 
 /* Asking whether it is shareable sets RUBY_FL_SHAREABLE for RB_OBJ_SHAREABLE_P. */
 VALUE rb_ractor_make_shareable(VALUE v)
@@ -1311,7 +1325,7 @@ void rb_ractor_stdin_set(VALUE io) { rb_gv_set("$stdin", io); }
 void rb_ractor_stdout_set(VALUE io) { rb_gv_set("$stdout", io); }
 void rb_ractor_stderr_set(VALUE io) { rb_gv_set("$stderr", io); }
 
-VALUE rb_fiber_scheduler_current(void) { return Qnil; } /* Boule has none */
+HIDDEN VALUE rb_fiber_scheduler_current(void) { return Qnil; } /* Boule has none */
 
 /* ---- other functions that are methods of Ruby */
 

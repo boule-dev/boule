@@ -145,7 +145,7 @@ VALUE rb_iterate(VALUE (*f)(VALUE), VALUE data, rb_block_call_func_t block, VALU
   if (!caller) {
     rb_gc_register_address(&caller);
     caller = rb_obj_alloc(rb_cObject);
-    rb_define_singleton_method(caller, "iterate", call_iterator, 2);
+    rb_define_singleton_method(caller, "iterate", (VALUE (*)(ANYARGS))call_iterator, 2);
   }
   VALUE a[] = {ULONG2NUM((unsigned long)f), ULONG2NUM(data)}; /* data may be a pointer */
   return rb_block_call(caller, rb_intern("iterate"), 2, a, block, block_data);
@@ -172,7 +172,7 @@ VALUE rb_get_values_at(VALUE v, long length, int argc, const VALUE *argv, VALUE 
   return all;
 }
 
-VALUE rb_ident_hash_new(void) { return CALL(rb_hash_new(), "compare_by_identity", 0); }
+HIDDEN VALUE rb_ident_hash_new(void) { return CALL(rb_hash_new(), "compare_by_identity", 0); }
 struct update { VALUE hash; rb_hash_update_func *f; };
 static int update_one(VALUE k, VALUE v, VALUE p)
 {
@@ -305,7 +305,7 @@ unsigned int rb_genrand_int32(void) { return rb_random_int32(rb_cRandom); }
 double rb_genrand_real(void) { return rb_random_real(rb_cRandom); }
 unsigned long rb_genrand_ulong_limited(unsigned long limit) { return rb_random_ulong_limited(rb_cRandom, limit); }
 void rb_reset_random_seed(void) { CALL(rb_mKernel, "srand", 0); }
-double rb_int_pair_to_real(uint32_t a, uint32_t b, int exclusive)
+HIDDEN double rb_int_pair_to_real(uint32_t a, uint32_t b, int exclusive)
 {
   const double scale = 1.0 / (1ull << 53);
   if (exclusive) return ((a >> 5) * 67108864.0 + (b >> 6)) * scale;
