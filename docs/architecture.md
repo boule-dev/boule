@@ -818,7 +818,7 @@ and an exception of Ruby is a .NET exception that passes the functions of C.
   the checksum of each archive are in that file, so a copy of Boule always uses the same compiler. `BOULE_C_COMPILER` names a directory to use instead, `BOULE_C_COMPILER_URL` another place
   to download from, with the same checksum, and `BOULE_CLANG` another clang. Rilica cannot read the bitcode of a clang that is newer than its libLLVM.
   The archive has the other libraries that libLLVM needs, but not `libstdc++` and `libgcc_s`, so that nothing in it is under the GPL. .NET needs these two as well, so they are there; `problem` looks whether `libstdc++` is new enough.
-  The archive for macOS is that for Linux with another libLLVM (Homebrew's, since the one of NuGet needs macOS 26) and with a second `config.h`, that of macOS, in `ruby/native` for machine code: `eng/port-c-compiler.sh`.
+  The archive for macOS is that for Linux with another libLLVM (Homebrew's, since the one of NuGet needs macOS 26) and with a second `config.h`, that of macOS, in `ruby/native` for machine code: `eng/port-c-compiler.sh`. That for Alpine Linux is made in the same way, with the libLLVM of its own packages. clang adds `-lssp_nonshared` there, which `link_extension.rb` leaves out.
   `tools/ar` in it is LLVM's, because Apple's `ranlib` throws bitcode out of archives.
   That for Windows also has clang, as hardly anybody has one there. The rest comes from MSYS2, which `CCompiler.use_msys2` finds.
   C runs on Linux there, too, so for `extconf.rb` both `RUBY_PLATFORM` and `host_os` are those of Linux, on macOS as well.
@@ -1262,6 +1262,7 @@ Its C library is musl, for which NuGet and .NET have platforms of their own: `li
 
 - The names of libraries stay as they are: musl's loader takes `libc.so`, `libm.so.6` and the like for itself. The structs that Boule reads and writes are the same on 64-bit processors.
 - `ThisSystem.Musl` is for the few places where CRuby behaves differently because of the C library: `crypt`, `BUFSIZ`, `NGROUPS_MAX`, `TZ` with a rule, constants of `Etc` and `Fcntl`. Messages of errors come from the C library anyway.
+- The libstdc++ there has no versions of its functions, and musl looks at none. So the checks of `CCompiler` for old systems are for glibc only, and an extension for a newer OpenSSL than .NET's is loaded.
 - The tests of Boule also run there, against `ruby:4.0.10-alpine`. The `ps` of BusyBox has no `-p`, so `pty_spawn` and `pty_without_shell` fail with it; `sort` in C orders equal elements differently.
 
 ### The launcher
