@@ -1567,6 +1567,7 @@ public static partial class RT
             GemDirectories.Add(Str(a[0]), Str(a[1]));
             return Nil;
         });
+        D1(prim, "compile_ahead", (s, a) => (long)Host.CompileAhead([.. ((RArray)a.O).ToArray().Select(Str)]));
         DA(prim, "hide_libraries", 3, 3, (s, b, a) =>
         {
             HideLibraries([.. ((RArray)a[0].O).ToArray().Select(Str)], [.. ((RArray)a[1].O).ToArray().Select(Str)], a[2]);

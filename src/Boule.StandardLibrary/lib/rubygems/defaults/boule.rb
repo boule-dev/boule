@@ -218,6 +218,38 @@ module Gem
     true
   end
 
+  # The first program that needs the gem would compile it, which takes longer than running it: Rails has more than 1,000 files. This happens beside the
+  # installation of the other gems, and what is left at the end is waited for.
+  post_install do |installer|
+    spec = installer.spec
+    next if Boule.__own_instead?(spec.name, spec.version) || spec.base_dir == Primitive.bundled_gems # those are compiled already
+    # One with `path:` is a part of the project, and changes
+    next if defined?(Bundler::Source::Git) && Bundler::Source::Path === spec.source && !(Bundler::Source::Git === spec.source)
+    Primitive.gem_in_use(spec.name, spec.full_gem_path) # the types of some gems are corrected, by their names
+    # Rails finds what is in app by itself
+    files = [*spec.full_require_paths, File.join(spec.full_gem_path, "app")].flat_map { |directory| Dir.glob("**/*.rb", base: directory).map { File.join(directory, it) } }
+    next if Primitive.compile_ahead(files.uniq) == 0
+    BOULE_LOCK.synchronize do
+      next if @boule_waits
+      @boule_waits = true
+      at_exit { boule_finish_compiling }
+    end
+  end
+  BOULE_LOCK = Mutex.new
+  private_constant :BOULE_LOCK
+
+  def self.boule_finish_compiling
+    return unless $!.nil? || $!.is_a?(SystemExit) && $!.success? # as after Ctrl-C
+    25.times { Primitive.compile_ahead([]) > 0 ? sleep(0.02) : return }
+    left = Primitive.compile_ahead([])
+    text = "Compiling #{left} files of the gems for a faster start. After Ctrl-C, programs compile them when they need them."
+    defined?(Bundler.ui) ? Bundler.ui.info(text) : DefaultUserInteraction.ui.say(text)
+    sleep 0.02 while Primitive.compile_ahead([]) > 0
+  rescue Interrupt
+    # The gems are installed
+  end
+  private_class_method :boule_finish_compiling
+
   # RubyGems knows the files that it wrote into the directory bin by "ruby" in their first line. The program of Boule has another name.
   module OwnLaunchers
     def check_executable_overwrite(filename)

@@ -272,4 +272,77 @@ with tempfile.TemporaryDirectory() as t:
     process = subprocess.run([*BOULE, "-e", "sleep 1; eval 'puts 5'"], env={**base, "HOME": str(home), "XDG_CACHE_HOME": str(t / "one-off")}, capture_output=True, text=True)
     check("-e: not saved", process.stdout == "5\n" and not (t / "one-off").exists(), process.stdout + process.stderr)
 
+# ---- `gem install` and `bundle install` compile the files of the gems
+with tempfile.TemporaryDirectory() as t:
+    t = pathlib.Path(t).resolve()
+    gem = t / "tidy"
+    for name, text in {
+        "tidy.gemspec": "Gem::Specification.new('tidy', ENV['VERSION'] || '1.0') { |s| s.authors = ['a']; s.summary = 's'; s.files = Dir['{lib,app}/**/*.rb'] }\n",
+        "lib/tidy.rb": "require 'tidy/types'\nrequire 'tidy/warned'\nrequire 'tidy/data'\nload File.join(__dir__, '../app/post.rb')\nTidy = [Types.new.twice(2), WARNED, Post]\n",
+        "lib/tidy/types.rb": "class Types\n  #: (Integer) -> Integer\n  def twice(x) = eval('x * 2')\nend\n",
+        "lib/tidy/warned.rb": "WARNED = 1\nx = [1].frozen? if y = 2\n",  # programs are to see the warning
+        "lib/tidy/data.rb": "DATA_ = 1\n__END__\nmore\n",
+        "lib/tidy/broken.rb": "def <%= name %>\n",
+        "app/post.rb": "class Post; end\n",
+    }.items():
+        (gem / name).parent.mkdir(parents=True, exist_ok=True)
+        (gem / name).write_text(text)
+    boule = BOULE[:-1] if BOULE[-1] == "run" else BOULE  # `boule run` has no `gem`
+    want = {"tidy.rb", "types.rb", "post.rb"}
+    (t / "main.rb").write_text("require 'tidy'\np Tidy\nsleep 1.5\n")
+
+    def command(home, *arguments, cwd=t, status=0, **more):
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("BUNDLE", "GEM", "RUBY", "XDG"))} | {"HOME": str(home), "LOCALAPPDATA": str(home)}
+        env.pop("BOULE_CACHE", None)
+        r = subprocess.run([*boule, *arguments], cwd=cwd, env=env | more, capture_output=True, text=True)
+        check(f"{home.name}: {' '.join(arguments[:2])}", r.returncode == status, r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    def sources(home):
+        """The DLLs by what they are made of."""
+        place = home / ("cache" if os.name == "nt" else "Library/Caches" if sys.platform == "darwin" else ".cache")
+        known = {f.read_bytes(): f.name for f in gem.rglob("*.rb")}
+        return {known[f.read_bytes()]: f.with_suffix("").stat().st_mtime_ns for f in place.rglob("*.src") if f.read_bytes() in known}
+
+    def used(home, *arguments, **more):
+        """Runs a program with the gem for the first time. Whether it had nothing left to compile."""
+        before = sources(home)
+        check(f"{home.name}: what is compiled", set(before) == want, before)
+        out = command(home, *arguments, **more)
+        check(f"{home.name}: the program", "[4, 1, Post]" in out and out.count("warning: ") == 1, out)
+        check(f"{home.name}: used", sources(home) == before, sources(home))
+
+    homes = {name: t / name for name in ("by_gem", "by_bundle", "by_path", "failed", "off")}
+    for home in homes.values():
+        home.mkdir()
+    command(homes["by_gem"], "gem", "build", "tidy.gemspec", cwd=gem)
+    out = command(homes["by_gem"], "gem", "install", "--local", str(gem / "tidy-1.0.gem"))
+    check("by_gem: no warnings of the files", "warning" not in out and "1 gem installed" in out, out)
+    used(homes["by_gem"], "main.rb")
+    command(homes["off"], "gem", "install", "--local", str(gem / "tidy-1.0.gem"), BOULE_CACHE="off")
+    check("off: nothing compiled", not sources(homes["off"]), sources(homes["off"]))
+
+    for arguments in (["init", "-q"], ["add", "."], ["-c", "user.name=a", "-c", "user.email=a", "-c", "commit.gpgsign=false", "commit", "-qm", "a"]):
+        subprocess.run(["git", *arguments], cwd=gem, check=True)
+    (t / "app").mkdir()
+    (t / "app/Gemfile").write_text(f"gem 'tidy', git: 'file://{'/' if os.name == 'nt' else ''}{gem.as_posix()}'\n")
+    command(homes["by_bundle"], "bundle", "install", cwd=t / "app")
+    used(homes["by_bundle"], "-rbundler/setup", str(t / "main.rb"), cwd=t / "app")
+    (t / "app/Gemfile").write_text(f"gem 'tidy', path: '{gem.as_posix()}'\n")
+    (t / "app/Gemfile.lock").unlink()
+    command(homes["by_path"], "bundle", "install", cwd=t / "app")
+    check("by_path: nothing compiled", not sources(homes["by_path"]), sources(homes["by_path"]))
+
+    # many files, and then the command fails: it does not wait for them
+    many = t / "many"
+    (many / "lib").mkdir(parents=True)
+    for i in range(400):
+        (many / f"lib/many{i}.rb").write_text(f"class Many{i}\n" + "".join(f"  def m{j}(x) = [x].map {{ it + {j} }}\n" for j in range(60)) + "end\n")
+    (many / "many.gemspec").write_text("Gem::Specification.new('many', '1.0') { |s| s.authors = ['a']; s.summary = 's'; s.files = Dir['lib/*.rb'] }\n")
+    command(homes["failed"], "gem", "build", "many.gemspec", cwd=many)
+    out = command(homes["failed"], "gem", "install", "--local", str(many / "many-1.0.gem"), "no_such_gem", status=2)
+    check("failed: does not wait", "1 gem installed" in out and "Compiling" not in out, out)
+    out = command(homes["failed"], "gem", "install", "--local", str(many / "many-1.0.gem"))
+    check("succeeded: waits", "Compiling" in out, out)
+
 sys.exit(failed > 0)

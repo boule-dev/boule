@@ -8433,6 +8433,8 @@ public sealed class CompilerHost : ICompilerHost
 
     public void ReadScope(Scope scope, string text, Env variables) => ScopeText.Read(scope, text, variables);
 
+    public int CompileAhead(IEnumerable<string> files) => CompileCache.Ahead(files);
+
     public Code CompileString(byte[] source, string encoding, string file, int line, bool refined)
     {
         var root = Loader.Parse(source, file, line, [([], 0)], encoding: encoding, types: Compiler.ChecksTypes(file));

@@ -232,6 +232,9 @@ Programs that run for more than half a second keep their compiled files, so that
 `~/Library/Caches/boule`, or on both in `$XDG_CACHE_HOME/boule` if that is set, and on Windows in `%LOCALAPPDATA%\boule\cache`. You can delete the directory at any time. Saving happens beside the
 program and ends with it, so a large program can need a few runs until all is saved. With `BOULE_CACHE=<dir>` the first run saves everything, which suits an image for a container.
 
+`boule gem install` and `boule bundle install` compile the files of the gems that they install, on all processors, so the first run of a large program does not have to. `BOULE_CACHE=off` avoids that, too. In an image for a
+container where another user runs the program, set `BOULE_CACHE=<dir>` for both, or `off` for the installation: otherwise the files stay unused in the home directory of the first user.
+
 ## Debug
 
 The gem [`debug`](https://github.com/ruby/debug) comes with Boule and works as in CRuby, with `rdbg`, `debugger` or `binding.break`, breakpoints, `step`, `next` and `finish`:
