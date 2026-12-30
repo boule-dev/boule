@@ -299,7 +299,7 @@ public static partial class RT
     {
         if (!IsN(b))
         {
-            if (op == "*" && a.O == null && b.O is RObject && ClassOf(b).Real() == CObject.K["Complex"].O)
+            if (op == "*" && a.O == null && a.N is >= -(1L << 62) and < 1L << 62 && b.O is RObject && ClassOf(b).Real() == CObject.K["Complex"].O)
                 return Send(b, op, a); // not with a Complex for a, whose 0i would count
             if (op is not ("<" or ">" or "<=" or ">="))
                 return WithOther(op, a, b);
@@ -1624,7 +1624,7 @@ public static partial class RT
         Main = RObject.New(CObject, RObject.MostInside);
         CObject.K["TOPLEVEL_BINDING"] = MkBind(null, new Scope(), Main, new BodyCode(), null, "<main>", 1); // without the variables of the program, until the compiler adds them
         CFloat.K["INFINITY"] = double.PositiveInfinity;
-        CFloat.K["NAN"] = double.NaN;
+        CFloat.K["NAN"] = BitConverter.UInt64BitsToDouble(0x7FF8000000000000); // .NET has one with a sign
         CFloat.K["EPSILON"] = Math.BitIncrement(1.0) - 1;
         CFloat.K["MAX"] = double.MaxValue;
         CFloat.K["MIN"] = 2.2250738585072014e-308;
