@@ -15,7 +15,9 @@ static Boule.CApi.Api.boule_define(System.Int64, System.Int64, System.Int64, Sys
 static Boule.CApi.Api.boule_enc_character(System.Int32, System.Int32) : System.Int64
 static Boule.CApi.Api.boule_enc_code(System.Int64, System.Int64, System.Int32) : System.Int32
 static Boule.CApi.Api.boule_enc_compatible(System.Int64, System.Int64, System.Int32) : System.Int32
+static Boule.CApi.Api.boule_enc_ctype(System.Int32, System.Int32, System.Int32) : System.Int32
 static Boule.CApi.Api.boule_enc_dummy(System.Int32) : System.Int32
+static Boule.CApi.Api.boule_enc_fold(System.Int64, System.Int64, System.Int64, System.Int32) : System.Int32
 static Boule.CApi.Api.boule_enc_length(System.Int64, System.Int64, System.Int32) : System.Int32
 static Boule.CApi.Api.boule_enc_lengths(System.Int32) : System.Int32
 static Boule.CApi.Api.boule_enc_name(System.Int32) : System.Int64
@@ -25,6 +27,7 @@ static Boule.CApi.Api.boule_enc_strlen(System.Int64, System.Int64, System.Int32)
 static Boule.CApi.Api.boule_encoding(System.Int32) : System.Int64
 static Boule.CApi.Api.boule_fatal(System.Int64) : System.Void
 static Boule.CApi.Api.boule_global(System.Int32) : System.Int64
+static Boule.CApi.Api.boule_id_kind(System.Int64) : System.Int32
 static Boule.CApi.Api.boule_known_symbol(System.Int64) : System.Int64
 static Boule.CApi.Api.boule_leave() : System.Void
 static Boule.CApi.Api.boule_open_mode(System.Int64, System.Int64, System.Int64) : System.Int64
@@ -44,6 +47,7 @@ static Boule.CApi.Api.boule_wait_begin(System.Int64, System.Int64, System.Int32)
 static Boule.CApi.Api.boule_wait_end(System.Int32) : System.Void
 static Boule.CApi.Api.boule_wait_for_file(System.Int32, System.Int32, System.Double) : System.Int64
 static Boule.CApi.Api.boule_warn(System.Int64, System.Int32) : System.Void
+static Boule.CApi.Api.boule_write_bytes(System.Int64, System.Int64, System.Int64) : System.Void
 static Boule.CApi.Api.rb_Array(System.Int64) : System.Int64
 static Boule.CApi.Api.rb_Float(System.Int64) : System.Int64
 static Boule.CApi.Api.rb_Hash(System.Int64) : System.Int64
@@ -152,6 +156,7 @@ static Boule.CApi.Api.rb_float_new_in_heap(System.Double) : System.Int64
 static Boule.CApi.Api.rb_float_value(System.Int64) : System.Double
 static Boule.CApi.Api.rb_frame_this_func() : System.Int64
 static Boule.CApi.Api.rb_free_tmp_buffer(System.Int64) : System.Void
+static Boule.CApi.Api.rb_funcall_with_block(System.Int64, System.Int64, System.Int32, System.Int64, System.Int64) : System.Int64
 static Boule.CApi.Api.rb_funcallv(System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64
 static Boule.CApi.Api.rb_funcallv_kw(System.Int64, System.Int64, System.Int32, System.Int64, System.Int32) : System.Int64
 static Boule.CApi.Api.rb_funcallv_public(System.Int64, System.Int64, System.Int32, System.Int64) : System.Int64

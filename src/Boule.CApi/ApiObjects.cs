@@ -130,8 +130,26 @@ public static unsafe partial class Api
     public static long rb_class_inherited_p(long c, long other) =>
         ToRuby(other).O is RClass ? Invoke(c, "<=", other) : throw Err(CTypeError, "compared with non class/module");
 
-    /// <summary>Stays where it is for ever, like all names. Null for a class without one.</summary>
-    static long NameOf(RClass c) => c.Real().Name is { } name ? rb_id2name(Id.Of(RSymbol.Get(name))) : 0;
+    /// <summary>Stays where it is for ever, like all names. For a class without one, it is what to_s says, as in CRuby.</summary>
+    static long NameOf(RClass c) => rb_id2name(Id.Of(RSymbol.Get(c.Real().Label)));
+
+    /// <summary>What a name stands for: a constant 1, or a variable @@a 2, @a 3 or $a 4, or a= 5, or a local variable or method 6, or 0 for others such as + and a?.</summary>
+    public static int boule_id_kind(long id)
+    {
+        var name = Id.At(id).Symbol.Name;
+        if (name == "[]=")
+            return 5;
+        bool variable = name.StartsWith('@') || name.StartsWith('$');
+        var rest = name.StartsWith("@@") ? name[2..] : variable ? name[1..] : name;
+        bool sets = !variable && rest.EndsWith('=');
+        if (sets)
+            rest = rest[..^1];
+        if (name.StartsWith('$') && rest != "")
+            return 4;
+        if (rest == "" || char.IsAsciiDigit(rest[0]) || rest.Any(c => c < 128 && c != '_' && !char.IsAsciiLetterOrDigit(c)))
+            return 0;
+        return variable ? name.StartsWith("@@") ? 2 : 3 : sets ? 5 : char.IsUpper(rest[0]) || char.GetUnicodeCategory(rest[0]) == System.Globalization.UnicodeCategory.TitlecaseLetter ? 1 : 6;
+    }
 
     public static long rb_obj_classname(long v) => NameOf(ClassOf(ToRuby(v)));
 

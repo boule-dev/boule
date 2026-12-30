@@ -19,7 +19,9 @@ static unsafe class NativeApi
         ["boule_enc_character"] = (nint)(delegate* unmanaged<int, int, long>)&boule_enc_character,
         ["boule_enc_code"] = (nint)(delegate* unmanaged<long, long, int, int>)&boule_enc_code,
         ["boule_enc_compatible"] = (nint)(delegate* unmanaged<long, long, int, int>)&boule_enc_compatible,
+        ["boule_enc_ctype"] = (nint)(delegate* unmanaged<int, int, int, int>)&boule_enc_ctype,
         ["boule_enc_dummy"] = (nint)(delegate* unmanaged<int, int>)&boule_enc_dummy,
+        ["boule_enc_fold"] = (nint)(delegate* unmanaged<long, long, long, int, int>)&boule_enc_fold,
         ["boule_enc_length"] = (nint)(delegate* unmanaged<long, long, int, int>)&boule_enc_length,
         ["boule_enc_lengths"] = (nint)(delegate* unmanaged<int, int>)&boule_enc_lengths,
         ["boule_enc_name"] = (nint)(delegate* unmanaged<int, long>)&boule_enc_name,
@@ -29,6 +31,7 @@ static unsafe class NativeApi
         ["boule_encoding"] = (nint)(delegate* unmanaged<int, long>)&boule_encoding,
         ["boule_fatal"] = (nint)(delegate* unmanaged<long, void>)&boule_fatal,
         ["boule_global"] = (nint)(delegate* unmanaged<int, long>)&boule_global,
+        ["boule_id_kind"] = (nint)(delegate* unmanaged<long, int>)&boule_id_kind,
         ["boule_known_symbol"] = (nint)(delegate* unmanaged<long, long>)&boule_known_symbol,
         ["boule_leave"] = (nint)(delegate* unmanaged<void>)&boule_leave,
         ["boule_open_mode"] = (nint)(delegate* unmanaged<long, long, long, long>)&boule_open_mode,
@@ -48,6 +51,7 @@ static unsafe class NativeApi
         ["boule_wait_end"] = (nint)(delegate* unmanaged<int, void>)&boule_wait_end,
         ["boule_wait_for_file"] = (nint)(delegate* unmanaged<int, int, double, long>)&boule_wait_for_file,
         ["boule_warn"] = (nint)(delegate* unmanaged<long, int, void>)&boule_warn,
+        ["boule_write_bytes"] = (nint)(delegate* unmanaged<long, long, long, void>)&boule_write_bytes,
         ["rb_Array"] = (nint)(delegate* unmanaged<long, long>)&rb_Array,
         ["rb_Float"] = (nint)(delegate* unmanaged<long, long>)&rb_Float,
         ["rb_Hash"] = (nint)(delegate* unmanaged<long, long>)&rb_Hash,
@@ -156,6 +160,7 @@ static unsafe class NativeApi
         ["rb_float_value"] = (nint)(delegate* unmanaged<long, double>)&rb_float_value,
         ["rb_frame_this_func"] = (nint)(delegate* unmanaged<long>)&rb_frame_this_func,
         ["rb_free_tmp_buffer"] = (nint)(delegate* unmanaged<long, void>)&rb_free_tmp_buffer,
+        ["rb_funcall_with_block"] = (nint)(delegate* unmanaged<long, long, int, long, long, long>)&rb_funcall_with_block,
         ["rb_funcallv"] = (nint)(delegate* unmanaged<long, long, int, long, long>)&rb_funcallv,
         ["rb_funcallv_kw"] = (nint)(delegate* unmanaged<long, long, int, long, int, long>)&rb_funcallv_kw,
         ["rb_funcallv_public"] = (nint)(delegate* unmanaged<long, long, int, long, long>)&rb_funcallv_public,
@@ -434,9 +439,23 @@ static unsafe class NativeApi
     }
 
     [UnmanagedCallersOnly]
+    static int boule_enc_ctype(int a, int b, int c)
+    {
+        try { return Api.boule_enc_ctype(a, b, c); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
     static int boule_enc_dummy(int a)
     {
         try { return Api.boule_enc_dummy(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_enc_fold(long a, long b, long c, int d)
+    {
+        try { return Api.boule_enc_fold(a, b, c, d); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -500,6 +519,13 @@ static unsafe class NativeApi
     static long boule_global(int a)
     {
         try { return Api.boule_global(a); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
+    }
+
+    [UnmanagedCallersOnly]
+    static int boule_id_kind(long a)
+    {
+        try { return Api.boule_id_kind(a); }
         catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
@@ -633,6 +659,13 @@ static unsafe class NativeApi
     static void boule_warn(long a, int b)
     {
         try { Api.boule_warn(a, b); }
+        catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static void boule_write_bytes(long a, long b, long c)
+    {
+        try { Api.boule_write_bytes(a, b, c); }
         catch (Exception error) { NativeExtension.Wait(error); }
     }
 
@@ -1390,6 +1423,13 @@ static unsafe class NativeApi
     {
         try { Api.rb_free_tmp_buffer(a); }
         catch (Exception error) { NativeExtension.Wait(error); }
+    }
+
+    [UnmanagedCallersOnly]
+    static long rb_funcall_with_block(long a, long b, int c, long d, long e)
+    {
+        try { return Api.rb_funcall_with_block(a, b, c, d, e); }
+        catch (Exception error) { NativeExtension.Wait(error); return 0; }
     }
 
     [UnmanagedCallersOnly]
