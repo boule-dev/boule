@@ -307,7 +307,7 @@ static class Signals
         lock (reactions)
         {
             // By default nothing happens when one of these comes, also after this
-            marker = Array.Find(markers, n => reactions[n] == Reaction.System && registrations[n] == null && !IsIgnored(n));
+            marker = Array.Find(markers, n => reactions[n] == Reaction.System && registrations[n] == null && !IsIgnored(n) && !IsBlocked(n));
             if (marker == 0)
                 return;
             last = PosixSignalRegistration.Create((PosixSignal)marker, _ => passed.Set());
@@ -315,8 +315,22 @@ static class Signals
         using (last)
         {
             Kill(marker, Environment.ProcessId);
-            passed.Wait(1000); // if another thread of the program has blocked it, this would wait forever
+            passed.Wait(1000);
         }
+        // .NET starts a thread for each SIGINT, SIGTERM and SIGQUIT, which the one above can overtake. One that starts now is nearly always behind it
+        var behind = new Thread(static () => { });
+        behind.Start();
+        behind.Join();
+    }
+
+    [DllImport("libc", EntryPoint = "pthread_sigmask")]
+    static extern unsafe int UnixMask(int how, void* change, byte* now);
+
+    /// <summary>Whether this thread does not get the signal. Whoever started the program can have blocked it, for all of its threads.</summary>
+    static unsafe bool IsBlocked(int signal)
+    {
+        byte* mask = stackalloc byte[128]; // a sigset_t, one bit for each signal
+        return UnixMask(1, null, mask) == 0 && (mask[(signal - 1) / 8] >> (signal - 1) % 8 & 1) != 0;
     }
 
     static readonly int[] markers = Unix ? [.. new[] { "URG", "WINCH", "CONT" }.Select(n => SignalNumber(new RString(n)))] : []; // Windows has none of them
