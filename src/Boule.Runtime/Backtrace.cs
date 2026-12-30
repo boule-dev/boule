@@ -74,15 +74,18 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     /// <summary>Ends the name of a body's async variant, the one Fibers run.</summary>
     public const string AsyncSuffix = " (fiber)";
 
-    // The async variant of a large body calls other methods, each with a piece of the code. Their lines are in the same table: the
-    // offsets of a piece begin at its index times 1 << PieceBits.
+    // A large body calls other methods, each with a piece of the code. Their lines are in the same table: the offsets of a piece begin at
+    // its index times 1 << PieceBits.
     const int PieceBits = 18;
     public const int MaxPieces = 1 << 31 - PieceBits,
         MaxPieceSize = 1 << PieceBits;
 
     /// <summary>Ends the name of a piece.</summary>
     /// <param name="index">Beginning with 1.</param>
-    public static string PieceSuffix(int index) => $" (fiber {index})";
+    public static string PieceSuffix(int index, bool async) => $"{(async ? AsyncPiece : SyncPiece)}{index})";
+
+    const string AsyncPiece = " (fiber ",
+        SyncPiece = " (part ";
 
     public static int OffsetIn(int piece, int offset) => piece << PieceBits | offset;
 
@@ -90,9 +93,19 @@ public sealed class FrameInfo(string file, string label, byte[] lines)
     internal static bool IsAsync(string method, out int piece)
     {
         piece = 0;
-        return method.EndsWith(')')
-            && (method.EndsWith(AsyncSuffix)
-                || method.LastIndexOf(" (fiber ") is >= 0 and var at && int.TryParse(method.AsSpan(at + 8, method.Length - at - 9), out piece));
+        if (!method.EndsWith(')'))
+            return false;
+        if (method.EndsWith(AsyncSuffix) || IsPiece(AsyncPiece, out piece))
+            return true;
+        IsPiece(SyncPiece, out piece);
+        return false;
+
+        bool IsPiece(string kind, out int index)
+        {
+            index = 0;
+            return method.LastIndexOf(kind, StringComparison.Ordinal) is >= 0 and var at
+                && int.TryParse(method.AsSpan(at + kind.Length, method.Length - at - kind.Length - 1), out index);
+        }
     }
 
     public readonly string File = PackedGems.Locate(file),

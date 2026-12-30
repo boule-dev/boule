@@ -577,7 +577,7 @@ sealed partial class Fn
         s = C.Sc[block];
         if (!here.TryGetValue(s, out var h))
             here[s] = h = new Here { Lazy = s.Env != null };
-        InlineBlocks.Add(new(around, at, Compiler.FrameLabel(s), site == null ? "" : C.KT.Name, site?.Name ?? "", FileHere, g.Node));
+        InlineBlocks.Add(new(around, at, Compiler.FrameLabel(s), site?.DeclaringType.Name ?? "", site?.Name ?? "", FileHere, g.Node));
         StartBlock(InlineBlocks.Count - 1);
         line = 0;
         int node = g.Node;
@@ -696,7 +696,7 @@ sealed partial class Fn
     void CallNamed(string name, int at, FieldBuilder site, Ctx c, List<LocalBuilder> given, bool used)
     {
         var around = inBlock;
-        InlineBlocks.Add(new(around, at, "", C.KT.Name, site.Name, FileHere, g.Node));
+        InlineBlocks.Add(new(around, at, "", site.DeclaringType.Name, site.Name, FileHere, g.Node));
         StartBlock(InlineBlocks.Count - 1);
         R("Poll");
         if (given.Count == 2 && (Cmp.ContainsKey(name) || Ari.ContainsKey(name)))

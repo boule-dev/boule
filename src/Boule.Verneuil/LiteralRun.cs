@@ -8,13 +8,13 @@ sealed class LiteralRun
 {
     public readonly List<Node> Values = [];
 
-    /// <summary>The branch of each value.</summary>
-    public readonly List<WhenNode> Branches = [];
+    /// <summary>The branch of each value, or the piece with that branch.</summary>
+    public readonly List<Node> Branches = [];
 
     /// <summary>The value or piece after the last one, or null if there is none.</summary>
     public Node Next;
 
-    /// <param name="branches">Of a `case`. Some can be pieces (see Pieces)</param>
+    /// <param name="branches">Of a `case`. Some can be pieces (see Pieces). One in which all values are literals has a table of its own for them</param>
     /// <returns>The runs by their first value. Even for one value the table is faster than RT.CaseEq</returns>
     public static Dictionary<Node, LiteralRun> In(Node[] branches)
     {
@@ -30,6 +30,12 @@ sealed class LiteralRun
                     }
                     else
                         End(c);
+            else if (ValuesIn(b) is var values && values.All(IsLiteral))
+                foreach (var c in values)
+                {
+                    run.Values.Add(c);
+                    run.Branches.Add(b);
+                }
             else
                 End(b);
         End(null);
@@ -43,6 +49,9 @@ sealed class LiteralRun
             run = new();
         }
     }
+
+    /// <summary>All that a branch, or a piece with branches, compares with.</summary>
+    public static IEnumerable<Node> ValuesIn(Node n) => n is WhenNode w ? w.conditions : ((CaseNode)n).conditions.SelectMany(ValuesIn);
 
     static bool IsLiteral(Node n) => n is SymbolNode or StringNode || n is IntegerNode i && i.value >= long.MinValue && i.value <= long.MaxValue;
 }

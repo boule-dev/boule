@@ -72,6 +72,9 @@ sealed class TypePlan
     /// <summary>The loop runs code that could redefine an operator.</summary>
     public bool RunsOthers { get; private set; }
 
+    /// <summary>How many operations it does directly.</summary>
+    public int Direct { get; private set; }
+
     TypePlan(Compiler compiler) => this.compiler = compiler;
 
     /// <summary>Null if there is nothing to gain.</summary>
@@ -123,6 +126,7 @@ sealed class TypePlan
             n.Kids(AddAll);
         }
         plan.RunsOthers = calls > 0;
+        plan.Direct = operations;
         return plan.Typed.Length > 0 && (always || operations >= Math.Max(LeastOperations, calls)) ? plan : null;
     }
 

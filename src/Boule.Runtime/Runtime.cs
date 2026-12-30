@@ -5078,6 +5078,29 @@ public static partial class RT
         return Joined(a, [v]);
     }
 
+    /// <summary>For a list so long that methods of their own make the parts of it: what they put the elements in.</summary>
+    sealed class ElementList(int count) : RBasic
+    {
+        public readonly Value[] All = new Value[count];
+    }
+
+    [CompiledCode]
+    public static Value ListFor(int count) => new(new ElementList(count));
+
+    [CompiledCode]
+    public static Value[] ElementsOf(Value list) => ((ElementList)list.O).All;
+
+    /// <summary>The same for a list with a splat, for which nobody knows the number of elements before.</summary>
+    /// <param name="v">An Array with the next part</param>
+    [CompiledCode]
+    public static Value[] JoinArgs(Value[] a, Value v)
+    {
+        var more = (RArray)v.O;
+        if (a.Length > 0 && a[^1].O is RHash h && more.Count > 0)
+            h.IsKw = false; // as in AppArgs
+        return Joined(a, more.Now);
+    }
+
     [CompiledCode(1)]
     public static Value[] SplatArgs(Value[] a, Value v)
     {

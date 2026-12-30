@@ -46,8 +46,12 @@ sealed partial class Fn
     void Twice(Node loop, CallNode call, Action emit)
     {
         TypePlan plan = null;
-        if (typed == null && CanBeTyped && !C.TypePlans.TryGetValue(loop, out plan))
-            C.TypePlans[loop] = plan = TypePlan.For(C, loop, call, s, root, IsLocal);
+        var plans = pieces?.TypePlans ?? C.TypePlans; // pieces have no variables that move to an Env later
+        if (typed == null && CanBeTyped && !plans.TryGetValue(loop, out plan))
+        {
+            plan = TypePlan.For(C, loop, call, s, root, IsLocal);
+            plans[loop] = plan = pieces == null || pieces.Keeps(loop, plan) ? plan : null;
+        }
         if (plan == null)
         {
             emit();
@@ -77,12 +81,34 @@ sealed partial class Fn
     /// <summary>
     /// Not where a rescue or ensure of this method could see the variables: an error leaves the loop without writing them back.
     /// </summary>
-    bool CanBeTyped => pieces == null && TypePlan.On && C.CanHaveLoops && !C.InPrelude && !s.Refined && cx.All(c => c.Loop);
+    bool CanBeTyped =>
+        (pieces == null || !A) && TypePlan.On && C.CanHaveLoops && !C.InPrelude && !s.Refined && cx.All(c => c.Loop || c.OfBranches);
 
     /// <summary>Null if its variables are not locals of this method, else whether those are, too, that closures share.</summary>
     bool? IsLocal(Scope t) => here.TryGetValue(t, out var h) ? h.Lazy : null;
 
-    LocalBuilder Zone(TypePlan.Variable v) => Decl(v.Name, v.Scope);
+    /// <summary>Loads the ordinary variable, which a typed one is not in an Env for.</summary>
+    void LoadZone(TypePlan.Variable v)
+    {
+        if (pieces != null)
+            LoadPlace(pieces.PlaceOf(v.Scope, v.Name));
+        else
+            L(Decl(v.Name, v.Scope));
+    }
+
+    /// <summary>Stores what is on the stack in it.</summary>
+    void StoreZone(string name, Scope scope)
+    {
+        if (pieces == null)
+        {
+            St(Decl(name, scope));
+            return;
+        }
+        var v = T();
+        St(v);
+        StorePlace(pieces.PlaceOf(scope, name), v);
+        Fr(v);
+    }
 
     void Enter(TypePlan.Variable[] variables, Label ordinary)
     {
@@ -107,7 +133,7 @@ sealed partial class Fn
             }
             else
             {
-                L(Zone(v));
+                LoadZone(v);
                 R(v.Type == Known.Integer ? "HoldsInteger" : "HoldsFloat");
                 g.Emit(Brfalse, ordinary);
             }
@@ -115,7 +141,7 @@ sealed partial class Fn
         }
         foreach (var v in variables.Where(v => !v.Late))
         {
-            L(Zone(v));
+            LoadZone(v);
             Unwrap(v.Type);
             St(typed.Locals[v].Value);
         }
@@ -134,7 +160,7 @@ sealed partial class Fn
             }
             L(value);
             Wrap(v.Type);
-            St(Zone(v));
+            StoreZone(v.Name, v.Scope);
             g.MarkLabel(no);
         }
     }
@@ -165,7 +191,7 @@ sealed partial class Fn
             for (int j = 0; j < exits[i].Targets.Length; j++)
             {
                 L(exits[i].Values[j]);
-                St(Decl(exits[i].Targets[j].Name, exits[i].Targets[j].Scope));
+                StoreZone(exits[i].Targets[j].Name, exits[i].Targets[j].Scope);
             }
             g.Emit(Br, exits[i].To);
         }
