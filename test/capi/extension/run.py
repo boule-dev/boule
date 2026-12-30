@@ -5,9 +5,9 @@ Compiles each *_test.c for CRuby and for Boule, to IL and to machine code, and c
 With arguments it only compiles an extension of others for Boule: OUTPUT/NAME.so.dll, with what it needs next to it.
 
 RILICA is the directory of https://github.com/mayuki/Rilica, built in Release and with its musl sysroot. RUBY and BOULE are as in test/common.py; the
-headers are those of RUBY. clang and cc have to be installed.
+headers are those of RUBY. clang and cc have to be installed. On Windows it is only for machine code, and gcc and g++ of MSYS2 (ucrt64) have to be in PATH.
 """
-import concurrent.futures, difflib, os, pathlib, shutil, struct, subprocess, sys, tempfile
+import concurrent.futures, difflib, functools, os, pathlib, shutil, struct, subprocess, sys, tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2]))
 from common import BOULE, ROOT, RUBY
 
@@ -17,14 +17,40 @@ BUILT = pathlib.Path(BOULE[1] if BOULE[0] == "dotnet" else ROOT / "src/Boule.Cli
 
 
 def run(*command):
-    r = subprocess.run([str(c) for c in command], capture_output=True, text=True)
+    r = subprocess.run([str(c) for c in command], capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode:
         sys.exit(f"{command[0]} failed:\n{r.stdout}{r.stderr}")
     return r.stdout.strip()
 
 
+@functools.cache
+def config(*names):
+    return run(*RUBY, "-rrbconfig", "-e", f"puts RbConfig::CONFIG.values_at(*%w[{' '.join(names)}])").splitlines()
+
+
 def headers():
-    return ["-I" + d for d in run(*RUBY, "-rrbconfig", "-e", 'puts RbConfig::CONFIG.values_at("rubyhdrdir", "rubyarchhdrdir")').splitlines()]
+    return ["-I" + d for d in config("rubyhdrdir", "rubyarchhdrdir")]
+
+
+WINDOWS = sys.platform == "win32"
+FOR_WINDOWS = ["-include", HERE / "on_windows.h"] if WINDOWS else []
+WITH_PARTS = ["-lws2_32", "-static-libgcc", "-static-libstdc++", "-Wl,-Bstatic", "-lpthread", "-Wl,-Bdynamic"]  # so that no DLL of gcc has to be found
+
+
+def init_only(name, directory):
+    """As the makefiles of extensions do: only its first function is for others."""
+    file = pathlib.Path(directory) / f"{name}.def"
+    file.write_text(f"EXPORTS\nInit_{name}\n")
+    return file
+
+
+def compile_for_cruby(name, source, output):
+    cc = "c++" if source.suffix == ".cc" else "cc"
+    if WINDOWS:
+        library, directory = config("LIBRUBYARG_SHARED", "libdir")
+        run(cc, "-shared", "-w", *FOR_WINDOWS, *headers(), source, init_only(name, output), f"-L{directory}", *library.split(), *WITH_PARTS, "-o", output / f"{name}.so")
+    else:
+        run(cc, *FOR_CRUBY, *headers(), source, "-o", output / f"{name}{SUFFIX}")
 
 
 # The linker of macOS wants to be told that CRuby has the missing functions. That of Linux lets functions of CRuby replace those of the extension otherwise
@@ -59,16 +85,23 @@ def compile_for_boule(name, sources, output, options=(), exports=EXPORTS):
 STRICT = ["-std=gnu2x", "-Wno-deprecated-declarations", "-Werror=implicit-function-declaration", "-Werror=incompatible-pointer-types", "-Werror=int-conversion"]
 
 
+@functools.cache
+def native_parts(directory):
+    """What every extension gets from Boule."""
+    parts = []
+    for file, *more in (("boule", "-DBOULE_NATIVE"), ("native",), ("native_api",)):
+        parts.append(f"{directory}/{file}.o")
+        run("cc", "-O2", "-fPIC", f"-I{C}/include", *headers(), *STRICT, *more, "-c", C / f"{file}.c", "-o", parts[-1])
+    return parts
+
+
 def compile_native(name, sources, output):
     """To machine code of this system, as for gems that need its libraries or C++."""
-    with tempfile.TemporaryDirectory() as t:
-        options = ["-O2", "-fPIC", f"-I{C}/include", *headers()]
-        flags, strict = ["-w", *options], [*options, *STRICT]
-        run("cc", *strict, "-DBOULE_NATIVE", "-c", C / "boule.c", "-o", f"{t}/boule.o")
-        run("cc", *strict, "-c", C / "native.c", "-o", f"{t}/native.o")
-        run("cc", *strict, "-c", C / "native_api.c", "-o", f"{t}/native_api.o")
-        run("c++" if any(str(s).endswith(".cc") for s in sources) else "cc", "-shared", *flags, *sources, f"{t}/boule.o", f"{t}/native.o", f"{t}/native_api.o",
-            *(["-Wl,-Bsymbolic,-z,defs"] if sys.platform == "linux" else []), "-o", f"{output}/{name}.so.dll")
+    parts = native_parts(output)
+    # The linker of Windows knows no weak functions. It takes the first with a name, so that those of the extension have to come first
+    last = [init_only(name, output), "-Wl,--allow-multiple-definition", *WITH_PARTS] if WINDOWS else ["-Wl,-Bsymbolic,-z,defs"] if sys.platform == "linux" else []
+    run("c++" if any(str(s).endswith(".cc") for s in sources) else "cc", "-shared", "-O2", "-fPIC", "-w", *FOR_WINDOWS, f"-I{C}/include", *headers(), *sources, *parts, *last,
+        "-o", f"{output}/{name}.so.dll")
 
 
 # In seconds, for CRuby, which needs one or two for a test. Boule can take minutes, with a collection after every call
@@ -77,11 +110,13 @@ CRUBY_TIMEOUT = 120
 
 def output(command, test, directory, timeout=None, **more):
     """The lines that a test prints, and how it ended."""
+    timeout = timeout or (CRUBY_TIMEOUT if WINDOWS else None)
     try:
-        r = subprocess.run([*command, str(HERE / f"{test}.rb"), str(directory)], capture_output=True, text=True, env={**os.environ, "LANG": "C.UTF-8", **more}, timeout=timeout)
+        r = subprocess.run([*command, str(HERE / f"{test}.rb"), str(directory)], capture_output=True, text=True, encoding="utf-8", errors="replace", env={**os.environ, "LANG": "C.UTF-8", **more}, timeout=timeout)
     except subprocess.TimeoutExpired as e:
-        # these are bytes, whatever text= says
-        return [*b"".join([e.stdout or b"", e.stderr or b""]).decode(errors="replace").splitlines(), f"stopped after {timeout} seconds"]
+        # these are bytes on Linux, whatever text= says
+        text = "".join(p if isinstance(p, str) else p.decode(errors="replace") for p in (e.stdout, e.stderr) if p)
+        return [*text.splitlines(), f"stopped after {timeout} seconds"]
     return (r.stdout + r.stderr + f"exit code {r.returncode}\n").splitlines()
 
 
@@ -93,18 +128,23 @@ def main():
         failed = False
         # gc_errors_test has a run of its own below, without CRuby
         sources = {source.stem: source for source in sorted(HERE.glob("*_test.c*")) if source.stem != "gc_errors_test"}
+        # Windows has no signals of other processes, and no poll
+        sources.pop("signals_test" if WINDOWS else "windows_test", None)
         only_native = {"cxx_test", "files_test", "signals_test"}  # IL has a C library of its own, which gets no signals and has other numbers for files
-        for test, source in sources.items():
-            run("c++" if source.suffix == ".cc" else "cc", *FOR_CRUBY, *headers(), source, "-o", t / f"ruby/{test}{SUFFIX}")
-            compile_native(test, [source], t / "native")
-            if test not in only_native:
-                compile_for_boule(test, [source], t / "boule")
+        native_parts(t / "native")
 
         with concurrent.futures.ThreadPoolExecutor(min(4, os.cpu_count())) as pool:
+            compiled = []
+            for test, source in sources.items():
+                compiled += [pool.submit(compile_for_cruby, test, source, t / "ruby"), pool.submit(compile_native, test, [source], t / "native")]
+                if test not in only_native and not WINDOWS:
+                    compiled.append(pool.submit(compile_for_boule, test, [source], t / "boule"))
+            for one in compiled:
+                one.result()
             compared = []
             for test, source in sources.items():
                 want = pool.submit(output, RUBY, test, t / "ruby", CRUBY_TIMEOUT)
-                for kind in ("native",) if test in only_native else ("native", "boule"):
+                for kind in ("native",) if test in only_native or WINDOWS else ("native", "boule"):
                     for name, more in (("", {}), (" with a collection after every call", {"BOULE_CAPI_STRESS": "1"})):
                         name = (", machine code" if kind == "native" else "") + name
                         compared.append((test, name, want, pool.submit(output, BOULE, test, t / kind, **more)))
@@ -119,12 +159,15 @@ def main():
                 failed |= bool(different)
 
         # CRuby does not survive these errors
-        for kind, compile_it in (("boule", compile_for_boule), ("native", compile_native)):
+        for kind, compile_it in (("native", compile_native),) if WINDOWS else (("boule", compile_for_boule), ("native", compile_native)):
             compile_it("gc_errors_test", [HERE / "gc_errors_test.c"], t / kind)
             r = subprocess.run([*BOULE, str(HERE / "gc_errors_test.rb"), str(t / kind)], capture_output=True, text=True)
             right = r.returncode == 0 and r.stdout == "in free, in mark\nfine\n3\n" and "Unhandled" not in r.stderr
             print(f"ok   gc_errors_test, {kind}" if right else f"FAIL gc_errors_test, {kind}: {r.stdout}{r.stderr}")
             failed |= not right
+
+        if WINDOWS:  # the rest is about IL
+            sys.exit(failed)
 
         (t / "old").mkdir()
         compile_for_boule("api_test", [HERE / "api_test.c"], t / "old", exports=EXPORTS[:4])

@@ -94,6 +94,7 @@ static VALUE regexps(VALUE self, VALUE s, VALUE options)
     rb_reg_new_str(s, NUM2INT(options)));
 }
 
+static VALUE formats_letter(VALUE self, VALUE code) { return rb_sprintf("%lc|%c", NUM2INT(code), NUM2INT(code)); }
 static VALUE formats_float(VALUE self, VALUE format, VALUE x) { return rb_sprintf(StringValueCStr(format), NUM2DBL(x)); }
 
 /* ---- IO */
@@ -315,7 +316,7 @@ void Init_texts_test(void)
 #define F(name, n) rb_define_singleton_method(t, #name, name, n);
   F(heads, 1) F(codes, 1) F(nothing, 1) F(code_length, 2) F(character, 2) F(encodings, 1) F(compatible, 2) F(check, 2) F(copies_encoding, 2) F(part, 3) F(adds_ascii, 1)
   F(strings, 0) F(wide, 0) F(matches, 2) F(matches_alone, 2) F(calls, 2) F(replaces, 2) F(yields, 1) F(each_matches, 2) F(line, 1) F(groups, 1) F(regexps, 2)
-  F(formats_float, 2) F(mode, 2) F(writes, 2) F(formats, -1) F(adds, 2) F(separators, 0) F(at_end, 0) F(is_frozen, 2) F(keeps, 1) F(kept_frozen, 0) F(fails, 3) F(unopened, 0) F(unknown, 0) F(warns, 1)
+  F(formats_letter, 1) F(formats_float, 2) F(mode, 2) F(writes, 2) F(formats, -1) F(adds, 2) F(separators, 0) F(at_end, 0) F(is_frozen, 2) F(keeps, 1) F(kept_frozen, 0) F(fails, 3) F(unopened, 0) F(unknown, 0) F(warns, 1)
   F(compares, 1) F(coerces, 4) F(rational, 2) F(power, 2) F(digits, 3) F(number, 2) F(prints, 0) F(hashes, 1) F(same_hash, 2)
   F(copies_variables, 2) F(marshals, 1) F(global, 1) F(freezes, 1) F(hidden, 0) F(count, -1) F(passes_keywords, -1) F(as_keywords, -1) F(marked_new, 0) F(marked, 1)
   rb_define_global_const("TEXTS_TEST", INT2FIX(5));

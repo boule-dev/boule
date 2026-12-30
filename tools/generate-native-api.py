@@ -22,17 +22,30 @@ def functions():
             continue
         for result, name, parameters in SIGNATURE.findall(file.read_text()):
             types = [p.split()[0] for p in parameters.split(",") if p.strip()]
-            if name in found or not {result, *types} <= {"void", "int", "long", "double"}:
+            if name in found or not {result, *types} <= {"void", "int", "long", "c_long", "double"}:
                 sys.exit(f"{file.name}: {name} is there twice, or has types that C does not know")
             found[name] = (result, types)
     return dict(sorted(found.items()))
+
+
+ON_WINDOWS = ("rb_num2long", "rb_num2ulong")  # c/windows.c has these, for numbers with 32 bits
+
+# How C has the types of C#
+TYPES = {"void": "void", "int": "int", "double": "double", "long": "word", "c_long": "long"}
 
 
 def in_c(all):
     lines = [
         "/* Made by tools/generate-native-api.py. Only for extensions that are machine code: the functions that are in C#. */",
         '#include "native.h"',
+        "#ifdef _WIN32 /* where the linker takes the first of several functions, and `long` is too short for a VALUE */",
+        "#define API",
+        *(f"#define {name} boule_{name}" for name in ON_WINDOWS),
+        "typedef long long word;",
+        "#else",
         '#define API __attribute__((weak, visibility("hidden")))',
+        "typedef long word;",
+        "#endif",
         "",
         "struct boule_function boule_functions[] = {",
         *(f'  {{"{name}"}},' for name in all),
@@ -41,10 +54,13 @@ def in_c(all):
         "",
     ]
     for i, (name, (result, types)) in enumerate(all.items()):
-        parameters = ", ".join(f"{t} {chr(97 + n)}" for n, t in enumerate(types)) or "void"
-        call = f"(({result} (*)({', '.join(types) or 'void'}))boule_functions[{i}].address)({', '.join(chr(97 + n) for n in range(len(types)))})"
+        parameters = ", ".join(f"{TYPES[t]} {chr(97 + n)}" for n, t in enumerate(types)) or "void"
+        inside = ["word" if t == "c_long" else TYPES[t] for t in types]
+        got = "word" if result == "c_long" else TYPES[result]
+        result = got if name in ON_WINDOWS else TYPES[result]
+        call = f"(({got} (*)({', '.join(inside) or 'void'}))boule_functions[{i}].address)({', '.join(chr(97 + n) for n in range(len(types)))})"
         weak = "" if name.startswith("boule_") else "API "  # as in boule.c
-        lines.append(weak + (f"{result} {name}({parameters}) {{ {call}; CHECK }}" if result == "void" else f"{result} {name}({parameters}) {{ {result} r = {call}; CHECK return r; }}"))
+        lines.append(weak + (f"{result} {name}({parameters}) {{ {call}; CHECK }}" if result == "void" else f"{result} {name}({parameters}) {{ {got} r = {call}; CHECK return r; }}"))
     return "\n".join(lines) + "\n"
 
 
@@ -57,6 +73,7 @@ def weak():
 
 
 def in_cs(all):
+    all = {name: tuple(("long" if t == "c_long" else t) if isinstance(t, str) else [("long" if x == "c_long" else x) for x in t] for t in types) for name, types in all.items()}
     lines = [
         "// Made by tools/generate-native-api.py",
         "using System.Runtime.InteropServices;",

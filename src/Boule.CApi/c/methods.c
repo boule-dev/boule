@@ -151,7 +151,7 @@ VALUE rb_class_new_instance_pass_kw(int argc, const VALUE *argv, VALUE c)
 VALUE rb_each(VALUE v) { return rb_funcall_passing_block(v, rb_intern("each"), 0, NULL); }
 
 /* A method that calls f, so that f has a block */
-static VALUE call_iterator(VALUE self, VALUE f, VALUE data) { return ((VALUE (*)(VALUE))NUM2ULONG(f))(NUM2ULONG(data)); }
+static VALUE call_iterator(VALUE self, VALUE f, VALUE data) { return ((VALUE (*)(VALUE))(uintptr_t)NUM2ULL(f))((VALUE)NUM2ULL(data)); }
 VALUE rb_iterate(VALUE (*f)(VALUE), VALUE data, rb_block_call_func_t block, VALUE block_data)
 {
   static VALUE caller;
@@ -160,7 +160,7 @@ VALUE rb_iterate(VALUE (*f)(VALUE), VALUE data, rb_block_call_func_t block, VALU
     caller = rb_obj_alloc(rb_cObject);
     rb_define_singleton_method(caller, "iterate", (VALUE (*)(ANYARGS))call_iterator, 2);
   }
-  VALUE a[] = {ULONG2NUM((unsigned long)f), ULONG2NUM(data)}; /* data may be a pointer */
+  VALUE a[] = {ULL2NUM((uintptr_t)f), ULL2NUM(data)}; /* data may be a pointer */
   return rb_block_call(caller, rb_intern("iterate"), 2, a, block, block_data);
 }
 
@@ -524,11 +524,11 @@ VALUE rb_class_real(VALUE c)
   return c;
 }
 
-long boule_get_allocator(VALUE c);
+intptr_t boule_get_allocator(VALUE c);
 VALUE boule_allocate(VALUE c);
 rb_alloc_func_t rb_get_alloc_func(VALUE c)
 {
-  long f = boule_get_allocator(c);
+  intptr_t f = boule_get_allocator(c);
   return f == 1 ? boule_allocate : (rb_alloc_func_t)f;
 }
 void rb_deprecate_constant(VALUE m, const char *name) { CALL(m, "deprecate_constant", 1, ID2SYM(rb_intern(name))); }

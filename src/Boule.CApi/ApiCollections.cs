@@ -9,7 +9,7 @@ public static unsafe partial class Api
 {
     // ---- strings
 
-    public static long boule_str_len(long v)
+    public static c_long boule_str_len(long v)
     {
         var s = String(v);
         return RT.Threads ? SeenString.Of(v, s).Length : s.L;
@@ -28,7 +28,7 @@ public static unsafe partial class Api
     /// <summary>A size that a String can have in .NET. In CRuby there is no memory for much larger ones.</summary>
     static int StringSize(long n) => n < System.Array.MaxLength - 4 ? (int)n : throw Err(CNoMem, "failed to allocate memory");
 
-    public static long rb_str_new(long p, long n)
+    public static long rb_str_new(long p, c_long n)
     {
         if (n < 0)
             throw Err(CArgumentError, "negative string size (or size too big)");
@@ -42,7 +42,7 @@ public static unsafe partial class Api
     }
 
     /// <summary>An empty one, where C can write so many bytes before rb_str_set_len.</summary>
-    public static long rb_str_buf_new(long room)
+    public static long rb_str_buf_new(c_long room)
     {
         if (room < 0)
             throw Err(CArgumentError, "negative string size (or size too big)");
@@ -55,7 +55,7 @@ public static unsafe partial class Api
         return ToC(new RString([.. text, 0], text.Length));
     }
 
-    public static long rb_str_resize(long v, long n)
+    public static long rb_str_resize(long v, c_long n)
     {
         if (n < 0)
             throw Err(CArgumentError, "negative string size (or size too big)");
@@ -66,7 +66,7 @@ public static unsafe partial class Api
     }
 
     /// <summary>C has written there, in the room that it asked for before.</summary>
-    public static void rb_str_set_len(long v, long n)
+    public static void rb_str_set_len(long v, c_long n)
     {
         var s = Writable(String(v));
         int room = RT.Threads ? SeenString.Of(v, s).Capacity : s.B.Length;
@@ -78,7 +78,7 @@ public static unsafe partial class Api
             Resize(v, s, (int)n, 0);
     }
 
-    public static void rb_str_modify_expand(long v, long more)
+    public static void rb_str_modify_expand(long v, c_long more)
     {
         if (more < 0)
             throw Err(CArgumentError, "negative expanding string size");
@@ -119,13 +119,13 @@ public static unsafe partial class Api
     public static long rb_str_replace(long v, long other) => Invoke(v, "replace", other);
 
     /// <summary>With bytes instead of characters.</summary>
-    public static long rb_str_subseq(long v, long at, long n)
+    public static long rb_str_subseq(long v, c_long at, c_long n)
     {
         var s = String(v).Settled;
         return ToC(new RString([.. s.Sp.Slice(checked((int)at), checked((int)n)), 0], (int)n) { Enc = s.Enc });
     }
 
-    public static long rb_str_substr(long v, long at, long n) => Invoke(v, "[]", ToC(at), ToC(n));
+    public static long rb_str_substr(long v, c_long at, c_long n) => Invoke(v, "[]", ToC(at), ToC(n));
 
     /// <summary>With a string, or the number of a character.</summary>
     public static long rb_str_concat(long v, long more) => Invoke(v, "<<", more);
@@ -139,12 +139,12 @@ public static unsafe partial class Api
     }
 
     /// <summary>An empty one, so to say: only zeros.</summary>
-    public static long rb_str_tmp_new(long n) => rb_str_new(0, n);
+    public static long rb_str_tmp_new(c_long n) => rb_str_new(0, n);
 
     public static long rb_str_new_shared(long v) => rb_str_dup(v);
 
     /// <summary>The number of characters.</summary>
-    public static long boule_enc_strlen(long p, long n, int i) =>
+    public static c_long boule_enc_strlen(long p, c_long n, int i) =>
         new RString(new ReadOnlySpan<byte>((byte*)p, checked((int)n)).ToArray()) { Enc = Encodings.At(i) }.Chars();
 
     public static long rb_str_freeze(long v) => rb_obj_freeze(v);
@@ -226,7 +226,7 @@ public static unsafe partial class Api
     }
 
     /// <summary>Takes bytes away at the start.</summary>
-    public static long rb_str_drop_bytes(long v, long n)
+    public static long rb_str_drop_bytes(long v, c_long n)
     {
         var s = Writable(String(v));
         var rest = s.Sp[(int)Math.Clamp(n, 0, s.L)..].ToArray();
@@ -297,7 +297,7 @@ public static unsafe partial class Api
     }
 
     /// <summary>With the class and encoding of another String.</summary>
-    public static long rb_str_new_with_class(long like, long p, long n)
+    public static long rb_str_new_with_class(long like, long p, c_long n)
     {
         var s = String(like);
         return ToC(new RString([.. Bytes(p, n), 0], checked((int)n)) { Class = s.Class.Real(), Enc = s.Enc });
@@ -315,7 +315,7 @@ public static unsafe partial class Api
 
     public static long rb_string_value_ptr(long v) => boule_str_ptr(rb_string_value(v));
 
-    public static long rb_str_cat(long v, long p, long n)
+    public static long rb_str_cat(long v, long p, c_long n)
     {
         if (n < 0)
             throw Err(CArgumentError, "negative string size (or size too big)");
@@ -330,7 +330,7 @@ public static unsafe partial class Api
     /// </summary>
     /// <param name="width">The least number of bytes, negative if the spaces go after it.</param>
     /// <param name="most">The largest number of bytes, or -1.</param>
-    public static void boule_str_add(long v, long added, long width, long most)
+    public static void boule_str_add(long v, long added, c_long width, c_long most)
     {
         var (s, t) = (String(v), String(added).Settled);
         if (s.Enc != t.Enc && t.Sp.ContainsAnyExceptInRange((byte)0, (byte)127) && !s.Sp.ContainsAnyExceptInRange((byte)0, (byte)127))
@@ -429,25 +429,25 @@ public static unsafe partial class Api
 
     // ---- arrays
 
-    public static long boule_ary_len(long v) => Array(v).Count;
+    public static c_long boule_ary_len(long v) => Array(v).Count;
 
     public static long boule_ary_ptr(long v)
     {
         return (long)CallFrame.Current.ElementsOf(Array(v));
     }
 
-    public static long rb_ary_new_capa(long n) =>
+    public static long rb_ary_new_capa(c_long n) =>
         n is >= 0 and <= long.MaxValue / 8 ? ToC(new RArray()) : throw Err(CArgumentError, n < 0 ? "negative array size (or size too big)" : "array size too big");
 
-    public static long rb_ary_new_from_values(long n, long values) => ToC(new RArray(ToRuby(checked((int)n), (long*)values)));
+    public static long rb_ary_new_from_values(c_long n, long values) => ToC(new RArray(ToRuby(checked((int)n), (long*)values)));
 
-    public static long rb_ary_entry(long a, long i) => ToC(Array(a).Get(i));
+    public static long rb_ary_entry(long a, c_long i) => ToC(Array(a).Get(i));
 
-    public static void rb_ary_store(long a, long i, long v) => Writable(Array(a)).Set(i, ToRuby(v));
+    public static void rb_ary_store(long a, c_long i, long v) => Writable(Array(a)).Set(i, ToRuby(v));
 
     public static long rb_assoc_new(long a, long b) => ToC(new RArray(new[] { ToRuby(a), ToRuby(b) }));
 
-    public static long rb_ary_delete_at(long a, long i) => Invoke(a, "delete_at", ToC(i));
+    public static long rb_ary_delete_at(long a, c_long i) => Invoke(a, "delete_at", ToC(i));
 
     public static long rb_ary_dup(long a) => ToC(new RArray(Array(a).ToArray()));
 
@@ -467,7 +467,7 @@ public static unsafe partial class Api
         return a;
     }
 
-    public static long rb_ary_cat(long a, long values, long n)
+    public static long rb_ary_cat(long a, long values, c_long n)
     {
         Writable(Array(a)).Push(ToRuby(checked((int)n), (long*)values));
         return a;
@@ -497,7 +497,7 @@ public static unsafe partial class Api
     }
 
     /// <summary>New elements are nil.</summary>
-    public static long rb_ary_resize(long v, long n)
+    public static long rb_ary_resize(long v, c_long n)
     {
         var a = Writable(Array(v));
         if (n > long.MaxValue / 8)
@@ -509,7 +509,7 @@ public static unsafe partial class Api
         return v;
     }
 
-    public static long rb_ary_subseq(long v, long at, long n)
+    public static long rb_ary_subseq(long v, c_long at, c_long n)
     {
         var a = Array(v);
         return at < 0 || n < 0 || at > a.Count ? Qnil : ToC(new RArray(a.Part(at, n)));
@@ -525,7 +525,7 @@ public static unsafe partial class Api
 
     public static long rb_hash_new() => ToC(new RHash());
 
-    public static long rb_hash_new_capa(long n) => n < 0 ? throw Err(CRuntimeError, "st_table too big") : rb_hash_new();
+    public static long rb_hash_new_capa(c_long n) => n < 0 ? throw Err(CRuntimeError, "st_table too big") : rb_hash_new();
 
     public static long rb_hash_size(long h) => ToC(Hash(h).Count);
 
@@ -565,7 +565,7 @@ public static unsafe partial class Api
         return ToC(v);
     }
 
-    public static void rb_hash_bulk_insert(long n, long all, long h)
+    public static void rb_hash_bulk_insert(c_long n, long all, long h)
     {
         var a = (long*)all;
         for (long i = 0; i < n; i += 2)

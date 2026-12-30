@@ -19,7 +19,11 @@ public static unsafe partial class Api
     // ---- VALUEs
 
     [MethodImpl(256)]
-    internal static long ToC(Value v) => v.O == null && v.N is >= -1L << 62 and < 1L << 62 ? v.N << 1 | 1 : ToCSlow(v);
+    internal static long ToC(Value v) =>
+        v.O == null && v.N is >= -1L << 62 and < 1L << 62 && (!OperatingSystem.IsWindows() || FitsInWindows(v.N)) ? v.N << 1 | 1 : ToCSlow(v);
+
+    /// <summary>The headers of Ruby read a Fixnum as a `long`. That is short in machine code there, and so are the Fixnums.</summary>
+    static bool FitsInWindows(long n) => n is >= int.MinValue / 2 and <= int.MaxValue / 2 || !NativeExtension.IsCode;
 
     static long ToCSlow(Value v)
     {
@@ -136,7 +140,7 @@ public static unsafe partial class Api
 
     // ---- numbers
 
-    public static long rb_num2long(long v)
+    public static c_long rb_num2long(long v)
     {
         if ((v & 1) != 0)
             return v >> 1;
@@ -146,7 +150,7 @@ public static unsafe partial class Api
     }
 
     /// <summary>Takes negative numbers as well, like CRuby.</summary>
-    public static long rb_num2ulong(long v)
+    public static c_long rb_num2ulong(long v)
     {
         if ((v & 1) != 0)
             return v >> 1;
@@ -189,7 +193,7 @@ public static unsafe partial class Api
         return n.O is null or RBig ? Unsigned(Number(n), "unsigned long long") : rb_num2ulong(v);
     }
 
-    public static long rb_num2uint(long v)
+    public static c_long rb_num2uint(long v)
     {
         long n = rb_num2ulong(v);
         var from = ToRuby(v);
@@ -300,7 +304,7 @@ public static unsafe partial class Api
     public static long rb_big_norm(long v) => ToC(Big(Number(ToRuby(v))));
 
     /// <summary>For numbers that are at least 0.</summary>
-    public static long rb_int_positive_pow(long x, long n) => ToC(Big(System.Numerics.BigInteger.Pow(x, checked((int)n))));
+    public static long rb_int_positive_pow(c_long x, c_long n) => ToC(Big(System.Numerics.BigInteger.Pow(x, checked((int)n))));
 
     /// <summary>An Integer, through to_int</summary>
     public static long rb_to_int(long v)
@@ -329,7 +333,7 @@ public static unsafe partial class Api
 
     public static long rb_float_new_in_heap(double d) => ToC(d);
 
-    public static long rb_num2int(long v)
+    public static c_long rb_num2int(long v)
     {
         long n = rb_num2long(v);
         return n == (int)n ? n : throw Err(CRangeError, $"integer {n} too {(n < 0 ? "small" : "big")} to convert to 'int'");
@@ -347,7 +351,7 @@ public static unsafe partial class Api
 
     public static long rb_ull2inum(long n) => ToC(Big((ulong)n));
 
-    public static void rb_out_of_int(long n) => throw Err(CRangeError, $"integer {n} too {(n < 0 ? "small" : "big")} to convert to 'int'");
+    public static void rb_out_of_int(c_long n) => throw Err(CRangeError, $"integer {n} too {(n < 0 ? "small" : "big")} to convert to 'int'");
 
     // ---- numbers in text. With `strict`, anything else in there is an ArgumentError
 
@@ -366,7 +370,7 @@ public static unsafe partial class Api
 
     // ---- names
 
-    public static long rb_intern2(long name, long length) => Id.Of(RSymbol.Get(System.Text.Encoding.UTF8.GetString((byte*)name, checked((int)length))));
+    public static long rb_intern2(long name, c_long length) => Id.Of(RSymbol.Get(System.Text.Encoding.UTF8.GetString((byte*)name, checked((int)length))));
 
     public static long rb_id2name(long id) => id == 0 ? 0 : (long)Id.At(id).Bytes;
 
@@ -418,7 +422,7 @@ public static unsafe partial class Api
         return memory;
     }
 
-    public static long rb_alloc_tmp_buffer(long holder, long size) => rb_alloc_tmp_buffer_with_count(holder, Size(size) == 0 ? 1 : size, 0);
+    public static long rb_alloc_tmp_buffer(long holder, c_long size) => rb_alloc_tmp_buffer_with_count(holder, Size(size) == 0 ? 1 : size, 0);
 
     public static void rb_free_tmp_buffer(long holder)
     {

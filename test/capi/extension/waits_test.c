@@ -21,17 +21,17 @@ static void *until_told(void *result)
   waits = 1;
   return read(ends[0], &c, 1) == 1 && c == 'x' ? result : NULL;
 }
-static void tell(void *c) { if (write(ends[1], c, 1)) return; }
+static void tell_ruby(void *c) { if (write(ends[1], c, 1)) return; }
 static VALUE wait_with_function(VALUE self)
 {
   waits = 0;
-  void *r = rb_thread_call_without_gvl(until_told, "told", tell, "x");
+  void *r = rb_thread_call_without_gvl(until_told, "told", tell_ruby, "x");
   return r ? rb_str_new_cstr(r) : Qnil;
 }
 static VALUE wait_without_check(VALUE self)
 {
   waits = 0;
-  void *r = rb_thread_call_without_gvl2(until_told, "told", tell, "x");
+  void *r = rb_thread_call_without_gvl2(until_told, "told", tell_ruby, "x");
   return r ? rb_str_new_cstr(r) : Qnil;
 }
 
@@ -47,7 +47,7 @@ static void *back_and_forth(void *n)
 }
 static VALUE nested(VALUE self, VALUE n)
 {
-  void *r = rb_thread_call_without_gvl(back_and_forth, (void *)NUM2LONG(n), tell, "x");
+  void *r = rb_thread_call_without_gvl(back_and_forth, (void *)NUM2LONG(n), tell_ruby, "x");
   return r ? rb_str_new_cstr(r) : Qnil;
 }
 
@@ -57,9 +57,9 @@ static VALUE keeps_errno(VALUE self) { errno = 0; rb_thread_call_without_gvl(fai
 static VALUE busy(VALUE self)
 {
   waits = 1;
-  for (long i = 0; i < 100000; i++) {
+  for (long i = 0; i < 10000; i++) {
     rb_thread_check_ints();
-    usleep(100);
+    usleep(1000);
   }
   return Qnil;
 }
@@ -72,7 +72,7 @@ static VALUE until_run(VALUE self)
 {
   char done = 0;
   int n = 0;
-  while (!done && ++n < 1000) rb_thread_call_without_gvl2(sets, &done, tell, "y");
+  while (!done && ++n < 1000) rb_thread_call_without_gvl2(sets, &done, tell_ruby, "y");
   return done ? Qtrue : INT2NUM(n);
 }
 /* Does not let other threads run */

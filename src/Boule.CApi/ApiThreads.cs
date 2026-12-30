@@ -1,3 +1,4 @@
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using Boule.Runtime;
 using static Boule.Runtime.RT;
@@ -110,7 +111,7 @@ public static unsafe partial class Api
     public static void boule_check_file(long io, int reads, int writes) => CheckFile(ToRuby(io), reads != 0, writes != 0);
 
     /// <summary>For rb_io_bufwrite.</summary>
-    public static void boule_write_bytes(long io, long p, long n)
+    public static void boule_write_bytes(long io, long p, c_long n)
     {
         var v = ToRuby(io);
         CheckFile(v, false, true);
@@ -140,7 +141,7 @@ public static unsafe partial class Api
 
     /// <summary>Memory that is there as long as the IO, first with zeros, and always at the same place. Only for machine code.</summary>
     /// <param name="close">A function of C that needs nothing of Ruby, as it can run in any thread.</param>
-    public static long boule_io_memory(long io, long size, long state, long close)
+    public static long boule_io_memory(long io, c_long size, long state, long close)
     {
         boule_io_state(io, state);
         var v = ToRuby(io);
@@ -230,7 +231,7 @@ public static unsafe partial class Api
     /// <summary>
     /// For rb_thread_fd_select: waits as select does, but for files with any number, and other threads can end it.
     /// </summary>
-    /// <param name="count">How many bits the sets have. They are whole words of 64 bits, as C has them on all the machines that Boule knows.</param>
+    /// <param name="count">How many bits the sets have. They are whole words of 64 bits, as C has them on all the machines that Boule knows. On Windows a set is a list of handles.</param>
     /// <param name="read">The address of a set, or 0. What is ready stays in it.</param>
     /// <param name="seconds">Negative to wait for as long as it takes.</param>
     /// <returns>How many are ready, in all sets together, or -1 if a file is not open.</returns>
@@ -242,6 +243,20 @@ public static unsafe partial class Api
         ReadOnlySpan<short> wanted = [UnixStream.Readable, UnixStream.Writable, UnixStream.Urgent];
 
         var files = new List<UnixStream.Waiting>();
+        if (OperatingSystem.IsWindows())
+        {
+            for (int i = 0; i < sets.Length; i++)
+                foreach (nint handle in InSet(sets[i]))
+                {
+                    int number = WindowsCalls.WithoutDescriptor(handle, WindowsCalls.IsSocket(handle)),
+                        at = files.FindIndex(f => f.File == number);
+                    if (at < 0)
+                        files.Add(new() { File = number, Events = wanted[i] });
+                    else
+                        files[at] = new() { File = number, Events = (short)(files[at].Events | wanted[i]) };
+                }
+            count = 0;
+        }
         for (int file = 0; file < count; file++)
         {
             short events = 0;
@@ -269,20 +284,49 @@ public static unsafe partial class Api
                     if ((Ready(file) & file.Events & wanted[i]) != 0)
                         n++;
                 if (file.Seen != 0 && n == before)
-                    file.File = -1; // poll tells about its end, which nobody asked for, and would do so again at once
+                    file.File = Gone; // poll tells about its end, which nobody asked for, and would do so again at once
             }
             if (over)
                 break;
         }
 
         foreach (var set in sets)
-            if (set != 0)
+            if (set != 0 && OperatingSystem.IsWindows())
+                *(int*)set = 0;
+            else if (set != 0)
                 new Span<ulong>((void*)set, words).Clear();
         foreach (var file in all[..^1])
             for (int i = 0; i < sets.Length; i++)
-                if (file.File >= 0 && (Ready(file) & file.Events & wanted[i]) != 0)
+                if (file.File == Gone || (Ready(file) & file.Events & wanted[i]) == 0)
+                    continue;
+                else if (OperatingSystem.IsWindows())
+                    ((nint*)sets[i])[++*(int*)sets[i]] = WindowsCalls.HandleWithoutDescriptor(file.File);
+                else
                     ((ulong*)sets[i])[file.File / bits] |= 1UL << file.File % bits;
         return n;
+    }
+
+    const int Gone = -1;
+
+    /// <summary>fd_set of Windows: how many there are, and at the next address for one of 64 bits the handles.</summary>
+    static Span<nint> InSet(nint set) => set == 0 ? [] : new((nint*)set + 1, *(int*)set);
+
+    // ---- sockets of Windows, for c/windows.c
+
+    /// <summary>The handle of the socket that has this number in Ruby, or -1.</summary>
+    public static long boule_socket_of(int file) => OperatingSystem.IsWindows() && WindowsCalls.SocketOf(file) is { } socket ? socket.Handle : -1;
+
+    /// <summary>A number for a socket that belongs to C.</summary>
+    public static int boule_socket_number(long socket) =>
+        OperatingSystem.IsWindows() ? WindowsCalls.NumberFor(new Socket(new SafeSocketHandle((nint)socket, false))) : -1;
+
+    /// <summary>Gives the number up, but the socket stays open.</summary>
+    public static int boule_socket_forget(int file)
+    {
+        if (!OperatingSystem.IsWindows() || WindowsCalls.SocketOf(file) is not { } socket)
+            return -1;
+        socket.SafeHandle.SetHandleAsInvalid(); // or Dispose would close that of a socket of Ruby
+        return WindowsCalls.Close(file);
     }
 
     const short Invalid = 0x20, // POLLNVAL
