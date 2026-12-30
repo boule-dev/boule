@@ -192,9 +192,9 @@ module Boule
         end
         type = Socket::SOCK_DGRAM if guess && type == 0 && service&.match?(/\A\s*[-+]?\d+\z/)
         raise ArgumentError, "timeout must not be negative" if timeout && timeout < 0
-        if type == Socket::SOCK_RAW && service&.match?(/\A\d{1,5}\z/) && name&.match?(/\A[\h:.]+\z/)
-          raw = [service.to_i & 0xffff].pack("n") # the C library knows no ports for this type
-          service = nil
+        if name && (service.nil? || service.match?(/\A\d*\z/)) && address?(name)
+          found = numeric_address(name, service.to_i, family, type, protocol)
+          return found if found
         end
         if MAC && name && service&.match?(/\A[-+]?0+\z/) # refused there, but the port of an address is 0 anyway
           service = nil
@@ -208,12 +208,25 @@ module Boule
           end
         raise IO::TimeoutError, "user specified timeout for #{host} port #{port}" unless found
         add_kinds(found, type) if (MAC || WINDOWS) && Array === found[0]
-        if Array === found[0]
-          found.each { |parts| parts[3].bytesplice(2, 2, raw) } if raw
-          return found
-        end
+        return found if Array === found[0]
         raise SocketError, "newline at the end of hostname" if name&.end_with?("\n")
         fail_to_resolve(what, *found)
+      end
+
+      NUMERIC_KINDS = [[Socket::SOCK_STREAM, 6], [Socket::SOCK_DGRAM, 17], [Socket::SOCK_RAW, 0]].freeze
+
+      # CRuby does numeric addresses itself, too: the C libraries differ in the kinds, the canonical name and what they do with a port or flags.
+      # Returns nil for what CRuby leaves to the C library
+      def numeric_address(name, port, family, type, protocol)
+        own = name.include?(":") ? Socket::AF_INET6 : Socket::AF_INET
+        return if port > 0xffff || family != 0 && family != own
+        kinds = NUMERIC_KINDS.select { |kind, number| (type == 0 || type == kind) && (protocol == 0 || number == 0 || protocol == number) }
+        return if kinds.empty?
+        found = getaddrinfo(name, nil, own, Socket::SOCK_STREAM, 0, Socket::AI_NUMERICHOST, nil)
+        return unless Array === found[0]
+        address = found[0][3]
+        address.bytesplice(2, 2, [port].pack("n"))
+        kinds.map { |kind, number| [own, kind, number == 0 ? protocol : number, address.dup, nil] }
       end
 
       def ask_scheduler(name, *rest, flags, timeout)
