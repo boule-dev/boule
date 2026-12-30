@@ -26,5 +26,5 @@ end
 string s = Greeter.Greet("Ada");
 ```
 
-The project gets the package `Boule`, which runs the code, by itself. Needs the .NET 11 SDK on Linux, macOS or Windows, x64 or arm64. Windows and Macs with an
+The project gets the package `Boule`, which runs the code, by itself. Needs the .NET 11 SDK on Linux, macOS or Windows, x64 or arm64. Windows on arm64 and Macs with an
 Intel CPU are tested with a few programs only.

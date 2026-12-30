@@ -4,7 +4,8 @@ Part of the [status](../status.md) of Boule. Measured on 2026-12-29 (commit 096d
 Ruby 4.0.10, unless a line says otherwise.
 
 Compared with YJIT (`ruby --disable-gems --yjit`). Each benchmark repeats its work and reports the fastest round, so this is the speed after warming up. Median of three runs; above 1 Boule is faster.
-Single numbers can be off by a tenth or more, because the speed of this VM varies.
+Single numbers can be off by a tenth or more, because the speed of this VM varies. On 2026-12-30, a newer build (source tree a1cf2d6b) and commit c72fb13 ran both files in turns: no difference beyond that
+(geometric means of the times 1.00 and 1.03).
 
 `bench/language.rb`, 20 benchmarks, geometric mean **1.47**:
 
@@ -41,6 +42,8 @@ Without dynamic PGO (`DOTNET_TieredPGO=0`, one run on 2026-12-28), `fib` takes 1
 
 Measured on 2026-12-29 (commit 096d1b5) on linux-arm64, a VM with 8 cores of an Apple CPU. CRuby 4.0.10, JRuby 10.1.3.1 (Ruby 4.0.9, OpenJDK 25), TruffleRuby 40.1.1
 (Oracle's native build), the last two with up to 3 GB of memory. Each benchmark runs in a process of its own, and the speed is the median of the last 40% of its time.
+Since then, `boule` lets .NET allocate [more between two collections](platforms.md#arm64) there, and [long parts and copies of Arrays](../architecture.md#core-classes) share their elements; both are
+not in these numbers.
 Benchmarks that had not settled ran again for up to 45 s, those of ruby-bench 90 s. The numbers above are from another machine, and of the fastest round with all benchmarks in one process, so they differ.
 
 Geometric means, YJIT = 1, higher is faster:
@@ -94,24 +97,27 @@ Of the examples in ruby/spec that CRuby passes there, not counting those of the 
 
 ## Start-up
 
-Whole process, median of 21:
+Measured on 2026-12-30 (source tree a1cf2d6b) on the x64 VM. Whole process, median of 17:
 
 | | without the cache | compiled files in the [cache](../../README.md#compile-cache) | ruby | ruby --disable-gems |
 |---|---|---|---|---|
-| `puts 1` | 67 ms | 57 ms | 39 ms | 8 ms |
-| small script | 97 ms | 73 ms | 39 ms | 8 ms |
-| 3,200 lines | 223 ms | 108 ms | 56 ms | 24 ms |
+| `puts 1` | 67 ms | 60 ms | 40 ms | 8 ms |
+| small script | 94 ms | 74 ms | 40 ms | 9 ms |
+| 3,200 lines | 211 ms | 107 ms | 56 ms | 25 ms |
 
-The cache is on by default, and saves files while the program goes on, so it can take several runs until all are in it. `boule -e` and standard input are not saved.
+The cache is on by default, and saves files while the program goes on, so it can take several runs until all are in it. For programs that load 50 files or more from it, it also keeps a list of the files and
+methods that a run used, and the next run compiles these to machine code on other threads, ahead of the program. `boule -e` and standard input are not saved.
 
 An empty .NET program takes 20 ms (this and the number of types are from 2026-12-27). More than half of the rest is .NET loading types, about 3,000 of them for `puts 1`; how to keep that small is in [architecture.md](../architecture.md#start-up). Plain `ruby` loads
 RubyGems at every start. Boule has a smaller `Gem` and only loads the rest when a program asks for it, which is part of the difference to `--disable-gems`.
 
-What `require` adds, median of 15, with `ruby --disable-gems` in brackets: `date` 11 ms (0.1), `socket` 17 (3), `erb` 18 (2), `ffi` 31, `fiddle` 36, `openssl` 44 (18), `ripper` 44 (4), `optparse` with `uri` 48 (14),
-`Pathname` 52 (built in), `json` 67 (2), `yaml` 77 (8), `net/http` 136 (32), `prism` 162 (28; without native code, which would take 62 MB more). `ffi` and `fiddle` were not in the Ruby that this was compared with.
+What `require` adds, median of 15, with `ruby --disable-gems` in brackets: `date` 10 ms (0.3), `erb` 15 (3), `Pathname` 17 (built in), `socket` 22 (4), `json` 29 (2), `yaml` 31 (8), `ffi` 32, `fiddle` 37,
+`openssl` 49 (20), `ripper` 50 (5), `optparse` with `uri` 53 (15), `net/http` 110 (33), `prism` 165 (30; without native code, which would take 62 MB more). `ffi` and `fiddle` were not in the Ruby that this was compared with.
 
-Files that give a string to `class_eval` or `eval` cannot be compiled in advance, so `delegate`, `erb`, `fileutils`, `forwardable`, `json/common`, `net/protocol`, `pathname`, `pp`, two files of `psych` and one of `prism` are compiled at each start that
-requires them. The build lists them.
+The [gems that count as installed](standard-library.md) have no native code. `boule irb` shows its prompt after 1.5 s, or 1.0 s with `IRB_COMPLETOR=regexp`, which
+completes without types (CRuby 0.2 s). Code with thousands of strings for `class_eval` starts slowest, as each is compiled when it runs: `require "rss"` takes 3.7 s (CRuby 0.2).
+
+A new Rails app starts in 4 to 5 s, from the third time on: [Rails](../gems.md#concurrent-ruby-and-rails).
 
 With `dotnet boule.dll` instead of the published build, `puts 1` took 122 ms on a linux-arm64 machine where the published build took 39 ms (2026-12-27).
 

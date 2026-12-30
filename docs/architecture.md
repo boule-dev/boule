@@ -741,7 +741,7 @@ extension. A program with the gem installed gets the same files: for engines it 
 `ffi.rb` again. `fiddle` has a backend that uses ffi, for Rubies other than CRuby, so it needs no C# of its own.
 
 - Changed in the gem's files: `types.rb` and `dynamic_library.rb` do not need `File.open` and `File.binread`; `platform.rb` asks `RUBY_PLATFORM`, not
-  `RbConfig`; `library.rb` and `variadic.rb` define methods with blocks, because files with strings of code cannot be cached; `ffi.rb` has
+  `RbConfig`; `library.rb` and `variadic.rb` define methods with blocks, because strings of code are compiled in each run; `ffi.rb` has
   nothing about `fork`. Not included: `ffi/tools`, and `types.conf` of platforms on which Boule does not run.
 - Changed in Fiddle, in `fiddle.patch`: `fiddle.rb` does not need `File.open`; `import.rb` defines methods with blocks, and in Windows `ffi_backend.rb` finds `FillConsoleOutputCharacterA` without its `A`, too, as `handle.c` does.
 - `FfiCompiler` emits a method for each signature that converts the arguments and calls the function with `calli`. The same signature in

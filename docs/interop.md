@@ -57,7 +57,7 @@ Types are only checked when a call returns. A method redefined later is picked u
   trace runs from C# through the Ruby methods into C#. `RubyException.BacktraceOf(e)` gives the Ruby files and lines.
 - `ruby.LineNumbersInStackTraces = true` puts files and lines into .NET stack traces too, for Ruby code loaded after it. The
   code runs as fast, but takes longer to compile: about 0.1 s more at the start, and more for large files, because every
-  method is compiled at once instead of on its first call. Code that uses `eval` or `binding`, or has more than about 8 million characters of strings, stays without lines.
+  method is compiled at once instead of on its first call. Code that has more than about 8 million characters of strings stays without lines.
   A block given to `each`, `map` and the like is often compiled into the method around it and then has no line of its own, and the same goes for the call of a small method: the trace has the line in the small method, not the one that calls it. Ruby backtraces show both.
 - `exit` raises `SystemExit` instead of ending the program. `exit!` still ends it. An `exit` in a Ruby `Thread` ends only that thread, and so
   does an error, also with `Thread.abort_on_exception`.
@@ -312,8 +312,8 @@ possible yet.
 **The Ruby source is in the DLL, readable by anyone who has it.** `<EmbedRubySource>false</EmbedRubySource>` leaves it out.
 The compiled code also runs on later versions of Boule. Only if one no longer supports it, which can happen until version 1.0 and
 with a new major version, is the source compiled when the DLL loads; without source the DLL must then be built again. The same goes
-for a Boule older than the one that built the DLL. Files that use `eval`, `binding` or `local_variables` always need their source, and
-so does a module whose methods another file takes with `import_methods`.
+for a Boule older than the one that built the DLL. A module whose methods another file takes with
+`import_methods` always needs its source.
 
 ### .NET types in RBS
 

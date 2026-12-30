@@ -7,12 +7,13 @@ Part of the [status](../status.md) of Boule. What `require` finds, and where it 
 - CRuby's files: `date`, `delegate`, `did_you_mean`, `digest`, `English`, `erb`, `error_highlight`, `expect`, `fileutils`, `find`, `forwardable`, `ipaddr`, `net/http`, `objspace`, `open3`, `open-uri`,
   `openssl`, `optparse`, `pathname`, `pp`, `prettyprint`, `psych`, `random/formatter`, `resolv`, `securerandom`, `shellwords`, `singleton`, `syntax_suggest`, `tempfile`, `time`, `timeout`, `tmpdir`,
   `tsort`, `un`, `uri`, `weakref`, `yaml`
-- Gems that come along: `bigdecimal` 4.0.1, `fiddle` 1.1.8, `logger` 1.7.0, `ostruct` 0.6.3, `pstore` 0.2.1. As in CRuby, a program that uses Bundler finds these only if its Gemfile, or a gem in it,
+- Gems that are always there: `bigdecimal` 4.0.1, `fiddle` 1.1.8, `logger` 1.7.0, `ostruct` 0.6.3, `pstore` 0.2.1. As in CRuby, a program that uses Bundler finds these only if its Gemfile, or a gem in it,
   names them
+- Gems that count as installed, in the versions of CRuby 4.0.10: `csv`, `debug`, `irb`, `minitest`, `rake`, `rbs`, `rdoc`, `test-unit`, `typeprof` and 21 more ([list](../gems.md#installing))
 - `set`, `rational` and the like are always there
 
-Of what CRuby has without a gem, only `continuation` is missing, and `win32ole` on Windows. The other libraries that CRuby installs as gems, such as `csv`, `drb`, `irb` and `rdoc`, do not come with
-Boule and have to be installed ([gems](../gems.md)).
+Of what CRuby has without a gem, only `continuation` is missing. Of its gems, `nkf`, `racc`, `syslog` and `win32ole` do not come with Boule, because they have C files.
+`racc` can be installed ([gems](../gems.md#c-extensions)).
 
 ## Differences
 
@@ -27,6 +28,7 @@ Boule and have to be installed ([gems](../gems.md)).
     keys need a multiple of 8 bits
   - Several threads can write to one SSLSocket, where CRuby can raise an error. Some error messages differ. Groups of ciphers such as `HIGH` stand for the usual selection
 - **`digest`** uses .NET's hash functions, which on Linux need the OpenSSL library (only `RMD160` does not)
+- **`rbs prototype rb`** and `rbi` do not work, because they need `RubyVM::AbstractSyntaxTree`
 - **`ripper`** works with the parser of Boule, which is Prism, not with CRuby's older one
   - Compared with CRuby over 6,621 files (gems, the standard library, ruby/spec and Boule; 849,000 lines), `Ripper.sexp` and `sexp_raw` differed for one, which has `a === b != c`: CRuby's Ripper does not
     accept that, though CRuby itself does. `Ripper.lex` differed for 192, in the state of 914 of 6 million tokens, all spaces and comments. Other files can have differences that these do not
@@ -34,7 +36,7 @@ Boule and have to be installed ([gems](../gems.md)).
   - For a program with a syntax error it gets only the tokens and the errors, and there can be more or other errors and other tokens after the first
   - `Ripper#state` in a parser event can differ, and `yydebug = true` prints nothing. `Prism::BACKEND` is `:FFI` (`:CEXT` in CRuby)
 - **`ffi` and `fiddle`**: x64 and arm64 only (Linux on arm64 tested in an emulator, Windows in Wine, macOS on arm64). No `long double` and no `ffi/tools`. The gem's own specs (`test/ffi/run.py
-  --spec`): 4982 pass on Linux, of 4996 on CRuby. Fiddle's tests (`--fiddle`, Ruby 3.4.8): 197 of 201 pass, 23 are skipped. The rest need parts of the test harness, or symbols of CRuby itself
+  --spec`): 4982 pass on Linux (also Alpine), of 4996 on CRuby. Fiddle's tests (`--fiddle`, Ruby 3.4.8): 197 of 201 pass, 23 are skipped. The rest need parts of the test harness, or symbols of CRuby itself
 - **`Marshal`** reads and writes the same data as CRuby. The messages of Boule's own exceptions are UTF-8, where some of CRuby's are US-ASCII, so the bytes differ
 - **`zlib`** is zlib 1.4 rewritten in C#, and compresses to the same bytes. `GzipReader#each_line` and the other `each` methods without a block remember their arguments, which CRuby forgets
 - **`coverage`** counts the same as CRuby, also for SimpleCov, with a few exceptions: the Ruby files that come with Boule and code from DLLs are not measured, `when true` in a `case` without a value
