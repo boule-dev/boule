@@ -1,6 +1,6 @@
 # Compatibility with ruby/spec
 
-Part of the [status](../status.md) of Boule. Measured on 2026-12-30 with the published build on linux-x64 (source tree a1cf2d6b), against Ruby 4.0.10. The numbers of other systems are in
+Part of the [status](../status.md) of Boule. Measured on 2026-12-30 with the published build on linux-x64 (commit 001411a), against Ruby 4.0.10. The numbers of other systems are in
 [platforms](platforms.md).
 
 ruby/spec at `b53ba1e`. An example counts if real Ruby passes it with the same harness (`test/spec/mini_mspec.rb`); files that do not load, crash or take over 15 seconds count

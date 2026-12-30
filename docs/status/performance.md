@@ -4,8 +4,8 @@ Part of the [status](../status.md) of Boule. Measured on 2026-12-29 (commit 096d
 Ruby 4.0.10, unless a line says otherwise.
 
 Compared with YJIT (`ruby --disable-gems --yjit`). Each benchmark repeats its work and reports the fastest round, so this is the speed after warming up. Median of three runs; above 1 Boule is faster.
-Single numbers can be off by a tenth or more, because the speed of this VM varies. On 2026-12-30, a newer build (source tree a1cf2d6b) and commit c72fb13 ran both files in turns: no difference beyond that
-(geometric means of the times 1.00 and 1.03).
+Single numbers can be off by a tenth or more, because the speed of this VM varies. On 2026-12-30, commit 001411a and the older c72fb13 ran both files in turns: no difference beyond that
+(geometric means of the times 1.01 and 0.98).
 
 `bench/language.rb`, 20 benchmarks, geometric mean **1.47**:
 
@@ -97,13 +97,13 @@ Of the examples in ruby/spec that CRuby passes there, not counting those of the 
 
 ## Start-up
 
-Measured on 2026-12-30 (source tree a1cf2d6b) on the x64 VM. Whole process, median of 17:
+Measured on 2026-12-30 (commit 001411a) on the x64 VM. Whole process, median of 17:
 
 | | without the cache | compiled files in the [cache](../../README.md#compile-cache) | ruby | ruby --disable-gems |
 |---|---|---|---|---|
-| `puts 1` | 67 ms | 60 ms | 40 ms | 8 ms |
-| small script | 94 ms | 74 ms | 40 ms | 9 ms |
-| 3,200 lines | 211 ms | 107 ms | 56 ms | 25 ms |
+| `puts 1` | 70 ms | 62 ms | 41 ms | 9 ms |
+| small script | 101 ms | 77 ms | 41 ms | 9 ms |
+| 3,200 lines | 237 ms | 121 ms | 58 ms | 26 ms |
 
 The cache is on by default, and saves files while the program goes on, so it can take several runs until all are in it. For programs that load 50 files or more from it, it also keeps a list of the files and
 methods that a run used, and the next run compiles these to machine code on other threads, ahead of the program. `boule -e` and standard input are not saved. That list cost small programs, too, 2 to 3 ms at their end; they no longer pay for it, which is not in the table yet.
@@ -111,11 +111,11 @@ methods that a run used, and the next run compiles these to machine code on othe
 An empty .NET program takes 20 ms (this and the number of types are from 2026-12-27). More than half of the rest is .NET loading types, about 3,000 of them for `puts 1`; how to keep that small is in [architecture.md](../architecture.md#start-up). Plain `ruby` loads
 RubyGems at every start. Boule has a smaller `Gem` and only loads the rest when a program asks for it, which is part of the difference to `--disable-gems`.
 
-What `require` adds, median of 15, with `ruby --disable-gems` in brackets: `date` 10 ms (0.3), `erb` 15 (3), `Pathname` 17 (built in), `socket` 22 (4), `json` 29 (2), `yaml` 31 (8), `ffi` 32, `fiddle` 37,
-`openssl` 49 (20), `ripper` 50 (5), `optparse` with `uri` 53 (15), `net/http` 110 (33), `prism` 165 (30; without native code, which would take 62 MB more). `ffi` and `fiddle` were not in the Ruby that this was compared with.
+What `require` adds, median of 15, with `ruby --disable-gems` in brackets: `date` 8 ms (0.1), `erb` 12 (3), `Pathname` 14 (built in), `socket` 20 (3), `json` 26 (2), `ffi` 28, `yaml` 30 (8), `fiddle` 36,
+`ripper` 47 (5), `openssl` 48 (19), `optparse` with `uri` 51 (14), `net/http` 111 (32), `prism` 168 (28; without native code, which would take 62 MB more). `ffi` and `fiddle` were not in the Ruby that this was compared with.
 
-The [gems that count as installed](standard-library.md) have no native code. `boule irb` shows its prompt after 1.5 s, or 1.0 s with `IRB_COMPLETOR=regexp`, which
-completes without types (CRuby 0.2 s). Code with thousands of strings for `class_eval` starts slowest, as each is compiled when it runs: `require "rss"` takes 3.7 s (CRuby 0.2).
+The [gems that count as installed](standard-library.md) have no native code. `boule irb` shows its prompt after 1.7 s, or 1.2 s with `IRB_COMPLETOR=regexp`, which
+completes without types (CRuby 0.2 s). Code with thousands of strings for `class_eval` starts slowest, as each is compiled when it runs: `require "rss"` takes 4.0 s (CRuby 0.3).
 
 A new Rails app starts in 4 to 5 s, from the third time on: [Rails](../gems.md#concurrent-ruby-and-rails).
 

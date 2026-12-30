@@ -14,7 +14,7 @@ Elsewhere it cannot suspend code that C# or C calls, and raises a `FiberError`:
 - the blocks of `scrub`, `unpack`, `trace_var` and TracePoint, and blocks that C or .NET calls
 - `marshal_dump`, `_load` and the like; `to_json`, `as_json` and `on_load`; and the `read` and `write` of an object that `GzipReader` and `GzipWriter` use
 - the body of a `class` or `module`, and a string of code for `instance_eval` or `class_eval`. `eval`, `require` and `load` can suspend a Fiber
-- a method with a Hash, a call or a String that has hundreds of elements, arguments or interpolations which are calls themselves
+- a method with a single `when` that has hundreds of values which are calls themselves
 
 Also different:
 

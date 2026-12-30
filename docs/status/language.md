@@ -32,6 +32,10 @@ Part of the [status](../status.md) of Boule. Differences from CRuby 4.0.10.
 - `source_location` of builtin methods that both CRuby and Boule write in Ruby, such as `Kernel#tap`, is a line in Boule's own `<internal:prelude>`. Others that CRuby writes in Ruby, such as
   `Array#first`, have none. An attribute knows where it was defined only if `attr_reader` and the like were called without a receiver other than `self`
 - A constant after `deprecate_constant` warns once for each line that uses it, where CRuby warns once for each place in the line
+- After 0.1.0-preview.2, methods, blocks and files can have any length, but only 65,535 variables that blocks or `binding` use; more are a StandardError (TypeLoadException). Code nested more than about 22,000 levels deep is a
+  SystemStackError when it is loaded
+- A recursion that never ends gets deeper than in CRuby before its SystemStackError, 200,000 levels and more if the method is short. That takes 0.1 to 0.2 s for ordinary methods (1.5 s in 0.1.0-preview.2), but up to about 4 s through blocks of
+  `sort` and `Hash.new` or `map(&method(:x))`, 2 s in a Fiber, and longer if the methods make many objects
 - With `-w`, a block that may be ignored gets a warning although a method of the same name uses its block, if that one is in another file and never defined. CRuby shows none then
 - Implicit conversions, `==`, `hash` and the like of the program are now and then called once more or once less than in CRuby, for example by `grep`, `tally` and `divmod`
 
